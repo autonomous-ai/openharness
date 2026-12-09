@@ -209,11 +209,16 @@ back.
   `Win32_Storage_FileSystem` and `Win32_UI_Shell` (`GetUserProfileDirectoryW`); `Wdk_Storage_FileSystem` is added,
   for the file's list of its names and its 8.3 name (`NtQueryInformationFile`) and for opening one name in a folder
   (`NtCreateFile`), `Wdk_Foundation` for that open's `OBJECT_ATTRIBUTES`, `Win32_System_SystemInformation`, for
-  the computer's Windows folder (`GetSystemWindowsDirectoryW`), and `Win32_System_Environment`, for a test's
-  `ExpandEnvironmentStringsW`.
+  the computer's Windows folder (`GetSystemWindowsDirectoryW`), `Win32_System_Environment`, for a test's
+  `ExpandEnvironmentStringsW`, and `Win32_Globalization`, for comparing variable names as Windows does
+  (`CompareStringOrdinal`).
 - `read-file` loads libraries from System32 only.
 - harness.exe and harness-launch.exe give node the computer's own Windows folder, and none of Node's own start
-  settings (`NODE_START_VARIABLES`).
+  settings (`NODE_START_VARIABLES`), each name once whatever copies in other case the caller's environment holds:
+  harness.exe through `Command`'s `env` and `env_remove`, which merge a name's copies; harness-launch.exe through
+  a block of its own, each name once, the first copy kept (a security review, 2026-12-10). The host `read-file`
+  gets each name once too: Node drops copies of a name from the environment it is given, and libuv adds only
+  the names it lacks.
 - No content, name, path or id in a log or an error.
 - No hot path: one short process per `send --file` on Windows.
 - Platforms: Windows (x64 and arm64) is changed. macOS and Linux are unchanged and checked by their existing specs.

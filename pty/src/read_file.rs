@@ -179,7 +179,7 @@ pub fn typed_inside<'a>(folder: &str, short: &str, path: &'a str) -> Option<&'a 
 }
 
 #[cfg(windows)]
-pub use windows::{own_system_variables, run};
+pub use windows::{run, system_variables};
 
 #[cfg(windows)]
 mod windows {
@@ -387,34 +387,41 @@ mod windows {
         })
     }
 
-    /// `SystemRoot`, `windir` and `SystemDrive` set for this process as Windows keeps them for the
-    /// computer (`GetSystemWindowsDirectoryW` and its [drive]), whatever this process was given.
-    /// `read-file` sets them before the profile is named: the profile's path in the registry may
-    /// hold `%SystemDrive%`, which `GetUserProfileDirectoryW` expands from this process's
-    /// environment, and whoever started `read-file` chose that. harness.exe and harness-launch.exe
-    /// set them before they start node, so node gets the computer's own Windows folder, never the
-    /// command's. False when the Windows folder cannot be had or is on no drive.
-    pub fn own_system_variables() -> bool {
+    /// `SystemRoot`, `windir` and `SystemDrive` as Windows keeps them for the computer
+    /// (`GetSystemWindowsDirectoryW` and its [drive]), whatever this process was given.
+    /// harness.exe and harness-launch.exe give node these in place of every copy of those names
+    /// in their own environment, so node gets the computer's own Windows folder, never the
+    /// command's. `None` when the Windows folder cannot be had or is on no drive.
+    pub fn system_variables() -> Option<[(&'static str, String); 3]> {
         let mut windows = vec![0u16; MAX_PATH_UNITS + 1];
         let len = unsafe {
             GetSystemWindowsDirectoryW(windows.as_mut_ptr(), windows.len() as u32)
         } as usize;
         // 0 when it fails; the length it needs when `windows` is too small.
         if len == 0 || len >= windows.len() {
-            return false;
+            return None;
         }
-        let Ok(windows) = String::from_utf16(&windows[..len]) else {
+        let windows = String::from_utf16(&windows[..len]).ok()?;
+        let drive = drive(&windows)?.to_owned();
+        Some([
+            ("SystemRoot", windows.clone()),
+            ("windir", windows),
+            ("SystemDrive", drive),
+        ])
+    }
+
+    /// [system_variables] set for `read-file` itself, before the profile is named: the profile's
+    /// path in the registry may hold `%SystemDrive%`, which `GetUserProfileDirectoryW` expands
+    /// from this process's environment, and whoever started `read-file` chose that. False when
+    /// they cannot be had.
+    fn own_system_variables() -> bool {
+        let Some(variables) = system_variables() else {
             return false;
         };
-        let Some(drive) = drive(&windows) else {
-            return false;
-        };
-        // SAFETY: on Windows the environment may change while another thread reads it
-        // (`std::env::set_var`); each program calls this before it starts a thread anyway.
-        unsafe {
-            std::env::set_var("SystemRoot", &windows);
-            std::env::set_var("windir", &windows);
-            std::env::set_var("SystemDrive", drive);
+        for (name, value) in variables {
+            // SAFETY: on Windows the environment may change while another thread reads it
+            // (`std::env::set_var`); `read-file` starts none.
+            unsafe { std::env::set_var(name, value) };
         }
         true
     }

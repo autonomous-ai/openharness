@@ -6,7 +6,8 @@
 //! not a batch file, so the arguments reach the CLI without a cmd parse: a `harness.cmd` re-parsed them, and an
 //! argument holding `"` and then `&`, `|`, `<` or `>` ran commands of its own. Node gets the same console, stdio,
 //! working folder and environment, but for Node's own settings (`NODE_START_VARIABLES`) and, on Windows, the
-//! computer's own Windows folder (`SystemRoot`, `windir`, `SystemDrive`), and handles Ctrl-C and Ctrl-Break itself.
+//! computer's own Windows folder (`SystemRoot`, `windir`, `SystemDrive`), each name once in any case, and handles
+//! Ctrl-C and Ctrl-Break itself.
 //!
 //! The install is the folder above its own (`<root>\bin\harness.exe`), and the Node and CLI are the ones the
 //! install's pointers name, by the rules harness-launch applies (`launcher::resolve`).
@@ -136,14 +137,16 @@ fn keep_standard_handles_from_node() {
 #[cfg(not(windows))]
 fn keep_standard_handles_from_node() {}
 
-/// Run node on the script for [args] (`script_for`) with [args] unchanged, without `NODE_START_VARIABLES`, and wait
-/// for it. Windows matches a variable's name in any case, and so does `env_remove`.
-pub fn run_resolved(resolved: &Resolved, args: &[OsString]) -> io::Result<ExitStatus> {
+/// Run node on the script for [args] (`script_for`) with [args] unchanged, without `NODE_START_VARIABLES` and with
+/// [set], and wait for it. Windows matches a variable's name in any case, and a caller's environment can hold one
+/// name twice in different case: `Command` merges the copies of a name into one, so `env_remove` and `env` there
+/// reach every copy.
+pub fn run_resolved(resolved: &Resolved, args: &[OsString], set: &[(&str, String)]) -> io::Result<ExitStatus> {
     let mut node = Command::new(&resolved.node);
     for name in NODE_START_VARIABLES {
         node.env_remove(name);
     }
-    node.arg(script_for(resolved, args)).args(args).status()
+    node.envs(set.iter().cloned()).arg(script_for(resolved, args)).args(args).status()
 }
 
 /// The program, given its own path and its arguments: node's exit code; 3 when the install does not resolve, 4 when
@@ -156,13 +159,15 @@ pub fn run(exe: io::Result<PathBuf>, args: Vec<OsString>) -> i32 {
     };
     // Node gets the computer's own Windows folder, never the command's: without it, node does not start.
     #[cfg(windows)]
-    if !crate::read_file::own_system_variables() {
+    let Some(system) = crate::read_file::system_variables() else {
         eprintln!("Harness could not start its Node runtime: Windows did not name this computer's Windows folder.");
         return EXIT_SPAWN;
-    }
+    };
+    #[cfg(not(windows))]
+    let system: [(&str, String); 0] = [];
     leave_ctrl_c_to_node();
     keep_standard_handles_from_node();
-    match run_resolved(&resolved, &args) {
+    match run_resolved(&resolved, &args, &system) {
         Ok(status) => exit_code(status),
         Err(err) => {
             eprintln!("Harness could not start its Node runtime ({err}); to install it again, open PowerShell and run: irm https://cdn.autonomous.ai/harness/cli/install.ps1 | iex");
