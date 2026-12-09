@@ -91,6 +91,25 @@ SPEC_IMPORT = re.compile(r"""(?m)^\s*import(?!\s+type\s)(?!\s*""" + TYPE_NAMES +
                          r"""|(?<!typeof )\b(?:import|vi\.importActual(?:<[^>]*>)?)\s*\("""
                          r"""\s*['"](\.{1,2}/[^'"]+)['"]"""
                          r"""|\bnew URL\(\s*['"](\.{1,2}/[^'"]+)['"]\s*,\s*import\.meta\.url""")
+# A re-export by a relative path, `export { a } from './x.js'` or `export * from './x.js'`: it loads the module as an
+# import does. `export type` and one whose names are all types are erased.
+RUNTIME_REEXPORT = re.compile(r"""(?m)^\s*export(?!\s+type\s)(?!\s*""" + TYPE_NAMES + r"""\s*from\b)"""
+                              r"""\s+[^'"]*?\bfrom\s+['"](\.{1,2}/[^'"]+)['"]""")
+
+
+def runtime_imports(root, source):
+    """The source and every file it loads when run, through the relative imports and re-exports of each in turn: not a
+    type-only one, which TypeScript's loaders (tsx, vitest) erase."""
+    seen, todo = set(), [source]
+    while todo:
+        path = todo.pop()
+        if path in seen:
+            continue
+        seen.add(path)
+        text = (root / path).read_text()
+        specs = [next(group for group in groups if group) for groups in SPEC_IMPORT.findall(text)]
+        todo += [found for spec in specs + RUNTIME_REEXPORT.findall(text) if (found := imported(root, path, spec))]
+    return seen
 
 
 def windows_yml_suite_command(workflow):
@@ -1342,15 +1361,30 @@ class SelectionTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertIn("daemons", planner.select([path])[0])
                 self.assertTrue(planner.reads("daemons", path) or planner.shared_input(path))
+        # Its `npm ci` in cli/ also reads cli/.npmrc, should one land on main: it blocks daemons' reuse as it does the
+        # CLI's, pty's and the companions', which read all of cli/.
+        self.assertTrue(planner.reads("daemons", "cli/.npmrc"))
 
-    def test_the_daemon_helper_the_daemons_e2e_client_loads_selects_daemons(self):
-        # daemons/e2e/client.mjs reaches the sandbox's harnessd through cli/src/testing/localDaemon.ts, and daemons-checks
-        # runs its tests (#4996). Reuse counts every file the helper imports.
-        for path in ("cli/src/testing/localDaemon.ts", "cli/src/testing/socketPathRoom.ts"):
+    def test_every_file_the_daemon_helper_loads_selects_daemons(self):
+        # daemons/e2e/client.mjs reaches the sandbox's harnessd through cli/src/testing/localDaemon.ts, loaded with tsx,
+        # and daemons-checks runs its test (#4996). A CLI-only PR that changes a file the helper loads must run it, or
+        # main turns red for the next daemons PR. A type-only import does not count: tsx erases it and loads nothing, and
+        # daemons-checks does not typecheck (cli-typecheck does); counting them would list ten times the files and run
+        # daemons-checks on most CLI PRs.
+        full_checkout(self, "cli/src/testing/localDaemon.ts")
+        loaded = runtime_imports(REPOSITORY, "cli/src/testing/localDaemon.ts")
+        for path in ("cli/src/testing/socketPathRoom.ts", "cli/src/lib/localTransport.ts", "cli/src/lib/localSocket.ts",
+                     "cli/src/lib/localCredential.ts", "cli/src/config/env.ts", "cli/src/config/harnessHome.ts"):
+            self.assertIn(path, loaded)
+        for path in sorted(loaded):
             with self.subTest(path=path):
                 self.assertIn("daemons", planner.select([path])[0])
-        self.assertTrue(planner.reads("daemons", "cli/src/lib/localTransport.ts"))
-        self.assertNotIn("daemons", planner.select(["cli/src/lib/localTransport.ts"])[0])
+        # The list is the helper's files and no more: one it stops loading leaves the list with it.
+        self.assertEqual({entry for entry in planner.PR_READS["daemons"] if entry.startswith("cli/src/")}, loaded)
+        # A CLI file the helper does not load stays the CLI's alone on a PR; reuse still counts it.
+        self.assertNotIn("cli/src/lib/tmuxBackend.ts", loaded)
+        self.assertTrue(planner.reads("daemons", "cli/src/lib/tmuxBackend.ts"))
+        self.assertNotIn("daemons", planner.select(["cli/src/lib/tmuxBackend.ts"])[0])
 
     def test_every_declared_input_exists(self):
         # A declaration of a removed file selects a suite for a look-alike someone adds later, and hides nothing it reads.
@@ -2853,6 +2887,7 @@ class FullCheckoutTests(unittest.TestCase):
     NAMES = ("SelectionTests.test_every_desktop_file_the_phone_tests_read_selects_mobile",
              "SelectionTests.test_every_pro_file_the_max_builds_read_selects_max",
              "SelectionTests.test_every_file_the_pro_sim_build_reads_selects_cli",
+             "SelectionTests.test_every_file_the_daemon_helper_loads_selects_daemons",
              "SelectionTests.test_the_dial_host_files_are_the_ones_cli_e2e_leaves_out",
              "SelectionTests.test_the_orca_e2e_files_are_every_linux_one_through_the_stand_in",
              "SelectionTests.test_the_hook_wait_e2e_file_and_what_it_covers_are_in_the_checkout",
