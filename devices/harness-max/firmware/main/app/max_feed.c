@@ -641,7 +641,8 @@ max_talk_do_t max_feed_talk_tap(max_feed_t *f, bool on_close, bool start_pending
 }
 
 // A Reply the step took down: its 10 s of silence reads Again (decision 10; the daemon's words for it), its voice gone
-// with no begin on its way (pro_app_tick), Reply. Only the silence cancels a Talk that was up: an orphan has no Reply.
+// with no begin or result on its way (pro_app_tick), Reply. Only the silence cancels a Talk that was up: an orphan has
+// no Reply.
 max_talk_do_t max_feed_talk_tick(max_feed_t *f, const max_voice_t *v, uint32_t now_ms)
 {
     const max_talk_do_t todo = max_talk_tick(&f->talk, v, now_ms);
