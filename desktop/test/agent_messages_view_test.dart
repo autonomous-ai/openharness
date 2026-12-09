@@ -291,6 +291,36 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('a right-to-left file name draws before its size', (
+    tester,
+  ) async {
+    // Unisolated, `דוח · 18.4 MB` draws as `18.4 · דוח MB`.
+    await open(
+      tester,
+      () async => (
+        reached: true,
+        complete: true,
+        messages: [
+          _message(
+            'm0000001',
+            today,
+            file: const AgentMessageFile(name: 'דוח', size: 19293798),
+          ),
+        ],
+      ),
+    );
+    final name = _drawn(tester, 'דוח')!, size = _drawn(tester, '18.4 MB')!;
+    expect(size.left, greaterThanOrEqualTo(name.right));
+    expect(
+      find.bySemanticsLabel(
+        '14:02, lead → api, Review of 3f2a9c1, '
+        'דוח · 18.4 MB, queued',
+      ),
+      findsOneWidget,
+      reason: 'the label reads without the isolating marks',
+    );
+  });
+
   testWidgets('Esc closes', (tester) async {
     final opened = await open(
       tester,
@@ -471,4 +501,28 @@ void main() {
       'Sep 30 23:59',
     );
   });
+}
+
+/// Where [part] is drawn on screen, whichever paragraph of the file line
+/// draws it; null when no paragraph lays it out.
+Rect? _drawn(WidgetTester tester, String part) {
+  for (final paragraph in tester.renderObjectList<RenderParagraph>(
+    find.descendant(
+      of: find.byKey(const ValueKey('agent-message-file')),
+      matching: find.byType(RichText),
+      matchRoot: true,
+    ),
+  )) {
+    final start = paragraph.text.toPlainText().indexOf(part);
+    if (start < 0) continue;
+    final boxes = paragraph.getBoxesForSelection(
+      TextSelection(baseOffset: start, extentOffset: start + part.length),
+    );
+    if (boxes.isEmpty) return null;
+    final local = boxes
+        .map((box) => box.toRect())
+        .reduce((a, b) => a.expandToInclude(b));
+    return local.shift(paragraph.localToGlobal(Offset.zero));
+  }
+  return null;
 }
