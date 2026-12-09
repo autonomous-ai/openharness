@@ -219,6 +219,11 @@ class AgentCreationAttempt {
   /// The agent opens a desk tab of its own once started — the `+` at the end of Find's tab chips.
   /// See [PhoneDesk.adopt].
   bool _newDeskTab = false;
+
+  /// Change agent's new harness, which takes the place of one the tab already
+  /// holds: a full tab never refuses it before it is made, as the old one has
+  /// been stopped by then ([PhoneDesk.refusalForNewAgent]).
+  bool _replacesAHarness = false;
   Map<String, dynamic>? _choices;
   Future<String?>? _inFlight;
   bool _awaitingConfirmation = false, _finished = false;
@@ -289,7 +294,8 @@ class _AgentChange {
   final int revision;
 
   /// The new harness's creation receipt.
-  final AgentCreationAttempt creation = AgentCreationAttempt();
+  final AgentCreationAttempt creation = AgentCreationAttempt()
+    .._replacesAHarness = true;
   Future<AgentChangeResult>? pending;
 
   /// The conversation as the new engine's own session, written by the machine
@@ -7078,10 +7084,12 @@ class AppNotifier extends ChangeNotifier {
     if (!creation.awaitingConfirmation) {
       final placementError =
           _creationPlacementError(targetId) ??
-          _desk.refusalForNewAgent(
-            tabId: creation._deskTabId,
-            newTab: creation._newDeskTab,
-          );
+          (creation._replacesAHarness
+              ? null
+              : _desk.refusalForNewAgent(
+                  tabId: creation._deskTabId,
+                  newTab: creation._newDeskTab,
+                ));
       if (placementError != null) return placementError;
       if (choices['codexHome'] != null) {
         if (choices['engine'] != 'codex') {
