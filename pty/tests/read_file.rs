@@ -515,6 +515,24 @@ mod windows {
         let link_out = dir.path().join("link-out.md");
         assert!(file_link(&far, &link_out));
         assert_refused(&link_out, "outside");
+        // Outside is answered first, whatever else the file is.
+        fs::hard_link(&far, outside.path().join("second.md")).unwrap();
+        assert_refused(&link_out, "outside");
+    }
+
+    /// Outside is answered first, before what the last name leads to is told apart.
+    #[test]
+    fn a_junction_as_the_last_name_that_leads_outside_is_outside() {
+        let dir = inside_dir();
+        let inner = dir.path().join("inner");
+        fs::create_dir(&inner).unwrap();
+        let junction_in = dir.path().join("junction-in");
+        junction(&junction_in, &inner);
+        assert_refused(&junction_in, "not_a_file");
+        let outside = outside_dir();
+        let junction_out = dir.path().join("junction-out");
+        junction(&junction_out, outside.path());
+        assert_refused(&junction_out, "outside");
     }
 
     #[test]
