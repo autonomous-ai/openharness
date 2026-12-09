@@ -1911,8 +1911,9 @@ class _TerminalPanelState extends State<TerminalPanel>
     }
     // An empty clipboard has no input for a shell. Ctrl-V there means
     // quoted-insert, so the agent image-paste fallback would change its mode.
-    // A guest sends no image, and a Ctrl-V would have the owner's agent read
-    // the owner's clipboard.
+    // A guest's paste adds no image and no Ctrl-V of its own, which would
+    // have the owner's agent read the owner's clipboard. Where Ctrl-V is a
+    // key and not paste, a guest still types it like any other key.
     if (widget.sharedGuest || isTerminalEngine(target.engineId)) return;
     final machine = widget.notifier.stateOf(target.machineId);
     // A local engine reads its own clipboard on Ctrl-V — except under WSL,
