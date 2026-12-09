@@ -82,6 +82,7 @@ pub fn error_name(code: u32) -> String {
         32 => "ERROR_SHARING_VIOLATION",
         33 => "ERROR_LOCK_VIOLATION",
         123 => "ERROR_INVALID_NAME",
+        303 => "ERROR_DELETE_PENDING",
         1920 => "ERROR_CANT_ACCESS_FILE",
         1921 => "ERROR_CANT_RESOLVE_FILENAME",
         _ => return code.to_string(),
@@ -183,18 +184,23 @@ mod windows {
     use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
     use std::ptr::{null, null_mut};
 
+    use windows_sys::Wdk::Storage::FileSystem::{
+        FILE_LINKS_INFORMATION, FileHardLinkInformation, NtQueryInformationFile,
+    };
     use windows_sys::Win32::Foundation::{
-        ERROR_FILENAME_EXCED_RANGE, ERROR_INVALID_NAME, GENERIC_READ, GetLastError, HANDLE,
-        INVALID_HANDLE_VALUE,
+        ERROR_DELETE_PENDING, ERROR_FILENAME_EXCED_RANGE, ERROR_INVALID_NAME, GENERIC_READ,
+        GetLastError, HANDLE, INVALID_HANDLE_VALUE, RtlNtStatusToDosError, STATUS_BUFFER_OVERFLOW,
     };
     use windows_sys::Win32::Security::TOKEN_QUERY;
     use windows_sys::Win32::Storage::FileSystem::{
-        CreateFileW, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_SEQUENTIAL_SCAN, FILE_READ_ATTRIBUTES,
-        FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_STANDARD_INFO, FILE_TYPE_DISK,
-        FileStandardInfo, GetFileInformationByHandleEx, GetFileType, GetFinalPathNameByHandleW,
-        GetFullPathNameW, GetShortPathNameW, OPEN_EXISTING, ReOpenFile, SECURITY_IDENTIFICATION,
+        CreateFileW, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_SEQUENTIAL_SCAN, FILE_ID_DESCRIPTOR,
+        FILE_ID_DESCRIPTOR_0, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ,
+        FILE_SHARE_WRITE, FILE_STANDARD_INFO, FILE_TYPE_DISK, FileIdType, FileStandardInfo,
+        GetFileInformationByHandleEx, GetFileType, GetFinalPathNameByHandleW, GetFullPathNameW,
+        GetShortPathNameW, OPEN_EXISTING, OpenFileById, ReOpenFile, SECURITY_IDENTIFICATION,
         SECURITY_SQOS_PRESENT, VOLUME_NAME_DOS,
     };
+    use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
     use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
     use windows_sys::Win32::UI::Shell::GetUserProfileDirectoryW;
 
@@ -215,6 +221,14 @@ mod windows {
         /// a path outside is looked up or opened; the opened file's own final path decides.
         fn may_hold(&self, full: &str) -> bool {
             !namespaced(full) && typed_inside(&self.named, &self.short, full)
+        }
+
+        /// The refusal for [why], naming the folder.
+        fn refused(&self, why: Why) -> Answer {
+            Answer::Refused {
+                why,
+                folder: Some(self.named.clone()),
+            }
         }
     }
 
@@ -253,7 +267,8 @@ mod windows {
     }
 
     /// [path]'s size when it was opened and at most [max] of its bytes, read through the handle
-    /// whose own final path was judged, opened again for reading; or the answer that refuses it.
+    /// whose own final path was judged, opened again for reading and judged again; or the answer
+    /// that refuses it.
     fn read(max: u64, path: &str) -> Result<(u64, Vec<u8>), Answer> {
         let Some(folder) = account_folder() else {
             return Err(Answer::Refused {
@@ -261,40 +276,27 @@ mod windows {
                 folder: None,
             });
         };
-        let refused = |why| Answer::Refused {
-            why,
-            folder: Some(folder.named.clone()),
-        };
         // Before anything is opened: a device or raw path, or one typed outside the folder, is
         // never a file in it.
         if namespaced(path) {
-            return Err(refused(Why::Outside));
+            return Err(folder.refused(Why::Outside));
         }
         let full = full_path(path).map_err(Answer::Missing)?;
         if !folder.may_hold(&full) {
-            return Err(refused(Why::Outside));
+            return Err(folder.refused(Why::Outside));
         }
         // A link as the last name is followed, as on a Mac: what was opened is judged next.
         let judged = open(&verbatim(&full)).map_err(Answer::Missing)?;
         let handle = judged.as_raw_handle() as HANDLE;
         // A disk file or folder alone is named: naming a pipe may wait on it.
         if unsafe { GetFileType(handle) } != FILE_TYPE_DISK {
-            return Err(refused(Why::NotAFile));
+            return Err(folder.refused(Why::NotAFile));
         }
-        // Outside first, so nothing more is told of what is outside the folder.
-        match final_path(handle).map_err(Answer::Missing)? {
-            Some(named) if inside(&folder.named, &named) => {}
-            _ => return Err(refused(Why::Outside)),
-        }
-        let info = standard_info(handle).map_err(Answer::Missing)?;
-        if info.Directory != 0 {
-            return Err(refused(Why::NotAFile));
-        }
-        if info.NumberOfLinks != 1 {
-            return Err(refused(Why::Linked));
-        }
-        let size = info.EndOfFile as u64;
+        judge(&folder, handle)?;
         let file = reopen(handle).map_err(Answer::Missing)?;
+        // Again on the handle the bytes are read through, which keeps every name of the file in
+        // place: a name the first judgement saw may have gone since.
+        let size = judge(&folder, file.as_raw_handle() as HANDLE)?;
         // Into memory before anything is written: a read that fails midway answers `missing`,
         // never a short file.
         let mut bytes = Vec::with_capacity(size.min(max) as usize);
@@ -360,7 +362,78 @@ mod windows {
         }
     }
 
-    /// Shared for reading, writing and deletion, so no other program waits on a read.
+    /// [handle]'s file judged, the size it has when it passes. In this order, so nothing more is
+    /// told of what is outside the folder: its final path is inside the folder, else `outside`;
+    /// it is no folder, else `not_a_file`; it has one name, else `linked`; the file's own list of
+    /// its names, which no link on a path can change, holds exactly that one, in the folder; and
+    /// it is not being deleted.
+    fn judge(folder: &Folder, handle: HANDLE) -> Result<u64, Answer> {
+        match final_path(handle).map_err(Answer::Missing)? {
+            Some(named) if inside(&folder.named, &named) => {}
+            _ => return Err(folder.refused(Why::Outside)),
+        }
+        let info = standard_info(handle).map_err(Answer::Missing)?;
+        if info.Directory != 0 {
+            return Err(folder.refused(Why::NotAFile));
+        }
+        if info.NumberOfLinks != 1 {
+            return Err(folder.refused(Why::Linked));
+        }
+        let Some(parent) = only_name_parent(handle).map_err(Answer::Missing)? else {
+            return Err(folder.refused(Why::Linked));
+        };
+        // A name is in the folder when the folder holding it is the folder or inside it.
+        match folder_by_id(handle, parent).map_err(Answer::Missing)? {
+            Some(holder) if holder == folder.named || inside(&folder.named, &holder) => {}
+            _ => return Err(folder.refused(Why::Outside)),
+        }
+        if info.DeletePending != 0 {
+            return Err(Answer::Missing(ERROR_DELETE_PENDING));
+        }
+        Ok(info.EndOfFile as u64)
+    }
+
+    /// The id of the folder holding the one name [handle]'s file has, as the file lists its names
+    /// (`FileHardLinkInformation`); `None` when it lists more or fewer.
+    fn only_name_parent(handle: HANDLE) -> Result<Option<i64>, u32> {
+        // 4 KiB, aligned for the list: room for an entry with the longest name a folder holds.
+        let mut list = [0u64; 512];
+        let mut status: IO_STATUS_BLOCK = unsafe { std::mem::zeroed() };
+        let asked = unsafe {
+            NtQueryInformationFile(
+                handle,
+                &mut status,
+                list.as_mut_ptr().cast(),
+                size_of_val(&list) as u32,
+                FileHardLinkInformation,
+            )
+        };
+        // More entries than the room holds: more names than one.
+        if asked == STATUS_BUFFER_OVERFLOW {
+            return Ok(None);
+        }
+        if asked < 0 {
+            return Err(unsafe { RtlNtStatusToDosError(asked) });
+        }
+        let links = unsafe { &*list.as_ptr().cast::<FILE_LINKS_INFORMATION>() };
+        Ok((links.EntriesReturned == 1).then_some(links.Entry.ParentFileId))
+    }
+
+    /// The final path of the folder [id] names on [volume]'s drive, opened by that id alone.
+    fn folder_by_id(volume: HANDLE, id: i64) -> Result<Option<String>, u32> {
+        let id = FILE_ID_DESCRIPTOR {
+            dwSize: size_of::<FILE_ID_DESCRIPTOR>() as u32,
+            Type: FileIdType,
+            Anonymous: FILE_ID_DESCRIPTOR_0 { FileId: id },
+        };
+        // A folder opens with backup semantics alone.
+        let (rights, flags) = (FILE_READ_ATTRIBUTES, FILE_FLAG_BACKUP_SEMANTICS);
+        let opened = unsafe { OpenFileById(volume, &id, rights, SHARE, null(), flags) };
+        final_path(owned(opened)?.as_raw_handle() as HANDLE)
+    }
+
+    /// Shared for reading, writing and deletion: a handle opened only to be judged keeps no other
+    /// program from anything.
     const SHARE: u32 = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
 
     /// [path] opened to be judged: for its attributes alone. A folder opens too
@@ -383,9 +456,13 @@ mod windows {
     }
 
     /// The file [judged] holds, opened again from that handle to read its bytes: the same file,
-    /// with no backup semantics, so the account's own right to read it decides.
+    /// with no backup semantics, so the account's own right to read it decides. It shares no
+    /// deletion, so while it is held no name of the file can be removed or renamed and the name
+    /// it is judged by stays its own. So a file another program holds open with the right to
+    /// delete it answers `missing` (`ERROR_SHARING_VIOLATION`) until that program lets it go.
     fn reopen(judged: HANDLE) -> Result<OwnedHandle, u32> {
-        owned(unsafe { ReOpenFile(judged, GENERIC_READ, SHARE, FILE_FLAG_SEQUENTIAL_SCAN) })
+        let share = FILE_SHARE_READ | FILE_SHARE_WRITE;
+        owned(unsafe { ReOpenFile(judged, GENERIC_READ, share, FILE_FLAG_SEQUENTIAL_SCAN) })
     }
 
     fn owned(handle: HANDLE) -> Result<OwnedHandle, u32> {
@@ -689,6 +766,7 @@ mod tests {
             (32, "ERROR_SHARING_VIOLATION"),
             (33, "ERROR_LOCK_VIOLATION"),
             (123, "ERROR_INVALID_NAME"),
+            (303, "ERROR_DELETE_PENDING"),
             (1920, "ERROR_CANT_ACCESS_FILE"),
             (1921, "ERROR_CANT_RESOLVE_FILENAME"),
             (0, "0"),
