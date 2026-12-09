@@ -9,9 +9,10 @@ export function clockFrame(nowMs: number, offsetMin: number, h24: boolean): Cloc
   return { t: 'clock', epochS: Math.floor(nowMs / 1_000), offsetMin, h24 }
 }
 
-/** Minutes east of UTC at that moment, so a daylight-saving change is the offset of its own moment. */
+/** Minutes east of UTC at that moment, so a daylight-saving change is the offset of its own moment. Subtracted from 0,
+ *  not negated: negating UTC's 0 gives -0, which JSON writes as 0 and a strict comparison tells from it. */
 export function localOffsetMin(atMs: number): number {
-  return -new Date(atMs).getTimezoneOffset()
+  return 0 - new Date(atMs).getTimezoneOffset()
 }
 
 /** Whether the computer's locale writes 24-hour time. The `hour` option is required: without it `resolvedOptions()`

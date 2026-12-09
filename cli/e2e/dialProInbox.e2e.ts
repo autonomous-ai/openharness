@@ -13,6 +13,7 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
+import { localOffsetMin } from '../src/cable/dialClock.js'
 import { CLAUDE_PLUGIN_OFF, CLAUDE_RESTART } from '../src/cable/hosts/observed.js'
 import { LocalClient } from './harness/client.js'
 import { IsolatedDaemon, sourcesCli, until } from './harness/daemon.js'
@@ -133,7 +134,7 @@ describe('the Harness Pro\'s Inbox mode', () => {
     const welcome = await pro.next((m) => m.t === 'welcome', SEEN_MS, 'a welcome')
     const clock = await pro.next((m) => m.t === 'clock', SEEN_MS, 'a clock frame')
     expect(pro.messages.indexOf(clock)).toBeGreaterThan(pro.messages.indexOf(welcome))
-    expect(clock).toMatchObject({ t: 'clock', offsetMin: -new Date().getTimezoneOffset(), h24: expect.any(Boolean) })
+    expect(clock).toMatchObject({ t: 'clock', offsetMin: localOffsetMin(Date.now()), h24: expect.any(Boolean) })
     expect(Number.isInteger(clock.epochS)).toBe(true)
     expect(Math.abs((clock.epochS as number) - Date.now() / 1000)).toBeLessThanOrEqual(5)
     await until('the clock in the daemon\'s log', () => d.log().includes('cable: clock · session'), 30_000, 50)
