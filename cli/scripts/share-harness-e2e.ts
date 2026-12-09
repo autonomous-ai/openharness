@@ -19,13 +19,16 @@ import { recipientHandshake, type ObserverCipher } from '../src/sharing/crypto.j
 import { decodeTerminalLocal, encodeTerminalLocal, TerminalBinaryKind, type TerminalBinaryClear } from '../src/lib/terminalBinary.js'
 import { readDaemonRecord } from '../src/lib/daemonRecord.js'
 import { backendListeningPortIn } from '../src/testing/backendListeningPort.js'
+import { localDaemonFetch, notYet, openLocalDaemonWs } from '../src/testing/localDaemon.js'
 
 if (!process.env.HARNESS_SHARE_E2E_SERVICES) throw new Error('Set HARNESS_SHARE_E2E_SERVICES to disposable service URLs.')
 const exec = promisify(execFile), repo = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 // tsx by its path: the daemon passes its flags on to the processes it starts from its own folder, where a bare
 // `--import tsx` would not resolve.
 const loader = fileURLToPath(import.meta.resolve('tsx'))
-const root = await mkdtemp(join(tmpdir(), 'harness-share-e2e-'))
+// Short: each daemon's socket lies under it (`<root>/owner/data/daemon-<port>.sock`, 91 bytes under macOS's 48-character
+// TMPDIR), and a socket path has room for 96. The preload's guard names the same prefix.
+const root = await mkdtemp(join(tmpdir(), 'hshare-'))
 const services = JSON.parse(await readFile(process.env.HARNESS_SHARE_E2E_SERVICES, 'utf8'))
 const mongo = new URL(services.mongo), redis = new URL(services.redis)
 assert.equal(mongo.hostname, '127.0.0.1'); assert.equal(redis.hostname, '127.0.0.1')
@@ -51,11 +54,12 @@ async function freePort() {
   return port
 }
 // The port the daemon of `env` bound, from its own record on every attempt: a first start has none yet, and a start
-// again may write another.
+// again may write another. Its status is read over the daemon's socket: its TCP port wants the local credential.
 async function daemonPort(label: string, env: NodeJS.ProcessEnv) {
+  const daemon = localDaemonFetch(env.ADAPTER_DATA_DIR!, Number(env.PORT))
   let port: number | undefined
   await until(label, async () => (port = readDaemonRecord(env.ADAPTER_DATA_DIR!, Number(env.PORT))?.port) !== undefined
-    && fetch(`http://127.0.0.1:${port}/api/status`, { headers: { 'x-adapter-local': '1' }, signal: AbortSignal.timeout(5_000) }).then(r => r.json()).then((r: any) => r.connected === true).catch(() => false))
+    && daemon(`http://127.0.0.1:${port}/api/status`, { signal: AbortSignal.timeout(5_000) }).then(r => r.json()).then((r: any) => r.connected === true).catch(notYet))
   return port!
 }
 function run(name: string, cwd: string, args: string[], env: NodeJS.ProcessEnv) {
@@ -109,8 +113,8 @@ class Peer {
     ws.on('close', code => { this.closedCode = code; clearInterval(this.heartbeat) })
     this.heartbeat = setInterval(() => { if (this.stream) this.send('terminal_alive', { streamId: this.stream }) }, 5000)
   }
-  static async connect(port: number, machineId: string, shareId?: string) {
-    const peer = new Peer(new WebSocket(`ws://127.0.0.1:${port}/api/local-ws`))
+  static async connect(machine: { data: string; configuredPort: number }, machineId: string, shareId?: string) {
+    const peer = new Peer(openLocalDaemonWs(machine.data, machine.configuredPort))
     await new Promise<void>((resolve, reject) => { peer.ws.once('open', resolve); peer.ws.once('error', reject) })
     peer.send('machine_select', { machineId, localProtocolVersion: 1, ...(shareId ? { shareId } : {}) })
     await until('local peer admission', () => peer.frames.some(f => f.type === 'connected') || peer.closedCode !== undefined)
@@ -177,7 +181,7 @@ try {
   await writeFile(join(fixture, 'template/result.txt'), 'Sharing demo')
   const viewerPage = `<html><body style="margin:0;background:#152238;color:white;font:40px sans-serif"><h1 style="position:absolute;left:20px;top:20px;margin:0;font-size:36px">Live harness</h1><button style="position:absolute;left:20px;top:100px;width:200px;height:56px;font-size:24px" onclick="fetch('/event?click=1')">Click me</button><input aria-label="Viewer text" style="position:absolute;left:20px;top:180px;width:400px;height:56px;font-size:24px" oninput="fetch('/event?text='+encodeURIComponent(this.value))"><p id="clock" style="position:absolute;left:20px;top:250px"></p><script>setInterval(() => document.getElementById('clock').textContent=Date.now(), 200)</script></body></html>`
   await writeFile(join(fixture, 'viewer.mjs'), `#!${process.execPath}\nimport { createServer } from 'node:http';\nimport { appendFileSync } from 'node:fs';\ncreateServer((req, res) => { if (req.url.startsWith('/event?')) { appendFileSync(${JSON.stringify(join(root, 'viewer-events.log'))}, req.url + '\\n'); res.end('ok'); return; } res.setHeader('Content-Type', 'text/html'); res.end(${JSON.stringify(viewerPage)}); }).listen(Number(process.env.HARNESS_VIEWER_PORT), '127.0.0.1');\n`, { mode: 0o700 })
-  const machines: Array<{ machineId: string; port: number; env: NodeJS.ProcessEnv; child: ChildProcess; socket: string; workspace: string }> = []
+  const machines: Array<{ machineId: string; port: number; data: string; configuredPort: number; env: NodeJS.ProcessEnv; child: ChildProcess; socket: string; workspace: string }> = []
   for (const account of accounts.slice(0, 3)) {
     const folder = join(root, account.name), data = join(folder, 'data'), auth = join(folder, 'auth'), workspace = join(folder, 'project')
     for (const dir of [data, auth, workspace]) await mkdir(dir, { recursive: true })
@@ -204,10 +208,10 @@ try {
     if (account.name === 'owner') await exec(process.execPath, ['--import', 'tsx', 'src/cli.ts', 'dsh', 'install', fixture, '--link'], { cwd: join(repo, 'cli'), env, timeout: 30_000 })
     const child = run(account.name, join(repo, 'cli'), ['--import', loader, 'src/cli.ts', '__run'], env)
     const port = await daemonPort(`${account.name} daemon`, env)
-    machines.push({ machineId, port, env, child, socket, workspace })
+    machines.push({ machineId, port, data, configuredPort, env, child, socket, workspace })
   }
   const [host, kenMachine, diegoMachine] = machines
-  let owner = await Peer.connect(host.port, host.machineId)
+  let owner = await Peer.connect(host, host.machineId)
   const created = await owner.rpc('agent_create', { creationId: randomUUID(), engine: 'codex', cwd: host.workspace, dsh: 'fixture/sharing' })
   assert.equal(created.state, 'created', JSON.stringify(created)); const agentId = created.agent.id
   console.log('Created owner harness', agentId)
@@ -218,8 +222,9 @@ try {
   const workspaceCheck = process.env.HARNESS_WORKSPACE_BROWSER_CHECK
   if (workspaceCheck) {
     const password = `Fixture-only-${randomUUID()}`
-    const response = await fetch(`http://127.0.0.1:${host.port}/api/remote-password/set`, {
-      method: 'POST', headers: { 'content-type': 'application/json', 'x-adapter-local': '1' },
+    const daemon = localDaemonFetch(host.data, host.configuredPort)
+    const response = await daemon(`http://127.0.0.1:${host.port}/api/remote-password/set`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ password }),
     })
     assert.equal(response.status, 200, await response.text())
@@ -289,8 +294,8 @@ try {
   await browserCheck('denied')
   await invited.close()
   console.log('Account discovery verified; connecting observers')
-  let ken = await Peer.connect(kenMachine.port, host.machineId, kenShare)
-  const diego = await Peer.connect(diegoMachine.port, host.machineId, diegoShare)
+  let ken = await Peer.connect(kenMachine, host.machineId, kenShare)
+  const diego = await Peer.connect(diegoMachine, host.machineId, diegoShare)
   for (const peer of [ken, diego]) {
     const ready = await peer.open(agentId, 200, 100)
     assert.equal(ready.readOnly, true)
@@ -311,7 +316,7 @@ try {
   await until('viewer visibly updates', () => ken.frames.some(f => f.type === 'observer_viewer' && f.payload.data && f.payload.data !== firstImage))
   assert.equal((await owner.rpc('harness_share_list', { agentId })).shares.reduce((n: number, s: any) => n + s.watching, 0), 2)
   await ken.close()
-  ken = await Peer.connect(kenMachine.port, host.machineId, kenShare); await ken.open(agentId)
+  ken = await Peer.connect(kenMachine, host.machineId, kenShare); await ken.open(agentId)
   owner.input('reconnected-observer')
   await until('observer reconnect catches up', () => ken.text.includes('ECHO:reconnected-observer'))
   await owner.rpc('harness_share_remove', { agentId, id: kenShare })
@@ -320,17 +325,17 @@ try {
   owner.input('only-diego-now')
   await until('Diego continues while Ken loses access', () => diego.text.includes('ECHO:only-diego-now'))
   assert.ok(!ken.text.includes('only-diego-now'))
-  const denied = await Peer.connect(kenMachine.port, host.machineId, kenShare)
+  const denied = await Peer.connect(kenMachine, host.machineId, kenShare)
   assert.equal(denied.closedCode, 4403)
   await owner.close(); await stop(host.child)
   await until('owner disconnect is recoverable', () => diego.closedCode === 1012)
   await until('offline grant stays discoverable', async () => (await api(accounts[2], '/api/harness-shares')).body.data.machines[0]?.status === 'offline')
   host.child = run('owner-restarted', join(repo, 'cli'), ['--import', loader, 'src/cli.ts', '__run'], host.env)
   host.port = await daemonPort('owner restarted', host.env)
-  owner = await Peer.connect(host.port, host.machineId)
+  owner = await Peer.connect(host, host.machineId)
   assert.equal((await owner.rpc('harness_share_list', { agentId })).shares.length, 1)
   assert.equal((await owner.rpc('harness_share_comments', { agentId })).comments[0].text, 'Fixture collaboration')
-  const rejoined = await Peer.connect(diegoMachine.port, host.machineId, diegoShare); await rejoined.open(agentId)
+  const rejoined = await Peer.connect(diegoMachine, host.machineId, diegoShare); await rejoined.open(agentId)
   await owner.open(agentId); owner.input('after-daemon-restart')
   await until('durable permission reconnect', () => rejoined.text.includes('ECHO:after-daemon-restart'))
   await owner.rpc('harness_share_remove', { agentId, id: diegoShare })

@@ -5,7 +5,7 @@ const { basename, dirname } = require('node:path');
 const { realpathSync } = require('node:fs');
 const { syncBuiltinESMExports } = require('node:module');
 const root = realpathSync(process.env.HARNESS_SHARE_TEST_HOME || '');
-if (process.env.NODE_ENV !== 'test' || !basename(dirname(root)).startsWith('harness-share-e2e-')) {
+if (process.env.NODE_ENV !== 'test' || !basename(dirname(root)).startsWith('hshare-')) {
   throw new Error('Sharing fixture requires its own temporary home.');
 }
 os.homedir = () => root;
