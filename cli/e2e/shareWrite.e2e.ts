@@ -94,17 +94,24 @@ describe.skipIf(!process.env.HARNESS_E2E_SERVICES_DIR)('share with write permiss
     expect(spans[1]).toMatchObject({ end: 'taken', by: 'Alice Mac' })
 
     // 5. Switched to Can view, no expiry given: Bob loses the pane at once, the invitation keeps its expiry, and
-    // nothing Bob types or opens after reaches the pane.
+    // nothing Bob types or opens after reaches the pane. A second window of Bob's, open before the switch and holding no
+    // stream, is never told WRITE_REMOVED: its relay still sends a Take control, and the server or the owner refuses it.
+    const second = await LocalClient.connect(B.daemon, { tcp: true, machineId: A.machineId, shareId: share.id })
+    expect(second.frames.find(f => f.type === 'connected')?.payload?.readOnly).toBe(false)
     const revoked = closed(guest, taken.streamId)
     const switched = await A.client.request('harness_share_invite', { agentId, emails: [bob.email], permission: 'read' })
     expect(payloadOf(await revoked).code).toBe('WRITE_REMOVED')
     expect(switched.shares.find((s: { id: string }) => s.id === share.id)).toMatchObject({ permission: 'read', expiresAt: share.expiresAt })
     type(guest, taken.streamId, 1, 'echo after-read\r')
     expect(payloadOf(await open(guest, { agentId, takeover: true })).code).toBe('VIEW_ONLY')
+    expect(payloadOf(await open(second, { agentId, takeover: true })).code).toBe('VIEW_ONLY')
+    type(second, taken.streamId, 0, 'echo second-no\r')
     await A.client.turn(agentId, 'after the switch')
     await until('alice\'s turn in her pane', async () => (await A.daemon.capture(pane)).includes('after the switch'), 30_000, 200)
-    expect(await A.daemon.capture(pane)).not.toContain('after-read')
-    guest.close()
+    const after = await A.daemon.capture(pane)
+    expect(after).not.toContain('after-read')
+    expect(after).not.toContain('second-no')
+    guest.close(); second.close()
 
     // 6. Switched back to Can control: a new window of Bob's connects writable.
     await A.client.request('harness_share_invite', { agentId, emails: [bob.email], permission: 'write' })
