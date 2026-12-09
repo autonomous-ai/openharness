@@ -103,14 +103,51 @@ void main() {
     expect(agentsOf(next, 'full'), fullIds);
   });
 
-  test('a harness created for a full tab is made, kept out, and the attempt '
-      'carries why', () async {
+  test('a harness asked for a full tab is not made, and the form says why, '
+      'as on the desktop', () async {
+    final conn = _Conn();
+    final app = await deskApp(conn, opensTerminals: false, tabs: [fullTab()]);
+    addTearDown(app.dispose);
+
+    final error = await app.createAgent(
+      'm',
+      engine: 'claude',
+      folder: '/work',
+      deskTabId: 'full',
+    );
+    await pumpEventQueue();
+
+    expect(error, refusal);
+    expect(conn.asked, isNot(contains('agent_create')));
+    expect(agentsOf(app.deskTabs, 'full'), fullIds);
+    expect(deskApiOf(app).written, isEmpty);
+  });
+
+  test('nor is one made with the phone in a full tab', () async {
+    final conn = _Conn();
+    final app = await deskApp(conn, opensTerminals: false, tabs: [fullTab()]);
+    addTearDown(app.dispose);
+    app.noteDeskTab('full');
+
+    final error = await app.createAgent('m', engine: 'claude', folder: '/work');
+    await pumpEventQueue();
+
+    expect(error, refusal);
+    expect(conn.asked, isNot(contains('agent_create')));
+  });
+
+  test('a tab filled while the harness was being made: it is made, kept out, '
+      'and the attempt carries why', () async {
+    final conn = _Conn();
     final app = await deskApp(
-      _Conn(),
+      conn,
       opensTerminals: false,
-      tabs: [fullTab()],
+      tabs: [deskTab('full', 'Full', fullIds.sublist(1))],
     );
     addTearDown(app.dispose);
+    // Another computer adds the 20th while the machine starts this one.
+    conn.onCreate = () =>
+        app.addAgentToDeskTab('full', (machineId: 'm', agentId: fullIds.first));
     final attempt = AgentCreationAttempt();
 
     final error = await app.createAgent(
@@ -123,9 +160,10 @@ void main() {
     await pumpEventQueue();
 
     expect(error, isNull);
+    expect(conn.asked, contains('agent_create'));
     expect(attempt.deskRefusal, refusal);
-    expect(agentsOf(app.deskTabs, 'full'), fullIds);
-    expect(deskApiOf(app).written, isEmpty);
+    expect(agentsOf(app.deskTabs, 'full'), hasLength(deskMaxPanes));
+    expect(agentsOf(app.deskTabs, 'full'), isNot(contains('new')));
   });
 
   test(
@@ -226,22 +264,35 @@ void main() {
 
 /// A machine that starts the agent it is asked for, and answers everything else with nothing.
 class _Conn extends PagerConn {
+  /// The requests it was asked, by type.
+  final List<String> asked = [];
+
+  /// Run as the machine starts the agent, before it answers.
+  void Function()? onCreate;
+
   @override
   Future<Map<String, dynamic>> request(
     String type, {
     Map<String, dynamic> payload = const {},
     Duration timeout = const Duration(seconds: 20),
-  }) async => switch (type) {
-    'agent_create' || 'agent_create_status' => {
-      'creationId': payload['creationId'],
-      'state': 'created',
-      'agent': {
-        'id': 'new',
-        'name': 'new',
-        'engine': 'claude',
-        'terminal': {'available': true},
-      },
-    },
-    _ => {},
-  };
+  }) async {
+    asked.add(type);
+    if (type == 'agent_create') onCreate?.call();
+    return _answer(type, payload);
+  }
+
+  Map<String, dynamic> _answer(String type, Map<String, dynamic> payload) =>
+      switch (type) {
+        'agent_create' || 'agent_create_status' => {
+          'creationId': payload['creationId'],
+          'state': 'created',
+          'agent': {
+            'id': 'new',
+            'name': 'new',
+            'engine': 'claude',
+            'terminal': {'available': true},
+          },
+        },
+        _ => {},
+      };
 }
