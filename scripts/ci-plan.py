@@ -403,8 +403,8 @@ DEPENDS = {
                    "docs/research/2026-09-30-memory-extraction-cases.json"),
     # Its generators write (and its checks may compare) these outputs.
     # daemons/e2e/client.mjs and its test load their packages from cli/ (a path built from parts); daemons-checks
-    # installs them.
-    "daemons": ("backend/src/lib/daemonRoster.g.ts", "cli/package.json", "companions/src/companion/",
+    # installs them, and client.mjs loads cli/src/testing/localDaemon.ts with tsx (#4996).
+    "daemons": ("backend/src/lib/daemonRoster.g.ts", "cli/package.json", "cli/src/", "companions/src/companion/",
                 "desktop/assets/daemon-art/", "desktop/lib/daemons/illustrated_alignment.g.dart",
                 "desktop/lib/daemons/plates.g.dart",
                 "desktop/lib/daemons/roster.g.dart", "mobile/lib/daemons/plates.g.dart", "mobile/lib/daemons/roster.g.dart"),
@@ -500,8 +500,9 @@ PR_READS = {
                    "docs/research/2026-09-30-memory-extraction-cases.json"),
     # Its generators write (and its checks may compare) these outputs.
     # daemons/e2e/client.mjs and its test load their packages from cli/ (a path built from parts); daemons-checks
-    # installs them.
+    # installs them, and client.mjs loads cli/src/testing/localDaemon.ts with tsx (#4996).
     "daemons": ("backend/src/lib/daemonRoster.g.ts", "cli/package-lock.json", "cli/package.json",
+                "cli/src/testing/localDaemon.ts", "cli/src/testing/socketPathRoom.ts",
                 "companions/src/companion/plates/", "companions/src/companion/roster.g.ts", "desktop/assets/daemon-art/",
                 "desktop/lib/daemons/illustrated_alignment.g.dart", "desktop/lib/daemons/plates.g.dart",
                 "desktop/lib/daemons/roster.g.dart", "mobile/lib/daemons/plates.g.dart", "mobile/lib/daemons/roster.g.dart"),
