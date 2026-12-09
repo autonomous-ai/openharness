@@ -504,8 +504,8 @@ void main() {
   test('a name the desk would refuse is never sent', () async {
     await join();
 
-    // The backend takes 80 at most (`DESK_NAME_MAX`), and a refused write
-    // would stop this phone writing to the desk at all.
+    // The backend takes 80 at most (`DESK_NAME_MAX`), and would refuse every
+    // op in the write with it.
     desk.renameTab('t2', 'x' * (PhoneDesk.nameMaxLength + 1));
     desk.renameTab('t2', '   ');
     await pumpEventQueue();
