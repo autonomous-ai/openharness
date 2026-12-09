@@ -23,6 +23,7 @@ typedef struct {
 static call_t s_calls[8];
 static int s_ncalls;
 static int s_pad;   // what the fake pad reads back
+static esp_err_t s_config_err;   // what gpio_config returns
 
 static void record(call_t c)
 {
@@ -39,7 +40,7 @@ esp_err_t gpio_set_level(gpio_num_t gpio, uint32_t level)
 esp_err_t gpio_config(const gpio_config_t *cfg)
 {
     record((call_t){.kind = CALL_CONFIG, .cfg = *cfg});
-    return ESP_OK;
+    return s_config_err;
 }
 
 int gpio_get_level(gpio_num_t gpio)
@@ -71,6 +72,7 @@ static void reset(int pad)
     s_ncalls = 0;
     s_nlines = 0;
     s_pad = pad;
+    s_config_err = ESP_OK;
 }
 
 static void test_hold_sets_low_before_config(void)
@@ -107,7 +109,7 @@ static void test_hold_reads_the_pad_back(void)
 static void test_hold_amp_low_before_output(void)
 {
     reset(0);
-    board_max_hold_amp();
+    CHECK(board_max_hold_amp());
     CHECK(s_ncalls == 2);
     CHECK(s_calls[0].kind == CALL_SET_LEVEL);
     CHECK(s_calls[0].gpio == 53);
@@ -119,6 +121,16 @@ static void test_hold_amp_low_before_output(void)
     CHECK(s_calls[1].cfg.pull_down_en == GPIO_PULLDOWN_DISABLE);
     CHECK(s_calls[1].cfg.intr_type == GPIO_INTR_DISABLE);
     CHECK(s_nlines == 0);
+}
+
+// A pin that did not become an output is not holding the amplifier: the speaker is skipped (the Pro's #4851).
+static void test_hold_amp_config_failed(void)
+{
+    reset(0);
+    s_config_err = ESP_FAIL;
+    CHECK(!board_max_hold_amp());
+    CHECK(s_ncalls == 2);
+    CHECK(s_calls[1].kind == CALL_CONFIG);
 }
 
 static void test_describe_held(void)
@@ -143,6 +155,7 @@ int main(void)
     test_hold_sets_low_before_config();
     test_hold_reads_the_pad_back();
     test_hold_amp_low_before_output();
+    test_hold_amp_config_failed();
     test_describe_held();
     test_describe_not_held();
     printf("test_board_max: %d checks passed\n", checks);
