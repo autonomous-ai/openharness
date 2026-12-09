@@ -214,11 +214,15 @@ export class HarnessShareOwner {
     } else if (type === 'harness_share_invite') {
       const parsed = inviteSchema.safeParse(payload)
       if (!parsed.success) return { error: 'INVALID_INVITATION', detail: 'Enter valid email addresses and choose an expiry.' }
+      const { days, permission } = parsed.data
       for (const email of new Set(parsed.data.emails)) {
+        // A switch of permission is the invitation given again with no expiry: a live one keeps its own.
+        const live = days === undefined ? this.deps.grants.list(machineId, agentId)
+          .find(g => g.recipientEmail === email && Date.parse(g.expiresAt) > this.now()) : undefined
         this.deps.grants.invite({ machineId, agentId, recipientEmail: email,
           name: projectDisplayName(session), engine: session.engine,
-          ownerPublicKey: await this.ownerPublicKey(), permission: parsed.data.permission,
-          expiresAt: new Date(this.now() + (parsed.data.days ?? 30) * 86400_000).toISOString() })
+          ownerPublicKey: await this.ownerPublicKey(), permission,
+          expiresAt: live?.expiresAt ?? new Date(this.now() + (days ?? 30) * DAY).toISOString() })
       }
       await this.syncing
       await this.sync()
@@ -242,7 +246,7 @@ export class HarnessShareOwner {
     return { ...(this.deps.collaboration ? { link: link ? { id: link.id, visibility: link.visibility,
       pending: link.pending, error: link.error, url } : null, collaboration: true } : {}),
       shares: this.deps.grants.list(machineId, agentId).map(grant => ({
-      id: grant.id, email: grant.recipientEmail, expiresAt: grant.expiresAt,
+      id: grant.id, email: grant.recipientEmail, expiresAt: grant.expiresAt, permission: grant.permission,
       expired: Date.parse(grant.expiresAt) <= this.now(), pending: grant.pending, error: grant.publicationError,
       watching: [...this.observers.values()].filter(o => o.grant.agentId === agentId && o.grant.recipientEmail === grant.recipientEmail).length,
     })) }
@@ -311,15 +315,18 @@ export class HarnessShareOwner {
           const result = await this.deps.publish(grant.revoked ? 'DELETE' : 'PUT', `/api/harness-shares/${grant.id}`,
             grant.revoked ? undefined : { machineId: grant.machineId, agentId: grant.agentId,
               recipientEmail: grant.recipientEmail, name: grant.name, engine: grant.engine,
-              ownerPublicKey: grant.ownerPublicKey, expiresAt: grant.expiresAt })
+              ownerPublicKey: grant.ownerPublicKey, expiresAt: grant.expiresAt,
+              // A read invitation's body stays as it was, so an older backend still takes it.
+              ...(grant.permission === 'write' ? { permission: 'write' } : {}) })
           if (result.status >= 200 && result.status < 300 || grant.revoked && result.status === 404) {
-            // A revoke may have happened while this network request was in flight.
+            // A revoke, renewal or switch of permission may have happened while this network request was in flight.
             const current = this.deps.grants.all().find(g => g.id === grant.id)
-            if (current?.revoked === grant.revoked && current.expiresAt === grant.expiresAt) this.deps.grants.synced(grant.id)
+            if (current?.revoked === grant.revoked && current.expiresAt === grant.expiresAt
+              && current.permission === grant.permission) this.deps.grants.synced(grant.id)
           } else if (!grant.revoked && [400, 403, 409, 422].includes(result.status)) {
             const body = result.body as { error?: { message?: string }; message?: string }
             const current = this.deps.grants.all().find(g => g.id === grant.id)
-            if (current && !current.revoked && current.expiresAt === grant.expiresAt) {
+            if (current && !current.revoked && current.expiresAt === grant.expiresAt && current.permission === grant.permission) {
               this.deps.grants.failed(grant.id, body.error?.message || body.message || 'This invitation could not be shared. Remove it or add the email again to retry.')
             }
           }
