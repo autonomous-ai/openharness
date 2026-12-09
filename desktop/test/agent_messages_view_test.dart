@@ -322,6 +322,30 @@ void main() {
     );
   });
 
+  testWidgets('a long file name is cut, never its size', (tester) async {
+    await open(
+      tester,
+      () async => (
+        reached: true,
+        complete: true,
+        messages: [
+          _message(
+            'm0000001',
+            today,
+            file: AgentMessageFile(name: '${'n' * 146}.zip', size: 19293798),
+          ),
+        ],
+      ),
+    );
+    final line = tester.getRect(
+      find.byKey(const ValueKey('agent-message-file')),
+    );
+    final size = _drawn(tester, ' · 18.4 MB');
+    expect(size, isNotNull, reason: 'the size is drawn');
+    expect(size!.right, lessThanOrEqualTo(line.right));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('Esc closes', (tester) async {
     final opened = await open(
       tester,
