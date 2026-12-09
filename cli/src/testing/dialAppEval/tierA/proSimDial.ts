@@ -8,11 +8,12 @@
 import type { ChildProcess } from 'node:child_process'
 import { mkdirSync } from 'node:fs'
 import type { Socket } from 'node:net'
-import { join } from 'node:path'
+import { delimiter, join } from 'node:path'
 import { vi } from 'vitest'
 import type { CableFleetOptions } from '../../../cable/cableFleet.js'
 import { CableDecoder, CableType, encodeCableFrame } from '../../../cable/cableFrame.js'
 import { SWIPE_REST_MS, type CablePort } from '../../../cable/cableSession.js'
+import { SYSTEM_FOLDERS } from '../../testPath.js'
 import type { ProScreen, ProView, Seen } from '../types.js'
 import { LostFrames, type TierADial } from './dial.js'
 
@@ -271,8 +272,10 @@ export class ProSimDial implements TierADial {
     // The one process tier A starts (refuseProcesses.ts): its spec refuses node:child_process, so the actual one is used.
     const { spawn } = await vi.importActual<typeof import('node:child_process')>('node:child_process')
     if (this.closing) return
-    // PATH alone: a host's ASAN_OPTIONS or UBSAN_OPTIONS would change what the sim reports, and so the gate.
-    const child = spawn(this.opts.bin, [], { stdio: ['pipe', 'pipe', 'pipe'], env: { PATH: process.env.PATH } })
+    // PATH alone: a host's ASAN_OPTIONS or UBSAN_OPTIONS would change what the sim reports, and so the gate. The system's
+    // folders, not the process's: the world empties its PATH (world.ts), and the sanitizer runs its symbolizer (atos,
+    // llvm-symbolizer) by name to name a report's lines.
+    const child = spawn(this.opts.bin, [], { stdio: ['pipe', 'pipe', 'pipe'], env: { PATH: SYSTEM_FOLDERS.join(delimiter) } })
     this.child = child
     this.exited = new Promise((done) => {
       child.once('close', (code: number | null, signal: NodeJS.Signals | null) => {
