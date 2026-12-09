@@ -14,6 +14,7 @@ import { HARNESS_INSTRUCTIONS } from './agentAttribution.js'
 import { writeMachineMcp } from './machineMcp.js'
 import { missingHookScript } from '../engines/kit/notifyHooks.js'
 import type { NativeLaunch } from '../engines/nativeLaunch.js'
+import { WindowsLaunchRefused } from './windows/launch.js'
 
 const GRID: GridLaunchOverride = {
   networkId: 'grid-abc',
@@ -200,6 +201,15 @@ describe('buildLaunchOverrides — a relaunch comes back where the agent was', (
       .toMatchObject({ ok: false, error: 'TMUX_TOO_OLD_FOR_GRID', detail: expect.stringContaining('Team grid') })
     expect(await buildLaunchOverrides(deps({ writeGridConfigDir: async () => { throw new Error('disk full') } }).d, 'pi', { gridLaunch: GRID }, 'a'))
       .toMatchObject({ ok: false, error: 'GRID_CONFIG_FAILED', detail: expect.stringContaining('disk full') })
+  })
+
+  // Grok on a grid model never runs on Windows (#4938, #4945): a relaunch onto one is refused, not held, since a held
+  // relaunch (`unavailable`) is tried again for good.
+  it('refuses, not holds, a relaunch Windows cannot make', async () => {
+    const launch = { current: () => true, environment: { HOME: '/fixture/home' }, retain: () => true } as unknown as NativeLaunch
+    const publishConfig = async () => { throw new WindowsLaunchRefused('Grok on a grid model does not run on Windows.') }
+    expect(await buildLaunchOverrides(deps({ native: async () => ({ ok: true, launch }), publishConfig }).d, 'grok', { gridLaunch: GRID }, 'a'))
+      .toEqual({ ok: false, error: 'GRID_CONFIG_FAILED', detail: "could not write grok's grid configuration · Grok on a grid model does not run on Windows." })
   })
 
   it('validation refuses the same launches without writing anything', async () => {

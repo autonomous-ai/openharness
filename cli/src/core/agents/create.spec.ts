@@ -438,7 +438,7 @@ describe('creating an agent', () => {
   })
 
   // Grok on a grid model borrows a link Windows cannot hold (#4938, #4945): it never runs there, so the person reads
-  // that, not a wait.
+  // that, not a wait. No `unavailable`: a creation request holds an answer that names one, and tries it again for good.
   it('refuses Grok on a grid model on Windows in plain words', async () => {
     const launch = { current: () => true, environment: { HOME: root }, prepareHooks: async () => true, opencodeMajor: null, retain: () => true } as unknown as NativeLaunch
     const run = setup({ native: async () => ({ ok: true, launch }),
@@ -448,7 +448,7 @@ describe('creating an agent', () => {
           links: [{ name: 'sessions', target: '/fixture/grok/sessions' }] } } }),
     })
     expect(await run.create(request({ engine: 'grok', grid: { networkName: 'fixture' } }))).toEqual({ ok: false, error: 'GRID_CONFIG_FAILED',
-      detail: "could not write grok's grid configuration · Grok on a grid model does not run on Windows.", unavailable: 'native' })
+      detail: "could not write grok's grid configuration · Grok on a grid model does not run on Windows." })
     expect(createAndRegisterPane).not.toHaveBeenCalled()
   })
 
