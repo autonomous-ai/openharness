@@ -1135,6 +1135,41 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('a refresh that takes a row\'s Permission closes its menu', (
+    tester,
+  ) async {
+    var expired = false;
+    await show(
+      tester,
+      (_, _) async => {
+        'shares': [
+          person('ken@example.com', permission: 'write', expired: expired),
+        ],
+      },
+      size: const Size(1600, 900),
+    );
+    await field(tester, 'people');
+    await tester.tap(find.byKey(const ValueKey('share-choice-2')));
+    await tester.pumpAndSettle();
+    expect(find.text('Can view'), findsOneWidget);
+    // The row's value and the menu's choice.
+    expect(find.text('Can control'), findsNWidgets(2));
+    expired = true;
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    expect(find.text('Expired · add again to renew'), findsOneWidget);
+    // An open menu with no focus would no longer take the arrows.
+    expect(find.text('Can view'), findsNothing);
+    expect(find.text('Can control'), findsNothing);
+    final emails = tester.widget<TextField>(find.byType(TextField)).focusNode!;
+    expect(emails.hasFocus, isTrue);
+    await key(tester, LogicalKeyboardKey.arrowDown);
+    await tester.pumpAndSettle();
+    expect(emails.hasFocus, isFalse);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('an expired row offers no Permission', (tester) async {
     await show(
       tester,
