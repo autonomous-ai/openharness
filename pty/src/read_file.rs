@@ -261,8 +261,14 @@ mod windows {
         // A link as the last name is followed, as on a Mac: what was opened is judged next.
         let judged = open(&verbatim(&full)).map_err(Answer::Missing)?;
         let handle = judged.as_raw_handle() as HANDLE;
+        // A disk file or folder alone is named: naming a pipe may wait on it.
         if unsafe { GetFileType(handle) } != FILE_TYPE_DISK {
             return Err(refused(Why::NotAFile));
+        }
+        // Outside first, so nothing more is told of what is outside the folder.
+        match final_path(handle).map_err(Answer::Missing)? {
+            Some(named) if inside(&folder.named, &named) => {}
+            _ => return Err(refused(Why::Outside)),
         }
         let info = standard_info(handle).map_err(Answer::Missing)?;
         if info.Directory != 0 {
@@ -270,10 +276,6 @@ mod windows {
         }
         if info.NumberOfLinks != 1 {
             return Err(refused(Why::Linked));
-        }
-        match final_path(handle).map_err(Answer::Missing)? {
-            Some(named) if inside(&folder.named, &named) => {}
-            _ => return Err(refused(Why::Outside)),
         }
         let size = info.EndOfFile as u64;
         let file = reopen(handle).map_err(Answer::Missing)?;
