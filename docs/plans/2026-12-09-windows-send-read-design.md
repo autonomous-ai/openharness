@@ -77,9 +77,10 @@ back.
    Windows has no `/tmp` convention to keep.
 3. **Paths that cannot be a file in that folder are refused before anything is opened:** device and raw namespaces
    (`\\.\`, `\\?\`, `\??\`). The path is also made whole with `GetFullPathNameW` (string only) and must start
-   with the folder as typed or as its final path (A–Z folded), in the form typed or its long form (`GetLongPathNameW`,
-   only on the folder's own drive and only for the folder's own names), so a path typed through an 8.3 short name is
-   not refused where a Mac reads it. This is a pre-filter only, so an outside file is not opened; step 5 decides.
+   with the folder as typed or as its final path, each of the folder's names as given or in its 8.3 form (A–Z
+   folded), so a path typed through the folder's 8.3 short form is not refused where a Mac reads it. The 8.3 forms are
+   the folder's own (`GetShortPathNameW` of the folder), never looked up on the typed path, which a link could lead to
+   another computer. This is a pre-filter only, so nothing on a path outside is looked up or opened; step 5 decides.
 4. `<path>` is opened with `CreateFileW` for its attributes only, sharing read, write and delete, as `OPEN_EXISTING`,
    with `FILE_FLAG_BACKUP_SEMANTICS` so a folder can be judged too. A link as the last name is followed, as on a Mac,
    and what was opened is judged in step 5.

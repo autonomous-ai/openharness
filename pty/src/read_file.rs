@@ -146,26 +146,43 @@ pub fn block_entries(block: &[u16]) -> Option<Vec<String>> {
 /// name things as the disk keeps them, so they are compared as they are: in a folder whose names
 /// have case, `temp` beside `Temp` is another folder. A folder with no name holds nothing.
 pub fn inside(folder: &str, path: &str) -> bool {
-    begins(folder, path, |a, b| a == b)
-}
-
-/// [inside] for paths as typed, before anything is opened. Typed names may differ in case from
-/// the folder's for A-Z, so those are folded, and nothing else: a wider folding (Unicode's takes
-/// the Kelvin sign for `k`, which NTFS keeps apart) would take a folder beside the temporary one
-/// for it.
-pub fn typed_inside(folder: &str, _short: &str, path: &str) -> bool {
-    begins(folder, path, <[u8]>::eq_ignore_ascii_case)
-}
-
-/// Whether `folder`, its trailing separators dropped and not empty, begins `path` as [same]
-/// compares them, with a separator and a name after it.
-fn begins(folder: &str, path: &str, same: impl Fn(&[u8], &[u8]) -> bool) -> bool {
-    let folder = folder.trim_end_matches('\\').as_bytes();
-    let path = path.as_bytes();
+    let folder = folder.trim_end_matches('\\');
     !folder.is_empty()
         && path.len() > folder.len() + 1
-        && same(&path[..folder.len()], folder)
-        && path[folder.len()] == b'\\'
+        && path.starts_with(folder)
+        && path.as_bytes()[folder.len()] == b'\\'
+}
+
+/// [inside] for paths as typed, before anything is opened: each of the folder's names begins the
+/// path as the folder gives it or in its 8.3 form ([short], the same folder name for name, as
+/// `GetShortPathNameW` gives it), then a separator and a name. Only the folder's own names are
+/// compared, so nothing on a typed path is looked up before it is opened. Typed names may differ
+/// in case from the folder's for A-Z, so those are folded, and nothing else: a wider folding
+/// (Unicode's takes the Kelvin sign for `k`, which NTFS keeps apart) would take a folder beside
+/// the temporary one for it.
+pub fn typed_inside(folder: &str, short: &str, path: &str) -> bool {
+    fn names(folder: &str) -> Vec<&str> {
+        folder.trim_end_matches('\\').split('\\').collect()
+    }
+    let long = names(folder);
+    let mut short = names(short);
+    // A form that is not the folder's name for name adds none.
+    if short.len() != long.len() {
+        short.clone_from(&long);
+    }
+    let mut rest = path;
+    for (long, short) in long.iter().zip(&short) {
+        match rest.split_once('\\') {
+            Some((name, after))
+                if name.eq_ignore_ascii_case(long) || name.eq_ignore_ascii_case(short) =>
+            {
+                rest = after
+            }
+            _ => return false,
+        }
+    }
+    // A folder with no name holds nothing.
+    long != [""] && !rest.is_empty()
 }
 
 #[cfg(windows)]
@@ -186,7 +203,7 @@ mod windows {
         CreateFileW, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_SEQUENTIAL_SCAN, FILE_READ_ATTRIBUTES,
         FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_STANDARD_INFO, FILE_TYPE_DISK,
         FileStandardInfo, GetFileInformationByHandleEx, GetFileType, GetFinalPathNameByHandleW,
-        GetFullPathNameW, GetLongPathNameW, OPEN_EXISTING, ReOpenFile, SECURITY_IDENTIFICATION,
+        GetFullPathNameW, GetShortPathNameW, OPEN_EXISTING, ReOpenFile, SECURITY_IDENTIFICATION,
         SECURITY_SQOS_PRESENT, VOLUME_NAME_DOS,
     };
     use windows_sys::Win32::System::Environment::{
@@ -200,49 +217,42 @@ mod windows {
     };
     use crate::open_files::{MAX_PATH_UNITS, dos_path};
 
-    /// The account's temporary folder: as its `TEMP` gives it, made whole, and as Windows names it.
+    /// The account's temporary folder: as its `TEMP` gives it, made whole, and as Windows names it,
+    /// each also with its names in their 8.3 form ([short_path]).
     struct Folder {
         typed: String,
         named: String,
+        typed_short: String,
+        named_short: String,
     }
 
     impl Folder {
         /// Whether [full], a path made whole, may name a file in the folder: it is in no device or
-        /// raw namespace, and it begins with the folder as `TEMP` gives it or as Windows names it
-        /// ([typed_inside]), as typed or with those names in their long form. A check before the
-        /// open only, so a path outside is never opened; the opened file's own final path decides.
+        /// raw namespace, and it begins with the folder as `TEMP` gives it or as Windows names it,
+        /// each name as given or in its 8.3 form ([typed_inside]). A check before the open only, of
+        /// the folder's own names, so nothing on a path outside is looked up or opened; the opened
+        /// file's own final path decides.
         fn may_hold(&self, full: &str) -> bool {
-            let holds = |folder: &str| {
-                typed_inside(folder, folder, full)
-                    || long_head(folder, full).is_some_and(|long| typed_inside(folder, folder, &long))
-            };
-            !namespaced(full) && (holds(&self.typed) || holds(&self.named))
+            !namespaced(full)
+                && (typed_inside(&self.typed, &self.typed_short, full)
+                    || typed_inside(&self.named, &self.named_short, full))
         }
     }
 
-    /// [full] with its first names, as many as [folder] has, in their long form
-    /// (`GetLongPathNameW`) and the rest as typed: the folder typed in its 8.3 form, as a pane's
-    /// `TEMP` may give it, reads as the folder. Only on the folder's own drive, and only those
-    /// names are looked up in their folders: no other drive or computer is asked, and nothing
-    /// is opened. `None` on another drive, with no name past those, or when one is not there.
-    fn long_head(folder: &str, full: &str) -> Option<String> {
-        let folder = folder.trim_end_matches('\\');
-        let drive = folder.get(..3).filter(|drive| {
-            matches!(drive.as_bytes(), [letter, b':', b'\\'] if letter.is_ascii_alphabetic())
-        })?;
-        if !full.get(..3).is_some_and(|start| start.eq_ignore_ascii_case(drive)) {
-            return None;
-        }
-        let (end, _) = full.match_indices('\\').nth(folder.split('\\').count() - 1)?;
-        let head = wide(&verbatim(&full[..end]));
-        let mut long = vec![0u16; MAX_PATH_UNITS + 1];
-        let len = unsafe { GetLongPathNameW(head.as_ptr(), long.as_mut_ptr(), long.len() as u32) }
-            as usize;
-        // 0 when a name is not there; the length it needs when `long` is too small.
-        if len == 0 || len >= long.len() {
-            return None;
-        }
-        Some(dos_path(&long[..len])? + &full[end..])
+    /// [path] with each of its names in its 8.3 form where it has one (`GetShortPathNameW`, name
+    /// for name), so a pane whose `TEMP` gives that form reads as on a Mac; [path] itself when it
+    /// cannot be had. Asked of the account's folder alone, never of a path a command typed.
+    fn short_path(path: &str) -> String {
+        let long = wide(&verbatim(path));
+        let mut short = vec![0u16; MAX_PATH_UNITS + 1];
+        let len = unsafe {
+            GetShortPathNameW(long.as_ptr(), short.as_mut_ptr(), short.len() as u32)
+        } as usize;
+        // 0 when it fails; the length it needs when `short` is too small.
+        (len > 0 && len < short.len())
+            .then(|| dos_path(&short[..len]))
+            .flatten()
+            .unwrap_or_else(|| path.to_owned())
     }
 
     /// Write [path]'s answer on stdout: its size and at most [max] of its bytes, or why it is not
@@ -328,7 +338,13 @@ mod windows {
         // Through `\\?\`, so a folder named past 260 characters opens.
         let folder = open(&verbatim(&typed)).ok()?;
         let named = final_path(folder.as_raw_handle() as HANDLE).ok()??;
-        Some(Folder { typed, named })
+        let (typed_short, named_short) = (short_path(&typed), short_path(&named));
+        Some(Folder {
+            typed,
+            named,
+            typed_short,
+            named_short,
+        })
     }
 
     fn account_temp() -> Option<String> {
@@ -457,34 +473,26 @@ mod windows {
 
     #[cfg(test)]
     mod tests {
-        use windows_sys::Win32::Storage::FileSystem::GetShortPathNameW;
-
         use super::*;
-
-        /// [path] with each name in its 8.3 form where it has one.
-        fn short_path(path: &str) -> String {
-            let long = wide(path);
-            let mut short = vec![0u16; MAX_PATH_UNITS + 1];
-            let len = unsafe {
-                GetShortPathNameW(long.as_ptr(), short.as_mut_ptr(), short.len() as u32)
-            } as usize;
-            assert!(len > 0 && len < short.len(), "{}", std::io::Error::last_os_error());
-            String::from_utf16(&short[..len]).unwrap()
-        }
 
         /// An account whose `TEMP` is the long form, and a pane whose `TEMP` is the 8.3 form of
         /// the same folder (a runner's user folder has one): the pane's paths may be in it.
         #[test]
         fn a_path_through_the_folders_8_3_form_may_be_in_it() {
-            let named = account_folder().expect("the account's folder").named;
-            let folder = Folder {
-                typed: named.clone(),
-                named,
-            };
-            let short = short_path(&folder.named);
+            let account = account_folder().expect("the account's folder");
+            let short = short_path(&account.named);
             if std::env::var_os("CI").is_some() {
                 assert!(short.contains('~'), "{short} has no 8.3 name");
             }
+            assert_eq!(account.named_short, short);
+            // `TEMP` in the long form: the folder's own 8.3 names alone let the pane's paths in.
+            let named = account.named;
+            let folder = Folder {
+                typed: named.clone(),
+                typed_short: named.clone(),
+                named_short: short.clone(),
+                named,
+            };
             assert!(folder.may_hold(&format!(r"{short}\note.md")), "{short}");
             assert!(folder.may_hold(&format!(r"{short}\sub\note.md")), "{short}");
             // Its parent, a folder beside it and the folder itself are not in it.
