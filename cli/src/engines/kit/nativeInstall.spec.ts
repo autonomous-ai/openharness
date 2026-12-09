@@ -9,7 +9,7 @@ import { ENUMERATION_ATTEMPTS } from './nativeFiles.js'
 import { createNativeInstallations, NATIVE_INSTALL_WORKER } from './nativeInstall.js'
 
 const fixture = vi.hoisted(() => ({ failSync: false, argv: [] as string[], onSync: undefined as undefined | (() => number | void),
-  onDirectoryOpen: undefined as undefined | (() => void), onLstat: undefined as undefined | ((path: string) => void),
+  onDirectoryOpen: undefined as undefined | ((path: string) => void), onLstat: undefined as undefined | ((path: string) => void),
   frozen: new Map<string, Map<boolean, unknown>>() }))
 vi.mock('../../lib/engineLaunch.js', () => ({ buildEngineInstallationArgv: () => fixture.argv }))
 vi.mock('node:fs', async original => {
@@ -17,7 +17,7 @@ vi.mock('node:fs', async original => {
   return { ...actual,
     opendirSync: (...args: Parameters<typeof actual.opendirSync>) => {
       const directory = actual.opendirSync(...args)
-      fixture.onDirectoryOpen?.()
+      fixture.onDirectoryOpen?.(String(args[0]))
       return directory
     },
     lstatSync: ((...args: Parameters<typeof actual.lstatSync>) => {
@@ -559,4 +559,15 @@ it('holds an installation record added in the same tick as the history listing',
   expect(await controller().status('opencode', 'request', () => true))
     .toEqual({ complete: false, detail: 'Waiting to confirm current installation ownership.' })
   expect(added).toBe(true)
+})
+
+it('proves a history older than the racy window with its one listing', async () => {
+  await controller().ensure('opencode', recipe, environment, 'request', () => true)
+  complete()
+  // A history last changed more than the racy window ago: its stamp proves no record was added (#4924).
+  const past = new Date(Date.now() - 60_000), opened: string[] = []
+  utimesSync(directory, past, past)
+  fixture.onDirectoryOpen = path => { opened.push(path) }
+  expect(await controller().status('opencode', 'request', () => true)).toEqual({ complete: true })
+  expect(opened.filter(path => path === directory)).toHaveLength(1)
 })
