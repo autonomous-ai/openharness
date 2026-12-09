@@ -14,6 +14,7 @@ import {
 } from '../lib/desk.js'
 import { registerAuthMiddleware } from '../middlewares/authMiddleware.js'
 import { errorHandler } from '../middlewares/errorHandler.js'
+import { logger } from '../utils/logger.js'
 
 const user = { sub: 'u1', email: 'd@example.com', role: 'user', autonomousEnv: 'prod' as const }
 const tab = (id: string, panes: Array<[string, string]> = []): DeskTab =>
@@ -335,6 +336,25 @@ describe('desk routes', () => {
     const written = { ...tab('a', panesOf(20)), name: 'Team', layout: { presets: { '20': 'mainAndGrid' }, sizes: { '20:manual': tiles(20) } } }
     expect(res.json().data).toEqual({ revision: 2, tabs: [written] })
     expect(mocks.prisma.desk.updateMany).toHaveBeenCalledWith({ where: { userId: 'u1', revision: 1 }, data: { revision: 2, tabs: [written] } })
+  })
+
+  it('logs what a write dropped over the cap, once, as counts with no names or ids', async () => {
+    const info = vi.spyOn(logger, 'info').mockImplementation(() => {})
+    mocks.prisma.desk.findUnique.mockResolvedValue({ revision: 1, tabs: [tab('a', panesOf(20))] })
+    mocks.prisma.desk.updateMany.mockResolvedValueOnce({ count: 0 }).mockResolvedValue({ count: 1 })   // one lost race
+    expect((await post([
+      { op: 'pane.add', tabId: 'a', machineId: 'm2', agentId: 'one-too-many' },
+      { op: 'tab.layout', id: 'a', layout: { presets: { '2': 'rows', '21': 'auto' }, sizes: { '21:manual': tiles(21) } } },
+    ])).statusCode).toBe(200)
+    expect(info.mock.calls).toEqual([['desk write dropped what is over the cap', { panes: 1, layoutEntries: 2 }]])
+    // Nothing over the cap, nothing logged; a write that changes nothing still says what it dropped.
+    info.mockClear()
+    expect((await post([{ op: 'tab.rename', id: 'a', name: 'Team' }])).statusCode).toBe(200)
+    expect(info).not.toHaveBeenCalled()
+    mocks.prisma.desk.findUnique.mockResolvedValue({ revision: 2, tabs: [tab('a', panesOf(20))] })
+    expect((await post([{ op: 'pane.add', tabId: 'a', machineId: 'm2', agentId: 'one-too-many' }])).statusCode).toBe(200)
+    expect(info.mock.calls).toEqual([['desk write dropped what is over the cap', { panes: 1, layoutEntries: 0 }]])
+    info.mockRestore()
   })
 
   it('serves a stored 25-pane tab whole, without its layout over the cap, and writes it back whole', async () => {
