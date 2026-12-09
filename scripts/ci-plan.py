@@ -136,6 +136,7 @@ WINDOWS_SPECS = (
     "cli/src/core/handoffPublication.spec.ts", "cli/src/lib/agentHandoff.spec.ts", "cli/src/lib/handoffFiles.spec.ts",
     "cli/src/lib/handoffPublication.spec.ts", "cli/src/engines/kit/homeAdoption.spec.ts",
     "cli/src/engines/kit/homeCatalog.spec.ts", "cli/src/lib/engineHomes.spec.ts",
+    "cli/src/messages/files.windows.spec.ts",
     # The two real builds.
     "cli/src/lib/hostMove/hostMove.real.spec.ts", "cli/src/lib/ptyHost/drain.spec.ts",
     "cli/src/lib/windows/ptyInstall.windows.real.spec.ts", "cli/src/scripts/installPs1.spec.ts",
