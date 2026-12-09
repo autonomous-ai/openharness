@@ -1,6 +1,6 @@
 /**
- * The `harness` and `hn` launchers in the bin folder: repointing `harness` at the runtime it should run on,
- * and adding `hn` beside it on a machine installed before hn shipped.
+ * The `harness` and `hn` launchers in the bin folder: repointing `harness` at the runtime it should run on, giving it
+ * the line that starts Node on its own settings, and adding `hn` beside it on a machine installed before hn shipped.
  *
  * Its own module so the hn updater, which the core runs, can repair `hn` without loading the managed
  * runtimes' installer (runtimeInstall.ts), whose grid half is the models service's.
@@ -11,14 +11,15 @@ import { env } from '../config/env.js'
 import { errorKind } from './log.js'
 import { atomicWriteFile } from './secureState.js'
 
-/** The trailing `exec …` line, which is the only line any launcher we ship varies. */
+/** The trailing `exec …` line, which names the Node and the bundle. */
 const EXEC_LINE = /^exec .*$/m
 
 /**
- * The variables Node and its OpenSSL and libuv read as Node starts, each a setting of Node's own. Every `harness`
- * launcher starts the CLI without them, so the CLI runs on the settings its release chose, whatever command runs it:
- * the `unset` line below on macOS and Linux (install.sh, install-cli.sh, `ensureLauncher`), and `pty/src/command.rs`
- * on Windows, which launchers.spec.ts holds to this list. Kept: NODE_EXTRA_CA_CERTS, SSL_CERT_FILE and SSL_CERT_DIR,
+ * The variables Node, its ICU, OpenSSL, libuv and undici read as Node starts, each a setting of Node's own (read from
+ * Node 24's binary and its documentation). Every `harness` launcher starts the CLI without them, so the CLI runs on
+ * the settings its release chose, whatever command runs it: the `unset` line below on macOS and Linux (install.sh,
+ * install-cli.sh, `ensureLauncherLine`, `ensureLauncher`), and `pty/src/command.rs` on Windows, which
+ * launchers.spec.ts holds to this list. Kept: NODE_EXTRA_CA_CERTS, SSL_CERT_FILE and SSL_CERT_DIR,
  * which load no code and which sign-in behind a corporate proxy needs, as the daemon's start keeps them
  * (startEnvironment.ts).
  */
@@ -31,24 +32,60 @@ export const NODE_START_VARIABLES: readonly string[] = [
   'NODE_REPL_HISTORY', 'NODE_REPL_HISTORY_SIZE', 'NODE_REPL_MODE', 'NODE_NO_READLINE', 'NODE_INSPECT_RESUME_ON_START',
   'NODE_SKIP_PLATFORM_CHECK', 'NODE_TEST_CONTEXT', 'NODE_TEST_WORKER_ID', 'NODE_TLS_REJECT_UNAUTHORIZED',
   'NODE_USE_ENV_PROXY', 'NODE_USE_SYSTEM_CA',
-  'OPENSSL_CONF', 'OPENSSL_CONF_INCLUDE', 'OPENSSL_ENGINES', 'OPENSSL_MODULES',
-  'UV_THREADPOOL_SIZE', 'UV_USE_IO_URING',
+  'ICU_TIMEZONE_FILES_DIR', 'ICU_ENABLE_TENTATIVE_ERA',
+  'OPENSSL_CONF', 'OPENSSL_CONF_INCLUDE', 'OPENSSL_ENGINES', 'OPENSSL_MODULES', 'OPENSSL_armcap', 'OPENSSL_ia32cap',
+  'UV_THREADPOOL_SIZE', 'UV_USE_IO_URING', 'UNDICI_NO_WASM_SIMD',
 ]
 
 /** The line every `harness` launcher carries just before its exec. */
 export const LAUNCHER_UNSET_LINE = `unset ${NODE_START_VARIABLES.join(' ')}`
 
-/** That line as any release wrote it, its list longer or shorter, with its newline. */
-const UNSET_LINES = /^unset NODE_OPTIONS( [A-Z][A-Z0-9_]*)*\n/gm
+/** That line as any release wrote it, its list longer or shorter, with its newline. OpenSSL's names are part lower case. */
+const UNSET_LINES = /^unset NODE_OPTIONS( [A-Za-z][A-Za-z0-9_]*)*\n/gm
+
+/** [text] with the unset line just before [exec], which replaces its exec line, and an earlier list's line taken out. */
+const withUnsetLine = (text: string, exec: string): string =>
+  text.replace(UNSET_LINES, '').replace(EXEC_LINE, () => `${LAUNCHER_UNSET_LINE}\n${exec}`)
+
+/** Whether [exec] runs the bundle at [cli], quoted or not. */
+const runsCli = (exec: string, cli: string): boolean => exec.includes(cli) || exec.includes(shellQuote(cli))
+
+/**
+ * Gives the `harness` launcher that runs the installed bundle the unset line, its exec kept as it is. Run on every
+ * start of the installed CLI (cli.ts), so a launcher an earlier release wrote gets it at the next `harness` command,
+ * whatever Node it names and whether a master runs. A checkout or update canary never changes the real installation,
+ * and a launcher that is a link, or runs another bundle, is somebody's. Says whether it rewrote it.
+ */
+export function ensureLauncherLine(scriptPath: string): boolean {
+  // Windows' launcher is harness.exe, which clears them itself (pty/src/command.rs).
+  if (process.platform === 'win32') return false
+  try {
+    const cli = join(env.ADAPTER_CLI_DIR, 'cli.js')
+    if (realpathSync(scriptPath) !== realpathSync(cli)) return false
+    const launcher = join(env.HARNESS_BIN_DIR, 'harness')
+    if (!lstatSync(launcher).isFile()) return false
+    const current = readFileSync(launcher, 'utf8')
+    const exec = EXEC_LINE.exec(current)
+    if (!exec || !runsCli(exec[0], cli)) return false
+    const next = withUnsetLine(current, exec[0])
+    if (next === current) return false
+    // Flushed, as ensureLauncher's: a launcher a power cut emptied stops `harness` from starting until a reinstall.
+    return atomicWriteFile(launcher, next, 'cache', { mode: 0o755, durable: true })
+  } catch {
+    // A read-only bin dir or a launcher owned by another user must not stop the command the person ran.
+    return false
+  }
+}
 
 /**
  * Repoints the `harness` launcher at [node].
  *
  * Three launcher shapes have shipped — the public installer's two-liner, `install-cli.sh`'s, and its
  * `--no-updates` variant carrying a comment block and `ADAPTER_UPDATE_DISABLE=true`. All three end in
- * a single `exec … cli.js "$@"` line with everything else preamble, so replacing ONLY that line
- * handles all three and preserves a developer's pin for free: the interpreter is repaired, and the
- * promise that no release reaches that computer on its own is untouched. Says whether it rewrote it.
+ * a single `exec … cli.js "$@"` line with everything else preamble, so replacing only that line, and the
+ * unset line before it, handles all three and preserves a developer's pin for free: the interpreter is
+ * repaired, and the promise that no release reaches that computer on its own is untouched. Says whether
+ * it rewrote it.
  */
 export function ensureLauncher(node: string, log: (message: string) => void = () => {}): boolean {
   const launcher = join(env.HARNESS_BIN_DIR, 'harness')
@@ -60,10 +97,7 @@ export function ensureLauncher(node: string, log: (message: string) => void = ()
   // Only ever rewrite a launcher that runs OUR bundle. Anything else at this path belongs to somebody else.
   if (!exec || !exec[0].includes(cli)) return false
 
-  const line = `exec ${shellQuote(node)} ${shellQuote(cli)} "$@"`
-  // The unset line goes just before the exec, an earlier list's taken out: a launcher an earlier release wrote gets it
-  // here, at the master's next core start (nodeReferences.ts).
-  const next = current.replace(UNSET_LINES, '').replace(EXEC_LINE, () => `${LAUNCHER_UNSET_LINE}\n${line}`)
+  const next = withUnsetLine(current, `exec ${shellQuote(node)} ${shellQuote(cli)} "$@"`)
   if (next === current) return false
 
   try {
@@ -75,7 +109,8 @@ export function ensureLauncher(node: string, log: (message: string) => void = ()
     return false
   }
   // Not the launcher's path nor the Node's: both are under the person's home, and the master logs this line.
-  log(exec[0] === line ? '  ✓ updated bin/harness' : '  ✓ repointed bin/harness at the new Node')
+  const sameNode = exec[0].startsWith(`exec ${shellQuote(node)} `) || exec[0].startsWith(`exec "${node}" `)
+  log(sameNode ? '  ✓ updated bin/harness' : '  ✓ repointed bin/harness at the new Node')
   return true
 }
 
@@ -99,7 +134,7 @@ export function ensureHnLauncher(scriptPath: string): boolean {
     const launcher = join(env.HARNESS_BIN_DIR, 'harness')
     accessSync(launcher, constants.X_OK)
     const exec = EXEC_LINE.exec(readFileSync(launcher, 'utf8'))
-    if (!exec || !(exec[0].includes(cli) || exec[0].includes(shellQuote(cli)))) return false
+    if (!exec || !runsCli(exec[0], cli)) return false
 
     // Exclusive: another process or the person may have made hn meanwhile, and theirs stays.
     return atomicWriteFile(hn, `#!/bin/sh\nexec ${shellQuote(launcher)} tui "$@"\n`, 'cache', { exclusive: true, mode: 0o755 })
@@ -111,7 +146,7 @@ export function ensureHnLauncher(scriptPath: string): boolean {
 
 /** Lines a shipped `harness` launcher may carry before its exec: the shebang, comments, blanks, the `--no-updates`
  *  pin, and the unset line of any release. */
-const LAUNCHER_PREAMBLE = /^(#.*|ADAPTER_UPDATE_DISABLE=true(; export ADAPTER_UPDATE_DISABLE)?|export ADAPTER_UPDATE_DISABLE|unset NODE_OPTIONS( [A-Z][A-Z0-9_]*)*|\s*)$/
+const LAUNCHER_PREAMBLE = /^(#.*|ADAPTER_UPDATE_DISABLE=true(; export ADAPTER_UPDATE_DISABLE)?|export ADAPTER_UPDATE_DISABLE|unset NODE_OPTIONS( [A-Za-z][A-Za-z0-9_]*)*|\s*)$/
 
 /** A node word as the installers write it: bare `node` (the first dev installer), single-quoted, or double-quoted
  *  with nothing the shell would expand. */

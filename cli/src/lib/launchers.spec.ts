@@ -185,7 +185,7 @@ describe('the variables a launcher clears', () => {
   it('are the ones pty/src/command.rs clears', () => {
     const rust = readFileSync(join(process.cwd(), '..', 'pty', 'src', 'command.rs'), 'utf8')
     const list = /const NODE_START_VARIABLES: \[&str; \d+\] = \[([^\]]*)\]/.exec(rust)?.[1]
-    expect([...(list ?? '').matchAll(/"([A-Z0-9_]+)"/g)].map(match => match[1])).toEqual(NODE_START_VARIABLES)
+    expect([...(list ?? '').matchAll(/"([A-Za-z0-9_]+)"/g)].map(match => match[1])).toEqual(NODE_START_VARIABLES)
   })
 
   it('keep the three that add trust and load no code', () => {
@@ -253,7 +253,7 @@ describe('the launchers, written whole', () => {
     const lines: string[] = []
     expect(api.ensureLauncher('/n/node', (line) => lines.push(line))).toBe(true)
     expect(readFileSync(launcher, 'utf8')).toBe(shape(`${LAUNCHER_UNSET_LINE}\n`, cli).replace(/^exec .*$/m, `exec '/n/node' ${quote(cli)} "$@"`))
-    expect(lines).toHaveLength(1)
+    expect(lines).toEqual(['  ✓ updated bin/harness'])
     expect(api.ensureLauncher('/n/node')).toBe(false)
   })
 
@@ -268,6 +268,41 @@ describe('the launchers, written whole', () => {
     writeFileSync(launcher, `#!/bin/sh\nunset NODE_OPTIONS NODE_PATH\nexec '/n/node' ${quote(cli)} "$@"\n`)
     expect(api.ensureLauncher('/new/node')).toBe(true)
     expect(readFileSync(launcher, 'utf8')).toBe(`#!/bin/sh\n${LAUNCHER_UNSET_LINE}\nexec '/new/node' ${quote(cli)} "$@"\n`)
+  })
+
+  // Every installed CLI start (cli.ts): a launcher on a Node of its own, which ensureLauncher never repoints, gets it too.
+  it.each([
+    ['the public installer\'s', (line: string, cli: string) => `#!/bin/sh\n${line}exec '/usr/local/bin/node' ${quote(cli)} "$@"\n`],
+    ['the first dev installer\'s', (line: string, cli: string) => `#!/bin/sh\n${line}exec node "${cli}" "$@"\n`],
+    ['the pinned', (line: string, cli: string) => `#!/bin/sh\n# pinned\nADAPTER_UPDATE_DISABLE=true\nexport ADAPTER_UPDATE_DISABLE\n${line}exec "/n/node" "${cli}" "$@"\n`],
+  ])('ensureLauncherLine gives %s launcher the line, its exec as it was, once', (_shape, shape) => {
+    writeFileSync(launcher, shape('', cli))
+    expect(api.ensureLauncherLine(cli)).toBe(true)
+    expect(readFileSync(launcher, 'utf8')).toBe(shape(`${LAUNCHER_UNSET_LINE}\n`, cli))
+    expect(statSync(launcher).mode & 0o777).toBe(0o755)
+    expect(disk.events).toContain(`rename ${launcher}`)
+    expect(api.ensureLauncherLine(cli)).toBe(false)
+  })
+
+  it('ensureLauncherLine leaves the launcher alone for a checkout, another bundle, or a link', () => {
+    const two = `#!/bin/sh\nexec '/n/node' ${quote(cli)} "$@"\n`
+    writeFileSync(launcher, two)
+    const checkout = join(home, 'checkout.js')
+    writeFileSync(checkout, '// a checkout\'s bundle')
+    expect(api.ensureLauncherLine(checkout)).toBe(false)
+    expect(readFileSync(launcher, 'utf8')).toBe(two)
+
+    const other = `#!/bin/sh\nexec '/n/node' '/elsewhere/cli.js' "$@"\n`
+    writeFileSync(launcher, other)
+    expect(api.ensureLauncherLine(cli)).toBe(false)
+    expect(readFileSync(launcher, 'utf8')).toBe(other)
+
+    const target = join(home, 'own-harness')
+    writeFileSync(target, two)
+    unlinkSync(launcher)
+    symlinkSync(target, launcher)
+    expect(api.ensureLauncherLine(cli)).toBe(false)
+    expect(readFileSync(target, 'utf8')).toBe(two)
   })
 
   it('a file at the harness launcher\'s old temporary name is left alone', () => {

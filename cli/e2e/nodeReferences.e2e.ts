@@ -84,6 +84,15 @@ describe.skipIf(!copies)('the launcher follows the Node the daemon runs on', { t
     await until('the master to say so', () => d.log().includes('[node-runtime] ✓ repointed bin/harness at the new Node') || null, 30_000, 100)
   })
 
+  // A launcher no master repoints (a Node of its own, or no master) gets the line from the installed CLI's next command.
+  it('an installed CLI command gives an earlier launcher the line, its Node as it was', () => {
+    writeFileSync(launcher(), before(), { mode: 0o755 })
+    const home = join(scratch, 'home')
+    mkdirSync(home, { recursive: true })
+    execFileSync(node(), [join(cli(), 'cli.js'), 'version'], { env: { PATH: process.env.PATH, HOME: home, ...environment() }, stdio: 'pipe' })
+    expect(readFileSync(launcher(), 'utf8')).toBe(before().replace(/^exec /m, () => `${LAUNCHER_UNSET_LINE}\nexec `))
+  })
+
   it('a core with no master leaves the launcher as it is', async () => {
     await start(true)
     expect(readFileSync(launcher(), 'utf8')).toBe(before())
