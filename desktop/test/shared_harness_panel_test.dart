@@ -1238,6 +1238,22 @@ void main() {
       return (File('${folder.path}/$name')..writeAsBytesSync(bytes)).path;
     }
 
+    /// What the platform tells the drop package of a drag from Finder.
+    Future<void> dragEvent(WidgetTester tester, String method, Object args) =>
+        tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+          'desktop_drop',
+          const StandardMethodCodec().encodeMethodCall(
+            MethodCall(method, args),
+          ),
+          (_) {},
+        );
+
+    /// A drag from Finder comes in over [at].
+    Future<void> dragOver(WidgetTester tester, Offset at) async {
+      await dragEvent(tester, 'entered', <double>[at.dx, at.dy]);
+      await dragEvent(tester, 'updated', <double>[at.dx, at.dy]);
+    }
+
     /// [paths] dragged in from Finder and let go at [at], as the platform
     /// sends them: the drop package hands them to every enabled target whose
     /// box holds that point, drawn or not.
@@ -1246,16 +1262,8 @@ void main() {
       Offset at,
       List<String> paths,
     ) async {
-      const codec = StandardMethodCodec();
-      Future<void> platform(String method, Object arguments) =>
-          tester.binding.defaultBinaryMessenger.handlePlatformMessage(
-            'desktop_drop',
-            codec.encodeMethodCall(MethodCall(method, arguments)),
-            (_) {},
-          );
-      await platform('entered', <double>[at.dx, at.dy]);
-      await platform('updated', <double>[at.dx, at.dy]);
-      await platform('performOperation', paths);
+      await dragOver(tester, at);
+      await dragEvent(tester, 'performOperation', paths);
     }
 
     // Narrower than Comments beside the output, Comments take its place and
@@ -1291,6 +1299,62 @@ void main() {
       );
       final begin = daemon.framesOf('terminal_chunked_upload_begin').single;
       expect(begin, containsPair('filename', 'notes.txt'));
+      await finish(tester);
+    });
+
+    // The drop follows the terminal it delivers to, not the frame the grid
+    // last drew: a first open answered after the pane was drawn Live, the
+    // owner taking the terminal and Take control each change whether the
+    // guest types here, and none of them redraws the grid (#5035).
+    testWidgets('a write guest\'s drop follows whether it types', (
+      tester,
+    ) async {
+      /// Settles once [ready], and the frame after: a pane redraws for its
+      /// terminal on the next frame, before any drop can come.
+      Future<void> drawn(bool Function() ready) async {
+        await settle(tester, ready);
+        await tester.pump();
+      }
+
+      await startDaemon(tester, (_) => false);
+      daemon.holdOpens = true;
+      grant = grantOf('write');
+      await drawInGrid(tester);
+      await liveOn(tester, 0);
+      daemon.answerHeld();
+      await drawn(() => panel(tester).session.acceptsInput);
+      final shot = fileOnDisk('shot.png', _png);
+      final at = tester.getCenter(find.byType(TerminalPanel));
+      bool uploaded(int count) =>
+          daemon.framesOf('terminal_chunked_upload_begin').length == count &&
+          panel(tester).session.uploadProgress == null;
+
+      await dropAt(tester, at, [shot]);
+      await settle(tester, () => uploaded(1));
+      expect(daemon.sent.single.kind, TerminalBinaryKind.imagePaste);
+
+      // The owner's Mac takes it while a file is dragged over the pane: the
+      // pane stops offering the drop, and the file let go goes nowhere.
+      await dragOver(tester, at);
+      await tester.pump();
+      expect(find.text('Drop to attach'), findsOneWidget);
+      daemon.heldBy = {'kind': 'desktop', 'name': 'MacBook Pro'};
+      daemon.send(0, 'terminal_closed', {
+        'streamId': _GuestDaemon.streamId,
+        'code': 'TERMINAL_TAKEN_OVER',
+        'takenBy': daemon.heldBy,
+      });
+      await drawn(() => panel(tester).session.watching);
+      expect(find.text('Drop to attach'), findsNothing);
+      await dragEvent(tester, 'performOperation', [shot]);
+      await quiet(tester);
+      expect(daemon.framesOf('terminal_chunked_upload_begin'), hasLength(1));
+
+      // Take control: the guest types here again, and drops here again.
+      await tester.tap(takeControl);
+      await drawn(() => panel(tester).session.acceptsInput);
+      await dropAt(tester, at, [shot]);
+      await settle(tester, () => uploaded(2));
       await finish(tester);
     });
   });
