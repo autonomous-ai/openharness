@@ -252,7 +252,8 @@ void main() {
       await tester.pump(const Duration(milliseconds: 400));
     }
 
-    expect(find.text(refusal), findsOneWidget);
+    // Under the task, on the form: nothing was made.
+    expect(find.text('✗ $refusal'), findsOneWidget);
     expect(agentsOf(app.deskTabs, 'full'), fullIds);
     expect(deskApiOf(app).written, isEmpty);
 

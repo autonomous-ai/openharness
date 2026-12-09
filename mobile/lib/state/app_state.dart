@@ -253,8 +253,9 @@ class AgentCreationAttempt {
   /// list — a step nobody wants after naming a folder and an engine.
   String? get agentId => _agentId;
 
-  /// Why the started agent joined no tab — the tab it was for already holds
-  /// [deskMaxPanes] ([PhoneDesk.tabFullText]). The agent exists; the form says
+  /// Why the started agent joined no tab — the tab it was for filled up while
+  /// it was being made ([PhoneDesk.tabFullText]; a tab full before is refused
+  /// first, [PhoneDesk.refusalForNewAgent]). The agent exists; the form says
   /// this as it opens it.
   String? get deskRefusal => _deskRefusal;
   String? _deskRefusal;
@@ -7075,7 +7076,12 @@ class AppNotifier extends ChangeNotifier {
     // A status check must remain possible even if the destination closed or a
     // capability probe changed while the first create was already in flight.
     if (!creation.awaitingConfirmation) {
-      final placementError = _creationPlacementError(targetId);
+      final placementError =
+          _creationPlacementError(targetId) ??
+          _desk.refusalForNewAgent(
+            tabId: creation._deskTabId,
+            newTab: creation._newDeskTab,
+          );
       if (placementError != null) return placementError;
       if (choices['codexHome'] != null) {
         if (choices['engine'] != 'codex') {

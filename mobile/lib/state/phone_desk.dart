@@ -270,19 +270,36 @@ class PhoneDesk {
       createTabFor(agent, name: wantedName ?? name);
       return null;
     }
+    final (:tab, :picked) = _adoptingTab(tabId);
+    if (tab == null) return null;
+    // Before the write, so the notice it makes already has the phone in the tab.
+    if (picked) _activeTabId = tab.id;
+    return _add(tab, pane);
+  }
+
+  /// [tabFullText] when a harness asked for now would join a full tab
+  /// ([adopt] with the same [tabId] and [newTab]), for New Harness to refuse
+  /// before anything is made — the desktop's rule. Changes nothing.
+  String? refusalForNewAgent({String? tabId, bool newTab = false}) {
+    if (!_state.enabled || newTab || _newTabForNextAgent) return null;
+    final tab = _adoptingTab(tabId).tab;
+    return tab != null && tab.panes.length >= deskMaxPanes ? tabFullText : null;
+  }
+
+  /// The tab [adopt] puts an agent in: the one picked, when it is still on the
+  /// desk, else the one the phone is in.
+  ({DeskTab? tab, bool picked}) _adoptingTab(String? tabId) {
     final picked = tabId == null
         ? null
         : _state.synced.where((t) => t.id == tabId).firstOrNull;
+    if (picked != null) return (tab: picked, picked: true);
     final active = _activeTabId;
-    final tab =
-        picked ??
-        (active == null
-            ? null
-            : _state.synced.where((t) => t.id == active).firstOrNull);
-    if (tab == null) return null;
-    // Before the write, so the notice it makes already has the phone in the tab.
-    if (picked != null) _activeTabId = picked.id;
-    return _add(tab, pane);
+    return (
+      tab: active == null
+          ? null
+          : _state.synced.where((t) => t.id == active).firstOrNull,
+      picked: false,
+    );
   }
 
   /// A new tab holding [agent] alone, and the phone is in it from here.
