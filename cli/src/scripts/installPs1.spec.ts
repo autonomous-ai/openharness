@@ -38,10 +38,10 @@ describe('install.ps1, as written', () => {
 
   it('installs harness.exe, a program, as the harness command: no batch file re-parses the arguments', () => {
     expect(source).not.toMatch(/@echo off|%\*/i)
-    expect(source).toContain("$HarnessPtyFiles = @('harness-pty.exe', 'harness-launch.exe', 'harness.exe', 'conpty.dll', 'OpenConsole.exe', 'harness-serial.exe', 'harness-tui.exe')")
+    expect(source).toContain("$HarnessPtyFiles = @('harness-pty.exe', 'harness-launch.exe', 'harness.exe', 'conpty.dll', 'OpenConsole.exe', 'harness-serial.exe')")
     expect(source).toContain("$command = Join-Path $bin 'harness.exe'")
     // An earlier install's harness.cmd is removed, not left beside it.
-    expect(source).toContain("$old = Join-Path $bin 'harness.cmd'")
+    expect(source).toContain("foreach ($old in @('harness.cmd', 'hn.exe'))")
   })
 
   it('uses no command that module autoload must find: Get-FileHash is not recognized under a PowerShell 7 PSModulePath', () => {
@@ -433,7 +433,7 @@ describe.runIf(windows)('install.ps1 building blocks, in Windows PowerShell 5.1'
   it('names each terminal host file that is unsigned or signed by someone else, also under PowerShell 7\'s modules', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'harness-ps1-sig-'))
     scratch.push(dir)
-    const names = ['harness-pty.exe', 'harness-launch.exe', 'harness.exe', 'conpty.dll', 'OpenConsole.exe', 'harness-serial.exe', 'harness-tui.exe']
+    const names = ['harness-pty.exe', 'harness-launch.exe', 'harness.exe', 'conpty.dll', 'OpenConsole.exe', 'harness-serial.exe']
     for (const name of names) writeFileSync(join(dir, name), name)
     // Not programs at all: Windows reads no signature format there (UnknownError; an unsigned program is NotSigned).
     const unsigned = await ps(`Get-HarnessPtySignatureProblems '${dir}'`, {}, 'powershell7')
@@ -536,9 +536,9 @@ describe.runIf(windows)('install.ps1, installing for real from a local manifest'
     writeFileSync(join(dir, 'src', archiveRoot, 'node.exe'), readFileSync(process.execPath))
     spawnSync(tar, ['-a', '-cf', join(dir, 'node.zip'), '-C', join(dir, 'src'), archiveRoot])
     mkdirSync(join(dir, 'payload'))
-    for (const name of ['harness-pty.exe', 'harness-launch.exe', 'conpty.dll', 'OpenConsole.exe', 'harness-serial.exe', 'harness-tui.exe']) writeFileSync(join(dir, 'payload', name), name)
+    for (const name of ['harness-pty.exe', 'harness-launch.exe', 'conpty.dll', 'OpenConsole.exe', 'harness-serial.exe']) writeFileSync(join(dir, 'payload', name), name)
     writeFileSync(join(dir, 'payload', 'harness.exe'), Buffer.concat([harnessExe(), Buffer.from(overrides.exeSuffix ?? '')]))
-    spawnSync(tar, ['-a', '-cf', join(dir, 'pty.zip'), '-C', join(dir, 'payload'), 'harness-pty.exe', 'harness-launch.exe', 'harness.exe', 'conpty.dll', 'OpenConsole.exe', 'harness-serial.exe', 'harness-tui.exe'])
+    spawnSync(tar, ['-a', '-cf', join(dir, 'pty.zip'), '-C', join(dir, 'payload'), 'harness-pty.exe', 'harness-launch.exe', 'harness.exe', 'conpty.dll', 'OpenConsole.exe', 'harness-serial.exe'])
     writeFileSync(join(dir, 'cli.js'), [
       "import { existsSync } from 'node:fs'",
       'const a = process.argv.slice(2)',
@@ -1061,7 +1061,7 @@ describe.runIf(windows)('install.ps1, run again over a live install', { timeout:
     const ptyRoot = join(root, 'runtime', 'pty')
     for (const version of ['1.0.0', '2.0.0']) {
       mkdirSync(join(ptyRoot, version), { recursive: true })
-      for (const name of ['harness-pty.exe', 'harness-launch.exe', 'harness.exe', 'conpty.dll', 'OpenConsole.exe', 'harness-serial.exe', 'harness-tui.exe']) writeFileSync(join(ptyRoot, version, name), name)
+      for (const name of ['harness-pty.exe', 'harness-launch.exe', 'harness.exe', 'conpty.dll', 'OpenConsole.exe', 'harness-serial.exe']) writeFileSync(join(ptyRoot, version, name), name)
     }
     const marker = join(ptyRoot, 'pty-pending.json')
     writeFileSync(join(ptyRoot, 'current-pty'), '1.0.0\r\n')

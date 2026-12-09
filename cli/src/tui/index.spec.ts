@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { findTuiBinary, opensClient, platformKey, TUI_NOT_IN_PAYLOAD, TUI_NOT_ON_WINDOWS, tuiCommand } from './index.js'
+import { findTuiBinary, opensClient, platformKey, TUI_NOT_ON_WINDOWS, tuiCommand } from './index.js'
 import { harnessPath } from '../config/harnessHome.js'
 import { localDaemonStatus } from '../lib/daemonEndpoint.js'
 vi.mock('../lib/daemonEndpoint.js', () => ({ localDaemonStatus: vi.fn() }))
@@ -189,30 +189,4 @@ describe('harness tui launcher', () => {
     expect(localDaemonStatus).not.toHaveBeenCalled()
   })
 
-  it('says how to get it on a Windows install whose payload has none, and starts or downloads nothing', async () => {
-    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
-    const fetchMock = vi.fn()
-    vi.stubGlobal('fetch', fetchMock)
-    const none = { port: 19418, platform: 'win32' as const, find: () => null }
-    expect(await tuiCommand([], none)).toBe(1)
-    expect(await tuiCommand(['--install'], none)).toBe(1)
-    expect(errors.mock.calls.flat().join('\n')).toContain(TUI_NOT_IN_PAYLOAD)
-    expect(spawnSync).not.toHaveBeenCalled()
-    expect(fetchMock).not.toHaveBeenCalled()
-    expect(localDaemonStatus).not.toHaveBeenCalled()
-  })
-
-  it('runs the one in the payload on Windows, with nothing to download', async () => {
-    const logs = vi.spyOn(console, 'log').mockImplementation(() => {})
-    const fetchMock = vi.fn()
-    vi.stubGlobal('fetch', fetchMock)
-    const here = { port: 19418, platform: 'win32' as const, find: () => 'C:\\pty\\harness-tui.exe' }
-    expect(await tuiCommand(['--where'], here)).toBe(0)
-    expect(logs).toHaveBeenCalledWith('C:\\pty\\harness-tui.exe')
-    expect(await tuiCommand(['--install'], here)).toBe(0)
-    expect(fetchMock).not.toHaveBeenCalled()
-    vi.mocked(spawnSync).mockReturnValue({ status: 0 } as never)
-    expect(await tuiCommand(['--version'], here)).toBe(0)
-    expect(vi.mocked(spawnSync).mock.calls.at(-1)![0]).toBe('C:\\pty\\harness-tui.exe')
-  })
 })

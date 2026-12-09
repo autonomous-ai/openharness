@@ -674,10 +674,8 @@ def owners(path):
 
 
 def windows_docs(path):
-    """Docs and images in windows-e2e's folders: nothing windows.yml builds or runs reads them, but the notices the TUI
-    compiles in (tui/src/main.rs)."""
-    return (path.endswith((".md", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp"))
-            and path != "tui/THIRD_PARTY_NOTICES.md")
+    """Docs and images in windows-e2e's folders: nothing windows.yml builds or runs reads them."""
+    return path.endswith((".md", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp"))
 
 
 def windows_only(path):
@@ -697,13 +695,13 @@ def windows_only(path):
 
 def windows_e2e(path):
     """What windows-e2e tests: Windows-only code, cross-platform code with win32 branches that broke only on Windows
-    (#4513: the devices, the cable, the engines' hook scripts, the dial plugins), the TUI and the flasher windows.yml
-    runs, its specs with the modules they test, what its specs in cli/src/lib/windows/ run from outside it, the inbox
-    follower its install check runs, what starts an engine's command, the Store's pipe test with what it imports,
+    (#4513: the devices, the cable, the engines' hook scripts, the dial plugins), the flasher windows.yml runs, its
+    specs with the modules they test, what its specs in cli/src/lib/windows/ run from outside it, the inbox follower
+    its install check runs, what starts an engine's command, the Store's pipe test with what it imports,
     and the dial desk bundle dialWindowsTools.e2e.ts builds and runs, with the harness and the testing helpers it and
     windows.yml's e2e config run."""
     return windows_only(path) or not windows_docs(path) and (
-        path.startswith(("cli/src/lib/windows/", "cli/src/devices/", "cli/src/cable/", "cli/hook/", "tui/",
+        path.startswith(("cli/src/lib/windows/", "cli/src/devices/", "cli/src/cable/", "cli/hook/",
                          "website/src/app/flash-circle.ps1/", "cli/scripts/windows-dial-e2e/"))
         or re.match(r"plugins/harness-device[^/]*/", path) is not None
         or path in WINDOWS_SPEC_MODULES or path in WINDOWS_E2E_HARNESS_PATHS or path in WINDOWS_STORE_PIPE_PATHS

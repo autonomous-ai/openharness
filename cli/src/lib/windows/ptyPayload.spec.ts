@@ -190,12 +190,12 @@ describe('preparePtyPayload failure kinds', () => {
     expect(readdirSync(again.staging).sort()).toEqual([...PTY_PAYLOAD_FILES].sort())
   })
   // The terminal app is no longer on Windows (#5058): a payload without it is complete, and one an earlier release
-  // published, which still holds it, is taken too, so this CLI moves to a host published before it. Nothing else extra.
+  // published, which still holds it, is taken too, without it, so this CLI moves to a host published before it. Nothing
+  // else extra.
   it('takes a payload without harness-tui.exe, and an earlier one that still holds it, and refuses any other file', async () => {
     const without = PTY_PAYLOAD_FILES.filter((name) => name !== 'harness-tui.exe')
     expect(readdirSync((await run({}, without)).staging).sort()).toEqual([...without].sort())
-    const earlier = [...without, 'harness-tui.exe']
-    expect(readdirSync((await run({}, earlier)).staging).sort()).toEqual([...earlier].sort())
+    expect(readdirSync((await run({}, [...without, 'harness-tui.exe'])).staging).sort()).toEqual([...without].sort())
     const err = await run({}, [...without, 'other.exe']).catch((e) => e)
     expect(err).toBeInstanceOf(PtyPayloadRefused)
     expect(err.code).toBe('WRONG_FILES')
