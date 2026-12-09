@@ -73,12 +73,12 @@ def pkern(face, a, b):   # terminal.c pkern for two glyph indices of one face
 
 
 new = faces((habitat / 'focus_faces.c').read_text())
-assert len(new) == 8, sorted(new)
+assert len(new) == 9, sorted(new)
 KEPT_EXT_A = {0x102, 0x103, 0x110, 0x111, 0x128, 0x129, 0x168, 0x169,             # Vietnamese
               0x132, 0x133, 0x138, 0x13F, 0x140, 0x14A, 0x14B, 0x152, 0x153}     # no one-letter base (Inter has no U+0149)
 for name, face in new.items():
     assert face['count'] == len(face['codes']), name
-    if name.startswith('ht_lv_inter') and name != 'ht_lv_inter_bold_48':
+    if name.startswith('ht_lv_inter') and name not in ('ht_lv_inter_bold_48', 'ht_lv_inter_bold_30'):
         assert {c for c in face['codes'] if 0x100 <= c < 0x180} == KEPT_EXT_A, name
         assert set(range(0x20, 0x7F)) <= set(face['codes']), name                 # ASCII stays whole
         assert set(range(0x1EA0, 0x1EFA)) & set(face['codes']), name             # and Vietnamese's own block
@@ -92,4 +92,15 @@ assert word['rcnt'] <= glyphs and max(word['kr']) == word['rcnt'], word['rcnt']
 assert max(word['kl']) <= glyphs and len(word['kv']) == max(word['kl']) * word['rcnt'], len(word['kv'])
 WORD_KERN = [[0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0], [0, 0, 5, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0], [0, 3, -6, -6, 5, 5, 0], [0, 0, 0, 0, 0, 0, 0]]
 assert [[pkern(word, a, b) for b in range(glyphs)] for a in range(glyphs)] == WORD_KERN
+
+# The Needs you pill's count (#4940): Inter 4.1 Bold read in place from the Harness Pro's vendored file, cut to the
+# digits. No "+": the daemon holds 40 cards at most, so the count is never capped. The cut keeps the space, as the
+# wordmark's does, because the space's advance sets the face's width, which a run needs.
+count = new['ht_lv_inter_bold_30']
+assert count['codes'] == [32] + list(range(48, 58)), count['codes']
+assert 43 not in count['codes']
+assert 27 <= count['ascent'] <= 31, count['ascent']
+faces_script = (fw / 'scripts/gen_focus_faces.py').read_text()
+assert 'Inter-Bold.ttf' in faces_script
+assert '288316099b1e0a47a4716d159098005eef7c0066921f34e3200393dbdb01947f' in faces_script
 print('generated arrays are unique')
