@@ -202,6 +202,7 @@
 #define BADGE_Y 112
 #define BADGE 48
 #define BELL_DOT_Y 352     // the page dots under the bell
+#define BELL_DOT_Y4 340    // four of them: the fourth's wait ring ends at y 473, on the glass (PM decision (a))
 #define BELL_DOTS 4        // decision 9: at most four, around the page shown
 #define BELL_HIT_H 320
 
@@ -929,8 +930,9 @@ static void bell_column(ht_scene_t *s, const max_screen_t *screen, max_hits_t *h
         int first = screen->page - 1;
         if (first > pages - BELL_DOTS) first = pages - BELL_DOTS;
         if (first < 0) first = 0;
+        const int top = pages - first >= BELL_DOTS ? BELL_DOT_Y4 : BELL_DOT_Y;
         for (int p = first; p < pages && p < first + BELL_DOTS; p++)
-            page_dot(s, screen, p, BELL_DOT_Y + (p - first) * PAGE_DOT_STEP);
+            page_dot(s, screen, p, top + (p - first) * PAGE_DOT_STEP);
     }
     add_hit(hits, MAX_HIT_BELL, RIGHT_LINE_X + 2, 0, HT_WIDTH - RIGHT_LINE_X - 2, BELL_HIT_H, "");
 }
