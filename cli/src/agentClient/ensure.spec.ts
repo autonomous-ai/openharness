@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { EXIT } from './commands.js'
 import { AgentClientError, type Daemon, type Where } from './daemon.js'
-import { engineRuns, ensureCommand, gatewayHolds, SETTLE_MS, type EnsureDeps } from './ensure.js'
+import { engineRuns, ensureCommand, gatewayHolds, openclawProgram, SETTLE_MS, type EnsureDeps } from './ensure.js'
 import { Ledger, ledgerPath } from './ledger.js'
 import { ProgramRecords } from './program.js'
 import { signedOutForTest } from '../testing/agentSettings.js'
@@ -563,3 +563,18 @@ describe('gatewayHolds', () => {
     expect(await gatewayHolds('k', said(true, 'gateway call: unknown method').call)).toBeNull()
   })
 })
+
+// #5070: openclaw runs by its full path, found on PATH as Harness reads it; never a bare name a lookup could take from
+// the working folder. Windows' relative and network entries: localPath.spec.ts and the Windows real spec.
+describe('openclawProgram', () => {
+  it('is the full path of the openclaw on PATH, with the arguments as given; null when there is none', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'openclaw-'))
+    try {
+      const file = join(dir, 'openclaw')
+      writeFileSync(file, '#!/bin/sh\n'); chmodSync(file, 0o755)
+      expect(openclawProgram(['gateway', 'call'], { PATH: `rel:${dir}` })).toEqual({ file, args: ['gateway', 'call'] })
+      expect(openclawProgram(['x'], { PATH: tmpdir() })).toBeNull()
+    } finally { rmSync(dir, { recursive: true, force: true }) }
+  })
+})
+

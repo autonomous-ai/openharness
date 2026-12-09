@@ -77,9 +77,12 @@ describe('findGit on Windows', () => {
     const disk = windowsDisk('C:\\X\\git.exe', 'C:\\Program Files\\Git\\cmd\\git.exe', 'C:\\Users\\ana\\scoop\\shims\\git.exe')
     const env = { ...WINDOWS_ROOTS, PATH: 'C:\\Windows\\System32;C:\\X' }
     expect(await findGit({ platform: 'win32', env, isFile: disk.isFile })).toBe('C:\\X\\git.exe')
-    // A share's folder is the same wherever git runs.
+    // A share's folder on PATH is another computer's: skipped, never looked in (config/localPath.ts, #5070).
     const share = windowsDisk('\\\\server\\tools\\git.exe', 'C:\\Program Files\\Git\\cmd\\git.exe')
-    expect(await findGit({ platform: 'win32', env: { ...WINDOWS_ROOTS, PATH: '\\\\server\\tools' }, isFile: share.isFile })).toBe('\\\\server\\tools\\git.exe')
+    const looked: string[] = []
+    const isFile = (path: string) => { looked.push(path); return share.isFile(path) }
+    expect(await findGit({ platform: 'win32', env: { ...WINDOWS_ROOTS, PATH: '\\\\server\\tools' }, isFile })).toBe('C:\\Program Files\\Git\\cmd\\git.exe')
+    expect(looked.filter((path) => path.startsWith('\\\\'))).toEqual([])
   })
 
   it("with none on PATH: Program Files' cmd folder, then the per-user install's, then Scoop's shims", async () => {

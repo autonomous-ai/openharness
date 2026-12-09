@@ -2890,7 +2890,9 @@ describe('hook notify posts over the daemon\'s pipe on Windows (W1)', () => {
 
   // A Codex home on a share or a device would have the core open another computer's folder on every registration
   // (src/hookServer.ts hookFacts): the hook says only a drive's path, as the core takes one.
-  it('sends a Codex home on a drive, and none on a share, a device or no drive', async () => {
+  // A share or a device stops the hook before it reads anything (hook/notify.mjs offComputer, #5070); a home with no
+  // drive is sent without it.
+  it('sends a Codex home on a drive, none with no drive, and nothing at all for a share or a device', async () => {
     const { dataDir, token, id, socket, preload } = windowsData()
     const tcp = await collect()
     record(dataDir, tcp.port, { pipe: `\\\\.\\pipe\\harness-${id}`, pid: process.pid })
@@ -2901,9 +2903,9 @@ describe('hook notify posts over the daemon\'s pipe on Windows (W1)', () => {
       await run(tcp.port, dataDir, preload, { engine: 'codex', input: codex,
         env: { HARNESS_PANE: 'p1:%1', NODE_OPTIONS: `--import ${pathToFileURL(preload).href}`, CODEX_HOME: home } })
     }
-    expect(requests.map((request) => request.url)).toEqual(homes.map(() => '/api/hook/session-start'))
+    expect(requests.map((request) => request.url)).toEqual([0, 4, 5].map(() => '/api/hook/session-start'))
     expect(requests.map((request) => request.codexHome === undefined ? undefined : decodeURIComponent(String(request.codexHome))))
-      .toEqual([homes[0], undefined, undefined, undefined, undefined, undefined])
+      .toEqual([homes[0], undefined, undefined])
   }, hookCase(6))
 
   // NTFS gives the hook no owner to check (secureStateDirectory): a route record is read from inside the profile or the
