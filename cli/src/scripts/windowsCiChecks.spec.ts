@@ -203,6 +203,16 @@ Write-Output ([pscustomobject]@{ Count = $watch.Count; IsArray = ($watch -is [ar
       expect(notEnded).toContain(said ?? '$said')
     })
 
+    // taskkill /T can end harness ps and be refused a child (it then exits non-zero): that child runs on, so the
+    // "killed" line names taskkill's words too.
+    it('says what taskkill said when harness ps ended but taskkill failed for part of its tree', () => {
+      const lines = diagnosis.split('\n')
+      const said = (lines.find((line) => line.includes('taskkill.exe')) ?? '').match(/^\s*(\$\w+) = /)?.[1] ?? '$said'
+      const killed = lines.find((line) => line.includes('killed after 20 s')) ?? ''
+      expect(killed).toMatch(/\$LASTEXITCODE\b/)
+      expect(killed).toContain(said)
+    })
+
     /** Runs Show-Diagnosis under Windows PowerShell with nothing installed under [home] but what [harness] names. */
     const runDiagnosis = (home: string, harness: string) => {
       const script = `$root = '${home}'\n$harness = '${harness}'\n${diagnosis}\nShow-Diagnosis\nWrite-Output 'diagnosis done'`
