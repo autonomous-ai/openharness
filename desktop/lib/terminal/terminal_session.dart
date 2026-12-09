@@ -687,10 +687,12 @@ class TerminalSession extends ChangeNotifier {
             ? TerminalClientDescriptor.fromJson(payload['heldBy'])
             : null;
         _rewatchGeneration = null;
-        // The claim is spent here: from now on this session holds the lease,
-        // and every later open of its own rests on holding it rather than on a
-        // gesture nobody has made since. See [takeover].
-        if (!watching) takeover = false;
+        // The claim is spent here, whatever the answer: a controller holds the
+        // lease, and every later open of its own rests on holding it rather
+        // than on a gesture nobody has made since; a watcher took nothing, and
+        // a Take control pressed while this open was out is not carried into
+        // the next one. See [takeover].
+        takeover = false;
         _resyncTimer?.cancel();
         _resyncTimer = null;
         _heartbeatTick = 0;

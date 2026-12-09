@@ -53,15 +53,21 @@ class SharedTerminalWatch {
     _retry?.cancel();
     _retry = null;
     if (!seen || !_stopped) return;
-    if (canRetry()) unawaited(session.reopen());
+    _ask();
     _arm();
   }
 
   void _arm() {
     if (!_seen) return;
-    _retry ??= Timer.periodic(retryEvery, (_) {
-      if (canRetry()) unawaited(session.reopen());
-    });
+    _retry ??= Timer.periodic(retryEvery, (_) => _ask());
+  }
+
+  /// A retry is no gesture: it never takes the owner's terminal on the
+  /// strength of a Take control whose open was refused.
+  void _ask() {
+    if (!canRetry()) return;
+    session.takeover = false;
+    unawaited(session.reopen());
   }
 
   void _update() {

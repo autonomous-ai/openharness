@@ -226,6 +226,9 @@ class _SharedHarnessPanelState extends State<SharedHarnessPanel>
           _failure = null;
         });
         if (status == ConnectionStatus.connected) {
+          // A reconnect is no gesture: a Take control whose open the link
+          // lost does not take the owner's terminal now.
+          _terminal.takeover = false;
           unawaited(_terminal.reopen());
           unawaited(
             _connection.sendTerminalFrame('observer_viewer', {
