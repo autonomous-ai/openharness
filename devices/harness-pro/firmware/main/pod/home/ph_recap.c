@@ -2,7 +2,8 @@
 // recap is in a speech bubble (x 60, 600 wide, only as tall as its text: 28 px above and below, 34 at the sides, rows 46 px apart, at most 8)
 // wrapped to fit. Under it a tail (a 36 px square turned 45 degrees, 20 px inside the bubble, centred at x 126), then the "who" row: the agent's
 // pet (RELAX, REST when failed) in a 150 px box at x 16, its name (bold) to the right, centred on the pet. The whole group is centred vertically
-// (at least 40 px clear). The Needs you band (ph_band) hangs over it as on the room (#4933): the group's top stays PH_BAND_H + 40 down then.
+// (at least 40 px clear). The Needs you band (ph_band) hangs over it as on the room (#4933) and moves the header (the glue's tap-to-open
+// strip) down to PH_HEAD_END_BAND: the group's top stays HEAD_GAP under it then, as a centred 8-row group sits 6 px under the plain one.
 // 8 rows or fewer: no hit, no scroll of its own; a vertical drag scrolls the host's terminal pane (pod_glue's scroll sink). Longer (#4814): up to
 // 16 rows are kept, row 16 lighter and ending with an ellipsis when the text goes on; the bubble shows a window of 8 at the frame's scroll (px),
 // fades the edges that have more beyond (the Needs you letter's), and adds one drag-only POD_A_RECAP_TEXT hit carrying the scroll end, its id
@@ -23,7 +24,8 @@ enum { BG = PH_AGENT_BG, BX = 60, BW = 600, RAD = 34, PAD_X = 34, PAD_Y = 28, TE
        FADE = 28, SHOW = 4, BEYOND = PITCH - PAD_Y,   // as ph_need_letter: a row shows once SHOW px of it are in the window
        TAIL_CX = BX + 48 + 18, TAIL_OVER = 20, TAIL_HALF = 24, TAIL_DROP = 23,   // the diamond's half-diagonal 25.5, 2 px inside the edge
        ROW_GAP = 18,                        // bubble bottom to the who row: the 16 px the tail's box pokes + 2
-       ROW_H = 122, PET_X = 16, PET_SIDE = 150, PET_UP = 10, NAME_X = 160, NAME_MAX_X = 660, MARGIN_MIN = 40 };
+       ROW_H = 122, PET_X = 16, PET_SIDE = 150, PET_UP = 10, NAME_X = 160, NAME_MAX_X = 660, MARGIN_MIN = 40,
+       HEAD_GAP = 6 };                      // the header's bottom (POD_BAR_H 72) to a centred 8-row group's top (78)
 static const ht_pro_font_t *const FONT = &ph_rg_36;
 
 // The recap as one string: its sentences joined by spaces (all of them), cut mid-thought with "..." when the source was. With no recap
@@ -153,10 +155,11 @@ void ph_view_recap(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uin
     if (off > end) off = end;
     if (off < 0) off = 0;
 
-    // The group: bubble (28 + rows * 46 + 28), the tail's 16 px, 2 px, the who row (122); centred, 40 px clear at least, and as clear of
-    // the Needs you band while it shows (#4933): only a group of 8 rows (564 px) reaches that high, and it still ends 72 px above the bottom.
+    // The group: bubble (28 + rows * 46 + 28), the tail's 16 px, 2 px, the who row (122); centred, 40 px clear at least, and while the
+    // Needs you band shows (#4933) HEAD_GAP under the header it moves down, so no tap on the bubble opens the app instead of talking: only
+    // a group of 8 rows (564 px) reaches that high, and it still ends at 662, 58 px above the bottom.
     const int bh = 2 * PAD_Y + vis * PITCH, gh = bh + ROW_GAP + ROW_H,
-              top_min = MARGIN_MIN + (ph_band_count(nav, m, NULL) > 0 ? PH_BAND_H : 0);
+              top_min = ph_band_count(nav, m, NULL) > 0 ? PH_HEAD_END_BAND + HEAD_GAP : MARGIN_MIN;
     int by = (720 - gh) / 2;
     if (by < top_min) by = top_min;
     const int bb = by + bh, row_top = bb + ROW_GAP, wtop = by + PAD_Y, wbot = wtop + vis * PITCH;

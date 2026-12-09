@@ -320,7 +320,9 @@ static bool swipes(const pod_ui_t *u)
                  f->view == POD_V_TABS || f->view == POD_V_INBOX);   // Home pages, the Inbox goes back
 }
 // How far the header's bottom (#4844, POD_BAR_H without the band) moves down: it follows the room's name, which the Needs
-// you band on the glass moves from PH_NAME_CY to PH_NAME_CY_BAND. The header still starts at y 0.
+// you band on the glass moves from PH_NAME_CY to PH_NAME_CY_BAND. The header still starts at y 0. ph_recap keeps the
+// recap's bubble under that moved bottom, which it knows as PH_HEAD_END_BAND.
+_Static_assert(POD_BAR_H + PH_NAME_CY_BAND - PH_NAME_CY == PH_HEAD_END_BAND, "PH_HEAD_END_BAND is the header's bottom with the band");
 static int head_y(const pod_ui_t *u)
 {
     for (int i = 0; i < u->frame.hit_count; i++)
