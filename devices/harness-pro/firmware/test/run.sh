@@ -120,12 +120,19 @@ cable_obj() {   # cable_obj <limit-bytes> <source>...  (every frame capped at 1 
         cobjs+=("$o")
     done
 }
-cable_obj 1024 "$cable/pro_cable.c" "$cable/cable_json_guard.c" "$cable/cable_features.c" "$cable/cable_machines.c" \
-               "$cable/cable_scroll.c" "$cable/cable_frame.c" "$cable/hello_pace.c"
+cable_obj 1024 "$cable/cable_json_guard.c" "$cable/cable_features.c" "$cable/cable_machines.c" "$cable/cable_scroll.c" \
+               "$cable/cable_frame.c" "$cable/hello_pace.c"
 cc -std=c11 -D_DEFAULT_SOURCE -w -O1 -g -c -o "$out/cJSON.o" "$cjson/cJSON.c"
-cc "${cc_flags[@]}" -DHOST_ESP_LOG_HOOK -o "$out/test_pro_cable" "$here/test_pro_cable.c" "${cobjs[@]}" "$out/cJSON.o" \
-   -lpthread -lm
-"$out/test_pro_cable"
+# Twice: as the Pro builds pro_cable.c, and as the Max does (CABLE_SCREEN_MODES=0: no screen, clock or recents).
+for build in pro max; do
+    modes=()
+    if [[ "$build" == max ]]; then modes=(-DCABLE_SCREEN_MODES=0); fi
+    cc "${cc_flags[@]}" ${modes[@]+"${modes[@]}"} -DHOST_ESP_LOG_HOOK -Wframe-larger-than=1024 -c \
+       -o "$out/pro_cable_$build.o" "$cable/pro_cable.c"
+    cc "${cc_flags[@]}" ${modes[@]+"${modes[@]}"} -DHOST_ESP_LOG_HOOK -o "$out/test_pro_cable_$build" \
+       "$here/test_pro_cable.c" "$out/pro_cable_$build.o" "${cobjs[@]}" "$out/cJSON.o" -lpthread -lm
+    "$out/test_pro_cable_$build"
+done
 # hello_pace: when the hello task greets (on a host arrival, alone, in a session), on a fake clock.
 cc "${cc_flags[@]}" -o "$out/test_hello_pace" "$here/test_hello_pace.c" "$out/cable_hello_pace.o"
 "$out/test_hello_pace"
