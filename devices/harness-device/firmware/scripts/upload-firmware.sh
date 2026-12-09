@@ -199,6 +199,22 @@ fi
 
 [ -f "$BIN" ] || { echo "error: $BIN not found — build first (drop --no-build)" >&2; exit 1; }
 
+# A --no-build IMAGE MUST BE THE VERSION IT GOES OUT AS.
+#
+# --no-build publishes whatever $BUILD_DIR holds, and the manifest names $VER: a stale image left there (the
+# last release's, or a dev build) would go out to every dial under the next version, and fw_update.c compares
+# the offered version to the image's own. So the image's esp_app_desc_t.version must equal $VER, read the way
+# devices/harness-pro's check_image does (#5066, #5067): magic 0xABCD5432 at 0x20, version at 0x30. Checked
+# before any bucket call; a fresh build stamps $VER itself and is not checked.
+APP_VER_PY='import sys
+path,want=sys.argv[1:3]
+d=open(path,"rb").read()[0x20:0x50]
+got=d[0x10:].split(b"\0")[0].decode("ascii","replace") if d[:4]==b"\x32\x54\xcd\xab" else None
+if got!=want: sys.exit("abort: %s has %s, but %s is being published; build it (drop --no-build)" % (path, "no app description" if got is None else "app version "+got, want))'
+if [ "$DO_BUILD" -eq 0 ]; then
+  python3 -I -c "$APP_VER_PY" "$BIN" "$VER" || exit 1
+fi
+
 # --- Step 3: upload the .bin + merge the manifest ---
 GCS_PATH="${GCS_PATH:-harness/esp32/bin/${VER}.bin}"
 SHA="$(shasum -a 256 "$BIN" | awk '{print $1}')"
