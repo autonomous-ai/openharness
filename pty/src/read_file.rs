@@ -649,7 +649,8 @@ mod tests {
 
     #[test]
     fn inside_needs_the_folder_and_a_separator() {
-        let typed: fn(&str, &str) -> bool = |folder, path| typed_inside(folder, folder, path);
+        let typed: fn(&str, &str) -> bool =
+            |folder, path| typed_inside(folder, folder, path).is_some();
         for inside in [inside, typed] {
             assert!(inside(r"C:\Temp", r"C:\Temp\a"));
             // A folder given with a trailing separator is the same folder.
@@ -679,26 +680,27 @@ mod tests {
     fn typed_inside_folds_a_to_z_and_nothing_else() {
         let folder = r"C:\Users\RUNNERADMIN\AppData\Local\Temp";
         let path = r"c:\users\runneradmin\appdata\local\temp\note.md";
-        assert!(typed_inside(folder, folder, path));
+        assert!(typed_inside(folder, folder, path).is_some());
         // NTFS keeps the Kelvin sign apart from k: a folder named with it is another folder.
         let (folder, path) = (r"C:\Users\ken\Temp", "C:\\Users\\\u{212A}en\\Temp\\note.md");
-        assert!(!typed_inside(folder, folder, path));
+        assert!(typed_inside(folder, folder, path).is_none());
         let (folder, path) = (r"C:\Users\Đức\Temp", r"C:\Users\đức\Temp\x");
-        assert!(!typed_inside(folder, folder, path));
+        assert!(typed_inside(folder, folder, path).is_none());
     }
 
     /// Each of the folder's own names, as the disk keeps it or in its 8.3 form, in any mix: a pane
     /// whose `TEMP` gives the 8.3 form reads as on a Mac. No other name is taken for one of them.
+    /// The names below the folder are what is opened in it.
     #[test]
     fn typed_inside_takes_each_of_the_folders_names_in_its_8_3_form() {
         let (long, short) = (r"C:\Program Files\Long Name\Temp", r"C:\PROGRA~1\LONGNA~1\Temp");
-        for path in [
-            r"C:\Program Files\Long Name\Temp\note.md",
-            r"C:\PROGRA~1\LONGNA~1\Temp\note.md",
-            r"c:\progra~1\Long Name\temp\sub\note.md",
-            r"C:\Program Files\LONGNA~1\Temp\note.md",
+        for (path, below) in [
+            (r"C:\Program Files\Long Name\Temp\note.md", "note.md"),
+            (r"C:\PROGRA~1\LONGNA~1\Temp\note.md", "note.md"),
+            (r"c:\progra~1\Long Name\temp\sub\note.md", r"sub\note.md"),
+            (r"C:\Program Files\LONGNA~1\Temp\note.md", "note.md"),
         ] {
-            assert!(typed_inside(long, short, path), "{path}");
+            assert_eq!(typed_inside(long, short, path), Some(below), "{path}");
         }
         for path in [
             // One name's 8.3 form in another's place, the parent, a folder beside it, the folder.
@@ -708,12 +710,13 @@ mod tests {
             r"C:\PROGRA~1\LONGNA~1\Temp",
             r"C:\PROGRA~1\LONGNA~1\Temp\",
         ] {
-            assert!(!typed_inside(long, short, path), "{path}");
+            assert!(typed_inside(long, short, path).is_none(), "{path}");
         }
         // A form that is not the folder's name for name adds none.
         let other = r"C:\PROGRA~1\Temp";
-        assert!(!typed_inside(long, other, r"C:\PROGRA~1\Temp\note.md"));
-        assert!(typed_inside(long, other, r"C:\Program Files\Long Name\Temp\note.md"));
+        assert!(typed_inside(long, other, r"C:\PROGRA~1\Temp\note.md").is_none());
+        let typed = r"C:\Program Files\Long Name\Temp\note.md";
+        assert_eq!(typed_inside(long, other, typed), Some("note.md"));
     }
 
     /// The profile's path as Windows keeps it may differ in A-Z case from the names on the disk;
@@ -763,6 +766,68 @@ mod tests {
         ] {
             assert_eq!(drive(path), None, "{path:?}");
         }
+    }
+
+    /// The one path `read-file` opens by name is the root of the profile's drive in Windows' global
+    /// names, which no drive letter of a session's or a process's own can change.
+    #[test]
+    fn the_one_path_opened_by_name_is_the_drives_root_in_global_names() {
+        assert_eq!(global_root(r"C:\Users\ken").as_deref(), Some(r"\GLOBAL??\C:\"));
+        assert_eq!(global_root(r"d:\Users\Đức").as_deref(), Some(r"\GLOBAL??\d:\"));
+        for path in [
+            r"\\srv\share\ken",
+            r"\\?\C:\Users\ken",
+            r"\??\C:\Users\ken",
+            r"C:\",
+            "C:",
+        ] {
+            assert_eq!(global_root(path), None, "{path:?}");
+        }
+    }
+
+    /// The read opens one path by name, the drive's root in global names ([global_root]), and
+    /// every other name in a folder it holds open, one name at a time, or again from a handle or
+    /// an id it holds. Nothing in its code opens or looks up a name any other way. Its tests may,
+    /// to check it.
+    #[test]
+    fn the_read_opens_one_path_by_name_and_every_other_in_a_folder_it_holds_open() {
+        let (code, _tests) = include_str!("read_file.rs")
+            .split_once("#[cfg(test)]")
+            .expect("tests follow the code");
+        let code: Vec<&str> = code.lines().map(|line| line.split("//").next().unwrap()).collect();
+        let words: std::collections::HashSet<&str> = code
+            .iter()
+            .flat_map(|line| line.split(|c: char| !(c.is_alphanumeric() || c == '_')))
+            .collect();
+        for by_name in [
+            "CreateFileW",
+            "CreateFileA",
+            "CreateFile2",
+            "OpenFile",
+            "NtOpenFile",
+            "GetShortPathNameW",
+            "GetLongPathNameW",
+            "FindFirstFileW",
+            "FindFirstFileExW",
+            "GetFileAttributesW",
+            "GetFileAttributesExW",
+            "OpenOptions",
+            "open",
+            "metadata",
+            "symlink_metadata",
+            "canonicalize",
+            "read_dir",
+            "read_link",
+        ] {
+            assert!(!words.contains(by_name), "{by_name}");
+        }
+        let code: String = code.concat().split_whitespace().collect();
+        assert_eq!(code.matches("NtCreateFile(").count(), 1, "one call opens a name");
+        // `nt_open`: its own line, the drive's root, and names in a folder it holds open.
+        let root = code.matches("nt_open(None,&global_root(").count();
+        let in_folder = code.matches("nt_open(Some(").count();
+        assert_eq!(root, 1);
+        assert_eq!(code.matches("nt_open(").count(), 2 + in_folder);
     }
 
     /// A share's folder or a drive's root is never the account's, even named as expected.
