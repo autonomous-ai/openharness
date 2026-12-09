@@ -7,7 +7,8 @@ import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
-  formatSent, paneOwner, parseSendArgs, readMessageFile, readSendFile, SEND_USAGE, sendCommand, sendPane, type SendFileFs,
+  formatSent, paneOwner, parseSendArgs, readMessageFile, readSendFile, realInFolders, SEND_USAGE, sendCommand, sendPane,
+  type SendFileFs, type TempFolderOs,
 } from './command.js'
 import { MessageError } from './model.js'
 import { RefusedError, type MessagesLine, type Rpc, type RpcTarget } from './rpc.js'
@@ -214,6 +215,46 @@ describe('a message file', () => {
     writeFileSync(path, 'the long note')
     expect(refusal(() => readMessageFile(path, [temp], { ...real, fstatSync: () => statSync(join(temp, 'other')) }))).toEqual(notOne)
     expect(reads).toBe(0)
+  })
+})
+
+describe('the temporary folder, in any form of its path', () => {
+  // GitHub's Windows runners give TEMP by its 8.3 short name; the OS's own realpath names both forms by the long one.
+  const LONG = 'C:\\Users\\runneradmin\\AppData\\Local\\Temp'
+  const SHORT = 'C:\\Users\\RUNNER~1\\AppData\\Local\\Temp'
+  /** A realpath that knows only the paths it is given, as the OS knows only what is on disk. */
+  const realpath = (known: Record<string, string>) => (path: string): string => {
+    if (path in known) return known[path]!
+    throw Object.assign(new Error('no such file'), { code: 'ENOENT' })
+  }
+  const windows = (known: Record<string, string>): TempFolderOs => ({ platform: 'win32', realpath: realpath(known) })
+  const posix = (known: Record<string, string>): TempFolderOs => ({ platform: 'darwin', realpath: realpath(known) })
+
+  it('takes a file typed by the long name while the folder is given by the short one, and the reverse', () => {
+    const os = windows({ [SHORT]: LONG, [LONG]: LONG, [`${SHORT}\\note.md`]: `${LONG}\\note.md`, [`${LONG}\\note.md`]: `${LONG}\\note.md` })
+    expect(realInFolders(`${LONG}\\note.md`, [SHORT], os)).toBe(`${LONG}\\note.md`)
+    expect(realInFolders(`${SHORT}\\note.md`, [LONG], os)).toBe(`${LONG}\\note.md`)
+  })
+
+  it('takes another letter case on Windows, whose names have none, and not on macOS or Linux', () => {
+    const typed = 'c:\\users\\RUNNERADMIN\\appdata\\local\\temp\\note.md'
+    expect(realInFolders(typed, [LONG], windows({ [LONG]: LONG, [typed]: typed }))).toBe(typed)
+    expect(realInFolders('/TMP/note.md', ['/tmp'], posix({ '/tmp': '/tmp', '/TMP/note.md': '/TMP/note.md' }))).toBeNull()
+  })
+
+  it('refuses a folder whose name only begins with the folder\'s, and the folder itself', () => {
+    const os = windows({ 'C:\\Temp': 'C:\\Temp', 'C:\\Temp2\\note.md': 'C:\\Temp2\\note.md', 'c:\\temp2\\note.md': 'c:\\temp2\\note.md' })
+    for (const typed of ['C:\\Temp2\\note.md', 'c:\\temp2\\note.md', 'C:\\Temp']) expect(realInFolders(typed, ['C:\\Temp'], os), typed).toBeNull()
+    expect(realInFolders('/tmp2/note.md', ['/tmp'], posix({ '/tmp': '/tmp', '/tmp2/note.md': '/tmp2/note.md' }))).toBeNull()
+    // NTFS keeps the Kelvin sign apart from k: a folder named with it is another folder, beside the temporary one.
+    const beside = 'C:\\Users\\\u212Aen\\Temp\\note.md'
+    expect(realInFolders(beside, ['C:\\Users\\ken\\Temp'], windows({ 'C:\\Users\\ken\\Temp': 'C:\\Users\\ken\\Temp', [beside]: beside }))).toBeNull()
+  })
+
+  it('skips a folder that is not there and throws the OS\'s error for a file that is not', () => {
+    const os = windows({ [LONG]: LONG, [`${LONG}\\note.md`]: `${LONG}\\note.md` })
+    expect(realInFolders(`${LONG}\\note.md`, ['C:\\gone', LONG], os)).toBe(`${LONG}\\note.md`)
+    expect(() => realInFolders(`${LONG}\\missing`, [LONG], os)).toThrow(expect.objectContaining({ code: 'ENOENT' }))
   })
 })
 
