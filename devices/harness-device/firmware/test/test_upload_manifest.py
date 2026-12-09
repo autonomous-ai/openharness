@@ -67,7 +67,7 @@ if args[:3] == ['storage', 'objects', 'describe']:
     if gen is None:
         # gcloud names the object as its request URL does, '/' as %2F (googlecloudsdk api_lib/storage/errors.py).
         die('ERROR: (gcloud.storage.objects.describe) gs://fake/%s not found: 404.' % urllib.parse.quote(path, safe=''))
-    print(gen)
+    print(os.environ.get('FAKE_DESCRIBE_STDOUT', gen))
     sys.stderr.write(os.environ.get('FAKE_DESCRIBE_STDERR', ''))
     sys.exit(0)
 if args[:2] == ['storage', 'cp'] and len(pos) == 2:
@@ -256,6 +256,21 @@ class UploadCircle(unittest.TestCase):
                 self.assert_aborted_untouched((self.root / META).read_bytes(), self.gen(META),
                                               f'abort: cannot describe gs://fake/{META}',
                                               FAKE_FAIL_DESCRIBE=META, FAKE_DESCRIBE_ERROR=err)
+
+    def test_404_without_a_url_means_absent(self):
+        # gcloud's other not-found form, used when the error carries no request URL (api_lib/storage/errors.py).
+        err = f'ERROR: (gcloud.storage.objects.describe) HTTPError 404: No such object: fake/{META}'
+        self.assertEqual(self.run_upload(FAKE_FAIL_DESCRIBE=META, FAKE_DESCRIBE_ERROR=err), 0, self.out)
+        self.assertEqual(list(self.manifest()), ['commander'])
+        self.assertIn('--if-generation-match=0', self.writes_to(META)[0])
+
+    def test_describe_that_prints_no_generation_stops(self):  # (a)
+        # An empty generation would reach the write as --if-generation-match=, which gcloud drops as unset
+        # (request_config_factory.py), so the manifest would be overwritten with no precondition at all.
+        self.seed(META, {'harness-pro': {'version': '0.1.25'}})
+        self.assert_aborted_untouched((self.root / META).read_bytes(), self.gen(META),
+                                      f"abort: cannot describe gs://fake/{META}: generation '' is not a number",
+                                      FAKE_DESCRIBE_STDOUT='')
 
     def test_failed_manifest_download_stops(self):  # (a)
         self.seed(META, {'harness-pro': {'version': '0.1.25'}})
