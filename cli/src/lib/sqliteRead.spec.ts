@@ -38,6 +38,31 @@ describe('inlineSqlParams', () => {
   })
 })
 
+describe('builtinSqlite', () => {
+  // A Node that still announces the binding must not put that line in harness.log. Node 24.22.2 no longer announces
+  // it, which left the filter unrun in the core gate (#4982), so the warnings are emitted here.
+  it('drops only the SQLite ExperimentalWarning and hands every other warning on', async () => {
+    const original = process.listeners('warning')
+    const seen: string[] = []
+    process.removeAllListeners('warning')
+    process.on('warning', (warning) => seen.push(warning.message))
+    try {
+      overrideBuiltinSqlite(undefined)
+      builtinSqlite()
+      process.emitWarning('SQLite is an experimental feature and might change at any time', 'ExperimentalWarning')
+      // Of the same kind, so a filter that dropped every ExperimentalWarning would fail here.
+      process.emitWarning('Some other feature is experimental', 'ExperimentalWarning')
+      // emitWarning emits on the next tick.
+      await new Promise((resolve) => setImmediate(resolve))
+      expect(seen).toEqual(['Some other feature is experimental'])
+    } finally {
+      process.removeAllListeners('warning')
+      for (const listener of original) process.on('warning', listener)
+      overrideBuiltinSqlite(undefined)
+    }
+  })
+})
+
 // The CLI seeds the fixture store, so both paths need it; the built-in path additionally needs this
 // Node to carry node:sqlite (the installers' Node does; CI's may not).
 const withCli = hasCli ? describe : describe.skip
