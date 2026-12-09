@@ -151,12 +151,21 @@ describe('the Harness Pro\'s Inbox mode', () => {
     a.type('first prompt')
     const items = await firstInRecents(pro, a, since)
     expect(items[0]).toEqual({ id: a.id, name: 'fix-login', engine: 'claude', host: 'ghostty', state: expect.any(String), ageS: expect.any(Number) })
+    // An agent active after that prompt, which nobody prompted: by last activity alone it would lead, so only the prompt
+    // keeps a in front of it.
+    await a.idle(d)
+    since = pro.messages.length
+    const c = await startOutside(d, 'rename-docs')
+    const withC = await until('rename-docs in Recents', () =>
+      recentsFrames(pro, since).find((each) => each.some((item) => item.id === c.id)), SEEN_MS, 100)
+    expect(withC.map((item) => item.id).slice(0, 3)).toEqual([a.id, c.id, b.id])
     since = pro.messages.length
     b.type('second prompt')
-    expect((await firstInRecents(pro, b, since)).map((item) => item.id).slice(0, 2)).toEqual([b.id, a.id])
+    expect((await firstInRecents(pro, b, since)).map((item) => item.id).slice(0, 3)).toEqual([b.id, a.id, c.id])
     // Counts only: the log holds no agent's id or name and none of the prompts.
     expect(d.log()).toMatch(/cable: recents · \d+ items · \d+ B/)
-    for (const said of [a.id, b.id, a.sessionId, b.sessionId, 'fix-login', 'add-search', 'first prompt', 'second prompt']) {
+    for (const said of [a.id, b.id, c.id, a.sessionId, b.sessionId, c.sessionId, 'fix-login', 'add-search', 'rename-docs',
+      'first prompt', 'second prompt']) {
       expect(d.log().split('\n').filter((line) => line.includes('recents') && line.includes(said))).toEqual([])
     }
   })
