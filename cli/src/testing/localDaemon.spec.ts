@@ -2,7 +2,7 @@
  * The scripts read their daemon over its TCP port with no credential, and since audit H1 the daemon answers there only a
  * cut-down status and a 401 (#4989). The helper reaches it over its socket, and says at once when it was not reached
  * there. A fake daemon answers as hookServer.ts and localWsServer.ts do: the whole status over its socket, the cut-down
- * one and 401s over TCP.
+ * one and 401s over TCP, and a 403 to a write without the local API's CSRF header, which the socket asks for too.
  */
 import { once } from 'node:events'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -66,8 +66,9 @@ async function daemon(): Promise<{ data: string; port: number; tcpHeard: () => n
     const chunks: Buffer[] = []
     req.on('data', (chunk: Buffer) => chunks.push(chunk))
     req.on('end', () => {
-      if (req.method === 'GET' && req.url === '/api/status') json(res, 200, { connected: true, discoveryReady: true, machineId: 'm1', version: '9.9.9', pid: 1 })
-      else if (req.method === 'POST' && req.url === '/api/revoke') json(res, 200, JSON.parse(Buffer.concat(chunks).toString('utf8')))
+      if (req.method !== 'GET' && req.method !== 'HEAD' && req.headers['x-adapter-local'] !== '1') json(res, 403, { error: 'FORBIDDEN' })
+      else if (req.method === 'GET' && req.url === '/api/status') json(res, 200, { connected: true, discoveryReady: true, machineId: 'm1', version: '9.9.9', pid: 1 })
+      else if (req.method === 'POST' && req.url === '/api/revoke' && req.headers['content-type'] === 'application/json') json(res, 200, JSON.parse(Buffer.concat(chunks).toString('utf8')))
       else json(res, 404, { error: 'NOT_FOUND' })
     })
   })
@@ -106,13 +107,23 @@ describe.skipIf(process.platform === 'win32')('localDaemon: scripts reach their 
     expect(tcpHeard()).toBe(0)
   })
 
-  it('its POST reaches the daemon', async () => {
+  it('its POST reaches the daemon, past the CSRF gate, with the caller\'s headers', async () => {
     const { data, port } = await daemon()
-    const answer = await localDaemonFetch(data, port)(`http://127.0.0.1:${port}/api/revoke`, {
-      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: 'f1' }),
-    })
-    expect(answer.status).toBe(200)
-    expect(await answer.json()).toEqual({ id: 'f1' })
+    const api = localDaemonFetch(data, port)
+    const url = `http://127.0.0.1:${port}/api/revoke`
+    const body = JSON.stringify({ id: 'f1' })
+    const type = 'application/json'
+    const asked = [
+      () => api(url, { method: 'POST', headers: { 'content-type': type }, body }),
+      () => api(url, { method: 'POST', headers: [['content-type', type]], body }),
+      () => api(url, { method: 'POST', headers: new Headers({ 'content-type': type }), body }),
+      () => api(new Request(url, { method: 'POST', headers: { 'content-type': type }, body })),
+    ]
+    for (const ask of asked) {
+      const answer = await ask()
+      expect(answer.status).toBe(200)
+      expect(await answer.json()).toEqual({ id: 'f1' })
+    }
   })
 
   it('its WebSocket opens and takes the first frame', async () => {
