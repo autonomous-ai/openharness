@@ -63,6 +63,9 @@ export interface ShareOwnerDeps {
 export class HarnessShareOwner {
   private readonly observers = new Map<string, Observer>()
   private readonly viewers = new Map<string, () => void>()
+  /** Invitations a revoke has taken Can control from ahead of its turn in the controls' queue, each with how many such
+   *  revokes still wait (`manage`). */
+  private readonly withdrawn = new Map<string, number>()
   private readonly streams: ObserverStreams
   /** Write guests' streams, on the tool connection; read guests never reach it. */
   private readonly guests: GuestStreams
@@ -120,10 +123,10 @@ export class HarnessShareOwner {
       && !!this.deps.resolveAgent(observer.grant.agentId)
   }
   /** Whether an observer still authorized may type: its own invitation, as the store holds it at this moment, is Can
-   *  control, and there is a tool connection to type over. A link's viewer never may. Asked on every input frame, so a
-   *  switch to Can view applies to the next one, whatever queue it waited in. */
+   *  control, no revoke of it waits its turn (`withdrawn`), and there is a tool connection to type over. A link's
+   *  viewer never may. Asked on every input frame, so a revoke applies to the next one. */
   private writes(observer: Observer): boolean {
-    return !observer.linkId && !!this.deps.toolLink
+    return !observer.linkId && !!this.deps.toolLink && !this.withdrawn.has(observer.grant.id)
       && writable(this.deps.grants.active(observer.grant.id, observer.grant.recipientEmail, this.deps.machineId())!)
   }
   /** How the control of an observer no longer authorized ended: its invitation expired, its harness went, or it was
@@ -253,9 +256,33 @@ export class HarnessShareOwner {
     // Not behind the controls' queue: a removal from the tab must not wait for an invitation's publish to finish.
     // Every refused grant is tried again on a roster change.
     if (type === 'harness_share_rosters') return this.derive(this.now())
-    const work = this.mutation.then(() => this.manageOne(type, payload))
+    // A revoke stops its guests' input now, though its turn may wait on an earlier change's publish: the revoke applies
+    // at once, even mid-keystroke (#5035). Its turn writes the store; once that has run, the store answers alone, so a
+    // revoke that failed there gives Can control back, unless another revoke of the same invitation still waits.
+    const taken = this.withdrawing(type, payload)
+    for (const id of taken) {
+      this.withdrawn.set(id, (this.withdrawn.get(id) ?? 0) + 1)
+      for (const [connId, observer] of this.observers) if (observer.grant.id === id) void this.guests.closeGuest(connId, 'removed')
+    }
+    const work = this.mutation.then(() => this.manageOne(type, payload)).finally(() => {
+      for (const id of taken) {
+        const waiting = this.withdrawn.get(id)! - 1
+        if (waiting > 0) this.withdrawn.set(id, waiting)
+        else this.withdrawn.delete(id)
+      }
+    })
     this.mutation = work.catch(() => {})
     return work
+  }
+  /** The invitations an owner's control takes Can control from: the one it removes, each it switches to Can view, or
+   *  all of them, which turning the link off revokes. */
+  private withdrawing(type: string, payload: Payload): string[] {
+    const grants = () => this.deps.grants.list(this.deps.machineId(), String(payload.agentId))
+    if (type === 'harness_share_remove') return grants().filter(g => g.id === payload.id).map(g => g.id)
+    if (type === 'harness_share_link') return payload.visibility === 'off' ? grants().map(g => g.id) : []
+    const invite = type === 'harness_share_invite' ? inviteSchema.safeParse(payload) : null
+    if (!invite?.success || invite.data.permission !== 'read') return []
+    return grants().filter(g => invite.data.emails.includes(g.recipientEmail)).map(g => g.id)
   }
   private async manageOne(type: string, payload: Payload): Promise<Payload> {
     const agentId = typeof payload.agentId === 'string' ? payload.agentId : ''
@@ -288,14 +315,10 @@ export class HarnessShareOwner {
         // A switch of permission is the invitation given again with no expiry: a live one keeps its own.
         const live = days === undefined ? this.deps.grants.list(machineId, agentId)
           .find(g => g.recipientEmail === email && Date.parse(g.expiresAt) > this.now()) : undefined
-        const grant = this.deps.grants.invite({ machineId, agentId, recipientEmail: email,
+        this.deps.grants.invite({ machineId, agentId, recipientEmail: email,
           name: projectDisplayName(session), engine: session.engine,
           ownerPublicKey: await this.ownerPublicKey(), permission,
           expiresAt: live?.expiresAt ?? new Date(this.now() + (days ?? 30) * DAY).toISOString() })
-        // A switch to Can view takes control back now, not once it is published; the guest watches on, read only.
-        if (!writable(grant)) {
-          for (const [id, observer] of this.observers) if (observer.grant.id === grant.id) void this.guests.closeGuest(id, 'removed')
-        }
       }
       await this.syncing
       await this.sync()
