@@ -1703,18 +1703,19 @@ static void test_card_turn(void)
 // 240 px window, or the 192 px one under the card's line.
 static void test_card_drag_scrolls(void)
 {
+    const uint32_t t = T_TAKE + 1000;
     card_short();
     const ht_need_t *p = ht_needs_page(&s_model.needs);
-    CHECK(max_feed_card_drag(&s_feed, "c1", true, 100, 10) && p->scroll == 100);
-    CHECK(max_feed_card_drag(&s_feed, "c1", false, 1000, 10) && p->scroll == 240);
-    CHECK(max_feed_card_drag(&s_feed, "c1", false, -1000, 10) && p->scroll == 0);
-    CHECK(max_feed_card_drag(&s_feed, "c1", false, 60, 10) && p->scroll == 60);   // from the drag's start, not the last move
-    CHECK(max_feed_card_drag(&s_feed, "c1", true, -10, 10) && p->scroll == 50);   // a new drag starts where it stopped
+    CHECK(max_feed_card_drag(&s_feed, "c1", true, 100, 10, t) && p->scroll == 100);
+    CHECK(max_feed_card_drag(&s_feed, "c1", false, 1000, 10, t) && p->scroll == 240);
+    CHECK(max_feed_card_drag(&s_feed, "c1", false, -1000, 10, t) && p->scroll == 0);
+    CHECK(max_feed_card_drag(&s_feed, "c1", false, 60, 10, t) && p->scroll == 60);   // from the drag's start, not the last move
+    CHECK(max_feed_card_drag(&s_feed, "c1", true, -10, 10, t) && p->scroll == 50);   // a new drag starts where it stopped
     strcpy(s_model.needs.line_id, "c1");
-    CHECK(max_feed_card_drag(&s_feed, "c1", true, 1000, 10) && p->scroll == 288);
+    CHECK(max_feed_card_drag(&s_feed, "c1", true, 1000, 10, t) && p->scroll == 288);
     // A row that is not the page any more scrolls nothing.
     card_two();
-    CHECK(!max_feed_card_drag(&s_feed, "c3", true, 100, 10));
+    CHECK(!max_feed_card_drag(&s_feed, "c3", true, 100, 10, t));
     CHECK(s_model.needs.row[0].scroll == 0 && s_model.needs.row[1].scroll == 0);
 }
 
@@ -2015,6 +2016,53 @@ static void test_reply_every_end(void)
     late_result_moves_nothing(T_REPLY + 1000);
 }
 
+// card_line (decision 10): the card's line is the daemon's, else for its 3 s the notice of a Talk that was this row's
+// Reply, refused or ended; never a page Talk's. The drag's window follows it as the card draws it: under the notice 10
+// lines scroll to 288 (the 192 px window), after it or under a page Talk's notice to 240.
+static void test_reply_notice_drag(void)
+{
+    // The begin was refused: "Can't talk right now" on c1's line.
+    card_short();
+    CHECK(max_feed_reply(&s_feed, "c1", false, T_REPLY) == MAX_TALK_DO_BEGIN);
+    max_feed_talk_begun(&s_feed, false, T_REPLY + 10);
+    card_back(false, "");
+    const ht_need_t *p = ht_needs_page(&s_model.needs);
+    const char *line = max_feed_card_line(&s_model.needs, p, &s_feed.talk, T_REPLY + 100);
+    CHECK(line && !strcmp(line, "Can't talk right now"));
+    CHECK(max_feed_card_drag(&s_feed, "c1", true, 1000, 10, T_REPLY + 100) && p->scroll == 288);
+    // Its 3 s over: no line, the 240 px window.
+    const uint32_t over = T_REPLY + 10 + MAX_TALK_NOTICE_MS;
+    CHECK(!max_feed_card_line(&s_model.needs, p, &s_feed.talk, over));
+    CHECK(max_feed_card_drag(&s_feed, "c1", true, 0, 10, over) && p->scroll == 240);
+    // The daemon's line wins over the notice.
+    strcpy(s_model.needs.line_id, "c1");
+    strcpy(s_model.needs.line, "Not sent. Try again.");
+    line = max_feed_card_line(&s_model.needs, p, &s_feed.talk, T_REPLY + 200);
+    CHECK(line && !strcmp(line, "Not sent. Try again."));
+
+    // The last clip still out: the Reply never started, and its notice is still the card's.
+    card_short();
+    CHECK(max_feed_reply(&s_feed, "c1", true, T_REPLY) == MAX_TALK_DO_NOTHING);
+    p = ht_needs_page(&s_model.needs);
+    line = max_feed_card_line(&s_model.needs, p, &s_feed.talk, T_REPLY);
+    CHECK(line && !strcmp(line, "Still sending the last message"));
+    CHECK(max_feed_card_drag(&s_feed, "c1", true, 1000, 10, T_REPLY) && p->scroll == 288);
+
+    // A page Talk whose voice ended with a notice, then the card takes the glass within its 3 s: not the card's line.
+    needs_fresh();
+    CHECK(max_feed_open(&s_feed, "a2"));
+    CHECK(max_talk_start(&s_feed.talk, agent("a2"), false, T_TAKE - 1000) == MAX_TALK_DO_BEGIN);
+    max_feed_talk_begun(&s_feed, true, T_TAKE - 990);
+    max_feed_talk_tick(&s_feed, &V_CLOSED, T_TAKE - 500);
+    max_talk_notice(&s_feed.talk, "Session ended", T_TAKE - 500);
+    CHECK(s_feed.talk.phase == MAX_TALK_IDLE && notice_is(T_TAKE, "Session ended"));
+    feed(1, (ht_need_t[]){C1}, T_TAKE);
+    CHECK(tick(T_TAKE) && card_up());
+    p = ht_needs_page(&s_model.needs);
+    CHECK(!max_feed_card_line(&s_model.needs, p, &s_feed.talk, T_TAKE + 100));
+    CHECK(max_feed_card_drag(&s_feed, "c1", true, 1000, 10, T_TAKE + 100) && p->scroll == 240);
+}
+
 // reached_follows: the words reached the agent: its page, Talk down first. An agent the list does not hold has no page:
 // the card closes to what was under it.
 static void test_reply_reached(void)
@@ -2250,6 +2298,7 @@ int main(void)
     test_card_act_refuses_talk();
     test_reply_skips_the_talk_gate();
     test_reply_every_end();
+    test_reply_notice_drag();
     test_reply_reached();
     test_reply_unheard_again();
     test_row_gone_under_reply();
