@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
-# How the leader of a team tab (docs/joining.md) follows its builders, and its PM while work waits on it: `harness
-# watch` on each, ending at the first change the leader must act on: a teammate that needs the person (a dialog, a
-# sign-in, a usage limit), is held, stopped or failed, or whose watch ended. Prints "<teammate>\t<the watch JSON line>",
-# the teammate as it was given.
+# How the leader of a team tab (docs/joining.md) follows its builders: `harness watch` on each, ending at the first
+# change the leader must act on: a teammate that needs the person (a dialog, a sign-in, a usage limit), is held,
+# stopped or failed, or whose watch ended. Prints "<teammate>\t<the watch JSON line>", the teammate as it was given.
 # Each teammate's first line (how it stands now) is skipped: the leader reads that with `harness show` when it starts
 # this, so a dialog it already told the user about does not fire again at once.
 # Usage: bash scripts/watch-builders.sh <builder>[@<machine>]...
