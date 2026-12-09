@@ -279,6 +279,22 @@ it('proves a root of 4,000 groups within the lookup entry limit', async () => {
   } } as never)
   await expect(transcriptGroups(root, CURSOR_TRANSCRIPT)).resolves.toHaveLength(4000)
 })
+// A root that last changed before the racy window is proven by its stamp, so its one listing is its only open (#4924).
+const past = () => new Date(Date.now() - 60_000)
+const opened = (path: string) => vi.mocked(fs.opendir).mock.calls.filter(([name]) => String(name) === path).length
+it('proves a root older than the racy window with its one listing', async () => {
+  const path = cursor('first'), projects = join(root, CURSOR_TRANSCRIPT.root)
+  utimesSync(projects, past(), past()); vi.mocked(fs.opendir).mockClear()
+  const groups = await transcriptGroups(root, CURSOR_TRANSCRIPT)
+  await expect(locateTranscript(CURSOR_TRANSCRIPT, root, A, { groups })).resolves.toBe(path)
+  expect(opened(projects)).toBe(1)
+})
+it('proves a session root older than the racy window with its one listing', async () => {
+  lock(A, 3000); const sessions = join(root, COPILOT_PROCESS_SESSION.root)
+  utimesSync(sessions, past(), past()); vi.mocked(fs.opendir).mockClear()
+  await expect(copilot()).resolves.toBe(A)
+  expect(opened(sessions)).toBe(1)
+})
 // Linux's /proc/<pid>/fd faked with POSIX paths: this tests the Linux branch of locateProcessSession, which Windows
 // never runs.
 it.skipIf(process.platform === 'win32')('rechecks a held conversation descriptor after inspecting unrelated descriptors', async () => {
