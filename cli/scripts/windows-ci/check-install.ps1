@@ -49,9 +49,10 @@ function Show-Diagnosis {
     $out = [IO.Path]::GetTempFileName(); $err = [IO.Path]::GetTempFileName()
     $p = Start-Process -FilePath $harness -ArgumentList 'ps', '--all', '--json' -NoNewWindow -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
     if (-not $p.WaitForExit(20000)) {
-      & taskkill.exe /PID $p.Id /T /F 2>&1 | Out-Null
-      $null = $p.WaitForExit(5000)
-      Write-Host 'harness ps --all --json: killed after 20 s with no answer'
+      # Over SSH a standard user is refused taskkill (docs/windows-rules.md) and harness ps runs on: say so, in its words.
+      $said = (& taskkill.exe /PID $p.Id /T /F 2>&1 | ForEach-Object { "$_" }) -join ' '
+      if ($p.WaitForExit(5000)) { Write-Host 'harness ps --all --json: killed after 20 s with no answer' }
+      else { Write-Host "harness ps --all --json: did not answer in 20 s and could not be ended: $said" }
     }
     Get-Content $out, $err -Raw -ErrorAction SilentlyContinue | Write-Host
   } catch { Write-Host "harness ps --all --json: $($_.Exception.Message)" }
