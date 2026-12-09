@@ -260,8 +260,9 @@ async function metadataStamp(cwd: string, project: AgentProject, check: (path: s
         : [info.dev, info.ino, info.size, info.mtimeMs, info.ctimeMs]]
     }))
     // A visible .git marker with no resolved repository can mean an unavailable
-    // checkout or a failed Git process, not a stable non-repository folder.
-    if (!project.root && stamps.some(([path, stamp]) => typeof path === 'string' && path.endsWith('/.git') && stamp !== null)) return null
+    // checkout or a failed Git process, not a stable non-repository folder. By its
+    // name: Windows' is `C:\repo\.git`, never `…/.git` (#4938).
+    if (!project.root && stamps.some(([path, stamp]) => typeof path === 'string' && basename(path) === '.git' && stamp !== null)) return null
     return JSON.stringify([physical, directory.dev, directory.ino, stamps])
   } catch { return null }
 }
