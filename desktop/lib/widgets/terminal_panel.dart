@@ -148,6 +148,10 @@ TerminalNotice terminalNotice({
 String tooLargeToSend(String what, int limit) =>
     '$what is larger than ${(limit / (1024 * 1024)).toStringAsFixed(0)} MB';
 
+/// What a person is told of a paste no frame carries, or a relay refused: the
+/// owner's remote pane and a write guest's alike.
+const pasteTooLong = 'The paste is too long to send.';
+
 /// A browser on a phone or tablet, typing through its on-screen keyboard.
 /// Those keyboards send no Backspace key, so the terminal detects deletes in
 /// its input buffer instead ([TerminalView.deleteDetection]).
@@ -417,6 +421,7 @@ class _TerminalPanelState extends State<TerminalPanel>
     widget.session.attachViewport(this);
     widget.session.addListener(_onSessionChanged);
     widget.session.remoteCursorVisibility.addListener(_syncCursorBlink);
+    widget.session.pastesTooLong.addListener(_onPasteTooLong);
     terminalFontStore.addListener(_onFontChanged);
     // Colours repaint the view in place — no relayout, no resize frame — but
     // they still need a rebuild to reach it, and this widget reads the store
@@ -506,10 +511,12 @@ class _TerminalPanelState extends State<TerminalPanel>
       oldWidget.session.setCursorBlinkPhase(true);
       oldWidget.session.removeListener(_onSessionChanged);
       oldWidget.session.remoteCursorVisibility.removeListener(_syncCursorBlink);
+      oldWidget.session.pastesTooLong.removeListener(_onPasteTooLong);
       oldWidget.session.detachViewport(this);
       widget.session.attachViewport(this);
       widget.session.addListener(_onSessionChanged);
       widget.session.remoteCursorVisibility.addListener(_syncCursorBlink);
+      widget.session.pastesTooLong.addListener(_onPasteTooLong);
       _composerFocusPending = false;
       _cancelDialInertia();
       _controller.clearSelection();
@@ -597,6 +604,7 @@ class _TerminalPanelState extends State<TerminalPanel>
     widget.session.setCursorBlinkPhase(true);
     widget.session.removeListener(_onSessionChanged);
     widget.session.remoteCursorVisibility.removeListener(_syncCursorBlink);
+    widget.session.pastesTooLong.removeListener(_onPasteTooLong);
     widget.session.detachViewport(this);
     terminalFontStore.removeListener(_onFontChanged);
     terminalThemeStore.removeListener(_onFontChanged);
@@ -634,6 +642,12 @@ class _TerminalPanelState extends State<TerminalPanel>
   /// a selection lands on a still-attaching agent, the claim is parked here and made again from
   /// [_onSessionChanged] the moment it starts accepting input.
   bool _composerFocusPending = false;
+
+  void _onPasteTooLong() {
+    if (!mounted) return;
+    ScaffoldMessenger.maybeOf(context)
+        ?.showSnackBar(const SnackBar(content: Text(pasteTooLong)));
+  }
 
   void _onSessionChanged() {
     if (!mounted) return;

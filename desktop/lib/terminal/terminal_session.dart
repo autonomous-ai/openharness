@@ -356,6 +356,16 @@ class TerminalSession extends ChangeNotifier {
   /// rebuild the workspace or change input ownership.
   ValueListenable<bool> get remoteCursorVisibility => _remoteCursorVisible;
 
+  /// Counts the pastes too long to send: one over the 6 MiB a paste frame
+  /// carries, or one a relay refused over its 512 KiB. A pane says so on each.
+  ValueListenable<int> get pastesTooLong => _pastesTooLong;
+  final _pastesTooLong = ValueNotifier(0);
+
+  /// The last frame this session sent up was a paste. A relay answers a frame
+  /// it refuses in order and names none (`TERMINAL_BINARY_REJECTED`), so a
+  /// refusal while this holds is that paste's.
+  bool _pasteSentLast = false;
+
   bool _cursorBlinkPhaseVisible = true;
   List<int> _utf8Tail = const [];
   final List<int> _inputBytes = [];
@@ -909,9 +919,12 @@ class TerminalSession extends ChangeNotifier {
         _fail(errorCode, payload['message']?.toString());
         return true;
       case 'terminal_transport_error':
-        transportLost(
-          payload['code']?.toString() ?? 'Terminal relay rejected the frame',
-        );
+        final code = payload['code']?.toString();
+        if (code == 'TERMINAL_BINARY_REJECTED' && _pasteSentLast) {
+          _pastesTooLong.value++;
+        }
+        _pasteSentLast = false;
+        transportLost(code ?? 'Terminal relay rejected the frame');
         return true;
       default:
         return false;
@@ -1229,6 +1242,12 @@ class TerminalSession extends ChangeNotifier {
     if (text.isEmpty) return false;
     final currentStreamId = streamId;
     if (currentStreamId == null) return false;
+    final bytes = utf8.encode(text);
+    // No frame carries it: said here, and the stream, which never saw it, stays.
+    if (bytes.length > terminalLocalPasteMaxPayloadBytes) {
+      _pastesTooLong.value++;
+      return false;
+    }
     final generation = _generation;
     final frame = TerminalBinaryFrame(
       kind: TerminalBinaryKind.paste,
@@ -1237,9 +1256,10 @@ class TerminalSession extends ChangeNotifier {
       // stream `input`'s seq guards) — kept at 0 rather than threading a second counter for a field
       // nothing reads.
       seq: 0,
-      bytes: Uint8List.fromList(utf8.encode(text)),
+      bytes: bytes,
       compressed: false,
     );
+    _pasteSentLast = true;
     final sent = await sendBinary(frame);
     if (!sent && _isCurrent(generation)) {
       transportLost('Terminal paste was not sent');
@@ -1401,6 +1421,7 @@ class TerminalSession extends ChangeNotifier {
         bytes: Uint8List.sublistView(bytes, offset, end),
         compressed: false,
       );
+      _pasteSentLast = false;
       final sentChunk = await sendBinary(frame);
       if (!current()) return false;
       if (!sentChunk) {
@@ -1543,6 +1564,7 @@ class TerminalSession extends ChangeNotifier {
         compressed: false,
       );
       final sendStartedAt = _now();
+      _pasteSentLast = false;
       final sent = await sendBinary(frame);
       final sendTook = _now().difference(sendStartedAt);
       if (sendTook >= _slowInputThreshold) {
@@ -2012,6 +2034,7 @@ class TerminalSession extends ChangeNotifier {
     _generation++;
     _cancelTimers();
     _remoteCursorVisible.dispose();
+    _pastesTooLong.dispose();
     super.dispose();
   }
 }
