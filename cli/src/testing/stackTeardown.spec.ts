@@ -102,6 +102,15 @@ describe.skipIf(process.platform === 'win32')('teardownStack', () => {
     expect(alive(other.pid!)).toBe(true)
   })
 
+  it('ends a command, a child in the caller\'s own group, by its pid alone, and checks it', async () => {
+    const pids = pidsDir()
+    // Not detached, as execFile starts one: its pid leads no group, so a signal to its group reaches nothing.
+    const command = spawn('/bin/sleep', ['30'], { stdio: 'ignore' })
+    started.push(command)
+    await expect(teardownStack([], pids, { ...options, commands: [command] })).resolves.toBeUndefined()
+    expect(command.signalCode).toBe('SIGTERM')
+  })
+
   it('names a recorded fixture still answering after its SIGKILL', async () => {
     const pids = pidsDir()
     // A record no signal to its pid closes: this spec listens on it itself, under the pid of a sleep of its own. The
