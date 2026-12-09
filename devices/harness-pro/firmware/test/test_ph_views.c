@@ -623,10 +623,13 @@ static void views_test_needs_calm(void)
             if (!scene) CHECK(ripple_core() == 1 && ripple_check() == 4);
             if (scene) CHECK(orbit_dots(NULL) == 5 && text_run("5") && text_run("working"));   // a1's question closed with the drop: it works on
         }
-    // an unlinked Orbit holds still: it wakes once a second, not on the beat
+    // an Orbit with no dot holds still, unlinked or with nobody working: a feed redraws it, not a timer (Notices' minute edge)
     calm_model(POD_CALM_ORBIT);
     pod_model_link(&CM, false);
-    CHECK(ph_needs_calm_next_ms(&CN, &CM, 10) == 1000);
+    CHECK(ph_needs_calm_next_ms(&CN, &CM, 10) == 60000);
+    calm_model(POD_CALM_ORBIT);
+    for (int i = 0; i < CM.agent_count; i++) pod_model_turn(&CM, CM.agents[i].id, "done", NULL, 0, 2000);
+    CHECK(pod_home_working(&CM) == 0 && ph_needs_calm_next_ms(&CN, &CM, 10) == 60000);
 }
 
 // ---- The Needs mode's Talk, Tabs and agents lists (ph_needs_talk.c) ----
@@ -796,7 +799,7 @@ static void views_test_needs_talk(void)
         talk_at(POD_V_TALK_LIST, 0, NULL, 0);
         int bars = 0;
         for (int i = 0; i < S.count; i++) bars += S.runs[i].pro_kind == K_RECT && S.runs[i].fg == ht_rgb(PH_ROOM_GREEN);
-        CHECK(bars == 0 && ph_needs_list_next_ms(&TN, &TM, 0) == 1000);
+        CHECK(bars == 0 && ph_needs_list_next_ms(&TN, &TM, 0) == 60000);
     }
 
     // recents_rows_newest_first_max_10: twelve rows come, ten are kept and listed in the frame's order, newest first
@@ -1065,8 +1068,8 @@ static void views_test_needs_pacing(void)
     talk_model();
     pod_model_mode(&TM, POD_MODE_NEEDS);
     pod_model_wall(&TM, 1796812920u, 0, true, 0);
-    // Talk's list: the beat while a Recents row it shows works (its equaliser), else once a second; a working row scrolled away
-    // does not count
+    // Talk's list: the beat while a Recents row it shows works (its equaliser), else Notices' minute edge (a feed redraws a still
+    // list); a working row scrolled away does not count
     pod_talked_t ten[10];
     for (int i = 0; i < 10; i++) {
         char id[12];
@@ -1075,22 +1078,22 @@ static void views_test_needs_pacing(void)
     }
     pod_model_talked(&TM, ten, 10);
     talk_at(POD_V_TALK_LIST, 0, "", 0);
-    CHECK(pod_view_next_ms(&TN, &TM, 0) == 1000);
+    CHECK(pod_view_next_ms(&TN, &TM, 0) == 60000);
     ten[0].state = POD_TALKED_WORKING;
     pod_model_talked(&TM, ten, 10);
     talk_at(POD_V_TALK_LIST, 0, "", 0);
     CHECK(text_run("r0") && pod_view_next_ms(&TN, &TM, 0) == POD_PH_ANIM_MS);
     talk_at(POD_V_TALK_LIST, 0, "", 8);
-    CHECK(!text_run("r0") && text_run("r9") && pod_view_next_ms(&TN, &TM, 0) == 1000);
+    CHECK(!text_run("r0") && text_run("r9") && pod_view_next_ms(&TN, &TM, 0) == 60000);
     // Tabs' rows hold no equaliser, though worker works
     talk_at(POD_V_TABS_LIST, 0, "", 0);
-    CHECK(pod_view_next_ms(&TN, &TM, 0) == 1000);
-    // A tab's agents: the beat while worker works, once a second after
+    CHECK(pod_view_next_ms(&TN, &TM, 0) == 60000);
+    // A tab's agents: the beat while worker works, the minute edge after
     talk_at(POD_V_AGENTS_LIST, 0, "s0", 0);
     CHECK(pod_view_next_ms(&TN, &TM, 0) == POD_PH_ANIM_MS);
     pod_model_turn(&TM, "w1", "done", NULL, 0, 2000);
     talk_at(POD_V_AGENTS_LIST, 0, "s0", 0);
-    CHECK(pod_view_next_ms(&TN, &TM, 0) == 1000);
+    CHECK(pod_view_next_ms(&TN, &TM, 0) == 60000);
     // Listening over the list: the listening (sending) scene's own pace; the sent check holds still
     TN.listen.on = true;
     snprintf(TN.listen.agent, sizeof TN.listen.agent, "far");
@@ -1129,14 +1132,14 @@ static void views_test_needs_pacing(void)
     snprintf(TN.card.reply_name, sizeof TN.card.reply_name, "asker");
     CHECK(pod_view_next_ms(&TN, &TM, 55999) == ph_needs_page_next_ms(&TN, &TM, 55999) && pod_view_next_ms(&TN, &TM, 55999) > 1);
     memset(&TN.card, 0, sizeof TN.card);
-    // The calm screen: its scene's (ph_needs_calm_next_ms); an unlinked Orbit holds still
+    // The calm screen: its scene's (ph_needs_calm_next_ms); an unlinked Orbit holds still to the minute edge
     pod_nav_init_needs(&TN, &TM);
     for (int c = POD_CALM_STANDBY; c <= POD_CALM_ORBIT; c++) {
         TN.calm = (pod_calm_t)c;
         CHECK(pod_view_next_ms(&TN, &TM, 1234) == ph_needs_calm_next_ms(&TN, &TM, 1234));
     }
     pod_model_link(&TM, false);
-    CHECK(pod_view_next_ms(&TN, &TM, 1234) == 1000);
+    CHECK(pod_view_next_ms(&TN, &TM, 1234) == 60000);
 }
 
 int main(void) {

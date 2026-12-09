@@ -4028,6 +4028,48 @@ static void needs_wakes_for_what_it_draws(void) {
     pod_model_random(NULL);
 }
 
+// A still list and a still Orbit wait for the minute edge, not a second: every feed that changes them is a model change the
+// caller redraws on (pod_ui_take_changed, as pro_app's settle reads it), and one that makes something move brings the beat back
+// at once (pod_ui_clock_tick's sooner edge).
+static void needs_still_screens_wait_for_a_feed(void) {
+    needs_mode_fresh();
+    const pod_talked_t idle[1] = {{"a2", "Beta", "codex", "", POD_TALKED_IDLE}};
+    pod_model_talked(&U.model, idle, 1);
+    act(POD_A_NEEDS_TALK, 0);
+    render(1000);
+    (void)pod_ui_take_changed(&U);
+    CHECK(top()->view == POD_V_TALK_LIST && pod_ui_wake_ms(&U, 1000) == 60000);
+    CHECK(pod_ui_clock_tick(&U, 1000) && !pod_ui_clock_tick(&U, 2000) && !pod_ui_take_changed(&U));
+    // Recents: a2 works now, so its equaliser beats from the next tick
+    const pod_talked_t working[1] = {{"a2", "Beta", "codex", "", POD_TALKED_WORKING}};
+    pod_model_talked(&U.model, working, 1);
+    CHECK(pod_ui_take_changed(&U) && pod_ui_wake_ms(&U, 2100) == POD_PH_ANIM_MS && pod_ui_clock_tick(&U, 2100));
+    pod_model_talked(&U.model, idle, 1);
+    CHECK(pod_ui_take_changed(&U) && pod_ui_wake_ms(&U, 2200) == 60000);
+    // Apps, the Needs you rows (the band), the wall clock and the link: each a change to redraw on
+    const pod_app_t apps[1] = {{"vscode", "VS Code", 1, 0, 0}};
+    (void)pod_ui_apps(&U, apps, 1, "vscode", 2300);
+    CHECK(pod_ui_take_changed(&U));
+    CHECK(feed(1, &C1, 2400) && pod_ui_take_changed(&U));
+    pod_model_wall(&U.model, 1796812980u, 0, true, 2500);
+    CHECK(pod_ui_take_changed(&U));
+    (void)pod_ui_link(&U, false);
+    CHECK(pod_ui_take_changed(&U));
+    (void)pod_ui_link(&U, true);
+    CHECK(pod_ui_take_changed(&U));
+    // Orbit with nobody working holds still; a1's next turn puts its dot back on the beat
+    needs_mode_fresh();
+    U.nav.calm = POD_CALM_ORBIT;
+    pod_model_turn(&U.model, "a1", "done", NULL, 0, 900);
+    render(1000);
+    (void)pod_ui_take_changed(&U);
+    CHECK(top()->view == POD_V_CALM && pod_home_working(&U.model) == 0 && pod_ui_wake_ms(&U, 1000) == 60000);
+    CHECK(pod_ui_clock_tick(&U, 1000) && !pod_ui_clock_tick(&U, 2000));
+    pod_model_turn(&U.model, "a1", "started", NULL, 0, 2100);
+    CHECK(pod_ui_take_changed(&U) && pod_ui_wake_ms(&U, 2100) <= POD_PH_ANIM_MS && pod_ui_clock_tick(&U, 2100));
+    pod_model_random(NULL);
+}
+
 static const pod_hit_t *hit_id(pod_action_t a, const char *id) {
     for (int i = 0; i < U.frame.hit_count; i++)
         if (U.frame.hits[i].action == a && !strcmp(U.frame.hits[i].id, id)) return &U.frame.hits[i];
@@ -4562,6 +4604,7 @@ int main(void) {
     band_on_long_recap();
     band_recap_bubble_talks();
     needs_wakes_for_what_it_draws();
+    needs_still_screens_wait_for_a_feed();
     needs_lists_scroll();
     needs_edge_zones();
     needs_unlinked_stays_calm();
