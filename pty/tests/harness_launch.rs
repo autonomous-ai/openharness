@@ -135,6 +135,45 @@ require('node:fs').writeFileSync(process.env.HARNESS_LAUNCH_TEST_OUT, JSON.strin
     assert_eq!(report["given"], 3);
 }
 
+/// harness-launch starts node without Node's own start settings (`NODE_START_VARIABLES`), as harness.exe does, in
+/// any case on Windows, where a variable's name matches in any case. Every other variable reaches node.
+#[test]
+fn node_starts_without_nodes_own_settings() {
+    let Some(node) = node() else {
+        assert!(std::env::var_os("CI").is_none(), "no node on PATH, and CI is set: the runner must have one");
+        eprintln!("skipped: no node on PATH");
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    install(root, &node);
+    let names = serde_json::to_string(&harness_pty::command::NODE_START_VARIABLES[..]).unwrap();
+    let cli_js = format!(
+        "const names = {names}\n\
+const same = (a, b) => process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b\n\
+const given = Object.keys(process.env).filter((key) => names.some((name) => same(name, key)))\n\
+require('node:fs').writeFileSync(process.env.HARNESS_LAUNCH_TEST_OUT, JSON.stringify({{ given, kept: process.env.HARNESS_LAUNCH_TEST_KEPT ?? null }}))\n"
+    );
+    fs::write(root.join("cli").join("1.2.3").join("cli.js"), cli_js).unwrap();
+    let out = root.join("out.json");
+    let status = Command::new(LAUNCH)
+        .arg("--root")
+        .arg(root)
+        .args(["--", "version"])
+        .env("HARNESS_LAUNCH_TEST_OUT", &out)
+        .env("HARNESS_LAUNCH_TEST_KEPT", "kept")
+        .env("NODE_OPTIONS", "--no-deprecation")
+        .env("UV_THREADPOOL_SIZE", "2")
+        // Windows names a variable in any case; elsewhere a lower-case name is another variable, which Node never reads.
+        .env(if cfg!(windows) { "node_path" } else { "NODE_PATH" }, root)
+        .status()
+        .unwrap();
+    assert!(status.success(), "{status:?}");
+    let report = report(&out);
+    assert_eq!(report["given"], serde_json::json!([]));
+    assert_eq!(report["kept"], "kept");
+}
+
 #[test]
 fn a_broken_install_exits_3_and_says_why_in_the_log() {
     let dir = tempfile::tempdir().unwrap();
