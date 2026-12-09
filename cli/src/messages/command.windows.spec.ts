@@ -1,15 +1,16 @@
 // A sent file's path where it meets the file system: on any OS, and on Windows CI against NTFS (call 13 of
 // docs/plans/2026-12-09-send-file-design.md), where the temporary folder may be an 8.3 short form and a file link needs
 // a privilege.
-import { createHash } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import {
   closeSync, fstatSync, linkSync, mkdirSync, mkdtempSync, openSync, readSync, realpathSync, renameSync, rmSync, symlinkSync,
   unlinkSync, writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { installedPtyHost } from '../lib/windows/hostReadFile.js'
 import { accountTempFolders, readMessageFile, readSendFile, type SendFileFs, type TempFolderOs } from './command.js'
 import { type MessageError } from './model.js'
 
@@ -57,6 +58,9 @@ function builtHost(): string {
   return host
 }
 
+/** The `os` of a read here: on Windows the host built from this checkout reads it, elsewhere the platform's own read. */
+const hostOs = process.platform === 'win32' ? { platform: 'win32' as const, realpath: realpathSync.native, ptyHost: builtHost } : undefined
+
 describe('a file sent from the temporary folder on this platform', () => {
   // Under os.tmpdir() as the OS gives it (on GitHub's Windows runners an 8.3 short form, C:\Users\RUNNER~1\…), read
   // against the send's own default folders, so the spec proves the form an agent's tools are given.
@@ -71,43 +75,95 @@ describe('a file sent from the temporary folder on this platform', () => {
   it('is read when it is in the temporary folder, and named by its last segment', () => {
     const path = join(dir, 'build.zip')
     writeFileSync(path, 'the build')
-    expect(readSendFile(path)).toEqual({ name: 'build.zip', bytes: Buffer.from('the build'), sha256: sha(Buffer.from('the build')) })
+    expect(readSendFile(path, undefined, undefined, hostOs)).toEqual({ name: 'build.zip', bytes: Buffer.from('the build'), sha256: sha(Buffer.from('the build')) })
   })
 
   it('refuses either name of a file with two', () => {
     writeFileSync(join(dir, 'build.zip'), 'the build')
     linkSync(join(dir, 'build.zip'), join(dir, 'second-name'))
     for (const path of [join(dir, 'build.zip'), join(dir, 'second-name')]) {
-      expect(codeOf(() => readSendFile(path)), path).toBe('FILE_NOT_IN_TMP')
-      // Off Windows the refusal names the account's folders, never the environment's (accountTempFolders).
-      const named = process.platform === 'win32' ? tmpdir() : accountTempFolders().join(' or ')
-      expect(() => readSendFile(path)).toThrow(notInTemp(named, path))
+      expect(codeOf(() => readSendFile(path, undefined, undefined, hostOs)), path).toBe('FILE_NOT_IN_TMP')
+      // The refusal names the account's folders, never the environment's: on Windows the one the host reports, by its
+      // final path (the long form of an 8.3 TEMP), elsewhere accountTempFolders'.
+      const named = process.platform === 'win32' ? realpathSync.native(tmpdir()) : accountTempFolders().join(' or ')
+      expect(() => readSendFile(path, undefined, undefined, hostOs)).toThrow(notInTemp(named, path))
     }
   })
 
-  // Here the folder allowed is one inside the temporary folder and "outside" is its sibling: the specs' HOME is itself
-  // in the temporary folder (vitest.setup.ts), so no folder a spec may write is outside the real one.
-  it('refuses a file outside it, and a link to one where the OS lets the test make it', (context) => {
-    const temp = join(dir, 'tmp'), outside = join(dir, 'outside')
-    mkdirSync(temp); mkdirSync(outside)
+  // Off Windows the folder allowed here is one inside the temporary folder; on Windows the host allows the account's.
+  // Outside both is the checkout's own folder: the specs' HOME is itself in the temporary folder (vitest.setup.ts).
+  it('refuses a file outside it, and a link to one where the OS lets the test make it; reads a link to a file in it', (context) => {
+    const temp = join(dir, 'tmp'), outside = outsideTemp()
+    const named = process.platform === 'win32' ? realpathSync.native(tmpdir()) : temp
+    mkdirSync(temp)
     writeFileSync(join(outside, 'secret'), 'kept from the agent')
-    expect(codeOf(() => readSendFile(join(outside, 'secret'), [temp]))).toBe('FILE_NOT_IN_TMP')
-    const link = join(temp, 'link')
+    writeFileSync(join(temp, 'build.zip'), 'the build')
+    expect(codeOf(() => readSendFile(join(outside, 'secret'), [temp], undefined, hostOs))).toBe('FILE_NOT_IN_TMP')
+    const link = join(temp, 'link'), inside = join(temp, 'inside')
     try {
       symlinkSync(join(outside, 'secret'), link, 'file')
+      symlinkSync(join(temp, 'build.zip'), inside, 'file')
     } catch (error) {
       // A file link needs Developer Mode or an elevated token on Windows; GitHub's runners have one.
       if ((error as NodeJS.ErrnoException).code === 'EPERM') context.skip()
       throw error
     }
-    expect(codeOf(() => readSendFile(link, [temp]))).toBe('FILE_NOT_IN_TMP')
-    expect(() => readSendFile(link, [temp])).toThrow(notInTemp(temp, link))
+    expect(codeOf(() => readSendFile(link, [temp], undefined, hostOs))).toBe('FILE_NOT_IN_TMP')
+    expect(() => readSendFile(link, [temp], undefined, hostOs)).toThrow(notInTemp(named, link))
+    // A link as the last name is followed, and judged by the file it leads to, as on a Mac.
+    expect(readSendFile(inside, [temp], undefined, hostOs).bytes.toString()).toBe('the build')
   })
 
-  // An agent can make links in the temporary folder (Codex's sandbox lets it; on Windows a junction needs no privilege)
-  // while `harness send` runs outside its sandbox: a folder on the file's path swapped for a link out between the check
-  // and the read sent what was behind the link (1 in 53,331 tries of a loop, 2026-12-09).
-  it('refuses unread a file whose folder became a link out of it since the check, for --file and --text-file', () => {
+  it('a name with spaces, Vietnamese letters and shell characters is read and named as typed', () => {
+    const name = 'Báo cáo & ảnh 100%.zip', path = join(dir, name)
+    writeFileSync(path, 'the build')
+    expect(readSendFile(path, undefined, undefined, hostOs)).toEqual({ name, bytes: Buffer.from('the build'), sha256: sha(Buffer.from('the build')) })
+    expect(readMessageFile(path, undefined, undefined, hostOs)).toBe('the build')
+    const missing = join(dir, 'Báo cáo & ảnh 100% (2).zip')
+    expect(messageOf(() => readSendFile(missing, undefined, undefined, hostOs))).toContain(`Harness could not read ${missing} (`)
+  })
+
+  it('a relative path and one through .. are read', () => {
+    mkdirSync(join(dir, 'sub'))
+    writeFileSync(join(dir, 'build.zip'), 'the build')
+    const before = process.cwd()
+    try {
+      process.chdir(dir)
+      // Typed as an agent types them: join() would take the `..` out before the read sees it.
+      for (const path of ['build.zip', ['sub', '..', 'build.zip'].join(sep), ['..', basename(dir), 'build.zip'].join(sep)]) {
+        expect(readSendFile(path, undefined, undefined, hostOs).bytes.toString(), path).toBe('the build')
+        expect(readMessageFile(path, undefined, undefined, hostOs), path).toBe('the build')
+      }
+    } finally {
+      process.chdir(before)
+    }
+  })
+
+  it('a file of 20 MiB is sent whole, and one byte more is FILE_TOO_LARGE', () => {
+    const bytes = randomBytes(20 * 1024 * 1024), whole = join(dir, 'whole.bin'), over = join(dir, 'over.bin')
+    writeFileSync(whole, bytes)
+    const sent = readSendFile(whole, undefined, undefined, hostOs)
+    expect([sent.bytes.length, sent.sha256]).toEqual([bytes.length, sha(bytes)])
+    writeFileSync(over, Buffer.concat([bytes, Buffer.from('x')]))
+    expect(codeOf(() => readSendFile(over, undefined, undefined, hostOs))).toBe('FILE_TOO_LARGE')
+    expect(() => readSendFile(over, undefined, undefined, hostOs)).toThrow(`${over} is 20.0 MB; a file sent holds at most 20 MB.`)
+  })
+
+  it.runIf(process.platform === 'win32')('never runs a terminal host the command\'s environment names', (context) => {
+    // An installed host would read the file: only a machine with none tells the built one, which the environment names,
+    // was not run.
+    if (installedPtyHost() !== null) context.skip()
+    vi.stubEnv('HARNESS_PTY_BIN', builtHost())
+    const path = join(dir, 'build.zip')
+    writeFileSync(path, 'the build')
+    expect(codeOf(() => readSendFile(path))).toBe('FILE_READER_OLD')
+    expect(codeOf(() => readMessageFile(path))).toBe('FILE_READER_OLD')
+  })
+
+  // An agent can make links in the temporary folder (Codex's sandbox lets it) while `harness send` runs outside its
+  // sandbox: a folder on the file's path swapped for a link out between the check and the read sent what was behind the
+  // link (1 in 53,331 tries of a loop, 2026-12-09). On Windows the host reads instead (the case after this one).
+  it.skipIf(process.platform === 'win32')('refuses unread a file whose folder became a link out of it since the check, for --file and --text-file', () => {
     const temp = join(dir, 'tmp'), outside = join(dir, 'outside')
     mkdirSync(temp); mkdirSync(outside)
     writeFileSync(join(outside, 'secret'), 'kept from the agent')

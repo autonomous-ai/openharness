@@ -1,8 +1,8 @@
 import { execFileSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import {
-  chmodSync, closeSync, fstatSync, linkSync, mkdirSync, mkdtempSync, openSync, readSync, realpathSync, rmSync, statSync,
-  symlinkSync, truncateSync, writeFileSync,
+  chmodSync, closeSync, fstatSync, linkSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, realpathSync, rmSync,
+  statSync, symlinkSync, truncateSync, writeFileSync,
 } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -14,6 +14,7 @@ import {
 } from './command.js'
 import { MessageError } from './model.js'
 import { RefusedError, type MessagesLine, type Rpc, type RpcTarget } from './rpc.js'
+import { writeExecutable } from '../testing/executableFixture.js'
 import { LARGE_INO, NEAR_INO, withIno } from '../testing/largeFileId.js'
 
 /** The id a test gives the named file's lstat, as NTFS gives above 2^53; every argument passes through. */
@@ -555,5 +556,104 @@ describe('a file sent with the message', () => {
       expect(await sendCommand(argv, { pane: '%4', owner: () => null, rpc: async () => ({}), err: (l) => err.push(l) }), argv.join(' ')).toBe(2)
       expect(err.at(-1)).toBe(SEND_USAGE)
     }
+  })
+})
+
+// On Windows the CLI reads no file itself: the terminal host reads it through a handle it judged, against the account's
+// own temporary folder (lib/windows/hostReadFile.ts). Its stand-ins here are shell scripts, run where /bin/sh is.
+describe('a file read on Windows', () => {
+  const PATH = 'C:\\Users\\ken\\AppData\\Local\\Temp\\build.zip'
+  const FOLDER = 'C:\\Users\\Đức\\AppData\\Local\\Temp'
+  const READER_OLD = { code: 'FILE_READER_OLD',
+    message: 'This computer\'s terminal host is too old to read files for harness send. Update Harness, then send again.' }
+  const sha = (data: string | Buffer): string => createHash('sha256').update(data).digest('hex')
+
+  /** What the CLI asked of the file system itself, which on Windows is nothing. */
+  const asked: string[] = []
+  afterEach(() => { asked.length = 0 })
+  const never = (call: string) => (): never => {
+    asked.push(call)
+    throw new Error(`${call}: on Windows the terminal host reads the file`)
+  }
+  const throwingFs: SendFileFs = { openSync: never('openSync'), fstatSync: never('fstatSync'), readSync: never('readSync'),
+    closeSync: never('closeSync') }
+  /** Windows, with [binary] as its terminal host: the CLI names no folder there, so it asks no realpath. */
+  const winOs = (binary: string | null) => ({ platform: 'win32' as const, realpath: never('realpath'), ptyHost: () => binary })
+
+  /** A terminal host that keeps its arguments, writes [answer] on stdout and exits with [status]. */
+  function standIn(answer: string | Buffer, status = 0): { binary: string; args: () => string[] } {
+    const folder = mkdtempSync(join(dir, 'host-'))
+    const binary = join(folder, 'harness-pty'), said = join(folder, 'arguments'), out = join(folder, 'answer')
+    writeFileSync(out, answer)
+    writeExecutable(binary, `#!/bin/sh\nprintf '%s\\n' "$@" > '${said}'\ncat '${out}'\nexit ${status}\n`)
+    return { binary, args: () => readFileSync(said, 'utf8').split('\n').slice(0, -1) }
+  }
+
+  it.skipIf(process.platform === 'win32')('on Windows the terminal host reads the file, and its answer is the SendFile a Mac reads', () => {
+    const host = standIn('{"size":9}\nthe build')
+    expect(readSendFile(PATH, undefined, throwingFs, winOs(host.binary)))
+      .toEqual({ name: 'build.zip', bytes: Buffer.from('the build'), sha256: sha('the build') })
+    // One byte past the limit, so a file too large is told by its size; the path as one argument after `--`.
+    expect(host.args()).toEqual(['read-file', '--max', '20971521', '--', PATH])
+    expect(readMessageFile(PATH, undefined, throwingFs, winOs(host.binary))).toBe('the build')
+    expect(asked).toEqual([])
+  })
+
+  it.skipIf(process.platform === 'win32')('on Windows a refusal names the folder the terminal host reported', () => {
+    const refusals = (answer: string) => {
+      const os = winOs(standIn(`${answer}\n`, 1).binary)
+      return [refusal(() => readSendFile(PATH, undefined, throwingFs, os)), refusal(() => readMessageFile(PATH, undefined, throwingFs, os))]
+    }
+    const notIn = (folder: string) => [
+      { code: 'FILE_NOT_IN_TMP', message: `Copy the file to the temporary folder${folder} first; ${PATH} is not in it.` },
+      { code: 'TEXT_FILE', message: `Write the message to a file in the temporary folder${folder} first; ${PATH} is not one.` },
+    ]
+    for (const refused of ['outside', 'linked']) {
+      expect(refusals(JSON.stringify({ refused, folder: FOLDER })), refused).toEqual(notIn(` (${FOLDER})`))
+    }
+    expect(refusals(JSON.stringify({ refused: 'not_a_file', folder: FOLDER }))).toEqual([
+      { code: 'NOT_A_FILE', message: `${PATH} is not a file. Send one file; zip a folder first.` }, notIn(` (${FOLDER})`)[1]])
+    expect(refusals('{"refused":"missing","code":"ERROR_SHARING_VIOLATION"}')).toEqual([
+      { code: 'FILE_UNREADABLE', message: `Harness could not read ${PATH} (ERROR_SHARING_VIOLATION).` },
+      { code: 'TEXT_FILE', message: `There is no file at ${PATH}.` }])
+    // The host could not name the account's folder: the copy names none.
+    expect(refusals('{"refused":"outside"}')).toEqual(notIn(''))
+    expect(asked).toEqual([])
+  })
+
+  it('on Windows a missing terminal host, or none, refuses FILE_READER_OLD, and nothing is sent', async () => {
+    for (const binary of [null, join(dir, 'no-such-host')]) {
+      expect(refusal(() => readSendFile(PATH, undefined, throwingFs, winOs(binary))), String(binary)).toEqual(READER_OLD)
+      expect(refusal(() => readMessageFile(PATH, undefined, throwingFs, winOs(binary))), String(binary)).toEqual(READER_OLD)
+    }
+    const out: string[] = []
+    const code = await sendCommand(['api', 'x', '--file', 'C:\\T\\b.zip', '--json'], { pane: '%4', owner: () => ({ port: 19000, dataDir: '/d' }),
+      out: (l) => out.push(l), err: (l) => out.push(l), readFile: (path) => readSendFile(path, undefined, throwingFs, winOs(null)),
+      line: async () => { throw new Error('a file not read opens no line') },
+      rpc: async () => { throw new Error('a file not read sends no message') } })
+    expect([code, out.map((line) => JSON.parse(line))]).toEqual([1, [{ error: READER_OLD.code, detail: READER_OLD.message }]])
+    expect(refusal(() => parseSendArgs(['api', '--text-file', 'C:\\T\\n.md'], (path) => readMessageFile(path, undefined, throwingFs, winOs(null)))))
+      .toEqual(READER_OLD)
+    expect(asked).toEqual([])
+  })
+
+  it.skipIf(process.platform === 'win32')('on Windows an older terminal host, which knows no read-file, refuses FILE_READER_OLD', () => {
+    // An older host answers a command it does not know with its usage on stderr and exit 2.
+    const older = winOs(standIn('', 2).binary)
+    expect(refusal(() => readSendFile(PATH, undefined, throwingFs, older))).toEqual(READER_OLD)
+    expect(refusal(() => readMessageFile(PATH, undefined, throwingFs, older))).toEqual(READER_OLD)
+    expect(asked).toEqual([])
+  })
+
+  it.skipIf(process.platform === 'win32')('on Windows a file of 20 MiB is sent whole, and one byte more is FILE_TOO_LARGE', () => {
+    const bytes = randomBytes(20 * 1024 * 1024)
+    const whole = standIn(Buffer.concat([Buffer.from(`{"size":${bytes.length}}\n`), bytes]))
+    const sent = readSendFile(PATH, undefined, throwingFs, winOs(whole.binary))
+    expect([sent.name, sent.bytes.length, sent.sha256]).toEqual(['build.zip', bytes.length, sha(bytes)])
+    // The host reads one byte past the limit and names the size the file had when it was opened.
+    const over = standIn(Buffer.concat([Buffer.from('{"size":26214400}\n'), Buffer.alloc(bytes.length + 1)]))
+    expect(refusal(() => readSendFile(PATH, undefined, throwingFs, winOs(over.binary))))
+      .toEqual({ code: 'FILE_TOO_LARGE', message: `${PATH} is 25.0 MB; a file sent holds at most 20 MB.` })
+    expect(asked).toEqual([])
   })
 })
