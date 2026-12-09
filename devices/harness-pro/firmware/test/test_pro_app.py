@@ -115,7 +115,7 @@ static struct {   // what the last contact (or call) made the app send
     bool abort_was_pending, open_swipe;
     char open_id[ID_MAX], pick_app[CABLE_APP_ID_MAX];
 } R;
-static struct { bool open, pending, waiting, hold_pending, refuse; int lost; char agent[ID_MAX]; } V;
+static struct { bool open, pending, waiting, hold_pending, refuse; int lost; char agent[ID_MAX], reply[16]; } V;
 static struct { int n, offset[64]; uint32_t request[64]; bool ok, supported; } LIB = {.ok = true, .supported = true};
 static struct { int n; ht_scroll_phase_t phase[64]; int dy[64], v[64]; } SC;
 
@@ -156,12 +156,12 @@ void pro_cable_counters(uint32_t *bad, uint32_t *unknown) { *bad = 0; *unknown =
 static bool GATE_IN_BEGIN;   // the race: an offer's gate lands while a voice start is between its gate check and its begin
 void pro_voice_begin(const char *agent, const char *reply) {
     CHECK(LOCK_DEPTH == 0);
-    (void)reply;
     if (GATE_IN_BEGIN) (void)pro_app_begin_update_gate();
     R.begins++;
     if (V.refuse) return;
     V.open = true; V.pending = true; V.waiting = false;
     snprintf(V.agent, sizeof V.agent, "%s", agent);
+    snprintf(V.reply, sizeof V.reply, "%s", reply ? reply : "");
 }
 void pro_voice_end(bool send) {
     CHECK(LOCK_DEPTH == 0);
@@ -3404,6 +3404,71 @@ static void needs_row_takes_screen_from_talk(void) {
     CHECK(LOCK_DEPTH == 0 && U.nav.depth == 1 && !strcmp(page_of(), "c1"));
 }
 
+// A Reply on a page (D18): voice.begin with the row's replyId, a tap sends, and once it reached the check for 900 ms over the
+// next page, no agent's screen; after the last page's, the calm screen.
+static void needs_reply_on_a_page(void) {
+    inbox_setup();
+    ht_need_t rows[2] = {need_row("c1", "a2", HT_NEED_CARD, HT_NEED_VOICE, true, false),
+                         need_row("c3", "a3", HT_NEED_CARD, HT_NEED_VOICE, false, false)};
+    pro_app_needs(rows, 2, 2);
+    CHECK(!strcmp(page_of(), "c1"));
+    now += HT_NEEDS_DEAD_MS;
+    render();
+    reply_sent();
+    CHECK(!strcmp(V.agent, "a2") && !strcmp(V.reply, "c1"));
+    pro_app_voice_result(PRO_VOICE_OK, "a2");
+    CHECK(LOCK_DEPTH == 0 && U.nav.listen.checked && U.nav.depth == 1 && top() == POD_V_CALM && !strcmp(page_of(), "c3"));
+    now += PH_NEEDS_SENT_MS - 1;
+    pro_app_tick();
+    CHECK(LOCK_DEPTH == 0 && U.nav.listen.checked);
+    now += 1;
+    pro_app_tick();
+    CHECK(LOCK_DEPTH == 0 && !U.nav.listen.on && !strcmp(page_of(), "c3"));
+    pro_app_needs(&rows[1], 1, 1);   // the daemon dropped c1
+    now += HT_NEEDS_DEAD_MS;
+    render();
+    memset(&R, 0, sizeof R);
+    reply_sent();
+    pro_app_voice_result(PRO_VOICE_OK, "a3");
+    CHECK(LOCK_DEPTH == 0 && U.nav.listen.checked && !pod_ui_card_up(&U));
+    now += PH_NEEDS_SENT_MS;
+    pro_app_tick();
+    CHECK(LOCK_DEPTH == 0 && !U.nav.listen.on && !pod_ui_card_up(&U) && top() == POD_V_CALM && U.nav.depth == 1);
+}
+
+// A Talk send from a tab's agents list (D18): sending stays up until the words reached, then the check for 900 ms, then the
+// Inbox's root, not the list it began on.
+static void needs_talk_send_returns_to_the_inbox(void) {
+    inbox_setup();
+    to_backend();
+    expect(tap(POD_A_TALK_TO, 1), POD_FX_VOICE_BEGIN, "a2");
+    tap(POD_A_TALK, 0);
+    CHECK(LOCK_DEPTH == 0 && R.end_send == 1 && V.waiting && U.nav.listen.sending && !U.nav.listen.checked);
+    pro_app_tick();
+    CHECK(LOCK_DEPTH == 0 && U.nav.listen.sending && U.nav.depth == 4);
+    pro_app_voice_result(PRO_VOICE_OK, "a2");
+    CHECK(LOCK_DEPTH == 0 && U.nav.listen.checked && U.nav.depth == 4);
+    pro_app_tick();
+    CHECK(LOCK_DEPTH == 0 && U.nav.listen.checked);
+    now += PH_NEEDS_SENT_MS;
+    pro_app_tick();
+    CHECK(LOCK_DEPTH == 0 && !U.nav.listen.on && U.nav.depth == 1 && top() == POD_V_CALM);
+}
+
+// A Clarify on a page: Sending on its pill, then, reached, the next page; no agent's screen, which the Inbox mode has not.
+static void needs_clarify_on_a_page(void) {
+    inbox_setup();
+    ht_need_t rows[2] = {need_row("c1", "a2", HT_NEED_CARD, HT_NEED_VOICE | HT_NEED_CLARIFY, true, false),
+                         need_row("c3", "a3", HT_NEED_CARD, HT_NEED_VOICE, false, false)};
+    pro_app_needs(rows, 2, 2);
+    now += HT_NEEDS_DEAD_MS;
+    render();
+    tap(POD_A_NEED_CLARIFY, 0);
+    CHECK(LOCK_DEPTH == 0 && CL.n == 1 && !strcmp(CL.id, "c1") && !strcmp(U.model.needs.sending, "c1"));
+    pro_app_clarify_result("c1", CL.request, true, NULL);
+    CHECK(LOCK_DEPTH == 0 && !strcmp(page_of(), "c3") && U.nav.depth == 1 && top() == POD_V_CALM && !U.nav.listen.on);
+}
+
 // Pets' gestures after the Inbox mode and back: the journey from Home.
 static void pets_gestures_unchanged(void) {
     setup();
@@ -3483,6 +3548,8 @@ int main(int argc, char **argv) {
         {"needs_no_toast", needs_no_toast}, {"needs_talk_to_recent_outside_ring", needs_talk_to_recent_outside_ring},
         {"needs_app_pick_lists_agents", needs_app_pick_lists_agents}, {"needs_side_button_backs_one_level", needs_side_button_backs_one_level},
         {"needs_row_takes_screen_from_talk", needs_row_takes_screen_from_talk}, {"pets_gestures_unchanged", pets_gestures_unchanged},
+        {"needs_reply_on_a_page", needs_reply_on_a_page}, {"needs_talk_send_returns_to_the_inbox", needs_talk_send_returns_to_the_inbox},
+        {"needs_clarify_on_a_page", needs_clarify_on_a_page},
     };
     if (argc > 1 && !strcmp(argv[1], "--each")) {   // every replay in its own process: which ones fail, not just the first
         int failed = 0;

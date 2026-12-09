@@ -4258,6 +4258,51 @@ static void inbox_host_moves_nothing(void) {
     pod_model_random(NULL);
 }
 
+// The sent check after a Reply (D18): reached, it shows over the next page, no agent's screen (the Inbox mode has none). It holds
+// 900 ms, the glass waking for its end, and nothing takes the screen under it; then the Inbox's root: the next page, or the calm
+// screen, where the answered row is no page while the daemon has yet to drop it.
+static void inbox_sent_check(void) {
+    inbox_fresh();
+    feed(2, (ht_need_t[]){C1, C2}, 1000);
+    CHECK(pod_ui_needs_take(&U, 1000) && !strcmp(page_id(), "c1"));
+    render(2000);
+    pod_out_t o = tap_on(POD_A_NEED_REPLY, 2000);
+    CHECK(o.fx == POD_FX_VOICE_BEGIN && !strcmp(o.agent, "a2") && !strcmp(o.row, "c1"));
+    render(2100);
+    CHECK(tap_(360, 360, 2200).fx == POD_FX_VOICE_END);
+    CHECK(pod_ui_reply_reached(&U, "a2", 3000));
+    CHECK(U.nav.listen.on && U.nav.listen.checked && pod_ui_card_up(&U) && !strcmp(page_id(), "c2") && U.nav.depth == 1);
+    CHECK(pod_ui_talking(&U) && pod_ui_wake_ms(&U, 3000) <= PH_NEEDS_SENT_MS && pod_ui_wake_ms(&U, 3500) <= 400);
+    (void)pod_ui_clock_tick(&U, 3899);
+    CHECK(U.nav.listen.checked);
+    CHECK(pod_ui_clock_tick(&U, 3900) && !U.nav.listen.on && pod_ui_card_up(&U) && !strcmp(page_id(), "c2"));
+    // c1 went. The last page's: nothing takes the screen under the check; then the next row that waits, not the answered one
+    feed(1, (ht_need_t[]){C2}, 4000);
+    render(5000);
+    tap_on(POD_A_NEED_REPLY, 5000);
+    render(5100);
+    tap_(360, 360, 5200);
+    CHECK(pod_ui_reply_reached(&U, "a3", 7300) && U.nav.listen.checked && !pod_ui_card_up(&U));
+    feed(2, (ht_need_t[]){C2, C3}, 7400);
+    CHECK(!pod_ui_needs_take(&U, 7500) && !pod_ui_card_up(&U));
+    CHECK(pod_ui_clock_tick(&U, 8200) && !U.nav.listen.on && pod_ui_card_up(&U) && !strcmp(page_id(), "c3"));
+    // The calm screen, the answered row lingering; once it went, a row by that id is a new one
+    inbox_fresh();
+    feed(1, (ht_need_t[]){C2}, 1000);
+    CHECK(!pod_ui_needs_take(&U, 1000) && !strcmp(page_id(), "c2"));
+    render(2000);
+    tap_on(POD_A_NEED_REPLY, 2000);
+    render(2100);
+    tap_(360, 360, 2200);
+    CHECK(pod_ui_reply_reached(&U, "a3", 3000) && U.nav.listen.checked && !pod_ui_card_up(&U));
+    CHECK(pod_ui_clock_tick(&U, 3900) && !U.nav.listen.on && !pod_ui_card_up(&U) && top()->view == POD_V_CALM);
+    CHECK(!pod_ui_needs_take(&U, 4000) && !pod_ui_card_up(&U));
+    feed(0, NULL, 4100);
+    feed(1, (ht_need_t[]){C2}, 4200);
+    CHECK(!pod_ui_needs_take(&U, 4300) && pod_ui_card_up(&U) && !strcmp(page_id(), "c2"));
+    pod_model_random(NULL);
+}
+
 
 int main(void) {
     notify_while_looking();
@@ -4427,6 +4472,7 @@ int main(void) {
     inbox_unlinked_stays_calm();
     inbox_root_shows_pages();
     inbox_host_moves_nothing();
+    inbox_sent_check();
     printf("test_ph_glue: %d checks ok\n", checks);
     return 0;
 }
