@@ -378,6 +378,17 @@ class UploadCircle(unittest.TestCase):
         self.assert_commander(self.manifest())
         self.assertEqual(self.manifest()['harness-pro'], {'version': '0.1.25'})
 
+    # What curl prints on stderr is not the manifest: a .curlrc that says `verbose` makes a read that succeeded
+    # print there, and read together with the body it broke the JSON and stopped a good release.
+    def test_curl_stderr_after_a_good_read_is_not_the_manifest(self):
+        curl_home = self.tmp / 'curl-home'
+        curl_home.mkdir()
+        (curl_home / '.curlrc').write_text('verbose\n')
+        self.seed(META, {'harness-pro': {'version': '0.1.25'}, 'commander': {'version': '1.2.2'}})
+        self.assertEqual(self.run_upload('--no-build', CURL_HOME=str(curl_home)), 0, self.out)
+        self.assertIn('>> current published version (from metadata.json): 1.2.2', self.out)
+        self.assert_commander(self.manifest())
+
     def test_generation_change_between_read_and_write_stops(self):  # (c)
         self.seed(META, {'harness-pro': {'version': '0.1.25'}})
         self.assertNotEqual(self.run_upload(FAKE_BUMP_AFTER_READ=META), 0, self.out)
