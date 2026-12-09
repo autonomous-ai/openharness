@@ -513,16 +513,17 @@ bool max_feed_cell_open(max_feed_t *f, const char *row, uint32_t now_ms)
     return opened;
 }
 
-// pod_glue.c card_lift's act at a tap's lift. Refused, with nothing done: a Reply (max_feed_reply's, Task 9); a hit on
-// a frame drawn before the card closed (its row can still be the page, set aside); a lift in the dead time of a card
-// that came by itself (pod_card_act's ✕ does not check it, pod_card_aside does); and a hit drawn for a row that is no
-// longer the page (Review Focus 3; pod_card_act would still close on a stale ✕). TALK is the Reply's whole scene, with
-// no row.
+// pod_glue.c card_lift's act at a tap's lift. Refused, with nothing done: a Reply (max_feed_reply's) and Talk's send
+// (max_feed_talk_tap's, the Reply's too); a hit on a frame drawn before the card closed (its row can still be the page,
+// set aside); a lift in the dead time of a card that came by itself (pod_card_act's ✕ does not check it,
+// pod_card_aside does); and a hit drawn for a row that is no longer the page (Review Focus 3; pod_card_act would still
+// close on a stale ✕).
 bool max_feed_card_act(max_feed_t *f, pod_action_t action, const char *row, uint32_t now_ms, pod_out_t *out)
 {
     memset(out, 0, sizeof *out);
-    if (action == POD_A_NEED_REPLY || !f->card.up || ht_needs_dead(&f->model->needs, now_ms, now_ms)) return false;
-    if (action != POD_A_TALK && !pod_card_hit_page(f->model, row)) return false;
+    if (action == POD_A_NEED_REPLY || action == POD_A_TALK || !f->card.up ||
+        ht_needs_dead(&f->model->needs, now_ms, now_ms) || !pod_card_hit_page(f->model, row))
+        return false;
     pod_card_res_t r;
     if (!pod_card_act(f->model, &f->card, action, row, now_ms, &r)) return false;
     card_apply(f, &r);

@@ -97,13 +97,13 @@ void max_feed_needs_on(max_feed_t *f, bool needs, bool text);   // off: the card
 bool max_feed_needs(max_feed_t *f, const ht_need_t *rows, int count, int total, uint32_t now_ms);  // true: a row rings
 
 // The Needs you card (spec Part (b)): pod_card.c's state machine, with the Max's toast, bell and chime.
-// Task 6
+// The card on the glass: whole texts, touches, the take and the next edge.
 void max_feed_needs_text(max_feed_t *f, const char *id, const char *text);   // cleaned as max_feed_needs' rows
 void max_feed_touch(max_feed_t *f, bool down, uint32_t now_ms);   // every DOWN and every lift
 bool max_feed_card_tick(max_feed_t *f, uint32_t now_ms);   // the Clarify's 80 s, then the take; true: the glass changed
 int max_feed_text_asks(max_feed_t *f, uint32_t now_ms, char out[2][16]);   // the needs.text ids to send now
 uint32_t max_feed_edge(const max_feed_t *f, uint32_t now_ms);   // ms to the card's next edge or the toast's end
-// Task 7
+// The ring: the chime, and the bell, the toast and a needing cell that open the card (none under a voice).
 bool max_feed_chime(max_feed_t *f, bool rang, bool muted, bool updating, uint32_t now_ms);   // true: play it now
 bool max_feed_bell(max_feed_t *f, uint32_t now_ms);                 // the newest waiting row's card; false: none
 bool max_feed_toast_open(max_feed_t *f, const char *row, uint32_t now_ms);   // false: the row went
@@ -111,7 +111,8 @@ bool max_feed_toast_open(max_feed_t *f, const char *row, uint32_t now_ms);   // 
 // person; NULL: none, or needs off.
 const ht_need_t *max_feed_cell_need(const pod_model_t *m, const pod_agent_t *a);
 bool max_feed_cell_open(max_feed_t *f, const char *row, uint32_t now_ms);   // false: the row went or proceeds
-// Task 8 (NEED_REPLY goes through max_feed_reply)
+// The card's taps, k/N, the letter's drag and Clarify (NEED_REPLY goes through max_feed_reply, TALK through
+// max_feed_talk_tap).
 bool max_feed_card_act(max_feed_t *f, pod_action_t action, const char *row, uint32_t now_ms, pod_out_t *out);
 bool max_feed_card_turn(max_feed_t *f, int delta, uint32_t now_ms);           // +1: finger left
 bool max_feed_card_drag(max_feed_t *f, const char *row, bool first, int travel, int lines);
@@ -119,7 +120,8 @@ bool max_feed_clarify(max_feed_t *f, const char *row, const char *agent, const c
 void max_feed_clarify_unsent(max_feed_t *f, const char *row, const char *request);
 void max_feed_clarify_result(max_feed_t *f, const char *id, const char *request, bool ok, const char *message,
                              uint32_t now_ms);
-// Task 9 (the app calls these instead of max_talk_begun/_tap/_tick/_result; max_talk_start stays the page's)
+// A card's Reply through Talk (the app calls these instead of max_talk_begun/_tap/_tick/_result; max_talk_start stays
+// the page's).
 max_talk_do_t max_feed_reply(max_feed_t *f, const char *row, bool voice_open, uint32_t now_ms);
 void max_feed_talk_begun(max_feed_t *f, bool voice_open, uint32_t now_ms);
 max_talk_do_t max_feed_talk_tap(max_feed_t *f, bool on_close, bool start_pending, uint32_t now_ms);
