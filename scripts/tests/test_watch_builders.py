@@ -10,13 +10,20 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts/watch-builders.sh"
 
-# `harness watch [--machine M] NAME --json` as Harness answers it: records its arguments and pid, prints the lines in
-# $STATE/NAME.lines, then keeps following (sleeps until killed) when $STATE/NAME.hang exists, else ends.
+# `harness watch [--machine M] NAME --json` as Harness answers it: records its arguments and pid; refuses NAME when
+# $STATE/NAME.refuse exists (prints its content, exits 1); else prints the lines in $STATE/NAME.lines, then, when
+# $STATE/NAME.later exists, waits for $STATE/NAME.go and prints those lines too; then keeps following (sleeps until
+# killed) when $STATE/NAME.hang exists, else ends.
 FAKE_HARNESS = """#!/bin/sh
 echo "$*" >> "$STATE/calls"
 name=$2; [ "$2" = --machine ] && name=$4
 echo $$ >> "$STATE/pids"
+[ -e "$STATE/$name.refuse" ] && { cat "$STATE/$name.refuse"; exit 1; }
 cat "$STATE/$name.lines" 2>/dev/null
+if [ -e "$STATE/$name.later" ]; then
+  until [ -e "$STATE/$name.go" ]; do sleep 0.05; done
+  cat "$STATE/$name.later"
+fi
 [ -e "$STATE/$name.hang" ] && exec sleep 60
 exit 0
 """
@@ -28,10 +35,10 @@ def line(event, **words):
 
 
 class WatchBuildersTests(unittest.TestCase):
-    def fake_harness(self, state, follows, ends):
+    def fake_harness(self, state, follows, ends, refuses=None):
         """The environment the watcher runs in, with the fake harness first on PATH and its own temporary folder;
         [follows] maps a builder's name to its watch lines, [ends] names the builders whose watch ends after them (the
-        rest keep following)."""
+        rest keep following), [refuses] maps a builder's name to what its refused watch prints."""
         bin_dir = state / "bin"
         bin_dir.mkdir()
         (state / "tmp").mkdir()
@@ -41,6 +48,8 @@ class WatchBuildersTests(unittest.TestCase):
             (state / f"{name}.lines").write_text("".join(f"{text}\n" for text in lines))
             if name not in ends:
                 (state / f"{name}.hang").touch()
+        for name, text in (refuses or {}).items():
+            (state / f"{name}.refuse").write_text(text)
         return {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "STATE": str(state),
                 "TMPDIR": str(state / "tmp")}
 
@@ -50,11 +59,11 @@ class WatchBuildersTests(unittest.TestCase):
         pids = [int(pid) for pid in (state / "pids").read_text().split()] if (state / "pids").exists() else []
         return calls, pids
 
-    def watch(self, *builders, follows=None, ends=()):
-        """Runs the watcher on [builders] to its end (fake_harness says what [follows] and [ends] are)."""
+    def watch(self, *builders, follows=None, ends=(), refuses=None):
+        """Runs the watcher on [builders] to its end (fake_harness says what [follows], [ends] and [refuses] are)."""
         with tempfile.TemporaryDirectory() as state:
             state = Path(state).resolve()
-            env = self.fake_harness(state, follows, ends)
+            env = self.fake_harness(state, follows, ends, refuses)
             done = subprocess.run(["bash", str(SCRIPT), *builders], cwd=state, env=env, stdin=subprocess.DEVNULL,
                                   capture_output=True, text=True, timeout=30)
             self.assertEqual(list((state / "tmp").iterdir()), [], "the watcher left its fifo")
@@ -102,6 +111,47 @@ class WatchBuildersTests(unittest.TestCase):
     def test_a_watch_that_ends_says_so(self):
         done, _, _ = self.watch("ann", follows={"ann": [line("idle"), line("done")]}, ends={"ann"})
         self.assertEqual(done.stdout, 'ann\t{"event":"watch_ended"}\n')
+
+    def test_a_refused_name_is_named_and_the_others_are_still_followed(self):
+        # Harness refuses a name it does not know with one JSON error line and a non-zero exit (UNKNOWN_HARNESS).
+        refusal = '{"error":"UNKNOWN_HARNESS","detail":"No harness named \\"ann\\" on this machine."}\n'
+        with tempfile.TemporaryDirectory() as state:
+            state = Path(state).resolve()
+            env = self.fake_harness(state, {"bob": [line("working")]}, (), {"ann": refusal})
+            (state / "bob.later").write_text(line("stopped") + "\n")
+            with open(state / "err", "w") as err:
+                watcher = subprocess.Popen(["bash", str(SCRIPT), "ann", "bob"], cwd=state, env=env, text=True,
+                                           stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=err)
+                try:
+                    named = 'ann: watch refused: UNKNOWN_HARNESS: No harness named "ann" on this machine.\n'
+                    deadline = time.monotonic() + 10
+                    while named not in (state / "err").read_text() and watcher.poll() is None:
+                        self.assertLess(time.monotonic(), deadline, "the refusal was never named")
+                        time.sleep(0.05)
+                    (state / "bob.go").touch()
+                    out, _ = watcher.communicate(timeout=30)
+                finally:
+                    if watcher.poll() is None:
+                        watcher.kill()
+                        watcher.communicate()
+            self.assertEqual((state / "err").read_text(), named)
+            self.assertEqual(out, "bob\t" + line("stopped") + "\n")
+            self.assertEqual(watcher.returncode, 0)
+            self.assertEqual(list((state / "tmp").iterdir()), [], "the watcher left its fifo")
+            self.assertEnded(self.followed(state)[1])
+
+    def test_a_watcher_whose_every_name_is_refused_says_so_and_fails(self):
+        # bob's watch exits non-zero with no error line: refused too, by its exit code.
+        done, _, pids = self.watch("ann", "bob@office", refuses={
+            "ann": '{"error":"UNKNOWN_HARNESS","detail":"No harness named \\"ann\\" on this machine."}\n',
+            "bob": ""})
+        self.assertEqual(done.stdout, "")
+        self.assertEqual(done.returncode, 1)
+        self.assertEqual(sorted(done.stderr.splitlines()), [
+            'ann: watch refused: UNKNOWN_HARNESS: No harness named "ann" on this machine.',
+            "bob@office: watch refused: exit 1"])
+        self.assertEqual(len(pids), 2)
+        self.assertEnded(pids)
 
     def test_a_watcher_stopped_while_it_waits_leaves_no_follower(self):
         # The leader stops the watcher and starts another each time a builder becomes busy or free (docs/joining.md).
