@@ -11,7 +11,7 @@ const settle = (): Promise<void> => new Promise((resolve) => setImmediate(resolv
 
 /** A clock that moves only when the test moves it: each sleep wakes once the clock reaches its time, and what it wakes
  *  runs before the clock moves on. */
-function manualClock(): PacerClock & { advance(ms: number): Promise<void> } {
+function manualClock(): PacerClock & { advance(ms: number): Promise<void>; setBack(ms: number): void } {
   let at = 0
   const sleepers: Array<{ until: number; wake: () => void }> = []
   return {
@@ -30,6 +30,8 @@ function manualClock(): PacerClock & { advance(ms: number): Promise<void> } {
       at = end
       await settle()
     },
+    /** The computer's clock set back, as a person or a time sync does: a sleep already asked keeps its wall-clock end. */
+    setBack(ms) { at -= ms },
   }
 }
 
@@ -58,6 +60,13 @@ describe('ByteBudget', () => {
     budget.take('lead tab', 40 * MiB, 100 * MiB, TEN_MIN, 100_000)
     // The take at 100,000 leaves first, at 700,000, and 20 MiB fits beside the 60 MiB left.
     expect(budget.freeAt('lead tab', 20 * MiB, 100 * MiB, TEN_MIN, 200_000)).toBe(700_000)
+  })
+
+  it('names a time within the window after the clock was set back an hour, not the hour too', () => {
+    const budget = new ByteBudget()
+    budget.take('lead tab', 100 * MiB, 100 * MiB, TEN_MIN, 4_000_000)
+    // The take is from the clock's future now: it counts as just made, so the budget frees 10 minutes on, not 70.
+    expect(budget.freeAt('lead tab', 20 * MiB, 100 * MiB, TEN_MIN, 400_000)).toBe(1_000_000)
   })
 
   it('fits a 0-byte file into a full window', () => {
@@ -129,6 +138,19 @@ describe('FilePacer', () => {
     await Promise.all(all)
     expect(begun).toEqual(Array.from({ length: 25 }, (_, i) => [i, i < 10 ? 0 : i < 20 ? 1_100 : 2_200]))
     expect(pacer.load('tab')).toEqual({ held: 0, waiting: 0 })
+  })
+
+  it('waits out one window, not the hour, when the clock is set back an hour', async () => {
+    const clock = manualClock()
+    const pacer = new FilePacer({ inFlight: 4, frames: 10, windowMs: 1_100 }, clock)
+    for (let i = 0; i < 10; i++) (await pacer.turn('tab'))()
+    clock.setBack(3_600_000)
+    let given = false
+    void pacer.turn('tab').then(() => { given = true })
+    await clock.advance(1_099)
+    expect(given).toBe(false)
+    await clock.advance(1)
+    expect(given).toBe(true)
   })
 
   it('keeps two keys to limits of their own', async () => {
