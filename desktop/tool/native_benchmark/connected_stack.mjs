@@ -1,9 +1,9 @@
 /** Own a private, source-built daemon and tmux server for connected resource measurements.
  * No account, model CLI, existing terminal or installed daemon is used. The daemon's environment
- * is the stack scripts' (cli/src/testing/stackDaemonEnv.ts): a throwaway home inside this run, whose
- * login files keep macOS's path_helper from handing a pane the developer's PATH, and stubs for what
- * reaches the developer's own whatever the home (#5022). The macOS sandbox additionally rejects writes outside this run and
- * network connections outside loopback.
+ * is the stack scripts' (cli/src/testing/stackDaemonEnv.ts, #5022): a throwaway home inside this
+ * run, whose login files keep macOS's path_helper from handing a pane the developer's PATH, and
+ * stubs for what reaches the developer's own whatever the home. The macOS sandbox additionally
+ * rejects writes outside this run and network connections outside loopback.
  * Keep stdin open while the desktop fixture runs; EOF cleans up only these owned processes.
  */
 import assert from 'node:assert/strict'

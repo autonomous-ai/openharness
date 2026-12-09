@@ -10,16 +10,17 @@ background services. Their component timings cannot establish total app energy
 savings. The connected fixture runs the Release desktop, its full local daemon,
 and real tmux terminals with a private home, identity, control port and socket.
 The daemon's environment is the CLI's stack helper's
-(`cli/src/testing/stackDaemonEnv.ts`): its engine homes are under that home, a
+(`cli/src/testing/stackDaemonEnv.ts`): its engine homes are inside the run, a
 pane's login shell keeps the stack's PATH rather than the one macOS's
-path_helper gives, and stubs keep it off the Orca app, `sudo`, the Keychain and
-Codex rollouts held outside the run. `FLUTTER_TEST` is absent: local background services and daemon supervision
-remain active. Environment installation, sign-in and update acquisition are
-substituted; the workspace is signed out. The product never shows a signed-out
-workspace: its required sign-in page comes first (`lib/app_shell.dart`). The
-fixture skips that page, so the measured screen exists only in the fixture. The injected discovery uses the
-externally owned test daemon and disables ownership-triggered restarts. It does
-not use real conversations, model accounts or the installed daemon.
+path_helper gives, and stubs keep it off `gh`, `sudo`, the Keychain and the Orca
+app, and its open-file scan off files held outside the run. `FLUTTER_TEST` is
+absent: local background services and daemon supervision remain active.
+Environment installation, sign-in and update acquisition are substituted; the
+workspace is signed out. The product never shows a signed-out workspace: its
+required sign-in page comes first (`lib/app_shell.dart`). The fixture skips that
+page, so the measured screen exists only in the fixture. The injected discovery
+uses the externally owned test daemon and disables ownership-triggered restarts.
+It does not use real conversations, model accounts or the installed daemon.
 
 On macOS, build the CLI with `node build-bundle.mjs` in `cli/`, then:
 
