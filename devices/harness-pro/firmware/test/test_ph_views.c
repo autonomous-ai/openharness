@@ -839,6 +839,21 @@ static void views_test_needs_talk(void)
         CHECK(hits_of(POD_A_TAB_AGENTS) == 2 && t0->arg == 0 && t0->y == 152 && t0->h == 100 && t1->arg == 1 && t1->y == 252);
         CHECK(ph_runs(&F) <= HT_RUNS);
     }
+    // tabs_label_only_with_tabs: an empty list shows nothing, before the swarms frame and when Harness's agents are in no
+    // tab: the title and ‹ stay, no "Tabs" and no rows
+    for (int frame = 0; frame < 2; frame++) {
+        if (frame) {
+            talk_model();
+            pod_model_swarms(&TM, NULL, NULL, NULL, 0, NULL, NULL, 0);
+        } else {
+            pod_model_reset(&TM);
+            pod_model_link(&TM, true);
+        }
+        talk_at(POD_V_TABS_LIST, 0, NULL, 0);
+        CHECK(TM.tab_count == 0 && text_run("Harness") && hits_of(POD_A_BACK) == 1);
+        CHECK(!text_run("Tabs") && hits_of(POD_A_TAB_AGENTS) == 0);
+    }
+    talk_model();
 
     // agents_row_status_lines: a tab's agents, rows 112 tall from y 106: an 80 px pet, the name (x 158, cy 38 down the row), and under it
     // Needs you (an orange dot, orange), Working (the equaliser) or Done (done and idle alike), a grey mic at the right
