@@ -218,6 +218,11 @@ const key = (m: Member): string => `${m.machineId}/${m.agentId}`
  *  hold any character: `\x1b[2J\x1b[H` fits in eight and would clear the terminal it is shown in (review of B1). */
 const idStart = (id: string): string => cleanName(id).slice(0, 8) || '?'
 const MiB = 1024 * 1024
+/** What a file costs of its harness's budget (call 7), on the computer that sends it and on the one that takes it alike: a
+ *  chunk at least. An empty file, whole at once, holds no room, and free it would let another account make folders here
+ *  without end for as long as they are kept; counted by its bytes on the sender, a small file it let go was refused at its
+ *  receiver (final review). */
+const fileCost = (size: number): number => Math.max(size, CHUNK_BYTES)
 /** The answer to a request this daemon does not know: a daemon from before files gives it to a file's, too. */
 const unknownAction = (): never => { throw new MessageError('UNKNOWN_ACTION', 'Unknown Agent Messages request.') }
 /** The names a request from a pane gives its recipients: a list, or one string split at its commas. */
@@ -1072,7 +1077,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     }
     sent.set(session.agentId, [...times, now()])
     for (const sharedTabId of tabs) tabSent.take(sharedTabId, LIMITS.perTab, LIMITS.window, now())
-    if (file) fileBudget.take(budget, file.size, LIMITS.fileBudget, LIMITS.window, now())
+    if (file) fileBudget.take(budget, fileCost(file.size), LIMITS.fileBudget, LIMITS.window, now())
     store.record(message)
     for (const r of recipients) store.status({ messageId: id, machineId: r.machineId, agentId: r.agentId, state: 'queued', at: now() })
     for (const r of here) {
@@ -1108,7 +1113,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   /** Refuses a file over its harness's budget in the message's tab (call 7), saying when it fits: at `file_begin`, and
    *  at `send` again, since two files begun together may each fit alone. */
   function checkFileBudget(key: string, size: number): void {
-    const at = fileBudget.freeAt(key, size, LIMITS.fileBudget, LIMITS.window, now())
+    const at = fileBudget.freeAt(key, fileCost(size), LIMITS.fileBudget, LIMITS.window, now())
     if (at === null) return
     throw new MessageError('FILE_BUDGET', `This harness sent ${LIMITS.fileBudget / MiB} MB of files into this tab in 10 minutes. `
       + `This file fits again at ${new Date(at).toTimeString().slice(0, 5)} (in ${Math.ceil((at - now()) / 60_000)} min).`)
@@ -1785,9 +1790,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
         throw new MessageError('RATE_LIMITED', `This computer has ${LIMITS.perSender} files from that harness arriving at once.`)
       }
       if (!begun && arriving.size >= LIMITS.waiting) throw new MessageError('RATE_LIMITED', `This computer has ${LIMITS.waiting} files arriving at once.`)
-      // Each file costs a chunk at least: an empty one, whole at once, holds no room, and free it would let another
-      // account make folders here without end for as long as they are kept.
-      if (budget !== undefined && !begun && !tabFiles.take(budget, Math.max(file.size, CHUNK_BYTES), LIMITS.fileBudget, LIMITS.window, now())) {
+      if (budget !== undefined && !begun && !tabFiles.take(budget, fileCost(file.size), LIMITS.fileBudget, LIMITS.window, now())) {
         throw new MessageError('FILE_BUDGET', `This computer took ${LIMITS.fileBudget / MiB} MB of files from that harness in 10 minutes.`)
       }
       answer = received.begin(message.id, from, file, fileMessage, now())
