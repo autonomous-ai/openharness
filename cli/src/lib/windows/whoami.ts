@@ -28,6 +28,7 @@ function csvFields(line: string): string[] {
 /** The account's SID in what `whoami /user /fo csv /nh` printed (its last column: a name may hold a comma), or null. */
 export function windowsUserSid(stdout: string): string | null {
   const line = stdout.split('\n').map((l) => l.trim()).find(Boolean)
-  const sid = line ? csvFields(line).at(-1) ?? '' : ''
+  // csvFields gives one field at least, so a line always has a last one.
+  const sid = line ? csvFields(line).at(-1)! : ''
   try { return checkSid(sid) } catch { return null }
 }

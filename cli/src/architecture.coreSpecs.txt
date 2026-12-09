@@ -898,6 +898,8 @@ lib/windows/pipeClient.spec.ts
 lib/windows/pipeTransport.spec.ts
 lib/windows/powershellModules.spec.ts
 lib/windows/powershellScripts.windows.real.spec.ts
+lib/windows/privateFolder.spec.ts
+lib/windows/privateFolder.windows.real.spec.ts
 lib/windows/processControl.real.spec.ts
 lib/windows/processTable.spec.ts
 lib/windows/ptyPayload.spec.ts
@@ -909,6 +911,7 @@ lib/windows/systemProgram.spec.ts
 lib/windows/terminate.real.spec.ts
 lib/windows/treeKill.real.spec.ts
 lib/windows/treeKill.spec.ts
+lib/windows/whoami.spec.ts
 lib/workingFolder.spec.ts
 lib/workspaceCheck.spec.ts
 lib/worktreeDeletion.spec.ts
