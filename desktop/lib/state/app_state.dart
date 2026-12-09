@@ -18193,7 +18193,10 @@ class AppNotifier extends ChangeNotifier {
           );
           if (!hasPane && selectedMachineId == machineId) {
             // A machine coming back is not a gesture: the tile opens, but as a
-            // watcher where the terminal is already somebody's.
+            // watcher where the terminal is already somebody's. A full tab
+            // drops an automatic attach without a word, so it gets a tab of
+            // its own, as a banner's does.
+            if (harnessRoom(activeSwarm) == 0) newSwarm();
             await addAgentToSwarm(
               machineId,
               agentId,
@@ -18521,10 +18524,16 @@ class AppNotifier extends ChangeNotifier {
             )
             .firstOrNull;
     if (existing == null) {
-      await _fromDevice(
-        () =>
-            addAgentToSwarm(machineId, agentId, intent: AttachIntent.automatic),
-      );
+      await _fromDevice(() {
+        // An automatic attach to a full tab is dropped without a word: the
+        // harness gets a tab of its own, as a banner's does.
+        if (harnessRoom(activeSwarm) == 0) newSwarm();
+        return addAgentToSwarm(
+          machineId,
+          agentId,
+          intent: AttachIntent.automatic,
+        );
+      });
       return;
     }
     _fromDevice(() => revealAgentView(machineId, agentId));
