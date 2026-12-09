@@ -204,6 +204,61 @@ void main() {
     },
   );
 
+  test('Change agent in a full tab still moves the conversation, whose old '
+      'harness is stopped first', () async {
+    final rig = viewer.viewerApp();
+    rig.api.deskTabs = [
+      deskTab('full', 'Full', ['a', for (var i = 0; i < 19; i++) 'p$i']),
+    ];
+    rig.api.onMachines = () async => [viewer.remoteMachine('m')];
+    final answers = rig.conn('m').answers;
+    answers['agents_list'] = (_) => {
+      'agents': [
+        viewer.agentJson(
+          'a',
+          sessionId: 's1',
+          extra: {
+            'createdAt': '2026-10-16T01:00:00.000Z',
+            'closeSupported': true,
+          },
+        ),
+      ],
+    };
+    answers['terminal_capabilities'] = (_) => viewer.capabilities();
+    answers['agent_session_migrate'] = (p) => {
+      'engine': p['targetEngine'],
+      'sessionId': 'moved',
+      'cwd': '/work',
+    };
+    answers['agent_close'] = (_) => {'closed': true};
+    answers['agent_create'] = (p) => {
+      'creationId': p['creationId'],
+      'state': 'created',
+      'agent': viewer.agentJson('b', engine: p['engine'] as String),
+    };
+    await rig.app.bootstrap();
+    await rig.app.deskSyncForTest();
+    rig.app.handleAppPaused();
+    await viewer.settle();
+    rig.app.connectionStatusForTest('m', ConnectionStatus.connected);
+    await viewer.settle();
+    addTearDown(rig.app.dispose);
+    rig.app.selectDeskTab('full');
+
+    final changing = rig.app.changeAgent('m', 'a', 'codex');
+    for (var i = 0; i < 4; i++) {
+      await viewer.settle();
+      for (final pane in rig.app.panesFor('m')) {
+        pane.session?.reportViewport(80, 24);
+      }
+    }
+    final result = await changing;
+
+    expect(result.error, isNull);
+    expect(result.agentId, 'b');
+    expect(rig.conn('m').asked, contains('agent_create'));
+  });
+
   testWidgets('Find narrowed to a full tab: New Harness, Start, and the phone '
       'says the tab is full', (tester) async {
     final app = await deskApp(
