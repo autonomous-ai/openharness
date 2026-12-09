@@ -174,7 +174,8 @@ describe('launch Git preparation', { timeout: 30_000 }, () => {
   describe('concurrent starts take turns per repository', () => {
     const log = () => join(root, 'worktree-adds.log')
     /** git as the daemon runs it, writing `start <repo>` and `end <repo>` around each `worktree add` and `branch -m`. With
-     *  PEER_WAIT set, each waits (at most PEER_WAIT times 50 ms) until another has started, so two that run at once are seen to. */
+     *  PEER_WAIT set, each waits (at most PEER_WAIT seconds by the clock, however long a turn of the wait takes under load)
+     *  until another has started, so two that run at once are seen to. */
     beforeEach(async () => {
       const realGit = (await exec('sh', ['-c', 'command -v git'])).stdout.trim()
       const bin = join(root, 'bin')
@@ -183,7 +184,7 @@ describe('launch Git preparation', { timeout: 30_000 }, () => {
 case " $* " in *" worktree add "*|*" branch -m "*)
   repo=; prev=; for arg in "$@"; do [ "$prev" = -C ] && repo=$arg; prev=$arg; done
   echo "start $repo" >> '${log()}'
-  if [ -n "$PEER_WAIT" ]; then i=0; while [ "$(grep -c '^start' '${log()}')" -lt 2 ] && [ $i -lt "$PEER_WAIT" ]; do sleep 0.11; i=$((i+1)); done; fi
+  if [ -n "$PEER_WAIT" ]; then end=$(($(date +%s) + PEER_WAIT)); while [ "$(grep -c '^start' '${log()}')" -lt 2 ] && [ "$(date +%s)" -lt $end ]; do sleep 0.11; done; fi
   '${realGit}' "$@"; code=$?
   echo "end $repo" >> '${log()}'
   exit $code;;
@@ -211,7 +212,8 @@ exec '${realGit}' "$@"
       const harnesses = join(root, 'harnesses')
       const made = await prepareGitProject(repo, { root: harnesses, worktree: true, pick: () => 0 })
       await rm(log())
-      vi.stubEnv('PEER_WAIT', '100')
+      // Well inside the rename's own 10 s (branchNaming.ts).
+      vi.stubEnv('PEER_WAIT', '3')
       // The rename first, and the start asked while its git waits for a peer: the turn holds the start back, so the
       // rename's git waits its whole time, here each of its turns as long as a loaded Mac took one (#4961).
       const renamed = nameBranchAfterSession(made, 'Fix the login page')
@@ -223,7 +225,7 @@ exec '${realGit}' "$@"
     })
 
     it('in different repositories at once', async () => {
-      vi.stubEnv('PEER_WAIT', '100')
+      vi.stubEnv('PEER_WAIT', '10')
       const other = join(root, 'other')
       await exec('git', ['clone', '--quiet', repo, other])
       const harnesses = join(root, 'harnesses')
