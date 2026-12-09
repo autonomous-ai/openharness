@@ -3,7 +3,7 @@ import contextlib
 import io
 import unittest
 
-from connected_run import frame_summary, parse_args
+from connected_run import frame_summary, parse_args, validate_frames
 
 REQUIRED = ['--app', '/a', '--root', '/r', '--node', '/n', '--tmux', '/t',
             '--sampler', '/s', '--label', 'x']
@@ -26,6 +26,23 @@ class FrameSummaryTest(unittest.TestCase):
 
     def test_a_phase_with_no_frames_has_only_a_count(self):
         self.assertEqual(frame_summary([]), {'count': 0})
+
+
+class ValidateFramesTest(unittest.TestCase):
+    def test_a_foreground_output_phase_that_drew_nothing_fails(self):
+        # Seen on an idle, locked Mac: nine visible panes got output, drawnFrames stayed flat.
+        with self.assertRaisesRegex(RuntimeError, 'foreground-active drew no frames'):
+            validate_frames('foreground-active', {'count': 0})
+
+    def test_a_foreground_output_phase_with_frames_passes(self):
+        validate_frames('foreground-active', frame_summary([[1000, 1000, 2000]]))
+
+    def test_idle_and_hidden_phases_may_draw_nothing(self):
+        # An idle pane without a focused cursor has nothing to draw; a hidden app must not draw.
+        for label in ['foreground-idle-visible', 'foreground-idle-hidden',
+                      'background-idle-hidden', 'background-active']:
+            with self.subTest(label=label):
+                validate_frames(label, {'count': 0})
 
 
 class ParseArgsTest(unittest.TestCase):
