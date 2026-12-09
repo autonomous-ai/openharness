@@ -391,26 +391,28 @@ describe("write guests' streams on the tool connection", () => {
 
     await t.guests.closeGuest(A, 'removed')
     expect(link.sent).toEqual([['terminal_close', { streamId: S1 }], ['terminal_close', { streamId: S2 }]])
+    // Its take on its way is answered too, once its streams are closed: it waits for nothing.
     expect(t.toGuest.mock.calls).toEqual([
       [A, 'terminal_closed', { streamId: S1, code: 'WRITE_REMOVED' }],
       [A, 'terminal_closed', { streamId: S2, code: 'WRITE_REMOVED' }],
+      [A, 'terminal_error', { requestId: 'r2', code: 'WRITE_REMOVED' }],
     ])
     expect(Math.max(...link.send.mock.invocationCallOrder)).toBeLessThan(Math.min(...t.toGuest.mock.invocationCallOrder))
     expect(t.control.mock.calls).toEqual([[{ connId: A, held: false, end: 'removed' }]])
     expect(t.measure.mock.calls).toEqual([['revoke_closed_control']])
     expect(t.guests.owns(A, S2)).toBe(false)
 
-    // Its take on its way finds nothing: the stream it got is closed at once, and nobody is told of it.
+    // The stream its take got is closed at once, and nobody is told of it.
     link.daemon.frame('terminal_ready', { requestId: 'g1:r2', streamId: S4, readOnly: false })
     expect(link.sent.at(-1)).toEqual(['terminal_close', { streamId: S4 }])
     link.daemon.frame('terminal_closed', { streamId: S2, code: 'WRITE_REMOVED' })
-    expect(t.toGuest).toHaveBeenCalledTimes(2)
+    expect(t.toGuest).toHaveBeenCalledTimes(3)
     expect(link.closed).toBe(0)
 
     // A guest that leaves is told nothing, and what it asked goes with it: the last one's leaving closes the connection.
     await t.guests.closeGuest(B, 'disconnected')
     expect(link.sent.at(-1)).toEqual(['terminal_close', { streamId: S3 }])
-    expect(t.toGuest).toHaveBeenCalledTimes(2)
+    expect(t.toGuest).toHaveBeenCalledTimes(3)
     expect(t.control).toHaveBeenCalledTimes(1)
     expect(link.closed).toBe(1)
     await t.guests.closeGuest(B, 'removed')
@@ -419,12 +421,17 @@ describe("write guests' streams on the tool connection", () => {
     // Expired ends as removed does; the owner going offline tells the guest nothing and is no revoke.
     await ready(t, C, dana, 'r1', S1)
     await ready(t, D, eli, 'r1', S2)
+    await t.guests.frame(C, dana, 'terminal_open', openFrame('r2'), false)
+    await t.guests.frame(D, eli, 'terminal_open', openFrame('r2'), false)
     t.control.mockClear()
     t.measure.mockClear()
     t.toGuest.mockClear()
     await t.guests.closeGuest(C, 'expired')
     await t.guests.closeGuest(D, 'owner offline')
-    expect(t.toGuest.mock.calls).toEqual([[C, 'terminal_closed', { streamId: S1, code: 'WRITE_REMOVED' }]])
+    expect(t.toGuest.mock.calls).toEqual([
+      [C, 'terminal_closed', { streamId: S1, code: 'WRITE_REMOVED' }],
+      [C, 'terminal_error', { requestId: 'r2', code: 'WRITE_REMOVED' }],
+    ])
     expect(t.control.mock.calls).toEqual([
       [{ connId: C, held: false, end: 'expired' }],
       [{ connId: D, held: false, end: 'owner offline' }],
