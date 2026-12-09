@@ -2854,6 +2854,7 @@ class FullCheckoutTests(unittest.TestCase):
     """The tests ci.yml's cross-read-scan job runs on a full checkout, with CROSS_READ_SCAN_REQUIRED=1."""
     NAMES = ("SelectionTests.test_every_desktop_file_the_phone_tests_read_selects_mobile",
              "SelectionTests.test_every_pro_file_the_max_builds_read_selects_max",
+             "SelectionTests.test_the_maxs_hello_flip_runs_the_upload_guards_test",
              "SelectionTests.test_every_file_the_pro_sim_build_reads_selects_cli",
              "SelectionTests.test_the_dial_host_files_are_the_ones_cli_e2e_leaves_out",
              "SelectionTests.test_the_orca_e2e_files_are_every_linux_one_through_the_stand_in",
