@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/state/app_state.dart';
 import 'package:harness/state/desk_sync.dart';
 import 'package:harness/state/pane_arrangement.dart';
+import 'package:harness/state/pane_preset.dart';
 import 'package:harness/state/swarm.dart';
 import 'package:harness/ws/ws_conn.dart';
 
@@ -325,6 +326,69 @@ void main() {
       f.holdsTwenty();
     },
   );
+
+  test('a layout of twenty harnesses and a viewer stays, the desk sent only what it keeps', () async {
+    final f = await _tab();
+    final app = f.app;
+    await app.handleMachineEventForTest('m', {
+      'type': 'agent_synced',
+      'payload': {'agent': _agent('a0', viewerUrl: 'http://127.0.0.1:4179/')},
+    });
+    final count = f.full.panes.length;
+    expect(count, deskMaxPanes + 1);
+    final key = '$count:manual';
+
+    // A person's hand: the 21 tiles sized, and a shape chosen for them.
+    f.full.presets[count] = PanePreset.balanced4;
+    f.full.savePaneSizes(
+      key,
+      PaneArrangement([
+        for (var i = 0; i < count; i++)
+          Rect.fromLTRB(i / count, 0, (i + 1) / count, 1),
+      ]),
+    );
+    app.persistLayoutForTest();
+    await app.deskFlushForTest();
+    await app.deskFetchForTest();
+
+    expect(f.full.paneSizes.keys, contains(key));
+    expect(f.full.presets[count], PanePreset.balanced4);
+    final layouts = [
+      for (final op in f.api.batches.expand((batch) => batch))
+        if (op['op'] == 'tab.layout') op['layout'] as Map,
+    ];
+    expect(
+      layouts.expand((l) => (l['sizes'] as Map?)?.keys ?? const []),
+      isNot(contains(key)),
+    );
+    expect(
+      layouts.expand((l) => (l['presets'] as Map?)?.keys ?? const []),
+      isNot(contains('$count')),
+    );
+
+    // Another window lays the tab out: the desk's layout replaces what it
+    // holds here, and the window's own 21 stay.
+    final held = f.api.tab(f.full.id)!;
+    f.api.doc = DeskDoc(
+      revision: f.api.doc.revision + 1,
+      tabs: [
+        for (final t in f.api.doc.tabs)
+          t.id == held.id
+              ? t.copyWith(
+                  layout: DeskLayout(
+                    presets: {'$deskMaxPanes': PanePreset.balanced3.id},
+                    sizes: held.layout?.sizes ?? const {},
+                  ),
+                )
+              : t,
+      ],
+    );
+    await app.deskFetchForTest();
+
+    expect(f.full.presets[deskMaxPanes], PanePreset.balanced3);
+    expect(f.full.paneSizes.keys, contains(key));
+    expect(f.full.presets[count], PanePreset.balanced4);
+  });
 
   test('signed out, a tab takes a 21st harness', () async {
     final f = await _tab(joined: false);
