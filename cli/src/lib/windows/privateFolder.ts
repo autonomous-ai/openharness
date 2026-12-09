@@ -32,7 +32,9 @@ export function privateFolders(deps: PrivateFolderDeps): (path: string) => Promi
   let owner: string | undefined
   const run = async (step: Step, program: string, args: readonly string[]): Promise<{ result: GuestRunResult; ms: number }> => {
     const started = deps.now()
+    // A runner that throws (a spawn refused at once) is a failure like a non-zero exit.
     const result = await deps.runner(systemProgram(program), args, { timeoutMs: PRIVATE_FOLDER_TIMEOUT_MS })
+      .catch((error: unknown): GuestRunResult => ({ code: null, stdout: '', stderr: String(error) }))
     const ms = Math.round(deps.now() - started)
     // No exit code: killed at its bound, or it could not start (a spawn error says why in stderr).
     if (result.code === null) fail(step, ms >= PRIVATE_FOLDER_TIMEOUT_MS && !result.stderr ? 'TIMEOUT' : 'FAILED')
