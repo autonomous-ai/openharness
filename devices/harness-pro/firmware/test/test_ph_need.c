@@ -955,6 +955,24 @@ static void needs_sent(void)
     CHECK(PH_NEEDS_SENT_MS == 900);
 }
 
+// header_shows_whole: nothing paints over the header's second line (the letter's covers reach 18 px above it, to y 82):
+// its pixels on the page are the line's own over black. The same for the name.
+static uint16_t alone_px[600 * 40], page_px[600 * 40];
+static bool run_shows_whole(const ht_run_t *r)
+{
+    const ht_rect_t b = ht_run_bounds(r), box = { b.x, b.y, (int16_t)(b.w < 600 ? b.w : 600), (int16_t)(b.h < 40 ? b.h : 40) };
+    for (int i = 0; i < 600 * 40; i++) alone_px[i] = page_px[i] = ht_rgb(PH_AGENT_BG);
+    ht_pro_raster(r, box, alone_px);
+    for (int i = 0; i < S.count; i++) ht_pro_raster(&S.runs[i], box, page_px);
+    return !memcmp(alone_px, page_px, sizeof alone_px);
+}
+static void header_shows_whole(void)
+{
+    inbox_rows("vscode", "harness-api");
+    draw_needs_page(1000);
+    CHECK(header_line() && run_shows_whole(header_line()) && run_shows_whole(text_run("api-review")));
+}
+
 // header_pet_moves (the leader, 10:35Z: as v7's does): the pet plays its asking loop from the clock, and the page asks to
 // be drawn again on the pet's beat; no pet, nothing moves (the age's minute is B8's dispatch). Replying: the scene's.
 static uint16_t avatar_px[2][72 * 72];
@@ -1033,6 +1051,7 @@ int main(void)
     needs_page_replying();
     needs_sent();
     header_pet_moves();
+    header_shows_whole();
     printf("test_ph_need: %d checks passed\n", checks);
     return 0;
 }
