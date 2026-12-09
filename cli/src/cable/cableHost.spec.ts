@@ -17,6 +17,7 @@ import { observedAgentId } from './hosts/observed.js'
 import type { HostAgent, HostSource, PaneSwitch, SendKind, SendResult } from './hosts/types.js'
 import type { CableAgent, ClarifyOutcome, SendOutcome } from './cableSession.js'
 import type { NeedRow } from './needs.js'
+import type { RecentItem } from './recents.js'
 import type { PinAnswer, ReplyPin } from './notices.js'
 
 // The voice router as it runs, watched: what it weighs, and the ranking it asks of the backend, leave this computer.
@@ -5074,4 +5075,16 @@ describe('a plug-in whose first lane open fails', () => {
     expect(frames.find((frame) => frame.type === 'machine_select')?.payload?.machineId).toBe('mine')
     expect(link.status()).toBe('ready')
   }, 10_000)
+})
+
+describe('the recents of a Pro', () => {
+  it('are the devices\' at each read, and none where the devices give none', () => {
+    const item: RecentItem = { id: 'o1', name: 'scratch', engine: 'claude', host: 'iterm', state: 'working', ageS: 3 }
+    let items: RecentItem[] = []
+    const host = new DaemonCableHost(wiring({ recents: () => items }))
+    expect(host.recents()).toEqual([])
+    items = [item]
+    expect(host.recents()).toEqual([item])
+    expect(new DaemonCableHost(wiring()).recents()).toEqual([])
+  })
 })

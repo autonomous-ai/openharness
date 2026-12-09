@@ -20,6 +20,7 @@ import { DialLog } from './dialLog.js'
 import { noticeSummary } from './dialText.js'
 import type { NeedRow } from './needs.js'
 import type { ReplyPin } from './notices.js'
+import type { RecentItem } from './recents.js'
 import { NO_ACCESS, NO_ACCESS_YET, PortAccessError } from './portAccess.js'
 import type { PetStore } from './pets/store.js'
 import { DIAL_BRINGS_MS, FRONT_SETTLE_MS } from './hosts/appFilter.js'
@@ -14087,5 +14088,136 @@ describe('a long recording is transcribed while the person talks', () => {
         expect.objectContaining({ t: 'voice.transcript', text: 'fix the login screen', uploadId: 'twice' })))
       expect(host.sendTurn).toHaveBeenCalledWith('a1', 'fix the login screen')
     } finally { await session.stop() }
+  })
+})
+
+describe('the recents frame (docs/plans/2026-12-09-pro-inbox-mode-plan.md, Task A5)', () => {
+  const HELLO = { t: 'hello', product: 'harness', mac: 'aa:bb', fw: '0.1.16', proto: 3, ...PRO, recents: 'v1' }
+  const item = (id: string, over: Partial<RecentItem> = {}): RecentItem =>
+    ({ id, name: `Agent ${id}`, engine: 'claude', host: 'iterm', state: 'working', ageS: 5, ...over })
+  const frames = (port: LoopbackPort) => port.sent.filter((m) => m.t === 'recents')
+  const settled = async () => { for (let i = 0; i < 5; i++) await settle() }
+  const tick = async () => {
+    vi.advanceTimersByTime(1_000)
+    await settled()
+  }
+
+  /** A dial greeted with `says`, the host's recents those of `state`; the clock stands still but for a tick. */
+  async function greeted(says: Record<string, unknown> = HELLO) {
+    vi.useFakeTimers({ toFake: ['Date', 'performance', 'setInterval', 'clearInterval'], now: 1_700_000_000_000 })
+    onTestFinished(() => { vi.useRealTimers() })
+    const state = { items: [item('a1'), item('a2')] }
+    const lines: string[] = []
+    const c = await connect(makeHost({ recents: () => state.items, log: (line) => lines.push(line) }))
+    onTestFinished(() => c.session.stop())
+    c.port.say(says)
+    await settled()
+    return { ...c, state, lines }
+  }
+
+  it('a hello with recents v1 gets the recents frame at the greeting', async () => {
+    const { port, state } = await greeted()
+    expect(frames(port).map((m) => m.items)).toEqual([state.items])
+  })
+
+  it('a hello without it gets none', async () => {
+    for (const recents of [undefined, 'v2', true]) {
+      const { session, port } = await greeted({ ...HELLO, recents })
+      await session.syncRecents(true)
+      await tick()
+      await tick()
+      expect(frames(port)).toEqual([])
+    }
+  })
+
+  it('a keepalive hello sends it not again', async () => {
+    const { port } = await greeted()
+    port.sent.length = 0
+    port.say(HELLO)
+    await settled()
+    expect(port.types()).toContain('welcome')
+    await tick()
+    expect(frames(port)).toEqual([])
+  })
+
+  it('a new order is sent at once', async () => {
+    const { session, port, state } = await greeted()
+    await tick()
+    await tick()
+    port.sent.length = 0
+    state.items = [item('a2'), item('a1')]
+    await session.syncRecents()
+    expect(frames(port).map((m) => m.items)).toEqual([state.items])
+  })
+
+  it('an ageS-only change sends nothing', async () => {
+    const { session, port, state } = await greeted()
+    port.sent.length = 0
+    state.items = state.items.map((i) => ({ ...i, ageS: 99 }))
+    for (let i = 0; i < 3; i++) await tick()
+    await session.syncRecents()
+    expect(frames(port)).toEqual([])
+  })
+
+  it('a second change within 1 s waits and the tick sends it', async () => {
+    const { session, port, state } = await greeted()
+    await tick()
+    await tick()
+    port.sent.length = 0
+    state.items = [item('a2'), item('a1')]
+    await session.syncRecents()
+    expect(frames(port)).toHaveLength(1)
+    vi.advanceTimersByTime(300)
+    const second = [item('a2', { state: 'done' }), item('a1')]
+    state.items = second
+    await session.syncRecents()
+    expect(frames(port)).toHaveLength(1)
+    await tick()
+    await tick()
+    expect(frames(port).map((m) => m.items)).toEqual([[item('a2'), item('a1')], second])
+  })
+
+  it('a resync sends it again', async () => {
+    const { port } = await greeted()
+    port.sent.length = 0
+    port.say({ t: 'resync' })
+    await settled()
+    expect(frames(port)).toHaveLength(1)
+  })
+
+  it("a P4 board's recents frame carries seq", async () => {
+    const pro = await greeted()
+    expect(typeof frames(pro.port)[0].seq).toBe('number')
+    const round = await greeted({ t: 'hello', product: 'harness', mac: 'cc:dd', fw: '0.1.6', proto: 3, recents: 'v1' })
+    expect(frames(round.port)).toHaveLength(1)
+    expect(frames(round.port)[0]).not.toHaveProperty('seq')
+  })
+
+  it('the log line is cable: recents · <n> items · <bytes> B and holds no id or name', async () => {
+    const { port, lines } = await greeted()
+    const said = lines.filter((line) => line.includes('recents'))
+    expect(said).toEqual([`cable: recents · 2 items · ${Buffer.byteLength(JSON.stringify(frames(port)[0]), 'utf8')} B`])
+    for (const word of ['a1', 'a2', 'Agent']) expect(said[0]).not.toContain(word)
+  })
+
+  it('a recents frame of escaped names is cut to fit 2,048 B and 480 tokens', async () => {
+    // A name of quotes is 39 B cut, and twice that once JSON escapes it: ten such items pass 2,048 B.
+    const wide = Array.from({ length: 10 }, (_, n) => item(`${'i'.repeat(45)}${String(n).padStart(2, '0')}`, {
+      name: '"'.repeat(39), engine: 'e'.repeat(11), host: 'h'.repeat(15), ageS: 86_400,
+    }))
+    expect(Buffer.byteLength(JSON.stringify({ t: 'recents', items: wide, seq: 0 }), 'utf8')).toBeGreaterThan(2_048)
+    const { session, port, state } = await greeted()
+    await tick()
+    await tick()
+    port.sent.length = 0
+    state.items = wide
+    await session.syncRecents()
+    const [frame] = frames(port)
+    const items = frame.items as RecentItem[]
+    expect(Buffer.byteLength(JSON.stringify(frame), 'utf8')).toBeLessThanOrEqual(2_048)
+    expect(jsonTokens(frame)).toBeLessThanOrEqual(480)
+    expect(items.length).toBeGreaterThan(0)
+    expect(items).toEqual(wide.slice(0, items.length))
+    expect(items.length).toBeLessThan(10)
   })
 })

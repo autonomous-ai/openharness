@@ -11,6 +11,7 @@ import { CableDecoder, CableType, encodeCableFrame } from './cableFrame.js'
 import { DialLog } from './dialLog.js'
 import { DialVerdicts } from './dialPortVerdicts.js'
 import type { NeedRow } from './needs.js'
+import type { RecentItem } from './recents.js'
 import { completeFlash } from '../lib/flashRecovery.js'
 import type { UnreadNotification } from '../lib/notificationRead.js'
 import { createDarwinDialFinder, parseDarwinDialPorts, portInUse, type DialPort } from './serial.js'
@@ -1716,5 +1717,26 @@ describe('dials that say needs, beside those that do not', () => {
       expect(asked(back)).toEqual([])
       expect(asked(d.peers.round!)).toEqual([`a ${CARD}`])
     } finally { await d.fleet.stop() }
+  })
+})
+
+describe('the recents of the dials that say recents', () => {
+  it('syncRecents reaches every session', async () => {
+    // Only the gap's clock is held: a change right after the greeting's frame would wait out its second.
+    vi.useFakeTimers({ toFake: ['performance'] })
+    const f = fixture()
+    const item = (id: string): RecentItem => ({ id, name: id, engine: 'claude', host: 'iterm', state: 'idle', ageS: 0 })
+    let items = [item('a'), item('b')]
+    f.host.recents = () => items
+    try {
+      f.fleet.start()
+      await vi.waitFor(() => expect(f.ports).toHaveLength(2))
+      for (const p of f.ports) p.say({ t: 'hello', product: 'harness', mac: p.path, fw: 'fixture', proto: 3, recents: 'v1' })
+      await vi.waitFor(() => { for (const p of f.ports) expect(p.sent.some((m) => m.t === 'recents')).toBe(true) })
+      vi.advanceTimersByTime(1_100)
+      items = [item('b'), item('a')]
+      await f.fleet.syncRecents()
+      for (const p of f.ports) expect(p.sent.filter((m) => m.t === 'recents').at(-1)!.items).toEqual(items)
+    } finally { await f.fleet.stop(); vi.useRealTimers() }
   })
 })
