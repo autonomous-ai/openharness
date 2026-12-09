@@ -498,15 +498,30 @@ bool max_feed_chime(max_feed_t *f, bool rang, bool updating, bool unconfirmed, u
     return !unconfirmed;   // #4851: the first beep after an update once hung the V3 Pro, which then rolled it back
 }
 
+static bool counts(const max_feed_t *f, const pod_agent_t *const list[], int n, const pod_unread_t *u);
+
 // Decision 6: the newest row that waits on the person and is not on the glass, opened by the person (no dead time).
+// No row waits: the newest entry the bell counts opens its agent's page, the recap, and is read (decision 7). Neither
+// sends anything to the computer.
 bool max_feed_bell(max_feed_t *f, uint32_t now_ms)
 {
+    if (voice_in_the_way(f)) return false;
     int first;
-    if (voice_in_the_way(f) || !ht_needs_waiting(&f->model->needs, &first)) return false;
-    pod_card_res_t r;
-    const bool opened = pod_card_open(f->model, &f->card, f->model->needs.row[first].id, now_ms, &r);
-    card_apply(f, &r);
-    return opened;
+    if (ht_needs_waiting(&f->model->needs, &first)) {
+        pod_card_res_t r;
+        const bool opened = pod_card_open(f->model, &f->card, f->model->needs.row[first].id, now_ms, &r);
+        card_apply(f, &r);
+        return opened;
+    }
+    const pod_agent_t *list[POD_AGENTS_MAX];
+    const int n = max_feed_list(f, list, POD_AGENTS_MAX);
+    for (int i = 0; i < f->model->unread_count; i++) {   // newest first
+        if (!counts(f, list, n, &f->model->unread[i])) continue;
+        if (!max_feed_open(f, f->model->unread[i].agent)) return false;
+        pod_model_unread_read(f->model, f->page_agent);
+        return true;
+    }
+    return false;
 }
 
 // The toast's tap, by the person; a row that went since it was drawn opens nothing and changes nothing.
@@ -846,6 +861,14 @@ static int walked(const max_feed_t *f, const pod_agent_t *out[])
     return w;
 }
 
+// Decision 7: an entry the bell counts and opens. Its agent is listed, holds no row (the bell counts the row, as the
+// Pro's Notices lists it in the entry's place) and does not need you (its cell opens what it asks).
+static bool counts(const max_feed_t *f, const pod_agent_t *const list[], int n, const pod_unread_t *u)
+{
+    const int i = index_of(list, n, u->agent);
+    return i >= 0 && !pod_model_holds_row(f->model, u->agent) && max_state_of(f->model, list[i]) != MAX_STATE_NEEDS;
+}
+
 void max_feed_screen(max_feed_t *f, max_screen_t *out)
 {
     const pod_model_t *m = f->model;
@@ -913,12 +936,18 @@ void max_feed_screen(max_feed_t *f, max_screen_t *out)
             }
             out->cells = w > 1 ? 2 : 1;
             out->recap_scroll = f->recap_scroll;
+            // Decision 8: the page on the glass reads its agent's entry, however it opened. The read moves no revision
+            // of its own, so this does, once: the render task draws once more.
+            if (pod_model_unread_read(f->model, walk[i]->id)) f->model->revision++;
             return;
         }
         close_page(f);   // its agent left the list: the Overview, at the page it was on
         pod_card_glass_moved(&f->card);
     }
-    if (m->linked) out->waiting = ht_needs_waiting(&m->needs, NULL);   // OVERVIEW and EMPTY: the bell's count
+    if (m->linked) {   // OVERVIEW and EMPTY: the bell's count
+        out->waiting = ht_needs_waiting(&m->needs, NULL);
+        for (int i = 0; i < m->unread_count; i++) out->waiting += counts(f, list, n, &m->unread[i]);
+    }
     for (int i = 0; i < n; i++) {
         const max_state_t s = max_state_of(m, list[i]);
         if (i < MAX_DOTS_MAX) out->dot[out->dots++] = s;

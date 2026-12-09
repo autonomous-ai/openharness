@@ -56,7 +56,9 @@ typedef struct {
     uint16_t asking_pages;                        // bit p: page p holds an agent that needs you
     const char *why;                              // AGENT: why its agent cannot talk (max_feed_why_not_talk), NULL when it can
     const max_talk_t *talk;                       // AGENT: the notice; TALK: the whole frame (its agent may have left the list)
-    int waiting;                                  // OVERVIEW, EMPTY: the bell's count (ht_needs_waiting); 0: no bell column
+    int waiting;                                  // OVERVIEW, EMPTY: the bell's count, the waiting rows (ht_needs_waiting)
+                                                  // and the unread entries of listed agents that hold no row and do not
+                                                  // need you (decision 7); 0: no bell column
     const ht_need_t *toast;                       // the toast's row over OVERVIEW, EMPTY, AGENT and TALK; NULL: none
     const ht_need_t *cell_need[MAX_PER_PAGE];     // OVERVIEW: the row cell i's tap opens (max_feed_cell_need); NULL:
                                                   // its agent's page, as in M2
@@ -135,7 +137,9 @@ uint32_t max_feed_edge(const max_feed_t *f, uint32_t now_ms);
 // The ring: the chime, and the bell, the toast and a needing cell that open the card (none under a voice).
 // true: due now (muted or not); unconfirmed: this boot runs a new image not confirmed yet (fw_update_unconfirmed)
 bool max_feed_chime(max_feed_t *f, bool rang, bool updating, bool unconfirmed, uint32_t now_ms);
-bool max_feed_bell(max_feed_t *f, uint32_t now_ms);                 // the newest waiting row's card; false: none
+// The bell: the newest waiting row's card; with none, the newest counted entry's page, and the entry read. False:
+// neither, or a voice in the way.
+bool max_feed_bell(max_feed_t *f, uint32_t now_ms);
 bool max_feed_toast_open(max_feed_t *f, const char *row, uint32_t now_ms);   // false: the row went
 // The row a cell that needs you opens (decision 11): ht_needs_of's, else the agent's newest row that waits on the
 // person; NULL: none, or needs off.
