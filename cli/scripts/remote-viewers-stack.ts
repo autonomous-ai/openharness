@@ -1,3 +1,5 @@
+// localTransport.ts iterates Headers; this config's lib has no DOM.Iterable, and a tsconfig change is a shared input for every cli local gate.
+/// <reference lib="dom.iterable" />
 /**
  * Opt-in deployment integration: two CLI processes, two backend instances sharing real Mongo/Redis,
  * password linking, store viewers, browser interaction, and lifecycle failures. All roles run on

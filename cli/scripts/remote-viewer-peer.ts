@@ -1,3 +1,5 @@
+// localTransport.ts iterates Headers; this config's lib has no DOM.Iterable, and a tsconfig change is a shared input for every cli local gate.
+/// <reference lib="dom.iterable" />
 /** Disposable real-machine peer for remote-viewer-live.ts. Requires explicit opt-in. */
 import { readFileSync, writeFileSync, mkdirSync, existsSync, cpSync, createWriteStream, rmSync } from 'node:fs'
 import { hostname, arch } from 'node:os'
