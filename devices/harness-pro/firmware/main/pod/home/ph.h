@@ -176,13 +176,14 @@ void ph_need_body(pod_out_frame_t *, pod_model_t *, bool full);
 void ph_fit(char *out, size_t cap, const char *t, const ht_pro_font_t *f, int w);
 
 // ---- The Needs mode's screens (ph_needs_page.c, ph_needs_calm.c, ph_needs_talk.c), mockup v7 ----
-// v7's colours the three share: --ink2 (second lines, labels), --surf (list cards), --surf2 (pets' circles, ‹), --o (rim, dots, "Needs you").
-enum { PH_NEEDS_GREY = 0x8E8E93, PH_NEEDS_SURF = 0x1C1C1E, PH_NEEDS_SURF2 = 0x2C2C2E, PH_NEEDS_ORANGE = 0xFF9F1C };
+// v7's colours the three share: --ink2 (second lines, labels), --surf (list cards), --surf2 (pets' circles, ‹). Its orange (--o: the rim,
+// the dots, "Needs you") is the Needs you band's, PH_LETTER_BADGE, so they match it (D27).
+enum { PH_NEEDS_GREY = 0x8E8E93, PH_NEEDS_SURF = 0x1C1C1E, PH_NEEDS_SURF2 = 0x2C2C2E };
 
 // ---- The Needs mode's Inbox page (ph_needs_page.c): something waits ----
 enum { PH_NEEDS_SENT_MS = 900 };   // how long the sent check holds after a Reply or a Talk send (D18)
 // The page's row on black (PH_AGENT_BG), spec "The Inbox pages", mockup v7's head: its pet's asking loop (from the clock, at 1x) on a
-// 72 px #2c2c2e circle at (28, 20) with a 3 px #ff9f1c rim (no pet: its 44 px logo, else ">_"); its name (pod_model_need_who) in ph_sb_32 white
+// 72 px #2c2c2e circle at (28, 20) with a 3 px PH_LETTER_BADGE rim (no pet: its 44 px logo, else ">_"); its name (pod_model_need_who) in ph_sb_32 white
 // from x 118 centred on y 38, cut with an ellipsis before x 692; on y 60..92 the app's 26 px icon (pod_app_style) at x 118, then
 // "app · place · age" in ph_rg_24 #8e8e93, 10 px after it: the app's name (pod_model_app_name; no name: no app and no icon), the row's
 // `where` unless it is the app's name, and pod_fmt_age(age_s + (now - got_ms) / 1000), an empty part with its " · " left out. Then
@@ -232,8 +233,8 @@ void ph_check(ht_scene_t *, int cx, int cy, int size, unsigned rgb);
 //   scroll, clamped so the content's end meets the glass's. The last 60 px fade to black. Hits: each row on the glass (clipped to the
 //   window), then one drag-only POD_A_SCROLL over the window, arg its last row.
 // Talk (POD_V_TALK_LIST): "Talk", then from y 100 "Recents" (only once a recents frame has rows: an old daemon sends none) over its rows
-// 100 tall, newest first: a 64 px pet at x 56, the name at x 142 (cy 32 down the row), and on cy 74 "Needs you" (a 14 px #ff9f1c dot,
-// #ff9f1c), "Working" (the small equaliser) or nothing for done and idle, then the app named by the apps frame (pod_model_app_name) after
+// 100 tall, newest first: a 64 px pet at x 56, the name at x 142 (cy 32 down the row), and on cy 74 "Needs you" (a 14 px PH_LETTER_BADGE dot,
+// PH_LETTER_BADGE), "Working" (the small equaliser) or nothing for done and idle, then the app named by the apps frame (pod_model_app_name) after
 // " · " with its 24 px icon (no name: neither, nor the " · "); the mic. POD_A_TALK_TO hits, arg the row, id the agent. Then, 28 px lower,
 // "Apps" over the apps frame's rows: the 60 px icon at x 56, the name at x 138, the count, an orange dot where one waits, ›. Each row's
 // hit has arg its index in m->apps and id the app: Harness's is POD_A_TABS_LIST, any other app's POD_A_TALK_APP.

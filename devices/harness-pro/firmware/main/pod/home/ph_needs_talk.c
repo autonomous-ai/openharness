@@ -10,9 +10,8 @@
 #include "pro_canvas.h"
 
 #define C(rgb) ht_rgb(rgb)
-// v7's colours: --ink, --ink2, --ink3 (the mic and ›), --surf (the cards), --surf2 (‹ and the pets' circles), --sep, --o.
-enum { BG = PH_AGENT_BG, INK = 0xFFFFFF, GREY = PH_NEEDS_GREY, MIC = 0x636366, SURF = PH_NEEDS_SURF, SURF2 = PH_NEEDS_SURF2, SEP = 0x38383A,
-       ORANGE = PH_NEEDS_ORANGE };
+// v7's colours: --ink, --ink2, --ink3 (the mic and ›), --surf (the cards), --surf2 (‹ and the pets' circles), --sep; its orange is the band's.
+enum { BG = PH_AGENT_BG, INK = 0xFFFFFF, GREY = PH_NEEDS_GREY, MIC = 0x636366, SURF = PH_NEEDS_SURF, SURF2 = PH_NEEDS_SURF2, SEP = 0x38383A };
 enum {
     TITLE_CY = 54, TITLE_W = 500, LEAD = 44, LEAD_GAP = 14,
     BACK_X = 28, BACK_Y = 24, BACK = 60,
@@ -144,8 +143,8 @@ static void second_line(const list_t *l, int x, int cy, int right, int status, c
 {
     ht_scene_t *s = l->f->scene;
     if (status == ST_NEEDS) {
-        ht_pro_rect_aa(s, x, cy - DOT / 2, DOT, DOT, DOT / 2, C(ORANGE));
-        x = part(s, x + DOT + SUB_GAP, cy, right, ORANGE, "Needs you");
+        ht_pro_rect_aa(s, x, cy - DOT / 2, DOT, DOT, DOT / 2, C(PH_LETTER_BADGE));
+        x = part(s, x + DOT + SUB_GAP, cy, right, PH_LETTER_BADGE, "Needs you");
     } else if (status == ST_WORKING) {
         ph_working_mark(s, x, cy + PH_EQ_H / 2, PH_ROOM_GREEN, l->now);
         x = part(s, x + PH_EQ_W + PH_EQ_GAP + SUB_GAP, cy, right, GREY, "Working");
@@ -177,7 +176,7 @@ static int count_and_more(ht_scene_t *s, int cy, int count, bool waits)
     ph_text(s, x, cy, ht_pro_width(&ph_rg_28, n) + 2, &ph_rg_28, GREY, n);
     if (waits) {
         x -= RIGHT_GAP + DOT;
-        ht_pro_rect_aa(s, x, cy - DOT / 2, DOT, DOT, DOT / 2, C(ORANGE));
+        ht_pro_rect_aa(s, x, cy - DOT / 2, DOT, DOT, DOT / 2, C(PH_LETTER_BADGE));
     }
     return x;
 }

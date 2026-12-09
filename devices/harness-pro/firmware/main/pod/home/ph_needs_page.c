@@ -12,8 +12,8 @@
 #define C(rgb) ht_rgb(rgb)
 enum { AV_X = 28, AV_Y = 20, AV = 72, RIM = 3, LOGO = 44, NAME_X = 118, NAME_CY = 38, HEAD_END = 692, LINE_CY = 76, ICON = 26,
        ICON_GAP = 10, SENT_X = 280, SENT = 160, CHECK = 90 };
-// v7's colours: the rim (--o), the circle (--surf2), the name (--ink) and the second line (--ink2).
-enum { RIM_RGB = PH_NEEDS_ORANGE, AV_FILL = PH_NEEDS_SURF2, NAME_RGB = 0xFFFFFF, LINE_RGB = PH_NEEDS_GREY };
+// v7's colours: the circle (--surf2), the name (--ink) and the second line (--ink2); the rim is the Needs you band's orange (D27).
+enum { AV_FILL = PH_NEEDS_SURF2, NAME_RGB = 0xFFFFFF, LINE_RGB = PH_NEEDS_GREY };
 
 // The pet's asking loop from the clock, as v7's moves, centred in the circle's square at 1x: the asking arts go no smaller.
 // Claude's raised hand reaches past the circle, where v7 clips it: the rim is a ring drawn over the pet, so it stays whole.
@@ -29,7 +29,7 @@ static void avatar(ht_scene_t *s, const char *engine, uint32_t now_ms)
         const int w = ht_pro_width(&ph_mono_26, ">_");
         ph_text(s, cx - w / 2, cy, w + 2, &ph_mono_26, PH_ROOM_INK, ">_");
     }
-    pod_arc(s, cx * 16, cy * 16, (AV + RIM) * 8, RIM * 16, 90, 180, C(RIM_RGB));
+    pod_arc(s, cx * 16, cy * 16, (AV + RIM) * 8, RIM * 16, 90, 180, C(PH_LETTER_BADGE));
 }
 
 // "app · place · age" (D15): the app's name when the apps frame gives one, the place unless it repeats it, the age
