@@ -2427,7 +2427,7 @@ describe('messages across accounts, through a shared tab\'s relay', () => {
     })
 
     it.each([
-      ['a daemon from before files', { error: 'UNKNOWN_ACTION', detail: 'Unknown Agent Messages request.' }, 'FILE_UNSUPPORTED', 'its computer\'s Harness cannot take files: update Harness on mb'],
+      ['a daemon from before files', { error: 'UNKNOWN_ACTION', detail: 'Unknown Agent Messages request.' }, 'FILE_UNSUPPORTED', 'Bob\'s computer\'s Harness cannot take files'],
       ['its computer saying the harness was never put in the tab from there', { error: 'NOT_IN_TAB', detail: 'a recipient on this computer was not put in the shared tab from here' },
         'NOT_IN_TAB', 'a recipient on this computer was not put in the shared tab from here'],
     ])('fails a file to %s for good, sending it neither the file nor the message', async (_, begin, code, reason) => {

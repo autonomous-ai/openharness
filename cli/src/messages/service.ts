@@ -1508,7 +1508,8 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
         : error instanceof MessageError && FILE_FINAL.has(error.code) && (error.code !== 'NOT_IN_TAB' || error instanceof RefusedError) ? error.code : null
       if (code) {
         // This computer's words for each code it knows (call 10); a limit that machine has and this one does not, in its own.
-        const reason = code === 'FILE_UNSUPPORTED' ? unsupportedReason(machineName(machineId))
+        // Another account's machine by its owner, as `tabReason` names it: its name here would be the start of its id.
+        const reason = code === 'FILE_UNSUPPORTED' ? (tab ? `${accountName(machineId)}'s computer's Harness cannot take files` : unsupportedReason(machineName(machineId)))
           : FILE_REASONS[code as keyof typeof FILE_REASONS] ?? cleanText((error as Error).message, 300)
         setStatuses(entry, machineId, { state: 'failed', code, reason })
         endHandOver(outgoing)
