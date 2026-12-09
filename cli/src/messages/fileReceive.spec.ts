@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, truncateSync, utimesSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, truncateSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, isAbsolute, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -34,8 +34,13 @@ const codeOf = (act: () => unknown): string | undefined => {
 
 let tmp: string
 let root: string
+/** The folders `lock` made read-only, given their mode back before the test's folder goes. */
+const locked: string[] = []
 beforeEach(() => { tmp = mkdtempSync(join(tmpdir(), 'received-')); root = join(tmp, 'received') })
-afterEach(() => { rmSync(tmp, { recursive: true, force: true }) })
+afterEach(() => {
+  for (const held of locked.splice(0)) chmodSync(held, 0o700)
+  rmSync(tmp, { recursive: true, force: true })
+})
 
 /** A folder an earlier run left: a sparse file of `size` bytes, it and its folder last changed `minutes` before T0. */
 function left(messageId: string, minutes: number, size = 20 * MiB, name = 'f.bin'): void {
@@ -47,6 +52,21 @@ function left(messageId: string, minutes: number, size = 20 * MiB, name = 'f.bin
   utimesSync(join(dir, name), at, at)
   utimesSync(dir, at, at)
 }
+
+/** Makes a message's folder one that will not go, as a file an agent or a scanner holds open does on Windows: a
+ *  read-only folder in it, with a file. Its times are `minutes` before T0. */
+function lock(messageId: string, minutes: number): void {
+  const held = join(root, messageId, 'held')
+  mkdirSync(held, { recursive: true })
+  writeFileSync(join(held, 'x'), 'x')
+  chmodSync(held, 0o500)
+  locked.push(held)
+  const at = (T0 - minutes * MINUTE) / 1000
+  utimesSync(held, at, at)
+  utimesSync(join(root, messageId), at, at)
+}
+/** A read-only folder holds nothing back on Windows, nor from root. */
+const locks = process.platform !== 'win32' && process.getuid?.() !== 0
 
 /** Sends every chunk of `data` in order. */
 function receive(files: ReceivedFiles, messageId: string, data: Buffer, from = lead, now = T0): void {
@@ -378,6 +398,50 @@ describe('the received folder', () => {
     expect(readdirSync(root).sort()).toEqual([id(2), id(3), id(4)])
     expect(taken.sort()).toEqual([id(1), id(5)])
     expect(files.whole(id(5), lead)).toBe(false)
+  })
+
+  /* A folder that will not go (a file held open on Windows, a read-only folder in it): the sweep and the room for
+   * another file go on to the next, and a transfer it held still ends with its own error. */
+  it.runIf(locks)('sweeps the other old folders past one that will not go, and keeps that one for the next sweep', () => {
+    for (const n of [1, 2, 3]) left(id(n), 8 * 24 * 60, MiB)
+    lock(id(2), 8 * 24 * 60)
+    const files = new ReceivedFiles(root)
+    expect(files.sweep(always, T0)).toEqual([{ rule: 'age', count: 2, bytes: 2 * MiB }])
+    expect(readdirSync(root)).toEqual([id(2)])
+  })
+
+  it.runIf(locks)('makes room from the next folder when the oldest it may take will not go', () => {
+    for (let n = 1; n <= 25; n++) left(id(n), 100 - n)
+    lock(id(1), 99)
+    const files = new ReceivedFiles(root)
+    expect(files.begin(id(26), lead, big(), always, T0)).toEqual({ have: -1 })
+    expect(existsSync(join(root, id(1)))).toBe(true)
+    expect(existsSync(join(root, id(2)))).toBe(false)
+    expect(existsSync(join(root, id(3)))).toBe(true)
+  })
+
+  it.runIf(locks)('refuses RECEIVED_FULL when the only folder it may take will not go', () => {
+    for (let n = 1; n <= 25; n++) left(id(n), 100 - n)
+    lock(id(1), 99)
+    const files = new ReceivedFiles(root)
+    expect(codeOf(() => files.begin(id(26), lead, big(), (messageId) => (messageId === id(1) ? 'reached' : 'waiting'), T0))).toBe('RECEIVED_FULL')
+    expect(existsSync(join(root, id(26)))).toBe(false)
+  })
+
+  it.runIf(locks)('ends a transfer whose folder will not go: FILE_CORRUPT for a damaged chunk, and a forget throws nothing', () => {
+    const data = randomBytes(2 * CHUNK_BYTES)
+    const files = new ReceivedFiles(root)
+    files.begin(id(1), lead, header(data), never, T0)
+    lock(id(1), 0)
+    expect(codeOf(() => files.chunk(id(1), lead, 0, data.subarray(0, CHUNK_BYTES - 1), T0))).toBe('FILE_CORRUPT')
+    expect(codeOf(() => files.chunk(id(1), lead, 0, chunks(data)[0]!, T0))).toBe('FILE_NOT_BEGUN')
+    // Begun again over it, the begin fails on the folder, and takes nothing.
+    expect(codeOf(() => files.begin(id(1), lead, header(data), never, T0))).toBeDefined()
+    expect(codeOf(() => files.chunk(id(1), lead, 0, chunks(data)[0]!, T0))).toBe('FILE_NOT_BEGUN')
+    files.begin(id(2), lead, header(data), never, T0)
+    lock(id(2), 0)
+    expect(() => files.forget(id(2))).not.toThrow()
+    expect(codeOf(() => files.chunk(id(2), lead, 0, chunks(data)[0]!, T0))).toBe('FILE_NOT_BEGUN')
   })
 
   it.skipIf(process.platform === 'win32')('keeps each folder 0700 and each file 0600, never executable', () => {
