@@ -11,6 +11,7 @@
 import type { ControlEnd } from './controlHistory.js'
 import type { ShareToolLink, ToolLinkHandlers } from './toolLink.js'
 import { decodeTerminalLocal, TerminalBinaryKind } from '../lib/terminalBinary.js'
+import { clientDescriptorFrom } from '../lib/terminalStreamManager.js'
 
 type Payload = Record<string, unknown>
 type Link = Pick<ShareToolLink, 'send' | 'sendBinary' | 'close'>
@@ -33,6 +34,8 @@ const REQUEST_ID_MAX = 128
 const ENCODINGS = ['zlib', 'none']
 /** The client name the core takes (terminalStreamManager.ts `CLIENT_NAME_MAX`). */
 const NAME_MAX = 64
+/** A guest whose name is nothing once cleaned, as the owner names an observer with none (owner.ts `receive`). */
+const UNNAMED = { kind: 'guest', name: 'Harness user' }
 
 /** A whole number from `min` to `max`, else undefined. */
 const whole = (value: unknown, min: number, max: number): number | undefined =>
@@ -157,7 +160,8 @@ export class GuestStreams {
     link.send(type, {
       ...asked, compression: ENCODINGS.filter((encoding) => compression.includes(encoding)),
       requestId: tagged, agentId: guest.agentId, takeover, viewId: connId,
-      client: { kind: 'guest', name: guest.name.slice(0, NAME_MAX) },
+      // Cleaned as the core cleans it: a name the core refuses would have it name the owner's own computer as the taker.
+      client: clientDescriptorFrom({ kind: 'guest', name: guest.name.slice(0, NAME_MAX) }) ?? UNNAMED,
     })
     if (takeover) this.deps.measure('guest_takeover')
   }
