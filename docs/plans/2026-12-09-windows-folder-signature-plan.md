@@ -3,15 +3,21 @@
 > **For agentic workers:** execute with [docs/joining.md](../joining.md) phase 3, task by task. Steps use checkbox
 > (`- [ ]`) syntax for tracking.
 
-**Goal:** Every place that trusts a folder's stat to see a new child sees it on every platform: evidence places list
-the folder again and compare names, the two caches keep a listing only when the folder's mtime is at least 2 s older
-than the listing.
+**Goal:** Every place that trusts a folder's stat to see a new child sees it on every platform. One rule decides:
+a folder's stamp proves no entry was added only when the folder's mtime was already `RACY_WINDOW_MS` (2 s) older than
+the stamp's own time. Otherwise evidence places list the folder again and compare names, and the two caches keep no
+stamp.
 
-**Architecture:** Two small shared pieces in `cli/src/engines/kit/identityScan.ts` (already loaded by the core, so no
-new core file): `sameListing`/`sameListingSync`, a re-list bounded by the listing it checks, and `RACY_WINDOW_MS` with
-`outsideRacyWindow`. Each evidence place keeps its stat checks and adds the re-list at its proof point, throwing its own
-existing reason. `lib/engineBin.ts` and `cable/dialCodexPluginSetup.ts` keep a stamp only outside the racy window.
-`homeAdoption.ts` is not changed.
+**Architecture:** Shared pieces in `cli/src/engines/kit/identityScan.ts` (already loaded by the core, so no new core
+file): `RACY_WINDOW_MS` with `outsideRacyWindow` (the rule), and `listingHeld`/`listingHeldSync` (Change 1), which
+answer true without listing when the rule holds, else re-list bounded by the listing they check
+(`sameListing`/`sameListingSync`, private after Change 1). Each evidence place keeps its stat checks and adds that
+check at its proof point, throwing its own existing reason. `lib/engineBin.ts` and `cable/dialCodexPluginSetup.ts`
+keep a stamp only when `outsideRacyWindow` holds. `homeAdoption.ts` is not changed.
+
+**History:** Tasks 1-8 landed (approach 1: every proof point listed again on every lookup). The macOS cost run
+showed +40% on a binding, and the spec changed (`40a68cf4e`, approach 4): evidence places list again only inside the
+racy window. Change 1 (Tasks 9-15) applies that on top; no landed commit is rewritten or reverted.
 
 **Tech Stack:** TypeScript on Node, vitest; macOS (this Mac), Linux (PR CI), Windows (PR CI `windows-e2e`, the Dell).
 
@@ -24,14 +30,20 @@ existing reason. `lib/engineBin.ts` and `cable/dialCodexPluginSetup.ts` keep a s
   them, at the proof point, before the selected file's last check.
 - Names are compared as a set, order ignored; entry types are not compared.
 - The re-list reads at most the checked listing's length plus one entry (one more is a mismatch) and draws on no
-  lookup budget (`identityScanBudget`, `NativeFiles.entriesLeft`): `sameListing*` take no budget.
+  lookup budget (`identityScanBudget`, `NativeFiles.entriesLeft`): `sameListing*` and `listingHeld*` take no budget.
 - A mismatch throws the place's existing reason, verbatim: `the native directory list changed during lookup`,
   `the native session directories changed during lookup`, `the binding directory pool changed`, `a binding directory
   or ancestor changed during enumeration` (after `ENUMERATION_ATTEMPTS`), `the native store pool changed during
   lookup`, `the exact transcript pool changed during lookup`, `Waiting to confirm current installation ownership.`
   No new error kind, copy or log line.
-- Caches: `RACY_WINDOW_MS = 2_000`, against `Date.now()` taken at the start of the read, before its first stat. A
-  stamp is kept only when `outsideRacyWindow(mtimeMs, listedAt)`; a mtime ahead of the clock is never kept.
+- The one rule (spec "One rule", Change 1): `RACY_WINDOW_MS = 2_000`. A stamp's own time is `Date.now()` taken just
+  before the stat that made the stamp; a stamp kept from an earlier listing (a shared group listing, a binding's
+  directories, a cache entry) keeps the time it was recorded at, never the current lookup's. The stamp proves no
+  entry was added only when `outsideRacyWindow(mtimeMs, stampedAt)`; an mtime ahead of the clock is inside the
+  window. Evidence places ask `listingHeld`/`listingHeldSync`; caches ask `outsideRacyWindow`. No call site computes
+  the window itself.
+- A folder the stamp saw missing (`mtimeMs: null`) counts as inside the window: it is listed again, an ENOENT open
+  that lists as empty, as at Change 1's base.
 - `cli/src/engines/kit/homeAdoption.ts` is not touched.
 - No file joins the core's process: every touched core file is already in `cli/src/architecture.coreFiles.txt`
   (`engines/kit/identityScan.ts`, `sessionLocation.ts`, `nativeFiles.ts`, `storePool.ts`, `exactTranscript.ts`,
@@ -48,6 +60,8 @@ existing reason. `lib/engineBin.ts` and `cable/dialCodexPluginSetup.ts` keep a s
 - Commits: red test alone, then the change; each carries
   `Harness-Agent: Builder07 (builder, Claude Code, tab 8d84c1)`.
 - Platforms: macOS, Linux and Windows, all affected.
+- Node 24.22.2, from `/Users/macken/harnesses/node-v24.22.2-darwin-arm64/bin` first on `PATH`, for every command on
+  this Mac.
 
 ## Review Focus
 
@@ -63,9 +77,28 @@ existing reason. `lib/engineBin.ts` and `cable/dialCodexPluginSetup.ts` keep a s
 5. Clock skew: a folder whose mtime is ahead of the clock is never cached and is listed at each pass. Test: Task 1 (e),
    Task 7 (b).
 
+Change 1 adds:
+
+6. Steady state of the evidence places: a folder that last changed more than 2 s ago is opened once per lookup, for
+   its listing, and never again at its proof point, a shared listing's and a binding's `verify` included. Test:
+   Tasks 10-14, one each.
+7. A folder changed in the last 2 s (a session or rollout just written) is still listed again and a same-tick addition
+   still holds: every landed red test, unchanged. Its fixture folder last changes milliseconds before the stamp. If
+   one ever flakes under load because its folder aged past 2 s before the stamp, the fix is to date that frozen
+   folder ahead of the clock (always inside the window), never a sleep or a retry.
+8. A stamp kept for later (a shared group listing, a binding's directories) is judged by the time it was taken, not
+   the later lookup's: a later lookup would see the folder older and skip a listing it needs. Test: Task 10 (e) and
+   Task 11 (d) count across the later proof point; Task 9 (g) pins a time just inside the window.
+9. A missing root or profiles folder (an engine never run) is listed again, an ENOENT open, as at Change 1's base:
+   no new hold. Test: the existing `sessionLocation.spec.ts` "proves a root of 4,000 groups…" (a missing root whose
+   mocked open lists) and `storePool.spec.ts` "proves empty homes…" stay green; Task 9 (g) `null`.
+
 ---
 
-### Task 1: The re-list and the racy window
+### Task 1: The re-list and the racy window (landed: `f1af34738` red, `9d5d0ca6c` green)
+
+> Landed with `c15baba87` (review fix: `dialCodexPluginSetup.spec.ts` listed in `architecture.coreSpecs.txt`).
+> Change 1 makes `sameListing*` private behind `listingHeld*` (Tasks 9, 15).
 
 **Files:**
 - Modify: `cli/src/engines/kit/identityScan.ts`
@@ -110,7 +143,7 @@ then throws its own reason. The async one may be built on `identityEntries` with
   unchanged.
 - [ ] **Step 5:** Commit red, then green.
 
-### Task 2: Session locations (`sessionLocation.ts`)
+### Task 2: Session locations (`sessionLocation.ts`) (landed: `89393378e` red, `e0c2dea9c` green)
 
 **Files:**
 - Modify: `cli/src/engines/kit/sessionLocation.ts` (`groupProofs` :42, `transcriptGroups` :45-59,
@@ -152,7 +185,7 @@ newest-lock the re-list sits after the root check (:170) and before the `best` c
   Expected: PASS.
 - [ ] **Step 5:** Commit red (new tests and the two un-skips), then green.
 
-### Task 3: Binding evidence (`nativeFiles.ts`)
+### Task 3: Binding evidence (`nativeFiles.ts`) (landed: `d8f6d9940` red, `79ab19d05` green)
 
 **Files:**
 - Modify: `cli/src/engines/kit/nativeFiles.ts` (`directories` :19, `entries` :108-151, `verify` :154-175)
@@ -193,7 +226,7 @@ and `nativeInstall`'s authority checks with no change to them.
   Expected: PASS.
 - [ ] **Step 5:** Commit red (new tests and the un-skip), then green.
 
-### Task 4: Hermes store pool (`storePool.ts`)
+### Task 4: Hermes store pool (`storePool.ts`) (landed: `0350bef47` red, `0a7fa9720` green)
 
 **Files:**
 - Modify: `cli/src/engines/kit/storePool.ts` (`Evidence` :10, `verify` :23-33, the `profiles` listing :77-87)
@@ -223,7 +256,7 @@ and `nativeInstall`'s authority checks with no change to them.
   Expected: PASS.
 - [ ] **Step 5:** Commit red, then green.
 
-### Task 5: Exact resume pool (`exactTranscript.ts`)
+### Task 5: Exact resume pool (`exactTranscript.ts`) (landed: `47dfcf139` red, `f09025478` green)
 
 **Files:**
 - Modify: `cli/src/engines/kit/exactTranscript.ts` (`walk` :110-132, the final check :135-157)
@@ -253,7 +286,7 @@ loop, so the selected file stays last; a mismatch throws
   Expected: PASS.
 - [ ] **Step 5:** Commit red, then green.
 
-### Task 6: Installation history (`nativeInstall.ts`, macOS and Linux)
+### Task 6: Installation history (`nativeInstall.ts`, macOS and Linux) (landed: `f09747221` red, `ef18ecb70` green)
 
 **Files:**
 - Modify: `cli/src/engines/kit/nativeInstall.ts` (`historyCurrent` :289)
@@ -282,7 +315,7 @@ this file (`core/main.ts` takes `createWindowsInstallations` on win32).
   Expected: PASS.
 - [ ] **Step 5:** Commit red, then green.
 
-### Task 7: PATH folders (`engineBin.ts`)
+### Task 7: PATH folders (`engineBin.ts`) (landed: `3382dd365` red, `1591491f0` green)
 
 **Files:**
 - Modify: `cli/src/lib/engineBin.ts` (`candidateNames` :358-395)
@@ -317,7 +350,9 @@ this file (`core/main.ts` takes `createWindowsInstallations` on win32).
   never a changed assertion.
 - [ ] **Step 5:** Commit red, then green.
 
-### Task 8: The dial's Codex plugin folder (`dialCodexPluginSetup.ts`)
+### Task 8: The dial's Codex plugin folder (`dialCodexPluginSetup.ts`) (landed: `1a23f0e62` red, `d52ef5dcc` green)
+
+> Landed with `e41e5e70d` (review fix: test (b) dates the folder at a whole second, kept exactly by NTFS).
 
 **Files:**
 - Modify: `cli/src/cable/dialCodexPluginSetup.ts` (`look` :465-526, `swap` :429-461, `statOf` :632-639)
@@ -356,25 +391,254 @@ already keeps a wait from being logged again.
 
 ---
 
+## Change 1: list again only when the stamp cannot tell (spec `40a68cf4e`, approach 4)
+
+Base: branch head `40a68cf4e`. Tasks 9-15 build on the landed Tasks 1-8 in new commits; no landed task needs a
+revert task. The re-list each evidence place calls stays, behind the rule. The caches need no code change: both
+already take `Date.now()` just before the stat that makes their stamp (`engineBin.ts` `listedAt` before
+`stat(directory)`, `dialCodexPluginSetup.ts` `lookedAt` before `statOf(root)`) and decide when they record it, so a
+kept stamp is judged by its own time. They keep calling `outsideRacyWindow`, the predicate `listingHeld*` use.
+
+**The landed red tests under the rule.** Each freezes a folder that the test made or touched within the same test
+step, milliseconds before the stamp, so its frozen mtime is inside the window and the re-list still runs and still
+catches the addition. None changes:
+
+| Landed red test | Under the rule |
+|---|---|
+| Task 1 (a)-(d), `identityScan.spec.ts` `describe.each` | Unchanged in Task 9; Task 15 calls them through `listingHeld*` with a stamp inside the window, assertions unchanged |
+| Task 1 (e) `outsideRacyWindow` | Unchanged |
+| Task 2 (a)-(c), the two un-skipped `sessionLocation.spec.ts` tests | Unchanged: `cursor`/`lock` make the root just before |
+| Task 2 (d) 4,000 groups | Unchanged: its root is missing (`mtimeMs: null`), so it is still listed again and still proves the re-list draws no budget |
+| Task 3 (a)-(c), the un-skipped `transcriptBindings.spec.ts` test | Unchanged: `dir` and `file` are made in `beforeEach` |
+| Task 4 | Unchanged: `profiles/unwritten` is made just before `read()` |
+| Task 5 | Unchanged: `path('first')` is made just before the lookup |
+| Task 6 | Unchanged: `ensure` and `complete()` write the history just before `status` |
+| Tasks 7 (a)-(c), 8 (a)-(b), the dated fixtures in `engineBin.async.spec.ts` and the dial's rig | Unchanged: the caches' code does not change |
+
+### Task 9: One helper for the rule (`identityScan.ts`)
+
+**Files:**
+- Modify: `cli/src/engines/kit/identityScan.ts` (`RACY_WINDOW_MS` and `outsideRacyWindow` docs, new `listingHeld*`)
+- Test: `cli/src/engines/kit/identityScan.spec.ts`
+
+**Interfaces:**
+- Produces:
+  - `outsideRacyWindow(mtimeMs: number, stampedAt: number): boolean`: body unchanged
+    (`stampedAt - mtimeMs >= RACY_WINDOW_MS`), its parameter renamed from `listedAt`. Its doc states the one rule
+    (spec "One rule"): the stamp's own time, a kept stamp's recorded time, an mtime ahead of the clock inside, the 2 s
+    clock-lag assumption, #4924.
+  - `listingHeld(path: string, names: readonly string[], mtimeMs: number | null, stampedAt: number): Promise<boolean>`
+  - `listingHeldSync(path: string, names: readonly string[], mtimeMs: number | null, stampedAt: number): boolean`
+
+  `mtimeMs` is the stamp's folder mtime, `null` when the stamp saw no folder. True without opening the folder when
+  `mtimeMs !== null && outsideRacyWindow(mtimeMs, stampedAt)`; otherwise `sameListing(path, names)` /
+  `sameListingSync(path, names)`. `sameListing*` stay exported until Task 15.
+
+**Depends on:** none. **Effort:** high.
+
+- [ ] **Step 1: Write the failing tests** in `identityScan.spec.ts`: a `describe.each` over `listingHeld` and
+  `listingHeldSync` (wrapped to a promise), each with its opener (`fsp.opendir` / `fs.opendirSync`, already `vi.fn`
+  passthroughs); `const now = Date.now()`; `root` holds `a`, `b`, `c` (the existing `beforeEach`).
+  - (f) `it('holds a listing without opening a folder whose time is outside the racy window')`:
+    `held(root, ['x'], now - RACY_WINDOW_MS, now)` is true (wrong names, so no listing was read); the opener was not
+    called with `root`.
+  - (g) `it('lists again a folder whose time is inside the window, ahead of the clock or unknown')`: for each of
+    `now - RACY_WINDOW_MS + 1`, `now + 60_000` and `null`: `held(root, ['x'], mtime, now)` is false and
+    `held(root, ['a', 'b', 'c'], mtime, now)` is true; the opener was called 6 times with `root`.
+- [ ] **Step 2:** `cd cli && npx vitest run src/engines/kit/identityScan.spec.ts`. Expected: FAIL, `listingHeld is not
+  a function`.
+- [ ] **Step 3:** Implement the two exports and the docs.
+- [ ] **Step 4:** `cd cli && npx vitest run src/engines/kit/identityScan.spec.ts src/lib/engineBin.pathEntries.spec.ts src/cable/dialCodexPluginSetup.spec.ts && npm run typecheck`.
+  Expected: PASS.
+- [ ] **Step 5:** Commit red, then green.
+
+### Task 10: Session locations under the rule (`sessionLocation.ts`)
+
+**Files:**
+- Modify: `cli/src/engines/kit/sessionLocation.ts` (`groupProofs`, `transcriptGroups`, `locateTranscript`'s root check,
+  `locateProcessSession` newest-lock)
+- Test: `cli/src/engines/kit/sessionLocation.spec.ts`
+
+**Interfaces:**
+- Consumes: `listingHeld` (Task 9).
+- Produces: `groupProofs` values become `{ root, signature, names, mtimeMs: number | null, stampedAt: number }`.
+
+`transcriptGroups` and newest-lock take `const stampedAt = Date.now()` just before `inspect(root)` and keep that
+stat; their root checks call `listingHeld(root, names, first?.mtimeMs ?? null, stampedAt)` in place of
+`sameListing(root, names)`. `transcriptGroups` stores both in the proof; `locateTranscript` passes the proof's, so a
+shared listing is judged by the time it was taken. The three comments say the root is listed again only when its
+stamp cannot tell (#4924).
+
+**Depends on:** Task 9. **Effort:** high.
+
+- [ ] **Step 1: Write the failing tests.** `const past = new Date(Date.now() - 60_000)`; count
+  `vi.mocked(fs.opendir).mock.calls` whose first argument is the root.
+  - (e) `it('proves a root older than the racy window with its one listing')`: `const path = cursor('first')`;
+    `utimesSync(join(root, CURSOR_TRANSCRIPT.root), past, past)`; `vi.mocked(fs.opendir).mockClear()`;
+    `groups = await transcriptGroups(root, CURSOR_TRANSCRIPT)`;
+    `locateTranscript(CURSOR_TRANSCRIPT, root, A, { groups })` resolves to `path`; the root was opened once.
+  - (f) `it('proves a session root older than the racy window with its one listing')`: `lock(A, 3000)`;
+    `utimesSync(join(root, COPILOT_PROCESS_SESSION.root), past, past)`; `mockClear()`; `copilot()` resolves to `A`;
+    the root was opened once.
+- [ ] **Step 2:** `cd cli && npx vitest run src/engines/kit/sessionLocation.spec.ts`. Expected: FAIL, (e) opened 3
+  times, (f) 2 times.
+- [ ] **Step 3:** Implement as above.
+- [ ] **Step 4:** Task 2's Step 4 command. Expected: PASS, every landed test unchanged.
+- [ ] **Step 5:** Commit red, then green.
+
+### Task 11: Binding evidence under the rule (`nativeFiles.ts`)
+
+**Files:**
+- Modify: `cli/src/engines/kit/nativeFiles.ts` (`directories`, `entries`' attempt loop, `verify`)
+- Test: `cli/src/engines/kit/nativeFiles.spec.ts`
+
+**Interfaces:**
+- Consumes: `listingHeldSync` (Task 9).
+- Produces: unchanged signatures; `directories` values become
+  `{ stamp: string; names: readonly string[]; mtimeMs: number; stampedAt: number }`.
+
+Each attempt takes `const stampedAt = Date.now()` just before `before = lstatSync(location.path, { bigint: true })`;
+the attempt counts when its route held and `listingHeldSync(location.path, names, Number(before.mtimeMs), stampedAt)`
+(the order stays: no second open for an attempt that moved). `verify`, after its stamp check, asks
+`listingHeldSync(path, names, mtimeMs, stampedAt)` with the values `entries` recorded. `transcriptBindings`,
+`core/agents/create.ts` and `nativeInstall` follow with no change.
+
+**Depends on:** Task 9. **Effort:** high.
+
+- [ ] **Step 1: Write the failing test** in the `describe('a folder whose stamp cannot move')` (its `beforeEach` writes
+  `file`): (d) `it('lists a folder older than the racy window once, for its entries and its verify')`:
+  `const past = new Date(Date.now() - 60_000)`; `utimesSync(dir, past, past)`; `const files = new NativeFiles()`;
+  `files.entries(dir)` equals `['t.jsonl']`; `files.verify()` does not throw; `vi.mocked(fs.opendirSync)` was called
+  with `dir` once.
+- [ ] **Step 2:** `cd cli && npx vitest run src/engines/kit/nativeFiles.spec.ts`. Expected: FAIL, called 3 times.
+- [ ] **Step 3:** Implement as above.
+- [ ] **Step 4:** Task 3's Step 4 command. Expected: PASS.
+- [ ] **Step 5:** Commit red, then green.
+
+### Task 12: Hermes store pool under the rule (`storePool.ts`)
+
+**Files:**
+- Modify: `cli/src/engines/kit/storePool.ts` (`Evidence`, `verify`, the `profiles` listing)
+- Test: `cli/src/engines/kit/storePool.spec.ts`
+
+**Interfaces:**
+- Consumes: `listingHeldSync` (Task 9).
+- Produces: `Evidence.names?` becomes
+  `listing?: { names: readonly string[]; mtimeMs: number | null; stampedAt: number }`, set on the `profiles` item only.
+
+`const stampedAt = Date.now()` just before `inspect(profiles, 'directory')`, whose stat gives `mtimeMs`
+(`?? null` when missing). `verify` asks `listingHeldSync(item.path, …listing)` for an item with a `listing`, with the
+same reason.
+
+**Depends on:** Task 9. **Effort:** medium.
+
+- [ ] **Step 1: Write the failing test.** The spec's `node:fs` mock gains `opendirSync: vi.fn(fs.opendirSync)`.
+  `it('proves a profiles folder older than the racy window without listing it again')`: `store(home)`;
+  `store(join(home, 'profiles', 'one'), [other])`; `utimesSync(join(home, 'profiles'), past, past)` with `past` 60 s ago;
+  `read()` resolves; `opendirSync` was not called with `join(home, 'profiles')`.
+- [ ] **Step 2:** `cd cli && npx vitest run src/engines/kit/storePool.spec.ts`. Expected: FAIL, called 2 times (the
+  pool's check and `verifyResult`).
+- [ ] **Step 3:** Implement as above.
+- [ ] **Step 4:** Task 4's Step 4 command. Expected: PASS.
+- [ ] **Step 5:** Commit red, then green.
+
+### Task 13: Exact resume pool under the rule (`exactTranscript.ts`)
+
+**Files:**
+- Modify: `cli/src/engines/kit/exactTranscript.ts` (`listings`, `walk`, the final check's listing loop)
+- Test: `cli/src/engines/kit/exactTranscript.spec.ts`
+
+**Interfaces:**
+- Consumes: `listingHeldSync` (Task 9).
+
+`walk` takes `const stampedAt = Date.now()` before `inspect(path)` (earlier than the stat, so never later than the
+stamp's own time) and records `{ path, names, mtimeMs: info.mtimeMs, stampedAt }`; the final loop asks
+`listingHeldSync` with them, same reason, `deadline()` before each.
+
+**Depends on:** Task 9. **Effort:** medium.
+
+- [ ] **Step 1: Write the failing test.** The spec's `node:fs` mock gains `opendirSync: vi.fn(actual.opendirSync)`,
+  reset to the real one in `beforeEach`. `it('proves a folder older than the racy window without listing it again')`:
+  `const found = file(path('first', \`${ID}.jsonl\`))`; `utimesSync(path('first'), past, past)` with `past` 60 s ago;
+  `lookup([path('first')], walk)` resolves to `found`; `opendirSync` was not called with `path('first')`.
+- [ ] **Step 2:** `cd cli && npx vitest run src/engines/kit/exactTranscript.spec.ts`. Expected: FAIL, called once.
+- [ ] **Step 3:** Implement as above.
+- [ ] **Step 4:** Task 5's Step 4 command. Expected: PASS.
+- [ ] **Step 5:** Commit red, then green.
+
+### Task 14: Installation history under the rule (`nativeInstall.ts`)
+
+**Files:**
+- Modify: `cli/src/engines/kit/nativeInstall.ts` (the examination's `stamp` and `historyCurrent`)
+- Test: `cli/src/engines/kit/nativeInstall.spec.ts`
+
+**Interfaces:**
+- Consumes: `listingHeldSync` (Task 9); `NativeFiles.entries` under the rule (Task 11).
+
+`const stampedAt = Date.now(), history = lstatSync(directory, { bigint: true }), stamp = version(history)` in place of
+`directoryStamp(directory)`; `historyCurrent` asks
+`listingHeldSync(directory, entries, Number(history.mtimeMs), stampedAt)`.
+
+**Depends on:** Tasks 9 and 11 (the test counts the examination's own listing, made through `NativeFiles.entries`,
+which lists once only after Task 11). **Effort:** high.
+
+- [ ] **Step 1: Write the failing test.** The `opendirSync` mock passes the path: `fixture.onDirectoryOpen?.(String(args[0]))`
+  (type `(path: string) => void`; `keepChanging` ignores it).
+  `it('proves a history older than the racy window with its one listing')`:
+  `await controller().ensure('opencode', recipe, environment, 'request', () => true)`; `complete()`;
+  `utimesSync(directory, past, past)` with `past` 60 s ago; `fixture.onDirectoryOpen` collects paths;
+  `await controller().status('opencode', 'request', () => true)` equals `{ complete: true }`; `directory` was opened
+  once.
+- [ ] **Step 2:** `cd cli && npx vitest run src/engines/kit/nativeInstall.spec.ts`. Expected: FAIL, opened more than once (the
+  examination's listing, its re-list in `NativeFiles.entries`, and `historyCurrent`'s re-lists).
+- [ ] **Step 3:** Implement as above.
+- [ ] **Step 4:** Task 6's Step 4 command. Expected: PASS.
+- [ ] **Step 5:** Commit red, then green.
+
+### Task 15: One way to list again (`identityScan.ts`)
+
+**Files:**
+- Modify: `cli/src/engines/kit/identityScan.ts` (`sameListing`, `sameListingSync` lose `export`)
+- Test: `cli/src/engines/kit/identityScan.spec.ts` (the landed `describe.each` reaches them through `listingHeld*`)
+
+No behavior changes, so no red test; one commit. The landed `describe.each`'s `same` wrappers become
+`listingHeld(path, names, Date.now(), Date.now())` and the sync one (a folder changed just now, so it is listed);
+every case and assertion stays. Then no module but `identityScan.ts` can list again without the rule.
+
+**Depends on:** Tasks 10-14 (no caller of `sameListing*` may remain). **Effort:** medium.
+
+- [ ] **Step 1:** `grep -rn "sameListing" cli/src --include=*.ts` names only `identityScan.ts` and its spec; make the
+  change.
+- [ ] **Step 2:** `cd cli && npm run typecheck && npx vitest run src/engines/kit/identityScan.spec.ts`. Expected:
+  PASS, every case as before.
+- [ ] **Step 3:** Commit.
+
+---
+
 ## Verification
 
-**V1. The branch on macOS.** In `cli/`: `npm run typecheck`; every spec run in Tasks 1-8 together, plus
-`src/architecture.spec.ts` and `src/testing/coreSpecs.spec.ts`. Expected: PASS. `git diff origin/main --stat` shows
+**V1. The branch on macOS.** In `cli/`: `npm run typecheck`; every spec run in Tasks 1-15 together, plus
+`src/architecture.spec.ts` and `src/testing/coreSpecs.spec.ts`. Expected: PASS. `grep -rn sameListing cli/src` names
+only `identityScan.ts` and its spec (Task 15). `git diff origin/main --stat` shows
 no change to `cli/src/engines/kit/homeAdoption.ts` (spec place 5: its `names()` already lists by path a second time,
 #4927) nor to `cli/src/architecture.coreFiles.txt`.
 
 **V2. The core's gate.** `python3 scripts/local-checks.py --list cli/src/engines/kit/identityScan.ts cli/src/engines/kit/sessionLocation.ts cli/src/engines/kit/nativeFiles.ts cli/src/engines/kit/storePool.ts cli/src/engines/kit/exactTranscript.ts cli/src/engines/kit/nativeInstall.ts cli/src/lib/engineBin.ts cli/src/cable/dialCodexPluginSetup.ts cli/src/engines/transcriptBindings.spec.ts cli/src/architecture.coreSpecs.txt`
 prints `cli-core` (`npm run test:core`, cwd `cli`, macOS). Run it once on the final head on macOS and record its
 receipt in the PR: seven touched files are in `architecture.coreFiles.txt`, and `architecture.coreSpecs.txt` changes.
-Each file stays within its `coverage-baseline.core.json` counts.
+Each file stays within its `coverage-baseline.core.json` counts. Change 1 adds no file and no spec to either list.
+The gate waits on #4982 on `main` (`sqliteBuiltin` coverage on Node 24.22.2): rebase the branch on `main` once #4982
+has landed, rerun Change 1's spec commands, then run the gate on that head.
 
 **V3. Windows in PR CI.** PR CI selects `windows-e2e` (the branch changes `cli/src/cable/`, `sessionLocation.ts`,
 `engineBin.ts` and `transcriptBindings.spec.ts`). Both legs (x64, arm64) run `sessionLocation.spec.ts`,
-`transcriptBindings.spec.ts` and `engineBin.pathEntries.spec.ts` on Windows: the three un-skipped tests and Task 7's
-tests must pass there. No change to `scripts/ci-plan.py` or `windows.yml` (decision 2): the red tests freeze the
+`transcriptBindings.spec.ts` and `engineBin.pathEntries.spec.ts` on Windows: the three un-skipped tests, Task 7's
+tests and Task 10's (e), (f) must pass there (a folder dated 60 s back is far from NTFS's rounding at the edge). No change to `scripts/ci-plan.py` or `windows.yml` (decision 2): the red tests freeze the
 stat, so they prove the logic on any OS, and Linux PR CI (ext4's coarse folder times) runs them all.
 
-**V4. The Dell, in its turn (phase 4).** `ssh DELL@172.168.20.15`, a shared machine: ask for the turn. As in the
+**V4. The Dell, in its turn (phase 4).** Change 1: a head-only rerun by Builder04 on the final head, compared with
+the base logs and numbers the first Dell run recorded; the base is not run again. `ssh DELL@172.168.20.15`, a shared
+machine: ask for the turn. As in the
 2026-12-09 trusted-state plan's V1: copy the tree (`git archive`, no `.git`) at the base `4337f971d` and at the final
 head into a new folder `<T>` in DELL's temp folder, with a throwaway profile beside it (`USERPROFILE`, `HOME`,
 `APPDATA`, `LOCALAPPDATA`, `TEMP`, `TMP` under `<T>\home`, `GIT_CEILING_DIRECTORIES=<T>`); `npm ci` in `cli`.
@@ -398,6 +662,13 @@ times 60 s in the past (so the caches apply), and times 20 warm-up then 200 runs
 Threshold (leader): the whole request may grow by a few percent at most. Above that on any one, tell the leader
 before landing. The PR opens with the macOS numbers; `ready-to-merge` waits for the Dell's.
 
+Change 1: rerun on macOS, the new head against the base `4337f971d`, with the throwaway script
+`/private/tmp/claude-502/-Users-macken-harnesses-openharness/9da61c78-0a3b-4c10-976d-48a53c4baed7/scratchpad/v5-timing.ts`
+(one tree each, `--tree`, `--work`, `--out`, then `--compare base.json head.json`). Its fixtures are dated 60 s in the
+past, outside the window: they measure the steady state, where the evidence places now list nothing extra, so each
+whole request should be within the threshold. The report says so, and that a folder changed in the last 2 s still
+costs one listing more, as the first run measured (+40% on a binding). The Dell's numbers: V4's head-only rerun.
+
 **What PR CI does not run** ([the list](../validation-and-release.md#what-pr-ci-does-not-run)):
 - CLI per-file coverage gates: `npm run test:core` (V2).
 - The full CLI end-to-end suite: once on the branch, **Actions → CLI end to end → Run workflow** (real daemon,
@@ -405,6 +676,7 @@ before landing. The PR opens with the macOS numbers; `ready-to-merge` waits for 
   end suite has found every race fixed in the core so far (`cli/src/core/AGENTS.md`).
 - Codex hook trust: once on the branch, **Actions → Codex hook trust → Run workflow** with `cli_ref` empty, because
   `cli/src/cable/dialCodexPluginSetup.ts` changes. Its summary names each Codex version's result.
+- Both by hand on the final head (after Change 1), even if they ran on an earlier head.
 - The rest: none, no area touched.
 
 **Local gates:** V2's `--list` command; `cli-core` is the only one.
@@ -418,3 +690,18 @@ No backend, account or production is involved; no check needs the user.
    comment (a fresh folder sits inside the racy window, #4924).
 2. No change to `windows.yml` or `scripts/ci-plan.py` in this PR: the specs outside `WINDOWS_SPECS` run on the Dell
    (V4).
+
+## Decisions for Change 1 (leader, 2026-12-09)
+
+3. Option 1: list again only when the stamp's folder mtime is inside the racy window of the stamp's own time
+   (`Date.now()` just before the stat that made it; a kept stamp's recorded time). An mtime ahead of the clock is
+   inside.
+4. One rule in one helper in `identityScan.ts`, used by every proof point and both caches; no copy per call site.
+5. Every landed red test stays, its frozen mtime inside the window; one new test per evidence place that a folder
+   outside the window is not listed again, red against `40a68cf4e`.
+6. Existing specs stay green; no new error kind or copy; the re-list stays bounded by length+1 with no budget draw;
+   `homeAdoption.ts` untouched; no Windows CI list change.
+
+Builder's call (Change 1): the boundary stays `>=` (an mtime exactly 2,000 ms older than the stamp's time is outside
+the window), as Task 1 landed it. An entry added at or after the stamp's time `t` gets an mtime above `t - 2000` even
+at FAT's 2 s resolution, so it differs from an mtime at or below `t - 2000`. No landed test changes.
