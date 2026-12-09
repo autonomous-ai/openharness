@@ -1,9 +1,9 @@
 /**
  * OpenCode through the installed daemon, for the Windows workflow's install job (B5.12). B4.12 found OpenCode cannot
  * run on Windows on Arm (outcome C), and B4.15 handed the check that its plugin binds a pane's conversation to x64.
- * It speaks to the daemon's local WebSocket over its pipe (its socket on macOS and Linux), through
- * src/testing/localDaemon.ts, as cli/scripts/windows-pty-e2e/driver.mts does, because `harness new` and `harness ps`
- * do not show a session id. It never uses the TCP port, which since audit H1 wants the local credential (#4999), and
+ * It speaks to the daemon's local WebSocket, as cli/scripts/windows-pty-e2e/driver.mts does, because `harness new` and
+ * `harness ps` do not show a session id: over its pipe (its socket on macOS and Linux), through
+ * src/testing/localDaemon.ts. It never uses the TCP port, which since audit H1 wants the local credential (#4999), and
  * reads no credential. Nothing signs in: a signed-out daemon serves under this computer's id.
  *
  * From cli/, through its tsx:
