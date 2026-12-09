@@ -105,6 +105,15 @@ pub fn namespaced(path: &str) -> bool {
     [r"\\.\", r"\\?\", r"\??\"].iter().any(|prefix| path.starts_with(prefix))
 }
 
+/// A whole path in the `\\?\` namespace, where Windows takes each name as given: a path past
+/// 260 characters opens, and a device's name in the folder is a plain name.
+pub fn verbatim(full: &str) -> String {
+    match full.strip_prefix(r"\\") {
+        Some(share) => format!(r"\\?\UNC\{share}"),
+        None => format!(r"\\?\{full}"),
+    }
+}
+
 /// The temporary folder an environment's `NAME=value` entries name: `TEMP`, else `TMP`, each name
 /// in any A-Z case. An entry for a drive's working folder (`=C:=…`) names neither.
 pub fn temp_folder<'a>(entries: &[&'a str]) -> Option<&'a str> {
@@ -182,7 +191,8 @@ mod windows {
     use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
     use super::{
-        Answer, Why, block_entries, inside, namespaced, temp_folder, typed_inside, windows_absolute,
+        Answer, Why, block_entries, inside, namespaced, temp_folder, typed_inside, verbatim,
+        windows_absolute,
     };
     use crate::open_files::{MAX_PATH_UNITS, dos_path};
 
@@ -365,14 +375,6 @@ mod windows {
         }
     }
 
-    /// A whole path in the `\\?\` namespace, where Windows takes each name as given: a path past
-    /// 260 characters opens, and a device's name in the folder is a plain name.
-    fn verbatim(full: &str) -> String {
-        match full.strip_prefix(r"\\") {
-            Some(share) => format!(r"\\?\UNC\{share}"),
-            None => format!(r"\\?\{full}"),
-        }
-    }
 
     /// Shared for reading, writing and deletion, so no other program waits on a read.
     const SHARE: u32 = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
@@ -549,6 +551,12 @@ mod tests {
         for p in [r"C:\x", "C:/x", r"\\srv\share\x"] {
             assert!(!namespaced(p), "{p}")
         }
+    }
+
+    #[test]
+    fn a_verbatim_path() {
+        assert_eq!(verbatim(r"C:\Users\Đức\Temp\x"), r"\\?\C:\Users\Đức\Temp\x");
+        assert_eq!(verbatim(r"\\srv\share\T\x"), r"\\?\UNC\srv\share\T\x");
     }
 
     #[test]
