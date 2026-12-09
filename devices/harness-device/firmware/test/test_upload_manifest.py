@@ -313,6 +313,16 @@ class UploadCircle(unittest.TestCase):
         self.assertEqual(list(self.manifest()), ['commander'])
         self.assertIn('--if-generation-match=0', self.writes_to(META)[0])
 
+    def test_manifest_missing_from_the_bucket_is_created(self):
+        # gcloud's usual not-found form for the manifest. The public copy reads (a cached copy of one since deleted):
+        # written to the public root only, with no generation, so the merge creates the object.
+        (self.root / META).parent.mkdir(parents=True)
+        (self.root / META).write_text('{}')
+        self.assertEqual(self.run_upload(), 0, self.out)
+        self.assertIn('(no existing metadata.json — creating a new one)', self.out)
+        self.assertEqual(list(self.manifest()), ['commander'])
+        self.assertIn('--if-generation-match=0', self.writes_to(META)[0])
+
     def test_describe_that_prints_no_generation_stops(self):  # (a)
         # An empty generation would reach the write as --if-generation-match=, which gcloud drops as unset
         # (request_config_factory.py), so the manifest would be overwritten with no precondition at all.
