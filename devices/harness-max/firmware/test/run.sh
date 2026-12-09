@@ -90,6 +90,15 @@ cc "${cflags[@]}" -DPRO_VOICE_TEST_HOOK "${voice_inc[@]}" -o "$out/test_max_talk
    "$pro/main/pod/needs.c" -lpthread
 "$out/test_max_talk_voice"
 
+# The update over the cable: the Pro's fw_update.c and its host test, where they are, built with the Max's flags. Its
+# rows include the Max refusing a Pro image and the Pro a Max one. fw_update.c runs on the cable_link task, so it is
+# compiled alone under the Pro's 1 KB frame cap first.
+fwu_inc=(-I"$pro/main" -I"$pro/main/sys" -I"$pro/test/host_esp")
+cc "${cflags[@]}" -DFW_UPDATE_HOST_TEST -Wframe-larger-than=1024 "${fwu_inc[@]}" -c -o "$out/fw_update.o" \
+   "$pro/main/sys/fw_update.c"
+cc "${cflags[@]}" "${fwu_inc[@]}" -o "$out/test_fw_update" "$pro/test/test_fw_update.c" "$out/fw_update.o"
+"$out/test_fw_update"
+
 # Not connected, No agents yet, the Overview, an agent's page and Talk on the Pro's compositor, with the Pro's pets. It
 # links without max_feed.c: the screens are built by hand.
 cc "${cflags[@]}" -I"$fw/main/app" -I"$pro/main/display" -I"$pro/main" -I"$pro/main/pod" -o "$out/test_max_view" \
