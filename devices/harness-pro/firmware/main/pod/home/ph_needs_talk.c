@@ -14,7 +14,7 @@
 enum { BG = PH_AGENT_BG, INK = 0xFFFFFF, GREY = 0x8E8E93, MIC = 0x636366, SURF = 0x1C1C1E, SURF2 = 0x2C2C2E, SEP = 0x38383A,
        ORANGE = 0xFF9F1C };
 enum {
-    BAND_OFF = 20, GLASS = 720,
+    GLASS = 720,
     TITLE_CY = 54, TITLE_W = 500, LEAD = 44, LEAD_GAP = 14,
     BACK_X = 28, BACK_Y = 24, BACK = 60,
     // a list card's row: v7's .li, 24 px in on the left, 30 on the right, 22 between its parts; the rule between rows from 108 px in
@@ -38,9 +38,10 @@ enum { ST_NONE, ST_NEEDS, ST_WORKING, ST_DONE };   // a second line's status
 // A list's window on the glass: its top (the content's top, under the band when it shows) and the content's y on the glass.
 typedef struct { pod_out_frame_t *f; const pod_model_t *m; int off, top, shift, last; uint32_t now; } list_t;
 
+// Under the band while it shows (ph_band_count): moved down as the room's name is.
 static int band_off(const pod_nav_t *nav, const pod_model_t *m)
 {
-    return m->needs_on && !nav->card.up && ht_needs_waiting(&m->needs, NULL) > 0 ? BAND_OFF : 0;
+    return ph_band_count(nav, m, NULL) > 0 ? PH_NAME_CY_BAND - PH_NAME_CY : 0;
 }
 
 // The window from `top` (+ the band's 20) to the glass's bottom over content `h` px tall: the frame's scroll in rows of `pitch`,
