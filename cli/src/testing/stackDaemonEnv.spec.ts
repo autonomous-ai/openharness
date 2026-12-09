@@ -14,8 +14,8 @@ import { SYSTEM_FOLDERS } from './testPath.js'
 import { stackDaemonEnv } from './stackDaemonEnv.js'
 
 // Whether the tile shell is there is this spec's to say: PR CI's unit runner has no /bin/zsh, which only a stack's panes
-// run, never the helper. Every other path is the disk's.
-const shell = vi.hoisted(() => ({ present: false }))
+// run, never the helper, and every test failed there on its refusal. Every other path is the disk's.
+const shell = vi.hoisted(() => ({ present: true }))
 vi.mock('node:fs', async (real) => {
   const actual = await real<typeof import('node:fs')>()
   return { ...actual, existsSync: (path: Parameters<typeof actual.existsSync>[0]) => path === TILE_SHELL ? shell.present : actual.existsSync(path) }
@@ -32,6 +32,7 @@ describe.skipIf(process.platform === 'win32')('stackDaemonEnv', () => {
   let root = ''
   beforeEach(() => {
     root = realpathSync(mkdtempSync(join(tmpdir(), 'stack-env-')))
+    shell.present = true
     // The developer's own places, as their shell exports them.
     vi.stubEnv('CODEX_HOME', '/fake/developer/.codex')
     vi.stubEnv('CLAUDE_CONFIG_DIR', '/fake/developer/.claude')
