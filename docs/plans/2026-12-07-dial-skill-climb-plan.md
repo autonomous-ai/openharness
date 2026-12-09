@@ -3639,6 +3639,53 @@ From `cli/` in `openharness-wt/dial-eval-climb`:
   grade's `needless` before → after, the `rings` lines before and after, and 0 judge calls, $0. Then the climb resumes
   with the PM's OK (`climb.mjs run --flow evals/dial-skill/flow-climb --approve-harness`).
 
+### Decision 21 (PM, 2026-12-09): Task 63
+
+The Claude climb stopped with `two rounds with no new best`, but rounds 2 and 3 tested nothing: all 8 candidates
+(v5-v12) were faulted at proposal (`names a train case: Rimefold`: the proposer kept writing an example `Sign IMP-0418
+in Rimefold as Signer…`, a train case's vendor). The PM's decision:
+1. A round where every candidate was faulted at proposal is not a round "with no new best" (nothing was tried): it
+   does not count toward the two-round stop. It is skipped, not a break: the two-round stop reads the last two rounds
+   that tried something.
+2. The proposer's handoff carries the faults of earlier proposals, each candidate's fault text (`round <n>: <fault>`,
+   every earlier round's, at most 40 lines under the 10-round cap), so it stops repeating them; its instructions say a
+   candidate naming a train case is dropped, an example's name too. The handoff stays train-only: a fault text names
+   train terms at most, and one that names a val case's id (as a whole token, with or without its engine) or a `lock-`
+   id stops the handoff.
+3. A new stop: 3 rounds in a row where every candidate was faulted at proposal stop the climb with `the proposer is
+   stuck: three rounds with every candidate faulted`, which the builder tells the PM. It ends the climb as the two
+   rounds do.
+4. The 10-round cap stays: it counts every round, those that tried nothing too.
+
+"Faulted at proposal" is every fault but the two a pass finds (`probe: <failure>` and `unlisted`): those candidates
+were run. This commit and the design's calls are the docs commit; Task 63 is one red commit and one green commit. None
+runs a pass, a judge or the proposer, or writes in a flow folder. Test command as in Decision 15.
+
+### Task 63: A round that tried nothing, the proposer's earlier faults and the stuck stop
+
+**Files:**
+- Modify: `lib/climbRound.ts` (the stop rules; the handoff's faults), `lib/climbHandoff.ts` (`faults` and its
+  train-only check), `lib/climbPropose.ts` (`proposerSystem`), `README.md` (our section: the round, the stops,
+  clearing a stop).
+- Test: `climbRound.spec.ts`, `climbHandoff.spec.ts`, `climbPropose.spec.ts`.
+
+**Depends on:** none. **Effort:** high. No file of this task is in any flow's `harness_paths`, so the climb's next pass
+needs no `--approve-harness` for it.
+
+**Interfaces:**
+- `lib/climbRound.ts`: `export const STUCK_ROUNDS = 3`; the stop reason `the proposer is stuck: three rounds with every
+  candidate faulted`. `MAX_ROUNDS` and `STALL_ROUNDS` as before.
+- `lib/climbHandoff.ts`: `handoffOf` takes `faults?: readonly { round: number; fault: string }[]`, shown after the
+  counts as `block('EARLIER FAULTS', 'round <n>: <fault>' per line)`, nothing when empty; a fault naming a val id or a
+  `lock-` id throws `an earlier fault names <id>, a val or climb-test case`.
+
+- [ ] **Step 1: Red.** `climbRound.spec.ts`: a round of four proposal faults between two that tried is skipped by the
+  two-round stop (3 rounds); three such rounds stop the climb with the stuck reason; round 2's input holds round 1's
+  fault, round 1's none; a round whose candidates all failed their probe still counts (green before and after).
+  `climbHandoff.spec.ts`: the faults block after the counts; a fault naming `va-c`, `va-c.claude` or `lock-d` throws.
+  `climbPropose.spec.ts`: both engines' instructions name the train-case drop and EARLIER FAULTS. Run them: FAIL.
+- [ ] **Step 2: Green.** The code and README; the five climb specs of the brief pass.
+
 ## PR body notes
 
 - Every flow's harness sha changes when this lands, the lead's flows too, so each flow's next pass needs a person's
@@ -3709,6 +3756,12 @@ From `cli/` in `openharness-wt/dial-eval-climb`:
   after: (fill in from Task 62: per variant rows changed and the grade's `needless`, and `climb.mjs rings`). No line
   moved, so no judge call: $0. Decision 16's note above gives the split as first read; the numbers here replace it.
   `testing/scan.ts` lists `stage.climb.spec.ts`'s runner start (Task 58).
+
+- **A stuck proposer (PM, 2026-12-09, Decision 21).** The Claude climb's rounds 2 and 3 ran no candidate: all 8 were
+  faulted at proposal (`names a train case: Rimefold`), and the climb stopped on two rounds with no new best. A round
+  where every candidate was faulted at proposal no longer counts toward that stop; the proposer's handoff carries the
+  earlier rounds' faults (train-only, checked), and its instructions name the train-case drop; three such rounds in a
+  row stop the climb as `the proposer is stuck: three rounds with every candidate faulted`. The 10-round cap stays.
 
 - Open risks, low:
   - The lock takeover has a narrow race: two processes that find the same dead holder at once can both take it.

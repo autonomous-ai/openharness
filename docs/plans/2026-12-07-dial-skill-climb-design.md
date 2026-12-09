@@ -160,7 +160,10 @@ Each round:
    - the counts per shape;
    - for each train row below the top score: the case's prompt, `ask`, `expect` and shape; the ring line and its
      flags, or "no ring"; the last 1,500 characters of the final answer; and the judge's reasons, read from the local
-     `private.jsonl`. It writes 4 candidate texts, each with
+     `private.jsonl`;
+   - each fault of an earlier round's candidates (`round <n>: <fault>`), so the proposer stops repeating one. A fault
+     names only what the checks found in a candidate's own text, train terms at most; one that names a val or test
+     case stops the handoff. It writes 4 candidate texts, each with
    a one-line hypothesis. It may change the description, the body or both, and may make the engine's text its own.
    For Claude Code it may also rewrite the Stop hook's text (the Stop answer's `reason`), one line of at most 500
    characters; a candidate's runs get it in their staged Stop answer in place of the `reason` alone, and the base keeps
@@ -188,7 +191,10 @@ Each round:
    need run's other rings are held by the turn-1 bound of step 3. The best's harm rate is over
    its own 8 gate readings, or over the base's 16 when the best is the shipped text; a reading missing on either side
    does not count as less harm.
-6. **Stop.** The climb stops after two rounds in a row with no new best, or after 10 rounds.
+6. **Stop.** The climb stops after two rounds in a row with no new best, or after 10 rounds. A round where every
+   candidate was faulted at proposal tried nothing: it is no round with no new best, so the two-round stop skips it
+   (PM, 2026-12-09, Decision 21). Three such rounds in a row stop the climb as `the proposer is stuck: three rounds with
+   every candidate faulted`, which the builder tells the PM. The 10 rounds count every round.
 
 The round, its candidates, hypotheses and counts go in the flow's `_state.json` and narrative, as the kit's rounds do
 today. Train rows are committed scrubbed, as now. Validation rows stay local, in the git-ignored `val/` flows, until
@@ -397,6 +403,18 @@ After Claude's audit stood with its fail stratum at 10 of 37 (Fable 4 of 10, Opu
   is graded again by #4920's offline regrade, from the calls and trace each run saved, with the judge's verdicts kept:
   no model call. A row's judged line moves only when a ring's carry of a help or finding moves, and none does here, so
   no line is judged again. Rerunning round 0 is the fallback, told to the PM first.
+
+## Calls made on a stuck proposer (PM, 2026-12-09)
+
+- **A round that tried nothing is no round with no new best.** The Claude climb stopped on two rounds with no new
+  best, but rounds 2 and 3 ran no candidate: all 8 (v5-v12) were faulted at proposal, `names a train case: Rimefold`,
+  as the proposer kept writing an example with a train case's vendor. Such a round does not count toward the
+  two-round stop.
+- **The proposer sees its earlier faults.** The handoff carries each fault of the earlier rounds' candidates, and the
+  proposer's instructions say a candidate naming a train case is dropped, an example's name too. The handoff stays
+  train-only: a fault naming a val or test case stops it.
+- **Three stuck rounds stop the climb.** Three rounds in a row with every candidate faulted at proposal stop it with a
+  reason that names it, for the PM. The 10-round cap stays.
 
 ## Left to the builder
 
