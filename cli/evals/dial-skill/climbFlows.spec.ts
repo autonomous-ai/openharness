@@ -314,7 +314,7 @@ describe('the climb flows', () => {
       const night = { ...outer, climb: { ...(outer.climb as object), window: 'night', resume_hours: 3 } }
       writeFileSync(file, `${JSON.stringify(night, null, 2)}\n`)
       expect(initFlow(dir, 'flow-climb', outer)).toEqual([])
-      const drifted = { ...outer, val_ids: [], harness_sha: 'approved', climb: { ...outer.climb, seed: 'other', rounds: [{}] } }
+      const drifted = { ...outer, val_ids: [], harness_sha: 'approved', climb: { ...(outer.climb as object), seed: 'other', rounds: [{}] } }
       writeFileSync(file, `${JSON.stringify(drifted, null, 2)}\n`)
       expect(initFlow(dir, 'flow-climb', outer)).toEqual(['climb.seed', 'val_ids'])
       expect(readFile(file)).toBe(`${JSON.stringify(drifted, null, 2)}\n`)
