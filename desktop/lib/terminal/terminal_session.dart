@@ -238,8 +238,9 @@ class TerminalSession extends ChangeNotifier {
   bool watching = false;
 
   /// Who drives the terminal this session watches, as `terminal_ready.heldBy`
-  /// names them; null while controlling, from an older daemon, or once the
-  /// holder left. Cleared by every open and close.
+  /// names them, or while reopening to watch after a takeover ([rewatching])
+  /// the taker `terminal_closed.takenBy` named; null while controlling, from
+  /// an older daemon, or once the holder left. Cleared by every open and close.
   TerminalClientDescriptor? heldBy;
 
   /// The holder of a watched terminal let it go (`terminal_free`), so nobody
@@ -776,11 +777,10 @@ class TerminalSession extends ChangeNotifier {
         holderLeft = false;
         final code = payload['code']?.toString();
         final takenOver = code == 'TERMINAL_TAKEN_OVER';
-        if (takenOver &&
-            keepWatchingAfterTakeover?.call(
-                  TerminalClientDescriptor.fromJson(payload['takenBy']),
-                ) ==
-                true) {
+        final takenBy = takenOver
+            ? TerminalClientDescriptor.fromJson(payload['takenBy'])
+            : null;
+        if (takenOver && keepWatchingAfterTakeover?.call(takenBy) == true) {
           streamId = null;
           linkMode = null;
           _abortActiveUpload();
@@ -797,15 +797,17 @@ class TerminalSession extends ChangeNotifier {
             ),
           );
           _rewatchGeneration = _generation;
+          // The band names the taker until the watcher's `terminal_ready`
+          // names whoever holds it by then.
+          heldBy = takenBy;
+          notifyListeners();
           return true;
         }
         status = takenOver
             ? TerminalSessionStatus.takenOver
             : TerminalSessionStatus.closed;
         errorCode = takenOver ? code : null;
-        takenOverBy = takenOver
-            ? TerminalClientDescriptor.fromJson(payload['takenBy'])
-            : null;
+        takenOverBy = takenBy;
         errorMessage = takenOver
             ? (takenOverBy == null
                   ? 'Another client connected to this terminal.'
