@@ -18,6 +18,7 @@ import 'package:harness/core/models.dart';
 import 'package:harness/devices/device_app.dart';
 import 'package:harness/devices/device_app_offer.dart';
 import 'package:harness/devices/device_app_row.dart';
+import 'package:harness/sharing/share_harness_dialog.dart';
 import 'package:harness/shared/theme/app_theme.dart' as grid;
 import 'package:harness/shared/theme/app_type.dart';
 import 'package:harness/shared/theme/workspace_bar_style.dart';
@@ -217,7 +218,7 @@ Future<AgentMessagesController> _show(
     });
   tester.view.devicePixelRatio = 1;
   // Taller than the gallery needs: each section is its own image, so the page's height is in none of them.
-  tester.view.physicalSize = const Size(760, 2900);
+  tester.view.physicalSize = const Size(760, 5000);
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
     MaterialApp(
@@ -249,8 +250,81 @@ Future<AgentMessagesController> _show(
     ),
   );
   await tester.pump();
+  // Share, as a person opens it: Options in two forms, Can control chosen in
+  // the second, and in the third People with Lan's History open.
+  Finder inShare(String id, Finder target) => find.descendant(
+    of: find.byKey(ValueKey('gallery-share-$id')),
+    matching: target,
+  );
+  for (final id in ['view', 'control']) {
+    await tester.tap(
+      inShare(id, find.byKey(const ValueKey('share-field-options'))),
+    );
+    await tester.pump();
+  }
+  await tester.tap(
+    inShare('control', find.byKey(const ValueKey('share-field-permission'))),
+  );
+  await tester.pump();
+  await tester.tap(
+    inShare('control', find.byKey(const ValueKey('share-choice-1'))),
+  );
+  await tester.pump();
+  await tester.tap(
+    inShare('people', find.byKey(const ValueKey('share-field-people'))),
+  );
+  await tester.pump();
+  // Lan's, the first.
+  await tester.tap(inShare('people', find.text('History')).first);
+  await tester.pump();
+  await tester.pump();
   expect(tester.takeException(), isNull);
   return paneMarks;
+}
+
+/// Share's answers for the gallery: Lan may control and has held control
+/// three times today; Minh's invitation is removed, kept for its history.
+Future<Map<String, dynamic>> _shareAnswer(
+  String action,
+  Map<String, dynamic> payload,
+) async {
+  final now = DateTime.now();
+  int at(int hour, int minute) => DateTime(
+    now.year,
+    now.month,
+    now.day,
+    hour,
+    minute,
+  ).millisecondsSinceEpoch;
+  Map<String, dynamic> person(String email, String permission) => {
+    'id': email,
+    'email': email,
+    // Midday, so its day is the same in every time zone.
+    'expiresAt': '2027-01-15T12:00:00.000Z',
+    'permission': permission,
+    'hasHistory': true,
+  };
+  return {
+    'collaboration': true,
+    'shares': [
+      person('lan@example.com', 'write'),
+      person('minh@example.com', 'read')..['removed'] = true,
+    ],
+    if (payload['history'] == 'lan@example.com')
+      'history': {
+        'id': 'lan@example.com',
+        'spans': [
+          {'at': at(15, 1), 'until': null, 'end': null},
+          {
+            'at': at(14, 2),
+            'until': at(14, 30),
+            'end': 'taken',
+            'by': 'MacBook Pro',
+          },
+          {'at': at(9, 5), 'until': at(9, 40), 'end': 'released'},
+        ],
+      },
+  };
 }
 
 /// Everything but words is drawn alike on every host (fills, pills, borders,
@@ -560,6 +634,29 @@ class _Gallery extends StatelessWidget {
                         style: headerTitle,
                       ),
                     ],
+                  ),
+                ),
+            ],
+          ),
+          section(
+            'share',
+            'Share: Permission Can view, then Can control with what it hands '
+                'over; People with a Can control row, its History open, and a '
+                'removed row',
+            [
+              for (final (id, height) in [
+                ('view', 580.0),
+                ('control', 610.0),
+                ('people', 700.0),
+              ])
+                SizedBox(
+                  key: ValueKey('gallery-share-$id'),
+                  width: 520,
+                  height: height,
+                  child: ShareHarnessDialog(
+                    name: 'Climate dashboard',
+                    engine: 'Claude Code',
+                    manage: _shareAnswer,
                   ),
                 ),
             ],
