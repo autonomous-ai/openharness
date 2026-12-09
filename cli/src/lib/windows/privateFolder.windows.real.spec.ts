@@ -18,9 +18,12 @@ const USERS = 'S-1-5-32-545', EVERYONE = 'S-1-1-0', AUTHENTICATED_USERS = 'S-1-5
 /** Every account [path]'s access list names, by SID. */
 async function grantees(path: string): Promise<string[]> {
   const script = `(Get-Acl -LiteralPath $env:ACL_PATH).Access | ForEach-Object { $_.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value }`
-  // The path through the environment, never inside the script's text.
+  // The path through the environment, never inside the script's text; given back after.
+  const before = process.env.ACL_PATH
   process.env.ACL_PATH = path
   const run = await runGuestCommand(powershellPath(), ['-NoProfile', '-NonInteractive', '-Command', script], { timeoutMs: 30_000 })
+  if (before === undefined) delete process.env.ACL_PATH
+  else process.env.ACL_PATH = before
   expect(run.code).toBe(0)
   return run.stdout.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)
 }
@@ -54,20 +57,33 @@ describe.runIf(process.platform === 'win32')('a handoff folder made private on W
     expect(readFileSync(fresh, 'utf8')).toBe('written after\n')
     expect(await grantees(fresh)).not.toContain(USERS)
     expect(logs).toHaveLength(1)
-    expect(logs[0]).toMatch(/^\[handoff\] private folder · whoami \d+ ms · icacls \d+ ms$/)
+    expect(logs[0]).toMatch(/^\[handoff\] private folder · whoami \d+ ms · icacls \d+ ms · read back \d+ ms$/)
   })
 
-  it('what it costs a handoff: the first in a process reads whoami too', async () => {
+  it('what it costs a handoff: icacls on a folder holding 0, 500 and 2,000 files, to set its bound', async () => {
     const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'private-folder-')))
     roots.push(root)
-    const folder = join(root, 'handoff')
-    mkdirSync(folder)
     const logs: string[] = []
     const make = privateFolders({ runner: runGuestCommand, log: (line) => logs.push(line), now: () => performance.now() })
-    for (let i = 0; i < 6; i += 1) await make(folder)
-    // For the pull request: the first call (whoami + icacls), then five more (icacls alone).
-    console.log(`[handoff-acl-timing] ${logs.join(' | ')}`)
-    expect(logs).toHaveLength(6)
-    expect(logs.slice(1).every((line) => line.includes('whoami 0 ms'))).toBe(true)
+    const costs: string[] = []
+    for (const count of [0, 0, 500, 2_000]) {
+      const folder = join(root, `handoff-${costs.length}`)
+      mkdirSync(folder)
+      for (let i = 0; i < count; i += 1) writeFileSync(join(folder, `.stage-${i}`), 'x')
+      // icacls alone, unbounded but for 30 s: what the 2 s bound has to cover.
+      const started = performance.now()
+      const raw = await runGuestCommand(systemProgram('icacls.exe'), [folder, '/inheritance:r', '/grant:r', '*S-1-5-18:(OI)(CI)F'],
+        { timeoutMs: 30_000 })
+      const icaclsMs = Math.round(performance.now() - started)
+      expect(raw.code).toBe(0)
+      // Then as a handoff runs it, on the same files, made open again first.
+      await runGuestCommand(systemProgram('icacls.exe'), [folder, '/reset', '/T', '/Q'], { timeoutMs: 30_000 })
+      const outcome = await make(folder).then(() => logs.at(-1)!.replace('[handoff] private folder · ', ''), (error: Error) => `${error.message} ${logs.at(-1)}`)
+      costs.push(`${count} files: icacls ${icaclsMs} ms; handoff ${outcome}`)
+    }
+    // For the pull request.
+    console.log(`[handoff-acl-timing] ${costs.join(' | ')}`)
+    // A handoff's folder holds its stages, a few each: 500 files is about a hundred handoffs in one project.
+    expect(costs.slice(0, 3).every((line) => !line.includes('HANDOFF_UNAVAILABLE'))).toBe(true)
   })
 })
