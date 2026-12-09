@@ -1079,6 +1079,28 @@ void main() {
       await finish(tester);
     }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
+    // Over the 8 MB an image goes up in, a guest's clipboard picture is
+    // said to be too large, as a dropped one is: not nothing at all.
+    testWidgets('a write guest is told a clipboard image is too large', (
+      tester,
+    ) async {
+      await startDaemon(tester, (_) => false);
+      clipboard(tester);
+      grant = grantOf('write');
+      await draw(tester);
+      await liveOn(tester, 0);
+      await tester.tapAt(tester.getCenter(find.byType(TerminalPanel)));
+      await tester.pump();
+
+      clipboardImage = Uint8List(8 * 1024 * 1024 + 1);
+      await paste(tester);
+      await quiet(tester);
+      expect(find.text('The image is larger than 8 MB'), findsOneWidget);
+      expect(daemon.binary, isEmpty);
+      expect(daemon.framesOf('terminal_chunked_upload_begin'), isEmpty);
+      await finish(tester);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
     testWidgets('a write guest drops a file and an image on the pane', (
       tester,
     ) async {
