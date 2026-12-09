@@ -11,6 +11,7 @@ import { HarnessGrantStore } from './grants.js'
 import { HarnessCollaborationStore } from './collaboration.js'
 import { ControlHistoryStore, type ControlEnd } from './controlHistory.js'
 import { GuestStreams } from './guestStreams.js'
+import { INPUT_PIECE_BYTES } from './input.js'
 import { HarnessShareOwner, type ShareOwnerDeps } from './owner.js'
 import { recipientHandshake, type ObserverCipher } from './crypto.js'
 import type { ToolLinkHandlers } from './toolLink.js'
@@ -380,10 +381,10 @@ describe('owner authority and read-only observation', () => {
       owner.receive(client.id, 'observer_input', client.cipher.seal({ type, payload }) as any)
     const keys = (streamId: string) => Buffer.from(encodeTerminalLocal({ kind: TerminalBinaryKind.input, streamId, seq: 0,
       bytes: Buffer.from('ls\r'), compressed: false })!)
-    /** `bytes` as the guest's relay cuts a frame (relay.ts): pieces of 32 KiB of the local API's binary frame, in
-     *  base64, in order. */
-    const piecesOf = (bytes: Buffer) => [...Array(Math.ceil(bytes.length / (32 * 1024))).keys()].map((piece, _, all) =>
-      ({ bytes: bytes.subarray(piece * 32 * 1024, (piece + 1) * 32 * 1024).toString('base64'), piece, pieces: all.length }))
+    /** `bytes` as the guest's relay cuts a frame (relay.ts): pieces of `INPUT_PIECE_BYTES` of the local API's binary
+     *  frame, in base64, in order. */
+    const piecesOf = (bytes: Buffer) => [...Array(Math.ceil(bytes.length / INPUT_PIECE_BYTES)).keys()].map((piece, _, all) =>
+      ({ bytes: bytes.subarray(piece * INPUT_PIECE_BYTES, (piece + 1) * INPUT_PIECE_BYTES).toString('base64'), piece, pieces: all.length }))
     /** A keystroke as the guest's relay seals it: one piece. */
     const keystroke = (client: Client, streamId: string) => input(client, 'binary', piecesOf(keys(streamId))[0])
     const pasteOf = (streamId: string, length: number) => Buffer.from(encodeTerminalLocal({ kind: TerminalBinaryKind.paste,
