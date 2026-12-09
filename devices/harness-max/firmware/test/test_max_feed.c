@@ -691,10 +691,10 @@ static const char *step(int dir)
 // Talk up over the shown page, listening.
 static void listening(const char *id, uint32_t now)
 {
-    CHECK(max_talk_start(&s_feed.talk, agent(id), false, now) == MAX_TALK_DO_BEGIN);
-    max_talk_begun(&s_feed.talk, true, now + 10);
+    CHECK(max_talk_start(&s_feed.talk, agent(id), false, now) == MAX_TALK_DO_BEGIN);   // the page's, as max_app.c's
+    max_feed_talk_begun(&s_feed, true, now + 10);
     const max_voice_t v = {.open = true};
-    max_talk_tick(&s_feed.talk, &v, now + 20);
+    CHECK(max_feed_talk_tick(&s_feed, &v, now + 20) == MAX_TALK_DO_NOTHING);
     CHECK(s_feed.talk.phase == MAX_TALK_LISTENING);
 }
 
@@ -792,7 +792,7 @@ static void test_page_leaving(void)
     listening("b", 3000);
     listed(s_ac, 2, 3100);
     CHECK(screen().kind == MAX_SCREEN_TALK);
-    CHECK(max_talk_tap(&s_feed.talk, true, false, 3200) == MAX_TALK_DO_CANCEL);
+    CHECK(max_feed_talk_tap(&s_feed, true, false, 3200) == MAX_TALK_DO_CANCEL);
     CHECK(screen().kind == MAX_SCREEN_OVERVIEW);
     CHECK(!s_feed.page_open);
 }
@@ -969,6 +969,9 @@ static const char *page_id(void)
     const ht_need_t *p = ht_needs_page(&s_model.needs);
     return p ? p->id : "";
 }
+// The card's tap at its lift, as max_app.c makes it.
+static pod_out_t s_out;
+static bool act(pod_action_t a, const char *row, uint32_t t) { return max_feed_card_act(&s_feed, a, row, t, &s_out); }
 static char s_asked[2][16];
 static int asks(uint32_t t) { return max_feed_text_asks(&s_feed, t, s_asked); }
 static bool no_slots(void) { return !s_model.texts.slot[0].id[0] && !s_model.texts.slot[1].id[0]; }
@@ -1017,17 +1020,31 @@ static void test_card_take_and_guards(void)
     listening("a1", 1000);
     feed(1, (ht_need_t[]){C1}, 1100);
     CHECK(!tick(5000) && screen().kind == MAX_SCREEN_TALK);
-    CHECK(max_talk_tap(&s_feed.talk, true, false, 5100) == MAX_TALK_DO_CANCEL);
+    CHECK(max_feed_talk_tap(&s_feed, true, false, 5100) == MAX_TALK_DO_CANCEL);
     CHECK(tick(5200) && card_up() && !strcmp(page_id(), "c1"));
-    // And a voice still on its way: a begin not yet returned, or a card's Reply.
+    // And a voice still on its way: a begin not yet returned (a Reply's, after needs off took its Talk down), or a
+    // card's Reply (its row gone under it: the card stays the Reply's).
     for (int g = 0; g < 2; g++) {
         needs_fresh();
-        if (g == 0) s_feed.talk.begin_pending = true;
-        if (g == 1) s_feed.card.replying = true;
-        feed(1, (ht_need_t[]){C1}, 1000);
-        CHECK(!tick(5000) && !s_feed.card.up);
-        s_feed.talk.begin_pending = s_feed.card.replying = false;
-        CHECK(tick(5100) && card_up());
+        feed(1, (ht_need_t[]){C3}, 1000);
+        CHECK(tick(1000) && card_up());
+        CHECK(max_feed_reply(&s_feed, "c3", false, 1700) == MAX_TALK_DO_BEGIN);
+        if (g == 0) {
+            max_feed_needs_on(&s_feed, false, false);
+            max_feed_needs_on(&s_feed, true, true);
+            CHECK(s_feed.talk.phase == MAX_TALK_IDLE && s_feed.talk.begin_pending && !s_feed.card.replying);
+        } else {
+            max_feed_talk_begun(&s_feed, true, 1710);
+            const max_voice_t v = {.open = true};
+            CHECK(max_feed_talk_tick(&s_feed, &v, 1720) == MAX_TALK_DO_NOTHING);
+            CHECK(s_feed.talk.phase == MAX_TALK_LISTENING && s_feed.card.replying);
+        }
+        feed(1, (ht_need_t[]){C1}, 1800);
+        CHECK(!tick(5000) && s_model.needs.row[0].state != HT_NEED_OPENED);
+        CHECK(screen().kind == (g == 0 ? MAX_SCREEN_OVERVIEW : MAX_SCREEN_TALK));
+        if (g == 0) max_feed_talk_begun(&s_feed, true, 5050);   // the voice it opens is the next step's orphan
+        else CHECK(max_feed_talk_tap(&s_feed, true, false, 5050) == MAX_TALK_DO_CANCEL);
+        CHECK(tick(5100) && card_up() && !strcmp(page_id(), "c1"));
     }
 }
 
@@ -1146,6 +1163,42 @@ static void test_card_text_cleaned(void)
     rev = s_model.revision;
     max_feed_needs_text(&s_feed, "zz", "Not asked.");
     CHECK(!held_text("zz") && s_model.revision == rev);
+}
+
+// Decision 12: a whole text keeps the daemon's 959 bytes, here Vietnamese with 2- and 3-byte letters; a longer one is
+// cut before the character that would pass them, never inside it.
+static void vietnamese(char *out, size_t prefix, size_t bytes)
+{
+    static const char word[] = "Ti\xe1\xba\xbfng Vi\xe1\xbb\x87t c\xc3\xb3 d\xe1\xba\xa5u. ";   // "Tiếng Việt có dấu. "
+    size_t n = 0;
+    while (n < prefix) out[n++] = 'a';
+    while (n + sizeof word - 1 <= bytes) {
+        memcpy(out + n, word, sizeof word - 1);
+        n += sizeof word - 1;
+    }
+    while (n < bytes) out[n++] = 'x';
+    out[n] = 0;
+}
+
+static void test_card_text_959_bytes(void)
+{
+    static char text[1200];
+    needs_fresh();
+    feed(1, (ht_need_t[]){C1}, 1000);
+    CHECK(tick(1000) && asks(1000) == 1);
+    vietnamese(text, 0, 959);
+    CHECK(strlen(text) == 959);
+    max_feed_needs_text(&s_feed, "c1", text);
+    CHECK(held_text("c1") && !strcmp(held_text("c1"), text));
+
+    needs_fresh();
+    feed(1, (ht_need_t[]){C1}, 1000);
+    CHECK(tick(1000) && asks(1000) == 1);
+    vietnamese(text, 1, 1100);   // its 959th byte is the first of a letter's three
+    CHECK(strlen(text) == 1100 && (text[957] & 0xc0) == 0xc0 && (text[959] & 0xc0) == 0x80);
+    max_feed_needs_text(&s_feed, "c1", text);
+    const char *held = held_text("c1");
+    CHECK(held && strlen(held) == 957 && !strncmp(held, text, 957));
 }
 
 // clock_tick's: a Clarify's 80 s end at the tick before the take, its row says so, and the glass changed.
@@ -1295,8 +1348,7 @@ static void test_toast_until_take(void)
     CHECK(tick(t + 2000));
     max_screen_t sc = screen();
     CHECK(sc.kind == MAX_SCREEN_CARD && !sc.toast);
-    pod_card_res_t res;
-    CHECK(pod_card_aside(s_feed.model, &s_feed.card, t + 2700, &res));   // set aside inside the toast's 5 s
+    CHECK(act(POD_A_NEED_ASIDE, "c1", t + 2700));   // set aside inside the toast's 5 s
     sc = screen();
     CHECK(sc.kind == MAX_SCREEN_OVERVIEW && !sc.toast);
 }
@@ -1342,8 +1394,7 @@ static void test_no_toast_over_card(void)
     max_screen_t sc = screen();
     CHECK(sc.kind == MAX_SCREEN_CARD && !sc.toast && !s_feed.toast[0]);
     max_feed_touch(&s_feed, false, 2200);
-    pod_card_res_t res;
-    CHECK(pod_card_aside(s_feed.model, &s_feed.card, 2300, &res));
+    CHECK(act(POD_A_NEED_ASIDE, "c1", 2300));
     sc = screen();
     CHECK(sc.kind == MAX_SCREEN_OVERVIEW && !sc.toast);
 }
@@ -1392,8 +1443,7 @@ static void test_bell_opens_the_newest(void)
     const uint32_t t = 2000;
     CHECK(max_feed_bell(&s_feed, t));
     CHECK(card_up() && !strcmp(page_id(), "c1") && !s_model.needs.by_itself);
-    pod_card_res_t res;
-    CHECK(pod_card_aside(s_feed.model, &s_feed.card, t + 700, &res));
+    CHECK(act(POD_A_NEED_ASIDE, "c1", t + 700));
     const max_screen_t sc = screen();
     CHECK(sc.kind == MAX_SCREEN_OVERVIEW && sc.waiting == 3);
     CHECK(max_feed_bell(&s_feed, t + 800) && card_up() && !strcmp(page_id(), "c1"));
@@ -1519,8 +1569,7 @@ static void test_cell_open(void)
     max_feed_touch(&s_feed, true, t + 1);
     CHECK(!s_feed.dropped);
     max_feed_touch(&s_feed, false, t + 2);
-    pod_card_res_t res;
-    CHECK(pod_card_aside(s_feed.model, &s_feed.card, t + 3, &res));
+    CHECK(act(POD_A_NEED_ASIDE, "w1", t + 3));
     CHECK(screen().kind == MAX_SCREEN_OVERVIEW);
 }
 
@@ -1544,8 +1593,6 @@ static void test_cell_open_row_gone(void)
 #define REQ2 "c-0000000100000002"
 #define T_TAKE 5000u   // the card takes the glass by itself here; its dead time ends at T_TAKE + 700
 
-static pod_out_t s_out;
-static bool act(pod_action_t a, const char *row, uint32_t t) { return max_feed_card_act(&s_feed, a, row, t, &s_out); }
 static bool out_is(pod_effect_t fx, const char *agent, const char *row)
 {
     return s_out.fx == fx && !strcmp(s_out.agent, agent) && !strcmp(s_out.row, row);
@@ -2153,6 +2200,7 @@ int main(void)
     test_card_relink_rows_quiet();
     test_card_text_asks();
     test_card_text_cleaned();
+    test_card_text_959_bytes();
     test_card_clarify_unanswered();
     test_card_dead_time();
     test_card_drop_on_row_change();
