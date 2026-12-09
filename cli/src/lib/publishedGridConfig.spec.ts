@@ -1,6 +1,6 @@
 import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, posix, win32 } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { removeLink } from './removePath.js'
 
@@ -188,4 +188,13 @@ it.each([
 ])('holds invalid or oversized configuration %s', async (name, content) => {
   await expect(publish('fixture-agent', [{ name, content }])).rejects.toThrow()
   expect(() => lstatSync(join(root, 'grid-launch-config'))).toThrow()
+})
+
+// A borrowed link's folders are flushed up to the root. On Windows `dirname('C:\\')` is `C:\` again, so a climb that
+// waited for `/` met the depth limit, and Grok on a grid model failed at every start (the Dell, #4938).
+it('climbs from a borrowed location to its root, a drive\'s on Windows and / elsewhere', async () => {
+  const { foldersToRoot } = await import('./publishedGridConfig.js')
+  expect(foldersToRoot('C:\\Users\\me\\grid', win32)).toEqual(['C:\\Users\\me\\grid', 'C:\\Users\\me', 'C:\\Users', 'C:\\'])
+  expect(foldersToRoot('/Users/me/grid', posix)).toEqual(['/Users/me/grid', '/Users/me', '/Users', '/'])
+  expect(() => foldersToRoot(posix.join('/', ...Array(257).fill('d')), posix)).toThrow('the borrowed location exceeds its depth limit')
 })
