@@ -148,9 +148,9 @@ export async function exactTranscript(roots: readonly string[], layout: Layout,
       if (signature(lstatSync(path)) !== signature(info)) throw new Error('changed alias')
     } catch { throw new IdentityReadUnavailable('an exact transcript alias changed during lookup') }
   }
-  // A folder's stat cannot prove no entry was added (#4924): on Windows its size is 0 and its times move per ~15.6 ms
-  // tick, and #4919's probe missed 494 of 500 additions. So a listed folder changed inside the racy window is listed
-  // again; an older one is proven by its stamp, which the proofs loop checks.
+  // A folder's stat cannot prove no entry was added while its mtime is inside the racy window (#4924): on Windows its
+  // size is 0 and its times move per ~15.6 ms tick, and #4919's probe missed 494 of 500 additions. So such a listed
+  // folder is listed again; an older one is proven by its stamp, which the proofs loop checks.
   for (const { path, names, mtimeMs, stampedAt } of listings) {
     deadline()
     if (!listingHeldSync(path, names, mtimeMs, stampedAt)) throw new IdentityReadUnavailable('the exact transcript pool changed during lookup')

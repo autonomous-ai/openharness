@@ -31,9 +31,9 @@ function verify(evidence: readonly Evidence[]): void {
       if (!missing(error)) unavailable('a native store could not be verified')
       current = null
     }
-    // A folder's stamp cannot prove no entry was added: on Windows its size is 0 and its times move per ~15.6 ms
-    // tick, so a new profile can leave it unchanged (#4924). Only the profiles folder carries a listing, listed again
-    // only while its stamp is inside the racy window.
+    // A folder's stamp cannot prove no entry was added while its mtime is inside the racy window: on Windows its size
+    // is 0 and its times move per ~15.6 ms tick, so a new profile can leave it unchanged (#4924). Only the profiles
+    // folder carries a listing, listed again only then.
     const { listing } = item
     if (current !== item.stamp
       || (listing && !listingHeldSync(item.path, listing.names, listing.mtimeMs, listing.stampedAt))) {

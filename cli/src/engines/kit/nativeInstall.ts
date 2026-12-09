@@ -288,8 +288,8 @@ export function createNativeInstallations({ directory, node = managedNodePath, d
         } catch { return false }
       }
       // The folder's stamp cannot prove no record was added while its time is inside the racy window: Linux's coarse
-      // folder times can hold still across one (#4924). There the history is listed again and compared with the names
-      // this examination used; a history older than the window is proven by its stamp.
+      // folder times can hold still while a record is added (#4924). There the history is listed again and compared
+      // with the names this examination used; a history older than the window is proven by its stamp.
       const historyCurrent = () => historyOwner() && directoryStamp(directory) === stamp
         && listingHeldSync(directory, entries, Number(history.mtimeMs), stampedAt)
       if (!current() || !historyCurrent()) return hold('Waiting to confirm current installation ownership.')

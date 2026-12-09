@@ -182,8 +182,9 @@ export async function* identityEntries(path: string, budget: { remaining: number
   }
 }
 
-/** A folder's stat cannot prove no entry was added (#4924): on Windows its size is 0 and its times move per ~15.6 ms
- *  tick, and #4919's probe missed 494 of 500 additions. So the proof lists it again and compares names, as a set. */
+/** A folder's stat cannot prove no entry was added while its mtime is inside the racy window (#4924): on Windows its
+ *  size is 0 and its times move per ~15.6 ms tick, and #4919's probe missed 494 of 500 additions. So the proof lists
+ *  it again then and compares names, as a set. */
 function sameNames(names: readonly string[]) {
   const expected = new Set(names), seen = new Set<string>()
   return {
