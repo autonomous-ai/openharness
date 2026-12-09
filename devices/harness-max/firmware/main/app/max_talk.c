@@ -82,8 +82,10 @@ max_talk_do_t max_talk_tap(max_talk_t *t, bool on_close, bool start_pending, uin
 max_talk_do_t max_talk_tick(max_talk_t *t, const max_voice_t *v, uint32_t now_ms)
 {
     // A voice open with no Talk on the glass is a cross-task race: ended, as the Pro's tick does. A begin in flight
-    // owns the voice it is opening.
-    if (t->phase == MAX_TALK_IDLE) return v->open && !t->begin_pending ? MAX_TALK_DO_CANCEL : MAX_TALK_DO_NOTHING;
+    // owns the voice it is opening, and a clip already sent (the cap's, as needs off took its Reply down) waits for
+    // its reply, as the Pro's orphan rule leaves it.
+    if (t->phase == MAX_TALK_IDLE)
+        return v->open && !v->waiting && !t->begin_pending ? MAX_TALK_DO_CANCEL : MAX_TALK_DO_NOTHING;
     // The voice is over. pro_voice_tick's notice already said why, or the reply that closed it says why once it has
     // the lock, so nothing is added here.
     if (!v->open && !t->begin_pending) {
