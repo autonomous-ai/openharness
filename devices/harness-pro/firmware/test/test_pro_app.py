@@ -48,6 +48,7 @@ code = r'''
 #include "pro_display.h"
 #include "pro_frame.h"
 #include "home/ph.h"
+#include "pod/pod_clock.h"
 
 #include "esp_heap_caps.h"
 #include "esp_random.h"
@@ -3712,6 +3713,28 @@ static void screen_switch_after_reply_skips_its_page(void) {
     CHECK(LOCK_DEPTH == 0 && U.model.mode == POD_MODE_NEEDS && top() == POD_V_CALM && !pod_ui_card_up(&U));
 }
 
+// The wall clock runs on while the glass sleeps, unlinked, as StandBy keeps the time itself (D23): 60 days asleep with no draw
+// and no clock frame, past the 49.7 days after which the device's ms since the frame no longer fit 32 bits, it wakes on the
+// true time and date. The render task's tick runs all along, as it does while the glass sleeps.
+static void wall_runs_on_while_asleep(void) {
+    inbox_setup();
+    pro_app_wall(1796812920u, 0, true);   // Wed 9 Dec 2026, 10:42 UTC
+    pro_app_link(false, NULL);
+    pro_app_sleep();
+    for (int h = 0; h < 60 * 24; h++) {
+        now += 3600000u;
+        pro_app_tick();
+    }
+    now += 61000u;
+    pro_app_wake();
+    render();
+    pod_local_t l;
+    char date[16];
+    CHECK(LOCK_DEPTH == 0 && pod_clock_local(&U.model.wall, now, &l));
+    pod_clock_date(&l, date, sizeof date);
+    CHECK(l.hour == 10 && l.minute == 43 && !strcmp(date, "Sun 7 Feb"));
+}
+
 // After a reboot the Pro starts in its stored mode: the Inbox's calm screen, before any link.
 static void boot_starts_in_stored_mode(void) {
     pro_app_test_reset();
@@ -3798,6 +3821,7 @@ int main(int argc, char **argv) {
         {"screen_switch_after_voice_never_sent", screen_switch_after_voice_never_sent},
         {"screen_switch_after_an_abort", screen_switch_after_an_abort},
         {"screen_switch_after_reply_skips_its_page", screen_switch_after_reply_skips_its_page},
+        {"wall_runs_on_while_asleep", wall_runs_on_while_asleep},
         {"boot_starts_in_stored_mode", boot_starts_in_stored_mode},
     };
     if (argc > 1 && !strcmp(argv[1], "--each")) {   // every replay in its own process: which ones fail, not just the first
