@@ -792,9 +792,10 @@ static pod_out_t touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bo
         const bool tap = iabs(dx) <= POD_TAP_SLOP && iabs(dy) <= POD_TAP_SLOP && inside(&u->hit, x, y);
         if (!tap && !(dy >= POD_BAR_SWIPE && iabs(dy) * 2 > iabs(dx) * 3)) return none;
         *changed = true;
-        if (needs_mode(u)) (void)pod_nav_act(&u->nav, &u->model, POD_A_NEEDS_HOME, 0, now_ms);   // over Talk: the Inbox is its pages
+        // Over Talk: the Inbox is its pages, and a voice it leaves is aborted (a band the list drew under listening's first frame)
+        const pod_out_t o = needs_mode(u) ? pod_nav_act(&u->nav, &u->model, POD_A_NEEDS_HOME, 0, now_ms) : none;
         card_open(u, u->hit.id, now_ms);   // a row gone since the draw opens nothing: the redraw shows what is left
-        return none;
+        return o;
     }
     // A swipe down from the top band opens the Inbox; on the Inbox, nothing. Unlinked, nothing either: Home is the first
     // screen alone, as the round dial's Home while not connected. The Inbox mode's comes back from Talk, listening ended.
