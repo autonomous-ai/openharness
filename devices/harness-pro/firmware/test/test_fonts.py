@@ -238,8 +238,9 @@ class ConsoleFontTests(unittest.TestCase):
                                            extras=CONSOLE_MARKS, crop=True)
             costs.append((name, len(parse_cs(text, name)['alpha']) - len(without)))
         print('A3 marks: %s, total %d B' % (', '.join('%s +%d B' % c for c in costs), sum(c for _, c in costs)))
-        # Only the faces the Pets views draw are baked; ph_num_230 (Home's numerals) is about 125 KB of it. Flash is plentiful: the cap is 900 KB.
-        self.assertLessEqual(total, 900 * 1000)
+        # Only the faces the Pets and Inbox views draw are baked; ph_num_230 (Home's numerals) is about 125 KB of it.
+        # The cap is 1,000 KB: raised 900 → 1,000 KB in #4962 for the Inbox mode's faces (ph_bd_36 for any tab or app name, ph_num_96, ph_sb_30); the image is at 53 % of the 8.26 MB app slot; later growth asks again.
+        self.assertLessEqual(total, 1_000_000)
 
     def test_ph_marks_have_ink(self):
         # the marks the chrome draws (the ← replaces ⇠, which no face carries); order is CONSOLE_EXTRA, the face's extras table

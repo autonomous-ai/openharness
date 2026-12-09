@@ -25,7 +25,7 @@ from PIL import Image
 # cli/src/cable/hosts/hostDetect.ts NAMES order; "harness" and "terminal" get no card. codex is ChatGPT.
 APPS = ("orca herdr rex zellij tmux kitty wezterm iterm terminal-app ghostty cmux vscode cursor warp claude codex "
         "opencode").split()
-SIZES = (72, 44)
+SIZES = (72, 44, 60, 26, 24)   # the Pets cards draw 72 and 44, the Inbox mode's rows 60, 26 and 24
 MAX_SIZES = (104, 44)           # the Max's app column, then the Needs you card
 CHARCOAL = (0x3A, 0x3A, 0x3F)   # the mockup's dark gradient top
 PRO_DARK = (0x55, 0x55, 0x5C)   # PH_TINT_OTHER1, for an icon with no colour of its own
@@ -123,7 +123,8 @@ def render(src: Path, max_: bool = False) -> tuple:
             c.append(f"static const uint16_t a_{cid}_{s}_px[{s * s}] = {{{','.join(map(str, px))}}};")
             c.append(f"static const uint8_t a_{cid}_{s}_a[{s * s}] = {{{','.join(map(str, alpha))}}};")
             c.append(f"static const pod_app_icon_t a_{cid}_{s} = {{a_{cid}_{s}_px, a_{cid}_{s}_a, {s}}};")
-        rows.append(f'    {{"{app}", {{&a_{cid}_72, &a_{cid}_44, 0x{top:04X}, 0x{bottom:04X}}}}},')
+        icons = "".join(f"&a_{cid}_{s}, " for s in SIZES)
+        rows.append(f'    {{"{app}", {{{icons}0x{top:04X}, 0x{bottom:04X}}}}},')
     fields = ", ".join(field for _, field in lookups)
     c += ["", f"static const struct {{ const char *id; {kind} {fields}; }} rows[] = {{"] + rows + ["};"]
     for fn, field in lookups:
@@ -137,7 +138,8 @@ def render(src: Path, max_: bool = False) -> tuple:
         f"const max_app_icon_t *{fn}(const char *app_id);   // the {s} px icon; "
         "NULL for NULL, an unknown id or an app with no icon" for (fn, _), s in zip(lookups, MAX_SIZES)] if max_ else [
         icon_t % "pod_app_icon_t",
-        "typedef struct { const pod_app_icon_t *icon72, *icon44; uint16_t card_top, card_bottom; } pod_app_style_t;",
+        "typedef struct { const pod_app_icon_t %s; uint16_t card_top, card_bottom; } pod_app_style_t;"
+        % ", ".join(f"*icon{s}" for s in SIZES),
         "const pod_app_style_t *pod_app_style(const char *app_id);   "
         "// NULL for NULL, an unknown id or an app with no icon"]) + [""]
     return "\n".join(c), "\n".join(h)
