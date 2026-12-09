@@ -317,6 +317,15 @@ describe('check-pty-signatures.ps1', () => {
     expect(other.stdout).toContain("::error::win32-x64: conpty.dll is signed by 'OpenJS Foundation', not 'Microsoft Corporation'")
   }, 240_000)
 
+  // install.ps1's rule, the updater's: exactly the payload's files, before any signature is read.
+  it.runIf(process.platform === 'win32')('refuses a zip that holds any other file, before it reads a signature', () => {
+    const more = check(manifestOf(Object.fromEntries([...names, 'version.dll'].map((name) => [name, Buffer.from(name)]))))
+    expect(more.status).toBe(1)
+    for (const key of ['win32-x64', 'win32-arm64']) expect(more.stdout).toContain(`::error::${key}: the zip does not hold exactly ${names.join(', ')}`)
+    expect(more.stdout).not.toContain('is UnknownError')
+    expect(more.stdout).not.toContain('PTY_SIGNED_ZIPS=')
+  }, 240_000)
+
   it.runIf(process.platform === 'win32')('refuses a manifest that names another version', () => {
     const wrong = check(manifestOf({ 'harness.exe': Buffer.from('x') }), '9.9.8')
     expect(wrong.status).toBe(1)
