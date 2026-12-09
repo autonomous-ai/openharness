@@ -153,12 +153,18 @@ static const ht_need_t *need_held(const ht_needs_t *n, const char *id)
     return NULL;
 }
 
-// What holds a row back from the glass (pod_glue.c needs_guard). The Max refuses every update in M3, and its voice is
-// Talk, a begin still on its way, or a card's Reply.
+// The Max's voice: Talk, a begin still on its way, or a card's Reply. It holds a row back from the glass (card_guard),
+// and the toast, the bell and a cell open no card under it: under Talk a stale hit would put the card under it, under
+// a Reply another row's card would move the page off the Reply's row, and a begin on its way owns the voice it opens.
+static bool voice_in_the_way(const max_feed_t *f)
+{
+    return f->talk.phase != MAX_TALK_IDLE || f->talk.begin_pending || f->card.replying;
+}
+
+// What holds a row back from the glass (pod_glue.c needs_guard). The Max refuses every update in M3.
 static ht_needs_guard_t card_guard(const max_feed_t *f, uint32_t now_ms)
 {
-    const bool voice = f->talk.phase != MAX_TALK_IDLE || f->talk.begin_pending || f->card.replying;
-    return pod_card_guard(f->model, false, voice, f->finger, f->touched, f->last_touch_ms, now_ms);
+    return pod_card_guard(f->model, false, voice_in_the_way(f), f->finger, f->touched, f->last_touch_ms, now_ms);
 }
 
 void max_feed_init(max_feed_t *f, pod_model_t *m)
@@ -466,7 +472,7 @@ bool max_feed_chime(max_feed_t *f, bool rang, bool muted, bool updating, uint32_
 bool max_feed_bell(max_feed_t *f, uint32_t now_ms)
 {
     int first;
-    if (!ht_needs_waiting(&f->model->needs, &first)) return false;
+    if (voice_in_the_way(f) || !ht_needs_waiting(&f->model->needs, &first)) return false;
     pod_card_res_t r;
     const bool opened = pod_card_open(f->model, &f->card, f->model->needs.row[first].id, now_ms, &r);
     card_apply(f, &r);
@@ -477,7 +483,7 @@ bool max_feed_bell(max_feed_t *f, uint32_t now_ms)
 bool max_feed_toast_open(max_feed_t *f, const char *row, uint32_t now_ms)
 {
     pod_card_res_t r;
-    if (!pod_card_open(f->model, &f->card, row, now_ms, &r)) return false;
+    if (voice_in_the_way(f) || !pod_card_open(f->model, &f->card, row, now_ms, &r)) return false;
     card_apply(f, &r);
     f->toast[0] = 0;
     return true;
@@ -500,7 +506,7 @@ const ht_need_t *max_feed_cell_need(const pod_model_t *m, const pod_agent_t *a)
 bool max_feed_cell_open(max_feed_t *f, const char *row, uint32_t now_ms)
 {
     const ht_need_t *n = need_held(&f->model->needs, row);
-    if (!n || ht_need_proceeds(n)) return false;
+    if (voice_in_the_way(f) || !n || ht_need_proceeds(n)) return false;
     pod_card_res_t r;
     const bool opened = pod_card_open(f->model, &f->card, row, now_ms, &r);
     card_apply(f, &r);
