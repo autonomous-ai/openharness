@@ -971,6 +971,123 @@ static void draw_test_cell16(void)
     CHECK(pod_cell_bakes() == 2);
 }
 
+// A grid in pack_rows format (gen_pro_codex.py): per row (skip, count) byte pairs, each followed by count non-zero
+// indices; at[r] is where row r starts. Returns the byte count.
+static size_t pack(const uint8_t *grid, int cols, int rows, uint8_t *bytes, uint16_t *at)
+{
+    size_t n = 0;
+    for (int r = 0; r < rows; r++) {
+        at[r] = (uint16_t)n;
+        const uint8_t *row = grid + (size_t)r * cols;
+        for (int x = 0; x < cols;) {
+            int skip = 0, run = 0;
+            while (x < cols && !row[x] && skip < 255) { skip++; x++; }
+            size_t head = n; n += 2;
+            while (x < cols && row[x] && run < 255) { bytes[n++] = row[x]; run++; x++; }
+            bytes[head] = (uint8_t)skip; bytes[head + 1] = (uint8_t)run;
+        }
+    }
+    return n;
+}
+
+enum { PC = 30, PR = 30, PBYTES = PR * (2 * PC + 2) };
+
+// An edge patch (#4912): a frame with a patch rasters, on every path (2x, 1x, the resampler in eighths and in sixteenths,
+// and the bake), exactly as a frame whose cells are the merged grid: the patch's non-zero indices over the cells'.
+static void draw_test_cell_patch_equals_merged(void)
+{
+    static uint16_t pal[32];
+    static uint8_t cells[PC * PR], patch[PC * PR], merged[PC * PR], packed[PBYTES], pbytes[PBYTES];
+    static uint16_t row_at[PR], patch_at[PR];
+    static uint16_t a[W * H], b[W * H];
+    static const unsigned zooms[] = {16, 8, 5, 3};
+    for (int n = 0; n < 200; n++) {
+        for (int k = 1; k < 32; k++) pal[k] = (uint16_t)rnd(0x10000);
+        int cols = 3 + (int)rnd(PC - 2), rows = 3 + (int)rnd(PR - 2), cell = n % 5 == 4 ? 2 : 1;   // some coarse grids too
+        for (int i = 0; i < cols * rows; i++) {
+            cells[i] = rnd(4) ? (uint8_t)(1 + rnd(15)) : 0;
+            patch[i] = cells[i] && !rnd(3) ? (uint8_t)(16 + rnd(16)) : 0;
+            merged[i] = patch[i] ? patch[i] : cells[i];
+        }
+        pack(patch, cols, rows, pbytes, patch_at);
+        const bool packs = n & 1;
+        if (packs) pack(cells, cols, rows, packed, row_at);
+        ht_cell_frame_t f = {(uint16_t)cols, (uint16_t)rows, (uint8_t)cell, pal, packs ? packed : cells, packs ? row_at : NULL, pbytes, patch_at};
+        ht_cell_frame_t m = {(uint16_t)cols, (uint16_t)rows, (uint8_t)cell, pal, merged, NULL, NULL, NULL};
+        for (int r = 0; r < rows; r++)
+            for (int c = 0; c < cols; c++) CHECK(ht_cell_at(&f, c, r) == merged[r * cols + c]);
+        int x0 = (int)rnd(20) - 4, y0 = (int)rnd(20) - 4;
+        const uint16_t ground = (uint16_t)rnd(0x10000);
+        for (int way = 0; way < 7; way++) {   // zooms[0..3] in eighths, 7 and 11 sixteenths, then the bake at 5/8
+            ht_scene_t sf, sm; ht_scene_clear(&sf, 0); ht_scene_clear(&sm, 0);
+            if (way < 4) CHECK(pod_cell(&sf, x0, y0, &f, zooms[way]) && pod_cell(&sm, x0, y0, &m, zooms[way]));
+            else if (way < 6) CHECK(pod_cell16(&sf, x0, y0, &f, way == 4 ? 7 : 11) && pod_cell16(&sm, x0, y0, &m, way == 4 ? 7 : 11));
+            else {
+                pod_cell_bake_reset();   // the frames here share their arrays from one round to the next: no stale entry
+                CHECK(pod_cell_flat(&sf, x0, y0, &f, 5, ground) && pod_cell(&sm, x0, y0, &m, 5));
+            }
+            const uint16_t under = way == 6 ? ground : 0x5555;
+            for (int pass = 0; pass < 2; pass++) {
+                const ht_rect_t c = pass == 0 ? clip : (ht_rect_t){(int16_t)rnd(20), (int16_t)rnd(20), (int16_t)(1 + rnd(44)), (int16_t)(1 + rnd(44))};
+                for (int i = 0; i < c.w * c.h; i++) a[i] = b[i] = under;
+                ht_pro_raster(&sf.runs[0], c, a);
+                ht_pro_raster(&sm.runs[0], c, b);
+                CHECK(!memcmp(a, b, (size_t)c.w * c.h * sizeof a[0]));
+            }
+        }
+    }
+    pod_cell_bake_reset();
+}
+
+// The bake keys on the patch: a warm frame and its black twin (the same cells and row starts, another palette, a patch)
+// are two entries, each with its own pixels; drawn again they are found, not baked again; a frame whose patch changes
+// is baked again.
+static void draw_test_patch_bakes_apart(void)
+{
+    enum { C = 20, R = 20 };
+    static uint16_t pal[32], pal2[32];
+    static uint8_t cells[C * R], P[C * R], Q[C * R], mp[C * R], mq[C * R], packed[PBYTES], pb[PBYTES], qb[PBYTES];
+    static uint16_t row_at[R], p_at[R], q_at[R];
+    static uint16_t a[W * H], b[W * H];
+    for (int k = 1; k < 32; k++) pal[k] = (uint16_t)rnd(0x10000);
+    memcpy(pal2, pal, sizeof pal);
+    for (int k = 16; k < 32; k++) pal2[k] = (uint16_t)(pal[k] ^ 0x8410 ^ (uint16_t)k);
+    for (int i = 0; i < C * R; i++) {
+        cells[i] = rnd(5) ? (uint8_t)(1 + rnd(15)) : 0;
+        P[i] = cells[i] && !rnd(3) ? (uint8_t)(16 + rnd(16)) : 0;
+        Q[i] = cells[i] && !rnd(3) ? (uint8_t)(16 + rnd(16)) : 0;
+        mp[i] = P[i] ? P[i] : cells[i];
+        mq[i] = Q[i] ? Q[i] : cells[i];
+    }
+    pack(cells, C, R, packed, row_at);
+    pack(P, C, R, pb, p_at);
+    pack(Q, C, R, qb, q_at);
+    const ht_cell_frame_t w = {C, R, 1, pal, packed, row_at, NULL, NULL};
+    const ht_cell_frame_t t = {C, R, 1, pal2, packed, row_at, pb, p_at};
+    const ht_cell_frame_t ref_p = {C, R, 1, pal2, mp, NULL, NULL, NULL}, ref_q = {C, R, 1, pal2, mq, NULL, NULL, NULL};
+    // the frame's pixels, rastered over black: baked (flat) or the plain resample
+    #define RASTER(frame, flat, out) do { ht_scene_t s_; ht_scene_clear(&s_, 0); \
+        CHECK((flat) ? pod_cell_flat(&s_, 4, 4, (frame), 5, 0x0000) : pod_cell(&s_, 4, 4, (frame), 5)); \
+        memset((out), 0, sizeof a); ht_pro_raster(&s_.runs[0], clip, (out)); } while (0)
+    pod_cell_bake_reset();
+    for (int lap = 0; lap < 2; lap++) {
+        RASTER(&w, true, a); RASTER(&w, false, b);
+        CHECK(!memcmp(a, b, sizeof a));
+        RASTER(&t, true, a); RASTER(&ref_p, false, b);
+        CHECK(!memcmp(a, b, sizeof a));
+        CHECK(pod_cell_bakes() == 2);
+    }
+    ht_cell_frame_t u = t;
+    RASTER(&u, true, a); RASTER(&ref_p, false, b);
+    CHECK(!memcmp(a, b, sizeof a) && pod_cell_bakes() == 3);
+    u.patch = qb; u.patch_at = q_at;
+    RASTER(&u, true, a); RASTER(&ref_q, false, b);
+    CHECK(pod_cell_bakes() == 4);
+    CHECK(!memcmp(a, b, sizeof a));
+    #undef RASTER
+    pod_cell_bake_reset();
+}
+
 int main(void)
 {
     draw_test_tall_frame();
@@ -1004,6 +1121,8 @@ int main(void)
     draw_test_tri_seam();
     draw_test_marks_follow_the_face();
     draw_test_extras_round_trip();
+    draw_test_cell_patch_equals_merged();
+    draw_test_patch_bakes_apart();
     printf("Pod draw: PASS (%d checks)\n", checks);
     return 0;
 }
