@@ -5,6 +5,7 @@ param([Parameter(Mandatory)][string]$Version, [string]$Project = (Join-Path $env
 $ErrorActionPreference = 'Stop'
 $root = Join-Path $env:USERPROFILE '.harness'
 $harness = Join-Path $root 'bin\harness.exe'
+$bounded = Join-Path $PSScriptRoot 'bounded.ps1'
 # On a FAIL, what says why, in the job's own output: the daemon's status, the Harness processes, the terminal host's
 # discovery file, each log's tail, then the harnesses. Run 39083518767 failed with none of it: its log artifact came out
 # empty, and the FAIL line alone could not tell a host that never started from one the check did not count. The
@@ -42,22 +43,11 @@ function Show-Diagnosis {
       try { Get-Content $file.FullName -Tail 80 -ErrorAction Stop | Write-Host } catch { Write-Host "  $($_.Exception.Message)" }
     }
   }
-  # Last, as only this can hang: harness ps waits for the daemon with no bound of its own. Past 20 s its whole tree ends.
+  # Last, as only this can hang: harness ps waits for the daemon with no bound of its own. bounded.ps1 ends its whole
+  # tree past 20 s and prints what it wrote; what it returns ends nothing here.
   Write-Host '--- diagnosis: harness ps --all --json'
-  $out = $null; $err = $null
-  try {
-    $out = [IO.Path]::GetTempFileName(); $err = [IO.Path]::GetTempFileName()
-    $p = Start-Process -FilePath $harness -ArgumentList 'ps', '--all', '--json' -NoNewWindow -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
-    if (-not $p.WaitForExit(20000)) {
-      # Over SSH a standard user is refused taskkill (docs/windows-rules.md) and harness ps runs on: say so, in its words.
-      # taskkill exits non-zero too when it ends harness ps but is refused a child, which runs on.
-      $said = (& taskkill.exe /PID $p.Id /T /F 2>&1 | ForEach-Object { "$_" }) -join ' '
-      if ($p.WaitForExit(5000)) { Write-Host "harness ps --all --json: killed after 20 s with no answer$(if ($LASTEXITCODE) { ", not its whole tree: $said" })" }
-      else { Write-Host "harness ps --all --json: did not answer in 20 s and could not be ended: $said" }
-    }
-    Get-Content $out, $err -Raw -ErrorAction SilentlyContinue | Write-Host
-  } catch { Write-Host "harness ps --all --json: $($_.Exception.Message)" }
-  finally { if ($out) { Remove-Item $out, $err -Force -ErrorAction SilentlyContinue } }
+  try { & $bounded -Seconds 20 -Name 'harness ps --all --json' -FilePath $harness -ArgumentList 'ps', '--all', '--json' }
+  catch { Write-Host "harness ps --all --json: $($_.Exception.Message)" }
 }
 function Fail([string]$message) { Write-Host "FAIL $message"; Show-Diagnosis; exit 1 }
 
