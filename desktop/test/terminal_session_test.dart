@@ -1381,6 +1381,25 @@ void main() {
     expect(session.holderLeft, isFalse);
   });
 
+  test('a taker after the holder left is somebody again', () async {
+    await session.open(initialCols: 100, initialRows: 30);
+    await readyAs({
+      'readOnly': true,
+      'heldBy': {'kind': 'desktop', 'name': 'Mac mini'},
+    });
+    await session.handleFrame('terminal_free', {'streamId': streamId});
+    expect(session.holderLeft, isTrue);
+
+    await session.handleFrame('terminal_closed', {
+      'streamId': streamId,
+      'code': 'TERMINAL_TAKEN_OVER',
+      'takenBy': {'kind': 'desktop', 'name': 'MacBook Pro'},
+    });
+    expect(session.status, TerminalSessionStatus.takenOver);
+    expect(session.takenOverBy?.name, 'MacBook Pro');
+    expect(session.holderLeft, isFalse);
+  });
+
   group('keeps watching after a takeover', () {
     const guest = {'kind': 'guest', 'name': 'Dana'};
 
