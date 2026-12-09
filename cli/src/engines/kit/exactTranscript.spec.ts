@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { linkSync, mkdirSync, mkdtempSync, opendirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync, type Dirent, type Stats } from 'node:fs'
+import { linkSync, mkdirSync, mkdtempSync, opendirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync, type BigIntStats, type Dirent, type Stats } from 'node:fs'
 import * as fs from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -202,13 +202,13 @@ describe('exact resume uses complete native evidence', () => {
     const future = new Date(Date.now() + 60_000); utimesSync(path('first'), future, future)
     const actual = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')
     const actualSync = await vi.importActual<typeof import('node:fs')>('node:fs')
-    let held: Stats | undefined
-    vi.mocked(fs.lstat).mockImplementation((async (name: string) => {
-      const info = await actual.lstat(name)
-      return String(name) === path('first') ? held ??= info : info
+    let held: Stats | BigIntStats | undefined
+    vi.mocked(fs.lstat).mockImplementation((async (...args: Parameters<typeof actual.lstat>) => {
+      const info = await actual.lstat(...args)
+      return String(args[0]) === path('first') ? held ??= info : info
     }) as never)
-    vi.mocked(statSync).mockImplementation(((name: string) =>
-      String(name) === path('first') && held ? held : actualSync.statSync(name)) as never)
+    vi.mocked(statSync).mockImplementation(((...args: Parameters<typeof actualSync.statSync>) =>
+      String(args[0]) === path('first') && held ? held : actualSync.statSync(...args)) as never)
     await expect(lookup([path('first'), path('second')], walk, { accepts: async () => {
       file(path('first', `${ID}.jsonl`)); return true
     } })).rejects.toThrow('pool changed')
