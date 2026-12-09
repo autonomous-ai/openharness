@@ -1239,18 +1239,27 @@ describe('claudeFound', () => {
     const fake = fakeOnPath(dir, 'claude')
     const home = join(dir, 'profile-a')
     const log = vi.spyOn(console, 'log').mockImplementation(() => {})
-    // The record's write is answered 200 ms after it is on disk, as on a loaded Mac: a look at it can come first.
+    // The record's write is answered 200 ms after it is on disk, as on a loaded Mac: a look at it can come first. The
+    // ended line is logged once the write that took the command out is answered, so a run is over with none unanswered.
+    let unanswered = 0
     const write = secureState.atomicWriteFileAsync
     vi.spyOn(secureState, 'atomicWriteFileAsync').mockImplementation(async (file, ...rest) => {
-      const done = await write(file, ...rest)
-      if (file.endsWith('engine-runs.json')) await sleep(200)
-      return done
+      if (!file.endsWith('engine-runs.json')) return await write(file, ...rest)
+      unanswered++
+      try {
+        const done = await write(file, ...rest)
+        await sleep(200)
+        return done
+      } finally { unanswered-- }
     })
     const leaves = async (run: ClaudeRun | null): Promise<number> => {
       const { running, timedOut } = await run!(WAIT, LIMIT_MS)
       expect(timedOut).toBe(true)
       fake.go()
-      await noneRecorded()
+      await vi.waitFor(() => {
+        expect(recorded()).toEqual([])
+        expect(unanswered).toBe(0)
+      }, { timeout: 10_000 })
       rmSync(join(dir, 'fake-claude', 'go'))
       return running!.pid!
     }
