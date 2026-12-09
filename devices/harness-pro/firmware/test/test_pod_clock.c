@@ -90,6 +90,23 @@ static void wall_survives_ms_wrap(void) {
     CHECK(l.hour == 10 && l.minute == 43);
 }
 
+// 60 days with no `clock` frame, the screen drawn every hour (each draw advances the model's clock): the time runs on
+// past the 49.7 days after which the device's ms since the frame no longer fit 32 bits.
+static void wall_runs_past_49_days(void) {
+    pod_model_reset(&M);
+    pod_model_wall(&M, 1796812920u, 0, true, 5000);
+    uint32_t now = 5000;
+    for (int h = 0; h < 60 * 24; h++) {
+        now += 3600000u;
+        pod_model_clock(&M, now);
+    }
+    now += 61000u;
+    pod_local_t l;
+    CHECK(pod_clock_local(&M.wall, now, &l));
+    CHECK(l.hour == 10 && l.minute == 43);
+    date_is(&l, "Sun 7 Feb");
+}
+
 static void wall_year_and_month_edges(void) {
     // 2028-02-29 23:59:30 UTC (a leap day), and 2027-01-01 00:00 local in UTC+14.
     pod_local_t l = local_at(1835481570u, 0, 0, 0);
@@ -108,6 +125,7 @@ int main(void) {
     wall_previous_day();
     wall_runs_between_frames();
     wall_survives_ms_wrap();
+    wall_runs_past_49_days();
     wall_year_and_month_edges();
     printf("Pod clock: PASS (%d checks)\n", checks);
     return 0;
