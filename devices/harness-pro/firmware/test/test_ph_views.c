@@ -205,7 +205,7 @@ static int recap_top(void)
 static int hit_index(pod_action_t a) { for (int i = 0; i < F.hit_count; i++) if (F.hits[i].action == a) return i; return -1; }
 static bool ends_with_ellipsis(const ht_run_t *r) { const size_t n = strlen(r->text); return n >= 3 && !strcmp(r->text + n - 3, "\xe2\x80\xa6"); }
 
-// ---- #4912: the black screens draw Codex's black twin; the warm ones (Notices, Home) its warm frames ----
+// ---- #4912: the black screens (and Notices since #4949) draw Codex's black twin; the warm ones (Home, Overview) its warm frames ----
 // The palettes of Codex's frames: the twin's (small pet, work, send and ask) and the warm ones they stand in for.
 static bool twin_palette(const uint16_t *p)
 {

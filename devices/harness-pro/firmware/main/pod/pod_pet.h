@@ -36,7 +36,7 @@ void pod_pet_draw(ht_scene_t *s, int x, int y, int side, const char *engine, pod
 // when the screen redraws on the beat), and pod_pet_next_beat_ms is its pod_pet_next_step_ms. Below, the same on a
 // ground that is ONE colour under the scene's main frame (everything drawn before it stays clear of it): a frame zoomed below 1x is then resampled
 // once and kept (pod_cell_flat), the pixels unchanged. For the Notices faces and the recap's pet.
-// A ground_rgb of 0x000000 (the Recap) draws the pet's black twin, as pod_pet_draw_black does.
+// A ground_rgb of 0x000000 (the Recap, the Notices faces) draws the pet's black twin, as pod_pet_draw_black does.
 void pod_pet_draw_flat(ht_scene_t *s, int x, int y, int side, const char *engine, pod_scene_t scene,
                        uint32_t clock_ms, uint32_t started_ms, uint32_t ground_rgb, unsigned zoom8);
 // pod_pet_draw on the black screens (the agent room, Talk, the Max): the pet's black twin where it has one (Codex's, without the warm rim its

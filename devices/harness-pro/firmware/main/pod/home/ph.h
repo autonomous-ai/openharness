@@ -13,7 +13,8 @@ enum { PH_GROUND = 0x221F1D, PH_RAISED = 0x2C2826, PH_BORDER = 0x47413C, PH_EDGE
        PH_RUN = 0x3EE05B, PH_FOCUS = 0x3EE05B };
 // The room's dark tokens (Pets design, "Look (dark)"): the scene ground, ink, muted ink, and the working green.
 enum { PH_ROOM_BG = 0x221F1D, PH_ROOM_INK = 0xEFE7DE, PH_ROOM_MUTED = 0x8F8790, PH_ROOM_GREEN = 0x3EE05B };
-// The ground of the agent room, Recap and Talk: the Harness Max's black (its GROUND, #4900). Other screens keep PH_ROOM_BG.
+// The ground of the agent room, Recap, Talk, Notices and the Needs you card: the Harness Max's black (its GROUND, #4900, #4949). No screen
+// is drawn on PH_ROOM_BG any more: it is the ground the warm Codex art is baked over (scripts/gen_pro_codex.py BG).
 enum { PH_AGENT_BG = 0x000000 };
 // Home's cover cards (gradient top, bottom per main engine), the name and numeral ink on them, and the status tints.
 enum { PH_HOME_BG = 0x151413,

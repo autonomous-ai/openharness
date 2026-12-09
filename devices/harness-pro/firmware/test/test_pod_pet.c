@@ -585,7 +585,7 @@ static void pet_test_ask_bubble(void)
     ht_scene_t s; ask_draw(&s, "claude", 0, 16);   // beside the pet: left edge = its right + 6, top = its top + 6 (+ bob 0 at the loop's start)
     CHECK(s.runs[1].x == s.runs[0].x + s.runs[0].w + 6 && s.runs[1].y == s.runs[0].y + 6);
 }
-// #4912: the black screens (the agent room, Talk, the Recap, the Max) draw Codex's black twin: the warm frames' cells with a black palette and an
+// #4912: the black screens (the agent room, Talk, the Recap, Notices, the Max) draw Codex's black twin: the warm frames' cells with a black palette and an
 // edge patch. Layout, run count and timing are the warm scene's; every other pet, and Codex's listen and relax (baked over black in place), draw the same.
 static bool frame_in(const void *f, const ht_cell_frame_t *frames, unsigned n)
 {
@@ -688,7 +688,8 @@ static void pet_test_black_layout_same(void)
                 }
             }
 }
-// The Recap draws on black through pod_pet_draw_flat: a black ground picks the twin, the Notices' warm one (PH_RAISED) the warm frame.
+// The Recap and the Notices faces draw on black through pod_pet_draw_flat: a black ground picks the twin, any other (here PH_RAISED; the
+// Working card's gradient) the warm frame.
 static void pet_test_flat_black_ground(void)
 {
     const unsigned n = pet_frames(&pod_codex_pet);

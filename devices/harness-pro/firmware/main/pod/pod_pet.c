@@ -462,7 +462,7 @@ void pod_pet_draw(ht_scene_t *s, int x, int y, int side, const char *engine, pod
 void pod_pet_draw_flat(ht_scene_t *s, int x, int y, int side, const char *engine, pod_scene_t scene,
                        uint32_t clock_ms, uint32_t started_ms, uint32_t ground_rgb, unsigned zoom8)
 {
-    draw(s, x, y, side, engine, scene, clock_ms, started_ms, ground_rgb, zoom8, DRAW_BEAT | DRAW_FLAT | (ground_rgb == 0x000000 ? DRAW_BLACK : 0u));   // the Recap's black
+    draw(s, x, y, side, engine, scene, clock_ms, started_ms, ground_rgb, zoom8, DRAW_BEAT | DRAW_FLAT | (ground_rgb == 0x000000 ? DRAW_BLACK : 0u));   // the Recap's and the Notices faces' black
 }
 void pod_pet_draw_black(ht_scene_t *s, int x, int y, int side, const char *engine, pod_scene_t scene,
                         uint32_t clock_ms, uint32_t started_ms, unsigned zoom8)

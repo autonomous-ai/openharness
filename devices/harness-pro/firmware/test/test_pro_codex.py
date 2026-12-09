@@ -59,7 +59,8 @@ for k, v in arrays.items():
         assert len(v) <= 256, k
 total = sum(len(v) for v in arrays.values())
 # 1.32 M before the small pet's WORKING / DONE frames (nothing in main/ reads them) went: 1,165,112. The black twins
-# (#4912) add 60,217: their edge patches (64,435 B) and 200 black-edge palette entries: 1,225,336 now
+# (#4912) add 60,217 elements: their edge patches with their row starts (59,455; 64,435 B) and three black palettes
+# (762 entries: the warm ones again and 200 edge colours): 1,225,336 now
 assert total <= 1_230_000, total
 steps = re.findall(r'\{(\d+),(\d+)\}', re.search(r'pxc_loops\[HT_PET_STATES\]\[HT_PET_STEPS\] = \{(.*?)\};\n', src).group(1))
 rows = [steps[24 * i:24 * i + 24] for i in range(4)]
@@ -90,7 +91,7 @@ for n in behind:
     assert not any((x + ax, y + ay) in robot for x, y in plane), n
 assert hit, 'no plane drawn behind the robot'
 
-# The warm art (small pet, work, send's robot frames: Notices, Home, Overview) stays byte-identical (#4912): every pxc_
+# The warm art (small pet, work, send's robot frames: Home and Overview) stays byte-identical (#4912): every pxc_
 # array except listen's, relax's, send's plane overlay and the black twins, as measured at 461fcfbc89 (47 arrays).
 warm = sorted(k for k in arrays if k.startswith('pxc_') and not k.startswith(('pxc_listen', 'pxc_relax', 'pxc_send_ov'))
               and '_black' not in k)

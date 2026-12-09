@@ -35,9 +35,9 @@ version; `gen_pro_codex.py --check` compares text, so the Pillow version matters
 
 - The warm callers (`ph_overview.c:54`, `:559`, `ph_inbox.c:95`) are not changed. Every Pro golden line whose key does
   not start with `agent:`, `recap:` or `talk:` stays byte-identical, in both `golden.txt` and `golden-liberation.txt`.
-  On the Max, every line except `page1` and `page2` stays byte-identical.
+  On the Max, every line except `page1` and `page2` stays byte-identical. (Tasks 6 and 7 widen this: see there.)
 - `DRAW_BLACK` never changes the ground that the listening waves fade toward. `pod_pet_draw_black` passes `0xffffff`
-  as `pod_pet_draw` does (#4941 is out of scope).
+  as `pod_pet_draw` does (#4941 is out of scope). (Replaced by Task 7: it passes `0x000000`.)
 - Claude's raised hand gets no variant. `pets_ask.c` changes only in Task 1's frame initializers.
 - The warm Codex arrays stay byte-identical. The digest guard in Task 3 checks this.
 - The Codex size cap in `test/test_pro_codex.py` goes from `1_170_000` to `1_245_000`, with a comment that names #4912

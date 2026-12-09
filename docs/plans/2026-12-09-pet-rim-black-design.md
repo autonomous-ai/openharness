@@ -30,6 +30,10 @@ asking "?" bubble by re-baking it over black, which works because only black scr
 5. **Out of scope:** Claude's listening waves fade toward white on black Talk (`pod_pet_draw` passes ground
    `0xffffff`): #4941, its own item. This change must not move the waves' ground.
 
+**Later (PM, 2026-12-09; plan Tasks 6 and 7):** Notices, the Needs you card and the Update screen moved to black
+(#4949), so the Notices face draws the twin too and only Home and Overview stay warm; decision 5 is replaced by
+#4941: `pod_pet_draw_black` passes ground `0x000000`, so the listening waves fade toward black.
+
 ## Measured
 
 Soft edge = source alpha in [24, 255), inside each scene's crop; "changed" = pixels whose RGB565 differs between the
