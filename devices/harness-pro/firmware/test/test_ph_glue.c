@@ -4335,6 +4335,23 @@ static void needs_listening_first_tap_sends(void) {
     pod_model_random(NULL);
 }
 
+// While listening sends, a tap on the band the list drew (its scene not drawn yet) is still the way back to the Inbox's page: the
+// voice it leaves is aborted, not left open with no screen.
+static void needs_band_tap_aborts_the_voice_it_leaves(void) {
+    inbox_fresh();
+    feed(1, (ht_need_t[]){C2}, 500);
+    act(POD_A_NEEDS_TALK, 0);
+    render(1000);
+    CHECK(find(POD_A_NEED_BAND) && hit_id(POD_A_TALK_TO, "a2"));
+    const pod_hit_t band = *find(POD_A_NEED_BAND), row = *hit_id(POD_A_TALK_TO, "a2");
+    CHECK(tap_hit(&row, 2000).fx == POD_FX_VOICE_BEGIN);
+    CHECK(tap_(MID_X, 400, 2200).fx == POD_FX_VOICE_END && U.nav.listen.sending);
+    pod_out_t o = tap_hit(&band, 2400);
+    CHECK(o.fx == POD_FX_VOICE_ABORT && !strcmp(o.agent, "a2") && !U.nav.listen.on && U.nav.depth == 1);
+    CHECK(pod_ui_card_up(&U) && !strcmp(page_id(), "c2"));
+    pod_model_random(NULL);
+}
+
 // The check covers the glass (D18): a contact under it takes nothing from the page below, neither the swipe up to Talk nor, past the
 // page's dead time, a sideways turn. Once it ends, the page is as it was and the same swipe turns it.
 static void needs_check_takes_no_touch(void) {
@@ -4534,6 +4551,7 @@ int main(void) {
     inbox_sent_check();
     needs_check_takes_no_touch();
     needs_listening_first_tap_sends();
+    needs_band_tap_aborts_the_voice_it_leaves();
     printf("test_ph_glue: %d checks ok\n", checks);
     return 0;
 }
