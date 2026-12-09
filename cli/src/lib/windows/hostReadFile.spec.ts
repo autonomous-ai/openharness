@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os'
 import { join, resolve, sep } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { harnessPath } from '../../config/harnessHome.js'
 import { writeExecutable } from '../../testing/executableFixture.js'
 import { installedPtyHost } from '../ptyHost/launch.js'
 import { HOST_READ_HEADER_BYTES, HOST_READ_TIMEOUT_MS, hostReadFile, type HostRun } from './hostReadFile.js'
@@ -36,9 +37,8 @@ const answering = (status: number | null, stdout = '', error?: Error) =>
 const readWith = (run: HostRun) => hostReadFile(FILE, MAX, { binary: () => HOST, run })
 const failed = (code: string): Error => Object.assign(new Error(`spawnSync ${code}`), { code })
 
-/** A runtime folder with hosts 0.0.1 and 0.0.2 installed, and `current-pty` naming [current]. */
-function runtimeWith(current: string, scripts: Partial<Record<'0.0.1' | '0.0.2', string>> = {}): string {
-  const runtime = folder()
+/** A runtime folder ([runtime], else a new one) with hosts 0.0.1 and 0.0.2 installed, and `current-pty` naming [current]. */
+function runtimeWith(current: string, scripts: Partial<Record<'0.0.1' | '0.0.2', string>> = {}, runtime = folder()): string {
   for (const version of ['0.0.1', '0.0.2'] as const) {
     mkdirSync(join(runtime, 'pty', version), { recursive: true })
     writeExecutable(join(runtime, 'pty', version, BINARY), scripts[version] ?? '#!/bin/sh\nexit 0\n')
@@ -132,6 +132,21 @@ describe('hostReadFile', () => {
     expect(installedPtyHost(runtime)).toBe(join(runtime, 'pty', '0.0.1', BINARY))
     rmSync(join(runtime, 'pty', 'current-pty'))
     expect(installedPtyHost(runtime)).toBeNull()
+  })
+
+  it('the installed host is the account\'s, never one ADAPTER_RUNTIME_DIR, HOME or USERPROFILE names', async () => {
+    const home = folder()
+    const runtimes = [runtimeWith('0.0.1'), runtimeWith('0.0.1', {}, harnessPath('runtime', home))]
+    const hosts = runtimes.map((runtime) => join(runtime, 'pty', '0.0.1', BINARY))
+    // Each is a host the lookup takes in its own runtime folder.
+    expect(runtimes.map((runtime) => installedPtyHost(runtime))).toEqual(hosts)
+    vi.stubEnv('ADAPTER_RUNTIME_DIR', runtimes[0])
+    vi.stubEnv('HOME', home)
+    vi.stubEnv('USERPROFILE', home)
+    // As a new process starts: config/env.ts reads its folders as it loads.
+    vi.resetModules()
+    const fresh = await import('../ptyHost/launch.js')
+    expect(hosts).not.toContain(fresh.installedPtyHost())
   })
 
   it('a rolled-back host fails closed: current-pty names a version without read-file', () => {
