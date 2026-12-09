@@ -61,21 +61,14 @@ make device-test
 Harness's `cli` folder is `~/.harness/cli`; on Linux it is in the data root
 ([where Harness keeps its files](cli.md#where-harness-keeps-its-files)).
 
-Harness package updates have a dedicated coverage gate and a desktop-to-daemon integration test:
+Harness package updates have a dedicated coverage gate:
 
 ```bash
 cd cli && npm run test:dsh-updates
-cd ../desktop
-DSH_UPDATE_CLI_ROOT="$PWD/../cli" flutter test test/store_update_e2e_test.dart
 ```
 
 The coverage gate requires 100% statements, branches, functions and lines in the updater, version
 comparison, package locks and daemon mutation handler, and runs in the on-demand CI workflow.
-The integration test uses temporary local Git packages and a real WebSocket connection: click Update,
-reject a broken release, retry successfully,
-update a shared viewer, then reopen the preserved workspace and fetch its rendered preview. It needs
-Node and the CLI dependencies, with no account or model calls. Its fixture is
-`cli/scripts/smoke-dsh-updates.ts`; `DSH_UPDATE_CLI_ROOT` makes this integration run explicit.
 
 Each product releases on its own tag and the suffix routes the workflow: `vX.Y.Z_cli` bundles and
 publishes the daemon (running daemons pick it up within a minute), `vX.Y.Z_backend` builds the image,
