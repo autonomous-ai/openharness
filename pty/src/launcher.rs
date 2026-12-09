@@ -215,7 +215,8 @@ fn spawn_cli(resolved: &Resolved, args: &[OsString], root: &Path, flags: u32) ->
 /// output, or the pipe a PowerShell pipeline reads `harness start` through, went from the CLI to the master, its core
 /// and the terminal host. The caller then waited on it for as long as the daemon ran: `ssh host "harness start"` did
 /// not return, and install.ps1 hung (B3.15, on the VM). `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` names the one handle the
-/// CLI gets: NUL, as its stdin, stdout and stderr. The environment is this launcher's, as `Command` passed it.
+/// CLI gets: NUL, as its stdin, stdout and stderr. The environment is this launcher's, as `Command` passed it, with the
+/// computer's own Windows folder (`run`).
 #[cfg(windows)]
 fn spawn_cli(resolved: &Resolved, args: &[OsString], root: &Path, flags: u32) -> io::Result<u32> {
     use std::os::windows::ffi::OsStrExt;
@@ -300,7 +301,8 @@ fn spawn_cli(resolved: &Resolved, args: &[OsString], root: &Path, flags: u32) ->
 
 /// The program: 0 once the CLI has started. A usage error is 2 and goes unlogged: whatever called the launcher
 /// wrongly sees the code, and with no `--root` there is no folder of the caller's to log in. 3 when the install
-/// does not resolve, 4 when the CLI does not start; both are logged.
+/// does not resolve, 4 when the CLI does not start or, on Windows, Windows does not name the computer's Windows
+/// folder; both are logged.
 pub fn run(args: Vec<OsString>) -> i32 {
     let invocation = match parse(&args) {
         Ok(invocation) => invocation,
@@ -321,6 +323,12 @@ pub fn run(args: Vec<OsString>) -> i32 {
             return EXIT_UNRESOLVED;
         }
     };
+    // Node gets the computer's own Windows folder, never the command's: without it, node does not start.
+    #[cfg(windows)]
+    if !crate::read_file::own_system_variables() {
+        log_failure(&root, "Windows did not name this computer's Windows folder, so the CLI was not started");
+        return EXIT_SPAWN;
+    }
     match start(|flags| spawn_cli(&resolved, &invocation.args, &root, flags), |warning| log_failure(&root, &warning)) {
         Ok(_) => 0,
         Err(err) => {

@@ -381,9 +381,9 @@ mod windows {
     /// computer (`GetSystemWindowsDirectoryW` and its [drive]), whatever this process was given.
     /// `read-file` sets them before the profile is named: the profile's path in the registry may
     /// hold `%SystemDrive%`, which `GetUserProfileDirectoryW` expands from this process's
-    /// environment, and whoever started `read-file` chose that. harness.exe sets them before it
-    /// starts node, so node gets the computer's own Windows folder, never the command's. False when
-    /// the Windows folder cannot be had or is on no drive.
+    /// environment, and whoever started `read-file` chose that. harness.exe and harness-launch.exe
+    /// set them before they start node, so node gets the computer's own Windows folder, never the
+    /// command's. False when the Windows folder cannot be had or is on no drive.
     pub fn own_system_variables() -> bool {
         let mut windows = vec![0u16; MAX_PATH_UNITS + 1];
         let len = unsafe {
