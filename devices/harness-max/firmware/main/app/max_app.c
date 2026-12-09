@@ -434,20 +434,21 @@ typedef struct {
     bool first_drag;           // no DRAG has scrolled the letter yet: the next one records where it was
 } touch_t;
 
-// The touch-down: the contact's hit and frame, the frame's swipe band and, on the card's letter, a drag. The feed hears
-// the finger under the same lock: its quiet, and the dead time of a card that just came by itself.
+// The touch-down: the contact's hit and frame, the frame's swipe band and, on the card's letter, a drag; on the toast,
+// neither (max_view_touch). The feed hears the finger under the same lock: its quiet, and the dead time of a card that
+// just came by itself.
 static void touch_down(int x, int y, max_gesture_state_t *contact, touch_t *t)
 {
     lock();
-    const max_hit_t *hit = max_view_hit(&s_hits, x, y);
-    t->on_hit = hit != NULL;
-    if (hit) t->hit = *hit;
+    const max_touch_t on = max_view_touch(&s_hits, x, y);
+    t->on_hit = on.hit != NULL;
+    if (on.hit) t->hit = *on.hit;
     t->kind = s_hits.kind;
     t->lines = s_hits.letter_lines;
     t->first_drag = true;
-    contact->band_x0 = s_hits.band_x0;
-    contact->band_x1 = s_hits.band_x1;
-    contact->drag_ok = t->kind == MAX_SCREEN_CARD && hit && hit->kind == MAX_HIT_NEED_OPEN;
+    contact->band_x0 = on.band_x0;
+    contact->band_x1 = on.band_x1;
+    contact->drag_ok = on.drag_ok;
     max_feed_touch(&s_feed, true, now_ms());
     unlock();
 }

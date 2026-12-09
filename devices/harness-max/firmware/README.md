@@ -35,13 +35,14 @@ line for 3 s. Clarify asks the agent again in its own app: `Sending`, then the a
 
 A card that arrives while the bar is in use (a finger on it, the 2 s after a touch, or Talk) shows a 5 s toast
 instead: the pet, the name, the `Needs you` chip and the question's first line. A tap on the toast opens the card,
-which otherwise takes the glass once the bar is free. While questions wait, the Overview and No agents yet show the
-bell column with their count, and at most 4 page dots around the current page; a tap on the bell opens the newest
-waiting card. A tap on an Overview cell that needs you opens its card, with nothing sent to the computer; any other
-cell opens the agent's page as in M2. A card that rings chimes, at most once per 30 s and never with Sound off; a
-finished turn gets no chime and no toast. The chime is the Pro's, through the ES8311's DAC at volume 60, a first value
-to tune on the board. The mic and the chime take turns, and a recording stops a chime within 20 ms. The speaker
-amplifier (GPIO53) is held off from boot and enabled only while a chime plays.
+which otherwise takes the glass once the bar is free; a swipe that starts on the toast moves nothing under it, as on
+the Pro. While questions wait, the Overview and No agents yet show the bell column with their count, and at most 4
+page dots around the current page; a tap on the bell opens the newest waiting card. A tap on an Overview cell that
+needs you opens its card, with nothing sent to the computer; any other cell opens the agent's page as in M2. A card
+that rings chimes, at most once per 30 s and never with Sound off; a finished turn gets no chime and no toast. The
+chime is the Pro's, through the ES8311's DAC at volume 60, a first value to tune on the board. The mic and the chime
+take turns, and a recording stops a chime within 20 ms. The speaker amplifier (GPIO53) is held off from boot and
+enabled only while a chime plays.
 
 M3 leaves out choices (tap to answer), the `Needs you · N` band, Allow and Deny on the bar, the card's edge light, the
 speaker beyond the chime, Apps and the recap card's own frame (M4), OTA and the factory image (M5), the automatic
