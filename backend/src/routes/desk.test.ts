@@ -10,7 +10,7 @@ vi.mock('../lib/ssoAuth.js', async original => ({ ...await original<typeof impor
 import { deskRoutes } from './desk.js'
 import {
   applyDeskOp, applyDeskOps, deskLayoutSchema, deskTabSchema, parseTabs,
-  DESK_MAX_PANES, DESK_MAX_TABS, DESK_NAME_MAX, type DeskLayout, type DeskTab,
+  DESK_MAX_PANES, DESK_MAX_TABS, DESK_NAME_MAX, DESK_READ_MAX_PANES, type DeskLayout, type DeskTab,
 } from '../lib/desk.js'
 import { registerAuthMiddleware } from '../middlewares/authMiddleware.js'
 import { errorHandler } from '../middlewares/errorHandler.js'
@@ -21,6 +21,31 @@ const tab = (id: string, panes: Array<[string, string]> = []): DeskTab =>
 const panesOf = (n: number): Array<[string, string]> => Array.from({ length: n }, (_, i) => ['m1', `a${i}`])
 const tiles = (n: number): Array<[number, number, number, number]> =>
   Array.from({ length: n }, (_, i) => [i / n, 0, (i + 1) / n, 1])
+// The most a tab carries (spec, Data 3): the longest ids, every preset, 20 arrangements of 20 tiles in the longest
+// number JSON prints, the longest tmux layout, name and tab id. More arrangements than the desk keeps, so what is
+// measured is what the desk keeps.
+const fraction = 0.0000012345678901234567
+const fullTab = (t: number, panes: number): DeskTab => ({
+  id: `t${t}`.padEnd(64, 'x'),
+  name: `Tab ${t}`.padEnd(DESK_NAME_MAX, 'x'),
+  nameIsCustom: true,
+  panes: Array.from({ length: panes }, (_, p) => ({ machineId: `m${p}`.padEnd(128, 'x'), agentId: `a${p}`.padEnd(160, 'x') })),
+  layout: {
+    presets: Object.fromEntries(Array.from({ length: DESK_MAX_PANES - 1 }, (_, i) => [String(i + 2), 'p'.repeat(32)])),
+    sizes: Object.fromEntries(Array.from({ length: 20 }, (_, s) => [`${s}:`.padEnd(80, 'x'),
+      Array.from({ length: DESK_MAX_PANES }, () => [fraction, fraction, fraction, fraction] as [number, number, number, number])])),
+    tmux: 'x'.repeat(4096),
+  },
+})
+/** The desk a seed of DESK_MAX_TABS full tabs of `panes` panes leaves: 16 arrangements a tab, layouts held to the cap. */
+const seededDesk = (panes: number): DeskTab[] => {
+  const seed = Array.from({ length: DESK_MAX_TABS }, (_, t) => fullTab(t, panes))
+  for (const t of seed) expect(deskTabSchema.safeParse(t).success).toBe(true)
+  const { tabs } = applyDeskOp([], { op: 'seed', tabs: seed })
+  expect(tabs.map(t => Object.keys(t.layout?.sizes ?? {}).length)).toEqual(Array(DESK_MAX_TABS).fill(16))
+  return tabs
+}
+const deskBytes = (tabs: DeskTab[]) => Buffer.byteLength(JSON.stringify({ revision: 2_147_483_647, tabs }))
 
 describe('desk ops — the merge rule', () => {
   it('creates, renames, moves and closes tabs, and says when nothing moved', () => {
@@ -186,30 +211,21 @@ describe('desk ops — the merge rule', () => {
   })
 
   it('a full desk at the caps stays under 1.1 MB', () => {
-    // The most the desk keeps of tabs at the cap (spec, Data 3): 24 tabs of 20 panes with the longest ids, every preset,
-    // 16 arrangements of 20 tiles in the longest number JSON prints, the longest tmux layout, name and tab id. Seeded with
-    // more arrangements than that, so what is measured is what the desk keeps. The desk is read whole on every GET and
-    // write; 1.1 MB is the first warning (565 KB at 9 panes; a heavy real desk is ~175 KB).
-    const fraction = 0.0000012345678901234567
+    // 24 tabs of 20 panes. The desk is read whole on every GET and write; 1.1 MB is the first warning (565 KB at
+    // 9 panes; a heavy real desk is ~175 KB).
     expect(JSON.stringify(fraction)).toHaveLength(24)
-    const fullTab = (t: number): DeskTab => ({
-      id: `t${t}`.padEnd(64, 'x'),
-      name: `Tab ${t}`.padEnd(DESK_NAME_MAX, 'x'),
-      nameIsCustom: true,
-      panes: Array.from({ length: DESK_MAX_PANES }, (_, p) => ({ machineId: `m${p}`.padEnd(128, 'x'), agentId: `a${p}`.padEnd(160, 'x') })),
-      layout: {
-        presets: Object.fromEntries(Array.from({ length: DESK_MAX_PANES - 1 }, (_, i) => [String(i + 2), 'p'.repeat(32)])),
-        sizes: Object.fromEntries(Array.from({ length: 20 }, (_, s) => [`${s}:`.padEnd(80, 'x'),
-          Array.from({ length: DESK_MAX_PANES }, () => [fraction, fraction, fraction, fraction] as [number, number, number, number])])),
-        tmux: 'x'.repeat(4096),
-      },
-    })
-    const seed = Array.from({ length: DESK_MAX_TABS }, (_, t) => fullTab(t))
-    for (const t of seed) expect(deskTabSchema.safeParse(t).success).toBe(true)
-    const { tabs } = applyDeskOp([], { op: 'seed', tabs: seed })
-    expect(tabs.map(t => Object.keys(t.layout?.sizes ?? {}).length)).toEqual(Array(DESK_MAX_TABS).fill(16))
+    const tabs = seededDesk(DESK_MAX_PANES)
     expect(parseTabs(tabs)).toEqual(tabs)
-    expect(Buffer.byteLength(JSON.stringify({ revision: 2_147_483_647, tabs }))).toBeLessThan(1_100_000)
+    expect(deskBytes(tabs)).toBeLessThan(1_100_000)
+  })
+
+  it('a full desk seeded with tabs of 64 panes stays under 1.5 MB', () => {
+    // A seed keeps tabs of up to 64 panes whole, so this is the most a desk can hold; the ops route's body limit
+    // (routes/desk.ts) takes a seed of it.
+    const tabs = seededDesk(DESK_READ_MAX_PANES)
+    expect(tabs.every(t => t.panes.length === DESK_READ_MAX_PANES)).toBe(true)
+    expect(parseTabs(tabs)).toEqual(tabs)
+    expect(deskBytes(tabs)).toBeLessThan(1_500_000)
   })
 })
 
@@ -316,6 +332,21 @@ describe('desk routes', () => {
       where: { userId: 'u1', revision: 3 },
       data: { revision: 4, tabs: [tab('a', panesOf(25).slice(1))] },
     })
+  })
+
+  it('takes a seed of the fullest desk, over the default 1 MiB, and refuses a body over 2 MiB', async () => {
+    mocks.prisma.desk.findUnique.mockResolvedValue({ revision: 1, tabs: [] })
+    mocks.prisma.desk.updateMany.mockResolvedValue({ count: 1 })
+    const tabs = seededDesk(DESK_READ_MAX_PANES)
+    const body = JSON.stringify({ ops: [{ op: 'seed', tabs }] })
+    expect(Buffer.byteLength(body)).toBeGreaterThan(1024 * 1024)
+    const send = (payload: string) => app.inject({ method: 'POST', url: '/api/desk/ops', headers: { ...auth, 'content-type': 'application/json' }, payload })
+    const ok = await send(body)
+    expect(ok.statusCode).toBe(200)
+    expect(mocks.prisma.desk.updateMany).toHaveBeenCalledWith({ where: { userId: 'u1', revision: 1 }, data: { revision: 2, tabs } })
+    mocks.prisma.desk.updateMany.mockClear()
+    expect((await send(body.padEnd(2 * 1024 * 1024 + 1, ' '))).statusCode).toBe(413)
+    expect(mocks.prisma.desk.updateMany).not.toHaveBeenCalled()
   })
 
   it('gives up after five lost races rather than spinning', async () => {
