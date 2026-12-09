@@ -2852,7 +2852,8 @@ static void toast_on(void)
 }
 
 // The toast: a 760 x 124 box at (960, 332), its 3 px wait border round the card; the pet asking in a 96 px black box;
-// the name; the "Needs you" chip; the question's first line. Drawn last, all inside the box.
+// the name; the "Needs you" chip, with no fill of its own (v5): the card inside its border, the wait at 0x55 over the
+// card; the question's first line. Drawn last, all inside the box.
 static void check_toast(const char *name, const char *question, const char *engine)
 {
     const ht_run_t *border = find_rect(960, 332, 760, 124), *fill = find_rect(963, 335, 754, 118),
@@ -2875,8 +2876,8 @@ static void check_toast(const char *name, const char *question, const char *engi
     const int tw = ht_pro_width(&mx_sb_26, "Needs you"), cw = 60 + tw;
     const ht_run_t *chip = find_rect(1478, 350, cw, 46), *inside = find_rect(1480, 352, cw - 4, 42),
                    *disc = find_rect(1478 + 18, 350 + 17, 12, 12);
-    CHECK(chip != NULL && chip->radius == 23 && chip->fg == ht_pro_over(ht_rgb(WAIT), ht_rgb(NEEDS_FILL), 0x55));
-    CHECK(inside != NULL && inside->radius == 21 && inside->fg == ht_rgb(NEEDS_FILL));
+    CHECK(chip != NULL && chip->radius == 23 && chip->fg == ht_pro_over(ht_rgb(WAIT), ht_rgb(CARD), 0x55));
+    CHECK(inside != NULL && inside->radius == 21 && inside->fg == ht_rgb(CARD));
     CHECK(disc != NULL && disc->radius == 6 && disc->fg == ht_rgb(WAIT));
     const ht_run_t *word = text_at(&mx_sb_26, "Needs you", 1478 + 42, 350 + (46 - mx_sb_26.height) / 2);
     CHECK(word != NULL && word->fg == ht_rgb(WAIT) && word->w == tw);
