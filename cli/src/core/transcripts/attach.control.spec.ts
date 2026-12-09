@@ -1116,6 +1116,9 @@ async function claudeRow(mode: typeof claudeModes[number], stopped: boolean) {
   vi.spyOn(console, 'error').mockImplementation(() => {})
   await t.attach.attachSession(t.row)
   if (stopped) {
+    // Its reads are slow, as on a loaded machine.
+    const { open } = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')
+    vi.mocked(nativeReads.open).mockImplementation(async (...args) => { await new Promise(done => realTimeout(done, 50)); return open(...args) })
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     t.hooks.onTurnStop({ sessionId: t.row.sessionId })
     await until(() => !t.normalizers.sessionTurnOpen(t.row.sessionId), async () => { await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS) })
