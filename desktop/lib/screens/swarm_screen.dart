@@ -124,6 +124,7 @@ import '../widgets/machine_actions.dart';
 import '../widgets/rename_agent_dialog.dart';
 import '../widgets/delete_agent_dialog.dart';
 import '../widgets/delete_harness_dialog.dart';
+import '../widgets/desk_sync_snack_bar.dart';
 import '../widgets/fork_agent_dialog.dart';
 import '../widgets/restart_agent_action.dart';
 import '../measurement/product_measurement.dart' show AddPhoneOpening;
@@ -311,6 +312,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
       SwarmProjectStore(storage: kUnderTest ? null : HarnessFileStore.shared);
   StreamSubscription<SpokenTaskRequest>? _spokenTasks;
   StreamSubscription<void>? _deviceWindowRequests;
+  StreamSubscription<void>? _deskRefusals;
   Timer? _deviceRevealCooldown;
   bool _deviceRevealInFlight = false;
   StreamSubscription<void>? _modelsRequests;
@@ -841,6 +843,10 @@ class _SwarmScreenState extends State<SwarmScreen> {
     _deviceWindowRequests = app.deviceWindowRequests.listen(
       (_) => unawaited(_revealForDevice()),
     );
+    _deskRefusals = app.deskWriteRefusals.listen((_) {
+      if (!mounted) return;
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(deskSyncSnackBar);
+    });
     // The app's shared controller, so this menu and every pane's model picker show one reading.
     _modelsMenu = widget.modelsMenu ?? app.modelsMenu;
     _modelsMenu!.addListener(_subscriptionUsageChanged);
@@ -1049,6 +1055,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
     _startSearchFocus.dispose();
     unawaited(_spokenTasks?.cancel());
     unawaited(_deviceWindowRequests?.cancel());
+    unawaited(_deskRefusals?.cancel());
     _deviceRevealCooldown?.cancel();
     app.systemNotifications.onTap = null;
     // It sits in the page's overlay, above this screen: name and email must not

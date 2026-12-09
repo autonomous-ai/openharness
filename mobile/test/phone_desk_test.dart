@@ -1,4 +1,10 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:harness_mobile/api/api_client.dart';
+import 'package:harness_mobile/logging/app_log.dart';
 import 'package:harness_mobile/state/desk_sync.dart';
 import 'package:harness_mobile/state/phone_desk.dart';
 
@@ -14,6 +20,18 @@ class _Backend {
   /// Every op this backend was ever sent, in order — the phone's side of the
   /// conversation.
   final List<Map<String, dynamic>> received = [];
+
+  /// Every write's ops, one list per write, refused or taken.
+  final List<List<Map<String, dynamic>>> batches = [];
+
+  /// Statuses the next writes are refused with, first first, as the API client
+  /// throws them: a 400 or 413 the same body can never pass, a 409 or 503 it
+  /// can later. A refused write changes nothing.
+  final List<int> refusals = [];
+
+  /// Set to hold every write until it completes: the write is out, and what the
+  /// phone does meanwhile queues behind it.
+  Completer<void>? writeGate;
 
   /// Set to refuse the next write the way a daemon that has lost its session
   /// does: with nothing.
@@ -36,6 +54,12 @@ class _Backend {
   Future<Map<String, dynamic>?> write(List<Map<String, dynamic>> ops) async {
     if (offline) throw StateError('no network');
     received.addAll(ops);
+    batches.add(List.of(ops));
+    final gate = writeGate;
+    if (gate != null) await gate.future;
+    if (refusals.isNotEmpty) {
+      throw ApiException('refused', status: refusals.removeAt(0));
+    }
     if (refuseWrites) return null;
     tabs = applyDeskOps(tabs, ops);
     _revision++;
@@ -63,22 +87,67 @@ List<String> _agentsOf(PhoneDesk desk, String tabId) => [
     pane.agentId,
 ];
 
+String _nameOf(List<DeskTab> tabs, String tabId) =>
+    tabs.firstWhere((tab) => tab.id == tabId).name;
+
+/// The app's log, kept with each entry's level, so a test reads what the desk
+/// warned about and checks no entry carries a tab's content.
+class _Log implements AppLog {
+  final entries =
+      <({AppLogLevel level, String category, String message, Object? error})>[];
+
+  @override
+  void record(
+    AppLogLevel level,
+    String category,
+    String message, {
+    Object? error,
+    StackTrace? stackTrace,
+  }) => entries.add((
+    level: level,
+    category: category,
+    message: message,
+    error: error,
+  ));
+
+  List<String> get deskWarnings => [
+    for (final entry in entries)
+      if (entry.category == 'desk' && entry.level == AppLogLevel.warn)
+        entry.message,
+  ];
+}
+
 void main() {
   late _Backend backend;
   late PhoneDesk desk;
+  late _Log log;
+  late AppLog before;
   var changes = 0;
+  var refusedNotices = 0;
 
-  PhoneDesk deskOver(_Backend backend, {Duration? poll}) => PhoneDesk(
+  PhoneDesk deskOver(
+    _Backend backend, {
+    Duration? poll,
+    int writeMaxBytes = deskWriteMaxBytes,
+    DateTime Function() now = DateTime.now,
+  }) => PhoneDesk(
     read: backend.read,
     write: backend.write,
     onChanged: () => changes++,
+    onRefused: () => refusedNotices++,
     // Fifteen seconds is the shipped beat; a test that waited one out would be
     // fifteen seconds long.
     pollInterval: poll ?? const Duration(seconds: 15),
+    writeMaxBytes: writeMaxBytes,
+    now: now,
   );
 
   setUp(() {
     changes = 0;
+    refusedNotices = 0;
+    before = appLog;
+    appLog = log = _Log();
+    addTearDown(() => appLog = before);
     backend = _Backend(
       tabs: [
         _tab('t1', 'Desktop', ['a', 'b']),
@@ -435,8 +504,8 @@ void main() {
   test('a name the desk would refuse is never sent', () async {
     await join();
 
-    // The backend takes 80 at most (`DESK_NAME_MAX`), and a refused write
-    // would stop this phone writing to the desk at all.
+    // The backend takes 80 at most (`DESK_NAME_MAX`), and would refuse every
+    // op in the write with it.
     desk.renameTab('t2', 'x' * (PhoneDesk.nameMaxLength + 1));
     desk.renameTab('t2', '   ');
     await pumpEventQueue();
@@ -560,4 +629,232 @@ void main() {
       expect(backend.received, isEmpty);
     },
   );
+
+  // ── a write the desk refuses for good (#4966) ────────────────────────────
+
+  for (final status in [400, 413]) {
+    test(
+      'a write refused with $status is dropped, logged by count, read again, and the next write is sent',
+      () async {
+        await join();
+        final reads = backend.reads;
+        backend.refusals.add(status);
+
+        desk.renameTab('t1', 'Secret plan');
+        await pumpEventQueue();
+
+        // The desk's name again: the read put back what the desk holds.
+        expect(_nameOf(desk.tabs, 't1'), 'Desktop');
+        expect(backend.reads, reads + 1);
+        expect(refusedNotices, 1);
+        expect(log.deskWarnings, ['write refused ($status, 1 ops), dropped']);
+        for (final entry in log.entries.where((e) => e.category == 'desk')) {
+          final text = '${entry.message} ${entry.error ?? ''}';
+          expect(text, isNot(contains('Secret plan')));
+          expect(text, isNot(contains('t1')));
+        }
+
+        desk.renameTab('t1', 'Lab');
+        await pumpEventQueue();
+
+        expect(_nameOf(backend.tabs, 't1'), 'Lab');
+        expect(_nameOf(desk.tabs, 't1'), 'Lab');
+      },
+    );
+  }
+
+  test(
+    'a write made while a refused one is out is sent after the read',
+    () async {
+      await join();
+      final reads = backend.reads;
+      backend.writeGate = Completer<void>();
+      backend.refusals.add(400);
+
+      desk.renameTab('t1', 'Secret plan');
+      await pumpEventQueue();
+      desk.addToTab('t2', (machineId: 'm', agentId: 'z'));
+      await pumpEventQueue();
+      // The rename is out; the agent waits behind it.
+      expect(backend.batches, hasLength(1));
+
+      backend.writeGate!.complete();
+      await pumpEventQueue();
+
+      expect(backend.reads, reads + 1);
+      expect(backend.batches.skip(1).expand((batch) => batch), [
+        {'op': 'pane.add', 'tabId': 't2', 'machineId': 'm', 'agentId': 'z'},
+      ]);
+      expect(
+        [
+          for (final pane in backend.tabs.firstWhere((t) => t.id == 't2').panes)
+            pane.agentId,
+        ],
+        ['c', 'z'],
+      );
+      expect(_nameOf(desk.tabs, 't1'), 'Desktop');
+      expect(_agentsOf(desk, 't2'), ['c', 'z']);
+    },
+  );
+
+  test('409, 503 and no network keep the write and retry it', () {
+    for (final (failure, fail) in <(String, void Function(_Backend))>[
+      ('409', (backend) => backend.refusals.add(409)),
+      ('503', (backend) => backend.refusals.add(503)),
+      ('no network', (backend) => backend.offline = true),
+    ]) {
+      fakeAsync((async) {
+        final backend = _Backend(
+          tabs: [
+            _tab('t1', 'Desktop', ['a']),
+          ],
+        );
+        final desk = deskOver(backend);
+        desk.ensure();
+        async.flushMicrotasks();
+        final reads = backend.reads;
+        log.entries.clear();
+        fail(backend);
+
+        desk.renameTab('t1', 'Kept');
+        async.flushMicrotasks();
+
+        expect(_nameOf(desk.tabs, 't1'), 'Kept', reason: failure);
+        expect(_nameOf(backend.tabs, 't1'), 'Desktop', reason: failure);
+        expect(backend.reads, reads, reason: failure);
+        expect(refusedNotices, 0, reason: failure);
+        expect(log.deskWarnings, [
+          startsWith('write failed (1 ops, retry in 5s)'),
+        ], reason: failure);
+
+        // Nothing failing now: the retry carries it.
+        backend.offline = false;
+        async.elapse(const Duration(seconds: 5));
+        expect(_nameOf(backend.tabs, 't1'), 'Kept', reason: failure);
+        desk.dispose();
+      });
+    }
+  });
+
+  test('250 queued writes go as one of 200, then one of 50', () async {
+    await join();
+    backend.writeGate = Completer<void>();
+
+    desk.renameTab('t1', 'Out');
+    await pumpEventQueue();
+    for (var i = 0; i < 250; i++) {
+      desk.renameTab('t1', 'n$i');
+    }
+    backend.writeGate!.complete();
+    await pumpEventQueue();
+
+    expect([for (final batch in backend.batches) batch.length], [1, 200, 50]);
+    expect(
+      [
+        for (final batch in backend.batches.skip(1))
+          for (final op in batch) op['name'],
+      ],
+      [for (var i = 0; i < 250; i++) 'n$i'],
+    );
+    expect(_nameOf(backend.tabs, 't1'), 'n249');
+  });
+
+  test('a queue past the body bound goes in writes within it', () async {
+    desk = deskOver(backend, writeMaxBytes: 600);
+    await join();
+    backend.writeGate = Completer<void>();
+    // 60 characters: about 120 bytes of JSON each, so 12 are past 600 together.
+    String name(int i) => 'name $i'.padRight(60, '.');
+
+    desk.renameTab('t1', 'Out');
+    await pumpEventQueue();
+    for (var i = 0; i < 12; i++) {
+      desk.renameTab('t1', name(i));
+    }
+    backend.writeGate!.complete();
+    await pumpEventQueue();
+
+    for (final batch in backend.batches) {
+      expect(
+        utf8.encode(jsonEncode({'ops': batch})).length,
+        lessThanOrEqualTo(600),
+      );
+    }
+    // The first write, and at least two after it.
+    expect(backend.batches.length, greaterThanOrEqualTo(3));
+    expect(
+      [
+        for (final batch in backend.batches.skip(1))
+          for (final op in batch) op['name'],
+      ],
+      [for (var i = 0; i < 12; i++) name(i)],
+    );
+  });
+
+  test(
+    'two refusals within a minute say so once; one after a minute says so again',
+    () async {
+      var at = DateTime(2026, 12, 9, 9);
+      desk = deskOver(backend, now: () => at);
+      await join();
+      backend.refusals.addAll([400, 400]);
+
+      desk.renameTab('t1', 'One');
+      await pumpEventQueue();
+      at = at.add(const Duration(seconds: 30));
+      desk.renameTab('t1', 'Two');
+      await pumpEventQueue();
+
+      // Each refusal is logged; the person is told once.
+      expect(log.deskWarnings, hasLength(2));
+      expect(refusedNotices, 1);
+
+      // A minute after the one shown, though not after the one kept quiet.
+      at = at.add(const Duration(seconds: 31));
+      backend.refusals.add(400);
+      desk.renameTab('t1', 'Three');
+      await pumpEventQueue();
+
+      expect(log.deskWarnings, hasLength(3));
+      expect(refusedNotices, 2);
+    },
+  );
+
+  test('a clock set back does not keep the line quiet', () async {
+    var at = DateTime(2026, 12, 9, 9);
+    desk = deskOver(backend, now: () => at);
+    await join();
+    backend.refusals.add(400);
+    desk.renameTab('t1', 'One');
+    await pumpEventQueue();
+    expect(refusedNotices, 1);
+
+    // The phone's clock goes back an hour, set by hand or corrected.
+    at = at.subtract(const Duration(hours: 1));
+    backend.refusals.add(400);
+    desk.renameTab('t1', 'Two');
+    await pumpEventQueue();
+    expect(refusedNotices, 2);
+  });
+
+  test('a refusal that answers after a sign-out does nothing', () async {
+    await join();
+    final reads = backend.reads;
+    backend.writeGate = Completer<void>();
+
+    desk.renameTab('t1', 'Secret plan');
+    await pumpEventQueue();
+    desk.reset();
+    backend.refusals.add(400);
+    backend.writeGate!.complete();
+    await pumpEventQueue();
+
+    expect(refusedNotices, 0);
+    expect(backend.reads, reads);
+    expect(
+      log.deskWarnings.where((line) => line.startsWith('write refused')),
+      isEmpty,
+    );
+    expect(desk.tabs, isEmpty);
+  });
 }

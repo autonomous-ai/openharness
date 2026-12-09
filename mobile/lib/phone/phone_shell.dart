@@ -57,6 +57,7 @@ class _PhoneShellState extends State<PhoneShell> with WidgetsBindingObserver {
     );
     widget.notifier.onBrowserOpen = (machineId, _, url) =>
         unawaited(_browser.open(machineId, url));
+    widget.notifier.onDeskWriteRefused = _sayDeskWriteRefused;
     final notices = widget.notifier.agentNotices.system;
     notices.opened.addListener(_openNoticedAgent);
     notices.openedDevice.addListener(_openNoticedDevice);
@@ -88,6 +89,10 @@ class _PhoneShellState extends State<PhoneShell> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     widget.notifier.onBrowserOpen = null;
+    // A shell that replaced this one already holds it.
+    if (widget.notifier.onDeskWriteRefused == _sayDeskWriteRefused) {
+      widget.notifier.onDeskWriteRefused = null;
+    }
     unawaited(_browser.dispose());
     widget.notifier.agentNotices.system.opened.removeListener(
       _openNoticedAgent,
@@ -100,6 +105,12 @@ class _PhoneShellState extends State<PhoneShell> with WidgetsBindingObserver {
     _heroController.dispose();
     super.dispose();
   }
+
+  /// The desk refused a tab change for good. One line and nothing to click: the tab already shows
+  /// the desk's state again. Here, not on a page, so it shows over whichever page is up.
+  void _sayDeskWriteRefused() => ScaffoldMessenger.maybeOf(
+    context,
+  )?.showSnackBar(const SnackBar(content: Text('A tab change did not sync.')));
 
   // ── Where the app lands ───────────────────────────────────────────────────────────────────────
   //

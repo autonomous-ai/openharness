@@ -23,6 +23,11 @@ class DeskApi extends ApiClient {
   /// The ops this phone sent, in order.
   final List<Map<String, dynamic>> written = [];
 
+  /// The statuses the next writes are refused with, first first, as the API
+  /// client throws them: a 400 or 413 the same body can never pass. A refused
+  /// write changes nothing.
+  final List<int> refusals = [];
+
   Map<String, dynamic> get doc => {
     'revision': revision,
     'tabs': [for (final tab in tabs) tab.toJson()],
@@ -33,6 +38,9 @@ class DeskApi extends ApiClient {
 
   @override
   Future<Map<String, dynamic>?> deskOps(List<Map<String, dynamic>> ops) async {
+    if (refusals.isNotEmpty) {
+      throw ApiException('refused', status: refusals.removeAt(0));
+    }
     written.addAll(ops);
     tabs = applyDeskOps(tabs, ops);
     revision++;

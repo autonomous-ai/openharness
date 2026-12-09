@@ -418,9 +418,9 @@ DEPENDS = {
     # app_list.rs holds its Linux app-list entry to the vectors every writer of it reads.
     "device-app": (".github/actions/windows-signing/action.yml", ".github/workflows/release-desktop.yml",
                    ".github/workflows/release-device.yml", "tests/fixtures/app-list-entry-vectors.json"),
-    "mobile": ("backend/src/types/productHealthContract.ts", "backend/src/types/productUsage.ts", "cli/src/",
-               "daemons/banner.json", "daemons/frames.json", "daemons/plates.json", "daemons/roster.json", "desktop/",
-               "docs/performance/"),
+    "mobile": ("backend/src/lib/desk.ts", "backend/src/routes/desk.ts", "backend/src/types/productHealthContract.ts",
+               "backend/src/types/productUsage.ts", "cli/src/", "daemons/banner.json", "daemons/frames.json",
+               "daemons/plates.json", "daemons/roster.json", "desktop/", "docs/performance/"),
     # pty-checks also runs the CLI's ptyhost contract, which imports CLI code.
     # os-checks reads the CLI's dial ids (cli/src/cable/serial.ts), its version and the TUI it packages;
     # term/ by hand: the update fixture copies `git ls-files -- tui term`, which the scan cannot see.
@@ -574,12 +574,14 @@ PR_READS = {
     # The desktop files the phone's tests read: the words and helpers its tests compare; a desktop-only change to one once
     # failed only in a batch, two batches later (River, 2026-11-03). test_ci_plan's
     # test_every_desktop_file_the_phone_tests_read_selects_mobile scans mobile/test and fails on one missing here.
-    "mobile": ("backend/src/types/productHealthContract.ts", "backend/src/types/productUsage.ts", "cli/src/engines/",
+    # desk_write_bound_test.dart reads the desk write route's bounds and Desktop's copy of them.
+    "mobile": ("backend/src/lib/desk.ts", "backend/src/routes/desk.ts", "backend/src/types/productHealthContract.ts",
+               "backend/src/types/productUsage.ts", "cli/src/core/api.ts", "cli/src/engines/",
                "cli/src/lib/e2ee/applicationFrames.ts", "cli/src/lib/e2ee/core.ts", "cli/src/lib/engineLaunch.ts",
                "cli/src/lib/productUsageSignals.ts", "cli/src/lib/relayFrames.ts", "cli/src/lib/shellProtocol.ts",
                "cli/src/lib/viewerFrames.ts", "cli/src/messages/wire.ts", "cli/src/sharing/protocol.ts",
                "daemons/banner.json", "daemons/frames.json", "daemons/plates.json", "daemons/roster.json",
-               "desktop/lib/widgets/engine_identity.dart",
+               "desktop/lib/state/desk_sync.dart", "desktop/lib/widgets/engine_identity.dart",
                "docs/performance/"),
     # pty-checks also runs the CLI's ptyhost contract, which imports CLI code.
     # os-checks reads the CLI's dial ids (cli/src/cable/serial.ts), its version and the TUI it packages;
