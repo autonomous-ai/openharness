@@ -270,6 +270,30 @@ describe("the proposer's handoff", () => {
     expect(handoffWith(TRAIN)()).toContain('RUN tr-a rep 0')
   })
 
+  it("lists the faults of earlier rounds' candidates after the counts, and nothing when there are none", () => {
+    const scenarios = world()
+    const faults = [{ round: 2, fault: 'names a train case: Rimefold' }, { round: 3, fault: 'not a skill file' }]
+
+    const out = handoffOf({ flowDir: flow, best: BEST, bestText: BEST_TEXT, valIds: VAL, trainIds: TRAIN, scenarios, faults })
+
+    const parts = out.split('\n\n')
+    const at = parts.findIndex((part) => part.startsWith('COUNTS PER SHAPE:'))
+    expect(parts[at + 1]).toBe(block('EARLIER FAULTS', 'round 2: names a train case: Rimefold\nround 3: not a skill file'))
+    expect(handoff(scenarios)).not.toContain('EARLIER FAULTS')
+  })
+
+  it('refuses an earlier fault that names a val or climb-test case', () => {
+    const scenarios = world()
+    const handoffWith = (fault: string) => () =>
+      handoffOf({ flowDir: flow, best: BEST, bestText: BEST_TEXT, valIds: VAL, trainIds: TRAIN, scenarios, faults: [{ round: 1, fault }] })
+
+    expect(handoffWith('names a train case: va-c')).toThrow('an earlier fault names va-c, a val or climb-test case')
+    expect(handoffWith('names a train case: va-c.claude')).toThrow('an earlier fault names va-c, a val or climb-test case')
+    expect(handoffWith('names a train case: lock-d')).toThrow('an earlier fault names lock-d, a val or climb-test case')
+    // A train term that only holds a held id inside a longer name is no held id.
+    expect(handoffWith('names a train case: va-cove')()).toContain(block('EARLIER FAULTS', 'round 1: names a train case: va-cove'))
+  })
+
   it('refuses a train case with no scenario', () => {
     scenario('tr-a')
 

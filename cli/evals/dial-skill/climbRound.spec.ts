@@ -437,6 +437,59 @@ describe('the round driver', () => {
     expect(p.inputs).toHaveLength(2)
   })
 
+  // Decision 21: flow-climb's rounds 2 and 3 ran nothing (each candidate named a train case's vendor), and the climb
+  // stopped as if two rounds had tried and lost.
+  it('counts no round whose every candidate was faulted at proposal toward the two-round stop', async () => {
+    const w = world()
+    const { clock } = clockAt(SATURDAY)
+    const p = proposer({ of: (n) => (n >= 5 && n <= 8 ? { text: skill(`ring as in ${TRAIN[0]}`), hypothesis: `hypothesis ${n}` } : undefined) })
+
+    const out = await climb(runOf(w), depsOf(w, clock, runner(w, clock), p))
+
+    expect(out.why).toBe('two rounds with no new best')
+    const rounds = climbOf(w).rounds
+    expect(rounds).toHaveLength(3)
+    expect(rounds[1].candidates.map((c) => c.fault)).toEqual(Array(4).fill(`names a train case: ${TRAIN[0]}`))
+    expect(p.inputs).toHaveLength(3)
+  })
+
+  it('counts a round whose every candidate failed its probe: those candidates ran', async () => {
+    const w = world()
+    const { clock } = clockAt(SATURDAY)
+    const r = runner(w, clock, {
+      step: (pass) => (pass.variant !== 'baseline' && pass.split === 'train' ? { cases: 0, exit: 2, probeFailure: 'dial absent, expected full' } : undefined),
+    })
+
+    const out = await climb(runOf(w), depsOf(w, clock, r, proposer()))
+
+    expect(out.why).toBe('two rounds with no new best')
+    expect(climbOf(w).rounds.flatMap((round) => round.candidates.map((c) => c.fault))).toEqual(Array(8).fill('probe: dial absent, expected full'))
+  })
+
+  it('stops, naming it, after three rounds in a row with every candidate faulted at proposal', async () => {
+    const w = world()
+    const { clock } = clockAt(SATURDAY)
+    const p = proposer({ of: (n) => ({ text: skill(`ring as in ${TRAIN[0]}`), hypothesis: `hypothesis ${n}` }) })
+
+    const out = await climb(runOf(w), depsOf(w, clock, runner(w, clock), p))
+
+    expect(out).toMatchObject({ why: 'the proposer is stuck: three rounds with every candidate faulted', waiting: false })
+    expect(climbOf(w).stopped).toEqual({ at: out.at, why: out.why })
+    expect(climbOf(w).rounds).toHaveLength(3)
+    expect(p.inputs).toHaveLength(3)
+  })
+
+  it("hands the proposer every earlier candidate's fault, and none in round 1", async () => {
+    const w = world()
+    const { clock } = clockAt(SATURDAY)
+    const p = proposer({ of: (n) => (n === 1 ? { text: skill(`ring as in ${TRAIN[0]}`), hypothesis: 'hypothesis 1' } : undefined) })
+
+    await climb(runOf(w), depsOf(w, clock, runner(w, clock), p))
+
+    expect(p.inputs[0]).not.toContain('EARLIER FAULTS')
+    expect(p.inputs[1]).toContain(block('EARLIER FAULTS', `round 1: names a train case: ${TRAIN[0]}`))
+  })
+
   it('stops after ten rounds', async () => {
     const w = world()
     const { clock } = clockAt(SATURDAY)
