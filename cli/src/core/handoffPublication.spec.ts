@@ -28,7 +28,9 @@ beforeEach(() => {
   vi.resetModules()
 })
 afterEach(() => { vi.restoreAllMocks(); vi.resetModules(); fs.rmSync(root, { recursive: true, force: true }) })
-async function setup(git = false, privateFolder?: (path: string) => Promise<void>) {
+/** [privateFolder]: by default none runs, on every host: the Windows one spawns icacls, which this spec forbids
+ *  (node:child_process above); the #4946 cases and privateFolder.windows.real.spec.ts run it. */
+async function setup(git = false, privateFolder: (path: string) => Promise<void> = async () => {}) {
   const { createHandoffPublisher } = await import('./handoffPublication.js')
   const { handoffSessionFact, handoffExcludeText } = await import('../lib/handoffAuthority.js')
   const { NativeFiles } = await import('../engines/kit/nativeFiles.js')
@@ -46,7 +48,7 @@ async function setup(git = false, privateFolder?: (path: string) => Promise<void
     exclude: old && { path: exclusion, before: old.text, after: handoffExcludeText(old.text), version: old.version, route: old.route } }
   const rows = new Map([[row.agentId, row]])
   const deps = { directory: data, resolve: (id: string) => rows.get(id), ownedByOther: () => false, isRecentlyDeleted: () => false,
-    ...(privateFolder && { privateFolder }) }
+    privateFolder }
   const permit = { current: () => true }, publish = createHandoffPublisher(deps)
   return { prepared, permit, publish, deps, rows, exclusion, create: () => createHandoffPublisher(deps) }
 }
@@ -77,7 +79,8 @@ it('makes a folder private on Windows only (#4946)', async () => {
   const { handoffPrivateFolder } = await import('./handoffPublication.js')
   expect(handoffPrivateFolder('darwin')).toBeUndefined()
   expect(handoffPrivateFolder('linux')).toBeUndefined()
-  // Here there is no System32: the Windows one's whoami cannot start, so it holds, and says so in the core's log.
+  // This spec forbids spawning a program (node:child_process above): the Windows one's whoami cannot start, so it holds,
+  // and says so in the core's log.
   const warned = vi.spyOn(console, 'warn').mockImplementation(() => {})
   await expect(handoffPrivateFolder('win32')!(join(cwd, '.harness', 'handoff'))).rejects.toMatchObject({ code: 'HANDOFF_UNAVAILABLE' })
   expect(warned).toHaveBeenCalledWith('[handoff] private folder · WHOAMI_FAILED')
