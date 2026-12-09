@@ -118,10 +118,12 @@ reopened here).
   `parseMessage`; it saves within a tick whenever a status waits). A list inside `state.json` would be gone after
   that save, and with it the message's header, so after an upgrade nothing would go on. So `fileOutbox` is kept in a
   file of its own beside it, `<stateDir>/file-outbox.json`, written by the same store through `atomicWriteFile`
-  before `state.json`, and each entry carries the message's `file` header, which the store puts back on a history
-  message that lost it. A release without files never reads or writes that file: after a downgrade a file message is
-  simply not sent (its status stays queued; the old release only asks the receiver `status`); after an upgrade the
-  push goes on, or `FILE_EXPIRED` ends it at 7 days. Open question 1.
+  before `state.json`, each entry with the message's `file` header. The file messages themselves, with their
+  deliveries here, are kept apart the same way, in `file-messages.json` (phase 4): in `state.json` a release without
+  files would type a waiting one's text alone. A release without files never reads or writes either file: after a
+  downgrade a file message is simply not sent or delivered (its status stays queued; the old release only asks the
+  receiver `status`); after an upgrade the push goes on, or `FILE_EXPIRED` ends it at 7 days, and a delivery here
+  goes on with its file. Open question 1.
 - **Desktop gallery:** the gallery draws no Agent Messages row today; the changed row gets a section of its own,
   `agent-messages` (Task 17).
 
@@ -382,8 +384,8 @@ model.spec.ts: `parseMessage` keeps `file`; rejects a message whose `file` has s
   ("File hand-overs kept apart" above).
 - `load()`: `file-outbox.json` entries are kept when they parse as an `outbox` entry does and their `file` passes
   `parseFileHeader`; an unreadable file is renamed aside (`.unreadable-<time>`), as `state.json` is, and `state.json`
-  still loads. An entry whose message is not in the history is dropped; a history message without `file` (an older
-  release's save stripped it) gets the entry's header back.
+  still loads. An entry whose message is not in the history is dropped. (Phase 4: the message itself is kept in
+  `file-messages.json`, so no release without files strips its `file`.)
 - `record()`'s waiting set counts `fileOutbox` too, so a history trim never drops a file message still waiting.
 - The module comment's list gains the file hand-overs and why they live in a file of their own.
 
@@ -393,8 +395,8 @@ model.spec.ts: `parseMessage` keeps `file`; rejects a message whose `file` has s
     its `outbox` (what a release without files reads) holds nothing for the message; `file-outbox.json` holds `{
     messageId, machineId, nextTryAt, tries, file }`; a new `MessageStore` on the folder reads it back equal;
   - the downgrade: `state.json` rewritten as a release without files leaves it after its load and save (only
-    `history`, `local`, `outbox`, `noted`, `notes`; the history message without `file`): a new `MessageStore` still
-    holds the hand-over, and the history message has its `file` back, equal to the header;
+    `history`, `local`, `outbox`, `noted`, `notes`; each history message without `file`): a new `MessageStore` still
+    holds the hand-over, and its message with its `file`;
   - a hand-over whose `file` is missing or has a 63-hex `sha256`, or whose message is not in the history, is dropped;
   - `file-outbox.json` not JSON: renamed aside, the history from `state.json` still loads, and `fileOutbox` is empty;
   - with `LIMITS.history + 1` messages in one tab, the oldest waiting only in `fileOutbox` is kept by `record`.
