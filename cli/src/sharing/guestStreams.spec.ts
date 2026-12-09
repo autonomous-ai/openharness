@@ -33,8 +33,10 @@ const bytesOf = (kind: TerminalBinaryKind, streamId: string): Uint8Array =>
 /** A frame of `length` bytes as the owner's local API takes it. */
 const frameOf = (kind: TerminalBinaryKind, streamId: string, length: number): Buffer =>
   Buffer.from(encodeTerminalLocal({ kind, streamId, seq: 0, bytes: Buffer.alloc(length, kind), compressed: false })!)
-/** `bytes` as the guest's relay cuts a frame (relay.ts), in pieces of 32 KiB, or of `size`: in order. */
-const piecesOf = (bytes: Uint8Array, size = 32 * 1024): Payload[] => {
+/** What the guest's relay cuts a frame into (relay.ts): an upload's 256 KiB chunk and its header in eight. */
+const PIECE = 32 * 1024 + 64
+/** `bytes` as the guest's relay cuts a frame, or in pieces of `size`: in order. */
+const piecesOf = (bytes: Uint8Array, size = PIECE): Payload[] => {
   const pieces = Math.ceil(bytes.length / size)
   return [...Array(pieces).keys()].map(piece => ({ piece, pieces,
     bytes: Buffer.from(bytes.subarray(piece * size, (piece + 1) * size)).toString('base64') }))
@@ -274,7 +276,7 @@ describe("write guests' streams on the tool connection", () => {
   })
 
   // A write guest pastes and drops files as the owner does (#5035). Its relay cuts each frame into pieces of at most
-  // 32 KiB to cross the guest path, and Share joins them back, one frame a guest at a time.
+  // 32 KiB and 64 bytes to cross the guest path, and Share joins them back, one frame a guest at a time.
   it("joins a guest's pieces into one paste frame, and an upload's chunks", async () => {
     const t = setup()
     await ready(t, A, dana, 'r1', S1)
@@ -284,7 +286,7 @@ describe("write guests' streams on the tool connection", () => {
     const image = frameOf(TerminalBinaryKind.imagePaste, S2, 256 * 1024)
     const file = frameOf(TerminalBinaryKind.pasteFile, S1, 256 * 1024)
     const [pasted, imaged] = [piecesOf(paste), piecesOf(image)]
-    expect([pasted.length, imaged.length]).toEqual([7, 9])
+    expect([pasted.length, imaged.length]).toEqual([7, 8])
     // Two guests' frames at once, their pieces between each other's: nothing goes before a frame's last piece.
     for (let piece = 0; piece < 6; piece++) { await t.guests.piece(A, pasted[piece]); await t.guests.piece(B, imaged[piece]) }
     expect(forwarded(t)).toEqual([])
@@ -304,7 +306,7 @@ describe("write guests' streams on the tool connection", () => {
     const paste = frameOf(TerminalBinaryKind.paste, S1, 100 * 1024), [first, second, third, last] = piecesOf(paste)
     const broken: Payload[][] = [
       [first, third, last], [first, second, second, third, last], [second, third, last], [first, first, second, third, last],
-      [first, { ...second, pieces: 5 }, third, last], [first, { ...second, bytes: Buffer.alloc(32 * 1024 + 1).toString('base64') }, third, last],
+      [first, { ...second, pieces: 5 }, third, last], [first, { ...second, bytes: Buffer.alloc(PIECE + 1).toString('base64') }, third, last],
       [first, { ...second, piece: '1' }, third, last],
     ]
     for (const pieces of broken) {
@@ -332,7 +334,11 @@ describe("write guests' streams on the tool connection", () => {
     for (const kind of [TerminalBinaryKind.imagePaste, TerminalBinaryKind.pasteFile]) await give(t, A, frameOf(kind, S1, 256 * 1024 + 1))
     const longer = frameOf(TerminalBinaryKind.paste, S1, 256 * 1024 + 1)
     await give(t, A, longer)
-    expect(forwarded(t).slice(broken.length)).toEqual([digest(longer)])
+    // No frame is over the backend's 512 KiB, which sixteen whole pieces pass by 1024 bytes.
+    const largest = frameOf(TerminalBinaryKind.paste, S1, 512 * 1024 - 36)
+    for (const length of [16 * PIECE - 36, 512 * 1024 - 35]) await give(t, A, frameOf(TerminalBinaryKind.paste, S1, length))
+    await give(t, A, largest)
+    expect(forwarded(t).slice(broken.length)).toEqual([longer, largest].map(digest))
   })
 
   // What half-joined frames hold is counted as their pieces come (#5035 review): counted at their most, 512 KiB each, the

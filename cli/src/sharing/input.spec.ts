@@ -14,20 +14,20 @@ describe('input frames', () => {
   })
 
   // A guest pastes and drops files as the owner does (#5035): an upload's start and cancel are input, and a binary
-  // frame crosses the guest path in pieces of at most 32 KiB, at most 16 of them.
+  // frame crosses the guest path in pieces of at most 32 KiB and 64 bytes, at most 16 of them.
   it('classifies uploads and pieces as input', () => {
     for (const type of ['terminal_chunked_upload_begin', 'terminal_chunked_upload_cancel']) expect(inputFrame(type, {}), type).toBe(true)
 
     const base64 = (length: number) => Buffer.alloc(length, 'x').toString('base64')
     expect(inputPiece({ bytes: base64(1), piece: 0, pieces: 1 })).toEqual({ bytes: Buffer.from('x'), piece: 0, pieces: 1 })
-    expect(inputPiece({ bytes: base64(32 * 1024), piece: 15, pieces: 16 }))
-      .toEqual({ bytes: Buffer.alloc(32 * 1024, 'x'), piece: 15, pieces: 16 })
+    expect(inputPiece({ bytes: base64(32 * 1024 + 64), piece: 15, pieces: 16 }))
+      .toEqual({ bytes: Buffer.alloc(32 * 1024 + 64, 'x'), piece: 15, pieces: 16 })
     const rest: Array<Record<string, unknown>> = [
       { bytes: base64(1), piece: 0, pieces: 17 }, { bytes: base64(1), piece: 0, pieces: 0 },
       { bytes: base64(1), piece: 1, pieces: 1 }, { bytes: base64(1), piece: -1, pieces: 2 },
       { bytes: base64(1), piece: 0.5, pieces: 2 }, { bytes: base64(1), piece: '0', pieces: 1 }, { bytes: base64(1), piece: 0, pieces: '1' },
       { bytes: base64(1), pieces: 1 }, { bytes: base64(1), piece: 0 },
-      { bytes: '', piece: 0, pieces: 1 }, { bytes: '!!!!', piece: 0, pieces: 1 }, { bytes: base64(32 * 1024 + 1), piece: 0, pieces: 1 },
+      { bytes: '', piece: 0, pieces: 1 }, { bytes: '!!!!', piece: 0, pieces: 1 }, { bytes: base64(32 * 1024 + 65), piece: 0, pieces: 1 },
       { bytes: [1], piece: 0, pieces: 1 }, { piece: 0, pieces: 1 },
     ]
     for (const payload of rest) expect(inputPiece(payload), JSON.stringify(payload).slice(0, 60)).toBeNull()

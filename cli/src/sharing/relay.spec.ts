@@ -292,7 +292,8 @@ describe('recipient relay', () => {
     })
 
     // A write guest pastes as the owner does (#5035): up to the backend's 512 KiB a binary frame, the longest paste the
-    // owner's own remote panes send, and refused past it as the backend refuses theirs.
+    // owner's own remote panes send, and refused past it as the backend refuses theirs, though its sixteen pieces of
+    // 32,832 bytes could carry 1 KiB more.
     it('refuses a paste over 512 KiB with the owner\'s answer', async () => {
       invitedToWrite()
       const { session, ws, sent } = await ready()
@@ -327,8 +328,8 @@ describe('recipient relay', () => {
       expect(sent()).toEqual([])
     })
 
-    // Across the guest path, whose messages are at most 64 KiB, a binary frame goes in pieces of at most 32 KiB, in
-    // order and at the relay's pace; the owner's Share joins them back into the frame the window sent.
+    // Across the guest path, whose messages are at most 64 KiB, a binary frame goes in pieces of at most 32 KiB and 64
+    // bytes, in order and at the relay's pace; the owner's Share joins them back into the frame the window sent.
     it('cuts a long paste into pieces that join byte for byte', async () => {
       invitedToWrite()
       const { session, ws, sent } = await ready()
@@ -340,8 +341,8 @@ describe('recipient relay', () => {
       const out = sent()
       expect(out.map(({ outer, frame }) => [outer, frame.type, frame.payload.piece, frame.payload.pieces]))
         .toEqual([0, 1, 2, 3, 4, 5, 6].map(piece => ['observer_input', 'binary', piece, 7]))
-      // 200 KiB and the frame's 12 + 24 + 1 + 5 bytes of header: six pieces of 32 KiB and 8234 bytes.
-      expect(out.map(({ frame }) => Buffer.from(frame.payload.bytes, 'base64').length)).toEqual([...Array(6).fill(32 * 1024), 8234])
+      // 200 KiB and the frame's 12 + 24 + 1 + 5 bytes of header, 204,842 bytes: six pieces of 32,832 and 7850 bytes.
+      expect(out.map(({ frame }) => Buffer.from(frame.payload.bytes, 'base64').length)).toEqual([...Array(6).fill(32_832), 7850])
       expect(joined(out.map(({ frame }) => frame)).equals(Buffer.from(encodeTerminalLocal(long)!))).toBe(true)
       // One message every 17 ms, as everything else the relay sends: 60 a second.
       expect(times.slice(1).map((at, n) => at - times[n])).toEqual(Array(6).fill(17))
@@ -370,13 +371,13 @@ describe('recipient relay', () => {
       expect(out.every(({ outer }) => outer === 'observer_input')).toBe(true)
       const frames = out.map(({ frame }) => frame)
       expect(frames[0]).toEqual(begin)
-      // A chunk and its frame's 12 + 24 bytes of header: nine pieces.
-      const pieces = (from: number) => frames.slice(from, from + 9)
-      expect([...pieces(1), ...pieces(10)].map(({ payload }) => [payload.piece, payload.pieces]))
-        .toEqual([...[...Array(9).keys()], ...[...Array(9).keys()]].map(piece => [piece, 9]))
+      // A chunk and its frame's 12 + 24 bytes of header, 262,180 bytes: eight pieces of at most 32,832, not nine of 32 KiB.
+      const pieces = (from: number) => frames.slice(from, from + 8)
+      expect([...pieces(1), ...pieces(9)].map(({ payload }) => [payload.piece, payload.pieces]))
+        .toEqual([...[...Array(8).keys()], ...[...Array(8).keys()]].map(piece => [piece, 8]))
       expect(joined(pieces(1)).equals(Buffer.from(encodeTerminalLocal(file[0])!))).toBe(true)
-      expect(joined(pieces(10)).equals(Buffer.from(encodeTerminalLocal(file[1])!))).toBe(true)
-      expect(frames.slice(19)).toEqual([cancel, image, sealedBytes(png)])
+      expect(joined(pieces(9)).equals(Buffer.from(encodeTerminalLocal(file[1])!))).toBe(true)
+      expect(frames.slice(17)).toEqual([cancel, image, sealedBytes(png)])
     })
 
     it('drops a frame\'s remaining pieces when the share stops being writable', async () => {
@@ -394,12 +395,13 @@ describe('recipient relay', () => {
       invitedToWrite()
       const { session, sent } = await ready()
       const refused = { type: 'terminal_error', payload: { streamId: STREAM, code: 'TERMINAL_INPUT_FAILED' } }
-      // One keystroke leaves at once and 241 wait: a paste in 16 pieces would make 257, one in 15 makes 256.
+      // One keystroke leaves at once and 241 wait: a paste in 16 pieces would make 257, one in 15 makes 256. Fifteen
+      // pieces of 32,832 bytes hold a paste of 492,444 and its frame's 36 bytes of header.
       for (let seq = 0; seq <= 241; seq++) void session.sendBinary(key(seq))
-      await session.sendBinary(paste(15 * 32 * 1024))
+      await session.sendBinary(paste(492_445))
       expect(sink.sendFrame).toHaveBeenLastCalledWith(refused)
       const told = sink.sendFrame.mock.calls.length
-      await session.sendBinary(paste(15 * 32 * 1024 - 36))
+      await session.sendBinary(paste(492_444))
       expect(sink.sendFrame).toHaveBeenCalledTimes(told)
       await session.sendBinary(key(242))
       expect(sink.sendFrame).toHaveBeenLastCalledWith(refused)
@@ -407,7 +409,7 @@ describe('recipient relay', () => {
       const out = sent()
       expect(out.slice(0, 242).map(({ frame }) => unsealedBytes(frame).seq)).toEqual([...Array(242).keys()])
       expect(out.slice(242).map(({ frame }) => [frame.payload.piece, frame.payload.pieces])).toEqual([...Array(15).keys()].map(piece => [piece, 15]))
-      expect(decodeTerminalLocal(joined(out.slice(242).map(({ frame }) => frame)))!.bytes).toHaveLength(15 * 32 * 1024 - 36)
+      expect(decodeTerminalLocal(joined(out.slice(242).map(({ frame }) => frame)))!.bytes).toHaveLength(492_444)
     })
 
     it('reads from then on once the owner removes write, and puts the list in doubt', async () => {
