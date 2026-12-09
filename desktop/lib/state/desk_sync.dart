@@ -16,6 +16,13 @@ library;
 
 import 'dart:math';
 
+/// The most harness panes the desk keeps in one tab, mirroring the backend's
+/// `DESK_MAX_PANES`; every cap this window applies to a desk tab reads it.
+/// A ceiling, not a target: how many fit is the window's call, since every
+/// terminal keeps its floor of 40 columns and 12 rows and the pane area
+/// scrolls past it. ⌘1–⌘9 select tabs, not panes, so the digits do not bound it.
+const int deskMaxPanes = 20;
+
 class DeskPaneRef {
   const DeskPaneRef({required this.machineId, required this.agentId});
   final String machineId;

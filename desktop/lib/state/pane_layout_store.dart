@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import '../core/harness_file_store.dart';
 import '../core/local_key_value_store.dart';
+import 'desk_sync.dart' show deskMaxPanes;
 import 'pane_preset.dart';
 import 'terminal_pane.dart';
 import 'swarm.dart';
@@ -37,17 +38,6 @@ class PaneLayoutStore {
   /// and this is only the window's choice of which of those tabs to draw.
   static const machineProfileKey = 'machine_profile_v1';
 
-  /// The ceiling on tiles, enforced on the way IN as well as out: a file written
-  /// by a future build that allows more must not make this one try to open
-  /// terminals it has nowhere to put.
-  ///
-  /// Nine, because ⌘1–⌘9 already addresses that many and a tenth would have no
-  /// key. It is a CEILING, not a target — how many actually fit is decided by
-  /// the window, since every terminal has a floor of 40 columns and 12 rows
-  /// that both this app and the daemon enforce. On a 1280px window with the
-  /// rail open that is about three columns; on a 2560px display, six.
-  static const maxPanes = 9;
-
   final LocalKeyValueStore _storage;
   LocalKeyValueStore get storage => _storage;
   String? _pendingSwarmSnapshot;
@@ -58,6 +48,10 @@ class PaneLayoutStore {
   /// Failure is silent and lands on an empty layout, which is exactly the
   /// first-run state. A corrupt state file is a reason to open the app the way
   /// a new user sees it, not a reason to refuse to start.
+  ///
+  /// The desk's ceiling ([deskMaxPanes]) is enforced on the way IN as well as
+  /// out: a file written by a future build that allows more must not make this
+  /// one try to open terminals it has nowhere to put.
   Future<List<PaneLayoutEntry>> load() async {
     try {
       final raw = await _storage.read(_key);
@@ -80,7 +74,7 @@ class PaneLayoutStore {
           continue;
         }
         entries.add(entry);
-        if (entries.length == maxPanes) break;
+        if (entries.length == deskMaxPanes) break;
       }
       return entries;
     } catch (_) {
@@ -102,7 +96,7 @@ class PaneLayoutStore {
       final out = <int, PanePreset>{};
       for (final entry in decoded.entries) {
         final count = int.tryParse(entry.key.toString());
-        if (count == null || count < 2 || count > maxPanes) continue;
+        if (count == null || count < 2 || count > deskMaxPanes) continue;
         final preset = PanePreset.byId(entry.value?.toString());
         if (preset == null) continue;
         if (!preset.supportsCount(count)) continue;
@@ -340,7 +334,7 @@ class PaneLayoutStore {
 
   Future<void> save(List<PaneLayoutEntry> entries) async {
     try {
-      final capped = entries.take(maxPanes).map((e) => e.toJson()).toList();
+      final capped = entries.take(deskMaxPanes).map((e) => e.toJson()).toList();
       await _storage.write(_key, jsonEncode(capped));
     } catch (_) {
       // Kept in memory for this run; see above.
