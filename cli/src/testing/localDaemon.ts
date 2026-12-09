@@ -49,7 +49,11 @@ export function localDaemonFetch(dataDir: string, configuredPort: number, platfo
   checkFolder(dataDir, configuredPort, platform)
   const send = daemonFetch(dataDir, configuredPort, fetch, platform)
   return async (input, init) => {
-    const answer = await send(input, init)
+    // The local API's CSRF gate: the daemon refuses a write without it with a 403, over its socket too, as
+    // localDaemonCall (lib/daemonEndpoint.ts) knows. Set on the headers the request would carry: init's, else the Request's.
+    const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined))
+    headers.set('x-adapter-local', '1')
+    const answer = await send(input, { ...init, headers })
     const url = new URL(input instanceof Request ? input.url : String(input))
     const method = (input instanceof Request ? input.method : init?.method ?? 'GET').toUpperCase()
     if (await overTcp(answer, method, url)) {
