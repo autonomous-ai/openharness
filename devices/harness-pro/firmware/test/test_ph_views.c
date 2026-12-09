@@ -521,6 +521,17 @@ static void views_test_needs_calm(void)
     pod_model_link(&CM, true);   // the drop closed a1's question, so a1 works on: five now
     calm_at(0); CHECK(pod_home_working(&CM) == 5 && text_run("5 working") && no_text_has("Check") && no_text_has("Open"));
 
+    // standby_at_zero_working_is_time_and_date (D24): nobody working, linked: only the time and the date, no equaliser, no line, no new words
+    for (int i = 0; i < 5; i++) pod_model_turn(&CM, (const char *[]){"w1", "w2", "w3", "w4", "a1"}[i], "done", NULL, 0, 1000);
+    calm_at(0);
+    CHECK(pod_home_working(&CM) == 0 && CM.linked && !strcmp(face_text(&ph_num_230), "10:42") && text_run("Wed 9 Dec"));
+    CHECK(text_runs() == 4 && count_kind(K_RECT) == 0 && no_text_has("working") && F.hit_count == 0 && S.background == ht_rgb(0x000000));
+    CHECK(ph_needs_calm_next_ms(&CN, &CM, 0) <= POD_PH_ANIM_MS);   // the colon still breathes
+    // the first working agent brings the line and the equaliser back
+    pod_model_turn(&CM, "w2", "started", NULL, 0, 2000);
+    calm_at(0);
+    CHECK(text_run("1 working") && text_on("1 working", 516) && count_kind(K_RECT) == 4 && text_runs() == 5);
+
     // ripple_and_orbit_say_all_clear: Ripple's rings (3 px, #8e8e93 mixed over black, at most 460 across, centred at y 320), the core and its
     // check, "All clear" in ph_sb_48 at y 556..616; no count, no time
     calm_model(POD_CALM_RIPPLE);
