@@ -18,6 +18,8 @@ import { validateBody } from '../middlewares/validation.js'
 import { sendError, sendSuccess } from '../utils/response.js'
 
 const WRITE_ATTEMPTS = 5
+// A seed of the fullest desk (24 tabs of 64 panes) is ~1.43 MB, over Fastify's default 1 MiB.
+const OPS_BODY_LIMIT = 2 * 1024 * 1024
 
 async function readDesk(userId: string): Promise<DeskDoc> {
   const row = await prisma.desk.findUnique({ where: { userId } })
@@ -30,7 +32,7 @@ export async function deskRoutes(app: FastifyInstance): Promise<void> {
   })
 
   app.post<{ Body: z.infer<typeof deskOpsBodySchema> }>(
-    '/api/desk/ops', { preHandler: [validateBody(deskOpsBodySchema)] },
+    '/api/desk/ops', { bodyLimit: OPS_BODY_LIMIT, preHandler: [validateBody(deskOpsBodySchema)] },
     async (req, reply) => {
       const userId = req.user!.sub
       for (let attempt = 0; attempt < WRITE_ATTEMPTS; attempt++) {
