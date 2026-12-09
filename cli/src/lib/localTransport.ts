@@ -21,7 +21,7 @@ import { localCredentialHeaders, PEER_LOOKUP_UNANSWERED } from './localCredentia
 import { unixSocketPath } from './localSocket.js'
 import { ownProcessRuns } from './ownProcess.js'
 import { NOT_RUNNING } from './unreachable.js'
-import { daemonPipe } from './windows/daemonPipe.js'
+import { clientDaemonPipe } from './windows/installedHost.js'
 import { newPipeNonce, PIPE_AUTH_HEADER, pipeAuthValue, pipeProven, readDaemonToken } from './windows/pipeAuth.js'
 import { pipeWebSocket, PipeUnproven, type PipeTarget } from './windows/pipeClient.js'
 
@@ -134,12 +134,12 @@ export function fetchOverPipe(target: () => PipeTarget | null): typeof fetch {
 
 /**
  * `fetch` for the daemon on [port] of [dataDir]: a request to its loopback address goes over its socket where it can
- * have one, and on Windows over its pipe ([pipe], `daemonPipe` by default) or nowhere. Any other address, such as a
+ * have one, and on Windows over its pipe ([pipe], `clientDaemonPipe` by default) or nowhere. Any other address, such as a
  * storage link, is the ordinary [base].
  */
 export function daemonFetch(
   dataDir: string, port: number, base: typeof fetch = fetch, platform: NodeJS.Platform = process.platform,
-  pipe: (dataDir: string, configuredPort: number) => Promise<PipeTarget | null> = daemonPipe,
+  pipe: (dataDir: string, configuredPort: number) => Promise<PipeTarget | null> = clientDaemonPipe,
 ): typeof fetch {
   return async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : String(input))

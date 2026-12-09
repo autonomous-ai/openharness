@@ -3,7 +3,8 @@ import { lstatSync } from 'node:fs'
 import { localCredentialHeaders } from './localCredential.js'
 import { daemonFetch, notThere } from './localTransport.js'
 import { localSocketPath } from './localSocket.js'
-import { daemonPipe, type LocalDaemonOptions } from './windows/daemonPipe.js'
+import type { LocalDaemonOptions } from './windows/daemonPipe.js'
+import { clientDaemonPipe } from './windows/installedHost.js'
 import { pipeAbsent, pipeRequest } from './windows/pipeClient.js'
 
 function statusObject(statusCode: number | undefined, text: string): Record<string, unknown> | null {
@@ -20,7 +21,7 @@ function statusObject(statusCode: number | undefined, text: string): Record<stri
  */
 export async function localDaemonStatus(dataDir: string, configuredPort: number, options: LocalDaemonOptions = {}): Promise<Record<string, unknown> | null> {
   if ((options.platform ?? process.platform) === 'win32') {
-    const target = await (options.pipe ?? daemonPipe)(dataDir, configuredPort)
+    const target = await (options.pipe ?? clientDaemonPipe)(dataDir, configuredPort)
     if (!target) return null
     try {
       const reply = await pipeRequest(target, { method: 'GET', path: '/api/status', timeoutMs: 2_000, maxBytes: 4 * 1024 * 1024 })
@@ -74,7 +75,7 @@ export async function localDaemonCall(
   if (body) headers['content-type'] = 'application/json'
   const text = body ? JSON.stringify(body) : undefined
   if ((options.platform ?? process.platform) === 'win32') {
-    const target = await (options.pipe ?? daemonPipe)(dataDir, configuredPort)
+    const target = await (options.pipe ?? clientDaemonPipe)(dataDir, configuredPort)
     if (!target) throw notThere()
     try {
       const reply = await pipeRequest(target, { method, path, headers, body: text, timeoutMs: 60_000 })

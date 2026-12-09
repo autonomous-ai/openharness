@@ -8,7 +8,8 @@ import { randomBytes } from 'node:crypto'
 import { env } from '../config/env.js'
 import { WebSocket } from 'ws'
 import { localWsTarget } from '../lib/localTransport.js'
-import { daemonPipe, type LocalDaemonOptions } from '../lib/windows/daemonPipe.js'
+import type { LocalDaemonOptions } from '../lib/windows/daemonPipe.js'
+import { clientDaemonPipe } from '../lib/windows/installedHost.js'
 import { pipeWebSocket } from '../lib/windows/pipeClient.js'
 import { NOT_RUNNING, pidIn, unreachableText } from '../lib/unreachable.js'
 import { MessageError } from './model.js'
@@ -114,9 +115,9 @@ export function createMessagesLines(options: LocalDaemonOptions = {}): (target: 
     }
     if (ws) attach(ws)
     else {
-      // The pipe is found by the daemon's record, checked against its process (lib/windows/daemonPipe.ts): an ask that
-      // ended meanwhile (timeout, cancel) opens nothing.
-      (options.pipe ?? daemonPipe)(target.dataDir ?? env.ADAPTER_DATA_DIR, target.port).then((pipe) => {
+      // The pipe is found by the daemon's record, checked against its process by the installed host's table
+      // (lib/windows/installedHost.ts): an ask that ended meanwhile (timeout, cancel) opens nothing.
+      (options.pipe ?? clientDaemonPipe)(target.dataDir ?? env.ADAPTER_DATA_DIR, target.port).then((pipe) => {
         if (ended) return
         if (!pipe) { end(unreachable()); return }
         ws = pipeWebSocket(pipe)

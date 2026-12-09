@@ -21,7 +21,7 @@ import { startedNoLaterThan } from './processProof.js'
 import type { ProcessRow } from './processTable.js'
 import { readState } from './secureState.js'
 import { judgePidFileOwner } from './windows/daemonProcesses.js'
-import { windowsProcessRows } from './windows/processTable.js'
+import { installedProcessRows } from './windows/installedHost.js'
 
 const run = patientExec(execFile)
 
@@ -69,7 +69,7 @@ export interface MasterIo {
   isAlive(pid: number): boolean
   /** macOS and Linux: what `ps -p <pid> -o lstart=,comm=` printed; null when it failed or timed out. */
   ps(pid: number): Promise<string | null>
-  /** Windows: the process table (./windows/processTable.ts); null when it cannot be read. */
+  /** Windows: the installed host's process table (./windows/installedHost.ts); null when it cannot be read. */
   rows(): Promise<readonly ProcessRow[] | null>
 }
 
@@ -80,7 +80,7 @@ function processMasterIo(): MasterIo {
     ps: (pid) => new Promise((resolve) => {
       run('ps', ['-p', String(pid), '-o', 'lstart=,comm='], { timeout: 2_000, env: psEnv() }, (error, stdout) => resolve(error ? null : stdout))
     }),
-    rows: () => windowsProcessRows(null),
+    rows: installedProcessRows,
   }
 }
 
