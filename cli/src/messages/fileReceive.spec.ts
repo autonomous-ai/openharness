@@ -16,8 +16,9 @@ const MINUTE = 60_000
 const ID = 'm0000001'
 const lead: FileFrom = { machineId: 'm1', agentId: 'lead' }
 const stranger: FileFrom = { machineId: 'm2', agentId: 'lead' }
-const never = (): boolean => false
-const always = (): boolean => true
+/** Every file's message waits for its pane, or reached it. */
+const never = (): FileMessage => 'waiting'
+const always = (): FileMessage => 'reached'
 
 const sha = (data: Buffer): string => createHash('sha256').update(data).digest('hex')
 const header = (data: Buffer, name = 'build.zip'): FileHeader => ({ name, size: data.length, sha256: sha(data) })
@@ -181,7 +182,7 @@ describe('the received folder', () => {
   it('makes room by deleting the oldest files whose messages reached their panes, never one that waits', () => {
     for (let n = 1; n <= 25; n++) left(id(n), 100 - n)
     const waiting = new Set([id(1), id(3)])
-    const evictable = (messageId: string): boolean => !waiting.has(messageId)
+    const evictable = (messageId: string): FileMessage => (waiting.has(messageId) ? 'waiting' : 'reached')
     const files = new ReceivedFiles(root)
     expect(files.bytes()).toBe(500 * MiB)
     expect(files.begin(id(26), lead, big(), evictable, T0)).toEqual({ have: -1 })
@@ -200,7 +201,7 @@ describe('the received folder', () => {
     left(id(25), 50, 15 * MiB)
     left(id(26), 200, 5 * MiB)
     const files = new ReceivedFiles(root)
-    expect(codeOf(() => files.begin(id(27), lead, big(), (messageId) => messageId === id(26), T0))).toBe('RECEIVED_FULL')
+    expect(codeOf(() => files.begin(id(27), lead, big(), (messageId) => (messageId === id(26) ? 'reached' : 'waiting'), T0))).toBe('RECEIVED_FULL')
     expect(existsSync(join(root, id(26)))).toBe(true)
     expect(files.bytes()).toBe(500 * MiB)
   })
@@ -280,7 +281,7 @@ describe('the received folder', () => {
     for (let n = 10; n <= 35; n++) left(id(n), 100 - n)
     const waiting = new Set([id(1), id(2), id(3), id(4), id(10)])
     const files = new ReceivedFiles(root)
-    expect(files.sweep((messageId) => !waiting.has(messageId), T0)).toEqual([
+    expect(files.sweep((messageId) => (waiting.has(messageId) ? 'waiting' : 'reached'), T0)).toEqual([
       { rule: 'age', count: 1, bytes: 3 * MiB },
       { rule: 'part', count: 1, bytes: 5 },
       { rule: 'room', count: 2, bytes: 40 * MiB },

@@ -28,6 +28,10 @@ export interface FileFrom { machineId: string; agentId: string }
 /** What a receiver answers of a file: whole and checked, or the highest chunk it holds in order (-1 for none). */
 export type FileProgress = { whole: true } | { have: number }
 
+/** What became here of the message a file came with, as the service holds it: `waiting` while an agent here is still to
+ *  be told where the file is, `reached` once none is, `none` while no message of it is recorded. */
+export type FileMessage = 'waiting' | 'reached' | 'none'
+
 interface Transfer { from: FileFrom; header: FileHeader; next: number; hash: Hash; done: boolean }
 
 /** A message's folder as the disk holds it: its files' bytes, its last change (its own or a file's), and whether it holds
@@ -38,6 +42,13 @@ const SWEEP_RULES = ['age', 'part', 'room'] as const
 export type SweepRule = typeof SWEEP_RULES[number]
 
 const PART = '.part'
+/**
+ * How long a whole file whose message never came keeps its room. Its sender hands the message over right after the last
+ * chunk, so one still without it this long is left: by another account's harness that sends files and never their
+ * messages, which would hold the folder full for 7 days (a security finding of phase 3), or by a message the limits
+ * refused. A sender that still means to send it begins it again.
+ */
+const ORPHAN_IDLE = 10 * 60_000
 // copyIn's transfer is begun and ended within one call, so no sender's request can come between: no machine has this id.
 const HERE: FileFrom = { machineId: '', agentId: '' }
 
@@ -59,13 +70,15 @@ export class ReceivedFiles {
   /** Listed from the disk at first use and at each sweep, and kept as this process changes it. */
   private folders: Map<string, Folder> | null = null
 
-  constructor(private readonly root: string) {}
+  /** `taken` hears of each folder the sweep or the room for another file took, so what its owner keeps of that
+   *  transfer goes with it. */
+  constructor(private readonly root: string, private readonly taken: (messageId: string) => void = () => {}) {}
 
   /**
    * Opens a file's transfer, or answers how far its sender's got. A message id the sender has not begun here starts
    * from chunk 0, over whatever an earlier run left in its folder, once the room fits it.
    */
-  begin(messageId: string, from: FileFrom, header: FileHeader, evictable: (messageId: string) => boolean, now: number): FileProgress {
+  begin(messageId: string, from: FileFrom, header: FileHeader, message: (messageId: string) => FileMessage, now: number): FileProgress {
     const dir = this.dir(messageId)
     const file = parseFileHeader(header)
     if (!file) throw new MessageError('INVALID_FILE', 'That is not a file\'s header.')
@@ -75,7 +88,7 @@ export class ReceivedFiles {
       return progress(known)
     }
     this.drop(messageId)
-    this.makeRoom(reserved(file.size), evictable)
+    this.makeRoom(reserved(file.size), message, now)
     const transfer: Transfer = { from: { machineId: from.machineId, agentId: from.agentId }, header: file, next: 0, hash: createHash('sha256'), done: false }
     this.transfers.set(messageId, transfer)
     this.list().set(messageId, { bytes: 0, at: now, whole: false })
@@ -134,11 +147,11 @@ export class ReceivedFiles {
   }
 
   /** Copies a file of this machine (the sender's spool copy) in, checked against its header as a sent one is. */
-  copyIn(messageId: string, header: FileHeader, source: string, evictable: (messageId: string) => boolean, now: number): string {
+  copyIn(messageId: string, header: FileHeader, source: string, message: (messageId: string) => FileMessage, now: number): string {
     if (this.transfers.has(messageId)) throw refused()
     const fd = openSync(source, 'r')
     try {
-      this.begin(messageId, HERE, header, evictable, now)
+      this.begin(messageId, HERE, header, message, now)
       const buffer = Buffer.allocUnsafe(CHUNK_BYTES)
       for (let index = 0; index < chunkCount(header.size); index++) {
         const read = readSync(fd, buffer, 0, chunkLength(header.size, index), index * CHUNK_BYTES)
@@ -166,25 +179,27 @@ export class ReceivedFiles {
   }
 
   /**
-   * Deletes, from a fresh look at the disk: folders older than `LIMITS.receivedAge`; folders with only a `.part`, idle
-   * over `LIMITS.partIdle` (an open transfer that long idle is dead: its sender begins it again); then the oldest whose
-   * messages `evictable` allows until the room is within `LIMITS.receivedBytes`. A whole file whose message still waits
-   * goes only by its age. Returns each rule that deleted anything.
+   * Deletes, from a fresh look at the disk: folders older than `LIMITS.receivedAge`; the transfers their senders
+   * never ended, as `part`: folders with only a `.part`, idle over `LIMITS.partIdle` (an open transfer that long idle
+   * is dead: its sender begins it again), and whole files whose message never came, idle `ORPHAN_IDLE`; then the
+   * oldest whose messages reached their panes until the room is within `LIMITS.receivedBytes`. A whole file whose
+   * message still waits goes only by its age. Returns each rule that deleted anything.
    */
-  sweep(evictable: (messageId: string) => boolean, now: number): Array<{ rule: SweepRule; count: number; bytes: number }> {
+  sweep(message: (messageId: string) => FileMessage, now: number): Array<{ rule: SweepRule; count: number; bytes: number }> {
     this.folders = null
     const swept = { age: { count: 0, bytes: 0 }, part: { count: 0, bytes: 0 }, room: { count: 0, bytes: 0 } }
     const remove = (rule: SweepRule, id: string, folder: Folder): void => {
       swept[rule].count++
       swept[rule].bytes += folder.bytes
-      this.drop(id)
+      this.take(id)
     }
     for (const [id, folder] of [...this.list()]) {
       if (now - folder.at > LIMITS.receivedAge) remove('age', id, folder)
       else if (!folder.whole && now - folder.at > LIMITS.partIdle) remove('part', id, folder)
+      else if (this.orphan(id, folder, message, now)) remove('part', id, folder)
     }
     let total = this.bytes()
-    for (const [id, folder] of this.oldestEvictable(evictable)) {
+    for (const [id, folder] of this.takeable(message, now)) {
       if (total <= LIMITS.receivedBytes) break
       remove('room', id, folder)
       total -= folder.bytes
@@ -219,24 +234,39 @@ export class ReceivedFiles {
     this.transfers.delete(messageId)
   }
 
-  /** Makes `bytes` more fit, deleting the oldest folders `evictable` allows; deletes nothing when that cannot make it fit. */
-  private makeRoom(bytes: number, evictable: (messageId: string) => boolean): void {
+  /** Drops a folder the sweep or the room for another file took, and tells its owner. */
+  private take(messageId: string): void {
+    this.drop(messageId)
+    this.taken(messageId)
+  }
+
+  /** Makes `bytes` more fit, deleting what `takeable` gives in its order; nothing when that cannot make it fit. */
+  private makeRoom(bytes: number, message: (messageId: string) => FileMessage, now: number): void {
     let total = this.bytes()
     if (total + bytes <= LIMITS.receivedBytes) return
-    const candidates = this.oldestEvictable(evictable)
+    const candidates = this.takeable(message, now)
     if (total - candidates.reduce((sum, [, folder]) => sum + folder.bytes, 0) + bytes > LIMITS.receivedBytes) {
       throw new MessageError('RECEIVED_FULL', 'This computer holds 500 MB of received files still waiting to be read.')
     }
     for (const [id, folder] of candidates) {
       if (total + bytes <= LIMITS.receivedBytes) break
-      this.drop(id)
+      this.take(id)
       total -= folder.bytes
     }
   }
 
-  /** The folders no transfer holds whose messages `evictable` allows, oldest first. */
-  private oldestEvictable(evictable: (messageId: string) => boolean): Array<[string, Folder]> {
-    return [...this.list()].filter(([id]) => !this.transfers.has(id) && evictable(id)).sort(([, a], [, b]) => a.at - b.at)
+  /** The folders that may go for room, in the order they go: whole files whose message never came, idle `ORPHAN_IDLE`,
+   *  which hold room for nothing; then those whose messages reached their panes. Each oldest first; none an open
+   *  transfer is writing. */
+  private takeable(message: (messageId: string) => FileMessage, now: number): Array<[string, Folder]> {
+    const free = [...this.list()].filter(([id]) => this.held(id) === undefined).sort(([, a], [, b]) => a.at - b.at)
+    return [...free.filter(([id, folder]) => this.orphan(id, folder, message, now)), ...free.filter(([id]) => message(id) === 'reached')]
+  }
+
+  /** A whole file no transfer is writing, whose message never came, idle `ORPHAN_IDLE`. Its transfer, if this process
+   *  still holds it, goes with it: the file was whole, so only its message was awaited. */
+  private orphan(messageId: string, folder: Folder, message: (messageId: string) => FileMessage, now: number): boolean {
+    return folder.whole && this.held(messageId) === undefined && now - folder.at >= ORPHAN_IDLE && message(messageId) === 'none'
   }
 
   private list(): Map<string, Folder> {

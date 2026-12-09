@@ -7,12 +7,12 @@ import { tmpdir } from 'node:os'
 import { isAbsolute, join, normalize, sep } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { cleanFileName } from './fileName.js'
-import { ReceivedFiles, type FileFrom } from './fileReceive.js'
+import { ReceivedFiles, type FileFrom, type FileMessage } from './fileReceive.js'
 import { CHUNK_BYTES, fileLine, type FileHeader } from './model.js'
 
 const T0 = Date.UTC(2026, 11, 9, 12)
 const lead: FileFrom = { machineId: 'm1', agentId: 'lead' }
-const never = (): boolean => false
+const never = (): FileMessage => 'waiting'
 const sha = (data: Buffer): string => createHash('sha256').update(data).digest('hex')
 const header = (data: Buffer, name: string): FileHeader => ({ name, size: data.length, sha256: sha(data) })
 const id = (n: number): string => `m${String(n).padStart(7, '0')}`

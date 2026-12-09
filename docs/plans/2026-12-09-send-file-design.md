@@ -71,9 +71,11 @@ The leader's answers (7546604274, and 7546738924 after the builder check):
 8. **A file to a machine that stays away** (Q3) fails after **7 days** with `FILE_EXPIRED`, shown to the sender like
    any failed delivery, and its spool copy is deleted. The message and its file are delivered together or fail
    together: the text is never delivered without its file, old daemons included (call 10).
-9. **Eviction takes only files whose message has reached its pane**, oldest first, never one whose message still
-   waits. If that cannot make room, the incoming file is refused with `RECEIVED_FULL`, which the sender sees as a
-   failed delivery.
+9. **Eviction takes only files whose message has reached its pane, or never came.** First the whole files with no
+   message recorded here, idle 10 minutes or more, which hold room for nothing, oldest first; then the files whose
+   message has reached its pane, oldest first; never one whose message is recorded and still waits. If that cannot
+   make room, the incoming file is refused with `RECEIVED_FULL`, which the sender sees as a failed delivery. A sender
+   whose file was taken before its message came begins it again.
 10. **Each machine is opened with `file_begin` first.** An old receiver's `parseMessage` drops unknown fields and
     would deliver the text without the file; an old daemon refuses an unknown action, so the sender fails that machine
     with `FILE_UNSUPPORTED` before any text goes.
@@ -98,6 +100,9 @@ The leader's answers to the planner's questions (7547709785):
     a file of their own beside the state file (`file-outbox.json`), which older versions never read or rewrite: an
     older release rewrites `state.json` with only the keys it knows, so a list inside it would be erased. After a
     downgrade they are simply not sent; after an upgrade they go on, or `FILE_EXPIRED` ends them at 7 days. A test covers it.
+
+Call 9's files whose message never came were added in phase 3, after a security finding: another account's harness
+could send whole files and never their messages, and hold the received folder full for 7 days.
 
 ## Goals
 
@@ -195,14 +200,15 @@ of UTF-8, the extension kept. The sender sends the cleaned name; the receiver cl
 | Not a regular file | — | `NOT_A_FILE` |
 | Files per sending harness into one tab | 100 MB per 10 min, each file once | `FILE_BUDGET`, with when it frees (sender; and receiver for another account's sender) |
 | Sender's spool | 500 MB per machine | `FILE_BUDGET` ("too many files still on their way") |
-| Received files | ~500 MB per machine, oldest delivered first | `RECEIVED_FULL` when only files still waiting remain |
+| Received files | ~500 MB per machine, files whose message never came idle 10 min first, then oldest delivered | `RECEIVED_FULL` when only files still waiting remain |
 | Shared tab relay share | 10 chunk frames a second, 4 in flight, per tab | none: paced |
 | Undelivered file | 7 days | `FILE_EXPIRED` |
 | Received file age | 7 days | deleted by the sweep |
 | Peer without file support | — | `FILE_UNSUPPORTED` ("update Harness on <machine name>") |
 
 **Sweep.** At the service's start and once an hour while it runs: received folders older than 7 days, then the oldest
-whose message has reached its pane until the total is under 500 MB; `.part` files no transfer owns (older than 1 hour); spool copies of finished or
+whose message has reached its pane until the total is under 500 MB; `.part` files no transfer owns (older than 1 hour); whole files whose message
+never came (idle 10 minutes, counted with the `.part` files); spool copies of finished or
 expired messages. Each deletion is one log line with a count and bytes, no name.
 
 **Desktop** (`desktop/lib/agent_messages/agent_messages_view.dart` `_MessageRow`, model in `agent_messages.dart`): a
@@ -242,7 +248,7 @@ Reviewed revision: this spec. Each line: answered / N/A because …
    | CLI transfer (`outgoing/<transfer>.part`) | `file_begin` | renamed at `send` | CLI gone: no `send` | sweep, `.part` over 1 h |
    | Spool copy (`outgoing/<message id>`) | `send` | every machine delivered | `FILE_EXPIRED` at 7 d, final failure | at once, or by the sweep |
    | Receiver `.part` | `deliver` with a header | renamed when checked | `FILE_CORRUPT`, sender gone | at once, or sweep after 1 h idle |
-   | Received file | rename | — | — | sweep at 7 d, or oldest first over 500 MB |
+   | Received file | rename | — | its message never came | sweep at 7 d, or oldest first over 500 MB; with no message, at 10 min idle |
    | Message `file` field | `send` | as the message | as the message | as the message (history 2,000 per tab) |
 
    Every reader of "all received files" is the sweep; the agent reads the one path it was given.
