@@ -937,6 +937,7 @@ scm/instructionWrites.spec.ts
 scm/scmLaunch.spec.ts
 scm/scmProjects.spec.ts
 scripts/installPs1.spec.ts
+scripts/opencodeCi.spec.ts
 serviceProcess.spec.ts
 services/accountLink.spec.ts
 services/agentBrowser.spec.ts
