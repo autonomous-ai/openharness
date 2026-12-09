@@ -93,6 +93,7 @@ static max_talk_t T;
 static pod_agent_t A1;
 static void (*AFTER_BEGIN)(void);   // another task acts between pro_voice_begin's return and max_talk_begun
 static void (*AFTER_CLOSE)(void);   // another task acts between the reply's pro_voice_close and its lock
+static void (*BEFORE_LOCK)(void);   // another task acts between a feed step's pro_voice_tick and its lock
 // A card's Reply runs through the feed, whose Talk is its own; pro_voice_tick's notices go to the Talk on the glass.
 static pod_model_t M;
 static max_feed_t F;
@@ -214,6 +215,7 @@ static void fresh(void)
     IN_BEGIN = NULL;
     AFTER_BEGIN = NULL;
     AFTER_CLOSE = NULL;
+    BEFORE_LOCK = NULL;
     NOTICE = &T;
     now = 1000;
 }
@@ -521,6 +523,7 @@ static void error_after_a_step(void)
 static void feed_step(void)
 {
     pro_voice_tick(now);
+    if (BEFORE_LOCK) BEFORE_LOCK();
     lock();
     const max_voice_t v = {pro_voice_open(), pro_voice_waiting(), pro_voice_start_pending(), pro_rec_heard(),
                            pro_rec_level()};
@@ -566,9 +569,8 @@ static void feed_result(bool ok, const char *text)
     unlock();
 }
 
-// 18. A card's Reply, spoken and sent: the row's id goes to pro_voice_begin as its replyId, Talk quotes the row, the
-// send is the card's too, and the reply that reached the agent shows its page with the card closed over it.
-static void card_reply_reached(void)
+// c1's card on the glass and its Reply listening, the person heard. Returns when the Reply was pressed.
+static uint32_t card_reply_listening(void)
 {
     fresh();
     NOTICE = &F.talk;
@@ -593,6 +595,7 @@ static void card_reply_reached(void)
     CHECK(F.card.up && !F.card.replying);
     now += 700;   // past the dead time of a card that came by itself
 
+    const uint32_t begin = now;
     CHECK(reply_tap("c1") == MAX_TALK_DO_BEGIN);
     CHECK(strcmp(REC.reply, "c1") == 0 && strcmp(REC.agent, "a1") == 0 && REC.starts == 1);
     CHECK(F.card.replying && strcmp(F.talk.reply, "c1") == 0 && strcmp(F.talk.quote, "Ship it?") == 0);
@@ -604,7 +607,14 @@ static void card_reply_reached(void)
     REC.heard = true;
     now += 100;
     feed_step();
+    return begin;
+}
 
+// 18. A card's Reply, spoken and sent: the row's id goes to pro_voice_begin as its replyId, Talk quotes the row, the
+// send is the card's too, and the reply that reached the agent shows its page with the card closed over it.
+static void card_reply_reached(void)
+{
+    card_reply_listening();
     feed_talk_tap(false);
     CHECK(REC.stops == 1 && pro_voice_waiting() && F.talk.phase == MAX_TALK_SENDING && F.card.reply_sending);
     sender_done();
@@ -620,6 +630,32 @@ static void card_reply_reached(void)
     now += 100;
     feed_step();
     CHECK(REC.cancels == 0 && REC.aborts == 0 && REC.stops == 1 && F.talk.sent == 1 && F.talk.vfail == 0);
+}
+
+static void needs_off(void)
+{
+    lock();
+    max_feed_needs_on(&F, false, false);
+    unlock();
+}
+
+// 19. Needs off as the 600 s cap sends a card's Reply: the step's pro_voice_tick sent the clip, and needs off took the
+// Reply's Talk down before the step's lock. The clip is on its way, as the Pro's orphan rule leaves a voice that waits
+// for its reply: no voice.abort follows it, and its reply, when it comes, ends the voice.
+static void card_reply_cap_needs_off(void)
+{
+    const uint32_t begin = card_reply_listening();
+    BEFORE_LOCK = needs_off;
+    now = begin + 600000;
+    feed_step();
+    CHECK(REC.stops == 1 && pro_voice_open() && pro_voice_waiting() && REC.cancels == 0 && REC.aborts == 0);
+    CHECK(!F.card.up && !F.card.replying && F.talk.phase == MAX_TALK_IDLE);
+    BEFORE_LOCK = NULL;
+    now += 100;
+    feed_step();
+    CHECK(pro_voice_waiting() && REC.cancels == 0);
+    feed_result(true, "a1");
+    CHECK(!pro_voice_open() && F.talk.phase == MAX_TALK_IDLE && REC.cancels == 0 && REC.aborts == 0);
 }
 
 int main(void)
@@ -645,6 +681,7 @@ int main(void)
     next_talk_refused();
     error_after_a_step();
     card_reply_reached();
+    card_reply_cap_needs_off();
     printf("test_max_talk_voice: %d checks passed\n", checks);
     return 0;
 }
