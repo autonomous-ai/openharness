@@ -32,10 +32,8 @@ and is responsible for what runs (#5038 dropped the rule that forbade it).
 - Storing or logging anything a guest typed. What was done is the pane and its transcript, which the owner has.
 - Marking a guest's input in the transcript.
 - The harness's own controls for a guest (rename, restart, stop and start, close, delete, composer send, pull requests,
-  viewer, file links): they go in, as the owner has them, in a second pull request on a child issue (leader, 2026-12-10,
-  the user's rule below). Held back for good, for everyone's reasons: change agent, add an account, fork, clone, split,
-  new terminal, models, the browser, sharing, leader and tab actions, the machine link, rating (each reaches outside
-  the shared harness), and the permission mode (a product rule).
+  viewer, and the rest): they stay the owner's; the guest pane has no harness menus. Can control is input on the
+  terminal (the user, 2026-12-10, leader comment 7565035428).
 
 ## Anti-goals
 
@@ -163,9 +161,9 @@ together. Kept as is.
 
 ### A guest pastes and drops files as the owner does
 
-The user's rule (2026-12-10, leader comments 7564563526, 7564629198): on the shared harness a Can control guest is the
-owner, like a shared computer: no guest-only limit, prompt or copy. So a write guest's paste, image paste and file and
-image drop take the owner's own remote path and limits, not a guest cap:
+The user's rule (2026-12-10, leader comments 7564563526, 7564629198, 7565035428): Can control is input on the
+terminal, and on it the guest is the owner: no guest-only limit, prompt or copy. So a write guest's paste, image paste
+and file and image drop take the owner's own remote path and limits, not a guest cap:
 
 - **Text paste:** up to 512 KiB, the limit the owner's own remote panes have today (the backend's binary frame bound),
   one paste for the agent. The guest's Desktop sends it as one binary `paste` frame, as the owner's does; a longer
