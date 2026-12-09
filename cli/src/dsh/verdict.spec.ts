@@ -1,10 +1,11 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { FSWatcher } from 'chokidar'
 import { once } from 'node:events'
-import { mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync, mkdirSync } from 'node:fs'
+import { mkdtempSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { PathToWatchDeps } from '../lib/pathToWatch.js'
+import { FakeFolderWatches } from '../testing/fakeFolderWatches.js'
 import { inChild } from '../testing/inChild.js'
 import { DshVerdictWatcher, parseVerdict, type DshVerdict } from './verdict.js'
 
@@ -14,6 +15,35 @@ vi.mock('../lib/pathToWatch.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../lib/pathToWatch.js')>()
   return { pathToWatch: (path: string) => actual.pathToWatch(path, toWatch.deps) }
 })
+
+/** Each folder a case's watch handed the folder watch worker (lib/folderWatches.ts), which watches it on FSEvents on macOS. */
+const toWorker = vi.hoisted(() => [] as string[])
+vi.mock('../lib/folderWatches.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../lib/folderWatches.js')>()
+  return {
+    watchFoldersOffThread: (watcher: FSWatcher): FSWatcher => {
+      actual.watchFoldersOffThread(watcher)
+      const handler = watcher._nodeFsHandler
+      const watch = handler._watchWithNodeFs
+      handler._watchWithNodeFs = (path, listener) => {
+        const close = watch.call(handler, path, listener)
+        if (close && statSync(path, { throwIfNoEntry: false })?.isDirectory()) toWorker.push(path)
+        return close
+      }
+      return watcher
+    },
+  }
+})
+
+const fake = new FakeFolderWatches()
+afterAll(() => fake.close())
+
+/** No case here waits on real FSEvents: on a busy Mac they hold the worker tens of seconds, and the process's exit joins
+ *  it. Each folder the worker was handed is one the fake watched; after a case's watches stop, before its folders go. */
+async function noRealFolderWatch(): Promise<void> {
+  const handed = toWorker.splice(0)
+  await vi.waitFor(() => expect(fake.watching, 'a folder was watched on real FSEvents, not the fake').toEqual(expect.arrayContaining(handed)))
+}
 
 /**
  * The chokidar instance behind one agent's watch: to wait for its `ready`, or announce what chokidar would. A spec writes
@@ -122,6 +152,7 @@ describe('DshVerdictWatcher', () => {
   afterEach(async () => {
     await watcher?.stop()
     watcher = null
+    await noRealFolderWatch()
     rmSync(workspace, { recursive: true, force: true })
   })
 
@@ -182,6 +213,7 @@ describe('DshVerdictWatcher, event by event', () => {
   afterEach(async () => {
     await watcher?.stop()
     watcher = null
+    await noRealFolderWatch()
     rmSync(workspace, { recursive: true, force: true })
   })
 
@@ -335,6 +367,7 @@ describe('DshVerdictWatcher, on Windows', () => {
   afterEach(async () => {
     await watcher?.stop()
     watcher = null
+    await noRealFolderWatch()
     toWatch.deps = undefined
     rmSync(workspace, { recursive: true, force: true })
   })
