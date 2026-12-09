@@ -161,7 +161,7 @@ after(async () => {
       await new Promise((resolveClose) => server.close(resolveClose))
     }
   }
-  // Closed here, not in its test: a request still waiting on one (no bound on it) would keep the run from ending.
+  // Closed here, not in its test: with http()'s bound gone, a request still waiting on one would keep the run from ending.
   for (const { server, taken } of mutes) {
     for (const socket of taken) socket.destroy()
     await new Promise((resolveClose) => server.close(resolveClose))

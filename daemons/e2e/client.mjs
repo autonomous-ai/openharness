@@ -140,13 +140,29 @@ export async function until(label, check, ms = 30_000, every = 100) {
   throw new Error(`timed out: ${label}${last instanceof Error ? ` (${last.message})` : ''}`)
 }
 
+/**
+ * How long one request waits for harnessd's answer. The socket request has no timeout of its own (the TCP `fetch` before
+ * #4996 had undici's 300 s), so a harnessd that takes the connection and never answers would hold `until` and every
+ * scenario with no reason given. A status read answers in well under a second on a busy harnessd: this only ends a hang,
+ * and `until` keeps its own overall bound.
+ */
+const HTTP_TIMEOUT_MS = 15_000
+
 /** harnessd's local HTTP over its socket, as the desktop calls it (the helper sets `x-adapter-local: 1`). */
 export async function http(state, method, path, body) {
   const send = (await localDaemon(state)).localDaemonFetch(dataDir(state), state.ports.daemon)
-  const res = await send(`http://127.0.0.1:${state.ports.daemon}${path}`, {
-    method,
-    ...(body !== undefined ? { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {}),
-  })
+  const signal = AbortSignal.timeout(HTTP_TIMEOUT_MS)
+  let res
+  try {
+    res = await send(`http://127.0.0.1:${state.ports.daemon}${path}`, {
+      method,
+      signal,
+      ...(body !== undefined ? { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {}),
+    })
+  } catch (err) {
+    if (signal.aborted) throw new Error(`harnessd did not answer ${method} ${path} within ${HTTP_TIMEOUT_MS / 1000} s`, { cause: err })
+    throw err
+  }
   let json = null
   try { json = await res.json() } catch { /* no body */ }
   return { status: res.status, body: json }
