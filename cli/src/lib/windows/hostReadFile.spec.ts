@@ -1,0 +1,155 @@
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { writeExecutable } from '../../testing/executableFixture.js'
+import { HOST_READ_HEADER_BYTES, HOST_READ_TIMEOUT_MS, hostReadFile, installedPtyHost, type HostRun } from './hostReadFile.js'
+
+const HOST = 'C:\\h\\harness-pty.exe'
+const FILE = 'C:\\T\\x'
+const MAX = 21
+const FOLDER = 'C:\\Users\\Đức\\AppData\\Local\\Temp'
+// The host's file name on this OS, as launch.ts looks for it in a version folder.
+const BINARY = process.platform === 'win32' ? 'harness-pty.exe' : 'harness-pty'
+const READER_OLD = { refused: 'reader_old' }
+const HEADER_AND_BYTES = '{"size":9}\nthe build'
+
+const dirs: string[] = []
+afterEach(() => {
+  vi.unstubAllEnvs()
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+})
+
+function folder(): string {
+  const dir = mkdtempSync(join(tmpdir(), 'host-read-'))
+  dirs.push(dir)
+  return dir
+}
+
+/** A host that exited with [status] after writing [stdout], or that Node could not run as asked ([error]). */
+const answering = (status: number | null, stdout = '', error?: Error) =>
+  vi.fn<HostRun>(() => ({ status, stdout: Buffer.from(stdout), ...(error ? { error } : {}) }))
+const readWith = (run: HostRun) => hostReadFile(FILE, MAX, { binary: () => HOST, run })
+const failed = (code: string): Error => Object.assign(new Error(`spawnSync ${code}`), { code })
+
+/** A runtime folder with hosts 0.0.1 and 0.0.2 installed, and `current-pty` naming [current]. */
+function runtimeWith(current: string, scripts: Partial<Record<'0.0.1' | '0.0.2', string>> = {}): string {
+  const runtime = folder()
+  for (const version of ['0.0.1', '0.0.2'] as const) {
+    mkdirSync(join(runtime, 'pty', version), { recursive: true })
+    writeExecutable(join(runtime, 'pty', version, BINARY), scripts[version] ?? '#!/bin/sh\nexit 0\n')
+  }
+  writeFileSync(join(runtime, 'pty', 'current-pty'), `${current}\n`)
+  return runtime
+}
+
+describe('hostReadFile', () => {
+  it('reads the header and the bytes the host wrote', () => {
+    const run = answering(0, HEADER_AND_BYTES)
+    expect(readWith(run)).toEqual({ bytes: Buffer.from('the build'), size: 9 })
+    expect(run).toHaveBeenCalledTimes(1)
+    expect(run).toHaveBeenCalledWith(HOST, ['read-file', '--max', '21', '--', FILE], { timeout: 10_000, maxBuffer: 85, windowsHide: true })
+    expect(HOST_READ_TIMEOUT_MS).toBe(10_000)
+    expect(HOST_READ_HEADER_BYTES).toBe(64)
+  })
+
+  it('reads an empty file, and a read of exactly max bytes with the whole file\'s size', () => {
+    expect(readWith(answering(0, '{"size":0}\n'))).toEqual({ bytes: Buffer.alloc(0), size: 0 })
+    // The CLI asks for one byte past its limit, so a file too large still arrives here, and its caller names its size.
+    expect(readWith(answering(0, `{"size":26214400}\n${'b'.repeat(MAX)}`)))
+      .toEqual({ bytes: Buffer.from('b'.repeat(MAX)), size: 26214400 })
+  })
+
+  it('keeps the folder a refusal names, or none', () => {
+    for (const refused of ['outside', 'not_a_file', 'linked'] as const) {
+      expect(readWith(answering(1, `${JSON.stringify({ refused, folder: FOLDER })}\n`))).toEqual({ refused, folder: FOLDER })
+    }
+    expect(readWith(answering(1, '{"refused":"outside"}\n'))).toEqual({ refused: 'outside', folder: null })
+    expect(readWith(answering(1, '{"refused":"missing","code":"ERROR_FILE_NOT_FOUND"}\n')))
+      .toEqual({ refused: 'missing', code: 'ERROR_FILE_NOT_FOUND' })
+    expect(readWith(answering(1, '{"refused":"missing","code":"1920"}\n'))).toEqual({ refused: 'missing', code: '1920' })
+  })
+
+  it('fails closed on anything else', () => {
+    const never = vi.fn<HostRun>()
+    expect(hostReadFile(FILE, MAX, { binary: () => null, run: never })).toEqual(READER_OLD)
+    expect(hostReadFile(FILE, MAX, { binary: () => { throw new Error('no home') }, run: never })).toEqual(READER_OLD)
+    expect(never).not.toHaveBeenCalled()
+
+    const answers: Array<[string, HostRun]> = [
+      ['no binary there', answering(null, '', failed('ENOENT'))],
+      ['timed out', answering(null, HEADER_AND_BYTES, failed('ETIMEDOUT'))],
+      ['wrote more than the buffer holds', answering(0, HEADER_AND_BYTES, failed('ENOBUFS'))],
+      ['an older host: usage on stderr, exit 2', answering(2)],
+      ['exit 2 with a read', answering(2, HEADER_AND_BYTES)],
+      ['exit 2 with a refusal', answering(2, '{"refused":"outside"}\n')],
+      ['off Windows', answering(3, '{"unsupported":true}\n')],
+      ['ended by a signal, no exit', answering(null, HEADER_AND_BYTES)],
+      ['a header with no newline', answering(0, '{"size":9}')],
+      ['a header that is not JSON', answering(0, 'size 9\nthe build')],
+      ['a header with another key', answering(0, '{"size":9,"path":"C:\\\\T\\\\x"}\nthe build')],
+      ['a negative size', answering(0, '{"size":-1}\n')],
+      ['a size that is not whole', answering(0, '{"size":1.5}\nx')],
+      ['a size as text', answering(0, '{"size":"9"}\nthe build')],
+      ['a size past a safe integer', answering(0, '{"size":9007199254740993}\nx')],
+      ['a refusal with exit 0', answering(0, '{"refused":"outside"}\n')],
+      ['more bytes than max', answering(0, `{"size":22}\n${'b'.repeat(MAX + 1)}`)],
+      ['a read with exit 1', answering(1, HEADER_AND_BYTES)],
+      ['a refusal with a second line', answering(1, '{"refused":"outside"}\n{"refused":"linked"}\n')],
+      ['a refusal and an empty line', answering(1, '{"refused":"outside"}\n\n')],
+      ['a refusal over two lines', answering(1, '{"refused":\n"outside"}\n')],
+      ['a refusal with no newline', answering(1, '{"refused":"outside"}')],
+      ['an unknown refusal', answering(1, '{"refused":"elsewhere","folder":"C:\\\\T"}\n')],
+      ['missing with no code', answering(1, '{"refused":"missing"}\n')],
+      ['a code that is a path', answering(1, '{"refused":"missing","code":"C:\\\\Users\\\\ken\\\\notes.txt"}\n')],
+      ['missing naming a folder', answering(1, '{"refused":"missing","code":"ERROR_FILE_NOT_FOUND","folder":"C:\\\\T"}\n')],
+      ['a refusal with another key', answering(1, '{"refused":"linked","folder":"C:\\\\T","path":"C:\\\\T\\\\x"}\n')],
+      ['a refusal with another key and no folder', answering(1, '{"refused":"linked","code":"ERROR_FILE_NOT_FOUND"}\n')],
+      ['a folder that is null', answering(1, '{"refused":"outside","folder":null}\n')],
+      ['an empty folder', answering(1, '{"refused":"outside","folder":""}\n')],
+      ['a folder that is a number', answering(1, '{"refused":"outside","folder":7}\n')],
+      ['a refusal that is not an object', answering(1, 'null\n')],
+      ['a run that throws', () => { throw new Error('spawnSync EINVAL') }],
+    ]
+    for (const [what, run] of answers) expect(readWith(run), what).toEqual(READER_OLD)
+  })
+
+  it('the installed host is the one current-pty names, never HARNESS_PTY_BIN', () => {
+    const runtime = runtimeWith('0.0.1')
+    const named = join(folder(), BINARY)
+    writeExecutable(named, '#!/bin/sh\nexit 0\n')
+    vi.stubEnv('HARNESS_PTY_BIN', named)
+    expect(installedPtyHost(runtime)).toBe(join(runtime, 'pty', '0.0.1', BINARY))
+    rmSync(join(runtime, 'pty', 'current-pty'))
+    expect(installedPtyHost(runtime)).toBeNull()
+  })
+
+  it('a rolled-back host fails closed: current-pty names a version without read-file', () => {
+    const runtime = runtimeWith('0.0.1')
+    const run = answering(2)
+    expect(hostReadFile(FILE, MAX, { binary: () => installedPtyHost(runtime), run })).toEqual(READER_OLD)
+    expect(run).toHaveBeenCalledTimes(1)
+    expect(run.mock.calls[0]![0]).toBe(join(runtime, 'pty', '0.0.1', BINARY))
+  })
+
+  it.skipIf(process.platform === 'win32')('a rolled-back host fails closed when it runs', () => {
+    const runtime = runtimeWith('0.0.1', {
+      '0.0.1': '#!/bin/sh\necho "usage: harness-pty serve | version | ps --json" >&2\nexit 2\n',
+      '0.0.2': `#!/bin/sh\nprintf '{"size":9}\\nthe build'\n`,
+    })
+    expect(hostReadFile(FILE, MAX, { binary: () => installedPtyHost(runtime) })).toEqual(READER_OLD)
+    // The newer host, once current-pty names it, reads: the refusal above was the older host's answer.
+    writeFileSync(join(runtime, 'pty', 'current-pty'), '0.0.2\n')
+    expect(hostReadFile(FILE, MAX, { binary: () => installedPtyHost(runtime) })).toEqual({ bytes: Buffer.from('the build'), size: 9 })
+  })
+
+  it.skipIf(process.platform === 'win32')('passes the path to the host as one argument', () => {
+    const dir = folder()
+    const host = join(dir, BINARY)
+    const said = join(dir, 'arguments')
+    writeExecutable(host, `#!/bin/sh\nprintf '%s\\n' "$@" > '${said}'\nprintf '{"size":2}\\nok'\n`)
+    const path = 'C:\\Users\\Đức\\Báo cáo & "ảnh" 100%.zip'
+    expect(hostReadFile(path, MAX, { binary: () => host })).toEqual({ bytes: Buffer.from('ok'), size: 2 })
+    expect(readFileSync(said, 'utf8')).toBe(`read-file\n--max\n21\n--\n${path}\n`)
+  })
+})
