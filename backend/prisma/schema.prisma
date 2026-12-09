@@ -863,8 +863,8 @@ model HarnessReview {
   @@map("harness_reviews")
 }
 
-/// Discovery metadata for one account-bound, view-only invitation. Content remains on the owner
-/// daemon, which independently authorizes every observer against its durable local grant list.
+/// Discovery metadata for one account-bound invitation, view only unless `permission` says write. Content remains on the
+/// owner daemon, which independently authorizes every observer against its durable local grant list.
 model HarnessShare {
   /// Set only on a share an older daemon made for a Swarm. Swarms are gone: such a share is never listed or opened, a new one is
   /// refused, and the Swarm data removal deletes them (lib/db/swarmDataRemoval.ts). The field goes with that job, from 2026-12-14.
@@ -878,6 +878,8 @@ model HarnessShare {
   name           String
   engine         String?
   ownerPublicKey String
+  /// 'write': the recipient may type into the harness (Share's write guests); absent or null = read. Lives and dies with the row.
+  permission     String?
   expiresAt      DateTime
   revokedAt      DateTime?
   createdAt      DateTime  @default(now())
