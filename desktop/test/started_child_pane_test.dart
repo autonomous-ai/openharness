@@ -254,12 +254,15 @@ void main() {
       machineId: 'm',
       child: agent,
       now: now,
-      maxPanes: 2,
+      room: (tab) => 2 - tab.panes.length,
     );
 
     // Not a tab for harnesses, nor a full one: the next that shows it.
     expect(place([store, full, work], child())?.tab, same(work));
     expect(place([store, full, work], child())?.parent.id, 4);
+    // Only a full one shows it: that one, so the window can say it is full.
+    expect(place([store, full], child())?.tab, same(full));
+    expect(place([store, full], child())?.parent.id, 2);
     // The same agent id on another machine is another harness.
     expect(place([elsewhere], child()), isNull);
     expect(place([work], child(parent: null)), isNull);

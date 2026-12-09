@@ -1,0 +1,339 @@
+// Every path that puts a harness into a tab the desk holds refuses the 21st
+// (#4963, Task D2): the desk keeps [deskMaxPanes] harnesses a tab and drops a
+// `pane.add` past them without a word, so a tile placed here past 20 would be
+// gone at the desk's next reply. Each test is a full tab the desk holds, with
+// the desk joined; the tab keeps its 20 and no `pane.add` reaches the desk.
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:harness/state/app_state.dart';
+import 'package:harness/state/desk_sync.dart';
+import 'package:harness/state/pane_arrangement.dart';
+import 'package:harness/state/swarm.dart';
+import 'package:harness/ws/ws_conn.dart';
+
+import 'support/desk_api.dart';
+import 'swarm_screen_test.dart' show mount, terminal;
+import 'swarm_state_test.dart' show createApp;
+
+const _fullCopy = 'This tab holds 20 harnesses. Close one, then try again.';
+
+/// The machine as the daemon answers it: its list, a fork, and what was asked.
+class _Machine extends WsConn {
+  _Machine()
+    : super(
+        wsBaseUrl: 'ws://fixture.invalid',
+        autonomousEnv: 'test',
+        machineId: 'm',
+        accessTokenProvider: (_, _) async => '',
+        onAuthFailure: (_) {},
+        onEvent: (_) {},
+        onStatus: (_) {},
+      );
+
+  final calls = <String>[];
+
+  @override
+  Future<void> waitUntilReady({required Duration timeout}) async {}
+
+  @override
+  Future<void> connect() async {}
+
+  @override
+  Future<Map<String, dynamic>> request(
+    String type, {
+    Map<String, dynamic> payload = const {},
+    Duration timeout = const Duration(seconds: 20),
+  }) async {
+    calls.add(type);
+    return switch (type) {
+      'agents_list' => {
+        'agents': [for (var i = 0; i < 48; i++) _agent('a$i')],
+      },
+      'agent_fork' => {'agent': _agent('fork'), 'level': 'native'},
+      _ => {},
+    };
+  }
+}
+
+Map<String, dynamic> _agent(String id, {String? parent, String? viewerUrl}) => {
+  'id': id,
+  'name': 'Harness $id',
+  'engine': 'codex',
+  'status': 'active',
+  'createdAt': DateTime.now().toUtc().toIso8601String(),
+  'terminal': {
+    'available': true,
+    'primary': '',
+    'runtimes': [
+      {'backend': 'tmux', 'paneId': '%1'},
+    ],
+  },
+  'parentAgentId': ?parent,
+  'viewerUrl': ?viewerUrl,
+};
+
+class _Fixture {
+  _Fixture(this.app, this.api, this.machine, this.full);
+  final AppNotifier app;
+  final DeskApi api;
+  final _Machine machine;
+
+  /// The tab of 20 harnesses, `a0`…`a19`.
+  final Swarm full;
+
+  int get harnesses => full.panes.where((p) => p.agentId != null).length;
+
+  bool shows(String agentId) => full.panes.any((p) => p.agentId == agentId);
+
+  /// Every `pane.add` the desk was sent into the full tab since it filled.
+  List<Map<String, dynamic>> get addsHere => [
+    for (final op in api.batches.expand((batch) => batch))
+      if (op['op'] == 'pane.add' && op['tabId'] == full.id) op,
+  ];
+
+  /// The tab and the desk both still hold the 20.
+  void holdsTwenty() {
+    expect(harnesses, deskMaxPanes);
+    expect(api.tab(full.id)!.panes, hasLength(deskMaxPanes));
+    expect(addsHere, isEmpty);
+  }
+}
+
+/// A tab of [harnesses] adopted harnesses, `a0` on, on a machine that lists
+/// 48. With [joined], the desk holds it (a desk tab, the desk joined).
+Future<_Fixture> _tab({
+  int harnesses = deskMaxPanes,
+  bool joined = true,
+}) async {
+  final machine = _Machine();
+  final api = DeskApi();
+  final app = createApp(connectionForTest: (_) => machine, connected: true)
+    ..api = api;
+  addTearDown(app.dispose);
+  await app.reloadMachineData('m');
+  for (var i = 0; i < harnesses; i++) {
+    app.adoptSessionForTest(terminal('a$i', []));
+  }
+  final full = app.activeSwarm;
+  if (joined) await app.deskStartForTest();
+  api.batches.clear();
+  return _Fixture(app, api, machine, full);
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  test(
+    'moving a harness into a full tab is refused and it stays where it was',
+    () async {
+      final f = await _tab();
+      final app = f.app;
+      app.newSwarm(name: 'Other');
+      final other = app.activeSwarm;
+      await app.addAgentToSwarm('m', 'a20', swarmId: other.id);
+      final pane = other.panes.singleWhere((p) => p.agentId == 'a20');
+
+      expect(
+        app.movePaneToSwarm(pane.id, f.full.id, sourceSwarmId: other.id),
+        isFalse,
+      );
+
+      expect(
+        app.lastError,
+        'That tab holds 20 harnesses. Close one there to move this in.',
+      );
+      expect(other.panes, contains(pane));
+      expect(f.shows('a20'), isFalse);
+      f.holdsTwenty();
+    },
+  );
+
+  test(
+    'a closed harness does not reopen into a full tab and stays in the list',
+    () async {
+      final f = await _tab();
+      final app = f.app;
+      app.selectSwarm(f.full.id);
+      await app.closePane(f.full.panes.firstWhere((p) => p.agentId == 'a0').id);
+      final closed = app.closedHistory.single.historyId;
+      await app.addAgentToSwarm('m', 'a20', swarmId: f.full.id);
+      expect(f.harnesses, deskMaxPanes);
+      f.api.batches.clear();
+
+      expect(app.canReopenClosed(closed), isFalse);
+      expect(app.canReopenLastClosed, isFalse);
+      expect(app.reopenClosed(historyId: closed), isFalse);
+
+      expect(app.closedHistory.map((entry) => entry.historyId), [closed]);
+      expect(f.shows('a0'), isFalse);
+      f.holdsTwenty();
+    },
+  );
+
+  test(
+    'a closed tab does not reopen into a full tab and stays in the list',
+    () async {
+      final f = await _tab();
+      final app = f.app;
+      // A tab of two: one harness closed, then the tab; the harness reopened
+      // brings the tab back with it, and the tab fills to 20.
+      app.newSwarm(name: 'Pair');
+      final pair = app.activeSwarm;
+      await app.addAgentToSwarm('m', 'a20', swarmId: pair.id);
+      await app.addAgentToSwarm('m', 'a21', swarmId: pair.id);
+      await app.closePane(pair.panes.firstWhere((p) => p.agentId == 'a20').id);
+      final harness = app.closedHistory.single.historyId;
+      await app.closeSwarm(pair.id);
+      final tab = app.closedSwarms.single.historyId;
+      expect(app.reopenClosed(historyId: harness), isTrue);
+      final back = app.swarms.singleWhere((s) => s.id == pair.id);
+      for (var i = 22; back.panes.length < deskMaxPanes; i++) {
+        await app.addAgentToSwarm('m', 'a$i', swarmId: back.id);
+      }
+      await app.deskFlushForTest();
+      expect(f.api.tab(back.id)!.panes, hasLength(deskMaxPanes));
+      f.api.batches.clear();
+
+      expect(app.canReopenClosed(tab), isFalse);
+      expect(app.canReopenClosedSwarm, isFalse);
+      expect(app.reopenClosed(historyId: tab), isFalse);
+
+      expect(app.closedHistory.map((entry) => entry.historyId), [tab]);
+      expect(back.panes.any((p) => p.agentId == 'a21'), isFalse);
+      expect(back.panes, hasLength(deskMaxPanes));
+      expect(f.api.tab(back.id)!.panes, hasLength(deskMaxPanes));
+      expect(f.api.addsOf('a21'), isEmpty);
+    },
+  );
+
+  test(
+    'a harness started from a full tab is not placed, and the person is told',
+    () async {
+      final f = await _tab();
+      final app = f.app;
+
+      await app.handleMachineEventForTest('m', {
+        'type': 'agent_synced',
+        'payload': {'agent': _agent('kid', parent: 'a0')},
+      });
+
+      expect(app.lastError, _fullCopy);
+      expect(app.allPanes.any((p) => p.agentId == 'kid'), isFalse);
+      // Still the machine's, so ⌘O finds it.
+      expect(app.machineStates['m']!.agents.any((a) => a.id == 'kid'), isTrue);
+      f.holdsTwenty();
+    },
+  );
+
+  test('a new harness is not created into a full tab', () async {
+    final f = await _tab();
+    final app = f.app;
+
+    final error = await app.createAgent(
+      'm',
+      engine: 'codex',
+      folder: '/work',
+      swarmId: f.full.id,
+    );
+
+    expect(error, 'This tab is full. Open a new tab to start a harness.');
+    expect(f.machine.calls, isNot(contains('agent_create')));
+    f.holdsTwenty();
+  });
+
+  for (final joined in [true, false]) {
+    testWidgets(
+      joined
+          ? 'a full tab offers no split'
+          : 'signed out, a tab of 20 still offers a split',
+      (tester) async {
+        final f = await _tab(joined: joined);
+        final app = f.app;
+        await mount(tester, app);
+        await tester.pump(const Duration(milliseconds: 100));
+
+        final split = app.preparePaneSplit(PaneResizeAxis.x);
+        if (joined) {
+          expect(split, isNull);
+          expect(app.preparePaneSplit(PaneResizeAxis.y), isNull);
+          f.holdsTwenty();
+        } else {
+          // The same tab held to the window's own 64 splits, so the refusal
+          // above is the desk's 20 and not the room on screen.
+          expect(split, isNotNull);
+        }
+        await tester.pumpWidget(const SizedBox());
+      },
+    );
+  }
+
+  test('a fork from a full tab opens in a tab of its own', () async {
+    final f = await _tab();
+    final app = f.app;
+    app.selectSwarm(f.full.id);
+    app.focusPane(f.full.panes.firstWhere((p) => p.agentId == 'a0').id);
+
+    // The pane's own Fork.
+    final result = await app.forkAgent('m', 'a0');
+    expect(result.error, isNull);
+    expect(result.agentId, 'fork');
+    expect(app.activeSwarm, isNot(same(f.full)));
+    expect(app.activeSwarm.panes.map((p) => p.agentId), ['fork']);
+
+    // The dial's fork, placed by the window.
+    app.selectSwarm(f.full.id);
+    await app.placeFork('m', 'a20', sourceAgentId: 'a0');
+    expect(app.activeSwarm, isNot(same(f.full)));
+    expect(app.activeSwarm.panes.map((p) => p.agentId), ['a20']);
+
+    expect(f.shows('fork'), isFalse);
+    expect(f.shows('a20'), isFalse);
+    f.holdsTwenty();
+  });
+
+  test('revealing a harness from a full tab opens a new tab', () async {
+    final f = await _tab();
+    final app = f.app;
+    app.selectSwarm(f.full.id);
+
+    await app.revealAgentFromAlert('m', 'a20');
+
+    expect(app.activeSwarm, isNot(same(f.full)));
+    expect(app.activeSwarm.panes.map((p) => p.agentId), ['a20']);
+    expect(f.shows('a20'), isFalse);
+    f.holdsTwenty();
+  });
+
+  test(
+    'twenty harnesses and a viewer: the viewer opens, a 21st harness does not',
+    () async {
+      final f = await _tab();
+      final app = f.app;
+
+      await app.handleMachineEventForTest('m', {
+        'type': 'agent_synced',
+        'payload': {'agent': _agent('a0', viewerUrl: 'http://127.0.0.1:4179/')},
+      });
+      expect(f.full.panes.where((p) => p.isWeb), hasLength(1));
+      expect(f.full.panes, hasLength(deskMaxPanes + 1));
+
+      await app.assignAgentToPane(null, 'm', 'a20', swarmId: f.full.id);
+
+      expect(app.lastError, _fullCopy);
+      expect(f.shows('a20'), isFalse);
+      expect(f.full.panes, hasLength(deskMaxPanes + 1));
+      f.holdsTwenty();
+    },
+  );
+
+  test('signed out, a tab takes a 21st harness', () async {
+    final f = await _tab(joined: false);
+    final app = f.app;
+
+    await app.assignAgentToPane(null, 'm', 'a20', swarmId: f.full.id);
+
+    expect(app.lastError, isNull);
+    expect(f.shows('a20'), isTrue);
+    expect(f.harnesses, deskMaxPanes + 1);
+  });
+}
