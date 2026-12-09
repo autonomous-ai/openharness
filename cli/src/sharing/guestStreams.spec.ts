@@ -257,6 +257,21 @@ describe("write guests' streams on the tool connection", () => {
     expect(t.link().sent.map(([type]) => type)).toEqual(['terminal_capabilities', 'terminal_open'])
   })
 
+  it("never shows a guest the owner's machine id", async () => {
+    const t = setup()
+    const mac = { kind: 'desktop', name: 'MacBook Pro', machineId: 'a1b2c3d4e5f60718' }
+    await t.guests.frame(A, dana, 'terminal_open', openFrame('w1'), false)
+    t.link().daemon.frame('terminal_ready', { requestId: lastOpenId(t), streamId: S1, readOnly: true, heldBy: mac })
+    await ready(t, A, dana, 'r1', S2, { takeover: true })
+    t.link().daemon.frame('terminal_closed', { streamId: S2, code: 'TERMINAL_TAKEN_OVER', takenBy: mac })
+    expect(t.toGuest.mock.calls).toEqual([
+      [A, 'terminal_ready', { requestId: 'w1', streamId: S1, readOnly: true, heldBy: { kind: 'desktop', name: 'MacBook Pro' } }],
+      [A, 'terminal_ready', expect.objectContaining({ requestId: 'r1', streamId: S2 })],
+      [A, 'terminal_closed', { streamId: S2, code: 'TERMINAL_TAKEN_OVER', takenBy: { kind: 'desktop', name: 'MacBook Pro' } }],
+    ])
+    expect(t.control).toHaveBeenLastCalledWith({ connId: A, held: false, end: 'taken', by: 'MacBook Pro' })
+  })
+
   it('keeps two guests apart on one connection', async () => {
     const t = setup()
     await ready(t, A, dana, 'r1', S1)
