@@ -1,0 +1,90 @@
+/**
+ * scripts/lib/stackTeardown.ts, which share-harness-e2e.ts ends its stack with. vitest runs only src/, so its spec is
+ * here, beside backendListeningPort's, the script's other helper. Issue #5011: a passing run left the fixture's
+ * `viewer.mjs` running under launchd, as the daemon starts it detached, in a group of its own.
+ */
+import { spawn, type ChildProcess } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+import { teardownStack } from '../../scripts/lib/stackTeardown.js'
+import { removeRoot } from './removeRoot.js'
+
+const options = { graceMs: 200, settleMs: 500 }
+const keepAlive = 'setInterval(() => {}, 1000)'
+// A fixture as the script writes one: it records its own pid under the run's root as it starts.
+const viewer = `require('node:fs').writeFileSync(require('node:path').join(process.argv[1], 'viewer-' + process.pid), ''); ${keepAlive}`
+// A daemon as the script starts one, in a group of its own and ignoring SIGTERM, that starts the viewer detached, in a
+// group of the viewer's own, as the daemon does.
+const daemon = `process.on('SIGTERM', () => {})
+require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(viewer)}, process.argv[1]], { detached: true, stdio: 'ignore' }).unref()
+${keepAlive}`
+
+/** Every pid this spec started, the viewers included: ended after each case, by its own pid. */
+const started: number[] = []
+const roots: string[] = []
+
+function alive(pid: number): boolean {
+  try { process.kill(pid, 0); return true } catch { return false }
+}
+
+async function until<T>(read: () => T | undefined, ms = 5_000): Promise<T> {
+  const end = Date.now() + ms
+  for (;;) {
+    const value = read()
+    if (value !== undefined) return value
+    if (Date.now() > end) throw new Error('timed out')
+    await new Promise(resolve => setTimeout(resolve, 25))
+  }
+}
+
+function pidsDir(): string {
+  const root = mkdtempSync(join(tmpdir(), 'stack-teardown-'))
+  roots.push(root)
+  const pids = join(root, 'pids')
+  mkdirSync(pids)
+  return pids
+}
+
+async function startDaemon(pids: string): Promise<{ child: ChildProcess; viewerPid: number }> {
+  const child = spawn(process.execPath, ['-e', daemon, pids], { detached: true, stdio: 'ignore' })
+  started.push(child.pid!)
+  const viewerPid = await until(() => readdirSync(pids).map(name => /^viewer-(\d+)$/.exec(name)).find(Boolean)?.[1])
+  started.push(Number(viewerPid))
+  return { child, viewerPid: Number(viewerPid) }
+}
+
+afterEach(async () => {
+  for (const pid of started.splice(0)) try { process.kill(pid, 'SIGKILL') } catch { /* already ended */ }
+  for (const root of roots.splice(0)) await removeRoot(root)
+})
+
+describe.skipIf(process.platform === 'win32')('teardownStack', () => {
+  it('a daemon whose group alone is stopped leaves its viewer running (the leak of #5011)', async () => {
+    const { child, viewerPid } = await startDaemon(pidsDir())
+    process.kill(-child.pid!, 'SIGKILL')
+    await until(() => child.exitCode != null || child.signalCode != null || undefined)
+    expect(alive(viewerPid)).toBe(true)
+  })
+
+  it('ends the processes recorded under the root after the children, and its check passes', async () => {
+    const pids = pidsDir()
+    const { child, viewerPid } = await startDaemon(pids)
+    await expect(teardownStack([child], pids, options)).resolves.toBeUndefined()
+    expect(alive(viewerPid)).toBe(false)
+    expect(alive(child.pid!)).toBe(false)
+  })
+
+  it('names a recorded pid still there after its SIGKILL', async () => {
+    const pids = pidsDir()
+    // A zombie: its parent, the shell `exec`ed into sleep, never reaps it, so no signal ends it while that parent lives.
+    const parent = spawn('/bin/sh', ['-c', 'sleep 0 & echo $!; exec sleep 30'], { stdio: ['ignore', 'pipe', 'ignore'] })
+    started.push(parent.pid!)
+    let out = ''
+    parent.stdout!.on('data', chunk => { out += chunk })
+    const zombie = Number(await until(() => /^(\d+)\n/.exec(out)?.[1]))
+    writeFileSync(join(pids, `codex-${zombie}`), '')
+    await expect(teardownStack([], pids, options)).rejects.toThrow(`pid ${zombie} (codex-${zombie})`)
+  })
+})
