@@ -28,7 +28,7 @@ import { MIN_CODEX } from '../src/devices/codexPlugin.js'
 import { DIAL_PLUGIN_ID, DIAL_SKILLS } from '../src/devices/dialSkill.js'
 import { readSetup, writeSetup } from '../src/devices/dialSkillFiles.js'
 import { copyNode } from '../src/testing/placeNode.js'
-import { startTimes } from '../src/testing/spawnedRuns.js'
+import { killServer, startTimes } from '../src/testing/spawnedRuns.js'
 import { VERSION } from '../src/version.js'
 import { LocalClient } from './harness/client.js'
 import { IsolatedDaemon, until } from './harness/daemon.js'
@@ -409,7 +409,9 @@ trust_level = "trusted"
       noPathLogged(d)
     } finally {
       try { screen = tmux('capture-pane', '-p', '-t', 'codex') } catch { /* gone */ }
-      try { tmux('kill-server') } catch { /* already gone */ }
+      // Its pane, whose Codex writes into the daemon's root, gone before the daemon's close removes the root (#5028). One
+      // still running is left to that close, which ends what names the root and fails on it: never this cleanup's error.
+      await killServer(async (...args) => tmux(...args).trim()).catch(() => { /* left to the daemon's close */ })
       // Codex's app server outlives the pane: IsolatedDaemon.close() ends it through <home>/app-server-daemon/daemon.pid
       // (rootProcesses.ts), so the sweep is the one cleanup and this case proves it. Its start, read before, tells it
       // from a process given its pid since.
