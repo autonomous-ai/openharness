@@ -25,6 +25,7 @@ import 'package:harness/widgets/pane_grid.dart';
 import 'package:harness/ws/local_cli_discovery.dart';
 import 'package:harness/ws/ws_conn.dart';
 
+import 'support/desk_api.dart' show applyBackendDeskOps;
 import 'swarm_state_test.dart' show MemoryStore;
 
 /// A shared tab id, as the daemon mints them (`roster.ts`: 24 hex).
@@ -91,18 +92,10 @@ class _Api extends ApiClient {
       }
     }
     board.batches.add(ops);
-    var tabs = board.doc.tabs;
-    for (final op in ops) {
-      // The backend holds [deskMaxPanes] harnesses a tab (`DESK_MAX_PANES`).
-      if (op['op'] == 'pane.add' &&
-          (tabs.where((t) => t.id == op['tabId']).firstOrNull?.panes.length ??
-                  0) >=
-              deskMaxPanes) {
-        continue;
-      }
-      tabs = applyDeskOps(tabs, [op]);
-    }
-    board.doc = DeskDoc(revision: board.doc.revision + 1, tabs: tabs);
+    board.doc = DeskDoc(
+      revision: board.doc.revision + 1,
+      tabs: applyBackendDeskOps(board.doc.tabs, ops),
+    );
     return board.json();
   }
 

@@ -23,6 +23,7 @@ import 'package:harness/terminal/terminal_session.dart';
 import 'package:harness/widgets/pane_grid.dart';
 import 'package:xterm/xterm.dart';
 
+import 'support/desk_api.dart' show applyBackendDeskOps;
 import 'swarm_state_test.dart' show MemoryStore, createApp;
 import 'swarm_screen_test.dart' show terminal;
 import 'box_render_preview_test.dart' show loadPreviewFonts;
@@ -68,7 +69,7 @@ class _DeskApi extends ApiClient {
     if (failWith != null) throw failWith!;
     if (!available || doc == null) return null;
     batches.add(ops);
-    final next = applyDeskOps(doc!.tabs, ops);
+    final next = applyBackendDeskOps(doc!.tabs, ops);
     doc = DeskDoc(revision: doc!.revision + 1, tabs: next);
     return _json(doc!);
   }
