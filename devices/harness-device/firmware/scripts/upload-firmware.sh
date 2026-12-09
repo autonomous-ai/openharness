@@ -13,10 +13,10 @@
 #
 # The CURRENT version is read from the remote metadata.json on GCS (single source of truth) and the
 # patch is bumped from there — the local version.txt is NOT committed/pushed (only written so the
-# build can stamp the firmware). A failed read of metadata.json stops the upload, with any arguments; only a
-# readable one with no commander entry yet starts from version.txt. Steps: (1) resolve+bump version, (2) idf.py build, (3) upload .bin +
-# merge metadata.json to GCS. Built or --no-build, the upload stops unless the image's app version is the
-# one published.
+# build can stamp the firmware). A failed read of metadata.json stops the upload, with any arguments;
+# only a readable one with no commander entry yet starts from version.txt. Steps: (1) resolve+bump
+# version, (2) idf.py build, (3) upload .bin + merge metadata.json to GCS. Built or --no-build, the
+# upload stops unless the image's app version is the one published.
 # Prereqs: `gcloud storage` authenticated (gcloud auth) with WRITE access to the bucket; the bucket/objects
 # must be public-read so devices can download without credentials. `idf.py` on PATH (or IDF_PATH set).
 set -euo pipefail
