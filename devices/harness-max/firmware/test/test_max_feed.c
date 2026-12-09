@@ -928,6 +928,70 @@ static void test_page_talk(void)
     CHECK(!max_feed_goto(&s_feed, "c") && !strcmp(s_feed.page_agent, "b"));
 }
 
+// ---- M4: the Done recap's scroll (frame 07) ---------------------------------------------------------------
+
+// a, b and c listed, a's turn done with a recap, and a's page open.
+static void recap_open(void)
+{
+    fresh();
+    max_feed_turn(&s_feed, "a", "started", "", 0, 2000);
+    max_feed_summary(&s_feed, "a", "", "One. Two. Three. Four. Five. Six. Seven. Eight. Nine. Ten.", NULL, false, 3000);
+    CHECK(max_feed_open(&s_feed, "a"));
+    CHECK(screen().kind == MAX_SCREEN_AGENT && screen().recap_scroll == 0);
+}
+
+// The scroll moves in whole rows of 48 px from where the drag began, held to 0..rows - 4, on the page's own agent.
+static void test_recap_drag(void)
+{
+    recap_open();
+    CHECK(!max_feed_recap_drag(&s_feed, "b", true, 96, 10));
+    CHECK(screen().recap_scroll == 0);
+    CHECK(max_feed_recap_drag(&s_feed, "a", true, 96, 10));
+    CHECK(screen().recap_scroll == 2);
+    CHECK(!max_feed_recap_drag(&s_feed, "a", false, 100, 10));   // still two rows from the start
+    CHECK(max_feed_recap_drag(&s_feed, "a", false, 48 * 20, 10));
+    CHECK(screen().recap_scroll == 6);
+    CHECK(max_feed_recap_drag(&s_feed, "a", true, -144, 10));   // a new drag starts from 6
+    CHECK(screen().recap_scroll == 3);
+    CHECK(max_feed_recap_drag(&s_feed, "a", false, -999, 10));
+    CHECK(screen().recap_scroll == 0);
+    CHECK(!max_feed_recap_drag(&s_feed, "a", true, 96, 4));   // four rows fit: nothing to scroll
+    CHECK(screen().recap_scroll == 0);
+}
+
+// a's page scrolled two rows down.
+static void recap_scrolled(void)
+{
+    recap_open();
+    CHECK(max_feed_recap_drag(&s_feed, "a", true, 96, 10));
+    CHECK(screen().recap_scroll == 2);
+}
+
+// A new recap, a new turn or another page starts the box at its top.
+static void test_recap_scroll_resets(void)
+{
+    recap_scrolled();
+    max_feed_summary(&s_feed, "a", "", "Another recap.", NULL, false, 4000);
+    CHECK(screen().recap_scroll == 0);
+
+    recap_scrolled();
+    max_feed_turn(&s_feed, "a", "started", "", 0, 4000);
+    CHECK(screen().recap_scroll == 0);
+
+    recap_scrolled();
+    CHECK(!strcmp(step(+1), "b"));
+    CHECK(screen().recap_scroll == 0);
+
+    recap_scrolled();
+    CHECK(max_feed_goto(&s_feed, "c"));
+    CHECK(screen().recap_scroll == 0);
+
+    recap_scrolled();
+    max_feed_back(&s_feed);
+    CHECK(max_feed_open(&s_feed, "a"));
+    CHECK(screen().recap_scroll == 0);
+}
+
 // ---- M3: the Needs you card through pod_card.c (spec Part (b)); each case is named after the Pro case it ports --
 
 static ht_need_t need_(const char *id, const char *agent, uint8_t kind, uint8_t act, bool take)
@@ -2502,6 +2566,8 @@ int main(void)
     test_page_link();
     test_why_not_talk();
     test_page_talk();
+    test_recap_drag();
+    test_recap_scroll_resets();
     test_card_letter_geometry();
     test_card_take_and_guards();
     test_card_ring_returns_true();

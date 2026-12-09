@@ -1265,7 +1265,8 @@ static void test_page_done(void)
 
     const ht_run_t *name = text_at(&mx_sb_52, "flaky-e2e", 560, 40);
     CHECK(name != NULL && name->fg == ht_rgb(INK));
-    check_chip_at(name->x + name->w + 28, 40 + (mx_sb_52.height - 60) / 2, DONE, 0x000000, "Done " MID " 2m ago");
+    // Frame 07's chip: the Done ink on #06231a.
+    check_chip_at(name->x + name->w + 28, 40 + (mx_sb_52.height - 60) / 2, DONE, 0x06231A, "Done " MID " 2m ago");
 
     const ht_run_t *rows[5];
     CHECK(runs_of(&mx_rg_36, rows, 5) == 4);
@@ -1277,8 +1278,9 @@ static void test_page_done(void)
     snprintf(joined, sizeof joined, "%s %s", rows[0]->text, rows[1]->text);
     CHECK(!strcmp(joined, lines[0]));   // a long line wraps on a word
     CHECK(!strcmp(rows[2]->text, "Second line."));
-    // Three more lines follow the fourth row: it ends with dots.
-    CHECK(!strncmp(rows[3]->text, "Third line.", 11) && ends_with_dots(rows[3]->text));
+    // Three more lines follow the fourth row, and it gets no dots: the recap scrolls to them.
+    CHECK(!strcmp(rows[3]->text, "Third line."));
+    CHECK(hits.recap_rows == 7);
     const ht_run_t *clock[1];
     CHECK(runs_of(&mx_sb_112, clock, 1) == 0);
     check_tap_to_talk(true);
@@ -1291,6 +1293,125 @@ static void test_page_done(void)
     CHECK(runs_of(&mx_rg_36, rows, 5) == 2);
     CHECK(!strcmp(rows[0]->text, "Fixed the flaky login test."));
     CHECK(!strncmp(rows[1]->text, "Second line.", 12) && ends_with_dots(rows[1]->text));
+}
+
+static void page_chip_is(uint32_t secs, const char *want)
+{
+    m.agents[0].act_ms = NOW - secs * 1000;
+    char out[128];
+    max_view_page_chip_text(&sc, NOW, out, sizeof out);
+    if (strcmp(out, want)) fprintf(stderr, "page chip at %us: \"%s\", want \"%s\"\n", (unsigned)secs, out, want);
+    CHECK(!strcmp(out, want));
+}
+
+// Frame 07: the Done page's chip names the turn's age from its first second; every other page reads as its cell.
+static void test_page_chip_texts(void)
+{
+    fresh();
+    pod_agent_t *d = agent(0, "flaky-e2e", "claude", POD_DONE);
+    d->has_act = true;
+    page(d, MAX_STATE_DONE, NULL, MAX_STATE_RESTING);
+    page_chip_is(0, "Done " MID " now");
+    page_chip_is(59, "Done " MID " now");
+    page_chip_is(60, "Done " MID " 1m ago");
+    page_chip_is(3540, "Done " MID " 59m ago");
+    page_chip_is(3600, "Done " MID " 1h ago");
+    page_chip_is(86400, "Done " MID " 1d ago");
+    // "now" turns to "1m ago" 30 s after a turn done 30 s ago.
+    d->act_ms = NOW - 30000;
+    CHECK(draw_page_at(NOW) <= 30000);
+
+    pod_agent_t *f = agent(0, "migrate-db", "codex", POD_IDLE);
+    f->failed = true;
+    f->has_act = true;
+    page(f, MAX_STATE_FAILED, NULL, MAX_STATE_RESTING);
+    page_chip_is(30, "Failed");
+}
+
+// A Done agent with the recap "Line 1." to "Line 10.", one row each, its page open.
+static pod_agent_t *ten_lines(void)
+{
+    fresh();
+    pod_agent_t *d = agent(0, "flaky-e2e", "claude", POD_DONE);
+    d->has_act = true;
+    d->act_ms = NOW - 120000;
+    char text[10][16];
+    const char *lines[10];
+    for (int i = 0; i < 10; i++) {
+        snprintf(text[i], sizeof text[i], "Line %d.", i + 1);
+        lines[i] = text[i];
+    }
+    recap_n(d, 10, lines);
+    page(d, MAX_STATE_DONE, NULL, MAX_STATE_RESTING);
+    return d;
+}
+
+// The four rows drawn are "Line <first>." on, at x 560 and 48 px apart from y 140; none ends in dots but the fourth
+// when `dots_last` is set.
+static void check_recap_rows(int first, bool dots_last)
+{
+    const ht_run_t *rows[5];
+    CHECK(runs_of(&mx_rg_36, rows, 5) == 4);
+    for (int k = 0; k < 4; k++) {
+        char want[16];
+        snprintf(want, sizeof want, "Line %d.", first + k);
+        CHECK(rows[k]->x == 560 && rows[k]->y == 140 + 48 * k);
+        if (k == 3 && dots_last) CHECK(!strncmp(rows[k]->text, want, strlen(want)) && ends_with_dots(rows[k]->text));
+        else CHECK(!strcmp(rows[k]->text, want));
+    }
+}
+
+// The recap scrolls by whole rows; only the last stored row of a recap the model cut ends with dots, and only while it
+// is drawn.
+static void test_recap_scrolls(void)
+{
+    pod_agent_t *d = ten_lines();
+    sc.recap_scroll = 3;
+    draw_page_at(NOW);
+    check_recap_rows(4, false);
+    CHECK(hits.recap_rows == 10);
+
+    d->recap_cut = true;
+    sc.recap_scroll = 6;
+    draw_page_at(NOW);
+    check_recap_rows(7, true);
+    sc.recap_scroll = 0;
+    draw_page_at(NOW);
+    check_recap_rows(1, false);
+}
+
+// A scroll past the end (a stale one, after a shorter recap) shows the last four rows, never blank ones.
+static void test_recap_scroll_clamps(void)
+{
+    ten_lines();
+    sc.recap_scroll = 99;
+    draw_page_at(NOW);
+    check_recap_rows(7, false);
+}
+
+// A vertical drag scrolls the text box of a recap longer than four rows, and nothing else.
+static void test_recap_touch(void)
+{
+    ten_lines();
+    draw_page_at(NOW);
+    const max_touch_t t = max_view_touch(&hits, 600, 200);
+    CHECK(t.hit != NULL && t.hit->kind == MAX_HIT_PAGE && t.drag_ok);
+    CHECK(!max_view_touch(&hits, 600, 400).drag_ok);    // the hint row
+    CHECK(!max_view_touch(&hits, 1720, 200).drag_ok);   // right of the box, still the page
+
+    recap_n(&m.agents[0], 3, (const char *const[]){"Line 1.", "Line 2.", "Line 3."});
+    draw_page_at(NOW);
+    CHECK(hits.recap_rows == 3);
+    for (int y = 0; y < 480; y += 40)
+        for (int x = 0; x < 1920; x += 40) CHECK(!max_view_touch(&hits, x, y).drag_ok);
+
+    // A page that is not Done holds no recap rows, though the last frame did.
+    ten_lines();
+    draw_page_at(NOW);
+    CHECK(hits.recap_rows == 10);
+    sc.cell_state[0] = MAX_STATE_RESTING;
+    draw_page_at(NOW);
+    CHECK(hits.recap_rows == 0 && !max_view_touch(&hits, 600, 200).drag_ok);
 }
 
 static void test_page_needs(void)
@@ -3484,6 +3605,10 @@ int main(void)
     test_page_working_no_verb_no_steps();
     test_page_steps_fit();
     test_page_done();
+    test_page_chip_texts();
+    test_recap_scrolls();
+    test_recap_scroll_clamps();
+    test_recap_touch();
     test_page_needs();
     test_long_word_after_the_first_shows();
     test_page_resting();
