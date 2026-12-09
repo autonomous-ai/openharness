@@ -149,7 +149,12 @@ static void step(void)
 static void result(bool ok, const char *text)
 {
     const bool open = pro_voice_open();
-    if (open) pro_voice_close();
+    if (open) {
+        lock();
+        max_talk_result_arriving(&T);
+        unlock();
+        pro_voice_close();
+    }
     if (AFTER_CLOSE) AFTER_CLOSE();
     lock();
     max_talk_result(&T, open, ok, text, now);
@@ -498,8 +503,8 @@ static void next_talk_refused(void)
     CHECK(notice_is("Can't talk right now"));
 }
 
-// 17. The daemon refuses the clip, and a render step lands between the reply's close and its lock: the step finds the
-// voice closed and takes Talk down, and the refusal's words still show. Also while the mic is still open.
+// 17. The daemon refuses the clip, and a render step lands between the reply's close and its lock: the step leaves Talk
+// to the reply, which takes it down, and the refusal's words show. Also while the mic is still open.
 static void error_after_a_step(void)
 {
     fresh();
@@ -563,7 +568,13 @@ static void feed_talk_tap(bool close)
 static void feed_result(bool ok, const char *text)
 {
     const bool open = pro_voice_open();
-    if (open) pro_voice_close();
+    if (open) {
+        lock();
+        max_talk_result_arriving(&F.talk);
+        unlock();
+        pro_voice_close();
+    }
+    if (AFTER_CLOSE) AFTER_CLOSE();
     lock();
     max_feed_voice_result(&F, open, ok, text, now);
     unlock();
@@ -658,6 +669,63 @@ static void card_reply_cap_needs_off(void)
     CHECK(!pro_voice_open() && F.talk.phase == MAX_TALK_IDLE && REC.cancels == 0 && REC.aborts == 0);
 }
 
+static void feed_step_10ms(void)
+{
+    now += 10;
+    feed_step();
+}
+
+// A card's Reply sent, then its result with a render step between the result's close and its lock, as on the Pro
+// (#4943). The step leaves the Reply to the result, which ends it with no Talk notice.
+static void card_reply_result_after_a_step(bool ok, const char *text)
+{
+    card_reply_listening();
+    feed_talk_tap(false);
+    sender_done();
+    now += 1000;
+    AFTER_CLOSE = feed_step_10ms;
+    feed_result(ok, text);
+    AFTER_CLOSE = NULL;
+    CHECK(!F.card.replying && F.talk.phase == MAX_TALK_IDLE && !pro_voice_open());
+    CHECK(max_talk_notice_now(&F.talk, now) == NULL && REC.cancels == 0);
+}
+
+// 20. A Reply's words reached the agent, and a step lands before the result's lock: the agent's page, the card closed.
+static void card_reply_reached_after_a_step(void)
+{
+    card_reply_result_after_a_step(true, "a1");
+    max_screen_t sc;
+    max_feed_screen(&F, &sc);
+    CHECK(sc.kind == MAX_SCREEN_AGENT && strcmp(F.page_agent, "a1") == 0 && !F.card.up);
+}
+
+// 21. A Reply refused, and a step lands before the result's lock: "Didn't catch that" reads Again on the card, other
+// words stand on its line. Nothing stays held off after it: the next Reply, whose voice closes with no result, still
+// ends at the next step.
+static void card_reply_refused_after_a_step(void)
+{
+    card_reply_result_after_a_step(false, "Didn't catch that");
+    max_screen_t sc;
+    max_feed_screen(&F, &sc);
+    CHECK(sc.kind == MAX_SCREEN_CARD && F.card.up && strcmp(M.needs.again, "c1") == 0 && !M.needs.line_id[0]);
+
+    card_reply_result_after_a_step(false, "Agent is busy");
+    max_feed_screen(&F, &sc);
+    CHECK(sc.kind == MAX_SCREEN_CARD && F.card.up && strcmp(M.needs.again, "c1") != 0);
+    CHECK(strcmp(M.needs.line_id, "c1") == 0 && strcmp(M.needs.line, "Agent is busy") == 0);
+
+    now += 700;
+    CHECK(reply_tap("c1") == MAX_TALK_DO_BEGIN && F.card.replying);
+    REC.mic_tried = true;   // the capture task opens the mic
+    now += 100;
+    feed_step();
+    CHECK(F.talk.phase == MAX_TALK_LISTENING);
+    pro_voice_close();   // the voice ends with no result to come
+    now += 100;
+    feed_step();
+    CHECK(F.card.up && !F.card.replying && F.talk.phase == MAX_TALK_IDLE);
+}
+
 int main(void)
 {
     snprintf(A1.id, sizeof A1.id, "a1");
@@ -682,6 +750,8 @@ int main(void)
     error_after_a_step();
     card_reply_reached();
     card_reply_cap_needs_off();
+    card_reply_reached_after_a_step();
+    card_reply_refused_after_a_step();
     printf("test_max_talk_voice: %d checks passed\n", checks);
     return 0;
 }

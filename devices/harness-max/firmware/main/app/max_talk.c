@@ -81,13 +81,18 @@ max_talk_do_t max_talk_tap(max_talk_t *t, bool on_close, bool start_pending, uin
 
 max_talk_do_t max_talk_tick(max_talk_t *t, const max_voice_t *v, uint32_t now_ms)
 {
+    // A reply is closing the voice outside the lock and ends Talk (and a Reply) itself once it has the lock, so the
+    // whole step waits for it: the voice gone or the silence rule would end them first and leave the reply nobody to
+    // answer, the orphan rule would abort the voice the reply closes, and the rest (the mic opening, the cap's send,
+    // the wave) is for a Talk the reply ends.
+    if (t->result_arriving) return MAX_TALK_DO_NOTHING;
     // A voice open with no Talk on the glass is a cross-task race: ended, as the Pro's tick does. A begin in flight
     // owns the voice it is opening, and a clip already sent (the cap's, as needs off took its Reply down) waits for
     // its reply, as the Pro's orphan rule leaves it.
     if (t->phase == MAX_TALK_IDLE)
         return v->open && !v->waiting && !t->begin_pending ? MAX_TALK_DO_CANCEL : MAX_TALK_DO_NOTHING;
-    // The voice is over. pro_voice_tick's notice already said why, or the reply that closed it says why once it has
-    // the lock, so nothing is added here.
+    // The voice is over. pro_voice_tick's notice already said why, and a reply that read the voice open just before
+    // still says its own once it has the lock (voice_gone), so nothing is added here.
     if (!v->open && !t->begin_pending) {
         t->phase = MAX_TALK_IDLE;
         t->voice_gone = true;
@@ -121,10 +126,14 @@ max_talk_do_t max_talk_tick(max_talk_t *t, const max_voice_t *v, uint32_t now_ms
     return MAX_TALK_DO_NOTHING;
 }
 
+void max_talk_result_arriving(max_talk_t *t) { t->result_arriving = true; }
+
 void max_talk_result(max_talk_t *t, bool voice_was_open, bool ok, const char *text, uint32_t now_ms)
 {
+    t->result_arriving = false;   // first: no path out of here leaves a step held off
     // Nobody waits for it: the close, the 65 s notice or the link already ended it (Talk idle: also when the close ran
-    // between the cable task's pro_voice_open() and this), unless a step took Talk down for the voice this reply closed.
+    // between the cable task's pro_voice_open() and this), unless a step took Talk down for a voice pro_voice_tick
+    // closed after this reply read it open (the reply's own close holds the step off).
     if (!voice_was_open || (t->phase == MAX_TALK_IDLE && !t->voice_gone)) return;
     t->phase = MAX_TALK_IDLE;      // begin_pending stays: a begin in flight clears its own
     t->voice_gone = false;         // its words, once

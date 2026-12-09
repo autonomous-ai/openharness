@@ -1,7 +1,7 @@
 // Talk's rules (main/app/max_talk.c), alone: the start and a refused one, the mic opening, the silence rule before and
-// after speech, send and cancel, the reply, orphans, a lost link, the wave, the clock and the notice, also across the
-// millisecond counter's wrap, and a card's Reply. test_max_talk_voice.c runs the same rules over the Pro's real
-// pro_voice.c.
+// after speech, send and cancel, the reply and one on its way, orphans, a lost link, the wave, the clock and the
+// notice, also across the millisecond counter's wrap, and a card's Reply. test_max_talk_voice.c runs the same rules
+// over the Pro's real pro_voice.c.
 // Built alone: cc ... -I main/app -I <pro>/main -I <pro>/main/pod main/app/max_talk.c <pro>/main/pod/pod_model.c
 //              <pro>/main/pod/needs.c this.
 #include <stdint.h>
@@ -227,8 +227,8 @@ static void test_result(void)
     max_talk_result(&t, true, false, "Agent is busy", 3200);
     CHECK(t.phase == MAX_TALK_IDLE && t.vfail == 0 && max_talk_notice_now(&t, 3200) == NULL);
 
-    // The reply closed the voice, and a step found it closed before the reply took the lock: Talk is down, and the
-    // reply's words still show.
+    // The cable task read the voice open, then pro_voice_tick closed it and a step found it closed, all before the
+    // reply marked itself arriving: Talk is down, and the reply's words still show.
     const max_voice_t closed = {0};
     listening(&t, 1000);
     CHECK(max_talk_tap(&t, false, false, 3000) == MAX_TALK_DO_SEND);
@@ -238,6 +238,44 @@ static void test_result(void)
     // Its words, once: the same reply cannot land twice, but a stray one after it shows nothing.
     max_talk_result(&t, true, false, "Voice failed", 3300);
     CHECK(t.vfail == 1 && notice_is(&t, 3300, "Agent is busy"));
+}
+
+// A reply on its way (#4943): marked before its pro_voice_close, the step moves nothing until max_talk_result clears
+// the mark. Not the silence rule, the cap's send, the wave or the voice gone for the Talk the reply ends, nor the
+// orphan rule for the voice it closes. Every result clears it, a dropped one too: the next step judges again.
+static void test_result_arriving(void)
+{
+    max_talk_t t;
+    const max_voice_t loud = {.open = true, .level = 3};
+    const max_voice_t sent = {.open = true, .waiting = true};
+    listening(&t, 1000);
+    max_talk_result_arriving(&t);
+    CHECK(max_talk_tick(&t, &loud, 1000 + 100) == MAX_TALK_DO_NOTHING && max_talk_bar(&t, 0) == 0);
+    CHECK(max_talk_tick(&t, &OPEN, 1000 + MAX_TALK_SILENCE_MS) == MAX_TALK_DO_NOTHING);
+    CHECK(max_talk_tick(&t, &sent, 1000 + 600000) == MAX_TALK_DO_NOTHING);
+    CHECK(max_talk_tick(&t, &CLOSED, 1000 + 600010) == MAX_TALK_DO_NOTHING);
+    CHECK(t.phase == MAX_TALK_LISTENING && !t.voice_gone && t.silent == 0 && t.sent == 0);
+    max_talk_result(&t, true, false, "Agent is busy", 1000 + 600020);
+    CHECK(t.phase == MAX_TALK_IDLE && !t.result_arriving && t.vfail == 1);
+    CHECK(notice_is(&t, 1000 + 600020, "Agent is busy"));
+    CHECK(max_talk_tick(&t, &OPEN, 1000 + 600030) == MAX_TALK_DO_CANCEL);
+
+    // Reached while sending.
+    listening(&t, 1000);
+    CHECK(max_talk_tap(&t, false, false, 3000) == MAX_TALK_DO_SEND);
+    max_talk_result_arriving(&t);
+    CHECK(max_talk_tick(&t, &CLOSED, 3100) == MAX_TALK_DO_NOTHING && t.phase == MAX_TALK_SENDING);
+    max_talk_result(&t, true, true, "a1", 3200);
+    CHECK(t.phase == MAX_TALK_IDLE && !t.result_arriving && t.vfail == 0 && max_talk_notice_now(&t, 3200) == NULL);
+    CHECK(max_talk_tick(&t, &OPEN, 3300) == MAX_TALK_DO_CANCEL);
+
+    // For a voice with no Talk up (needs off took its Reply down): no orphan's cancel, and nobody waits for it.
+    memset(&t, 0, sizeof t);
+    max_talk_result_arriving(&t);
+    CHECK(max_talk_tick(&t, &OPEN, 4000) == MAX_TALK_DO_NOTHING);
+    max_talk_result(&t, true, false, "Agent is busy", 4100);
+    CHECK(t.phase == MAX_TALK_IDLE && !t.result_arriving && t.vfail == 0 && max_talk_notice_now(&t, 4100) == NULL);
+    CHECK(max_talk_tick(&t, &OPEN, 4200) == MAX_TALK_DO_CANCEL);
 }
 
 // pro_voice_tick's notice (pro_app_notice): shown 3 s; the step that finds the voice closed takes Talk down.
@@ -399,6 +437,7 @@ int main(void)
     test_send();
     test_cap();
     test_result();
+    test_result_arriving();
     test_notice();
     test_orphan();
     test_link_lost();

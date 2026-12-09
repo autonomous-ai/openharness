@@ -274,7 +274,14 @@ void pro_app_note_update(void)
 void pro_app_voice_result(int kind, const char *text)
 {
     const bool open = pro_voice_open();
-    if (open) pro_voice_close();   // ends the state, or the next start is refused
+    if (open) {
+        // Before the close, as the Pro's s_result_arriving (#4943): a render step between the close and the lock
+        // below would see Talk or a Reply with no voice and end it, and this result would find neither.
+        lock();
+        max_talk_result_arriving(&s_feed.talk);
+        unlock();
+        pro_voice_close();   // ends the state, or the next start is refused
+    }
     lock();
     max_feed_voice_result(&s_feed, open, kind == PRO_VOICE_OK, text, now_ms());
     unlock();
