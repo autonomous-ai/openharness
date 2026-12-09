@@ -659,6 +659,50 @@ describe('owner authority and read-only observation', () => {
       } finally { stop.mockRestore() }
     })
 
+    // A switch to Can view reaches a write guest at once (`WRITE_REMOVED`). A switch to Can control reached the guest's
+    // windows only through the account's notice, which the guest's daemon spreads over 10 s: 7 to 12 s by hand (#5035).
+    it('tells a guest\'s open windows once its switch to Can control is published, and nobody else', async () => {
+      await invite(['ken@example.com', 'diego@example.com'])
+      const ken = await connect(), kenAgain = await connect('ken@example.com', 'observer:ken-2'),
+        diego = await connect('diego@example.com', 'observer:diego')
+      let answer!: () => void
+      const publishing = new Promise<void>(started => publish.mockImplementationOnce(() => new Promise(resolve => {
+        answer = () => resolve({ status: 200, body: {} }); started()
+      })))
+      const switching = write()
+      await publishing
+      // Not before the backend lists it: the guest's relay reads the share again on this word.
+      expect(read(ken)).toEqual([])
+      answer()
+      await switching
+      for (const client of [ken, kenAgain]) expect(read(client)).toEqual([{ type: 'observer_share_changed', payload: {} }])
+      expect(read(diego)).toEqual([])
+      expect(measure.mock.calls).toEqual([['write_granted_told'], ['write_granted_told']])
+    })
+
+    it('tells nothing of a switch to Can control the backend does not list, or a switch back to read overtook', async () => {
+      await invite()
+      const ken = await connect()
+      // Not published: retried later.
+      publish.mockResolvedValueOnce({ status: 503, body: {} })
+      await write()
+      // Refused, as by a backend from before #5035.
+      publish.mockResolvedValueOnce({ status: 400, body: { error: { message: 'Unrecognized key: permission' } } })
+      await write()
+      let answer!: () => void
+      const publishing = new Promise<void>(started => publish.mockImplementationOnce(() => new Promise(resolve => {
+        answer = () => resolve({ status: 200, body: {} }); started()
+      })))
+      const switching = write()
+      await publishing
+      const back = owner.manage('harness_share_invite', { agentId: 'agent', emails: ['ken@example.com'], permission: 'read' })
+      answer()
+      await switching
+      await back
+      expect(read(ken)).toEqual([])
+      expect(measure.mock.calls).not.toContainEqual(['write_granted_told'])
+    })
+
     it('keeps read guests off the tool connection', async () => {
       await invite()
       const ken = await connect()

@@ -386,6 +386,63 @@ describe('recipient relay', () => {
       expect(sent().map(({ frame }) => frame.type)).toEqual(['binary'])
     })
 
+    // The owner's word that the invitation is Can control now (owner.ts `tellWritable`, #5035): the window hears it at
+    // once, as it hears WRITE_REMOVED, and not after the account's notice, which this daemon spreads over 10 s.
+    const changed = (ws: any, owner: { cipher: { seal(frame: unknown): unknown } }) =>
+      frame(ws, 'observer_frame', owner.cipher.seal({ type: 'observer_share_changed', payload: {} }))
+    it('reads the share again at once when the owner says it changed, and tells the window once it says write', async () => {
+      const { ws, owner } = await ready()
+      invitedToWrite()
+      sink.sendFrame.mockClear()
+      changed(ws, owner)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(discover).toHaveBeenCalledTimes(2)
+      expect(sink.sendFrame.mock.calls).toEqual([[{ type: 'observer_share_changed', payload: {} }]])
+      // The window opens again on the list just read, and types.
+      sink.sendFrame.mockClear();
+      (await ready()).session.detach()
+      expect(discover).toHaveBeenCalledTimes(2)
+      expect(sink.sendFrame).toHaveBeenCalledWith({ type: 'connected', payload: { machineId: 'machine', e2ee: false, readOnly: false } })
+    })
+
+    it('tells the window nothing while the list says read, and reads it once a window', async () => {
+      const { ws, owner } = await ready()
+      sink.sendFrame.mockClear()
+      changed(ws, owner)
+      changed(ws, owner)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(discover).toHaveBeenCalledTimes(2)
+      expect(sink.sendFrame).not.toHaveBeenCalled()
+    })
+
+    it('reads nothing for a window that types, or whose owner does not say it reads input', async () => {
+      invitedToWrite()
+      const typing = await ready(), older = await ready({})
+      sink.sendFrame.mockClear()
+      for (const { ws, owner } of [typing, older]) changed(ws, owner)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(discover).toHaveBeenCalledOnce()
+      expect(sink.sendFrame).not.toHaveBeenCalled()
+    })
+
+    it('tells nothing when the list cannot be read, or once the window closed', async () => {
+      const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+      try {
+        const first = await ready(), second = await ready()
+        invitedToWrite()
+        discover.mockRejectedValueOnce(new Error('Shared harnesses are temporarily unavailable.'))
+        sink.sendFrame.mockClear()
+        changed(first.ws, first.owner)
+        await vi.advanceTimersByTimeAsync(0)
+        expect(log).toHaveBeenCalledWith('[sharing] a share its owner changed could not be read again')
+        changed(second.ws, second.owner)
+        second.session.detach()
+        await vi.advanceTimersByTimeAsync(0)
+        expect(discover).toHaveBeenCalledTimes(3)
+        expect(sink.sendFrame).not.toHaveBeenCalled()
+      } finally { log.mockRestore() }
+    })
+
     // Review Focus 1 of the plan: key repeat, acks (up to one per 16 ms), resizing and more together can pass the
     // server's 120 messages a second, and the server then closes the guest.
     it('paces a burst under the server\'s bound', async () => {

@@ -113,12 +113,16 @@ describe.skipIf(!process.env.HARNESS_E2E_SERVICES_DIR)('share with write permiss
     expect(after).not.toContain('second-no')
     guest.close(); second.close()
 
-    // 6. Switched back to Can control: a new window of Bob's connects writable.
+    // 6. Switched back to Can control: Bob's window, open and read since the switch to read, is told at once, as a switch
+    // to read reaches him at once, and not after the account's notice, which Bob's daemon spreads over 10 s (#5035). The
+    // window it opens then types.
+    const watcher = await LocalClient.connect(B.daemon, { tcp: true, machineId: A.machineId, shareId: share.id })
+    expect(watcher.frames.find(f => f.type === 'connected')?.payload?.readOnly).toBe(true)
+    const told = watcher.next(f => f.type === 'observer_share_changed', 5_000, 'observer_share_changed')
     await A.client.request('harness_share_invite', { agentId, emails: [bob.email], permission: 'write' })
-    await until('bob\'s new window to connect writable', async () => {
-      const again = await LocalClient.connect(B.daemon, { tcp: true, machineId: A.machineId, shareId: share.id })
-      again.close()
-      return again.frames.find(f => f.type === 'connected')?.payload?.readOnly === false
-    }, 60_000, 500)
+    await told
+    const again = await LocalClient.connect(B.daemon, { tcp: true, machineId: A.machineId, shareId: share.id })
+    expect(again.frames.find(f => f.type === 'connected')?.payload?.readOnly).toBe(false)
+    watcher.close(); again.close()
   }, 300_000)
 })
