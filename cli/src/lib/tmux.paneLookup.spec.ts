@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 // `tmux display-message` as each version and failure answers it, for a pane that dropped out of
 // `tmux list-panes` — the question the reconciler asks before it counts a pane as missing.
@@ -17,6 +17,12 @@ vi.mock('child_process', async (real) => {
 const { lookupPaneEngineProcess } = await import('./paneEngineProcess.js')
 const { TmuxBackend } = await import('./tmuxBackend.js')
 const lookup = (pane: string) => lookupPaneEngineProcess(new TmuxBackend(), { backend: 'tmux', paneId: pane }, 'claude')
+
+beforeEach(() => {
+  // The engine lookup reads PATH: never the worker's, whose folders decide what engineBin.ts covers (#4983).
+  vi.stubEnv('PATH', '')
+})
+afterEach(() => { vi.unstubAllEnvs() })
 
 describe('asking tmux for a pane that is not in its list', () => {
   afterEach(() => { answer.err = null; answer.stdout = ''; answer.stderr = '' })
