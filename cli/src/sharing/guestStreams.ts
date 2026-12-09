@@ -8,6 +8,7 @@
  * a request id tagged per guest; a frame or keystroke reaches the core only for a stream that guest opened here; and
  * each answer goes back by the stream it names, or, for an open's or a capability's answer, by its tagged request id.
  */
+import { AgentClientError } from '../agentClient/daemon.js'
 import type { ControlEnd } from './controlHistory.js'
 import type { ShareToolLink, ToolLinkHandlers } from './toolLink.js'
 import { decodeTerminalLocal, TerminalBinaryKind } from '../lib/terminalBinary.js'
@@ -16,8 +17,9 @@ import { clientDescriptorFrom } from '../lib/terminalStreamManager.js'
 type Payload = Record<string, unknown>
 type Link = Pick<ShareToolLink, 'send' | 'sendBinary' | 'close'>
 
+/** Fixed words, each a log line of Share's own process: the tool connection's failure by its code, never its words. */
 export type ShareMeasure = 'write_stream_opened' | 'guest_takeover' | 'input_refused_read'
-  | 'input_refused_outer' | 'input_refused_agent' | 'revoke_closed_control'
+  | 'input_refused_outer' | 'input_refused_agent' | 'revoke_closed_control' | `tool_link_failed ${string}` | 'tool_link_lost'
 export type GuestControl = { connId: string; held: true } | { connId: string; held: false; end: ControlEnd; by?: string }
 export interface GuestStreamsDeps {
   connect(handlers: ToolLinkHandlers): Promise<Link>
@@ -190,7 +192,11 @@ export class GuestStreams {
       frame: (type, payload) => this.heard(type, payload),
       binary: (bytes) => this.output(bytes),
       closed: (reason) => this.lost(reason),
-    }).then((link) => { this.live = link; return link }).finally(() => { this.connecting = null })
+    }).then((link) => { this.live = link; return link }, (error: unknown) => {
+      // Its words name the data folder: only the code is said, once for every frame that waited on it.
+      this.deps.measure(`tool_link_failed ${error instanceof AgentClientError ? error.code : 'UNKNOWN'}`)
+      throw error
+    }).finally(() => { this.connecting = null })
     return this.connecting
   }
 
@@ -248,6 +254,7 @@ export class GuestStreams {
   /** The tool connection is gone (the core restarted): every stream is told, as the core would have, and the next
    *  frame opens a new connection. */
   private lost(reason: string): void {
+    this.deps.measure('tool_link_lost')
     this.live = null
     for (const [streamId, stream] of this.streams) this.deps.toGuest(stream.connId, 'terminal_closed', { streamId, reason })
     for (const [tagged, request] of this.requests) this.fail(tagged, request)
