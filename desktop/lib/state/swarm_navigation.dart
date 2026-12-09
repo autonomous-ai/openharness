@@ -1016,24 +1016,17 @@ Future<bool> _activateSwarmSearchSelection(
         .where((tab) => tab.id == destinationSwarmId)
         .firstOrNull;
     if (placement == HarnessPlacement.currentTab) {
-      if (target == null || target.isUtility || target.isOrchestrator) {
-        return false;
-      }
-      final existing = target.panes.any(
-        (pane) => pane.machineId == machineId && pane.agentId == agentId,
-      );
-      if (!existing && target.panes.length >= AppNotifier.maxPanes) {
+      if (target == null ||
+          target.isUtility ||
+          target.isOrchestrator ||
+          !_takesHarness(app, target, machineId, agentId)) {
         return false;
       }
     }
     await _resumeStoppedDestination(app, destination);
     if (placement == HarnessPlacement.currentTab) {
       if (!app.swarms.contains(target) ||
-          (target!.panes.length >= AppNotifier.maxPanes &&
-              !target.panes.any(
-                (pane) =>
-                    pane.machineId == machineId && pane.agentId == agentId,
-              ))) {
+          !_takesHarness(app, target!, machineId, agentId)) {
         return false;
       }
     } else {
@@ -1143,13 +1136,29 @@ Future<bool> _activateSwarmSearchSelection(
     final live = swarmDestinations(app)
         .where((e) => e.id == destination.id)
         .firstOrNull;
-    if (live == null) return false;
-    await _resumeStoppedDestination(app, live);
-    if (!app.swarms.any((s) => s.id == destinationSwarmId) ||
-        (split != null && !app.isPaneSplitCurrent(split))) {
+    if (live == null ||
+        !_takesHarness(
+          app,
+          app.swarms.singleWhere((s) => s.id == destinationSwarmId),
+          destination.machineId!,
+          destination.agentId!,
+        )) {
       return false;
     }
-    final target = app.swarms.singleWhere((s) => s.id == destinationSwarmId);
+    await _resumeStoppedDestination(app, live);
+    final target = app.swarms
+        .where((s) => s.id == destinationSwarmId)
+        .firstOrNull;
+    if (target == null ||
+        (split != null && !app.isPaneSplitCurrent(split)) ||
+        !_takesHarness(
+          app,
+          target,
+          destination.machineId!,
+          destination.agentId!,
+        )) {
+      return false;
+    }
     final targetId = target.id;
     await _attachSearchHarness(
       app,
@@ -1227,6 +1236,21 @@ bool _fits(AppNotifier app, Swarm target, int count, bool separateTab) =>
     separateTab
     ? count <= app.harnessRoom(null)
     : app.takesHarnesses(target, count);
+
+/// Whether [target] takes the harness [agentId]: it shows it already, or it
+/// has room for one more ([AppNotifier.takesHarnesses], which tells the
+/// person when it has not). Asked before a stopped harness is resumed, so
+/// none is resumed for a tab that cannot show it, and again after.
+bool _takesHarness(
+  AppNotifier app,
+  Swarm target,
+  String machineId,
+  String agentId,
+) =>
+    target.panes.any(
+      (pane) => pane.machineId == machineId && pane.agentId == agentId,
+    ) ||
+    app.takesHarnesses(target, 1);
 
 bool canOpenSwarmGroup(
   AppNotifier app,
@@ -1760,15 +1784,23 @@ Future<bool> activateSwarmDestination(
   final agent = app.machineStates[destination.machineId]?.agents
       .where((a) => a.id == destination.agentId)
       .firstOrNull;
+  final machineId = destination.machineId!;
+  final agentId = destination.agentId!;
+  final before = app.swarms
+      .where((s) => s.id == destinationSwarmId)
+      .firstOrNull;
   if ((agent?.terminalAvailable != true && agent?.isStopped != true) ||
-      !app.swarms.any((s) => s.id == destinationSwarmId)) {
+      before == null ||
+      !_takesHarness(app, before, machineId, agentId)) {
     return false;
   }
   await _resumeStoppedDestination(app, destination);
   final target = app.swarms
       .where((s) => s.id == destinationSwarmId)
       .firstOrNull;
-  if (target == null) return false;
+  if (target == null || !_takesHarness(app, target, machineId, agentId)) {
+    return false;
+  }
   final targetId = target.id;
   await _attachSearchHarness(
     app,
