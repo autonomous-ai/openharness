@@ -744,15 +744,35 @@ mod windows {
         }
 
         /// Whatever `SystemDrive` this process was given, once [own_system_variables] has run
-        /// `%SystemDrive%` expands to the drive of the computer's Windows folder, and `%SystemRoot%`
-        /// and `%windir%` to that folder.
+        /// `%SystemDrive%` expands to the drive of the computer's Windows folder, and
+        /// `%SystemRoot%` and `%windir%` to that folder. Checked in a process of its own, started
+        /// with another `SystemDrive` to run this test alone: the other tests here set those
+        /// variables in theirs.
         #[test]
         fn system_drive_expands_to_the_windows_folders_drive() {
-            let elsewhere = tempfile::tempdir().unwrap();
-            let elsewhere = elsewhere.path().to_str().unwrap();
-            // SAFETY: on Windows the environment may change while another thread reads it
-            // (`std::env::set_var`).
-            unsafe { std::env::set_var("SystemDrive", elsewhere) };
+            // The file the process of its own writes once every check has held, in a folder whose
+            // path is the `SystemDrive` it is given.
+            const DONE: &str = "HARNESS_PTY_TEST_EXPANDED";
+            let Some(done) = std::env::var_os(DONE) else {
+                let elsewhere = tempfile::tempdir().unwrap();
+                let done = elsewhere.path().join("done");
+                // The test's name as the test binary takes it: its path below the crate.
+                let (_, module) = module_path!().split_once("::").unwrap();
+                let name = format!("{module}::system_drive_expands_to_the_windows_folders_drive");
+                let out = std::process::Command::new(std::env::current_exe().unwrap())
+                    .args(["--exact", &name])
+                    .env("SystemDrive", elsewhere.path())
+                    .env(DONE, &done)
+                    .output()
+                    .unwrap();
+                let said =
+                    String::from_utf8_lossy(&out.stdout) + String::from_utf8_lossy(&out.stderr);
+                assert!(out.status.success(), "{said}");
+                assert!(done.exists(), "the test did not run in a process of its own: {said}");
+                return;
+            };
+            let done = std::path::PathBuf::from(done);
+            let elsewhere = done.parent().unwrap().to_str().unwrap();
             assert_eq!(expanded("%SystemDrive%"), elsewhere);
             assert!(own_system_variables());
             let mut windows = vec![0u16; MAX_PATH_UNITS + 1];
@@ -764,6 +784,7 @@ mod windows {
             assert_eq!(expanded("%SystemDrive%"), windows[..2]);
             assert_eq!(expanded("%SystemRoot%"), windows);
             assert_eq!(expanded("%windir%"), windows);
+            std::fs::write(&done, b"").unwrap();
         }
 
         /// The folder's 8.3 form, asked of the handles it was opened through, is the one Windows
