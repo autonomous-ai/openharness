@@ -185,6 +185,12 @@ test('with no E2E_DIR the TCP window reads nothing', async () => {
   await assert.rejects(connect(b.state, { transport: 'tcp', machine: MACHINE }), { message: 'E2E_DIR is not set' })
 })
 
+test('a transport other than unix or tcp is refused, and TCP hears nothing', async () => {
+  const heard = fake.tcpHeard()
+  await assert.rejects(connect(b.state, { transport: 'TCP', machine: MACHINE }), { message: `transport is 'unix' or 'tcp', not "TCP"` })
+  assert.equal(fake.tcpHeard(), heard)
+})
+
 test('a credential the daemon refuses stays out of the error', async () => {
   const d = box()
   d.state.ports.daemon = fake.port
