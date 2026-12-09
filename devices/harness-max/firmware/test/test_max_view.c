@@ -2825,6 +2825,44 @@ static void test_toast_over_talk_has_no_hit(void)
     CHECK(max_view_hit(&hits, 1000, 400)->kind == MAX_HIT_SEND);
 }
 
+// The toast's pet shows its face, as in v5's toast frame. The Agent room's "?" bubble is drawn at its own size,
+// clamped into the pet's square: in the toast's 96 px box it lands on the pet's face. Whatever the toast draws, the
+// pet's own pixels are the same with every "?" bubble taken out of the scene.
+static void test_toast_pet_face_shows(void)
+{
+    static uint16_t with[HT_WIDTH * HT_HEIGHT];
+    static const char *const engines[] = {"claude", "codex"};
+    for (int e = 0; e < 2; e++) {
+        three_cells();
+        toast_on();
+        pod_copy_str(toast_row.engine, sizeof toast_row.engine, engines[e]);
+        draw_overview();
+        const ht_run_t *box = find_rect(974, 346, 96, 96), *name = text_at(&mx_sb_34, "rate-limiter", 1090, 348);
+        CHECK(box != NULL && name != NULL && index_of(box) < index_of(name));
+        // The pet: the runs between its box and the name, the bubble's left out.
+        int x0 = HT_WIDTH, y0 = HT_HEIGHT, x1 = 0, y1 = 0, pet = 0;
+        for (int i = index_of(box) + 1; i < index_of(name); i++) {
+            if (s.runs[i].bitmap.asset == &pod_ask_bubble) continue;
+            const ht_rect_t b = ht_run_bounds(&s.runs[i]);
+            x0 = imin_(x0, b.x), y0 = imin_(y0, b.y), x1 = b.x + b.w > x1 ? b.x + b.w : x1;
+            y1 = b.y + b.h > y1 ? b.y + b.h : y1;
+            pet++;
+        }
+        CHECK(pet >= (int)pod_pet_runs(engines[e], POD_SCENE_ASK));
+        paint();
+        memcpy(with, px, sizeof px);
+        int n = 0;
+        for (int i = 0; i < s.count; i++)
+            if (s.runs[i].bitmap.asset != &pod_ask_bubble) s.runs[n++] = s.runs[i];
+        s.count = (uint8_t)n;
+        paint();
+        int covered = 0;
+        for (int y = y0; y < y1; y++)
+            for (int x = x0; x < x1; x++) covered += with[y * HT_WIDTH + x] != at(x, y);
+        CHECK(covered == 0);
+    }
+}
+
 static void test_toast_long_texts_stay_in_the_box(void)
 {
     char vn[400];
@@ -2989,6 +3027,7 @@ int main(void)
     test_toast_over_overview();
     test_toast_over_page();
     test_toast_over_talk_has_no_hit();
+    test_toast_pet_face_shows();
     test_toast_long_texts_stay_in_the_box();
     test_reply_talk_quote();
     test_overview_run_budget_with_bell_and_toast();
