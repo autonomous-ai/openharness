@@ -1,6 +1,8 @@
-"""Unit tests for mail_to_fo.py: the mail-to-text step and the state file. Run: python3 -m unittest -v"""
+"""Unit tests for mail_to_fo.py: the mail-to-text step, the state file and the daemon's socket. Run: python3 -m unittest -v"""
 import json
 import os
+import shutil
+import socket
 import tempfile
 import unittest
 from email.mime.application import MIMEApplication
@@ -226,6 +228,107 @@ class Env(unittest.TestCase):
         self.assertEqual(values["IMAP_HOST"], "imap.gmail.com")
         self.assertEqual(values["IMAP_APP_PASSWORD"], "abcd efgh ijkl mnop")
         self.assertEqual(values["POLL_SECONDS"], "30")
+
+
+P = 18473
+LONG = "/" + "x" * 100
+LONG_HASH = "e50e7828cbafcbee"  # sha256(LONG), its first 16 hex digits
+# The example the CLI pins for every client that copies its rule (cli/src/lib/localSocket.spec.ts).
+LONG_HOME = "/home/" + "u" * 80
+LONG_HOME_HASH = "410894cc1bc77e10"  # sha256(LONG_HOME + "/.local/share/harness/cli/data"), first 16 hex digits
+
+
+def short_folder(test):
+    """A new 0700 folder under /tmp, removed after [test]: short enough for a socket path on macOS, whose own temp
+    folder is about 50 bytes deep."""
+    folder = tempfile.mkdtemp(prefix="mf-", dir="/tmp")
+    test.addCleanup(shutil.rmtree, folder, True)
+    return folder
+
+
+class SocketPath(unittest.TestCase):
+    def test_fits_beside_the_data_folder(self):
+        self.assertEqual(m.daemon_socket_path(P, {"ADAPTER_DATA_DIR": "/d"}, "linux"), "/d/daemon-18473.sock")
+
+    def test_macos_default(self):
+        home = short_folder(self)
+        self.assertEqual(m.daemon_socket_path(P, {"HOME": home}, "darwin"), f"{home}/.harness/cli/data/daemon-18473.sock")
+
+    def test_relative_adapter_data_dir_is_under_home(self):
+        def data(value):
+            return m.daemon_data_dir({"HOME": "/h", "ADAPTER_DATA_DIR": value}, "darwin")
+        self.assertEqual(data("data"), "/h/data")
+        self.assertEqual(data("../d/./x"), "/d/x")
+        self.assertEqual(data(""), "/h/.harness/cli/data")
+        # Absolute: as written, since a short folder's name is the hash of this text.
+        self.assertEqual(data("/d//x"), "/d//x")
+
+    def test_linux_roots(self):
+        home = short_folder(self)
+
+        def data(**env):
+            return m.daemon_data_dir({"HOME": home, **env}, "linux")
+        self.assertEqual(data(), f"{home}/.local/share/harness/cli/data")  # a fresh install
+        os.mkdir(f"{home}/.harness")
+        self.assertEqual(data(), f"{home}/.harness/cli/data")  # not moved yet
+        os.makedirs(f"{home}/.local/share/harness")
+        open(f"{home}/.local/share/harness/.harness-root", "w").close()
+        self.assertEqual(data(), f"{home}/.local/share/harness/cli/data")  # moved
+        os.makedirs(f"{home}/xd/harness")
+        open(f"{home}/xd/harness/.harness-root", "w").close()
+        self.assertEqual(data(XDG_DATA_HOME=f"{home}/xd"), f"{home}/xd/harness/cli/data")
+        self.assertEqual(data(XDG_DATA_HOME="xd"), f"{home}/.local/share/harness/cli/data")  # relative: ignored
+
+    def test_too_long_goes_under_the_state_root(self):
+        self.assertEqual(m.daemon_socket_path(P, {"ADAPTER_DATA_DIR": LONG, "HOME": "/h"}, "linux"),
+                         f"/h/.local/state/harness/s/{LONG_HASH}/daemon-18473.sock")
+        self.assertEqual(m.daemon_socket_path(P, {"ADAPTER_DATA_DIR": LONG, "HOME": "/h", "XDG_STATE_HOME": "/st"}, "linux"),
+                         f"/st/harness/s/{LONG_HASH}/daemon-18473.sock")
+        self.assertIsNone(m.daemon_socket_path(P, {"ADAPTER_DATA_DIR": LONG, "HOME": "/" + "h" * 100}, "linux"))
+
+    def test_long_home_pinned_example(self):
+        runtime = short_folder(self)
+
+        def path(runtime_dir, platform="linux", home=LONG_HOME):
+            return m.daemon_socket_path(P, {"HOME": home, "ADAPTER_DATA_DIR": LONG_HOME + "/.local/share/harness/cli/data",
+                                            "XDG_STATE_HOME": "/st", "XDG_RUNTIME_DIR": runtime_dir}, platform)
+        self.assertEqual(path(runtime), f"{runtime}/harness/{LONG_HOME_HASH}/daemon-18473.sock")
+        state = f"/st/harness/s/{LONG_HOME_HASH}/daemon-18473.sock"
+        for mode in (0o755, 0o1700):
+            os.chmod(runtime, mode)
+            with self.subTest(mode=oct(mode)):
+                self.assertEqual(path(runtime), state)
+        os.chmod(runtime, 0o700)
+        link = runtime + "-link"
+        os.symlink(runtime, link)
+        self.addCleanup(os.unlink, link)
+        open(f"{runtime}/file", "w").close()
+        for value in (link, f"{runtime}/file", f"{runtime}/missing", "", "run/user/1000"):
+            with self.subTest(runtime=value):
+                self.assertEqual(path(value), state)
+        self.assertEqual(path(runtime, "darwin", "/h"), f"/h/.harness/s/{LONG_HOME_HASH}/daemon-18473.sock")
+
+
+class Privacy(unittest.TestCase):
+    def test_owner_only_socket_in_a_private_folder(self):
+        folder = short_folder(self)
+        path = os.path.join(folder, "daemon-1.sock")
+        bound = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.addCleanup(bound.close)
+        bound.bind(path)
+        os.chmod(path, 0o600)
+        self.assertTrue(m.socket_is_private(path))
+        os.chmod(path, 0o666)
+        self.assertFalse(m.socket_is_private(path))
+        os.chmod(path, 0o600)
+        os.chmod(folder, 0o777)
+        self.assertFalse(m.socket_is_private(path))
+        os.chmod(folder, 0o700)
+        plain = os.path.join(folder, "file")
+        open(plain, "w").close()
+        os.chmod(plain, 0o600)
+        self.assertFalse(m.socket_is_private(plain))
+        self.assertFalse(m.socket_is_private(os.path.join(folder, "missing")))
 
 
 if __name__ == "__main__":
