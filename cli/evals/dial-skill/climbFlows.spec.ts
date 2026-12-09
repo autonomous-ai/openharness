@@ -14,10 +14,11 @@ const START_SOURCE = read('..', '..', 'src', 'deviceClaude', 'start.ts')
 const DIAL_START_LINE = /export const DIAL_START_LINE = '([^'\\]+)'/.exec(START_SOURCE)![1]!
 
 describe('the climb bases', () => {
-  // The climb's base is the text that will ship (PM): the shipped skill, its SessionStart line and its Stop answer (the
-  // next test). flow/v11 was that text until #4830 changed the skill and the start line; its hooks.json still is.
-  it("flow-climb's base is the shipped Claude text, with the shipped SessionStart line and flow/v11's hooks.json", () => {
-    expect(read('flow-climb', 'baseline', 'SKILL.md')).toBe(DIAL_SKILLS.claude)
+  // The climb's base is the text that shipped when it ran (PM): flow/v14's skill, its SessionStart line and its Stop
+  // answer (the next test). flow/v11 was that text until #4830 changed the skill and the start line; its hooks.json still
+  // is. The climb's v3 ships now, with the same line and answer (state.spec.ts).
+  it("flow-climb's base is flow/v14's Claude text, with the shipped SessionStart line and flow/v11's hooks.json", () => {
+    expect(read('flow-climb', 'baseline', 'SKILL.md')).toBe(read('flow', 'v14', 'SKILL.md'))
     const answers = JSON.parse(read('flow-climb', 'hooks', 'harness-answers.json')) as { argv: string[]; stdout: string }[]
     const start = answers.find((answer) => answer.argv.join(' ') === 'device claude start')
     expect(start?.stdout).toBe(`${JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: DIAL_START_LINE } })}\n`)

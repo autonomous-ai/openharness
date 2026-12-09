@@ -179,7 +179,7 @@ function readFileNoFollow(p) {
   const fd = openNoFollow(p, FS.O_RDONLY);
   try { return readFileSync(fd, 'utf8'); } finally { closeSync(fd); }
 }
-// A dial text is a few KiB (Harness takes its own for at most 4 KiB, dialSkill.ts): a file past this is no text of the
+// A dial text is a few KiB (Harness takes its own for at most 8 KiB, dialSkill.ts): a file past this is no text of the
 // dial's, and is not read whole.
 const GIVEN_MAX_BYTES = 64 * 1024;
 // The text of a file the person names (openLeaf).

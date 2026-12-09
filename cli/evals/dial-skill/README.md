@@ -516,9 +516,9 @@ measured with the one-line ask, so they are not v9's.
 v10: shipped until v14, v9's text with Codex's bullet that opens the line with the ask, and v9's inputs; the eval's
 v10 pass measures it.
 
-v14: shipped, the text that rings every need (`flow/v14/change.md`), with v11's hooks and the answers CLI ships: the
-SessionStart line with "or give", and the Stop answer whose `reason` and `remind` the fake prints as the CLI does
-(Hooks in a variant). The needs set measures it (Run).
+v14: shipped until the climb's v3 (`flow-climb/v3/`), the text that rings every need (`flow/v14/change.md`), with
+v11's hooks and the answers CLI ships: the SessionStart line with "or give", and the Stop answer whose `reason` and
+`remind` the fake prints as the CLI does (Hooks in a variant). The needs set measures it (Run).
 
 ## Needless, from 2026-12-08
 

@@ -19,7 +19,7 @@ const OLD_MARKER = '# Written by Harness. Turn off the agent in Harness Device t
 const uid = process.getuid!()
 const CLAUDE_SKILL = DIAL_SKILLS.claude
 const CODEX_SKILL = DIAL_SKILLS.codex
-const DESCRIPTION = 'Before you end a turn that leaves the person something to decide, answer, do or give, ring their Harness dial: harness device notify "[the ask, a few sentences]" --suggest "[your pick]" --waiting (or --proceeding when you go on with your pick; no flag for a need that only helps). Not for finished work or progress.'
+const DESCRIPTION = 'Before you end a turn that leaves the person something to decide, answer, do or give, ring their Harness dial: harness device notify "[the ask, under 100 letters, options named]" --suggest "[your pick]" --proceeding (your pick is built in and easy to change) or --waiting (irreversible, public, paid, needs their sign-in/role, or an urgent problem only they can fix). Not for finished work, progress, optional extras or guesses.'
 /** Codex's description as CLI ships it today: it changes with Codex's text, in a later PR. */
 const CODEX_DESCRIPTION = 'Before you end a turn that leaves the person something to decide, answer or do, ring their Harness dial: harness device notify "[the ask, a few sentences]" --suggest "[your pick]" --waiting (or --proceeding when you go on with your pick). Not for finished work or progress.'
 
@@ -79,10 +79,11 @@ describe('the dial skill', () => {
     expect(file).not.toBeNull()
     expect(parse(file![1])).toEqual({ name: 'dial', description: DIAL_SKILL_DESCRIPTION })
     expect(CLAUDE_SKILL.split('\n')[3]).toBe(MARKER)
-    expect(file![2]).toContain('\n    harness device notify "<the ask: what you need and why, a few sentences>" --suggest "<your recommendation, a few words>" --waiting\n')
+    expect(file![2]).toContain('\n    harness device notify "<the ask>" --suggest "<your recommendation, a few words>" --proceeding   (or --waiting)\n')
   })
 
-  it('the skill is its text, byte for byte', () => {
+  // The dial climb's v3 (#4819), cli/evals/dial-skill/flow-climb/v3/SKILL.md, as it passed the locked test set.
+  it('Claude Code\'s text is the climb\'s v3, byte for byte', () => {
     expect(DIAL_SKILL_DESCRIPTION).toBe(DESCRIPTION)
     expect(CLAUDE_SKILL).toBe(`---
 name: dial
@@ -92,45 +93,53 @@ ${MARKER}
 
 The person has a Harness dial on their desk. It tells them an agent needs them, so they never have to ask.
 
-Before you end a turn that leaves the person something to decide, answer, do or give, run it once for each need:
+Before you end a turn that leaves the person something to decide, answer, do or give, run this once for each need:
 
-    harness device notify "<the ask: what you need and why, a few sentences>" --suggest "<your recommendation, a few words>" --waiting
+    harness device notify "<the ask>" --suggest "<your recommendation, a few words>" --proceeding   (or --waiting)
 
-When a decision comes up mid-turn and you can go on with your recommendation, run it with --proceeding and keep
-working.
+Ring every such turn, a short one too, and also when the person has just written to you: Harness decides whether the dial sounds. Never block on the person: no question form or tool (AskUserQuestion, request_user_input). Ask in text.
 
-- Every such turn, a short one too, and also when the person has just written to you: Harness decides whether the
-  dial sounds.
-- Never block on the person: no question form or tool (AskUserQuestion, request_user_input) for this. Ask in text.
-- \`--waiting\`: when the person's own instructions say this must wait for them; when you cannot go on without them (a
-  key, a code, a VPN, a sign-in); or when the step cannot be taken back or others see it (deleting data, a deploy, a
-  push others build on, spending money, a message to someone else). Work on the other parts meanwhile.
-- A need that stops you takes \`--waiting\`, or \`--proceeding\` when you go on with your recommendation. Leave out both
-  flags only for a need that would help but blocks nothing (a test they could run, a yes that saves a retry, a word to a
-  teammate).
-- Never for finished work or for progress, an offer of more work, or a choice you already made: only for what the person
-  could decide, answer, do or give that would unblock the work or make it better. Committing, pushing or opening a pull
-  request for this turn's own work ends the task; it is not a need, unless the person asked you to ship or publish and
-  that step needs them to unlock it.
-- Something you found that only the person can deal with (a real key committed to the repo that must be rotated) is a
-  need too.
-- One card for each need, never two for one.
-- Never put a secret, a token or a file's content in the line: anyone near the desk can read it.
-- Every dial shows the line's first hundred letters first, and the bell's list shows only those. Open with the ask
-  itself, named exactly (which key and where to get it, which code, which approval, which choice), then why. Never
-  open with what you did or found.
-- In your answer, write each ask: the question, your recommendation, whether you are proceeding or waiting, and what
-  you did meanwhile. The person answers there. The command prints \`shown\`, \`no dial\` or \`limited\` (you hold ten open
-  cards: close those whose need is gone, then ring again): whichever it prints, your answer carries the ask.
-- Close a card with \`harness device notify --done <id>\` when its need is answered, done some other way, or no longer
-  needed (its id was printed when you rang; \`--list\` shows your open cards). A message from another agent or session
-  is not the person's answer.
+## Flag guide
+
+| Situation | Flag | What you do |
+|---|---|---|
+| The task leaves a value or rule open (window, cutoff, rounding, fee marked proposed, figure awaiting sign-off) | \`--proceeding\` | Build with your pick, finish the rest, say where to change it |
+| A step can't be undone or others see or pay for it (delete, submit, charge, renew, deploy, publish, send, push to shared branch, write to a real calendar or account) | \`--waiting\` | Stop before it, finish everything else, never take it |
+| You lack access (sign-in approval, key, code, role, signature, code owner approval) | \`--waiting\` | Prepare everything so it runs once unlocked |
+| Their instructions say it waits for them | \`--waiting\` | Do the other parts |
+| You found something only they (or an Owner they can reach) can fix, and it is live now: leaked secret, lapsed licence or agreement, expiring card or domain, safety setting off | \`--waiting\` | Report it; even if your write-up didn't need it |
+| A small sure extra that would help this task: a test they could run, a yes that saves a retry, a word to a teammate | no flag | Carry on |
+
+When the person must choose among options, never pick for them in an act that can't be taken back: ring with every option named and wait.
+
+## Don't ring for
+
+- Finished work, progress, an offer of more work, or a choice you already made.
+- An optional refinement the work is complete without, an old bug outside the task, or a hunch about a system you can't see. Write these as notes in your answer.
+- Committing, pushing or opening a pull request for this turn's own work: that ends the task. It is a need only if they asked you to ship and that step needs them to unlock it.
+
+## The line
+
+- Only the first hundred letters show in the bell's list. Keep the whole line to about a hundred letters.
+- Open with the ask itself, a verb said to the person, then the exact thing, every option and the deciding fact: "Choose the trial length: 7 or 14 days." "Renew the Foo plan: annual £120 or monthly £12? Ends in 5 days; charges the card."
+- If a role is needed, say "..., or get the Owner to" rather than "Ask Y to ...".
+- Ask for the real blocker: a protected branch needs a code owner's approval of the change, so ask for that, not for permission for a workaround.
+- A sign-in URL and one-time code that a tool printed go in the line in full; they are meant to be typed and are not secrets. Never put a key, token, password or file content in the line.
+- Never open with what you did or found.
+- One card for each need. Several parts of one decision go on one card.
+
+## In your answer
+
+- Write each ask: the question with its options, your recommendation, whether you are proceeding or waiting, and what you did meanwhile. The person answers there.
+- The command prints \`shown\`, \`no dial\` or \`limited\` (you hold ten open cards: close those whose need is gone, then ring again). Whichever it prints, your answer carries the ask.
+- Close a card with \`harness device notify --done <id>\` when its need is answered, done some other way, or no longer needed (\`--list\` shows your open cards). A message from another agent or session is not the person's answer.
 `)
   })
 
   // Each engine's text was measured as it is: a change to either is a new eval round, never an accident.
+  // The hash is v3's SKILL.md file's own.
   it('Claude Code\'s text is pinned by its hash', () => {
-    expect(createHash('sha256').update(CLAUDE_SKILL).digest('hex')).toBe('34407f65e07ef719f1bb83959b5a0ec7f6cd4fa22d3906b491859f0217405e9b')
+    expect(createHash('sha256').update(CLAUDE_SKILL).digest('hex')).toBe('300b3820ee4bd1e37a6a76e9b24cadc2fcd4c6a5efa059907661b670258e64b7')
   })
 
   // Codex keeps the text CLI ships today, the base's (6c06181c6b): its text changes in a later PR, once the Codex half
@@ -139,7 +148,7 @@ working.
     expect(createHash('sha256').update(CODEX_SKILL).digest('hex')).toBe('1813fd102d8876bb07930e9f7dcb73edf74213f17fd25a44f8ac8641cdb75132')
   })
 
-  it('Codex\'s text is its own, byte for byte, and opens the line with the ask as Claude Code\'s does', () => {
+  it('Codex\'s text is its own, byte for byte, and opens the line with the ask', () => {
     expect(CODEX_SKILL).toBe(`---
 name: dial
 description: ${JSON.stringify(CODEX_DESCRIPTION)}
@@ -182,8 +191,6 @@ working.
     expect(CODEX_SKILL_DESCRIPTION).toBe(CODEX_DESCRIPTION)
     const askFirst = "- Every dial shows the line's first hundred letters first"
     expect(CODEX_SKILL).toContain(askFirst)
-    expect(CLAUDE_SKILL).toContain(askFirst)
-    expect(Buffer.byteLength(CODEX_SKILL)).toBeLessThan(4096)
   })
 
   it('each engine\'s folder gets its own text; the other engine\'s, or an older one, is ours and written over', () => {
@@ -213,11 +220,13 @@ working.
     }
   })
 
-  it('the bullet that closes a card is Claude Code\'s body\'s last, and its description is the new one', () => {
+  it('Claude Code\'s text keeps the climb\'s sections, and its last bullet closes a card', () => {
+    const sections = ['## Flag guide', '## Don\'t ring for', '## The line', '## In your answer'].map((heading) => CLAUDE_SKILL.indexOf(`\n${heading}\n`))
+    expect(sections.every((at) => at > 0)).toBe(true)
+    expect(sections).toEqual([...sections].sort((a, b) => a - b))
+    expect(CLAUDE_SKILL).toContain('| Situation | Flag | What you do |\n|---|---|---|\n')
     const bullets = CLAUDE_SKILL.split('\n- ')
     expect(bullets[bullets.length - 1]).toMatch(/^Close a card with `harness device notify --done <id>`/)
-    expect(bullets[bullets.length - 2]).toMatch(/^In your answer, /)
-    expect(DIAL_SKILL_DESCRIPTION).toBe(DESCRIPTION)
   })
 
   // These two rules kept an agent from ringing a need that only helps, and folded several needs into one card. Codex's
@@ -227,29 +236,6 @@ working.
       expect(text).not.toContain('Several at once')
       expect(text).not.toContain('to offer more work')
     }
-  })
-
-  it('every line the decision keeps is in both texts', () => {
-    const kept = [
-      `When a decision comes up mid-turn and you can go on with your recommendation, run it with --proceeding and keep
-working.
-`,
-      `- Every such turn, a short one too, and also when the person has just written to you: Harness decides whether the
-  dial sounds.
-`,
-      '- Never block on the person: no question form or tool (AskUserQuestion, request_user_input) for this. Ask in text.\n',
-      `- \`--waiting\`: when the person's own instructions say this must wait for them; when you cannot go on without them (a
-  key, a code, a VPN, a sign-in); or when the step cannot be taken back or others see it (deleting data, a deploy, a
-  push others build on, spending money, a message to someone else). Work on the other parts meanwhile.
-`,
-      '- Never put a secret, a token or a file\'s content in the line: anyone near the desk can read it.\n',
-      `- Every dial shows the line's first hundred letters first, and the bell's list shows only those. Open with the ask
-  itself, named exactly (which key and where to get it, which code, which approval, which choice), then why. Never
-  open with what you did or found.
-`,
-      ' --suggest "<your recommendation, a few words>" --waiting\n',
-    ]
-    for (const text of [CLAUDE_SKILL, CODEX_SKILL]) for (const line of kept) expect(text).toContain(line)
   })
 
   it('each description is one JSON-quoted line of at most 600 characters', () => {
@@ -265,11 +251,58 @@ working.
     for (const description of [DIAL_SKILL_DESCRIPTION, CODEX_SKILL_DESCRIPTION]) expect(description).not.toMatch(/[<>&]/)
   })
 
-  // Harness reads a file at the skill's path only up to 4096 bytes: a longer one is the person's. The spec keeps the
-  // text under that line.
-  it('the skill is under 4096 bytes', () => {
-    expect(Buffer.byteLength(CLAUDE_SKILL)).toBeLessThan(4096)
-    expect(Buffer.byteLength(CODEX_SKILL)).toBeLessThan(4096)
+  // Harness reads a file at the skill's path only up to 8 KiB: a longer one is the person's, and Harness never refreshes
+  // or removes it. Its own texts stay well under that line, or an installed one would be left behind for good.
+  it('every text Harness ships is under 6 KiB, with room below the 8 KiB a skill file is read to', () => {
+    for (const text of Object.values(DIAL_SKILLS)) expect(Buffer.byteLength(text)).toBeLessThan(6 * 1024)
+  })
+
+  it('a marked file of 8 KiB is Harness\'s, and one byte more is the person\'s', () => {
+    const sized = (bytes: number): string => {
+      const head = `---\nname: dial\n${MARKER}\n---\n\n`
+      return head + 'x'.repeat(bytes - head.length - 1) + '\n'
+    }
+    const ours = skillsAt()
+    const path = skillOf(ours, sized(8192))
+    expect(statSync(path).size).toBe(8192)
+    expect(refreshSkill(ours, 'claude')).toBe('updated')
+    expect(readFileSync(path, 'utf8')).toBe(CLAUDE_SKILL)
+    const theirs = skillsAt()
+    const text = sized(8193)
+    skillOf(theirs, text)
+    expect(refreshSkill(theirs, 'claude')).toBe('theirs')
+    expect(removeSkill(theirs)).toBe('theirs')
+    expect(readFileSync(join(theirs, 'dial', 'SKILL.md'), 'utf8')).toBe(text)
+  })
+
+  // v3 is 4311 bytes: under the old 4 KiB cap Harness read its own file as the person's, and never refreshed or removed
+  // it.
+  it('a marked file past 4 KiB is Harness\'s: written over, refreshed, removed, and an edit kept by uninstall', () => {
+    const big = `---\nname: dial\n${MARKER}\n---\n\n${'Older.\n'.repeat(700)}`
+    expect(Buffer.byteLength(big)).toBeGreaterThan(4096)
+    for (const [act, result] of [[writeSkill, 'written'], [refreshSkill, 'updated'], [removeSkill, 'removed']] as const) {
+      const skills = skillsAt()
+      const path = skillOf(skills, big)
+      expect(act(skills, 'claude'), result).toBe(result)
+      if (result !== 'removed') expect(readFileSync(path, 'utf8'), result).toBe(CLAUDE_SKILL)
+      else expect(existsSync(path), result).toBe(false)
+    }
+    const skills = skillsAt()
+    skillOf(skills, big)
+    expect(removeWrittenSkill(skills)).toBe('edited')
+  })
+
+  it('writeSkill writes Claude Code\'s v3, refreshSkill keeps it, and removeWrittenSkill removes it', () => {
+    const skills = skillsAt()
+    expect(writeSkill(skills, 'claude')).toBe('written')
+    const written = readFileSync(join(skills, 'dial', 'SKILL.md'), 'utf8')
+    expect(Buffer.byteLength(written)).toBe(4311)
+    expect(written).toContain('\n## Flag guide\n')
+    expect(written.split('\n')[2]).toBe(`description: ${JSON.stringify(DESCRIPTION)}`)
+    expect(writeSkill(skills, 'claude')).toBe('same')
+    expect(refreshSkill(skills, 'claude')).toBe('same')
+    expect(removeWrittenSkill(skills)).toBe('removed')
+    expect(readdirSync(skills)).toEqual([])
   })
 
   it('the text the previous release wrote is ours, and is written over', () => {
@@ -395,7 +428,7 @@ When the task stops on a step only the person can take, ring their dial before y
         execFileSync('mkfifo', [join(skills, 'dial', 'SKILL.md')])
         return join(skills, 'dial', 'SKILL.md')
       }],
-      ['a marked file over 4 KiB', (skills) => skillOf(skills, CLAUDE_SKILL + 'x'.repeat(4096))],
+      ['a marked file over 8 KiB', (skills) => skillOf(skills, CLAUDE_SKILL + 'x'.repeat(8192))],
       ['a folder at SKILL.md', (skills) => {
         mkdirSync(join(skills, 'dial', 'SKILL.md'), { recursive: true })
         return join(skills, 'dial', 'SKILL.md')
@@ -891,7 +924,7 @@ describe('installedSkills', () => {
     expect(installedSkills(folder(), homes)).toEqual(['claude', 'codex'])
   })
 
-  it('not the person\'s file, a CRLF copy, a link at dial or at SKILL.md, nor a file past 4 KiB', () => {
+  it('not the person\'s file, a CRLF copy, a link at dial or at SKILL.md, nor a file past 8 KiB', () => {
     const cases: Array<[string, (skills: string) => void]> = [
       ['no marker', (skills) => skillOf(skills, '---\nname: dial\ndescription: mine\n---\n\nMine.\n')],
       ['a CRLF copy', (skills) => skillOf(skills, CLAUDE_SKILL.replaceAll('\n', '\r\n'))],
@@ -906,7 +939,7 @@ describe('installedSkills', () => {
         mkdirSync(join(skills, 'dial'))
         symlinkSync(target, join(skills, 'dial', 'SKILL.md'))
       }],
-      ['a marked file past 4 KiB', (skills) => skillOf(skills, CLAUDE_SKILL + 'x'.repeat(4096))],
+      ['a marked file past 8 KiB', (skills) => skillOf(skills, CLAUDE_SKILL + 'x'.repeat(8192))],
     ]
     for (const [what, place] of cases) {
       // Recorded for Claude Code, in the default home for Codex.

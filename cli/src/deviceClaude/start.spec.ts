@@ -65,7 +65,8 @@ describe('the line', () => {
     ['claude', DIAL_START_LINE, DIAL_SKILL_DESCRIPTION, 'decide, answer, do or give'],
     ['codex', CODEX_START_LINE, CODEX_SKILL_DESCRIPTION, 'decide, answer or do'],
   ])('%s\'s line and its dial skill\'s description agree on the moment', (_engine, line, description, moment) => {
-    for (const part of [moment, 'Not for finished work or progress.']) {
+    // Claude Code's v3 description goes on past "Not for finished work" (progress, optional extras or guesses).
+    for (const part of [moment, 'Not for finished work']) {
       expect(description).toContain(part)
       expect(line).toContain(part)
     }
