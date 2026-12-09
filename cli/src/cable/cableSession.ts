@@ -2868,10 +2868,11 @@ export class CableSession {
     else if (turn?.outsideRing) this.outsideRingEnded(end)
   }
 
-  /** The measure of a voice a Pro or Max sent outside its ring: sent, or refused with its code. No id, no name. */
+  /** The measure of a voice a Pro or Max sent outside its ring: sent, or failed with its code (`refused` among them), as
+   *  the usage counts name it. No id, no name. */
   private outsideRingEnded(end: VoiceEnd): void {
     if (end.outcome === 'sent') this.log('cable: voice outside the ring · sent')
-    else if (end.outcome === 'failed') this.log(`cable: voice outside the ring · refused ${end.code}`)
+    else if (end.outcome === 'failed') this.log(`cable: voice outside the ring · failed ${end.code}`)
   }
 
   private async finishVoice(review = false): Promise<void> {

@@ -2667,16 +2667,16 @@ describe('cable session', () => {
       expect(measures()).toEqual([`${OUTSIDE} · sent`])
     })
 
-    it(`one to an agent not in the registry is refused as today, and logs ${OUTSIDE} · refused <code>`, async () => {
+    it(`one to an agent not in the registry is refused as today, and logs ${OUTSIDE} · failed <code>`, async () => {
       const { say, measures } = await board({ ...PRO, needs: 'v1' }, {
         sendTurn: vi.fn((id: string) => (id === 'gone' ? { ok: false as const, machine: '', reason: 'unknown agent' } : undefined)),
       })
       expect(await say('gone')).toEqual({ t: 'voice.error', uploadId: 'v1',
         message: 'Could not reach that harness. Check its connection and try again.' })
-      expect(measures()).toEqual([`${OUTSIDE} · refused refused`])
+      expect(measures()).toEqual([`${OUTSIDE} · failed refused`])
     })
 
-    it(`one refused when it begins logs ${OUTSIDE} · refused <code> once, whether its voice.end comes or an abort takes it`, async () => {
+    it(`one refused when it begins logs ${OUTSIDE} · failed <code> once, whether its voice.end comes or an abort takes it`, async () => {
       // An Orca agent off the ring, that takes no voice: refused at voice.begin.
       const { port, say, measures } = await board({ ...PRO, needs: 'v1' },
         { capsOf: (id) => (id === 'o1' ? 's' : undefined), hostOf: (id) => (id === 'o1' ? 'orca' : undefined) })
@@ -2684,7 +2684,7 @@ describe('cable session', () => {
       port.say({ t: 'voice.begin', agentId: 'o1', uploadId: 'dropped' })
       port.say({ t: 'voice.abort', uploadId: 'dropped' })
       await vi.waitFor(() => expect(measures()).toHaveLength(2))
-      expect(measures()).toEqual([`${OUTSIDE} · refused refused`, `${OUTSIDE} · refused refused`])
+      expect(measures()).toEqual([`${OUTSIDE} · failed refused`, `${OUTSIDE} · failed refused`])
     })
 
     it('a round dial logs no measure, whatever it names', async () => {
