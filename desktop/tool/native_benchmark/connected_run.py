@@ -108,12 +108,15 @@ def frame_summary(frames):
     return summary
 
 
-def validate_frames(label, frames):
+def validate_frames(label, before, after):
     """Reject a visible app that drew nothing while its panes got output (an idle or locked Mac).
 
+    Counts the framework's drawn frames, not the reported timings: Flutter reports
+    those in batches up to ~1 s late, so a phase's timings may be of earlier frames.
     Idle phases may draw nothing: the cursor blinks only in a focused pane.
     """
-    if label == 'foreground-active' and frames['count'] == 0:
+    if (label == 'foreground-active'
+            and after['framework']['drawnFrames'] - before['framework']['drawnFrames'] == 0):
         raise RuntimeError(f'{label} drew no frames while its visible panes got output')
 
 
@@ -251,7 +254,7 @@ def run(args):
                     pane = next(pane for pane in after['panes'] if pane['agentId'] == manifest['agents'][index]['id'])
                     if f'RESOURCE {index} FRAME ' not in pane.get('tail', ''):
                         raise RuntimeError('Active output failed to reach a retained terminal')
-            validate_frames(label, frames)
+            validate_frames(label, before, after)
             resource = json.loads(output.read_text())
             phase = {'label': label, 'before': before, 'after': after,
                      'workersBefore': workers_before, 'workersAfter': workers_after,
