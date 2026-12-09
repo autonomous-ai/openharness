@@ -138,6 +138,12 @@ export async function panePids(tmux: TmuxCall): Promise<number[]> {
   })
 }
 
+/** `pid <n> <its command line>`, for a report, of the test's own [pids]. */
+const described = (pids: readonly number[]): string[] => {
+  const commands = commandLines(pids)
+  return pids.map((pid) => `pid ${pid} ${(commands.get(pid) ?? '').slice(0, 160)}`)
+}
+
 /** How long panes get to end after kill-server. A zsh writing its history ends within milliseconds on a quiet Mac; the
  *  removal's own retries (removeRoot.ts, about half a second) were not enough under load (#5028). */
 export const PANES_END_MS = 5_000
@@ -151,9 +157,7 @@ export async function panesEnded(pids: readonly number[]): Promise<void> {
   const deadline = Date.now() + PANES_END_MS
   while (pids.some(alive) && Date.now() < deadline) await sleep(50)
   const left = pids.filter(alive)
-  if (!left.length) return
-  const commands = commandLines(left)
-  throw new Error(`tmux panes still running ${PANES_END_MS} ms after kill-server: ${left.map((pid) => `pid ${pid} ${commands.get(pid) ?? ''}`.trim()).join('; ')}`)
+  if (left.length) throw new Error(`tmux panes still running ${PANES_END_MS} ms after kill-server: ${described(left).join('; ')}`)
 }
 
 /** kill-server on the server [tmux] reaches, returning once its panes' processes have ended (panesEnded): only then is
@@ -162,12 +166,6 @@ export async function killServer(tmux: TmuxCall): Promise<void> {
   const pids = await panePids(tmux)
   await tmux('kill-server').catch(() => { /* already gone */ })
   await panesEnded(pids)
-}
-
-/** `pid <n> <its command line>`, for a report, of the test's own [rows]. */
-const described = (rows: readonly ProcessRow[]): string[] => {
-  const commands = commandLines(rows.map((row) => row.pid))
-  return rows.map((row) => `pid ${row.pid} ${(commands.get(row.pid) ?? '').slice(0, 160)}`)
 }
 
 export class SpawnedRuns {
@@ -235,7 +233,7 @@ export class SpawnedRuns {
     const runs = this.runs.splice(0)
     const table = processTable()
     const leftBehind = runs.filter((run) => !this.expected.has(run)).flatMap((run) => [
-      ...described(this.belonging(run, table)).map((row) => `${run.label}: ${row}`),
+      ...described(this.belonging(run, table).map((row) => row.pid)).map((row) => `${run.label}: ${row}`),
       ...(tmuxServerRunning(run.root) ? [`${run.label}: a tmux server under ${run.root}`] : []),
     ])
     const survivors = await this.terminate(runs, table)
@@ -272,7 +270,7 @@ export class SpawnedRuns {
     // A tmux server daemonizes into a session of its own; it is found by the socket under the root. Its panes are
     // waited for, as the caller removes the root next and a zsh among them writes its history there (#5028).
     const panes = await Promise.all(runs.map((run) => killTmuxServer(run.root).then(() => [], (error: Error) => [`${run.label}: ${error.message}`])))
-    return [...described(rows.filter((row) => alive(row.pid))), ...panes.flat()]
+    return [...described(rows.filter((row) => alive(row.pid)).map((row) => row.pid)), ...panes.flat()]
   }
 }
 
