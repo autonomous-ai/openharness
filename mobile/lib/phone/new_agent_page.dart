@@ -1056,6 +1056,12 @@ class _NewAgentPageState extends State<NewAgentPage> {
       // by accident. See [NewAgentDraft].
       newAgentDraft = null;
       unawaited(widget.notifier.agentPreference.select(engine));
+      // Started, but the tab it was for is full: it opens in none, and is said why on the app's
+      // messenger, which outlives this form.
+      if (creation.deskRefusal case final refusal?) {
+        ScaffoldMessenger.maybeOf(context)
+            ?.showSnackBar(SnackBar(content: Text(refusal)));
+      }
       _deliverFiles(creation);
       _open(creation.agentId);
       return;

@@ -253,6 +253,12 @@ class AgentCreationAttempt {
   /// list — a step nobody wants after naming a folder and an engine.
   String? get agentId => _agentId;
 
+  /// Why the started agent joined no tab — the tab it was for already holds
+  /// [deskMaxPanes] ([PhoneDesk.tabFullText]). The agent exists; the form says
+  /// this as it opens it.
+  String? get deskRefusal => _deskRefusal;
+  String? _deskRefusal;
+
   String? _complete(String? error) {
     _finished = true;
     _awaitingConfirmation = false;
@@ -813,8 +819,9 @@ class AppNotifier extends ChangeNotifier {
   bool get deskWritable => _desk.enabled;
 
   /// An agent that already exists joins the tab the person picked — the `+` at
-  /// the foot of a tab's list. See [PhoneDesk.addToTab].
-  void addAgentToDeskTab(String tabId, AgentRef agent) =>
+  /// the foot of a tab's list. Returns why it was refused, for the screen to
+  /// say. See [PhoneDesk.addToTab].
+  String? addAgentToDeskTab(String tabId, AgentRef agent) =>
       _desk.addToTab(tabId, agent);
 
   /// A tab renamed by hand, from holding its chip in Find.
@@ -7301,7 +7308,7 @@ class AppNotifier extends ChangeNotifier {
     // created in a window joins that window's tab — or the tab picked for it,
     // or a tab of its own. See [PhoneDesk.adopt] for what happens when the
     // phone is in no tab.
-    _desk.adopt(
+    creation._deskRefusal = _desk.adopt(
       (machineId: machineId, agentId: agent.id),
       name: agent.displayName,
       tabId: creation._deskTabId,
@@ -8759,7 +8766,7 @@ class AppNotifier extends ChangeNotifier {
     _upsertAgent(machine, fork, json: json);
     // Into the tab the phone is in — the source's, since Fork is asked from its terminal — the way
     // the desktop places a fork beside its source.
-    _desk.adopt((
+    final refused = _desk.adopt((
       machineId: machineId,
       agentId: fork.id,
     ), name: fork.displayName);
@@ -8767,6 +8774,7 @@ class AppNotifier extends ChangeNotifier {
     return ForkAgentResult(
       level: result['level'] == 'handoff' ? 'handoff' : 'native',
       agentId: fork.id,
+      notice: refused,
     );
   }
 
