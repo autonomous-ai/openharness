@@ -221,6 +221,18 @@ describe('a file sent with a message', () => {
     expect((await t.begin('%1', 'r2', big)).transfer).toMatch(/^[0-9a-f]{32}$/)
   })
 
+  it('counts a file smaller than a chunk as a whole chunk of its harness\'s budget, as its receiver counts it', async () => {
+    // The final review's finding: this computer counted a file's bytes, another account's computer at least a chunk, so
+    // small files this computer let go were refused there FILE_BUDGET, each its own failed delivery.
+    const t = setup([{ machineId: 'm2', agentId: 'r2' }])
+    const queued = [{ name: 'r2', state: 'queued' }]
+    for (let i = 0; i < 4; i++) expect((await sendFile(t, '%1', 'r2', Buffer.alloc(LIMITS.fileBytes)))).toMatchObject({ recipients: queued })
+    // 100 MB but two chunks: two small files take them, and a third fits no more.
+    expect(await sendFile(t, '%1', 'r2', Buffer.alloc(LIMITS.fileBytes - 2 * CHUNK_BYTES))).toMatchObject({ recipients: queued })
+    for (let i = 0; i < 2; i++) expect(await sendFile(t, '%1', 'r2', randomBytes(10))).toMatchObject({ recipients: queued })
+    expect(await t.begin('%1', 'r2', randomBytes(10))).toMatchObject({ error: 'FILE_BUDGET' })
+  })
+
   it('refuses a file once the spool holds 500 MB of files on their way, open ones included', async () => {
     const t = setup()
     const big = Buffer.alloc(LIMITS.fileBytes)
