@@ -171,9 +171,11 @@ cable_link_stats_t cable_link_stats(void) { return (cable_link_stats_t){0}; }
 void pro_cable_counters(uint32_t *bad, uint32_t *unknown) { *bad = 0; *unknown = 0; }
 uint32_t pro_cable_seq_gaps(void) { return 0; }   // the heartbeat's, whose line the log hook compiles in
 static bool GATE_IN_BEGIN;   // the race: an offer's gate lands while a voice start is between its gate check and its begin
+static bool SCREEN_IN_BEGIN;   // a mode switch lands while a voice start is still queued
 void pro_voice_begin(const char *agent, const char *reply) {
     CHECK(LOCK_DEPTH == 0);
     if (GATE_IN_BEGIN) (void)pro_app_begin_update_gate();
+    if (SCREEN_IN_BEGIN) { SCREEN_IN_BEGIN = false; pro_app_screen(true); }
     R.begins++;
     if (V.refuse) return;
     V.open = true; V.pending = true; V.waiting = false;
@@ -3609,6 +3611,37 @@ static void screen_measures_hold_no_id(void) {
     }
 }
 
+// A voice that ends without its result applies the held switch where it ends, not at the next tick: a start the recorder
+// refused (the switch landed while it was queued), and a send tapped before the recorder started (nothing sent).
+static void screen_switch_after_voice_never_sent(void) {
+    setup();
+    tap(POD_A_OPEN_TAB, 0);
+    tap(POD_A_OPEN_AGENT, 0);
+    V.refuse = true;
+    SCREEN_IN_BEGIN = true;
+    memset(&LOG, 0, sizeof LOG);
+    expect(tap(POD_A_TALK, 0), POD_FX_VOICE_BEGIN, NULL);
+    CHECK(!SCREEN_IN_BEGIN && !V.open && logged("screen inbox held for voice"));
+    CHECK(LOCK_DEPTH == 0 && U.model.mode == POD_MODE_NEEDS && top() == POD_V_CALM && logged("screen inbox applied"));
+    to_talk();
+    V.hold_pending = true; V.pending = true;   // the recorder is still starting
+    memset(&LOG, 0, sizeof LOG);
+    pro_app_screen(true);
+    expect(tap(POD_A_TALK, 0), POD_FX_VOICE_END, "a1");
+    CHECK(R.end_abort == 1 && R.end_send == 0);
+    CHECK(LOCK_DEPTH == 0 && U.model.mode == POD_MODE_NEEDS && top() == POD_V_CALM && logged("screen inbox applied"));
+}
+
+// A Pets Reply reached its agent as the switch was held: the Inbox opens on its calm screen, not on the page just answered.
+static void screen_switch_after_reply_skips_its_page(void) {
+    card_c1();
+    now += HT_NEEDS_DEAD_MS;
+    reply_sent();
+    pro_app_screen(true);
+    pro_app_voice_result(PRO_VOICE_OK, "a2");
+    CHECK(LOCK_DEPTH == 0 && U.model.mode == POD_MODE_NEEDS && top() == POD_V_CALM && !pod_ui_card_up(&U));
+}
+
 int main(int argc, char **argv) {
     static const struct { const char *name; void (*run)(void); } tests[] = {
         {"journey", journey}, {"tabs_button_from_everywhere", tabs_button_from_everywhere}, 
@@ -3681,6 +3714,8 @@ int main(int argc, char **argv) {
         {"screen_switch_waits_for_talk_voice", screen_switch_waits_for_talk_voice},
         {"screen_switch_waits_for_reply", screen_switch_waits_for_reply},
         {"second_switch_replaces_held", second_switch_replaces_held}, {"screen_measures_hold_no_id", screen_measures_hold_no_id},
+        {"screen_switch_after_voice_never_sent", screen_switch_after_voice_never_sent},
+        {"screen_switch_after_reply_skips_its_page", screen_switch_after_reply_skips_its_page},
     };
     if (argc > 1 && !strcmp(argv[1], "--each")) {   // every replay in its own process: which ones fail, not just the first
         int failed = 0;
