@@ -48,6 +48,9 @@ const tempFolders = (): string[] => [tmpdir(), '/tmp']
 /** An OS error's code (`ENOENT`, `EACCES`), never its words: those name the real path, which the agent did not type. */
 const osCode = (error: unknown): string => (error as NodeJS.ErrnoException).code ?? 'unknown error'
 
+/** Why a file was not read for an agent: the OS's code, or not one regular file of one name in the temporary folder. */
+type Refused = { refused: 'missing'; code: string } | { refused: 'outside' | 'not_a_file' | 'linked' }
+
 /**
  * The one check of a file `harness send` reads for an agent, `--text-file`'s and `--file`'s alike. `harness send` runs
  * without a permission question (engines/kit/hookSettings.ts) and, on Codex, outside the sandbox, so it must not read for
@@ -57,8 +60,7 @@ const osCode = (error: unknown): string => (error as NodeJS.ErrnoException).code
  * is checked, so a link out of the folder is refused, and a file with another name (a hard link) too. A path outside
  * the folder is looked at no further.
  */
-export function inTempFolder(path: string, folders: readonly string[]): { real: string; stat: Stats }
-  | { refused: 'missing'; code: string } | { refused: 'outside' | 'not_a_file' | 'linked' } {
+export function inTempFolder(path: string, folders: readonly string[]): { real: string; stat: Stats } | Refused {
   let real: string
   try { real = realpathSync(resolve(path)) } catch (error) { return { refused: 'missing', code: osCode(error) } }
   const allowed = folders.flatMap((folder) => { try { return [realpathSync(folder)] } catch { return [] } })
@@ -69,20 +71,7 @@ export function inTempFolder(path: string, folders: readonly string[]): { real: 
   return stat.nlink === 1 ? { real, stat } : { refused: 'linked' }
 }
 
-/** A message file, read only from the temporary folder ([inTempFolder]). */
-export function readMessageFile(path: string, folders: readonly string[] = tempFolders()): string {
-  const checked = inTempFolder(path, folders)
-  if ('refused' in checked) {
-    throw new MessageError('TEXT_FILE', checked.refused === 'missing' ? `There is no file at ${path}.`
-      : `Write the message to a file in the temporary folder (${folders[0]}) first; ${path} is not one.`)
-  }
-  return readFileSync(checked.real, 'utf8')
-}
-
-/** The file of `harness send --file`, as read: its cleaned name, its bytes and their SHA-256. */
-export interface SendFile { name: string; bytes: Buffer; sha256: string }
-
-/** The calls [readSendFile] makes once the path is checked: a test's own puts another file in its place. */
+/** The calls [readInTempFolder] makes once the path is checked: a test's own puts another file in its place. */
 export interface SendFileFs {
   openSync(path: string, flags: number): number
   fstatSync(fd: number): Stats
@@ -97,25 +86,22 @@ const NODE_FS: SendFileFs = { openSync, fstatSync, readSync, closeSync }
 const READ_FLAGS = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)
 
 /**
- * The file of `harness send --file`, read by the CLI itself: the service never opens a path it is given (call 1 of
- * docs/plans/2026-12-09-send-file-design.md). Checked by [inTempFolder], then checked again by what was opened, the same
- * device and inode, a regular file of one name: a file put in its place between the two (a link out, another file) is
- * refused unread. Its words name only the path the agent typed.
+ * A file `harness send` reads for an agent, `--text-file`'s and `--file`'s alike, at most LIMITS.fileBytes + 1 bytes of
+ * it, and the size it was opened at. Checked by [inTempFolder], then checked again by what was opened, the same device
+ * and inode, a regular file of one name: a file put in its place between the two (a link out, another file) is refused
+ * unread, as one outside the folder. An OS failure to open or read it is refused as `missing`, with its code alone.
  */
-export function readSendFile(path: string, folders: readonly string[] = tempFolders(), fs: SendFileFs = NODE_FS): SendFile {
-  const notInTemp = () => new MessageError('FILE_NOT_IN_TMP', `Copy the file to the temporary folder (${folders[0]}) first; ${path} is not in it.`)
-  const unreadable = (code: string) => new MessageError('FILE_UNREADABLE', `Harness could not read ${path} (${code}).`)
+function readInTempFolder(path: string, folders: readonly string[], fs: SendFileFs): { bytes: Buffer; size: number } | Refused {
   const checked = inTempFolder(path, folders)
-  if ('refused' in checked) {
-    if (checked.refused === 'missing') throw unreadable(checked.code)
-    throw checked.refused === 'not_a_file' ? new MessageError('NOT_A_FILE', `${path} is not a file. Send one file; zip a folder first.`) : notInTemp()
-  }
+  if ('refused' in checked) return checked
   let fd: number
-  // ELOOP: a link put in its place since the check, which O_NOFOLLOW refused to follow.
-  try { fd = fs.openSync(checked.real, READ_FLAGS) } catch (error) { throw osCode(error) === 'ELOOP' ? notInTemp() : unreadable(osCode(error)) }
+  try { fd = fs.openSync(checked.real, READ_FLAGS) } catch (error) {
+    // ELOOP: a link put in its place since the check, which O_NOFOLLOW refused to follow.
+    return osCode(error) === 'ELOOP' ? { refused: 'outside' } : { refused: 'missing', code: osCode(error) }
+  }
   try {
     const opened = fs.fstatSync(fd)
-    if (!opened.isFile() || opened.nlink !== 1 || opened.dev !== checked.stat.dev || opened.ino !== checked.stat.ino) throw notInTemp()
+    if (!opened.isFile() || opened.nlink !== 1 || opened.dev !== checked.stat.dev || opened.ino !== checked.stat.ino) return { refused: 'outside' }
     // One byte past the bound tells a file too large, one that grew since it was looked at too.
     const bytes = Buffer.alloc(LIMITS.fileBytes + 1)
     let length = 0
@@ -124,16 +110,44 @@ export function readSendFile(path: string, folders: readonly string[] = tempFold
       if (read === 0) break
       length += read
     }
-    if (length > LIMITS.fileBytes) {
-      throw new MessageError('FILE_TOO_LARGE', `${path} is ${fileSizeText(Math.max(opened.size, length))}; a file sent holds at most 20 MB.`)
-    }
-    const data = bytes.subarray(0, length)
-    return { name: cleanFileName(path), bytes: data, sha256: createHash('sha256').update(data).digest('hex') }
+    return { bytes: bytes.subarray(0, length), size: opened.size }
   } catch (error) {
-    throw error instanceof MessageError ? error : unreadable(osCode(error))
+    return { refused: 'missing', code: osCode(error) }
   } finally {
     fs.closeSync(fd)
   }
+}
+
+/** A message file, read only from the temporary folder ([readInTempFolder]). */
+export function readMessageFile(path: string, folders: readonly string[] = tempFolders(), fs: SendFileFs = NODE_FS): string {
+  const read = readInTempFolder(path, folders, fs)
+  if ('refused' in read) {
+    throw new MessageError('TEXT_FILE', read.refused === 'missing' ? `There is no file at ${path}.`
+      : `Write the message to a file in the temporary folder (${folders[0]}) first; ${path} is not one.`)
+  }
+  // Only the bound is read: a file past it holds more than a message's LIMITS.text characters, which the daemon refuses
+  // (TOO_LONG) as it did the whole file.
+  return read.bytes.toString('utf8')
+}
+
+/** The file of `harness send --file`, as read: its cleaned name, its bytes and their SHA-256. */
+export interface SendFile { name: string; bytes: Buffer; sha256: string }
+
+/**
+ * The file of `harness send --file`, read by the CLI itself ([readInTempFolder]): the service never opens a path it is
+ * given (call 1 of docs/plans/2026-12-09-send-file-design.md). Its words name only the path the agent typed.
+ */
+export function readSendFile(path: string, folders: readonly string[] = tempFolders(), fs: SendFileFs = NODE_FS): SendFile {
+  const read = readInTempFolder(path, folders, fs)
+  if ('refused' in read) {
+    if (read.refused === 'missing') throw new MessageError('FILE_UNREADABLE', `Harness could not read ${path} (${read.code}).`)
+    throw read.refused === 'not_a_file' ? new MessageError('NOT_A_FILE', `${path} is not a file. Send one file; zip a folder first.`)
+      : new MessageError('FILE_NOT_IN_TMP', `Copy the file to the temporary folder (${folders[0]}) first; ${path} is not in it.`)
+  }
+  if (read.bytes.length > LIMITS.fileBytes) {
+    throw new MessageError('FILE_TOO_LARGE', `${path} is ${fileSizeText(Math.max(read.size, read.bytes.length))}; a file sent holds at most 20 MB.`)
+  }
+  return { name: cleanFileName(path), bytes: read.bytes, sha256: createHash('sha256').update(read.bytes).digest('hex') }
 }
 
 export function parseSendArgs(argv: readonly string[], read: (path: string) => string = (path) => readMessageFile(path)): SendArgs {
