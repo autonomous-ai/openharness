@@ -68,7 +68,7 @@ export async function attachObserver(ws: WebSocket, user: AuthUser | null,
     const ask = ++asked
     try {
       const allowed = linkEnv ? await recipientLink(share.id, user, linkEnv) : await recipientShare(share.id, user!)
-      if (!allowed) { ws.close(4403, 'Sharing ended or invitation expired'); return }
+      if (!allowed) { writable = false; ws.close(4403, 'Sharing ended or invitation expired'); return }
       // Input passes only while the newest answer is an email invitation that says write: a switch to read stops it at
       // once, an older answer landing late changes nothing, and a link never passes it.
       if (ask === asked) writable = !linkEnv && 'permission' in allowed && allowed.permission === 'write'
@@ -77,7 +77,7 @@ export async function attachObserver(ws: WebSocket, user: AuthUser | null,
       // Later ends are armed by a later minute's check (a timer past 24.8 days would fire at once).
       const left = allowed.expiresAt.getTime() - Date.now()
       if (left < RECHECK_MS) expiry = setTimeout(() => { void check() }, left)
-    } catch { ws.close(1013, 'Sharing temporarily unavailable') }
+    } catch { writable = false; ws.close(1013, 'Sharing temporarily unavailable') }
   }
   const timer = setInterval(() => { void check() }, RECHECK_MS)
   timer.unref()
@@ -102,7 +102,9 @@ export async function attachObserver(ws: WebSocket, user: AuthUser | null,
   // Each message is bounded before decoding; encrypted content is interpreted only on the owner daemon.
   let windowStart = Date.now(), count = 0
   const inbox = createOrderedInbox<{ raw: RawData; binary: boolean }>(async ({ raw, binary }) => {
-    if (closed) return
+    // The ws library keeps emitting what the guest sends while the close handshake waits on its reply, up to 30 s:
+    // once the server closed the guest, for whatever reason, nothing more it sends is looked at.
+    if (closed || ws.readyState !== WebSocket.OPEN) return
     if (Date.now() - windowStart >= 1000) { windowStart = Date.now(); count = 0 }
     if (binary || (Array.isArray(raw) ? raw.reduce((n, b) => n + b.length, 0) : raw.byteLength) > 64 * 1024 || ++count > 120) { ws.close(1008, 'Invalid observer message'); return }
     let frame: { type?: string; payload?: Record<string, unknown> }
