@@ -219,7 +219,7 @@ static int scene_frame(const ht_pet_scene_t *sc, const uint8_t *cells, unsigned 
     return -1;
 }
 // Focus draws in ONE font (owner, 2026-10-02): every visible text run of the scene is one of the five Inter faces,
-// except an icon run (the bell and the close cross are FontAwesome in Montserrat, alone in their run) and the voice
+// except an icon run (the close cross is FontAwesome in Montserrat, alone in its run) and the voice
 // bars / sparkles (drawn art in the ht_wave / ht_spark atlases, not letters). No GeistMono, no Geist, no Roboto, and
 // the curved runs are Inter Medium 26. An empty run is an invisible placeholder: its font pointer does not count.
 static bool inter_face(const ht_font_t *font)
@@ -232,8 +232,7 @@ static void only_inter(const ht_scene_t *scene)
     for (int i = 0; i < scene->count; i++) {
         const ht_run_t *r = &scene->runs[i];
         if (!r->text[0]) continue;
-        bool icon = (r->font == &ht_lv_montserrat_14.base && !strcmp(r->text, HT_LV_BELL)) ||
-                    (r->font == &ht_lv_montserrat_22.base && !strcmp(r->text, HT_LV_CROSS));
+        bool icon = r->font == &ht_lv_montserrat_22.base && !strcmp(r->text, HT_LV_CROSS);
         bool art = r->font == &ht_wave || r->font == &ht_spark;
         assert(inter_face(r->font) || icon || art);
         if (r->arc) assert(r->font == &ht_lv_inter_med_26.base);
@@ -1742,8 +1741,7 @@ static void focus_relaxing(void)
 
 /*
  * THE CUSTOM PET (docs/superpowers/plans/2026-10-08-custom-pet.md, Task 7): a pack the daemon sent, mapped as "all",
- * draws on the Focus face in place of the built-in pet — the same run count and order, the working alert drawn in
- * code, the ink inside r 230, and a pack dropped mid-frame still readable until the frame is released. The vector is
+ * draws on the Focus face in place of the built-in pet — the same run count and order, the ink inside r 230, and a pack dropped mid-frame still readable until the frame is released. The vector is
  * the daemon's own encoder output (test/vectors/pet_min.hpet): two 8 x 8 frames, a working scene of the second.
  */
 static uint8_t vec_buf[4096];
@@ -1786,12 +1784,11 @@ static size_t working_dx_at(void)
     for (int l = 0; l < 3; l++) pos += 1 + 2u * vec_buf[pos];
     return pos + 3;
 }
-static ht_character_face_t custom_face(bool working, unsigned notices)
+static ht_character_face_t custom_face(bool working)
 {
     ht_character_face_t f = {.recipient = "Payments refactor", .engine = "claude",
         .activity = working ? "Coalescing" : "", .status = "", .mood = working ? HT_CHARACTER_WORKING : HT_CHARACTER_IDLE, .clock_ms = 1000,
         .foreground = 0xffff};
-    if (notices) { f.notice_ms = 500; f.notices = (uint16_t)notices; }
     return f;
 }
 static void ink_inside_r230(const ht_scene_t *scene)
@@ -1800,19 +1797,11 @@ static void ink_inside_r230(const ht_scene_t *scene)
     for (int y = 0; y < HT_HEIGHT; y++) for (int x = 0; x < HT_WIDTH; x++)
         if (full[y * HT_WIDTH + x]) assert((x - 233) * (x - 233) + (y - 233) * (y - 233) < 230 * 230);
 }
-// The code-drawn bubble of a scene: the 68 x 44 box filled 0x006fff; NULL when there is none.
-static const ht_run_t *alert_box(const ht_scene_t *scene)
-{
-    for (int i = 0; i < scene->count; i++)
-        if (scene->runs[i].box.h == 44 && scene->runs[i].w == 68 && scene->runs[i].box.fill == ht_rgb(0x006fff))
-            return &scene->runs[i];
-    return NULL;
-}
 static void focus_custom_pet_resting(void)
 {
     ht_character_t c = {0};
     assert(ht_character_select(&c, HT_CHARACTER_FOCUS));
-    ht_character_face_t f = custom_face(false, 0);
+    ht_character_face_t f = custom_face(false);
     // Today's resting face of a pet without a relaxing scene (Cursor's mark): a v1 pack keeps exactly its runs.
     ht_character_face_t g = f; g.engine = "cursor";
     ht_scene_t builtin; ht_scene_clear(&builtin, 0);
@@ -1855,7 +1844,7 @@ static void focus_custom_pet_relaxing(void)
 {
     ht_character_t c = {0};
     assert(ht_character_select(&c, HT_CHARACTER_FOCUS));
-    ht_character_face_t f = custom_face(false, 0);
+    ht_character_face_t f = custom_face(false);
     // v1: today's face
     pack_load(vec_buf, vec_len);
     ht_scene_t old; ht_scene_clear(&old, 0);
@@ -1885,22 +1874,21 @@ static void focus_custom_pet_relaxing(void)
         assert(ht_focus_pet_next_ms(&f, "") == (f.clock_ms / 150 + 1) * 150);
         ink_inside_r230(&scene);
     }
-    // with notices (the bell pill takes the lower arc) or a footer action: the same runs, the line left out
+    // with something on the lower edge (footer_action): the same runs, the line left out
     {
-        ht_character_face_t nf = custom_face(false, 2), ff = custom_face(false, 0);
+        ht_character_face_t ff = custom_face(false);
         ff.footer_action = true;
-        ht_scene_t base, ns, fs;
-        ht_scene_clear(&base, 0); ht_scene_clear(&ns, 0); ht_scene_clear(&fs, 0);
+        ht_scene_t base, fs;
+        ht_scene_clear(&base, 0); ht_scene_clear(&fs, 0);
         ht_character_face(&base, &c, &f, 0xffff, "");
-        ht_character_face(&ns, &c, &nf, 0xffff, "");
         ht_character_face(&fs, &c, &ff, 0xffff, "");
         assert(base.runs[10].arc == 2 && base.runs[10].text[0]);
-        assert(ns.count == base.count && fs.count == base.count);
-        assert(!ns.runs[10].arc && !ns.runs[10].text[0] && !fs.runs[10].arc && !fs.runs[10].text[0]);
-        ink_inside_r230(&ns);
+        assert(fs.count == base.count);
+        assert(!fs.runs[10].arc && !fs.runs[10].text[0]);
+        ink_inside_r230(&fs);
     }
     // working, and a recap, are not relaxing
-    ht_character_face_t w = custom_face(true, 0);
+    ht_character_face_t w = custom_face(true);
     ht_scene_t ws; ht_scene_clear(&ws, 0); ht_character_face(&ws, &c, &w, 0xffff, "");
     assert(ws.runs[1].sprite.cells && !ws.runs[1].sprite.zoom && ws.runs[10].arc == 2 && ws.runs[10].fg == ht_rgb(0x00ff2f));
     ht_scene_t rc; ht_scene_clear(&rc, 0); ht_character_face(&rc, &c, &f, 0xffff, "Done.");
@@ -1929,90 +1917,28 @@ static void focus_custom_pet_relaxing(void)
     pet_store_release_frame();
     pack_unload();
 }
-static void focus_custom_pet_working_alert(void)
-{
-    ht_character_t c = {0};
-    assert(ht_character_select(&c, HT_CHARACTER_FOCUS));
-    pack_load(vec_buf, vec_len);
-    const ht_pet_t *pet = pet_store_lookup("claude");
-    assert(pet && pet->working_scene && !pet->alert_scene);
-    int sw = pet->working_scene->w, sh = pet->working_scene->h;
-    int sx = (HT_WIDTH - sw) / 2 + pet->working_scene->dx, sy = HT_HEIGHT / 2 - sh / 2 + 4 + pet->working_scene->dy;
-    ht_character_face_t quiet = custom_face(true, 0), told = custom_face(true, 3), many = custom_face(true, 12);
-    ht_scene_t a, b, m;
-    ht_scene_clear(&a, 0); ht_character_face(&a, &c, &quiet, 0xffff, "");
-    ht_scene_clear(&b, 0); ht_character_face(&b, &c, &told, 0xffff, "");
-    ht_scene_clear(&m, 0); ht_character_face(&m, &c, &many, 0xffff, "");
-    assert(a.count == b.count && b.count == m.count);   // the alert takes the slots the built-in one does
-    assert(!alert_box(&a));
-    const ht_run_t *box = alert_box(&b);
-    assert(box);
-    // Centred on the scene's top-right corner, inset 8 px: the scene's corner is at (sx + sw, sy).
-    assert(box->x + 34 == sx + sw - 8 && box->y + 22 == sy + 8);
-    ht_rect_t at = {0};
-    assert(ht_focus_alert_shown(&told, "", &at));
-    assert(at.x == box->x && at.y == box->y && at.w == 68 && at.h == 44);   // the tap target covers it
-    assert(!ht_focus_alert_shown(&quiet, "", &at));
-    assert(ht_focus_alert_pop_ms(&told) == 0);
-    // The count: Inter Medium 26 for one digit, Inter 20 for "9+", on the bubble's fill, inside the box.
-    bool one = false, nine = false;
-    for (int i = 0; i < b.count; i++) if (b.runs[i].font == &ht_lv_inter_med_26.base && !strcmp(b.runs[i].text, "3")) one = true;
-    for (int i = 0; i < m.count; i++) if (m.runs[i].font == &ht_lv_inter_20.base && !strcmp(m.runs[i].text, "9+")) nine = true;
-    assert(one && nine);
-    ht_raster(&b, (ht_rect_t){0, 0, HT_WIDTH, HT_HEIGHT}, full);
-    const uint16_t blue = (uint16_t)((ht_rgb(0x006fff) >> 8) | (ht_rgb(0x006fff) << 8));   // the raster is in panel order
-    assert(full[(box->y + 22) * HT_WIDTH + box->x + 8] == blue);   // the fill reaches the glass
-    int lit = 0;   // ... and the digit is drawn in it
-    for (int y = box->y + 4; y < box->y + 40; y++) for (int x = box->x + 20; x < box->x + 48; x++)
-        lit += full[y * HT_WIDTH + x] != blue && full[y * HT_WIDTH + x] != 0;
-    assert(lit > 10);
-    ink_inside_r230(&b);
-    ink_inside_r230(&m);
-    // The alert is a notice's, not the pet's: a pack without a working scene leaves the pill to ui_habitat.c.
-    ht_character_face_t idle = custom_face(false, 3);
-    assert(!ht_focus_alert_shown(&idle, "", &at));
-    pet_store_release_frame();
-    pack_unload();
-}
 static void focus_custom_ink_inside_r230(void)
 {
     ht_character_t c = {0};
     assert(ht_character_select(&c, HT_CHARACTER_FOCUS));
-    // Moves the working scene to the glass's upper right so the bubble at its corner would leave r 230 unclamped.
+    // A working scene placed far out by its dx, dy, in each quarter of the glass: its ink stays inside r 230.
     uint8_t b[4096];
-    memcpy(b, vec_buf, vec_len);
     size_t dx = working_dx_at();
-    b[dx] = 165; b[dx + 1] = 0;
-    b[dx + 2] = (uint8_t)(-135 & 0xff); b[dx + 3] = (uint8_t)((-135 >> 8) & 0xff);
-    pack_load(b, vec_len);
-    const ht_pet_t *pet = pet_store_lookup("claude");
-    assert(pet && pet->working_scene->dx == 165 && pet->working_scene->dy == -135);
-    ht_character_face_t f = custom_face(true, 12);
-    ht_scene_t scene; ht_scene_clear(&scene, 0);
-    ht_character_face(&scene, &c, &f, 0xffff, "");
-    const ht_run_t *box = alert_box(&scene);
-    assert(box);
-    int sx = (HT_WIDTH - 8) / 2 + 165, sy = HT_HEIGHT / 2 - 4 + 4 - 135;
-    assert(box->x + 34 < sx + 8 - 8 || box->y + 22 > sy + 8);   // pulled inward
-    ink_inside_r230(&scene);
-    ht_rect_t at;
-    assert(ht_focus_alert_shown(&f, "", &at) && at.x == box->x && at.y == box->y);
-    // ... and the same for the other three quarters of the glass.
+    ht_character_face_t f = custom_face(true);
     for (int q = 0; q < 4; q++) {
         int sdx = (q & 1) ? -165 : 165, sdy = (q & 2) ? 135 : -135;
-        pet_store_release_frame();
-        pack_unload();
         memcpy(b, vec_buf, vec_len);
         b[dx] = (uint8_t)(sdx & 0xff); b[dx + 1] = (uint8_t)((sdx >> 8) & 0xff);
         b[dx + 2] = (uint8_t)(sdy & 0xff); b[dx + 3] = (uint8_t)((sdy >> 8) & 0xff);
         pack_load(b, vec_len);
-        ht_scene_clear(&scene, 0);
+        const ht_pet_t *pet = pet_store_lookup("claude");
+        assert(pet && pet->working_scene->dx == sdx && pet->working_scene->dy == sdy);
+        ht_scene_t scene; ht_scene_clear(&scene, 0);
         ht_character_face(&scene, &c, &f, 0xffff, "");
-        assert(alert_box(&scene));
         ink_inside_r230(&scene);
+        pet_store_release_frame();
+        pack_unload();
     }
-    pet_store_release_frame();
-    pack_unload();
 }
 // Draw, drop the pack under the drawn scene, draw again, release: under the address sanitizer (the --custom-only
 // build) a pointer used after the free is an error.
@@ -2021,10 +1947,9 @@ static void focus_swap_mid_scene(void)
     ht_character_t c = {0};
     assert(ht_character_select(&c, HT_CHARACTER_FOCUS));
     pack_load(vec_buf, vec_len);
-    ht_character_face_t f = custom_face(true, 2);
+    ht_character_face_t f = custom_face(true);
     ht_scene_t first; ht_scene_clear(&first, 0);
     ht_character_face(&first, &c, &f, 0xffff, "");
-    assert(alert_box(&first));
     ht_raster(&first, (ht_rect_t){0, 0, HT_WIDTH, HT_HEIGHT}, full);
     pet_store_drop(VEC_ID);                                  // the cable task: the pack is replaced under the frame
     pet_store_map(NULL, NULL, NULL, 0);
@@ -2045,26 +1970,23 @@ static void custom_pet(void)
 {
     focus_custom_pet_resting();
     focus_custom_pet_relaxing();
-    focus_custom_pet_working_alert();
     focus_custom_ink_inside_r230();
     focus_swap_mid_scene();
-    puts("Custom pet: resting, relaxing (v2), code-drawn working alert, r 230 clamp and a swap mid-scene PASS");
+    puts("Custom pet: resting, relaxing (v2), working scene inside r 230 and a swap mid-scene PASS");
 }
 
 /*
  * THE BUILDER (owner, 2026-10-16: mockup/clawd_build.py): Claude alone has a second working scene, 32 steps of 55 ms.
  * ht_focus_pick_working draws chef or builder once as the scene starts showing for an agent and keeps it for as long
- * as it shows — every frame of the showing draws the same scene — and both come up. The alert is the chef's, its
- * bubble placed from the builder's origin: beside the builder's hat, inside the glass.
+ * as it shows — every frame of the showing draws the same scene — and both come up.
  */
 static unsigned rnd_n;
 static uint32_t rnd_count(void) { return rnd_n++; }   // 0, 1, 2, ...: chef, builder, chef, ...
-static ht_character_face_t builder_face(uint32_t clock_ms, bool working, unsigned notices)
+static ht_character_face_t builder_face(uint32_t clock_ms, bool working)
 {
     ht_character_face_t f = {.recipient = "Payments refactor", .engine = "claude",
         .activity = working ? "Coalescing" : "", .elapsed = 34, .status = "", .mood = working ? HT_CHARACTER_WORKING : HT_CHARACTER_DONE, .clock_ms = clock_ms,
         .foreground = 0xffff};
-    if (notices) { f.notice_ms = 1; f.notices = (uint16_t)notices; }
     return f;
 }
 static bool draws_scene(const ht_scene_t *scene, const ht_pet_scene_t *sc)
@@ -2091,7 +2013,7 @@ static void focus_builder(void)
     for (int showing = 0; showing < 4; showing++) {
         bool alt = false;
         for (unsigned step = 0; step < 2 * bs->steps; step++, clock += 55) {   // two loops of one showing
-            ht_character_face_t f = builder_face(clock, true, 0);
+            ht_character_face_t f = builder_face(clock, true);
             ht_focus_pick_working(&pick, &f, "", "agent-1", rnd_count);
             if (!step) alt = f.working_alt;
             assert(f.working_alt == alt);
@@ -2103,13 +2025,13 @@ static void focus_builder(void)
             if (alt && step < bs->steps) ink_inside_r230(&scene);
         }
         seen[alt]++;
-        ht_character_face_t done = builder_face(clock, false, 0);   // the turn ends: the showing with it
+        ht_character_face_t done = builder_face(clock, false);   // the turn ends: the showing with it
         ht_focus_pick_working(&pick, &done, "Shipped the retry queue.", "agent-1", rnd_count);
         assert(!done.working_alt && !pick.shown);
     }
     assert(seen[0] == 2 && seen[1] == 2 && rnd_n == 4);   // one draw a showing, never one a frame
     // Another agent's face is another showing; coming back to the first is one more. Codex never consults the draw.
-    ht_character_face_t f = builder_face(clock, true, 0);
+    ht_character_face_t f = builder_face(clock, true);
     ht_focus_pick_working(&pick, &f, "", "agent-1", rnd_count);
     ht_focus_pick_working(&pick, &f, "", "agent-2", rnd_count);
     ht_focus_pick_working(&pick, &f, "", "agent-2", rnd_count);
@@ -2117,26 +2039,22 @@ static void focus_builder(void)
     f.engine = "codex";
     ht_focus_pick_working(&pick, &f, "", "agent-3", rnd_count);
     assert(!f.working_alt && rnd_n == 6);
-    // The alert over the builder: the chef's bubble, from the builder's origin (left of its hat), inside the glass.
-    ht_character_face_t chef = builder_face(5000, true, 3), build = chef;
+    // The builder, drawn whole, inside the glass.
+    ht_character_face_t build = builder_face(5000, true);
     build.working_alt = true;
-    ht_rect_t a = {0}, b = {0};
-    assert(ht_focus_alert_shown(&chef, "", &a) && ht_focus_alert_shown(&build, "", &b));
-    int sx = (HT_WIDTH - bs->w) / 2 + bs->dx, sy = HT_HEIGHT / 2 - bs->h / 2 + 4 + bs->dy;
-    assert(a.w && a.w == b.w && a.h == b.h && b.x + b.w <= sx + 12 && b.y < sy);
     ht_scene_t scene; ht_scene_clear(&scene, 0);
     ht_character_face(&scene, &c, &build, 0xffff, "");
     assert(scene.count == 11 && draws_scene(&scene, bs));
     ink_inside_r230(&scene);
-    printf("Builder: Claude only, one draw per showing (%u chef, %u builder), stable over %u frames, bubble beside the hat PASS\n",
+    printf("Builder: Claude only, one draw per showing (%u chef, %u builder), stable over %u frames PASS\n",
            seen[0], seen[1], 2 * bs->steps);
 }
 
 /*
  * NO ALERT ON THE WORKING FACE (#4940): Needs you is the home face's ring and pill now, so the pet never plays its
- * alert scene. A Working face whose pet has one (Claude, Codex, Muse) draws, at every clock over the alert's whole
- * length, exactly what the same face draws with no notice: the same runs, the same pixels, never a frame of the alert's
- * bubble, and the pet's own next frame as its only deadline.
+ * alert scene and the face takes no notice at all. A Working face whose pet has one (Claude, Codex, Muse) draws, at
+ * every clock over what was the alert's whole length, the eleven runs and never a frame of the alert's bubble, and its
+ * only deadline is the working scene's own next step.
  */
 static void focus_working_no_alert(void)
 {
@@ -2146,25 +2064,20 @@ static void focus_working_no_alert(void)
     for (int e = 0; e < 3; e++) {
         const ht_pet_t *pet = pet_of(engines[e]);
         assert(pet && pet->working_scene && pet->alert_scene && pet->alert_scene->overlay);
-        const ht_pet_scene_t *al = pet->alert_scene;
+        const ht_pet_scene_t *al = pet->alert_scene, *ws = pet->working_scene;
         uint32_t span = (uint32_t)al->steps * al->step_ms + 3000;
         for (uint32_t clock = 1; clock <= span; clock += al->step_ms / 2 + 1) {
-            ht_character_face_t base = {.recipient = "Payments refactor", .engine = engines[e],
+            ht_character_face_t f = {.recipient = "Payments refactor", .engine = engines[e],
                 .activity = "Coalescing", .elapsed = 34, .status = "", .mood = HT_CHARACTER_WORKING,
                 .clock_ms = clock, .foreground = 0xffff};
-            ht_character_face_t told = base;
-            told.notice_ms = 1; told.notices = 3;
-            ht_scene_t a, b;
-            ht_scene_clear(&a, 0); ht_character_face(&a, &c, &base, 0xffff, "");
-            ht_scene_clear(&b, 0); ht_character_face(&b, &c, &told, 0xffff, "");
-            assert(b.count == a.count);
-            for (int i = 0; i < b.count; i++)
+            ht_scene_t a;
+            ht_scene_clear(&a, 0); ht_character_face(&a, &c, &f, 0xffff, "");
+            assert(a.count == 11);
+            for (int i = 0; i < a.count; i++)
                 for (unsigned k = 0; k < al->steps; k++)
-                    assert(b.runs[i].sprite.cells != al->overlay->frames[al->overlay->loop[k]].cells);
-            ht_raster(&a, (ht_rect_t){0, 0, HT_WIDTH, HT_HEIGHT}, full);
-            ht_raster(&b, (ht_rect_t){0, 0, HT_WIDTH, HT_HEIGHT}, scratch);
-            assert(!memcmp(full, scratch, sizeof full));
-            assert(ht_focus_pet_next_ms(&told, "") == ht_focus_pet_next_ms(&base, ""));
+                    assert(a.runs[i].sprite.cells != al->overlay->frames[al->overlay->loop[k]].cells);
+            uint32_t next = ht_focus_pet_next_ms(&f, "");
+            assert(next > clock && next % ws->step_ms == 0 && next <= (clock / ws->step_ms + ws->steps) * ws->step_ms);
         }
     }
     puts("Working face: no pet alert over the working scene for Claude, Codex and Muse PASS");

@@ -95,7 +95,6 @@ static struct {
     char app_landing[CABLE_APP_ID_MAX]; uint32_t app_deadline;
     uint8_t status_phase;
     unsigned bell_unread;
-    uint32_t notice_ms;
     ht_focus_working_pick_t working_pick;
     uint32_t pet_next_ms;
     uint32_t timer_at;
@@ -1192,7 +1191,7 @@ static void home_is_today(void) {
         assert(a->rect.x==b->rect.x && a->rect.y==b->rect.y && a->rect.w==b->rect.w && a->rect.h==b->rect.h);
         assert(a->action==b->action && a->value==b->value && a->enabled==b->enabled);
     }
-    assert(drawn.bell_unread==s.bell_unread && drawn.notice_ms==s.notice_ms);
+    assert(drawn.bell_unread==s.bell_unread);
     assert(drawn.pet_next_ms==s.pet_next_ms && drawn.timer_at==s.timer_at);
 }
 static ht_need_t need(const char *id, const char *agent, const char *text, bool ring) {
@@ -1209,7 +1208,7 @@ static bool drawn_anywhere(const char *words) {
 static void needs_none_checks(void) {
     unsigned faces=0;
     for(int had=0;had<2;had++) for(int rows=0;rows<8;rows++) for(int face=0;face<12;face++) {
-        reset(); fake_ms=50000; s.bell_unread=rows&1; s.notice_ms=1000;
+        reset(); fake_ms=50000; s.bell_unread=rows&1;
         if(had) {
             ht_need_t gone[2]={need("0000000a","a","Which one?",true),need("0000000b","b","And here?",true)};
             ui_needs_replace(gone,2,2); ui_needs_forget();
@@ -5694,71 +5693,32 @@ int main(int argc, char **argv) {
         #undef XRUN
         #undef XBARS
     }
-    // THE WORKING SCENE and a notice (owner, 2026-10-05; 2026-10-07 "keep the bell, the number beside it"): no bell
-    // pill. For each engine with a scene the pet's bell bubble pops in over the working scene and rings, the count
-    // written in it once it is whole, then its last step holds until the notice is read; a tap on it opens the inbox,
-    // and a second notice rings it again without popping in, the count 2. The run count never changes meanwhile.
+    // THE WORKING SCENE and a notice (#4940): the pet plays no alert over its working scene. The bell shows at 400 as
+    // on every other face, and with the bell on the lower edge the working line goes straight at 334, never the arc.
     {
         const ht_pet_scene_t *ws = ht_pets[0].working_scene;
         static const char *engines[3] = {"claude", "codex", "muse"};
         for (int e = 0; e < 3; e++) {
             const ht_pet_t *pet = NULL;
             for (unsigned i = 0; i < ht_pet_count; i++) if (!strcmp(ht_pets[i].engine, engines[e])) pet = &ht_pets[i];
-            assert(pet && pet->alert_scene && pet->alert_scene->overlay && pet->alert_scene->count_at &&
-                   pet->alert_scene->steps >= 10 && !pet->alert_scene->frames);
-            const ht_pet_scene_t *al = pet->alert_scene, *wk = pet->working_scene;
-            assert(e != 1 || !wk->overlay);                                  // Codex works without its sandbox bubble
-            const uint32_t A = (uint32_t)al->steps * al->step_ms, S = al->step_ms;
-            #define HAS_SPRITE(sc_) ({ bool f_ = false; for (int i_ = 0; i_ < scene.count; i_++) \
-                f_ |= scene.runs[i_].sprite.cells && scene.runs[i_].sprite.width == (sc_)->w && \
-                      scene.runs[i_].sprite.height == (sc_)->h; f_; })
-            // The bubble on the glass at a step, over the working scene.
-            #define ALERT_AT(k_) ({ bool g_ = false; const ht_cell_frame_t *b_ = &al->overlay->frames[al->overlay->loop[k_]]; \
-                for (int i_ = 0; i_ < scene.count; i_++) g_ |= scene.runs[i_].sprite.cells == b_->cells; \
-                HAS_SPRITE(wk) && g_; })
-            // The count's run, in the notice blue: its index, -1 = none.
-            #define COUNT(t_) ({ int c_ = -1; for (int i_ = 0; i_ < scene.count; i_++) if (!strcmp(scene.runs[i_].text, t_) && \
-                scene.runs[i_].fg == ht_rgb(0x006fff)) c_ = i_; c_; })
-            #define BLUE_BOX() ({ int f_ = -1; for (int i_ = 0; i_ < scene.count; i_++) if (scene.runs[i_].box.h && \
-                scene.runs[i_].box.fill == color(0x006fff)) f_ = i_; f_; })
+            assert(pet && pet->alert_scene && pet->alert_scene->overlay);
+            const ht_pet_scene_t *al = pet->alert_scene;
             reset(); ht_character_select(&character, HT_CHARACTER_FOCUS); strcpy(s.agents[0].engine, engines[e]);
             s.agents[0].busy = true; strcpy(s.agents[0].tool, "Running firmware checks");
-            fake_ms = 1200; scene_take();
-            assert(HAS_SPRITE(wk) && BLUE_BOX() < 0 && !action_enabled(A_INBOX));
-            int runs = scene.count;
             cable_notif_t note={.agent_id="b",.name="Other",.summary="Done"};
             ui_notif_replace(&note,1);
-            fake_ms = 2000; scene_take();
-            uint32_t from = s.notice_ms;
-            assert(from && ALERT_AT(0) && BLUE_BOX() < 0 && COUNT("1") < 0 && scene.count == runs);
-            for (int i = 0; i < scene.count; i++) {
-                assert(scene.runs[i].font != &ht_lv_montserrat_14.base || !scene.runs[i].text[0]);   // no bell pill
-                if (scene.runs[i].arc == 2 && scene.runs[i].text[0]) assert(scene.runs[i].fg == ht_rgb(0x00ff2f));
+            for (uint32_t t = 2000; t < 2000 + (uint32_t)al->steps * al->step_ms + 3000; t += 500) {
+                fake_ms = t; scene_take();
+                bool bell = false, line = false;
+                for (int i = 0; i < scene.count; i++) {
+                    for (unsigned k = 0; k < al->steps; k++)
+                        assert(scene.runs[i].sprite.cells != al->overlay->frames[al->overlay->loop[k]].cells);
+                    assert(scene.runs[i].arc != 2);
+                    if (scene.runs[i].box.h == 32) { bell = true; assert(scene.runs[i].y == 400); }
+                    if (scene.runs[i].font == &ht_lv_inter_30.base && !strncmp(scene.runs[i].text, "Running firm", 12)) { line = true; assert(scene.runs[i].y == 334); }
+                }
+                assert(bell && line && action_enabled(A_INBOX));
             }
-            // its next step, or the working scene's next frame if that comes first
-            assert(s.pet_next_ms > from && s.pet_next_ms <= from + S);
-            fake_ms = from + 5 * S + 3; scene_take();                        // still popping in: no count yet
-            assert(ALERT_AT(5) && COUNT("1") < 0 && s.pet_next_ms > fake_ms && s.pet_next_ms <= from + 6 * S);
-            fake_ms = from + 8 * S; scene_take();                            // whole and ringing: the count in it
-            assert(ALERT_AT(8) && COUNT("1") >= 0 && scene.count == runs);
-            fake_ms = from + A + 3000; scene_take();                         // held after the ring, the work playing on
-            int c = COUNT("1");
-            assert(ALERT_AT(al->steps - 1) && c >= 0 && BLUE_BOX() < 0 && scene.count == runs);
-            assert(s.pet_next_ms > fake_ms && s.pet_next_ms <= fake_ms + 1000);   // the work's frames, not a spin
-            // The count sits inside the bubble, on the glass.
-            assert(scene.runs[c].x > 40 && scene.runs[c].x < 420 && scene.runs[c].y > 60 && scene.runs[c].y < 300);
-            // A second notice: rung again from where it is whole, the count 2.
-            cable_notif_t two[2] = {note, {.agent_id="c",.name="Third",.summary="Done"}};
-            fake_ms += 1000; ui_notif_replace(two,2); scene_take();
-            uint32_t pop = (fake_ms | 1) - s.notice_ms;
-            assert(pop >= 3 * S && pop <= 8 * S && COUNT("2") >= 0 && COUNT("1") < 0 && scene.count == runs);
-            // A tap on the bubble opens the inbox, the name still the panes.
-            fake_ms += A + 1000; scene_take(); c = COUNT("2"); assert(c >= 0);
-            tap(fake_ms + 10, scene.runs[c].x + 4, scene.runs[c].y + 8); assert(s.view == INBOX);
-            #undef HAS_SPRITE
-            #undef ALERT_AT
-            #undef COUNT
-            #undef BLUE_BOX
         }
         cable_notif_t note={.agent_id="b",.name="Other",.summary="Done"};
         bool box = false, scene_run = false;

@@ -275,7 +275,6 @@ static EXT_RAM_BSS_ATTR struct {
     uint32_t character_activity;
     uint8_t status_phase;
     unsigned bell_unread;     // the bell's count at the last home render, to see a notice arrive
-    uint32_t notice_ms;       // the face clock when it last went up, 0 = none since boot (the pet's alert bubble)
     ht_focus_working_pick_t working_pick;   // which working scene the shown agent's pet plays (Claude: chef or builder)
     uint32_t timer_at;      // when the working line's elapsed text next changes (ms() clock), 0 = never (elapsed.h)
     uint32_t pet_next_ms;   // when the pet's (or the voice screen's listening scene's) drawn frame next changes (clock_ms), 0 = never
@@ -1605,10 +1604,6 @@ static void render_home(ht_scene_t *f)
         if (next > frac) { s.timer_at = ms() + next - frac; if (!s.timer_at) s.timer_at = 1; }
     }
     uint32_t clock = ms() | 1;
-    // A notice arrives: the count went up. Its time drives the pet's alert bubble (focus.c THE ALERT); one that is
-    // already up rings again without popping in (set below, once the face knows the pet).
-    bool again = unread > s.bell_unread && s.bell_unread && s.notice_ms;
-    if (unread > s.bell_unread) s.notice_ms = clock;
     s.bell_unread = unread;
     ht_character_face_t f_ = {.recipient = caption, .status = bell ? "" : status,
         .engine = a ? a->engine : "",
@@ -1618,26 +1613,18 @@ static void render_home(ht_scene_t *f)
         .mood = character_mood(), .pose = character.motion.reaction.pose,
         .asking = a && is_question(a->id),
         .clock_ms = (s.quiet || display_is_asleep()) ? 0 : clock,   // the pet's loop
-        .notice_ms = bell ? s.notice_ms : 0,
-        .notices = bell ? (uint16_t)(unread > 65535 ? 65535 : unread) : 0,
-        .footer_action = carry.active || carry.error[0] || visit.available,
+        // The bell at 400 has the lower edge as a footer control does: the face keeps its status off the arc.
+        .footer_action = carry.active || carry.error[0] || visit.available || bell,
         .foreground = FG};
     if (!carry.active && carry.error[0]) f_.status = "Text expired";
     // Chef or builder: drawn once as the working scene starts showing for this agent, kept while it shows.
     ht_focus_pick_working(&s.working_pick, &f_, recap, a ? a->id : "", esp_random);
-    if (again) {
-        s.notice_ms = (clock - ht_focus_alert_pop_ms(&f_)) | 1;
-        f_.notice_ms = bell ? s.notice_ms : 0;
-    }
     // A tap on an agent without V only says where it lives, so its resting face must not invite talking.
     ht_focus_set_voice(!a || !(a->caps_off & CABLE_CAP_V));
     ht_character_face(f, &character, &f_, ACCENT, recap);
     s.pet_next_ms = ht_focus_pet_next_ms(&f_, recap);
-    // The working face says it with the pet's bell bubble; the other faces keep the pill at 400.
-    ht_rect_t bubble = {0};
-    bool told = bell && ht_focus_alert_shown(&f_, recap, &bubble);
     int bell_y = 400;
-    if (bell && !told) focus_bell(f, unread, bell_y);
+    if (bell) focus_bell(f, unread, bell_y);
     s.status_phase = 0;   // the home face has no shimmer: only the voice screen's lower arc sweeps
     for (int i = 0; i < f->count; i++)
         if (f->runs[i].arc == 1) f->runs[i].fg = FG;
@@ -1654,9 +1641,7 @@ static void render_home(ht_scene_t *f)
         s.hits[s.hit_count++] = (hit_t){{83, 0, 300, 66}, A_AGENTS, 0, true};
     }
     // The badge's own target follows it, at the bottom.
-    if (bell && !told) s.hits[s.hit_count++] = (hit_t){{83, bell_y - 18, 300, 84}, A_INBOX, 0, unread > 0};
-    // The pet's bell bubble opens it too, with a finger's margin round it.
-    if (told && bubble.w) s.hits[s.hit_count++] = (hit_t){{bubble.x - 14, bubble.y - 14, bubble.w + 28, bubble.h + 28}, A_INBOX, 0, true};
+    if (bell) s.hits[s.hit_count++] = (hit_t){{83, bell_y - 18, 300, 84}, A_INBOX, 0, unread > 0};
     // The bell and the pet never share a target, even when the bell is
     // hidden or its count changes under a finger. The whole face below the name starts voice, down to the
     // bottom edge; the bell's target, registered above, wins there.
