@@ -706,6 +706,8 @@ export interface DeviceSettings {
   round: boolean
   /** Harness Pro only: which interface the screen shows. Absent from round dials and older Pro firmware. */
   uiSkin?: 'classic' | 'console'
+  /** Harness Pro only: Pets or Inbox mode. Absent from round dials, the Max and older Pro firmware. */
+  screen?: 'pets' | 'inbox'
   voiceLang: string
   /** Presence advertises companion.set support. Omitted by older firmware. */
   followCompanion?: boolean
@@ -790,8 +792,12 @@ export const openDialPort: PortOpener = async (onData, onClosed) => {
  * filled with defaults: a default is a value this computer invented, and the pane would then show a
  * setting the device does not have — the exact failure `settings.state` exists to prevent.
  */
-/** True when the device's settings carry a `uiSkin` at all (an older firmware has none and would ignore the patch). */
-const hasUiSkin = (value: unknown): boolean => typeof value === 'object' && value !== null && 'uiSkin' in value
+/** The optional settings a firmware may lack; a patch naming one the device did not report would be ignored by it. */
+type ReportedKey = 'uiSkin' | 'screen'
+const REPORTED_KEYS: readonly ReportedKey[] = ['uiSkin', 'screen']
+/** Which of those keys the device's settings carry at all. */
+const reportedKeys = (value: unknown): ReportedKey[] =>
+  typeof value === 'object' && value !== null ? REPORTED_KEYS.filter(key => key in value) : []
 
 function readSettings(value: unknown): DeviceSettings | undefined {
   if (!value || typeof value !== 'object') return undefined
@@ -814,6 +820,7 @@ function readSettings(value: unknown): DeviceSettings | undefined {
     round: raw.round as boolean,
     voiceLang: raw.voiceLang,
     ...(raw.uiSkin === 'classic' || raw.uiSkin === 'console' ? { uiSkin: raw.uiSkin as 'classic' | 'console' } : {}),
+    ...(raw.screen === 'pets' || raw.screen === 'inbox' ? { screen: raw.screen as 'pets' | 'inbox' } : {}),
     ...(raw.companionProtocol === 2 ? {companionProtocol:2, companionDetails:readCompanionIdentity(raw.companionDetails)} : {}),
     ...(typeof raw.followCompanion === 'boolean' &&
         (raw.companion === null || typeof raw.companion === 'string')
@@ -1694,7 +1701,7 @@ export class CableSession {
         const settings = readSettings(msg.settings)
         const settingsChanged = JSON.stringify(settings) !== JSON.stringify(this.greetedSettings)
         this.greetedSettings = settings
-        this.skinReported = hasUiSkin(msg.settings)
+        this.reported = new Set(reportedKeys(msg.settings))
         const keepalive = mac === this.greetedMac && fw === this.greetedFw
         if (settingsChanged && keepalive) this.report()
         if (!keepalive) {
@@ -2302,7 +2309,7 @@ export class CableSession {
         // it hopeful — which is why the settings are taken even when `ok` is false.
         const settings = readSettings(msg.settings)
         if (settings) this.greetedSettings = settings
-        if (hasUiSkin(msg.settings)) this.skinReported = true
+        for (const key of reportedKeys(msg.settings)) this.reported.add(key)
         if (msg.ok === false) this.log(`cable: device refused a settings change: ${refusal('error')}`)
         this.report()
         return
@@ -3184,14 +3191,18 @@ export class CableSession {
    * `settings.state`, which arrives as a status update like any other. A caller that waited here would
    * be waiting on a device that may be asleep.
    */
-  private skinReported = false
+  private reported = new Set<ReportedKey>()
 
   async setSettings(patch: DeviceSettingsPatch): Promise<boolean> {
     // `id` addresses the DEVICE; it is not one of its settings and must not be sent as one.
     const fields = Object.entries(patch).filter(([key, value]) => value !== undefined && key !== 'id' && key !== 'companion' && key !== 'companionDetails' && key !== 'companionProtocol')
     if (!fields.length) return true
-    if (patch.uiSkin !== undefined && !this.skinReported) {
+    if (patch.uiSkin !== undefined && !this.reported.has('uiSkin')) {
       this.log('cable: uiSkin not written — this device did not report one (older firmware)')
+      return false
+    }
+    if (patch.screen !== undefined && !this.reported.has('screen')) {
+      this.log('cable: screen write refused · not reported')
       return false
     }
     const sent = await this.send({ t: 'settings.set', ...Object.fromEntries(fields) })

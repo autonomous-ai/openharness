@@ -99,6 +99,7 @@ export const deviceSettingsPatchSchema = z.object({
   quiet: z.boolean().optional(),
   scrollReversed: z.boolean().optional(),
   uiSkin: z.enum(['classic', 'console']).optional(),
+  screen: z.enum(['pets', 'inbox']).optional(),
   voiceLang: z.string().regex(/^[a-z]{2}(?:-[A-Z]{2})?$/).optional(),
   character: z.number().int().min(0).max(255).optional(),
   straightTitle: z.boolean().optional(),
