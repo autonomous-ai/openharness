@@ -69,6 +69,8 @@ export class HarnessShareRelay {
   private sessions = new Set<() => void>()
   private listed: { at: number; account: string; machines: SharedMachineReference[] } | null = null
   private reading: { account: string; machines: Promise<SharedMachineReference[]> } | null = null
+  /** The last read an owner's word began (`recheck`): while it is `reading`, a window told joins it. */
+  private rechecking: Promise<SharedMachineReference[]> | null = null
   /** Bumped whenever the list is put in doubt (a window failed to open or was no longer shared, or a refresh failed):
    *  a read begun before is neither kept nor joined, and a window that looked its share up across it looks again. */
   private generation = 0
@@ -111,12 +113,11 @@ export class HarnessShareRelay {
      *  reason to look, never as the answer: the list is read again at once, and only when it says write is the window
      *  told, so that it reopens as write. A switch to Can view reaches the window at once (`WRITE_REMOVED`); without
      *  this, a switch to Can control reached it only through the account's notice, which this daemon spreads over 10 s
-     *  (backendSocket.ts). Once a window: an owner's word costs the list one read at most. */
+     *  (backendSocket.ts). Once a window, and windows told at once share a read: an owner's word costs the list one. */
     const changed = () => {
       if (writable || !inputs || rechecked) return
       rechecked = true
-      failed()
-      this.read().then((machines) => {
+      this.recheck().then((machines) => {
         if (!detached && this.find(machines, machineId, shareId)?.permission === 'write') {
           sink.sendFrame({ type: 'observer_share_changed', payload: {} })
         }
@@ -317,6 +318,14 @@ export class HarnessShareRelay {
     this.generation++
     this.listed = null
     this.reading = null
+  }
+
+  /** The list read again at once, an owner having said a share changed: what was kept, or is being read, is in doubt.
+   *  Share tells every window on the invitation at once, and each read the whole list (#5035 review): a read another
+   *  window's word began, still under way, began after the change, and is joined. */
+  private recheck(): Promise<SharedMachineReference[]> {
+    if (this.reading === null || this.reading.machines !== this.rechecking) this.invalidate()
+    return this.rechecking = this.read()
   }
 
   /** The share in `machines`, if it holds it. A kept list's share past its expiry is read again; a list just read is
