@@ -971,6 +971,9 @@ export class CableSession {
   /** From a dial's greeting to its push's walk of the open questions: a question asked meanwhile waits for that walk,
    *  which asks it after the drawer that would clear it. */
   private greeting = false
+  /** The last hello was a keepalive. A Pro that rebooted with its port open greets so, and its ask for the list that
+   *  follows is what sends its Recents and the time; after a new greeting, the greeting has sent them. */
+  private keptAlive = false
   /** The greetings waiting for the reads their attach started (awaitAttachReads): while any does, no list goes, as the
    *  last one's own push follows. A tick's list inside that wait lacked their rows and, with the agent the dial was on
    *  before a replug not in it, landed the first agent over that record. A count, not a flag: a dial back on new firmware
@@ -1740,6 +1743,7 @@ export class CableSession {
         this.greetedSettings = settings
         this.reported = new Set(reportedKeys(msg.settings))
         const keepalive = mac === this.greetedMac && fw === this.greetedFw
+        this.keptAlive = keepalive
         if (settingsChanged && keepalive) this.report()
         if (!keepalive) {
           this.playerOffset = this.playerRequest = 0
@@ -1801,13 +1805,14 @@ export class CableSession {
         this.splitAt = null
         // Nor does it hold a row, its Recents or the time. One that rebooted with its port open greets as a keepalive, so
         // this is what says them. Not while it greets: that push is yet to say them, and what came since the greeting must
-        // ring there.
+        // ring there. Its Recents and the time not after a new greeting either, which has said them.
         if (this.greeting) {
           await this.pushAgents()
           return
         }
         this.needsDial.greeted(performance.now())
         await this.pushAgents()
+        if (!this.keptAlive) return
         await this.syncRecents(true)
         await this.syncClock('session')
         return
