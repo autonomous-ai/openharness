@@ -1994,6 +1994,18 @@ static void test_reply_every_end(void)
     card_back(false, "");
     late_result_moves_nothing(T_REPLY + 600);
 
+    // The voice closed by the result on its way (#4943): the step leaves the Reply to it, which reached a2. A result
+    // nobody waits for ends the hold too: a voice then open with no Talk is an orphan again.
+    reply_sent();
+    max_talk_result_arriving(&s_feed.talk);
+    CHECK(max_feed_talk_tick(&s_feed, &V_CLOSED, T_REPLY + 1500) == MAX_TALK_DO_NOTHING);
+    CHECK(s_feed.card.replying && s_feed.talk.phase == MAX_TALK_SENDING && screen().kind == MAX_SCREEN_TALK);
+    max_feed_voice_result(&s_feed, true, true, "a2", T_REPLY + 2000);
+    CHECK(agent_page("a2") && !s_feed.card.up && !s_feed.card.replying && s_feed.talk.phase == MAX_TALK_IDLE);
+    max_talk_result_arriving(&s_feed.talk);
+    late_result_moves_nothing(T_REPLY + 2100);
+    CHECK(max_feed_talk_tick(&s_feed, &V_OPEN, T_REPLY + 2200) == MAX_TALK_DO_CANCEL);
+
     // The words reached a2: its page, the card closed over it.
     reply_sent();
     max_feed_voice_result(&s_feed, true, true, "a2", T_REPLY + 2000);

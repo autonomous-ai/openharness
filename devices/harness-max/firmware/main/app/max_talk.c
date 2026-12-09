@@ -81,6 +81,9 @@ max_talk_do_t max_talk_tap(max_talk_t *t, bool on_close, bool start_pending, uin
 
 max_talk_do_t max_talk_tick(max_talk_t *t, const max_voice_t *v, uint32_t now_ms)
 {
+    // A reply is closing the voice outside the lock: it ends Talk (and a Reply) itself once it has the lock. Nothing
+    // here may end them first, the voice gone, the orphan rule or the silence rule, or the reply finds no one waiting.
+    if (t->result_arriving) return MAX_TALK_DO_NOTHING;
     // A voice open with no Talk on the glass is a cross-task race: ended, as the Pro's tick does. A begin in flight
     // owns the voice it is opening, and a clip already sent (the cap's, as needs off took its Reply down) waits for
     // its reply, as the Pro's orphan rule leaves it.
@@ -121,8 +124,11 @@ max_talk_do_t max_talk_tick(max_talk_t *t, const max_voice_t *v, uint32_t now_ms
     return MAX_TALK_DO_NOTHING;
 }
 
+void max_talk_result_arriving(max_talk_t *t) { t->result_arriving = true; }
+
 void max_talk_result(max_talk_t *t, bool voice_was_open, bool ok, const char *text, uint32_t now_ms)
 {
+    t->result_arriving = false;   // first: no path out of here leaves a step held off
     // Nobody waits for it: the close, the 65 s notice or the link already ended it (Talk idle: also when the close ran
     // between the cable task's pro_voice_open() and this), unless a step took Talk down for the voice this reply closed.
     if (!voice_was_open || (t->phase == MAX_TALK_IDLE && !t->voice_gone)) return;

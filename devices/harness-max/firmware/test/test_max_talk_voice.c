@@ -149,7 +149,12 @@ static void step(void)
 static void result(bool ok, const char *text)
 {
     const bool open = pro_voice_open();
-    if (open) pro_voice_close();
+    if (open) {
+        lock();
+        max_talk_result_arriving(&T);
+        unlock();
+        pro_voice_close();
+    }
     if (AFTER_CLOSE) AFTER_CLOSE();
     lock();
     max_talk_result(&T, open, ok, text, now);
@@ -498,8 +503,8 @@ static void next_talk_refused(void)
     CHECK(notice_is("Can't talk right now"));
 }
 
-// 17. The daemon refuses the clip, and a render step lands between the reply's close and its lock: the step finds the
-// voice closed and takes Talk down, and the refusal's words still show. Also while the mic is still open.
+// 17. The daemon refuses the clip, and a render step lands between the reply's close and its lock: the step leaves Talk
+// to the reply, which takes it down, and the refusal's words show. Also while the mic is still open.
 static void error_after_a_step(void)
 {
     fresh();
@@ -563,7 +568,12 @@ static void feed_talk_tap(bool close)
 static void feed_result(bool ok, const char *text)
 {
     const bool open = pro_voice_open();
-    if (open) pro_voice_close();
+    if (open) {
+        lock();
+        max_talk_result_arriving(&F.talk);
+        unlock();
+        pro_voice_close();
+    }
     if (AFTER_CLOSE) AFTER_CLOSE();
     lock();
     max_feed_voice_result(&F, open, ok, text, now);

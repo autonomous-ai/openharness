@@ -32,6 +32,8 @@ typedef struct {
     bool heard;                                    // speech seen while listening: the silence rule is off for this talk
     bool voice_gone;                               // a step took Talk down for its voice closed: the reply that closed
                                                    // it may still be on its way, and shows
+    bool result_arriving;                          // a reply is closing the voice: the step leaves Talk to it, until
+                                                   // max_talk_result
     char agent[ID_MAX], name[CABLE_NAME_MAX], engine[12];   // copied at the start: Talk draws after its agent leaves
     char reply[16];                                // the card row a Reply answers ("" for Talk): pro_voice_begin's replyId;
                                                    // set by every start, refused too, and kept after the talk: whose
@@ -57,6 +59,9 @@ max_talk_do_t max_talk_tap(max_talk_t *t, bool on_close, bool start_pending, uin
 // The render step, after pro_voice_tick: the mic opening, the cap's send, the silence rule, the wave and orphans (an
 // open voice with Talk idle and no clip sent).
 max_talk_do_t max_talk_tick(max_talk_t *t, const max_voice_t *v, uint32_t now_ms);
+// pro_app_voice_result, under the lock before its pro_voice_close (#4943): until max_talk_result, which the same call
+// makes next, a step leaves Talk and a card's Reply to that result instead of ending them for the voice it closes.
+void max_talk_result_arriving(max_talk_t *t);
 // pro_app_voice_result. `voice_was_open`: pro_voice_open() before its pro_voice_close().
 void max_talk_result(max_talk_t *t, bool voice_was_open, bool ok, const char *text, uint32_t now_ms);
 void max_talk_notice(max_talk_t *t, const char *text, uint32_t now_ms);   // pro_app_notice
