@@ -93,6 +93,20 @@ describe('the sender\'s spool', () => {
     spool.open(OWNER, header, NOW)
   })
 
+  it('gives the room of a transfer idle over a minute, one its CLI gave up on, to the next file', () => {
+    const header = { name: 'big.bin', size: 20 * MiB, sha256: 'a'.repeat(64) }
+    const ids = Array.from({ length: 25 }, () => spool.open(OWNER, header, NOW))
+    // `harness send --file` waits 30 s for each answer, then sends its next request at once.
+    spool.write(ids[0], OWNER, 0, randomBytes(CHUNK), NOW + 50_000)
+    const budget = expect.objectContaining({ code: 'FILE_BUDGET' })
+    expect(() => spool.open(OWNER, header, NOW + 60_000)).toThrow(budget)
+    const next = spool.open(OWNER, header, NOW + 60_001)
+    expect(readdirSync(dir).sort()).toEqual([`${ids[0]}.part`, `${next}.part`].sort())
+    expect(spool.bytes()).toBe(40 * MiB)
+    expect(() => spool.write(ids[1], OWNER, 0, randomBytes(CHUNK), NOW + 60_001)).toThrow(expect.objectContaining({ code: 'FILE_CHUNK' }))
+    spool.write(ids[0], OWNER, 1, randomBytes(CHUNK), NOW + 60_001)
+  })
+
   it('reserves one chunk for an empty file while it is open, and counts its copy as nothing', () => {
     const id = spool.open(OWNER, headerOf(Buffer.alloc(0)), NOW)
     expect(spool.bytes()).toBe(CHUNK)
