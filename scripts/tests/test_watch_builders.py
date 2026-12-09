@@ -2,6 +2,7 @@
 change the leader must act on, never on how a builder stands when it starts, and leaves no follower running."""
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import time
@@ -27,6 +28,16 @@ fi
 [ -e "$STATE/$name.hang" ] && exec sleep 60
 exit "$(cat "$STATE/$name.exit" 2>/dev/null || echo 0)"
 """
+
+
+# bash puts a job in its own process group from both sides of the fork; on macOS the job's side now and then fails and
+# says this, while the parent's side has put it there (the tests check every follower ends).
+SETPGID_NOTICE = re.compile(r": child setpgid \(\d+ to \d+\): Operation not permitted$")
+
+
+def said(stderr):
+    """The watcher's own lines on stderr, without bash's notice above."""
+    return [text for text in stderr.splitlines() if not SETPGID_NOTICE.search(text)]
 
 
 def line(event, **words):
@@ -134,7 +145,7 @@ class WatchBuildersTests(unittest.TestCase):
                 watcher = subprocess.Popen(["bash", str(SCRIPT), "ann", "bob"], cwd=state, env=env, text=True,
                                            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=err)
                 try:
-                    named = 'ann: watch refused: UNKNOWN_HARNESS: No harness named "ann" on this machine.\n'
+                    named = 'ann: watch refused: UNKNOWN_HARNESS: No harness named "ann" on this machine.'
                     deadline = time.monotonic() + 10
                     while named not in (state / "err").read_text() and watcher.poll() is None:
                         self.assertLess(time.monotonic(), deadline, "the refusal was never named")
@@ -145,7 +156,7 @@ class WatchBuildersTests(unittest.TestCase):
                     if watcher.poll() is None:
                         watcher.kill()
                         watcher.communicate()
-            self.assertEqual((state / "err").read_text(), named)
+            self.assertEqual(said((state / "err").read_text()), [named])
             self.assertEqual(out, "bob\t" + line("stopped") + "\n")
             self.assertEqual(watcher.returncode, 0)
             self.assertEqual(list((state / "tmp").iterdir()), [], "the watcher left its fifo")
@@ -158,7 +169,7 @@ class WatchBuildersTests(unittest.TestCase):
             "bob": ""})
         self.assertEqual(done.stdout, "")
         self.assertEqual(done.returncode, 1)
-        self.assertEqual(sorted(done.stderr.splitlines()), [
+        self.assertEqual(sorted(said(done.stderr)), [
             'ann: watch refused: UNKNOWN_HARNESS: No harness named "ann" on this machine.',
             "bob@office: watch refused: exit 1"])
         self.assertEqual(len(pids), 2)
