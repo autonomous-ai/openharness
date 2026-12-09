@@ -10,7 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/auth/auth_session.dart';
 import 'package:harness/core/config.dart';
 import 'package:harness/state/app_state.dart';
-import 'package:harness/state/pane_layout_store.dart';
+import 'package:harness/state/desk_sync.dart';
 import 'package:harness/state/terminal_pane.dart';
 import 'package:harness/widgets/pane_grid.dart';
 
@@ -44,9 +44,9 @@ bool hasScrollableContent(WidgetTester tester) => tester
     .any((state) => state.position.maxScrollExtent > 0);
 
 void main() {
-  test('machine starters can contain more than nine agents', () {
-    expect(PaneLayoutStore.maxPanes, 9);
-    expect(AppNotifier.maxPanes, greaterThan(PaneLayoutStore.maxPanes));
+  test('machine starters can contain more agents than the desk holds', () {
+    expect(deskMaxPanes, 20);
+    expect(AppNotifier.maxPanes, greaterThan(deskMaxPanes));
   });
 
   for (final n in [5, 6, 7, 8, 9]) {

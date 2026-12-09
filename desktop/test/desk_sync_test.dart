@@ -298,7 +298,7 @@ void main() {
   test(
     'shared defaults and presets freeze for every supported count',
     () async {
-      for (var count = 2; count <= 9; count++) {
+      for (var count = 2; count <= deskMaxPanes; count++) {
         final id = 'shared-$count';
         final api = _DeskApi()
           ..doc = DeskDoc(
@@ -620,6 +620,49 @@ void main() {
       );
       expect(app.deskSyncForTest.revision, 5);
       expect(app.deskSyncForTest.pending, isEmpty);
+    });
+
+    test('a desk tab of 20 harnesses has its layout frozen and sent as 20 tiles', () async {
+      final api = _DeskApi();
+      final app = createApp()..api = api;
+      addTearDown(app.dispose);
+      for (var i = 0; i < deskMaxPanes; i++) {
+        app.adoptSessionForTest(terminal('a$i', []));
+      }
+      final work = app.activeSwarm;
+
+      await app.deskStartForTest();
+
+      expect(work.panes, hasLength(20));
+      expect(work.manualLayout?.tiles, hasLength(20));
+      final synced = api.doc!.tabs.singleWhere((t) => t.id == work.id);
+      expect(synced.panes, hasLength(20));
+      expect(synced.layout?.sizes['20:manual'], hasLength(20));
+    });
+
+    test('a desk tab of more harnesses than the desk holds keeps every pane, and no layout is made for it', () async {
+      final over = deskMaxPanes + 1;
+      final api = _DeskApi()
+        ..doc = DeskDoc(
+          revision: 1,
+          tabs: [
+            tab('big', agents: [for (var i = 0; i < over; i++) 'a$i']),
+          ],
+        );
+      final app = createApp()..api = api;
+      addTearDown(app.dispose);
+
+      await app.deskStartForTest();
+
+      final big = app.swarms.singleWhere((s) => s.id == 'big');
+      expect(big.panes, hasLength(over));
+      expect(big.paneSizes.keys, isNot(contains('$over:manual')));
+      expect(
+        api.batches
+            .expand((batch) => batch)
+            .where((op) => op['op'] == 'tab.layout' && op['id'] == 'big'),
+        isEmpty,
+      );
     });
 
     test(
