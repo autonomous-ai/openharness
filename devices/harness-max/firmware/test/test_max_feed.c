@@ -1466,14 +1466,25 @@ static void test_chime(void)
 {
     needs_fresh();
     const bool rang = feed(1, (ht_need_t[]){rung(C1)}, 0);
-    CHECK(rang && max_feed_chime(&s_feed, rang, false, 0));
-    CHECK(!max_feed_chime(&s_feed, true, false, 10000));
-    CHECK(max_feed_chime(&s_feed, true, false, 31000));
-    CHECK(max_feed_chime(&s_feed, true, false, 62000));     // due: the app plays it, or not with Sound off
-    CHECK(!max_feed_chime(&s_feed, true, false, 70000));    // coalesced from 62 s
-    CHECK(!max_feed_chime(&s_feed, true, true, 100000));    // updating: nothing recorded
-    CHECK(!max_feed_chime(&s_feed, false, false, 100000));  // no ring: nothing recorded
-    CHECK(max_feed_chime(&s_feed, true, false, 100000));
+    CHECK(rang && max_feed_chime(&s_feed, rang, false, false, 0));
+    CHECK(!max_feed_chime(&s_feed, true, false, false, 10000));
+    CHECK(max_feed_chime(&s_feed, true, false, false, 31000));
+    CHECK(max_feed_chime(&s_feed, true, false, false, 62000));     // due: the app plays it, or not with Sound off
+    CHECK(!max_feed_chime(&s_feed, true, false, false, 70000));    // coalesced from 62 s
+    CHECK(!max_feed_chime(&s_feed, true, true, false, 100000));    // updating: nothing recorded
+    CHECK(!max_feed_chime(&s_feed, false, false, false, 100000));  // no ring: nothing recorded
+    CHECK(max_feed_chime(&s_feed, true, false, false, 100000));
+}
+
+// pro_app.c leave(): no chime while this boot runs a new image not confirmed yet (#4851), the ring still counting as
+// one, as a muted one does.
+static void test_chime_unconfirmed(void)
+{
+    needs_fresh();
+    const bool rang = feed(1, (ht_need_t[]){rung(C1)}, 0);
+    CHECK(rang && !max_feed_chime(&s_feed, rang, false, true, 0));
+    CHECK(!max_feed_chime(&s_feed, true, false, false, 10000));   // coalesced from 0 s
+    CHECK(max_feed_chime(&s_feed, true, false, false, 31000));    // confirmed: chimes again
 }
 
 // Review Focus 4: needs off ends the toast and the bell's count, and a ring then rings nothing; neither the toast nor a
@@ -1487,7 +1498,7 @@ static void test_needs_off_no_toast_no_bell_no_chime(void)
     max_screen_t sc = screen();
     CHECK(!sc.toast && sc.waiting == 0);
     const bool rang = feed(1, (ht_need_t[]){rung(C1)}, 1200);
-    CHECK(!rang && !max_feed_chime(&s_feed, rang, false, 1200));
+    CHECK(!rang && !max_feed_chime(&s_feed, rang, false, false, 1200));
     max_feed_needs_on(&s_feed, true, true);
     feed(1, (ht_need_t[]){C1}, 1300);   // the rows again, with no ring
     CHECK(!screen().toast);
@@ -2518,6 +2529,7 @@ int main(void)
     test_bell_opens_the_newest();
     test_bell_none();
     test_chime();
+    test_chime_unconfirmed();
     test_needs_off_no_toast_no_bell_no_chime();
     test_cell_need_row();
     test_cell_open();
