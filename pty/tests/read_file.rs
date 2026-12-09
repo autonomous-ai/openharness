@@ -101,13 +101,15 @@ mod windows {
     use std::sync::{OnceLock, mpsc};
     use std::time::Duration;
 
-    use windows_sys::Win32::Foundation::{HANDLE, LUID};
+    use windows_sys::Win32::Foundation::{HANDLE, INVALID_HANDLE_VALUE, LUID};
     use windows_sys::Win32::Security::{
         AdjustTokenPrivileges, LUID_AND_ATTRIBUTES, LookupPrivilegeValueW, SE_BACKUP_NAME,
         SE_PRIVILEGE_ENABLED, TOKEN_ADJUST_PRIVILEGES, TOKEN_PRIVILEGES, TOKEN_QUERY,
     };
     use windows_sys::Win32::Storage::FileSystem::{
-        FILE_FLAG_BACKUP_SEMANTICS, FILE_READ_ATTRIBUTES, GetShortPathNameW,
+        BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS, FILE_ID_DESCRIPTOR,
+        FILE_ID_DESCRIPTOR_0, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ,
+        FILE_SHARE_WRITE, FileIdType, GetFileInformationByHandle, GetShortPathNameW, OpenFileById,
     };
     use windows_sys::Win32::System::Registry::{
         HKEY, HKEY_CURRENT_USER, KEY_QUERY_VALUE, KEY_SET_VALUE, REG_SZ, RegCloseKey,
@@ -965,6 +967,68 @@ mod windows {
             .expect("with the backup right on, the test's own process opens the folder");
         assert_missing(&locked, "ERROR_ACCESS_DENIED");
         assert_missing(&within, "ERROR_ACCESS_DENIED");
+        assert_missing(&file, "ERROR_ACCESS_DENIED");
+    }
+
+    /// [folder]'s id on its drive.
+    fn id_of(folder: &Path) -> i64 {
+        let opened = fs::OpenOptions::new()
+            .access_mode(FILE_READ_ATTRIBUTES)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+            .open(folder)
+            .unwrap();
+        let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+        let handle = opened.as_raw_handle() as HANDLE;
+        let told = unsafe { GetFileInformationByHandle(handle, &mut info) };
+        assert_ne!(told, 0, "{}", std::io::Error::last_os_error());
+        ((u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow)) as i64
+    }
+
+    /// The folder [id] names on [volume]'s drive, opened by that id for its attributes with backup
+    /// semantics, as a folder opens by its id through `OpenFileById`.
+    fn open_by_id(volume: &File, id: i64) -> std::io::Result<OwnedHandle> {
+        let id = FILE_ID_DESCRIPTOR {
+            dwSize: size_of::<FILE_ID_DESCRIPTOR>() as u32,
+            Type: FileIdType,
+            Anonymous: FILE_ID_DESCRIPTOR_0 { FileId: id },
+        };
+        let share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+        let volume = volume.as_raw_handle() as HANDLE;
+        let rights = FILE_READ_ATTRIBUTES;
+        let flags = FILE_FLAG_BACKUP_SEMANTICS;
+        let opened = unsafe { OpenFileById(volume, &id, rights, share, null(), flags) };
+        if opened == INVALID_HANDLE_VALUE {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(unsafe { OwnedHandle::from_raw_handle(opened as _) })
+    }
+
+    /// The folder holding a file's one name, which the read opens by its id to judge where the
+    /// name is, opens with the account's own rights, as every name on the way does: with the
+    /// backup right on, read-file answers as without it. The folder's own attributes are kept from
+    /// everyone while its parent still lists it, so read-file opens it on the way: by its id, with
+    /// no parent to list it, the folder opens only through the right, as the test's own process
+    /// shows.
+    #[test]
+    fn the_backup_right_opens_no_folder_by_its_id() {
+        let dir = inside_dir();
+        let locked = dir.path().join("locked");
+        fs::create_dir(&locked).unwrap();
+        let file = locked.join("note.md");
+        fs::write(&file, b"within").unwrap();
+        assert_read(&file, b"within");
+        let id = id_of(&locked);
+        let _unread = Denied::on(&locked, "RA");
+        // Opened by its name in its parent, and judged.
+        assert_refused(&locked, "not_a_file");
+        let volume = File::open(&file).unwrap();
+        let denied = open_by_id(&volume, id).expect_err("without the right, by its id");
+        assert_eq!(denied.kind(), std::io::ErrorKind::PermissionDenied, "{denied}");
+        assert_missing(&file, "ERROR_ACCESS_DENIED");
+        let Some(_right) = BackupRight::on() else {
+            return;
+        };
+        open_by_id(&volume, id).expect("with the backup right on, the test's own process opens it");
         assert_missing(&file, "ERROR_ACCESS_DENIED");
     }
 }
