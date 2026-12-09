@@ -44,7 +44,8 @@ and `ws+unix:`.
    bound. The manual script runs both under the same `HOME`. Task 4's scratch check runs the hashed-folder case with
    the daemon's `HOME`.
 4. **A benchmark root too long for the socket:** refused before anything is made. Pinned by Task 6's new
-   `test_root_too_long_for_daemon_socket_is_refused`.
+   `test_root_too_long_for_daemon_socket_is_refused`; `main`'s #5000 landed this first, with its own
+   `test_a_root_too_long_for_the_daemon_socket_is_refused`.
 5. **Windows:** the helper takes the pipe and ignores the socket path. Pinned by Task 1's `isWindows: true` case
    (construction only; no Windows run of the e2e tests, per the spec's Platforms).
 
@@ -284,6 +285,9 @@ anything an import writes goes into `$H`:
 - [ ] **Step 3: Commit.**
 
 ### Task 6: The benchmark's private stack reads its daemon over the socket
+
+**Landed on `main` first by #5000**, except the fail-at-once on a cut-down status, which this branch adds with
+`test_cut_down_status_fails_at_once`.
 
 **Effort:** high · **Depends on:** none
 

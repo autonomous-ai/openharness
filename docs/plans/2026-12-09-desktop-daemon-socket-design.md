@@ -99,6 +99,10 @@ transport it uses, and it can only run against production. Its `terminal-prod-e2
 
 ### `tool/native_benchmark/connected_stack.mjs:163-174`
 
+Landed on `main` first by #5000: the socket read, the 96-byte root check, the WebSocket over the socket and its test
+`test_a_root_too_long_for_the_daemon_socket_is_refused`. This branch adds only the fail-at-once on a cut-down status
+(`test_cut_down_status_fails_at_once`). As designed:
+
 - The socket is `join(root, 'data', 'daemon-<port>.sock')`. The root is already held to
   `/private/tmp/harness-connected-*` (`:29`), and the data folder is `ADAPTER_DATA_DIR` (`:62`). A path over 96 bytes
   fails at once. The sandbox policy already allows unix sockets under the root (`:48`).
