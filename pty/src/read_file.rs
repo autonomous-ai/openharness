@@ -117,9 +117,15 @@ pub fn temp_folder<'a>(entries: &[&'a str]) -> Option<&'a str> {
     value("TEMP").or_else(|| value("TMP"))
 }
 
-/// The `NAME=value` entries of an environment block as `CreateEnvironmentBlock` gives it.
-pub fn block_entries(_block: &[u16]) -> Option<Vec<String>> {
-    unimplemented!()
+/// The `NAME=value` entries of an environment block as `CreateEnvironmentBlock` gives it: each
+/// ended by a NUL, through the empty one that ends the block. `None` when any is no valid UTF-16:
+/// a name or value read with a unit replaced would be another one, so no folder is named.
+pub fn block_entries(block: &[u16]) -> Option<Vec<String>> {
+    block
+        .split(|&unit| unit == 0)
+        .take_while(|entry| !entry.is_empty())
+        .map(|entry| String::from_utf16(entry).ok())
+        .collect()
 }
 
 /// Whether `path` is inside `folder`, both final paths as Windows names them: the folder (its
@@ -175,7 +181,9 @@ mod windows {
     };
     use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
-    use super::{Answer, Why, inside, namespaced, temp_folder, typed_inside, windows_absolute};
+    use super::{
+        Answer, Why, block_entries, inside, namespaced, temp_folder, typed_inside, windows_absolute,
+    };
     use crate::open_files::{MAX_PATH_UNITS, dos_path};
 
     /// The account's temporary folder: as its `TEMP` gives it, made whole, and as Windows names it.
@@ -319,19 +327,19 @@ mod windows {
         if unsafe { CreateEnvironmentBlock(&mut block, token.as_raw_handle() as HANDLE, 0) } == 0 {
             return None;
         }
-        // `NAME=value` strings, each ended by a NUL, and an empty one last.
-        let mut entries = Vec::new();
-        let mut at = block.cast::<u16>().cast_const();
+        // `NAME=value` strings, each ended by a NUL, and an empty one last: its units through that.
+        let units = block.cast::<u16>().cast_const();
+        let mut len = 0;
         loop {
-            let len = (0..).take_while(|&i| unsafe { *at.add(i) } != 0).count();
-            if len == 0 {
+            let entry = (len..).take_while(|&i| unsafe { *units.add(i) } != 0).count();
+            len += entry + 1;
+            if entry == 0 {
                 break;
             }
-            let entry = unsafe { std::slice::from_raw_parts(at, len) };
-            entries.push(String::from_utf16_lossy(entry));
-            at = unsafe { at.add(len + 1) };
         }
+        let entries = block_entries(unsafe { std::slice::from_raw_parts(units, len) });
         unsafe { DestroyEnvironmentBlock(block) };
+        let entries = entries?;
         let entries: Vec<&str> = entries.iter().map(String::as_str).collect();
         temp_folder(&entries).map(str::to_owned)
     }
