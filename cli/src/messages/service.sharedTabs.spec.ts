@@ -2400,6 +2400,32 @@ describe('messages across accounts, through a shared tab\'s relay', () => {
       t.service.stop()
     })
 
+    it('gives the tab\'s relay at most 10 file frames in any 1,100 ms, its requests and its answers together', async () => {
+      // The final review's finding: requests and answers each had 10 of the socket's 20 frames a window, so this computer
+      // sending Bob a file while he sent one here could take all of it, and its messages none.
+      const t = memberOfTheirs()
+      t.service.start()
+      await t.settle()
+      const bob = await bobConnects(t)
+      const takes = bobTakes(bob, { after: 50 })
+      const mine = randomBytes(MiB)
+      const reply = await sendFile(t, 'api', mine) as { id: string }
+      // Bob's file meanwhile: its begin and 31 chunks, sealed at once by a sender that waits for no answer.
+      const theirs = randomBytes(31 * CHUNK_BYTES)
+      const message = bobsFile('m00000b1', theirs)
+      const asked = [{ action: 'file_begin', message }, ...Array.from({ length: 31 }, (_, index) => ({ action: 'file_chunk', messageId: message.id, index, data: piece(theirs, index) }))]
+      const rids = asked.map((_, i) => `g${String(i).padStart(23, '0')}`)
+      for (const [i, payload] of asked.entries()) await bob.seal({ ...payload, kind: 'agent_messages', rid: rids[i] })
+      const answers = () => bob.frames.filter((f) => f.kind === 'agent_messages_result' && rids.includes(String(f.rid)))
+      await until(t, async () => { await takes.look(); return (await statusesOf(t))[0].state === 'delivered' && answers().length === rids.length })
+      expect(takes.file(reply.id).equals(mine)).toBe(true)
+      expect(answers().at(-1)).toMatchObject({ whole: true })
+      const at = [...takes.frames.filter((f) => f.action !== 'deliver').map((f) => f.at), ...answers().map((f) => bob.sentAt(f))].sort((a, b) => a - b)
+      expect(at).toHaveLength(17 + 32)
+      for (let i = 0; i + 10 < at.length; i++) expect(at[i + 10] - at[i]).toBeGreaterThanOrEqual(1_100)
+      t.service.stop()
+    })
+
     it.each([
       ['a daemon from before files', { error: 'UNKNOWN_ACTION', detail: 'Unknown Agent Messages request.' }, 'FILE_UNSUPPORTED', 'its computer\'s Harness cannot take files: update Harness on mb'],
       ['its computer saying the harness was never put in the tab from there', { error: 'NOT_IN_TAB', detail: 'a recipient on this computer was not put in the shared tab from here' },
