@@ -108,6 +108,10 @@ values to creation, search and desktop presenters; it is not a second palette.
 `AppMenuItem` is the ordinary context-menu row. `AppDropdown` is every
 dropdown: however a click or a key opened it, the control that opened it holds
 focus, and Escape closes the menu from there and leaves focus on the control.
+The one exception is a row's menu inside a dialog that moves through its own
+rows with the arrow keys (Share's Can view / Can control, below): it is the
+shared overlay menu (`showPaneMenu`), which takes the keys while it is open and
+gives focus back when it closes, so the dialog's arrows never move behind it.
 Controllers, keymaps, pending receipts, transport state and persistence remain
 independent of presentation.
 
@@ -293,7 +297,7 @@ The gallery (`test/elements_gallery_test.dart`) draws these elements in light
 and dark, each section against its own images,
 `test/goldens/elements/<section>-{light,dark}.png`, so a pull request that
 changes one element changes only its section's images: `browser-setup`,
-`browser-settings`, `browser-pane`, `hachi-tab`, `device-app`, `pane-area` and `pane-marks`. Words are left out of the
+`browser-settings`, `browser-pane`, `hachi-tab`, `device-app`, `pane-area`, `pane-marks` and `share`. Words are left out of the
 comparison, since macOS and Linux smooth their edges differently; outside them
 at most 38 pixels of a section's image may differ, so a lost element fails. A
 new or changed element updates this document and the gallery, with its
@@ -394,6 +398,49 @@ is never in the saved layout or the desk.
   Studio for this screen` when an older computer refuses a portrait screen,
   or for another save the machine refused, `Browser settings weren't saved.
   Check them and save again.`
+
+## Share
+
+Who may control a shared harness, in the Share dialog (`ShareHarnessDialog`,
+`sharing/share_harness_dialog.dart`; gallery `share`). A shared tab's dialog
+has none of it: its guests only view.
+
+- **Permission** (a form row under Options, after `Invite for`). `Can view`,
+  the default, or `Can control`, for the next invitations; its chooser lists
+  both, the current one ticked. Absent while the link is public: a link only
+  views.
+- **What control hands over** (`SharePermissionNotice`). `They type into your
+  own Claude Code login.` in 13 amber (`AppPalette.warn`), the agent's product
+  name in it (`Claude Code`, `Codex`, else the engine's label, `agent` when
+  unknown). Shown only while Permission is `Can control`: under that row,
+  under its chooser and under People's `Invited for …` line.
+- **After Add people.** `1 person can now control this harness.` (`3 people
+  can now …`) for `Can control`; `1 person now has view-only access.` for
+  `Can view`. A changed row says `Access updated.`
+- **A person's row** (People). The email, then one 13 grey line, `Can view` or
+  `Can control` and `· Until 1/15/2027` (`Watching now · Can control` while
+  they watch). Under it, in order: `Permission` with the row's value and a
+  down chevron, which opens the row's menu, `Can view` and `Can control`, the
+  current one on the menu's quiet fill; a choice invites that email again
+  with no days, so the expiry stays. Then `History`, on a `Can control` row
+  and on any row with spans, its chevron up while open. Then the red
+  `Remove <email>`.
+- **History** (`ShareControlHistoryList`, `sharing/share_control_history.dart`).
+  Under its row while open, newest first, one 12 grey line a span with
+  tabular figures: `Took control 14:02 – 14:30 · Taken by MacBook Pro`,
+  `– now` while it is held, the date first (`12/8 Took control …`) for an
+  earlier day. The end is `Taken by <device>`, `Released`, `Disconnected`,
+  `Removed`, `Expired` or `Owner offline`. It reads again with the list every
+  5 s while open. An empty list shows nothing.
+- **A removed row.** Listed while its history is kept (30 days after the
+  invitation ends): the email, `Removed`, and only `History`. People's count
+  and the pane's share badge leave it out.
+- **The people note.** `Viewers can comment; they cannot control your
+  agent.` under the rows, only while no row is `Can control`.
+
+The gallery draws Permission at `Can view`, then at `Can control` with its
+notice, then People with a `Can control` row, its History open on three
+spans, and a removed row.
 
 ## Phone
 
