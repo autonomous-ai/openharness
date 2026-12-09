@@ -6,6 +6,9 @@ They identify which apps Harness works with: nominative use, no endorsement impl
 **Do not recolor or redraw these.** If an icon is wrong or its owner wants it changed or removed, open an issue and it
 comes out.
 
+`harness.png` is the exception: Harness's own app icon, first-party, from this repository. It is baked at the Inbox
+mode's sizes only (60, 44, 26 and 24 px), never at the Pets card's 72 px nor for the Harness Max.
+
 `devices/harness-pro/firmware/scripts/gen_app_icons.py` bakes them into the firmware at 72 and 44 px and measures each
 card's colour from them. Each file is named by its app id in `cli/src/cable/hosts/hostDetect.ts`; `codex.png` is the
 ChatGPT app's icon. `gen_app_icons.py --max` bakes them for the Harness Max too, as its 104 px set in
@@ -18,6 +21,7 @@ this directory.** All were read on 2026-11-20.
 
 | File | Source | Date | Source px | Upstream SHA-256 |
 |---|---|---|---|---|
+| `harness.png` | Harness's own app icon, this repository's `desktop/assets/app_icon.png` (first-party) | 2026-12-09 | 256 | `714293a88d33e24eebac7b9e1dce5d5845f2cf1d0c88f9e705b3b27698e40338` |
 | `codex.png` | ChatGPT macOS app, `com.openai.codex` 26.1111.21308, `icon-chatgpt.icns` (not `app.icns`, which is Codex's icon) | 2026-11-20 | 1024 | `8ee5a24e1e32e33f976bc56943c2e8ad0a700449e6857741e543dc738648a2fb` |
 | `claude.png` | Claude macOS app, `com.anthropic.claudefordesktop` 6.6395.1, `electron.icns` | 2026-11-20 | 1024 | `7d0ffbc29b82d47ec63962f60d6dcb8c0659c62959a19d650191006e0d84cc27` |
 | `cursor.png` | Cursor macOS app, `com.todesktop.230313mzl4w4u92` 3.20.21, `Cursor.icns` | 2026-11-20 | 512 | `69257574472105aaae5f369dc141e85e54ea4a06da906133606a2080936cf83a` |

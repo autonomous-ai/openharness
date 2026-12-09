@@ -446,6 +446,7 @@ static void app_card(const pod_model_t *m, int row, card_t *d)
     memset(d, 0, sizeof *d);
     const pod_app_t *a = &m->apps[row];
     const pod_app_style_t *st = pod_app_style(a->id);
+    if (st && !st->icon72) st = NULL;   // Harness: its icon is baked for the Inbox mode only, it has no card (D25)
     d->c1 = st ? rgb_of(st->card_top) : PH_RAISED;
     d->c2 = st ? rgb_of(st->card_bottom) : PH_GROUND;
     d->name = a->name;
