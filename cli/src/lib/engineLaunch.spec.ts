@@ -1461,7 +1461,19 @@ describe('permissionFlagToVerify', () => {
 })
 
 describe('commandSupportsFlagInInteractiveShell', () => {
+  /** The daemon's own PATH as an empty folder, so the fake on the probe shell's PATH is the only engine there is.
+   *  `engineFileStamp` also looks the command up on the daemon's PATH: on a machine with codex, opencode or
+   *  cursor-agent installed it stamped THAT file, so these cases never reached its '' (remembered by name alone),
+   *  and the core gate's count depended on what was installed (#4980). */
+  function onlyOnProbePath(): void {
+    const empty = mkdtempSync(join(tmpdir(), 'harness-engine-daemon-path-'))
+    dirs.push(empty)
+    vi.stubEnv('PATH', empty)
+  }
+  afterEach(() => { vi.unstubAllEnvs() })
+
   it('distinguishes an older CLI help surface from a supported flag', async () => {
+    onlyOnProbePath()
     const binDir = mkdtempSync(join(tmpdir(), 'harness-engine-capability-'))
     dirs.push(binDir)
     const codex = join(binDir, 'codex')
@@ -1488,6 +1500,7 @@ describe('commandSupportsFlagInInteractiveShell', () => {
   // hands the pane to a shell. A substring match reads `--auto-update` in a newer help as support
   // for `--auto` and launches that very pane.
   it('does not read a longer flag as the one it was asked about', async () => {
+    onlyOnProbePath()
     const binDir = mkdtempSync(join(tmpdir(), 'harness-engine-boundary-'))
     dirs.push(binDir)
     process.env.HARNESS_ENGINE_TEST_PATH = binDir
@@ -1502,6 +1515,7 @@ describe('commandSupportsFlagInInteractiveShell', () => {
   })
 
   it('answers a flag that ends the help text', async () => {
+    onlyOnProbePath()
     const binDir = mkdtempSync(join(tmpdir(), 'harness-engine-tail-'))
     dirs.push(binDir)
     process.env.HARNESS_ENGINE_TEST_PATH = binDir
@@ -1514,6 +1528,7 @@ describe('commandSupportsFlagInInteractiveShell', () => {
   // the cure for the other two is to change the engine on disk, and a remembered refusal would
   // outlive the upgrade that fixed it — which is how openharness#285's reporter resolved theirs.
   it('remembers that a flag IS supported, and keeps asking when it is not', async () => {
+    onlyOnProbePath()
     const binDir = mkdtempSync(join(tmpdir(), 'harness-engine-cache-'))
     dirs.push(binDir)
     process.env.HARNESS_ENGINE_TEST_PATH = binDir
