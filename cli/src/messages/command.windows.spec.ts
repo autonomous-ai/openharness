@@ -59,7 +59,7 @@ function builtHost(): string {
 }
 
 /** The `os` of a read here: on Windows the host built from this checkout reads it, elsewhere the platform's own read. */
-const hostOs = process.platform === 'win32' ? { platform: 'win32' as const, realpath: realpathSync.native, ptyHost: builtHost } : undefined
+const hostOs: TempFolderOs | undefined = process.platform === 'win32' ? { platform: 'win32', ptyHost: builtHost } : undefined
 
 describe('a file sent from the temporary folder on this platform', () => {
   // Under os.tmpdir() as the OS gives it (on GitHub's Windows runners an 8.3 short form, C:\Users\RUNNER~1\…), read
@@ -176,11 +176,11 @@ describe('a file sent from the temporary folder on this platform', () => {
       const folder = join(temp, name), path = join(folder, 'secret')
       mkdirSync(folder)
       writeFileSync(path, 'the agent\'s own')
-      return { path, os: { platform: process.platform, realpath: (at) => {
+      return { path, os: { platform: 'darwin', realpath: (at) => {
         const real = realpathSync.native(at)
         if (at === path) { renameSync(folder, `${folder}-was`); symlinkSync(outside, folder, 'junction') }
         return real
-      }, ptyHost: () => { throw new Error('asked on Windows only') } } }
+      } } }
     }
     const file = raced('file'), message = raced('message')
     const sends: Array<() => string> = [

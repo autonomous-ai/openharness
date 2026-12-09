@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   accountTempFolders, formatSent, paneOwner, parseSendArgs, readMessageFile, readSendFile, realInFolders, SEND_USAGE,
-  sendCommand, sendPane, type SendFileFs, type TempFolderOs,
+  sendCommand, sendPane, type RealpathOs, type SendFileFs, type TempFolderOs,
 } from './command.js'
 import { MessageError } from './model.js'
 import { RefusedError, type MessagesLine, type Rpc, type RpcTarget } from './rpc.js'
@@ -263,7 +263,7 @@ describe('the temporary folder a file is read from', () => {
   })
 
   it.skipIf(process.platform === 'win32')('names /tmp alone in a refusal on Linux', () => {
-    const linux: TempFolderOs = { platform: 'linux', realpath: realpathSync.native, ptyHost: () => { throw new Error('asked on Windows only') } }
+    const linux: TempFolderOs = { platform: 'linux', realpath: realpathSync.native }
     const outside = outsideBoth()
     try {
       writeFileSync(join(outside, 'secret'), 'kept')
@@ -331,8 +331,7 @@ describe('the temporary folder, in any form of its path', () => {
     if (path in known) return known[path]!
     throw Object.assign(new Error('no such file'), { code: 'ENOENT' })
   }
-  const posix = (known: Record<string, string>): TempFolderOs => ({ platform: 'darwin', realpath: realpath(known),
-    ptyHost: () => { throw new Error('asked on Windows only') } })
+  const posix = (known: Record<string, string>): RealpathOs => ({ realpath: realpath(known) })
 
   it('keeps letter case apart', () => {
     expect(realInFolders('/TMP/note.md', ['/tmp'], posix({ '/tmp': '/tmp', '/TMP/note.md': '/TMP/note.md' }))).toBeNull()
@@ -562,8 +561,8 @@ describe('a file read on Windows', () => {
   }
   const throwingFs: SendFileFs = { openSync: never('openSync'), fstatSync: never('fstatSync'), readSync: never('readSync'),
     closeSync: never('closeSync') }
-  /** Windows, with [binary] as its terminal host: the CLI names no folder there, so it asks no realpath. */
-  const winOs = (binary: string | null) => ({ platform: 'win32' as const, realpath: never('realpath'), ptyHost: () => binary })
+  /** Windows, with [binary] as its terminal host. */
+  const winOs = (binary: string | null): TempFolderOs => ({ platform: 'win32', ptyHost: () => binary })
 
   /** A terminal host that keeps its arguments, writes [answer] on stdout and exits with [status]. */
   function standIn(answer: string | Buffer, status = 0): { binary: string; args: () => string[] } {

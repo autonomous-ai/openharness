@@ -76,27 +76,31 @@ const osCode = (error: unknown): string => (error as NodeJS.ErrnoException).code
 /** Why a file was not read for an agent: the OS's code, or not one regular file of one name in the temporary folder. */
 type Refused = { refused: 'missing'; code: string } | { refused: 'outside' | 'not_a_file' | 'linked' }
 
-/** What a read for an agent asks of the OS: a test's own is another platform's, or swaps a folder right after the check. */
-export interface TempFolderOs {
-  platform: NodeJS.Platform
-  realpath(path: string): string
-  /** The terminal host that reads the file on Windows. */
-  ptyHost(): string | null
-}
+/** What the folder check asks of the OS, off Windows: a path's real path. */
+export interface RealpathOs { realpath(path: string): string }
 
-const NODE_OS: TempFolderOs = { platform: process.platform, realpath: realpathSync.native, ptyHost: () => installedPtyHost() }
+/**
+ * What a read for an agent asks of the OS: on Windows the terminal host that reads the file, elsewhere the realpath the
+ * folder is checked by. A test's own is another platform's, or swaps a folder right after the check.
+ */
+export type TempFolderOs = { platform: 'win32'; ptyHost(): string | null }
+  | (RealpathOs & { platform: Exclude<NodeJS.Platform, 'win32'> })
+
+const NODE_OS: TempFolderOs = process.platform === 'win32'
+  ? { platform: 'win32', ptyHost: () => installedPtyHost() }
+  : { platform: process.platform, realpath: realpathSync.native }
 
 /**
  * Whether `real`, a real path, is inside one of `folders`, each named by the OS's own realpath. A folder is matched with
  * its separator, so `/tmp2` is not inside `/tmp`.
  */
-function inFolders(real: string, folders: readonly string[], os: TempFolderOs): boolean {
+function inFolders(real: string, folders: readonly string[], os: RealpathOs): boolean {
   const allowed = folders.flatMap((folder) => { try { return [os.realpath(folder)] } catch { return [] } })
   return allowed.some((folder) => real.startsWith(folder + posix.sep))
 }
 
 /** The real path of `path` when it is inside one of `folders` ([inFolders]), else null; the OS's error when `path` has none. */
-export function realInFolders(path: string, folders: readonly string[], os: TempFolderOs = NODE_OS): string | null {
+export function realInFolders(path: string, folders: readonly string[], os: RealpathOs): string | null {
   const real = os.realpath(posix.resolve(path))
   return inFolders(real, folders, os) ? real : null
 }
@@ -132,7 +136,7 @@ type Read = { bytes: Buffer; size: number }
  * failure is refused as `missing`, with its code alone: Node's words for a failed `chdir` name both folders.
  * Windows, where Node cannot do this, reads through the terminal host instead (lib/windows/hostReadFile.ts).
  */
-function readInTempFolder(path: string, folders: readonly string[], fs: SendFileFs, os: TempFolderOs): Read | Refused {
+function readInTempFolder(path: string, folders: readonly string[], fs: SendFileFs, os: RealpathOs): Read | Refused {
   let real: string | null
   try { real = realInFolders(path, folders, os) } catch (error) { return { refused: 'missing', code: osCode(error) } }
   if (real === null) return { refused: 'outside' }
@@ -153,7 +157,7 @@ function readInTempFolder(path: string, folders: readonly string[], fs: SendFile
  * Linux is the folder itself, never the path to it. Then the same file as opened, the same device and inode, a regular
  * file of one name: a file put in its place since (a link out, another file) is refused unread, as one outside the folder.
  */
-function readHere(name: string, folders: readonly string[], fs: SendFileFs, os: TempFolderOs): Read | Refused {
+function readHere(name: string, folders: readonly string[], fs: SendFileFs, os: RealpathOs): Read | Refused {
   // Bigint stats: an inode is 64 bits, and one above 2^53 rounds in a Number, where another file's can round alike (#5007).
   let named: BigIntStats
   try {
