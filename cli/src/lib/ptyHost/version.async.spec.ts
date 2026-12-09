@@ -43,13 +43,14 @@ it('ends a hung version probe independently of its callback', async () => {
  // The kill makes Node call execFile's callback afterwards, killed. A real child's reap can come after a run's coverage
  // is taken, so this delivers it here: it is ignored, and the timeout stays the probe's one ending (#5041).
  const logged = vi.spyOn(console, 'error')
- answer(Object.assign(new Error('killed'), { killed: true, signal: 'SIGKILL' }), '')
- await vi.advanceTimersByTimeAsync(0)
- expect(child.kill).toHaveBeenCalledTimes(1)
- expect(child.stdout.destroy).toHaveBeenCalledTimes(1)
- expect(logged).not.toHaveBeenCalled()
- expect(fake.exec).toHaveBeenCalledTimes(1)
- logged.mockRestore()
+ try {
+  answer(Object.assign(new Error('killed'), { killed: true, signal: 'SIGKILL' }), '')
+  await vi.advanceTimersByTimeAsync(0)
+  expect(child.kill).toHaveBeenCalledTimes(1)
+  expect(child.stdout.destroy).toHaveBeenCalledTimes(1)
+  expect(logged).not.toHaveBeenCalled()
+  expect(fake.exec).toHaveBeenCalledTimes(1)
+ } finally { logged.mockRestore() }
 })
 it('does not publish a version for an executable changed during its probe', async () => {
  const { file, options } = fixture(), pending = targetHost(options)
