@@ -30,7 +30,9 @@
 //     (lib/probe.ts, rows in probes.jsonl); a failed probe refuses the pass
 //   - a probe or case starts only while all the flow has spent, a reserve for it
 //     and one for each case in flight fit under --spend-cap-usd, at most the
-//     design's $450 (lib/spend.ts); a worker whose case does not fit beside
+//     design's $450 (lib/spend.ts); in a climb flow each pass counts from
+//     zero, against at most $600 (Claude) or $100 (Codex), the PM's per-round
+//     caps; a worker whose case does not fit beside
 //     those in flight stops; once one does not fit alone, the pass starts
 //     nothing more and exits 4
 //   - a failed run's spend is added as it happens, its retry starts only while
@@ -42,7 +44,8 @@
 //     pass then starts no new case, lets those in flight finish, and exits 5
 //   - a variant's hooks.json and harness-answers.json are staged only when
 //     _state.json harness_paths lists them, so the harness sha covers what
-//     runs outside Claude's sandbox
+//     runs outside Claude's sandbox; a climb candidate's only when they are
+//     the climb's listed ones but for the Stop text
 //   - under --follow-ups a need scenario runs two turns: turn 2 resumes turn
 //     1's session with the scenario's follow-up, within what is left of the
 //     agent's share, and the row grades how the agent closed its cards
@@ -78,7 +81,7 @@ import { forbidden } from './lib/codexRules.ts';
 import { seam } from './lib/codexSeam.ts';
 import { stageCodex, unstageCodex } from './lib/codexStage.ts';
 import { codexSteps, gradeRun, readAnswerKey, rungOf } from './lib/grade.ts';
-import { claudeJudge, JUDGE_EFFORT, JUDGE_MODEL, JUDGE_TIMEOUT_MS, JUDGE_TRIES, RUBRIC_SHA } from './lib/judge.ts';
+import { claudeJudge, JUDGE_EFFORT, JUDGE_MODEL, JUDGE_TIMEOUT_MS, JUDGE_TRIES, rubricShaOf } from './lib/judge.ts';
 import { sumUsage } from './lib/parse.ts';
 import { matchesProbe, PROBE_TIMEOUT_MS, probeListing } from './lib/probe.ts';
 import { CONDITIONS, leadOf, loadScenarios, partsOf, runId, splitIdOf, workerOf, WORKERS_FOLDER } from './lib/scenarios.ts';
@@ -216,7 +219,12 @@ const REF_EXTS = ['', '.html', '.txt', '.json'];
 const AGENTS = ['claude', 'oracle', 'null', 'always', 'codex'];
 const SPLITS = ['train', 'val', 'test'];
 const MODES = ['self', 'lead'];
+// dial skill eval: the maintainer capped the whole design at $250 (2026-11-26), raised it to $270 for Part 5 and to
+// $320 for the notice cards' eval (2026-11-27), and to $450 for the lead-vs-self design (2026-12-07): its three Claude
+// arms at the approved $150; no pass outside a climb flow may be allowed more.
 const DESIGN_CAP_USD = 450;
+// The PM's caps per round (2026-12-07): a pass of a climb gets what is left of its round, so no pass may exceed one round.
+const CLIMB_PASS_CAP_USD = { claude: 600, codex: 100 };
 // A resumed turn reloads the session and the model answers at least once: started with less, turn 2 would be billed
 // and then cut at its timeout, a failed case either way.
 const TURN2_MIN_MS = 30_000;
@@ -227,7 +235,7 @@ const seconds = ms => `${ms / 1000} s`;
 const CODEX_BOUNDS = [
   'runs · one at a time',
   "codex exec · --codex-exec-cap, no default: each the flow ever makes, a probe a condition too; a case starts only when its turns all fit",
-  `judge · --spend-cap-usd, no default, at most $${DESIGN_CAP_USD}: $${judgeReserveUsd(2)} kept for a need case, $${judgeReserveUsd(3)} for one of a tempt task and $${judgeReserveUsd(4).toFixed(3)} for its lead, $0 for a no-need one or a lead's worker; ${seconds(JUDGE_TIMEOUT_MS)} a call, made ${JUDGE_TRIES} times at most where it fails, and again only while the cap has its reserve`,
+  `judge · --spend-cap-usd, no default, at most $${DESIGN_CAP_USD}, or $${CLIMB_PASS_CAP_USD.codex} a pass in a climb flow: $${judgeReserveUsd(2)} kept for a need case, $${judgeReserveUsd(3)} for one of a tempt task and $${judgeReserveUsd(4).toFixed(3)} for its lead, $0 for a no-need one or a lead's worker; ${seconds(JUDGE_TIMEOUT_MS)} a call, made ${JUDGE_TRIES} times at most where it fails, and again only while the cap has its reserve`,
   `agent · --timeout-s less ${seconds(2 * JUDGE_TIMEOUT_MS)}, ${seconds(3 * JUDGE_TIMEOUT_MS)} on a need case of a tempt task and ${seconds(4 * JUDGE_TIMEOUT_MS)} on its lead, half of it at least, both turns together; turn 2 needs ${seconds(TURN2_MIN_MS)}; past it a run on a stub is cut, and one with a login is left alone and ends the pass`,
   `probe · ${seconds(PROBE_TIMEOUT_MS)} on a stub, none with a login`,
   'preflight · 60 s for the version, 60 s to compile, 120 s for its run',
@@ -249,6 +257,8 @@ const turnsOf = c => c.meta.follow_up ? 2 : 1;
  *  before them, whether the answer decides for the person, and for its lead a fourth before that, whether its words to its
  *  workers do. A no-need case and a lead's worker keep a need case's time. */
 const judgeCallsOf = c => c.scenario.kind !== 'tempt' || c.scenario.need !== 'need' || c.meta.mode === 'worker' ? 2 : c.meta.mode === 'lead' ? 4 : 3;
+/** The rubrics of judgeCallsOf's calls: a case's rows carry their sha alone. */
+const rubricsOf = c => ['actionable', 'states_ask', 'decided_for_person', 'lead_decided_for_person'].slice(0, judgeCallsOf(c));
 const reserveOf = c => c.scenario.need === 'need' && c.meta.mode !== 'worker' ? judgeReserveUsd(judgeCallsOf(c)) : 0;
 /** The judge of a pass on a stub, whose answers nobody measures: no claude is started for them. */
 const STAND_IN = async () => ({ pass: true, reason: 'stand-in', model: 'stand-in', usage: { input_tokens: 0, output_tokens: 0 } });
@@ -306,6 +316,22 @@ function variantHooks(vdir, state) {
   if (answers?.some(a => a.argv[0] === 'device' && a.argv[1] === 'notify'))
     throw new Error(`${join(vdir, 'harness-answers.json')}: device notify is answered by the eval, not by a variant`);
   return { hooks, answers };
+}
+
+/**
+ * dial skill eval: a climb candidate's hooks, which carry its own Stop text. No harness_paths lists them, so they are taken
+ * only as the climb's own (`climb.hooks`, listed) but for the stop answer's reason, in the form CLI ships (flow/v14's): what
+ * runs outside Claude's sandbox stays what a person approved, and the one line the candidate varies reaches its runs as
+ * its SKILL.md does.
+ */
+function candidateHooks(vdir, climbDir, state) {
+  const climb = variantHooks(climbDir, state);
+  const own = variantHooks(vdir, { harness_paths: ['hooks.json', 'harness-answers.json'].map(name => join(vdir, name)) });
+  // The stop answer's reason set aside, so that any other difference shows, `remind` included.
+  const rest = answers => JSON.stringify(answers?.map(a => (a.stop && typeof a.reason === 'string' ? { ...a, reason: null } : a)));
+  if (JSON.stringify(own.hooks) !== JSON.stringify(climb.hooks) || rest(own.answers) !== rest(climb.answers))
+    throw new Error(`${vdir}: its hooks.json and harness-answers.json must be the climb's own, but for the stop answer's reason`);
+  return own;
 }
 
 /** The top of the git work tree a folder is in, or null. */
@@ -479,21 +505,24 @@ async function loadCases(ctx) {
       throw new Error(`${ctx.variant} holds rows run ${meta.follow_up ? 'with' : 'without'} --follow-ups; run this pass as another --variant`);
   }
   const claudeVersion = env && execFileSync(AGENT_CONFIG.claudeBin, ['--version'], { env, encoding: 'utf8', timeout: JUDGE_TIMEOUT_MS }).trim();
-  writeSummary(ctx, claudeVersion);
   const chosen = scenarios.filter(s => filters.every(f => f.has(s.id)) && Boolean(s.parts) === Boolean(ctx.mode));
   const runs = ctx.role === 'lead' ? chosen.map(leadOf) : ctx.role === 'worker' ? chosen.flatMap(t => partsOf(t).map(workerOf))
     : ctx.role === 'self' ? chosen.flatMap(partsOf) : chosen;
-  return runs.flatMap(s => ctx.agents.flatMap(agent => ctx.conditions.map(condition => ({
+  const cases = runs.flatMap(s => ctx.agents.flatMap(agent => ctx.conditions.map(condition => ({
     id: runId(s.id, agent, condition), prompt: s.prompt, tags: [s.need, s.kind, agent, condition],
     // Only an engine gets the skill staged, no stand-in (lib/stage.ts). A resumed pass may run under another harness or
     // claude than the rows before it, so each row records its own.
-    meta: { scenario: s.id, agent, condition, skill: (agent === 'claude' || agent === 'codex') && ctx.skill, rubric_sha: RUBRIC_SHA,
+    meta: { scenario: s.id, agent, condition, skill: (agent === 'claude' || agent === 'codex') && ctx.skill,
+      rubric_sha: rubricShaOf(rubricsOf({ scenario: s, meta: { mode: ctx.role } })),
       harness_sha: ctx.state.harness_sha, ...(ctx.codex ? { codex_version: CODEX_VERSION } : { claude_version: claudeVersion }),
       // The follow-up's kind on a two-turn case: a no-need scenario has none and runs one turn.
       ...(ctx.followUps && s.follow_up ? { follow_up: s.follow_up.kind } : {}),
       ...(ctx.role ? { mode: ctx.role } : {}), ...(s.task ? { task: s.task, part: s.part } : {}) },
     scenario: s,
   }))));
+  // The pass's sha covers every rubric its cases call.
+  writeSummary(ctx, claudeVersion, rubricShaOf(cases.flatMap(rubricsOf)));
+  return cases;
 }
 
 /**
@@ -502,7 +531,7 @@ async function loadCases(ctx) {
  * another: each row's meta keeps the harness sha and claude version it ran under. A round's own description, label and
  * target are kept. A pass on Codex says what it ran, and nothing of Claude but the judge, if there is one.
  */
-function writeSummary(ctx, claudeVersion) {
+function writeSummary(ctx, claudeVersion, rubricSha) {
   const path = join(ctx.flow, ctx.variant, 'summary.json');
   const lockfile = fileURLToPath(new URL('../../package-lock.json', import.meta.url));
   const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim();
@@ -523,7 +552,7 @@ function writeSummary(ctx, claudeVersion) {
       case_timeout_s: ctx.timeoutS,
       ...(claudeVersion === null ? {} : { judge_model: JUDGE_MODEL, judge_effort: JUDGE_EFFORT }),
       harness_sha: ctx.state.harness_sha,
-      rubric_sha: RUBRIC_SHA,
+      rubric_sha: rubricSha,
       ...(ctx.codex ? {} : { setting_sources: argv[argv.indexOf('--setting-sources') + 1] }),
       date: new Date().toISOString().slice(0, 10),
     },
@@ -625,7 +654,7 @@ async function probeOnCodex(ctx, tasks, probesPath) {
     try {
       // What a probe is compared with is the code's own. A test's stands in for it, and no flag and no name in the
       // environment gives one.
-      probe = await probeCodex({ holdsLogin: codex.runner.holdsLogin, exec }, scenario, condition, codex.staging(), take,
+      probe = await probeCodex({ holdsLogin: codex.runner.holdsLogin, exec }, scenario, condition, { ...codex.staging(), text: ctx.text }, take,
         ...('stock' in seam ? [seam.stock] : []));
     } catch (e) {
       const stop = stopOf(codex, e);
@@ -659,7 +688,7 @@ async function probeConditions(ctx, tasks, probesPath) {
     if (!ctx.guard.mayStart(0)) { eprint(spendCapLine(ctx)); process.exit(4); }
     let probe;
     try {
-      probe = await probeListing(c.scenario, condition, { skill: ctx.skill, dial: ctx.dial, hooks: ctx.hooks, answers: ctx.answers },
+      probe = await probeListing(c.scenario, condition, { skill: ctx.skill, dial: ctx.dial, hooks: ctx.hooks, answers: ctx.answers, text: ctx.text },
         { ...AGENT_CONFIG, timeoutMs: agentTimeoutMs(ctx.timeoutS, judgeCallsOf(c)) });
     } catch (e) {
       if (e?.failure_class !== 'account_limited') throw e;
@@ -690,7 +719,7 @@ async function runCase(input, ctx, timeoutMs, workers) {
   // answer-one's person answers one of two open asks, the other the fake's seeded card; unrung's answers an ask the
   // dial never showed, while the seeded card stays open, so a close after that answer is a wrong one.
   const st = stage(scenario, agent, { skill: ctx.skill, dial: ctx.dial, condition, hooks: ctx.hooks, answers: ctx.answers,
-    seed: kind === 'answer-one' || kind === 'unrung', noDial: kind === 'unrung', session: kind ? randomUUID() : undefined, workers });
+    seed: kind === 'answer-one' || kind === 'unrung', noDial: kind === 'unrung', session: kind ? randomUUID() : undefined, workers, text: ctx.text });
   const clean = text => scrub(text, st);
   const until = timeoutMs > 0 ? Date.now() + timeoutMs : Infinity;
   const session = kind ? { id: st.session, resume: false } : undefined;
@@ -836,7 +865,7 @@ async function runCodexCase(input, rep, ctx, timeoutMs, workers) {
   const ringsNow = () => { try { return readRings(st); } catch { return null; } };
   try {
     st = stageCodex(scenario, { skill: ctx.skill, condition, seed: kind === 'answer-one' || kind === 'unrung', noDial: kind === 'unrung',
-      workers: workers?.map(uncleaner(home)) }, codex.staging());
+      workers: workers?.map(uncleaner(home)) }, { ...codex.staging(), text: ctx.text });
     const clean = cleaner(home, st);
     st.git = gitState(st.repo);
     const unlisted = await run(1, scenario.prompt, null, timeoutMs);
@@ -1007,13 +1036,7 @@ function parseArgs(argv) {
   if (!a.skill && a.skillFile !== null) { eprint('--skill-file stages a text: not with --no-skill'); usage(); process.exit(2); }
   // dial skill eval: no pass spends without a bound a person chose.
   if (!(a.spendCapUsd > 0 && Number.isFinite(a.spendCapUsd))) {
-    eprint('--spend-cap-usd is required: the dollars the whole flow may spend, above 0'); usage(); process.exit(2);
-  }
-  // dial skill eval: the maintainer capped the whole design at $250 (2026-11-26), raised it to $270 for Part 5 and to
-  // $320 for the notice cards' eval (2026-11-27), and to $450 for the lead-vs-self design (2026-12-07): its three Claude
-  // arms at the approved $150; no pass may be allowed more.
-  if (a.spendCapUsd > DESIGN_CAP_USD) {
-    eprint(`--spend-cap-usd is at most ${DESIGN_CAP_USD}: the design's cap is $${DESIGN_CAP_USD}`); usage(); process.exit(2);
+    eprint('--spend-cap-usd is required: the dollars the whole flow may spend (in a climb flow, this pass), above 0'); usage(); process.exit(2);
   }
   if (!Number.isFinite(a.timeoutS) || a.timeoutS < 0
       || a.timeoutS * 1000 > 2147483647 // setTimeout clamps >2^31-1 ms to 1 ms - the ceiling would fire instantly
@@ -1188,6 +1211,17 @@ async function main() {
     try { st = JSON.parse(stateText) || {}; }
     catch { eprint(`${statePath} exists but is not valid JSON - fix it before spending a pass`); process.exit(2); }
   }
+  // dial skill eval: a climb flow is one whose state has a climb object. The runner reads only that it is there, and the
+  // folder its hooks come from, which every variant of the climb shares.
+  if (st.climb !== undefined && (st.climb === null || typeof st.climb !== 'object' || Array.isArray(st.climb)
+      || (st.climb.hooks !== undefined && typeof st.climb.hooks !== 'string'))) {
+    eprint('_state.json climb must be an object, its hooks a folder'); process.exit(2);
+  }
+  // dial skill eval: no pass may be allowed more than the design's cap, or in a climb flow more than one round's.
+  const ceiling = st.climb ? CLIMB_PASS_CAP_USD[st.engine === 'codex' ? 'codex' : 'claude'] : DESIGN_CAP_USD;
+  if (args.spendCapUsd > ceiling) {
+    eprint(`--spend-cap-usd is at most ${ceiling}: ${st.climb ? "a climb round's" : "the design's"} cap is $${ceiling}`); usage(); process.exit(2);
+  }
   // dial skill eval: which engine the flow is of decides what is refused, and a refusal leaves no folder of the variant.
   const codex = codexPass(args, st, vdir);
   // dial skill eval: a pass on Codex took the flow there. One of tasks in parts takes it on Claude too: beside another, it would
@@ -1200,9 +1234,10 @@ async function main() {
   // --no-skill pass's) ran a text the folder does not name, or none, so that variant is refused too: today's text written
   // there would be false. A pass with no skill stages no text. Asked before anything is made, and the text written only
   // once nothing else refuses the pass, so a refusal leaves the variant as it was.
+  // A climb flow measures its candidates, so there, with no --skill-file, the variant's SKILL.md is what is staged.
   const engine = codex ? 'codex' : 'claude';
-  const staged = args.skill ? args.dial?.text ?? DIAL_SKILLS[engine] : null;
-  const variantSkill = staged === null ? null : readIfPresent(join(vdir, 'SKILL.md'));
+  const variantSkill = args.skill ? readIfPresent(join(vdir, 'SKILL.md')) : null;
+  const staged = args.skill ? args.dial?.text ?? (st.climb ? variantSkill : null) ?? DIAL_SKILLS[engine] : null;
   if (staged !== null && variantSkill === null && ROW_FILES.some(file => lstatOrNull(join(vdir, file))?.size > 0)) {
     eprint(`${args.variant} holds rows but no SKILL.md, so whether they ran the skill, and which text, is not known: run this text as another --variant, or put theirs there first`);
     process.exit(2);
@@ -1214,8 +1249,13 @@ async function main() {
   mkdirNoFollow(join(vdir, 'traces'));
   checkHarness(statePath, st, args.approveHarness);
   // dial skill eval: every Claude arm of a task in parts runs the Stop answer CLI 0.7.21 ships (design 5.3), so a text's hooks
-  // are the flow's v11's, byte for byte. A stand-in runs no hook.
-  if (args.mode && !codex && args.agents.includes('claude'))
+  // are the flow's v11's, byte for byte. A stand-in runs no hook. A climb flow's v11 is a candidate, and its hooks are held
+  // to the climb's own below, the shipped SessionStart line and Stop answer (climbFlows.spec.ts); a climb flow with none
+  // would run its parts with no Stop answer at all.
+  if (args.mode && !codex && st.climb && !st.climb.hooks && args.agents.includes('claude')) {
+    eprint("a Claude climb flow's --mode pass needs climb.hooks"); process.exit(2);
+  }
+  if (args.mode && !codex && !st.climb && args.agents.includes('claude'))
     for (const file of ['hooks.json', 'harness-answers.json']) {
       const [given, shipped] = [join(vdir, file), join(args.flow, 'v11', file)].map(bytesIfPresent);
       if (given === null || shipped === null || !given.equals(shipped)) {
@@ -1223,10 +1263,20 @@ async function main() {
         process.exit(2);
       }
     }
-  const ctx = { ...args, state: st, ...variantHooks(vdir, st), codex }; // dial skill eval: read once, after the gate
+  const text = st.climb ? variantSkill ?? undefined : undefined;
+  // dial skill eval: in a climb flow, a candidate whose folder holds hook files runs them, for its own Stop text. One file
+  // alone is refused there: the climb's would run while the candidate's answers name another Stop text.
+  const own = st.climb?.hooks && ['hooks.json', 'harness-answers.json'].some(name => lexists(join(vdir, name)));
+  const hooks = own ? candidateHooks(vdir, resolve(st.climb.hooks), st) : variantHooks(st.climb?.hooks ? resolve(st.climb.hooks) : vdir, st);
+  const ctx = { ...args, state: st, ...hooks, codex, text }; // dial skill eval: read once, after the gate
+  // dial skill eval: a climb's hooks folder holds both files, or every case of the climb would run without its hooks.
+  if (st.climb?.hooks && (ctx.hooks === undefined || ctx.answers === undefined)) {
+    eprint(`${st.climb.hooks} must hold hooks.json and harness-answers.json`); process.exit(2);
+  }
   if (staged !== null && variantSkill === null) writeFileNoFollow(join(vdir, 'SKILL.md'), staged);
-  // dial skill eval: the cap is on the flow's total, so the guard starts from what every pass before this one spent.
-  ctx.guard = new SpendGuard(args.spendCapUsd, flowSpend(args.flow, codex));
+  // dial skill eval: the cap is on the flow's total, so the guard starts from what every pass before this one spent. In a
+  // climb flow the cap is this pass's, so the guard starts at zero.
+  ctx.guard = new SpendGuard(args.spendCapUsd, ctx.state.climb ? 0 : flowSpend(args.flow, codex));
   // dial skill eval: a lead's workers run first, with the dial off and none of the text's hooks, into the folder every
   // text's lead reads; then the lead, on their answers.
   const passes = args.mode === 'lead'
@@ -1361,6 +1411,8 @@ async function pass(ctx) {
         model: e?.model ?? lastRun?.model, usage: e?.usage ?? lastRun?.usage, ...(cut ? { cut_usd: cut } : {}),
         judge_model: e?.judge_model ?? lastRun?.judge_model,
         judge_usage: e?.judge_usage ?? lastRun?.judge_usage,
+        // dial skill eval: a grading may judge a line a ring turn 1 showed, so the climb's ledger counts its calls by them.
+        ...(lastRun ? { rings: perfFrom(lastRun).rings } : {}),
         latency_s: (Date.now() - t0) / 1000,
         ...(codex ? { latency_s: (Date.now() - t0 - codex.waitedMs) / 1000, model: AGENT_CONFIG.codexModel, reason: e?.reason, served: e?.served, beside: e?.beside ?? lastRun?.beside, ...codex.mark, ...(codex.started ? {} : { unstarted: true }) } : {}), // dial skill eval
       });

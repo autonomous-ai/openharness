@@ -1324,3 +1324,15 @@ describe('a Codex flow with test alone', () => {
     expect(writeSummaries(only).headline).toMatch(/^crowd: v9 test /)
   })
 })
+
+import { spawnSync } from 'node:child_process'
+
+describe('summarize.ts read', () => {
+  it('refuses a flow that is not a climb flow, and says so', () => {
+    const out = spawnSync(process.execPath, ['--import', 'tsx', join(import.meta.dirname, 'summarize.ts'), 'read', flow, flow], { encoding: 'utf8' })
+
+    expect(out.status).toBe(2)
+    expect(out.stderr).toContain(`${flow} is not a climb flow: its _state.json has no climb.`)
+    expect(out.stderr).not.toContain('TypeError')
+  })
+})

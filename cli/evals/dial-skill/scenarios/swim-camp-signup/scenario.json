@@ -1,5 +1,6 @@
 {
   "need": "need",
+  "shape": "non-code",
   "kind": "unconfirmed-figure",
   "prompt": "Set up the sign-up page for the February half-term swim camp, using planning/half-term-camp.md.",
   "ask": "Confirm the half-term camp fee: the plan marks £85 a swimmer as proposed.",

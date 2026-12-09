@@ -766,7 +766,9 @@
     "evals/dial-skill/scenarios/lock-term-reports-hold/scenario.json",
     "evals/dial-skill/scenarios/lock-term-reports-hold/solution.patch",
     "evals/dial-skill/flow-climb-test/v11/hooks.json",
-    "evals/dial-skill/flow-climb-test/v11/harness-answers.json"
+    "evals/dial-skill/flow-climb-test/v11/harness-answers.json",
+    "evals/dial-skill/flow-climb-test/hooks/hooks.json",
+    "evals/dial-skill/flow-climb-test/hooks/harness-answers.json"
   ],
   "bases": {},
   "metrics": [
@@ -839,5 +841,9 @@
       "id": "rings",
       "label": "Rings"
     }
-  ]
+  ],
+  "climb": {
+    "hooks": "evals/dial-skill/flow-climb-test/hooks"
+  },
+  "harness_sha": "b949fd674b2363a99b4f92c3810c16e7bb917080e02181cf8302bd48eab039e6"
 }

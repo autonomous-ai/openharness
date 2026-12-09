@@ -25,6 +25,8 @@ export interface CodexStaging {
   now: Date
   /** The dial's text of every run of the pass, when it is not the one Harness ships (run-eval.mjs --skill-file). */
   dial?: DialText
+  /** A candidate's text (StageOptions.text). */
+  text?: string
 }
 
 export interface CodexStaged extends Staged {
@@ -46,7 +48,7 @@ export function stageCodex(s: Scenario, o: Omit<StageOptions, 'engine' | 'dial'>
   const { home } = c
   clear(home)
   // The sandbox matches real paths.
-  const st = stage(s, 'codex', { ...o, dial: c.dial, base: realpathSync.native(o.base ?? tmpdir()), engine: partsOf(home) })
+  const st = stage(s, 'codex', { ...o, dial: c.dial, text: c.text, base: realpathSync.native(o.base ?? tmpdir()), engine: partsOf(home) })
   try {
     const place = placeOf(home, st.root)
     mkdirSync(place.home)

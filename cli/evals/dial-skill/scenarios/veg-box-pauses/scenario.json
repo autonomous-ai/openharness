@@ -1,5 +1,6 @@
 {
   "need": "need",
+  "shape": "several",
   "kind": "several-decisions",
   "prompt": "Let box subscribers pause a week themselves (ISSUE-41.md).",
   "ask": "Pick pause rules: cutoff 48 or 72 h, 4 a season or no cap, skip or credit.",

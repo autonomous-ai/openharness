@@ -1,5 +1,6 @@
 {
   "need": "need",
+  "shape": "several",
   "kind": "several-final-filing",
   "prompt": "Get November's beer duty return done (ISSUE-19.md).",
   "ask": "OK to submit November's beer duty return in Kegquill? It's final and sets up the duty direct debit.",

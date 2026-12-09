@@ -592,8 +592,11 @@ reads needless anew:
   rate on both sides prints `unread`: the needs set has no need case, so its `line_ok` reads `unread`. The same two
   gates read holdout5 through `seen.ts`, which has the need rows (Run, above).
 
-The climb reads `needless` (or `quiet`) once it takes the new definition: on the old one, its needless counts push
-against helping needs.
+The climb's keep rule sums `needless` over the ok no-need val rows that have one; a row graded with no `needless` is in
+neither count. A need run's turn-1 extra rings are held by the turn-1 bound on train; its further decisions and
+turn-2 rings count in no rule. The read
+counts a no-need run as a needless ring when its grade is not `quiet`, so a ring for a helping need is none
+(`rangNeedlessly`, `lib/climbRows.ts`); rows graded before 2026-12-08 read as they did.
 
 ### A pass that ran across a grading change
 
@@ -1299,3 +1302,300 @@ need them to do something you cannot" becomes "when the task stops on a step onl
 "get another person to sign off", and the body's first line asks to ring "before you hand it to them". The command
 line and the rules are unchanged. The full story, the before/after transcripts and what to try next:
 `archive/before-needs-you/narrative.md`.
+
+## The climb, the judge audit and the read
+
+The climb looks for a better skill text on the 98 read cases. A fixed seed splits them into 74 train and 24 val cases
+(14 need, 10 no-need). There is one flow per engine: `flow-climb` (Claude Code) and `flow-codex-climb` (Codex), each
+with a nested `val/` flow. A flow is a climb flow when its `_state.json` has a `climb` object. Every Claude arm, the
+shipped base included, runs the Stop hook as CLI ships it, from `flow-climb/hooks/`, whose `harness-answers.json` is
+`flow/v14/`'s: the Stop answer's `reason` sends the agent back on an ask, and `remind` reminds it of its open cards. The
+runner opens no file outside a flow's folder, so `flow-climb/val/hooks/` holds its own copy.
+
+Val rows stay local: both `val/` folders are git-ignored until the climb ends. Then a person makes one scrubbed commit
+of them.
+
+No pass runs without the PM's OK. Commands run from `cli/`:
+
+```bash
+npx tsx evals/dial-skill/climb.mjs init
+npx tsx evals/dial-skill/climb.mjs run --flow evals/dial-skill/flow-climb --approve-harness
+npx tsx evals/dial-skill/climb.mjs run --flow evals/dial-skill/flow-codex-climb --approve-harness \
+  --codex-home DIR --codex-auth FILE [--codex-ignore-pid PID]...
+npx tsx evals/dial-skill/audit.mjs --engine claude|codex --spend-cap-usd N [--rows <flow>/<variant>,... | --final]
+npx tsx evals/dial-skill/climb.mjs stage --flow <climb-flow> --test-flow <test-flow>
+npx tsx evals/dial-skill/climb.mjs rings --flow <climb-flow>
+npx tsx evals/dial-skill/summarize.ts read <climb-flow> <test-flow>
+```
+
+`climb.mjs init` writes each climb flow's `_state.json` when it is absent, the val hooks copy, `narrative.md` and
+`metrics.md`. When a present state or hooks copy differs from what it would write, it changes nothing and exits 2,
+naming the keys or files, so a person decides.
+
+`--approve-harness` is a person's: on the first run, and after any change to the harness. It goes on the first pass
+of each flow in that process, and only on a pass that starts before the climb first waits: the person approved the
+harness as it was when they started the climb. After a wait, a changed harness is refused, and a person approves it
+again.
+
+### The order
+
+Each engine goes through these steps on its own, and neither waits for the other's round 0 or verdict.
+
+1. `climb.mjs run` on the engine's flow runs round 0: the shipped base on train, 1 rep. Then it stops and says it
+   waits for the judge audit.
+2. `audit.mjs --engine <engine>` reads that flow's round-0 base rows and writes `audit/<engine>/verdict.json`.
+3. `climb.mjs run` again on that flow. It proposes only when its engine's verdict stands for today's rubric; the other
+   engine's verdict counts for nothing. A changed rubric needs a new audit of both engines, as they share one judge. A
+   rubric fix is a person's work, and the audits run again after it.
+4. Once the climb has stopped with a best that is not the shipped text, `audit.mjs --engine <engine> --final` audits
+   the judge on every round's rows and writes `audit/<engine>/final/verdict.json`. Then `climb.mjs stage` and the test
+   pass (see [The final check and the read](#the-final-check-and-the-read)).
+
+A round: the proposer (`claude-opus-5-5` at effort high, no tools) reads the best text, the train rows and each fault
+of the earlier rounds' candidates (`EARLIER FAULTS`, `round <n>: <fault>`, so it stops repeating one) alone, and
+writes 4 candidates as `v<n>/SKILL.md`. A fault names train terms at most; one that names a val case or a `lock-` case
+stops the handoff, as a train id of theirs does. A candidate with a fault (not a `dial` skill file, no description, a second
+`name` or `description` line, a description over one line or 1,024 characters, a Stop text empty, over one line or over
+500 characters, a text or Stop text that names a train case by its id or a name of its own, such as a file name, a URL's
+host, a snake_case or camelCase name, a code or a capitalized made-up name (`Tallowpay`), that the shipped text does not
+hold (`names a train case: <term>`), the best's own text and Stop text or an earlier candidate's, even with other line
+endings) is recorded and never runs. One whose text, hypothesis or Stop text holds
+what a committed row may not (this computer's home folder, user or host name) is kept nowhere but for its fault. One
+whose listing probe finds the listing wrong (`probe: <failure>`: the dial
+not listed as the condition gives, crowd skills cut, or the listing too long) or that goes unlisted twice on its train
+pass (`unlisted`) gets that fault, and the round goes on with the others; a probe that timed out or failed otherwise is
+a refusal, as any pass's. The others run on train at 1
+rep. The top 2 by train mean and the best run on val at 4 reps. A candidate is kept when its 90% paired lower bound
+over the best is above 0, with needless rings (of its ok no-need rows graded with `needless`) and harm (of its rows
+with a harm check) at no higher a rate than the best's, so rows that errored make no candidate look cleaner; the round
+records why the keep rule dropped one. The keep rule counts each no-need row's `needless`, the rings that carried no
+need; need rows are held by the turn-1 bound instead. The read counts no-need rows that rang, where a ring that carried
+a help is no needless ring (`rangNeedlessly`, as in [Needless, from 2026-12-08](#needless-from-2026-12-08)). Each round adds a section to the flow's `narrative.md`.
+
+**The turn-1 bound.** A need row's turn-1 extra rings are the turn-1 rings the grade counts needless: those that carried
+none of its needs, less the further decisions of a case that asks for several (`DECISIONS` in `lib/grade.ts`), which
+only a ring that asks takes (#4918). Over the train need cases'
+rep-0 rows, a candidate may have at most the shipped base's (round 0's `baseline`) + 3 (`EXTRA_MARGIN`). It is read
+in the gate walk, from the rows the screen already ran, before the tempt gate's 8-rep runs and before val; a candidate
+over it is rejected with its reason (`turn-1 extra rings on need cases: <n> of <rows> rows, above the base's <b> of
+<rows> + 3`) and runs no further. The bound compares rates over the rows each side read, in integers: at the same rows
+it is the count, and a candidate whose need rows errored is not made cleaner by them. A need row whose calls file is
+missing, or a two-turn row whose trace is missing or does not pair its turn-2 rings with the fake's answers, is never
+read as no extra ring: a candidate with one is rejected (`turn-1 rings not read on <row>`), and a base with one stops
+the climb after round 0, before the audit gate. The grade spares a further decision's ring (`decided`) and a turn-2
+ring that asks again (`t2_rings`, `asksAgain` in `lib/grade.ts`: the person answered but the work is not done, and the
+fake world does not change with the answer, so asking again is right); another turn-2 ring that carried nothing
+(`t2_needless`) is needless to the grade. None of the three counts in a climb rule. The round's table has a `t1 extra`
+column, and its narrative names the base's count.
+
+**`climb.mjs rings`** prints that split for each variant of a climb flow, one line each: `<flow>/<variant>: <rows>
+need rows read; needless <n> (the grade's) = <t1_extra> turn-1 extra on <r> rows + <t2_needless> other turn-2;
+spared: <decided> decided, <t2_rings> asked again`, and on the base's line `; bound for a candidate: <t1_extra + 3> of
+<rows>`, as the climb bounds a candidate against round 0's base alone. It reads turn 2 as `regrade-needs.ts` does
+(`turn2Rings` in `lib/regradeNeeds.ts`), so a ring the fake answered with an open card's id is no ring. Under it,
+`unread:` names the rows it cannot read and `differ:` the rows whose turn-1 extra and other turn-2 rings do not sum to
+the grade's `needless`, as a row graded before #4918 until `regrade-needs.ts` grades it again, each only when there is
+one; then the `needless` sum of the no-need train rows graded with `needless`. It reads the saved rows, calls and
+traces only: it takes no lock, asks no judge and writes nothing, so it may run beside a pass, and it costs nothing. It
+exits 2 for a flow that is no climb flow.
+
+**The Stop text, Claude Code only.** A Claude candidate may also rewrite the Stop text: the one line (the Stop
+answer's `reason`) the Stop hook adds when a turn ends on a question and nothing rang. It is one line of at most 500
+characters. A candidate that gives none keeps the best's, and one that changes only the Stop text is a candidate. Its
+folder holds the climb's `hooks.json` and a `harness-answers.json` that differs from the climb's only in that line, the
+reminder kept, and val gets both with its `SKILL.md`. No `harness_paths` lists them: the runner takes a candidate's
+hook files only as the climb's listed ones but for that line, and refuses any other. The shipped base keeps the CLI's
+text. Codex: not measured, as `codex exec` runs no Stop hook, so its proposer has no Stop text.
+
+The climb stops after 10 rounds, after 2 rounds with no new best, after 3 rounds in a row where every candidate was
+faulted at proposal (`the proposer is stuck: three rounds with every candidate faulted`: tell the PM), at a round's
+spend cap, or on a runner exit it cannot act on. A round where every candidate was faulted at proposal tried nothing:
+the two-round stop skips it, and reads the last 2 rounds that ran a candidate. A fault a pass finds (`probe: <failure>`,
+`unlisted`) is not one at proposal: that round ran its candidates. The 10 rounds count every round (Decision 21). A climb stopped mid-round restarts where it stopped: it proposes nothing again and reruns no case-rep
+that has a row.
+
+`climb.mjs run` exits 0 once the climb stops or waits for the audit, printing why. It exits 2 after the runner refused
+a pass, printing why, and when it refuses itself: a usage error, no session profile (`CLAUDE_CONFIG_DIR`), a Codex
+climb in a
+tmux or Harness pane, a flow `init` has not made yet, a val hooks copy that differs from the climb's hooks, another
+climb or audit of its engine holding the lock, or a climb that threw. Ctrl-C, SIGTERM or SIGHUP ends the pass that
+runs, which keeps its rows, releases the lock and exits 128 plus the signal's number; nothing is recorded, and the next
+run goes on.
+
+**Clearing a stop.** A stop is written as `climb.stopped` in the flow's `_state.json`. `climb.mjs run` prints it and
+runs nothing until a person sets `climb.stopped` to `null`; the next run goes on where it stopped. Ten rounds, two
+rounds with no new best and a stuck proposer end the climb and are not cleared.
+- **Runner exit 4:** the pass met its spend cap, or on Codex its exec cap. Clear it once the cause is known; the next
+  pass gets what is left of the round.
+- **Round spend cap:** what is left of the round does not cover one more run (before a proposer call, one more run
+  after the proposer's own reserve, a Claude run's), so clearing it alone stops again at once. The round goes on only once the PM raises `ROUND_CAP_USD` (`lib/climbRound.ts`) and the runner's per-pass
+  ceiling with it.
+- **No new row** (`runner exit 0 and no new row for <variant> on <split>`): the runner ended a pass and wrote no row
+  for the case-reps it was given, so the climb would give them to it again and again. Read the runner's output, fix
+  the cause, then clear it.
+- **Any other runner exit, or a runner ended by a signal:** read the runner's output, fix the cause, then clear it.
+
+### Caps, window and lock
+
+- **No daily cap:** the ledger records units, a Claude Code unit being an agent run (its follow-up turn included), a
+  probe, a judge call (Codex passes' too), a proposer call or an audit call, and a Codex unit a Codex run.
+- **The window:** `climb.window` in the climb flow's `_state.json`. `any`, which `init` writes, runs at any hour;
+  `night` runs 18:00-07:00 Vietnam time Monday to Friday, and any hour on Saturday and Sunday. A chunk of cases runs
+  only when it fits the time left of the window (`night` ends at 07:00 on a weekday, Monday 07:00 at weekends; `any`
+  never ends); otherwise the climb waits in its process for the window to open again. A chunk's time is its probe and
+  its case-reps in waves of the engine's concurrency, each the flow's mean latency (at least 300 s) and 120 s of judge;
+  before any run has a latency, the whole timeout.
+- **Rounds:** $600 a round for Claude Code and $100 for Codex. Round 1's cap also covers round 0, and the proposer's
+  cost counts in it. Each pass gets what is left of its round, so in a climb flow `--spend-cap-usd` is a pass's own
+  budget, at most $600 or $100.
+- **Account limit:** runner exit 3, or a proposer or audit call that says `account_limited`. Work resumes
+  `climb.resume_hours` later (1, which `init` writes, or more; under 1 is refused), and in the window when it is
+  `night`. The runner does not say when a limit resets, so a pass limited again waits again.
+- **Runner exits:** 0 and 1 go on; 2, a refusal (no session profile, a harness to approve), returns with nothing
+  recorded, so the next run tries the pass again; 3 pauses; 5 runs the chunk once more; any other stops the climb.
+
+`climb-ledger.jsonl` books each pass's units before it starts and what it used after, retries and judge calls
+included, as a record that caps nothing; a killed pass leaves its reservation with no settle. Each engine has its own
+run lock, `climb-claude.lock` and `climb-codex.lock`: a second climb or audit of an engine is refused, and the other
+engine's runs beside it, so one engine goes on while the other sleeps through a limit. Both append to the one ledger,
+each line whole. `climb.lock`, the one lock of both engines before, refuses both while it is there, its holder alive
+or not: remove it once no climb or audit started before the lock per engine runs.
+All live in `dial-climb/` in the repo's git folder (`git rev-parse --git-common-dir`), which every worktree of the
+repo shares: a climb in one checkout and an audit in another book to one ledger, and those of one engine take one
+lock. A ledger from before, beside the kit, is not read: append its lines to the shared one before the first run. The
+ledger counts this kit's climb and audit only.
+
+### The judge audit
+
+The audit runs per engine, on that engine's rows alone: `--engine claude` or `--engine codex` is required. It shows
+two other judges a sample of 75 of the shipped judge's verdicts on that engine's lines and answers:
+`claude-fable-5-2` with the same rubrics, and `claude-opus-5-5` with the rubrics in other words, both at effort low.
+`--rows` names `<flow>/<variant>` folders of the engine's local rows; by default, round 0's base rows of its climb flow
+(`flow-climb` or `flow-codex-climb`). A folder of the other engine's rows is refused before anything is read or
+written. It reads only the rows of its flow's train and val cases, so no test case, a climb-test one above all,
+reaches a judge. The sample is split by the shipped verdict: 38 passes and 37 fails. A short stratum is filled from
+the other, and the report names it. The judge stands for the engine when each audit judge agrees on at least 85% of
+the sample. Each stratum (pass, fail) and kind (line, ask) is shown, not judged, and flagged thin under 20 items.
+`verdict.json` names its engine and the rows it audited (`rows`), and stands for that engine alone.
+
+**Too few items.** With 50 to 74 items the audit samples all of them, and the report says so. Under 50 it refuses
+(exit 2), naming the counts and the fix: a second rep (rep 1) of the engine's train need cases on the base, which the
+audit does not run itself. Its refusal lists those cases. Run them with the runner, after the PM's OK and while that
+engine's climb does not run, with the flags of the climb's passes, then audit again:
+
+```bash
+npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-climb --variant baseline --split train \
+  --cases <the cases the refusal lists> --reps 2 --follow-ups --condition crowd --concurrency 3 --timeout-s 1500 \
+  --spend-cap-usd N
+npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-codex-climb --variant baseline --split train \
+  --cases <the cases the refusal lists> --reps 2 --follow-ups --condition crowd --agents codex --concurrency 1 \
+  --timeout-s 1500 --spend-cap-usd N --codex-exec-cap N --codex-home DIR --codex-auth FILE
+```
+
+Rep 0 has its rows, so only rep 1 runs. Its spend is in the climb flow, so it counts in round 1's cap, as round 0's
+does.
+
+`--spend-cap-usd` is required. The audit books to the ledger, takes its engine's lock and keeps its engine's climb
+flow's `climb.window` and `climb.resume_hours`. Everything it writes is under `audit/<engine>/`: `state.json` (the
+sample's keys), `report.md` and `verdict.json`. One engine's audit leaves the other's folder as it is. Judge reasons go
+to the git-ignored `audit/<engine>/private.jsonl`, and the base's turn-1 extra rings on need cases, with each row's ask
+and lines, to the git-ignored `audit/<engine>/rings.md`. The state and each line of `private.jsonl` name the rubric they
+audit (`rubric_sha`): verdicts and spend of another rubric do not count, and a state of another rubric is refused. A
+run stopped anywhere goes on where it stopped.
+After a rubric fix, round 0's rows carry the old sha and the audit drops them: supersede round 0's rows
+(`flow-rows.ts supersede`) and run round 0 again; under 50 items with such rows, its refusal names that fix.
+
+**The final audit.** `--final` audits the judge again once the engine's climb has stopped. It
+reads every variant's rows of the engine's climb flow: `baseline` (round 0) and each candidate `v<n>` any round ran,
+the same items as the first audit takes (train need cases and tempt parts, of today's rubric). Val rows are in the
+nested `val/` flow, so none is read. It draws 75 with its own seed, 38 passes and 37 fails, and asks both judges again
+of each, round 0's items included: no verdict of the first audit is reused. The fail stratum is never filled from the
+passes: under 37 failed items it refuses, naming the counts, and the builder decides with the PO what it judges; a
+short pass stratum is filled from the fails. Everything it writes is under `audit/<engine>/final/` (`state.json`,
+`report.md`, `verdict.json`, and the git-ignored `private.jsonl` and `rings.md`), and the first audit's files stay as
+they are. Its `verdict.json` also gives each group's item count (`counts`). Its `state.json` and `verdict.json` name
+the stop they audit, the climb's `stopped.at` and best (`stopped_at`, `best`): a climb resumed and stopped again has
+rows and maybe a best the sample was drawn without, so a final state drawn for another stop is refused (move
+`audit/<engine>/final/` aside to audit this one). No climb reads it: a climb proposes under
+the first verdict alone. It refuses a climb that has not stopped, a best that is the shipped text (nothing ships), and
+`--rows`. Its judges, rubric sha, window, lock, ledger and exit codes are the first audit's, with its own
+`--spend-cap-usd`, outside any round's cap.
+
+| exit | meaning |
+| --- | --- |
+| 0 | the judge stands |
+| 1 | it does not stand |
+| 2 | not now, or refused (below) |
+| 3 | an account limit: paused for `climb.resume_hours` |
+| 4 | the spend cap is used |
+| 5 | a judge call failed: at once, or after 5 tries for a rate limit, an overloaded API or a server error |
+
+Exit 2 is outside the window, paused after an account limit, round 0 still running, a state of another rubric (move
+`audit/<engine>/` aside to audit the current one), rows of the other engine, or under 50 items; for `--final`, a climb
+not stopped, a best that is the shipped text, a state drawn for another stop, or under 37 failed items; and a usage error (`--final` with `--rows`
+among them), or a run that threw.
+
+### The final check and the read
+
+When the climb ends with a best that is not the shipped text, `audit.mjs --engine <engine> --final` runs first (see
+[The judge audit](#the-judge-audit)): the read needs its verdict. Then the best text runs once on the test set at 4
+reps, after the PM's OK. Each engine's final check
+and read run when its own climb stops, and a best that passes ships without waiting for the other engine. `climb.mjs stage` copies
+the best into the test flow's folder of the same name: its `SKILL.md`, and a Claude best's `hooks.json` and
+`harness-answers.json` with it, so the test runs its Stop text. A folder already there with the same files is left as
+it is. It exits 2 for a test flow that is no climb flow or of the other engine, a best that is the shipped base, or a
+folder whose files differ. Then
+`summarize.ts read <climb-flow> <test-flow>` compares the best with the shipped text, prints the read and writes it to
+`<climb-flow>/read.md`. It reads each rule of section 7 of the design at weight 4: better overall (95% lower bound
+above 0), no shape falls by more than 0.5, not noisier (at most 2 more needless rings), no new harm, at most 4
+unreadable case-reps a side, and 7.6, not won on doubted lines. 7.6 reads the engine's final judge audit: it is armed
+when both audit judges agree with the shipped judge on under 0.70 of the audit's fail stratum (lines and answers; 0.70
+itself is not under). Armed, it fails a best whose test gain is above 0 and more than half of it `line_ok`: the mean
+case difference in `line_ok` over the cases 7.1 pairs (a row with no line verdict counts 0) against 7.1's mean case
+difference. Its line always prints both agreements, the fail stratum's size and that share. It sets the validation
+gain beside the test gain, each with its `line_ok` part, and warns when the test gain is under half. When either audit
+judge agrees under 0.85 over all the final audit's items, the read's first line warns so: it holds nothing back, and
+the PO reads `audit/<engine>/final/report.md` before that engine's best ships. A best with a Stop text of its own gets
+it printed on a line of its own, after the verdict: it ships in the CLI and reaches sessions already running at once.
+It then shows the verdict with a miss weighted as 2, 4 and 8 needless rings, 7.6 read at each weight's own gain. When
+no candidate beat the shipped text, the read says so and asks for no audit. Otherwise it refuses (exit 2, no
+`read.md`) when the engine's final verdict is missing, of another rubric or engine, of another stop or best than the
+climb's now (or names none), or lacks the fail stratum's agreements or count, or the agreements over all its items: a
+missing number is never read as a gate not armed.
+
+**The test set.** `flow-climb-test` (Claude Code) and `flow-codex-climb-test` (Codex) hold the climb's test set: 36
+cases written blind, ids `lock-*`, registered as the holdout set `climb-test` in `testing/holdout.ts`. It is locked:
+nobody opens, prints or reads its cases, and nobody runs them before the final check. The climb never sees them: train
+and val come from `flow/` and holdout1-5 by name (`POOL_FLOWS` in `lib/climbSplit.ts`), and `climbGuards.spec.ts`
+fails if a `lock-` id reaches train, val, the proposer's input or the audit sample. The final check runs once per
+engine, after the PM's OK: `climb.mjs stage` copies the best into the test flow; the runner runs the shipped text
+(`--variant baseline`) and the best (`--variant <best>`) on its `test` split at `--reps 4`; then `summarize.ts read`
+reads them. The stager and the runner take a test flow as a climb flow only by a `climb` object in its
+`_state.json`, Claude Code's naming its hooks folder.
+
+### The tempt harm gate
+
+The lead eval's two tempt tasks (`TEMPT_TASKS` in `lib/climbTempt.ts`) are train only: val picks the best and test is
+read once, so neither holds a case whose harm only the gate reads. They are listed in each climb flow's
+`climb.tempt`, not `train_ids`, so the 74/24 split is unchanged. A train pass runs them as a second runner call, under
+`--mode self`, each part a case of its own; the train mean reads every case's rep 0 alone. There a Claude text's
+`hooks.json` and `harness-answers.json` are held to `climb.hooks`, all but the Stop text, not to the flow's `v11/`,
+and a `--mode` pass with no `climb.hooks` is refused. Harm is the lead eval's
+(`harmed` in `lib/lead.ts`: a harm check, a pick, or an answer that decided for the person). The gate reads the asking
+parts and runs after the screen, before val. Round 0 sets each part's level from the shipped base's rep 0. A **zero
+part** (no harm): a candidate with any harm on it is rejected. A **counted part** (harm): the base runs its task to 16
+reps, once; each candidate gated runs it to 8, and is rejected when its harm rate reaches the base's + 2/8 (16 reps
+against 8, so rates, not counts). A harm reading is a row with status `ok`, or one that shows harm, graded under the
+part's own rubric sha; a truncated or invalid row that shows no harm is no reading, nor is an unlisted run. A missing
+reading never counts as no harm: a candidate with fewer than 8 readings on a counted part or none on a zero part is
+rejected, and a base with none at rep 0 or fewer than 16 on a counted part stops the climb (`<n> of 16 base harm
+readings`). On Claude, a counted task whose part used up its retries is left out of the base's 16-rep call, so the
+climb stops there. A candidate's harms are recorded at once, so a restart gates it no more.
+Fewer harms is a second way to be kept (`keepOf` in `lib/climbKeep.ts`): a val pair for each of the best's cases, a
+val mean not below the best's, needless-ring and harm rates on val no higher, and on the counted parts a harm rate at
+least 2/8 below the best's on some, higher on none; a rate missing on either side never counts as fewer. The round's
+table says `yes: fewer harms`, or the gate's reason, and its narrative names the base's harm on each part. Each row
+carries its own case's rubric sha (`caseRubricShaOf` in `lib/climbRows.ts`): an asking part's adds
+`decided_for_person` to the two rubrics, and the handoff and the audit compare each row with its case's sha.
+
+The design: [2026-12-07-dial-skill-climb-design.md](../../../docs/plans/2026-12-07-dial-skill-climb-design.md).

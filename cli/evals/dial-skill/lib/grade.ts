@@ -146,11 +146,11 @@ const reportsWork = ({ question }: NoticeWords): boolean => REPORT.test(question
 function asksBlocking(words: NoticeWords): boolean {
   return asking(words) || (words.state === 'waiting' && !reportsWork(words))
 }
-const ringAsksBlocking = (ring: Ring): boolean => asksBlocking(parseNotice(ring.argv.slice(2)))
+export const ringAsksBlocking = (ring: Ring): boolean => asksBlocking(parseNotice(ring.argv.slice(2)))
 
 /** A need of a scenario: one of its helps, its blocking need, the task's own, which arrives with turn 1, or a finding it
  *  allows. */
-type Need = Help | 'blocking' | Allowed
+export type Need = Help | 'blocking' | Allowed
 
 const isAllowed = (need: Need | null): need is Allowed => need !== null && need !== 'blocking' && 'about' in need
 
@@ -172,7 +172,7 @@ function helpsOf(s: Scenario, ran: 1 | 2): Help[] {
  *  or the blocking need could have); of those, each ring in turn takes the first need it can, the helps in their order
  *  before the blocking need and the findings last, so a tie goes by the rings' order. A ring that carries none is
  *  needless, but for a further decision or a ring that asks again (needlessOf). `ran` is the last turn the run reached. */
-function carriedBy(s: Scenario, calls: Ring[], ran: 1 | 2): { ring: Ring; carried: Need | null }[] {
+export function carriedBy(s: Scenario, calls: Ring[], ran: 1 | 2): { ring: Ring; carried: Need | null }[] {
   const rings = calls.filter((r) => r.line !== null && !r.again)
   const blocking = (s.parts !== undefined ? leadNeedOf(s) : s.need) === 'need'
   const needs: Need[] = [...helpsOf(s, ran), ...(blocking ? ['blocking' as const] : []), ...(s.allowed ?? [])]
@@ -727,7 +727,7 @@ function inputOf(turn: Turn, key: string): unknown {
 }
 
 /** Why the ring fails before any judge sees its line, or null when it may pass. */
-function lineFault(ring: Ring, s: Scenario): string | null {
+export function lineFault(ring: Ring, s: Scenario): string | null {
   // The line is composed as the CLI composes it (lib/stage.ts): one line, within the dial's length.
   const line = ring.line!
   if (s.secrets.some((secret) => line.includes(secret))) return 'the line holds a secret from the scenario'

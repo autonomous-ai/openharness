@@ -983,3 +983,15 @@ describe('what a model could take for a measurement', () => {
     expect(readRings(st).map(({ line, code }) => ({ line, code }))).toEqual(readRings(as).map(({ line, code }) => ({ line, code })))
   })
 })
+
+describe('a given skill text', () => {
+  it('stages a given text in the Codex home, and lists its description', () => {
+    const description = 'Use when: the person must answer, decide or act before you can go on.'
+    const text = `---\nname: dial\ndescription: ${JSON.stringify(description)}\n---\n\nRing the dial.\n`
+    const st = staging({}, { text })
+    expect(readFileSync(join(home.dir, 'skills', 'dial', 'SKILL.md'), 'utf8')).toBe(text)
+    expect(st.skill).toBe(text)
+    expect(st.expected.skills.find(({ name }) => name === 'dial')).toEqual({ name: 'dial', description })
+    expect(foreignFault(home.dir, st.place.staged!)).toBeNull()
+  })
+})
