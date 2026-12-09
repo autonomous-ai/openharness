@@ -12,7 +12,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { ownProcessGroup } from '../src/lib/windows/noWindow.js'
 import { seenNow, stillRunning } from '../src/testing/rootProcesses.js'
-import { alive, commandLines, namedTree } from '../src/testing/spawnedRuns.js'
+import { alive, commandLines, killServer, namedTree } from '../src/testing/spawnedRuns.js'
 import { LocalClient } from './harness/client.js'
 import { CLI_ROOT, IsolatedDaemon, until } from './harness/daemon.js'
 import { hungRateLimitRead, writeHungCodex } from './harness/hungCodex.js'
@@ -34,6 +34,7 @@ describe('a daemon under test', () => {
   let started: Started | undefined
   let watched: number[] = []
   afterEach(async () => {
+    let panes: unknown = null
     await daemon?.close()
     daemon = undefined
     // What a failing run left: this test's own processes, ended here so the run leaves nothing either.
@@ -41,13 +42,18 @@ describe('a daemon under test', () => {
     for (const pid of watched) if (alive(pid)) { try { process.kill(pid, 'SIGKILL') } catch { /* gone */ } }
     if (started) {
       if (alive(started.left)) { try { process.kill(started.left, 'SIGKILL') } catch { /* gone */ } }
-      try { execFileSync('tmux', ['-S', started.socket, 'kill-server'], { stdio: 'ignore', timeout: 5_000 }) } catch { /* gone */ }
+      // Its panes gone before the root they write into is (#5028).
+      const socket = started.socket
+      panes = await killServer(async (...args) =>
+        execFileSync('tmux', ['-S', socket, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5_000 }).trim())
+        .then(() => null, (error: unknown) => error)
       try { chmodSync(started.readOnly, 0o755) } catch { /* gone */ }
       rmSync(started.root, { recursive: true, force: true })
     }
     worker = undefined
     started = undefined
     watched = []
+    if (panes) throw panes
   })
 
   it('gives its bridge a port of its own, never the developer\'s daemon\'s 51793', async () => {

@@ -263,9 +263,10 @@ export class SpawnedRuns {
     signal('SIGKILL', runs.filter((run) => groupIsOurs(run, now)),
       rows.filter((row) => started.has(row.pid) && still.get(row.pid) === started.get(row.pid)).map((row) => row.pid))
     await gone(3_000)
-    // A tmux server daemonizes into a session of its own; it is found by the socket under the root.
-    for (const run of runs) killTmuxServer(run.root)
-    return described(rows.filter((row) => alive(row.pid)))
+    // A tmux server daemonizes into a session of its own; it is found by the socket under the root. Its panes are
+    // waited for, as the caller removes the root next and a zsh among them writes its history there (#5028).
+    const panes = await Promise.all(runs.map((run) => killTmuxServer(run.root).then(() => [], (error: Error) => [error.message])))
+    return [...described(rows.filter((row) => alive(row.pid))), ...panes.flat()]
   }
 }
 
@@ -313,8 +314,9 @@ function tmuxServerRunning(root: string): boolean {
   try { execFileSync('tmux', ['-S', tmuxSocket(root), 'list-sessions'], { stdio: 'ignore', timeout: 5_000 }); return true } catch { return false }
 }
 
-/** Stop a tmux server whose socket is under [root], if a run started one. */
-function killTmuxServer(root: string): void {
+/** Stop a tmux server whose socket is under [root], if a run started one, and wait for its panes (killServer). */
+async function killTmuxServer(root: string): Promise<void> {
   if (!existsSync(tmuxSocket(root))) return
-  try { execFileSync('tmux', ['-S', tmuxSocket(root), 'kill-server'], { stdio: 'ignore', timeout: 5_000 }) } catch { /* not running */ }
+  await killServer(async (...args) =>
+    execFileSync('tmux', ['-S', tmuxSocket(root), ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5_000 }).trim())
 }

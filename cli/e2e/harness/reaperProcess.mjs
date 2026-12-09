@@ -425,6 +425,26 @@ function ownerWritable(folder) {
   for (const entry of entries) if (entry.isDirectory()) ownerWritable(join(folder, entry.name))
 }
 
+/**
+ * The pid of each pane on the tmux server at [socket], read before kill-server takes the list with it; none when no
+ * server answers. Then, as src/testing/spawnedRuns.ts panesEnded, they are waited for, at most 5 s, before the root is
+ * removed: kill-server returns before its panes have exited, and a zsh among them writes its history into the root's
+ * home as it ends (#5028). What is still running then is logged, and the removal tried all the same.
+ */
+function panePids(socket) {
+  try {
+    return execFileSync('tmux', ['-S', socket, 'list-panes', '-a', '-F', '#{pane_pid}'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5_000 })
+      .split('\n').map(Number).filter((pid) => Number.isSafeInteger(pid) && pid > 1)
+  } catch { return [] }
+}
+
+async function panesEnded(panes, root) {
+  const deadline = Date.now() + 5_000
+  while (panes.some(exists) && Date.now() < deadline) await sleep(50)
+  const left = panes.filter(exists)
+  if (left.length) console.error(`[e2e reaper] tmux panes ${left.join(', ')} of ${root} still running 5000 ms after kill-server`)
+}
+
 async function reap() {
   const seen = seenNow()
   const left = [...groups.keys()].filter(ours)
@@ -442,12 +462,14 @@ async function reap() {
   for (const [socket, root] of tmuxServers) {
     // Stopped first, its panes with it, so the sweep meets only what they left, which was seen before. Swept before the
     // removal, so nothing that names the root writes into it as it goes.
+    const panes = panePids(socket)
     try { execFileSync('tmux', ['-S', socket, 'kill-server'], { stdio: 'ignore', timeout: 5_000 }) } catch { /* already gone */ }
     if (!isTestRoot(root)) {
       console.error(`[e2e reaper] not a test root, left alone: ${root}`)
       continue
     }
     await endRootProcesses(root, seen)
+    await panesEnded(panes, root)
     removeRoot(root)
   }
 }

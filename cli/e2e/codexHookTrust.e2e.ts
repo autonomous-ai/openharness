@@ -21,6 +21,7 @@ import { basename, join } from 'node:path'
 import { describe, it } from 'vitest'
 import { startStub, type CodexStub, type Step, type StubRequest } from '../evals/dial-skill/lib/codexStub.js'
 import { IsolatedDaemon, until } from './harness/daemon.js'
+import { killServer } from '../src/testing/spawnedRuns.js'
 import { Desk } from './harness/desk.js'
 
 const BUNDLE = process.env.CODEX_TRUST_BUNDLE
@@ -304,12 +305,14 @@ class Case {
 
   async close(): Promise<void> {
     try { if (this.daemon) writeFileSync(join(this.out, 'daemon.log'), this.daemon.log()) } catch { /* nothing to keep */ }
-    try { this.tmux('kill-server') } catch { /* gone */ }
+    // Its pane gone before the folder its launch script is in (#5028); one still running fails the close at its end.
+    const panes = await killServer(async (...args) => this.tmux(...args).trim()).then(() => null, (error: unknown) => error)
     rmSync(join(this.sock, '..'), { recursive: true, force: true })
     await this.endCodexDaemon()
     await this.desk?.close()
     await this.daemon?.close()
     await this.stub?.close()
+    if (panes) throw panes
   }
 }
 

@@ -12,6 +12,7 @@ import { pasteRawIntoTmux } from './tmux.js'
 import { TmuxControlStream } from './tmuxStream.js'
 import { tmuxFeatures } from './tmuxVersion.js'
 import { TerminalBinaryKind, type TerminalBinaryClear } from './terminalBinary.js'
+import { killServer } from '../testing/spawnedRuns.js'
 
 const run = process.env.RUN_REAL_TMUX_STREAM === '1' ? describe : describe.skip
 
@@ -44,7 +45,8 @@ run('TmuxControlStream real tmux', () => {
   })
 
   afterAll(async () => {
-    await tmux(['kill-server']).catch(() => {})
+    // Its panes gone before the folder they write into is (#5028).
+    await killServer((...args) => tmux(args))
     vi.unstubAllEnvs()
     await rm(socketRoot, { recursive: true, force: true })
   })

@@ -35,7 +35,7 @@ import { OUTSIDE_HOME } from '../../src/lib/log.js'
 import { ownProcessGroup } from '../../src/lib/windows/noWindow.js'
 import { endRootProcesses, seenNow, stillRunning } from '../../src/testing/rootProcesses.js'
 import { assertSocketPathFits } from '../../src/testing/socketPathRoom.js'
-import { alive, startTimes } from '../../src/testing/spawnedRuns.js'
+import { alive, panePids, panesEnded, startTimes } from '../../src/testing/spawnedRuns.js'
 import { assertNodeAlone } from '../../src/testing/testNode.js'
 import { SYSTEM_FOLDERS } from '../../src/testing/testPath.js'
 import { forgetGroup, forgetOwn, forgetTmux, leaderGone, watchGroup, watchOwn, watchTmux } from './reaper.js'
@@ -938,19 +938,26 @@ esac
     this.groups.clear()
     // A daemon beside another shares its tmux server and its root: that one closes them.
     let left: string[] = []
+    let panesLeft: unknown = null
     if (!this.options.beside) {
-      // Stopped first, its panes with it, so the sweep meets only what left the daemon's groups, seen before.
+      // Stopped first, its panes with it, so the sweep meets only what left the daemon's groups, seen before. Its panes'
+      // pids are read first: tmux.close() below can no longer list them, and they must be gone before the root is (#5028).
+      const panes = await panePids(this.tmux.run)
       await this.tmux.run('kill-server').catch(() => { /* already gone */ })
       // The census of 2026-11-14 found 14 fake `codex app-server` pairs outliving their runs: a Codex rate-limit read
       // runs in a session of its own (lib/engineProcess.ts), out of reach of the daemon's groups. Ended before the root
       // is removed, so nothing that names it writes into it as it goes.
       left = await endRootProcesses(this.root, this.seen, this.owned)
+      // kill-server returns before its panes have exited, and a zsh among them writes its history into the root's home
+      // as it ends; the sweep ends only those that name the root or work in it. The root goes even when one is left.
+      panesLeft = await panesEnded(panes).then(() => null, (error: unknown) => error)
       await this.tmux.close()
       forgetTmux(this.tmux.socket)
       for (const pid of this.owned.keys()) forgetOwn(pid)
       this.owned.clear()
     }
     if (escaped) throw escaped
+    if (panesLeft) throw panesLeft
     if (left.length) throw new Error(`a daemon under test left processes that would not end (root ${this.root}): ${left.join('; ')}`)
   }
 }
