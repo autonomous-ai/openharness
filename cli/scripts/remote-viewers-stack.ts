@@ -17,9 +17,9 @@ import { createRequire } from 'node:module'
 import { promisify } from 'node:util'
 import { randomUUID, createHash } from 'node:crypto'
 import { once } from 'node:events'
-import { WebSocket } from 'ws'
 import { backendListeningPortIn } from '../src/testing/backendListeningPort.js'
 import { readDaemonRecord } from '../src/lib/daemonRecord.js'
+import { localDaemonFetch, notYet, openLocalDaemonWs } from '../src/testing/localDaemon.js'
 
 if (process.env.HARNESS_VIEWER_STACK !== '1') throw new Error('Opt in with HARNESS_VIEWER_STACK=1')
 const servicesDir = process.env.HARNESS_E2E_SERVICES_DIR
@@ -33,7 +33,7 @@ const repo = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const loader = fileURLToPath(import.meta.resolve('tsx'))
 const { chromium } = createRequire(join(repo, 'store/agents/godogen/package.json'))('playwright')
 const exec = promisify(execFile)
-const root = await mkdtemp(join(tmpdir(), 'harness-viewer-stack-'))
+const root = await mkdtemp(join(tmpdir(), 'hview-'))
 const cleanups: Array<() => unknown | Promise<unknown>> = []
 const checks: string[] = []
 let completed = false
@@ -86,8 +86,8 @@ async function commandWithInput(args: string[], env: NodeJS.ProcessEnv, input: s
   assert.equal(code, 0, `CLI ${args[0]} failed: ${output}`)
   return output
 }
-async function desktop(port: number, machineId: string) {
-  const ws = new WebSocket(`ws://127.0.0.1:${port}/api/local-ws`)
+async function desktop(machine: { data: string; configuredPort: number }, machineId: string) {
+  const ws = openLocalDaemonWs(machine.data, machine.configuredPort)
   cleanups.push(() => ws.terminate())
   const frames: any[] = []
   ws.on('message', (raw, binary) => { if (!binary) frames.push(JSON.parse(raw.toString())) })
@@ -204,6 +204,7 @@ process.stdin.on('end', () => process.exit(0));
       // build's (cable/vscodeExtensionSetup.ts). They look for VS Code's `code` and Cursor's `cursor` here alone, where
       // there is none.
       HARNESS_VSCODE_BIN: join(dir, 'no-vscode', 'code'), HARNESS_CURSOR_BIN: join(dir, 'no-cursor', 'cursor') }
+    const api = localDaemonFetch(data, configuredPort)
     let port = 0
     async function boot() {
       const child = run(`cli-${name}`, join(repo, 'cli'), ['--import', loader, 'src/cli.ts', '__run'], env)
@@ -212,13 +213,13 @@ process.stdin.on('end', () => process.exit(0));
         const bound = readDaemonRecord(data, configuredPort)?.port
         if (bound === undefined) return false
         port = bound
-        return fetch(`http://127.0.0.1:${port}/api/status`, { headers: { 'x-adapter-local': '1' }, signal: AbortSignal.timeout(5_000) })
-          .then(r => r.json()).then((v: any) => v.connected && v.discoveryReady).catch(() => false)
+        return api(`http://127.0.0.1:${port}/api/status`, { signal: AbortSignal.timeout(5_000) })
+          .then(r => r.json()).then((v: any) => v.connected && v.discoveryReady).catch(notYet)
       })
       return child
     }
     const child = await boot()
-    return { id, port, dir, env, boot, child }
+    return { id, port, dir, data, configuredPort, api, env, boot, child }
   }
   const remote = await machine('remote', 0)
   const local = await machine('local', 1)
@@ -226,8 +227,8 @@ process.stdin.on('end', () => process.exit(0));
   await commandWithInput(['remote-password', 'set', '--stdin'], remote.env, password)
   await commandWithInput(['link', 'connect', remote.id, '--stdin', '--json'], local.env, password)
   checkpoint('real password linking across two backend instances and Redis')
-  let remoteDesktop = await desktop(local.port, remote.id)
-  const directDesktop = await desktop(remote.port, remote.id)
+  let remoteDesktop = await desktop(local, remote.id)
+  const directDesktop = await desktop(remote, remote.id)
   const browser = await chromium.launch({ headless: true,
     executablePath: process.env.HARNESS_VIEWER_BROWSER || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
     args: ['--enable-unsafe-swiftshader'],
@@ -346,15 +347,15 @@ process.stdin.on('end', () => process.exit(0));
   await stop(localBackend)
   await until('gateway closes on relay outage', () => fetch(restarted).then(() => false).catch(() => true))
   localBackend = await bootBackend(1)
-  remoteDesktop = await desktop(local.port, remote.id)
+  remoteDesktop = await desktop(local, remote.id)
   const reconnected = await agentUrl(remoteDesktop, slides.id)
   await slides.page.goto(reconnected)
   await slides.page.waitForFunction(() => document.body.textContent?.includes('Remote edit arrived'))
   checkpoint('backend process outage, reconnect and viewer recovery')
 
-  const localStatus = await fetch(`http://127.0.0.1:${local.port}/api/status`, { headers: { 'x-adapter-local': '1' } }).then(r => r.json()) as any
-  const revoked = await fetch(`http://127.0.0.1:${remote.port}/api/revoke`, { method: 'POST',
-    headers: { 'x-adapter-local': '1', 'content-type': 'application/json' }, body: JSON.stringify({ id: localStatus.fingerprint }) })
+  const localStatus = await local.api(`http://127.0.0.1:${local.port}/api/status`).then(r => r.json()) as any
+  const revoked = await remote.api(`http://127.0.0.1:${remote.port}/api/revoke`, { method: 'POST',
+    headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: localStatus.fingerprint }) })
   assert.equal(revoked.status, 200)
   await until('revocation closes local forwarding', () => fetch(reconnected).then(() => false).catch(() => true))
   assert.ok(!readFileSync(join(local.dir, 'data/e2e/machinePeers.json'), 'utf8').includes(remote.id))
