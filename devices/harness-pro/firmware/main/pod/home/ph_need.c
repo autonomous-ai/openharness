@@ -9,7 +9,7 @@
 #include "pro_canvas.h"
 
 #define C(rgb) ht_rgb(rgb)
-enum { TOP = 100, LETTER_X = 40, LETTER_W = 640, LETTER_PAD = 28, NAME_X = 130, NAME_Y = 24, NAME_W = 460, NAME_H = 56,
+enum { TOP = 100, LETTER_X = 40, LETTER_W = 640, NAME_X = 130, NAME_Y = 24, NAME_W = 460, NAME_H = 56,
        LOGO = 44, LOGO_GAP = 12, X_X = 612, X_W = 84, X_H = 56, X_RIM = 2, X_BOX = 22, LINE_W = 600, KN_Y = 546, KN_H = 44,
        BTN_Y = 604, BTN_W = 290, BTN_H = 84, BTN_LEFT = 60, BTN_RIGHT = 370, BTN_ALONE = 215, DIM_PCT = 40 };
 typedef struct { unsigned rim, fill, ink; int edge; } button_t;
@@ -94,10 +94,9 @@ void ph_need_body(pod_out_frame_t *f, pod_model_t *m, bool full)
     const char *text;
     const ht_need_line_t *lines;
     const int count = page_text(m, row, &text, &lines);
-    const int wh = full || count * HT_NEEDS_PITCH >= window ? window : count * HT_NEEDS_PITCH;
     m->needs_lines = (uint8_t)count;
-    ph_need_letter(s, top, window, text, lines, count, row->scroll, !m->linked, full);
-    pod_hit_add_id(f, LETTER_X, top, LETTER_W, wh + 2 * LETTER_PAD, POD_A_NEED_OPEN, n->index, row->id);
+    const int h = ph_need_letter(s, top, window, text, lines, count, row->scroll, !m->linked, full);
+    pod_hit_add_id(f, LETTER_X, top, LETTER_W, h, POD_A_NEED_OPEN, n->index, row->id);
     if (said) {
         char line[sizeof n->line + 4];
         ph_fit(line, sizeof line, n->line, &ph_sb_26, LINE_W);

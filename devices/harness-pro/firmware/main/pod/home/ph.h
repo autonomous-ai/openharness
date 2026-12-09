@@ -31,8 +31,10 @@ enum { PH_HOME_BG = 0x151413,
 
 // Home's equaliser: four 8 px bars 5 px apart (47 wide) in a 36 px box at (x, y), PH_ROOM_GREEN, a triangle wave between 40 % and 100 %, 900 ms.
 void ph_working_mark_big(ht_scene_t *, int x, int y, uint32_t now_ms);
-// The small equaliser (Home's "N working" pill, StandBy's working line): four 5 px bars 9 px apart (32 wide), 30..100 % of 22 px, their feet
-// on y `bottom`, in rgb, a triangle wave over 1 s (ph_overview.c).
+// The small equaliser (Home's "N working" pill, StandBy's working line, the Talk lists' "Working"): four 5 px bars with 4 px between them
+// (PH_EQ_W wide), 30..100 % of PH_EQ_H, their feet on y `bottom`, in rgb, a triangle wave over 1 s (ph_overview.c). The Inbox mode sets its
+// words PH_EQ_GAP after it.
+enum { PH_EQ_W = 32, PH_EQ_H = 22, PH_EQ_GAP = 10 };
 void ph_working_mark(ht_scene_t *, int x, int bottom, unsigned rgb, uint32_t now_ms);
 // The first screen's hint while unlinked (pro_cable's): "Check the USB cable." or "Open Harness on your computer.", NULL for POD_HINT_NONE.
 // The Pets wordmark and the Needs mode's calm screens both draw it (ph_overview.c).
@@ -150,9 +152,9 @@ int ph_need_layout(const char *text, ht_need_line_t *out, int max);
 // HT_NEEDS_WINDOW_LINE), its height min(n * 46, window) + 56 (`full`: window + 56, whatever n, the Inbox page's, D2),
 // scrolled `scroll` px (clamped here): the rect, the lines that meet the window, the cover rects (letter colour over the
 // 28 px padding bands, the scene's ground 18 px beyond the letter's top and bottom, all x 74..646 so the corners stay
-// round), then the fades. Draw it before what sits within 18 px above or below it.
-void ph_need_letter(ht_scene_t *, int top, int window, const char *text, const ht_need_line_t *lines, int n, int scroll, bool offline,
-                    bool full);
+// round), then the fades. Draw it before what sits within 18 px above or below it. Returns its height.
+int ph_need_letter(ht_scene_t *, int top, int window, const char *text, const ht_need_line_t *lines, int n, int scroll, bool offline,
+                   bool full);
 
 // ---- The Needs you card screen (ph_need.c) ----
 // Drawn by ph_render instead of the top frame while nav->card.up (mockup v3, frame 1). The page's row: its 44 px engine
@@ -172,6 +174,10 @@ uint32_t ph_need_next_ms(const pod_nav_t *, const pod_model_t *, uint32_t now_ms
 void ph_need_body(pod_out_frame_t *, pod_model_t *, bool full);
 // t on one line within w px of f (control characters as spaces), cut with an ellipsis right after the last kept letter or word.
 void ph_fit(char *out, size_t cap, const char *t, const ht_pro_font_t *f, int w);
+
+// ---- The Needs mode's screens (ph_needs_page.c, ph_needs_calm.c, ph_needs_talk.c), mockup v7 ----
+// v7's colours the three share: --ink2 (second lines, labels), --surf (list cards), --surf2 (pets' circles, ‹), --o (rim, dots, "Needs you").
+enum { PH_NEEDS_GREY = 0x8E8E93, PH_NEEDS_SURF = 0x1C1C1E, PH_NEEDS_SURF2 = 0x2C2C2E, PH_NEEDS_ORANGE = 0xFF9F1C };
 
 // ---- The Needs mode's Inbox page (ph_needs_page.c): something waits ----
 enum { PH_NEEDS_SENT_MS = 900 };   // how long the sent check holds after a Reply or a Talk send (D18)

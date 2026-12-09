@@ -13,7 +13,7 @@
 enum { AV_X = 28, AV_Y = 20, AV = 72, RIM = 3, LOGO = 44, NAME_X = 118, NAME_CY = 38, HEAD_END = 692, LINE_CY = 76, ICON = 26,
        ICON_GAP = 10, SENT_X = 280, SENT = 160, CHECK = 90 };
 // v7's colours: the rim (--o), the circle (--surf2), the name (--ink) and the second line (--ink2).
-enum { RIM_RGB = 0xFF9F1C, AV_FILL = 0x2C2C2E, NAME_RGB = 0xFFFFFF, LINE_RGB = 0x8E8E93 };
+enum { RIM_RGB = PH_NEEDS_ORANGE, AV_FILL = PH_NEEDS_SURF2, NAME_RGB = 0xFFFFFF, LINE_RGB = PH_NEEDS_GREY };
 
 // The pet's asking loop from the clock, as v7's moves, centred in the circle's square at 1x: the asking arts go no smaller.
 // Claude's raised hand reaches past the circle, where v7 clips it: the rim is a ring drawn over the pet, so it stays whole.

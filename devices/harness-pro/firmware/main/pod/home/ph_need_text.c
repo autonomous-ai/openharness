@@ -61,8 +61,8 @@ int ph_need_layout(const char *t, ht_need_line_t *out, int max)
     return n;
 }
 
-void ph_need_letter(ht_scene_t *s, int top, int window, const char *text, const ht_need_line_t *lines, int n, int scroll,
-                    bool offline, bool full)
+int ph_need_letter(ht_scene_t *s, int top, int window, const char *text, const ht_need_line_t *lines, int n, int scroll,
+                   bool offline, bool full)
 {
     const uint16_t paper = C(offline ? PH_LETTER_OFF : PH_LETTER), ink = C(offline ? PH_LETTER_OFF_INK : PH_LETTER_INK);
     const int wh = full || n * PITCH >= window ? window : n * PITCH, wtop = top + PAD_Y, wbot = wtop + wh;
@@ -89,4 +89,5 @@ void ph_need_letter(ht_scene_t *s, int top, int window, const char *text, const 
     ht_pro_rect(s, TEXT_X, wbot + PAD_Y, TEXT_W, BEYOND, 0, s->background);
     if (scroll > 1) pod_fade(s, TEXT_X, wtop, TEXT_W, FADE, true, paper);
     if (end - scroll > 1) pod_fade(s, TEXT_X, wbot - FADE, TEXT_W, FADE, false, paper);
+    return wh + 2 * PAD_Y;
 }

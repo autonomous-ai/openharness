@@ -12,12 +12,12 @@
 
 #define C(rgb) ht_rgb(rgb)
 enum {
-    BG = PH_AGENT_BG, INK = 0xFFFFFF, GREY = 0x8E8E93, LIGHT = 0xD1D1D6, SURF2 = 0x2C2C2E, SURF = 0x1C1C1E,
+    BG = PH_AGENT_BG, INK = 0xFFFFFF, GREY = PH_NEEDS_GREY, LIGHT = 0xD1D1D6, SURF2 = PH_NEEDS_SURF2, SURF = PH_NEEDS_SURF,
     CX = POD_W / 2,
     LINE_CY = 586,   // "All clear", and the hint in its place: v7's 60 px box at y 556
     // StandBy. The digits are Inter's cap height (0.727 em, 167 px at 230), centred in v7's slot y 140..400. Inter's colon sits on the
     // x-height, low beside the digits: v7 lifts it 14 px at 250 px, 13 at 230.
-    SB_MID = 270, SB_DIGITS = 167, SB_COLON_UP = 13, SB_COLON_MS = 2000, SB_COLON_LOW = 25, SB_DATE_CY = 442, SB_WORK_CY = 516, EQ_W = 32, EQ_GAP = 10, EQ_H = 22,
+    SB_MID = 270, SB_DIGITS = 167, SB_COLON_UP = 13, SB_COLON_MS = 2000, SB_COLON_LOW = 25, SB_DATE_CY = 442, SB_WORK_CY = 516,
     // Ripple
     RP_CY = 320, RP_D = 460, RP_BAND = 3, RP_MS = 4800, RP_STAGGER = 1600, RP_PEAK_PCT = 15, RP_INK = 90, CORE_D = 140, CHECK_D = 70,
     // Orbit: the count's baseline puts v7's 96 px digit (line-height 100) and "working" in its 400 x 120 box at y 220, as flex centres them.
@@ -102,9 +102,9 @@ static void standby(ht_scene_t *s, const pod_model_t *m, uint32_t now_ms)
     if (!n) return;   // D24: nobody working shows nothing there; a moving equaliser would suggest work that is not there
     char line[24];
     snprintf(line, sizeof line, "%d working", n);
-    const int tw = ht_pro_width(&ph_rg_28, line), x = CX - (EQ_W + EQ_GAP + tw) / 2;
-    ph_working_mark(s, x, SB_WORK_CY + EQ_H / 2, PH_ROOM_GREEN, now_ms);
-    ph_text(s, x + EQ_W + EQ_GAP, SB_WORK_CY, tw + 2, &ph_rg_28, LIGHT, line);
+    const int tw = ht_pro_width(&ph_rg_28, line), x = CX - (PH_EQ_W + PH_EQ_GAP + tw) / 2;
+    ph_working_mark(s, x, SB_WORK_CY + PH_EQ_H / 2, PH_ROOM_GREEN, now_ms);
+    ph_text(s, x + PH_EQ_W + PH_EQ_GAP, SB_WORK_CY, tw + 2, &ph_rg_28, LIGHT, line);
 }
 
 static void ripple(ht_scene_t *s, const pod_model_t *m, uint32_t now_ms)

@@ -11,10 +11,9 @@
 
 #define C(rgb) ht_rgb(rgb)
 // v7's colours: --ink, --ink2, --ink3 (the mic and ›), --surf (the cards), --surf2 (‹ and the pets' circles), --sep, --o.
-enum { BG = PH_AGENT_BG, INK = 0xFFFFFF, GREY = 0x8E8E93, MIC = 0x636366, SURF = 0x1C1C1E, SURF2 = 0x2C2C2E, SEP = 0x38383A,
-       ORANGE = 0xFF9F1C };
+enum { BG = PH_AGENT_BG, INK = 0xFFFFFF, GREY = PH_NEEDS_GREY, MIC = 0x636366, SURF = PH_NEEDS_SURF, SURF2 = PH_NEEDS_SURF2, SEP = 0x38383A,
+       ORANGE = PH_NEEDS_ORANGE };
 enum {
-    GLASS = 720,
     TITLE_CY = 54, TITLE_W = 500, LEAD = 44, LEAD_GAP = 14,
     BACK_X = 28, BACK_Y = 24, BACK = 60,
     // a list card's row: v7's .li, 24 px in on the left, 30 on the right, 22 between its parts; the rule between rows from 108 px in
@@ -27,8 +26,8 @@ enum {
     // Talk's and Tabs' rows, then an agents list's; the name and second line centred so v7's two lines (1.45) sit in the middle
     ROW = 100, PET = 64, ICON = 60, NAME_CY = 32, SUB_CY = 74,
     AROW = 112, APET = 80, ANAME_CY = 38, ASUB_CY = 80,
-    // the second line's parts, 8 px apart: the dot, the equaliser (10 px more after it), the 24 px app icon
-    SUB_GAP = 8, DOT = 14, EQ_W = 32, EQ_GAP = 10, EQ_H = 22, SMALL = 24,
+    // the second line's parts, 8 px apart: the dot, the equaliser (PH_EQ_GAP more after it), the 24 px app icon
+    SUB_GAP = 8, DOT = 14, SMALL = 24,
     // the right of a row: the mic (v7's 22 px svg), the count 14 px before the ›, the dot 14 px before the count
     MIC_W = 22, MIC_H = 29, RIGHT_GAP = 14, CHEV_UP = 2,
     TILE_R = 16, LEAD_R = 12, FADE_H = 60,
@@ -51,7 +50,7 @@ static list_t window(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t
 {
     list_t l = { f, m, band_off(nav, m), 0, 0, 0, now_ms };
     l.top = top + l.off;
-    const int over = h - (GLASS - l.top);
+    const int over = h - (POD_W - l.top);
     l.last = over > 0 ? (over + pitch - 1) / pitch : 0;
     int row = nav->depth ? nav->stack[nav->depth - 1].scroll : 0;
     row = row < 0 ? 0 : row > l.last ? l.last : row;
@@ -59,7 +58,7 @@ static list_t window(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t
     return l;
 }
 static int at(const list_t *l, int y) { return l->top + y - l->shift; }   // content y -> the glass
-static bool shown(const list_t *l, int y, int h) { return at(l, y) < GLASS && at(l, y) + h > l->top; }
+static bool shown(const list_t *l, int y, int h) { return at(l, y) < POD_W && at(l, y) + h > l->top; }
 
 // Talk's list: Recents (once a recents frame has rows) from its top, then Apps (apps_at), each its label over its card.
 static int recents_of(const pod_model_t *m) { return m->talked_known ? m->talked_count : 0; }
@@ -79,7 +78,7 @@ static void row_hit(const list_t *l, int y, int h, pod_action_t a, int arg, cons
 {
     int y0 = at(l, y), y1 = y0 + h;
     if (y0 < l->top) y0 = l->top;
-    if (y1 > GLASS) y1 = GLASS;
+    if (y1 > POD_W) y1 = POD_W;
     if (y1 > y0) pod_hit_add_id(l->f, LIST_X, y0, LIST_W, y1 - y0, a, arg, id);
 }
 
@@ -93,9 +92,9 @@ static void card(const list_t *l, int y, int n, int row)
 {
     ht_scene_t *s = l->f->scene;
     int y0 = at(l, y), y1 = y0 + n * row;
-    if (y0 >= GLASS || y1 <= l->top) return;
+    if (y0 >= POD_W || y1 <= l->top) return;
     if (y0 < -LIST_R) y0 = -LIST_R;
-    if (y1 > GLASS + LIST_R) y1 = GLASS + LIST_R;
+    if (y1 > POD_W + LIST_R) y1 = POD_W + LIST_R;
     ht_pro_rect_aa(s, LIST_X, y0, LIST_W, y1 - y0, LIST_R, C(SURF));
     for (int k = 1; k < n; k++)
         if (shown(l, y + k * row, SEP_H)) ht_pro_rect(s, LIST_X + SEP_IN, at(l, y + k * row), LIST_W - SEP_IN, SEP_H, 0, C(SEP));
@@ -148,8 +147,8 @@ static void second_line(const list_t *l, int x, int cy, int right, int status, c
         ht_pro_rect_aa(s, x, cy - DOT / 2, DOT, DOT, DOT / 2, C(ORANGE));
         x = part(s, x + DOT + SUB_GAP, cy, right, ORANGE, "Needs you");
     } else if (status == ST_WORKING) {
-        ph_working_mark(s, x, cy + EQ_H / 2, PH_ROOM_GREEN, l->now);
-        x = part(s, x + EQ_W + EQ_GAP + SUB_GAP, cy, right, GREY, "Working");
+        ph_working_mark(s, x, cy + PH_EQ_H / 2, PH_ROOM_GREEN, l->now);
+        x = part(s, x + PH_EQ_W + PH_EQ_GAP + SUB_GAP, cy, right, GREY, "Working");
     } else if (status == ST_DONE) {
         part(s, x, cy, right, GREY, "Done");
     }
@@ -199,7 +198,7 @@ static void header(const list_t *l, bool back, const char *title, const pod_app_
     const int cy = TITLE_CY + l->off, lead = icon || tile ? LEAD + LEAD_GAP : 0;
     char fit[CABLE_NAME_MAX + 4];
     ph_fit(fit, sizeof fit, title, &ph_bd_36, TITLE_W - lead);
-    const int w = ht_pro_width(&ph_bd_36, fit), x = (GLASS - lead - w) / 2;
+    const int w = ht_pro_width(&ph_bd_36, fit), x = (POD_W - lead - w) / 2;
     if (icon) {
         const ht_pro_bitmap_t b = { icon->rgb565, icon->alpha, icon->size, icon->size, 0, NULL };
         ht_pro_image(s, x, cy - LEAD / 2, &b);
@@ -224,10 +223,10 @@ static void header(const list_t *l, bool back, const char *title, const pod_app_
 static void frame(const list_t *l)
 {
     ht_scene_t *s = l->f->scene;
-    if (l->shift > 0) ht_pro_rect(s, 0, 0, GLASS, l->top, 0, C(BG));
-    pod_fade(s, 0, GLASS - FADE_H, GLASS, FADE_H, false, C(BG));
+    if (l->shift > 0) ht_pro_rect(s, 0, 0, POD_W, l->top, 0, C(BG));
+    pod_fade(s, 0, POD_W - FADE_H, POD_W, FADE_H, false, C(BG));
 }
-static void drag(const list_t *l) { pod_hit_add(l->f, 0, l->top, GLASS, GLASS - l->top, POD_A_SCROLL, l->last); }
+static void drag(const list_t *l) { pod_hit_add(l->f, 0, l->top, POD_W, POD_W - l->top, POD_A_SCROLL, l->last); }
 
 static bool tab_waits(const pod_model_t *m, const pod_tab_t *t)
 {
