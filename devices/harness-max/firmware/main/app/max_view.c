@@ -217,7 +217,11 @@
 #define TOAST_PET_BOX 96
 #define TOAST_PET_R 24
 #define TOAST_FEET 438
-#define TOAST_PET_ROOM 88  // the pet, its "?" too, rises no higher than y 350
+#define TOAST_PET_ROOM 88  // the pet rises no higher than y 350
+// The toast's pet at 1x in its 96 px box: the same size as at zoom8 16 from 48 (no asking scene fits 2x there), but
+// without the Agent room's "?" bubble. The bubble keeps its own size, so in this box it would cover the pet's face;
+// v5's toast shows the pet alone, its "Needs you" chip beside it.
+#define TOAST_PET_ZOOM8 8
 #define TOAST_TEXT_X 1090
 #define TOAST_NAME_Y 348
 #define TOAST_NAME_W 380
@@ -642,23 +646,23 @@ static void chip_at(ht_scene_t *s, int x, int y, const char *text, max_state_t s
     ht_pro_text(s, x + CHIP_TEXT_DX, y + (CHIP_H - mx_sb_30.height) / 2, w - CHIP_FRAME, &mx_sb_30, ink, text);
 }
 
-// An engine's pet in `scene`, centred on cx with its feet on `feet`, at zoom8 16 from `side` down until its ink is at
+// An engine's pet in `scene`, centred on cx with its feet on `feet`, at zoom8 from `side` down until its ink is at
 // most `room` tall; with no pet, its 72 px logo or the Pro's default mark. Returns the ms until its next beat.
 static uint32_t pet_at(ht_scene_t *s, const char *engine, pod_scene_t scene, int cx, int feet, int side, int room,
-                       uint32_t now_ms)
+                       unsigned zoom8, uint32_t now_ms)
 {
-    int ink = pod_pet_ink_h(engine, scene, side, PET_ZOOM8);
+    int ink = pod_pet_ink_h(engine, scene, side, zoom8);
     if (ink > room) {
         // Too tall at 2x (Codex's HD pet, a tall scene): a smaller square, still at zoom8 16 so the "?" stays, fits
         // the room. The player zooms in steps, not in proportion to the side, so it steps down from the first guess.
         side = side * room / ink;
-        while ((ink = pod_pet_ink_h(engine, scene, side, PET_ZOOM8)) > room && side > 1) side--;
+        while ((ink = pod_pet_ink_h(engine, scene, side, zoom8)) > room && side > 1) side--;
     }
     if (ink) {
         // The player reads an age past int32 as 0, which would freeze the "?" bubble after 24.8 days up: the start
         // keeps only the clock's top bit, so the age stays below 2^31 (and is the clock itself before then).
         const uint32_t started = now_ms & 0x80000000u;
-        pod_pet_draw(s, cx - side / 2, feet - ink / 2 - side / 2, side, engine, scene, now_ms, started, PET_ZOOM8);
+        pod_pet_draw(s, cx - side / 2, feet - ink / 2 - side / 2, side, engine, scene, now_ms, started, zoom8);
         return pod_pet_next_beat_ms(engine, scene, now_ms, started);
     }
     if (!pod_logo_draw(s, cx - MARK / 2, feet - MARK, MARK, engine)) {
@@ -676,7 +680,7 @@ static uint32_t draw_cell(ht_scene_t *s, const max_screen_t *screen, int i, uint
     const int x = CELL_X0 + i * CELL_STEP, cx = x + CELL / 2;
 
     ht_pro_rect(s, x, 0, CELL, RAIL_H, 0, ht_rgb(STATE_COLOUR[st]));
-    uint32_t next = pet_at(s, a->engine, scene_of(a, st), cx, FEET_Y, PET_SIDE, PET_ROOM, now_ms);
+    uint32_t next = pet_at(s, a->engine, scene_of(a, st), cx, FEET_Y, PET_SIDE, PET_ROOM, PET_ZOOM8, now_ms);
     centred(s, x + NAME_INSET, NAME_W, NAME_Y, &mx_sb_44, INK, a->name);
     char rows[2][POD_ROW_MAX];
     const int n = wrap(detail_of(screen, a, st), &mx_rg_30, DETAIL_W, 2, rows);
@@ -790,7 +794,7 @@ static uint32_t next_column(ht_scene_t *s, const max_screen_t *screen, uint32_t 
     const max_state_t st = screen->cell_state[1];
     ht_pro_rect(s, NEXT_X, 0, NEXT_W, RAIL_H, 0, ht_rgb(STATE_COLOUR[st]));
     const uint32_t next =
-        pet_at(s, a->engine, scene_of(a, st), NEXT_PET_X, NEXT_FEET, NEXT_PET_SIDE, NEXT_PET_ROOM, now_ms);
+        pet_at(s, a->engine, scene_of(a, st), NEXT_PET_X, NEXT_FEET, NEXT_PET_SIDE, NEXT_PET_ROOM, PET_ZOOM8, now_ms);
     centred(s, NEXT_NAME_X, NEXT_NAME_W, NEXT_NAME_Y, &mx_sb_28, REST, a->name);
     stroke(s, &next_chevron);
     add_hit(hits, MAX_HIT_NEXT, NEXT_X + 2, 0, NEXT_W - 2, HT_HEIGHT, a->id);
@@ -806,7 +810,8 @@ static uint32_t agent_page(ht_scene_t *s, const max_screen_t *screen, uint32_t n
     stroke(s, &back_chevron);
     app_icon(s, BACK_ICON, BACK_ICON_Y, screen->app_id);
     ht_pro_rect(s, PAGE_X, 0, PAGE_W, RAIL_H, 0, ht_rgb(STATE_COLOUR[st]));
-    uint32_t next = pet_at(s, a->engine, scene_of(a, st), PAGE_PET_X, PAGE_FEET, PAGE_PET_SIDE, PAGE_PET_ROOM, now_ms);
+    uint32_t next = pet_at(s, a->engine, scene_of(a, st), PAGE_PET_X, PAGE_FEET, PAGE_PET_SIDE, PAGE_PET_ROOM,
+                           PET_ZOOM8, now_ms);
     if (st == MAX_STATE_WORKING) {
         page_working(s, a, now_ms);
         next = min_u32(next, pod_agent_timer_ms(a, now_ms));
@@ -840,7 +845,7 @@ static uint32_t talk(ht_scene_t *s, const max_talk_t *t, uint32_t now_ms, max_hi
     const bool sending = t->phase == MAX_TALK_SENDING;
     ht_pro_rect(s, 0, 0, HT_WIDTH, RAIL_H, 0, ht_rgb(VOICE));
     uint32_t next = pet_at(s, t->engine, sending ? POD_SCENE_SEND : POD_SCENE_LISTEN, TALK_PET_X, TALK_FEET,
-                           PAGE_PET_SIDE, PAGE_PET_ROOM, now_ms);
+                           PAGE_PET_SIDE, PAGE_PET_ROOM, PET_ZOOM8, now_ms);
     ht_pro_text(s, TALK_NAME_X, TALK_NAME_Y, TALK_NAME_W, &mx_sb_44, ht_rgb(INK), t->name);
     if (t->reply[0]) {
         // A card's Reply: its question quoted on one line, ht_pro_text cutting it with an ellipsis.
@@ -964,8 +969,8 @@ static uint32_t toast(ht_scene_t *s, const max_screen_t *screen, uint32_t now_ms
     ht_pro_rect_aa(s, TOAST_PET_X, TOAST_PET_Y, TOAST_PET_BOX, TOAST_PET_BOX, TOAST_PET_R, ht_rgb(GROUND));
     const char *who, *engine;
     pod_model_need_who(screen->model, row, &who, &engine);
-    const uint32_t next = pet_at(s, engine, POD_SCENE_ASK, TOAST_PET_X + TOAST_PET_BOX / 2, TOAST_FEET,
-                                 TOAST_PET_BOX / 2, TOAST_PET_ROOM, now_ms);
+    const uint32_t next = pet_at(s, engine, POD_SCENE_ASK, TOAST_PET_X + TOAST_PET_BOX / 2, TOAST_FEET, TOAST_PET_BOX,
+                                 TOAST_PET_ROOM, TOAST_PET_ZOOM8, now_ms);
     ht_pro_text(s, TOAST_TEXT_X, TOAST_NAME_Y, TOAST_NAME_W, &mx_sb_34, ht_rgb(INK), who);
 
     // M1's chip at v5's toast size.
@@ -1086,7 +1091,8 @@ static uint32_t card(ht_scene_t *s, const max_screen_t *screen, uint32_t now_ms,
 
     const char *who, *engine;
     pod_model_need_who(m, row, &who, &engine);
-    next = min_u32(next, pet_at(s, engine, POD_SCENE_ASK, CARD_PET_X, CARD_FEET, PET_SIDE, CARD_PET_ROOM, now_ms));
+    next = min_u32(next, pet_at(s, engine, POD_SCENE_ASK, CARD_PET_X, CARD_FEET, PET_SIDE, CARD_PET_ROOM, PET_ZOOM8,
+                                now_ms));
     ht_pro_text(s, CARD_NAME_X, CARD_NAME_Y, CARD_NAME_W, &mx_sb_44, ht_rgb(INK), who);
     // The held agent's host gives the icon; the app is where to answer, else that host (decision 8: no age).
     const pod_agent_t *a = pod_model_find(m, row->agent);
