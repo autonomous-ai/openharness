@@ -150,9 +150,10 @@ WINDOWS_E2E_HARNESS_PATHS = (
     *(f"cli/e2e/harness/{name}.ts" for name in ("artifacts", "artifactsSetup", "bundle", "client", "daemon", "desk",
                                                  "dialUsageDays", "fakeBackend", "fakeDial", "reaper")),
     *(f"cli/src/testing/{name}.ts" for name in ("claudeAppFixture", "codexAppFixture", "daemonEnvironment",
-                                                 "dialCarousel", "executableFixture", "ghStub", "isolatedTmux",
-                                                 "placeNode", "removeRoot", "rootProcesses", "socketPathRoom",
-                                                 "spawnedRuns", "startEnvFile", "testNode", "testPath")),
+                                                 "daemonStubs", "dialCarousel", "executableFixture", "ghStub",
+                                                 "isolatedTmux", "placeNode", "removeRoot", "rootProcesses",
+                                                 "socketPathRoom", "spawnedRuns", "startEnvFile", "testNode",
+                                                 "testPath")),
     # Run or read by a path the walk cannot see: bundle.ts and the desk's bundle.mjs build the daemon's CLI with
     # build-bundle.mjs, fakeDial.ts greets with the firmware's version, reaper.ts starts reaperProcess.mjs.
     "cli/build-bundle.mjs", "devices/harness-device/firmware/version.txt", "cli/e2e/harness/reaperProcess.mjs",
