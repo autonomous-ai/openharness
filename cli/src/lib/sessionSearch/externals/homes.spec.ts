@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { env } from '../../../config/env.js'
 import { claudeProjectsRoots, resetEngineHomes } from '../../engineHomes.js'
 import { externalPaths, externalProviders } from './index.js'
@@ -19,7 +19,12 @@ function providers(at: string) {
   return { claudeProjectsDir, all: externalProviders({ ...externalPaths(), claudeProjectsDir, codexHome: join(at, 'default-codex') }) }
 }
 
+beforeEach(() => {
+  // The engine lookup reads PATH: never the worker's, whose folders decide what engineBin.ts covers (#4983).
+  vi.stubEnv('PATH', '')
+})
 afterEach(() => {
+  vi.unstubAllEnvs()
   rmSync(join(env.ADAPTER_DATA_DIR, 'engine-homes.json'), { force: true })
   resetEngineHomes()
   if (root) rmSync(root, { recursive: true, force: true })

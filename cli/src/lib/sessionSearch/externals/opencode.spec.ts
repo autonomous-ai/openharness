@@ -7,9 +7,9 @@
 
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { delimiter, join } from 'node:path'
 
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { builtinSqlite, closeSqliteHandles, overrideBuiltinSqlite } from '../../sqliteBuiltin.js'
 import {
@@ -17,6 +17,7 @@ import {
   ownerRecord, parseOwnerRecord, readSql, rowsOf, splitCounts, storeStamp, tableColumns, tally, type SqlRead,
 } from './opencode.js'
 import { scanMemo } from './support.js'
+import { SYSTEM_FOLDERS } from '../../../testing/testPath.js'
 import type { ProcessView, RunningProcess, ScanContext } from './types.js'
 
 const Database = builtinSqlite()!
@@ -28,7 +29,13 @@ function tempDir(): string {
   dirs.push(dir)
   return dir
 }
+beforeEach(() => {
+  // The engine lookup reads PATH: never the worker's, whose folders decide what engineBin.ts covers (#4983).
+  // The system's folders, as the sqlite3 CLI rows run `sqlite3` by name.
+  vi.stubEnv('PATH', SYSTEM_FOLDERS.join(delimiter))
+})
 afterEach(() => {
+  vi.unstubAllEnvs()
   closeSqliteHandles()
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
 })
