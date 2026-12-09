@@ -52,6 +52,7 @@ size_t heap_caps_get_free_size(unsigned c) { (void)c; return 0; }
 size_t heap_caps_get_largest_free_block(unsigned c) { (void)c; return 0; }
 uint8_t config_load_brightness(void) { return 220; }
 bool config_load_muted(void) { return true; }
+uint8_t config_load_screen(void) { return 0; }   // no key: Pets
 void audio_beep(void) {}
 bool pro_cable_send_notif_read(const char *a, const char *t) { (void)a; (void)t; return true; }
 bool pro_settings_muted(void) { return true; }

@@ -1233,6 +1233,7 @@ void pro_app_start(void)
     s_lock = xSemaphoreCreateRecursiveMutex();
     assert(s_lock);
     pod_ui_init(&s_pod);
+    if (config_load_screen()) (void)pod_ui_screen(&s_pod, POD_MODE_NEEDS, ms());   // the stored mode; no key is Pets
     s_dirty = true;
     pro_frame_init();
     pro_display_set_brightness(config_load_brightness());
