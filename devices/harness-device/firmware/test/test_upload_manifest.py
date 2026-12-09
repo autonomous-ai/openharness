@@ -138,9 +138,12 @@ print(path)
 
 # The fake idf.py: `-C <dir> -B <build dir> ... build` writes <build dir>/interns_commander.bin stamped with
 # FAKE_BUILD_VERSION, or else the version.txt in <dir> (what a real build stamps); `fullclean` does nothing.
+# Every call is appended to FAKE_IDF_LOG.
 FAKE_IDF = r"""
-import os, struct, sys
+import json, os, struct, sys
 args = sys.argv[1:]
+with open(os.environ['FAKE_IDF_LOG'], 'a') as f:
+    f.write(json.dumps(args) + '\n')
 src, build = args[args.index('-C') + 1], args[args.index('-B') + 1]
 if args[-1] != 'build':
     sys.exit(0)
@@ -171,6 +174,8 @@ class UploadCircle(unittest.TestCase):
         self.state.write_text(json.dumps({'counter': 100, 'gens': {}, 'headers': {}}))
         self.log = self.tmp / 'gcloud.log'
         self.log.write_text('')
+        self.idf_log = self.tmp / 'idf.log'
+        self.idf_log.write_text('')
         # Every file the script's mktemp makes lands here and must be gone after a run. A shim, not TMPDIR:
         # macOS mktemp does not honour TMPDIR.
         self.scratch = self.tmp / 'scratch'
@@ -190,7 +195,8 @@ class UploadCircle(unittest.TestCase):
                     if k not in ('GCS_PATH', 'METADATA_PATH', 'OTA_KEY', 'BUILD_DIR', 'GCS_BUCKET', 'GCS_PUBLIC_BASE_URL')}
         self.env.update(PATH=f'{bindir}{os.pathsep}{os.environ["PATH"]}', GCS_BUCKET='fake',
                         GCS_PUBLIC_BASE_URL=self.root.as_uri(), BUILD_DIR=str(self.build), FAKE_SCRATCH=str(self.scratch),
-                        FAKE_GCS_ROOT=str(self.root), FAKE_GCS_STATE=str(self.state), FAKE_GCS_LOG=str(self.log))
+                        FAKE_GCS_ROOT=str(self.root), FAKE_GCS_STATE=str(self.state), FAKE_GCS_LOG=str(self.log),
+                        FAKE_IDF_LOG=str(self.idf_log))
 
     def seed(self, path, data):
         full = self.root / path
@@ -236,7 +242,9 @@ class UploadCircle(unittest.TestCase):
             'version': VER, 'url': f'{self.root.as_uri()}/{BIN_OBJ}',
             'sha256': hashlib.sha256(IMAGE).hexdigest(), 'size': len(IMAGE)})
 
-    def test_new_manifest_is_created_with_commander(self):
+    def test_empty_manifest_gets_commander(self):
+        # An empty manifest, not a missing one: the published version must be readable (#5068).
+        self.seed(META, {})
         self.assertEqual(self.run_upload(), 0, self.out)
         self.assertEqual(list(self.manifest()), ['commander'])
         self.assert_commander(self.manifest())
@@ -297,6 +305,10 @@ class UploadCircle(unittest.TestCase):
     def test_404_without_a_url_means_absent(self):
         # gcloud's other not-found form, used when the error carries no request URL (api_lib/storage/errors.py).
         err = f'ERROR: (gcloud.storage.objects.describe) HTTPError 404: No such object: fake/{META}'
+        # The public copy reads (an empty manifest), while the bucket has none: written to the public root only,
+        # with no generation, so the fake's describe answers 404 and the merge creates the object.
+        (self.root / META).parent.mkdir(parents=True)
+        (self.root / META).write_text('{}')
         self.assertEqual(self.run_upload(FAKE_FAIL_DESCRIBE=META, FAKE_DESCRIBE_ERROR=err), 0, self.out)
         self.assertEqual(list(self.manifest()), ['commander'])
         self.assertIn('--if-generation-match=0', self.writes_to(META)[0])
@@ -314,13 +326,57 @@ class UploadCircle(unittest.TestCase):
         self.assert_aborted_untouched((self.root / META).read_bytes(), self.gen(META),
                                       f'abort: cannot fetch gs://fake/{META}#', FAKE_FAIL_READ=META)
 
-    def test_invalid_or_non_object_manifest_stops(self):  # (a)
-        for bad, message in ((b'{"harness-pro": ', 'abort: manifest is not valid JSON'),
-                             (b'["harness-pro"]', 'abort: manifest is not a JSON object')):
-            with self.subTest(manifest=bad):
-                self.seed(META, bad)
-                self.log.write_text('')
-                self.assert_aborted_untouched(bad, self.gen(META), message)
+    # A FAILED READ OF THE PUBLISHED VERSION STOPS THE UPLOAD (#5068, #5069), as a failed read of the manifest
+    # does in the merge (#5051). version.txt is never the fallback: a stale one (1.2.2 here, with 1.2.3 or later
+    # possibly out) would be bumped, or published as it is, below the version already out. Every form stops
+    # before the build and the bucket, and leaves version.txt as it was.
+    UNREAD_FORMS = (('--no-build',), ('--no-build', VER), ('--no-bump',), (), (VER,))
+
+    def assert_unread_stops(self, manifest, *messages):
+        for args in self.UNREAD_FORMS:
+            with self.subTest(args=args):
+                self.setUp()
+                (self.fw / 'version.txt').write_text('1.2.2\n')
+                if manifest is not None:
+                    self.seed(META, manifest)
+                self.assertNotEqual(self.run_upload(*args, default=()), 0, self.out)
+                self.assertIn(f'abort: cannot read {self.root.as_uri()}/{META}', self.out)
+                for message in messages:
+                    self.assertIn(message, self.out)
+                self.assertNotIn('Traceback', self.out)
+                self.assertNotIn('falling back', self.out)
+                self.assertEqual(self.idf_log.read_text(), '')
+                self.assertEqual(self.calls(), [['storage', '--help']])
+                self.assertEqual((self.fw / 'version.txt').read_text(), '1.2.2\n')
+                self.assertFalse((self.root / BIN_OBJ).exists())
+                if manifest is not None:
+                    self.assertEqual((self.root / META).read_bytes(), manifest)
+
+    def test_missing_public_manifest_stops(self):  # (1) curl fails
+        self.assert_unread_stops(None, 'curl: (')
+
+    def test_invalid_public_manifest_stops(self):  # (2)
+        self.assert_unread_stops(b'{"harness-pro": ', 'manifest is not valid JSON')
+
+    def test_non_object_public_manifest_stops(self):
+        self.assert_unread_stops(b'["harness-pro"]', 'manifest is not a JSON object')
+
+    # A commander entry whose version is not X.Y.Z stops the upload, as in devices/harness-pro's script: it is
+    # never bumped from, and an explicit version does not skip it.
+    def test_commander_version_not_xyz_stops(self):
+        for entry in ({'version': '1.2'}, {'version': '1.2.3-beta'}, {'version': 7}, {}, '1.2.2'):
+            with self.subTest(entry=entry):
+                self.assert_unread_stops(json.dumps({'commander': entry}).encode(), 'is not X.Y.Z')
+
+    # A readable manifest with no commander key (the first release of this key) starts from version.txt.
+    def test_manifest_without_commander_publishes_from_version_txt(self):
+        (self.fw / 'version.txt').write_text('1.2.2\n')
+        self.seed(META, {'harness-pro': {'version': '0.1.25'}})
+        self.assertEqual(self.run_upload('--no-build'), 0, self.out)
+        self.assertIn('no commander entry', self.out)
+        self.assertIn('>> version: 1.2.2 -> 1.2.3', self.out)
+        self.assert_commander(self.manifest())
+        self.assertEqual(self.manifest()['harness-pro'], {'version': '0.1.25'})
 
     def test_generation_change_between_read_and_write_stops(self):  # (c)
         self.seed(META, {'harness-pro': {'version': '0.1.25'}})
@@ -329,6 +385,7 @@ class UploadCircle(unittest.TestCase):
         self.assertEqual(self.manifest(), {'racer': {'version': '9.9.9'}})
 
     def test_identical_existing_image_is_accepted(self):  # (d)
+        self.seed(META, {'harness-pro': {'version': '0.1.25'}})
         self.seed(BIN_OBJ, IMAGE)
         gen = self.gen(BIN_OBJ)
         self.assertEqual(self.run_upload(), 0, self.out)
