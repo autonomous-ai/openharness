@@ -8,6 +8,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 PRO = Path(__file__).resolve().parents[1]
 GEN = PRO / 'scripts' / 'gen_fonts.py'
@@ -298,6 +299,27 @@ class ConsoleFontTests(unittest.TestCase):
         a, b = self.out.read_text(), out.read_text()
         for name in CS:
             self.assertEqual(parse_cs(a, name)['alpha'], parse_cs(b, name)['alpha'])
+
+
+class LayoutEngineTests(unittest.TestCase):
+    def test_basic_layout_where_raqm_loads(self):
+        # Pillow measures with Raqm where it finds libfribidi (Linux CI) and with its basic engine where not (this Mac).
+        # Raqm's advances are unhinted: ph_rg_36 baked there measured "Skip the Windows tests for now?" 576 px, not
+        # 565, and wrapped it in the 572 px letter. The atlases are the same on every machine that builds them.
+        sys.path.insert(0, str(PRO / 'scripts'))
+        import gen_fonts
+        from PIL import ImageFont
+        engines = []
+        init = ImageFont.FreeTypeFont.__init__
+
+        def record(font, *args, **kwargs):
+            init(font, *args, **kwargs)
+            engines.append(font.layout_engine)
+        with mock.patch.object(ImageFont.core, 'HAVE_RAQM', True), \
+                mock.patch.object(ImageFont.FreeTypeFont, '__init__', record):
+            gen_fonts.bake(gen_fonts.FONTS / 'Inter-Regular.ttf', 36, sparse_chars='?', crop=True)
+        self.assertTrue(engines)
+        self.assertEqual(set(engines), {ImageFont.Layout.BASIC})
 
 
 class ExtrasTableTests(unittest.TestCase):
