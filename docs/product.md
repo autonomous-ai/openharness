@@ -6,8 +6,8 @@ every agent working in this repository reads only the rules it works by.
 Harness runs the labs' real coding agents (Claude Code, Codex, OpenCode and the rest) side by side, on every machine a
 person links, under each person's own login.
 
-Your computers: an agent runs on its own person's computers under their own login; their files, secrets and accounts
-are never exposed; they see what it did.
+Your computers: an agent runs on its own person's computers; their files, secrets and accounts are never exposed; they
+see what it did.
 
 Never: the server silently changing or hiding a customer's data; locking a customer to one lab or to our servers;
 more agents and pull requests at the cost of people's attention or quality.
