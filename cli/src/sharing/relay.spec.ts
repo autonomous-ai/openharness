@@ -324,6 +324,8 @@ describe('recipient relay', () => {
       await take('answered')
       frame(ws, 'observer_frame', owner.cipher.seal({ type: 'terminal_ready', payload: { requestId: 'answered', streamId: STREAM } }))
       await take('refused')
+      // An error that names no request answers none.
+      frame(ws, 'observer_frame', owner.cipher.seal({ type: 'terminal_error' }))
       await vi.advanceTimersByTimeAsync(1000)
       sink.sendFrame.mockClear()
       frame(ws, 'observer_input_refused')

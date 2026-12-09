@@ -42,16 +42,18 @@ const WRITE_FRAMES = new Set([...READ_FRAMES, 'terminal_resize', 'terminal_scrol
  *  64 KiB a message (backend observerWs.ts), which closes the guest past it (#5035). */
 export const GUEST_PASTE_MAX_BYTES = 32 * 1024
 /** What leaves one connection in a second, at most: the server closes one past 120, input and acks together. */
-export const RELAY_MESSAGES_PER_SECOND = 100
-/** Input waiting to leave, at most; past it the window is told its input failed. */
+export const RELAY_MESSAGES_PER_SECOND = 60
+/** How many frames, of any kind, may be waiting to leave when input comes; past it that input is refused and the
+ *  window told it failed. */
 const QUEUED_INPUT_MAX = 256
-/** Anything waiting to leave, at most. Acks fold into one a stream and the other frames come one a stream or a
- *  person's action, so only a broken window queues this many; it is closed, as the server would have closed it. */
+/** Anything waiting to leave, at most. Acks and sizes fold into one a stream, scrolls into the one before them, and the
+ *  other frames come one a person's action, so only a broken window queues this many; it is closed, as the server
+ *  would have closed it. */
 const QUEUED_MAX = 512
 
 type Outer = 'observer_frame' | 'observer_input'
-/** The request id a frame carries, as the window gave it. */
-const requestOf = (frame: Frame): unknown => (frame.payload as { requestId?: unknown } | undefined)?.requestId
+/** A frame's payload as the window gave it, empty when it gave none. */
+const payloadOf = (frame: Frame): Record<string, unknown> => (frame.payload ?? {}) as Record<string, unknown>
 
 /** One invitation per connection. Never promoted into a full machine link or a shared connection pool. */
 export class HarnessShareRelay {
@@ -143,7 +145,9 @@ export class HarnessShareRelay {
                 return
               }
               // An open is answered by its ready or its error.
-              if (clear.type === 'terminal_ready' || clear.type === 'terminal_error') taking.delete(requestOf(clear))
+              if (clear.type === 'terminal_ready' || clear.type === 'terminal_error') {
+                taking.delete(payloadOf(clear).requestId)
+              }
               // The owner took Can control back (or the invitation went): what the list said of the share is in doubt,
               // and the window, told by this very frame, reopens read only.
               if (clear.type === 'terminal_closed' && (clear.payload as { code?: unknown } | undefined)?.code === 'WRITE_REMOVED') {
@@ -164,30 +168,46 @@ export class HarnessShareRelay {
     // Pacing (#5035, Review Focus 1). The server closes a connection past 120 messages in a second, a second it counts
     // from the first message it takes after the last one ended (backend observerWs.ts). A hundred sent at once as each
     // second here turns can put two of these seconds into one of the server's whenever the network carries the second
-    // hundred faster than the first: 200, in the spec's burst. One message every 10 ms keeps any second of the server's
-    // at 100, plus what the network's jitter moves into it: 106 there. Each is sealed as it leaves, so the owner opens
-    // them in the order they were sealed.
+    // hundred faster than the first: 200, in the spec's burst. One message at a time, 60 a second, also leaves room for
+    // what the network holds back and then hands over at once: after a pause of 500 ms, a second of the server's that
+    // begins with those 30 takes 90 (at 100 a second, 150). Each is sealed as it leaves, so the owner opens them in the
+    // order they were sealed.
     const pump = () => {
       spacing = undefined
       let next = queue.shift()
       // Input still waiting when the owner took Can control back would only be refused there.
       while (next?.outer === 'observer_input' && !writable) {
-        if (next.frame.type === 'terminal_open') viewOnly(requestOf(next.frame))
+        if (next.frame.type === 'terminal_open') viewOnly(payloadOf(next.frame).requestId)
         next = queue.shift()
       }
       if (!next || ws.readyState !== WebSocket.OPEN) return
       ws.send(JSON.stringify({ type: next.outer, payload: cipher!.seal(next.frame) }))
-      spacing = setTimeout(pump, 1000 / RELAY_MESSAGES_PER_SECOND)
+      // Node runs a timer at whole milliseconds, cut down: 16.7 would be 16, 62 a second.
+      spacing = setTimeout(pump, Math.ceil(1000 / RELAY_MESSAGES_PER_SECOND))
+    }
+    /** Whether `frame` took the place of one still waiting, which the owner reads alike: the stream manager reads only
+     *  the latest ack and the latest size of a stream, and a scroll goes on the input just before it when that one
+     *  scrolls the same stream the same way, so a turn of direction and every keystroke keep their place. At this pace a
+     *  trackpad or a dragged window would otherwise fill the queue until input is refused. */
+    const merged = (frame: Frame): boolean => {
+      const payload = payloadOf(frame)
+      if (frame.type === 'terminal_ack' || frame.type === 'terminal_resize') {
+        const waiting = queue.find(queued => queued.frame.type === frame.type
+          && payloadOf(queued.frame).streamId === payload.streamId)
+        if (waiting) waiting.frame = frame
+        return waiting !== undefined
+      }
+      const last = frame.type === 'terminal_scroll' ? queue.findLast(queued => queued.outer === 'observer_input') : undefined
+      const before = last ? payloadOf(last.frame) : {}
+      const goesOn = last?.frame.type === 'terminal_scroll' && before.streamId === payload.streamId
+        && before.direction === payload.direction
+      if (!goesOn) return false
+      last.frame = { ...frame, payload: { ...payload, lines: Number(before.lines) + Number(payload.lines) } }
+      return true
     }
     /** `frame` leaves sealed in `outer`, in its turn. `refused` is what the window is told if it is input refused. */
     const post = (outer: Outer, frame: Frame, refused?: Record<string, unknown>) => {
-      if (frame.type === 'terminal_ack') {
-        // The stream manager reads only the latest ack of a stream: a later one takes the place of one still waiting.
-        const streamId = (frame.payload as { streamId?: unknown } | undefined)?.streamId
-        const waiting = queue.find(queued => queued.frame.type === 'terminal_ack'
-          && (queued.frame.payload as { streamId?: unknown } | undefined)?.streamId === streamId)
-        if (waiting) { waiting.frame = frame; return }
-      }
+      if (merged(frame)) return
       if (refused && queue.length >= QUEUED_INPUT_MAX) {
         sink.sendFrame({ type: 'terminal_error', payload: { ...refused, code: 'TERMINAL_INPUT_FAILED' } }); return
       }
@@ -196,7 +216,7 @@ export class HarnessShareRelay {
         onClosed(1008, 'Too many messages for the shared harness.'); detach(); return
       }
       queue.push({ outer, frame })
-      if (outer === 'observer_input' && frame.type === 'terminal_open') taking.add(requestOf(frame))
+      if (outer === 'observer_input' && frame.type === 'terminal_open') taking.add(payloadOf(frame).requestId)
       if (!spacing) pump()
     }
     return {
