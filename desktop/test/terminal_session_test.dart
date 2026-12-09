@@ -1429,6 +1429,20 @@ void main() {
       expect(session.heldByGuest, isTrue);
     });
 
+    test('reads as reopening to watch from its first notice', () async {
+      session.keepWatchingAfterTakeover = (_) => true;
+      await ready();
+      final rewatching = <bool>[];
+      session.addListener(() => rewatching.add(session.rewatching));
+      await session.handleFrame('terminal_closed', {
+        'streamId': streamId,
+        'code': 'TERMINAL_TAKEN_OVER',
+        'takenBy': guest,
+      });
+      expect(rewatching, isNotEmpty);
+      expect(rewatching, everyElement(isTrue));
+    });
+
     test('a Take control answered as a watcher is spent', () async {
       session.keepWatchingAfterTakeover = (_) => true;
       await ready();
