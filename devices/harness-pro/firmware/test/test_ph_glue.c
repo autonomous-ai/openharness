@@ -4029,6 +4029,88 @@ static void inbox_wakes_for_what_it_draws(void) {
     pod_model_random(NULL);
 }
 
+static const pod_hit_t *hit_id(pod_action_t a, const char *id) {
+    for (int i = 0; i < U.frame.hit_count; i++)
+        if (U.frame.hits[i].action == a && !strcmp(U.frame.hits[i].id, id)) return &U.frame.hits[i];
+    return NULL;
+}
+// A vertical drag from y0 to y1 in the list's window, then the lift.
+static void list_drag(int y0, int y1, uint32_t t) { t_(true, MID_X, y0, t); t_(true, MID_X, (y0 + y1) / 2, t + 30); t_(true, MID_X, y1, t + 60); t_(false, MID_X, y1, t + 90); }
+// Talk's lists scroll by whole rows under a vertical drag (ph.h: 100 px, 112 on an agents list), to the last row the list drew (its
+// drag-only hit's arg) at most. A tap picks the row drawn under the finger, not that drag hit, and the agent drawn there even when
+// the list moved since.
+static void inbox_lists_scroll(void) {
+    inbox_fresh();
+    pod_talked_t r[POD_TALKED_MAX];
+    memset(r, 0, sizeof r);
+    for (int i = 0; i < POD_TALKED_MAX; i++) {
+        snprintf(r[i].id, sizeof r[i].id, "r%d", i);
+        snprintf(r[i].name, sizeof r[i].name, "Recent %d", i);
+        snprintf(r[i].engine, sizeof r[i].engine, "codex");
+        r[i].state = POD_TALKED_IDLE;
+    }
+    pod_model_talked(&U.model, r, POD_TALKED_MAX);
+    const pod_app_t apps[3] = {{"harness", "Harness", 4, 0, 0}, {"codex", "ChatGPT", 2, 0, 0}, {"vscode", "VS Code", 1, 0, 0}};
+    pod_model_apps(&U.model, apps, 3, "harness");
+    act(POD_A_NEEDS_TALK, 0);
+    CHECK(pod_scroll_pitch(&U.nav) == 100);
+    render(1000);
+    const pod_hit_t *d = find(POD_A_SCROLL);
+    CHECK(d && d->arg > 3);
+    const int last = d->arg;
+    list_drag(600, 300, 2000);   // 300 px: three rows
+    CHECK(top()->scroll == 3 && !U.nav.listen.on);
+    for (int i = 0; i < 4; i++) list_drag(650, 150, 3000 + 1000 * i);
+    CHECK(top()->scroll == last);
+    list_drag(200, 400, 8000);   // back two
+    CHECK(top()->scroll == last - 2);
+    render(9000);
+    // A tap on a Recents row on the glass: listening for that agent, the list's order changed since the draw or not
+    const pod_hit_t *h = hit_id(POD_A_TALK_TO, "r8");
+    CHECK(h && h->arg == 8);
+    const pod_hit_t row = *h;
+    const pod_talked_t r8 = r[8];
+    memmove(&r[1], &r[0], 8 * sizeof r[0]);   // r8 first: what the row drew is r7 now
+    r[0] = r8;
+    pod_model_talked(&U.model, r, POD_TALKED_MAX);
+    pod_out_t o = tap_hit(&row, 10000);
+    CHECK(o.fx == POD_FX_VOICE_BEGIN && !strcmp(o.agent, "r8") && U.nav.listen.on && !strcmp(U.nav.listen.agent, "r8"));
+    CHECK(top()->view == POD_V_TALK_LIST && top()->scroll == last - 2);
+    // Listening: a drag scrolls nothing under it
+    render(10100);
+    list_drag(600, 300, 11000);
+    CHECK(top()->scroll == last - 2 && U.nav.listen.on);
+    pod_model_random(NULL);
+
+    // Harness's Tabs: rows of 100. A tab's agents: rows of 112, so 160 px is one row (it would be two of 100).
+    inbox_fresh();
+    for (int i = 0; i < 8; i++) {
+        char id[8], name[16];
+        snprintf(id, sizeof id, "b%d", i);
+        snprintf(name, sizeof name, "Builder %d", i);
+        pod_model_agent(&U.model, id, name, "claude", "mac");
+    }
+    pod_model_agents_end(&U.model);
+    static const char *b[] = {"b0", "b1", "b2", "b3", "b4", "b5", "b6", "b7"};
+    const char *const *ids[1] = {b};
+    uint8_t cnt[1] = {8};
+    cable_swarm_t it[1] = {{"s9", "Crew", 8, 8}};
+    pod_model_swarms(&U.model, it, ids, cnt, 1, "s9", NULL, 0);
+    act(POD_A_NEEDS_TALK, 0);
+    act(POD_A_TABS_LIST, 0);
+    CHECK(top()->view == POD_V_TABS_LIST && pod_scroll_pitch(&U.nav) == 100);
+    act(POD_A_TAB_AGENTS, 0);
+    CHECK(top()->view == POD_V_AGENTS_LIST && pod_scroll_pitch(&U.nav) == 112);
+    render(1000);
+    CHECK(find(POD_A_SCROLL) && find(POD_A_SCROLL)->arg >= 2);
+    list_drag(600, 440, 2000);
+    CHECK(top()->scroll == 1);
+    render(2500);
+    h = hit_id(POD_A_TALK_TO, "b3");
+    CHECK(h && tap_hit(h, 3000).fx == POD_FX_VOICE_BEGIN && !strcmp(U.nav.listen.agent, "b3"));
+    pod_model_random(NULL);
+}
+
 
 int main(void) {
     notify_while_looking();
@@ -4193,6 +4275,7 @@ int main(void) {
     band_on_long_recap();
     band_recap_bubble_talks();
     inbox_wakes_for_what_it_draws();
+    inbox_lists_scroll();
     printf("test_ph_glue: %d checks ok\n", checks);
     return 0;
 }
