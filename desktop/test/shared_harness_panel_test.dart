@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/auth/auth_session.dart';
 import 'package:harness/core/config.dart';
@@ -14,9 +15,98 @@ import 'package:harness/state/app_state.dart';
 import 'package:harness/state/terminal_pane.dart';
 import 'package:harness/terminal/terminal_session.dart';
 import 'package:harness/terminal/terminal_binary.dart';
+import 'package:harness/widgets/terminal_panel.dart';
 
 import 'support/loopback_websocket.dart';
 import 'support/real_fonts.dart';
+
+/// The guest's own daemon, as a shared pane reaches it: it answers each
+/// connection's `connected` with that connection's [readOnly], hands each open
+/// a stream, and keeps every frame the pane sends.
+class _GuestDaemon {
+  _GuestDaemon({required this.readOnly});
+
+  /// What the daemon says of each connection, by its index: true for a read
+  /// share or an older daemon, false for a write share it relays.
+  final bool Function(int connection) readOnly;
+
+  /// Who holds the owner's terminal: a polite open then watches them.
+  Map<String, dynamic>? heldBy;
+
+  final sockets = <WebSocket>[];
+  final frames = <({int connection, String type, Map payload})>[];
+  final binary = <({int connection, List<int> bytes})>[];
+  late HttpServer server;
+
+  static const streamId = '00112233-4455-6677-8899-aabbccddeeff';
+
+  Future<void> start() async {
+    server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    server.listen((request) async {
+      final ws = await acceptWebSocket(request);
+      if (ws == null) return;
+      final connection = sockets.length;
+      sockets.add(ws);
+      ws.listen((raw) {
+        if (ws.readyState != WebSocket.open) return;
+        if (raw is! String) {
+          binary.add((connection: connection, bytes: raw as List<int>));
+          return;
+        }
+        final frame = jsonDecode(raw) as Map<String, dynamic>;
+        final type = frame['type'] as String, p = frame['payload'] as Map;
+        frames.add((connection: connection, type: type, payload: p));
+        if (type == 'machine_select') {
+          send(connection, 'connected', {
+            'machineId': 'shared',
+            'readOnly': readOnly(connection),
+          });
+        } else if (type == 'terminal_open') {
+          final watcher =
+              readOnly(connection) ||
+              (heldBy != null && p['takeover'] != true);
+          send(connection, 'terminal_ready', {
+            'requestId': p['requestId'],
+            'protocolVersion': 3,
+            'streamId': streamId,
+            'agentId': 'agent',
+            'readOnly': watcher,
+            if (watcher && heldBy != null) 'heldBy': heldBy,
+          });
+          ws.add(
+            encodeTerminalLocal(
+              TerminalBinaryFrame(
+                kind: TerminalBinaryKind.keyframe,
+                streamId: streamId,
+                seq: 0,
+                bytes: Uint8List.fromList(utf8.encode('OWNER_OUTPUT')),
+                compressed: false,
+                cols: 80,
+                rows: 24,
+              ),
+            )!,
+          );
+        }
+      });
+    });
+  }
+
+  void send(int connection, String type, Map<String, dynamic> payload) =>
+      sockets[connection].add(jsonEncode({'type': type, 'payload': payload}));
+
+  List<Map> opens(int connection) => [
+    for (final frame in frames)
+      if (frame.connection == connection && frame.type == 'terminal_open')
+        frame.payload,
+  ];
+
+  Future<void> stop() async {
+    for (final ws in sockets) {
+      unawaited(ws.close());
+    }
+    await server.close(force: true);
+  }
+}
 
 void main() {
   setUpAll(() async {
@@ -485,4 +575,199 @@ void main() {
       await tester.pump(const Duration(seconds: 6));
     },
   );
+
+  group('a write share', () {
+    late _GuestDaemon daemon;
+    late AppNotifier app;
+    late SharedHarness grant;
+
+    SharedHarness grantOf(String permission) => SharedHarness(
+      id: 'grant',
+      agentId: 'agent',
+      name: 'Climate dashboard',
+      engine: 'codex',
+      expiresAt: DateTime(2027),
+      permission: permission,
+    );
+
+    Future<void> startDaemon(
+      WidgetTester tester,
+      bool Function(int connection) readOnly,
+    ) async {
+      tester.view.physicalSize = const Size(1100, 760);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      daemon = _GuestDaemon(readOnly: readOnly);
+      await tester.runAsync(daemon.start);
+      app = AppNotifier(
+        config: AppConfig(
+          apiBaseUrl: 'http://127.0.0.1:9',
+          localCliBaseUrl: 'http://127.0.0.1:${daemon.server.port}',
+        ),
+        authSession: AuthSession(),
+        configStore: null,
+      );
+    }
+
+    Future<void> draw(WidgetTester tester) => tester.pumpWidget(
+      MaterialApp(
+        theme: grid.buildAppTheme(brightness: Brightness.dark),
+        home: Scaffold(
+          body: SharedHarnessPanel(
+            notifier: app,
+            pane: TerminalPane(id: 1, machineId: 'shared', agentId: 'agent')
+              ..sharedHarness = grant,
+            grant: grant,
+            hasAccess: true,
+            visible: true,
+            onClose: () {},
+            allowLocalTcpFixtureForTest: true,
+          ),
+        ),
+      ),
+    );
+
+    Future<void> settle(WidgetTester tester, bool Function() ready) async {
+      for (var i = 0; i < 150; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump();
+        if (ready()) return;
+      }
+      fail('The shared pane did not reach the expected state');
+    }
+
+    /// The pane is live on [connection]: its open was answered and drawn.
+    Future<void> liveOn(WidgetTester tester, int connection) => settle(
+      tester,
+      () =>
+          daemon.sockets.length > connection &&
+          daemon.opens(connection).isNotEmpty &&
+          find.text('Live').evaluate().isNotEmpty,
+    );
+
+    TerminalPanel panel(WidgetTester tester) =>
+        tester.widget<TerminalPanel>(find.byType(TerminalPanel));
+
+    Future<void> finish(WidgetTester tester) async {
+      // A tap into a live terminal arms xterm's double-tap recognizer.
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pumpWidget(const SizedBox());
+      app.dispose();
+      await tester.runAsync(daemon.stop);
+      await tester.pump(const Duration(seconds: 6));
+    }
+
+    testWidgets('drives a write share like an owner\'s pane', (tester) async {
+      await startDaemon(tester, (_) => false);
+      grant = grantOf('write');
+      await draw(tester);
+      await liveOn(tester, 0);
+
+      // It never takes the owner's terminal by itself: a polite open.
+      expect(daemon.opens(0).single, containsPair('takeover', false));
+      expect(panel(tester).sharedGuest, isTrue);
+      expect(panel(tester).readOnly, isFalse);
+      expect(panel(tester).session.acceptsInput, isTrue);
+
+      await tester.tapAt(tester.getCenter(find.byType(TerminalPanel)));
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await settle(tester, () => daemon.binary.isNotEmpty);
+      final key = decodeTerminalLocal(
+        Uint8List.fromList(daemon.binary.first.bytes),
+      )!;
+      expect(key.kind, TerminalBinaryKind.input);
+      expect(key.streamId, _GuestDaemon.streamId);
+      expect(utf8.decode(key.bytes), '\r');
+      expect(daemon.opens(0), hasLength(1), reason: 'a click takes nothing');
+      expect(daemon.sockets, hasLength(1));
+      await finish(tester);
+    });
+
+    testWidgets('stays read only behind an older guest daemon', (
+      tester,
+    ) async {
+      await startDaemon(tester, (_) => true);
+      grant = grantOf('write');
+      await draw(tester);
+      await liveOn(tester, 1);
+      expect(daemon.opens(1).single.containsKey('takeover'), isFalse);
+      expect(panel(tester).readOnly, isTrue);
+      expect(panel(tester).sharedGuest, isFalse);
+      // Once: the read pane does not ask again.
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 200)),
+      );
+      await tester.pump();
+      expect(daemon.sockets, hasLength(2));
+      await finish(tester);
+    });
+
+    testWidgets('turns read only when write is removed', (tester) async {
+      await startDaemon(tester, (connection) => connection > 0);
+      grant = grantOf('write');
+      await draw(tester);
+      await liveOn(tester, 0);
+      daemon.send(0, 'terminal_closed', {
+        'streamId': _GuestDaemon.streamId,
+        'code': 'WRITE_REMOVED',
+        'reason': 'Write removed',
+      });
+      await liveOn(tester, 1);
+      expect(daemon.opens(1).single.containsKey('takeover'), isFalse);
+      expect(panel(tester).readOnly, isTrue);
+      expect(panel(tester).sharedGuest, isFalse);
+      await finish(tester);
+    });
+
+    testWidgets('restarts when the permission changes', (tester) async {
+      await startDaemon(tester, (connection) => connection == 0);
+      grant = grantOf('read');
+      await draw(tester);
+      await liveOn(tester, 0);
+      expect(daemon.opens(0).single.containsKey('takeover'), isFalse);
+      expect(panel(tester).readOnly, isTrue);
+
+      grant = grantOf('write');
+      await draw(tester);
+      await liveOn(tester, 1);
+      expect(daemon.opens(1).single, containsPair('takeover', false));
+      expect(panel(tester).readOnly, isFalse);
+      expect(panel(tester).sharedGuest, isTrue);
+      await finish(tester);
+    });
+
+    testWidgets('keeps watching after a takeover', (tester) async {
+      await startDaemon(tester, (_) => false);
+      grant = grantOf('write');
+      await draw(tester);
+      await liveOn(tester, 0);
+
+      daemon.heldBy = {'kind': 'desktop', 'name': 'MacBook Pro'};
+      daemon.send(0, 'terminal_closed', {
+        'streamId': _GuestDaemon.streamId,
+        'code': 'TERMINAL_TAKEN_OVER',
+        'takenBy': daemon.heldBy,
+      });
+      await settle(
+        tester,
+        () => find
+            .text('MacBook Pro took control of this terminal')
+            .evaluate()
+            .isNotEmpty,
+      );
+      expect(daemon.opens(0), hasLength(2));
+      expect(daemon.opens(0).last, containsPair('takeover', false));
+      expect(find.text('Live'), findsOneWidget);
+
+      // Take control takes this pane's stream back, and only it.
+      await tester.tap(find.widgetWithText(FilledButton, 'Take control'));
+      await settle(tester, () => daemon.opens(0).length == 3);
+      expect(daemon.opens(0).last, containsPair('takeover', true));
+      expect(daemon.sockets, hasLength(1));
+      await finish(tester);
+    });
+  });
 }

@@ -127,6 +127,45 @@ void main() {
     session.dispose();
   });
 
+  testWidgets('a write pane reopening to watch its taker is not stopped', (
+    tester,
+  ) async {
+    final sent = <Map<String, dynamic>>[];
+    final session = TerminalSession(
+      machineId: 'shared',
+      agentId: 'agent',
+      agentName: 'Demo',
+      engineId: 'codex',
+      takeover: false,
+      send: (type, payload) async {
+        sent.add({'type': type, ...payload});
+        return true;
+      },
+      sendBinary: (_) async => true,
+    )..keepWatchingAfterTakeover = (_) => true;
+    final watch = SharedTerminalWatch(
+      session,
+      canRetry: () => true,
+      onChanged: () {},
+    );
+    await session.open();
+    await attach(session, opens(sent).single['requestId']);
+    await session.handleFrame('terminal_closed', {
+      'streamId': streamId,
+      'code': 'TERMINAL_TAKEN_OVER',
+      'takenBy': {'kind': 'desktop', 'name': 'MacBook Pro'},
+    });
+    expect(session.rewatching, isTrue);
+    expect(watch.stopped, isFalse);
+    await attach(session, opens(sent).last['requestId']);
+    expect(watch.stopped, isFalse);
+    await tester.pump(const Duration(seconds: 30));
+    expect(opens(sent), hasLength(2), reason: 'only its own polite reopen');
+    expect(opens(sent).last['takeover'], isFalse);
+    watch.dispose();
+    session.dispose();
+  });
+
   test('pane status puts the most urgent state first', () {
     SharedPaneStatus of(bool ended, bool connected, bool stopped) =>
         SharedPaneStatus.of(
