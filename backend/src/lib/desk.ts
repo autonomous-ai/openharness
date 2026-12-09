@@ -35,9 +35,13 @@ const presetKey = z.string().regex(/^[1-9][0-9]*$/).refine((k) => Number(k) >= 2
  * Its shape takes any tab an app can hold; what the desk keeps of it is held to the cap (layoutKept).
  */
 const tile = z.tuple([z.number().min(0).max(1), z.number().min(0).max(1), z.number().min(0).max(1), z.number().min(0).max(1)])
+/** A window keeps 64 arrangements of its own (Desktop, `savePaneSizes`); the desk keeps 16 of them (layoutKept). */
+const DESK_LAYOUT_SIZES_MAX = 64
+// Counted before any entry is read: a 2 MiB body could otherwise carry ~60k arrangements to validate and drop.
+const atMostSizes = z.unknown().refine((v) => typeof v !== 'object' || v === null || Object.keys(v).length <= DESK_LAYOUT_SIZES_MAX)
 export const deskLayoutSchema = z.object({
   presets: z.record(presetKey, z.string().min(1).max(32)).optional(),
-  sizes: z.record(z.string().min(1).max(80), z.array(tile).min(2).max(DESK_READ_MAX_PANES)).optional(),
+  sizes: atMostSizes.pipe(z.record(z.string().min(1).max(80), z.array(tile).min(2).max(DESK_READ_MAX_PANES))).optional(),
   // The terminal client's (hn) exact arrangement, as tmux writes a layout (`acfd,120x31,0,0{…}`):
   // other terminals lay the tab out so; the desktop and phone keep to presets and sizes.
   tmux: z.string().min(1).max(4096).optional(),
