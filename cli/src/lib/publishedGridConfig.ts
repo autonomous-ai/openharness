@@ -2,7 +2,7 @@
  * edits the directory still used by the live process it may later replace. */
 import { createHash } from 'node:crypto'
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readlinkSync, symlinkSync } from 'node:fs'
-import { dirname, isAbsolute, join } from 'node:path'
+import platformPath, { dirname, isAbsolute, join, type PlatformPath } from 'node:path'
 import { env } from '../config/env.js'
 import { NativeEvidenceBudget } from '../engines/kit/nativeEvidence.js'
 import { NativePaths, verifyNativePathFacts, type NativePathFact } from '../engines/kit/nativePaths.js'
@@ -30,6 +30,17 @@ export function privateDirectory(path: string, create = true, platform: NodeJS.P
   }
   if ((info.mode & 0o777) !== 0o700 || (process.getuid && info.uid !== process.getuid())) {
     throw new HookPreparationHeld('the generated configuration directory is not private')
+  }
+}
+/** [path] and each folder above it, up to the root: `/`, or a drive's `C:\` on Windows, which is its own dirname there and
+ *  never `/`: a climb that waited for `/` met the depth limit, and Grok on a grid model failed at every start (the Dell,
+ *  #4938). */
+export function foldersToRoot(path: string, p: PlatformPath = platformPath): string[] {
+  const folders: string[] = []
+  for (let parent = path; ; parent = p.dirname(parent)) {
+    if (folders.length > 256) throw new HookPreparationHeld('the borrowed location exceeds its depth limit')
+    folders.push(parent)
+    if (p.dirname(parent) === parent) return folders
   }
 }
 async function syncDirectory(path: string, attempt: HookPreparationAttempt): Promise<void> {
@@ -127,10 +138,8 @@ export async function publishGridConfigDir(key: string, inputFiles: readonly Gri
       if (remembered.content !== null && remembered.content !== authorityBytes) throw new HookPreparationHeld('the borrowed native location changed')
       attempt.observe(link.target, () => verifyNativePathFacts(retained))
       await remembered.replace(authorityBytes, attempt, remembered.content === null)
-      for (let parent = target.path, depth = 0; ; parent = dirname(parent)) {
-        if (depth++ > 256) throw new HookPreparationHeld('the borrowed location exceeds its depth limit')
+      for (const parent of foldersToRoot(target.path)) {
         verifyNativePathFacts(retained); route.verify(); await syncDirectory(parent, attempt)
-        if (parent === '/') break
       }
       attempt.verify(); route.verify(); verifyNativePathFacts(retained)
       try {
