@@ -620,14 +620,15 @@ function prompts(s: Side, agent: Record<string, any>): string[] {
 /** A daemon started again: signed in and connected to the backend, with a new client. */
 async function connectedAgain(s: Side): Promise<void> {
   await until(`${s.who.name}: connected again`, async () => (await (await fetch(`http://127.0.0.1:${s.d.port}/api/status`,
-    { headers: s.d.localHeaders({ 'x-adapter-local': '1' }) })).json()).connected === true, 60_000, 200)
+    { headers: s.d.localHeaders({ 'x-adapter-local': '1' }) })).json() as { connected?: boolean }).connected === true, 60_000, 200)
   s.client = await LocalClient.connect(s.d, { machineId: s.machineId })
 }
 
 /** The harnesses other accounts share with this one, as the daemon lists them (`GET /api/harness-shares`). */
 async function listing(s: Side): Promise<Array<{ id: string; agentId: string }>> {
-  const body = await (await fetch(`http://127.0.0.1:${s.d.port}/api/harness-shares`, { headers: s.d.localHeaders({ 'x-adapter-local': '1' }) })).json()
-  return ((body?.data?.machines ?? []) as Array<{ shares: Array<{ id: string; agentId: string }> }>).flatMap((m) => m.shares)
+  const body = await (await fetch(`http://127.0.0.1:${s.d.port}/api/harness-shares`, { headers: s.d.localHeaders({ 'x-adapter-local': '1' }) })).json() as
+    { data?: { machines?: Array<{ shares: Array<{ id: string; agentId: string }> }> } } | null
+  return (body?.data?.machines ?? []).flatMap((m) => m.shares)
 }
 
 /** A message whose recipient was removed waits HOLD_MS, saying why, then fails NOT_IN_TAB. */

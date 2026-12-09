@@ -95,7 +95,7 @@ describe('the device without the app', () => {
   /** A daemon of its own and a desk; with [relay], signed in to it as ME, for the dial's words. Its fake Claude Code is
    *  the suite's, older than Harness's plugin needs: the dial's setup installs nothing, so the plugin is on only where a test turns it on. */
   const fresh = async (env: Record<string, string> = {}, relay?: FakeBackend): Promise<{ d: IsolatedDaemon; desk: Desk }> => {
-    const signIn = relay ? { BACKEND_WS_URL: relay.wsUrl, WEB_URL: relay.httpUrl, ADAPTER_COMPUTER_ID: ME.computerId } : {}
+    const signIn: Record<string, string> = relay ? { BACKEND_WS_URL: relay.wsUrl, WEB_URL: relay.httpUrl, ADAPTER_COMPUTER_ID: ME.computerId } : {}
     const d = await IsolatedDaemon.create({ env: { CABLE_DISABLE: 'false', ...signIn, ...env } })
     daemon = d
     const file = join(d.root, 'dials.json')
