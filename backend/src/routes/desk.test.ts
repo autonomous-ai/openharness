@@ -144,6 +144,16 @@ describe('desk ops — the merge rule', () => {
     expect(deskLayoutSchema.safeParse({ sizes: { '65:manual': tiles(65) } }).success).toBe(false)
   })
 
+  it('takes up to 64 arrangements a layout, as many as a window keeps, and refuses more', () => {
+    // Counted before any is read: a 2 MiB body could otherwise carry ~60k for the desk to validate and drop.
+    const sizes = (n: number) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`${i}:manual`, tiles(2)]))
+    expect(deskLayoutSchema.safeParse({ sizes: sizes(64) }).success).toBe(true)
+    expect(deskLayoutSchema.safeParse({ sizes: sizes(65) }).success).toBe(false)
+    expect(deskLayoutSchema.safeParse({ sizes: { ...sizes(65), bad: 'x' } }).error?.issues).toHaveLength(1)
+    // A stored layout of more still costs only that layout, never the tab.
+    expect(parseTabs([{ ...tab('a', panesOf(2)), layout: { sizes: sizes(65) } }])).toEqual([tab('a', panesOf(2))])
+  })
+
   it('keeps a layout\'s entries for up to 20 panes and drops the rest, never the op', () => {
     // Harnesses beside viewers can make more tiles than the desk holds panes: that entry goes, the rest stays.
     const layout: DeskLayout = {
