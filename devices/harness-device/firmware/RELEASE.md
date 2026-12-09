@@ -50,12 +50,13 @@ make upload-circle                    # auto-bump the patch (0.1.2 -> 0.1.3), bu
 make upload-circle ARGS="0.2.0"       # release an explicit version
 make upload-circle ARGS="--no-build"  # upload the existing build-prod/ image; stops unless its app version is the one published
 make upload-circle ARGS="--no-bump"   # keep version.txt as-is, build + upload as the published version; stops unless version.txt holds it
-make upload-circle ARGS="--no-commit" # don't git-commit the version.txt bump
+make upload-circle ARGS="--no-commit" # deprecated no-op: a release never commits version.txt
 ```
 
-`make upload-circle` just runs `devices/harness-device/firmware/scripts/upload-firmware.sh` (a full pipeline: bump
-`version.txt` → `idf.py -C devices/harness-device/firmware build` → upload `.bin` + merge `metadata.json` to GCS → **git
-commit + push** the `version.txt` bump). You can call the script directly too. It auto-sources the ESP-IDF env
+`make upload-circle` just runs `devices/harness-device/firmware/scripts/upload-firmware.sh` (a full pipeline: write the
+next version to `version.txt` → `idf.py -C devices/harness-device/firmware build` → upload `.bin` + merge
+`metadata.json` to GCS). The published version lives in `metadata.json`; the script never commits or pushes
+`version.txt`, which stays modified locally. You can call the script directly too. It auto-sources the ESP-IDF env
 from `IDF_PATH` or `~/esp/esp-idf`; if a step fails before publishing, it reverts the `version.txt`
 bump so a failed run leaves no dangling version.
 

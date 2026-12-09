@@ -113,7 +113,7 @@ remote-machine:
 ## a board attached to check the result. See devices/harness-device/firmware/RELEASE.md.
 ##
 ## ARGS="--dry-run" to preview, ARGS="X.Y.Z" for an explicit version, ARGS="--no-bump" to rebuild and
-## upload what version.txt already says.
+## upload as the version already published in metadata.json; it stops unless the built image carries that version.
 upload-circle:
 	bash devices/harness-device/firmware/scripts/upload-firmware.sh $(ARGS)
 
