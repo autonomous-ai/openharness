@@ -252,6 +252,8 @@ const readers = vi.hoisted(() => ({
   /** When a transcript last grew, by its path. */
   grew: new Map<string, number>(),
   scans: 0,
+  /** While set, the open scan's look at the processes waits for it: a scan that lands late. */
+  ownersHeld: undefined as Promise<void> | undefined,
   answer: vi.fn(async (..._args: unknown[]): Promise<string | undefined> => undefined),
   apps: vi.fn(async (_pids: readonly number[], _rows?: readonly unknown[]) => new Map<number, string>()),
   record: vi.fn(async (..._args: unknown[]): Promise<{ name?: string; hostSession?: string }> => ({})),
@@ -284,6 +286,7 @@ vi.mock('../lib/sessionSearch/external.js', async (real) => ({
     constructor(options: Record<string, unknown>) { readers.open = options }
     async owners() {
       readers.scans++
+      await readers.ownersHeld
       return new Map([...readers.known.keys()].flatMap((id) => readers.owners.has(id) ? [[id, { record: id, ...readers.owners.get(id)! }] as const] : []))
     }
     async busy(owner: { record: string }) { return readers.working.get(owner.record) !== false }
@@ -770,6 +773,7 @@ beforeEach(() => {
   readers.open = readers.external = null
   readers.known.clear(); readers.owners.clear(); readers.rows.clear(); readers.working.clear(); readers.grew.clear(); readers.ended.clear()
   readers.scans = 0
+  readers.ownersHeld = undefined
   vi.clearAllMocks()
   readers.answer.mockResolvedValue(undefined)
   readers.record.mockResolvedValue({})
@@ -4406,6 +4410,103 @@ describe('the mod\'s voice and Orca, for agents outside a pane (docs/specs/2026-
         expect((await host().listAgentSnapshot({ apps: true })).apps?.apps?.map(({ id, count }) => `${id} ${count}`)).toEqual(['iterm 1', 'herdr 1'])
         // Each pane is asked once: the changes since asked again for none.
         expect(asked).toEqual(['w1:p2'])
+      })
+
+      /** The scan's agent at herdr's one row with no session, the scan's look at the processes answered [scanMs] on and
+       *  herdr's shell of that pane [shellMs] on: the devices, no dial attached yet. */
+      const heldScan = (scanMs: number, shellMs: number) => {
+        const after = (ms: number) => new Promise<void>((done) => { setTimeout(done, ms) })
+        readers.ownersHeld = after(scanMs)
+        const shell = after(shellMs)
+        readers.processes.mockResolvedValue([...inHerdr, ...clientInIterm('herdr', 1)])
+        found('sess-1', 4242)
+        const herdr = herdrRows([['w1:p2']], new Map([['w1:p2', 4000]]))
+        const client: HerdrClient = { ...herdr.client, request: async (method, params) => {
+          if (method === 'pane.process_info') await shell
+          return herdr.client.request(method, params)
+        } }
+        const { port } = startHere({ herdr: client, orca: onMac(herdrRun), claudeAppStore: emptyClaudeStore })
+        return { herdr, port }
+      }
+      /** The same, the dial attached: the attach's end, and what the list holds then. */
+      const lateScan = (scanMs: number, shellMs: number) => {
+        const { herdr, port } = heldScan(scanMs, shellMs)
+        const from = Date.now()
+        const attached = Promise.resolve(seen.host.watching!(true))
+          .then(async () => ({ ms: Date.now() - from, agents: (await listed()).map(({ id }) => id) }))
+        port.swarms(null)
+        return { herdr, attached }
+      }
+
+      // The greeting's list waits for the attach's first scan and the herdr shells it asks (cableSession.ts): pushed
+      // before them, herdr's row with no session was an agent of its own, which the dial's focus landed on and lost as
+      // it folded into the scan's copy (#4923).
+      it('an attach ends once its scan and the herdr shells that scan asks have landed, so the greeting\'s list holds the scan\'s copy alone', async () => {
+        vi.useFakeTimers()
+        // The scan lands first, the shell it asks after it: the attach waits for both.
+        const { herdr, attached } = lateScan(50, 100)
+        await herdr.live()
+        await vi.advanceTimersByTimeAsync(100)
+        expect(await attached).toEqual({ ms: 100, agents: [ID] })
+      })
+
+      // The greeting waits 500 ms at most (cableSession.ts ATTACH_READS_MS, its own spec): a slower scan holds back no
+      // source's rows, so the list that goes at the bound holds herdr's, and the attach ends as the scan lands.
+      it('a scan slower than the greeting waits holds back no source: herdr\'s row is listed meanwhile, and the attach ends as the scan lands', async () => {
+        vi.useFakeTimers()
+        const { herdr, attached } = lateScan(800, 800)
+        let ended = false
+        void attached.then(() => { ended = true })
+        await herdr.live()
+        await vi.advanceTimersByTimeAsync(500)
+        expect(ended).toBe(false)
+        const meanwhile = (await listed()).map(({ id }) => id)
+        expect(meanwhile).toHaveLength(1)
+        expect(meanwhile).not.toContain(ID)
+        await vi.advanceTimersByTimeAsync(300)
+        expect(await attached).toEqual({ ms: 800, agents: [ID] })
+      })
+
+      // The bound itself, through the dial's own cable session on these devices: the attach's scan slower than the 500 ms
+      // its greeting waits, the first list goes at the bound all the same, with herdr's row, and the late reads are said.
+      it('a scan slower than the greeting waits: the dial\'s first list goes at 500 ms with herdr\'s row, and the late reads are said', async () => {
+        vi.useFakeTimers()
+        const { herdr, port } = heldScan(800, 800)
+        port.swarms(null)
+        let say = (_message: Record<string, unknown>): void => {}
+        const heard: Array<Record<string, unknown>> = []
+        const dialLog = new DialLog(join(dataDir, 'dial'))
+        const session = new CableSession(host(), dialLog, async (onData) => {
+          const decoder = new CableDecoder()
+          say = (message) => onData(Buffer.from(encodeCableFrame(CableType.Json, Buffer.from(JSON.stringify(message), 'utf8'))))
+          return {
+            path: '/dev/dial',
+            isOpen: true,
+            write: async (bytes) => decoder.feed(Buffer.from(bytes), ({ type, payload }) => {
+              if (type === CableType.Json) heard.push(JSON.parse(Buffer.from(payload).toString('utf8')) as Record<string, unknown>)
+            }),
+            close: async () => {},
+          }
+        })
+        const late = () => logs.filter((line) => line.includes('attach reads'))
+        try {
+          session.start()
+          await vi.advanceTimersByTimeAsync(0)
+          say({ t: 'hello', product: 'harness', mac: 'aa:bb', proto: 3 })
+          await herdr.live()
+          await vi.advanceTimersByTimeAsync(499)
+          expect(heard.map(({ t }) => t)).not.toContain('agents.begin')
+          expect(late()).toEqual([])
+          await vi.advanceTimersByTimeAsync(1)
+          expect(heard.map(({ t }) => t)).toContain('agents.end')
+          const first = heard.filter(({ t }) => t === 'agent').map(({ id }) => id)
+          expect(first).toHaveLength(1)
+          expect(first).not.toContain(ID)
+          expect(late()).toEqual(['[cable] cable: attach reads · late · pushed without them'])
+        } finally {
+          await session.stop()
+          await dialLog.flush()
+        }
       })
 
       // Failures are seen: by kind alone, and nothing changes, so the two rows stay as they were.
@@ -17230,6 +17331,20 @@ describe('cmux\'s agents, from cmux\'s own stores (docs/plans/2026-11-17-dial-cm
     port.swarms(null)
     await vi.advanceTimersByTimeAsync(100)
     expect(await attached).toEqual({ ms: 100, agents: [{ id: expect.any(String), name: 'api', caps: 'svf' }] })
+  })
+
+  // The open scan too: pushed before it, cmux's row was an agent of its own, which the dial's focus landed on and lost as
+  // it folded into the scan's copy (#4923).
+  it('an attach ends once its scan has landed, so the greeting\'s list holds the scan\'s copy of the session cmux lists alone', async () => {
+    const { fake, port } = withCmux({ claudeAppStore: emptyClaudeStore })
+    fake.records = [record({ surface: s, workspace: w, sessionId: 'sess-1' })]
+    scanned()
+    readers.ownersHeld = new Promise<void>((done) => { setTimeout(done, 100) })
+    const from = Date.now()
+    const attached = Promise.resolve(seen.host.watching!(true)).then(async () => ({ ms: Date.now() - from, agents: await listed() }))
+    port.swarms(null)
+    await vi.advanceTimersByTimeAsync(100)
+    expect(await attached).toEqual({ ms: 100, agents: [{ id: ID, name: 'api', caps: expect.any(String) }] })
   })
 
   it('a failed start reads each store\'s agent alone, so one bad store hides only its own agent', async () => {
