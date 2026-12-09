@@ -668,7 +668,7 @@ class _AddHarnessesState extends State<_AddHarnesses> {
   }
 
   static const _fullText =
-      'This tab already shows $deskMaxPanes panes. Close one, then try again.';
+      'This tab already shows $deskMaxPanes harnesses. Close one, then try again.';
 
   Future<void> _add(List<_OwnHarness> all) async {
     if (_busy) return;

@@ -503,7 +503,7 @@ void main() {
       await tester.pump();
       await tester.tap(find.byKey(const Key('shared-add-confirm')));
       await settleW(tester);
-      expect(find.text('This tab already shows 20 panes. Close one, then try again.'), findsOneWidget);
+      expect(find.text('This tab already shows 20 harnesses. Close one, then try again.'), findsOneWidget);
       expect(find.byKey(const Key('shared-add-confirm')), findsOneWidget);
       expect(daemon.named('share_add'), isEmpty);
     });
