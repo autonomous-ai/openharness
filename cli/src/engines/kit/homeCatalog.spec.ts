@@ -276,9 +276,12 @@ describe('the catalog on Windows', () => {
   const REFUSED = 'Conversation identity is held: the saved engine-home catalog has an unsafe owner, type or write permission.'
   /** What NTFS gives Node for the real file: no owner (uid 0) and every write bit, or [bits] (0o444 read-only). */
   function ntfs(bits = 0o666): void {
-    const view = (info: fs.Stats) => Object.assign(info, { mode: (info.mode & actual.constants.S_IFMT) | bits, uid: 0 })
-    vi.mocked(fs.lstatSync).mockImplementation(((name: fs.PathLike) => view(actual.lstatSync(name))) as never)
-    vi.mocked(fs.fstatSync).mockImplementation(((fd: number) => view(actual.fstatSync(fd))) as never)
+    // The view keeps the stat's type: the code reads a bigint stat, and a number view of it would prove nothing.
+    const view = (info: fs.Stats | fs.BigIntStats) => typeof info.mode === 'bigint'
+      ? Object.assign(info, { mode: (info.mode & BigInt(actual.constants.S_IFMT)) | BigInt(bits), uid: 0n })
+      : Object.assign(info, { mode: (info.mode & actual.constants.S_IFMT) | bits, uid: 0 })
+    vi.mocked(fs.lstatSync).mockImplementation(((name: fs.PathLike, options?: fs.StatSyncOptions) => view(actual.lstatSync(name, options)!)) as never)
+    vi.mocked(fs.fstatSync).mockImplementation(((fd: number, options?: fs.StatSyncOptions) => view(actual.fstatSync(fd, options)!)) as never)
   }
   function refusal(file: string, platform: NodeJS.Platform = 'win32'): unknown {
     try { readHomeCatalog(file, platform) } catch (error) { return error }
@@ -288,6 +291,7 @@ describe('the catalog on Windows', () => {
   it('reads a catalog NTFS reports with no owner and every write bit, in a data folder outside the profile, on Windows only', () => {
     write({ codex: [path('a')] }); ntfs()
     expect(readHomeCatalog(catalog(), 'win32').homes).toEqual({ claude: [], codex: [path('a')] })
+    expect(vi.mocked(fs.lstatSync)).toHaveBeenCalledWith(catalog(), { bigint: true })
     expect(refusal(catalog(), 'linux')).toMatchObject({ code: 'IDENTITY_UNAVAILABLE', message: REFUSED })
   })
 
