@@ -38,6 +38,11 @@ main checkout).
 8. The round's sounds stay as they are (Ken's ring rules, #4791, approved by Diego); the PM asks Diego about them
    separately. The count face is Inter Bold from the repository, at the issue's size; the bubble 27 x 21 px with a
    13 px gap, as the mockup draws ×1.5.
+9. A `once` row the daemon stamps again under the same id is a known id: the count may rise, from 0 too, but the ring
+   comes back solid and does not pulse again (PM, 2026-12-09, third answer).
+10. Opening the Needs you screen, on any row, means the person has seen the rows: the pulse window ends there (PM,
+    2026-12-09, third answer). Back on the home face the ring is solid; a row with a new id after that pulses its full
+    30 s again; the rows the seen-id memory holds stay known.
 
 ## Design
 
@@ -105,7 +110,7 @@ be seen: each home frame that can be seen subtracts the face-clock time since th
 cannot be seen (`clock_ms` 0, any other view, the display going to sleep) drains nothing and breaks the chain, so the
 next seen frame starts counting again from itself. A row that arrives while the display sleeps or another screen is
 up therefore pulses its full 30 s once the person is back on the awake home face, and a window interrupted halfway
-goes on with what it had left. The time from the last seen frame to the moment the face stops being seen is not
+goes on with what it had left, unless the Needs you screen opened meanwhile (below: that ends the window). The time from the last seen frame to the moment the face stops being seen is not
 counted either (under one 350 ms step), so a window can last slightly longer, never shorter. Waking the display
 redraws the face when a window has time left, so the pulse resumes at once. The step drawn is `(seen / 350) & 3`, with
 `seen = 30 000 - left`, so a window starts at full orange; the face redraws about 2.9 times a second for the ring
@@ -121,11 +126,23 @@ the rest. A hold longer than what is left ends the window, and that frame draws 
 **What restarts the window: a new row** (PM, 2026-12-09). A new row is a Needs you row whose id the dial has not
 seen. The window restarts (budget back to 30 000) when an update brings one, whatever the count does: one row closing
 and one new row arriving in the same update still pulses. A known id coming back, or a fall that stays above 0,
-changes nothing. The rows past the 8 sent have no ids: a rise in that unseen remainder (`total - count`) counts as
+changes nothing. A `once` row stamped again under the same id is a known id too (decision 9): C7 counts it again, so
+the count can rise, from 0 too, but the ring comes back solid. The rows past the 8 sent have no ids: a rise in that unseen remainder (`total - count`) counts as
 new (the PM's choice). A fall in the remainder means rows moved into the 8, so that many unknown ids in the same
 update are those rows, not new ones (the planner's reading, so that answering a row cannot pulse when a row from past
 the 8 takes its place): the update is new when the remainder rose, or when its unknown ids outnumber the remainder's
 fall. At a count of 0 there is no ring and the budget is emptied.
+
+**What ends the window: the Needs you screen opens** (decision 10). Opening the Needs you screen, on any row, empties
+the budget at once, so back on the home face the ring is solid `#ff9f1c`, with no pulse. It happens in `view()`, as it
+switches to NEEDS, after its refusals: every way in passes there. The pill's tap and the pull-down go through
+`needs_open` → `needs_enter`; a row's page that opens by itself (`surface_tick`'s due row, a wake included) and a face's
+question row (`open_asked`) go through `needs_enter`; the page that comes back after a message over it goes through
+`needs_return`. `needs_enter` and `needs_return` both call `view(NEEDS)`, and nothing else sets the view to NEEDS. An
+open that `view()` refuses (a live recording, a form or a draft holding the glass) ends nothing, as nothing opened. The
+seen-id memory is not touched: the rows it holds stay known, and only a row with a new id starts a full 30 s window
+again. So a row that opens its own page as it arrives does not pulse when the person comes back to the face: the update
+starts the window, and the page opening by itself on the next tick ends it.
 
 The seen-id memory is bounded: the ids of the last 16 rows seen, most recent first, refreshed on each update (that
 update's rows first, then the others it held), 256 B of ids and the last remainder, no growth. It holds the current
@@ -204,8 +221,12 @@ Red then green, on the host (`devices/harness-device/firmware/test/run.sh`; no I
   colour solid and no ring deadline; time asleep, quiet or off the home face not counted, with the full window after
   returning for a row that arrived meanwhile and the rest of an interrupted one; held time counted; a new id
   restarting the window, a swap with the count unchanged included; a known id coming back, or a fall, not restarting
-  it; a rise in the unseen remainder restarting it, a row moving in from past the 8 not; no ring at 0; no ring
-  deadline while asleep, quiet or touched; the memory never above 16 ids.
+  it; a rise in the unseen remainder restarting it, a row moving in from past the 8 not; a `once` row stamped again
+  under the same id not restarting it; no ring at 0; no ring deadline while asleep, quiet or touched; the memory never
+  above 16 ids.
+- The Needs you screen ends the window: opened by the pill's tap, by the pull-down, and by a row's page opening by
+  itself, the budget is 0 and, back on the home face, the ring is solid with no ring deadline; a known id after that
+  stays solid, a new id pulses the full 30 s; an open that `view()` refuses (a live recording) keeps the window.
 - Previews, not goldens (PM, 2026-12-09): the suite checks runs; it writes `.ppm` previews of the face with 0, 1 and
   12 waiting (a two-digit count) and of the Working face with 2, replacing the bell's portraits
   (`needs-bell-own-face` and the like). They go in the PR body.

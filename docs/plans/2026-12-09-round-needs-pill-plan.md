@@ -5,7 +5,7 @@
 
 **Goal:** On the round dial's home face, an orange ring at the glass edge and an orange bubble pill with the Needs you
 count replace the blue bell. The ring pulses for 30 s of time it can be seen after a new row arrives, then stays
-solid. The Notices list (INBOX) leaves the round.
+solid; opening the Needs you screen ends the pulse at once. The Notices list (INBOX) leaves the round.
 
 **Architecture:**
 - A new pure drawing module, `needs_glow.c/.h`, draws the pill (box, bubble icon, count) and the ring (one
@@ -15,7 +15,8 @@ solid. The Notices list (INBOX) leaves the round.
 - The bubble is a generated `ht_icon_t` (`gen_needs_bubble.py`, Pillow). The count is a new face, `inter_bold_30`,
   from `gen_focus_faces.py`.
 - The habitat state gains two Needs-you-only fields, the pulse budget (`s.needs_pulse`) and the id memory
-  (`s.needs_known`): a new row id refills the budget, and only home frames that can be seen drain it.
+  (`s.needs_known`): a new row id refills the budget, only home frames that can be seen drain it, and `view(NEEDS)`
+  empties it.
 - While the pill shows, the face takes its existing `footer_action` path: the Working status is a straight line at
   y 334, and the relaxing line is left out.
 - After that, the pet's alert, the bell, the INBOX view and every door into it come out of `focus.c` and
@@ -76,6 +77,14 @@ commands. `FW` = `devices/harness-device/firmware`, `HB` = `FW/main/ui/habitat`.
     deadline is `clock + min(350 - seen % 350, left)`, 0 made 1; none when `left` is 0 or `clock_ms` is 0. The last
     deadline of a window comes 250 ms after the step at seen 29750 and draws solid.
   - At `left == 0` the ring is solid `#ff9f1c`, with no redraws of its own, until the count is 0.
+  - **Opening the Needs you screen ends the window** (PM, 2026-12-09, third answer): `view()` calls
+    `ht_needs_pulse_stop(&s.needs_pulse)` when it switches to NEEDS, after its refusal returns. `needs_enter` (the
+    pill's tap and the pull-down through `needs_open`, a row's page opening by itself from `surface_tick`, a wake
+    included, a face's row through `open_asked`) and `needs_return` all call `view(NEEDS)`, and nothing else sets
+    `s.view = NEEDS`, so this one place catches every way in; an open `view()` refuses (a live recording, a form, a
+    draft) ends nothing. The id memory is not touched: its rows stay known, and only a new id starts a full window
+    again. A row whose page opens by itself as it arrives does not pulse back on the face (the replace starts the
+    window, the next `surface_tick` ends it).
   - Touch counts (the face is seen): while `s.touch_down` no ring wake is scheduled (existing gates) and the ring keeps
     the colour last drawn; the first frame after the lift drains the held time.
 - **What restarts it: a new row id** (PM, 2026-12-09, overriding the draft's "the count goes up"):
@@ -85,6 +94,8 @@ commands. `FW` = `devices/harness-device/firmware`, `HB` = `FW/main/ui/habitat`.
     not pulse because one of them takes its place.
   - A new update refills `left = 30000`, `at = 0`. A swap with the count unchanged is new. A known id, a fall, or an
     update with no new row changes nothing.
+  - A `once` row the daemon stamps again under the same id is a known id (PM, 2026-12-09, third answer): C7 counts it
+    again, so the count can rise, from 0 too, but the ring comes back solid and does not pulse.
   - A bell count (`ht_needs_bell`) of 0 empties the budget: no ring, no deadline.
 - **Id memory** (`ht_needs_known_t`, bounded, no growth): the last 16 distinct ids seen (`HT_NEEDS_KNOWN`), most
   recent first, plus the last remainder. Each update writes its rows' ids first, then the ids it held that are not
@@ -148,7 +159,8 @@ commands. `FW` = `devices/harness-device/firmware`, `HB` = `FW/main/ui/habitat`.
    Test in Task 7.
 5. **The pulse ends:** after 30 seen seconds there is no ring deadline. A dial with a row waiting must not wake 2.9
    times a second for longer than that, and nothing but a new row id may refill the budget. Asleep, quiet, touched or
-   off home, no ring wake is scheduled at all, and no time drains. Test in Tasks 3 and 4.
+   off home, no ring wake is scheduled at all, and no time drains. Once the Needs you screen has opened, the face it
+   goes back to has no ring wake either. Test in Tasks 3 and 4.
 6. **Under the pill:** the Working face with a row waiting draws its status straight at y 334, never on the lower
    arc under the pill. Test in Task 7.
 
@@ -278,7 +290,7 @@ uint16_t ht_needs_ring_colour(uint8_t step);         // ht_rgb of the table, ste
 // (ms() | 1) of the last frame that was seen, 0 = the chain is broken (nothing seen since, or a window's start).
 typedef struct { uint32_t left, at; } ht_needs_pulse_t;
 void ht_needs_pulse_start(ht_needs_pulse_t *);       // left = HT_NEEDS_PULSE_MS, at = 0
-void ht_needs_pulse_stop(ht_needs_pulse_t *);        // left = 0, at = 0
+void ht_needs_pulse_stop(ht_needs_pulse_t *);        // left = 0, at = 0: the window ends (count 0, or NEEDS opened)
 // One frame. clock_ms: the face clock when the pulse is seen, 0 when it is not. Seen and at != 0: drains
 // d = (int32_t)(clock_ms - at), d < 0 counted 0, at most left. Then at = clock_ms (0 when not seen).
 // Returns the step to draw: 0 when left is 0 or clock_ms is 0, else ((HT_NEEDS_PULSE_MS - left) / 350) & 3.
@@ -334,12 +346,16 @@ Pill layout:
     - held time counts: frames at `R` and `R + 5000` with none between (a 5 s hold): `left == 25000`; a hold longer
       than `left` ends it: the next frame returns 0 and `next == 0`;
     - a clock that runs backwards (`R - 2` after `R`) drains 0; `stop` → `left == 0`, step 0, next 0;
+    - ended halfway (the Needs you screen opened): frames at `R` and `R + 3500`, then `stop`, then seen frames at
+      `R + 10000` and `R + 20000`: each returns 0, `left == 0`, next 0; then `start` and a seen frame: `left == 30000`,
+      step 0, next clock + 350;
     - wrap: `start`, frames at `0xFFFFFF01u` and `0xFFFFFF01u + 400` (wrapped): `left == 29600`, step 1, next
       `0xFFFFFF01u + 700` (wrapped), non-zero.
   - `known_ids` (pure; `ht_needs_t` built in C with `count`, `total` and ids only; `upd` = `ht_needs_known_update`):
     - first list {A, B}, total 2: true; the same again: false;
     - a fall {A}: false; {A, B} again (B went and came back): false;
     - a swap {A, B} → {A, C}, count unchanged: true;
+    - a `once` row A stamped again (`stamp` changed, `seen` false), ids unchanged: false;
     - to 0 rows and back: {} then {A}: false (A is known);
     - the unseen remainder rising: 8 rows, total 8 → the same 8 rows, total 9: true;
     - a row moving in from past the 8: 8 rows total 10 → one of them gone and a never-seen id in its place, total 9
@@ -386,14 +402,18 @@ budget; the wake schedule is battery behaviour. **Depends on:** Task 3 (the budg
     ht_needs_pulse_frame(&s.needs_pulse, 0);` (off home is not seen).
   - `power(bool on)`: off → `ht_needs_pulse_frame(&s.needs_pulse, 0)`; on → `if (s.needs_pulse.left) change();`, so
     the face redraws on waking (a touch or PTT wake does not redraw by itself) and the pulse resumes.
+  - `view(view_t v)`: after `s.view = v;`, `if (v == NEEDS) ht_needs_pulse_stop(&s.needs_pulse);` (Global
+    Constraints, Opening the Needs you screen ends the window). Below the refusal returns, so a refused open ends
+    nothing. Not in `needs_enter`, which `needs_return` bypasses.
   - `render_voice`'s `pet_next_ms` (2564) does not take the ring.
 - `FW/test/test_touch_ui.py`:
   - the mirrored `s` struct (74-116) gains the two fields;
-  - the extracted-function list (299-307) gains `needs_glow_note` and `power`;
+  - the extracted-function list (299-307) gains `needs_glow_note` and `power` (`view`, `needs_enter`, `needs_open`,
+    `needs_back`, `needs_return` and `surface_tick` are already there);
   - the mirror `scene_take` (433) gains the same off-home line as `habitat_scene_take`. It calls `render_home` for
     SETTINGS and other views before drawing them, so `render_home`'s own view gate is what keeps those frames unseen
     there;
-  - a new `pulse_checks(dir)` called from `main()`.
+  - new `pulse_checks(dir)` and `needs_seen_checks()`, both called from `main()`.
 
 - [ ] **Step 1: Failing tests,** `pulse_checks`, each with `fake_ms` driven by the test (`R = 1001`, the clock of
   `fake_ms` 1000), on a face whose pet has no deadline of its own, or compared against `ht_focus_pet_next_ms` of the
@@ -425,7 +445,23 @@ budget; the wake schedule is battery behaviour. **Depends on:** Task 3 (the budg
     total 9 → `left == 30000`;
   - **no ring at 0:** `ui_needs_forget`, or a replace with 0 rows → no `ring.set` run, no ring deadline,
     `left == 0`; then A again (known) → the ring solid, no deadline; then a new id → a window. A `once` row's page
-    seen (C7) taking the count to 0 → the next home render draws no ring and `left == 0`.
+    seen (C7) taking the count to 0 → the next home render draws no ring and `left == 0`;
+  - **a `once` row stamped again stays solid:** a `once` row A (rows built as `needs_rows_once` does), its page seen,
+    count 0; the same id A with a new `.stamp` → the count is 1 again, the ring solid `ht_rgb(0xff9f1c)`, `left == 0`,
+    no ring deadline;
+  - **the Needs you screen ends the window** (new `needs_seen_checks`), each way in from a window part-drained on the
+    awake home face (row A at `R`, seen frames to `R + 3500`):
+    - the pill's tap (`needs_touch` at (233, 410)) → `s.view == NEEDS`, `left == 0`;
+    - the pull-down from the face (`needs_drag` down) → the same;
+    - a row that may take the screen (`needs_rows("aB", …)`, B new) → `needs_tick` opens B's page by itself
+      (`needs.by_itself`) → `left == 0`, though B's update had just refilled it;
+    - after each, `needs_back()` and a home render at `R + 5000`: the ring drawn solid `ht_rgb(0xff9f1c)`, no ring
+      deadline, `habitat_next_wake_ms` schedules nothing for the ring, and the same at `R + 40000`;
+    - then the known rows again ({A} or {A, B}, A gone and back included) → still solid, no deadline; then a new id C →
+      `left == 30000`, deadlines every 350 ms from the next home render (the full window);
+    - the page coming back (`needs_return`): on NEEDS, a MESSAGE over the page (`s.needs_under`), a new id C arrives
+      (`left == 30000`), then `needs_return()` → `s.view == NEEDS`, `left == 0`;
+    - refused: with `s.voice_open` (VOICE up), `needs_open()` leaves `s.view == VOICE` and `left` unchanged.
 - [ ] **Step 2:** `python3 <W>/FW/test/test_touch_ui.py` → FAIL. Commit red.
 - [ ] **Step 3:** Implement. Update the mirrored struct, the function list and the mirror `scene_take`.
 - [ ] **Step 4:** `python3 <W>/FW/test/test_touch_ui.py`, then `bash <W>/FW/test/run.sh` → PASS. Commit.
@@ -737,19 +773,25 @@ T10 (independent)
 
 **Test accounts:** none is needed; every check is host-only. Never production.
 
+## Decisions recorded from the PM's answers (2026-12-09)
+
+The draft's six questions and the two of the next draft (the 30 s while held still; a swap in one update) are applied
+above (Pulse window, What restarts it). The third answers:
+- **A `once` row stamped again under the same id** is a known id: the ring comes back solid and does not pulse again
+  (kept). Tasks 3 (`known_ids`) and 4 (`pulse_checks`) test it.
+- **Opening the Needs you screen, on any row,** means the person has seen the rows (changed): the window ends (budget
+  0), the face shows the ring solid, a new id after that pulses its full 30 s, and the memory keeps its rows known. It
+  happens in `view()` on the switch to NEEDS. Tasks 3 (`pulse_budget`, ended halfway) and 4 (`needs_seen_checks`) test
+  it.
+
+Choices this plan made where the answers left room, for the PM to see: time touching counts; a fall in the unseen
+remainder offsets that many unknown ids (a row moving into the 8 is not new); the memory holds 16 ids, so a row that
+comes back after 16 others were seen pulses again, and every row pulses once after a reboot; a cable that goes keeps
+the memory; an open `view()` refuses (a live recording) is not an opening and ends nothing.
+
 ## Open questions (for the PM; not guessed here)
 
-The draft's six questions and the two of the next draft (the 30 s while held still; a swap in one update) were
-answered on 2026-12-09 and are applied above (Pulse window, What restarts it). Choices this plan made where the
-answers left room, for the PM to see: time touching counts; a fall in the unseen remainder offsets that many unknown
-ids (a row moving into the 8 is not new); the memory holds 16 ids, so a row that comes back after 16 others were seen
-pulses again, and every row pulses once after a reboot; a cable that goes keeps the memory. New ones:
-
-1. **A `once` row with a new stamp.** C7 treats another stamp under the same id as a new need: the bell counts it
-   again, rung or not (`ht_needs_replace`), so the count can rise, from 0 too, with no new id. By "a new row is an id
-   not seen before" it does not restart the pulse: the ring comes back solid. Is that right, or does a new stamp
-   restart the 30 s? Only Tasks 3 and 4 change.
-2. **A row whose page opened by itself.** A row that may take the screen opens the Needs you screen at its page
-   (`ht_needs_due`), so the person sees it there, off the home face. Its 30 s have not drained, so when they come back
-   to the face (the row still waiting, or another), the ring pulses the full window. Keep that, or does a page that
-   was on the glass count as the row seen and end its window? Only Task 4 changes.
+1. **A new row that arrives while the Needs you screen is already up.** It joins the pager (k/N) there but, unless its
+   page opens by itself, `view(NEEDS)` is not called again, so by the rule as written its window starts and it pulses
+   the full 30 s when the person goes back to the face. Keep that, or does a row that arrives while the screen is up
+   count as seen (the window ends when leaving NEEDS too, or is never started while NEEDS is up)? Only Task 4 changes.
