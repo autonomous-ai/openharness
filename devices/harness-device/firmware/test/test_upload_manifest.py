@@ -1,9 +1,9 @@
 """`make upload-circle` publishes against a fake bucket: merge, generation and image checks (#5051).
 
 scripts/upload-firmware.sh runs with --no-build and an explicit version (or bumping the published one,
-as `make upload-circle ARGS=--no-build` does), from a temp copy of the firmware dir (so the tracked
-version.txt is never written), with a fake `gcloud` first on PATH and the published version read by
-curl from a file:// URL. Nothing touches a real bucket or the network.
+as `make upload-circle ARGS=--no-build` does), or with a fake `idf.py` build, from a temp copy of the
+firmware dir (so the tracked version.txt is never written), with a fake `gcloud` first on PATH and the
+published version read by curl from a file:// URL. Nothing touches a real bucket, the network or ESP-IDF.
 """
 from pathlib import Path
 import hashlib
@@ -136,6 +136,24 @@ print(path)
 '''
 
 
+# The fake idf.py: `-C <dir> -B <build dir> ... build` writes <build dir>/interns_commander.bin stamped with
+# FAKE_BUILD_VERSION, or else the version.txt in <dir> (what a real build stamps); `fullclean` does nothing.
+FAKE_IDF = r"""
+import os, struct, sys
+args = sys.argv[1:]
+src, build = args[args.index('-C') + 1], args[args.index('-B') + 1]
+if args[-1] != 'build':
+    sys.exit(0)
+version = os.environ.get('FAKE_BUILD_VERSION') or open(os.path.join(src, 'version.txt')).read().strip()
+desc = (struct.pack('<IIII', 0xABCD5432, 0, 0, 0) + version.encode().ljust(32, b'\0')
+        + b'interns_commander'.ljust(32, b'\0'))
+os.makedirs(build, exist_ok=True)
+with open(os.path.join(build, 'interns_commander.bin'), 'wb') as f:
+    f.write(b'\xe9' + bytes(0x1f) + desc + b'fake commander image\x00' * 64)
+print('fake idf.py: built %s' % version)
+"""
+
+
 class UploadCircle(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix='harness-upload-'))
@@ -165,6 +183,9 @@ class UploadCircle(unittest.TestCase):
         mktemp = bindir / 'mktemp'
         mktemp.write_text('#!' + sys.executable + ' -I\n' + MKTEMP_SHIM)
         mktemp.chmod(0o755)
+        idf = bindir / 'idf.py'
+        idf.write_text('#!' + sys.executable + ' -I\n' + FAKE_IDF)
+        idf.chmod(0o755)
         self.env = {k: v for k, v in os.environ.items()
                     if k not in ('GCS_PATH', 'METADATA_PATH', 'OTA_KEY', 'BUILD_DIR', 'GCS_BUCKET', 'GCS_PUBLIC_BASE_URL')}
         self.env.update(PATH=f'{bindir}{os.pathsep}{os.environ["PATH"]}', GCS_BUCKET='fake',
@@ -183,8 +204,8 @@ class UploadCircle(unittest.TestCase):
     def gen(self, path):
         return json.loads(self.state.read_text())['gens'].get(path)
 
-    def run_upload(self, *args, **hooks):
-        r = subprocess.run(['bash', str(self.fw / 'scripts/upload-firmware.sh'), *(args or ('--no-build', VER))],
+    def run_upload(self, *args, default=('--no-build', VER), **hooks):
+        r = subprocess.run(['bash', str(self.fw / 'scripts/upload-firmware.sh'), *(args or default)],
                            env={**self.env, **hooks}, capture_output=True, text=True, timeout=60)
         self.out = r.stdout + r.stderr
         # version.txt keeps the new version only once the manifest is written; any stop puts back the
@@ -369,6 +390,35 @@ class UploadCircle(unittest.TestCase):
         self.assert_commander(self.manifest())
         self.assertEqual((self.root / BIN_OBJ).read_bytes(), IMAGE)
 
+
+    # A build (#5069): build-prod/ is reused between releases, so a PROJECT_VER cached in its CMake cache can
+    # beat version.txt, as 0.0.94-habitat did on 2026-09-29. A built image is checked like a --no-build one.
+    def test_build_stamped_with_another_version_stops(self):
+        for args in ((VER,), ()):
+            with self.subTest(args=args):
+                self.setUp()
+                (self.build / 'interns_commander.bin').unlink()
+                self.seed(META, {'harness-pro': {'version': '0.1.25'}, 'commander': {'version': '1.2.2'}})
+                before, gen = (self.root / META).read_bytes(), self.gen(META)
+                self.assertNotEqual(self.run_upload(*args, default=(), FAKE_BUILD_VERSION='0.0.94-habitat'), 0, self.out)
+                self.assertIn('fake idf.py: built 0.0.94-habitat', self.out)
+                self.assertIn('abort:', self.out)
+                self.assertIn('app version 0.0.94-habitat', self.out)
+                self.assertIn(f'{VER} is being published', self.out)
+                self.assertIn('fullclean', self.out)
+                self.assertIn('>> restored version.txt to 1.2.2', self.out)
+                # Stopped before the bucket: no describe, no read, no write.
+                self.assertEqual(self.calls(), [['storage', '--help']])
+                self.assertEqual(((self.root / META).read_bytes(), self.gen(META)), (before, gen))
+                self.assertFalse((self.root / BIN_OBJ).exists())
+
+    def test_build_stamped_with_the_published_version_publishes(self):
+        (self.build / 'interns_commander.bin').unlink()
+        self.seed(META, {'harness-pro': {'version': '0.1.25'}, 'commander': {'version': '1.2.2'}})
+        self.assertEqual(self.run_upload(default=()), 0, self.out)
+        self.assertIn(f'fake idf.py: built {VER}', self.out)
+        self.assert_commander(self.manifest())
+        self.assertEqual((self.root / BIN_OBJ).read_bytes(), IMAGE)
 
 if __name__ == '__main__':
     unittest.main()
