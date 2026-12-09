@@ -402,8 +402,11 @@ DEPENDS = {
     "companions": ("cli/", "docs/research/2026-09-30-memory-batch-extraction-cases.json",
                    "docs/research/2026-09-30-memory-extraction-cases.json"),
     # Its generators write (and its checks may compare) these outputs.
-    "daemons": ("backend/src/lib/daemonRoster.g.ts", "companions/src/companion/", "desktop/assets/daemon-art/",
-                "desktop/lib/daemons/illustrated_alignment.g.dart", "desktop/lib/daemons/plates.g.dart",
+    # daemons/e2e/client.mjs and its test load their packages from cli/ (a path built from parts); daemons-checks
+    # installs them.
+    "daemons": ("backend/src/lib/daemonRoster.g.ts", "cli/package.json", "companions/src/companion/",
+                "desktop/assets/daemon-art/", "desktop/lib/daemons/illustrated_alignment.g.dart",
+                "desktop/lib/daemons/plates.g.dart",
                 "desktop/lib/daemons/roster.g.dart", "mobile/lib/daemons/plates.g.dart", "mobile/lib/daemons/roster.g.dart"),
     "firmware": ("cli/scripts/", "cli/src/", "daemons/plates/tux.mjs", "daemons/review/traits.html",
                  "daemons/tools/illustrated/daemon_art.py", "daemons/tools/plate.mjs", "desktop/assets/model-icons/claude.png"),
@@ -496,8 +499,10 @@ PR_READS = {
     "companions": ("cli/", "docs/research/2026-09-30-memory-batch-extraction-cases.json",
                    "docs/research/2026-09-30-memory-extraction-cases.json"),
     # Its generators write (and its checks may compare) these outputs.
-    "daemons": ("backend/src/lib/daemonRoster.g.ts", "companions/src/companion/plates/",
-                "companions/src/companion/roster.g.ts", "desktop/assets/daemon-art/",
+    # daemons/e2e/client.mjs and its test load their packages from cli/ (a path built from parts); daemons-checks
+    # installs them.
+    "daemons": ("backend/src/lib/daemonRoster.g.ts", "cli/package-lock.json", "cli/package.json",
+                "companions/src/companion/plates/", "companions/src/companion/roster.g.ts", "desktop/assets/daemon-art/",
                 "desktop/lib/daemons/illustrated_alignment.g.dart", "desktop/lib/daemons/plates.g.dart",
                 "desktop/lib/daemons/roster.g.dart", "mobile/lib/daemons/plates.g.dart", "mobile/lib/daemons/roster.g.dart"),
     # test_touch_ui.py holds the dial's host names and busy fuse to the daemon's (cli/src/cable/hosts/hostDetect.ts,

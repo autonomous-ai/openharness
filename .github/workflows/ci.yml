@@ -816,7 +816,12 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: ${{ env.CLI_NODE_VERSION }}
-      - run: node --test daemons/tools/card.test.mjs daemons/tools/generate.test.mjs
+          cache: npm
+          cache-dependency-path: cli/package-lock.json
+      # daemons/e2e/client.test.mjs loads its packages from the cli's dependencies, as client.mjs does.
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: cli
+      - run: node --test daemons/tools/card.test.mjs daemons/tools/generate.test.mjs daemons/e2e/client.test.mjs
 
   # The fast offline checks of store/tools/: the runtime helpers, the packages' runtimes.sh copies, the tools' own Node
   # tests and the local AI packages'. Browser and network suites stay in authoring-browser-checks.yml and
