@@ -68,6 +68,11 @@ else:
     m = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", cur)
     if not m: sys.exit("manifest %s version %r is not X.Y.Z" % (key, cur))
     print("%s.%s.%d" % (m[1], m[2], int(m[3]) + 1))'
+# KEY_PY KEY < manifest: the key's version, "" when the key is absent; fails unless the manifest is a JSON object.
+KEY_PY='import json, sys
+d = json.load(sys.stdin)
+if not isinstance(d, dict): sys.exit("manifest is not a JSON object")
+print((d.get(sys.argv[1]) or {}).get("version", ""))'
 NOCACHE='--cache-control=no-cache, no-store, must-revalidate'
 
 # gcs_generation gs://obj -> prints the generation, or 0 when the object does not exist; any other failure aborts.
@@ -84,7 +89,18 @@ if [ -n "$MERGE_TEST" ]; then
     cat "$D"; rm -f "$D"; exit 0
 fi
 if [ -n "$VERIFY_TEST" ]; then python3 -I -c "$CHECK_PY" "$VERIFY_TEST" "$VERIFY_DST" "$OTA_KEY"; exit $?; fi
-if [ -n "$VERSION_TEST" ]; then python3 -I -c "$NEXT_PY" "$OTA_KEY" < "$VERSION_TEST"; exit $?; fi
+
+# key_version < manifest: the board key's version, the one reader of both PREV (public) and GOT (the bucket's copy).
+key_version() { python3 -I -c "$KEY_PY" "$OTA_KEY"; }
+
+# versions: VER and PREV from the manifest text in MANIFEST, and the line the release prints for them.
+versions() {
+    VER="$(printf '%s' "$MANIFEST" | python3 -I -c "$NEXT_PY" "$OTA_KEY")" || return 1
+    PREV="$(printf '%s' "$MANIFEST" | key_version)" || return 1
+    echo ">> next version: $VER (public manifest has: ${PREV:-none})"
+}
+
+if [ -n "$VERSION_TEST" ]; then MANIFEST="$(cat "$VERSION_TEST")"; versions || exit 1; exit 0; fi
 
 # release_facts: what VER's image BIN publishes and where, for the plan and the upload alike.
 release_facts() {
@@ -142,9 +158,7 @@ if [ -n "$CHECK_ONLY" ]; then check_image "$CHECK_ONLY" && exit 0 || exit 1; fi
 # --- next version from the live manifest: patch+1, 0.1.0 when this key is absent ---
 MANIFEST="$(curl -fsS -H 'Cache-Control: no-cache' "$BASE_URL/$METADATA_PATH")" \
     || { echo "error: cannot read $BASE_URL/$METADATA_PATH" >&2; exit 1; }
-VER="$(printf '%s' "$MANIFEST" | python3 -I -c "$NEXT_PY" "$OTA_KEY")"
-PREV="$(printf '%s' "$MANIFEST" | python3 -I -c 'import json,sys;print(((json.load(sys.stdin).get(sys.argv[1])) or {}).get("version",""))' "$OTA_KEY")"
-echo ">> next version: $VER (public manifest has: ${PREV:-none})"
+versions || exit 1
 
 # --- build (fresh config each time: sdkconfig is gitignored and can be stale) ---
 # The board's firmware folder, from its name: harness-<board>/firmware beside the Pro's under devices/.
@@ -168,8 +182,7 @@ GEN="$(gcs_generation "$META_GS")" || exit 1
 if [ "$GEN" = 0 ]; then printf '{}' > "$SRC"
 else gcloud storage cp "$META_GS#$GEN" "$SRC" || { echo "abort: cannot fetch $META_GS#$GEN" >&2; exit 1; }
 fi
-GOT="$(python3 -I -c 'import json,sys;d=json.load(open(sys.argv[1]));print((d.get(sys.argv[2]) or {}).get("version","") if isinstance(d,dict) else "BAD")' "$SRC" "$OTA_KEY")" \
-    || { echo "abort: fetched manifest is not valid JSON" >&2; exit 1; }
+GOT="$(key_version < "$SRC")" || { echo "abort: fetched manifest is not a JSON object" >&2; exit 1; }
 [ "$GOT" = "$PREV" ] || { echo "abort: $OTA_KEY is '$GOT' in the bucket but '$PREV' publicly; someone published meanwhile" >&2; exit 1; }
 python3 -I -c "$MERGE_PY" "$SRC" "$DST" "$OTA_KEY" "$VER" "$URL" "$SHA" "$SIZE" || exit 1
 python3 -I -c "$CHECK_PY" "$SRC" "$DST" "$OTA_KEY" || exit 1
