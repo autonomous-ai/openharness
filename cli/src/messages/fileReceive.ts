@@ -15,7 +15,7 @@ import { join } from 'node:path'
 import { homePath } from '../config/envFields.js'
 import { harnessRoot } from '../config/harnessHome.js'
 import { removePath } from '../lib/removePath.js'
-import { cleanFileName } from './fileName.js'
+import { cleanFileName, PART } from './fileName.js'
 import { CHUNK_BYTES, chunkCount, chunkLength, isMessageId, LIMITS, MessageError, parseFileHeader, type FileHeader } from './model.js'
 
 /** Where received files go: `HARNESS_RECEIVED_DIR`, read here where it is used, else `received` in Harness's data folder. */
@@ -41,7 +41,6 @@ interface Folder { bytes: number; at: number; whole: boolean }
 const SWEEP_RULES = ['age', 'part', 'room'] as const
 export type SweepRule = typeof SWEEP_RULES[number]
 
-const PART = '.part'
 /**
  * How long a whole file whose message never came keeps its room. Its sender hands the message over right after the last
  * chunk, so one still without it this long is left: by another account's harness that sends files and never their

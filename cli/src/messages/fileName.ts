@@ -10,6 +10,10 @@
 const NAME_BYTES = 200
 const EXTENSION_BYTES = 20
 
+/** How the received folder names a file still arriving (fileReceive.ts): it reads a name ending so as a transfer never
+ *  ended, and sweeps it within the hour, so no cleaned name ends so. */
+export const PART = '.part'
+
 /** Microsoft's reserved device names, with or without an extension, in any case. */
 const RESERVED = /^(con|prn|aux|nul|conin\$|conout\$|com[0-9¹²³]|lpt[0-9¹²³])$/iu
 
@@ -45,5 +49,8 @@ export function cleanFileName(name: string): string {
   const clean = trimEnd(cut(trimEnd(last.replace(/[<>:"|?*\p{Cc}\p{Cf}]/gu, '_'), '. '), NAME_BYTES), '. ') || '_'
   // Checked after the cut, which can end a name at a reserved word (`CON`, spaces, then the rest cut off), and the
   // `_` cut in again so the name stays within its bytes.
-  return reserved(clean) ? trimEnd(cut(`_${clean}`, NAME_BYTES), '. ') : clean
+  const named = reserved(clean) ? trimEnd(cut(`_${clean}`, NAME_BYTES), '. ') : clean
+  // Last, since either cut can leave a `.part` ending. Its dot becomes `_`, rather than a `_` added after it: the same
+  // bytes, so no third cut, which could end the name at a reserved word as above.
+  return named.endsWith(PART) ? `${named.slice(0, -PART.length)}_part` : named
 }
