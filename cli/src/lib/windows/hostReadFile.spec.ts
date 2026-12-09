@@ -1,17 +1,19 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve, sep } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { writeExecutable } from '../../testing/executableFixture.js'
 import { installedPtyHost } from '../ptyHost/launch.js'
 import { HOST_READ_HEADER_BYTES, HOST_READ_TIMEOUT_MS, hostReadFile, type HostRun } from './hostReadFile.js'
 
-const HOST = 'C:\\h\\harness-pty.exe'
+// The host's file name on this OS, as launch.ts looks for it in a version folder.
+const BINARY = process.platform === 'win32' ? 'harness-pty.exe' : 'harness-pty'
+/** The host's folder, a path of this OS, as launch.ts gives the host's. */
+const HOST_FOLDER = resolve(sep, 'h')
+const HOST = join(HOST_FOLDER, BINARY)
 const FILE = 'C:\\T\\x'
 const MAX = 21
 const FOLDER = 'C:\\Users\\Đức\\AppData\\Local\\Temp'
-// The host's file name on this OS, as launch.ts looks for it in a version folder.
-const BINARY = process.platform === 'win32' ? 'harness-pty.exe' : 'harness-pty'
 /** The host's read failed, and why: the cause the refusal names. */
 const readerOld = (cause: 'exit 2' | 'timed out' | 'not found' | 'bad answer') => ({ refused: 'reader_old', cause })
 const HEADER_AND_BYTES = '{"size":9}\nthe build'
@@ -50,7 +52,8 @@ describe('hostReadFile', () => {
     const run = answering(0, HEADER_AND_BYTES)
     expect(readWith(run)).toEqual({ bytes: Buffer.from('the build'), size: 9 })
     expect(run).toHaveBeenCalledTimes(1)
-    expect(run).toHaveBeenCalledWith(HOST, ['read-file', '--max', '21', '--', FILE], { timeout: 10_000, maxBuffer: 85, windowsHide: true })
+    expect(run).toHaveBeenCalledWith(HOST, ['read-file', '--max', '21', '--', FILE],
+      { cwd: HOST_FOLDER, timeout: 10_000, maxBuffer: 85, windowsHide: true })
     expect(HOST_READ_TIMEOUT_MS).toBe(10_000)
     expect(HOST_READ_HEADER_BYTES).toBe(64)
   })
@@ -148,6 +151,15 @@ describe('hostReadFile', () => {
     // The newer host, once current-pty names it, reads: the refusal above was the older host's answer.
     writeFileSync(join(runtime, 'pty', 'current-pty'), '0.0.2\n')
     expect(hostReadFile(FILE, MAX, { binary: () => installedPtyHost(runtime) })).toEqual({ bytes: Buffer.from('the build'), size: 9 })
+  })
+
+  it.skipIf(process.platform === 'win32')('runs the host from its own folder', () => {
+    const dir = folder()
+    const host = join(dir, BINARY), said = join(dir, 'folder')
+    writeExecutable(host, `#!/bin/sh\npwd -P > '${said}'\nprintf '{"size":2}\\nok'\n`)
+    expect(realpathSync(process.cwd())).not.toBe(realpathSync(dir))
+    expect(hostReadFile(FILE, MAX, { binary: () => host })).toEqual({ bytes: Buffer.from('ok'), size: 2 })
+    expect(readFileSync(said, 'utf8')).toBe(`${realpathSync(dir)}\n`)
   })
 
   it.skipIf(process.platform === 'win32')('passes the path to the host as one argument', () => {
