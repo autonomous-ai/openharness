@@ -147,18 +147,23 @@ class ConnectedStackTests(unittest.TestCase):
         self.assertNotIn('HARNESS_FIXTURE_SECRET_SENTINEL', env)
         self.assertEqual(env['HOME'], str(self.root / 'home'))
         self.assertEqual(env['CODEX_HOME'], str(self.root / 'home' / '.codex'))
+        # The engines' homes are the helper's: Claude's sessions are where its home keeps them.
+        projects = str(self.root / 'home' / '.claude' / 'projects')
+        self.assertEqual(env.get('CLAUDE_PROJECTS_DIR', projects), projects)
         self.assertEqual(env['TMUX'].split(',')[0], str(self.root / 'tmux.sock'))
-        # The tmux wrapper, then the stubs that keep the daemon off the developer's own gh, Keychain, sudo, lsof and
-        # Orca, then the root's links to its tools: never the developer's PATH.
-        self.assertTrue(env['PATH'].startswith(f'{self.root}/bin:{self.root}/stubs:{self.root}/tools:'), env['PATH'])
+        # The tmux wrapper, then the stubs that keep the daemon off the developer's own gh, Keychain,
+        # sudo, lsof and Orca, then the root's links to its tools: never the developer's PATH.
+        self.assertTrue(env['PATH'].startswith(f'{self.root}/bin:{self.root}/stubs:{self.root}/tools:'),
+                        env['PATH'])
         self.assertTrue(env['HARNESS_ORCA_APP_BIN'].startswith(f'{self.root}/'), env['HARNESS_ORCA_APP_BIN'])
         child.stdin.close()
         self.assert_stopped(child, had_daemon=True)
 
     def test_pane_login_shell_keeps_the_stack_path(self):
-        # A terminal pane is a login zsh, and macOS's /etc/zprofile runs path_helper, which puts /etc/paths
-        # (/usr/local/bin first) and /etc/paths.d ahead of the PATH the pane was handed: a tile found the developer's
-        # real engines by name. The home's .zshenv and .zprofile give it back (cli/src/testing/daemonStubs.ts).
+        # A terminal pane is a login zsh, and macOS's /etc/zprofile runs path_helper, which puts
+        # /etc/paths (/usr/local/bin first) and /etc/paths.d ahead of the PATH the pane was handed: a
+        # tile found the developer's real engines by name. The home's .zshenv and .zprofile give it
+        # back (cli/src/testing/daemonStubs.ts).
         child = self.start()
         stack = json.loads(self.wait_for('stack.json', child).read_text())
         self.assertEqual(len(stack['agents']), 1)
@@ -185,8 +190,8 @@ class ConnectedStackTests(unittest.TestCase):
         path = written.read_text().split(':')
         self.assertTrue(path[0].startswith(f'{self.root}/'), path)
         for entry in path:
-            self.assertTrue(entry.startswith(f'{self.root}/') or entry in ('/usr/bin', '/bin', '/usr/sbin', '/sbin'),
-                            path)
+            self.assertTrue(entry.startswith(f'{self.root}/')
+                            or entry in ('/usr/bin', '/bin', '/usr/sbin', '/sbin'), path)
         self.assertNotIn('/usr/local/bin', path)
         self.assertNotIn('/opt/homebrew/bin', path)
         child.stdin.close()
