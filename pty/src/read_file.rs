@@ -457,6 +457,44 @@ mod windows {
             assert!(!folder.may_hold(&format!(r"{short}-beside\note.md")), "{short}");
             assert!(!folder.may_hold(&format!(r"{short}\")), "{short}");
         }
+
+        /// A file with one name in the folder and one beside it, opened by the one in the folder:
+        /// with both names it is `linked`; once the one in the folder is gone, its only name is
+        /// outside, and the handle opened by the name that went is refused too.
+        #[test]
+        fn a_file_whose_name_in_the_folder_went_is_refused() {
+            let folder = account_folder().expect("the account's folder");
+            let dir = tempfile::Builder::new()
+                .prefix("read-file-")
+                .tempdir_in(&folder.named)
+                .unwrap();
+            // Beside the folder, on its drive: a file's names are all on one drive.
+            let (parent, _) = folder.named.rsplit_once('\\').unwrap();
+            let beside = tempfile::Builder::new()
+                .prefix("read-file-")
+                .tempdir_in(parent)
+                .unwrap();
+            let there = beside.path().join("note.md");
+            std::fs::write(&there, b"outside bytes").unwrap();
+            let here = dir.path().join("note.md");
+            std::fs::hard_link(&there, &here).unwrap();
+            let opened = open(&verbatim(here.to_str().unwrap())).unwrap();
+            let handle = opened.as_raw_handle() as HANDLE;
+            let linked = Answer::Refused {
+                why: Why::Linked,
+                folder: Some(folder.named.clone()),
+            };
+            assert_eq!(judge(&folder, handle), Err(linked));
+            std::fs::remove_file(&here).unwrap();
+            let judged = judge(&folder, handle);
+            assert!(
+                matches!(
+                    judged,
+                    Err(Answer::Refused { why: Why::Outside, .. } | Answer::Missing(_))
+                ),
+                "{judged:?}"
+            );
+        }
     }
 }
 

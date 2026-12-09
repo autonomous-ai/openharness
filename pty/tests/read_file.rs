@@ -363,6 +363,16 @@ mod windows {
         dir
     }
 
+    /// A folder beside the account's temporary folder, so on its drive: a file's names are all on
+    /// one drive.
+    fn beside_dir() -> tempfile::TempDir {
+        let (parent, _) = account_folder().rsplit_once('\\').unwrap();
+        tempfile::Builder::new()
+            .prefix("read-file-")
+            .tempdir_in(parent)
+            .unwrap()
+    }
+
     /// [path] opened with no sharing: any other open of it fails until this is dropped.
     fn hold(path: &Path) -> File {
         fs::OpenOptions::new()
@@ -628,6 +638,20 @@ mod windows {
         assert_refused(&folder, "not_a_file");
         assert_refused(account_folder(), "outside");
         assert_refused(format!(r"{}\", account_folder()), "outside");
+    }
+
+    /// A file with one name in the folder and one outside it: `linked` by the one, outside by the
+    /// other.
+    #[test]
+    fn a_file_with_one_name_inside_and_one_outside_is_refused() {
+        let beside = beside_dir();
+        let there = beside.path().join("note.md");
+        fs::write(&there, b"outside bytes").unwrap();
+        let dir = inside_dir();
+        let here = dir.path().join("note.md");
+        fs::hard_link(&there, &here).unwrap();
+        assert_refused(&here, "linked");
+        assert_refused(&there, "outside");
     }
 
     /// Opened, a name that is not there would answer `missing`.
