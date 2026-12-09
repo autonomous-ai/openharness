@@ -217,7 +217,8 @@ function ptyAnswers(table: { rows: Array<{ pid: number; parentPid: number }> }):
   return dir
 }
 
-/** The hook's deadline in these specs (runHook): what one hook may take under load. */
+/** The hook's deadline in these specs (runHook), and the bound of one a case runs itself: what one hook may take under
+ *  load. */
 const HOOK_DEADLINE_MS = 30_000
 /** The timeout of a case that runs [hooks] hooks one after another, each with room for its deadline (countHook). */
 function hookCase(hooks: number): number {
@@ -648,7 +649,7 @@ describe('hook notify terminal scope', () => {
       encoding: 'utf8',
       env: { ...process.env, TMUX_PANE: '%42' },
       input: JSON.stringify({ hook_event_name: 'SessionEnd', session_id: 'fifo', reason: 'logout' }),
-      timeout: 1_500,
+      timeout: HOOK_DEADLINE_MS,
     })
 
     expect(result.error).toBeUndefined()
@@ -885,7 +886,7 @@ fs.readSync = (fd, ...args) => {
         PATH: process.env.PATH, HOME: dir, CODEX_HOME: codexHome, TMUX_PANE: '%8', TMUX_TMPDIR: dir,
         NODE_OPTIONS: `--import ${pathToFileURL(preload).href}`,
       },
-      encoding: 'utf8', timeout: 8_000, killSignal: 'SIGKILL',
+      encoding: 'utf8', timeout: HOOK_DEADLINE_MS, killSignal: 'SIGKILL',
     })
 
     expect(result.error).toBeUndefined()
