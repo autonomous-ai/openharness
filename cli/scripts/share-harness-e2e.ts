@@ -3,7 +3,7 @@
  * Services MUST be disposable. Every daemon, browser, identity, terminal and project belongs to this run.
  */
 import assert from 'node:assert/strict'
-import { spawn, execFile, type ChildProcess } from 'node:child_process'
+import { spawn, execFile, type ChildProcess, type ExecFileOptions } from 'node:child_process'
 import { createServer } from 'node:http'
 import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises'
 import { createWriteStream } from 'node:fs'
@@ -67,7 +67,19 @@ async function daemonPort(label: string, env: NodeJS.ProcessEnv) {
     && daemon(`http://127.0.0.1:${port}/api/status`, { signal: AbortSignal.timeout(5_000) }).then(r => r.json()).then((r: any) => r.connected === true).catch(notYet))
   return port!
 }
+// Every process the run starts ends with it, and none starts once it is ending: an interrupt runs endRun beside the
+// steps still under way, so a daemon started then was not in the list the teardown read, and a command still running,
+// a browser check for minutes, outlived a SIGTERM to the script (#5011).
+const halted = new AbortController()
+function starting() {
+  if (ending) throw new Error('The run is ending: nothing more starts.')
+}
+function command(file: string, args: string[], options: ExecFileOptions = {}) {
+  starting()
+  return exec(file, args, { ...options, signal: halted.signal })
+}
 function run(name: string, cwd: string, args: string[], env: NodeJS.ProcessEnv) {
+  starting()
   const child = spawn(process.execPath, args, { cwd, env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] })
   const log = createWriteStream(join(root, `${name}.log`)); child.stdout!.pipe(log); child.stderr!.pipe(log)
   children.push(child); return child
@@ -164,6 +176,7 @@ let ending: Promise<void> | undefined
 /** Ends everything this run started, once. Throws, naming any process left running (#5011). */
 function endRun(): Promise<void> {
   return ending ??= (async () => {
+    halted.abort()
     for (const ws of sockets) ws.terminate()
     const leftover = await teardownStack(children, pids).then(() => null, (error: unknown) => error)
     for (const socket of tmuxSockets) await exec('tmux', ['-S', socket, 'kill-server'], { timeout: 3000 }).catch(() => {})
@@ -187,7 +200,7 @@ try {
     SSO_PROFILE_URL: `http://127.0.0.1:${(sso.address() as { port: number }).port}/profile`,
     SSO_IDENTITY_URL: '', // the stand-in SSO has only /profile; never prove rig tokens against the real BFF
     TERMINAL_P2P_ROLLOUT_PERCENT: '0', HARNESS_CREDENTIAL_ENCRYPTION_KEY: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=' }
-  await exec(join(repo, 'backend/node_modules/.bin/prisma'), ['db', 'push', '--skip-generate'], { cwd: join(repo, 'backend'), env: backendEnv, timeout: 60_000 })
+  await command(join(repo, 'backend/node_modules/.bin/prisma'), ['db', 'push', '--skip-generate'], { cwd: join(repo, 'backend'), env: backendEnv, timeout: 60_000 })
   run('backend', join(repo, 'backend'), ['--import', 'tsx', 'src/server.ts'], backendEnv)
   // Ready, not only alive: /api/health answers before its Redis is connected (cli/e2e/harness/realBackend.ts).
   let backendPort: number | null = null
@@ -216,7 +229,7 @@ try {
     const machineId = registered.body.data.machine.machineId
     await writeFile(join(auth, 'session.json'), JSON.stringify({ version: 1, accessToken: account.token, refreshToken: 'fixture-refresh',
       expiresAt: Date.now() + 3_600_000, autonomousEnv: 'prod', computerId, machineId, updatedAt: Date.now() }), { mode: 0o600 })
-    await exec('tmux', ['-S', socket, '-f', '/dev/null', 'new-session', '-d', '-s', 'fixture-keeper'])
+    await command('tmux', ['-S', socket, '-f', '/dev/null', 'new-session', '-d', '-s', 'fixture-keeper'])
     const env = { PATH: process.env.PATH, TMPDIR: process.env.TMPDIR, LANG: 'en_US.UTF-8',
       NODE_ENV: 'test', HARNESS_SHARE_TEST_HOME: folder, LOG_FRAMES: 'true',
       NODE_OPTIONS: `--require=${join(repo, 'cli/scripts/share-harness-e2e-preload.cjs')}`,
@@ -229,7 +242,7 @@ try {
       DISABLE_HOOK_INSTALL: 'true', ADAPTER_UPDATE_DISABLE: 'true', ANALYTICS_ENABLED: 'false', RECAP_FORCE: 'false',
       RECAP_WITHOUT_DEVICE: 'false', CABLE_DISABLE: 'true', CABLE_FW_DISABLE: 'true', TERMINAL_BACKENDS: 'tmux',
       CLAUDE_PROJECTS_DIR: join(folder, 'claude-projects') }
-    if (account.name === 'owner') await exec(process.execPath, ['--import', 'tsx', 'src/cli.ts', 'dsh', 'install', fixture, '--link'], { cwd: join(repo, 'cli'), env, timeout: 30_000 })
+    if (account.name === 'owner') await command(process.execPath, ['--import', 'tsx', 'src/cli.ts', 'dsh', 'install', fixture, '--link'], { cwd: join(repo, 'cli'), env, timeout: 30_000 })
     const child = run(account.name, join(repo, 'cli'), ['--import', loader, 'src/cli.ts', '__run'], env)
     const port = await daemonPort(`${account.name} daemon`, env)
     machines.push({ machineId, port, data, configuredPort, env, child, socket, workspace })
@@ -255,7 +268,7 @@ try {
     const path = join(root, 'browser-workspace.json')
     await writeFile(path, JSON.stringify({ origin: process.env.HARNESS_SHARE_BROWSER_ORIGIN,
       backendUrl, token: accounts[0].token, machineId: host.machineId, agentId, password, root }), { mode: 0o600 })
-    const result = await exec(process.execPath, [workspaceCheck, path], { env: process.env, timeout: 240_000 })
+    const result = await command(process.execPath, [workspaceCheck, path], { env: process.env, timeout: 240_000 })
     console.log(result.stdout)
     // The browser took control and resized this terminal. Reclaim it explicitly before the
     // observer assertions below; viewers must inherit the controller's dimensions.
@@ -307,7 +320,7 @@ try {
     const path = join(root, `browser-${mode}.json`)
     await writeFile(path, JSON.stringify({ mode, origin: process.env.HARNESS_SHARE_BROWSER_ORIGIN,
       backendUrl, url: privateLink.url, token: mode === 'denied' ? accounts[3].token : accounts[1].token, root }))
-    await exec(process.execPath, [check, path], { env: process.env, timeout: 120_000 })
+    await command(process.execPath, [check, path], { env: process.env, timeout: 120_000 })
     console.log(`PASS browser ${mode}`)
   }
   await browserCheck('public')
