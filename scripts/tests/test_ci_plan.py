@@ -61,7 +61,7 @@ def imported(root, source, specifier):
     """The file a relative import in `source` names, or None."""
     path = posixpath.normpath(posixpath.join(posixpath.dirname(source), specifier))
     stem = re.sub(r"\.[mc]?js$", "", path)
-    return next((name for name in (stem + ".ts", stem + ".tsx", stem + ".mts", path, stem + "/index.ts")
+    return next((name for name in (stem + ".ts", stem + ".tsx", stem + ".mts", stem + ".cts", path, stem + "/index.ts")
                  if (root / name).is_file()), None)
 
 
@@ -91,6 +91,61 @@ SPEC_IMPORT = re.compile(r"""(?m)^\s*import(?!\s+type\s)(?!\s*""" + TYPE_NAMES +
                          r"""|(?<!typeof )\b(?:import|vi\.importActual(?:<[^>]*>)?)\s*\("""
                          r"""\s*['"](\.{1,2}/[^'"]+)['"]"""
                          r"""|\bnew URL\(\s*['"](\.{1,2}/[^'"]+)['"]\s*,\s*import\.meta\.url""")
+# A re-export by a relative path, `export { a } from './x.js'` or `export * from './x.js'`: it loads the module as an
+# import does. `export type` and one whose names are all types are erased.
+RUNTIME_REEXPORT = re.compile(r"""(?m)^\s*export(?!\s+type\s)(?!\s*""" + TYPE_NAMES + r"""\s*from\b)"""
+                              r"""\s+[^'"]*?\bfrom\s+['"](\.{1,2}/[^'"]+)['"]""")
+
+
+# A relative path as a literal: quoted, or in backticks with no `${`, which a dynamic import may take.
+RELATIVE_LITERAL = r"""(?:'(\.{1,2}/[^']+)'|"(\.{1,2}/[^"]+)"|`(\.{1,2}/(?:[^`$]|\$(?!\{))+)`)"""
+# Where a statement may start: a line, or after `;`, `}` or `*/` on one.
+STATEMENT = r"""(?:^|[;}]|\*/)\s*"""
+# An import or export clause, `a, { b, c as d }` or `* as e`: at most one brace group, so a match does not run on
+# from an earlier statement into a type-only import.
+CLAUSE = r"""[^'"`;(){}=]*?(?:\{[^'"`;(){}=]*\}[^'"`;(){}=]*?)?"""
+# What a file loads by a relative path when run, for runtime_imports: SPEC_IMPORT's and RUNTIME_REEXPORT's forms, with
+# a statement that does not start its line, no space before a brace or quote, and a dynamic import in backticks.
+LOADED = re.compile(r"""(?m)""" + STATEMENT + r"""(?:import|export)(?!\s+type\s)(?!\s*""" + TYPE_NAMES
+                    + r"""\s*from\b)\b\s*""" + CLAUSE + r"""\bfrom\s*""" + RELATIVE_LITERAL
+                    + r"""|""" + STATEMENT + r"""import\s*""" + RELATIVE_LITERAL
+                    + r"""|(?<!typeof )\b(?:import|vi\.importActual(?:<[^>]*>)?)\s*\(\s*""" + RELATIVE_LITERAL
+                    + r"""|\bnew URL\(\s*""" + RELATIVE_LITERAL + r"""\s*,\s*import\.meta\.url""")
+# A type-only import or re-export, which loads nothing, and any `from` of a relative path: each such `from` must end one
+# LOADED or TYPE_ONLY reads, or runtime_imports reports it, as a statement it could not read may load the file.
+TYPE_ONLY = re.compile(r"""(?m)""" + STATEMENT + r"""(?:import|export)(?:\s+type\b\s*""" + CLAUSE
+                       + r"""|\s*""" + TYPE_NAMES + r"""\s*)\bfrom\s*""" + RELATIVE_LITERAL)
+RELATIVE_FROM = re.compile(r"""\bfrom\s*""" + RELATIVE_LITERAL)
+# A load runtime_imports cannot follow: an import() of anything but a literal, a require() of anything but a package's
+# name, createRequire (it cannot see the calls of the function it makes) and import.meta.resolve.
+UNFOLLOWED = re.compile(r"""\bimport\s*\((?!\s*(?:'[^']*'|"[^"]*"|`(?:[^`$]|\$(?!\{))*`))"""
+                        r"""|\brequire\s*\((?!\s*(?:'[^'./][^']*'|"[^"./][^"]*"))"""
+                        r"""|\bcreateRequire\b|\bimport\.meta\.resolve\b""")
+
+
+def runtime_imports(root, source):
+    """The source and every file it loads when run, through the relative imports and re-exports of each in turn: not a
+    type-only one, which TypeScript's loaders (tsx, vitest) erase. With it, each load it could not follow, as
+    'file: what': a relative path that names no file, or a form it does not read, so a missed file fails, not passes."""
+    seen, todo, unfollowed = set(), [source], []
+    while todo:
+        path = todo.pop()
+        if path in seen:
+            continue
+        seen.add(path)
+        text = (root / path).read_text()
+        read = {match.end() for pattern in (LOADED, TYPE_ONLY) for match in pattern.finditer(text)}
+        unread = [*UNFOLLOWED.finditer(text),
+                  *(match for match in RELATIVE_FROM.finditer(text) if match.end() not in read)]
+        unfollowed += [f"{path}: {text[match.start():match.start() + 60].splitlines()[0]}" for match in unread]
+        for groups in LOADED.findall(text):
+            spec = next(group for group in groups if group)
+            found = imported(root, path, spec)
+            if found:
+                todo.append(found)
+            else:
+                unfollowed.append(f"{path}: {spec} names no file")
+    return seen, unfollowed
 
 
 def windows_yml_suite_command(workflow):
@@ -1335,6 +1390,40 @@ class SelectionTests(unittest.TestCase):
             with self.subTest(suite=suite, path=path):
                 self.assertTrue(planner.reads(suite, path))
                 self.assertNotIn(suite, planner.select([path])[0])
+
+    def test_the_cli_dependencies_the_daemons_e2e_client_loads_select_daemons(self):
+        # daemons/e2e/client.mjs and its test load ws (and tsx) from cli/, and daemons-checks installs them (#4996).
+        for path in ("cli/package.json", "cli/package-lock.json"):
+            with self.subTest(path=path):
+                self.assertIn("daemons", planner.select([path])[0])
+                self.assertTrue(planner.reads("daemons", path) or planner.shared_input(path))
+        # Its `npm ci` in cli/ also reads cli/.npmrc, should one land on main: it blocks daemons' reuse as it does the
+        # CLI's, pty's and the companions', which read all of cli/.
+        self.assertTrue(planner.reads("daemons", "cli/.npmrc"))
+
+    def test_every_file_the_daemon_helper_loads_selects_daemons(self):
+        # daemons/e2e/client.mjs reaches the sandbox's harnessd through cli/src/testing/localDaemon.ts, loaded with tsx,
+        # and daemons-checks runs its test (#4996). A CLI-only PR that changes a file the helper loads must run it, or
+        # main turns red for the next daemons PR. A type-only import does not count: tsx erases it and loads nothing, and
+        # daemons-checks does not typecheck (cli-typecheck does); counting them would list ten times the files and run
+        # daemons-checks on most CLI PRs.
+        full_checkout(self, "cli/src/testing/localDaemon.ts")
+        loaded, unfollowed = runtime_imports(REPOSITORY, "cli/src/testing/localDaemon.ts")
+        # A load the follower cannot read, or a path that names no file, could hide a file the helper loads: it fails.
+        self.assertEqual(unfollowed, [])
+        for path in ("cli/src/testing/socketPathRoom.ts", "cli/src/lib/localTransport.ts", "cli/src/lib/localSocket.ts",
+                     "cli/src/lib/localCredential.ts", "cli/src/config/env.ts", "cli/src/config/harnessHome.ts"):
+            self.assertIn(path, loaded)
+        for path in sorted(loaded):
+            with self.subTest(path=path):
+                self.assertIn("daemons", planner.select([path])[0])
+        # Each is listed, not merely selected some other way. A file the helper stops loading may stay listed: a CLI PR
+        # that drops an import need not change the planner; test_every_declared_input_exists catches one deleted.
+        self.assertEqual(loaded - set(planner.PR_READS["daemons"]), set())
+        # A CLI file the helper does not load stays the CLI's alone on a PR; reuse still counts it.
+        self.assertNotIn("cli/src/lib/tmuxBackend.ts", loaded)
+        self.assertTrue(planner.reads("daemons", "cli/src/lib/tmuxBackend.ts"))
+        self.assertNotIn("daemons", planner.select(["cli/src/lib/tmuxBackend.ts"])[0])
 
     def test_every_declared_input_exists(self):
         # A declaration of a removed file selects a suite for a look-alike someone adds later, and hides nothing it reads.
@@ -2837,6 +2926,7 @@ class FullCheckoutTests(unittest.TestCase):
     NAMES = ("SelectionTests.test_every_desktop_file_the_phone_tests_read_selects_mobile",
              "SelectionTests.test_every_pro_file_the_max_builds_read_selects_max",
              "SelectionTests.test_every_file_the_pro_sim_build_reads_selects_cli",
+             "SelectionTests.test_every_file_the_daemon_helper_loads_selects_daemons",
              "SelectionTests.test_the_dial_host_files_are_the_ones_cli_e2e_leaves_out",
              "SelectionTests.test_the_orca_e2e_files_are_every_linux_one_through_the_stand_in",
              "SelectionTests.test_the_hook_wait_e2e_file_and_what_it_covers_are_in_the_checkout",
