@@ -4,7 +4,7 @@
  * `viewer.mjs` running under launchd, as the daemon starts it detached, in a group of its own.
  */
 import { spawn, type ChildProcess } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, renameSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -74,6 +74,22 @@ describe.skipIf(process.platform === 'win32')('teardownStack', () => {
     await expect(teardownStack([child], pids, options)).resolves.toBeUndefined()
     expect(alive(viewerPid)).toBe(false)
     expect(alive(child.pid!)).toBe(false)
+  })
+
+  it('never signals the pid of a record whose fixture has ended, which may be another process\'s by now', async () => {
+    const pids = pidsDir()
+    const { child, viewerPid } = await startDaemon(pids)
+    // The viewer ends mid-run, as the restarted daemon's reaper ends the one before it (SIGTERM, then SIGKILL at once,
+    // dsh/shell.ts): nothing of its own runs, and its record stays.
+    process.kill(viewerPid, 'SIGKILL')
+    await until(() => alive(viewerPid) ? undefined : true)
+    // Its pid then taken by a process the run never started: one of this spec's own, so a wrong signal ends nothing else.
+    const other = spawn('/bin/sleep', ['30'], { stdio: 'ignore' })
+    started.push(other.pid!)
+    renameSync(join(pids, `viewer-${viewerPid}`), join(pids, `viewer-${other.pid}`))
+    await expect(teardownStack([child], pids, options)).resolves.toBeUndefined()
+    expect(other.signalCode).toBeNull()
+    expect(alive(other.pid!)).toBe(true)
   })
 
   it('names a recorded pid still there after its SIGKILL', async () => {
