@@ -26,6 +26,20 @@ describe('stored recap masks', () => {
     expect(maskFullText(`use ${KEY} then stop…`)).toBe('use [secret] then stop…')
   })
 
+  // #4993: cableSession.spec.ts's restored answer is a run of about 8,150 newlines before its last line, and the tail
+  // cut's regex was quadratic in that run: about 110 ms at 8 KB, 7 s at 64 KB.
+  it.each([
+    ['newlines', '\n'],
+    ['spaces', ' '],
+  ])('a full text after a 64 KB run of %s is masked in under 200 ms', (_, ws) => {
+    const run = ws.repeat(64 * 1024)
+    const start = performance.now()
+    const masked = maskFullText('The answer.' + run + 'Its last line a…')
+    const ms = performance.now() - start
+    expect(masked).toBe('The answer.' + run + 'Its last line…')
+    expect(ms).toBeLessThan(200)
+  })
+
   it('a stored body cut mid-key shows no fragment', () => {
     expect(maskRecapText(`ok ${FRAGMENT}…`)).toBe('ok…')
   })
