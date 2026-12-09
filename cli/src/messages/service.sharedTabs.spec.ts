@@ -2445,6 +2445,32 @@ describe('messages across accounts, through a shared tab\'s relay', () => {
       t.service.stop()
     })
 
+    it('holds a file whose harness this computer\'s roster stopped listing mid-push 5 minutes, as a message, then fails it NOT_IN_TAB', async () => {
+      // The final review's finding: a NOT_IN_TAB this computer raised itself, its roster no longer listing Bob's machine,
+      // failed the file at once, for good, where a message waits HELD_OUTSIDE_MS for the tab to list it again.
+      const listed: Record<string, unknown>[] = []
+      const t = memberOfTheirs({ memberOf: listed })
+      t.service.start()
+      await t.settle()
+      const takes = bobTakes(await bobConnects(t), { after: 50 })
+      expect(await sendFile(t, 'api', randomBytes(MiB))).toMatchObject({ recipients: [{ name: 'api', state: 'queued' }] })
+      await until(t, async () => { await takes.look(); return takes.frames.some((f) => f.action === 'file_chunk') })
+      // Carol removes Bob while the file's chunks are on their way: their answers never come, and the chunk sent again
+      // finds no machine of Bob's in the tab this computer holds.
+      listed.push({ sharedTabId: THEIRS, owner: false, ownerEmail: 'carol@z.io', ownerMachineId: 'mc', version: 4,
+        roster: resign(carol, { ...theirRoster(t, 4, []), members: [{ accountId: 'u-alice', email: 'alice@x.io', name: 'Alice', acceptedAt: at }] }) })
+      for (const l of t.notices) l({ type: 'desk_changed', revision: 2 } as BackendNotice)
+      await until(t, async () => ((await t.ask({ action: 'shares' })).rosters as Array<{ version: number }>).some((r) => r.version === 4))
+      await until(t, async () => { await takes.look(); return (await statusesOf(t))[0].reason !== undefined })
+      expect((await statusesOf(t))[0]).toMatchObject({ machineId: 'mb', state: 'queued' })
+      expect(readdirSync(join(t.stateDir, 'outgoing'))).toHaveLength(1)
+      await vi.advanceTimersByTimeAsync(HELD_OUTSIDE_MS + TICK_MS)
+      expect((await statusesOf(t))[0]).toMatchObject({ machineId: 'mb', state: 'failed', code: 'NOT_IN_TAB', reason: LEFT_TAB_REASON })
+      expect(readdirSync(join(t.stateDir, 'outgoing'))).toEqual([])
+      expect(takes.frames.map((f) => f.action)).not.toContain('deliver')
+      t.service.stop()
+    })
+
     it('takes Bob\'s 2 MiB file whole and delivers his message with its File: line: its 32 chunks are no messages', async () => {
       const t = memberOfTheirs()
       t.service.start()
