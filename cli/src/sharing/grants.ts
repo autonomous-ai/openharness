@@ -25,8 +25,9 @@ const grantSchema = z.object({
   tab: z.string().nullable().default(null),
   // When the backend last refused it: a derived grant is tried again from then on (`derive`'s `retryFailedBefore`).
   failedAt: z.number().nullable().default(null),
-  // Every grant saved before write invitations reads as read.
-  permission: permissionSchema,
+  // Every grant saved before write invitations reads as read, and so does one a later version saved with a permission
+  // this one does not know: the file stays readable, as every invitation of this machine is in it.
+  permission: permissionSchema.catch('read'),
 })
 export type HarnessGrant = z.infer<typeof grantSchema>
 /** What a person gives in an invitation; a permission left out is read. */

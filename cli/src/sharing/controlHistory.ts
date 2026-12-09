@@ -11,7 +11,9 @@ export interface ControlSpan { at: number; until: number | null; end: ControlEnd
 export const HISTORY_SPANS = 100, HISTORY_KEEP_MS = 30 * 86_400_000
 
 const spanSchema = z.object({
-  at: z.number(), until: z.number().nullable(), end: z.enum(END).nullable(), by: z.string().optional(),
+  at: z.number(), until: z.number().nullable(),
+  // An end a later version saved that this one does not know reads as disconnected, so the file stays readable.
+  end: z.enum(END).nullable().catch('disconnected'), by: z.string().optional(),
 })
 const fileSchema = z.object({
   version: z.literal(1),
