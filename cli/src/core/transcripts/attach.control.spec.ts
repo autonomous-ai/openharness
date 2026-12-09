@@ -72,10 +72,10 @@ function setup(mode: 'inline' | 'worker', content = prompt('T1'), holds: { on?: 
     reattach: session => { void attach.attachSession(session, true) } })
   const normalizers = createSessionNormalizers(others.streams, { held: () => false, closed: () => {}, forget: () => {} }), emit = vi.fn(), settled = vi.fn()
   let worker = engineLiveRequests('claude')
-  const asking = new Map<symbol, { type: string; at: number }>()
+  const asking = new Set<{ type: string; at: number }>()
   const transport = createLiveTransport({ call: async (_service, type, payload) => {
-    const ask = Symbol(type)
-    asking.set(ask, { type, at: performance.now() })
+    const ask = { type, at: performance.now() }
+    asking.add(ask)
     try { return await worker[type](payload, { owner: true, local: true }) as Record<string, unknown> } finally { asking.delete(ask) }
   } })
   transport.connected('engine-claude')
