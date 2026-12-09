@@ -2537,6 +2537,25 @@ static void guard_refusal_keeps_the_last_recents(void)
     free(zeros);
 }
 
+// A frame the guard passes and cJSON refuses is named as the guard's refusals are: its type, its size, never its words.
+static void parse_failure_names_the_type(void)
+{
+    welcome();
+    const struct { const char *frame, *type; } cases[] = {
+        {"{\"t\":\"recents\",\"items\":[{\"id\":\"secret-id\",\"name\":\"Secret Name\"},]}", "recents"},
+        {"{\"t\":\"clock\",\"epochS\":tru}", "clock"},
+        {"{\"t\":\"agent\",\"id\":\"secret-id\",\"name\":\"Secret Name\",}", "other"},
+    };
+    for (unsigned i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        char *line = NULL;
+        CHECK(asprintf(&line, "W: frame did not parse: %s · %zu B", cases[i].type, strlen(cases[i].frame)) > 0);
+        log_clear();
+        feed(cases[i].frame);
+        CHECK(log_count == 1 && !strcmp(log_ring[0], line) && !strstr(log_ring[0], "ecret"));
+        free(line);
+    }
+}
+
 // ---- the Inbox mode: `screen`, `clock` and `recents` (CABLE_SCREEN_MODES; cable.md sections 1 and 2) ----
 
 // The first hello a fresh hello task sends to a host that is there, parsed. The caller deletes it.
@@ -2733,6 +2752,66 @@ static void recents_state_unknown_is_idle(void)
     CHECK(nev == 1 && evs[0].n1 == 5);
     for (int i = 0; i < 4; i++) CHECK(rec_talked[i].state == POD_TALKED_IDLE);
     CHECK(rec_talked[4].state == POD_TALKED_WORKING);
+}
+
+// The one line since log_clear, which carries none of the frame's ids, names or text.
+static const char *only_line(void)
+{
+    CHECK(log_count == 1 && !strstr(log_ring[0], "ecret"));
+    return log_ring[0];
+}
+
+// A dropped `clock` frame says which field failed, the first of epochS, offsetMin and h24, and nothing else.
+static void clock_drop_names_the_field(void)
+{
+    welcome();
+    static const struct { const char *fields, *line; } bad[] = {
+        {"\"epochS\":1796812920.5,\"offsetMin\":0,\"h24\":true", "clock dropped: epochS"},
+        {"\"epochS\":\"Secret\",\"offsetMin\":0,\"h24\":true", "clock dropped: epochS"},
+        {"\"offsetMin\":0,\"h24\":true", "clock dropped: epochS"},
+        {"\"epochS\":-1,\"offsetMin\":900,\"h24\":1", "clock dropped: epochS"},
+        {"\"epochS\":1796812920,\"offsetMin\":841,\"h24\":true", "clock dropped: offsetMin"},
+        {"\"epochS\":1796812920,\"h24\":true", "clock dropped: offsetMin"},
+        {"\"epochS\":1796812920,\"offsetMin\":0,\"h24\":\"Secret\"", "clock dropped: h24"},
+        {"\"epochS\":1796812920,\"offsetMin\":0", "clock dropped: h24"},
+    };
+    for (unsigned i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+        log_clear();
+        reset();
+        feedf("{\"t\":\"clock\",%s}", bad[i].fields);
+        CHECK(nev == 0 && !strcmp(only_line(), bad[i].line));
+    }
+    log_clear();
+    feed("{\"t\":\"clock\",\"epochS\":1796812920,\"offsetMin\":0,\"h24\":true}");
+    CHECK(log_count == 0);
+}
+
+// A `recents` frame that drops items counts them: what it kept and what it dropped (past 10 as well), never which.
+static void recents_drops_are_counted(void)
+{
+    welcome();
+    char *id48 = repeat("s", 48);
+    log_clear();
+    feedf("{\"t\":\"recents\",\"items\":[{\"name\":\"Secret Name\"},{\"id\":\"secret-1\",\"name\":\"Secret\"},{\"id\":\"%s\"}]}",
+          id48);
+    CHECK(rec_talked_n == 1 && !strcmp(only_line(), "recents: 1 kept · 2 dropped"));
+    free(id48);
+    char *s = NULL;
+    size_t len = 0;
+    FILE *f = open_memstream(&s, &len);
+    CHECK(f);
+    fputs("{\"t\":\"recents\",\"items\":[", f);
+    for (int i = 0; i < 12; i++) recents_item(f, i, "a1", "idle");
+    fputs("]}", f);
+    fclose(f);
+    log_clear();
+    feed(s);
+    free(s);
+    CHECK(rec_talked_n == POD_TALKED_MAX && !strcmp(only_line(), "recents: 10 kept · 2 dropped"));
+    log_clear();   // nothing dropped: no line
+    feed("{\"t\":\"recents\",\"items\":[{\"id\":\"a1\"}]}");
+    feed("{\"t\":\"recents\",\"items\":[]}");
+    CHECK(rec_talked_n == 0 && log_count == 0);
 }
 #else
 // The Max builds pro_cable.c with CABLE_SCREEN_MODES 0: its hello and settings are as before, and a `clock`, `recents` or
@@ -3012,6 +3091,7 @@ int main(void)
     needs_row_app_optional();
     guard_refusal_names_recents_and_tokens();
     guard_refusal_keeps_the_last_recents();
+    parse_failure_names_the_type();
 #if CABLE_SCREEN_MODES
     hello_says_clock_and_recents();
     settings_report_screen();
@@ -3020,6 +3100,8 @@ int main(void)
     clock_frame_reaches_the_model();
     recents_frame_reaches_the_model();
     recents_state_unknown_is_idle();
+    clock_drop_names_the_field();
+    recents_drops_are_counted();
 #else
     max_hello_has_no_clock_recents_or_screen();
 #endif
