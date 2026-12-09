@@ -938,7 +938,6 @@ esac
     this.groups.clear()
     // A daemon beside another shares its tmux server and its root: that one closes them.
     let left: string[] = []
-    let panesLeft: unknown = null
     if (!this.options.beside) {
       // Stopped first, its panes with it, so the sweep meets only what left the daemon's groups, seen before. Its panes'
       // pids are read first: tmux.close() below can no longer list them, and they must be gone before the root is (#5028).
@@ -949,15 +948,15 @@ esac
       // is removed, so nothing that names it writes into it as it goes.
       left = await endRootProcesses(this.root, this.seen, this.owned)
       // kill-server returns before its panes have exited, and a zsh among them writes its history into the root's home
-      // as it ends; the sweep ends only those that name the root or work in it. The root goes even when one is left.
-      panesLeft = await panesEnded(panes).then(() => null, (error: unknown) => error)
+      // as it ends; the sweep ends only those that name the root or work in it. The root goes even when one is left, and
+      // it is told with what the sweep left.
+      await panesEnded(panes).catch((error: unknown) => { left.push((error as Error).message) })
       await this.tmux.close()
       forgetTmux(this.tmux.socket)
       for (const pid of this.owned.keys()) forgetOwn(pid)
       this.owned.clear()
     }
     if (escaped) throw escaped
-    if (panesLeft) throw panesLeft
     if (left.length) throw new Error(`a daemon under test left processes that would not end (root ${this.root}): ${left.join('; ')}`)
   }
 }

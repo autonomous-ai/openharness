@@ -151,7 +151,9 @@ export async function panesEnded(pids: readonly number[]): Promise<void> {
   const deadline = Date.now() + PANES_END_MS
   while (pids.some(alive) && Date.now() < deadline) await sleep(50)
   const left = pids.filter(alive)
-  if (left.length) throw new Error(`tmux panes still running ${PANES_END_MS} ms after kill-server: pids ${left.join(', ')}`)
+  if (!left.length) return
+  const commands = commandLines(left)
+  throw new Error(`tmux panes still running ${PANES_END_MS} ms after kill-server: ${left.map((pid) => `pid ${pid} ${commands.get(pid) ?? ''}`.trim()).join('; ')}`)
 }
 
 /** kill-server on the server [tmux] reaches, returning once its panes' processes have ended (panesEnded): only then is
@@ -269,7 +271,7 @@ export class SpawnedRuns {
     await gone(3_000)
     // A tmux server daemonizes into a session of its own; it is found by the socket under the root. Its panes are
     // waited for, as the caller removes the root next and a zsh among them writes its history there (#5028).
-    const panes = await Promise.all(runs.map((run) => killTmuxServer(run.root).then(() => [], (error: Error) => [error.message])))
+    const panes = await Promise.all(runs.map((run) => killTmuxServer(run.root).then(() => [], (error: Error) => [`${run.label}: ${error.message}`])))
     return [...described(rows.filter((row) => alive(row.pid))), ...panes.flat()]
   }
 }

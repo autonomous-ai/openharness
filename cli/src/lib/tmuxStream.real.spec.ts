@@ -45,10 +45,11 @@ run('TmuxControlStream real tmux', () => {
   })
 
   afterAll(async () => {
-    // Its panes gone before the folder they write into is (#5028).
-    await killServer((...args) => tmux(args))
+    // Its panes gone before the folder they write into is (#5028). The folder goes even when one is left, then that fails.
+    const panes = await killServer((...args) => tmux(args)).then(() => null, (error: unknown) => error)
     vi.unstubAllEnvs()
     await rm(socketRoot, { recursive: true, force: true })
+    if (panes) throw panes
   })
 
   beforeEach(async () => {

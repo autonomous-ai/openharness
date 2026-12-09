@@ -124,6 +124,7 @@ describe.skipIf(!hasTmux)('real tmux test isolation', () => {
   // (ENOTEMPTY) or returns with the pane still running.
   it('removes the root only after its panes have exited, however long their shells take', async () => {
     const tmux = await isolatedTmux()
+    let closing = false
     const ready = join(tmux.root, 'home', 'ready')
     // Each signal once: the shell ignores the next hangup, and ends the sleep it was waiting on.
     const late = 'trap "" HUP TERM; kill $! 2>/dev/null; end=$(( $(date +%s) + 2 )); i=0; '
@@ -133,9 +134,12 @@ describe.skipIf(!hasTmux)('real tmux test isolation', () => {
         `late() { ${late}; }; trap late HUP TERM; : > '${ready}'; while :; do sleep 600 & wait $!; done`)
       const pane = Number(await tmux.run('display-message', '-p', '-t', 'late', '#{pane_pid}'))
       await vi.waitFor(() => expect(existsSync(ready)).toBe(true), { timeout: 10_000 })
+      closing = true
       await tmux.close()
       expect([alive(pane), existsSync(tmux.root)]).toEqual([false, false])
     } finally {
+      // Failed before its close: its server and the pane's endless loop are ended here, and the pane ends on its own.
+      if (!closing) await tmux.run('kill-server').catch(() => { /* gone */ })
       rmSync(tmux.root, { recursive: true, force: true, maxRetries: 40, retryDelay: 50 })
     }
   }, 20_000)

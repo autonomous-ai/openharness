@@ -20,9 +20,10 @@ real('Codex startup recovery in an isolated real tmux server', () => {
   const dirs: string[] = []
   const tmux = async (...args: string[]) => (await exec(tmuxBin, ['-L', socket, '-f', '/dev/null', ...args], { timeout: 3000 })).stdout.trim()
   afterEach(async () => {
-    // Its panes gone before the folders they write into are (#5028).
-    await killServer(tmux)
+    // Its panes gone before the folders they write into are (#5028). The folders go even when one is left, then that fails.
+    const panes = await killServer(tmux).then(() => null, (error: unknown) => error)
     for (const dir of dirs.splice(0)) await rm(dir, { recursive: true, force: true })
+    if (panes) throw panes
   })
 
   async function eventually(check: () => Promise<boolean>, ms = 12_000) {
