@@ -8,7 +8,8 @@
 //   apps' screens: tabs:switch, tabs:notices:switch, apps, apps:harness, apps:noicon, apps:nowindow, agent:chatgpt:seeit (apps_fixture), and the Needs you
 //   rows (needs_fixture): need:short|long|long:mid|long:end|one|answerin|pane|proceed|line|offline|again|sending|reply (the card over fw),
 //   inbox:needs, agent:fw:need, agent:be:needs (another room, the band), tabs:needs (Home on tab 0, the band), tabs:notices:needs, and a recap screen
-//   with the rows and the band: recap:<id>[:<suffix>]:need (recap:desk:short:need, recap:desk:long:need, recap:desk:long:mid:need). The demo is the
+//   with the rows and the band: recap:<id>[:<suffix>]:need (recap:desk:short:need, recap:desk:long:need, recap:desk:long:mid:need), and the Needs
+//   mode's empty screen: needs:calm:standby|standby:h12|ripple|orbit|orbit:0|ripple:nocable|orbit:openapp (calm_screen). The demo is the
 //   HTML mockup's: the same agents, tabs and times. `--skin pets` is accepted and ignored (Pets is the only interface).
 #include <stdio.h>
 #include <stdlib.h>
@@ -337,6 +338,39 @@ static bool need_screen(const char *screen)
     return true;
 }
 
+// needs:calm:<scene>: the Needs mode's empty screen over the demo (fw, ota, be, web and cur work; cli asks), the wall at 10:42 on Wed 9 Dec
+// in 24-hour time, set at 0 ms. standby:h12 is 17:42 in Vietnam in 12-hour time ("5:42"); orbit:0 has nobody working; ripple:nocable and
+// orbit:openapp are unlinked with pro_cable's hint (no USB host; a host no daemon answers).
+static bool calm_screen(const char *screen)
+{
+    static const struct { const char *name; pod_calm_t calm; } SCENES[] = {
+        {"standby", POD_CALM_STANDBY}, {"standby:h12", POD_CALM_STANDBY}, {"ripple", POD_CALM_RIPPLE}, {"orbit", POD_CALM_ORBIT},
+        {"orbit:0", POD_CALM_ORBIT}, {"ripple:nocable", POD_CALM_RIPPLE}, {"orbit:openapp", POD_CALM_ORBIT},
+    };
+    const char *scene = screen + 11;
+    size_t i = 0;
+    while (i < sizeof SCENES / sizeof SCENES[0] && strcmp(scene, SCENES[i].name)) i++;
+    if (i == sizeof SCENES / sizeof SCENES[0]) return false;
+    N.calm = SCENES[i].calm;
+    const bool h12 = !strcmp(scene, "standby:h12");
+    pod_model_wall(&M, 1796812920u, h12 ? 420 : 0, !h12, 0);
+    if (!strcmp(scene, "orbit:0")) {
+        pod_model_question_close(&M, "cli");
+        for (unsigned k = 0; k < sizeof AGENTS / sizeof AGENTS[0]; k++) pod_model_turn(&M, AGENTS[k].id, "done", NULL, 0, T0);
+    }
+    if (strstr(scene, ":nocable") || strstr(scene, ":openapp")) {
+        pod_model_link(&M, false);
+        M.hint = strstr(scene, ":nocable") ? POD_HINT_NO_COMPUTER : POD_HINT_OPEN_APP;
+    }
+    return true;
+}
+static bool s_calm;   // a needs:calm screen: the view is drawn directly (B8 brings the Needs mode's dispatch to pod_render)
+static void render(uint32_t now)
+{
+    if (s_calm) ph_needs_calm(&F, &N, &M, now);
+    else pod_render(&F, &N, &M, now);
+}
+
 // --spec <out.json>: every run of the finished scene and every hit rect, for the design-spec export (dev only).
 // Run kinds 1..5 are pro_canvas.c's private PRO_TEXT / PRO_RECT / PRO_IMAGE / PRO_RECT_AA / PRO_RECT_AA_STROKE; 16..19 are pod_draw.h's. Colours are RGB565
 // (the scene's own) expanded to 8 bits per channel; build.py recovers the original hex from the C(0x...) sources.
@@ -464,8 +498,11 @@ int main(int argc, char **argv)
         snprintf(((pod_unread_t *)pod_model_unread_find(&M, "be"))->text, POD_UNREAD_TEXT, "Đã sửa lỗi đồng bộ cáp. Mọi bài kiểm thử đều xanh trên máy chủ và thiết bị.");
         snprintf(((pod_unread_t *)pod_model_unread_find(&M, "ota"))->text, POD_UNREAD_TEXT, "Đã nạp mặt mới cho núm xoay, kênh cập nhật không đổi và mọi thứ vẫn chạy ổn định như trước đó.");
     }
-    if (strstr(screen, "need")) needs_fixture();   // only the screens that read it: the older goldens keep needs off
-    if (!strncmp(screen, "need:", 5)) {
+    s_calm = !strncmp(screen, "needs:calm:", 11);
+    if (strstr(screen, "need") && !s_calm) needs_fixture();   // only the screens that read it: the older goldens keep needs off; nothing waits on a calm one
+    if (s_calm) {
+        if (!calm_screen(screen)) { fprintf(stderr, "unknown screen: %s\n", screen); return 2; }
+    } else if (!strncmp(screen, "need:", 5)) {
         if (!need_screen(screen)) { fprintf(stderr, "unknown screen: %s\n", screen); return 2; }
     } else if (!strcmp(screen, "tabs:switch") || !strcmp(screen, "tabs:notices:switch") || !strncmp(screen, "apps", 4) || !strcmp(screen, "agent:chatgpt:seeit")) {   // before the tabs and agent branches
         apps_fixture(screen);
@@ -548,7 +585,7 @@ int main(int argc, char **argv)
     if (ota_pct != -1) {
         ph_view_ota(&F, "0.1.1", "0.1.2", ota_pct < 0 ? 100 : ota_pct, ota_pct == -2);
     } else {
-        pod_render(&F, &N, &M, now);
+        render(now);
     }
     overlay(banner, toast, now);   // the glue draws it after pod_render, and only while the entry is unread (pod_glue.c)
     if (notice) {   // the glue's pill (pod_glue.c pod_ui_render), repeated here: this tool does not link the glue
@@ -571,7 +608,7 @@ int main(int argc, char **argv)
         for (int i = 0; i < REPS; i++) {
             clock_gettime(CLOCK_MONOTONIC, &a);
             ht_scene_clear(&S, ht_rgb(0xffffffu));
-            pod_render(&F, &N, &M, now);
+            render(now);
             overlay(banner, toast, now);   // the glue draws it after pod_render: time it too
             clock_gettime(CLOCK_MONOTONIC, &b);
             build += (double)(b.tv_sec - a.tv_sec) * 1e6 + (double)(b.tv_nsec - a.tv_nsec) / 1e3;

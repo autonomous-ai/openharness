@@ -518,8 +518,8 @@ static void views_test_needs_calm(void)
         else CHECK(text_runs() == 4);
         CHECK(!text_run("All clear"));
     }
-    pod_model_link(&CM, true);
-    calm_at(0); CHECK(text_run("4 working") && no_text_has("Check") && no_text_has("Open"));
+    pod_model_link(&CM, true);   // the drop closed a1's question, so a1 works on: five now
+    calm_at(0); CHECK(pod_home_working(&CM) == 5 && text_run("5 working") && no_text_has("Check") && no_text_has("Open"));
 
     // ripple_and_orbit_say_all_clear: Ripple's rings (3 px, #8e8e93 mixed over black, at most 460 across, centred at y 320), the core and its
     // check, "All clear" in ph_sb_48 at y 556..616; no count, no time
@@ -595,7 +595,7 @@ static void views_test_needs_calm(void)
             pod_model_link(&CM, true);
             calm_at(1234);
             CHECK(text_run("All clear") && no_text_has("Check") && no_text_has("Open"));
-            if (scene) CHECK(orbit_dots(NULL) == 4 && text_run("4") && text_run("working"));
+            if (scene) CHECK(orbit_dots(NULL) == 5 && text_run("5") && text_run("working"));   // a1's question closed with the drop: it works on
         }
     // an unlinked Orbit holds still: it wakes once a second, not on the beat
     calm_model(POD_CALM_ORBIT);

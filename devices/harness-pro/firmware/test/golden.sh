@@ -39,7 +39,8 @@ screens=(tabs tabs:bell tabs:mock tabs:0+2 tabs:2+2 tabs:long tabs:9 tabs:linkdo
  tabs:switch tabs:notices:switch apps apps:harness apps:noicon apps:nowindow agent:chatgpt:seeit
  need:short need:long need:long:mid need:long:end need:one need:answerin need:pane need:proceed need:line need:offline need:again need:sending need:reply
  inbox:needs agent:fw:need agent:be:needs tabs:needs tabs:notices:needs
- recap:desk:short:need recap:desk:long:need recap:desk:long:mid:need)
+ recap:desk:short:need recap:desk:long:need recap:desk:long:mid:need
+ needs:calm:standby needs:calm:standby:h12 needs:calm:ripple needs:calm:orbit needs:calm:orbit:0 needs:calm:ripple:nocable needs:calm:orbit:openapp)
 for s in "${screens[@]}"; do
     for now in 0 600 1234 2500 5000; do
         "$out/pod_render" "$s" "$out/r.ppm" "$now" >/dev/null

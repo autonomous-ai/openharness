@@ -29,6 +29,12 @@ enum { PH_HOME_BG = 0x151413,
 
 // Home's equaliser: four 8 px bars 5 px apart (47 wide) in a 36 px box at (x, y), PH_ROOM_GREEN, a triangle wave between 40 % and 100 %, 900 ms.
 void ph_working_mark_big(ht_scene_t *, int x, int y, uint32_t now_ms);
+// The small equaliser (Home's "N working" pill, StandBy's working line): four 5 px bars 9 px apart (32 wide), 30..100 % of 22 px, their feet
+// on y `bottom`, in rgb, a triangle wave over 1 s (ph_overview.c).
+void ph_working_mark(ht_scene_t *, int x, int bottom, unsigned rgb, uint32_t now_ms);
+// The first screen's hint while unlinked (pro_cable's): "Check the USB cable." or "Open Harness on your computer.", NULL for POD_HINT_NONE.
+// The Pets wordmark and the Needs mode's calm screens both draw it (ph_overview.c).
+const char *ph_link_hint_line(pod_link_hint_t);
 // The room's name: centred on y PH_NAME_CY, PH_NAME_CY_BAND (20 px lower, clear of it) while the Needs you band shows. The band (mockup
 // pro-needs-pending-v1 option 3): x PH_BAND_X, PH_BAND_W wide, PH_BAND_H tall from the top edge.
 enum { PH_NAME_CY = 46, PH_NAME_CY_BAND = 66, PH_BAND_X = 235, PH_BAND_W = 250, PH_BAND_H = 44 };
@@ -155,6 +161,31 @@ void ph_need_letter(ht_scene_t *, int top, int window, const char *text, const h
 // ph_talk_scene for the kept engine and name alone.
 void ph_view_need(pod_out_frame_t *, const pod_nav_t *, pod_model_t *, uint32_t now_ms);
 uint32_t ph_need_next_ms(const pod_nav_t *, const pod_model_t *, uint32_t now_ms);   // the scene's while replying, else 60000
+
+// ---- The Needs mode's calm screen (ph_needs_calm.c): nothing waits ----
+// The date's face (cut to "Wed 9 Dec"'s characters) and Orbit's count (digits); gen_fonts.py bakes them (D16).
+extern const ht_pro_font_t ph_sb_30, ph_num_96;
+// The scene nav->calm names, on black (PH_AGENT_BG), no hits (spec "Nothing waits", mockup v7):
+// - StandBy: the wall clock (pod_clock_hhmm) in ph_num_230, white, centred on x 360 with its digits centred on y 270 (in 140..400), the colon
+//   its own run, 13 px up, mixed 100 % -> 25 % -> 100 % over black every 2 s; the date (pod_clock_date) in ph_sb_30 #8e8e93 on y 442; then the small
+//   equaliser (PH_ROOM_GREEN) and "N working" (pod_home_working) in ph_rg_28 #d1d1d6, the pair centred on x 360 and y 516.
+// - Ripple: three 3 px rings (pod_arc) centred on (360, 320), each growing 0.3 -> 1.0 of 460 px across (eased out) over 4.8 s, started 0, 1.6
+//   and 3.2 s apart, their #8e8e93 mixed over black from 0 up to 90 % at 15 % of the cycle and back to 0 (a ring at 0 is not drawn); over them
+//   a #2c2c2e core 140 px across scaled 0.94 -> 1.04 -> 0.94 over 4.8 s and a #d1d1d6 check 70 px across (ph_check); "All clear" in ph_sb_48
+//   white on y 586 (v7's box at y 556).
+// - Orbit: 2 px rings 400 (#2c2c2e) and 260 (#1c1c1e) across centred on (360, 300); a dot per working agent (model order) in its engine's
+//   colour (ph_engine_tint's first), 22, 18, 20, 16 px across in turn, evenly spaced on the outer ring and going round clockwise once in 24 s
+//   from 12 o'clock; the count in ph_num_96 white (baseline y 296) over "working" in ph_sb_26 #8e8e93 (y 330); "All clear" as Ripple's.
+// Unlinked (D22c, D23), nothing that may be untrue: Ripple and Orbit draw ph_link_hint_line in ph_rg_28 PH_MUTED on y 586 in place of
+// "All clear" (nothing there without a hint), Orbit only its two rings besides; StandBy keeps the time and date and draws the hint on y 516 in
+// place of the equaliser and "N working". The next frame after the link is back draws them all again.
+void ph_needs_calm(pod_out_frame_t *, const pod_nav_t *, pod_model_t *, uint32_t now_ms);
+// Ms to the scene's next change: the 66 ms beat (POD_PH_ANIM_MS) while something moves, 1000 for an Orbit with no dot (unlinked, or nobody
+// working), which holds still.
+uint32_t ph_needs_calm_next_ms(const pod_nav_t *, const pod_model_t *, uint32_t now_ms);
+// v7's check (checkSvg: M5 12.5 l4.5 4.5 L19 7.5 in a 24-unit box, a 2.8-unit stroke, round caps and join), `size` px across, centred on
+// (cx, cy), in rgb: four triangles and three dots. 7 runs.
+void ph_check(ht_scene_t *, int cx, int cy, int size, unsigned rgb);
 
 // ---- The notice toast (ph_toast.c) ----
 // The toast for unread entry `u` over whatever the frame holds (call it last, as the glue draws it): see the file's header. shown_ms: when it appeared; it

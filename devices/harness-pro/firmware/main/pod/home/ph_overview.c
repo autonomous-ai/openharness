@@ -266,6 +266,11 @@ enum { BR_BG = 0x0E1B2C, BR_INK = 0xF2F7FC, BR_LIGHT = 0x9CC6FF, BR_TRACK = 0x1B
        BR_BASE = 373, BR_SPACE_X100 = 168, BR_SHINE_MS = 2400, BR_SLIDE_MS = 1400,
        BR_BAR_X = 260, BR_BAR_Y = 430, BR_BAR_W = 200, BR_BAR_H = 6, BR_PILL_W = 70, BR_HINT_Y = 490 };
 
+const char *ph_link_hint_line(pod_link_hint_t hint)
+{
+    return hint == POD_HINT_NO_COMPUTER ? "Check the USB cable." : hint == POD_HINT_OPEN_APP ? "Open Harness on your computer." : NULL;
+}
+
 // Each letter is its own text run in one solid colour, so a frame damages only the letters whose colour changed plus the pill's old and new
 // place. The band is the mockup's gradient: 3x the word wide, the highlight at its middle, easing back to the ink over a tenth of it each side
 // (0.3 word widths), its centre running linearly from -0.5 to 2.5 word widths every 2.4 s (left to right). The 100deg slant is dropped.
@@ -293,8 +298,7 @@ static void wordmark(ht_scene_t *s, bool moving, pod_link_hint_t hint, uint32_t 
     const int px = -BR_PILL_W + (BR_BAR_W + BR_PILL_W) * e / 1000;
     const int a = px < 0 ? 0 : px, b = px + BR_PILL_W > BR_BAR_W ? BR_BAR_W : px + BR_PILL_W;
     if (b > a) ht_pro_rect_aa(s, BR_BAR_X + a, BR_BAR_Y, b - a, BR_BAR_H, b - a >= 6 ? 3 : (b - a) / 2, C(BR_PILL));
-    const char *line = hint == POD_HINT_NO_COMPUTER ? "Check the USB cable."
-                     : hint == POD_HINT_OPEN_APP ? "Open Harness on your computer." : NULL;
+    const char *line = ph_link_hint_line(hint);
     if (!line) return;
     const int tw = ht_pro_width(&ph_rg_28, line);
     ph_text(s, (POD_W - tw) / 2, BR_HINT_Y, tw + 2, &ph_rg_28, PH_MUTED, line);
@@ -312,18 +316,24 @@ static bool slot_logo(ht_scene_t *s, int x, int y, const char *engine, unsigned 
     return pod_logo_draw_faded(s, x, y, LOGO, engine, opacity) || pod_logo_draw_faded(s, x + (LOGO - 44) / 2, y + (LOGO - 44) / 2, 44, engine, opacity);
 }
 
+// Four bars, 5 px wide 4 px apart, 30..100 % of 22 px, anchored at the bottom.
+void ph_working_mark(ht_scene_t *s, int x, int bottom, unsigned rgb, uint32_t now_ms)
+{
+    static const int phase[4] = {0, -300, -600, -150};
+    for (int i = 0; i < 4; i++) {
+        int h = 22 * (30 + 70 * tri((uint32_t)((int)(now_ms % 1000u) + phase[i] + 1000), 1000) / 100) / 100;
+        ht_pro_rect(s, x + i * 9, bottom - h, 5, h, 2, C(rgb));
+    }
+}
+
 // One status pill at (x, y): fill (black 28 % over the card), a mark (equaliser, dot or none), the text. Returns its width.
 static int pill(ht_scene_t *s, int x, int y, unsigned fill, int kind, unsigned ink, const char *text, uint32_t now_ms)
 {
     const int mark = kind == 1 ? 32 : kind == 2 ? 11 : 0, tw = ht_pro_width(&ph_sb_22, text), w = PILL_PAD * 2 + (mark ? mark + 10 : 0) + tw;
     ht_pro_rect_aa(s, x, y, w, PILL_H, PILL_H / 2, C(fill));
     int tx = x + PILL_PAD;
-    if (kind == 1) {   // four bars, 5 px wide 4 px apart, 30..100 % of 22 px, anchored at the bottom
-        static const int phase[4] = {0, -300, -600, -150};
-        for (int i = 0; i < 4; i++) {
-            int h = 22 * (30 + 70 * tri((uint32_t)((int)(now_ms % 1000u) + phase[i] + 1000), 1000) / 100) / 100;
-            ht_pro_rect(s, tx + i * 9, y + PILL_H / 2 + 11 - h, 5, h, 2, C(ink));
-        }
+    if (kind == 1) {
+        ph_working_mark(s, tx, y + PILL_H / 2 + 11, ink, now_ms);
     } else if (kind == 2) {   // a dot that pulses between 25 and 100 %
         ht_pro_rect_aa(s, tx, y + PILL_H / 2 - 5, 11, 11, 5, C(ph_mix(ink, fill, 25 + 75 * (unsigned)tri(now_ms, 1200) / 100)));
     }

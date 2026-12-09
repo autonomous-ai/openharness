@@ -41,6 +41,7 @@ idf_component_register(
         "pod/home/ph_inbox.c"
         "pod/home/ph_need.c"
         "pod/home/ph_need_text.c"
+        "pod/home/ph_needs_calm.c"
         "pod/home/ph_ota.c"
         "pod/home/ph_overview.c"
         "pod/home/ph_recap.c"
