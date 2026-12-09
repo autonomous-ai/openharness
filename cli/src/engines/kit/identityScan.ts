@@ -1,5 +1,5 @@
 /** Bounded native evidence. An unfinished lookup cannot prove that a conversation is unique. */
-import { constants, opendirSync, type Dir, type Dirent, type Stats } from 'node:fs'
+import { constants, opendirSync, type BigIntStats, type Dir, type Dirent, type Stats } from 'node:fs'
 import { open, opendir } from 'node:fs/promises'
 
 export class IdentityReadUnavailable extends Error {
@@ -233,6 +233,13 @@ export const RACY_WINDOW_MS = 2_000
  *  so the stamp changes, assuming the filesystem's clock lags this machine's by no more than the window. An mtime
  *  ahead of the clock (skew on a network drive) is inside the window. */
 export const outsideRacyWindow = (mtimeMs: number, stampedAt: number): boolean => stampedAt - mtimeMs >= RACY_WINDOW_MS
+/** The millisecond a bigint stat's mtime gives the racy window (#4924), rounded up: a truncated mtime reads up to
+ *  1 ms older and would leave the window early, missing an entry added in that millisecond. BigInt division
+ *  truncates toward zero, so a positive remainder rounds up for every sign. */
+export const mtimeMsUp = (info: Pick<BigIntStats, 'mtimeNs'>): number => {
+  const ms = info.mtimeNs / 1_000_000n
+  return Number(info.mtimeNs % 1_000_000n > 0n ? ms + 1n : ms)
+}
 
 /** True when the folder still lists `names`. Under the one rule a stamp outside the racy window proves it without
  *  opening the folder, the steady state; otherwise the folder is listed again. `mtimeMs` is null when the stamp saw
