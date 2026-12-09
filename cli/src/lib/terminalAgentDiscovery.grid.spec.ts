@@ -1,7 +1,9 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { delimiter } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ProcessRow } from './processTable.js'
 import type { TerminalBackend } from './terminalBackend.js'
 import type { TerminalRootObservation, TerminalRuntimeRef } from './terminalTypes.js'
+import { SYSTEM_FOLDERS } from '../testing/testPath.js'
 
 /**
  * The grid an agent is on has to ride the LIVE discovery path, exactly like `gateway` before it.
@@ -46,8 +48,12 @@ function probeOne(rows: ProcessRow[] | null) {
 }
 
 beforeEach(() => {
+  // The engine lookup reads PATH: never the worker's, whose folders decide what engineBin.ts covers (#4983).
+  // It runs the real ps or lsof by name: the system's folders, which hold them and no engine.
+  vi.stubEnv('PATH', SYSTEM_FOLDERS.join(delimiter))
   processRows.mockReset()
 })
+afterEach(() => { vi.unstubAllEnvs() })
 
 describe('grid assignment on the live terminal discovery path', () => {
   it("reports the grid a Codex's command line names, in every pane, and none for an engine whose grid is in no command line", async () => {
