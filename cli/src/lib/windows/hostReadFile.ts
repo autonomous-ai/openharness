@@ -39,9 +39,9 @@ const CODE = /^(ERROR_[A-Z_]+|\d+)$/
 const defaultRun: HostRun = (file, args, options) => spawnSync(file, args, { ...options, stdio: ['ignore', 'pipe', 'ignore'] })
 
 /**
- * This account's installed host, as callerPane.ts finds it; never one the command's environment names. The home is
- * the user database's, not `HOME`, and `HARNESS_PTY_BIN` is not read: a host the command chose could answer with any
- * bytes it likes.
+ * This account's installed host, the one `harness send` and callerPane.ts run; never one the command's environment
+ * names. The home is the user database's, not `HOME`, and `HARNESS_PTY_BIN` is not read: a host the command chose could
+ * answer with any bytes it likes.
  */
 export function installedPtyHost(runtimeDir: string = harnessPath('runtime', userInfo().homedir)): string | null {
   return ptyHostBinary({ env: {}, runtimeDir })

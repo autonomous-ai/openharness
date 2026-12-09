@@ -19,9 +19,9 @@ import { existsSync, readlinkSync } from 'node:fs'
 import { userInfo } from 'node:os'
 import { basename, join, win32 } from 'node:path'
 import { harnessPath } from '../config/harnessHome.js'
-import { ptyHostBinary } from './ptyHost/launch.js'
 import type { ProcessRow } from './processTable.js'
 import { managedTmuxPath, tmuxInstallDirectories } from './tmuxOnPath.js'
+import { installedPtyHost } from './windows/hostReadFile.js'
 import { windowsProcessRows } from './windows/processTable.js'
 
 export interface Process { pid: number; command: string }
@@ -44,9 +44,7 @@ interface RunningPane { pane?: string; refused?: string; ancestors?: number[] }
 
 /** The process table, from the PTY host this account installed: never one a command names (`HARNESS_PTY_BIN`, or a data folder
  *  in its environment), which could answer with any parents it likes. As `ps` and tmux are never run from PATH. */
-const readWindowsProcesses = (): Promise<ProcessRow[] | null> => windowsProcessRows(null, {
-  binary: () => ptyHostBinary({ env: {}, runtimeDir: harnessPath('runtime', accountHome()) }),
-})
+const readWindowsProcesses = (): Promise<ProcessRow[] | null> => windowsProcessRows(null, { binary: () => installedPtyHost() })
 
 /** When a process started, from its `w:<FILETIME>` marker (pty/src/ps.rs), or null when it does not say. */
 const started = (row: ProcessRow): bigint | null => {
