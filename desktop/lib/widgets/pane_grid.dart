@@ -2766,9 +2766,6 @@ class _PaneFileDropState extends State<PaneFileDrop> {
         .showSnackBar(SnackBar(content: Text(message)));
   }
 
-  static String _mb(int bytes) =>
-      '${(bytes / (1024 * 1024)).toStringAsFixed(0)} MB';
-
   /// Reads just enough of the file to sniff its format (see [looksLikeImage]) without loading a
   /// large drop fully into memory before deciding which ceiling even applies to it.
   Future<Uint8List> _peekHead(DropItem item, int maxBytes) async {
@@ -2886,9 +2883,7 @@ class _PaneFileDropState extends State<PaneFileDrop> {
       return;
     }
     if (png.length > terminalLocalImagePasteMaxPayloadBytes) {
-      _toast(
-        '${item.name} is larger than ${_mb(terminalLocalImagePasteMaxPayloadBytes)}',
-      );
+      _toast(tooLargeToSend(item.name, terminalLocalImagePasteMaxPayloadBytes));
       return;
     }
     await session.pasteImage(png);
@@ -2931,9 +2926,7 @@ class _PaneFileDropState extends State<PaneFileDrop> {
     }
     if (!_canDeliver(session, streamId)) return;
     if (bytes.length > terminalLocalPasteFileMaxPayloadBytes) {
-      _toast(
-        '${item.name} is larger than ${_mb(terminalLocalPasteFileMaxPayloadBytes)}',
-      );
+      _toast(tooLargeToSend(item.name, terminalLocalPasteFileMaxPayloadBytes));
       return;
     }
     await session.pasteFile(item.name, bytes);

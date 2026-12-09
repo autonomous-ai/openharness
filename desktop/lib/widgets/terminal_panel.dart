@@ -143,6 +143,11 @@ TerminalNotice terminalNotice({
   dimsScreen: dimsScreen,
 );
 
+/// What a person is told of [what] over the [limit] bytes it goes up in,
+/// dropped on a pane (`PaneFileDrop`) or pasted into it alike.
+String tooLargeToSend(String what, int limit) =>
+    '$what is larger than ${(limit / (1024 * 1024)).toStringAsFixed(0)} MB';
+
 /// A browser on a phone or tablet, typing through its on-screen keyboard.
 /// Those keyboards send no Backspace key, so the terminal detects deletes in
 /// its input buffer instead ([TerminalView.deleteDetection]).
@@ -1940,6 +1945,23 @@ class _TerminalPanelState extends State<TerminalPanel>
           );
         }
         return;
+      }
+      // A guest's image has no other way to the owner's agent: say why this
+      // one did not go, as a drop does.
+      if (guest &&
+          mounted &&
+          imageBytes != null &&
+          imageBytes.length > terminalLocalImagePasteMaxPayloadBytes) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          SnackBar(
+            content: Text(
+              tooLargeToSend(
+                'The image',
+                terminalLocalImagePasteMaxPayloadBytes,
+              ),
+            ),
+          ),
+        );
       }
     }
     if (guest) return;
