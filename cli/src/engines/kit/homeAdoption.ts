@@ -139,12 +139,8 @@ function parse(text: string, previous: string | null): RecordValue {
   }
   return value
 }
-function names(directory: string, check: Check, confirmations = false): string[] | null {
-  check()
-  let info: BigIntStats
-  try { info = lstatSync(directory, { bigint: true }) }
-  catch (error) { if (missing(error)) return null; throw unavailable('could not inspect its directory') }
-  inspect(directory, info, true, check.roots)
+/** One listing of a journal folder by its path, bounded, of the names a journal folder may hold: sorted. */
+function list(directory: string, check: Check, confirmations: boolean): string[] {
   const dir = opendirSync(directory)
   const result: string[] = []
   try {
@@ -155,27 +151,39 @@ function names(directory: string, check: Check, confirmations = false): string[]
       if (result.length >= MAX_RECORDS * 2 + 1) throw unavailable('exceeded its entry limit')
       if (confirmations ? !/^\d{3}\.committed$/.test(entry.name)
         : entry.name !== '.staging' && !/^\d{3}\.json$/.test(entry.name)) throw unavailable('contains an unknown entry')
-      if (entry.name === '.staging') {
-        const staging = join(directory, entry.name)
-        inspect(staging, lstatSync(staging, { bigint: true }), true, check.roots)
-      }
       result.push(entry.name)
     }
-    // Directory iterators have no public descriptor in Node. Validate every possible numbered
-    // slot directly, so an iterator redirected to an older copied directory cannot hide a tail.
-    const suffix = confirmations ? '.committed' : '.json'
-    for (let index = 0; index < MAX_RECORDS; index++) {
-      check()
-      const name = String(index).padStart(3, '0') + suffix
-      let present = true
-      try { present = lstatSync(join(directory, name), { bigint: true, throwIfNoEntry: false }) !== undefined }
-      catch (error) { if (missing(error)) present = false; else throw unavailable('could not inspect a numbered entry') }
-      if (present !== result.includes(name)) throw unavailable('changed its numbered entry pool')
-    }
   } finally { dir.closeSync() }
+  return result.sort()
+}
+function names(directory: string, check: Check, confirmations = false): string[] | null {
+  check()
+  let info: BigIntStats
+  try { info = lstatSync(directory, { bigint: true }) }
+  catch (error) { if (missing(error)) return null; throw unavailable('could not inspect its directory') }
+  inspect(directory, info, true, check.roots)
+  const result = list(directory, check, confirmations)
+  if (result.includes('.staging')) {
+    const staging = join(directory, '.staging')
+    inspect(staging, lstatSync(staging, { bigint: true }), true, check.roots)
+  }
+  // Directory iterators have no public descriptor in Node: one that an ancestor swapped during its opening redirected to
+  // an older copy could hide a tail. A hidden tail starts at the first numbered slot the listing lacks, as writers fill
+  // the slots in order and nothing removes one: the path's own lookup of that slot must find nothing. Confirmations start
+  // at 001, as the first record's is the marker beside the folder. A redirect held over that lookup still holds at the
+  // stamp, which then sees the copy, or has ended: so a second listing by the path, after the stamp, must name the same
+  // entries. These replaced an lstat of each of the 128 numbered slots: 512 of a 3-record read's 550 lstats (#4927).
+  const slot = (index: number) => String(index).padStart(3, '0') + (confirmations ? '.committed' : '.json')
+  let next = confirmations ? 1 : 0
+  while (result.includes(slot(next))) next++
+  let tail: BigIntStats | undefined
+  try { tail = lstatSync(join(directory, slot(next)), { bigint: true, throwIfNoEntry: false }) }
+  catch { throw unavailable('could not inspect a numbered entry') }
+  if (tail) throw unavailable('changed its numbered entry pool')
   const after = lstatSync(directory, { bigint: true })
   if (stamp(after) !== stamp(info)) throw unavailable('changed its directory during enumeration')
-  return result.sort()
+  if (list(directory, check, confirmations).join('/') !== result.join('/')) throw unavailable('changed its numbered entry pool')
+  return result
 }
 function state(file: string, operation: () => void, recover = false): State {
   // A read resolves the Windows state roots once, for every entry it checks (36 realpaths of a 3-record read were 24 of

@@ -251,21 +251,26 @@ describe('durable monotone home adoption', () => {
   })
 
   it.each(['replacement', 'removal'] as const)('retains a completely observed baseline across a deadline hold and %s', change => {
-    let probes = 0
+    let listings = 0
     vi.mocked(fs.linkSync).mockImplementation((from, to) => {
       if (String(to) === record(0)) actual.writeFileSync(file, '{"codex":["/competitor"]}', { mode: 0o600 })
       return actual.linkSync(from, to)
     })
-    vi.mocked(fs.lstatSync).mockImplementation(((path, options) => {
-      // Let the final complete read return B, then exhaust the next rebase before B is imported.
-      if (String(path) === record(127) && ++probes === 2) clock.remaining = 1
-      return actual.lstatSync(path, options)
-    }) as typeof fs.lstatSync)
+    vi.mocked(fs.opendirSync).mockImplementation((path, options) => {
+      const dir = actual.opendirSync(path, options)
+      // Let the final complete read return B, then exhaust the next rebase before B is imported: the fourth listing of
+      // the journal is the last of that read's final pass.
+      if (String(path) === file + '.adoptions' && ++listings === 4) {
+        const close = dir.closeSync.bind(dir)
+        dir.closeSync = () => { close(); clock.remaining = 1 }
+      }
+      return dir
+    })
     expect(() => adopter.adopt(add('/requested'))).toThrow('work deadline')
     expect(adopter.observations()).toEqual({ homes: add('/requested', '/competitor'), legacyRequired: true, exhausted: false })
     expect(actual.existsSync(record(1))).toBe(false)
     clock.remaining = Infinity
-    vi.mocked(fs.lstatSync).mockImplementation(actual.lstatSync)
+    vi.mocked(fs.opendirSync).mockImplementation(actual.opendirSync)
     if (change === 'removal') {
       actual.unlinkSync(file)
       expect(() => adopter.adopt(add('/requested'))).toThrow('missing its observed legacy catalog')
@@ -308,18 +313,58 @@ describe('durable monotone home adoption', () => {
     expect(redirected).toBe(true)
   })
 
+  // The redirect starts after a folder's first lookup and holds over its first listing and the lookup of the slot after
+  // it, then ends: right after that lookup (the 128-slot probe saw the second hidden record then), or just before the
+  // stamp. Only the second listing, after the stamp, sees the real folder.
+  it.each(['the lookup of its next numbered slot', 'its stamp'] as const)
+    ('holds an ancestor redirected from a folder\'s first lookup until %s, hiding two records', until => {
+      adopter.adopt(add('/saved'))
+      const old = join(root, 'old-data'), current = join(root, 'data'), aside = join(root, 'aside')
+      actual.cpSync(current, old, { recursive: true })
+      adopter.adopt(add('/second')); adopter.adopt(add('/third'))
+      const folders = [file + '.adoptions', file + '.confirmations'], next = [record(1), seal(1)]
+      let lookups = 0, redirected = false, redirects = 0
+      const back = () => { if (redirected) { actual.unlinkSync(current); actual.renameSync(aside, current); redirected = false } }
+      vi.mocked(fs.lstatSync).mockImplementation(((path, options) => {
+        // A folder's lookups alternate: the first of its pass, then its stamp.
+        const folder = folders.includes(String(path)), first = folder && ++lookups % 2 === 1
+        if (folder && !first && until === 'its stamp') back()
+        const info = actual.lstatSync(path, options)
+        if (first) { actual.renameSync(current, aside); actual.symlinkSync(old, current); redirected = true; redirects++ }
+        if (next.includes(String(path)) && until !== 'its stamp') back()
+        return info
+      }) as typeof fs.lstatSync)
+      try { expect(() => readAdoptedHomes(file)).toThrow('numbered entry pool') }
+      finally { back() }
+      expect(redirects).toBeGreaterThan(0)
+    })
+
   it('holds an addition after its next slot was inspected during the final numbered pass', () => {
     adopter.adopt(add('/saved'))
     let probes = 0, appended = false
     vi.mocked(fs.lstatSync).mockImplementation(((path, options) => {
-      if (String(path) === record(127) && ++probes === 2) {
+      // The next slot is 001: the read looks it up after each pass's listings, and the second time is the final pass's.
+      const info = actual.lstatSync(path, options)
+      if (String(path) === record(1) && ++probes === 2) {
         appended = true
         createHomeAdopter(file).adopt(add('/late-competitor'))
       }
-      return actual.lstatSync(path, options)
+      return info
     }) as typeof fs.lstatSync)
     expect(() => readAdoptedHomes(file)).toThrow('changed its directory during enumeration')
     expect(appended).toBe(true)
+  })
+
+  // A read of a 3-record journal made 550 lstats, 512 of them probes of every numbered slot, 128 a folder listing (#4927).
+  // The read's own proofs are 42: two for each file it reads, one or two for each folder it lists, and one for the
+  // numbered slot after each listing. 44 holds those and fails any probe that grows with the slot limit, 128 a listing,
+  // rather than with the records.
+  it('inspects the paths of its records in one read, not every numbered slot', () => {
+    for (const home of ['/one', '/two', '/three']) adopter.adopt(add(home))
+    expect(actual.existsSync(record(2))).toBe(true)
+    vi.mocked(fs.lstatSync).mockClear()
+    expect(readAdoptedHomes(file).homes).toEqual(add('/one', '/two', '/three'))
+    expect(vi.mocked(fs.lstatSync).mock.calls.length).toBeLessThanOrEqual(44)
   })
 
   it.each([['relative'], ['/bad\0path'], ['/' + 'x'.repeat(4096)], Array.from({ length: 64 }, (_, n) => `/home-${n}`)].map(paths => ({ paths })))
