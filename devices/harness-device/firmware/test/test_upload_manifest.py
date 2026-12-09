@@ -205,17 +205,20 @@ class UploadCircle(unittest.TestCase):
         return json.loads(self.state.read_text())['gens'].get(path)
 
     def run_upload(self, *args, default=('--no-build', VER), **hooks):
+        before = (self.fw / 'version.txt').read_text()
         r = subprocess.run(['bash', str(self.fw / 'scripts/upload-firmware.sh'), *(args or default)],
                            env={**self.env, **hooks}, capture_output=True, text=True, timeout=60)
         self.out = r.stdout + r.stderr
         # version.txt keeps the new version only once the manifest is written; any stop puts back the
-        # version it was bumped from (cleanup()).
+        # version it was bumped from (cleanup()), and a run that never bumped leaves it as it was.
         version_txt = (self.fw / 'version.txt').read_text()
         if r.returncode == 0:
             self.assertEqual(version_txt, f'{VER}\n', self.out)
-        else:
+        elif '>> restored version.txt' in self.out:
             self.assertIn(f'>> restored version.txt to {version_txt.strip()} (release did not complete)', self.out)
             self.assertNotEqual(version_txt, f'{VER}\n', self.out)
+        else:
+            self.assertEqual(version_txt, before, self.out)
         self.assertEqual(list(self.scratch.iterdir()), [], self.out)
         return r.returncode
 
@@ -370,6 +373,8 @@ class UploadCircle(unittest.TestCase):
                 self.assertIn('abort:', self.out)
                 self.assertIn(image_says, self.out)
                 self.assertIn(f'{VER} is being published', self.out)
+                self.assertIn('fullclean', self.out)
+                self.assertIn('run again without --no-build', self.out)
                 self.assertIn('>> restored version.txt to 1.2.2', self.out)
                 # Stopped before the bucket: no describe, no read, no write.
                 self.assertEqual(self.calls(), [['storage', '--help']])
@@ -405,7 +410,9 @@ class UploadCircle(unittest.TestCase):
                 self.assertIn('abort:', self.out)
                 self.assertIn('app version 0.0.94-habitat', self.out)
                 self.assertIn(f'{VER} is being published', self.out)
+                self.assertIn('PROJECT_VER in its CMake cache', self.out)
                 self.assertIn('fullclean', self.out)
+                self.assertNotIn('--no-build', self.out)
                 self.assertIn('>> restored version.txt to 1.2.2', self.out)
                 # Stopped before the bucket: no describe, no read, no write.
                 self.assertEqual(self.calls(), [['storage', '--help']])
@@ -416,6 +423,37 @@ class UploadCircle(unittest.TestCase):
         (self.build / 'interns_commander.bin').unlink()
         self.seed(META, {'harness-pro': {'version': '0.1.25'}, 'commander': {'version': '1.2.2'}})
         self.assertEqual(self.run_upload(default=()), 0, self.out)
+        self.assertIn(f'fake idf.py: built {VER}', self.out)
+        self.assert_commander(self.manifest())
+        self.assertEqual((self.root / BIN_OBJ).read_bytes(), IMAGE)
+
+    # --no-bump, or the published version given again, does not write version.txt: the build stamps what it
+    # already holds, and the manifest names the published version. When they differ, cleaning the build dir
+    # cannot help, so the stop must name version.txt instead.
+    def test_unbumped_build_from_another_version_txt_names_it(self):
+        for args in (('--no-bump',), (VER,)):
+            with self.subTest(args=args):
+                self.setUp()
+                (self.build / 'interns_commander.bin').unlink()
+                (self.fw / 'version.txt').write_text('1.2.2\n')
+                self.seed(META, {'harness-pro': {'version': '0.1.25'}, 'commander': {'version': VER}})
+                before, gen = (self.root / META).read_bytes(), self.gen(META)
+                self.assertNotEqual(self.run_upload(*args), 0, self.out)
+                self.assertIn('fake idf.py: built 1.2.2', self.out)
+                self.assertIn('abort:', self.out)
+                self.assertIn('app version 1.2.2', self.out)
+                self.assertIn(f'{VER} is being published', self.out)
+                self.assertIn('version.txt, which holds 1.2.2', self.out)
+                self.assertNotIn('fullclean', self.out)
+                self.assertEqual(self.calls(), [['storage', '--help']])
+                self.assertEqual(((self.root / META).read_bytes(), self.gen(META)), (before, gen))
+                self.assertFalse((self.root / BIN_OBJ).exists())
+
+    def test_unbumped_build_from_version_txt_publishes(self):
+        (self.build / 'interns_commander.bin').unlink()
+        (self.fw / 'version.txt').write_text(f'{VER}\n')
+        self.seed(META, {'harness-pro': {'version': '0.1.25'}, 'commander': {'version': VER}})
+        self.assertEqual(self.run_upload('--no-bump'), 0, self.out)
         self.assertIn(f'fake idf.py: built {VER}', self.out)
         self.assert_commander(self.manifest())
         self.assertEqual((self.root / BIN_OBJ).read_bytes(), IMAGE)
