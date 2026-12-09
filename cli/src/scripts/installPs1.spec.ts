@@ -128,7 +128,7 @@ describe('install.ps1, as written', () => {
     expect(command).toContain("$hn = Join-Path $bin 'hn.exe'")
     // An archive published before it still holds harness-tui.exe: it goes before the folder moves into place.
     const pty = source.match(/Test-HarnessPtyFolder \$unpacked[\s\S]*?Move-Item/)?.[0] ?? ''
-    expect(pty).toContain("Remove-Item -LiteralPath (Join-Path $unpacked 'harness-tui.exe')")
+    expect(pty).toContain('foreach ($name in $HarnessRetiredPtyFiles)')
     expect(source.match(/^\$HarnessPtyFiles = .*$/m)?.[0]).not.toContain('harness-tui.exe')
     expect(source).not.toMatch(/tmux/i)
   })

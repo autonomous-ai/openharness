@@ -30,6 +30,9 @@ $HarnessScriptPath = $MyInvocation.MyCommand.Path
 $HarnessCliVersionPattern = '^\d+\.\d+\.\d+(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$'
 $HarnessPtyVersionPattern = '^\d+(\.\d+)*$'
 $HarnessPtyFiles = @('harness-pty.exe', 'harness-launch.exe', 'harness.exe', 'conpty.dll', 'OpenConsole.exe', 'harness-serial.exe')
+# What an archive of an earlier release still holds: the terminal app, no longer on Windows (#5058). The updater's
+# RETIRED_PAYLOAD_FILES (cli/src/lib/windows/ptyPayload.ts).
+$HarnessRetiredPtyFiles = @('harness-tui.exe')
 # Who signs each terminal host file: ours carry the publisher's name (docs/windows-code-signing.md); ConPTY's two files
 # are Microsoft's, signed by Microsoft. cli/src/lib/windows/ptySignatures.ts holds the same two lists for the updater.
 $HarnessPublisher = 'AUTONOMOUS INC.'
@@ -327,7 +330,16 @@ public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, UIntPtr wP
 # --- Install ---
 
 function Test-HarnessPtyFolder([string]$Dir) {
-  foreach ($name in $HarnessPtyFiles) { if (-not (Test-Path -LiteralPath (Join-Path $Dir $name) -PathType Leaf)) { return $false } }
+  # The updater's rule (cli/src/lib/windows/ptyPayload.ts): exactly the payload's files, each a plain file, and a
+  # retired one only as a plain file. Anything more would sit beside the host, where Windows looks for a DLL first.
+  if (-not (Test-Path -LiteralPath $Dir -PathType Container)) { return $false }
+  $names = @()
+  foreach ($entry in @(Get-ChildItem -LiteralPath $Dir -Force)) {
+    if ($entry.PSIsContainer -or ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $false }
+    if (($HarnessPtyFiles + $HarnessRetiredPtyFiles) -cnotcontains $entry.Name) { return $false }
+    $names += $entry.Name
+  }
+  foreach ($name in $HarnessPtyFiles) { if ($names -cnotcontains $name) { return $false } }
   return $true
 }
 
@@ -469,9 +481,11 @@ function Install-HarnessPty {
       Save-HarnessVerified -Source (Resolve-HarnessRef ([string]$Entry.url) $Source) -Destination $archive -Sha256 ([string]$Entry.sha256) -Size $Entry.size
       $unpacked = Join-Path $staging 'payload'
       Expand-HarnessZip -Tar $Tar -Archive $archive -Destination $unpacked
-      if (-not (Test-HarnessPtyFolder $unpacked)) { throw "The terminal host archive lacks one of $($HarnessPtyFiles -join ', ')." }
-      # An archive published before #5058 still holds the terminal app, which is no longer on Windows.
-      Remove-Item -LiteralPath (Join-Path $unpacked 'harness-tui.exe') -Force -ErrorAction SilentlyContinue
+      if (-not (Test-HarnessPtyFolder $unpacked)) { throw "The terminal host archive does not hold exactly $($HarnessPtyFiles -join ', ')." }
+      foreach ($name in $HarnessRetiredPtyFiles) {
+        $retired = Join-Path $unpacked $name
+        if (Test-Path -LiteralPath $retired) { Remove-Item -LiteralPath $retired -Force }
+      }
       Assert-HarnessPtySigned $unpacked
       if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Recurse -Force }
       Move-Item -LiteralPath $unpacked -Destination $target
