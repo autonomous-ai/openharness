@@ -1,7 +1,7 @@
 /**
- * The environment of a stack script's daemon (scripts/local-stack-peer.ts, remote-viewers-stack.ts,
- * remote-viewer-peer.ts), of what it runs (`dsh install` too) and of the tmux server its agents' panes are on. Those
- * scripts started theirs with `{ ...process.env, … }`, and the daemon took the developer's HOME and every place their
+ * The environment of a stack script's daemon (each script in scripts/ that starts one: stackDaemonEnvGuard.spec.ts),
+ * of what it runs (`dsh install`, `harness start` and `login` too) and of the tmux server its agents' panes are on.
+ * Those scripts started theirs with the developer's environment, and the daemon took their HOME and every place their
  * shell names: its search indexed their sessions, its Codex agents took their ~/.codex and reached their live Codex
  * app-server, and its devices read their Orca accounts (#5022). So it follows the end-to-end harness's rule
  * (e2e/harness/daemon.ts): it inherits only what a daemon needs to run (daemonEnvironment.ts), its home is a fresh one
