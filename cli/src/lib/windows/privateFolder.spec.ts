@@ -1,6 +1,12 @@
-import * as fs from 'node:fs'
 import { writeFileSync } from 'node:fs'
 import { describe, expect, it, vi } from 'vitest'
+
+/** What removing the saved list throws, when a test says so: a scanner holding the file. */
+const removal = vi.hoisted(() => ({ throws: undefined as Error | undefined }))
+vi.mock('node:fs', async (original) => {
+  const fs = await original<typeof import('node:fs')>()
+  return { ...fs, rmSync: (...args: Parameters<typeof fs.rmSync>) => { if (removal.throws) throw removal.throws; fs.rmSync(...args) } }
+})
 import type { GuestRunOptions, GuestRunResult } from '../guestRunner.js'
 import { HandoffError } from '../handoffAuthority.js'
 import { systemProgram } from './powershell.js'
@@ -136,14 +142,19 @@ describe('privateFolders', () => {
     expect(other.logs.at(-1)).toBe('[handoff] private folder · ACL_OPEN')
   })
 
-  it('a saved file it cannot remove (a scanner holding it) does not change the outcome', async () => {
-    const rm = vi.spyOn(fs, 'rmSync').mockImplementation(() => { throw Object.assign(new Error('EBUSY'), { code: 'EBUSY' }) })
-    const { make, logs } = rig({ whoami: [whoamiOk] })
-    await make(FOLDER)
-    expect(rm).toHaveBeenCalled()
-    expect(logs).toEqual(['[handoff] private folder · saved list not removed · EBUSY',
-      '[handoff] private folder · whoami 40 ms · icacls 60 ms · read back 30 ms'])
-    rm.mockRestore()
+  it.each([
+    ['EBUSY', Object.assign(new Error('busy'), { code: 'EBUSY' })],
+    ['ERROR', new Error('no code')],
+  ])('a saved list it cannot remove (a scanner holding it) does not change the outcome, and says %s', async (code, error) => {
+    removal.throws = error
+    try {
+      const { make, logs } = rig({ whoami: [whoamiOk] })
+      await make(FOLDER)
+      expect(logs).toEqual([`[handoff] private folder · saved list not removed · ${code}`,
+        '[handoff] private folder · whoami 40 ms · icacls 60 ms · read back 30 ms'])
+    } finally {
+      removal.throws = undefined
+    }
   })
 
   it('holds when what icacls saved is no access list, or nothing, and when the folder cannot be read', async () => {
