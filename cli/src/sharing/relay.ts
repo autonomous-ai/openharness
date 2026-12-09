@@ -50,6 +50,8 @@ const QUEUED_INPUT_MAX = 256
 const QUEUED_MAX = 512
 
 type Outer = 'observer_frame' | 'observer_input'
+/** The request id a frame carries, as the window gave it. */
+const requestOf = (frame: Frame): unknown => (frame.payload as { requestId?: unknown } | undefined)?.requestId
 
 /** One invitation per connection. Never promoted into a full machine link or a shared connection pool. */
 export class HarnessShareRelay {
@@ -72,10 +74,18 @@ export class HarnessShareRelay {
     const ephemeral = newEphemeral()
     let cipher: ObserverCipher | null = null, detached = false, settled = false
     let heartbeat: ReturnType<typeof watchSocketLiveness> | null = null
-    // Can control until the owner says otherwise (`WRITE_REMOVED`); the server and the owner check it again anyway.
+    // Can control until the owner or the server says otherwise (`WRITE_REMOVED`, `observer_input_refused`); both check
+    // it again anyway.
     let writable = share.permission === 'write'
     const queue: { outer: Outer; frame: Frame }[] = []
     let spacing: ReturnType<typeof setTimeout> | undefined
+    /** Take control opens queued or sent and not yet answered by the owner. Input the server or this relay drops never
+     *  reaches the owner, so the relay answers those itself, or the window would wait on them forever (#5035). */
+    const taking = new Set<unknown>()
+    const viewOnly = (requestId: unknown) => {
+      if (!taking.delete(requestId)) return
+      sink.sendFrame({ type: 'terminal_error', payload: { requestId, code: 'VIEW_ONLY' } })
+    }
     const detach = () => {
       detached = true; heartbeat?.stop(); clearTimeout(spacing); queue.length = 0
       this.sessions.delete(detach); ws.terminate()
@@ -113,6 +123,12 @@ export class HarnessShareRelay {
             } else if (frame.type === 'observer_welcome' && !cipher) {
               cipher = recipientHandshake(ephemeral, machineId, shareId, share.ownerPublicKey, frame.payload)
               ready()
+            } else if (frame.type === 'observer_input_refused') {
+              // The server no longer passes this share's input (it read a switch to Can view first) and dropped some:
+              // the window reads from then on, and the list is in doubt. An older server never sends this.
+              writable = false
+              failed()
+              for (const requestId of taking) viewOnly(requestId)
             } else if (frame.type === 'observer_closed') {
               failed()
               onClosed(frame.payload?.retry === true ? 1012 : 4403, String(frame.payload?.reason || 'Sharing ended'))
@@ -126,6 +142,8 @@ export class HarnessShareRelay {
                 if (typeof bytes === 'string') sink.sendBinary(Buffer.from(bytes, 'base64'))
                 return
               }
+              // An open is answered by its ready or its error.
+              if (clear.type === 'terminal_ready' || clear.type === 'terminal_error') taking.delete(requestOf(clear))
               // The owner took Can control back (or the invitation went): what the list said of the share is in doubt,
               // and the window, told by this very frame, reopens read only.
               if (clear.type === 'terminal_closed' && (clear.payload as { code?: unknown } | undefined)?.code === 'WRITE_REMOVED') {
@@ -153,7 +171,10 @@ export class HarnessShareRelay {
       spacing = undefined
       let next = queue.shift()
       // Input still waiting when the owner took Can control back would only be refused there.
-      while (next?.outer === 'observer_input' && !writable) next = queue.shift()
+      while (next?.outer === 'observer_input' && !writable) {
+        if (next.frame.type === 'terminal_open') viewOnly(requestOf(next.frame))
+        next = queue.shift()
+      }
       if (!next || ws.readyState !== WebSocket.OPEN) return
       ws.send(JSON.stringify({ type: next.outer, payload: cipher!.seal(next.frame) }))
       spacing = setTimeout(pump, 1000 / RELAY_MESSAGES_PER_SECOND)
@@ -175,6 +196,7 @@ export class HarnessShareRelay {
         onClosed(1008, 'Too many messages for the shared harness.'); detach(); return
       }
       queue.push({ outer, frame })
+      if (outer === 'observer_input' && frame.type === 'terminal_open') taking.add(requestOf(frame))
       if (!spacing) pump()
     }
     return {

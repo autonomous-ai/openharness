@@ -63,7 +63,8 @@ export async function attachObserver(ws: WebSocket, user: AuthUser | null,
   // it ends.
   let expiry: NodeJS.Timeout | undefined
   disposers.push(() => clearTimeout(expiry))
-  let writable = false, asked = 0
+  // `refused`: the guest was told its input is refused since the share last let it type.
+  let writable = false, asked = 0, refused = false
   const check = async () => {
     const ask = ++asked
     try {
@@ -71,7 +72,10 @@ export async function attachObserver(ws: WebSocket, user: AuthUser | null,
       if (!allowed) { writable = false; ws.close(4403, 'Sharing ended or invitation expired'); return }
       // Input passes only while the newest answer is an email invitation that says write: a switch to read stops it at
       // once, an older answer landing late changes nothing, and a link never passes it.
-      if (ask === asked) writable = !linkEnv && 'permission' in allowed && allowed.permission === 'write'
+      if (ask === asked) {
+        writable = !linkEnv && 'permission' in allowed && allowed.permission === 'write'
+        if (writable) refused = false
+      }
       if (closed || !('expiresAt' in allowed)) return
       clearTimeout(expiry)
       // Later ends are armed by a later minute's check (a timer past 24.8 days would fire at once).
@@ -121,6 +125,11 @@ export async function attachObserver(ws: WebSocket, user: AuthUser | null,
       // checks the share again, tells it control ended.
       if (frame.type === 'observer_frame' || writable) {
         await down(frame.type, frame.payload).catch(() => ws.close(1013, 'Owner unavailable'))
+      } else if (!refused) {
+        // The owner never sees dropped input, so nothing would answer it: the guest's relay is told, once until the
+        // share lets it type again, and reads from then on. The frame carries nothing of the share or the input.
+        refused = true
+        send({ type: 'observer_input_refused' })
       }
     } else ws.close(1008, 'Observer connections are view only')
   }, () => ws.close(1013, 'Sharing temporarily unavailable'), () => ws.close(1008, 'Too many observer messages'))
