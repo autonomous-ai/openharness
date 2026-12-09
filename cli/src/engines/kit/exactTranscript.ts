@@ -3,7 +3,7 @@ import { constants, lstatSync, realpathSync, statSync, type Stats } from 'node:f
 import { lstat, open, readlink, realpath } from 'node:fs/promises'
 import { dirname, isAbsolute, join, parse, resolve, sep } from 'node:path'
 import { performance } from 'node:perf_hooks'
-import { identityEntries, identityScanBudget, IdentityReadUnavailable, type IdentityVersion } from './identityScan.js'
+import { identityEntries, identityScanBudget, IdentityReadUnavailable, sameListingSync, type IdentityVersion } from './identityScan.js'
 
 type Layout = { kind: 'projects'; filename: string }
   | { kind: 'walk' | 'directory'; matches: (name: string) => boolean }
@@ -33,6 +33,7 @@ export async function exactTranscript(roots: readonly string[], layout: Layout,
   const pathParts = new Map<string, { info: Stats; target?: string }>()
   const aliases = new Map<string, Stats>()
   const selected = new Map<string, Proof>()
+  const listings: { path: string; names: string[] }[] = []
   let candidates = 0
   const deadline = () => {
     if (performance.now() - started > 2000) throw new IdentityReadUnavailable('the exact transcript lookup deadline was reached')
@@ -116,8 +117,11 @@ export async function exactTranscript(roots: readonly string[], layout: Layout,
     const key = identity(info)!
     if (visited.has(key)) return // Directory aliases retain their path proof without another scan.
     visited.add(key)
+    const listing = { path, names: [] as string[] }
+    listings.push(listing)
     for await (const entry of identityEntries(path, budget, false)) {
       deadline()
+      listing.names.push(entry.name)
       const full = join(path, entry.name)
       if (layout.kind === 'projects') {
         const directory = entry.isDirectory() || (entry.isSymbolicLink() && await linkedDirectory(full))
@@ -141,6 +145,12 @@ export async function exactTranscript(roots: readonly string[], layout: Layout,
     try {
       if (signature(lstatSync(path)) !== signature(info)) throw new Error('changed alias')
     } catch { throw new IdentityReadUnavailable('an exact transcript alias changed during lookup') }
+  }
+  // A folder's stat cannot prove no entry was added (#4924): on Windows its size is 0 and its times move per ~15.6 ms
+  // tick, and #4919's probe missed 494 of 500 additions. So each listed folder is listed again.
+  for (const listing of listings) {
+    deadline()
+    if (!sameListingSync(listing.path, listing.names)) throw new IdentityReadUnavailable('the exact transcript pool changed during lookup')
   }
   for (const proof of [...proofs.filter(proof => proof !== only), ...(only ? [only] : [])]) {
     deadline()
