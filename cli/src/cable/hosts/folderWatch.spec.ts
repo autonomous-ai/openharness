@@ -6,10 +6,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { PathToWatchDeps } from '../../lib/pathToWatch.js'
 import { watchNearest } from './folderWatch.js'
 
-// Each watch as it is, unless a spec puts fakes in its place.
+// No case reaches the real watch: each puts fakes in its place (fakeWatches()). watchNearest swallows what fs.watch
+// throws, so afterEach names a case that reached it.
+const realWatch = vi.hoisted(() => new Error('a spec reached the real fs.watch: use fakeWatches()'))
 vi.mock('node:fs', async (real) => {
   const fs = await real<typeof import('node:fs')>()
-  return { ...fs, watch: vi.fn(fs.watch) }
+  return { ...fs, watch: vi.fn(() => { throw realWatch }) }
 })
 /** This computer, unless a case says Windows. */
 const toWatch = vi.hoisted(() => ({ deps: undefined as PathToWatchDeps | undefined }))
@@ -20,7 +22,8 @@ vi.mock('../../lib/pathToWatch.js', async (importOriginal) => {
 
 afterEach(() => {
   toWatch.deps = undefined
-  // The real watch again (vitest's mockReset goes back to the function vi.fn was given).
+  expect(vi.mocked(watch).mock.results.map((result) => result.value)).not.toContain(realWatch)
+  // The throwing watch again (vitest's mockReset goes back to the function vi.fn was given).
   vi.mocked(watch).mockReset()
   vi.useRealTimers()
 })
