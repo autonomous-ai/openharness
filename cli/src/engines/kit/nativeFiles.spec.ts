@@ -1,5 +1,5 @@
 import * as fs from 'node:fs'
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -110,5 +110,14 @@ describe('a folder whose stamp cannot move', () => {
       return handle
     })
     expect(new NativeFiles().entries(dir)).toHaveLength(4000)
+  })
+
+  it('lists a folder older than the racy window once, for its entries and its verify', () => {
+    const past = new Date(Date.now() - 60_000)
+    utimesSync(dir, past, past)
+    const files = new NativeFiles()
+    expect(files.entries(dir)).toEqual(['t.jsonl'])
+    expect(() => files.verify()).not.toThrow()
+    expect(vi.mocked(fs.opendirSync).mock.calls.filter(([path]) => path === dir)).toHaveLength(1)
   })
 })
