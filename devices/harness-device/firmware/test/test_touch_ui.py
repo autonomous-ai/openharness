@@ -83,6 +83,7 @@ static struct {
     int touch_far2;
     uint32_t touch_started, last_touch, coast_until, character_activity, pet_until, nap_until, last_celebration;
     view_t needs_from; int needs_offset; bool needs_news, needs_under, needs_turned; int needs_scroll_from;
+    ht_needs_pulse_t needs_pulse; ht_needs_known_t needs_known;
     view_t boot_view; uint32_t boot_began;
     uint32_t voice_retry_until, error_until;
     char clarify_request[24], clarify_agent[48]; uint32_t clarify_ms; bool clarify_shut;
@@ -295,7 +296,7 @@ code += function('settings_item') + function('settings_count') + function('hit_c
 code += function('find')
 code += 'static void notice_expire(uint32_t now);\n'
 code += 'static void dispatch(action_t a);\n'
-for name in ['copy', 'recap_preview', 'notice_paged', 'notice_page', 'notice_pages', 'notice_row', 'notice_turn', 'notice_was_read', 'notice_forget_read', 'notice_flush_reads', 'notice_mark_read', 'habitat_scene_receipt', 'habitat_scene_presented', 'pane_memory', 'pane_memory_apply', 'activity_text', 'host_name', 'face_app', 'agent_allows', 'ensure', 'input_cancel', 'needs_here', 'needs_texts_ask', 'needs_texts_sync', 'view', 'needs_closed', 'needs_not_sent', 'needs_room', 'needs_emit', 'needs_enter', 'needs_open', 'notice_open', 'workspace_index', 'face_id', 'tab_id_at', 'tabs_open', 'app_index', 'apps_open', 'hold_picks_app', 'apps_switch', 'apps_from_switch', 'hold_open', 'needs_back', 'needs_return', 'needs_resume', 'message_over', 'needs_face', 'needs_clarify', 'needs_clarified', 'needs_follow', 'needs_step', 'app_pick', 'workspace_failed', 'tab_request', 'tabs_sync', 'ui_scroll_reportable', 'focus_face_for', 'focus_chord', 'focus_put', 'focus_span', 'focus_take', 'focus_rows', 'ui_rows', 'ui_can_display', 'ui_wrap', 'text_in', 'control', 'home_footer', 'footer_control', 'text', 'center', 'render_brand', 'heading', 'question_view', 'question_rows', 'question_move', 'question_text', 'render_question', 'render_choices', 'render_answer_review', 'question_answer', 'send_answer', 'make_action', 'waiting', 'character_mood', 'voice_status', 'status_animated', 'status_speed', 'status_wake_ms', 'needs_guard', 'needs_due', 'surface_tick', 'render_workspace_preview', 'question_prompt', 'is_question', 'open_asked', 'render_updated', 'render_home', 'render_voice', 'render_selection', 'render_form', 'draft_move', 'render_draft', 'render_draft_options', 'render_message', 'ui_swarms_replace', 'ui_workspace_applied', 'ui_land_after_reload', 'ui_set_link_hint']:
+for name in ['copy', 'recap_preview', 'notice_paged', 'notice_page', 'notice_pages', 'notice_row', 'notice_turn', 'notice_was_read', 'notice_forget_read', 'notice_flush_reads', 'notice_mark_read', 'habitat_scene_receipt', 'habitat_scene_presented', 'pane_memory', 'pane_memory_apply', 'activity_text', 'host_name', 'face_app', 'agent_allows', 'ensure', 'input_cancel', 'needs_here', 'needs_texts_ask', 'needs_texts_sync', 'view', 'power', 'needs_closed', 'needs_not_sent', 'needs_room', 'needs_emit', 'needs_enter', 'needs_open', 'notice_open', 'workspace_index', 'face_id', 'tab_id_at', 'tabs_open', 'app_index', 'apps_open', 'hold_picks_app', 'apps_switch', 'apps_from_switch', 'hold_open', 'needs_back', 'needs_return', 'needs_resume', 'message_over', 'needs_face', 'needs_clarify', 'needs_clarified', 'needs_follow', 'needs_step', 'app_pick', 'workspace_failed', 'tab_request', 'tabs_sync', 'ui_scroll_reportable', 'focus_face_for', 'focus_chord', 'focus_put', 'focus_span', 'focus_take', 'focus_rows', 'ui_rows', 'ui_can_display', 'ui_wrap', 'text_in', 'control', 'home_footer', 'footer_control', 'text', 'center', 'render_brand', 'heading', 'question_view', 'question_rows', 'question_move', 'question_text', 'render_question', 'render_choices', 'render_answer_review', 'question_answer', 'send_answer', 'make_action', 'waiting', 'character_mood', 'voice_status', 'status_animated', 'status_speed', 'status_wake_ms', 'needs_guard', 'needs_due', 'surface_tick', 'render_workspace_preview', 'question_prompt', 'is_question', 'open_asked', 'render_updated', 'render_home', 'render_voice', 'render_selection', 'render_form', 'draft_move', 'render_draft', 'render_draft_options', 'render_message', 'ui_swarms_replace', 'ui_workspace_applied', 'ui_land_after_reload', 'ui_set_link_hint']:
     code += function(name)
 code += function('render_settings') + function('ui_visit_state')
 code += function('ui_project_known') + function('ui_focus_project') + function('ui_apply_pending_focus')
@@ -433,6 +434,7 @@ code += r'''
 static ht_scene_t scene;
 static void scene_take(void) {
     ht_scene_clear(&scene, BG); s.hit_count = 0; s.notice_frame = 0;
+    if (s.view != HOME && s.view != AGENT) ht_needs_pulse_frame(&s.needs_pulse, 0);   // as habitat_scene_take: unseen
     if (s.view == OTA) render_ota(&scene);
     else if (s.view == DRAFT) render_draft(&scene);
     else if (s.view == DRAFT_OPTIONS) render_draft_options(&scene);
@@ -4758,10 +4760,218 @@ static void ota_checks(const char *dir) {
     reset();
     puts("ota: getting ready, writing, restarting, stopped and updated say the mockup's words; no touch acts on them PASS");
 }
+/*
+ * THE PULSE WINDOW (#4940; PM, 2026-12-09): the ring pulses through 30 s of time it can be seen (the awake home face, a
+ * finger on it included) from a row whose id the dial has not seen, a step each 350 ms, then stays solid. Asleep, quiet
+ * or off the face it drains nothing and wakes nothing; opening the Needs you screen ends the window.
+ */
+enum { PULSE_R = 1001 };   // the face clock (ms() | 1) at fake_ms 1000
+// The one ring at the glass edge: its colour.
+static uint16_t ring_colour(void) {
+    int rings; const ht_run_t *ring = ring_run(&rings);
+    assert(rings == 1); return ring->ring.colour;
+}
+// What habitat_next_wake_ms asks for the deadlines, the character's own motion set aside: 1000 is none.
+static uint32_t deadline_wake(void) {
+    uint32_t motion = character.motion.next_ms; character.motion.next_ms = 0;
+    uint32_t delay = habitat_next_wake_ms(); character.motion.next_ms = motion;
+    return delay;
+}
+// Solid: full orange, no time left and no redraw of its own (the face's pet keeps no time either).
+static void ring_solid(void) {
+    assert(ring_colour() == ht_rgb(HT_NEEDS_ORANGE) && !s.needs_pulse.left && !s.pet_next_ms && deadline_wake() == 1000);
+}
+// Rows of those letters for agents off the roster, `total` in all (the rest past the 8 sent), at t; a capital may take
+// the screen, as needs_rows' do.
+static void glow_rows(const char *letters, int total, uint32_t t) {
+    ht_need_t rows[HT_NEEDS_MAX] = {0}; int n = 0;
+    for (; letters[n]; n++) {
+        char id[2] = {(char)(letters[n] | 0x20), 0};
+        rows[n] = need(id, "off-roster", "Which one?", false); rows[n].take = letters[n] < 'a';
+    }
+    fake_ms = t; ui_needs_replace(rows, n, total > n ? total : n);
+}
+// A window's first seen frame was drawn at `at`: a step at each 350 ms deadline and none sooner, the last 250 ms after
+// the step at 29,750 ms, then solid.
+static void pulse_runs(uint32_t at) {
+    assert(s.needs_pulse.left == HT_NEEDS_PULSE_MS && ring_colour() == ht_needs_ring_colour(0));
+    for (int k = 1; k <= 86; k++) {
+        uint32_t due = at + (k < 86 ? 350u * (uint32_t)k : 30000u);
+        assert(s.pet_next_ms == due && deadline_wake() == due - fake_ms);
+        needs_tick(due - 1); assert(s.pet_next_ms == due);
+        needs_tick(due); assert(!s.pet_next_ms);   // surface_tick asked the redraw
+        scene_take(); assert(ring_colour() == ht_needs_ring_colour(k < 86 ? (uint8_t)(k & 3) : 0));
+    }
+    ring_solid();
+}
+static void pulse_checks(void) {
+    // 30 seen seconds at 350 ms steps, then solid for good.
+    reset(); fake_ms = 1000; scene_take(); assert(!s.pet_next_ms);   // the face's pet keeps no time of its own
+    glow_rows("a", 0, 1000); assert(s.needs_pulse.left == HT_NEEDS_PULSE_MS);
+    scene_take(); pulse_runs(PULSE_R);
+    fake_ms = PULSE_R + 600000; scene_take(); ring_solid();
+    // A row that came while the ring could not be seen: asleep, quiet, under Controls. Drawn there it stands still and
+    // wakes nothing; its full window starts at the first frame that can be seen, and the wake redraws the face for it.
+    for (int unseen = 0; unseen < 3; unseen++) {
+        reset();
+        if (unseen == 0) fake_asleep = true;
+        else if (unseen == 1) s.quiet = true;
+        else view(SETTINGS);
+        glow_rows("a", 0, 1000);
+        for (uint32_t t = 1000; t <= 20000; t += 19000) {
+            fake_ms = t; scene_take();
+            int rings; const ht_run_t *ring = ring_run(&rings);
+            assert(unseen == 2 ? !rings : rings == 1 && ring->ring.colour == ht_rgb(HT_NEEDS_ORANGE));
+            assert(s.needs_pulse.left == HT_NEEDS_PULSE_MS && !s.pet_next_ms && deadline_wake() == 1000);
+        }
+        fake_ms = 40000;
+        if (unseen == 0) { fake_asleep = false; unsigned asked = changes; power(true); assert(changes > asked); }
+        else if (unseen == 1) s.quiet = false;
+        else view(HOME);
+        scene_take(); pulse_runs(40001);
+        if (unseen == 0) {   // with no time left a wake redraws nothing for the ring
+            fake_asleep = true; power(false); fake_asleep = false;
+            unsigned asked = changes; power(true); assert(changes == asked);
+        }
+    }
+    // An interrupted window goes on with what it had left: the glass off and on, Controls, the panes, the face's own
+    // frames that show no face (the dial loading, a tab dragged in).
+    for (int away = 0; away < 5; away++) {
+        reset(); glow_rows("a", 0, 1000); scene_take();
+        for (uint32_t t = PULSE_R + 350; t <= PULSE_R + 9800; t += 350) { needs_tick(t); scene_take(); }
+        assert(s.needs_pulse.left == HT_NEEDS_PULSE_MS - 9800);
+        if (away == 0) { fake_asleep = true; power(false); }
+        else {
+            if (away == 1) view(SETTINGS);
+            else if (away == 2) dispatch((action_t){.kind = A_AGENTS});
+            else if (away == 3) s.loading = true;
+            else workspace.touching = workspace.moved = true;
+            fake_ms = PULSE_R + 9900; scene_take();
+        }
+        fake_ms = PULSE_R + 70000;
+        if (away == 0) { fake_asleep = false; power(true); }
+        else if (away < 3) view(HOME);
+        else s.loading = workspace.touching = workspace.moved = false;
+        scene_take();   // 28 steps seen: step 0 again
+        assert(s.needs_pulse.left == HT_NEEDS_PULSE_MS - 9800 && ring_colour() == ht_needs_ring_colour(0));
+        assert(s.pet_next_ms == PULSE_R + 70350);
+    }
+    // A finger on the face: its time counts, and the ring waits for the lift to redraw.
+    reset(); glow_rows("a", 0, 1000); scene_take(); needs_tick(PULSE_R + 350); scene_take();
+    uint32_t held = s.needs_pulse.left;
+    s.touch_down = true;
+    needs_tick(PULSE_R + 700); assert(s.pet_next_ms == PULSE_R + 700 && deadline_wake() == 1000);
+    s.touch_down = false; fake_ms = PULSE_R + 2350; scene_take();
+    assert(s.needs_pulse.left == held - 2000 && ring_colour() == ht_needs_ring_colour(2));   // seen 2350: step 6
+    // A pet that keeps time of its own shares the face's one deadline with the ring: the earlier of the two. Its own
+    // comes from the same face drawn at the same clocks with no row.
+    uint32_t own[2] = {0, 0};
+    for (int rows = 0; rows < 2; rows++) {
+        reset(); strcpy(s.agents[0].engine, "claude");
+        if (rows) glow_rows("a", 0, 660);
+        fake_ms = 660; scene_take();   // the window's first frame: the ring's step is 350 ms off, the pet's frame sooner
+        if (rows) assert(s.pet_next_ms == own[0]); else own[0] = s.pet_next_ms;
+        fake_ms = 1000; scene_take();   // seen 340: the ring's step is 10 ms off, sooner than the pet's frame
+        if (rows) assert(s.pet_next_ms == 1011); else own[1] = s.pet_next_ms;
+    }
+    assert(own[0] && (int32_t)(own[0] - 1011) < 0 && (int32_t)(own[1] - 1011) > 0);
+    // A new id starts the window again, and so does a swap that keeps the count.
+    reset(); glow_rows("a", 0, 1000); scene_take(); fake_ms = 31000; scene_take(); ring_solid();
+    glow_rows("ab", 0, 50000); assert(s.needs_pulse.left == HT_NEEDS_PULSE_MS);
+    scene_take(); pulse_runs(50001);
+    glow_rows("ac", 0, 90000); assert(s.needs_pulse.left == HT_NEEDS_PULSE_MS);
+    scene_take(); fake_ms = 120000; scene_take(); ring_solid();
+    // A known id or a fall does not: inside the window the same time and the same next step, after it solid.
+    reset(); glow_rows("abc", 0, 1000); scene_take(); needs_tick(PULSE_R + 350); scene_take();
+    glow_rows("ab", 0, PULSE_R + 400);
+    assert(s.needs_pulse.left == HT_NEEDS_PULSE_MS - 350 && s.pet_next_ms == PULSE_R + 700);
+    scene_take(); assert(s.needs_pulse.left == HT_NEEDS_PULSE_MS - 400 && s.pet_next_ms == PULSE_R + 700);
+    glow_rows("abc", 0, PULSE_R + 500); assert(s.needs_pulse.left == HT_NEEDS_PULSE_MS - 400);   // c came back
+    fake_ms = PULSE_R + 40000; scene_take(); ring_solid();
+    glow_rows("ab", 0, PULSE_R + 41000); scene_take(); ring_solid();
+    glow_rows("abc", 0, PULSE_R + 42000); scene_take(); ring_solid();
+    // Past the 8 sent: one more there is new; a row that moves into the 8 from there, as one is answered, is not.
+    reset(); glow_rows("abcdefgh", 8, 1000); scene_take(); fake_ms = 31000; scene_take(); ring_solid();
+    glow_rows("abcdefgh", 9, 32000); assert(s.needs_pulse.left == HT_NEEDS_PULSE_MS);
+    scene_take(); fake_ms = 63000; scene_take(); ring_solid();
+    glow_rows("bcdefghi", 8, 64000); scene_take(); ring_solid();
+    // No ring at 0, the cable gone or no row; the row it knew comes back solid, a new one pulses.
+    for (int gone = 0; gone < 2; gone++) {
+        reset(); glow_rows("a", 0, 1000); scene_take();
+        if (gone) ui_needs_forget(); else glow_rows("", 0, 1100);
+        assert(!s.needs_pulse.left);
+        fake_ms = 1200; scene_take();
+        int rings; ring_run(&rings); assert(!rings && !s.pet_next_ms && deadline_wake() == 1000);
+        glow_rows("a", 0, 1300); scene_take(); ring_solid();
+        glow_rows("ab", 0, 1400); assert(s.needs_pulse.left == HT_NEEDS_PULSE_MS);
+    }
+    // A `once` row's page seen (C7) takes the count to 0 under the screen: the face it goes back to has no ring and no
+    // window, though a row that came meanwhile had started one.
+    once_up("a", "a", false); assert(!bell() && !s.needs_pulse.left);
+    needs_rows_once("ab", "ab", 10500); assert(bell() == 1 && s.needs_pulse.left == HT_NEEDS_PULSE_MS);
+    needs_drag(11000, 290, 233, 180, 233); assert(needs_page_is("b") && !bell());
+    needs_back(); fake_ms = 12000; scene_take();
+    { int rings; ring_run(&rings); assert(!rings && !s.needs_pulse.left && !s.pet_next_ms); }
+    // A `once` row stamped again under its id is known: counted again, the ring solid.
+    needs_at(HOME);
+    ht_need_t again = needs_card(); COPY(again.id, "a"); COPY(again.agent, "a"); again.once = true; again.stamp = 1;
+    ui_needs_replace(&again, 1, 1); scene_take(); assert(bell() == 1 && s.needs_pulse.left == HT_NEEDS_PULSE_MS);
+    ui_notif_open(); scene_take(); assert(needs_page_is("a") && !bell());
+    needs_put_aside(BY_CROSS, 11000); assert(s.view == HOME && !bell());
+    again.stamp = 2; fake_ms = 12000; ui_needs_replace(&again, 1, 1); assert(bell() == 1);
+    scene_take(); ring_solid();
+    reset();
+    puts("needs pulse: 30 seen seconds at 350 ms steps then solid; asleep, quiet, off the face or under a finger it wakes nothing; a new id, a swap or a rise past the 8 starts it, a known id, a fall or a stamp does not; none at 0 PASS");
+}
+// The Needs you screen opened from a window part-drained on the awake face: row a at R, seen to R + 3500.
+static void seen_from(void) {
+    reset(); glow_rows("a", 0, 1000); scene_take();
+    for (uint32_t t = PULSE_R + 350; t <= PULSE_R + 3500; t += 350) { needs_tick(t); scene_take(); }
+    assert(s.needs_pulse.left == HT_NEEDS_PULSE_MS - 3500);
+}
+static void needs_seen_checks(void) {
+    // Each way in ends the window: the pill's tap, the pull from the face, a row's page that opens by itself (its own
+    // update had just started one). Back on the face the ring is solid and wakes nothing; the rows it knew, one gone and
+    // back too, leave it so; a new id pulses the full window.
+    enum { BY_PILL, BY_PULL, BY_ITSELF, WAYS_IN };
+    for (int way = 0; way < WAYS_IN; way++) {
+        seen_from(); uint32_t t = PULSE_R + 3600;
+        if (way == BY_PILL) needs_touch(t, 233, 410);
+        else if (way == BY_PULL) { pull(t); scene_take(); }
+        else {
+            glow_rows("aB", 0, t); assert(s.needs_pulse.left == HT_NEEDS_PULSE_MS);
+            needs_tick(t); scene_take(); assert(needs_page_is("b") && needs.by_itself);
+        }
+        assert(s.view == NEEDS && !s.needs_pulse.left);
+        needs_back(); needs_tick(PULSE_R + 5000); scene_take(); ring_solid();
+        needs_tick(PULSE_R + 40000); scene_take(); ring_solid();
+        const char *known = way == BY_ITSELF ? "ab" : "a";
+        glow_rows(known, 0, PULSE_R + 41000); scene_take(); ring_solid();
+        glow_rows("", 0, PULSE_R + 42000); glow_rows(known, 0, PULSE_R + 43000); scene_take(); ring_solid();
+        glow_rows(way == BY_ITSELF ? "abc" : "ac", 0, 50000); assert(s.needs_pulse.left == HT_NEEDS_PULSE_MS);
+        scene_take(); pulse_runs(50001);
+    }
+    // A new row while the screen is up: nobody sees the ring there, and its full window waits for the face.
+    seen_from(); needs_touch(PULSE_R + 3600, 233, 410); assert(s.view == NEEDS);
+    glow_rows("ab", 0, PULSE_R + 5000); scene_take(); assert(s.view == NEEDS && s.needs_pulse.left == HT_NEEDS_PULSE_MS);
+    needs_tick(PULSE_R + 20000); scene_take(); assert(s.view == NEEDS && s.needs_pulse.left == HT_NEEDS_PULSE_MS);
+    needs_back(); needs_tick(30000); scene_take(); pulse_runs(30001);
+    // The page that comes back after a message over it ends the window a new id started meanwhile.
+    seen_from(); needs_touch(PULSE_R + 3600, 233, 410); needs_over(TOAST);
+    glow_rows("ac", 0, PULSE_R + 5000); assert(s.view == MESSAGE && s.needs_pulse.left == HT_NEEDS_PULSE_MS);
+    needs_return(); assert(s.view == NEEDS && !s.needs_pulse.left);
+    // An open view() refuses ends nothing: a live recording keeps the glass, and the window its time.
+    seen_from(); dispatch((action_t){.kind = A_VOICE, .id = "a"}); assert(s.view == VOICE && s.voice_open);
+    needs_open(); assert(s.view == VOICE && s.needs_pulse.left == HT_NEEDS_PULSE_MS - 3500);
+    reset();
+    puts("needs pulse: the Needs you screen ends the window by every way in, the page coming back included; back on the face solid until a new id; a refused open ends nothing PASS");
+}
 int main(int argc, char **argv) {
     test_character = HT_CHARACTER_FOCUS;
     notification_read_checks(argc>1 ? argv[1] : NULL);
     pill_checks(argc>1 ? argv[1] : NULL);
+    pulse_checks();
+    needs_seen_checks();
     needs_none_checks();
     needs_face_checks(argc>1 ? argv[1] : NULL);
     needs_newest_open_checks();
