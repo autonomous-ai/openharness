@@ -39,6 +39,7 @@ lists every setting. An agent runs, in its own pane:
 harness send                          # who is in this tab, and how to work together
 harness send api "Is the cleanup fix in?"
 harness send api,web --text-file /tmp/note.md   # a longer message, from the temporary folder
+harness send api "The build" --file /tmp/build.zip   # a file (up to 20 MB) with it, from the temporary folder
 harness send web --fyi "Staging is free until 15:00"   # news: it starts no turn of theirs
 harness keys api 2 Enter              # the tab's leader: press 2, then Enter, in api's pane
 ```

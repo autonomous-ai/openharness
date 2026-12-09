@@ -515,9 +515,12 @@ class _MessageRow extends StatelessWidget {
     final state = agentMessageStateLabel(message, nameOf);
     final error = Theme.of(context).colorScheme.error;
     final time = agentMessageTime(message.at);
+    final file = message.file;
     return Semantics(
       label:
-          '$time, $route, ${message.firstLine}, ${state.text}'
+          '$time, $route, ${message.firstLine}, '
+          '${file == null ? '' : '${agentMessageFileText(file)}, '}'
+          '${state.text}'
           '${state.reasons == null ? '' : ', ${state.reasons}'}',
       excludeSemantics: true,
       button: true,
@@ -609,6 +612,31 @@ class _MessageRow extends StatelessWidget {
                       color: DesktopChrome.muted,
                     ),
                   ),
+                  if (file != null) ...[
+                    const SizedBox(height: 2),
+                    // The name and the size are two paragraphs: a long name
+                    // is cut, never the size, and a name of right-to-left
+                    // letters cannot pull the size's digits into its run
+                    // (`דוח · 18.4 MB` drawn as `18.4 · דוח MB`).
+                    Row(
+                      key: const ValueKey('agent-message-file'),
+                      children: [
+                        Flexible(
+                          child: Text(
+                            file.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: DesktopChrome.metadata(),
+                          ),
+                        ),
+                        Text(
+                          ' · ${agentMessageFileSize(file)}',
+                          maxLines: 1,
+                          style: DesktopChrome.metadata(),
+                        ),
+                      ],
+                    ),
+                  ],
                   if (state.reasons case final reasons?) ...[
                     const SizedBox(height: 2),
                     Text(

@@ -293,7 +293,8 @@ The gallery (`test/elements_gallery_test.dart`) draws these elements in light
 and dark, each section against its own images,
 `test/goldens/elements/<section>-{light,dark}.png`, so a pull request that
 changes one element changes only its section's images: `browser-setup`,
-`browser-settings`, `browser-pane`, `hachi-tab`, `device-app`, `pane-area` and `pane-marks`. Words are left out of the
+`browser-settings`, `browser-pane`, `hachi-tab`, `device-app`, `pane-area`, `pane-marks` and
+`agent-messages`. Words are left out of the
 comparison, since macOS and Linux smooth their edges differently; outside them
 at most 38 pixels of a section's image may differ, so a lost element fails. A
 new or changed element updates this document and the gallery, with its
@@ -736,8 +737,12 @@ A note is gone the moment the daemon stops sending it.
 newest last: the time (`14:02` today, `Oct 9 14:02` before) in an 88-point
 column of tabular figures; then `<sender> → <recipients>` in the control's
 medium type with the state at the row's end in metadata type; then the text's
-first line in muted 13-point body. The state is one word (`queued`,
-`delivered`, `failed`), or each recipient's when they differ. A failed state is
+first line in muted 13-point body. A message with a file shows `<name> · <size>`
+(`build.zip · 18.4 MB`) on a line of its own after its first line, in metadata
+type; a long name is cut, never the size. The file line opens nothing of its
+own: a click on it opens the recipient, as anywhere on the row. The state is
+one word (`queued`, `delivered`, `failed`), or each recipient's when they
+differ. A failed state is
 in the error colour, and its reason has a line of its own below the first line,
 up to two lines in the error colour, `<name>: <reason>` for several recipients.
 A key command reads `keys: 2 Enter` as its line and `sent` or `not sent` as its

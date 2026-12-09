@@ -19,6 +19,7 @@ AgentMessage _message(
   String text = 'Review of 3f2a9c1\nmore detail',
   Map<String, (String, String?)> states = const {},
   List<String> keys = const [],
+  AgentMessageFile? file,
 }) => AgentMessage(
   id: id,
   tabId: 'tab',
@@ -40,6 +41,7 @@ AgentMessage _message(
       ),
   ],
   keys: keys,
+  file: file,
 );
 
 void main() {
@@ -238,6 +240,113 @@ void main() {
     expect(opened.map((r) => r.agentId), ['lead', 'api']);
   });
 
+  testWidgets('a message with a file shows its name and size after its first '
+      'line; clicking the row opens its recipient', (tester) async {
+    final opened = await open(
+      tester,
+      () async => (
+        reached: true,
+        complete: true,
+        messages: [
+          _message('m0000001', today, to: ['web'], text: 'No file here'),
+          _message(
+            'm0000002',
+            today,
+            to: ['api'],
+            states: {'api': ('delivered', null)},
+            file: const AgentMessageFile(name: 'build.zip', size: 19293798),
+          ),
+        ],
+      ),
+    );
+    final fileLine = find.byKey(const ValueKey('agent-message-file'));
+    expect(fileLine, findsOneWidget);
+    expect(_drawn(tester, 'build.zip'), isNotNull);
+    expect(_drawn(tester, ' · 18.4 MB'), isNotNull);
+    expect(
+      find.descendant(
+        of: find.ancestor(
+          of: find.text('No file here'),
+          matching: find.byType(TextButton),
+        ),
+        matching: find.byKey(const ValueKey('agent-message-file')),
+      ),
+      findsNothing,
+      reason: 'a message without a file has no file line',
+    );
+    expect(
+      tester.getTopLeft(fileLine).dy,
+      greaterThan(tester.getTopLeft(find.text('Review of 3f2a9c1')).dy),
+      reason: 'after the first line',
+    );
+    expect(
+      find.bySemanticsLabel(
+        '14:02, lead → api, Review of 3f2a9c1, build.zip · 18.4 MB, delivered',
+      ),
+      findsOneWidget,
+    );
+
+    await tester.tap(fileLine);
+    await tester.pumpAndSettle();
+    expect(opened.map((r) => r.agentId), ['api']);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a right-to-left file name draws before its size', (
+    tester,
+  ) async {
+    // Unisolated, `דוח · 18.4 MB` draws as `18.4 · דוח MB`.
+    await open(
+      tester,
+      () async => (
+        reached: true,
+        complete: true,
+        messages: [
+          _message(
+            'm0000001',
+            today,
+            file: const AgentMessageFile(name: 'דוח', size: 19293798),
+          ),
+        ],
+      ),
+    );
+    final name = _drawn(tester, 'דוח')!, size = _drawn(tester, '18.4 MB')!;
+    expect(size.left, greaterThanOrEqualTo(name.right));
+    expect(
+      find.bySemanticsLabel(
+        '14:02, lead → api, Review of 3f2a9c1, '
+        'דוח · 18.4 MB, queued',
+      ),
+      findsOneWidget,
+      reason: 'the label reads without the isolating marks',
+    );
+  });
+
+  testWidgets('a long file name is cut, never its size', (tester) async {
+    await open(
+      tester,
+      () async => (
+        reached: true,
+        complete: true,
+        messages: [
+          _message(
+            'm0000001',
+            today,
+            file: AgentMessageFile(name: '${'n' * 146}.zip', size: 19293798),
+          ),
+        ],
+      ),
+    );
+    final line = tester.getRect(
+      find.byKey(const ValueKey('agent-message-file')),
+    );
+    final size = _drawn(tester, ' · 18.4 MB');
+    expect(size, isNotNull, reason: 'the size is drawn');
+    // Within a pixel: glyph boxes land on fractional offsets.
+    expect(size!.right, lessThanOrEqualTo(line.right + 1));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('Esc closes', (tester) async {
     final opened = await open(
       tester,
@@ -418,4 +527,28 @@ void main() {
       'Sep 30 23:59',
     );
   });
+}
+
+/// Where [part] is drawn on screen, whichever paragraph of the file line
+/// draws it; null when no paragraph lays it out.
+Rect? _drawn(WidgetTester tester, String part) {
+  for (final paragraph in tester.renderObjectList<RenderParagraph>(
+    find.descendant(
+      of: find.byKey(const ValueKey('agent-message-file')),
+      matching: find.byType(RichText),
+      matchRoot: true,
+    ),
+  )) {
+    final start = paragraph.text.toPlainText().indexOf(part);
+    if (start < 0) continue;
+    final boxes = paragraph.getBoxesForSelection(
+      TextSelection(baseOffset: start, extentOffset: start + part.length),
+    );
+    if (boxes.isEmpty) return null;
+    final local = boxes
+        .map((box) => box.toRect())
+        .reduce((a, b) => a.expandToInclude(b));
+    return local.shift(paragraph.localToGlobal(Offset.zero));
+  }
+  return null;
 }

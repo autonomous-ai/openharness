@@ -8,7 +8,7 @@ import { WebSocketServer, type WebSocket } from 'ws'
 import { listenLocalSocket, localSocketPath, pipeProofOf } from '../lib/localSocket.js'
 import { NOT_RUNNING, SANDBOXED } from '../lib/unreachable.js'
 import { newPipePath, PIPE_PROOF_HEADER } from '../lib/windows/pipeAuth.js'
-import { createMessagesRpc, messagesRpc, NotSentError, RefusedError } from './rpc.js'
+import { createMessagesRpc, messagesRpc, NotSentError, openMessagesLine, RefusedError } from './rpc.js'
 
 type Behave = (ws: WebSocket, frame: { type: string; payload: Record<string, unknown> }) => void
 
@@ -16,13 +16,18 @@ let dir: string
 let server: Server
 let wss: WebSocketServer
 let behave: Behave
+let connections: number
 const PORT = 47_000 + Math.floor(Math.random() * 1000)
 
 beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), 'rpc-'))
   server = createServer()
   wss = new WebSocketServer({ server, path: '/api/local-ws' })
-  wss.on('connection', (ws) => ws.on('message', (raw) => behave(ws, JSON.parse(raw.toString()))))
+  connections = 0
+  wss.on('connection', (ws) => {
+    connections++
+    ws.on('message', (raw) => behave(ws, JSON.parse(raw.toString())))
+  })
   await new Promise<void>((done) => server.listen(localSocketPath(dir, PORT)!, done))
 })
 afterEach(async () => {
@@ -144,6 +149,111 @@ describe('one Agent Messages request through the daemon', () => {
       writeFileSync(join(dir, 'adapter.pid'), `${process.pid}\n`)
       await expect(messagesRpc(target(), {}, 2_000)).rejects.toMatchObject({ code: 'DAEMON_UNREACHABLE', message: SANDBOXED })
     } finally { for (const [name, value] of Object.entries(env)) if (value !== undefined) process.env[name] = value }
+  })
+})
+
+describe('one line carrying many Agent Messages requests', () => {
+  const connected = JSON.stringify({ type: 'connected', payload: {} })
+  const answer = (ws: WebSocket, asked: Record<string, unknown>, reply: Record<string, unknown>) =>
+    ws.send(JSON.stringify({ type: 'agent_messages_result', payload: { requestId: asked.requestId, ...reply } }))
+
+  it('answers each request by its own id, out of order, over one connection', async () => {
+    const asked: Record<string, unknown>[] = []
+    behave = (ws, frame) => {
+      if (frame.type === 'machine_select') ws.send(connected)
+      if (frame.type !== 'agent_messages') return
+      asked.push(frame.payload)
+      // The last one asked is answered first.
+      if (asked.length === 3) for (const payload of [...asked].reverse()) answer(ws, payload, { n: payload.n })
+    }
+    const line = await openMessagesLine(target())
+    try {
+      const answers = await Promise.all([1, 2, 3].map((n) => line.request({ action: 'status', n })))
+      expect(answers.map((reply) => reply.n)).toEqual([1, 2, 3])
+      expect(new Set(asked.map((payload) => payload.requestId)).size).toBe(3)
+      expect(connections).toBe(1)
+    } finally { line.close() }
+  })
+
+  it('fails a request with no answer, or a refused one, alone; the next on the line is answered', async () => {
+    let lost: unknown
+    behave = (ws, frame) => {
+      if (frame.type === 'machine_select') ws.send(connected)
+      if (frame.type !== 'agent_messages') return
+      if (frame.payload.action === 'lost') lost = frame.payload.requestId
+      else if (frame.payload.action === 'refused') answer(ws, frame.payload, { error: 'MESSAGES_OFF', detail: 'off here' })
+      else {
+        // The lost request's answer comes after its timeout: it answers nothing.
+        answer(ws, { requestId: lost }, { late: true })
+        answer(ws, frame.payload, { ok: true })
+      }
+    }
+    const line = await openMessagesLine(target())
+    try {
+      const unanswered = await line.request({ action: 'lost' }, 50).catch((error: unknown) => error)
+      // It went: what it asked may be done.
+      expect(unanswered).toMatchObject({ code: 'UNCONFIRMED' })
+      expect(unanswered).not.toBeInstanceOf(NotSentError)
+      const refused = await line.request({ action: 'refused' }).catch((error: unknown) => error)
+      expect(refused).toMatchObject({ code: 'MESSAGES_OFF', message: 'off here' })
+      expect(refused).toBeInstanceOf(RefusedError)
+      expect(await line.request({ action: 'status' })).toEqual({ requestId: expect.any(String), ok: true })
+      expect(connections).toBe(1)
+    } finally { line.close() }
+  })
+
+  it('fails every waiting request when the daemon closes the line, and a later one at once, unsent', async () => {
+    let asked = 0
+    behave = (ws, frame) => {
+      if (frame.type === 'machine_select') ws.send(connected)
+      if (frame.type === 'agent_messages' && ++asked === 2) ws.close(1000)
+    }
+    const line = await openMessagesLine(target())
+    const waiting = await Promise.all([line.request({}), line.request({})].map((request) => request.catch((error: unknown) => error)))
+    for (const error of waiting) {
+      expect(error).toMatchObject({ code: 'DISCONNECTED' })
+      // They went: what they asked may be done.
+      expect(error).not.toBeInstanceOf(NotSentError)
+    }
+    // Asked after the line closed: it fails at once, not at its timeout, and never left this computer.
+    const later = await line.request({}, 60_000).catch((error: unknown) => error)
+    expect(later).toMatchObject({ code: 'DISCONNECTED' })
+    expect(later).toBeInstanceOf(NotSentError)
+    expect(asked).toBe(2)
+  })
+
+  it('fails what waits, and what comes later, when the daemon refuses a frame too large', async () => {
+    behave = (ws, frame) => {
+      if (frame.type === 'machine_select') ws.send(connected)
+      if (frame.type === 'agent_messages') ws.send(JSON.stringify({ type: 'frame_too_large', payload: { error: 'FRAME_TOO_LARGE', bytes: 600 * 1024, limit: 512 * 1024 } }))
+    }
+    const line = await openMessagesLine(target())
+    await expect(line.request({ action: 'file_chunk' })).rejects.toMatchObject({ code: 'REQUEST_TOO_LARGE', message: expect.stringContaining('was 600 KiB, and Harness takes at most 512 KiB') })
+    await expect(line.request({}, 60_000)).rejects.toMatchObject({ code: 'REQUEST_TOO_LARGE' })
+    // The transport's own close, for a frame past its ceiling, says the same.
+    behave = (ws, frame) => {
+      if (frame.type === 'machine_select') ws.send(connected)
+      if (frame.type === 'agent_messages') ws.close(1009)
+    }
+    const other = await openMessagesLine(target())
+    await expect(other.request({})).rejects.toMatchObject({ code: 'REQUEST_TOO_LARGE' })
+  })
+
+  it('ends with its asker: a cancelled target or a closed line fails what waits and what comes later', async () => {
+    behave = (ws, frame) => { if (frame.type === 'machine_select') ws.send(connected) }
+    const controller = new AbortController()
+    const line = await openMessagesLine(target({ signal: controller.signal }))
+    const waiting = line.request({})
+    controller.abort()
+    const cancelled = await waiting.catch((error: unknown) => error)
+    expect(cancelled).toMatchObject({ code: 'CANCELLED' })
+    expect(cancelled).not.toBeInstanceOf(NotSentError)
+    await expect(line.request({}, 60_000)).rejects.toBeInstanceOf(NotSentError)
+    const closed = await openMessagesLine(target())
+    const left = closed.request({})
+    closed.close()
+    await expect(left).rejects.toMatchObject({ code: 'CANCELLED' })
+    await expect(closed.request({}, 60_000)).rejects.toMatchObject({ code: 'CANCELLED' })
   })
 })
 
