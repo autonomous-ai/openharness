@@ -994,10 +994,91 @@ static void views_test_needs_render(void)
     memset(&TN.listen, 0, sizeof TN.listen);
 }
 
+// ---- The Needs mode's pacing (pod_view_next_ms): when what ph_render draws there next changes ----
+static void views_test_needs_pacing(void)
+{
+    talk_model();
+    pod_model_mode(&TM, POD_MODE_NEEDS);
+    pod_model_wall(&TM, 1796812920u, 0, true, 0);
+    // Talk's list: the beat while a Recents row it shows works (its equaliser), else once a second; a working row scrolled away
+    // does not count
+    pod_talked_t ten[10];
+    for (int i = 0; i < 10; i++) {
+        char id[12];
+        snprintf(id, sizeof id, "r%d", i);
+        ten[i] = talked(id, id, "codex", "vscode", POD_TALKED_IDLE);
+    }
+    pod_model_talked(&TM, ten, 10);
+    talk_at(POD_V_TALK_LIST, 0, "", 0);
+    CHECK(pod_view_next_ms(&TN, &TM, 0) == 1000);
+    ten[0].state = POD_TALKED_WORKING;
+    pod_model_talked(&TM, ten, 10);
+    talk_at(POD_V_TALK_LIST, 0, "", 0);
+    CHECK(text_run("r0") && pod_view_next_ms(&TN, &TM, 0) == POD_PH_ANIM_MS);
+    talk_at(POD_V_TALK_LIST, 0, "", 8);
+    CHECK(!text_run("r0") && text_run("r9") && pod_view_next_ms(&TN, &TM, 0) == 1000);
+    // Tabs' rows hold no equaliser, though worker works
+    talk_at(POD_V_TABS_LIST, 0, "", 0);
+    CHECK(pod_view_next_ms(&TN, &TM, 0) == 1000);
+    // A tab's agents: the beat while worker works, once a second after
+    talk_at(POD_V_AGENTS_LIST, 0, "s0", 0);
+    CHECK(pod_view_next_ms(&TN, &TM, 0) == POD_PH_ANIM_MS);
+    pod_model_turn(&TM, "w1", "done", NULL, 0, 2000);
+    talk_at(POD_V_AGENTS_LIST, 0, "s0", 0);
+    CHECK(pod_view_next_ms(&TN, &TM, 0) == 1000);
+    // Listening over the list: the listening (sending) scene's own pace; the sent check holds still
+    TN.listen.on = true;
+    snprintf(TN.listen.agent, sizeof TN.listen.agent, "far");
+    snprintf(TN.listen.name, sizeof TN.listen.name, "faraway");
+    snprintf(TN.listen.engine, sizeof TN.listen.engine, "codex");
+    TN.listen.started_ms = 500;
+    CHECK(pod_view_next_ms(&TN, &TM, 900) == ph_talk_scene_next_ms("codex", "faraway", false, 500, 900));
+    TN.listen.sending = true;
+    CHECK(pod_view_next_ms(&TN, &TM, 900) == ph_talk_scene_next_ms("codex", "faraway", true, 500, 900));
+    TN.listen.checked = true;
+    TN.listen.checked_ms = 1000;
+    CHECK(pod_view_next_ms(&TN, &TM, 1100) == 1000);
+    memset(&TN.listen, 0, sizeof TN.listen);
+    // The Inbox page: its pet's beat (ph_needs_page_next_ms) or the header's age's next minute, whichever comes first. No pet: 125 s
+    // old when it came at 1000, so 128.5 s at 4500, "2m" until 180 s.
+    ht_need_t row;
+    memset(&row, 0, sizeof row);
+    snprintf(row.id, sizeof row.id, "n1");
+    snprintf(row.agent, sizeof row.agent, "a1");
+    snprintf(row.engine, sizeof row.engine, "nopet");
+    snprintf(row.text, sizeof row.text, "Ship it?");
+    row.act = HT_NEED_VOICE;
+    row.age_s = 125;
+    row.got_ms = 1000;
+    pod_model_needs_on(&TM, true, false);
+    pod_model_needs(&TM, &row, 1, 1, 1000);
+    CHECK(ht_needs_open(&TM.needs, "n1", false, 1000));
+    TN.card.up = true;
+    CHECK(ph_needs_page_next_ms(&TN, &TM, 4500) == 60000 && pod_view_next_ms(&TN, &TM, 4500) == 51500);
+    snprintf(TM.needs.row[TM.needs.index].engine, sizeof row.engine, "claude");   // a pet: its beat, sooner
+    CHECK(pod_view_next_ms(&TN, &TM, 4500) == ph_needs_page_next_ms(&TN, &TM, 4500) && pod_view_next_ms(&TN, &TM, 4500) < 51500);
+    // Replying: the listening scene alone, no age on the glass, so not its minute (a millisecond away at 55999)
+    TN.card.replying = true;
+    TN.card.reply_ms = 55000;
+    snprintf(TN.card.reply_engine, sizeof TN.card.reply_engine, "codex");
+    snprintf(TN.card.reply_name, sizeof TN.card.reply_name, "asker");
+    CHECK(pod_view_next_ms(&TN, &TM, 55999) == ph_needs_page_next_ms(&TN, &TM, 55999) && pod_view_next_ms(&TN, &TM, 55999) > 1);
+    memset(&TN.card, 0, sizeof TN.card);
+    // The calm screen: its scene's (ph_needs_calm_next_ms); an unlinked Orbit holds still
+    pod_nav_init_needs(&TN, &TM);
+    for (int c = POD_CALM_STANDBY; c <= POD_CALM_ORBIT; c++) {
+        TN.calm = (pod_calm_t)c;
+        CHECK(pod_view_next_ms(&TN, &TM, 1234) == ph_needs_calm_next_ms(&TN, &TM, 1234));
+    }
+    pod_model_link(&TM, false);
+    CHECK(pod_view_next_ms(&TN, &TM, 1234) == 1000);
+}
+
 int main(void) {
     views_test_needs_calm();
     views_test_needs_talk();
     views_test_needs_render();
+    views_test_needs_pacing();
     views_test_black_screens_twin();
     views_test_recap_notices_bake();
     views_test_need_black();
