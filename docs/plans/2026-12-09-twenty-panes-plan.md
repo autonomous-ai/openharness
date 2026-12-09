@@ -6,10 +6,10 @@
 **Goal:** a tab holds up to 20 panes on every surface that shows the desk, with no other behavior change.
 
 **Architecture:** one cap per side, 9 → 20: the backend's `DESK_MAX_PANES` (writes held at 20, reads lenient up to the
-apps' own 64), and one `deskMaxPanes` per app (Desktop, mobile) that every spot assuming 9 follows. The TUI follows the
-Desktop's layout catalogue to 20. No new shapes, keys or settings.
+apps' own 64), and one `deskMaxPanes` per app (Desktop, mobile) that every spot assuming 9 follows. No new shapes,
+keys or settings.
 
-**Tech Stack:** TypeScript + zod + vitest (backend), Flutter/Dart (Desktop, mobile), Rust (TUI), Python (benchmark
+**Tech Stack:** TypeScript + zod + vitest (backend), Flutter/Dart (Desktop, mobile), Python and Node (benchmark
 tooling), Markdown (docs).
 
 **Spec:** [docs/plans/2026-12-09-twenty-panes-design.md](2026-12-09-twenty-panes-design.md). Base `origin/main`
@@ -20,23 +20,26 @@ tooling), Markdown (docs).
 - Cap: **20 panes a tab** on the desk (`DESK_MAX_PANES`, `deskMaxPanes`). The apps' own ceiling stays **64**
   (`AppNotifier.maxPanes`, Desktop and mobile).
 - **Read leniently, write strictly:** every read path keeps a tab of up to 64 panes with every pane and drops only a
-  layout over the cap; only writes that add panes (`pane.add`, `seed`) are held at 20.
+  layout over the cap; only `pane.add` is held at 20 (`seed` records up to 64, B2 as landed).
 - ⌘1–⌘9 keep selecting tabs; no new keys. Panes are reached by click and the spatial pane keys (⌘H/J/K/L, ⌘ arrows).
 - No new layout shapes: at 10–20 panes, `auto` and the lattice, plus the main+grid shapes offered up to 20. Each
   terminal keeps its 40×12 floor; the pane area scrolls as today.
 - Copy: every refusal naming 9 names 20, built from the constant. Short, per [Naming System](../naming-system.md).
 - `harness watch` and `scripts/watch-builders.sh` unchanged.
-- Release order: backend first, then Desktop, mobile and the TUI.
+- Release order: backend first, then Desktop and mobile.
+- Out of scope by the user's word (2026-12-09): the terminal client; `tui/` and the layout fixture it reads
+  (`tests/fixtures/shared-pane-layouts.json`) stay untouched. A tab it writes (up to 64 panes) is still read leniently
+  by the backend and the apps (B2, D1, M1).
 - No check touches production, the person's `~/.harness` or the everyday daemon on port 18473.
 
 ## Review Focus
 
 1. **Tiles that are not harnesses at the cap** (a viewer or an empty tile beside 20 harnesses): the viewer opens, the
-   21st harness is refused, the desk holds 20. Test in Task D2. (What a layout of 21+ tiles does on the desk: Q2.)
+   21st harness is refused, the desk holds 20. Test in Task D2 (`twenty_panes_paths_test.dart`). (What a layout of 21+ tiles does on the desk: Q2.)
 2. **Two windows adding the 20th and 21st at once:** the desk takes one and drops the other, in order under
    `revision`. Test in Task B1 (one batch carrying both adds at 19 panes).
-3. **A tab of more panes than the app's cap, from another surface** (the TUI, a later backend): every app keeps every
-   pane and writes no layout for it. Tests in B2, D1, M1, T1.
+3. **A tab of more panes than the app's cap, from another surface** (an older or other client, a later backend): every
+   app keeps every pane and writes no layout for it. Tests in B2, D1, M1.
 4. **A narrow or short window with 20 panes:** no tile under 40×12, no render overflow, the area scrolls, the focused
    pane is revealed. Tests in D3 (lattice at 20) and D2 (the walk).
 5. **⌘-digit with a 20-pane tab:** ⌘2 selects the second tab, not the second pane. Test in D2.
@@ -51,15 +54,18 @@ tooling), Markdown (docs).
 | `cli/src/gateway/accountRoutes.ts` | forwards `GET /api/desk`, `POST /api/desk/ops` unread | none |
 | Desktop `desk_sync.dart` `DeskDoc/DeskTab/DeskLayout.fromJson`, `_deskApply`, `_deskReconcile`, `_applyDeskLayout` | no cap (layouts ≤ 64 tiles) | none |
 | Desktop `_freezeDeskLayouts`, `deskTabFull`, legacy `PaneLayoutStore` | 9 | D1, D2 |
+| Desktop add paths (picker, drag, move, reopen, starters, create, split, fork, reveal, search, groups) | 64 alone outside shared tabs | D2, D4 |
 | Mobile `desk_sync.dart`, `phone_desk.dart`, `desk_groups.dart`, `machine_profile.dart` | no cap; layouts not applied | none |
 | Mobile legacy `PaneLayoutStore` | 9 | M1 |
-| TUI `app.rs` `apply_desk`, `desk_layout.rs`, `layout/shared.rs` | no cap below 64; preset menu offers main+grid to 9 | T1 |
 
 ## Tasks
 
-Dependencies: B1 → B2; D1 → D2; D1 → D3 → T1; M1, P1 and W1 stand alone. Longest chain: D1 → D3 → T1 (3).
+**Status:** done on the branch: B1, B2, B3, M1, W1, P1, P2, P3, P4. Running: D1. Not started: D2, D3, D4.
 
-### Task B1: the backend desk holds 20 panes a tab
+Dependencies: B1 → B2 → B3; D1 → D2 → D4; D1 → D3; P1 → P3; M1, W1, P2 and P4 stand alone. D3 shares no file
+with D2 or D4. Longest open chain: D1 → D2 → D4, 3.
+
+### Task B1: the backend desk holds 20 panes a tab (done)
 
 **Effort:** high. **Depends on:** none.
 
@@ -71,7 +77,7 @@ Dependencies: B1 → B2; D1 → D2; D1 → D3 → T1; M1, P1 and W1 stand alone.
 - Produces: `DESK_MAX_PANES = 20`; `deskLayoutSchema` presets keys are pane counts 2–20 written without a leading
   zero; `sizes` arrays of 2–20 tiles; `deskTabSchema.panes` up to 20 (so `seed` takes tabs of up to 20).
 
-- [ ] **Step 1: Write the failing tests** in the `desk ops — the merge rule` and `desk routes` groups:
+- [x] **Step 1: Write the failing tests** in the `desk ops — the merge rule` and `desk routes` groups:
   - `holds 20 panes a tab: the 21st pane.add changes nothing` — 21 `pane.add` on tab `a` → 20 panes; the last op
     alone → `changed: false`.
   - `two adds at 19 panes: the first lands, the second changes nothing` — a 19-pane tab, one batch of two adds → 20
@@ -80,13 +86,16 @@ Dependencies: B1 → B2; D1 → D2; D1 → D3 → T1; M1, P1 and W1 stand alone.
     `'10'`, `'20'` and a `'20:manual'` of 20 tiles; false for keys `'1'`, `'21'`, `'02'` and for 21 tiles.
   - route `takes a seed of a 20-pane tab and refuses one of 21` — `seed` with 20 panes → 200, the tab stored with 20;
     with 21 → 400, nothing written.
-- [ ] **Step 2: Run and see them fail:** `cd backend && npm test -- src/routes/desk.test.ts` → the four fail at 9.
-- [ ] **Step 3: Implement** `DESK_MAX_PANES = 20` and the presets key rule from the constant (no regex that lists the
+- [x] **Step 2: Run and see them fail:** `cd backend && npm test -- src/routes/desk.test.ts` → the four fail at 9.
+- [x] **Step 3: Implement** `DESK_MAX_PANES = 20` and the presets key rule from the constant (no regex that lists the
   numbers by hand). Update the comment beside the constant: the apps' `deskMaxPanes`, not "the window's grid".
-- [ ] **Step 4: Run** the same command and `npm run typecheck` → pass.
-- [ ] **Step 5: Commit** (red commit, then this one).
+- [x] **Step 4: Run** the same command and `npm run typecheck` → pass.
+- [x] **Step 5: Commit** (red commit, then this one).
 
-### Task B2: reads keep a stored tab of up to 64 panes; a full desk's size is measured
+### Task B2: reads keep a stored tab of up to 64 panes; a full desk's size is measured (done)
+
+Landed (04ba3c9cda red, 3c52ffd9e7) as the PM answers 2 and 3 set, beyond the steps below: `seed` takes tabs of up to
+64 panes whole, a `tab.layout` entry over the cap is dropped (never the batch), and the full-desk test asserts 1.1 MB.
 
 **Effort:** xhigh (data, rollback). **Depends on:** B1 (same files).
 
@@ -98,7 +107,7 @@ Dependencies: B1 → B2; D1 → D2; D1 → D3 → T1; M1, P1 and W1 stand alone.
 - Produces: `DESK_READ_MAX_PANES = 64` (the apps' own ceiling); `parseTabs(raw: unknown): DeskTab[]` keeps a tab of up to
   64 panes whole and keeps its `layout` only when it passes `deskLayoutSchema`; writes are unchanged from B1.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `reads a stored tab of up to 64 panes whole and drops only a layout over the cap` — `parseTabs` of a 64-pane tab
     whose layout has presets `{'21': 'auto'}` and a 21-tile `'21:manual'`, beside a 20-pane tab with a valid layout →
     both tabs, 64 and 20 panes, the first with no `layout` key, the second's layout equal to what was stored.
@@ -112,13 +121,21 @@ Dependencies: B1 → B2; D1 → D2; D1 → D3 → T1; M1, P1 and W1 stand alone.
     of 20 tiles keyed with 80 characters and the longest fraction JSON prints (`0.0000012345678901234567`), a 4096-character
     `tmux`, an 80-character name. Assert `Buffer.byteLength(JSON.stringify({ revision, tabs }))` under the bound Q3
     names (measured: 1,090,708 bytes at 20; 565,348 at 9), and log the number for the PR.
-- [ ] **Step 2: Run and see them fail** (`npm test -- src/routes/desk.test.ts`): the first four fail (a tab of 10+ is
+- [x] **Step 2: Run and see them fail** (`npm test -- src/routes/desk.test.ts`): the first four fail (a tab of 10+ is
   dropped whole today); the size test passes at once (it is the measurement).
-- [ ] **Step 3: Implement** a stored-tab schema (`deskTabSchema` with panes up to `DESK_READ_MAX_PANES` and `layout`
+- [x] **Step 3: Implement** a stored-tab schema (`deskTabSchema` with panes up to `DESK_READ_MAX_PANES` and `layout`
   unknown) used only by `parseTabs`, then the layout parsed alone and kept on success. `seed` keeps `deskTabSchema`.
   Comment why: a rollback, or a lower cap later, never loses a tab or a pane.
-- [ ] **Step 4: Run** the tests and `npm run typecheck` → pass.
-- [ ] **Step 5: Commit** (red, then green).
+- [x] **Step 4: Run** the tests and `npm run typecheck` → pass.
+- [x] **Step 5: Commit** (red, then green).
+
+### Task B3: the desk ops route takes a seed of the fullest desk (done)
+
+**Effort:** high. **Depends on:** B2 (a seed keeps tabs of up to 64 panes). Landed: 1cf2058a40 (red), 385bd804bc.
+
+- Files: `backend/src/routes/desk.ts` (`bodyLimit` 2 MiB on `POST /api/desk/ops`), `backend/src/routes/desk.test.ts`.
+- Test: `takes a seed of the fullest desk, over the default 1 MiB, and refuses a body over 2 MiB` (24 tabs of 64 panes:
+  1,426,520 bytes); `a full desk seeded with tabs of 64 panes stays under 1.5 MB`.
 
 ### Task D1: Desktop follows one desk cap of 20
 
@@ -162,96 +179,148 @@ Dependencies: B1 → B2; D1 → D2; D1 → D3 → T1; M1, P1 and W1 stand alone.
 - [ ] **Step 4: Run** the same command → pass.
 - [ ] **Step 5: Commit** (red, then green).
 
-### Task D2: the 21st harness is refused in any synced tab, clicked through as a person does
+### Task D2: every path refuses the 21st harness in a synced tab, clicked through as a person does
 
-**Effort:** high. **Depends on:** D1 (same files: `app_state.dart`, `desk_sync_test.dart`). **Open:** Q1.
+**Effort:** xhigh (many paths, data loss today). **Depends on:** D1 (same file: `app_state.dart`; `deskMaxPanes`).
+
+PM answer 1: every path that puts a harness into a full tab refuses it plainly, with existing copy; nothing is lost
+silently. Paths, from a search of `desktop/lib` (every caller that adds a harness pane to a tab):
+
+| # | Path (entry point) | At a full synced tab, after D2 | Test |
+| --- | --- | --- | --- |
+| 1 | Picker add, ⌘O → Enter (`_attachSearchHarness` → `assignAgentToPane`) | banner `This tab holds 20 harnesses. Close one, then try again.` | click-through |
+| 2 | Drag a harness from the rail onto the tab (`DragTarget<AgentDragRef>` in `pane_grid.dart` → `assignAgentToPane`) | same banner | click-through |
+| 3 | Move to another tab (move palette → `movePaneToSwarm`) | `That tab holds 20 harnesses. Close one there to move this in.`; the source keeps it | paths |
+| 4 | Reopen a closed harness, ⌘⇧T or the closed list (`reopenClosed`, `canReopenClosed`) | banner; it stays in the closed list | paths |
+| 5 | Reopen a closed tab into the tab still open (`reopenClosedSwarm`, `_canReopenSwarm`) | banner; it stays in the closed list | paths |
+| 6 | A harness another harness started (`_openStartedChild`, `startedChildPlacement`) | not placed; banner; it is in ⌘O | paths |
+| 7 | A new harness created into the tab (`_creationPlacementError`) | `This tab is full. Open a new tab to start a harness.` before anything is created | paths |
+| 8 | Split a pane (`preparePaneSplit`) | no split offered once the synced tab holds 20 (the same fallback as at 64 elsewhere) | paths |
+| 9 | Fork (`placeFork`; `_runAgentFork`'s placement) | opens in a tab of its own / `Fork created. Its original tab is full; use New Tab to open it.`, once the synced tab holds 20 (as at 64 elsewhere) | paths |
+| 10 | Reveal from a banner or the dial (`revealAgentFromAlert`) | opens in a new tab once the synced tab holds 20 (as at 64 elsewhere) | paths |
+| 11 | A shared tab member's add (`planSharedPlacement`) | waits, unrecorded, placed when room frees (unchanged) | D1's `shared_tabs_desk_test.dart` |
+| 12 | Search multi-select, a group into this tab, a group of 21+ (`swarm_navigation.dart`) | Task D4 | D4 |
+
+Not adds, unchanged: the desk's own apply and reconcile (`_deskApply`, `_deskReconcile`) and the launch restore
+(`_readPaneLayout`) keep every pane of a tab over the cap (lenient read; D1's over-cap test). Viewer, browser, Finder
+and machine panes are not harnesses and are not counted.
 
 **Files:**
-- Modify: `desktop/lib/state/app_state.dart` (`deskTabFull`)
-- Create: `desktop/test/twenty_panes_test.dart`
-- Test: `desktop/test/desk_sync_test.dart`
+- Modify: `desktop/lib/state/app_state.dart` (`deskTabFull`, a new `harnessRoom`, and the checks of paths 3–10 above:
+  `canReopenClosed`, `_canReopenSwarm`, `reopenClosed`, `reopenClosedSwarm`, `_openStartedChild`,
+  `_creationPlacementError`, `preparePaneSplit`, `placeFork`, `_runAgentFork`'s placement, `revealAgentFromAlert`),
+  `desktop/lib/state/started_children.dart` (`startedChildPlacement` takes `room` instead of `maxPanes`)
+- Create: `desktop/test/support/desk_api.dart` (a fake desk API that applies ops as the backend does, `pane.add` held
+  at `deskMaxPanes`), `desktop/test/twenty_panes_test.dart` (click-through), `desktop/test/twenty_panes_paths_test.dart`
+  (paths 3–10, the viewer, signed out)
+- Test: `desktop/test/started_child_pane_test.dart` (its `startedChildPlacement` calls follow the new parameter)
 
 **Interfaces:**
 - Consumes: `deskMaxPanes` (D1).
-- Produces: `bool deskTabFull(Swarm swarm)` true when the tab is shared, or is a desk tab (`_deskTracks`) while the desk
-  is joined (`_desk.enabled`), and holds `deskMaxPanes` harness panes. Signed out, a tab is held to 64 as today.
+- Produces, in `AppNotifier`:
+  - `bool deskTabFull(Swarm swarm)` true when the tab is shared, or is a desk tab (`_deskTracks`) while the desk is
+    joined (`_desk.enabled`), and holds `deskMaxPanes` harness panes. Signed out, a tab is held to 64 as today.
+  - `int harnessRoom(Swarm? tab)`: how many more harnesses the tab takes: `maxPanes - panes`, and no more than
+    `deskMaxPanes - harnesses` where `deskTabFull` counts; for `null` (a new tab), `deskMaxPanes` while the desk is
+    joined, else `maxPanes`. Every check above that counted `maxPanes` alone asks this.
+  - `startedChildPlacement({…, required int Function(Swarm) room})` in `started_children.dart`: a tab takes the child
+    when `room(tab) > 0`; it returns the starter's tab even when full, so the app can say so (path 6).
 
 - [ ] **Step 1: Write the failing tests:**
   - `twenty_panes_test.dart`, `twenty panes in a tab: each is reached and shown, the 21st is refused` (macOS variant):
-    `createApp()` with a fake desk API that applies ops as the backend does (pane.add held at `deskMaxPanes`), 21 known
-    agents named `Harness 0`…`Harness 20`, 20 adopted sessions (`terminal('a$i', [])`), `deskStartForTest()`, then
-    `mount(tester, app)` (1280×800). A second tab exists.
+    `createApp()` with `support/desk_api.dart`, 22 known agents named `Harness 0`…`Harness 21`, 20 adopted sessions
+    (`terminal('a$i', [])`), `deskStartForTest()`, then `mount(tester, app)` (1280×800). A second tab exists.
     - Every one of the 20 panes gets focus by a person's input only: a click on its frame when it is in view, else the
       spatial key toward it (`chord(tester, LogicalKeyboardKey.arrowDown)` / `arrowRight`). After each,
       `app.focusedPaneId` is that pane and `PaneArea(tester, app, id).problems()` (`support/pane_footer_matrix.dart`)
       is empty; the area's vertical offset is above 0 at least once.
     - ⌘2 selects the second tab and ⌘1 returns: 20 panes, the same tab.
-    - `openHarnessPicker(tester)`, type `Harness 20`, Enter → the banner shows `This tab holds 20 harnesses. Close one,
-      then try again.`; 20 pane frames; the desk's tab holds 20; no `pane.add` for `a20` was sent.
-  - `desk_sync_test.dart`, `twenty harnesses and a viewer: the viewer opens, a 21st harness does not` — the desk keeps
-    20 panes.
+    - Path 1: `openHarnessPicker(tester)`, type `Harness 20`, Enter → the banner shows `This tab holds 20 harnesses.
+      Close one, then try again.`; 20 pane frames; the desk's tab holds 20; no `pane.add` for `a20` was sent.
+    - Path 2: drag `Harness 21`'s rail row onto the pane area (a gesture, `tester.timedDragFrom`) → the same banner;
+      20 pane frames; no `pane.add` for `a21`.
+  - `twenty_panes_paths_test.dart`, one test per path 3–10, each on an unshared desk tab of 20 harnesses with the desk
+    joined, asserting what the table says, the tab still 20 and no `pane.add` sent:
+    `moving a harness into a full tab is refused and it stays where it was`,
+    `a closed harness does not reopen into a full tab and stays in the list`,
+    `a closed tab does not reopen into a full tab and stays in the list`,
+    `a harness started from a full tab is not placed, and the person is told`,
+    `a new harness is not created into a full tab`, `a full tab offers no split`,
+    `a fork from a full tab opens in a tab of its own`, `revealing a harness from a full tab opens a new tab`.
+  - same file: `twenty harnesses and a viewer: the viewer opens, a 21st harness does not` (the desk keeps 20);
+    `signed out, a tab takes a 21st harness` (held to 64 as today).
 - [ ] **Step 2: Run and see them fail:** `cd desktop && flutter test --no-pub test/twenty_panes_test.dart
-  test/desk_sync_test.dart` → the 21st is taken locally and dropped by the desk without a word.
-- [ ] **Step 3: Implement** the wider `deskTabFull`. The paths that ask it (`assignAgentToPane`, `movePaneToSwarm`,
-  shared placement, the shared-tab dialog) need no other change.
-- [ ] **Step 4: Run** the same command plus `test/shared_tab_panes_test.dart test/shared_tabs_desk_test.dart` → pass.
+  test/twenty_panes_paths_test.dart` → today the 21st is taken locally and dropped by the desk without a word.
+- [ ] **Step 3: Implement** the wider `deskTabFull`, `harnessRoom`, and each path's check with its copy (all copy
+  exists today; the count is built from the constant). `startedChildPlacement`'s other callers follow.
+- [ ] **Step 4: Run** the Step 2 command plus `test/started_child_pane_test.dart test/shared_tab_panes_test.dart
+  test/shared_tabs_desk_test.dart test/fork_agent_test.dart test/swarm_split_test.dart test/harness_placement_test.dart`
+  → pass.
 - [ ] **Step 5: Commit** (red, then green).
 
-### Task D3: the main+grid shapes are offered up to 20; the shared catalogue follows
+### Task D4: the picker's many-harness paths refuse what does not fit
+
+**Effort:** high. **Depends on:** D2 (`harnessRoom`, `support/desk_api.dart`).
+
+**Files:**
+- Modify: `desktop/lib/state/swarm_navigation.dart` (the multi-select add, the group add-here, `canOpenSwarmGroup`: room
+  from `app.harnessRoom`), `desktop/lib/state/swarm_search.dart` (`unavailableMessage`'s group bound only)
+- Create: `desktop/test/twenty_panes_search_test.dart`
+
+**Interfaces:**
+- Consumes: `AppNotifier.harnessRoom(Swarm?)` (D2).
+- Produces: a selection or group that does not fit is refused whole before anything is added (no partial add): into this
+  tab with the banner `This tab holds 20 harnesses. Close one, then try again.`; a group of more than
+  `harnessRoom(null)` into a new tab shows the picker's `Open up to 20 harnesses at once`.
+
+- [ ] **Step 1: Write the failing tests** (`twenty_panes_search_test.dart`, desk joined through `support/desk_api.dart`):
+  - `a multi-select that would take a desk tab past 20 adds none and says why` — 18 harnesses, three selected → the
+    banner, still 18, no `pane.add`.
+  - `a group added to a desk tab that cannot hold it adds none and says why` — same with a group of three.
+  - `a group of 21 opens in no new tab while the desk is joined` — the picker shows `Open up to 20 harnesses at once`;
+    no tab made. Signed out, the same group opens (held to 64).
+- [ ] **Step 2: Run and see them fail:** `cd desktop && flutter test --no-pub test/twenty_panes_search_test.dart` →
+  today the first adds land and the rest are dropped by the desk.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run** it plus `test/swarm_search_test.dart test/swarm_add_agent_test.dart test/harness_placement_test.dart`
+  → pass.
+- [ ] **Step 5: Commit** (red, then green).
+
+### Task D3: the main+grid shapes are offered up to 20
 
 **Effort:** high. **Depends on:** D1 (`deskMaxPanes`).
 
 **Files:**
 - Modify: `desktop/lib/state/pane_preset.dart` (`_candidates`: `count <= 9` → `count <= deskMaxPanes`, importing
-  `desk_sync.dart`), `tests/fixtures/shared-pane-layouts.json` (regenerated, never edited by hand)
-- Test: `desktop/test/pane_preset_test.dart`, `desktop/test/shared_pane_layout_test.dart`,
+  `desk_sync.dart`)
+- Test: `desktop/test/pane_preset_test.dart`, `desktop/test/shared_pane_layout_test.dart` (second test only),
   `desktop/test/pane_lattice_test.dart`
+
+`tests/fixtures/shared-pane-layouts.json` is not regenerated: it is the catalogue the terminal client reads (out of
+scope), and its counts 2–9 do not change (main+grid is offered there already).
 
 **Interfaces:**
 - Consumes: `deskMaxPanes`.
 - Produces: `PanePreset.forCount(n)` includes `mainAndGrid` and `mainOverGrid` for 6 ≤ n ≤ 20 (where distinct), not
-  above; the fixture holds counts 2–20, which T1 reads.
+  above.
 
 - [ ] **Step 1: Write the failing tests:**
   - `pane_preset_test.dart`: `main + grid shapes are offered up to the desk's 20 and no further` — `forCount(n)` has
     both for n in 10–20, neither at 21. The loops at 171, 210 and 246 run to `deskMaxPanes`; the "laid out as it is
     drawn" counts gain 20.
-  - `shared_pane_layout_test.dart`: both loops run `2..deskMaxPanes` (fails against the old fixture).
+  - `shared_pane_layout_test.dart`: the second test (`legacy empty row ends fill …`) loops `2..deskMaxPanes`; the
+    first (the fixture) stays at 2–9, with a comment why.
   - `pane_lattice_test.dart` (its constant test is D1's): `20 tiles lay out without overflowing` at 880×600 and
     1750×900 for `auto`, `mainAndGrid` and `mainOverGrid`; `a window too short to hold 20 rows scrolls` at 1750×420.
     No tile shorter than the floor: the geometry grows the canvas and scrolls, as at 9.
 - [ ] **Step 2: Run and see them fail:** `cd desktop && flutter test --no-pub test/pane_preset_test.dart
   test/shared_pane_layout_test.dart test/pane_lattice_test.dart`.
-- [ ] **Step 3: Implement** the bound, then regenerate the fixture:
-  `cd desktop && UPDATE_SHARED_LAYOUT_FIXTURES=1 flutter test --no-pub test/shared_pane_layout_test.dart`.
+- [ ] **Step 3: Implement** the bound. The fixture file is unchanged (`git diff --exit-code
+  tests/fixtures/shared-pane-layouts.json`).
 - [ ] **Step 4: Run** the Step 2 command → pass.
-- [ ] **Step 5: Commit** (red, then green with the fixture).
-
-### Task T1: the terminal client offers the same shapes to 20 and keeps a 20-pane tab
-
-**Effort:** high. **Depends on:** D3 (the fixture it reads).
-
-**Files:**
-- Modify: `tui/src/desk_layout.rs` (`DESK_MAX_PANES: usize = 20`; `choices`: `6..=9` → `6..=DESK_MAX_PANES`)
-- Test: `tui/src/desk_layout.rs` (`desktop_catalogue_and_every_slot_render_identically_in_cells`: loop
-  `2..=DESK_MAX_PANES`), `tui/src/layout/shared.rs` (`every_tmux_shape_can_be_exchanged_as_normalized_slots`: same),
-  `tui/src/app.rs` (two new tests)
-
-Reading needs no change: the TUI parses panes, presets and sizes without a count below 64
-(`layout/shared.rs:100`, `desk_layout.rs:108`) and falls back to the tmux string, then tiled.
-
-- [ ] **Step 1: Write the failing tests:**
-  - the two loops to `DESK_MAX_PANES` → the catalogue test fails (`choices(10)` lacks `mainAndGrid`).
-  - `app.rs`: `a_desk_tab_of_twenty_panes_keeps_every_pane_and_its_arrangement` — `apply_desk` with 20 panes, presets
-    `{"20":"mainAndGrid"}` and a 20-tile `"20:manual"` → `panes().len() == 20`, 20 leaves.
-  - `app.rs`: `a_desk_tab_past_the_cap_keeps_every_pane` — 21 panes, layout keyed `"21"` → 21 panes, no panic.
-- [ ] **Step 2: Run and see them fail:** `cd tui && cargo test --locked desk_layout layout::shared app::tests::a_desk_tab`.
-- [ ] **Step 3: Implement** the bound. If a 10–20 tile case cannot render at the test's 80×24 within one cell, keep
-  the tolerance and stop: report it rather than skip a size.
-- [ ] **Step 4: Run** `cd tui && cargo test --locked` → pass.
 - [ ] **Step 5: Commit** (red, then green).
 
-### Task M1: mobile follows the desk cap of 20
+### Task M1: mobile follows the desk cap of 20 (done)
 
 **Effort:** medium (mechanical). **Depends on:** none.
 
@@ -263,17 +332,17 @@ Reading needs no change: the TUI parses panes, presets and sizes without a count
 **Interfaces:**
 - Produces: `const int deskMaxPanes = 20;` in `mobile/lib/state/desk_sync.dart`, mobile's one constant for the cap.
 
-- [ ] **Step 1: Write the tests:** `restoration drops malformed and duplicate panes, and caps old layouts` seeds 25 and
+- [x] **Step 1: Write the tests:** `restoration drops malformed and duplicate panes, and caps old layouts` seeds 25 and
   expects 20 (fails at 9); `desk_groups_test.dart` `a tab of more harnesses than the desk holds keeps every one` — a
   desk tab of `deskMaxPanes + 1` agents → one group of 21 entries in order (passes before: the old-app guard).
-- [ ] **Step 2: Run and see the first fail:** `cd mobile && env -u TMUX flutter test --no-pub
+- [x] **Step 2: Run and see the first fail:** `cd mobile && env -u TMUX flutter test --no-pub
   test/pane_layout_store_test.dart test/desk_groups_test.dart`.
-- [ ] **Step 3: Implement.** The phone's desk writes keep their behavior (no write cap of their own; a dropped
+- [x] **Step 3: Implement.** The phone's desk writes keep their behavior (no write cap of their own; a dropped
   `pane.add` leaves the pager as today).
-- [ ] **Step 4: Run** the same command → pass.
-- [ ] **Step 5: Commit** (red, then green).
+- [x] **Step 4: Run** the same command → pass.
+- [x] **Step 5: Commit** (red, then green).
 
-### Task P1: the connected benchmark puts N panes in one tab and records frame times
+### Task P1: the connected benchmark puts N panes in one tab and records frame times (done)
 
 **Effort:** high. **Depends on:** none. Measurement tooling only; it ships no product behavior.
 
@@ -290,24 +359,50 @@ Reading needs no change: the TUI parses panes, presets and sizes without a count
 - Produces: `parse_args(argv: list[str]) -> argparse.Namespace` and `frame_summary(frames: list[list[int]]) -> dict`
   (`{count, buildMs, rasterMs, totalMs}`, each `{p50, p95, p99}` in milliseconds) in `connected_run.py`.
 
-- [ ] **Step 1: Write the failing tests:** `frame_summary` on a known list (p50/p95/p99 by nearest rank; empty list →
+- [x] **Step 1: Write the failing tests:** `frame_summary` on a known list (p50/p95/p99 by nearest rank; empty list →
   `count: 0` and no percentiles); `parse_args` refuses `--per-tab 0` and `49`, defaults to 4.
-- [ ] **Step 2: Run and see them fail:** `cd desktop/tool/native_benchmark && python3 -m unittest test_connected_frames`.
-- [ ] **Step 3: Implement.** The frame list is bounded; a phase with no frames (hidden) reports `count: 0`.
-- [ ] **Step 4: Run** it and `python3 -m unittest test_connected_visibility test_connected_stack` → pass.
-- [ ] **Step 5: Commit** (red, then green).
+- [x] **Step 2: Run and see them fail:** `cd desktop/tool/native_benchmark && python3 -m unittest test_connected_frames`.
+- [x] **Step 3: Implement.** The frame list is bounded; a phase with no frames (hidden) reports `count: 0`.
+- [x] **Step 4: Run** it and `python3 -m unittest test_connected_visibility test_connected_stack` → pass.
+- [x] **Step 5: Commit** (red, then green).
 
-### Task W1: docs/joining.md states the two limits
+### Task P2: the connected stack reads its private daemon's status with its local credential (done)
+
+**Effort:** high. **Depends on:** none. Landed: 56c792f6bf (red), 20c7580170. The benchmark was broken on main.
+
+- Files: `desktop/tool/native_benchmark/connected_stack.mjs` (sends the run's own hook credential as
+  `X-Harness-Local` on the status poll and the local WebSocket; proves its daemon by `corePid`),
+  `desktop/tool/native_benchmark/test_connected_stack.py`.
+- Test: `test_eof_after_ready_stops_only_the_private_stack` asserts the proved `machineId` and `corePid`, and shows why
+  the helper stopped.
+
+### Task P3: a foreground output phase that draws no frames fails the run (done)
+
+**Effort:** medium. **Depends on:** P1 (the frame summary). Landed: bef3bf05ca (red), 3388c089c1.
+
+- Files: `desktop/tool/native_benchmark/connected_run.py` (the reason in `run.json` and the last line),
+  `desktop/tool/native_benchmark/README.md`, `desktop/tool/native_benchmark/test_connected_frames.py`.
+- Test: `test_a_foreground_output_phase_that_drew_nothing_fails` (idle and hidden phases may draw nothing).
+
+### Task P4: the benchmark's own entry skips the sign-in page (done)
+
+**Effort:** high. **Depends on:** none. Landed: a9e85559b8 (red), 6969208d62. Leader's option A; the product is unchanged.
+
+- Files: `desktop/tool/native_benchmark/connected_main.dart` (a `ConnectedFixtureApp` subclass overrides
+  `signInStepShowing`, so the signed-out fixture's panes draw), `desktop/test/connected_benchmark_signed_out_test.dart`.
+- Test: `the connected benchmark opens its signed-out workspace, not the sign-in page`.
+
+### Task W1: docs/joining.md states the two limits (done)
 
 **Effort:** medium (docs, one commit, no red test). **Depends on:** none.
 
 **Files:** Modify `docs/joining.md` (`## Limits`).
 
-- [ ] **Step 1:** add, in the list's style:
+- [x] **Step 1:** add, in the list's style:
   - `- **Tab size.** A tab holds 20 panes: a team tab is its PM and at most 19 builders.`
   - `` - **Watching across computers.** At most 4 other computers watch harnesses on one computer at once
     (`HARNESS_WATCHES_MAX`); a fifth looks every 3 seconds instead. ``
-- [ ] **Step 2: Commit.**
+- [x] **Step 2: Commit.**
 
 Not changed, on purpose: `docs/keyboard.md` (⌘1–⌘9 stay tabs); the Desktop design doc and gallery (no shown element
 changes; the refusal copy is built from the constant and the doc does not quote it); dated specs and plans under
@@ -315,7 +410,7 @@ changes; the refusal copy is built from the constant and the doc does not quote 
 
 ## Release order (spec, Data 6)
 
-Backend first (B1, B2) and live, then Desktop (D1–D3), mobile (M1) and the CLI release that carries the TUI (T1).
+Backend first (B1–B3) and live, then Desktop (D1–D3) and mobile (M1).
 Before then, an app on the release before this one meets a tab of 10–20 panes as D1's and M1's over-cap guards show:
 every pane kept, no layout made, no crash; its own check refuses a 10th in a shared tab. A backend rolled back past
 this release drops tabs of 10+ on read (spec: fixed forward).
@@ -323,7 +418,7 @@ this release drops tabs of 10+ on read (spec: fixed forward).
 ## Platforms
 
 Backend (Linux); Desktop on macOS, Windows, Linux (Dart only, no platform code); mobile on iOS and Android (Dart
-only); the TUI on macOS, Linux and Windows.
+only). The benchmark tooling (P1–P4) runs on macOS only.
 
 ## Verification
 
@@ -336,17 +431,14 @@ the clean worktree on the final head and pastes its block.
 ### PR CI
 
 Expected from the paths: `backend-desk` and `backend-integration` (`backend/`); `desktop-tests`, four Linux shards
-(`desktop/`, and `tests/fixtures/shared-pane-layouts.json` it reads); `mobile-checks` (`mobile/`); `tui-test`
-(`tui/`, and the fixture); `windows-e2e` on x64 (a `tui/` change); the cross-read scan. The PR's plan job is the
-authority.
+(`desktop/`); `mobile-checks` (`mobile/`); the cross-read scan. The PR's plan job is the authority.
 
 ### What PR CI does not run
 
-- TUI native fixtures and connected shells (`python3 scripts/validate-tui-native.py`): optional; T1 changes the shape
-  menu only. Run it if T1's diff grows past `desk_layout.rs`.
-- Desktop tests on macOS (`make desktop-test`): none, no macOS-specific code. D2's test runs as the macOS variant
+- Desktop tests on macOS (`make desktop-test`): none, no macOS-specific code. D2's click-through runs as the macOS variant
   under PR CI's Linux shards.
-- The P1 Python tests run in no CI: run them locally (Task P1, Step 4).
+- The benchmark's Python tests run in no CI: run them locally on the Mac (`cd desktop/tool/native_benchmark && python3
+  -m unittest test_connected_frames test_connected_visibility test_connected_stack`; P1–P3).
 - None of the CLI coverage gates, CLI e2e, Codex hook trust, guest, VS Code, Harness Device or OS rows apply: no file in
   their areas changes.
 
@@ -363,14 +455,13 @@ and an isolated daemon); read `localPort` from its ready line. Prove it: the sta
 local backend and the fixture account. Create 20 `terminal`-engine harnesses on its daemon (`agent_create`, as
 `desktop/tool/native_benchmark/connected_stack.mjs` does). Through the daemon's desk proxy (`/api/desk`,
 `/api/desk/ops`): a tab with the 20 → `GET` shows 20 panes; a 21st `pane.add` leaves the revision and panes unchanged;
-`tab.layout` with presets `{"20":"mainAndGrid"}` and a 20-tile `20:manual` is taken; a `seed` carrying a 21-pane tab →
-400. Then write a 25-pane tab with a 21-tile layout straight into the disposable Mongo `desks` document → `GET` serves
+`tab.layout` with presets `{"20":"mainAndGrid"}` and a 20-tile `20:manual` is taken, one with a 21-tile entry is taken
+without that entry; a `seed` carrying a 21-pane tab is taken whole, one of 65 → 400. Then write a 25-pane tab with a 21-tile layout straight into the disposable Mongo `desks` document → `GET` serves
 25 panes and no layout; a `pane.remove` on it leaves 24. Expect each answer as stated; paste the JSON.
 
-**E2. The TUI on E1's stack.** Build `tui/` at this head; run `harness tui` from this head with the stack daemon's
-environment (its port and data folders) on its own tmux socket. Expect the 20-pane tab drawn with 20 panes, no error;
-pick Main left from the layout menu at 20 panes → `GET /api/desk` shows presets `{"20":"mainAndGrid"}`. Screenshot
-(`tmux capture-pane` text is enough).
+**Desk size and time (done, PM answer 3).** Measured on a local Mongo and posted on #4963; the Leader accepted them for
+the PR: 20-pane worst case 1.06 MB, read 33/56 ms (median/p95), write 192/414 ms; 9-pane worst case 552 KB, read
+18/54 ms; production's largest desk 9.3 KB (the Leader's read-only numbers).
 
 **E3. Desktop signed in on E1's stack (best effort).** A debug Desktop of this head built with
 `--dart-define=HARNESS_DAEMON_PORT=<localPort>`, run with `HOME` and `CFFIXED_USER_HOME` set to a fresh folder (as
@@ -381,9 +472,10 @@ widget test is the gate).
 
 **E4. Desktop with 9 and 20 live panes: frame time and memory, before and after.** The connected benchmark (Task P1):
 a Release fixture app, its own private daemon, home, identity and tmux server, real terminals, signed out, sandboxed
-(`desktop/tool/native_benchmark/README.md`). "After" is built from the head; "before" from base 8fc9d6c7ef with P1's
-commits cherry-picked in a detached worktree (the fixture compiles into the app). For each build:
-`connected_run.py … --terminals 9 --per-tab 9` and `--terminals 20 --per-tab 20`, `--seconds 30`, one run at a time.
+(`desktop/tool/native_benchmark/README.md`). Runs after D1–D3 land. "After" is built from the head; "before" from base
+8fc9d6c7ef with P1–P4's commits cherry-picked in a detached worktree (the fixture compiles into the app, and the
+benchmark does not run on the base without P2 and P4). Four runs, one at a time: each build with
+`connected_run.py … --terminals 9 --per-tab 9` and `--terminals 20 --per-tab 20`, `--seconds 30`.
 Report per run, for `foreground-idle-visible` and `foreground-active`: frames p50/p95/p99 of build, raster and total
 (ms), physical footprint median and peak (MiB), CPU. Hold them to the
 [tech limits](../feature-design-rules.md#tech-limits) (16 terminals at rest ≤ 1% of a core, ≤ 500 MB). Say whether the
@@ -418,9 +510,9 @@ the cap. A device run would need a phone signed in to a local backend it can rea
    planned, widen it to every path, or keep shared tabs only (D2 dropped; the 21st step moves into
    `shared_tab_panes_test.dart`).
 2. **Q2 — a batch carrying an over-cap tab.** A `seed` of a signed-out tab of 21+ harnesses, a `tab.layout` with a
-   21+-tile arrangement or preset (harnesses plus viewers, after a drag), or a TUI tab of 21+ panes is refused with 400
-   for the whole batch. The Desktop then retries that batch forever (backoff to 60 s) and every later desk write waits
-   behind it; the TUI turns its tmux layouts off. Same today at 10+; this PR moves it to 21+. The plan keeps the 400
+   21+-tile arrangement or preset (harnesses plus viewers, after a drag), or a tab of 21+ panes from another client is
+   refused with 400 for the whole batch. The Desktop then retries that batch forever (backoff to 60 s) and every later
+   desk write waits behind it. Same today at 10+; this PR moves it to 21+. The plan keeps the 400
    (spec: refused). Fix here (e.g. the backend drops a layout's over-cap entries instead of refusing; a seed's over-cap
    tab still needs a decision) or a follow-up issue?
 3. **Q3 — the desk's size bound (Task B2).** The spec says a full desk stays well under 1 MB. The largest the schema
@@ -444,3 +536,10 @@ the cap. A device run would need a phone signed in to a local backend it can rea
    to read and to write the desk at that size on a local backend, beside a 9-pane desk and a heavy real-sized one (~175 KB).
 4. **Production numbers:** the PM takes read-only numbers of the `desks` collection (documents, data size, largest
    document) before merge and after release, for the PR. Testers never touch production.
+
+## Leader's go after the change (2026-12-09)
+
+The terminal client is out of scope by the user's word; `tui/` stays untouched, and the shared fixture stays at 2–9.
+In a synced tab, create, split, fork and reveal take their existing fallbacks at the desk's 20, not at 64: otherwise the
+21st is placed locally and the desk drops it without a word, which is the bug D2 removes. One test per path at 20. A
+harness started from a pane in a full tab shows the banner; a selection or group that does not fit is refused whole.

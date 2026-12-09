@@ -13,8 +13,9 @@ A larger builder team should fit in one team tab: a PM and up to 19 builders. To
   (`pane_preset.dart`, only up to 9), `PaneLayoutStore.maxPanes = 9` (the legacy single-layout file), refusal copy that
   names 9, tests and docs.
 - **Mobile:** `PaneLayoutStore.maxPanes = 9` (legacy file).
-- Desktop and mobile themselves already allow 64 panes a tab (`AppNotifier.maxPanes`); the terminal client reads the
-  desk too (`tui/src/config.rs`, `mirror.rs`): the plan checks its limit (PM).
+- Desktop and mobile themselves already allow 64 panes a tab (`AppNotifier.maxPanes`). The terminal client (`tui/`)
+  also reads the desk, but it is out of scope by the user's word (2026-12-09): the team no longer maintains it, and
+  this change leaves `tui/` untouched.
 - ⌘1–⌘9 select tabs, not panes; the pane-by-number commands have no key.
 - The pane area already scrolls when panes do not fit (#4811, #4864); each terminal keeps its 40×12 floor.
 - `scripts/watch-builders.sh` already runs one `harness watch` per builder: the 8 is the names in one watch and is not
@@ -59,7 +60,7 @@ The desk is synced data (`Desk.tabs`, one document per user, written by `POST /a
 4. **Scale:** 10× (200 panes a tab) is not allowed: the schema caps at 20. The first warning is the desk's document
    size; the plan names it.
 5. **Compatibility:** every reader of `Desk.tabs` is listed by the plan (backend `parseTabs`, `agentMessages`, `zoo`,
-   control routes; Desktop; mobile; the terminal client). An older app meeting a tab of more than 9 panes skips that
+   control routes; Desktop; mobile). An older app meeting a tab of more than 9 panes skips that
    tab's layout and keeps every pane, without crashing (`_freezeDeskLayouts` today); an older app cannot add a 10th
    pane (the backend accepts it, the old app's own check refuses first). A test on each app shows a tab over its own
    limit keeps its panes and drops only its layout.
@@ -71,8 +72,7 @@ The desk is synced data (`Desk.tabs`, one document per user, written by `POST /a
 7. **Audience:** unchanged: the desk is the owner's, read and written under their session; shared tabs keep their rule.
 8. **Identity:** unchanged.
 9. **Failure:** `pane.add` on a full tab is dropped as today; the app shows its existing refusal with 20.
-10. **Platforms:** backend; Desktop on macOS, Windows, Linux; mobile on iOS and Android; the terminal client reads the
-    desk.
+10. **Platforms:** backend; Desktop on macOS, Windows, Linux; mobile on iOS and Android.
 
 ## Tests
 
@@ -91,4 +91,4 @@ Frame time and memory on Desktop with 9 and with 20 panes, before and after (the
 
 ## Platforms
 
-Backend; Desktop (macOS, Windows, Linux); mobile (iOS, Android); the terminal client (reads the desk).
+Backend; Desktop (macOS, Windows, Linux); mobile (iOS, Android). The terminal client is out of scope (user, 2026-12-09).
