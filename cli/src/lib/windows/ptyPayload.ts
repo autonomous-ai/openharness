@@ -6,7 +6,7 @@
  * pane's command differ by platform.
  */
 import { execFile, spawn, type ChildProcess } from 'child_process'
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'fs'
+import { lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { dirname, join } from 'path'
 import { PtyHostClient } from '../ptyHost/client.js'
@@ -417,7 +417,12 @@ export async function preparePtyPayload(entry: PtyEntry, runtimeDir: string, dep
     if (current.length !== want.length || current.some((f, i) => f !== want[i])) {
       throw new PtyPayloadRefused('WRONG_FILES', `payload holds [${found.join(', ')}], expected [${want.join(', ')}]`)
     }
-    for (const name of found.filter((n) => RETIRED_PAYLOAD_FILES.includes(n))) rmSync(join(staging, name), { force: true })
+    for (const name of found.filter((n) => RETIRED_PAYLOAD_FILES.includes(n))) {
+      const path = join(staging, name)
+      if (!lstatSync(path).isFile()) throw new PtyPayloadRefused('WRONG_FILES', `payload holds ${name}, which is not a file`)
+      // A file just unpacked can be held a moment by a virus scan.
+      rmSync(path, { force: true, maxRetries: 10, retryDelay: 200 })
+    }
     // Before any of its files runs: an unsigned host is blocked by Smart App Control, and with it Harness's own start.
     const unsigned = await d.signatures(staging, PTY_PAYLOAD_FILES)
     if (unsigned.length) throw new PtyPayloadRefused('NOT_SIGNED', `not signed as Harness releases are: ${unsigned.join('; ')}`)

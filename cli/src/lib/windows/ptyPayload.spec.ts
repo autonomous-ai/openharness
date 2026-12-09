@@ -199,6 +199,16 @@ describe('preparePtyPayload failure kinds', () => {
     const err = await run({}, [...without, 'other.exe']).catch((e) => e)
     expect(err).toBeInstanceOf(PtyPayloadRefused)
     expect(err.code).toBe('WRONG_FILES')
+    // By that name only a file: a folder is refused, not deleted with what it holds.
+    const unzip = async (_zip: Buffer, dest: string) => {
+      for (const name of without) writeFileSync(join(dest, name), name)
+      mkdirSync(join(dest, 'harness-tui.exe', 'inside'), { recursive: true })
+    }
+    const before = leftovers()
+    const folder = await run({ unzip }, without).catch((e) => e)
+    expect(folder).toBeInstanceOf(PtyPayloadRefused)
+    expect(folder.code).toBe('WRONG_FILES')
+    expect(leftovers()).toEqual(before)
   })
   it('a probe that rejects is a refusal', async () => {
     await expect(run({ probe: async () => { throw new Error('exit 1') } })).rejects.toBeInstanceOf(PtyPayloadRefused)

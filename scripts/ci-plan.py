@@ -442,13 +442,14 @@ DEPENDS = {
                 "tests/fixtures/app-list-entry-vectors.json"),
 }
 # An end-to-end suite reads what the unit suites of the code it runs read, and all of that code: windows.yml builds the
-# PTY host, the serial bridge and the TUI, and runs the CLI's specs, the dial plugins' and the website's flasher; the
-# Device jobs run the app, Desktop's install of it and the website's one-line installer. linux-e2e and dial-hosts run the
-# CLI's e2e files on its build, which inlines the dial plugins and Claude Code's marketplace; linux-e2e also starts the
-# real backend.
+# PTY host (with the terminal vendored in tui/vendor/) and the serial bridge, and runs the CLI's specs, the dial
+# plugins' and the website's flasher; the Device jobs run the app, Desktop's install of it and the website's one-line
+# installer. linux-e2e and dial-hosts run the CLI's e2e files on its build, which inlines the dial plugins and Claude
+# Code's marketplace; linux-e2e also starts the real backend.
 DEPENDS.update({
-    "windows-e2e": DEPENDS["cli"] + DEPENDS["pty"] + DEPENDS["tui"] + (
-        "cli/", "tests/", "plugins/", ".claude-plugin/marketplace.json", "pty/", "serial/", "term/", "tui/", "website/"),
+    "windows-e2e": DEPENDS["cli"] + DEPENDS["pty"] + (
+        "cli/", "tests/", "plugins/", ".claude-plugin/marketplace.json", "pty/", "serial/", "term/", "tui/vendor/",
+        "website/"),
     # device-app/src-tauri/: dialAppFilterOnDial.e2e.ts starts the Device app's debug build (with a dial, by hand).
     # .github/actions/, in both: their setup action's folder (a shared input), where the scan also places the action's
     # `../backend`.

@@ -41,7 +41,7 @@ describe('install.ps1, as written', () => {
     expect(source).toContain("$HarnessPtyFiles = @('harness-pty.exe', 'harness-launch.exe', 'harness.exe', 'conpty.dll', 'OpenConsole.exe', 'harness-serial.exe')")
     expect(source).toContain("$command = Join-Path $bin 'harness.exe'")
     // An earlier install's harness.cmd is removed, not left beside it.
-    expect(source).toContain("foreach ($old in @('harness.cmd', 'hn.exe'))")
+    expect(source).toContain("$old = Join-Path $bin 'harness.cmd'")
   })
 
   it('uses no command that module autoload must find: Get-FileHash is not recognized under a PowerShell 7 PSModulePath', () => {
@@ -125,7 +125,10 @@ describe('install.ps1, as written', () => {
   it('lays no hn.exe and takes away an earlier one, checks no harness-tui.exe, and never a tmux', () => {
     expect(source).not.toContain("-Destination (Join-Path $bin 'hn.exe')")
     const command = source.match(/^function Install-HarnessCommand[\s\S]*?^}\r?$/m)?.[0] ?? ''
-    expect(command).toContain("foreach ($old in @('harness.cmd', 'hn.exe'))")
+    expect(command).toContain("$hn = Join-Path $bin 'hn.exe'")
+    // An archive published before it still holds harness-tui.exe: it goes before the folder moves into place.
+    const pty = source.match(/Test-HarnessPtyFolder \$unpacked[\s\S]*?Move-Item/)?.[0] ?? ''
+    expect(pty).toContain("Remove-Item -LiteralPath (Join-Path $unpacked 'harness-tui.exe')")
     expect(source.match(/^\$HarnessPtyFiles = .*$/m)?.[0]).not.toContain('harness-tui.exe')
     expect(source).not.toMatch(/tmux/i)
   })

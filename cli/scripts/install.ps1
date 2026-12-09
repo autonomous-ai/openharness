@@ -470,6 +470,8 @@ function Install-HarnessPty {
       $unpacked = Join-Path $staging 'payload'
       Expand-HarnessZip -Tar $Tar -Archive $archive -Destination $unpacked
       if (-not (Test-HarnessPtyFolder $unpacked)) { throw "The terminal host archive lacks one of $($HarnessPtyFiles -join ', ')." }
+      # An archive published before #5058 still holds the terminal app, which is no longer on Windows.
+      Remove-Item -LiteralPath (Join-Path $unpacked 'harness-tui.exe') -Force -ErrorAction SilentlyContinue
       Assert-HarnessPtySigned $unpacked
       if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Recurse -Force }
       Move-Item -LiteralPath $unpacked -Destination $target
@@ -504,10 +506,10 @@ function Install-HarnessCommand {
   Copy-HarnessFile -Source (Join-Path $PtyFolder 'harness.exe') -Destination $command
   # What an earlier install laid and nothing lays now goes: the harness.cmd that re-parsed the arguments, and the hn.exe
   # that ran the terminal app, no longer on Windows (#5058). A running hn.exe the updater moves aside instead.
-  foreach ($old in @('harness.cmd', 'hn.exe')) {
-    $path = Join-Path $bin $old
-    if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue }
-  }
+  $old = Join-Path $bin 'harness.cmd'
+  if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Force }
+  $hn = Join-Path $bin 'hn.exe'
+  if (Test-Path -LiteralPath $hn) { Remove-Item -LiteralPath $hn -Force -ErrorAction SilentlyContinue }
   Remove-HarnessAside $bin
   return $command
 }
