@@ -109,13 +109,18 @@ echo '{"commander":{"version":"1.0.1"},"harness-pro":{"version":"9.9.9"}}' > "$T
 expect "pro merge that drops or changes a key aborts" 1 "changed or dropped a key other than harness-pro" \
     --verify-test "$T/ok.json" "$T/dropped.json"
 
-# 8. The next version: the key's patch + 1, 0.1.0 when the key is absent.
+# 8. The next version: the key's patch + 1, 0.1.0 when the key is absent. Beside it the key's current version, which
+# the upload also reads from the bucket's copy and must find unchanged: both are read for the board's own key.
 echo '{"harness-pro":{"version":"0.1.25"}}' > "$T/pro-only.json"
-expect_only "max's first version is 0.1.0" "0.1.0" --board max --version-test "$T/pro-only.json"
-expect_only "pro's next version is 0.1.26" "0.1.26" --version-test "$T/pro-only.json"
+expect_only "max's first version is 0.1.0" ">> next version: 0.1.0 (public manifest has: none)" \
+    --board max --version-test "$T/pro-only.json"
+expect_only "pro's next version is 0.1.26" ">> next version: 0.1.26 (public manifest has: 0.1.25)" \
+    --version-test "$T/pro-only.json"
 echo '{"harness-pro":{"version":"0.1.25"},"harness-max":{"version":"0.1.0"}}' > "$T/both.json"
-expect_only "max's next version is 0.1.1" "0.1.1" --board max --version-test "$T/both.json"
-expect_only "pro's next version beside max's is 0.1.26" "0.1.26" --version-test "$T/both.json"
+expect_only "max's next version is 0.1.1" ">> next version: 0.1.1 (public manifest has: 0.1.0)" \
+    --board max --version-test "$T/both.json"
+expect_only "pro's next version beside max's is 0.1.26" ">> next version: 0.1.26 (public manifest has: 0.1.25)" \
+    --version-test "$T/both.json"
 echo '{"harness-max":{"version":"0.1"}}' > "$T/short.json"
 expect "max version 0.1 aborts" 1 "not X.Y.Z" --board max --version-test "$T/short.json"
 
