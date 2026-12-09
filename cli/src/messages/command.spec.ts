@@ -18,6 +18,12 @@ let dir: string
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'send-')) })
 afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
+/** What a read of a file for an agent refused, by its code and words. */
+function refusal(read: () => unknown): { code: string; message: string } | null {
+  try { read() } catch (error) { return { code: (error as MessageError).code, message: (error as Error).message } }
+  return null
+}
+
 describe('harness send arguments', () => {
   it('reads recipients, the text, a file and --json', () => {
     expect(parseSendArgs([])).toEqual({ names: [], text: '', json: false })
@@ -184,6 +190,31 @@ describe('a message file', () => {
       rmSync(temp, { recursive: true, force: true }); rmSync(outside, { recursive: true, force: true })
     }
   })
+
+  it('reads only the file it checked: one put in its place since is refused unread', () => {
+    const temp = join(dir, 'tmp'), outside = join(dir, 'outside')
+    mkdirSync(temp); mkdirSync(outside)
+    const path = join(temp, 'note.md')
+    writeFileSync(path, 'the long note')
+    writeFileSync(join(outside, 'secret'), 'kept from the agent')
+    writeFileSync(join(temp, 'other'), 'another file')
+    let reads = 0
+    const real: SendFileFs = { openSync, fstatSync, closeSync,
+      readSync: (fd, buffer, offset, length, position) => { reads++; return readSync(fd, buffer, offset, length, position) } }
+    const notOne = { code: 'TEXT_FILE', message: `Write the message to a file in the temporary folder (${temp}) first; ${path} is not one.` }
+    // A link out of the folder put in its place between the check and the read.
+    const swapped: SendFileFs = { ...real, openSync: (at, flags) => {
+      rmSync(at)
+      symlinkSync(join(outside, 'secret'), at)
+      return openSync(at, flags)
+    } }
+    expect(refusal(() => readMessageFile(path, [temp], swapped))).toEqual(notOne)
+    // What was opened is another file than the one checked.
+    rmSync(path)
+    writeFileSync(path, 'the long note')
+    expect(refusal(() => readMessageFile(path, [temp], { ...real, fstatSync: () => statSync(join(temp, 'other')) }))).toEqual(notOne)
+    expect(reads).toBe(0)
+  })
 })
 
 describe('a file sent with the message', () => {
@@ -211,12 +242,6 @@ describe('a file sent with the message', () => {
       err: (l) => err.push(l), line, readFile: (path) => readSendFile(path, [temp]),
       rpc: async () => { throw new Error('a file goes on a line, not in one request') } })
     return { code, out, err, asked, targets, closed }
-  }
-
-  /** What readSendFile refused, by its code and words. */
-  function refusal(read: () => unknown): { code: string; message: string } | null {
-    try { read() } catch (error) { return { code: (error as MessageError).code, message: (error as Error).message } }
-    return null
   }
 
   it('refuses by name a file outside the temporary folder, a link out of it, a second name, a folder and one too large, and opens no line', async () => {
