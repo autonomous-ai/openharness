@@ -119,7 +119,8 @@ void main() {
     final (:session, :sent) = observer();
     final watch = SharedTerminalWatch(
       session,
-      canRetry: () => true,
+      // The link is what was lost: the pane waits for it to come back.
+      canRetry: () => false,
       onChanged: () {},
     );
     await session.open();
@@ -129,6 +130,52 @@ void main() {
     expect(watch.stopped, isFalse);
     await tester.pump(const Duration(seconds: 30));
     expect(opens(sent), hasLength(1));
+    watch.dispose();
+    session.dispose();
+  });
+
+  // A frame the guest's daemon refused (a paste over the 512 KiB it relays)
+  // loses the stream over a link still up (#5035).
+  testWidgets('a stream lost over a live link is asked for again, once', (
+    tester,
+  ) async {
+    final sent = <Map<String, dynamic>>[];
+    final session = TerminalSession(
+      machineId: 'shared',
+      agentId: 'agent',
+      agentName: 'Demo',
+      engineId: 'codex',
+      takeover: false,
+      send: (type, payload) async {
+        sent.add({'type': type, ...payload});
+        return true;
+      },
+      sendBinary: (_) async => true,
+    );
+    final watch = SharedTerminalWatch(
+      session,
+      canRetry: () => true,
+      onChanged: () {},
+    );
+    await session.open();
+    await attach(session, opens(sent).single['requestId']);
+    // A Take control pressed and never answered is not carried into it.
+    session.takeover = true;
+
+    session.transportLost('TERMINAL_BINARY_REJECTED');
+    expect(opens(sent), hasLength(2), reason: 'asked again at once');
+    expect(opens(sent).last['takeover'], isFalse);
+    expect(watch.stopped, isFalse);
+
+    // Live again, and lost again: asked again.
+    await attach(session, opens(sent).last['requestId']);
+    session.transportLost('TERMINAL_BINARY_REJECTED');
+    expect(opens(sent), hasLength(3));
+
+    // Lost before it is live: not asked again, now or later.
+    session.transportLost('TERMINAL_BINARY_REJECTED');
+    await tester.pump(const Duration(seconds: 30));
+    expect(opens(sent), hasLength(3));
     watch.dispose();
     session.dispose();
   });

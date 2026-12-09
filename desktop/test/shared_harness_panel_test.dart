@@ -1357,5 +1357,41 @@ void main() {
       await settle(tester, () => uploaded(2));
       await finish(tester);
     });
+
+    // A paste over the frame the guest's daemon relays (512 KiB) is refused
+    // with `terminal_transport_error`, and the stream is lost over a link
+    // still up. The owner's panes come back through the app's reattach; a
+    // shared pane comes back by itself, politely: it takes nothing (#5035).
+    testWidgets('a write guest\'s pane comes back after a paste its daemon '
+        'refuses', (tester) async {
+      await startDaemon(tester, (_) => false);
+      clipboard(tester);
+      grant = grantOf('write');
+      await draw(tester);
+      await liveOn(tester, 0);
+      await tester.tapAt(tester.getCenter(find.byType(TerminalPanel)));
+      await tester.pump();
+
+      clipboardText = '0123456789abcdef' * (600 * 1024 ~/ 16);
+      await paste(tester);
+      await settle(tester, () => daemon.binary.isNotEmpty);
+      daemon.send(0, 'terminal_transport_error', {
+        'code': 'TERMINAL_BINARY_REJECTED',
+      });
+      await settle(
+        tester,
+        () => daemon.opens(0).length == 2 && panel(tester).session.acceptsInput,
+      );
+      expect(daemon.opens(0).last, containsPair('takeover', false));
+      expect(daemon.sockets, hasLength(1), reason: 'over the same link');
+
+      // It types again.
+      daemon.binary.clear();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await settle(tester, () => daemon.binary.isNotEmpty);
+      expect(daemon.sent.single.kind, TerminalBinaryKind.input);
+      expect(utf8.decode(daemon.sent.single.bytes), '\r');
+      await finish(tester);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
   });
 }
