@@ -12,6 +12,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 from types import SimpleNamespace
 import unittest
@@ -179,6 +180,23 @@ class ConnectedStackTests(unittest.TestCase):
         self.assertEqual(sentinel.read_text(), 'existing evidence')
         self.assertFalse((self.root / 'tmux.sock').exists())
         self.assertFalse((self.root / 'daemon.log').exists())
+
+    def test_cut_down_status_fails_at_once(self):
+        # A daemon that gives only its public status (`credentialRequired`) is never waited out: the
+        # fixture fails well inside its 30-second wait, naming the reason. The stand-in bundle serves
+        # that answer on the daemon's socket.
+        folder = Path(tempfile.mkdtemp(prefix='harness-cut-down-', dir='/private/tmp'))
+        self.addCleanup(shutil.rmtree, folder)
+        bundle = folder / 'daemon.mjs'
+        bundle.write_text(
+            "import { createServer } from 'node:http'\n"
+            "createServer((_, response) => response.end('{\"credentialRequired\":true}'))\n"
+            "  .listen(`${process.env.ADAPTER_DATA_DIR}/daemon-${process.env.PORT}.sock`)\n")
+        self.command.append('--bundle=' + str(bundle))
+        child = self.start()
+        child.wait(timeout=15)
+        self.assertNotEqual(child.returncode, 0)
+        self.assertIn('gave only its public status', child.stderr.read())
 
 
 if __name__ == '__main__':
