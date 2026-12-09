@@ -11,10 +11,12 @@
 //            the row must still be claude on the same pane, not a second pane.
 //   agent    an ORDINARY agent (agent_create engine=claude) → /exit it → the row becomes `terminal`
 //            and stays (the pane is a shell now) → type `claude` → adopted again → stop.
+//   ADAPTER_DATA_DIR and PORT name the daemon, as for the CLI; it is reached over its socket in that folder.
 //
 // Machine ids: `harness machines --json`. Needs `claude` on the target machine's PATH (the docker
 // boxes route it through claude-code-router). Leaves nothing behind on a pass.
-import WebSocket from 'ws'
+import { env } from '../src/config/env.js'
+import { openLocalDaemonWs } from '../src/testing/localDaemon.js'
 import { randomUUID } from 'node:crypto'
 import { inflateSync } from 'node:zlib'
 import { encodeTerminalLocal, decodeTerminalLocal, TerminalBinaryKind } from '../src/lib/terminalBinary.js'
@@ -26,7 +28,7 @@ if (!machineId) throw new Error('machineId required')
 const log = (m: string) => console.log(`[${label}] ${new Date().toISOString().slice(11, 19)} ${m}`)
 function fail(m: string): never { console.error(`[${label}] FAIL ${m}`); process.exit(1) }
 
-const ws = new WebSocket('ws://127.0.0.1:18473/api/local-ws')
+const ws = openLocalDaemonWs(env.ADAPTER_DATA_DIR, env.PORT)
 const frames: Array<Record<string, any>> = []
 let output = ''
 const waiters: Array<{ test: (f: Record<string, any>) => boolean; resolve: (f: Record<string, any>) => void }> = []

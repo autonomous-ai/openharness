@@ -1,3 +1,5 @@
+// localTransport.ts iterates Headers; this config's lib has no DOM.Iterable, and a tsconfig change is a shared input for every cli local gate.
+/// <reference lib="dom.iterable" />
 /** Disposable real-machine peer for remote-viewer-live.ts. Requires explicit opt-in. */
 import { readFileSync, writeFileSync, mkdirSync, existsSync, cpSync, createWriteStream, rmSync } from 'node:fs'
 import { hostname, arch } from 'node:os'
@@ -11,6 +13,10 @@ import { harnessPath } from '../src/config/harnessHome.js'
 import { newIdentity, b64e } from '../src/lib/e2ee/core.js'
 
 if (process.env.HARNESS_VIEWER_LIVE_TEST !== '1') throw new Error('Opt in with HARNESS_VIEWER_LIVE_TEST=1')
+// After the opt-in: loading the config makes and migrates the developer's data folder, and the helper loads it too
+// (lib/localTransport.ts, through lib/unreachable.ts).
+const { env: localEnv } = await import('../src/config/env.js')
+const { localDaemonFetch, notYet } = await import('../src/testing/localDaemon.js')
 const clientPub = process.argv[2]
 if (!clientPub || Buffer.from(clientPub, 'base64').length !== 32) throw new Error('Provide the disposable test client public key')
 const root = resolve(process.argv[3] || 'viewer-peer')
@@ -18,7 +24,7 @@ if (existsSync(root)) throw new Error('Use a new peer directory')
 mkdirSync(root, { recursive: true, mode: 0o700 })
 const cli = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const originalAuth = JSON.parse(readFileSync(join(harnessPath('auth'), 'session.json'), 'utf8'))
-const status = await fetch('http://127.0.0.1:18473/api/status', { headers: { 'x-adapter-local': '1' } }).then(r => r.json()) as any
+const status = await localDaemonFetch(localEnv.ADAPTER_DATA_DIR, localEnv.PORT)(`http://127.0.0.1:${localEnv.PORT}/api/status`).then(r => r.json()) as any
 const base = String(status.backendUrl).replace(/^ws/, 'http').replace(/\/$/, '')
 if (!base.startsWith('https://')) throw new Error('Expected the existing authenticated hosted backend')
 const headers = { authorization: `Bearer ${originalAuth.accessToken}`, 'content-type': 'application/json', 'x-autonomous-env': originalAuth.autonomousEnv }
@@ -115,10 +121,11 @@ process.stdin.on('end',()=>process.exit(0));
   child = spawn(process.execPath, ['dist/cli.js', '__run'], { cwd: cli, env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] })
   const log = createWriteStream(join(root, 'daemon.log'))
   child.stdout!.pipe(log); child.stderr!.pipe(log)
+  const api = localDaemonFetch(join(root, 'data'), port)
   const deadline = Date.now() + 60_000
   while (true) {
-    const ready = await fetch(`http://127.0.0.1:${port}/api/status`, { headers: { 'x-adapter-local': '1' } })
-      .then(r => r.json()).then((s: any) => s.connected && s.discoveryReady).catch(() => false)
+    const ready = await api(`http://127.0.0.1:${port}/api/status`)
+      .then(r => r.json()).then((s: any) => s.connected && s.discoveryReady).catch(notYet)
     if (ready) break
     if (Date.now() > deadline) throw new Error('Test daemon did not become ready')
     await new Promise(resolve => setTimeout(resolve, 250))

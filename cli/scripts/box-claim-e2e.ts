@@ -22,6 +22,7 @@ import { randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import { backendListeningPortIn } from '../src/testing/backendListeningPort.js'
 import { readDaemonRecord } from '../src/lib/daemonRecord.js'
+import { localDaemonFetch, notYet } from '../src/testing/localDaemon.js'
 
 if (process.env.HARNESS_BOX_E2E !== '1') throw new Error('Opt in with HARNESS_BOX_E2E=1')
 const servicesDir = process.env.HARNESS_E2E_SERVICES_DIR
@@ -31,7 +32,8 @@ const { MongoMemoryReplSet } = services('mongodb-memory-server')
 const { RedisMemoryServer } = services('redis-memory-server')
 const exec = promisify(execFile)
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
-const root = await mkdtemp(join(tmpdir(), 'harness-box-e2e-'))
+// Short: each box's daemon socket lives under it and must fit a socket path's room (socketPathRoom.ts).
+const root = await mkdtemp(join(tmpdir(), 'hbox-'))
 const children: ChildProcess[] = []
 const cleanups: Array<() => unknown | Promise<unknown>> = []
 const boxes: Box[] = []
@@ -44,7 +46,7 @@ function check(ok: unknown, message: string, detail?: unknown): void {
 async function until(label: string, ok: () => Promise<unknown>, ms = 30_000): Promise<void> {
   const end = Date.now() + ms
   while (Date.now() < end) {
-    if (await ok().catch(() => false)) return
+    if (await ok().catch(notYet)) return
     await delay(250)
   }
   throw new Error(`Timed out: ${label}; logs: ${root}`)
@@ -110,7 +112,8 @@ function result(stdout: string): Record<string, unknown> {
 async function daemonStatus(box: Box): Promise<{ machineId?: string; connected?: boolean; signedIn?: boolean }> {
   const port = readDaemonRecord(join(box.home, 'data'), box.port)?.port
   if (port === undefined) throw new Error(`${box.name}'s daemon has not recorded its port yet`)
-  return (await (await fetch(`http://127.0.0.1:${port}/api/status`, { signal: AbortSignal.timeout(5_000) })).json()) as { machineId?: string; connected?: boolean; signedIn?: boolean }
+  const daemon = localDaemonFetch(join(box.home, 'data'), box.port)
+  return (await (await daemon(`http://127.0.0.1:${port}/api/status`, { signal: AbortSignal.timeout(5_000) })).json()) as { machineId?: string; connected?: boolean; signedIn?: boolean }
 }
 const session = (box: Box) => JSON.parse(readFileSync(join(box.home, 'auth', 'session.json'), 'utf8')) as Record<string, unknown>
 
