@@ -228,6 +228,8 @@ back.
   `AppData\Local\Temp` to copy it into.
 - If `read-file` cannot name the account's folder, the copy reads "Copy the file to the temporary folder first; <path>
   is not in it." (the leader, 2026-12-09).
+- An agent that can change how this sign-in session names drives is out of scope: it already chooses what every
+  program it starts loads.
 
 ## Left to the builder
 
