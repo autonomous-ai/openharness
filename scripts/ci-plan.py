@@ -114,7 +114,7 @@ SUBCOMPONENTS = {"devices/harness-pro/": "pro", "devices/harness-max/": "max"}
 WINDOWS_SPECS = (
     "cli/src/lib/ptyHostBackend.contract.spec.ts", "cli/src/lib/ptyHostBackend.spec.ts",
     "cli/src/lib/ptyHostBackend.restart.spec.ts", "cli/src/lib/ptyHost/", "cli/src/lib/windows/",
-    "cli/src/scripts/windowsCiChecks.spec.ts", "cli/src/lib/uninstall/",
+    "cli/src/scripts/windowsCiChecks.spec.ts", "cli/src/scripts/opencodeCi.spec.ts", "cli/src/lib/uninstall/",
     "cli/src/engines/kit/hookRemoval.spec.ts", "cli/src/engines/kit/windowsHooks.spec.ts",
     "cli/src/engines/kit/windowsFiles.spec.ts", "cli/src/engines/kit/nativePaths.windows.spec.ts",
     "cli/src/engines/kit/launchExecutable.windows.spec.ts", "cli/src/dsh/runtime.windows.spec.ts",
