@@ -425,11 +425,15 @@ code += today
 code += function('habitat_touch') + function('habitat_touch_cancel') + function('habitat_next_wake_ms')
 for name in ['ui_ota_boot_show', 'ui_ota_boot_pct', 'ui_show_ota_restarting', 'ui_ota_stopped', 'ui_ota_updated']:
     code += function(name)
+# Off the face the ring is not seen (#4940): habitat_scene_take's own statement, spliced into the fake below, so a
+# production that loses it fails the pulse checks instead of passing on a copy.
+unseen = re.search(r'^ *(if \(s\.view [^\n]*\bht_needs_pulse_frame\(&s\.needs_pulse, 0\);)', function('habitat_scene_take'), re.M)
+assert unseen, 'habitat_scene_take no longer pauses the ring off the face'
 code += r'''
 static ht_scene_t scene;
 static void scene_take(void) {
     ht_scene_clear(&scene, BG); s.hit_count = 0;
-    if (s.view != HOME && s.view != AGENT) ht_needs_pulse_frame(&s.needs_pulse, 0);   // as habitat_scene_take: unseen
+    UNSEEN_OFF_THE_FACE
     if (s.view == OTA) render_ota(&scene);
     else if (s.view == DRAFT) render_draft(&scene);
     else if (s.view == DRAFT_OPTIONS) render_draft_options(&scene);
@@ -443,8 +447,9 @@ static void scene_take(void) {
     else if (s.view == MESSAGE) render_message(&scene);
     else if (s.view == AGENTS) render_agents(&scene);
     else if (s.view == SELECTION) render_selection(&scene);
+    // Controls alone, as production draws it: the face drawn first would pause the ring by itself.
+    else if (s.view == SETTINGS) render_settings(&scene);
     else render_home(&scene);
-    if (s.view == SETTINGS) { ht_scene_clear(&scene,BG); s.hit_count=0; render_settings(&scene); }
 }
 static void reset(void) {
     memset(&ota,0,sizeof ota);
@@ -6288,6 +6293,8 @@ int main(int argc, char **argv) {
     puts("touch UI: PASS (production contacts/renderers; voice start/finish/discard, target pinning, sensor cancellation, immediate scroll, swipes, round trips, congestion and holds)");
 }
 '''
+assert code.count('UNSEEN_OFF_THE_FACE') == 1
+code = code.replace('UNSEEN_OFF_THE_FACE', unseen[1])
 extra_sources = []
 extra_includes = ['-DDEVICE_HABITAT_ORANGE=1'] if os.environ.get('HABITAT_TEST_ORANGE') else []
 if os.environ.get('HABITAT_BRIDGE_TRACE'):
