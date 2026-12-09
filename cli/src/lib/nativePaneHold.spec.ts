@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it, onTestFailed, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { heldPaneArgv } from '../core/agents/heldLaunches.js'
 import { isolatedTmux, type IsolatedTmux } from '../testing/isolatedTmux.js'
 import { resolveBinaryOnPath } from './binaryOnPath.js'
@@ -72,13 +72,17 @@ describe.skipIf(!binary)('native guard publication on private tmux servers', () 
 
   it('bounds a stalled transition and kills its client before falling back inert', async () => {
     const token = randomUUID(), pidFile = join(tmux.root, 'client-pid'), binary = join(tmux.root, 'stalled-tmux')
-    // The client is off the CPU for 500 ms between creating its pid file and writing its pid in it, as on a loaded Mac.
-    writeExecutable(binary, `#!${process.execPath}\nconst fs = require('node:fs'); const fd = fs.openSync(${JSON.stringify(pidFile)}, 'w');
-Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500); fs.writeSync(fd, String(process.pid)); setInterval(() => {}, 1000);\n`)
+    // The pid is written aside and renamed in whole: the case reads the file once it exists, and a client off the CPU
+    // between creating it and writing it, as on a loaded Mac, left it empty, read as pid 0, the test's own process
+    // group, alive (#4961). The client is held off the CPU 500 ms there, so a write in place fails here too.
+    writeExecutable(binary, `#!${process.execPath}\nconst fs = require('node:fs'); const part = ${JSON.stringify(`${pidFile}.part`)}; const fd = fs.openSync(part, 'w');
+Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500); fs.writeSync(fd, String(process.pid)); fs.closeSync(fd);
+fs.renameSync(part, ${JSON.stringify(pidFile)}); setInterval(() => {}, 1000);\n`)
     const pane = await start(token, hold(token, binary, held(token)))
-    onTestFailed(async () => console.log(await tmux.run('capture-pane', '-p', '-t', pane.paneId)))
     await vi.waitFor(() => expect(existsSync(pidFile)).toBe(true), { timeout: 3_000 })
     const pid = Number(readFileSync(pidFile, 'utf8'))
+    // The screen, if the hold never shows, is in this wait's own failure: an onTestFailed ran after afterEach had closed
+    // the server, and reported only its missing socket.
     await vi.waitFor(async () => expect(await tmux.run('capture-pane', '-p', '-t', pane.paneId)).toContain('Private native hold.'), { timeout: 5_000 })
     expect(() => process.kill(pid, 0)).toThrow()
     expect(await backend.isHeld(pane, token)).toBe(false)
