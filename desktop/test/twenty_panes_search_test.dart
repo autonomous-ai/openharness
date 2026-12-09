@@ -65,29 +65,6 @@ Future<_Fixture> _eighteen({List<String> extra = const []}) async {
 
 void main() {
   test(
-    'a multi-select that would take a desk tab past 20 adds none and says why',
-    () async {
-      final f = await _eighteen();
-      final rows = SwarmSearchCatalog().read(f.app, []);
-      final chosen = [
-        for (final id in ['a18', 'a19', 'a20'])
-          rows.singleWhere((row) => row.agentId == id),
-      ];
-
-      await activateSwarmSearchSelection(
-        f.app,
-        SwarmSearchSelection.multiple(chosen),
-        destinationSwarmId: f.tab.id,
-      );
-      await f.app.deskFlushForTest();
-
-      expect(f.app.lastError, _fullCopy);
-      expect(f.tab.panes.any((p) => p.agentId == 'a18'), isFalse);
-      f.holdsEighteen();
-    },
-  );
-
-  test(
     'a group added to a desk tab that cannot hold it adds none and says why',
     () async {
       final f = await _eighteen(extra: ['a18', 'a19', 'a20']);

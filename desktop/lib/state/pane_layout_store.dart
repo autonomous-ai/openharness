@@ -49,9 +49,9 @@ class PaneLayoutStore {
   /// first-run state. A corrupt state file is a reason to open the app the way
   /// a new user sees it, not a reason to refuse to start.
   ///
-  /// The desk's ceiling ([deskMaxPanes]) is enforced on the way IN as well as
-  /// out: a file written by a future build that allows more must not make this
-  /// one try to open terminals it has nowhere to put.
+  /// The desk's ceiling ([deskMaxPanes]) is enforced on the way in: a file
+  /// written by a future build that allows more must not make this one try to
+  /// open terminals it has nowhere to put.
   Future<List<PaneLayoutEntry>> load() async {
     try {
       final raw = await _storage.read(_key);
@@ -82,9 +82,6 @@ class PaneLayoutStore {
     }
   }
 
-  /// A failed write costs the layout at the next launch, which is a far smaller
-  /// wrong than an exception thrown out of a pane close.
-
   /// Chosen shapes, by tile count. An id this build does not know is dropped —
   /// a shape it cannot draw is worse than the default it can.
   Future<Map<int, PanePreset>> loadPresets() async {
@@ -105,19 +102,6 @@ class PaneLayoutStore {
       return out;
     } catch (_) {
       return const {};
-    }
-  }
-
-  Future<void> savePresets(Map<int, PanePreset> presets) async {
-    try {
-      await _storage.write(
-        _presetsKey,
-        jsonEncode({
-          for (final entry in presets.entries) '${entry.key}': entry.value.id,
-        }),
-      );
-    } catch (_) {
-      // Kept in memory for this run; see above.
     }
   }
 
@@ -329,15 +313,6 @@ class PaneLayoutStore {
       await _storage.write(machineProfileKey, machineId ?? '');
     } catch (_) {
       // The choice still applies for this run.
-    }
-  }
-
-  Future<void> save(List<PaneLayoutEntry> entries) async {
-    try {
-      final capped = entries.take(deskMaxPanes).map((e) => e.toJson()).toList();
-      await _storage.write(_key, jsonEncode(capped));
-    } catch (_) {
-      // Kept in memory for this run; see above.
     }
   }
 }

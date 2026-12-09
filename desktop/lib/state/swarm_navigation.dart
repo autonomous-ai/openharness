@@ -518,16 +518,9 @@ class SwarmSearchSelection {
   const SwarmSearchSelection(
     this.destination, [
     this.action = SwarmSearchAction.open,
-  ]) : agents = const [];
-
-  SwarmSearchSelection.multiple(List<SwarmDestination> agents)
-    : assert(agents.isNotEmpty),
-      destination = agents.first,
-      action = SwarmSearchAction.addHere,
-      agents = List.unmodifiable(agents);
+  ]);
   final SwarmDestination destination;
   final SwarmSearchAction action;
-  final List<SwarmDestination> agents;
 }
 
 List<Object?> _catalogPresentation(
@@ -931,68 +924,6 @@ Future<bool> _activateSwarmSearchSelection(
       throw SwarmResumeFailure(destination, error, code: refusal);
     }
     return true;
-  }
-  if (selection.agents.isNotEmpty) {
-    var target = app.swarms
-        .where((swarm) => swarm.id == destinationSwarmId)
-        .firstOrNull;
-    if (target == null || split != null) return false;
-    final separateTab = placement == HarnessPlacement.newTab;
-    final currentPanes = separateTab ? const <TerminalPane>[] : target.panes;
-    final catalog = SwarmSearchCatalog().read(app, projects);
-    final byId = {for (final row in catalog) row.id: row};
-    final members = <SwarmDestination>[];
-    final seen = <String>{};
-    for (final chosen in selection.agents) {
-      final row = byId[chosen.id];
-      if (row?.agentId == null ||
-          !(app.machineStates[row!.machineId]?.agents.any(
-                (agent) => agent.id == row.agentId,
-              ) ??
-              false)) {
-        return false;
-      }
-      if (seen.add(row.id) &&
-          !currentPanes.any(
-            (pane) =>
-                pane.machineId == row.machineId && pane.agentId == row.agentId,
-          )) {
-        members.add(row);
-      }
-    }
-    if (members.isEmpty || !_fits(app, target, members.length, separateTab)) {
-      return false;
-    }
-    // Validate the complete selection before recording any membership. Every
-    // add records its destination synchronously, before attachment can wait.
-    for (final row in members) {
-      await _resumeStoppedDestination(app, row);
-    }
-    if (!app.swarms.contains(target) ||
-        !_fits(app, target, members.length, separateTab)) {
-      return false;
-    }
-    if (separateTab) {
-      app.newSwarm();
-      target = app.activeSwarm;
-    }
-    final openedTab = target;
-    await Future.wait([
-      for (final row in members)
-        _attachSearchHarness(
-          app,
-          row.machineId!,
-          row.agentId!,
-          swarmId: openedTab.id,
-        ),
-    ]);
-    return app.swarms.contains(openedTab) &&
-        members.every(
-          (row) => openedTab.panes.any(
-            (pane) =>
-                pane.machineId == row.machineId && pane.agentId == row.agentId,
-          ),
-        );
   }
   if (placement != null && !destination.isGroup) {
     final machineId = destination.machineId;
