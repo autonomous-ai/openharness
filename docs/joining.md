@@ -73,7 +73,7 @@ or personal goes in a comment.
 list costs no search (Limits), and only members can set a label, so an outside author cannot plant one. The comment
 stays the record: the account is shared, so a label never says who set it, and each label set or taken off goes with
 the signed comment of the same step.
-- `proposal`, then `approved` or `rejected`: the PM's gate (PM).
+- `proposal`, then `approved` or `rejected`: the PM's gate (PM). Only the PM adds `approved`.
 - `tab:<tab name>`: every issue and PR of a tab, its description `harness-tab:<tab id>`. The hidden marker stays too,
   for Harness's Tasks view.
 - `builder:<tab>/<pane>`: the builder that has the item, on its issue and its PR. `<tab>` is the part of the tab's label
@@ -451,7 +451,9 @@ bell when set up. A leader reads them at its next board run, or at once on a rin
     and product rules of [AGENTS.md](../AGENTS.md) and [the product](product.md): fixes, security fixes and work that
     makes Harness faster or more reliable at once; a new feature only when it strengthens the product. Else reject it.
     Comment the reason in a few lines, add the label (`gh issue edit <n> --add-label approved`, or `rejected`), and
-    close a rejected one (`gh issue close <n> --reason "not planned"`).
+    close a rejected one (`gh issue close <n> --reason "not planned"`). Work the user gave (its body says so) is judged
+    by the same rules; the user's word in the PM's own chat approves one it rejected. A help request (Help between
+    tabs) is approved when the part it asks stays inside its approved parent.
   - **A question:** each open issue labelled `waiting:pm`
     (`gh issue list --label waiting:pm --state open --limit 100 --json number,labels`). In each
     (`gh issue view <n> --json comments`), the leader comments that start, after their signature, with
@@ -524,15 +526,14 @@ builder or teammate does not see it. Only a builder's phase-line pings go `--fyi
   base it names (in a shared tab) gives way to phase 0 and the item comment. A builder on another machine also takes
   `--machine <its machine>` in `harness show` and `harness watch` (`harness send` needs none).
 - **Issues.** Every item is an issue of this repository with the tab's label and the tab's marker in its body, so
-  Harness's Tasks view shows it; the marker's assignee and a `builder:` label stay out
-  (`<!-- harness-tab:<tab id> -->`) until a builder takes it. What the leader wants built (a feature, a fix) it first
-  opens as a proposal (label `proposal`): what and why, in a few lines, and rings `pm`; the PM approves or rejects it on
-  that ring or its scan.
-  Work the user gives directly gets an issue too, its body saying it is from the user, labelled `approved` at once: the
-  PM does not gate the user's own requests. An item from an existing issue: add the marker to its body instead of
-  opening another, and label it the same way, with the tab's label (a proposal's what and why go in the leader's
-  comment). An item dropped or replaced: close its issue as not planned, with a signed comment saying why (reopen it if
-  the item comes back).
+  Harness's Tasks view shows it; the marker's assignee and a `builder:` label stay out (`<!-- harness-tab:<tab id> -->`)
+  until a builder takes it. Every item first opens as a proposal (label `proposal`), and the leader rings `pm`; only the
+  PM approves or rejects it, on that ring or its scan, and the leader never adds `approved`. What the leader wants built
+  (a feature, a fix): what and why, in a few lines. Work the user gives directly: its body says it is from the user,
+  with what they asked; a rejection of it goes to the user with the PM's reason, and the user may answer the PM in the
+  PM's tab. An item from an existing issue: add the marker to its body instead of opening another, and label it the same
+  way, with the tab's label (a proposal's what and why go in the leader's comment). An item dropped or replaced: close
+  its issue as not planned, with a signed comment saying why (reopen it if the item comes back).
 - **Giving an item.** Only an issue labelled `approved`. Fetch the base, name the branch (phase 0), size the item, set
   the marker's assignee to the builder and add its label
   (`gh issue edit <n> --body-file <file> --add-label <builder label>`; a fix item's goes on its PR too, in place of the
@@ -683,12 +684,12 @@ Several teams, each a tab with its own leader and builders, may work this reposi
 any part of its work (a fix, a part of a feature, platform work such as Windows or Linux, testing, an investigation), as
 an equal. `harness send` does not reach another tab: each leader reads the other's comments on its board runs, or at
 once on a ring (The bell between tabs).
-- **Ask.** The leader opens a child issue, signed and labelled `help wanted` (the repository's label) and `approved`,
-  plus the `needs:` label of a machine the part needs: it inherits the approved parent's approval, and the PM does not
-  gate it again. Its body links the parent issue or PR, says exactly what part is wanted and why (no Windows machine),
-  and for code names the parent PR's branch (so code help waits until that branch is pushed, phase 4). It carries no tab
-  label or marker until claimed; a signed comment on the parent issue links it; the leader rings `all` with it. Its
-  builder waits on that part ("on another tab"). Unclaimed an hour later: ask the user (Leader).
+- **Ask.** The leader opens a child issue, signed and labelled `help wanted` (the repository's label) and `proposal`,
+  plus the `needs:` label of a machine the part needs; the PM approves it as it does any proposal (PM). Its body links
+  the parent issue or PR, says exactly what part is wanted and why (no Windows machine), and for code names the parent
+  PR's branch (so code help waits until that branch is pushed, phase 4). It carries no tab label or marker until
+  claimed; a signed comment on the parent issue links it; the leader rings `all` with it, and others claim it once the
+  PM approves it. Its builder waits on that part ("on another tab"). Unclaimed an hour later: ask the user (Leader).
 - **Claim.** Each board run also lists open help requests (only members set labels): `gh issue list --label "help
   wanted" --label approved --state open --json number,title,labels,body`, and keeps those another tab's leader signed
   and none has claimed (no `tab:` label), whose `needs:` label, if any, names a machine one of its builders has. The
