@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/agent_messages/agent_messages.dart';
+import 'package:harness/agent_messages/agent_messages_view.dart';
 import 'package:harness/agent_messages/pane_message_mark.dart';
 import 'package:harness/auth/auth_session.dart';
 import 'package:harness/browser/browser_panel.dart';
@@ -217,7 +218,7 @@ Future<AgentMessagesController> _show(
     });
   tester.view.devicePixelRatio = 1;
   // Taller than the gallery needs: each section is its own image, so the page's height is in none of them.
-  tester.view.physicalSize = const Size(760, 2900);
+  tester.view.physicalSize = const Size(760, 3300);
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
     MaterialApp(
@@ -347,7 +348,7 @@ class _Gallery extends StatelessWidget {
   final AppNotifier paneApp;
 
   /// lead's message to api, its keys in web's pane and ops' rate limit,
-  /// marking all four.
+  /// marking all four; Agent Messages' log reads its names.
   final AgentMessagesController paneMarks;
 
   /// Each section's boundary is keyed this prefix and its id, the name of its images.
@@ -564,11 +565,62 @@ class _Gallery extends StatelessWidget {
                 ),
             ],
           ),
+          section(
+            'agent-messages',
+            'Agent Messages: a message delivered, and one queued with its file',
+            [
+              AgentMessagesView(
+                controller: paneMarks,
+                tabId: 'tab',
+                tabName: 'app',
+                load: () async =>
+                    (reached: true, complete: true, messages: _agentMessages),
+                onClose: () {},
+                onOpen: (_) {},
+              ),
+            ],
+          ),
         ],
       ),
     );
   }
 }
+
+/// lead's review, delivered to api, then its build for web, queued with the
+/// file it carries. Days past, so each row's time reads the same on any day.
+final _agentMessages = [
+  for (final (id, to, text, state, file) in [
+    ('m1', 'api', 'Review of 3f2a9c1', 'delivered', null),
+    (
+      'm2',
+      'web',
+      'The build',
+      'queued',
+      const AgentMessageFile(name: 'build.zip', size: 19293798),
+    ),
+  ])
+    AgentMessage(
+      id: id,
+      tabId: 'tab',
+      from: const AgentMessageParty(
+        machineId: 'm',
+        agentId: 'lead',
+        name: 'lead',
+      ),
+      to: [AgentMessageParty(machineId: 'm', agentId: to, name: to)],
+      text: text,
+      at: DateTime(2026, 10, 9, 14, 2),
+      statuses: [
+        AgentMessageStatus(
+          machineId: 'm',
+          agentId: to,
+          state: AgentMessageState.parse(state)!,
+          at: DateTime(2026, 10, 9, 14, 2).millisecondsSinceEpoch,
+        ),
+      ],
+      file: file,
+    ),
+];
 
 /// Faye's computer as Browser settings and her Browser panels ask it: a SOCKS5 proxy whose password it keeps.
 class _BrowserSettingsApp extends AppNotifier {

@@ -293,7 +293,8 @@ The gallery (`test/elements_gallery_test.dart`) draws these elements in light
 and dark, each section against its own images,
 `test/goldens/elements/<section>-{light,dark}.png`, so a pull request that
 changes one element changes only its section's images: `browser-setup`,
-`browser-settings`, `browser-pane`, `hachi-tab`, `device-app`, `pane-area` and `pane-marks`. Words are left out of the
+`browser-settings`, `browser-pane`, `hachi-tab`, `device-app`, `pane-area`, `pane-marks` and
+`agent-messages`. Words are left out of the
 comparison, since macOS and Linux smooth their edges differently; outside them
 at most 38 pixels of a section's image may differ, so a lost element fails. A
 new or changed element updates this document and the gallery, with its
