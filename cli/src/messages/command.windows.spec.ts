@@ -2,11 +2,14 @@
 // docs/plans/2026-12-09-send-file-design.md), where the temporary folder may be an 8.3 short form and a file link needs
 // a privilege.
 import { createHash } from 'node:crypto'
-import { linkSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  closeSync, fstatSync, linkSync, mkdirSync, mkdtempSync, openSync, readSync, realpathSync, renameSync, rmSync, symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { readSendFile } from './command.js'
+import { readMessageFile, readSendFile, type SendFileFs, type TempFolderOs } from './command.js'
 import { type MessageError } from './model.js'
 
 const sha = (data: Buffer): string => createHash('sha256').update(data).digest('hex')
@@ -56,5 +59,41 @@ describe('a file sent from the temporary folder on this platform', () => {
     }
     expect(codeOf(() => readSendFile(link, [temp]))).toBe('FILE_NOT_IN_TMP')
     expect(() => readSendFile(link, [temp])).toThrow(notInTemp(temp, link))
+  })
+
+  // An agent can make links in the temporary folder (Codex's sandbox lets it; on Windows a junction needs no privilege)
+  // while `harness send` runs outside its sandbox: a folder on the file's path swapped for a link out between the check
+  // and the read sent what was behind the link (1 in 53,331 tries of a loop, 2026-12-09).
+  it('refuses unread a file whose folder became a link out of it since the check, for --file and --text-file', () => {
+    const temp = join(dir, 'tmp'), outside = join(dir, 'outside')
+    mkdirSync(temp); mkdirSync(outside)
+    writeFileSync(join(outside, 'secret'), 'kept from the agent')
+    let reads = 0
+    const fs: SendFileFs = { openSync, fstatSync, closeSync,
+      readSync: (fd, buffer, offset, length, position) => { reads++; return readSync(fd, buffer, offset, length, position) } }
+    /** The agent's own file in `<temp>/<name>/secret`, and the OS's own realpath, which swaps that folder for a link to
+     *  `outside` once it has named the file's real path: right after the check. */
+    const raced = (name: string): { path: string; os: TempFolderOs } => {
+      const folder = join(temp, name), path = join(folder, 'secret')
+      mkdirSync(folder)
+      writeFileSync(path, 'the agent\'s own')
+      return { path, os: { platform: process.platform, realpath: (at) => {
+        const real = realpathSync.native(at)
+        if (at === path) { renameSync(folder, `${folder}-was`); symlinkSync(outside, folder, 'junction') }
+        return real
+      } } }
+    }
+    const file = raced('file'), message = raced('message')
+    const sends: Array<() => string> = [
+      () => readSendFile(file.path, [temp], fs, file.os).bytes.toString(),
+      () => readMessageFile(message.path, [temp], fs, message.os),
+    ]
+    const outcomes = sends.map((send) => {
+      let text: string | undefined
+      const refused = codeOf(() => { text = send() })
+      return { refused, text }
+    })
+    expect(outcomes).toEqual([{ refused: 'FILE_NOT_IN_TMP', text: undefined }, { refused: 'TEXT_FILE', text: undefined }])
+    expect(reads).toBe(0)
   })
 })
