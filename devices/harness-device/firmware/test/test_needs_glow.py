@@ -74,10 +74,13 @@ static void pill_one(void)
     // The digit's ink sits in the pill, centred on its middle row, 408.
     assert(ink.top >= 396 && ink.bottom <= 420);
     assert(abs((ink.top + ink.bottom) - 2 * 408) <= 2);
-    // A full scene takes none of the three runs.
+    // A full scene takes none of the three runs; room for exactly three takes all of them.
     ht_scene_clear(&s, 0);
     s.count = HT_RUNS - 2;
     assert(!ht_needs_pill(&s, 1, &b) && s.count == HT_RUNS - 2);
+    ht_scene_clear(&s, 0);
+    s.count = HT_RUNS - 3;
+    assert(ht_needs_pill(&s, 1, &b) && s.count == HT_RUNS);
     puts("pill_one PASS");
 }
 
@@ -137,9 +140,10 @@ static void ring_edge(void)
             double d = hypot(x + 0.5 - 233, y + 0.5 - 233);
             uint16_t c = px[y * HT_WIDTH + x];
             if (fabs(d - 229.5) <= 2.5) { assert(c == full); band++; }
-            // The band's edge is at 233, the glass's: a pixel past it is touched less than half, none past 233.5.
-            if (d >= 233.5) assert(c == 0);
-            else if (d > 233) assert((panel16(c) >> 11) <= 16);
+            // The band's outer edge is at 233, the glass's: a pixel past it is touched less than half, none past
+            // 233.5. Its inner edge is at 226: the same, inward, so a ring that bleeds into the face fails.
+            if (d >= 233.5 || d <= 225.5) assert(c == 0);
+            else if (d > 233 || d < 226) assert((panel16(c) >> 11) <= 16);
         }
     assert(band > 0);
     for (int a = 0; a < 360 * 4; a++) {
@@ -216,10 +220,12 @@ static void pulse_budget(void)
     assert(p.left == 30000);
 
     // The face clock wraps: one wrap-safe difference, and a deadline that is never 0.
+    const uint32_t before = 0xFFFFFF01u, after = before + 400u;
+    assert(after < before);   // the second frame's clock has wrapped: it drains 400, not 2^32 - 400
     ht_needs_pulse_start(&p);
-    ht_needs_pulse_frame(&p, 0xFFFFFF01u);
-    frame_is(&p, 0xFFFFFF01u + 400u, 1, 0xFFFFFF01u + 700u);
-    assert(p.left == 29600 && 0xFFFFFF01u + 700u != 0);
+    ht_needs_pulse_frame(&p, before);
+    frame_is(&p, after, 1, before + 700u);
+    assert(p.left == 29600);
     ht_needs_pulse_start(&p);
     frame_is(&p, 0xFFFFFFFFu - 349u, 0, 1);
     puts("pulse_budget PASS");
