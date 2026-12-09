@@ -6,7 +6,7 @@
  * carries a folder's new inheritable entries to the files already in it, so a folder an earlier release wrote is fixed
  * by its next handoff. Then the folder's access list is read back and must be exactly what was set: anything else, an
  * entry icacls left in place included, holds the handoff. The core runs it on Windows only, once a process for a
- * folder: icacls walks every file in it, and a handoff's stages stay.
+ * folder: icacls walks every file in it, two a handoff, as each removes its stages once published (#4959).
  */
 import { randomUUID } from 'node:crypto'
 import { lstatSync, readFileSync, rmSync } from 'node:fs'

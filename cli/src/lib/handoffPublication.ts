@@ -1,6 +1,7 @@
 /** Recoverable publication of a bounded preparation. Receipts never authorize guessed completion. */
 import { randomUUID } from 'node:crypto'
-import { closeSync, constants, fstatSync, fsync, linkSync, lstatSync, mkdirSync, openSync, renameSync, statSync, writeFileSync, type BigIntStats, type Stats } from 'node:fs'
+import { closeSync, constants, fstatSync, fsync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, renameSync, statSync,
+  unlinkSync, writeFileSync, type BigIntStats, type Stats } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { setImmediate as yieldLoop } from 'node:timers/promises'
 import { promisify } from 'node:util'
@@ -102,6 +103,40 @@ export function handoffDirectoryTrusted(path: string, info: Stats, kind: 'state'
   if (kind === 'project') return true
   try { requireWindowsStateDirectory(path); return true } catch { return false }
 }
+/** A stage's name: the publication's id (a SHA-256, in hex), then a random UUID. */
+const STAGE_NAME = /^\.([0-9a-f]{64})\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.stage$/
+/** The most stage names of earlier handoffs one publication removes: a folder an earlier release filled empties over a
+ *  few handoffs, and a publication's work stays bounded (#4959). */
+const EARLIER_STAGES_REMOVED = 64
+/** Removes [path] when lstat shows a regular file with another name (nlink >= 2), so no bytes go with it, wherever its
+ *  route leads; returns whether it tried. Never throws: a name gone already (ENOENT) is done, and one Windows refuses
+ *  while another process holds it (EBUSY, EPERM, EACCES), as any other failure, is left for the next sweep. */
+function removeExtraName(path: string): boolean {
+  let info: Stats
+  try { info = lstatSync(path) } catch { return false }
+  if (!info.isFile() || info.nlink < 2) return false
+  try { unlinkSync(path) } catch { /* left for the next sweep */ }
+  return true
+}
+/**
+ * Once a handoff is durable, removes from the project's handoff folder [folder] the stages of this publication's [id]
+ * and at most EARLIER_STAGES_REMOVED of earlier handoffs'. Each stage was linked to a public file and is never read
+ * after; every handoff left its own, so the folder grew without bound, and Windows' icacls walks all of it on each
+ * handoff (#4959). A stage with one name stays: it may be an uncommitted receipt's, which a retry links. No flush: a
+ * lost unlink leaves a name with another, which the next sweep removes.
+ */
+function removeStages(folder: string, id: string): void {
+  let names: string[]
+  try { names = readdirSync(folder) } catch { return }
+  let earlier = 0
+  for (const name of names) {
+    const stage = STAGE_NAME.exec(name)
+    if (!stage) continue
+    const own = stage[1] === id
+    if (!own && earlier >= EARLIER_STAGES_REMOVED) continue
+    if (removeExtraName(join(folder, name)) && !own) earlier++
+  }
+}
 async function directory(flushes: Flushes, path: string, kind: 'state' | 'project'): Promise<void> {
   try { mkdirSync(path, { mode: 0o700 }) } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error }
   // Made here or by another process since this publication flushed the parent: its name is confirmed either way.
@@ -181,8 +216,11 @@ export async function publishHandoff(directoryPath: string, candidate: PreparedH
       const temporary = await createFile(flushes, `${receiptPath}.${randomUUID()}.tmp`, text)
       receiptFence()
       checkRequest()
-      if (previous.text === null) linkSync(temporary.path, receiptPath)
-      else renameSync(temporary.path, receiptPath)
+      if (previous.text === null) {
+        // A link refuses a receipt another publication made, where a rename would replace it; then the temporary name goes,
+        // before the receipt is read back, as removing a name changes the ctime its version holds (#4959).
+        linkSync(temporary.path, receiptPath); removeExtraName(temporary.path)
+      } else renameSync(temporary.path, receiptPath)
       flushes.changed(directoryPath); await sync(flushes, directoryPath, true)
       previous = readHandoffFile(receiptPath, MAX_RECEIPT_BYTES, 'state')
       if (previous.key !== temporary.key || previous.text !== text) return held()
@@ -271,7 +309,7 @@ export async function publishHandoff(directoryPath: string, candidate: PreparedH
       await guards(); await confirmed(); fence()
       checkRequest()
     }
-    if (receipt.committed) { await durable(); return prepared.result }
+    if (receipt.committed) { await durable(); removeStages(folder, id); return prepared.result }
     fence()
     exclusionBaseline()
     await directory(flushes, join(cwd, '.harness'), 'project'); await directory(flushes, folder, 'project')
@@ -345,6 +383,7 @@ export async function publishHandoff(directoryPath: string, candidate: PreparedH
     }
     await checkpoint()
     await confirmed(); await guards(); fence(); receipt.committed = true; await save(); await durable()
+    removeStages(folder, id)
     return prepared.result
   } catch (error) {
     if (error instanceof HandoffError) throw error
