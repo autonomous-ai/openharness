@@ -713,6 +713,8 @@ static void tap(const max_hit_t *hit)
     case MAX_HIT_TOAST:
     case MAX_HIT_BELL:
     case MAX_HIT_NEED_CELL: open_card(hit->kind, hit->agent); break;
+    case MAX_HIT_APPS:   // the feed opens no Apps page yet (#5048 Task 9)
+    case MAX_HIT_APP: break;
     }
 }
 

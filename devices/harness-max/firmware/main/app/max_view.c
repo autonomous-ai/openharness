@@ -207,7 +207,7 @@
 #define BELL_DOTS 4        // decision 9: at most four, around the page shown
 #define BELL_HIT_H 320
 
-// The toast (v5's toast frame), over the Overview, No agents yet, an agent's page and Talk.
+// The toast (v5's toast frame), over the Overview, No agents yet, an agent's page, Talk and Apps.
 #define TOAST_X 960
 #define TOAST_Y 332
 #define TOAST_W 760
@@ -260,6 +260,30 @@
 #define NOTICE_PAD 36
 #define NOTICE_MIN_W 440   // wider than the widest chip, so no chip edge peeks out round it
 #define NOTICE_RIM 2
+// The Apps page (frame 09).
+#define APPS_TITLE_X 40
+#define APPS_TITLE_Y 40
+#define APPS_TITLE_W 198
+#define APPS_LINE_X 238    // Back's 2 px line; Back is the column left of it
+#define APPS_CHEVRON_DX 8  // M2's Back chevron, at v5's (60, 180) here where the page draws it at (52, 150)
+#define APPS_CHEVRON_DY 30
+#define APPS_CARD_X0 256
+#define APPS_CARD_STEP 276
+#define APPS_CARD_Y 32
+#define APPS_CARD_W 264
+#define APPS_CARD_H 416
+#define APPS_CARD_R 28
+#define APPS_ICON_DX 80    // the 104 px icon, centred on the card
+#define APPS_ICON_Y 64
+#define APPS_INSET 16      // the name and the count: centred in the card's 232 px inside it
+#define APPS_TEXT_W 232
+#define APPS_NAME_Y 190
+#define APPS_COUNT_Y 242
+#define APPS_DOT_Y 300
+#define APPS_DOT_GAP 10
+#define SHOWN_Y 360        // the Shown pill: 52 px, 24 px padding inside its 2 px border, no disc
+#define SHOWN_H 52
+#define SHOWN_PAD 24
 
 // needs.c's ht_needs_scroll_end and this view agree on the letter: every Max build sets these (test/run.sh, golden.sh,
 // main/CMakeLists.txt), five lines of 48 px, four under a line.
@@ -270,7 +294,8 @@ _Static_assert(TEXT_STEP == MAX_RECAP_PITCH && TEXT_ROWS == MAX_RECAP_ROWS, "the
 
 static const char NOT_CONNECTED[] = "Not connected", NO_AGENTS[] = "No agents yet", TAP_TO_TALK[] = "Tap to talk",
                   LISTENING[] = "Listening", SENDING[] = "Sending", TAP_TO_SEND[] = "Tap to send", REPLY[] = "Reply",
-                  AGAIN[] = "Again", CLARIFY[] = "Clarify", TAP_TO_OPEN[] = "Tap to open";
+                  AGAIN[] = "Again", CLARIFY[] = "Clarify", TAP_TO_OPEN[] = "Tap to open", APPS_TITLE[] = "Apps",
+                  SHOWN[] = "Shown";
 
 // By max_state_t: the rail, dot and chip colour, and the chip's word.
 static const unsigned STATE_COLOUR[] = {[MAX_STATE_NEEDS] = WAIT, [MAX_STATE_WORKING] = LAVENDER,
@@ -417,7 +442,8 @@ static void bell_path(void)
                   P(41) + P(5) * cs[i + 1][1] / 1000);
 }
 
-static void stroke(ht_scene_t *s, stroke_t *k)
+// The stroke's image, dx, dy from where it was baked: the Apps page draws Back's chevron lower than the agent page.
+static void stroke_at(ht_scene_t *s, stroke_t *k, int dx, int dy)
 {
     if (!k->baked) {
         const uint16_t ink = ht_rgb(k->colour);
@@ -436,8 +462,10 @@ static void stroke(ht_scene_t *s, stroke_t *k)
         k->baked = true;
     }
     const ht_pro_bitmap_t b = {k->px, k->alpha, (uint16_t)k->w, (uint16_t)k->h, 0, NULL};
-    ht_pro_image(s, k->x0, k->y0, &b);
+    ht_pro_image(s, k->x0 + dx, k->y0 + dy, &b);
 }
+
+static void stroke(ht_scene_t *s, stroke_t *k) { stroke_at(s, k, 0, 0); }
 
 // ---- shared parts -------------------------------------------------------------------------------------------------
 
@@ -1017,12 +1045,22 @@ static void bell_column(ht_scene_t *s, const max_screen_t *screen, max_hits_t *h
     add_hit(hits, MAX_HIT_BELL, RIGHT_LINE_X + 2, 0, HT_WIDTH - RIGHT_LINE_X - 2, BELL_HIT_H, "");
 }
 
+// "1 agent" or "N agents": the app column's count and an Apps card's.
+static void agents_text(int n, char *out, size_t cap)
+{
+    if (n == 1) snprintf(out, cap, "1 agent");
+    else snprintf(out, cap, "%d agents", n);
+}
+
+// The app column opens Apps (frames 01 and 11). Its hit follows the cells', so theirs keep their places; nothing
+// else lies over the column.
+static void apps_hit(max_hits_t *hits) { add_hit(hits, MAX_HIT_APPS, 0, 0, COLUMN_LINE_X, HT_HEIGHT, ""); }
+
 // The app column's count and dots, the cells, the right column. Returns the ms until a cell next changes.
 static uint32_t overview(ht_scene_t *s, const max_screen_t *screen, uint32_t now_ms, max_hits_t *hits)
 {
     char count[24];
-    if (screen->agents == 1) snprintf(count, sizeof count, "1 agent");
-    else snprintf(count, sizeof count, "%d agents", screen->agents);
+    agents_text(screen->agents, count, sizeof count);
     ht_pro_text(s, APP_X, COUNT_Y, APP_NAME_W, &mx_rg_30, ht_rgb(DIM), count);
     for (int i = 0; i < screen->dots && i < MAX_DOTS_MAX; i++)
         ht_pro_rect_aa(s, APP_X + i * APP_DOT_STEP, APP_DOT_Y, APP_DOT, APP_DOT, APP_DOT / 2,
@@ -1035,9 +1073,72 @@ static uint32_t overview(ht_scene_t *s, const max_screen_t *screen, uint32_t now
                            ht_rgb(SEPARATOR));
         next = min_u32(next, draw_cell(s, screen, i, now_ms, hits));
     }
+    apps_hit(hits);
     if (screen->waiting > 0) bell_column(s, screen, hits);
     else page_dots(s, screen);
     return next ? next : 1;
+}
+
+// ---- the Apps page ------------------------------------------------------------------------------------------------
+
+// An app card's dots (frame 09), centred on the card: its waiting agents in wait, then its working ones in lavender,
+// then the rest faint; at most `count` and 8 however the counts disagree. The row holds no done state, so v5's green
+// dot is never drawn: the Overview's cell carries Done.
+static void app_dots(ht_scene_t *s, int x, const pod_app_t *a)
+{
+    const int n = a->count < MAX_DOTS_MAX ? a->count : MAX_DOTS_MAX;
+    const int waiting = a->waiting < n ? a->waiting : n;
+    const int working = a->working < n - waiting ? a->working : n - waiting;
+    const int step = APP_DOT + APPS_DOT_GAP;
+    for (int i = 0, dx = x + (APPS_CARD_W - (n * step - APPS_DOT_GAP)) / 2; i < n; i++, dx += step) {
+        const unsigned colour = i < waiting ? WAIT : i < waiting + working ? LAVENDER : FAINT;
+        ht_pro_rect_aa(s, dx, APPS_DOT_Y, APP_DOT, APP_DOT, APP_DOT / 2, ht_rgb(colour));
+    }
+}
+
+// The Shown pill, centred on the card at x: v5's chip at 52 px with no disc, its border lavender at 0x55 over the
+// ground. The Pro's one-pixel stroke run cannot draw v5's 2 px border, so it is two rects.
+static void shown_pill(ht_scene_t *s, int x)
+{
+    const int tw = ht_pro_width(&mx_sb_28, SHOWN), w = tw + 2 * (2 + SHOWN_PAD), left = x + (APPS_CARD_W - w) / 2;
+    const uint16_t ink = ht_rgb(LAVENDER), fill = ht_rgb(GROUND);
+    ht_pro_rect_aa(s, left, SHOWN_Y, w, SHOWN_H, SHOWN_H / 2, ht_pro_over(ink, fill, 0x55));
+    ht_pro_rect_aa(s, left + 2, SHOWN_Y + 2, w - 4, SHOWN_H - 4, SHOWN_H / 2 - 2, fill);
+    ht_pro_text(s, left + 2 + SHOWN_PAD, SHOWN_Y + (SHOWN_H - mx_sb_28.height) / 2, tw, &mx_sb_28, ink, SHOWN);
+}
+
+// One card at x: its border (lavender on the shown app) round the ground, the 104 px icon (the harness row's is the
+// Harness tile, as the app column's), the name cut to the card, the count, the dots and Shown.
+static void app_card(ht_scene_t *s, int x, const pod_app_t *a, bool shown)
+{
+    ht_pro_rect_aa(s, x, APPS_CARD_Y, APPS_CARD_W, APPS_CARD_H, APPS_CARD_R, ht_rgb(shown ? LAVENDER : SEPARATOR));
+    ht_pro_rect_aa(s, x + 2, APPS_CARD_Y + 2, APPS_CARD_W - 4, APPS_CARD_H - 4, APPS_CARD_R - 2, ht_rgb(GROUND));
+    app_icon(s, x + APPS_ICON_DX, APPS_ICON_Y, strcmp(a->id, POD_APP_HARNESS) ? a->id : "");   // "": the tile
+    centred(s, x + APPS_INSET, APPS_TEXT_W, APPS_NAME_Y, &mx_sb_36, INK, a->name);
+    char count[24];
+    agents_text(a->count, count, sizeof count);
+    centred(s, x + APPS_INSET, APPS_TEXT_W, APPS_COUNT_Y, &mx_rg_30, DIM, count);
+    app_dots(s, x, a);
+    if (shown) shown_pill(s, x);
+}
+
+// The header, Back's chevron and line, and this page's cards, with Back's hit and each card's: a card's hit carries
+// its row's id, so a list that changes after the frame still picks the app drawn. A page with fewer than six cards
+// leaves the rest of the glass empty; with none, the header and Back alone.
+static void apps_page(ht_scene_t *s, const max_screen_t *screen, max_hits_t *hits)
+{
+    ht_pro_text(s, APPS_TITLE_X, APPS_TITLE_Y, APPS_TITLE_W, &mx_sb_46, ht_rgb(INK), APPS_TITLE);
+    stroke_at(s, &back_chevron, APPS_CHEVRON_DX, APPS_CHEVRON_DY);
+    ht_pro_rect(s, APPS_LINE_X, 0, 2, HT_HEIGHT, 0, ht_rgb(LINE));
+    add_hit(hits, MAX_HIT_BACK, 0, 0, APPS_LINE_X, HT_HEIGHT, "");
+    const int cards = screen->app_cards < MAX_APPS_PER_PAGE ? screen->app_cards : MAX_APPS_PER_PAGE;
+    for (int i = 0; i < cards; i++) {
+        const int x = APPS_CARD_X0 + i * APPS_CARD_STEP;
+        app_card(s, x, screen->app_card[i], i == screen->app_shown_card);
+        add_hit(hits, MAX_HIT_APP, x, APPS_CARD_Y, APPS_CARD_W, APPS_CARD_H, screen->app_card[i]->id);
+    }
+    hits->band_x0 = MAX_BAND_APPS_X0;
+    hits->band_x1 = MAX_BAND_APPS_X1;
 }
 
 // The toast over the screen drawn: its box, the row's pet asking in its black box, the name, the "Needs you" chip and
@@ -1331,7 +1432,7 @@ uint32_t max_view(ht_scene_t *s, const max_screen_t *screen, uint32_t now_ms, ma
     const bool toasting = screen->toast && linked_screen && screen->kind != MAX_SCREEN_CARD;
     if (toasting && screen->kind != MAX_SCREEN_TALK)
         add_hit(hits, MAX_HIT_TOAST, TOAST_X, TOAST_Y, TOAST_W, TOAST_H, screen->toast->id);
-    uint32_t next = UINT32_MAX;   // nothing on Not connected or No agents yet moves
+    uint32_t next = UINT32_MAX;   // nothing on Not connected, No agents yet or Apps moves
     switch (screen->kind) {
     case MAX_SCREEN_UNLINKED:
         unlinked(s);
@@ -1340,6 +1441,7 @@ uint32_t max_view(ht_scene_t *s, const max_screen_t *screen, uint32_t now_ms, ma
         app_column(s, screen);
         const int tw = ht_pro_width(&mx_sb_48, NO_AGENTS), span = RIGHT_LINE_X - COLUMN_LINE_X;
         ht_pro_text(s, COLUMN_LINE_X + (span - tw) / 2, EMPTY_Y, tw, &mx_sb_48, ht_rgb(DIM), NO_AGENTS);
+        apps_hit(hits);
         if (screen->waiting > 0) bell_column(s, screen, hits);
         break;
     }
@@ -1358,6 +1460,9 @@ uint32_t max_view(ht_scene_t *s, const max_screen_t *screen, uint32_t now_ms, ma
         break;
     case MAX_SCREEN_UPDATE:   // no hits, no band; a percent bumps the model's revision
         update(s, screen->update);
+        break;
+    case MAX_SCREEN_APPS:
+        apps_page(s, screen, hits);
         break;
     }
     if (toasting) next = min_u32(next, toast(s, screen, now_ms));

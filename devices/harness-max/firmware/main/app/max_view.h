@@ -1,8 +1,8 @@
-// The Max's screens (spec sections 4, 5 and 6; M3's Part (b)): Not connected, No agents yet, the Overview, an agent's
-// page, Talk (a card's Reply with its quoted line) and the Needs you card, with the toast over them and the bell
-// column, drawn into an ht_scene_t, with their hits. Pure C11: reads max_feed.h's types and calls no max_feed.c
-// function (max_feed_card_line is inline); of max_talk it calls the readers alone (max_talk_notice_now,
-// max_talk_clock_s, max_talk_bar).
+// The Max's screens (spec sections 4, 5 and 6; M3's Part (b); M4's frame 09): Not connected, No agents yet, the
+// Overview, an agent's page, Talk (a card's Reply with its quoted line), the Needs you card and the Apps page, with the
+// toast over them and the bell column, drawn into an ht_scene_t, with their hits. Pure C11: reads max_feed.h's types
+// and calls no max_feed.c function (max_feed_card_line is inline); of max_talk it calls the readers alone
+// (max_talk_notice_now, max_talk_clock_s, max_talk_bar).
 #pragma once
 #include <stdbool.h>
 #include <stddef.h>
@@ -14,11 +14,13 @@
 typedef enum { MAX_HIT_CELL, MAX_HIT_BACK, MAX_HIT_PAGE, MAX_HIT_NEXT, MAX_HIT_CLOSE, MAX_HIT_SEND,
                MAX_HIT_NEED_OPEN, MAX_HIT_NEED_REPLY, MAX_HIT_NEED_CLARIFY, MAX_HIT_NEED_ASIDE,
                MAX_HIT_TOAST, MAX_HIT_BELL,
-               MAX_HIT_NEED_CELL } max_hit_kind_t;   // an Overview cell that needs you: its card (decision 11)
-#define MAX_VIEW_HITS 5   // the Overview's three cells, the bell and the toast
+               MAX_HIT_NEED_CELL,   // an Overview cell that needs you: its card (decision 11)
+               MAX_HIT_APPS,        // the app column of the Overview and No agents yet: the Apps page
+               MAX_HIT_APP } max_hit_kind_t;   // an Apps card
+#define MAX_VIEW_HITS 8   // the most a frame draws: Apps' toast, Back and six cards
 // The id is copied, so a list that reorders after the frame still acts on the agent drawn under the finger.
 // agent: the agent; for MAX_HIT_NEED_*, MAX_HIT_TOAST and MAX_HIT_NEED_CELL the row id (needs rows' ids are 15 B at
-// most).
+// most); for MAX_HIT_APP the app row's id (CABLE_APP_ID_MAX).
 typedef struct { max_hit_kind_t kind; int16_t x, y, w, h; char agent[ID_MAX]; } max_hit_t;
 // band: max_gesture's swipe band for the frame drawn; 0, 0 is no swipe.
 typedef struct { max_hit_t hit[MAX_VIEW_HITS]; int n; int16_t band_x0, band_x1;
@@ -30,6 +32,8 @@ typedef struct { max_hit_t hit[MAX_VIEW_HITS]; int n; int16_t band_x0, band_x1;
 #define MAX_BAND_CELLS_X1 1744
 #define MAX_BAND_PAGE_X0 160    // an agent's page: right of Back, left of the next column
 #define MAX_BAND_PAGE_X1 1744
+#define MAX_BAND_APPS_X0 240    // the Apps page: right of Back's line, the cards to the glass's edge
+#define MAX_BAND_APPS_X1 1920
 #define MAX_BAND_CARD_X0 0      // the card: a sideways swipe anywhere left of ✕ turns k/N
 #define MAX_BAND_CARD_X1 1784
 

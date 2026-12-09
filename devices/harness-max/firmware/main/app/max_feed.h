@@ -37,13 +37,15 @@ typedef struct {
 #define MAX_PER_PAGE 3
 #define MAX_PAGES_MAX ((POD_AGENTS_MAX + MAX_PER_PAGE - 1) / MAX_PER_PAGE)   // 11
 #define MAX_DOTS_MAX 8
+#define MAX_APPS_PER_PAGE 6   // the Apps page's cards (frame 09)
 typedef enum { MAX_SCREEN_UNLINKED, MAX_SCREEN_EMPTY, MAX_SCREEN_OVERVIEW, MAX_SCREEN_AGENT, MAX_SCREEN_TALK,
-               MAX_SCREEN_CARD, MAX_SCREEN_UPDATE } max_screen_kind_t;
+               MAX_SCREEN_CARD, MAX_SCREEN_UPDATE, MAX_SCREEN_APPS } max_screen_kind_t;
 // What max_view draws: filled by max_feed_screen (M4), or by hand in the view tests.
 // AGENT: cell[0]/cell_state[0] is the agent shown, cell[1]/cell_state[1] the next one (cells == 1: it is alone);
 // app_id and app_name as the Overview's (the Back column's icon).
 // CARD reads model->needs (page, index, total, again, sending, line), model->texts and talk (its notice, decision 10);
 // TALK with talk->reply[0] is a card's Reply. UPDATE reads only update.
+// APPS reads the app cards and the toast alone.
 typedef struct {
     max_screen_kind_t kind;
     const pod_model_t *model;                     // for pod_model_asks and the agents' words
@@ -59,13 +61,17 @@ typedef struct {
     int waiting;                                  // OVERVIEW, EMPTY: the bell's count, the waiting rows (ht_needs_waiting)
                                                   // and the unread entries of listed agents that hold no row and do not
                                                   // need you (decision 7); 0: no bell column
-    const ht_need_t *toast;                       // the toast's row over OVERVIEW, EMPTY, AGENT and TALK; NULL: none
+    const ht_need_t *toast;                       // the toast's row over OVERVIEW, EMPTY, AGENT, TALK and APPS; NULL:
+                                                  // none
     const ht_need_t *cell_need[MAX_PER_PAGE];     // OVERVIEW: the row cell i's tap opens (max_feed_cell_need); NULL:
                                                   // its agent's page, as in M2
     const max_update_t *update;                   // UPDATE: the whole frame
     const char *notice;                           // update.notice over a linked screen while it lasts; NULL: none
     bool notice_bad;                              // update.notice_bad
     int16_t recap_scroll;                         // AGENT: the recap's first row on the glass; the view clamps it
+    const pod_app_t *app_card[MAX_APPS_PER_PAGE]; // APPS: this page's cards, in pod_apps_cards' order
+    int app_cards;
+    int app_shown_card;                           // APPS: the Shown card's index on this page, -1 for none
 } max_screen_t;
 
 typedef struct {
