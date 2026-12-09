@@ -12,7 +12,7 @@
  */
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readSync, realpathSync, type Stats } from 'node:fs'
+import { type BigIntStats, closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readSync, realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join, posix, win32 } from 'node:path'
 import { env } from '../config/env.js'
@@ -81,7 +81,7 @@ export function realInFolders(path: string, folders: readonly string[], os: Temp
 /** The calls [readHere] makes once the folder is checked: a test's own puts another file in its place. */
 export interface SendFileFs {
   openSync(path: string, flags: number): number
-  fstatSync(fd: number): Stats
+  fstatSync(fd: number, options: { bigint: true }): BigIntStats
   readSync(fd: number, buffer: Buffer, offset: number, length: number, position: number): number
   closeSync(fd: number): void
 }
@@ -134,21 +134,22 @@ function readInTempFolder(path: string, folders: readonly string[], fs: SendFile
  * file of one name: a file put in its place since (a link out, another file) is refused unread, as one outside the folder.
  */
 function readHere(name: string, folders: readonly string[], fs: SendFileFs, os: TempFolderOs): Read | Refused {
-  let named: Stats
+  // Bigint stats: an NTFS file id above 2^53 rounds in a Number, and another file's can round alike (#5007).
+  let named: BigIntStats
   try {
     if (!inFolders(pathsOf(os).join(os.realpath('.'), name), folders, os)) return { refused: 'outside' }
-    named = lstatSync(name)
+    named = lstatSync(name, { bigint: true })
   } catch (error) { return { refused: 'missing', code: osCode(error) } }
   if (!named.isFile()) return { refused: 'not_a_file' }
-  if (named.nlink !== 1) return { refused: 'linked' }
+  if (named.nlink !== 1n) return { refused: 'linked' }
   let fd: number
   try { fd = fs.openSync(name, READ_FLAGS) } catch (error) {
     // ELOOP: a link put in its place since the check, which O_NOFOLLOW refused to follow.
     return osCode(error) === 'ELOOP' ? { refused: 'outside' } : { refused: 'missing', code: osCode(error) }
   }
   try {
-    const opened = fs.fstatSync(fd)
-    if (!opened.isFile() || opened.nlink !== 1 || opened.dev !== named.dev || opened.ino !== named.ino) return { refused: 'outside' }
+    const opened = fs.fstatSync(fd, { bigint: true })
+    if (!opened.isFile() || opened.nlink !== 1n || opened.dev !== named.dev || opened.ino !== named.ino) return { refused: 'outside' }
     // One byte past the bound tells a file too large, one that grew since it was looked at too.
     const bytes = Buffer.alloc(LIMITS.fileBytes + 1)
     let length = 0
@@ -157,7 +158,7 @@ function readHere(name: string, folders: readonly string[], fs: SendFileFs, os: 
       if (read === 0) break
       length += read
     }
-    return { bytes: bytes.subarray(0, length), size: opened.size }
+    return { bytes: bytes.subarray(0, length), size: Number(opened.size) }
   } catch (error) {
     return { refused: 'missing', code: osCode(error) }
   } finally {

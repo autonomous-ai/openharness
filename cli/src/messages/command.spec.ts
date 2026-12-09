@@ -225,7 +225,7 @@ describe('a message file', () => {
     // What was opened is another file than the one checked.
     rmSync(path)
     writeFileSync(path, 'the long note')
-    expect(refusal(() => readMessageFile(path, [temp], { ...real, fstatSync: () => statSync(join(temp, 'other')) }))).toEqual(notOne)
+    expect(refusal(() => readMessageFile(path, [temp], { ...real, fstatSync: () => statSync(join(temp, 'other'), { bigint: true }) }))).toEqual(notOne)
     expect(reads).toBe(0)
   })
 })
@@ -378,7 +378,7 @@ describe('a file sent with the message', () => {
       readSync: (fd, buffer, offset, length, position) => { reads++; return readSync(fd, buffer, offset, length, position) } }
     const notInTemp = { code: 'FILE_NOT_IN_TMP', message: `Copy the file to the temporary folder (${temp}) first; ${path} is not in it.` }
     // What was opened is another file than the one checked.
-    expect(refusal(() => readSendFile(path, [temp], { ...real, fstatSync: () => statSync(join(temp, 'other')) }))).toEqual(notInTemp)
+    expect(refusal(() => readSendFile(path, [temp], { ...real, fstatSync: () => statSync(join(temp, 'other'), { bigint: true }) }))).toEqual(notInTemp)
     // A link put in its place between the check and the open.
     const swapped: SendFileFs = { ...real, openSync: (at, flags) => {
       rmSync(at)
@@ -394,7 +394,7 @@ describe('a file sent with the message', () => {
     writeFileSync(path, 'the build')
     let reads = 0
     const opened: SendFileFs = { openSync, closeSync,
-      fstatSync: ((fd: number, options?: { bigint?: boolean }) => withIno(fstatSync(fd, options), NEAR_INO)) as SendFileFs['fstatSync'],
+      fstatSync: (fd, options) => withIno(fstatSync(fd, options), NEAR_INO),
       readSync: (fd, buffer, offset, length, position) => { reads++; return readSync(fd, buffer, offset, length, position) } }
     ids.lstat = LARGE_INO
     expect(refusal(() => readSendFile(path, [temp], opened))?.code).toBe('FILE_NOT_IN_TMP')
