@@ -168,11 +168,11 @@ function names(directory: string, check: Check, confirmations = false): string[]
     inspect(staging, lstatSync(staging, { bigint: true }), true, check.roots)
   }
   // Directory iterators have no public descriptor in Node: one that an ancestor swapped during its opening redirected to
-  // an older copy could hide a tail. A second listing by the path, after the first ended, must name the same entries.
-  // Both openings can be redirected alike, so the path's own lookup of the first numbered slot the listings lack must
-  // find nothing too: a hidden tail starts there. Confirmations start at 001, as the first record's is the marker beside
-  // the folder. These replaced an lstat of each of the 128 numbered slots: 512 of a 3-record read's 550 lstats (#4927).
-  if (list(directory, check, confirmations).join('/') !== result.join('/')) throw unavailable('changed its numbered entry pool')
+  // an older copy could hide a tail. A hidden tail starts at the first numbered slot the listing lacks, as writers fill
+  // the slots in order and nothing removes one: the path's own lookup of that slot must find nothing. Confirmations start
+  // at 001, as the first record's is the marker beside the folder. A redirect held over that lookup still holds at the
+  // stamp, which then sees the copy, or has ended: so a second listing by the path, after the stamp, must name the same
+  // entries. These replaced an lstat of each of the 128 numbered slots: 512 of a 3-record read's 550 lstats (#4927).
   const slot = (index: number) => String(index).padStart(3, '0') + (confirmations ? '.committed' : '.json')
   let next = confirmations ? 1 : 0
   while (result.includes(slot(next))) next++
@@ -182,6 +182,7 @@ function names(directory: string, check: Check, confirmations = false): string[]
   if (tail) throw unavailable('changed its numbered entry pool')
   const after = lstatSync(directory, { bigint: true })
   if (stamp(after) !== stamp(info)) throw unavailable('changed its directory during enumeration')
+  if (list(directory, check, confirmations).join('/') !== result.join('/')) throw unavailable('changed its numbered entry pool')
   return result
 }
 function state(file: string, operation: () => void, recover = false): State {
