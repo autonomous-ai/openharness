@@ -276,6 +276,12 @@ impl Runner {
                     watch.voice(lang);
                 }
             }
+            // As the sound: the check moves only when the Pro's next status says so.
+            Effect::SetScreen(mode) => {
+                if let Some(watch) = &*shared.watch.lock().unwrap() {
+                    watch.screen(mode);
+                }
+            }
             Effect::OpenUrl(url) => shared.open(|open| open.url(&url), "browser"),
             Effect::OpenDesktop => shared.open(|open| open.desktop(), "desktop app"),
             // On the caller's thread: one ServiceManagement call, once at start.
@@ -1074,6 +1080,7 @@ mod tests {
             muted: None,
             notify: None,
             voice_lang: None,
+            screen: None,
         })
     }
 
@@ -1088,6 +1095,7 @@ mod tests {
             muted: None,
             notify: None,
             voice_lang: None,
+            screen: None,
         })
     }
 

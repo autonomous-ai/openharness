@@ -2,7 +2,7 @@
 
 use crate::cli::{Cli, Killer, StdinCloser, StdinWriter, Timeout, Unwritten};
 use crate::tabs::{TabApp, Typing, select_of, typing_of};
-use crate::types::{DialStatus, Event, Log, NotifyMode, VoiceLang};
+use crate::types::{DialStatus, Event, Log, NotifyMode, ScreenMode, VoiceLang};
 use std::io;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -62,6 +62,11 @@ impl Watch {
     /// A change of the dial's voice language on the child's stdin: one of seven fixed lines, its code static text.
     pub fn voice(&self, lang: VoiceLang) {
         self.write(&format!(r#"{{"voiceLang":"{}"}}"#, lang.code()));
+    }
+
+    /// A change of a Pro's screen mode on the child's stdin: one of two fixed lines, its value static text.
+    pub fn screen(&self, mode: ScreenMode) {
+        self.write(&format!(r#"{{"screen":"{}"}}"#, mode.code()));
     }
 
     /// One that has ended takes nothing, and nothing of the line is logged. One that has stopped reading drops it, and
@@ -217,6 +222,7 @@ mod tests {
             muted: None,
             notify: None,
             voice_lang: None,
+            screen: None,
         })
     }
 
@@ -239,6 +245,7 @@ mod tests {
             muted: Some(true),
             notify: None,
             voice_lang: Some(Some(VoiceLang::Ja)),
+            screen: None,
         };
         assert_eq!(events.recv_timeout(WAIT), Ok(Event::WatchLine(muted)));
         assert_eq!(fake.calls(), ["hardware watch --json"]);

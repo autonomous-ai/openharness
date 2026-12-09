@@ -170,6 +170,7 @@ mod tests {
             muted: None,
             notify: None,
             voice_lang: None,
+            screen: None,
         }
     }
 

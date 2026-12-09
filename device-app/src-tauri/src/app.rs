@@ -1071,6 +1071,7 @@ mod tests {
                 muted: None,
                 notify: None,
                 voice_lang: None,
+                screen: None,
             })
         };
 
@@ -1107,6 +1108,7 @@ mod tests {
             muted: None,
             notify: None,
             voice_lang: None,
+            screen: None,
         };
         let menu = menu_of(&app.handle(Event::WatchLine(line)));
         // Twice over: a click remembers nothing, so the same click gives the same effects.
@@ -1130,6 +1132,7 @@ mod tests {
             muted: None,
             notify: None,
             voice_lang: None,
+            screen: None,
         };
         let menu = menu_of(&app.handle(Event::WatchLine(line)));
         // Twice over: a click remembers nothing, so the same click gives the same effects.
@@ -1157,6 +1160,7 @@ mod tests {
                 muted: Some(muted),
                 notify: None,
                 voice_lang: None,
+                screen: None,
             })
         };
         let checks = |effects: &[Effect]| -> Vec<MenuItem> {
@@ -1195,6 +1199,7 @@ mod tests {
                 muted: None,
                 notify: None,
                 voice_lang,
+                screen: None,
             })
         };
         let submenus = |effects: &[Effect]| -> Vec<MenuItem> {
@@ -1249,6 +1254,7 @@ mod tests {
             muted: None,
             notify: Some(mode),
             voice_lang: None,
+            screen: None,
         })
     }
 
@@ -1316,6 +1322,7 @@ mod tests {
             muted: None,
             notify: None,
             voice_lang: None,
+            screen: None,
         };
         let effects = app.handle(Event::WatchLine(line.clone()));
         assert_eq!(rows(&effects)[0], "Device ready");

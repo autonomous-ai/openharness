@@ -52,6 +52,7 @@ fn status(muted: bool) -> Event {
         muted: Some(muted),
         notify: Some(NotifyMode::Full),
         voice_lang: Some(Some(VoiceLang::En)),
+        screen: None,
     })
 }
 
