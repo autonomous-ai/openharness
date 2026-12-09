@@ -204,7 +204,7 @@ mod windows {
         FILE_ID_DESCRIPTOR, FILE_ID_DESCRIPTOR_0, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE,
         FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_STANDARD_INFO, FileAttributeTagInfo, FileIdType,
         FileStandardInfo, GetFileInformationByHandleEx, GetFinalPathNameByHandleW,
-        GetFullPathNameW, OpenFileById, ReOpenFile, SYNCHRONIZE, VOLUME_NAME_DOS,
+        GetFullPathNameW, OpenFileById, ReOpenFile, SYNCHRONIZE, VOLUME_NAME_DOS, VOLUME_NAME_NT,
     };
     use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
     use windows_sys::Win32::System::Kernel::OBJ_CASE_INSENSITIVE;
@@ -218,12 +218,14 @@ mod windows {
     use super::{Answer, Why, drive, global_root, inside, named_as_expected, namespaced, typed_inside};
     use crate::open_files::{MAX_PATH_UNITS, dos_path};
 
-    /// The account's temporary folder: held open, as Windows names it, and with its names in their
-    /// 8.3 form where they have one.
+    /// The account's temporary folder: held open, as Windows names it, with its names in their
+    /// 8.3 form where they have one, and by the kernel's name ([kernel_path]), which the read
+    /// judges by.
     struct Folder {
         handle: OwnedHandle,
         named: String,
         short: String,
+        kernel: String,
     }
 
     impl Folder {
@@ -371,6 +373,7 @@ mod windows {
         if !named_as_expected(&expected, &named) {
             return None;
         }
+        let kernel = kernel_path(at.as_raw_handle() as HANDLE).ok()??;
         // Named as expected: its drive, then one name for each opened.
         let mut long = named.split('\\');
         let drive = long.next()?.to_owned();
@@ -380,6 +383,7 @@ mod windows {
             handle: at,
             named,
             short,
+            kernel,
         })
     }
 
@@ -457,13 +461,14 @@ mod windows {
     /// told of what is outside the folder: it is no link or junction, and its final path is
     /// inside the folder, else `outside`; it is no folder, else `not_a_file`; it has one name,
     /// else `linked`; the file's own list of its names, which no link on a path can change, holds
-    /// exactly that one, in the folder; and it is not being deleted.
+    /// exactly that one, in the folder; and it is not being deleted. Paths are the kernel's
+    /// ([kernel_path]), the folder's taken from its own handle.
     fn judge(folder: &Folder, handle: HANDLE) -> Result<u64, Answer> {
         if attributes(handle).map_err(Answer::Missing)? & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
             return Err(folder.refused(Why::Outside));
         }
-        match final_path(handle).map_err(Answer::Missing)? {
-            Some(named) if inside(&folder.named, &named) => {}
+        match kernel_path(handle).map_err(Answer::Missing)? {
+            Some(path) if inside(&folder.kernel, &path) => {}
             _ => return Err(folder.refused(Why::Outside)),
         }
         let info = standard_info(handle).map_err(Answer::Missing)?;
@@ -478,7 +483,7 @@ mod windows {
         };
         // A name is in the folder when the folder holding it is the folder or inside it.
         match folder_by_id(handle, parent).map_err(Answer::Missing)? {
-            Some(holder) if holder == folder.named || inside(&folder.named, &holder) => {}
+            Some(holder) if holder == folder.kernel || inside(&folder.kernel, &holder) => {}
             _ => return Err(folder.refused(Why::Outside)),
         }
         if info.DeletePending != 0 {
@@ -513,7 +518,7 @@ mod windows {
         Ok((links.EntriesReturned == 1).then_some(links.Entry.ParentFileId))
     }
 
-    /// The final path of the folder [id] names on [volume]'s drive, opened by that id alone.
+    /// The kernel's path of the folder [id] names on [volume]'s drive, opened by that id alone.
     fn folder_by_id(volume: HANDLE, id: i64) -> Result<Option<String>, u32> {
         let id = FILE_ID_DESCRIPTOR {
             dwSize: size_of::<FILE_ID_DESCRIPTOR>() as u32,
@@ -523,7 +528,7 @@ mod windows {
         // A folder opens with backup semantics alone.
         let (rights, flags) = (FILE_READ_ATTRIBUTES, FILE_FLAG_BACKUP_SEMANTICS);
         let opened = unsafe { OpenFileById(volume, &id, rights, SHARE, null(), flags) };
-        final_path(owned(opened)?.as_raw_handle() as HANDLE)
+        kernel_path(owned(opened)?.as_raw_handle() as HANDLE)
     }
 
     /// Shared for reading, writing and deletion: a handle opened only to be judged keeps no other
@@ -664,23 +669,34 @@ mod windows {
         Ok(info)
     }
 
-    /// The path Windows names [handle]'s file by, every link and junction on it resolved, as
-    /// `dos_path` gives it; `None` when it is no valid UTF-16, so it cannot be judged.
+    /// The path people know [handle]'s file by, on its drive, every link and junction on it
+    /// resolved, as `dos_path` gives it; `None` when it is no valid UTF-16.
     fn final_path(handle: HANDLE) -> Result<Option<String>, u32> {
+        Ok(dos_path(&final_units(handle, VOLUME_NAME_DOS)?))
+    }
+
+    /// The path the kernel names [handle]'s file by, on its volume's device
+    /// (`\Device\HarddiskVolume3\Users\…`), every link and junction on it resolved: a name
+    /// that does not depend on how this sign-in session names drives. `None` when it is no valid
+    /// UTF-16, so it cannot be judged.
+    fn kernel_path(handle: HANDLE) -> Result<Option<String>, u32> {
+        Ok(String::from_utf16(&final_units(handle, VOLUME_NAME_NT)?).ok())
+    }
+
+    /// `GetFinalPathNameByHandleW` of [handle], its volume named as [volume] asks.
+    fn final_units(handle: HANDLE, volume: u32) -> Result<Vec<u16>, u32> {
         let mut path = vec![0u16; MAX_PATH_UNITS + 1];
         let len = unsafe {
-            GetFinalPathNameByHandleW(
-                handle,
-                path.as_mut_ptr(),
-                path.len() as u32,
-                VOLUME_NAME_DOS,
-            )
+            GetFinalPathNameByHandleW(handle, path.as_mut_ptr(), path.len() as u32, volume)
         } as usize;
         match len {
             0 => Err(unsafe { GetLastError() }),
             // Too small: the length it needs.
             len if len >= path.len() => Err(ERROR_FILENAME_EXCED_RANGE),
-            len => Ok(dos_path(&path[..len])),
+            len => {
+                path.truncate(len);
+                Ok(path)
+            }
         }
     }
 
@@ -724,6 +740,17 @@ mod windows {
             assert_eq!(folder.below(&format!(r"{parent}\note.md")), None);
             assert_eq!(folder.below(&format!(r"{short}-beside\note.md")), None);
             assert_eq!(folder.below(&format!(r"{short}\")), None);
+        }
+
+        /// The folder's kernel name is the one people know with its drive's volume in place of the
+        /// drive: the read judges by it.
+        #[test]
+        fn the_folders_kernel_name_is_its_name_on_its_volume() {
+            let folder = account_folder().expect("the account's folder");
+            let (_, below) = folder.named.split_once('\\').unwrap();
+            assert!(folder.kernel.starts_with(r"\Device\"), "{}", folder.kernel);
+            let names = format!(r"\{below}");
+            assert!(folder.kernel.ends_with(&names), "{} {names}", folder.kernel);
         }
 
         /// A file with one name in the folder and one beside it, opened by the one in the folder:

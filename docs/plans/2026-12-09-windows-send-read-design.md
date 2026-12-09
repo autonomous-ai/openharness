@@ -111,8 +111,10 @@ back.
    follows a link as the last name, so this is a difference (Goals).
 5. On that handle, in order (the final review):
    - it is no link or junction (`FILE_ATTRIBUTE_REPARSE_POINT`), else `outside`;
-   - the final path (`GetFinalPathNameByHandleW`, `dos_path`) is inside the folder, else `outside`: the folder's final
-     path plus a separator is a prefix, compared exactly, since both names come from Windows itself;
+   - the final path as the kernel names it (`GetFinalPathNameByHandleW`, `VOLUME_NAME_NT`) is inside the folder's,
+     named the same way from the folder's own handle, else `outside`: the folder's path plus a separator is a prefix,
+     compared exactly, since both names come from Windows itself and neither depends on how the sign-in session names
+     drives;
    - the attributes are not a directory, else `not_a_file`;
    - `NumberOfLinks` is 1, else `linked`.
 6. `read-file` reopens that same file for reading with `ReOpenFile` (`GENERIC_READ`, `FILE_FLAG_SEQUENTIAL_SCAN`,
