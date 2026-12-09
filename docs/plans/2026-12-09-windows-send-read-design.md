@@ -77,18 +77,20 @@ back.
    Windows has no `/tmp` convention to keep.
 3. **Paths that cannot be a file in that folder are refused before anything is opened:** device and raw namespaces
    (`\\.\`, `\\?\`, `\??\`). The path is also made whole with `GetFullPathNameW` (string only) and must start
-   with the folder as typed or as its final path (A–Z folded). This is a pre-filter only, so an outside file is not
-   opened; step 5 decides.
-4. `<path>` is opened with `CreateFileW` for `GENERIC_READ`, sharing read, write and delete, as `OPEN_EXISTING`, with
-   `FILE_FLAG_SEQUENTIAL_SCAN`. A link as the last name is followed, as on a Mac, and what was opened is judged in
-   step 5.
-5. On that handle, in order:
+   with the folder as typed or as its final path (A–Z folded), in the form typed or its long form (`GetLongPathNameW`,
+   only on the folder's own drive and only for the folder's own names), so a path typed through an 8.3 short name is
+   not refused where a Mac reads it. This is a pre-filter only, so an outside file is not opened; step 5 decides.
+4. `<path>` is opened with `CreateFileW` for its attributes only, sharing read, write and delete, as `OPEN_EXISTING`,
+   with `FILE_FLAG_BACKUP_SEMANTICS` so a folder can be judged too. A link as the last name is followed, as on a Mac,
+   and what was opened is judged in step 5.
+5. On that handle, in order (the final review):
    - `GetFileType` is `FILE_TYPE_DISK`, else `not_a_file`;
+   - the final path (`GetFinalPathNameByHandleW`, `dos_path`) is inside the folder, else `outside`: the folder's final
+     path plus a separator is a prefix, compared exactly, since both names come from Windows itself;
    - the attributes are not a directory, else `not_a_file`;
-   - `NumberOfLinks` is 1, else `linked`;
-   - the final path (`GetFinalPathNameByHandleW`, `dos_path`) is inside the folder, else `outside`. "Inside" is #4995's
-     rule: the folder's final path plus a separator is a prefix, with A–Z folded and nothing else.
-6. `read-file` reads through the same handle, at most `--max` bytes. It writes one header line `{"size":<bytes at open>}`
+   - `NumberOfLinks` is 1, else `linked`.
+6. `read-file` reopens that same file for reading with `ReOpenFile` (`GENERIC_READ`, `FILE_FLAG_SEQUENTIAL_SCAN`, no
+   backup semantics, so the file's own access rules apply) and reads through it, at most `--max` bytes. It writes one header line `{"size":<bytes at open>}`
    and then the bytes, and exits 0.
 7. A refusal writes one line `{"refused":"outside"|"not_a_file"|"linked","folder":"<the account's temporary folder>"}`
    and exits 1. The folder is named so that the CLI's copy can say where to copy the file. An OS failure writes
