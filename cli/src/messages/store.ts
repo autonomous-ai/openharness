@@ -116,6 +116,9 @@ export class MessageStore {
   /** Each file kept apart from `state.json`, as it is on disk: a save writes one only when what it holds changed, so a
    *  machine that never sent or received a file has neither, and a save of anything else writes `state.json` alone. */
   private readonly apart = new Map<string, string>()
+  /** The keys of the deliveries `file-messages.json` holds: one whose message the history has let go (only a finished
+   *  one's ever is) stays there, as the message's file can no longer say where it belongs. */
+  private keptApart = new Set<string>()
   /** The history by message id, kept with it: every pump looks each waiting delivery's message up. Rebuilt
    *  when the history is replaced as a whole. */
   private index = new Map<string, Entry>()
@@ -179,6 +182,7 @@ export class MessageStore {
     const kept = parseKept((this.readApart(this.fileMessagesFile) ?? {}) as Partial<State>)
     this.state.history = mergedByTime(this.state.history, kept.history, (e) => e.message.at)
     this.state.local = [...this.state.local, ...kept.local].sort((a, b) => a.at - b.at)
+    this.keptApart = new Set(kept.local.map((d) => d.key))
   }
 
   /** The file hand-overs of messages still in the history. */
@@ -194,14 +198,18 @@ export class MessageStore {
     mkdirSync(this.dir, { recursive: true, mode: 0o700 })
     chmodSync(this.dir, 0o700)
     const { history, local, fileOutbox, ...rest } = this.state
-    const hasFile = (messageId: string): boolean => this.entry(messageId)?.message.file !== undefined
+    const kept = (d: LocalDelivery): boolean => {
+      const entry = this.entry(d.messageId)
+      return entry ? entry.message.file !== undefined : this.keptApart.has(d.key)
+    }
+    const keptLocal = local.filter(kept), ownLocal = local.filter((d) => !kept(d))
     // The files kept apart first, the hand-overs before their messages: a stop between two writes leaves at worst a
     // hand-over whose message is not kept yet, which the next load drops; the other way round would leave a file message
     // waiting with nothing to send it. A file message and its deliveries are in one file, so no stop splits them.
     this.writeApart(this.fileOutboxFile, fileOutbox, [])
-    this.writeApart(this.fileMessagesFile, { history: history.filter((e) => e.message.file), local: local.filter((d) => hasFile(d.messageId)) },
-      { history: [], local: [] })
-    atomicWriteFile(this.file, JSON.stringify({ history: history.filter((e) => !e.message.file), local: local.filter((d) => !hasFile(d.messageId)), ...rest }), 'cache')
+    this.writeApart(this.fileMessagesFile, { history: history.filter((e) => e.message.file), local: keptLocal }, { history: [], local: [] })
+    this.keptApart = new Set(keptLocal.map((d) => d.key))
+    atomicWriteFile(this.file, JSON.stringify({ history: history.filter((e) => !e.message.file), local: ownLocal, ...rest }), 'cache')
   }
 
   entry(messageId: string): Entry | undefined {
