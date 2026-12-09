@@ -213,7 +213,11 @@ describe('the lean bundle a release carries', () => {
 
   it('passes the release script\'s check, which a lean bundle that breaks a process does not', async () => {
     // @ts-expect-error — plain ESM with no declaration file
-    const { leanBlock } = await import('../scripts/lib/leanBlock.mjs') as { leanBlock: (files: Record<string, string>) => string }
+    const { leanBlock } = await import('../scripts/lib/leanBlock.mjs') as { leanBlock: (files: Record<string, string>, options: { quality: number }) => string }
+    const broken = join(scratch, 'broken.js')
+    // The check reads a block of any quality. The release's 11 took 40 s over these 13.5 MB at load 25, in this worker's
+    // own thread, where no timeout stops it: seven in series were most of the case (#4961). Quality 1 takes 0.2 s.
+    const carrying = (lean: Record<string, string>): void => writeFileSync(broken, `console.log("cli")\n${leanBlock(lean, { quality: 1 })}`)
     let checks = 0
     const check = (cli: string) => {
       // The checks run one after another, each with room for its bound: more than the case's timeout holds fail by the
@@ -226,31 +230,30 @@ describe('the lean bundle a release carries', () => {
     expect(good.status, good.stderr).toBe(0)
     expect(good.stdout).toMatch(/the master answers its probe, and \d+ modules load/)
     const search = [...files.keys()].find((name) => name.startsWith('searchProcess-'))!
-    const broken = join(scratch, 'broken.js')
-    writeFileSync(broken, `console.log("cli")\n${leanBlock({ ...Object.fromEntries(files), [search]: 'throw new Error("a broken service")' })}`)
+    carrying({ ...Object.fromEntries(files), [search]: 'throw new Error("a broken service")' })
     const bad = check(broken)
     expect(bad.status).toBe(1)
     expect(bad.stderr).toContain(`${search} does not load`)
     expect(bad.stderr).toContain('a broken service')
     const core = [...files.keys()].find((name) => name.startsWith('core-coreProcess-'))!
-    writeFileSync(broken, `console.log("cli")\n${leanBlock({ ...Object.fromEntries(files), [core]: 'throw new Error("a broken core")' })}`)
+    carrying({ ...Object.fromEntries(files), [core]: 'throw new Error("a broken core")' })
     expect(check(broken).stderr).toContain(`${core} does not load`)
-    writeFileSync(broken, `console.log("cli")\n${leanBlock({ ...Object.fromEntries(files), [LEAN_CORE_ENTRY]: 'throw new Error("a broken entry")' })}`)
+    carrying({ ...Object.fromEntries(files), [LEAN_CORE_ENTRY]: 'throw new Error("a broken entry")' })
     expect(check(broken).stderr).toContain('its core\'s entry does not load')
-    writeFileSync(broken, `console.log("cli")\n${leanBlock({ ...Object.fromEntries(files), [LEAN_CORE_ENTRY]: 'process.exit(0)' })}`)
+    carrying({ ...Object.fromEntries(files), [LEAN_CORE_ENTRY]: 'process.exit(0)' })
     expect(check(broken).stderr).toContain('its core\'s entry ran a core no master started')
     const { [core]: _gone, ...coreless } = Object.fromEntries(files)
-    writeFileSync(broken, `console.log("cli")\n${leanBlock(coreless)}`)
+    carrying(coreless)
     expect(check(broken).stderr).toContain('missing the master\'s, the services\' or the core\'s module')
     const { [LEAN_CORE_ENTRY]: _entry, ...entryless } = Object.fromEntries(files)
-    writeFileSync(broken, `console.log("cli")\n${leanBlock(entryless)}`)
+    carrying(entryless)
     expect(check(broken).stderr).toContain('missing the master\'s, the services\' or the core\'s module')
-    writeFileSync(broken, `console.log("cli")\n${leanBlock({ ...Object.fromEntries(files), [LEAN_ENTRY]: 'process.exit(5)' })}`)
+    carrying({ ...Object.fromEntries(files), [LEAN_ENTRY]: 'process.exit(5)' })
     expect(check(broken).stderr).toContain('its master does not answer its probe')
     writeFileSync(broken, 'console.log("no lean bundle")\n')
     expect(check(broken).stderr).toContain('carries no lean bundle')
-    // Eight checks, most importing every process's module in a Node of its own, the core's among them.
-  }, 300_000)
+    // Nine checks, most importing every process's module in a Node of its own, the core's among them.
+  }, 9 * CHECK_MS)
 
   // The shell guard is gone (anh Dee, 2026-11-09); an agent a release before started still runs its hook before each tool, as
   // `node cli.js __swarm-shell-guard`, and Codex fails a tool call whose hook fails. The shipped cli.js allows the call, until
