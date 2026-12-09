@@ -4167,6 +4167,22 @@ static void inbox_edge_zones(void) {
     pod_model_random(NULL);
 }
 
+// Unlinked, the calm screen is the Inbox mode's first screen alone, as Pets' Home is: its swipe up opens no Talk, whose way back is
+// the linked top edge.
+static void inbox_unlinked_stays_calm(void) {
+    inbox_fresh();
+    pod_ui_link(&U, false);
+    render(1000);
+    t_(true, MID_X, 650, 1000);
+    t_(false, MID_X, 560, 1100);
+    CHECK(U.nav.depth == 1 && top()->view == POD_V_CALM);
+    pod_ui_link(&U, true);
+    t_(true, MID_X, 650, 2000);
+    t_(false, MID_X, 560, 2100);
+    CHECK(U.nav.depth == 2 && top()->view == POD_V_TALK_LIST);
+    pod_model_random(NULL);
+}
+
 // The Inbox's root is its pages while a row waits (D2), else the calm screen. A row shows there once nothing stands in its way,
 // whether it may take the screen or not, the quiet after a touch or not; the page the person is on stays put under a new row; the
 // calm screen the pages give way to is drawn afresh (D3). A row that may take the screen takes it from Talk's lists, after the quiet,
@@ -4408,6 +4424,7 @@ int main(void) {
     inbox_wakes_for_what_it_draws();
     inbox_lists_scroll();
     inbox_edge_zones();
+    inbox_unlinked_stays_calm();
     inbox_root_shows_pages();
     inbox_host_moves_nothing();
     printf("test_ph_glue: %d checks ok\n", checks);
