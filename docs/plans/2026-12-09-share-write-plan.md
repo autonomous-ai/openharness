@@ -953,6 +953,8 @@ shared_harness_panel.dart`, `desktop/lib/widgets/pane_grid.dart` (the drop zone)
   - a write guest pastes an image: the owner's chunked upload frames go out.
   - a write guest drops a file (and an image) on the pane: the upload frames go out.
   - a read guest's paste, image paste and drop send nothing.
+  - `a Can view pane stays as today`: View only, no band and no Take control even when the read path names a holder;
+    a click, ⏎, typing, a paste and a drop send nothing (leader comment 7565121068).
 - [ ] **Step 2: Code**: remove `_sharedGuestPasteMaxBytes` and its message; a write guest pane takes the owner's
   remote path for images (never the local Ctrl-V that reads the owner's clipboard); the drop zone works on a write
   guest pane.

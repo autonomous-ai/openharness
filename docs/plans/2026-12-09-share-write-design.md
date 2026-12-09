@@ -156,8 +156,20 @@ frames, and sends them as `observer_input`; for a read share it behaves as today
 CLI stays read only (the old relay answers `VIEW_ONLY`). Viewer builds (`ws_conn.dart`'s direct path) stay read only in
 this item.
 
+**A switch to write reaches an open guest at once.** The account's notice of a share change is spread over 10 s on the
+guest's daemon (a load rule in the core, kept), so after the owner saves and publishes a switch to write, Share sends
+each observer connection it already has for that invitation an empty `observer_share_changed`; the guest's relay takes
+it only as a reason to read its share list again at once (at most once per window) and tells that window only if the
+fresh list says write; the window reads the shares and reopens as write. Measured: an open window learns in 3-5 ms
+after the owner's answer, where it waited 0.8-8.7 s plus the Desktop's 2 s collapse. Measure `write_granted_told`.
+
 **Bounds.** The relay closes a connection for a message over 64 KiB or over 120 messages a second, input and acks
 together. Kept as is.
+
+**What a guest types is not filtered.** A write guest's keystrokes and pastes reach the agent as typed, slash
+commands included (`/model`, `/effort` work as for the owner); only the Desktop's own harness menus stay the owner's
+(the user, leader comment 7565069744). A **Can view** guest stays exactly as today: View only, no band, no Take
+control, nothing it can press to send input (leader comment 7565121068); a test pins it (Task U4).
 
 ### A guest pastes and drops files as the owner does
 
