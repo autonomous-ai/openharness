@@ -297,7 +297,8 @@ changes one element changes only its section's images: `browser-setup`,
 `agent-messages`. Words are left out of the
 comparison, since macOS and Linux smooth their edges differently; outside them
 at most 38 pixels of a section's image may differ, so a lost element fails. A
-new or changed element updates this document and the gallery, with its
+floating element is drawn without its shadow, which a test draws as a black
+frame. A new or changed element updates this document and the gallery, with its
 section's images, in the same pull request.
 
 ## Agent Browser

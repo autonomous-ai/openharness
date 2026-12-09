@@ -489,9 +489,20 @@ class _Gallery extends StatelessWidget {
             'desk-sync',
             'The workspace\'s line when the desk refuses a tab change',
             [
-              SizedBox(
-                width: 560,
-                child: deskSyncSnackBar.withAnimation(kAlwaysCompleteAnimation),
+              // Without its shadow: a test draws one as a thick black frame,
+              // which no snackbar has, and a real one is not drawn alike on
+              // every host.
+              Theme(
+                data: Theme.of(context).copyWith(
+                  snackBarTheme: Theme.of(context).snackBarTheme
+                      .copyWith(elevation: 0),
+                ),
+                child: SizedBox(
+                  width: 560,
+                  child: deskSyncSnackBar.withAnimation(
+                    kAlwaysCompleteAnimation,
+                  ),
+                ),
               ),
             ],
           ),
