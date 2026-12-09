@@ -180,7 +180,7 @@ describe('a file sent from the temporary folder on this platform', () => {
         const real = realpathSync.native(at)
         if (at === path) { renameSync(folder, `${folder}-was`); symlinkSync(outside, folder, 'junction') }
         return real
-      } } }
+      }, ptyHost: () => { throw new Error('asked on Windows only') } } }
     }
     const file = raced('file'), message = raced('message')
     const sends: Array<() => string> = [

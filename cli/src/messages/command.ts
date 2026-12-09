@@ -13,11 +13,11 @@
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { type BigIntStats, closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readSync, realpathSync } from 'node:fs'
-import { tmpdir } from 'node:os'
 import { isAbsolute, join, posix, win32 } from 'node:path'
 import { env } from '../config/env.js'
 import { readAuthSession } from '../lib/authSession.js'
 import { HARNESS_OWNER_OPTION } from '../lib/harnessSessionLabel.js'
+import { hostReadFile, installedPtyHost, type HostRead } from '../lib/windows/hostReadFile.js'
 import { cleanFileName } from './fileName.js'
 import { CHUNK_BYTES, chunkCount, fileSizeText, LIMITS, MessageError } from './model.js'
 import { messagesRpc, openMessagesLine, type MessagesLine, type Rpc, type RpcTarget } from './rpc.js'
@@ -56,10 +56,9 @@ const runGetconf: Getconf = (name) =>
  * allows. On macOS the account's own folder, which the OS names (`getconf DARWIN_USER_TEMP_DIR`), and /tmp; elsewhere
  * /tmp alone. Claude Code's sandbox gives its agents a TMPDIR under /tmp, so a copy there still counts. A failed or odd
  * answer from getconf counts no folder of its own: falling back to os.tmpdir() would bring the setting back.
- * Windows still takes its folder from the environment (TEMP) until #5036 reads the account's from the registry.
+ * Windows asks for none here: its terminal host names the account's ([readForAgent]).
  */
 export function accountTempFolders(platform: NodeJS.Platform = process.platform, getconf: Getconf = runGetconf): string[] {
-  if (platform === 'win32') return [tmpdir(), '/tmp']
   if (platform !== 'darwin') return ['/tmp']
   let own = ''
   try { own = getconf('DARWIN_USER_TEMP_DIR').trim().replace(/\/+$/, '') } catch { /* counted as none: only /tmp */ }
@@ -70,43 +69,34 @@ let accountFolders: string[] | undefined
 /** Asked once a process, and only when a file flag is used. */
 const tempFolders = (): string[] => (accountFolders ??= accountTempFolders())
 
-/**
- * The folders a refusal names, each one the agent can copy into. Windows names its first alone, as it did, until #5036:
- * its '/tmp' is a folder on the current drive no agent is told of.
- */
-const folderNames = (folders: readonly string[], os: TempFolderOs): string =>
-  os.platform === 'win32' ? folders[0] : folders.join(' or ')
-
 /** An OS error's code (`ENOENT`, `EACCES`), never its words: those name the real path, which the agent did not type. */
 const osCode = (error: unknown): string => (error as NodeJS.ErrnoException).code ?? 'unknown error'
 
 /** Why a file was not read for an agent: the OS's code, or not one regular file of one name in the temporary folder. */
 type Refused = { refused: 'missing'; code: string } | { refused: 'outside' | 'not_a_file' | 'linked' }
 
-/** What [realInFolders] asks of the OS: a test's own is another platform's, or swaps a folder right after the check. */
-export interface TempFolderOs { platform: NodeJS.Platform; realpath(path: string): string }
+/** What a read for an agent asks of the OS: a test's own is another platform's, or swaps a folder right after the check. */
+export interface TempFolderOs {
+  platform: NodeJS.Platform
+  realpath(path: string): string
+  /** The terminal host that reads the file on Windows. */
+  ptyHost(): string | null
+}
 
-const NODE_OS: TempFolderOs = { platform: process.platform, realpath: realpathSync.native }
-
-const pathsOf = (os: TempFolderOs) => (os.platform === 'win32' ? win32 : posix)
+const NODE_OS: TempFolderOs = { platform: process.platform, realpath: realpathSync.native, ptyHost: () => installedPtyHost() }
 
 /**
- * Whether `real`, a real path, is inside one of `folders`. Both sides are named by the OS's own realpath: on Windows
- * Node's JS `realpathSync` keeps an 8.3 short name (GitHub's runners give TEMP as `C:\Users\RUNNER~1\…`) and the case as
- * typed, so a file in the folder typed in another form was refused. The native one names the long form and the true
- * case; Windows' names have no case, so the comparison has none there either, and stays exact elsewhere. Only A-Z are
- * folded: `toLowerCase` folds more than NTFS does (the Kelvin sign to `k`), which would take a folder beside the
- * temporary one for it. A folder is matched with its separator, so `C:\Temp2` is not inside `C:\Temp`.
+ * Whether `real`, a real path, is inside one of `folders`, each named by the OS's own realpath. A folder is matched with
+ * its separator, so `/tmp2` is not inside `/tmp`.
  */
 function inFolders(real: string, folders: readonly string[], os: TempFolderOs): boolean {
-  const key = (p: string): string => os.platform === 'win32' ? p.replace(/[A-Z]+/g, (upper) => upper.toLowerCase()) : p
-  const allowed = folders.flatMap((folder) => { try { return [key(os.realpath(folder))] } catch { return [] } })
-  return allowed.some((folder) => key(real).startsWith(folder + pathsOf(os).sep))
+  const allowed = folders.flatMap((folder) => { try { return [os.realpath(folder)] } catch { return [] } })
+  return allowed.some((folder) => real.startsWith(folder + posix.sep))
 }
 
 /** The real path of `path` when it is inside one of `folders` ([inFolders]), else null; the OS's error when `path` has none. */
 export function realInFolders(path: string, folders: readonly string[], os: TempFolderOs = NODE_OS): string | null {
-  const real = os.realpath(pathsOf(os).resolve(path))
+  const real = os.realpath(posix.resolve(path))
   return inFolders(real, folders, os) ? real : null
 }
 
@@ -120,9 +110,8 @@ export interface SendFileFs {
 
 const NODE_FS: SendFileFs = { openSync, fstatSync, readSync, closeSync }
 
-// A link put in the file's place is not followed, and a FIFO never holds the open. Where the platform has neither flag
-// (Windows), the identity check after the open refuses what was swapped in.
-const READ_FLAGS = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)
+// A link put in the file's place is not followed, and a FIFO never holds the open.
+const READ_FLAGS = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK
 
 type Read = { bytes: Buffer; size: number }
 
@@ -140,9 +129,7 @@ type Read = { bytes: Buffer; size: number }
  * a secret through such a swap, 1 time in 53,331). So the CLI, a short-lived process, enters the file's folder, checks
  * that the folder it is in is still inside, opens the file by its one name there and goes back ([readHere]). An OS
  * failure is refused as `missing`, with its code alone: Node's words for a failed `chdir` name both folders.
- * On macOS and Linux this closes the race. On Windows it narrows it only: Node makes every relative path whole again
- * from the folder's name (`\\?\C:\…`) before Windows sees it, and a junction needs no privilege, so a folder swapped
- * out, back and out again between those lookups can still be followed; the identity check stands in for O_NOFOLLOW.
+ * Windows, where Node cannot do this, reads through the terminal host instead (lib/windows/hostReadFile.ts).
  */
 function readInTempFolder(path: string, folders: readonly string[], fs: SendFileFs, os: TempFolderOs): Read | Refused {
   let real: string | null
@@ -151,10 +138,10 @@ function readInTempFolder(path: string, folders: readonly string[], fs: SendFile
   let back: string
   try {
     back = process.cwd()
-    process.chdir(pathsOf(os).dirname(real))
+    process.chdir(posix.dirname(real))
   } catch (error) { return { refused: 'missing', code: osCode(error) } }
   let read: Read | Refused
-  try { read = readHere(pathsOf(os).basename(real), folders, fs, os) } finally {
+  try { read = readHere(posix.basename(real), folders, fs, os) } finally {
     try { process.chdir(back) } catch (error) { read = { refused: 'missing', code: osCode(error) } }
   }
   return read
@@ -169,7 +156,7 @@ function readHere(name: string, folders: readonly string[], fs: SendFileFs, os: 
   // Bigint stats: an NTFS file id above 2^53 rounds in a Number, and another file's can round alike (#5007).
   let named: BigIntStats
   try {
-    if (!inFolders(pathsOf(os).join(os.realpath('.'), name), folders, os)) return { refused: 'outside' }
+    if (!inFolders(posix.join(os.realpath('.'), name), folders, os)) return { refused: 'outside' }
     named = lstatSync(name, { bigint: true })
   } catch (error) { return { refused: 'missing', code: osCode(error) } }
   if (!named.isFile()) return { refused: 'not_a_file' }
@@ -198,13 +185,32 @@ function readHere(name: string, folders: readonly string[], fs: SendFileFs, os: 
   }
 }
 
-/** A message file, read only from the temporary folder ([readInTempFolder]). */
-export function readMessageFile(path: string, folders: readonly string[] = tempFolders(), fs: SendFileFs = NODE_FS,
+/**
+ * The file at `path`, read for an agent from the temporary folder ([readInTempFolder]), with the folder a refusal names.
+ * On Windows the terminal host reads it, against the account's folder, which it names; `folders` and `fs` are not used.
+ */
+function readForAgent(path: string, folders: readonly string[] | undefined, fs: SendFileFs, os: TempFolderOs): HostRead {
+  if (os.platform === 'win32') return hostReadFile(win32.resolve(path), LIMITS.fileBytes + 1, { binary: () => os.ptyHost() })
+  const allowed = folders ?? tempFolders()
+  const read = readInTempFolder(path, allowed, fs, os)
+  return 'refused' in read && read.refused !== 'missing' ? { refused: read.refused, folder: allowed.join(' or ') } : read
+}
+
+/** Where a refusal says to copy the file: the folder, or none when the terminal host could not name the account's. */
+const folderText = (folder: string | null): string => (folder ? ` (${folder})` : '')
+
+/** A terminal host that cannot do the read: nothing is read another way. */
+const readerOld = (): MessageError => new MessageError('FILE_READER_OLD',
+  'This computer\'s terminal host is too old to read files for harness send. Update Harness, then send again.')
+
+/** A message file, read only from the temporary folder ([readForAgent]). */
+export function readMessageFile(path: string, folders?: readonly string[], fs: SendFileFs = NODE_FS,
   os: TempFolderOs = NODE_OS): string {
-  const read = readInTempFolder(path, folders, fs, os)
+  const read = readForAgent(path, folders, fs, os)
   if ('refused' in read) {
+    if (read.refused === 'reader_old') throw readerOld()
     throw new MessageError('TEXT_FILE', read.refused === 'missing' ? `There is no file at ${path}.`
-      : `Write the message to a file in the temporary folder (${folderNames(folders, os)}) first; ${path} is not one.`)
+      : `Write the message to a file in the temporary folder${folderText(read.folder)} first; ${path} is not one.`)
   }
   // Only the bound is read: a file past it holds more than a message's LIMITS.text characters, which the daemon refuses
   // (TOO_LONG) as it did the whole file.
@@ -215,16 +221,17 @@ export function readMessageFile(path: string, folders: readonly string[] = tempF
 export interface SendFile { name: string; bytes: Buffer; sha256: string }
 
 /**
- * The file of `harness send --file`, read by the CLI itself ([readInTempFolder]): the service never opens a path it is
+ * The file of `harness send --file`, read by the CLI itself ([readForAgent]): the service never opens a path it is
  * given (call 1 of docs/plans/2026-12-09-send-file-design.md). Its words name only the path the agent typed.
  */
-export function readSendFile(path: string, folders: readonly string[] = tempFolders(), fs: SendFileFs = NODE_FS,
+export function readSendFile(path: string, folders?: readonly string[], fs: SendFileFs = NODE_FS,
   os: TempFolderOs = NODE_OS): SendFile {
-  const read = readInTempFolder(path, folders, fs, os)
+  const read = readForAgent(path, folders, fs, os)
   if ('refused' in read) {
+    if (read.refused === 'reader_old') throw readerOld()
     if (read.refused === 'missing') throw new MessageError('FILE_UNREADABLE', `Harness could not read ${path} (${read.code}).`)
     throw read.refused === 'not_a_file' ? new MessageError('NOT_A_FILE', `${path} is not a file. Send one file; zip a folder first.`)
-      : new MessageError('FILE_NOT_IN_TMP', `Copy the file to the temporary folder (${folderNames(folders, os)}) first; ${path} is not in it.`)
+      : new MessageError('FILE_NOT_IN_TMP', `Copy the file to the temporary folder${folderText(read.folder)} first; ${path} is not in it.`)
   }
   if (read.bytes.length > LIMITS.fileBytes) {
     throw new MessageError('FILE_TOO_LARGE', `${path} is ${fileSizeText(Math.max(read.size, read.bytes.length))}; a file sent holds at most 20 MB.`)
