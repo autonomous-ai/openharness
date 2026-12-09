@@ -1,5 +1,5 @@
 /** Real private SQLite pools and controlled native races. No owner daemon, engine or home. */
-import { linkSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs'
+import { linkSync, mkdirSync, mkdtempSync, opendirSync, realpathSync, renameSync, rmSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -67,7 +67,7 @@ vi.mock('node:fs', async original => {
     if (code) throw Object.assign(new Error('controlled verification failure'), { code })
     return control.frozen.get(String(args[0])) ?? fs[name](...args)
   }
-  return { ...fs, statSync: guarded('statSync'), lstatSync: guarded('lstatSync') }
+  return { ...fs, statSync: guarded('statSync'), lstatSync: guarded('lstatSync'), opendirSync: vi.fn(fs.opendirSync) }
 })
 vi.mock('../../lib/sqliteRead.js', async original => {
   const sqlite = await original<typeof import('../../lib/sqliteRead.js')>()
@@ -276,6 +276,16 @@ it('holds a profile added in the same tick as the profiles listing', async () =>
     store(join(home, 'profiles', 'new'))
   }
   await expect(read()).rejects.toThrow('native store pool changed')
+})
+
+it('proves a profiles folder older than the racy window without listing it again', async () => {
+  store(home)
+  store(join(home, 'profiles', 'one'), [other])
+  // A folder last changed before the racy window cannot hide a new entry behind its stamp (#4924).
+  const past = new Date(Date.now() - 60_000)
+  utimesSync(join(home, 'profiles'), past, past)
+  await read()
+  expect(vi.mocked(opendirSync).mock.calls.map(([path]) => path)).not.toContain(join(home, 'profiles'))
 })
 
 it.each(['selected', 'negative'])('holds a changed %s query while a later store is read', async kind => {
