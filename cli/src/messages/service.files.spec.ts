@@ -69,8 +69,10 @@ function recorded(ids: string[], waiting: string[] = []): void {
 const clock = (at: number): string => { const d = new Date(at); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` }
 
 /** lead and api on this machine (m1), and in the tab with them each harness of `remote`, one a machine: phone on m2
- *  unless said. `hold` is awaited before each request to another machine is answered. */
-function setup(remote: Array<{ machineId: string; agentId: string }> = [{ machineId: 'm2', agentId: 'phone' }], hold?: (payload: Record<string, unknown>) => Promise<void> | undefined) {
+ *  unless said. `hold` is awaited before each request to another machine is answered. With `dataDir`, a daemon's own
+ *  data folder, the service keeps its state and received files where a daemon's does, told neither. */
+function setup(remote: Array<{ machineId: string; agentId: string }> = [{ machineId: 'm2', agentId: 'phone' }], hold?: (payload: Record<string, unknown>) => Promise<void> | undefined,
+  dataDir?: string) {
   const agents = [session('lead', '%1', 'codex'), session('api', '%2')]
   const directory = {
     revision: 4,
@@ -87,7 +89,7 @@ function setup(remote: Array<{ machineId: string; agentId: string }> = [{ machin
     return { statuses: [] }
   }
   const core = fakeCore({
-    dataDir: root,
+    dataDir: dataDir ?? root,
     daemon: { machineId: () => 'm1', port: 18473 },
     agents: { live: () => agents, displayName: (s) => (s as unknown as { title: string }).title, terminalAvailable: () => true },
     turns: {
@@ -96,11 +98,12 @@ function setup(remote: Array<{ machineId: string; agentId: string }> = [{ machin
     },
     account: { backend: vi.fn(async () => ({ status: 200, body: { success: true, data: directory } })) },
   })
-  const stateDir = join(root, 'state')
+  const stateDir = dataDir ? join(dataDir, 'agent-messages') : join(root, 'state')
   const receivedDir = join(root, 'received')
   // A file's push asks its machine over a line of its own, here each request through `rpc`.
   const openLine = async (target: RpcTarget): Promise<MessagesLine> => ({ request: (payload, timeoutMs) => rpc(target, payload, timeoutMs), close: () => {} })
-  const service = startAgentMessages(core, { stateDir, inboxRoot: join(root, 'inbox-root'), receivedRoot: receivedDir, rpc, openLine, now: () => Date.now() })
+  const service = startAgentMessages(core, { inboxRoot: join(dataDir ?? root, 'inbox-root'), rpc, openLine, now: () => Date.now(),
+    ...(dataDir ? {} : { stateDir, receivedRoot: receivedDir }) })
   const ask: Ask = async (payload, asker = OWNER_LOCAL) => service.requests.agent_messages!(payload, asker)
   return {
     service, delivered, rpcCalls, stateDir, receivedDir, ...cli(ask),
@@ -632,6 +635,29 @@ describe('the files\' sweep', () => {
     expect(t.outgoing()).toEqual([reply.id])
     expect(sweptLines()).toEqual([])
     t.service.stop()
+  })
+
+  it('never takes a file another daemon on this computer holds for a message still waiting there, at start or an hour on', async () => {
+    // A dev daemon beside the release one: one home, a data folder each, neither told where received files go.
+    const release = join(root, 'release')
+    const dev = join(root, 'dev')
+    for (const dataDir of [release, dev]) { mkdirSync(dataDir); setAgentSettingsForTest(dataDir, { agentMessages: true }) }
+    const a = setup(undefined, undefined, release)
+    const bytes = randomBytes(10)
+    const message = { id: 'm00000f1', tabId: 'app', text: 'the build', at: Date.now(), from: { machineId: 'm2', agentId: 'phone', name: 'phone', engine: 'claude', machine: 'laptop' },
+      to: [{ machineId: 'm1', agentId: 'api', name: 'api' }], file: { name: 'build.zip', size: bytes.length, sha256: sha(bytes) } }
+    expect(await a.ask({ action: 'file_begin', message }, OWNER_REMOTE)).toEqual({ have: -1 })
+    expect(await a.ask({ action: 'file_chunk', messageId: message.id, index: 0, data: bytes.toString('base64') }, OWNER_REMOTE)).toEqual({ whole: true })
+    // Its message waits for api's pane on the release daemon.
+    expect((await a.ask({ action: 'deliver', message }, OWNER_REMOTE)).statuses).toEqual([expect.objectContaining({ state: 'queued' })])
+    const path = /\nFile: (.+) \([^)]+\)$/.exec(a.delivered[0][1])![1]
+    vi.setSystemTime(Date.now() + 11 * 60_000)
+    const b = setup(undefined, undefined, dev)
+    b.service.start()
+    expect(existsSync(path)).toBe(true)
+    await vi.advanceTimersByTimeAsync(LIMITS.fileSweep)
+    expect(existsSync(path)).toBe(true)
+    b.service.stop()
   })
 
   it('starts the service still when the sweep cannot read a folder, and says which by its code', () => {
