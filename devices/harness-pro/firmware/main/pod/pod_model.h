@@ -319,8 +319,8 @@ int pod_model_take_reads(pod_model_t *, pod_read_out_t out[], int max);
 bool pod_model_mode(pod_model_t *, pod_mode_t);
 // A `clock` frame: epoch_s true at now_ms; offset_min clamped to -720..840 (the wire's range).
 void pod_model_wall(pod_model_t *, uint32_t epoch_s, int offset_min, bool h24, uint32_t now_ms);
-// A `recents` frame: the whole list, replaced; n clamped to 0..POD_TALKED_MAX (NULL rows: none). Every string is cut to
-// its field, so a row's text never needs its own NUL.
+// A `recents` frame: the whole list, replaced; n clamped to 0..POD_TALKED_MAX (NULL rows: none). A field with no NUL
+// within its size: a name or an engine is cut on a whole character, an app reads "", and an id drops its row.
 void pod_model_talked(pod_model_t *, const pod_talked_t *rows, int n);
 // A calm screen drawn at random (pod_model_rand) from StandBy, Ripple and Orbit; never StandBy, the clock, while the
 // wall clock is unset.

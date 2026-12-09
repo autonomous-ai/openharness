@@ -1102,31 +1102,36 @@ void pod_model_wall(pod_model_t *m, uint32_t epoch_s, int offset_min, bool h24, 
     m->revision++;
 }
 
-// Cut a field that may hold no NUL to its own size, on a codepoint.
-#define TALKED_FIELD(f) do { (f)[sizeof(f) - 1] = 0; pod_copy_str((f), sizeof(f), (f)); } while (0)
+// A name or an engine that may hold no NUL, into a zeroed field of its size: cut there on a whole character.
+static void talked_text(char *dst, const char *src, size_t size) {
+    memcpy(dst, src, strnlen(src, size - 1));
+    pod_utf8_trim(dst);
+}
 
 void pod_model_talked(pod_model_t *m, const pod_talked_t *rows, int n) {
     if (!rows || n < 0) n = 0;
     if (n > POD_TALKED_MAX) n = POD_TALKED_MAX;
-    bool changed = !m->talked_known || m->talked_count != n;
+    bool changed = !m->talked_known;
+    int from = 0, kept = 0;
     // One row at a time: the whole list is over the cable task's 1 KB frame cap.
     for (int i = 0; i < POD_TALKED_MAX; i++) {
         pod_talked_t r;
         memset(&r, 0, sizeof r);
-        if (i < n) {
-            memcpy(r.id, rows[i].id, sizeof r.id);
-            memcpy(r.name, rows[i].name, sizeof r.name);
-            memcpy(r.engine, rows[i].engine, sizeof r.engine);
-            memcpy(r.app, rows[i].app, sizeof r.app);
-            TALKED_FIELD(r.id);
-            TALKED_FIELD(r.name);
-            TALKED_FIELD(r.engine);
-            TALKED_FIELD(r.app);
-            r.state = rows[i].state <= POD_TALKED_IDLE ? rows[i].state : POD_TALKED_IDLE;
+        // An id or an app is never cut (a cut one names another agent or app): an id with no NUL drops its row.
+        while (from < n && !memchr(rows[from].id, 0, sizeof rows[from].id)) from++;
+        if (from < n) {
+            const pod_talked_t *s = &rows[from++];
+            memcpy(r.id, s->id, strlen(s->id));
+            talked_text(r.name, s->name, sizeof r.name);
+            talked_text(r.engine, s->engine, sizeof r.engine);
+            if (memchr(s->app, 0, sizeof s->app)) memcpy(r.app, s->app, strlen(s->app));
+            r.state = s->state <= POD_TALKED_IDLE ? s->state : POD_TALKED_IDLE;
+            kept++;
         }
         if (memcmp(&r, &m->talked[i], sizeof r)) { m->talked[i] = r; changed = true; }
     }
-    m->talked_count = (uint8_t)n;
+    changed = changed || m->talked_count != kept;
+    m->talked_count = (uint8_t)kept;
     m->talked_known = true;
     if (changed) m->revision++;
 }
