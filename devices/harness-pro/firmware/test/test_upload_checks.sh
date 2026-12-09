@@ -140,6 +140,17 @@ for args in "--board maxx --check-only $T/max.bin" "--board MAX --check-only $T/
     else flunk "usage for: $args" "rc=$rc: $out"; fi
 done
 
+# 10b. A flag missing its value, or given an empty one, gets the usage line too, and nothing is read.
+for args in "--board maxx --check-only" "--check-only" "--board max --check-only" "--merge-test" \
+            "--verify-test $T/ok.json" "--verify-test" "--version-test" "--plan-test 0.1.0" "--plan-test"; do
+    # shellcheck disable=SC2086 # the cases are word lists
+    out="$(bash "$S" $args 2>&1)"; rc=$?
+    if [ "$rc" -eq 64 ] && [ "$out" = "usage: $S [--board pro|max] [--dry-run | --check-only BIN]" ]
+    then pass "usage for: $args"
+    else flunk "usage for: $args" "rc=$rc: $out"; fi
+done
+expect "usage for an empty --check-only" 64 "usage:" --check-only ""
+
 # 11. A manifest that is not a JSON object, or not JSON, aborts the merge.
 echo '[1,2]' > "$T/arr.json"
 expect "non-object manifest aborts" 1 "not a JSON object" --merge-test "$T/arr.json"
