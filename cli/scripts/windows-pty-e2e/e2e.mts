@@ -1,8 +1,8 @@
 // node e2e.mjs <command> [...args]: run ON the Windows machine, through run.cmd (docs/testing/windows-pty-e2e.md).
 // State between invocations (a daemon restart in the middle of a scenario) is kept in C:\work\e2e\state.json.
 import { readFileSync, writeFileSync, existsSync } from 'node:fs'
-import { Client, log, sleep, tail } from './driver.mts'
-import * as scenarios from './scenarios.mts'
+import { Client, log, sleep, tail } from './driver.mjs'
+import * as scenarios from './scenarios.mjs'
 
 const STATE = process.env.E2E_STATE ?? 'C:\\work\\e2e\\state.json'
 const state: Record<string, any> = existsSync(STATE) ? JSON.parse(readFileSync(STATE, 'utf8')) : {}

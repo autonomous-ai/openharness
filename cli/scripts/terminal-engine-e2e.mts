@@ -17,14 +17,14 @@
 import WebSocket from 'ws'
 import { randomUUID } from 'node:crypto'
 import { inflateSync } from 'node:zlib'
-import { encodeTerminalLocal, decodeTerminalLocal, TerminalBinaryKind } from '../src/lib/terminalBinary.ts'
+import { encodeTerminalLocal, decodeTerminalLocal, TerminalBinaryKind } from '../src/lib/terminalBinary.js'
 
 const machineId = process.argv[2]
 const label = process.argv[3] ?? machineId.slice(0, 8)
 const mode = process.argv[4] ?? 'cycle'
 if (!machineId) throw new Error('machineId required')
 const log = (m: string) => console.log(`[${label}] ${new Date().toISOString().slice(11, 19)} ${m}`)
-const fail = (m: string): never => { console.error(`[${label}] FAIL ${m}`); process.exit(1) }
+function fail(m: string): never { console.error(`[${label}] FAIL ${m}`); process.exit(1) }
 
 const ws = new WebSocket('ws://127.0.0.1:18473/api/local-ws')
 const frames: Array<Record<string, any>> = []

@@ -226,7 +226,12 @@ createServer((_, res) => res.end('Fixture viewer')).listen(Number(process.env.HA
       if (local.readyState !== WebSocket.OPEN) return
       if (binary) {
         const clear = crypto.decryptTerminal(new Uint8Array(raw as Buffer))
-        if (clear) { encryptedFrames++; local.send(encodeTerminalLocal(clear)) }
+        if (!clear) return
+        encryptedFrames++
+        // A frame too big for the local protocol is dropped, as the daemon's own socket drops it (backendSocket.ts):
+        // ws throws on a null send, which would end this peer.
+        const bytes = encodeTerminalLocal(clear)
+        if (bytes) local.send(bytes)
         return
       }
       const frame = JSON.parse(raw.toString())

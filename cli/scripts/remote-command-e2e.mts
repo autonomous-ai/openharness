@@ -13,8 +13,8 @@
 import WebSocket from 'ws'
 import { randomUUID } from 'node:crypto'
 import { inflateSync } from 'node:zlib'
-import { encodeTerminalLocal, decodeTerminalLocal, TerminalBinaryKind } from '../src/lib/terminalBinary.ts'
-import { readAuthSession } from '../src/lib/authSession.ts'
+import { encodeTerminalLocal, decodeTerminalLocal, TerminalBinaryKind } from '../src/lib/terminalBinary.js'
+import { readAuthSession } from '../src/lib/authSession.js'
 
 const remoteMachineId = process.argv[2]
 const remoteLabel = process.argv[3] ?? remoteMachineId?.slice(0, 8)
@@ -22,7 +22,7 @@ if (!remoteMachineId) throw new Error('remoteMachineId required')
 const localMachineId = process.env.TILE_MACHINE_ID ?? readAuthSession()?.machineId
 if (!localMachineId) throw new Error('not signed in')
 const log = (m: string) => console.log(`[e2e] ${new Date().toISOString().slice(11, 19)} ${m}`)
-const fail = (m: string): never => { console.error(`[e2e] FAIL ${m}`); process.exit(1) }
+function fail(m: string): never { console.error(`[e2e] FAIL ${m}`); process.exit(1) }
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 class Client {
