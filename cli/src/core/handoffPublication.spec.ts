@@ -82,6 +82,7 @@ it('makes a folder private on Windows only (#4946)', async () => {
   // This spec forbids spawning a program (node:child_process above): the Windows one's whoami cannot start, so it holds,
   // and says so in the core's log.
   const warned = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  fs.mkdirSync(join(cwd, '.harness', 'handoff'), { recursive: true })
   await expect(handoffPrivateFolder('win32')!(join(cwd, '.harness', 'handoff'))).rejects.toMatchObject({ code: 'HANDOFF_UNAVAILABLE' })
   expect(warned).toHaveBeenCalledWith('[handoff] private folder · WHOAMI_FAILED')
 })
