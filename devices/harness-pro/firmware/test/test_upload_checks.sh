@@ -28,11 +28,12 @@ open(path, "wb").write(b)
 PY
 }
 
-# The fake esptool: an ESP32-P4 image for revision v3.0, whatever the file.
+# The fake esptool, whatever the file: an ESP32-P4 image for revision v3.0, or the chip line's FAKE_CHIP and the
+# revision line's FAKE_REV when a case sets them.
 cat > "$T/esptool" <<'SH'
 #!/bin/sh
-echo 'Chip ID: 18 (ESP32-P4)'
-echo 'Minimal chip revision: v3.0, (legacy min_rev = 3)'
+echo "Chip ID: ${FAKE_CHIP:-18 (ESP32-P4)}"
+echo "Minimal chip revision: ${FAKE_REV:-v3.0, (legacy min_rev = 3)}"
 SH
 chmod +x "$T/esptool"
 export ESPTOOL="$T/esptool"
@@ -75,6 +76,14 @@ expect "max app refused with no --board" 1 "project name is 'harness_max', want 
 expect "pro 0.0.99-pod refused" 1 "not plain X.Y.Z" --check-only "$T/pro-pod.bin"
 expect "max 0.0.99-dev refused" 1 "not plain X.Y.Z" --board max --check-only "$T/max-dev.bin"
 expect "max 0.0.99-ci refused" 1 "not plain X.Y.Z" --board max --check-only "$T/max-ci.bin"
+
+# 5b. Each board takes only an ESP32-P4 image for revision v3.0 or later.
+for board in pro max; do
+    FAKE_CHIP='9 (ESP32-S3)' expect "$board ESP32-S3 image refused" 1 "chip is not esp32p4" \
+        --board "$board" --check-only "$T/$board.bin"
+    FAKE_REV='v1.0, (legacy min_rev = 1)' expect "$board revision v1.0 image refused" 1 \
+        "minimum chip revision is not v3.0" --board "$board" --check-only "$T/$board.bin"
+done
 
 # 6. The merge sets only the board's key (--merge-test merges and verifies).
 echo '{"commander":{"version":"1.0.0"},"flasher":{"version":"2.0.0"},"harness-pro":{"version":"0.1.25"}}' > "$T/ok.json"
