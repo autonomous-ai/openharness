@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { getCurrentTest } from 'vitest/suite'
 import { LEAN_CORE_ENTRY, LEAN_ENTRY, readLeanBundle, writeLeanBundle } from './harnessd/leanBundle.js'
 import { PROBE_ANSWER } from './harnessd/reexec.js'
 import { KNOWN_SERVICES, SERVICE_HOSTS } from './harnessd/services.js'
@@ -24,6 +25,9 @@ for (const name of [...KNOWN_SERVICES, 'updater']) RUNNER[name] = `${name}Proces
 RUNNER['engine-claude'] = 'claudeReaderProcess'
 RUNNER['engine-codex'] = 'codexReaderProcess'
 RUNNER['engine-others'] = 'otherEnginesProcess'
+/** The bound of one run of the release script's check: its probe and the modules it imports, each in a Node of its own
+ *  and one after another, took 7 s at load 25 (#4961). */
+const CHECK_MS = 120_000
 
 describe('the lean bundle a release carries', () => {
   let scratch = ''
@@ -210,7 +214,14 @@ describe('the lean bundle a release carries', () => {
   it('passes the release script\'s check, which a lean bundle that breaks a process does not', async () => {
     // @ts-expect-error — plain ESM with no declaration file
     const { leanBlock } = await import('../scripts/lib/leanBlock.mjs') as { leanBlock: (files: Record<string, string>) => string }
-    const check = (cli: string) => spawnSync(process.execPath, ['scripts/check-lean-bundle.mjs', cli], { cwd: CLI_ROOT, encoding: 'utf8', timeout: 120_000 })
+    let checks = 0
+    const check = (cli: string) => {
+      // The checks run one after another, each with room for its bound: more than the case's timeout holds fail by the
+      // load on the machine, not by the bundle (#4961).
+      const { timeout } = getCurrentTest()!
+      if (++checks * CHECK_MS > timeout) throw new Error(`check ${checks} in series, ${checks * CHECK_MS} ms at its bound, is past the case's ${timeout} ms timeout`)
+      return spawnSync(process.execPath, ['scripts/check-lean-bundle.mjs', cli], { cwd: CLI_ROOT, encoding: 'utf8', timeout: CHECK_MS })
+    }
     const good = check(join(scratch, 'build', 'cli.js'))
     expect(good.status, good.stderr).toBe(0)
     expect(good.stdout).toMatch(/the master answers its probe, and \d+ modules load/)
