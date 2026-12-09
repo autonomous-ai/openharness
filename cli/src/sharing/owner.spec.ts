@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock, type MockInstance } from 'vitest'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -6,11 +6,13 @@ import { b64e, newEphemeral, newIdentity } from '../lib/e2ee/core.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import type { TerminalBackendCoordinator } from '../lib/terminalBackendCoordinator.js'
 import type { TerminalStreamSink } from '../lib/terminalTypes.js'
-import { decodeTerminalLocal, TerminalBinaryKind } from '../lib/terminalBinary.js'
+import { decodeTerminalLocal, encodeTerminalLocal, TerminalBinaryKind } from '../lib/terminalBinary.js'
 import { HarnessGrantStore } from './grants.js'
 import { HarnessCollaborationStore } from './collaboration.js'
+import { GuestStreams } from './guestStreams.js'
 import { HarnessShareOwner, type ShareOwnerDeps } from './owner.js'
 import { recipientHandshake, type ObserverCipher } from './crypto.js'
+import type { ToolLinkHandlers } from './toolLink.js'
 import type { Roster } from '../messages/roster.js'
 
 describe('owner authority and read-only observation', () => {
@@ -22,6 +24,7 @@ describe('owner authority and read-only observation', () => {
   let opened: Array<{ sink: TerminalStreamSink; handle: any }>
   let machineId: string
   let rosters: Mock<NonNullable<ShareOwnerDeps['rosters']>>
+  let deps: ShareOwnerDeps
   beforeEach(() => {
     vi.useFakeTimers()
     root = mkdtempSync(join(tmpdir(), 'share-owner-test-'))
@@ -34,7 +37,7 @@ describe('owner authority and read-only observation', () => {
     rosters = vi.fn(async () => ({ accountId: 'bob', rosters: [] as Roster[], consent: new Set<string>() }))
     send = vi.fn((id, type, payload) => { frames.push({ id, type, payload }); return true })
     watchViewer = vi.fn((_id, callback) => { callback({ state: 'live', data: 'jpeg' }); return vi.fn() })
-    owner = new HarnessShareOwner({ machineId: () => machineId, identity, grants: store, rosters,
+    deps = { machineId: () => machineId, identity, grants: store, rosters,
       resolveAgent: id => agents.get(id), send, publish, watchViewer,
       terminals: { openStream: async (_agent: RegisteredSession, _size: unknown, sink: TerminalStreamSink, readOnly: boolean) => {
         expect(readOnly).toBe(true)
@@ -46,19 +49,23 @@ describe('owner authority and read-only observation', () => {
         opened.push({ sink, handle })
         return { state: 'succeeded', value: handle }
       } } as unknown as TerminalBackendCoordinator,
-    })
+    }
+    owner = new HarnessShareOwner(deps)
   })
   afterEach(async () => { await owner.stop(); vi.useRealTimers(); rmSync(root, { recursive: true, force: true }) })
   async function invite(emails = ['ken@example.com']) {
     return owner.manage('harness_share_invite', { agentId: 'agent', emails })
   }
-  async function connect(email = 'ken@example.com', id = 'observer:ken') {
+  async function connect(email = 'ken@example.com', id = 'observer:ken', extra: Record<string, unknown> = {}) {
     const grant = store.list('machine', 'agent').find(g => g.recipientEmail === email)!
+    return { ...await handshake(id, grant.id, { shareId: grant.id, email, ...extra }), grant }
+  }
+  /** An observer opened as the relay opens one (`open`), its welcome checked for the invitation or link `shareId`. */
+  async function handshake(id: string, shareId: string, open: Record<string, unknown>) {
     const ephemeral = newEphemeral()
-    await owner.receive(id, 'observer_open', { shareId: grant.id, email, ephemeral: b64e(ephemeral.pub) })
+    await owner.receive(id, 'observer_open', { ...open, ephemeral: b64e(ephemeral.pub) })
     const welcome = frames.findLast(f => f.id === id && f.type === 'observer_welcome')!
-    const cipher = recipientHandshake(ephemeral, 'machine', grant.id, b64e(identity.pub), welcome.payload)
-    return { id, cipher, grant }
+    return { id, cipher: recipientHandshake(ephemeral, 'machine', shareId, b64e(identity.pub), welcome.payload) }
   }
   async function request(client: { id: string; cipher: ObserverCipher }, type: string, payload: Record<string, unknown> = {}) {
     await owner.receive(client.id, 'observer_frame', client.cipher.seal({ type, payload }) as any)
@@ -101,8 +108,9 @@ describe('owner authority and read-only observation', () => {
     await vi.advanceTimersByTimeAsync(8)
     expect(read(ken)).toHaveLength(1)
     expect(read(diego)).toHaveLength(0)
-    for (const type of ['terminal_input', 'terminal_resize', 'terminal_paste', 'terminal_takeover',
-      'terminal_scroll', 'send', 'answer', 'read_file', 'list_agents', 'delete_agent', 'harness_share_invite']) {
+    // A resize or a scroll is input, which comes only inside `observer_input` ('write guests').
+    for (const type of ['terminal_input', 'terminal_paste', 'terminal_takeover',
+      'send', 'answer', 'read_file', 'list_agents', 'delete_agent', 'harness_share_invite']) {
       await request(ken, type, { agentId: 'agent', requestId: type })
       expect(read(ken)[0]).toMatchObject({ type: 'terminal_error', payload: { code: 'VIEW_ONLY', requestId: type } })
     }
@@ -308,6 +316,254 @@ describe('owner authority and read-only observation', () => {
       await share({ emails: ['diego@example.com'], permission: 'write' })
       expect(await rows()).toEqual([expect.objectContaining({ email: 'ken@example.com', permission: 'read' }),
         expect.objectContaining({ email: 'diego@example.com', permission: 'write' })])
+    })
+
+    // A Share handed no tool connection has nothing to type over: a Can control guest watches, as a Can view one does.
+    it('treats a write invitation as read without a tool connection', async () => {
+      await share({ emails: ['ken@example.com'], permission: 'write' })
+      const ken = await connect()
+      await owner.receive(ken.id, 'observer_input', ken.cipher.seal({ type: 'terminal_resize',
+        payload: { requestId: 'resize', streamId: 'stream', cols: 100, rows: 30 } }) as any)
+      expect(read(ken)).toEqual([{ type: 'terminal_error', payload: { requestId: 'resize', code: 'VIEW_ONLY' } }])
+      await request(ken, 'terminal_open', { requestId: 'watch', protocolVersion: 3, agentId: 'agent', cols: 80, rows: 24, takeover: false })
+      expect(read(ken)[0]).toMatchObject({ type: 'terminal_ready', payload: { requestId: 'watch', readOnly: true } })
+      expect(opened).toHaveLength(1)
+    })
+  })
+
+  describe('write guests', () => {
+    const S1 = '11111111-1111-4111-8111-111111111111', S2 = '22222222-2222-4222-8222-222222222222'
+    const OPEN = { protocolVersion: 3, agentId: 'agent', cols: 80, rows: 24 }
+    type Client = { id: string; cipher: ObserverCipher }
+    /** Share's tool connection as the daemon's side has it; each connection Share opens replaces it. */
+    let link: { daemon: ToolLinkHandlers; send: Mock; sendBinary: Mock; close: Mock }
+    let toolLink: Mock<NonNullable<ShareOwnerDeps['toolLink']>>, measure: Mock<NonNullable<ShareOwnerDeps['measure']>>
+    let closeGuest: MockInstance<GuestStreams['closeGuest']>
+    beforeEach(async () => {
+      await owner.stop()
+      toolLink = vi.fn(async (daemon: ToolLinkHandlers) => {
+        link = { daemon, close: vi.fn(),
+          send: vi.fn((type: string, payload: Record<string, unknown>) => { frames.push({ id: 'link', type, payload }); return true }),
+          sendBinary: vi.fn((bytes: Uint8Array) => { frames.push({ id: 'link', type: 'binary', payload: bytes }); return true }) }
+        return link
+      })
+      measure = vi.fn()
+      closeGuest = vi.spyOn(GuestStreams.prototype, 'closeGuest')
+      owner = new HarnessShareOwner({ ...deps, toolLink, measure,
+        collaboration: new HarnessCollaborationStore(join(root, 'collaboration.json')) })
+    })
+    afterEach(() => { closeGuest.mockRestore() })
+
+    const write = (emails = ['ken@example.com']) =>
+      owner.manage('harness_share_invite', { agentId: 'agent', emails, permission: 'write' })
+    const input = (client: Client, type: string, payload: Record<string, unknown> = {}) =>
+      owner.receive(client.id, 'observer_input', client.cipher.seal({ type, payload }) as any)
+    const keys = (streamId: string) => Buffer.from(encodeTerminalLocal({ kind: TerminalBinaryKind.input, streamId, seq: 0,
+      bytes: Buffer.from('ls\r'), compressed: false })!)
+    /** A keystroke as the guest's relay seals it: the local API's binary frame, in base64. */
+    const keystroke = (client: Client, streamId: string) => input(client, 'binary', { bytes: keys(streamId).toString('base64') })
+    /** The guest takes control, and the daemon gives it `streamId`. */
+    async function take(client: Client, streamId = S1) {
+      await input(client, 'terminal_open', { ...OPEN, requestId: 'take', takeover: true })
+      const [, open] = link.send.mock.calls.findLast(([type]) => type === 'terminal_open')!
+      link.daemon.frame('terminal_ready', { requestId: open.requestId, protocolVersion: 3, streamId, agentId: 'agent', readOnly: false })
+    }
+    /** Everything sent since the last look, in order: on the tool connection by type, and to `client` as it reads it. */
+    function timeline(client: Client): string[] {
+      return frames.splice(0).flatMap(f => {
+        if (f.id === 'link') return [`link ${f.type}`]
+        if (f.id !== client.id) return []
+        if (f.type !== 'observer_frame') return [f.type]
+        const { type, payload } = client.cipher.open(f.payload) as { type: string; payload: { code?: string } }
+        return [payload.code ? `${type} ${payload.code}` : type]
+      })
+    }
+
+    it('opens a write guest\'s pane on the tool connection, as a watcher unless it takes control', async () => {
+      await write()
+      const ken = await connect('ken@example.com', 'observer:ken', { authorId: 'user-dana', authorName: 'Dana' })
+      await request(ken, 'terminal_open', { ...OPEN, requestId: 'watch', takeover: false })
+      await input(ken, 'terminal_open', { ...OPEN, requestId: 'take', takeover: true })
+      const guest = { agentId: 'agent', viewId: 'observer:ken', client: { kind: 'guest', name: 'Dana' } }
+      expect(link.send.mock.calls).toEqual([
+        ['terminal_open', expect.objectContaining({ ...guest, takeover: false })],
+        ['terminal_open', expect.objectContaining({ ...guest, takeover: true })]])
+      expect(toolLink).toHaveBeenCalledTimes(1)
+      expect(measure.mock.calls).toEqual([['guest_takeover']])
+      // The daemon's answer reaches the guest under the guest's own request id; the read path opened nothing.
+      link.daemon.frame('terminal_ready', { requestId: link.send.mock.calls[0][1].requestId, streamId: S1, readOnly: true })
+      expect(read(ken)).toEqual([{ type: 'terminal_ready', payload: { requestId: 'watch', streamId: S1, readOnly: true } }])
+      expect(opened).toEqual([])
+    })
+
+    // An older Desktop opens with no takeover key: it is read, as it always was, whatever the invitation (#5035, answer 3).
+    it('sends a write guest\'s keyless open to the read path', async () => {
+      await write()
+      const ken = await connect()
+      await request(ken, 'terminal_open', { ...OPEN, requestId: 'old' })
+      const [ready] = read(ken)
+      expect(ready).toMatchObject({ type: 'terminal_ready', payload: { requestId: 'old', readOnly: true } })
+      timeline(ken)
+      await keystroke(ken, ready.payload.streamId)
+      expect(timeline(ken)).toEqual([])
+      expect(toolLink).not.toHaveBeenCalled()
+      expect(opened[0].handle.writeRaw).not.toHaveBeenCalled()
+    })
+
+    it('keeps a read guest\'s explicit watcher open on the read path', async () => {
+      await invite()
+      const ken = await connect()
+      await request(ken, 'terminal_open', { ...OPEN, requestId: 'watch', takeover: false })
+      expect(read(ken)[0]).toMatchObject({ type: 'terminal_ready', payload: { requestId: 'watch', readOnly: true } })
+      expect(opened).toHaveLength(1)
+      expect(toolLink).not.toHaveBeenCalled()
+    })
+
+    it('routes a write guest\'s keys to its stream', async () => {
+      await write()
+      const ken = await connect()
+      await take(ken)
+      // The tick finds it still Can control, and leaves its control alone.
+      await vi.advanceTimersByTimeAsync(1000)
+      await keystroke(ken, S1)
+      expect(link.sendBinary).toHaveBeenCalledTimes(1)
+      expect(Buffer.from(link.sendBinary.mock.calls[0][0]).equals(keys(S1))).toBe(true)
+    })
+
+    // Input travels only in `observer_input`, which the server passes for a live write share alone: input outside it, or
+    // anything else inside it, is a forged or a broken guest.
+    it('closes on input in the wrong outer frame', async () => {
+      await write()
+      const wrong: Array<[typeof request, string, Record<string, unknown>]> = [
+        [request, 'terminal_resize', { streamId: S1, cols: 100, rows: 30 }],
+        [request, 'terminal_scroll', { streamId: S1, lines: 3 }],
+        [request, 'binary', { bytes: keys(S1).toString('base64') }],
+        [request, 'terminal_open', { ...OPEN, requestId: 'take', takeover: true }],
+        [input, 'terminal_ack', { streamId: S1, seq: 0 }],
+        [input, 'terminal_open', { ...OPEN, requestId: 'watch', takeover: false }],
+        [input, 'terminal_open', { ...OPEN, requestId: 'old' }],
+        [input, 'observer_comment_post', { body: 'hello' }],
+      ]
+      for (const [n, [sealIn, type, payload]] of wrong.entries()) {
+        const client = await connect('ken@example.com', `observer:${n}`)
+        await sealIn(client, type, payload)
+        expect(frames.at(-1)).toEqual({ id: client.id, type: 'observer_closed', payload: { reason: 'Invalid observer message', retry: false } })
+      }
+      expect(measure.mock.calls).toEqual(wrong.map(() => ['input_refused_outer']))
+      expect(toolLink).not.toHaveBeenCalled()
+    })
+
+    it('refuses input from read, link and derived grants', async () => {
+      await invite()
+      const { link: shared } = await owner.manage('harness_share_link', { agentId: 'agent', visibility: 'public' }) as { link: { id: string } }
+      // A shared tab's grant is never Can control, whatever its file says.
+      const derived = store.invite({ machineId: 'machine', agentId: 'agent', recipientEmail: 'carol@example.com', name: 'api',
+        engine: 'codex', ownerPublicKey: b64e(identity.pub), expiresAt: new Date(Date.now() + 86400_000).toISOString(),
+        permission: 'write', tab: 'tab-1' } as Parameters<HarnessGrantStore['invite']>[0])
+      for (const client of [await connect(), await handshake('observer:link', shared.id, { linkId: shared.id, email: '' }),
+        await handshake('observer:carol', derived.id, { shareId: derived.id, email: 'carol@example.com' })]) {
+        await keystroke(client, S1)
+        await input(client, 'terminal_resize', { requestId: 'resize', streamId: S1, cols: 100, rows: 30 })
+        await input(client, 'terminal_open', { ...OPEN, requestId: 'take', takeover: true })
+        expect(read(client).map(f => f.payload)).toEqual([{ code: 'VIEW_ONLY' },
+          { requestId: 'resize', code: 'VIEW_ONLY' }, { requestId: 'take', code: 'VIEW_ONLY' }])
+      }
+      await write(['diego@example.com'])
+      const diego = await connect('diego@example.com', 'observer:diego')
+      await input(diego, 'terminal_open', { ...OPEN, agentId: 'other', requestId: 'other', takeover: true })
+      expect(read(diego)).toEqual([{ type: 'terminal_error', payload: { requestId: 'other', code: 'VIEW_ONLY' } }])
+      expect(measure.mock.calls).toEqual([...Array(9).fill(['input_refused_read']), ['input_refused_agent']])
+      expect(toolLink).not.toHaveBeenCalled()
+    })
+
+    // Review Focus 3: a keystroke behind the owner's switch to Can view is refused, and control is taken back before the
+    // guest is told, so nothing it sends after lands in the owner's pane.
+    it('refuses input that arrives after a switch to read', async () => {
+      await write()
+      const ken = await connect()
+      await take(ken)
+      expect(timeline(ken)).toEqual(['observer_welcome', 'link terminal_open', 'terminal_ready'])
+      let answer!: (result: { status: number; body: {} }) => void
+      const publishing = new Promise<void>(started => publish.mockImplementationOnce(() => new Promise(resolve => {
+        answer = resolve; started()
+      })))
+      const switching = owner.manage('harness_share_invite', { agentId: 'agent', emails: ['ken@example.com'], permission: 'read' })
+      // The switch is in the store, and its publication has not answered.
+      await publishing
+      await keystroke(ken, S1)
+      expect(timeline(ken)).toEqual(['link terminal_close', 'terminal_closed WRITE_REMOVED', 'terminal_error VIEW_ONLY'])
+      expect(link.sendBinary).not.toHaveBeenCalled()
+      expect(measure.mock.calls.slice(-2)).toEqual([['revoke_closed_control'], ['input_refused_read']])
+      answer({ status: 200, body: {} })
+      expect((await switching).shares).toEqual([expect.objectContaining({ permission: 'read', watching: 1 })])
+      // It watches on: its next open, with no key, is read.
+      await request(ken, 'terminal_open', { ...OPEN, requestId: 'old' })
+      expect(read(ken)[0]).toMatchObject({ type: 'terminal_ready', payload: { requestId: 'old', readOnly: true } })
+      expect(opened).toHaveLength(1)
+    })
+
+    // The store is the truth at every frame and every tick, whatever changed it.
+    it('takes control back at the next frame or tick once the store says read', async () => {
+      await write(['ken@example.com', 'diego@example.com'])
+      const ken = await connect(), diego = await connect('diego@example.com', 'observer:diego')
+      await take(ken, S1)
+      await take(diego, S2)
+      for (const client of [ken, diego]) store.invite({ ...client.grant, permission: 'read' })
+      timeline(ken)
+      // Taken back before the frame is looked at; the frame then goes to the read path, which holds no such stream.
+      await request(ken, 'terminal_alive', { streamId: S1 })
+      expect(timeline(ken)).toEqual(['link terminal_close', 'terminal_closed WRITE_REMOVED'])
+      expect(closeGuest).toHaveBeenLastCalledWith(ken.id, 'removed')
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(timeline(diego)).toEqual(['link terminal_close', 'terminal_closed WRITE_REMOVED'])
+      expect(closeGuest).toHaveBeenLastCalledWith(diego.id, 'removed')
+      expect(frames.filter(f => f.type === 'observer_closed')).toEqual([])
+    })
+
+    it('closes a removed or expired write guest\'s control first', async () => {
+      await write(['ken@example.com', 'diego@example.com'])
+      const ken = await connect(), diego = await connect('diego@example.com', 'observer:diego')
+      await take(ken)
+      timeline(ken)
+      await owner.manage('harness_share_remove', { agentId: 'agent', id: ken.grant.id })
+      expect(timeline(ken)).toEqual(['link terminal_close', 'observer_closed'])
+      expect(closeGuest).toHaveBeenCalledWith(ken.id, 'removed')
+      await take(diego, S2)
+      timeline(diego)
+      vi.setSystemTime(Date.now() + 31 * 86400_000)
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(timeline(diego)).toEqual(['link terminal_close', 'observer_closed'])
+      expect(closeGuest).toHaveBeenCalledWith(diego.id, 'expired')
+    })
+
+    it('ends a write guest\'s control as it leaves, and as the owner goes', async () => {
+      await write(['ken@example.com', 'diego@example.com'])
+      const ken = await connect(), diego = await connect('diego@example.com', 'observer:diego')
+      await take(ken, S1)
+      await take(diego, S2)
+      await owner.receive(ken.id, 'observer_close', {})
+      expect(closeGuest).toHaveBeenLastCalledWith(ken.id, 'disconnected')
+      owner.closeAll()
+      expect(closeGuest).toHaveBeenLastCalledWith(diego.id, 'owner offline')
+      expect(link.send.mock.calls.filter(([type]) => type === 'terminal_close'))
+        .toEqual([['terminal_close', { streamId: S1 }], ['terminal_close', { streamId: S2 }]])
+      const stop = vi.spyOn(GuestStreams.prototype, 'stop')
+      try {
+        await owner.stop()
+        expect(stop).toHaveBeenCalledTimes(1)
+      } finally { stop.mockRestore() }
+    })
+
+    it('keeps read guests off the tool connection', async () => {
+      await invite()
+      const ken = await connect()
+      await request(ken, 'terminal_capabilities', { requestId: 'cap' })
+      await request(ken, 'terminal_open', { ...OPEN, requestId: 'open', takeover: false })
+      const streamId = read(ken)[1].payload.streamId
+      for (const type of ['terminal_alive', 'terminal_ack', 'terminal_resync', 'terminal_close']) await request(ken, type, { streamId })
+      await keystroke(ken, streamId)
+      await owner.receive(ken.id, 'observer_close', {})
+      expect(toolLink).not.toHaveBeenCalled()
     })
   })
 
