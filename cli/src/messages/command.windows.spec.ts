@@ -7,10 +7,11 @@ import {
   unlinkSync, writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { basename, join, sep } from 'node:path'
+import { basename, isAbsolute, join, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi, type TestContext } from 'vitest'
 import { installedPtyHost } from '../lib/ptyHost/launch.js'
+import { hostReadFile } from '../lib/windows/hostReadFile.js'
 import { accountTempFolders, readMessageFile, readSendFile, type SendFileFs, type TempFolderOs } from './command.js'
 import { type MessageError } from './model.js'
 
@@ -61,11 +62,46 @@ function builtHost(): string {
 /** The `os` of a read here: on Windows the host built from this checkout reads it, elsewhere the platform's own read. */
 const hostOs: TempFolderOs | undefined = process.platform === 'win32' ? { platform: 'win32', ptyHost: builtHost } : undefined
 
+/** A case that cannot run here skips on a developer's computer, and fails on CI, where every case must run. */
+function skipOffCi(context: TestContext, why: string): void {
+  if (process.env.CI) throw new Error(`${why}, and on CI every case runs.`)
+  context.skip()
+}
+
+/**
+ * The account's temporary folder, as the built host names it when it refuses a file outside it: not always os.tmpdir().
+ * On GitHub's x64 runners the account's `TEMP` is a folder of the session inside it (`…\Temp\2`).
+ */
+function hostTempFolder(): string {
+  const probe = join(outsideTemp(), 'probe')
+  writeFileSync(probe, 'outside')
+  const read = hostReadFile(probe, 1, { binary: builtHost })
+  const folder = 'refused' in read && read.refused === 'outside' && 'folder' in read ? read.folder : null
+  if (!folder) throw new Error(`The built terminal host named no temporary folder for a file outside it: ${JSON.stringify(read)}`)
+  return folder
+}
+
 describe('a file sent from the temporary folder on this platform', () => {
-  // Under os.tmpdir() as the OS gives it (on GitHub's Windows runners an 8.3 short form, C:\Users\RUNNER~1\…), read
-  // against the send's own default folders, so the spec proves the form an agent's tools are given.
+  /** The folders a refusal names: on Windows the account's, as the built host names it, elsewhere accountTempFolders'. */
+  let named: string
+  /**
+   * Where the cases put their files, read against the send's own default folders: off Windows os.tmpdir(), on Windows the
+   * account's folder, typed from os.tmpdir() where it is inside it, as the OS gives os.tmpdir() (on GitHub's runners an
+   * 8.3 short form, C:\Users\RUNNER~1\…), so the spec proves the form an agent's tools are given.
+   */
+  let base: string
+  beforeAll(() => {
+    if (process.platform !== 'win32') {
+      named = accountTempFolders().join(' or ')
+      base = tmpdir()
+      return
+    }
+    named = hostTempFolder()
+    const inTmpdir = relative(realpathSync.native(tmpdir()), named)
+    base = inTmpdir === '..' || inTmpdir.startsWith(`..${sep}`) || isAbsolute(inTmpdir) ? named : join(tmpdir(), inTmpdir)
+  })
   let dir: string
-  beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'send-file-')) })
+  beforeEach(() => { dir = mkdtempSync(join(base, 'send-file-')) })
   afterEach(() => {
     vi.unstubAllEnvs()
     for (const folder of [dir, ...outsideFolders.splice(0)]) rmSync(folder, { recursive: true, force: true })
@@ -84,8 +120,7 @@ describe('a file sent from the temporary folder on this platform', () => {
     for (const path of [join(dir, 'build.zip'), join(dir, 'second-name')]) {
       expect(codeOf(() => readSendFile(path, undefined, undefined, hostOs)), path).toBe('FILE_NOT_IN_TMP')
       // The refusal names the account's folders, never the environment's: on Windows the one the host reports, by its
-      // final path (the long form of an 8.3 TEMP), elsewhere accountTempFolders'.
-      const named = process.platform === 'win32' ? realpathSync.native(tmpdir()) : accountTempFolders().join(' or ')
+      // final path (the long form of an 8.3 TEMP).
       expect(() => readSendFile(path, undefined, undefined, hostOs)).toThrow(notInTemp(named, path))
     }
   })
@@ -94,7 +129,7 @@ describe('a file sent from the temporary folder on this platform', () => {
   // Outside both is the checkout's own folder: the specs' HOME is itself in the temporary folder (vitest.setup.ts).
   it('refuses a file outside it, and a link to one where the OS lets the test make it; reads a link to a file in it', (context) => {
     const temp = join(dir, 'tmp'), outside = outsideTemp()
-    const named = process.platform === 'win32' ? realpathSync.native(tmpdir()) : temp
+    const allowed = process.platform === 'win32' ? named : temp
     mkdirSync(temp)
     writeFileSync(join(outside, 'secret'), 'kept from the agent')
     writeFileSync(join(temp, 'build.zip'), 'the build')
@@ -105,11 +140,11 @@ describe('a file sent from the temporary folder on this platform', () => {
       symlinkSync(join(temp, 'build.zip'), inside, 'file')
     } catch (error) {
       // A file link needs Developer Mode or an elevated token on Windows; GitHub's runners have one.
-      if ((error as NodeJS.ErrnoException).code === 'EPERM') context.skip()
+      if ((error as NodeJS.ErrnoException).code === 'EPERM') skipOffCi(context, 'This account may not make a file link')
       throw error
     }
     expect(codeOf(() => readSendFile(link, [temp], undefined, hostOs))).toBe('FILE_NOT_IN_TMP')
-    expect(() => readSendFile(link, [temp], undefined, hostOs)).toThrow(notInTemp(named, link))
+    expect(() => readSendFile(link, [temp], undefined, hostOs)).toThrow(notInTemp(allowed, link))
     // A link as the last name is followed, and judged by the file it leads to, as on a Mac.
     expect(readSendFile(inside, [temp], undefined, hostOs).bytes.toString()).toBe('the build')
   })
@@ -152,7 +187,7 @@ describe('a file sent from the temporary folder on this platform', () => {
   it.runIf(process.platform === 'win32')('never runs a terminal host the command\'s environment names', (context) => {
     // An installed host would read the file: only a machine with none tells the built one, which the environment names,
     // was not run.
-    if (installedPtyHost() !== null) context.skip()
+    if (installedPtyHost() !== null) skipOffCi(context, 'This computer has a terminal host installed')
     vi.stubEnv('HARNESS_PTY_BIN', builtHost())
     const path = join(dir, 'build.zip')
     writeFileSync(path, 'the build')
@@ -206,10 +241,10 @@ describe('a file sent from the temporary folder on this platform', () => {
       readSync: (fd, buffer, offset, length, position) => { reads++; return readSync(fd, buffer, offset, length, position) } }
     const unlinks: Array<() => void> = []
     /**
-     * The agent's own file in `<dir>\<name>\secret`, and the `os` its read is given: the folder is the agent's own while
-     * realpath names a path, and leads to `outside` at every other lookup and once the host is asked for.
+     * The agent's own file in `<dir>\<name>\secret`, and the `os` its read is given: the folder is the agent's own until
+     * the host is asked for, and leads to `outside` from then on.
      */
-    const raced = (name: string) => {
+    const raced = (name: string): { path: string; os: TempFolderOs } => {
       const folder = join(dir, name), was = `${folder}-was`, path = join(folder, 'secret')
       mkdirSync(folder)
       writeFileSync(path, 'the agent\'s own')
@@ -220,14 +255,16 @@ describe('a file sent from the temporary folder on this platform', () => {
       // The junction goes as a link, never with what is in it: a recursive removal may follow it into `outside`.
       const unlink = (): void => { if (linked) { unlinkSync(folder); linked = false; renameSync(was, folder) } }
       unlinks.push(unlink)
-      return { path, os: {
-        platform: 'win32' as const,
-        realpath: (at: string): string => { unlink(); try { return realpathSync.native(at) } finally { link() } },
-        ptyHost: (): string => { link(); return host },
-      } }
+      return { path, os: { platform: 'win32', ptyHost: () => { link(); return host } } }
     }
     try {
       const file = raced('file-race'), message = raced('message-race')
+      // The same host reads the same paths while their folders are the agent's own: the refusals below are the junction's.
+      const plain: TempFolderOs = { platform: 'win32', ptyHost: () => host }
+      expect([
+        () => readSendFile(file.path, undefined, fs, plain).bytes.toString(),
+        () => readMessageFile(message.path, undefined, fs, plain),
+      ].map(outcomeOf)).toEqual([{ refused: undefined, text: 'the agent\'s own' }, { refused: undefined, text: 'the agent\'s own' }])
       expect([
         () => readSendFile(file.path, undefined, fs, file.os).bytes.toString(),
         () => readMessageFile(message.path, undefined, fs, message.os),
@@ -247,13 +284,12 @@ describe('a file sent from the temporary folder on this platform', () => {
     // As a new `harness send` starts: the folders are asked once a process.
     vi.resetModules()
     const fresh = await import('./command.js')
-    const os = { platform: 'win32' as const, realpath: realpathSync.native, ptyHost: () => host }
+    const os: TempFolderOs = { platform: 'win32', ptyHost: () => host }
     expect([
       () => fresh.readSendFile(secret, undefined, undefined, os).bytes.toString(),
       () => fresh.readMessageFile(secret, undefined, undefined, os),
     ].map(outcomeOf)).toEqual([{ refused: 'FILE_NOT_IN_TMP', text: undefined }, { refused: 'TEXT_FILE', text: undefined }])
-    // The copy names the path as typed, which is in `own`: only the folder it names must not be.
-    expect(messageOf(() => fresh.readSendFile(secret, undefined, undefined, os)))
-      .not.toContain(`temporary folder (${own}`)
+    // The copy names the account's folder, never the one the command named.
+    expect(messageOf(() => fresh.readSendFile(secret, undefined, undefined, os))).toBe(notInTemp(named, secret))
   })
 })
