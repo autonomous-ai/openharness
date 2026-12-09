@@ -232,7 +232,7 @@ void ph_check(ht_scene_t *, int cx, int cy, int size, unsigned rgb);
 // "Apps" over the apps frame's rows: the 60 px icon at x 56, the name at x 138, the count, an orange dot where one waits, ›. Each row's
 // hit has arg its index in m->apps and id the app: Harness's is POD_A_TABS_LIST, any other app's POD_A_TALK_APP.
 void ph_needs_talk_list(pod_out_frame_t *, const pod_nav_t *, pod_model_t *, uint32_t now_ms);
-// Tabs (POD_V_TABS_LIST): ‹, Harness's 44 px icon and "Harness", "Tabs" at y 110 over the tabs from y 152: a 60 px tile (16 px corners)
+// Tabs (POD_V_TABS_LIST): ‹, Harness's 44 px icon and "Harness", "Tabs" at y 110 (none without tabs) over the tabs from y 152: a 60 px tile (16 px corners)
 // in the gradient of the tab's main engine (ph_tab_engine), the name, an orange dot where a member asks, the member count, ›.
 // POD_A_TAB_AGENTS hits, arg the tab, id its swarm id.
 void ph_needs_tabs_list(pod_out_frame_t *, const pod_nav_t *, pod_model_t *, uint32_t now_ms);

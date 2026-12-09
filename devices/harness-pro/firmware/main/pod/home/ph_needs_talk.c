@@ -287,7 +287,7 @@ void ph_needs_tabs_list(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m
     ht_scene_t *s = f->scene;
     s->background = C(BG);
     const list_t l = window(f, nav, m, TABS_Y, TABS_CARD + m->tab_count * ROW + END_PAD, ROW, now_ms);
-    label(&l, 0, "Tabs");
+    if (m->tab_count) label(&l, 0, "Tabs");   // an empty list shows nothing (before the swarms frame, or no agent in a tab)
     card(&l, TABS_CARD, m->tab_count, ROW);
     for (int t = 0; t < m->tab_count; t++) {
         const pod_tab_t *tab = &m->tabs[t];
