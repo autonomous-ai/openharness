@@ -7,10 +7,12 @@
 //   TILE_MACHINE_ID=<id> …   the tile lives on THAT machine instead of this one (a hop between two
 //                            relayed boxes: the push must reach a window that is not on the tile's
 //                            machine, which is what `send()` rather than `sendLocal()` is for)
+//   ADAPTER_DATA_DIR and PORT name the daemon, as for the CLI; it is reached over its socket in that folder.
 //
 // Leaves nothing behind on a pass: both terminals are deleted at the end. Needs the remote machine
 // linked here (`harness link list`) — the interactive link is not driven by this script.
-import WebSocket from 'ws'
+import { env } from '../src/config/env.js'
+import { openLocalDaemonWs } from '../src/testing/localDaemon.js'
 import { randomUUID } from 'node:crypto'
 import { inflateSync } from 'node:zlib'
 import { encodeTerminalLocal, decodeTerminalLocal, TerminalBinaryKind } from '../src/lib/terminalBinary.js'
@@ -26,7 +28,7 @@ function fail(m: string): never { console.error(`[e2e] FAIL ${m}`); process.exit
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 class Client {
-  ws = new WebSocket('ws://127.0.0.1:18473/api/local-ws')
+  ws = openLocalDaemonWs(env.ADAPTER_DATA_DIR, env.PORT)
   frames: Array<Record<string, any>> = []
   output = ''
   private waiters: Array<{ test: (f: Record<string, any>) => boolean; resolve: (f: Record<string, any>) => void }> = []
