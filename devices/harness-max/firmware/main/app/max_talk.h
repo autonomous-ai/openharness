@@ -33,7 +33,9 @@ typedef struct {
     bool voice_gone;                               // a step took Talk down for its voice closed: the reply that closed
                                                    // it may still be on its way, and shows
     char agent[ID_MAX], name[CABLE_NAME_MAX], engine[12];   // copied at the start: Talk draws after its agent leaves
-    char reply[16];                                // the card row a Reply answers ("" for Talk): pro_voice_begin's replyId
+    char reply[16];                                // the card row a Reply answers ("" for Talk): pro_voice_begin's replyId;
+                                                   // set by every start, refused too, and kept after the talk: whose
+                                                   // notice it is (max_feed_card_line)
     char quote[240];                               // that row's text when the Reply began: the quoted line
     uint32_t mic_ms;                               // LISTENING began (the mic opened)
     uint32_t clock_s;                              // the clock, frozen at the send

@@ -1115,10 +1115,10 @@ static void letter(ht_scene_t *s, int top, int window, const char *text, const h
     if (end - scroll > 1) pod_fade(s, LETTER_X, bottom - LETTER_FADE, LETTER_W, LETTER_FADE, false, ground);
 }
 
-// The card on its page's row, as ph_need.c decides it: the pet, name and app; the daemon's line, or a Talk notice in its
-// place for its 3 s (decision 10); the letter; the row's buttons, or where to answer it; k/N; ✕. Its hits: ✕, the
-// buttons that take a tap, then the text, or with no buttons the whole card. Returns the ms until the pet's next beat
-// or the notice's end.
+// The card on its page's row, as ph_need.c decides it: the pet, name and app; the card's line (max_feed_card_line: the
+// daemon's, or its Reply's Talk notice for 3 s, decision 10); the letter; the row's buttons, or where to answer it;
+// k/N; ✕. Its hits: ✕, the buttons that take a tap, then the text, or with no buttons the whole card. Returns the ms
+// until the pet's next beat or the notice's end.
 static uint32_t card(ht_scene_t *s, const max_screen_t *screen, uint32_t now_ms, max_hits_t *hits)
 {
     const pod_model_t *m = screen->model;
@@ -1131,9 +1131,8 @@ static uint32_t card(ht_scene_t *s, const max_screen_t *screen, uint32_t now_ms,
     if (!row) return UINT32_MAX;   // no page: the feed closes the card, and ✕ until it does
 
     uint32_t next = UINT32_MAX;
-    const char *line = strcmp(n->line_id, row->id) ? NULL : n->line;
-    if (!line && screen->talk && (line = max_talk_notice_now(screen->talk, now_ms)))
-        next = screen->talk->notice_until - now_ms;
+    const char *line = max_feed_card_line(n, row, screen->talk, now_ms);
+    if (screen->talk && line == screen->talk->notice) next = screen->talk->notice_until - now_ms;
     const char *text;
     ht_need_line_t laid[HT_NEEDS_TEXT_LINES];
     const int lines = letter_layout(m, row, &text, laid);
