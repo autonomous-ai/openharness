@@ -99,6 +99,22 @@ describe('the control history', () => {
       { version: 1, invitations: { ken: { spans: [{ at: T + 5000, until: null, end: null }], endedAt: null } } })
   })
 
+  // A later version may end a span in a way this one does not know: that span reads as disconnected, and the file, with
+  // every invitation's history in it, stays readable.
+  it('reads a span ended in a way it does not know as disconnected', () => {
+    const f = fixture()
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    f.store.began('ana'); f.at(T + 1000); f.store.ended('ana', 'released')
+    f.store.began('ken'); f.at(T + 2000); f.store.ended('ken', 'taken', 'Alice Mac')
+    const saved = JSON.parse(readFileSync(f.path, 'utf8'))
+    saved.invitations.ken.spans[0].end = 'handed over'
+    writeFileSync(f.path, JSON.stringify(saved))
+    const read = f.open()
+    expect(read.spans('ken')).toEqual([{ at: T + 1000, until: T + 2000, end: 'disconnected', by: 'Alice Mac' }])
+    expect(read.spans('ana')).toEqual([{ at: T, until: T + 1000, end: 'released' }])
+    expect(warn).not.toHaveBeenCalled()
+  })
+
   it('keeps a history 30 days after its invitation ends', () => {
     const f = fixture()
     for (const id of ['ken', 'ana', 'bo']) { f.store.began(id); f.store.ended(id, 'released') }

@@ -54,6 +54,13 @@ describe('durable harness sharing permissions', () => {
     writeFileSync(f.path, JSON.stringify([old]))
     expect(new HarnessGrantStore(f.path).list('machine', 'agent')).toEqual([{ ...grant, permission: 'read' }])
   })
+  // A later version may save a permission this one does not know: it reads as read, the safe side, and the file stays
+  // readable, or every invitation of this machine would be lost to it.
+  it('reads a saved grant whose permission it does not know as read', () => {
+    const f = fixture(), grant = f.store.invite({ ...f.input, permission: 'write' })
+    writeFileSync(f.path, JSON.stringify([{ ...grant, permission: 'admin' }]))
+    expect(new HarnessGrantStore(f.path).list('machine', 'agent')).toEqual([{ ...grant, permission: 'read' }])
+  })
   it('writable', () => {
     expect(writable({ tab: null, permission: 'write' })).toBe(true)
     expect(writable({ tab: 't', permission: 'write' })).toBe(false)
