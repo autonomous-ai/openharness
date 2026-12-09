@@ -30,7 +30,7 @@ beforeEach(() => {
 afterEach(() => { vi.restoreAllMocks(); vi.resetModules(); fs.rmSync(root, { recursive: true, force: true }) })
 /** [privateFolder]: by default none runs, on every host: the Windows one spawns icacls, which this spec forbids
  *  (node:child_process above). The #4946 cases pass fakes; privateFolder.windows.real.spec.ts runs the real one. */
-async function setup(git = false, privateFolder: (path: string) => Promise<void> = async () => {}) {
+async function setup(git = false, privateFolder: (path: string, until: number) => Promise<void> = async () => {}) {
   const { createHandoffPublisher } = await import('./handoffPublication.js')
   const { handoffSessionFact, handoffExcludeText } = await import('../lib/handoffAuthority.js')
   const { NativeFiles } = await import('../engines/kit/nativeFiles.js')
@@ -67,6 +67,15 @@ it('makes the handoff folder private before it writes anything in it, and again 
   expect(seen[1]).toContain(`selected-${CHANGE}.md`)
 })
 
+it('the folder is made private within what the request has left (#4946)', async () => {
+  let given: number | undefined
+  const ctx = await setup()
+  const publish = (await import('./handoffPublication.js')).createHandoffPublisher({ ...ctx.deps, now: () => 1_000, deadlineMs: 5_000,
+    privateFolder: async (_path, until) => { given = until } })
+  await expect(publish(ctx.prepared, ctx.permit)).resolves.toEqual(ctx.prepared.result)
+  expect(given).toBe(6_000)
+})
+
 it('a folder it cannot make private holds the publication, with nothing written in it (#4946)', async () => {
   const { HandoffError } = await import('../lib/handoffAuthority.js')
   const folder = join(cwd, '.harness', 'handoff')
@@ -83,7 +92,7 @@ it('makes a folder private on Windows only (#4946)', async () => {
   // and says so in the core's log.
   const warned = vi.spyOn(console, 'warn').mockImplementation(() => {})
   fs.mkdirSync(join(cwd, '.harness', 'handoff'), { recursive: true })
-  await expect(handoffPrivateFolder('win32')!(join(cwd, '.harness', 'handoff'))).rejects.toMatchObject({ code: 'HANDOFF_UNAVAILABLE' })
+  await expect(handoffPrivateFolder('win32')!(join(cwd, '.harness', 'handoff'), performance.now() + 5_000)).rejects.toMatchObject({ code: 'HANDOFF_UNAVAILABLE' })
   expect(warned).toHaveBeenCalledWith('[handoff] private folder · WHOAMI_FAILED')
 })
 
