@@ -5,16 +5,17 @@
  */
 import { execFileSync } from 'node:child_process'
 import { appendFileSync, chmodSync, lstatSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import { lstat } from 'node:fs/promises'
+import { lstat, open } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { inoHandle, LARGE_INO, NEAR_INO, withIno } from '../../testing/largeFileId.js'
 import { HERMES_HISTORY_ID_RE } from '../hermes/contract.js'
 import { readTerminalRecord, terminalRecordNames, terminalRecordStamp } from './terminalRecord.js'
 
 vi.mock('node:fs/promises', async original => {
   const real = await original<typeof import('node:fs/promises')>()
-  return { ...real, lstat: vi.fn(real.lstat) }
+  return { ...real, lstat: vi.fn(real.lstat), open: vi.fn(real.open) }
 })
 
 const rule = {
@@ -26,7 +27,7 @@ const ID = '20261112_101500_a1b2c3', OLD = '20261111_090000_d4e5f6'
 
 let home: string, dir: string
 beforeEach(() => { home = mkdtempSync(join(tmpdir(), 'terminal-record-')); dir = join(home, 'terminal-sessions'); mkdirSync(dir) })
-afterEach(() => { vi.mocked(lstat).mockReset(); rmSync(home, { recursive: true, force: true }) })
+afterEach(() => { vi.mocked(lstat).mockReset(); vi.mocked(open).mockReset(); rmSync(home, { recursive: true, force: true }) })
 const write = (name: string, value: unknown) => writeFileSync(join(dir, name), JSON.stringify(value))
 
 it('names a terminal as Hermes does', () => {
@@ -42,6 +43,15 @@ it('names a terminal as Hermes does', () => {
 it('reads the record of this process', async () => {
   write('tty-dev-pts-3', { session_id: ID, cwd: '/work', ts: 1_000 })
   expect(await readTerminalRecord(rule, home, ['tty-dev-pts-3', 'tmux_pane--5'], 995_000)).toEqual({ state: 'record', sessionId: ID, at: 1_000_000 })
+})
+
+it('ignores a record whose opened file is not the one looked at, though the ids round alike (#5007)', async () => {
+  write('tty-dev-pts-3', { session_id: ID, cwd: '/work', ts: 1_000 })
+  // The file looked at and the one opened have ids a Number stat rounds to one value: only an exact stat tells them apart.
+  const real = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')
+  vi.mocked(lstat).mockImplementation((async (...args: Parameters<typeof real.lstat>) => withIno(await real.lstat(...args), LARGE_INO)) as typeof lstat)
+  vi.mocked(open).mockImplementation(async (...args) => inoHandle(await real.open(...args), NEAR_INO))
+  expect(await readTerminalRecord(rule, home, ['tty-dev-pts-3'], 995_000)).toEqual({ state: 'ignored', reason: 'not a regular file' })
 })
 
 it('passes over a record an earlier process left in the same tty for the pane\'s own', async () => {
