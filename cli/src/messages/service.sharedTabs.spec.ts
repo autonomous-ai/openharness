@@ -2501,6 +2501,23 @@ describe('messages across accounts, through a shared tab\'s relay', () => {
       t.service.stop()
     })
 
+    it('counts each of Bob\'s files as at least a chunk of his budget, an empty one too, so files that cost nothing cannot pile up', async () => {
+      const t = memberOfTheirs()
+      t.service.start()
+      await t.settle()
+      const bob = await bobConnects(t)
+      const begin = (id: string, file: Buffer | number) => ({ action: 'file_begin', message: bobsFile(id, file) })
+      // 100 MB but one chunk: four files of 20 MB, and one a chunk short of 20 MB.
+      const almost = [...[1, 2, 3, 4].map((n) => begin(`m0000cc${n}`, 20 * MiB)), begin('m0000cc5', 20 * MiB - CHUNK_BYTES)]
+      expect((await bobAsks(t, bob, almost)).map((a) => a.answer)).toEqual(Array(5).fill({ have: -1 }))
+      // An empty file takes that chunk; then neither another empty file nor one of a byte fits.
+      expect(await bobAsk(t, bob, begin('m0000cc6', Buffer.alloc(0)))).toEqual({ whole: true })
+      expect(await bobAsk(t, bob, begin('m0000cc7', Buffer.alloc(0)))).toEqual({ error: 'FILE_BUDGET', detail: expect.any(String) })
+      expect(await bobAsk(t, bob, begin('m0000cc8', Buffer.alloc(1)))).toEqual({ error: 'FILE_BUDGET', detail: expect.any(String) })
+      expect(readdirSync(t.receivedDir).sort()).toEqual(['m0000cc1', 'm0000cc2', 'm0000cc3', 'm0000cc4', 'm0000cc5', 'm0000cc6'])
+      t.service.stop()
+    })
+
     it('refuses a file whose sender the roster does not list under the account the relay stamped, writing nothing, and its chunks from another machine', async () => {
       const t = memberOfTheirs({ more: ['private', 'side'], own: ['lead', 'side'], consent: ['lead'] })
       t.service.start()
