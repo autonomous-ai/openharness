@@ -252,8 +252,8 @@ async function recovers(fault: string) {
   expect(fs.readFileSync(join(cwd, original.result.file!.replace(/\.md$/, '.transcript.md')), 'utf8')).toBe(original.documents!.transcript)
   expect(fs.readFileSync(ctx.exclusion, 'utf8')).toBe(original.exclude!.after)
   expect(await ctx.create()(original, ctx.permit)).toEqual(original.result)
-  // The stages both attempts linked go once the handoff is durable. The partial one the first attempt never recorded has
-  // no other name: it stays, as a stage with one name may be the one a retry needs (#4959).
+  // The stages both attempts linked go once the handoff is durable. The partial one the first attempt never linked keeps
+  // its one name, as only a stage with another name goes (#4959).
   expect(stagesLeft()).toHaveLength(fault === 'partial stage' ? 1 : 0)
 }
 it.each(['reservation write', 'partial stage', 'exclude rename', 'transcript link'])
@@ -610,40 +610,42 @@ it('a project keeps only its handoffs and one .gitignore after 1, 3 and 10 hando
   ])
 })
 
-it("removes a stage's name an earlier handoff left beside its document, and no file with one name, no folder, no other name (#4959)", async () => {
-  const ctx = await setup(), folder = join(cwd, '.harness', 'handoff')
-  const linked = stageName('a'.repeat(64)), alone = stageName('b'.repeat(64)), directory = stageName('c'.repeat(64))
-  const document = earlierHandoff([linked, 'notes.stage'])
-  // A stage with one name may be an uncommitted receipt's, which a retry links.
-  fs.writeFileSync(join(folder, alone), 'A stage a retry may need\n', { mode: 0o600 })
-  fs.mkdirSync(join(folder, directory), { mode: 0o700 })
-  await expect(ctx.publish(ctx.prepared, ctx.permit)).resolves.toEqual(ctx.prepared.result)
-  expect(stagesLeft()).toEqual([alone, directory, 'notes.stage'].sort())
-  expect(fs.readFileSync(document, 'utf8')).toBe('An earlier handoff\n')
-  expect(fs.readFileSync(join(folder, alone), 'utf8')).toBe('A stage a retry may need\n')
-})
-
-it("a handoff removes all its own stages' names and at most 64 of earlier handoffs'; the next one the rest (#4959)", async () => {
-  const ctx = await setup(), folder = join(cwd, '.harness', 'handoff'), list = fs.readdirSync
-  const earlier = Array.from({ length: 70 }, () => stageName(randomUUID().replaceAll('-', '').repeat(2)))
-  const document = earlierHandoff(earlier)
-  // The folder lists this handoff's own stages after every earlier one, so the bound is spent before they are reached.
-  vi.spyOn(fs, 'readdirSync').mockImplementation(((path: fs.PathLike, options?: undefined) => {
-    const names = list(path, options)
-    return String(path) === folder ? [...names.filter(name => earlier.includes(name)), ...names.filter(name => !earlier.includes(name))] : names
-  }) as typeof fs.readdirSync)
-  await expect(ctx.publish(ctx.prepared, ctx.permit)).resolves.toEqual(ctx.prepared.result)
-  const left = stagesLeft()
-  expect(left).toHaveLength(6)
-  expect(left.filter(name => !earlier.includes(name))).toEqual([])
+it("leaves another handoff's stages: one stopped after a link links its document again from its stage once that is gone (#4959)", async () => {
+  const ctx = await setup(), link = fs.linkSync, transcript = join(cwd, ctx.prepared.result.file!.replace(/\.md$/, '.transcript.md'))
+  let fired = false
+  vi.spyOn(fs, 'linkSync').mockImplementation((from, to) => {
+    link(from, to)
+    if (!fired && String(to) === transcript) { fired = true; throw Object.assign(new Error('injected publication interruption'), { code: 'EIO' }) }
+  })
+  // Stopped after its transcript's link, before its commit: its receipt records the stage, which now has two names.
+  await expect(ctx.publish(ctx.prepared, ctx.permit)).rejects.toThrow()
+  expect(fired).toBe(true)
+  // Another change in the project is published meanwhile; then a person removes the stopped handoff's transcript.
   const next = anotherChange(ctx.prepared, '2'.repeat(32))
   await expect(ctx.publish(next, ctx.permit)).resolves.toEqual(next.result)
+  fs.unlinkSync(transcript)
+  await expect(ctx.publish(ctx.prepared, ctx.permit)).resolves.toEqual(ctx.prepared.result)
+  expect(fs.readFileSync(transcript, 'utf8')).toBe(ctx.prepared.documents!.transcript)
   expect(stagesLeft()).toEqual([])
-  expect(fs.readFileSync(document, 'utf8')).toBe('An earlier handoff\n')
-  expect(fs.statSync(document).nlink).toBe(1)
 })
 
-it.each(['unlink', 'lstat', 'listing'])('a stage sweep whose %s fails leaves the handoff published; the next handoff sweeps what it left (#4959)', async step => {
+it("removes its own stages' names, and no other handoff's, no file with one name, no folder, no other name (#4959)", async () => {
+  const ctx = await setup(), folder = join(cwd, '.harness', 'handoff')
+  const { handoffHash } = await import('../lib/handoffAuthority.js')
+  const id = handoffHash(JSON.stringify([ctx.prepared.request.agentId, ctx.prepared.request.changeId]))
+  // An earlier attempt's stage of this handoff with another name, as a crash after its .gitignore's link leaves one.
+  const own = stageName(id), other = stageName('a'.repeat(64)), alone = stageName(id), directory = stageName(id)
+  const document = earlierHandoff([own, other, 'notes.stage'])
+  fs.writeFileSync(join(folder, alone), 'A stage with one name\n', { mode: 0o600 })
+  fs.mkdirSync(join(folder, directory), { mode: 0o700 })
+  await expect(ctx.publish(ctx.prepared, ctx.permit)).resolves.toEqual(ctx.prepared.result)
+  expect(stagesLeft()).toEqual([other, alone, directory, 'notes.stage'].sort())
+  expect(fs.readFileSync(document, 'utf8')).toBe('An earlier handoff\n')
+  expect(fs.statSync(document).nlink).toBe(3)
+  expect(fs.readFileSync(join(folder, alone), 'utf8')).toBe('A stage with one name\n')
+})
+
+it.each(['unlink', 'lstat', 'listing'])('a stage sweep whose %s fails leaves the handoff published; its retry sweeps what it left (#4959)', async step => {
   const ctx = await setup(), folder = join(cwd, '.harness', 'handoff')
   const unlink = fs.unlinkSync, lstat = fs.lstatSync, list = fs.readdirSync, rename = fs.renameSync
   let committed = false, failed: string | undefined
@@ -672,7 +674,6 @@ it.each(['unlink', 'lstat', 'listing'])('a stage sweep whose %s fails leaves the
   expect(failed).toBeDefined()
   expect(committed).toBe(true)
   expect(stagesLeft()).toHaveLength(step === 'listing' ? 3 : 1)
-  const next = anotherChange(ctx.prepared, '2'.repeat(32))
-  await expect(ctx.publish(next, ctx.permit)).resolves.toEqual(next.result)
+  await expect(ctx.publish(ctx.prepared, ctx.permit)).resolves.toEqual(ctx.prepared.result)
   expect(stagesLeft()).toEqual([])
 })
