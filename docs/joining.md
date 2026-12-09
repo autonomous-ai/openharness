@@ -114,7 +114,7 @@ Every session and subagent follows these. They are linked, not repeated here.
 - [AGENTS.md](../AGENTS.md) first: scope, product rules, the daemon core, code standards, merge and release.
 - Every AGENTS.md above a folder before changing it: [cli](../cli/AGENTS.md) (and its `src/core/`, `src/harnessd/`
   and `src/services/`), [desktop](../desktop/AGENTS.md), [backend](../backend/AGENTS.md),
-  [device-app](../device-app/AGENTS.md), [store](../store/AGENTS.md).
+  [device-app](../device-app/AGENTS.md).
 - [Validation and release](validation-and-release.md): which checks, PR CI, local gates, heavy workflows, the merge.
 - [Isolated end-to-end testing](development.md#isolated-end-to-end-testing) for every end-to-end check.
 - [Feature design rules](feature-design-rules.md): a change that stores, syncs or exposes data has a Design section in
