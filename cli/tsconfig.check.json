@@ -2,6 +2,8 @@
   // What `npm run typecheck` checks: every TypeScript folder of the CLI, emitting nothing. The build keeps tsconfig.json.
   // rootDir is the repository: the e2e harness runs the Orca and VS Code plugins' own sources (plugins/…).
   // The three remote-viewer scripts need lib DOM: tsconfig.viewer-tests.json checks them, in the same script.
+  // One program of ~1M lines holds ~4.8 GB of heap, past node's default limit on a 16 GB CI runner (~4 GB), so the
+  // script runs tsc with --max-old-space-size=8192; splitting e2e off would not help, src alone already needs ~4.1 GB.
   "extends": "./tsconfig.json",
   "compilerOptions": { "rootDir": "..", "noEmit": true, "tsBuildInfoFile": "check.tsbuildinfo" },
   "include": ["src/**/*", "e2e/**/*", "evals/**/*", "scripts/**/*", "*.ts"],

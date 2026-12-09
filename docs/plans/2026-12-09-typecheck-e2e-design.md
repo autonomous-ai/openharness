@@ -34,7 +34,8 @@ folder of the CLI.
   includes `src`, `e2e`, `evals`, `scripts` and the root `.ts` configs; it leaves out the three remote-viewer scripts that
   need lib DOM, which `tsconfig.viewer-tests.json` covers.
 - `npm run typecheck` runs `tsc -p tsconfig.check.json`, then `tsc -p tsconfig.viewer-tests.json`: one command, which PR CI
-  already calls.
+  already calls. The first runs through `node --max-old-space-size=8192`: the one program needs ~4.8 GB of heap, past
+  node's ~4 GB default on the CI runner.
 - Each error is fixed with the right type at its cause (a missing guard, a stale signature, a wrong import extension).
   An error that shows a real bug in a test is fixed as the bug it is.
 - Run time before and after goes in the PR.
