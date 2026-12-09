@@ -6,9 +6,9 @@ Polls one IMAP folder (Gmail with an app password), turns each new unseen messag
 long-lived harness: the cloud agent Fo ("Fo inbox"), or with --engine claude a local Claude Code harness
 ("Mail inbox"). The harness's reply ends its turn, so the device beeps and files a notice with the recap.
 
-It talks to the Harness daemon on this computer over its loopback WebSocket
-(ws://127.0.0.1:18473/api/local-ws), the same socket `harness new` uses. Python's standard library has
-no WebSocket client, so a minimal RFC 6455 client is below.
+It talks to the Harness daemon on this computer over its Unix socket (daemon-18473.sock in the daemon's
+data folder), as `harness new` does: a WebSocket on /api/local-ws. Python's standard library has no
+WebSocket client, so a minimal RFC 6455 client is below.
 
 Standard library only. It stores no mail on disk: state.json keeps the harness id and the UIDs handled.
 """
@@ -341,7 +341,7 @@ def socket_is_private(path: str) -> bool:
 
 
 # ---------------------------------------------------------------------------------------------------------------
-# The daemon's loopback WebSocket (a minimal RFC 6455 client: text frames, masked, no extensions)
+# The daemon's local WebSocket, over its socket (a minimal RFC 6455 client: text frames, masked, no extensions)
 # ---------------------------------------------------------------------------------------------------------------
 
 class DaemonError(Exception):
@@ -351,27 +351,52 @@ class DaemonError(Exception):
         self.detail = detail
 
 
+def open_daemon_socket(port: int, timeout: float = 10.0) -> socket.socket:
+    """A connection to the socket of the daemon configured with [port]. One that is not private is refused before
+    anything is sent: a socket anyone else could have put there would hear the request."""
+    path = daemon_socket_path(port)
+    if path is None:
+        raise DaemonError("DAEMON_UNREACHABLE", f"Harness is not running: no socket at {daemon_data_dir()} "
+                                                "(its socket path is too long). Run `harness start`.")
+    if not os.path.lexists(path):
+        raise DaemonError("DAEMON_UNREACHABLE", f"Harness is not running: no socket at {path}. Run `harness start`.")
+    if not socket_is_private(path):
+        raise DaemonError("DAEMON_UNREACHABLE", f"Harness is not running: {path} is not its private socket. "
+                                                "Run `harness start`.")
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    sock.settimeout(timeout)
+    try:
+        sock.connect(path)
+    except OSError as error:
+        sock.close()
+        raise DaemonError("DAEMON_UNREACHABLE", f"Harness is not running: nothing answers at {path} ({error}). "
+                                                "Run `harness start`.")
+    return sock
+
+
 class WebSocket:
-    def __init__(self, host: str, port: int, path: str, timeout: float = 10.0) -> None:
-        try:
-            self.sock = socket.create_connection((host, port), timeout=timeout)
-        except OSError as error:
-            raise DaemonError("DAEMON_UNREACHABLE", f"Harness is not running on port {port} ({error}). Run `harness start`.")
+    def __init__(self, sock: socket.socket, path: str) -> None:
+        self.sock = sock
         key = base64.b64encode(os.urandom(16)).decode()
-        # No Origin header: the daemon refuses any (a browser always sends one).
-        request = (f"GET {path} HTTP/1.1\r\nHost: {host}:{port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+        # Host as the CLI sends it over the socket. No Origin header: the daemon refuses any (a browser always sends one).
+        request = (f"GET {path} HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
                    f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n")
-        self.sock.sendall(request.encode())
-        head = b""
-        while b"\r\n\r\n" not in head:
-            chunk = self.sock.recv(4096)
-            if not chunk:
-                raise DaemonError("DAEMON_UNREACHABLE", "The daemon closed the connection during the handshake.")
-            head += chunk
-        head, self.buffer = head.split(b"\r\n\r\n", 1)
-        status = head.split(b"\r\n", 1)[0].decode(errors="replace")
-        if " 101 " not in status + " ":
-            raise DaemonError("DAEMON_REFUSED", status)
+        try:
+            self.sock.sendall(request.encode())
+            head = b""
+            while b"\r\n\r\n" not in head:
+                chunk = self.sock.recv(4096)
+                if not chunk:
+                    raise DaemonError("DAEMON_UNREACHABLE", "The daemon closed the connection during the handshake.")
+                head += chunk
+            head, self.buffer = head.split(b"\r\n\r\n", 1)
+            status = head.split(b"\r\n", 1)[0].decode(errors="replace")
+            if " 101 " not in status + " ":
+                raise DaemonError("DAEMON_REFUSED", status)
+        except BaseException:
+            # The socket is this WebSocket's: a handshake that fails closes it.
+            self.sock.close()
+            raise
 
     def send(self, text: str) -> None:
         data = text.encode()
@@ -472,7 +497,7 @@ class Daemon:
     """One session with the daemon: select this machine as a tool, then ask one request at a time."""
 
     def __init__(self, port: int = DEFAULT_PORT, machine_id: Optional[str] = None, timeout: float = 200.0) -> None:
-        self.ws = WebSocket("127.0.0.1", port, LOCAL_WS_PATH)
+        self.ws = WebSocket(open_daemon_socket(port), LOCAL_WS_PATH)
         self.ws.sock.settimeout(timeout)
         self.ws.send(json.dumps({"type": "machine_select", "payload": {
             "machineId": machine_id or this_machine_id(), "localProtocolVersion": 1, "tool": True}}))
@@ -669,7 +694,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser.add_argument("--engine", choices=["fo", "claude"], default="fo", help="Fo in the cloud (default) or a local Claude Code harness")
     parser.add_argument("--env", default=os.path.join(here, ".env"), help="config file (default: .env beside this script)")
     parser.add_argument("--state", default=os.path.join(here, "state.json"), help="harness id and handled UIDs")
-    parser.add_argument("--port", type=int, default=int(os.environ.get("HARNESS_PORT", DEFAULT_PORT)), help="the daemon's port")
+    parser.add_argument("--port", type=int, default=int(os.environ.get("HARNESS_PORT", DEFAULT_PORT)), help="the daemon's configured port, which names its socket")
     parser.add_argument("--mark-read", action="store_true", help="mark each handled message read")
     parser.add_argument("--once", action="store_true", help="poll once and exit")
     parser.add_argument("--dry-run-message", metavar="FILE",
