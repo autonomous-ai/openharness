@@ -154,15 +154,15 @@ export class HarnessShareOwner {
   private recheck(): void {
     for (const [id, observer] of this.observers) if (!this.authorized(observer)) this.close(id, 'Access removed', false, 'removed')
   }
-  /** An invitation's history is kept 30 days from its end: its expiry, or its revoke. The owner's controls end it as they
-   *  revoke; this finds an expiry, and a revoke whose end was never written (Share stopped between the two files). An
-   *  invitation with no history is left alone (`invitationEnded`). */
+  /** An invitation's history is kept 30 days from its end: its expiry, its revoke, or the tick that finds it missing
+   *  from the grants file (a file lost or replaced), so every history leaves. The owner's controls end it as they revoke;
+   *  this finds an expiry, a revoke whose end was never written (Share stopped between the two files), and a loss. */
   private keepHistory(history: ControlHistoryStore): void {
-    const now = this.now()
-    for (const grant of this.deps.grants.all()) {
-      const expiry = Date.parse(grant.expiresAt)
-      if (expiry <= now) history.invitationEnded(grant.id, expiry)
-      else if (grant.revoked) history.invitationEnded(grant.id, now)
+    const now = this.now(), grants = new Map(this.deps.grants.all().map(grant => [grant.id, grant]))
+    for (const id of history.ids()) {
+      const grant = grants.get(id)
+      if (grant && Date.parse(grant.expiresAt) <= now) history.invitationEnded(id, Date.parse(grant.expiresAt))
+      else if (!grant || grant.revoked) history.invitationEnded(id, now)
     }
     history.prune()
   }

@@ -80,6 +80,11 @@ export class ControlHistoryStore {
     return this.invitations.has(invitationId)
   }
 
+  /** The invitations it holds a history for, so its owner can end one whose invitation is gone. */
+  ids(): string[] {
+    return [...this.invitations.keys()]
+  }
+
   /** Its 30 days count from the first end: a revoke after an expiry does not move it. An invitation no guest ever took
    *  control under has no history, and none is made for it. */
   invitationEnded(invitationId: string, at: number): void {
