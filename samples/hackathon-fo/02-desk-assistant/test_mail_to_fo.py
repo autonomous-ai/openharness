@@ -393,8 +393,8 @@ def refuse(conn):
 
 
 class Connect(unittest.TestCase):
-    """Daemon reaches the daemon over its socket in ADAPTER_DATA_DIR. The daemon's configured port is a TCP trap that
-    answers 401 and must hear nothing."""
+    """mail_to_fo.Daemon reaches the daemon over its socket in ADAPTER_DATA_DIR. The daemon's configured port is a TCP
+    trap that answers 401 and must hear nothing."""
 
     def setUp(self):
         self.folder = short_folder(self)
