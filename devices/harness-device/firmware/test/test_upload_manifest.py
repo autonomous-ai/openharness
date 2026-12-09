@@ -395,7 +395,6 @@ class UploadCircle(unittest.TestCase):
         self.assert_commander(self.manifest())
         self.assertEqual((self.root / BIN_OBJ).read_bytes(), IMAGE)
 
-
     # A build (#5069): build-prod/ is reused between releases, so a PROJECT_VER cached in its CMake cache can
     # beat version.txt, as 0.0.94-habitat did on 2026-09-29. A built image is checked like a --no-build one.
     def test_build_stamped_with_another_version_stops(self):
@@ -457,6 +456,7 @@ class UploadCircle(unittest.TestCase):
         self.assertIn(f'fake idf.py: built {VER}', self.out)
         self.assert_commander(self.manifest())
         self.assertEqual((self.root / BIN_OBJ).read_bytes(), IMAGE)
+
 
 if __name__ == '__main__':
     unittest.main()
