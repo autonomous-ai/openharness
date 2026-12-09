@@ -52,7 +52,8 @@ tmux server; `cleanup.json` verifies the private socket has stopped listening.
 The app also refuses startup without the matching private-home environment.
 
 Every retained terminal runs a deterministic Node worker with 1,000 seeded
-lines. Four panes are visible; the remaining panes live in other tabs. The five
+lines. `--per-tab` (1-48, default 4) puts that many panes in each tab; the first
+tab is the visible one and the rest live in other tabs. The five
 phases are foreground idle with a visible cursor, foreground idle with a hidden
 cursor, foreground output, hidden-app idle, and hidden-app output. Active
 workers redraw eight rows at 20 Hz. Output must reach every retained terminal,
@@ -69,6 +70,12 @@ regression checks. An [October 3 diagnostic](../../../docs/performance/2026-10-0
 reproduced a null framework lifecycle with continued hidden rendering; older
 native-only background checks do not establish normal product background behavior.
 This controls terminal traffic, not model behavior, inference or cloud latency.
+Each phase also records Flutter's frame timings (`FrameTiming`, at most 20,000
+held between reads): the frames drawn during the phase, summarized as p50, p95
+and p99 of build, raster and total milliseconds in `run.json` and the phase's
+printed line. A hidden phase draws none and reports `count: 0`. For a tab of 9
+or 20 live panes, run `--terminals 9 --per-tab 9` or `--terminals 20 --per-tab 20`,
+one run at a time.
 Use `--background-only` for the two hidden-app phases when foreground focus
 cannot be held. Compare it only with the same mode: it starts idle directly,
 without the foreground phases' preceding allocation and output history.

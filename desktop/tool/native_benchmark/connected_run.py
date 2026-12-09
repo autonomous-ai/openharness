@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Measure a disposable Release app + daemon + tmux with four visible terminals.
+"""Measure a disposable Release app + daemon + tmux with N terminals, --per-tab of them in each tab.
 
 Requires a connected-resource build from prepare.py and a compiled/calibrated
 process_forest_usage.swift. Never installs or controls the user's Harness app.
@@ -15,6 +15,7 @@ import shutil
 import signal
 import socket
 import subprocess
+import sys
 import time
 
 from isolation import validate_benchmark_bundle
@@ -95,6 +96,26 @@ def validate_visibility(snapshot, visibility, *, previous=None):
         raise RuntimeError('The hidden framework drew frames during sampling')
 
 
+def frame_summary(frames):
+    """Nearest-rank p50/p95/p99 of [build, raster, total] microseconds, in milliseconds."""
+    summary = {'count': len(frames)}
+    if not frames:
+        return summary
+    for column, name in enumerate(['buildMs', 'rasterMs', 'totalMs']):
+        values = sorted(frame[column] for frame in frames)
+        summary[name] = {f'p{rank}': values[-(-rank * len(values) // 100) - 1] / 1000
+                         for rank in [50, 95, 99]}
+    return summary
+
+
+def take_frames(snapshot):
+    """Remove the fixture's frame list from a status reply; older fixtures have none."""
+    frames = snapshot.pop('frames', None)
+    if not isinstance(frames, list):
+        raise RuntimeError('Rebuild the connected fixture with frame timings')
+    return frames
+
+
 def run(args):
     tooling = Path(__file__).resolve().parent
     root = args.root.resolve()
@@ -140,6 +161,8 @@ def run(args):
             result['buildIdentity'] = json.loads(identity.read_text())
         env = json.loads((root / 'environment.json').read_text())
         env['HARNESS_CONNECTED_ROOT'] = str(root)
+        env['HARNESS_CONNECTED_PER_TAB'] = str(args.per_tab)
+        result['perTab'] = args.per_tab
         worker = root / 'worker.mjs'
         shutil.copyfile(tooling / 'connected_worker.mjs', worker)
         native_log = (root / 'app.log').open('x')
@@ -151,6 +174,8 @@ def run(args):
         app_ready = json.loads((root / 'app-ready.json').read_text())
         if app_ready['pid'] != native.pid or app_ready['testMode'] is not False:
             raise RuntimeError('Native fixture identity/test-mode mismatch')
+        if app_ready.get('perTab') != args.per_tab:
+            raise RuntimeError('Rebuild the connected fixture with panes per tab')
         result['appMetadata'] = app_ready
         control = root / 'app-control.sock'
         for index, agent in enumerate(manifest['agents']):
@@ -181,7 +206,9 @@ def run(args):
             for index in range(args.terminals):
                 rpc(root / f'worker-{index}.sock', {'mode': mode})
             time.sleep(args.settle)
-            before = rpc(control, {'operation': 'status'})
+            # Frames drawn while settling are discarded; the phase counts from here.
+            before = rpc(control, {'operation': 'status', 'frames': True})
+            take_frames(before)
             # Retain rejected observations too; a missing lifecycle transition
             # must not leave only a generic error after the private app exits.
             result['pendingPhase'] = {'label': label, 'before': before}
@@ -195,7 +222,8 @@ def run(args):
             if sampler.returncode != 0:
                 raise RuntimeError(f'Sampler failed: {stderr}')
             workers_after = [rpc(root / f'worker-{index}.sock', {}) for index in range(args.terminals)]
-            after = rpc(control, {'operation': 'status', 'includeText': True})
+            after = rpc(control, {'operation': 'status', 'includeText': True, 'frames': True})
+            frames = frame_summary(take_frames(after))
             result['pendingPhase']['after'] = after
             validate_visibility(after, visibility, previous=before)
             for field in ['key', 'active', 'hidden', 'focusLosses', 'width', 'height', 'scale']:
@@ -217,11 +245,11 @@ def run(args):
             resource = json.loads(output.read_text())
             phase = {'label': label, 'before': before, 'after': after,
                      'workersBefore': workers_before, 'workersAfter': workers_after,
-                     'resources': output.name, 'summary': resource['summary']}
+                     'resources': output.name, 'summary': resource['summary'], 'frames': frames}
             result['phases'].append(phase)
             del result['pendingPhase']
             (root / 'run-progress.json').write_text(json.dumps(result, indent=2))
-            print(json.dumps({'phase': label, **resource['summary']}), flush=True)
+            print(json.dumps({'phase': label, **resource['summary'], 'frames': frames}), flush=True)
         result['success'] = True
     except BaseException as error:
         result['error'] = repr(error)
@@ -262,10 +290,7 @@ def run(args):
         raise RuntimeError('Connected fixture validation or cleanup did not pass')
 
 
-if __name__ == '__main__':
-    def interrupted(_signal, _frame):
-        raise KeyboardInterrupt('Connected fixture interrupted; cleaning up owned processes')
-    signal.signal(signal.SIGTERM, interrupted)
+def parse_args(argv):
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ['app', 'root', 'node', 'tmux', 'sampler']:
         parser.add_argument('--' + name, required=True, type=Path)
@@ -275,5 +300,14 @@ if __name__ == '__main__':
                         help='Measure hidden-app idle/output without foreground phases')
     parser.add_argument('--terminals', type=int, choices=range(1, 49), default=10)
     parser.add_argument('--seconds', type=int, choices=range(5, 181), default=30)
+    parser.add_argument('--per-tab', type=int, choices=range(1, 49), default=4,
+                        help='Terminals in each tab; the first tab is the visible one')
     parser.add_argument('--settle', type=int, choices=range(1, 31), default=5)
-    run(parser.parse_args())
+    return parser.parse_args(argv)
+
+
+if __name__ == '__main__':
+    def interrupted(_signal, _frame):
+        raise KeyboardInterrupt('Connected fixture interrupted; cleaning up owned processes')
+    signal.signal(signal.SIGTERM, interrupted)
+    run(parse_args(sys.argv[1:]))
