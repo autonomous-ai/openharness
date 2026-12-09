@@ -1,7 +1,7 @@
 """`make upload-circle` publishes against a fake bucket: merge, generation and image checks (#5051).
 
-scripts/upload-firmware.sh runs with --no-build and an explicit version, from a temp copy of the
-firmware dir (so the tracked version.txt is never written), with a fake `gcloud` first on PATH and
+scripts/upload-firmware.sh runs with --no-build and an explicit version (or bumping the published one,
+as `make upload-circle ARGS=--no-build` does), from a temp copy of the firmware dir (so the tracked version.txt is never written), with a fake `gcloud` first on PATH and
 the published version read by curl from a file:// URL. Nothing touches a real bucket or the network.
 """
 from pathlib import Path
@@ -9,6 +9,7 @@ import hashlib
 import json
 import os
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -19,7 +20,18 @@ SCRIPT = Path(os.environ.get('UPLOAD_SCRIPT', str(FIRMWARE / 'scripts/upload-fir
 META = 'harness/esp32/ota/metadata.json'
 VER = '1.2.3'
 BIN_OBJ = f'harness/esp32/bin/{VER}.bin'
-IMAGE = b'\xe9fake commander image\x00' * 64
+
+
+def app_image(version):
+    """An image whose esp_app_desc_t says `version`: 24-byte image header + 8-byte segment header, then the
+    description (magic 0xABCD5432, secure_version, reserved, version[32], project_name[32])."""
+    desc = (struct.pack('<IIII', 0xABCD5432, 0, 0, 0) + version.encode().ljust(32, b'\0')
+            + b'interns_commander'.ljust(32, b'\0'))
+    return b'\xe9' + bytes(0x1f) + desc + b'fake commander image\x00' * 64
+
+
+IMAGE = app_image(VER)
+NO_DESC_IMAGE = b'\xe9fake commander image\x00' * 64   # no app description at 0x20
 NOCACHE = '--cache-control=no-cache, no-store, must-revalidate'
 
 # The fake gcloud: objects live under FAKE_GCS_ROOT (so curl can read them over file://), generations
@@ -170,8 +182,8 @@ class UploadCircle(unittest.TestCase):
     def gen(self, path):
         return json.loads(self.state.read_text())['gens'].get(path)
 
-    def run_upload(self, **hooks):
-        r = subprocess.run(['bash', str(self.fw / 'scripts/upload-firmware.sh'), '--no-build', VER],
+    def run_upload(self, *args, **hooks):
+        r = subprocess.run(['bash', str(self.fw / 'scripts/upload-firmware.sh'), *(args or ('--no-build', VER))],
                            env={**self.env, **hooks}, capture_output=True, text=True, timeout=60)
         self.out = r.stdout + r.stderr
         # version.txt keeps the new version only once the manifest is written; any stop puts back the
@@ -322,6 +334,39 @@ class UploadCircle(unittest.TestCase):
         self.assertEqual((self.root / BIN_OBJ).read_bytes(), other)
         self.assertEqual((self.gen(BIN_OBJ), self.gen(META)), (gen, mgen))
         self.assertEqual(self.writes_to(BIN_OBJ) + self.writes_to(META), [])
+
+    # --no-build (#5067): the image in the build dir must be the version it goes out as. The real call is
+    # `make upload-circle ARGS=--no-build`, which bumps the published 1.2.2 to VER; both forms are run.
+    def assert_image_refused(self, image, image_says):
+        for args in (('--no-build',), ('--no-build', VER)):
+            with self.subTest(args=args):
+                self.setUp()
+                (self.build / 'interns_commander.bin').write_bytes(image)
+                self.seed(META, {'harness-pro': {'version': '0.1.25'}, 'commander': {'version': '1.2.2'}})
+                before, gen = (self.root / META).read_bytes(), self.gen(META)
+                self.assertNotEqual(self.run_upload(*args), 0, self.out)
+                self.assertIn('abort:', self.out)
+                self.assertIn(image_says, self.out)
+                self.assertIn(f'{VER} is being published', self.out)
+                self.assertIn('>> restored version.txt to 1.2.2', self.out)
+                # Stopped before the bucket: no describe, no read, no write.
+                self.assertEqual(self.calls(), [['storage', '--help']])
+                self.assertEqual(((self.root / META).read_bytes(), self.gen(META)), (before, gen))
+                self.assertFalse((self.root / BIN_OBJ).exists())
+
+    def test_no_build_image_of_an_older_version_stops(self):
+        self.assert_image_refused(app_image('1.2.2'), 'app version 1.2.2')
+
+    def test_no_build_image_without_an_app_description_stops(self):
+        self.assert_image_refused(NO_DESC_IMAGE, 'no app description')
+
+    def test_no_build_matching_image_publishes_when_bumped(self):
+        # The explicit-version form is every other success case above (test_other_boards_keys_survive, ...).
+        self.seed(META, {'harness-pro': {'version': '0.1.25'}, 'commander': {'version': '1.2.2'}})
+        self.assertEqual(self.run_upload('--no-build'), 0, self.out)
+        self.assertIn('>> version: 1.2.2 -> 1.2.3', self.out)
+        self.assert_commander(self.manifest())
+        self.assertEqual((self.root / BIN_OBJ).read_bytes(), IMAGE)
 
 
 if __name__ == '__main__':
