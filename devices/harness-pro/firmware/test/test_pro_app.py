@@ -311,8 +311,8 @@ static void setup(void) {
     render();
 }
 
-static void journey(void) {
-    setup();
+// From Home: a tab's room, Talk and its send, a swipe to the next agent, back out.
+static void journey_from_home(void) {
     CHECK(top() == POD_V_TABS);
     CHECK(U.frame.hit_count > 0 && U.frame.hit_count <= 32);
     // Backend is tab 0.
@@ -330,7 +330,7 @@ static void journey(void) {
     // The square: send it; the voice screen stays up, sending, until the agent's turn begins.
     expect(tap(POD_A_TALK, 0), POD_FX_VOICE_END, "a1");
     CHECK(top() == POD_V_TALK && U.nav.sending);
-    pod_model_turn(&U.model, "a1", "started", NULL, 0, 5000);
+    pod_model_turn(&U.model, "a1", "started", NULL, 0, now);   // after the stop tap, whenever the journey runs
     pod_nav_sync(&U.nav, &U.model);
     CHECK(top() == POD_V_AGENT && !pod_ui_talking(&U));
     // NEXT steps to a2, which is done and opens on its Recap.
@@ -344,6 +344,10 @@ static void journey(void) {
     // Nothing was left recording, and a sync after all this has nothing to abort.
     pod_out_t again = pod_ui_link(&U, true);
     CHECK(again.fx == POD_FX_NONE);
+}
+static void journey(void) {
+    setup();
+    journey_from_home();
 }
 
 
@@ -3209,6 +3213,210 @@ static void reply_error_over_a_gap_tick(void) {
     CHECK(LOCK_DEPTH == 0 && on_c1());
 }
 
+// ---- the Inbox mode (the Needs mode): its gestures, its side button and its pages, through pro_app ------------------------
+// setup()'s link in the Inbox mode with needs on: the apps frame (Harness shown) and Recents, far (an agent the ring does not hold)
+// then a2. The nav at its root, the calm screen, as B10's switch will set them (pro_app_screen sets the mode alone until then).
+static void inbox_setup(void) {
+    setup();
+    MUTED = false; BEEPS = 0;
+    memset(&NT, 0, sizeof NT);
+    memset(&CL, 0, sizeof CL);
+    pro_app_needs_on(true, true);
+    pro_app_apps(APP_ROWS, 3, "harness");
+    const pod_talked_t r[2] = {{"far", "Faraway", "codex", "", POD_TALKED_WORKING}, {"a2", "Bravo", "codex", "", POD_TALKED_IDLE}};
+    pro_app_talked(r, 2);
+    pod_model_mode(&U.model, POD_MODE_NEEDS);
+    pod_nav_init_needs(&U.nav, &U.model);
+    render();
+    CHECK(LOCK_DEPTH == 0 && top() == POD_V_CALM && U.nav.depth == 1);
+}
+static void swipe_up_to_talk(void) { drag(360, 660, 360, 520, 8); }
+static void swipe_down_home(void) { drag(360, 20, 360, 160, 8); }
+static const char *page_of(void) { const ht_need_t *p = ht_needs_page(&U.model.needs); return pod_ui_card_up(&U) && p ? p->id : ""; }
+// Talk, Harness's Tabs, Backend's agents (a1, a2).
+static void to_backend(void) {
+    swipe_up_to_talk();
+    tap(POD_A_TABS_LIST, 0);
+    tap(POD_A_TAB_AGENTS, 0);
+    CHECK(top() == POD_V_AGENTS_LIST && U.nav.depth == 4);
+}
+
+// The swipe up from the bottom opens Talk's list (D4): from the calm screen, and from a page, which goes aside first (its row still
+// waits: the band counts it), even as the page has just come by itself, when a tap on it is nothing.
+static void needs_swipe_up_opens_talk(void) {
+    inbox_setup();
+    swipe_up_to_talk();
+    CHECK(LOCK_DEPTH == 0 && top() == POD_V_TALK_LIST && U.nav.depth == 2 && hit(POD_A_TABS_LIST, 0));
+    inbox_setup();
+    ht_need_t c1 = need_row("c1", "a2", HT_NEED_CARD, HT_NEED_VOICE, true, false);
+    pro_app_needs(&c1, 1, 1);
+    CHECK(!strcmp(page_of(), "c1") && U.model.needs.by_itself);
+    render();
+    tap(POD_A_NEED_REPLY, 0);
+    CHECK(R.begins == 0 && !strcmp(page_of(), "c1"));
+    swipe_up_to_talk();
+    CHECK(LOCK_DEPTH == 0 && !pod_ui_card_up(&U) && top() == POD_V_TALK_LIST && U.nav.depth == 2);
+    render();
+    CHECK(hit(POD_A_NEED_BAND, 1));
+}
+
+// The swipe down from the top comes back to the Inbox (D4) from any Talk screen; from listening it ends the voice. With a row
+// waiting, the Inbox is its page.
+static void needs_swipe_down_returns(void) {
+    inbox_setup();
+    to_backend();
+    swipe_down_home();
+    CHECK(LOCK_DEPTH == 0 && top() == POD_V_CALM && U.nav.depth == 1);
+    swipe_up_to_talk();
+    expect(tap(POD_A_TALK_TO, 1), POD_FX_VOICE_BEGIN, "a2");
+    CHECK(U.nav.listen.on && V.open);
+    ht_need_t c2 = need_row("c2", "a3", HT_NEED_CARD, HT_NEED_VOICE, false, false);
+    pro_app_needs(&c2, 1, 1);
+    pro_app_tick();
+    CHECK(LOCK_DEPTH == 0 && !pod_ui_card_up(&U) && U.nav.listen.on && V.open);
+    swipe_down_home();
+    CHECK(LOCK_DEPTH == 0 && R.end_abort == 1 && !V.open && !U.nav.listen.on && U.nav.depth == 1 && !strcmp(page_of(), "c2"));
+}
+
+// The Needs you band over Talk's lists is the way back too: a tap on it is the Inbox, its page up.
+static void needs_band_tap_returns(void) {
+    inbox_setup();
+    swipe_up_to_talk();
+    tap(POD_A_TABS_LIST, 0);
+    ht_need_t c2 = need_row("c2", "a3", HT_NEED_CARD, HT_NEED_VOICE, false, false);
+    pro_app_needs(&c2, 1, 1);
+    render();
+    CHECK(top() == POD_V_TABS_LIST && !pod_ui_card_up(&U) && hit(POD_A_NEED_BAND, 1));
+    tap(POD_A_NEED_BAND, 1);
+    CHECK(LOCK_DEPTH == 0 && U.nav.depth == 1 && !strcmp(page_of(), "c2"));
+}
+
+// Notices are not reached in the Inbox mode (D12): the top edge's swipe down does nothing on the calm screen nor on a page, entries
+// waiting in Notices or not.
+static void needs_notices_unreachable(void) {
+    inbox_setup();
+    pro_app_summary("a3", "t", "Shipped the thing.", NULL, false, POD_TIER_LIST);
+    CHECK(U.model.unread_count == 1);
+    swipe_down_home();
+    CHECK(LOCK_DEPTH == 0 && top() == POD_V_CALM && U.nav.depth == 1);
+    ht_need_t c1 = need_row("c1", "a2", HT_NEED_CARD, HT_NEED_VOICE, true, false);
+    pro_app_needs(&c1, 1, 1);
+    now += HT_NEEDS_DEAD_MS;
+    render();
+    swipe_down_home();
+    CHECK(LOCK_DEPTH == 0 && !strcmp(page_of(), "c1") && U.nav.depth == 1 && top() == POD_V_CALM);
+}
+
+// A finished turn in the Inbox mode sounds the chime and puts up no toast (its tap would open Notices, D22a); in Pets it toasts.
+static void needs_no_toast(void) {
+    inbox_setup();
+    pro_app_summary("a3", "t", "Shipped the thing. Tests pass.", NULL, false, POD_TIER_ALERT);
+    render();
+    CHECK(LOCK_DEPTH == 0 && BEEPS == 1 && !U.ban_on && !banner() && top() == POD_V_CALM);
+    swipe_up_to_talk();
+    now += POD_BEEP_COALESCE_MS;
+    pro_app_summary("a1", "t", "Fixed it.", NULL, false, POD_TIER_ALERT);
+    render();
+    CHECK(LOCK_DEPTH == 0 && BEEPS == 2 && !U.ban_on && !banner());
+    notif_room();
+    pro_app_summary("a3", "t", "Shipped the thing. Tests pass.", NULL, false, POD_TIER_ALERT);
+    render();
+    CHECK(BEEPS == 1 && banner());
+}
+
+// Talk to a Recents row whose agent the ring does not hold: voice.begin names that agent (D7), and its listening stays up.
+static void needs_talk_to_recent_outside_ring(void) {
+    inbox_setup();
+    CHECK(!pod_model_find(&U.model, "far"));
+    swipe_up_to_talk();
+    expect(tap(POD_A_TALK_TO, 0), POD_FX_VOICE_BEGIN, "far");
+    CHECK(LOCK_DEPTH == 0 && R.begins == 1 && !strcmp(V.agent, "far") && U.nav.listen.on && !strcmp(U.nav.listen.agent, "far"));
+    pro_app_tick();
+    CHECK(LOCK_DEPTH == 0 && V.open && U.nav.listen.on);
+}
+
+// An app's row in Talk sends app.pick as Pets' pick does and lists that app's agents once its ring lands; no room opens. A tap on
+// one whose app takes no voice is refused as Pets' Talk is: back on the list, and why.
+static void needs_app_pick_lists_agents(void) {
+    inbox_setup();
+    swipe_up_to_talk();
+    tap(POD_A_TALK_APP, 1);
+    CHECK(LOCK_DEPTH == 0 && R.picks == 1 && !strcmp(R.pick_app, "codex") && R.opens == 0);
+    CHECK(top() == POD_V_AGENTS_LIST && frame_tab() == POD_TAB_APP && !strcmp(U.nav.stack[2].tab_id, "codex"));
+    pro_app_apps(APP_ROWS, 3, "codex");
+    feed_agents(true, false, true);
+    render();
+    CHECK(LOCK_DEPTH == 0 && top() == POD_V_AGENTS_LIST && U.nav.depth == 3 && R.opens == 0);
+    CHECK(hit(POD_A_TALK_TO, 0) && !strcmp(hit(POD_A_TALK_TO, 0)->id, "a5") && hit(POD_A_TALK_TO, 1) && !strcmp(hit(POD_A_TALK_TO, 1)->id, "a6"));
+    tap(POD_A_TALK_TO, 0);
+    CHECK(LOCK_DEPTH == 0 && R.begins == 0 && !U.nav.listen.on && top() == POD_V_AGENTS_LIST && U.nav.depth == 3);
+    CHECK(U.notice_on && !strcmp(U.notice, pod_host_see_it("codex")));
+}
+
+// The side button (plan B9): a list goes back one level, Talk's own to the Inbox; listening ends its voice back on the list it began
+// on; a page and the calm screen are only woken.
+static void needs_side_button_backs_one_level(void) {
+    inbox_setup();
+    pro_app_button_press();
+    CHECK(LOCK_DEPTH == 0 && top() == POD_V_CALM && U.nav.depth == 1);
+    to_backend();
+    expect(tap(POD_A_TALK_TO, 1), POD_FX_VOICE_BEGIN, "a2");
+    memset(&R, 0, sizeof R);
+    pro_app_button_press();
+    CHECK(LOCK_DEPTH == 0 && R.end_abort == 1 && !V.open && !U.nav.listen.on && top() == POD_V_AGENTS_LIST && U.nav.depth == 4);
+    pro_app_button_press();
+    CHECK(LOCK_DEPTH == 0 && top() == POD_V_TABS_LIST && U.nav.depth == 3);
+    pro_app_button_press();
+    CHECK(LOCK_DEPTH == 0 && top() == POD_V_TALK_LIST && U.nav.depth == 2);
+    ht_need_t c2 = need_row("c2", "a3", HT_NEED_CARD, HT_NEED_VOICE, false, false);
+    pro_app_needs(&c2, 1, 1);
+    pro_app_button_press();
+    CHECK(LOCK_DEPTH == 0 && U.nav.depth == 1 && !strcmp(page_of(), "c2"));
+    now += HT_NEEDS_DEAD_MS;
+    pro_app_button_press();
+    CHECK(LOCK_DEPTH == 0 && U.nav.depth == 1 && !strcmp(page_of(), "c2"));
+}
+
+// A row that may take the screen takes it from Talk's lists once the 2 s quiet is over, and the stack pops to the root; over
+// listening it waits for the voice to end.
+static void needs_row_takes_screen_from_talk(void) {
+    inbox_setup();
+    swipe_up_to_talk();
+    tap(POD_A_TABS_LIST, 0);
+    const uint32_t touched = now;
+    ht_need_t c1 = need_row("c1", "a2", HT_NEED_CARD, HT_NEED_VOICE, true, true);
+    pro_app_needs(&c1, 1, 1);
+    CHECK(LOCK_DEPTH == 0 && BEEPS == 1 && !pod_ui_card_up(&U) && top() == POD_V_TABS_LIST);
+    now = touched + HT_NEEDS_QUIET_MS;
+    pro_app_tick();
+    CHECK(LOCK_DEPTH == 0 && U.nav.depth == 1 && !strcmp(page_of(), "c1"));
+    inbox_setup();
+    swipe_up_to_talk();
+    expect(tap(POD_A_TALK_TO, 1), POD_FX_VOICE_BEGIN, "a2");
+    pro_app_needs(&c1, 1, 1);
+    now += 10000;
+    pro_app_tick();
+    CHECK(LOCK_DEPTH == 0 && !pod_ui_card_up(&U) && U.nav.listen.on && V.open);
+    pro_app_button_press();
+    CHECK(LOCK_DEPTH == 0 && !V.open && !U.nav.listen.on && top() == POD_V_TALK_LIST);
+    now += HT_NEEDS_QUIET_MS;
+    pro_app_tick();
+    CHECK(LOCK_DEPTH == 0 && U.nav.depth == 1 && !strcmp(page_of(), "c1"));
+}
+
+// Pets' gestures after the Inbox mode and back: the journey from Home.
+static void pets_gestures_unchanged(void) {
+    setup();
+    pod_model_mode(&U.model, POD_MODE_NEEDS);
+    pod_nav_init_needs(&U.nav, &U.model);
+    render();
+    swipe_up_to_talk();
+    pod_model_mode(&U.model, POD_MODE_PETS);
+    pod_nav_init(&U.nav);
+    render();
+    journey_from_home();
+}
+
 int main(int argc, char **argv) {
     static const struct { const char *name; void (*run)(void); } tests[] = {
         {"journey", journey}, {"tabs_button_from_everywhere", tabs_button_from_everywhere}, 
@@ -3270,6 +3478,11 @@ int main(int argc, char **argv) {
         {"reply_reached_over_a_gap_tick", reply_reached_over_a_gap_tick},
         {"reply_unheard_over_a_gap_tick", reply_unheard_over_a_gap_tick},
         {"reply_error_over_a_gap_tick", reply_error_over_a_gap_tick},
+        {"needs_swipe_up_opens_talk", needs_swipe_up_opens_talk}, {"needs_swipe_down_returns", needs_swipe_down_returns},
+        {"needs_band_tap_returns", needs_band_tap_returns}, {"needs_notices_unreachable", needs_notices_unreachable},
+        {"needs_no_toast", needs_no_toast}, {"needs_talk_to_recent_outside_ring", needs_talk_to_recent_outside_ring},
+        {"needs_app_pick_lists_agents", needs_app_pick_lists_agents}, {"needs_side_button_backs_one_level", needs_side_button_backs_one_level},
+        {"needs_row_takes_screen_from_talk", needs_row_takes_screen_from_talk}, {"pets_gestures_unchanged", pets_gestures_unchanged},
     };
     if (argc > 1 && !strcmp(argv[1], "--each")) {   // every replay in its own process: which ones fail, not just the first
         int failed = 0;

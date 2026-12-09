@@ -4001,11 +4001,10 @@ static void band_recap_bubble_talks(void) {
 // ---- the Inbox mode (the Needs mode): the glue over its nav and views ----
 static uint32_t s_draws;
 static uint32_t draw_next(void) { return s_draws++; }   // the calm pick's seam: 0, 1, 2, ... is StandBy, Ripple, Orbit with the wall clock
-// fresh()'s model in the Inbox mode with needs on and the wall clock; Recents: far (an agent the ring does not hold, working), then a2.
-// The nav at its root, the calm screen, its scene the first draw (StandBy), as B10's switch will set them.
+// needs_fresh()'s model and rows in the Inbox mode, with the wall clock; Recents: far (an agent the ring does not hold, working), then
+// a2. The nav at its root, the calm screen, its scene the first draw (StandBy), as B10's switch will set them.
 static void inbox_fresh(void) {
-    fresh();
-    pod_ui_needs_on(&U, true, true, 0);
+    needs_fresh();
     pod_model_wall(&U.model, 1796812920u, 0, true, 0);
     const pod_talked_t r[2] = {{"far", "Faraway", "codex", "", POD_TALKED_WORKING}, {"a2", "Beta", "codex", "", POD_TALKED_IDLE}};
     pod_model_talked(&U.model, r, 2);
@@ -4108,6 +4107,138 @@ static void inbox_lists_scroll(void) {
     render(2500);
     h = hit_id(POD_A_TALK_TO, "b3");
     CHECK(h && tap_hit(h, 3000).fx == POD_FX_VOICE_BEGIN && !strcmp(U.nav.listen.agent, "b3"));
+    pod_model_random(NULL);
+}
+
+// The edges (plan B9): the top edge's swipe down goes back to the Inbox from Talk (a list or listening) and is never armed on the
+// calm screen or a page (Notices are not reached, D12); the bottom zone's swipe up (from y 620, 80 px, vertical) opens Talk from the
+// calm screen and a page alone.
+static void inbox_edge_zones(void) {
+    inbox_fresh();
+    render(1000);
+    t_(true, MID_X, 20, 1000);
+    CHECK(!U.bar && !U.edge);
+    t_(false, MID_X, 200, 1100);
+    CHECK(U.nav.depth == 1 && top()->view == POD_V_CALM);
+    t_(true, MID_X, 610, 2000);   // above the bottom zone
+    CHECK(!U.edge);
+    t_(false, MID_X, 400, 2100);
+    CHECK(U.nav.depth == 1);
+    t_(true, 300, 650, 3000);   // mostly sideways
+    t_(false, 460, 560, 3100);
+    CHECK(U.nav.depth == 1);
+    t_(true, MID_X, 650, 4000);
+    CHECK(!U.bar && U.edge);
+    t_(false, MID_X, 570, 4100);
+    CHECK(U.nav.depth == 2 && top()->view == POD_V_TALK_LIST);
+    render(4200);
+    t_(true, MID_X, 650, 5000);   // Talk's own bottom: its list
+    CHECK(!U.edge);
+    t_(false, MID_X, 560, 5100);
+    CHECK(U.nav.depth == 2);
+    t_(true, MID_X, 20, 6000);
+    CHECK(U.bar && !U.edge);
+    t_(false, MID_X, 79 + 20, 6100);   // 79 px: not yet
+    CHECK(U.nav.depth == 2);
+    t_(true, MID_X, 20, 7000);
+    t_(false, MID_X, 100, 7100);
+    CHECK(U.nav.depth == 1 && top()->view == POD_V_CALM);
+    // Listening: its swipe down ends it at the Inbox, the voice aborted
+    act(POD_A_NEEDS_TALK, 0);
+    act(POD_A_TALK_TO, 1);
+    render(8000);
+    t_(true, MID_X, 20, 8000);
+    CHECK(U.bar && !U.edge);
+    pod_out_t o = t_(false, MID_X, 130, 8100);
+    CHECK(o.fx == POD_FX_VOICE_ABORT && !strcmp(o.agent, "a2") && !U.nav.listen.on && U.nav.depth == 1);
+    // A page: no top edge; the bottom zone's swipe up sets it aside for Talk's list
+    feed(1, (ht_need_t[]){C2}, 9000);
+    CHECK(!pod_ui_needs_take(&U, 9000) && pod_ui_card_up(&U));
+    render(9000);
+    t_(true, MID_X, 20, 10000);
+    CHECK(!U.bar && !U.edge);
+    t_(false, MID_X, 200, 10100);
+    CHECK(pod_ui_card_up(&U) && U.nav.depth == 1);
+    t_(true, MID_X, 650, 11000);
+    CHECK(!U.bar && U.edge);
+    t_(false, MID_X, 560, 11100);
+    CHECK(!pod_ui_card_up(&U) && U.nav.depth == 2 && top()->view == POD_V_TALK_LIST);
+    CHECK(ht_needs_waiting(&U.model.needs, NULL) == 1);   // its row still waits: the band counts it
+    pod_model_random(NULL);
+}
+
+// The Inbox's root is its pages while a row waits (D2), else the calm screen. A row shows there once nothing stands in its way,
+// whether it may take the screen or not, the quiet after a touch or not; the page the person is on stays put under a new row; the
+// calm screen the pages give way to is drawn afresh (D3). A row that may take the screen takes it from Talk's lists, after the quiet,
+// and the stack pops to the root; never over listening.
+static void inbox_root_shows_pages(void) {
+    inbox_fresh();
+    CHECK(U.nav.calm == POD_CALM_STANDBY);
+    U.touched = true;
+    U.last_touch_ms = 1000;
+    CHECK(!feed(1, (ht_need_t[]){C2}, 1000) && !pod_ui_card_up(&U));   // the frame alone opens nothing
+    CHECK(!pod_ui_needs_take(&U, 1000) && pod_ui_card_up(&U) && !strcmp(page_id(), "c2") && U.nav.depth == 1);
+    feed(2, (ht_need_t[]){C3, C2}, 2000);
+    CHECK(pod_ui_card_up(&U) && !strcmp(page_id(), "c2"));
+    CHECK(!pod_ui_needs_take(&U, 5000) && !strcmp(page_id(), "c2"));
+    feed(0, NULL, 6000);
+    CHECK(!pod_ui_card_up(&U) && top()->view == POD_V_CALM && U.nav.calm != POD_CALM_STANDBY);
+    // A finger on the glass holds it back to its lift
+    t_(true, MID_X, 300, 7000);
+    feed(1, (ht_need_t[]){C2}, 7000);
+    CHECK(!pod_ui_needs_take(&U, 7000) && !pod_ui_card_up(&U));
+    t_(false, MID_X, 300, 7050);
+    CHECK(pod_ui_card_up(&U) && !strcmp(page_id(), "c2"));
+    // From Talk's list: the quiet, then the root
+    feed(0, NULL, 8000);
+    act(POD_A_NEEDS_TALK, 0);
+    U.last_touch_ms = 8000;
+    feed(1, (ht_need_t[]){C1}, 8000);
+    CHECK(!pod_ui_needs_take(&U, 9999) && !pod_ui_card_up(&U) && top()->view == POD_V_TALK_LIST);
+    CHECK(pod_ui_needs_take(&U, 10000) && pod_ui_card_up(&U) && !strcmp(page_id(), "c1") && U.nav.depth == 1);
+    // Listening holds it back, the quiet long over
+    inbox_fresh();
+    act(POD_A_NEEDS_TALK, 0);
+    act(POD_A_TALK_TO, 1);
+    feed(1, (ht_need_t[]){C1}, 1000);
+    CHECK(!pod_ui_needs_take(&U, 9000) && !pod_ui_card_up(&U) && U.nav.listen.on && U.nav.depth == 2);
+    pod_model_random(NULL);
+}
+
+// The host's moves have no screen in the Inbox mode: a focus and an app the Mac brings forward move nothing on a list or a page. A
+// pane row's open asks the Mac for the agent and its page stays (no room to show). A link drop ends at the root, listening with it.
+static void inbox_host_moves_nothing(void) {
+    static pod_nav_t n0;
+    static const pod_app_t apps[2] = {{"harness", "Harness", 4, 0, 0}, {"codex", "ChatGPT", 2, 0, 0}};
+    inbox_fresh();
+    act(POD_A_NEEDS_TALK, 0);
+    act(POD_A_TABS_LIST, 0);
+    memcpy(&n0, &U.nav, sizeof n0);
+    pod_ui_focus(&U, "a1", 10000);
+    pod_ui_apps(&U, apps, 2, "codex", 10000);
+    pod_ui_focus(&U, "a1", 10100);
+    CHECK(!memcmp(&U.nav, &n0, sizeof n0) && !U.pending_focus[0]);
+    inbox_fresh();
+    ht_need_t p = need_("p1", "a3", HT_NEED_PANE, 0, true);
+    feed(1, &p, 1000);
+    CHECK(pod_ui_needs_take(&U, 1000) && !strcmp(page_id(), "p1"));
+    pod_ui_focus(&U, "a1", 1500);
+    CHECK(pod_ui_card_up(&U) && U.nav.depth == 1);
+    render(2000);
+    pod_out_t o = tap_(360, LETTER_Y, 2000);
+    CHECK(o.fx == POD_FX_AGENT_OPEN && !strcmp(o.agent, "a3"));
+    CHECK(pod_ui_card_up(&U) && !strcmp(page_id(), "p1") && U.nav.depth == 1);
+    // The link drops from Tabs' list, and from listening
+    inbox_fresh();
+    act(POD_A_NEEDS_TALK, 0);
+    act(POD_A_TABS_LIST, 0);
+    pod_ui_link(&U, false);
+    CHECK(U.nav.depth == 1 && top()->view == POD_V_CALM);
+    pod_ui_link(&U, true);
+    act(POD_A_NEEDS_TALK, 0);
+    act(POD_A_TALK_TO, 1);
+    pod_ui_link(&U, false);
+    CHECK(U.nav.depth == 1 && !U.nav.listen.on);
     pod_model_random(NULL);
 }
 
@@ -4276,6 +4407,9 @@ int main(void) {
     band_recap_bubble_talks();
     inbox_wakes_for_what_it_draws();
     inbox_lists_scroll();
+    inbox_edge_zones();
+    inbox_root_shows_pages();
+    inbox_host_moves_nothing();
     printf("test_ph_glue: %d checks ok\n", checks);
     return 0;
 }
