@@ -279,6 +279,13 @@ class TerminalPanel extends StatefulWidget {
     this.mediaDownloader,
   });
 
+  /// How many panes' bands ([_ControlBanner]) are on screen. The window's
+  /// corner yields to them (`AgentAlertBanners`): Add Phone's card stood over
+  /// a lone pane's band, and a click on its Take control landed on the card
+  /// (#5035). A band waits on a press; the card can wait for the band.
+  static ValueListenable<int> get bandsOnScreen => _bandsOnScreen;
+  static final _bandsOnScreen = ValueNotifier<int>(0);
+
   @override
   State<TerminalPanel> createState() => _TerminalPanelState();
 }
@@ -4061,7 +4068,9 @@ class _ControlBanner extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => _BandOnScreen(child: _band(context));
+
+  Widget _band(BuildContext context) {
     grid.AppTheme.watch(context);
     // A notice that failed is red; everything else on this strip is the amber
     // of "paused, and you can do something about it".
@@ -4235,6 +4244,48 @@ class _ControlBanner extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Counts its band in [TerminalPanel.bandsOnScreen] while it is on screen: a
+/// tab behind or a pane zoomed past is kept mounted offstage with its tickers
+/// off, and a band there covers nothing.
+class _BandOnScreen extends StatefulWidget {
+  const _BandOnScreen({required this.child});
+
+  final Widget child;
+
+  @override
+  State<_BandOnScreen> createState() => _BandOnScreenState();
+}
+
+class _BandOnScreenState extends State<_BandOnScreen> {
+  bool _counted = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _count(TickerMode.valuesOf(context).enabled);
+  }
+
+  @override
+  void dispose() {
+    _count(false);
+    super.dispose();
+  }
+
+  /// After the frame, so the corner yields on the next one: the count's
+  /// listeners rebuild, which a build or an unmount may not cause.
+  void _count(bool onScreen) {
+    if (onScreen == _counted) return;
+    _counted = onScreen;
+    final change = onScreen ? 1 : -1;
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => TerminalPanel._bandsOnScreen.value += change,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }
 
 /// `Take control ⏎` — the action with its key drawn on it, in the button's own

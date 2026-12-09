@@ -1,6 +1,5 @@
 library;
 
-
 import 'package:harness/shared/theme/app_icons.dart';
 import 'package:flutter/material.dart';
 
@@ -11,6 +10,7 @@ import '../shared/theme/app_type.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
 import 'engine_identity.dart';
+import 'terminal_panel.dart';
 
 /// The banners an agent's news appears in, stacked in the window's top-right.
 ///
@@ -33,7 +33,9 @@ class AgentAlertBanners extends StatelessWidget {
 
   /// Under the banners, in the same corner and on the same terms: what else
   /// the window offers without blocking the work — Add Phone's card
-  /// (`phone_offer_card.dart`).
+  /// (`phone_offer_card.dart`). Away while a pane's band is on screen
+  /// ([TerminalPanel.bandsOnScreen]): in this corner it covered a lone pane's
+  /// band, and a click on Take control landed on the card (#5035).
   final Widget? footer;
 
   /// How far below the corner the [footer] starts when no banner is above it:
@@ -52,9 +54,15 @@ class AgentAlertBanners extends StatelessWidget {
       top: 12,
       right: 12,
       child: ListenableBuilder(
-        listenable: notifier.agentAlerts,
+        listenable: Listenable.merge([
+          notifier.agentAlerts,
+          TerminalPanel.bandsOnScreen,
+        ]),
         builder: (context, _) {
           final alerts = notifier.agentAlerts.alerts;
+          final footer = TerminalPanel.bandsOnScreen.value > 0
+              ? null
+              : this.footer;
           if (alerts.isEmpty && footer == null) return const SizedBox.shrink();
           return Column(
             mainAxisSize: MainAxisSize.min,

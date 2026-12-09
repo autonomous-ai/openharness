@@ -527,6 +527,14 @@ the focused pane is scrolled into view, so its bottom stays above the footer; a
 tab does so when it is first shown, and when it is shown again at another window
 size.
 
+**The window's corner** (`AgentAlertBanners`) — an agent's banners stand in
+the window's top-right, and Add Phone's card (`PhoneOfferCard`) under them,
+below the top-right pane's header. The card stays away while a pane's band
+(Take control, a notice's way out) is on screen and comes back when the band
+goes: the band waits on a press, the card can wait. A band on a tab behind or
+in a pane hidden by zoom does not count. `test/attach_intent_test.dart`
+presses Take control with the card offered.
+
 **Old Team Account** (`widgets/old_team_account.dart`) — the one task dialog
 the app opens by itself: once a launch, as the workspace opens on a computer
 whose old Harness Team account is still there. One line, "An old Harness Team
