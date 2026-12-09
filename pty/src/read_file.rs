@@ -130,6 +130,11 @@ pub fn inside(folder: &str, path: &str) -> bool {
         && path[folder.len()] == b'\\'
 }
 
+/// [inside] for paths as typed, A-Z folded.
+pub fn typed_inside(_folder: &str, _path: &str) -> bool {
+    unimplemented!()
+}
+
 #[cfg(windows)]
 pub use windows::run;
 
@@ -457,28 +462,40 @@ mod tests {
 
     #[test]
     fn inside_needs_the_folder_and_a_separator() {
-        assert!(inside(r"C:\Temp", r"C:\Temp\a"));
-        // GetFullPathNameW keeps a trailing separator TEMP was given with.
-        assert!(inside(r"C:\Temp\", r"C:\Temp\a"));
-        assert!(inside(r"\\srv\share\T", r"\\srv\share\T\x"));
-        assert!(!inside(r"C:\Temp", r"C:\Temp"));
-        assert!(!inside(r"C:\Temp", r"C:\Temp\"));
-        assert!(!inside(r"C:\Temp", r"C:\Te"));
-        assert!(!inside(r"C:\Temp", r"C:\Temp2\note.md"));
-        // A folder with no name holds nothing, a share's path included.
-        assert!(!inside("", r"\\srv\share\x"));
-        assert!(!inside(r"\", r"\\srv\share\x"));
+        for inside in [inside, typed_inside] {
+            assert!(inside(r"C:\Temp", r"C:\Temp\a"));
+            // GetFullPathNameW keeps a trailing separator TEMP was given with.
+            assert!(inside(r"C:\Temp\", r"C:\Temp\a"));
+            assert!(inside(r"\\srv\share\T", r"\\srv\share\T\x"));
+            assert!(!inside(r"C:\Temp", r"C:\Temp"));
+            assert!(!inside(r"C:\Temp", r"C:\Temp\"));
+            assert!(!inside(r"C:\Temp", r"C:\Te"));
+            assert!(!inside(r"C:\Temp", r"C:\Temp2\note.md"));
+            // A folder with no name holds nothing, a share's path included.
+            assert!(!inside("", r"\\srv\share\x"));
+            assert!(!inside(r"\", r"\\srv\share\x"));
+        }
+    }
+
+    /// Final paths are the names as the disk keeps them, so they are compared as they are: in a
+    /// folder whose names have case, `temp` beside `Temp` is another folder.
+    #[test]
+    fn inside_compares_final_paths_exactly() {
+        assert!(inside(r"C:\Users\ken\Temp", r"C:\Users\ken\Temp\note.md"));
+        assert!(!inside(r"C:\Users\ken\Temp", r"C:\Users\ken\temp\note.md"));
+        assert!(!inside(r"C:\Users\ken\Temp", r"c:\Users\ken\Temp\note.md"));
+        assert!(!inside(r"C:\Users\Đức\Temp", r"C:\Users\đức\Temp\x"));
     }
 
     #[test]
-    fn inside_folds_a_to_z_and_nothing_else() {
-        assert!(inside(
+    fn typed_inside_folds_a_to_z_and_nothing_else() {
+        assert!(typed_inside(
             r"C:\Users\RUNNERADMIN\AppData\Local\Temp",
             r"c:\users\runneradmin\appdata\local\temp\note.md"
         ));
         // NTFS keeps the Kelvin sign apart from k: a folder named with it is another folder.
-        assert!(!inside(r"C:\Users\ken\Temp", "C:\\Users\\\u{212A}en\\Temp\\note.md"));
-        assert!(!inside(r"C:\Users\Đức\Temp", r"C:\Users\đức\Temp\x"));
+        assert!(!typed_inside(r"C:\Users\ken\Temp", "C:\\Users\\\u{212A}en\\Temp\\note.md"));
+        assert!(!typed_inside(r"C:\Users\Đức\Temp", r"C:\Users\đức\Temp\x"));
     }
 
     #[test]
