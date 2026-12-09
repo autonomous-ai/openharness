@@ -182,7 +182,6 @@
   "lib/sgrCarry.ts": {"statements": 0, "branches": 4, "functions": 0, "lines": 0},
   "lib/sleepAware.ts": {"statements": 0, "branches": 1, "functions": 0, "lines": 0},
   "lib/slimForRelay.ts": {"statements": 0, "branches": 1, "functions": 0, "lines": 0},
-  "lib/spreadNotice.ts": {"statements": 1, "branches": 1, "functions": 0, "lines": 0},
   "lib/sqliteAvailability.ts": {"statements": 0, "branches": 1, "functions": 0, "lines": 0},
   "lib/sqliteBuiltin.ts": {"statements": 7, "branches": 4, "functions": 0, "lines": 4},
   "lib/sqlitePage.ts": {"statements": 2, "branches": 2, "functions": 0, "lines": 0},
