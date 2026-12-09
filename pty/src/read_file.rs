@@ -40,36 +40,81 @@ pub enum Answer {
 impl Answer {
     /// The answer as one JSON line, its keys in the spec's order (`refused` first).
     pub fn line(&self) -> String {
-        unimplemented!()
+        let line = match self {
+            Answer::Size(size) => Line::Size { size: *size },
+            Answer::Refused { why, folder } => {
+                Line::Refused { refused: *why, folder: folder.as_deref() }
+            }
+            Answer::Missing(code) => Line::Missing { refused: "missing", code: error_name(*code) },
+        };
+        // Strings and numbers alone, which always serialize.
+        serde_json::to_string(&line).expect("an answer serializes") + "\n"
     }
+}
+
+/// [Answer] as JSON: a struct keeps its fields' order, where `serde_json::json!` sorts the keys.
+#[derive(Serialize)]
+#[serde(untagged)]
+enum Line<'a> {
+    Size {
+        size: u64,
+    },
+    Refused {
+        refused: Why,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        folder: Option<&'a str>,
+    },
+    Missing {
+        refused: &'static str,
+        code: String,
+    },
 }
 
 /// The name of a Windows error code, as the CLI's copy shows it (`ERROR_SHARING_VIOLATION`); its
 /// number for one not named here.
 pub fn error_name(code: u32) -> String {
-    let _ = code;
-    unimplemented!()
+    let name = match code {
+        2 => "ERROR_FILE_NOT_FOUND",
+        3 => "ERROR_PATH_NOT_FOUND",
+        5 => "ERROR_ACCESS_DENIED",
+        32 => "ERROR_SHARING_VIOLATION",
+        33 => "ERROR_LOCK_VIOLATION",
+        123 => "ERROR_INVALID_NAME",
+        1920 => "ERROR_CANT_ACCESS_FILE",
+        1921 => "ERROR_CANT_RESOLVE_FILENAME",
+        _ => return code.to_string(),
+    };
+    name.to_owned()
 }
 
 /// Whether `path` is absolute as Windows reads it: a drive and a separator (`C:\`, `C:/`), or two
 /// separators. `C:x` and `\x` lean on the working folder or its drive, so they are not.
 pub fn windows_absolute(path: &str) -> bool {
-    let _ = path;
-    unimplemented!()
+    let path = path.as_bytes();
+    let separator = |at: usize| matches!(path.get(at), Some(b'\\' | b'/'));
+    let drive = path.first().is_some_and(u8::is_ascii_alphabetic) && path.get(1) == Some(&b':');
+    (drive && separator(2)) || (separator(0) && separator(1))
 }
 
 /// Whether `path` starts in a device or raw namespace (`\\.\`, `\\?\`, `\??\`, with either
 /// separator), where Windows takes the name as given: no file in the folder is named so.
 pub fn namespaced(path: &str) -> bool {
-    let _ = path;
-    unimplemented!()
+    let path = path.replace('/', r"\");
+    [r"\\.\", r"\\?\", r"\??\"].iter().any(|prefix| path.starts_with(prefix))
 }
 
 /// Whether `path` is inside `folder`, both named in full: the folder (its trailing separators
-/// dropped) and a separator begin the path, and a name follows.
+/// dropped) and a separator begin the path, and a name follows. Windows names have no case for
+/// A-Z, so those are folded, and nothing else: a wider folding (Unicode's takes the Kelvin sign
+/// for `k`, which NTFS keeps apart) would take a folder beside the temporary one for it. A folder
+/// with no name holds nothing.
 pub fn inside(folder: &str, path: &str) -> bool {
-    let _ = (folder, path);
-    unimplemented!()
+    let folder = folder.trim_end_matches('\\').as_bytes();
+    let path = path.as_bytes();
+    !folder.is_empty()
+        && path.len() > folder.len() + 1
+        && path[..folder.len()].eq_ignore_ascii_case(folder)
+        && path[folder.len()] == b'\\'
 }
 
 #[cfg(test)]
