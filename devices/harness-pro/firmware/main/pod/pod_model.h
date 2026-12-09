@@ -317,7 +317,8 @@ int pod_model_take_reads(pod_model_t *, pod_read_out_t out[], int max);
 // ---- the Needs mode ----
 // True on a change, which bumps the revision.
 bool pod_model_mode(pod_model_t *, pod_mode_t);
-// A `clock` frame: epoch_s true at now_ms; offset_min clamped to -720..840 (the wire's range).
+// A `clock` frame: epoch_s true at now_ms. offset_min must be -720..840, the wire's range: the cable drops a frame
+// outside it whole.
 void pod_model_wall(pod_model_t *, uint32_t epoch_s, int offset_min, bool h24, uint32_t now_ms);
 // A `recents` frame: the whole list, replaced; n clamped to 0..POD_TALKED_MAX (NULL rows: none). A field with no NUL
 // within its size: a name or an engine is cut on a whole character, an app reads "", and an id drops its row.

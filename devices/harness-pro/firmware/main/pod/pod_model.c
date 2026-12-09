@@ -1096,8 +1096,6 @@ bool pod_model_mode(pod_model_t *m, pod_mode_t mode) {
 }
 
 void pod_model_wall(pod_model_t *m, uint32_t epoch_s, int offset_min, bool h24, uint32_t now_ms) {
-    if (offset_min < -720) offset_min = -720;
-    if (offset_min > 840) offset_min = 840;
     m->wall = (pod_wall_t){.set = true, .h24 = h24, .epoch_s = epoch_s, .at_ms = now_ms, .offset_min = (int16_t)offset_min};
     m->revision++;
 }
