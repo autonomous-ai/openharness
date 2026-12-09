@@ -665,6 +665,7 @@ void main() {
       expect(panel(tester).sharedGuest, isTrue);
       expect(panel(tester).readOnly, isFalse);
       expect(panel(tester).session.acceptsInput, isTrue);
+      expect(find.text('View only'), findsNothing);
 
       await tester.tapAt(tester.getCenter(find.byType(TerminalPanel)));
       await tester.pump();
@@ -712,6 +713,7 @@ void main() {
       expect(daemon.opens(1).single.containsKey('takeover'), isFalse);
       expect(panel(tester).readOnly, isTrue);
       expect(panel(tester).sharedGuest, isFalse);
+      expect(find.text('View only'), findsOneWidget);
       await finish(tester);
     });
 
