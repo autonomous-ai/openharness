@@ -58,6 +58,9 @@ max_talk_do_t max_talk_tick(max_talk_t *t, const max_voice_t *v, uint32_t now_ms
 void max_talk_result(max_talk_t *t, bool voice_was_open, bool ok, const char *text, uint32_t now_ms);
 void max_talk_notice(max_talk_t *t, const char *text, uint32_t now_ms);   // pro_app_notice
 void max_talk_link_lost(max_talk_t *t);
+// Talk taken down under the person, not by its voice (a Reply whose row went with needs off): idle at once, so no tap
+// sends it; the voice it leaves open is the next max_talk_tick's orphan. Counted in no heartbeat number.
+void max_talk_drop(max_talk_t *t);
 uint32_t max_talk_clock_s(const max_talk_t *t, uint32_t now_ms);
 unsigned max_talk_bar(const max_talk_t *t, int i);                  // 0..4; i 0 = the newest sample
 const char *max_talk_notice_now(const max_talk_t *t, uint32_t now_ms);   // NULL when none, or after its 3 s
