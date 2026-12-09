@@ -64,6 +64,18 @@ class PhoneDesk {
   /// units like [String.length].
   static const int nameMaxLength = 80;
 
+  /// What a person is told when a tab already holds [deskMaxPanes] harnesses —
+  /// the desktop's words. The desk ignores a `pane.add` past the cap, so a
+  /// harness the phone added anyway would show and then vanish unexplained.
+  static const String tabFullText =
+      'This tab holds $deskMaxPanes harnesses. Close one, then try again.';
+
+  /// What New Harness is told before it makes anything for a full tab — the
+  /// desktop's pre-creation words: nothing exists yet to close, so it points
+  /// to a new tab instead.
+  static const String tabFullForNewText =
+      'This tab is full. Open a new tab to start a harness.';
+
   final DeskSyncState _state = DeskSyncState();
   Timer? _retry;
   Timer? _poll;
@@ -242,13 +254,16 @@ class PhoneDesk {
   /// becomes everyone's tab once its first harness is in it. It travels with
   /// the request rather than being armed here, so only the agent asked for
   /// from that `+` gets the tab — never a fork or a form opened later.
-  void adopt(
+  ///
+  /// Returns [tabFullText] when the tab already holds [deskMaxPanes]: the
+  /// agent exists but joins no tab, and the caller says so.
+  String? adopt(
     AgentRef agent, {
     String? name,
     String? tabId,
     bool newTab = false,
   }) {
-    if (!_state.enabled) return;
+    if (!_state.enabled) return null;
     final wanted = newTab || _newTabForNextAgent;
     final wantedName = _newTabName;
     _newTabForNextAgent = false;
@@ -259,24 +274,40 @@ class PhoneDesk {
     );
     if (wanted) {
       createTabFor(agent, name: wantedName ?? name);
-      return;
+      return null;
     }
+    final (:tab, :picked) = _adoptingTab(tabId);
+    if (tab == null) return null;
+    // Before the write, so the notice it makes already has the phone in the tab.
+    if (picked) _activeTabId = tab.id;
+    return _add(tab, pane);
+  }
+
+  /// [tabFullForNewText] when a harness asked for now would join a full tab
+  /// ([adopt] with the same [tabId] and [newTab]), for New Harness to refuse
+  /// before anything is made — the desktop's rule. Changes nothing.
+  String? refusalForNewAgent({String? tabId, bool newTab = false}) {
+    if (!_state.enabled || newTab || _newTabForNextAgent) return null;
+    final tab = _adoptingTab(tabId).tab;
+    return tab != null && tab.panes.length >= deskMaxPanes
+        ? tabFullForNewText
+        : null;
+  }
+
+  /// The tab [adopt] puts an agent in: the one picked, when it is still on the
+  /// desk, else the one the phone is in.
+  ({DeskTab? tab, bool picked}) _adoptingTab(String? tabId) {
     final picked = tabId == null
         ? null
         : _state.synced.where((t) => t.id == tabId).firstOrNull;
+    if (picked != null) return (tab: picked, picked: true);
     final active = _activeTabId;
-    final tab =
-        picked ??
-        (active == null
-            ? null
-            : _state.synced.where((t) => t.id == active).firstOrNull);
-    if (tab == null) return;
-    // Before the write, so the notice it makes already has the phone in the tab.
-    if (picked != null) _activeTabId = picked.id;
-    if (tab.panes.contains(pane)) return;
-    _queue([
-      {'op': 'pane.add', 'tabId': tab.id, ...pane.toJson()},
-    ]);
+    return (
+      tab: active == null
+          ? null
+          : _state.synced.where((t) => t.id == active).firstOrNull,
+      picked: false,
+    );
   }
 
   /// A new tab holding [agent] alone, and the phone is in it from here.
@@ -362,18 +393,26 @@ class PhoneDesk {
   /// An agent that already exists joins a tab the person picked — which need
   /// not be the tab the phone is in. Silent where the tab has it already: the
   /// panel offers agents a tab lacks, but the desk can have moved underneath.
-  void addToTab(String tabId, AgentRef agent) {
-    if (!_state.enabled) return;
+  /// Returns [tabFullText] for a tab that holds [deskMaxPanes] already.
+  String? addToTab(String tabId, AgentRef agent) {
+    if (!_state.enabled) return null;
     final tab = _state.synced.where((t) => t.id == tabId).firstOrNull;
-    if (tab == null) return;
-    final pane = DeskPaneRef(
-      machineId: agent.machineId,
-      agentId: agent.agentId,
+    if (tab == null) return null;
+    return _add(
+      tab,
+      DeskPaneRef(machineId: agent.machineId, agentId: agent.agentId),
     );
-    if (tab.panes.contains(pane)) return;
+  }
+
+  /// [pane] into [tab], unless it is there already, or the tab is full: then
+  /// nothing is sent and the refusal is returned.
+  String? _add(DeskTab tab, DeskPaneRef pane) {
+    if (tab.panes.contains(pane)) return null;
+    if (tab.panes.length >= deskMaxPanes) return tabFullText;
     _queue([
-      {'op': 'pane.add', 'tabId': tabId, ...pane.toJson()},
+      {'op': 'pane.add', 'tabId': tab.id, ...pane.toJson()},
     ]);
+    return null;
   }
 
   /// The next agent made on this phone opens a TAB of its own instead of

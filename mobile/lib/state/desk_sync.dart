@@ -15,6 +15,13 @@ library;
 
 import 'dart:math';
 
+/// The panes one tab holds on the desk: the backend's `DESK_MAX_PANES`, which
+/// ignores a pane added past it. The phone refuses a 21st itself and says so
+/// (`PhoneDesk.tabFullText`), and its replay adds none past it either. Tabs read
+/// from the desk may hold more (another surface, a later backend); the phone
+/// keeps every one of those.
+const int deskMaxPanes = 20;
+
 class DeskPaneRef {
   const DeskPaneRef({required this.machineId, required this.agentId});
   final String machineId;
@@ -278,6 +285,7 @@ List<DeskTab> applyDeskOps(List<DeskTab> tabs, List<Map<String, dynamic>> ops) {
         if (i < 0) break;
         final pane = DeskPaneRef.fromJson(op);
         if (pane == null || next[i].panes.contains(pane)) break;
+        if (next[i].panes.length >= deskMaxPanes) break;
         next[i].panes.insert(clamp(op['index'], next[i].panes.length), pane);
       case 'pane.remove':
         final i = at(op['tabId'] as String);

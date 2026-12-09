@@ -1724,7 +1724,7 @@ class AppNotifier extends ChangeNotifier {
     if (entry is! ClosedAgent) return false;
     final target = swarms.where((s) => s.id == entry.swarmId).firstOrNull;
     return target == null ||
-        target.panes.length < maxPanes ||
+        harnessRoom(target) > 0 ||
         target.panes.any(
           (p) => p.machineId == entry.machineId && p.agentId == entry.agentId,
         );
@@ -1734,7 +1734,12 @@ class AppNotifier extends ChangeNotifier {
     if (_disposed) return false;
     if (saved.kind == 'devices' && !devicesEnabled) return false;
     final target = swarms.where((swarm) => swarm.id == saved.id).firstOrNull;
-    if (target == null) return true;
+    // A new tab takes what the desk keeps of it: past that, the rest would be
+    // gone at the desk's next reply.
+    if (target == null) {
+      return saved.panes.where((pane) => pane.agentId != null).length <=
+          harnessRoom(null);
+    }
     final present = {
       for (final pane in target.panes) (pane.machineId, pane.agentId),
     };
@@ -1743,7 +1748,10 @@ class AppNotifier extends ChangeNotifier {
         if (!present.contains((pane.machineId, pane.agentId)))
           (pane.machineId, pane.agentId),
     };
-    return target.panes.length + missing.length <= maxPanes;
+    // Every view must fit, its harnesses within what the desk keeps too: a
+    // partial reopen would leave the rest with no way back.
+    return target.panes.length + missing.length <= maxPanes &&
+        missing.where((pane) => pane.$2 != null).length <= harnessRoom(target);
   }
 
   void _rememberClosed(ClosedWork entry) {
@@ -1999,13 +2007,11 @@ class AppNotifier extends ChangeNotifier {
           machine != null &&
           machine.agents.any((agent) => agent.id == add.agentId);
       final target = swarms.where((s) => s.id == add.deskTabId).firstOrNull;
-      // The desk holds 9 harnesses a tab (`DESK_MAX_PANES`); the rest of a
+      // The desk holds [deskMaxPanes] harnesses a tab; the rest of a
       // shared tab is listed under People. Counted as [assignAgentToPane]
       // counts, so placement asks only for what it takes, and never sets an
       // error nobody asked for (final review of 1c, M1).
-      final full =
-          target != null &&
-          (deskTabFull(target) || target.panes.length >= maxPanes);
+      final full = target != null && harnessRoom(target) == 0;
       if (!known || target == null || full) {
         // Not placed, so not seen: tried again at the next inventory change
         // (or roster read), once the grant has reached this window or a pane
@@ -2058,15 +2064,36 @@ class AppNotifier extends ChangeNotifier {
     }
   }
 
-  /// Whether a shared desk tab holds all the harnesses the desk keeps a tab
-  /// (`DESK_MAX_PANES`, [PaneLayoutStore.maxPanes]). The desk counts harness
-  /// panes only (a viewer or an empty tile is not on it), so placement, a
-  /// person's add and a move all count the same way (final review of 1c, M1).
-  /// An unshared tab is held to [maxPanes] alone, as before.
+  /// Whether the desk keeps [swarm]'s harnesses: a shared tab, or any tab the
+  /// desk tracks while this window has joined it. The desk drops a
+  /// `pane.add` past [deskMaxPanes] without a word, so such a tab is held to
+  /// that here. Signed out, a tab is held to [maxPanes] alone.
+  bool _deskHolds(Swarm swarm) =>
+      sharedTabs.isShared(swarm.id) || (_desk.enabled && _deskTracks(swarm));
+
+  /// Whether a tab the desk keeps holds all the harnesses the desk keeps a
+  /// tab ([deskMaxPanes]). The desk counts harness panes only (a viewer or an
+  /// empty tile is not on it), so placement, a person's add and a move all
+  /// count the same way (final review of 1c, M1).
   bool deskTabFull(Swarm swarm) =>
-      sharedTabs.isShared(swarm.id) &&
-      swarm.panes.where((p) => p.agentId != null).length >=
-          PaneLayoutStore.maxPanes;
+      _deskHolds(swarm) &&
+      swarm.panes.where((p) => p.agentId != null).length >= deskMaxPanes;
+
+  /// How many more harnesses [tab] takes: its tiles up to [maxPanes] and,
+  /// where the desk keeps it, its harnesses up to [deskMaxPanes]. A new tab
+  /// ([tab] null) takes [deskMaxPanes] while the desk is joined. Every path
+  /// that places a harness asks this, so none places one the desk would drop.
+  int harnessRoom(Swarm? tab) {
+    if (tab == null) return _desk.enabled ? deskMaxPanes : maxPanes;
+    final tiles = maxPanes - tab.panes.length;
+    final room = _deskHolds(tab)
+        ? min(
+            tiles,
+            deskMaxPanes - tab.panes.where((p) => p.agentId != null).length,
+          )
+        : tiles;
+    return room < 0 ? 0 : room;
+  }
 
   static bool _sameSeen(
     Map<String, Set<String>> a,
@@ -4020,7 +4047,7 @@ class AppNotifier extends ChangeNotifier {
   }
 
   PaneSplitRequest? preparePaneSplit(PaneResizeAxis axis, {int? paneId}) {
-    if (zoomedPaneId != null || panes.length >= maxPanes) return null;
+    if (zoomedPaneId != null || harnessRoom(activeSwarm) == 0) return null;
     final targetId = paneId ?? focusedPaneId;
     final before = activeSwarm.arranged;
     final minimum = activeSwarm.arrangedMinimum;
@@ -14055,7 +14082,7 @@ class AppNotifier extends ChangeNotifier {
     if (revealAgentView(machineId, agentId)) return;
     if (activeSwarm.isUtility ||
         activeSwarm.isOrchestrator ||
-        activeSwarm.panes.length >= maxPanes) {
+        harnessRoom(activeSwarm) == 0) {
       newSwarm();
     }
     await addAgentToSwarm(machineId, agentId, swarmId: activeSwarmId);
@@ -15319,7 +15346,7 @@ class AppNotifier extends ChangeNotifier {
     if (placement != null && (target.isUtility || target.isOrchestrator)) {
       return 'Open a new tab to add a harness.';
     }
-    if (target.panes.length >= maxPanes) {
+    if (harnessRoom(target) == 0) {
       return 'This tab is full. Open a new tab to start a harness.';
     }
     return null;
@@ -17836,11 +17863,11 @@ class AppNotifier extends ChangeNotifier {
     if (target == null || !swarms.contains(target)) {
       notice =
           'Fork created. Its original tab closed; use New Pane to open it.';
-    } else if (target.panes.length >= maxPanes && !keepFocus) {
+    } else if (harnessRoom(target) == 0 && !keepFocus) {
       notice =
           'Fork created. Its original tab is full; use New Tab to open it.';
     } else {
-      if (target.panes.length >= maxPanes) {
+      if (harnessRoom(target) == 0) {
         newSwarm(name: fork.name);
         target = activeSwarm;
       }
@@ -17883,7 +17910,7 @@ class AppNotifier extends ChangeNotifier {
     // pane's own menu or by the dial, which shows this tab too. `sourceAgentId`
     // is kept on the wire for a placement that wants the source's tab later.
     assert(sourceAgentId.isEmpty || sourceAgentId != agentId);
-    if (activeSwarm.panes.length >= maxPanes) {
+    if (harnessRoom(activeSwarm) == 0) {
       // Beside the source is the wish; a tab of its own is the honest fallback.
       newSwarm();
     }
@@ -17934,9 +17961,16 @@ class AppNotifier extends ChangeNotifier {
       machineId: machineId,
       child: child,
       now: DateTime.now(),
-      maxPanes: maxPanes,
+      room: harnessRoom,
     );
     if (place == null) return;
+    if (harnessRoom(place.tab) == 0) {
+      // It stays in ⌘O; the person is told why it did not open here.
+      _lastError = _tabFullText(place.tab);
+      _lastErrorRetryable = false;
+      notifyListeners();
+      return;
+    }
     unawaited(
       assignAgentToPane(
         null,
@@ -18159,7 +18193,10 @@ class AppNotifier extends ChangeNotifier {
           );
           if (!hasPane && selectedMachineId == machineId) {
             // A machine coming back is not a gesture: the tile opens, but as a
-            // watcher where the terminal is already somebody's.
+            // watcher where the terminal is already somebody's. A full tab
+            // drops an automatic attach without a word, so it gets a tab of
+            // its own, as a banner's does.
+            if (harnessRoom(activeSwarm) == 0) newSwarm();
             await addAgentToSwarm(
               machineId,
               agentId,
@@ -18487,10 +18524,16 @@ class AppNotifier extends ChangeNotifier {
             )
             .firstOrNull;
     if (existing == null) {
-      await _fromDevice(
-        () =>
-            addAgentToSwarm(machineId, agentId, intent: AttachIntent.automatic),
-      );
+      await _fromDevice(() {
+        // An automatic attach to a full tab is dropped without a word: the
+        // harness gets a tab of its own, as a banner's does.
+        if (harnessRoom(activeSwarm) == 0) newSwarm();
+        return addAgentToSwarm(
+          machineId,
+          agentId,
+          intent: AttachIntent.automatic,
+        );
+      });
       return;
     }
     _fromDevice(() => revealAgentView(machineId, agentId));
@@ -18903,6 +18946,25 @@ class AppNotifier extends ChangeNotifier {
     return changed;
   }
 
+  /// What a person is told when [tab] cannot take [count] more harnesses:
+  /// past the window's own [maxPanes] tiles, or past the desk's
+  /// [deskMaxPanes].
+  String _tabFullText(Swarm tab, [int count = 1]) =>
+      tab.panes.length + count > maxPanes
+      ? 'This tab holds $maxPanes harnesses. Open another tab to add more.'
+      : 'This tab holds $deskMaxPanes harnesses. Close one, then try again.';
+
+  /// Whether [tab] takes [count] more harnesses ([harnessRoom]). When it does
+  /// not, the person is told as for one, and the caller adds none: a picker
+  /// selection is refused whole, never placed in part.
+  bool takesHarnesses(Swarm tab, int count) {
+    if (count <= harnessRoom(tab)) return true;
+    _lastError = _tabFullText(tab, count);
+    _lastErrorRetryable = false;
+    notifyListeners();
+    return false;
+  }
+
   Future<void> assignAgentToPane(
     int? paneId,
     String machineId,
@@ -18992,19 +19054,17 @@ class AppNotifier extends ChangeNotifier {
     if (replaced == null &&
         existing == null &&
         targetPanes.length >= maxPanes) {
-      _lastError =
-          'This tab holds $maxPanes harnesses. Open another tab to add more.';
+      _lastError = _tabFullText(target);
       _lastErrorRetryable = false;
       notifyListeners();
       return;
     }
-    // A shared desk tab holds the desk's 9 harnesses: a 10th would never
-    // reach the desk ([deskTabFull]). Placement asks quietly and tries again
-    // later; a person is told.
+    // A tab the desk keeps holds the desk's [deskMaxPanes] harnesses: one more
+    // would never reach the desk ([deskTabFull]). Placement asks quietly and
+    // tries again later; a person is told.
     if (existing == null && replaced?.agentId == null && deskTabFull(target)) {
       if (intent == AttachIntent.person) {
-        _lastError =
-            'This tab holds ${PaneLayoutStore.maxPanes} harnesses. Close one, then try again.';
+        _lastError = _tabFullText(target);
         _lastErrorRetryable = false;
         notifyListeners();
       }
@@ -19743,9 +19803,7 @@ class AppNotifier extends ChangeNotifier {
     if (twin == null &&
         (target.panes.length >= maxPanes ||
             (pane.agentId != null && deskTabFull(target)))) {
-      final most = target.panes.length >= maxPanes
-          ? maxPanes
-          : PaneLayoutStore.maxPanes;
+      final most = target.panes.length >= maxPanes ? maxPanes : deskMaxPanes;
       _lastError =
           'That tab holds $most harnesses. Close one there to move this in.';
       _lastErrorRetryable = false;
@@ -19962,12 +20020,20 @@ class AppNotifier extends ChangeNotifier {
 
   /// The tab's layout as the desk holds it: the chosen presets and the
   /// arrangements the window keeps (`paneSizes`), tiles as fractions. The
-  /// desk carries at most 16 arrangements; the newest are the ones a hand
-  /// just made, so those are what travel.
+  /// desk keeps them for up to [deskMaxPanes] tiles only (20 harnesses and a
+  /// viewer are 21), so the rest stay this window's and never travel. It
+  /// carries at most 16 arrangements; the newest are the ones a hand just
+  /// made, so those are what travel.
   static DeskLayout _deskLayoutOf(Swarm swarm) {
-    final sizes = swarm.paneSizes.entries.toList();
+    final sizes = [
+      for (final e in swarm.paneSizes.entries)
+        if (e.value.tiles.length <= deskMaxPanes) e,
+    ];
     return DeskLayout(
-      presets: {for (final e in swarm.presets.entries) '${e.key}': e.value.id},
+      presets: {
+        for (final e in swarm.presets.entries)
+          if (e.key <= deskMaxPanes) '${e.key}': e.value.id,
+      },
       sizes: {
         for (final e in sizes.skip((sizes.length - 16).clamp(0, sizes.length)))
           e.key: e.value.toJson(),
@@ -19983,10 +20049,11 @@ class AppNotifier extends ChangeNotifier {
     for (final swarm in swarms) {
       final count = swarm.panes.length;
       // Viewers and drafts are local. Their slots cannot be assigned to the
-      // desk's agent-only pane list. The desk currently accepts up to 9 panes.
+      // desk's agent-only pane list. A tab past the desk's cap (from another
+      // surface) keeps every pane and gets no layout the desk would refuse.
       if (!_deskTracks(swarm) ||
           count < 2 ||
-          count > 9 ||
+          count > deskMaxPanes ||
           swarm.panes.any((pane) => pane.agentId == null)) {
         continue;
       }
@@ -20015,10 +20082,14 @@ class AppNotifier extends ChangeNotifier {
 
   /// The desk's layout for a tab, made this window's: presets the shape
   /// supports, arrangements whose tile count matches their key. Replaces
-  /// what was there — a layout is one thing, not a merge of two.
+  /// what the desk holds of it — a layout is one thing, not a merge of two —
+  /// and keeps this window's own entries past [deskMaxPanes] tiles, which the
+  /// desk never holds ([_deskLayoutOf]).
   static void _applyDeskLayout(Swarm swarm, DeskLayout? layout) {
-    swarm.presets.clear();
-    swarm.paneSizes.clear();
+    swarm.presets.removeWhere((count, _) => count <= deskMaxPanes);
+    swarm.paneSizes.removeWhere(
+      (_, arrangement) => arrangement.tiles.length <= deskMaxPanes,
+    );
     if (layout == null) return;
     for (final e in layout.presets.entries) {
       final count = int.tryParse(e.key);

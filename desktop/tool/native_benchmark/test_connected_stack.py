@@ -4,6 +4,7 @@ Build cli/dist/cli.js first. Set HARNESS_BENCH_NODE and HARNESS_BENCH_TMUX to
 absolute pinned executables, or let this test resolve node/tmux on PATH.
 Failed and successful run receipts are retained in /private/tmp.
 """
+import http.client
 import json
 import os
 from pathlib import Path
@@ -20,13 +21,25 @@ import uuid
 import connected_run
 
 
+class UnixHTTPConnection(http.client.HTTPConnection):
+    """HTTP over the daemon's Unix socket, as the stack and the Desktop app reach it."""
+    def __init__(self, path):
+        super().__init__('localhost', timeout=5)
+        self.unix_path = path
+
+    def connect(self):
+        self.sock = socket.socket(socket.AF_UNIX)
+        self.sock.settimeout(self.timeout)
+        self.sock.connect(self.unix_path)
+
+
 class ConnectedRunnerPreflightTests(unittest.TestCase):
     def test_locked_desktop_never_starts_the_stack_and_retains_rejection(self):
         root = Path('/private/tmp') / ('harness-connected-locked-' + uuid.uuid4().hex)
         args = SimpleNamespace(
             root=root, app=Path('/private/tmp/harness-native-benchmark-not-built/Fixture.app'),
             node=Path('/usr/bin/false'), tmux=Path('/usr/bin/false'),
-            sampler=Path(connected_run.__file__), terminals=1, bundle=None, label='locked-preflight',
+            sampler=Path(connected_run.__file__), terminals=1, per_tab=1, bundle=None, label='locked-preflight',
         )
         with patch.object(connected_run, 'validate_benchmark_bundle'), \
                 patch.object(connected_run, 'console_session_state', return_value={'screenLocked': True}), \
@@ -45,7 +58,7 @@ class ConnectedRunnerPreflightTests(unittest.TestCase):
         args = SimpleNamespace(
             root=root, app=Path('/private/tmp/harness-native-benchmark-not-built/Fixture.app'),
             node=Path('/usr/bin/false'), tmux=Path('/usr/bin/false'),
-            sampler=root / 'missing-sampler', terminals=1, bundle=None, label='preflight',
+            sampler=root / 'missing-sampler', terminals=1, per_tab=1, bundle=None, label='preflight',
         )
         with patch.object(connected_run, 'validate_benchmark_bundle'), \
                 patch.object(connected_run.subprocess, 'Popen') as spawn:
@@ -93,7 +106,8 @@ class ConnectedStackTests(unittest.TestCase):
         path = self.root / name
         deadline = time.monotonic() + 45
         while not path.exists():
-            self.assertIsNone(child.poll(), f'Fixture exited before {name}')
+            if child.poll() is not None:
+                self.fail(f'Fixture exited before {name}: {child.stderr.read()}')
             self.assertLess(time.monotonic(), deadline, f'Waiting for {name}')
             time.sleep(0.05)
         return path
@@ -121,6 +135,15 @@ class ConnectedStackTests(unittest.TestCase):
         stack = json.loads(self.wait_for('stack.json', child).read_text())
         self.assertEqual(len(stack['agents']), 1)
         env = json.loads((self.root / 'environment.json').read_text())
+        # The stack reached its daemon over the private socket, which needs no credential, and that
+        # socket is served by the computer it named and the process it started.
+        self.assertEqual(stack['socket'], str(self.root / 'data' / f'daemon-{stack["port"]}.sock'))
+        status_request = UnixHTTPConnection(stack['socket'])
+        self.addCleanup(status_request.close)
+        status_request.request('GET', '/api/status')
+        status = json.loads(status_request.getresponse().read())
+        self.assertEqual(status['machineId'], env['ADAPTER_COMPUTER_ID'])
+        self.assertEqual(status['corePid'], stack['daemonPid'])
         self.assertNotIn('HARNESS_FIXTURE_SECRET_SENTINEL', env)
         self.assertEqual(env['HOME'], str(self.root / 'home'))
         self.assertEqual(env['CODEX_HOME'], str(self.root / 'codex_home'))
@@ -133,6 +156,17 @@ class ConnectedStackTests(unittest.TestCase):
         self.wait_for('daemon.log', child)
         child.terminate()
         self.assert_stopped(child)
+
+    def test_a_root_too_long_for_the_daemon_socket_is_refused(self):
+        # The daemon opens no socket path over 96 bytes (macOS's 104, less its staging suffix).
+        self.root = self.root.with_name(self.root.name + uuid.uuid4().hex)
+        self.command[2] = '--root=' + str(self.root)
+        child = self.start()
+        child.stdin.close()
+        child.wait(timeout=5)
+        self.assertNotEqual(child.returncode, 0)
+        self.assertIn('socket path', child.stderr.read())
+        self.assertFalse(self.root.exists())
 
     def test_existing_root_is_refused_and_preserved(self):
         self.root.mkdir(mode=0o700)

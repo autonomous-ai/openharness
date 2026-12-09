@@ -50,6 +50,12 @@ const BAD_REQUEST = json(400, '{"error":"BAD_REQUEST"}')
 const NOT_FOUND = json(404, '{"error":"not found"}')
 const VOCABULARY = { vocabulary: '10' }
 const FEEDBACK = '{"id":"12345678-1234-4234-8234-123456789012","answer":"useful"}'
+/** A desk write of [bytes]: the seed of the fullest desk is ~1.43 MB, which the backend takes up to 2 MiB (routes/desk.ts). */
+const deskOps = (bytes: number): string => {
+  const shell = '{"ops":[{"op":"seed","tabs":[],"pad":""}]}'
+  return shell.replace('"pad":""', `"pad":"${'x'.repeat(bytes - shell.length)}"`)
+}
+const FULL_SEED = deskOps(1_500_000)
 
 /** Each route, and its answer on a signed-in computer whose backend says what it was handed. */
 const GOLDEN: Array<[string, string, Asked, Answer]> = [
@@ -59,6 +65,9 @@ const GOLDEN: Array<[string, string, Asked, Answer]> = [
   ['POST', '/api/desk/ops', { body: '{"ops":[]}', local: false }, FORBIDDEN],
   ['POST', '/api/desk/ops', { body: 'nope' }, BAD_JSON_OBJECT],
   ['POST', '/api/desk/ops', { body: 'null' }, echoed('POST', '/api/desk/ops', 'null')],
+  // The fullest desk's seed reaches the backend whole; past the backend's own 2 MiB the door reads no body.
+  ['POST', '/api/desk/ops', { body: FULL_SEED }, echoed('POST', '/api/desk/ops', FULL_SEED)],
+  ['POST', '/api/desk/ops', { body: deskOps(2 * 1024 * 1024 + 1) }, BAD_JSON_OBJECT],
   ['GET', '/api/desk/ops', {}, NOT_FOUND],
   // Agent Messages' tabs.
   ['GET', '/api/agent-messages', {}, echoed('GET', '/api/agent-messages')],

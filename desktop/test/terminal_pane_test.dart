@@ -6,6 +6,7 @@ import 'package:harness/core/config.dart';
 import 'package:harness/core/local_key_value_store.dart';
 import 'package:harness/core/models.dart';
 import 'package:harness/state/app_state.dart';
+import 'package:harness/state/desk_sync.dart';
 import 'package:harness/state/pane_layout_store.dart';
 import 'package:harness/state/terminal_pane.dart';
 import 'package:harness/terminal/terminal_session.dart';
@@ -427,11 +428,11 @@ void main() {
     () async {
       final storage = _MemoryStore()
         ..values['terminal_pane_layout'] = jsonEncode([
-          for (var i = 0; i <= PaneLayoutStore.maxPanes; i++)
+          for (var i = 0; i <= deskMaxPanes; i++)
             {'machineId': 'm1', 'agentId': 'a$i'},
         ]);
       final entries = await PaneLayoutStore(storage: storage).load();
-      expect(entries.length, PaneLayoutStore.maxPanes);
+      expect(entries.length, deskMaxPanes);
     },
   );
 

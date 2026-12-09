@@ -35,8 +35,10 @@ bool startedChildLive(Agent child) =>
     child.launchState != 'failed';
 
 /// The tab [child] opens in and the pane it opens beside, or null: it is not
-/// live, not new, already shown here, or its starter is in no tab here with
-/// room for one more. A tab that is not for harnesses (the Store, an
+/// live, not new, already shown here, or its starter is in no tab here. A tab
+/// with [room] for it comes first; where every tab that shows the starter is
+/// full, the first of them, so the window can say so rather than drop the
+/// child without a word. A tab that is not for harnesses (the Store, an
 /// orchestrator) never takes one.
 ///
 /// Where the starter is in two tabs, the first in the row, never the one in
@@ -48,7 +50,7 @@ bool startedChildLive(Agent child) =>
   required String machineId,
   required Agent child,
   required DateTime now,
-  required int maxPanes,
+  required int Function(Swarm tab) room,
 }) {
   if (!startedChildLive(child)) return null;
   final created = child.createdAt;
@@ -59,11 +61,11 @@ bool startedChildLive(Agent child) =>
       .where((pane) => pane.machineId == machineId && pane.agentId == agentId)
       .firstOrNull;
   if (tabs.any((tab) => paneOf(tab, child.id) != null)) return null;
-  bool takes(Swarm tab) =>
-      tab.kind == 'harness' &&
-      tab.panes.length < maxPanes &&
-      paneOf(tab, child.parentAgentId!) != null;
-  final tab = tabs.where(takes).firstOrNull;
+  bool shows(Swarm tab) =>
+      tab.kind == 'harness' && paneOf(tab, child.parentAgentId!) != null;
+  final showing = tabs.where(shows);
+  final tab =
+      showing.where((tab) => room(tab) > 0).firstOrNull ?? showing.firstOrNull;
   if (tab == null) return null;
   return (tab: tab, parent: paneOf(tab, child.parentAgentId!)!);
 }

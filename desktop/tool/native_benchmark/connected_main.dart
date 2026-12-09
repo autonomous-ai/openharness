@@ -1,9 +1,12 @@
-// A real, signed-out local workspace in an isolated Release application.
+// A signed-out local workspace in an isolated Release application. The product
+// never shows one: it puts its required sign-in page in front (lib/app_shell.dart),
+// and this fixture skips that page, so the measured screen exists only here.
 // All terminal I/O, discovery, daemon supervision, UI and local background
-// services run normally. Only installer/auth/update acquisition is substituted.
+// services run normally. Installer/auth/update acquisition is substituted.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' show FrameTiming;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -34,6 +37,34 @@ const _host = MethodChannel('harness/connected_resource_fixture');
 class _ResourceBinding extends HarnessWidgetsBinding {
   int drawnFrames = 0;
   final lifecycleChanges = <Map<String, Object>>[];
+  // Frame timings since the runner last took them. Bounded, newest kept, so a
+  // run that never asks cannot grow it without limit.
+  static const _maxFrames = 20000;
+  final _frames = <List<int>>[];
+
+  @override
+  void initInstances() {
+    super.initInstances();
+    addTimingsCallback(_recordTimings);
+  }
+
+  void _recordTimings(List<FrameTiming> timings) {
+    for (final timing in timings) {
+      _frames.add([
+        timing.buildDuration.inMicroseconds,
+        timing.rasterDuration.inMicroseconds,
+        timing.totalSpan.inMicroseconds,
+      ]);
+    }
+    final excess = _frames.length - _maxFrames;
+    if (excess > 0) _frames.removeRange(0, excess);
+  }
+
+  List<List<int>> takeFrames() {
+    final taken = List.of(_frames);
+    _frames.clear();
+    return taken;
+  }
 
   @override
   void handleAppLifecycleStateChanged(AppLifecycleState state) {
@@ -78,6 +109,26 @@ class _PreparedEnvironment extends EnvironmentProvisioner {
     onProgress(ready);
     return ready;
   }
+}
+
+/// The fixture's notifier. The Desktop puts its required sign-in page in front
+/// of every signed-out workspace (#1276), and this fixture is signed out by
+/// design, so its panes would never draw a frame. Only this entry skips the
+/// page; the product's [AppNotifier] and its sign-in rule are unchanged.
+class ConnectedFixtureApp extends AppNotifier {
+  ConnectedFixtureApp({
+    required super.config,
+    required super.authSession,
+    super.configStore,
+    super.localCliDiscovery,
+    super.environmentProvisioner,
+    super.cliLogin,
+    super.desktopUpdater,
+    super.paneLayoutStore,
+  });
+
+  @override
+  bool get signInStepShowing => false;
 }
 
 class _SignedOut extends CliLogin {
@@ -130,6 +181,12 @@ Future<void> main() async {
   }
   final machine = manifest['machineId'] as String;
   final agents = (manifest['agents'] as List).cast<Map<String, dynamic>>();
+  final perTab = int.parse(
+    Platform.environment['HARNESS_CONNECTED_PER_TAB'] ?? '4',
+  );
+  if (perTab < 1 || perTab > 48) {
+    throw StateError('The connected fixture takes 1-48 panes per tab');
+  }
   final config = AppConfig(
     apiBaseUrl: 'http://127.0.0.1:1',
     localCliBaseUrl: 'http://127.0.0.1:${manifest['port']}',
@@ -145,7 +202,7 @@ Future<void> main() async {
   CrashLog.install();
   final keymap = AppKeymap(store: AppKeymap.fileStore());
   await Future.wait([loadPersistedSettings(), keymap.start()]);
-  final app = AppNotifier(
+  final app = ConnectedFixtureApp(
     config: config,
     authSession: AuthSession(),
     localCliDiscovery: discovery,
@@ -177,11 +234,11 @@ Future<void> main() async {
     }
     final first = app.activeSwarmId;
     for (var index = 0; index < agents.length; index++) {
-      if (index % 4 == 0) {
+      if (index % perTab == 0) {
         if (index != 0) app.newSwarm();
         app.renameSwarm(
           app.activeSwarmId,
-          'Resource fixture ${index ~/ 4 + 1}',
+          'Resource fixture ${index ~/ perTab + 1}',
         );
       }
       await app.addAgentToSwarm(machine, agents[index]['id'] as String);
@@ -208,6 +265,7 @@ Future<void> main() async {
         'ready': true,
         'pid': pid,
         'terminals': agents.length,
+        'perTab': perTab,
         'sourceRevision': const String.fromEnvironment(
           'CONNECTED_SOURCE_REVISION',
         ),
@@ -246,6 +304,8 @@ Future<void> main() async {
                     'captureState',
                   ),
                   'framework': binding.snapshot,
+                  if (operation == 'status' && command['frames'] == true)
+                    'frames': binding.takeFrames(),
                   'panes': [
                     for (final pane in app.allPanes)
                       {

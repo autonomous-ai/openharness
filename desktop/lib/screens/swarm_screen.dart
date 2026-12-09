@@ -4531,6 +4531,9 @@ class _SwarmScreenState extends State<SwarmScreen> {
     } on SwarmResumeFailure catch (failure) {
       _showResumeFailure(failure, target: target, placement: placement);
       return;
+    } on SwarmFull {
+      // The tab is full and the window has said so; the result is still there.
+      return;
     }
     if (!opened && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(

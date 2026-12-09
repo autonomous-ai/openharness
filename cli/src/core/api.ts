@@ -2016,7 +2016,9 @@ export const SERVICE_HTTP_ROUTES: readonly ServiceHttpRoute[] = [
   // The account's, through this computer's sign-in, which the gateway holds (gateway/accountRoutes.ts,
   // e2e/accountRoutes.e2e.ts): the desk, Agent Messages' tabs, the account's name and the phone half of a sign-in.
   account(/^\/api\/desk$/, ['GET']),
-  account(/^\/api\/desk\/ops$/, ['POST']),
+  // A seed of the fullest desk is ~1.43 MB: the backend's bound on the route (routes/desk.ts `OPS_BODY_LIMIT`), not the
+  // door's 256 KiB, past which a seed read empty and the Desktop sent it again forever, every later desk write behind it.
+  { ...account(/^\/api\/desk\/ops$/, ['POST']), maxBodyBytes: 2 * 1024 * 1024 },
   account(/^\/api\/agent-messages$/, ['GET']),
   account(/^\/api\/agent-messages\/tabs\/[A-Za-z0-9_-]{1,64}$/, ['PATCH']),
   account(/^\/api\/auth\/me$/, ['GET', 'PATCH']),

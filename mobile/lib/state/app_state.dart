@@ -219,6 +219,11 @@ class AgentCreationAttempt {
   /// The agent opens a desk tab of its own once started — the `+` at the end of Find's tab chips.
   /// See [PhoneDesk.adopt].
   bool _newDeskTab = false;
+
+  /// Change agent's new harness, which takes the place of one the tab already
+  /// holds: a full tab never refuses it before it is made, as the old one has
+  /// been stopped by then ([PhoneDesk.refusalForNewAgent]).
+  bool _replacesAHarness = false;
   Map<String, dynamic>? _choices;
   Future<String?>? _inFlight;
   bool _awaitingConfirmation = false, _finished = false;
@@ -253,6 +258,13 @@ class AgentCreationAttempt {
   /// list — a step nobody wants after naming a folder and an engine.
   String? get agentId => _agentId;
 
+  /// Why the started agent joined no tab — the tab it was for filled up while
+  /// it was being made ([PhoneDesk.tabFullText]; a tab full before is refused
+  /// first, [PhoneDesk.refusalForNewAgent]). The agent exists; the form says
+  /// this as it opens it.
+  String? get deskRefusal => _deskRefusal;
+  String? _deskRefusal;
+
   String? _complete(String? error) {
     _finished = true;
     _awaitingConfirmation = false;
@@ -282,7 +294,8 @@ class _AgentChange {
   final int revision;
 
   /// The new harness's creation receipt.
-  final AgentCreationAttempt creation = AgentCreationAttempt();
+  final AgentCreationAttempt creation = AgentCreationAttempt()
+    .._replacesAHarness = true;
   Future<AgentChangeResult>? pending;
 
   /// The conversation as the new engine's own session, written by the machine
@@ -813,8 +826,9 @@ class AppNotifier extends ChangeNotifier {
   bool get deskWritable => _desk.enabled;
 
   /// An agent that already exists joins the tab the person picked — the `+` at
-  /// the foot of a tab's list. See [PhoneDesk.addToTab].
-  void addAgentToDeskTab(String tabId, AgentRef agent) =>
+  /// the foot of a tab's list. Returns why it was refused, for the screen to
+  /// say. See [PhoneDesk.addToTab].
+  String? addAgentToDeskTab(String tabId, AgentRef agent) =>
       _desk.addToTab(tabId, agent);
 
   /// A tab renamed by hand, from holding its chip in Find.
@@ -6918,7 +6932,7 @@ class AppNotifier extends ChangeNotifier {
     final target = swarms.where((s) => s.id == targetId).firstOrNull;
     if (target == null) return 'This tab was closed';
     if (target.panes.length >= maxPanes) {
-      return 'This tab is full. Open a new tab to create a harness.';
+      return PhoneDesk.tabFullForNewText;
     }
     return null;
   }
@@ -7068,7 +7082,14 @@ class AppNotifier extends ChangeNotifier {
     // A status check must remain possible even if the destination closed or a
     // capability probe changed while the first create was already in flight.
     if (!creation.awaitingConfirmation) {
-      final placementError = _creationPlacementError(targetId);
+      final placementError =
+          _creationPlacementError(targetId) ??
+          (creation._replacesAHarness
+              ? null
+              : _desk.refusalForNewAgent(
+                  tabId: creation._deskTabId,
+                  newTab: creation._newDeskTab,
+                ));
       if (placementError != null) return placementError;
       if (choices['codexHome'] != null) {
         if (choices['engine'] != 'codex') {
@@ -7301,7 +7322,7 @@ class AppNotifier extends ChangeNotifier {
     // created in a window joins that window's tab — or the tab picked for it,
     // or a tab of its own. See [PhoneDesk.adopt] for what happens when the
     // phone is in no tab.
-    _desk.adopt(
+    creation._deskRefusal = _desk.adopt(
       (machineId: machineId, agentId: agent.id),
       name: agent.displayName,
       tabId: creation._deskTabId,
@@ -8759,7 +8780,7 @@ class AppNotifier extends ChangeNotifier {
     _upsertAgent(machine, fork, json: json);
     // Into the tab the phone is in — the source's, since Fork is asked from its terminal — the way
     // the desktop places a fork beside its source.
-    _desk.adopt((
+    final refused = _desk.adopt((
       machineId: machineId,
       agentId: fork.id,
     ), name: fork.displayName);
@@ -8767,6 +8788,7 @@ class AppNotifier extends ChangeNotifier {
     return ForkAgentResult(
       level: result['level'] == 'handoff' ? 'handoff' : 'native',
       agentId: fork.id,
+      notice: refused,
     );
   }
 

@@ -11,7 +11,9 @@ savings. The connected fixture runs the Release desktop, its full local daemon,
 and real tmux terminals with a private home, identity, control port and socket.
 `FLUTTER_TEST` is absent: local background services and daemon supervision
 remain active. Environment installation, sign-in and update acquisition are
-substituted; the workspace is signed out. The injected discovery uses the
+substituted; the workspace is signed out. The product never shows a signed-out
+workspace: its required sign-in page comes first (`lib/app_shell.dart`). The
+fixture skips that page, so the measured screen exists only in the fixture. The injected discovery uses the
 externally owned test daemon and disables ownership-triggered restarts. It does
 not use real conversations, model accounts or the installed daemon.
 
@@ -26,6 +28,7 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
 HARNESS_BENCH_NODE=/absolute/path/to/pinned/node \
   HARNESS_BENCH_TMUX=/absolute/path/to/tmux \
   python3 tool/native_benchmark/test_connected_stack.py
+python3 tool/native_benchmark/test_connected_frames.py
 DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
   xcrun swiftc tool/native_benchmark/process_forest_usage.swift \
   -o /private/tmp/harness-process-forest-usage
@@ -52,7 +55,8 @@ tmux server; `cleanup.json` verifies the private socket has stopped listening.
 The app also refuses startup without the matching private-home environment.
 
 Every retained terminal runs a deterministic Node worker with 1,000 seeded
-lines. Four panes are visible; the remaining panes live in other tabs. The five
+lines. `--per-tab` (1-48, default 4) puts that many panes in each tab; the first
+tab is the visible one and the rest live in other tabs. The five
 phases are foreground idle with a visible cursor, foreground idle with a hidden
 cursor, foreground output, hidden-app idle, and hidden-app output. Active
 workers redraw eight rows at 20 Hz. Output must reach every retained terminal,
@@ -69,6 +73,15 @@ regression checks. An [October 3 diagnostic](../../../docs/performance/2026-10-0
 reproduced a null framework lifecycle with continued hidden rendering; older
 native-only background checks do not establish normal product background behavior.
 This controls terminal traffic, not model behavior, inference or cloud latency.
+Each phase also records Flutter's frame timings (`FrameTiming`, at most 20,000
+held between reads): the frames drawn during the phase, summarized as p50, p95
+and p99 of build, raster and total milliseconds in `run.json` and the phase's
+printed line. Flutter reports timings in batches, so a phase's timing window can
+shift by up to 1 s. A hidden phase draws none and reports `count: 0`; a foreground
+output phase whose framework drawn-frame count stays flat fails the run, whatever
+timings arrived, its reason in `run.json` and the last line. For a tab of 9
+or 20 live panes, run `--terminals 9 --per-tab 9` or `--terminals 20 --per-tab 20`,
+one run at a time.
 Use `--background-only` for the two hidden-app phases when foreground focus
 cannot be held. Compare it only with the same mode: it starts idle directly,
 without the foreground phases' preceding allocation and output history.
