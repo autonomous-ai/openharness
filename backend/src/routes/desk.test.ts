@@ -179,6 +179,13 @@ describe('desk ops — the merge rule', () => {
     expect(applyDeskOp([], { op: 'seed', tabs: [seeded] }).tabs).toEqual([{ ...tab('s', panesOf(64)), layout: { presets: { '5': 'rows' } } }])
   })
 
+  it('keeps a pane once a tab when a seed or a stored tab repeats it, as pane.add does', () => {
+    const repeated = tab('a', [['m1', 'a0'], ['m1', 'a1'], ['m1', 'a0'], ['m2', 'a0']])
+    const once = tab('a', [['m1', 'a0'], ['m1', 'a1'], ['m2', 'a0']])
+    expect(applyDeskOp([], { op: 'seed', tabs: [repeated] }).tabs).toEqual([once])
+    expect(parseTabs([repeated])).toEqual([once])
+  })
+
   it('reads stored tabs shape by shape and drops what does not parse', () => {
     expect(parseTabs([tab('a'), { id: 'b' }, 'junk', tab('a')])).toEqual([tab('a')])
     expect(parseTabs(null)).toEqual([])
