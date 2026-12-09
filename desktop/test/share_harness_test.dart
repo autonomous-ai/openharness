@@ -989,6 +989,17 @@ void main() {
     });
     expect(find.textContaining('Can view · Until '), findsOneWidget);
     expect(find.text(note), findsOneWidget);
+    // The keyboard opens the same menu on the selected Permission.
+    await key(tester, LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    await key(tester, LogicalKeyboardKey.arrowDown);
+    await key(tester, LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(calls.last.$2, {
+      'emails': ['ken@example.com'],
+      'permission': 'write',
+    });
+    expect(find.textContaining('Can control · Until '), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
   });
