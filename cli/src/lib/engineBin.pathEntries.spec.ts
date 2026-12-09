@@ -239,7 +239,9 @@ it('one hung folder never holds more than one filesystem read', async () => {
 })
 
 it('finds an engine added to a folder in the same tick as its listing at the next pass', async () => {
- const dir = folder('fresh'); onPath(dir); frozen.set(dir, undefined)
+ // Dated ahead: an mtime ahead of the clock is always inside the racy window, so a stall cannot age the frozen folder out of it (#4924).
+ const dir = folder('fresh'), future = new Date(Date.now() + 60_000); onPath(dir); utimesSync(dir, future, future)
+ frozen.set(dir, undefined)
  expect(await found()).toEqual([])
  writeFileSync(join(dir, 'codex'), 'codex', { mode: 0o700 })
  expect(await found()).toEqual([join(dir, 'codex')])

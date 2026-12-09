@@ -51,6 +51,8 @@ function lsof(stdout: string, error: unknown = null): void {
 /** One Windows clock tick (#4924): every later stat of `path` gets its first answer, so its signature cannot show a
  *  child added since. It wraps the stat the test set before it; `hook` runs at each stat of `path`, with its count. */
 function freeze(path: string, hook?: (call: number) => void): void {
+  // Dated ahead: an mtime ahead of the clock is always inside the racy window, so a stall cannot age the frozen folder out of it (#4924).
+  const future = new Date(Date.now() + 60_000); utimesSync(path, future, future)
   const before = vi.mocked(fs.stat).getMockImplementation()!
   let first: Promise<unknown> | undefined, calls = 0
   vi.mocked(fs.stat).mockImplementation(((name, ...args) => {

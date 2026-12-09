@@ -174,6 +174,8 @@ describe('exact resume uses complete native evidence', () => {
   // tick (#4924). The folder's first stat answers every later one, as one tick does; the proof was taken by lstat.
   it('holds a transcript added in an already listed folder in the same tick', async () => {
     mkdirSync(path('first')); file(path('second', `${ID}.jsonl`))
+    // Dated ahead: an mtime ahead of the clock is always inside the racy window, so a stall cannot age the frozen folder out of it (#4924).
+    const future = new Date(Date.now() + 60_000); utimesSync(path('first'), future, future)
     const actual = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')
     const actualSync = await vi.importActual<typeof import('node:fs')>('node:fs')
     let held: Stats | undefined

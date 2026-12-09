@@ -415,8 +415,9 @@ describe('createDialCodexPluginSetup', () => {
     const home = codexHome()
     r.state.homes = [home]
     await r.setup.pass()
-    const now = new Date()
-    utimesSync(installedRoot(home), now, now)
+    // Dated ahead: an mtime ahead of the clock is always inside the racy window, so a stall cannot age the frozen folder out of it (#4924).
+    const future = new Date(Date.now() + 60_000)
+    utimesSync(installedRoot(home), future, future)
     frozen.paths.add(installedRoot(home))
     await r.setup.pass()
     r.trust.mockClear()

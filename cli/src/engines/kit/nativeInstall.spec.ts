@@ -548,6 +548,8 @@ it('holds when a history record changes while its ownership is confirmed', async
 it('holds an installation record added in the same tick as the history listing', async () => {
   await controller().ensure('opencode', recipe, environment, 'request', () => true)
   complete()
+  // Dated ahead: an mtime ahead of the clock is always inside the racy window, so a stall cannot age the frozen folder out of it (#4924).
+  const future = new Date(Date.now() + 60_000); utimesSync(directory, future, future)
   fixture.frozen.set(directory, new Map())
   let added = false
   // The loop's read of the first record comes after the listing: a record another core adds then is not in it.

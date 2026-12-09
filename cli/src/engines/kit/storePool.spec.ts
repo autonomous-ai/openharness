@@ -270,6 +270,8 @@ it.each(['store', 'profile', 'wal', 'journal'])('holds a new %s appearing while 
 it('holds a profile added in the same tick as the profiles listing', async () => {
   store(home)
   mkdirSync(join(home, 'profiles', 'unwritten'), { recursive: true })
+  // Dated ahead: an mtime ahead of the clock is always inside the racy window, so a stall cannot age the frozen folder out of it (#4924).
+  const future = new Date(Date.now() + 60_000); utimesSync(join(home, 'profiles'), future, future)
   control.frozen.set(join(home, 'profiles'), undefined)
   control.afterQuery = () => {
     control.afterQuery = undefined

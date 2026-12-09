@@ -66,6 +66,8 @@ describe.skipIf(process.platform === 'win32')('a transcript that is not a regula
 /** One Windows clock tick (#4924): every later lstat of `path` gets its first answer, per `bigint` option, so the
  *  folder's stamp cannot see an entry added meanwhile. */
 function freeze(path: string): void {
+  // Dated ahead: an mtime ahead of the clock is always inside the racy window, so a stall cannot age the frozen folder out of it (#4924).
+  const future = new Date(Date.now() + 60_000); utimesSync(path, future, future)
   const first = new Map<boolean, ReturnType<typeof actual.lstatSync>>()
   vi.mocked(fs.lstatSync).mockImplementation(((target: fs.PathLike, options?: fs.StatSyncOptions) => {
     if (target !== path) return actual.lstatSync(target, options)
