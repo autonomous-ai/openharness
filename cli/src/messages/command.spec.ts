@@ -79,6 +79,15 @@ describe('the pane\'s own daemon', () => {
     writeFileSync(join(dir, `${tag}.json`), JSON.stringify({ dataDir: 'relative', port: 18999 }))
     expect(paneOwner('%3', () => tag, dir)).toBeNull()
   })
+
+  // Windows has no tmux: a `tmux` found by name there is whatever PATH or the working folder holds.
+  it('is never asked of tmux on Windows', () => {
+    const tag = '0123456789abcdef'
+    writeFileSync(join(dir, `${tag}.json`), JSON.stringify({ dataDir: 'C:\\data', port: 18999 }))
+    const tmux = vi.fn(() => tag)
+    expect(paneOwner('%3', tmux, dir, 'win32')).toBeNull()
+    expect(tmux).not.toHaveBeenCalled()
+  })
 })
 
 describe('what harness send prints', () => {
@@ -168,7 +177,10 @@ describe('what harness send prints', () => {
   // On Windows a Harness terminal is a pty host pane: it names itself HARNESS_PANE=<instance>:%N and has no TMUX_PANE.
   it('sends from a pty host pane, whose daemon is this install\'s', () => {
     expect(sendPane({ HARNESS_PANE: 'p1:%3' })).toBe('p1:%3')
-    expect(sendPane({ TMUX_PANE: '%4', HARNESS_PANE: 'p1:%3' })).toBe('%4')
+    expect(sendPane({ TMUX_PANE: '%4', HARNESS_PANE: 'p1:%3' }, 'darwin')).toBe('%4')
+    // Windows has no tmux, so no tmux pane: the pty host's pane is the one.
+    expect(sendPane({ TMUX_PANE: '%4', HARNESS_PANE: 'p1:%3' }, 'win32')).toBe('p1:%3')
+    expect(sendPane({ TMUX_PANE: '%4' }, 'win32')).toBeUndefined()
     expect(sendPane({ HARNESS_PANE: 'p1:%3; calc' })).toBeUndefined()
     expect(sendPane({ HARNESS_PANE: 'p2-0.4.21-dev.win1:%7' })).toBe('p2-0.4.21-dev.win1:%7')
     expect(sendPane({ HARNESS_PANE: 'p2-h0123456789ab:%7' })).toBe('p2-h0123456789ab:%7')

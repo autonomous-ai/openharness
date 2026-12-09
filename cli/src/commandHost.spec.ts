@@ -1,7 +1,7 @@
 // On Windows a command runs no terminal host but the one this account installed: never one its own environment names,
-// by HARNESS_PTY_BIN or by the runtime folder of ADAPTER_RUNTIME_DIR, HOME or USERPROFILE. Each command's way runs here
-// as on Windows, on any OS: its modules load as Windows', and a start of a host this spec made is recorded and answered
-// as a host would, never run.
+// by HARNESS_PTY_BIN or by the runtime folder of ADAPTER_RUNTIME_DIR, HOME or USERPROFILE. And `harness send` runs no
+// program it finds by name. Each command's way runs here as on Windows, on any OS: its modules load as Windows', a start
+// of a host this spec made is recorded and answered as a host would, never run, and a start by name is recorded and fails.
 import { randomBytes } from 'node:crypto'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -22,6 +22,8 @@ const hosts = vi.hoisted(() => ({
   made: new Set<string>(),
   /** Each start of one of them, in order: the host and what it was asked. */
   started: [] as Array<{ host: string; asked: string }>,
+  /** Each program started by its name alone, which Windows would look for on PATH and in the working folder. */
+  byName: [] as string[],
   /** The account's home as the user database gives it, where its installed host is. */
   accountHome: '',
 }))
@@ -29,6 +31,8 @@ const hosts = vi.hoisted(() => ({
 vi.mock('node:child_process', async (importOriginal) => {
   const real = await importOriginal<typeof import('node:child_process')>()
   const made = (file: unknown): file is string => typeof file === 'string' && hosts.made.has(file)
+  const named = (file: unknown): boolean => typeof file === 'string' && !/[\\/]/.test(file)
+  const notFound = (file: string): Error => Object.assign(new Error(`spawn ${file} ENOENT`), { code: 'ENOENT' })
   const record = (file: string, args: unknown): void => {
     hosts.started.push({ host: file, asked: Array.isArray(args) ? String(args[0]) : '' })
   }
@@ -36,25 +40,40 @@ vi.mock('node:child_process', async (importOriginal) => {
   const table = (): string => JSON.stringify({ rows: [{ pid: process.pid, parentPid: 0, executable: 'node.exe',
     startMarker: `w:${(BigInt(Date.now() - 3_600_000) + 11_644_473_600_000n) * 10_000n}`, args: '' }] })
   const execFile = (file: string, ...rest: unknown[]): unknown => {
+    const done = rest.find((arg) => typeof arg === 'function') as (error: Error | null, stdout: string, stderr: string) => void
+    if (named(file)) {
+      hosts.byName.push(file)
+      setImmediate(() => done(notFound(file), '', ''))
+      return { kill: () => true }
+    }
     if (!made(file)) return (real.execFile as (...args: unknown[]) => unknown)(file, ...rest)
     record(file, rest[0])
-    const done = rest.find((arg) => typeof arg === 'function') as (error: null, stdout: string, stderr: string) => void
     setImmediate(() => done(null, table(), ''))
     return { kill: () => true }
   }
   const spawnSync = (file: string, args: readonly string[] = [], options?: object): unknown => {
+    if (named(file)) {
+      hosts.byName.push(file)
+      return { status: null, stdout: Buffer.alloc(0), error: notFound(file) }
+    }
     if (!made(file)) return real.spawnSync(file, args, options as never)
     record(file, args)
     // `read-file`: the note, as the host answers a read (the path it is given is Windows', whatever this OS).
     return { status: 0, stdout: Buffer.from(`{"size":${NOTE.length}}\n${NOTE}`) }
   }
-  // Any other start of a host is recorded too, and fails: none of these commands starts one so.
-  const refused = <F extends (...args: never[]) => unknown>(original: F): F => ((file: unknown, ...rest: unknown[]) => {
+  // Every other way to start a program: a host or a program by name is recorded and fails, as none of these commands
+  // starts one so; a shell line always finds its shell by name.
+  const refused = <F extends (...args: never[]) => unknown>(original: F, shell = false): F => ((file: unknown, ...rest: unknown[]) => {
+    if (shell || named(file)) {
+      hosts.byName.push(String(file).split(' ')[0]!)
+      throw notFound(String(file))
+    }
     if (!made(file)) return (original as unknown as (...args: unknown[]) => unknown)(file, ...rest)
     record(file, rest[0])
     throw new Error('started a terminal host')
   }) as unknown as F
-  const mocked = { ...real, execFile, spawnSync, execFileSync: refused(real.execFileSync), spawn: refused(real.spawn) }
+  const mocked = { ...real, execFile, spawnSync, execFileSync: refused(real.execFileSync), spawn: refused(real.spawn),
+    exec: refused(real.exec, true), execSync: refused(real.execSync, true) }
   return { ...mocked, default: mocked }
 })
 
@@ -76,6 +95,7 @@ afterEach(async () => {
   vi.unstubAllEnvs()
   hosts.made.clear()
   hosts.started.length = 0
+  hosts.byName.length = 0
   hosts.accountHome = ''
 })
 
@@ -136,7 +156,7 @@ async function asWindows<T>(call: () => Promise<T>): Promise<T> {
 
 /**
  * [load], with this process taken for Windows while the modules load afresh: what each sets up as it loads is Windows'
- * (rpc.ts's lines to the daemon, command.ts's read, launch.ts's host name) and config/env.ts reads the
+ * (rpc.ts's lines to the daemon, command.ts's read and pane, launch.ts's host name) and config/env.ts reads the
  * environment stubbed. launch.ts loads first, as a module that loads it only when asked would load it after. The calls
  * then run on this OS's own paths.
  */
@@ -180,11 +200,15 @@ async function windowsDaemon(answer: Answer = () => {}): Promise<{ dataDir: stri
   return { dataDir, port }
 }
 
+/** The panes each `send` named, as the daemon heard them. */
+const sentFrom: unknown[] = []
+
 /** The Agent Messages service's side of a send: a line, a file's transfer and its chunks, and the message. */
 const messagesAnswer: Answer = (ws, frame) => {
   if (frame.type === 'machine_select') ws.send(JSON.stringify({ type: 'connected', payload: {} }))
   if (frame.type !== 'agent_messages') return
-  const { requestId, action } = frame.payload
+  const { requestId, action, pane } = frame.payload
+  if (action === 'send') sentFrom.push(pane)
   const reply = action === 'file_begin' ? { transfer: 't1' } : action === 'send' ? { id: 'm1', recipients: [{ name: 'bob', state: 'delivered' }] } : {}
   ws.send(JSON.stringify({ type: 'agent_messages_result', payload: { requestId, ...reply } }))
 }
@@ -197,9 +221,10 @@ function onlyInstalled({ installed, named }: { installed: string; named: string[
 }
 
 beforeEach(() => {
-  // The pane `harness send` runs in, as a Windows pane names itself.
+  // The pane `harness send` runs in, as a Windows pane names itself; TMUX_PANE is set where a test says.
   vi.stubEnv('TMUX_PANE', '')
   vi.stubEnv('HARNESS_PANE', 'p2:%1')
+  sentFrom.length = 0
 })
 
 describe.each(['HARNESS_PTY_BIN', 'runtime folders'] as const)('with a host the environment names by %s', (how) => {
@@ -310,4 +335,31 @@ describe.each(['HARNESS_PTY_BIN', 'runtime folders'] as const)('with a host the 
     await asWindows(read)
     expect(hosts.started.map(({ host }) => host)).toEqual([planted.daemons])
   })
+})
+
+it('harness send in a Windows pane runs no program it finds by name, whatever TMUX_PANE says', async () => {
+  const planted = plant('HARNESS_PTY_BIN')
+  await windowsDaemon(messagesAnswer)
+  vi.stubEnv('TMUX_PANE', '%5')
+  const { sendCommand } = await loadAsWindows(() => import('./messages/command.js'))
+  const err: string[] = []
+  expect(await sendCommand(['bob', 'hello'], { out: () => {}, err: (line) => err.push(line) })).toBe(0)
+  expect(err).toEqual([])
+  expect(hosts.byName).toEqual([])
+  // The Windows pane, the one the pty host named.
+  expect(sentFrom).toEqual(['p2:%1'])
+  onlyInstalled(planted)
+})
+
+it('the agent verbs in a Windows pane find their daemon by no program found by name, whatever TMUX_PANE says', async () => {
+  const dataDir = folder('verbs-')
+  vi.stubEnv('ADAPTER_DATA_DIR', dataDir)
+  vi.stubEnv('ADAPTER_COMPUTER_ID', 'c1')
+  vi.stubEnv('TMUX_PANE', '%5')
+  // whoami, ps, show, new, close, tell, wait and mcp's tools find their daemon so (agentClient/commands.ts `setup`).
+  const { sendPane, whereFor } = await loadAsWindows(async () => ({
+    ...await import('./messages/command.js'), ...await import('./agentClient/daemon.js') }))
+  const where = whereFor(sendPane(process.env))
+  expect(hosts.byName).toEqual([])
+  expect(where).toMatchObject({ dataDir, harnessPane: true })
 })
