@@ -590,6 +590,7 @@ lib/guestPaneCommand.spec.ts
 lib/guestParity.real.spec.ts
 lib/handoffDiscovery.spec.ts
 lib/handoffFiles.spec.ts
+lib/handoffPublication.spec.ts
 lib/harnessDefaults.spec.ts
 lib/harnessMonitor.spec.ts
 lib/harnessSessionLabel.spec.ts
