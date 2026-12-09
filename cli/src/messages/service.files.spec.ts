@@ -870,6 +870,35 @@ describe('a file pushed to another machine of this account', () => {
     expect(p.m1.outgoing()).toEqual([])
   })
 
+  it('holds the chunks after a lost one until that one is taken or its request fails, never sending them again meanwhile', async () => {
+    // The final review's finding: while a lost chunk's request waited out its 10 s, each chunk after it the machine
+    // answered "not taken" was sent again at once, 201 times each over a 50 ms round trip.
+    const p = pair()
+    const bytes = randomBytes(MiB)
+    let lostOnce = false
+    const wait = (ms: number) => new Promise<void>((done) => { setTimeout(done, ms) })
+    p.around = async (payload, call) => {
+      if (payload.action === 'file_chunk' && payload.index === 5 && !lostOnce) {
+        lostOnce = true
+        // Never reaches m2: the line's own timer ends it at FILE_REQUEST_MS.
+        await wait(10_000)
+        throw lost()
+      }
+      if (!String(payload.action).startsWith('file_')) return call()
+      await wait(25)
+      const answer = await call()
+      await wait(25)
+      return answer
+    }
+    const reply = await sendFile(p.m1, '%1', 'phone', bytes)
+    await vi.advanceTimersByTimeAsync(30_000)
+    const sent = indexes(pushed(p))
+    expect(sent.filter((index) => index === 6).length).toBeLessThanOrEqual(2)
+    expect(sent.length).toBeLessThanOrEqual(16 + 4)
+    expect(p.m2.delivered).toHaveLength(1)
+    expect(readFileSync(received(p, reply.id)).equals(bytes)).toBe(true)
+  })
+
   it('ends a push whose requests keep failing, and goes on later from what the machine holds', async () => {
     const p = pair()
     p.m1.service.start()
