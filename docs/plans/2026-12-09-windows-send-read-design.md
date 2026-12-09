@@ -64,7 +64,8 @@ back.
     `outside`, the answer a Mac gives a link it refuses. One at or above the profile folder is an administrator's to
     make, and is followed (the leader, after a security review, 2026-12-10; this replaces following a link as the last
     name and Windows' redirection trust policy);
-  - the CLI's path check runs first, and device paths are refused.
+  - the path is checked before anything is opened, and device paths are refused: on Windows the CLI does no path
+    check before it calls the host, and `read-file` filters the path before any open (Design step 3).
 
 ## Design
 
@@ -207,8 +208,11 @@ back.
 - Within the architecture: Rust stays in a binary that already ships. `windows-sys` 0.59 already enables
   `Win32_Storage_FileSystem` and `Win32_UI_Shell` (`GetUserProfileDirectoryW`); `Wdk_Storage_FileSystem` is added,
   for the file's list of its names and its 8.3 name (`NtQueryInformationFile`) and for opening one name in a folder
-  (`NtCreateFile`), `Wdk_Foundation` for that open's `OBJECT_ATTRIBUTES`, and `Win32_System_SystemInformation`, for
-  the computer's Windows folder (`GetSystemWindowsDirectoryW`).
+  (`NtCreateFile`), `Wdk_Foundation` for that open's `OBJECT_ATTRIBUTES`, `Win32_System_SystemInformation`, for
+  the computer's Windows folder (`GetSystemWindowsDirectoryW`), and `Win32_System_Environment`, for a test's
+  `ExpandEnvironmentStringsW`.
+- `read-file` loads libraries from System32 only.
+- harness.exe and harness-launch.exe give node the computer's own Windows folder.
 - No content, name, path or id in a log or an error.
 - No hot path: one short process per `send --file` on Windows.
 - Platforms: Windows (x64 and arm64) is changed. macOS and Linux are unchanged and checked by their existing specs.
