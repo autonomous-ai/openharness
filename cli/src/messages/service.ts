@@ -46,7 +46,7 @@ import { primaryRuntime, sessionForPaneId, terminalRouteKey } from '../lib/termi
 import { type DirectoryTab, MessageDirectory, type Member } from './directory.js'
 import { PaneInbox } from './inbox.js'
 import { Mailbox, type MailboxAgent } from './mailbox.js'
-import { chunkCount, type DeliveryStatus, type FileHeader, fileLine, LIMITS, LONG_TEXT, longAdvice, type Message, MessageError, messageId, note, parseFileHeader, parseMessage, type Recipient, rendered, type TabNote, type Teammate } from './model.js'
+import { CHUNK_BYTES, chunkCount, type DeliveryStatus, type FileHeader, fileLine, LIMITS, LONG_TEXT, longAdvice, type Message, MessageError, messageId, note, parseFileHeader, parseMessage, type Recipient, rendered, type TabNote, type Teammate } from './model.js'
 import { FileSpool } from './fileSpool.js'
 import { type FileFrom, type FileProgress, ReceivedFiles, receivedRoot } from './fileReceive.js'
 import { ByteBudget, FILE_FRAME_WINDOW_MS, FILE_FRAMES, FILE_IN_FLIGHT, FILE_REASONS, fileLog, FilePacer, unsupportedReason } from './files.js'
@@ -1719,7 +1719,9 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     const whole = received.whole(message.id, from)
     let answer: FileProgress
     try {
-      if (budget !== undefined && !begun && !tabFiles.take(budget, file.size, LIMITS.fileBudget, LIMITS.window, now())) {
+      // Each file costs a chunk at least: an empty one, whole at once, holds no room, and free it would let another
+      // account make folders here without end for as long as they are kept.
+      if (budget !== undefined && !begun && !tabFiles.take(budget, Math.max(file.size, CHUNK_BYTES), LIMITS.fileBudget, LIMITS.window, now())) {
         throw new MessageError('FILE_BUDGET', `This computer took ${LIMITS.fileBudget / MiB} MB of files from that harness in 10 minutes.`)
       }
       answer = received.begin(message.id, from, file, evictable, now())
