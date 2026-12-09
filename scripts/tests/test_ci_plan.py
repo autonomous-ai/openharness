@@ -523,7 +523,7 @@ class SelectionTests(unittest.TestCase):
                      "cli/scripts/install.ps1", "cli/src/lib/ptyHostBackend.ts", "cli/src/lib/ptyHost/stream.ts",
                      "cli/src/engines/kit/windowsHooks.ts", "cli/e2e/dialWindows.e2e.ts", "cli/e2e/harness/windowsDaemon.ts",
                      "cli/vitest.e2e.windows.config.ts", "cli/scripts/windows-ci/check-install.ps1",
-                     "cli/scripts/windows-ci/opencode.mjs", "cli/scripts/windows-install-manifest.mjs",
+                     "cli/scripts/windows-ci/opencode.mts", "cli/scripts/windows-install-manifest.mjs",
                      ".github/workflows/windows.yml"):
             with self.subTest(path=path):
                 self.assertIn("windows-e2e", planner.select([path])[0])

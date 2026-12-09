@@ -1,24 +1,33 @@
-#!/usr/bin/env node
 /**
  * OpenCode through the installed daemon, for the Windows workflow's install job (B5.12). B4.12 found OpenCode cannot
  * run on Windows on Arm (outcome C), and B4.15 handed the check that its plugin binds a pane's conversation to x64.
- * It speaks to the daemon's loopback WebSocket, as cli/scripts/windows-pty-e2e/driver.mts does, because `harness new`
- * and `harness ps` do not show a session id. Nothing signs in: a signed-out daemon serves under this computer's id.
+ * It speaks to the daemon's local WebSocket over its pipe (its socket on macOS and Linux), through
+ * src/testing/localDaemon.ts, as cli/scripts/windows-pty-e2e/driver.mts does, because `harness new` and `harness ps`
+ * do not show a session id. It never uses the TCP port, which since audit H1 wants the local credential (#4999), and
+ * reads no credential. Nothing signs in: a signed-out daemon serves under this computer's id.
  *
- *   node opencode.mjs bind <folder>      create an OpenCode harness in <folder> with a first message and wait up to
- *                                        three minutes for its sessionId. Prints "bound" or "not bound" and why;
- *                                        exits 0 when bound, 1 when not.
- *   node opencode.mjs refused <folder>   the create must be refused with ENGINE_LAUNCH_REFUSED and B4.12's sentence
- *                                        (lib/windows/launch.ts windowsEngineUnavailable), and leave no harness.
+ * From cli/, through its tsx:
+ *   node --import tsx scripts/windows-ci/opencode.mts bind <folder>      create an OpenCode harness in <folder> with a
+ *                                        first message and wait up to three minutes for its sessionId. Prints "bound"
+ *                                        or "not bound" and why; exits 0 when bound, 1 when not.
+ *   node --import tsx scripts/windows-ci/opencode.mts refused <folder>   the create must be refused with
+ *                                        ENGINE_LAUNCH_REFUSED and B4.12's sentence (lib/windows/launch.ts
+ *                                        windowsEngineUnavailable), and leave no harness.
  *
- * PORT is the daemon's port (18473 by default). Uses the installed daemon's existing local credential.
+ * PORT is the daemon's configured port (18473 by default).
  */
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { freemem, homedir, totalmem } from 'node:os'
 import { join } from 'node:path'
-import { WebSocket } from 'ws'
+import { openLocalDaemonWs } from '../../src/testing/localDaemon.js'
+
+interface Agent { id: string; engine?: string; sessionId?: string; status?: string; tmuxPane?: string; launch?: { state?: string } }
+/** A `<type>_result` frame's payload: what this script reads of it. */
+interface Answer { requestId?: string; error?: string; detail?: string; agent?: Agent; agents?: Agent[] }
+interface Frame { type: string; payload?: Answer }
+interface Waiter { test: (frame: Frame) => boolean; done: (frame: Frame) => void }
 
 const ARM_SENTENCE = 'OpenCode does not run on Windows on Arm yet: its Arm build stops before its screen opens. Use another engine on this computer.'
 const PROMPT = 'Reply with the single word ok.'
@@ -28,77 +37,64 @@ const EXIT_MS = 15_000
 
 const [mode, folder] = process.argv.slice(2)
 if (!['bind', 'refused'].includes(mode) || !folder) {
-  console.error('usage: node opencode.mjs bind|refused <folder>')
+  console.error('usage, from cli/: node --import tsx scripts/windows-ci/opencode.mts bind|refused <folder>')
   process.exit(2)
 }
 const root = join(homedir(), '.harness')
-const port = process.env.PORT || '18473'
-const sleep = (ms) => new Promise((done) => setTimeout(done, ms))
-const say = (line) => console.log(`[opencode] ${line}`)
-
-/** Run 39362659040 reached a live daemon but its TCP upgrade now requires this user's local credential. */
-function installedCredential() {
-  const file = join(root, 'cli', 'data', 'hook-credential')
-  try {
-    const info = lstatSync(file)
-    if (!info.isFile() || info.size > 128) throw new Error('invalid credential file')
-    const value = readFileSync(file, 'utf8').trim()
-    if (!/^[A-Za-z0-9_-]{43}$/.test(value)) throw new Error('invalid credential value')
-    return value
-  } catch {
-    throw new Error(`Cannot read a valid local credential at ${file}; check the installed daemon.`)
-  }
-}
+const port = Number(process.env.PORT || '18473')
+const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms))
+const say = (line: string) => console.log(`[opencode] ${line}`)
 
 /**
- * The loopback socket, selected as this computer: requests answered by their `<type>_result` frame. Each wait is
+ * The daemon's local WebSocket, selected as this computer: requests answered by their `<type>_result` frame. Each wait is
  * registered in the same tick as its send, before any answer can be handled, so no frame is kept for a later wait.
  */
 async function connect() {
-  const ws = new WebSocket(`ws://127.0.0.1:${port}/api/local-ws`, { headers: { 'X-Harness-Local': installedCredential() } })
-  const waiters = []
+  const ws = openLocalDaemonWs(join(root, 'cli', 'data'), port)
+  const waiters: Waiter[] = []
   ws.onmessage = (event) => {
     if (typeof event.data !== 'string') return
-    const frame = JSON.parse(event.data)
+    const frame = JSON.parse(event.data) as Frame
     for (const waiter of [...waiters]) if (waiter.test(frame)) { waiters.splice(waiters.indexOf(waiter), 1); waiter.done(frame) }
   }
   // `ws` puts no deadline on the opening: a daemon that takes the connection but never answers the upgrade would leave
   // `open` pending until the step's timeout, and the step's log would not say why.
-  await new Promise((resolve, reject) => {
+  await new Promise<void>((resolve, reject) => {
     const timer = setTimeout(() => { ws.terminate(); reject(new Error(`the daemon's local socket did not open within ${OPEN_MS / 1000} s`)) }, OPEN_MS)
     ws.once('open', () => { clearTimeout(timer); resolve() })
     ws.on('error', (error) => { clearTimeout(timer); reject(error) })
   })
-  const wait = (test, ms, what) => new Promise((resolve, reject) => {
-    const waiter = { test, done: (frame) => { clearTimeout(timer); resolve(frame) } }
+  const wait = (test: Waiter['test'], ms: number, what: string) => new Promise<Frame>((resolve, reject) => {
+    const waiter: Waiter = { test, done: (frame) => { clearTimeout(timer); resolve(frame) } }
     const timer = setTimeout(() => { waiters.splice(waiters.indexOf(waiter), 1); reject(new Error(`no ${what} within ${ms} ms`)) }, ms)
     waiters.push(waiter)
   })
-  const send = (type, payload) => ws.send(JSON.stringify({ type, payload }))
+  const send = (type: string, payload: Record<string, unknown>) => ws.send(JSON.stringify({ type, payload }))
   const machineId = readFileSync(join(root, 'computer-id'), 'utf8').trim()
   send('machine_select', { machineId, localProtocolVersion: 1 })
   await wait((frame) => frame.type === 'connected', 15_000, 'connected')
-  const rpc = async (type, payload = {}, ms = 60_000) => {
+  const rpc = async (type: string, payload: Record<string, unknown> = {}, ms = 60_000): Promise<Answer> => {
     const requestId = randomUUID()
     send(type, { requestId, ...payload })
-    return (await wait((frame) => frame.type === `${type}_result` && frame.payload?.requestId === requestId, ms, `${type}_result`)).payload
+    // The wait matched its requestId, so the frame has a payload.
+    return (await wait((frame) => frame.type === `${type}_result` && frame.payload?.requestId === requestId, ms, `${type}_result`)).payload!
   }
   return { rpc, close: () => ws.close() }
 }
 
 /** The 5 processes using the most memory, from `tasklist`: a runner starved of memory shows here (run 46889845591). */
-function topProcesses() {
+function topProcesses(): string[] {
   try {
     const rows = execFileSync('tasklist', ['/fo', 'csv', '/nh'], { encoding: 'utf8', timeout: 10_000 }).trim().split(/\r?\n/)
       .map((line) => line.slice(1, -1).split('","'))
       .map(([name, pid, , , memory]) => ({ name, pid, kb: Number(String(memory).replace(/\D/g, '')) }))
       .sort((a, b) => b.kb - a.kb).slice(0, 5)
     return ['--- the 5 processes using the most memory', ...rows.map((row) => `${row.name} (pid ${row.pid}) ${Math.round(row.kb / 1024)} MB`)]
-  } catch (error) { return [`--- tasklist failed: ${error.message.split('\n')[0]}`] }
+  } catch (error) { return [`--- tasklist failed: ${(error as Error).message.split('\n')[0]}`] }
 }
 
 /** The last lines of the newest OpenCode log, Harness's lines about OpenCode and the machine's memory: why it did not bind. */
-function why() {
+function why(): string {
   const lines = [`--- memory: ${Math.round(freemem() / 2 ** 20)} MB free of ${Math.round(totalmem() / 2 ** 20)} MB`]
   if (process.platform === 'win32') lines.push(...topProcesses())
   const logs = join(homedir(), '.local', 'share', 'opencode', 'log')
@@ -133,10 +129,10 @@ try {
     console.log(why())
     process.exitCode = 1
   } else {
-    const id = created.agent.id
-    say(`created ${id} (launch ${created.agent.launch?.state ?? 'unknown'}) with the first message "${PROMPT}"`)
+    const id = created.agent!.id
+    say(`created ${id} (launch ${created.agent!.launch?.state ?? 'unknown'}) with the first message "${PROMPT}"`)
     const until = Date.now() + BIND_MS
-    let row, unanswered
+    let row: Agent | undefined, unanswered: number | undefined
     while (Date.now() < until) {
       // A poll waits only for the time the bind has left, and an unanswered one ends the wait as not bound (run 46889845591).
       const ms = Math.max(1_000, until - Date.now())
@@ -153,7 +149,7 @@ try {
       console.log(why())
       process.exitCode = 1
     }
-    const deleted = await daemon.rpc('agent_delete', { agentId: id }, 60_000).catch((error) => ({ error: error.message }))
+    const deleted = await daemon.rpc('agent_delete', { agentId: id }, 60_000).catch((error: Error) => ({ error: error.message }))
     say(`${deleted.error ? 'not deleted' : 'deleted'} ${id}: ${JSON.stringify(deleted).slice(0, 200)}`)
   }
 } finally {

@@ -16,7 +16,7 @@ import { newPipePath, PIPE_PROOF_HEADER } from '../lib/windows/pipeAuth.js'
 import { windowsRunnerSpecs } from '../testing/windowsRunnerSpecs.js'
 
 const CLI = join(import.meta.dirname, '..', '..')
-const helper = join('scripts', 'windows-ci', 'opencode.mjs')
+const helper = join('scripts', 'windows-ci', 'opencode.mts')
 const windowsYml = readFileSync(join(CLI, '..', '.github', 'workflows', 'windows.yml'), 'utf8')
 const windows = process.platform === 'win32'
 /** A valid-looking TCP local credential in the data folder: the run must never send it, as nothing may read it. */
