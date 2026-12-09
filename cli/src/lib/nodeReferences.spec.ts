@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { LAUNCHER_UNSET_LINE } from './launchers.js'
 import { PlatformService, launchdPlist, systemdUnit, type PlatformDeps, type ServiceDefinition } from '../harnessd/platform.js'
 
 let root = ''
@@ -60,7 +61,7 @@ describe('refreshNodeReferences', () => {
     const lines: string[] = []
     expect(refreshNodeReferences((line) => lines.push(line), { service: null, logFile: join(root, 'harness.log') }, node('24.22.2')))
       .toEqual({ launcher: true, service: false })
-    expect(readFileSync(launcher(), 'utf8')).toBe(`#!/bin/sh\nexec '${node('24.22.2')}' '${cli()}' "$@"\n`)
+    expect(readFileSync(launcher(), 'utf8')).toBe(`#!/bin/sh\n${LAUNCHER_UNSET_LINE}\nexec '${node('24.22.2')}' '${cli()}' "$@"\n`)
     expect(lines).toEqual(['  ✓ repointed bin/harness at the new Node'])
   })
 
@@ -79,7 +80,7 @@ describe('refreshNodeReferences', () => {
   })
 
   it('leaves everything alone when it already names node 24', async () => {
-    const current = `#!/bin/sh\nexec '${node('24.22.2')}' '${cli()}' "$@"\n`
+    const current = `#!/bin/sh\n${LAUNCHER_UNSET_LINE}\nexec '${node('24.22.2')}' '${cli()}' "$@"\n`
     writeFileSync(launcher(), current, { mode: 0o755 })
     const { refreshNodeReferences } = await load()
     for (const name of ['launchd', 'systemd'] as const) {
@@ -115,7 +116,7 @@ describe('refreshNodeReferences', () => {
       expect(refreshNodeReferences(() => {}, { service: disk.service, logFile: join(root, 'harness.log') }))
         .toEqual({ launcher: true, service: true })
     } finally { process.execPath = execPath }
-    expect(readFileSync(launcher(), 'utf8')).toBe(`#!/bin/sh\nexec '${node('22.23.2')}' '${cli()}' "$@"\n`)
+    expect(readFileSync(launcher(), 'utf8')).toBe(`#!/bin/sh\n${LAUNCHER_UNSET_LINE}\nexec '${node('22.23.2')}' '${cli()}' "$@"\n`)
     expect(disk.files[disk.service.file]).toBe(disk.service.render(definition(node('22.23.2'))))
   })
 

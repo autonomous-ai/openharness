@@ -38,6 +38,9 @@ export const NODE_START_VARIABLES: readonly string[] = [
 /** The line every `harness` launcher carries just before its exec. */
 export const LAUNCHER_UNSET_LINE = `unset ${NODE_START_VARIABLES.join(' ')}`
 
+/** That line as any release wrote it, its list longer or shorter, with its newline. */
+const UNSET_LINES = /^unset NODE_OPTIONS( [A-Z][A-Z0-9_]*)*\n/gm
+
 /**
  * Repoints the `harness` launcher at [node].
  *
@@ -57,7 +60,10 @@ export function ensureLauncher(node: string, log: (message: string) => void = ()
   // Only ever rewrite a launcher that runs OUR bundle. Anything else at this path belongs to somebody else.
   if (!exec || !exec[0].includes(cli)) return false
 
-  const next = current.replace(EXEC_LINE, `exec ${shellQuote(node)} ${shellQuote(cli)} "$@"`)
+  const line = `exec ${shellQuote(node)} ${shellQuote(cli)} "$@"`
+  // The unset line goes just before the exec, an earlier list's taken out: a launcher an earlier release wrote gets it
+  // here, at the master's next core start (nodeReferences.ts).
+  const next = current.replace(UNSET_LINES, '').replace(EXEC_LINE, () => `${LAUNCHER_UNSET_LINE}\n${line}`)
   if (next === current) return false
 
   try {
@@ -69,7 +75,7 @@ export function ensureLauncher(node: string, log: (message: string) => void = ()
     return false
   }
   // Not the launcher's path nor the Node's: both are under the person's home, and the master logs this line.
-  log('  ✓ repointed bin/harness at the new Node')
+  log(exec[0] === line ? '  ✓ updated bin/harness' : '  ✓ repointed bin/harness at the new Node')
   return true
 }
 
@@ -103,9 +109,9 @@ export function ensureHnLauncher(scriptPath: string): boolean {
   }
 }
 
-/** Lines a shipped `harness` launcher may carry before its exec: the shebang, comments, blanks, and the
- *  `--no-updates` pin. */
-const LAUNCHER_PREAMBLE = /^(#.*|ADAPTER_UPDATE_DISABLE=true(; export ADAPTER_UPDATE_DISABLE)?|export ADAPTER_UPDATE_DISABLE|\s*)$/
+/** Lines a shipped `harness` launcher may carry before its exec: the shebang, comments, blanks, the `--no-updates`
+ *  pin, and the unset line of any release. */
+const LAUNCHER_PREAMBLE = /^(#.*|ADAPTER_UPDATE_DISABLE=true(; export ADAPTER_UPDATE_DISABLE)?|export ADAPTER_UPDATE_DISABLE|unset NODE_OPTIONS( [A-Z][A-Z0-9_]*)*|\s*)$/
 
 /** A node word as the installers write it: bare `node` (the first dev installer), single-quoted, or double-quoted
  *  with nothing the shell would expand. */

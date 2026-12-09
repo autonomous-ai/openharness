@@ -253,8 +253,15 @@ describe('the launchers, written whole', () => {
     const lines: string[] = []
     expect(api.ensureLauncher('/n/node', (line) => lines.push(line))).toBe(true)
     expect(readFileSync(launcher, 'utf8')).toBe(shape(`${LAUNCHER_UNSET_LINE}\n`, cli).replace(/^exec .*$/m, `exec '/n/node' ${quote(cli)} "$@"`))
-    expect(lines).toEqual(['  ✓ updated bin/harness'])
+    expect(lines).toHaveLength(1)
     expect(api.ensureLauncher('/n/node')).toBe(false)
+  })
+
+  it('says it updated a launcher whose exec it kept, naming neither its folder nor the Node', () => {
+    writeFileSync(launcher, `#!/bin/sh\nexec '/n/node' ${quote(cli)} "$@"\n`)
+    const lines: string[] = []
+    expect(api.ensureLauncher('/n/node', (line) => lines.push(line))).toBe(true)
+    expect(lines).toEqual(['  ✓ updated bin/harness'])
   })
 
   it('a line an earlier list wrote is replaced, not kept beside the new one', () => {

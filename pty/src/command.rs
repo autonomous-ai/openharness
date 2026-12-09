@@ -5,7 +5,8 @@
 //! It runs `node.exe <cli\<version>\cli.js> <its own arguments>` and exits with node's exit code. It is a program,
 //! not a batch file, so the arguments reach the CLI without a cmd parse: a `harness.cmd` re-parsed them, and an
 //! argument holding `"` and then `&`, `|`, `<` or `>` ran commands of its own. Node gets the same console, stdio,
-//! environment and working folder, and handles Ctrl-C and Ctrl-Break itself.
+//! environment but for Node's own settings (`NODE_START_VARIABLES`) and working folder, and handles Ctrl-C and
+//! Ctrl-Break itself.
 //!
 //! The install is the folder above its own (`<root>\bin\harness.exe`), and the Node and CLI are the ones the
 //! install's pointers name, by the rules harness-launch applies (`launcher::resolve`).
@@ -134,9 +135,14 @@ fn keep_standard_handles_from_node() {
 #[cfg(not(windows))]
 fn keep_standard_handles_from_node() {}
 
-/// Run node on the script for [args] (`script_for`) with [args] unchanged, and wait for it.
+/// Run node on the script for [args] (`script_for`) with [args] unchanged, without `NODE_START_VARIABLES`, and wait
+/// for it. Windows matches a variable's name in any case, and so does `env_remove`.
 pub fn run_resolved(resolved: &Resolved, args: &[OsString]) -> io::Result<ExitStatus> {
-    Command::new(&resolved.node).arg(script_for(resolved, args)).args(args).status()
+    let mut node = Command::new(&resolved.node);
+    for name in NODE_START_VARIABLES {
+        node.env_remove(name);
+    }
+    node.arg(script_for(resolved, args)).args(args).status()
 }
 
 /// [args] as `harness tui` takes them when this program runs as `hn.exe`.

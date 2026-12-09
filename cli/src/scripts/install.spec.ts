@@ -1499,7 +1499,7 @@ describe("scripts/install.sh: hn", () => {
       expect(out).toContain("installed harness 9.9.9");
       const cli = join(home, ".harness", "cli", "cli.js");
       expect(readFileSync(join(home, ".local", "bin", "hn"), "utf8")).toBe(`#!/bin/sh\nexec '${join(home, ".local", "bin", "harness")}' tui "$@"\n`);
-      expect(readFileSync(join(home, ".local", "bin", "harness"), "utf8")).toBe(`#!/bin/sh\nexec '${node}' '${cli}' "$@"\n`);
+      expect(readFileSync(join(home, ".local", "bin", "harness"), "utf8")).toBe(`#!/bin/sh\n${LAUNCHER_UNSET_LINE}\nexec '${node}' '${cli}' "$@"\n`);
       expect(statSync(join(home, ".local", "bin", "hn")).mode & 0o111).not.toBe(0);
     } finally {
       rmSync(scratch, { recursive: true, force: true });
