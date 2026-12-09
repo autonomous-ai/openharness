@@ -4303,6 +4303,33 @@ static void inbox_sent_check(void) {
     pod_model_random(NULL);
 }
 
+// The check covers the glass (D18): a contact under it takes nothing from the page below, neither the swipe up to Talk nor, past the
+// page's dead time, a sideways turn. Once it ends, the page is as it was and the same swipe turns it.
+static void needs_check_takes_no_touch(void) {
+    inbox_fresh();
+    feed(3, (ht_need_t[]){C1, C2, C3}, 1000);
+    CHECK(pod_ui_needs_take(&U, 1000) && !strcmp(page_id(), "c1"));
+    render(2000);
+    tap_on(POD_A_NEED_REPLY, 2000);
+    render(2100);
+    CHECK(tap_(360, 360, 2200).fx == POD_FX_VOICE_END);
+    CHECK(pod_ui_reply_reached(&U, "a2", 3000) && U.nav.listen.checked && pod_ui_card_up(&U) && !strcmp(page_id(), "c2"));
+    render(3000);
+    t_(true, MID_X, 650, 3100);   // the bottom zone's swipe up
+    CHECK(t_(false, MID_X, 560, 3150).fx == POD_FX_NONE && U.nav.listen.checked);
+    CHECK(pod_ui_card_up(&U) && !strcmp(page_id(), "c2") && U.nav.depth == 1);
+    t_(true, 500, 300, 3700);     // past the page's 700 ms: a sideways swipe
+    t_(true, 400, 302, 3720);
+    CHECK(t_(false, 300, 305, 3740).fx == POD_FX_NONE && U.nav.listen.checked && !strcmp(page_id(), "c2"));
+    CHECK(pod_ui_clock_tick(&U, 3900) && !U.nav.listen.on && pod_ui_card_up(&U) && !strcmp(page_id(), "c2"));
+    render(4000);
+    t_(true, 500, 300, 4000);
+    t_(true, 400, 302, 4020);
+    t_(false, 300, 305, 4040);
+    CHECK(pod_ui_card_up(&U) && !strcmp(page_id(), "c3"));
+    pod_model_random(NULL);
+}
+
 
 int main(void) {
     notify_while_looking();
@@ -4473,6 +4500,7 @@ int main(void) {
     inbox_root_shows_pages();
     inbox_host_moves_nothing();
     inbox_sent_check();
+    needs_check_takes_no_touch();
     printf("test_ph_glue: %d checks ok\n", checks);
     return 0;
 }
