@@ -2,7 +2,7 @@ import { validProjectPath } from './projectPath.js'
 import { execFile } from 'node:child_process'
 import { readFile, realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
+import platformPath, { basename, dirname, join, resolve, type PlatformPath } from 'node:path'
 import { promisify } from 'node:util'
 import { checkFolder, type FolderAnswer } from './folderCheck.js'
 import { isGitHubHost, safeSshAlias } from './githubRepository.js'
@@ -124,7 +124,7 @@ async function projectConfig(cwd: string, branch: string | null) {
 
 /** Read paths and a resolved branch in one process. Absolute output preserves
  * linked worktree names even when cwd is a subdirectory or a symlink. */
-async function repositoryPaths(cwd: string): Promise<{ root: string; common: string | null; branch?: string | null } | null> {
+async function repositoryPaths(cwd: string, path: PlatformPath): Promise<{ root: string; common: string | null; branch?: string | null } | null> {
   try {
     if (!(await stat(cwd)).isDirectory()) return null
   } catch (error) {
@@ -144,18 +144,24 @@ async function repositoryPaths(cwd: string): Promise<{ root: string; common: str
     resolved = false
   }
   if (!output) return null
+  // Git for Windows prints `C:/repo` where Node's own paths are `C:\repo`, and the two are compared as text, here and in
+  // the apps, with the agent's folder: every main checkout read as a worktree (Windows 11, #4938). Git's paths elsewhere
+  // are already in their one form.
+  const own = (found: string) => path.sep === '\\' ? path.normalize(found) : found
   const paths = output.split('\n')
   // Ambiguous HEAD names can omit the ref while still exiting successfully.
-  if (resolved && paths.length === 2 && paths.every(isAbsolute)) return { root: paths[0], common: paths[1] }
-  if (paths.length === 3 && paths.slice(0, 2).every(isAbsolute) && (resolved || paths[2] === 'HEAD')) {
+  if (resolved && paths.length === 2 && paths.every(path.isAbsolute)) return { root: own(paths[0]), common: own(paths[1]) }
+  if (paths.length === 3 && paths.slice(0, 2).every(path.isAbsolute) && (resolved || paths[2] === 'HEAD')) {
     // A resolved literal HEAD is detached; undefined means symbolic-ref is
     // still needed (unborn, ambiguous, or the compatibility path below).
-    return { root: paths[0], common: paths[1], ...(resolved ? { branch: paths[2] === 'HEAD' ? null : paths[2] } : {}) }
+    return { root: own(paths[0]), common: own(paths[1]), ...(resolved ? { branch: paths[2] === 'HEAD' ? null : paths[2] } : {}) }
   }
   // Older Git prints an unrecognised --path-format flag literally. Ambiguous
   // output (including a newline in a physical path) retains the separate reads.
   const root = await git(cwd, ['rev-parse', '--show-toplevel'])
-  return root ? { root, common: await git(root, ['rev-parse', '--git-common-dir']) } : null
+  if (!root) return null
+  const common = await git(root, ['rev-parse', '--git-common-dir'])
+  return { root: own(root), common: common && own(common) }
 }
 
 /** A folder with no Git facts: none there, or none that can be read now. */
@@ -164,11 +170,12 @@ const plainFolder = (cwd: string): AgentProject => ({ name: basename(cwd) || cwd
 // Only four folders run Git at once, including cache refreshes.
 let running = 0
 const waiting: Array<() => void> = []
-async function inspect(cwd: string): Promise<AgentProject> {
+/** What Git says of `cwd`, its paths in `path`'s form: the host's, or Windows' in a test on any computer. */
+export async function inspectAgentProject(cwd: string, path: PlatformPath = platformPath): Promise<AgentProject> {
   if (running >= 4) await new Promise<void>(resolve => waiting.push(resolve))
   else running++
   try {
-    const paths = await repositoryPaths(cwd)
+    const paths = await repositoryPaths(cwd, path)
     if (!paths) return plainFolder(cwd)
     const { root, common } = paths
     // A checkout on no branch still says where it is, as the desktop's own reader does.
@@ -177,10 +184,10 @@ async function inspect(cwd: string): Promise<AgentProject> {
       ?? await git(cwd, ['rev-parse', '--short', 'HEAD']).then(sha => sha && `Detached ${sha}`)
     const { remote, pending } = await projectConfig(cwd, branch)
     // A linked worktree is named for its repository, not its folder.
-    const main = common && basename(common) === '.git' ? dirname(resolve(root, common)) : root
+    const main = common && path.basename(common) === '.git' ? path.dirname(path.resolve(root, common)) : root
     const repository = await aliasRepository(remote)
     return {
-      name: basename(main), cwd, root, remote: canonicalRepository(remote), ...(repository ? { repository } : {}), branch,
+      name: path.basename(main), cwd, root, remote: canonicalRepository(remote), ...(repository ? { repository } : {}), branch,
       ...(main !== root ? { worktree: true as const } : {}), ...(pending ? { branchPending: true as const } : {}),
     }
   } finally {
@@ -259,7 +266,7 @@ async function metadataStamp(cwd: string, project: AgentProject, check: (path: s
   } catch { return null }
 }
 
-export function createAgentProjectReader(lookup: (cwd: string) => Promise<AgentProject> = inspect,
+export function createAgentProjectReader(lookup: (cwd: string) => Promise<AgentProject> = inspectAgentProject,
   check: (cwd: string) => Promise<FolderAnswer> = checkFolder) {
   type Entry = { at: number; gitAt: number; pending: boolean; stamp: string | null; value: Promise<AgentProject> }
   const cache = new Map<string, Entry>()
