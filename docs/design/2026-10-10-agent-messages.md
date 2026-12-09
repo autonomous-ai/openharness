@@ -313,7 +313,7 @@ Files (below; MB means MiB):
 | File size | 20 MB, one file a message | `FILE_TOO_LARGE` |
 | Files from one harness into one tab | 100 MB per 10 minutes, each file once however many machines get it | `FILE_BUDGET`, with when it frees (the sender; the receiver too, for another account's sender) |
 | The sender's spool | 500 MB per machine | `FILE_BUDGET` ("too many files still on their way") |
-| Received files | about 500 MB per machine, oldest delivered first | `RECEIVED_FULL` when only files still waiting remain |
+| Received files | about 500 MB per machine; first whole files whose message never came, idle 10 minutes, then the oldest delivered | `RECEIVED_FULL` when only files still waiting remain |
 | A shared tab's relay | 10 chunk frames a second and 4 in flight per tab; the receiver 10 replies per 1.1 s per tab | none: paced |
 | A file not delivered | 7 days | `FILE_EXPIRED`, the spool copy deleted |
 | A file damaged on the way | sent again once | `FILE_CORRUPT` |
@@ -358,8 +358,9 @@ another account's through a shared tab.
   `FILE_UNSUPPORTED` before any text goes. The message and its file are delivered together or fail together. An older
   Desktop shows the message without its file.
 - **The sweep.** At the service's start and hourly: received folders older than 7 days; `.part` files no transfer
-  owns, older than 1 hour; then, over 500 MB, the oldest received files whose message has reached its pane (never
-  one still waiting); and the spool copies of finished or expired messages.
+  owns, older than 1 hour; whole files whose message never came, idle 10 minutes; then, over 500 MB, the oldest
+  received files whose message has reached its pane (never one still waiting); and the spool copies of finished or
+  expired messages.
 - **What the person sees.** Show Agent Messages shows `<name> · <size>` under the message's first line; nothing to
   click. The phone neither sends nor receives files.
 - **Logs and measures.** Named log lines only (`[agent-files] spooled`, `handed over`, `received`, `refused`,
