@@ -1159,6 +1159,24 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('an expired Can control row controls nothing', (tester) async {
+    await show(
+      tester,
+      (_, _) async => {
+        'shares': [
+          person('ken@example.com', permission: 'write', expired: true),
+        ],
+      },
+      size: const Size(1600, 900),
+    );
+    await field(tester, 'people');
+    expect(
+      find.text('Viewers can comment; they cannot control your agent.'),
+      findsOneWidget,
+    );
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('an owner daemon from before Can control', (tester) async {
     // Another of the owner's machines on an older Harness: it ignores the
     // invitation's permission and answers rows with none.
