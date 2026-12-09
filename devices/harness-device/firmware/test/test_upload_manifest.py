@@ -114,6 +114,14 @@ if args[:2] == ['storage', 'cp'] and len(pos) == 2:
 die('fake gcloud: unsupported call %r' % (args,))
 '''
 
+MKTEMP_SHIM = r'''
+import os, sys, tempfile
+assert sys.argv[1:] == [], sys.argv
+fd, path = tempfile.mkstemp(prefix='tmp.', dir=os.environ['FAKE_SCRATCH'])
+os.close(fd)
+print(path)
+'''
+
 
 class UploadCircle(unittest.TestCase):
     def setUp(self):
@@ -132,15 +140,22 @@ class UploadCircle(unittest.TestCase):
         self.state.write_text(json.dumps({'counter': 100, 'gens': {}, 'headers': {}}))
         self.log = self.tmp / 'gcloud.log'
         self.log.write_text('')
+        # Every file the script's mktemp makes lands here and must be gone after a run. A shim, not TMPDIR:
+        # macOS mktemp does not honour TMPDIR.
+        self.scratch = self.tmp / 'scratch'
+        self.scratch.mkdir()
         bindir = self.tmp / 'bin'
         bindir.mkdir()
         gcloud = bindir / 'gcloud'
         gcloud.write_text('#!' + sys.executable + ' -I\n' + FAKE_GCLOUD)
         gcloud.chmod(0o755)
+        mktemp = bindir / 'mktemp'
+        mktemp.write_text('#!' + sys.executable + ' -I\n' + MKTEMP_SHIM)
+        mktemp.chmod(0o755)
         self.env = {k: v for k, v in os.environ.items()
                     if k not in ('GCS_PATH', 'METADATA_PATH', 'OTA_KEY', 'BUILD_DIR', 'GCS_BUCKET', 'GCS_PUBLIC_BASE_URL')}
         self.env.update(PATH=f'{bindir}{os.pathsep}{os.environ["PATH"]}', GCS_BUCKET='fake',
-                        GCS_PUBLIC_BASE_URL=self.root.as_uri(), BUILD_DIR=str(self.build),
+                        GCS_PUBLIC_BASE_URL=self.root.as_uri(), BUILD_DIR=str(self.build), FAKE_SCRATCH=str(self.scratch),
                         FAKE_GCS_ROOT=str(self.root), FAKE_GCS_STATE=str(self.state), FAKE_GCS_LOG=str(self.log))
 
     def seed(self, path, data):
@@ -159,6 +174,15 @@ class UploadCircle(unittest.TestCase):
         r = subprocess.run(['bash', str(self.fw / 'scripts/upload-firmware.sh'), '--no-build', VER],
                            env={**self.env, **hooks}, capture_output=True, text=True, timeout=60)
         self.out = r.stdout + r.stderr
+        # version.txt keeps the new version only once the manifest is written; any stop puts back the
+        # version it was bumped from (cleanup()).
+        version_txt = (self.fw / 'version.txt').read_text()
+        if r.returncode == 0:
+            self.assertEqual(version_txt, f'{VER}\n', self.out)
+        else:
+            self.assertIn(f'>> restored version.txt to {version_txt.strip()} (release did not complete)', self.out)
+            self.assertNotEqual(version_txt, f'{VER}\n', self.out)
+        self.assertEqual(list(self.scratch.iterdir()), [], self.out)
         return r.returncode
 
     def calls(self):
