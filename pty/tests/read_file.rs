@@ -106,7 +106,9 @@ mod windows {
         AdjustTokenPrivileges, LUID_AND_ATTRIBUTES, LookupPrivilegeValueW, SE_BACKUP_NAME,
         SE_PRIVILEGE_ENABLED, TOKEN_ADJUST_PRIVILEGES, TOKEN_PRIVILEGES, TOKEN_QUERY,
     };
-    use windows_sys::Win32::Storage::FileSystem::{FILE_READ_ATTRIBUTES, GetShortPathNameW};
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_READ_ATTRIBUTES, GetShortPathNameW,
+    };
     use windows_sys::Win32::System::Registry::{
         HKEY, HKEY_CURRENT_USER, KEY_QUERY_VALUE, KEY_SET_VALUE, REG_SZ, RegCloseKey,
         RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
@@ -897,12 +899,13 @@ mod windows {
         assert_missing(&file, "ERROR_SHARING_VIOLATION");
     }
 
-    /// The bytes are read with the account's own right to read the file, whatever right its
-    /// caller has on: the handle judged has backup semantics, the one read through has none. A
-    /// folder no one may open is judged with the right on and not without it, so the right is seen
-    /// to reach `read-file` itself.
+    /// Each name is opened, and the bytes are read, with the account's own rights, whatever right
+    /// its caller has on: with the backup right on, which a `read-file` the test starts holds on
+    /// too, a folder no one may open is not opened, as the last name or on the way, and a file no
+    /// one may read is not read. The test's own process opens that folder with the right, so the
+    /// right is seen to be on.
     #[test]
-    fn a_file_no_one_may_read_is_not_read_with_the_backup_right_on() {
+    fn the_backup_right_opens_nothing_the_account_may_not() {
         let dir = inside_dir();
         let file = dir.path().join("note.md");
         fs::write(&file, b"kept").unwrap();
@@ -912,14 +915,25 @@ mod windows {
         assert_eq!(denied.kind(), std::io::ErrorKind::PermissionDenied, "{denied}");
         let locked = dir.path().join("locked");
         fs::create_dir(&locked).unwrap();
+        // A file the account may read, in a folder no one may open.
+        let within = locked.join("note.md");
+        fs::write(&within, b"within").unwrap();
+        assert_read(&within, b"within");
         let _locked = Denied::on(&locked, "F");
         // Listing its parent would let its attributes be read.
         let _unlisted = Denied::on(dir.path(), "RD");
         assert_missing(&locked, "ERROR_ACCESS_DENIED");
+        assert_missing(&within, "ERROR_ACCESS_DENIED");
         let Some(_right) = BackupRight::on() else {
             return;
         };
-        assert_refused(&locked, "not_a_file");
+        fs::OpenOptions::new()
+            .access_mode(FILE_READ_ATTRIBUTES)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+            .open(&locked)
+            .expect("with the backup right on, the test's own process opens the folder");
+        assert_missing(&locked, "ERROR_ACCESS_DENIED");
+        assert_missing(&within, "ERROR_ACCESS_DENIED");
         assert_missing(&file, "ERROR_ACCESS_DENIED");
     }
 }
