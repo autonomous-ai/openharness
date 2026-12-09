@@ -1,9 +1,10 @@
+import * as fs from 'node:fs'
 import { writeFileSync } from 'node:fs'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { GuestRunOptions, GuestRunResult } from '../guestRunner.js'
 import { HandoffError } from '../handoffAuthority.js'
 import { systemProgram } from './powershell.js'
-import { PRIVATE_FOLDERS_KEPT, PRIVATE_FOLDER_TIMEOUT_MS, privateFolders, sddlAllowed } from './privateFolder.js'
+import { PRIVATE_FOLDERS_KEPT, PRIVATE_FOLDER_BUDGET_MS, privateFolders, sddlAllowed } from './privateFolder.js'
 
 const SID = 'S-1-5-21-1111111111-2222222222-3333333333-1001'
 const FOLDER = 'D:\\src\\repo\\.harness\\handoff'
@@ -42,13 +43,16 @@ describe('privateFolders', () => {
   it('grants the folder to its owner by SID, SYSTEM and Administrators only, inheritance from above removed, and reads it back', async () => {
     const { make, calls, logs } = rig({ whoami: [whoamiOk] })
     await make(FOLDER)
-    const bound = { timeoutMs: PRIVATE_FOLDER_TIMEOUT_MS }
+    // The three share one budget: each gets what the ones before it left (whoami 40 ms, icacls 60 ms).
     expect(calls).toEqual([
-      { command: systemProgram('whoami.exe'), args: ['/user', '/fo', 'csv', '/nh'], options: bound },
+      { command: systemProgram('whoami.exe'), args: ['/user', '/fo', 'csv', '/nh'], options: { timeoutMs: PRIVATE_FOLDER_BUDGET_MS } },
       { command: systemProgram('icacls.exe'), args: [FOLDER, '/inheritance:r', '/grant:r', `*${SID}:(OI)(CI)F`, '*S-1-5-18:(OI)(CI)F',
-        '*S-1-5-32-544:(OI)(CI)F'], options: bound },
-      { command: systemProgram('icacls.exe'), args: [FOLDER, '/save', expect.stringMatching(/harness-acl-[0-9a-f-]+\.txt$/)], options: bound },
+        '*S-1-5-32-544:(OI)(CI)F'], options: { timeoutMs: PRIVATE_FOLDER_BUDGET_MS - 40 } },
+      { command: systemProgram('icacls.exe'), args: [FOLDER, '/save', expect.stringMatching(/harness-acl-[0-9a-f-]+\.txt$/)],
+        options: { timeoutMs: PRIVATE_FOLDER_BUDGET_MS - 100 } },
     ])
+    // Within the request's 5 s (HANDOFF_DEADLINE_MS), with room for the rest of the handoff.
+    expect(PRIVATE_FOLDER_BUDGET_MS).toBeLessThan(5_000)
     expect(logs).toEqual(['[handoff] private folder · whoami 40 ms · icacls 60 ms · read back 30 ms'])
   })
 
@@ -91,12 +95,12 @@ describe('privateFolders', () => {
     ['WHOAMI_FAILED', { whoami: [{ code: 1, stdout: '', stderr: 'denied' }] }],
     ['WHOAMI_FAILED', { whoami: [{ code: 0, stdout: 'not a csv line', stderr: '' }] }],
     ['WHOAMI_FAILED', { whoami: [{ code: null, stdout: '', stderr: 'spawn ENOENT' }] }],
-    ['WHOAMI_TIMEOUT', { whoami: [{ code: null, stdout: '', stderr: '', ms: PRIVATE_FOLDER_TIMEOUT_MS }] }],
+    ['WHOAMI_TIMEOUT', { whoami: [{ code: null, stdout: '', stderr: '', ms: PRIVATE_FOLDER_BUDGET_MS }] }],
     ['ICACLS_FAILED', { whoami: [whoamiOk], icacls: [{ code: 5, stdout: '', stderr: `${FOLDER}: Access is denied.` }] }],
     ['ICACLS_FAILED', { whoami: [whoamiOk], icacls: [{ code: null, stdout: '', stderr: 'spawn ENOENT' }] }],
-    ['ICACLS_TIMEOUT', { whoami: [whoamiOk], icacls: [{ code: null, stdout: '', stderr: '', ms: PRIVATE_FOLDER_TIMEOUT_MS }] }],
+    ['ICACLS_TIMEOUT', { whoami: [whoamiOk], icacls: [{ code: null, stdout: '', stderr: '', ms: PRIVATE_FOLDER_BUDGET_MS - 40 }] }],
     // Killed at its bound after it printed something: still a timeout.
-    ['ICACLS_TIMEOUT', { whoami: [whoamiOk], icacls: [{ code: null, stdout: 'processed 10 files', stderr: 'partial', ms: PRIVATE_FOLDER_TIMEOUT_MS }] }],
+    ['ICACLS_TIMEOUT', { whoami: [whoamiOk], icacls: [{ code: null, stdout: 'processed 10 files', stderr: 'partial', ms: PRIVATE_FOLDER_BUDGET_MS - 40 }] }],
     ['ICACLS_FAILED', { whoami: [whoamiOk], save: [{ code: 5, stdout: '', stderr: '' }] }],
   ] as const)('holds on %s, its log naming the code and no path', async (code, answers) => {
     const { make, logs } = rig(structuredClone(answers) as unknown as Record<string, Answer[]>)
@@ -111,10 +115,35 @@ describe('privateFolders', () => {
     ['Everyone', `D:PAI(A;OICI;FA;;;${SID})(A;;FR;;;WD)`],
     ['Authenticated Users', `D:PAI(A;OICI;FA;;;${SID})(A;OICI;0x1200a9;;;AU)`],
     ['inheritance not removed', `D:AI(A;OICI;FA;;;${SID})(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)`],
+    // A conditional entry, with parentheses of its own, before an open one: neither may hide the other.
+    ['a conditional entry and Users after it', `D:PAI(XA;OICI;FA;;;WD;(Member_of {SID(BA)}))(A;OICI;FA;;;BU)(A;OICI;FA;;;${SID})`],
+    ['an audit-free object entry of another kind', `D:PAI(A;OICI;FA;;;${SID})(ZA;OICI;FA;;;AU;(x))`],
   ])('holds when the folder read back still lets in %s', async (_case, sddl) => {
     const { make, logs } = rig({ whoami: [whoamiOk] }, { sddl })
     await expect(make(FOLDER)).rejects.toEqual(new HandoffError('HANDOFF_UNAVAILABLE'))
     expect(logs.at(-1)).toBe('[handoff] private folder · ACL_OPEN')
+  })
+
+  it('the built-in Administrator (RID 500), whom SDDL writes LA, is its own owner', async () => {
+    const admin = 'S-1-5-21-1111111111-2222222222-3333333333-500'
+    const { make, logs } = rig({ whoami: [{ code: 0, stdout: `"host\\Administrator","${admin}"\r\n`, stderr: '' }] },
+      { sddl: 'D:PAI(A;OICI;FA;;;LA)(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)' })
+    await make(FOLDER)
+    expect(logs.at(-1)).toMatch(/· read back 30 ms$/)
+    // Another account's LA is not the owner's.
+    const other = rig({ whoami: [whoamiOk] }, { sddl: `D:PAI(A;OICI;FA;;;${SID})(A;OICI;FA;;;LA)` })
+    await expect(other.make(FOLDER)).rejects.toBeInstanceOf(HandoffError)
+    expect(other.logs.at(-1)).toBe('[handoff] private folder · ACL_OPEN')
+  })
+
+  it('a saved file it cannot remove (a scanner holding it) does not change the outcome', async () => {
+    const rm = vi.spyOn(fs, 'rmSync').mockImplementation(() => { throw Object.assign(new Error('EBUSY'), { code: 'EBUSY' }) })
+    const { make, logs } = rig({ whoami: [whoamiOk] })
+    await make(FOLDER)
+    expect(rm).toHaveBeenCalled()
+    expect(logs).toEqual(['[handoff] private folder · saved list not removed · EBUSY',
+      '[handoff] private folder · whoami 40 ms · icacls 60 ms · read back 30 ms'])
+    rm.mockRestore()
   })
 
   it('holds when what icacls saved is no access list, or nothing, and when the folder cannot be read', async () => {
@@ -154,5 +183,11 @@ describe('privateFolders', () => {
     // A deny entry names no one let in; an object entry does.
     expect(sddlAllowed('O:BAD:P(D;;FA;;;WD)(OA;;FA;;;BU)')).toEqual({ protectedDacl: true, trustees: ['BU'] })
     expect(sddlAllowed('O:BAG:SY')).toBeNull()
+    // Every entry but a deny lets someone in, a conditional one too, and the parentheses inside one are its own.
+    expect(sddlAllowed('D:P(XA;;FA;;;WD;(Member_of {SID(BA)}))(A;;FA;;;BU)(XD;;FA;;;AU;(x))'))
+      .toEqual({ protectedDacl: true, trustees: ['WD', 'BU'] })
+    // A SACL after the DACL is not read as its entries; one that does not close is no access list.
+    expect(sddlAllowed('D:P(A;;FA;;;SY)S:(AU;SA;FA;;;WD)')).toEqual({ protectedDacl: true, trustees: ['SY'] })
+    expect(sddlAllowed('D:P(A;;FA;;;SY')).toBeNull()
   })
 })
