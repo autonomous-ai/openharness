@@ -4303,6 +4303,38 @@ static void inbox_sent_check(void) {
     pod_model_random(NULL);
 }
 
+// Listening's first contact can come before its scene is drawn, the glass's hits still the list's: it is the whole screen's send
+// tap, not a row's pick (which listening ignores) nor the band's way back, and the top edge's swipe down still ends it.
+static void needs_listening_first_tap_sends(void) {
+    inbox_fresh();
+    act(POD_A_NEEDS_TALK, 0);
+    render(1000);
+    CHECK(hit_id(POD_A_TALK_TO, "a2") && hit_id(POD_A_TALK_TO, "far"));
+    const pod_hit_t a2 = *hit_id(POD_A_TALK_TO, "a2"), far = *hit_id(POD_A_TALK_TO, "far");
+    CHECK(tap_hit(&a2, 2000).fx == POD_FX_VOICE_BEGIN && U.nav.listen.on);
+    pod_out_t o = tap_hit(&far, 2200);
+    CHECK(o.fx == POD_FX_VOICE_END && !strcmp(o.agent, "a2") && U.nav.listen.sending);
+    // The band drawn over the list
+    inbox_fresh();
+    feed(1, (ht_need_t[]){C2}, 500);
+    act(POD_A_NEEDS_TALK, 0);
+    render(1000);
+    CHECK(find(POD_A_NEED_BAND) && hit_id(POD_A_TALK_TO, "a2"));
+    const pod_hit_t band = *find(POD_A_NEED_BAND), row = *hit_id(POD_A_TALK_TO, "a2");
+    CHECK(tap_hit(&row, 2000).fx == POD_FX_VOICE_BEGIN && U.nav.listen.on);
+    o = tap_hit(&band, 2200);
+    CHECK(o.fx == POD_FX_VOICE_END && U.nav.listen.sending && U.nav.depth == 2 && !pod_ui_card_up(&U));
+    // The top edge's swipe down
+    inbox_fresh();
+    act(POD_A_NEEDS_TALK, 0);
+    render(1000);
+    CHECK(tap_hit(&a2, 2000).fx == POD_FX_VOICE_BEGIN && U.nav.listen.on);
+    t_(true, 100, 20, 2200);
+    o = t_(false, 100, 130, 2300);
+    CHECK(o.fx == POD_FX_VOICE_ABORT && !strcmp(o.agent, "a2") && !U.nav.listen.on && U.nav.depth == 1);
+    pod_model_random(NULL);
+}
+
 // The check covers the glass (D18): a contact under it takes nothing from the page below, neither the swipe up to Talk nor, past the
 // page's dead time, a sideways turn. Once it ends, the page is as it was and the same swipe turns it.
 static void needs_check_takes_no_touch(void) {
@@ -4501,6 +4533,7 @@ int main(void) {
     inbox_host_moves_nothing();
     inbox_sent_check();
     needs_check_takes_no_touch();
+    needs_listening_first_tap_sends();
     printf("test_ph_glue: %d checks ok\n", checks);
     return 0;
 }
