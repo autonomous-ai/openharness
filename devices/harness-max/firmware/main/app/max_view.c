@@ -1147,14 +1147,15 @@ static uint32_t card(ht_scene_t *s, const max_screen_t *screen, uint32_t now_ms,
     next = min_u32(next, pet_at(s, engine, POD_SCENE_ASK, CARD_PET_X, CARD_FEET, PET_SIDE, CARD_PET_ROOM, PET_ZOOM8,
                                 now_ms));
     ht_pro_text(s, CARD_NAME_X, CARD_NAME_Y, CARD_NAME_W, &mx_sb_44, ht_rgb(INK), who);
-    // The held agent's host gives the icon; the app is where to answer, else that host (decision 8: no age).
+    // The held agent's host gives the icon and the app's name, so the two agree; where to answer names it only when no
+    // host can: the daemon's where may be "the app" (a card that names who asks) or another app (decision 8: no age).
     const pod_agent_t *a = pod_model_find(m, row->agent);
     const max_app_icon_t *icon = a ? max_app_icon_44(a->host) : NULL;
     if (icon) {
         const ht_pro_bitmap_t b = {icon->rgb565, icon->alpha, icon->size, icon->size, 0, NULL};
         ht_pro_image(s, CARD_NAME_X, CARD_ICON_Y, &b);
     }
-    const char *app = row->where[0] ? row->where : a && a->host[0] ? pod_host_name(a->host) : NULL;
+    const char *app = a && a->host[0] ? pod_host_name(a->host) : row->where[0] ? row->where : NULL;
     if (app) ht_pro_text(s, icon ? CARD_APP_X : CARD_NAME_X, CARD_APP_Y, CARD_APP_W, &mx_rg_30, ht_rgb(DIM), app);
 
     // Off with no link, or while a send of any page is on its way.
