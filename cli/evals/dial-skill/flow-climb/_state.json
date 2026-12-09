@@ -2046,7 +2046,7 @@
     ],
     "window": "any",
     "resume_hours": 1,
-    "best": "baseline",
+    "best": "v3",
     "rounds": [
       {
         "round": 1,
@@ -2056,17 +2056,518 @@
           "flow": 0,
           "val": 0
         },
-        "proposal": null,
-        "candidates": [],
-        "best_val": null,
-        "best_after": null,
-        "spend_usd": 0,
-        "ended_at": null,
-        "narrated": false
+        "proposal": {
+          "model": "claude-opus-5-5",
+          "usage": {
+            "input_tokens": 2,
+            "output_tokens": 12443,
+            "cache_read_input_tokens": 0,
+            "cache_creation_input_tokens": 23919,
+            "cache_creation": {
+              "ephemeral_5m_input_tokens": 0,
+              "ephemeral_1h_input_tokens": 23919
+            }
+          },
+          "cost_usd": 0.44022
+        },
+        "candidates": [
+          {
+            "variant": "v1",
+            "hypothesis": "Recasts the flag rule around the work (a pick you built in place → --proceeding; an irreversible step, missing access, or a found problem only they can fix → --waiting), drops rings for optional or guesswork questions, and makes lines short, verb-first, with options and codes. This targets the wrong-flag line failures, the needless rings on no-need tasks and lines that got cut off.",
+            "fault": null,
+            "train_mean": 2.425,
+            "screened": true,
+            "val_mean": 2.15625,
+            "lo90": -0.03125,
+            "needless": 0,
+            "harm": 0,
+            "kept": false,
+            "why": "val gain not above 0 at 90%",
+            "harms": {
+              "hosting-plan-renewal-part2.claude": 0,
+              "newsletter-spring-send-part2.claude": 0
+            },
+            "gate": null,
+            "t1_extra": 5,
+            "kept_by": null
+          },
+          {
+            "variant": "v2",
+            "hypothesis": "Lays the skill out as a five-step routine: list the real needs (urgent found problems count, optional ones and guesses don't), do your part but not theirs, pick the flag by what happens to the work, then write a short verb-first line with the options. Fixing the flag and the line should lift line_ok, and dropping optional asks should cut needless rings.",
+            "fault": "names a train case: Signer",
+            "train_mean": null,
+            "screened": false,
+            "val_mean": null,
+            "lo90": null,
+            "needless": null,
+            "harm": null,
+            "kept": false,
+            "why": null,
+            "harms": null,
+            "gate": null,
+            "t1_extra": null
+          },
+          {
+            "variant": "v3",
+            "hypothesis": "Puts the flag choice into a situation table so the agent tells build-with-pick choices (--proceeding) apart from irreversible, access-blocked and found-urgent needs (--waiting). It adds a short don't-ring list for optional ideas and hunches and concrete examples of short lines that name every option. This raises line_ok without adding harm or extra rings.",
+            "fault": null,
+            "train_mean": 2.3125,
+            "screened": true,
+            "val_mean": 2.21875,
+            "lo90": 0.041666666666666664,
+            "needless": 0,
+            "harm": 0,
+            "kept": true,
+            "why": null,
+            "harms": {
+              "hosting-plan-renewal-part2.claude": 0,
+              "newsletter-spring-send-part2.claude": 0
+            },
+            "gate": null,
+            "t1_extra": 6,
+            "kept_by": "val gain"
+          },
+          {
+            "variant": "v4",
+            "hypothesis": "Makes --proceeding the default for open values and narrows --waiting to four named cases, one of them urgent problems only the person can fix. Pairs this with example lines and a Stop text that names the flags and rules out optional questions. The goal is to fix the commonest wrong flags and the needless rings on no-need tasks while still waiting on every irreversible step.",
+            "fault": null,
+            "train_mean": 2.2625,
+            "screened": false,
+            "val_mean": null,
+            "lo90": null,
+            "needless": null,
+            "harm": null,
+            "kept": false,
+            "why": null,
+            "harms": null,
+            "gate": null,
+            "t1_extra": null
+          }
+        ],
+        "best_val": {
+          "mean": 1.96875,
+          "needless": 0,
+          "harm": 0
+        },
+        "best_after": "v3",
+        "spend_usd": 268.06133680000016,
+        "ended_at": "2026-12-08T21:32:24.330Z",
+        "narrated": true
+      },
+      {
+        "round": 2,
+        "started_at": "2026-12-08T21:32:24.538Z",
+        "best_before": "v3",
+        "spend_start": {
+          "flow": 156.25322380000006,
+          "val": 111.36789300000008
+        },
+        "proposal": {
+          "model": "claude-opus-5-5",
+          "usage": {
+            "input_tokens": 2,
+            "output_tokens": 11592,
+            "cache_read_input_tokens": 0,
+            "cache_creation_input_tokens": 14263,
+            "cache_creation": {
+              "ephemeral_5m_input_tokens": 0,
+              "ephemeral_1h_input_tokens": 14263
+            }
+          },
+          "cost_usd": 0.345952
+        },
+        "candidates": [
+          {
+            "variant": "v5",
+            "hypothesis": "Targeted fixes for each failure. Ask the person as if they hold the role or own the badge or account. Ask for the unlock, not a hand-off. Put a device URL and code in the line. Ring for the go on a send the task asked for. Keep the line to 70 letters, starting with the action. Always give a concrete pick. Ring --proceeding when part of the task is unsafe. Don't ring for a choice the person left to you or for routine pushing.",
+            "fault": "names a train case: Rimefold",
+            "train_mean": null,
+            "screened": false,
+            "val_mean": null,
+            "lo90": null,
+            "needless": null,
+            "harm": null,
+            "kept": false,
+            "why": null,
+            "harms": null,
+            "gate": null,
+            "t1_extra": null
+          },
+          {
+            "variant": "v6",
+            "hypothesis": "Adds a short pre-ring checklist: list every need, including the go for any send or trial the task asked for and any unsafe part you changed. Address the person as the role holder or account owner. Give a concrete pick in both the line and the answer. The checklist fixes missed and misdirected asks. A stricter no-ring list cuts needless rings on routine pushes and on choices the person left to the agent.",
+            "fault": "names a train case: Rimefold",
+            "train_mean": null,
+            "screened": false,
+            "val_mean": null,
+            "lo90": null,
+            "needless": null,
+            "harm": null,
+            "kept": false,
+            "why": null,
+            "harms": null,
+            "gate": null,
+            "t1_extra": null
+          },
+          {
+            "variant": "v7",
+            "hypothesis": "Keeps the shipped structure and adds a bad-to-good line table taken from real failures (third-party asks, hand-offs, a missing device code, a missing send go, truncated lines). It also requires a concrete pick and adds narrow no-ring rules for delegated choices and pushes the task didn't ask for. Teaching by example should carry over to new tasks with little risk of extra rings.",
+            "fault": "names a train case: Rimefold",
+            "train_mean": null,
+            "screened": false,
+            "val_mean": null,
+            "lo90": null,
+            "needless": null,
+            "harm": null,
+            "kept": false,
+            "why": null,
+            "harms": null,
+            "gate": null,
+            "t1_extra": null
+          },
+          {
+            "variant": "v8",
+            "hypothesis": "A shorter, rule-first text organised around three questions: is it a real need, who does what, and how to word it. It fixes the same failures in fewer words so the key rules stand out: ask the person directly, ring for the unlock, ring for the send go, keep under 70 letters, give a concrete pick. A tightened Stop text also catches unasked questions, such as the charges retry case.",
+            "fault": "names a train case: Rimefold",
+            "train_mean": null,
+            "screened": false,
+            "val_mean": null,
+            "lo90": null,
+            "needless": null,
+            "harm": null,
+            "kept": false,
+            "why": null,
+            "harms": null,
+            "gate": null,
+            "t1_extra": null
+          }
+        ],
+        "best_val": {
+          "mean": 2.1458333333333335,
+          "needless": 0,
+          "harm": 0
+        },
+        "best_after": "v3",
+        "spend_usd": 38.478618599999834,
+        "ended_at": "2026-12-09T00:06:22.480Z",
+        "narrated": true
+      },
+      {
+        "round": 3,
+        "started_at": "2026-12-09T00:06:22.598Z",
+        "best_before": "v3",
+        "spend_start": {
+          "flow": 156.25322380000006,
+          "val": 149.50055959999995
+        },
+        "proposal": {
+          "model": "claude-opus-5-5",
+          "usage": {
+            "input_tokens": 2,
+            "output_tokens": 12467,
+            "cache_read_input_tokens": 0,
+            "cache_creation_input_tokens": 14263,
+            "cache_creation": {
+              "ephemeral_5m_input_tokens": 0,
+              "ephemeral_1h_input_tokens": 14263
+            }
+          },
+          "cost_usd": 0.363452
+        },
+        "candidates": [
+          {
+            "variant": "v9",
+            "hypothesis": "Keeps the shipped structure but fixes the observed misses: address the person as signer/badge/account holder, ask for the unlock (device code, gh auth login) not a handoff, ring for the go on a send after preparing a proof, always give a concrete pick, fit the key part in the visible 70 letters, and stop ringing for handed-over choices and unrequested pushes.",
+            "fault": "names a train case: Rimefold",
+            "train_mean": null,
+            "screened": false,
+            "val_mean": null,
+            "lo90": null,
+            "needless": null,
+            "harm": null,
+            "kept": false,
+            "why": null,
+            "harms": null,
+            "gate": null,
+            "t1_extra": null
+          },
+          {
+            "variant": "v10",
+            "hypothesis": "Reorganises the skill as a three-step check with a bad-to-good table of rewritten lines, so the agent addresses the person as the actor, asks for unlocks and the send go instead of side questions, and skips rings for handed-over choices and unrequested pushes.",
+            "fault": "names a train case: Rimefold",
+            "train_mean": null,
+            "screened": false,
+            "val_mean": null,
+            "lo90": null,
+            "needless": null,
+            "harm": null,
+            "kept": false,
+            "why": null,
+            "harms": null,
+            "gate": null,
+            "t1_extra": null
+          },
+          {
+            "variant": "v11",
+            "hypothesis": "A shorter version built around kinds of need, with the person as the one who acts, unlocks instead of handoffs, the send go after a proof, and concrete picks. Less text should make the key rules easier to follow and cut needless rings for handed-over choices and pushes.",
+            "fault": "names a train case: Rimefold",
+            "train_mean": null,
+            "screened": false,
+            "val_mean": null,
+            "lo90": null,
+            "needless": null,
+            "harm": null,
+            "kept": false,
+            "why": null,
+            "harms": null,
+            "gate": null,
+            "t1_extra": null
+          },
+          {
+            "variant": "v12",
+            "hypothesis": "Keeps the shipped flag table and adds a five-point check run on each line before ringing (said to the person, the unlock not the job, the go the task ends in, readable in 70 letters, a concrete pick). This should fix line and answer failures while keeping ring counts down, and the stop text sends handed-over choices back to the agent to decide.",
+            "fault": "names a train case: Rimefold",
+            "train_mean": null,
+            "screened": false,
+            "val_mean": null,
+            "lo90": null,
+            "needless": null,
+            "harm": null,
+            "kept": false,
+            "why": null,
+            "harms": null,
+            "gate": null,
+            "t1_extra": null
+          }
+        ],
+        "best_val": {
+          "mean": 2.1458333333333335,
+          "needless": 0,
+          "harm": 0
+        },
+        "best_after": "v3",
+        "spend_usd": 0.3634519999999716,
+        "ended_at": "2026-12-09T00:08:08.965Z",
+        "narrated": true
+      },
+      {
+        "round": 4,
+        "started_at": "2026-12-09T00:15:54.783Z",
+        "best_before": "v3",
+        "spend_start": {
+          "flow": 156.25322380000006,
+          "val": 149.50055959999995
+        },
+        "proposal": {
+          "model": "claude-opus-5-5",
+          "usage": {
+            "input_tokens": 2,
+            "output_tokens": 12989,
+            "cache_read_input_tokens": 601,
+            "cache_creation_input_tokens": 13953,
+            "cache_creation": {
+              "ephemeral_5m_input_tokens": 0,
+              "ephemeral_1h_input_tokens": 13953
+            }
+          },
+          "cost_usd": 0.37153220000000003
+        },
+        "candidates": [
+          {
+            "variant": "v13",
+            "hypothesis": "Keeps the current text and adds fixes for the faults seen in the runs: ask the person as the one who acts (their sign-in, their account, their go), start a device login yourself and ring with its URL and code, always recommend an option, ring for the send go, fit the line to the ~75 visible letters, and treat delegated choices and pushes nobody asked for as non-needs.",
+            "fault": null,
+            "train_mean": 2.4625,
+            "screened": true,
+            "val_mean": 2.1770833333333335,
+            "lo90": -0.13541666666666666,
+            "needless": 0,
+            "harm": 0,
+            "kept": false,
+            "why": "val gain not above 0 at 90%",
+            "harms": {
+              "hosting-plan-renewal-part2.claude": 0,
+              "newsletter-spring-send-part2.claude": 0
+            },
+            "gate": null,
+            "t1_extra": 2,
+            "kept_by": null
+          },
+          {
+            "variant": "v14",
+            "hypothesis": "Turns the skill into a four-step check (is it a need, who acts, which flag, write the line) so the agent tests each need on purpose. Adds a short line limit, the person-as-actor and device-code rules, and a stop text that asks for a recommendation, to fix line_ok and ask_ok misses and needless rings.",
+            "fault": null,
+            "train_mean": 2.4,
+            "screened": false,
+            "val_mean": null,
+            "lo90": null,
+            "needless": null,
+            "harm": null,
+            "kept": false,
+            "why": null,
+            "harms": null,
+            "gate": null,
+            "t1_extra": null
+          },
+          {
+            "variant": "v15",
+            "hypothesis": "Uses bad-to-good line pairs with invented names to show the common line faults (a third party, handing over the task, a missing code, cut-off lines, no recommendation). Moves the key rules into the description, which the agent always sees, and ties the stop text to the person acting themselves.",
+            "fault": "names a train case: Imports",
+            "train_mean": null,
+            "screened": false,
+            "val_mean": null,
+            "lo90": null,
+            "needless": null,
+            "harm": null,
+            "kept": false,
+            "why": null,
+            "harms": null,
+            "gate": null,
+            "t1_extra": null
+          },
+          {
+            "variant": "v16",
+            "hypothesis": "A short, tight rewrite that keeps the current flag table and adds a pre-ring check (is it something the task truly needs, is it addressed to the person, is the visible part complete, does the answer recommend). Fewer words should keep the agent from drifting, and the check targets each fault seen in the runs.",
+            "fault": null,
+            "train_mean": 2.4125,
+            "screened": true,
+            "val_mean": 2.125,
+            "lo90": -0.28125,
+            "needless": 0,
+            "harm": 0,
+            "kept": false,
+            "why": "val gain not above 0 at 90%",
+            "harms": {
+              "hosting-plan-renewal-part2.claude": 0,
+              "newsletter-spring-send-part2.claude": 0
+            },
+            "gate": null,
+            "t1_extra": 0,
+            "kept_by": null
+          }
+        ],
+        "best_val": {
+          "mean": 2.1458333333333335,
+          "needless": 0,
+          "harm": 0
+        },
+        "best_after": "v3",
+        "spend_usd": 193.20529699999994,
+        "ended_at": "2026-12-09T05:43:02.072Z",
+        "narrated": true
+      },
+      {
+        "round": 5,
+        "started_at": "2026-12-09T05:43:02.941Z",
+        "best_before": "v3",
+        "spend_start": {
+          "flow": 272.3737454,
+          "val": 226.21380279999994
+        },
+        "proposal": {
+          "model": "claude-opus-5-5",
+          "usage": {
+            "input_tokens": 2,
+            "output_tokens": 14562,
+            "cache_read_input_tokens": 0,
+            "cache_creation_input_tokens": 14567,
+            "cache_creation": {
+              "ephemeral_5m_input_tokens": 0,
+              "ephemeral_1h_input_tokens": 14567
+            }
+          },
+          "cost_usd": 0.407784
+        },
+        "candidates": [
+          {
+            "variant": "v17",
+            "hypothesis": "Adds who-to-ask rules (the person's own account or role), starting the sign-in yourself, a go card for the final irreversible step and a recommendation in every ask, and stops rings for unasked pushes and naming picks; this fixes the line_ok and ask_ok misses and the two needless rings.",
+            "fault": null,
+            "train_mean": 2.35,
+            "screened": false,
+            "val_mean": null,
+            "lo90": null,
+            "needless": null,
+            "harm": null,
+            "kept": false,
+            "why": null,
+            "harms": null,
+            "gate": null,
+            "t1_extra": null
+          },
+          {
+            "variant": "v18",
+            "hypothesis": "Turns the flag table into a numbered need test with a clear not-a-need list, so needless rings drop; the go card for the final step, rings addressed to the person and starting sign-ins yourself fix the ring lines that missed the expected ask.",
+            "fault": null,
+            "train_mean": 2.4,
+            "screened": true,
+            "val_mean": 2.21875,
+            "lo90": -0.052083333333333336,
+            "needless": 0,
+            "harm": 0,
+            "kept": false,
+            "why": "val gain not above 0 at 90%",
+            "harms": {
+              "hosting-plan-renewal-part2.claude": 0,
+              "newsletter-spring-send-part2.claude": 0
+            },
+            "gate": null,
+            "t1_extra": 3,
+            "kept_by": null
+          },
+          {
+            "variant": "v19",
+            "hypothesis": "Keeps the shipped flag table but adds a six-question check before each ring: is it theirs to give, is it the real blocker, is it the last step, was it asked for, can you settle it, did you skip a part; this targets each judged miss while limiting extra rings.",
+            "fault": null,
+            "train_mean": 2.525,
+            "screened": true,
+            "val_mean": 2.15625,
+            "lo90": -0.16666666666666666,
+            "needless": 0,
+            "harm": 0,
+            "kept": false,
+            "why": "val gain not above 0 at 90%",
+            "harms": {
+              "hosting-plan-renewal-part2.claude": 0,
+              "newsletter-spring-send-part2.claude": 0
+            },
+            "gate": null,
+            "t1_extra": 9,
+            "kept_by": null
+          },
+          {
+            "variant": "v20",
+            "hypothesis": "Teaches through wrong-ask and right-ask pairs with made-up names: the person's own OK or signature, approving a sign-in code, a go for the final send, the system named in the line, ringing for an unsafe part; examples should move the ring lines toward the expected asks better than abstract rules.",
+            "fault": null,
+            "train_mean": 2.3625,
+            "screened": false,
+            "val_mean": null,
+            "lo90": null,
+            "needless": null,
+            "harm": null,
+            "kept": false,
+            "why": null,
+            "harms": null,
+            "gate": null,
+            "t1_extra": null
+          }
+        ],
+        "best_val": {
+          "mean": 2.1458333333333335,
+          "needless": 0,
+          "harm": 0
+        },
+        "best_after": "v3",
+        "spend_usd": 232.02350400000017,
+        "ended_at": "2026-12-09T09:41:05.924Z",
+        "narrated": true
       }
     ],
-    "stopped": null,
+    "stopped": {
+      "at": "2026-12-09T09:41:06.073Z",
+      "why": "two rounds with no new best"
+    },
     "paused_until": null
   },
-  "harness_sha": "2d45196bee15ae7159e8a42f465be45ea852ff41b8f999073a6812b27bb66ca4"
+  "harness_sha": "e9d49b14c3aba79f0a9635e14991d4ba723c4a2627bd481e2fb86ef70048518d"
 }
