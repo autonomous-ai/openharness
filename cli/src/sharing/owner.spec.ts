@@ -9,6 +9,7 @@ import type { TerminalStreamSink } from '../lib/terminalTypes.js'
 import { decodeTerminalLocal, encodeTerminalLocal, TerminalBinaryKind } from '../lib/terminalBinary.js'
 import { HarnessGrantStore } from './grants.js'
 import { HarnessCollaborationStore } from './collaboration.js'
+import { ControlHistoryStore, type ControlEnd } from './controlHistory.js'
 import { GuestStreams } from './guestStreams.js'
 import { HarnessShareOwner, type ShareOwnerDeps } from './owner.js'
 import { recipientHandshake, type ObserverCipher } from './crypto.js'
@@ -318,6 +319,14 @@ describe('owner authority and read-only observation', () => {
         expect.objectContaining({ email: 'diego@example.com', permission: 'write' })])
     })
 
+    // A Share handed no history store keeps none: no row has one, and a live invitation's is empty.
+    it('lists no history without a history store', async () => {
+      await share({ emails: ['ken@example.com'], permission: 'write' })
+      const [grant] = store.all()
+      expect(await owner.manage('harness_share_list', { agentId: 'agent', history: grant.id })).toMatchObject({
+        shares: [expect.objectContaining({ hasHistory: false })], history: { id: grant.id, spans: [] } })
+    })
+
     // A Share handed no tool connection has nothing to type over: a Can control guest watches, as a Can view one does.
     it('treats a write invitation as read without a tool connection', async () => {
       await share({ emails: ['ken@example.com'], permission: 'write' })
@@ -339,6 +348,7 @@ describe('owner authority and read-only observation', () => {
     let link: { daemon: ToolLinkHandlers; send: Mock; sendBinary: Mock; close: Mock }
     let toolLink: Mock<NonNullable<ShareOwnerDeps['toolLink']>>, measure: Mock<NonNullable<ShareOwnerDeps['measure']>>
     let closeGuest: MockInstance<GuestStreams['closeGuest']>
+    let history: ControlHistoryStore
     beforeEach(async () => {
       await owner.stop()
       toolLink = vi.fn(async (daemon: ToolLinkHandlers) => {
@@ -349,7 +359,8 @@ describe('owner authority and read-only observation', () => {
       })
       measure = vi.fn()
       closeGuest = vi.spyOn(GuestStreams.prototype, 'closeGuest')
-      owner = new HarnessShareOwner({ ...deps, toolLink, measure,
+      history = new ControlHistoryStore(join(root, 'harness-share-control.json'))
+      owner = new HarnessShareOwner({ ...deps, toolLink, measure, history,
         collaboration: new HarnessCollaborationStore(join(root, 'collaboration.json')) })
     })
     afterEach(() => { closeGuest.mockRestore() })
@@ -637,6 +648,161 @@ describe('owner authority and read-only observation', () => {
       await keystroke(ken, streamId)
       await owner.receive(ken.id, 'observer_close', {})
       expect(toolLink).not.toHaveBeenCalled()
+    })
+
+    describe('control history', () => {
+      const DAY = 86400_000
+      type Answer = { shares: Array<Record<string, unknown>>; history?: { id: string; spans: Array<Record<string, unknown>> } | null }
+      const list = async (extra: Record<string, unknown> = {}) =>
+        await owner.manage('harness_share_list', { agentId: 'agent', ...extra }) as Answer
+
+      it('records who held control and how it ended', async () => {
+        await write(['ken@example.com', 'diego@example.com'])
+        const ken = await connect()
+        const took = Date.now()
+        await take(ken)
+        expect(history.spans(ken.grant.id)).toEqual([{ at: took, until: null, end: null }])
+        vi.setSystemTime(took + 28 * 60_000)
+        // The owner's MacBook takes the pane back.
+        link.daemon.frame('terminal_closed', { streamId: S1, code: 'TERMINAL_TAKEN_OVER',
+          takenBy: { kind: 'desktop', name: 'MacBook Pro' } })
+        const answer = await list({ history: ken.grant.id })
+        expect(answer.history).toEqual({ id: ken.grant.id,
+          spans: [{ at: took, until: took + 28 * 60_000, end: 'taken', by: 'MacBook Pro' }] })
+        expect(answer.shares).toEqual([expect.objectContaining({ email: 'ken@example.com', hasHistory: true }),
+          expect.objectContaining({ email: 'diego@example.com', hasHistory: false })])
+        // Only a list that asks for one carries a history.
+        expect(await list()).not.toHaveProperty('history')
+      })
+
+      describe('ends spans for each way control can end', () => {
+        const ways: Array<{ end: ControlEnd; act: (client: Client) => unknown }> = [
+          { end: 'released', act: (ken) => request(ken, 'terminal_close', { streamId: S1 }) },
+          { end: 'disconnected', act: (ken) => owner.receive(ken.id, 'observer_close', {}) },
+          { end: 'removed', act: () => owner.manage('harness_share_invite', { agentId: 'agent', emails: ['ken@example.com'],
+            permission: 'read' }) },
+          { end: 'expired', act: async () => {
+            vi.setSystemTime(Date.now() + 31 * DAY)
+            await vi.advanceTimersByTimeAsync(1000)
+          } },
+          { end: 'owner offline', act: () => owner.closeAll() },
+        ]
+        for (const { end, act } of ways) {
+          it(end, async () => {
+            await write()
+            const ken = await connect()
+            const took = Date.now()
+            await take(ken)
+            await act(ken)
+            expect(history.spans(ken.grant.id)).toEqual([{ at: took, until: expect.any(Number), end }])
+          })
+        }
+      })
+
+      // Review Focus 4: the daemon's core restarts while a guest holds control.
+      it('ends an open span when the tool connection is lost', async () => {
+        await write()
+        const ken = await connect()
+        await take(ken)
+        timeline(ken)
+        link.daemon.closed('The connection to Harness closed.')
+        expect(history.spans(ken.grant.id)).toEqual([expect.objectContaining({ until: Date.now(), end: 'disconnected' })])
+        expect(timeline(ken)).toEqual(['terminal_closed'])
+        // The guest's next frame opens a new connection, and its next hold is a span of its own.
+        await take(ken, S2)
+        expect(toolLink).toHaveBeenCalledTimes(2)
+        expect(history.spans(ken.grant.id).map(span => span.end)).toEqual([null, 'disconnected'])
+      })
+
+      it('answers no history for another harness\'s invitation', async () => {
+        agents.set('other', { ...agents.get('agent')!, agentId: 'other' })
+        await write()
+        await owner.manage('harness_share_invite', { agentId: 'other', emails: ['ken@example.com'], permission: 'write' })
+        const [ken] = store.list('machine', 'agent'), [other] = store.list('machine', 'other')
+        history.began(other.id)
+        expect((await list({ history: other.id })).history).toBeNull()
+        expect((await list({ history: 'missing' })).history).toBeNull()
+        // A live invitation of this harness with no hold yet has an empty history.
+        expect((await list({ history: ken.id })).history).toEqual({ id: ken.id, spans: [] })
+        expect((await owner.manage('harness_share_list', { agentId: 'other', history: other.id }) as Answer).history)
+          .toEqual({ id: other.id, spans: [expect.objectContaining({ until: null })] })
+      })
+
+      it('lists a removed invitation while its history is kept', async () => {
+        // Its expiry is long after the 30 days, which then run from the removal.
+        await owner.manage('harness_share_invite', { agentId: 'agent', emails: ['ken@example.com'], permission: 'write', days: 90 })
+        const ken = await connect()
+        await take(ken)
+        await owner.manage('harness_share_remove', { agentId: 'agent', id: ken.grant.id })
+        const removed = { id: ken.grant.id, email: 'ken@example.com', expiresAt: ken.grant.expiresAt, expired: false,
+          pending: false, error: null, watching: 0, permission: 'write', hasHistory: true, removed: true }
+        const answer = await list({ history: ken.grant.id })
+        expect(answer.shares).toEqual([removed])
+        expect(answer.history).toEqual({ id: ken.grant.id, spans: [expect.objectContaining({ end: 'removed' })] })
+        await vi.advanceTimersByTimeAsync(30_000)
+        expect((await list()).shares).toEqual([removed])
+        vi.setSystemTime(Date.now() + 30 * DAY)
+        await vi.advanceTimersByTimeAsync(30_000)
+        const later = await list({ history: ken.grant.id })
+        expect(later.shares).toEqual([])
+        expect(later.history).toBeNull()
+      })
+
+      it('lists a removed invitation whose link was turned off', async () => {
+        await owner.manage('harness_share_link', { agentId: 'agent', visibility: 'public' })
+        await owner.manage('harness_share_invite', { agentId: 'agent', emails: ['ken@example.com'], permission: 'write', days: 90 })
+        const ken = await connect()
+        await take(ken)
+        await owner.manage('harness_share_link', { agentId: 'agent', visibility: 'off' })
+        expect((await list()).shares).toEqual([expect.objectContaining({ id: ken.grant.id, removed: true })])
+        vi.setSystemTime(Date.now() + 30 * DAY)
+        await vi.advanceTimersByTimeAsync(30_000)
+        expect((await list()).shares).toEqual([])
+      })
+
+      it('continues a history when the invitation is given again', async () => {
+        await write()
+        const ken = await connect()
+        await take(ken)
+        await owner.manage('harness_share_remove', { agentId: 'agent', id: ken.grant.id })
+        vi.setSystemTime(Date.now() + 29 * DAY)
+        await write()
+        const answer = await list({ history: ken.grant.id })
+        expect(answer.shares).toEqual([expect.objectContaining({ id: ken.grant.id, hasHistory: true })])
+        expect(answer.shares[0]).not.toHaveProperty('removed')
+        expect(answer.history?.spans).toEqual([expect.objectContaining({ end: 'removed' })])
+        // Its 30 days no longer run from the removal.
+        vi.setSystemTime(Date.now() + 2 * DAY)
+        await vi.advanceTimersByTimeAsync(30_000)
+        expect((await list({ history: ken.grant.id })).history?.spans).toHaveLength(1)
+      })
+
+      it('starts the 30 days at an invitation\'s expiry', async () => {
+        await write()
+        const ken = await connect()
+        await take(ken)
+        const expiry = Date.parse(ken.grant.expiresAt)
+        // The clock finds it days after it expired (Share was stopped meanwhile): the 30 days still run from the expiry.
+        vi.setSystemTime(expiry + 10 * DAY)
+        await vi.advanceTimersByTimeAsync(30_000)
+        expect((await list({ history: ken.grant.id })).history?.spans).toEqual([expect.objectContaining({ end: 'expired' })])
+        vi.setSystemTime(expiry + 30 * DAY)
+        await vi.advanceTimersByTimeAsync(30_000)
+        expect((await list({ history: ken.grant.id })).history?.spans).toEqual([])
+      })
+
+      // Share stopped between the revoke's write and the history's: the clock ends that history when it finds the revoke.
+      it('ends the history of a revoke the clock finds', async () => {
+        await owner.manage('harness_share_invite', { agentId: 'agent', emails: ['ken@example.com'], permission: 'write', days: 90 })
+        const ken = await connect()
+        await take(ken)
+        expect(history.has(ken.grant.id)).toBe(true)
+        store.revoke(ken.grant.id, 'machine', 'agent')
+        await vi.advanceTimersByTimeAsync(30_000)
+        vi.setSystemTime(Date.now() + 30 * DAY)
+        await vi.advanceTimersByTimeAsync(30_000)
+        expect(history.has(ken.grant.id)).toBe(false)
+      })
     })
   })
 
