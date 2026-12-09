@@ -1,6 +1,9 @@
+import { spawn } from 'child_process'
+import { EventEmitter } from 'node:events'
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
+import { PassThrough } from 'node:stream'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PROCESS_ENGINES } from '../engines/types.js'
 import type { AgentCommandOwnershipSnapshot } from './engineBin.js'
@@ -25,10 +28,22 @@ import {
   resumeSessionId,
   withStartTicks,
 } from './processTable.js'
+import { patientDeadline } from './patientExec.js'
 import { tmuxControlGate } from './tmuxControlGate.js'
 import { assumeTmuxVersion, resetTmuxVersionCache } from './tmuxVersion.js'
 import { writeExecutable } from '../testing/executableFixture.js'
 import { SYSTEM_FOLDERS } from '../testing/testPath.js'
+
+// The real ones, but for the one test that needs a load-buffer client to close after its deadline on cue: a real
+// client killed at the deadline closes whenever its process is reaped, before or after the file ends (#5041).
+vi.mock('child_process', async (real) => {
+  const actual = await real<typeof import('child_process')>()
+  return { ...actual, spawn: vi.fn(actual.spawn) }
+})
+vi.mock('./patientExec.js', async (real) => {
+  const actual = await real<typeof import('./patientExec.js')>()
+  return { ...actual, patientDeadline: vi.fn(actual.patientDeadline) }
+})
 
 beforeEach(() => {
   // The engine lookup reads PATH: never the worker's, whose folders decide what engineBin.ts covers (#4983). A test
@@ -856,6 +871,38 @@ fi
       rmSync(dir, { recursive: true, force: true })
     }
   }, 15_000)
+
+  it('answers a timed-out buffer load once, though its killed client closes after the deadline', async () => {
+    const clients: Array<EventEmitter & { stdin: PassThrough, kill: ReturnType<typeof vi.fn> }> = []
+    vi.mocked(spawn).mockImplementation((() => {
+      const client = Object.assign(new EventEmitter(), { stdin: new PassThrough(), kill: vi.fn() })
+      clients.push(client)
+      return client
+    }) as unknown as typeof spawn)
+    const expire: Array<() => void> = []
+    const cancel = vi.fn()
+    vi.mocked(patientDeadline).mockImplementation((_ms, onExpire) => { expire.push(onExpire); return cancel })
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      assumeTmuxVersion({ major: 3, minor: 7 })
+      const pasted = pasteRawIntoTmux('%7', 'clipboard')
+      await vi.waitFor(() => expect(expire).toHaveLength(1))
+      expire[0]()
+      expect(clients[0].kill).toHaveBeenCalledWith('SIGKILL')
+      expect(cancel).toHaveBeenCalledTimes(1)
+      clients[0].emit('close', null)
+      expect(cancel, 'the late close answers nothing again').toHaveBeenCalledTimes(1)
+      await vi.waitFor(() => expect(clients).toHaveLength(2))
+      clients[1].emit('close', 1)
+      expect(await pasted).toBe(false)
+      expect(error).toHaveBeenCalledWith('[tmux] load-buffer for %7 failed')
+    } finally {
+      error.mockRestore()
+      vi.mocked(spawn).mockReset()
+      vi.mocked(patientDeadline).mockReset()
+      resetTmuxVersionCache()
+    }
+  })
 })
 
 describe('cleanPaneTitle', () => {
