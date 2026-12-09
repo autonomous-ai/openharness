@@ -80,6 +80,10 @@ static int s_fxn;
 // Under the lock: a voice start is queued or its pro_voice_begin has not returned. Until then no voice is no voice yet,
 // not none: the tick's R11 leaves Talk and a Reply alone.
 static bool s_begin_pending;
+// Under the lock: pro_app_voice_result has closed the voice (or is about to) and has not applied the result yet. The
+// voice closes without the lock (pro_voice.h), so a tick in that gap would see a Reply or Talk with no voice behind it;
+// its R11 leaves them to the result. Set and cleared only inside pro_app_voice_result, on the cable_link task alone.
+static bool s_result_arriving;
 static bool s_beepq;   // an alert landed and the last beep is old enough: beep once after the lock is released
 static bool s_wakeq;   // an alert landed: light a dark glass after the lock is released
 static bool s_beep_set;
@@ -795,8 +799,12 @@ const char *pro_app_voice_block_reason(const char *agent_id) { return block_reas
 void pro_app_voice_result(int kind, const char *text)
 {
     if (!pro_voice_open()) return;   // a reply nobody waits for
+    pro_app_lock();
+    s_result_arriving = true;   // before the close: the tick must not end the Reply or Talk this result ends (#4943)
+    pro_app_unlock();
     pro_voice_close();               // MUST end the state, or the next start is refused (P22)
     pro_app_lock();
+    s_result_arriving = false;   // cleared in the same lock that applies the result: no path out of here leaves it set
     const uint32_t now = ms();
     const bool reply = pod_ui_replying(&s_pod);
     // A card's Reply ends on the card: reached, its agent's screen (no Working of Talk's); else back on its page.
@@ -1004,9 +1012,11 @@ void pro_app_tick(void)
     // already stopped and sent. A later back must not abort a message that is already on its way.
     // A tapped stop is not that: the voice screen stays up, sending, until the agent's turn begins (pod_nav.c).
     // A card's Reply is drawn by the card, not as Talk: it ends here only with no voice behind it at all, since its
-    // send, the cap's too, stays up until its result. Neither ends while its begin is still to open the voice.
-    if (!s_begin_pending && ((pod_ui_talking(&s_pod) && !s_pod.nav.sending && (!voice_open || voice_waiting)) ||
-                             (pod_ui_replying(&s_pod) && !voice_open))) {
+    // send, the cap's too, stays up until its result. Neither ends while its begin is still to open the voice, nor while
+    // a result that closed the voice is still to take the lock (its result ends them).
+    if (!s_begin_pending && !s_result_arriving &&
+        ((pod_ui_talking(&s_pod) && !s_pod.nav.sending && (!voice_open || voice_waiting)) ||
+         (pod_ui_replying(&s_pod) && !voice_open))) {
         pod_ui_talk_over(&s_pod, now);
         change();
     }
