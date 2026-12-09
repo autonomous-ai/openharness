@@ -20,7 +20,8 @@ type Link = Pick<ShareToolLink, 'send' | 'sendBinary' | 'close'>
 
 /** Fixed words, each a log line of Share's own process: the tool connection's failure by its code, never its words. */
 export type ShareMeasure = 'write_stream_opened' | 'guest_takeover' | 'input_refused_read'
-  | 'input_refused_outer' | 'input_refused_agent' | 'revoke_closed_control' | `tool_link_failed ${string}` | 'tool_link_lost'
+  | 'input_refused_outer' | 'input_refused_agent' | 'revoke_closed_control' | 'write_granted_told' | `tool_link_failed ${string}`
+  | 'tool_link_lost'
 export type GuestControl = { connId: string; held: true } | { connId: string; held: false; end: ControlEnd; by?: string }
 export interface GuestStreamsDeps {
   connect(handlers: ToolLinkHandlers): Promise<Link>

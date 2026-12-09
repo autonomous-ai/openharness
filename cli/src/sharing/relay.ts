@@ -80,6 +80,10 @@ export class HarnessShareRelay {
     // its first), until the owner or the server says otherwise (`WRITE_REMOVED`, `observer_input_refused`); both check
     // it again anyway.
     let writable = false
+    /** The owner's welcome says it reads input. */
+    let inputs = false
+    /** The owner said once that the share changed (`changed`). */
+    let rechecked = false
     const queue: { outer: Outer; frame: Frame }[] = []
     let spacing: ReturnType<typeof setTimeout> | undefined
     /** Take control opens queued or sent and not yet answered by the owner. Input the server or this relay drops never
@@ -94,6 +98,21 @@ export class HarnessShareRelay {
       this.sessions.delete(detach); ws.terminate()
     }
     const failed = () => this.invalidate()
+    /** The owner says it switched this invitation to Can control (owner.ts `tellWritable`, #5035). Its word is read as a
+     *  reason to look, never as the answer: the list is read again at once, and only when it says write is the window
+     *  told, so that it reopens as write. A switch to Can view reaches the window at once (`WRITE_REMOVED`); without
+     *  this, a switch to Can control reached it only through the account's notice, which this daemon spreads over 10 s
+     *  (backendSocket.ts). Once a window: an owner's word costs the list one read at most. */
+    const changed = () => {
+      if (writable || !inputs || rechecked) return
+      rechecked = true
+      failed()
+      this.read().then((machines) => {
+        if (!detached && this.find(machines, machineId, shareId)?.permission === 'write') {
+          sink.sendFrame({ type: 'observer_share_changed', payload: {} })
+        }
+      }, () => console.log('[sharing] a share its owner changed could not be read again'))
+    }
     this.sessions.add(detach)
     try {
       await new Promise<void>((resolve, reject) => {
@@ -125,7 +144,8 @@ export class HarnessShareRelay {
               ws.send(JSON.stringify({ type: 'observer_hello', payload: { ephemeral: b64e(ephemeral.pub) } }))
             } else if (frame.type === 'observer_welcome' && !cipher) {
               cipher = recipientHandshake(ephemeral, machineId, shareId, share.ownerPublicKey, frame.payload)
-              writable = share.permission === 'write' && frame.payload?.input === true
+              inputs = frame.payload?.input === true
+              writable = share.permission === 'write' && inputs
               ready()
             } else if (frame.type === 'observer_input_refused') {
               // The server no longer passes this share's input (it read a switch to Can view first) and dropped some:
@@ -146,6 +166,8 @@ export class HarnessShareRelay {
                 if (typeof bytes === 'string') sink.sendBinary(Buffer.from(bytes, 'base64'))
                 return
               }
+              // The window hears it from this relay alone, once the list says so.
+              if (clear.type === 'observer_share_changed') { changed(); return }
               // An open is answered by its ready or its error.
               if (clear.type === 'terminal_ready' || clear.type === 'terminal_error') {
                 taking.delete(payloadOf(clear).requestId)

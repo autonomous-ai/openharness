@@ -305,6 +305,20 @@ export class HarnessShareOwner {
     this.mutation = work.catch(() => {})
     return work
   }
+  /** A switch to Can control the backend now lists (#5035): each open observer of those invitations that may type is
+   *  told its share changed, and its relay reads the share again and has its window reopen as write. A switch to Can view
+   *  reaches it at once (`WRITE_REMOVED`); this one reached it only through the account's notice, which the guest's
+   *  daemon spreads over 10 s: 7 to 12 s in the by-hand check. Only to an observer already open here, and the frame says
+   *  nothing of the share. */
+  private tellWritable(ids: ReadonlySet<string>): void {
+    for (const [connId, observer] of this.observers) {
+      const grant = ids.has(observer.grant.id) ? this.invitation(observer) : null
+      // Pending or refused, the backend does not list it: the relay would read Can view again.
+      if (!grant || grant.pending || grant.publicationError !== null || !this.writes(observer, grant)) continue
+      this.send(connId, { type: 'observer_share_changed', payload: {} })
+      this.measure('write_granted_told')
+    }
+  }
   /** The invitations an owner's control takes Can control from: the one it removes, each it switches to Can view, or
    *  all of them, which turning the link off revokes. */
   private withdrawing(type: string, payload: Payload): string[] {
@@ -345,6 +359,7 @@ export class HarnessShareOwner {
       const parsed = inviteSchema.safeParse(payload)
       if (!parsed.success) return { error: 'INVALID_INVITATION', detail: 'Enter valid email addresses and choose an expiry.' }
       const { days, permission } = parsed.data
+      const invited = new Set<string>()
       for (const email of new Set(parsed.data.emails)) {
         // A switch of permission is the invitation given again with no expiry: a live one keeps its own.
         const live = days === undefined ? this.deps.grants.list(machineId, agentId)
@@ -355,9 +370,11 @@ export class HarnessShareOwner {
           expiresAt: live?.expiresAt ?? new Date(this.now() + (days ?? 30) * DAY).toISOString() })
         // The same email keeps its invitation's id, removed or expired: given again, its history goes on.
         this.deps.history?.invitationRenewed(grant.id)
+        invited.add(grant.id)
       }
       await this.syncing
       await this.sync()
+      if (permission === 'write') this.tellWritable(invited)
     } else if (type === 'harness_share_remove') {
       if (typeof payload.id !== 'string' || !this.deps.grants.revoke(payload.id, machineId, agentId)) {
         return { error: 'INVITATION_NOT_FOUND', detail: 'This invitation is no longer available.' }
