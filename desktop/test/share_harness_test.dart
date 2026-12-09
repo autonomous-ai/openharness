@@ -1091,6 +1091,30 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('an expired row offers no Permission', (tester) async {
+    await show(
+      tester,
+      (_, _) async => {
+        'shares': [
+          person(
+            'ken@example.com',
+            permission: 'write',
+            expired: true,
+            hasHistory: true,
+          ),
+        ],
+      },
+      size: const Size(1600, 900),
+    );
+    await field(tester, 'people');
+    expect(find.text('Expired · add again to renew'), findsOneWidget);
+    // Its switch would invite it again for 30 days; adding it again renews.
+    expect(find.text('Permission'), findsNothing);
+    expect(find.text('History'), findsOneWidget);
+    expect(find.text('Remove ken@example.com'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   group('control history', () {
     final now = DateTime(2026, 12, 9, 16);
     Map<String, dynamic> span(
