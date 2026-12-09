@@ -2132,6 +2132,44 @@ static void focus_builder(void)
            seen[0], seen[1], 2 * bs->steps);
 }
 
+/*
+ * NO ALERT ON THE WORKING FACE (#4940): Needs you is the home face's ring and pill now, so the pet never plays its
+ * alert scene. A Working face whose pet has one (Claude, Codex, Muse) draws, at every clock over the alert's whole
+ * length, exactly what the same face draws with no notice: the same runs, the same pixels, never a frame of the alert's
+ * bubble, and the pet's own next frame as its only deadline.
+ */
+static void focus_working_no_alert(void)
+{
+    ht_character_t c = {0};
+    assert(ht_character_select(&c, HT_CHARACTER_FOCUS));
+    static const char *engines[3] = {"claude", "codex", "muse"};
+    for (int e = 0; e < 3; e++) {
+        const ht_pet_t *pet = pet_of(engines[e]);
+        assert(pet && pet->working_scene && pet->alert_scene && pet->alert_scene->overlay);
+        const ht_pet_scene_t *al = pet->alert_scene;
+        uint32_t span = (uint32_t)al->steps * al->step_ms + 3000;
+        for (uint32_t clock = 1; clock <= span; clock += al->step_ms / 2 + 1) {
+            ht_character_face_t base = {.recipient = "Payments refactor", .engine = engines[e],
+                .activity = "Coalescing", .elapsed = 34, .status = "", .mood = HT_CHARACTER_WORKING,
+                .clock_ms = clock, .foreground = 0xffff};
+            ht_character_face_t told = base;
+            told.notice_ms = 1; told.notices = 3;
+            ht_scene_t a, b;
+            ht_scene_clear(&a, 0); ht_character_face(&a, &c, &base, 0xffff, "");
+            ht_scene_clear(&b, 0); ht_character_face(&b, &c, &told, 0xffff, "");
+            assert(b.count == a.count);
+            for (int i = 0; i < b.count; i++)
+                for (unsigned k = 0; k < al->steps; k++)
+                    assert(b.runs[i].sprite.cells != al->overlay->frames[al->overlay->loop[k]].cells);
+            ht_raster(&a, (ht_rect_t){0, 0, HT_WIDTH, HT_HEIGHT}, full);
+            ht_raster(&b, (ht_rect_t){0, 0, HT_WIDTH, HT_HEIGHT}, scratch);
+            assert(!memcmp(full, scratch, sizeof full));
+            assert(ht_focus_pet_next_ms(&told, "") == ht_focus_pet_next_ms(&base, ""));
+        }
+    }
+    puts("Working face: no pet alert over the working scene for Claude, Codex and Muse PASS");
+}
+
 int main(int argc, char **argv)
 {
     if (argc < 2) { fprintf(stderr, "usage: test_character <pet_min.hpet> [--custom-only]\n"); return 2; }
@@ -2143,6 +2181,6 @@ int main(int argc, char **argv)
     if (argc > 2 && !strcmp(argv[2], "--custom-only")) { custom_pet(); return 0; }
     assert(HT_CHARACTER_COUNT == 1 && !strcmp(ht_character_name(HT_CHARACTER_FOCUS), "Focus"));
     clocks(); faces(); caption_ink(); focus_face();
-    focus_relaxing(); focus_builder(); custom_pet();
+    focus_relaxing(); focus_builder(); focus_working_no_alert(); custom_pet();
     printf("Characters: Focus, eight moods, three recaps, pause/mic/wrap/swap and %u exact incremental redraws PASS\n", redraws);
 }
