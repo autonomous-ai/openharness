@@ -138,9 +138,9 @@ const PUSH_BEGINS = 3
 /** The codes that end a machine's file for good: no try changes them. NOT_IN_TAB is another account's machine's word
  *  that it never put its harness in the tab, as it fails a message for good (`deliverFromTab`). */
 const FILE_FINAL = new Set(['FILE_UNSUPPORTED', 'FILE_CORRUPT', 'RECEIVED_FULL', 'FILE_BUDGET', 'FILE_TOO_LARGE', 'INVALID_FILE', 'FILE_LOST', 'NOT_IN_TAB'])
-/** The most answers to another account's file frames that wait for their turn in one shared tab (`answerFile`): those
- *  answered while their sender waits for them (FILE_REQUEST_MS). One more would come after its sender gave up on it,
- *  and a sender sending faster than it is answered would make the line grow for good. */
+/** The most file frames that wait for their turn in one shared tab before another account's is refused (`answerFile`):
+ *  those answered while their sender waits for them (FILE_REQUEST_MS). One more would come after its sender gave up on
+ *  it, and a sender sending faster than it is answered would make the line grow for good. */
 const ANSWERS_WAITING = FILE_FRAMES * Math.floor(FILE_REQUEST_MS / FILE_FRAME_WINDOW_MS)
 /** How often a tab id this desk does not list may make the desk be read again (`tabActivity`). */
 export const MISSED_TAB_READ_MS = 15_000
@@ -297,11 +297,13 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   /** The turns of the files' requests to each machine of this account: FILE_IN_FLIGHT at once, whatever files go to it
    *  (call 6). Frames a second bound only a shared tab's relay, so this pacer never sleeps. */
   const machinePacer = new FilePacer({ inFlight: FILE_IN_FLIGHT }, pacerClock)
-  /** The turns of the files' requests into each shared tab, whatever machines of it they go to: FILE_IN_FLIGHT at once and
-   *  FILE_FRAMES in any FILE_FRAME_WINDOW_MS, half of this computer's relay socket for the tab (call 6). */
-  const tabPacer = new FilePacer({ inFlight: FILE_IN_FLIGHT, frames: FILE_FRAMES, windowMs: FILE_FRAME_WINDOW_MS }, pacerClock)
-  /** The turns of this computer's answers to other accounts' file frames in each shared tab: the same half (call 12). */
-  const answerPacer = new FilePacer({ inFlight: Infinity, frames: FILE_FRAMES, windowMs: FILE_FRAME_WINDOW_MS }, pacerClock)
+  /** The turns of the files' requests into each shared tab, whatever machines of it they go to: FILE_IN_FLIGHT at once
+   *  (call 6). Each also takes a frame of the tab's (`tabFrames`). */
+  const tabPacer = new FilePacer({ inFlight: FILE_IN_FLIGHT }, pacerClock)
+  /** The file frames this computer gives each shared tab's relay, its requests and its answers to other accounts' alike:
+   *  FILE_FRAMES in any FILE_FRAME_WINDOW_MS, half of its one relay socket for the tab, so messages keep the rest (calls 6
+   *  and 12). Each had a half of its own, and a file each way took the whole socket (final review). */
+  const tabFrames = new FilePacer({ inFlight: Infinity, frames: FILE_FRAMES, windowMs: FILE_FRAME_WINDOW_MS }, pacerClock)
   /** The file bytes each harness of another account sent here through each shared tab (call 7), as `fileBudget` counts
    *  this computer's own: whatever its sender's daemon says of its own count. */
   const tabFiles = new ByteBudget()
@@ -1363,10 +1365,10 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   /**
    * Pushes a message's file to another machine, then hands the message over (send-file design, calls 2-4, 6, 8 and 10):
    * one of this account's over the paired relay, another account's through the shared tab (`way`), with the tab's
-   * sealed requests at most half of its relay socket (`tabPacer`). `file_begin` goes first: a daemon from before files
-   * does not know it (FILE_UNSUPPORTED, and nothing else goes, so the text never arrives without its file), and one
-   * that does answers how much of the file it holds, whatever an earlier push, or an earlier run of either daemon, got
-   * through. Then the chunks above that (`chunks`), and last today's `deliver`, which that machine takes only once the
+   * sealed requests, and this computer's answers to files sent to it, at most half of its relay socket (`tabFrames`).
+   * `file_begin` goes first: a daemon from before files does not know it (FILE_UNSUPPORTED, and nothing else goes, so
+   * the text never arrives without its file), and one that does answers how much of the file it holds, whatever an
+   * earlier push, or an earlier run of either daemon, got through. Then the chunks above that (`chunks`), and last today's `deliver`, which that machine takes only once the
    * file is whole and checked there. It ends handed over, failed for good on a code no try changes, or left for a later
    * try; a stop ends it with nothing changed, and the next start goes on from what the machine holds.
    */
@@ -1397,11 +1399,14 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       line ??= openLine({ ...at(machineId), signal }, FILE_REQUEST_MS)
       return line.then((open) => open.request(payload, FILE_REQUEST_MS))
     }
-    /** A request of the file's, in its turn among every file's to that machine, or into that tab, its payload made once
-     *  its turn comes. */
+    /** A request of the file's, in its turn among every file's to that machine, or into that tab and then among its file
+     *  frames, its payload made once its turn comes. */
     const paced = async (payload: () => Record<string, unknown>): Promise<Record<string, unknown>> => {
       const end = await (tab ? tabPacer.turn(tab, signal) : machinePacer.turn(machineId, signal))
-      try { return await ask(payload()) } finally { end() }
+      try {
+        if (tab) (await tabFrames.turn(tab, signal))()
+        return await ask(payload())
+      } finally { end() }
     }
 
     /**
@@ -1892,17 +1897,17 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   }
 
   /**
-   * Another account's file frame, answered in its turn among the shared tab's (call 12): at most FILE_FRAMES answers in
-   * any FILE_FRAME_WINDOW_MS, a refusal's too, so files take at most half of this computer's relay socket for the tab
-   * whoever sends them. One whose answer would wait longer than its sender waits for it (ANSWERS_WAITING) is refused at
-   * once, unread.
+   * Another account's file frame, answered in its turn among the shared tab's file frames (`tabFrames`, call 12), this
+   * computer's own file requests into the tab included, a refusal's too, so files take at most half of this computer's
+   * relay socket for the tab whoever sends them. One whose answer would wait longer than its sender waits for it
+   * (ANSWERS_WAITING) is refused at once, unread.
    */
   async function answerFile(sharedTabId: string, answer: () => FileProgress): Promise<Record<string, unknown>> {
-    if (answerPacer.load(sharedTabId).waiting >= ANSWERS_WAITING) {
+    if (tabFrames.load(sharedTabId).waiting >= ANSWERS_WAITING) {
       throw new MessageError('RATE_LIMITED', 'Too many file frames from that tab wait to be answered here. Send them again later.')
     }
     const answered = ((): { ok: FileProgress } | { error: unknown } => { try { return { ok: answer() } } catch (error) { return { error } } })()
-    const end = await answerPacer.turn(sharedTabId, stopping.signal)
+    const end = await tabFrames.turn(sharedTabId, stopping.signal)
     end()
     if ('error' in answered) throw answered.error
     return answered.ok
