@@ -973,43 +973,117 @@ mod tests {
         }
     }
 
-    /// The read opens one path by name, the drive's root in global names ([global_root]), and
-    /// every other name in a folder it holds open, one name at a time, or again from a handle or
-    /// an id it holds. Nothing in its code opens or looks up a name any other way. Its tests may,
-    /// to check it.
+    /// The code of this file, without its tests or comments: each `#[cfg(test)] mod tests` is
+    /// left out up to the brace that closes it, at its own indent.
+    fn code() -> String {
+        let mut code = String::new();
+        let mut lines = include_str!("read_file.rs").lines().peekable();
+        while let Some(line) = lines.next() {
+            let test_module = line.trim() == "#[cfg(test)]"
+                && lines.peek().is_some_and(|next| next.trim() == "mod tests {");
+            if test_module {
+                let indent = &line[..line.len() - line.trim_start().len()];
+                let close = format!("{indent}}}");
+                lines.by_ref().find(|line| *line == close).expect("a test module ends");
+                continue;
+            }
+            code.push_str(line.split("//").next().unwrap());
+            code.push('\n');
+        }
+        code
+    }
+
+    /// Each path [code] calls, as written before its `(`: `GetLastError`, `std::fs::File::from`.
+    fn calls(code: &str) -> Vec<&str> {
+        let word = |c: char| c.is_alphanumeric() || c == '_' || c == ':';
+        code.match_indices('(')
+            .map(|(at, _)| {
+                let before = code[..at].trim_end();
+                let start = before
+                    .char_indices()
+                    .rev()
+                    .find(|&(_, c)| !word(c))
+                    .map_or(0, |(at, c)| at + c.len_utf8());
+                &before[start..]
+            })
+            .filter(|path| !path.is_empty())
+            .collect()
+    }
+
+    /// Every Windows function the read calls, and every call it makes of std's file system, is
+    /// on a list here with why it is there: anything else fails, and so does a name listed that
+    /// is no longer called. Of its opens by name, one is the drive's root in global names
+    /// ([global_root]) and every other is one name in a folder it holds open; it opens again only
+    /// from a handle or an id it holds. Its tests may call what they like, to check it.
     #[test]
-    fn the_read_opens_one_path_by_name_and_every_other_in_a_folder_it_holds_open() {
-        let (code, _tests) = include_str!("read_file.rs")
-            .split_once("#[cfg(test)]")
-            .expect("tests follow the code");
-        let code: Vec<&str> = code.lines().map(|line| line.split("//").next().unwrap()).collect();
-        let words: std::collections::HashSet<&str> = code
-            .iter()
-            .flat_map(|line| line.split(|c: char| !(c.is_alphanumeric() || c == '_')))
-            .collect();
-        for by_name in [
-            "CreateFileW",
-            "CreateFileA",
-            "CreateFile2",
-            "OpenFile",
-            "NtOpenFile",
-            "GetShortPathNameW",
-            "GetLongPathNameW",
-            "FindFirstFileW",
-            "FindFirstFileExW",
-            "GetFileAttributesW",
-            "GetFileAttributesExW",
-            "OpenOptions",
-            "open",
+    fn the_read_calls_only_what_its_lists_allow() {
+        let windows = [
+            ("SetDefaultDllDirectories", "first: libraries from System32 only"),
+            ("GetSystemWindowsDirectoryW", "the computer's own Windows folder and its drive"),
+            ("GetCurrentProcess", "this process, whose token names the profile"),
+            ("OpenProcessToken", "that token"),
+            ("GetUserProfileDirectoryW", "the profile folder Windows keeps for the token"),
+            ("GetFullPathNameW", "the typed path made whole, a string alone: nothing is opened"),
+            ("NtCreateFile", "the drive's root, or one name in a folder held open"),
+            ("NtQueryInformationFile", "a handle's 8.3 name, and its file's list of its names"),
+            ("GetFileInformationByHandleEx", "a handle's attributes, size, names and deletion"),
+            ("GetFinalPathNameByHandleW", "the path of a handle's file"),
+            ("OpenFileById", "the folder holding the file's one name, by its id"),
+            ("ReOpenFile", "the judged file opened again from its handle, to be read"),
+            ("GetLastError", "a failed call's code, for the answer"),
+            ("RtlNtStatusToDosError", "a failed open's or query's code, for the answer"),
+        ];
+        let file_system = [("fs::File::from", "the handle opened again, read as a file")];
+        // Path's own calls of the file system, which none of the read's may be.
+        let path_calls = [
+            "exists",
+            "try_exists",
+            "is_file",
+            "is_dir",
+            "is_symlink",
             "metadata",
             "symlink_metadata",
             "canonicalize",
             "read_dir",
             "read_link",
-        ] {
-            assert!(!words.contains(by_name), "{by_name}");
+        ];
+        // The crate's: a path given as a string, and a length.
+        let from_crate = ["crate", "open_files", "dos_path", "MAX_PATH_UNITS"];
+        let code = code();
+        let called = calls(&code);
+        let name = |path: &str| path.rsplit("::").next().unwrap().to_owned();
+        for path in &called {
+            let name = name(path);
+            // Rust's own, and the answers' (`Answer::Size`, `Answer::Missing`).
+            let rust = matches!(name.as_str(), "Some" | "Ok" | "Err" | "Size" | "Missing");
+            if name.starts_with(|c: char| c.is_ascii_uppercase()) && !rust {
+                let listed = windows.iter().any(|(listed, _)| *listed == name);
+                assert!(listed, "{path} is no Windows function on the list");
+            }
+            if path.split("::").any(|part| part == "fs") || path_calls.contains(&name.as_str()) {
+                let listed = file_system.iter().any(|(listed, _)| path.ends_with(listed));
+                assert!(listed, "{path} is no file system call on the list");
+            }
         }
-        let code: String = code.concat().split_whitespace().collect();
+        for (listed, _) in windows {
+            assert!(called.iter().any(|path| name(path) == listed), "{listed} is not called");
+        }
+        let words: Vec<&str> =
+            code.split(|c: char| !(c.is_alphanumeric() || c == '_')).collect();
+        // `fs` names nothing else, under no other name; no path is made to be looked up.
+        let fs = called.iter().filter(|path| path.ends_with(file_system[0].0)).count();
+        assert_eq!(words.iter().filter(|word| **word == "fs").count(), fs);
+        for word in ["Path", "PathBuf", "OpenOptions"] {
+            assert!(!words.contains(&word), "{word}");
+        }
+        for (at, _) in code.match_indices("crate::") {
+            let used = &code[at..];
+            let used = &used[..used.find([';', '(']).unwrap_or(used.len())];
+            for word in used.split(|c: char| !(c.is_alphanumeric() || c == '_')) {
+                assert!(word.is_empty() || from_crate.contains(&word), "crate's {word}");
+            }
+        }
+        let code: String = code.split_whitespace().collect();
         assert_eq!(code.matches("NtCreateFile(").count(), 1, "one call opens a name");
         // `nt_open`: its own line, the drive's root, and names in a folder it holds open.
         let root = code.matches("nt_open(None,&global_root(").count();
@@ -1022,12 +1096,7 @@ mod tests {
     /// first, and the read begins there.
     #[test]
     fn read_file_loads_libraries_from_system32_only_before_anything_else() {
-        let code: String = include_str!("read_file.rs")
-            .lines()
-            .map(|line| line.split("//").next().unwrap())
-            .collect::<String>()
-            .split_whitespace()
-            .collect();
+        let code: String = code().split_whitespace().collect();
         let body = |signature: &str| code.split_once(signature).expect(signature).1;
         let run = body("pubfnrun(max:u64,path:&str)->i32{");
         assert!(run.starts_with("let(answer,bytes)=matchread(max,path){"), "{run:.80}");

@@ -186,8 +186,9 @@ back.
     (`GetShortPathNameW`, in the test alone), and under CI a runner's user folder is seen to have one; a path typed
     through it is read;
   - the read opens one path by name, the drive's root in global names, and every other name relative to a folder it
-    holds open: the builder of that root is tested on every OS, and a test of `read_file.rs` itself finds no other
-    open or look-up by name (`CreateFileW`, `GetShortPathNameW` and the like);
+    holds open: the builder of that root is tested on every OS, and a test of `read_file.rs` itself holds every Windows
+    function and file system call its code makes to a list, each with its reason, so no other open or look-up by name
+    (`CreateFileW`, `GetShortPathNameW` and the like) passes;
   - with the backup right on in the caller, a folder no one may open is not opened, as the last name or on the way,
     and a file no one may read is not read;
   - a missing file answers `missing`;
