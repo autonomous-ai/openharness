@@ -181,7 +181,8 @@ describe('owner link and comment authority', () => {
     expect(read(guest)[0].payload).toMatchObject({ comments: [], canComment: false })
     await request(guest, 'observer_comment_post', { id: randomUUID(), text: 'spoof', authorId: 'owner', owner: true })
     expect(read(guest)[0].payload).toMatchObject({ error: 'COMMENT_REJECTED' })
-    for (const type of ['terminal_input', 'terminal_resize', 'agent_delete', 'message']) {
+    // A resize is input, which closes the observer inside `observer_frame` (owner.spec.ts 'write guests').
+    for (const type of ['terminal_input', 'agent_delete', 'message']) {
       await request(guest, type, { agentId: 'a', data: 'input' })
       expect(read(guest)[0].payload.code).toBe('VIEW_ONLY')
     }
