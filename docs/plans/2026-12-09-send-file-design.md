@@ -97,14 +97,14 @@ The leader's answers to the planner's questions (7547709785):
     `cli/e2e/sharedTabs.e2e.ts` on the in-memory backend with two test accounts.
 15. **Measures are named log lines** (counts, bytes, seconds, failure codes; no names, paths or ids). Product-usage
     counters would change a contract the core loads, so they are out of this item.
-16. **A downgraded sender never sends a file message's text alone:** the outbox entries of file messages are kept in
-    a file of their own beside the state file (`file-outbox.json`), which older versions never read or rewrite: an
-    older release rewrites `state.json` with only the keys it knows, so a list inside it would be erased. After a
-    downgrade they are simply not sent; after an upgrade they go on, or `FILE_EXPIRED` ends them at 7 days. The same
-    holds for a file message whose delivery to an agent of this machine still waits (received, or sent here): that
-    delivery stays in `state.json`, whose messages an older release saves without `file`, so its file header is kept
-    apart too (`file-headers.json`, only while the delivery waits) and given back after an upgrade, which delivers it
-    with its file. An older release running meanwhile delivers it as text alone. Tests cover both.
+16. **A downgraded machine never gives or sends a file message's text alone:** the outbox entries of file messages are
+    kept in a file of their own beside the state file (`file-outbox.json`), which older versions never read or
+    rewrite: an older release rewrites `state.json` with only the keys it knows, so a list inside it would be erased.
+    After a downgrade they are simply not sent; after an upgrade they go on, or `FILE_EXPIRED` ends them at 7 days.
+    The file messages themselves are kept apart the same way, each with its deliveries to this machine's agents
+    (received, or sent here), in `file-messages.json`, never in `state.json`: there an older release would type a
+    waiting one's text alone, and `harness send` alone would list it without its file. While an older release runs,
+    such a message waits unseen; after an upgrade it is delivered with its file (call 8). Tests cover both.
 
 Call 9's files whose message never came were added in phase 3, after a security finding: another account's harness
 could send whole files and never their messages, and hold the received folder full for 7 days.
@@ -260,7 +260,7 @@ Reviewed revision: this spec. Each line: answered / N/A because …
    | Spool copy (`outgoing/<message id>`) | `send` | every machine delivered | `FILE_EXPIRED` at 7 d, final failure | at once, or by the sweep |
    | Receiver `.part` | `deliver` with a header | renamed when checked | `FILE_CORRUPT`, sender gone | at once, or sweep after 1 h idle |
    | Received file | rename | — | its message never came | sweep at 7 d, or oldest first over 500 MB; with no message, at 10 min idle |
-   | Message `file` field | `send` | as the message | as the message | as the message (history 2,000 per tab) |
+   | A file message with its `file` field and its deliveries here (`file-messages.json`) | `send`, or `deliver` here | as the message | as the message | with the history (2,000 per tab, never one still waiting); a finished delivery after a day |
 
    Every reader of "all received files" is the sweep; the agent reads the one path it was given.
 2. Concurrency: one transfer per message id per machine. The service is one process; writes to a `.part` are in chunk
@@ -278,8 +278,8 @@ Reviewed revision: this spec. Each line: answered / N/A because …
    new field or ignores it.
 6. Migration and rollback: no migration. A rollback leaves received folders and spool copies on disk, which the old
    release never reads; the next release's sweep deletes them. It also leaves `file-outbox.json` and
-   `file-headers.json`, the hand-overs and the file headers of deliveries still waiting here, which the next release
-   takes up (call 16).
+   `file-messages.json`, the hand-overs and the file messages with their deliveries here, which the old release never
+   reads and the next release takes up (call 16).
 7. Audience: the file goes only to the recipients' machines, sealed end to end; the backend relays ciphertext. Copies:
    the sender's spool (0700), the receiver's folder (0700/0600), the agent's terminal once it opens the file (its own
    choice). Logs carry sizes, counts and codes only.
