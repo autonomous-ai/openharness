@@ -37,6 +37,7 @@ import type { UnreadNotification } from '../lib/notificationRead.js'
 import { FULL_TEXT_MAX_BYTES, maskFullText, maskRecapText } from '../lib/recapMask.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import { ringOn } from '../testing/dialRing.js'
+import { jsonTokens } from '../testing/jsonTokens.js'
 
 // The voice router as it runs, watched: what it weighs, and the ranking it asks of the backend, leave this computer.
 const router = vi.hoisted(() => ({ routed: [] as unknown[], ranked: [] as unknown[] }))
@@ -6025,12 +6026,6 @@ describe('hello capabilities', () => {
   const swarmsOf = (agentIds: string[][]) => ({ selected: 't1', tiles: [] as never[],
     swarms: agentIds.map((ids, i) => ({ id: `t${i + 1}`, name: `Tab ${i + 1}`, agents: ids.length, agentIds: ids, panes: ids.length })) })
   const ofType = (port: LoopbackPort, t: string) => port.sent.filter((m) => m.t === t)
-  /** The firmware's JSON guard counts one token per object, array, string (keys included) and bare value. */
-  const jsonTokens = (value: unknown): number => {
-    if (Array.isArray(value)) return 1 + value.reduce((n: number, v) => n + jsonTokens(v), 0)
-    if (value && typeof value === 'object') return 1 + Object.entries(value).reduce((n, [, v]) => n + 1 + jsonTokens(v), 0)
-    return 1
-  }
 
   /** A host that offers everything a Pro could ask for, so only the hello decides what is sent. */
   function richHost(over: Partial<CableHost> = {}) {
