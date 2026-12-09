@@ -824,6 +824,7 @@ static void views_test_needs_talk(void)
     // One POD_A_SCROLL hit over the window, last (a tap finds the row first), carrying that end.
     CHECK(hits_of(POD_A_SCROLL) == 1 && F.hits[F.hit_count - 1].action == POD_A_SCROLL && F.hits[F.hit_count - 1].arg == 8);
     CHECK(F.hits[F.hit_count - 1].y == 100 && F.hits[F.hit_count - 1].h == 620);
+    CHECK(pod_scroll_pitch(&TN) == 100 && pod_scroll_max(&TN, &TM) == 8);   // the glue scrolls by the window the view draws
     for (int scroll = 8; scroll <= 99; scroll += 91) {   // the end, and past it (clamped to it)
         talk_at(POD_V_TALK_LIST, 0, NULL, scroll);
         const pod_hit_t *h = hit_id(POD_A_TALK_TO, "r9");
@@ -871,7 +872,7 @@ static void views_test_needs_talk(void)
         CHECK(grad_at(56, 272, 60, 60, ht_rgb(c1), ht_rgb(c2)));
         const pod_hit_t *t0 = hit_id(POD_A_TAB_AGENTS, "s0"), *t1 = hit_id(POD_A_TAB_AGENTS, "s1");
         CHECK(hits_of(POD_A_TAB_AGENTS) == 2 && t0->arg == 0 && t0->y == 152 && t0->h == 100 && t1->arg == 1 && t1->y == 252);
-        CHECK(ph_runs(&F) <= HT_RUNS);
+        CHECK(ph_runs(&F) <= HT_RUNS && pod_scroll_pitch(&TN) == 100 && pod_scroll_max(&TN, &TM) == 0);   // two tabs fit: no scroll
     }
     // tabs_label_only_with_tabs: an empty list shows nothing, before the swarms frame and when Harness's agents are in no
     // tab: the title and ‹ stay, no "Tabs" and no rows
@@ -908,6 +909,8 @@ static void views_test_needs_talk(void)
         int bars = 0;
         for (int i = 0; i < S.count; i++) bars += S.runs[i].pro_kind == K_RECT && S.runs[i].fg == ht_rgb(PH_ROOM_GREEN) && S.runs[i].y >= 218 && S.runs[i].y < 330;
         CHECK(bars == 4);
+        // five rows of 112 and the 40 px end in the 614 px window from y 106: no scroll
+        CHECK(pod_scroll_pitch(&TN) == 112 && pod_scroll_max(&TN, &TM) == 0 && F.hits[F.hit_count - 1].arg == 0);
 
         // offline_member_dimmed_without_status_or_hit (D22b): far keeps its place, its name mixed 40 % over the row's ground, no second
         // line, no mic and no hit: a tap on it lands on nothing but the list's drag
@@ -957,6 +960,8 @@ static void views_test_needs_talk(void)
     CHECK(text_on("Harness", 74) && text_on("Tabs", 147) && nth_hit(POD_A_BACK, 0)->y == 44 && hit_id(POD_A_TAB_AGENTS, "s0")->y == 172);
     talk_at(POD_V_AGENTS_LIST, 0, "s0", 0);
     CHECK(text_on("Leader", 74) && nth_hit(POD_A_TALK_TO, 0)->y == 126 && text_on("asker", 126 + 38));
+    // the same 600 px of content in the band's 594 px window: one row to scroll
+    CHECK(pod_scroll_max(&TN, &TM) == 1 && F.hits[F.hit_count - 1].action == POD_A_SCROLL && F.hits[F.hit_count - 1].arg == 1);
 }
 
 // ---- The Needs mode's dispatch (ph_render): listening, else the card's Inbox page, else the top frame's view, then the band ----

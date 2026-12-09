@@ -4055,7 +4055,7 @@ static void needs_lists_scroll(void) {
     CHECK(pod_scroll_pitch(&U.nav) == 100);
     render(1000);
     const pod_hit_t *d = find(POD_A_SCROLL);
-    CHECK(d && d->arg > 3);
+    CHECK(d && d->arg > 3 && pod_scroll_max(&U.nav, &U.model) == d->arg);
     const int last = d->arg;
     list_drag(600, 300, 2000);   // 300 px: three rows
     CHECK(top()->scroll == 3 && !U.nav.listen.on);
@@ -4101,7 +4101,8 @@ static void needs_lists_scroll(void) {
     act(POD_A_TAB_AGENTS, 0);
     CHECK(top()->view == POD_V_AGENTS_LIST && pod_scroll_pitch(&U.nav) == 112);
     render(1000);
-    CHECK(find(POD_A_SCROLL) && find(POD_A_SCROLL)->arg >= 2);
+    CHECK(find(POD_A_SCROLL) && find(POD_A_SCROLL)->arg == 3);
+    CHECK(pod_scroll_max(&U.nav, &U.model) == 3);   // eight rows of 112 and the 40 px end in the 614 px window: 322 px over
     list_drag(600, 440, 2000);
     CHECK(top()->scroll == 1);
     render(2500);
