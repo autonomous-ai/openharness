@@ -118,27 +118,16 @@ pub fn verbatim(full: &str) -> String {
     }
 }
 
-/// The temporary folder an environment's `NAME=value` entries name: `TEMP`, else `TMP`, each name
-/// in any A-Z case. An entry for a drive's working folder (`=C:=…`) names neither.
-pub fn temp_folder<'a>(entries: &[&'a str]) -> Option<&'a str> {
-    let value = |name: &str| {
-        entries.iter().find_map(|entry| {
-            let (key, value) = entry.split_once('=')?;
-            key.eq_ignore_ascii_case(name).then_some(value)
-        })
+/// Whether [named], the final path of the folder opened at [expected], is that folder: the same
+/// names, A-Z case aside, since the profile's path as Windows keeps it may differ in case from the
+/// names on the disk. So no link on the way led anywhere else. It is also on a drive of this
+/// computer (`C:\…`), never a share, and not a drive's root.
+pub fn named_as_expected(expected: &str, named: &str) -> bool {
+    let on_a_drive = match named.as_bytes() {
+        [drive, b':', b'\\', first, ..] => drive.is_ascii_alphabetic() && *first != b'\\',
+        _ => false,
     };
-    value("TEMP").or_else(|| value("TMP"))
-}
-
-/// The `NAME=value` entries of an environment block as `CreateEnvironmentBlock` gives it: each
-/// ended by a NUL, through the empty one that ends the block. `None` when any is no valid UTF-16:
-/// a name or value read with a unit replaced would be another one, so no folder is named.
-pub fn block_entries(block: &[u16]) -> Option<Vec<String>> {
-    block
-        .split(|&unit| unit == 0)
-        .take_while(|entry| !entry.is_empty())
-        .map(|entry| String::from_utf16(entry).ok())
-        .collect()
+    on_a_drive && named.eq_ignore_ascii_case(expected)
 }
 
 /// Whether `path` is inside `folder`, both final paths as Windows names them: the folder (its
@@ -198,7 +187,7 @@ mod windows {
         ERROR_FILENAME_EXCED_RANGE, ERROR_INVALID_NAME, GENERIC_READ, GetLastError, HANDLE,
         INVALID_HANDLE_VALUE,
     };
-    use windows_sys::Win32::Security::{TOKEN_DUPLICATE, TOKEN_IMPERSONATE, TOKEN_QUERY};
+    use windows_sys::Win32::Security::TOKEN_QUERY;
     use windows_sys::Win32::Storage::FileSystem::{
         CreateFileW, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_SEQUENTIAL_SCAN, FILE_READ_ATTRIBUTES,
         FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_STANDARD_INFO, FILE_TYPE_DISK,
@@ -206,36 +195,26 @@ mod windows {
         GetFullPathNameW, GetShortPathNameW, OPEN_EXISTING, ReOpenFile, SECURITY_IDENTIFICATION,
         SECURITY_SQOS_PRESENT, VOLUME_NAME_DOS,
     };
-    use windows_sys::Win32::System::Environment::{
-        CreateEnvironmentBlock, DestroyEnvironmentBlock,
-    };
     use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+    use windows_sys::Win32::UI::Shell::GetUserProfileDirectoryW;
 
-    use super::{
-        Answer, Why, block_entries, inside, namespaced, temp_folder, typed_inside, verbatim,
-        windows_absolute,
-    };
+    use super::{Answer, Why, inside, named_as_expected, namespaced, typed_inside, verbatim};
     use crate::open_files::{MAX_PATH_UNITS, dos_path};
 
-    /// The account's temporary folder: as its `TEMP` gives it, made whole, and as Windows names it,
-    /// each also with its names in their 8.3 form ([short_path]).
+    /// The account's temporary folder as Windows names it, and with its names in their 8.3 form
+    /// ([short_path]).
     struct Folder {
-        typed: String,
         named: String,
-        typed_short: String,
-        named_short: String,
+        short: String,
     }
 
     impl Folder {
         /// Whether [full], a path made whole, may name a file in the folder: it is in no device or
-        /// raw namespace, and it begins with the folder as `TEMP` gives it or as Windows names it,
-        /// each name as given or in its 8.3 form ([typed_inside]). A check before the open only, of
-        /// the folder's own names, so nothing on a path outside is looked up or opened; the opened
-        /// file's own final path decides.
+        /// raw namespace, and it begins with the folder, each name as given or in its 8.3 form
+        /// ([typed_inside]). A check before the open only, of the folder's own names, so nothing on
+        /// a path outside is looked up or opened; the opened file's own final path decides.
         fn may_hold(&self, full: &str) -> bool {
-            !namespaced(full)
-                && (typed_inside(&self.typed, &self.typed_short, full)
-                    || typed_inside(&self.named, &self.named_short, full))
+            !namespaced(full) && typed_inside(&self.named, &self.short, full)
         }
     }
 
@@ -326,53 +305,38 @@ mod windows {
         Ok((size, bytes))
     }
 
-    /// The account's own temporary folder: `TEMP` (else `TMP`) as its environment holds it, which
-    /// Windows builds from the registry for this process's user (`bInherit` FALSE). Never this
-    /// process's environment, which whoever started it chose. `None` when any step fails.
+    /// The account's own temporary folder: its profile folder as Windows keeps it for this
+    /// process's user (`GetUserProfileDirectoryW`), and `AppData\Local\Temp`. Nothing the account
+    /// can set chooses it: not this process's environment, which whoever started it chose, nor the
+    /// account's registry `TEMP`. Taken only where Windows names the folder opened there by that
+    /// same path ([named_as_expected]). `None` when any step fails.
     fn account_folder() -> Option<Folder> {
-        let temp = account_temp()?;
-        if !windows_absolute(&temp) {
+        let expected = format!(r"{}\AppData\Local\Temp", profile_folder()?);
+        // Through `\\?\`, so a folder named past 260 characters opens.
+        let folder = open(&verbatim(&expected)).ok()?;
+        let named = final_path(folder.as_raw_handle() as HANDLE).ok()??;
+        if !named_as_expected(&expected, &named) {
             return None;
         }
-        let typed = full_path(&temp).ok()?;
-        // Through `\\?\`, so a folder named past 260 characters opens.
-        let folder = open(&verbatim(&typed)).ok()?;
-        let named = final_path(folder.as_raw_handle() as HANDLE).ok()??;
-        let (typed_short, named_short) = (short_path(&typed), short_path(&named));
-        Some(Folder {
-            typed,
-            named,
-            typed_short,
-            named_short,
-        })
+        let short = short_path(&named);
+        Some(Folder { named, short })
     }
 
-    fn account_temp() -> Option<String> {
-        let rights = TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_IMPERSONATE;
+    fn profile_folder() -> Option<String> {
         let mut token: HANDLE = null_mut();
-        if unsafe { OpenProcessToken(GetCurrentProcess(), rights, &mut token) } == 0 {
+        if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
             return None;
         }
         let token = unsafe { OwnedHandle::from_raw_handle(token as _) };
-        let mut block = null_mut();
-        if unsafe { CreateEnvironmentBlock(&mut block, token.as_raw_handle() as HANDLE, 0) } == 0 {
+        let mut profile = vec![0u16; MAX_PATH_UNITS + 1];
+        let mut len = profile.len() as u32;
+        let handle = token.as_raw_handle() as HANDLE;
+        if unsafe { GetUserProfileDirectoryW(handle, profile.as_mut_ptr(), &mut len) } == 0 {
             return None;
         }
-        // `NAME=value` strings, each ended by a NUL, and an empty one last: its units through that.
-        let units = block.cast::<u16>().cast_const();
-        let mut len = 0;
-        loop {
-            let entry = (len..).take_while(|&i| unsafe { *units.add(i) } != 0).count();
-            len += entry + 1;
-            if entry == 0 {
-                break;
-            }
-        }
-        let entries = block_entries(unsafe { std::slice::from_raw_parts(units, len) });
-        unsafe { DestroyEnvironmentBlock(block) };
-        let entries = entries?;
-        let entries: Vec<&str> = entries.iter().map(String::as_str).collect();
-        temp_folder(&entries).map(str::to_owned)
+        // Ended by a NUL: what it sets `len` to on success is not documented.
+        let end = profile.iter().position(|&unit| unit == 0)?;
+        String::from_utf16(&profile[..end]).ok()
     }
 
     /// [path] made whole by `GetFullPathNameW`, a string alone: nothing is opened. The error is
@@ -475,24 +439,16 @@ mod windows {
     mod tests {
         use super::*;
 
-        /// An account whose `TEMP` is the long form, and a pane whose `TEMP` is the 8.3 form of
-        /// the same folder (a runner's user folder has one): the pane's paths may be in it.
+        /// A pane whose `TEMP` is the 8.3 form of the account's folder (a runner's user folder has
+        /// one): the pane's paths may be in it.
         #[test]
         fn a_path_through_the_folders_8_3_form_may_be_in_it() {
-            let account = account_folder().expect("the account's folder");
-            let short = short_path(&account.named);
+            let folder = account_folder().expect("the account's folder");
+            let short = short_path(&folder.named);
             if std::env::var_os("CI").is_some() {
                 assert!(short.contains('~'), "{short} has no 8.3 name");
             }
-            assert_eq!(account.named_short, short);
-            // `TEMP` in the long form: the folder's own 8.3 names alone let the pane's paths in.
-            let named = account.named;
-            let folder = Folder {
-                typed: named.clone(),
-                typed_short: named.clone(),
-                named_short: short.clone(),
-                named,
-            };
+            assert_eq!(folder.short, short);
             assert!(folder.may_hold(&format!(r"{short}\note.md")), "{short}");
             assert!(folder.may_hold(&format!(r"{short}\sub\note.md")), "{short}");
             // Its parent, a folder beside it and the folder itself are not in it.
@@ -513,7 +469,7 @@ mod tests {
         let typed: fn(&str, &str) -> bool = |folder, path| typed_inside(folder, folder, path);
         for inside in [inside, typed] {
             assert!(inside(r"C:\Temp", r"C:\Temp\a"));
-            // GetFullPathNameW keeps a trailing separator TEMP was given with.
+            // A folder given with a trailing separator is the same folder.
             assert!(inside(r"C:\Temp\", r"C:\Temp\a"));
             assert!(inside(r"\\srv\share\T", r"\\srv\share\T\x"));
             assert!(!inside(r"C:\Temp", r"C:\Temp"));
@@ -644,7 +600,7 @@ mod tests {
     fn a_verbatim_path() {
         assert_eq!(verbatim(r"C:\Users\Đức\Temp\x"), r"\\?\C:\Users\Đức\Temp\x");
         assert_eq!(verbatim(r"\\srv\share\T\x"), r"\\?\UNC\srv\share\T\x");
-        // A TEMP already in a device or raw namespace is opened as it is given.
+        // A path already in a device or raw namespace is opened as it is given.
         for path in [r"\\?\C:\Temp", r"\\?\UNC\srv\share\T", r"\\.\C:\Temp", r"\??\C:\Temp"] {
             assert_eq!(verbatim(path), path);
         }
@@ -658,30 +614,6 @@ mod tests {
         for p in ["C:x", r"x\y", r"\x", "/x", ""] {
             assert!(!windows_absolute(p), "{p:?}")
         }
-    }
-
-    #[test]
-    fn the_folder_is_temp_else_tmp() {
-        assert_eq!(temp_folder(&[r"TMP=C:\b", r"Temp=C:\a"]), Some(r"C:\a"));
-        assert_eq!(temp_folder(&[r"=C:=C:\w", r"tmp=C:\b", r"PATH=C:\p"]), Some(r"C:\b"));
-        assert_eq!(temp_folder(&[r"=TEMP=C:\w", r"TEMPDIR=C:\c", r"XTMP=C:\d", "TEMP"]), None);
-    }
-
-    #[test]
-    fn an_environment_block_is_read_whole_or_not_at_all() {
-        let units = |s: &str| s.encode_utf16().collect::<Vec<u16>>();
-        assert_eq!(
-            block_entries(&units("TEMP=C:\\Users\\Đức\\Temp\0TMP=C:\\b\0\0")),
-            Some(vec![r"TEMP=C:\Users\Đức\Temp".to_owned(), r"TMP=C:\b".to_owned()])
-        );
-        // The empty entry ends it: what follows is not the block's.
-        assert_eq!(block_entries(&units("A=1\0\0B=2\0\0")), Some(vec!["A=1".to_owned()]));
-        assert_eq!(block_entries(&units("\0\0")), Some(vec![]));
-        // A unit that is no UTF-16, in TEMP or in any other entry: no entries at all.
-        let temp: Vec<u16> = [units(r"TEMP=C:\"), vec![0xD800], units("\0\0")].concat();
-        assert_eq!(block_entries(&temp), None);
-        let other: Vec<u16> = [units("X="), vec![0xDC00], units("\0TEMP=C:\\a\0\0")].concat();
-        assert_eq!(block_entries(&other), None);
     }
 
     #[test]
