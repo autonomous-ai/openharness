@@ -462,3 +462,20 @@ button's colours are mixed over black; the Notices REST pet of a Codex agent is 
 **Goldens:** besides Task 5's keys, only `inbox:`, `need:` and `ota:` keys (and any Update-screen key) may change, in
 both fonts; every tab, Home and Overview key stays byte-identical (the Verification key-diff script, extended with
 those prefixes).
+
+### Task 7 (#4941): the listening waves fade toward black on the black screens
+
+PM go 2026-12-09 (from Builder 1's #4941 design). Runs after Task 6 (both re-record the goldens). Effort medium.
+
+**Files:** Modify `$FW/main/pod/pod_pet.c`, `$FW/main/pod/pod_pet.h`; Test `$FW/test/test_pod_pet.c`; re-record
+`$FW/test/golden.txt`, `$FW/test/golden-liberation.txt`, `$MAX/test/golden.txt`.
+
+- `pod_pet_draw_black` passes ground `0x000000` (not `0xffffff`), so the listening waves fade toward the black screen;
+  `pod_pet.h`'s comment says so. `pod_pet_draw` keeps `0xffffff`. This replaces the spec's decision 5 (the waves were
+  left to #4941, which this task closes).
+
+**Failing test first** (`test_pod_pet.c`): Claude LISTEN drawn through `pod_pet_draw_black` fades its waves toward
+black; through `pod_pet_draw` they still fade toward white.
+
+**Goldens:** only Talk's listening keys (Pro `talk:be` in both fonts, and the Max's Talk lines if a Claude listens
+there) may change beyond Tasks 5 and 6. The PR body says `Closes #4941`.
