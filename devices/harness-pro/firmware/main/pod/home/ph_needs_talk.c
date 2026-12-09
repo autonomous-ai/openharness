@@ -73,6 +73,10 @@ static list_t talk_window(pod_out_frame_t *f, const pod_nav_t *nav, const pod_mo
     const int end = m->app_count ? apps_at(m) + HEAD + m->app_count * ROW : recents_of(m) ? HEAD + recents_of(m) * ROW : 0;
     return window(f, nav, m, TALK_Y, end + END_PAD, ROW, now_ms);
 }
+static list_t tabs_window(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t *m, uint32_t now_ms)
+{
+    return window(f, nav, m, TABS_Y, TABS_CARD + m->tab_count * ROW + END_PAD, ROW, now_ms);
+}
 static list_t agents_window(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t *m, int n, uint32_t now_ms)
 {
     return window(f, nav, m, AGENTS_Y, n * AROW + END_PAD, AROW, now_ms);
@@ -224,14 +228,13 @@ static void header(const list_t *l, bool back, const char *title, const pod_app_
     pod_hit_add(l->f, BACK_X, by, BACK, BACK, POD_A_BACK, 0);
 }
 
-// What frames the list: the content that scrolled under the header covered, the last 60 px faded, and the drag over the window, last.
+// What frames the list: the content that scrolled under the header covered, and the last 60 px faded.
 static void frame(const list_t *l)
 {
     ht_scene_t *s = l->f->scene;
     if (l->shift > 0) ht_pro_rect(s, 0, 0, POD_W, l->top, 0, C(BG));
     pod_fade(s, 0, POD_W - FADE_H, POD_W, FADE_H, false, C(BG));
 }
-static void drag(const list_t *l) { pod_hit_add(l->f, 0, l->top, POD_W, POD_W - l->top, POD_A_SCROLL, l->last); }
 
 static bool tab_waits(const pod_model_t *m, const pod_tab_t *t)
 {
@@ -285,14 +288,13 @@ void ph_needs_talk_list(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m
     }
     frame(&l);
     header(&l, false, "Talk", NULL, NULL);
-    drag(&l);
 }
 
 void ph_needs_tabs_list(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uint32_t now_ms)
 {
     ht_scene_t *s = f->scene;
     s->background = C(BG);
-    const list_t l = window(f, nav, m, TABS_Y, TABS_CARD + m->tab_count * ROW + END_PAD, ROW, now_ms);
+    const list_t l = tabs_window(f, nav, m, now_ms);
     if (m->tab_count) label(&l, 0, "Tabs");   // an empty list shows nothing (before the swarms frame, or no agent in a tab)
     card(&l, TABS_CARD, m->tab_count, ROW);
     for (int t = 0; t < m->tab_count; t++) {
@@ -311,7 +313,6 @@ void ph_needs_tabs_list(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m
     const pod_app_style_t *style = pod_app_style(POD_APP_HARNESS);
     const char *title = pod_model_app_name(m, POD_APP_HARNESS);
     header(&l, true, title ? title : "Harness", style ? style->icon44 : NULL, NULL);
-    drag(&l);
 }
 
 void ph_needs_agents_list(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uint32_t now_ms)
@@ -347,7 +348,21 @@ void ph_needs_agents_list(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t 
         ph_engine_tint(ph_tab_engine(m, &m->tabs[top->tab]), &c[0], &c[1]);
         header(&l, true, m->tabs[top->tab].name, NULL, c);
     }
-    drag(&l);
+}
+
+int ph_needs_list_pitch(pod_view_t v)
+{
+    return v == POD_V_AGENTS_LIST ? AROW : v == POD_V_TALK_LIST || v == POD_V_TABS_LIST ? ROW : 0;
+}
+
+int ph_needs_list_max(const pod_nav_t *nav, const pod_model_t *m)
+{
+    const pod_view_t v = nav->depth ? nav->stack[nav->depth - 1].view : POD_V_CALM;
+    if (v == POD_V_TALK_LIST) return talk_window(NULL, nav, m, 0).last;
+    if (v == POD_V_TABS_LIST) return tabs_window(NULL, nav, m, 0).last;
+    if (v != POD_V_AGENTS_LIST) return 0;
+    const pod_agent_t *list[POD_AGENTS_MAX];
+    return agents_window(NULL, nav, m, pod_nav_list(nav, m, list, POD_AGENTS_MAX), 0).last;
 }
 
 uint32_t ph_needs_list_next_ms(const pod_nav_t *nav, const pod_model_t *m, uint32_t now_ms)

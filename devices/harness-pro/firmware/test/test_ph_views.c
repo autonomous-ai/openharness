@@ -782,7 +782,7 @@ static void views_test_needs_talk(void)
     CHECK(mics_in(149, 449) == 3 && text_on("Working", 149 + 74) && text_run("Working")->pro_font == &ph_rg_24);
 
     // offline_recent_dimmed_without_status_or_hit (D29, as D22b): far (on an offline machine) keeps its place, its pet and name mixed
-    // 40 % over the card, the name centred in the row, no second line, no mic and no hit: a tap on it lands on the list's drag
+    // 40 % over the card, the name centred in the row, no second line, no mic and no hit: a tap on it lands on nothing
     {
         const pod_talked_t off[2] = {talked("far", "faraway", "codex", "vscode", POD_TALKED_WORKING), talked("w1", "worker", "codex", "vscode", POD_TALKED_WORKING)};
         pod_model_talked(&TM, off, 2);
@@ -790,8 +790,7 @@ static void views_test_needs_talk(void)
         CHECK(pod_model_eff(&TM, pod_model_find(&TM, "far")) == POD_OFFLINE);
         CHECK(!strcmp(texts_in(149, 249), "faraway") && text_run("faraway")->fg == ht_rgb(ph_mix(0xFFFFFF, T_SURF, 40)) && text_on("faraway", 149 + 50));
         CHECK(mics_in(149, 249) == 0 && kind_in(POD_VEIL, 149, 249) == 1 && !hit_id(POD_A_TALK_TO, "far"));
-        const pod_hit_t *under = hit_under(360, 149 + 50);
-        CHECK(under && under->action == POD_A_SCROLL);
+        CHECK(!hit_under(360, 149 + 50));
         CHECK(!strcmp(texts_in(249, 349), "worker|Working|\xc2\xb7|VS Code") && mics_in(249, 349) == 1 && hit_id(POD_A_TALK_TO, "w1")->arg == 1);
         pod_model_talked(&TM, off, 1);   // far alone: no equaliser on the glass, so nothing steps on the beat
         talk_at(POD_V_TALK_LIST, 0, NULL, 0);
@@ -820,11 +819,9 @@ static void views_test_needs_talk(void)
         CHECK(text_run(nm[k]) && text_on(nm[k], 149 + 100 * k + 32));
     }
     CHECK(hits_of(POD_A_TALK_TO) == 6 && !text_run(nm[6]));
-    // The content is 1,366 px (49 + 10 rows + 28 + 49 + 2 rows + 40) in a 620 px window: 8 rows of 100 px scroll it to its end.
-    // One POD_A_SCROLL hit over the window, last (a tap finds the row first), carrying that end.
-    CHECK(hits_of(POD_A_SCROLL) == 1 && F.hits[F.hit_count - 1].action == POD_A_SCROLL && F.hits[F.hit_count - 1].arg == 8);
-    CHECK(F.hits[F.hit_count - 1].y == 100 && F.hits[F.hit_count - 1].h == 620);
-    CHECK(pod_scroll_pitch(&TN) == 100 && pod_scroll_max(&TN, &TM) == 8);   // the glue scrolls by the window the view draws
+    // The content is 1,366 px (49 + 10 rows + 28 + 49 + 2 rows + 40) in a 620 px window from y 100: 8 rows of 100 px scroll it to
+    // its end, the window the glue scrolls by (pod_scroll_max). No hit of its own: a drag is the glue's.
+    CHECK(hits_of(POD_A_SCROLL) == 0 && pod_scroll_pitch(&TN) == 100 && pod_scroll_max(&TN, &TM) == 8);
     for (int scroll = 8; scroll <= 99; scroll += 91) {   // the end, and past it (clamped to it)
         talk_at(POD_V_TALK_LIST, 0, NULL, scroll);
         const pod_hit_t *h = hit_id(POD_A_TALK_TO, "r9");
@@ -910,15 +907,14 @@ static void views_test_needs_talk(void)
         for (int i = 0; i < S.count; i++) bars += S.runs[i].pro_kind == K_RECT && S.runs[i].fg == ht_rgb(PH_ROOM_GREEN) && S.runs[i].y >= 218 && S.runs[i].y < 330;
         CHECK(bars == 4);
         // five rows of 112 and the 40 px end in the 614 px window from y 106: no scroll
-        CHECK(pod_scroll_pitch(&TN) == 112 && pod_scroll_max(&TN, &TM) == 0 && F.hits[F.hit_count - 1].arg == 0);
+        CHECK(pod_scroll_pitch(&TN) == 112 && pod_scroll_max(&TN, &TM) == 0);
 
         // offline_member_dimmed_without_status_or_hit (D22b): far keeps its place, its name mixed 40 % over the row's ground, no second
-        // line, no mic and no hit: a tap on it lands on nothing but the list's drag
+        // line, no mic and no hit: a tap on it lands on nothing
         const int top = 106 + 112 * 4;
         CHECK(!strcmp(texts_in(top, top + 112), "faraway") && text_run("faraway")->fg == ht_rgb(ph_mix(0xFFFFFF, T_SURF, 40)));
         CHECK(mics_in(top, top + 112) == 0 && kind_in(POD_VEIL, top, top + 112) == 1 && !hit_id(POD_A_TALK_TO, "far"));
-        const pod_hit_t *under = hit_under(360, top + 56);
-        CHECK(under && under->action == POD_A_SCROLL && hits_of(POD_A_TALK_TO) == 4 && ph_runs(&F) <= HT_RUNS);
+        CHECK(!hit_under(360, top + 56) && hits_of(POD_A_TALK_TO) == 4 && ph_runs(&F) <= HT_RUNS);
     }
     // An app's agents: the ring of the app shown, the title its name after its 44 px icon
     talk_at(POD_V_AGENTS_LIST, POD_TAB_APP, "vscode", 0);
@@ -955,13 +951,13 @@ static void views_test_needs_talk(void)
         CHECK(ht_needs_waiting(&TM.needs, NULL) == 1);
     }
     talk_at(POD_V_TALK_LIST, 0, NULL, 0);
-    CHECK(text_on("Talk", 74) && text_on("Recents", 137) && nth_hit(POD_A_TALK_TO, 0)->y == 169 && F.hits[F.hit_count - 1].y == 120);
+    CHECK(text_on("Talk", 74) && text_on("Recents", 137) && nth_hit(POD_A_TALK_TO, 0)->y == 169);
     talk_at(POD_V_TABS_LIST, 0, NULL, 0);
     CHECK(text_on("Harness", 74) && text_on("Tabs", 147) && nth_hit(POD_A_BACK, 0)->y == 44 && hit_id(POD_A_TAB_AGENTS, "s0")->y == 172);
     talk_at(POD_V_AGENTS_LIST, 0, "s0", 0);
     CHECK(text_on("Leader", 74) && nth_hit(POD_A_TALK_TO, 0)->y == 126 && text_on("asker", 126 + 38));
     // the same 600 px of content in the band's 594 px window: one row to scroll
-    CHECK(pod_scroll_max(&TN, &TM) == 1 && F.hits[F.hit_count - 1].action == POD_A_SCROLL && F.hits[F.hit_count - 1].arg == 1);
+    CHECK(pod_scroll_max(&TN, &TM) == 1);
 }
 
 // ---- The Needs mode's dispatch (ph_render): listening, else the card's Inbox page, else the top frame's view, then the band ----

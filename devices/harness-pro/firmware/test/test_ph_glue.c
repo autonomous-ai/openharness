@@ -4035,9 +4035,8 @@ static const pod_hit_t *hit_id(pod_action_t a, const char *id) {
 }
 // A vertical drag from y0 to y1 in the list's window, then the lift.
 static void list_drag(int y0, int y1, uint32_t t) { t_(true, MID_X, y0, t); t_(true, MID_X, (y0 + y1) / 2, t + 30); t_(true, MID_X, y1, t + 60); t_(false, MID_X, y1, t + 90); }
-// Talk's lists scroll by whole rows under a vertical drag (ph.h: 100 px, 112 on an agents list), to the last row the list drew (its
-// drag-only hit's arg) at most. A tap picks the row drawn under the finger, not that drag hit, and the agent drawn there even when
-// the list moved since.
+// Talk's lists scroll by whole rows under a vertical drag (ph.h: 100 px, 112 on an agents list), to the list's last row
+// (pod_scroll_max) at most. A tap picks the row drawn under the finger, and the agent drawn there even when the list moved since.
 static void needs_lists_scroll(void) {
     needs_mode_fresh();
     pod_talked_t r[POD_TALKED_MAX];
@@ -4054,9 +4053,8 @@ static void needs_lists_scroll(void) {
     act(POD_A_NEEDS_TALK, 0);
     CHECK(pod_scroll_pitch(&U.nav) == 100);
     render(1000);
-    const pod_hit_t *d = find(POD_A_SCROLL);
-    CHECK(d && d->arg > 3 && pod_scroll_max(&U.nav, &U.model) == d->arg);
-    const int last = d->arg;
+    const int last = pod_scroll_max(&U.nav, &U.model);
+    CHECK(last > 3 && !find(POD_A_SCROLL));
     list_drag(600, 300, 2000);   // 300 px: three rows
     CHECK(top()->scroll == 3 && !U.nav.listen.on);
     for (int i = 0; i < 4; i++) list_drag(650, 150, 3000 + 1000 * i);
@@ -4101,7 +4099,6 @@ static void needs_lists_scroll(void) {
     act(POD_A_TAB_AGENTS, 0);
     CHECK(top()->view == POD_V_AGENTS_LIST && pod_scroll_pitch(&U.nav) == 112);
     render(1000);
-    CHECK(find(POD_A_SCROLL) && find(POD_A_SCROLL)->arg == 3);
     CHECK(pod_scroll_max(&U.nav, &U.model) == 3);   // eight rows of 112 and the 40 px end in the 614 px window: 322 px over
     list_drag(600, 440, 2000);
     CHECK(top()->scroll == 1);

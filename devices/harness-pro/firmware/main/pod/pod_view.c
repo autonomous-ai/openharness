@@ -128,8 +128,8 @@ int pod_scroll_pitch(const pod_nav_t *nav)
     switch (top ? top->view : POD_V_TABS) {   // Home pages with a swipe and a recap is the host's pane: no device scroll
     case POD_V_INBOX: return ph_inbox_pitch();
     case POD_V_TALK_LIST:
-    case POD_V_TABS_LIST: return 100;   // the Inbox mode's lists scroll by their rows (ph.h)
-    case POD_V_AGENTS_LIST: return 112;
+    case POD_V_TABS_LIST:
+    case POD_V_AGENTS_LIST: return ph_needs_list_pitch(top->view);
     default: return 0;
     }
 }
@@ -138,6 +138,7 @@ int pod_scroll_max(const pod_nav_t *nav, const pod_model_t *m)
     const pod_frame_t *top = nav->depth ? &nav->stack[nav->depth - 1] : NULL;
     if (!top) return 0;
     if (top->view == POD_V_INBOX) return ph_inbox_max_row(m);
+    if (top->view == POD_V_TALK_LIST || top->view == POD_V_TABS_LIST || top->view == POD_V_AGENTS_LIST) return ph_needs_list_max(nav, m);
     if (top->view == POD_V_TABS) return m->tab_count > 0 ? m->tab_count - 1 : 0;   // Home's scroll is the tab index
     return 0;
 }

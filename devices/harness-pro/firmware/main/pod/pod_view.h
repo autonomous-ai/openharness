@@ -30,8 +30,7 @@ void pod_render(pod_out_frame_t *, const pod_nav_t *, pod_model_t *, uint32_t no
 // ---- scrolling is in rows ---------------------------------------------------------------------------------
 // Frame.scroll counts rows, whatever the screen draws a row as. Pixels of finger travel become rows in the glue:
 // the pitch is the px one row occupies on the top screen (0: it does not scroll) and the max is its last valid
-// offset (the views clamp their own draw to it as well). An Inbox mode list says its last row in the drag-only hit it
-// draws (ph.h), which the glue reads; pod_scroll_max has none for it.
+// offset (the views clamp their own draw to it as well).
 int pod_scroll_pitch(const pod_nav_t *);
 int pod_scroll_max(const pod_nav_t *, const pod_model_t *);
 

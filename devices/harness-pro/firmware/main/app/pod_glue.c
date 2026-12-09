@@ -412,18 +412,11 @@ static bool same_screen(const pod_ui_t *u)
            !strcmp(f->agent, u->down_agent) && !strcmp(f->tab_id, u->down_tab);
 }
 
-// The top screen's last valid row: the one an Inbox mode list drew, which its drag-only hit carries (ph.h), else pod_scroll_max's.
-static int scroll_max(const pod_ui_t *u)
-{
-    for (int i = 0; i < u->frame.hit_count; i++)
-        if (u->frame.hits[i].action == POD_A_SCROLL) return u->frame.hits[i].arg;
-    return pod_scroll_max(&u->nav, &u->model);
-}
 // Scroll counts rows (pod_scroll_pitch px each), not pixels: travel accumulates, half a row of it steps one row,
 // and the offset stays within the screen's last valid row. True when the offset moved.
 static bool scroll_rows(pod_ui_t *u, int travel_px, uint32_t now_ms)
 {
-    int pitch = pod_scroll_pitch(&u->nav), max = scroll_max(u);
+    int pitch = pod_scroll_pitch(&u->nav), max = pod_scroll_max(&u->nav, &u->model);
     if (pitch <= 0) return false;
     pod_frame_t *f = &u->nav.stack[u->nav.depth - 1];
     int row = f->scroll, before = row;
@@ -681,10 +674,10 @@ static pod_out_t touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bo
         u->sw_last_x = x;
         u->sw_last_ms = now_ms;
         screen_mark(u);
-        // The later hit is drawn on top of the earlier ones: the last added wins. A list's drag-only hit is for its scroll alone (ph.h).
+        // The later hit is drawn on top of the earlier ones: the last added wins.
         int pick = -1;
         for (int i = (int)u->frame.hit_count - 1; i >= 0; i--)
-            if (u->frame.hits[i].action != POD_A_SCROLL && inside(&u->frame.hits[i], x, y)) { pick = i; break; }
+            if (inside(&u->frame.hits[i], x, y)) { pick = i; break; }
         if (pick >= 0) {
             u->hit = u->frame.hits[pick];
             u->hit_valid = true;
