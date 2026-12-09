@@ -102,7 +102,7 @@ cleanup() {
     printf '%s\n' "$BUMPED_FROM" > "$VER_FILE"
     echo ">> restored version.txt to $BUMPED_FROM (release did not complete)" >&2
   fi
-  rm -f "${SRC:-}" "${DST:-}" "${BUILD_LOG:-}"
+  rm -f "${SRC:-}" "${DST:-}" "${REMOTE_BIN:-}" "${BUILD_LOG:-}"
   return $rc
 }
 trap cleanup EXIT
@@ -205,37 +205,66 @@ SHA="$(shasum -a 256 "$BIN" | awk '{print $1}')"
 SIZE="$(wc -c < "$BIN" | tr -d ' ')"
 URL="${GCS_PUBLIC_BASE_URL%/}/${GCS_PATH#/}"
 
-echo ">> uploading firmware $VER ($SIZE bytes, sha256=$SHA)"
-echo "   dest: gs://${GCS_BUCKET}/${GCS_PATH}"
-gcloud storage cp --cache-control="no-cache, no-store, must-revalidate" "$BIN" "gs://${GCS_BUCKET}/${GCS_PATH}"
+NOCACHE='--cache-control=no-cache, no-store, must-revalidate'
+BIN_GS="gs://${GCS_BUCKET}/${GCS_PATH}"; META_GS="gs://${GCS_BUCKET}/${METADATA_PATH}"
 
-echo ">> merging manifest: gs://${GCS_BUCKET}/${METADATA_PATH}  (${OTA_KEY} = {version,url,sha256,size})"
-SRC="$(mktemp)"; DST="$(mktemp)"   # removed by cleanup() on EXIT
-if ! gcloud storage cp "gs://${GCS_BUCKET}/${METADATA_PATH}" "$SRC" 2>/dev/null; then
+# Published the way devices/harness-pro's script does (#5051). The manifest is shared by every board, so
+# one that cannot be read stops the upload instead of starting from {} (which dropped the other boards'
+# keys and stopped their cable updates), and the write lands only on the generation it was read at. A
+# published <ver>.bin is never overwritten: identical bytes are accepted, so a rerun after a lost manifest
+# race finishes; different bytes stop the upload. This script's own copy: devices/ has no shared folder.
+# MERGE_PY: SRC -> DST with only data[key] set. CHECK_PY: every other key of SRC must be unchanged in DST.
+MERGE_PY='import json,sys
+src,dst,key,version,url,sha,size=sys.argv[1:8]
+try: data=json.load(open(src))
+except (OSError,ValueError) as e: sys.exit("abort: manifest is not valid JSON: %s" % e)
+if not isinstance(data,dict): sys.exit("abort: manifest is not a JSON object")
+data[key]={"version":version,"url":url,"sha256":sha,"size":int(size)}
+json.dump(data,open(dst,"w"),indent=2); open(dst,"a").write("\n")'
+CHECK_PY='import json,sys
+src,dst,key=sys.argv[1:4]
+a,b=json.load(open(src)),json.load(open(dst))
+if not isinstance(b,dict) or any(k != key and (k not in b or b[k] != v) for k,v in a.items()):
+    sys.exit("abort: merge changed or dropped a key other than %s" % key)'
+
+# gcs_generation gs://obj -> prints the generation, or 0 when the object does not exist; any other failure aborts.
+gcs_generation() {
+  local out
+  if out="$(gcloud storage objects describe "$1" --format='value(generation)' 2>&1)"; then printf '%s' "$out"
+  elif printf '%s' "$out" | grep -qiE 'not found|404|No URLs matched'; then echo 0
+  else echo "abort: cannot describe $1: $out" >&2; return 1; fi
+}
+
+echo ">> uploading firmware $VER ($SIZE bytes, sha256=$SHA)"
+echo "   dest: $BIN_GS"
+SRC="$(mktemp)"; DST="$(mktemp)"; REMOTE_BIN="$(mktemp)"   # removed by cleanup() on EXIT
+BIN_GEN="$(gcs_generation "$BIN_GS")" || exit 1
+if [ "$BIN_GEN" != 0 ]; then
+  gcloud storage cp "$BIN_GS#$BIN_GEN" "$REMOTE_BIN" || { echo "abort: cannot fetch $BIN_GS#$BIN_GEN to compare" >&2; exit 1; }
+  REMOTE_SHA="$(shasum -a 256 "$REMOTE_BIN" | awk '{print $1}')"
+  REMOTE_SIZE="$(wc -c < "$REMOTE_BIN" | tr -d ' ')"
+  if [ "$REMOTE_SIZE" != "$SIZE" ] || [ "$REMOTE_SHA" != "$SHA" ]; then
+    echo "abort: $BIN_GS already exists with different bytes (bucket: $REMOTE_SIZE bytes, sha256=$REMOTE_SHA; local: $SIZE bytes, sha256=$SHA); a published image is never overwritten" >&2
+    exit 1
+  fi
+  echo "   $BIN_GS already exists with the same size and sha256: accepted, nothing uploaded"
+fi
+
+echo ">> merging manifest: $META_GS  (${OTA_KEY} = {version,url,sha256,size})"
+GEN="$(gcs_generation "$META_GS")" || exit 1
+if [ "$GEN" = 0 ]; then
   echo "   (no existing metadata.json — creating a new one)"
   printf '{}' > "$SRC"
+else
+  gcloud storage cp "$META_GS#$GEN" "$SRC" || { echo "abort: cannot fetch $META_GS#$GEN" >&2; exit 1; }
 fi
-# NOTE: pass the in/out paths via argv; do NOT pipe the existing JSON through a `python3 - <<HEREDOC`
-# invocation — the heredoc claims stdin so the pipe is dropped and the file would be overwritten empty.
-python3 - "$SRC" "$DST" "$OTA_KEY" "$VER" "$URL" "$SHA" "$SIZE" <<'PY'
-import json, sys
-src, dst, key, version, url, sha, size = sys.argv[1:8]
-try:
-    with open(src) as f:
-        raw = f.read()
-    data = json.loads(raw) if raw.strip() else {}
-except (OSError, json.JSONDecodeError):
-    data = {}
-if not isinstance(data, dict):
-    data = {}
-data[key] = {"version": version, "url": url, "sha256": sha, "size": int(size)}
-with open(dst, "w") as f:
-    json.dump(data, f, indent=2)
-    f.write("\n")
-PY
-gcloud storage cp --content-type=application/json \
-       --cache-control="no-cache, no-store, must-revalidate" \
-       "$DST" "gs://${GCS_BUCKET}/${METADATA_PATH}"
+python3 -I -c "$MERGE_PY" "$SRC" "$DST" "$OTA_KEY" "$VER" "$URL" "$SHA" "$SIZE" || exit 1
+python3 -I -c "$CHECK_PY" "$SRC" "$DST" "$OTA_KEY" || exit 1
+if [ "$BIN_GEN" = 0 ]; then
+  gcloud storage cp --no-clobber "$NOCACHE" "$BIN" "$BIN_GS"
+fi
+gcloud storage cp --if-generation-match="$GEN" --content-type=application/json "$NOCACHE" "$DST" "$META_GS" \
+  || { echo "abort: manifest changed since it was read (generation $GEN); someone else published. Re-run: the uploaded image stays and is accepted." >&2; exit 1; }
 PUBLISHED=1   # release completed — cleanup() must NOT revert version.txt
 
 # The version is tracked by the remote metadata.json (single source of truth) — we do NOT git-commit
