@@ -4,30 +4,29 @@ import 'package:harness/shared/theme/app_theme.dart' as grid;
 import 'package:harness/sharing/shared_harness_bar.dart';
 
 void main() {
-  Future<void> pump(WidgetTester tester, {bool? viewOnly}) =>
-      tester.pumpWidget(
-        MaterialApp(
-          theme: grid.buildAppTheme(brightness: Brightness.dark),
-          home: Scaffold(
-            body: viewOnly == null
-                ? SharedHarnessBar(
-                    name: 'Climate dashboard',
-                    status: SharedPaneStatus.live,
-                    commentsSelected: false,
-                    onToggleComments: () {},
-                    onClose: () {},
-                  )
-                : SharedHarnessBar(
-                    name: 'Climate dashboard',
-                    status: SharedPaneStatus.live,
-                    commentsSelected: false,
-                    onToggleComments: () {},
-                    onClose: () {},
-                    viewOnly: viewOnly,
-                  ),
-          ),
-        ),
-      );
+  Future<void> pump(WidgetTester tester, {bool? viewOnly}) => tester.pumpWidget(
+    MaterialApp(
+      theme: grid.buildAppTheme(brightness: Brightness.dark),
+      home: Scaffold(
+        body: viewOnly == null
+            ? SharedHarnessBar(
+                name: 'Climate dashboard',
+                status: SharedPaneStatus.live,
+                commentsSelected: false,
+                onToggleComments: () {},
+                onClose: () {},
+              )
+            : SharedHarnessBar(
+                name: 'Climate dashboard',
+                status: SharedPaneStatus.live,
+                commentsSelected: false,
+                onToggleComments: () {},
+                onClose: () {},
+                viewOnly: viewOnly,
+              ),
+      ),
+    ),
+  );
 
   testWidgets('says View only for a read share', (tester) async {
     await pump(tester);

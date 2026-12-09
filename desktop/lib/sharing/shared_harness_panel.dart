@@ -429,6 +429,7 @@ class _SharedHarnessPanelState extends State<SharedHarnessPanel>
               onSelectViewer: _selectViewer,
               onRetry: _ended && widget.hasAccess ? _retry : null,
               onRemove: _ended && !widget.hasAccess ? widget.onClose : null,
+              viewOnly: !_writing,
               leader: sharedPaneChipState(
                 widget.notifier,
                 widget.pane.machineId,
