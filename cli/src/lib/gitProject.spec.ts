@@ -516,9 +516,15 @@ exec '${realGit}' "$@"
         void delay(2_000).then(() => kill(pid, signal))
         return true
       })
-      await filtered('slow', 'sleep 60; cat')
-      await expect(prepareGitProject(repo, { root: harnesses(), worktree: true, branchName: 'cut', worktreeTimeout: 1_500 }))
+      // The timeout runs out once git checks the file out, and the wait never in this case.
+      const smudging = join(root, 'smudging')
+      await filtered('slow', `: > '${smudging}'; sleep 60; cat`)
+      fakeTimeout()
+      const failed = expect(prepareGitProject(repo, { root: harnesses(), worktree: true, branchName: 'cut', worktreeTimeout: 1_500 }))
         .rejects.toMatchObject({ code: 'WORKTREE_FAILED' })
+      await written(smudging)
+      vi.advanceTimersByTime(1_500)
+      await failed
       await expect(readFile(join(worktrees(), 'cut', 'src', 'value'))).rejects.toThrow()
       await expect(realpath(join(worktrees(), 'cut'))).rejects.toThrow()
       expect(await git('branch', '--list', 'cut')).toBe('')
