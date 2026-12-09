@@ -1,5 +1,5 @@
-"""The PM of a team tab (docs/joining.md) follows its builders with scripts/watch-builders.sh: it exits at the first
-change the PM must act on, never on how a builder stands when it starts, and leaves no follower running."""
+"""The leader of a team tab (docs/joining.md) follows its builders with scripts/watch-builders.sh: it exits at the first
+change the leader must act on, never on how a builder stands when it starts, and leaves no follower running."""
 import os
 from pathlib import Path
 import subprocess
@@ -104,7 +104,7 @@ class WatchBuildersTests(unittest.TestCase):
         self.assertEqual(done.stdout, 'ann\t{"event":"watch_ended"}\n')
 
     def test_a_watcher_stopped_while_it_waits_leaves_no_follower(self):
-        # The PM stops the watcher and starts another each time a builder becomes busy or free (docs/joining.md).
+        # The leader stops the watcher and starts another each time a builder becomes busy or free (docs/joining.md).
         with tempfile.TemporaryDirectory() as state:
             state = Path(state).resolve()
             env = self.fake_harness(state, {"ann": [line("working")], "bob": [line("idle")]}, ())
