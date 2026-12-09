@@ -135,8 +135,9 @@ const PUSH_FAILURES = 3
 /** How often one push begins its file: once, and again after the machine forgot it (its daemon restarted, or more files
  *  were arriving there than it keeps) or first found it damaged. Past that the push waits for its next try. */
 const PUSH_BEGINS = 3
-/** The codes that end a machine's file for good: no try changes them. NOT_IN_TAB is another account's machine's word
- *  that it never put its harness in the tab, as it fails a message for good (`deliverFromTab`). */
+/** The codes that end a machine's file for good: no try changes them. NOT_IN_TAB only as another account's machine's word
+ *  that it never put its harness in the tab, as it fails a message for good (`deliverFromTab`): this computer's own, its
+ *  roster no longer listing that machine, holds the file HELD_OUTSIDE_MS as it holds a message (`carriedNow`). */
 const FILE_FINAL = new Set(['FILE_UNSUPPORTED', 'FILE_CORRUPT', 'RECEIVED_FULL', 'FILE_BUDGET', 'FILE_TOO_LARGE', 'INVALID_FILE', 'FILE_LOST', 'NOT_IN_TAB'])
 /** The most file frames that wait for their turn in one shared tab before another account's is refused (`answerFile`):
  *  those answered while their sender waits for them (FILE_REQUEST_MS). One more would come after its sender gave up on
@@ -1504,7 +1505,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     } catch (error) {
       if (signal.aborted) return
       const code = error instanceof RefusedError && error.code === 'UNKNOWN_ACTION' ? 'FILE_UNSUPPORTED'
-        : error instanceof MessageError && FILE_FINAL.has(error.code) ? error.code : null
+        : error instanceof MessageError && FILE_FINAL.has(error.code) && (error.code !== 'NOT_IN_TAB' || error instanceof RefusedError) ? error.code : null
       if (code) {
         // This computer's words for each code it knows (call 10); a limit that machine has and this one does not, in its own.
         const reason = code === 'FILE_UNSUPPORTED' ? unsupportedReason(machineName(machineId))
