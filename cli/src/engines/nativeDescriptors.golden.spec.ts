@@ -138,6 +138,9 @@ beforeAll(async () => {
     ADAPTER_DATA_DIR: path('data'), ADAPTER_RUNTIME_DIR: path('runtime'), CODEX_HOME: path('codex'),
     CLAUDE_CONFIG_DIR: path('claude'), CLAUDE_PROJECTS_DIR: path('claude', 'projects'),
   })) vi.stubEnv(name, value)
+  // The engine lookup reads PATH: never the worker's, whose folders decide what engineBin.ts covers (#4983). Stubbed
+  // with the file's other variables, which afterAll unstubs.
+  vi.stubEnv('PATH', '')
   for (const folder of ['home', 'data', 'runtime', 'work', 'elsewhere']) mkdirSync(path(folder), { recursive: true })
   Object.defineProperty(globalThis.process, 'platform', { ...platform, value: 'linux' })
   vi.useFakeTimers({ toFake: ['Date'], now }); vi.resetModules()

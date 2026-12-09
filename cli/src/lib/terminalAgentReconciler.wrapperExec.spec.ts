@@ -2,13 +2,15 @@
  * An agent launched through a wrapper that `exec`s into another name (#4259): `sh hermes` is bound, becomes `unshare`
  * with the same pid and start, and the real Hermes shows up later as its child. Process rows through the real probe.
  */
-import { describe, expect, it, vi } from 'vitest'
+import { delimiter } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ProcessRow } from './processTable.js'
 import type { RegisteredSession } from './registry.js'
 import type { DiscoveredTerminalAgent } from './terminalAgentDiscovery.js'
 import type { TerminalBackend } from './terminalBackend.js'
 import { terminalRouteKey } from './terminalRuntime.js'
 import type { TerminalRuntimeRef } from './terminalTypes.js'
+import { SYSTEM_FOLDERS } from '../testing/testPath.js'
 
 const processRows = vi.hoisted(() => vi.fn())
 vi.mock('./processMounts.js', async (real) => ({ ...await real<object>(), processView: vi.fn(async () => ({ state: 'same' })) }))
@@ -44,6 +46,13 @@ function rig() {
   const pass = async (...rows: ProcessRow[]) => { processRows.mockResolvedValue(rows); await reconciler.trigger() }
   return { current, onDiscovered, onObserved, onDormant, pass }
 }
+
+beforeEach(() => {
+  // The engine lookup reads PATH: never the worker's, whose folders decide what engineBin.ts covers (#4983).
+  // It runs the real lsof by name: the system's folders, which hold it and no engine.
+  vi.stubEnv('PATH', SYSTEM_FOLDERS.join(delimiter))
+})
+afterEach(() => { vi.unstubAllEnvs() })
 
 describe('an agent whose bound process execs into another name', () => {
   it('stays while that process runs in its pane, then is re-recorded to the engine below it', async () => {

@@ -15,7 +15,12 @@ import { builtinSqlite } from '../sqliteBuiltin.js'
 
 const dirs: string[] = []
 const cleanups: Array<() => void> = []
+beforeEach(() => {
+  // The engine lookup reads PATH: never the worker's, whose folders decide what engineBin.ts covers (#4983).
+  vi.stubEnv('PATH', '')
+})
 afterEach(() => {
+  vi.unstubAllEnvs()
   for (const cleanup of cleanups.splice(0)) cleanup()
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
   vi.useRealTimers()

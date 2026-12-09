@@ -1,6 +1,6 @@
 // Where a Codex session its own server runs is seen. Every process here is made up: no test reads this machine's
 // processes, their terminals or their folders.
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { RunningProcess } from '../../lib/sessionSearch/externals/types.js'
 import { codexServed, type CodexServedDeps, MAX_CLIENTS, servedLookup } from './codexServed.js'
 import type { Nested, NestedPlace } from './outer.js'
@@ -43,6 +43,12 @@ function deps(rows: readonly RunningProcess[], places: Record<number, { tty?: st
   const folder = vi.fn(async (path: string) => path.replace(/^\/tmp\//, '/private/tmp/'))
   return { platform: 'darwin' as const, processes, tty, cwds, apps, folder } satisfies CodexServedDeps
 }
+
+beforeEach(() => {
+  // The engine lookup reads PATH: never the worker's, whose folders decide what engineBin.ts covers (#4983).
+  vi.stubEnv('PATH', '')
+})
+afterEach(() => { vi.unstubAllEnvs() })
 
 describe('codexServed', () => {
   it('says nothing of a caller no Codex server is: a shell, another engine, a TUI that runs its own hooks', async () => {
