@@ -8,7 +8,7 @@
  * CODEX_REVIEWER_READ_BYTES back from its end, and of it two fields alone leave this file. Every failure reads as not
  * found, silently: a rollout not read rings nothing.
  */
-import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync, type Stats } from 'node:fs'
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync, type BigIntStats } from 'node:fs'
 import { isAbsolute, relative } from 'node:path'
 
 /** The spike found the line 4 to 10 KB from the end in short turns and 3.16 MB after 40 commands with large output. */
@@ -50,9 +50,10 @@ function settingOf(line: Buffer, turnId: string): TurnSetting | null {
 export function openRollout(path: string, home: string): { fd: number; size: number } | null {
   // Codex names the rollout by its absolute path; a relative one would be read from wherever the hook happens to run.
   if (!isAbsolute(path)) return null
-  let named: Stats, real: string
+  let named: BigIntStats, real: string
   try {
-    named = lstatSync(path)
+    // Bigint ids: NTFS gives ids above 2^53, which a Number stat rounds, so two files could read as one.
+    named = lstatSync(path, { bigint: true })
     // A link, a folder or a FIFO is never opened.
     if (!named.isFile()) return null
     // The native form on both sides: it spells a Windows 8.3 short name or a subst drive as the long, real path.
@@ -71,8 +72,8 @@ export function openRollout(path: string, home: string): { fd: number; size: num
   }
   try {
     // What was opened is checked again: the name can have been swapped since its lstat.
-    const opened = fstatSync(fd)
-    if (opened.isFile() && opened.dev === named.dev && opened.ino === named.ino) return { fd, size: opened.size }
+    const opened = fstatSync(fd, { bigint: true })
+    if (opened.isFile() && opened.dev === named.dev && opened.ino === named.ino) return { fd, size: Number(opened.size) }
   } catch {
     // Read as not found, below.
   }
