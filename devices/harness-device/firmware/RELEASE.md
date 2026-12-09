@@ -49,7 +49,7 @@ the **repo root**:
 make upload-circle                    # auto-bump the patch (0.1.2 -> 0.1.3), build, upload
 make upload-circle ARGS="0.2.0"       # release an explicit version
 make upload-circle ARGS="--no-build"  # upload the existing build-prod/ image; stops unless its app version is the one published
-make upload-circle ARGS="--no-bump"   # keep version.txt as-is, build + upload
+make upload-circle ARGS="--no-bump"   # keep version.txt as-is, build + upload as the published version; stops unless version.txt holds it
 make upload-circle ARGS="--no-commit" # don't git-commit the version.txt bump
 ```
 
@@ -70,9 +70,11 @@ Notes:
   in sync by only ever changing the version there. Every upload, built or `--no-build`, reads the image's app
   version and stops before touching the bucket unless it is the version being published.
 - If a rebuild doesn't seem to pick up the new version, `touch devices/harness-device/firmware/version.txt` before step 3
-  to force the app-descriptor to regenerate. If the upload stops because the built image has another version, a
-  `PROJECT_VER` cached in `build-prod/`'s CMake cache wins over `version.txt` (how `0.0.94-habitat` shipped on
-  2026-09-29): run `idf.py -B build-prod fullclean`, or delete `build-prod/`, and upload again.
+  to force the app-descriptor to regenerate. If the upload stops because the built image has another version,
+  the message names the cause. With `--no-bump`, or the published version given again, `version.txt` is not
+  written and the build stamps what it holds: write the published version there. Otherwise a `PROJECT_VER`
+  cached in `build-prod/`'s CMake cache wins over `version.txt` (how `0.0.94-habitat` shipped on 2026-09-29):
+  run `idf.py -B build-prod fullclean`, or delete `build-prod/`, and upload again.
 - GCS layout (all overridable via env in `scripts/upload-firmware.sh`): bucket
   `s3-autonomous-upgrade-3`, binary `harness/esp32/bin/<version>.bin`, manifest
   `harness/esp32/ota/metadata.json`, key `commander`.

@@ -6,7 +6,7 @@
 # Usage:
 #   bash scripts/upload-firmware.sh              # auto-bump (0.1.2 -> 0.1.3; 0.1.99 -> 0.2.1)
 #   bash scripts/upload-firmware.sh 0.2.0        # release an explicit version
-#   bash scripts/upload-firmware.sh --no-bump    # keep version.txt as-is, build + upload
+#   bash scripts/upload-firmware.sh --no-bump    # keep version.txt as-is, build + upload as the published version
 #   bash scripts/upload-firmware.sh --no-build   # skip the build, upload build-prod/'s image
 #   bash scripts/upload-firmware.sh --no-commit  # deprecated no-op (version is no longer git-tracked)
 #   GCS_BUCKET=other-bucket bash scripts/upload-firmware.sh   # env overrides (see below)
@@ -208,13 +208,22 @@ fi
 # sdkconfig is deleted, so a PROJECT_VER cached in its CMake cache beats version.txt, which is how
 # `0.0.94-habitat` shipped on 2026-09-29 (#5069). So the image's esp_app_desc_t.version must equal $VER on
 # every upload, read the way devices/harness-pro's check_image does (#5066): magic 0xABCD5432 at 0x20,
-# version at 0x30. Checked before any bucket call.
+# version at 0x30. Checked before any bucket call. The hint follows the cause: --no-build uploads an old image;
+# a build stamps version.txt, which step 1 leaves alone when $VER is already published (--no-bump, or that
+# version given again), unless a cached PROJECT_VER beats it.
 APP_VER_PY='import sys
-path,want,build=sys.argv[1:4]
+path,want,build,built,ver_file=sys.argv[1:6]
 d=open(path,"rb").read()[0x20:0x50]
 got=d[0x10:].split(b"\0")[0].decode("ascii","replace") if d[:4]==b"\x32\x54\xcd\xab" else None
-if got!=want: sys.exit("abort: %s has %s, but %s is being published. Its build dir holds a stale image or a cached PROJECT_VER: clean it (idf.py -B %s fullclean, or delete %s) and run again without --no-build" % (path, "no app description" if got is None else "app version "+got, want, build, build))'
-python3 -I -c "$APP_VER_PY" "$BIN" "$VER" "$BUILD_DIR" || exit 1
+if got==want: sys.exit(0)
+try: txt=open(ver_file).read().strip()
+except OSError: txt=""
+clean="clean it (idf.py -B %s fullclean, or delete %s) and run again" % (build, build)
+if built!="1": fix="--no-build uploads the image an earlier build left in %s: %s without --no-build" % (build, clean)
+elif txt!=want: fix="The build stamps %s, which holds %s: write %s there and run again" % (ver_file, txt or "nothing", want)
+else: fix="%s holds a PROJECT_VER in its CMake cache, which beats version.txt: %s" % (build, clean)
+sys.exit("abort: %s has %s, but %s is being published. %s" % (path, "no app description" if got is None else "app version "+got, want, fix))'
+python3 -I -c "$APP_VER_PY" "$BIN" "$VER" "$BUILD_DIR" "$DO_BUILD" "$VER_FILE" || exit 1
 
 # --- Step 3: upload the .bin + merge the manifest ---
 GCS_PATH="${GCS_PATH:-harness/esp32/bin/${VER}.bin}"
