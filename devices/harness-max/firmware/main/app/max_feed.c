@@ -425,8 +425,9 @@ void max_feed_touch(max_feed_t *f, bool down, uint32_t now_ms)
     if (!down) return;
     f->touched = true;
     f->card.clarify_shut = false;   // a Clarify's answer moves nothing from under the person
-    // A card that just came by itself is not what the finger meant (pod_glue.c card_down).
-    f->dropped = f->card.up && ht_needs_dead(&f->model->needs, now_ms, now_ms);
+    // Nothing under the update screen is touched (pod_glue.c pod_ui_touch's u->ota): the hits stay the frame under it
+    // until the render task draws it. A card that just came by itself is not what the finger meant (card_down).
+    f->dropped = f->update.on || (f->card.up && ht_needs_dead(&f->model->needs, now_ms, now_ms));
 }
 
 // pod_glue.c pod_ui_clock_tick's Clarify end, then pro_app.c's take after every lock.

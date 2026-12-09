@@ -506,8 +506,8 @@ static void touch_up(void)
     unlock();
 }
 
-// The contact began in the dead time of a card that came by itself, or the card under it closed or turned to another
-// row since: the rest of it reaches nothing.
+// The contact began in the dead time of a card that came by itself or on the update screen, the update screen came up,
+// or the card under it closed or turned to another row since: the rest of it reaches nothing.
 static bool touch_dropped(void)
 {
     lock();

@@ -89,7 +89,8 @@ typedef struct {
     pod_card_t card;                              // pod_card.c runs it; zeroed by max_feed_init
     bool finger, touched;                         // a finger is down; a touch since boot (the guard's quiet)
     uint32_t last_touch_ms;
-    bool dropped;                                 // the contact under way reaches nothing (dead time at its DOWN, or res.drop)
+    bool dropped;                                 // the contact under way reaches nothing (its DOWN in dead time or on
+                                                  // the update screen, that screen coming up, or res.drop)
     int16_t drag_from;                            // the page's scroll when the drag began
     char toast[16];                               // the toast's row ("" none) and its start
     uint32_t toast_ms;
