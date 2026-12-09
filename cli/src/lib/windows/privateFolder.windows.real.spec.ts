@@ -11,23 +11,25 @@ import { performance } from 'node:perf_hooks'
 import { afterEach, describe, expect, it } from 'vitest'
 import { runGuestCommand } from '../guestRunner.js'
 import { HANDOFF_DEADLINE_MS } from '../handoffAuthority.js'
-import { powershellPath, systemProgram } from './powershell.js'
+import { systemProgram } from './powershell.js'
 import { privateFolders } from './privateFolder.js'
 
-const USERS = 'S-1-5-32-545', EVERYONE = 'S-1-1-0', AUTHENTICATED_USERS = 'S-1-5-11'
-
-/** Every account [path]'s access list names, by SID. */
+/** Who may open [path], as icacls saves its access list (the way privateFolder.ts reads it back): every entry but a
+ *  deny one, by its trustee, a SID or SDDL's alias for it. */
 async function grantees(path: string): Promise<string[]> {
-  const script = `(Get-Acl -LiteralPath $env:ACL_PATH).Access | ForEach-Object { $_.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value }`
-  // The path through the environment, never inside the script's text; given back after.
-  const before = process.env.ACL_PATH
-  process.env.ACL_PATH = path
-  const run = await runGuestCommand(powershellPath(), ['-NoProfile', '-NonInteractive', '-Command', script], { timeoutMs: 30_000 })
-  if (before === undefined) delete process.env.ACL_PATH
-  else process.env.ACL_PATH = before
-  expect(run.code).toBe(0)
-  return run.stdout.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)
+  const saved = join(tmpdir(), `grantees-${process.pid}-${Math.random().toString(16).slice(2)}.txt`)
+  try {
+    const run = await runGuestCommand(systemProgram('icacls.exe'), [path, '/save', saved], { timeoutMs: 30_000 })
+    expect(run.code).toBe(0)
+    const sddl = readFileSync(saved, 'utf16le').split(/\r?\n/)[1] ?? ''
+    return [...sddl.matchAll(/\(([^()]*)\)/g)].map(([, ace]) => ace!.split(';')).filter(([type]) => !type!.endsWith('D'))
+      .map((fields) => fields[5]!)
+  } finally {
+    rmSync(saved, { force: true })
+  }
 }
+/** Users, Everyone and Authenticated Users, by SID and by SDDL's alias. */
+const OPEN = ['S-1-5-32-545', 'BU', 'S-1-1-0', 'WD', 'S-1-5-11', 'AU']
 
 const roots: string[] = []
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }) })
@@ -38,12 +40,12 @@ describe.runIf(process.platform === 'win32')('a handoff folder made private on W
     roots.push(root)
     const repo = join(root, 'repo'), folder = join(repo, '.harness', 'handoff')
     mkdirSync(repo)
-    const opened = await runGuestCommand(systemProgram('icacls.exe'), [repo, '/grant', `*${USERS}:(OI)(CI)R`], { timeoutMs: 30_000 })
+    const opened = await runGuestCommand(systemProgram('icacls.exe'), [repo, '/grant', '*S-1-5-32-545:(OI)(CI)R'], { timeoutMs: 30_000 })
     expect(opened.code).toBe(0)
     mkdirSync(folder, { recursive: true })
     const old = join(folder, 'agent-before-the-fix.md')
     writeFileSync(old, 'written before the fix\n')
-    expect(await grantees(old)).toContain(USERS)
+    expect(await grantees(old)).toEqual(expect.arrayContaining(['BU']))
 
     const logs: string[] = []
     await privateFolders({ runner: runGuestCommand, log: (line) => logs.push(line), now: () => performance.now() })(folder,
@@ -51,13 +53,13 @@ describe.runIf(process.platform === 'win32')('a handoff folder made private on W
 
     for (const path of [folder, old]) {
       const sids = await grantees(path)
-      for (const open of [USERS, EVERYONE, AUTHENTICATED_USERS]) expect(sids, path).not.toContain(open)
+      for (const open of OPEN) expect(sids, path).not.toContain(open)
     }
     expect(readFileSync(old, 'utf8')).toBe('written before the fix\n')
     const fresh = join(folder, 'agent-after-the-fix.md')
     writeFileSync(fresh, 'written after\n')
     expect(readFileSync(fresh, 'utf8')).toBe('written after\n')
-    expect(await grantees(fresh)).not.toContain(USERS)
+    for (const open of OPEN) expect(await grantees(fresh)).not.toContain(open)
     expect(logs).toHaveLength(1)
     expect(logs[0]).toMatch(/^\[handoff\] private folder · whoami \d+ ms · icacls \d+ ms · read back \d+ ms$/)
   })
