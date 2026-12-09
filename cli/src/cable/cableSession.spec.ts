@@ -2620,6 +2620,80 @@ describe('cable session', () => {
     expect(hachi[0].pcm.equals(speech)).toBe(true)
   })
 
+  // D21: a Pro (a Talk pick, an agent's room) and a Max name the agent on their own screen, which need not be the one the
+  // window focuses: the window's tab is on a2 throughout.
+  describe('a board that names its agent', () => {
+    // Each measure is matched whole, so none holds an agent's id or name.
+    const OUTSIDE = 'cable: voice outside the ring'
+    async function board(hello: Record<string, unknown>, over: Partial<CableHost> = {}) {
+      const lines: string[] = []
+      const host = makeHost({ appFocus: () => ({ machineId: 'mac-local', agentId: 'a2' }), route: vi.fn(),
+        log: (line) => lines.push(line), ...over })
+      const { session, port } = await connect(host)
+      onTestFinished(() => session.stop())
+      port.say({ t: 'hello', product: 'harness', mac: 'aa:bb', ...hello })
+      await vi.waitFor(() => expect(port.types()).toContain('agents.end'))
+      let turns = 0
+      const say = async (agentId: string, end: Record<string, unknown> = { t: 'voice.end' }) => {
+        const uploadId = `v${++turns}`
+        port.say({ t: 'voice.begin', agentId, uploadId })
+        for (const frame of heardClip()) port.pcm(frame)
+        port.say({ uploadId, ...end })
+        await vi.waitFor(() => expect(port.sent).toContainEqual(expect.objectContaining({ uploadId })))
+        return port.sent.find((m) => m.uploadId === uploadId)!
+      }
+      return { host, port, say, measures: () => lines.filter((line) => line.startsWith(OUTSIDE)) }
+    }
+
+    const named = async (hello: Record<string, unknown>) => {
+      const { host, say, measures } = await board(hello)
+      expect(await say('a1')).toMatchObject({ t: 'voice.transcript', agentId: 'a1', agentName: 'Fix login screen' })
+      expect(host.sendTurn).toHaveBeenCalledOnce()
+      expect(host.sendTurn).toHaveBeenCalledWith('a1', 'fix the login screen')
+      // In the ring: no measure.
+      expect(measures()).toEqual([])
+    }
+
+    it.each([['pets'], ['inbox'], [undefined]])("a Pro's voice goes to the agent it names, not the window's focused one (screen %s)",
+      async (screen) => named({ ...PRO, needs: 'v1', ...(screen ? { settings: { screen } } : {}) }))
+
+    it("a Max's voice goes to the agent it names", () => named({ board: 'max', swarms: 'members-v1' }))
+
+    it(`a Pro's voice to an agent outside the ring logs ${OUTSIDE} · sent`, async () => {
+      const { host, say, measures } = await board({ ...PRO, needs: 'v1' })
+      // A Recents pick: an agent the registry knows, on no tile of the ring.
+      expect(await say('r7')).toMatchObject({ t: 'voice.transcript', agentId: 'r7' })
+      expect(host.sendTurn).toHaveBeenCalledWith('r7', 'fix the login screen')
+      expect(measures()).toEqual([`${OUTSIDE} · sent`])
+    })
+
+    it(`one to an agent not in the registry is refused as today, and logs ${OUTSIDE} · refused <code>`, async () => {
+      const { say, measures } = await board({ ...PRO, needs: 'v1' }, {
+        sendTurn: vi.fn((id: string) => (id === 'gone' ? { ok: false as const, machine: '', reason: 'unknown agent' } : undefined)),
+      })
+      expect(await say('gone')).toEqual({ t: 'voice.error', uploadId: 'v1',
+        message: 'Could not reach that harness. Check its connection and try again.' })
+      expect(measures()).toEqual([`${OUTSIDE} · refused refused`])
+    })
+
+    it(`one refused when it begins logs ${OUTSIDE} · refused <code> once, whether its voice.end comes or an abort takes it`, async () => {
+      // An Orca agent off the ring, that takes no voice: refused at voice.begin.
+      const { port, say, measures } = await board({ ...PRO, needs: 'v1' },
+        { capsOf: (id) => (id === 'o1' ? 's' : undefined), hostOf: (id) => (id === 'o1' ? 'orca' : undefined) })
+      expect(await say('o1')).toMatchObject({ t: 'voice.error', message: 'This agent is in Orca. Type your reply in Orca.' })
+      port.say({ t: 'voice.begin', agentId: 'o1', uploadId: 'dropped' })
+      port.say({ t: 'voice.abort', uploadId: 'dropped' })
+      await vi.waitFor(() => expect(measures()).toHaveLength(2))
+      expect(measures()).toEqual([`${OUTSIDE} · refused refused`, `${OUTSIDE} · refused refused`])
+    })
+
+    it('a round dial logs no measure, whatever it names', async () => {
+      const { say, measures } = await board({}, { appFocus: undefined })
+      await say('r7')
+      expect(measures()).toEqual([])
+    })
+  })
+
   it('logs one line per voice turn: agent, command, language, rate, level, the gate, voice, floor, gain, whether it was sent and transcript length, never the words', async () => {
     const lines: string[] = []
     let answer = 'fix the login screen'
@@ -5294,8 +5368,20 @@ describe('a voice that answers a card (docs/plans/2026-11-30-notice-reply-design
       return told.map((line) => line.replace(/[0-9a-f]{8}-[0-9a-f-]{27}/g, '<uuid>').replaceAll(String(now), '<now>'))
     }
 
-    it.each([['a round dial', ROUND], ['a round dial that says needs', NEEDS], ['a Harness Pro', { ...ROUND, ...PRO, fw: '0.1.16' }]])('%s', async (_, says) => {
+    it.each([['a round dial', ROUND], ['a round dial that says needs', NEEDS]])('%s', async (_, says) => {
       expect(await script(says)).toEqual(AS_IT_WAS)
+    })
+
+    // D21: a Pro names the agent on its own screen, so each plain voice naming a1 reaches a1 (u1, u2, the drafts of u12, u13
+    // and u15, u18, u20, u21 and the dropped one), not the window's a2. Every other line is as it was.
+    it('a Harness Pro', async () => {
+      const toA1 = new Set(['u1', 'u2', 'u12', 'u13', 'u15', 'u18', 'u20', 'u21'])
+      let at = ''
+      const proAsItWas = AS_IT_WAS.map((line) => {
+        if (line.startsWith('-- ')) at = line.slice(3)
+        return toA1.has(at) ? line.replaceAll('"a2"', '"a1"').replaceAll('Device firmware voice', 'Fix login screen') : line
+      })
+      expect(await script({ ...ROUND, ...PRO, fw: '0.1.16' })).toEqual(proAsItWas)
     })
 
     const AS_IT_WAS: string[] = [
