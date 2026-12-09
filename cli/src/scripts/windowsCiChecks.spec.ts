@@ -194,8 +194,7 @@ Write-Output ([pscustomobject]@{ Count = $watch.Count; IsArray = ($watch -is [ar
 
     /**
      * Runs Show-Diagnosis under Windows PowerShell with nothing installed under [home] but what [harness] names. 80 s:
-     * the 20 s bound, the first command's module autoload (up to 29 s on windows-11-arm, windowsPowerShell.ts) and
-     * bounded.ps1's Add-Type, which compiles with csc in Windows PowerShell.
+     * the 20 s bound and the first command's module autoload (up to 29 s on windows-11-arm, windowsPowerShell.ts).
      */
     const runDiagnosis = (home: string, harness: string) => {
       const script = `$root = '${home}'\n$harness = '${harness}'\n$bounded = '${boundedPs1}'\n${diagnosis}\nShow-Diagnosis\nWrite-Output 'diagnosis done'`
@@ -241,7 +240,8 @@ Write-Output ([pscustomobject]@{ Count = $watch.Count; IsArray = ($watch -is [ar
 // Run 48392824396: the install job's OpenCode step hung from 20:28 to the job's 30-minute limit, past its own 10. The
 // runner ends a step once the shell's stdout and stderr pipes close, and its kill reaches only the shell's tree, so a
 // process holding an inherited copy of those pipes outside that tree holds the step past every timeout: `node --import
-// tsx` starts esbuild's service with stderr inherited. bounded.ps1 hands a command files instead, and ends on its bound.
+// tsx` starts esbuild's service with stderr inherited. bounded.ps1 starts a command with none of its handles, its
+// output in files, and ends on its bound.
 describe('bounded.ps1', () => {
   const text = () => readFileSync(boundedPs1, 'utf8')
 
@@ -249,23 +249,35 @@ describe('bounded.ps1', () => {
     expect(text()).toMatch(/^[\x00-\x7f]*$/)
   })
 
-  it('gives the command files for its stdout and stderr, never the pipes it was given', () => {
-    const start = text().split('\n').find((line) => line.includes('$start = @{')) ?? ''
-    expect(start).toContain('NoNewWindow = $true')
-    expect(start).toContain('RedirectStandardOutput = $out')
-    expect(start).toContain('RedirectStandardError = $err')
+  // Run 48413282406: with -NoNewWindow or -RedirectStandard*, Start-Process calls CreateProcess with every inheritable
+  // handle of the shell, and under Windows PowerShell 5.1 one of them was the runner's pipe even with the standard
+  // handles made non-inheritable: an orphan of the command held the step past the bound. Without both, Start-Process
+  // goes through ShellExecuteEx, which hands the new process no handle at all, in both PowerShells.
+  it('starts the command through ShellExecute, which hands it none of this shell\'s handles', () => {
+    const script = text()
+    const start = script.split('\n').find((line) => line.includes('$p = Start-Process ')) ?? ''
+    expect(start).toContain('-FilePath $env:ComSpec')
+    expect(start).toContain('-WindowStyle Hidden')
+    expect(start).toContain('-PassThru')
+    const code = script.split('\n').filter((line) => !/^\s*#/.test(line)).join('\n')
+    expect(code).not.toMatch(/NoNewWindow|RedirectStandard|UseShellExecute|Add-Type|SetHandleInformation/)
   })
 
-  // Start-Process creates the process with every inheritable handle of this shell, not only the files it names: the
-  // command would hold this shell's stdout and stderr all the same, and node's spawn (libuv) hands them on to its own
-  // children. They are not inheritable while it starts, and are again after.
-  it('hands the command none of this shell\'s stdout and stderr, not even as extra inherited handles', () => {
+  // cmd.exe, so started, writes the command's stdout and stderr to the files itself.
+  it('sends what the command writes to the files through cmd\'s own redirection', () => {
+    const start = text().split('\n').find((line) => line.includes('$p = Start-Process ')) ?? ''
+    expect(start).toMatch(/-ArgumentList "\/d \/v:off \/s \/c `"\$line > \$\(Quote \$out\) 2> \$\(Quote \$err\)`""/)
+  })
+
+  // Inside quotes cmd.exe still expands %VAR% and ends a command at a line break, and a double quote would leave the
+  // rest of a line outside quotes, where & | < > ( ) ^ act: such a part is refused, never escaped, and nothing runs.
+  it('refuses a part of the command line cmd would read as its own, before anything starts', () => {
     const script = text()
-    const start = script.indexOf('Start-Process @start')
-    expect(script).toContain('@(-11, -12)')
-    expect(script.indexOf('SetHandleInformation($handle, 1, 0)')).toBeGreaterThan(-1)
-    expect(script.indexOf('SetHandleInformation($handle, 1, 0)')).toBeLessThan(start)
-    expect(script.indexOf('SetHandleInformation($handle, 1, 1)')).toBeGreaterThan(start)
+    const refused = script.split('\n').find((line) => line.includes("-match '[\"%\\r\\n]'")) ?? ''
+    expect(refused).toContain('@($FilePath) + $ArgumentList + @($out, $err)')
+    expect(script.indexOf(refused)).toBeLessThan(script.indexOf('$p = Start-Process '))
+    const verdict = script.split('\n').find((line) => line.includes('not started:')) ?? ''
+    expect(verdict).toContain('$code = 127')
   })
 
   // The reason a command failed is in what it wrote: printed on both paths, after the kill, at the top level.
@@ -319,9 +331,10 @@ describe('bounded.ps1', () => {
     expect(named).toContain('$($_.Name) (pid $($_.ProcessId))')
   })
 
-  // Windows PowerShell's Start-Process joins -ArgumentList with spaces, unquoted: "C:\a b" would be two arguments.
-  it('quotes each argument as the command line is read back', () => {
-    expect(text()).toMatch(/ForEach-Object \{ Quote \$_ \}\) -join ' '/)
+  // Start-Process joins -ArgumentList with spaces, unquoted: "C:\a b" would be two arguments. Every part is quoted, so
+  // cmd.exe takes none of its characters for its own.
+  it('quotes the program and each argument as the command line is read back', () => {
+    expect(text()).toMatch(/^ *\$line = @\(@\(\$FilePath\) \+ \$ArgumentList \| ForEach-Object \{ Quote \$_ \}\) -join ' '\r?$/m)
   })
 
   /** Runs bounded.ps1 as a step calls it, with `&` and its exit code passed on, under [shell]. */
@@ -372,13 +385,28 @@ describe('bounded.ps1', () => {
       mkdirSync(join(scratch, 'a folder'))
       const command = join(scratch, 'a folder', 'command.cjs')
       writeFileSync(command, 'process.stdout.write(JSON.stringify(process.argv.slice(2)) + "\\n"); process.stderr.write("err-line\\n"); process.exitCode = 3\n')
-      const args = ['a b', 'c"d', 'e\\', '']
+      // A space, backslashes before a space and at the end, an empty one, and what cmd.exe acts on outside quotes.
+      const args = ['a b', 'c\\ d\\', 'e\\', '', 'f&(g)^h|i<j>k!l!']
       try {
         const run = await runBounded(shell, 60, [command, ...args], 110_000)
         expect(run.code, run.stdout).toBe(3)
         expect(run.stdout).toContain(JSON.stringify(args))
         expect(run.stdout).toContain('err-line')
         expect(run.stdout).not.toContain('killed after')
+      } finally {
+        rmSync(scratch, { recursive: true, force: true })
+      }
+    }, 120_000)
+
+    it.runIf(process.platform === 'win32')(`refuses an argument cmd would expand, and runs nothing, under ${shell}`, async () => {
+      const scratch = mkdtempSync(join(tmpdir(), 'bounded-'))
+      const command = join(scratch, 'command.cjs')
+      writeFileSync(command, 'process.stdout.write("the command ran\\n")\n')
+      try {
+        const run = await runBounded(shell, 60, [command, '%PATH%'], 110_000)
+        expect(run.code, run.stdout).toBe(127)
+        expect(run.stdout).toMatch(/^bounded test: not started: .*%PATH%/m)
+        expect(run.stdout).not.toContain('the command ran')
       } finally {
         rmSync(scratch, { recursive: true, force: true })
       }
