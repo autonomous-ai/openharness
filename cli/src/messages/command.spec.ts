@@ -5,6 +5,7 @@ import {
 } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   formatSent, paneOwner, parseSendArgs, readMessageFile, readSendFile, realInFolders, SEND_USAGE, sendCommand, sendPane,
@@ -180,6 +181,32 @@ describe('what harness send prints', () => {
     expect(err.at(-1)).toMatch(/harness pane/)
     expect(await sendCommand(['--nope'], { err: (l) => err.push(l) })).toBe(2)
     expect(err.at(-1)).toBe(SEND_USAGE)
+  })
+})
+
+describe('the temporary folder a file is read from', () => {
+  /** A folder outside /tmp and the account's own temporary folder: the specs' TMPDIR and HOME are both in /tmp. */
+  const outsideBoth = (): string => {
+    const base = fileURLToPath(new URL('../.tmp/', import.meta.url))
+    mkdirSync(base, { recursive: true })
+    return mkdtempSync(join(base, 'send-outside-'))
+  }
+  afterEach(() => { vi.unstubAllEnvs() })
+
+  it.skipIf(process.platform === 'win32')('is never the one the command names in its own TMPDIR', () => {
+    const own = outsideBoth()
+    try {
+      vi.stubEnv('TMPDIR', own)
+      expect(tmpdir()).toBe(own)
+      writeFileSync(join(own, 'secret'), 'kept from the agent')
+      const opened: string[] = []
+      const fs: SendFileFs = { openSync: (path, flags) => { opened.push(path); return openSync(path, flags) }, fstatSync, readSync, closeSync }
+      expect(refusal(() => readSendFile(join(own, 'secret'), undefined, fs))?.code).toBe('FILE_NOT_IN_TMP')
+      expect(refusal(() => readMessageFile(join(own, 'secret'), undefined, fs))?.code).toBe('TEXT_FILE')
+      expect(opened).toEqual([])
+    } finally {
+      rmSync(own, { recursive: true, force: true })
+    }
   })
 })
 
