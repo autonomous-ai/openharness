@@ -1,6 +1,8 @@
+import { randomBytes } from 'node:crypto'
+import { deflateSync } from 'node:zlib'
 import { describe, expect, it, vi } from 'vitest'
 import { AgentClientError } from '../agentClient/daemon.js'
-import { encodeTerminalLocal, TerminalBinaryKind } from '../lib/terminalBinary.js'
+import { decodeTerminalLocal, encodeTerminalLocal, TerminalBinaryKind, type TerminalBinaryClear } from '../lib/terminalBinary.js'
 import { GuestStreams, type GuestStreamsDeps } from './guestStreams.js'
 import type { ToolLinkHandlers } from './toolLink.js'
 
@@ -471,6 +473,40 @@ describe("write guests' streams on the tool connection", () => {
     await t.guests.frame(A, dana, 'terminal_open', openFrame('r3'), false)
     expect(t.connect).toHaveBeenCalledTimes(2)
     expect(t.links[1].sent).toEqual([['terminal_open', expect.objectContaining({ viewId: A })]])
+  })
+
+  // The core never compresses on a connection of this computer's, Share's own included: a write guest's output crossed
+  // the relay whole, 7.57 MB for a pane's `yes | head -c 5000000` where the read path sent 63 KB.
+  it('deflates output and keyframes over 1 KiB for a guest that asked for zlib, as the core does', async () => {
+    const t = setup()
+    await ready(t, A, dana, 'r1', S1)
+    await t.guests.frame(B, eli, 'terminal_open', openFrame('r1', { compression: ['none'] }), false)
+    t.link().daemon.frame('terminal_ready', { requestId: lastOpenId(t), streamId: S2, readOnly: true })
+    t.toGuest.mockClear()
+    const text = Buffer.from('y\r\n'.repeat(2_000)), noise = randomBytes(4_096)
+    const frames: TerminalBinaryClear[] = [
+      { kind: TerminalBinaryKind.output, streamId: S1, seq: 1, bytes: text, compressed: false },
+      { kind: TerminalBinaryKind.keyframe, streamId: S1, seq: 2, bytes: text, compressed: false, cols: 80, rows: 24 },
+      // At 1 KiB, larger deflated, deflated already, or no output: as it came.
+      { kind: TerminalBinaryKind.output, streamId: S1, seq: 3, bytes: Buffer.alloc(1_024, 'y'), compressed: false },
+      { kind: TerminalBinaryKind.output, streamId: S1, seq: 4, bytes: noise, compressed: false },
+      { kind: TerminalBinaryKind.output, streamId: S1, seq: 5, bytes: deflateSync(text), compressed: true },
+      { kind: TerminalBinaryKind.sync, streamId: S1, seq: 6, bytes: Buffer.alloc(0), compressed: false },
+      // A guest that asked for none.
+      { kind: TerminalBinaryKind.output, streamId: S2, seq: 1, bytes: text, compressed: false },
+    ]
+    for (const frame of frames) t.link().daemon.binary(encodeTerminalLocal(frame)!)
+    const shown = t.toGuest.mock.calls.map(([connId, type, payload]) => {
+      const frame = decodeTerminalLocal(Buffer.from(payload.bytes as string, 'base64'))!
+      return [connId, type, { ...frame, bytes: Buffer.from(frame.bytes) }]
+    })
+    const deflated = { compressed: true, bytes: deflateSync(text, { level: 1 }) }
+    expect(shown).toEqual([
+      [A, 'observer_binary', { ...frames[0], ...deflated }],
+      [A, 'observer_binary', { ...frames[1], ...deflated }],
+      ...frames.slice(2, 6).map(frame => [A, 'observer_binary', frame]),
+      [B, 'observer_binary', frames[6]],
+    ])
   })
 
   it('measures write streams opened and takeovers by a guest', async () => {
