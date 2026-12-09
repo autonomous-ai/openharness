@@ -185,8 +185,6 @@ uint32_t ph_needs_page_next_ms(const pod_nav_t *, const pod_model_t *, uint32_t 
 void ph_needs_sent(pod_out_frame_t *);
 
 // ---- The Needs mode's calm screen (ph_needs_calm.c): nothing waits ----
-// The date's face (cut to "Wed 9 Dec"'s characters) and Orbit's count (digits); gen_fonts.py bakes them (D16).
-extern const ht_pro_font_t ph_sb_30, ph_num_96;
 // The scene nav->calm names, on black (PH_AGENT_BG), no hits (spec "Nothing waits", mockup v7):
 // - StandBy: the wall clock (pod_clock_hhmm) in ph_num_230, white, centred on x 360 with its digits centred on y 270 (in 140..400), the colon
 //   its own run, 13 px up, mixed 100 % -> 25 % -> 100 % over black every 2 s; the date (pod_clock_date) in ph_sb_30 #8e8e93 on y 442; then the small
