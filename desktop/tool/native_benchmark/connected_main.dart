@@ -109,6 +109,26 @@ class _PreparedEnvironment extends EnvironmentProvisioner {
   }
 }
 
+/// The fixture's notifier. The Desktop puts its required sign-in page in front
+/// of every signed-out workspace (#1276), and this fixture is signed out by
+/// design, so its panes would never draw a frame. Only this entry skips the
+/// page; the product's [AppNotifier] and its sign-in rule are unchanged.
+class ConnectedFixtureApp extends AppNotifier {
+  ConnectedFixtureApp({
+    required super.config,
+    required super.authSession,
+    super.configStore,
+    super.localCliDiscovery,
+    super.environmentProvisioner,
+    super.cliLogin,
+    super.desktopUpdater,
+    super.paneLayoutStore,
+  });
+
+  @override
+  bool get signInStepShowing => false;
+}
+
 class _SignedOut extends CliLogin {
   @override
   Future<CliAuthStatus> checkStatus() async =>
@@ -180,7 +200,7 @@ Future<void> main() async {
   CrashLog.install();
   final keymap = AppKeymap(store: AppKeymap.fileStore());
   await Future.wait([loadPersistedSettings(), keymap.start()]);
-  final app = AppNotifier(
+  final app = ConnectedFixtureApp(
     config: config,
     authSession: AuthSession(),
     localCliDiscovery: discovery,
