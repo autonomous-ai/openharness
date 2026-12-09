@@ -161,8 +161,10 @@ export async function machineId(state) {
  * `'tcp'` (the daemon guard's tests alone). Every frame received is kept in `frames` with the time it arrived.
  */
 export async function connect(state, { transport = 'unix', tool = false, machine } = {}) {
+  // Only 'tcp' itself opens the TCP window: a misspelt transport must not read and send the credential.
+  if (transport !== 'unix' && transport !== 'tcp') throw new Error(`transport is 'unix' or 'tcp', not ${JSON.stringify(transport)}`)
   // Read before anything is sent: a credential refused here sends the daemon nothing.
-  const credential = transport === 'unix' ? undefined : sandboxCredential(state)
+  const credential = transport === 'tcp' ? sandboxCredential(state) : undefined
   const id = machine ?? await machineId(state)
   const ws = transport === 'unix'
     ? (await localDaemon(state)).openLocalDaemonWs(dataDir(state), state.ports.daemon)
