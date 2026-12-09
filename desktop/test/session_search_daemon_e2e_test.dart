@@ -5,8 +5,10 @@ import 'package:harness/core/models.dart';
 import 'package:harness/state/harness_placement.dart';
 import 'package:harness/state/session_content_search.dart';
 import 'package:harness/state/swarm_search.dart';
+import 'package:harness/ws/local_daemon_transport.dart';
 import 'package:harness/ws/ws_conn.dart';
 
+import 'support/daemon_e2e_transport.dart';
 import 'swarm_state_test.dart' show createApp;
 
 /// Cmd-P against a real daemon: the app's own transport, catalog and search
@@ -17,13 +19,17 @@ import 'swarm_state_test.dart' show createApp;
 ///   HARNESS_SEARCH_E2E_PORT=28473 HARNESS_SEARCH_E2E_HOME=`its HOME` \
 ///     flutter test test/session_search_daemon_e2e_test.dart
 ///
+/// It reaches the daemon over its Unix socket (its pipe on Windows), never the
+/// port, so the daemon must keep its default data folder under that HOME,
+/// where the socket for that PORT is.
+///
 /// Queries and expectations come from HARNESS_SEARCH_E2E_CASES, one per line:
 /// `query => expected words in the top row's title or snippet`, `=> *` for
 /// any content hit on the top row, or `=> -` for no content hits.
 void main() {
-  final port = Platform.environment['HARNESS_SEARCH_E2E_PORT'];
+  final portSetting = Platform.environment['HARNESS_SEARCH_E2E_PORT'];
   final home = Platform.environment['HARNESS_SEARCH_E2E_HOME'];
-  if (port == null || home == null) {
+  if (portSetting == null || home == null) {
     test(
       'Cmd-P against a real daemon',
       () {},
@@ -31,6 +37,7 @@ void main() {
     );
     return;
   }
+  final port = int.parse(portSetting);
   final machineId = File('$home/.harness/computer-id')
       .readAsStringSync()
       .trim();
@@ -60,12 +67,22 @@ void main() {
       onStatus: (status) => connected = status == ConnectionStatus.connected,
       onEvent: (_) async {},
       transportKind: WsTransportKind.localPlaintext,
+      // WsConn takes the path from this loopback URI; the transport dials it
+      // over the socket.
       localWsUri: Uri.parse('ws://127.0.0.1:$port/api/local-ws'),
+      localTransport: e2eDaemonTransport(
+        port: port,
+        socketPath: defaultDaemonSocketPath(port, environment: {'HOME': home}),
+        noSocket: 'No daemon socket can exist for HOME $home',
+        environment: {'HOME': home},
+      ),
     );
+    // Closed after every test, and only once made: a missing socket fails
+    // above, before there is a connection to close.
+    addTearDown(connection.close);
     await connection.connect();
     await until('connected', () => connected);
   });
-  tearDownAll(() => connection.close());
 
   test('finds harnesses by what was said, fast, on the real index', () async {
     final listed = await connection.request(
