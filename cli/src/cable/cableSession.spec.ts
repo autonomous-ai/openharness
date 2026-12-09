@@ -14096,6 +14096,16 @@ describe('the recents frame (docs/plans/2026-12-09-pro-inbox-mode-plan.md, Task 
   const item = (id: string, over: Partial<RecentItem> = {}): RecentItem =>
     ({ id, name: `Agent ${id}`, engine: 'claude', host: 'iterm', state: 'working', ageS: 5, ...over })
   const frames = (port: LoopbackPort) => port.sent.filter((m) => m.t === 'recents')
+  /** Each recents frame's JSON as written, its seq included (the loopback takes it off `sent`). */
+  const written = (port: LoopbackPort) => {
+    const out: string[] = []
+    const decoder = new CableDecoder()
+    for (const bytes of port.frames) decoder.feed(Buffer.from(bytes), (frame) => {
+      const text = Buffer.from(frame.payload).toString('utf8')
+      if (frame.type === CableType.Json && (JSON.parse(text) as { t?: unknown }).t === 'recents') out.push(text)
+    })
+    return out
+  }
   const settled = async () => { for (let i = 0; i < 5; i++) await settle() }
   const tick = async () => {
     vi.advanceTimersByTime(1_000)
@@ -14187,16 +14197,16 @@ describe('the recents frame (docs/plans/2026-12-09-pro-inbox-mode-plan.md, Task 
 
   it("a P4 board's recents frame carries seq", async () => {
     const pro = await greeted()
-    expect(typeof frames(pro.port)[0].seq).toBe('number')
+    expect(typeof JSON.parse(written(pro.port)[0]).seq).toBe('number')
     const round = await greeted({ t: 'hello', product: 'harness', mac: 'cc:dd', fw: '0.1.6', proto: 3, recents: 'v1' })
-    expect(frames(round.port)).toHaveLength(1)
-    expect(frames(round.port)[0]).not.toHaveProperty('seq')
+    expect(written(round.port)).toHaveLength(1)
+    expect(JSON.parse(written(round.port)[0])).not.toHaveProperty('seq')
   })
 
   it('the log line is cable: recents · <n> items · <bytes> B and holds no id or name', async () => {
     const { port, lines } = await greeted()
-    const said = lines.filter((line) => line.includes('recents'))
-    expect(said).toEqual([`cable: recents · 2 items · ${Buffer.byteLength(JSON.stringify(frames(port)[0]), 'utf8')} B`])
+    const said = lines.filter((line) => line.startsWith('cable: recents'))
+    expect(said).toEqual([`cable: recents · 2 items · ${Buffer.byteLength(written(port)[0], 'utf8')} B`])
     for (const word of ['a1', 'a2', 'Agent']) expect(said[0]).not.toContain(word)
   })
 
@@ -14212,10 +14222,10 @@ describe('the recents frame (docs/plans/2026-12-09-pro-inbox-mode-plan.md, Task 
     port.sent.length = 0
     state.items = wide
     await session.syncRecents()
-    const [frame] = frames(port)
-    const items = frame.items as RecentItem[]
-    expect(Buffer.byteLength(JSON.stringify(frame), 'utf8')).toBeLessThanOrEqual(2_048)
-    expect(jsonTokens(frame)).toBeLessThanOrEqual(480)
+    const json = written(port).at(-1)!
+    const items = JSON.parse(json).items as RecentItem[]
+    expect(Buffer.byteLength(json, 'utf8')).toBeLessThanOrEqual(2_048)
+    expect(jsonTokens(JSON.parse(json))).toBeLessThanOrEqual(480)
     expect(items.length).toBeGreaterThan(0)
     expect(items).toEqual(wide.slice(0, items.length))
     expect(items.length).toBeLessThan(10)

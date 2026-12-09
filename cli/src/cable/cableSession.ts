@@ -37,6 +37,7 @@ import { PassageCarry, withCarriedPassage, type CarryRead } from './passageCarry
 import { VoiceDraft, type DraftPin } from './voiceDraft.js'
 import { dialText, noticeSummary } from './dialText.js'
 import { NeedsDial, type NeedRow } from './needs.js'
+import { recentsKey, type RecentItem } from './recents.js'
 import type { ReplyPin } from './notices.js'
 import { QuestionInbox, SHOWN_ONLY_PREFIX, type ReviewedAnswer, type AnswerReceipt, type QuestionSpeech } from './questionInbox.js'
 import { NOTICE_CARD_ID } from '../lib/dialNotice.js'
@@ -259,6 +260,16 @@ function jsonTokens(value: unknown): number {
  *  tokens whole. */
 function fitsFrame(m: unknown): boolean {
   return Buffer.byteLength(JSON.stringify(m), 'utf8') <= CABLE_MAX_PAYLOAD - 256 && jsonTokens(m) <= SWARM_TOKENS_MAX
+}
+
+/** The wire's bound on a `recents` frame, as written: its items are bounded, but a name of quotes doubles once escaped. */
+const RECENTS_BYTES_MAX = 2_048
+/** A `recents` frame goes at most once a second: a busy desk changes its states far more often. */
+const RECENTS_GAP_MS = 1_000
+
+/** Whether a `recents` frame, as written, fits the wire's bound and the firmware's JSON guard. */
+function fitsRecents(m: unknown): boolean {
+  return Buffer.byteLength(JSON.stringify(m), 'utf8') <= RECENTS_BYTES_MAX && jsonTokens(m) <= SWARM_TOKENS_MAX
 }
 
 /** An escaped backslash, matched so the text after it is not read as an escape, or half an emoji as JSON escapes it. */
@@ -637,6 +648,8 @@ export interface CableHost {
   failedRows?(): Array<{ agentId: string; text: string }>
   /** The Needs you rows, oldest first, read for a dial that says `needs` alone. Absent: no dial is sent any. */
   needRows?(): NeedRow[]
+  /** The Recents list, newest first, read for a dial that says `recents` alone. Absent: no dial is sent one. */
+  recents?(): RecentItem[]
   /**
    * The custom pets kept on this computer, or null when there is no store (a host that never heard of pets).
    * Read by the session itself on every sync, so a mapping changed while a dial is attached is the one it sees.
@@ -935,6 +948,11 @@ export class CableSession {
    *  the count is how it notices). Per session: each welcome restarts it at 0. A round dial's frames stay as they were. */
   private seqOn = false
   private seq = 0
+  /** `hello.recents` is `v1` (a Pro): it is sent its Recents list at the greeting and on change. */
+  private recentsOn = false
+  /** The list it was last sent, its ages left out (recentsKey), and when, by performance.now(). */
+  private lastRecentsKey = ''
+  private recentsAt = -Infinity
   private resyncAt = 0
   /** The agent of each `summary` sent with a seq, the last SUMMARY_SEQS of them: a resync naming a lost range restores
    *  those agents' history (resync). Restarted with `seq`. */
@@ -950,14 +968,16 @@ export class CableSession {
 
   /** For the greeting's log line: which capabilities this hello named, or nothing. */
   private capabilitiesNamed(): string {
-    const named = [this.swarmMembers && 'swarms', this.longRecap && 'recap', this.stepsActivity && 'activity', this.statsTurn && 'stats', this.playerCapable && 'player', this.appFilter && 'appFilter', this.questionTier && 'questionTier', this.appCards && 'appCards', this.needs && 'needs']
+    const named = [this.swarmMembers && 'swarms', this.longRecap && 'recap', this.stepsActivity && 'activity', this.statsTurn && 'stats', this.playerCapable && 'player', this.appFilter && 'appFilter', this.questionTier && 'questionTier', this.appCards && 'appCards', this.needs && 'needs', this.recentsOn && 'recents']
       .filter(Boolean)
     return named.length ? ` caps ${named.join(',')}` : ''
   }
 
   private resetCapabilities(): void {
     this.swarmMembers = this.longRecap = this.stepsActivity = this.statsTurn = this.playerCapable = this.appFilter = false
-    this.questionTier = this.appCards = this.needs = false
+    this.questionTier = this.appCards = this.needs = this.recentsOn = false
+    this.lastRecentsKey = ''
+    this.recentsAt = -Infinity
     this.seqOn = false
     this.seq = 0
     this.summarySeqs.clear()
@@ -1287,6 +1307,7 @@ export class CableSession {
       await this.syncAgents()
       await this.syncPlayerLibrary()
       await this.syncNeeds()
+      await this.syncRecents()
       void this.refreshFocusedActivity()
     }
   }
@@ -1643,6 +1664,7 @@ export class CableSession {
         this.questionTier = str('questionTier') === 'v1'
         this.appCards = str('appCards') === 'v1'
         this.needs = str('needs') === NEEDS_V1 && this.host.needRows !== undefined
+        this.recentsOn = str('recents') === 'v1' && this.host.recents !== undefined
         this.seqOn = isP4Board(str('board'))
         this.seq = 0
         this.summarySeqs.clear()
@@ -1738,6 +1760,8 @@ export class CableSession {
             // open question is asked now.
             if (this.greeting) await this.resendQuestions()
           }
+          // It held its Recents in RAM, which went with what it drew.
+          await this.syncRecents(true)
           const focused = this.host.appFocus?.(this.asItself)
           if (focused) await this.followApp(focused.machineId, focused.agentId)
         }
@@ -3702,6 +3726,30 @@ export class CableSession {
     await this.syncAgents(true)
     await this.replaceNotifications()
     await this.syncNeeds(true)
+    await this.syncRecents(true)
+  }
+
+  /**
+   * The Recents list, to a dial that says `recents`: when it changed but for its ages, at most once a second, or `force`.
+   * A change inside the second waits for the tick after it. In the push chain's turn, after the lists whose agents it
+   * names. The frame keeps the newest items that fit, measured as written, its seq included.
+   */
+  async syncRecents(force = false): Promise<void> {
+    if (!this.recentsOn) return
+    await this.queued(async () => {
+      if (!this.recentsOn || (!force && performance.now() - this.recentsAt < RECENTS_GAP_MS)) return
+      const items = this.host.recents!()
+      const key = recentsKey(items)
+      if (!force && key === this.lastRecentsKey) return
+      this.lastRecentsKey = key
+      this.recentsAt = performance.now()
+      // Nothing is awaited from here to send's own framing, so the seq measured is the one written.
+      const kept = [...items]
+      const written = () => ({ t: 'recents', items: kept, ...(this.seqOn ? { seq: this.seq } : {}) })
+      while (kept.length > 0 && !fitsRecents(written())) kept.pop()
+      const bytes = Buffer.byteLength(JSON.stringify(written()), 'utf8')
+      if (await this.send({ t: 'recents', items: kept })) this.log(`cable: recents · ${kept.length} items · ${bytes} B`)
+    })
   }
 
   // ── swarms ────────────────────────────────────────────────────────────────────────────────────────

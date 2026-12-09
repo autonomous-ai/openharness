@@ -37,6 +37,7 @@ import type { VisitCommand, VisitResult } from './windowVisit.js'
 import type { FormCommand, FormResult } from './windowForm.js'
 import type { VoiceEnd } from './dialUsage.js'
 import type { NeedRow } from './needs.js'
+import type { RecentItem } from './recents.js'
 import type { PinAnswer, ReplyPin } from './notices.js'
 import type { PetStore } from './pets/store.js'
 import { LANE_SESSION_OVER, LANE_TOKEN_UNAVAILABLE, type MachineFleet } from './machineFleet.js'
@@ -156,6 +157,8 @@ export interface CableHostWiring {
   noticeRows?: () => UnreadNotification[]
   /** The Needs you rows of the dials that say `needs`, oldest first. */
   needRows?: () => NeedRow[]
+  /** The Recents of the dials that say `recents`, newest first. */
+  recents?: () => RecentItem[]
   /** Whether a window's finished-turn row of that agent stays in the drawer: Needs you keeps a failed turn's alone.
    *  Absent, every row stays. */
   newsKept?: (agentId: string) => boolean
@@ -1051,6 +1054,10 @@ export class DaemonCableHost implements CableHost {
 
   needRows(): NeedRow[] {
     return this.wiring.needRows?.() ?? []
+  }
+
+  recents(): RecentItem[] {
+    return this.wiring.recents?.() ?? []
   }
 
   failedRows(): Array<{ agentId: string; text: string }> {

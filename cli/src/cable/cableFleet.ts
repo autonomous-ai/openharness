@@ -518,6 +518,8 @@ export class CableFleet {
   replaceNotifications(...args: Parameters<Surface['replaceNotifications']>) { return this.send('replaceNotifications', ...args) }
   /** The Needs you rows changed: each dial that holds them is told, by what it was told before. */
   syncNeeds() { return this.send('syncNeeds') }
+  /** The Recents changed: each dial that says `recents` is told, by what it was told before. */
+  syncRecents() { return this.send('syncRecents') }
   agentSeen(...args: Parameters<Surface['agentSeen']>) { return this.send('agentSeen', ...args) }
   question(...args: Parameters<Surface['question']>) { return this.send('question', ...args) }
   hold(...args: Parameters<Surface['hold']>) { return this.send('hold', ...args) }
