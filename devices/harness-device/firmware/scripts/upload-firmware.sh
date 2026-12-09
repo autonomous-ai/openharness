@@ -228,10 +228,12 @@ if not isinstance(b,dict) or any(k != key and (k not in b or b[k] != v) for k,v 
     sys.exit("abort: merge changed or dropped a key other than %s" % key)'
 
 # gcs_generation gs://obj -> prints the generation, or 0 when the object does not exist; any other failure aborts.
+# Not-found is gcloud's own 404 only ("gs://<object> not found: 404.", or "HTTPError 404:" without a URL), never
+# any message that merely says "not found" or holds "404".
 gcs_generation() {
   local out
   if out="$(gcloud storage objects describe "$1" --format='value(generation)' 2>&1)"; then printf '%s' "$out"
-  elif printf '%s' "$out" | grep -qiE 'not found|404|No URLs matched'; then echo 0
+  elif printf '%s' "$out" | grep -qE 'not found: 404\.|HTTPError 404:'; then echo 0
   else echo "abort: cannot describe $1: $out" >&2; return 1; fi
 }
 
