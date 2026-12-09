@@ -333,7 +333,7 @@ let besideCount = 0
 /** The executable a daemon finds for [name]: the fake engine, run with [config]. A test that wants one engine of a daemon
  *  to behave otherwise writes it over the daemon's own, before it starts. It keeps the worker's Node, since a fake engine
  *  looks up no engine. */
-export const fakeEngineShim = (name: 'claude' | 'codex', config: EngineConfig & Record<string, unknown>): string =>
+export const fakeEngineShim = <C extends EngineConfig>(name: 'claude' | 'codex', config: C): string =>
   `#!${process.execPath}\nimport(${JSON.stringify(pathToFileURL(join(here, 'fakeEngine.mjs')).href)}).then((m) => m.run(${JSON.stringify(name)}, ${JSON.stringify(config)}))\n`
 
 export class IsolatedDaemon {
