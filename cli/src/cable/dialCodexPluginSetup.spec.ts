@@ -434,7 +434,9 @@ describe('createDialCodexPluginSetup', () => {
     r.state.homes = [home]
     await r.setup.pass()
     const calls = r.fake(home).calls.length
-    utimesSync(installedRoot(home), new Date(), new Date())
+    // A whole second, which every filesystem keeps exactly: NTFS can round a fraction up past the window's edge below.
+    const changed = new Date(Math.floor(Date.now() / 1000) * 1000)
+    utimesSync(installedRoot(home), changed, changed)
     r.trust.mockClear()
 
     await r.setup.pass()
