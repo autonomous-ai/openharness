@@ -689,6 +689,10 @@ static pod_out_t touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bo
             u->hit = u->frame.hits[pick];
             u->hit_valid = true;
         }
+        if (u->nav.listen.checked) {   // the sent check covers the glass until it ends by itself (D18): what is under it is not touched
+            u->cancelled = true;
+            return none;
+        }
         if (u->nav.card.up) {
             card_down(u, y, now_ms);
             return none;
