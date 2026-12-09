@@ -1,6 +1,9 @@
 /**
  * Daemons, end to end, in the sandbox (daemons/e2e/sandbox.mjs): a real backend on a throwaway MongoDB, a real
- * harnessd on a private tmux server, the scripted engine (fake-claude.mjs), and this file as the window. Opt-in:
+ * harnessd on a private tmux server, the scripted engine (fake-claude.mjs), and this file as the window. It reaches
+ * harnessd over its Unix socket only, through cli/src/testing/localDaemon.ts (client.mjs), so cli/node_modules must be
+ * installed; A6, A9 and A11 also open a TCP window, with the sandbox's own credential, to test that the daemon refuses
+ * daemon keys there. Opt-in:
  *
  *   HARNESS_DAEMONS_E2E=1 E2E_DIR=<empty scratch folder> node --test daemons/e2e/daemons.e2e.test.mjs
  *
