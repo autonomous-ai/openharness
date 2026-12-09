@@ -48,7 +48,7 @@ the **repo root**:
 ```bash
 make upload-circle                    # auto-bump the patch (0.1.2 -> 0.1.3), build, upload
 make upload-circle ARGS="0.2.0"       # release an explicit version
-make upload-circle ARGS="--no-build"  # upload the existing build/ artifact as-is
+make upload-circle ARGS="--no-build"  # upload the existing build-prod/ image; stops unless its app version is the one published
 make upload-circle ARGS="--no-bump"   # keep version.txt as-is, build + upload
 make upload-circle ARGS="--no-commit" # don't git-commit the version.txt bump
 ```

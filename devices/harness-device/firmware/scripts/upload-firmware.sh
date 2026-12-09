@@ -7,7 +7,7 @@
 #   bash scripts/upload-firmware.sh              # auto-bump (0.1.2 -> 0.1.3; 0.1.99 -> 0.2.1)
 #   bash scripts/upload-firmware.sh 0.2.0        # release an explicit version
 #   bash scripts/upload-firmware.sh --no-bump    # keep version.txt as-is, build + upload
-#   bash scripts/upload-firmware.sh --no-build   # skip the build, upload the existing build/ artifact
+#   bash scripts/upload-firmware.sh --no-build   # skip the build, upload build-prod/'s image if its app version is the one published
 #   bash scripts/upload-firmware.sh --no-commit  # deprecated no-op (version is no longer git-tracked)
 #   GCS_BUCKET=other-bucket bash scripts/upload-firmware.sh   # env overrides (see below)
 #
