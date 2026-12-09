@@ -150,10 +150,12 @@ static void orbit(ht_scene_t *s, const pod_model_t *m, uint32_t now_ms)
         ht_pro_rect_aa(s, x - z / 2, y - z / 2, z, z, z / 2, C(c1));
         k++;
     }
-    char count[8];
-    snprintf(count, sizeof count, "%d", n);
-    on_baseline(s, CX - ht_pro_width(&ph_num_96, count) / 2, OR_NUM_BASE, &ph_num_96, INK, count);
-    centred(s, OR_LABEL_CY, &ph_sb_26, GREY, "working");
+    if (n) {   // D28, as D24: nobody working shows no count
+        char count[8];
+        snprintf(count, sizeof count, "%d", n);
+        on_baseline(s, CX - ht_pro_width(&ph_num_96, count) / 2, OR_NUM_BASE, &ph_num_96, INK, count);
+        centred(s, OR_LABEL_CY, &ph_sb_26, GREY, "working");
+    }
     centred(s, LINE_CY, &ph_sb_48, INK, "All clear");
 }
 
