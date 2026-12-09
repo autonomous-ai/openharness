@@ -191,6 +191,7 @@ python3 "$here/test_search_ui.py"
 python3 "$here/test_draft_ui.py"
 python3 "$here/test_question_ui.py"
 python3 "$here/test_voice_ui.py"
+python3 "$here/test_no_inbox.py"
 python3 "$here/test_touch_ui.py"
 python3 "$here/test_brightness_ui.py"
 # The preferences the desktop app now owns, driven through the device's own read/apply/worker path.
