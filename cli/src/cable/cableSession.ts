@@ -857,8 +857,9 @@ const PET_RETRY_MS = 1500
 const PET_TRANSIENT = new Set(['timeout', 'unreadable', 'memory', 'busy'])
 
 /** Voice capture in flight: how many PCM bytes arrived, plus what `voice.begin` said about them. The audio itself goes to
- *  `voiceSegments`. */
-type VoiceTurn = { agentId?: string; cmd?: string; lang: string; rate: number; bytes: number;
+ *  `voiceSegments`. `outsideRing`: a Pro or Max named an agent on none of its ring's tiles (a Recents pick), measured at
+ *  its end. */
+type VoiceTurn = { agentId?: string; cmd?: string; lang: string; rate: number; bytes: number; outsideRing?: true;
   selectionId?: string; selection?: Promise<SelectionResult>;
   carry?: CarryRead;
   reply?: { pin: ReplyPin; name: string };
@@ -1185,7 +1186,8 @@ export class CableSession {
   /** A recording refused at `voice.begin` (its agent has no `v`, the card it answers is gone), said on `voice.end`: today's
    *  firmware drops a voice error that arrives before the person lets go. Any later turn, abort or close moves the
    *  generation on and drops it. `rows`: the desk did not pin its card, so the dial's rows are said first (rowsFirst). */
-  private voiceRefusal?: { generation: number; message: string; code: DialVoiceFailure; agentId?: string; rows?: boolean }
+  private voiceRefusal?: { generation: number; message: string; code: DialVoiceFailure; agentId?: string; rows?: boolean;
+    outsideRing?: true }
 
   constructor(
     private readonly host: CableHost,
@@ -2259,13 +2261,16 @@ export class CableSession {
             : Promise.resolve({ ok: false, error: 'Choose a passage before searching.' } as const))
             .catch(() => ({ ok: false, error: 'Could not open output search. Try again.' })) }
         }
-        // The dial can still name the previous pane while a focus frame is in flight, or after the
-        // devices process restarted. Ordinary dictation belongs to the window's selection at capture
-        // start. Quoted text, carried text, questions, cards and edits already have their own pinned targets.
-        // On an app's ring the host names no selection: the words go to the agent on the dial's face, as with no window.
+        // A round dial mirrors the window and can still name the previous pane while a focus frame is in flight, or
+        // after the devices process restarted: its ordinary dictation belongs to the window's selection at capture
+        // start. A Pro or Max names the agent on its own screen (a Talk pick, an agent's room), which the window need not
+        // focus, so its words go to that agent (D21). Quoted text, carried text, questions, cards and edits already have
+        // their own pinned targets. On an app's ring the host names no selection: the words go to the agent on the dial's
+        // face, as with no window.
         const plain = str('agentId') && !reply && !formVoice && !searchVoice && !draftVoice && !questionVoice && !carryVoice && !('selectionId' in msg)
-        const focused = plain ? this.host.appFocus?.(this.asItself) : undefined
+        const focused = plain && !this.swarmMembers ? this.host.appFocus?.(this.asItself) : undefined
         const agentId = reply?.pin.agentId ?? focused?.agentId ?? str('agentId')
+        const outsideRing = plain && this.swarmMembers && !this.lastRing.some((a) => a.id === agentId) ? true : undefined
         // Words for an agent's terminal that the dial cannot type into (an agent outside Harness, or a Claude Code
         // session whose plugin or mod is not there yet): no audio is kept and nothing goes to the transcriber. A form,
         // a search, a draft or a question is not its terminal.
@@ -2277,12 +2282,13 @@ export class CableSession {
         const sentence = agentId && terminal && !waits ? this.host.voiceRefusal?.(agentId, this.asItself) : undefined
         if (agentId && terminal && (sentence || this.lacks(agentId, 'v'))) {
           this.voice = null
-          this.voiceRefusal = { generation: this.voiceGeneration, agentId, code: 'refused',
+          this.voiceRefusal = { generation: this.voiceGeneration, agentId, code: 'refused', outsideRing,
             message: sentence ?? `This agent is in ${this.hostName(agentId)}. Type your reply in ${this.hostName(agentId)}.` }
           return
         }
         this.voice = {
           agentId,
+          outsideRing,
           cmd: str('cmd'),
           lang: str('lang') ?? this.host.voiceLang(),
           // The DIAL's rate, never this side's guess. Describing 8 kHz audio as 16 kHz does not make the
@@ -2852,8 +2858,18 @@ export class CableSession {
     const refused = this.voiceRefusal?.generation === this.voiceGeneration ? this.voiceRefusal : undefined
     if (!turn && !refused) return
     const agentId = turn?.agentId ?? refused?.agentId
-    this.voiceEnded(turn && otherVoice(turn) ? { outcome: 'other' }
-      : code ? { outcome: 'failed', code, agentId } : { outcome: 'cancelled', agentId })
+    const end: VoiceEnd = turn && otherVoice(turn) ? { outcome: 'other' }
+      : code ? { outcome: 'failed', code, agentId } : { outcome: 'cancelled', agentId }
+    this.voiceEnded(end)
+    // A refusal was decided when the recording began, though no voice.end came to say it.
+    if (refused?.outsideRing) this.outsideRingEnded({ outcome: 'failed', code: refused.code })
+    else if (turn?.outsideRing) this.outsideRingEnded(end)
+  }
+
+  /** The measure of a voice a Pro or Max sent outside its ring: sent, or refused with its code. No id, no name. */
+  private outsideRingEnded(end: VoiceEnd): void {
+    if (end.outcome === 'sent') this.log('cable: voice outside the ring · sent')
+    else if (end.outcome === 'failed') this.log(`cable: voice outside the ring · refused ${end.code}`)
   }
 
   private async finishVoice(review = false): Promise<void> {
@@ -2861,14 +2877,17 @@ export class CableSession {
     const segments = this.voice ? this.voiceSegments : undefined
     // Read before the answer takes them: whether this voice.end ends a turn, and whether its words are for an agent.
     const turn = this.voice
+    const refused = this.voiceRefusal?.generation === this.voiceGeneration ? this.voiceRefusal : undefined
     // A voice.end with no turn ends none: its recording's end was said already.
-    let ended = !turn && this.voiceRefusal?.generation !== this.voiceGeneration
+    let ended = !turn && !refused
     const other = review || (!!turn && otherVoice(turn))
+    const outsideRing = !other && (turn ?? refused)?.outsideRing
     // Said once, as soon as it is decided: the agent's turn the words start may come before the dial is answered.
     const end = (decided: VoiceEnd) => {
       if (ended) return
       ended = true
       this.voiceEnded(other ? { outcome: 'other' } : decided)
+      if (outsideRing) this.outsideRingEnded(decided)
     }
     try {
       await this.answerVoice(segments, review, end)
