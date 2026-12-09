@@ -1230,12 +1230,13 @@ describe('commandAvailableInInteractiveShell', () => {
   it('bounds a hung shell probe and reports a timeout as unverified', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'harness-slow-probe-'))
     dirs.push(dir)
-    const shell = join(dir, 'bash')
-    writeFileSync(shell, '#!/bin/sh\nexec /bin/sleep 30\n')
-    chmodSync(shell, 0o700)
+    const shell = join(dir, 'bash'), hung = join(dir, 'hung')
+    // Once stopped it takes 2.5 s to end, as a probe on a loaded Mac took seconds more than its 5 s (#4961).
+    writeExecutable(shell, `#!/bin/sh\ntrap 'kill $!; /bin/sleep 2.5; exit 143' TERM\n/bin/sleep 30 & : > '${hung}'; wait\n`)
     vi.useFakeTimers()
     try {
       const result = commandAvailableInInteractiveShell('git', shell, undefined, true)
+      for (let tries = 0; !existsSync(hung) && tries < 500; tries++) await delay(20)
       await vi.advanceTimersByTimeAsync(5_000)
       await expect(result).resolves.toEqual({ status: 'unverified', detail: 'Interactive shell tool probe timed out after 5 seconds.' })
     } finally {
