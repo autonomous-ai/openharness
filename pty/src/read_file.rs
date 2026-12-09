@@ -19,9 +19,10 @@ pub const MAX_BYTES: u64 = 20 * 1024 * 1024 + 1;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Why {
-    /// Not inside the account's temporary folder, or the folder could not be named.
+    /// Not inside the account's temporary folder, or the folder could not be named. A pipe or a
+    /// device is never in it.
     Outside,
-    /// No regular file on a disk: a folder, a pipe, a device.
+    /// A folder in the account's temporary folder: no regular file.
     NotAFile,
     /// A file with more than one name.
     Linked,
@@ -288,9 +289,10 @@ mod windows {
         // A link as the last name is followed, as on a Mac: what was opened is judged next.
         let judged = open(&verbatim(&full)).map_err(Answer::Missing)?;
         let handle = judged.as_raw_handle() as HANDLE;
-        // A disk file or folder alone is named: naming a pipe may wait on it.
+        // A pipe or a device is never a file in the folder, so what it is tells nothing of what is
+        // outside. A disk file or folder alone is named: naming a pipe may wait on it.
         if unsafe { GetFileType(handle) } != FILE_TYPE_DISK {
-            return Err(folder.refused(Why::NotAFile));
+            return Err(folder.refused(Why::Outside));
         }
         judge(&folder, handle)?;
         let file = reopen(handle).map_err(Answer::Missing)?;
