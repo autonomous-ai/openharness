@@ -2813,6 +2813,30 @@ static void recents_drops_are_counted(void)
     feed("{\"t\":\"recents\",\"items\":[]}");
     CHECK(rec_talked_n == 0 && log_count == 0);
 }
+
+// Recents are the session's: an older daemon sends none, so a new session (after an unplug, or another computer on the
+// live link) starts with none until its daemon sends them. A keepalive welcome keeps them, and the wall clock stays.
+static void a_new_session_clears_recents(void)
+{
+    static const char one[] = "{\"t\":\"recents\",\"items\":[{\"id\":\"a1\",\"state\":\"idle\"}]}";
+    end_session();
+    welcome();
+    feed("{\"t\":\"clock\",\"epochS\":1796812920,\"offsetMin\":0,\"h24\":true}");
+    feed(one);
+    CHECK(rec_talked_n == 1);
+    reset();
+    welcome();   // a keepalive
+    CHECK(rec_talked_n == 1 && nev == 0);
+    end_session();
+    welcome();
+    CHECK(rec_talked_n == 0);
+    feed(one);
+    reset();
+    feed("{\"t\":\"welcome\",\"machine\":{\"id\":\"m2\",\"name\":\"Box\"}}");   // another computer on the live link
+    CHECK(rec_talked_n == 0);
+    for (int i = 0; i < nev; i++) CHECK(evs[i].kind != EV_WALL);
+    end_session();
+}
 #else
 // The Max builds pro_cable.c with CABLE_SCREEN_MODES 0: its hello and settings are as before, and a `clock`, `recents` or
 // `screen` from a daemon reaches nothing.
@@ -3102,6 +3126,7 @@ int main(void)
     recents_state_unknown_is_idle();
     clock_drop_names_the_field();
     recents_drops_are_counted();
+    a_new_session_clears_recents();
 #else
     max_hello_has_no_clock_recents_or_screen();
 #endif
