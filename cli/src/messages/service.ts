@@ -132,8 +132,8 @@ const FILE_REQUEST_MS = 10_000
 /** A file's push ends, to be tried again later, once this many of its requests failed in a row with no chunk taken
  *  meanwhile: the machine is away, rather than one frame lost. */
 const PUSH_FAILURES = 3
-/** How often one push begins its file: once, and again after the machine forgot it (its daemon restarted, or more files
- *  were arriving there than it keeps) or first found it damaged. Past that the push waits for its next try. */
+/** How often one push begins its file: once, and again after the machine forgot it (its daemon restarted, or its sweep
+ *  took the file) or first found it damaged. Past that the push waits for its next try. */
 const PUSH_BEGINS = 3
 /** The codes that end a machine's file for good: no try changes them. NOT_IN_TAB only as another account's machine's word
  *  that it never put its harness in the tab, as it fails a message for good (`deliverFromTab`): this computer's own, its
@@ -1384,9 +1384,10 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
    * sealed requests, and this computer's answers to files sent to it, at most half of its relay socket (`tabFrames`).
    * `file_begin` goes first: a daemon from before files does not know it (FILE_UNSUPPORTED, and nothing else goes, so
    * the text never arrives without its file), and one that does answers how much of the file it holds, whatever an
-   * earlier push, or an earlier run of either daemon, got through. Then the chunks above that (`chunks`), and last today's `deliver`, which that machine takes only once the
-   * file is whole and checked there. It ends handed over, failed for good on a code no try changes, or left for a later
-   * try; a stop ends it with nothing changed, and the next start goes on from what the machine holds.
+   * earlier push, or an earlier run of either daemon, got through. Then the chunks above that (`chunks`), and last
+   * today's `deliver`, which that machine takes only once the file is whole and checked there. It ends handed over,
+   * failed for good on a code no try changes, or left for a later try; a stop ends it with nothing changed, and the next
+   * start goes on from what the machine holds.
    */
   async function push(outgoing: FileOutgoing, entry: Entry, way: 'relay' | { tab: string | null }): Promise<void> {
     const { machineId, messageId, file } = outgoing
