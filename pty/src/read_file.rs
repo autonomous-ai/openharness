@@ -707,6 +707,7 @@ mod windows {
     #[cfg(test)]
     mod tests {
         use windows_sys::Win32::Storage::FileSystem::GetShortPathNameW;
+        use windows_sys::Win32::System::Environment::ExpandEnvironmentStringsW;
 
         use super::*;
 
@@ -720,6 +721,42 @@ mod windows {
             } as usize;
             assert!(len > 0 && len < short.len(), "{}", std::io::Error::last_os_error());
             dos_path(&short[..len]).expect("a path")
+        }
+
+        /// [text] with each `%NAME%` expanded from this process's environment, as
+        /// `GetUserProfileDirectoryW` expands the profile's path (`ExpandEnvironmentStringsW`).
+        fn expanded(text: &str) -> String {
+            let text = wide(text);
+            let mut out = vec![0u16; MAX_PATH_UNITS + 1];
+            let len = unsafe {
+                ExpandEnvironmentStringsW(text.as_ptr(), out.as_mut_ptr(), out.len() as u32)
+            } as usize;
+            assert!(len > 0 && len <= out.len(), "{}", std::io::Error::last_os_error());
+            // The length counts the NUL that ends it.
+            String::from_utf16(&out[..len - 1]).unwrap()
+        }
+
+        /// Whatever `SystemDrive` this process was given, once [own_system_variables] has run
+        /// `%SystemDrive%` expands to the drive of the computer's Windows folder, and `%SystemRoot%`
+        /// and `%windir%` to that folder.
+        #[test]
+        fn system_drive_expands_to_the_windows_folders_drive() {
+            let elsewhere = tempfile::tempdir().unwrap();
+            let elsewhere = elsewhere.path().to_str().unwrap();
+            // SAFETY: on Windows the environment may change while another thread reads it
+            // (`std::env::set_var`).
+            unsafe { std::env::set_var("SystemDrive", elsewhere) };
+            assert_eq!(expanded("%SystemDrive%"), elsewhere);
+            assert!(own_system_variables());
+            let mut windows = vec![0u16; MAX_PATH_UNITS + 1];
+            let len = unsafe {
+                GetSystemWindowsDirectoryW(windows.as_mut_ptr(), windows.len() as u32)
+            } as usize;
+            assert!(len > 0 && len < windows.len(), "{}", std::io::Error::last_os_error());
+            let windows = String::from_utf16(&windows[..len]).unwrap();
+            assert_eq!(expanded("%SystemDrive%"), windows[..2]);
+            assert_eq!(expanded("%SystemRoot%"), windows);
+            assert_eq!(expanded("%windir%"), windows);
         }
 
         /// The folder's 8.3 form, asked of the handles it was opened through, is the one Windows
