@@ -338,6 +338,15 @@ describe('owner authority and read-only observation', () => {
       expect(read(ken)[0]).toMatchObject({ type: 'terminal_ready', payload: { requestId: 'watch', readOnly: true } })
       expect(opened).toHaveLength(1)
     })
+
+    // A guest's relay sends input only to an owner that says it reads it: an owner from before #5035 closes the guest at
+    // its first observer_input.
+    it('says in its welcome that it reads input, whatever the invitation', async () => {
+      await share({ emails: ['ken@example.com'] })
+      await share({ emails: ['diego@example.com'], permission: 'write' })
+      await connect(); await connect('diego@example.com', 'observer:diego')
+      expect(frames.filter(f => f.type === 'observer_welcome').map(f => f.payload.input)).toEqual([true, true])
+    })
   })
 
   describe('write guests', () => {
