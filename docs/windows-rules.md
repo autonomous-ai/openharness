@@ -261,8 +261,11 @@ Claude Code's plugins on Windows (Claude Code 2.1.328 and 2.1.329, VM, 2026-11-2
   it opened by its final path, then reads through that same file reopened for reading, which keeps its names in place,
   and judged again.
   That folder is the account's profile folder (`GetUserProfileDirectoryW`) plus `AppData\Local\Temp`, never a `TEMP`
-  an environment or the account's registry names. `read-file` runs from its own folder, with `SystemRoot` alone of the
-  caller's environment. A host that cannot do the read fails closed (`FILE_READER_OLD`, with its cause).
+  an environment or the account's registry names. `read-file` runs from its own folder. The CLI gives it `SystemRoot`
+  and a `PATH` of that folder's `System32` alone, and libuv copies a fixed set of the CLI's own variables Windows
+  programs expect when they are missing (`TEMP`, `USERPROFILE`, `SystemDrive` and a few more): `read-file` reads none
+  of them, and sets its own `SystemRoot` and `SystemDrive` before it names the folder. A host that cannot do the read
+  fails closed (`FILE_READER_OLD`, with its cause).
   Tests: `pty/tests/read_file.rs`, `cli/src/lib/windows/hostReadFile.spec.ts`, the Windows cases of
   `cli/src/messages/command.windows.spec.ts`.
 - **What Git Bash runs has a parent that has gone.** Walking Windows' parent links does not reach it (`lib/windows/gitBashTree.ts`).
