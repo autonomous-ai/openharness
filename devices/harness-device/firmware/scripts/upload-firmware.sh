@@ -132,8 +132,10 @@ if not isinstance(cur,str) or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+",cur):
 print(cur)'
 # curl's stderr stays apart: a read that succeeded can still print there (a .curlrc that says `verbose`), and
 # it is not part of the manifest. On a failure curl's own error is printed just above the abort.
+# Cache-Control: no-cache, as devices/harness-pro's script reads it: a cached copy names an older version, and
+# step 3's generation check guards only the manifest write, not the version bumped from here.
 META_URL="${GCS_PUBLIC_BASE_URL%/}/${METADATA_PATH#/}"
-MANIFEST="$(curl -fsSL "$META_URL")" \
+MANIFEST="$(curl -fsSL -H 'Cache-Control: no-cache' "$META_URL")" \
   || { echo "abort: cannot read $META_URL: curl failed (its error is above)" >&2; exit 1; }
 CUR="$(printf '%s' "$MANIFEST" | python3 -I -c "$CUR_PY" "$OTA_KEY" "$META_URL")" || exit 1
 if [ -n "$CUR" ]; then
