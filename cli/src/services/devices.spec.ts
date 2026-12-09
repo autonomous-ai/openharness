@@ -35,7 +35,7 @@ import type { RexPane, RexReads } from '../cable/hosts/rex.js'
 import { FRESH_WITHIN_MS } from '../cable/hosts/outer.js'
 import { HostRegistry } from '../cable/hosts/registry.js'
 import { AppRings } from '../cable/hosts/select.js'
-import type { TabTty } from '../cable/hosts/tabs.js'
+import type { RunPs, TabTty } from '../cable/hosts/tabs.js'
 import { OUTER_EVERY_MS } from '../cable/hosts/tmux.js'
 import type { TabProcess } from '../cable/hosts/tabsType.js'
 import { settleMs } from '../cable/hosts/twoStep.js'
@@ -323,10 +323,14 @@ vi.mock('../cable/hosts/codexServed.js', async (real) => ({
   ...await real<typeof import('../cable/hosts/codexServed.js')>(),
   servedLookup: readers.servedLookup,
 }))
-vi.mock('../cable/hosts/tabs.js', async (real) => ({
-  ...await real<typeof import('../cable/hosts/tabs.js')>(),
-  runPs: readers.ps,
-}))
+vi.mock('../cable/hosts/tabs.js', async (real) => {
+  const actual = await real<typeof import('../cable/hosts/tabs.js')>()
+  return { ...actual, runPs: readers.ps,
+    // A tab's tty where the spec gives no reader of its own: its `ps` fails, as the real one does for a pid that is not
+    // there. Its default run is the module's own runPs, which reads this machine's process of that made-up pid.
+    readTabTty: (pid: number, run: RunPs = async () => null) => actual.readTabTty(pid, run),
+  }
+})
 // Where tmux is: on the PATH, so no spec asks the developer's login shell.
 vi.mock('../lib/tmuxOnPath.js', async (real) => ({
   ...await real<typeof import('../lib/tmuxOnPath.js')>(),
