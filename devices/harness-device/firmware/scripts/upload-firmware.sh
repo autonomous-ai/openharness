@@ -272,7 +272,7 @@ if [ "$BIN_GEN" = 0 ]; then
     || { echo "abort: cannot upload $BIN_GS (another upload may have created it since it was checked); the manifest is unchanged. Re-run: identical bytes are accepted, different bytes stop the upload." >&2; exit 1; }
 fi
 gcloud storage cp --if-generation-match="$GEN" --content-type=application/json "$NOCACHE" "$DST" "$META_GS" \
-  || { echo "abort: manifest changed since it was read (generation $GEN); someone else published. Re-run: the uploaded image stays and is accepted." >&2; exit 1; }
+  || { echo "abort: manifest changed since it was read (generation $GEN); someone else published. Re-run with --no-build: the uploaded image stays and is accepted." >&2; exit 1; }
 PUBLISHED=1   # release completed — cleanup() must NOT revert version.txt
 
 # The version is tracked by the remote metadata.json (single source of truth) — we do NOT git-commit

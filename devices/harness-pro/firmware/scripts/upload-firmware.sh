@@ -4,12 +4,15 @@
 #   scripts/upload-firmware.sh [--board pro|max] --check-only BIN   image checks only; exit 0 ok / 1 refused
 #   scripts/upload-firmware.sh [--board pro|max] --dry-run          next version + build + checks; PRINT the gcloud commands
 #   scripts/upload-firmware.sh [--board pro|max]                    the same, then upload for real
+#   --no-build, with --dry-run or the upload: skip the build and publish build-release/'s image as it is, once it
+#     passes the checks and its app version is the next one (#5051). Every build embeds its build time (IDF's default
+#     CONFIG_APP_COMPILE_TIME_DATE), so after a lost manifest race only the image already uploaded matches the bucket's.
 #
 # --board is pro by default and given at most once. Writes only the board's key of the shared manifest
 # (data["harness-pro"] or data["harness-max"]); every other key, the round dial's included, is never touched.
 set -euo pipefail
 
-USAGE="usage: $0 [--board pro|max] [--dry-run | --check-only BIN]"
+USAGE="usage: $0 [--board pro|max] [--no-build] [--dry-run | --check-only BIN]"
 BUCKET="${GCS_BUCKET:-s3-autonomous-upgrade-3}"
 BASE_URL="${GCS_PUBLIC_BASE_URL:-https://storage.googleapis.com/${BUCKET}}"
 METADATA_PATH="harness/esp32/ota/metadata.json"
@@ -20,12 +23,13 @@ ESPTOOL="${UPLOAD_FW_ESPTOOL:-$HOME/.harness/flasher/esptool-v5.3.1-macos-amd64/
 
 usage() { echo "$USAGE" >&2; exit 64; }
 # A flag's value missing or empty is the usage line: an empty --check-only would otherwise fall through to a release.
-BOARD=""; DRY=0; CHECK_ONLY=""; MERGE_TEST=""; VERIFY_TEST=""; VERSION_TEST=""; PLAN_TEST=""
+BOARD=""; DRY=0; NO_BUILD=0; CHECK_ONLY=""; MERGE_TEST=""; VERIFY_TEST=""; VERSION_TEST=""; PLAN_TEST=""
 while [ $# -gt 0 ]; do
     case "$1" in
         # A second --board is refused, never the last one wins: make upload-max ARGS="--board pro" adds one.
         --board) [ -n "${2:-}" ] && [ -z "$BOARD" ] || usage; BOARD="$2"; shift 2 ;;
         --dry-run) DRY=1; shift ;;
+        --no-build) NO_BUILD=1; shift ;;
         --check-only) [ -n "${2:-}" ] || usage; CHECK_ONLY="$2"; shift 2 ;;
         --merge-test) [ -n "${2:-}" ] || usage; MERGE_TEST="$2"; shift 2 ;;   # hidden, offline tests
         --verify-test) [ -n "${2:-}" ] && [ -n "${3:-}" ] || usage; VERIFY_TEST="$2"; VERIFY_DST="$3"; shift 3 ;;
@@ -76,11 +80,16 @@ print((d.get(sys.argv[1]) or {}).get("version", ""))'
 NOCACHE='--cache-control=no-cache, no-store, must-revalidate'
 
 # gcs_generation gs://obj -> prints the generation, or 0 when the object does not exist; any other failure aborts.
+# Not-found is gcloud's own 404 only ("gs://<object> not found: 404.", or "HTTPError 404:" without a URL), never any
+# message that merely says "not found" or holds "404". stderr goes to DESCRIBE_ERR, apart: gcloud may print a notice
+# there after a describe that succeeded, and it is not part of the generation.
 gcs_generation() {
     local out
-    if out="$(gcloud storage objects describe "$1" --format='value(generation)' 2>&1)"; then printf '%s' "$out"
-    elif printf '%s' "$out" | grep -qiE 'not found|404|No URLs matched'; then echo 0
-    else echo "abort: cannot describe $1: $out" >&2; return 1; fi
+    if out="$(gcloud storage objects describe "$1" --format='value(generation)' 2>"$DESCRIBE_ERR")"; then
+        [[ "$out" =~ ^[0-9]+$ ]] || { echo "abort: cannot describe $1: generation '$out' is not a number" >&2; return 1; }
+        printf '%s' "$out"
+    elif grep -qE 'not found: 404\.|HTTPError 404:' "$DESCRIBE_ERR"; then echo 0
+    else echo "abort: cannot describe $1: $(cat "$DESCRIBE_ERR")" >&2; return 1; fi
 }
 
 if [ -n "$MERGE_TEST" ]; then
@@ -114,12 +123,13 @@ release_facts() {
 # print_plan: the gcloud commands the upload would run for release_facts' image; PREV is the key's public version.
 print_plan() {
     echo ">> DRY RUN: nothing is uploaded. Would run:"
-    echo "gcloud storage objects describe $BIN_GS   # must be not-found, else abort"
-    echo "gcloud storage cp --no-clobber '$NOCACHE' '$BIN' $BIN_GS"
+    echo "BIN_GEN=\$(gcloud storage objects describe $BIN_GS --format='value(generation)')   # 0 only if not found; other errors abort"
+    echo "gcloud storage cp $BIN_GS#\$BIN_GEN REMOTE.bin   # only when BIN_GEN != 0: accepted if size $SIZE and sha256 match, else abort"
     echo "GEN=\$(gcloud storage objects describe $META_GS --format='value(generation)')   # 0 only if not found; other errors abort"
     echo "gcloud storage cp $META_GS#\$GEN SRC.json   # {} only when GEN=0; aborts unless $OTA_KEY version == '${PREV:-none}'"
     echo "python3 -I -c '<set data[\"$OTA_KEY\"]={version:$VER,url:$URL,sha256:$SHA,size:$SIZE}; abort if not an object>' SRC.json DST.json"
     echo "python3 -I -c '<abort if any other key of SRC.json is missing or changed in DST.json>' SRC.json DST.json"
+    echo "gcloud storage cp --if-generation-match=0 '$NOCACHE' '$BIN' $BIN_GS   # only when BIN_GEN=0; aborts if it appeared since"
     echo "gcloud storage cp --if-generation-match=\$GEN --content-type=application/json '$NOCACHE' DST.json $META_GS"
 }
 
@@ -146,6 +156,7 @@ print(d[:4].hex(), f(d[0x10:0x30]) or "-", f(d[0x30:0x50]) or "-")
 PY
 )"
     read -r magic ver proj <<<"$desc"
+    IMAGE_VER="$ver"
     [ "$magic" = "3254cdab" ] || { echo "refused: no app description (bad magic $magic)" >&2; return 1; }
     [ "$proj" = "$PROJECT" ] || { echo "refused: project name is '$proj', want $PROJECT" >&2; bad=1; }
     [[ "$ver" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "refused: version '$ver' is not plain X.Y.Z" >&2; bad=1; }
@@ -186,20 +197,38 @@ versions || exit 1
 # The board's firmware folder, from its name: harness-<board>/firmware beside the Pro's under devices/.
 FW_DIR="$(cd "$(dirname "$0")/../../../harness-$BOARD/firmware" && pwd)"
 cd "$FW_DIR"
-# shellcheck disable=SC1091
-[ -f "$IDF_DIR/export.sh" ] && . "$IDF_DIR/export.sh" >/dev/null
-rm -rf "$BUILD_DIR"
-# throwaway sdkconfig: only sdkconfig.defaults applies, never the local project-root sdkconfig
-idf.py -B "$BUILD_DIR" -DSDKCONFIG="$BUILD_DIR/sdkconfig.release" -DPROJECT_VER="$VER" build
+if [ "$NO_BUILD" -eq 0 ]; then
+    # shellcheck disable=SC1091
+    [ -f "$IDF_DIR/export.sh" ] && . "$IDF_DIR/export.sh" >/dev/null
+    rm -rf "$BUILD_DIR"
+    # throwaway sdkconfig: only sdkconfig.defaults applies, never the local project-root sdkconfig
+    idf.py -B "$BUILD_DIR" -DSDKCONFIG="$BUILD_DIR/sdkconfig.release" -DPROJECT_VER="$VER" build
+fi
 BIN="$FW_DIR/$BUILD_DIR/$PROJECT.bin"
 check_image "$BIN" || exit 1
+# A --no-build image left from another release is never published as VER (#5051).
+[ "$IMAGE_VER" = "$VER" ] || { echo "abort: $BIN is version $IMAGE_VER, not the next version $VER" >&2; exit 1; }
 release_facts
 
 if [ "$DRY" -eq 1 ]; then print_plan; exit 0; fi
 
 echo ">> uploading $VER ($SIZE bytes, sha256=$SHA)"
-[ "$(gcs_generation "$BIN_GS")" = 0 ] || { echo "abort: $BIN_GS already published" >&2; exit 1; }
-SRC="$(mktemp)"; DST="$(mktemp)"; trap 'rm -f "$SRC" "$DST"' EXIT
+SRC="$(mktemp)"; DST="$(mktemp)"; REMOTE_BIN="$(mktemp)"; DESCRIBE_ERR="$(mktemp)"
+trap 'rm -f "$SRC" "$DST" "$REMOTE_BIN" "$DESCRIBE_ERR"' EXIT
+# A published <ver>.bin is never overwritten (#5051): identical bytes are accepted, so a --no-build rerun after a lost
+# manifest race finishes; different bytes stop the upload.
+BIN_GEN="$(gcs_generation "$BIN_GS")" || exit 1
+if [ "$BIN_GEN" != 0 ]; then
+    gcloud storage cp "$BIN_GS#$BIN_GEN" "$REMOTE_BIN" || { echo "abort: cannot fetch $BIN_GS#$BIN_GEN to compare" >&2; exit 1; }
+    REMOTE_SHA="$(shasum -a 256 "$REMOTE_BIN" | awk '{print $1}')"
+    REMOTE_SIZE="$(wc -c < "$REMOTE_BIN" | tr -d ' ')"
+    if [ "$REMOTE_SIZE" != "$SIZE" ] || [ "$REMOTE_SHA" != "$SHA" ]; then
+        echo "abort: $BIN_GS already exists with different bytes (bucket: $REMOTE_SIZE bytes, sha256=$REMOTE_SHA;" \
+             "local: $SIZE bytes, sha256=$SHA); a published image is never overwritten" >&2
+        exit 1
+    fi
+    echo "   $BIN_GS already exists with the same size and sha256: accepted, nothing uploaded"
+fi
 GEN="$(gcs_generation "$META_GS")" || exit 1
 if [ "$GEN" = 0 ]; then printf '{}' > "$SRC"
 else gcloud storage cp "$META_GS#$GEN" "$SRC" || { echo "abort: cannot fetch $META_GS#$GEN" >&2; exit 1; }
@@ -208,7 +237,15 @@ GOT="$(key_version < "$SRC")" || { echo "abort: fetched manifest is not a JSON o
 [ "$GOT" = "$PREV" ] || { echo "abort: $OTA_KEY is '$GOT' in the bucket but '$PREV' publicly; someone published meanwhile" >&2; exit 1; }
 python3 -I -c "$MERGE_PY" "$SRC" "$DST" "$OTA_KEY" "$VER" "$URL" "$SHA" "$SIZE" || exit 1
 python3 -I -c "$CHECK_PY" "$SRC" "$DST" "$OTA_KEY" || exit 1
-gcloud storage cp --no-clobber "$NOCACHE" "$BIN" "$BIN_GS"
+if [ "$BIN_GEN" = 0 ]; then
+    # Generation 0 = create only. Not --no-clobber: it skips an object someone uploaded since our check and exits 0,
+    # and the manifest would then name their bytes with our sha256 (gcloud refuses both together).
+    gcloud storage cp --if-generation-match=0 "$NOCACHE" "$BIN" "$BIN_GS" \
+        || { echo "abort: cannot upload $BIN_GS (another upload may have created it since it was checked); the" \
+                  "manifest is unchanged. Re-run with --no-build: identical bytes are accepted, different bytes stop" \
+                  "the upload." >&2; exit 1; }
+fi
 gcloud storage cp --if-generation-match="$GEN" --content-type=application/json "$NOCACHE" "$DST" "$META_GS" \
-    || { echo "abort: manifest changed since it was read (generation $GEN); someone else published. Re-run." >&2; exit 1; }
+    || { echo "abort: manifest changed since it was read (generation $GEN); someone else published." \
+              "Re-run with --no-build: the uploaded image stays and is accepted." >&2; exit 1; }
 echo ">> published $OTA_KEY $VER: $URL"

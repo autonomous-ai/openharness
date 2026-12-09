@@ -142,7 +142,10 @@ authenticated `gcloud`. From the repository root:
 3. Publish: `make upload-max`. It uploads `harness/esp32-max/bin/X.Y.Z.bin` (never over a published .bin), then
    merges only `data["harness-max"]` = `{version,url,sha256,size}` into the manifest; the Pro's and the round dial's
    keys are untouched. It aborts if the manifest cannot be read, is not an object, or any other key would change, and
-   uploads with a generation precondition (a concurrent publish aborts).
+   uploads with a generation precondition (a concurrent publish aborts). An existing .bin with the same size and
+   sha256 is accepted; different bytes abort. Every build embeds its build time, so after an abort that leaves the
+   image uploaded, re-run with `make upload-max ARGS=--no-build`: it publishes `build-release/`'s image as it is, once
+   it is the next version.
 4. Vet any image by hand: `make upload-max ARGS="--check-only BIN"`.
 
 An image is refused unless it is chip esp32p4, minimum revision v3.0, project `harness_max`, and a plain `X.Y.Z`
