@@ -359,7 +359,6 @@
   "test/open_in_browser_test.dart": 1.6,
   "test/open_picker_rendering_test.dart": 13.2,
   "test/orchestrator_controls_test.dart": 9.2,
-  "test/orchestrator_local_e2e_test.dart": 1.8,
   "test/orchestrator_review_render_test.dart": 3.5,
   "test/orchestrator_test.dart": 5.8,
   "test/own_binding/connected_semantics_test.dart": 7.4,
