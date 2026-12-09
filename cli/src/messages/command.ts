@@ -5,19 +5,22 @@
  *   harness send                       who is in this tab, and the rules; in a tab shared with other accounts,
  *                                      their accounts, branches and leader, and the GitHub conventions
  *   harness send <name>[,<name>] text  message them (or --text-file PATH, in the temporary folder)
+ *   harness send <name> text --file PATH  with a file from the temporary folder
  *
  * It asks the daemon that made the pane, the way an engine's hook does (`@harness_daemon` and the hook routes),
  * so a development daemon beside the release one is never confused with it.
  */
 import { execFileSync } from 'node:child_process'
-import { readFileSync, realpathSync, statSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { closeSync, constants, fstatSync, openSync, readFileSync, readSync, realpathSync, statSync, type Stats } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join, resolve, sep } from 'node:path'
 import { env } from '../config/env.js'
 import { readAuthSession } from '../lib/authSession.js'
 import { HARNESS_OWNER_OPTION } from '../lib/harnessSessionLabel.js'
-import { MessageError } from './model.js'
-import { messagesRpc, type Rpc } from './rpc.js'
+import { cleanFileName } from './fileName.js'
+import { CHUNK_BYTES, chunkCount, fileSizeText, LIMITS, MessageError } from './model.js'
+import { messagesRpc, openMessagesLine, type MessagesLine, type Rpc, type RpcTarget } from './rpc.js'
 import { PTY_HOST_PANE } from '../lib/ptyHost/instance.js'
 
 export const SEND_USAGE = `harness send — message your teammates in this tab
@@ -27,6 +30,7 @@ export const SEND_USAGE = `harness send — message your teammates in this tab
                                         branches, the leader and how tasks go through GitHub
   harness send <name>[,<name>] "text"   message one or more teammates
   harness send <name> --text-file PATH  a longer message, from a file in the temporary folder
+  harness send <name> "text" --file PATH  a file (up to 20 MB) with the message, from the temporary folder
   harness send <name> --fyi "text"      news no one must act on now: it arrives at their next tool call
                                         and never starts a turn of theirs
 
@@ -36,36 +40,113 @@ In a tab shared with other people's accounts it reaches their harnesses too: a n
 share takes its account's prefix (harness send bob/api "text").
 Use --json for structured output.`
 
-export interface SendArgs { names: string[]; text: string; json: boolean; fyi?: boolean }
+export interface SendArgs { names: string[]; text: string; json: boolean; fyi?: boolean; file?: string }
+
+/** The temporary folder, the one place `harness send` reads a file from. */
+const tempFolders = (): string[] => [tmpdir(), '/tmp']
+
+/** An OS error's code (`ENOENT`, `EACCES`), never its words: those name the real path, which the agent did not type. */
+const osCode = (error: unknown): string => (error as NodeJS.ErrnoException).code ?? 'unknown error'
 
 /**
- * A message file, read only from the temporary folder. `harness send` runs without a permission question
- * (engines/kit/hookSettings.ts), so it must not read for an agent what the agent could not read itself: a
- * file a deny rule or the sandbox keeps from it would otherwise go, unasked, to a teammate on another
- * machine. The agent's folder is no boundary, since the same command can `cd` anywhere first. The real path
- * is checked, so a link out of the folder is refused, and a file with another name (a hard link) too.
+ * The one check of a file `harness send` reads for an agent, `--text-file`'s and `--file`'s alike. `harness send` runs
+ * without a permission question (engines/kit/hookSettings.ts) and, on Codex, outside the sandbox, so it must not read for
+ * an agent what the agent could not read itself: a file a deny rule or the sandbox keeps from it would otherwise go,
+ * unasked, to a teammate on another machine. The agent's folder is no boundary, since the same command can `cd`
+ * anywhere first; the temporary folder is, as the agent's own copy into it ran under its own permissions. The real path
+ * is checked, so a link out of the folder is refused, and a file with another name (a hard link) too. A path outside
+ * the folder is looked at no further.
  */
-export function readMessageFile(path: string, folders: readonly string[] = [tmpdir(), '/tmp']): string {
+export function inTempFolder(path: string, folders: readonly string[]): { real: string; stat: Stats }
+  | { refused: 'missing'; code: string } | { refused: 'outside' | 'not_a_file' | 'linked' } {
   let real: string
-  try { real = realpathSync(resolve(path)) } catch { throw new MessageError('TEXT_FILE', `There is no file at ${path}.`) }
+  try { real = realpathSync(resolve(path)) } catch (error) { return { refused: 'missing', code: osCode(error) } }
   const allowed = folders.flatMap((folder) => { try { return [realpathSync(folder)] } catch { return [] } })
-  const stat = statSync(real)
-  if (!allowed.some((folder) => real.startsWith(folder + sep)) || !stat.isFile() || stat.nlink !== 1) {
-    throw new MessageError('TEXT_FILE', `Write the message to a file in the temporary folder (${folders[0]}) first; ${path} is not one.`)
+  if (!allowed.some((folder) => real.startsWith(folder + sep))) return { refused: 'outside' }
+  let stat: Stats
+  try { stat = statSync(real) } catch (error) { return { refused: 'missing', code: osCode(error) } }
+  if (!stat.isFile()) return { refused: 'not_a_file' }
+  return stat.nlink === 1 ? { real, stat } : { refused: 'linked' }
+}
+
+/** A message file, read only from the temporary folder ([inTempFolder]). */
+export function readMessageFile(path: string, folders: readonly string[] = tempFolders()): string {
+  const checked = inTempFolder(path, folders)
+  if ('refused' in checked) {
+    throw new MessageError('TEXT_FILE', checked.refused === 'missing' ? `There is no file at ${path}.`
+      : `Write the message to a file in the temporary folder (${folders[0]}) first; ${path} is not one.`)
   }
-  return readFileSync(real, 'utf8')
+  return readFileSync(checked.real, 'utf8')
+}
+
+/** The file of `harness send --file`, as read: its cleaned name, its bytes and their SHA-256. */
+export interface SendFile { name: string; bytes: Buffer; sha256: string }
+
+/** The calls [readSendFile] makes once the path is checked: a test's own puts another file in its place. */
+export interface SendFileFs {
+  openSync(path: string, flags: number): number
+  fstatSync(fd: number): Stats
+  readSync(fd: number, buffer: Buffer, offset: number, length: number, position: number): number
+  closeSync(fd: number): void
+}
+
+const NODE_FS: SendFileFs = { openSync, fstatSync, readSync, closeSync }
+
+// A link put in the file's place is not followed, and a FIFO never holds the open. Where the platform has neither flag
+// (Windows), the identity check after the open refuses what was swapped in.
+const READ_FLAGS = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)
+
+/**
+ * The file of `harness send --file`, read by the CLI itself: the service never opens a path it is given (call 1 of
+ * docs/plans/2026-12-09-send-file-design.md). Checked by [inTempFolder], then checked again by what was opened, the same
+ * device and inode, a regular file of one name: a file put in its place between the two (a link out, another file) is
+ * refused unread. Its words name only the path the agent typed.
+ */
+export function readSendFile(path: string, folders: readonly string[] = tempFolders(), fs: SendFileFs = NODE_FS): SendFile {
+  const notInTemp = () => new MessageError('FILE_NOT_IN_TMP', `Copy the file to the temporary folder (${folders[0]}) first; ${path} is not in it.`)
+  const unreadable = (code: string) => new MessageError('FILE_UNREADABLE', `Harness could not read ${path} (${code}).`)
+  const checked = inTempFolder(path, folders)
+  if ('refused' in checked) {
+    if (checked.refused === 'missing') throw unreadable(checked.code)
+    throw checked.refused === 'not_a_file' ? new MessageError('NOT_A_FILE', `${path} is not a file. Send one file; zip a folder first.`) : notInTemp()
+  }
+  let fd: number
+  // ELOOP: a link put in its place since the check, which O_NOFOLLOW refused to follow.
+  try { fd = fs.openSync(checked.real, READ_FLAGS) } catch (error) { throw osCode(error) === 'ELOOP' ? notInTemp() : unreadable(osCode(error)) }
+  try {
+    const opened = fs.fstatSync(fd)
+    if (!opened.isFile() || opened.nlink !== 1 || opened.dev !== checked.stat.dev || opened.ino !== checked.stat.ino) throw notInTemp()
+    // One byte past the bound tells a file too large, one that grew since it was looked at too.
+    const bytes = Buffer.alloc(LIMITS.fileBytes + 1)
+    let length = 0
+    while (length < bytes.length) {
+      const read = fs.readSync(fd, bytes, length, bytes.length - length, length)
+      if (read === 0) break
+      length += read
+    }
+    if (length > LIMITS.fileBytes) {
+      throw new MessageError('FILE_TOO_LARGE', `${path} is ${fileSizeText(Math.max(opened.size, length))}; a file sent holds at most 20 MB.`)
+    }
+    const data = bytes.subarray(0, length)
+    return { name: cleanFileName(path), bytes: data, sha256: createHash('sha256').update(data).digest('hex') }
+  } catch (error) {
+    throw error instanceof MessageError ? error : unreadable(osCode(error))
+  } finally {
+    fs.closeSync(fd)
+  }
 }
 
 export function parseSendArgs(argv: readonly string[], read: (path: string) => string = (path) => readMessageFile(path)): SendArgs {
-  let json = false, fyi = false, file: string | null = null
+  let json = false, fyi = false, textFile: string | null = null, file: string | null = null
   const words: string[] = []
   for (let i = 0; i < argv.length; i++) {
     const value = argv[i]
     if (value === '--json') json = true
     else if (value === '--fyi') fyi = true
-    else if (value === '--text-file') {
+    else if (value === '--text-file' || value === '--file') {
       if (argv[i + 1] === undefined) throw new MessageError('USAGE', SEND_USAGE)
-      file = argv[++i]
+      if (value === '--file') file = argv[++i]
+      else textFile = argv[++i]
     } else if (value === '--help' || value === '-h') throw new MessageError('USAGE', SEND_USAGE)
     // After the recipients, a word that starts with dashes is the message's own (a Markdown `---`, `--force`).
     else if (value.startsWith('-') && !words.length) throw new MessageError('USAGE', SEND_USAGE)
@@ -73,9 +154,9 @@ export function parseSendArgs(argv: readonly string[], read: (path: string) => s
   }
   const [to, ...rest] = words
   const names = to ? to.split(',').map((n) => n.trim()).filter(Boolean) : []
-  const text = file !== null ? read(file) : rest.join(' ')
-  if (!names.length && (text || file !== null || fyi)) throw new MessageError('USAGE', SEND_USAGE)
-  return { names, text, json, ...(fyi ? { fyi } : {}) }
+  const text = textFile !== null ? read(textFile) : rest.join(' ')
+  if (!names.length && (text || textFile !== null || file !== null || fyi)) throw new MessageError('USAGE', SEND_USAGE)
+  return { names, text, json, ...(fyi ? { fyi } : {}), ...(file !== null ? { file } : {}) }
 }
 
 /** The daemon that made this pane: its port and data folder, from the pane's owner tag and the hook routes. */
@@ -150,6 +231,10 @@ export function formatSent(reply: Record<string, unknown>): string {
 /** What a command run in an agent's pane is handed: a test's own daemon, pane and output. */
 export interface PaneCommandDeps {
   rpc?: Rpc
+  /** The line `send --file` streams its file on. */
+  line?: (target: RpcTarget, timeoutMs?: number) => Promise<MessagesLine>
+  /** How `send --file` reads its file. */
+  readFile?: (path: string) => SendFile
   pane?: string | undefined
   owner?: typeof paneOwner
   out?: (line: string) => void
@@ -165,6 +250,8 @@ export async function paneCommand<A extends { json: boolean }>(argv: readonly st
   name: string
   parse(argv: readonly string[]): A
   payload(args: A, pane: string): Record<string, unknown>
+  /** The exchange with the daemon when it is more than [payload]'s one request (`send --file`); undefined: that request. */
+  exchange?(args: A, pane: string, target: RpcTarget): Promise<Record<string, unknown>> | undefined
   print(reply: Record<string, unknown>): string
   timeoutMs: number
 }): Promise<number> {
@@ -183,9 +270,10 @@ export async function paneCommand<A extends { json: boolean }>(argv: readonly st
   const owner = (deps.owner ?? paneOwner)(pane)
   let machineId = readAuthSession()?.machineId ?? env.ADAPTER_COMPUTER_ID ?? ''
   if (!machineId) try { machineId = readFileSync(env.ADAPTER_COMPUTER_ID_FILE, 'utf8').trim() } catch { /* asked below */ }
+  const target: RpcTarget = { port: owner?.port ?? env.PORT, dataDir: owner?.dataDir ?? env.ADAPTER_DATA_DIR, machineId }
   try {
-    const reply = await (deps.rpc ?? messagesRpc)({ port: owner?.port ?? env.PORT, dataDir: owner?.dataDir ?? env.ADAPTER_DATA_DIR, machineId },
-      command.payload(args, pane), command.timeoutMs)
+    const reply = await (command.exchange?.(args, pane, target)
+      ?? (deps.rpc ?? messagesRpc)(target, command.payload(args, pane), command.timeoutMs))
     out(args.json ? JSON.stringify(reply, null, 2) : command.print(reply))
     return 0
   } catch (error) {
@@ -195,12 +283,42 @@ export async function paneCommand<A extends { json: boolean }>(argv: readonly st
   }
 }
 
+/** How long `harness send` waits for each answer of its daemon, and for its line to open. */
+const SEND_TIMEOUT_MS = 30_000
+
+const sendPayload = (args: SendArgs, pane: string): Record<string, unknown> => ({ action: 'send', pane,
+  ...(args.names.length ? { to: args.names } : {}), ...(args.text ? { text: args.text } : {}), ...(args.fyi ? { fyi: true } : {}) })
+
+/**
+ * `send --file`: the file read here before any connection, then streamed to the pane's daemon on one line, chunk by
+ * chunk in order, each answered before the next (`file_begin`, `file_chunk`), and the message sent naming the transfer.
+ * The service spools the bytes it is sent and never opens a path.
+ */
+async function sendWithFile(args: SendArgs, path: string, pane: string, target: RpcTarget, deps: PaneCommandDeps): Promise<Record<string, unknown>> {
+  const file = (deps.readFile ?? readSendFile)(path)
+  const line = await (deps.line ?? openMessagesLine)(target, SEND_TIMEOUT_MS)
+  try {
+    const { transfer } = await line.request({ action: 'file_begin', pane, to: args.names, name: file.name, size: file.bytes.length,
+      sha256: file.sha256 }, SEND_TIMEOUT_MS)
+    // A `send` naming no transfer would deliver the text without its file.
+    if (typeof transfer !== 'string') throw new MessageError('INVALID_RESPONSE', 'The daemon answered something that is not a message reply.')
+    for (let index = 0; index < chunkCount(file.bytes.length); index++) {
+      const data = file.bytes.subarray(index * CHUNK_BYTES, (index + 1) * CHUNK_BYTES).toString('base64')
+      await line.request({ action: 'file_chunk', pane, transfer, index, data }, SEND_TIMEOUT_MS)
+    }
+    return await line.request({ ...sendPayload(args, pane), transfer }, SEND_TIMEOUT_MS)
+  } finally {
+    line.close()
+  }
+}
+
 export function sendCommand(argv: readonly string[], deps: PaneCommandDeps = {}): Promise<number> {
   return paneCommand(argv, deps, {
     name: 'send',
     parse: (words) => parseSendArgs(words),
-    payload: (args, pane) => ({ action: 'send', pane, ...(args.names.length ? { to: args.names } : {}), ...(args.text ? { text: args.text } : {}), ...(args.fyi ? { fyi: true } : {}) }),
+    payload: sendPayload,
+    exchange: (args, pane, target) => (args.file === undefined ? undefined : sendWithFile(args, args.file, pane, target, deps)),
     print: formatSent,
-    timeoutMs: 30_000,
+    timeoutMs: SEND_TIMEOUT_MS,
   })
 }
