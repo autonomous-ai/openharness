@@ -1632,29 +1632,27 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     return { ...parsed, from }
   }
 
-  /**
-   * A hand-over from another of the owner's machines, over the paired relay. A message with a file reaches its panes
-   * only once that file is whole and checked here (`receiveFile`), under the header it was begun with: its text never
-   * goes alone (call 8), and its `File:` line names the file its header does.
-   */
+  /** A hand-over from another of the owner's machines, over the paired relay; one with a file, once the file is here. */
   async function deliver(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
     const message = handedOver(payload.message)
     // Off here, it fails below whatever the tabs say: they are not read for it.
     if (directory.on() && !await directory.refresh()) throw new MessageError('DIRECTORY_UNAVAILABLE', 'Harness could not read who is in which tab. It is handed over again later.')
-    // Checked after the last wait, so that nothing changes the file between the check and the message's acceptance.
-    if (message.file && !store.entry(message.id)) {
-      const begun = arriving.get(message.id)
-      if (!begun || !sameFile(begun.file, message.file) || !received.whole(message.id, message.from)) {
-        throw new MessageError('FILE_INCOMPLETE', 'That message\'s file is not whole here yet. It is handed over again once it is.')
-      }
+    fileHere(message)
+    return acceptHandedOver(message)
+  }
+
+  /**
+   * Refuses a message handed over with a file (`deliver`, `deliverFromTab`) until that file is whole and checked here
+   * (`beginFile`), from its sender and under the header it was begun with: its text never goes alone (call 8), and its
+   * `File:` line names the file its header does. One already here was checked as it came. Asked after the last wait, so
+   * that nothing changes the file between the check and the message's acceptance.
+   */
+  function fileHere(message: Message): void {
+    if (!message.file || store.entry(message.id)) return
+    const begun = arriving.get(message.id)
+    if (!begun || !sameFile(begun.file, message.file) || !received.whole(message.id, message.from)) {
+      throw new MessageError('FILE_INCOMPLETE', 'That message\'s file is not whole here yet. It is handed over again once it is.')
     }
-    const answer = acceptHandedOver(message)
-    // Taken: the file stays for its agents, and nothing more of it is awaited.
-    if (message.file) {
-      received.forget(message.id)
-      arriving.delete(message.id)
-    }
-    return answer
   }
 
   const sameFile = (a: FileHeader, b: FileHeader): boolean => a.name === b.name && a.size === b.size && a.sha256 === b.sha256
@@ -1771,7 +1769,8 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
    * A message another machine handed over, for this machine's agents, once its sender is known to be who it says
    * (`deliver`, `deliverFromTab`): each recipient here gets it once, while a tab carries it from the sender (`account`:
    * listed under that account, for another account's sender) and Agent Messages are on here; otherwise it fails at once.
-   * Taken again after a lost reply, it is the same delivery, never a second.
+   * Taken again after a lost reply, it is the same delivery, never a second. Its file (`fileHere`) stays for its agents,
+   * and nothing more of it is awaited.
    */
   function acceptHandedOver(message: Message, account?: string): Record<string, unknown> {
     if (store.state.local.filter((d) => d.state === 'queued').length >= LIMITS.waiting) {
@@ -1793,6 +1792,10 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       }
       const s = store.entry(message.id)!.statuses.find((x) => x.machineId === self() && x.agentId === r.agentId)
       if (s) statuses.push(s)
+    }
+    if (message.file) {
+      received.forget(message.id)
+      arriving.delete(message.id)
     }
     saveQuietly()
     tellWindows(message.id)
@@ -1852,8 +1855,9 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   /**
    * A message another account's harness handed over through a shared tab. Refused before anything reaches a pane when
    * the roster does not list its sender under the account the relay stamped, or lists a recipient here under another
-   * account (tabDelivery.ts `checkHandedOver`, the plan's Review Focus 3); over the tab's limits, failed RATE_LIMITED.
-   * On the account that shares the tab, logged under the desk tab it is shared from, as its windows show it.
+   * account (tabDelivery.ts `checkHandedOver`, the plan's Review Focus 3); with a file not whole here, FILE_INCOMPLETE
+   * (`fileHere`); over the tab's limits, failed RATE_LIMITED. On the account that shares the tab, logged under the desk
+   * tab it is shared from, as its windows show it.
    */
   async function deliverFromTab(ctx: TabContext, roster: Roster, accountId: string, payload: Record<string, unknown>): Promise<Record<string, unknown>> {
     const parsed = parseMessage(payload.message)
@@ -1877,6 +1881,8 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       throw new MessageError('REFUSED', 'that message id is another message\'s')
     }
     if (directory.on() && !await directory.refresh()) throw new MessageError('DIRECTORY_UNAVAILABLE', 'Harness could not read who is in which tab. It is handed over again later.')
+    // Before the limits: a hand-over refused until its file is here is tried again, and is not another message.
+    fileHere(message)
     // Counted once per message, after the last wait: a hand-over repeated after a lost reply is not another message.
     if (!store.entry(message.id)) {
       const limited = overTabLimit(ctx, message)
