@@ -331,6 +331,8 @@ describe('redactHandoffSecrets', () => {
   it('does not spend quadratic time on a line of leading spaces', () => {
     const started = performance.now()
     redactHandoffSecrets(`${' '.repeat(200_000)}!\n-----END X-----`)
+    // The process is off the CPU for 100 ms between the passes, as on a loaded Mac (101 ms at load 13-31, #4961).
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100)
     redactHandoffSecrets(`${' '.repeat(200_000)}-----END X-----`)
     expect(performance.now() - started).toBeLessThan(100)
   })
