@@ -739,8 +739,10 @@ column of tabular figures; then `<sender> → <recipients>` in the control's
 medium type with the state at the row's end in metadata type; then the text's
 first line in muted 13-point body. A message with a file shows `<name> · <size>`
 (`build.zip · 18.4 MB`) on a line of its own after its first line, in metadata
-type; nothing on it is clickable. The state is one word (`queued`,
-`delivered`, `failed`), or each recipient's when they differ. A failed state is
+type; a long name is cut, never the size. The file line opens nothing of its
+own: a click on it opens the recipient, as anywhere on the row. The state is
+one word (`queued`, `delivered`, `failed`), or each recipient's when they
+differ. A failed state is
 in the error colour, and its reason has a line of its own below the first line,
 up to two lines in the error colour, `<name>: <reason>` for several recipients.
 A key command reads `keys: 2 Enter` as its line and `sent` or `not sent` as its
