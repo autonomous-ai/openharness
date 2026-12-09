@@ -18,6 +18,16 @@ import { MessageStore } from './store.js'
  * streams the file to the service (`file_begin`, `file_chunk`, then `send` naming the transfer), which spools it,
  * delivers it to this machine's recipients with a `File:` line, and keeps a hand-over apart for every other machine. */
 
+// Pass-through, until a test fills the disk: a received file's chunk is then written by none, as the disk says.
+const disk = vi.hoisted(() => ({ full: null as string | null }))
+vi.mock('node:fs', async (original) => {
+  const actual = await original<typeof import('node:fs')>()
+  return { ...actual, writeSync: (...args: unknown[]) => {
+    if (disk.full) throw Object.assign(new Error(`${disk.full}: fixture`), { code: disk.full })
+    return (actual.writeSync as (...args: unknown[]) => number)(...args)
+  } }
+})
+
 let root: string
 let logged: string[]
 beforeEach(() => {
@@ -27,7 +37,7 @@ beforeEach(() => {
   logged = []
   vi.spyOn(console, 'log').mockImplementation((line: unknown) => { logged.push(String(line)) })
 })
-afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); rmSync(root, { recursive: true, force: true }); signedOutForTest() })
+afterEach(() => { disk.full = null; vi.useRealTimers(); vi.restoreAllMocks(); rmSync(root, { recursive: true, force: true }); signedOutForTest() })
 
 const OWNER_LOCAL = { local: true, owner: true }
 const OWNER_REMOTE = { local: false, owner: true }
@@ -422,6 +432,19 @@ describe('a file from another machine of this account', () => {
     expect(t.delivered[0][1].endsWith(`\nFile: ${join(t.receivedDir, message.id, 'build.zip')} (0 B)`)).toBe(true)
     expect(readFileSync(join(t.receivedDir, message.id, 'build.zip'))).toHaveLength(0)
     expect(receivedLines()).toEqual(['[agent-files] received · 0 bytes · relay · 0.0 s · ok'])
+  })
+
+  it.each(['ENOSPC', 'EDQUOT'])('answers a chunk its disk has no room for (%s) RECEIVED_FULL, which no try changes, and drops the file', async (code) => {
+    const t = setup()
+    const bytes = randomBytes(2 * CHUNK_BYTES)
+    const message = incoming(bytes)
+    expect(await begin(t, message)).toEqual({ have: -1 })
+    disk.full = code
+    expect(await chunk(t, message.id, 0, piece(bytes, 0))).toEqual({ error: 'RECEIVED_FULL', detail: expect.any(String) })
+    disk.full = null
+    expect(existsSync(join(t.receivedDir, message.id))).toBe(false)
+    expect(await chunk(t, message.id, 0, piece(bytes, 0))).toMatchObject({ error: 'FILE_NOT_BEGUN' })
+    expect(receivedLines()).toEqual([`[agent-files] received · ${2 * CHUNK_BYTES} bytes · relay · 0.0 s · ${code}`])
   })
 
   it('refuses a file while its received folder holds only files still waiting, however long they wait', async () => {
@@ -897,6 +920,40 @@ describe('a file pushed to another machine of this account', () => {
     expect(sent.length).toBeLessThanOrEqual(16 + 4)
     expect(p.m2.delivered).toHaveLength(1)
     expect(readFileSync(received(p, reply.id)).equals(bytes)).toBe(true)
+  })
+
+  it('waits longer each try for a machine that loses the file mid-way every try, as for one that is away', async () => {
+    // The final review's finding: a try counted as getting further when the machine had lost what it took again before
+    // the try ended, so the file went again every 5 s for 7 days.
+    const p = pair()
+    p.m1.service.start()
+    const bytes = randomBytes(MiB)
+    // As chunk 8 reaches m2, its .part is a folder: the write fails, and m2 drops the file.
+    p.around = (payload, call) => {
+      if (payload.action === 'file_chunk' && payload.index === 8) {
+        const part = join(p.m2.receivedDir, String(payload.messageId), 'build.zip.part')
+        rmSync(part)
+        mkdirSync(part)
+      }
+      return call()
+    }
+    const reply = await sendFile(p.m1, '%1', 'phone', bytes)
+    await settle()
+    const begins = () => pushed(p).filter((r) => r.payload.action === 'file_begin').length
+    expect(begins()).toBe(1)
+    expect(pushed(p).find((r) => r.payload.index === 8)?.error).toBe('RECEIVED_UNWRITABLE')
+    expect(fileOutbox(p)).toEqual([expect.objectContaining({ messageId: reply.id, tries: 1 })])
+    // Its next try 10 s on, not 5; the one after 20 s on.
+    await vi.advanceTimersByTimeAsync(TICK_MS)
+    expect(begins()).toBe(1)
+    await vi.advanceTimersByTimeAsync(TICK_MS)
+    expect(begins()).toBe(2)
+    expect(fileOutbox(p)).toEqual([expect.objectContaining({ messageId: reply.id, tries: 2 })])
+    await vi.advanceTimersByTimeAsync(3 * TICK_MS)
+    expect(begins()).toBe(2)
+    await vi.advanceTimersByTimeAsync(TICK_MS)
+    expect(begins()).toBe(3)
+    expect(p.m2.delivered).toEqual([])
   })
 
   it('ends a push whose requests keep failing, and goes on later from what the machine holds', async () => {
