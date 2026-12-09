@@ -29,8 +29,8 @@ credential; a cut-down answer fails at once with its reason, never waited out.
 
 - No change to the daemon, its credential check, or any product code (PM). No change to `cli/src`: the helper is
   used as #5008 merges it.
-- Nothing in `daemons/e2e` depends on `store/` (no longer maintained, AGENTS.md; change of item,
-  issuecomment-7548714824).
+- This item adds no dependency on `store/` (no longer maintained, AGENTS.md; change of item,
+  issuecomment-7548714824). Scenario A10's existing use of `store/starter` is out of scope.
 - No new workflow; the suite stays opt-in (`HARNESS_DAEMONS_E2E=1`), run by hand.
 - Anti-goal: a path that falls back to TCP and quietly waits out a deadline again.
 - Anti-goal: a credential read from anywhere but the throwaway sandbox, or one that reaches a log, an error or an
@@ -60,8 +60,8 @@ suite's `.mjs`.
 2. Run the suite under `node --import tsx`: every run line changes (file header, research doc, `sandbox.mjs`'s spawn),
    and `tsx` does not resolve from the repo root, where it is not installed.
 3. `store/tools/local-daemon.mjs`, a plain `.mjs` socket client: picked first, then dropped (change of item,
-   issuecomment-7548714824): `store/` is no longer maintained and may only be removed, so the suite must not depend on
-   it.
+   issuecomment-7548714824): `store/` is no longer maintained and may only be removed, so this item must add no
+   dependency on it.
 4. A new `.mjs` socket client in `daemons/e2e`: a second helper; out.
 
 ## Design
