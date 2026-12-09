@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, un
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { isOwnHarnessLauncher, isOwnHnLauncher, ownedBinEntries } from './launchers.js'
+import { LAUNCHER_UNSET_LINE, NODE_START_VARIABLES, isOwnHarnessLauncher, isOwnHnLauncher, ownedBinEntries } from './launchers.js'
 import { directorySyncSupported } from './secureState.js'
 
 // Pass-through, recording each path written to by name, each flush (by the path its descriptor was opened on), each
@@ -33,6 +33,12 @@ describe('isOwnHarnessLauncher', () => {
     expect(isOwnHarnessLauncher(`#!/bin/sh\nexec '/n/node' '${cli}' "$@"\n`, cli)).toBe(true)
     expect(isOwnHarnessLauncher(`#!/bin/sh\nexec "/n/node" "${cli}" "$@"\n`, cli)).toBe(true)
     expect(isOwnHarnessLauncher(`#!/bin/sh\n# pinned\nADAPTER_UPDATE_DISABLE=true; export ADAPTER_UPDATE_DISABLE\nexec "/n/node" "${cli}" "$@"\n`, cli)).toBe(true)
+  })
+
+  it('knows each of them with the line that starts Node on its own settings', () => {
+    expect(isOwnHarnessLauncher(`#!/bin/sh\n${LAUNCHER_UNSET_LINE}\nexec '/n/node' '${cli}' "$@"\n`, cli)).toBe(true)
+    expect(isOwnHarnessLauncher(`#!/bin/sh\n${LAUNCHER_UNSET_LINE}\nexec "/n/node" "${cli}" "$@"\n`, cli)).toBe(true)
+    expect(isOwnHarnessLauncher(`#!/bin/sh\n# pinned\nADAPTER_UPDATE_DISABLE=true\nexport ADAPTER_UPDATE_DISABLE\n${LAUNCHER_UNSET_LINE}\nexec "/n/node" "${cli}" "$@"\n`, cli)).toBe(true)
   })
 
   it('is not somebody else\'s harness', () => {
@@ -174,6 +180,20 @@ describe('isOwnHarnessLauncher shapes', () => {
   })
 })
 
+describe('the variables a launcher clears', () => {
+  // harness.exe clears them on Windows (pty/src/command.rs): one list for every launcher.
+  it('are the ones pty/src/command.rs clears', () => {
+    const rust = readFileSync(join(process.cwd(), '..', 'pty', 'src', 'command.rs'), 'utf8')
+    const list = /const NODE_START_VARIABLES: \[&str; \d+\] = \[([^\]]*)\]/.exec(rust)?.[1]
+    expect([...(list ?? '').matchAll(/"([A-Z0-9_]+)"/g)].map(match => match[1])).toEqual(NODE_START_VARIABLES)
+  })
+
+  it('keep the three that add trust and load no code', () => {
+    for (const kept of ['NODE_EXTRA_CA_CERTS', 'SSL_CERT_FILE', 'SSL_CERT_DIR']) expect(NODE_START_VARIABLES).not.toContain(kept)
+    expect(LAUNCHER_UNSET_LINE).toBe(`unset ${NODE_START_VARIABLES.join(' ')}`)
+  })
+})
+
 describe('the launchers, written whole', () => {
   let home: string, bin: string, cli: string, launcher: string
   let api: typeof import('./launchers.js')
@@ -201,7 +221,7 @@ describe('the launchers, written whole', () => {
 
   it('the harness launcher goes through a temporary file renamed onto it', () => {
     expect(api.ensureLauncher('/new/node')).toBe(true)
-    expect(readFileSync(launcher, 'utf8')).toBe(`#!/bin/sh\nexec '/new/node' ${quote(cli)} "$@"\n`)
+    expect(readFileSync(launcher, 'utf8')).toBe(`#!/bin/sh\n${LAUNCHER_UNSET_LINE}\nexec '/new/node' ${quote(cli)} "$@"\n`)
     expect(statSync(launcher).mode & 0o777).toBe(0o755)
     expect(disk.events).toContain(`rename ${launcher}`)
     expect(disk.events).not.toContain(`write ${launcher}`)
@@ -220,6 +240,27 @@ describe('the launchers, written whole', () => {
     const lines: string[] = []
     expect(api.ensureLauncher('/sentinel/node', (line) => lines.push(line))).toBe(true)
     expect(lines).toEqual(['  ✓ repointed bin/harness at the new Node'])
+  })
+
+  // A launcher an earlier release wrote gets the line at the master's next core start (nodeReferences.ts), its Node
+  // unchanged.
+  it.each([
+    ['the public installer\'s', (node: string, cli: string) => `#!/bin/sh\n${node}exec '/n/node' ${quote(cli)} "$@"\n`],
+    ['install-cli.sh\'s', (node: string, cli: string) => `#!/bin/sh\n${node}exec "/n/node" "${cli}" "$@"\n`],
+    ['the pinned', (node: string, cli: string) => `#!/bin/sh\n# pinned\nADAPTER_UPDATE_DISABLE=true\nexport ADAPTER_UPDATE_DISABLE\n${node}exec "/n/node" "${cli}" "$@"\n`],
+  ])('%s launcher, on its Node already, gains the line before its exec, once', (_shape, shape) => {
+    writeFileSync(launcher, shape('', cli))
+    const lines: string[] = []
+    expect(api.ensureLauncher('/n/node', (line) => lines.push(line))).toBe(true)
+    expect(readFileSync(launcher, 'utf8')).toBe(shape(`${LAUNCHER_UNSET_LINE}\n`, cli).replace(/^exec .*$/m, `exec '/n/node' ${quote(cli)} "$@"`))
+    expect(lines).toEqual(['  ✓ updated bin/harness'])
+    expect(api.ensureLauncher('/n/node')).toBe(false)
+  })
+
+  it('a line an earlier list wrote is replaced, not kept beside the new one', () => {
+    writeFileSync(launcher, `#!/bin/sh\nunset NODE_OPTIONS NODE_PATH\nexec '/n/node' ${quote(cli)} "$@"\n`)
+    expect(api.ensureLauncher('/new/node')).toBe(true)
+    expect(readFileSync(launcher, 'utf8')).toBe(`#!/bin/sh\n${LAUNCHER_UNSET_LINE}\nexec '/new/node' ${quote(cli)} "$@"\n`)
   })
 
   it('a file at the harness launcher\'s old temporary name is left alone', () => {

@@ -118,6 +118,38 @@ fn passes_every_argument_through_untouched_from_the_callers_folder_and_environme
     assert_eq!(fs::read_dir(work.path()).unwrap().count(), 0);
 }
 
+/// Node starts on the release's own settings, whatever the caller's environment says of them
+/// (`NODE_START_VARIABLES`): a preload NODE_OPTIONS names does not run, and of the variables Node reads at its start
+/// only the three trust ones reach the CLI. Everything else of the caller's environment does.
+#[test]
+fn node_starts_without_the_callers_node_settings() {
+    let node = require_node!();
+    let dir = tempfile::tempdir().unwrap();
+    let exe = install(dir.path(), &node);
+    fs::write(dir.path().join("cli").join("1.2.3").join("cli.js"), "console.log(JSON.stringify(Object.keys(process.env)))\n").unwrap();
+    let (preload, ran, ca) = (dir.path().join("preload.cjs"), dir.path().join("preloaded"), dir.path().join("ca.pem"));
+    fs::write(&preload, format!("require('node:fs').writeFileSync({}, '')\n", serde_json::json!(ran.to_str().unwrap()))).unwrap();
+    fs::write(&ca, "").unwrap();
+    let mut command = Command::new(&exe);
+    for name in harness_pty::command::NODE_START_VARIABLES {
+        command.env(name, "");
+    }
+    command.env("NODE_OPTIONS", format!("--require={}", preload.display()));
+    command.env("NODE_EXTRA_CA_CERTS", &ca).env("SSL_CERT_FILE", &ca).env("SSL_CERT_DIR", dir.path());
+    command.env("HARNESS_COMMAND_TEST", "seen");
+    let out = output_of(&mut command);
+    assert!(out.status.success(), "{out:?}");
+    let names: Vec<String> = serde_json::from_slice(&out.stdout).unwrap();
+    let mut given: Vec<&str> = names
+        .iter()
+        .map(String::as_str)
+        .filter(|name| harness_pty::command::NODE_START_VARIABLES.iter().chain(&["NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "SSL_CERT_DIR", "HARNESS_COMMAND_TEST"]).any(|set| set.eq_ignore_ascii_case(name)))
+        .collect();
+    given.sort_unstable();
+    assert_eq!(given, ["HARNESS_COMMAND_TEST", "NODE_EXTRA_CA_CERTS", "SSL_CERT_DIR", "SSL_CERT_FILE"]);
+    assert!(!ran.exists(), "the preload NODE_OPTIONS named ran");
+}
+
 #[test]
 fn exits_with_the_clis_exit_code() {
     let node = require_node!();

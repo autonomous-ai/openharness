@@ -15,6 +15,30 @@ import { atomicWriteFile } from './secureState.js'
 const EXEC_LINE = /^exec .*$/m
 
 /**
+ * The variables Node and its OpenSSL and libuv read as Node starts, each a setting of Node's own. Every `harness`
+ * launcher starts the CLI without them, so the CLI runs on the settings its release chose, whatever command runs it:
+ * the `unset` line below on macOS and Linux (install.sh, install-cli.sh, `ensureLauncher`), and `pty/src/command.rs`
+ * on Windows, which launchers.spec.ts holds to this list. Kept: NODE_EXTRA_CA_CERTS, SSL_CERT_FILE and SSL_CERT_DIR,
+ * which load no code and which sign-in behind a corporate proxy needs, as the daemon's start keeps them
+ * (startEnvironment.ts).
+ */
+export const NODE_START_VARIABLES: readonly string[] = [
+  'NODE_OPTIONS', 'NODE_PATH', 'NODE_REPL_EXTERNAL_MODULE', 'NODE_ICU_DATA',
+  'NODE_CHANNEL_FD', 'NODE_CHANNEL_SERIALIZATION_MODE', 'NODE_UNIQUE_ID', 'NODE_CLUSTER_SCHED_POLICY',
+  'NODE_COMPILE_CACHE', 'NODE_COMPILE_CACHE_PORTABLE', 'NODE_DISABLE_COMPILE_CACHE', 'NODE_V8_COVERAGE',
+  'NODE_REDIRECT_WARNINGS', 'NODE_DEBUG', 'NODE_DEBUG_NATIVE', 'NODE_DISABLE_COLORS', 'NODE_NO_WARNINGS',
+  'NODE_PENDING_DEPRECATION', 'NODE_PENDING_PIPE_INSTANCES', 'NODE_PRESERVE_SYMLINKS', 'NODE_PRESERVE_SYMLINKS_MAIN',
+  'NODE_REPL_HISTORY', 'NODE_REPL_HISTORY_SIZE', 'NODE_REPL_MODE', 'NODE_NO_READLINE', 'NODE_INSPECT_RESUME_ON_START',
+  'NODE_SKIP_PLATFORM_CHECK', 'NODE_TEST_CONTEXT', 'NODE_TEST_WORKER_ID', 'NODE_TLS_REJECT_UNAUTHORIZED',
+  'NODE_USE_ENV_PROXY', 'NODE_USE_SYSTEM_CA',
+  'OPENSSL_CONF', 'OPENSSL_CONF_INCLUDE', 'OPENSSL_ENGINES', 'OPENSSL_MODULES',
+  'UV_THREADPOOL_SIZE', 'UV_USE_IO_URING',
+]
+
+/** The line every `harness` launcher carries just before its exec. */
+export const LAUNCHER_UNSET_LINE = `unset ${NODE_START_VARIABLES.join(' ')}`
+
+/**
  * Repoints the `harness` launcher at [node].
  *
  * Three launcher shapes have shipped — the public installer's two-liner, `install-cli.sh`'s, and its

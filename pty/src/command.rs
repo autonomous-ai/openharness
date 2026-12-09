@@ -25,6 +25,23 @@ use std::process::{Command, ExitStatus};
 
 use crate::launcher::{Resolved, contained, resolve};
 
+/// The variables Node and its OpenSSL and libuv read as Node starts, each a setting of Node's own: node starts without
+/// them, so the CLI runs on the settings its release chose, whatever command runs it. The same list as the macOS and
+/// Linux launchers' (`NODE_START_VARIABLES`, `cli/src/lib/launchers.ts`, whose spec holds the two equal), which says
+/// why NODE_EXTRA_CA_CERTS, SSL_CERT_FILE and SSL_CERT_DIR are kept.
+pub const NODE_START_VARIABLES: [&str; 38] = [
+    "NODE_OPTIONS", "NODE_PATH", "NODE_REPL_EXTERNAL_MODULE", "NODE_ICU_DATA",
+    "NODE_CHANNEL_FD", "NODE_CHANNEL_SERIALIZATION_MODE", "NODE_UNIQUE_ID", "NODE_CLUSTER_SCHED_POLICY",
+    "NODE_COMPILE_CACHE", "NODE_COMPILE_CACHE_PORTABLE", "NODE_DISABLE_COMPILE_CACHE", "NODE_V8_COVERAGE",
+    "NODE_REDIRECT_WARNINGS", "NODE_DEBUG", "NODE_DEBUG_NATIVE", "NODE_DISABLE_COLORS", "NODE_NO_WARNINGS",
+    "NODE_PENDING_DEPRECATION", "NODE_PENDING_PIPE_INSTANCES", "NODE_PRESERVE_SYMLINKS", "NODE_PRESERVE_SYMLINKS_MAIN",
+    "NODE_REPL_HISTORY", "NODE_REPL_HISTORY_SIZE", "NODE_REPL_MODE", "NODE_NO_READLINE", "NODE_INSPECT_RESUME_ON_START",
+    "NODE_SKIP_PLATFORM_CHECK", "NODE_TEST_CONTEXT", "NODE_TEST_WORKER_ID", "NODE_TLS_REJECT_UNAUTHORIZED",
+    "NODE_USE_ENV_PROXY", "NODE_USE_SYSTEM_CA",
+    "OPENSSL_CONF", "OPENSSL_CONF_INCLUDE", "OPENSSL_ENGINES", "OPENSSL_MODULES",
+    "UV_THREADPOOL_SIZE", "UV_USE_IO_URING",
+];
+
 /// The inbox follower's own file, beside `cli.js` in a version folder.
 const INBOX: &str = "inbox.mjs";
 
