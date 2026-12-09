@@ -18,7 +18,7 @@ import { env } from '../config/env.js'
 import { readAuthSession } from '../lib/authSession.js'
 import { HARNESS_OWNER_OPTION } from '../lib/harnessSessionLabel.js'
 import { installedPtyHost } from '../lib/ptyHost/launch.js'
-import { hostReadFile, type HostRead } from '../lib/windows/hostReadFile.js'
+import { hostReadFile, type HostRead, type ReaderOldCause } from '../lib/windows/hostReadFile.js'
 import { cleanFileName } from './fileName.js'
 import { CHUNK_BYTES, chunkCount, fileSizeText, LIMITS, MessageError } from './model.js'
 import { messagesRpc, openMessagesLine, type MessagesLine, type Rpc, type RpcTarget } from './rpc.js'
@@ -204,16 +204,16 @@ function readForAgent(path: string, folders: readonly string[] | undefined, fs: 
 /** Where a refusal says to copy the file: the folder, or none when the terminal host could not name the account's. */
 const folderText = (folder: string | null): string => (folder ? ` (${folder})` : '')
 
-/** A terminal host that cannot do the read: nothing is read another way. */
-const readerOld = (): MessageError => new MessageError('FILE_READER_OLD',
-  'This computer\'s terminal host is too old to read files for harness send. Update Harness, then send again.')
+/** A terminal host that could not do the read, and why: nothing is read another way. */
+const readerOld = (cause: ReaderOldCause): MessageError => new MessageError('FILE_READER_OLD',
+  `This computer's terminal host could not read the file for harness send (${cause}). Update Harness, then send again.`)
 
 /** A message file, read only from the temporary folder ([readForAgent]). */
 export function readMessageFile(path: string, folders?: readonly string[], fs: SendFileFs = NODE_FS,
   os: TempFolderOs = NODE_OS): string {
   const read = readForAgent(path, folders, fs, os)
   if ('refused' in read) {
-    if (read.refused === 'reader_old') throw readerOld()
+    if (read.refused === 'reader_old') throw readerOld(read.cause)
     throw new MessageError('TEXT_FILE', read.refused === 'missing' ? `There is no file at ${path}.`
       : `Write the message to a file in the temporary folder${folderText(read.folder)} first; ${path} is not one.`)
   }
@@ -233,7 +233,7 @@ export function readSendFile(path: string, folders?: readonly string[], fs: Send
   os: TempFolderOs = NODE_OS): SendFile {
   const read = readForAgent(path, folders, fs, os)
   if ('refused' in read) {
-    if (read.refused === 'reader_old') throw readerOld()
+    if (read.refused === 'reader_old') throw readerOld(read.cause)
     if (read.refused === 'missing') throw new MessageError('FILE_UNREADABLE', `Harness could not read ${path} (${read.code}).`)
     throw read.refused === 'not_a_file' ? new MessageError('NOT_A_FILE', `${path} is not a file. Send one file; zip a folder first.`)
       : new MessageError('FILE_NOT_IN_TMP', `Copy the file to the temporary folder${folderText(read.folder)} first; ${path} is not in it.`)

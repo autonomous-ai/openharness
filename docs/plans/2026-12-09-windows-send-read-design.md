@@ -110,8 +110,9 @@ back.
 - The answer maps onto today's `Read | Refused`, so `readSendFile` and `readMessageFile` keep their codes and copy
   (`FILE_NOT_IN_TMP`, `NOT_A_FILE`, `FILE_UNREADABLE`, `TEXT_FILE`, `FILE_TOO_LARGE`).
 - **Fail closed:** exit 2, a missing binary, a timeout, or output that does not parse all refuse with a new code,
-  `FILE_READER_OLD`. Its copy is: "This computer's terminal host is too old to read files for harness send. Update
-  Harness, then send again." Nothing is sent.
+  `FILE_READER_OLD`. Its copy is: "This computer's terminal host could not read the file for harness send (<cause>).
+  Update Harness, then send again.", the cause one of `exit 2`, `timed out`, `not found` (no binary) and `bad answer`
+  (anything else: output past the buffer, a crash, output that does not parse). Nothing is sent.
 - Off win32 nothing changes.
 - On win32, the chdir and identity path is no longer used and is removed, together with its Windows-only comment.
 

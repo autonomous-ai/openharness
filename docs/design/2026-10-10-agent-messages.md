@@ -310,7 +310,7 @@ Files (below; MB means MiB):
 |---|---|---|
 | A file outside the temporary folder, a link out of it, or a hard link | — | `FILE_NOT_IN_TMP`, with how to copy it there |
 | Not a regular file (a folder, a device) | — | `NOT_A_FILE` |
-| On Windows, a terminal host too old to read files for harness send | — | `FILE_READER_OLD`, with "Update Harness" |
+| On Windows, a terminal host that could not read the file (an older one, none, a timeout, an answer that does not parse) | — | `FILE_READER_OLD`, with its cause (`exit 2`, `timed out`, `not found`, `bad answer`) and "Update Harness" |
 | File size | 20 MB, one file a message | `FILE_TOO_LARGE` |
 | Files from one harness into one tab | 100 MB per 10 minutes, each file once however many machines get it | `FILE_BUDGET`, with when it frees (the sender; the receiver too, for another account's sender) |
 | The sender's spool | 500 MB per machine | `FILE_BUDGET` ("too many files still on their way") |
