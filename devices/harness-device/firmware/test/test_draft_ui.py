@@ -26,7 +26,7 @@ code=r'''
 #include <string.h>
 #include <stdlib.h>
 #include <assert.h>
-enum {HOME,DRAFT,DRAFT_OPTIONS,VOICE,MESSAGE,FORM,SELECTION,INBOX,NEEDS,TABS,APPS,SETTINGS,AGENT};
+enum {HOME,DRAFT,DRAFT_OPTIONS,VOICE,MESSAGE,FORM,SELECTION,NEEDS,TABS,APPS,SETTINGS,AGENT};
 typedef int view_t;
 typedef struct cJSON {const char *string,*valuestring;int type,valueint;double valuedouble;struct cJSON *child,*next;} cJSON;
 enum {STRING=1,TRUE=2,NUMBER=3};
@@ -44,10 +44,10 @@ static ht_form_t form;
 static ht_needs_t needs;
 static ht_need_texts_t need_texts;
 static void needs_texts_sync(void){}   // no daemon here says needsText
-static ht_tab_carousel_t inbox_carousel,needs_carousel;
+static ht_tab_carousel_t needs_carousel;
 static struct {bool voice_open,voice_waiting,voice_review;int voice_return,view,offset;uint32_t voice_draft_revision;char title[80],message[256];
-    bool needs_under,needs_news,clarify_shut;int needs_from,needs_offset,notice_count,tab_count,pressed,active;uint32_t voice_retry_until,error_until;
-    char voice_need[16],selected_tab[64],opening_notice[48];ht_needs_pulse_t needs_pulse;ht_needs_known_t needs_known;} s;
+    bool needs_under,clarify_shut;int needs_from,needs_offset,notice_count,tab_count,pressed,active;uint32_t voice_retry_until,error_until;
+    char voice_need[16],selected_tab[64];ht_needs_pulse_t needs_pulse;ht_needs_known_t needs_known;} s;
 static int gesture,changes;
 static uint32_t ms(void){return 1000;}
 static void change(void){changes++;}
@@ -64,8 +64,6 @@ static void tabs_open(void){assert(false);}
 static void apps_open(void){assert(false);}
 static bool hold_picks_app(void){return false;}
 static bool apps_switch(void){return false;}
-static int notice_pages(void){return 0;}
-static int notice_page(int row){return row;}
 '''
 code += defines('UI_FONT', source=source)
 code += defines('FACE_CX', source=source)

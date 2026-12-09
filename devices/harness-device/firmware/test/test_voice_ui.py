@@ -38,7 +38,7 @@ static bool cable_client_supports(uint32_t features) { return (host_features & f
 #include "needs.h"
 #include "needs_glow.h"
 #define EXT_RAM_BSS_ATTR
-enum { HOME, AGENTS, AGENT, COMPANION, VOICE, MESSAGE, SELECTION, FORM, QUESTION, CHOICE, ANSWER_REVIEW, DRAFT, DRAFT_OPTIONS, INBOX, OTA, NEEDS, TABS, APPS, SETTINGS, STOP };
+enum { HOME, AGENTS, AGENT, COMPANION, VOICE, MESSAGE, SELECTION, FORM, QUESTION, CHOICE, ANSWER_REVIEW, DRAFT, DRAFT_OPTIONS, OTA, NEEDS, TABS, APPS, SETTINGS, STOP };
 enum { A_VOICE, A_VOICE_STOP, A_VOICE_ABORT, A_HOME, A_NEED_ASIDE, A_NEED_SEND, A_NEED_TEXT };
 enum { VOICE_CMD_NONE, VOICE_CMD_GOAL };
 typedef int view_t;
@@ -50,7 +50,7 @@ static ht_visit_t visit;
 static ht_form_t form;
 static ht_draft_t draft;
 static ht_workspace_t workspace;
-static ht_tab_carousel_t tab_carousel, inbox_carousel, needs_carousel;
+static ht_tab_carousel_t tab_carousel, needs_carousel;
 static ht_needs_t needs;
 static ht_need_texts_t need_texts;
 #define PANE_PITCH 60
@@ -61,12 +61,12 @@ static struct {
     uint32_t pet_until, nap_until, voice_retry_until, voice_started, voice_wait_until, voice_generation, voice_question_revision, voice_draft_revision;
     int voice_question_index;
     char hint[40];
-    bool needs_under, needs_news; int needs_from, needs_offset, notice_count, tab_count; uint32_t last_touch;
+    bool needs_under; int needs_from, needs_offset, notice_count, tab_count; uint32_t last_touch;
     ht_needs_pulse_t needs_pulse; ht_needs_known_t needs_known;
     char voice_need[16], selected_tab[64], stop_agent[64];
     char clarify_request[24], clarify_agent[48]; uint32_t clarify_ms; bool clarify_shut;
     int boot_view; uint32_t boot_began;
-    char title[80], message[256], voice_target[64], voice_engine[12], pending_focus[64], pending_machine[64], opening_notice[48], voice_upload[24];
+    char title[80], message[256], voice_target[64], voice_engine[12], pending_focus[64], pending_machine[64], voice_upload[24];
     struct { bool valid, supported, loading, pending, uncertain; uint32_t revision, deadline; int index; char error[120],speech_error[96],agent[64],token[48],request[64]; struct { bool can_text; } item[4]; } q;
     agent_t agents[1];
     struct { bool live_summary; } memory[PANE_MEMORY_MAX];
@@ -148,11 +148,6 @@ void apps_open(void) { assert(false); }
 bool hold_picks_app(void) { return false; }
 bool apps_switch(void) { return false; }
 void notice_remove_question(const char *id) { assert(id && id[0]); }
-void notice_sync_view(void) {}
-int notice_pages(void) { return 0; }
-int notice_page(int row) { return row; }
-uint32_t notice_paged_rows(void) { return 0; }
-void notice_repage(uint32_t before) { assert(!before); }
 typedef struct { char version[32]; } esp_app_desc_t;
 static const esp_app_desc_t *esp_app_get_description(void) { static const esp_app_desc_t me={"0.1.8"}; return &me; }
 '''
@@ -164,7 +159,7 @@ for name in ['recap_preview', 'needs_closed', 'needs_glow_note', 'needs_enter', 
     harness += function(name)
 dispatch = source.split('case A_VOICE:\n', 1)[1].split('case A_PET:', 1)[0]
 home = source.split('    case A_HOME:\n', 1)[1].split('    case A_AGENTS: {', 1)[0]
-page = source.split('    case A_NEED_ASIDE:\n', 1)[1].split('    case A_NOTICE:', 1)[0]
+page = source.split('    case A_NEED_ASIDE:\n', 1)[1].split('    case A_LATEST:', 1)[0]
 harness += ('static void dispatch(action_t a) { switch (a.kind) { case A_VOICE:\n' + dispatch + 'case A_HOME:\n' + home +
             'case A_NEED_ASIDE:\n' + page + '} }\n')
 worker = source.split('static void worker(', 1)[1].split('case A_VOICE:\n', 1)[1].split('case A_STOP_YES:', 1)[0]

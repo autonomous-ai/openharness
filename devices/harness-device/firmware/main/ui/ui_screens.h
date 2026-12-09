@@ -118,9 +118,6 @@ int ui_prune_stale_busy(void);
 // for why every other screen says no.
 bool ui_scroll_reportable(void);
 
-// Notification centre: opens over any carousel page (a tile, the Overview, Settings).
-void ui_notif_open(void);
-
 // --- The machine wheel (the carousel's last ring) ---
 //
 // The dial holds a LIST of the owner's machines and exactly one is selected; its agents are what the
