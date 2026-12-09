@@ -39,16 +39,20 @@ apps:harness 178
 # the core and its check, "All clear") and Orbit (two rings, five dots, the count). Measured 52, 248 and 125 host us on the Mac Studio (best of 18),
 # and at most 56, 260 and 130 over four runs of this check (best of 7); Ripple's three 460 px rings are ~200 of its 248 (pod_arc's per-pixel square
 # root in each band). Each number is 1.25 x the check's highest, so a 52 us screen is not failed by 4 us of noise.
-needs:calm:standby 70
-needs:calm:ripple 325
-needs:calm:orbit 163
+needs:calm:standby 79
+needs:calm:ripple 313
+needs:calm:orbit 168
 # 2026-12-09 #4962 the Inbox page at T0: the header (the pet's asking loop at 1x in its rimmed circle, the name, the app's icon and line)
 # over the card's body with the full-size letter; :long has the whole text landed (9 lines and the bottom fade). Measured 184 and 234 host
 # us on the Mac Studio (best of 18), and at most 185 and 244 over four runs of this check (best of 7), against 172 and 230 for today's
 # Pets card with the same rows (need:short, need:long). Each number is 1.25 x the check's highest, as above.
-needs:page 231
-needs:page:long 305
+needs:page 248
+needs:page:long 323
 # 2026-12-09 #4962 the Inbox mode's Talk list at T0: the title, Recents (six rows on the glass: a still pet in its circle, the name, the
 # status with its dot or equaliser, the app's icon and name, the mic) over the fade. Measured at most 207 host us over four runs of this
 # check (best of 7) on the Mac Studio; 1.25 x that, as above.
-needs:talk 259
+needs:talk 266
+# 2026-12-09 #4962 every needs:* baseline above re-recorded: since B8 pod_render's time:needs:* screens go through the real ph_render
+# dispatch (B5-B7 measured the views called directly), and the Talk list draws Harness's own 60 px icon (D25). Highest over four runs
+# of this check (best of 7) on the Mac Studio: standby 63, ripple 250, orbit 134, page 198, page:long 258, talk 213 host us
+# (was 70, 325, 163, 231, 305, 259); each number is 1.25 x that, as above.
