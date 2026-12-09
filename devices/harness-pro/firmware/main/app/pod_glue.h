@@ -131,6 +131,9 @@ void pod_ui_render(pod_ui_t *, ht_scene_t *scene, uint32_t now_ms);
 // contact on the glass ends, and so do the toast and the notice pill. Needs you forgets its rows and whole texts and its
 // card closes, a Reply or a Clarify with it, as the round dial's session_down does.
 pod_out_t pod_ui_link(pod_ui_t *, bool up);
+// The mode switch (pro_app holds it while a voice is open): the mode's first screen at once, Pets Home or the Inbox's root
+// with its page while a row waits; the card closes and a contact under way reaches nothing. The mode it is in: nothing.
+pod_out_t pod_ui_screen(pod_ui_t *, pod_mode_t mode, uint32_t now_ms);
 // The first screen's line (pro_app_link_hint): no nav sync, as nothing but that line changes.
 void pod_ui_link_hint(pod_ui_t *, pod_link_hint_t hint);
 pod_out_t pod_ui_roster(pod_ui_t *, const pod_roster_row_t *rows, int n);

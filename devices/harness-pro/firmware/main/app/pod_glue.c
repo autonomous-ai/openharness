@@ -68,6 +68,7 @@ static void land(pod_ui_t *u);
 static void card_close(pod_ui_t *u, uint32_t now_ms);
 static void card_open(pod_ui_t *u, const char *id, uint32_t now_ms);
 static void card_apply(pod_ui_t *u, const pod_card_res_t *r);
+static bool inbox_page(pod_ui_t *u, uint32_t now_ms);
 static pod_out_t synced(pod_ui_t *u)
 {
     const uint8_t depth = u->nav.depth;
@@ -108,6 +109,24 @@ pod_out_t pod_ui_link(pod_ui_t *u, bool up)
         u->sw_prev_valid = false;
     }
     pod_model_link(&u->model, up);
+    return synced(u);
+}
+
+pod_out_t pod_ui_screen(pod_ui_t *u, pod_mode_t mode, uint32_t now_ms)
+{
+    pod_out_t none;
+    memset(&none, 0, sizeof none);
+    if (!pod_model_mode(&u->model, mode)) return none;
+    card_close(u, now_ms);   // its rows go aside: the Inbox's root opens the first again
+    const pod_card_t card = u->nav.card;   // a Clarify's request and the texts to ask outlive the stack
+    if (mode == POD_MODE_NEEDS) pod_nav_init_needs(&u->nav, &u->model);
+    else pod_nav_init(&u->nav);
+    u->nav.card = card;
+    u->hands_free = false;
+    u->started = true;                       // Pets Home is the person's: the start never moves them off it
+    u->landing[0] = u->landed[0] = 0;        // a pick's wait was for the other mode's screen
+    (void)inbox_page(u, now_ms);
+    u->dirty = true;
     return synced(u);
 }
 

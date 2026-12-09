@@ -3232,7 +3232,7 @@ static void reply_error_over_a_gap_tick(void) {
 
 // ---- the Inbox mode (the Needs mode): its gestures, its side button and its pages, through pro_app ------------------------
 // setup()'s link in the Inbox mode with needs on: the apps frame (Harness shown) and Recents, far (an agent the ring does not hold)
-// then a2. The nav at its root, the calm screen, as B10's switch will set them (pro_app_screen sets the mode alone until then).
+// then a2. The switch puts the nav at its root, the calm screen.
 static void inbox_setup(void) {
     setup();
     MUTED = false; BEEPS = 0;
@@ -3242,8 +3242,7 @@ static void inbox_setup(void) {
     pro_app_apps(APP_ROWS, 3, "harness");
     const pod_talked_t r[2] = {{"far", "Faraway", "codex", "", POD_TALKED_WORKING}, {"a2", "Bravo", "codex", "", POD_TALKED_IDLE}};
     pro_app_talked(r, 2);
-    pod_model_mode(&U.model, POD_MODE_NEEDS);
-    pod_nav_init_needs(&U.nav, &U.model);
+    pro_app_screen(true);
     render();
     CHECK(LOCK_DEPTH == 0 && top() == POD_V_CALM && U.nav.depth == 1);
 }
@@ -3489,12 +3488,10 @@ static void needs_clarify_on_a_page(void) {
 // Pets' gestures after the Inbox mode and back: the journey from Home.
 static void pets_gestures_unchanged(void) {
     setup();
-    pod_model_mode(&U.model, POD_MODE_NEEDS);
-    pod_nav_init_needs(&U.nav, &U.model);
+    pro_app_screen(true);
     render();
     swipe_up_to_talk();
-    pod_model_mode(&U.model, POD_MODE_PETS);
-    pod_nav_init(&U.nav);
+    pro_app_screen(false);
     render();
     journey_from_home();
 }

@@ -84,6 +84,10 @@ static bool s_begin_pending;
 // voice closes without the lock (pro_voice.h), so a tick in that gap would see a Reply or Talk with no voice behind it;
 // its R11 leaves them to the result. Set and cleared only inside pro_app_voice_result, on the cable_link task alone.
 static bool s_result_arriving;
+// Under the lock: a mode switch that waits for the open voice to end (D11), -1 none, else 1 the Inbox mode, 0 Pets. One at
+// most: a later switch replaces it. leave() applies it once no voice is open, so every path a voice ends by applies it.
+static int8_t s_held_screen = -1;
+static int8_t s_screen_applied = -1;   // under the lock: the mode a switch just applied, logged by leave() after the release
 static bool s_beepq;   // an alert landed and the last beep is old enough: beep once after the lock is released
 static bool s_wakeq;   // an alert landed: light a dark glass after the lock is released
 static bool s_beep_set;
@@ -173,9 +177,28 @@ static void perform(const pod_out_t *o)
     }
 }
 
+// A voice is open (D11): its start is queued, it records or sends, its result is on its way, or a card's Reply is up.
+static bool voice_on_locked(void)
+{
+    return s_begin_pending || s_result_arriving || pro_voice_open() || pod_ui_replying(&s_pod);
+}
+
+// The switch, now: the mode's first screen, redrawn at once with no fade (D19). The mode it is in moves nothing.
+static void screen_apply_locked(bool inbox)
+{
+    s_held_screen = -1;
+    if (s_pod.model.mode == (inbox ? POD_MODE_NEEDS : POD_MODE_PETS)) return;
+    settle(pod_ui_screen(&s_pod, inbox ? POD_MODE_NEEDS : POD_MODE_PETS, ms()));
+    change();
+    s_screen_applied = inbox;
+}
+
 // Release the lock, then do what the feeds asked for. Every entry that took the lock ends here.
 static void leave(void)
 {
+    if (s_held_screen >= 0 && !voice_on_locked()) screen_apply_locked(s_held_screen);   // the voice it waited for ended
+    const int8_t applied = s_screen_applied;
+    s_screen_applied = -1;
     pod_out_t q[FX_MAX];
     const int n = s_fxn;
     memcpy(q, s_fxq, (size_t)n * sizeof q[0]);
@@ -192,6 +215,7 @@ static void leave(void)
     char asks[2][16];
     const int ask_n = pod_ui_take_text_asks(&s_pod, ms(), asks);
     pro_app_unlock();
+    if (applied >= 0) ESP_LOGI(TAG, "screen %s applied", applied ? "inbox" : "pets");   // the log goes out on the cable
     for (int i = 0; i < n; i++) perform(&q[i]);
     for (int i = 0; i < read_n; i++) pro_cable_send_notif_read(reads[i].agent, reads[i].token);
     for (int i = 0; i < ask_n; i++) pro_cable_needs_text(asks[i]);
@@ -740,12 +764,18 @@ void pro_app_clarify_result(const char *id, const char *request, bool ok, const 
 
 // ---- the Inbox mode: the screen setting, the wall clock, Recents ------------------------------------------
 
+// settings.set's screen, saved: at once, or, while a voice is open, held until it ends (D11).
 void pro_app_screen(bool inbox)
 {
     pro_app_lock();
-    pod_model_mode(&s_pod.model, inbox ? POD_MODE_NEEDS : POD_MODE_PETS);
-    settle((pod_out_t){0});
+    const bool voice = voice_on_locked();
+    const bool replaced = voice && s_held_screen >= 0;
+    const bool wait = replaced || (voice && s_pod.model.mode != (inbox ? POD_MODE_NEEDS : POD_MODE_PETS));
+    if (wait) s_held_screen = inbox;
+    else if (!voice) screen_apply_locked(inbox);
     leave();
+    if (replaced) ESP_LOGI(TAG, "screen held replaced");
+    else if (wait) ESP_LOGI(TAG, "screen %s held for voice", inbox ? "inbox" : "pets");
 }
 
 void pro_app_wall(uint32_t epoch_s, int offset_min, bool h24)
@@ -1322,6 +1352,7 @@ void pro_app_test_reset(void)
     s_dirty = true;
     s_fxn = 0;
     s_begin_pending = false;
+    s_held_screen = s_screen_applied = -1;
     s_beepq = s_wakeq = s_beep_set = false;
     s_sqn = 0;
     s_libq.on = false;
