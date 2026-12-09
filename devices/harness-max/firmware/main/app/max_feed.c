@@ -355,11 +355,21 @@ void max_feed_question_close(max_feed_t *f, const char *id, const char *request)
 
 // ---- Needs you (pro_app.c pro_app_needs_on, pro_app_needs) ----------------------------------------------
 
+static void reply_over(max_feed_t *f, const char *error, uint32_t now_ms);
+
 // The welcome's: off closes the card with the rows. The call carries no time, so the model's clock is its now.
+// A Reply not yet sent ends with them: its row is gone, so no tap may send it with that replyId. Talk goes down here,
+// and the voice it leaves is the next step's orphan (max_talk_tick), as pro_app.c's orphan rule ends a voice whose
+// Reply card is not up. A sent clip is on its way, as the Pro leaves it: its result ends the Reply.
 void max_feed_needs_on(max_feed_t *f, bool needs, bool text)
 {
+    const uint32_t now_ms = f->model->clock_ms;
+    if (!needs && f->card.replying && f->talk.phase != MAX_TALK_SENDING) {
+        max_talk_drop(&f->talk);
+        reply_over(f, NULL, now_ms);
+    }
     pod_card_res_t r;
-    pod_card_needs_on(f->model, &f->card, needs, text, f->model->clock_ms, &r);
+    pod_card_needs_on(f->model, &f->card, needs, text, now_ms, &r);
     card_apply(f, &r);
     if (!needs) f->toast[0] = 0;   // its rows went, and the ones needs on brings back come quiet
 }

@@ -143,6 +143,13 @@ void max_talk_link_lost(max_talk_t *t)
     t->notice_on = false;
 }
 
+void max_talk_drop(max_talk_t *t)
+{
+    // begin_pending stays: a begin in flight clears its own flag, and owns the voice until then.
+    t->phase = MAX_TALK_IDLE;
+    t->voice_gone = false;   // nobody waits for a result: the orphan's cancel is its end
+}
+
 uint32_t max_talk_clock_s(const max_talk_t *t, uint32_t now_ms)
 {
     if (t->phase == MAX_TALK_SENDING) return t->clock_s;
