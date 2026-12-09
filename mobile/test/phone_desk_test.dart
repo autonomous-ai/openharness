@@ -820,6 +820,23 @@ void main() {
     },
   );
 
+  test('a clock set back does not keep the line quiet', () async {
+    var at = DateTime(2026, 12, 9, 9);
+    desk = deskOver(backend, now: () => at);
+    await join();
+    backend.refusals.add(400);
+    desk.renameTab('t1', 'One');
+    await pumpEventQueue();
+    expect(refusedNotices, 1);
+
+    // The phone's clock goes back an hour, set by hand or corrected.
+    at = at.subtract(const Duration(hours: 1));
+    backend.refusals.add(400);
+    desk.renameTab('t1', 'Two');
+    await pumpEventQueue();
+    expect(refusedNotices, 2);
+  });
+
   test('a refusal that answers after a sign-out does nothing', () async {
     await join();
     final reads = backend.reads;
