@@ -1318,7 +1318,8 @@ class SelectionTests(unittest.TestCase):
     def test_every_declared_input_exists(self):
         # A declaration of a removed file selects a suite for a look-alike someone adds later, and hides nothing it reads.
         root = REPOSITORY
-        full_checkout(self, "cli/src")
+        # cli/src/core, not cli/src: the sparse checkouts hold the core's two lists in cli/src.
+        full_checkout(self, "cli/src/core")
         for suite, entries in [*planner.DEPENDS.items(), *planner.PR_READS.items()]:
             # A shared input (the sparse checkout's optional .gitmodules) reruns everything whether it exists or not.
             for entry in (entry for entry in entries if not planner.shared_input(entry)):
@@ -2800,7 +2801,7 @@ class CrossReadTests(unittest.TestCase):
     def test_every_cross_read_in_this_repository_is_declared(self):
         # The merge helper runs this scan too, on its own full checkout, before accepting reuse.
         repository = REPOSITORY
-        full_checkout(self, "cli/src", "desktop/lib", "mobile/lib", "backend/src")
+        full_checkout(self, "cli/src/core", "desktop/lib", "mobile/lib", "backend/src")
         for suite in sorted(planner.SUITES):
             with self.subTest(suite=suite):
                 self.assertEqual(planner.undeclared_reads(repository, suite), [])
@@ -2871,6 +2872,28 @@ class FullCheckoutTests(unittest.TestCase):
             with self.subTest(name=name, required=False):
                 self.assertEqual((result.testsRun, len(result.failures), len(result.errors), len(result.skipped)),
                                  (1, 0, 0, 1))
+
+    def test_they_skip_in_every_sparse_checkout_of_the_jobs_that_run_scripts(self):
+        # #4903 added two files under cli/src to these checkouts: a test that named "cli/src" ran there and failed 372
+        # times. Each test must name a path none of these checkouts holds.
+        jobs = planner.ci_jobs((REPOSITORY / ".github/workflows/ci.yml").read_text())
+        module = sys.modules[__name__]
+        for job in ("plan", "process-checks", "required"):
+            block = re.search(r"(?m)^ +sparse-checkout: \|\n((?: {12}\S+\n)+)", jobs[job])
+            self.assertIsNotNone(block, job)
+            with tempfile.TemporaryDirectory() as sparse:
+                for pattern in block.group(1).split():
+                    path = pattern.strip("/")
+                    if (REPOSITORY / path).exists():
+                        (Path(sparse) / path).parent.mkdir(parents=True, exist_ok=True)
+                        (Path(sparse) / path).symlink_to(REPOSITORY / path)
+                with mock.patch.object(module, "REPOSITORY", Path(sparse), create=True), \
+                        mock.patch.dict(os.environ, {"CROSS_READ_SCAN_REQUIRED": ""}):
+                    for name in self.NAMES:
+                        with self.subTest(job=job, name=name):
+                            result = unittest.TestResult()
+                            unittest.defaultTestLoader.loadTestsFromName(name, module).run(result)
+                            self.assertEqual(len(result.skipped), 1, result.failures[:1])
 
 
 class ReusedGateTests(unittest.TestCase):

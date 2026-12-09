@@ -62,8 +62,10 @@ Every session and subagent follows these. They are linked, not repeated here.
   serial, PTY and shell specs, Desktop tests on macOS): run `python3 scripts/local-checks.py --run` from a clean tree
   at the final commit. Its output goes into the PR body **before** that commit is pushed or the PR is marked ready:
   `process-checks` reads it from the pull request's event, and a body edit alone starts no run. It prints nothing when
-  no local check is required. Receipts missing or stale on a ready PR: fix the body, then `gh pr ready --undo` and
-  `gh pr ready`; a rerun reads the old event's body.
+  no local check is required. `cli-core` (`npm run test:core`, macOS) is required by a change to a file the core loads
+  (`cli/src/architecture.coreFiles.txt`), to that list, or to a spec in `cli/src/architecture.coreSpecs.txt`.
+  Receipts missing or stale on a ready PR: fix the body, then `gh pr ready --undo` and `gh pr ready`; a rerun reads the
+  old event's body.
 - The rest of [what PR CI does not run](validation-and-release.md#what-pr-ci-does-not-run) (a guest against an
   owner, the VS Code extension, Harness Device on macOS, browser and OS workflows) are Verification checks the plan
   names when the branch touches their area.

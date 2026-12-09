@@ -1,13 +1,35 @@
-import { describe, it, expect, beforeAll, beforeEach, vi } from 'vitest'
+import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vitest'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 
-// The one module here imported statically rather than in beforeAll: a test timeout is needed when
-// `it()` is DEFINED, long before beforeAll runs. Safe because passwordPake.js is pure crypto —
+// The one module here imported statically rather than in beforeAll: a hook's timeout is needed when
+// the hook is DEFINED, long before beforeAll runs. Safe because passwordPake.js is pure crypto —
 // noble plus core.js — and reaches config/env.js by no path, which is the only thing the deferral
 // above exists to keep out until ADAPTER_DATA_DIR is set.
 import { PW_SCRYPT_TEST_TIMEOUT_MS } from './passwordPake.js'
+
+// Every `stretchPassword`, the manager's (store.ts) and the joiner's, passes through here. Each is a real
+// scrypt (N=2^17, ~128 MB; a security control, never lowered for a test), run once per password and
+// machine for the whole file: under load one took ~7 s, and the lockout case ran six inside itself
+// (99.7 s). Deterministic for a password and machine, so the memo changes no answer. Each caller gets
+// its own copy of the bytes, as from the real function.
+const scrypts = vi.hoisted(() => ({ realScrypts: 0, memo: new Map<string, Promise<Uint8Array>>() }))
+vi.mock('./passwordPake.js', async (importOriginal) => {
+  const real = await importOriginal<typeof import('./passwordPake.js')>()
+  return {
+    ...real,
+    stretchPassword: async (password: string, machineId: string): Promise<Uint8Array> => {
+      const key = JSON.stringify([password, machineId])
+      let stretched = scrypts.memo.get(key)
+      if (!stretched) {
+        scrypts.realScrypts++
+        scrypts.memo.set(key, stretched = real.stretchPassword(password, machineId))
+      }
+      return (await stretched).slice()
+    },
+  }
+})
 
 // The manager transitively imports config/env (validated at load) + writes the paired store to disk,
 // so point ADAPTER_DATA_DIR at a temp dir BEFORE importing it (dynamic import in beforeAll).
@@ -33,7 +55,13 @@ beforeAll(async () => {
 // Fresh persisted store (identity + paired.json) per test — the store is disk-backed and shared by
 // every manager instance, so without this pairs accumulate across tests.
 beforeEach(() => {
+  scrypts.realScrypts = 0
   try { rmSync(join(process.env.ADAPTER_DATA_DIR as string, 'e2e'), { recursive: true, force: true }) } catch { /* none */ }
+})
+
+// A real scrypt takes seconds under load (N=2^17, ~128 MB): one inside a case put it past its budget.
+afterEach(() => {
+  expect(scrypts.realScrypts, 'A password case ran its own scrypt (seconds under load). Stretch each password once, in a beforeAll.').toBe(0)
 })
 
 /** A minimal web peer that runs the CPace responder + session handshake against the manager. */
@@ -105,20 +133,6 @@ class WebPeer {
   }
 }
 
-/**
- * A joiner's stretched password, computed once per password for the whole file. `stretchPassword` is
- * deterministic for a password and machine, and each call is a real scrypt (~0.5-1 s and 128 MB idle;
- * the cost is a security control, never lowered for a test). Under a loaded full run (load 36, six
- * workers) "keeps at most two password attempts in flight" spent five of them, one per joiner, and
- * timed out. The manager's own stretch (`setRemotePassword`) is still real every time.
- */
-const stretchedPasswords = new Map<string, Promise<Uint8Array>>()
-function stretchedOnce(password: string): Promise<Uint8Array> {
-  let stretched = stretchedPasswords.get(password)
-  if (!stretched) stretchedPasswords.set(password, stretched = stretchPassword(password, AGENT))
-  return stretched
-}
-
 /** A minimal remote-password joiner that runs the CPace 'b' role directly against the manager via
  *  handleFrame — mirrors WebPeer above, but for the persistent remote-password flow: no human "arm"
  *  step (intent() carries the stretched password straight away), and connId-keyed on the manager side
@@ -132,7 +146,7 @@ class PwPeer {
 
   async intent(password: string): Promise<Frame> {
     const sid = C.newPairId()
-    const stretched = await stretchedOnce(password)
+    const stretched = await stretchPassword(password, AGENT)
     this.pr = { sid, sidB64: C.b64e(sid), stretched }
     return { type: 'e2e_pw_pair_intent', payload: { requestId: 'pwr1', sid: this.pr.sidB64 } }
   }
@@ -598,10 +612,16 @@ describe('E2eeManager revoke', () => {
   })
 })
 
-// Every case here runs at least one real scrypt in the manager (`setRemotePassword`) and one for its
-// joiner: PW_SCRYPT_TEST_TIMEOUT_MS, the budget the lockout cases already carried, for all of them.
-describe('E2eeManager persistent remote-password pairing', { timeout: PW_SCRYPT_TEST_TIMEOUT_MS }, () => {
+describe('E2eeManager persistent remote-password pairing', () => {
   const PASSWORD = 'correct horse battery staple'
+  // The lockout counts attempts, not distinct passwords: one wrong password serves every wrong attempt.
+  const WRONG = 'not the right password'
+  const NEW_PASSWORD = 'a brand new remote password'
+
+  // Each password's one real scrypt, here rather than inside a case (the guard above holds that).
+  for (const password of [PASSWORD, WRONG, NEW_PASSWORD]) {
+    beforeAll(async () => { await stretchPassword(password, AGENT) }, PW_SCRYPT_TEST_TIMEOUT_MS)
+  }
 
   it('NO_REMOTE_PASSWORD when no password has been set', async () => {
     const { mgr, takeLast } = machine()
@@ -650,15 +670,14 @@ describe('E2eeManager persistent remote-password pairing', { timeout: PW_SCRYPT_
       mgr.handleFrame(conn, joiner.onPake(takeLast('e2e_pw_pake'))!)
       expect(mgr.listPaired().find((p) => p.fingerprint === C.fingerprint(joiner.identity.pub))?.label).toBe(shown)
     }
-    // Four real password handshakes need the same scrypt budget as the lockout cases.
-  }, PW_SCRYPT_TEST_TIMEOUT_MS)
+  })
 
   it('a wrong password fails the confirmation MAC at round 2 and pins nobody', async () => {
     const { mgr, takeLast } = machine()
     await mgr.setRemotePassword(PASSWORD)
     const joiner = new PwPeer()
     const conn = 'pw3'
-    mgr.handleFrame(conn, await joiner.intent('not the right password'))
+    mgr.handleFrame(conn, await joiner.intent(WRONG))
     const r2 = joiner.onPake(takeLast('e2e_pw_pake'))!
     mgr.handleFrame(conn, r2)
     const final = takeLast('e2e_pw_pake').payload as Record<string, unknown>
@@ -696,7 +715,7 @@ describe('E2eeManager persistent remote-password pairing', { timeout: PW_SCRYPT_
     for (let i = 0; i < 5; i++) {
       const joiner = new PwPeer()
       const conn = `pwbad${i}`
-      mgr.handleFrame(conn, await joiner.intent(`wrong-${i}`))
+      mgr.handleFrame(conn, await joiner.intent(WRONG))
       const r2 = joiner.onPake(takeLast('e2e_pw_pake'))!
       mgr.handleFrame(conn, r2)
     }
@@ -707,8 +726,7 @@ describe('E2eeManager persistent remote-password pairing', { timeout: PW_SCRYPT_
     const result = takeLast('e2e_pw_pair_result').payload as Record<string, unknown>
     expect(result).toMatchObject({ ok: false, error: 'RATE_LIMITED' })
     expect(typeof result.retryAt).toBe('number')
-    // One scrypt per wrong-password attempt — see PW_SCRYPT_TEST_TIMEOUT_MS.
-  }, PW_SCRYPT_TEST_TIMEOUT_MS)
+  })
 
   it('setting a new password clears an existing lockout', async () => {
     const { mgr, takeLast } = machine()
@@ -716,7 +734,7 @@ describe('E2eeManager persistent remote-password pairing', { timeout: PW_SCRYPT_
     for (let i = 0; i < 5; i++) {
       const joiner = new PwPeer()
       const conn = `pwbad2-${i}`
-      mgr.handleFrame(conn, await joiner.intent(`wrong-${i}`))
+      mgr.handleFrame(conn, await joiner.intent(WRONG))
       const r2 = joiner.onPake(takeLast('e2e_pw_pake'))!
       mgr.handleFrame(conn, r2)
     }
@@ -724,17 +742,16 @@ describe('E2eeManager persistent remote-password pairing', { timeout: PW_SCRYPT_
     mgr.handleFrame('pwstilllocked', await stillLocked.intent(PASSWORD))
     expect((takeLast('e2e_pw_pair_result').payload as Record<string, unknown>).error).toBe('RATE_LIMITED')
 
-    await mgr.setRemotePassword('a brand new remote password')
+    await mgr.setRemotePassword(NEW_PASSWORD)
     const joiner = new PwPeer()
     const conn = 'pwfresh'
-    mgr.handleFrame(conn, await joiner.intent('a brand new remote password'))
+    mgr.handleFrame(conn, await joiner.intent(NEW_PASSWORD))
     const r2 = joiner.onPake(takeLast('e2e_pw_pake'))!
     mgr.handleFrame(conn, r2)
     const r4 = joiner.onPake(takeLast('e2e_pw_pake'))!
     mgr.handleFrame(conn, r4)
     expect(takeLast('e2e_pw_pake').payload).toMatchObject({ round: 5, ok: true })
-    // One scrypt per wrong-password attempt — see PW_SCRYPT_TEST_TIMEOUT_MS.
-  }, PW_SCRYPT_TEST_TIMEOUT_MS)
+  })
 
   it('keeps at most two password attempts in flight at once; a third is BUSY until one finishes', async () => {
     const { mgr, takeLast, lastFor } = machine()
@@ -763,14 +780,14 @@ describe('E2eeManager persistent remote-password pairing', { timeout: PW_SCRYPT_
     for (let i = 0; i < 5; i++) {
       const joiner = new PwPeer()
       const conn = `pwlock-${i}`
-      mgr.handleFrame(conn, await joiner.intent(`wrong-${i}`))
+      mgr.handleFrame(conn, await joiner.intent(WRONG))
       mgr.handleFrame(conn, joiner.onPake(lastFor(conn, 'e2e_pw_pake')!)!)
     }
     // Now locked. The attempt opened before the lockout — even with the right password — is refused.
     mgr.handleFrame('held', held.onPake(heldRound1)!)
     expect(lastFor('held', 'e2e_pw_pake')?.payload).toMatchObject({ round: 5, error: 'RATE_LIMITED', retryAt: expect.any(Number) })
     expect(mgr.listPaired()).toEqual([])
-  }, PW_SCRYPT_TEST_TIMEOUT_MS)
+  })
 
   it('starts the lockout backoff over after a success, and after a quiet day', async () => {
     const { mgr, lastFor } = machine()
@@ -779,7 +796,7 @@ describe('E2eeManager persistent remote-password pairing', { timeout: PW_SCRYPT_
       for (let i = 0; i < 5; i++) {
         const joiner = new PwPeer()
         const conn = `${tag}-${i}`
-        mgr.handleFrame(conn, await joiner.intent(`wrong-${i}`))
+        mgr.handleFrame(conn, await joiner.intent(WRONG))
         mgr.handleFrame(conn, joiner.onPake(lastFor(conn, 'e2e_pw_pake')!)!)
       }
       const probe = new PwPeer()
@@ -798,7 +815,7 @@ describe('E2eeManager persistent remote-password pairing', { timeout: PW_SCRYPT_
       vi.setSystemTime(now += 10 * FIVE_MIN + 25 * 60 * 60_000)
       expect(await lockNow('third') - now).toBeLessThanOrEqual(FIVE_MIN + 1000)
     } finally { vi.useRealTimers() }
-  }, PW_SCRYPT_TEST_TIMEOUT_MS * 3)
+  })
 
   it('clearRemotePassword removes it — a subsequent intent gets NO_REMOTE_PASSWORD again', async () => {
     const { mgr, takeLast } = machine()

@@ -12,6 +12,7 @@ checks and their commands.
 import argparse
 import codecs
 from fnmatch import fnmatchcase
+from functools import cache
 import json
 import os
 from pathlib import Path
@@ -35,10 +36,21 @@ _TIMEOUT, _WORKERS = r"--timeout [1-9][0-9]{2,4}", r"--workers [1-9][0-9]?"
 DESKTOP_RESOURCES = rf'(?: ARGS="(?:{_TIMEOUT}(?: {_WORKERS})?|{_WORKERS}(?: {_TIMEOUT})?)")?'
 
 
+# The core's list and the specs that guard its files: test:core runs and measures what they name, so a change to either
+# list or to a path in one needs cli-core (core_files).
+CORE_LISTS = ("cli/src/architecture.coreFiles.txt", "cli/src/architecture.coreSpecs.txt")
+# The uncovered counts test:core lets each listed file under 100% keep. It only shrinks (baseline_growth).
+BASELINE = "cli/coverage-baseline.core.json"
+METRICS = ("statements", "branches", "functions", "lines")
+
+
 # Keep coverage inputs aligned with cli/package.json and the coverage include
-# lists in cli/vitest.*.config.ts. Directory patterns also cover new files/tests.
+# lists in cli/vitest.*.config.ts. Directory patterns also cover new files/tests;
+# cli-core also takes every path the core's lists name (required_checks). Its
+# baseline is measured on macOS, so it takes a macOS receipt only.
 CHECKS = {
-    "cli-core": cli_gate("core", "cli/src/core/*", "cli/src/services/*"),
+    "cli-core": dict(cli_gate("core", "cli/src/core/*", "cli/src/services/*", *CORE_LISTS,
+                              BASELINE, "cli/src/testing/coreGate*"), platform="macos"),
     "cli-harnessd": cli_gate("harnessd", "cli/src/harnessd/*"),
     "cli-orchestrator": cli_gate("orchestrator", "cli/src/orchestrator/*"),
     "cli-sharing": cli_gate("sharing", "cli/src/sharing/*"),
@@ -83,12 +95,29 @@ TAIL_BYTES = 1 << 20
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 
+def path_list(file):
+    """A path list's entries, as cli/src/testing/coreGate.ts's readPathList reads them: every non-empty line that is
+    not a "#" comment, in file order. splitlines drops the "\\r" a Windows checkout adds."""
+    return tuple(line for line in file.read_text(encoding="utf-8").splitlines() if line and not line.startswith("#"))
+
+
+@cache
+def core_files():
+    """cli/src/<path> for every entry of both core lists. Read beside this script on first use, never at import: make
+    merge-pr loads main's copy alone in a temporary folder and calls only verify_reuse."""
+    root = Path(__file__).resolve().parents[1]
+    return frozenset(f"cli/src/{path}" for name in CORE_LISTS for path in path_list(root / name))
+
+
 def required_checks(paths):
     selected = set()
     for path in paths:
         if not isinstance(path, str) or not path or path.startswith("/") or ".." in path.split("/"):
             raise ValueError("invalid local check input path")
         selected.update(name for name, check in CHECKS.items() if any(fnmatchcase(path, p) for p in check["paths"]))
+        # A set lookup: the lists name literal paths, and a diff can hold thousands.
+        if path in core_files():
+            selected.add("cli-core")
         if any(fnmatchcase(path, p) for p in CLI_SHARED):
             selected.update(name for name in CHECKS if name.startswith("cli-"))
     return sorted(selected)
@@ -196,6 +225,53 @@ def git(root, *args):
     return result.stdout.decode(errors="replace") if result.returncode == 0 else None
 
 
+NO_BASE = "git cannot compare the base with HEAD; fetch it or pass --base REF"
+
+
+def baseline_at(root, ref):
+    """The baseline at ref, None when ref has no such file. Raises ValueError with a fixed sentence when git fails or
+    the file is not an object of whole non-negative uncovered counts: its text is the branch's, never printed."""
+    listed = git(root, "ls-tree", "--name-only", ref, "--", BASELINE)
+    if listed is None:
+        raise ValueError(NO_BASE)
+    if not listed:
+        return None
+    text = git(root, "show", f"{ref}:{BASELINE}")
+    try:
+        baseline = json.loads(text) if text is not None else None
+    except (ValueError, RecursionError):
+        baseline = None
+    if not (isinstance(baseline, dict) and all(
+            isinstance(gap, dict) and sorted(gap) == sorted(METRICS)
+            and all(type(count) is int and count >= 0 for count in gap.values()) for gap in baseline.values())):
+        raise ValueError(f"{BASELINE} at {ref} is not an object of uncovered counts")
+    return baseline
+
+
+def baseline_growth(root, base):
+    """What HEAD's baseline adds to the base's: each new key, and each count above the base's. Counts, never
+    percentages: a file can take in uncovered code while its percentage holds. [] when HEAD has no baseline, None when
+    the base has none (the change that brings it in). The base side is where HEAD left base, as the paths are: an entry
+    base lowered since is not one this branch raised."""
+    fork = None if base.startswith("-") else git(root, "merge-base", base, "HEAD")
+    if fork is None:
+        raise ValueError(NO_BASE)
+    head = baseline_at(root, "HEAD")
+    if head is None:
+        return []
+    before = baseline_at(root, fork.strip())
+    if before is None:
+        return None
+    grown = []
+    for key in sorted(head):
+        if key not in before:
+            grown.append(f"{key} is new")
+            continue
+        grown += [f"{key} {metric} {before[key][metric]} → {head[key][metric]}"
+                  for metric in METRICS if head[key][metric] > before[key][metric]]
+    return grown
+
+
 def refuse(err, reason):
     err.write(f"Local checks not run: {reason}.\n")
     return 1
@@ -272,11 +348,20 @@ def run(root, base, out, err):
     diff = None if base.startswith("-") else git(root, "diff", "--no-renames", "--name-only", "-z",
                                                  f"{base}...HEAD", "--")
     if diff is None:
-        return refuse(err, "git cannot compare the base with HEAD; fetch it or pass --base REF")
+        return refuse(err, NO_BASE)
     names = required_checks([path for path in diff.split("\0") if path])
     if not names:
         err.write("No local check is required.\n")
         return 0
+    if "cli-core" in names:
+        try:
+            grown = baseline_growth(root, base)
+        except ValueError as error:
+            return refuse(err, str(error))
+        if grown is None:
+            err.write(f"{BASELINE} is new against {base}.\n")
+        elif grown:
+            return refuse(err, f"{BASELINE} grew against {base}: {', '.join(grown)}; the baseline only shrinks")
     host = host_platform()
     if host is None:
         return refuse(err, "this is not macOS, Linux or Windows")

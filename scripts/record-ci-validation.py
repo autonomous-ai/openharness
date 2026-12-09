@@ -32,7 +32,9 @@ SOURCE_INPUTS = {
     # The CLI's and the backend's release commands are here for scripts/tests/test_release_contains_last.py,
     # which runs all four release commands; the desktop's and the web's are in desktop/scripts/.
     # The release scripts' tests read the Device app's update key from its Tauri config.
+    # local-checks.py maps every path the core's two lists name to cli-core.
     "process": (".github/", "scripts/", "desktop/scripts/", "cli/scripts/release-cli.sh", "backend/scripts/release-be.sh",
+                "cli/src/architecture.coreFiles.txt", "cli/src/architecture.coreSpecs.txt",
                 "device-app/src-tauri/tauri.conf.json", ".gitattributes", ".gitignore", ".gitmodules", "Makefile"),
     # VM tests also read CLI protocol definitions, shared layout fixtures, daemon metadata and store catalog/artwork
     # (docs/images posters too); the Hub's publication rules that desktop/lib/community/hub_contract.dart mirrors and
