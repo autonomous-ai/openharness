@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { WebSocketServer } from 'ws'
+import { windowsRunnerSpecs } from '../testing/windowsRunnerSpecs.js'
 
 const helper = join(process.cwd(), 'scripts', 'windows-ci', 'opencode.mjs')
 const credential = 'a'.repeat(43)
@@ -165,5 +166,10 @@ describe('the OpenCode installed-daemon CI helper', { timeout: 10_000 }, () => {
     expect(out.stdout).toContain('--- memory: ')
     expect(out.requests.map(frame => frame.type)).toEqual(['machine_select', 'agent_create', 'agents_list', 'agent_delete'])
     expect(out.requests[3].payload).toMatchObject({ agentId: 'fixture-agent' })
+  })
+
+  // The helper runs on the Windows runners, so this spec is its evidence there too.
+  it('runs on the Windows runners', () => {
+    expect(windowsRunnerSpecs()).toContain('src/scripts/opencodeCi.spec.ts')
   })
 })
