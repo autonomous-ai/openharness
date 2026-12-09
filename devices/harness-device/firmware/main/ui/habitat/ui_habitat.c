@@ -10,6 +10,7 @@
 #include "draft.h"
 #include "gestures.h"
 #include "needs.h"
+#include "needs_glow.h"
 #include "character.h"
 #include "focus.h"
 #include "command_face.h"
@@ -274,7 +275,6 @@ static EXT_RAM_BSS_ATTR struct {
     uint32_t coast_until;
     uint32_t character_activity;
     uint8_t status_phase;
-    unsigned bell_unread;     // the bell's count at the last home render, to see a notice arrive
     ht_focus_working_pick_t working_pick;   // which working scene the shown agent's pet plays (Claude: chef or builder)
     uint32_t timer_at;      // when the working line's elapsed text next changes (ms() clock), 0 = never (elapsed.h)
     uint32_t pet_next_ms;   // when the pet's (or the voice screen's listening scene's) drawn frame next changes (clock_ms), 0 = never
@@ -389,32 +389,6 @@ static void change(void)
     habitat_render_notify();
 }
 /*
- * What the bell counts: agents with an unread notice, EXCEPT the one on the face. An agent's question and its news are
- * two rows but one agent, so they count one, as the window counts them.
- *
- * That agent's news is already on the glass — its recap, or its question in the recap's place — so
- * counting it too told a person something else had happened, somewhere else (owner, 2026-09-30:
- * people took the +1 for another agent's news). Nothing is marked read by this: look away from that agent
- * and its unanswered question counts again, until it is answered.
- *
- * An agent the Needs you rows count is left out: needs_bell counts it. One whose rows are all `once` and seen counts its
- * news as any agent does (C7).
- */
-static unsigned notice_unread(const char *except)
-{
-    unsigned count = 0;
-    for (int i = 0; i < s.notice_count; i++) {
-        if (s.notice[i].read_on_dial || (except && !strcmp(s.notice[i].agent_id, except)) ||
-            ht_needs_counts(&needs, s.notice[i].agent_id)) continue;
-        // Counted at the agent's first unread row; NOTICES bounds this pairwise check.
-        bool counted = false;
-        for (int j = 0; j < i && !counted; j++)
-            counted = !s.notice[j].read_on_dial && !strcmp(s.notice[j].agent_id, s.notice[i].agent_id);
-        count += !counted;
-    }
-    return count;
-}
-/*
  * The inbox's pages are the notices but one: a pane question is one page, its needs row's (Diego, 2026-11-30), so its
  * question row is left out for as long as that row is there. s.offset stays a notice's place; the carousel's is the page's.
  */
@@ -445,17 +419,6 @@ static void notice_turn(int by)
 {
     int pages = notice_pages();
     s.offset = pages ? notice_row((notice_page(s.offset) + by + pages) % pages) : 0;
-}
-// The bell of the face that shows `face`. Every Needs you row counts, read or not, two of one agent as two, as the page's
-// k/N counts them (Diego, 2026-12-03), on its own face too and a proceeding one as well: with no bell, a row that was set
-// aside could not be opened again (Diego, 2026-11-30). But a `once` row, a Harness pane's card (only `--done` closes a
-// waiting one there today), counts until a person saw its page: then the pull opens it (C7, Diego 2026-12-02).
-// A known limit, kept on purpose: the needs frame carries only the 8 rows sent (HT_NEEDS_MAX) and `total`, so an agent
-// with an unread recap and rows past the 8, but no counted row among the 8, counts twice: in total - count and by its
-// recap. One too many per such agent, so never more than total - 8: on doubt, ring (PM, 2026-12-04).
-static unsigned needs_bell(const char *face)
-{
-    return (unsigned)ht_needs_bell(&needs) + notice_unread(face);
 }
 static bool notice_was_read(const cable_notif_t *n)
 {
@@ -595,7 +558,7 @@ static bool needs_emit(action_t a)
 static void notice_open(void)
 {
     if (needs_open()) {
-        // A second tap on the bell is not for the button that is under it by now.
+        // A second tap on the pill is not for the button that is under it by now.
         if (s.view == NEEDS) ht_gesture_guard(&gesture, ms());
         return;
     }
@@ -876,7 +839,7 @@ static bool needs_resume(void)
     else needs_back();
     return true;
 }
-// A card's words reached its agent: that agent's face at once, whatever other rows wait behind the bell (Diego,
+// A card's words reached its agent: that agent's face at once, whatever other rows wait behind the pill (Diego,
 // 2026-12-03). It came by itself, so a finger on its way to the page starts no voice on it, as in needs_back. False: the
 // agent is not on the roster, so it has no face.
 static bool needs_face(const char *agent)
@@ -1036,7 +999,7 @@ static int working(void)
 // What this agent waits on now, NULL when nothing: its newest wait or pane question, as the Pro's face (Diego,
 // 2026-12-08). A pane question has a notice too, and its words are the notice's, which its own screens answer; a notice
 // question with no row (a cloud agent's, or one from a daemon without needs rows) asks as well. A wait that is the newest
-// is newer than any pane question, so its words come before the notice's. A card is never one: it stays behind the bell,
+// is newer than any pane question, so its words come before the notice's. A card is never one: it stays behind the pill,
 // and the face keeps the agent's last recap (Diego, 2026-12-03).
 static const char *question_prompt(const char *id)
 {
@@ -1501,27 +1464,6 @@ static void render_workspace_preview(ht_scene_t *f)
               "slide back to cancel", true);
     for (int k = 0; k < 4; k++) { links[k].rect = t[k]; s.hits[s.hit_count++] = links[k]; }   // as command_face's
 }
-/*
- * THE BLUE BELL — Focus's notification pill, as the LVGL firmware drew it: #006fff, fully
- * round, padded 13 px, always 32 px tall: the bell (FontAwesome, montserrat_14, the one icon face) and, 6 px on,
- * the count in Inter 20, each centred vertically in it. Three runs: box, bell, count. It sits at the bottom edge, where the
- * microphone was: the top belongs to the curved name. Not on the working face, where the pet's bubble says it.
- */
-static void focus_bell(ht_scene_t *f, unsigned count, int bell_y)
-{
-    enum { BELL_H = 32, BELL_PAD_H = 13, BELL_GAP = 6 };
-    const ht_font_t *bf = &ht_lv_montserrat_14.base, *cf = &ht_lv_inter_20.base;
-    char text[16];
-    snprintf(text, sizeof text, "%u", count);
-    int bw = ht_measure(bf, HT_LV_BELL), cw = ht_measure(cf, text);
-    int h = BELL_H, box_w = 2 * BELL_PAD_H + bw + BELL_GAP + cw;
-    int x = (HT_WIDTH - box_w) / 2;
-    uint16_t blue = color(0x006fff), ink = color(0xeaeaf0);
-    ht_box(f, x, bell_y, box_w, h, h / 2, blue, blue);
-    ht_text(f, x + BELL_PAD_H, bell_y + (h - bf->height) / 2, bw, bf, ink, blue,
-            HT_LV_BELL);
-    ht_text(f, x + BELL_PAD_H + bw + BELL_GAP, bell_y + (h - cf->height) / 2, cw, cf, ink, blue, text);
-}
 // "Updated to X" over the home face (mockup/ota): for 3 s from the first time the face shows after the boot that
 // confirmed X, then it goes by itself; a tap closes it sooner (habitat_touch).
 static void render_updated(ht_scene_t *f)
@@ -1562,7 +1504,7 @@ static void render_home(ht_scene_t *f)
     if (workspace.touching && workspace.moved && !workspace.cancelled) { render_workspace_preview(f); return; }
     agent_t *a = active();
     // The top caption belongs to the current pane; only completed work gets
-    // a recap. The bell has its own lower target, outside the voice surface.
+    // a recap. The Needs you pill has its own lower target, outside the voice surface.
     const char *recap = a && !a->busy && a->recap_ready && s.connected && !s.loading &&
         !s.nap && !s.voice_retry_until && !carry.active && !carry.error[0] ? a->preview : NULL;
     /*
@@ -1585,9 +1527,10 @@ static void render_home(ht_scene_t *f)
     if (s.voice_retry_until && s.hint[0]) activity = "";
     // The face has a row for the name and one for `activity`, so the name stays still.
     const char *caption = a ? a->name : "Choose a pane";
-    bool bell = !s.voice_retry_until && !carry.active && !carry.error[0] && !visit.available;
-    unsigned unread = needs_bell(a ? a->id : NULL);
-    bell = bell && unread > 0;
+    // The Needs you rows, past the 8 sent too; ordinary notices add nothing (#4940). The ring shows whenever one
+    // waits, the pill only where nothing else has the lower edge.
+    unsigned waiting = (unsigned)ht_needs_bell(&needs);
+    bool pill = waiting && !s.voice_retry_until && !carry.active && !carry.error[0] && !visit.available;
     char status[100];
     if (s.voice_retry_until) snprintf(status, sizeof status, "%s", s.hint[0] ? s.hint : "Try again");
     else status[0] = 0;
@@ -1604,8 +1547,7 @@ static void render_home(ht_scene_t *f)
         if (next > frac) { s.timer_at = ms() + next - frac; if (!s.timer_at) s.timer_at = 1; }
     }
     uint32_t clock = ms() | 1;
-    s.bell_unread = unread;
-    ht_character_face_t f_ = {.recipient = caption, .status = bell ? "" : status,
+    ht_character_face_t f_ = {.recipient = caption, .status = status,
         .engine = a ? a->engine : "",
         .activity = activity,
         .chat = s.machine_view && a ? face_app(a->host) : NULL,   // the app under the name, grey on the curve
@@ -1613,8 +1555,9 @@ static void render_home(ht_scene_t *f)
         .mood = character_mood(), .pose = character.motion.reaction.pose,
         .asking = a && is_question(a->id),
         .clock_ms = (s.quiet || display_is_asleep()) ? 0 : clock,   // the pet's loop
-        // The bell at 400 has the lower edge as a footer control does: the face keeps its status off the arc.
-        .footer_action = carry.active || carry.error[0] || visit.available || bell,
+        // The pill at 384 has the lower edge as a footer control does: the Working status goes straight at y 334 and
+        // the relaxing line is left out.
+        .footer_action = carry.active || carry.error[0] || visit.available || pill,
         .foreground = FG};
     if (!carry.active && carry.error[0]) f_.status = "Text expired";
     // Chef or builder: drawn once as the working scene starts showing for this agent, kept while it shows.
@@ -1623,8 +1566,9 @@ static void render_home(ht_scene_t *f)
     ht_focus_set_voice(!a || !(a->caps_off & CABLE_CAP_V));
     ht_character_face(f, &character, &f_, ACCENT, recap);
     s.pet_next_ms = ht_focus_pet_next_ms(&f_, recap);
-    int bell_y = 400;
-    if (bell) focus_bell(f, unread, bell_y);
+    ht_rect_t box;
+    if (pill) ht_needs_pill(f, waiting, &box);
+    if (waiting) ht_needs_ring(f, 0);
     s.status_phase = 0;   // the home face has no shimmer: only the voice screen's lower arc sweeps
     for (int i = 0; i < f->count; i++)
         if (f->runs[i].arc == 1) f->runs[i].fg = FG;
@@ -1640,11 +1584,11 @@ static void render_home(ht_scene_t *f)
         // The name opens the pane picker. The tab list is a hold on the face (A_PET below).
         s.hits[s.hit_count++] = (hit_t){{83, 0, 300, 66}, A_AGENTS, 0, true};
     }
-    // The badge's own target follows it, at the bottom.
-    if (bell) s.hits[s.hit_count++] = (hit_t){{83, bell_y - 18, 300, 84}, A_INBOX, 0, unread > 0};
-    // The bell and the pet never share a target, even when the bell is
+    // The pill's own target, at the bottom.
+    if (pill) s.hits[s.hit_count++] = (hit_t){HT_NEEDS_PILL_HIT, A_INBOX, 0, true};
+    // The pill and the pet never share a target, even when the pill is
     // hidden or its count changes under a finger. The whole face below the name starts voice, down to the
-    // bottom edge; the bell's target, registered above, wins there.
+    // bottom edge; the pill's target, registered above, wins there.
     s.hits[s.hit_count++] = (hit_t){{0, 66, HT_WIDTH, HT_HEIGHT - 66}, A_PET, 0, true};
     render_updated(f);
 }
@@ -2953,7 +2897,7 @@ static void open_asked(const char *id)
     // It comes on the host's reply, not under the finger that asked: no touch for a moment (P2), as needs_return.
     if (s.view == NEEDS) needs.by_itself = true;
 }
-// A tap on the page of that row opens its agent, the row named: the card stays, behind the bell (P1). A pane question of
+// A tap on the page of that row opens its agent, the row named: the card stays, behind the pill (P1). A pane question of
 // an agent on the roster has its own screens (P19), and they read the agent on the face.
 static void needs_tap(const char *id)
 {
@@ -3975,9 +3919,9 @@ void habitat_touch(bool down, int x, int y, uint32_t now)
                 // Reading/choosing consumed this contact; motion cannot submit an answer.
             } else if (s.view == SELECTION) {
                 // Its bounded reading cursor already consumed this vertical drag.
-            } else if (surface && dy > 0 && (needs_bell(face_id()) || needs.count)) {
+            } else if (surface && dy > 0 && (ht_needs_bell(&needs) || needs.count)) {
                 // Pull down from the badge: it sits at the top edge and a pull is the gesture the rest of the
-                // world already means by it. With the bell at 0 it still opens the rows a person has seen (C7).
+                // world already means by it. With the pill at 0 it still opens the rows a person has seen (C7).
                 if (!needs_open()) view(INBOX);
             } else if (surface) {
                 // A congested scroll queue cannot turn a scroll into navigation or voice.

@@ -95,7 +95,6 @@ static struct {
     bool apps_known;
     char app_landing[CABLE_APP_ID_MAX]; uint32_t app_deadline;
     uint8_t status_phase;
-    unsigned bell_unread;
     ht_focus_working_pick_t working_pick;
     uint32_t pet_next_ms;
     uint32_t timer_at;
@@ -296,7 +295,7 @@ code += function('settings_item') + function('settings_count') + function('hit_c
 code += function('find')
 code += 'static void notice_expire(uint32_t now);\n'
 code += 'static void dispatch(action_t a);\n'
-for name in ['copy', 'recap_preview', 'notice_paged', 'notice_page', 'notice_pages', 'notice_row', 'notice_turn', 'notice_unread', 'needs_bell', 'notice_was_read', 'notice_forget_read', 'notice_flush_reads', 'notice_mark_read', 'habitat_scene_receipt', 'habitat_scene_presented', 'pane_memory', 'pane_memory_apply', 'activity_text', 'host_name', 'face_app', 'agent_allows', 'ensure', 'input_cancel', 'needs_here', 'needs_texts_ask', 'needs_texts_sync', 'view', 'needs_closed', 'needs_not_sent', 'needs_room', 'needs_emit', 'needs_enter', 'needs_open', 'notice_open', 'workspace_index', 'face_id', 'tab_id_at', 'tabs_open', 'app_index', 'apps_open', 'hold_picks_app', 'apps_switch', 'apps_from_switch', 'hold_open', 'needs_back', 'needs_return', 'needs_resume', 'message_over', 'needs_face', 'needs_clarify', 'needs_clarified', 'needs_follow', 'needs_step', 'app_pick', 'workspace_failed', 'tab_request', 'tabs_sync', 'ui_scroll_reportable', 'focus_face_for', 'focus_chord', 'focus_put', 'focus_span', 'focus_take', 'focus_rows', 'ui_rows', 'ui_can_display', 'ui_wrap', 'text_in', 'control', 'home_footer', 'footer_control', 'text', 'center', 'render_brand', 'heading', 'question_view', 'question_rows', 'question_move', 'question_text', 'render_question', 'render_choices', 'render_answer_review', 'question_answer', 'send_answer', 'make_action', 'waiting', 'character_mood', 'voice_status', 'status_animated', 'status_speed', 'status_wake_ms', 'needs_guard', 'needs_due', 'surface_tick', 'render_workspace_preview', 'question_prompt', 'is_question', 'open_asked', 'focus_bell', 'render_updated', 'render_home', 'render_voice', 'render_selection', 'render_form', 'draft_move', 'render_draft', 'render_draft_options', 'render_message', 'ui_swarms_replace', 'ui_workspace_applied', 'ui_land_after_reload', 'ui_set_link_hint']:
+for name in ['copy', 'recap_preview', 'notice_paged', 'notice_page', 'notice_pages', 'notice_row', 'notice_turn', 'notice_was_read', 'notice_forget_read', 'notice_flush_reads', 'notice_mark_read', 'habitat_scene_receipt', 'habitat_scene_presented', 'pane_memory', 'pane_memory_apply', 'activity_text', 'host_name', 'face_app', 'agent_allows', 'ensure', 'input_cancel', 'needs_here', 'needs_texts_ask', 'needs_texts_sync', 'view', 'needs_closed', 'needs_not_sent', 'needs_room', 'needs_emit', 'needs_enter', 'needs_open', 'notice_open', 'workspace_index', 'face_id', 'tab_id_at', 'tabs_open', 'app_index', 'apps_open', 'hold_picks_app', 'apps_switch', 'apps_from_switch', 'hold_open', 'needs_back', 'needs_return', 'needs_resume', 'message_over', 'needs_face', 'needs_clarify', 'needs_clarified', 'needs_follow', 'needs_step', 'app_pick', 'workspace_failed', 'tab_request', 'tabs_sync', 'ui_scroll_reportable', 'focus_face_for', 'focus_chord', 'focus_put', 'focus_span', 'focus_take', 'focus_rows', 'ui_rows', 'ui_can_display', 'ui_wrap', 'text_in', 'control', 'home_footer', 'footer_control', 'text', 'center', 'render_brand', 'heading', 'question_view', 'question_rows', 'question_move', 'question_text', 'render_question', 'render_choices', 'render_answer_review', 'question_answer', 'send_answer', 'make_action', 'waiting', 'character_mood', 'voice_status', 'status_animated', 'status_speed', 'status_wake_ms', 'needs_guard', 'needs_due', 'surface_tick', 'render_workspace_preview', 'question_prompt', 'is_question', 'open_asked', 'render_updated', 'render_home', 'render_voice', 'render_selection', 'render_form', 'draft_move', 'render_draft', 'render_draft_options', 'render_message', 'ui_swarms_replace', 'ui_workspace_applied', 'ui_land_after_reload', 'ui_set_link_hint']:
     code += function(name)
 code += function('render_settings') + function('ui_visit_state')
 code += function('ui_project_known') + function('ui_focus_project') + function('ui_apply_pending_focus')
@@ -384,7 +383,9 @@ static void dispatch(action_t a) {
 # The home face of a dial that takes no needs rows: what render_home and the mood read before there were any, word for
 # word, behind production's own renderer. needs_none_checks holds production to it.
 code += r'''
-static unsigned today_bell(const char *except)
+// The agents with an unread notice, but `except`: what the inbox's read marks leave unread (the bell counted this
+// before #4940; the home face counts only the Needs you rows now).
+static unsigned notice_unread(const char *except)
 {
     unsigned count = 0;
     for (int i = 0; i < s.notice_count; i++) {
@@ -420,7 +421,7 @@ static bool today_asks(const char *id)
 }
 '''
 today = function('character_mood') + function('render_home')
-for name, then in [('character_mood', 'today_mood'), ('render_home', 'today_home'), ('needs_bell', 'today_bell'),
+for name, then in [('character_mood', 'today_mood'), ('render_home', 'today_home'),
                    ('waiting', 'today_waiting'), ('question_prompt', 'today_prompt'), ('is_question', 'today_asks')]:
     assert name + '(' in today, name
     today = today.replace(name + '(', then + '(')
@@ -490,19 +491,19 @@ static bool action_enabled(action_kind_t action) {
     for (int i=0;i<s.hit_count;i++) if (s.hits[i].action==action) return s.hits[i].enabled;
     return false;
 }
-// Focus draws the unread count as a blue disc on the pet's shoulder or a blue pill (#006fff), not as a footer line.
-static bool blue_count_is(const char *count) {
+// The Needs you pill's count (#4940): Inter Bold 30 on the orange. Before it, a blue bell (#006fff) counted.
+static const ht_run_t *pill_count(void) {
     for (int i = 0; i < scene.count; i++)
-        if (scene.runs[i].bg == ht_rgb(0x006fff) && !strcmp(scene.runs[i].text, count)) return true;
-    return false;
+        if (scene.runs[i].font == &ht_lv_inter_bold_30.base && scene.runs[i].text[0]) return &scene.runs[i];
+    return NULL;
 }
+static bool pill_says(const char *count) { return pill_count() && !strcmp(pill_count()->text, count); }
 static bool blue_bell_drawn(void) {
     for (int i = 0; i < scene.count; i++) if (scene.runs[i].bg == ht_rgb(0x006fff) || scene.runs[i].box.fill == ht_rgb(0x006fff)) return true;
     return false;
 }
 static bool status_is(const char *text) {
-    if (!strncmp(text, HT_BELL " ", strlen(HT_BELL) + 1)) return blue_count_is(text + strlen(HT_BELL) + 1);
-    if (!text[0] && blue_bell_drawn()) return false;
+    if (!text[0] && (pill_count() || blue_bell_drawn())) return false;
     if (!text[0]) {
         for(int i=0;i<scene.count;i++) if(scene.runs[i].arc==2 || scene.runs[i].y==385) return false;
         return true;
@@ -1158,24 +1159,6 @@ static void pane_memory_checks(const char *dir) {
     printf("pane memory: PASS (off-tab completion, returning panes, late restores, live activity, alternating work/results, 128-slot bound); %zu bytes\n",sizeof s.memory);
     reset();
 }
-static void bell_checks(const char *dir) {
-    (void)dir;
-    reset(); scene_take();
-    assert(!blue_bell_drawn() && !action_enabled(A_INBOX));   // an empty inbox has no bell
-    puts("bell/inbox: an empty inbox draws no bell PASS");
-    // The bell counts agents, like the window: "b"'s unread question and its unread news are one.
-    // Snapshot rows run newest first, and a newer question replaces the news: the news here is the newer row.
-    cable_notif_t both[2]={
-        {.agent_id="b",.name="Release",.summary="The release notes are ready."},
-        {.agent_id="b",.name="Release",.summary="May I publish this release?",.question=true}};
-    reset(); ui_notif_replace(both,2); scene_take();
-    assert(s.notice_count==2 && s.notice[0].question && !s.notice[1].question);
-    assert(notice_unread(NULL)==1 && notice_unread("a")==1 && status_is(HT_BELL " 1"));
-    // A read row does not hide its agent's unread one: the question read, the news still counts.
-    notice_mark_read(&s.notice[0]); assert(notice_unread(NULL)==1);
-    puts("bell/inbox: an agent's unread question and news count one PASS");
-    reset();
-}
 // What one home face is: its picture, its targets, and what it leaves for the next one.
 static void home_is_today(void) {
     static __typeof__(s) before, drawn;
@@ -1192,7 +1175,6 @@ static void home_is_today(void) {
         assert(a->rect.x==b->rect.x && a->rect.y==b->rect.y && a->rect.w==b->rect.w && a->rect.h==b->rect.h);
         assert(a->action==b->action && a->value==b->value && a->enabled==b->enabled);
     }
-    assert(drawn.bell_unread==s.bell_unread);
     assert(drawn.pet_next_ms==s.pet_next_ms && drawn.timer_at==s.timer_at);
 }
 static ht_need_t need(const char *id, const char *agent, const char *text, bool ring) {
@@ -1209,7 +1191,7 @@ static bool drawn_anywhere(const char *words) {
 static void needs_none_checks(void) {
     unsigned faces=0;
     for(int had=0;had<2;had++) for(int rows=0;rows<8;rows++) for(int face=0;face<12;face++) {
-        reset(); fake_ms=50000; s.bell_unread=rows&1;
+        reset(); fake_ms=50000;
         if(had) {
             ht_need_t gone[2]={need("0000000a","a","Which one?",true),need("0000000b","b","And here?",true)};
             ui_needs_replace(gone,2,2); ui_needs_forget();
@@ -1247,14 +1229,11 @@ static void needs_none_checks(void) {
  * past the 8 sent included) and an orange ring sits at the glass edge, where the blue bell was. Ordinary notices add
  * nothing. Previews, not goldens: needs-pill-0, -1, -12 and needs-pill-working-2.
  */
-static const ht_run_t *pill_count(void) {
-    for (int i = 0; i < scene.count; i++)
-        if (scene.runs[i].font == &ht_lv_inter_bold_30.base && scene.runs[i].text[0]) return &scene.runs[i];
-    return NULL;
-}
+// The ring at the glass edge, radius 229.5 px: the relaxing scene's discs are ring runs too, further in.
 static const ht_run_t *ring_run(int *count) {
     const ht_run_t *ring = NULL; *count = 0;
-    for (int i = 0; i < scene.count; i++) if (scene.runs[i].ring.set) { ring = &scene.runs[i]; ++*count; }
+    for (int i = 0; i < scene.count; i++)
+        if (scene.runs[i].ring.set && scene.runs[i].ring.r16 == 3672) { ring = &scene.runs[i]; ++*count; }
     return ring;
 }
 static int hit_index(action_kind_t action) {
@@ -1368,43 +1347,42 @@ static void pill_checks(const char *dir) {
     puts("needs pill: the count of the rows and a solid ring on the home face only, the Working status straight above it, hidden by the lower edge's controls, a tap opens the first row PASS");
 }
 static void needs_face_checks(const char *dir) {
-    // An agent's card counts on its own face, where its news does not.
+    // An agent's card counts on its own face; news counts nowhere (#4940).
     reset(); ht_need_t one=need("0000000a","a","Deploy to staging?",false);
     cable_notif_t own={.agent_id="a",.name="Build",.summary="The build passed."};
-    ui_notif_replace(&own,1); scene_take(); assert(!needs_bell(face_id()) && status_is(""));
+    ui_notif_replace(&own,1); scene_take(); assert(!ht_needs_bell(&needs) && status_is(""));
     ui_notif_replace(NULL,0);
     assert(!ui_needs_replace(&one,1,1)); scene_take();
-    assert(needs_bell(face_id())==1 && status_is(HT_BELL " 1") && action_enabled(A_INBOX));
-    portrait(dir,"needs-bell-own-face");
-    // Its card and its own news: one. The news of an agent with no row: today's count beside it.
-    ui_notif_replace(&own,1); assert(needs_bell(face_id())==1 && needs_bell(NULL)==1 && needs_bell("b")==1);
+    assert(ht_needs_bell(&needs)==1 && pill_says("1") && action_enabled(A_INBOX));
+    portrait(dir,"needs-pill-own-face");
+    // Its card beside its own news, and another agent's news: still the one row.
     cable_notif_t both[2]={own,{.agent_id="b",.name="Site",.summary="The site is up."}};
-    ui_notif_replace(both,2); scene_take(); assert(needs_bell(face_id())==2 && status_is(HT_BELL " 2"));
-    assert(needs_bell("b")==1);   // b's news is on b's face, and the card still counts there
-    // A needs row keeps no read mark: every row of the inbox read, it still has its bell.
+    ui_notif_replace(both,2); scene_take(); assert(ht_needs_bell(&needs)==1 && pill_says("1"));
+    // A needs row keeps no read mark: every row of the inbox read, it still has its pill.
     for(int i=0;i<s.notice_count;i++) s.notice[i].read_on_dial=true;
-    scene_take(); assert(needs_bell(face_id())==1 && status_is(HT_BELL " 1"));
-    // The bell counts rows, as the page's k/N does: two cards of one agent are two (Diego, 2026-12-03). Two agents: two,
+    scene_take(); assert(ht_needs_bell(&needs)==1 && pill_says("1"));
+    // The pill counts rows, as the page's k/N does: two cards of one agent are two (Diego, 2026-12-03). Two agents: two,
     // one of them on no roster. Rows the daemon has past the ones it sent count too.
     reset(); ht_need_t two[2]={need("0000000a","b","Which theme?",false),need("0000000b","b","And which font?",false)};
-    ui_needs_replace(two,2,2); scene_take(); assert(needs_bell(face_id())==2 && status_is(HT_BELL " 2"));
+    ui_needs_replace(two,2,2); scene_take(); assert(ht_needs_bell(&needs)==2 && pill_says("2"));
     COPY(two[1].agent,"off-roster"); ui_needs_replace(two,2,2); scene_take();
-    assert(needs_bell(face_id())==2 && status_is(HT_BELL " 2"));
-    ui_needs_replace(two,2,3); scene_take(); assert(needs_bell(face_id())==3 && status_is(HT_BELL " 3"));
+    assert(ht_needs_bell(&needs)==2 && pill_says("2"));
+    ui_needs_replace(two,2,3); scene_take(); assert(ht_needs_bell(&needs)==3 && pill_says("3"));
     // A pane question has a question row and a needs row: one agent, one. A proceeding card counts too.
     reset(); ht_need_t pane=need("q0000001","b","Which theme?",false); pane.kind=HT_NEED_PANE; pane.act=0;
-    ui_question_show("b","Site","M2","q-1",NULL,false); ui_needs_replace(&pane,1,1); assert(needs_bell(face_id())==1);
-    pane.kind=HT_NEED_CARD; ui_question_close("b","q-1"); ui_needs_replace(&pane,1,1); assert(needs_bell(face_id())==1);
+    ui_question_show("b","Site","M2","q-1",NULL,false); ui_needs_replace(&pane,1,1); assert(ht_needs_bell(&needs)==1);
+    pane.kind=HT_NEED_CARD; ui_question_close("b","q-1"); ui_needs_replace(&pane,1,1); assert(ht_needs_bell(&needs)==1);
 
-    // A wait asks on the face as a question row does: the same picture, words and all. (b's news gives today's the bell that
-    // the wait brings by itself.) A card never does (needs_card_face_checks).
+    // A wait asks on the face as a question row does: the same picture, words and all. (A card of b's gives today's the
+    // pill and ring that the wait brings by itself.) A card never does (needs_card_face_checks).
     for(int busy=0;busy<2;busy++) {
         static uint16_t was[HT_WIDTH*HT_HEIGHT],is[HT_WIDTH*HT_HEIGHT];
         const char *asked="Deploy  to\nstaging, or wait \xe2\x80\xa6";
-        cable_notif_t today[2]={{.agent_id="a",.name="Build",.question=true},both[1]};
-        COPY(today[0].summary,asked);
+        cable_notif_t today={.agent_id="a",.name="Build",.question=true};
+        COPY(today.summary,asked);
         reset(); fake_ms=50000; s.agents[0].busy=busy; s.agents[0].busy_ms=1000;
-        ui_notif_replace(today,2); scene_take();
+        ht_need_t card=need("0000000b","b","Which theme?",false);
+        ui_notif_replace(&today,1); ui_needs_replace(&card,1,1); scene_take();
         assert(drawn_anywhere("Deploy to"));
         ht_raster(&scene,(ht_rect_t){0,0,HT_WIDTH,HT_HEIGHT},was);
         reset(); fake_ms=50000; s.agents[0].busy=busy; s.agents[0].busy_ms=1000;
@@ -1446,7 +1424,7 @@ static void needs_face_checks(const char *dir) {
     one=need("0000000a","off-roster","Which one?",false); ui_needs_replace(&one,1,1);
     assert(character_mood()==HT_CHARACTER_ATTENTION);
     ui_notify_task_done("b","Site","M2","Finished."); assert(!s.pet_pose);
-    ui_needs_replace(NULL,0,0); assert(character_mood()==HT_CHARACTER_IDLE && !needs_bell("b"));
+    ui_needs_replace(NULL,0,0); assert(character_mood()==HT_CHARACTER_IDLE && !ht_needs_bell(&needs));
     ui_notify_task_done("b","Site","M2","Finished."); assert(s.pet_pose==3);
 
     // A ringing row wakes the glass and asks for the beep, mute or not (mute is the speaker's); no other row does.
@@ -1456,7 +1434,7 @@ static void needs_face_checks(const char *dir) {
     two[1].ring=false; assert(!ui_needs_replace(two,2,2) && wakes==1);
     assert(s.view==HOME && !desktop_opens && !starts && !question_sends && !notice_reads_sent);
     reset();
-    puts("needs: the bell, the face, its words, the mood and the wake PASS");
+    puts("needs: the pill, the face, its words, the mood and the wake PASS");
 }
 // Agent "a" comes to the face by a visit's reply (how 0), or by the focus its "Waiting for that pane..." waited for.
 static void asked_arrives(int how) {
@@ -1520,12 +1498,10 @@ static void needs_door_checks(void) {
     }
     // Its own agent's card alone pulls down too: the bell is there.
     reset(); ui_needs_replace(rows+1,1,1); scene_take(); pull(1000); assert(s.view==NEEDS);
-    // No needs row: the doors are today's. The bell opens the first unread page, the pull the first.
-    for(int door=0;door<2;door++) {
-        reset(); ui_notif_replace(news,2); s.notice[0].read_on_dial=true; scene_take();
-        if(door==0) ui_notif_open(); else pull(1000);
-        assert(s.view==INBOX && s.offset==(door==0 ? 1 : 0));
-    }
+    // No needs row: the inbox's own door opens its first unread page; the pull, with no pill, opens nothing (#4940).
+    reset(); ui_notif_replace(news,2); s.notice[0].read_on_dial=true; scene_take();
+    ui_notif_open(); assert(s.view==INBOX && s.offset==1);
+    reset(); ui_notif_replace(news,2); scene_take(); pull(1000); assert(s.view==HOME);
     reset(); scene_take(); pull(1000); assert(s.view==HOME);
     ui_notif_open(); assert(s.view==HOME);
     // A live recording keeps its screen, and the row stays unopened behind the bell.
@@ -1542,7 +1518,7 @@ static void needs_door_checks(void) {
     }
     reset(); ui_notif_replace(news,2); ui_needs_replace(rows,2,2); ui_notif_open(); unsigned drawn=changes;
     ui_needs_forget(); scene_take();
-    assert(s.view==HOME && !needs.count && changes!=drawn && needs_bell(face_id())==2 && status_is(HT_BELL " 2"));
+    assert(s.view==HOME && !needs.count && changes!=drawn && !ht_needs_bell(&needs) && !pill_count());
     reset(); ui_needs_replace(rows,2,2); view(SETTINGS); ui_needs_replace(NULL,0,0); drawn=changes; ui_needs_forget();
     assert(s.view==SETTINGS && changes!=drawn);
     // Clarify's answer reaches the send it names, and no other.
@@ -1556,7 +1532,7 @@ static void needs_door_checks(void) {
     // An open that is no row's names none.
     desktop_work((action_t){.kind=A_DESKTOP,.id="a"}); assert(!strcmp(opened_row,"none"));
     reset();
-    puts("needs: the bell's and the pull's door, the rows gone, Clarify's answer PASS");
+    puts("needs: the pill's and the pull's door, the rows gone, Clarify's answer PASS");
 }
 // THE NEEDS PAGE (the long-text mockup's NEW): the name under the cross, a six-line window of text, the pills under it.
 static const hit_t *target_of(action_kind_t action, int value) {
@@ -2071,9 +2047,8 @@ static void notification_read_checks(const char *dir) {
         {.agent_id="a",.name="Build",.summary="The build passed. All checks are green."},
         {.agent_id="b",.name="Release",.summary="May I publish this release?",.question=true}};
     reset(); ui_notif_replace(rows,2); scene_take();
-    // Two unread, but the bell counts one: "a" is the agent on the face, and its news is already
-    // on the glass. Counting it too read as something happening elsewhere.
-    assert(notice_unread(NULL)==2 && notice_unread("a")==1 && status_is(HT_BELL " 1"));
+    // Two unread, and the face counts neither: only Needs you rows have a pill (#4940).
+    assert(notice_unread(NULL)==2 && notice_unread("a")==1 && !pill_count());
     ui_notif_open(); assert(s.notice[s.offset].question);
     present_scene=false; scene_take(); uint32_t frame=habitat_scene_receipt();
     assert(frame && notice_unread(NULL)==2); // Constructing a frame is not reading it.
@@ -2081,8 +2056,8 @@ static void notification_read_checks(const char *dir) {
     fake_asleep=false; habitat_scene_presented(frame); habitat_scene_presented(frame);
     assert(notice_unread(NULL)==1 && s.view==INBOX && s.notice_count==2 && s.notice[s.offset].question);
     assert(!question_sends && !desktop_opens && !starts);
-    // The one left unread is "a"'s own, and "a" is on the face: no bell at all.
-    present_scene=true; view(HOME); scene_take(); assert(!status_is(HT_BELL " 1") && !notice_unread("a"));
+    // The one left unread is "a"'s own, and "a" is on the face.
+    present_scene=true; view(HOME); scene_take(); assert(!pill_count() && !notice_unread("a"));
     ui_notif_open(); assert(!strcmp(s.notice[s.offset].agent_id,"a")); scene_take();
     assert(!notice_unread(NULL) && s.notice_count==2 && s.view==INBOX);
     portrait(dir,"inbox-read-stays");
@@ -2760,7 +2735,7 @@ static void needs_own_face_checks(void) {
     for(int k=0;k<2;k++) {
         needs_at(faces[k]); assert(!strcmp(face_id(),"a"));
         assert(!needs_rows("A",10000) && s.view==faces[k] && !wakes);   // no beep
-        scene_take(); assert(!is_question("a") && status_is(HT_BELL " 1"));   // its card is on the bell, not the face
+        scene_take(); assert(!is_question("a") && pill_says("1"));   // its card is on the pill, not the face
         needs_tick(10000);
         assert(needs_page_is("a") && needs.by_itself && needs_state("a")==HT_NEED_OPENED && wakes==1);
         assert(!queued && !starts && !notice_reads_sent);
@@ -2777,7 +2752,7 @@ static void needs_card_face_checks(void) {
         card.take=took; ui_needs_replace(&card,1,1); scene_take();
         if(took) { needs_tick(12000); scene_take(); assert(needs_page_is("3fa91c2e")); needs_put_aside(BY_CROSS,13000); }
         assert(s.view==HOME && !strcmp(face_id(),"a"));
-        assert(!is_question("a") && !question_prompt("a") && status_is(HT_BELL " 1"));
+        assert(!is_question("a") && !question_prompt("a") && pill_says("1"));
         assert(drawn_anywhere("Finished X") && !drawn_anywhere("Merge it?") && !drawn_anywhere("Needs your answer"));
     }
     // Its ring, or the agent's next turn and recap, never bring it to the face; its page still has it.
@@ -2789,7 +2764,7 @@ static void needs_card_face_checks(void) {
     ui_notif_open(); scene_take(); assert(needs_page_is("3fa91c2e") && drawn_anywhere("Merge it?"));
     // An agent with no recap: no bubble, as without the card.
     needs_at(HOME); card.ring=false; ui_needs_replace(&card,1,1); scene_take();
-    assert(!is_question("a") && !drawn_anywhere("Merge it?") && !drawn_anywhere("Needs your answer") && status_is(HT_BELL " 1"));
+    assert(!is_question("a") && !drawn_anywhere("Merge it?") && !drawn_anywhere("Needs your answer") && pill_says("1"));
     reset();
     puts("needs: a card never shows on its agent's face, which keeps the agent's last recap PASS");
 }
@@ -3332,9 +3307,9 @@ static void needs_one_page_checks(void) {
         needs_tick(11250); assert(inbox_carousel.animating && s.offset==3);
         one_page_rows(change[k][1]); needs_tick(11300); scene_take(); needs_tick(11900); assert(inbox_shows("Site",next,next));
     }
-    // It is the agent's question alone: its face still asks with it, and the bell counts one.
+    // It is the agent's question alone: its face still asks with it, and the pill counts the rows.
     needs_at(HOME); ui_notif_replace(one_page_news+2,1); one_page_rows("a"); needs.row[1].text[0]=0;
-    assert(!strcmp(question_prompt("a"),"Which theme?") && is_question("a") && needs_bell(face_id())==2);
+    assert(!strcmp(question_prompt("a"),"Which theme?") && is_question("a") && ht_needs_bell(&needs)==2);
     reset();
     puts("needs: a pane question is one page PASS");
 }
@@ -4246,28 +4221,28 @@ static void needs_never_checks(void) {
 }
 /*
  * C7 (Diego, 2026-12-02; the PM's answers a and b): a `once` row, a waiting or plain card in a Harness pane, counts on
- * the bell until a person saw its page, and stays a row the pull from the top opens. Seen: the
+ * the pill until a person saw its page, and stays a row the pull from the top opens. Seen: the
  * person opened it, turned to it, or touched the glass or pressed the button while it was there, past its dead time.
- * Whatever else took the page off the glass leaves it counted: on doubt, the bell rings.
+ * Whatever else took the page off the glass leaves it counted: on doubt, it counts.
  */
-static unsigned bell(void) { return needs_bell(face_id()); }
-// The screen on that row over the face, by itself at 10,000 ms or from the bell.
+static unsigned bell(void) { return (unsigned)ht_needs_bell(&needs); }
+// The screen on that row over the face, by itself at 10,000 ms or from the pill.
 static void once_up(const char *letters, const char *once, bool by_itself) {
     needs_at(HOME); needs_rows_once(letters,once,10000);
     if(by_itself) needs_tick(10000); else ui_notif_open();
     scene_take(); assert(s.view==NEEDS && needs.by_itself==by_itself);
 }
-// On the face, the bell as `count` says, and the pull from the top opens that row all the same.
+// On the face, the pill as `count` says, and the pull from the top opens that row all the same.
 static void once_pulls(unsigned count, const char *id, uint32_t t) {
     if(s.view!=HOME) view(HOME);
-    scene_take(); assert(bell()==count && (count ? status_is(HT_BELL " 1") : !blue_bell_drawn()));
+    scene_take(); assert(bell()==count && (count ? pill_says("1") : !pill_count()));
     pull(t); assert(needs_page_is(id) && !needs.by_itself);
 }
 static void needs_once_checks(void) {
     // Unseen, it counts on its own face; and so does a row without `once`.
     for(int once=0;once<2;once++) {
         needs_at(HOME); needs_rows_once("a",once ? "a" : "",10000); scene_take();
-        assert(bell()==1 && status_is(HT_BELL " 1"));
+        assert(bell()==1 && pill_says("1"));
     }
     // Each door the person opens it by: seen at once, and the row stays.
     enum { BELL_TAP, PULL, CONTROLS, INBOX_ARROW, INBOX_SWIPE, DOORS };
@@ -4356,14 +4331,14 @@ static void needs_once_checks(void) {
         ui_needs_replace(two,2,2); ui_notif_open(); scene_take(); assert(needs_page_is("0000000a") && bell()==1);
         needs_drag(11000,290,233,180,233); assert(needs_page_is("0000000b") && bell()==(unsigned)plain);
     }
-    // Seen, its agent's news counts as any agent's does: on another face, and not on its own.
+    // Seen, it counts no more, and its agent's news counts nowhere (#4940): no pill, on its own face or another.
     static const cable_notif_t news[2]={{.agent_id="b",.name="Site",.summary="The site is up."},
         {.agent_id="d",.name="Docs",.summary="The docs are up."}};
     for(int own=0;own<2;own++) {
         needs_at(HOME); s.active=own; ui_notif_replace(news,2); needs_rows_once("b","b",10000);
-        assert(notice_unread(NULL)==1 && bell()==2);
+        scene_take(); assert(bell()==1 && pill_says("1"));
         ui_notif_open(); scene_take(); assert(needs_page_is("b")); needs_touch(11000,233,32);
-        assert(s.view==HOME && notice_unread(NULL)==2 && bell()==(own ? 1u : 2u) && status_is(own ? HT_BELL " 1" : HT_BELL " 2"));
+        assert(s.view==HOME && !bell() && !pill_count());
     }
     // Seen is of its id: kept by every list that has it, in whatever order. A new row counts; so does every row after a replug.
     once_up("A","a",false); view(HOME);
@@ -4786,7 +4761,6 @@ static void ota_checks(const char *dir) {
 int main(int argc, char **argv) {
     test_character = HT_CHARACTER_FOCUS;
     notification_read_checks(argc>1 ? argv[1] : NULL);
-    bell_checks(argc>1 ? argv[1] : NULL);
     pill_checks(argc>1 ? argv[1] : NULL);
     needs_none_checks();
     needs_face_checks(argc>1 ? argv[1] : NULL);
@@ -4948,11 +4922,12 @@ int main(int argc, char **argv) {
     portrait(dir,"shortcut-tabs");
     habitat_touch(false,100,230,2900); scene_take();
     assert(s.view==TABS && !starts && !tab_switches && !moves);
-    // The visible top name keeps a stable pane-picker target. Notifications
-    // use a separate bottom bell; top name/activity share one stable target.
+    // The visible top name keeps a stable pane-picker target. The Needs you
+    // pill has a separate bottom target; top name/activity share one stable target.
     const int update_contacts[][2]={{233,28},{233,41},{100,49},{366,49},{233,61}};
     for (int question=0;question<2;question++) for (unsigned i=0;i<sizeof update_contacts/sizeof update_contacts[0];i++) {
-        workspace_setup(); s.notice_count=1; s.notice[0].question=question; active()->busy=true; scene_take();
+        workspace_setup(); s.notice_count=1; s.notice[0].question=question; active()->busy=true;
+        ht_need_t row=need("0000000b","b","Which theme?",false); ui_needs_replace(&row,1,1); scene_take();
         assert(action_enabled(A_INBOX) && action_enabled(A_AGENTS) && !action_enabled(A_TABS));
         bool label=false;
         for (int j=0;j<scene.count;j++) {
@@ -4973,9 +4948,10 @@ int main(int argc, char **argv) {
     habitat_touch(true,233,41,1000); habitat_touch(true,233,140,1100);
     habitat_touch(false,233,140,1200);
     assert(s.view==HOME && !tab_switches && !starts); // drag never opens the inbox or microphone
-    // The bell opens the inbox; hold no longer has a directional action.
-    workspace_setup(); s.notice_count=1; scene_take(); tap(2000,233,420);
-    assert(s.view==INBOX && !starts && !tab_switches);
+    // The pill opens the Needs you screen; hold no longer has a directional action.
+    workspace_setup(); s.notice_count=1; ui_needs_replace((ht_need_t[]){need("0000000b","b","Which theme?",false)},1,1);
+    scene_take(); tap(2000,233,420);
+    assert(s.view==NEEDS && !starts && !tab_switches);
     // A host clear during contact leaves the caption action unchanged.
     workspace_setup(); s.notice_count=1; active()->busy=true; scene_take(); habitat_touch(true,233,41,1000);
     s.notice_count=0; scene_take(); habitat_touch(false,233,41,1080);
@@ -4992,13 +4968,13 @@ int main(int argc, char **argv) {
     fake_ms=30010; surface_tick(fake_ms); scene_take(); portrait(dir,"notification-glance-right");
     assert(character.motion.reaction.pose.look==2);
     fake_ms=30170; surface_tick(fake_ms); scene_take(); portrait(dir,"mail-lift");
-    assert(status_is(HT_BELL " 1"));
+    assert(!pill_count());   // news has no pill (#4940)
     fake_ms=30400; surface_tick(fake_ms); scene_take(); portrait(dir,"notification-glance-left");
     assert(character.motion.reaction.pose.look==-2);
     surface_tick(30860); assert(character.motion.reaction.pose.blink);
     surface_tick(31400); assert(!character.motion.reaction.pose.look && !character.motion.reaction.pose.blink);
     s.pet_pose=0; fake_ms=33000; surface_tick(fake_ms); scene_take();
-    assert(character_mood()!=HT_CHARACTER_DONE && action_enabled(A_INBOX)); portrait(dir,"unread-persistent");
+    assert(character_mood()!=HT_CHARACTER_DONE && !action_enabled(A_INBOX)); portrait(dir,"unread-persistent");
     active()->recap_ready=true;
     strcpy(active()->preview,"The update is ready. All checks pass.");
     scene_take(); portrait(dir,"mail-with-summary");
@@ -5669,23 +5645,19 @@ int main(int argc, char **argv) {
     habitat_touch(true, 233, 260, 1000); habitat_touch(true, 233, 300, 1100); habitat_touch(false, 233, 300, 1200);
     assert(!starts);   // 40 px is a drag, not a touch
     /*
-     * THE BELL DOES NOT COUNT THE AGENT ON THE FACE. Standing on "a", its question arrives: it shows in
-     * the recap's place and the bell stays dark — a +1 there read as another agent asking. Move to
-     * "b" without answering and the bell says 1, until the question is answered.
+     * ONLY A NEEDS YOU ROW HAS THE PILL (#4940). Standing on "a", its question arrives as a notice: it shows in the
+     * recap's place, and no face has a pill for it, "b"'s neither. Its Needs you row has the pill on every face, its
+     * own too, as the page's k/N counts it (Diego, 2026-12-03).
      */
     reset(); ht_character_select(&character, HT_CHARACTER_FOCUS);
     {
         cable_notif_t asked={.agent_id="a",.name="Research",.question=true,.summary="Which colour do you like?"};
         ui_notif_replace(&asked,1); scene_take();
-        assert(s.view==HOME && s.active==0 && !action_enabled(A_INBOX));
-        s.active=1; scene_take(); assert(action_enabled(A_INBOX));   // the bell, drawn at the top on Focus
-        bool bell = false, one = false;   // the blue pill: the bell, and its count beside it
-        for (int i = 0; i < scene.count; i++) {
-            if (scene.runs[i].font == &ht_lv_montserrat_14.base && !strcmp(scene.runs[i].text, HT_LV_BELL)) bell = true;
-            if (scene.runs[i].font == &ht_lv_inter_20.base && !strcmp(scene.runs[i].text, "1")) one = true;
-        }
-        assert(bell && one);
-        s.active=0; scene_take(); assert(!action_enabled(A_INBOX));
+        assert(s.view==HOME && s.active==0 && !action_enabled(A_INBOX) && !pill_count());
+        s.active=1; scene_take(); assert(!action_enabled(A_INBOX) && !pill_count());
+        ht_need_t row=need("0000000a","a","Which colour do you like?",false);
+        ui_needs_replace(&row,1,1);
+        for (int k=0;k<2;k++) { s.active=k; scene_take(); assert(action_enabled(A_INBOX) && pill_says("1")); }
     }
     // THE PETS (claude, codex): the face publishes when the pet next changes (s.pet_next_ms);
     // surface_tick asks for a redraw then and not before. Other things may ask on their own clocks,
@@ -5820,8 +5792,8 @@ int main(int argc, char **argv) {
         #undef XRUN
         #undef XBARS
     }
-    // THE WORKING SCENE and a notice (#4940): the pet plays no alert over its working scene. The bell shows at 400 as
-    // on every other face, and with the bell on the lower edge the working line goes straight at 334, never the arc.
+    // THE WORKING SCENE and a Needs you row (#4940): the pet plays no alert over its working scene. The pill shows at 384
+    // as on every other face, and with the pill on the lower edge the working line goes straight at 334, never the arc.
     {
         const ht_pet_scene_t *ws = ht_pets[0].working_scene;
         static const char *engines[3] = {"claude", "codex", "muse"};
@@ -5832,28 +5804,28 @@ int main(int argc, char **argv) {
             const ht_pet_scene_t *al = pet->alert_scene;
             reset(); ht_character_select(&character, HT_CHARACTER_FOCUS); strcpy(s.agents[0].engine, engines[e]);
             s.agents[0].busy = true; strcpy(s.agents[0].tool, "Running firmware checks");
-            cable_notif_t note={.agent_id="b",.name="Other",.summary="Done"};
-            ui_notif_replace(&note,1);
+            ht_need_t card=need("0000000b","b","Done?",false);
+            ui_needs_replace(&card,1,1);
             for (uint32_t t = 2000; t < 2000 + (uint32_t)al->steps * al->step_ms + 3000; t += 500) {
                 fake_ms = t; scene_take();
-                bool bell = false, line = false;
+                bool pill = false, line = false;
                 for (int i = 0; i < scene.count; i++) {
                     for (unsigned k = 0; k < al->steps; k++)
                         assert(scene.runs[i].sprite.cells != al->overlay->frames[al->overlay->loop[k]].cells);
                     assert(scene.runs[i].arc != 2);
-                    if (scene.runs[i].box.h == 32) { bell = true; assert(scene.runs[i].y == 400); }
+                    if (scene.runs[i].box.h == HT_NEEDS_PILL_H) { pill = true; assert(scene.runs[i].y == HT_NEEDS_PILL_Y); }
                     if (scene.runs[i].font == &ht_lv_inter_30.base && !strncmp(scene.runs[i].text, "Running firm", 12)) { line = true; assert(scene.runs[i].y == 334); }
                 }
-                assert(bell && line && action_enabled(A_INBOX));
+                assert(pill && line && action_enabled(A_INBOX));
             }
         }
-        cable_notif_t note={.agent_id="b",.name="Other",.summary="Done"};
+        ht_need_t card=need("0000000b","b","Done?",false);
         bool box = false, scene_run = false;
-        // A recap or no scene (idle): the bell keeps 400.
+        // A recap or no scene (idle): the pill keeps 384.
         reset(); ht_character_select(&character, HT_CHARACTER_FOCUS); strcpy(s.agents[0].engine, "claude");
-        ui_notif_replace(&note,1); fake_ms = 1200; scene_take();
+        ui_needs_replace(&card,1,1); fake_ms = 1200; scene_take();
         box = false;
-        for (int i = 0; i < scene.count; i++) if (scene.runs[i].box.h == 32) { box = true; assert(scene.runs[i].y == 400); }
+        for (int i = 0; i < scene.count; i++) if (scene.runs[i].box.h == HT_NEEDS_PILL_H) { box = true; assert(scene.runs[i].y == HT_NEEDS_PILL_Y); }
         assert(box && action_enabled(A_INBOX));
         s.agents[0].busy = true; strcpy(s.agents[0].tool, "Running firmware checks");
         // A footer control (carried text): the straight line at 334, no arc.
@@ -5990,22 +5962,23 @@ int main(int argc, char **argv) {
     // An open question on Focus: shown on the home face, in the recap's place, and nowhere else.
     reset(); ht_character_select(&character, HT_CHARACTER_FOCUS); strcpy(s.agents[0].engine, "claude");
     {
-        // The question on the face, and another agent's news so the bell is up — at the bottom, under
+        // The question on the face, and another agent's Needs you card so the pill is up — at the bottom, under
         // the question, where the microphone was.
         cable_notif_t asked[2]={{.question=true,.summary="Which database should the retry queue use?"},
                                 {.agent_id="b",.name="Website",.summary="The site is deployed."}};
         COPY(asked[0].agent_id, s.agents[0].id); COPY(asked[0].name, s.agents[0].name);
         s.tab_count=1; COPY(s.tabs[0].id,"tab-0"); COPY(s.tabs[0].name,"Daily life"); COPY(s.selected_tab,"tab-0");
-        ui_notif_replace(asked,2); scene_take(); portrait_focus(dir,"focus-question");
+        ht_need_t card=need("0000000b","b","Ship the site?",false);
+        ui_notif_replace(asked,2); ui_needs_replace(&card,1,1); scene_take(); portrait_focus(dir,"focus-question");
         assert(s.view == HOME && action_enabled(A_INBOX));
-        int last_text = 0, bell_top = HT_HEIGHT;
+        int last_text = 0, pill_top = HT_HEIGHT;
         for (int i = 0; i < scene.count; i++) {
             const ht_run_t *r = &scene.runs[i];
             if (r->font == &ht_lv_inter_30.base && r->text[0]) last_text = r->y + r->font->height;
-            if (r->box.h && r->box.fill == color(0x006fff) && r->y < bell_top) bell_top = r->y;
+            if (r->box.h && r->box.fill == ht_rgb(HT_NEEDS_ORANGE) && r->y < pill_top) pill_top = r->y;
         }
-        assert(last_text && bell_top < HT_HEIGHT && last_text <= bell_top);
-        tap(3000, 233, 416); assert(s.view == INBOX);
+        assert(last_text && pill_top < HT_HEIGHT && last_text <= pill_top);
+        tap(3000, 233, 416); assert(s.view == NEEDS);
         ui_notif_replace(asked,2); s.view = HOME; scene_take();
         bool shown = false;
         for (int i = 0; i < scene.count; i++) if (strstr(scene.runs[i].text, "retry queue")) shown = true;
@@ -6018,7 +5991,7 @@ int main(int argc, char **argv) {
     reset(); s.notice[0].question=true; s.notice_count=1; scene_take(); portrait(dir,"attention");
     tap(1000,233,375); assert(s.view==VOICE && starts==1);
     dispatch((action_t){.kind=A_VOICE_ABORT}); starts=0; scene_take();
-    tap(2700,233,420); assert(s.view==INBOX && !starts);
+    tap(2700,233,420); assert(s.view==VOICE && starts==1);   // no Needs you row: no pill, the face's own voice
     reset(); visit.available=true; scene_take(); portrait(dir,"return");
     tap(1000,233,409); assert(returns==1 && !starts); visit.available=false;
     reset(); COPY(s.agents[0].name,"A very long recipient name that still needs to be readable on a tiny circular display");
