@@ -2584,11 +2584,16 @@ static void test_card_who_icon_app(void)
     const ht_run_t *thirty[4];
     CHECK(runs_of(&mx_rg_30, thirty, 4) == 1);
 
-    // The row's `where` names the app.
-    pod_copy_str(R[0].where, sizeof R[0].where, "Cursor");
-    card_screen(1, 1, 0);
-    draw_card(NOW);
-    CHECK(text_at(&mx_rg_30, "Cursor", 398, 108) != NULL && find_rect(340, 104, 44, 44) != NULL);
+    // The host names the app beside its icon, whatever the row's `where` says: the daemon's "the app" for a card that
+    // names who asks (cli/src/cable/needs.ts), or another app.
+    static const char *const wheres[] = {"the app", "Cursor"};
+    for (int i = 0; i < 2; i++) {
+        pod_copy_str(R[0].where, sizeof R[0].where, wheres[i]);
+        card_screen(1, 1, 0);
+        draw_card(NOW);
+        CHECK(text_at(&mx_rg_30, "Orca", 398, 108) != NULL && find_rect(340, 104, 44, 44) != NULL);
+        CHECK(runs_of(&mx_rg_30, thirty, 4) == 1);
+    }
 
     // The row's own name and engine win.
     pod_copy_str(R[0].name, sizeof R[0].name, "fix-login");
@@ -2619,12 +2624,16 @@ static void test_card_who_icon_app(void)
     draw_card(NOW);
     CHECK(runs_of(&mx_rg_30, thirty, 4) == 0);
 
-    // A held agent with no host: no icon and no line.
+    // A held agent with no host: no icon, and no line; the row's `where`, when it names one, from x 340.
     a->host[0] = 0;
     pod_copy_str(R[0].agent, sizeof R[0].agent, "a1");
     card_screen(1, 1, 0);
     draw_card(NOW);
     CHECK(find_rect(340, 104, 44, 44) == NULL && runs_of(&mx_rg_30, thirty, 4) == 0);
+    pod_copy_str(R[0].where, sizeof R[0].where, "Cursor");
+    card_screen(1, 1, 0);
+    draw_card(NOW);
+    CHECK(find_rect(340, 104, 44, 44) == NULL && text_at(&mx_rg_30, "Cursor", 340, 108) != NULL);
 }
 
 // Decision 12: the Pro's 959 B and 48 lines. The busiest card keeps within the scene's runs at every scroll.
