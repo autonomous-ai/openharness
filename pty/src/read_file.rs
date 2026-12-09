@@ -557,6 +557,10 @@ mod tests {
     fn a_verbatim_path() {
         assert_eq!(verbatim(r"C:\Users\Đức\Temp\x"), r"\\?\C:\Users\Đức\Temp\x");
         assert_eq!(verbatim(r"\\srv\share\T\x"), r"\\?\UNC\srv\share\T\x");
+        // A TEMP already in a device or raw namespace is opened as it is given.
+        for path in [r"\\?\C:\Temp", r"\\?\UNC\srv\share\T", r"\\.\C:\Temp", r"\??\C:\Temp"] {
+            assert_eq!(verbatim(path), path);
+        }
     }
 
     #[test]
