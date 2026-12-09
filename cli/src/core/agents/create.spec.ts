@@ -12,6 +12,7 @@ import { windowsAfterExit } from '../../lib/windows/engineStart.js'
 import { buildEngineLaunchArgv, engineLaunchEnv, launchAttempts, namedAgentArgs, permissionModeFlags, refusePermissionFlagIfUnsupported, supportsFirstPrompt } from '../../lib/engineLaunch.js'
 import { setUpWithin } from '../../lib/setUpWithin.js'
 import { writeGridConfigDir } from '../../lib/gridConfigDir.js'
+import { publishGridConfigDir } from '../../lib/publishedGridConfig.js'
 import type { GridLaunchAnswer, GridLaunchRequest } from '../../lib/gridLaunchWire.js'
 import { engineHooks } from '../../engines/hooks.js'
 import { ENUMERATION_ATTEMPTS } from '../../engines/kit/nativeFiles.js'
@@ -432,6 +433,21 @@ describe('creating an agent', () => {
       expect(result).toMatchObject({ ok: false, unavailable: mode === 'write failed' ? 'native' : 'launch' })
       expect(createAndRegisterPane).not.toHaveBeenCalled()
     }
+  })
+
+  // Grok on a grid model borrows a link Windows cannot hold (#4938, #4945): it never runs there, so the person reads
+  // that, not a wait. No `unavailable`: a creation request holds an answer that names one, and tries it again for good.
+  it('refuses Grok on a grid model on Windows in plain words', async () => {
+    const launch = { current: () => true, environment: { HOME: root }, prepareHooks: async () => true, opencodeMajor: null, retain: () => true } as unknown as NativeLaunch
+    const run = setup({ native: async () => ({ ok: true, launch }),
+      publishConfig: (key, files, links, current) => publishGridConfigDir(key, files, links, current, 'win32'),
+      buildGridLaunch: async request => ({ ok: true, override: request.override, launch: { env: {}, args: [], webSearch: 'unsupported',
+        configDir: { envVar: 'GROK_HOME', files: [{ name: 'config.toml', content: 'model = "fixture"\n' }],
+          links: [{ name: 'sessions', target: '/fixture/grok/sessions' }] } } }),
+    })
+    expect(await run.create(request({ engine: 'grok', grid: { networkName: 'fixture' } }))).toEqual({ ok: false, error: 'GRID_CONFIG_FAILED',
+      detail: "could not write grok's grid configuration · Grok on a grid model does not run on Windows." })
+    expect(createAndRegisterPane).not.toHaveBeenCalled()
   })
 
   it('records the final harness-selected Codex home used by real native preparation', async () => {

@@ -50,7 +50,7 @@ import { projectsRoot } from '../../lib/projectFolder.js'
 import { NativeFiles } from '../../engines/kit/nativeFiles.js'
 import type { registry, RegisteredSession } from '../../lib/registry.js'
 import type { TerminalBackend } from '../../lib/terminalBackend.js'
-import { windowsLaunchRefusal } from '../../lib/windows/launch.js'
+import { WindowsLaunchRefused, windowsLaunchRefusal } from '../../lib/windows/launch.js'
 import { folderNotAnswering } from '../../lib/workspaceCheck.js'
 import { isWindowsHeldPane, windowsPaneLaunch } from '../../lib/windows/engineStart.js'
 import { tmuxTooOldForSessionEnv } from '../../lib/tmuxVersion.js'
@@ -309,7 +309,8 @@ export function createAgentCreator({
           const detail = `could not write ${engine}'s grid configuration · ${error instanceof Error ? error.message : error}`
           // A held publication's hold is fixed words (engines/kit/hookHeld.ts): it says what holds it.
           console.warn(`[agent] create ${engine} refused · could not write ${engine}'s grid configuration · ${error instanceof HookPreparationHeld ? error.hold : errorKind(error)}`)
-          return { ok: false, error: 'GRID_CONFIG_FAILED', detail, ...(native ? { unavailable: 'native' } : {}) }
+          // A launch Windows cannot make is refused, never held: no retry makes it (lib/windows/launch.ts).
+          return { ok: false, error: 'GRID_CONFIG_FAILED', detail, ...(native && !(error instanceof WindowsLaunchRefused) ? { unavailable: 'native' } : {}) }
         }
       }
       // Named in the log because the pane itself gives nothing away: the engine looks exactly like a

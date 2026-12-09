@@ -1,9 +1,9 @@
 import { execFileSync } from 'node:child_process'
 import { appendFile, mkdtemp, mkdir, readFile, rm, realpath, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, win32 } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { agentProject, aliasRepository, canonicalRepository, createAgentProjectReader, type AgentProject } from './agentProject.js'
+import { agentProject, aliasRepository, canonicalRepository, createAgentProjectReader, inspectAgentProject, type AgentProject } from './agentProject.js'
 import { createFolderCheck, type FolderAnswer } from './folderCheck.js'
 import { writeExecutable } from '../testing/executableFixture.js'
 
@@ -14,6 +14,13 @@ vi.mock('node:fs/promises', async (real) => {
   const counted = <Call extends (path: never, ...rest: never[]) => unknown>(call: Call) =>
     ((path: string, ...rest: never[]) => { asked.push(String(path)); return call(path as never, ...rest) }) as unknown as Call
   return { ...actual, realpath: counted(actual.realpath), stat: counted(actual.stat), readFile: counted(actual.readFile) }
+})
+
+/** A git that stands in for this computer's while set: Git for Windows' answers, on any computer. */
+const fakeGit = vi.hoisted(() => ({ path: null as string | null }))
+vi.mock('./gitOnPath.js', async (original) => {
+  const real = await original<typeof import('./gitOnPath.js')>()
+  return { ...real, gitPath: () => fakeGit.path === null ? real.gitPath() : Promise.resolve(fakeGit.path) }
 })
 
 const roots: string[] = []
@@ -318,6 +325,31 @@ describe('a folder on a computer that does not answer (Windows)', () => {
     expect(await reader.read(DEAD[0]!, 20_000)).toBe(read)
     expect(await reader.read(DEAD[1]!, 20_000)).toEqual({ name: 'p', cwd: DEAD[1], root: null, remote: null, branch: null })
     expect(lookup).toHaveBeenCalledTimes(1)
+  })
+})
+
+// Git for Windows prints `--path-format=absolute` paths with forward slashes (`C:/repo`), while Node's own paths there
+// are `C:\repo`: as text the main checkout was never its own root, so every checkout was a worktree, and the root the
+// apps compare with the agent's folder never matched it (Windows 11, #4938).
+describe.skipIf(process.platform === 'win32')('git\'s paths on Windows (#4938)', () => {
+  afterEach(() => { fakeGit.path = null })
+  /** Reads `cwd` (a real checkout here) with a git answering rev-parse with these lines, as Git for Windows does. */
+  async function readAs(lines: string[]): Promise<AgentProject> {
+    const cwd = await mkdtemp(join(tmpdir(), 'harness-project-win32-')); roots.push(cwd)
+    await mkdir(join(cwd, '.git'))
+    fakeGit.path = join(cwd, 'git')
+    writeExecutable(fakeGit.path, `#!/bin/sh\n[ "$3" = rev-parse ] || exit 1\nprintf '%s\\n' ${lines.map(line => `'${line}'`).join(' ')}\n`)
+    return inspectAgentProject(cwd, win32)
+  }
+  it('reads the main checkout as itself, at its root in Windows\' form', async () => {
+    const project = await readAs(['C:/Users/me/repo', 'C:/Users/me/repo/.git', 'main'])
+    expect(project).toMatchObject({ name: 'repo', root: 'C:\\Users\\me\\repo', branch: 'main' })
+    expect(project).not.toHaveProperty('worktree')
+  })
+  it('still reads a linked worktree as one, named for its repository', async () => {
+    // A linked worktree's common directory is the main checkout's `.git` (raw rev-parse on Windows 11).
+    expect(await readAs(['C:/Users/me/repo-wt', 'C:/Users/me/repo/.git', 'wt']))
+      .toMatchObject({ name: 'repo', root: 'C:\\Users\\me\\repo-wt', branch: 'wt', worktree: true })
   })
 })
 
