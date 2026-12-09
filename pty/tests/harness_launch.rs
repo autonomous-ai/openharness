@@ -1,10 +1,14 @@
 //! The real `harness-launch` binary. It starts the CLI the pointers name, with the arguments after `--` and from the
 //! install's root, and exits without waiting for it. A broken install exits 3 and says why in launch.log; a command
 //! line without `--` exits 2.
+#[cfg(windows)]
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
+
+mod common;
 
 const LAUNCH: &str = env!("CARGO_BIN_EXE_harness-launch");
 
@@ -89,16 +93,6 @@ fn starts_the_cli_with_its_arguments_from_the_root_and_returns_at_once() {
     assert!(log.lines().all(|line| line.contains("refuses a breakaway")), "{log}");
 }
 
-/// The computer's own Windows folder, as Windows keeps it.
-#[cfg(windows)]
-fn windows_folder() -> String {
-    use windows_sys::Win32::System::SystemInformation::GetSystemWindowsDirectoryW;
-    let mut folder = vec![0u16; 32 * 1024];
-    let len = unsafe { GetSystemWindowsDirectoryW(folder.as_mut_ptr(), folder.len() as u32) } as usize;
-    assert!(len > 0 && len < folder.len(), "{}", std::io::Error::last_os_error());
-    String::from_utf16(&folder[..len]).unwrap()
-}
-
 /// harness-launch.exe gives node the computer's own Windows folder: `SystemRoot`, `windir` and its drive as
 /// `SystemDrive`, each once, whatever its caller's environment says of them.
 #[cfg(windows)]
@@ -130,9 +124,38 @@ require('node:fs').writeFileSync(process.env.HARNESS_LAUNCH_TEST_OUT, JSON.strin
         .unwrap();
     assert!(status.success(), "{status:?}");
     let report = report(&out);
-    let folder = windows_folder();
+    let folder = common::windows_folder();
     assert_eq!(report["values"], serde_json::json!([folder, &folder[..2], folder]));
     assert_eq!(report["given"], 3);
+}
+
+/// harness-launch.exe gives node one `SystemRoot`, `windir` and `SystemDrive`, the computer's own, and no
+/// `NODE_OPTIONS`, whatever copies of those names, in any case, its caller's environment holds.
+#[cfg(windows)]
+#[test]
+fn node_gets_each_name_once_whatever_copies_the_caller_gives() {
+    let Some(node) = node() else {
+        assert!(std::env::var_os("CI").is_none(), "no node on PATH, and CI is set: the runner must have one");
+        eprintln!("skipped: no node on PATH");
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    install(root, &node);
+    fs::write(root.join("cli").join("1.2.3").join("cli.js"), common::COPIES_CLI_JS).unwrap();
+    let (out, preload, ran) = (root.join("out.json"), root.join("preload.cjs"), root.join("preloaded"));
+    fs::write(&preload, format!("require('node:fs').writeFileSync({}, '')\n", serde_json::json!(ran.to_str().unwrap()))).unwrap();
+    let require = OsString::from(format!("--require={}", preload.display()));
+    let (one, two) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (one, two) = (one.path().as_os_str(), two.path().as_os_str());
+    let environment = common::environment_with(
+        &[("HARNESS_TEST_REPORT", out.as_os_str()), ("SYSTEMROOT", one), ("WINDIR", one), ("systemdrive", one), ("NODE_OPTIONS", &require)],
+        &[("SystemRoot", two), ("windir", two), ("SystemDrive", two), ("node_options", &require)],
+    );
+    let args = [OsStr::new("--root"), root.as_os_str(), OsStr::new("--"), OsStr::new("version")];
+    assert_eq!(common::run_with_environment(Path::new(LAUNCH), &args, &environment), 0);
+    assert_eq!(report(&out), common::each_name_once());
+    assert!(!ran.exists(), "the preload NODE_OPTIONS named ran");
 }
 
 /// harness-launch starts node without Node's own start settings (`NODE_START_VARIABLES`), as harness.exe does, in
