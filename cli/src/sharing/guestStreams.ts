@@ -8,10 +8,11 @@
  * a request id tagged per guest; a frame or keystroke reaches the core only for a stream that guest opened here; and
  * each answer goes back by the stream it names, or, for an open's or a capability's answer, by its tagged request id.
  */
+import { deflateSync } from 'node:zlib'
 import { AgentClientError } from '../agentClient/daemon.js'
 import type { ControlEnd } from './controlHistory.js'
 import type { ShareToolLink, ToolLinkHandlers } from './toolLink.js'
-import { decodeTerminalLocal, TerminalBinaryKind } from '../lib/terminalBinary.js'
+import { decodeTerminalLocal, encodeTerminalLocal, TerminalBinaryKind, type TerminalBinaryClear } from '../lib/terminalBinary.js'
 import { clientDescriptorFrom } from '../lib/terminalStreamManager.js'
 
 type Payload = Record<string, unknown>
@@ -34,6 +35,8 @@ const SMALL_MAX = 0xffff
 const REQUEST_ID_MAX = 128
 /** The encodings the core knows (terminalStreamManager.ts `capabilities`). */
 const ENCODINGS = ['zlib', 'none']
+/** The output the core deflates for a client that asked: larger than this (terminalStreamManager.ts `encoded`). */
+const DEFLATE_ABOVE = 1024
 /** The client name the core takes (terminalStreamManager.ts `CLIENT_NAME_MAX`). */
 const NAME_MAX = 64
 /** A guest whose name is nothing once cleaned, as the owner names an observer with none (owner.ts `receive`). */
@@ -59,6 +62,20 @@ function shownToGuest(payload: Payload): Payload {
   return shown
 }
 
+/**
+ * A frame of output as the core encodes it for a client elsewhere that asked for zlib (terminalStreamManager.ts
+ * `encoded`): output and keyframes over 1 KiB, deflated at level 1 when that makes them smaller. The core never deflates
+ * on a connection of this computer's, Share's tool connection included, so a write guest's output crossed the relay
+ * whole: a busy pane (`yes | head -c 5000000`) sent the guest 7.57 MB where the read path sent 63 KB, and source text
+ * 2.12 MB where it sent 0.88 MB (#5035 review, measured through the real daemon, relay and backend).
+ */
+function deflated(frame: TerminalBinaryClear, bytes: Uint8Array): Uint8Array {
+  if ((frame.kind !== TerminalBinaryKind.output && frame.kind !== TerminalBinaryKind.keyframe) || frame.compressed
+    || frame.bytes.length <= DEFLATE_ABOVE) return bytes
+  const smaller = deflateSync(frame.bytes, { level: 1 })
+  return smaller.length < frame.bytes.length ? encodeTerminalLocal({ ...frame, compressed: true, bytes: smaller })! : bytes
+}
+
 /** What a guest may send about a stream it opened here, each rebuilt from the typed, bounded fields the core reads (the
  *  core logs some of them, a resync's `attempt`), or null when one it needs is missing or out of bounds. Anything else
  *  of a guest's never reaches the core. */
@@ -76,8 +93,9 @@ const ON_STREAM = new Map<string, (payload: Payload) => Payload | null>([
 /** A guest with a frame on the connection. `reopening`: its controlling stream was closed by its own open, which is
  *  still on its way, so whether it still holds control waits for that open's answer. */
 interface Guest { tag: string; held: boolean; reopening: boolean }
-interface Request { connId: string; requestId: unknown; open: boolean }
-interface Stream { connId: string; controls: boolean }
+/** `zlib`: the guest asked for its output deflated (`output`). */
+interface Request { connId: string; requestId: unknown; open: boolean; zlib: boolean }
+interface Stream { connId: string; controls: boolean; zlib: boolean }
 
 export class GuestStreams {
   private readonly guests = new Map<string, Guest>()
@@ -169,18 +187,19 @@ export class GuestStreams {
       ...(open ? { cols: whole(payload.cols, 1, SMALL_MAX), rows: whole(payload.rows, 1, SMALL_MAX) } : {}) })
     // A request the core could not take reaches nothing, as a frame on a stream (`frame`).
     if (!asked || !((typeof requestId === 'string' && requestId.length <= REQUEST_ID_MAX) || Number.isFinite(requestId))) return
+    const listed = Array.isArray(payload.compression) ? payload.compression as unknown[] : []
+    const compression = ENCODINGS.filter((encoding) => listed.includes(encoding))
     const tagged = `${this.guestOf(connId).tag}:${String(requestId)}`
-    const request: Request = { connId, requestId, open }
+    const request: Request = { connId, requestId, open, zlib: compression.includes('zlib') }
     this.requests.set(tagged, request)
     const link = await this.link().catch(() => null)
     // Cut off while the connection opened (closeGuest, stop), or asked again under the same id: nothing goes.
     if (this.requests.get(tagged) !== request) { this.idle(); return }
     if (!link) { this.fail(tagged, request); return }
     if (!open) { link.send(type, { ...asked, requestId: tagged }); return }
-    const compression = Array.isArray(payload.compression) ? payload.compression as unknown[] : []
     // Nothing else of the guest's open goes: not its agent, nor `watch`, nor a view or a client of its choosing.
     link.send(type, {
-      ...asked, compression: ENCODINGS.filter((encoding) => compression.includes(encoding)),
+      ...asked, compression,
       requestId: tagged, agentId: guest.agentId, takeover, viewId: connId,
       // Cleaned as the core cleans it: a name the core refuses would have it name the owner's own computer as the taker.
       client: clientDescriptorFrom({ kind: 'guest', name: guest.name.slice(0, NAME_MAX) }) ?? UNNAMED,
@@ -237,7 +256,7 @@ export class GuestStreams {
     }
     this.requests.delete(tagged)
     if (type === 'terminal_ready') {
-      this.streams.set(String(payload.streamId), { connId: request.connId, controls: payload.readOnly !== true })
+      this.streams.set(String(payload.streamId), { connId: request.connId, controls: payload.readOnly !== true, zlib: request.zlib })
       this.deps.measure('write_stream_opened')
     }
     this.deps.toGuest(request.connId, type, { ...shownToGuest(payload), requestId: request.requestId })
@@ -273,9 +292,12 @@ export class GuestStreams {
   }
 
   private output(bytes: Uint8Array): void {
-    const stream = this.streams.get(decodeTerminalLocal(bytes)?.streamId ?? '')
-    if (stream) this.deps.toGuest(stream.connId, 'observer_binary', {
-      bytes: Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64'),
+    const frame = decodeTerminalLocal(bytes)
+    const stream = this.streams.get(frame?.streamId ?? '')
+    if (!stream) return
+    const shown = stream.zlib ? deflated(frame!, bytes) : bytes
+    this.deps.toGuest(stream.connId, 'observer_binary', {
+      bytes: Buffer.from(shown.buffer, shown.byteOffset, shown.byteLength).toString('base64'),
     })
   }
 
