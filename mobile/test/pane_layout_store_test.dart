@@ -43,11 +43,11 @@ void main() {
           null,
           {'machineId': 'studio', 'agentId': 'one'},
           {'machineId': 'studio', 'agentId': 'one'},
-          for (var i = 0; i < 15; i++)
+          for (var i = 0; i < 25; i++)
             {'machineId': 'studio', 'agentId': 'agent-$i'},
         ]);
       final layout = await PaneLayoutStore(storage: storage).load();
-      expect(layout, hasLength(PaneLayoutStore.maxPanes));
+      expect(layout, hasLength(20));
       expect(layout.map((p) => p.agentId).toSet(), hasLength(layout.length));
       expect(layout.first.agentId, 'one');
     },
