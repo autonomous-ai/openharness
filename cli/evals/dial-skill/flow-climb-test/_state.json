@@ -844,5 +844,6 @@
   ],
   "climb": {
     "hooks": "evals/dial-skill/flow-climb-test/hooks"
-  }
+  },
+  "harness_sha": "b949fd674b2363a99b4f92c3810c16e7bb917080e02181cf8302bd48eab039e6"
 }
