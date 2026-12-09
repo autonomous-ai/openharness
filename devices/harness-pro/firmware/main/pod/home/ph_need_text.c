@@ -62,10 +62,10 @@ int ph_need_layout(const char *t, ht_need_line_t *out, int max)
 }
 
 void ph_need_letter(ht_scene_t *s, int top, int window, const char *text, const ht_need_line_t *lines, int n, int scroll,
-                    bool offline)
+                    bool offline, bool full)
 {
     const uint16_t paper = C(offline ? PH_LETTER_OFF : PH_LETTER), ink = C(offline ? PH_LETTER_OFF_INK : PH_LETTER_INK);
-    const int wh = n * PITCH < window ? n * PITCH : window, wtop = top + PAD_Y, wbot = wtop + wh;
+    const int wh = full || n * PITCH >= window ? window : n * PITCH, wtop = top + PAD_Y, wbot = wtop + wh;
     const int end = ht_needs_scroll_end(n, window);
     if (scroll > end) scroll = end;
     if (scroll < 0) scroll = 0;

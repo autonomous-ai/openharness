@@ -141,7 +141,7 @@ static void letter(int top, int window, int n, int scroll, bool offline)
 {
     memset(&S, 0, sizeof S);
     ht_scene_clear(&S, ht_rgb(GROUND));
-    ph_need_letter(&S, top, window, lines_text, LL, n, scroll, offline);
+    ph_need_letter(&S, top, window, lines_text, LL, n, scroll, offline, false);
 }
 static int count_kind(int kind)
 {
@@ -732,7 +732,7 @@ static void draw_needs_page(uint32_t now)
     F.scene = &S;
     ph_needs_page(&F, &N, &M, now);
 }
-static const char *const INBOX_Q = "Two tests still fail on Windows. Skip them for now?";
+static const char *const INBOX_Q = "Skip the Windows tests for now?";
 // R[0] api-review (Codex, Reply and Clarify) in `app` at `where`, 4 minutes old when its frame came at 1000 ms; R[1] a
 // second page. The apps frame names vscode "VS Code" and orca "Orca". The nav is the Needs mode's: no Pets card up.
 static void inbox_rows(const char *app, const char *where)
@@ -840,7 +840,7 @@ static void full_letter_scrolls_past_8_lines(void)
     CHECK(ht_need_texts_sync(&M.texts, &M.needs, true, 2000, ask) == 2 && ht_need_texts_land(&M.texts, "n1", LONG_TEXT));
     draw_needs_page(1000);
     const int n = ph_need_layout(LONG_TEXT, L, 48);
-    CHECK(n > 8 && M.needs_lines == n && texts_of(&ph_rg_36) == 8);
+    CHECK(n > 8 && M.needs_lines == n && texts_of(&ph_rg_36) >= 8);   // the window's 8, and the 9th when 4 px of it are in
     CHECK(paper()->y == 100 && paper()->pro_height == LETTER_FOOT - 100 && fade(false) && !fade(true));
     M.needs.row[0].scroll = 9999;   // dragged to its end (the letter clamps it)
     draw_needs_page(1000);

@@ -1,0 +1,88 @@
+// The Needs mode's Inbox page (spec "The Inbox pages", mockup v7): v5's header row over the Needs you card's body, its
+// letter full size (D2); and the sent check that follows a Reply or a Talk send (D18).
+#include <stdio.h>
+#include <string.h>
+
+#include "pod/app_icons.h"
+#include "pod/home/ph.h"
+#include "pod/pod_pet.h"
+#include "pro_canvas.h"
+
+#define C(rgb) ht_rgb(rgb)
+enum { AV_X = 28, AV_Y = 20, AV = 72, RIM = 3, LOGO = 44, NAME_X = 118, NAME_CY = 38, HEAD_END = 692, LINE_CY = 76, ICON = 26,
+       ICON_GAP = 10, SENT_X = 280, SENT = 160, CHECK = 90 };
+// v7's colours: the rim (--o), the circle (--surf2), the name (--ink) and the second line (--ink2).
+enum { RIM_RGB = 0xFF9F1C, AV_FILL = 0x2C2C2E, NAME_RGB = 0xFFFFFF, LINE_RGB = 0x8E8E93 };
+
+// The pet's asking face, still (the page has no beat), centred in the circle's square at 1x: the asking arts go no smaller,
+// and their ink stays inside the rim (Claude's raised hand reaches 2 px into it). No pet: the engine's logo, else ">_".
+static void avatar(ht_scene_t *s, const char *engine)
+{
+    const int cx = AV_X + AV / 2, cy = AV_Y + AV / 2;
+    ht_pro_rect_aa(s, AV_X - RIM, AV_Y - RIM, AV + 2 * RIM, AV + 2 * RIM, AV / 2 + RIM, C(RIM_RGB));
+    ht_pro_rect_aa(s, AV_X, AV_Y, AV, AV, AV / 2, C(AV_FILL));
+    if (pod_pet_for(engine)) {
+        pod_pet_draw_flat(s, AV_X, AV_Y, AV, engine, POD_SCENE_ASK, 0, 0, AV_FILL, 8);
+        return;
+    }
+    if (pod_logo_draw(s, cx - LOGO / 2, cy - LOGO / 2, LOGO, engine)) return;
+    const int w = ht_pro_width(&ph_mono_26, ">_");
+    ph_text(s, cx - w / 2, cy, w + 2, &ph_mono_26, PH_ROOM_INK, ">_");
+}
+
+// "app · place · age" (D15): the app's name when the apps frame gives one, the place unless it repeats it, the age
+// counted on from the frame's arrival; an empty part and its " · " left out. Returns whether the app is named.
+static bool where_line(char *out, size_t cap, const pod_model_t *m, const ht_need_t *row, uint32_t now_ms)
+{
+    const char *app = pod_model_app_name(m, row->app);
+    const bool named = app && app[0];
+    char age[16];
+    pod_fmt_age(age, sizeof age, row->age_s + (now_ms - row->got_ms) / 1000u);
+    const char *part[3] = { named ? app : "", named && !strcmp(row->where, app) ? "" : row->where, age };
+    size_t len = 0;
+    out[0] = 0;
+    for (int i = 0; i < 3 && len < cap; i++)
+        if (part[i][0]) len += (size_t)snprintf(out + len, cap - len, "%s%s", len ? " \xc2\xb7 " : "", part[i]);
+    return named;
+}
+
+void ph_needs_page(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uint32_t now_ms)
+{
+    const pod_card_t *c = &nav->card;
+    if (c->replying) {
+        ph_talk_scene(f, c->reply_engine, c->reply_name, c->reply_sending, c->reply_ms, now_ms);
+        return;
+    }
+    ht_scene_t *s = f->scene;
+    s->background = C(PH_AGENT_BG);
+    const ht_need_t *row = ht_needs_page(&m->needs);
+    if (row) {
+        const char *who, *engine;
+        pod_model_need_who(m, row, &who, &engine);
+        avatar(s, engine);
+        char name[64];
+        ph_fit(name, sizeof name, who, &ph_sb_32, HEAD_END - NAME_X);
+        ph_text(s, NAME_X, NAME_CY, ht_pro_width(&ph_sb_32, name) + 2, &ph_sb_32, NAME_RGB, name);
+
+        char line[sizeof row->where + 64], fitted[sizeof line + 4];
+        const pod_app_style_t *style = where_line(line, sizeof line, m, row, now_ms) ? pod_app_style(row->app) : NULL;
+        int x = NAME_X;
+        if (style && style->icon26) {
+            const pod_app_icon_t *icon = style->icon26;
+            const ht_pro_bitmap_t b = { icon->rgb565, icon->alpha, icon->size, icon->size, 0, NULL };
+            ht_pro_image(s, x, LINE_CY - ICON / 2, &b);
+            x += ICON + ICON_GAP;
+        }
+        ph_fit(fitted, sizeof fitted, line, &ph_rg_24, HEAD_END - x);
+        ph_text(s, x, LINE_CY, ht_pro_width(&ph_rg_24, fitted) + 2, &ph_rg_24, LINE_RGB, fitted);
+    }
+    ph_need_body(f, m, true);
+}
+
+void ph_needs_sent(pod_out_frame_t *f)
+{
+    ht_scene_t *s = f->scene;
+    s->background = C(PH_AGENT_BG);
+    ht_pro_rect_aa(s, SENT_X, SENT_X, SENT, SENT, SENT / 2, C(0xFFFFFF));
+    ph_check(s, SENT_X + SENT / 2, SENT_X + SENT / 2, CHECK, 0x000000);
+}

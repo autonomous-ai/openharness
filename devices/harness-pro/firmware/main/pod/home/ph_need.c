@@ -15,8 +15,7 @@ enum { TOP = 100, LETTER_X = 40, LETTER_W = 640, LETTER_PAD = 28, NAME_X = 130, 
 typedef struct { unsigned rim, fill, ink; int edge; } button_t;
 static const button_t REPLY = { 0x3EE05B, 0x1D3320, 0x3EE05B, 3 }, CLARIFY = { PH_BORDER, PH_RAISED, PH_INK, 2 };
 
-// t on one line within w px of f, cut with an ellipsis right after the last kept word.
-static void fit(char *out, size_t cap, const char *t, const ht_pro_font_t *f, int w)
+void ph_fit(char *out, size_t cap, const char *t, const ht_pro_font_t *f, int w)
 {
     snprintf(out, cap, "%s", t);
     for (char *c = out; *c; c++) if (*c == '\n' || *c == '\r' || *c == '\t') *c = ' ';
@@ -82,6 +81,48 @@ static int page_text(pod_model_t *m, const ht_need_t *row, const char **text, co
     return ph_need_layout(row->text, laid, HT_NEEDS_TEXT_LINES);
 }
 
+void ph_need_body(pod_out_frame_t *f, pod_model_t *m, bool full)
+{
+    ht_scene_t *s = f->scene;
+    const ht_needs_t *n = &m->needs;
+    const ht_need_t *row = ht_needs_page(n);
+    m->needs_lines = 0;
+    if (!row) return;
+    // The letter before all that sits within 18 px of it: its covers would paint over them.
+    const bool said = !strcmp(n->line_id, row->id);
+    const int top = said ? TOP + HT_NEEDS_PITCH : TOP, window = said ? HT_NEEDS_WINDOW_LINE : HT_NEEDS_WINDOW;
+    const char *text;
+    const ht_need_line_t *lines;
+    const int count = page_text(m, row, &text, &lines);
+    const int wh = full || count * HT_NEEDS_PITCH >= window ? window : count * HT_NEEDS_PITCH;
+    m->needs_lines = (uint8_t)count;
+    ph_need_letter(s, top, window, text, lines, count, row->scroll, !m->linked, full);
+    pod_hit_add_id(f, LETTER_X, top, LETTER_W, wh + 2 * LETTER_PAD, POD_A_NEED_OPEN, n->index, row->id);
+    if (said) {
+        char line[sizeof n->line + 4];
+        ph_fit(line, sizeof line, n->line, &ph_sb_26, LINE_W);
+        centre(s, POD_W / 2, TOP + HT_NEEDS_PITCH / 2, &ph_sb_26, PH_ROOM_INK, line);
+    }
+    if (n->total >= 2) {
+        char kn[16];
+        snprintf(kn, sizeof kn, "%d/%d", n->index + 1, n->total);
+        centre(s, POD_W / 2, KN_Y + KN_H / 2, &ph_sb_26, PH_ROOM_MUTED, kn);
+    }
+    const bool on = m->linked && !n->sending[0], voice = row->act & HT_NEED_VOICE, clarify = row->act & HT_NEED_CLARIFY;
+    if (voice) button(f, clarify ? BTN_LEFT : BTN_ALONE, &REPLY, strcmp(n->again, row->id) ? "Reply" : "Again", on, POD_A_NEED_REPLY, n);
+    if (clarify) {
+        const bool sending = n->sending_kind == HT_NEED_CLARIFY && !strcmp(n->sending, row->id);
+        button(f, BTN_RIGHT, &CLARIFY, sending ? "Sending" : "Clarify", on, POD_A_NEED_CLARIFY, n);
+    }
+    if (!row->act && (row->kind == HT_NEED_PANE || row->where[0])) {   // a proceeding card has nowhere to answer (A2)
+        char where[sizeof row->where + 16], label[sizeof where + 4];
+        if (row->kind == HT_NEED_PANE) snprintf(where, sizeof where, "Tap to open");
+        else snprintf(where, sizeof where, "Answer in %s", row->where);
+        ph_fit(label, sizeof label, where, &ph_sb_32, LINE_W);
+        centre(s, POD_W / 2, BTN_Y + BTN_H / 2, &ph_sb_32, PH_ROOM_MUTED, label);
+    }
+}
+
 void ph_view_need(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uint32_t now_ms)
 {
     const pod_card_t *c = &nav->card;
@@ -93,51 +134,18 @@ void ph_view_need(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uint
     s->background = C(PH_AGENT_BG);   // black, as the agent room (#4949); the letter's covers paint this beyond its edges
     const ht_needs_t *n = &m->needs;
     const ht_need_t *row = ht_needs_page(n);
-    m->needs_lines = 0;
     aside_mark(s);
     if (row) {
         char name[64];
         const char *who, *engine;
         pod_model_need_who(m, row, &who, &engine);   // as Notices and Home name it
-        fit(name, sizeof name, who, &ph_sb_32, NAME_W - LOGO - LOGO_GAP);
+        ph_fit(name, sizeof name, who, &ph_sb_32, NAME_W - LOGO - LOGO_GAP);
         const int nw = ht_pro_width(&ph_sb_32, name), x = POD_W / 2 - (LOGO + LOGO_GAP + nw) / 2;
         ph_engine_logo(s, x, NAME_Y + (NAME_H - LOGO) / 2, LOGO, engine, PH_AGENT_BG);
         ph_text(s, x + LOGO + LOGO_GAP, NAME_Y + NAME_H / 2, nw + 2, &ph_sb_32, PH_ROOM_INK, name);
-
-        // The letter before all that sits within 18 px of it: its covers would paint over them.
-        const bool said = !strcmp(n->line_id, row->id);
-        const int top = said ? TOP + HT_NEEDS_PITCH : TOP, window = said ? HT_NEEDS_WINDOW_LINE : HT_NEEDS_WINDOW;
-        const char *text;
-        const ht_need_line_t *lines;
-        const int count = page_text(m, row, &text, &lines), wh = count * HT_NEEDS_PITCH < window ? count * HT_NEEDS_PITCH : window;
-        m->needs_lines = (uint8_t)count;
-        ph_need_letter(s, top, window, text, lines, count, row->scroll, !m->linked);
-        pod_hit_add_id(f, LETTER_X, top, LETTER_W, wh + 2 * LETTER_PAD, POD_A_NEED_OPEN, n->index, row->id);
         pod_hit_add_id(f, NAME_X, NAME_Y, NAME_W, NAME_H, POD_A_NEED_OPEN, n->index, row->id);
-        if (said) {
-            char line[sizeof n->line + 4];
-            fit(line, sizeof line, n->line, &ph_sb_26, LINE_W);
-            centre(s, POD_W / 2, TOP + HT_NEEDS_PITCH / 2, &ph_sb_26, PH_ROOM_INK, line);
-        }
-        if (n->total >= 2) {
-            char kn[16];
-            snprintf(kn, sizeof kn, "%d/%d", n->index + 1, n->total);
-            centre(s, POD_W / 2, KN_Y + KN_H / 2, &ph_sb_26, PH_ROOM_MUTED, kn);
-        }
-        const bool on = m->linked && !n->sending[0], voice = row->act & HT_NEED_VOICE, clarify = row->act & HT_NEED_CLARIFY;
-        if (voice) button(f, clarify ? BTN_LEFT : BTN_ALONE, &REPLY, strcmp(n->again, row->id) ? "Reply" : "Again", on, POD_A_NEED_REPLY, n);
-        if (clarify) {
-            const bool sending = n->sending_kind == HT_NEED_CLARIFY && !strcmp(n->sending, row->id);
-            button(f, BTN_RIGHT, &CLARIFY, sending ? "Sending" : "Clarify", on, POD_A_NEED_CLARIFY, n);
-        }
-        if (!row->act && (row->kind == HT_NEED_PANE || row->where[0])) {   // a proceeding card has nowhere to answer (A2)
-            char where[sizeof row->where + 16], label[sizeof where + 4];
-            if (row->kind == HT_NEED_PANE) snprintf(where, sizeof where, "Tap to open");
-            else snprintf(where, sizeof where, "Answer in %s", row->where);
-            fit(label, sizeof label, where, &ph_sb_32, LINE_W);
-            centre(s, POD_W / 2, BTN_Y + BTN_H / 2, &ph_sb_32, PH_ROOM_MUTED, label);
-        }
     }
+    ph_need_body(f, m, false);
     pod_hit_add(f, X_X, NAME_Y, X_W, X_H, POD_A_NEED_ASIDE, 0);   // last: hits are scanned last to first, so ✕ always wins
 }
 

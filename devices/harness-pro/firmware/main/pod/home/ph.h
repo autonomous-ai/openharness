@@ -142,11 +142,12 @@ enum { PH_LETTER_OFF = 0xD9D3C9, PH_LETTER_OFF_INK = 0x6D665C };   // the letter
 // 127 B (a run's text), no leading space. At most `max` lines; the rest is dropped. Returns the count.
 int ph_need_layout(const char *text, ht_need_line_t *out, int max);
 // The letter at y `top` (100, or 146 under the daemon's line) whose text window is `window` px (HT_NEEDS_WINDOW or
-// HT_NEEDS_WINDOW_LINE), its height min(n * 46, window) + 56, scrolled `scroll` px (clamped here): the rect, the lines
-// that meet the window, the cover rects (letter colour over the 28 px padding bands, the scene's ground 18 px beyond the
-// letter's top and bottom, all x 74..646 so the corners stay round), then the fades. Draw it before what sits within
-// 18 px above or below it.
-void ph_need_letter(ht_scene_t *, int top, int window, const char *text, const ht_need_line_t *lines, int n, int scroll, bool offline);
+// HT_NEEDS_WINDOW_LINE), its height min(n * 46, window) + 56 (`full`: window + 56, whatever n, the Inbox page's, D2),
+// scrolled `scroll` px (clamped here): the rect, the lines that meet the window, the cover rects (letter colour over the
+// 28 px padding bands, the scene's ground 18 px beyond the letter's top and bottom, all x 74..646 so the corners stay
+// round), then the fades. Draw it before what sits within 18 px above or below it.
+void ph_need_letter(ht_scene_t *, int top, int window, const char *text, const ht_need_line_t *lines, int n, int scroll, bool offline,
+                    bool full);
 
 // ---- The Needs you card screen (ph_need.c) ----
 // Drawn by ph_render instead of the top frame while nav->card.up (mockup v3, frame 1). The page's row: its 44 px engine
@@ -161,6 +162,24 @@ void ph_need_letter(ht_scene_t *, int top, int window, const char *text, const h
 // ph_talk_scene for the kept engine and name alone.
 void ph_view_need(pod_out_frame_t *, const pod_nav_t *, pod_model_t *, uint32_t now_ms);
 uint32_t ph_need_next_ms(const pod_nav_t *, const pod_model_t *, uint32_t now_ms);   // the scene's while replying, else 60000
+// The card's body for the page's row, all of the above from the daemon's line down (none: nothing, needs_lines 0); `full`: the letter
+// is the whole window (ph_need_letter's). Hits: the letter, then the buttons. The card screen and the Inbox page draw it.
+void ph_need_body(pod_out_frame_t *, pod_model_t *, bool full);
+// t on one line within w px of f (control characters as spaces), cut with an ellipsis right after the last kept letter or word.
+void ph_fit(char *out, size_t cap, const char *t, const ht_pro_font_t *f, int w);
+
+// ---- The Needs mode's Inbox page (ph_needs_page.c): something waits ----
+enum { PH_NEEDS_SENT_MS = 900 };   // how long the sent check holds after a Reply or a Talk send (D18)
+// The page's row on black (PH_AGENT_BG), spec "The Inbox pages", mockup v7's head: its pet's asking face (a still frame) on a 72 px
+// #2c2c2e circle at (28, 20) with a 3 px #ff9f1c rim (no pet: its 44 px logo, else ">_"); its name (pod_model_need_who) in ph_sb_32 white
+// from x 118 centred on y 38, cut with an ellipsis before x 692; on y 60..92 the app's 26 px icon (pod_app_style) at x 118, then
+// "app · place · age" in ph_rg_24 #8e8e93, 10 px after it: the app's name (pod_model_app_name; no name: no app and no icon), the row's
+// `where` unless it is the app's name, and pod_fmt_age(age_s + (now - got_ms) / 1000), an empty part with its " · " left out. Then
+// ph_need_body, full. No ✕, mic or Talk button; no hit but the body's. While card.replying: ph_talk_scene alone, as ph_view_need.
+void ph_needs_page(pod_out_frame_t *, const pod_nav_t *, pod_model_t *, uint32_t now_ms);
+// The sent check (v7's sentMark) alone on black: a white circle 160 px across at (280, 280) and ph_check's black check 90 px across in
+// its middle. No hits.
+void ph_needs_sent(pod_out_frame_t *);
 
 // ---- The Needs mode's calm screen (ph_needs_calm.c): nothing waits ----
 // The date's face (cut to "Wed 9 Dec"'s characters) and Orbit's count (digits); gen_fonts.py bakes them (D16).
