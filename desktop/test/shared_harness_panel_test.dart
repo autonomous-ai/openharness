@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:desktop_drop/desktop_drop.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -17,12 +18,19 @@ import 'package:harness/terminal/terminal_session.dart';
 import 'package:harness/terminal/terminal_binary.dart';
 import 'package:harness/widgets/terminal_panel.dart';
 
+import 'keymap_host_test.dart' show key;
 import 'support/loopback_websocket.dart';
 import 'support/real_fonts.dart';
 
+final _png = base64Decode(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+);
+
 /// The guest's own daemon, as a shared pane reaches it: it answers each
 /// connection's `connected` with that connection's [readOnly], hands each open
-/// a stream, and keeps every frame the pane sends.
+/// a stream, and keeps every frame the pane sends. It takes an image or file
+/// upload as the owner's machine does: accepted, each chunk confirmed, then
+/// pasted.
 class _GuestDaemon {
   _GuestDaemon({required this.readOnly});
 
@@ -42,6 +50,7 @@ class _GuestDaemon {
   final frames = <({int connection, String type, Map payload})>[];
   final binary = <({int connection, List<int> bytes})>[];
   late HttpServer server;
+  int _uploadTotal = 0, _uploaded = 0;
 
   static const streamId = '00112233-4455-6677-8899-aabbccddeeff';
 
@@ -56,6 +65,7 @@ class _GuestDaemon {
         if (ws.readyState != WebSocket.open) return;
         if (raw is! String) {
           binary.add((connection: connection, bytes: raw as List<int>));
+          _chunk(connection, raw);
           return;
         }
         final frame = jsonDecode(raw) as Map<String, dynamic>;
@@ -72,10 +82,48 @@ class _GuestDaemon {
           } else {
             _answer(connection, p);
           }
+        } else if (type == 'terminal_chunked_upload_begin') {
+          _uploadTotal = (p['totalBytes'] as num).toInt();
+          _uploaded = 0;
+          send(connection, 'terminal_chunked_upload_begin_result', {
+            'streamId': p['streamId'],
+            'accepted': true,
+          });
         }
       });
     });
   }
+
+  void _chunk(int connection, List<int> raw) {
+    final frame = decodeTerminalLocal(Uint8List.fromList(raw));
+    if (frame == null) return;
+    final image = frame.kind == TerminalBinaryKind.imagePaste;
+    if (!image && frame.kind != TerminalBinaryKind.pasteFile) return;
+    _uploaded += frame.bytes.length;
+    send(connection, 'terminal_chunked_upload_progress', {
+      'streamId': frame.streamId,
+      'bytesWritten': _uploaded,
+      'totalBytes': _uploadTotal,
+    });
+    if (_uploaded < _uploadTotal) return;
+    send(
+      connection,
+      image ? 'terminal_paste_image_result' : 'terminal_paste_file_result',
+      {'streamId': frame.streamId},
+    );
+  }
+
+  /// The binary frames the pane sent, decoded.
+  List<TerminalBinaryFrame> get sent => [
+    for (final frame in binary)
+      decodeTerminalLocal(Uint8List.fromList(frame.bytes))!,
+  ];
+
+  /// Every frame of [type] the pane sent.
+  List<Map> framesOf(String type) => [
+    for (final frame in frames)
+      if (frame.type == type) frame.payload,
+  ];
 
   void _answer(int connection, Map open) {
     final watcher =
@@ -611,6 +659,7 @@ void main() {
     late _GuestDaemon daemon;
     late AppNotifier app;
     late SharedHarness grant;
+    late TerminalPane pane;
 
     SharedHarness grantOf(String permission) => SharedHarness(
       id: 'grant',
@@ -638,6 +687,7 @@ void main() {
         authSession: AuthSession(),
         configStore: null,
       );
+      pane = TerminalPane(id: 1, machineId: 'shared', agentId: 'agent');
     }
 
     Future<void> draw(WidgetTester tester) => tester.pumpWidget(
@@ -646,8 +696,7 @@ void main() {
         home: Scaffold(
           body: SharedHarnessPanel(
             notifier: app,
-            pane: TerminalPane(id: 1, machineId: 'shared', agentId: 'agent')
-              ..sharedHarness = grant,
+            pane: pane..sharedHarness = grant,
             grant: grant,
             hasAccess: true,
             visible: true,
@@ -906,5 +955,193 @@ void main() {
       expect(daemon.sockets, hasLength(1));
       await finish(tester);
     });
+
+    /// What the person's clipboard holds: text, else a picture, else nothing.
+    String? clipboardText;
+    Uint8List? clipboardImage;
+    void clipboard(WidgetTester tester) {
+      clipboardText = null;
+      clipboardImage = null;
+      final messenger = tester.binding.defaultBinaryMessenger;
+      const images = MethodChannel('harness/clipboard_image');
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.getData') {
+          return clipboardText == null ? null : {'text': clipboardText};
+        }
+        return null;
+      });
+      messenger.setMockMethodCallHandler(
+        images,
+        (call) async => call.method == 'readImagePng' ? clipboardImage : null,
+      );
+      addTearDown(() {
+        messenger.setMockMethodCallHandler(SystemChannels.platform, null);
+        messenger.setMockMethodCallHandler(images, null);
+      });
+    }
+
+    /// ⌘V into the pane's terminal, as a person presses it.
+    Future<void> paste(WidgetTester tester) async {
+      await key(tester, LogicalKeyboardKey.keyV, cmd: true);
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+
+    /// Files dropped from Finder on every drop target the pane offers.
+    void dropOnPane(WidgetTester tester, List<DropItem> files) {
+      for (final target in tester.widgetList<DropTarget>(
+        find.byType(DropTarget),
+      )) {
+        if (!target.enable) continue;
+        target.onDragDone!(
+          DropDoneDetails(
+            files: files,
+            localPosition: const Offset(20, 20),
+            globalPosition: const Offset(20, 20),
+          ),
+        );
+      }
+    }
+
+    /// Lets frames the pane might still send reach the daemon.
+    Future<void> quiet(WidgetTester tester) async {
+      for (var i = 0; i < 10; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump();
+      }
+    }
+
+    // Can control is input on the terminal, and on it the guest is the
+    // owner: no guest-only limit (#5035).
+    testWidgets('a write guest pastes 100 KiB as one paste', (tester) async {
+      await startDaemon(tester, (_) => false);
+      clipboard(tester);
+      grant = grantOf('write');
+      await draw(tester);
+      await liveOn(tester, 0);
+      await tester.tapAt(tester.getCenter(find.byType(TerminalPanel)));
+      await tester.pump();
+
+      clipboardText = '0123456789abcdef' * (100 * 1024 ~/ 16);
+      await paste(tester);
+      await settle(tester, () => daemon.binary.isNotEmpty);
+      await quiet(tester);
+      final pasted = daemon.sent.single;
+      expect(pasted.kind, TerminalBinaryKind.paste);
+      expect(pasted.streamId, _GuestDaemon.streamId);
+      expect(utf8.decode(pasted.bytes), clipboardText);
+      expect(find.byType(SnackBar), findsNothing);
+      await finish(tester);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+    // The owner's remote upload, never a bare Ctrl-V: that has the owner's
+    // agent read the owner's clipboard.
+    testWidgets('a write guest pastes an image through the owner\'s upload', (
+      tester,
+    ) async {
+      await startDaemon(tester, (_) => false);
+      clipboard(tester);
+      grant = grantOf('write');
+      await draw(tester);
+      await liveOn(tester, 0);
+      await tester.tapAt(tester.getCenter(find.byType(TerminalPanel)));
+      await tester.pump();
+
+      await paste(tester);
+      await quiet(tester);
+      expect(daemon.binary, isEmpty, reason: 'nothing to paste, no Ctrl-V');
+
+      clipboardImage = _png;
+      await paste(tester);
+      await settle(
+        tester,
+        () =>
+            daemon.binary.isNotEmpty &&
+            panel(tester).session.uploadProgress == null,
+      );
+      final begin = daemon.framesOf('terminal_chunked_upload_begin').single;
+      expect(begin, containsPair('uploadKind', 'image'));
+      expect(begin, containsPair('totalBytes', _png.length));
+      final chunk = daemon.sent.single;
+      expect(chunk.kind, TerminalBinaryKind.imagePaste);
+      expect(chunk.bytes, _png);
+      await finish(tester);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+    testWidgets('a write guest drops a file and an image on the pane', (
+      tester,
+    ) async {
+      await startDaemon(tester, (_) => false);
+      grant = grantOf('write');
+      await draw(tester);
+      await liveOn(tester, 0);
+      app.activeSwarm.panes.add(pane);
+
+      final notes = Uint8List.fromList(utf8.encode('the owner reads this'));
+      dropOnPane(tester, [
+        DropItemFile.fromData(notes, path: '/Users/dana/notes.txt'),
+        DropItemFile.fromData(_png, path: '/Users/dana/shot.png'),
+      ]);
+      await settle(
+        tester,
+        () =>
+            daemon.binary.length == 2 &&
+            panel(tester).session.uploadProgress == null,
+      );
+      // The image first, then each other file, as on the owner's panes.
+      final begins = daemon.framesOf('terminal_chunked_upload_begin');
+      expect(begins, hasLength(2));
+      expect(begins.first, containsPair('uploadKind', 'image'));
+      expect(begins.last, containsPair('uploadKind', 'file'));
+      expect(begins.last, containsPair('filename', 'notes.txt'));
+      expect(daemon.sent.first.kind, TerminalBinaryKind.imagePaste);
+      expect(daemon.sent.first.bytes, _png);
+      expect(daemon.sent.last.kind, TerminalBinaryKind.pasteFile);
+      expect(daemon.sent.last.bytes, notes);
+      await finish(tester);
+    });
+
+    // Can view stays exactly as today (leader comment 7565121068): nothing a
+    // person does there sends input, whoever holds the terminal.
+    testWidgets('a Can view pane stays as today', (tester) async {
+      await startDaemon(tester, (_) => true);
+      clipboard(tester);
+      daemon.heldBy = {'kind': 'desktop', 'name': 'MacBook Pro'};
+      grant = grantOf('read');
+      await draw(tester);
+      await liveOn(tester, 0);
+      app.activeSwarm.panes.add(pane);
+      expect(find.text('View only'), findsOneWidget);
+      expect(find.textContaining('took control'), findsNothing);
+      expect(find.text('Take control'), findsNothing);
+
+      await tester.tapAt(tester.getCenter(find.byType(TerminalPanel)));
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
+      clipboardText = 'a paste';
+      await paste(tester);
+      clipboardText = null;
+      clipboardImage = _png;
+      await paste(tester);
+      dropOnPane(tester, [
+        DropItemFile.fromData(_png, path: '/Users/dana/shot.png'),
+        DropItemFile.fromData(
+          Uint8List.fromList(utf8.encode('notes')),
+          path: '/Users/dana/notes.txt',
+        ),
+      ]);
+      await quiet(tester);
+
+      expect(daemon.binary, isEmpty);
+      expect(daemon.framesOf('terminal_chunked_upload_begin'), isEmpty);
+      expect(daemon.framesOf('terminal_resize'), isEmpty);
+      expect(daemon.opens(0), hasLength(1));
+      expect(daemon.opens(0).single.containsKey('takeover'), isFalse);
+      expect(daemon.sockets, hasLength(1));
+      expect(find.text('Take control'), findsNothing);
+      await finish(tester);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
   });
 }
