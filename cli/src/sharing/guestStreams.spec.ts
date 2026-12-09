@@ -33,12 +33,22 @@ const bytesOf = (kind: TerminalBinaryKind, streamId: string): Uint8Array =>
 /** A frame of `length` bytes as the owner's local API takes it. */
 const frameOf = (kind: TerminalBinaryKind, streamId: string, length: number): Buffer =>
   Buffer.from(encodeTerminalLocal({ kind, streamId, seq: 0, bytes: Buffer.alloc(length, kind), compressed: false })!)
-/** `bytes` as the guest's relay cuts a frame (relay.ts): pieces of 32 KiB, in order. */
-const piecesOf = (bytes: Uint8Array): Payload[] => {
-  const pieces = Math.ceil(bytes.length / (32 * 1024))
+/** `bytes` as the guest's relay cuts a frame (relay.ts), in pieces of 32 KiB, or of `size`: in order. */
+const piecesOf = (bytes: Uint8Array, size = 32 * 1024): Payload[] => {
+  const pieces = Math.ceil(bytes.length / size)
   return [...Array(pieces).keys()].map(piece => ({ piece, pieces,
-    bytes: Buffer.from(bytes.subarray(piece * 32 * 1024, (piece + 1) * 32 * 1024)).toString('base64') }))
+    bytes: Buffer.from(bytes.subarray(piece * size, (piece + 1) * size)).toString('base64') }))
 }
+/** Pieces of 32 KiB: 512 of them are the 16 MiB Share holds of half-joined frames, at most. */
+const SLICE = 32 * 1024
+/** A frame of 512 KiB a guest, each in 16 pieces of 32 KiB. */
+const longest = (guests: Array<{ streamId: string }>) => guests.map(({ streamId }) => {
+  const frame = frameOf(TerminalBinaryKind.paste, streamId, 512 * 1024 - 36)
+  return { frame, pieces: piecesOf(frame, SLICE) }
+})
+/** What a guest is told of a frame Share dropped or refused, on the frame's stream. */
+const inputFailed = ({ connId, streamId }: { connId: string; streamId: string }) =>
+  [connId, 'terminal_error', { streamId, code: 'TERMINAL_INPUT_FAILED' }]
 /** Guests enough to fill what Share holds of half-joined frames, each with its stream. */
 const many = (count: number) => [...Array(count).keys()]
   .map(n => ({ connId: `observer:${n}`, streamId: `${String(n).padStart(8, '0')}-1111-4111-8111-111111111111` }))
@@ -325,56 +335,103 @@ describe("write guests' streams on the tool connection", () => {
     expect(forwarded(t).slice(broken.length)).toEqual([digest(longer)])
   })
 
-  it('holds one frame a guest and at most 16 MiB across guests', async () => {
+  // What half-joined frames hold is counted as their pieces come (#5035 review): counted at their most, 512 KiB each, the
+  // first byte of a stalled frame on 32 connections held all of it, and every other guest's paste was refused.
+  it('holds one frame a guest and at most 16 MiB across guests, counted as their pieces come', async () => {
+    const t = setup()
+    const guests = many(36)
+    for (const { connId, streamId } of guests) await ready(t, connId, dana, 'r1', streamId)
+    t.measure.mockClear()
+    t.toGuest.mockClear()
+    const frames = longest(guests)
+    // 34 guests' frames one piece short: 510 of the 512 pieces of 32 KiB that make 16 MiB.
+    for (let n = 0; n < 34; n++) for (const piece of frames[n].pieces.slice(0, 15)) await t.guests.piece(guests[n].connId, piece)
+    expect(t.measure).not.toHaveBeenCalled()
+    // The next frame's third piece would pass 16 MiB: the frame is refused, its guest told at once, on the frame's
+    // stream, as its relay tells of a frame it cannot queue (its window fails an upload then, not at its stall), and the
+    // rest of its pieces go nowhere as they come.
+    const [late, other] = [guests[34], guests[35]]
+    for (const piece of frames[34].pieces) await t.guests.piece(late.connId, piece)
+    expect(t.measure.mock.calls).toEqual([['input_refused_busy']])
+    expect(t.toGuest.mock.calls).toEqual([inputFailed(late)])
+    // What its first two pieces held went with it: a frame of two pieces goes.
+    const short = frameOf(TerminalBinaryKind.paste, other.streamId, 2 * SLICE - 36)
+    await give(t, other.connId, short)
+    expect(forwarded(t)).toEqual([digest(short)])
+    // A piece out of turn ends a refused frame, its guest told no second time.
+    for (const piece of frames[34].pieces.slice(0, 3)) await t.guests.piece(late.connId, piece)
+    await t.guests.piece(late.connId, frames[34].pieces[0])
+    expect(t.measure.mock.calls).toEqual([['input_refused_busy'], ['input_refused_busy'], ['input_refused_piece']])
+    expect(t.toGuest.mock.calls).toEqual([inputFailed(late), inputFailed(late)])
+    // One completes, and the next frame is held.
+    await t.guests.piece(guests[0].connId, frames[0].pieces[15])
+    await give(t, late.connId, frames[34].frame)
+    for (let n = 1; n < 34; n++) await t.guests.piece(guests[n].connId, frames[n].pieces[15])
+    expect(forwarded(t)).toEqual([short, frames[0].frame, frames[34].frame, ...frames.slice(1, 34).map(({ frame }) => frame)].map(digest))
+    expect(t.measure).toHaveBeenCalledTimes(3)
+  })
+
+  it('counts a stalled frame as the bytes it holds, not as its most', async () => {
     const t = setup()
     const guests = many(33)
     for (const { connId, streamId } of guests) await ready(t, connId, dana, 'r1', streamId)
     t.measure.mockClear()
-    t.toGuest.mockClear()
-    // 512 KiB frames, 16 pieces each: 32 of them are 16 MiB.
-    const frames = guests.map(({ streamId }) => frameOf(TerminalBinaryKind.paste, streamId, 16 * 32 * 1024 - 36))
-    const cut = frames.map(piecesOf)
-    for (const [n, { connId }] of guests.entries()) await t.guests.piece(connId, cut[n][0])
-    expect(t.measure.mock.calls).toEqual([['input_refused_busy']])
-    // Its guest is told at once, on the frame's stream, as its relay tells of a frame it cannot queue: its window fails
-    // an upload then, not at its stall.
-    const last = guests[32].connId
-    const failed = [last, 'terminal_error', { streamId: guests[32].streamId, code: 'TERMINAL_INPUT_FAILED' }]
-    expect(t.toGuest.mock.calls).toEqual([failed])
-    // The refused frame's pieces go nowhere as they come, and its guest's next frame is refused while the others wait.
-    for (const piece of cut[32].slice(1)) await t.guests.piece(last, piece)
-    await give(t, last, frames[32])
-    expect(t.measure.mock.calls).toEqual([['input_refused_busy'], ['input_refused_busy']])
-    expect(t.toGuest.mock.calls).toEqual([failed, failed])
-    // A piece out of turn ends a refused frame, its guest told no second time.
-    await t.guests.piece(last, cut[32][0])
-    await t.guests.piece(last, cut[32][0])
-    expect(t.measure.mock.calls.slice(2)).toEqual([['input_refused_busy'], ['input_refused_piece']])
-    expect(t.toGuest.mock.calls).toEqual([failed, failed, failed])
-    // One completes, and the next frame is held.
-    for (const piece of cut[0].slice(1)) await t.guests.piece(guests[0].connId, piece)
-    await give(t, last, frames[32])
-    expect(forwarded(t)).toEqual([frames[0], frames[32]].map(digest))
-    for (let piece = 1; piece < 16; piece++) for (let n = 1; n < 32; n++) await t.guests.piece(guests[n].connId, cut[n][piece])
-    expect(forwarded(t)).toEqual([frames[0], frames[32], ...frames.slice(1, 32)].map(digest))
-    expect(t.measure).toHaveBeenCalledTimes(4)
-    expect(t.toGuest).toHaveBeenCalledTimes(3)
+    // 32 guests each send the first byte of a frame of 16 pieces, and stop: they hold 32 bytes.
+    for (const { connId } of guests.slice(0, 32)) await t.guests.piece(connId, { piece: 0, pieces: 16, bytes: Buffer.from('x').toString('base64') })
+    const paste = frameOf(TerminalBinaryKind.paste, guests[32].streamId, 512 * 1024 - 36)
+    await give(t, guests[32].connId, paste)
+    expect(forwarded(t)).toEqual([digest(paste)])
+    expect(t.measure).not.toHaveBeenCalled()
+  })
+
+  // A frame crosses in a quarter of a second at its relay's pace: one still half-joined 10 s after its first piece has
+  // stalled. It goes, and what it held, so stalled frames never keep the others' pastes out.
+  it('lets go of a frame half-joined for 10 s, and tells its guest', async () => {
+    vi.useFakeTimers({ now: 0 })
+    try {
+      const t = setup()
+      const guests = many(36)
+      for (const { connId, streamId } of guests) await ready(t, connId, dana, 'r1', streamId)
+      t.measure.mockClear()
+      t.toGuest.mockClear()
+      const frames = longest(guests)
+      for (let n = 0; n < 34; n++) for (const piece of frames[n].pieces.slice(0, 15)) await t.guests.piece(guests[n].connId, piece)
+      // A frame refused past 16 MiB stalls too: it holds nothing, and its guest was told.
+      for (const piece of frames[34].pieces.slice(0, 3)) await t.guests.piece(guests[34].connId, piece)
+      expect(t.toGuest).toHaveBeenLastCalledWith(...inputFailed(guests[34]))
+      // Within the 10 s, the stalled frames hold their 510 pieces: the next frame is refused.
+      vi.setSystemTime(9_999)
+      await give(t, guests[35].connId, frames[35].frame)
+      expect(t.toGuest).toHaveBeenLastCalledWith(...inputFailed(guests[35]))
+      t.measure.mockClear()
+      t.toGuest.mockClear()
+      vi.setSystemTime(10_000)
+      await give(t, guests[35].connId, frames[35].frame)
+      expect(forwarded(t)).toEqual([digest(frames[35].frame)])
+      expect(t.measure.mock.calls).toEqual(Array(34).fill(['input_refused_late']))
+      expect(t.toGuest.mock.calls).toEqual(guests.slice(0, 34).map(inputFailed))
+      // Their last pieces, late, go nowhere, and their guests are told no second time.
+      t.toGuest.mockClear()
+      for (let n = 0; n < 34; n++) await t.guests.piece(guests[n].connId, frames[n].pieces[15])
+      await t.guests.piece(guests[34].connId, frames[34].pieces[3])
+      expect(forwarded(t)).toEqual([digest(frames[35].frame)])
+      expect(t.toGuest).not.toHaveBeenCalled()
+    } finally { vi.useRealTimers() }
   })
 
   it('lets go what half-joined frames held when the tool connection is lost', async () => {
     const t = setup()
-    const guests = many(33)
-    for (const { connId, streamId } of guests.slice(0, 32)) await ready(t, connId, dana, 'r1', streamId)
-    const frames = guests.map(({ streamId }) => frameOf(TerminalBinaryKind.paste, streamId, 16 * 32 * 1024 - 36))
-    const cut = frames.map(piecesOf)
-    for (let n = 0; n < 32; n++) await t.guests.piece(guests[n].connId, cut[n][0])
+    const guests = many(35)
+    for (const { connId, streamId } of guests.slice(0, 34)) await ready(t, connId, dana, 'r1', streamId)
+    const frames = longest(guests)
+    for (let n = 0; n < 34; n++) for (const piece of frames[n].pieces.slice(0, 15)) await t.guests.piece(guests[n].connId, piece)
     t.link().daemon.closed(CLOSED)
     t.measure.mockClear()
     // Their streams are gone: what is left of their frames goes nowhere as it comes, and holds nothing.
-    await ready(t, guests[32].connId, eli, 'r1', guests[32].streamId)
-    await give(t, guests[32].connId, frames[32])
-    for (let piece = 1; piece < 16; piece++) for (let n = 0; n < 32; n++) await t.guests.piece(guests[n].connId, cut[n][piece])
-    expect(forwarded(t)).toEqual([digest(frames[32])])
+    await ready(t, guests[34].connId, eli, 'r1', guests[34].streamId)
+    await give(t, guests[34].connId, frames[34].frame)
+    for (let n = 0; n < 34; n++) await t.guests.piece(guests[n].connId, frames[n].pieces[15])
+    expect(forwarded(t)).toEqual([digest(frames[34].frame)])
     expect(t.measure.mock.calls).toEqual([['write_stream_opened']])
   })
 
