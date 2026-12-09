@@ -652,7 +652,7 @@ it.
 - The build folder stays `build-release` (gitignored as `build*/` in both boards).
 
 *The test seams*
-- `ESPTOOL` may be set in the environment (for the tests' fake); its default is as now.
+- `UPLOAD_FW_ESPTOOL` may be set in the environment, for the tests' fake only (renamed from `ESPTOOL` in review so an exported `ESPTOOL` never reaches a real upload); its default is as now.
 - Hidden offline flags beside `--merge-test` and `--verify-test`, all taking the board's key:
   - `--version-test SRC.json` prints the version the real path would build. It is the same function: the key's patch
     + 1, `0.1.0` when absent, and an abort if not X.Y.Z.
@@ -668,14 +668,14 @@ it.
 *The Makefile*
 - `upload-max:` runs `bash devices/harness-pro/firmware/scripts/upload-firmware.sh --board max $(ARGS)`.
 
-**Red:** the rewritten test fails against today's script: it has no `--board`, no `ESPTOOL` override and no test
+**Red:** the rewritten test fails against today's script: it has no `--board`, no esptool override and no test
 flags.
 
 - [ ] **Step 1: The helpers.** `test_upload_checks.sh` gets two:
   - `app FILE PROJECT VERSION` writes a 0x100-byte app: bytes `32 54 cd ab` at 0x20, the version at 0x30 and the
     project at 0x50, each NUL-terminated;
   - a fake `$T/esptool` prints `Chip ID: 18 (ESP32-P4)` and `Minimal chip revision: v3.0, (legacy min_rev = 3)`, and
-    `export ESPTOOL=$T/esptool`.
+    `export UPLOAD_FW_ESPTOOL=$T/esptool`.
 
   Each case prints `ok` or `FAIL`, and the script exits 1 on any FAIL.
 - [ ] **Step 2: The cases.**
