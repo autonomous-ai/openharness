@@ -497,14 +497,15 @@ bool max_feed_cell_open(max_feed_t *f, const char *row, uint32_t now_ms)
     return opened;
 }
 
-// pod_glue.c card_lift's act at a tap's lift. Refused, with nothing done: a Reply (max_feed_reply's, Task 9); a lift in
-// the dead time of a card that came by itself (pod_card_act's ✕ does not check it, pod_card_aside does); and a hit drawn
-// for a row that is no longer the page (Review Focus 3; pod_card_act would still close on a stale ✕). TALK is the
-// Reply's whole scene, with no row.
+// pod_glue.c card_lift's act at a tap's lift. Refused, with nothing done: a Reply (max_feed_reply's, Task 9); a hit on
+// a frame drawn before the card closed (its row can still be the page, set aside); a lift in the dead time of a card
+// that came by itself (pod_card_act's ✕ does not check it, pod_card_aside does); and a hit drawn for a row that is no
+// longer the page (Review Focus 3; pod_card_act would still close on a stale ✕). TALK is the Reply's whole scene, with
+// no row.
 bool max_feed_card_act(max_feed_t *f, pod_action_t action, const char *row, uint32_t now_ms, pod_out_t *out)
 {
     memset(out, 0, sizeof *out);
-    if (action == POD_A_NEED_REPLY || ht_needs_dead(&f->model->needs, now_ms, now_ms)) return false;
+    if (action == POD_A_NEED_REPLY || !f->card.up || ht_needs_dead(&f->model->needs, now_ms, now_ms)) return false;
     if (action != POD_A_TALK && !pod_card_hit_page(f->model, row)) return false;
     pod_card_res_t r;
     if (!pod_card_act(f->model, &f->card, action, row, now_ms, &r)) return false;
@@ -538,8 +539,10 @@ bool max_feed_card_drag(max_feed_t *f, const char *row, bool first, int travel, 
 }
 
 // The Clarify's press is marked before it goes out (pro_app.c: mark, unlock, send), since its answer may land first.
+// The mark takes its own lock after the act's: a card closed in between marks nothing, and nothing goes out.
 bool max_feed_clarify(max_feed_t *f, const char *row, const char *agent, const char *request, uint32_t now_ms)
 {
+    if (!f->card.up) return false;
     pod_card_res_t r;
     const bool sent = pod_card_clarify(f->model, &f->card, row, agent, request, now_ms, &r);
     card_apply(f, &r);
