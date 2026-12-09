@@ -20388,10 +20388,14 @@ class AppNotifier extends ChangeNotifier {
         'refused ops full ($deskRefusedMemory), oldest forgotten',
       );
     }
-    // Once a minute at most: a burst of refusals is one thing to know.
+    // Once a minute at most: a burst of refusals is one thing to know. A clock
+    // set back since counts as the minute gone, or the line would stay quiet
+    // for as long as it went back.
     final now = clock.now();
     final said = _deskRefusalSaid;
-    if (said == null || now.difference(said) >= const Duration(minutes: 1)) {
+    if (said == null ||
+        now.isBefore(said) ||
+        now.difference(said) >= const Duration(minutes: 1)) {
       _deskRefusalSaid = now;
       _deskWriteRefusals.add(null);
     }
