@@ -460,7 +460,7 @@ fn menu_action(id: &str) -> Option<MenuAction> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use harness_device::types::{Phase, Screen};
+    use harness_device::types::{Phase, Screen, ScreenMode};
 
     fn view(screen: Screen, phase: Phase, lines: &[&str]) -> View {
         View { screen, phase, lines: lines.iter().map(|line| line.to_string()).collect() }
@@ -471,12 +471,13 @@ mod tests {
         use MenuAction::*;
         let actions =
             [Install, SignIn, SoundOn, SoundOff, NotifyFull, NotifyYou, Update, OpenHarness, About, Quit, ExportLogs];
-        let actions: Vec<_> = actions.into_iter().chain(VoiceLang::ALL.map(Voice)).collect();
+        let screens = [ScreenMode::Pets, ScreenMode::Inbox].map(MenuAction::Screen);
+        let actions: Vec<_> = actions.into_iter().chain(VoiceLang::ALL.map(Voice)).chain(screens).collect();
         for &action in &actions {
             assert_eq!(menu_action(menu_id(action)), Some(action));
         }
         let ids: std::collections::HashSet<_> = actions.into_iter().map(menu_id).collect();
-        assert_eq!(ids.len(), 18);
+        assert_eq!(ids.len(), 20);
         assert_eq!(menu_id(About), "about");
         assert_eq!(menu_id(ExportLogs), "export_logs");
         assert_eq!(menu_id(NotifyFull), "notify_full");
@@ -488,6 +489,9 @@ mod tests {
         assert_eq!(menu_action("voice"), None);
         assert_eq!(menu_action("voice_de").map(menu_id), Some("voice_de"));
         assert_eq!(menu_action("voice_pt"), None);
+        assert_eq!(menu_id(MenuAction::Screen(ScreenMode::Pets)), "screen_pets");
+        assert_eq!(menu_id(MenuAction::Screen(ScreenMode::Inbox)), "screen_inbox");
+        assert_eq!(menu_action("screen"), None);
     }
 
     #[test]

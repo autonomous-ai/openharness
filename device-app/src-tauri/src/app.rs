@@ -631,7 +631,7 @@ mod tests {
     use crate::model::UPDATING_APP;
     use crate::types::{
         Action, DialStatus, Effect, Event, ExportFailure, Exported, LoginEvent, MenuAction, MenuItem, NotifyMode,
-        Phase, Saved, Screen, UpdateFailure, View, VoiceLang,
+        Phase, Saved, Screen, ScreenMode, UpdateFailure, View, VoiceLang,
     };
     use std::path::PathBuf;
 
@@ -1141,6 +1141,33 @@ mod tests {
                 assert_eq!(
                     app.handle(Event::Menu(MenuAction::Voice(lang))),
                     [Effect::SetVoice(lang), Effect::Menu(menu.clone())]
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_screen_click_asks_the_pro_and_draws_the_menu_again() {
+        let mut app = found();
+        let line = DialStatus {
+            attached: true,
+            fw: Some("0.0.95".into()),
+            hw: None,
+            board: None,
+            updating: None,
+            problem: None,
+            muted: None,
+            notify: None,
+            voice_lang: None,
+            screen: Some(Some(ScreenMode::Pets)),
+        };
+        let menu = menu_of(&app.handle(Event::WatchLine(line)));
+        // Twice over: a click remembers nothing, so the same click gives the same effects.
+        for _ in 0..2 {
+            for mode in [ScreenMode::Inbox, ScreenMode::Pets] {
+                assert_eq!(
+                    app.handle(Event::Menu(MenuAction::Screen(mode))),
+                    [Effect::SetScreen(mode), Effect::Menu(menu.clone())]
                 );
             }
         }
