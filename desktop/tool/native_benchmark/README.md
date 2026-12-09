@@ -28,6 +28,7 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
 HARNESS_BENCH_NODE=/absolute/path/to/pinned/node \
   HARNESS_BENCH_TMUX=/absolute/path/to/tmux \
   python3 tool/native_benchmark/test_connected_stack.py
+python3 tool/native_benchmark/test_connected_frames.py
 DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
   xcrun swiftc tool/native_benchmark/process_forest_usage.swift \
   -o /private/tmp/harness-process-forest-usage

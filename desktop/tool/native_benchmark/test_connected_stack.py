@@ -39,7 +39,7 @@ class ConnectedRunnerPreflightTests(unittest.TestCase):
         args = SimpleNamespace(
             root=root, app=Path('/private/tmp/harness-native-benchmark-not-built/Fixture.app'),
             node=Path('/usr/bin/false'), tmux=Path('/usr/bin/false'),
-            sampler=Path(connected_run.__file__), terminals=1, bundle=None, label='locked-preflight',
+            sampler=Path(connected_run.__file__), terminals=1, per_tab=1, bundle=None, label='locked-preflight',
         )
         with patch.object(connected_run, 'validate_benchmark_bundle'), \
                 patch.object(connected_run, 'console_session_state', return_value={'screenLocked': True}), \
@@ -58,7 +58,7 @@ class ConnectedRunnerPreflightTests(unittest.TestCase):
         args = SimpleNamespace(
             root=root, app=Path('/private/tmp/harness-native-benchmark-not-built/Fixture.app'),
             node=Path('/usr/bin/false'), tmux=Path('/usr/bin/false'),
-            sampler=root / 'missing-sampler', terminals=1, bundle=None, label='preflight',
+            sampler=root / 'missing-sampler', terminals=1, per_tab=1, bundle=None, label='preflight',
         )
         with patch.object(connected_run, 'validate_benchmark_bundle'), \
                 patch.object(connected_run.subprocess, 'Popen') as spawn:

@@ -19,6 +19,7 @@ import sys
 import time
 
 from isolation import validate_benchmark_bundle
+from summarize_results import nearest_rank
 
 
 def console_session_state():
@@ -103,8 +104,7 @@ def frame_summary(frames):
         return summary
     for column, name in enumerate(['buildMs', 'rasterMs', 'totalMs']):
         values = sorted(frame[column] for frame in frames)
-        summary[name] = {f'p{rank}': values[-(-rank * len(values) // 100) - 1] / 1000
-                         for rank in [50, 95, 99]}
+        summary[name] = {f'p{rank}': nearest_rank(values, rank) / 1000 for rank in [50, 95, 99]}
     return summary
 
 
@@ -145,7 +145,7 @@ def run(args):
     native_log = None
     sampler = None
     result = {'schema': 1, 'success': False, 'root': str(root), 'label': args.label,
-              'app': str(app), 'terminals': args.terminals, 'phases': [],
+              'app': str(app), 'terminals': args.terminals, 'perTab': args.per_tab, 'phases': [],
               'toolingSha256': {path.name: hashlib.sha256(path.read_bytes()).hexdigest()
                                for path in [Path(__file__), tooling / 'connected_stack.mjs',
                                             tooling / 'connected_worker.mjs', args.sampler.resolve()]},
@@ -174,7 +174,6 @@ def run(args):
         env = json.loads((root / 'environment.json').read_text())
         env['HARNESS_CONNECTED_ROOT'] = str(root)
         env['HARNESS_CONNECTED_PER_TAB'] = str(args.per_tab)
-        result['perTab'] = args.per_tab
         worker = root / 'worker.mjs'
         shutil.copyfile(tooling / 'connected_worker.mjs', worker)
         native_log = (root / 'app.log').open('x')

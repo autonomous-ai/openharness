@@ -11,7 +11,7 @@ REQUIRED = ['--app', '/a', '--root', '/r', '--node', '/n', '--tmux', '/t',
 
 class FrameSummaryTest(unittest.TestCase):
     def test_nearest_rank_percentiles_in_milliseconds(self):
-        # Build 1..100 ms, raster 2x build, total 3x build, shuffled.
+        # Build 1..100 ms, raster 2x build, total 3x build, in descending order.
         frames = [[ms * 1000, ms * 2000, ms * 3000] for ms in range(100, 0, -1)]
         self.assertEqual(frame_summary(frames), {
             'count': 100,
