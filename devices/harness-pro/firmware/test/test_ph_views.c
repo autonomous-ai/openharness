@@ -2135,10 +2135,11 @@ int main(void) {
             fresh(); ph_render(&F, &N, &M, now);
             CHECK_BAND(3, "r1");
             CHECK(recap_top() > 0 && text_run("Shipped the release."));
-            // The recap's group (bubble, tail, who row) clears the band (#4933): its top at least PH_BAND_H + 40 = 84 while the band
-            // shows, else 40. A short recap is centred lower already and does not move; an 8-row one (the group 564 px tall) moves
-            // from 78 to 84 and still ends 40 px clear of the bottom; a longer one's window and drag hit move with it, and the band's
-            // hit comes after the drag hit (the later hit wins a touch). The same on a Recap frame and on an AGENT frame drawing it.
+            // The recap's group (bubble, tail, who row) clears the band and the header it moves (#4933): its top at least 98 while
+            // the band shows (the header's bottom, POD_BAR_H 72 + 20, and 6 px, as 78 is under the plain 72), else 40. A short recap
+            // is centred lower already and does not move; an 8-row one (the group 564 px tall) moves from 78 to 98 and ends at 662,
+            // 58 px clear of the bottom; a longer one's window and drag hit move with it, and the band's hit comes after the drag hit
+            // (the later hit wins a touch). The same on a Recap frame and on an AGENT frame drawing it.
             {
                 static char lr[1200];
                 for (int c = 0; c < 3; c++) {
@@ -2156,16 +2157,16 @@ int main(void) {
                         fresh(); ph_render(&F, &N, &M, now);
                         CHECK_BAND(3, "r1");
                         const int with = recap_top();
-                        CHECK(plain >= 40 && with >= PH_BAND_H + 40);
+                        CHECK(plain >= 40 && with >= 98);
                         if (c == 0) CHECK(with == plain);
-                        else CHECK(plain == 78 && with == 84 && with + 424 + 18 + 122 <= 720 - 40);
+                        else CHECK(plain == 78 && with == 98 && with + 424 + 18 + 122 == 662);
                         const ht_run_t *who = text_run("alpha");
                         CHECK(who && who->x == 160 && who->y > with + (c ? 424 : 102));   // under the bubble (1 row: 102 px, 8: 424)
                         const ht_run_t *t[24];
                         CHECK(recap_texts(t, 24) >= 1 && t[0]->y > with);
                         if (c == 2) {
                             const pod_hit_t *h = nth_hit(POD_A_RECAP_TEXT, 0);
-                            CHECK(h && h->y == 84 && h->h == 424 && hit_index(POD_A_RECAP_TEXT) < hit_index(POD_A_NEED_BAND));
+                            CHECK(h && h->y == 98 && h->h == 424 && hit_index(POD_A_RECAP_TEXT) < hit_index(POD_A_NEED_BAND));
                         }
                     }
                 }
