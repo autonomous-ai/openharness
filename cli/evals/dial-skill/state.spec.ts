@@ -608,6 +608,11 @@ describe("flow-climb/v3, the climb's best, the shipped Claude Code text", () => 
   it('holds the shipped Claude Code text', () => {
     expect(readFileSync(join(evalDir, 'flow-climb', 'v3', 'SKILL.md'), 'utf8') === DIAL_SKILLS.claude, 'SKILL.md is the shipped text').toBe(true)
   })
+
+  // Only the text changes: v3 was measured with the SessionStart line and the Stop answer CLI ships, flow/v14's (below).
+  it.each(['hooks.json', 'harness-answers.json'])('ran with flow/v14\'s %s, byte for byte', (name) => {
+    expect(readFileSync(join(evalDir, 'flow-climb', 'v3', name)).equals(readFileSync(join(evalDir, 'flow', 'v14', name))), name).toBe(true)
+  })
 })
 
 // v14 is the text that rings every need (docs/plans/2026-12-08-dial-needs-list-design.md), shipped until the climb's v3,
