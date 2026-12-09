@@ -312,8 +312,8 @@ Claude Code's plugins on Windows (Claude Code 2.1.328 and 2.1.329, VM, 2026-11-2
   Two files then read as one: two Hermes profiles' stores folded into one, and 16 of 18 sessions were found (#4924's
   Dell run, #5007). Read `dev` and `ino` from a `{ bigint: true }` stat, build a `dev:ino` key with `nativeFileKey`
   (`cli/src/engines/kit/nativePaths.ts`), and compare times as `mtimeNs`/`ctimeNs`. Test:
-  `cli/src/architecture.fileIds.spec.ts`, which fails on a number `ino` or `inode` anywhere in `cli/src`. The hook
-  `cli/hook/notify.mjs` is outside it and follows the rule by hand.
+  `cli/src/architecture.fileIds.spec.ts`, which fails on a number `ino` or `inode` anywhere in `cli/src` but the places
+  its `HELD` list keeps, each with its reason. The hook `cli/hook/notify.mjs` is outside it and follows the rule by hand.
 
 ## 4. Screens a person sees
 
