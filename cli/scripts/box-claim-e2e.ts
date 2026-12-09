@@ -1,7 +1,7 @@
 /** Box ticket E2E: a headless box signed in with the ticket a phone issued (`/api/auth/box/ticket`,
  * `harness login --ticket=`). No Docker and no real account: the real backend on an in-memory Mongo
  * replica set and Redis, a fixture SSO profile standing in for the phone's sign-in, and two CLI boxes
- * each in its own HOME / auth / data folder under a temp root — never the developer's ~/.harness.
+ * each in its own folder under a temp root, with a throwaway home there (stackDaemonEnv.ts): never the developer's.
  *
  *   HARNESS_BOX_E2E=1 HARNESS_E2E_SERVICES_DIR=<dir with mongodb-memory-server and redis-memory-server> \
  *     npx tsx scripts/box-claim-e2e.ts
@@ -23,6 +23,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { backendListeningPortIn } from '../src/testing/backendListeningPort.js'
 import { readDaemonRecord } from '../src/lib/daemonRecord.js'
 import { localDaemonFetch, notYet } from '../src/testing/localDaemon.js'
+import { stackDaemonEnv } from '../src/testing/stackDaemonEnv.js'
 
 if (process.env.HARNESS_BOX_E2E !== '1') throw new Error('Opt in with HARNESS_BOX_E2E=1')
 const servicesDir = process.env.HARNESS_E2E_SERVICES_DIR
@@ -62,27 +63,27 @@ async function freePort(): Promise<number> {
 }
 
 /** `port` is the daemon's configured PORT, not the port it bound (daemonStatus reads that). */
-interface Box { name: string; home: string; port: number; computerId: string; env: NodeJS.ProcessEnv }
+interface Box { name: string; dir: string; port: number; computerId: string; env: NodeJS.ProcessEnv }
 let cli = ''
 
-/** A computer of its own: HOME, auth, data, tmux and port all under the temp root. */
+/** A computer of its own: home, auth, data, tmux and port all in its folder under the temp root. Its CLI and the daemon
+ *  `harness start` runs with the CLI's environment take only the throwaway one (stackDaemonEnv.ts). */
 async function newBox(name: string, backendPort: number): Promise<Box> {
-  const home = join(root, name)
-  await mkdir(join(home, 'tmux'), { recursive: true })
+  const dir = join(root, name)
+  await mkdir(join(dir, 'tmux'), { recursive: true })
   const port = await freePort()
   const computerId = randomUUID()
-  const env: NodeJS.ProcessEnv = {
-    ...process.env,
-    TMUX: '', TMUX_PANE: '', TMUX_TMPDIR: join(home, 'tmux'), HOME: home, PORT: String(port),
-    HARNESS_AUTH_DIR: join(home, 'auth'), ADAPTER_DATA_DIR: join(home, 'data'),
-    ADAPTER_RUNTIME_DIR: join(home, 'runtime'), ADAPTER_CLI_DIR: join(home, 'cli'),
-    ADAPTER_COMPUTER_ID: computerId, ADAPTER_COMPUTER_ID_FILE: join(home, 'computer-id'),
+  const env = await stackDaemonEnv(dir, {
+    TMUX: '', TMUX_PANE: '', TMUX_TMPDIR: join(dir, 'tmux'), PORT: String(port),
+    HARNESS_AUTH_DIR: join(dir, 'auth'), ADAPTER_DATA_DIR: join(dir, 'data'),
+    ADAPTER_RUNTIME_DIR: join(dir, 'runtime'), ADAPTER_CLI_DIR: join(dir, 'cli'),
+    ADAPTER_COMPUTER_ID: computerId, ADAPTER_COMPUTER_ID_FILE: join(dir, 'computer-id'),
     BACKEND_WS_URL: `ws://127.0.0.1:${backendPort}`, WEB_URL: `http://127.0.0.1:${backendPort}`,
     ADAPTER_UPDATE_DISABLE: 'true', DISABLE_HOOK_INSTALL: 'true', ANALYTICS_ENABLED: 'false',
     CABLE_DISABLE: 'true', CABLE_FW_DISABLE: 'true',
-    HARNESS_GRID_BIN: join(home, 'grid-unavailable'), DISABLE_GRID_INSTALL: 'true',
-  }
-  const box = { name, home, port, computerId, env }
+    HARNESS_GRID_BIN: join(dir, 'grid-unavailable'), DISABLE_GRID_INSTALL: 'true',
+  })
+  const box = { name, dir, port, computerId, env }
   boxes.push(box)
   return box
 }
@@ -110,12 +111,12 @@ function result(stdout: string): Record<string, unknown> {
 /** Read on every call: `harness start` starts the daemon and a sign-in starts it again, and a start that finds its port
  *  taken binds another and records it. */
 async function daemonStatus(box: Box): Promise<{ machineId?: string; connected?: boolean; signedIn?: boolean }> {
-  const port = readDaemonRecord(join(box.home, 'data'), box.port)?.port
+  const port = readDaemonRecord(join(box.dir, 'data'), box.port)?.port
   if (port === undefined) throw new Error(`${box.name}'s daemon has not recorded its port yet`)
-  const daemon = localDaemonFetch(join(box.home, 'data'), box.port)
+  const daemon = localDaemonFetch(join(box.dir, 'data'), box.port)
   return (await (await daemon(`http://127.0.0.1:${port}/api/status`, { signal: AbortSignal.timeout(5_000) })).json()) as { machineId?: string; connected?: boolean; signedIn?: boolean }
 }
-const session = (box: Box) => JSON.parse(readFileSync(join(box.home, 'auth', 'session.json'), 'utf8')) as Record<string, unknown>
+const session = (box: Box) => JSON.parse(readFileSync(join(box.dir, 'auth', 'session.json'), 'utf8')) as Record<string, unknown>
 
 let failed = true
 try {
@@ -190,6 +191,8 @@ try {
 
   // ── The box CLI, built from this working tree ───────────────────────────────────────────────────
   const bundleDir = join(root, 'bundle')
+  // A build, which starts no daemon and runs nothing of the boxes': it takes the developer's environment, as `npm run
+  // build` does.
   await exec(process.execPath, ['build-bundle.mjs'], {
     cwd: join(repo, 'cli'), timeout: 300_000,
     env: { ...process.env, BUNDLE_OUT_DIR: bundleDir, ADAPTER_VERSION: '0.0.0-dev.box-e2e' },
@@ -231,7 +234,7 @@ try {
   // ── A ticket is spent once ──────────────────────────────────────────────────────────────────────
   const reused = await harness(box2, ['login', `--ticket=${ticket}`, '--json'])
   check(reused.code !== 0 && result(reused.stdout).code === 'TICKET_INVALID', 'a spent ticket is refused', reused)
-  check(!existsSync(join(box2.home, 'auth', 'session.json')), 'no session for box2 from a spent ticket')
+  check(!existsSync(join(box2.dir, 'auth', 'session.json')), 'no session for box2 from a spent ticket')
   pass('a spent ticket is TICKET_INVALID')
 
   // ── A claimed box takes no second ticket, and does not spend it ─────────────────────────────────
