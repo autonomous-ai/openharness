@@ -3,6 +3,8 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { execFileSync } from 'node:child_process'
 import { constants, tmpdir } from 'node:os'
 import { join } from 'node:path'
+// Not the faked setTimeout: a case on the fake clock waits for a process in real time.
+import { setTimeout as delay } from 'node:timers/promises'
 import { env } from '../config/env.js'
 import { harnessPathText } from '../config/harnessHome.js'
 import {
@@ -1228,14 +1230,45 @@ describe('commandAvailableInInteractiveShell', () => {
   it('bounds a hung shell probe and reports a timeout as unverified', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'harness-slow-probe-'))
     dirs.push(dir)
-    const shell = join(dir, 'bash')
-    writeFileSync(shell, '#!/bin/sh\nexec /bin/sleep 30\n')
-    chmodSync(shell, 0o700)
-    const started = Date.now()
-    const result = await commandAvailableInInteractiveShell('git', shell, undefined, true)
-    expect(result).toEqual({ status: 'unverified', detail: 'Interactive shell tool probe timed out after 5 seconds.' })
-    expect(Date.now() - started).toBeLessThan(7_000)
-  }, 8_000)
+    const shell = join(dir, 'bash'), hung = join(dir, 'hung')
+    // Once stopped it takes 2.5 s to end, as a probe on a loaded Mac took seconds more than its 5 s (#4961).
+    writeExecutable(shell, `#!/bin/sh\ntrap 'kill $!; /bin/sleep 2.5; exit 143' TERM\n/bin/sleep 30 & : > '${hung}'; wait\n`)
+    vi.useFakeTimers()
+    try {
+      const result = commandAvailableInInteractiveShell('git', shell, undefined, true)
+      // The 5 s is on the test's clock, not execFile's own, which no fake timer moves.
+      expect(vi.getTimerCount()).toBe(1)
+      for (let tries = 0; !existsSync(hung) && tries < 500; tries++) await delay(20)
+      await vi.advanceTimersByTimeAsync(5_000)
+      await expect(result).resolves.toEqual({ status: 'unverified', detail: 'Interactive shell tool probe timed out after 5 seconds.' })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+  // As execFile's own timeout says it: a probe the 5 s ended timed out, though its shell had exited before.
+  it('reports a probe whose shell exited but left its output held past 5 seconds as timed out', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'harness-held-probe-'))
+    dirs.push(dir)
+    const shell = join(dir, 'bash'), held = join(dir, 'held.pid')
+    // The shell exits at once; what it started holds the output and, once the shell is reaped, says its pid.
+    writeExecutable(shell, `#!/bin/sh\n(while kill -0 $$ 2>/dev/null; do sleep 0.02; done; `
+      + `exec /bin/sh -c 'echo $$ > "$0"; exec /bin/sleep 30' '${held}') &\nexit 3\n`)
+    vi.useFakeTimers()
+    let pid = 0
+    try {
+      const result = commandAvailableInInteractiveShell('git', shell, undefined, true)
+      for (let tries = 0; !pid && tries < 500; tries++) {
+        await delay(20)
+        pid = Number(existsSync(held) ? readFileSync(held, 'utf8') : 0)
+      }
+      expect(pid).toBeGreaterThan(0)
+      await vi.advanceTimersByTimeAsync(5_000)
+      await expect(result).resolves.toEqual({ status: 'unverified', detail: 'Interactive shell tool probe timed out after 5 seconds.' })
+    } finally {
+      vi.useRealTimers()
+      if (pid) process.kill(pid)
+    }
+  })
   it('uses the same bash interactive PATH that launches a new engine', async () => {
     const binDir = mkdtempSync(join(tmpdir(), 'harness-engine-bin-'))
     dirs.push(binDir)
@@ -1267,20 +1300,32 @@ describe('commandAvailableInInteractiveShell', () => {
 })
 
 describe('commandOutputInInteractiveShell', () => {
-  it('returns both streams and the exit status from the shell a launch uses, and nothing for a hung command', async () => {
+  it('returns both streams and the exit status from the shell a launch uses', async () => {
     const binDir = mkdtempSync(join(tmpdir(), 'harness-engine-output-'))
     dirs.push(binDir)
     writeExecutable(join(binDir, 'openclaw'), '#!/bin/sh\nprintf "%s\\n" "OpenClaw $1"\nprintf "%s\\n" "a warning" >&2\nexit 3\n')
-    writeFileSync(join(binDir, 'stuck'), '#!/bin/sh\nexec /bin/sleep 30\n')
-    chmodSync(join(binDir, 'stuck'), 0o700)
     process.env.HARNESS_ENGINE_TEST_PATH = `${binDir}:/usr/bin:/bin`
-    const shell = bashProbeShell()
-    const ran = await commandOutputInInteractiveShell('openclaw', 'openclaw', ['--version'], shell)
+    const ran = await commandOutputInInteractiveShell('openclaw', 'openclaw', ['--version'], bashProbeShell())
     expect(ran?.code).toBe(3)
     expect(ran?.output).toContain('OpenClaw --version')
     expect(ran?.output).toContain('a warning')
-    await expect(commandOutputInInteractiveShell('openclaw', 'stuck', [], shell)).resolves.toBeNull()
-  }, 8_000)
+  })
+  it('returns nothing for a command that gives no answer within 5 seconds', async () => {
+    const binDir = mkdtempSync(join(tmpdir(), 'harness-engine-output-'))
+    dirs.push(binDir)
+    writeFileSync(join(binDir, 'stuck'), '#!/bin/sh\nexec /bin/sleep 30\n')
+    chmodSync(join(binDir, 'stuck'), 0o700)
+    process.env.HARNESS_ENGINE_TEST_PATH = `${binDir}:/usr/bin:/bin`
+    vi.useFakeTimers()
+    try {
+      const ran = commandOutputInInteractiveShell('openclaw', 'stuck', [], bashProbeShell())
+      expect(vi.getTimerCount()).toBe(1)
+      await vi.advanceTimersByTimeAsync(5_000)
+      await expect(ran).resolves.toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })
 
 /** A fake engine whose `--help` prints exactly `help`, and nothing else. */
@@ -1555,6 +1600,22 @@ describe('commandSupportsFlagInInteractiveShell', () => {
     await expect(
       commandSupportsFlagInInteractiveShell('codex', '--approve-for-me', bashProbeShell()),
     ).resolves.toBe('unknown')
+  })
+  it('does not reject a CLI whose help gives no answer within 5 seconds', async () => {
+    const binDir = mkdtempSync(join(tmpdir(), 'harness-engine-capability-'))
+    dirs.push(binDir)
+    writeFileSync(join(binDir, 'codex'), '#!/bin/sh\nexec /bin/sleep 30\n')
+    chmodSync(join(binDir, 'codex'), 0o700)
+    process.env.HARNESS_ENGINE_TEST_PATH = binDir
+    vi.useFakeTimers()
+    try {
+      const answer = commandSupportsFlagInInteractiveShell('codex', '--approve-for-me', bashProbeShell())
+      expect(vi.getTimerCount()).toBe(1)
+      await vi.advanceTimersByTimeAsync(5_000)
+      await expect(answer).resolves.toBe('unknown')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   // zsh makes `status` a read-only alias of `$?`, so a bare `status=$?` in the probe script is a

@@ -2,7 +2,7 @@ import { LAUNCH_LOCATION_VARIABLES } from '../engines/kit/nativeLocations.js'
 import type { NativeLaunch } from '../engines/nativeLaunch.js'
 import { nativeLaunchGuard } from '../engines/kit/nativeLaunchGuard.js'
 import { nativePaneHold, NATIVE_LAUNCH_MARKER } from './nativePaneHold.js'
-import { execFile } from 'node:child_process'
+import { execFile, type ExecFileException } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -1470,6 +1470,34 @@ function availabilityScript(recipe: EngineInstallRecipe | undefined): string {
   ].join('\n')
 }
 
+/**
+ * execFile, ended after 5 seconds by a timer of this module's own. execFile's `timeout` counts on Node's internal clock,
+ * which no fake timer moves, so each spec of a hung probe waited the real 5 s and timed out on a loaded machine (#4961).
+ * It ends the call as that timeout does: the output closed first, so a grandchild still holding it cannot keep the call
+ * open, then SIGTERM; and the callback sees `killed`, as there, even when the shell had already exited and only what it
+ * left held the output.
+ */
+function execFileWithin5s(
+  file: string,
+  args: readonly string[],
+  options: { maxBuffer?: number; windowsHide?: boolean },
+  done: (error: ExecFileException | null, stdout: string, stderr: string) => void,
+): void {
+  let timedOut = false
+  const child = execFile(file, args, options, (error, stdout, stderr) => {
+    clearTimeout(timer)
+    // execFile sets `killed` (false here) only on an error of the exit; others, a spawn's or maxBuffer's, have none.
+    if (timedOut && error?.killed === false) error.killed = true
+    done(error, stdout, stderr)
+  })
+  const timer = setTimeout(() => {
+    timedOut = true
+    child.stdout?.destroy()
+    child.stderr?.destroy()
+    child.kill()
+  }, 5_000)
+}
+
 type CommandAvailability = { status: 'available' | 'missing' | 'unverified'; detail?: string }
 /**
  * Does the same interactive shell that launches a new agent resolve this CLI?
@@ -1496,10 +1524,10 @@ export async function commandAvailableInInteractiveShell(
   }
   const [file, ...args] = engineShellArgv(interactive, [availabilityScript(recipe), 'harness-engine-probe', command])
   const result = await new Promise<CommandAvailability>((resolve) => {
-    execFile(
+    execFileWithin5s(
       file,
       args,
-      { timeout: 5_000 },
+      {},
       (error) => {
         if (!error) return resolve({ status: 'available' })
         if (Number(error.code) === 42) return resolve({ status: 'missing' })
@@ -1531,7 +1559,7 @@ export async function commandOutputInInteractiveShell(engine: AgentEngine, comma
   }
   const [file, ...argv] = run
   return await new Promise((resolve) => {
-    execFile(file, argv, { timeout: 5_000, maxBuffer: 64 * 1024, windowsHide: true }, (error, stdout, stderr) => {
+    execFileWithin5s(file, argv, { maxBuffer: 64 * 1024, windowsHide: true }, (error, stdout, stderr) => {
       const code = !error ? 0 : typeof (error as { code?: unknown }).code === 'number' ? (error as { code: number }).code : null
       resolve(code === null || error?.killed ? null : { code, output: `${stdout}\n${stderr}` })
     })
@@ -1620,10 +1648,10 @@ export async function commandSupportsFlagInInteractiveShell(
   ].join('\n')
   const [file, ...args] = engineShellArgv(interactive, [script, 'harness-engine-capability', command, flag])
   return await new Promise((resolve) => {
-    execFile(
+    execFileWithin5s(
       file,
       args,
-      { timeout: 5_000 },
+      {},
       (error) => {
         const answer: CommandFlagSupport = !error
           ? 'supported'

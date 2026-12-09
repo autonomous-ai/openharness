@@ -1,7 +1,7 @@
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { BackendNotice, TurnDelivery } from '../core/api.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import { HACHI_ID } from '../dsh/builtinIds.js'
@@ -827,15 +827,23 @@ describe('from the owner\'s other machines', () => {
   })
 
   it('refuses a hand-over once too many messages wait on this machine', async () => {
-    const t = setup()
-    for (let i = 0; i < LIMITS.waiting; i++) {
-      const m = { ...incoming(), id: `m${String(i).padStart(7, '0')}` }
-      await t.ask({ action: 'deliver', message: m }, OWNER_REMOTE)
-      t.deliveryEvent({ deliveryId: t.delivered.at(-1)![2], sessionId: 'api', state: 'rejected', reason: 'team_waiting_idle' })
+    // All but one already wait, for a teammate whose harness is stopped: reached by hand-overs alone, the limit took
+    // 2,506 whole-file saves of a state.json growing to ~300 KB, 31.6 s on a loaded machine (#4961).
+    const seeded = new MessageStore(join(root, 'state'))
+    for (let i = 0; i < LIMITS.waiting - 1; i++) {
+      const message = { ...incoming('gone'), id: `m${String(i).padStart(7, '0')}` }
+      const reason = 'its harness is stopped'
+      seeded.state.history.push({ message, statuses: [{ messageId: message.id, machineId: 'm1', agentId: 'gone', state: 'queued', reason, at: 5 }] })
+      seeded.state.local.push({ key: deliveryKey(message.id, 'gone'), messageId: message.id, agentId: 'gone', pane: '', state: 'queued', reason, tries: 0, nextTryAt: 5, at: 5 })
     }
+    seeded.save()
+    const saves = vi.spyOn(MessageStore.prototype, 'save')
+    onTestFinished(() => saves.mockRestore())
+    const t = setup({ tabs: [{ id: 'app', name: 'app', panes: [{ machineId: 'm1', agentId: 'api' }, { machineId: 'm1', agentId: 'gone' }, { machineId: 'm2', agentId: 'phone' }] }] })
+    expect((await t.ask({ action: 'deliver', message: incoming() }, OWNER_REMOTE)).statuses).toEqual([expect.objectContaining({ state: 'queued' })])
     expect(await t.ask({ action: 'deliver', message: { ...incoming(), id: 'mzzzzzzz' } }, OWNER_REMOTE)).toMatchObject({ error: 'MAILBOX_FULL' })
-    // Five hundred deliveries, each saved to disk: about five seconds on a busy machine.
-  }, 30_000)
+    expect(saves.mock.calls.length).toBeLessThan(50)
+  })
 
   it('refuses a message for an agent outside the sender\'s tabs, and one that is not a message', async () => {
     const t = setup()

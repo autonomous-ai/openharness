@@ -2,24 +2,28 @@
  * A fixture `/proc` under a temporary folder (`<proc>/<pid>/fd/<n>` are symbolic links to paths that need not exist,
  * `<proc>/<pid>/stat` says when the process started) and a fake `lsof`: no real process is ever listed.
  */
-import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi, type MockInstance } from 'vitest'
 import type { ProcessView } from './processMounts.js'
 import type { ProcessIdentity } from './terminalTypes.js'
 
 // Every call into `node:fs/promises`, by its name and the path it was given: what a listing touched. `onCall` is the
-// case's own step, run before each one.
+// case's own step, run before each one; what `answer` gives for a call, but undefined, is its answer, from memory.
 const calls = vi.hoisted(() => [] as string[])
-const fsHook = vi.hoisted(() => ({ onCall: null as null | ((name: string, path: string) => void) }))
+const fsHook = vi.hoisted(() => ({
+  onCall: null as null | ((name: string, path: string) => void),
+  answer: null as null | ((name: string, path: string) => unknown),
+}))
 vi.mock('node:fs/promises', async (original) => {
   const fs = await original<Record<string, unknown>>()
   return Object.fromEntries(Object.entries(fs).map(([name, value]) => [name, typeof value === 'function'
     ? (...args: unknown[]) => {
       calls.push(`${name} ${String(args[0])}`)
       fsHook.onCall?.(name, String(args[0]))
-      return Reflect.apply(value, fs, args)
+      const answer = fsHook.answer?.(name, String(args[0]))
+      return answer === undefined ? Reflect.apply(value, fs, args) : answer
     }
     : value]))
 })
@@ -51,6 +55,8 @@ let held: typeof import('./processHeldFiles.js')
 
 const STORE = /^(.+)\/state\.db$/, ROLLOUT = /^(.+)\/sessions\/(?:[^/]+\/)*rollout-[^/]+\.jsonl$/
 const TICKS = 7_000
+/** The most entries a case may leave in its /proc for afterEach to remove. */
+const ENTRIES_ON_DISK = 64
 const id = (pid: number, startMarker = 'Sun Nov 15 10:00:00 2026'): ProcessIdentity => ({ pid, startMarker, executable: 'codex', startTicks: TICKS })
 const now = () => mocks.state.t
 let proc = ''
@@ -74,6 +80,19 @@ function hold(pid: number, fd: number, target: string) {
   symlinkSync(target, join(folder, String(fd)))
 }
 const release = (pid: number, fd: number) => unlink(join(proc, String(pid), 'fd', String(fd)))
+/** A process's descriptors listed and read from memory, by number, for a table too big for the disk: each case's /proc
+ *  is removed by afterEach, and 4,103 entries took it past its 10 s under load (#4961). */
+function heldInMemory(pid: number): Map<string, string> {
+  mkdirSync(join(proc, String(pid)), { recursive: true })
+  started(pid, TICKS)
+  const fd = join(proc, String(pid), 'fd'), table = new Map<string, string>()
+  fsHook.answer = (name, path) => {
+    if (name === 'opendir' && path === fd) return Promise.resolve({ async *[Symbol.asyncIterator]() { for (const n of table.keys()) yield { name: n } } })
+    if (name === 'readlink' && dirname(path) === fd && table.has(basename(path))) return Promise.resolve(table.get(basename(path)))
+    return undefined
+  }
+  return table
+}
 // A path under the case's own folder, and a file made there: lsof names a file by its path, which is looked up.
 const disk = (path: string) => join(proc, 'disk', path)
 function file(path: string): string {
@@ -100,10 +119,15 @@ beforeEach(async () => {
   mocks.processView.mockClear()
   calls.length = 0
   fsHook.onCall = null
+  fsHook.answer = null
 })
 afterEach(() => {
   warn.mockRestore()
+  // A case's /proc on disk stays small: 4,103 entries took this hook 130 ms alone and past its 10 s at load 13-31
+  // (#4961). The cases' own hold at most 24.
+  const entries = readdirSync(proc, { recursive: true }).length
   rmSync(proc, { recursive: true, force: true })
+  if (entries > ENTRIES_ON_DISK) throw new Error(`the case left ${entries} entries on disk for this hook, more than ${ENTRIES_ON_DISK}`)
 })
 
 it('names the folder of the one file that matches, on Linux, from the links alone', async () => {
@@ -362,10 +386,11 @@ it('lists four children at most, and ignores a fifth', async () => {
 })
 
 it('refuses a process with more than 4,096 descriptors, and keeps at most 256 processes', async () => {
-  for (let fd = 0; fd < 4_095; fd++) hold(4242, fd, '/dev/null')
-  hold(4242, 4_095, '/h/.hermes/state.db')
+  const table = heldInMemory(4242)
+  for (let fd = 0; fd < 4_095; fd++) table.set(String(fd), '/dev/null')
+  table.set('4095', '/h/.hermes/state.db')
   expect(await linux(id(4242), STORE)).toBe('/h/.hermes')
-  hold(4242, 4_096, '/dev/null')
+  table.set('4096', '/dev/null')
   expect(await linux(id(4242, 'one more'), STORE)).toBeUndefined()
 
   hold(4300, 3, '/h/.hermes/state.db')
