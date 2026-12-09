@@ -5,8 +5,8 @@
 #   scripts/upload-firmware.sh [--board pro|max] --dry-run          next version + build + checks; PRINT the gcloud commands
 #   scripts/upload-firmware.sh [--board pro|max]                    the same, then upload for real
 #
-# --board is pro by default and given at most once. Writes only the board's key of the shared manifest (data["harness-pro"] or
-# data["harness-max"]); every other key, the round dial's included, is never touched.
+# --board is pro by default and given at most once. Writes only the board's key of the shared manifest
+# (data["harness-pro"] or data["harness-max"]); every other key, the round dial's included, is never touched.
 set -euo pipefail
 
 USAGE="usage: $0 [--board pro|max] [--dry-run | --check-only BIN]"

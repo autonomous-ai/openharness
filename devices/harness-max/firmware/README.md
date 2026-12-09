@@ -134,7 +134,8 @@ authenticated `gcloud`. From the repository root:
    `devices/harness-pro/firmware/test/test_pro_hello.py`, the comment in `pro_cable.c`, and the fake Max in
    `cli/e2e/dialMax.e2e.ts`. Until then the hello carries no `ota`, the daemon logs `not offering firmware` and no Max
    is offered an image. The script enforces this step: `--dry-run` and the upload refuse while `main/CMakeLists.txt`
-   does not define `CABLE_HELLO_OTA=1` (the flip's PR also turns the last case of `test_upload_checks.sh` from `hello_refused` to `past_hello`).
+   does not define `CABLE_HELLO_OTA=1` (the flip's PR also turns the last case of `test_upload_checks.sh` from
+   `hello_refused` to `past_hello`).
 2. Preview: `make upload-max ARGS=--dry-run`. It reads the `harness-max` key of the shared manifest
    (`harness/esp32/ota/metadata.json`), picks its patch + 1 (`0.1.0` the first time, when the key is absent), builds
    into this folder's `build-release/` with a throwaway sdkconfig, checks the image, and prints the gcloud commands.
