@@ -170,13 +170,16 @@ void ph_fit(char *out, size_t cap, const char *t, const ht_pro_font_t *f, int w)
 
 // ---- The Needs mode's Inbox page (ph_needs_page.c): something waits ----
 enum { PH_NEEDS_SENT_MS = 900 };   // how long the sent check holds after a Reply or a Talk send (D18)
-// The page's row on black (PH_AGENT_BG), spec "The Inbox pages", mockup v7's head: its pet's asking face (a still frame) on a 72 px
-// #2c2c2e circle at (28, 20) with a 3 px #ff9f1c rim (no pet: its 44 px logo, else ">_"); its name (pod_model_need_who) in ph_sb_32 white
+// The page's row on black (PH_AGENT_BG), spec "The Inbox pages", mockup v7's head: its pet's asking loop (from the clock, at 1x) on a
+// 72 px #2c2c2e circle at (28, 20) with a 3 px #ff9f1c rim (no pet: its 44 px logo, else ">_"); its name (pod_model_need_who) in ph_sb_32 white
 // from x 118 centred on y 38, cut with an ellipsis before x 692; on y 60..92 the app's 26 px icon (pod_app_style) at x 118, then
 // "app · place · age" in ph_rg_24 #8e8e93, 10 px after it: the app's name (pod_model_app_name; no name: no app and no icon), the row's
 // `where` unless it is the app's name, and pod_fmt_age(age_s + (now - got_ms) / 1000), an empty part with its " · " left out. Then
 // ph_need_body, full. No ✕, mic or Talk button; no hit but the body's. While card.replying: ph_talk_scene alone, as ph_view_need.
 void ph_needs_page(pod_out_frame_t *, const pod_nav_t *, pod_model_t *, uint32_t now_ms);
+// Ms to the page's next change: the pet's next beat (pod_pet_next_beat_ms), the listening scene's while replying, else 60000 (no pet;
+// the age's minute is the dispatch's to add).
+uint32_t ph_needs_page_next_ms(const pod_nav_t *, const pod_model_t *, uint32_t now_ms);
 // The sent check (v7's sentMark) alone on black: a white circle 160 px across at (280, 280) and ph_check's black check 90 px across in
 // its middle. No hits.
 void ph_needs_sent(pod_out_frame_t *);

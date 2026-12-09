@@ -14,15 +14,15 @@ enum { AV_X = 28, AV_Y = 20, AV = 72, RIM = 3, LOGO = 44, NAME_X = 118, NAME_CY 
 // v7's colours: the rim (--o), the circle (--surf2), the name (--ink) and the second line (--ink2).
 enum { RIM_RGB = 0xFF9F1C, AV_FILL = 0x2C2C2E, NAME_RGB = 0xFFFFFF, LINE_RGB = 0x8E8E93 };
 
-// The pet's asking face, still (the page has no beat), centred in the circle's square at 1x: the asking arts go no smaller,
-// and their ink stays inside the rim (Claude's raised hand reaches 2 px into it). No pet: the engine's logo, else ">_".
-static void avatar(ht_scene_t *s, const char *engine)
+// The pet's asking loop from the clock, as v7's moves, centred in the circle's square at 1x: the asking arts go no smaller,
+// and their ink stays inside the rim (Claude's raised hand reaches into it). No pet: the engine's logo, else ">_".
+static void avatar(ht_scene_t *s, const char *engine, uint32_t now_ms)
 {
     const int cx = AV_X + AV / 2, cy = AV_Y + AV / 2;
     ht_pro_rect_aa(s, AV_X - RIM, AV_Y - RIM, AV + 2 * RIM, AV + 2 * RIM, AV / 2 + RIM, C(RIM_RGB));
     ht_pro_rect_aa(s, AV_X, AV_Y, AV, AV, AV / 2, C(AV_FILL));
     if (pod_pet_for(engine)) {
-        pod_pet_draw_flat(s, AV_X, AV_Y, AV, engine, POD_SCENE_ASK, 0, 0, AV_FILL, 8);
+        pod_pet_draw_flat(s, AV_X, AV_Y, AV, engine, POD_SCENE_ASK, now_ms, 0, AV_FILL, 8);
         return;
     }
     if (pod_logo_draw(s, cx - LOGO / 2, cy - LOGO / 2, LOGO, engine)) return;
@@ -59,7 +59,7 @@ void ph_needs_page(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uin
     if (row) {
         const char *who, *engine;
         pod_model_need_who(m, row, &who, &engine);
-        avatar(s, engine);
+        avatar(s, engine, now_ms);
         char name[64];
         ph_fit(name, sizeof name, who, &ph_sb_32, HEAD_END - NAME_X);
         ph_text(s, NAME_X, NAME_CY, ht_pro_width(&ph_sb_32, name) + 2, &ph_sb_32, NAME_RGB, name);
@@ -77,6 +77,17 @@ void ph_needs_page(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uin
         ph_text(s, x, LINE_CY, ht_pro_width(&ph_rg_24, fitted) + 2, &ph_rg_24, LINE_RGB, fitted);
     }
     ph_need_body(f, m, true);
+}
+
+uint32_t ph_needs_page_next_ms(const pod_nav_t *nav, const pod_model_t *m, uint32_t now_ms)
+{
+    const pod_card_t *c = &nav->card;
+    if (c->replying) return ph_talk_scene_next_ms(c->reply_engine, c->reply_name, c->reply_sending, c->reply_ms, now_ms);
+    const ht_need_t *row = ht_needs_page(&m->needs);
+    if (!row) return 60000;
+    const char *who, *engine;
+    pod_model_need_who(m, row, &who, &engine);
+    return pod_pet_for(engine) ? pod_pet_next_beat_ms(engine, POD_SCENE_ASK, now_ms, 0) : 60000;
 }
 
 void ph_needs_sent(pod_out_frame_t *f)
