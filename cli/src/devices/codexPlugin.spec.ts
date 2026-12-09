@@ -6,6 +6,7 @@
  */
 import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { delimiter, dirname, join, relative, sep } from 'node:path'
 import { parse as parseToml } from 'smol-toml'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -13,6 +14,7 @@ import { env } from '../config/env.js'
 import { hooks } from '../engines/codex/hookContract.js'
 import { reviewHash } from '../engines/kit/hookReview.js'
 import type { EngineHold, RunningCommand } from '../lib/engineRuns.js'
+import * as secureState from '../lib/secureState.js'
 import { claudeRun, type ClaudeAnswer, type ClaudePluginFiles, type ClaudeRun } from './claudePlugin.js'
 import { filesContentHash, pluginContentHash, pluginTrustRecords } from './codexPluginTrust.js'
 import * as pluginFolder from './pluginFolder.js'
@@ -27,6 +29,8 @@ import {
 
 // A copy of the module, so a test can watch whether the marketplace folder was written.
 vi.mock('./pluginFolder.js', async (original) => ({ ...await original<object>() }))
+// And of this one, so a test can answer the engine-runs record's write late.
+vi.mock('../lib/secureState.js', async (original) => ({ ...await original<object>() }))
 
 // @ts-expect-error — plain ESM with no declaration file
 const { readClaudePluginBundle } = await import('../../scripts/lib/claudePluginBundle.mjs') as {
@@ -945,6 +949,13 @@ describe.skipIf(onWindows)('a codex past its time', () => {
     const { dir, fake } = codexWaits()
     const home = join(dir, 'profile-a')
     const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    // The record's write is answered 200 ms after it is on disk, as on a loaded Mac: a look at it can come first.
+    const write = secureState.atomicWriteFileAsync
+    vi.spyOn(secureState, 'atomicWriteFileAsync').mockImplementation(async (file, ...rest) => {
+      const done = await write(file, ...rest)
+      if (file.endsWith('engine-runs.json')) await sleep(200)
+      return done
+    })
     const leaves = async (run: CodexRun | null): Promise<number> => {
       const { running, timedOut } = await run!(WAIT, LIMIT_MS)
       expect(timedOut).toBe(true)
