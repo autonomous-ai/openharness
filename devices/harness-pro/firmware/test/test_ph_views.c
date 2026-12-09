@@ -393,7 +393,218 @@ static void views_test_need_black(void)
     CHECK(boxes == 1);
 }
 
+// ---- The Needs mode's calm screens (ph_needs_calm.c): StandBy, Ripple and Orbit, while nothing waits ----
+static pod_model_t CM;
+static pod_nav_t CN;
+// Four agents working (Claude, Codex, Muse, Claude), one done, one asking; the wall at 10:42 on Wed 9 Dec (UTC, 24-hour).
+static void calm_model(pod_calm_t calm)
+{
+    pod_model_reset(&CM);
+    pod_model_agents_begin(&CM);
+    static const char *const id[6] = {"w1", "w2", "w3", "w4", "d1", "a1"}, *const eng[6] = {"claude", "codex", "muse", "claude", "codex", "claude"};
+    for (int i = 0; i < 6; i++) pod_model_agent(&CM, id[i], id[i], eng[i], "Mac");
+    pod_model_agents_end(&CM);
+    for (int i = 0; i < 6; i++) pod_model_turn(&CM, id[i], "activity", "Working", 10, 1000);
+    pod_model_turn(&CM, "d1", "done", NULL, 0, 1000);
+    pod_model_question(&CM, "a1", "Ship it?");
+    pod_model_link(&CM, true);
+    pod_model_wall(&CM, 1796812920u, 0, true, 0);
+    pod_nav_init(&CN);
+    CN.calm = calm;
+}
+static void calm_at(uint32_t now) { fresh(); ph_needs_calm(&F, &CN, &CM, now); }
+// The text runs drawn in one face, joined in drawing order ("10" ":" "42" reads "10:42").
+static const char *face_text(const ht_pro_font_t *f)
+{
+    static char out[64];
+    out[0] = 0;
+    for (int i = 0; i < S.count; i++)
+        if (S.runs[i].pro_kind == K_TEXT && S.runs[i].pro_font == f) strncat(out, S.runs[i].text, sizeof out - strlen(out) - 1);
+    return out;
+}
+static int text_runs(void) { return count_kind(K_TEXT); }
+// The full rings (pod_arc runs) centred on (cx, cy): how many, and the largest band radius in px.
+static int rings_at(int cx, int cy, int *max_r)
+{
+    int n = 0;
+    if (max_r) *max_r = 0;
+    for (int i = 0; i < S.count; i++) {
+        if (S.runs[i].pro_kind != POD_ARC) continue;
+        int16_t c[2]; uint16_t rw[2];
+        memcpy(c, S.runs[i].text, sizeof c);
+        memcpy(rw, S.runs[i].text + 4, sizeof rw);
+        if (c[0] != cx * 16 || c[1] != cy * 16) continue;
+        n++;
+        if (max_r && rw[0] / 16 > *max_r) *max_r = rw[0] / 16;
+    }
+    return n;
+}
+// Orbit's dots: anti-aliased circles 16..22 px across in an engine's colour, their centres on the outer ring (r 199 +- 2 around (360, 300)).
+static int orbit_dots(int *first_x)
+{
+    int n = 0;
+    for (int i = 0; i < S.count; i++) {
+        const ht_run_t *r = &S.runs[i];
+        if (r->pro_kind != K_RECT_AA || r->w != r->pro_height || r->w < 16 || r->w > 22 || r->radius != r->w / 2) continue;
+        unsigned c1, c2;
+        bool engine = false;
+        static const char *const engines[3] = {"claude", "codex", "muse"};
+        for (int e = 0; e < 3; e++) { ph_engine_tint(engines[e], &c1, &c2); engine |= r->fg == ht_rgb(c1); }
+        const int dx = r->x + r->w / 2 - 360, dy = r->y + r->w / 2 - 300, d2 = dx * dx + dy * dy;
+        if (!engine || d2 < 196 * 196 || d2 > 202 * 202) continue;
+        if (n++ == 0 && first_x) *first_x = r->x;
+    }
+    return n;
+}
+static bool centred_text(const char *t, const ht_pro_font_t *f, unsigned rgb)
+{
+    const ht_run_t *r = text_run(t);
+    return r && r->pro_font == f && r->fg == ht_rgb(rgb) && abs(r->x + ht_pro_width(f, t) / 2 - 360) <= 2;
+}
+// A text run's cell centred on cy within 2 px of its lowercase band (ph_text's rule).
+static bool text_on(const char *t, int cy) { const ht_run_t *r = text_run(t); return r && abs(r->y + r->pro_font->height * 15 / 32 - cy) <= 2; }
+
+static void views_test_needs_calm(void)
+{
+    static const char *const HINT[3] = {NULL, "Check the USB cable.", "Open Harness on your computer."};
+    // The hint's two lines live once: NULL without a hint
+    CHECK(ph_link_hint_line(POD_HINT_NONE) == NULL);
+    CHECK(!strcmp(ph_link_hint_line(POD_HINT_NO_COMPUTER), HINT[1]) && !strcmp(ph_link_hint_line(POD_HINT_OPEN_APP), HINT[2]));
+
+    // standby_text: the time in ph_num_230 (hours, the colon, minutes), the date, the equaliser and "4 working", on black
+    calm_model(POD_CALM_STANDBY);
+    calm_at(0);
+    CHECK(S.background == ht_rgb(0x000000) && F.hit_count == 0 && ph_runs(&F) <= HT_RUNS);
+    CHECK(!strcmp(face_text(&ph_num_230), "10:42") && text_run("10") && text_run(":") && text_run("42"));
+    CHECK(text_run("10")->fg == ht_rgb(0xFFFFFF) && text_run("42")->fg == ht_rgb(0xFFFFFF));
+    {   // the time centred on x 360 and inside y 140..400; the colon between its digits
+        const ht_run_t *h = text_run("10"), *c = text_run(":"), *mm = text_run("42");
+        const int left = h->x, right = mm->x + ht_pro_width(&ph_num_230, "42");
+        CHECK(abs((left + right) / 2 - 360) <= 3 && c->x >= h->x + ht_pro_width(&ph_num_230, "10") - 1 && mm->x >= c->x + ht_pro_width(&ph_num_230, ":") - 1);
+        CHECK(h->y + 230 - 167 >= 138 && h->y + 230 <= 400);   // the digits (baseline 230 down the cell, 167 px tall) sit in the slot
+    }
+    CHECK(centred_text("Wed 9 Dec", &ph_sb_30, 0x8E8E93) && text_on("Wed 9 Dec", 442));
+    {   // "4 working" in ph_rg_28 #d1d1d6 after the equaliser (four green bars), the pair centred on x 360 in y 496..536
+        const ht_run_t *w = text_run("4 working");
+        CHECK(w && w->pro_font == &ph_rg_28 && w->fg == ht_rgb(0xD1D1D6) && text_on("4 working", 516));
+        int bars = 0, bx = 999;
+        for (int i = 0; i < S.count; i++)
+            if (S.runs[i].pro_kind == K_RECT && S.runs[i].fg == ht_rgb(PH_ROOM_GREEN) && S.runs[i].w == 5 && S.runs[i].y >= 496 && S.runs[i].y + S.runs[i].pro_height <= 536) {
+                bars++; if (S.runs[i].x < bx) bx = S.runs[i].x;
+            }
+        CHECK(bars == 4 && bx < w->x && abs((bx + w->x + ht_pro_width(&ph_rg_28, "4 working")) / 2 - 360) <= 3);
+    }
+    CHECK(!text_run("All clear") && no_text_has("Check") && no_text_has("Open"));
+    // the colon breathes: full ink at 0, a quarter over black at 1 s, full again at 2 s
+    CHECK(text_run(":")->fg == ht_rgb(0xFFFFFF));
+    calm_at(1000); CHECK(text_run(":")->fg == ht_rgb(ph_mix(0xFFFFFF, 0x000000, 25)) && text_run("10")->fg == ht_rgb(0xFFFFFF));
+    calm_at(500);  { const uint16_t mid = text_run(":")->fg; CHECK(mid != ht_rgb(0xFFFFFF) && mid != ht_rgb(ph_mix(0xFFFFFF, 0x000000, 25))); }
+    calm_at(2000); CHECK(text_run(":")->fg == ht_rgb(0xFFFFFF));
+    CHECK(ph_needs_calm_next_ms(&CN, &CM, 0) <= POD_PH_ANIM_MS);
+    // the clock runs on: 61 s later it reads 10:43; 12-hour time with the offset of Vietnam reads 5:42, no AM or PM
+    calm_at(61000); CHECK(!strcmp(face_text(&ph_num_230), "10:43"));
+    pod_model_wall(&CM, 1796812920u, 420, false, 0);
+    calm_at(0); CHECK(!strcmp(face_text(&ph_num_230), "5:42") && no_text_has("AM") && no_text_has("PM"));
+    pod_model_wall(&CM, 1796812920u, 0, true, 0);
+
+    // unlinked_standby_keeps_clock_drops_working (D23): the time and date stay; the hint line takes the working line's place
+    for (int h = 0; h < 3; h++) {
+        pod_model_link(&CM, false);
+        CM.hint = (pod_link_hint_t)h;
+        calm_at(0);
+        CHECK(!strcmp(face_text(&ph_num_230), "10:42") && text_run("Wed 9 Dec") && no_text_has("working"));
+        CHECK(count_kind(K_RECT) == 0);   // no equaliser
+        if (HINT[h]) CHECK(centred_text(HINT[h], &ph_rg_28, PH_MUTED) && text_on(HINT[h], 516) && text_runs() == 5);
+        else CHECK(text_runs() == 4);
+        CHECK(!text_run("All clear"));
+    }
+    pod_model_link(&CM, true);
+    calm_at(0); CHECK(text_run("4 working") && no_text_has("Check") && no_text_has("Open"));
+
+    // ripple_and_orbit_say_all_clear: Ripple's rings (3 px, #8e8e93 mixed over black, at most 460 across, centred at y 320), the core and its
+    // check, "All clear" in ph_sb_48 at y 556..616; no count, no time
+    calm_model(POD_CALM_RIPPLE);
+    for (uint32_t t = 0; t < 4800; t += 400) {
+        calm_at(t);
+        int r = 0;
+        const int n = rings_at(360, 320, &r);
+        CHECK(n >= 2 && n <= 3 && r <= 230 && ph_runs(&F) <= HT_RUNS && S.background == ht_rgb(0x000000) && F.hit_count == 0);
+        CHECK(centred_text("All clear", &ph_sb_48, 0xFFFFFF) && text_on("All clear", 586) && text_runs() == 1);
+        int core = 0;
+        for (int i = 0; i < S.count; i++) {
+            const ht_run_t *q = &S.runs[i];
+            core += q->pro_kind == K_RECT_AA && q->fg == ht_rgb(0x2C2C2E) && q->w == q->pro_height && q->w >= 131 && q->w <= 146 && abs(q->x + q->w / 2 - 360) <= 1 && abs(q->y + q->w / 2 - 320) <= 1;
+        }
+        int check = 0;
+        for (int i = 0; i < S.count; i++) check += S.runs[i].pro_kind == POD_TRI && S.runs[i].fg == ht_rgb(0xD1D1D6);
+        CHECK(core == 1 && check == 4);
+    }
+    {   // each ring grows from 0.3 to 1.0 of 460 px over 4.8 s; its ink rises to 0.9 at 15 % of the cycle, then fades out
+        uint16_t grey90 = ht_rgb(ph_mix(0x8E8E93, 0x000000, 90));
+        bool seen90 = false;
+        for (uint32_t t = 0; t < 4800; t += 40) {
+            calm_at(t);
+            for (int i = 0; i < S.count; i++) seen90 |= S.runs[i].pro_kind == POD_ARC && S.runs[i].fg == grey90;
+        }
+        CHECK(seen90);
+        calm_at(720);   // ring 0 at 15 %: the brightest
+        int r = 0; rings_at(360, 320, &r);
+        CHECK(r > 69 && r < 230);
+    }
+    CHECK(ph_needs_calm_next_ms(&CN, &CM, 10) <= POD_PH_ANIM_MS);
+
+    // orbit_dots_count_working_agents: two rings (400 and 260 across, at y 300), one dot per working agent, the count over "working"
+    calm_model(POD_CALM_ORBIT);
+    calm_at(0);
+    {
+        int x0 = 0;
+        CHECK(rings_at(360, 300, NULL) == 2 && orbit_dots(&x0) == 4 && ph_runs(&F) <= HT_RUNS && F.hit_count == 0);
+        CHECK(centred_text("4", &ph_num_96, 0xFFFFFF) && centred_text("working", &ph_sb_26, 0x8E8E93) && text_run("4")->y < text_run("working")->y);
+        CHECK(centred_text("All clear", &ph_sb_48, 0xFFFFFF) && text_on("All clear", 586));
+        int arcs[2] = {0, 0};
+        for (int i = 0; i < S.count; i++) {
+            if (S.runs[i].pro_kind != POD_ARC) continue;
+            arcs[0] += S.runs[i].fg == ht_rgb(0x2C2C2E);
+            arcs[1] += S.runs[i].fg == ht_rgb(0x1C1C1E);
+        }
+        CHECK(arcs[0] == 1 && arcs[1] == 1);
+        int x1 = 0;
+        calm_at(6000);   // a quarter of the 24 s round: the dots have moved on
+        CHECK(orbit_dots(&x1) == 4 && x1 != x0);
+        CHECK(ph_needs_calm_next_ms(&CN, &CM, 10) <= POD_PH_ANIM_MS);
+    }
+    pod_model_turn(&CM, "w4", "done", NULL, 0, 1000);   // three working: three dots, "3"
+    calm_at(0); CHECK(orbit_dots(NULL) == 3 && text_run("3") && !text_run("4"));
+    for (int i = 0; i < 3; i++) pod_model_turn(&CM, (const char *[]){"w1", "w2", "w3"}[i], "done", NULL, 0, 1000);
+    calm_at(0); CHECK(orbit_dots(NULL) == 0 && text_run("0") && text_run("working") && text_run("All clear"));
+
+    // unlinked_never_says_all_clear: Ripple and Orbit draw the hint line in its place, or nothing there without a hint
+    for (int scene = 0; scene < 2; scene++)
+        for (int h = 0; h < 3; h++) {
+            calm_model(scene ? POD_CALM_ORBIT : POD_CALM_RIPPLE);
+            pod_model_link(&CM, false);
+            CM.hint = (pod_link_hint_t)h;
+            calm_at(1234);
+            CHECK(!text_run("All clear") && no_text_has("All clear") && ph_runs(&F) <= HT_RUNS);
+            if (HINT[h]) CHECK(centred_text(HINT[h], &ph_rg_28, PH_MUTED) && text_on(HINT[h], 586) && text_runs() == 1);
+            else CHECK(text_runs() == 0);
+            CHECK(rings_at(360, scene ? 300 : 320, NULL) >= 2);   // the scene stays as picked
+            // unlinked_orbit_draws_no_dots_or_count (D23): its two rings only, no dot, no count, no "working"
+            if (scene) CHECK(rings_at(360, 300, NULL) == 2 && orbit_dots(NULL) == 0 && count_kind(K_RECT_AA) == 0 && !text_run("4") && no_text_has("working"));
+            // linking_brings_all_clear_back: the next frame says it
+            pod_model_link(&CM, true);
+            calm_at(1234);
+            CHECK(text_run("All clear") && no_text_has("Check") && no_text_has("Open"));
+            if (scene) CHECK(orbit_dots(NULL) == 4 && text_run("4") && text_run("working"));
+        }
+    // an unlinked Orbit holds still: it wakes once a second, not on the beat
+    calm_model(POD_CALM_ORBIT);
+    pod_model_link(&CM, false);
+    CHECK(ph_needs_calm_next_ms(&CN, &CM, 10) == 1000);
+}
+
 int main(void) {
+    views_test_needs_calm();
     views_test_black_screens_twin();
     views_test_recap_notices_bake();
     views_test_need_black();
