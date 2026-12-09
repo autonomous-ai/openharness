@@ -36,6 +36,11 @@ const int deskWriteMaxOps = 200;
 /// `mobile/test/desk_write_bound_test.dart`.
 const int deskWriteMaxBytes = 2 * 1024 * 1024;
 
+/// How many refused ops a window remembers ([DeskSyncState.refused]), the
+/// oldest forgotten first: enough for any one session's refusals, bounded so a
+/// stream of them cannot grow it.
+const int deskRefusedMemory = 50;
+
 /// How many ops from the front of [pending] the next desk write carries: as
 /// many as fit [maxOps] and a body (`{"ops":[…]}`, UTF-8 JSON as Dio sends it)
 /// of at most [maxBytes]. 0 for an empty queue, else at least 1: an op over
@@ -474,6 +479,26 @@ class DeskSyncState {
   bool inFlight = false;
   int failures = 0;
 
+  /// Each op the route refused for good, as its JSON, oldest first. A refused
+  /// change the read cannot undo on screen is diffed again on every apply;
+  /// remembered, it is never sent again this session.
+  final Set<String> refused = {};
+
+  /// Remembers [ops] as refused, forgetting the oldest past
+  /// [deskRefusedMemory]. True when it forgot any.
+  bool rememberRefused(Iterable<Map<String, dynamic>> ops) {
+    refused.addAll(ops.map(jsonEncode));
+    var forgot = false;
+    while (refused.length > deskRefusedMemory) {
+      refused.remove(refused.first);
+      forgot = true;
+    }
+    return forgot;
+  }
+
+  /// Whether an op of the same JSON was refused.
+  bool wasRefused(Map<String, dynamic> op) => refused.contains(jsonEncode(op));
+
   void reset() {
     revision = 0;
     synced = const [];
@@ -481,5 +506,6 @@ class DeskSyncState {
     enabled = false;
     inFlight = false;
     failures = 0;
+    refused.clear();
   }
 }

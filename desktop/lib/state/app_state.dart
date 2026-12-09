@@ -20294,12 +20294,12 @@ class AppNotifier extends ChangeNotifier {
   }
 
   Future<void> _deskFlush() async {
-    if (!_desk.enabled ||
-        _desk.inFlight ||
-        _desk.pending.isEmpty ||
-        _disposed) {
-      return;
-    }
+    if (!_desk.enabled || _desk.inFlight || _disposed) return;
+    // A refused change the read cannot undo on screen (a name on a tab whose
+    // desk name is derived, a layout) is diffed again on the next apply; left
+    // out here, it is never refused twice.
+    if (_desk.refused.isNotEmpty) _desk.pending.removeWhere(_desk.wasRefused);
+    if (_desk.pending.isEmpty) return;
     _desk.inFlight = true;
     final authRevision = _authRevision;
     // No more than the route takes in one write: a queue that grew while the
@@ -20379,6 +20379,12 @@ class AppNotifier extends ChangeNotifier {
       'desk',
       'write refused ($status, ${batch.length} ops), dropped',
     );
+    if (_desk.rememberRefused(batch)) {
+      appLog.warn(
+        'desk',
+        'refused ops full ($deskRefusedMemory), oldest forgotten',
+      );
+    }
     // Once a minute at most: a burst of refusals is one thing to know.
     final now = clock.now();
     final said = _deskRefusalSaid;
