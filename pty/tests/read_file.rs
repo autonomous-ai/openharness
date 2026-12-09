@@ -415,14 +415,14 @@ mod windows {
         assert_refused(format!(r"{}\", account_folder()), "outside");
     }
 
-    /// The file is held with no sharing, so an open of it would answer `missing`.
+    /// Opened, a name that is not there would answer `missing`.
     #[test]
     fn a_path_outside_is_refused_unopened() {
         let outside = outside_dir();
         let file = outside.path().join("note.md");
         fs::write(&file, b"outside bytes").unwrap();
-        let _held = hold(&file);
         assert_refused(&file, "outside");
+        assert_refused(outside.path().join("none.md"), "outside");
     }
 
     #[test]

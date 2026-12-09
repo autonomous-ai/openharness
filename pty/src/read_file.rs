@@ -2,8 +2,9 @@
 //! account's temporary folder, for `harness send --file` and `--text-file`
 //! (cli/src/messages/command.ts). Those read with no permission question, so they must never read
 //! for an agent a file it could not read itself. Node can neither open a file without following
-//! links nor name the file a handle holds, so the CLI asks this: it reads through the one handle
-//! whose own final path it has judged (docs/plans/2026-12-09-windows-send-read-design.md).
+//! links nor name the file a handle holds, so the CLI asks this: it judges the file one handle
+//! holds by that handle's own final path, and reads it through that handle opened again for
+//! reading (docs/plans/2026-12-09-windows-send-read-design.md).
 //!
 //! Its answers and path rules are every OS's code, so every OS tests them; the read is Windows'
 //! (`run`).
@@ -161,7 +162,7 @@ mod windows {
         CreateFileW, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_SEQUENTIAL_SCAN, FILE_READ_ATTRIBUTES,
         FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_STANDARD_INFO, FILE_TYPE_DISK,
         FileStandardInfo, GetFileInformationByHandleEx, GetFileType, GetFinalPathNameByHandleW,
-        GetFullPathNameW, GetLongPathNameW, OPEN_EXISTING, SECURITY_IDENTIFICATION,
+        GetFullPathNameW, GetLongPathNameW, OPEN_EXISTING, ReOpenFile, SECURITY_IDENTIFICATION,
         SECURITY_SQOS_PRESENT, VOLUME_NAME_DOS,
     };
     use windows_sys::Win32::System::Environment::{
@@ -236,7 +237,7 @@ mod windows {
     }
 
     /// [path]'s size when it was opened and at most [max] of its bytes, read through the handle
-    /// whose own final path was judged; or the answer that refuses it.
+    /// whose own final path was judged, opened again for reading; or the answer that refuses it.
     fn read(max: u64, path: &str) -> Result<(u64, Vec<u8>), Answer> {
         let Some(folder) = account_folder() else {
             return Err(Answer::Refused {
@@ -258,9 +259,8 @@ mod windows {
             return Err(refused(Why::Outside));
         }
         // A link as the last name is followed, as on a Mac: what was opened is judged next.
-        let file = open(&verbatim(&full), GENERIC_READ, FILE_FLAG_SEQUENTIAL_SCAN)
-            .map_err(Answer::Missing)?;
-        let handle = file.as_raw_handle() as HANDLE;
+        let judged = open(&verbatim(&full)).map_err(Answer::Missing)?;
+        let handle = judged.as_raw_handle() as HANDLE;
         if unsafe { GetFileType(handle) } != FILE_TYPE_DISK {
             return Err(refused(Why::NotAFile));
         }
@@ -276,6 +276,7 @@ mod windows {
             _ => return Err(refused(Why::Outside)),
         }
         let size = info.EndOfFile as u64;
+        let file = reopen(handle).map_err(Answer::Missing)?;
         // Into memory before anything is written: a read that fails midway answers `missing`,
         // never a short file.
         let mut bytes = Vec::with_capacity(size.min(max) as usize);
@@ -295,7 +296,7 @@ mod windows {
             return None;
         }
         let typed = full_path(&temp).ok()?;
-        let folder = open(&typed, FILE_READ_ATTRIBUTES, 0).ok()?;
+        let folder = open(&typed).ok()?;
         let named = final_path(folder.as_raw_handle() as HANDLE).ok()??;
         Some(Folder { typed, named })
     }
@@ -358,25 +359,35 @@ mod windows {
         }
     }
 
-    /// [path] opened for [access], shared for reading, writing and deletion so no other program
-    /// waits on it. A folder opens too (`FILE_FLAG_BACKUP_SEMANTICS`), so it is told apart from a
-    /// file, and a pipe may identify this process, never act as it.
-    fn open(path: &str, access: u32, flags: u32) -> Result<OwnedHandle, u32> {
+    /// Shared for reading, writing and deletion, so no other program waits on a read.
+    const SHARE: u32 = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+
+    /// [path] opened to be judged: for its attributes alone. A folder opens too
+    /// (`FILE_FLAG_BACKUP_SEMANTICS`), so it is told apart from a file, and a pipe may identify
+    /// this process, never act as it.
+    fn open(path: &str) -> Result<OwnedHandle, u32> {
         let name = wide(path);
         let handle = unsafe {
             CreateFileW(
                 name.as_ptr(),
-                access,
-                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                FILE_READ_ATTRIBUTES,
+                SHARE,
                 null(),
                 OPEN_EXISTING,
-                flags
-                    | FILE_FLAG_BACKUP_SEMANTICS
-                    | SECURITY_SQOS_PRESENT
-                    | SECURITY_IDENTIFICATION,
+                FILE_FLAG_BACKUP_SEMANTICS | SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION,
                 null_mut(),
             )
         };
+        owned(handle)
+    }
+
+    /// The file [judged] holds, opened again from that handle to read its bytes: the same file,
+    /// with no backup semantics, so the account's own right to read it decides.
+    fn reopen(judged: HANDLE) -> Result<OwnedHandle, u32> {
+        owned(unsafe { ReOpenFile(judged, GENERIC_READ, SHARE, FILE_FLAG_SEQUENTIAL_SCAN) })
+    }
+
+    fn owned(handle: HANDLE) -> Result<OwnedHandle, u32> {
         if handle == INVALID_HANDLE_VALUE {
             return Err(unsafe { GetLastError() });
         }
