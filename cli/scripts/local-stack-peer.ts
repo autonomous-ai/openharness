@@ -226,8 +226,10 @@ createServer((_, res) => res.end('Fixture viewer')).listen(Number(process.env.HA
     const found: string[] = []
     // Where its engines' homes are: no status field or log line says, so the core's environment is read by its pid, a
     // process this script started, and only the launch locations are taken from it (engines/kit/nativeLocations.ts).
-    const { corePid } = await api(`http://127.0.0.1:${port}/api/status`).then(r => r.json()) as { corePid: number }
-    const { stdout } = await exec('ps', ['eww', '-o', 'command=', '-p', String(corePid)])
+    const { corePid } = await api(`http://127.0.0.1:${port}/api/status`, { signal: AbortSignal.timeout(5_000) }).then(r => r.json()) as { corePid: number }
+    const { stdout } = await exec('ps', ['eww', '-o', 'command=', '-p', String(corePid)], { timeout: 10_000 })
+    // HOME is always set (stackDaemonEnv.ts): with none shown, ps showed no environment, and the check would pass unseen.
+    if (!/(?:^|\s)HOME=/.test(stdout)) throw new Error("ps showed no environment for the stack's core: its engine homes cannot be checked")
     for (const name of LAUNCH_LOCATION_VARIABLES) {
       // Lists and a program, not a place: the stub-first PATH and the pinned shell.
       if (name === 'PATH' || name === 'SHELL') continue
@@ -239,8 +241,13 @@ createServer((_, res) => res.end('Fixture viewer')).listen(Number(process.env.HA
     const ws = openLocalDaemonWs(dataDir, cliPort)
     try {
       const frames: Array<{ type?: string; payload?: { requestId?: string; indexed?: number; pending?: number; ready?: boolean } }> = []
-      ws.on('message', (raw, binary) => { if (!binary) frames.push(JSON.parse(raw.toString())) })
-      await once(ws, 'open')
+      // Only what this waits for: the connection and its answers, not every frame for up to a minute.
+      ws.on('message', (raw, binary) => {
+        if (binary) return
+        const frame = JSON.parse(raw.toString()) as (typeof frames)[number]
+        if (frame.type === 'connected' || frame.payload?.requestId) frames.push(frame)
+      })
+      await once(ws, 'open', { signal: AbortSignal.timeout(10_000) })
       ws.send(JSON.stringify({ type: 'machine_select', payload: { machineId, localProtocolVersion: 1 } }))
       await until('local connection', async () => frames.some(f => f.type === 'connected'))
       let sessions = 0
@@ -254,7 +261,8 @@ createServer((_, res) => res.end('Fixture viewer')).listen(Number(process.env.HA
       }, 60_000)
       if (sessions > 0) found.push(`${sessions} sessions from outside the root in its search`)
     } finally { ws.terminate() }
-    // Orca's accounts, as its devices read them (devices/orcaHomes.ts); a refused Orca says `not read`.
+    // Orca's accounts, as its devices read them (devices/orcaHomes.ts), when they have by now: with the serial ports
+    // left alone they may not run at all. A refused Orca says `not read`.
     for (const [, claude, codex] of (await readFile(join(root, 'daemon.log'), 'utf8')).matchAll(/\[observed\] orca homes · (\d+) claude · (\d+) codex/g)) {
       if (Number(claude) + Number(codex) > 0) found.push(`${Number(claude) + Number(codex)} Orca account homes`)
     }
