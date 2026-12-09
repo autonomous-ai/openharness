@@ -61,6 +61,12 @@ static bool shown(const list_t *l, int y, int h) { return at(l, y) < POD_W && at
 
 // Talk's list: Recents (once a recents frame has rows) from its top, then Apps (apps_at), each its label over its card.
 static int recents_of(const pod_model_t *m) { return m->talked_known ? m->talked_count : 0; }
+// A Recents row whose agent the roster holds as offline (pod_nav's talk_to ignores a pick of it); one outside the ring is not known to be.
+static bool talked_off(const pod_model_t *m, const pod_talked_t *r)
+{
+    const pod_agent_t *a = pod_model_find(m, r->id);
+    return a && pod_model_eff(m, a) == POD_OFFLINE;
+}
 static int apps_at(const pod_model_t *m) { return recents_of(m) ? HEAD + recents_of(m) * ROW + SECTION_GAP : 0; }
 static list_t talk_window(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t *m, uint32_t now_ms)
 {
@@ -248,8 +254,10 @@ void ph_needs_talk_list(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m
             const int y = HEAD + i * ROW;
             if (!shown(&l, y, ROW)) continue;
             const int top = at(&l, y), right = LIST_X + LIST_W - PAD_R - MIC_W - GAP, x = LIST_X + PAD_L + PET + GAP;
-            avatar(s, LIST_X + PAD_L, top + (ROW - PET) / 2, PET, r->engine, false);
-            name(s, x, top + NAME_CY, right, INK, r->name);
+            const bool off = talked_off(m, r);
+            avatar(s, LIST_X + PAD_L, top + (ROW - PET) / 2, PET, r->engine, off);
+            name(s, x, top + (off ? ROW / 2 : NAME_CY), right, off ? ph_mix(INK, SURF, DIM) : INK, r->name);
+            if (off) continue;   // D29, as D22b: no status, no mic, no hit
             const int st = r->state == POD_TALKED_NEEDS ? ST_NEEDS : r->state == POD_TALKED_WORKING ? ST_WORKING : ST_NONE;
             second_line(&l, x, top + SUB_CY, right, st, r->app);
             mic(s, top + ROW / 2);
@@ -348,7 +356,8 @@ uint32_t ph_needs_list_next_ms(const pod_nav_t *nav, const pod_model_t *m, uint3
     bool moves = false;   // a working row on the glass: its equaliser steps
     if (v == POD_V_TALK_LIST) {
         const list_t l = talk_window(NULL, nav, m, now_ms);
-        for (int i = 0; i < recents_of(m) && !moves; i++) moves = m->talked[i].state == POD_TALKED_WORKING && shown(&l, HEAD + i * ROW, ROW);
+        for (int i = 0; i < recents_of(m) && !moves; i++)
+            moves = m->talked[i].state == POD_TALKED_WORKING && !talked_off(m, &m->talked[i]) && shown(&l, HEAD + i * ROW, ROW);
     } else if (v == POD_V_AGENTS_LIST) {
         const pod_agent_t *list[POD_AGENTS_MAX];
         const int n = pod_nav_list(nav, m, list, POD_AGENTS_MAX);

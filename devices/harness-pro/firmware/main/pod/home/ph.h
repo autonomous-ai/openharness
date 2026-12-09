@@ -236,7 +236,8 @@ void ph_check(ht_scene_t *, int cx, int cy, int size, unsigned rgb);
 // Talk (POD_V_TALK_LIST): "Talk", then from y 100 "Recents" (only once a recents frame has rows: an old daemon sends none) over its rows
 // 100 tall, newest first: a 64 px pet at x 56, the name at x 142 (cy 32 down the row), and on cy 74 "Needs you" (a 14 px PH_LETTER_BADGE dot,
 // PH_LETTER_BADGE), "Working" (the small equaliser) or nothing for done and idle, then the app named by the apps frame (pod_model_app_name) after
-// " · " with its 24 px icon (no name: neither, nor the " · "); the mic. POD_A_TALK_TO hits, arg the row, id the agent. Then, 28 px lower,
+// " · " with its 24 px icon (no name: neither, nor the " · "); the mic. POD_A_TALK_TO hits, arg the row, id the agent. A row whose agent
+// the roster holds offline (D29) is drawn as an agents list's offline member: dimmed, no second line, no mic, no hit. Then, 28 px lower,
 // "Apps" over the apps frame's rows: the 60 px icon at x 56, the name at x 138, the count, an orange dot where one waits, ›. Each row's
 // hit has arg its index in m->apps and id the app: Harness's is POD_A_TABS_LIST, any other app's POD_A_TALK_APP.
 void ph_needs_talk_list(pod_out_frame_t *, const pod_nav_t *, pod_model_t *, uint32_t now_ms);

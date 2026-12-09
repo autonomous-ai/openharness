@@ -11,7 +11,7 @@
 //   with the rows and the band: recap:<id>[:<suffix>]:need (recap:desk:short:need, recap:desk:long:need, recap:desk:long:mid:need), and the Needs
 //   mode's empty screen: needs:calm:standby|standby:h12|standby:0|ripple|orbit|orbit:0|ripple:nocable|orbit:openapp (calm_screen), its Inbox page:
 //   needs:page[:3|long|said|sending|off|noapp] (page_screen), its sent check: needs:sent, and its Talk lists: needs:talk[:scrolled|
-//   norecents|band], needs:tabs, needs:agents:tab|offline|app (talk_screen). The demo is the
+//   norecents|band|offline], needs:tabs, needs:agents:tab|offline|app (talk_screen). The demo is the
 //   HTML mockup's: the same agents, tabs and times. `--skin pets` is accepted and ignored (Pets is the only interface).
 #include <stdio.h>
 #include <stdlib.h>
@@ -416,7 +416,7 @@ static bool page_screen(const char *screen)
 // needs:talk[:<variant>], needs:tabs, needs:agents:<variant>: the Needs mode's Talk lists over the demo, the apps frame listing Harness,
 // Terminal, VS Code (its ring shown: be, cli and web), Cursor, Claude and ChatGPT, and a recents frame of ten (vault's app unnamed).
 // scrolled: Talk 8 rows down, at Apps; norecents: no recents frame (an old daemon); band: the Needs you rows wait, so the content sits
-// 20 px lower, under the band. tabs: Harness's tabs; agents:tab the Harness repo tab's six; agents:offline the
+// 20 px lower, under the band; offline: be (Recents' third row) on an offline machine. tabs: Harness's tabs; agents:tab the Harness repo tab's six; agents:offline the
 // Backend tab with a member whose machine is offline; agents:app VS Code's ring.
 static bool talk_screen(const char *screen)
 {
@@ -445,6 +445,7 @@ static bool talk_screen(const char *screen)
     memset(f, 0, sizeof *f);
     N.depth = 1;
     if (!strcmp(screen, "needs:talk") || !strcmp(screen, "needs:talk:norecents") || !strcmp(screen, "needs:talk:band")) f->view = POD_V_TALK_LIST;
+    else if (!strcmp(screen, "needs:talk:offline")) { f->view = POD_V_TALK_LIST; ((pod_agent_t *)pod_model_find(&M, "be"))->state = POD_OFFLINE; }
     else if (!strcmp(screen, "needs:talk:scrolled")) { f->view = POD_V_TALK_LIST; f->scroll = 8; }
     else if (!strcmp(screen, "needs:tabs")) f->view = POD_V_TABS_LIST;
     else if (!strcmp(screen, "needs:agents:tab")) { f->view = POD_V_AGENTS_LIST; f->tab = 5; snprintf(f->tab_id, sizeof f->tab_id, "s5"); }
