@@ -506,7 +506,7 @@ exec '${realGit}' "$@"
       expect(entry).not.toContain('locked')
       const hookPid = Number((await readFile(pidFile, 'utf8')).trim())
       expect(() => process.kill(hookPid, 0)).toThrow()
-    }, 20_000)
+    })
 
     it('removes the partial folder and its new branch when the checkout is cut off at the timeout', async () => {
       // git's group ends 2 s after the start stops it, longer than the start's own wait in real time, as on a loaded Mac.
@@ -529,7 +529,7 @@ exec '${realGit}' "$@"
       await expect(realpath(join(worktrees(), 'cut'))).rejects.toThrow()
       expect(await git('branch', '--list', 'cut')).toBe('')
       expect(await listed()).not.toContain('cut')
-    }, 20_000)
+    })
 
     it('says how git failed, none of what it printed, and leaves no partial folder or new branch', async () => {
       const said = vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -598,7 +598,7 @@ exec '${realGit}' "$@"
       const lines = said.mock.calls.map(call => call.map(String).join(' ')).join('\n')
       expect(lines).not.toContain('sentinel')
       expect(lines).toContain('[worktree] could not stop git and what it started: EPERM')
-    }, 20_000)
+    })
 
     describe('on Windows, where taskkill cannot stop what git started', () => {
       const platform = process.platform
@@ -633,7 +633,7 @@ exec '${realGit}' "$@"
         expect(await readFile(join(root, 'ended'), 'utf8')).toBe('')
         expect(await readFile(join(path, 'src', 'value'), 'utf8')).toBe('main')
         expect(said.mock.calls.map(call => call.join(' ')).join('\n')).toMatch(/\[worktree\] could not stop git.*taskkill/)
-      }, 20_000)
+      })
 
       it('removes nothing while something git started may still be writing', async () => {
         const said = vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -651,7 +651,7 @@ exec '${realGit}' "$@"
         await expect(readFile(join(root, 'ended'))).rejects.toThrow()
         expect(await readFile(join(worktrees(), 'still-running', 'src', 'value'), 'utf8')).toBe('main')
         expect(said.mock.calls.map(call => call.join(' ')).join('\n')).toMatch(/\[worktree\] .*still running.*left as it is/)
-      }, 20_000)
+      })
     })
 
     it('never deletes a branch that existed before the failed start', async () => {
