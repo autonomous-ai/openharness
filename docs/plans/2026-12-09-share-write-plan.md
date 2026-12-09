@@ -70,7 +70,7 @@ mobile).
 
 1. **A guest's burst trips the server's 120 messages/s close.** Key repeat, acks (up to one per 16 ms), resize and
    heartbeat together can pass 120/s; the server then closes the guest. Expected: the guest's relay paces what it sends
-   to ≤ 100 a second and never gets closed for it. Test in Task G1 (`paces a burst under the server's bound`).
+   to ≤ 60 a second and never gets closed for it. Test in Task G1 (`paces a burst under the server's bound`).
 2. **One write guest reaching another's stream on the shared tool connection.** Both ride one connId; the core checks
    streams by connId only. Expected: a guest naming another guest's `streamId` (frame or binary) or replaying its
    `requestId` reaches nothing. Test in Task C4 (`keeps two guests apart on one connection`).
@@ -550,7 +550,7 @@ order).
 - Consumes: `inputFrame` (C1).
 - Produces: `SharedHarnessReference.permission?: 'read' | 'write'` (absent = read); `HarnessShareRelay.invalidate():
   void` (public; puts the list in doubt as `doubt()` does); `GUEST_PASTE_MAX_BYTES = 32 * 1024`;
-  `RELAY_MESSAGES_PER_SECOND = 100`.
+  `RELAY_MESSAGES_PER_SECOND = 60`.
 - Rules:
   - `connected { machineId, e2ee: false, readOnly: share.permission !== 'write' }`.
   - Write session: input frames (`inputFrame`) → `observer_input` sealed with the same cipher; other allowed
@@ -565,7 +565,7 @@ order).
     nothing sent; `imagePaste`/`pasteFile` → `terminal_error { streamId, code: 'VIEW_ONLY' }`. Read session: dropped.
   - An opened `terminal_closed { code: 'WRITE_REMOVED' }` from the owner → the session is read from then on, and the
     list is put in doubt; the frame still reaches the window.
-  - Pacing (Review Focus 1): at most 100 messages leave per window of 1 s per connection, in order; the excess waits in a
+  - Pacing (Review Focus 1): at most 60 messages leave per window of 1 s per connection, in order; the excess waits in a
     queue drained as the window turns; a queued `terminal_ack` for a stream is replaced by a later one for that stream;
     past 256 queued, input is refused with `terminal_error { streamId, code: 'TERMINAL_INPUT_FAILED' }`.
 
@@ -573,7 +573,7 @@ order).
   Include `forwards the window's takeover key as sent`: on a write session, an open with `takeover: false` → one
   `observer_frame` whose opened payload has `takeover: false`; a keyless open → `observer_frame` with no `takeover` key;
   `takeover: true` → `observer_input`. Include `paces a burst under the server's bound`: 300 binary inputs and 50 acks
-  sent at once (fake timers) → ≤ 100 messages in the first second, all inputs eventually sent in order, the 50 acks
+  sent at once (fake timers) → ≤ 60 messages in the first second, all inputs eventually sent in order, the 50 acks
   reduced to the latest per stream.
 - [ ] **Step 2: Run** `cd cli && npx vitest run src/sharing/relay.spec.ts`. Expected: FAIL.
 - [ ] **Step 3: Implement** per the rules.
