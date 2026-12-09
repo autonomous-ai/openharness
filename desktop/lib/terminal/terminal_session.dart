@@ -786,7 +786,9 @@ class TerminalSession extends ChangeNotifier {
           _abortActiveUpload();
           // A watcher's open: the taker keeps the terminal, this pane shows it.
           takeover = false;
-          // `_open` moves to its generation before its first await.
+          // The generation `_open` takes first thing, so its own notice
+          // already reads as [rewatching].
+          _rewatchGeneration = _generation + 1;
           unawaited(
             _open(
               initialCols: _measuredViewport?.cols ?? cols,
@@ -796,7 +798,6 @@ class TerminalSession extends ChangeNotifier {
               preserveTerminal: true,
             ),
           );
-          _rewatchGeneration = _generation;
           // The band names the taker until the watcher's `terminal_ready`
           // names whoever holds it by then.
           heldBy = takenBy;
