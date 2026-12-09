@@ -1,0 +1,407 @@
+import { describe, expect, it, vi } from 'vitest'
+import { encodeTerminalLocal, TerminalBinaryKind } from '../lib/terminalBinary.js'
+import { GuestStreams, type GuestStreamsDeps } from './guestStreams.js'
+import type { ToolLinkHandlers } from './toolLink.js'
+
+type Payload = Record<string, unknown>
+
+/** The tool connection as the test sees it: what Share sent on it, and the daemon's side through its handlers. */
+class FakeLink {
+  sent: Array<[string, Payload]> = []
+  bytes: Uint8Array[] = []
+  closed = 0
+  send = vi.fn((type: string, payload: Payload): boolean => { this.sent.push([type, payload]); return true })
+  sendBinary = vi.fn((bytes: Uint8Array): boolean => { this.bytes.push(bytes); return true })
+  close = vi.fn((): void => { this.closed++ })
+  constructor(readonly daemon: ToolLinkHandlers) {}
+}
+
+const A = 'observer:a', B = 'observer:b', C = 'observer:c', D = 'observer:d', E = 'observer:e'
+const dana = { agentId: 'agent-1', name: 'Dana' }, eli = { agentId: 'agent-1', name: 'Eli' }
+const S1 = '11111111-1111-4111-8111-111111111111', S2 = '22222222-2222-4222-8222-222222222222'
+const S3 = '33333333-3333-4333-8333-333333333333', S4 = '44444444-4444-4444-8444-444444444444'
+const S5 = '55555555-5555-4555-8555-555555555555'
+const CLOSED = 'The connection to Harness closed.'
+
+const openFrame = (requestId: unknown, extra: Payload = {}): Payload =>
+  ({ protocolVersion: 3, requestId, agentId: 'agent-1', cols: 80, rows: 24, compression: ['zlib'], ...extra })
+const bytesOf = (kind: TerminalBinaryKind, streamId: string): Uint8Array =>
+  encodeTerminalLocal({ kind, streamId, seq: 0, bytes: Buffer.from('ls\r'), compressed: false })!
+
+function setup() {
+  const links: FakeLink[] = []
+  const deps = {
+    connect: vi.fn(async (handlers: ToolLinkHandlers) => { const link = new FakeLink(handlers); links.push(link); return link }),
+    toGuest: vi.fn<GuestStreamsDeps['toGuest']>(),
+    control: vi.fn<GuestStreamsDeps['control']>(),
+    measure: vi.fn<GuestStreamsDeps['measure']>(),
+  }
+  return { guests: new GuestStreams(deps), links, link: () => links.at(-1)!, ...deps }
+}
+type Setup = ReturnType<typeof setup>
+
+/** The next connect waits until the test lets it open. */
+function holdConnect(t: Setup): () => void {
+  let open!: () => void
+  t.connect.mockImplementationOnce((handlers) => new Promise((resolve) => {
+    open = () => { const link = new FakeLink(handlers); t.links.push(link); resolve(link) }
+  }))
+  return () => open()
+}
+
+/** The tagged id Share gave the guest's last open on the connection. */
+const lastOpenId = (t: Setup): string => t.link().sent.findLast(([type]) => type === 'terminal_open')![1].requestId as string
+
+/** A guest's open, answered by the daemon with [streamId]: controlling unless [readOnly]. */
+async function ready(t: Setup, connId: string, guest: { agentId: string; name: string }, requestId: string, streamId: string,
+  { takeover = false, readOnly = false } = {}): Promise<void> {
+  await t.guests.frame(connId, guest, 'terminal_open', openFrame(requestId), takeover)
+  t.link().daemon.frame('terminal_ready', { requestId: lastOpenId(t), protocolVersion: 3, streamId, agentId: 'agent-1', readOnly })
+}
+
+describe("write guests' streams on the tool connection", () => {
+  it('opens one connection for the first frames and closes it with the last stream', async () => {
+    const t = setup()
+    const open = holdConnect(t)
+    const first = t.guests.frame(A, dana, 'terminal_open', openFrame('r1'), false)
+    const second = t.guests.frame(B, eli, 'terminal_capabilities', { protocolVersion: 3, requestId: 'c1' }, false)
+    open()
+    await Promise.all([first, second])
+    expect(t.connect).toHaveBeenCalledTimes(1)
+    expect(t.link().sent.map(([type, payload]) => [type, payload.requestId])).toEqual([['terminal_open', 'g1:r1'], ['terminal_capabilities', 'g2:c1']])
+
+    t.link().daemon.frame('terminal_capabilities_result', { requestId: 'g2:c1', available: true })
+    t.link().daemon.frame('terminal_ready', { requestId: 'g1:r1', streamId: S1, readOnly: false })
+    expect(t.link().closed).toBe(0)
+    t.link().daemon.frame('terminal_closed', { streamId: S1, reason: 'client closed' })
+    expect(t.link().closed).toBe(1)
+
+    // The next frame opens a new one.
+    await t.guests.frame(A, dana, 'terminal_open', openFrame('r2'), false)
+    expect(t.connect).toHaveBeenCalledTimes(2)
+    expect(t.links[1].sent.map(([type, payload]) => [type, payload.requestId])).toEqual([['terminal_open', 'g1:r2']])
+  })
+
+  it('answers TERMINAL_OPEN_FAILED when the daemon cannot be reached', async () => {
+    const t = setup()
+    t.connect.mockRejectedValueOnce(new Error('unreachable'))
+    await Promise.all([
+      t.guests.frame(A, dana, 'terminal_open', openFrame('r1'), true),
+      t.guests.frame(A, dana, 'terminal_capabilities', { protocolVersion: 3, requestId: 'c1' }, false),
+    ])
+    expect(t.connect).toHaveBeenCalledTimes(1)
+    expect(t.toGuest.mock.calls).toEqual([
+      [A, 'terminal_error', { requestId: 'r1', code: 'TERMINAL_OPEN_FAILED' }],
+      [A, 'terminal_error', { requestId: 'c1', code: 'TERMINAL_OPEN_FAILED' }],
+    ])
+    expect(t.measure).not.toHaveBeenCalled()
+    // A guest that never got a connection leaves nothing to close.
+    await t.guests.closeGuest(A, 'disconnected')
+
+    await t.guests.frame(B, eli, 'terminal_open', openFrame('r2'), false)
+    expect(t.connect).toHaveBeenCalledTimes(2)
+    expect(t.link().sent).toHaveLength(1)
+  })
+
+  it("rebuilds a guest's open from what it may say", async () => {
+    const t = setup()
+    await t.guests.frame(A, { agentId: 'agent-1', name: 'D'.repeat(80) }, 'terminal_open', openFrame(7, {
+      agentId: 'agent-2', watch: true, watchOnly: true, takeover: true, viewId: 'owner-view',
+      client: { kind: 'desktop', name: 'MacBook Pro' }, machineId: 'm2',
+    }), false)
+    expect(t.link().sent).toEqual([['terminal_open', {
+      protocolVersion: 3, cols: 80, rows: 24, compression: ['zlib'], requestId: 'g1:7', agentId: 'agent-1',
+      takeover: false, viewId: A, client: { kind: 'guest', name: 'D'.repeat(64) },
+    }]])
+    t.link().daemon.frame('terminal_ready', { requestId: 'g1:7', streamId: S1, readOnly: false })
+    expect(t.toGuest).toHaveBeenCalledWith(A, 'terminal_ready', { requestId: 7, streamId: S1, readOnly: false })
+  })
+
+  it("sends only frames for the guest's own streams", async () => {
+    const t = setup()
+    await ready(t, A, dana, 'r1', S1)
+    t.link().sent.length = 0
+    t.toGuest.mockClear()
+    const onStream = ['terminal_alive', 'terminal_ack', 'terminal_resync', 'terminal_resize', 'terminal_scroll', 'terminal_close']
+    for (const type of onStream) await t.guests.frame(A, dana, type, { streamId: S1, lastSeq: 4 }, false)
+    await t.guests.frame(A, dana, 'terminal_capabilities', { protocolVersion: 3, requestId: 'c1', features: 'all' }, false)
+    expect(t.link().sent).toEqual([
+      ...onStream.map(type => [type, { streamId: S1, lastSeq: 4 }]),
+      ['terminal_capabilities', { protocolVersion: 3, requestId: 'g1:c1' }],
+    ])
+
+    t.link().sent.length = 0
+    await t.guests.frame(A, dana, 'terminal_ack', { streamId: S2, lastSeq: 1 }, false)
+    await t.guests.frame(A, dana, 'terminal_resize', { cols: 100, rows: 30 }, false)
+    for (const type of ['terminal_input', 'terminal_paste', 'terminal_chunked_upload_begin', 'agent_send', 'agent_settings']) {
+      await t.guests.frame(A, dana, type, { streamId: S1, content: 'rm -rf ~' }, false)
+    }
+    expect(t.link().sent).toEqual([])
+    expect(t.toGuest.mock.calls).toEqual([
+      [A, 'terminal_error', { streamId: S2, code: 'TERMINAL_STREAM_NOT_FOUND' }],
+      [A, 'terminal_error', { streamId: undefined, code: 'TERMINAL_STREAM_NOT_FOUND' }],
+    ])
+  })
+
+  it("forwards only keystrokes and pastes on the guest's own stream", async () => {
+    const t = setup()
+    await ready(t, A, dana, 'r1', S1)
+    const keys = bytesOf(TerminalBinaryKind.input, S1), paste = bytesOf(TerminalBinaryKind.paste, S1)
+    await t.guests.binary(A, keys)
+    await t.guests.binary(A, paste)
+    await t.guests.binary(A, bytesOf(TerminalBinaryKind.output, S1))
+    await t.guests.binary(A, bytesOf(TerminalBinaryKind.imagePaste, S1))
+    await t.guests.binary(A, bytesOf(TerminalBinaryKind.input, S2))
+    await t.guests.binary(B, keys)
+    await t.guests.binary(A, new Uint8Array([1, 2, 3]))
+    expect(t.link().bytes.map(bytes => [...bytes])).toEqual([[...keys], [...paste]])
+  })
+
+  it('hands each answer to the guest that asked, under its own request id', async () => {
+    const t = setup()
+    await t.guests.frame(A, dana, 'terminal_capabilities', { protocolVersion: 3, requestId: 7 }, false)
+    await ready(t, A, dana, 'r1', S1)
+    const daemon = t.link().daemon
+    daemon.frame('terminal_capabilities_result', { requestId: 'g1:7', available: true })
+    daemon.frame('terminal_free', { protocolVersion: 3, streamId: S1 })
+    daemon.frame('terminal_error', { streamId: S1, code: 'TERMINAL_INPUT_INVALID', expectedSeq: 3 })
+    const output = bytesOf(TerminalBinaryKind.output, S1)
+    daemon.binary(output)
+    // Nothing for a stream, a request or a frame nobody here has.
+    daemon.frame('terminal_free', { streamId: S2 })
+    daemon.frame('terminal_error', { requestId: 'g9:1', code: 'TERMINAL_OPEN_FAILED' })
+    daemon.frame('agents_changed', {})
+    daemon.binary(bytesOf(TerminalBinaryKind.output, S2))
+    daemon.binary(new Uint8Array([9]))
+    expect(t.toGuest.mock.calls).toEqual([
+      [A, 'terminal_ready', { requestId: 'r1', protocolVersion: 3, streamId: S1, agentId: 'agent-1', readOnly: false }],
+      [A, 'terminal_capabilities_result', { requestId: 7, available: true }],
+      [A, 'terminal_free', { protocolVersion: 3, streamId: S1 }],
+      [A, 'terminal_error', { streamId: S1, code: 'TERMINAL_INPUT_INVALID', expectedSeq: 3 }],
+      [A, 'observer_binary', { bytes: Buffer.from(output).toString('base64') }],
+    ])
+    expect(t.link().sent.map(([type]) => type)).toEqual(['terminal_capabilities', 'terminal_open'])
+  })
+
+  it('keeps two guests apart on one connection', async () => {
+    const t = setup()
+    await ready(t, A, dana, 'r1', S1)
+    await ready(t, B, eli, 'r1', S2)
+    // B opens again (its tagged id g2:r2), and A names B's stream and replays that id.
+    await t.guests.frame(B, eli, 'terminal_open', openFrame('r2'), false)
+    t.link().sent.length = 0
+    t.toGuest.mockClear()
+    await t.guests.frame(A, dana, 'terminal_ack', { streamId: S2, lastSeq: 9 }, false)
+    await t.guests.frame(A, dana, 'terminal_resize', { streamId: S2, cols: 1, rows: 1, requestId: 'g2:r2' }, false)
+    await t.guests.binary(A, bytesOf(TerminalBinaryKind.input, S2))
+    await t.guests.binary(A, bytesOf(TerminalBinaryKind.paste, S2))
+    await t.guests.frame(A, dana, 'terminal_open', openFrame('g2:r2'), true)
+    expect(t.link().sent).toEqual([['terminal_open', expect.objectContaining({ requestId: 'g1:g2:r2', viewId: A, client: { kind: 'guest', name: 'Dana' } })]])
+    expect(t.link().bytes).toEqual([])
+
+    // An answer about A's own stream goes to A by its stream, whatever request id A put on the frame.
+    t.link().daemon.frame('terminal_error', { streamId: S1, requestId: 'g2:r2', code: 'VIEW_ONLY' })
+    t.link().daemon.frame('terminal_ready', { requestId: 'g2:r2', streamId: S3, readOnly: true })
+    t.link().daemon.frame('terminal_ready', { requestId: 'g1:g2:r2', streamId: S4, readOnly: false })
+    expect(t.toGuest.mock.calls).toEqual([
+      [A, 'terminal_error', { streamId: S2, code: 'TERMINAL_STREAM_NOT_FOUND' }],
+      [A, 'terminal_error', { streamId: S2, code: 'TERMINAL_STREAM_NOT_FOUND' }],
+      [A, 'terminal_error', { streamId: S1, requestId: 'g2:r2', code: 'VIEW_ONLY' }],
+      [B, 'terminal_ready', { requestId: 'r2', streamId: S3, readOnly: true }],
+      [A, 'terminal_ready', { requestId: 'g2:r2', streamId: S4, readOnly: false }],
+    ])
+    expect(t.guests.owns(A, S3)).toBe(false)
+    expect(t.guests.owns(B, S3)).toBe(true)
+    expect(t.guests.owns(A, S4)).toBe(true)
+    expect(t.guests.owns(A, 7)).toBe(false)
+  })
+
+  it('tells when a guest takes control and how it lost it', async () => {
+    const t = setup()
+    const daemon = () => t.link().daemon
+    // A watcher holds nothing, before or after it is taken over.
+    await ready(t, E, eli, 'w1', S5, { readOnly: true })
+    daemon().frame('terminal_closed', { streamId: S5, code: 'TERMINAL_TAKEN_OVER', takenBy: { kind: 'desktop', name: 'MacBook Pro' } })
+    expect(t.control).not.toHaveBeenCalled()
+
+    await ready(t, A, dana, 'r1', S1)
+    await ready(t, B, eli, 'r1', S2)
+    await ready(t, C, dana, 'r1', S3)
+    await ready(t, D, eli, 'r1', S4)
+    expect(t.control.mock.calls).toEqual([A, B, C, D].map(connId => [{ connId, held: true }]))
+    t.control.mockClear()
+
+    daemon().frame('terminal_closed', { streamId: S1, code: 'TERMINAL_TAKEN_OVER', takenBy: { kind: 'desktop', name: 'MacBook Pro' } })
+    daemon().frame('terminal_closed', { streamId: S2, code: 'TERMINAL_TAKEN_OVER', reason: 'another client connected' })
+    await t.guests.frame(C, dana, 'terminal_close', { streamId: S3 }, false)
+    daemon().frame('terminal_closed', { streamId: S3, reason: 'client closed' })
+    daemon().frame('terminal_closed', { streamId: S4, reason: 'terminal output exceeded safe buffer limit' })
+    expect(t.control.mock.calls).toEqual([
+      [{ connId: A, held: false, end: 'taken', by: 'MacBook Pro' }],
+      [{ connId: B, held: false, end: 'taken' }],
+      [{ connId: C, held: false, end: 'released' }],
+      [{ connId: D, held: false, end: 'disconnected' }],
+    ])
+    expect(t.control.mock.calls[1][0]).not.toHaveProperty('by')
+  })
+
+  it("keeps a guest's span through its own reopen", async () => {
+    const t = setup()
+    const daemon = () => t.link().daemon
+    // B's open on its way is B's, not A's: A's stream taken with no taker named is taken.
+    await ready(t, B, eli, 'w1', S5, { readOnly: true })
+    await t.guests.frame(B, eli, 'terminal_open', openFrame('w2'), false)
+    await t.guests.frame(A, dana, 'terminal_capabilities', { protocolVersion: 3, requestId: 'c1' }, false)
+    await ready(t, A, dana, 'r1', S1)
+    daemon().frame('terminal_closed', { streamId: S1, code: 'TERMINAL_TAKEN_OVER', reason: 'another client connected' })
+    expect(t.control.mock.calls).toEqual([[{ connId: A, held: true }], [{ connId: A, held: false, end: 'taken' }]])
+    t.control.mockClear()
+
+    // A reopens (a resync): the daemon closes its old stream as its own view's, naming no taker, then answers.
+    await ready(t, A, dana, 'r2', S1)
+    await t.guests.frame(A, dana, 'terminal_open', openFrame('r3'), false)
+    daemon().frame('terminal_closed', { streamId: S1, code: 'TERMINAL_TAKEN_OVER', reason: 'terminal reopened in another view' })
+    daemon().frame('terminal_ready', { requestId: lastOpenId(t), streamId: S2, readOnly: false })
+    expect(t.control.mock.calls).toEqual([[{ connId: A, held: true }]])
+
+    // Reopened as a watcher, it let control go.
+    await t.guests.frame(A, dana, 'terminal_open', openFrame('r4'), false)
+    daemon().frame('terminal_closed', { streamId: S2, code: 'TERMINAL_TAKEN_OVER', reason: 'terminal reopened in another view' })
+    daemon().frame('terminal_ready', { requestId: lastOpenId(t), streamId: S3, readOnly: true, heldBy: { kind: 'desktop', name: 'MacBook Pro' } })
+    expect(t.control.mock.calls.slice(1)).toEqual([[{ connId: A, held: false, end: 'released' }]])
+
+    // A reopen the daemon refuses lets it go too.
+    await ready(t, A, dana, 'r5', S4, { takeover: true })
+    daemon().frame('terminal_closed', { streamId: S3, code: 'TERMINAL_TAKEN_OVER', reason: 'terminal reopened in another view' })
+    await t.guests.frame(A, dana, 'terminal_open', openFrame('r6'), false)
+    daemon().frame('terminal_closed', { streamId: S4, code: 'TERMINAL_TAKEN_OVER', reason: 'terminal reopened in another view' })
+    expect(t.control.mock.calls.slice(2)).toEqual([[{ connId: A, held: true }]])
+    daemon().frame('terminal_error', { requestId: lastOpenId(t), code: 'CONTROL_LEASE_HELD' })
+    expect(t.control.mock.calls.slice(3)).toEqual([[{ connId: A, held: false, end: 'released' }]])
+    expect(t.toGuest).toHaveBeenLastCalledWith(A, 'terminal_error', { requestId: 'r6', code: 'CONTROL_LEASE_HELD' })
+  })
+
+  it("closes a guest's streams on the connection before telling it", async () => {
+    const t = setup()
+    await ready(t, A, dana, 'w1', S1, { readOnly: true })
+    await ready(t, A, dana, 'r1', S2)
+    await t.guests.frame(A, dana, 'terminal_open', openFrame('r2'), true)
+    await ready(t, B, eli, 'w1', S3, { readOnly: true })
+    await t.guests.frame(B, eli, 'terminal_capabilities', { protocolVersion: 3, requestId: 'c1' }, false)
+    const link = t.link()
+    link.sent.length = 0
+    t.toGuest.mockClear()
+    t.control.mockClear()
+    t.measure.mockClear()
+
+    await t.guests.closeGuest(A, 'removed')
+    expect(link.sent).toEqual([['terminal_close', { streamId: S1 }], ['terminal_close', { streamId: S2 }]])
+    expect(t.toGuest.mock.calls).toEqual([
+      [A, 'terminal_closed', { streamId: S1, code: 'WRITE_REMOVED' }],
+      [A, 'terminal_closed', { streamId: S2, code: 'WRITE_REMOVED' }],
+    ])
+    expect(Math.max(...link.send.mock.invocationCallOrder)).toBeLessThan(Math.min(...t.toGuest.mock.invocationCallOrder))
+    expect(t.control.mock.calls).toEqual([[{ connId: A, held: false, end: 'removed' }]])
+    expect(t.measure.mock.calls).toEqual([['revoke_closed_control']])
+    expect(t.guests.owns(A, S2)).toBe(false)
+
+    // Its take on its way finds nothing: the stream it got is closed at once, and nobody is told of it.
+    link.daemon.frame('terminal_ready', { requestId: 'g1:r2', streamId: S4, readOnly: false })
+    expect(link.sent.at(-1)).toEqual(['terminal_close', { streamId: S4 }])
+    link.daemon.frame('terminal_closed', { streamId: S2, code: 'WRITE_REMOVED' })
+    expect(t.toGuest).toHaveBeenCalledTimes(2)
+    expect(link.closed).toBe(0)
+
+    // A guest that leaves is told nothing, and what it asked goes with it: the last one's leaving closes the connection.
+    await t.guests.closeGuest(B, 'disconnected')
+    expect(link.sent.at(-1)).toEqual(['terminal_close', { streamId: S3 }])
+    expect(t.toGuest).toHaveBeenCalledTimes(2)
+    expect(t.control).toHaveBeenCalledTimes(1)
+    expect(link.closed).toBe(1)
+    await t.guests.closeGuest(B, 'removed')
+    expect(link.sent.at(-1)).toEqual(['terminal_close', { streamId: S3 }])
+
+    // Expired ends as removed does; the owner going offline tells the guest nothing and is no revoke.
+    await ready(t, C, dana, 'r1', S1)
+    await ready(t, D, eli, 'r1', S2)
+    t.control.mockClear()
+    t.measure.mockClear()
+    t.toGuest.mockClear()
+    await t.guests.closeGuest(C, 'expired')
+    await t.guests.closeGuest(D, 'owner offline')
+    expect(t.toGuest.mock.calls).toEqual([[C, 'terminal_closed', { streamId: S1, code: 'WRITE_REMOVED' }]])
+    expect(t.control.mock.calls).toEqual([
+      [{ connId: C, held: false, end: 'expired' }],
+      [{ connId: D, held: false, end: 'owner offline' }],
+    ])
+    expect(t.measure.mock.calls).toEqual([['revoke_closed_control']])
+  })
+
+  it('tells every stream when the tool connection is lost', async () => {
+    const t = setup()
+    await ready(t, A, dana, 'r1', S1)
+    await ready(t, B, eli, 'w1', S2, { readOnly: true })
+    await t.guests.frame(B, eli, 'terminal_open', openFrame('r2'), true)
+    // C's own reopen is on its way: its span waits for an answer that the lost connection never gives.
+    await ready(t, C, dana, 'r1', S3)
+    await t.guests.frame(C, dana, 'terminal_open', openFrame('r2'), false)
+    t.link().daemon.frame('terminal_closed', { streamId: S3, code: 'TERMINAL_TAKEN_OVER', reason: 'terminal reopened in another view' })
+    t.toGuest.mockClear()
+    t.control.mockClear()
+
+    t.link().daemon.closed(CLOSED)
+    expect(t.toGuest.mock.calls).toEqual([
+      [A, 'terminal_closed', { streamId: S1, reason: CLOSED }],
+      [B, 'terminal_closed', { streamId: S2, reason: CLOSED }],
+      [B, 'terminal_error', { requestId: 'r2', code: 'TERMINAL_OPEN_FAILED' }],
+      [C, 'terminal_error', { requestId: 'r2', code: 'TERMINAL_OPEN_FAILED' }],
+    ])
+    expect(t.control.mock.calls).toEqual([
+      [{ connId: A, held: false, end: 'disconnected' }],
+      [{ connId: C, held: false, end: 'disconnected' }],
+    ])
+    expect(t.guests.owns(A, S1)).toBe(false)
+    expect(t.link().closed).toBe(0)
+
+    // The next guest frame opens a new connection.
+    await t.guests.frame(A, dana, 'terminal_open', openFrame('r3'), false)
+    expect(t.connect).toHaveBeenCalledTimes(2)
+    expect(t.links[1].sent).toEqual([['terminal_open', expect.objectContaining({ viewId: A })]])
+  })
+
+  it('measures write streams opened and takeovers by a guest', async () => {
+    const t = setup()
+    await ready(t, A, dana, 'r1', S1, { takeover: true })
+    await ready(t, B, eli, 'w1', S2, { readOnly: true })
+    expect(t.measure.mock.calls).toEqual([['guest_takeover'], ['write_stream_opened'], ['write_stream_opened']])
+  })
+
+  it('closes its connection when Share stops', async () => {
+    const t = setup()
+    await ready(t, A, dana, 'r1', S1)
+    await t.guests.stop()
+    expect(t.link().closed).toBe(1)
+    expect(t.guests.owns(A, S1)).toBe(false)
+
+    // Stopped while the connection opens: it is closed once open, with nothing sent on it.
+    const u = setup()
+    const open = holdConnect(u)
+    const asking = u.guests.frame(A, dana, 'terminal_open', openFrame('r1'), true)
+    const stopping = u.guests.stop()
+    open()
+    await Promise.all([asking, stopping])
+    expect(u.link().sent).toEqual([])
+    expect(u.link().closed).toBe(1)
+    expect(u.measure).not.toHaveBeenCalled()
+
+    // Or a connection that never opens.
+    const v = setup()
+    v.connect.mockRejectedValueOnce(new Error('unreachable'))
+    const failing = v.guests.frame(A, dana, 'terminal_open', openFrame('r1'), false)
+    await v.guests.stop()
+    await failing
+    expect(v.toGuest).not.toHaveBeenCalled()
+
+    await setup().guests.stop()
+  })
+})
