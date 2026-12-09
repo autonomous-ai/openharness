@@ -48,6 +48,7 @@ import { HookPreparationHeld } from '../../engines/kit/hookHeld.js'
 import { folderTrust } from '../../engines/launchPrep.js'
 import { projectsRoot } from '../../lib/projectFolder.js'
 import { NativeFiles } from '../../engines/kit/nativeFiles.js'
+import { nativeFileKey } from '../../engines/kit/nativePaths.js'
 import type { registry, RegisteredSession } from '../../lib/registry.js'
 import type { TerminalBackend } from '../../lib/terminalBackend.js'
 import { WindowsLaunchRefused, windowsLaunchRefusal } from '../../lib/windows/launch.js'
@@ -143,7 +144,7 @@ export function createAgentCreator({
     if (!authority.current()) return stale()
     if (folderAnswer) return folderAnswer
     if (blocksFolder(cwd)) return { ok: false, error: 'WORKTREE_BUSY' }
-    const workspaceIdentity = () => { const info = statSync(cwd); return `${info.dev}:${info.ino}:${realpathSync(cwd)}` }
+    const workspaceIdentity = () => `${nativeFileKey(statSync(cwd, { bigint: true }))}:${realpathSync(cwd)}`
     let originalWorkspace: string
     try {
       if (!statSync(cwd).isDirectory()) return { ok: false, error: 'CWD_NOT_FOUND' }

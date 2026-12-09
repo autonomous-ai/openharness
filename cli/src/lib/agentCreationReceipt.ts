@@ -513,11 +513,12 @@ export class AgentCreationReceipts {
     let fd: number | undefined
     try {
       fd = openSync(this.directory, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW)
-      const identity = fstatSync(fd)
+      // Exact ids: a Number stat rounds NTFS ids above 2^53, so a replaced directory could read as the same one (#5007).
+      const identity = fstatSync(fd, { bigint: true })
       return {
         verify: () => {
           try {
-            const current = lstatSync(this.directory)
+            const current = lstatSync(this.directory, { bigint: true })
             if (!current.isDirectory() || current.dev !== identity.dev || current.ino !== identity.ino) throw new Error('Replaced receipt directory')
           } catch { throw new AgentCreationReceiptError('CREATION_STORAGE_FAILED') }
         },

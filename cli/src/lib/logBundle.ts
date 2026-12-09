@@ -101,13 +101,14 @@ export function bundleFileName(now: Date): string {
  * token or the home cut short is no longer what the blanking knows it by.
  */
 function readLog(path: string, tailBytes = Infinity): { data: Buffer; mtime: Date; cut: boolean } {
-  const seen = lstatSync(path)
+  // Bigint stats: NTFS ids above 2^53 round alike as Numbers, so two files would pass as one (#5007).
+  const seen = lstatSync(path, { bigint: true })
   if (!seen.isFile()) throw new Error(`${path} is not a regular file`)
   const fd = openSync(path, 'r')
   try {
-    const opened = fstatSync(fd)
+    const opened = fstatSync(fd, { bigint: true })
     if (opened.dev !== seen.dev || opened.ino !== seen.ino) throw new Error(`${path} changed while it was read`)
-    const { size, mtime } = opened
+    const size = Number(opened.size), { mtime } = opened
     // From one byte before the cut, so a line that starts at the cut is kept.
     const from = Math.max(0, size - tailBytes - 1)
     const out = Buffer.alloc(size - from)

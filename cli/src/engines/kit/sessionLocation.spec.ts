@@ -8,6 +8,7 @@ import { CURSOR_TRANSCRIPT } from '../cursor/contract.js'
 import { GROK_TRANSCRIPT } from '../grok/contract.js'
 import { COPILOT_PROCESS_SESSION, COPILOT_TRANSCRIPT } from '../copilot/contract.js'
 import { AGY_PROCESS_SESSION, AGY_TRANSCRIPT } from '../agy/contract.js'
+import { LARGE_INO, NEAR_INO, withIno } from '../../testing/largeFileId.js'
 import { locateProcessSession, locateTranscript, transcriptGroups, transcriptNamed } from './sessionLocation.js'
 
 vi.mock('node:fs/promises', async original => {
@@ -41,6 +42,14 @@ const agy = () => locateProcessSession(AGY_PROCESS_SESSION, root, 4242)
 function descriptors(...paths: string[]): void {
   const folder = join(root, 'proc', '4242', 'fd'); mkdirSync(folder, { recursive: true })
   paths.forEach((path, index) => symlinkSync(path, join(folder, String(index))))
+}
+/** The listed paths' stats answer the given file ids; every argument passes through, so a `{ bigint: true }` stays. */
+function fakeIds(ids: ReadonlyMap<string, bigint>): void {
+  vi.mocked(fs.stat).mockImplementation((async (path, ...args) => {
+    const info = await Reflect.apply(actual.stat, actual, [path, ...args])
+    const id = ids.get(String(path))
+    return id === undefined ? info : withIno(info, id)
+  }) as typeof fs.stat)
 }
 function lsof(stdout: string, error: unknown = null): void {
   vi.mocked(execFile).mockImplementation(((...args: unknown[]) => {
@@ -87,6 +96,11 @@ it('keeps verified missing stores and invalid IDs distinct from unreadable store
 it('holds duplicate transcripts instead of accepting the first project', async () => {
   cursor('first'); cursor('second')
   await expect(lookup()).rejects.toThrow('more than one transcript')
+})
+it('refuses two transcripts whose ids round to one Number as ambiguous (#5007)', async () => {
+  const p = cursor('p'), q = cursor('q')
+  fakeIds(new Map([[p, LARGE_INO], [q, NEAR_INO]]))
+  await expect(lookup()).rejects.toThrow('more than one transcript matches the conversation')
 })
 it('allows two project links to name the same native file', async () => {
   cursor('p'); symlinkSync(join(root, 'projects', 'p'), join(root, 'projects', 'alias'))
@@ -160,6 +174,11 @@ it('revalidates the selected registry path after all asynchronous reads', async 
 it('holds equally new process locks instead of guessing by directory order', async () => {
   lock(A); lock(B)
   await expect(copilot()).rejects.toThrow('newest process lock is ambiguous')
+})
+// A bigint stat's mtimeMs is whole milliseconds: the newest lock is told by its mtimeNs, or these two would tie.
+it('takes the newer of two process locks 1 µs apart within one millisecond', async () => {
+  lock(A, 1000.1); lock(B, 1000.101)
+  await expect(copilot()).resolves.toBe(B)
 })
 it('does not let an unreadable process claim make a sibling newest', async () => {
   lock(A); const unknown = lock(B, 2000)

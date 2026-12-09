@@ -1,5 +1,5 @@
 /** Bounded native evidence. An unfinished lookup cannot prove that a conversation is unique. */
-import { constants, opendirSync, type Dir, type Dirent, type Stats } from 'node:fs'
+import { constants, opendirSync, type BigIntStats, type Dir, type Dirent } from 'node:fs'
 import { open, opendir } from 'node:fs/promises'
 
 export class IdentityReadUnavailable extends Error {
@@ -22,7 +22,7 @@ export class ObservedConversationUnavailable extends IdentityReadUnavailable {
   constructor(message: string) { super('', message) }
 }
 
-export type IdentityVersion = Pick<Stats, 'dev' | 'ino' | 'size' | 'mtimeMs' | 'ctimeMs'> & {
+export type IdentityVersion = Pick<BigIntStats, 'dev' | 'ino' | 'size' | 'mtimeNs' | 'ctimeNs'> & {
   /** Descriptor numbers can exceed Number's exact range; never round kernel ownership evidence. */
   fileKey?: { device: bigint; inode: bigint }
 }
@@ -38,21 +38,19 @@ export async function identityBytes(path: string, maxBytes: number, expected?: I
   const handle = await open(path, constants.O_RDONLY | constants.O_NONBLOCK)
   try {
     budget?.step()
-    const before = await handle.stat()
+    // Exact ids (#5007): a Number stat rounds an NTFS id above 2^53 to its neighbour's.
+    const before = await handle.stat({ bigint: true })
     if (!before.isFile()) throw new IdentityReadUnavailable('the native record is not a regular file')
-    if (expected?.fileKey) {
-      const exact = await handle.stat({ bigint: true })
-      if (exact.dev !== expected.fileKey.device || exact.ino !== expected.fileKey.inode) {
-        throw new IdentityReadUnavailable('the opened native record is not the file held by the process')
-      }
+    if (expected?.fileKey && (before.dev !== expected.fileKey.device || before.ino !== expected.fileKey.inode)) {
+      throw new IdentityReadUnavailable('the opened native record is not the file held by the process')
     }
     // A pathname can switch to another inode and back while a caller awaits its header. The
     // opened descriptor must be the candidate that authorized this read, not only the path at return.
     if (expected && (before.dev !== expected.dev || before.ino !== expected.ino || before.size !== expected.size
-      || before.mtimeMs !== expected.mtimeMs || before.ctimeMs !== expected.ctimeMs)) {
+      || before.mtimeNs !== expected.mtimeNs || before.ctimeNs !== expected.ctimeNs)) {
       throw new IdentityReadUnavailable('the opened native record differs from the inspected candidate')
     }
-    const length = Math.min(before.size, maxBytes)
+    const length = Math.min(Number(before.size), maxBytes)
     const bytes = Buffer.alloc(length)
     let read = 0
     let calls = 0
@@ -64,9 +62,9 @@ export async function identityBytes(path: string, maxBytes: number, expected?: I
       if (!next.bytesRead) throw new IdentityReadUnavailable('the native record ended during the read')
       read += next.bytesRead
     }
-    const after = await handle.stat()
+    const after = await handle.stat({ bigint: true })
     budget?.step()
-    if (after.size !== before.size || after.mtimeMs !== before.mtimeMs || after.ctimeMs !== before.ctimeMs) {
+    if (after.size !== before.size || after.mtimeNs !== before.mtimeNs || after.ctimeNs !== before.ctimeNs) {
       throw new IdentityReadUnavailable('the native record changed during the read')
     }
     // Atomic rename leaves the old descriptor perfectly readable. Reopen the path without
@@ -75,10 +73,10 @@ export async function identityBytes(path: string, maxBytes: number, expected?: I
       throw new IdentityReadUnavailable('the native record disappeared during the read')
     })
     try {
-      const now = await current.stat()
+      const now = await current.stat({ bigint: true })
       budget?.step()
       if (now.dev !== before.dev || now.ino !== before.ino || now.size !== before.size
-        || now.mtimeMs !== before.mtimeMs || now.ctimeMs !== before.ctimeMs) {
+        || now.mtimeNs !== before.mtimeNs || now.ctimeNs !== before.ctimeNs) {
         throw new IdentityReadUnavailable('the native record was replaced during the read')
       }
     } finally { await current.close() }
@@ -99,9 +97,9 @@ export async function identityLines(path: string, limits: { maxBytes: number; ma
 ): Promise<'stopped' | 'end' | 'limit'> {
   const handle = await open(path, constants.O_RDONLY | constants.O_NONBLOCK)
   try {
-    const before = await handle.stat()
+    const before = await handle.stat({ bigint: true })
     if (!before.isFile()) throw new IdentityReadUnavailable('the native record is not a regular file')
-    const length = Math.min(before.size, limits.maxBytes), chunk = Buffer.alloc(64 * 1024)
+    const length = Math.min(Number(before.size), limits.maxBytes), chunk = Buffer.alloc(64 * 1024)
     let position = 0, lines = 0, chars = 0
     let parts: Buffer[] = [], size = 0, decided = false, skipping = false
     const keep = async (): Promise<'stopped' | 'limit' | null> => {
@@ -142,17 +140,17 @@ export async function identityLines(path: string, limits: { maxBytes: number; ma
       }
       return 'end'
     })()
-    const after = await handle.stat()
-    if (after.size !== before.size || after.mtimeMs !== before.mtimeMs || after.ctimeMs !== before.ctimeMs) {
+    const after = await handle.stat({ bigint: true })
+    if (after.size !== before.size || after.mtimeNs !== before.mtimeNs || after.ctimeNs !== before.ctimeNs) {
       throw new IdentityReadUnavailable('the native record changed during the read')
     }
     const current = await open(path, constants.O_RDONLY | constants.O_NONBLOCK).catch(() => {
       throw new IdentityReadUnavailable('the native record disappeared during the read')
     })
     try {
-      const now = await current.stat()
+      const now = await current.stat({ bigint: true })
       if (now.dev !== before.dev || now.ino !== before.ino || now.size !== before.size
-        || now.mtimeMs !== before.mtimeMs || now.ctimeMs !== before.ctimeMs) {
+        || now.mtimeNs !== before.mtimeNs || now.ctimeNs !== before.ctimeNs) {
         throw new IdentityReadUnavailable('the native record was replaced during the read')
       }
     } finally { await current.close() }
@@ -233,6 +231,13 @@ export const RACY_WINDOW_MS = 2_000
  *  so the stamp changes, assuming the filesystem's clock lags this machine's by no more than the window. An mtime
  *  ahead of the clock (skew on a network drive) is inside the window. */
 export const outsideRacyWindow = (mtimeMs: number, stampedAt: number): boolean => stampedAt - mtimeMs >= RACY_WINDOW_MS
+/** The millisecond a bigint stat's mtime gives the racy window (#4924), rounded up: a truncated mtime reads up to
+ *  1 ms older and would leave the window early, missing an entry added in that millisecond. BigInt division
+ *  truncates toward zero, so a positive remainder rounds up for every sign. */
+export const mtimeMsUp = (info: Pick<BigIntStats, 'mtimeNs'>): number => {
+  const ms = info.mtimeNs / 1_000_000n
+  return Number(info.mtimeNs % 1_000_000n > 0n ? ms + 1n : ms)
+}
 
 /** True when the folder still lists `names`. Under the one rule a stamp outside the racy window proves it without
  *  opening the folder, the steady state; otherwise the folder is listed again. `mtimeMs` is null when the stamp saw

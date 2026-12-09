@@ -62,7 +62,7 @@ export async function descriptorHeader(path: string, identity: { device: bigint;
   budget.step()
   let line: string, meta: SessionMeta
   try {
-    const version = await lstat(path)
+    const version = await lstat(path, { bigint: true })
     const bytes = await identityBytes(path, first.maxBytes + 1, { ...version, fileKey: identity }, budget)
     budget.step()
     line = firstLine(bytes, first.maxBytes)

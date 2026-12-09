@@ -11,7 +11,7 @@ import { access, lstat, opendir, readlink, realpath, stat } from 'node:fs/promis
 import { homedir } from 'node:os'
 import { basename, delimiter, dirname, isAbsolute, join, normalize, resolve, sep } from 'node:path'
 import { env } from '../config/env.js'
-import { outsideRacyWindow } from '../engines/kit/identityScan.js'
+import { mtimeMsUp, outsideRacyWindow } from '../engines/kit/identityScan.js'
 import { ENGINES, PROCESS_ENGINES, type AgentEngine, type ProcessEngine } from '../engines/types.js'
 import { ENGINE_INSTALL, engineInstallPaths, engineInstallRecipe } from './engineInstall.js'
 import { currentUserShell } from './userShell.js'
@@ -382,7 +382,7 @@ async function candidateNames(directory: string, wanted: Set<string>, wantedKey:
     // window is not cached either: a child added in the same tick leaves its stat as it was (#4924, a Windows folder's
     // times move per ~15.6 ms tick).
     if (directoryStamp(await stat(directory, { bigint: true })) !== generation) names = null
-    else if (outsideRacyWindow(Number(before.mtimeMs), listedAt)) stamp = generation
+    else if (outsideRacyWindow(mtimeMsUp(before), listedAt)) stamp = generation
   } catch (error) {
     if (absent(error)) return { names: new Set() }
     names = null; unlisted ??= errorKind(error)

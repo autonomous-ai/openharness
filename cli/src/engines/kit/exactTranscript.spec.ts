@@ -1,10 +1,11 @@
 import { execFileSync } from 'node:child_process'
-import { linkSync, mkdirSync, mkdtempSync, opendirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync, type Dirent, type Stats } from 'node:fs'
+import { linkSync, mkdirSync, mkdtempSync, opendirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync, type BigIntStats, type Dirent, type Stats } from 'node:fs'
 import * as fs from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { removeLink } from '../../lib/removePath.js'
+import { inoHandle, LARGE_INO, NEAR_INO, withIno } from '../../testing/largeFileId.js'
 
 const clock = vi.hoisted(() => ({ now: 0 }))
 vi.mock('node:perf_hooks', async original => ({ ...await original<object>(), performance: { now: () => clock.now } }))
@@ -32,6 +33,23 @@ function file(name: string, body = '{}\n'): string {
 const claude = (folder = 'work', home = path('claude')) => file(join(home, 'projects', folder, `${ID}.jsonl`))
 const codex = (folder = 'day', id = ID) => file(path('codex', 'sessions', folder, `rollout-${ID}.jsonl`),
   JSON.stringify({ type: 'session_meta', payload: { id, cwd: path('work'), source: 'cli' } }) + '\n')
+/** Each named file answers its id in every stat the lookup takes: lstat, statSync and its opened handle (#5007). */
+async function fakeIds(ids: Map<string, bigint>) {
+  const actual = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')
+  const actualSync = await vi.importActual<typeof import('node:fs')>('node:fs')
+  vi.mocked(fs.lstat).mockImplementation((async (...args: Parameters<typeof actual.lstat>) => {
+    const info = await actual.lstat(...args), ino = ids.get(String(args[0]))
+    return ino === undefined ? info : withIno(info, ino)
+  }) as never)
+  vi.mocked(statSync).mockImplementation(((...args: Parameters<typeof actualSync.statSync>) => {
+    const info = actualSync.statSync(...args), ino = ids.get(String(args[0]))
+    return ino === undefined || !info ? info : withIno(info, ino)
+  }) as never)
+  vi.mocked(fs.open).mockImplementation(async (...args) => {
+    const handle = await actual.open(...args), ino = ids.get(String(args[0]))
+    return ino === undefined ? handle : inoHandle(handle, ino)
+  })
+}
 
 beforeEach(async () => {
   clock.now = 0
@@ -140,6 +158,12 @@ describe('exact resume uses complete native evidence', () => {
     await expect(lookup(Array.from({ length: 65 }, (_, n) => path(String(n))), projects)).rejects.toThrow('session-home limit')
     expect(fs.lstat).not.toHaveBeenCalled()
   })
+  it('refuses two transcripts whose ids round to one Number as ambiguous (#5007)', async () => {
+    const first = claude('first'), second = claude('second')
+    await fakeIds(new Map([[first, LARGE_INO], [second, NEAR_INO]]))
+    await expect(lookup([path('claude', 'projects')], projects))
+      .rejects.toThrow('more than one transcript matches the resumed conversation')
+  })
   it('bounds existing candidates while allowing many proven negative projects', async () => {
     for (let n = 0; n < 80; n++) mkdirSync(path('claude', 'projects', String(n)), { recursive: true })
     const exact = claude()
@@ -178,13 +202,13 @@ describe('exact resume uses complete native evidence', () => {
     const future = new Date(Date.now() + 60_000); utimesSync(path('first'), future, future)
     const actual = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')
     const actualSync = await vi.importActual<typeof import('node:fs')>('node:fs')
-    let held: Stats | undefined
-    vi.mocked(fs.lstat).mockImplementation((async (name: string) => {
-      const info = await actual.lstat(name)
-      return String(name) === path('first') ? held ??= info : info
+    let held: Stats | BigIntStats | undefined
+    vi.mocked(fs.lstat).mockImplementation((async (...args: Parameters<typeof actual.lstat>) => {
+      const info = await actual.lstat(...args)
+      return String(args[0]) === path('first') ? held ??= info : info
     }) as never)
-    vi.mocked(statSync).mockImplementation(((name: string) =>
-      String(name) === path('first') && held ? held : actualSync.statSync(name)) as never)
+    vi.mocked(statSync).mockImplementation(((...args: Parameters<typeof actualSync.statSync>) =>
+      String(args[0]) === path('first') && held ? held : actualSync.statSync(...args)) as never)
     await expect(lookup([path('first'), path('second')], walk, { accepts: async () => {
       file(path('first', `${ID}.jsonl`)); return true
     } })).rejects.toThrow('pool changed')

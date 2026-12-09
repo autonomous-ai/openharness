@@ -1,7 +1,7 @@
 /** Fresh synchronous file evidence for eager binding; each instance belongs to one operation. */
 import { closeSync, constants, fstatSync, lstatSync, openSync, opendirSync, readSync, type BigIntStats } from 'node:fs'
 import { dirname } from 'node:path'
-import { IdentityReadUnavailable, listingHeldSync, TRANSCRIPT_REPLACED } from './identityScan.js'
+import { IdentityReadUnavailable, listingHeldSync, mtimeMsUp, TRANSCRIPT_REPLACED } from './identityScan.js'
 import { NativeEvidenceBudget, nativeUnavailable } from './nativeEvidence.js'
 import { nativeFileKey, NativePaths } from './nativePaths.js'
 import { firstLine, nativeSessionMeta, type NativeFirstRecord } from './nativeHeader.js'
@@ -147,7 +147,7 @@ export class NativeFiles {
       // times move per ~15.6 ms tick), so a listing whose stamp is inside the racy window counts only when the folder
       // lists the same names again. That second look comes only once the route held, so an attempt that moved opens
       // the folder once.
-      const mtimeMs = Number(before.mtimeMs)
+      const mtimeMs = mtimeMsUp(before)
       if (route.size === after.size && [...route].every(([part, version]) => after.get(part) === version)
         && listingHeldSync(location.path, names, mtimeMs, stampedAt)) {
         this.directories.set(location.path, { stamp: stamp(before), names, mtimeMs, stampedAt })
