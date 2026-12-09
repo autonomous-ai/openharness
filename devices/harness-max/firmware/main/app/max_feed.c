@@ -124,11 +124,18 @@ max_state_t max_state_of(const pod_model_t *m, const pod_agent_t *a)
 
 // ---- the link (pro_app.c pro_app_link) ------------------------------------------------------------------
 
+// A new recap, a new turn or another page starts the recap's box at its top.
+static void scroll_reset(max_feed_t *f) { f->recap_scroll = f->recap_from = 0; }
+
+// The agent's page is open.
+static bool on_page(const max_feed_t *f, const char *id) { return f->page_open && !strcmp(f->page_agent, id); }
+
 // The page's order goes with it.
 static void close_page(max_feed_t *f)
 {
     f->page_open = false;
     f->frozen_n = 0;
+    scroll_reset(f);
 }
 
 // Every timer compares this difference, so it holds across the uint32 clock's wrap.
@@ -295,6 +302,7 @@ void max_feed_turn(max_feed_t *f, const char *id, const char *kind, const char *
         // With needs on, a turn.started forgets the question's request, as on the Pro.
         if (m->needs_on) set_remove(f->quest, id);
         if (new_turn) pod_model_turn(m, id, "started", "", 0, now_ms);
+        if (new_turn && on_page(f, id)) scroll_reset(f);
         feed_verb(f, id, text, now_ms);
     } else if (!strcmp(kind, "verb")) {
         if (set_find(f->busy, id) >= 0) feed_verb(f, id, text, now_ms);   // a late read never revives an idle agent
@@ -335,6 +343,7 @@ void max_feed_summary(max_feed_t *f, const char *id, const char *text, const cha
     const bool has_text = text && text[0] && strcmp(text, "done");
     if ((recap && recap[0]) || has_text) pod_model_recap(m, id, recap && recap[0] ? recap : text, restore);
     if (full && full[0]) pod_model_recap(m, id, full, restore);   // the long recap wins last (R6)
+    if (on_page(f, id)) scroll_reset(f);
 }
 
 // ---- questions (pro_app.c pro_app_question, pro_app_question_close) -------------------------------------
@@ -903,6 +912,7 @@ void max_feed_screen(max_feed_t *f, max_screen_t *out)
                 out->cell_state[k] = max_state_of(m, out->cell[k]);
             }
             out->cells = w > 1 ? 2 : 1;
+            out->recap_scroll = f->recap_scroll;
             return;
         }
         close_page(f);   // its agent left the list: the Overview, at the page it was on
@@ -934,6 +944,7 @@ bool max_feed_open(max_feed_t *f, const char *id)
     f->frozen_n = (uint8_t)n;
     pod_copy_str(f->page_agent, ID_MAX, id);
     f->page_open = true;
+    scroll_reset(f);
     return true;
 }
 
@@ -955,6 +966,7 @@ const char *max_feed_step(max_feed_t *f, int dir)
     const int i = index_of(walk, n, f->page_agent);
     if (i < 0 || n < 2) return NULL;
     pod_copy_str(f->page_agent, ID_MAX, walk[(i + (dir < 0 ? n - 1 : 1)) % n]->id);
+    scroll_reset(f);
     return f->page_agent;
 }
 
@@ -965,6 +977,19 @@ bool max_feed_goto(max_feed_t *f, const char *id)
     const int n = walked(f, walk);
     if (index_of(walk, n, id) < 0) return false;
     pod_copy_str(f->page_agent, ID_MAX, id);
+    scroll_reset(f);
+    return true;
+}
+
+bool max_feed_recap_drag(max_feed_t *f, const char *agent, bool first, int travel, int rows)
+{
+    if (!agent || !on_page(f, agent)) return false;   // another page is up now: the rest of the drag scrolls nothing
+    if (first) f->recap_from = f->recap_scroll;
+    const int end = rows > MAX_RECAP_ROWS ? rows - MAX_RECAP_ROWS : 0;
+    int to = f->recap_from + travel / MAX_RECAP_PITCH;
+    to = to < 0 ? 0 : to > end ? end : to;
+    if (to == f->recap_scroll) return false;
+    f->recap_scroll = (int16_t)to;
     return true;
 }
 

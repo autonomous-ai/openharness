@@ -63,6 +63,7 @@ typedef struct {
     const max_update_t *update;                   // UPDATE: the whole frame
     const char *notice;                           // update.notice over a linked screen while it lasts; NULL: none
     bool notice_bad;                              // update.notice_bad
+    int16_t recap_scroll;                         // AGENT: the recap's first row on the glass; the view clamps it
 } max_screen_t;
 
 typedef struct {
@@ -102,6 +103,8 @@ typedef struct {
     char frozen[POD_AGENTS_MAX][ID_MAX];          // the Overview's order when the page opened (spec section 3)
     uint8_t frozen_n;
     max_update_t update;
+    int16_t recap_scroll;                         // the page's recap: its first row on the glass (frame 07)
+    int16_t recap_from;                           // the recap's scroll when the drag began
 } max_feed_t;
 
 void max_feed_init(max_feed_t *f, pod_model_t *m);          // pod_model_reset
@@ -198,6 +201,12 @@ bool max_feed_goto(max_feed_t *f, const char *id);         // the next column's 
 // Overview's turns its page (max_feed_turn_page). True when it moved: the page to f->page_agent, or the Overview to
 // f->page.
 bool max_feed_swipe(max_feed_t *f, bool page_drawn, int dir);
+// A drag on a Done recap's text box (frame 07): the scroll is recap_from + travel / 48 (px, a finger moving up is
+// positive), in whole rows, held to 0..max(rows - 4, 0); `rows` is the recap's rows as last drawn, and `first` records
+// recap_from. False (no change) when `agent` is not the open page's or the scroll stays.
+bool max_feed_recap_drag(max_feed_t *f, const char *agent, bool first, int travel, int rows);
+#define MAX_RECAP_PITCH 48   // the Done recap's rows, as max_view draws them: 48 px apart, four in the box
+#define MAX_RECAP_ROWS 4
 const char *max_feed_why_not_talk(const max_feed_t *f, const pod_agent_t *a);   // a literal, or NULL
 
 #define MAX_SWEEP_MS 30000u        // a sweep at link-up and every 30 s from its start; one running longer starts over (POD_SWEEP_MS)

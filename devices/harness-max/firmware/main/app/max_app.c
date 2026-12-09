@@ -477,13 +477,20 @@ typedef struct {
     max_hit_t hit;             // the hit drawn under the finger: every TAP and DRAG follows its contact's DOWN
     bool on_hit;               // false: nothing was drawn there
     max_screen_kind_t kind;    // the frame drawn: an agent's page swipes to the next agent, the card turns k/N
-    int16_t lines;             // the card's letter's lines in the latest card frame: the drag's clamp
-    bool first_drag;           // no DRAG has scrolled the letter yet: the next one records where it was
+    int16_t lines;             // the card's letter's lines, or a Done recap's rows, in the latest frame of its kind:
+                               // the drag's clamp
+    bool first_drag;           // no DRAG has scrolled the letter or recap yet: the next one records where it was
 } touch_t;
 
-// The touch-down: the contact's hit and frame, the frame's swipe band and, on the card's letter, a drag; on the toast,
-// neither (max_view_touch). The feed hears the finger under the same lock: its quiet, and the dead time of a card that
-// just came by itself.
+// The rows a drag on this kind of frame scrolls, as last drawn: the card's letter or an agent page's recap.
+static int16_t drag_lines(max_screen_kind_t kind)
+{
+    return kind == MAX_SCREEN_AGENT ? s_hits.recap_rows : s_hits.letter_lines;
+}
+
+// The touch-down: the contact's hit and frame, the frame's swipe band and, on the card's letter or a long Done recap, a
+// drag; on the toast, neither (max_view_touch). The feed hears the finger under the same lock: its quiet, and the dead
+// time of a card that just came by itself.
 static void touch_down(int x, int y, max_gesture_state_t *contact, touch_t *t)
 {
     lock();
@@ -491,7 +498,7 @@ static void touch_down(int x, int y, max_gesture_state_t *contact, touch_t *t)
     t->on_hit = on.hit != NULL;
     if (on.hit) t->hit = *on.hit;
     t->kind = s_hits.kind;
-    t->lines = s_hits.letter_lines;
+    t->lines = drag_lines(s_hits.kind);
     t->first_drag = true;
     contact->band_x0 = on.band_x0;
     contact->band_x1 = on.band_x1;
@@ -712,13 +719,17 @@ static void tap(const max_hit_t *hit)
 // A drag on the card's letter follows the finger from where its first scrolling sample found the letter (pod_glue.c
 // card_drag). Its clamp is the letter as last drawn, as the Pro's needs_lines: the whole text (needs.text) can land
 // mid-drag and lengthen it; its window, the one the card's line leaves now (max_feed_card_line, the view's too). The
-// feed moves no revision for it, so the render task is woken here.
+// feed moves no revision for it, so the render task is woken here. A drag on a Done recap's box (frame 07) scrolls it
+// the same way, by whole rows, clamped by its rows as last drawn; on the page's agent only, the one drawn at the DOWN.
 static void drag(touch_t *t, int travel)
 {
     lock();
-    if (s_hits.kind == MAX_SCREEN_CARD) t->lines = s_hits.letter_lines;
-    const bool moved = !s_feed.dropped &&
-                       max_feed_card_drag(&s_feed, t->hit.agent, t->first_drag, travel, t->lines, now_ms());
+    if (s_hits.kind == t->kind) t->lines = drag_lines(t->kind);
+    bool moved = false;
+    if (!s_feed.dropped && t->kind == MAX_SCREEN_AGENT)
+        moved = max_feed_recap_drag(&s_feed, t->hit.agent, t->first_drag, travel, t->lines);
+    else if (!s_feed.dropped)
+        moved = max_feed_card_drag(&s_feed, t->hit.agent, t->first_drag, travel, t->lines, now_ms());
     unlock();
     if (!moved) return;
     t->first_drag = false;

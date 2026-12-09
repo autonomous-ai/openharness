@@ -4,6 +4,7 @@
 //   max_render <screen> <out.ppm>
 //     unlinked: Not connected; empty: linked with the Orca row and no agents; page1, page2: the Overview's two pages;
 //     page-working, page-done, page-needs: auth-refactor's, flaky-e2e's and fix-login's pages;
+//     recap, recap-scrolled: flaky-e2e's page with frame 07's recap, and with four more lines after a 2-row drag;
 //     talk-listening, talk-sending: Talk from auth-refactor's page, 7 s in, before and after the send tap;
 //     the Needs you screens (needs()): card, card-reply-alone, card-answer-in, card-kn, card-sending, card-again,
 //     card-not-sent, card-reply-talk, toast, bell;
@@ -190,6 +191,7 @@ int main(int argc, char **argv)
     static const struct { const char *name, *page; } screens[] = {
         {"unlinked", NULL}, {"empty", NULL}, {"page1", NULL}, {"page2", NULL},
         {"page-working", "auth-refactor"}, {"page-done", "flaky-e2e"}, {"page-needs", "fix-login"},
+        {"recap", "flaky-e2e"}, {"recap-scrolled", "flaky-e2e"},
         {"talk-listening", "auth-refactor"}, {"talk-sending", "auth-refactor"},
         {"card", NULL}, {"card-reply-alone", NULL}, {"card-answer-in", NULL}, {"card-kn", NULL},
         {"card-sending", NULL}, {"card-again", NULL}, {"card-not-sent", NULL}, {"card-reply-talk", NULL},
@@ -221,6 +223,15 @@ int main(int argc, char **argv)
         max_feed_turn(&f, "auth-refactor", "step", "Ran 14 tests", -1, NOW - 222000);
         max_feed_turn(&f, "auth-refactor", "step", "Edited token.ts", -1, NOW - 222000);
     }
+    if (!strncmp(name, "recap", 5)) {
+        // Frame 07's recap; the scrolled one runs on past the box.
+        char recap[1024] = "Found it: the checkout test raced the cart request. It now waits for the response, and 50 "
+                           "runs in a row pass on macOS and Linux. The fix is one line in checkout.spec.ts.";
+        if (!strcmp(name, "recap-scrolled"))
+            strcat(recap, "\nThe other two flaky tests shared the same wait, so they pass now too.\nI left a note in "
+                          "the test plan.\nNothing else changed in checkout.\nThe CI run on main is green.");
+        max_feed_summary(&f, "flaky-e2e", "", recap, "", false, NOW - 120000);
+    }
     if (!strcmp(name, "page2") && !max_feed_turn_page(&f, +1)) {
         fprintf(stderr, "max_render: no second page\n");
         return 1;
@@ -228,6 +239,14 @@ int main(int argc, char **argv)
     if (page && !max_feed_open(&f, page)) {
         fprintf(stderr, "max_render: no page for %s\n", page);
         return 1;
+    }
+    if (!strcmp(name, "recap-scrolled")) {   // a 2-row drag on the box, clamped by the rows of the frame drawn first
+        max_feed_screen(&f, &screen);
+        max_view(&s, &screen, NOW, &hits);
+        if (!max_feed_recap_drag(&f, "flaky-e2e", true, 96, hits.recap_rows)) {
+            fprintf(stderr, "max_render: the recap did not scroll (%d rows)\n", hits.recap_rows);
+            return 1;
+        }
     }
     // A fixture that stops reaching the screen named fails here, so the golden never records the wrong screen.
     const bool talking = !strncmp(name, "talk-", 5);

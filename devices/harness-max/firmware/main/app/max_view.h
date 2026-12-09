@@ -24,6 +24,7 @@ typedef struct { max_hit_kind_t kind; int16_t x, y, w, h; char agent[ID_MAX]; } 
 typedef struct { max_hit_t hit[MAX_VIEW_HITS]; int n; int16_t band_x0, band_x1;
                  max_screen_kind_t kind;   // the screen drawn: the touch task's dispatch (replaces M2's band test)
                  int16_t letter_lines;     // CARD: the letter's lines as drawn, for the drag's clamp; else 0
+                 int16_t recap_rows;       // AGENT, a Done page: all the recap's rows as drawn (the drag's clamp); else 0
 } max_hits_t;
 #define MAX_BAND_CELLS_X0 272   // the Overview (and Not connected, No agents yet): the cells
 #define MAX_BAND_CELLS_X1 1744
@@ -41,9 +42,13 @@ uint32_t max_view(ht_scene_t *s, const max_screen_t *screen, uint32_t now_ms, ma
 // The first hit holding (x, y), or NULL: read from the frame drawn, never the list now.
 const max_hit_t *max_view_hit(const max_hits_t *hits, int x, int y);
 // A contact's touch-down at (x, y) on the frame drawn: its hit (max_view_hit's), the swipe band it may page in (0, 0:
-// none) and whether a vertical drag scrolls (the card's letter). A contact that starts on the toast belongs to it, as
-// the Pro's toast takes the whole contact: it only taps, and its swipe or drag reaches nothing under it.
+// none) and whether a vertical drag scrolls (the card's letter, or the text box of a Done recap longer than its four
+// rows). A contact that starts on the toast belongs to it, as the Pro's toast takes the whole contact: it only taps,
+// and its swipe or drag reaches nothing under it.
 typedef struct { const max_hit_t *hit; int16_t band_x0, band_x1; bool drag_ok; } max_touch_t;
 max_touch_t max_view_touch(const max_hits_t *hits, int x, int y);
 // The chip's words for the screen's cell at now_ms (spec section 4, Copy), as max_view draws them; declared for the test.
 void max_view_chip_text(const max_screen_t *screen, int cell, uint32_t now_ms, char *out, size_t n);
+// An agent page's chip (frame 07): a Done turn reads "Done · now" under a minute, where its cell reads "Done"; every
+// other case is max_view_chip_text's words for cell 0. Declared for the test.
+void max_view_page_chip_text(const max_screen_t *screen, uint32_t now_ms, char *out, size_t n);
