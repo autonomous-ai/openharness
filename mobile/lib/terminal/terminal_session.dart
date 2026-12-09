@@ -266,6 +266,31 @@ class TerminalSession extends ChangeNotifier {
   /// built. The two differ when a person lands on the page while its polite open is still out.
   bool _openAskedTakeover = true;
 
+  /// A person arrived on this agent ([armArrival]) and the open that answers it has not been
+  /// answered yet.
+  bool _arrival = false;
+
+  /// A person arrives on this agent (opening the app, a swipe): the next open is polite, and the
+  /// session takes the terminal once that open is answered, unless a guest of a write-shared
+  /// harness holds it (#5035). A guest is only ever taken from by the owner's own Take control,
+  /// never by the owner's phone coming to the page.
+  ///
+  /// ⚠️ **Polite first, then a takeover: one more round trip, only when another app holds it.**
+  /// The phone cannot know the holder before it asks, and it never asks Share's process
+  /// (`harness_share_list`), which would start it on every daemon: the watcher's `heldBy` is what
+  /// it keys on. A free terminal is controlled by the polite open itself.
+  void armArrival() {
+    _arrival = true;
+    takeover = false;
+  }
+
+  /// Whether a guest of a write-shared harness holds this terminal: it took this stream, or it
+  /// drives the terminal this session watches.
+  bool get heldByGuest =>
+      (status == TerminalSessionStatus.takenOver &&
+          takenOverBy?.kind == 'guest') ||
+      (watching && heldBy?.kind == 'guest');
+
   /// Whether the stream this session holds is a WATCHER: it renders the terminal, live, but does
   /// not hold it — another app does, and the daemon refuses anything this one tries to type (see
   /// `terminalStreamManager.ts`). Told by `readOnly` on `terminal_ready`.
@@ -919,6 +944,13 @@ class TerminalSession extends ChangeNotifier {
           (_) => unawaited(_sendHeartbeat()),
         );
         _armInitialKeyframeWatchdog();
+        if (_arrival) {
+          _arrival = false;
+          if (watching && heldBy?.kind != 'guest') {
+            takeover = true;
+            unawaited(reopen(force: true));
+          }
+        }
         return true;
       case 'terminal_keyframe':
       case 'terminal_output':
@@ -1003,7 +1035,15 @@ class TerminalSession extends ChangeNotifier {
         linkMode = null;
         _abortActiveUpload();
         notifyListeners();
-        if (takenOver && _takenBySelf(takenOverBy)) _reopenAfterOwnTakeover();
+        if (takenOver && takenOverBy?.kind == 'guest') {
+          // A guest of a write-shared harness took it: the owner keeps watching what the guest
+          // does rather than a blank pane (#5035). Polite, so it takes nothing and needs no
+          // cooldown; a person's Take control is what takes the terminal back.
+          takeover = false;
+          unawaited(reopen());
+        } else if (takenOver && _takenBySelf(takenOverBy)) {
+          _reopenAfterOwnTakeover();
+        }
         return true;
       case 'terminal_error':
         final errorStream = payload['streamId'];
