@@ -33,13 +33,12 @@ mobile).
   read. Published in `PUT /api/harness-shares/:id` as `permission: 'write'` only when write.
 - Input frames: binary keystrokes/pastes (inner `{ type: 'binary', payload: { bytes } }`, bytes = base64 of
   `encodeTerminalLocal`), `terminal_resize`, `terminal_scroll`, and `terminal_open` with explicit `takeover: true`.
-- Bounds: server 64 KiB per message and 120 messages a second kept as is; guest paste ≤ 32 KiB of UTF-8 (32 × 1024
-  bytes); client name ≤ 64; control history ≤ 100 spans per invitation, kept 30 days after its invitation ends.
+- Bounds: server 64 KiB per message and 120 messages a second kept as is; a write guest's paste ≤ 512 KiB and
+  uploads at the core's limits, crossing as pieces ≤ 32 KiB (Tasks U1–U5, superseding the 32 KiB cap); client name ≤ 64; control history ≤ 100 spans per invitation, kept 30 days after its invitation ends.
 - History file `harness-share-control.json` in the daemon's data folder, written with `atomicWriteJson(…, 'cache')`
   (0600, atomic) and read with `readState`; no input content, no byte counts. Log lines carry no email, name or id.
 - Copy, exactly: `Can view`, `Can control`, `History`, `They type into your own <engine> login.` (engine display name:
-  `Claude Code` for `claude`, else `engineIdentity(engine).label`; `agent` when unknown), `Paste is too long for a shared
-  harness.`, history row `Took control 14:02 – 14:30 · Taken by MacBook Pro`, the invite row's label `Permission`, the
+  `Claude Code` for `claude`, else `engineIdentity(engine).label`; `agent` when unknown), history row `Took control 14:02 – 14:30 · Taken by MacBook Pro`, the invite row's label `Permission`, the
   band after `terminal_free` `Nobody controls this terminal`, a removed invitation's row `Removed`, and the people note
   `Viewers can comment; they cannot control your agent.` shown only while no row is Can control. Buttons 1–2 words; an
   empty list shows nothing.
@@ -115,6 +114,11 @@ order).
 | M2 | Phone `app_state.dart`, `terminal_page.dart`: intents | M1 | high |
 | P1 | `docs/product.md` line 7 | none | medium |
 | E1 | CLI end to end: a guest against an owner, write | B2, C8, G1, G2 | high |
+| U1 | `input.ts`: uploads and pieces are input frames | the by-hand fixes | high |
+| U2 | `relay.ts`: the guest daemon cuts binary frames into pieces | U1 | xhigh |
+| U3 | `guestStreams.ts`, `owner.ts`: Share joins pieces and forwards uploads | U1 | xhigh |
+| U4 | Desktop guest pane: long paste, image paste, file and image drop | the by-hand fixes | high |
+| U5 | CLI end to end: a long paste and a file drop from a write guest | U2, U3 | high |
 
 ---
 
@@ -891,6 +895,80 @@ order).
 
 ---
 
+---
+
+### Task U1: Uploads and pieces are input frames
+
+Spec: "A guest pastes and drops files as the owner does" (leader, 2026-12-10).
+
+**Files:** Modify `cli/src/sharing/input.ts` (+ spec).
+
+- [ ] **Step 1: Failing tests** `classifies uploads and pieces as input`: `terminal_chunked_upload_begin` and
+  `terminal_chunked_upload_cancel` are input frames (refused for read, as every input frame); an inner `binary` with
+  `piece`/`pieces` parses when `0 ≤ piece < pieces ≤ 16` and the piece is 1 byte to 32 KiB; anything else is not
+  input. Kinds 6 (image) and 7 (file) are allowed binary kinds.
+- [ ] **Step 2: Code**, then run `cd cli && npx vitest run src/sharing/input.spec.ts`.
+- [ ] **Step 3: Commit** red, then green.
+
+### Task U2: The guest daemon cuts binary frames into pieces
+
+**Files:** Modify `cli/src/sharing/relay.ts` (+ spec).
+
+- [ ] **Step 1: Failing tests** in `relay.spec.ts`:
+  - `cuts a long paste into pieces that join byte for byte`: a 200 KiB paste from a write window leaves as 7 pieces
+    of at most 32 KiB inside `observer_input`, at the relay's pace, in order; joined, they are the original frame.
+  - `sends an upload as the owner does`: begin, two 256 KiB chunks (each as 8 pieces), cancel pass for a write share.
+  - `refuses a paste over 512 KiB with the owner's answer`.
+  - `a read share still sends nothing` (paste, begin, chunk).
+  - `drops a frame's remaining pieces when the share stops being writable`.
+  - The queue bound counts pieces; a frame is queued whole or refused (never half).
+- [ ] **Step 2: Code**: remove `GUEST_PASTE_MAX_BYTES`; allow kinds 6 and 7 and the upload frames for a write share;
+  one queue entry per frame that `pump` sends piece by piece.
+- [ ] **Step 3: Run** `cd cli && npm run test:sharing`. **Commit** red, then green.
+
+### Task U3: Share joins pieces and forwards uploads
+
+**Files:** Modify `cli/src/sharing/guestStreams.ts`, `cli/src/sharing/owner.ts` (+ specs).
+
+- [ ] **Step 1: Failing tests** with the fake tool connection:
+  - `joins a guest's pieces into one paste frame` (and one upload chunk, kinds 6 and 7).
+  - `drops a frame whose piece comes out of order, too large or past the kind's limit`.
+  - `holds one frame per guest and at most 16 MiB across guests`.
+  - `rebuilds begin and cancel from typed fields` (`uploadKind` image or file, `totalBytes` 1 B to 20 MiB,
+    `filename` 1-255 characters, nothing else passes).
+  - `a revoke between pieces drops the frame and sends only terminal_close`.
+  - `a read grant's piece gets VIEW_ONLY`; `another guest's stream is refused`.
+  - The upload's answers (`…_begin_result`, `…_progress`, `terminal_paste_image_result`, `terminal_paste_file_result`)
+    go back to that guest by stream id.
+- [ ] **Step 2: Code**; the half-joined frame is dropped on `closeGuest`, `closeAll`, `stop` and a lost tool connection.
+- [ ] **Step 3: Run** `cd cli && npm run test:sharing` (100%) and `npm run typecheck`. **Commit** red, then green.
+
+### Task U4: Desktop guest pane: long paste, image paste, file and image drop
+
+**Files:** Modify `desktop/lib/widgets/terminal_panel.dart` (the guest paste guard), `desktop/lib/sharing/
+shared_harness_panel.dart`, `desktop/lib/widgets/pane_grid.dart` (the drop zone) (+ tests).
+
+- [ ] **Step 1: Failing Flutter tests** that click and drop as a person does, against the loopback guest daemon fake:
+  - a write guest pastes 100 KiB: one binary `paste` frame with all of it; no message.
+  - a write guest pastes an image: the owner's chunked upload frames go out.
+  - a write guest drops a file (and an image) on the pane: the upload frames go out.
+  - a read guest's paste, image paste and drop send nothing.
+- [ ] **Step 2: Code**: remove `_sharedGuestPasteMaxBytes` and its message; a write guest pane takes the owner's
+  remote path for images (never the local Ctrl-V that reads the owner's clipboard); the drop zone works on a write
+  guest pane.
+- [ ] **Step 3: Run** the changed test files and `flutter analyze`. **Commit** red, then green.
+
+### Task U5: A long paste and a file drop from a write guest, end to end
+
+**Files:** Modify `cli/e2e/shareWrite.e2e.ts`.
+
+- [ ] **Step 1: Steps** added to `a write guest drives the owner's pane`: Bob pastes 300 KiB → Alice's pane gets it as
+  one paste (a marker at its end shows in `capture`); Bob uploads a 1 MiB file (begin, 4 chunks) → the
+  `terminal_paste_file_result` comes back and the file is in Alice's `paste-drops`; Bob starts another upload and
+  Alice switches him to read after 2 chunks → Bob gets `WRITE_REMOVED`, nothing new is in `paste-drops`.
+- [ ] **Step 2: Run** with in-memory services (Verification). **Commit** `e2e: a write guest's long paste and file
+  drop (#5035)`.
+
 ## Verification
 
 ### Automated, on this Mac
@@ -930,8 +1008,8 @@ Test accounts only (`alice@spike.invalid`, `bob@spike.invalid`); no production b
    ["bob@spike.invalid"],"permission":"write"}`. Bob sees: the shared pane restarts as a normal pane (no "view only"),
    with the keyboard live when nobody holds it.
 4. Type `echo bob-was-here` and Enter in Bob's pane. `/capture?who=alice` shows it in Alice's pane.
-5. Paste 40 KB of text in Bob's pane: the snackbar says `Paste is too long for a shared harness.`; nothing reaches
-   `/capture`. Drop a file: nothing happens.
+5. Paste 300 KB of text in Bob's pane: it reaches `/capture` as one paste. Paste an image and drop a file: each
+   arrives on Alice's side (`paste-drops`). Start another drop and switch Bob to read mid-upload: nothing new arrives.
 6. Switch Bob to read (`permission":"read"`): at once the pane is view only again; typing sends nothing.
 7. `/rpc?who=alice&type=harness_share_list&payload={"agentId":"<a1>","history":"<share id>"}` lists Bob's span ending
    `removed`, with no input content.

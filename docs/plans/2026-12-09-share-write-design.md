@@ -31,8 +31,11 @@ and is responsible for what runs (#5038 dropped the rule that forbade it).
   owner's phone is in scope for one thing only (Taking control, below).
 - Storing or logging anything a guest typed. What was done is the pane and its transcript, which the owner has.
 - Marking a guest's input in the transcript.
-- File and image uploads from a guest (`terminal_paste_image`, `terminal_paste_file`, chunked uploads): they write files
-  on the owner's disk. Builder's call; a later item if asked.
+- The harness's own controls for a guest (rename, restart, stop and start, close, delete, composer send, pull requests,
+  viewer, file links): they go in, as the owner has them, in a second pull request on a child issue (leader, 2026-12-10,
+  the user's rule below). Held back for good, for everyone's reasons: change agent, add an account, fork, clone, split,
+  new terminal, models, the browser, sharing, leader and tab actions, the machine link, rating (each reaches outside
+  the shared harness), and the permission mode (a product rule).
 
 ## Anti-goals
 
@@ -139,8 +142,9 @@ From the leader on #5035:
 
 ### Two checks on every input frame
 
-Input frames are: keystrokes and text pastes (binary on the local API), `terminal_resize`, `terminal_scroll`, and a
-`terminal_open` with an explicit `takeover: true` (Take control). They travel as `observer_input`, sealed exactly as
+Input frames are: keystrokes and text pastes (binary on the local API), image and file uploads
+(`terminal_chunked_upload_begin`, their binary chunks, `terminal_chunked_upload_cancel`), `terminal_resize`,
+`terminal_scroll`, and a `terminal_open` with an explicit `takeover: true` (Take control). They travel as `observer_input`, sealed exactly as
 `observer_frame`; the bytes of a keystroke or paste go inside it as base64 (`{ type: 'binary', bytes }`), the mirror of
 `observer_binary` going the other way, and Share turns them back into the binary frame for the core. A `terminal_open`
 without a `takeover` key (every open today's guests send) is not an input frame, stays in `observer_frame`, and goes to
@@ -155,8 +159,32 @@ CLI stays read only (the old relay answers `VIEW_ONLY`). Viewer builds (`ws_conn
 this item.
 
 **Bounds.** The relay closes a connection for a message over 64 KiB or over 120 messages a second, input and acks
-together. Kept as is. A guest's paste is capped at 32 KiB of text (under 64 KiB once base64 and sealed); a longer
-paste is refused on the guest's Desktop with "Paste is too long for a shared harness." Builder's call.
+together. Kept as is.
+
+### A guest pastes and drops files as the owner does
+
+The user's rule (2026-12-10, leader comments 7564563526, 7564629198): on the shared harness a Can control guest is the
+owner, like a shared computer: no guest-only limit, prompt or copy. So a write guest's paste, image paste and file and
+image drop take the owner's own remote path and limits, not a guest cap:
+
+- **Text paste:** up to 512 KiB, the limit the owner's own remote panes have today (the backend's binary frame bound),
+  one paste for the agent. The guest's Desktop sends it as one binary `paste` frame, as the owner's does; a longer
+  one is refused by the guest's daemon with the answer the backend gives the owner's remote pane.
+- **Image paste, file and image drop, cancel:** the owner's chunked upload as is (`terminal_chunked_upload_begin`,
+  256 KiB chunks, at most 4 ahead of the core's acks, `…_cancel`; 8 MiB an image, 20 MiB a file, the core's limits).
+  The image lands on the owner's clipboard and a file in the owner's `paste-drops` folder, as from the owner's own
+  remote panes.
+- **Across the guest path**, whose messages are at most 64 KiB: the guest's daemon cuts each binary frame (a paste or a
+  chunk) into **pieces of at most 32 KiB** (about 58 KiB once base64 and sealed), sent in order inside `observer_input`
+  at its 60-a-second pace (about 1.9 MiB/s); `observer_input`'s inner binary carries `piece` and `pieces` (at most 16: no frame
+  is over 512 KiB). Share joins one guest's pieces, one frame at a time and in order, into the original frame,
+  and hands it to the core as the owner's tool. A piece out of order, over its size, or past the kind's limit drops
+  that guest's frame; Share holds at most one frame per guest and at most 16 MiB across all guests, and refuses a new
+  frame past that until one completes. Every piece is checked against the grant on the server and in Share.
+- **Revoke mid-upload:** Share drops the guest's half-joined frame and closes its streams first, as for any revoke; the
+  core writes nothing before an upload's last byte and drops a closed stream's upload, so nothing is half-written. A
+  file whose last chunk arrived before the revoke is written and not pasted, as for the owner when a pane closes then.
+- A **Can view** guest still sends nothing. `Paste is too long for a shared harness.` and the 32 KiB cap go.
 
 - **Server** (`observerWs.ts`): admits `observer_input` only when the share it admitted is an email share (not a link)
   whose latest check shows it live with `permission: 'write'`. The check runs at admission, every minute, and on every
