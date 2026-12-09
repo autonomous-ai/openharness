@@ -3129,7 +3129,11 @@ class AppNotifier extends ChangeNotifier {
       // asking for its terminal, and the sweep above cannot do it — a watcher
       // is a live stream, so `_paneNeedsAttach` leaves it alone on purpose.
       for (final pane in panes) {
-        if (pane.session?.watching != true) continue;
+        final session = pane.session;
+        if (session == null || !session.watching) continue;
+        // A guest typing into a shared harness keeps it until a person here
+        // presses Take control on that pane (#5035).
+        if (session.heldByGuest) continue;
         if (!_canAttachPane(pane)) continue;
         unawaited(_reattachPane(pane, intent: AttachIntent.person));
       }
