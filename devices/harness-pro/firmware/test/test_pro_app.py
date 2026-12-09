@@ -3625,23 +3625,28 @@ static void second_switch_replaces_held(void) {
     CHECK(logged("screen pets applied"));
 }
 
-// The measure says only what happened to the switch: no agent's id or name, no words.
+// The measure says only what happened to the switch: no agent's id or name, no words. The held value sent again is held, not
+// replaced.
 static void screen_measures_hold_no_id(void) {
     to_talk();
     memset(&LOG, 0, sizeof LOG);
+    pro_app_screen(true);
     pro_app_screen(true);
     pro_app_screen(false);
     pro_app_screen(true);
     tap(POD_A_TALK, 0);
     pro_app_voice_result(PRO_VOICE_OK, "a1");
     pro_app_screen(false);
-    CHECK(LOG.n == 5);
+    CHECK(LOG.n == 6);
+    int replaced = 0;
     for (int i = 0; i < LOG.n; i++) {
         const char *l = LOG.line[i];
         CHECK(!strcmp(l, "screen pets applied") || !strcmp(l, "screen inbox applied") || !strcmp(l, "screen pets held for voice") ||
               !strcmp(l, "screen inbox held for voice") || !strcmp(l, "screen held replaced"));
         CHECK(!strstr(l, "a1") && !strstr(l, "Alpha") && !strstr(l, "Backend"));
+        replaced += !strcmp(l, "screen held replaced");
     }
+    CHECK(replaced == 2 && !strcmp(LOG.line[1], "screen inbox held for voice"));
 }
 
 // A voice that ends without its result applies the held switch where it ends, not at the next tick: a start the recorder
