@@ -170,7 +170,9 @@ const plainFolder = (cwd: string): AgentProject => ({ name: basename(cwd) || cwd
 // Only four folders run Git at once, including cache refreshes.
 let running = 0
 const waiting: Array<() => void> = []
-/** What Git says of `cwd`, its paths in `path`'s form: the host's, or Windows' in a test on any computer. */
+/** What Git says of `cwd`, its paths in `path`'s form: the host's, or Windows' in a test on any computer. The reader's
+ *  lookup: callers read through [agentProject], which asks the folder first (a share whose computer does not answer
+ *  holds a pool thread for 43 s) and keeps the answer. */
 export async function inspectAgentProject(cwd: string, path: PlatformPath = platformPath): Promise<AgentProject> {
   if (running >= 4) await new Promise<void>(resolve => waiting.push(resolve))
   else running++
