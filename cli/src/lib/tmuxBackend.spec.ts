@@ -344,10 +344,15 @@ esac
     const finished = join(dir, 'finished')
     const gate = join(dir, 'open')
     const tmux = join(dir, 'tmux')
+    // A style write is held until the test opens the gate, so the palette changes while one is in flight on
+    // every machine: a sleep here raced two scans' process starts, and a loaded one skipped the case
+    // (test:core's coverage of applyStyle's retry, 2026-12-09). The folder going ends a hold left behind.
     writeFileSync(tmux, `#!/bin/sh
 printf '%s\\n' "$*" >> "$TMUX_BACKEND_CALLS"
 case "$1" in
-  set-option) printf '%s\\n' "$*" >> '${finished}' ;;
+  set-option)
+    case "$*" in *window-style*) while [ ! -e '${gate}' ] && [ -e '${dir}' ]; do sleep 0.01; done ;; esac
+    printf '%s\\n' "$*" >> '${finished}' ;;
   new-session) printf '%%7\\n' ;;
   list-panes) printf '%%7|100|harness-codex-1|/tmp/work\\n%%9|101|harness-claude-2|/tmp/other\\n' ;;
 esac
