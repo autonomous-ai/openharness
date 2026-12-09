@@ -110,7 +110,7 @@ mod windows {
         TOKEN_PRIVILEGES, TOKEN_QUERY, TOKEN_USER, TokenOwner, TokenUser,
         WinBuiltinAdministratorsSid,
     };
-    use windows_sys::Win32::Storage::FileSystem::GetShortPathNameW;
+    use windows_sys::Win32::Storage::FileSystem::{FILE_READ_ATTRIBUTES, GetShortPathNameW};
     use windows_sys::Win32::System::Registry::{
         HKEY, HKEY_CURRENT_USER, KEY_QUERY_VALUE, KEY_SET_VALUE, REG_SZ, RegCloseKey,
         RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
@@ -512,17 +512,51 @@ mod windows {
         assert_eq!(code, 0, "mklink /J exited {code}");
     }
 
-    /// [link] made a file link to [target]. False, with a line on stderr, when Windows refuses
-    /// to make one (no Developer Mode or admin); under `CI` that fails instead.
+    /// [link] made a file link to [target] ([link_made]).
     fn file_link(target: &Path, link: &Path) -> bool {
-        match std::os::windows::fs::symlink_file(target, link) {
+        link_made(std::os::windows::fs::symlink_file(target, link))
+    }
+
+    /// [link] made a folder link to [target] ([link_made]).
+    fn folder_link(target: &Path, link: &Path) -> bool {
+        link_made(std::os::windows::fs::symlink_dir(target, link))
+    }
+
+    /// Whether the link [made] is there. False, with a line on stderr, when Windows refuses to
+    /// make one (no Developer Mode or admin); under `CI` that fails instead.
+    fn link_made(made: std::io::Result<()>) -> bool {
+        match made {
             Ok(()) => true,
             Err(err) if std::env::var_os("CI").is_none() => {
-                eprintln!("skipped: no file link could be made: {err}");
+                eprintln!("skipped: no link could be made: {err}");
                 false
             }
-            Err(err) => panic!("no file link could be made: {err}"),
+            Err(err) => panic!("no link could be made: {err}"),
         }
+    }
+
+    /// `real\note.md` in [folder], holding [bytes].
+    fn note_in(folder: &Path, bytes: &[u8]) -> PathBuf {
+        let real = folder.join("real");
+        fs::create_dir(&real).unwrap();
+        let file = real.join("note.md");
+        fs::write(&file, bytes).unwrap();
+        file
+    }
+
+    /// [file] kept from every open while the guards live: no one may open it, nor list its
+    /// folder, which would let its attributes be read. An open that reaches it fails, even one
+    /// for its attributes alone, so a name that leads to it and is refused, not `missing`, was
+    /// never followed to it.
+    fn kept_from_every_open(file: &Path) -> [Denied; 2] {
+        let kept = [Denied::on(file, "F"), Denied::on(file.parent().unwrap(), "RD")];
+        // No backup semantics: the backup right another test turns on reaches no such open.
+        let opened = fs::OpenOptions::new()
+            .access_mode(FILE_READ_ATTRIBUTES)
+            .open(file);
+        let denied = opened.expect_err("the file is kept from every open");
+        assert_eq!(denied.kind(), std::io::ErrorKind::PermissionDenied, "{denied}");
+        kept
     }
 
     /// `icacls <path> <args>`: its output when it fails.
@@ -754,6 +788,24 @@ mod windows {
         // The same name now leads outside: refused, and none of its bytes are written.
         assert_eq!(fs::read(&file).unwrap(), b"outside bytes");
         assert_refused(&file, "outside");
+    }
+
+    /// A folder link on the path below the account's folder is not followed, even to a file in
+    /// the folder, and what it leads to is never opened.
+    #[test]
+    fn a_folder_link_on_the_path_is_refused_and_not_followed() {
+        let dir = inside_dir();
+        let file = note_in(dir.path(), b"inside bytes");
+        assert_read(&file, b"inside bytes");
+        let link = dir.path().join("sub");
+        if !folder_link(file.parent().unwrap(), &link) {
+            return;
+        }
+        let through = link.join("note.md");
+        // The test's own process follows it to the file.
+        assert_eq!(fs::read(&through).unwrap(), b"inside bytes");
+        let _kept = kept_from_every_open(&file);
+        assert_refused(&through, "outside");
     }
 
     #[test]
