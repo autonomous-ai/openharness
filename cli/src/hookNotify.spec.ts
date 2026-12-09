@@ -528,6 +528,12 @@ describe('runHook', () => {
     const executables = added.filter((path) => { const stat = lstatSync(path); return stat.isFile() && (stat.mode & 0o111) !== 0 })
     expect(executables.map((path) => path.split('/').pop())).toEqual([])
   }, hookCase(8))
+  // A retried case is the same test, with the same timeout for each attempt: an attempt's hooks are not the next one's.
+  let attempts = 0
+  it('counts a retried case\'s hooks attempt by attempt', { retry: 1, timeout: hookCase(1) }, async () => {
+    await runHook({ port: 9 })
+    if (++attempts === 1) throw new Error('the first attempt fails, so that the case runs again')
+  })
 })
 
 describe('hook notify terminal scope', () => {
