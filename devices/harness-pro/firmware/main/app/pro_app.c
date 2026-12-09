@@ -836,9 +836,12 @@ void pro_app_voice_result(int kind, const char *text)
     // A card's Reply ends on the card: reached, its agent's screen (no Working of Talk's); else back on its page.
     if (reply && kind == PRO_VOICE_OK) (void)pod_ui_reply_reached(&s_pod, text ? text : "", now);
     else if (reply) pod_ui_reply_over(&s_pod, text, now);
-    // An error leaves the voice screen; a sent clip stays on it, sending, until its turn speaks.
+    // An error leaves the voice screen; a sent clip stays on it, sending, until its turn speaks. The Inbox mode's: the check.
     else if (kind != PRO_VOICE_OK) pod_ui_talk_over(&s_pod, now);
-    else if (text && text[0] && held(text)) settle(pod_ui_sent(&s_pod, text, now));   // Working until its turn speaks
+    else {
+        pod_ui_listen_sent(&s_pod, now);
+        if (text && text[0] && held(text)) settle(pod_ui_sent(&s_pod, text, now));   // Working until its turn speaks
+    }
     // owner decision 2: the daemon's message, as Pod's notice. A Reply's page says "Didn't catch that" as Again instead.
     if (kind == PRO_VOICE_ERROR && !(reply && text && !strcmp(text, "Didn't catch that")))
         pod_ui_notice(&s_pod, text && text[0] ? text : "Voice failed", now);
@@ -1042,9 +1045,11 @@ void pro_app_tick(void)
     // A tapped stop is not that: the voice screen stays up, sending, until the agent's turn begins (pod_nav.c).
     // A card's Reply is drawn by the card, not as Talk: it ends here only with no voice behind it at all, since its
     // send, the cap's too, stays up until its result. Neither ends while its begin is still to open the voice, nor while
-    // a result that closed the voice is still to take the lock (its result ends them).
+    // a result that closed the voice is still to take the lock (its result ends them). The Inbox mode's listening is Talk,
+    // but for its tapped send, up until its result as a Reply's, and its sent check, which ends on its own clock.
+    const pod_listen_t *listen = &s_pod.nav.listen;
     if (!s_begin_pending && !s_result_arriving &&
-        ((pod_ui_talking(&s_pod) && !s_pod.nav.sending && (!voice_open || voice_waiting)) ||
+        ((pod_ui_talking(&s_pod) && !s_pod.nav.sending && !listen->checked && (!voice_open || (voice_waiting && !listen->sending))) ||
          (pod_ui_replying(&s_pod) && !voice_open))) {
         pod_ui_talk_over(&s_pod, now);
         change();

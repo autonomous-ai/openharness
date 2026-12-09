@@ -112,6 +112,8 @@ typedef struct {
     // Recent.
     char landing[CABLE_APP_ID_MAX], landed[CABLE_APP_ID_MAX];
     uint32_t landing_ms;
+    // The Inbox mode: the row its last Reply reached, "" none: no page at its root until the daemon drops it (its frame has not).
+    char answered[16];
     // The software update (see pod_ui_ota): while on, the stack stays as it was and ph_view_ota is what is drawn.
     bool ota, ota_restarting;
     int ota_pct;
@@ -239,19 +241,24 @@ bool pod_ui_card_up(const pod_ui_t *);
 bool pod_ui_card_aside(pod_ui_t *, uint32_t now_ms);       // false: none up, or within the dead time
 bool pod_ui_replying(const pod_ui_t *);   // a card's Reply records or sends
 // The Reply's words reached `agent_id`: the screen closes and the nav follows the agent when the Pro holds it, else the
-// next page comes by itself, else the stack shows. False: no Reply was out.
+// next page comes by itself, else the stack shows. The Inbox mode has no agent's screen: the next page or none, under the
+// sent check (D18), and the answered row is no page at its root while the daemon has yet to drop it. False: no Reply was out.
 bool pod_ui_reply_reached(pod_ui_t *, const char *agent_id, uint32_t now_ms);
 // The Reply ended without reaching: `error` NULL (cancelled or refused), "Didn't catch that" (exactly: its Reply reads
 // Again until the page turns) or other words. Back on the page while its row is there, else the stack; its buttons on.
 void pod_ui_reply_over(pod_ui_t *, const char *error, uint32_t now_ms);
 // The Clarify's press, before it goes out (its answer may land before the send returns): the row's send starts, and the
-// card keeps its agent and request for the answer. False: the page is not that row any more, or a send is out.
+// card keeps its agent and request for the answer (none in the Inbox mode, which has no agent's screen). False: the page is not that row any more, or a send is out.
 bool pod_ui_clarify(pod_ui_t *, const char *row, const char *agent, const char *request, uint32_t now_ms);
 // That press did not go out: its send ends with no line, its buttons on again.
 void pod_ui_clarify_unsent(pod_ui_t *, const char *row, const char *request);
 // clarify.result: ok, within 80 s, for this request, with the page still that row's or closed by the list that took it
 // and no touch since: the agent's screen. Not ok: the daemon's words (else "Not sent. Try again.") above the letter.
 void pod_ui_clarify_result(pod_ui_t *, const char *id, const char *request, bool ok, const char *message, uint32_t now_ms);
+
+// The Inbox mode's Talk send reached its agent: the sent check over listening, for PH_NEEDS_SENT_MS (D18); then the Inbox's
+// root (pod_ui_clock_tick). Nothing while not listening.
+void pod_ui_listen_sent(pod_ui_t *, uint32_t now_ms);
 
 // True once per model or navigation change since the last call: the caller marks its scene dirty.
 bool pod_ui_take_changed(pod_ui_t *);

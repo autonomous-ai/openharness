@@ -608,16 +608,19 @@ static void card_open(pod_ui_t *u, const char *id, uint32_t now_ms)
 }
 
 // The Inbox mode's root is its pages while a row waits (D2): the first shows there once nothing stands in its way (a finger,
-// listening, a list over it), whether it may take the screen or not, opened as the person's own (no dead time). The calm screen
-// the pages give way to is drawn afresh (D3). True when a page came up.
+// listening, a list over it), whether it may take the screen or not, opened as the person's own (no dead time); not the row
+// a Reply answered. The calm screen the pages give way to is drawn afresh (D3). True when a page came up.
 static bool inbox_page(pod_ui_t *u, uint32_t now_ms)
 {
-    int first;
+    const ht_needs_t *n = &u->model.needs;
     if (!needs_mode(u) || u->nav.depth != 1 || u->nav.card.up || u->nav.listen.on || u->down || u->ota) return false;
-    if (!ht_needs_waiting(&u->model.needs, &first)) return false;
-    card_open(u, u->model.needs.row[first].id, now_ms);
-    u->nav.calm = pod_model_calm_pick(&u->model);
-    return u->nav.card.up;
+    for (int i = 0; i < n->count; i++) {   // ht_needs_waiting's rows
+        if (ht_need_proceeds(&n->row[i]) || n->row[i].state == HT_NEED_OPENED || !strcmp(n->row[i].id, u->answered)) continue;
+        card_open(u, n->row[i].id, now_ms);
+        u->nav.calm = pod_model_calm_pick(&u->model);
+        return u->nav.card.up;
+    }
+    return false;
 }
 
 static pod_out_t touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bool *changed)
@@ -968,6 +971,11 @@ static uint32_t edge_ms(const pod_ui_t *u, uint32_t now_ms)
         if (left < 1) left = 1;
         if ((uint32_t)left < edge) edge = (uint32_t)left;
     }
+    if (u->nav.listen.checked) {   // so does the sent check
+        int32_t left = (int32_t)(u->nav.listen.checked_ms + PH_NEEDS_SENT_MS - now_ms);
+        if (left < 1) left = 1;
+        if ((uint32_t)left < edge) edge = (uint32_t)left;
+    }
     if (u->ban_on) {   // so does the banner
         int32_t left = (int32_t)(u->ban_until - now_ms);
         if (left < 1) left = 1;
@@ -991,10 +999,17 @@ bool pod_ui_clock_tick(pod_ui_t *u, uint32_t now_ms)
     // is gone from the next one.
     const bool unanswered = ht_needs_tick(&u->model.needs, now_ms);
     if (unanswered) u->dirty = true;
+    // The sent check's 900 ms are over (D18): the Inbox's root, its next page or what waits there (no ABORT: its words went)
+    const bool checked = u->nav.listen.checked && now_ms - u->nav.listen.checked_ms >= PH_NEEDS_SENT_MS;
+    if (checked) {
+        (void)pod_nav_act(&u->nav, &u->model, POD_A_NEEDS_HOME, 0, now_ms);
+        (void)inbox_page(u, now_ms);
+        u->dirty = true;
+    }
     uint32_t next = now_ms + edge_ms(u, now_ms);
     bool due = (int32_t)(now_ms - u->clock_stamp) >= 0, sooner = (int32_t)(next - u->clock_stamp) < 0;
     if (due || sooner) u->clock_stamp = next;
-    return due || sooner || unanswered;
+    return due || sooner || unanswered || checked;
 }
 
 // ---- the library sweep -------------------------------------------------------------------------------------
@@ -1287,6 +1302,9 @@ bool pod_ui_needs(pod_ui_t *u, const ht_need_t *rows, int count, int total, uint
     pod_card_res_t r;
     const bool rings = pod_card_needs(&u->model, &u->nav.card, rows, count, total, now_ms, &r);
     card_apply(u, &r);
+    bool held = false;   // the answered row went: a row by that id is a new one
+    for (int i = 0; i < u->model.needs.count && !held; i++) held = !strcmp(u->model.needs.row[i].id, u->answered);
+    if (!held) u->answered[0] = 0;
     return rings;
 }
 
@@ -1330,12 +1348,30 @@ bool pod_ui_card_aside(pod_ui_t *u, uint32_t now_ms)
 
 bool pod_ui_replying(const pod_ui_t *u) { return u->nav.card.replying; }
 
+// The sent check (D18): the listening overlay, its words sent and reached, over whatever is under it; pod_ui_clock_tick ends it.
+static void sent_check(pod_ui_t *u, uint32_t now_ms)
+{
+    pod_listen_t *v = &u->nav.listen;
+    v->on = v->sending = v->checked = true;
+    v->checked_ms = now_ms;
+    u->dirty = true;
+}
+
+void pod_ui_listen_sent(pod_ui_t *u, uint32_t now_ms)
+{
+    if (u->nav.listen.on) sent_check(u, now_ms);
+}
+
 bool pod_ui_reply_reached(pod_ui_t *u, const char *agent_id, uint32_t now_ms)
 {
     pod_card_res_t r;
-    if (!pod_card_reply_reached(&u->model, &u->nav.card, agent_id, now_ms, &r)) return false;
+    if (!pod_card_reply_reached(&u->model, &u->nav.card, needs_mode(u) ? "" : agent_id, now_ms, &r)) return false;
     card_apply(u, &r);
     if (r.face[0]) pod_nav_follow(&u->nav, &u->model, r.face, now_ms);   // the agent's screen, which the card closed over
+    if (needs_mode(u)) {
+        pod_copy_str(u->answered, sizeof u->answered, u->nav.card.reply_row);
+        sent_check(u, now_ms);
+    }
     return true;
 }
 
@@ -1349,7 +1385,7 @@ void pod_ui_reply_over(pod_ui_t *u, const char *error, uint32_t now_ms)
 bool pod_ui_clarify(pod_ui_t *u, const char *row, const char *agent, const char *request, uint32_t now_ms)
 {
     pod_card_res_t r;
-    const bool sent = pod_card_clarify(&u->model, &u->nav.card, row, agent, request, now_ms, &r);
+    const bool sent = pod_card_clarify(&u->model, &u->nav.card, row, needs_mode(u) ? "" : agent, request, now_ms, &r);
     card_apply(u, &r);
     return sent;
 }
