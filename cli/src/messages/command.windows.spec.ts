@@ -4,11 +4,12 @@
 import { createHash } from 'node:crypto'
 import {
   closeSync, fstatSync, linkSync, mkdirSync, mkdtempSync, openSync, readSync, realpathSync, renameSync, rmSync, symlinkSync,
-  writeFileSync,
+  unlinkSync, writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { fileURLToPath } from 'node:url'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { accountTempFolders, readMessageFile, readSendFile, type SendFileFs, type TempFolderOs } from './command.js'
 import { type MessageError } from './model.js'
 
@@ -19,12 +20,52 @@ function codeOf(act: () => unknown): string | undefined {
   return undefined
 }
 
+function messageOf(act: () => unknown): string | undefined {
+  try { act() } catch (error) { return (error as Error).message }
+  return undefined
+}
+
+/** A read's outcome: the code it was refused with, or the text it read. */
+function outcomeOf(read: () => string): { refused: string | undefined; text: string | undefined } {
+  let text: string | undefined
+  const refused = codeOf(() => { text = read() })
+  return { refused, text }
+}
+
+/** Folders [outsideTemp] made, removed after each case. */
+const outsideFolders: string[] = []
+
+/**
+ * A new folder outside every temporary folder, the account's and the one the specs' environment names: the specs' HOME
+ * is itself in the temporary folder (vitest.setup.ts), and the checkout is not.
+ */
+function outsideTemp(): string {
+  const base = fileURLToPath(new URL('../.tmp/', import.meta.url))
+  mkdirSync(base, { recursive: true })
+  const folder = mkdtempSync(join(base, 'send-outside-'))
+  outsideFolders.push(folder)
+  return folder
+}
+
+/**
+ * The harness-pty.exe built from this checkout's pty/ (windows.yml names it): a Windows case reads through it, and
+ * fails rather than skips without it.
+ */
+function builtHost(): string {
+  const host = process.env.HARNESS_PTY_BIN
+  if (!host) throw new Error('Set HARNESS_PTY_BIN to the harness-pty.exe built from pty/ to run this spec\'s Windows cases.')
+  return host
+}
+
 describe('a file sent from the temporary folder on this platform', () => {
   // Under os.tmpdir() as the OS gives it (on GitHub's Windows runners an 8.3 short form, C:\Users\RUNNER~1\…), read
   // against the send's own default folders, so the spec proves the form an agent's tools are given.
   let dir: string
   beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'send-file-')) })
-  afterEach(() => { rmSync(dir, { recursive: true, force: true }) })
+  afterEach(() => {
+    vi.unstubAllEnvs()
+    for (const folder of [dir, ...outsideFolders.splice(0)]) rmSync(folder, { recursive: true, force: true })
+  })
   const notInTemp = (folder: string, path: string): string => `Copy the file to the temporary folder (${folder}) first; ${path} is not in it.`
 
   it('is read when it is in the temporary folder, and named by its last segment', () => {
@@ -97,5 +138,66 @@ describe('a file sent from the temporary folder on this platform', () => {
     })
     expect(outcomes).toEqual([{ refused: 'FILE_NOT_IN_TMP', text: undefined }, { refused: 'TEXT_FILE', text: undefined }])
     expect(reads).toBe(0)
+  })
+
+  // On Windows a file is judged by the final path of the handle it is read through, so no lookup before the open decides
+  // which file is sent (docs/plans/2026-12-09-windows-send-read-design.md).
+  it.runIf(process.platform === 'win32')('refuses unread a file whose folder on the path leads out of the temporary folder when it is opened, for --file and --text-file', () => {
+    const host = builtHost(), outside = outsideTemp()
+    writeFileSync(join(outside, 'secret'), 'kept from the agent')
+    let reads = 0
+    const fs: SendFileFs = { openSync, fstatSync, closeSync,
+      readSync: (fd, buffer, offset, length, position) => { reads++; return readSync(fd, buffer, offset, length, position) } }
+    const unlinks: Array<() => void> = []
+    /**
+     * The agent's own file in `<dir>\<name>\secret`, and the `os` its read is given: the folder is the agent's own while
+     * realpath names a path, and leads to `outside` at every other lookup and once the host is asked for.
+     */
+    const raced = (name: string) => {
+      const folder = join(dir, name), was = `${folder}-was`, path = join(folder, 'secret')
+      mkdirSync(folder)
+      writeFileSync(path, 'the agent\'s own')
+      let linked = false
+      const link = (): void => {
+        if (!linked) { renameSync(folder, was); symlinkSync(outside, folder, 'junction'); linked = true }
+      }
+      // The junction goes as a link, never with what is in it: a recursive removal may follow it into `outside`.
+      const unlink = (): void => { if (linked) { unlinkSync(folder); linked = false; renameSync(was, folder) } }
+      unlinks.push(unlink)
+      return { path, os: {
+        platform: 'win32' as const,
+        realpath: (at: string): string => { unlink(); try { return realpathSync.native(at) } finally { link() } },
+        ptyHost: (): string => { link(); return host },
+      } }
+    }
+    try {
+      const file = raced('file-race'), message = raced('message-race')
+      expect([
+        () => readSendFile(file.path, undefined, fs, file.os).bytes.toString(),
+        () => readMessageFile(message.path, undefined, fs, message.os),
+      ].map(outcomeOf)).toEqual([{ refused: 'FILE_NOT_IN_TMP', text: undefined }, { refused: 'TEXT_FILE', text: undefined }])
+      expect(reads).toBe(0)
+    } finally {
+      for (const unlink of unlinks) unlink()
+    }
+  })
+
+  it.runIf(process.platform === 'win32')('reads only from the account\'s temporary folder, never one the command names in its own TEMP and TMP', async () => {
+    const host = builtHost(), own = outsideTemp(), secret = join(own, 'secret')
+    writeFileSync(secret, 'kept from the agent')
+    vi.stubEnv('TEMP', own)
+    vi.stubEnv('TMP', own)
+    expect(tmpdir()).toBe(own)
+    // As a new `harness send` starts: the folders are asked once a process.
+    vi.resetModules()
+    const fresh = await import('./command.js')
+    const os = { platform: 'win32' as const, realpath: realpathSync.native, ptyHost: () => host }
+    expect([
+      () => fresh.readSendFile(secret, undefined, undefined, os).bytes.toString(),
+      () => fresh.readMessageFile(secret, undefined, undefined, os),
+    ].map(outcomeOf)).toEqual([{ refused: 'FILE_NOT_IN_TMP', text: undefined }, { refused: 'TEXT_FILE', text: undefined }])
+    // The copy names the path as typed, which is in `own`: only the folder it names must not be.
+    expect(messageOf(() => fresh.readSendFile(secret, undefined, undefined, os)))
+      .not.toContain(`temporary folder (${own}`)
   })
 })
