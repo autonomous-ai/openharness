@@ -183,7 +183,7 @@ describe('launch Git preparation', { timeout: 30_000 }, () => {
 case " $* " in *" worktree add "*|*" branch -m "*)
   repo=; prev=; for arg in "$@"; do [ "$prev" = -C ] && repo=$arg; prev=$arg; done
   echo "start $repo" >> '${log()}'
-  if [ -n "$PEER_WAIT" ]; then i=0; while [ "$(grep -c '^start' '${log()}')" -lt 2 ] && [ $i -lt "$PEER_WAIT" ]; do sleep 0.05; i=$((i+1)); done; fi
+  if [ -n "$PEER_WAIT" ]; then i=0; while [ "$(grep -c '^start' '${log()}')" -lt 2 ] && [ $i -lt "$PEER_WAIT" ]; do sleep 0.11; i=$((i+1)); done; fi
   '${realGit}' "$@"; code=$?
   echo "end $repo" >> '${log()}'
   exit $code;;
@@ -212,8 +212,11 @@ exec '${realGit}' "$@"
       const made = await prepareGitProject(repo, { root: harnesses, worktree: true, pick: () => 0 })
       await rm(log())
       vi.stubEnv('PEER_WAIT', '100')
-      const [named] = await Promise.all([nameBranchAfterSession(made, 'Fix the login page'),
-        prepareGitProject(repo, { root: harnesses, worktree: true, branchName: 'other' })])
+      // The rename first, and the start asked while its git waits for a peer: the turn holds the start back, so the
+      // rename's git waits its whole time, here each of its turns as long as a loaded Mac took one (#4961).
+      const renamed = nameBranchAfterSession(made, 'Fix the login page')
+      for (let tries = 0; !(await readFile(log(), 'utf8').catch(() => '')).includes('start') && tries < 750; tries++) await delay(20)
+      const [named] = await Promise.all([renamed, prepareGitProject(repo, { root: harnesses, worktree: true, branchName: 'other' })])
       expect(named).toBe('login')
       expect(await git('config', '--get', 'branch.other.harness')).toBe('created')
       expect((await lines()).map(line => line.split(' ')[0])).toEqual(['start', 'end', 'start', 'end'])
