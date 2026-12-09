@@ -517,6 +517,33 @@ describe('recipient relay', () => {
       expect(sink.sendFrame).not.toHaveBeenCalled()
     })
 
+    // Share tells every window on the invitation at once: each read the whole list again.
+    it('reads the share once for windows told at once, and tells each', async () => {
+      const first = await ready(), second = await ready()
+      invitedToWrite()
+      sink.sendFrame.mockClear()
+      changed(first.ws, first.owner)
+      changed(second.ws, second.owner)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(discover).toHaveBeenCalledTimes(2)
+      expect(sink.sendFrame.mock.calls).toEqual([[{ type: 'observer_share_changed', payload: {} }], [{ type: 'observer_share_changed', payload: {} }]])
+    })
+
+    it('never joins a read a window began before the owner said it changed', async () => {
+      const { ws, owner } = await ready()
+      // A window opening on a share the list does not hold reads it again, and that read has not ended.
+      discover.mockImplementationOnce(() => new Promise(() => {}))
+      relay.acquire('machine', 'other', sink as never, closed).catch(() => {})
+      await vi.advanceTimersByTimeAsync(0)
+      invitedToWrite()
+      sink.sendFrame.mockClear()
+      changed(ws, owner)
+      await vi.advanceTimersByTimeAsync(0)
+      // It may say read: the owner's word reads the list again.
+      expect(discover).toHaveBeenCalledTimes(3)
+      expect(sink.sendFrame.mock.calls).toEqual([[{ type: 'observer_share_changed', payload: {} }]])
+    })
+
     it('reads nothing for a window that types, or whose owner does not say it reads input', async () => {
       invitedToWrite()
       const typing = await ready(), older = await ready({})
