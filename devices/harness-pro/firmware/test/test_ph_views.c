@@ -895,9 +895,109 @@ static void views_test_needs_talk(void)
     CHECK(text_on("Leader", 74) && nth_hit(POD_A_TALK_TO, 0)->y == 126 && text_on("asker", 126 + 38));
 }
 
+// ---- The Needs mode's dispatch (ph_render): listening, else the card's Inbox page, else the top frame's view, then the band ----
+static ht_scene_t S_ALONE;
+static pod_out_frame_t F_ALONE;
+static void keep_alone(void) { memcpy(&S_ALONE, &S, sizeof S); memcpy(&F_ALONE, &F, sizeof F); }
+// ph_render drew what the view drew alone (keep_alone): no run differs, and the same hits in the same order.
+static bool as_alone(void)
+{
+    ht_damage_t d;
+    ht_damage(&S_ALONE, &S, &d);
+    return d.count == 0 && F.hit_count == F_ALONE.hit_count && !memcmp(F.hits, F_ALONE.hits, sizeof F.hits[0] * F.hit_count);
+}
+static bool band_on_top(int n, const char *first)
+{
+    char copy[24];
+    snprintf(copy, sizeof copy, "Needs you \xc2\xb7 %d", n);
+    const pod_hit_t *h = F.hit_count ? &F.hits[F.hit_count - 1] : NULL;
+    return text_run(copy) && hits_of(POD_A_NEED_BAND) == 1 && h && h->action == POD_A_NEED_BAND && h->arg == n && !strcmp(h->id, first) &&
+           h->x == PH_BAND_X && h->y == 0 && h->w == PH_BAND_W && h->h == PH_BAND_H;
+}
+static bool no_band(void) { return hits_of(POD_A_NEED_BAND) == 0 && !text_prefix("Needs you"); }
+
+static void views_test_needs_render(void)
+{
+    talk_model();
+    pod_model_mode(&TM, POD_MODE_NEEDS);
+    pod_model_wall(&TM, 1796812920u, 0, true, 0);
+    const pod_talked_t two[2] = {talked("far", "faraway", "codex", "vscode", POD_TALKED_WORKING), talked("w1", "worker", "codex", "vscode", POD_TALKED_IDLE)};
+    pod_model_talked(&TM, two, 2);
+    // The calm screen: the scene nav->calm names, as ph_needs_calm draws it
+    for (int c = POD_CALM_STANDBY; c <= POD_CALM_ORBIT; c++) {
+        pod_nav_init_needs(&TN, &TM);
+        TN.calm = (pod_calm_t)c;
+        fresh(); ph_needs_calm(&F, &TN, &TM, 1234); keep_alone();
+        fresh(); ph_render(&F, &TN, &TM, 1234);
+        CHECK(as_alone() && S.count > 0);
+    }
+    // Talk's lists, each as its view draws it
+    static const struct { pod_view_t v; int tab; const char *id; } LISTS[] = {
+        {POD_V_TALK_LIST, 0, ""}, {POD_V_TABS_LIST, 0, ""}, {POD_V_AGENTS_LIST, 0, "s0"}, {POD_V_AGENTS_LIST, POD_TAB_APP, "vscode"}};
+    for (size_t i = 0; i < sizeof LISTS / sizeof LISTS[0]; i++) {
+        talk_at(LISTS[i].v, LISTS[i].tab, LISTS[i].id, 0);
+        keep_alone();
+        fresh(); ph_render(&F, &TN, &TM, 0);
+        CHECK(as_alone() && S.count > 0 && no_band() && ph_band_count(&TN, &TM, NULL) == 0);
+    }
+    // While a Needs you row waits the band hangs over each Talk list, its hit last (the later hit wins a touch), the list 20 px lower
+    ht_need_t row;
+    memset(&row, 0, sizeof row);
+    snprintf(row.id, sizeof row.id, "n1");
+    snprintf(row.agent, sizeof row.agent, "a1");
+    snprintf(row.text, sizeof row.text, "Ship it?");
+    row.act = HT_NEED_VOICE;
+    pod_model_needs_on(&TM, true, false);
+    pod_model_needs(&TM, &row, 1, 1, 0);
+    static const char *const TITLE[4] = {"Talk", "Harness", "Leader", "VS Code"};
+    for (size_t i = 0; i < sizeof LISTS / sizeof LISTS[0]; i++) {
+        talk_at(LISTS[i].v, LISTS[i].tab, LISTS[i].id, 0);
+        fresh(); ph_render(&F, &TN, &TM, 0);
+        CHECK(ph_band_count(&TN, &TM, NULL) == 1 && band_on_top(1, "n1") && text_on(TITLE[i], 54 + 20) && ph_runs(&F) <= HT_RUNS);
+    }
+    // Not on the calm screen
+    pod_nav_init_needs(&TN, &TM);
+    TN.calm = POD_CALM_RIPPLE;
+    fresh(); ph_render(&F, &TN, &TM, 0);
+    CHECK(no_band() && ph_band_count(&TN, &TM, NULL) == 0 && text_run("All clear"));
+    // The card up: the Inbox page, as ph_needs_page draws it, and no band
+    talk_at(POD_V_TALK_LIST, 0, "", 0);
+    CHECK(ht_needs_open(&TM.needs, "n1", false, 0));
+    TN.card.up = true;
+    fresh(); ph_needs_page(&F, &TN, &TM, 0); keep_alone();
+    fresh(); ph_render(&F, &TN, &TM, 0);
+    CHECK(as_alone() && S.count > 0 && no_band());
+    // Listening, over the card and over a list alike: today's listening scene for its agent (one POD_A_TALK hit), then its sending,
+    // then the sent check; never the band
+    for (int card = 1; card >= 0; card--) {
+        TN.card.up = card;
+        memset(&TN.listen, 0, sizeof TN.listen);
+        TN.listen.on = true;
+        snprintf(TN.listen.agent, sizeof TN.listen.agent, "far");
+        snprintf(TN.listen.name, sizeof TN.listen.name, "faraway");
+        snprintf(TN.listen.engine, sizeof TN.listen.engine, "codex");
+        TN.listen.started_ms = 500;
+        fresh(); ph_talk_scene(&F, "codex", "faraway", false, 500, 900); keep_alone();
+        fresh(); ph_render(&F, &TN, &TM, 900);
+        CHECK(as_alone() && hits_of(POD_A_TALK) == 1 && no_band() && ph_band_count(&TN, &TM, NULL) == 0);
+        TN.listen.sending = true;
+        TN.listen.started_ms = 950;
+        fresh(); ph_talk_scene(&F, "codex", "faraway", true, 950, 1000); keep_alone();
+        fresh(); ph_render(&F, &TN, &TM, 1000);
+        CHECK(as_alone() && hits_of(POD_A_TALK) == 0 && no_band());
+        TN.listen.checked = true;
+        TN.listen.checked_ms = 1200;
+        fresh(); ph_needs_sent(&F); keep_alone();
+        fresh(); ph_render(&F, &TN, &TM, 1300);
+        CHECK(as_alone() && S.count > 0 && no_band());
+    }
+    memset(&TN.listen, 0, sizeof TN.listen);
+}
+
 int main(void) {
     views_test_needs_calm();
     views_test_needs_talk();
+    views_test_needs_render();
     views_test_black_screens_twin();
     views_test_recap_notices_bake();
     views_test_need_black();
