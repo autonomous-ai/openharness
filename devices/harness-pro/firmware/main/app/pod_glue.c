@@ -885,12 +885,14 @@ static pod_out_t touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bo
     }
     if (arg == -1 && u->hit.id[0]) { *changed = true; return none; }   // what it named is gone: redraw, open nothing
     if (u->hit.action == POD_A_TALK && u->nav.depth) {   // an agent of an offline machine cannot be talked to: say why
-        const pod_agent_t *ag = pod_model_find(&u->model, top(u)->agent);
+        // The Inbox mode's listening keeps its agent by value, over a list that has none
+        const char *id = u->nav.listen.on ? u->nav.listen.agent : top(u)->agent;
+        const pod_agent_t *ag = pod_model_find(&u->model, id);
         if (ag && ag->state == POD_OFFLINE) {
             pod_out_t o = none;   // the machine went away under an open recording: discard it, send nothing
             if (pod_ui_talking(u)) {
                 o.fx = POD_FX_VOICE_ABORT;
-                pod_copy_str(o.agent, sizeof o.agent, top(u)->agent);
+                pod_copy_str(o.agent, sizeof o.agent, id);
                 pod_ui_talk_over(u, now_ms);
             }
             pod_ui_notice(u, "That machine is offline", now_ms);
