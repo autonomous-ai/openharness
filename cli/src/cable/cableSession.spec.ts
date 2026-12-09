@@ -4221,6 +4221,43 @@ describe('a voice that answers a card (docs/plans/2026-11-30-notice-reply-design
       expect(await said()).toEqual(error('reply-1', message))
       for (const call of [transcribe, sendReply]) expect(call).not.toHaveBeenCalled()
     })
+
+    // A dial on a window's tab is asked of no machine list (cableHost.ts onMachine): its press was recorded and refused only
+    // after the transcription. The agent's own entry refuses it at once when no route will come (Harness's plugin off in
+    // its home); one that may still come keeps the send's wait for it (replySends.ts, #4829).
+    it.each<[string, string | undefined]>([
+      ['whose route will not come are not recorded', 'For voice, run: harness device claude enable'],
+      ['whose route may still come are recorded and sent', undefined],
+    ])('on a window\'s tab, for an outside agent %s', async (_, lasting) => {
+      vi.useFakeTimers({ toFake: ['Date', 'performance', 'setInterval', 'clearInterval'], now: 1_700_000_060_000 })
+      onTestFinished(() => { vi.useRealTimers() })
+      const replyPin = vi.fn(() => ({ ok: true as const, pin: PIN, name: NAME }))
+      const sendReply = vi.fn(async (): Promise<SendOutcome> => ({ ok: true }))
+      const host = new DaemonCableHost({
+        sessions: () => [{ agentId: 'h1', registeredAt: 1, active: true, terminalAvailable: true, engine: 'claude', sessionId: 's-h1' }] as unknown as RegisteredSession[],
+        displayName: (s) => s.agentId, machineName: () => 'this-mac', machineId: () => 'mac-local', computerId: () => 'abc',
+        sendTurn: vi.fn(), stopTurn: vi.fn(), answer: vi.fn(), recent: () => [], recentAsks: () => [], log: () => {},
+        needRows: () => [row(PIN)], replyPin, sendReply,
+      })
+      const o9: HostAgent = { id: 'o9', engine: 'claude', sessionId: 's-9', name: NAME, host: 'ghostty', app: 'ghostty',
+        state: 'needs-you', lastActivityAt: 0, unseenDone: false }
+      host.setRegistry(new HostRegistry([host.harness, { id: 'observed', list: () => [o9],
+        capabilities: () => ({ status: true, voice: true, focus: false, answer: false }),
+        voiceRefusal: () => 'For voice, run: harness device claude enable', lastingRefusal: () => lasting }]))
+      host.setSwarms({ active: 't1', swarms: [{ id: 't1', name: 'Tab', agentIds: ['h1'], panes: 1 }], tiles: [] })
+      vi.spyOn(host, 'appFocus')
+      const transcribe = vi.spyOn(host, 'transcribe').mockResolvedValue(WORDS)
+      onTestFinished(() => { vi.restoreAllMocks() })
+      const { said } = await dial(host)
+      const told = await said()
+      if (lasting) {
+        expect(told).toEqual(error('reply-1', lasting))
+        for (const call of [transcribe, sendReply]) expect(call).not.toHaveBeenCalled()
+      } else {
+        expect(told.map(({ t }) => t)).not.toContain('voice.error')
+        expect(sendReply.mock.calls).toEqual([[PIN, WORDS]])
+      }
+    })
   })
 
   describe('refused at Done, with nothing uploaded', () => {

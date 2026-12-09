@@ -658,10 +658,26 @@ export class ObservedSource implements HostSource {
   /** Whether routeSoon would wait, with no wait begun: a card's press on the dial is let record by it, and its send waits
    *  (#4829, the e2e's restart: refused at the voice start 140 ms after the list). Reads the settings as voiceRefusal does. */
   routeMayCome(agent: HostAgent): boolean {
+    const un = this.unreachedClaude(agent)
+    return un !== undefined && this.pluginState(un.e, un.actions) !== 'off'
+  }
+
+  /** voiceRefusal's sentence while Harness's plugin is off in the session's home, when routeSoon says none will come: a
+   *  card's press on a window's tab, which asks no machine list, recorded and was told it only after the transcription.
+   *  None while the plugin may be on, so the send still waits for its mod (#4829). Reads the settings once. */
+  lastingRefusal(agent: HostAgent): string | undefined {
+    const un = this.unreachedClaude(agent)
+    if (!un) return undefined
+    const state = this.pluginState(un.e, un.actions)
+    return state === 'off' ? this.howToReach(un.e, un.actions, state) : undefined
+  }
+
+  /** A live Claude Code agent's entry that no route reaches now, with the actions its settings are read by. */
+  private unreachedClaude(agent: HostAgent): { e: Entry; actions: ObservedActions } | undefined {
     const e = this.entries.get(agent.id)
     const actions = this.deps.actions
-    if (!e || !actions || !this.live(e) || e.agent.engine !== 'claude' || this.routed(e, actions)) return false
-    return this.pluginState(e, actions) !== 'off'
+    if (!e || !actions || !this.live(e) || e.agent.engine !== 'claude' || this.routed(e, actions)) return undefined
+    return { e, actions }
   }
 
   /**

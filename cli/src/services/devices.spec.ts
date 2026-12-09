@@ -12724,9 +12724,9 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         // restart's press heard the enable sentence 140 ms after the list, before any audio (PM, 2026-12-08, option a).
         describe('pressed on the dial', () => {
           const pressing = async (run: (dial: Dial, id: string, port: DevicesPort, listener: Listener) => Promise<void>,
-            transcribe = vi.fn(async () => WORDS)) => {
+            transcribe = vi.fn(async () => WORDS), swarms: typeof TAB | null = null) => {
             const { port, listener } = withNeeds({ transcribe })
-            port.swarms(null)
+            port.swarms(swarms)
             port.observed(inGhostty())
             await plugged([NEEDS], async ([dial]) => {
               const id = ring(listener, ASK)
@@ -12736,7 +12736,11 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
             return { listener, transcribe }
           }
 
-          it('records, waits for its poll, then the words go to it and the card closes', async () => {
+          // On a window's tab too, where the press asks only for a sentence no later route lifts (cableHost.ts voiceRefusal).
+          it.each<[string, typeof TAB | null]>([
+            ['with no window', null],
+            ['with a window on its tab', TAB],
+          ])('records, waits for its poll, then the words go to it and the card closes, %s', async (_, swarms) => {
             const { listener } = await pressing(async (dial, id, port) => {
               dial.voice({ agentId: ID, replyId: id })
               await vi.advanceTimersByTimeAsync(1_000)
@@ -12745,7 +12749,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
               await eventually(() => expect(framed(dial, 'voice.transcript'))
                 .toEqual([expect.objectContaining({ agentId: ID, text: WORDS })]))
               expect(await poll).toEqual({ text: reply(id, ASK) })
-            })
+            }, undefined, swarms)
             expect(left(listener)).toEqual([])
           })
 
@@ -12761,13 +12765,19 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
             expect(left(listener)).toEqual([ASK])
           })
 
-          // No poll will come (claudePluginOn): refused at its start, with no audio taken, as before.
-          it('with Harness\'s plugin off in its home, refuses it at its start', async () => {
+          // No poll will come (claudePluginOn): refused at its start, with no audio taken, as before. On a window's tab too,
+          // where the machine list is not asked (cableHost.ts onMachine) and the press was refused only after transcription.
+          it.each<[string, typeof TAB | null]>([
+            ['with no window', null],
+            ['with a window on its tab', TAB],
+          ])('with Harness\'s plugin off in its home, refuses it at its start, %s', async (_, swarms) => {
             pluginOff()
             const { listener, transcribe } = await pressing(async (dial, id) => {
+              const sends = vi.spyOn(host(), 'sendReply')
               dial.voice({ agentId: ID, replyId: id })
               await eventually(() => expect(framed(dial, 'voice.error')).toEqual([expect.objectContaining({ message: CLAUDE_PLUGIN_OFF })]))
-            })
+              expect(sends).not.toHaveBeenCalled()
+            }, undefined, swarms)
             expect(transcribe).not.toHaveBeenCalled()
             expect(left(listener)).toEqual([ASK])
           })

@@ -138,6 +138,9 @@ export interface HostSource {
   routeSoon?(agent: HostAgent): Promise<boolean> | undefined
   /** Whether routeSoon would wait for that agent, asked with no wait begun: at a card's voice start. */
   routeMayCome?(agent: HostAgent): boolean
+  /** voiceRefusal's sentence only when no route will come later either: asked at a voice start on a window's tab, where
+   *  the machine list is not, so a press that its send would refuse after any wait is refused before it records. */
+  lastingRefusal?(agent: HostAgent): string | undefined
   /** A tap: bring the agent's terminal forward; false when it did not come, `superseded` when a later tap replaced it
    *  before it acted (eval I13, PM 2026-11-24). [latest] says whether it is still the dial's latest tap, on any agent of
    *  any source: one that waits before it acts asks it then. A source without it opens nothing. */
