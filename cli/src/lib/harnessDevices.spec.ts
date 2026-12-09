@@ -43,6 +43,10 @@ describe('owner device management', () => {
     expect(deviceSettingsPatchSchema.safeParse({ uiSkin: 1 }).success).toBe(false)
     expect(deviceSettingsPatchSchema.safeParse({ uiSkin: 'x' }).success).toBe(false)
   })
+  it('validates a Pro\'s screen mode', () => {
+    expect(deviceSettingsPatchSchema.safeParse({ screen: 'inbox' }).success).toBe(true)
+    expect(deviceSettingsPatchSchema.safeParse({ screen: 'focus' }).success).toBe(false)
+  })
   it('refuses missing, disconnected, updating and invalid targets without a write', async () => {
     const { service, set } = fixture()
     for (const id of ['missing', 'offline']) expect(await harnessDevicesRequest(service, 'harness_device_settings', { id, patch: { muted: true } })).toMatchObject({ error: 'DEVICE_OFFLINE' })

@@ -1065,6 +1065,53 @@ describe('cable session', () => {
     await session.stop()
   })
 
+  it('readSettings keeps screen pets and inbox and drops any other value', async () => {
+    const seen: any[] = []
+    const { session, port } = await connect(makeHost({ onDialStatus: (s) => seen.push(s) }))
+    const base = {
+      brightness: 80, character: 0, face: 720, muted: false, quiet: false, straightTitle: false,
+      focusFace: false, scrollReversed: false, round: false, voiceLang: 'en',
+    }
+    port.say({ t: 'hello', product: 'harness', mac: 'aa:bb', board: 'pro', proto: 3, settings: { ...base, screen: 'inbox' } })
+    await vi.waitFor(() => expect(seen.at(-1)?.settings?.screen).toBe('inbox'))
+    port.say({ t: 'settings.state', ok: true, settings: { ...base, brightness: 20, screen: 'pets' } })
+    await vi.waitFor(() => expect(seen.at(-1).settings.brightness).toBe(20))
+    expect(seen.at(-1).settings.screen).toBe('pets')
+    port.say({ t: 'settings.state', ok: true, settings: { ...base, brightness: 10, screen: 'focus' } })
+    await vi.waitFor(() => expect(seen.at(-1).settings.brightness).toBe(10))
+    expect(seen.at(-1).settings).not.toHaveProperty('screen')
+    await session.stop()
+  })
+
+  it('a screen write to a device that reported none is refused', async () => {
+    const lines: string[] = []
+    const { session, port } = await connect(makeHost({ log: (line) => lines.push(line) }))
+    const base = {
+      brightness: 80, character: 0, face: 720, muted: false, quiet: false, straightTitle: false,
+      focusFace: false, scrollReversed: false, round: false, voiceLang: 'en', uiSkin: 'classic',
+    }
+    port.say({ t: 'hello', product: 'harness', mac: 'aa:bb', board: 'pro', proto: 3, settings: base })
+    await settle()
+    const before = port.sent.length
+    expect(await session.setSettings({ screen: 'inbox' })).toBe(false)
+    expect(port.sent.length).toBe(before)
+    expect(lines.filter((line) => line.includes('screen'))).toEqual(['cable: screen write refused · not reported'])
+    await session.stop()
+  })
+
+  it('a screen write to a device that reported screen goes as settings.set', async () => {
+    const { session, port } = await connect(makeHost({}))
+    const base = {
+      brightness: 80, character: 0, face: 720, muted: false, quiet: false, straightTitle: false,
+      focusFace: false, scrollReversed: false, round: false, voiceLang: 'en',
+    }
+    port.say({ t: 'hello', product: 'harness', mac: 'aa:bb', board: 'pro', proto: 3, settings: { ...base, screen: 'pets' } })
+    await settle()
+    expect(await session.setSettings({ screen: 'inbox' })).toBe(true)
+    expect(port.sent.at(-1)).toEqual({ t: 'settings.set', screen: 'inbox' })
+    await session.stop()
+  })
+
   it('answers a repeat hello WITHOUT re-pushing the list', async () => {
     const { session, port } = await connect()
     port.say({ t: 'hello', product: 'harness', mac: 'aa:bb' })
