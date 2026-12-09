@@ -28,6 +28,9 @@ RUNNER['engine-others'] = 'otherEnginesProcess'
 /** The bound of one run of the release script's check: its probe and the modules it imports, each in a Node of its own
  *  and one after another, took 7 s at load 25 (#4961). */
 const CHECK_MS = 120_000
+/** The bound of the release build the cases share: 53 s at load 25 (#4961), about 4 minutes on a shared Mac at load 600
+ *  (inboxEntry.spec.ts, which runs the same build). It runs in this worker's own thread, which no hook timeout stops. */
+const BUILD_MS = 600_000
 
 describe('the lean bundle a release carries', () => {
   let scratch = ''
@@ -35,11 +38,13 @@ describe('the lean bundle a release carries', () => {
   let files = new Map<string, string>()
   beforeAll(() => {
     scratch = mkdtempSync(join(tmpdir(), 'lean-entry-'))
-    execFileSync(process.execPath, ['build-bundle.mjs'], { cwd: CLI_ROOT, env: { ...process.env, BUNDLE_OUT_DIR: join(scratch, 'build') }, stdio: 'pipe' })
+    execFileSync(process.execPath, ['build-bundle.mjs'], {
+      cwd: CLI_ROOT, env: { ...process.env, BUNDLE_OUT_DIR: join(scratch, 'build') }, stdio: 'pipe', timeout: BUILD_MS,
+    })
     const lean = readLeanBundle(readFileSync(join(scratch, 'build', 'cli.js')))!
     files = new Map([...lean.files].map(([name, code]) => [name, code.toString('utf8')]))
     entry = writeLeanBundle(join(scratch, 'lean'), lean)
-  }, 120_000)
+  }, BUILD_MS)
   afterAll(() => { rmSync(scratch, { recursive: true, force: true }) })
 
   /** The files a process loads: the entry, its runner's file, and what they import, but not what they
