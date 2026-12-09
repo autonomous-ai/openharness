@@ -93,6 +93,8 @@ def check_flash_args(build_dir: pathlib.Path, want: dict[int, str]) -> None:
 
 
 def make(build_dir: pathlib.Path, check_app=check_app, board: str = "pro") -> pathlib.Path:
+    if board not in BOARDS:
+        raise Refused("unknown board %r, want %s" % (board, " or ".join(BOARDS)))
     layout = parts(board)
     check_flash_args(build_dir, layout)
     data = {}
@@ -142,7 +144,7 @@ def main(argv: list[str]) -> int:
         return 1
     image = out.read_bytes()
     print("%s\n%d bytes\nsha256 %s\nversion %s"
-          % (out, len(image), hashlib.sha256(image).hexdigest(), app_version(image[0x20000:])))
+          % (out, len(image), hashlib.sha256(image).hexdigest(), app_version(image[APP_OFFSET:])))
     return 0
 
 
