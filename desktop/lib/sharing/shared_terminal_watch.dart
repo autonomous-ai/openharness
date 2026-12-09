@@ -22,6 +22,12 @@ bool sharedTerminalStopped(TerminalSession session) => switch (session.status) {
 ///
 /// [stopped] is sticky across those retries: each reopen passes through
 /// `opening`, and the label must not flash "Live" every [retryEvery].
+///
+/// A stream lost over a link still up (a frame the guest's daemon refused, a
+/// paste over the 512 KiB it relays) is asked for again at once, as the app's
+/// reattach does for its own panes: once until it is live again, so an open
+/// lost the same way does not loop. A lost link is the link's to bring back
+/// ([canRetry] says no while it is down).
 class SharedTerminalWatch {
   SharedTerminalWatch(
     this.session, {
@@ -38,6 +44,9 @@ class SharedTerminalWatch {
   final Duration retryEvery;
   Timer? _retry;
   bool _stopped = false;
+
+  /// The lost stream was asked for again, and has not been live since.
+  bool _reopened = false;
 
   bool get stopped => _stopped;
 
@@ -63,18 +72,23 @@ class SharedTerminalWatch {
   }
 
   /// A retry is no gesture: it never takes the owner's terminal on the
-  /// strength of a Take control whose open was refused.
-  void _ask() {
-    if (!canRetry()) return;
+  /// strength of a Take control whose open was refused. Whether it asked.
+  bool _ask() {
+    if (!canRetry()) return false;
     session.takeover = false;
     unawaited(session.reopen());
+    return true;
   }
 
   void _update() {
     if (session.status == TerminalSessionStatus.controlling) {
+      _reopened = false;
       _set(false);
     } else if (sharedTerminalStopped(session)) {
       _set(true);
+    } else if (session.status == TerminalSessionStatus.error && !_reopened) {
+      // Not stopped, so lost ([sharedTerminalStopped]).
+      _reopened = _ask();
     }
   }
 
