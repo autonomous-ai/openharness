@@ -510,8 +510,8 @@ PR_READS = {
     # The Pro files the Max's builds compile, include or bake fonts with (main/CMakeLists.txt,
     # bootloader_components/wdt_pc/CMakeLists.txt, test/run.sh and test/golden.sh; the bootloader compiles the Pro's
     # wdt_pc.c, Talk the Pro's voice files, and the update the Pro's fw_update.c with its test_fw_update.c, on the host
-    # over the Pro's host_esp stubs). test_ci_plan's
-    # test_every_pro_file_the_max_builds_read_selects_max fails on one missing here.
+    # over the Pro's host_esp stubs). test_ci_plan's test_every_pro_file_the_max_builds_read_selects_max
+    # fails on one missing here.
     # By hand, as that scan cannot see them: the Pro's patched USB-Serial-JTAG driver, which the Max's top-level
     # CMakeLists.txt builds instead of IDF's (EXTRA_COMPONENT_DIRS), and gen_app_icons.py, which test_max_icons.py runs
     # with --max --check against main/app/max_app_icons.c and the art in .github/assets/apps, as the Pro's run.sh does.
