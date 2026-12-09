@@ -24,7 +24,7 @@ conversation's transcript. Make the folder and its files owner-only on Windows t
 
 ## Design
 - New `cli/src/lib/windows/privateFolder.ts`: `privateFolders({ runner, log, now })` returns
-  `(path) => Promise<void>`; on success logs `[handoff] private folder · whoami <n> ms · icacls <n> ms · read back <n> ms`
+  `(path, until) => Promise<void>`; on success logs `[handoff] private folder · whoami <n> ms · icacls <n> ms · read back <n> ms`
   (whoami 0 once kept); on failure logs `[handoff] private folder · <CODE>` with no path (`WHOAMI_FAILED`,
   `WHOAMI_TIMEOUT`, `ICACLS_FAILED`, `ICACLS_TIMEOUT`, `FOLDER_UNREADABLE`, `ACL_UNREADABLE`, `ACL_OPEN`) and throws
   `HandoffError('HANDOFF_UNAVAILABLE')`. Each command is bounded by what the request has left (the core passes its end, the
@@ -41,7 +41,8 @@ conversation's transcript. Make the folder and its files owner-only on Windows t
   the three entries `(A;OICI;FA;;;<owner>)`, `(A;OICI;FA;;;SY)`, `(A;OICI;FA;;;BA)` in any order, no more and no fewer;
   the owner by its SID, or `LA` when whoami's SID is the built-in Administrator's (RID 500). Nothing is parsed: another
   entry, a condition, a quote, a NULL DACL or a SACL is refused. `OW` (owner rights) is not accepted, as the folder's
-  owner is not checked on Windows.
+  owner is not checked on Windows. A folder whose saved list has another part (a mandatory label's `S:`, as under
+  `%LOCALAPPDATA%Low`) is held too: the safe way, untested.
 - A folder remembered is not read back again until the daemon restarts: only its owner, an administrator or SYSTEM can
   change its access list then (accepted, PM).
 - `createHandoffPublisher` (`core/handoffPublication.ts`) passes one, made on Windows (`hostPlatform() === 'win32'`)

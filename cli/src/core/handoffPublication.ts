@@ -32,17 +32,16 @@ export interface HandoffPublicationDeps {
 }
 /** On Windows, where a POSIX mode is ignored and a folder inherits its repository's access, the core runs icacls (and
  *  whoami, once) for each handoff (#4946); elsewhere the modes the files are made with suffice. */
-export function handoffPrivateFolder(platform: NodeJS.Platform = hostPlatform()): ((path: string, until: number) => Promise<void>) | undefined {
-  return platform === 'win32'
-    ? privateFolders({ runner: runGuestCommand, log: line => console.warn(line), now: () => performance.now() })
-    : undefined
+export function handoffPrivateFolder(platform: NodeJS.Platform = hostPlatform(), now: () => number = () => performance.now())
+  : ((path: string, until: number) => Promise<void>) | undefined {
+  return platform === 'win32' ? privateFolders({ runner: runGuestCommand, log: line => console.warn(line), now }) : undefined
 }
 const hold = (): never => { throw new HandoffError('IDENTITY_UNAVAILABLE') }
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b)
 export function createHandoffPublisher(deps: HandoffPublicationDeps) {
   const now = deps.now ?? (() => performance.now())
   const keptMs = deps.deadlineMs ?? HANDOFF_DEADLINE_MS
-  const privateFolder = deps.privateFolder ?? handoffPrivateFolder()
+  const privateFolder = deps.privateFolder ?? handoffPrivateFolder(hostPlatform(), now)
   const discoveries = new Map<string, { found: Pick<TurnSource, 'engine' | 'sessionId' | 'transcriptPath'> | null; until: number }>()
   const located = new Map<string, { path: string | null; until: number }>()
   const locatorKey = (engine: string, id: string, profile?: string) => JSON.stringify([engine, id, profile ?? null])
@@ -59,7 +58,8 @@ export function createHandoffPublisher(deps: HandoffPublicationDeps) {
       engine: source.engine, sessionId: source.sessionId, transcriptPath: source.transcriptPath }, until: now() + keptMs })
   }
   const publish = async (prepared: PreparedHandoff, permit: HandoffPermit) => {
-    // The request's end, as far as the core knows it: what the folder's commands may take is what is left of it.
+    // A request's span from when the core is asked to publish: the request began a little earlier at its caller, which
+    // may give up first; a late write is still stopped by the permit.
     const until = now() + keptMs
     try {
       validateHandoff(prepared)
