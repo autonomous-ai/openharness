@@ -377,12 +377,14 @@ void main() {
 
   group('Add Phone\'s card and a pane\'s band', () {
     /// A computer that has not put the card away, its tab [tabs] first, and
-    /// `a0` watched there: the card stands in the window's top-right, where
-    /// that lone pane's band has its button.
-    Future<TerminalSession> watchedUnderTheCard(
+    /// `a0` live there: the card stands in the window's top-right, where that
+    /// lone pane's band has its button. [watched]: another app holds `a0`,
+    /// and its band offers Take control.
+    Future<TerminalSession> underTheCard(
       WidgetTester tester,
-      List<DeskTab> tabs,
-    ) async {
+      List<DeskTab> tabs, {
+      bool watched = true,
+    }) async {
       app.dispose();
       app = createApp(store: MemoryStore(), connectionForTest: (_) => conn)
         ..api = api
@@ -396,19 +398,23 @@ void main() {
       await tester.pump(const Duration(milliseconds: 60));
       app.selectSwarm(tabs.first.id);
       await mount(tester);
-      final session = app.panes.single.session!;
+      final session = app.panes
+          .firstWhere((pane) => pane.agentId == 'a0')
+          .session!;
       await session.handleFrame('terminal_ready', {
-        'requestId': conn.opens.last['requestId'],
+        'requestId': conn.opens.lastWhere(
+          (open) => open['agentId'] == 'a0',
+        )['requestId'],
         'protocolVersion': 3,
         'streamId': 'stream-a0',
         'agentId': 'a0',
-        'readOnly': true,
+        'readOnly': watched,
       });
       session
         ..status = TerminalSessionStatus.controlling
         ..notifyListeners();
       await tester.pump(const Duration(milliseconds: 200));
-      expect(session.watching, isTrue);
+      expect(session.watching, watched);
       // The corner yields on the frame after the band's.
       await tester.pump();
       return session;
@@ -416,10 +422,63 @@ void main() {
 
     final card = find.byKey(const Key('phone-offer-card'));
 
+    /// `a0`'s machine says how its launch stands, and the window redraws.
+    Future<void> launch(WidgetTester tester, String state) async {
+      app.stateOf('m')!.agents = [
+        Agent(
+          id: 'a0',
+          name: 'A0',
+          terminalAvailable: true,
+          launchState: state,
+        ),
+        const Agent(id: 'a1', name: 'A1', terminalAvailable: true),
+      ];
+      app.notifyListeners();
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.pump();
+    }
+
+    // The card makes way for a press, not for every band: one with nothing
+    // to press (Starting, Connecting…) can sit under it, and one with a
+    // press elsewhere in the tab cannot be told from one under it (#5035).
+    testWidgets('a band with nothing to press leaves the card; one with a '
+        'press takes it', (tester) async {
+      await underTheCard(tester, [
+        _tab('d1', ['a0']),
+      ], watched: false);
+      expect(card, findsOneWidget);
+
+      await launch(tester, 'starting');
+      expect(find.text('Starting'), findsWidgets);
+      expect(card, findsOneWidget, reason: 'Starting has nothing to press');
+
+      await launch(tester, 'failed');
+      expect(find.text('Restart'), findsOneWidget);
+      expect(card, findsNothing, reason: 'Restart is pressed on the band');
+      await finish(tester);
+    });
+
+    testWidgets('a band in a pane hidden by zoom leaves the card', (
+      tester,
+    ) async {
+      await underTheCard(tester, [
+        _tab('d1', ['a0', 'a1']),
+      ]);
+      expect(card, findsNothing);
+
+      app.focusPane(app.panes.firstWhere((pane) => pane.agentId == 'a1').id);
+      app.toggleZoomPane();
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.pump();
+
+      expect(card, findsOneWidget, reason: 'the band behind the zoom');
+      await finish(tester);
+    });
+
     testWidgets('Take control is pressed, not the card over it', (
       tester,
     ) async {
-      final session = await watchedUnderTheCard(tester, [
+      final session = await underTheCard(tester, [
         _tab('d1', ['a0']),
       ]);
       conn.opens.clear();
@@ -455,7 +514,7 @@ void main() {
     testWidgets('a band on a tab behind leaves the card in its corner', (
       tester,
     ) async {
-      await watchedUnderTheCard(tester, [
+      await underTheCard(tester, [
         _tab('d1', ['a0']),
         _tab('d2', ['a1']),
       ]);

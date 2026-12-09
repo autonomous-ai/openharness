@@ -1415,5 +1415,41 @@ void main() {
       expect(utf8.decode(daemon.sent.single.bytes), '\r');
       await finish(tester);
     }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+    // The window's corner makes way for a band's press on screen
+    // (`AgentAlertBanners`): one behind Comments or behind the viewer is not
+    // (#5035).
+    testWidgets('a band behind Comments or the viewer is not on screen', (
+      tester,
+    ) async {
+      await startDaemon(tester, (_) => false);
+      // Narrow: Comments and the viewer each take the terminal's place.
+      tester.view.physicalSize = const Size(620, 760);
+      daemon.heldBy = {'kind': 'desktop', 'name': 'MacBook Pro'};
+      grant = grantOf('write');
+      await draw(tester);
+      await liveOn(tester, 0);
+      await settle(tester, () => panel(tester).session.watching);
+      Future<int> bands() async {
+        await tester.pump();
+        return TerminalPanel.bandsOnScreen.value;
+      }
+
+      expect(await bands(), 1, reason: 'Take control, on screen');
+      await tester.tap(find.widgetWithText(TextButton, 'Comments'));
+      expect(await bands(), 0);
+      await tester.tap(find.widgetWithText(TextButton, 'Watch'));
+      expect(await bands(), 1);
+
+      daemon.send(0, 'observer_viewer', {
+        'state': 'live',
+        'data': base64Encode(_png),
+      });
+      await settle(tester, () => find.byType(Image).evaluate().isNotEmpty);
+      expect(await bands(), 0, reason: 'the viewer in front');
+      await tester.tap(find.text('Terminal'));
+      expect(await bands(), 1);
+      await finish(tester);
+    });
   });
 }
