@@ -90,6 +90,7 @@ void main() {
     ]);
     expect(find.text('dana@example.com'), findsOneWidget);
     expect(find.textContaining('Can control · Until '), findsOneWidget);
+    expect(find.text('1 person can now control this harness.'), findsOneWidget);
     expect(tester.takeException(), isNull);
 
     await tester.tap(find.text('Close'));

@@ -192,9 +192,13 @@ class _ShareHarnessDialogState extends State<ShareHarnessDialog>
 
   /// Whether a row's Permission can switch it. The switch invites its email
   /// again with no days, so an expired row would come back for 30 days:
-  /// adding it again is what renews it.
+  /// adding it again is what renews it. Only a daemon that knows Can control
+  /// answers a row's permission; an older one would reset the expiry and
+  /// change nothing.
   static bool _switchable(Map<String, dynamic> share) =>
-      !_removed(share) && share['expired'] != true;
+      !_removed(share) &&
+      share['expired'] != true &&
+      share['permission'] is String;
 
   /// The People pane's choices after the field and Add people, in order:
   /// an invitation needs an id to be changed, and a removed one offers only
@@ -343,12 +347,21 @@ class _ShareHarnessDialogState extends State<ShareHarnessDialog>
                 : '$sent people invited.';
             return;
           }
+          // Counted from the answered rows: an owner daemon from before
+          // Can control invites read whatever was asked.
+          final controlling = emails
+              .where(
+                (email) => _shares.any(
+                  (s) => s['email'] == email && s['permission'] == 'write',
+                ),
+              )
+              .length;
           _notice = _shares.any((s) => s['error'] != null)
               ? 'Some invitations could not be shared. Check the details below.'
               : _shares.any((s) => s['pending'] == true)
               ? 'Invitations saved. They will appear when the connection returns.'
-              : control
-              ? '${emails.length == 1 ? '1 person' : '${emails.length} people'} can now control this harness.'
+              : controlling > 0
+              ? '${controlling == 1 ? '1 person' : '$controlling people'} can now control this harness.'
               : '${emails.length == 1 ? '1 person now has' : '${emails.length} people now have'} view-only access.';
         });
       }
@@ -405,7 +418,7 @@ class _ShareHarnessDialogState extends State<ShareHarnessDialog>
     if (share == null || !_switchable(share) || share['email'] is! String) {
       return;
     }
-    if ((share['permission'] ?? 'read') == permission) return;
+    if (share['permission'] == permission) return;
     await _change('invite', {
       'emails': [share['email']],
       'permission': permission,
