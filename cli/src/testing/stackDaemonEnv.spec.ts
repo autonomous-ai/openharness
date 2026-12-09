@@ -4,7 +4,7 @@
  * live Codex app-server, and its devices read their Orca accounts. Every value here is made up.
  */
 import { execFile } from 'node:child_process'
-import { mkdtempSync, realpathSync, rmSync, statSync } from 'node:fs'
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, realpathSync, rmSync, statSync, symlinkSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join, relative, isAbsolute } from 'node:path'
 import { promisify } from 'node:util'
@@ -70,6 +70,20 @@ describe.skipIf(process.platform === 'win32')('stackDaemonEnv', () => {
     expect(realpathSync(launcher)).toMatch(/\/resources\/bin\/orca$/)
     for (const name of ['orca', 'orca-ide']) expect(realpathSync(join(stubs, name))).toBe(realpathSync(launcher))
     await expect(exec(join(stubs, 'orca'), ['account', 'list', '--json'])).rejects.toMatchObject({ code: 1 })
+  })
+
+  // lsof names a file by its real path: a root through a link (macOS's /var is /private/var) had every file filtered
+  // out, the stack's own too.
+  it.skipIf(!SYSTEM_FOLDERS.some((folder) => existsSync(join(folder, 'lsof'))))('lets its open scan see a file held in a root given through a link', async () => {
+    const linked = join(root, 'linked')
+    symlinkSync(join(root, 'real'), linked)
+    mkdirSync(join(root, 'real'))
+    const env = await stackDaemonEnv(linked, {})
+    const held = openSync(join(linked, 'held.jsonl'), 'w')
+    try {
+      const { stdout } = await exec(join(env.PATH!.split(':')[0]!, 'lsof'), ['-a', '-p', String(process.pid), '-Fpn'])
+      expect(stdout).toContain(`n${join(root, 'real', 'held.jsonl')}`)
+    } finally { closeSync(held) }
   })
 
   it('refuses a home outside the root, and the real home', async () => {
