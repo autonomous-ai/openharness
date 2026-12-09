@@ -65,6 +65,22 @@ describe('hostReadFile', () => {
       .toEqual({ bytes: Buffer.from('b'.repeat(MAX)), size: 26214400 })
   })
 
+  it('takes a refusal naming the longest folder Windows can name, whatever max is', () => {
+    /** A host that wrote [line] and exited 1, cut at maxBuffer as spawnSync cuts it. */
+    const writing = (line: string): HostRun => (_file, _args, { maxBuffer }) => {
+      const out = Buffer.from(line)
+      return out.length > maxBuffer ? { status: null, stdout: out.subarray(0, maxBuffer), error: failed('ENOBUFS') } : { status: 1, stdout: out }
+    }
+    // 32,767 UTF-16 units, each 6 bytes once escaped (`\u001f`): no refusal line is longer.
+    for (const folder of [`${FOLDER}\\2`, '\u001f'.repeat(32_767)]) {
+      const line = `${JSON.stringify({ refused: 'not_a_file', folder })}\n`
+      for (const max of [1, MAX]) {
+        expect(hostReadFile(FILE, max, { binary: () => HOST, run: writing(line) }), `${folder.length} ${max}`)
+          .toEqual({ refused: 'not_a_file', folder })
+      }
+    }
+  })
+
   it('keeps the folder a refusal names, or none', () => {
     for (const refused of ['outside', 'not_a_file', 'linked'] as const) {
       expect(readWith(answering(1, `${JSON.stringify({ refused, folder: FOLDER })}\n`))).toEqual({ refused, folder: FOLDER })
