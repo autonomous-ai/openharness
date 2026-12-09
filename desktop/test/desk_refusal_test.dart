@@ -353,6 +353,49 @@ void main() {
     expect(api.tab('d1')!.name, 'Ours');
   });
 
+  test('a refused rename the read cannot undo is not sent again when a read answers while a write is out', () async {
+    final api = DeskApi()
+      ..doc = const DeskDoc(
+        revision: 1,
+        tabs: [
+          DeskTab(
+            id: 'd1',
+            name: 'Tab',
+            panes: [DeskPaneRef(machineId: 'm', agentId: 'b0')],
+          ),
+          DeskTab(
+            id: 'd2',
+            name: 'Notes',
+            nameIsCustom: true,
+            panes: [DeskPaneRef(machineId: 'm', agentId: 'b1')],
+          ),
+        ],
+      );
+    final app = await _joined(api);
+    api.refusals.add(400);
+    app.renameSwarm('d1', 'Mine');
+    await pumpEventQueue();
+    expect(_nameOf(app, 'd1'), 'Mine');
+
+    // A desk_changed from another window is read while this window's next
+    // write is out: its apply queues the rename again behind that write.
+    api.writeGate = Completer<void>();
+    app.renameSwarm('d2', 'Lab');
+    await pumpEventQueue();
+    await app.deskFetchForTest();
+    api.writeGate!.complete();
+    await pumpEventQueue();
+    await app.deskFetchForTest();
+    await pumpEventQueue();
+
+    expect(
+      api.batches.where((write) => write.any((op) => op['name'] == 'Mine')),
+      hasLength(1),
+    );
+    expect(api.tab('d2')!.name, 'Lab');
+    expect(app.deskSyncForTest.pending, isEmpty);
+  });
+
   test('a tab closed in a refused write, reopened by the read and closed again is sent', () async {
     final api = DeskApi()
       ..doc = const DeskDoc(
