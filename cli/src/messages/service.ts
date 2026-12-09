@@ -6,7 +6,8 @@
  * - `keys`: from `harness keys` in the tab's leader's pane, the same way (keySend.ts); and `press`, its keys for a
  *   teammate here, from the owner's other machines over the paired relay (keyPress.ts).
  * - `file_begin`, `file_chunk`: a file sent with a message (docs/plans/2026-12-09-send-file-design.md), from
- *   `harness send --file` in a pane here before its `send`, and from the owner's other machines before its `deliver`.
+ *   `harness send --file` in a pane here before its `send`, and from another machine before its `deliver`: the
+ *   owner's over the paired relay, another account's through a tab shared with this one (`answerTab`).
  * - `deliver`, `status`, `who`: from the owner's other machines, over the paired relay; and from another account's
  *   machine in a tab shared with this one, through the tab's relay (sharedTabs.ts `request`, answered by `answerTab`),
  *   each checked against the tab's roster this computer holds (tabDelivery.ts).
@@ -48,7 +49,7 @@ import { Mailbox, type MailboxAgent } from './mailbox.js'
 import { chunkCount, type DeliveryStatus, type FileHeader, fileLine, LIMITS, LONG_TEXT, longAdvice, type Message, MessageError, messageId, note, parseFileHeader, parseMessage, type Recipient, rendered, type TabNote, type Teammate } from './model.js'
 import { FileSpool } from './fileSpool.js'
 import { type FileFrom, type FileProgress, ReceivedFiles, receivedRoot } from './fileReceive.js'
-import { ByteBudget, FILE_IN_FLIGHT, FILE_REASONS, fileLog, FilePacer, unsupportedReason } from './files.js'
+import { ByteBudget, FILE_FRAME_WINDOW_MS, FILE_FRAMES, FILE_IN_FLIGHT, FILE_REASONS, fileLog, FilePacer, unsupportedReason } from './files.js'
 import { createKeyPress, ID_TAKEN, type KeyDoor, localDoor } from './keyPress.js'
 import { createKeySend } from './keySend.js'
 import { KeyRate, keysMessage, keysRefusal, parseKeyPress, type KeyPressRequest, type KeyPressResult, type KeysCode, type KeysEntry } from './keys.js'
@@ -132,8 +133,13 @@ const PUSH_FAILURES = 3
 /** How often one push begins its file: once, and again after the machine forgot it (its daemon restarted, or more files
  *  were arriving there than it keeps) or first found it damaged. Past that the push waits for its next try. */
 const PUSH_BEGINS = 3
-/** The codes that end a machine's file for good: no try changes them. */
-const FILE_FINAL = new Set(['FILE_UNSUPPORTED', 'FILE_CORRUPT', 'RECEIVED_FULL', 'FILE_BUDGET', 'FILE_TOO_LARGE', 'INVALID_FILE', 'FILE_LOST'])
+/** The codes that end a machine's file for good: no try changes them. NOT_IN_TAB is another account's machine's word
+ *  that it never put its harness in the tab, as it fails a message for good (`deliverFromTab`). */
+const FILE_FINAL = new Set(['FILE_UNSUPPORTED', 'FILE_CORRUPT', 'RECEIVED_FULL', 'FILE_BUDGET', 'FILE_TOO_LARGE', 'INVALID_FILE', 'FILE_LOST', 'NOT_IN_TAB'])
+/** The most answers to another account's file frames that wait for their turn in one shared tab (`answerFile`): those
+ *  answered while their sender waits for them (FILE_REQUEST_MS). One more would come after its sender gave up on it,
+ *  and a sender sending faster than it is answered would make the line grow for good. */
+const ANSWERS_WAITING = FILE_FRAMES * Math.floor(FILE_REQUEST_MS / FILE_FRAME_WINDOW_MS)
 /** How often a tab id this desk does not list may make the desk be read again (`tabActivity`). */
 export const MISSED_TAB_READ_MS = 15_000
 /** How often a message waiting on another machine is asked about. */
@@ -245,7 +251,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
    * and no more may wait than LIMITS.waiting: one begun past that forgets the oldest, a file its sender never finished,
    * which that sender begins again if it still means to send it.
    */
-  const arriving = new Map<string, { from: FileFrom; file: FileHeader; at: number }>()
+  const arriving = new Map<string, { from: FileFrom; file: FileHeader; at: number; way: 'relay' | 'tab' }>()
   // Who started which harness is the agent client's (limits, depth, who may close what), never a way to message: a
   // harness started by another reaches it only through a tab they share, like any teammate (owner, 2026-10-11, on
   // finding agents messaging each other with no tab turned on). The one use beyond that is `harness tell` (tell.ts):
@@ -275,9 +281,18 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   /** Hand-overs under way: one a tick, an opened session and a send all reach is handed over once at a time; a file's
    *  for as long as its push runs. */
   const handing = new Set<Outgoing>()
+  const pacerClock = { now, sleep: (ms: number) => new Promise<void>((done) => { setTimeout(done, ms) }) }
   /** The turns of the files' requests to each machine of this account: FILE_IN_FLIGHT at once, whatever files go to it
    *  (call 6). Frames a second bound only a shared tab's relay, so this pacer never sleeps. */
-  const machinePacer = new FilePacer({ inFlight: FILE_IN_FLIGHT }, { now, sleep: (ms) => new Promise((done) => { setTimeout(done, ms) }) })
+  const machinePacer = new FilePacer({ inFlight: FILE_IN_FLIGHT }, pacerClock)
+  /** The turns of the files' requests into each shared tab, whatever machines of it they go to: FILE_IN_FLIGHT at once and
+   *  FILE_FRAMES in any FILE_FRAME_WINDOW_MS, half of this computer's relay socket for the tab (call 6). */
+  const tabPacer = new FilePacer({ inFlight: FILE_IN_FLIGHT, frames: FILE_FRAMES, windowMs: FILE_FRAME_WINDOW_MS }, pacerClock)
+  /** The turns of this computer's answers to other accounts' file frames in each shared tab: the same half (call 12). */
+  const answerPacer = new FilePacer({ inFlight: Infinity, frames: FILE_FRAMES, windowMs: FILE_FRAME_WINDOW_MS }, pacerClock)
+  /** The file bytes each harness of another account sent here through each shared tab (call 7), as `fileBudget` counts
+   *  this computer's own: whatever its sender's daemon says of its own count. */
+  const tabFiles = new ByteBudget()
   /** Aborted by `stop()`: a push asks nothing after it, and leaves its hand-over for the next start. */
   const stopping = new AbortController()
   /** When the shared tabs stopped carrying each hand-over to another account's machine (`messageId machineId`). */
@@ -1012,7 +1027,10 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       if (!roster || !carries(roster, message, machineId, account!.accountId)) {
         throw new MessageError('NOT_IN_TAB', `${recipients.find((r) => r.machineId === machineId)!.name} is no longer in a tab with you. Nothing was sent.`)
       }
-      if (!fitsRequest({ action: 'deliver', message: wireMessage(message, roster.sharedTabId) })) throw new MessageError('TOO_LARGE', `${TOO_LARGE_TEXT} Nothing was sent.`)
+      // A file's message goes in its `file_begin` too, the larger of its two frames.
+      if (!fitsRequest({ action: file ? 'file_begin' : 'deliver', message: wireMessage(message, roster.sharedTabId) })) {
+        throw new MessageError('TOO_LARGE', `${TOO_LARGE_TEXT} Nothing was sent.`)
+      }
       ways.set(machineId, roster.sharedTabId)
     }
     const tabs = new Set([...ways.values()].filter((sharedTabId): sharedTabId is string => !!sharedTabId))
@@ -1297,12 +1315,10 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       }
       if (!forced && now() < outgoing.nextTryAt) return
       if (isFile(outgoing)) {
-        // A file for another account's machine waits for the shared tab's push (Task 11 of the send-file plan).
-        if (way !== 'relay') return
         handing.add(outgoing)
         // Only the spool's folder can fail it, unreadable as its copy is deleted: what the push set stands, and the
         // spool's sweep takes a copy left behind.
-        void push(outgoing, entry).catch(() => {}).finally(() => handing.delete(outgoing))
+        void push(outgoing, entry, way).catch(() => {}).finally(() => handing.delete(outgoing))
         return
       }
       changed = true
@@ -1327,17 +1343,21 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   }
 
   /**
-   * Pushes a message's file to another machine of this account over the paired relay, then hands the message over
-   * (send-file design, calls 2-4, 8 and 10). `file_begin` goes first: a daemon from before files does not know it
-   * (FILE_UNSUPPORTED, and nothing else goes, so the text never arrives without its file), and one that does answers how
-   * much of the file it holds, whatever an earlier push, or an earlier run of either daemon, got through. Then the
-   * chunks above that (`chunks`), and last today's `deliver`, which that machine takes only once the file is whole and
-   * checked there. It ends handed over, failed for good on a code no try changes, or left for a later try; a stop ends
-   * it with nothing changed, and the next start goes on from what the machine holds.
+   * Pushes a message's file to another machine, then hands the message over (send-file design, calls 2-4, 6, 8 and 10):
+   * one of this account's over the paired relay, another account's through the shared tab (`way`), with the tab's
+   * sealed requests at most half of its relay socket (`tabPacer`). `file_begin` goes first: a daemon from before files
+   * does not know it (FILE_UNSUPPORTED, and nothing else goes, so the text never arrives without its file), and one
+   * that does answers how much of the file it holds, whatever an earlier push, or an earlier run of either daemon, got
+   * through. Then the chunks above that (`chunks`), and last today's `deliver`, which that machine takes only once the
+   * file is whole and checked there. It ends handed over, failed for good on a code no try changes, or left for a later
+   * try; a stop ends it with nothing changed, and the next start goes on from what the machine holds.
    */
-  async function push(outgoing: FileOutgoing, entry: Entry): Promise<void> {
+  async function push(outgoing: FileOutgoing, entry: Entry, way: 'relay' | { tab: string | null }): Promise<void> {
     const { machineId, messageId, file } = outgoing
     const { signal } = stopping
+    const tab = way === 'relay' ? null : way.tab!
+    const message = tab ? wireMessage(entry.message, tab) : entry.message
+    const by = tab ? 'tab' : 'relay'
     const total = chunkCount(file.size)
     const started = now()
     const measure = { chunks: 0, resent: 0 }
@@ -1345,10 +1365,11 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     let progressed = false
     const ask = (payload: Record<string, unknown>): Promise<Record<string, unknown>> => (signal.aborted
       ? Promise.reject(new MessageError('CANCELLED', 'Cancelled.'))
-      : rpc({ ...at(machineId), signal }, payload, FILE_REQUEST_MS))
-    /** A request of the file's, in its turn among every file's to that machine, its payload made once its turn comes. */
+      : tab ? askTab(tab, machineId, payload, FILE_REQUEST_MS) : rpc({ ...at(machineId), signal }, payload, FILE_REQUEST_MS))
+    /** A request of the file's, in its turn among every file's to that machine, or into that tab, its payload made once
+     *  its turn comes. */
     const paced = async (payload: () => Record<string, unknown>): Promise<Record<string, unknown>> => {
-      const end = await machinePacer.turn(machineId, signal)
+      const end = await (tab ? tabPacer.turn(tab, signal) : machinePacer.turn(machineId, signal))
       try { return await ask(payload()) } finally { end() }
     }
 
@@ -1407,7 +1428,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
 
     try {
       for (let begins = 1; ; begins++) {
-        const begun = progressOf(await paced(() => ({ action: 'file_begin', message: entry.message })), total)
+        const begun = progressOf(await paced(() => ({ action: 'file_begin', message })), total)
         if (!begun) throw new MessageError('INVALID_RESPONSE', 'That machine answered something that is not a file\'s progress.')
         if ('have' in begun && await chunks(begun.have) === 'again') {
           if (begins === PUSH_BEGINS) throw new MessageError('FILE_NOT_BEGUN', 'That machine did not keep the file.')
@@ -1415,14 +1436,14 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
         }
         // Not paced: a message never waits behind a file's chunks. Its file not whole there after all (that daemon
         // restarted since its last chunk), it is begun again.
-        const answer = await ask({ action: 'deliver', message: entry.message }).catch((error: unknown) => {
+        const answer = await ask({ action: 'deliver', message }).catch((error: unknown) => {
           if (error instanceof RefusedError && error.code === 'FILE_INCOMPLETE' && begins < PUSH_BEGINS) return null
           throw error
         })
         if (!answer) continue
         applyRemote(machineId, answer.statuses)
         endHandOver(outgoing)
-        console.log(fileLog({ kind: 'handed over', bytes: file.size, way: 'relay', ...measure, ms: now() - started, code: null }))
+        console.log(fileLog({ kind: 'handed over', bytes: file.size, way: by, ...measure, ms: now() - started, code: null }))
         saveQuietly()
         return
       }
@@ -1436,8 +1457,8 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
           : FILE_REASONS[code as keyof typeof FILE_REASONS] ?? cleanText((error as Error).message, 300)
         setStatuses(entry, machineId, { state: 'failed', code, reason })
         endHandOver(outgoing)
-        console.log(fileLog({ kind: 'handed over', bytes: file.size, way: 'relay', ...measure, ms: now() - started, code }))
-      } else tryLater(outgoing, entry, 'relay', error, progressed)
+        console.log(fileLog({ kind: 'handed over', bytes: file.size, way: by, ...measure, ms: now() - started, code }))
+      } else tryLater(outgoing, entry, way, error, progressed)
       saveQuietly()
     }
   }
@@ -1640,26 +1661,54 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
 
   /** A file's `received` line as it ends here, whole or refused (`error`): its bytes, seconds and code alone, since an
    *  error's own words can carry a path (files.ts `fileLog`). */
-  function arrived(bytes: number, since: number, error?: unknown): void {
+  function arrived(bytes: number, since: number, way: 'relay' | 'tab', error?: unknown): void {
     const code = error === undefined ? null : error instanceof MessageError ? error.code : String((error as NodeJS.ErrnoException | null)?.code ?? 'ERROR')
-    console.log(fileLog({ kind: 'received', bytes, way: 'relay', ms: now() - since, code }))
+    console.log(fileLog({ kind: 'received', bytes, way, ms: now() - since, code }))
   }
 
-  /**
-   * A file another of the owner's machines sends with its message (`file_begin`, before its chunks and its `deliver`):
-   * the message, with the file's header. Answers how much of the file is here, which its sender goes on from: the
-   * highest chunk held in order (`{ have }`), or `{ whole: true }`, as for a message from that sender already here.
-   * Refused before anything is written: a header it cannot take, a sender that is not that machine's harness, a message
-   * for no harness here, an id another sender's message or file holds, a header other than the one its file was begun
-   * with; then by the received folder's room (`RECEIVED_FULL`, fileReceive.ts).
-   */
-  function receiveFile(payload: Record<string, unknown>): FileProgress {
+  /** The header of a file another machine begins (`file_begin`), refused before anything else of it is read. */
+  function checkFileHeader(payload: Record<string, unknown>): void {
     const header = (payload.message as { file?: { size?: unknown } } | null | undefined)?.file
     if (typeof header?.size === 'number' && header.size > LIMITS.fileBytes) throw new MessageError('FILE_TOO_LARGE', `A file sent holds at most ${LIMITS.fileBytes / MiB} MB.`)
     if (!parseFileHeader(header)) throw new MessageError('INVALID_FILE', 'That is not a file\'s name, size and SHA-256.')
+  }
+
+  /** A file another of the owner's machines sends with its message, over the paired relay: its sender checked to be that
+   *  machine's harness, and the message for a harness here, before it is begun (`beginFile`). */
+  function receiveFile(payload: Record<string, unknown>): FileProgress {
+    checkFileHeader(payload)
     const message = handedOver(payload.message)
-    const file = message.file!
     if (!message.to.some((r) => r.machineId === self())) throw new MessageError('REFUSED', 'That message is for no harness here.')
+    return beginFile(message)
+  }
+
+  /**
+   * A file another account's harness sends with its message through a shared tab: its sender and its recipients here
+   * checked against the tab's roster and the relay's stamp as its message's are (`deliverFromTab`), before it is begun
+   * against that sender's budget here (`beginFile`). A recipient this machine never put in the tab is NOT_IN_TAB, final,
+   * as its message would be.
+   */
+  function receiveTabFile(ctx: TabContext, roster: Roster, accountId: string, payload: Record<string, unknown>): FileProgress {
+    checkFileHeader(payload)
+    const parsed = parseMessage(payload.message)
+    if (!parsed) throw new MessageError('INVALID_MESSAGE', 'That is not a message.')
+    const checked = checkHandedOver(roster, ctx, parsed, { accountId, machineId: self(), machineName, consented: (agentId) => consented(ctx.sharedTabId, agentId) })
+    if ('refused' in checked) throw new MessageError(checked.code ?? 'REFUSED', checked.refused)
+    const { from } = checked.message
+    return beginFile(checked.message, `${ctx.sharedTabId} ${from.machineId}/${from.agentId}`)
+  }
+
+  /**
+   * A file another machine sends with its message (`file_begin`, before its chunks and its `deliver`), its sender
+   * checked (`receiveFile`, `receiveTabFile`). Answers how much of the file is here, which its sender goes on from: the
+   * highest chunk held in order (`{ have }`), or `{ whole: true }`, as for a message from that sender already here.
+   * Refused before anything is written: an id another sender's message or file holds, a header other than the one its
+   * file was begun with; a file new here over its sender's budget, for another account's harness (`budget`, its key:
+   * call 7); then by the received folder's room (`RECEIVED_FULL`, fileReceive.ts).
+   */
+  function beginFile(message: Message, budget?: string): FileProgress {
+    const file = message.file!
+    const way = budget === undefined ? 'relay' : 'tab'
     const from: FileFrom = { machineId: message.from.machineId, agentId: message.from.agentId }
     const known = store.entry(message.id)
     if (known) {
@@ -1672,11 +1721,14 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     const whole = received.whole(message.id, from)
     let answer: FileProgress
     try {
+      if (budget !== undefined && !begun && !tabFiles.take(budget, file.size, LIMITS.fileBudget, LIMITS.window, now())) {
+        throw new MessageError('FILE_BUDGET', `This computer took ${LIMITS.fileBudget / MiB} MB of files from that harness in 10 minutes.`)
+      }
       answer = received.begin(message.id, from, file, evictable, now())
     } catch (error) {
       // Nothing of it is kept (fileReceive.ts): its sender begins it again, or fails it on a final code.
       arriving.delete(message.id)
-      arrived(file.size, now(), error)
+      arrived(file.size, now(), way, error)
       throw error
     }
     if (!begun) {
@@ -1685,18 +1737,20 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
         arriving.delete(oldest)
         received.forget(oldest)
       }
-      arriving.set(message.id, { from, file, at: now() })
+      arriving.set(message.id, { from, file, at: now(), way })
     }
-    if ('whole' in answer && !whole) arrived(file.size, arriving.get(message.id)!.at)
+    if ('whole' in answer && !whole) arrived(file.size, arriving.get(message.id)!.at, way)
     return answer
   }
 
-  /** The next chunk of a file another of the owner's machines began here (`receiveFile`), from that file's sender:
-   *  written in order and checked at the last against its header (fileReceive.ts). Answered as `file_begin` is. */
-  function receiveChunk(payload: Record<string, unknown>): FileProgress {
+  /** The next chunk of a file another machine began here (`beginFile`), from that file's sender: written in order and
+   *  checked at the last against its header (fileReceive.ts). Answered as `file_begin` is. Through a shared tab, from
+   *  the machine the relay stamped (`stamped`): only the one that began it, so no other machine of the tab writes in it. */
+  function receiveChunk(payload: Record<string, unknown>, stamped?: string): FileProgress {
     const id = typeof payload.messageId === 'string' ? payload.messageId : ''
     const begun = arriving.get(id)
     if (!begun) throw new MessageError('FILE_NOT_BEGUN', 'That file was not begun here.')
+    if (stamped !== undefined && stamped !== begun.from.machineId) throw new MessageError('REFUSED', 'That message\'s file comes from another machine.')
     const whole = received.whole(id, begun.from)
     const data = Buffer.from(typeof payload.data === 'string' ? payload.data : '', 'base64')
     let answer: FileProgress
@@ -1706,10 +1760,10 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       // A chunk that does not fit its header, or a disk that failed, drops the file here (fileReceive.ts): its sender
       // sends it again from chunk 0. One fileReceive.ts no longer held had ended before.
       arriving.delete(id)
-      if (!(error instanceof MessageError && error.code === 'FILE_NOT_BEGUN')) arrived(begun.file.size, begun.at, error)
+      if (!(error instanceof MessageError && error.code === 'FILE_NOT_BEGUN')) arrived(begun.file.size, begun.at, begun.way, error)
       throw error
     }
-    if ('whole' in answer && !whole) arrived(begun.file.size, begun.at)
+    if ('whole' in answer && !whole) arrived(begun.file.size, begun.at, begun.way)
     return answer
   }
 
@@ -1747,7 +1801,8 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
 
   /**
    * Another account's machine's request, through a tab shared with this account (sharedTabs.ts `answer`): only
-   * `deliver`, `status` and `who`, each against the tab's roster as this computer holds it and the relay's stamp.
+   * `deliver` with a file's `file_begin` and `file_chunk` before it, `status`, `activity` and `who`, each against the
+   * tab's roster as this computer holds it and the relay's stamp.
    */
   async function answerTab(ctx: TabContext, payload: Record<string, unknown>): Promise<Record<string, unknown>> {
     const roster = rosters?.current(ctx.sharedTabId)?.roster
@@ -1755,6 +1810,9 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     const me = await signedInAs()
     switch (payload.action) {
       case 'deliver': return deliverFromTab(ctx, roster, me.accountId, payload)
+      // A file with its message: its frames are no messages, never counted toward the tab's limits (call 6).
+      case 'file_begin': return answerFile(ctx.sharedTabId, () => receiveTabFile(ctx, roster, me.accountId, payload))
+      case 'file_chunk': return answerFile(ctx.sharedTabId, () => receiveChunk(payload, ctx.from.machineId))
       // Only what that machine sent: what became of anyone else's messages is not its to know.
       case 'status': return statusOf(payload, ctx.from.machineId)
       // Only this machine's harnesses the tab lists under this account, and in another account's tab only those this
@@ -1772,6 +1830,23 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
         && (roster.owner.accountId === me.accountId || consented(ctx.sharedTabId, agentId)), false)
       default: return unknownAction()
     }
+  }
+
+  /**
+   * Another account's file frame, answered in its turn among the shared tab's (call 12): at most FILE_FRAMES answers in
+   * any FILE_FRAME_WINDOW_MS, a refusal's too, so files take at most half of this computer's relay socket for the tab
+   * whoever sends them. One whose answer would wait longer than its sender waits for it (ANSWERS_WAITING) is refused at
+   * once, unread.
+   */
+  async function answerFile(sharedTabId: string, answer: () => FileProgress): Promise<Record<string, unknown>> {
+    if (answerPacer.load(sharedTabId).waiting >= ANSWERS_WAITING) {
+      throw new MessageError('RATE_LIMITED', 'Too many file frames from that tab wait to be answered here. Send them again later.')
+    }
+    const answered = ((): { ok: FileProgress } | { error: unknown } => { try { return { ok: answer() } } catch (error) { return { error } } })()
+    const end = await answerPacer.turn(sharedTabId, stopping.signal)
+    end()
+    if ('error' in answered) throw answered.error
+    return answered.ok
   }
 
   /**
