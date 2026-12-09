@@ -114,6 +114,15 @@ typedef enum { POD_FX_NONE, POD_FX_VOICE_BEGIN, POD_FX_VOICE_END, POD_FX_VOICE_A
 typedef struct { pod_effect_t fx; char agent[ID_MAX]; char row[16]; bool swipe; } pod_out_t;
 
 void pod_nav_init(pod_nav_t *);
+// The Needs mode (the Inbox mode; pod_nav_init gives Pets back): the stack is [CALM], its scene drawn by pod_model_calm_pick, and
+// the card and listening are cleared. In it pod_nav_act takes only the Needs actions, BACK, SCROLL and, while listening, TALK:
+// NEEDS_TALK pops to the root and pushes TALK_LIST; NEEDS_HOME pops to the root and draws the scene again, as BACK from
+// TALK_LIST does (BACK pops one list); TABS_LIST (from TALK_LIST) and TAB_AGENTS (from TABS_LIST, arg the tab) push their lists;
+// TALK_APP (arg the row of model->apps) pushes the app's AGENTS_LIST and emits APP_PICK; TALK_TO (arg a row of Recents or of
+// the agents list) opens listening and emits VOICE_BEGIN. While listening nothing under it moves: TALK sends (VOICE_END), BACK
+// ends it on its list and NEEDS_HOME at the root (VOICE_ABORT, none once its words were sent). pod_nav_sync leaves listening
+// alone and pops an agents list whose tab or app went to TALK_LIST; pod_nav_follow and pod_nav_open_app do nothing.
+void pod_nav_init_needs(pod_nav_t *, pod_model_t *);
 // One effect per call. PREV/NEXT also emit AGENT_OPEN for the neighbour, marked swipe (except from TALK, which emits
 // the ABORT).
 pod_out_t pod_nav_act(pod_nav_t *, pod_model_t *, pod_action_t, int arg, uint32_t now_ms);
@@ -126,7 +135,8 @@ pod_out_t pod_nav_sync(pod_nav_t *, pod_model_t *);
 // effects, the stack depth untouched. Recap -> Agent when the open agent starts working or asking.
 void pod_nav_flip_recaps(pod_nav_t *, pod_model_t *);
 // The recording ended without the person (a refused start, the link, the 600 s cap): TALK goes back to the
-// screen it came from, with the stack as it was. Nothing happens when the top is not TALK.
+// screen it came from, with the stack as it was, and the Needs mode's listening ends on its list. Nothing happens
+// when the top is not TALK and nobody listens.
 void pod_nav_talk_over(pod_nav_t *);
 // The send never started (the recorder was still starting): forget it and leave TALK for the screen it came from.
 void pod_nav_unsend(pod_nav_t *);
