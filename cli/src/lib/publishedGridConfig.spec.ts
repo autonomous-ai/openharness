@@ -50,6 +50,24 @@ it('refuses on Windows a configuration folder outside the profile and the data f
   } finally { rmSync(outside, { recursive: true, force: true }) }
 })
 
+// Windows refuses the borrowed link (EPERM for a standard user, a held reparse point for an administrator): until #4945
+// the launch is refused before anything is written, in words a person reads.
+it('refuses on Windows a configuration that borrows a link, writing nothing, and publishes one without', async () => {
+  const target = join(root, 'native', 'sessions'), links = [{ name: 'sessions', target }]
+  const held = publish('fixture-agent', files, links, () => true, 'win32')
+  await expect(held).rejects.toThrow(/^Hook preparation is waiting: Grok on a grid model does not run on Windows\.$/)
+  await expect(held).rejects.toMatchObject({ hold: 'Grok on a grid model does not run on Windows.' })
+  expect(readdirSync(root)).toEqual([])
+  const plain = await publish('fixture-agent', files, [], () => true, 'win32')
+  expect(readFileSync(join(plain.directory, 'models.json'), 'utf8')).toBe(files[0]!.content)
+})
+
+it('publishes a configuration that borrows a link off Windows', async () => {
+  const target = join(root, 'native', 'sessions'), links = [{ name: 'sessions', target }]
+  const result = await publish('fixture-agent', files, links, () => true, 'linux')
+  expect(readlinkSync(join(result.directory, 'sessions'))).toBe(target)
+})
+
 it('publishes complete immutable versions and preserves a live version across an unavailable replacement', async () => {
   const before = await publish('fixture-agent', files)
   expect(before.proof.current()).toBe(true)
