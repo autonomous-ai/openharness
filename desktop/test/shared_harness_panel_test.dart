@@ -16,7 +16,7 @@ import 'package:harness/state/app_state.dart';
 import 'package:harness/state/terminal_pane.dart';
 import 'package:harness/terminal/terminal_session.dart';
 import 'package:harness/terminal/terminal_binary.dart';
-import 'package:harness/widgets/pane_grid.dart' show PaneFileDrop;
+import 'package:harness/widgets/pane_grid.dart' show PaneFileDrop, PaneGrid;
 import 'package:harness/widgets/terminal_panel.dart';
 
 import 'keymap_host_test.dart' show key;
@@ -1152,5 +1152,82 @@ void main() {
       expect(find.text('Take control'), findsNothing);
       await finish(tester);
     }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+    /// The pane as the workspace draws it: the shared machine's tile in the
+    /// grid, whose drop is the grid's own.
+    Future<void> drawInGrid(WidgetTester tester) async {
+      final machine = Machine(
+        machineId: 'shared',
+        authMode: MachineAuthMode.remote,
+        isShared: true,
+        ownerName: 'Alice',
+        sharedHarnesses: [grant],
+        status: 'running',
+      );
+      app.machines = [machine];
+      app.machineStates['shared'] = MachineState(machine)..nodeOnline = true;
+      app.activeSwarm.panes.add(pane..sharedHarness = grant);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: grid.buildAppTheme(brightness: Brightness.dark),
+          home: Scaffold(
+            body: ListenableBuilder(
+              listenable: app,
+              builder: (_, _) => PaneGrid(notifier: app, swarmMode: true),
+            ),
+          ),
+        ),
+      );
+    }
+
+    testWidgets('a write guest\'s pane in the grid takes a person\'s drop', (
+      tester,
+    ) async {
+      await startDaemon(tester, (_) => false);
+      grant = grantOf('write');
+      await drawInGrid(tester);
+      await liveOn(tester, 0);
+
+      dropOnPane(tester, [
+        DropItemFile.fromData(_png, path: '/Users/dana/shot.png'),
+      ]);
+      await settle(
+        tester,
+        () =>
+            daemon.binary.isNotEmpty &&
+            panel(tester).session.uploadProgress == null,
+      );
+      final begin = daemon.framesOf('terminal_chunked_upload_begin').single;
+      expect(begin, containsPair('uploadKind', 'image'));
+      expect(daemon.sent.single.kind, TerminalBinaryKind.imagePaste);
+      expect(daemon.sent.single.bytes, _png);
+      await finish(tester);
+    });
+
+    testWidgets('a read guest\'s pane in the grid takes no drop', (
+      tester,
+    ) async {
+      await startDaemon(tester, (_) => true);
+      grant = grantOf('read');
+      await drawInGrid(tester);
+      await liveOn(tester, 0);
+
+      final targets = tester.widgetList<DropTarget>(find.byType(DropTarget));
+      expect(targets.where((target) => target.enable), isEmpty);
+      // Even a drop the platform delivered anyway goes nowhere.
+      for (final target in targets) {
+        target.onDragDone!(
+          DropDoneDetails(
+            files: [DropItemFile.fromData(_png, path: '/Users/dana/shot.png')],
+            localPosition: const Offset(20, 20),
+            globalPosition: const Offset(20, 20),
+          ),
+        );
+      }
+      await quiet(tester);
+      expect(daemon.binary, isEmpty);
+      expect(daemon.framesOf('terminal_chunked_upload_begin'), isEmpty);
+      await finish(tester);
+    });
   });
 }
