@@ -299,7 +299,17 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   /** Hand-overs under way: one a tick, an opened session and a send all reach is handed over once at a time; a file's
    *  for as long as its push runs. */
   const handing = new Set<Outgoing>()
-  const pacerClock = { now, sleep: (ms: number) => new Promise<void>((done) => { setTimeout(done, ms) }) }
+  /** The pacers' waits for a frame's window, at most one a shared tab at a time: none holds the process up, and a stop
+   *  ends them, where they had kept it up to FILE_FRAME_WINDOW_MS (final review). What waited on them a stop refuses. */
+  const sleeps = new Set<ReturnType<typeof setTimeout>>()
+  const pacerClock = {
+    now,
+    sleep: (ms: number) => new Promise<void>((done) => {
+      const timer = setTimeout(() => { sleeps.delete(timer); done() }, ms)
+      timer.unref?.()
+      sleeps.add(timer)
+    }),
+  }
   /** The turns of the files' requests to each machine of this account: FILE_IN_FLIGHT at once, whatever files go to it
    *  (call 6). Frames a second bound only a shared tab's relay, so this pacer never sleeps. */
   const machinePacer = new FilePacer({ inFlight: FILE_IN_FLIGHT }, pacerClock)
@@ -2493,6 +2503,8 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       running = false
       mode = null
       stopping.abort()
+      for (const timer of sleeps) clearTimeout(timer)
+      sleeps.clear()
       unwatch?.()
       unwatch = null
       stopTick()
