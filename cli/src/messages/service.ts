@@ -45,10 +45,10 @@ import { primaryRuntime, sessionForPaneId, terminalRouteKey } from '../lib/termi
 import { type DirectoryTab, MessageDirectory, type Member } from './directory.js'
 import { PaneInbox } from './inbox.js'
 import { Mailbox, type MailboxAgent } from './mailbox.js'
-import { type DeliveryStatus, type FileHeader, fileLine, LIMITS, LONG_TEXT, longAdvice, type Message, MessageError, messageId, note, parseFileHeader, parseMessage, type Recipient, rendered, type TabNote, type Teammate } from './model.js'
+import { chunkCount, type DeliveryStatus, type FileHeader, fileLine, LIMITS, LONG_TEXT, longAdvice, type Message, MessageError, messageId, note, parseFileHeader, parseMessage, type Recipient, rendered, type TabNote, type Teammate } from './model.js'
 import { FileSpool } from './fileSpool.js'
 import { type FileFrom, type FileProgress, ReceivedFiles, receivedRoot } from './fileReceive.js'
-import { ByteBudget, FILE_REASONS, fileLog } from './files.js'
+import { ByteBudget, FILE_IN_FLIGHT, FILE_REASONS, fileLog, FilePacer, unsupportedReason } from './files.js'
 import { createKeyPress, ID_TAKEN, type KeyDoor, localDoor } from './keyPress.js'
 import { createKeySend } from './keySend.js'
 import { KeyRate, keysMessage, keysRefusal, parseKeyPress, type KeyPressRequest, type KeyPressResult, type KeysCode, type KeysEntry } from './keys.js'
@@ -72,7 +72,7 @@ import { ActivityIn, ActivityOut, type ActivityNow, type ActivityState } from '.
 import { cleanSummary } from '../lib/activitySummary.js'
 import { VERSION } from '../version.js'
 import { createTaskReader, type TaskReader, type TaskResult } from './tasks.js'
-import { MessageStore, type Entry, type LocalDelivery, type Outgoing } from './store.js'
+import { type FileOutgoing, MessageStore, type Entry, type LocalDelivery, type Outgoing } from './store.js'
 import { PTY_HOST_INSTANCE_SOURCE } from '../lib/ptyHost/instance.js'
 
 export interface MessagesOptions {
@@ -124,6 +124,16 @@ export interface AgentMessages {
 
 /** How often the service looks at its notes, its outbox and other machines' deliveries. */
 export const TICK_MS = 5_000
+/** How long one of a file's requests to another machine waits for its answer before it counts as lost. */
+const FILE_REQUEST_MS = 10_000
+/** A file's push ends, to be tried again later, once this many of its requests failed in a row with no chunk taken
+ *  meanwhile: the machine is away, rather than one frame lost. */
+const PUSH_FAILURES = 3
+/** How often one push begins its file: once, and again after the machine forgot it (its daemon restarted, or more files
+ *  were arriving there than it keeps) or first found it damaged. Past that the push waits for its next try. */
+const PUSH_BEGINS = 3
+/** The codes that end a machine's file for good: no try changes them. */
+const FILE_FINAL = new Set(['FILE_UNSUPPORTED', 'FILE_CORRUPT', 'RECEIVED_FULL', 'FILE_BUDGET', 'FILE_TOO_LARGE', 'INVALID_FILE', 'FILE_LOST'])
 /** How often a tab id this desk does not list may make the desk be read again (`tabActivity`). */
 export const MISSED_TAB_READ_MS = 15_000
 /** How often a message waiting on another machine is asked about. */
@@ -205,6 +215,12 @@ const unknownAction = (): never => { throw new MessageError('UNKNOWN_ACTION', 'U
 /** The names a request from a pane gives its recipients: a list, or one string split at its commas. */
 const recipientNames = (payload: Record<string, unknown>): string[] =>
   (Array.isArray(payload.to) ? payload.to : typeof payload.to === 'string' ? payload.to.split(',') : []).map((n) => String(n).trim()).filter(Boolean)
+const isFile = (outgoing: Outgoing): outgoing is FileOutgoing => 'file' in outgoing
+/** How much of a file of `total` chunks a machine says it holds: whole, or the highest chunk in order (-1 for none);
+ *  null for anything else, which a push does not go on from. */
+const progressOf = (answer: Record<string, unknown>, total: number): FileProgress | null =>
+  answer.whole === true ? { whole: true }
+    : Number.isInteger(answer.have) && (answer.have as number) >= -1 && (answer.have as number) < total ? { have: answer.have as number } : null
 
 export function startAgentMessages(core: CoreApi, options: MessagesOptions = {}): AgentMessages {
   const now = options.now ?? Date.now
@@ -256,8 +272,14 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   /** A shared tab's working state across accounts: what was last sent each tab's machines, and what they last said (tabActivity.ts). */
   const activityOut = new ActivityOut(), activityIn = new ActivityIn()
   const senderTaken = new RateCounter()
-  /** Hand-overs under way: one a tick, an opened session and a send all reach is handed over once at a time. */
+  /** Hand-overs under way: one a tick, an opened session and a send all reach is handed over once at a time; a file's
+   *  for as long as its push runs. */
   const handing = new Set<Outgoing>()
+  /** The turns of the files' requests to each machine of this account: FILE_IN_FLIGHT at once, whatever files go to it
+   *  (call 6). Frames a second bound only a shared tab's relay, so this pacer never sleeps. */
+  const machinePacer = new FilePacer({ inFlight: FILE_IN_FLIGHT }, { now, sleep: (ms) => new Promise((done) => { setTimeout(done, ms) }) })
+  /** Aborted by `stop()`: a push asks nothing after it, and leaves its hand-over for the next start. */
+  const stopping = new AbortController()
   /** When the shared tabs stopped carrying each hand-over to another account's machine (`messageId machineId`). */
   const outboxOutside = new Map<string, number>()
   let timer: ReturnType<typeof setInterval> | null = null
@@ -1222,21 +1244,51 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       return false
     }
     outboxOutside.delete(k)
-    store.state.outbox = store.state.outbox.filter((o) => o !== outgoing)
+    endHandOver(outgoing)
     setStatuses(entry, outgoing.machineId, { state: 'failed', code: 'NOT_IN_TAB', reason: LEFT_TAB_REASON })
     saveQuietly()
     return false
   }
 
-  /** Hand what waits in the outbox to its machines: now for one message (`onlyId`, as it is sent) or every one for one
-   *  machine (`toMachine`, as a session with it opens), or else every one that is due. */
+  /** Ends a hand-over, handed over or failed: out of its list, and once no other machine waits for its message's file,
+   *  the spool's copy of that file deleted (call 2). */
+  function endHandOver(outgoing: Outgoing): void {
+    store.state.outbox = store.state.outbox.filter((o) => o !== outgoing)
+    store.state.fileOutbox = store.state.fileOutbox.filter((o) => o !== outgoing)
+    if (isFile(outgoing) && !store.state.fileOutbox.some((o) => o.messageId === outgoing.messageId)) spool.drop(outgoing.messageId)
+  }
+
+  /** A hand-over that did not go, tried again later: each try waits longer, up to 5 minutes, and a file's push that got
+   *  further (`progressed`) starts the count again. Its reason is what the person reads meanwhile. */
+  function tryLater(outgoing: Outgoing, entry: Entry, way: 'relay' | { tab: string | null }, error: unknown, progressed = false): void {
+    outgoing.tries = progressed ? 0 : outgoing.tries + 1
+    outgoing.nextTryAt = now() + Math.min(5 * 60_000, 5_000 * 2 ** Math.min(outgoing.tries, 6))
+    outgoing.reason = way !== 'relay' ? tabReason(error, way.tab!, outgoing.machineId)
+      : error instanceof MessageError && error.code === 'NO_PEER_LINK' ? 'that machine is not paired with this one' : 'that machine is away: it is handed over once it is back'
+    setStatuses(entry, outgoing.machineId, { state: 'queued', reason: outgoing.reason })
+  }
+
+  /**
+   * Hand what waits in the outbox and the file outbox to its machines: now for one message (`onlyId`, as it is sent) or
+   * every one for one machine (`toMachine`, as a session with it opens), or else every one that is due. A file's
+   * hand-over starts its push and does not wait for it (`push`): `send` returns once its file is spooled.
+   */
   async function handOver(onlyId?: string, toMachine?: string): Promise<void> {
     const forced = onlyId !== undefined || toMachine !== undefined
-    const looked = store.state.outbox.filter((o) => !handing.has(o) && (onlyId ? o.messageId === onlyId : !toMachine || o.machineId === toMachine))
+    const looked = [...store.state.outbox, ...store.state.fileOutbox].filter((o) => !handing.has(o) && (onlyId ? o.messageId === onlyId : !toMachine || o.machineId === toMachine))
     let changed = false
     await Promise.all(looked.map(async (outgoing) => {
       const entry = store.entry(outgoing.messageId)
-      if (!entry) { store.state.outbox = store.state.outbox.filter((o) => o !== outgoing); changed = true; return }
+      if (!entry) { endHandOver(outgoing); changed = true; return }
+      // A file waits 7 days for a machine that is away, then fails with its copy deleted (call 8), whatever the route.
+      if (isFile(outgoing) && now() - entry.message.at >= LIMITS.fileExpiry) {
+        endHandOver(outgoing)
+        setStatuses(entry, outgoing.machineId, { state: 'failed', code: 'FILE_EXPIRED', reason: FILE_REASONS.FILE_EXPIRED })
+        console.log(fileLog({ kind: 'handed over', bytes: outgoing.file.size, way: outgoing.sharedTabId ? 'tab' : 'relay', chunks: 0, resent: 0,
+          ms: now() - entry.message.at, code: 'FILE_EXPIRED' }))
+        changed = true
+        return
+      }
       const way = route(outgoing.machineId, entry.message, outgoing.sharedTabId)
       if (!way) return
       if (way !== 'relay') {
@@ -1244,29 +1296,150 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
         if (!carriedNow(outgoing, entry, way.tab)) return
       }
       if (!forced && now() < outgoing.nextTryAt) return
+      if (isFile(outgoing)) {
+        // A file for another account's machine waits for the shared tab's push (Task 11 of the send-file plan).
+        if (way !== 'relay') return
+        handing.add(outgoing)
+        // Only the spool's folder can fail it, unreadable as its copy is deleted: what the push set stands, and the
+        // spool's sweep takes a copy left behind.
+        void push(outgoing, entry).catch(() => {}).finally(() => handing.delete(outgoing))
+        return
+      }
       changed = true
       handing.add(outgoing)
       try {
         const answer = way === 'relay'
           ? await rpc(at(outgoing.machineId), { action: 'deliver', message: entry.message }, 10_000)
           : await askTab(way.tab!, outgoing.machineId, { action: 'deliver', message: wireMessage(entry.message, way.tab!) }, 10_000)
-        store.state.outbox = store.state.outbox.filter((o) => o !== outgoing)
+        endHandOver(outgoing)
         applyRemote(outgoing.machineId, answer.statuses)
       } catch (error) {
         // A frame no relay carries is never sent again: it fails, as `harness send` refuses one now.
         if (error instanceof MessageError && error.code === 'TOO_LARGE') {
-          store.state.outbox = store.state.outbox.filter((o) => o !== outgoing)
+          endHandOver(outgoing)
           setStatuses(entry, outgoing.machineId, { state: 'failed', code: 'TOO_LARGE', reason: TOO_LARGE_TEXT })
           return
         }
-        outgoing.tries += 1
-        outgoing.nextTryAt = now() + Math.min(5 * 60_000, 5_000 * 2 ** Math.min(outgoing.tries, 6))
-        outgoing.reason = way !== 'relay' ? tabReason(error, way.tab!, outgoing.machineId)
-          : error instanceof MessageError && error.code === 'NO_PEER_LINK' ? 'that machine is not paired with this one' : 'that machine is away: it is handed over once it is back'
-        setStatuses(entry, outgoing.machineId, { state: 'queued', reason: outgoing.reason })
+        tryLater(outgoing, entry, way, error)
       } finally { handing.delete(outgoing) }
     }))
     if (changed) saveQuietly()
+  }
+
+  /**
+   * Pushes a message's file to another machine of this account over the paired relay, then hands the message over
+   * (send-file design, calls 2-4, 8 and 10). `file_begin` goes first: a daemon from before files does not know it
+   * (FILE_UNSUPPORTED, and nothing else goes, so the text never arrives without its file), and one that does answers how
+   * much of the file it holds, whatever an earlier push, or an earlier run of either daemon, got through. Then the
+   * chunks above that (`chunks`), and last today's `deliver`, which that machine takes only once the file is whole and
+   * checked there. It ends handed over, failed for good on a code no try changes, or left for a later try; a stop ends
+   * it with nothing changed, and the next start goes on from what the machine holds.
+   */
+  async function push(outgoing: FileOutgoing, entry: Entry): Promise<void> {
+    const { machineId, messageId, file } = outgoing
+    const { signal } = stopping
+    const total = chunkCount(file.size)
+    const started = now()
+    const measure = { chunks: 0, resent: 0 }
+    const sentChunks = new Set<number>()
+    let progressed = false
+    const ask = (payload: Record<string, unknown>): Promise<Record<string, unknown>> => (signal.aborted
+      ? Promise.reject(new MessageError('CANCELLED', 'Cancelled.'))
+      : rpc({ ...at(machineId), signal }, payload, FILE_REQUEST_MS))
+    /** A request of the file's, in its turn among every file's to that machine, its payload made once its turn comes. */
+    const paced = async (payload: () => Record<string, unknown>): Promise<Record<string, unknown>> => {
+      const end = await machinePacer.turn(machineId, signal)
+      try { return await ask(payload()) } finally { end() }
+    }
+
+    /**
+     * The chunks above `have`, the highest the machine holds in order (go-back-N): those of the next FILE_IN_FLIGHT not in
+     * flight go, each answered with how far the machine holds the file now, so a chunk lost on its way is sent again and
+     * one whose answer was lost is not. 'whole' once the machine holds the file; 'again' when it is to be begun again,
+     * the machine having forgotten it or found it damaged the first time. A refusal, a final code, a stop, or
+     * PUSH_FAILURES requests failed in a row with no chunk taken end the push; what is in flight is answered first.
+     */
+    const chunks = async (have: number): Promise<'whole' | 'again'> => {
+      let top = have, whole = false, damaged = false, forgotten = false, failures = 0
+      let failed: unknown = null
+      const flying = new Map<number, Promise<void>>()
+      const one = async (index: number): Promise<void> => {
+        try {
+          const got = progressOf(await paced(() => {
+            const data = spool.chunk(messageId, index).toString('base64')
+            measure.chunks++
+            if (sentChunks.has(index)) measure.resent++
+            sentChunks.add(index)
+            return { action: 'file_chunk', messageId, index, data }
+          }), total)
+          if (got && 'whole' in got) whole = true
+          else if (got && got.have > top) { top = got.have; failures = 0; progressed = true }
+          // The chunk the machine needed next, answered but not taken: as good as lost.
+          else if ((!got || index === top + 1) && ++failures >= PUSH_FAILURES) failed ??= new MessageError('INVALID_RESPONSE', 'That machine does not take the file.')
+        } catch (error) {
+          if (whole) return
+          const code = error instanceof MessageError ? error.code : null
+          if (error instanceof RefusedError && code === 'FILE_CORRUPT') damaged = true
+          else if (error instanceof RefusedError && code === 'FILE_NOT_BEGUN') forgotten = true
+          // A refusal, a final code, a stop or a disk error ends it; a request lost on its way once it keeps failing.
+          else if (error instanceof RefusedError || !(error instanceof MessageError) || code === 'FILE_LOST' || code === 'CANCELLED' || ++failures >= PUSH_FAILURES) failed ??= error
+        }
+      }
+      while (!whole && !failed && !damaged && !forgotten) {
+        for (let index = top + 1; index < Math.min(top + 1 + FILE_IN_FLIGHT, total); index++) {
+          if (!flying.has(index)) flying.set(index, one(index).finally(() => flying.delete(index)))
+        }
+        // Nothing left to send and the file not whole: the machine's answers cannot be gone on from.
+        if (!flying.size) { failed = new MessageError('INVALID_RESPONSE', 'That machine does not take the file.'); break }
+        await Promise.race(flying.values())
+      }
+      await Promise.all(flying.values())
+      if (whole) return 'whole'
+      if (failed) throw failed
+      if (damaged) {
+        // A file damaged on its way is sent again from its first chunk once (call 4); damaged again, it fails.
+        if (outgoing.resent) throw new MessageError('FILE_CORRUPT', 'The file arrived damaged twice.')
+        outgoing.resent = true
+        saveQuietly()
+      }
+      return 'again'
+    }
+
+    try {
+      for (let begins = 1; ; begins++) {
+        const begun = progressOf(await paced(() => ({ action: 'file_begin', message: entry.message })), total)
+        if (!begun) throw new MessageError('INVALID_RESPONSE', 'That machine answered something that is not a file\'s progress.')
+        if ('have' in begun && await chunks(begun.have) === 'again') {
+          if (begins === PUSH_BEGINS) throw new MessageError('FILE_NOT_BEGUN', 'That machine did not keep the file.')
+          continue
+        }
+        // Not paced: a message never waits behind a file's chunks. Its file not whole there after all (that daemon
+        // restarted since its last chunk), it is begun again.
+        const answer = await ask({ action: 'deliver', message: entry.message }).catch((error: unknown) => {
+          if (error instanceof RefusedError && error.code === 'FILE_INCOMPLETE' && begins < PUSH_BEGINS) return null
+          throw error
+        })
+        if (!answer) continue
+        applyRemote(machineId, answer.statuses)
+        endHandOver(outgoing)
+        console.log(fileLog({ kind: 'handed over', bytes: file.size, way: 'relay', ...measure, ms: now() - started, code: null }))
+        saveQuietly()
+        return
+      }
+    } catch (error) {
+      if (signal.aborted) return
+      const code = error instanceof RefusedError && error.code === 'UNKNOWN_ACTION' ? 'FILE_UNSUPPORTED'
+        : error instanceof MessageError && FILE_FINAL.has(error.code) ? error.code : null
+      if (code) {
+        // This computer's words for each code it knows (call 10); a limit that machine has and this one does not, in its own.
+        const reason = code === 'FILE_UNSUPPORTED' ? unsupportedReason(machineName(machineId))
+          : FILE_REASONS[code as keyof typeof FILE_REASONS] ?? cleanText((error as Error).message, 300)
+        setStatuses(entry, machineId, { state: 'failed', code, reason })
+        endHandOver(outgoing)
+        console.log(fileLog({ kind: 'handed over', bytes: file.size, way: 'relay', ...measure, ms: now() - started, code }))
+      } else tryLater(outgoing, entry, 'relay', error, progressed)
+      saveQuietly()
+    }
   }
 
   /**
@@ -2142,6 +2315,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     stop: () => {
       running = false
       mode = null
+      stopping.abort()
       unwatch?.()
       unwatch = null
       stopTick()
