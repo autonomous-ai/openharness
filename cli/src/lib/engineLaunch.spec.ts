@@ -3,6 +3,8 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { execFileSync } from 'node:child_process'
 import { constants, tmpdir } from 'node:os'
 import { join } from 'node:path'
+// Not the faked setTimeout: a case on the fake clock waits for a process in real time.
+import { setTimeout as delay } from 'node:timers/promises'
 import { env } from '../config/env.js'
 import { harnessPathText } from '../config/harnessHome.js'
 import {
@@ -1240,6 +1242,30 @@ describe('commandAvailableInInteractiveShell', () => {
       vi.useRealTimers()
     }
   }, 2_000)
+  // As execFile's own timeout says it: a probe the 5 s ended timed out, though its shell had exited before.
+  it('reports a probe whose shell exited but left its output held past 5 seconds as timed out', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'harness-held-probe-'))
+    dirs.push(dir)
+    const shell = join(dir, 'bash'), held = join(dir, 'held.pid')
+    // The shell exits at once; what it started holds the output and, once the shell is reaped, says its pid.
+    writeExecutable(shell, `#!/bin/sh\n(while kill -0 $$ 2>/dev/null; do sleep 0.02; done; `
+      + `exec /bin/sh -c 'echo $$ > "$0"; exec /bin/sleep 30' '${held}') &\nexit 3\n`)
+    vi.useFakeTimers()
+    let pid = 0
+    try {
+      const result = commandAvailableInInteractiveShell('git', shell, undefined, true)
+      for (let tries = 0; !pid && tries < 500; tries++) {
+        await delay(20)
+        pid = Number(existsSync(held) ? readFileSync(held, 'utf8') : 0)
+      }
+      expect(pid).toBeGreaterThan(0)
+      await vi.advanceTimersByTimeAsync(5_000)
+      await expect(result).resolves.toEqual({ status: 'unverified', detail: 'Interactive shell tool probe timed out after 5 seconds.' })
+    } finally {
+      vi.useRealTimers()
+      if (pid) process.kill(pid)
+    }
+  })
   it('uses the same bash interactive PATH that launches a new engine', async () => {
     const binDir = mkdtempSync(join(tmpdir(), 'harness-engine-bin-'))
     dirs.push(binDir)
