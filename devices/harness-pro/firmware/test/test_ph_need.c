@@ -9,6 +9,7 @@
 #include "pod/home/ph.h"
 #include "pod/needs.h"
 #include "pod/pod_draw.h"
+#include "pod/pod_pet.h"
 #include "pro_canvas.h"
 
 static int checks;
@@ -954,6 +955,42 @@ static void needs_sent(void)
     CHECK(PH_NEEDS_SENT_MS == 900);
 }
 
+// header_pet_moves (the leader, 10:35Z: as v7's does): the pet plays its asking loop from the clock, and the page asks to
+// be drawn again on the pet's beat; no pet, nothing moves (the age's minute is B8's dispatch). Replying: the scene's.
+static uint16_t avatar_px[2][72 * 72];
+static void avatar_at(uint32_t now, uint16_t *out)
+{
+    draw_needs_page(now);
+    const ht_rect_t box = { 28, 20, 72, 72 };
+    for (int i = 0; i < 72 * 72; i++) out[i] = ht_rgb(PH_AGENT_BG);
+    for (int i = 0; i < S.count; i++) ht_pro_raster(&S.runs[i], box, out);
+}
+static void header_pet_moves(void)
+{
+    inbox_rows("vscode", "harness-api");   // api-review is Codex
+    avatar_at(1000, avatar_px[0]);
+    avatar_at(1000, avatar_px[1]);
+    CHECK(!memcmp(avatar_px[0], avatar_px[1], sizeof avatar_px[0]));   // the same time, the same frame
+    int moved = 0;
+    for (uint32_t t = 1066; t < 2000; t += 66) {
+        avatar_at(t, avatar_px[1]);
+        moved += memcmp(avatar_px[0], avatar_px[1], sizeof avatar_px[0]) != 0;
+    }
+    CHECK(moved > 0);
+    for (uint32_t now = 1000; now < 2000; now += 37) {
+        const uint32_t want = pod_pet_next_beat_ms("codex", POD_SCENE_ASK, now, 0);
+        CHECK(want >= 1 && want <= POD_PH_ANIM_MS && ph_needs_page_next_ms(&N, &M, now) == want);
+    }
+    snprintf(M.needs.row[0].engine, sizeof M.needs.row[0].engine, "%s", "cursor");   // no pet: its logo holds still
+    CHECK(ph_needs_page_next_ms(&N, &M, 1000) == 60000);
+    N.card.replying = true;
+    N.card.reply_ms = 1000;
+    snprintf(N.card.reply_engine, sizeof N.card.reply_engine, "%s", "codex");
+    snprintf(N.card.reply_name, sizeof N.card.reply_name, "%s", "api-review");
+    CHECK(ph_needs_page_next_ms(&N, &M, 5010) == ph_talk_scene_next_ms("codex", "api-review", false, 1000, 5010));
+    N.card.replying = false;
+}
+
 int main(void)
 {
     for (int i = 0; i < 20; i++) {   // "Line 00 Line 01 ...", a line each
@@ -995,6 +1032,7 @@ int main(void)
     header_without_app_is_place_and_age();
     needs_page_replying();
     needs_sent();
+    header_pet_moves();
     printf("test_ph_need: %d checks passed\n", checks);
     return 0;
 }
