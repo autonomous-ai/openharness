@@ -99,6 +99,8 @@ mod windows {
     use std::sync::{OnceLock, mpsc};
     use std::time::Duration;
 
+    use windows_sys::Win32::Storage::FileSystem::GetShortPathNameW;
+    use windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId;
     use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
 
     /// The most `--max` takes: the CLI's 20 MiB and one byte more.
@@ -205,6 +207,29 @@ mod windows {
         full.strip_prefix(r"\\?\").unwrap_or(full).to_owned()
     }
 
+    /// [path] with each name in its 8.3 form where it has one, as `GetShortPathNameW` gives it.
+    fn short_form(path: &str) -> String {
+        let long: Vec<u16> = path.encode_utf16().chain([0]).collect();
+        let mut short = vec![0u16; 32 * 1024];
+        let len = unsafe {
+            GetShortPathNameW(long.as_ptr(), short.as_mut_ptr(), short.len() as u32)
+        } as usize;
+        assert!(
+            len > 0 && len < short.len(),
+            "GetShortPathNameW: {}",
+            std::io::Error::last_os_error()
+        );
+        String::from_utf16(&short[..len]).unwrap()
+    }
+
+    /// The logon session this process runs in.
+    fn session_id() -> u32 {
+        let mut session = 0;
+        let found = unsafe { ProcessIdToSessionId(std::process::id(), &mut session) };
+        assert_ne!(found, 0, "{}", std::io::Error::last_os_error());
+        session
+    }
+
     /// A folder of the test's own in the account's temporary folder.
     fn inside_dir() -> tempfile::TempDir {
         tempfile::Builder::new()
@@ -265,9 +290,17 @@ mod windows {
         }
     }
 
+    /// The account's `TEMP` as Windows names it: this process's own, or, where Windows keeps a
+    /// folder for each logon session, that session's folder inside it (a runner's `…\Temp\2`).
     #[test]
-    fn the_account_folder_is_this_process_temp_as_windows_names_it() {
-        assert_eq!(account_folder(), resolved(&std::env::temp_dir()));
+    fn the_account_folder_is_this_process_temp_or_its_session_folder() {
+        let temp = resolved(&std::env::temp_dir());
+        let session = format!(r"{temp}\{}", session_id());
+        let folder = account_folder();
+        assert!(
+            folder == temp || folder == session,
+            "{folder} is neither {temp} nor {session}"
+        );
     }
 
     #[test]
@@ -304,19 +337,26 @@ mod windows {
     fn the_folder_typed_short_long_in_another_case_or_with_slashes_reads_the_same_file() {
         let dir = inside_dir();
         let own = dir.path().file_name().unwrap().to_str().unwrap();
-        fs::write(dir.path().join("note.md"), b"same").unwrap();
-        // TEMP as this process was given it: a runner's names its user folder in its 8.3 form.
-        let temp = std::env::var("TEMP").unwrap();
-        let given = format!(r"{}\{own}\note.md", temp.trim_end_matches('\\'));
+        let file = dir.path().join("note.md");
+        fs::write(&file, b"same").unwrap();
+        // The folder in its 8.3 form, as a pane's `TEMP` may give it (a runner's names its user
+        // folder so). Under `CI` it is seen to differ from the long form.
+        let short = short_form(account_folder());
+        if std::env::var_os("CI").is_some() {
+            assert!(short.contains('~'), "{short} has no 8.3 name");
+        }
         let long = format!(r"{}\{own}\note.md", account_folder());
         for path in [
-            given,
+            format!(r"{short}\{own}\note.md"),
+            short_form(file.to_str().unwrap()),
             long.clone(),
             long.to_ascii_uppercase(),
             long.replace('\\', "/"),
         ] {
             assert_read(&path, b"same");
         }
+        // The short form names the folder, so a file not there is missing, as in the long form.
+        assert_missing(format!(r"{short}\{own}\none.md"), "ERROR_FILE_NOT_FOUND");
     }
 
     #[test]
