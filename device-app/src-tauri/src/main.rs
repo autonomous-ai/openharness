@@ -456,7 +456,7 @@ fn menu_action(id: &str) -> Option<MenuAction> {
     [Install, SignIn, SoundOn, SoundOff, NotifyFull, NotifyYou, Update, OpenHarness, About, Quit, ExportLogs]
         .into_iter()
         .chain(VoiceLang::ALL.map(Voice))
-        .chain([ScreenMode::Pets, ScreenMode::Inbox].map(Screen))
+        .chain(ScreenMode::ALL.map(Screen))
         .find(|action| menu_id(*action) == id)
 }
 
@@ -474,7 +474,7 @@ mod tests {
         use MenuAction::*;
         let actions =
             [Install, SignIn, SoundOn, SoundOff, NotifyFull, NotifyYou, Update, OpenHarness, About, Quit, ExportLogs];
-        let screens = [ScreenMode::Pets, ScreenMode::Inbox].map(MenuAction::Screen);
+        let screens = ScreenMode::ALL.map(MenuAction::Screen);
         let actions: Vec<_> = actions.into_iter().chain(VoiceLang::ALL.map(Voice)).chain(screens).collect();
         for &action in &actions {
             assert_eq!(menu_action(menu_id(action)), Some(action));

@@ -75,9 +75,9 @@ pub fn menu(state: &AppState) -> Vec<MenuItem> {
     if let Some(held) = settable(state).and_then(|dial| dial.screen) {
         items.push(MenuItem::Submenu(
             "Screen".into(),
-            [(ScreenMode::Pets, "Pets"), (ScreenMode::Inbox, "Inbox")]
+            ScreenMode::ALL
                 .into_iter()
-                .map(|(mode, label)| MenuItem::Check(MenuAction::Screen(mode), label.into(), held == Some(mode)))
+                .map(|mode| MenuItem::Check(MenuAction::Screen(mode), mode.name().into(), held == Some(mode)))
                 .collect(),
         ));
     }

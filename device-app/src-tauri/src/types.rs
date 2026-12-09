@@ -65,6 +65,8 @@ pub enum ScreenMode {
 }
 
 impl ScreenMode {
+    pub const ALL: [ScreenMode; 2] = [Self::Pets, Self::Inbox];
+
     /// The value the Pro holds: static text, so a line built from it is fixed text.
     pub fn code(self) -> &'static str {
         match self {
@@ -73,9 +75,17 @@ impl ScreenMode {
         }
     }
 
+    /// Its word in the menu.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Pets => "Pets",
+            Self::Inbox => "Inbox",
+        }
+    }
+
     /// None for any text but the two codes, exactly.
     fn from_code(code: &str) -> Option<ScreenMode> {
-        [Self::Pets, Self::Inbox].into_iter().find(|mode| mode.code() == code)
+        Self::ALL.into_iter().find(|mode| mode.code() == code)
     }
 }
 
@@ -516,7 +526,7 @@ mod tests {
         let screen = |line: &str| serde_json::from_str::<DialStatus>(line).map(|status| status.screen);
         assert_eq!(screen(r#"{"attached":true,"screen":"inbox"}"#).unwrap(), Some(Some(ScreenMode::Inbox)));
         assert_eq!(screen(r#"{"attached":true,"screen":"pets"}"#).unwrap(), Some(Some(ScreenMode::Pets)));
-        assert_eq!([ScreenMode::Pets, ScreenMode::Inbox].map(ScreenMode::code), ["pets", "inbox"]);
+        assert_eq!(ScreenMode::ALL.map(ScreenMode::code), ["pets", "inbox"]);
     }
 
     #[test]
