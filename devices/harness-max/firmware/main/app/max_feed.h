@@ -105,7 +105,7 @@ bool max_feed_card_tick(max_feed_t *f, uint32_t now_ms);   // the Clarify's 80 s
 int max_feed_text_asks(max_feed_t *f, uint32_t now_ms, char out[2][16]);   // the needs.text ids to send now
 uint32_t max_feed_edge(const max_feed_t *f, uint32_t now_ms);   // ms to the card's next edge or the toast's end
 // The ring: the chime, and the bell, the toast and a needing cell that open the card (none under a voice).
-bool max_feed_chime(max_feed_t *f, bool rang, bool muted, bool updating, uint32_t now_ms);   // true: play it now
+bool max_feed_chime(max_feed_t *f, bool rang, bool updating, uint32_t now_ms);   // true: due now (muted or not)
 bool max_feed_bell(max_feed_t *f, uint32_t now_ms);                 // the newest waiting row's card; false: none
 bool max_feed_toast_open(max_feed_t *f, const char *row, uint32_t now_ms);   // false: the row went
 // The row a cell that needs you opens (decision 11): ht_needs_of's, else the agent's newest row that waits on the
