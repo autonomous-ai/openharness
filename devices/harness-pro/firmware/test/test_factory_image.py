@@ -165,6 +165,13 @@ def test_main_unknown_board(root):
     assert check.got == [], check.got
 
 
+def test_make_unknown_board(root):
+    d, _ = build(root)
+    check = Check()
+    refused(d, "unknown board 'maxx'", check, board="maxx")
+    assert check.got == [], check.got
+
+
 def test_line_order(root):
     a = fi.make(build(root, "a")[0], Check()).read_bytes()
     b = fi.make(build(root, "b", lines=[LINES[3], LINES[1], LINES[0], LINES[2]])[0], Check()).read_bytes()
