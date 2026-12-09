@@ -148,8 +148,8 @@ mod windows {
         CreateFileW, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_SEQUENTIAL_SCAN, FILE_READ_ATTRIBUTES,
         FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_STANDARD_INFO, FILE_TYPE_DISK,
         FileStandardInfo, GetFileInformationByHandleEx, GetFileType, GetFinalPathNameByHandleW,
-        GetFullPathNameW, OPEN_EXISTING, SECURITY_IDENTIFICATION, SECURITY_SQOS_PRESENT,
-        VOLUME_NAME_DOS,
+        GetFullPathNameW, GetLongPathNameW, OPEN_EXISTING, SECURITY_IDENTIFICATION,
+        SECURITY_SQOS_PRESENT, VOLUME_NAME_DOS,
     };
     use windows_sys::Win32::System::Environment::{
         CreateEnvironmentBlock, DestroyEnvironmentBlock,
@@ -167,12 +167,41 @@ mod windows {
 
     impl Folder {
         /// Whether [full], a path made whole, may name a file in the folder: it is in no device or
-        /// raw namespace, and it begins with the folder as `TEMP` gives it or as Windows names it.
-        /// A check before the open only, so a path outside is never opened; the opened file's own
-        /// final path decides.
+        /// raw namespace, and it begins with the folder as `TEMP` gives it or as Windows names it,
+        /// as typed or with those names in their long form. A check before the open only, so a
+        /// path outside is never opened; the opened file's own final path decides.
         fn may_hold(&self, full: &str) -> bool {
-            !namespaced(full) && (inside(&self.typed, full) || inside(&self.named, full))
+            let holds = |folder: &str| {
+                inside(folder, full)
+                    || long_head(folder, full).is_some_and(|long| inside(folder, &long))
+            };
+            !namespaced(full) && (holds(&self.typed) || holds(&self.named))
         }
+    }
+
+    /// [full] with its first names, as many as [folder] has, in their long form
+    /// (`GetLongPathNameW`) and the rest as typed: the folder typed in its 8.3 form, as a pane's
+    /// `TEMP` may give it, reads as the folder. Only on the folder's own drive, and only those
+    /// names are looked up in their folders: no other drive or computer is asked, and nothing
+    /// is opened. `None` on another drive, with no name past those, or when one is not there.
+    fn long_head(folder: &str, full: &str) -> Option<String> {
+        let folder = folder.trim_end_matches('\\');
+        let drive = folder.get(..3).filter(|drive| {
+            matches!(drive.as_bytes(), [letter, b':', b'\\'] if letter.is_ascii_alphabetic())
+        })?;
+        if !full.get(..3).is_some_and(|start| start.eq_ignore_ascii_case(drive)) {
+            return None;
+        }
+        let (end, _) = full.match_indices('\\').nth(folder.split('\\').count() - 1)?;
+        let head = wide(&verbatim(&full[..end]));
+        let mut long = vec![0u16; MAX_PATH_UNITS + 1];
+        let len = unsafe { GetLongPathNameW(head.as_ptr(), long.as_mut_ptr(), long.len() as u32) }
+            as usize;
+        // 0 when a name is not there; the length it needs when `long` is too small.
+        if len == 0 || len >= long.len() {
+            return None;
+        }
+        Some(dos_path(&long[..len])? + &full[end..])
     }
 
     /// Write [path]'s answer on stdout: its size and at most [max] of its bytes, or why it is not
