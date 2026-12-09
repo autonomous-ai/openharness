@@ -11,7 +11,7 @@
 import { deflateSync } from 'node:zlib'
 import { AgentClientError } from '../agentClient/daemon.js'
 import type { ControlEnd } from './controlHistory.js'
-import { INPUT_PIECE_BYTES, inputKind, inputPiece } from './input.js'
+import { inputKind, inputPiece } from './input.js'
 import type { ShareToolLink, ToolLinkHandlers } from './toolLink.js'
 import { decodeTerminalLocal, encodeTerminalLocal, TERMINAL_LOCAL_HEADER_BYTES, TERMINAL_LOCAL_PASTE_FILE_MAX_PAYLOAD_BYTES,
   TerminalBinaryKind, type TerminalBinaryClear } from '../lib/terminalBinary.js'
@@ -22,7 +22,8 @@ type Link = Pick<ShareToolLink, 'send' | 'sendBinary' | 'close'>
 
 /** Fixed words, each a log line of Share's own process: the tool connection's failure by its code, never its words. */
 export type ShareMeasure = 'write_stream_opened' | 'guest_takeover' | 'input_refused_read'
-  | 'input_refused_outer' | 'input_refused_agent' | 'input_refused_piece' | 'input_refused_busy' | 'revoke_closed_control'
+  | 'input_refused_outer' | 'input_refused_agent' | 'input_refused_piece' | 'input_refused_busy' | 'input_refused_late'
+  | 'revoke_closed_control'
   | 'write_granted_told' | `tool_link_failed ${string}` | 'tool_link_lost'
 export type GuestControl = { connId: string; held: true } | { connId: string; held: false; end: ControlEnd; by?: string }
 export interface GuestStreamsDeps {
@@ -45,8 +46,14 @@ const NAME_MAX = 64
 /** A guest whose name is nothing once cleaned, as the owner names an observer with none (owner.ts `receive`). */
 const UNNAMED = { kind: 'guest', name: 'Harness user' }
 /** What guests' half-joined frames may hold together, at most (`piece`): one frame a guest, each at most 512 KiB, and up
- *  to 100 observers would be 50 MiB. Past it a new frame is refused until one completes. */
+ *  to 100 observers would be 50 MiB. Counted as pieces come, never at a frame's most: reserved at its most, the first
+ *  byte of a stalled frame on 32 connections held all of it (#5035 review). A piece past it refuses its frame. */
 const JOINING_MAX_BYTES = 16 * 1024 * 1024
+/** A frame still half-joined this long after its first piece has stalled, and is let go (`expire`). A guest's relay sends
+ *  a frame's 16 pieces, at most, in a quarter of a second (60 a second, relay.ts), nothing between them; about 930 KB
+ *  sealed, so this leaves the longest paste a guest's uplink of 0.75 Mbit/s, and stalled frames hold the budget against
+ *  the others for no longer. */
+const JOINING_DEADLINE_MS = 10_000
 /** An upload's file name, at most: what a file system names a file with. */
 const FILENAME_MAX = 255
 
@@ -113,18 +120,19 @@ interface Guest { tag: string; held: boolean; reopening: boolean }
 /** `zlib`: the guest asked for its output deflated (`output`). */
 interface Request { connId: string; requestId: unknown; open: boolean; zlib: boolean }
 interface Stream { connId: string; controls: boolean; zlib: boolean }
-/** A guest's binary frame, joined from its pieces as they come: `next` is the piece it waits for. `parts` is null for a
- *  frame refused or cut off, whose pieces are let go as they come, so its guest's next frame is read from its start. */
-interface Joining { parts: Buffer[] | null; next: number; pieces: number }
+/** A guest's binary frame, joined from its pieces as they come: `next` is the piece it waits for, `holds` what its parts
+ *  hold, `at` when its first piece came. `parts` is null for a frame refused or cut off, whose pieces are let go as they
+ *  come, so its guest's next frame is read from its start. */
+interface Joining { parts: Buffer[] | null; holds: number; next: number; pieces: number; at: number }
 
 export class GuestStreams {
   private readonly guests = new Map<string, Guest>()
   /** By tagged request id, until the core answers. */
   private readonly requests = new Map<string, Request>()
   private readonly streams = new Map<string, Stream>()
-  /** By guest: the frame being joined. */
+  /** By guest: the frame being joined, in the order they began. */
   private readonly joining = new Map<string, Joining>()
-  /** What `joining` holds, each frame counted at its most. */
+  /** What `joining` holds. */
   private held = 0
   private live: Link | null = null
   private connecting: Promise<Link> | null = null
@@ -164,6 +172,7 @@ export class GuestStreams {
    * only a broken or forged guest sends one. A frame dropped or refused is told to its guest (`refuse`).
    */
   async piece(connId: string, payload: Payload): Promise<void> {
+    this.expire()
     const piece = inputPiece(payload), frame = this.joining.get(connId)
     if (!piece || piece.piece !== (frame?.next ?? 0) || (frame && piece.pieces !== frame.pieces)) {
       // A frame refused or let go holds no parts: its guest was told, or its stream is gone.
@@ -174,16 +183,21 @@ export class GuestStreams {
     }
     // A keystroke, as almost every frame is, holds nothing.
     if (piece.pieces === 1) { this.forward(connId, piece.bytes); return }
-    if (!frame) {
-      const most = piece.pieces * INPUT_PIECE_BYTES, refused = this.held + most > JOINING_MAX_BYTES
-      if (refused) { this.deps.measure('input_refused_busy'); this.refuse(connId, piece.bytes) }
-      else this.held += most
-      this.joining.set(connId, { parts: refused ? null : [piece.bytes], next: 1, pieces: piece.pieces })
-      return
+    let joining = frame
+    if (!joining) this.joining.set(connId, joining = { parts: [], holds: 0, next: 0, pieces: piece.pieces, at: Date.now() })
+    joining.next++
+    if (joining.parts) {
+      joining.parts.push(piece.bytes)
+      joining.holds += piece.bytes.length
+      this.held += piece.bytes.length
+      if (this.held > JOINING_MAX_BYTES) {
+        this.deps.measure('input_refused_busy')
+        this.refuse(connId, joining.parts[0])
+        this.letGo(joining)
+      }
     }
-    frame.parts?.push(piece.bytes)
-    if (++frame.next < frame.pieces) return
-    const { parts } = frame
+    if (joining.next < joining.pieces) return
+    const { parts } = joining
     this.drop(connId)
     if (parts) this.forward(connId, Buffer.concat(parts))
   }
@@ -282,7 +296,29 @@ export class GuestStreams {
     const frame = this.joining.get(connId)
     if (!frame) return
     this.joining.delete(connId)
-    if (frame.parts) this.held -= frame.pieces * INPUT_PIECE_BYTES
+    this.letGo(frame)
+  }
+
+  /** What `frame` holds goes; the rest of its pieces are let go as they come. */
+  private letGo(frame: Joining): void {
+    this.held -= frame.holds
+    frame.parts = null
+    frame.holds = 0
+  }
+
+  /** Frames half-joined past the deadline go, each guest told, the oldest first: the first still in time ends the look.
+   *  Looked at as each piece comes, so no timer runs. A piece of such a frame that still comes is out of turn. */
+  private expire(): void {
+    const now = Date.now()
+    for (const [connId, frame] of this.joining) {
+      if (now - frame.at < JOINING_DEADLINE_MS) return
+      // A frame refused or cut off holds nothing, and its guest was told, or its stream is gone.
+      if (frame.parts) {
+        this.deps.measure('input_refused_late')
+        this.refuse(connId, frame.parts[0])
+      }
+      this.drop(connId)
+    }
   }
 
   private guestOf(connId: string): Guest {
@@ -369,8 +405,7 @@ export class GuestStreams {
     this.guests.clear()
     // A half-joined frame has no stream left to go to. What it held goes now, and the rest of its pieces, still on their
     // way, are let go as they come: they are no guest's fault.
-    for (const frame of this.joining.values()) frame.parts = null
-    this.held = 0
+    for (const frame of this.joining.values()) this.letGo(frame)
   }
 
   private output(bytes: Uint8Array): void {
