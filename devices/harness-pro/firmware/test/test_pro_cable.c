@@ -302,7 +302,7 @@ void fw_confirm_session_down(void) { confirm_downs++; confirm_since = 0; }
 // fw_confirm_due's session half: a cable session up for 30 s without a break.
 static bool session_30s(uint32_t now_ms) { return confirm_since && now_ms - confirm_since >= 30000; }
 
-// ---- the log: ESP_LOGI lines of the cable objects (run.sh builds them with HOST_ESP_LOG_HOOK) ----
+// ---- the log: the cable objects' ESP_LOGI lines, and their ESP_LOGW lines marked "W: " (run.sh: HOST_ESP_LOG_HOOK) ----
 #define LOG_LINES 8
 static char log_ring[LOG_LINES][96];
 static int log_count;
@@ -2458,14 +2458,14 @@ static void needs_row_app_optional(void)
     free(app16); free(app15); free(with); free(without); free(num); free(longer); free(limit);
 }
 
-// The guard's refusal line (`frame refused by the guard: <recents|clock|other> · <reason> · <n> B`) since log_clear:
+// The guard's refusal line (`W: frame refused by the guard: <recents|clock|other> · <reason> · <n> B`) since log_clear:
 // the last one, NULL with none.
 static const char *guard_line(void)
 {
     CHECK(log_count <= LOG_LINES);
     const char *last = NULL;
     for (int i = 0; i < log_count; i++)
-        if (!strncmp(log_ring[i], "frame refused by the guard: ", 28)) last = log_ring[i];
+        if (!strncmp(log_ring[i], "W: frame refused by the guard: ", 31)) last = log_ring[i];
     return last;
 }
 // The frame's type and the guard's reason, never what the frame says: a name or an id in it is not in the line.
@@ -2475,7 +2475,7 @@ static void guard_refusal_names_recents_and_tokens(void)
     CHECK(asprintf(&recents, "{\"t\":\"recents\",\"items\":[%s0]}", zeros) > 0);   // 600 numbers: over 512 tokens
     log_clear();
     feed(recents);
-    CHECK(asprintf(&line, "frame refused by the guard: recents \u00b7 tokens \u00b7 %zu B", strlen(recents)) > 0);
+    CHECK(asprintf(&line, "W: frame refused by the guard: recents \u00b7 tokens \u00b7 %zu B", strlen(recents)) > 0);
     CHECK(guard_line() && !strcmp(guard_line(), line));
     free(line); free(recents);
 
@@ -2495,7 +2495,7 @@ static void guard_refusal_names_recents_and_tokens(void)
         CHECK(asprintf(&frame, cases[i].frame, deep) > 0);
         log_clear();
         feed(frame);
-        CHECK(asprintf(&line, "frame refused by the guard: %s \u00b7 %zu B", cases[i].want, strlen(frame)) > 0);
+        CHECK(asprintf(&line, "W: frame refused by the guard: %s \u00b7 %zu B", cases[i].want, strlen(frame)) > 0);
         const char *got = guard_line();
         CHECK(got && !strcmp(got, line));
         CHECK(got && !strstr(got, "ecret") && !strstr(got, "agent") && !strstr(got, "Name"));
@@ -2507,7 +2507,7 @@ static void guard_refusal_names_recents_and_tokens(void)
     memcpy(big, "{\"t\":\"recents\"}", 16);
     log_clear();
     pro_cable_on_frame(CABLE_FRAME_VERSION, CABLE_TYPE_JSON, (const uint8_t *)big, CABLE_JSON_MAX, NULL);
-    CHECK(asprintf(&line, "frame refused by the guard: recents \u00b7 size \u00b7 %d B", (int)CABLE_JSON_MAX) > 0);
+    CHECK(asprintf(&line, "W: frame refused by the guard: recents \u00b7 size \u00b7 %d B", (int)CABLE_JSON_MAX) > 0);
     CHECK(guard_line() && !strcmp(guard_line(), line));
     free(line); free(big); free(zeros); free(deep);
 }
