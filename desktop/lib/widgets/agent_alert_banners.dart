@@ -53,36 +53,39 @@ class AgentAlertBanners extends StatelessWidget {
     return Positioned(
       top: 12,
       right: 12,
+      // One builder for each, not a `Listenable.merge`: a merge made in build
+      // is a new one every build, and its builder let go of both and
+      // listened again each time.
       child: ListenableBuilder(
-        listenable: Listenable.merge([
-          notifier.agentAlerts,
-          TerminalPanel.bandsOnScreen,
-        ]),
-        builder: (context, _) {
-          final alerts = notifier.agentAlerts.alerts;
-          final footer = TerminalPanel.bandsOnScreen.value > 0
-              ? null
-              : this.footer;
-          if (alerts.isEmpty && footer == null) return const SizedBox.shrink();
-          return Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              for (final alert in alerts)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: _Banner(alert: alert, notifier: notifier),
-                ),
-              if (footer case final footer?)
-                Padding(
-                  padding: EdgeInsets.only(
-                    top: alerts.isEmpty ? footerDrop : 0,
+        listenable: notifier.agentAlerts,
+        builder: (context, _) => ValueListenableBuilder<int>(
+          valueListenable: TerminalPanel.bandsOnScreen,
+          builder: (context, bands, _) {
+            final alerts = notifier.agentAlerts.alerts;
+            final footer = bands > 0 ? null : this.footer;
+            if (alerts.isEmpty && footer == null) {
+              return const SizedBox.shrink();
+            }
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                for (final alert in alerts)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: _Banner(alert: alert, notifier: notifier),
                   ),
-                  child: footer,
-                ),
-            ],
-          );
-        },
+                if (footer case final footer?)
+                  Padding(
+                    padding: EdgeInsets.only(
+                      top: alerts.isEmpty ? footerDrop : 0,
+                    ),
+                    child: footer,
+                  ),
+              ],
+            );
+          },
+        ),
       ),
     );
   }
