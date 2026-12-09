@@ -8,6 +8,7 @@
 import test, { after, before, beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
+import { createServer as createNetServer } from 'node:net'
 import { createRequire } from 'node:module'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
@@ -29,6 +30,7 @@ const MACHINE = 'm-e2e'
 
 const made = []
 const servers = []
+const mutes = []
 
 function scratch(prefix) {
   const dir = mkdtempSync(prefix)
@@ -127,6 +129,17 @@ async function fakeHarnessd(b, { credential }) {
   return { port, tcpHeard: () => heard }
 }
 
+/** A harnessd on `b`'s socket that takes each connection and never answers on it: what it took is `taken`. */
+async function muteHarnessd(b) {
+  const taken = []
+  const server = createNetServer((socket) => { taken.push(socket) })
+  const socketFile = join(b.dataDir, `daemon-${b.state.ports.daemon}.sock`)
+  await new Promise((resolveListen) => server.listen(socketFile, resolveListen))
+  chmodSync(socketFile, 0o600)
+  mutes.push({ server, taken })
+  return { taken }
+}
+
 let b
 let fake
 
@@ -147,6 +160,11 @@ after(async () => {
       server.closeAllConnections()
       await new Promise((resolveClose) => server.close(resolveClose))
     }
+  }
+  // Closed here, not in its test: a request still waiting on one (no bound on it) would keep the run from ending.
+  for (const { server, taken } of mutes) {
+    for (const socket of taken) socket.destroy()
+    await new Promise((resolveClose) => server.close(resolveClose))
   }
   for (const dir of made) rmSync(dir, { recursive: true, force: true })
 })
@@ -236,6 +254,19 @@ test('a data folder too long for its socket fails http(), connect() and until at
   await assert.rejects(http(long, 'GET', '/api/status'), refused)
   await assert.rejects(connect(long), refused)
   await assert.rejects(until('harnessd ready', () => http(long, 'GET', '/api/status'), 60_000), refused)
+  assert.equal(fake.tcpHeard(), heard)
+})
+
+test('a harnessd that takes the connection and never answers fails http() within 15 s, naming the request', { timeout: 30_000 }, async () => {
+  const heard = fake.tcpHeard()
+  const c = box()
+  c.state.ports.daemon = fake.port
+  const mute = await muteHarnessd(c)
+  const started = performance.now()
+  await assert.rejects(http(c.state, 'GET', '/api/status'), { message: 'harnessd did not answer GET /api/status within 15 s' })
+  const took = performance.now() - started
+  assert.ok(took >= 14_000 && took < 20_000, `rejected after ${Math.round(took)} ms`)
+  assert.equal(mute.taken.length, 1)
   assert.equal(fake.tcpHeard(), heard)
 })
 
