@@ -1,5 +1,5 @@
 /** Bounded native evidence. An unfinished lookup cannot prove that a conversation is unique. */
-import { constants, type Dirent, type Stats } from 'node:fs'
+import { constants, opendirSync, type Dir, type Dirent, type Stats } from 'node:fs'
 import { open, opendir } from 'node:fs/promises'
 
 export class IdentityReadUnavailable extends Error {
@@ -181,6 +181,52 @@ export async function* identityEntries(path: string, budget: { remaining: number
     throw new IdentityReadUnavailable('a session directory could not be read completely')
   }
 }
+
+/** A folder's stat cannot prove no entry was added (#4924): on Windows its size is 0 and its times move per ~15.6 ms
+ *  tick, and #4919's probe missed 494 of 500 additions. So the proof lists it again and compares names, as a set. */
+function sameNames(names: readonly string[]) {
+  const expected = new Set(names), seen = new Set<string>()
+  return {
+    // An entry outside the listing, or one read twice, is a change, so a folder that keeps filling is read for at
+    // most one entry past the listing.
+    take: (name: string) => expected.has(name) && !seen.has(name) && !!seen.add(name),
+    whole: () => seen.size === expected.size,
+  }
+}
+
+/** True only when `path` now lists exactly `names`; a missing folder lists as empty. It draws on no lookup budget,
+ *  so a large unchanged folder is proven without reaching the lookup's entry limit. */
+export async function sameListing(path: string, names: readonly string[]): Promise<boolean> {
+  const check = sameNames(names)
+  try {
+    // A budget of its own that never runs out first: the open, the listing and the one entry past it.
+    for await (const entry of identityEntries(path, { remaining: names.length + 2 })) {
+      if (!check.take(entry.name)) return false
+    }
+    return check.whole()
+  } catch { return false } // unreadable, or not closed: the caller throws its own reason
+}
+
+export function sameListingSync(path: string, names: readonly string[]): boolean {
+  const check = sameNames(names)
+  let directory: Dir
+  try { directory = opendirSync(path, { bufferSize: 32 }) }
+  catch (error) { return (error as NodeJS.ErrnoException).code === 'ENOENT' && check.whole() }
+  let same: boolean
+  try {
+    let entry = directory.readSync()
+    while (entry && check.take(entry.name)) entry = directory.readSync()
+    same = !entry && check.whole()
+  } catch { same = false }
+  try { directory.closeSync() } catch { return false }
+  return same
+}
+
+/** A cache keeps a folder's listing only when the folder's mtime is this far before the listing began: a Windows
+ *  tick (15.6 ms), Linux's coarse clock and FAT's 2 s mtime all fall inside it (#4924). */
+export const RACY_WINDOW_MS = 2_000
+/** A folder time ahead of the clock (skew on a network drive) is never outside the window. */
+export const outsideRacyWindow = (mtimeMs: number, listedAt: number): boolean => listedAt - mtimeMs >= RACY_WINDOW_MS
 
 /** Small whole-file identity, never a prefix that could omit a conflicting field. */
 export async function identityFile(path: string, maxBytes = 64 * 1024): Promise<string> {

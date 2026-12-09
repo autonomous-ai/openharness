@@ -46,6 +46,18 @@ describe.each([
       })
     },
     deny(): void { vi.mocked(fsp.opendir).mockRejectedValueOnce(denied()) },
+    fail(step: 'read' | 'close'): void {
+      vi.mocked(fsp.opendir).mockImplementationOnce(async (...args) => {
+        const handle = await actualPromises.opendir(...args)
+        Object.assign(handle, {
+          async *[Symbol.asyncIterator]() {
+            try { if (step === 'read') throw denied(); yield* [] }
+            finally { await handle.close(); if (step === 'close') throw new Error('fixture: close failed') }
+          },
+        })
+        return handle
+      })
+    },
   },
   {
     name: 'sameListingSync',
@@ -59,8 +71,17 @@ describe.each([
       })
     },
     deny(): void { vi.mocked(fs.opendirSync).mockImplementationOnce(() => { throw denied() }) },
+    fail(step: 'read' | 'close'): void {
+      vi.mocked(fs.opendirSync).mockImplementationOnce((...args) => {
+        const dir = actual.opendirSync(...args)
+        const close = dir.closeSync.bind(dir)
+        if (step === 'read') vi.spyOn(dir, 'readSync').mockImplementation(() => { throw denied() })
+        else vi.spyOn(dir, 'closeSync').mockImplementation(() => { close(); throw new Error('fixture: close failed') })
+        return dir
+      })
+    },
   },
-])('$name', ({ same, endless, deny }) => {
+])('$name', ({ same, endless, deny, fail }) => {
   it('is true for the same names in another order', async () => {
     expect(await same(root, ['c', 'a', 'b'])).toBe(true)
   })
@@ -84,6 +105,10 @@ describe.each([
     expect(await same(missing, [])).toBe(true)
     expect(await same(missing, ['a'])).toBe(false)
     deny()
+    expect(await same(root, ['a', 'b', 'c'])).toBe(false)
+    fail('read')
+    expect(await same(root, ['a', 'b', 'c'])).toBe(false)
+    fail('close')
     expect(await same(root, ['a', 'b', 'c'])).toBe(false)
   })
 })
