@@ -43,8 +43,9 @@ its answer onto today's refusals; macOS and Linux keep today's read.
   `ptyHostBinary({ env: {}, runtimeDir: harnessPath('runtime', <the account's home from the user database>) })`, never
   `HARNESS_PTY_BIN`.
 - Fail closed: exit 2, a missing binary, a timeout, any other exit or output that does not parse refuse
-  `FILE_READER_OLD`: "This computer's terminal host is too old to read files for harness send. Update Harness, then
-  send again." Nothing is sent. No fallback to a Node read on Windows.
+  `FILE_READER_OLD`: "This computer's terminal host could not read the file for harness send (<cause>). Update
+  Harness, then send again.", the cause `exit 2`, `timed out`, `not found` or `bad answer` (the leader, final review).
+  Nothing is sent. No fallback to a Node read on Windows.
 - Kept codes and copy: `FILE_NOT_IN_TMP`, `NOT_A_FILE`, `FILE_UNREADABLE`, `TEXT_FILE`, `FILE_TOO_LARGE`.
 - No new binary, addon, crate or language; no op of the running host. `windows-sys` 0.59 gains
   `Win32_System_Environment` only.
