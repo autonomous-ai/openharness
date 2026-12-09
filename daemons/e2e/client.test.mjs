@@ -1,19 +1,29 @@
 // node --test daemons/e2e/client.test.mjs
 //
 // client.mjs against a fake harnessd that answers as cli/src/hookServer.ts and cli/src/localWsServer.ts do since
-// audit H1 (#4996): on its loopback TCP port every request without the local credential gets 401
-// LOCAL_CREDENTIAL_REQUIRED, the /api/local-ws upgrade is let in only with the right X-Harness-Local, and a window let
-// in there is refused daemon keys with LOCAL_SOCKET_REQUIRED.
+// audit H1 (#4996): on its loopback TCP port the cut-down status, and every other request without the local credential
+// gets 401 LOCAL_CREDENTIAL_REQUIRED, the /api/local-ws upgrade is let in only with the right X-Harness-Local, and a
+// window let in there is refused daemon keys with LOCAL_SOCKET_REQUIRED. Over its Unix socket, as #5008's
+// cli/src/testing/localDaemon.spec.ts builds its daemon, it answers in full and takes daemon keys.
 import test, { after, before, beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { createRequire } from 'node:module'
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
 import { randomBytes } from 'node:crypto'
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { connect, REPO } from './client.mjs'
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { connect, http, REPO, until } from './client.mjs'
 
 const { WebSocketServer } = createRequire(join(REPO, 'cli', 'package.json'))('ws')
+
+const HERE = dirname(fileURLToPath(import.meta.url))
+
+// A developer's shell may name a data folder: the first http() sets it to the fake's, as the suite sets it to the
+// sandbox's.
+delete process.env.ADAPTER_DATA_DIR
 
 const MACHINE = 'm-e2e'
 
@@ -51,36 +61,69 @@ function refuse(socket, status, text) {
   socket.end(`HTTP/1.1 ${status} ${text}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`)
 }
 
-/** harnessd's loopback TCP port as the daemon answers a caller since audit H1; [credential] is its hook-credential. */
+function json(res, status, body) {
+  res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body))
+}
+
+/** A window: its machine_select is taken for MACHINE alone, and its requests get daemon keys only [overSocket]. */
+function window(ws, overSocket) {
+  ws.on('message', (data) => {
+    const frame = JSON.parse(data.toString())
+    if (frame.type === 'machine_select') {
+      if (frame.payload?.machineId === MACHINE) ws.send(JSON.stringify({ type: 'connected', payload: {} }))
+      return
+    }
+    const requestId = frame.payload?.requestId
+    if (!requestId) return
+    const payload = overSocket ? { requestId, ok: true } : { requestId, ok: false, error: 'LOCAL_SOCKET_REQUIRED' }
+    ws.send(JSON.stringify({ type: `${frame.type}_result`, payload }))
+  })
+}
+
+/** harnessd as it answers a caller since audit H1: on its loopback TCP port, where [credential] is its hook-credential,
+ *  and on its Unix socket in `b.dataDir`, named for that port. */
 async function fakeHarnessd(b, { credential }) {
   let heard = 0
   const wss = new WebSocketServer({ noServer: true })
-  wss.on('connection', (ws) => {
-    ws.on('message', (data) => {
-      const frame = JSON.parse(data.toString())
-      if (frame.type === 'machine_select') {
-        if (frame.payload?.machineId === MACHINE) ws.send(JSON.stringify({ type: 'connected', payload: {} }))
-        return
-      }
-      const requestId = frame.payload?.requestId
-      if (requestId) ws.send(JSON.stringify({ type: `${frame.type}_result`, payload: { requestId, ok: false, error: 'LOCAL_SOCKET_REQUIRED' } }))
-    })
-  })
   const tcp = createServer((req, res) => {
     heard += 1
-    res.writeHead(401, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'LOCAL_CREDENTIAL_REQUIRED' }))
+    req.resume()
+    if (req.method === 'GET' && req.url === '/api/status') json(res, 200, { credentialRequired: true })
+    else json(res, 401, { error: 'LOCAL_CREDENTIAL_REQUIRED' })
   })
   tcp.on('upgrade', (req, socket, head) => {
     heard += 1
     if (req.url !== '/api/local-ws') return refuse(socket, 404, 'Not Found')
     if (req.headers.origin) return refuse(socket, 403, 'Forbidden')
     if (req.headers['x-harness-local'] !== credential) return refuse(socket, 401, 'Unauthorized')
-    wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req))
+    wss.handleUpgrade(req, socket, head, (ws) => window(ws, false))
   })
   await new Promise((resolveListen) => tcp.listen(0, '127.0.0.1', resolveListen))
-  servers.push({ wss, tcp })
   const port = tcp.address().port
   b.state.ports.daemon = port
+
+  const unix = createServer((req, res) => {
+    const chunks = []
+    req.on('data', (chunk) => chunks.push(chunk))
+    req.on('end', () => {
+      if (req.method !== 'GET' && req.method !== 'HEAD' && req.headers['x-adapter-local'] !== '1') json(res, 403, { error: 'FORBIDDEN' })
+      else if (req.method === 'GET' && req.url === '/api/status') json(res, 200, { machineId: MACHINE, discoveryReady: true, daemons: { on: true, server: 'on', killed: false } })
+      else if (req.method === 'GET' && req.url === '/api/none') res.writeHead(204).end()
+      else if (req.method === 'POST' && req.url === '/api/zoo/ops') {
+        json(res, 200, { local: req.headers['x-adapter-local'], type: req.headers['content-type'], got: JSON.parse(Buffer.concat(chunks).toString('utf8')) })
+      } else json(res, 404, { error: 'NOT_FOUND' })
+    })
+  })
+  unix.on('upgrade', (req, socket, head) => {
+    if (req.url !== '/api/local-ws') return refuse(socket, 404, 'Not Found')
+    wss.handleUpgrade(req, socket, head, (ws) => window(ws, true))
+  })
+  // A client may go before its answer is written: an EPIPE on the server's end, which nobody needs here.
+  for (const server of [tcp, unix]) server.on('connection', (socket) => { socket.on('error', () => {}) })
+  const socketFile = join(b.dataDir, `daemon-${port}.sock`)
+  await new Promise((resolveListen) => unix.listen(socketFile, resolveListen))
+  chmodSync(socketFile, 0o600)
+  servers.push({ wss, listeners: [tcp, unix] })
   return { port, tcpHeard: () => heard }
 }
 
@@ -97,11 +140,13 @@ beforeEach(() => {
 })
 
 after(async () => {
-  for (const { wss, tcp } of servers) {
+  for (const { wss, listeners } of servers) {
     for (const ws of wss.clients) ws.terminate()
     wss.close()
-    tcp.closeAllConnections()
-    await new Promise((resolveClose) => tcp.close(resolveClose))
+    for (const server of listeners) {
+      server.closeAllConnections()
+      await new Promise((resolveClose) => server.close(resolveClose))
+    }
   }
   for (const dir of made) rmSync(dir, { recursive: true, force: true })
 })
@@ -147,4 +192,82 @@ test('a credential the daemon refuses stays out of the error', async () => {
   const err = await connect(d.state, { transport: 'tcp', machine: MACHINE }).then(() => null, (e) => e)
   assert.ok(err)
   assert.ok(!err.message.includes(d.credential) && !String(err.stack).includes(d.credential))
+})
+
+test('http() reads harnessd\'s whole status over its socket', async () => {
+  const heard = fake.tcpHeard()
+  const r = await http(b.state, 'GET', '/api/status')
+  assert.equal(r.status, 200)
+  assert.equal(r.body.machineId, MACHINE)
+  assert.equal(r.body.discoveryReady, true)
+  assert.equal(fake.tcpHeard(), heard)
+})
+
+test('a POST over the socket is taken, with x-adapter-local and its JSON body', async () => {
+  const heard = fake.tcpHeard()
+  const ops = [{ op: 'zoo.habit', key: 'turn' }]
+  assert.deepEqual(await http(b.state, 'POST', '/api/zoo/ops', { ops }),
+    { status: 200, body: { local: '1', type: 'application/json', got: { ops } } })
+  assert.equal(fake.tcpHeard(), heard)
+})
+
+test('an answer with no body reads as null', async () => {
+  const heard = fake.tcpHeard()
+  assert.deepEqual(await http(b.state, 'GET', '/api/none'), { status: 204, body: null })
+  assert.equal(fake.tcpHeard(), heard)
+})
+
+test('until on the status ends as soon as harnessd is ready', async () => {
+  const heard = fake.tcpHeard()
+  assert.equal(await until('harnessd ready', async () => (await http(b.state, 'GET', '/api/status')).body?.discoveryReady === true, 2_000), true)
+  assert.equal(fake.tcpHeard(), heard)
+})
+
+test('a data folder too long for its socket fails http(), connect() and until at once, naming it', { timeout: 10_000 }, async () => {
+  const heard = fake.tcpHeard()
+  const long = { ...b.state, dataLink: join(b.dir, 'x'.repeat(80)) }
+  const refused = { name: 'LocalDaemonRefused', message: new RegExp(`^The data folder ${RegExp.escape(join(long.dataLink, 'data'))} is too long to hold the daemon's socket`) }
+  await assert.rejects(http(long, 'GET', '/api/status'), refused)
+  await assert.rejects(connect(long), refused)
+  await assert.rejects(until('harnessd ready', () => http(long, 'GET', '/api/status'), 60_000), refused)
+  assert.equal(fake.tcpHeard(), heard)
+})
+
+test('a socket not there yet, or one nobody answers on, keeps until waiting, and its timeout says why', async () => {
+  const heard = fake.tcpHeard()
+  // No socket in its data folder, and the fake's TCP port right there.
+  const e = box()
+  e.state.ports.daemon = fake.port
+  const wait = () => until('harnessd ready', async () => (await http(e.state, 'GET', '/api/status')).body?.discoveryReady, 300, 50)
+  await assert.rejects(wait(), { message: 'timed out: harnessd ready (fetch failed)' })
+  // A file left behind, nobody listening on it.
+  writeFileSync(join(e.dataDir, `daemon-${fake.port}.sock`), '')
+  await assert.rejects(wait(), { message: 'timed out: harnessd ready (fetch failed)' })
+  assert.equal(fake.tcpHeard(), heard)
+})
+
+test('the default connect() opens over the socket, selects harnessd\'s machine and is answered there', async () => {
+  const heard = fake.tcpHeard()
+  const win = await connect(b.state)
+  assert.equal(win.machineId, MACHINE)
+  assert.equal((await win.request('daemon_act', { id: 'need:x', choice: 'y' })).ok, true)
+  await win.close()
+  assert.equal(fake.tcpHeard(), heard)
+})
+
+test('a process whose ADAPTER_DATA_DIR names another folder is refused at once, before the helper loads', async () => {
+  // A child, so this process's own first load is not the one refused; not spawnSync, so the fake goes on answering.
+  const heard = fake.tcpHeard()
+  const other = join(b.dir, 'elsewhere')
+  const child = spawn(process.execPath, ['--input-type=module', '-e',
+    `import { http, until } from ${JSON.stringify(pathToFileURL(join(HERE, 'client.mjs')).href)}
+     await until('harnessd ready', () => http(${JSON.stringify(b.state)}, 'GET', '/api/status'), 60_000)
+       .then(() => console.log('reached'), (e) => { console.log(e.message); process.exitCode = 3 })`],
+  { env: { ...process.env, ADAPTER_DATA_DIR: other }, stdio: ['ignore', 'pipe', 'inherit'], timeout: 20_000 })
+  let stdout = ''
+  child.stdout.on('data', (chunk) => { stdout += chunk })
+  const [code] = await once(child, 'close')
+  assert.equal(stdout.trim(), `ADAPTER_DATA_DIR names ${other}, not this sandbox's data folder ${b.dataDir}. Unset it: the suite sets it to the sandbox's.`)
+  assert.equal(code, 3)
+  assert.equal(fake.tcpHeard(), heard)
 })
