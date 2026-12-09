@@ -14338,6 +14338,17 @@ describe('the recents frame (docs/plans/2026-12-09-pro-inbox-mode-plan.md, Task 
     expect(frames(port)).toHaveLength(1)
   })
 
+  // Its RAM held them: a Pro that rebooted with its port open greets as a keepalive, then asks for its list as every
+  // session it starts does (pro_cable.c).
+  it('a Pro that rebooted with its port open gets it again when it asks for its list', async () => {
+    const { port, state } = await greeted()
+    port.sent.length = 0
+    port.say(HELLO)
+    port.say({ t: 'agents.list' })
+    await settled()
+    expect(frames(port).map((m) => m.items)).toEqual([state.items])
+  })
+
   it("a P4 board's recents frame carries seq", async () => {
     const pro = await greeted()
     expect(typeof JSON.parse(written(pro.port)[0]).seq).toBe('number')
@@ -14440,5 +14451,28 @@ describe('the clock frame (docs/plans/2026-12-09-pro-inbox-mode-plan.md, Task A3
     expect(lines).toContain('cable: clock · offset')
     await tick()
     expect(frames(port)).toHaveLength(1)
+  })
+
+  // Its RAM held the time: a Pro that rebooted with its port open greets as a keepalive, then asks for its list as every
+  // session it starts does (pro_cable.c).
+  it('a Pro that rebooted with its port open gets it again when it asks for its list', async () => {
+    const { port, lines } = await greeted()
+    port.sent.length = 0
+    lines.length = 0
+    port.say(HELLO)
+    port.say({ t: 'agents.list' })
+    await settled()
+    expect(frames(port)).toEqual([{ t: 'clock', epochS: 1_700_000_000, offsetMin: 60, h24: true }])
+    expect(lines).toContain('cable: clock · session')
+  })
+
+  // A lost frame may have been the clock: with the first one lost, the Pro would show no time for ten minutes.
+  it('a resync sends it again', async () => {
+    const { port, lines } = await greeted()
+    port.sent.length = 0
+    port.say({ t: 'resync' })
+    await settled()
+    expect(frames(port)).toEqual([{ t: 'clock', epochS: 1_700_000_000, offsetMin: 60, h24: true }])
+    expect(lines).toContain('cable: clock · resync')
   })
 })
