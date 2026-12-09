@@ -121,7 +121,7 @@ describe('account-bound harness invitations', () => {
     expect(response.json().data.machines).toEqual([{
       machineId: 'm1', name: 'Design studio', authMode: 'remote', status: 'running', shared: true, ownerName: 'D',
       shares: [{ id: 'ken-grant', agentId: 'agent-1', name: 'My harness', engine: 'codex',
-        ownerPublicKey: input().ownerPublicKey, expiresAt: expect.any(String) }],
+        ownerPublicKey: input().ownerPublicKey, expiresAt: expect.any(String), permission: 'read' }],
     }])
     expect(mocks.prisma.harnessShare.findMany).toHaveBeenCalledWith({ where: {
       recipientEmail: 'ken@example.com', autonomousEnv: 'prod', revokedAt: null, expiresAt: { gt: expect.any(Date) },
@@ -168,6 +168,54 @@ describe('account-bound harness invitations', () => {
     mocks.prisma.harnessShare.findUnique.mockResolvedValue({ ...saved, revokedAt: new Date() })
     await put(input(), id)
     expect(mocks.changed).toHaveBeenCalledTimes(3)
+  })
+  // #5035: a write invitation lets its recipient type into the owner's harness. The owner's daemon sends `permission` only
+  // for write, so a switch back to read is a PUT without it, and must clear what the row says.
+  it('stores a write permission and clears it on a PUT without one', async () => {
+    const id = randomUUID()
+    expect((await put({ ...input(), permission: 'write' }, id)).statusCode).toBe(200)
+    expect(mocks.prisma.harnessShare.upsert).toHaveBeenLastCalledWith({ where: { id },
+      create: expect.objectContaining({ id, permission: 'write' }), update: expect.objectContaining({ permission: 'write' }) })
+    expect((await put(input(), id)).statusCode).toBe(200)
+    expect(mocks.prisma.harnessShare.upsert).toHaveBeenLastCalledWith({ where: { id },
+      create: expect.objectContaining({ id, permission: null }), update: expect.objectContaining({ permission: null }) })
+  })
+  it('refuses an unknown permission', async () => {
+    for (const permission of ['read', 'write']) expect((await put({ ...input(), permission })).statusCode).toBe(200)
+    expect(mocks.prisma.harnessShare.upsert).toHaveBeenCalledTimes(2)
+    for (const permission of ['admin', 'WRITE', '', null, true]) expect((await put({ ...input(), permission })).statusCode).toBe(400)
+    expect(mocks.prisma.harnessShare.upsert).toHaveBeenCalledTimes(2)
+  })
+  // The observer relay checks the share again when told it changed (observerWs.ts): a switch to read must reach it at once,
+  // or a guest keeps typing until the next minute's check.
+  it('tells the recipient when only the permission changes', async () => {
+    const id = randomUUID()
+    const saved = { id, ...input(), ownerId: 'owner', autonomousEnv: 'prod', revokedAt: null, permission: null,
+      expiresAt: new Date(input().expiresAt) }
+    mocks.prisma.user.findUnique.mockResolvedValue({ id: 'ken' })
+    mocks.prisma.harnessShare.findUnique.mockResolvedValue(saved)
+    expect((await put({ ...input(), permission: 'write' }, id)).statusCode).toBe(200)
+    expect(mocks.changed.mock.calls).toEqual([[id]])
+    expect(mocks.listChanged).toHaveBeenCalledWith('ken', { reason: 'harness_shares' })
+    // A renewal of a write invitation moves only its expiry, and an explicit read on a read one changes nothing it sees.
+    mocks.prisma.harnessShare.findUnique.mockResolvedValue({ ...saved, permission: 'write' })
+    await put({ ...input(), permission: 'write', expiresAt: new Date(Date.now() + 31 * 86400_000).toISOString() }, id)
+    mocks.prisma.harnessShare.findUnique.mockResolvedValue(saved)
+    await put({ ...input(), permission: 'read' }, id)
+    expect(mocks.changed).toHaveBeenCalledTimes(1)
+    // Back to read: told again.
+    mocks.prisma.harnessShare.findUnique.mockResolvedValue({ ...saved, permission: 'write' })
+    await put(input(), id)
+    expect(mocks.changed.mock.calls).toEqual([[id], [id]])
+  })
+  it('lists each share’s permission', async () => {
+    mocks.auth.mockResolvedValue(ken)
+    const row = (id: string, agentId: string, permission?: string | null) => ({ id, ...input(), agentId, ownerId: owner.sub,
+      expiresAt: new Date(input().expiresAt), ...(permission === undefined ? {} : { permission }) })
+    // A row saved before the field existed has none.
+    mocks.prisma.harnessShare.findMany.mockResolvedValue([row('w', 'agent-1', 'write'), row('r', 'agent-2', null), row('old', 'agent-3')])
+    const listed = (await app.inject({ method: 'GET', url: '/api/harness-shares', headers: auth })).json().data.machines[0].shares
+    expect(listed.map((s: { id: string; permission: string }) => [s.id, s.permission])).toEqual([['w', 'write'], ['r', 'read'], ['old', 'read']])
   })
   it('tells the invited account that its list changed, so its apps need not poll for invitations', async () => {
     const info = vi.spyOn(logger, 'info').mockImplementation(() => logger)
