@@ -11,7 +11,7 @@
  */
 import { spawnSync } from 'node:child_process'
 import { dirname } from 'node:path'
-import { installedPtyHost } from '../ptyHost/launch.js'
+import { installedPtyHost } from './installedHost.js'
 
 export const HOST_READ_TIMEOUT_MS = 10_000
 /** Room for the header line, `{"size":<up to 20 digits>}\n`. */

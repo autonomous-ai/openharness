@@ -20,8 +20,8 @@ import { userInfo } from 'node:os'
 import { basename, join, win32 } from 'node:path'
 import { harnessPath } from '../config/harnessHome.js'
 import type { ProcessRow } from './processTable.js'
-import { installedPtyHost } from './ptyHost/launch.js'
 import { managedTmuxPath, tmuxInstallDirectories } from './tmuxOnPath.js'
+import { installedPtyHost } from './windows/installedHost.js'
 import { windowsProcessRows } from './windows/processTable.js'
 
 export interface Process { pid: number; command: string }

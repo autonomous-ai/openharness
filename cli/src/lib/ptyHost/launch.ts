@@ -6,11 +6,9 @@
 import { execFile, execFileSync, spawn } from 'node:child_process'
 import { accessSync, constants, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import net from 'node:net'
-import { userInfo } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { env } from '../../config/env.js'
-import { harnessPath } from '../../config/harnessHome.js'
 import { errorKind } from '../log.js'
 import { scrubTerminalContext } from '../terminalEnvironment.js'
 import { PtyHostClient, type PtyHostDiscovery } from './client.js'
@@ -112,15 +110,6 @@ export function ptyHostBinary(options: PtyHostBinaryOptions = {}): string | null
   }
   const beside = path.join(options.besideDir ?? path.dirname(fileURLToPath(import.meta.url)), 'pty', BINARY)
   return runnable(beside) ? beside : null
-}
-
-/**
- * This account's installed host, the one `harness send` and callerPane.ts run; never one the command's environment
- * names. The home is the user database's, not `HOME`, and `HARNESS_PTY_BIN` is not read: a host the command chose could
- * answer with any bytes it likes.
- */
-export function installedPtyHost(runtimeDir: string = harnessPath('runtime', userInfo().homedir)): string | null {
-  return ptyHostBinary({ env: {}, runtimeDir })
 }
 
 /** `<home>/run/<instance's discovery file>`, or null for anything that is not an instance. */
