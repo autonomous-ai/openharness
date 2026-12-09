@@ -196,7 +196,7 @@ function sameNames(names: readonly string[]) {
 
 /** True only when `path` now lists exactly `names`; a missing folder lists as empty. It draws on no lookup budget,
  *  so a large unchanged folder is proven without reaching the lookup's entry limit. */
-export async function sameListing(path: string, names: readonly string[]): Promise<boolean> {
+async function sameListing(path: string, names: readonly string[]): Promise<boolean> {
   const check = sameNames(names)
   try {
     // A budget of its own that never runs out first: the open, the listing and the one entry past it.
@@ -207,7 +207,7 @@ export async function sameListing(path: string, names: readonly string[]): Promi
   } catch { return false } // unreadable, or not closed: the caller throws its own reason
 }
 
-export function sameListingSync(path: string, names: readonly string[]): boolean {
+function sameListingSync(path: string, names: readonly string[]): boolean {
   const check = sameNames(names)
   let directory: Dir
   try { directory = opendirSync(path, { bufferSize: 32 }) }

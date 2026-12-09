@@ -3,7 +3,7 @@ import * as fsp from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { listingHeld, listingHeldSync, outsideRacyWindow, RACY_WINDOW_MS, sameListing, sameListingSync } from './identityScan.js'
+import { listingHeld, listingHeldSync, outsideRacyWindow, RACY_WINDOW_MS } from './identityScan.js'
 
 vi.mock('node:fs', async original => {
   const actual = await original<typeof import('node:fs')>()
@@ -29,8 +29,9 @@ const denied = () => Object.assign(new Error('fixture: permission denied'), { co
 
 describe.each([
   {
-    name: 'sameListing',
-    same: (path: string, names: readonly string[]) => sameListing(path, names),
+    name: 'listingHeld, a folder changed just now',
+    // A folder time equal to the stamp's is inside the racy window, so the folder is listed again.
+    same: (path: string, names: readonly string[]) => listingHeld(path, names, Date.now(), Date.now()),
     endless(state: Endless): void {
       vi.mocked(fsp.opendir).mockImplementationOnce(async (...args) => {
         const handle = await actualPromises.opendir(...args)
@@ -60,8 +61,8 @@ describe.each([
     },
   },
   {
-    name: 'sameListingSync',
-    same: async (path: string, names: readonly string[]) => sameListingSync(path, names),
+    name: 'listingHeldSync, a folder changed just now',
+    same: async (path: string, names: readonly string[]) => listingHeldSync(path, names, Date.now(), Date.now()),
     endless(state: Endless): void {
       vi.mocked(fs.opendirSync).mockImplementationOnce((...args) => {
         const dir = actual.opendirSync(...args)
