@@ -185,12 +185,15 @@ and file and image drop take the owner's own remote path and limits, not a guest
   The image lands on the owner's clipboard and a file in the owner's `paste-drops` folder, as from the owner's own
   remote panes.
 - **Across the guest path**, whose messages are at most 64 KiB: the guest's daemon cuts each binary frame (a paste or a
-  chunk) into **pieces of at most 32 KiB** (about 58 KiB once base64 and sealed), sent in order inside `observer_input`
-  at its 60-a-second pace (about 1.9 MiB/s); `observer_input`'s inner binary carries `piece` and `pieces` (at most 16: no frame
-  is over 512 KiB). Share joins one guest's pieces, one frame at a time and in order, into the original frame,
-  and hands it to the core as the owner's tool. A piece out of order, over its size, or past the kind's limit drops
-  that guest's frame; Share holds at most one frame per guest and at most 16 MiB across all guests, and refuses a new
-  frame past that until one completes. Every piece is checked against the grant on the server and in Share.
+  chunk) into **pieces of at most 32 KiB and 64 bytes**, room for the frame's header, so a 256 KiB chunk is 8 pieces
+  (at most 58,566 bytes once base64 and sealed), sent in order inside `observer_input` at its 60-a-second pace (about
+  1.9 MiB/s); `observer_input`'s inner binary carries `piece` and `pieces` (at most 16: no frame is over 512 KiB,
+  checked on its own in the guest's daemon and in Share, as 16 such pieces could carry 1 KiB more). Share joins one
+  guest's pieces, one frame at a time and in order, into the original frame, and hands it to the core as the owner's
+  tool. A piece out of order, over its size, or past the kind's limit drops that guest's frame; Share holds at most one
+  frame per guest and at most 16 MiB across all guests, counted as pieces come: a piece past that refuses its frame,
+  and a frame still half-joined 10 s after its first piece is dropped, its guest told. Every piece is checked against
+  the grant on the server and in Share.
 - **Revoke mid-upload:** Share drops the guest's half-joined frame and closes its streams first, as for any revoke; the
   core writes nothing before an upload's last byte and drops a closed stream's upload, so nothing is half-written. A
   file whose last chunk arrived before the revoke is written and not pasted, as for the owner when a pane closes then.

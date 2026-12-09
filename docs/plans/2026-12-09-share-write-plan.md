@@ -34,7 +34,7 @@ mobile).
 - Input frames: binary keystrokes/pastes (inner `{ type: 'binary', payload: { bytes } }`, bytes = base64 of
   `encodeTerminalLocal`), `terminal_resize`, `terminal_scroll`, and `terminal_open` with explicit `takeover: true`.
 - Bounds: server 64 KiB per message and 120 messages a second kept as is; a write guest's paste ≤ 512 KiB and
-  uploads at the core's limits, crossing as pieces ≤ 32 KiB (Tasks U1–U5, superseding the 32 KiB cap); client name ≤ 64; control history ≤ 100 spans per invitation, kept 30 days after its invitation ends.
+  uploads at the core's limits, crossing as pieces ≤ 32 KiB + 64 B (Tasks U1–U5, superseding the 32 KiB cap); client name ≤ 64; control history ≤ 100 spans per invitation, kept 30 days after its invitation ends.
 - History file `harness-share-control.json` in the daemon's data folder, written with `atomicWriteJson(…, 'cache')`
   (0600, atomic) and read with `readState`; no input content, no byte counts. Log lines carry no email, name or id.
 - Copy, exactly: `Can view`, `Can control`, `History`, `They type into your own <engine> login.` (engine display name:
@@ -905,7 +905,7 @@ Spec: "A guest pastes and drops files as the owner does" (leader, 2026-12-10).
 
 - [ ] **Step 1: Failing tests** `classifies uploads and pieces as input`: `terminal_chunked_upload_begin` and
   `terminal_chunked_upload_cancel` are input frames (refused for read, as every input frame); an inner `binary` with
-  `piece`/`pieces` parses when `0 ≤ piece < pieces ≤ 16` and the piece is 1 byte to 32 KiB; anything else is not
+  `piece`/`pieces` parses when `0 ≤ piece < pieces ≤ 16` and the piece is 1 byte to 32 KiB + 64 B; anything else is not
   input. Kinds 6 (image) and 7 (file) are allowed binary kinds.
 - [ ] **Step 2: Code**, then run `cd cli && npx vitest run src/sharing/input.spec.ts`.
 - [ ] **Step 3: Commit** red, then green.
@@ -916,7 +916,7 @@ Spec: "A guest pastes and drops files as the owner does" (leader, 2026-12-10).
 
 - [ ] **Step 1: Failing tests** in `relay.spec.ts`:
   - `cuts a long paste into pieces that join byte for byte`: a 200 KiB paste from a write window leaves as 7 pieces
-    of at most 32 KiB inside `observer_input`, at the relay's pace, in order; joined, they are the original frame.
+    of at most 32 KiB + 64 B inside `observer_input`, at the relay's pace, in order; joined, they are the original frame.
   - `sends an upload as the owner does`: begin, two 256 KiB chunks (each as 8 pieces), cancel pass for a write share.
   - `refuses a paste over 512 KiB with the owner's answer`.
   - `a read share still sends nothing` (paste, begin, chunk).
@@ -933,7 +933,8 @@ Spec: "A guest pastes and drops files as the owner does" (leader, 2026-12-10).
 - [ ] **Step 1: Failing tests** with the fake tool connection:
   - `joins a guest's pieces into one paste frame` (and one upload chunk, kinds 6 and 7).
   - `drops a frame whose piece comes out of order, too large or past the kind's limit`.
-  - `holds one frame per guest and at most 16 MiB across guests`.
+  - `holds one frame per guest and at most 16 MiB across guests`, counted as pieces come; a frame half-joined for
+    10 s is let go and its guest told.
   - `rebuilds begin and cancel from typed fields` (`uploadKind` image or file, `totalBytes` 1 B to 20 MiB,
     `filename` 1-255 characters, nothing else passes).
   - `a revoke between pieces drops the frame and sends only terminal_close`.
