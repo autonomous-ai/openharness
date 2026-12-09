@@ -20257,6 +20257,20 @@ class AppNotifier extends ChangeNotifier {
   /// Called from [_persistLayout]: whatever just changed, said to the desk as ops.
   void _deskQueueDiff() {
     if (!_desk.enabled) return;
+    final projection = _deskWriteProjection();
+    final ops = deskDiff(_desk.synced, projection);
+    if (ops.isEmpty) return;
+    // Optimistic: this window believes its own edit. The desk's answer (or a
+    // document from elsewhere) is applied over it, with the pending ops laid
+    // back on top until they are acknowledged.
+    _desk.synced = projection;
+    _desk.pending.addAll(ops);
+    appLog.debug('desk', 'queued ${ops.map((o) => o['op']).join(' ')}');
+    unawaited(_deskFlush());
+  }
+
+  /// [_deskProjection] as this window writes it to the desk.
+  List<DeskTab> _deskWriteProjection() {
     // A peer can prune stopped sessions while Close or a replacement is still
     // pending. Keep their local slots for history, without publishing them back
     // to the desk. The operation owns the final layout change.
@@ -20285,15 +20299,7 @@ class AppNotifier extends ChangeNotifier {
         );
       }
     }
-    final ops = deskDiff(_desk.synced, projection);
-    if (ops.isEmpty) return;
-    // Optimistic: this window believes its own edit. The desk's answer (or a
-    // document from elsewhere) is applied over it, with the pending ops laid
-    // back on top until they are acknowledged.
-    _desk.synced = projection;
-    _desk.pending.addAll(ops);
-    appLog.debug('desk', 'queued ${ops.map((o) => o['op']).join(' ')}');
-    unawaited(_deskFlush());
+    return projection;
   }
 
   Future<void> _deskFlush() async {
@@ -20450,6 +20456,17 @@ class AppNotifier extends ChangeNotifier {
     final believed = _desk.synced;
     _desk.synced = target;
     _deskReconcile(target, believed: believed, joining: joining);
+    // Refused ops stay remembered only while the window would write them
+    // again now: a change this document could not undo on screen (a name on
+    // a tab whose desk name is derived, a layout) is in this diff on every
+    // apply, so it stays left out of every write and is never refused twice.
+    // One it undid is not: forgotten, the same change made again by hand (a
+    // tab closed again, the same name again) is sent and tried again (the
+    // leader's decision B, 2026-12-10). A failed read applies nothing and
+    // forgets nothing.
+    if (_desk.refused.isNotEmpty) {
+      _desk.keepRefused(deskDiff(target, _deskWriteProjection()));
+    }
   }
 
   /// Make `swarms` say what [target] says, and no more: tabs the desk closed go

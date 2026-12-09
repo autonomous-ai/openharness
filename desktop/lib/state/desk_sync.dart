@@ -481,7 +481,8 @@ class DeskSyncState {
 
   /// Each op the route refused for good, as its JSON, oldest first. A refused
   /// change the read cannot undo on screen is diffed again on every apply;
-  /// remembered, it is never sent again this session.
+  /// remembered, it is not sent again. An apply that undoes it forgets it
+  /// ([keepRefused]).
   final Set<String> refused = {};
 
   /// Remembers [ops] as refused, forgetting the oldest past
@@ -494,6 +495,12 @@ class DeskSyncState {
       forgot = true;
     }
     return forgot;
+  }
+
+  /// Forgets every refused op but those among [again].
+  void keepRefused(Iterable<Map<String, dynamic>> again) {
+    final kept = {for (final op in again) jsonEncode(op)};
+    refused.retainWhere(kept.contains);
   }
 
   /// Whether an op of the same JSON was refused.
