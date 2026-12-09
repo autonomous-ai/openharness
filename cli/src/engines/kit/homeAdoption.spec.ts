@@ -322,6 +322,18 @@ describe('durable monotone home adoption', () => {
     expect(appended).toBe(true)
   })
 
+  // A read of a 3-record journal made 550 lstats, 512 of them probes of every numbered slot, 128 a folder listing (#4927).
+  // The read's own proofs are 42: two for each file it reads, one or two for each folder it lists, and one for the
+  // numbered slot after each listing. 44 holds those and fails any probe that grows with the slot limit, 128 a listing,
+  // rather than with the records.
+  it('inspects the paths of its records in one read, not every numbered slot', () => {
+    for (const home of ['/one', '/two', '/three']) adopter.adopt(add(home))
+    expect(actual.existsSync(record(2))).toBe(true)
+    vi.mocked(fs.lstatSync).mockClear()
+    expect(readAdoptedHomes(file).homes).toEqual(add('/one', '/two', '/three'))
+    expect(vi.mocked(fs.lstatSync).mock.calls.length).toBeLessThanOrEqual(44)
+  })
+
   it.each([['relative'], ['/bad\0path'], ['/' + 'x'.repeat(4096)], Array.from({ length: 64 }, (_, n) => `/home-${n}`)].map(paths => ({ paths })))
     ('refuses an invalid request without publishing any prefix: $paths', ({ paths }) => {
       expect(() => adopter.adopt(add(...paths))).toThrow('invalid home list')
