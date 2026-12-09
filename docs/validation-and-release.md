@@ -77,7 +77,7 @@ beside the CLI's own suite); the CLI reads `pty/`, `tui/` and `store/`, Desktop 
 | Changed directory | PR check | Typical time |
 | --- | --- | --- |
 | `cli/`, `tests/`, `plugins/harness-device-vscode/` (the CLI's build carries it and its Vitest runs its tests), `plugins/harness-device-orca/` (the CLI's build carries it), `plugins/harness-device/`, `plugins/harness/` and `.claude-plugin/marketplace.json` (the CLI's build carries them as Claude Code's marketplace) | `cli-typecheck` and `cli-tests` (default Vitest suite, four shards) | 3–5 min |
-| `desktop/` | `desktop-tests` (VM suite, four Linux shards); a change to a desktop file the phone's tests read (`PR_READS` in `scripts/ci-plan.py`) also runs `mobile-checks` | 5–7 min |
+| `desktop/` | `desktop-tests` (VM suite, six Linux shards; the first also runs `flutter analyze`); a change to a desktop file the phone's tests read (`PR_READS` in `scripts/ci-plan.py`) also runs `mobile-checks` | 5–7 min |
 | `tui/`, `term/` (the TUI builds on it) | `tui-test` (`cargo test`) | a few minutes |
 | `pty/`, `term/`, `tui/vendor/`, `cli/` (the ptyhost contract imports the CLI's code) | `pty-checks` (`cargo test` for `term` and `pty`, then the ptyhost terminal contract against the built host) | a few minutes |
 | `device-app/`, and `release-device.yml`, `release-desktop.yml` or the Windows signing action (its release tests read all three) | `device-app-checks` (the release scripts' tests against temp Git repositories and fake `gcloud`, `curl` and `gh`, then the UI's typecheck, Vitest and bundle, then `cargo test` with Tauri's Linux packages, then the X11 source of the app in front, live under Xvfb; on Windows, `cargo test --lib`; the macOS code is not compiled) | a few minutes |
