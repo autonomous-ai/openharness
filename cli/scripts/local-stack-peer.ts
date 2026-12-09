@@ -165,6 +165,10 @@ try {
 if (process.argv.includes('--version')) { console.log('codex-cli 1.0.0'); process.exit(0) }
 // Its sign-in status, which nothing of Harness's ends (lib/engineAccount.ts).
 if (process.argv.includes('status')) process.exit(0)
+// Its help, which Harness reads for the permission flag before a create (lib/engineLaunch.ts
+// refusePermissionFlagIfUnsupported): an agent_create with no mode launches with --approve-for-me, refused CODEX_CLI_TOO_OLD
+// when the help does not name it.
+if (process.argv.includes('--help')) { console.log('  --approve-for-me  Approve every action'); process.exit(0) }
 process.title = 'codex';
 process.stdin.setRawMode?.(true);
 console.log('STACK_READY pid=' + process.pid);
