@@ -1,0 +1,232 @@
+/**
+ * Write guests' terminal streams (#5035): each write guest drives the owner's pane as one more of the owner's apps does,
+ * over Share's one tool connection to this daemon (toolLink.ts), so the core's lease, `heldBy`, `takenBy` and
+ * `terminal_free` apply to a guest unchanged and the core grows nothing for Share.
+ *
+ * Every guest rides the same connection, and the core tells streams apart by connection alone. So this is where guests
+ * are kept apart: an open is rebuilt from what a guest may say, under its own view (`viewId`, the observer's connId) and
+ * a request id tagged per guest; a frame or keystroke reaches the core only for a stream that guest opened here; and
+ * each answer goes back by the stream it names, or, for an open's or a capability's answer, by its tagged request id.
+ */
+import type { ControlEnd } from './controlHistory.js'
+import type { ShareToolLink, ToolLinkHandlers } from './toolLink.js'
+import { decodeTerminalLocal, TerminalBinaryKind } from '../lib/terminalBinary.js'
+
+type Payload = Record<string, unknown>
+type Link = Pick<ShareToolLink, 'send' | 'sendBinary' | 'close'>
+
+export type ShareMeasure = 'write_stream_opened' | 'guest_takeover' | 'input_refused_read'
+  | 'input_refused_outer' | 'input_refused_agent' | 'revoke_closed_control'
+export type GuestControl = { connId: string; held: true } | { connId: string; held: false; end: ControlEnd; by?: string }
+export interface GuestStreamsDeps {
+  connect(handlers: ToolLinkHandlers): Promise<Link>
+  toGuest(connId: string, type: string, payload: Payload): void
+  control(event: GuestControl): void
+  measure(name: ShareMeasure): void
+}
+
+/** What a guest may send about a stream it opened here; anything else of its never reaches the core. */
+const ON_STREAM = new Set(['terminal_alive', 'terminal_ack', 'terminal_resync', 'terminal_close', 'terminal_resize', 'terminal_scroll'])
+/** The client name the core takes (terminalStreamManager.ts `CLIENT_NAME_MAX`). */
+const NAME_MAX = 64
+
+/** A guest with a frame on the connection. `reopening`: its controlling stream was closed by its own open, which is
+ *  still on its way, so whether it still holds control waits for that open's answer. */
+interface Guest { tag: string; held: boolean; reopening: boolean }
+interface Request { connId: string; requestId: unknown; open: boolean }
+interface Stream { connId: string; controls: boolean }
+
+export class GuestStreams {
+  private readonly guests = new Map<string, Guest>()
+  /** By tagged request id, until the core answers. */
+  private readonly requests = new Map<string, Request>()
+  private readonly streams = new Map<string, Stream>()
+  private live: Link | null = null
+  private connecting: Promise<Link> | null = null
+  private tags = 0
+
+  constructor(private readonly deps: GuestStreamsDeps) {}
+
+  owns(connId: string, streamId: unknown): boolean {
+    return typeof streamId === 'string' && this.streams.get(streamId)?.connId === connId
+  }
+
+  async frame(connId: string, guest: { agentId: string; name: string }, type: string, payload: Payload,
+    takeover: boolean): Promise<void> {
+    if (type === 'terminal_open' || type === 'terminal_capabilities') return this.ask(connId, guest, type, payload, takeover)
+    if (!ON_STREAM.has(type)) return
+    if (!this.owns(connId, payload.streamId)) {
+      this.deps.toGuest(connId, 'terminal_error', { streamId: payload.streamId, code: 'TERMINAL_STREAM_NOT_FOUND' })
+      return
+    }
+    // The guest let control go: released, whatever the core answers about the stream after.
+    if (type === 'terminal_close') {
+      this.streams.get(payload.streamId as string)!.controls = false
+      this.settle(connId, 'released')
+    }
+    // A stream of its own is open, so the connection is.
+    this.live!.send(type, payload)
+  }
+
+  /** Keystrokes and pastes, on a stream the guest opened here; a read-path stream or another guest's reaches nothing. */
+  async binary(connId: string, bytes: Uint8Array): Promise<void> {
+    const frame = decodeTerminalLocal(bytes)
+    if (!frame || (frame.kind !== TerminalBinaryKind.input && frame.kind !== TerminalBinaryKind.paste)
+      || !this.owns(connId, frame.streamId)) return
+    // decodeTerminalLocal checked the whole frame, to its exact length: the bytes go on as they came.
+    this.live!.sendBinary(bytes)
+  }
+
+  /** The guest's streams are closed on the connection before it is told, so no keystroke of its lands after. */
+  async closeGuest(connId: string, end: ControlEnd): Promise<void> {
+    const guest = this.guests.get(connId)
+    if (!guest) return
+    this.guests.delete(connId)
+    for (const [tagged, request] of this.requests) if (request.connId === connId) this.requests.delete(tagged)
+    const own = [...this.streams].filter(([, stream]) => stream.connId === connId).map(([streamId]) => streamId)
+    for (const streamId of own) {
+      this.streams.delete(streamId)
+      this.live!.send('terminal_close', { streamId })
+    }
+    const revoked = end === 'removed' || end === 'expired'
+    if (revoked) for (const streamId of own) this.deps.toGuest(connId, 'terminal_closed', { streamId, code: 'WRITE_REMOVED' })
+    if (guest.held) {
+      this.deps.control({ connId, held: false, end })
+      if (revoked) this.deps.measure('revoke_closed_control')
+    }
+    this.idle()
+  }
+
+  async stop(): Promise<void> {
+    this.guests.clear()
+    this.requests.clear()
+    this.streams.clear()
+    // A connection still opening is closed once open (`idle`), by whichever of this and its waiting frames comes first.
+    await Promise.allSettled([this.connecting])
+    this.idle()
+  }
+
+  private async ask(connId: string, guest: { agentId: string; name: string }, type: string, payload: Payload,
+    takeover: boolean): Promise<void> {
+    const tagged = `${this.guestOf(connId).tag}:${String(payload.requestId)}`
+    const request: Request = { connId, requestId: payload.requestId, open: type === 'terminal_open' }
+    this.requests.set(tagged, request)
+    const link = await this.link().catch(() => null)
+    // Cut off while the connection opened (closeGuest, stop), or asked again under the same id: nothing goes.
+    if (this.requests.get(tagged) !== request) { this.idle(); return }
+    if (!link) { this.fail(tagged, request); return }
+    if (!request.open) { link.send(type, { protocolVersion: payload.protocolVersion, requestId: tagged }); return }
+    // Nothing else of the guest's open goes: not its agent, nor `watch`, nor a view or a client of its choosing.
+    link.send(type, {
+      protocolVersion: payload.protocolVersion, cols: payload.cols, rows: payload.rows, compression: payload.compression,
+      requestId: tagged, agentId: guest.agentId, takeover, viewId: connId,
+      client: { kind: 'guest', name: guest.name.slice(0, NAME_MAX) },
+    })
+    if (takeover) this.deps.measure('guest_takeover')
+  }
+
+  private guestOf(connId: string): Guest {
+    let guest = this.guests.get(connId)
+    if (!guest) this.guests.set(connId, guest = { tag: `g${++this.tags}`, held: false, reopening: false })
+    return guest
+  }
+
+  /** One connection for every guest, opened by the first frame that needs it; frames that come meanwhile wait for it. */
+  private link(): Promise<Link> {
+    if (this.live) return Promise.resolve(this.live)
+    this.connecting ??= this.deps.connect({
+      frame: (type, payload) => this.heard(type, payload),
+      binary: (bytes) => this.output(bytes),
+      closed: (reason) => this.lost(reason),
+    }).then((link) => { this.live = link; return link }).finally(() => { this.connecting = null })
+    return this.connecting
+  }
+
+  /** Nothing open and nothing asked: the connection goes, and the next frame opens another. */
+  private idle(): void {
+    if (this.streams.size > 0 || this.requests.size > 0 || !this.live) return
+    this.live.close()
+    this.live = null
+  }
+
+  private heard(type: string, payload: Payload): void {
+    // A ready names a stream nobody here knows yet, and an open's or a capability's answer names none: those go by the
+    // request. The rest go by their stream alone, never by a request id on them, which a guest may have put there.
+    if (type === 'terminal_ready' || typeof payload.streamId !== 'string') { this.answered(type, payload); return }
+    const stream = this.streams.get(payload.streamId)
+    if (!stream) return
+    if (type === 'terminal_closed') this.streamClosed(payload.streamId, stream, payload)
+    this.deps.toGuest(stream.connId, type, payload)
+    this.idle()
+  }
+
+  private answered(type: string, payload: Payload): void {
+    const tagged = String(payload.requestId)
+    const request = this.requests.get(tagged)
+    if (!request) {
+      // A stream opened for a guest cut off while its open was on its way: a revoked guest holds nothing, so it goes.
+      if (type === 'terminal_ready') this.live!.send('terminal_close', { streamId: payload.streamId })
+      return
+    }
+    this.requests.delete(tagged)
+    if (type === 'terminal_ready') {
+      this.streams.set(String(payload.streamId), { connId: request.connId, controls: payload.readOnly !== true })
+      this.deps.measure('write_stream_opened')
+    }
+    this.deps.toGuest(request.connId, type, { ...payload, requestId: request.requestId })
+    if (request.open) {
+      // Whatever came of the open, a span waiting on it is decided: held on if it controls, released if not.
+      this.guests.get(request.connId)!.reopening = false
+      this.settle(request.connId, 'released')
+    }
+    this.idle()
+  }
+
+  private streamClosed(streamId: string, stream: Stream, payload: Payload): void {
+    this.streams.delete(streamId)
+    if (!stream.controls) return
+    const takenOver = payload.code === 'TERMINAL_TAKEN_OVER'
+    const by = (payload.takenBy as { name?: string } | undefined)?.name
+    // The core names no taker when the guest's own open replaced the stream (a resync, a reconnect): that open's answer
+    // says whether it still holds control.
+    if (takenOver && by === undefined && this.pendingOpen(stream.connId)) this.guests.get(stream.connId)!.reopening = true
+    this.settle(stream.connId, takenOver ? 'taken' : 'disconnected', by)
+  }
+
+  /** The tool connection is gone (the core restarted): every stream is told, as the core would have, and the next
+   *  frame opens a new connection. */
+  private lost(reason: string): void {
+    this.live = null
+    for (const [streamId, stream] of this.streams) this.deps.toGuest(stream.connId, 'terminal_closed', { streamId, reason })
+    for (const [tagged, request] of this.requests) this.fail(tagged, request)
+    for (const [connId, guest] of this.guests) if (guest.held) this.deps.control({ connId, held: false, end: 'disconnected' })
+    this.streams.clear()
+    this.guests.clear()
+  }
+
+  private output(bytes: Uint8Array): void {
+    const stream = this.streams.get(decodeTerminalLocal(bytes)?.streamId ?? '')
+    if (stream) this.deps.toGuest(stream.connId, 'observer_binary', {
+      bytes: Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64'),
+    })
+  }
+
+  private fail(tagged: string, request: Request): void {
+    this.requests.delete(tagged)
+    this.deps.toGuest(request.connId, 'terminal_error', { requestId: request.requestId, code: 'TERMINAL_OPEN_FAILED' })
+  }
+
+  private pendingOpen(connId: string): boolean {
+    return [...this.requests.values()].some((request) => request.connId === connId && request.open)
+  }
+
+  /** A span begins with a guest's first controlling stream and ends, with how, when it has none left, unless its own
+   *  reopen is still on its way. */
+  private settle(connId: string, end: ControlEnd, by?: string): void {
+    const guest = this.guests.get(connId)!
+    const controls = [...this.streams.values()].some((stream) => stream.connId === connId && stream.controls)
+    if (controls === guest.held || (!controls && guest.reopening)) return
+    guest.held = controls
+    this.deps.control(controls ? { connId, held: true } : { connId, held: false, end, ...(by === undefined ? {} : { by }) })
+  }
+}
