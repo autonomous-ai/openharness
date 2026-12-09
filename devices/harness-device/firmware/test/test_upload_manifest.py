@@ -363,7 +363,10 @@ class UploadCircle(unittest.TestCase):
                     self.assertEqual((self.root / META).read_bytes(), manifest)
 
     def test_missing_public_manifest_stops(self):  # (1) curl fails
-        self.assert_unread_stops(None, 'curl: (')
+        abort = f'/{META}: curl failed (its error is above)'   # after the URL, which each form's setUp() makes anew
+        self.assert_unread_stops(None, 'curl: (', abort)
+        # curl's own error goes to the terminal, never into the manifest, and comes just before the abort.
+        self.assertLess(self.out.index('curl: ('), self.out.index(abort), self.out)
 
     def test_invalid_public_manifest_stops(self):  # (2)
         self.assert_unread_stops(b'{"harness-pro": ', 'manifest is not valid JSON')
