@@ -117,7 +117,6 @@ Local stack / E2E scripts (the CLI comes from this repo's `../cli`; the backend 
 ```bash
 make terminal-local-manual   # boots backend+CLI locally and runs lib/main_local_manual.dart
 make terminal-local-e2e
-make terminal-prod-e2e       # opt-in, refuses without PROD_TERMINAL_E2E=1 + release evidence vars
 ```
 
 Release (`make release-desktop` from the repo root, which tags `vX.Y.Z_desktop` and lets CI build; `make upload-desktop VERSION=…` is the macOS
