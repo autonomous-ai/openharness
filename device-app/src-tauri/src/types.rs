@@ -205,6 +205,7 @@ pub enum MenuAction {
     NotifyFull,
     NotifyYou,
     Voice(VoiceLang),
+    Screen(ScreenMode),
     Update,
     OpenHarness,
     About,

@@ -2,7 +2,8 @@
 
 use crate::logs::reason;
 use crate::types::{
-    AppState, AppUpdate, CliState, Daemon, DialStatus, LogsExport, MenuAction, MenuItem, NotifyMode, Screen, VoiceLang,
+    AppState, AppUpdate, CliState, Daemon, DialStatus, LogsExport, MenuAction, MenuItem, NotifyMode, Screen, ScreenMode,
+    VoiceLang,
 };
 
 /// The row the app's own update shows; the firmware's reads `Updating device…` and the daemon's `Updating Harness`.
@@ -68,6 +69,16 @@ pub fn menu(state: &AppState) -> Vec<MenuItem> {
                 MenuItem::Check(MenuAction::NotifyFull, "All".into(), mode == NotifyMode::Full),
                 MenuItem::Check(MenuAction::NotifyYou, "Needs you".into(), mode == NotifyMode::You),
             ],
+        ));
+    }
+    // A Pro's alone; none checked when it holds a value outside the two: a click on one sets it.
+    if let Some(held) = settable(state).and_then(|dial| dial.screen) {
+        items.push(MenuItem::Submenu(
+            "Screen".into(),
+            [(ScreenMode::Pets, "Pets"), (ScreenMode::Inbox, "Inbox")]
+                .into_iter()
+                .map(|(mode, label)| MenuItem::Check(MenuAction::Screen(mode), label.into(), held == Some(mode)))
+                .collect(),
         ));
     }
     // None checked when the dial holds a code outside the seven: a click on one sets it.
@@ -142,7 +153,8 @@ pub fn menu_log(items: &[MenuItem]) -> String {
     labels.join(" | ")
 }
 
-/// An attached dial on a running Harness, not updating: when Sound, Notifications and Voice language can be changed.
+/// An attached dial on a running Harness, not updating: when Sound, Notifications, Screen and Voice language can be
+/// changed.
 fn settable(state: &AppState) -> Option<&DialStatus> {
     if state.cli != CliState::Found || state.daemon != Daemon::Up {
         return None;
@@ -561,7 +573,8 @@ mod tests {
         // A value outside the two: both, none checked, and a click sets one.
         assert_eq!(with(None)[4], screens(None));
         let alone = DialStatus { muted: None, notify: None, voice_lang: None, ..pro(Some(ScreenMode::Pets)) };
-        assert_eq!(menu(&AppState { dial: Some(alone), ..state() })[2..4], [screens(Some(ScreenMode::Pets)), Separator]);
+        let alone = menu(&AppState { dial: Some(alone), ..state() });
+        assert_eq!(alone[2..4], [screens(Some(ScreenMode::Pets)), Separator]);
     }
 
     #[test]
@@ -695,8 +708,8 @@ mod tests {
         // Shown with none checked: its label alone.
         assert_eq!(
             shown(None),
-            "Device ready | Signed in | Sound ✓ | Notifications: All | Screen | Voice language: English | Open Harness | \
-             Export logs | About | Quit"
+            "Device ready | Signed in | Sound ✓ | Notifications: All | Screen | Voice language: English | \
+             Open Harness | Export logs | About | Quit"
         );
     }
 
