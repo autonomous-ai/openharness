@@ -432,6 +432,46 @@ class UploadCircle(unittest.TestCase):
                 self.assert_aborted_untouched(bad, self.gen(META), message, GCS_PUBLIC_BASE_URL=public.as_uri())
                 self.assertIn('>> current published version (from metadata.json): 1.2.2', self.out)
 
+    # The version step 1 read must still be the bucket's when the merge reads it (#5068), as devices/harness-pro's
+    # script checks: someone who published meanwhile (an explicit higher version mid-build) would otherwise be
+    # rolled back by our generation-matched write. The public copy is served from another folder, as above.
+    def assert_bucket_commander_differs_stops(self, public_manifest, bucket_manifest, message):
+        self.setUp()
+        public = self.tmp / 'public'
+        (public / META).parent.mkdir(parents=True)
+        (public / META).write_text(json.dumps(public_manifest))
+        if bucket_manifest is not None:
+            self.seed(META, bucket_manifest)
+        before = (self.root / META).read_bytes() if bucket_manifest is not None else None
+        gen = self.gen(META)
+        self.assertNotEqual(self.run_upload(GCS_PUBLIC_BASE_URL=public.as_uri()), 0, self.out)
+        self.assertIn(message, self.out)
+        self.assertIn('someone published meanwhile', self.out)
+        self.assertNotIn('Traceback', self.out)
+        # Nothing went to the bucket: no image, no manifest, and the manifest's bytes and generation are as seeded.
+        self.assertEqual([c for c in self.calls() if c[:2] == ['storage', 'cp'] and c[-1].startswith('gs://')], [])
+        self.assertFalse((self.root / BIN_OBJ).exists())
+        if bucket_manifest is None:
+            self.assertFalse((self.root / META).exists())
+        else:
+            self.assertEqual((self.root / META).read_bytes(), before)
+        self.assertEqual(self.gen(META), gen)
+
+    def test_bucket_commander_published_meanwhile_stops(self):
+        self.assert_bucket_commander_differs_stops(
+            {'harness-pro': {'version': '0.1.25'}, 'commander': {'version': '1.2.2'}},
+            {'harness-pro': {'version': '0.1.25'}, 'commander': {'version': '2.0.0'}},
+            "abort: commander is '2.0.0' in the bucket but '1.2.2' publicly")
+
+    def test_bucket_commander_absent_on_one_side_stops(self):
+        pro = {'harness-pro': {'version': '0.1.25'}}
+        for public, bucket, message in (
+                ({**pro, 'commander': {'version': '1.2.2'}}, pro, "commander is absent in the bucket but '1.2.2' publicly"),
+                ({**pro, 'commander': {'version': '1.2.2'}}, None, "commander is absent in the bucket but '1.2.2' publicly"),
+                (pro, {**pro, 'commander': {'version': '1.2.2'}}, "commander is '1.2.2' in the bucket but absent publicly")):
+            with self.subTest(public=public, bucket=bucket):
+                self.assert_bucket_commander_differs_stops(public, bucket, 'abort: ' + message)
+
     def test_generation_change_between_read_and_write_stops(self):  # (c)
         self.seed(META, {'harness-pro': {'version': '0.1.25'}})
         self.assertNotEqual(self.run_upload(FAKE_BUMP_AFTER_READ=META), 0, self.out)
