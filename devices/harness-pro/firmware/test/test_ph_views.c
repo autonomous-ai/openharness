@@ -291,10 +291,10 @@ static void views_test_black_screens_twin(void)
         BROOM("b", POD_V_RECAP); fresh(); ph_view_recap(&F, &BN, &B, t);                // the Recap of a finished agent: relaxing, the one set
         CHECK(cells_of(pod_codex_pet.relaxing_scene, 1) == 1 && cells_with(twin_palette) == 0 && cells_with(warm_palette) == 0);
     }
-    // The warm screens keep the warm frames: the Notices face and the Home Working card.
+    // Notices is black too (#4949): its face is the twin's REST frame. The Home Working card keeps the warm frames.
     pod_nav_init(&BN);
     BN.depth = 2; BN.stack[0].view = POD_V_TABS; BN.stack[1].view = POD_V_INBOX;
-    fresh(); ph_view_inbox(&F, &BN, &B, t0); CHECK_WARM();
+    fresh(); ph_view_inbox(&F, &BN, &B, t0); CHECK_TWIN();
     pod_nav_init(&BN);
     BN.stack[0].scroll = POD_HOME_WORKING;
     BN.work_page = 0;
@@ -303,7 +303,7 @@ static void views_test_black_screens_twin(void)
 }
 
 // PM addition a: the Recap and Notices of one failed Codex agent, back and forth. The Recap bakes the twin's REST frames over black, the Notices
-// face the warm one over PH_RAISED: they bake apart (the same cells, another palette and patch), and the cache never starts over.
+// face (black since #4949) the twin's too, at its own size: they bake apart, and the cache never starts over.
 static const ht_cell_frame_t *baked_frame(void)
 {
     for (int i = 0; i < S.count; i++) if (S.runs[i].pro_kind == POD_CELL && S.runs[i].text[0] == 1) return S.runs[i].bitmap.asset;
@@ -343,7 +343,7 @@ static void views_test_recap_notices_bake(void)
     CHECK(pod_cell_bakes() == 1 && fr && fr->palette == pod_codex_pet_black.cells[0].palette);
     RASTER_NOTICES(t);
     const ht_cell_frame_t *fn = baked_frame();
-    CHECK(pod_cell_bakes() == 2 && fn && fn->palette == pod_codex_pet.cells[0].palette && fn->cells == fr->cells && fn != fr);
+    CHECK(pod_cell_bakes() == 2 && fn && fn->palette == pod_codex_pet_black.cells[0].palette && fn->cells == fr->cells);   // the twin too (#4949), at its own size
     const ht_cell_frame_t *seen[64];
     unsigned distinct = 0, made = 0;
     for (int lap = 0; lap < 3; lap++) {
@@ -365,9 +365,38 @@ static void views_test_recap_notices_bake(void)
 #undef RASTER_NOTICES
 }
 
+// #4949: the Needs you card is on black. Unlinked, its buttons are dimmed: mixed 40 % over that black. A row whose engine has no
+// logo gets the ">_" box filled with the black.
+static void views_test_need_black(void)
+{
+    static pod_model_t B;
+    static pod_nav_t BN;
+    pod_model_reset(&B);
+    pod_model_needs_on(&B, true, true);
+    const ht_need_t row[] = {need_row("n1", "a1", "billing", "mystery", "Map XBT to BTC tonight?", HT_NEED_CARD, HT_NEED_VOICE | HT_NEED_CLARIFY)};
+    pod_model_needs(&B, row, 1, 1, 1000);
+    CHECK(ht_needs_open(&B.needs, "n1", false, 1000));
+    pod_model_link(&B, false);
+    pod_nav_init(&BN);
+    BN.depth = 1; BN.stack[0].view = POD_V_TABS; BN.card.up = true;
+    fresh(); ph_view_need(&F, &BN, &B, 5000);
+    CHECK(S.background == ht_rgb(BLACK));
+    CHECK(rect_run(K_RECT_AA, 60, 604, 290, 84, ht_rgb(ph_mix(0x3EE05B, BLACK, 40))) && rect_run(K_RECT_AA, 63, 607, 284, 78, ht_rgb(ph_mix(0x1D3320, BLACK, 40))));
+    CHECK(rect_run(K_RECT_AA, 370, 604, 290, 84, ht_rgb(ph_mix(PH_BORDER, BLACK, 40))) && rect_run(K_RECT_AA, 372, 606, 286, 80, ht_rgb(ph_mix(PH_RAISED, BLACK, 40))));
+    CHECK(text_run("Reply") && text_run("Reply")->fg == ht_rgb(ph_mix(0x3EE05B, BLACK, 40)) && text_run("Clarify")->fg == ht_rgb(ph_mix(PH_INK, BLACK, 40)));
+    int boxes = 0;
+    for (int i = 0; i < S.count; i++) {
+        uint16_t fill;
+        memcpy(&fill, S.runs[i].text, sizeof fill);
+        boxes += S.runs[i].pro_kind == K_RECT_STROKE && S.runs[i].w == 44 && S.runs[i].pro_height == 44 && fill == ht_rgb(BLACK);
+    }
+    CHECK(boxes == 1);
+}
+
 int main(void) {
     views_test_black_screens_twin();
     views_test_recap_notices_bake();
+    views_test_need_black();
     {   // Home's equaliser: four 8 px bars 5 px apart, anchored at the bottom of a 36 px box, 40..100 % tall, moving with the clock
         int hmin = 99, hmax = 0;
         for (uint32_t t = 0; t < 1800; t += 30) {
@@ -1430,11 +1459,11 @@ int main(void) {
             int speech = 0, faces = 0, tails = 0;
             for (int i = 0; i < S.count; i++) {
                 speech += S.runs[i].pro_kind == K_RECT_AA && S.runs[i].fg == ht_rgb(PH_LETTER) && S.runs[i].w == 470;
-                faces += S.runs[i].pro_kind == K_RECT_AA && S.runs[i].fg == ht_rgb(PH_RAISED) && S.runs[i].w == 110;
+                faces += S.runs[i].pro_kind == K_RECT_AA && S.runs[i].fg == ht_rgb(BLACK) && S.runs[i].w == 110;   // the box melts into the black (#4949)
                 tails += S.runs[i].pro_kind != K_RECT_AA && S.runs[i].pro_kind != K_TEXT && S.runs[i].fg == ht_rgb(PH_LETTER);
             }
             CHECK(speech == 3 && faces == 3 && tails >= 3);   // a bubble, an avatar box and a tail each
-            CHECK(rq->y >= 120 && S.background == ht_rgb(PH_ROOM_BG) && PH_ROOM_BG == 0x221F1D);   // Notices keeps the warm ground (#4900)
+            CHECK(rq->y >= 120 && S.background == ht_rgb(BLACK));   // Notices is on black, as the agent room (#4949)
             CHECK(!text_run("NEEDS YOU") && !text_run("FINISHED") && !text_run("FAILED"));
             pod_nav_act(&N, &M, h0->action, h0->arg, now);   // an asking agent opens by FOLLOW
             CHECK(N.stack[N.depth - 1].view == POD_V_AGENT && !strcmp(N.stack[N.depth - 1].agent, "q"));
@@ -1561,10 +1590,11 @@ int main(void) {
             CHECK(ph_runs(&F) <= HT_RUNS);
         }
 
-        // Update (option B, "Harness ring"): navy ground, "Harness", a ring with the percent, the target version and one status line; no hits
+        // Update (option B, "Harness ring"): black ground (#4949), "Harness", a ring with the percent, the target version and one status line; no hits
         fresh();
         ph_view_ota(&F, "0.1.1", "0.1.2", 62, false);
-        CHECK(S.runs[0].pro_kind == K_RECT && S.runs[0].fg == ht_rgb(0x0E1B2C) && F.hit_count == 0);
+        CHECK(S.runs[0].pro_kind == K_RECT && S.runs[0].x == 0 && S.runs[0].y == 0 && S.runs[0].w == 720 && S.runs[0].pro_height == 720);
+        CHECK(S.runs[0].fg == ht_rgb(BLACK) && F.hit_count == 0);
         CHECK(text_run("Harness") && text_run("62") && text_run("62")->pro_font == &ph_bd_84 && text_run("%") && text_run("%")->x > text_run("62")->x);
         CHECK(text_run("Updating to 0.1.2") && text_prefix("Writing the new firmware") && !text_run("0.1.1"));
         int arcs = 0;

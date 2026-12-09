@@ -133,7 +133,7 @@ static void layout_max(void)
 static ht_scene_t S;
 static char lines_text[20 * 8 + 1];
 static ht_need_line_t LL[20];
-static const unsigned GROUND = PH_ROOM_BG;
+static const unsigned GROUND = PH_AGENT_BG;   // the card page's ground (#4949)
 
 static void letter(int top, int window, int n, int scroll, bool offline)
 {
@@ -361,7 +361,7 @@ static void page_two_buttons(void)
     page_rows();
     rows(2, 2, 0);
     draw_page();
-    CHECK(S.background == ht_rgb(PH_ROOM_BG));
+    CHECK(S.background == ht_rgb(PH_AGENT_BG));
     // the hits, in this order: the letter and the name row, Reply, Clarify, then ✕ (scanned last to first: ✕ wins)
     CHECK(F.hit_count == 5);
     CHECK(F.hits[0].action == POD_A_NEED_OPEN && F.hits[1].action == POD_A_NEED_OPEN);
@@ -514,7 +514,7 @@ static void page_line(void)
     CHECK(run_index(said) > run_index(fade(false)));   // drawn after the letter, whose covers reach 18 px above it
     raster(100, 46);
     int ink = 0;
-    for (int i = 0; i < TEXT_W * 46; i++) ink += strip[i] != ht_rgb(PH_ROOM_BG);
+    for (int i = 0; i < TEXT_W * 46; i++) ink += strip[i] != ht_rgb(PH_AGENT_BG);
     CHECK(ink > 0);   // the line shows
     const pod_hit_t *letter_hit = F.hits[0].y == 146 ? &F.hits[0] : &F.hits[1];
     CHECK(letter_hit->action == POD_A_NEED_OPEN && letter_hit->y == 146 && letter_hit->h == HT_NEEDS_WINDOW_LINE + 56);
@@ -565,18 +565,18 @@ static void page_offline(void)
     pod_model_link(&M, false);
     draw_page();
     CHECK(paper()->fg == ht_rgb(PH_LETTER_OFF));
-    CHECK(rect_at(K_RECT_AA, 60, 604, 290, 84, ph_mix(0x3EE05B, PH_ROOM_BG, 40)));
-    CHECK(rect_at(K_RECT_AA, 63, 607, 284, 78, ph_mix(0x1D3320, PH_ROOM_BG, 40)));
-    CHECK(rect_at(K_RECT_AA, 370, 604, 290, 84, ph_mix(0x47413C, PH_ROOM_BG, 40)));
-    CHECK(rect_at(K_RECT_AA, 372, 606, 286, 80, ph_mix(0x2C2826, PH_ROOM_BG, 40)));
-    CHECK(text_run("Reply")->fg == ht_rgb(ph_mix(0x3EE05B, PH_ROOM_BG, 40)));
-    CHECK(text_run("Clarify")->fg == ht_rgb(ph_mix(0xEFE7DE, PH_ROOM_BG, 40)));
+    CHECK(rect_at(K_RECT_AA, 60, 604, 290, 84, ph_mix(0x3EE05B, PH_AGENT_BG, 40)));
+    CHECK(rect_at(K_RECT_AA, 63, 607, 284, 78, ph_mix(0x1D3320, PH_AGENT_BG, 40)));
+    CHECK(rect_at(K_RECT_AA, 370, 604, 290, 84, ph_mix(0x47413C, PH_AGENT_BG, 40)));
+    CHECK(rect_at(K_RECT_AA, 372, 606, 286, 80, ph_mix(0x2C2826, PH_AGENT_BG, 40)));
+    CHECK(text_run("Reply")->fg == ht_rgb(ph_mix(0x3EE05B, PH_AGENT_BG, 40)));
+    CHECK(text_run("Clarify")->fg == ht_rgb(ph_mix(0xEFE7DE, PH_AGENT_BG, 40)));
     CHECK(!hit_of(POD_A_NEED_REPLY) && !hit_of(POD_A_NEED_CLARIFY) && hit_of(POD_A_NEED_ASIDE) && hit_of(POD_A_NEED_OPEN));
     // a send out on another page dims them too
     pod_model_link(&M, true);
     CHECK(ht_needs_send(&M.needs, "n2", HT_NEED_VOICE, NULL, 2000));
     draw_page();
-    CHECK(paper()->fg == ht_rgb(PH_LETTER) && text_run("Reply")->fg == ht_rgb(ph_mix(0x3EE05B, PH_ROOM_BG, 40)));
+    CHECK(paper()->fg == ht_rgb(PH_LETTER) && text_run("Reply")->fg == ht_rgb(ph_mix(0x3EE05B, PH_AGENT_BG, 40)));
     CHECK(text_run("Clarify") && !hit_of(POD_A_NEED_REPLY) && !hit_of(POD_A_NEED_CLARIFY));
 }
 
@@ -594,8 +594,8 @@ static void page_again_sending(void)
     // a Clarify on its way: Sending, both dimmed, no button hit
     CHECK(ht_needs_send(&M.needs, "n1", HT_NEED_CLARIFY, "c-0000000100000002", 2000));
     draw_page();
-    CHECK(text_run("Sending") && !text_run("Clarify") && text_run("Sending")->fg == ht_rgb(ph_mix(0xEFE7DE, PH_ROOM_BG, 40)));
-    CHECK(text_run("Reply")->fg == ht_rgb(ph_mix(0x3EE05B, PH_ROOM_BG, 40)));
+    CHECK(text_run("Sending") && !text_run("Clarify") && text_run("Sending")->fg == ht_rgb(ph_mix(0xEFE7DE, PH_AGENT_BG, 40)));
+    CHECK(text_run("Reply")->fg == ht_rgb(ph_mix(0x3EE05B, PH_AGENT_BG, 40)));
     CHECK(!hit_of(POD_A_NEED_REPLY) && !hit_of(POD_A_NEED_CLARIFY));
     // a Voice of this row on its way says Clarify still
     CHECK(ht_needs_result(&M.needs, "n1", "c-0000000100000002", true, NULL));
