@@ -1,10 +1,11 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { delimiter, join } from 'node:path'
 import type { ProcessRow } from './processTable.js'
 import type { TerminalBackend } from './terminalBackend.js'
 import type { TerminalRootObservation, TerminalRuntimeRef } from './terminalTypes.js'
+import { SYSTEM_FOLDERS } from '../testing/testPath.js'
 
 /**
  * The gateway flag has to ride the LIVE discovery path, not just the tmux-only one it was born on.
@@ -42,8 +43,12 @@ function backendWith(name: 'tmux', instanceId: string, roots: TerminalRootObserv
 }
 
 beforeEach(() => {
+  // The engine lookup reads PATH: never the worker's, whose folders decide what engineBin.ts covers (#4983).
+  // It runs the real ps or lsof by name: the system's folders, which hold them and no engine.
+  vi.stubEnv('PATH', SYSTEM_FOLDERS.join(delimiter))
   processRows.mockReset()
 })
+afterEach(() => { vi.unstubAllEnvs() })
 
 describe('gateway detection on the live terminal discovery path', () => {
   it('marks a Codex whose argv names the provider in every pane, from its command line rather than the pane', async () => {

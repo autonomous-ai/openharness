@@ -3,7 +3,7 @@
 // pane (`C:\…\claude.exe`, `C:\…\npm\codex.cmd`, `C:\…\npm\opencode.cmd serve`). Only pid, parent, image name and
 // command line are kept. OpenCode's TUI does not start on that machine (its arm64 build has no bun:ffi), so its rows are
 // `opencode serve`'s, which is launched the same way.
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { engineProcessMatch, programName, selectEngineProcess, type ProcessRow } from '../processTable.js'
 
 const row = (pid: number, parentPid: number, executable: string, args: string, nativeArgv?: string[]): ProcessRow =>
@@ -33,6 +33,12 @@ const opencodeFromPowerShell = [
   row(10336, 6896, 'cmd.exe', `C:\\WINDOWS\\system32\\cmd.exe /c ""${NPM}\\opencode.cmd" serve --port 4099"`, ['C:\\WINDOWS\\system32\\cmd.exe', '/c', `${NPM}\\opencode.cmd serve --port 4099`]),
   row(1972, 10336, 'opencode.exe', `"${NPM}\\\\node_modules\\opencode-ai\\bin\\opencode.exe"    serve --port 4099`, [`${NPM}\\\\node_modules\\opencode-ai\\bin\\opencode.exe`, 'serve', '--port', '4099']),
 ]
+
+beforeEach(() => {
+  // The engine lookup reads PATH: never the worker's, whose folders decide what engineBin.ts covers (#4983).
+  vi.stubEnv('PATH', '')
+})
+afterEach(() => { vi.unstubAllEnvs() })
 
 describe('programName', () => {
   it('drops a Windows program image\'s extension, in any case, after either separator', () => {

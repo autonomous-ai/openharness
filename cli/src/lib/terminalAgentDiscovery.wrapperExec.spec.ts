@@ -2,11 +2,13 @@
  * What the probe says of a pane for an agent whose bound process `exec`ed into another name (#4259): the engine's
  * ancestors inside its pane, root included, are its former processes, and every process in a pane's tree is listed.
  */
-import { describe, expect, it, vi } from 'vitest'
+import { delimiter } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ProcessRow } from './processTable.js'
 import type { TerminalBackend } from './terminalBackend.js'
 import { terminalPlacementKey } from './terminalRuntime.js'
 import type { TerminalRootObservation } from './terminalTypes.js'
+import { SYSTEM_FOLDERS } from '../testing/testPath.js'
 
 const processRows = vi.hoisted(() => vi.fn())
 vi.mock('./processMounts.js', async (real) => ({ ...await real<object>(), processView: vi.fn(async () => ({ state: 'same' })) }))
@@ -35,6 +37,13 @@ const SHELL = row(10, 5, 'zsh', '-zsh')
 const UNSHARE = row(11, 10, 'unshare', '/usr/bin/unshare --fork -- /usr/local/bin/hermes-ns')
 const HERMES = row(12, 11, 'python3', '/opt/hermes-agent/hermes')
 const GATEWAY = row(13, 12, 'python3', 'python3 -m hermes_cli.main gateway run')
+
+beforeEach(() => {
+  // The engine lookup reads PATH: never the worker's, whose folders decide what engineBin.ts covers (#4983).
+  // It runs the real ps or lsof by name: the system's folders, which hold them and no engine.
+  vi.stubEnv('PATH', SYSTEM_FOLDERS.join(delimiter))
+})
+afterEach(() => { vi.unstubAllEnvs() })
 
 describe('the former processes of a pane\'s engine', () => {
   it('are its ancestors inside the pane, root included, and the Hermes gateway under it: nothing outside the pane', async () => {

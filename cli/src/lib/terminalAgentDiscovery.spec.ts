@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ProcessRow } from './processTable.js'
 import { discoverTerminalAgentsFromSnapshot } from './terminalAgentDiscovery.js'
 import { terminalRouteKey } from './terminalRuntime.js'
@@ -14,6 +14,12 @@ const tmux: TerminalRootObservation = {
 const nested: TerminalRootObservation = {
   runtime: { backend: 'tmux', paneId: '%2' }, rootPid: 20, cwd: '/work',
 }
+
+beforeEach(() => {
+  // The engine lookup reads PATH: never the worker's, whose folders decide what engineBin.ts covers (#4983).
+  vi.stubEnv('PATH', '')
+})
+afterEach(() => { vi.unstubAllEnvs() })
 
 describe('process discovery', () => {
   it('ignores the startup help probe and discovers only the subsequent Codex resume', () => {

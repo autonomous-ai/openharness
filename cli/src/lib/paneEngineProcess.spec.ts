@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { delimiter } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { IdentityReadUnavailable } from '../engines/kit/identityScan.js'
 import { checkSessionRuntime, EngineRenamed, lookupPaneEngineProcess, publishEngine, renamedEngine } from './paneEngineProcess.js'
 import { setProcessTableSource } from './processTable.js'
@@ -6,11 +7,19 @@ import { registry, RegistryOwnershipChanged, type LaunchPublication, type Proces
 import { REGISTRY_WRITE_DEADLINE_MS, RegistryPersistenceUnavailable } from './registryPersistence.js'
 import type { TerminalBackend } from './terminalBackend.js'
 import type { TmuxRuntimeRef } from './terminalTypes.js'
+import { SYSTEM_FOLDERS } from '../testing/testPath.js'
 
 const runtime = { backend: 'tmux' as const, paneId: '%1' }
 function backendWithRoot(root: number | 'missing' | null): TerminalBackend {
   return { rootProcess: async () => root } as unknown as TerminalBackend
 }
+
+beforeEach(() => {
+  // The engine lookup reads PATH: never the worker's, whose folders decide what engineBin.ts covers (#4983).
+  // It runs the real lsof by name: the system's folders, which hold it and no engine.
+  vi.stubEnv('PATH', SYSTEM_FOLDERS.join(delimiter))
+})
+afterEach(() => { vi.unstubAllEnvs() })
 
 describe('lookupPaneEngineProcess', () => {
   it('reads the table a backend holds (a guest host) rather than the machine\'s own', async () => {

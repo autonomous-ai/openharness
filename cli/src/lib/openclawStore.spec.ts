@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { env } from '../config/env.js'
 import { builtinSqlite, closeSqliteHandles } from './sqliteBuiltin.js'
 import type { WindowsFilesRead } from './windows/openFiles.js'
@@ -9,7 +9,11 @@ import { nativeOpenFiles } from './nativeConversation.js'
 import { selectEngineProcess, type ProcessRow } from './processTable.js'
 import { openclawStateDir, openclawUserRowSince, stateDirOfOpenFiles } from './openclawStore.js'
 
-afterEach(() => { vi.restoreAllMocks() })
+beforeEach(() => {
+  // The engine lookup reads PATH: never the worker's, whose folders decide what engineBin.ts covers (#4983).
+  vi.stubEnv('PATH', '')
+})
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs() })
 
 it('says once that a TUI\'s open files cannot be read, by the kind of failure, never its words', async () => {
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})

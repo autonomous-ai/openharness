@@ -2292,7 +2292,12 @@ describe('agents outside a pane, from their hooks and the open sessions (cable/h
 
   describe('Orca\'s account homes (docs/plans/2026-11-17-new-user-onboarding-design.md, "C. Orca homes")', () => {
     let root: string
-    beforeEach(() => { root = mkdtempSync(join(tmpdir(), 'orca-homes-')) })
+    beforeEach(() => {
+      root = mkdtempSync(join(tmpdir(), 'orca-homes-'))
+      // The engine lookup reads PATH: never the worker's, whose folders decide what engineBin.ts covers (#4983). The
+      // file's afterEach unstubs it.
+      vi.stubEnv('PATH', '')
+    })
     afterEach(() => rmSync(root, { recursive: true, force: true }))
     /** An Orca account's config folder, as `orca account list` names one, with these folders in it. */
     const orcaHome = (name: string, ...folders: string[]): string => {

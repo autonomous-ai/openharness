@@ -7,7 +7,7 @@
 import { spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { delimiter, join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { ClaudePluginFiles, ClaudeRun } from '../devices/claudePlugin.js'
@@ -17,6 +17,7 @@ import { DIAL_SETUP_FILE, readRemoved, readSetup, writePluginHomes, writeRemoved
 import * as engineCommand from '../lib/engineCommand.js'
 import { setProcessTableSource, type ProcessRow } from '../lib/processTable.js'
 import { recordRunning } from '../testing/engineRunRecord.js'
+import { SYSTEM_FOLDERS } from '../testing/testPath.js'
 import type { RolloutOwner } from './codexRolloutHome.js'
 import { TURN_GRACE_MS } from './dialCodexPluginSetup.js'
 import { createDialSetup, type DialSetup, type DialSetupDeps } from './dialSetup.js'
@@ -49,8 +50,14 @@ const TURN_WAITS = '[device] codex plugin · update waits · codex turn'
 
 const folders: string[] = []
 // This computer's own table may list a Codex: each test reads the one it gives.
-beforeEach(() => { setProcessTableSource(async () => NO_CODEX) })
+beforeEach(() => {
+  setProcessTableSource(async () => NO_CODEX)
+  // The engine lookup reads PATH: never the worker's, whose folders decide what engineBin.ts covers (#4983).
+  // It runs the real ps by name: the system's folders, which hold it and no engine.
+  vi.stubEnv('PATH', SYSTEM_FOLDERS.join(delimiter))
+})
 afterEach(() => {
+  vi.unstubAllEnvs()
   setProcessTableSource(null)
   for (const dir of folders.splice(0)) rmSync(dir, { recursive: true, force: true })
 })

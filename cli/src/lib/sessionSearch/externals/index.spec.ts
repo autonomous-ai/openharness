@@ -1,6 +1,6 @@
 import { join } from 'node:path'
 
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { env } from '../../../config/env.js'
 import { adoptionProviderOf } from '../../../engines/adoptions.js'
@@ -22,6 +22,12 @@ vi.mock('../../../engines/adoptions.js', async (real) => {
   const actual = await real<typeof import('../../../engines/adoptions.js')>()
   return { ...actual, adoptionProviderOf: vi.fn(actual.adoptionProviderOf) }
 })
+
+beforeEach(() => {
+  // The engine lookup reads PATH: never the worker's, whose folders decide what engineBin.ts covers (#4983).
+  vi.stubEnv('PATH', '')
+})
+afterEach(() => { vi.unstubAllEnvs() })
 
 describe('where each engine keeps its conversations', () => {
   it("follows each engine's own overrides before Harness's defaults", () => {

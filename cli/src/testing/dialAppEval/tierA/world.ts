@@ -253,6 +253,10 @@ export class World implements TierAWorld {
     vi.stubEnv('LOCALAPPDATA', platform === 'win32' ? join(root, LOCAL_APP_DATA) : '')
     // The welcome's voice language follows LANG (cableHost.ts voiceLang): the same on every host.
     vi.stubEnv('LANG', 'en_US.UTF-8')
+    // No folder of this machine's PATH, which holds its engines: the engine lookup (lib/engineBin.ts) reads PATH, and
+    // those folders would decide what engineBin.ts covers (#4983). Here, not in the spec: the driver unstubs every
+    // variable as a run stops, and one case runs two.
+    vi.stubEnv('PATH', '')
     // iTerm2 copies its server under the home, the world's, where the walk of a tab's parents looks for it.
     if (scenario.app === 'iterm') machine.itermHome = root
     // The Orca app the devices find on macOS is the eval's made-up one, whatever this machine has.

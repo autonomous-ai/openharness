@@ -1,9 +1,9 @@
 // Tier A's world (world.ts) with a recording start in place of the devices: what it hands them, and how it records
 // each command, raise and send they make. Every folder is a temp one, on virtual time.
 import type * as ChildProcess from 'node:child_process'
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { delimiter, join } from 'node:path'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi, type TestContext } from 'vitest'
 import { createCodexQueue } from '../../../cable/hosts/codexQueue.js'
 import type { TabsLine } from '../../../cable/hosts/tabsLines.js'
@@ -13,6 +13,7 @@ import type { CoreApi, CorePorts, DevicesPort } from '../../../core/api.js'
 import type { DevicesDeps, startDevices } from '../../../services/devices.js'
 import { claudeSessions, orcaSession, scenario, threads, vscode } from '../catalog.js'
 import { buildProSim, proSimDeps, type ProSimBuilt, type ProSimGap } from '../proSim.js'
+import { SYSTEM_FOLDERS } from '../../testPath.js'
 import type { Platform, Scenario, SessionDef } from '../types.js'
 import { installClock, settle } from './clock.js'
 import { machine } from './machine.js'
@@ -396,6 +397,25 @@ describe("tier A's world on the Pro", () => {
     const { sent } = world.seen([])
     expect(sent?.[0]?.message).toMatchObject({ t: 'hello', board: 'pro' })
     expect(sent).toEqual(dial.sent.map((s) => ({ ...s, at: s.at - world.origin })))
+  })
+
+  it("runs the Pro sim on the system's folders, where its sanitizer finds the symbolizer that names a report's lines, "
+    + "though the world's own PATH is empty", async (ctx) => {
+    if (process.platform === 'win32') return ctx.skip('a shell script is no program on Windows, which builds no Pro sim')
+    const dir = mkdtempSync(join(tmpdir(), 'eval-sim-path-'))
+    try {
+      // A sim that writes down its PATH and stops: the world sees a fault, and its dial's writes end.
+      const bin = join(dir, 'pro_sim'), seen = join(dir, 'path')
+      writeFileSync(bin, `#!/bin/sh\nprintf '%s' "$PATH" > '${seen}'\n`, { mode: 0o755 })
+      const world = new World(S1, 'darwin', (() => ({})) as unknown as typeof startDevices, 'pro', bin)
+      worlds.push(world)
+      pros.push(world)
+      expect(process.env.PATH).toBe('')
+      await world.quiet()
+      expect(readFileSync(seen, 'utf8')).toBe(SYSTEM_FOLDERS.join(delimiter))
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 
   it("saves the Pro's screen under DIAL_EVAL_OUT when a gesture cannot reach its target", async (ctx) => {
