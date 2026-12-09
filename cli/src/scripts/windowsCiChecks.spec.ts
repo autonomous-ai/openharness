@@ -155,14 +155,15 @@ Write-Output ([pscustomobject]@{ Count = $watch.Count; IsArray = ($watch -is [ar
       expect(diagnosis).toContain("$ErrorActionPreference = 'Continue'")
     })
 
-    it('shows the status, the local API, the processes, the host and every log tail', () => {
+    it('shows the status, the processes, the host, every log tail and the harnesses', () => {
       expect(diagnosis).toContain('& $harness status')
-      expect(diagnosis).toContain('/api/status')
-      expect(diagnosis).toContain('discoveryError')
       expect(diagnosis).toContain("Get-Process -Name 'harness*'")
       expect(diagnosis).toContain('current-pty')
       for (const tree of ["'cli\\data'", "'pty\\logs'", "'logs'"]) expect(diagnosis).toContain(tree)
       expect(diagnosis).toContain('-Tail 80')
+      expect(diagnosis).toContain("-ArgumentList 'ps', '--all', '--json'")
+      expect(diagnosis).not.toContain('/api/status')
+      expect(diagnosis).not.toContain('discoveryError')
     })
 
     it('never prints the host\'s token from its discovery file', () => {
@@ -171,21 +172,62 @@ Write-Output ([pscustomobject]@{ Count = $watch.Count; IsArray = ($watch -is [ar
       expect(diagnosis).not.toMatch(/\.token\b|Select-Object[^|]*\btoken\b/)
     })
 
-    it('asks only the local API that status names', () => {
+    // The daemon's TCP port wants the local credential (audit H1) and answers a cut-down status without it; the CLI
+    // reaches the daemon over its pipe.
+    it('reaches the daemon only through the CLI', () => {
+      expect(diagnosis).not.toContain('/api/')
+      expect(diagnosis).not.toMatch(/Invoke-RestMethod|Invoke-WebRequest/)
       expect(diagnosis).not.toContain('18473')
     })
+
+    // harness ps waits for the daemon with no bound of its own: a daemon that takes the pipe and never answers would
+    // hold the job to its 30-minute timeout, so it runs after everything else and its whole tree ends past 20 s.
+    it('asks for the harnesses last, bounded to 20 s, and ends its whole tree past it', () => {
+      expect(diagnosis.indexOf("'ps', '--all', '--json'")).toBeGreaterThan(diagnosis.lastIndexOf('-Tail 80'))
+      expect(diagnosis).toContain('WaitForExit(20000)')
+      expect(diagnosis).toContain('taskkill.exe /PID $p.Id /T /F')
+      expect(diagnosis).toContain('killed after 20 s')
+    })
+
+    /** Runs Show-Diagnosis under Windows PowerShell with nothing installed under [home] but what [harness] names. */
+    const runDiagnosis = (home: string, harness: string) => {
+      const script = `$root = '${home}'\n$harness = '${harness}'\n${diagnosis}\nShow-Diagnosis\nWrite-Output 'diagnosis done'`
+      return execFileSync('powershell.exe', ['-NoProfile', '-Command', script], { encoding: 'utf8', timeout: 50_000 })
+    }
 
     it.runIf(process.platform === 'win32')('runs to its end with nothing installed, under Windows PowerShell', () => {
       const home = mkdtempSync(join(tmpdir(), 'check-install-'))
       try {
-        const script = `$root = '${home}'\n$harness = '${join(home, 'bin', 'harness.exe')}'\n${diagnosis}\nShow-Diagnosis\nWrite-Output 'diagnosis done'`
-        const out = execFileSync('powershell.exe', ['-NoProfile', '-Command', script], { encoding: 'utf8' })
+        const out = runDiagnosis(home, join(home, 'bin', 'harness.exe'))
         expect(out).toContain('diagnosis done')
-        expect(out).toContain('harness status names no local api')
+        const ps = out.indexOf('--- diagnosis: harness ps --all --json')
+        expect(ps).toBeGreaterThan(out.lastIndexOf('no *.log under'))
+        // harness.exe is not there: the catch names why and the diagnosis goes on.
+        expect(out).toMatch(/^harness ps --all --json: /m)
+        expect(out).not.toContain('harness status names no local api')
       } finally {
         rmSync(home, { recursive: true, force: true })
       }
     }, 30_000)
+
+    it.runIf(process.platform === 'win32')('ends a harness ps that never answers after 20 s, its children too', () => {
+      const home = mkdtempSync(join(tmpdir(), 'check-install-'))
+      try {
+        mkdirSync(join(home, 'bin'))
+        const harness = join(home, 'bin', 'harness.cmd')
+        // Only `ps` hangs, as a wedged daemon makes it: `status` runs unbounded before it. The ping is a child that
+        // outlives a kill of cmd.exe alone.
+        writeFileSync(harness, '@if "%~1"=="ps" ping -n 119 127.0.0.1 >nul\r\n')
+        const out = runDiagnosis(home, harness)
+        expect(out).toContain('harness ps --all --json: killed after 20 s with no answer')
+        expect(out).toContain('diagnosis done')
+        const left = execFileSync('powershell.exe', ['-NoProfile', '-Command',
+          "@(Get-CimInstance Win32_Process -Filter \"Name = 'PING.EXE'\" | Where-Object { $_.CommandLine -like '*-n 119 127.0.0.1*' }).Count"], { encoding: 'utf8' })
+        expect(left.trim()).toBe('0')
+      } finally {
+        rmSync(home, { recursive: true, force: true })
+      }
+    }, 60_000)
   })
 })
 
