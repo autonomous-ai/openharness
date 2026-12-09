@@ -201,7 +201,7 @@ frames and picks no StandBy before the first.
 | `h24` | bool | | the computer shows 24-hour time |
 
 The Pro takes the frame whole or not at all: a field missing, of another type, not whole or out of its range drops it,
-and the last clock stays.
+and the last clock stays. The info line names the first field that failed: `clock dropped: <epochS|offsetMin|h24>`.
 
 **`recents: "v1"`: Talk's Recents** (the Pro's Inbox mode, #4962). The agents the person last talked to, newest first,
 the whole list replaced. The daemon sends it to a device whose hello says `recents`: at session up and on a change, at
@@ -220,8 +220,10 @@ most once a second. An older daemon sends none, and the Pro hides Recents.
 
 The Pro drops an item with no id, or one too long to keep whole, and keeps the rest; it cuts a name or an engine too
 long on a character, reads a host too long as `""`, and reads an unknown `state` as `idle`. An `items` that is not an
-array keeps the last list. A `clock` or `recents` frame the guard refuses keeps the last values too; the line says
-`frame refused by the guard: <recents|clock|other> · <reason> · <n> B`, with no name, id or text. A link loss keeps both;
+array keeps the last list. A frame that drops items says how many, never which: `recents: <kept> kept · <dropped>
+dropped`, past 10 among them. A `clock` or `recents` frame the guard or the parser refuses keeps the last values too;
+the warning says `frame refused by the guard: <recents|clock|other> · <reason> · <n> B` or `frame did not parse:
+<recents|clock|other> · <n> B`, with no name, id or text. A link loss keeps both;
 a reboot clears them.
 
 **Voice to the agent the board names.** For a device whose hello says `swarms: "members-v1"` (the Pro and the Max), the

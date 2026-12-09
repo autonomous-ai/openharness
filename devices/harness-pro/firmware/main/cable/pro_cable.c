@@ -1040,13 +1040,16 @@ static void handle_context(const cJSON *p)
 // ── the Inbox mode's frames (cable.md section 2: `clock` and `recents`) ──────────────────────────────
 
 // `clock` {epochS, offsetMin, h24}: the computer's wall clock, taken whole or not at all. A wrong hour on StandBy would be
-// shown as true; none keeps the last one (or no StandBy before the first).
+// shown as true; none keeps the last one (or no StandBy before the first). A drop names the first field that failed.
 static void handle_clock(const cJSON *p)
 {
-    double epoch, offset;
+    double epoch = 0, offset = 0;
     const cJSON *h24 = cJSON_GetObjectItemCaseSensitive(p, "h24");
-    if (!whole_number(p, "epochS", 0, UINT32_MAX, &epoch) || !whole_number(p, "offsetMin", -720, 840, &offset) ||
-        !cJSON_IsBool(h24)) return;
+    const char *bad = !whole_number(p, "epochS", 0, UINT32_MAX, &epoch)       ? "epochS"
+                      : !whole_number(p, "offsetMin", -720, 840, &offset) ? "offsetMin"
+                      : !cJSON_IsBool(h24)                                 ? "h24"
+                                                                           : NULL;
+    if (bad) { ESP_LOGI(TAG, "clock dropped: %s", bad); return; }
     pro_app_wall((uint32_t)epoch, (int)offset, cJSON_IsTrue(h24));
 }
 
@@ -1078,6 +1081,8 @@ static void handle_recents(const cJSON *p)
         n++;
     }
     pro_app_talked(rows, n);
+    const int dropped = cJSON_GetArraySize(items) - n;   // past 10 as well; how many, never which
+    if (dropped > 0) ESP_LOGI(TAG, "recents: %d kept · %d dropped", n, dropped);
 }
 #endif
 
@@ -1277,7 +1282,7 @@ static void handle_message(const cJSON *root)
     ESP_LOGD(TAG, "unhandled message '%s'", t);
 }
 
-// The refused frame's type for its measure line, from the first 32 bytes only: `{"t":"recents"` or `{"t":"clock"` as the
+// A refused frame's type for its measure line (the guard's or cJSON's refusal), from the first 32 bytes only: `{"t":"recents"` or `{"t":"clock"` as the
 // daemon writes them (`t` first), else "other". Never the frame's own words: the line carries no name, id or text.
 static const char *refused_type(const uint8_t *payload, size_t payload_len)
 {
@@ -1323,7 +1328,11 @@ void pro_cable_on_frame(uint8_t version, uint8_t type, const uint8_t *payload, s
         while (end < limit && (*end == ' ' || *end == '\t' || *end == '\n' || *end == '\r')) end++;
         if (end != limit || !cJSON_IsObject(root)) { cJSON_Delete(root); root = NULL; }
     }
-    if (!root) { s_bad++; ESP_LOGW(TAG, "frame did not parse: %u B", (unsigned)payload_len); return; }
+    if (!root) {
+        s_bad++;
+        ESP_LOGW(TAG, "frame did not parse: %s · %u B", refused_type(payload, payload_len), (unsigned)payload_len);
+        return;
+    }
     s_last_rx_us = esp_timer_get_time();
     const char *kind = str_of(root, "t");
     track_seq(root, kind && !strcmp(kind, "welcome"));
