@@ -14,19 +14,21 @@ chmod +x "$T/bin/stub"
 for tool in curl gcloud gsutil idf.py; do ln -s stub "$T/bin/$tool"; done
 export PATH="$T/bin:$PATH" IDF_DIR="$T/no-idf" GCS_BUCKET="test-bucket" GCS_PUBLIC_BASE_URL="http://127.0.0.1:9/test"
 
-# app FILE PROJECT VERSION: a 0x100-byte app whose esp_app_desc_t has its magic at 0x20, the version at 0x30 and the
-# project at 0x50, each NUL-terminated.
-app() {
-    python3 -I - "$@" <<'PY'
-import sys
+# app FILE PROJECT VERSION [STAMP]: a 0x100-byte app whose esp_app_desc_t has its magic at 0x20, the version at 0x30
+# and the project at 0x50, each NUL-terminated. STAMP, at 0x80, stands for the build time every real build embeds: the
+# clock's nanoseconds unless given, so two builds of one version differ. The fake idf.py writes its apps the same way.
+cat > "$T/mkapp.py" <<'PY'
+import sys, time
 path, project, version = sys.argv[1:4]
+stamp = int(sys.argv[4]) if len(sys.argv) > 4 and sys.argv[4] else time.time_ns()
 b = bytearray(0x100)
 b[0x20:0x24] = bytes.fromhex("3254cdab")
 b[0x30:0x30 + len(version) + 1] = version.encode() + b"\0"
 b[0x50:0x50 + len(project) + 1] = project.encode() + b"\0"
+b[0x80:0x88] = stamp.to_bytes(8, "little")
 open(path, "wb").write(b)
 PY
-}
+app() { python3 -I "$T/mkapp.py" "$@"; }
 
 # The fake esptool, whatever the file: an ESP32-P4 image for revision v3.0, or the chip line's FAKE_CHIP and the
 # revision line's FAKE_REV when a case sets them.
@@ -155,7 +157,7 @@ for args in "--board maxx --check-only" "--check-only" "--board max --check-only
             "--verify-test $T/ok.json" "--verify-test" "--version-test" "--plan-test 0.1.0" "--plan-test"; do
     # shellcheck disable=SC2086 # the cases are word lists
     out="$(bash "$S" $args 2>&1)"; rc=$?
-    if [ "$rc" -eq 64 ] && [ "$out" = "usage: $S [--board pro|max] [--dry-run | --check-only BIN]" ]
+    if [ "$rc" -eq 64 ] && [ "$out" = "usage: $S [--board pro|max] [--no-build] [--dry-run | --check-only BIN]" ]
     then pass "usage for: $args"
     else flunk "usage for: $args" "rc=$rc: $out"; fi
 done
@@ -218,5 +220,251 @@ UPLOAD_FW_HELLO_CMAKELISTS="$T/no-such-CMakeLists.txt" hello_refused "max with n
 # The repository's own Max says CABLE_HELLO_OTA=0 until its first release: a dry run refuses before the network. The
 # first release's PR, which flips it, turns this case into past_hello.
 hello_refused "max --dry-run refuses against the repository's hello" --board max --dry-run
+
+# 13. Publishing, for both boards, against a fake bucket (#5051). Each case runs a copy of the script in a fresh temp
+# tree laid out as devices/, so a build lands there and never in this checkout, with fakes first on PATH: gcloud
+# (fake_gcloud.py, SDK 516.0.0's messages), curl reading the public manifest over file://, idf.py writing an app of the
+# version it is asked for, and mktemp making its files in a scratch folder that must be empty after every run.
+REAL_MKTEMP="$(command -v mktemp)"
+FAKES="$T/fakes"; mkdir "$FAKES"
+printf '#!/bin/sh\nexec python3 -I "%s" "$@"\n' "$PWD/test/fake_gcloud.py" > "$FAKES/gcloud"
+printf '#!/bin/sh\n[ $# -eq 0 ] || exit 98\nexec "%s" "$FAKE_SCRATCH/tmp.XXXXXX"\n' "$REAL_MKTEMP" > "$FAKES/mktemp"
+cat > "$FAKES/curl" <<'SH'
+#!/bin/sh
+for a; do url="$a"; done
+case "$url" in file://*) exec cat "${url#file://}" ;; esac
+echo "fake curl: not a file:// URL: $url" >&2; exit 7
+SH
+# The fake idf.py: the app of the project its folder names (harness-pro/firmware -> harness_pro), stamped with
+# FAKE_BUILD_TIME when a case needs the bytes known beforehand, else with the clock.
+cat > "$FAKES/idf.py" <<'SH'
+#!/bin/sh
+echo "$*" >> "$FAKE_IDF_LOG"
+dir=""; ver=""; prev=""
+for a; do
+    [ "$prev" = -B ] && dir="$a"
+    case "$a" in -DPROJECT_VER=*) ver="${a#-DPROJECT_VER=}" ;; esac
+    prev="$a"
+done
+proj="$(basename "$(dirname "$PWD")" | tr - _)"
+mkdir -p "$dir" && exec python3 -I "$MKAPP" "$dir/$proj.bin" "$proj" "$ver" "${FAKE_BUILD_TIME:-}"
+SH
+chmod +x "$FAKES"/*
+
+META=harness/esp32/ota/metadata.json
+# Every board's key: an upload changes only its own.
+echo '{"commander":{"version":"0.1.15","url":"u-c","sha256":"cc","size":3},"harness-pro":{"version":"0.1.25","url":"u-p","sha256":"pp","size":5},"harness-max":{"version":"0.1.0","url":"u-m","sha256":"mm","size":7}}' > "$T/manifest.json"
+# The same after another board published during our run (FAKE_BUMP_AFTER_READ).
+python3 -I -c 'import json,sys;d=json.load(open(sys.argv[1]));d["racer"]={"version":"9.9.9"};json.dump(d,open(sys.argv[2],"w"))' \
+    "$T/manifest.json" "$T/manifest-racer.json"
+
+n=0
+# fresh: a new tree with the script's copy and both boards' folders (the Max's hello flipped), an empty bucket and
+# empty logs.
+fresh() {
+    n=$((n + 1)); W="$T/w$n"
+    mkdir -p "$W/devices/harness-pro/firmware/scripts" "$W/devices/harness-max/firmware/main" "$W/bucket" "$W/scratch"
+    cp "$S" "$W/devices/harness-pro/firmware/scripts/upload-firmware.sh"
+    echo 'target_compile_definitions(${COMPONENT_LIB} PRIVATE CABLE_HELLO_OTA=1)' > "$W/devices/harness-max/firmware/main/CMakeLists.txt"
+    echo '{"counter": 100, "gens": {}, "headers": {}}' > "$W/state.json"
+    : > "$W/gcloud.log"; : > "$W/idf.log"
+}
+# board_row BOARD: its KEY, PROJ, current version CUR, next version NEXT, image object OBJ and build-release image BUILT.
+board_row() {
+    case "$1" in
+        pro) KEY=harness-pro PROJ=harness_pro CUR=0.1.25 NEXT=0.1.26 ;;
+        max) KEY=harness-max PROJ=harness_max CUR=0.1.0 NEXT=0.1.1 ;;
+    esac
+    OBJ="harness/esp32-$1/bin/$NEXT.bin"
+    BUILT="$W/devices/harness-$1/firmware/build-release/$PROJ.bin"
+}
+# seed OBJECT FILE: FILE is in the bucket as OBJECT, at a new generation.
+seed() {
+    mkdir -p "$(dirname "$W/bucket/$1")"; cp "$2" "$W/bucket/$1"
+    python3 -I -c 'import json,sys;p=sys.argv[1];s=json.load(open(p));s["counter"]+=1;s["gens"][sys.argv[2]]=s["counter"];json.dump(s,open(p,"w"))' \
+        "$W/state.json" "$1"
+}
+gen() { python3 -I -c 'import json,sys;print(json.load(open(sys.argv[1]))["gens"].get(sys.argv[2],"none"))' "$W/state.json" "$1"; }
+# writes OBJECT: the gcloud calls that wrote OBJECT (its URL last), one per line; fails when there is none.
+writes() { grep -F "\"gs://test-bucket/$1\"]" "$W/gcloud.log"; }
+sha() { shasum -a 256 "$1" | awk '{print $1}'; }
+# pub ARGS...: runs the copy with the fakes and sets out and rc.
+pub() {
+    out="$(cd "$W" && PATH="$FAKES:$PATH" GCS_PUBLIC_BASE_URL="file://$W/bucket" FAKE_GCS_ROOT="$W/bucket" \
+        FAKE_GCS_STATE="$W/state.json" FAKE_GCS_LOG="$W/gcloud.log" FAKE_IDF_LOG="$W/idf.log" FAKE_SCRATCH="$W/scratch" \
+        MKAPP="$T/mkapp.py" bash "$W/devices/harness-pro/firmware/scripts/upload-firmware.sh" "$@" 2>&1)"; rc=$?
+    [ -z "$(ls -A "$W/scratch")" ] || out="$out
+LEFTOVER temp files: $(ls "$W/scratch")"
+}
+# need WHAT CMD...: CMD must succeed, else WHAT joins the reasons verdict prints. verdict NAME: pass or flunk the case.
+why=""
+need() { local what="$1"; shift; "$@" >/dev/null 2>&1 || why="$why; not: $what"; }
+verdict() {
+    if [ -z "$why" ] && ! has "LEFTOVER temp files"; then pass "$1"; else flunk "$1" "rc=$rc$why: $out"; fi
+    why=""
+}
+has() { printf '%s' "$out" | grep -qF -- "$1"; }
+not() { ! "$@"; }
+# manifest_is BIN [BASE]: the bucket's manifest is BASE ($T/manifest.json) with only KEY set to BIN as NEXT.
+manifest_is() {
+    python3 -I -c '
+import hashlib, json, sys
+got, base, key, ver, obj, b, url = sys.argv[1:8]
+got, want, data = json.load(open(got)), json.load(open(base)), open(b, "rb").read()
+want[key] = {"version": ver, "url": url + "/" + obj, "sha256": hashlib.sha256(data).hexdigest(), "size": len(data)}
+assert got == want, (got, want)' "$W/bucket/$META" "${2:-$T/manifest.json}" "$KEY" "$NEXT" "$OBJ" "$1" "file://$W/bucket"
+}
+# untouched [MGEN]: the manifest is still $T/manifest.json at its generation, and neither it nor the image was written.
+untouched() {
+    need "manifest unchanged" cmp -s "$W/bucket/$META" "$T/manifest.json"
+    need "manifest generation unchanged" [ "$(gen "$META")" = "$1" ]
+    need "no manifest write" not writes "$META"
+    need "no image write" not writes "$OBJ"
+}
+
+for board in pro max; do
+    # 13a. A new image and an existing manifest: published, and every other board's key is unchanged.
+    fresh; board_row "$board"; seed "$META" "$T/manifest.json"
+    pub --board "$board"
+    need "exit 0" [ "$rc" -eq 0 ]
+    need "published" has ">> published $KEY $NEXT"
+    need "the build is the bucket's image" cmp -s "$W/bucket/$OBJ" "$BUILT"
+    need "only $KEY set" manifest_is "$BUILT"
+    verdict "$board: a new image is published and only $KEY changes"
+
+    # 13b (d). An existing image with the same size and sha256 is accepted: nothing uploaded, the manifest updated.
+    fresh; board_row "$board"; seed "$META" "$T/manifest.json"
+    app "$T/same.bin" "$PROJ" "$NEXT" 7; seed "$OBJ" "$T/same.bin"; g="$(gen "$OBJ")"
+    FAKE_BUILD_TIME=7 pub --board "$board"
+    need "exit 0" [ "$rc" -eq 0 ]
+    need "accepted" has "already exists with the same size and sha256: accepted, nothing uploaded"
+    need "no image write" not writes "$OBJ"
+    need "image generation unchanged" [ "$(gen "$OBJ")" = "$g" ]
+    need "only $KEY set" manifest_is "$T/same.bin"
+    verdict "$board (d): an existing image with the same bytes is accepted"
+
+    # 13c (e). An existing image with other bytes stops the upload, naming both sizes and sha256s; nothing is written.
+    fresh; board_row "$board"; seed "$META" "$T/manifest.json"; mg="$(gen "$META")"
+    app "$T/other.bin" "$PROJ" "$NEXT" 8; printf 'x' >> "$T/other.bin"; seed "$OBJ" "$T/other.bin"; g="$(gen "$OBJ")"
+    pub --board "$board"
+    need "exit 1" [ "$rc" -eq 1 ]
+    need "abort names the object" has "abort: gs://test-bucket/$OBJ already exists with different bytes"
+    need "bucket's size and sha256" has "bucket: 257 bytes, sha256=$(sha "$T/other.bin")"
+    need "local size and sha256" has "local: 256 bytes, sha256=$(sha "$BUILT")"
+    need "image unchanged" cmp -s "$W/bucket/$OBJ" "$T/other.bin"
+    need "image generation unchanged" [ "$(gen "$OBJ")" = "$g" ]
+    untouched "$mg"
+    verdict "$board (e): an existing image with other bytes stops, naming both"
+
+    # 13d. An image someone uploads after our check stops ours (generation 0, never --no-clobber, which would skip it
+    # and let the manifest name their bytes with our sha256); the manifest is unchanged.
+    fresh; board_row "$board"; seed "$META" "$T/manifest.json"; mg="$(gen "$META")"
+    FAKE_RACE_AFTER_DESCRIBE="$OBJ" pub --board "$board"
+    need "exit 1" [ "$rc" -eq 1 ]
+    need "abort names the upload" has "abort: cannot upload gs://test-bucket/$OBJ"
+    need "says the manifest is unchanged" has "the manifest is unchanged"
+    need "their image stays" [ "$(cat "$W/bucket/$OBJ")" = "racer image" ]
+    need "manifest unchanged" cmp -s "$W/bucket/$META" "$T/manifest.json"
+    need "manifest generation unchanged" [ "$(gen "$META")" = "$mg" ]
+    need "no manifest write" not writes "$META"
+    verdict "$board: an image uploaded by someone else after the check stops the upload"
+
+    # 13e. Only gcloud's own 404 means absent: another describe error that says "not found" or holds 404 stops.
+    for what in "$OBJ" "$META"; do
+        for err in "ERROR: (gcloud.storage.objects.describe) Unable to read file [/creds/wif.json]: file not found" \
+                   "ERROR: (gcloud.storage.objects.describe) HTTPError 503: backend error (request 404b7e)"; do
+            fresh; board_row "$board"; seed "$META" "$T/manifest.json"; mg="$(gen "$META")"
+            FAKE_FAIL_DESCRIBE="$what" FAKE_DESCRIBE_ERROR="$err" pub --board "$board"
+            need "exit 1" [ "$rc" -eq 1 ]
+            need "abort names the describe" has "abort: cannot describe gs://test-bucket/$what: $err"
+            untouched "$mg"
+            verdict "$board: describe of $what failing with '${err#*) }' stops"
+        done
+    done
+
+    # 13f. gcloud's 404 without a URL is its other not-found form: absent, so the image goes up.
+    fresh; board_row "$board"; seed "$META" "$T/manifest.json"
+    FAKE_FAIL_DESCRIBE="$OBJ" FAKE_DESCRIBE_ERROR="ERROR: (gcloud.storage.objects.describe) HTTPError 404: No such object: test-bucket/$OBJ" \
+        pub --board "$board"
+    need "exit 0" [ "$rc" -eq 0 ]
+    need "only $KEY set" manifest_is "$BUILT"
+    verdict "$board: gcloud's 404 without a URL counts as absent"
+
+    # 13g. A notice gcloud prints on stderr after a describe that succeeded is not the generation.
+    fresh; board_row "$board"; seed "$META" "$T/manifest.json"; mg="$(gen "$META")"
+    FAKE_DESCRIBE_STDERR=$'\nUpdates are available for some Google Cloud CLI components.\n' pub --board "$board"
+    need "exit 0" [ "$rc" -eq 0 ]
+    need "manifest written at its generation" eval 'writes "$META" | grep -qF -- "--if-generation-match=$mg"'
+    need "only $KEY set" manifest_is "$BUILT"
+    verdict "$board: a stderr notice after describe is not the generation"
+
+    # 13h. A generation that is not a number stops: an empty one would reach the write as --if-generation-match=,
+    # which gcloud drops as unset, and the manifest would be overwritten with no precondition.
+    fresh; board_row "$board"; seed "$META" "$T/manifest.json"; mg="$(gen "$META")"
+    FAKE_DESCRIBE_STDOUT_FOR="$META" FAKE_DESCRIBE_STDOUT="" pub --board "$board"
+    need "exit 1" [ "$rc" -eq 1 ]
+    need "abort names it" has "abort: cannot describe gs://test-bucket/$META: generation '' is not a number"
+    untouched "$mg"
+    verdict "$board: a describe that prints no generation stops"
+
+    # 13i. --no-build, in either order with --board, publishes build-release's image as it is, and runs no idf.py.
+    for args in "--no-build --board $board" "--board $board --no-build"; do
+        fresh; board_row "$board"; seed "$META" "$T/manifest.json"
+        mkdir -p "$(dirname "$BUILT")"; app "$BUILT" "$PROJ" "$NEXT"; cp "$BUILT" "$T/kept.bin"
+        # shellcheck disable=SC2086 # the cases are word lists
+        pub $args
+        need "exit 0" [ "$rc" -eq 0 ]
+        need "no idf.py" not test -s "$W/idf.log"
+        need "build-release image kept" cmp -s "$BUILT" "$T/kept.bin"
+        need "the bucket's image is the kept one" cmp -s "$W/bucket/$OBJ" "$T/kept.bin"
+        need "only $KEY set" manifest_is "$T/kept.bin"
+        verdict "$board: $args uploads the existing image without a build"
+    done
+
+    # 13j. --no-build refuses an image that is not the next version, naming both, and one check_image refuses.
+    fresh; board_row "$board"; seed "$META" "$T/manifest.json"; mg="$(gen "$META")"
+    mkdir -p "$(dirname "$BUILT")"; app "$BUILT" "$PROJ" "$CUR"
+    pub --board "$board" --no-build
+    need "exit 1" [ "$rc" -eq 1 ]
+    need "names both versions" has "is version $CUR, not the next version $NEXT"
+    need "no idf.py" not test -s "$W/idf.log"
+    untouched "$mg"
+    verdict "$board: --no-build refuses an image of version $CUR"
+    fresh; board_row "$board"; seed "$META" "$T/manifest.json"; mg="$(gen "$META")"
+    other_proj=harness_max; [ "$board" = max ] && other_proj=harness_pro
+    mkdir -p "$(dirname "$BUILT")"; app "$BUILT" "$other_proj" "$NEXT"
+    pub --board "$board" --no-build
+    need "exit 1" [ "$rc" -eq 1 ]
+    need "check_image refuses" has "refused: project name is '$other_proj', want $PROJ"
+    untouched "$mg"
+    verdict "$board: --no-build still checks the image"
+
+    # 13k. --dry-run --no-build prints the plan for the existing image: no build, no gcloud, and the image goes up at
+    # generation 0.
+    fresh; board_row "$board"; seed "$META" "$T/manifest.json"
+    mkdir -p "$(dirname "$BUILT")"; app "$BUILT" "$PROJ" "$NEXT"
+    pub --dry-run --no-build --board "$board"
+    need "exit 0" [ "$rc" -eq 0 ]
+    need "a plan" has ">> DRY RUN: nothing is uploaded"
+    need "image at generation 0" has "gcloud storage cp --if-generation-match=0 "
+    need "no --no-clobber" not has "--no-clobber"
+    need "no idf.py" not test -s "$W/idf.log"
+    need "no gcloud" not test -s "$W/gcloud.log"
+    verdict "$board: --dry-run --no-build prints the plan without building"
+
+    # 13l. A lost manifest race says to re-run with --no-build, and that re-run publishes the image already uploaded.
+    fresh; board_row "$board"; seed "$META" "$T/manifest.json"
+    FAKE_BUMP_AFTER_READ="$META" pub --board "$board"
+    need "exit 1" [ "$rc" -eq 1 ]
+    need "says re-run with --no-build" has "Re-run with --no-build: the uploaded image stays and is accepted."
+    need "the image stayed" cmp -s "$W/bucket/$OBJ" "$BUILT"
+    verdict "$board: a lost manifest race says to re-run with --no-build"
+    cp "$BUILT" "$T/first.bin"
+    pub --board "$board" --no-build
+    need "exit 0" [ "$rc" -eq 0 ]
+    need "accepted" has "accepted, nothing uploaded"
+    need "only $KEY set beside the racer's key" manifest_is "$T/first.bin" "$T/manifest-racer.json"
+    verdict "$board: the --no-build re-run after a lost race publishes"
+done
 
 exit $fail
