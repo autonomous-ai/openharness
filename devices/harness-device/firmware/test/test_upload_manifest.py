@@ -448,6 +448,21 @@ class UploadCircle(unittest.TestCase):
                 self.assertEqual(((self.root / META).read_bytes(), self.gen(META)), (before, gen))
                 self.assertFalse((self.root / BIN_OBJ).exists())
 
+    # Both causes at once: version.txt holds another version and a cached PROJECT_VER beats it, so the image is
+    # neither. Naming only version.txt contradicts the image's own version, and the next run stops again.
+    def test_unbumped_build_with_a_cached_version_names_both(self):
+        (self.build / 'interns_commander.bin').unlink()
+        (self.fw / 'version.txt').write_text('1.2.2\n')
+        self.seed(META, {'harness-pro': {'version': '0.1.25'}, 'commander': {'version': VER}})
+        self.assertNotEqual(self.run_upload('--no-bump', FAKE_BUILD_VERSION='0.0.94-habitat'), 0, self.out)
+        self.assertIn('app version 0.0.94-habitat', self.out)
+        self.assertIn('PROJECT_VER in its CMake cache', self.out)
+        self.assertIn('fullclean', self.out)
+        self.assertIn('version.txt, which holds 1.2.2', self.out)
+        self.assertNotIn('--no-build', self.out)
+        self.assertEqual(self.calls(), [['storage', '--help']])
+        self.assertFalse((self.root / BIN_OBJ).exists())
+
     def test_unbumped_build_from_version_txt_publishes(self):
         (self.build / 'interns_commander.bin').unlink()
         (self.fw / 'version.txt').write_text(f'{VER}\n')
