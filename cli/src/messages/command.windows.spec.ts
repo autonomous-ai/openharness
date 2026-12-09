@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os'
 import { basename, join, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { installedPtyHost } from '../lib/windows/hostReadFile.js'
+import { installedPtyHost } from '../lib/ptyHost/launch.js'
 import { accountTempFolders, readMessageFile, readSendFile, type SendFileFs, type TempFolderOs } from './command.js'
 import { type MessageError } from './model.js'
 

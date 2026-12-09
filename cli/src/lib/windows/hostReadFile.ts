@@ -10,9 +10,7 @@
  * timeout and output that does not parse are the same.
  */
 import { spawnSync } from 'node:child_process'
-import { userInfo } from 'node:os'
-import { harnessPath } from '../../config/harnessHome.js'
-import { ptyHostBinary } from '../ptyHost/launch.js'
+import { installedPtyHost } from '../ptyHost/launch.js'
 
 export const HOST_READ_TIMEOUT_MS = 10_000
 /** Room for the header line, `{"size":<up to 20 digits>}\n`. */
@@ -37,15 +35,6 @@ const CODE = /^(ERROR_[A-Z_]+|\d+)$/
 // Synchronous because `--text-file` is read inside the synchronous parseSendArgs. The host writes nothing to stderr but
 // its usage line, so stderr is not kept.
 const defaultRun: HostRun = (file, args, options) => spawnSync(file, args, { ...options, stdio: ['ignore', 'pipe', 'ignore'] })
-
-/**
- * This account's installed host, the one `harness send` and callerPane.ts run; never one the command's environment
- * names. The home is the user database's, not `HOME`, and `HARNESS_PTY_BIN` is not read: a host the command chose could
- * answer with any bytes it likes.
- */
-export function installedPtyHost(runtimeDir: string = harnessPath('runtime', userInfo().homedir)): string | null {
-  return ptyHostBinary({ env: {}, runtimeDir })
-}
 
 /**
  * [path] as the host reads it, at most [max] bytes: the bytes with the file's size at open, the host's refusal, or
