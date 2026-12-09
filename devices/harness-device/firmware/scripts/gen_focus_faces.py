@@ -4,8 +4,8 @@
 
 Writes main/ui/habitat/focus_faces.c and focus_faces.h. Focus sets every word and number in Inter at its text
 optical size (owner, 2026-10-03: SF Compact's open look-alike; docs/plans/2026-10-03-inter-sf-compact.md), in
-five faces: inter_20 (small labels, the PANES / TABS header, inbox machine and agent, the bell count), inter_25
-(an inbox message, the "Choose a tab" pill), inter_med_26 (the curved name and the lower-arc status and Listening
+five faces: inter_20 (small labels, the PANES / TABS header, the daemon's line on a Needs you page), inter_25
+(a Needs you page's agent name and its Reply and Clarify buttons, the "Choose a tab" pill), inter_med_26 (the curved name and the lower-arc status and Listening
 sweep), inter_28 / inter_44 (the tabs carousel's neighbours and chosen tab), inter_30 (the recap, pane and tab names,
 the working status) and inter_36 (the resting line), and the wordmark inter_bold_48: "Harness" while the dial connects,
 cut to its six letters (WORDMARK), and the Needs you pill's count inter_bold_30, cut to the digits (COUNT).
@@ -87,8 +87,8 @@ INTER_ARC_MID = 16
 # default offset there (the stacked marks of a capital point inward).
 INTER_ARC_MID_LOWER = 11
 FACES = [
-    ('inter_20', 'Inter-Regular20', 20, 'NULL'),   # small labels: PANES / TABS, inbox machine and agent, the bell count
-    ('inter_25', 'Inter-Regular25', 25, 'NULL'),   # an inbox message, the "Choose a tab" pill
+    ('inter_20', 'Inter-Regular20', 20, 'NULL'),   # small labels: PANES / TABS, a Needs you page's daemon line
+    ('inter_25', 'Inter-Regular25', 25, 'NULL'),   # a Needs you page's name and buttons, the "Choose a tab" pill
     ('inter_med_26', 'Inter-Medium26', 26, 'NULL'),   # the curved name, the lower-arc status and the Listening sweep
     ('inter_28', 'Inter-Regular30', 28, 'NULL'),   # the tabs carousel's neighbours (design 2026-10-06)
     ('inter_30', 'Inter-Regular30', 30, 'NULL'),   # the recap (Kindle dark layout), pane and tab names, the working status

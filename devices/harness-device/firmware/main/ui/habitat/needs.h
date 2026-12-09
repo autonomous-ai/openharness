@@ -6,7 +6,7 @@
 
 // The Needs you rows, in the frame's order (the daemon sends the newest first), and the screen that shows them (Diego,
 // 2026-11-30). Pure: every time is the caller's `now`, and what is drawn or sent is the caller's too. A row's state is of
-// its id, in RAM, for as long as the row is in the list: after a reboot or a replug every row is behind the bell.
+// its id, in RAM, for as long as the row is in the list: after a reboot or a replug every row is behind the pill.
 #define HT_NEEDS_MAX 8
 #define HT_NEEDS_DEAD_MS 700u       // P2: nothing takes a touch this long after the screen or its page came by itself
 #define HT_NEEDS_QUIET_MS 2000u     // P2: the last touch must be this old before it may
@@ -18,14 +18,14 @@
 #define HT_NEEDS_WINDOW 258         // six lines, y 94..352
 
 typedef enum { HT_NEED_CARD, HT_NEED_WAIT, HT_NEED_PANE } ht_need_kind_t;
-// BEHIND the bell; AHEAD: may take the screen, once nothing stands in its way; OPENED: its page has been on the glass;
+// BEHIND the pill; AHEAD: may take the screen, once nothing stands in its way; OPENED: its page has been on the glass;
 // ASIDE: and that screen was closed.
 typedef enum { HT_NEED_BEHIND, HT_NEED_AHEAD, HT_NEED_OPENED, HT_NEED_ASIDE } ht_need_state_t;
 enum { HT_NEED_VOICE = 1, HT_NEED_CLARIFY = 2 };
 typedef struct {
     char id[16], agent[48], name[40], engine[12], machine[40], text[240], where[24];
     uint8_t act, kind, state;
-    // once: the bell counts it only until `seen`, a person saw its page here (C7, Diego 2026-12-02), and `stamp` is the
+    // once: the pill counts it only until `seen`, a person saw its page here (C7, Diego 2026-12-02), and `stamp` is the
     // daemon's of its last newness, 0: never new. `seen` is of its id, as `state` is, for as long as `once` and its stamp
     // stay as they were: another stamp is a new need under the same id, whether or not its frame rang.
     bool ring, take, once, seen;
@@ -80,14 +80,15 @@ bool ht_needs_seen(ht_needs_t *);
 // Whether a contact that began at `touch_began` counts for nothing.
 bool ht_needs_dead(const ht_needs_t *, uint32_t touch_began, uint32_t now);
 // What that agent's face waits with: its newest row that is not a card, the first in the frame's order; NULL: it has none.
-// A card never shows on the face, which keeps the agent's last recap; it is behind the bell and on its page (Diego,
+// A card never shows on the face, which keeps the agent's last recap; it is behind the pill and on its page (Diego,
 // 2026-12-03).
 const ht_need_t *ht_needs_of(const ht_needs_t *, const char *agent);
 // A person is behind the page on the glass: they opened it, turned to it, or touched it past its dead time. Only the
 // caller knows, so nothing here marks it.
 void ht_needs_saw(ht_needs_t *);
-bool ht_needs_counts(const ht_needs_t *, const char *agent);   // the bell counts it: a row of its is not once and seen
-// The bell's count: each row that counts, two of one agent two, as the page's k/N (Diego, 2026-12-03).
+bool ht_needs_counts(const ht_needs_t *, const char *agent);   // the pill counts it: a row of its is not once and seen
+// The pill's count (the name is the old bell's): each row that counts, two of one agent two, as the page's k/N (Diego,
+// 2026-12-03).
 int ht_needs_bell(const ht_needs_t *);
 // One at a time, over every page. A Clarify has a request and ends at its result, with its row or after 80 s. A Voice
 // has none and ends at its result or with its row: a recording and its upload have limits of their own.

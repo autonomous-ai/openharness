@@ -17,7 +17,7 @@ bool ht_need_proceeds(const ht_need_t *row)
     return row->kind == HT_NEED_CARD && !row->act && !row->where[0];
 }
 // Whether a row's page may come in another's place. After a send any that waits on the person; else only one that was on
-// this screen's glass or may take it: what is behind the bell or was set aside comes by the bell alone (Diego, 2026-11-30:
+// this screen's glass or may take it: what is behind the pill or was set aside comes by the pill alone (Diego, 2026-11-30:
 // decisions 2, 3 and 8).
 static bool may_follow(const ht_need_t *row, bool sent)
 {
@@ -56,7 +56,7 @@ bool ht_needs_replace(ht_needs_t *n, const ht_need_t *rows, int count, int total
         row->seen = false;
         row->scroll = 0;
         // Once on the glass, it is never ahead again, whatever the list says, a ring too; and what a person saw stays
-        // seen while its `once` stamp is the one it had. Another is a new need under the same id, and the bell counts it,
+        // seen while its `once` stamp is the one it had. Another is a new need under the same id, and the pill counts it,
         // rung or not: every frame of the row has its stamp, and the one that rang may be lost (C7, the PM's answer e).
         for (int j = 0; j < old_count; j++) {
             if (strcmp(old_id[j], row->id)) continue;
@@ -176,7 +176,7 @@ static bool counts(const ht_need_t *row)
 {
     return !(row->once && row->seen);
 }
-// That agent's first row the bell counts, or -1.
+// That agent's first row the pill counts, or -1.
 static int counted(const ht_needs_t *n, const char *agent)
 {
     for (int i = 0; agent && i < n->count; i++)
