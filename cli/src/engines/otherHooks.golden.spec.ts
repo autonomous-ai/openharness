@@ -317,12 +317,12 @@ beforeAll(async () => {
     ADAPTER_DATA_DIR: join(root, 'data'), ADAPTER_RUNTIME_DIR: join(root, 'runtime'), CODEX_HOME: join(home, '.codex'),
     OPENCODE_PATH: join(root, 'bin', 'opencode'),
   }
-  // Every home an engine may be told of, and the daemon's settings (its port names the socket the hooks call), by the
-  // environment this runs in, the person's or CI's: the defaults instead.
+  // Every home an engine may be told of, and the daemon's port (it names the socket the plugins call), by the environment
+  // this runs in, the person's or CI's: the defaults instead.
   for (const name of ['CLAUDE_PROJECTS_DIR', 'CLAUDE_CONFIG_DIR', 'GROK_HOME', 'AGY_HOME', 'AGY_CONFIG_DIR', 'COPILOT_HOME', 'CURSOR_HOME',
     'CURSOR_CONFIG_DIR', 'CURSOR_DATA_DIR', 'OPENCODE_PLUGIN_DIR', 'KILO_PLUGIN_DIR', 'PI_HOME', 'HERMES_HOME', 'COMMANDCODE_HOME', 'DEVIN_HOME',
-    'DEVIN_CONFIG_PATH', 'AMP_PLUGIN_DIR', 'AMP_SESSIONS_DIR', 'MUSE_CONFIG_DIR', 'HOOK_INSTALL_ENGINES', 'DISABLE_HOOK_INSTALL', 'PORT',
-    'HARNESS_FS_BROWSE_UNRESTRICTED']) env[name] = undefined
+    'DEVIN_CONFIG_PATH', 'AMP_PLUGIN_DIR', 'AMP_SESSIONS_DIR', 'MUSE_CONFIG_DIR', 'HOOK_INSTALL_ENGINES', 'DISABLE_HOOK_INSTALL', 'PORT'])
+    env[name] = undefined
   for (const [name, value] of Object.entries(env)) {
     saved[name] = process.env[name]
     if (value === undefined) delete process.env[name]; else process.env[name] = value
