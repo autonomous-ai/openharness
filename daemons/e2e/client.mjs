@@ -10,8 +10,8 @@
  * harnessd is reached over its Unix socket only, HTTP and WebSocket both, through cli/src/testing/localDaemon.ts loaded
  * with tsx from cli/node_modules: on its TCP port the daemon answers a caller without its credential with a cut-down
  * status and 401s (#4996). The helper is loaded after ADAPTER_DATA_DIR names the sandbox's data folder, and with HOME at
- * the sandbox's home, as its import loads cli/src/config/env.ts, which reads both and would otherwise describe, and write
- * into, the person's own. The TCP window is for the daemon's guard alone.
+ * the sandbox's home and no XDG_DATA_HOME or XDG_STATE_HOME, as its import loads cli/src/config/env.ts, which reads them
+ * and would otherwise describe, and write into, the person's own. The TCP window is for the daemon's guard alone.
  */
 import { createRequire } from 'node:module'
 import { randomUUID } from 'node:crypto'
@@ -85,9 +85,11 @@ function sandboxHome() {
  * `tsImport`, so a second would bring a second `LocalDaemonRefused` class, which `notYet` would not know. A load that
  * failed is `HelperNotLoaded` for the rest of the process.
  *
- * HOME names the sandbox's home while it loads, and the person's again once it has, or failed: its env.ts moves a
- * computer-id from the data folder into `$HOME/.harness` when that has none, which would put the sandbox's id in the
- * person's home. In the sandbox's, signIn has written one, so nothing moves.
+ * The environment is the sandbox's while it loads, and the person's again once it has, or failed: its env.ts moves a
+ * computer-id from the data folder into Harness's own folder when that has none, which would put the sandbox's id in
+ * the person's. That folder is decided by HOME and, on Linux, by XDG_DATA_HOME and XDG_STATE_HOME
+ * (cli/src/config/harnessHome.ts): HOME names the sandbox's home, where signIn has written an id, so nothing moves, and
+ * the XDG variables are unset, as sandbox.mjs `harnessdEnv` gives harnessd neither.
  */
 function localDaemon(state) {
   if (!helperLoad) {
@@ -96,12 +98,19 @@ function localDaemon(state) {
       return Promise.reject(new DataFolderRefused(`ADAPTER_DATA_DIR names ${set}, not this sandbox's data folder ${dataDir(state)}. Unset it: the suite sets it to the sandbox's.`))
     }
     process.env.ADAPTER_DATA_DIR = dataDir(state)
-    const home = process.env.HOME
+    const person = { HOME: process.env.HOME, XDG_DATA_HOME: process.env.XDG_DATA_HOME, XDG_STATE_HOME: process.env.XDG_STATE_HOME }
     helperLoad = (async () => {
       process.env.HOME = sandboxHome()
+      delete process.env.XDG_DATA_HOME
+      delete process.env.XDG_STATE_HOME
       return require('tsx/esm/api').tsImport(pathToFileURL(join(REPO, 'cli/src/testing/localDaemon.ts')).href, import.meta.url)
     })()
-      .finally(() => { if (home === undefined) delete process.env.HOME; else process.env.HOME = home })
+      .finally(() => {
+        for (const [name, value] of Object.entries(person)) {
+          if (value === undefined) delete process.env[name]
+          else process.env[name] = value
+        }
+      })
       .then((loaded) => { helper = loaded; return loaded }, (err) => {
         throw new HelperNotLoaded(`cli/src/testing/localDaemon.ts did not load: ${err.message}`, { cause: err })
       })
