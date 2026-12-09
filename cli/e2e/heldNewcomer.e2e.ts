@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, expect, it, onTestFailed } from 'vitest'
 import { commandcodeProjectSlug } from '../src/engines/commandcode/contract.js'
-import { LocalClient, type Frame } from './harness/client.js'
+import { LocalClient, payloadOf, type Frame } from './harness/client.js'
 import { until } from './harness/daemon.js'
 import { startPhoneMachine, type PhoneMachine } from './harness/fleet.js'
 import { RelayPhone } from './harness/relayPhone.js'
@@ -105,7 +105,7 @@ console.log('fixture-ready'); setInterval(() => {}, 1000);
   await backend.restart(3_000)
   await until('the machine to be back on the relay', () => backend.nodeUp(machine.machineId) || null, 60_000, 200)
   const told = await c.waitFor((f: Frame) => f.type === 'agent_synced' && f.payload?.agent?.id === agentId, 30_000, 'the row told after the reconnect', from)
-  expect(told.payload.agent.identityHold).toBe(words)
+  expect(payloadOf(told).agent.identityHold).toBe(words)
   await until('the phone to open a new session', async () => { await p.open(10_000); return true }, 60_000, 500)
   expect(rowIn((await p.request('agents_list', {}, 30_000)).agents, agentId)?.identityHold).toBe(words)
 })

@@ -9,7 +9,7 @@ import { platform, arch } from 'node:os'
 import { deflateSync, inflateSync } from 'node:zlib'
 import { performance } from 'node:perf_hooks'
 import { parseArgs } from 'node:util'
-import { decodeTerminalLocal, encodeTerminalLocal, TerminalBinaryKind } from '../src/lib/terminalBinary.ts'
+import { decodeTerminalLocal, encodeTerminalLocal, TerminalBinaryKind } from '../src/lib/terminalBinary.js'
 import { createBenchmarkRoute, verifyExchange, type BenchmarkRoute } from './benchmark-route.js'
 
 const { values } = parseArgs({ options: {

@@ -10,6 +10,13 @@ import type { IsolatedDaemon } from './daemon.js'
 
 export type Frame = { type: string; payload?: Record<string, any>; [key: string]: unknown }
 
+/** The payload of a frame already awaited and known to carry one: a frame without one fails the test here, by its type,
+ *  not later as a property read of undefined. A wait's predicate, which sees every frame, reads `frame.payload?.…`. */
+export function payloadOf(frame: Frame): NonNullable<Frame['payload']> {
+  if (!frame.payload) throw new Error(`a ${frame.type} frame without a payload`)
+  return frame.payload
+}
+
 /** `since` is an index into the list a wait looks back over. A `Date.now()` passed as `since` made the look back always
  *  empty, so a frame that came before its waiter was never seen (`e2e/harnessWatch.e2e.ts`, nightly run 43247147594). */
 function checkSince(method: 'waitFor' | 'waitForBinary', list: 'frames' | 'binaries', length: number, since: number): void {

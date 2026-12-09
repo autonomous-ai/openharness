@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { createInterface } from 'node:readline/promises'
-import { callsFromClaude, callsFromCodex, evalEnv, score, type Case, type Score } from './score.mts'
+import { callsFromClaude, callsFromCodex, evalEnv, score, type Case, type Score } from './score.mjs'
 
 const arg = (name: string): string | undefined => { const i = process.argv.indexOf(`--${name}`); return i === -1 ? undefined : process.argv[i + 1] }
 const agent = arg('agent'), machine = arg('machine'), offline = arg('offline'), out = arg('out')

@@ -18,7 +18,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
 import { randomUUID } from 'node:crypto'
-import { LocalClient, type Frame } from './harness/client.js'
+import { LocalClient, payloadOf, type Frame } from './harness/client.js'
 import { IsolatedDaemon, until } from './harness/daemon.js'
 
 const HARNESS = 'e2e/sketch'
@@ -113,9 +113,10 @@ async function overConnection(client: LocalClient, agentId: string, url: string)
   client.send('viewer_end', { streamId })
   const last = await ended
   const frames = client.frames.slice(since).filter(mine)
-  const body = Buffer.concat(frames.filter((frame) => frame.type === 'viewer_data').map((frame) => Buffer.from(String(frame.payload.data), 'base64'))).toString()
-  const status = frames.find((frame) => frame.type === 'viewer_response')?.payload.status
-  return { status, body, ...(last.type === 'viewer_close' ? { closed: String(last.payload.error) } : {}) }
+  const body = Buffer.concat(frames.filter((frame) => frame.type === 'viewer_data').map((frame) => Buffer.from(String(payloadOf(frame).data), 'base64'))).toString()
+  const response = frames.find((frame) => frame.type === 'viewer_response')
+  const status = response ? payloadOf(response).status : undefined
+  return { status, body, ...(last.type === 'viewer_close' ? { closed: String(payloadOf(last).error) } : {}) }
 }
 const connects = (d: IsolatedDaemon) => [...d.log().matchAll(/\[services\] viewers connected/g)].length
 const disconnects = (d: IsolatedDaemon) => [...d.log().matchAll(/\[services\] viewers disconnected/g)].length
@@ -211,7 +212,7 @@ describe('the DSH viewers in their own process', () => {
     expect(url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/$/)
     expect(await row(client, sketch.id)).toMatchObject({ dsh: HARNESS, dshName: 'Sketch', viewerName: 'Sketch Viewer' })
     // Pushed to the window on the agent's frame, not only there when it asks.
-    await client.waitFor((frame) => frame.type === 'agent_synced' && frame.payload?.agent?.id === sketch.id && frame.payload.agent.viewerUrl === url,
+    await client.waitFor((frame) => frame.type === 'agent_synced' && frame.payload?.agent?.id === sketch.id && frame.payload?.agent.viewerUrl === url,
       30_000, 'the agent\'s frame with its viewer URL')
     // A real server, and the viewers process's: the core is not among its parents.
     const answer = await serves(url)
@@ -248,7 +249,7 @@ describe('the DSH viewers in their own process', () => {
     const after = await viewerUrl(client, sketch.id, before)
     await until('the viewer left behind to be stopped', async () => (await serves(before)) === null || null, 30_000, 250)
     expect(await serves(after)).toMatch(/^sketch viewer \d+$/)
-    await client.waitFor((frame) => frame.type === 'agent_synced' && frame.payload?.agent?.id === sketch.id && frame.payload.agent.viewerUrl === after,
+    await client.waitFor((frame) => frame.type === 'agent_synced' && frame.payload?.agent?.id === sketch.id && frame.payload?.agent.viewerUrl === after,
       30_000, 'the agent\'s frame with its new viewer URL')
     await turn(client, sketch.id, 'the harness agent never noticed')
     expect(d.coresStarted()).toBe(1)

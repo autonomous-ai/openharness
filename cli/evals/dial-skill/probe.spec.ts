@@ -119,7 +119,7 @@ describe('startContext', () => {
     ['another event', [{ argv: ['device', 'claude', 'asked'], stdout: JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'allow' } }) }]],
     ['text that is not JSON', [{ argv: ['device', 'claude', 'start'], stdout: 'Harness is on\n' }]],
     ['an additionalContext that is not a string', [{ argv: ['device', 'claude', 'start'], stdout: JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: 7 } }) }]],
-  ] as const)('is null for %s', (_, answers) => {
+  ] satisfies [string, Parameters<typeof startContext>[0]][])('is null for %s', (_, answers) => {
     expect(startContext(answers)).toBeNull()
   })
 })

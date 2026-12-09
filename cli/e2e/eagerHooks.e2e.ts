@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterAll, afterEach, beforeAll, expect, it, onTestFailed } from 'vitest'
 import { readLeanBundle } from '../src/harnessd/leanBundle.js'
-import { LocalClient } from './harness/client.js'
+import { LocalClient, payloadOf } from './harness/client.js'
 import { assertHooksContained, CLI_ROOT, IsolatedDaemon, until } from './harness/daemon.js'
 import { buildWithLean } from './harness/release.js'
 import { shellSingleQuote } from '../src/lib/shellQuote.js'
@@ -232,7 +232,7 @@ it.each(['create', 'fork'] as const)('recovers a post-rc held %s from its receip
     return row
   }, 60_000)
   const synced = [...first.frames, ...c.frames].filter(f => f.type === 'agent_synced' && f.payload?.agent?.id === id)
-  expect(synced.map(f => f.payload.agent.launch?.state)).not.toContain('held')
+  expect(synced.map(f => payloadOf(f).agent.launch?.state)).not.toContain('held')
   expect(states).not.toContain('held')
   expect(ready.launch).toEqual({ state: 'ready' })
   const launched = dispatched()

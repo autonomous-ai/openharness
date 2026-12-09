@@ -60,7 +60,8 @@ it.runIf(process.env.USAGE_PERF === '1')('measures the core and gateway while re
           const response = await fetch(`http://127.0.0.1:${port}/${action}`, { method: 'POST',
             headers: { 'content-type': 'application/json', 'x-harness-perf-token': token }, body: JSON.stringify({ label: mode }), signal: AbortSignal.timeout(5000) })
           expect(response.ok).toBe(true)
-          return response.json()
+          // corePerf.cjs answers each action with a JSON object.
+          return response.json() as Promise<Record<string, unknown>>
         } }
       }))
       await sleep(3000)

@@ -1912,7 +1912,7 @@ export function wav(pcm: Buffer, sampleRate: number): Buffer {
  * Every newline is CRLF: the format requires it, and a bare \n produces a body some parsers accept and
  * Fastify's does not — surfacing as "Missing audio file" for a request that plainly contains one.
  */
-export function multipart(file: Buffer, filename: string, mimeType: string, boundary: string): Buffer {
+export function multipart(file: Buffer, filename: string, mimeType: string, boundary: string): Buffer<ArrayBuffer> {
   const head = Buffer.from(
     `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${filename}"\r\n` +
       `Content-Type: ${mimeType}\r\n\r\n`,

@@ -5,7 +5,7 @@ import { spawn } from 'node:child_process'
 import { appendFileSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
-import { LocalClient } from './harness/client.js'
+import { LocalClient, payloadOf } from './harness/client.js'
 import { CLI_ROOT, IsolatedDaemon, fakeEngineShim, until } from './harness/daemon.js'
 
 type Row = Record<string, any>
@@ -59,7 +59,7 @@ describe.skipIf(process.platform === 'win32')('a launch the native guard held', 
       seen(found?.launch?.state)
       return found?.launch?.state === 'ready' && ready(found) ? found : null
     }, ms, 250).catch(() => null)
-    const synced = c.frames.filter((f) => f.type === 'agent_synced' && f.payload?.agent?.name === name).map((f) => f.payload.agent.launch?.state)
+    const synced = c.frames.filter((f) => f.type === 'agent_synced' && f.payload?.agent?.name === name).map((f) => payloadOf(f).agent.launch?.state)
     return { row, states, synced }
   }
 

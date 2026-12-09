@@ -10,7 +10,7 @@
     "dev": "tsx src/cli.ts",
     "build": "node build.mjs",
     "bundle": "node build-bundle.mjs",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "node --max-old-space-size=8192 node_modules/typescript/bin/tsc -p tsconfig.check.json && tsc -p tsconfig.viewer-tests.json --noEmit",
     "start": "node dist/cli.js",
     "test": "vitest run",
     "test:terminal-contract": "RUN_TERMINAL_CONTRACT=1 vitest run src/lib/tmuxBackend.contract.spec.ts src/lib/ptyHostBackend.contract.spec.ts --maxWorkers=1 --passWithNoTests",
@@ -50,7 +50,7 @@
     "zod": "^4.0.0"
   },
   "devDependencies": {
-    "@types/node": "^20.14.10",
+    "@types/node": "^22.15.0",
     "@types/pngjs": "^6.0.5",
     "@types/vscode": "~1.75.0",
     "@types/ws": "^8.18.1",

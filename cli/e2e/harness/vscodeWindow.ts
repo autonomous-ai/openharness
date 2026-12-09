@@ -10,9 +10,9 @@
  * left no stream, watcher or timer.
  */
 import { createInterface } from 'node:readline'
-import { nodeInputs } from '../../../plugins/harness-device-vscode/src/inputs.ts'
-import { startLoop } from '../../../plugins/harness-device-vscode/src/loop.ts'
-import { fakeWindow } from '../../../plugins/harness-device-vscode/src/testing/fakeWindow.ts'
+import { nodeInputs } from '../../../plugins/harness-device-vscode/src/inputs.js'
+import { startLoop } from '../../../plugins/harness-device-vscode/src/loop.js'
+import { fakeWindow } from '../../../plugins/harness-device-vscode/src/testing/fakeWindow.js'
 
 const say = (line: object): void => { process.stdout.write(`${JSON.stringify(line)}\n`) }
 

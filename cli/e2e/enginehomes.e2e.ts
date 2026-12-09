@@ -316,7 +316,7 @@ describe('the person\'s engines keeping their data elsewhere', () => {
     await confirmed
     await until('the same live binding to recover without another restart', async () => {
       const value = await row(client, bound!.id)
-      return value?.sessionId === bound!.sessionId && !value.identityHold ? value : null
+      return value && value.sessionId === bound!.sessionId && !value.identityHold ? value : null
     }, 45_000)
     await turn(client, bound!.id, 'after the header recovered')
     expect(d.coresStarted()).toBe(2)

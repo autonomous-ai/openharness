@@ -163,7 +163,7 @@ describe('Harness for agents, end to end', () => {
     // in the list and in the push a window first sees it by (desktop `Agent.parentAgentId`). The person's has none.
     expect(kid.parentAgentId).toBe(lead.id)
     expect(lead.parentAgentId).toBeNull()
-    expect(client.frames.some((f) => f.type === 'agent_synced' && f.payload?.agent?.id === kid.id && f.payload.agent.parentAgentId === lead.id)).toBe(true)
+    expect(client.frames.some((f) => f.type === 'agent_synced' && f.payload?.agent?.id === kid.id && f.payload?.agent.parentAgentId === lead.id)).toBe(true)
     const back = await harness(d, String(kid.tmuxPane), ['send', 'lead', 'Footer checked.'])
     expect(back.code, back.out + back.err).toBe(1)
     expect(back.err).toContain(off)

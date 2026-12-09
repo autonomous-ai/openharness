@@ -19,7 +19,8 @@ import { startRealBackend, type RealBackend } from './harness/realBackend.js'
 /** The port every `node:net` listener of the harness is told it got, while one is set. */
 const pick = vi.hoisted(() => ({ port: 0 }))
 vi.mock('node:net', async (original) => {
-  const net = await original<typeof import('node:net')>()
+  // A default import of node:net reads `default`, which the ESM namespace has and @types/node does not declare.
+  const net = await original<typeof import('node:net') & { default: typeof import('node:net') }>()
   const createServer = (...args: Parameters<typeof net.createServer>) => {
     const server = net.createServer(...args)
     const address = server.address.bind(server)

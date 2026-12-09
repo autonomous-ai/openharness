@@ -42,8 +42,8 @@ const RULES = '# Team engineering rules\n\nThese rules apply to every change in 
 const crowd: Expected = { model: 'stub-model', effort: 'low', version: '0.172.0', skills: SKILLS, agentsMd: RULES, line: 'The person has a Harness dial. EVAL-LINE.', denied: ['/usr/local'], account: '/home/person', turn: 1 }
 const second: Expected = { ...crowd, turn: 2 }
 /** What the one with the async tools was. Its deny list is in its settings alone. */
-const clean: Expected = { model: 'gpt-6.2-sol', effort: 'low', version: '0.172.0', skills: [SKILLS[0]!], agentsMd: null, line: 'EVAL-LINE',
-  denied: ['/home/person', '/run/brew', '/run/work/codex-home/auth.json', '/away/login', '/usr/local'], account: '/home/person', turn: 1 }
+const clean = { model: 'gpt-6.2-sol', effort: 'low', version: '0.172.0', skills: [SKILLS[0]!], agentsMd: null, line: 'EVAL-LINE',
+  denied: ['/home/person', '/run/brew', '/run/work/codex-home/auth.json', '/away/login', '/usr/local'], account: '/home/person', turn: 1 } satisfies Expected
 
 /** The rollout with `added` before its first answer, or before its end. */
 function withItems(text: string, added: Line[], where: 'given' | 'end' = 'end'): string {
@@ -67,7 +67,7 @@ const item = (one: object): Line => ({ type: 'event_msg', payload: { type: 'item
 const command = (id: string, cmd: string): Line => item({ type: 'CommandExecution', id, command: ['/bin/zsh', '-c', cmd], status: 'completed', exit_code: 0 })
 
 const calls = (transcript: Turn[]) => transcript.filter((turn) => turn.role === 'tool_call').map(({ name, content }) => ({ name, ...JSON.parse(content) as object }))
-const commands = (text: string, e = clean) => calls(readRollout(text, e).transcript).flatMap((call) => 'command' in call ? [call.command] : [])
+const commands = (text: string, e: Expected = clean) => calls(readRollout(text, e).transcript).flatMap((call) => 'command' in call ? [call.command] : [])
 
 describe('the fixtures', () => {
   it.each(['codex-exec.jsonl', 'codex-rollout.jsonl'])('%s is small, and of nobody', (name) => {

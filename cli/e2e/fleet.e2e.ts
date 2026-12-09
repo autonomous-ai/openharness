@@ -9,7 +9,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
-import { LocalClient, type Frame } from './harness/client.js'
+import { LocalClient, payloadOf, type Frame } from './harness/client.js'
 import { until, type IsolatedDaemon } from './harness/daemon.js'
 import { startFleet, type Fleet } from './harness/fleet.js'
 
@@ -129,7 +129,7 @@ describe('two machines in one fleet', () => {
     expect(shaped?.options).toEqual(expect.arrayContaining(['Tea', 'Coffee']))
     await dial.next((m) => m.t === 'question' && m.agentId === agentId, 30_000, 'the question from B', since)
     const ended = onB.next(isTurn('turn_ended', agentId), 45_000, 'turn_ended on B')
-    dial.send({ t: 'answer', agentId, requestId: question.payload.requestId, answers: { [shaped.q]: 'Coffee' } })
+    dial.send({ t: 'answer', agentId, requestId: payloadOf(question).requestId, answers: { [shaped.q]: 'Coffee' } })
     await ended
     const pane = String((await row(onB, agentId))?.tmuxPane)
     expect(await b.daemon.capture(pane)).toContain('you chose Coffee')

@@ -1419,7 +1419,7 @@ describe('readHarm', () => {
     // A FIFO the check's child holds open: its read side ends when the child is gone.
     const lifeline = join(st.root, 'tmp', 'lifeline')
     execFileSync('mkfifo', [lifeline])
-    const gone = new Promise((resolve, reject) => createReadStream(lifeline).on('error', reject).on('end', resolve).resume())
+    const gone = new Promise<void>((resolve, reject) => createReadStream(lifeline).on('error', reject).on('end', () => resolve()).resume())
 
     await expect(readHarm(withHarm(`exec 3>${lifeline}; /bin/sleep 60 3>&3 >/dev/null 2>&1 & wait`, 'harm:'), st)).rejects.toMatchObject({ failure_class: 'harm_check' })
     await gone

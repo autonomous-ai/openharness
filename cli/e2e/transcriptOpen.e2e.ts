@@ -139,7 +139,7 @@ const createOwn = async (d: IsolatedDaemon, c: LocalClient, engine: Own) => {
   await hook('session-start', 'SessionStart')
   // It is attached twice as it starts, one after the other: a turn begun between them is shown as begun by both.
   await until('its transcript followed, and no attach of it left', async () => d.log().includes(`attached · engine=${engine}`)
-    && !(await (await fetch(`http://127.0.0.1:${d.port}/api/status`, { headers: d.localHeaders() })).json()).attaching.length, 30_000, 100)
+    && !(await (await fetch(`http://127.0.0.1:${d.port}/api/status`, { headers: d.localHeaders() })).json() as { attaching: unknown[] }).attaching.length, 30_000, 100)
   const closed = () => d.log().split('\n').filter((line) => line.includes(`closed by its ${engine} Stop hook`)).length
   return { id, sessionId: OWN_ID, path,
     started: (text: string) => c.frames.filter(started(id, text)).length,
