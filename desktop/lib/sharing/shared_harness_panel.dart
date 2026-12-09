@@ -80,6 +80,21 @@ class _SharedHarnessPanelState extends State<SharedHarnessPanel>
   bool _viewerShown = false;
   String _lastViewerState = '';
   int _generation = 0;
+
+  /// The guest's daemon relays this pane read only though the grant says
+  /// write: it is older (`connected.readOnly`), or the owner removed write
+  /// (`WRITE_REMOVED`). Read until the grant's permission changes.
+  bool _relayRead = false;
+
+  /// The running connection drives the owner's terminal (#5035).
+  bool _writing = false;
+
+  /// A write grant on this computer's own daemon. A viewer build's direct
+  /// relay stays read only.
+  bool get _canWrite =>
+      widget.grant.permission == 'write' &&
+      widget.notifier.viewer == null &&
+      !_relayRead;
   bool _commentsSelected = false, _commentsOpened = false;
   final _commentUpdates = ValueNotifier<int>(0);
 
@@ -111,17 +126,29 @@ class _SharedHarnessPanelState extends State<SharedHarnessPanel>
                 ? widget.notifier.localDaemonTransport.tcpBase(base)
                 : base)
             .replace(scheme: 'ws', path: '/api/local-ws');
+    final write = _writing = _canWrite;
     _terminal = TerminalSession(
       machineId: widget.pane.machineId,
       agentId: widget.grant.agentId,
       agentName: widget.grant.name,
       engineId: widget.grant.engine,
-      readOnly: true,
+      readOnly: !write,
+      // A shared pane never takes the owner's terminal by itself: it watches
+      // whoever holds it until the person here presses Take control.
+      takeover: false,
       send: (type, payload) => _connection.sendTerminalFrame(type, payload),
-      sendBinary: (_) async => false,
+      sendBinary: write
+          ? (frame) async {
+              final bytes = encodeTerminalLocal(frame);
+              return bytes != null &&
+                  await _connection.sendTerminalBinary(bytes);
+            }
+          : (_) async => false,
       onOpenStalled: () => _connection.forceReconnect(),
       resyncTimeout: const Duration(seconds: 15),
     );
+    // Whoever takes it, the guest keeps seeing what they do.
+    if (write) _terminal.keepWatchingAfterTakeover = (_) => true;
     _watch = SharedTerminalWatch(
       _terminal,
       canRetry: () =>
@@ -178,12 +205,22 @@ class _SharedHarnessPanelState extends State<SharedHarnessPanel>
           _onViewerFrame(payload);
         } else if (type == 'observer_comments') {
           _commentUpdates.value++;
+        } else if (write &&
+            type == 'terminal_closed' &&
+            payload['code'] == 'WRITE_REMOVED') {
+          _readOnlyRestart();
         } else {
           await _terminal.handleFrame(type, payload);
         }
       },
       onStatus: (status) {
         if (!mounted || _ended || generation != _generation) return;
+        if (write &&
+            status == ConnectionStatus.connected &&
+            _connection.localReadOnly == true) {
+          _readOnlyRestart();
+          return;
+        }
         setState(() {
           _status = status;
           _failure = null;
@@ -289,13 +326,31 @@ class _SharedHarnessPanelState extends State<SharedHarnessPanel>
         (!oldWidget.hasAccess ||
             widget.grant.id != oldWidget.grant.id ||
             widget.grant.ownerPublicKey != oldWidget.grant.ownerPublicKey)) {
-      _closeSession();
-      _ended = false;
-      _failure = null;
+      _relayRead = false;
       _image = null;
-      _status = ConnectionStatus.connecting;
-      _start();
+      _restart();
+    } else if (widget.grant.permission != oldWidget.grant.permission) {
+      _relayRead = false;
+      // Write the relay already removed is read here already.
+      if (widget.hasAccess && _canWrite != _writing) _restart();
     }
+  }
+
+  /// A fresh connection and terminal for the grant as it stands now.
+  void _restart() {
+    _closeSession();
+    _ended = false;
+    _failure = null;
+    _status = ConnectionStatus.connecting;
+    _start();
+  }
+
+  /// The guest's daemon or the owner answered this write pane read only:
+  /// today's read pane, on a fresh connection, once.
+  void _readOnlyRestart() {
+    if (!mounted) return;
+    _relayRead = true;
+    setState(_restart);
   }
 
   @override
@@ -313,11 +368,7 @@ class _SharedHarnessPanelState extends State<SharedHarnessPanel>
 
   void _retry() {
     widget.onUsage?.call(SharedAction.retry);
-    _closeSession();
-    _ended = false;
-    _failure = null;
-    _status = ConnectionStatus.connecting;
-    setState(_start);
+    setState(_restart);
   }
 
   void _toggleComments() {
@@ -423,7 +474,8 @@ class _SharedHarnessPanelState extends State<SharedHarnessPanel>
         focused: widget.notifier.isPaneFocused(widget.pane.id),
         visible: widget.visible,
         showHeader: false,
-        readOnly: true,
+        readOnly: !_writing,
+        sharedGuest: _writing,
         viewportSize: constraints.biggest,
       );
       if (!_hasViewer) return terminal;

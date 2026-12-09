@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -63,8 +62,7 @@ class _GuestDaemon {
           });
         } else if (type == 'terminal_open') {
           final watcher =
-              readOnly(connection) ||
-              (heldBy != null && p['takeover'] != true);
+              readOnly(connection) || (heldBy != null && p['takeover'] != true);
           send(connection, 'terminal_ready', {
             'requestId': p['requestId'],
             'protocolVersion': 3,
@@ -426,10 +424,7 @@ void main() {
         );
         hasAccess = false;
         await draw();
-        expect(
-          find.text('Sharing ended'),
-          findsOneWidget,
-        );
+        expect(find.text('Sharing ended'), findsOneWidget);
         await tester.tap(find.byTooltip('Close shared harness'));
         expect(closePressed, isTrue);
         await tester.pumpWidget(const SizedBox());
@@ -686,9 +681,7 @@ void main() {
       await finish(tester);
     });
 
-    testWidgets('stays read only behind an older guest daemon', (
-      tester,
-    ) async {
+    testWidgets('stays read only behind an older guest daemon', (tester) async {
       await startDaemon(tester, (_) => true);
       grant = grantOf('write');
       await draw(tester);
