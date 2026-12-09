@@ -1286,11 +1286,18 @@ export class DaemonCableHost implements CableHost {
    * Name, engine and machine of an agent this daemon has ever listed — for a `summary` or `question`
    * about one the dial no longer holds. See the router's describe. An agent outside Harness is only in the
    * registry, never in the router, and it runs on this computer.
+   *
+   * `app` is the page of the `apps` frame an agent of this computer is on first (pagesOf), and none for one known only by
+   * name: another machine's, or one that ended, known by its notice (D15).
    */
-  describe(agentId: string): { name: string; engine: string; machine: string } | undefined {
+  describe(agentId: string): { name: string; engine: string; machine: string; app?: string } | undefined {
     const outside = this.outside(agentId)
-    if (outside) return { name: outside.name, engine: outside.engine, machine: this.wiring.machineName() }
-    return this.viaFleet((r) => r.describe(agentId)) ?? this.wiring.noticeFrom?.(agentId)
+    if (outside) return { name: outside.name, engine: outside.engine, machine: this.wiring.machineName(), app: pagesOf(outside)[0] }
+    const listed = this.viaFleet((r) => r.describe(agentId))
+    // A Harness agent's one page is Harness's (HarnessSource). Asked of the router, whose list holds it with a window open
+    // too: the Harness source holds only what the last read with no window left it.
+    if (listed && this.viaFleet((r) => r.knows(agentId) && r.isLocalAgent(agentId))) return { ...listed, app: 'harness' }
+    return listed ?? this.wiring.noticeFrom?.(agentId)
   }
 
   async activityText(agentId: string): Promise<string | null> {

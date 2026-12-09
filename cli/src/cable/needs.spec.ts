@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { describe, expect, it, vi } from 'vitest'
+import { APP_IDS } from './hosts/hostDetect.js'
 import { cardAct, Needs, NeedsDial, type NeedRow } from './needs.js'
 import { NOTICE_RULES, type NoticeRules } from './noticeRules.js'
 import type { NeedCard } from './notices.js'
@@ -651,7 +652,7 @@ describe("a dial's frame", () => {
     const nine = Array.from({ length: 9 }, (_, n) => nth(n))
     frame(nine)
     expect(frame(nine.slice(1))).toMatchObject({ total: 8 })
-    expect(frame(nine.slice(1), 60_000, false, () => ({ name: 'Another', machine: 'Mac' }))).toBeDefined()
+    expect(frame(nine.slice(1), 60_000, false, () => ({ name: 'Another', machine: 'Mac', app: 'orca' }))).toBeDefined()
   })
 
   it('is sent unchanged when it is always to be, with no second ring', () => {
@@ -959,11 +960,13 @@ describe('the eight a frame holds', () => {
 })
 
 describe("a frame's bytes", () => {
+  /** The longest app id a row can carry, JSON-escaped as it is written. */
+  const LONGEST_APP = APP_IDS.reduce((a, b) => (JSON.stringify(b).length > JSON.stringify(a).length ? b : a))
   /** Eight rows with every field as wide as it can be, in a frame. */
   const widest = (over: Partial<NeedRow> = {}, withApp = false) => dial().frame(Array.from({ length: 8 }, (_, n) => row({
     id: `${n}${'"'.repeat(14)}`, agentId: '"'.repeat(47), engine: '"'.repeat(11), text: '"'.repeat(239), where: '"'.repeat(23), act: 'vc', at: 0,
     newAt: 999_999_999_999, ...over,
-  })), 60_000, false, () => ({ name: '"'.repeat(39), machine: '"'.repeat(39), app: '"'.repeat(15) }), withApp)
+  })), 60_000, false, () => ({ name: '"'.repeat(39), machine: '"'.repeat(39), app: LONGEST_APP }), withApp)
 
   it('are within the cap with every field as wide as it can be, so no row is left out', () => {
     const frame = widest()
@@ -975,11 +978,13 @@ describe("a frame's bytes", () => {
     expect(Buffer.byteLength(JSON.stringify(frame))).toBeLessThanOrEqual(7_936)
   })
 
-  // A P4 board's rows carry their app, of at most 15 bytes (D15).
+  // A P4 board's rows carry their app (D15): an id the `apps` frame names, which the dial keeps in 15 bytes. Any id of 15
+  // bytes would not fit eight rows: the session sends none but those.
   it('eight rows with app stay within 7,936 B', () => {
+    expect(Buffer.byteLength(LONGEST_APP)).toBeLessThanOrEqual(15)
     const frame = widest({}, true)
     expect(frame?.items).toHaveLength(8)
-    expect(frame?.items).toMatchObject(Array(8).fill({ app: '"'.repeat(15), ring: true, take: true }))
+    expect(frame?.items).toMatchObject(Array(8).fill({ app: LONGEST_APP, ring: true, take: true }))
     expect(Buffer.byteLength(JSON.stringify(frame))).toBeLessThanOrEqual(7_936)
   })
 

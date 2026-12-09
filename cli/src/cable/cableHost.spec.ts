@@ -557,7 +557,7 @@ describe('DaemonCableHost.listAgentsFlat across machines, and the tab the dial g
 
     expect(host.describe('r9')).toBeUndefined()
     host.noteAgent('other', 'r9')
-    expect(host.describe('r9')).toEqual({ name: '', engine: '', machine: 'office-imac', app: '' })
+    expect(host.describe('r9')).toEqual({ name: '', engine: '', machine: 'office-imac' })
     host.openAgent('r9')
     expect(opened).toHaveBeenCalledWith('other', 'r9', undefined)
     // A question screen's own open says so, and the window hears it.
@@ -636,23 +636,23 @@ describe('DaemonCableHost.listAgentsFlat across machines, and the tab the dial g
     onTab(host, ['a1'])
 
     // r1 is off the tab — the dial has no row for it — and the frame has to carry who it is.
-    expect(host.describe('r1')).toEqual({ name: 'api', engine: '', machine: 'office-imac', app: '' })
+    expect(host.describe('r1')).toEqual({ name: 'api', engine: '', machine: 'office-imac' })
     expect(host.describe('a1')).toMatchObject({ name: 'a1', engine: 'codex', machine: 'MacbookPro.local' })
     expect(host.describe('ghost')).toBeUndefined()
   })
 
-  // A P4 board's Needs you row shows no app for one of these (D15).
-  it("describe gives '' for an agent known only by name", async () => {
+  // A P4 board's Needs you row shows no app for one of these: '' (D15).
+  it('describe gives no app for an agent known only by name', async () => {
     AGENTS.length = 0
     const noticeFrom = vi.fn((id: string) => id === 'n1' ? { name: 'api', engine: 'codex', machine: 'Mac' } : undefined)
     const host = new DaemonCableHost(wiring({ noticeFrom }), crossFleet({ other: [{ id: 'r1', name: 'api' }] }))
     await settled(host)
     host.noteAgent('other', 'r9')
     // Another machine's, listed or only heard from, and one that ended, known by its notice.
-    expect(['r1', 'r9', 'n1'].map((id) => host.describe(id))).toEqual([
-      { name: 'api', engine: '', machine: 'office-imac', app: '' },
-      { name: '', engine: '', machine: 'office-imac', app: '' },
-      { name: 'api', engine: 'codex', machine: 'Mac', app: '' },
+    expect(['r1', 'r9', 'n1'].map((id) => host.describe(id))).toStrictEqual([
+      { name: 'api', engine: '', machine: 'office-imac' },
+      { name: '', engine: '', machine: 'office-imac' },
+      { name: 'api', engine: 'codex', machine: 'Mac' },
     ])
   })
 
@@ -1111,7 +1111,7 @@ describe('the dial with no window: this computer\'s agents', () => {
     host.setRegistry(new HostRegistry([host.harness, observed([observedAgent({ id: 'o1', engine: 'codex' })])]))
     onTab(host, ['h1'])
     await host.listAgentSnapshot()
-    expect(host.describe('n1')).toEqual({ name: 'api', engine: 'codex', machine: 'Mac', app: '' })
+    expect(host.describe('n1')).toEqual({ name: 'api', engine: 'codex', machine: 'Mac' })
     noticeFrom.mockClear()
     expect(host.describe('h1')).toMatchObject({ name: 'h1', engine: 'claude', machine: 'MacbookPro.local' })
     expect(host.describe('o1')).toEqual({ name: 'scratch', engine: 'codex', machine: 'MacbookPro.local', app: 'ghostty' })
@@ -3685,7 +3685,7 @@ describe('the dial reaches the fleet through the core\'s port', () => {
     expect((await host.listMachines()).machines.map((m) => m.id)).toEqual(['mine', 'other'])
     expect((await host.listAgentsFlat()).map((a) => a.id)).toEqual(['r1'])
     expect(host.agentTotal()).toBe(7)
-    expect(host.describe('r1')).toEqual({ name: 'api', engine: 'claude', machine: 'office-imac', app: '' })
+    expect(host.describe('r1')).toEqual({ name: 'api', engine: 'claude', machine: 'office-imac' })
     host.noteAgent('other', 'r9')
     expect(fleet.noteAgent).toHaveBeenCalledWith('other', 'r9')
     expect(host.knows('r1')).toBe(true)

@@ -8490,10 +8490,12 @@ describe('the Needs you rows (docs/plans/2026-11-30-notice-reply-design.md, "The
       expect(needs.items).toMatchObject([{ agentId: 'gone', name: '', machine: '', app: '' }])
     })
 
+    // The dial keeps 15 bytes of it, and eight rows hold only the ids the `apps` frame names (needs.spec).
     it("an app id of 16 bytes is sent as ''", async () => {
-      const rows = [needRow({ newAt: undefined }), needRow({ id: '1b2c3d4e', agentId: 'a2', newAt: undefined })]
-      const { needs } = await told(P4[0][1], rows, { a1: 'x'.repeat(16), a2: 'y'.repeat(15) })
-      expect(needs.items).toMatchObject([{ agentId: 'a2', app: 'y'.repeat(15) }, { agentId: 'a1', app: '' }])
+      const rows = [needRow({ newAt: undefined }), needRow({ id: '1b2c3d4e', agentId: 'a2', newAt: undefined }),
+        needRow({ id: 'q0000001', agentId: 'h3', newAt: undefined })]
+      const { needs } = await told(P4[0][1], rows, { a1: 'x'.repeat(16), a2: 'y'.repeat(15), h3: 'terminal-app' })
+      expect(needs.items).toMatchObject([{ agentId: 'h3', app: 'terminal-app' }, { agentId: 'a2', app: '' }, { agentId: 'a1', app: '' }])
     })
 
     it("a round dial's frame is byte for byte as before", async () => {
@@ -9112,20 +9114,21 @@ describe('the Needs you rows (docs/plans/2026-11-30-notice-reply-design.md, "The
         CLOSE.card, drawer(ROW.a1News, ROW.h3News), PING, needs(),
       ],
     ]
-    /** A Pro that says needs: the new round dial's, with its drawer after the turn starts, and at its resync the rows
-     *  again, unchanged. */
+    /** A Pro that says needs: the new round dial's, each row with its app (none the host knows here), with its drawer
+     *  after the turn starts, and at its resync the rows again, unchanged. */
+    const APP = ',"app":""'
     const NEW_PRO = [
       [
         welcome('voice.draft', 'agents.refresh', 'resync', 'question.tier', 'needs', 'needsText', 'settings'), ...LISTS, drawer(), needs(),
-        drawer(), PING, needs(ITEM.card(1, NEW)),
-        drawer(), ASK.pane, needs(ITEM.pane(1, NEW), ITEM.wait(1, NEW), ITEM.card(2, TAKE)),
+        drawer(), PING, needs(ITEM.card(1, APP + NEW)),
+        drawer(), ASK.pane, needs(ITEM.pane(1, APP + NEW), ITEM.wait(1, APP + NEW), ITEM.card(2, APP + TAKE)),
         STARTED, drawer(ROW.pane), SUMMARY, drawer(ROW.pane, ROW.a1News),
-        CLOSE.wait, CLOSE.pane, drawer(ROW.a1News, ROW.h3News), needs(ITEM.card(4, TAKE)),
+        CLOSE.wait, CLOSE.pane, drawer(ROW.a1News, ROW.h3News), needs(ITEM.card(4, APP + TAKE)),
       ],
       [
-        welcome('voice.draft', 'agents.refresh', 'resync', 'question.tier', 'needs', 'needsText', 'settings'), ...LISTS, drawer(ROW.a1News, ROW.h3News), needs(ITEM.card(0)),
-        ...LISTS, drawer(ROW.a1News, ROW.h3News), needs(ITEM.card(0)),
-        ...LISTS, drawer(ROW.a1News, ROW.h3News), needs(ITEM.card(0)),
+        welcome('voice.draft', 'agents.refresh', 'resync', 'question.tier', 'needs', 'needsText', 'settings'), ...LISTS, drawer(ROW.a1News, ROW.h3News), needs(ITEM.card(0, APP)),
+        ...LISTS, drawer(ROW.a1News, ROW.h3News), needs(ITEM.card(0, APP)),
+        ...LISTS, drawer(ROW.a1News, ROW.h3News), needs(ITEM.card(0, APP)),
         CLOSE.card, drawer(ROW.a1News, ROW.h3News), PING, needs(),
       ],
     ].map((port) => port.map((frame, seq) => `${frame.slice(0, -1)},"seq":${seq}}`))
