@@ -1382,10 +1382,11 @@ void main() {
 
     // A paste over the frame the guest's daemon relays (512 KiB) is refused
     // with `terminal_transport_error`, and the stream is lost over a link
-    // still up. The owner's panes come back through the app's reattach; a
-    // shared pane comes back by itself, politely: it takes nothing (#5035).
-    testWidgets('a write guest\'s pane comes back after a paste its daemon '
-        'refuses', (tester) async {
+    // still up. The guest is told as the owner is; the owner's panes come back
+    // through the app's reattach, and a shared pane comes back by itself,
+    // politely: it takes nothing (#5035).
+    testWidgets('a write guest is told a paste its daemon refuses was not '
+        'sent, and the pane comes back', (tester) async {
       await startDaemon(tester, (_) => false);
       clipboard(tester);
       grant = grantOf('write');
@@ -1397,6 +1398,7 @@ void main() {
       clipboardText = '0123456789abcdef' * (600 * 1024 ~/ 16);
       await paste(tester);
       await settle(tester, () => daemon.binary.isNotEmpty);
+      expect(find.text('The paste is too long to send.'), findsNothing);
       daemon.send(0, 'terminal_transport_error', {
         'code': 'TERMINAL_BINARY_REJECTED',
       });
@@ -1404,6 +1406,7 @@ void main() {
         tester,
         () => daemon.opens(0).length == 2 && panel(tester).session.acceptsInput,
       );
+      expect(find.text('The paste is too long to send.'), findsOneWidget);
       expect(daemon.opens(0).last, containsPair('takeover', false));
       expect(daemon.sockets, hasLength(1), reason: 'over the same link');
 
