@@ -141,6 +141,36 @@ void main() {
     expect(s.watching, isFalse);
   });
 
+  test('a polite reopen after its own takeover stays a watcher after an earlier arrival', () async {
+    final s = session();
+    final streamId = await live(s);
+    // A person lands on the live page again: no open goes, so nothing answers the arrival.
+    s.armArrival();
+
+    await s.handleFrame('terminal_closed', {
+      'streamId': streamId,
+      'code': 'TERMINAL_TAKEN_OVER',
+      'takenBy': {'kind': 'phone', 'name': 'Pat'},
+    });
+    await Future<void>.delayed(Duration.zero);
+    expect(opens(), hasLength(2));
+    expect(opens().last['takeover'], isFalse);
+
+    await ready(
+      s,
+      readOnly: true,
+      heldBy: {'kind': 'desktop', 'name': 'Studio'},
+    );
+    await Future<void>.delayed(Duration.zero);
+
+    expect(
+      opens(),
+      hasLength(2),
+      reason: 'a reopen after its own takeover never takes from anybody',
+    );
+    expect(s.watching, isTrue);
+  });
+
   group('keeps watching after a guest takes the pane', () {
     test('taken by a guest: one polite open at once', () async {
       final s = session();

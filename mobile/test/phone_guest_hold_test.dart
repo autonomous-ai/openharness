@@ -137,6 +137,35 @@ void main() {
     });
   });
 
+  test('a machine coming back does not take a pane a desktop holds after an earlier arrival', () async {
+    final rig = await signedInWith({
+      'm': ['a'],
+    });
+    addTearDown(rig.app.dispose);
+    final session = await openAgent(rig, 'm', 'a');
+    // A person lands on the live page again: no open goes, so nothing answers the arrival.
+    await rig.app.selectAgent('m', 'a');
+    await settle();
+    final before = opensFor(rig, 'a').length;
+    // The stream dies, and the owner works on the desktop meanwhile.
+    session.transportLost('gone');
+
+    // The machine comes back: recovery shows the agent without claiming it.
+    await rig.app.selectAgent('m', 'a', intent: AttachIntent.automatic);
+    await settle();
+    expect(opensFor(rig, 'a'), hasLength(before + 1));
+    expect(opensFor(rig, 'a').last['takeover'], isFalse);
+    await answerWatching(rig, 'a', desktop);
+    await settle();
+
+    expect(
+      opensFor(rig, 'a'),
+      hasLength(before + 1),
+      reason: 'a recovery leaves the terminal with the desktop',
+    );
+    expect(session.watching, isTrue);
+  });
+
   group('on the page, a person takes a pane a guest holds', () {
     late AppNotifier app;
     late TerminalSession session;
