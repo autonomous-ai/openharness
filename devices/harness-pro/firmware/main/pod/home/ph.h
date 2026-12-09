@@ -190,7 +190,8 @@ extern const ht_pro_font_t ph_sb_30, ph_num_96;
 // The scene nav->calm names, on black (PH_AGENT_BG), no hits (spec "Nothing waits", mockup v7):
 // - StandBy: the wall clock (pod_clock_hhmm) in ph_num_230, white, centred on x 360 with its digits centred on y 270 (in 140..400), the colon
 //   its own run, 13 px up, mixed 100 % -> 25 % -> 100 % over black every 2 s; the date (pod_clock_date) in ph_sb_30 #8e8e93 on y 442; then the small
-//   equaliser (PH_ROOM_GREEN) and "N working" (pod_home_working) in ph_rg_28 #d1d1d6, the pair centred on x 360 and y 516.
+//   equaliser (PH_ROOM_GREEN) and "N working" (pod_home_working) in ph_rg_28 #d1d1d6, the pair centred on x 360 and y 516; at 0 working
+//   neither, only the time and the date (D24).
 // - Ripple: three 3 px rings (pod_arc) centred on (360, 320), each growing 0.3 -> 1.0 of 460 px across (eased out) over 4.8 s, started 0, 1.6
 //   and 3.2 s apart, their #8e8e93 mixed over black from 0 up to 90 % at 15 % of the cycle and back to 0 (a ring at 0 is not drawn); over them
 //   a #2c2c2e core 140 px across scaled 0.94 -> 1.04 -> 0.94 over 4.8 s and a #d1d1d6 check 70 px across (ph_check); "All clear" in ph_sb_48

@@ -9,7 +9,7 @@
 //   rows (needs_fixture): need:short|long|long:mid|long:end|one|answerin|pane|proceed|line|offline|again|sending|reply (the card over fw),
 //   inbox:needs, agent:fw:need, agent:be:needs (another room, the band), tabs:needs (Home on tab 0, the band), tabs:notices:needs, and a recap screen
 //   with the rows and the band: recap:<id>[:<suffix>]:need (recap:desk:short:need, recap:desk:long:need, recap:desk:long:mid:need), and the Needs
-//   mode's empty screen: needs:calm:standby|standby:h12|ripple|orbit|orbit:0|ripple:nocable|orbit:openapp (calm_screen), its Inbox page:
+//   mode's empty screen: needs:calm:standby|standby:h12|standby:0|ripple|orbit|orbit:0|ripple:nocable|orbit:openapp (calm_screen), its Inbox page:
 //   needs:page[:3|long|said|sending|off|noapp] (page_screen), its sent check: needs:sent, and its Talk lists: needs:talk[:scrolled|
 //   norecents|band], needs:tabs, needs:agents:tab|offline|app (talk_screen). The demo is the
 //   HTML mockup's: the same agents, tabs and times. `--skin pets` is accepted and ignored (Pets is the only interface).
@@ -341,13 +341,13 @@ static bool need_screen(const char *screen)
 }
 
 // needs:calm:<scene>: the Needs mode's empty screen over the demo (fw, ota, be, web and cur work; cli asks), the wall at 10:42 on Wed 9 Dec
-// in 24-hour time, set at 0 ms. standby:h12 is 17:42 in Vietnam in 12-hour time ("5:42"); orbit:0 has nobody working; ripple:nocable and
+// in 24-hour time, set at 0 ms. standby:h12 is 17:42 in Vietnam in 12-hour time ("5:42"); standby:0 and orbit:0 have nobody working; ripple:nocable and
 // orbit:openapp are unlinked with pro_cable's hint (no USB host; a host no daemon answers).
 static bool calm_screen(const char *screen)
 {
     static const struct { const char *name; pod_calm_t calm; } SCENES[] = {
         {"standby", POD_CALM_STANDBY}, {"standby:h12", POD_CALM_STANDBY}, {"ripple", POD_CALM_RIPPLE}, {"orbit", POD_CALM_ORBIT},
-        {"orbit:0", POD_CALM_ORBIT}, {"ripple:nocable", POD_CALM_RIPPLE}, {"orbit:openapp", POD_CALM_ORBIT},
+        {"standby:0", POD_CALM_STANDBY}, {"orbit:0", POD_CALM_ORBIT}, {"ripple:nocable", POD_CALM_RIPPLE}, {"orbit:openapp", POD_CALM_ORBIT},
     };
     const char *scene = screen + 11;
     size_t i = 0;
@@ -356,7 +356,7 @@ static bool calm_screen(const char *screen)
     N.calm = SCENES[i].calm;
     const bool h12 = !strcmp(scene, "standby:h12");
     pod_model_wall(&M, 1796812920u, h12 ? 420 : 0, !h12, 0);
-    if (!strcmp(scene, "orbit:0")) {
+    if (!strcmp(scene, "standby:0") || !strcmp(scene, "orbit:0")) {
         pod_model_question_close(&M, "cli");
         for (unsigned k = 0; k < sizeof AGENTS / sizeof AGENTS[0]; k++) pod_model_turn(&M, AGENTS[k].id, "done", NULL, 0, T0);
     }

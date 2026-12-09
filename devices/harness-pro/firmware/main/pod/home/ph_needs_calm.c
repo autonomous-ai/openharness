@@ -98,8 +98,10 @@ static void standby(ht_scene_t *s, const pod_model_t *m, uint32_t now_ms)
         centred(s, SB_DATE_CY, &ph_sb_30, GREY, date);
     }
     if (!m->linked) { hint(s, m, SB_WORK_CY); return; }   // D23: the count may be untrue while the link is down
+    const int n = pod_home_working(m);
+    if (!n) return;   // D24: nobody working shows nothing there; a moving equaliser would suggest work that is not there
     char line[24];
-    snprintf(line, sizeof line, "%d working", pod_home_working(m));
+    snprintf(line, sizeof line, "%d working", n);
     const int tw = ht_pro_width(&ph_rg_28, line), x = CX - (EQ_W + EQ_GAP + tw) / 2;
     ph_working_mark(s, x, SB_WORK_CY + EQ_H / 2, PH_ROOM_GREEN, now_ms);
     ph_text(s, x + EQ_W + EQ_GAP, SB_WORK_CY, tw + 2, &ph_rg_28, LIGHT, line);
