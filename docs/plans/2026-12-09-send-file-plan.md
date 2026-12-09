@@ -596,8 +596,8 @@ model.spec.ts: `parseMessage` keeps `file`; rejects a message whose `file` has s
 **Effort:** high. **Depends on:** Tasks 5, 6.
 
 **Files:**
-- Create: `cli/src/messages/files.windows.spec.ts`
-- Modify: `scripts/ci-plan.py` (`WINDOWS_SPECS` gains `"cli/src/messages/files.windows.spec.ts"`)
+- Create: `cli/src/messages/fileReceive.windows.spec.ts` and `cli/src/messages/command.windows.spec.ts` (one per module it tests, so each module selects its spec; split in phase 3)
+- Modify: `scripts/ci-plan.py` (`WINDOWS_SPECS` gains those two paths)
 
 The spec runs on Windows CI (call 13). `scripts/ci-plan.py` is the merge planner `make merge-pr` runs from the PR, so
 the task changes that one tuple entry and nothing else in the file; phase 4 reviews the change twice (Verification,
@@ -609,7 +609,7 @@ the task changes that one tuple entry and nothing else in the file; phase 4 revi
   separators; `readSendFile` takes a file in `os.tmpdir()` (whatever its short or long form) and refuses a hard link
   (`linkSync`) and, where the OS lets the test make one, a symlink out of it, `FILE_NOT_IN_TMP`; the rename into a
   folder that exists succeeds.
-- [ ] **Step 2: Run** `cd cli && npx vitest run src/messages/files.windows.spec.ts` on macOS: PASS (the rules are
+- [ ] **Step 2: Run** `cd cli && npx vitest run src/messages/fileReceive.windows.spec.ts src/messages/command.windows.spec.ts` on macOS: PASS (the rules are
   the code of Tasks 5 and 6; the new proof is the Windows run). `python3 -m pytest scripts/tests/test_ci_plan.py`
   passes.
 - [ ] **Step 3: Commit** (one commit: a spec of code already tested, and its listing).
