@@ -19,6 +19,7 @@ import base64
 import email
 import email.header
 import email.utils
+import hashlib
 import html
 import html.parser
 import imaplib
@@ -27,16 +28,19 @@ import os
 import re
 import socket
 import ssl
+import stat
 import struct
 import subprocess
 import sys
 import time
 import uuid
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Mapping, Optional
 
 BODY_LIMIT = 2000
 DEFAULT_PORT = 18473
 LOCAL_WS_PATH = "/api/local-ws"
+# sockaddr_un holds 104 bytes on macOS and 108 on Linux; the daemon's limit leaves room for its staging name.
+MAX_SOCKET_PATH_BYTES = 96
 HARNESS_NAMES = {"fo": "Fo inbox", "claude": "Mail inbox"}
 # How many handled UIDs state.json keeps per folder: enough to never see one twice, small enough to read.
 UID_MEMORY = 5000
@@ -247,6 +251,93 @@ def load_env(path: str) -> dict[str, str]:
         if key in os.environ:
             values[key] = os.environ[key]
     return values
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# The daemon's socket
+#
+# Where the daemon's Unix socket is, and whether it is the daemon's. A copy of the CLI's rule, since a standalone
+# sample cannot import the CLI and no command prints the path. Kept to what this sample needs, and changed with the
+# CLI's: cli/src/lib/localSocket.ts (localSocketName, socketPathIn, shortSocketFolder, runtimeShortRoot),
+# cli/src/lib/localTransport.ts (socketIsPrivate), and the data folder of cli/src/config/harnessHome.ts and
+# cli/src/config/env.ts. It names the configured port only: unlike the CLI it does not look for a daemon that was
+# given another one. Never the TCP port: it wants the local credential (audit H1), and any account can take it
+# while the daemon restarts.
+# ---------------------------------------------------------------------------------------------------------------
+
+def _home(env: Mapping[str, str]) -> str:
+    # Node's homedir(), which the CLI's rule reads, reads HOME first.
+    return env.get("HOME") or os.path.expanduser("~")
+
+
+def _join(*parts: str) -> str:
+    # Normalized, as Node's path.join in the CLI's rule is: the socket's length and its short folder depend on it.
+    return os.path.normpath(os.path.join(*parts))
+
+
+def harness_roots(env: Mapping[str, str], platform: str) -> tuple[str, str]:
+    """Harness's data root and state root: ~/.harness off Linux. On Linux the XDG roots once their data root holds
+    the marker file, else ~/.harness while it exists, else the XDG roots."""
+    home = _home(env)
+    legacy = _join(home, ".harness")
+    if platform != "linux":
+        return legacy, legacy
+
+    def xdg(name: str, *fallback: str) -> str:
+        value = env.get(name)
+        return _join(value if value and os.path.isabs(value) else _join(home, *fallback), "harness")
+    data, state = xdg("XDG_DATA_HOME", ".local", "share"), xdg("XDG_STATE_HOME", ".local", "state")
+    if not os.path.isfile(os.path.join(data, ".harness-root")) and os.path.exists(legacy):
+        return legacy, legacy
+    return data, state
+
+
+def daemon_data_dir(env: Mapping[str, str] = os.environ, platform: str = sys.platform) -> str:
+    """The daemon's data folder: ADAPTER_DATA_DIR (a relative one is under the home), else <data root>/cli/data."""
+    value = env.get("ADAPTER_DATA_DIR")
+    if not value:
+        return _join(harness_roots(env, platform)[0], "cli", "data")
+    # An absolute one exactly as written: a short socket folder is named for this text.
+    return value if os.path.isabs(value) else _join(_home(env), value)
+
+
+def _runtime_short_root(env: Mapping[str, str]) -> Optional[str]:
+    """$XDG_RUNTIME_DIR/harness when the variable names this account's own runtime folder: absolute, a real folder
+    (not a link) of this account's, mode 0700."""
+    folder = env.get("XDG_RUNTIME_DIR")
+    if not folder or not os.path.isabs(folder):
+        return None
+    try:
+        seen = os.lstat(folder)
+    except OSError:
+        return None
+    own = stat.S_ISDIR(seen.st_mode) and seen.st_uid == os.getuid() and seen.st_mode & 0o7777 == 0o700
+    return _join(folder, "harness") if own else None
+
+
+def daemon_socket_path(port: int, env: Mapping[str, str] = os.environ, platform: str = sys.platform) -> Optional[str]:
+    """The socket of the daemon configured with [port]: in its data folder when that path fits, else in a short
+    folder named for the data folder; None when neither fits."""
+    folder = daemon_data_dir(env, platform)
+    name = f"daemon-{port}.sock"
+    beside = _join(folder, name)
+    if len(os.fsencode(beside)) <= MAX_SOCKET_PATH_BYTES:
+        return beside
+    root = (_runtime_short_root(env) if platform == "linux" else None) or _join(harness_roots(env, platform)[1], "s")
+    short = _join(root, hashlib.sha256(os.fsencode(folder)).hexdigest()[:16], name)
+    return short if len(os.fsencode(short)) <= MAX_SOCKET_PATH_BYTES else None
+
+
+def socket_is_private(path: str) -> bool:
+    """Whether [path] is what the daemon makes: a socket of this account's, owner only, in a folder of this
+    account's that nobody else can write to, so nobody else can have put it there."""
+    try:
+        folder, found = os.lstat(os.path.dirname(path)), os.lstat(path)
+    except OSError:
+        return False
+    uid = os.getuid()
+    return (stat.S_ISDIR(folder.st_mode) and folder.st_mode & 0o022 == 0 and folder.st_uid == uid
+            and stat.S_ISSOCK(found.st_mode) and found.st_mode & 0o077 == 0 and found.st_uid == uid)
 
 
 # ---------------------------------------------------------------------------------------------------------------
