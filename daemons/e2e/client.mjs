@@ -1,8 +1,8 @@
 /**
  * What the sandbox tests talk to harnessd with: its local WebSocket (`/api/local-ws`), over the daemon's Unix
  * socket the way a window does (the only way `daemon_*` frames are taken) or over loopback TCP with the sandbox's
- * own credential, only to test that the daemon refuses daemon keys there (A6, A9, A11); and its loopback HTTP
- * (`/api/zoo`, `/api/status`).
+ * own credential, only to test that the daemon refuses daemon keys there (A6, A9, A11); and its local HTTP
+ * (`/api/zoo`, `/api/status`), over the same socket.
  *
  * The frames are the desktop's own: `machine_select { machineId, localProtocolVersion: 1, tool? }`, then
  * requests `{ type, payload: { requestId, … } }` answered by `<type>_result`.
