@@ -2,7 +2,7 @@
  * A fixture `/proc` under a temporary folder (`<proc>/<pid>/fd/<n>` are symbolic links to paths that need not exist,
  * `<proc>/<pid>/stat` says when the process started) and a fake `lsof`: no real process is ever listed.
  */
-import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi, type MockInstance } from 'vitest'
@@ -51,6 +51,8 @@ let held: typeof import('./processHeldFiles.js')
 
 const STORE = /^(.+)\/state\.db$/, ROLLOUT = /^(.+)\/sessions\/(?:[^/]+\/)*rollout-[^/]+\.jsonl$/
 const TICKS = 7_000
+/** The most entries a case may leave in its /proc for afterEach to remove. */
+const ENTRIES_ON_DISK = 64
 const id = (pid: number, startMarker = 'Sun Nov 15 10:00:00 2026'): ProcessIdentity => ({ pid, startMarker, executable: 'codex', startTicks: TICKS })
 const now = () => mocks.state.t
 let proc = ''
@@ -103,7 +105,11 @@ beforeEach(async () => {
 })
 afterEach(() => {
   warn.mockRestore()
+  // A case's /proc on disk stays small: 4,103 entries took this hook 130 ms alone and past its 10 s at load 13-31
+  // (#4961). The cases' own hold at most 24.
+  const entries = readdirSync(proc, { recursive: true }).length
   rmSync(proc, { recursive: true, force: true })
+  if (entries > ENTRIES_ON_DISK) throw new Error(`the case left ${entries} entries on disk for this hook, more than ${ENTRIES_ON_DISK}`)
 })
 
 it('names the folder of the one file that matches, on Linux, from the links alone', async () => {
