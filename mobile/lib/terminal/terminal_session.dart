@@ -337,7 +337,7 @@ class TerminalSession extends ChangeNotifier {
   /// Who is driving this terminal while this session only [watching] it — the daemon's
   /// `terminal_ready.heldBy`, so the banner can say "MacBook Pro is using this terminal" as the
   /// desktop names a taker. Null when not watching, from an older daemon, or when the holder never
-  /// introduced itself — "another app", then.
+  /// introduced itself — "another app", then — and once the holder let go (`terminal_free`).
   TerminalClientDescriptor? heldBy;
   int cols = 80;
   int rows = 24;
@@ -1023,6 +1023,15 @@ class TerminalSession extends ChangeNotifier {
           linkMode = mode;
           notifyListeners();
         }
+        return true;
+      case 'terminal_free':
+        // The holder of the terminal this session watches let it go — a guest closed their pane,
+        // or the owner moved them to Can view (#5035). Still read only, but nobody's: kept naming
+        // the guest, [heldByGuest] spared them every later arrival, and the free terminal stayed
+        // read only. The desktop's rule.
+        if (!_matchesStream(payload) || !watching) return true;
+        heldBy = null;
+        notifyListeners();
         return true;
       case 'terminal_closed':
         if (!_matchesStream(payload)) return true;
