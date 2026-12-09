@@ -44,6 +44,8 @@ form factors until model names are chosen; a concept image does not establish th
 a variant or integration has shipped. The square device's two modes are **Harness**
 and **Browser**. Technical documentation may still call the terminal interface a TUI.
 
+**Inbox** (Harness Pro mode): the Pro shows only the agents that need you, one page each; **Pets** is its other mode.
+
 ## Work and interface terms
 
 | Term | Meaning | Example |
