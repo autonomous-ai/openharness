@@ -1834,7 +1834,7 @@ class _PaneCell extends StatelessWidget {
         // only has to exist.
         child: _clipContent(
           child: RepaintBoundary(
-            child: _FileDropZone(
+            child: PaneFileDrop(
               notifier: notifier,
               pane: pane,
               visible: visible,
@@ -2000,6 +2000,13 @@ class _PaneContent extends StatelessWidget {
         hasAccess:
             machine?.machine.sharedHarnesses.any((s) => s.id == grant.id) ==
             true,
+        fileDrop: (session, child) => PaneFileDrop(
+          notifier: notifier,
+          pane: pane,
+          visible: visible,
+          session: session,
+          child: child,
+        ),
       );
     }
 
@@ -2614,32 +2621,49 @@ class _PaneContent extends StatelessWidget {
 /// network round-trip, when this pane's machine is local, or via [TerminalSession.pasteFile] (which
 /// writes it to disk on that machine first) when the pane's machine is remote. See the plan this
 /// shipped from for why that asymmetry is intentional.
-class _FileDropZone extends StatefulWidget {
-  const _FileDropZone({
+///
+/// A write guest's shared pane drops the same way, on the terminal its panel holds: its owner's
+/// machine is remote, and an image and a file go up as the owner's own remote panes send them
+/// (#5035).
+class PaneFileDrop extends StatefulWidget {
+  const PaneFileDrop({
+    super.key,
     required this.notifier,
     required this.pane,
     required this.visible,
+    this.session,
     required this.child,
   });
 
   final AppNotifier notifier;
   final TerminalPane pane;
   final bool visible;
+
+  /// The terminal a drop goes to; [pane]'s own when null. A write guest's
+  /// shared pane holds none: its panel passes the one it opened.
+  final TerminalSession? session;
   final Widget child;
 
   @override
-  State<_FileDropZone> createState() => _FileDropZoneState();
+  State<PaneFileDrop> createState() => _PaneFileDropState();
 }
 
-class _FileDropZoneState extends State<_FileDropZone> {
+/// What a drop's machine takes: on this computer a file's own path is pasted
+/// and an image goes through this clipboard; elsewhere each goes up only
+/// where that machine takes it.
+typedef _DropReach = ({bool local, bool images, bool files});
+
+class _PaneFileDropState extends State<PaneFileDrop> {
   bool _hovering = false;
+
+  TerminalSession? get _session => widget.session ?? widget.pane.session;
 
   bool get _active =>
       mounted && widget.visible && widget.notifier.panes.contains(widget.pane);
 
   bool _canDeliver(TerminalSession session, String streamId) =>
       _active &&
-      identical(widget.pane.session, session) &&
+      identical(_session, session) &&
       session.streamId == streamId &&
       session.acceptsInput;
 
@@ -2648,7 +2672,7 @@ class _FileDropZoneState extends State<_FileDropZone> {
     grid.AppTheme.watch(context);
     return DropTarget(
       key: ValueKey('pane-file-drop-${widget.pane.id}'),
-      enable: widget.visible && (widget.pane.session?.acceptsInput ?? false),
+      enable: widget.visible && (_session?.acceptsInput ?? false),
       onDragEntered: (_) => setState(() => _hovering = true),
       onDragExited: (_) => setState(() => _hovering = false),
       onDragDone: (details) async {
@@ -2714,11 +2738,23 @@ class _FileDropZoneState extends State<_FileDropZone> {
 
   Future<void> _handleDrop(List<DropItem> files) async {
     if (files.isEmpty || !_active) return;
-    final session = widget.pane.session;
+    final session = _session;
     if (session == null || !session.acceptsInput) return;
     final streamId = session.streamId!;
     widget.notifier.focusPane(widget.pane.id);
     final machine = widget.notifier.stateOf(widget.pane.machineId);
+    // A guest's shared machine is never dialled, so its state holds none of
+    // the upload features; the guest's daemon took this pane as write, and
+    // relays an upload as the owner's remote panes send it (#5035).
+    final _DropReach? reach = widget.pane.sharedHarness != null
+        ? (local: false, images: true, files: true)
+        : machine == null
+        ? null
+        : (
+            local: machine.isLocalMachine,
+            images: machine.terminalImagePasteAvailable,
+            files: machine.terminalPasteFileAvailable,
+          );
 
     final images = <DropItem>[];
     final others = <DropItem>[];
@@ -2743,7 +2779,7 @@ class _FileDropZoneState extends State<_FileDropZone> {
     // Only the first image: several back-to-back would race the same OS clipboard + single Ctrl+V
     // nudge on the daemon side — see pasteImage's own doc.
     if (images.isNotEmpty) {
-      await _dropImage(images.first, machine, session, streamId);
+      await _dropImage(images.first, reach, session, streamId);
       if (images.length > 1) {
         final ignored = images.length - 1;
         _toast(
@@ -2754,13 +2790,13 @@ class _FileDropZoneState extends State<_FileDropZone> {
 
     // Every non-image file, independently — no shared resource to race over.
     for (final item in others) {
-      await _dropFile(item, machine, session, streamId);
+      await _dropFile(item, reach, session, streamId);
     }
   }
 
   Future<void> _dropImage(
     DropItem item,
-    MachineState? machine,
+    _DropReach? reach,
     TerminalSession session,
     String streamId,
   ) async {
@@ -2768,7 +2804,7 @@ class _FileDropZoneState extends State<_FileDropZone> {
     // Not "cannot receive a native image paste" — that's a real capability gap, this is just a
     // race between the drop landing and machine state loading. Conflating the two would send the
     // user to fix a machine that is perfectly fine.
-    if (machine == null) {
+    if (reach == null) {
       _toast('Machine info not ready yet — try again in a moment');
       return;
     }
@@ -2790,7 +2826,7 @@ class _FileDropZoneState extends State<_FileDropZone> {
     // instead of sending the bytes over the wire, then nudges the engine exactly like an
     // ordinary local clipboard paste already does (see terminal_panel.dart's `_paste()`) — never
     // the chunked-upload path, which is for a genuinely remote machine's DIFFERENT clipboard.
-    if (machine.isLocalMachine) {
+    if (reach.local) {
       final wrote = await NativeClipboard.writeImagePng(png);
       if (!_canDeliver(session, streamId)) return;
       if (!wrote) {
@@ -2801,7 +2837,7 @@ class _FileDropZoneState extends State<_FileDropZone> {
       return;
     }
 
-    if (!machine.terminalImagePasteAvailable) {
+    if (!reach.images) {
       _toast('This machine cannot receive a native image paste yet');
       return;
     }
@@ -2816,7 +2852,7 @@ class _FileDropZoneState extends State<_FileDropZone> {
 
   Future<void> _dropFile(
     DropItem item,
-    MachineState? machine,
+    _DropReach? reach,
     TerminalSession session,
     String streamId,
   ) async {
@@ -2824,12 +2860,12 @@ class _FileDropZoneState extends State<_FileDropZone> {
     // Same reasoning as _dropImage: null here is a transient race, not "this machine can't do
     // this" — say so distinctly rather than falling through to the remote/upload branch below,
     // which would silently take the wire for what might actually be a local pane.
-    if (machine == null) {
+    if (reach == null) {
       _toast('Machine info not ready yet — try again in a moment');
       return;
     }
     // Local pane: the file already has a valid path on this same machine — nothing to transfer.
-    if (machine.isLocalMachine) {
+    if (reach.local) {
       await session.pasteText(item.path);
       return;
     }
@@ -2838,7 +2874,7 @@ class _FileDropZoneState extends State<_FileDropZone> {
       _toast("Folders can't be sent to a remote machine yet");
       return;
     }
-    if (!machine.terminalPasteFileAvailable) {
+    if (!reach.files) {
       _toast('This machine cannot receive a dropped file yet');
       return;
     }

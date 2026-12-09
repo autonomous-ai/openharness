@@ -16,6 +16,7 @@ import 'package:harness/state/app_state.dart';
 import 'package:harness/state/terminal_pane.dart';
 import 'package:harness/terminal/terminal_session.dart';
 import 'package:harness/terminal/terminal_binary.dart';
+import 'package:harness/widgets/pane_grid.dart' show PaneFileDrop;
 import 'package:harness/widgets/terminal_panel.dart';
 
 import 'keymap_host_test.dart' show key;
@@ -701,6 +702,14 @@ void main() {
             hasAccess: true,
             visible: true,
             onClose: () {},
+            // The grid's own drop, as it wraps a shared pane.
+            fileDrop: (session, child) => PaneFileDrop(
+              notifier: app,
+              pane: pane,
+              visible: true,
+              session: session,
+              child: child,
+            ),
             allowLocalTcpFixtureForTest: true,
           ),
         ),

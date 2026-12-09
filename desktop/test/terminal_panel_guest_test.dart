@@ -9,13 +9,12 @@ import 'package:harness/terminal/terminal_session.dart';
 import 'package:harness/widgets/terminal_panel.dart';
 import 'package:xterm/xterm.dart';
 
-import 'keymap_host_test.dart' show key;
 import 'swarm_state_test.dart' show createApp;
 
 /// A harness shared with write permission (#5035): the owner's band names who
 /// holds the terminal, a pane a guest holds is taken back only by Take
-/// control, and the guest's own pane takes nothing by itself and pastes
-/// within the share's bound.
+/// control, and the guest's own pane takes nothing by itself. Its pastes and
+/// drops are in shared_harness_panel_test.dart.
 void main() {
   late AppNotifier app;
   late List<({String type, Map<String, dynamic> payload})> sent;
@@ -254,64 +253,4 @@ void main() {
     await finish(tester);
     guest.dispose();
   });
-
-  testWidgets('refuses a paste too long for a shared harness', (tester) async {
-    String? clipboard;
-    var imageReads = 0;
-    final messenger =
-        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-    const imageChannel = MethodChannel('harness/clipboard_image');
-    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
-      if (call.method == 'Clipboard.getData') {
-        return clipboard == null ? null : {'text': clipboard};
-      }
-      return null;
-    });
-    messenger.setMockMethodCallHandler(imageChannel, (_) async {
-      imageReads++;
-      return base64Decode(
-        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
-      );
-    });
-    addTearDown(() {
-      messenger.setMockMethodCallHandler(SystemChannels.platform, null);
-      messenger.setMockMethodCallHandler(imageChannel, null);
-    });
-    final frames = <TerminalBinaryFrame>[];
-    final guest = sessionFor(
-      'shared',
-      'agent',
-      engineId: 'claude',
-      onSend: (_, _) {},
-      frames: frames,
-    )..streamId = 'stream-guest';
-    addTearDown(guest.dispose);
-    await pump(tester, target: guest, sharedGuest: true);
-
-    // 32 KiB of UTF-8, counted in bytes: each é is two.
-    final limit = 'é' * (32 * 1024 ~/ 2);
-    clipboard = '${limit}a';
-    await key(tester, LogicalKeyboardKey.keyV, cmd: true);
-    await tester.pump(const Duration(milliseconds: 20));
-    expect(find.text('Paste is too long for a shared harness.'), findsOne);
-    expect(frames, isEmpty);
-
-    clipboard = limit;
-    await key(tester, LogicalKeyboardKey.keyV, cmd: true);
-    await tester.pump(const Duration(milliseconds: 20));
-    expect(
-      utf8.decode([for (final frame in frames) ...frame.bytes]),
-      contains(limit),
-    );
-
-    // An image would be read here and sent; an empty clipboard would hand
-    // Ctrl+V to the owner's agent, which reads the owner's clipboard.
-    frames.clear();
-    clipboard = null;
-    await key(tester, LogicalKeyboardKey.keyV, cmd: true);
-    await tester.pump(const Duration(milliseconds: 20));
-    expect(imageReads, 0);
-    expect(frames, isEmpty);
-    await finish(tester);
-  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 }

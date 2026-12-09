@@ -37,6 +37,7 @@ class SharedHarnessPanel extends StatefulWidget {
     this.linkEnvironment,
     this.onSignIn,
     this.onUsage,
+    this.fileDrop,
     @visibleForTesting this.allowLocalTcpFixtureForTest = false,
   });
   final AppNotifier notifier;
@@ -50,6 +51,12 @@ class SharedHarnessPanel extends StatefulWidget {
 
   /// A shared link's clicks, for its page to count; the workspace's own shared panes pass none.
   final ValueChanged<SharedAction>? onUsage;
+
+  /// The workspace's file drop around a write pane's output, delivering to
+  /// [session] as an owner's pane does (#5035). From the grid, which this
+  /// panel does not import: a shared link's page draws it too, and passes
+  /// none.
+  final Widget Function(TerminalSession session, Widget child)? fileDrop;
 
   /// A loopback daemon fixture stands in for the Windows pipe under test
   /// ([WsConn.allowLocalTcpFixture]).
@@ -483,7 +490,13 @@ class _SharedHarnessPanelState extends State<SharedHarnessPanel>
     );
   }
 
-  Widget _output(bool split) => LayoutBuilder(
+  Widget _output(bool split) {
+    final output = _terminalAndViewer(split);
+    final drop = widget.fileDrop;
+    return _writing && drop != null ? drop(_terminal, output) : output;
+  }
+
+  Widget _terminalAndViewer(bool split) => LayoutBuilder(
     builder: (context, constraints) {
       final terminal = TerminalPanel(
         notifier: widget.notifier,

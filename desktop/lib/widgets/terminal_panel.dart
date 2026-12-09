@@ -73,10 +73,6 @@ const double _headerRule = 1;
 /// The terminal's inset inside its pane.
 const kTerminalPadding = EdgeInsets.all(10);
 
-/// A guest's paste into a shared harness, in UTF-8 bytes: under the relay's
-/// 64 KiB message once base64-encoded and sealed (#5035).
-const _sharedGuestPasteMaxBytes = 32 * 1024;
-
 /// What a terminal pane draws around its cells inside its rim: the header and
 /// the rule under it above, and the terminal's own padding all round. The
 /// grid's floor adds the cells to it, so a tile at the floor shows them all.
@@ -217,8 +213,9 @@ class TerminalPanel extends StatefulWidget {
 
   /// A guest's pane of a harness shared with write permission (#5035). It is
   /// not one of this app's panes: Take control reopens this session alone,
-  /// nothing takes control by itself, a paste stays within the share's bound,
-  /// and no image is pasted, since the owner's agent would read the owner's
+  /// and nothing takes control by itself. It pastes as the owner's remote
+  /// panes do, through its own daemon's relay; an image goes up as an upload,
+  /// never as a bare Ctrl-V, which has the owner's agent read the owner's
   /// clipboard.
   final bool sharedGuest;
   final TerminalNotice? notice;
@@ -1894,22 +1891,15 @@ class _TerminalPanelState extends State<TerminalPanel>
     // changed agents, become read only, closed, or reconnected in that time.
     if (!stillOwnsPaste()) return;
     final text = data?.text;
+    final machine = widget.notifier.stateOf(target.machineId);
+    // A guest's shared machine is never dialled, so its state holds none of
+    // the paste features; the guest's daemon took this pane as write, and
+    // relays a paste and an upload as the owner's remote panes send them
+    // (#5035).
+    final guest = widget.sharedGuest;
     if (text != null && text.isNotEmpty) {
-      // The share's relay takes a bounded message, so a longer paste is
-      // refused here, whole, with a reason (#5035).
-      if (widget.sharedGuest &&
-          utf8.encode(text).length > _sharedGuestPasteMaxBytes) {
-        if (!mounted) return;
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          const SnackBar(
-            content: Text('Paste is too long for a shared harness.'),
-          ),
-        );
-        return;
-      }
-      final machine = widget.notifier.stateOf(target.machineId);
       _controller.clearSelection();
-      if (machine != null && machine.terminalPasteRawAvailable) {
+      if (guest || (machine?.terminalPasteRawAvailable ?? false)) {
         await target.pasteText(text);
       } else {
         target.terminal.paste(text);
@@ -1918,11 +1908,9 @@ class _TerminalPanelState extends State<TerminalPanel>
     }
     // An empty clipboard has no input for a shell. Ctrl-V there means
     // quoted-insert, so the agent image-paste fallback would change its mode.
-    // A guest's paste adds no image and no Ctrl-V of its own, which would
-    // have the owner's agent read the owner's clipboard. Where Ctrl-V is a
-    // key and not paste, a guest still types it like any other key.
-    if (widget.sharedGuest || isTerminalEngine(target.engineId)) return;
-    final machine = widget.notifier.stateOf(target.machineId);
+    // Where Ctrl-V is a key and not paste, a guest still types it like any
+    // other key.
+    if (isTerminalEngine(target.engineId)) return;
     // A local engine reads its own clipboard on Ctrl-V — except under WSL,
     // where WSLg leaves a Windows screenshot there as BMP or not at all, and
     // Codex/Claude Code find no image (openharness#107). WSL and native Windows
@@ -1930,9 +1918,10 @@ class _TerminalPanelState extends State<TerminalPanel>
     // a clipboard writer there, the daemon pastes the saved image's file path,
     // avoiding assumptions about an engine's clipboard shortcut or OS session.
     final windows = !kIsWeb && defaultTargetPlatform == TargetPlatform.windows;
-    if (machine != null &&
-        (!machine.isLocalMachine || RuntimePlatform.isWsl || windows) &&
-        machine.terminalImagePasteAvailable) {
+    if (guest ||
+        (machine != null &&
+            (!machine.isLocalMachine || RuntimePlatform.isWsl || windows) &&
+            machine.terminalImagePasteAvailable)) {
       final imageBytes = await NativeClipboard.readImagePng();
       if (!stillOwnsPaste()) return;
       if (imageBytes != null &&
@@ -1953,6 +1942,7 @@ class _TerminalPanelState extends State<TerminalPanel>
         return;
       }
     }
+    if (guest) return;
     target.terminal.keyInput(TerminalKey.keyV, ctrl: true);
   }
 
