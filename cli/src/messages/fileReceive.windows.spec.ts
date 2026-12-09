@@ -1,6 +1,6 @@
 // A received file's name and path where they meet the file system: on any OS, and on Windows CI against NTFS (call 13
-// of docs/plans/2026-12-09-send-file-design.md), where a name such as CON or NUL opens a device, `\` and `C:` are paths
-// and a name's trailing dots and spaces are dropped.
+// of docs/plans/2026-12-09-send-file-design.md), where a name such as CON or NUL opens a device, `\` and `C:` are paths,
+// `< > " | ? *` are refused and a name's trailing dots and spaces are dropped.
 import { createHash } from 'node:crypto'
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -24,10 +24,12 @@ describe('a received file on this platform', () => {
   beforeEach(() => { root = mkdtempSync(join(tmpdir(), 'received-')) })
   afterEach(() => { rmSync(root, { recursive: true, force: true }) })
 
-  // A device name, a path, a drive and the trailing dots and spaces Windows drops: each a plain file in its own folder.
+  // A device name, a path, a drive, the characters Windows refuses and the trailing dots and spaces it drops: each a
+  // plain file in its own folder.
   it.each([
     ['CON.txt', '_CON.txt'], ['nul', '_nul'], ['COM1', '_COM1'], ['LPT9.log', '_LPT9.log'], ['COM¹', '_COM¹'],
     ['a\\b', 'b'], ['C:x', 'C_x'], ['x. ', 'x'], ['..', '_'],
+    ['what?.txt', 'what_.txt'], ['a<b>c|d"e*f.txt', 'a_b_c_d_e_f.txt'],
   ])('%j lands under its message\'s folder as %j, a file, and its File: line names it', (name, landed) => {
     expect(cleanFileName(name)).toBe(landed)
     const data = Buffer.from(`the bytes of ${name}`)

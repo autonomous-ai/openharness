@@ -2,12 +2,15 @@ import { describe, expect, it } from 'vitest'
 import { cleanFileName } from './fileName.js'
 
 /* A sent file's name, cleaned by the sender and again by the receiver (docs/plans/2026-12-09-send-file-design.md,
- * "Name cleaning"): never a path, a Windows reserved name or a character that could redraw a terminal. */
+ * "Name cleaning"): never a path, a Windows reserved name, a character Windows refuses or one that could redraw a
+ * terminal. */
 
 const CASES: ReadonlyArray<readonly [string, string]> = [
   ['../x', 'x'], ['a/b', 'b'], ['a\\b', 'b'], ['C:x', 'C_x'], ['CON.txt', '_CON.txt'], ['con', '_con'],
   ['LPT9.log', '_LPT9.log'], ['COM¹', '_COM¹'], ['..', '_'], ['.', '_'], ['', '_'], ['report. . ', 'report'],
   ['a\u0007b', 'a_b'], ['in‮go.exe', 'in_go.exe'], ['.env', '.env'], ['CONSOLE.txt', 'CONSOLE.txt'],
+  // Characters Windows refuses in a name: a Mac's `what?.txt` would never open there.
+  ['what?.txt', 'what_.txt'], ['a<b>c|d"e*f.txt', 'a_b_c_d_e_f.txt'],
 ]
 
 describe('cleanFileName', () => {
