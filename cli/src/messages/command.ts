@@ -51,7 +51,7 @@ const osCode = (error: unknown): string => (error as NodeJS.ErrnoException).code
 /** Why a file was not read for an agent: the OS's code, or not one regular file of one name in the temporary folder. */
 type Refused = { refused: 'missing'; code: string } | { refused: 'outside' | 'not_a_file' | 'linked' }
 
-/** What [realInFolders] asks of the OS: a test's own is another platform's. */
+/** What [realInFolders] asks of the OS: a test's own is another platform's, or swaps a folder right after the check. */
 export interface TempFolderOs { platform: NodeJS.Platform; realpath(path: string): string }
 
 const NODE_OS: TempFolderOs = { platform: process.platform, realpath: realpathSync.native }
@@ -82,9 +82,9 @@ export function realInFolders(path: string, folders: readonly string[], os: Temp
  * is checked, so a link out of the folder is refused, and a file with another name (a hard link) too. A path outside
  * the folder is looked at no further.
  */
-export function inTempFolder(path: string, folders: readonly string[]): { real: string; stat: Stats } | Refused {
+export function inTempFolder(path: string, folders: readonly string[], os: TempFolderOs = NODE_OS): { real: string; stat: Stats } | Refused {
   let real: string | null
-  try { real = realInFolders(path, folders) } catch (error) { return { refused: 'missing', code: osCode(error) } }
+  try { real = realInFolders(path, folders, os) } catch (error) { return { refused: 'missing', code: osCode(error) } }
   if (real === null) return { refused: 'outside' }
   let stat: Stats
   try { stat = statSync(real) } catch (error) { return { refused: 'missing', code: osCode(error) } }
@@ -112,8 +112,8 @@ const READ_FLAGS = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants
  * and inode, a regular file of one name: a file put in its place between the two (a link out, another file) is refused
  * unread, as one outside the folder. An OS failure to open or read it is refused as `missing`, with its code alone.
  */
-function readInTempFolder(path: string, folders: readonly string[], fs: SendFileFs): { bytes: Buffer; size: number } | Refused {
-  const checked = inTempFolder(path, folders)
+function readInTempFolder(path: string, folders: readonly string[], fs: SendFileFs, os: TempFolderOs): { bytes: Buffer; size: number } | Refused {
+  const checked = inTempFolder(path, folders, os)
   if ('refused' in checked) return checked
   let fd: number
   try { fd = fs.openSync(checked.real, READ_FLAGS) } catch (error) {
@@ -140,8 +140,9 @@ function readInTempFolder(path: string, folders: readonly string[], fs: SendFile
 }
 
 /** A message file, read only from the temporary folder ([readInTempFolder]). */
-export function readMessageFile(path: string, folders: readonly string[] = tempFolders(), fs: SendFileFs = NODE_FS): string {
-  const read = readInTempFolder(path, folders, fs)
+export function readMessageFile(path: string, folders: readonly string[] = tempFolders(), fs: SendFileFs = NODE_FS,
+  os: TempFolderOs = NODE_OS): string {
+  const read = readInTempFolder(path, folders, fs, os)
   if ('refused' in read) {
     throw new MessageError('TEXT_FILE', read.refused === 'missing' ? `There is no file at ${path}.`
       : `Write the message to a file in the temporary folder (${folders[0]}) first; ${path} is not one.`)
@@ -158,8 +159,9 @@ export interface SendFile { name: string; bytes: Buffer; sha256: string }
  * The file of `harness send --file`, read by the CLI itself ([readInTempFolder]): the service never opens a path it is
  * given (call 1 of docs/plans/2026-12-09-send-file-design.md). Its words name only the path the agent typed.
  */
-export function readSendFile(path: string, folders: readonly string[] = tempFolders(), fs: SendFileFs = NODE_FS): SendFile {
-  const read = readInTempFolder(path, folders, fs)
+export function readSendFile(path: string, folders: readonly string[] = tempFolders(), fs: SendFileFs = NODE_FS,
+  os: TempFolderOs = NODE_OS): SendFile {
+  const read = readInTempFolder(path, folders, fs, os)
   if ('refused' in read) {
     if (read.refused === 'missing') throw new MessageError('FILE_UNREADABLE', `Harness could not read ${path} (${read.code}).`)
     throw read.refused === 'not_a_file' ? new MessageError('NOT_A_FILE', `${path} is not a file. Send one file; zip a folder first.`)
