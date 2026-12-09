@@ -1,5 +1,5 @@
 /** Real private SQLite pools and controlled native races. No owner daemon, engine or home. */
-import { linkSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs'
+import { linkSync, mkdirSync, mkdtempSync, opendirSync, realpathSync, renameSync, rmSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -9,6 +9,8 @@ const control = vi.hoisted(() => ({
   failures: new Map<string, string>(),
   afterQuery: undefined as undefined | ((path: string) => void | Promise<void>),
   afterStat: undefined as undefined | ((path: string) => void),
+  /** A frozen path answers every stat with its first one, as a Windows folder does within one clock tick (#4924). */
+  frozen: new Map<string, import('node:fs').Stats | undefined>(),
   result: undefined as undefined | import('../../lib/sqliteRead.js').SqliteReadResult,
   now: undefined as number | undefined,
   queries: [] as Array<{ path: string; options: import('../../lib/sqliteRead.js').SqliteReadOptions }>,
@@ -46,7 +48,8 @@ vi.mock('node:fs/promises', async original => {
     stat: async (path: string) => {
       const code = control.failures.get(`stat:${path}`)
       if (code) throw Object.assign(new Error('controlled inspection failure'), { code })
-      const answer = await fs.stat(path)
+      const answer = control.frozen.get(path) ?? await fs.stat(path)
+      if (control.frozen.has(path)) control.frozen.set(path, answer)
       control.afterStat?.(path)
       return answer
     },
@@ -62,9 +65,9 @@ vi.mock('node:fs', async original => {
   const guarded = (name: 'statSync' | 'lstatSync') => (...args: Parameters<typeof fs.statSync>) => {
     const code = control.failures.get(`${name}:${args[0]}`)
     if (code) throw Object.assign(new Error('controlled verification failure'), { code })
-    return fs[name](...args)
+    return control.frozen.get(String(args[0])) ?? fs[name](...args)
   }
-  return { ...fs, statSync: guarded('statSync'), lstatSync: guarded('lstatSync') }
+  return { ...fs, statSync: guarded('statSync'), lstatSync: guarded('lstatSync'), opendirSync: vi.fn(fs.opendirSync) }
 })
 vi.mock('../../lib/sqliteRead.js', async original => {
   const sqlite = await original<typeof import('../../lib/sqliteRead.js')>()
@@ -126,7 +129,7 @@ beforeEach(async () => {
 afterEach(async () => {
   await fixtureRegistry?.flush({ exiting: true })
   ;(await import('../../lib/sqliteBuiltin.js')).closeSqliteHandles()
-  control.failures.clear(); control.afterQuery = undefined; control.afterStat = undefined
+  control.failures.clear(); control.afterQuery = undefined; control.afterStat = undefined; control.frozen.clear()
   control.result = undefined; control.now = undefined; control.queries = []
   control.processes = []
   vi.clearAllMocks()
@@ -262,6 +265,29 @@ it.each(['store', 'profile', 'wal', 'journal'])('holds a new %s appearing while 
     else writeFileSync(join(home, `state.db-${change}`), 'pending native journal')
   }
   await held(find())
+})
+
+it('holds a profile added in the same tick as the profiles listing', async () => {
+  store(home)
+  mkdirSync(join(home, 'profiles', 'unwritten'), { recursive: true })
+  // Dated ahead: an mtime ahead of the clock is always inside the racy window, so a stall cannot age the frozen folder out of it (#4924).
+  const future = new Date(Date.now() + 60_000); utimesSync(join(home, 'profiles'), future, future)
+  control.frozen.set(join(home, 'profiles'), undefined)
+  control.afterQuery = () => {
+    control.afterQuery = undefined
+    store(join(home, 'profiles', 'new'))
+  }
+  await expect(read()).rejects.toThrow('native store pool changed')
+})
+
+it('proves a profiles folder older than the racy window without listing it again', async () => {
+  store(home)
+  store(join(home, 'profiles', 'one'), [other])
+  // A folder last changed before the racy window cannot hide a new entry behind its stamp (#4924).
+  const past = new Date(Date.now() - 60_000)
+  utimesSync(join(home, 'profiles'), past, past)
+  await read()
+  expect(vi.mocked(opendirSync).mock.calls.map(([path]) => path)).not.toContain(join(home, 'profiles'))
 })
 
 it.each(['selected', 'negative'])('holds a changed %s query while a later store is read', async kind => {

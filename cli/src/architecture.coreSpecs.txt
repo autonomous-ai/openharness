@@ -35,6 +35,7 @@ backendSocket.toolWatch.spec.ts
 cable/cableHost.spec.ts
 cable/cableVoice.spec.ts
 cable/devWatch.spec.ts
+cable/dialCodexPluginSetup.spec.ts
 cable/dialSetup.spec.ts
 cable/hosts/cmuxCli.spec.ts
 cable/hosts/codexAppThreads.spec.ts
@@ -303,6 +304,7 @@ engines/kit/hookReview.spec.ts
 engines/kit/hookRules.spec.ts
 engines/kit/hookScript.spec.ts
 engines/kit/hookSettings.spec.ts
+engines/kit/identityScan.spec.ts
 engines/kit/inheritedMcp.spec.ts
 engines/kit/launchEnvironment.spec.ts
 engines/kit/launchExecutable.spec.ts

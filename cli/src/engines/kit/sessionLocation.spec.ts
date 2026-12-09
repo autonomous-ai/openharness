@@ -48,6 +48,19 @@ function lsof(stdout: string, error: unknown = null): void {
     callback(error, stdout, ''); return {}
   }) as typeof execFile)
 }
+/** One Windows clock tick (#4924): every later stat of `path` gets its first answer, so its signature cannot show a
+ *  child added since. It wraps the stat the test set before it; `hook` runs at each stat of `path`, with its count. */
+function freeze(path: string, hook?: (call: number) => void): void {
+  // Dated ahead: an mtime ahead of the clock is always inside the racy window, so a stall cannot age the frozen folder out of it (#4924).
+  const future = new Date(Date.now() + 60_000); utimesSync(path, future, future)
+  const before = vi.mocked(fs.stat).getMockImplementation()!
+  let first: Promise<unknown> | undefined, calls = 0
+  vi.mocked(fs.stat).mockImplementation(((name, ...args) => {
+    if (String(name) !== path) return Reflect.apply(before, actual, [name, ...args])
+    hook?.(++calls)
+    return first ??= Reflect.apply(before, actual, [name, ...args])
+  }) as typeof fs.stat)
+}
 beforeEach(async () => {
   root = realpathSync(mkdtempSync(join(tmpdir(), 'native-location-')))
   actual = await vi.importActual<typeof fs>('node:fs/promises')
@@ -224,17 +237,13 @@ it('holds a competing transcript that appears during the rest of the lookup', as
   }) as typeof fs.stat)
   await expect(lookup()).rejects.toThrow('transcript candidate changed')
 })
-// Windows reports a folder's size as 0, so its signature misses a child added in the same ~15.6 ms clock tick:
-// https://github.com/autonomous-ai/openharness/issues/4924
-it.skipIf(process.platform === 'win32')('does not use a shared directory listing after its root changes', async () => {
+it('does not use a shared directory listing after its root changes', async () => {
   cursor('first')
   const groups = await transcriptGroups(root, CURSOR_TRANSCRIPT)
   cursor('new')
   await expect(locateTranscript(CURSOR_TRANSCRIPT, root, A, { groups })).rejects.toThrow('directory list changed')
 })
-// Windows reports a folder's size as 0, so its signature misses a child added in the same ~15.6 ms clock tick:
-// https://github.com/autonomous-ai/openharness/issues/4924
-it.skipIf(process.platform === 'win32')('holds a new process session directory appearing while old claims are rechecked', async () => {
+it('holds a new process session directory appearing while old claims are rechecked', async () => {
   const selected = lock(A, 3000), other = lock(B, 1000); let reads = 0
   vi.mocked(fs.stat).mockImplementation(((name, ...args) => {
     if (String(name) === other && ++reads === 2) lock('cccccccc-1111-4222-8333-444444444444', 9000)
@@ -242,6 +251,51 @@ it.skipIf(process.platform === 'win32')('holds a new process session directory a
   }) as typeof fs.stat)
   await expect(copilot()).rejects.toThrow('session directories changed')
   expect(selected).toContain(A)
+})
+it('holds a transcript group added in the same tick as its listing', async () => {
+  cursor('first')
+  // The root's 2nd stat is the check after the listing.
+  freeze(join(root, CURSOR_TRANSCRIPT.root), call => { if (call === 2) cursor('new') })
+  await expect(transcriptGroups(root, CURSOR_TRANSCRIPT)).rejects.toThrow('directory list changed')
+})
+it('holds a shared listing whose root gained a group in the same tick', async () => {
+  cursor('first'); freeze(join(root, CURSOR_TRANSCRIPT.root))
+  const groups = await transcriptGroups(root, CURSOR_TRANSCRIPT)
+  cursor('new')
+  await expect(locateTranscript(CURSOR_TRANSCRIPT, root, A, { groups })).rejects.toThrow('directory list changed')
+})
+it('holds a process session directory added in the same tick', async () => {
+  lock(A, 3000); const other = lock(B, 1000); let reads = 0
+  vi.mocked(fs.stat).mockImplementation(((name, ...args) => {
+    if (String(name) === other && ++reads === 2) lock('cccccccc-1111-4222-8333-444444444444', 9000)
+    return Reflect.apply(actual.stat, actual, [name, ...args])
+  }) as typeof fs.stat)
+  freeze(join(root, COPILOT_PROCESS_SESSION.root))
+  await expect(copilot()).rejects.toThrow('session directories changed')
+})
+// The second listing that proves the root draws on no lookup budget, so a root this large is still proven.
+it('proves a root of 4,000 groups within the lookup entry limit', async () => {
+  // Iterable again at every open of the root, as a real folder is.
+  vi.mocked(fs.opendir).mockResolvedValue({ async *[Symbol.asyncIterator]() {
+    for (let i = 0; i < 4000; i++) yield { name: String(i), isDirectory: () => true, isSymbolicLink: () => false }
+  } } as never)
+  await expect(transcriptGroups(root, CURSOR_TRANSCRIPT)).resolves.toHaveLength(4000)
+})
+// A root that last changed before the racy window is proven by its stamp, so its one listing is its only open (#4924).
+const past = () => new Date(Date.now() - 60_000)
+const opened = (path: string) => vi.mocked(fs.opendir).mock.calls.filter(([name]) => String(name) === path).length
+it('proves a root older than the racy window with its one listing', async () => {
+  const path = cursor('first'), projects = join(root, CURSOR_TRANSCRIPT.root)
+  utimesSync(projects, past(), past()); vi.mocked(fs.opendir).mockClear()
+  const groups = await transcriptGroups(root, CURSOR_TRANSCRIPT)
+  await expect(locateTranscript(CURSOR_TRANSCRIPT, root, A, { groups })).resolves.toBe(path)
+  expect(opened(projects)).toBe(1)
+})
+it('proves a session root older than the racy window with its one listing', async () => {
+  lock(A, 3000); const sessions = join(root, COPILOT_PROCESS_SESSION.root)
+  utimesSync(sessions, past(), past()); vi.mocked(fs.opendir).mockClear()
+  await expect(copilot()).resolves.toBe(A)
+  expect(opened(sessions)).toBe(1)
 })
 // Linux's /proc/<pid>/fd faked with POSIX paths: this tests the Linux branch of locateProcessSession, which Windows
 // never runs.

@@ -10,6 +10,7 @@ import { errorKind } from '../../lib/log.js'
 import { managedNodePath } from '../../lib/nodeRuntime.js'
 import { secureStateDirectory } from '../../lib/secureState.js'
 import type { AgentEngine } from '../types.js'
+import { listingHeldSync } from './identityScan.js'
 import { LAUNCH_LOCATION_VARIABLES } from './nativeLocations.js'
 import { NativeEvidenceBudget } from './nativeEvidence.js'
 import { NativeFiles } from './nativeFiles.js'
@@ -201,7 +202,7 @@ export function createNativeInstallations({ directory, node = managedNodePath, d
       }
       const genesis = JSON.parse(authority.text) as Authority
       if (genesis.version !== 1 || withoutDevice(genesis.directory) !== withoutDevice(directoryId)) return hold('The engine installation history was replaced; its previous owner is still unconfirmed.')
-      const stamp = directoryStamp(directory)
+      const stampedAt = Date.now(), history = lstatSync(directory, { bigint: true }), stamp = version(history)
       // NativeFiles retains iterator acquisition and ancestor evidence, including ABA route swaps.
       const entries = new NativeFiles().entries(directory), names = entries.filter(name => /^\d{8}\.json$/.test(name)).sort()
       if (names.length > MAX_INSTALLATIONS) return hold('The engine installation history exceeds the automatic recovery limit. Its saved records need review before another installation.')
@@ -286,7 +287,11 @@ export function createNativeInstallations({ directory, node = managedNodePath, d
           return physical()
         } catch { return false }
       }
+      // The folder's stamp cannot prove no record was added while its time is inside the racy window: Linux's coarse
+      // folder times can hold still while a record is added (#4924). There the history is listed again and compared
+      // with the names this examination used; a history older than the window is proven by its stamp.
       const historyCurrent = () => historyOwner() && directoryStamp(directory) === stamp
+        && listingHeldSync(directory, entries, Number(history.mtimeMs), stampedAt)
       if (!current() || !historyCurrent()) return hold('Waiting to confirm current installation ownership.')
       // A helper may have linked its result just before its final directory sync failed.
       if (lastResult) await confirm(lastResult.file, lastResult.record, historyCurrent)

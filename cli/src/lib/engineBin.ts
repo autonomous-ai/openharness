@@ -11,6 +11,7 @@ import { access, lstat, opendir, readlink, realpath, stat } from 'node:fs/promis
 import { homedir } from 'node:os'
 import { basename, delimiter, dirname, isAbsolute, join, normalize, resolve, sep } from 'node:path'
 import { env } from '../config/env.js'
+import { outsideRacyWindow } from '../engines/kit/identityScan.js'
 import { ENGINES, PROCESS_ENGINES, type AgentEngine, type ProcessEngine } from '../engines/types.js'
 import { ENGINE_INSTALL, engineInstallPaths, engineInstallRecipe } from './engineInstall.js'
 import { currentUserShell } from './userShell.js'
@@ -357,6 +358,7 @@ async function probeByName(directory: string, probeNames: readonly string[]): Pr
  *  and no engine was ever confirmed). Never throws. */
 async function candidateNames(directory: string, wanted: Set<string>, wantedKey: string, probeNames: readonly string[]): Promise<FolderRead> {
   let names: Set<string> | null = null, unlisted: string | undefined, stamp: string | undefined
+  const listedAt = Date.now()
   try {
     const before = await stat(directory, { bigint: true }), generation = directoryStamp(before)
     if (!before.isDirectory()) return { names: new Set() }
@@ -376,9 +378,11 @@ async function candidateNames(directory: string, wanted: Set<string>, wantedKey:
       if (absent(error)) throw error
       unlisted = errorKind(error)
     }
-    // A folder that changed while it was listed is probed by name, and not cached.
-    if (directoryStamp(await stat(directory, { bigint: true })) === generation) stamp = generation
-    else names = null
+    // A folder that changed while it was listed is probed by name, and not cached. One whose time is within the racy
+    // window is not cached either: a child added in the same tick leaves its stat as it was (#4924, a Windows folder's
+    // times move per ~15.6 ms tick).
+    if (directoryStamp(await stat(directory, { bigint: true })) !== generation) names = null
+    else if (outsideRacyWindow(Number(before.mtimeMs), listedAt)) stamp = generation
   } catch (error) {
     if (absent(error)) return { names: new Set() }
     names = null; unlisted ??= errorKind(error)

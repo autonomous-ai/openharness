@@ -1,7 +1,7 @@
 /** Fresh synchronous file evidence for eager binding; each instance belongs to one operation. */
 import { closeSync, constants, fstatSync, lstatSync, openSync, opendirSync, readSync, type BigIntStats } from 'node:fs'
 import { dirname } from 'node:path'
-import { IdentityReadUnavailable, TRANSCRIPT_REPLACED } from './identityScan.js'
+import { IdentityReadUnavailable, listingHeldSync, TRANSCRIPT_REPLACED } from './identityScan.js'
 import { NativeEvidenceBudget, nativeUnavailable } from './nativeEvidence.js'
 import { nativeFileKey, NativePaths } from './nativePaths.js'
 import { firstLine, nativeSessionMeta, type NativeFirstRecord } from './nativeHeader.js'
@@ -16,7 +16,7 @@ type Read = { location: Location; limit: number; line?: string; prefix?: Buffer 
 export class NativeFiles {
   readonly paths: NativePaths
   private readonly reads = new Map<string, Read>()
-  private readonly directories = new Map<string, string>()
+  private readonly directories = new Map<string, { stamp: string; names: readonly string[]; mtimeMs: number; stampedAt: number }>()
   private entriesLeft = 4096
   constructor(readonly budget = new NativeEvidenceBudget()) { this.paths = new NativePaths(budget) }
 
@@ -121,6 +121,7 @@ export class NativeFiles {
       this.entriesLeft = left
       const route = this.directoryRoute(location.path)
       let before: BigIntStats
+      const stampedAt = Date.now()
       try { before = lstatSync(location.path, { bigint: true }) }
       catch { return nativeUnavailable('a binding session directory became unreadable') }
       if (nativeFileKey(before) !== nativeFileKey(location.info)) return nativeUnavailable('a binding session directory was replaced')
@@ -142,8 +143,14 @@ export class NativeFiles {
         if (directory) { try { directory.closeSync() } catch { nativeUnavailable('a binding session directory could not be closed') } }
       }
       const after = this.directoryRoute(location.path)
-      if (route.size === after.size && [...route].every(([part, version]) => after.get(part) === version)) {
-        this.directories.set(location.path, stamp(before))
+      // A folder's stamp cannot see an entry added in its clock tick (#4924: on Windows a folder's size is 0 and its
+      // times move per ~15.6 ms tick), so a listing whose stamp is inside the racy window counts only when the folder
+      // lists the same names again. That second look comes only once the route held, so an attempt that moved opens
+      // the folder once.
+      const mtimeMs = Number(before.mtimeMs)
+      if (route.size === after.size && [...route].every(([part, version]) => after.get(part) === version)
+        && listingHeldSync(location.path, names, mtimeMs, stampedAt)) {
+        this.directories.set(location.path, { stamp: stamp(before), names, mtimeMs, stampedAt })
         return names
       }
       if (attempt >= ENUMERATION_ATTEMPTS) return nativeUnavailable('a binding directory or ancestor changed during enumeration')
@@ -153,7 +160,7 @@ export class NativeFiles {
   /** Selected identity is checked last. Appended body text does not change a complete header. */
   verify(selected?: string): void {
     this.paths.verify()
-    for (const [path, before] of this.directories) {
+    for (const [path, { stamp: before, names, mtimeMs, stampedAt }] of this.directories) {
       this.budget.step()
       try {
         if (stamp(lstatSync(path, { bigint: true })) !== before) return nativeUnavailable('the binding directory pool changed')
@@ -161,6 +168,9 @@ export class NativeFiles {
         if (error instanceof IdentityReadUnavailable) throw error
         return nativeUnavailable('a binding directory became unreadable')
       }
+      // The stamp misses an entry added in its clock tick (#4924), so the pool is listed again when its stamp cannot
+      // tell: judged by the time `entries` took it, as a later lookup would see the folder older than it was.
+      if (!listingHeldSync(path, names, mtimeMs, stampedAt)) return nativeUnavailable('the binding directory pool changed')
     }
     const last = selected && this.locate(selected, true)?.path
     const records = [...this.reads.values()]

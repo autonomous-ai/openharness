@@ -267,9 +267,7 @@ function child(): string {
   write(path, record(B, { subagent: { thread_spawn: { parent_thread_id: A, depth: 1 } } }))
   return path
 }
-// Windows reports a folder's size as 0, so its signature misses a child added in the same ~15.6 ms clock tick:
-// https://github.com/autonomous-ai/openharness/issues/4924
-it.skipIf(process.platform === 'win32')('repairs a child overwrite only after proving the whole parent pool', () => {
+it('repairs a child overwrite only after proving the whole parent pool', () => {
   const path = child(), held = bindings.savedTranscriptEvidence('codex', A, path)
   expect(held.path).toBe(file); held.verify()
   const competitor = join(home, 'sessions', 'later', `rollout-${A}.jsonl`)

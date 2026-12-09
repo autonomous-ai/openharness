@@ -1,5 +1,5 @@
 /** Bounded native evidence. An unfinished lookup cannot prove that a conversation is unique. */
-import { constants, type Dirent, type Stats } from 'node:fs'
+import { constants, opendirSync, type Dir, type Dirent, type Stats } from 'node:fs'
 import { open, opendir } from 'node:fs/promises'
 
 export class IdentityReadUnavailable extends Error {
@@ -180,6 +180,71 @@ export async function* identityEntries(path: string, budget: { remaining: number
     if (error instanceof IdentityReadUnavailable) throw error
     throw new IdentityReadUnavailable('a session directory could not be read completely')
   }
+}
+
+/** A folder's stat cannot prove no entry was added while its mtime is inside the racy window (#4924): on Windows its
+ *  size is 0 and its times move per ~15.6 ms tick, and #4919's probe missed 494 of 500 additions. So the proof lists
+ *  it again then and compares names, as a set. */
+function sameNames(names: readonly string[]) {
+  const expected = new Set(names), seen = new Set<string>()
+  return {
+    // An entry outside the listing, or one read twice, is a change, so a folder that keeps filling is read for at
+    // most one entry past the listing.
+    take: (name: string) => expected.has(name) && !seen.has(name) && !!seen.add(name),
+    whole: () => seen.size === expected.size,
+  }
+}
+
+/** True only when `path` now lists exactly `names`; a missing folder lists as empty. It draws on no lookup budget,
+ *  so a large unchanged folder is proven without reaching the lookup's entry limit. */
+async function sameListing(path: string, names: readonly string[]): Promise<boolean> {
+  const check = sameNames(names)
+  try {
+    // A budget of its own that never runs out first: the open, the listing and the one entry past it.
+    for await (const entry of identityEntries(path, { remaining: names.length + 2 })) {
+      if (!check.take(entry.name)) return false
+    }
+    return check.whole()
+  } catch { return false } // unreadable, or not closed: the caller throws its own reason
+}
+
+function sameListingSync(path: string, names: readonly string[]): boolean {
+  const check = sameNames(names)
+  let directory: Dir
+  try { directory = opendirSync(path, { bufferSize: 32 }) }
+  catch (error) { return (error as NodeJS.ErrnoException).code === 'ENOENT' && check.whole() }
+  let same: boolean
+  try {
+    let entry = directory.readSync()
+    while (entry && check.take(entry.name)) entry = directory.readSync()
+    same = !entry && check.whole()
+  } catch { same = false }
+  try { directory.closeSync() } catch { return false }
+  return same
+}
+
+/** How long a folder's mtime may still move without its stamp showing it: a Windows tick (15.6 ms), Linux's coarse
+ *  clock and FAT's 2 s mtime all fall inside it (#4924). */
+export const RACY_WINDOW_MS = 2_000
+/** The one rule (#4924): a folder's stamp proves no entry was added since only when the folder's mtime was already
+ *  RACY_WINDOW_MS older than the stamp's own time. `stampedAt` is `Date.now()` taken just before the stat that made
+ *  the stamp; a stamp kept from an earlier listing keeps the time it was recorded at, never a later lookup's, which
+ *  would see the folder older and skip a listing it needs. An entry added after that time moves the mtime past it,
+ *  so the stamp changes, assuming the filesystem's clock lags this machine's by no more than the window. An mtime
+ *  ahead of the clock (skew on a network drive) is inside the window. */
+export const outsideRacyWindow = (mtimeMs: number, stampedAt: number): boolean => stampedAt - mtimeMs >= RACY_WINDOW_MS
+
+/** True when the folder still lists `names`. Under the one rule a stamp outside the racy window proves it without
+ *  opening the folder, the steady state; otherwise the folder is listed again. `mtimeMs` is null when the stamp saw
+ *  no folder, which is listed again: a missing folder lists as empty. */
+export async function listingHeld(path: string, names: readonly string[], mtimeMs: number | null,
+  stampedAt: number): Promise<boolean> {
+  return (mtimeMs !== null && outsideRacyWindow(mtimeMs, stampedAt)) || sameListing(path, names)
+}
+
+export function listingHeldSync(path: string, names: readonly string[], mtimeMs: number | null,
+  stampedAt: number): boolean {
+  return (mtimeMs !== null && outsideRacyWindow(mtimeMs, stampedAt)) || sameListingSync(path, names)
 }
 
 /** Small whole-file identity, never a prefix that could omit a conflicting field. */

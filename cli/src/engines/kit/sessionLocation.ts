@@ -5,7 +5,7 @@ import type { Stats } from 'node:fs'
 import { readlink, stat } from 'node:fs/promises'
 import { basename, isAbsolute, join, sep } from 'node:path'
 import { promisify } from 'node:util'
-import { identityEntries, identityFile, identityScanBudget, IdentityReadUnavailable } from './identityScan.js'
+import { identityEntries, identityFile, identityScanBudget, IdentityReadUnavailable, listingHeld } from './identityScan.js'
 
 export type TranscriptLocation = { id: RegExp; root: string } & (
   | { kind: 'direct'; file: readonly string[] }
@@ -32,20 +32,28 @@ async function fileInfo(path: string): Promise<Stats | null> {
 }
 const signature = (info: Stats | null) => info && `${info.dev}:${info.ino}:${info.size}:${info.mtimeMs}:${info.ctimeMs}`
 const fileIdentity = (info: Stats | null) => info && `${info.dev}:${info.ino}`
+// A root the stamp saw missing has no time, so it is always listed again: a missing folder lists as empty.
+const stampTime = (info: Stats | null) => info?.mtimeMs ?? null
 const digest = (text: string) => createHash('sha256').update(text).digest('hex')
 type WorkspaceProof = { path: string; digest: string }
 async function verifyWorkspace(proof: WorkspaceProof): Promise<void> {
   const current = await identityFile(proof.path).catch(() => { throw new IdentityReadUnavailable('a workspace sidecar became unavailable during lookup') })
   if (digest(current) !== proof.digest) throw new IdentityReadUnavailable('a workspace sidecar changed during lookup')
 }
-// Evidence belongs to this one listing, not a cache reused by later polls.
-const groupProofs = new WeakMap<readonly string[], { root: string; signature: string | null }>()
+// Evidence belongs to this one listing, not a cache reused by later polls. A root's signature cannot show a child
+// added in the same Windows clock tick (#4924), so the proof keeps every name the root listed, to list it again when
+// its stamp cannot tell, and the stamp's own time, so a shared listing is judged by when it was taken.
+type GroupProof = {
+  root: string; signature: string | null; names: readonly string[]; mtimeMs: number | null; stampedAt: number
+}
+const groupProofs = new WeakMap<readonly string[], GroupProof>()
 
 /** A complete bounded listing. An unreadable directory is not an empty store. */
 export async function transcriptGroups(home: string, rule: TranscriptLocation): Promise<string[]> {
-  const root = join(home, rule.root), groups: string[] = []
-  const before = signature(await inspect(root))
+  const root = join(home, rule.root), groups: string[] = [], names: string[] = []
+  const stampedAt = Date.now(), first = await inspect(root), before = signature(first), mtimeMs = stampTime(first)
   for await (const entry of identityEntries(root, identityScanBudget())) {
+    names.push(entry.name)
     if (entry.isDirectory()) groups.push(entry.name)
     else if (entry.isSymbolicLink()) {
       const info = await inspect(join(root, entry.name))
@@ -53,8 +61,10 @@ export async function transcriptGroups(home: string, rule: TranscriptLocation): 
       if (info.isDirectory()) groups.push(entry.name)
     }
   }
-  if (signature(await inspect(root)) !== before) throw new IdentityReadUnavailable('the native directory list changed during lookup')
-  groupProofs.set(groups, { root, signature: before })
+  if (signature(await inspect(root)) !== before || !await listingHeld(root, names, mtimeMs, stampedAt)) {
+    throw new IdentityReadUnavailable('the native directory list changed during lookup')
+  }
+  groupProofs.set(groups, { root, signature: before, names, mtimeMs, stampedAt })
   return groups
 }
 
@@ -125,7 +135,11 @@ export async function locateTranscript(rule: TranscriptLocation, home: string, i
   for (const sidecar of sidecars) {
     if (sidecar !== selected?.workspace) await verifyWorkspace(sidecar)
   }
-  if (signature(await inspect(root)) !== proof.signature) throw new IdentityReadUnavailable('the native directory list changed during lookup')
+  // The root is listed again only when the listing's own stamp cannot tell a child added since (#4924).
+  if (signature(await inspect(root)) !== proof.signature
+    || !await listingHeld(root, proof.names, proof.mtimeMs, proof.stampedAt)) {
+    throw new IdentityReadUnavailable('the native directory list changed during lookup')
+  }
   if (!selected) return null
   // Appending conversation records does not change the identity of its file.
   if (fileIdentity(await fileInfo(selected.path)) !== fileIdentity(selected.info)) {
@@ -145,11 +159,12 @@ export async function locateProcessSession(rule: ProcessSessionLocation, home: s
   if (!Number.isSafeInteger(pid) || pid <= 0) return null
   const root = join(home, rule.root)
   if (rule.kind === 'newest-lock') {
-    const before = signature(await inspect(root))
-    const claims: { path: string; id: string; info: Stats | null }[] = []
+    const stampedAt = Date.now(), first = await inspect(root), before = signature(first)
+    const claims: { path: string; id: string; info: Stats | null }[] = [], names: string[] = []
     let best: typeof claims[number] | null = null
     let tied = false
     for await (const entry of identityEntries(root, identityScanBudget())) {
+      names.push(entry.name)
       if (!rule.id.test(entry.name)) continue
       if (entry.isSymbolicLink()) throw new IdentityReadUnavailable('a native session directory is a symbolic link')
       if (!entry.isDirectory()) continue
@@ -167,7 +182,11 @@ export async function locateProcessSession(rule: ProcessSessionLocation, home: s
         throw new IdentityReadUnavailable('a process lock changed during lookup')
       }
     }
-    if (signature(await inspect(root)) !== before) throw new IdentityReadUnavailable('the native session directories changed during lookup')
+    // The root's signature misses a session folder added in its clock tick (#4924), so the root is listed again when
+    // its stamp cannot tell.
+    if (signature(await inspect(root)) !== before || !await listingHeld(root, names, stampTime(first), stampedAt)) {
+      throw new IdentityReadUnavailable('the native session directories changed during lookup')
+    }
     if (best && signature(await fileInfo(best.path)) !== signature(best.info)) {
       throw new IdentityReadUnavailable('a process lock changed during lookup')
     }
