@@ -1069,8 +1069,11 @@ describe('Watcher, reading a backlog', () => {
     await mkdir(transcriptPath)
     await watcher.pollSession('s1')
     await rm(transcriptPath, { recursive: true })
-    await writeFile(transcriptPath, '{"n":1}\n{"n":2}\n')
-    for (let reads = 0; reads < 3; reads++) await watcher.pollSession('s1')
+    // A loaded machine reads it between writeFile's create and its write (#4961).
+    await writeFile(transcriptPath, '')
+    await watcher.pollSession('s1')
+    await appendFile(transcriptPath, '{"n":1}\n{"n":2}\n')
+    for (let reads = 0; reads < 2; reads++) await watcher.pollSession('s1')
     expect(watches()).toBe(2 * anew)
     expect(await watcher.addSession(session)).toBeUndefined()
     expect(watches()).toBe(3 * anew)
