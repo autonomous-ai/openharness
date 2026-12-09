@@ -14,7 +14,8 @@ export const DESK_MAX_PANES = 20     // the apps' own desk cap (`deskMaxPanes`, 
 /**
  * The apps' own ceiling (`AppNotifier.maxPanes`, Desktop and mobile). Read leniently, write strictly: a stored or seeded
  * tab of up to this many panes is kept whole, and only pane.add is held to DESK_MAX_PANES, so a rollback, or a lower cap
- * later, never loses a tab or a pane.
+ * later, never loses a tab or a pane for the count alone. A stored tab this backend cannot parse (more panes than this,
+ * a pane or a field it does not know) is still dropped whole (parseTabs).
  */
 export const DESK_READ_MAX_PANES = 64
 export const DESK_NAME_MAX = 80

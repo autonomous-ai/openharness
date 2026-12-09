@@ -193,7 +193,7 @@ describe('desk ops — the merge rule', () => {
   })
 
   it('reads a stored tab of up to 64 panes whole and drops only a layout over the cap', () => {
-    // A rollback, or a lower cap later, never loses a tab or a pane: what another backend stored is read as it is.
+    // A rollback, or a lower cap later, never loses a tab or a pane for the count alone: what another backend stored is read as it is.
     const big = { ...tab('big', panesOf(64)), layout: { presets: { '21': 'auto' }, sizes: { '21:manual': tiles(21) } } }
     const mixed = { ...tab('mixed', panesOf(25)), layout: { presets: { '5': 'rows', '25': 'auto' }, tmux: 'acfd,120x31,0,0' } }
     const team = { ...tab('team', panesOf(20)), layout: { presets: { '20': 'mainAndGrid' }, sizes: { '20:manual': tiles(20) } } }
