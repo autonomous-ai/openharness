@@ -38,6 +38,7 @@ import type { FormCommand, FormResult } from './windowForm.js'
 import type { VoiceEnd } from './dialUsage.js'
 import type { NeedRow } from './needs.js'
 import type { RecentItem } from './recents.js'
+import { hour24, localOffsetMin } from './dialClock.js'
 import type { PinAnswer, ReplyPin } from './notices.js'
 import type { PetStore } from './pets/store.js'
 import { LANE_SESSION_OVER, LANE_TOKEN_UNAVAILABLE, type MachineFleet } from './machineFleet.js'
@@ -1058,6 +1059,14 @@ export class DaemonCableHost implements CableHost {
 
   recents(): RecentItem[] {
     return this.wiring.recents?.() ?? []
+  }
+
+  /** The offset is read at each call, as a daylight-saving change or a move moves it; the hour cycle once, as the
+   *  process's locale is fixed when it starts. */
+  private readonly h24 = hour24()
+
+  localClock(): { offsetMin: number; h24: boolean } {
+    return { offsetMin: localOffsetMin(Date.now()), h24: this.h24 }
   }
 
   failedRows(): Array<{ agentId: string; text: string }> {

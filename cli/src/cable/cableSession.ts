@@ -38,6 +38,7 @@ import { VoiceDraft, type DraftPin } from './voiceDraft.js'
 import { dialText, noticeSummary } from './dialText.js'
 import { NeedsDial, type NeedRow } from './needs.js'
 import { recentsKey, type RecentItem } from './recents.js'
+import { CLOCK_EVERY_MS, clockFrame } from './dialClock.js'
 import type { ReplyPin } from './notices.js'
 import { QuestionInbox, SHOWN_ONLY_PREFIX, type ReviewedAnswer, type AnswerReceipt, type QuestionSpeech } from './questionInbox.js'
 import { NOTICE_CARD_ID } from '../lib/dialNotice.js'
@@ -650,6 +651,9 @@ export interface CableHost {
   needRows?(): NeedRow[]
   /** The Recents list, newest first, read for a dial that says `recents` alone. Absent: no dial is sent one. */
   recents?(): RecentItem[]
+  /** This computer's offset from UTC in minutes east, and whether it writes 24-hour time, read for a dial that says
+   *  `clock` alone. Absent: no dial is sent one. */
+  localClock?(): { offsetMin: number; h24: boolean }
   /**
    * The custom pets kept on this computer, or null when there is no store (a host that never heard of pets).
    * Read by the session itself on every sync, so a mapping changed while a dial is attached is the one it sees.
@@ -953,6 +957,11 @@ export class CableSession {
   /** The list it was last sent, its ages left out (recentsKey), and when, by performance.now(). */
   private lastRecentsKey = ''
   private recentsAt = -Infinity
+  /** `hello.clock` is `v1` (a Pro): it is sent the computer's time at the greeting, every CLOCK_EVERY_MS, and when the
+   *  offset changes. When it was last sent, by Date.now(), and the offset it carried. */
+  private clockOn = false
+  private clockAt = -Infinity
+  private clockOffset = 0
   private resyncAt = 0
   /** The agent of each `summary` sent with a seq, the last SUMMARY_SEQS of them: a resync naming a lost range restores
    *  those agents' history (resync). Restarted with `seq`. */
@@ -968,16 +977,17 @@ export class CableSession {
 
   /** For the greeting's log line: which capabilities this hello named, or nothing. */
   private capabilitiesNamed(): string {
-    const named = [this.swarmMembers && 'swarms', this.longRecap && 'recap', this.stepsActivity && 'activity', this.statsTurn && 'stats', this.playerCapable && 'player', this.appFilter && 'appFilter', this.questionTier && 'questionTier', this.appCards && 'appCards', this.needs && 'needs', this.recentsOn && 'recents']
+    const named = [this.swarmMembers && 'swarms', this.longRecap && 'recap', this.stepsActivity && 'activity', this.statsTurn && 'stats', this.playerCapable && 'player', this.appFilter && 'appFilter', this.questionTier && 'questionTier', this.appCards && 'appCards', this.needs && 'needs', this.recentsOn && 'recents', this.clockOn && 'clock']
       .filter(Boolean)
     return named.length ? ` caps ${named.join(',')}` : ''
   }
 
   private resetCapabilities(): void {
     this.swarmMembers = this.longRecap = this.stepsActivity = this.statsTurn = this.playerCapable = this.appFilter = false
-    this.questionTier = this.appCards = this.needs = this.recentsOn = false
+    this.questionTier = this.appCards = this.needs = this.recentsOn = this.clockOn = false
     this.lastRecentsKey = ''
     this.recentsAt = -Infinity
+    this.clockAt = -Infinity
     this.seqOn = false
     this.seq = 0
     this.summarySeqs.clear()
@@ -1308,6 +1318,7 @@ export class CableSession {
       await this.syncPlayerLibrary()
       await this.syncNeeds()
       await this.syncRecents()
+      await this.syncClock()
       void this.refreshFocusedActivity()
     }
   }
@@ -1665,6 +1676,7 @@ export class CableSession {
         this.appCards = str('appCards') === 'v1'
         this.needs = str('needs') === NEEDS_V1 && this.host.needRows !== undefined
         this.recentsOn = str('recents') === 'v1' && this.host.recents !== undefined
+        this.clockOn = str('clock') === 'v1' && this.host.localClock !== undefined
         this.seqOn = isP4Board(str('board'))
         this.seq = 0
         this.summarySeqs.clear()
@@ -1762,6 +1774,8 @@ export class CableSession {
           }
           // It held its Recents in RAM, which went with what it drew.
           await this.syncRecents(true)
+          // Its clock too: it shows no time until told one.
+          await this.syncClock(true)
           const focused = this.host.appFocus?.(this.asItself)
           if (focused) await this.followApp(focused.machineId, focused.agentId)
         }
@@ -3749,6 +3763,28 @@ export class CableSession {
       while (kept.length > 0 && !fitsRecents(written())) kept.pop()
       const bytes = Buffer.byteLength(JSON.stringify(written()), 'utf8')
       if (await this.send({ t: 'recents', items: kept })) this.log(`cable: recents · ${kept.length} items · ${bytes} B`)
+    })
+  }
+
+  /**
+   * The computer's time, to a dial that says `clock`: at the greeting (`force`), then every CLOCK_EVERY_MS, and at the
+   * tick after the offset changes (a daylight-saving change, or the computer moved). The period is checked first, so a
+   * frame sent for both is named for the period. The greeting sends the first: a tick while it waits for the attach's
+   * reads sends none.
+   */
+  private async syncClock(force = false): Promise<void> {
+    if (!this.clockOn) return
+    await this.queued(async () => {
+      if (!this.clockOn || (!force && this.clockAt === -Infinity)) return
+      const { offsetMin, h24 } = this.host.localClock!()
+      const now = Date.now()
+      const why = force ? 'session'
+        : now - this.clockAt >= CLOCK_EVERY_MS ? 'tick'
+          : offsetMin !== this.clockOffset ? 'offset' : null
+      if (!why) return
+      this.clockAt = now
+      this.clockOffset = offsetMin
+      if (await this.send(clockFrame(now, offsetMin, h24))) this.log(`cable: clock · ${why}`)
     })
   }
 
