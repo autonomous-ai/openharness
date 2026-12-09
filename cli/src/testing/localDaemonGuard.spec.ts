@@ -53,13 +53,14 @@ function bareDaemonCalls(file: string, source: string): Finding[] {
 /** What the scan must accept, each with its reason: a read of public fields, a refusal on purpose, or no daemon. */
 const ALLOWED: (Omit<Finding, 'line'> & { why: string })[] = [
   { file: 'e2e/cli.e2e.ts', url: 'http://127.0.0.1:${portOf(m)}/api/status', why: 'public fields only (pid, corePid)' },
-  { file: 'e2e/twodaemons.e2e.ts', url: 'http://127.0.0.1:${port}/api/status', why: 'public fields only (pid)' },
+  { file: 'e2e/twodaemons.e2e.ts', url: 'http://127.0.0.1:${port}/api/status', why: 'public fields only (pid, corePid)' },
   { file: 'e2e/portHolder.e2e.ts', url: 'http://127.0.0.1:${bound}/api/status', why: 'asks with no credential on purpose: none may reach the port\'s holder' },
   { file: 'e2e/robustness.e2e.ts', url: 'http://127.0.0.1:${daemon.port}${path}', why: 'hook(): the refusal tests, with the hook token passed in' },
   { file: 'e2e/robustness.e2e.ts', url: 'http://127.0.0.1:${d.port}/api/hook/does-not-exist', why: 'the hook token in a variable (headers: token)' },
   { file: 'e2e/harness/appEvalCost.ts', url: 'http://127.0.0.1:${port}${path}', why: 'the core\'s perf server (x-harness-perf-token), not the daemon\'s API' },
   { file: 'scripts/benchmark-local-ws.mjs', url: 'ws://127.0.0.1:${server.address().port}/api/local-ws', why: 'an in-process test server' },
-  { file: 'scripts/benchmark-terminal-latency.mts', url: 'ws://127.0.0.1:${port}/api/local-ws', why: 'the routeAdapter branch only, an in-process test server' },
+  // Named by the route adapter's own port, so a daemon WebSocket put back in this file is still found.
+  { file: 'scripts/benchmark-terminal-latency.mts', url: 'ws://127.0.0.1:${routeAdapter.port}/api/local-ws', why: 'the route adapter, an in-process test server' },
   { file: 'scripts/benchmark-terminal-latency.mts', url: 'http://127.0.0.1:${daemonPort}/api/status', why: 'public field only (version)' },
   { file: 'scripts/test-core-harness-upgrade.mjs', url: 'http://127.0.0.1:${port}${route}', why: 'a viewer\'s own server' },
 ]

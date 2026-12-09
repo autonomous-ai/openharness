@@ -27,13 +27,12 @@ if (!values.machine || !values.output) throw new Error('--machine and --output a
 const sampleCount = Number(values.samples)
 const controlCount = Number(values['control-samples'])
 const daemonPort = Number(values.port)
-let port = daemonPort
 const requestedRoute = values.route as BenchmarkRoute | undefined
 if (requestedRoute && !['p2p', 'turn', 'relay'].includes(requestedRoute)) throw new Error('route must be p2p, turn, or relay')
 if (requestedRoute && values.local) throw new Error('--route requires a remote machine')
 if (!Number.isInteger(sampleCount) || sampleCount < 1 || sampleCount > 2000) throw new Error('samples must be 1–2000')
 if (!Number.isInteger(controlCount) || controlCount < 1 || controlCount > 500) throw new Error('control-samples must be 1–500')
-if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('invalid port')
+if (!Number.isInteger(daemonPort) || daemonPort < 1 || daemonPort > 65535) throw new Error('invalid port')
 if (existsSync(values.output)) throw new Error('output already exists; use a fresh result path')
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 const now = () => performance.now()
@@ -58,7 +57,7 @@ const result: Record<string, any> = {
 class Peer {
   // A route adapter is an in-process test server, not the daemon, so it is reached over TCP; the daemon over its socket.
   readonly socket = routeAdapter
-    ? new WebSocket(`ws://127.0.0.1:${port}/api/local-ws`, { handshakeTimeout: 10000 })
+    ? new WebSocket(`ws://127.0.0.1:${routeAdapter.port}/api/local-ws`, { handshakeTimeout: 10000 })
     : openLocalDaemonWs(env.ADAPTER_DATA_DIR, daemonPort, { handshakeTimeout: 10000 })
   readonly opened: Promise<void>
   readonly waiters = new Set<Waiter>()
@@ -252,7 +251,6 @@ finally:
 `
 const routeAdapter = requestedRoute ? await createBenchmarkRoute(values.machine, requestedRoute) : undefined
 if (routeAdapter) {
-  port = routeAdapter.port
   result.client.transportImplementation = 'isolated production RemoteRelayPool from source; loopback client and relay share one Node process'
 }
 let peer = new Peer()
