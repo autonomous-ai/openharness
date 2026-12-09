@@ -509,6 +509,13 @@ exec '${realGit}' "$@"
     }, 20_000)
 
     it('removes the partial folder and its new branch when the checkout is cut off at the timeout', async () => {
+      // git's group ends 2 s after the start stops it, longer than the start's own wait in real time, as on a loaded Mac.
+      const kill = process.kill.bind(process)
+      vi.spyOn(process, 'kill').mockImplementation((pid: number, signal?: string | number) => {
+        if (pid >= 0 || signal !== 'SIGKILL') return kill(pid, signal)
+        void delay(2_000).then(() => kill(pid, signal))
+        return true
+      })
       await filtered('slow', 'sleep 60; cat')
       await expect(prepareGitProject(repo, { root: harnesses(), worktree: true, branchName: 'cut', worktreeTimeout: 1_500 }))
         .rejects.toMatchObject({ code: 'WORKTREE_FAILED' })
