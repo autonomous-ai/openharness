@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { linkSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync, type Dirent, type Stats } from 'node:fs'
+import { linkSync, mkdirSync, mkdtempSync, opendirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync, type Dirent, type Stats } from 'node:fs'
 import * as fs from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -10,7 +10,7 @@ const clock = vi.hoisted(() => ({ now: 0 }))
 vi.mock('node:perf_hooks', async original => ({ ...await original<object>(), performance: { now: () => clock.now } }))
 vi.mock('node:fs', async original => {
   const actual = await original<typeof import('node:fs')>()
-  return { ...actual, statSync: vi.fn(actual.statSync) }
+  return { ...actual, statSync: vi.fn(actual.statSync), opendirSync: vi.fn(actual.opendirSync) }
 })
 vi.mock('node:fs/promises', async original => {
   const actual = await original<typeof import('node:fs/promises')>()
@@ -40,7 +40,9 @@ beforeEach(async () => {
   vi.mocked(fs.opendir).mockReset().mockImplementation(actual.opendir)
   vi.mocked(fs.open).mockReset().mockImplementation(actual.open)
   vi.mocked(fs.realpath).mockReset().mockImplementation(actual.realpath)
-  vi.mocked(statSync).mockReset().mockImplementation((await vi.importActual<typeof import('node:fs')>('node:fs')).statSync)
+  const actualSync = await vi.importActual<typeof import('node:fs')>('node:fs')
+  vi.mocked(statSync).mockReset().mockImplementation(actualSync.statSync)
+  vi.mocked(opendirSync).mockReset().mockImplementation(actualSync.opendirSync)
   root = realpathSync(mkdtempSync(join(tmpdir(), 'exact-transcript-')))
   for (const [name, value] of Object.entries({ HOME: path('home'), ADAPTER_DATA_DIR: path('data'),
     ADAPTER_RUNTIME_DIR: path('runtime'), CLAUDE_CONFIG_DIR: path('claude'), CLAUDE_PROJECTS_DIR: path('claude', 'projects'),
@@ -184,6 +186,14 @@ describe('exact resume uses complete native evidence', () => {
     await expect(lookup([path('first'), path('second')], walk, { accepts: async () => {
       file(path('first', `${ID}.jsonl`)); return true
     } })).rejects.toThrow('pool changed')
+  })
+  it('proves a folder older than the racy window without listing it again', async () => {
+    const found = file(path('first', `${ID}.jsonl`))
+    // Its last change is 60 s old, outside the racy window (#4924), so its stamp proves the listing.
+    const past = new Date(Date.now() - 60_000)
+    utimesSync(path('first'), past, past)
+    await expect(lookup([path('first')], walk)).resolves.toBe(found)
+    expect(vi.mocked(opendirSync).mock.calls.filter(([name]) => String(name) === path('first'))).toHaveLength(0)
   })
   it('rechecks a previously absent root', async () => {
     file(path('second', 'work', `${ID}.jsonl`))
