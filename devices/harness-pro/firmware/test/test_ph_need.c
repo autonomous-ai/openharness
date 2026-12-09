@@ -1009,6 +1009,49 @@ static void header_pet_moves(void)
     N.card.replying = false;
 }
 
+// header_rim_stays_whole (v7 clips the pet to its circle): Claude's raised hand reaches past the circle, yet every pixel of
+// the 3 px rim (its band 36..39 px from the circle's middle, (64, 56), less its anti-aliased edges) is the rim's colour, in
+// every frame of the asking loop; and some frame's hand does reach into the band, so the loop is the one that tests it.
+enum { RIM_CX = 64, RIM_CY = 56, RIM_BOX = 80, RIM_BOX_X = RIM_CX - RIM_BOX / 2, RIM_BOX_Y = RIM_CY - RIM_BOX / 2 };
+static uint16_t rim_px[RIM_BOX * RIM_BOX], pet_px[RIM_BOX * RIM_BOX];
+static bool in_rim(int x, int y)   // the pixel's centre, in tenths of a px, 36.6..38.4 px out
+{
+    const int dx = (x - RIM_CX) * 10 + 5, dy = (y - RIM_CY) * 10 + 5, d2 = dx * dx + dy * dy;
+    return d2 >= 366 * 366 && d2 <= 384 * 384;
+}
+static void header_rim_stays_whole(void)
+{
+    inbox_rows("vscode", "harness-api");
+    snprintf(M.needs.row[0].engine, sizeof M.needs.row[0].engine, "%s", "claude");
+    const ht_rect_t box = { RIM_BOX_X, RIM_BOX_Y, RIM_BOX, RIM_BOX };
+    enum { UNSET = 0x0821 };   // a colour neither the rim, the circle, the ground nor the pet's ink draws
+    int reached = 0, band = 0;
+    for (uint32_t now = 0; now < 6000; now += 33) {
+        draw_needs_page(now);
+        for (int i = 0; i < RIM_BOX * RIM_BOX; i++) rim_px[i] = ht_rgb(PH_AGENT_BG), pet_px[i] = UNSET;
+        for (int i = 0; i < S.count; i++) ht_pro_raster(&S.runs[i], box, rim_px);
+        // the pet's own runs: after the circle, before the name, the rim's ring not among them
+        const ht_run_t *name = text_run("api-review");
+        int disc = -1;
+        for (int i = 0; name && i < run_index(name); i++)
+            if (S.runs[i].pro_kind == K_RECT_AA && S.runs[i].fg == ht_rgb(0x2C2C2E) && S.runs[i].x <= 28) disc = i;
+        CHECK(name && disc >= 0);
+        for (int i = disc + 1; i < run_index(name); i++)
+            if (S.runs[i].pro_kind != POD_ARC) ht_pro_raster(&S.runs[i], box, pet_px);
+        band = 0;
+        bool hand = false;
+        for (int y = 0; y < RIM_BOX; y++)
+            for (int x = 0; x < RIM_BOX; x++) {
+                if (!in_rim(RIM_BOX_X + x, RIM_BOX_Y + y)) continue;
+                band++;
+                hand |= pet_px[y * RIM_BOX + x] != UNSET;
+                CHECK(rim_px[y * RIM_BOX + x] == ht_rgb(0xFF9F1C));
+            }
+        reached += hand;
+    }
+    CHECK(reached > 0 && band > 300);
+}
+
 int main(void)
 {
     for (int i = 0; i < 20; i++) {   // "Line 00 Line 01 ...", a line each
@@ -1052,6 +1095,7 @@ int main(void)
     needs_sent();
     header_pet_moves();
     header_shows_whole();
+    header_rim_stays_whole();
     printf("test_ph_need: %d checks passed\n", checks);
     return 0;
 }
