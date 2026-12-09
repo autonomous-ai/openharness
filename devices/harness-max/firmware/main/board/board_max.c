@@ -23,7 +23,7 @@ bool board_max_hold_coprocessor(void)
     return gpio_get_level(MAX_COPRO_RESET) == 0;
 }
 
-void board_max_hold_amp(void)
+bool board_max_hold_amp(void)
 {
     // Level first, as for the coprocessor: an amplifier that switches on for a moment pops the speaker.
     gpio_set_level(MAX_PA_IO, 0);
@@ -35,7 +35,7 @@ void board_max_hold_amp(void)
         .pull_down_en = GPIO_PULLDOWN_DISABLE,
         .intr_type = GPIO_INTR_DISABLE,
     };
-    gpio_config(&cfg);
+    return gpio_config(&cfg) == ESP_OK;
 }
 
 void board_max_describe(bool held)

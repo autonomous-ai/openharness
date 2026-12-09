@@ -49,7 +49,7 @@ static void describe_chip(void)
 void app_main(void)
 {
     const bool held = board_max_hold_coprocessor();   // the unused coprocessor stays in reset from the first instant
-    board_max_hold_amp();   // the speaker stays off until a chime raises it (max_audio.c)
+    board_max_hold_amp();   // the speaker off until a chime raises it; audio_beep_init checks the pin (max_audio.c)
     last_words_boot();   // before the first log line, so the previous boot's ring is read, not overwritten
     board_max_describe(held);
     describe_chip();
