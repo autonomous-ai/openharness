@@ -9,6 +9,8 @@ const control = vi.hoisted(() => ({
   failures: new Map<string, string>(),
   afterQuery: undefined as undefined | ((path: string) => void | Promise<void>),
   afterStat: undefined as undefined | ((path: string) => void),
+  /** A frozen path answers every stat with its first one, as a Windows folder does within one clock tick (#4924). */
+  frozen: new Map<string, import('node:fs').Stats | undefined>(),
   result: undefined as undefined | import('../../lib/sqliteRead.js').SqliteReadResult,
   now: undefined as number | undefined,
   queries: [] as Array<{ path: string; options: import('../../lib/sqliteRead.js').SqliteReadOptions }>,
@@ -46,7 +48,8 @@ vi.mock('node:fs/promises', async original => {
     stat: async (path: string) => {
       const code = control.failures.get(`stat:${path}`)
       if (code) throw Object.assign(new Error('controlled inspection failure'), { code })
-      const answer = await fs.stat(path)
+      const answer = control.frozen.get(path) ?? await fs.stat(path)
+      if (control.frozen.has(path)) control.frozen.set(path, answer)
       control.afterStat?.(path)
       return answer
     },
@@ -62,7 +65,7 @@ vi.mock('node:fs', async original => {
   const guarded = (name: 'statSync' | 'lstatSync') => (...args: Parameters<typeof fs.statSync>) => {
     const code = control.failures.get(`${name}:${args[0]}`)
     if (code) throw Object.assign(new Error('controlled verification failure'), { code })
-    return fs[name](...args)
+    return control.frozen.get(String(args[0])) ?? fs[name](...args)
   }
   return { ...fs, statSync: guarded('statSync'), lstatSync: guarded('lstatSync') }
 })
@@ -126,7 +129,7 @@ beforeEach(async () => {
 afterEach(async () => {
   await fixtureRegistry?.flush({ exiting: true })
   ;(await import('../../lib/sqliteBuiltin.js')).closeSqliteHandles()
-  control.failures.clear(); control.afterQuery = undefined; control.afterStat = undefined
+  control.failures.clear(); control.afterQuery = undefined; control.afterStat = undefined; control.frozen.clear()
   control.result = undefined; control.now = undefined; control.queries = []
   control.processes = []
   vi.clearAllMocks()
@@ -262,6 +265,17 @@ it.each(['store', 'profile', 'wal', 'journal'])('holds a new %s appearing while 
     else writeFileSync(join(home, `state.db-${change}`), 'pending native journal')
   }
   await held(find())
+})
+
+it('holds a profile added in the same tick as the profiles listing', async () => {
+  store(home)
+  mkdirSync(join(home, 'profiles', 'unwritten'), { recursive: true })
+  control.frozen.set(join(home, 'profiles'), undefined)
+  control.afterQuery = () => {
+    control.afterQuery = undefined
+    store(join(home, 'profiles', 'new'))
+  }
+  await expect(read()).rejects.toThrow('native store pool changed')
 })
 
 it.each(['selected', 'negative'])('holds a changed %s query while a later store is read', async kind => {
