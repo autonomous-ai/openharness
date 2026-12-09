@@ -539,8 +539,9 @@ that touches them.
 
 ## Notes for the two security reviews
 
-- `TEMP` comes from the account's registry (`HKCU\Environment`), which the account itself can write; the leader chose
-  it (spec, Decided). A command that can write the registry could still move the folder.
+- The folder is the account's profile folder plus `AppData\Local\Temp`, taken only where Windows names it so (spec,
+  Design step 2). It no longer comes from `TEMP` in the account's registry (`HKCU\Environment`), which the account
+  itself can write: the leader's rule A after a security review (2026-12-10).
 - A link inside the folder is followed by the open before any check of the handle can run (spec: a link as the last
   name is followed); the PR body states the one case this leaves (below).
 

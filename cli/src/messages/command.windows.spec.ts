@@ -69,8 +69,8 @@ function skipOffCi(context: TestContext, why: string): void {
 }
 
 /**
- * The account's temporary folder, as the built host names it when it refuses a file outside it: not always os.tmpdir().
- * On GitHub's x64 runners the account's `TEMP` is a folder of the session inside it (`…\Temp\2`).
+ * The account's temporary folder, as the built host names it when it refuses a file outside it: its profile's
+ * `AppData\Local\Temp`, not always os.tmpdir(), which may be a folder of the session inside it (`…\Temp\2`).
  */
 function hostTempFolder(): string {
   const probe = join(outsideTemp(), 'probe')

@@ -52,7 +52,9 @@ back.
 - **A red test first, on Windows CI** (the PM).
 - **No exploit steps in public text** (the leader).
 - **The temporary folder comes from the account** (the leader, answer A on the builder check). On Windows, it is the
-  account's `TEMP` as the registry gives it, read by `read-file` itself. macOS and Linux are done in #5043.
+  account's profile folder plus `AppData\Local\Temp`, found by `read-file` itself; nothing the account can set chooses
+  it, its registry's `TEMP` included (the leader, after a security review, 2026-12-10). macOS and Linux are done in
+  #5043.
 - **The builder's three calls, confirmed by the leader:**
   - the base is `main` after #4995 merges;
   - a link as the file's last name is followed, then judged by the handle's final path, as a Mac follows it;
@@ -67,14 +69,17 @@ back.
 1. The arguments are parsed strictly, as the other one-shots' are: `--max` is from 1 to 20 MiB + 1, and `<path>` is
    exactly one absolute path. Anything else exits 2 with the usage line, which is also what an older binary does for
    the unknown command.
-2. **The temporary folder is the account's.** `read-file` builds the account's own environment with
-   `CreateEnvironmentBlock` on its process token, with `bInherit` FALSE: the user's variables as the registry holds
-   them, expanded for that user, never the process's inherited ones. It takes `TEMP` from that block, or `TMP` when
-   `TEMP` is missing. The folder is opened as a directory (`FILE_FLAG_BACKUP_SEMANTICS`) and named by
-   `GetFinalPathNameByHandleW` (`VOLUME_NAME_DOS`, then `open_files::dos_path`). If none of this works, the answer is
-   `{"refused":"outside"}` with no folder named. Today's second folder, `<drive>:\tmp`, is dropped on Windows: a folder
-   at a drive's root can be made by any user, so through the working folder's drive the command would choose it.
-   Windows has no `/tmp` convention to keep.
+2. **The temporary folder is the account's.** It is the profile folder `GetUserProfileDirectoryW` gives for the
+   process token, plus `\AppData\Local\Temp`. Nothing from an environment chooses it: not the process's own, and not
+   `TEMP` in the account's registry (`HKCU\Environment`), which the account itself can write. The folder is opened in
+   its `\\?\` form as a directory (`FILE_FLAG_BACKUP_SEMANTICS`) and named by `GetFinalPathNameByHandleW`
+   (`VOLUME_NAME_DOS`, then `open_files::dos_path`). That name must be the expected path, A–Z case aside (the profile's
+   path as Windows keeps it may differ in case from the names on the disk), on a drive of this computer, and not a
+   drive's root. So a link on the way, a share or a root names no folder. If any of this fails, the answer is
+   `{"refused":"outside"}` with no folder named. A folder Windows keeps for each logon session (`…\Temp\2`) is inside it,
+   so its files count. Today's second folder, `<drive>:\tmp`, is dropped on Windows: a folder at a drive's root can be
+   made by any user, so through the working folder's drive the command would choose it. Windows has no `/tmp`
+   convention to keep.
 3. **Paths that cannot be a file in that folder are refused before anything is opened:** device and raw namespaces
    (`\\.\`, `\\?\`, `\??\`). The path is also made whole with `GetFullPathNameW` (string only) and must start
    with the folder as typed or as its final path, each of the folder's names as given or in its 8.3 form (A–Z
@@ -108,6 +113,9 @@ back.
 - The call is `execFile` with `windowsHide`, a 10 s timeout and `maxBuffer` of the header plus `--max`, and never less
   than the longest refusal line: its folder is at most 32,767 UTF-16 units, each at most 6 bytes once JSON-escaped.
   - `--max` is `LIMITS.fileBytes + 1`, as today.
+  - The host's environment is `SystemRoot` alone, never the caller's (the leader, after a security review,
+    2026-12-10). Node's libuv still adds the few variables Windows programs expect from the CLI's own; `read-file`
+    reads none.
   - The path is the typed one, resolved against the working folder. On Windows the CLI names no folders: `read-file`
     takes the account's.
   - The refusal copy names the folder `read-file` reported.
@@ -136,7 +144,8 @@ back.
   - `--max` stops the read;
   - a junction folder on the path pointing outside is refused;
   - a hard link, a directory and a path outside are refused;
-  - a process whose own `TEMP`/`TMP` names another folder still gets the account's folder;
+  - a process whose own `TEMP`, `TMP`, `USERPROFILE`, `LOCALAPPDATA` or `SystemDrive` names another folder, or whose
+    account's registry `TEMP` and `TMP` do, still gets the profile's folder;
   - a device path is refused before anything is opened;
   - a link as the last name pointing inside the folder is read, and one pointing outside is refused;
   - a missing file answers `missing`;
@@ -153,8 +162,7 @@ back.
 ## Constraints
 
 - Within the architecture: Rust stays in a binary that already ships. `windows-sys` 0.59 already enables
-  `Win32_Storage_FileSystem`. `CreateEnvironmentBlock` needs its `Win32_System_Environment` feature; that is a feature
-  of a crate already used, not a new crate.
+  `Win32_Storage_FileSystem` and `Win32_UI_Shell` (`GetUserProfileDirectoryW`); no feature is added.
 - No content, name, path or id in a log or an error.
 - No hot path: one short process per `send --file` on Windows.
 - Platforms: Windows (x64 and arm64) is changed. macOS and Linux are unchanged and checked by their existing specs.
@@ -166,6 +174,9 @@ back.
   is opened, before the handle is checked. Today's CLI path check does the same, and making such a link needs Developer
   Mode or admin. Closing it would mean opening each part of the path without following links. It is stated in the PR as
   a known limit, with no issue (the leader, 2026-12-09).
+- A `TEMP` the account moved elsewhere is not the folder (closed after a security review, 2026-12-10: the registry no
+  longer chooses it). A file in the moved folder is refused `FILE_NOT_IN_TMP`, and the copy names the profile's
+  `AppData\Local\Temp` to copy it into.
 - If `read-file` cannot name the account's folder, the copy reads "Copy the file to the temporary folder first; <path>
   is not in it." (the leader, 2026-12-09).
 

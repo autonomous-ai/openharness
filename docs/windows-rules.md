@@ -256,9 +256,10 @@ Claude Code's plugins on Windows (Claude Code 2.1.328 and 2.1.329, VM, 2026-11-2
 - **A path checked, then opened, can be two files.** Node looks every path up whole again and cannot open without
   following links or name the file a handle holds. `harness send` reads its file through `harness-pty read-file`
   (`pty/src/read_file.rs`, `cli/src/lib/windows/hostReadFile.ts`), which reads only inside the account's temporary
-  folder: it judges the handle it opened by its final path, then reads through that same file reopened for reading. That folder is `TEMP` from
-  `CreateEnvironmentBlock`, never the process's own. `read-file` runs from its own folder. A host that cannot do the
-  read fails closed (`FILE_READER_OLD`, with its cause).
+  folder: it judges the handle it opened by its final path, then reads through that same file reopened for reading.
+  That folder is the account's profile folder (`GetUserProfileDirectoryW`) plus `AppData\Local\Temp`, never a `TEMP`
+  an environment or the account's registry names. `read-file` runs from its own folder, with `SystemRoot` alone of the
+  caller's environment. A host that cannot do the read fails closed (`FILE_READER_OLD`, with its cause).
   Tests: `pty/tests/read_file.rs`, `cli/src/lib/windows/hostReadFile.spec.ts`, the Windows cases of
   `cli/src/messages/command.windows.spec.ts`.
 - **What Git Bash runs has a parent that has gone.** Walking Windows' parent links does not reach it (`lib/windows/gitBashTree.ts`).
