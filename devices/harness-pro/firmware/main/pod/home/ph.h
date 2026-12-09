@@ -94,6 +94,9 @@ void ph_engine_logo(ht_scene_t *, int x, int y, int size, const char *engine, un
 int ph_working_list(const pod_model_t *, const pod_agent_t **out, int cap, uint32_t now_ms);
 // The card colours of an engine (the tab cards' mapping; NULL or an unknown engine: the grey pair), and the Working card's: Codex's blue.
 void ph_engine_tint(const char *engine, unsigned *c1, unsigned *c2);
+// A tab's main engine, whose colours its card and tile wear: the one with the most of its agents, a tie to the first in pane order; NULL
+// for a tab with none.
+const char *ph_tab_engine(const pod_model_t *, const pod_tab_t *);
 void ph_working_tint(const pod_model_t *, unsigned *c1, unsigned *c2);
 void ph_card_art(ht_scene_t *, int cx, int cy, int side, const pod_model_t *, const pod_agent_t *, unsigned fill, uint32_t now_ms);
 
@@ -228,8 +231,8 @@ void ph_check(ht_scene_t *, int cx, int cy, int size, unsigned rgb);
 // hit has arg its index in m->apps and id the app: Harness's is POD_A_TABS_LIST, any other app's POD_A_TALK_APP.
 void ph_needs_talk_list(pod_out_frame_t *, const pod_nav_t *, pod_model_t *, uint32_t now_ms);
 // Tabs (POD_V_TABS_LIST): ‹, Harness's 44 px icon and "Harness", "Tabs" at y 110 over the tabs from y 152: a 60 px tile (16 px corners)
-// in the gradient of the tab's main engine (ph_engine_tint: the most agents, a tie to the first in pane order), the name, an orange dot
-// where a member asks, the member count, ›. POD_A_TAB_AGENTS hits, arg the tab, id its swarm id.
+// in the gradient of the tab's main engine (ph_tab_engine), the name, an orange dot where a member asks, the member count, ›.
+// POD_A_TAB_AGENTS hits, arg the tab, id its swarm id.
 void ph_needs_tabs_list(pod_out_frame_t *, const pod_nav_t *, pod_model_t *, uint32_t now_ms);
 // Agents (POD_V_AGENTS_LIST, the frame's tab a tab index, or POD_TAB_APP with the app id in tab_id): ‹, the tab's 44 px tile (12 px
 // corners) and name, or the app's 44 px icon and name; from y 106 its agents (ph_needs_agents_of), rows 112 tall: an 80 px pet at x 56,

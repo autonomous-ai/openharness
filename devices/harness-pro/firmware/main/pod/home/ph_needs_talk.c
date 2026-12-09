@@ -214,21 +214,6 @@ static void frame(const list_t *l)
 }
 static void drag(const list_t *l) { pod_hit_add(l->f, 0, l->top, GLASS, GLASS - l->top, POD_A_SCROLL, l->last); }
 
-// The tab's main engine: the most agents, a tie to the first in pane order (Home's cards' rule); NULL for none.
-static const char *main_engine(const pod_model_t *m, const pod_tab_t *t)
-{
-    const char *best = NULL;
-    int best_n = 0;
-    for (int k = 0; k < t->count && k < POD_PANES_MAX; k++) {
-        if (t->agent[k] < 0 || t->agent[k] >= m->agent_count) continue;
-        const char *e = m->agents[t->agent[k]].engine;
-        int n = 0;
-        for (int j = 0; j < t->count && j < POD_PANES_MAX; j++)
-            n += t->agent[j] >= 0 && t->agent[j] < m->agent_count && !strcmp(m->agents[t->agent[j]].engine, e);
-        if (n > best_n) { best_n = n; best = e; }
-    }
-    return best;
-}
 static bool tab_waits(const pod_model_t *m, const pod_tab_t *t)
 {
     for (int k = 0; k < t->count && k < POD_PANES_MAX; k++)
@@ -297,7 +282,7 @@ void ph_needs_tabs_list(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m
         if (!shown(&l, y, ROW)) continue;
         const int cy = at(&l, y) + ROW / 2;
         unsigned c[2];
-        ph_engine_tint(main_engine(m, tab), &c[0], &c[1]);
+        ph_engine_tint(ph_tab_engine(m, tab), &c[0], &c[1]);
         pod_grad_aa(s, LIST_X + PAD_L, cy - ICON / 2, ICON, ICON, TILE_R, C(c[0]), C(c[1]));
         const int right = count_and_more(s, cy, tab->count, tab_waits(m, tab));
         name(s, LIST_X + PAD_L + ICON + GAP, cy, right - GAP, INK, tab->name);
@@ -346,7 +331,7 @@ void ph_needs_agents_list(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t 
         header(&l, true, title ? title : top->tab_id, style ? style->icon44 : NULL, NULL);
     } else if (top && top->tab >= 0 && top->tab < m->tab_count) {
         unsigned c[2];
-        ph_engine_tint(main_engine(m, &m->tabs[top->tab]), &c[0], &c[1]);
+        ph_engine_tint(ph_tab_engine(m, &m->tabs[top->tab]), &c[0], &c[1]);
         header(&l, true, m->tabs[top->tab].name, NULL, c);
     }
     drag(&l);

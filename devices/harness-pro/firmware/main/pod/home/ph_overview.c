@@ -192,10 +192,8 @@ void ph_working_tint(const pod_model_t *m, unsigned *c1, unsigned *c2)
     ph_engine_tint("codex", c1, c2);
 }
 
-// The card's two colours by its main engine (the one with the most agents in the tab, a tie to the first in pane order).
-static void tint(const pod_model_t *m, int t, unsigned *c1, unsigned *c2)
+const char *ph_tab_engine(const pod_model_t *m, const pod_tab_t *tab)
 {
-    const pod_tab_t *tab = &m->tabs[t];
     const char *best = NULL;
     int best_n = 0;
     for (int k = 0; k < tab->count && k < POD_PANES_MAX; k++) {
@@ -206,11 +204,7 @@ static void tint(const pod_model_t *m, int t, unsigned *c1, unsigned *c2)
             if (tab->agent[j] >= 0 && tab->agent[j] < m->agent_count && !strcmp(m->agents[tab->agent[j]].engine, e)) n++;
         if (n > best_n) { best_n = n; best = e; }
     }
-    if (best && !strcmp(best, "codex")) { *c1 = PH_TINT_CODEX1; *c2 = PH_TINT_CODEX2; }
-    else if (best && !strcmp(best, "claude")) { *c1 = PH_TINT_CLAUDE1; *c2 = PH_TINT_CLAUDE2; }
-    else if (best && !strcmp(best, "muse")) { *c1 = PH_TINT_MUSE1; *c2 = PH_TINT_MUSE2; }
-    else if (best && !strcmp(best, "kilo")) { *c1 = PH_TINT_KILO1; *c2 = PH_TINT_KILO2; }
-    else { *c1 = PH_TINT_OTHER1; *c2 = PH_TINT_OTHER2; }
+    return best;
 }
 
 // The characters ph_sb_48 bakes (gen_fonts.CONSOLE_CUT): a name with any other falls to the full 34 px face.
@@ -429,7 +423,7 @@ typedef struct {
 static void tab_card(const pod_model_t *m, int t, card_t *d)
 {
     memset(d, 0, sizeof *d);
-    tint(m, t, &d->c1, &d->c2);
+    ph_engine_tint(ph_tab_engine(m, &m->tabs[t]), &d->c1, &d->c2);
     d->name = m->tabs[t].name;
     d->count = tab_agents(m, t, &d->working);
     d->asking = tab_asking(m, t);
