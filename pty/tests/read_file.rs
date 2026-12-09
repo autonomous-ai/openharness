@@ -93,15 +93,24 @@ mod windows {
     use std::ffi::OsStr;
     use std::fs::{self, File};
     use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
     use std::os::windows::process::CommandExt;
     use std::path::{Path, PathBuf};
     use std::process::{Command, Output, Stdio};
+    use std::ptr::{null, null_mut};
     use std::sync::{OnceLock, mpsc};
     use std::time::Duration;
 
-    use windows_sys::Win32::Storage::FileSystem::GetShortPathNameW;
+    use windows_sys::Win32::Foundation::{HANDLE, LUID};
+    use windows_sys::Win32::Security::{
+        AdjustTokenPrivileges, LUID_AND_ATTRIBUTES, LookupPrivilegeValueW, SE_BACKUP_NAME,
+        SE_PRIVILEGE_ENABLED, TOKEN_ADJUST_PRIVILEGES, TOKEN_PRIVILEGES, TOKEN_QUERY,
+    };
+    use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_BACKUP_SEMANTICS, GetShortPathNameW};
     use windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId;
-    use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
+    use windows_sys::Win32::System::Threading::{
+        CREATE_NO_WINDOW, GetCurrentProcess, OpenProcessToken,
+    };
 
     /// The most `--max` takes: the CLI's 20 MiB and one byte more.
     const MAX: u64 = 20 * 1024 * 1024 + 1;
@@ -287,6 +296,85 @@ mod windows {
                 false
             }
             Err(err) => panic!("no file link could be made: {err}"),
+        }
+    }
+
+    /// [path]'s bytes kept from everyone, as `icacls /deny` keeps them: its attributes are still
+    /// read, and it can still be deleted.
+    fn deny_reading(path: &Path) {
+        let icacls = PathBuf::from(std::env::var_os("SystemRoot").unwrap())
+            .join("System32")
+            .join("icacls.exe");
+        let out = Command::new(icacls)
+            .arg(path)
+            .args(["/deny", "*S-1-1-0:(RD)"])
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "icacls: {} {}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    /// This process's right to back files up, on until it is dropped: a `read-file` it starts
+    /// meanwhile holds it on too.
+    struct BackupRight {
+        token: OwnedHandle,
+        luid: LUID,
+    }
+
+    impl BackupRight {
+        /// The right turned on. `None`, with a line on stderr, when the account has no such
+        /// right (no administrator); under `CI` that fails instead.
+        fn on() -> Option<BackupRight> {
+            let mut token: HANDLE = null_mut();
+            let rights = TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY;
+            let opened = unsafe { OpenProcessToken(GetCurrentProcess(), rights, &mut token) };
+            assert_ne!(opened, 0, "{}", std::io::Error::last_os_error());
+            let token = unsafe { OwnedHandle::from_raw_handle(token as _) };
+            let mut luid = LUID {
+                LowPart: 0,
+                HighPart: 0,
+            };
+            let found = unsafe { LookupPrivilegeValueW(null(), SE_BACKUP_NAME, &mut luid) };
+            assert_ne!(found, 0, "{}", std::io::Error::last_os_error());
+            let right = BackupRight { token, luid };
+            match right.set(SE_PRIVILEGE_ENABLED) {
+                Ok(()) => Some(right),
+                Err(err) if std::env::var_os("CI").is_none() => {
+                    eprintln!("skipped: the backup right could not be turned on: {err}");
+                    None
+                }
+                Err(err) => panic!("the backup right could not be turned on: {err}"),
+            }
+        }
+
+        fn set(&self, attributes: u32) -> std::io::Result<()> {
+            let privileges = TOKEN_PRIVILEGES {
+                PrivilegeCount: 1,
+                Privileges: [LUID_AND_ATTRIBUTES {
+                    Luid: self.luid,
+                    Attributes: attributes,
+                }],
+            };
+            let token = self.token.as_raw_handle() as HANDLE;
+            let done = unsafe {
+                AdjustTokenPrivileges(token, 0, &privileges, 0, null_mut(), null_mut())
+            };
+            // It also succeeds for a right the token does not hold, and says so in its last error.
+            let err = std::io::Error::last_os_error();
+            if done == 0 || err.raw_os_error() != Some(0) {
+                return Err(err);
+            }
+            Ok(())
+        }
+    }
+
+    impl Drop for BackupRight {
+        fn drop(&mut self) {
+            let _ = self.set(0);
         }
     }
 
@@ -553,5 +641,28 @@ mod windows {
         assert_read(&file, b"held");
         let _held = hold(&file);
         assert_missing(&file, "ERROR_SHARING_VIOLATION");
+    }
+
+    /// The bytes are read with the account's own right to read the file, whatever right its
+    /// caller has on: the handle judged has backup semantics, the one read through has none.
+    #[test]
+    fn a_file_no_one_may_read_is_not_read_with_the_backup_right_on() {
+        let dir = inside_dir();
+        let file = dir.path().join("note.md");
+        fs::write(&file, b"kept").unwrap();
+        assert_read(&file, b"kept");
+        deny_reading(&file);
+        let denied = fs::read(&file).unwrap_err();
+        assert_eq!(denied.kind(), std::io::ErrorKind::PermissionDenied, "{denied}");
+        let Some(_right) = BackupRight::on() else {
+            return;
+        };
+        // With the right on, an open with backup semantics reads it.
+        fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+            .open(&file)
+            .expect("an open with backup semantics");
+        assert_missing(&file, "ERROR_ACCESS_DENIED");
     }
 }
