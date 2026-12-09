@@ -791,7 +791,6 @@ the memory; an open `view()` refuses (a live recording) is not an opening and en
 
 ## Open questions (for the PM; not guessed here)
 
-1. **A new row that arrives while the Needs you screen is already up.** It joins the pager (k/N) there but, unless its
-   page opens by itself, `view(NEEDS)` is not called again, so by the rule as written its window starts and it pulses
-   the full 30 s when the person goes back to the face. Keep that, or does a row that arrives while the screen is up
-   count as seen (the window ends when leaving NEEDS too, or is never started while NEEDS is up)? Only Task 4 changes.
+None. Answered on 2026-12-09: a new row that arrives while the Needs you screen is already up is not seen; its window
+starts and it pulses the full 30 visible seconds when the person goes back to the face (rule as written; Task 4 tests
+it beside the other pulse cases).
