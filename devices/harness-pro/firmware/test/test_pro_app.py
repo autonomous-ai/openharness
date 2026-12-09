@@ -94,6 +94,8 @@ size_t heap_caps_get_free_size(unsigned c) { (void)c; return 0; }
 size_t heap_caps_get_largest_free_block(unsigned c) { (void)c; return 0; }
 uint8_t config_load_brightness(void) { return 220; }
 bool config_load_muted(void) { return true; }
+static uint8_t STORED_SCREEN;   // the mode in NVS: 0 Pets (no key), 1 Inbox
+uint8_t config_load_screen(void) { return STORED_SCREEN; }
 // pro_app's ESP_LOGI lines (built with HOST_ESP_LOG_HOOK), in order: the mode switch's measure. Each is logged with no lock held.
 static struct { int n; char line[16][96]; } LOG;
 void host_esp_logi(const char *tag, const char *fmt, ...) {
@@ -3642,6 +3644,15 @@ static void screen_switch_after_reply_skips_its_page(void) {
     CHECK(LOCK_DEPTH == 0 && U.model.mode == POD_MODE_NEEDS && top() == POD_V_CALM && !pod_ui_card_up(&U));
 }
 
+// After a reboot the Pro starts in its stored mode: the Inbox's calm screen, before any link.
+static void boot_starts_in_stored_mode(void) {
+    pro_app_test_reset();
+    STORED_SCREEN = 1;
+    pro_app_start();
+    STORED_SCREEN = 0;
+    CHECK(LOCK_DEPTH == 0 && U.model.mode == POD_MODE_NEEDS && top() == POD_V_CALM && U.nav.depth == 1);
+}
+
 int main(int argc, char **argv) {
     static const struct { const char *name; void (*run)(void); } tests[] = {
         {"journey", journey}, {"tabs_button_from_everywhere", tabs_button_from_everywhere}, 
@@ -3716,6 +3727,7 @@ int main(int argc, char **argv) {
         {"second_switch_replaces_held", second_switch_replaces_held}, {"screen_measures_hold_no_id", screen_measures_hold_no_id},
         {"screen_switch_after_voice_never_sent", screen_switch_after_voice_never_sent},
         {"screen_switch_after_reply_skips_its_page", screen_switch_after_reply_skips_its_page},
+        {"boot_starts_in_stored_mode", boot_starts_in_stored_mode},
     };
     if (argc > 1 && !strcmp(argv[1], "--each")) {   // every replay in its own process: which ones fail, not just the first
         int failed = 0;
