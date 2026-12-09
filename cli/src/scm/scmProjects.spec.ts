@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { promisify } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { env } from '../config/env.js'
 import { PROJECT_INSTRUCTION_FILES } from '../dsh/adapters.js'
 import { agentProject } from '../lib/agentProject.js'
 import { encryptDownFrame, encryptRpcResult } from '../lib/e2ee/applicationFrames.js'
@@ -16,6 +17,10 @@ import { prepareInstructionWrites, prepareScmWrite, scmLaunchEnv } from './launc
 import { parseScmLaunchRecord, type ScmDetectResult, type ScmProject } from './types.js'
 
 const exec = promisify(execFile)
+// The fence is under test: the opt-out, set in the environment this runs in, would lift it.
+const unrestricted = env.HARNESS_FS_BROWSE_UNRESTRICTED
+beforeEach(() => { env.HARNESS_FS_BROWSE_UNRESTRICTED = undefined })
+afterEach(() => { env.HARNESS_FS_BROWSE_UNRESTRICTED = unrestricted })
 describe('the SCM seam, with git as its only implementation', { timeout: 30_000 }, () => {
   let root: string, repo: string, plain: string
   const git = async (cwd: string, ...args: string[]) => (await exec('git', ['-C', cwd,

@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { env } from '../config/env.js'
 import { encryptDownFrame, encryptRpcResult } from './e2ee/applicationFrames.js'
 import { placeholderBranch, sessionBranchNames, worktreeFolderName } from './branchNames.js'
 import { nameBranchAfterSession } from './branchNaming.js'
@@ -25,6 +26,10 @@ vi.mock('./gitOnPath.js', async (original) => {
 })
 
 const exec = promisify(execFile)
+// The fence is under test: the opt-out, set in the environment this runs in, would lift it.
+const unrestricted = env.HARNESS_FS_BROWSE_UNRESTRICTED
+beforeEach(() => { env.HARNESS_FS_BROWSE_UNRESTRICTED = undefined })
+afterEach(() => { env.HARNESS_FS_BROWSE_UNRESTRICTED = unrestricted })
 // Real Git, several worktrees a test: slower than the default 5s under a full, parallel run.
 describe('launch Git preparation', { timeout: 30_000 }, () => {
   let root: string, repo: string
