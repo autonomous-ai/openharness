@@ -1,8 +1,9 @@
 /**
  * A sent file's name (docs/plans/2026-12-09-send-file-design.md, "Name cleaning"): one function, run by the sender
  * and again by the receiver, which never trusts the sender's. The name becomes a file in the received folder, so it is
- * never a path, never a name Windows keeps for a device, and carries no character that could redraw a terminal or
- * pass one name for another. Imports nothing: the CLI, the service and the received folder all load it.
+ * never a path, never a name Windows keeps for a device, and carries no character Windows refuses in a name or that
+ * could redraw a terminal or pass one name for another. Imports nothing: the CLI, the service and the received folder
+ * all load it.
  */
 
 /** The bytes of UTF-8 a name keeps, and of an extension kept through a cut. */
@@ -40,7 +41,8 @@ const reserved = (name: string): boolean => RESERVED.test(trimEnd(name.split('.'
 /** A file name safe to write on any platform, and the same once cleaned again. */
 export function cleanFileName(name: string): string {
   const last = name.slice(Math.max(name.lastIndexOf('/'), name.lastIndexOf('\\')) + 1)
-  const clean = trimEnd(cut(trimEnd(last.replace(/[:\p{Cc}\p{Cf}]/gu, '_'), '. '), NAME_BYTES), '. ') || '_'
+  // What Windows refuses in a name (`:` a drive or a stream too): a Mac's `what?.txt` would never open there.
+  const clean = trimEnd(cut(trimEnd(last.replace(/[<>:"|?*\p{Cc}\p{Cf}]/gu, '_'), '. '), NAME_BYTES), '. ') || '_'
   // Checked after the cut, which can end a name at a reserved word (`CON`, spaces, then the rest cut off), and the
   // `_` cut in again so the name stays within its bytes.
   return reserved(clean) ? trimEnd(cut(`_${clean}`, NAME_BYTES), '. ') : clean

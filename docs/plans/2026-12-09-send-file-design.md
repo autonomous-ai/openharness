@@ -187,9 +187,10 @@ to copy it there; not a regular file (a folder, a device), refused `NOT_A_FILE`;
   folder mode 0700, files 0600, never executable.
 
 **Name cleaning** (one function, both sides): the last segment of the name only; `/`, `\`, `:` and control characters
-become `_`; `.` and `..` alone, an empty name, and a Windows reserved name (`CON`, `PRN`, `AUX`, `NUL`, `COM1`–`COM9`,
-`LPT1`–`LPT9`, with or without an extension) get a leading `_`; trailing dots and spaces removed; at most 200 bytes
-of UTF-8, the extension kept. The sender sends the cleaned name; the receiver cleans it again.
+become `_`, as do `< > " | ? *`, which Windows refuses in a name; `.` and `..` alone, an empty name, and a Windows
+reserved name (`CON`, `PRN`, `AUX`, `NUL`, `COM1`–`COM9`, `LPT1`–`LPT9`, with or without an extension) get a leading
+`_`; trailing dots and spaces removed; at most 200 bytes of UTF-8, the extension kept. The sender sends the cleaned
+name; the receiver cleans it again.
 
 **Limits** (in `LIMITS`, `model.ts`, each refused by name):
 
