@@ -2315,6 +2315,20 @@ static void test_update_drops_the_contact(void)
     CHECK(s_feed.dropped);
 }
 
+// A touch-down while the update screen is on reaches nothing (pro pod_glue.c pod_ui_touch's `if (u->ota)`): the touch
+// task's hits are the frame under it until the render task draws the update frame. After a failure, touches act again.
+static void test_update_drops_new_touches(void)
+{
+    fresh();
+    max_feed_update_begin(&s_feed, "0.1.4");
+    max_feed_touch(&s_feed, true, 2000);
+    CHECK(s_feed.dropped);
+    max_feed_touch(&s_feed, false, 2100);
+    max_feed_update_failed(&s_feed, 3000);
+    max_feed_touch(&s_feed, true, 3100);
+    CHECK(!s_feed.dropped);
+}
+
 // Review Focus 2: no card takes the glass over the update; after a failure it comes as usual, the notice over it.
 static void test_no_card_over_the_update(void)
 {
@@ -2541,6 +2555,7 @@ int main(void)
     test_update_screen_owns_the_glass();
     test_update_versions_cut();
     test_update_drops_the_contact();
+    test_update_drops_new_touches();
     test_no_card_over_the_update();
     test_update_failed_brings_back();
     test_failed_while_unlinked();
