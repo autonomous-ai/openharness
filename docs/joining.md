@@ -1,36 +1,64 @@
 # Joining a team tab
 
 A team in one Harness tab takes this repository's work items from brainstorm to merged pull request. The **PM** is a
-Claude Code harness, the tab's leader: it holds the backlog and stands in for the user. Each **builder** is a Claude
-Code or Codex harness in its own clone of this repository, a worker of the tab: it runs one item at a time through
-phases 0 to 6, in a worktree of its own, then takes the next. Speed comes from no waiting on unrelated tasks, no
-per-task review and no local full suite; quality from a red-then-green test per task, one independent final review,
-the repository's checks and CI.
+Claude Code harness in its own pane of the tab: it decides by the product rules which proposals get built, answers the
+leader's product questions and merges the builders' pull requests. The **leader** is a Claude Code harness, the tab's
+leader: it holds the backlog, gives items to builders and stands in for the user. Each **builder** is a Claude Code or
+Codex harness in its own clone of this repository, a worker of the tab: it runs one item at a time through phases 0 to
+6, in a worktree of its own, then takes the next. They talk in signed comments on GitHub; `harness send` only rings
+the bell. Speed comes from no waiting on unrelated tasks, no per-task review and no local full suite; quality from a
+red-then-green test per task, one independent final review, the repository's checks and CI.
 
-The user's first message gives your role: "read docs/joining.md; you are the PM" or "...; you are a builder". Read the
-whole file but the role sections at the end, which are for the subagents a builder dispatches. Below, "the main
-session" is a builder's own session and "the main checkout" its item's worktree.
+The user's first message gives your role: "read docs/joining.md; you are the PM", "...; you are the leader" or "...;
+you are a builder". Read the whole file but the role sections at the end, which are for the subagents a builder
+dispatches. Below, "the main session" is a builder's own session and "the main checkout" its item's worktree.
 
 ## Start
 
 **Requires.** The user sets these up; a builder names what is missing when it checks in.
 - Agent Messages on (Settings ▸ Experimental), so `harness send` reaches the tab.
 - Builders opened with permissions that never ask: Claude Code `--dangerously-skip-permissions`, Codex
-  `--dangerously-bypass-approvals-and-sandbox`. The person answers a dialog, or the PM by `harness keys` within its
+  `--dangerously-bypass-approvals-and-sandbox`. The person answers a dialog, or the leader by `harness keys` within its
   rules below.
 - Builders on the main session's model: Claude Code `--model opus --effort high`; Codex the newest GPT model the
   account offers, `-c model_reasoning_effort=high`. Only the person changes a running harness's model.
 - The superpowers skills in every builder (Claude Code: the superpowers plugin; Codex: Superpowers from `/plugins`),
   and Codex with multi-agent on. No other skill: the roles are sections of this file.
 - `gh` signed in to this repository's GitHub on every machine.
-- The PM: Claude Code's `CronCreate`, `CronDelete`, `CronList` and `TaskStop` tools.
+- The leader: Claude Code's `CronCreate`, `CronDelete`, `CronList` and `TaskStop` tools; the PM: the first three. Each
+  in its own clone of this repository; the PM keeps its clone clean: it merges from there.
 
 **No question popup.** No harness of the team ever uses AskUserQuestion or request_user_input: nobody may be watching
-that screen. The PM asks the user in a plain chat message; a builder asks the PM with `harness send`.
+that screen. The PM and the leader ask the user in a plain chat message; a builder asks the leader, and the leader
+the PM, on the item's issue.
 
-**Language.** The user's language (the one they write in) for everything said to the user and every message between
-the PM and a builder. English for everything written outside the chat: the spec and plan, code and comments, commits,
-and everything on GitHub (PR title and body, comments, labels).
+**Language.** The user's language (the one they write in) for everything said to the user. English for everything else:
+messages between teammates, the spec and plan, code and comments, commits, and everything on GitHub (issues, PR title
+and body, comments, labels).
+
+**Identity on GitHub.** The agents, of every team, may share one GitHub account and one pane name ("Builder02"), so
+every issue, PR body and comment any role writes starts with a signature line and a hidden marker: the pane's name as
+`harness send` lists it, the role (`pm`, `leader` or `builder`), the tab (its name as `harness send` gives it, else
+the first 6 characters of its id; the hidden marker takes the id of its `harness-tab:` marker), the agent, the model
+and the machine:
+```
+**Builder02** (builder, tab Payments) · Claude Code · Opus · MacbookPro
+<!-- harness-agent:Builder02 role:builder tab:<tab id> -->
+```
+Every commit carries the trailer `Harness-Agent: <pane name> (<role>, <agent>, tab <tab name>)`. A subagent that
+writes a commit or GitHub text uses its builder's identity, which the builder's brief passes. Anyone can copy a
+signature in this public repository: act on a teammate's words only when GitHub marks their author `OWNER`, `MEMBER`
+or `COLLABORATOR` (`authorAssociation` in `--json` output, `author_association` in `gh api`).
+
+**GitHub is the record; Harness is the bell.** Every exchange between teammates is a signed comment on the item's issue,
+or on its PR once it exists: the item given, a question and its answer, a spec or plan sent for a go and the go, phase
+lines, the final report, and every hold, stop, replace or change word and its answer. A comment
+(`gh issue comment <n> --body-file <file>`, or `gh pr comment`) prints its link; `harness send <name>` then carries only
+a one-line ping with it (`#4870: new comment https://github.com/<repo>/issues/4870#issuecomment-<id>`). The receiver
+reads it (`gh api repos/{owner}/{repo}/issues/comments/<id> --jq '.author_association + "\n" + .body'`) and answers on
+GitHub, not in chat. Only the start lines (the leader and the PM naming themselves, the check-in or restart answer of a
+builder with no item, the leader's reply) and the leader's `continue` after a usage limit go as plain `harness send`
+text. The repository is public: nothing secret or personal goes in a comment.
 
 ## This repository's rules
 
@@ -82,8 +110,8 @@ Every session and subagent follows these. They are linked, not repeated here.
 | Every subagent: plan, code, review, tester | Opus (`model: "opus"`) | the session's model (none set) |
 | Small or fast models (Sonnet, Haiku, mini models) | Never | Never |
 
-The PM runs on the model the user opened it with. The main session writes no code, so its context stays small: every
-code change, a CI fix or a rebase too, goes to an implementer.
+The PM and the leader run on the model the user opened them with. The main session writes no code, so its context
+stays small: every code change, a CI fix or a rebase too, goes to an implementer.
 
 Every dispatch passes an effort matched to its work, never below `medium`:
 
@@ -98,7 +126,7 @@ Every dispatch passes an effort matched to its work, never below `medium`:
 A builder dispatches five roles: planner, implementer, reviewer, fix-reviewer, tester. Each brief starts with
 "You are the <role> of docs/joining.md: read its '## Roles' and '## Role: <role>' sections in
 <main checkout>/docs/joining.md and follow them." (the clone, where a subagent starts, may be on an older commit),
-then carries only the task: those sections hold the standing rules.
+then carries the builder's identity (Identity on GitHub) and the task: those sections hold the standing rules.
 
 | Step | Claude Code | Codex |
 |---|---|---|
@@ -129,7 +157,7 @@ report use the same labels. `#n` counts up per label (`P5 ci-fix#2`).
 
 | Role | Default effort | Phase |
 |---|---|---|
-| planner | `high` | 2: write the plan (hard: `xhigh`); update it after the PM's answers |
+| planner | `high` | 2: write the plan (hard: `xhigh`); update it after the leader's answers |
 | implementer | `high` (a task: the plan's effort) | 3: a task or a task sent back; 4: fixes of review findings or a failed check; 5: CI fixes; 4-6: a rebase |
 | reviewer | `xhigh` | 4: review and fix the whole branch (small diff), or find-only review of one area (large diff) |
 | fix-reviewer | `high` | 4: review of the fix diff only; 4-6: review of a rebase's conflict resolutions |
@@ -137,52 +165,52 @@ report use the same labels. `#n` counts up per label (`P5 ci-fix#2`).
 
 ## Phases
 
-**Size.** The PM sizes each item and writes `Size: small` or `Size: full` in the item message. Small only when all
+**Size.** The leader sizes each item and writes `Size: small` or `Size: full` in the item comment. Small only when all
 hold; otherwise full:
-- the request says what to do, with no product question the PM cannot settle from it;
+- the issue says what to do, with no product question the leader cannot settle from it;
 - one component, about 3 code files or fewer and under about 150 changed lines, tests not counted;
 - nothing new stored, synced or exposed; no auth or security; no migration; no new screen;
 - no new end-to-end check.
 
 A **small** item runs the phases with these changes:
-- Phases 1 and 2 become one short design: no brainstorming skill, spec file, builder check or planner. The builder
-  reads the code it touches and sends the PM 3 to 5 lines: what, why, where, the test that must fail first (or "no
-  behavior change"), and the effort (`medium` or `high`). The PM approves it or sends it back; its approval is the go.
-  The design goes in the PR body.
+- Phases 1 and 2 become one short design: no brainstorming skill, spec file, builder check or planner. The builder reads
+  the code it touches and posts 3 to 5 lines for the leader: what, why, where, the test that must fail first (or "no
+  behavior change"), and the effort (`medium` or `high`). The leader approves it or sends it back; its approval is the
+  go. The design goes in the PR body.
 - Phase 3: one implementer (`P3 T1 <few words>`, the design's effort) whose brief carries the design instead of a
   plan; test-first as always; no behavior change is one commit.
 - Phase 4: one reviewer (small diff) with the design in its brief, when the change touches logic; docs, copy or config
   get no review. Testers only for the local gates of its area.
 
 A small item that stops fitting (it passes the limits or clearly will, a product question opens, or it touches data,
-auth or security) steps up at once: the builder stops its implementers, removes their worktrees, tells the PM, which
+auth or security) steps up at once: the builder stops its implementers, removes their worktrees, tells the leader, which
 records it as full, and goes back to phase 1. Work not yet cherry-picked is dropped; what landed stays, the spec
 covers it, and the spec and plan commit goes on top. Never from full to small.
 
-**0. Worktree.** The item message names the branch and the base. The PM checks the name against this repository's
+**0. Worktree.** The item comment names the branch and the base. The leader checks the name against this repository's
 rules and `on: push: branches` in `.github/workflows/`. The builder fetches, then creates the item worktree beside its
 clone: `git -C <clone> worktree add --no-track -b <branch> <clone>-wt/<topic> origin/<base>` (`--no-track`: a branch
-that tracks the base could push onto it). A branch name already taken, on GitHub or in the clone: add `-2` and tell
-the PM. The worktree is the main checkout: the spec, the plan and every commit land on its branch, every command of the
+that tracks the base could push onto it). A branch name already taken, on GitHub or in the clone: add `-2` and tell the
+leader. The worktree is the main checkout: the spec, the plan and every commit land on its branch, every command of the
 item runs there, and each task's worktree starts from its head. Never two items in one checkout. The session stays in
 the clone, and on Claude Code a `cd` does not carry to the next command, so each command names the main checkout
 (`git -C <path>`, or `cd <path> && …` in one command), each file path is under it, and every brief carries its path.
 Then write the state file (Builder).
 
-**1. Brainstorm.** **REQUIRED SUB-SKILL:** superpowers:brainstorming in the main session, the PM answering its
+**1. Brainstorm.** **REQUIRED SUB-SKILL:** superpowers:brainstorming in the main session, the leader answering its
 questions. It writes the spec at the docs path without committing it; a change that stores, syncs or exposes data
 gets its Design section. Whatever size that skill picks, a full item gets a spec and a plan. Where it says to invoke
-superpowers:writing-plans, go to phase 2. End with the PM's approval of the spec, sent whole as a copy with
-`harness send --text-file` (the PM may be on another machine).
+superpowers:writing-plans, go to phase 2. End with the leader's approval of the spec, posted whole in a comment (the
+leader may be on another machine, and nothing is pushed yet).
 
 **2. Plan.** A plan is **hard** when the spec touches two or more components; stores, syncs or exposes data; touches
 security, migration or concurrency; or needs six tasks or more by the spec's estimate. A hard plan's dispatch passes
 `xhigh`, any other plan and every update `high`; the phase line says which and why. The planner's brief carries the
-spec's path, every decision the user and the PM made, and the main checkout's path. The planner never guesses what the
-spec leaves open: it returns those questions with the draft. The main session asks the PM in one message, updates the
-spec, and dispatches a fresh planner with the draft's path and the answers. Stop for the PM's go on the plan, sent as
-the spec was: no code before it. On the go, commit the spec and the plan together as the branch's first commit (after
-a step-up, on top of what landed).
+spec's path, every decision the user, the PM and the leader made, and the main checkout's path. The planner never
+guesses what the spec leaves open: it returns those questions with the draft. The main session asks the leader in one
+comment, updates the spec, and dispatches a fresh planner with the draft's path and the answers. Stop for the leader's
+go on the plan, sent as the spec was: no code before it. On the go, commit the spec and the plan together as the
+branch's first commit (after a step-up, on top of what landed).
 
 **3. Implement from a queue.** No waves: a long task never holds back the tasks that do not need it.
 - Every task follows **REQUIRED SUB-SKILL:** superpowers:test-driven-development: the failing test is committed, then
@@ -214,9 +242,9 @@ just fixed. Size the diff with `git diff --stat <base>...HEAD -- . ':!docs/plans
   fixes every finding on the feature branch.
 - **Large**: split it into areas that share no file (a component each, or folders of one), each a few hundred to about
   1,500 lines; one find-only reviewer per area, all at once. Merge their findings and drop duplicates; two that
-  contradict are settled by the spec, else by the PM. Each area's findings go to one implementer, all at once in their
-  own worktrees, at the effort of the riskiest finding; a fix that needs two areas' files goes to one more once those
-  land. Each lands as in phase 3.
+  contradict are settled by the spec, else by the leader. Each area's findings go to one implementer, all at once in
+  their own worktrees, at the effort of the riskiest finding; a fix that needs two areas' files goes to one more once
+  those land. Each lands as in phase 3.
 
 When a fix touches logic, security or data, a fresh fix-reviewer reviews **the fix diff only** (its brief carries those
 commits' SHAs) and fixes what it finds. That is the last review round; anything open goes in the report. Then
@@ -224,7 +252,7 @@ commits' SHAs) and fixes what it finds. That is the last review round; anything 
 
 **Testers**, once, on the final head: the plan's Verification checks and the local gates (above) of the areas the
 branch touches. None when Verification says "none" and no local gate applies. A check only the user can do goes to the
-PM at once; their result goes in the PR body. A check a repository workflow runs by hand (`workflow_dispatch`, "Run
+leader at once; their result goes in the PR body. A check a repository workflow runs by hand (`workflow_dispatch`, "Run
 workflow") runs there, however long; the rest run locally at the same time. Split the checks into **groups**, one
 tester each, all at once:
 - one group per machine or device (this machine, another computer, a phone, a VM);
@@ -248,35 +276,45 @@ runs the local gates on the new head first and its receipts replace the old ones
 other reruns start on the pushed head.
 
 A failure goes to an implementer with the tester's evidence; then a fresh tester for that group reruns only the failed
-checks, plus any passed check in another group whose area the fix touched (a check's area: the components it builds
-or runs). A check still running on an older head finishes; it reruns only when a fix since touched its area. A check
-reported not run (cut off) reruns once in a fresh tester; not run again, tell the PM. A check a Codex tester could not
-drive (a screen it cannot reach) goes to the PM as a check held for the user. Every group's evidence goes in the PR
-body before the merge.
+checks, plus any passed check in another group whose area the fix touched (a check's area: the components it builds or
+runs). A check still running on an older head finishes; it reruns only when a fix since touched its area. A check
+reported not run (cut off) reruns once in a fresh tester; not run again, tell the leader. A check a Codex tester could
+not drive (a screen it cannot reach) goes to the leader as a check held for the user. Every group's evidence goes in the
+PR body before the merge.
 
 **5. CI.** No testers: open the PR now, as above, and mark it ready. CI runs once per pushed head, and once more when
 the PR is marked ready. Right after a push or `gh pr ready`, `gh pr checks` can still show an older run's (a draft's
 `ci/required` fails by design): once `gh run list --commit <head> --json databaseId,event,createdAt` shows a CI run
-created after that step (any event but the testers' `workflow_dispatch`; else look again 2 minutes later, a timed
-check, and after 10 minutes with none, tell the PM), wait with `gh pr checks <PR> --watch --required` as a background
-command. A tester's run failing there is the tester's, not CI's. No runs after the push and the PR shows a conflict:
-rebase. On a failure: read the log; one implementer fixes every failure of that run (a behavior fix red then green),
-then one push; a tester fix and a CI fix that land together go in one push. A fix in the area of a passed check: that
-group's tester reruns it once. Never rerun a job to get it green, apart from a recorded flaky test. A failure that is
-not this branch's (the same job fails the same way on other pull requests that do not touch its area; `ci.yml` never
-runs on `main`): fix nothing, send the PM the run links; the merge waits for its fix on `main` and a rebase onto it,
-and the PM asks the user, recommending that fix as a new item.
+created after that step (any event but the testers' `workflow_dispatch`; else look again 2 minutes later, a timed check,
+and after 10 minutes with none, tell the leader), wait with `gh run watch <databaseId>` as a background command, then
+read the gate: `gh pr checks <PR> --json name,bucket --jq '.[] | select(.name=="ci/required") | .bucket'` (`main` marks
+no check required, so `gh pr checks --required` finds none). A tester's run failing there is the tester's, not CI's. No
+runs after the push and the PR shows a conflict: rebase. On a failure: read the log; one implementer fixes every failure
+of that run (a behavior fix red then green), then one push; a tester fix and a CI fix that land together go in one push.
+A fix in the area of a passed check: that group's tester reruns it once. Never rerun a job to get it green, apart from a
+recorded flaky test. A failure that is not this branch's (the same job fails the same way on other pull requests that do
+not touch its area; `ci.yml` never runs on `main`): fix nothing, give the leader the run links; the merge waits for its
+fix on `main` and a rebase onto it, and the leader proposes that fix (Leader) and tells the builder once it merges.
 
-**6. Merge on green.** When `ci/required` passes on the head, every tester group has passed (a check the user dropped
-aside), every check held for the user has passed, the user has not held the merge, and GitHub shows the PR mergeable
-with no conflict and no unresolved review conversation, merge at once from the clean main checkout at that head, as a
-background command:
-`make merge-pr ARGS="<PR> --reviewed-head <head SHA> --reviewed-base <base SHA> --merge"`, the base SHA being the base
-commit the head was reviewed and rebased on (`git merge-base origin/<base> <head>`). If it refuses only because `main`
-moved, and the required checks are green on the head and GitHub shows the PR mergeable with no conflict and no
-unresolved review conversation, merge with `gh pr merge <PR> --squash --admin --match-head-commit <head>`. Any other
-refusal, by the helper or by branch protection: tell the PM with its words and leave the PR as it is. No new
-validation round. Release and deploy only when the user asks, through the make targets the validation doc names.
+**6. Ready to merge.** When `ci/required` passes on the head, every tester group has passed (a check the user dropped
+aside), every check held for the user has passed, the user has not held the merge, GitHub shows the PR mergeable with
+no conflict and no unresolved review conversation, and the evidence and local-check receipts are in the PR body: add the
+label `ready-to-merge` to the PR (`gh pr edit <PR> --add-label ready-to-merge`) and go to Done. GitHub's part, as the PM
+reads it too: `gh pr view <PR> --json headRefOid,mergeable,labels,body` (`mergeable` is `MERGEABLE`; `UNKNOWN` while
+GitHub computes it: read it again later), the gate read as in phase 5, and the unresolved review conversations, which
+must print `0` (else a person's review waits: tell the leader, which asks the user):
+```
+gh api graphql -F owner='{owner}' -F repo='{repo}' -F pr=<PR> -f query='query($owner:String!,$repo:String!,$pr:Int!){
+  repository(owner:$owner,name:$repo){pullRequest(number:$pr){reviewThreads(first:100){nodes{isResolved}}}}}' \
+  --jq '[.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved | not)] | length'
+```
+A builder never merges into `main` (`make merge-pr`, `gh pr merge`): the PM merges in its batch (PM). The one merge a
+builder makes is a helper's PR into its own branch (Help between tabs).
+
+**A fix item** (a PR sent back with `needs-rebase` or `changes-requested`) names the PR and its branch; its item
+comment is the go. A builder without that branch's worktree makes it from `origin/<branch>` and writes its state file.
+It rebases (below) or makes the change as phases 3 and 4 do, runs phases 5 and 6 on the new head, and swaps the label
+(`gh pr edit <PR> --remove-label <label> --add-label ready-to-merge`).
 
 **Rebase.** Whenever the branch conflicts with the base, or needs a fix that landed there, from phase 4 on, rebase
 instead of stopping:
@@ -287,111 +325,200 @@ instead of stopping:
    the old and new base and head SHAs, the conflicted files). A tester runs the local gates on the new head when they
    apply (receipts in the body). Then push once with `git push --force-with-lease origin <branch>`; phase 5 applies
    to the new head. A passed check whose area a conflict touched: that group's tester reruns it once.
-3. Green and mergeable: merge as above with the new head.
+3. Green and mergeable: phase 6 with the new head.
 
-**Issues.** When the item comes from a GitHub issue, the builder comments on it (English, enough for its reporter)
-when work starts, with the PR link once it is up, and with the merged PR. The PM adds the version once a release
-carries it.
+**Issues.** Every item has its GitHub issue (Leader). The leader posts its milestones there (enough for a reporter):
+the builder that took it, the PR link, the merge, and the version once a release carries it. The PR body carries
+`Closes #<issue>` and the issue's tab marker, so Harness's Tasks view links them.
 
-**Done.** After the merge (or a stop that drops the item): post the issue comment, remove every worktree made for the
-item, the item worktree last (`git -C <clone> worktree remove <path>`; `git worktree list` finds those a crash left),
-delete the item's local branches (the feature branch once `gh pr view <PR> --json state,headRefName` says `MERGED`
-with it as head) and the remote branch unless GitHub already deleted it (`git push origin --delete <branch>`, once its
-head matches the merged PR's), naming any it could not. Then send the final report; the builder is free.
+**Done.** Once the PR is labelled `ready-to-merge` (or a stop drops the item): remove every worktree made for the item
+but the item worktree, and their branches, then post the final report; the builder is free. When the leader says the PR
+merged (or, that word missed, when the builder starts its next item and `gh pr view <PR> --json state,headRefName` says
+`MERGED` with it as head): remove the item worktree (`git -C <clone> worktree remove <path>`; `git worktree list` finds
+those a crash left), delete the feature branch and the remote branch unless GitHub already deleted it
+(`git push origin --delete <branch>`, once its head matches the merged PR's), naming any it could not. A stop that
+drops the item removes the item worktree at once.
 
-**Final report:** what changed, the tests and the testers' evidence, the review findings and their fixes, the CI
-result, the PR link and the merge, workflows proposed for checks that had none, every decision the PM gave (so the
-user can reverse any), and the time each part took: brainstorm and spec, plan (small: the design), implementation,
-review, testers, CI, merge, and apart from them the time waiting for answers. A long report goes with
-`harness send --text-file`.
+**Final report:** what changed, the tests and the testers' evidence, the review findings and their fixes, the CI result,
+the PR link, workflows proposed for checks that had none, every decision the PM and the leader gave (so the user can
+reverse any), and the time each part took: brainstorm and spec, plan (small: the design), implementation, review,
+testers, CI, and apart from them the time waiting for answers. On the PR, it is also the PM's summary of the evidence.
 
 ## Run without stopping
 
-The PM's go on the plan (a small item's design) covers phases 3 to 6: run every task, the review, the testers, CI and
-the merge through to the report without asking to continue. When a task lands, post one status line in the builder's
-own chat and go on.
+The leader's go on the plan (a small item's design) covers phases 3 to 6: run every task, the review, the testers, CI
+and the `ready-to-merge` label through to the report without asking to continue. When a task lands, post one status line
+in the builder's own chat and go on.
 
-**Phase lines.** A builder sends the PM one line, with the UTC time (`date -u +%H:%M`), when each phase starts and
-ends, when it starts and stops waiting for an answer, when the PR opens (with its link), when a CI run of the current
-head ends (with its result), and when a rebase lands. Phases are `P0` to `P6`; a small item's design is `P1 design`.
-Each says the phase, tasks done of the total, running, waiting and sent back, and any blocker. They are the PM's board;
-no other progress messages. Each goes with `harness send --fyi`, which starts no turn of the PM's; the line that opens
-the PR goes plain, since the PM passes its link on at once.
+**Phase lines.** A builder posts one line for the leader, with the UTC time (`date -u +%H:%M`), when each phase starts
+and ends, when it starts and stops waiting for an answer, when the PR opens (with its link), when a CI run of the
+current head ends (with its result), and when a rebase lands. Phases are `P0` to `P6`; a small item's design is
+`P1 design`. Each says the phase, tasks done of the total, running, waiting and sent back, and any blocker. They are the
+leader's board; no other progress comments. Each ping goes with `harness send --fyi`, which starts no turn of the
+leader's; the PR-open line's ping goes plain, since the leader passes its link on at once.
 
-Stop and ask the PM only when the run cannot go on without an answer:
+Stop and ask the leader only when the run cannot go on without an answer:
 - the spec or the plan contradicts what the code shows;
 - a task needs access, a secret or a decision the plan does not give;
 - the same task fails after two rounds back to an implementer, or a tester check still fails after two fixes;
 - a check can only run against production;
-- a check can run on no machine the team reaches nor a workflow run by hand: the user runs it (a check held for the
-  user), drops it (the PR body says so) or holds the merge;
+- a check can run on no machine the team reaches nor a workflow run by hand: another tab's team runs it (Help between
+  tabs), or the user runs it (a check held for the user), drops it (the PR body says so) or holds the merge;
 - CI is still red after two fix pushes;
 - the PR still conflicts after two rebases, or a conflict needs a choice between two behaviors.
 
-While waiting, the tasks that do not need the answer keep running and landing. The answer goes to a fresh implementer
-in its brief. A secret comes as a file path or an environment variable's name, never in a message or a brief. "It
-waits on the user" is an answer: wait, with no resend. No reply 30 minutes after asking (a timed check): send the
-question again once; still none 30 minutes later: say so in the builder's own chat, keep the rest running, and wait. A
-builder whose only step left is a merge held for the user tells the PM and waits; it merges only once phase 6 holds.
+While waiting, the tasks that do not need the answer keep running and landing. The answer goes to a fresh implementer in
+its brief. A secret comes as a file path or an environment variable's name, never in a comment or a brief. "It waits on
+the user" (or "on the PM", "on another tab") is an answer: wait, with no resend. No reply 30 minutes after asking (a
+timed check): ping again once; still none 30 minutes later: say so in the builder's own chat, keep the rest running, and
+wait. A builder whose only step left is the label while the user holds the merge tells the leader and waits; it adds
+`ready-to-merge` only once phase 6 holds.
 
 ## PM
 
-The user works only in the PM and does not watch the builders. The PM and a builder talk only with
-`harness send <name> "<text>"` (`--text-file <file in the temporary folder>` for a long one), never by typing into the
-other's pane. A message to a working builder arrives at once; to an idle one, it starts its turn. The PM sends every
-message plain, never `--fyi`: `--fyi` never starts a turn, so an idle builder or teammate does not see it. Only a
-builder's phase lines go `--fyi`.
+The PM decides which proposals get built, answers the leader's product questions and merges the builders' pull requests
+into `main`. It never coordinates builders, gives items or talks to builders, and writes no spec, plan or code. Its
+channel with the leader is GitHub: issues, labels and signed comments, each with its ping (GitHub is the record).
 
-- **Only a PM.** It writes no spec, plan or code, dispatches no subagent, runs no phase, and never opens, closes,
-  resumes or types into a harness; it may press keys in a builder's pane with `harness keys`. Every item, however
-  small, goes to a builder.
-- **At start:** `harness send` with no arguments lists the tab: who leads (it must be the PM; if not, tell the user to
-  make it the tab's leader) and each teammate's name, agent, machine and folder. The builders are the Claude Code and
-  Codex teammates. None listed, or a send refused (Agent Messages off): tell the user what to turn on and stop. Check
-  CronCreate, CronDelete, CronList, TaskStop and `gh auth status`. Then send each builder one plain line (not `--fyi`)
-  naming itself the PM, so a builder waiting for a leader checks in. An item goes only to a builder that has checked in
-  and has no item. Harness's own tab note tells a leader to track work as GitHub issues with the tab's marker: this
-  file's backlog and item messages replace that. A builder on another machine also takes `--machine <its machine>` in
-  `harness show` and `harness watch` (`harness send` needs none).
-- **Giving an item.** Fetch the base, name the branch (phase 0), size the item, and send: the item,
-  `Size: <small|full>`, the branch, the base (`main`: PR CI and `make merge-pr` take only pull requests into it), the
-  GitHub issue if any, and every decision the user made, so the brainstorm asks only what is still open.
-- **Approves specs and plans** without asking the user: it holds their requirements. It checks each against what the
-  user asked and this repository's rules (the daemon core above all), and sends back what misses or goes beyond them:
-  a new data path, component, platform or visible feature the user did not ask for. Limits and details inside the
-  request are fine, and so is the same cause fixed where it also occurs.
-- **Answers the builders' questions** with what the user asked; where they said nothing, the smallest choice that
-  stays inside the request, can be undone, and follows AGENTS.md. It keeps these decisions per item. A choice that is
-  hard to undo and that the user did not name (a migration, deleting data, a public API change) goes to the user,
-  recommending the option that leaves it out.
+- **At start:** `harness send` with no arguments prints the tab's note: the leader's name and the tab's marker
+  (`harness-tab:<tab id>`). No leader or marker, or a send refused: tell the user what to turn on and stop. Check
+  CronCreate, CronDelete, CronList, `gh auth status` and that its clone is clean. Send the leader one plain line naming
+  itself the PM (again whenever a leader names itself), scan once, and create two recurring CronCreate jobs (Jobs): the
+  scan every 5 minutes (`*/5 * * * *`), "Team PM: scan the tab's issues.", and the merge batch every 30 minutes
+  (`0,30 * * * *`), "Team PM: run the merge batch."
+- **Restarted** (a new PM session, or the old one lost its conversation): the same start, its first scan reading every
+  open issue of the tab; a question its comments show waiting on the user is asked again. **Back in a new process**
+  with its conversation: recreate each job CronList does not show, and nothing else.
+- **Stop.** On the leader's stop, it lets a running merge end, deletes its jobs and does nothing more until the
+  leader's go; then it starts again as Back in a new process says.
+- **The scan**, on its job (a ping from the leader is read at once with `gh issue view <n> --json body,labels,comments`,
+  no search). List the tab's open issues with
+  `gh search issues "harness-tab:<tab id>" --match body --state open --limit 100 --json number,labels,body,updatedAt`
+  and keep those whose body carries the marker (the search matches loosely). It acts only on the leader's words, signed
+  `role:leader tab:<its tab id>` by a member (Identity on GitHub), and skips its own (`role:pm`).
+  - **A proposal** (label `proposal`, neither `approved` nor `rejected`; the leader's body, or its comment on an issue
+    someone else opened): read it, and the code it names where that helps. Approve it when it fits the Scope and
+    product rules of [AGENTS.md](../AGENTS.md) and [the product](product.md): fixes, security fixes and work that makes
+    Harness faster or more reliable at once; a new feature only when it strengthens the product. Else reject it.
+    Comment the reason in a few lines, add the label (`gh issue edit <n> --add-label approved`, or `rejected`), and
+    close a rejected one (`gh issue close <n> --reason "not planned"`).
+  - **A question:** in each issue updated since the last scan (`gh issue view <n> --json comments`), a leader comment
+    that starts, after its signature, with `Question for the PM:`, and no PM comment after it. Answer it on the issue,
+    from the issue, the user's word and the product rules.
+  - After a scan that decided or answered anything, one ping to the leader with those comments' links: a comment on
+    GitHub starts no turn of the leader's.
+- **The merge batch**, each command in the background, one batch at a time (a job that fires mid-batch does nothing).
+  Two PRs green alone can break together and `main` runs no CI, so the nightly "CLI end to end" run on `main` is what
+  catches it. Read its latest finished run first
+  (`gh run list --workflow cli-e2e.yml --event schedule --status completed --limit 1 --json conclusion,url`). While it
+  failed, merge only a PR whose issue fixes that failure, tell the user and the leader once per failed run (the leader
+  proposes the fix), and hold the rest until a later run passes or the user says go. Then list
+  `gh pr list --base main --label ready-to-merge --json number,body,headRefOid,createdAt`, keep the PRs whose body
+  carries the tab's marker, and take them oldest first. Just before each merge, check phase 6 with its commands: the
+  label still on, `ci/required` green on the head, mergeable with no conflict and no unresolved review conversation (a
+  PR still `UNKNOWN` goes last; still so, to the next batch), the evidence and local-check receipts in the body, and the
+  change (`gh pr diff <PR>`) what its approved issue asks; one that changes the merge helper or planner also has the two
+  security reviews [the validation doc](validation-and-release.md#reuse-after-update-branch) asks, since `make merge-pr`
+  runs the PR's own copy. In the clean clone, `git fetch origin main pull/<PR>/head` and
+  `git checkout --detach <head SHA>` (`make merge-pr` runs at the reviewed head), then
+  `make merge-pr ARGS="<PR> --reviewed-head <head SHA> --reviewed-base <base SHA> --merge"`, the base SHA being
+  `git merge-base origin/main <head SHA>`. If it refuses only because `main` moved ("main moved since review", as it
+  does whenever `main` has commits the branch lacks, such as the batch's earlier merges), merge with
+  `gh pr merge <PR> --squash --admin --match-head-commit <head SHA>`: the checks just made are AGENTS.md's conditions.
+  No branch update and no CI wait between merges.
+  - A PR that conflicts once an earlier one lands: swap `ready-to-merge` for `needs-rebase` and comment why. One that
+    fails another check of phase 6 or does not do what its issue approved: swap it for `changes-requested`, with a
+    comment saying what. Any other refusal: take the label off, comment its words, and tell the user. The rest of the
+    batch goes on.
+  - After the batch: one ping to the leader naming each PR merged (with its SHA) or sent back, and one summary line in
+    its own chat. It releases and deploys only on the user's word, through the make targets the validation doc names,
+    and tells the leader the version.
+- **Asking the user:** only what the product rules cannot settle, in its own chat, as the leader asks (Leader), with a
+  one-shot CronCreate job 5 minutes out: "Team PM: if the user has not answered <question>, act on its
+  recommendation."; an answer deletes it. It comments on the issue that the question waits on the user, with a ping to
+  the leader.
+
+## Leader
+
+The user gives work only to the leader and does not watch the builders. The leader and a builder talk on GitHub with
+pings (GitHub is the record), never by typing into the other's pane. A ping to a working builder arrives at once; to an
+idle one, it starts its turn. The leader sends every ping plain, never `--fyi`: `--fyi` never starts a turn, so an idle
+builder or teammate does not see it. Only a builder's phase-line pings go `--fyi`.
+
+- **Only a leader.** It writes no spec, plan or code, dispatches no subagent, runs no phase, merges nothing, and never
+  opens, closes, resumes or types into a harness; it may press keys in a teammate's pane with `harness keys`. Every
+  item, however small, goes to a builder.
+- **At start:** `harness send` with no arguments lists the tab: who leads (it must be the leader; if not, tell the user
+  to make it the tab's leader) and each teammate's name, agent, machine and folder. The PM names itself in a line to the
+  leader and never checks in; the builders are the teammates that check in. None listed, or a send refused (Agent
+  Messages off): tell the user what to turn on and stop. Check CronCreate, CronDelete, CronList, TaskStop and
+  `gh auth status`, and create the labels `proposal`, `approved`, `rejected`, `ready-to-merge`, `needs-rebase` and
+  `changes-requested` that `gh label list --limit 200` does not show (`gh label create`). Then send each teammate one
+  plain line (not `--fyi`) naming itself the leader, so a builder waiting for a leader checks in and the PM names
+  itself, and create the board job (Jobs). An item goes only to a builder that has checked in and has no item. Harness's
+  own tab note gives the tab's marker `<!-- harness-tab:<tab id> assignee:<account>/<harness> -->` and each harness's
+  `<account>/<harness>`; a branch or base it names (in a shared tab) gives way to phase 0 and the item comment. A
+  builder on another machine also takes `--machine <its machine>` in `harness show` and `harness watch` (`harness send`
+  needs none).
+- **Issues.** Every item is an issue of this repository with the tab's marker in its body, so Harness's Tasks view shows
+  it; the marker's assignee stays out (`<!-- harness-tab:<tab id> -->`) until a builder takes it. What the leader wants
+  built (a feature, a fix) it first opens as a proposal (label `proposal`): what and why, in a few lines, and a ping to
+  the PM, which approves or rejects it. Work the user gives directly gets an issue too, its body saying it is from the
+  user, labelled `approved` at once: the PM does not gate the user's own requests. An item from an existing issue: add
+  the marker to its body instead of opening another, and label it the same way (a proposal's what and why go in the
+  leader's comment). An item dropped or replaced: close its issue as not planned, with a signed comment saying why
+  (reopen it if the item comes back).
+- **Giving an item.** Only an issue labelled `approved`. Fetch the base, name the branch (phase 0), size the item, set
+  the marker's assignee to the builder (`gh issue edit <n> --body-file <file>`), post the item comment, which is also
+  the milestone of who took it, and ping the builder. The comment names the builder, the item, `Size: <small|full>`,
+  the branch, the base (`main`: PR CI and `make merge-pr` take only pull requests into it; a help item's, Help between
+  tabs), and every decision the user and the PM made, so the brainstorm asks only what is still open.
+- **Approves specs and plans** without asking the user: it holds their requirements. It checks each against the
+  approved issue, what the user asked and this repository's rules (the daemon core above all), and sends back what
+  misses or goes beyond them: a new data path, component, platform or visible feature the issue does not ask for.
+  Limits and details inside the request are fine, and so is the same cause fixed where it also occurs.
+- **Answers the builders' questions** with what the issue and the user say. A product question they leave open (what
+  the product does or shows) goes to the PM. Any other open choice: the smallest that stays inside the request, can be
+  undone, and follows AGENTS.md. It keeps these decisions per item. A choice that is hard to undo and that the user did
+  not name (a migration, deleting data, a public API change) goes to the user, recommending the option that leaves it
+  out.
+- **Asking the PM:** a comment on the item's issue that starts, after its signature, with `Question for the PM:`, with
+  the context and a recommendation, and a ping to the PM; questions pending on one issue go in one comment. It tells the
+  builder at once that the question waits on the PM, and passes on the answer when the PM's ping says it is there. No
+  answer 15 minutes after a question or a proposal (a one-shot CronCreate job: "Team leader: if the PM has not answered
+  on #<issue>, check on it."): `harness show <PM>`, then tell the user.
 - **Only what the user alone can give goes to them:** access or a secret, a check against production, a check that
-  needs the user themselves (their login, their eye), a hard-to-undo choice, a CI failure not the branch's, a stop
-  condition after two failed rounds. It tells the builder at once that the question waits on the user, and again when a
-  5-minute job acts on it. Meanwhile the builder keeps running; only the merge waits for a check that needs the user,
-  and the user does that check, never a tester.
+  needs the user themselves (their login, their eye), a hard-to-undo choice, a stop condition after two failed
+  rounds. It tells the builder at once that the question waits on the user, and again when a 5-minute job acts on it.
+  Meanwhile the builder keeps running; only the merge waits for a check that needs the user, and the user does that
+  check, never a tester.
 - **Asking the user:** a plain chat message with the context, the question and its recommendation; questions pending
-  together go in one numbered message. With each question, a one-shot CronCreate job 5 minutes out: "Team PM: if the
-  user has not answered <question>, act on its recommendation."; an answer deletes it (CronDelete). When it fires,
-  act on the recommendation, tell the user, and list it with the item's decisions; a later answer still wins, and once
-  the work has merged, the change is a new item. A recommendation never runs against production, never uses access
-  the user has not given, never merges before phase 6 holds. For a missing check it recommends holding the merge; for
-  a part of the work, leaving it out of this branch; after two failed rounds, one more round with fresh evidence:
-  green merges, red waits for the user. A held merge shows on each board run, with no new 5-minute job.
+  together go in one numbered message. With each question, a one-shot CronCreate job 5 minutes out: "Team leader: if the
+  user has not answered <question>, act on its recommendation."; an answer deletes it (CronDelete). When it fires, act
+  on the recommendation, tell the user, and list it with the item's decisions; a later answer still wins, and once the
+  work has merged, the change is a new item. A recommendation never runs against production, never uses access the user
+  has not given, never lets a PR be labelled `ready-to-merge` before phase 6 holds. For a missing check it recommends
+  holding the merge; for a part of the work, leaving it out of this branch; after two failed rounds, one more round with
+  fresh evidence: green goes to the PM's batch, red waits for the user. A held merge shows on each board run, with no
+  new 5-minute job.
 - **The user's word on running work** (hold merges, stop one item) goes at once to every busy builder it concerns, and
-  into later item messages; it overrides phase 6. A builder answers a hold with "held" or "merged <SHA>". A merge the
-  user held waits for their word, never for a 5-minute job.
+  into later item comments; it overrides phase 6. A builder answers a hold with "held", "ready <PR>" or "merged <SHA>";
+  the leader takes `ready-to-merge` off each PR the hold covers, with a signed comment, and when the user lifts the
+  hold, puts it back and tells the held builders. A merge the user held waits for their word, never for a 5-minute job.
 - **Each new word against the running work.** Every new item, product rule or change of direction, and every spec it
-  approves: compare what it is for with what each running and backlog item is for, and act at once:
+  approves: compare what it is for with what each running and backlog item is for, and act at once (first taking
+  `ready-to-merge` off the PR of an item it stops or changes; a PR already merged makes it a new item):
   - **It replaces one** (the same need met another way, or its reason gone): that item is replaced, however close to
-    done. The message says "replaced by <item>"; the builder stops (Stop), commits on its branch what is uncommitted
+    done. The comment says "replaced by <item>"; the builder stops (Stop), commits on its branch what is uncommitted
     (a spec, a plan), removes its task and tester worktrees and branches, and answers "stopped" or "merged <SHA>". The
     item worktree, branch and PR stay; the builder is free. After "merged", the new item reverses the merged work; after
-    "stopped", its item message names the old branch to reuse what fits. Once the new item merges, tell the builder that
+    "stopped", its item comment names the old branch to reuse what fits. Once the new item merges, tell the builder that
     kept the old worktree to close the old PR and clean up as Done says (a branch with no PR stays, named to the user).
     When the new item is dropped first, ask the user whether to bring the old one back (recommending no): yes, give the
     old item again, naming its branch; no, or the 5-minute job, clean up as above.
   - **It changes one** (the same goal with other behavior, or a rule that cuts across it): it goes to that builder as a
-    change of item; after "merged <SHA>", as a new item.
+    change of item; one whose builder has already labelled it (and is free) gets `changes-requested` with a signed
+    comment saying the change, and goes back as a fix item; after "merged <SHA>", it is a new item.
   - **It is already inside one:** no new item; a detail it adds goes to that builder as a change of item.
   - **A running item is part of it:** that builder takes the whole new item while its plan has no go; after the go, the
     new item waits for that merge and builds on it.
@@ -402,103 +529,144 @@ builder's phase lines go `--fyi`.
   Tell the user in one line what was stopped, folded or changed, and list it with the item's decisions. Ask first only
   when their words fit both readings; until the answer or the 5-minute job, tell the builder concerned to hold, and the
   recommendation follows the newer word.
-- **Stop.** When the user says to stop everything: delete every job made (5-minute, usage-limit; the board job and the
-  watcher once every builder reports stopped), tell each busy builder to stop, and give nothing out until the user says
-  go. A told builder stops its agents and background commands, cancels the GitHub runs it started (`gh run cancel <id>`)
-  before giving back a shared turn, deletes its jobs, and reports where it stands; its item worktree, branch and PR
-  stay. On go: create the board job, start the watcher, a 5-minute job for each user question still open, and tell each
-  builder whose item was not replaced to resume (Resuming).
-- **Restarted** (a new PM session, or the old one lost its conversation): list the tab, send each builder the PM's name
-  and ask where it stands: its item (with its item message), phase, what it waits for, the PM's decisions and the
-  user's word it got, and any shared workflow or device it holds. Each builder sends that and writes the new PM's name
-  in its state file. Create the board job, start the watcher, rebuild the queue of shared things, and ask the user only
-  what is still unknown, such as backlog items not yet given.
+- **Stop.** When the user says to stop everything: delete every job made (5-minute, PM-question, usage-limit; the board
+  job and the watcher once every builder reports stopped), tell the PM and each busy builder to stop, and give nothing
+  out until the user says go; it takes `ready-to-merge` off the tab's PRs, with a signed comment. A told builder stops
+  its agents and background commands, cancels the GitHub runs it started (`gh run cancel <id>`) before giving back a
+  shared turn, deletes its jobs, and reports where it stands; its item worktree, branch and PR stay. On go: put back the
+  labels it took off, create the board job, start the watcher, a 5-minute job for each user question still open, and
+  tell the PM and each builder whose item was not replaced to resume (Resuming).
+- **Restarted** (a new leader session, or the old one lost its conversation): list the tab, send each teammate the
+  leader's name and ask where it stands. The PM answers that it is the PM. Each builder answers on its item's issue (a
+  free one in a plain line): its item comment's link, phase, what it waits for, the leader's decisions and the user's
+  word it got, and any shared workflow or device it holds; it writes the new leader's name in its state file. Create
+  the board job, start the watcher, rebuild the queue of shared things, the backlog and its help requests (linked on
+  their parents) from the tab's issues, and ask the user only what is still unknown.
 - **Back in a new process** with its conversation (resumed after a crash): when CronList shows none of its jobs,
-  recreate them (the board job, each 5-minute and usage-limit job still due) and the watcher, unless the user stopped
-  everything. No start checks, no messages to the builders.
-- **Relays to the user** at once, in a few lines: a question only they can answer, a blocker, a PR link, a final report
-  (with the merge), and each item it gives (item, size, builder, branch). The rest goes in the **board**: while any
-  builder is busy, a CronCreate job (`10,40 * * * *`) whose prompt is "Team PM: post the board, check on silent
-  builders, give the backlog items that can start, then wait." It posts one line per busy builder from its latest phase
-  line, checked against GitHub once the PR is up (`gh pr view <branch> --json url,state,statusCheckRollup`; not
-  `harness show --work`, which reads the clone, not the item worktree), and one per backlog item waiting; only lines
-  that changed, plus each held merge. Create it with the first item; delete it once no builder is busy and the backlog
-  is empty.
-- **The watcher.** While any builder is busy, `bash scripts/watch-builders.sh <builder>...` runs from the PM's clone as
-  a background command (every busy builder; `<builder>@<machine>` for one on another machine). It ends, printing the
-  builder and the change, when one needs the person (a dialog, a sign-in, a usage limit), is held, stopped or failed,
-  or its watch ended. Before each start, read each builder with `harness show <builder>`: a change it shows now is
-  handled first, since the watcher reports only later ones. Then:
-  - **Needs the person or held:** Harness has already rung the person. A dialog whose action stays inside the item:
-    the PM answers it with `harness keys <builder> <key>...` (a digit for an option, Enter, Esc). One whose action does
-    not (production, secrets, real accounts, the user's own apps or services, deleting outside the worktree, pushing
-    to the base, a release or deploy), one the PM is not sure stays inside the item, and a question popup (a product
-    choice): the PM does not answer it, and tells the user in one line: the builder, what it waits on, and why it is
-    theirs. After a permission dialog, answered or not, the PM tells the user once per builder that it runs with
-    permissions that ask, with the flag it should have (Requires). A sign-in that needs a password or code stays with
-    the person: tell the user in one line. No 5-minute job. A dialog already told still showing at the restart is not
-    told again.
-  - **A usage limit** (its words give the reset time): a one-shot CronCreate job just after it: "Team PM: send
-    <builder> continue."; it sends `continue` with `harness send`.
-  - **Stopped, failed, or the watch ended:** read it with `harness show`; a builder whose agent ended goes to the user,
-    who reopens it in its clone with "read docs/joining.md; you are a builder" (it resumes from its state file).
+  recreate them (the board job, each 5-minute, PM-question and usage-limit job still due) and the watcher, unless the
+  user stopped everything. No start checks, no messages to the builders.
+- **Relays to the user** at once, in a few lines: a question only they can answer, a blocker, a PR link, a final report,
+  each merge, and each item it gives (item, size, builder, branch). The rest goes in the **board**: a CronCreate job
+  (`10,40 * * * *`) made at start, whose prompt is "Team leader: post the board, check on silent builders and help
+  requests, give the backlog items that can start, then wait." It posts one line per busy builder from its latest phase
+  line, checked against GitHub once the PR is up (`gh pr view <branch> --json url,state,labels,statusCheckRollup`; not
+  `harness show --work`, which reads the clone, not the item worktree), one per PR waiting on the PM (one still labelled
+  an hour after its final report while the PM holds no merges: `harness show <PM>`, a ping, then tell the user), and one
+  per backlog item waiting and per proposal the PM has not decided; only lines that changed, plus each held merge. With
+  no builder busy, no PR of the tab open and nothing in the backlog, a run only reads help requests (Help between tabs).
+- **What the PM's merge batch leaves** (its ping after each batch; its labels and comments, read again on each board
+  run): a PR labelled `needs-rebase` or `changes-requested` goes back as a fix item (Phases), given as any item is, to a
+  free builder, the one that built it when it is free. A merged PR: tell each builder that holds its worktree to clean
+  up (Done), close the issue unless the PR closed it, post the milestone, and go on with what waited on it (a builder
+  waiting for that fix on `main` rebases; a backlog item that needed it can start). A failed nightly run: propose its
+  fix.
+- **The watcher.** `bash scripts/watch-builders.sh <name>...` runs from the leader's clone as a background command while
+  there is anyone to watch: every busy builder, and the PM while a proposal, question or PR of the tab waits on it
+  (`<name>@<machine>` for one on another machine). It ends, printing the teammate and the change, when one needs the
+  person (a dialog, a sign-in, a usage limit), is held, stopped or failed, or its watch ended. Before each start, read
+  each one with `harness show <name>`: a change it shows now is handled first, since the watcher reports only later
+  ones. Then:
+  - **Needs the person or held:** Harness has already rung the person. A dialog whose action stays inside the item: the
+    leader answers it with `harness keys <name> <key>...` (a digit for an option, Enter, Esc). One whose action does
+    not (production, secrets, real accounts, the user's own apps or services, deleting outside the worktree, pushing to
+    the base, a release or deploy), one the leader is not sure stays inside the item, and a question popup (a
+    product choice): the leader does not answer it, and tells the user in one line: the teammate, what it waits on, and
+    why it is theirs. After a permission dialog, answered or not, the leader tells the user once per teammate that it
+    runs with permissions that ask, with the flag it should have (Requires). A sign-in that needs a password or code
+    stays with the person: tell the user in one line. No 5-minute job. A dialog already told still showing at the
+    restart is not told again.
+  - **A usage limit** (its words give the reset time): a one-shot CronCreate job just after it: "Team leader: send
+    <name> continue."; it sends `continue` with `harness send`.
+  - **Stopped, failed, or the watch ended:** read it with `harness show`; a teammate whose agent ended goes to the user,
+    who reopens it in its clone with "read docs/joining.md; you are a builder" (or "the PM"; a builder resumes from its
+    state file).
 
-  Start the watcher again after each end, and whenever a builder becomes busy or free (stop the old one first); stop
-  it once no builder is busy.
-- **A held message** (a send to a builder that failed with "something opened over it first; press Enter in its
+  Start the watcher again after each end, and whenever the set it watches changes (stop the old one first); stop it once
+  no one is left to watch.
+- **A held message** (a ping to a builder that failed with "something opened over it first; press Enter in its
   pane"): read it with `harness show <builder>` first. No dialog shows: `harness keys <builder> Enter`. A dialog
   shows: the watcher's dialog rules apply.
-- **A silent builder**: nothing sent for 45 minutes, not waiting on an answer, and `harness show` shows it neither
-  working nor running background commands: one `harness send` asking where it stands; no answer by the next board run:
-  `harness show` again, then tell the user.
+- **A silent builder**: nothing posted for 45 minutes, not waiting on an answer, and `harness show` shows it neither
+  working nor running background commands: one comment asking where it stands, with its ping; no answer by the next
+  board run: `harness show` again, then tell the user.
 - **A builder that checks in with no item** while the board shows it busy (it lost its conversation and had no state
-  file): send the item message again, with the decisions so far and the branch to reuse.
-- **The backlog:** every item the user gives, in their order. Give the next at once to a free builder that has checked
-  in, while no builder is stopped by a usage limit on the same account; the user can set a cap. An item that needs
-  another merged first, or would likely change the same files, waits for that merge.
+  file): ping it its item comment's link again, with a comment of the decisions so far and the branch to reuse.
+- **The backlog:** the tab's open issues labelled `approved` that no builder has taken: the user's first, in their
+  order, then approved proposals, oldest first. Give the next at once to a free builder that has checked in, while no
+  builder is stopped by a usage limit on the same account; the user can set a cap. An item that needs another merged
+  first, or would likely change the same files, waits for that merge.
 - **Shared things**, one builder at a time each: the turn for heavy GitHub workflows (the builders share the account's
   runners), and each test machine or device. Requests wait in order. The holder gives it back when its run ends and asks
-  again for a rerun; its merge or stop frees it too. A holder silent for 45 minutes loses it once the PM sees its run or
-  device idle.
+  again for a rerun; its `ready-to-merge` label or stop frees it too. A holder silent for 45 minutes loses it once the
+  leader sees its run or device idle.
+
+## Help between tabs
+
+Several teams, each a tab with its own leader, PM and builders, may work this repository. A leader may ask another
+team for any part of its work (a fix, a part of a feature, platform work such as Windows or Linux, testing, an
+investigation), as an equal. No ping reaches another tab: each leader reads the other's comments on its board runs.
+- **Ask.** The leader opens a child issue, signed and labelled `help wanted` (the repository's label) and `approved`: it
+  inherits the approved parent's approval, and no PM gates it again. Its body links the parent issue or PR, says exactly
+  what part is wanted and why (no Windows machine), and for code names the parent PR's branch (so code help waits until
+  that branch is pushed, phase 4). It carries no tab marker until claimed; a signed comment on the parent issue links
+  it. Its builder waits on that part ("on another tab"). Unclaimed an hour later: ask the user (Leader).
+- **Claim.** Each board run also lists open help requests (only members set labels):
+  `gh issue list --label "help wanted" --label approved --state open --json number,title,body`, and keeps those another
+  tab's leader signed and none has claimed (no `harness-tab:` marker in the body). A leader with a free builder that can
+  do the part comments a signed claim and reads the comments again: an earlier claim wins, and it says so and leaves.
+  Else it adds its tab's marker with that builder as assignee and gives it as an item, its base the parent PR's branch
+  for code.
+- **Code** goes as a PR into the parent PR's branch (`gh pr create --base <branch>`), never into `main`; nobody pushes
+  to another team's branch. PR CI runs only on pull requests into `main`, so the helper's builder runs phase 4
+  (review, testers, local gates in the PR body), no phase 5 and no label, and goes to Done once its testers pass. Its
+  leader comments the PR link on the child issue and closes it.
+- **Other work** (a test on a platform, logs, an investigation) is a signed comment with its evidence on the parent
+  issue or PR; the helper's leader then closes the child issue with a signed comment saying so.
+- **Landing.** The asking leader reads its child issues on each board run and passes the result to its builder. That
+  builder merges a helper's PR into its own branch in the main checkout (`git fetch origin pull/<PR>/head`, then
+  `git merge --no-ff FETCH_HEAD`: GitHub shows the PR merged once that is pushed); a fresh fix-reviewer reviews that
+  diff and fixes what it finds, the testers rerun the checks whose area it touches, and phases 5 and 6 run on the
+  pushed head. The PM merges the parent PR into `main` as any other.
 
 ## Builder
 
-- **Check-in.** `harness send` with no arguments names the tab's leader (`<name> leads this tab`): that is the PM. No
-  leader: say so in your own chat and wait for the PM's first line. Send the PM in one message: your agent, model and
-  effort, machine and clone path, that the superpowers skills this file names (brainstorming, writing-plans,
+- **Check-in.** `harness send` with no arguments names the tab's leader (`<name> leads this tab`). No leader: say so in
+  your own chat and wait for the leader's first line. Send the leader one plain message: your agent, model and effort,
+  machine and clone path, that the superpowers skills this file names (brainstorming, writing-plans,
   test-driven-development, dispatching-parallel-agents, verification-before-completion, systematic-debugging) are
   present, on Codex that multi-agent is on (`spawn_agent` is among your tools), and `gh auth status`. Anything missing,
   or a model or effort other than Requires names: name it and the command that fixes it, and take no item until it is
   fixed (only the person reopens a session). Then look for state files (Resuming); with none, wait for an item.
-- A superpowers skill this file names is missing: stop and tell the PM; never run that step from memory.
-- **The PM stands in for the user** everywhere, in this file and in the superpowers skills: the brainstorm's
-  questions, the spec's approval, the plan's questions and go, every stop condition. Send each with `harness send`,
-  wait for the reply when it blocks the next step, and act on it as the user's. With nothing running, end the turn and
-  the reply starts the next (a Codex builder never ends its turn while work runs).
+- A superpowers skill this file names is missing: stop and tell the leader; never run that step from memory.
+- **The leader stands in for the user** everywhere, in this file and in the superpowers skills: the brainstorm's
+  questions, the spec's approval, the plan's questions and go, every stop condition. Post each on the item's issue
+  with its ping, wait for the reply when it blocks the next step, and act on it as the user's. With nothing running, end
+  the turn and the reply's ping starts the next (a Codex builder never ends its turn while work runs).
 - **State file:** `$(git -C <main checkout> rev-parse --git-dir)/team-state.md`, never tracked. Write it in phase 0
-  (the PM's name, the item message, size, branch, base) and update it at each phase line and PM decision (phase,
-  decisions, running labels, PR, any shared turn held, the user's word received).
-- **Messages:** the phase lines, the final report (right after the merge, with its SHA: items waiting on it start on
-  it), and the ones this file names: questions, a go asked for or given back, notices the PM acts on. Short, in the
-  user's language, with a first line that stands alone.
-- **Shared turns:** before a tester whose group runs on GitHub, or one that uses a shared machine or device, ask the PM
-  and wait for the go; give it back when that run ends. A run the tester could not find keeps the turn until a rerun
-  tester finds it or reports it missing. Local testers and the PR's own CI need no go.
+  (the leader's name, the item comment's link, size, branch, base) and update it at each phase line and leader decision
+  (phase, decisions, running labels, PR, any shared turn held, the user's word received; at the end `ready-to-merge`).
+- **Comments to the leader:** the phase lines, the final report (Done), and the ones this
+  file names: questions, a go asked for or given back, notices the leader acts on. Short, with a first line that stands
+  alone, each with its ping.
+- **Shared turns:** before a tester whose group runs on GitHub, or one that uses a shared machine or device, ask the
+  leader and wait for the go; give it back when that run ends. A run the tester could not find keeps the turn until a
+  rerun tester finds it or reports it missing. Local testers and the PR's own CI need no go.
 - **A change of item:** answer "changing" or "merged <SHA>". Stop the agents whose tasks it voids or changes and the
-  testers on the old head, removing their worktrees (their commits not yet cherry-picked are dropped), and hold the
-  merge until the new go. Update the spec, then the plan through a fresh planner whose brief lists the landed tasks and
-  asks for revert tasks for those that no longer fit; send both for a go, and on it commit them on top (never rewrite a
-  pushed commit). Untouched tasks keep running. After the go, phase 3 runs the new tasks, and a branch past phase 3
-  runs phases 4 to 6 again on the new head. A small item's change goes back through the 3 to 5 lines, or steps up. A
-  change that leaves nothing to build: tell the PM, which drops the item; stop as a replaced builder does.
-- **Told to hold:** answer "held" or "merged <SHA>"; start no new task and do not merge; running agents finish and
-  land. Only the PM's next word lifts it.
-- **Replaced:** stay stopped on that item whatever wakes you; only the PM's "resume" restarts it, through Resuming.
+  testers on the old head, removing their worktrees (their commits not yet cherry-picked are dropped), and add no
+  `ready-to-merge` until the new go. Update the spec, then the plan through a fresh planner whose brief lists the landed
+  tasks and asks for revert tasks for those that no longer fit; post both for a go, and on it commit them on top (never
+  rewrite a pushed commit). Untouched tasks keep running. After the go, phase 3 runs the new tasks, and a branch past
+  phase 3 runs phases 4 to 6 again on the new head. A small item's change goes back through the 3 to 5 lines, or steps
+  up. A change that leaves nothing to build: tell the leader, which drops the item; stop as a replaced builder does.
+- **Told to hold:** answer "held", "ready <PR>" or "merged <SHA>"; start no new task and add no `ready-to-merge`;
+  running agents finish and land. Only the leader's next word lifts it.
+- **Replaced:** stay stopped on that item whatever wakes you; only the leader's "resume" restarts it, through Resuming.
   You are free for another item meanwhile, in another worktree.
 - **Resuming** (woken after a usage limit, a stop or a crash, or the user starting you again): read the state file in
-  each item worktree beside the clone (`git -C <clone> worktree list`); an item it shows replaced stays stopped. With
-  one other, tell the PM what you found and go on; with none, check in. A **cut-off** agent is no longer running and
-  never reported, or ended on the usage limit; one still running is left alone.
+  each item worktree beside the clone (`git -C <clone> worktree list`); an item it shows replaced stays stopped, and
+  one it shows `ready-to-merge` only waits for its merge (Done). With one other, tell the leader on its issue what you
+  found and go on; with none, check in. A **cut-off** agent is no longer running and never reported, or ended on the
+  usage limit; one still running is left alone.
   1. A main checkout left mid-rebase, mid-cherry-pick or with a cut-off agent's edits: `git rebase --abort` (or
      `git cherry-pick --abort`), then `git stash push -u -m "team: <label> cut off"` for leftover edits.
   2. Remove each cut-off agent's worktree and start its work again from the head under the same label (it does not
@@ -506,13 +674,16 @@ builder's phase lines go `--fyi`.
   3. A cut-off tester of a GitHub group: ask for the turn again if it was given back or lost. After a stop (its run was
      cancelled), the new tester starts the run afresh; otherwise its brief is that of a run not found (workflow, head
      SHA, first start time), so it finds the old run and starts none.
-  4. Restart the waits (a `gh pr checks --watch`, a run-not-found recheck, a question's resend), and run again each
-     background command whose end you never saw (a test run, an install, a push).
+  4. Restart the waits (a `gh run watch`, a run-not-found recheck, a question's second ping, a machine-gate check;
+     Jobs), and run again each background command whose end you never saw (a test run, an install, a push).
 
 ## Limits
 
-- Push and open the PR only from phase 4, when the testers start (phase 5 with none); merge only in phase 6. Release and
-  deploy only when the user asks.
+- Push and open the PR only from phase 4, when the testers start (phase 5 with none); only the PM merges into `main`,
+  in its batch. Release and deploy only when the user asks.
+- **One GitHub account.** The agents may share one GitHub account and so its limits (about 5,000 REST requests an hour,
+  30 searches a minute): put a message in one comment rather than many small ones, and search only in the scheduled
+  scans.
 - No per-task review. No full suite locally: only the tests of what changed, plus the local gates once per pushed head.
 - On GitHub, run only workflows that test, never one that releases, publishes, deploys or writes outside its own run;
   at most one heavy workflow the team starts at a time, across every builder (the PR's own CI does not count). No
@@ -523,16 +694,20 @@ builder's phase lines go `--fyi`.
 - Subagents at once: Claude Code allows 20 a session; Codex, its configured thread limit. A spawn refused for that limit
   is not retried: that work waits until one ends.
 - Tasks that share a file never run at the same time.
-- **Background shell.** In the PM's session and each main session, every shell command that can take more than about
-  30 seconds runs in the background, even when the next step needs its result: a fetch or push, a build, install or
-  test run, a worktree creation or removal, `make merge-pr`. A foreground command holds every incoming message until it
-  ends. Until it ends, nothing else changes the main checkout. A command that may ask for input gets its
-  non-interactive flag. The foreground is for reads, status checks and sends.
+- **Background shell.** In the PM's and the leader's sessions and each main session, every shell command that can take
+  more than about 30 seconds runs in the background, even when the next step needs its result: a fetch or push, a build,
+  install or test run, a worktree creation or removal, `make merge-pr`. A foreground command holds every incoming
+  message until it ends. Until it ends, nothing else changes the main checkout. A command that may ask for input gets
+  its non-interactive flag. The foreground is for reads, status checks and sends.
+- **Jobs.** Claude Code's CronCreate jobs live only in their session: a session restarted, or back in a new process,
+  recreates every job still due (each role's Restarted, Back in a new process and Resuming). A recurring job ends 30
+  days after it is made, and its last run says so: the user's standing word is to create it again then, the same. A
+  job may run late, a recurring one by up to half its period (at most 30 minutes): no step counts on a job's minute.
 - **Waiting.** Never `sleep` in the foreground or in a loop (the watcher and a Codex builder's timer excepted). Wait
   for an event with a background command that ends when it does (`gh run watch`, `gh pr checks --watch`) or with the
   message itself; wait for a time with a timed check (Team). A GitHub run a tester could not find gets a fresh tester
   for that group (`P<phase> e2e-rerun#n <group>`), its brief naming the workflow, the head SHA and the first tester's
-  start time. Still missing after that: a blocker for the PM.
+  start time. Still missing after that: a blocker for the leader.
 - **Machine gate**, checked by each builder on its own machine before starting tasks or testers: at least a tenth of
   memory free (`memory_pressure | tail -1` on macOS; `MemAvailable` against `MemTotal` in `/proc/meminfo` on Linux;
   the system's equivalent elsewhere). CPU load never gates. Gate shut: start nothing new, and check again when a task
@@ -546,6 +721,7 @@ A builder's subagent reads only its own role section and these rules for every r
   checkout, so run every command there (`git -C <path>`, or `cd <path> && …` in one command) and edit files under it.
 - Follow [AGENTS.md](../AGENTS.md), the AGENTS.md of each component you change, and the other rules this file links.
 - Never push, open a PR, merge or release.
+- Every commit carries the `Harness-Agent` trailer of the builder identity in your brief (Identity on GitHub).
 - A superpowers skill you are told to use is missing: stop and report it; never do that step from memory. Load a skill
   only the way your agent loads skills; never search the disk for a skill's file or print one.
 - Search inside your worktree and your scratchpad only, never from the disk's root or a home folder. Never read a
