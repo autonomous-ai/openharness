@@ -1790,6 +1790,24 @@ static void pod_model_test_talked_replaces_and_counts(void) {
     CHECK(M.talked_count == 1 && strlen(M.talked[0].name) == sizeof bad.name - 1);
 }
 
+// A field that fills its size with no NUL: a name or an engine is cut on a whole character (é split at the end goes
+// whole), an app is "" (a cut app id names another app), and an id drops its row (a cut id names another agent).
+static void pod_model_test_talked_unterminated_fields(void) {
+    pod_model_reset(&M);
+    pod_talked_t rows[3] = {talked_row(0), talked_row(1), talked_row(2)};
+    memset(rows[0].name, 'x', sizeof rows[0].name);
+    memcpy(rows[0].name + sizeof rows[0].name - 2, "\xC3\xA9", 2);   // é in the last two bytes: forcing a NUL splits it
+    memset(rows[0].engine, 'e', sizeof rows[0].engine);
+    memcpy(rows[0].engine + sizeof rows[0].engine - 2, "\xC3\xA9", 2);
+    memset(rows[0].app, 'p', sizeof rows[0].app);
+    memset(rows[1].id, 'i', sizeof rows[1].id);
+    pod_model_talked(&M, rows, 3);
+    CHECK(M.talked_count == 2 && !strcmp(M.talked[0].id, "id0") && !strcmp(M.talked[1].id, "id2"));
+    CHECK(strlen(M.talked[0].name) == sizeof rows[0].name - 2 && M.talked[0].name[0] == 'x');
+    CHECK(strlen(M.talked[0].engine) == sizeof rows[0].engine - 2 && M.talked[0].app[0] == 0);
+    CHECK(M.talked[2].id[0] == 0);
+}
+
 static uint32_t rnd_fixed(void) { return 0xC0FFEEu; }
 
 static void pod_model_test_rand_uses_the_seam(void) {
@@ -1915,6 +1933,7 @@ int main(void) {
     pod_model_test_tab_names();
     pod_model_test_mode_change_bumps_revision();
     pod_model_test_talked_replaces_and_counts();
+    pod_model_test_talked_unterminated_fields();
     pod_model_test_rand_uses_the_seam();
     pod_model_test_app_name_from_the_apps_list();
     pod_model_test_calm_pick_without_wall_never_standby();
