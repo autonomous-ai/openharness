@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Golden hashes of every Pets screen pod_render draws (dev tool for refactors that must not change a pixel).
+# Golden hashes of every Pets and Inbox-mode screen pod_render draws (dev tool for refactors that must not change a pixel).
 #   test/golden.sh           writes the baseline: test/golden.txt, or test/golden-liberation.txt when PRO_FONT is Liberation
 #   test/golden.sh --check   compares a fresh render with that baseline: exit 0 match, 1 differs, 2 no baseline
 #   --skin pets              accepted and ignored (Pets is the only interface)

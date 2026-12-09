@@ -41,7 +41,7 @@ CONSOLE = [('ph_sb_48', 'Inter-SemiBold.ttf', 48), ('ph_sb_34', 'Inter-SemiBold.
            ('ph_sb_32', 'Inter-SemiBold.ttf', 32), ('ph_rg_36', 'Inter-Regular.ttf', 36),
            ('ph_mono_22', 'JetBrainsMono-Medium.ttf', 22),
            ('ph_rg_28', 'Inter-Regular.ttf', 28),   # the notice toast's message
-           # Home's agent count on a cover card: digits only, 230 px (the cover cards' numerals); SemiBold plus a stroke stands in for the mockup's ExtraBold
+           # Home's agent count on a cover card and StandBy's time: digits and ":" only, 230 px (the cover cards' numerals); SemiBold plus a stroke stands in for the mockup's ExtraBold
            ('ph_num_230', 'Inter-SemiBold.ttf', 230),
            # The round dial's wordmark, larger: Home with no tabs draws "Harness"; the Update ring its percent (Inter Bold 84, only those glyphs)
            ('ph_bd_84', 'Inter-Bold.ttf', 84),

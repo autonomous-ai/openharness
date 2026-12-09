@@ -286,8 +286,8 @@ class CommittedTests(unittest.TestCase):
     def test_budget(self):
         total = sum(int(n) * 3 for n in re.findall(r"static const uint16_t a_\w+_px\[(\d+)\]", self.c))
         print("app icon bytes (px + alpha):", total)
-        # Raised 400 → 600 KB in #4962 for v7's 60, 26 and 24 px icons in the Inbox mode: 16 apps at five sizes come to
-        # about 575 KB, the three Inbox sizes about 233 KB of it. Later growth asks again.
+        # Raised 400 → 600 KB in #4962 for v7's 60, 26 and 24 px icons in the Inbox mode: 16 apps at five sizes and Harness
+        # at the Inbox's four come to about 595 KB, the 60, 26 and 24 px icons about 247 KB of it. Later growth asks again.
         self.assertLessEqual(total, 600_000)
 
     def test_lookup(self):

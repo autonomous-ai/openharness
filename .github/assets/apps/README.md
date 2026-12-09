@@ -9,8 +9,8 @@ comes out.
 `harness.png` is the exception: Harness's own app icon, first-party, from this repository. It is baked at the Inbox
 mode's sizes only (60, 44, 26 and 24 px), never at the Pets card's 72 px nor for the Harness Max.
 
-`devices/harness-pro/firmware/scripts/gen_app_icons.py` bakes them into the firmware at 72 and 44 px and measures each
-card's colour from them. Each file is named by its app id in `cli/src/cable/hosts/hostDetect.ts`; `codex.png` is the
+`devices/harness-pro/firmware/scripts/gen_app_icons.py` bakes them into the firmware at 72, 60, 44, 26 and 24 px
+(`harness.png` at the Inbox mode's four only) and measures each card's colour from them. Each file is named by its app id in `cli/src/cable/hosts/hostDetect.ts`; `codex.png` is the
 ChatGPT app's icon. `gen_app_icons.py --max` bakes them for the Harness Max too, as its 104 px set in
 `devices/harness-max/firmware/main/app/max_app_icons.{c,h}`.
 
