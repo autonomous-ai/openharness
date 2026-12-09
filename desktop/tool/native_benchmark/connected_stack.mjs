@@ -178,10 +178,10 @@ try {
   while (Date.now() < deadline) {
     assert(!shuttingDown, 'Fixture stopped during startup')
     assert(daemon.exitCode === null && daemon.signalCode === null, 'Fixture daemon exited during startup')
-    try {
-      status = await daemonStatus()
-      if (status.discoveryReady === true) break
-    } catch {}
+    // No socket yet, or no answer, is a daemon still starting.
+    try { status = await daemonStatus() } catch { status = undefined }
+    assert(status?.credentialRequired !== true, `The private daemon gave only its public status over ${daemonSocket}`)
+    if (status?.discoveryReady === true) break
     await delay(200)
   }
   assert(status?.discoveryReady === true && status.machineId === machineId, 'Private daemon did not become ready with its own identity')

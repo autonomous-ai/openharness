@@ -8,6 +8,8 @@ import 'package:harness/terminal/terminal_binary.dart';
 import 'package:harness/terminal/terminal_session.dart';
 import 'package:harness/ws/ws_conn.dart';
 
+import 'support/daemon_e2e_transport.dart';
+
 /// Run through scripts/test-terminal-local-e2e.sh. The fixture owns every
 /// service, identity, container and tmux session and cleans them up on stdin EOF.
 void main() {
@@ -103,6 +105,17 @@ void main() {
         );
       },
       transportKind: WsTransportKind.localPlaintext,
+      // The daemon answers no credential-less client on its port (#4997), so
+      // the local route dials its socket. Built on every connect, so a
+      // reconnect after /restart checks the socket again. The remote route
+      // dials the fixture's own bridge.
+      localTransport: route == 'local'
+          ? e2eDaemonTransport(
+              port: config['localPort'] as int,
+              socketPath: config['daemonSocket'] as String?,
+              noSocket: 'the fixture names no daemon socket (needs #4989)',
+            )
+          : null,
       localWsUri: Uri.parse(
         route == 'local'
             ? 'ws://127.0.0.1:${config['localPort']}/api/local-ws'
