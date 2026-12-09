@@ -19,6 +19,8 @@ void pod_ui_init(pod_ui_t *u)
 
 static const pod_frame_t *top(const pod_ui_t *u);
 static bool toast_fits(const pod_ui_t *u);
+// The Inbox mode (the Needs mode): ph_render draws its screens by the model's mode, so the glue reads the same.
+static bool needs_mode(const pod_ui_t *u) { return u->model.mode == POD_MODE_NEEDS; }
 
 void pod_ui_render(pod_ui_t *u, ht_scene_t *scene, uint32_t now_ms)
 {
@@ -900,7 +902,9 @@ static uint32_t needs_edge(const pod_ui_t *u, uint32_t now_ms, uint32_t edge);
 static uint32_t edge_ms(const pod_ui_t *u, uint32_t now_ms)
 {
     uint32_t edge;
-    if (u->nav.card.up || pod_ui_pet_on_screen(u)) {   // the card screen covers the stack: it wakes for what it draws
+    // The card screen covers the stack: it wakes for what it draws, as every Inbox mode screen does (its calm scene, a Talk list,
+    // listening, a page)
+    if (needs_mode(u) || u->nav.card.up || pod_ui_pet_on_screen(u)) {
         edge = pod_view_next_ms(&u->nav, &u->model, now_ms);   // the views clamp it to their working agent's clock (pod_agent_timer_ms): no timer redraws unchanged
     }
     else if (u->model.linked && top(u) && top(u)->view == POD_V_INBOX) edge = pod_view_next_ms(&u->nav, &u->model, now_ms);   // Notices: only when an age text turns over
