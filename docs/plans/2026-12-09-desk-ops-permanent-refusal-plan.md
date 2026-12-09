@@ -246,6 +246,9 @@ is forgotten and a person repeating it is tried again (the leader's decision B, 
       `refused ops full (50), oldest forgotten` line appears exactly once. The read put `Hardware` back, so a rename to
       `hold` is sent, then a rename to `n1` is too (the leader's decision B, 2026-12-10).
     - (c) `a tab closed in a refused write, reopened by the read and closed again is sent`.
+    - (d) `a refused rename the read cannot undo is not sent again when a read answers while a write is out`: the
+      read's apply queues the rename again behind the write that is out; the apply after that write's answer still
+      remembers it, since `_deskApply` diffs the screen against the desk's own tabs, not with the pending ops laid over.
 - [ ] **Step 2: Run** `cd desktop && flutter test --no-pub test/desk_write_test.dart test/desk_refusal_test.dart`.
   Expected: FAIL; `desk_write_test.dart` does not compile (`rememberRefused`); in `desk_refusal_test.dart`, (a) finds
   the rename sent again on each read and (b) finds no line.

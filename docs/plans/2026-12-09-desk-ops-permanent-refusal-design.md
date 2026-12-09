@@ -144,7 +144,7 @@ Red first, at the layer where the behavior lives.
   dropped, `desk()` is read, a later edit is written, the notice fires once for two refusals within a minute. A 409
   and a 503 are still retried. 250 queued ops go as a write of 200, then 50. Ops whose JSON passes the route's body bound
   together go in two writes, each under it (the test passes a small bound in, so it builds no 2 MiB queue). A refused rename the resync leaves on screen is not sent again; a second, different
-  rename is. A tab closed in a refused write, reopened by the resync and closed again is sent. The 51st refused op forgets the first, with its log line. A refused seed of 25 tabs: every tab stays on
+  rename is. That rename is not sent again when a resync answers while another write is out. A tab closed in a refused write, reopened by the resync and closed again is sent. The 51st refused op forgets the first, with its log line. A refused seed of 25 tabs: every tab stays on
   screen with its name and panes, nothing about them is sent again, and a later edit to another tab syncs.
 - Desktop Flutter click-through: a person renames a tab, the fake desk refuses the write with 400; the snackbar
   `A tab change did not sync.` shows, the tab's name is back to the desk's, and a second rename goes through.

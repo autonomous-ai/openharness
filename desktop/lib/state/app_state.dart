@@ -20463,9 +20463,11 @@ class AppNotifier extends ChangeNotifier {
     // One it undid is not: forgotten, the same change made again by hand (a
     // tab closed again, the same name again) is sent and tried again (the
     // leader's decision B, 2026-12-10). A failed read applies nothing and
-    // forgets nothing.
+    // forgets nothing. Diffed against the desk's own tabs, not [target]: a
+    // refused op queued again while a write was out is still pending, and
+    // laid over the document it would look written and be forgotten.
     if (_desk.refused.isNotEmpty) {
-      _desk.keepRefused(deskDiff(target, _deskWriteProjection()));
+      _desk.keepRefused(deskDiff(doc.tabs, _deskWriteProjection()));
     }
   }
 
