@@ -8,7 +8,7 @@ import type { RegisteredSession } from '../lib/registry.js'
 import { setAgentSettingsForTest, signedOutForTest } from '../testing/agentSettings.js'
 import { fakeCore } from '../testing/fakeCore.js'
 import { FILE_IN_FLIGHT, FILE_REASONS } from './files.js'
-import { deliveryKey } from './mailbox.js'
+import { deliveryKey, MAX_BACKOFF_MS } from './mailbox.js'
 import { CHUNK_BYTES, type DeliveryStatus, LIMITS, type Message, MessageError } from './model.js'
 import { type MessagesLine, NotSentError, RefusedError, type Rpc, type RpcTarget } from './rpc.js'
 import { type AgentMessages, REMOTE_STATUS_MS, startAgentMessages, TICK_MS } from './service.js'
@@ -64,6 +64,16 @@ function recorded(ids: string[], waiting: string[] = []): void {
     if (waiting.includes(id)) store.state.local.push({ key: deliveryKey(id, 'api'), messageId: id, agentId: 'api', pane: '%2', state: 'queued', tries: 0, nextTryAt: Date.now(), at: Date.now() })
   }
   store.save()
+}
+/** What a release without files leaves of `state.json` after its load and first save (store.spec.ts has the same): only
+ *  the keys it knows, and each history message without `file`. */
+function savedByReleaseWithoutFiles(stateDir: string): void {
+  const path = join(stateDir, 'state.json')
+  const state = JSON.parse(readFileSync(path, 'utf8')) as { history: Array<{ message: Message; statuses: unknown[] }>; local: unknown; outbox: unknown; noted: unknown; notes: unknown }
+  writeFileSync(path, JSON.stringify({
+    history: state.history.map(({ message: { file: _file, ...known }, statuses }) => ({ message: known, statuses })),
+    local: state.local, outbox: state.outbox, noted: state.noted, notes: state.notes,
+  }))
 }
 /** The time a person reads in a refusal: this computer's clock, hours and minutes. */
 const clock = (at: number): string => { const d = new Date(at); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` }
@@ -181,6 +191,27 @@ describe('a file sent with a message', () => {
     // Its sender reads its own words, with no path of this machine's received folder.
     const sent = (await t.ask({ action: 'send', pane: '%1' })).recent as Array<Record<string, unknown>>
     expect(sent).toEqual([expect.objectContaining({ id, to: ['api'], text: 'the build' })])
+  })
+
+  it('leaves a release without files nothing of a file message still waiting here, and delivers it with its file once upgraded', async () => {
+    // Call 8: the message and its file go together, old releases included.
+    const t = setup()
+    const reply = await sendFile(t, '%1', 'api', randomBytes(MiB))
+    const id = reply.id as string
+    // Working, api takes it at its next tool call: it waits.
+    t.deliveryEvent({ deliveryId: t.delivered[0][2], sessionId: 'api', state: 'rejected', reason: 'team_waiting_idle' })
+    t.service.stop()
+    // An older release reads `state.json` alone: no delivery of it to type, and no message `harness send` alone lists.
+    const state = JSON.parse(readFileSync(join(t.stateDir, 'state.json'), 'utf8')) as { history: unknown[]; local: unknown[] }
+    expect(state.local).toEqual([])
+    expect(state.history).toEqual([])
+    savedByReleaseWithoutFiles(t.stateDir)
+    const upgraded = setup()
+    upgraded.service.start()
+    await vi.advanceTimersByTimeAsync(MAX_BACKOFF_MS)
+    expect(upgraded.delivered.map(([agentId]) => agentId)).toEqual(['api'])
+    expect(upgraded.delivered[0][1].endsWith(`\nthe build\nFile: ${join(t.receivedDir, id, 'build.zip')} (1.0 MB)`)).toBe(true)
+    upgraded.service.stop()
   })
 
   it('opens no transfer for a file it would refuse to send', async () => {
@@ -805,16 +836,6 @@ describe('a file pushed to another machine of this account', () => {
   const fileOutbox = (p: Pair) => new MessageStore(p.m1.stateDir).state.fileOutbox
   const received = (p: Pair, id: unknown): string => join(p.m2.receivedDir, String(id), 'build.zip')
   const handedLines = (): string[] => logged.filter((line) => line.startsWith('[agent-files] handed over'))
-  /** What a release without files leaves of `state.json` after its load and first save (store.spec.ts has the same): only
-   *  the keys it knows, and each history message without `file`. */
-  const savedByReleaseWithoutFiles = (stateDir: string): void => {
-    const path = join(stateDir, 'state.json')
-    const state = JSON.parse(readFileSync(path, 'utf8')) as { history: Array<{ message: Message; statuses: unknown[] }>; local: unknown; outbox: unknown; noted: unknown; notes: unknown }
-    writeFileSync(path, JSON.stringify({
-      history: state.history.map(({ message: { file: _file, ...known }, statuses }) => ({ message: known, statuses })),
-      local: state.local, outbox: state.outbox, noted: state.noted, notes: state.notes,
-    }))
-  }
 
   it('pushes the file, and its message reaches the pane there only once the file is whole and checked', async () => {
     const p = pair()
