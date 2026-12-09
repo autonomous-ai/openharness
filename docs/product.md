@@ -4,7 +4,7 @@ What we never do and do not build, for the people who decide the work. Moved out
 every agent working in this repository reads only the rules it works by.
 
 Harness runs the labs' real coding agents (Claude Code, Codex, OpenCode and the rest) side by side, on every machine a
-person links, under each person's own login.
+person links. An agent runs under its owner's login, and a person the owner shares it with for writing types into it.
 
 Your computers: an agent runs on its own person's computers; their files, secrets and accounts are never exposed; they
 see what it did.
