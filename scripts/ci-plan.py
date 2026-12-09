@@ -403,8 +403,9 @@ DEPENDS = {
                    "docs/research/2026-09-30-memory-extraction-cases.json"),
     # Its generators write (and its checks may compare) these outputs.
     # daemons/e2e/client.mjs and its test load their packages from cli/ (a path built from parts); daemons-checks
-    # installs them, and client.mjs loads cli/src/testing/localDaemon.ts with tsx (#4996).
-    "daemons": ("backend/src/lib/daemonRoster.g.ts", "cli/package.json", "cli/src/", "companions/src/companion/",
+    # installs them with npm ci in cli/, which reads its package files and any cli/.npmrc, and client.mjs loads
+    # cli/src/testing/localDaemon.ts with tsx (#4996): all of cli/, as for the companions and pty, which install there.
+    "daemons": ("backend/src/lib/daemonRoster.g.ts", "cli/", "companions/src/companion/",
                 "desktop/assets/daemon-art/", "desktop/lib/daemons/illustrated_alignment.g.dart",
                 "desktop/lib/daemons/plates.g.dart",
                 "desktop/lib/daemons/roster.g.dart", "mobile/lib/daemons/plates.g.dart", "mobile/lib/daemons/roster.g.dart"),
@@ -500,8 +501,22 @@ PR_READS = {
                    "docs/research/2026-09-30-memory-extraction-cases.json"),
     # Its generators write (and its checks may compare) these outputs.
     # daemons/e2e/client.mjs and its test load their packages from cli/ (a path built from parts); daemons-checks
-    # installs them, and client.mjs loads cli/src/testing/localDaemon.ts with tsx (#4996).
+    # installs them, and client.mjs loads cli/src/testing/localDaemon.ts with tsx (#4996): the cli/src/ files here are
+    # the helper and every file it loads. test_ci_plan's test_every_file_the_daemon_helper_loads_selects_daemons
+    # follows its imports and fails on one missing here, or on one listed it no longer loads.
     "daemons": ("backend/src/lib/daemonRoster.g.ts", "cli/package-lock.json", "cli/package.json",
+                "cli/src/config/env.ts", "cli/src/config/envFields.ts", "cli/src/config/harnessHome.ts",
+                "cli/src/config/loadEnv.ts", "cli/src/config/terminalConfig.ts", "cli/src/config/testIsolation.ts",
+                "cli/src/engines/kit/pane.ts", "cli/src/engines/openclaw/contract.ts", "cli/src/lib/authSession.ts",
+                "cli/src/lib/computerIdentity.ts", "cli/src/lib/daemonRecord.ts", "cli/src/lib/daemonState.ts",
+                "cli/src/lib/deleteSecretFile.ts", "cli/src/lib/hookAuth.ts", "cli/src/lib/localCredential.ts",
+                "cli/src/lib/localSocket.ts", "cli/src/lib/localTransport.ts", "cli/src/lib/log.ts",
+                "cli/src/lib/offThreadExec.ts", "cli/src/lib/ownProcess.ts", "cli/src/lib/patientExec.ts",
+                "cli/src/lib/processProof.ts", "cli/src/lib/ptyHost/client.ts", "cli/src/lib/ptyHost/instance.ts",
+                "cli/src/lib/ptyHost/launch.ts", "cli/src/lib/ptyHost/protocol.ts", "cli/src/lib/removePath.ts",
+                "cli/src/lib/secureState.ts", "cli/src/lib/terminalEnvironment.ts", "cli/src/lib/unreachable.ts",
+                "cli/src/lib/windows/daemonPipe.ts", "cli/src/lib/windows/pipeAuth.ts",
+                "cli/src/lib/windows/pipeClient.ts", "cli/src/lib/windows/processTable.ts",
                 "cli/src/testing/localDaemon.ts", "cli/src/testing/socketPathRoom.ts",
                 "companions/src/companion/plates/", "companions/src/companion/roster.g.ts", "desktop/assets/daemon-art/",
                 "desktop/lib/daemons/illustrated_alignment.g.dart", "desktop/lib/daemons/plates.g.dart",
