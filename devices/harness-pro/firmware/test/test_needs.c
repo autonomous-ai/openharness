@@ -4,8 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-_Static_assert(sizeof(ht_need_t) <= 400, "one row");
-_Static_assert(sizeof(ht_needs_t) < 4096, "every row and the screen");
+_Static_assert(sizeof(ht_need_t) <= 412, "one row");   // needs.h holds ht_needs_t under 4,096 B
 _Static_assert(sizeof(ht_need_texts_t) <= 2400, "the two whole texts and their lines");
 
 static ht_needs_t n;
@@ -93,6 +92,21 @@ static void rows_as_sent(void)
 
     assert(!ht_needs_replace(&n, NULL, 0, 0, 14000));
     assert(!n.count && !n.total && !ht_needs_page(&n) && !ht_needs_due(&n, &quiet, false, 20000));
+}
+// A row's app, its age and when it came are the frame's, each time it comes (the Inbox mode's Needs you rows, B3).
+static void needs_row_keeps_age_and_app(void)
+{
+    ht_needs_forget(&n);
+    ht_need_t r[2] = {row("c1", "agent-1", false), row("c2", "agent-2", false)};
+    snprintf(r[0].app, sizeof r[0].app, "github");
+    r[0].age_s = 42; r[0].got_ms = 10000;
+    r[1].age_s = 86400; r[1].got_ms = 10000;
+    assert(!ht_needs_replace(&n, r, 2, 2, 10000));
+    assert(!strcmp(n.row[0].app, "github") && n.row[0].age_s == 42 && n.row[0].got_ms == 10000);
+    assert(!strcmp(n.row[1].app, "") && n.row[1].age_s == 86400 && n.row[1].got_ms == 10000);
+    r[0].age_s = 50; r[0].got_ms = 18000; r[0].app[0] = 0;
+    assert(!ht_needs_replace(&n, r, 2, 2, 18000));
+    assert(!strcmp(n.row[0].app, "") && n.row[0].age_s == 50 && n.row[0].got_ms == 18000);
 }
 static void sizes(void)
 {
@@ -926,6 +940,7 @@ static void anything(void)
 int main(void)
 {
     rows_as_sent();
+    needs_row_keeps_age_and_app();
     sizes();
     states();
     due_guards();

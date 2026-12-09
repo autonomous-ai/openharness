@@ -16,6 +16,7 @@
 #include "cJSON.h"
 #include "cable_features.h"
 #include "cable_frame.h"
+#include "cable_json_guard.h"
 #include "cable_link.h"
 #include "esp_app_desc.h"
 #include "esp_log.h"
@@ -390,8 +391,8 @@ static char *needs_worst_frame(void)
         char *engine = repeat(NEEDS_ELL, 3), *text = repeat(NEEDS_ELL, 79), *where = repeat(NEEDS_ELL, 7);
         fprintf(f, "%s{\"id\":\"%sr%dx\",\"agentId\":\"%sab\",\"name\":\"%s\",\"machine\":\"%s\",\"engine\":\"%sab\","
                    "\"text\":\"%sab\",\"where\":\"%sab\",\"ageS\":86400,\"kind\":\"card\",\"act\":\"vc\",\"ring\":true,"
-                   "\"take\":true,\"once\":999999999999}",
-                i ? "," : "", id, i, agent, name, name, engine, text, where);
+                   "\"take\":true,\"once\":999999999999,\"app\":\"app-%011d\"}",
+                i ? "," : "", id, i, agent, name, name, engine, text, where, i);
         free(id); free(agent); free(name); free(engine); free(text); free(where);
     }
     fputs("]}", f);
@@ -2283,10 +2284,12 @@ static void welcome_needs_on(void)
 }
 
 // A row's keys, a good value for each, and the row with one of them replaced (key -1: none; value NULL: left out).
-static const char *const need_keys[] = {"id", "agentId", "name", "machine", "engine", "text", "where", "ageS", "kind", "act"};
+static const char *const need_keys[] = {"id", "agentId", "name", "machine", "engine", "text", "where", "ageS", "kind", "act",
+                                        "app"};
 static const char *const need_good[] = {"\"ok\"", "\"a1\"", "\"Alpha\"", "\"Mac\"", "\"claude\"", "\"Ship it?\"", "\"\"", "5",
-                                        "\"card\"", "\"v\""};
-enum { NEED_ID, NEED_AGENT, NEED_NAME, NEED_MACHINE, NEED_ENGINE, NEED_TEXT, NEED_WHERE, NEED_AGE, NEED_KIND, NEED_ACT };
+                                        "\"card\"", "\"v\"", NULL};
+enum { NEED_ID, NEED_AGENT, NEED_NAME, NEED_MACHINE, NEED_ENGINE, NEED_TEXT, NEED_WHERE, NEED_AGE, NEED_KIND, NEED_ACT,
+       NEED_APP };
 static char *need_row(int key, const char *value)
 {
     char *s = NULL;
@@ -2395,7 +2398,107 @@ static void needs_worst_case(void)
         const ht_need_t *r = &rec_needs[i];
         CHECK(strlen(r->id) == 15 && strlen(r->agent) == 47 && strlen(r->name) == 39 && strlen(r->engine) == 11);
         CHECK(strlen(r->text) == 239 && strlen(r->where) == 23 && utf8_ok(r->text) && r->ring && r->take);
+        CHECK(strlen(r->app) == 15 && r->age_s == 86400);
     }
+}
+
+// A row keeps the daemon's `ageS` and when it came, so the screen counts the age on from there (B3).
+static void needs_row_keeps_age_and_receipt(void)
+{
+    feed(NEEDS_WELCOME);
+    char *a = need_row(NEED_AGE, "0"), *b = need_row(NEED_AGE, "86400"), *c = need_row(NEED_AGE, "42");
+    now_us += 1234567;   // forward only: the clock never runs back
+    const uint32_t at_ms = (uint32_t)(now_us / 1000);
+    reset();
+    feedf("{\"t\":\"needs\",\"total\":3,\"items\":[%s,%s,%s]}", a, b, c);
+    CHECK(nev == 1 && evs[0].n1 == 3);
+    CHECK(rec_needs[0].age_s == 0 && rec_needs[1].age_s == 86400 && rec_needs[2].age_s == 42);
+    for (int i = 0; i < 3; i++) CHECK(at_ms > 0 && rec_needs[i].got_ms == at_ms);
+    free(a); free(b); free(c);
+}
+
+// `app` is optional (D15): a row keeps it; without it, not a string or 16 B and more, the row is kept with "".
+static void needs_row_app_optional(void)
+{
+    feed(NEEDS_WELCOME);
+    char *app16 = quoted("p", 16), *app15 = quoted("p", 15);
+    char *with = need_row(NEED_APP, "\"github\""), *without = need_row(-1, NULL), *num = need_row(NEED_APP, "7");
+    char *longer = need_row(NEED_APP, app16), *limit = need_row(NEED_APP, app15);
+    reset();
+    feedf("{\"t\":\"needs\",\"total\":5,\"items\":[%s,%s,%s,%s,%s]}", with, without, num, longer, limit);
+    CHECK(nev == 1 && evs[0].n1 == 5);
+    CHECK(!strcmp(rec_needs[0].app, "github") && !strcmp(rec_needs[1].app, "") && !strcmp(rec_needs[2].app, ""));
+    CHECK(!strcmp(rec_needs[3].app, "") && strlen(rec_needs[4].app) == 15);
+    for (int i = 0; i < 5; i++) CHECK(!strcmp(rec_needs[i].id, "ok"));
+    free(app16); free(app15); free(with); free(without); free(num); free(longer); free(limit);
+}
+
+// The guard's refusal line (`frame refused by the guard: <recents|clock|other> · <reason> · <n> B`) since log_clear:
+// the last one, NULL with none.
+static const char *guard_line(void)
+{
+    CHECK(log_count <= LOG_LINES);
+    const char *last = NULL;
+    for (int i = 0; i < log_count; i++)
+        if (!strncmp(log_ring[i], "frame refused by the guard: ", 28)) last = log_ring[i];
+    return last;
+}
+// The frame's type and the guard's reason, never what the frame says: a name or an id in it is not in the line.
+static void guard_refusal_names_recents_and_tokens(void)
+{
+    char *zeros = repeat("0,", 599), *deep = repeat("[", 40), *line = NULL, *recents = NULL;
+    CHECK(asprintf(&recents, "{\"t\":\"recents\",\"items\":[%s0]}", zeros) > 0);   // 600 numbers: over 512 tokens
+    log_clear();
+    feed(recents);
+    CHECK(asprintf(&line, "frame refused by the guard: recents \u00b7 tokens \u00b7 %zu B", strlen(recents)) > 0);
+    CHECK(guard_line() && !strcmp(guard_line(), line));
+    free(line); free(recents);
+
+    const struct { const char *frame, *want; } cases[] = {
+        {"{\"t\":\"clock\",\"v\":%s", "clock \u00b7 depth"},
+        {"{\"t\":\"agent\",\"id\":\"secret-id\",\"name\":\"Secret Name\",\"v\":%s", "other \u00b7 depth"},
+        {"{\"name\":\"Secret Name\",\"t\":\"recents\",\"v\":%s", "other \u00b7 depth"},   // `t` not first: not peeked
+        {"{\"t\":\"recentsX\",\"v\":%s", "other \u00b7 depth"},
+        {"[\"Secret Name\"]%.0s", "other \u00b7 start"},
+        {"{\"t\":\"clock\"%.0s", "clock \u00b7 unfinished"},
+        {"{\"t\":\"clock\"}}%.0s", "clock \u00b7 trailing"},
+        {"{\"t\":\"clock\",\"v\":[}%.0s", "clock \u00b7 bracket"},
+        {"{\"t\":\"clock\",\"v\":\"a\tb\"}%.0s", "clock \u00b7 control"},
+    };
+    for (unsigned i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        char *frame = NULL;
+        CHECK(asprintf(&frame, cases[i].frame, deep) > 0);
+        log_clear();
+        feed(frame);
+        CHECK(asprintf(&line, "frame refused by the guard: %s \u00b7 %zu B", cases[i].want, strlen(frame)) > 0);
+        const char *got = guard_line();
+        CHECK(got && !strcmp(got, line));
+        CHECK(got && !strstr(got, "ecret") && !strstr(got, "agent") && !strstr(got, "Name"));
+        free(line); free(frame);
+    }
+    // Too big to look at: size, and its type still peeked.
+    char *big = malloc(CABLE_JSON_MAX);
+    memset(big, ' ', CABLE_JSON_MAX);
+    memcpy(big, "{\"t\":\"recents\"}", 16);
+    log_clear();
+    pro_cable_on_frame(CABLE_FRAME_VERSION, CABLE_TYPE_JSON, (const uint8_t *)big, CABLE_JSON_MAX, NULL);
+    CHECK(asprintf(&line, "frame refused by the guard: recents \u00b7 size \u00b7 %d B", (int)CABLE_JSON_MAX) > 0);
+    CHECK(guard_line() && !strcmp(guard_line(), line));
+    free(line); free(big); free(zeros); free(deep);
+}
+
+// A refused `recents` frame reaches no handler and is counted as bad: whatever the Pro holds stays as it was.
+static void guard_refusal_keeps_the_last_recents(void)
+{
+    feed(NEEDS_WELCOME);
+    char *zeros = repeat("0,", 599);
+    uint32_t b0, b1, u0, u1;
+    pro_cable_counters(&b0, &u0);
+    reset();
+    feedf("{\"t\":\"recents\",\"items\":[%s0]}", zeros);
+    pro_cable_counters(&b1, &u1);
+    CHECK(nev == 0 && nsent == 0 && b1 == b0 + 1 && u1 == u0);
+    free(zeros);
 }
 
 static void needs_text_in(void)
@@ -2648,6 +2751,10 @@ int main(void)
     welcome_needs_on();
     needs_rows();
     needs_worst_case();
+    needs_row_keeps_age_and_receipt();
+    needs_row_app_optional();
+    guard_refusal_names_recents_and_tokens();
+    guard_refusal_keeps_the_last_recents();
     needs_text_in();
     clarify_result_in();
     sends_needs();
