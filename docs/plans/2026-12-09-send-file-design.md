@@ -99,7 +99,11 @@ The leader's answers to the planner's questions (7547709785):
 16. **A downgraded sender never sends a file message's text alone:** the outbox entries of file messages are kept in
     a file of their own beside the state file (`file-outbox.json`), which older versions never read or rewrite: an
     older release rewrites `state.json` with only the keys it knows, so a list inside it would be erased. After a
-    downgrade they are simply not sent; after an upgrade they go on, or `FILE_EXPIRED` ends them at 7 days. A test covers it.
+    downgrade they are simply not sent; after an upgrade they go on, or `FILE_EXPIRED` ends them at 7 days. The same
+    holds for a file message whose delivery to an agent of this machine still waits (received, or sent here): that
+    delivery stays in `state.json`, whose messages an older release saves without `file`, so its file header is kept
+    apart too (`file-headers.json`, only while the delivery waits) and given back after an upgrade, which delivers it
+    with its file. An older release running meanwhile delivers it as text alone. Tests cover both.
 
 Call 9's files whose message never came were added in phase 3, after a security finding: another account's harness
 could send whole files and never their messages, and hold the received folder full for 7 days.
@@ -268,7 +272,9 @@ Reviewed revision: this spec. Each line: answered / N/A because …
    sends a file. Readers of the message (`history`, `rendered()`, Desktop, the mailbox) were searched: each takes the
    new field or ignores it.
 6. Migration and rollback: no migration. A rollback leaves received folders and spool copies on disk, which the old
-   release never reads; the next release's sweep deletes them.
+   release never reads; the next release's sweep deletes them. It also leaves `file-outbox.json` and
+   `file-headers.json`, the hand-overs and the file headers of deliveries still waiting here, which the next release
+   takes up (call 16).
 7. Audience: the file goes only to the recipients' machines, sealed end to end; the backend relays ciphertext. Copies:
    the sender's spool (0700), the receiver's folder (0700/0600), the agent's terminal once it opens the file (its own
    choice). Logs carry sizes, counts and codes only.

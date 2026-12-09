@@ -337,6 +337,8 @@ another account's through a shared tab.
 - **Hand-overs.** A file message's hand-overs are kept in `file-outbox.json` beside `state.json`, never in the outbox
   a release without files reads: an older release rewrites `state.json` with only the keys it knows, and would send
   the text alone. After a downgrade such a message waits unsent; after an upgrade it goes on, or `FILE_EXPIRED` ends it.
+  A file message whose delivery here still waits keeps its file header in `file-headers.json`, as an older release
+  saves the messages without one: after an upgrade it is delivered with its file.
 - **To another machine.** Each machine is opened with `file_begin` (the header), then gets the chunks as `file_chunk`,
   4 in flight; its answers name its highest whole chunk, and a lost link resumes from there. Last, today's `deliver`,
   which the receiver takes only once the file is whole. The person's own machines go over the paired relay; another
@@ -471,7 +473,8 @@ Experimental, its conversation views on desktop and mobile, and the backend's `t
   status over a fake relay. Not yet end to end: two daemons over the real relay.
 - Files: the name, header and limits (`messages/fileName.spec.ts`, `model.spec.ts`), budget and pacer
   (`files.spec.ts`), the local line (`rpc.spec.ts`), spool and received folder (`fileSpool.spec.ts`,
-  `fileReceive.spec.ts`), `--file` (`command.spec.ts`), the hand-overs kept apart through a downgrade (`store.spec.ts`),
+  `fileReceive.spec.ts`), `--file` (`command.spec.ts`), the hand-overs and waiting deliveries' file headers kept apart
+  through a downgrade (`store.spec.ts`),
   the service on one and two machines and the sweep (`service.files.spec.ts`), shared tabs
   (`service.sharedTabs.spec.ts`), and Windows paths on Windows CI (`fileReceive.windows.spec.ts`,
   `command.windows.spec.ts`). End to end: one account, same machine and two (`e2e/agentFiles.e2e.ts`); another

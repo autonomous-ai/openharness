@@ -10,7 +10,11 @@
  *   message's file header. A release without files reads `state.json`'s outbox and rewrites `state.json` with only the
  *   keys it knows and each message without `file`: in its outbox a file message's text would go alone, and a list
  *   inside `state.json` would be gone after its first save. It never reads this file, so after a downgrade a file
- *   message is not sent, and after an upgrade it goes on, or fails `FILE_EXPIRED` at 7 days (send-file design, call 16).
+ *   message is not sent, and after an upgrade it goes on, or fails `FILE_EXPIRED` at 7 days (send-file design, call 16);
+ * - the file headers of the messages a delivery here still waits for (`file-headers.json`): those deliveries stay in
+ *   `state.json`'s local queue, whose messages a release without files saves without `file`, so after an upgrade each
+ *   message is given its header back and reaches its agent with its file's line. Kept apart from the hand-overs, which
+ *   the service pushes and ends: these are only kept, by the store alone, from the queue at each save.
  */
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync } from 'node:fs'
 import { join } from 'node:path'
@@ -54,6 +58,9 @@ export interface FileOutgoing extends Outgoing { file: FileHeader; resent?: true
 const isOutgoing = (o: Partial<Outgoing> | null): o is Outgoing =>
   !!o && typeof o.messageId === 'string' && (o.sharedTabId === undefined || typeof o.sharedTabId === 'string')
 
+/** A file message's header, kept apart while a delivery of it waits here. */
+interface HeldHeader { messageId: string; file: FileHeader }
+
 export interface Entry { message: Message; statuses: DeliveryStatus[] }
 
 export interface State {
@@ -77,10 +84,11 @@ const setAside = (path: string): void => renameSync(path, `${path}.unreadable-${
 export class MessageStore {
   readonly file: string
   readonly fileOutboxFile: string
+  readonly fileHeadersFile: string
   state: State
-  /** `file-outbox.json` as it is on disk: a save writes it only when the hand-overs changed, so a machine that never
-   *  sent a file has none, and a save of anything else writes `state.json` alone. */
-  private fileOutboxSaved = '[]'
+  /** Each file kept apart from `state.json`, as it is on disk: a save writes one only when what it holds changed, so a
+   *  machine that never sent or received a file has neither, and a save of anything else writes `state.json` alone. */
+  private readonly apart = new Map<string, string>()
   /** The history by message id, kept with it: every pump looks each waiting delivery's message up. Rebuilt
    *  when the history is replaced as a whole. */
   private index = new Map<string, Entry>()
@@ -88,8 +96,10 @@ export class MessageStore {
   constructor(readonly dir: string) {
     this.file = join(dir, 'state.json')
     this.fileOutboxFile = join(dir, 'file-outbox.json')
+    this.fileHeadersFile = join(dir, 'file-headers.json')
     this.state = this.load()
     this.state.fileOutbox = this.loadFileOutbox()
+    this.loadFileHeaders()
   }
 
   private load(): State {
@@ -119,20 +129,32 @@ export class MessageStore {
     }
   }
 
+  /** A file kept apart from `state.json`, as a list; an unreadable one set aside and read as empty. */
+  private readApart<T>(path: string): Array<T | null> {
+    if (!existsSync(path)) return []
+    let raw: unknown
+    try {
+      const text = readFileSync(path, 'utf8')
+      raw = JSON.parse(text)
+      this.apart.set(path, text)
+    } catch {
+      setAside(path)
+      return []
+    }
+    return Array.isArray(raw) ? raw : []
+  }
+
+  private writeApart(path: string, list: unknown[]): void {
+    const text = JSON.stringify(list)
+    if (text === (this.apart.get(path) ?? '[]')) return
+    atomicWriteFile(path, text, 'cache')
+    this.apart.set(path, text)
+  }
+
   /** The file hand-overs of messages still in the history, each message given back the header a release without
    *  files took off it. */
   private loadFileOutbox(): FileOutgoing[] {
-    if (!existsSync(this.fileOutboxFile)) return []
-    let raw: unknown
-    try {
-      this.fileOutboxSaved = readFileSync(this.fileOutboxFile, 'utf8')
-      raw = JSON.parse(this.fileOutboxSaved)
-    } catch {
-      setAside(this.fileOutboxFile)
-      this.fileOutboxSaved = '[]'
-      return []
-    }
-    return (Array.isArray(raw) ? raw : []).flatMap((o: FileOutgoing | null) => {
+    return this.readApart<FileOutgoing>(this.fileOutboxFile).flatMap((o) => {
       if (!isOutgoing(o)) return []
       const file = parseFileHeader(o.file), entry = this.entry(o.messageId)
       if (!file || !entry) return []
@@ -141,16 +163,32 @@ export class MessageStore {
     })
   }
 
+  /** Gives each message still in the history the header a release without files took off it. */
+  private loadFileHeaders(): void {
+    for (const held of this.readApart<Partial<HeldHeader>>(this.fileHeadersFile)) {
+      const file = parseFileHeader(held?.file), entry = typeof held?.messageId === 'string' ? this.entry(held.messageId) : undefined
+      if (file && entry) entry.message.file ??= file
+    }
+  }
+
+  /** The header of each file message a delivery here still waits for, once a message: at most `LIMITS.waiting`, the
+   *  queue's bound. */
+  private heldHeaders(): HeldHeader[] {
+    const waiting = new Set(this.state.local.filter((d) => d.state === 'queued').map((d) => d.messageId))
+    return [...waiting].flatMap((messageId) => {
+      const file = this.entry(messageId)?.message.file
+      return file ? [{ messageId, file }] : []
+    })
+  }
+
   save(): void {
     mkdirSync(this.dir, { recursive: true, mode: 0o700 })
     chmodSync(this.dir, 0o700)
-    // The hand-overs first: a stop before `state.json` is written leaves a hand-over whose message is not yet kept,
-    // which the next load drops; the other order would leave a file message waiting with nothing to send it.
-    const fileOutbox = JSON.stringify(this.state.fileOutbox)
-    if (fileOutbox !== this.fileOutboxSaved) {
-      atomicWriteFile(this.fileOutboxFile, fileOutbox, 'cache')
-      this.fileOutboxSaved = fileOutbox
-    }
+    // The files kept apart first: a stop before `state.json` is written leaves a hand-over or a header whose message is
+    // not yet kept, which the next load drops; the other order would leave a file message waiting with nothing to send
+    // it, or a queued delivery whose header a release without files then takes off for good.
+    this.writeApart(this.fileOutboxFile, this.state.fileOutbox)
+    this.writeApart(this.fileHeadersFile, this.heldHeaders())
     const { fileOutbox: _apart, ...state } = this.state
     atomicWriteFile(this.file, JSON.stringify(state), 'cache')
   }
