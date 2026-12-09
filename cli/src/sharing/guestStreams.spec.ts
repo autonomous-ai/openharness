@@ -122,11 +122,12 @@ describe("write guests' streams on the tool connection", () => {
     await ready(t, A, dana, 'r1', S1)
     t.link().sent.length = 0
     t.toGuest.mockClear()
-    const onStream = ['terminal_alive', 'terminal_ack', 'terminal_resync', 'terminal_resize', 'terminal_scroll', 'terminal_close']
-    for (const type of onStream) await t.guests.frame(A, dana, type, { streamId: S1, lastSeq: 4 }, false)
+    const onStream: Array<[string, Payload]> = [['terminal_alive', {}], ['terminal_ack', { lastSeq: 4 }], ['terminal_resync', {}],
+      ['terminal_resize', { resizeSeq: 0, cols: 100, rows: 30 }], ['terminal_scroll', { direction: 'up', lines: 3 }], ['terminal_close', {}]]
+    for (const [type, payload] of onStream) await t.guests.frame(A, dana, type, { streamId: S1, ...payload }, false)
     await t.guests.frame(A, dana, 'terminal_capabilities', { protocolVersion: 3, requestId: 'c1', features: 'all' }, false)
     expect(t.link().sent).toEqual([
-      ...onStream.map(type => [type, { streamId: S1, lastSeq: 4 }]),
+      ...onStream.map(([type, payload]) => [type, { streamId: S1, ...payload }]),
       ['terminal_capabilities', { protocolVersion: 3, requestId: 'g1:c1' }],
     ])
 
@@ -141,6 +142,68 @@ describe("write guests' streams on the tool connection", () => {
       [A, 'terminal_error', { streamId: S2, code: 'TERMINAL_STREAM_NOT_FOUND' }],
       [A, 'terminal_error', { streamId: undefined, code: 'TERMINAL_STREAM_NOT_FOUND' }],
     ])
+  })
+
+  // The core logs some of what reaches it (a resync's `attempt`), so nothing a guest shaped goes on as it came.
+  it('rebuilds each frame on its stream from typed, bounded fields alone', async () => {
+    const t = setup()
+    await ready(t, A, dana, 'r1', S1)
+    t.link().sent.length = 0
+    t.toGuest.mockClear()
+    const extra = { requestId: 'g9:1', agentId: 'agent-2', machineId: 'm2', reason: 'TERMINAL_STREAM_TIMEOUT' }
+    // As the Desktop sends each (terminal_session.dart), with what a forged guest adds.
+    await t.guests.frame(A, dana, 'terminal_alive', { streamId: S1, reportMissing: true, ...extra }, false)
+    await t.guests.frame(A, dana, 'terminal_ack', { streamId: S1, lastSeq: -1, ...extra }, false)
+    await t.guests.frame(A, dana, 'terminal_resync', { streamId: S1, attempt: 2, reportMissing: true, ...extra }, false)
+    await t.guests.frame(A, dana, 'terminal_resize', { streamId: S1, resizeSeq: 0, cols: 100, rows: 30, ...extra }, false)
+    await t.guests.frame(A, dana, 'terminal_scroll', { streamId: S1, direction: 'down', lines: 12, ...extra }, false)
+    // A field it may leave out goes without it when it is not what the core takes.
+    await t.guests.frame(A, dana, 'terminal_resync', { streamId: S1, attempt: '\u001b[2J rm -rf ~', reportMissing: 'yes', ...extra }, false)
+    await t.guests.frame(A, dana, 'terminal_resync', { streamId: S1, attempt: 70_000 }, false)
+    await t.guests.frame(A, dana, 'terminal_alive', { streamId: S1, reportMissing: 1 }, false)
+    // One missing a field it needs, or out of its bounds, reaches nothing.
+    const broken: Array<[string, Payload]> = [
+      ['terminal_ack', {}], ['terminal_ack', { lastSeq: '4' }], ['terminal_ack', { lastSeq: -2 }], ['terminal_ack', { lastSeq: 1.5 }],
+      ['terminal_ack', { lastSeq: 2 ** 53 }],
+      ['terminal_resize', { resizeSeq: 1, cols: 100 }], ['terminal_resize', { resizeSeq: -1, cols: 100, rows: 30 }],
+      ['terminal_resize', { resizeSeq: 1, cols: 0, rows: 30 }], ['terminal_resize', { resizeSeq: 1, cols: 100, rows: 70_000 }],
+      ['terminal_scroll', { direction: 'left', lines: 3 }], ['terminal_scroll', { lines: 3 }], ['terminal_scroll', { direction: 'up', lines: 0 }],
+      ['terminal_scroll', { direction: 'up', lines: 70_000 }],
+    ]
+    for (const [type, payload] of broken) await t.guests.frame(A, dana, type, { streamId: S1, ...payload }, false)
+    await t.guests.frame(A, dana, 'terminal_close', { streamId: S1, ...extra }, false)
+    expect(t.link().sent).toEqual([
+      ['terminal_alive', { streamId: S1, reportMissing: true }],
+      ['terminal_ack', { streamId: S1, lastSeq: -1 }],
+      ['terminal_resync', { streamId: S1, attempt: 2, reportMissing: true }],
+      ['terminal_resize', { streamId: S1, resizeSeq: 0, cols: 100, rows: 30 }],
+      ['terminal_scroll', { streamId: S1, direction: 'down', lines: 12 }],
+      ['terminal_resync', { streamId: S1 }],
+      ['terminal_resync', { streamId: S1 }],
+      ['terminal_alive', { streamId: S1 }],
+      ['terminal_close', { streamId: S1 }],
+    ])
+    expect(t.toGuest).not.toHaveBeenCalled()
+  })
+
+  it('refuses a request it cannot type, and keeps only the encodings the core knows', async () => {
+    const t = setup()
+    const refused: Payload[] = [openFrame('x'.repeat(129)), openFrame({ id: 1 }), openFrame(undefined), openFrame(null),
+      openFrame('r1', { protocolVersion: '3' }), openFrame('r1', { protocolVersion: undefined }), openFrame('r1', { cols: '80' }),
+      openFrame('r1', { rows: 0 }), openFrame('r1', { cols: 70_000 })]
+    for (const payload of refused) await t.guests.frame(A, dana, 'terminal_open', payload, true)
+    await t.guests.frame(A, dana, 'terminal_capabilities', { protocolVersion: 3, requestId: ['c1'] }, false)
+    await t.guests.frame(A, dana, 'terminal_capabilities', { requestId: 'c1' }, false)
+    expect(t.connect).not.toHaveBeenCalled()
+    expect(t.toGuest).not.toHaveBeenCalled()
+    expect(t.measure).not.toHaveBeenCalled()
+
+    const longest = 'x'.repeat(128)
+    await t.guests.frame(A, dana, 'terminal_open', openFrame(longest, { compression: ['zstd', 'none', { zlib: true }, 'zlib'] }), false)
+    await t.guests.frame(A, dana, 'terminal_open', openFrame(7.5, { compression: 'zlib' }), false)
+    await t.guests.frame(A, dana, 'terminal_open', openFrame('r2', { compression: undefined }), false)
+    expect(t.link().sent.map(([, payload]) => [payload.requestId, payload.compression]))
+      .toEqual([[`g1:${longest}`, ['zlib', 'none']], ['g1:7.5', []], ['g1:r2', []]])
   })
 
   it("forwards only keystrokes and pastes on the guest's own stream", async () => {
