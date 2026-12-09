@@ -19,6 +19,7 @@ AgentMessage _message(
   String text = 'Review of 3f2a9c1\nmore detail',
   Map<String, (String, String?)> states = const {},
   List<String> keys = const [],
+  AgentMessageFile? file,
 }) => AgentMessage(
   id: id,
   tabId: 'tab',
@@ -40,6 +41,7 @@ AgentMessage _message(
       ),
   ],
   keys: keys,
+  file: file,
 );
 
 void main() {
@@ -236,6 +238,57 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.pumpAndSettle();
     expect(opened.map((r) => r.agentId), ['lead', 'api']);
+  });
+
+  testWidgets('a message with a file shows its name and size after its first '
+      'line; clicking the row opens its recipient', (tester) async {
+    final opened = await open(
+      tester,
+      () async => (
+        reached: true,
+        complete: true,
+        messages: [
+          _message('m0000001', today, to: ['web'], text: 'No file here'),
+          _message(
+            'm0000002',
+            today,
+            to: ['api'],
+            states: {'api': ('delivered', null)},
+            file: const AgentMessageFile(name: 'build.zip', size: 19293798),
+          ),
+        ],
+      ),
+    );
+    final fileLine = find.text('build.zip · 18.4 MB');
+    expect(fileLine, findsOneWidget);
+    expect(find.byKey(const ValueKey('agent-message-file')), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.ancestor(
+          of: find.text('No file here'),
+          matching: find.byType(TextButton),
+        ),
+        matching: find.byKey(const ValueKey('agent-message-file')),
+      ),
+      findsNothing,
+      reason: 'a message without a file has no file line',
+    );
+    expect(
+      tester.getTopLeft(fileLine).dy,
+      greaterThan(tester.getTopLeft(find.text('Review of 3f2a9c1')).dy),
+      reason: 'after the first line',
+    );
+    expect(
+      find.bySemanticsLabel(
+        '14:02, lead → api, Review of 3f2a9c1, build.zip · 18.4 MB, delivered',
+      ),
+      findsOneWidget,
+    );
+
+    await tester.tap(fileLine);
+    await tester.pumpAndSettle();
+    expect(opened.map((r) => r.agentId), ['api']);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('Esc closes', (tester) async {
