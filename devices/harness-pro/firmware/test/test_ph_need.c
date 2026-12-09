@@ -771,8 +771,8 @@ static int texts_of(const ht_pro_font_t *font)
 }
 
 // The header row (spec "The Inbox pages", v7's head): the pet in a 72 px #2c2c2e circle at (28, 20) (drawn 1 px larger,
-// under the rim) with a 3 px #ff9f1c rim ringed over the pet, the name in ph_sb_32 white from x 118 on y 18..58; no ✕, mic
-// or Talk button; the card's body under it.
+// under the rim) with a 3 px rim in the Needs you band's orange (D27) ringed over the pet, the name in ph_sb_32 white from
+// x 118 on y 18..58; no ✕, mic or Talk button; the card's body under it.
 static const ht_run_t *rim_ring(void)   // the ring centred on (64, 56), its band 36..39 px out
 {
     for (int i = 0; i < S.count; i++) {
@@ -780,7 +780,7 @@ static const ht_run_t *rim_ring(void)   // the ring centred on (64, 56), its ban
         int16_t c[2]; uint16_t rw[2];
         memcpy(c, r->text, sizeof c);
         memcpy(rw, r->text + 4, sizeof rw);
-        if (r->pro_kind == POD_ARC && c[0] == 64 * 16 && c[1] == 56 * 16 && rw[0] == 600 && rw[1] == 48 && r->fg == ht_rgb(0xFF9F1C)) return r;
+        if (r->pro_kind == POD_ARC && c[0] == 64 * 16 && c[1] == 56 * 16 && rw[0] == 600 && rw[1] == 48 && r->fg == ht_rgb(PH_LETTER_BADGE)) return r;
     }
     return NULL;
 }
@@ -1058,7 +1058,7 @@ static void header_rim_stays_whole(void)
                 if (!in_rim(RIM_BOX_X + x, RIM_BOX_Y + y)) continue;
                 band++;
                 hand |= pet_px[y * RIM_BOX + x] != UNSET;
-                CHECK(rim_px[y * RIM_BOX + x] == ht_rgb(0xFF9F1C));
+                CHECK(rim_px[y * RIM_BOX + x] == ht_rgb(PH_LETTER_BADGE));
             }
         reached += hand;
     }

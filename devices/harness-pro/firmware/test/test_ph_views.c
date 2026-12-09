@@ -629,7 +629,7 @@ static void views_test_needs_calm(void)
 // ---- The Needs mode's Talk, Tabs and agents lists (ph_needs_talk.c) ----
 static pod_model_t TM;
 static pod_nav_t TN;
-enum { T_SURF = 0x1C1C1E, T_GREY = 0x8E8E93, T_MIC = 0x636366, T_ORANGE = 0xFF9F1C };
+enum { T_SURF = 0x1C1C1E, T_GREY = 0x8E8E93, T_MIC = 0x636366, T_ORANGE = PH_LETTER_BADGE };   // D27: one orange, the Needs you band's
 // asker asks, worker and coder work, doner is done, idler idles; far is a member whose machine is offline. Tab Leader (s0) holds
 // asker, worker, doner, idler and far; Payments (s1) worker and doner. The apps frame lists Harness (one waits) and VS Code, whose
 // ring is shown: coder lives in it.
