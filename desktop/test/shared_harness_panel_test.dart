@@ -10,6 +10,7 @@ import 'package:harness/api/api_client.dart';
 import 'package:harness/auth/auth_session.dart';
 import 'package:harness/core/config.dart';
 import 'package:harness/core/models.dart';
+import 'package:harness/sharing/harness_comments.dart';
 import 'package:harness/sharing/shared_harness_panel.dart';
 import 'package:harness/shared/theme/app_theme.dart' as grid;
 import 'package:harness/state/app_state.dart';
@@ -1227,6 +1228,69 @@ void main() {
       await quiet(tester);
       expect(daemon.binary, isEmpty);
       expect(daemon.framesOf('terminal_chunked_upload_begin'), isEmpty);
+      await finish(tester);
+    });
+
+    /// A file on this computer's disk, as Finder drops it.
+    String fileOnDisk(String name, List<int> bytes) {
+      final folder = Directory.systemTemp.createTempSync('shared-drop');
+      addTearDown(() => folder.deleteSync(recursive: true));
+      return (File('${folder.path}/$name')..writeAsBytesSync(bytes)).path;
+    }
+
+    /// [paths] dragged in from Finder and let go at [at], as the platform
+    /// sends them: the drop package hands them to every enabled target whose
+    /// box holds that point, drawn or not.
+    Future<void> dropAt(
+      WidgetTester tester,
+      Offset at,
+      List<String> paths,
+    ) async {
+      const codec = StandardMethodCodec();
+      Future<void> platform(String method, Object arguments) =>
+          tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+            'desktop_drop',
+            codec.encodeMethodCall(MethodCall(method, arguments)),
+            (_) {},
+          );
+      await platform('entered', <double>[at.dx, at.dy]);
+      await platform('updated', <double>[at.dx, at.dy]);
+      await platform('performOperation', paths);
+    }
+
+    // Narrower than Comments beside the output, Comments take its place and
+    // the output is kept offstage: a file let go over them is not one dropped
+    // on the owner's terminal (#5035).
+    testWidgets('a file dropped over a narrow pane\'s Comments stays here', (
+      tester,
+    ) async {
+      await startDaemon(tester, (_) => false);
+      tester.view.physicalSize = const Size(900, 760);
+      grant = grantOf('write');
+      await drawInGrid(tester);
+      await liveOn(tester, 0);
+      final notes = fileOnDisk('notes.txt', utf8.encode('the owner reads it'));
+
+      await tester.tap(find.widgetWithText(TextButton, 'Comments'));
+      await tester.pump();
+      final over = tester.getCenter(find.byType(HarnessComments));
+      await dropAt(tester, over, [notes]);
+      await quiet(tester);
+      expect(daemon.framesOf('terminal_chunked_upload_begin'), isEmpty);
+      expect(daemon.binary, isEmpty);
+
+      // Back on the output, the same drop goes up.
+      await tester.tap(find.widgetWithText(TextButton, 'Watch'));
+      await tester.pump();
+      await dropAt(tester, over, [notes]);
+      await settle(
+        tester,
+        () =>
+            daemon.binary.isNotEmpty &&
+            panel(tester).session.uploadProgress == null,
+      );
+      final begin = daemon.framesOf('terminal_chunked_upload_begin').single;
+      expect(begin, containsPair('filename', 'notes.txt'));
       await finish(tester);
     });
   });
