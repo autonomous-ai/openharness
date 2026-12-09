@@ -1,12 +1,12 @@
 /**
  * Share with write permission (#5035), end to end through the real backend: a Can control guest drives the owner's
- * pane as one more of the owner's apps does, under the core's lease, and loses it at once when the owner switches the
- * invitation to Can view.
+ * pane as one more of the owner's apps does, under the core's lease, pastes and drops files as the owner's own remote
+ * panes do, and loses it at once when the owner switches the invitation to Can view, an upload halfway included.
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
-import { randomUUID } from 'node:crypto'
-import { mkdirSync } from 'node:fs'
-import { join } from 'node:path'
+import { randomBytes, randomUUID } from 'node:crypto'
+import { mkdirSync, readdirSync, readFileSync } from 'node:fs'
+import { basename, dirname, join } from 'node:path'
 import { TerminalBinaryKind } from '../src/lib/terminalBinary.js'
 import { until } from './harness/daemon.js'
 import { LocalClient, payloadOf, type Frame } from './harness/client.js'
@@ -14,6 +14,9 @@ import { account, signIn, startRealBackend, type RealBackend } from './harness/r
 
 const alice = account('alice'), bob = account('bob')
 let backend: RealBackend
+/** An upload's chunk, as the Desktop cuts a dropped file and the core takes it (terminalStreamManager.ts
+ *  `UPLOAD_CHUNK_BYTES`). */
+const CHUNK = 256 * 1024
 
 /** `terminal_open`, answered by `terminal_ready` or `terminal_error` for the same request. */
 async function open(client: LocalClient, payload: Record<string, unknown>): Promise<Frame> {
@@ -25,6 +28,16 @@ async function open(client: LocalClient, payload: Record<string, unknown>): Prom
 }
 const type = (client: LocalClient, streamId: string, seq: number, keys: string) =>
   client.sendBinary({ kind: TerminalBinaryKind.input, streamId, seq, compressed: false, bytes: Buffer.from(keys, 'utf8') })
+/** A dropped file's upload begun as the Desktop begins it, answered before any chunk goes. */
+async function beginUpload(client: LocalClient, streamId: string, filename: string, totalBytes: number): Promise<Frame> {
+  const answer = client.next(f => f.type === 'terminal_chunked_upload_begin_result' && f.payload?.streamId === streamId,
+    30_000, 'terminal_chunked_upload_begin_result')
+  client.send('terminal_chunked_upload_begin', { streamId, uploadKind: 'file', totalBytes, filename })
+  return answer
+}
+/** Chunk `index` of `file`, its `seq` the chunk's index. */
+const chunk = (client: LocalClient, streamId: string, file: Buffer, index: number) => client.sendBinary({
+  kind: TerminalBinaryKind.pasteFile, streamId, seq: index, compressed: false, bytes: file.subarray(index * CHUNK, (index + 1) * CHUNK) })
 const closed = (client: LocalClient, streamId: string) => client.waitFor(f => f.type === 'terminal_closed'
   && f.payload?.streamId === streamId, 30_000, 'terminal_closed')
 
@@ -93,16 +106,46 @@ describe.skipIf(!process.env.HARNESS_E2E_SERVICES_DIR)('share with write permiss
     expect(spans[0]).toMatchObject({ until: null, end: null })
     expect(spans[1]).toMatchObject({ end: 'taken', by: 'Alice Mac' })
 
-    // 5. Switched to Can view, no expiry given: Bob loses the pane at once, the invitation keeps its expiry, and
-    // nothing Bob types or opens after reaches the pane. A second window of Bob's, open before the switch and holding no
-    // stream, is never told WRITE_REMOVED: its relay still sends a Take control, and the server or the owner refuses it.
+    // 5. Bob pastes and drops a file as Alice's own remote panes do (#5035). A paste of 300 KiB crosses the guest path
+    // in pieces and reaches the agent as one paste: the engine shows one placeholder counting every line of it.
+    const text = `${'a'.repeat(63)}\n`.repeat(4800) + 'bob-paste-end'
+    guest.sendBinary({ kind: TerminalBinaryKind.paste, streamId: taken.streamId, seq: 0, compressed: false, bytes: Buffer.from(text, 'utf8') })
+    await until('the paste in alice\'s composer', async () => (await A.daemon.capture(pane)).includes('[Pasted text #1 +4800 lines]'), 45_000, 200)
+    type(guest, taken.streamId, 0, '\r')
+    await until('the paste\'s end in alice\'s pane', async () => (await A.daemon.capture(pane)).includes('bob-paste-end'), 45_000, 200)
+    // A 1 MiB file, its four chunks sent at once as the Desktop sends four ahead: written whole in Alice's paste-drops,
+    // and its path pasted, which Bob sends.
+    const file = randomBytes(4 * CHUNK)
+    expect(payloadOf(await beginUpload(guest, taken.streamId, 'bob-drop.bin', file.length)).accepted).toBe(true)
+    const dropped = guest.next(f => f.type === 'terminal_paste_file_result' && f.payload?.streamId === taken.streamId,
+      60_000, 'terminal_paste_file_result')
+    for (let index = 0; index < 4; index++) chunk(guest, taken.streamId, file, index)
+    const path = String(payloadOf(await dropped).path)
+    expect(dirname(path)).toBe(join(A.daemon.dataDir, 'paste-drops'))
+    expect(readFileSync(path).equals(file)).toBe(true)
+    const sent = A.client.next(f => f.type === 'turn_started' && f.agentId === agentId && f.payload?.userMessage === path,
+      45_000, 'the dropped file\'s path as a prompt')
+    type(guest, taken.streamId, 1, '\r')
+    await sent
+
+    // 6. Switched to Can view, no expiry given, while Bob drops another file, two of its four chunks in Alice's daemon:
+    // Bob loses the pane at once, the invitation keeps its expiry, and nothing Bob sends, types or opens after reaches
+    // the pane: the file is never written. A second window of Bob's, open before the switch and holding no stream, is
+    // never told WRITE_REMOVED: its relay still sends a Take control, and the server or the owner refuses it.
     const second = await LocalClient.connect(B.daemon, { tcp: true, machineId: A.machineId, shareId: share.id })
     expect(second.frames.find(f => f.type === 'connected')?.payload?.readOnly).toBe(false)
+    const late = randomBytes(4 * CHUNK)
+    expect(payloadOf(await beginUpload(guest, taken.streamId, 'bob-late.bin', late.length)).accepted).toBe(true)
+    const halfway = guest.next(f => f.type === 'terminal_chunked_upload_progress' && f.payload?.streamId === taken.streamId
+      && f.payload?.bytesWritten === 2 * CHUNK, 30_000, 'two chunks written')
+    chunk(guest, taken.streamId, late, 0); chunk(guest, taken.streamId, late, 1)
+    await halfway
     const revoked = closed(guest, taken.streamId)
     const switched = await A.client.request('harness_share_invite', { agentId, emails: [bob.email], permission: 'read' })
     expect(payloadOf(await revoked).code).toBe('WRITE_REMOVED')
     expect(switched.shares.find((s: { id: string }) => s.id === share.id)).toMatchObject({ permission: 'read', expiresAt: share.expiresAt })
-    type(guest, taken.streamId, 1, 'echo after-read\r')
+    chunk(guest, taken.streamId, late, 2); chunk(guest, taken.streamId, late, 3)
+    type(guest, taken.streamId, 2, 'echo after-read\r')
     expect(payloadOf(await open(guest, { agentId, takeover: true })).code).toBe('VIEW_ONLY')
     expect(payloadOf(await open(second, { agentId, takeover: true })).code).toBe('VIEW_ONLY')
     type(second, taken.streamId, 0, 'echo second-no\r')
@@ -111,9 +154,10 @@ describe.skipIf(!process.env.HARNESS_E2E_SERVICES_DIR)('share with write permiss
     const after = await A.daemon.capture(pane)
     expect(after).not.toContain('after-read')
     expect(after).not.toContain('second-no')
+    expect(readdirSync(join(A.daemon.dataDir, 'paste-drops'))).toEqual([basename(path)])
     guest.close(); second.close()
 
-    // 6. Switched back to Can control: Bob's window, open and read since the switch to read, is told at once, as a switch
+    // 7. Switched back to Can control: Bob's window, open and read since the switch to read, is told at once, as a switch
     // to read reaches him at once, and not after the account's notice, which Bob's daemon spreads over 10 s (#5035). The
     // window it opens then types.
     const watcher = await LocalClient.connect(B.daemon, { tcp: true, machineId: A.machineId, shareId: share.id })
