@@ -102,7 +102,7 @@ cleanup() {
     printf '%s\n' "$BUMPED_FROM" > "$VER_FILE"
     echo ">> restored version.txt to $BUMPED_FROM (release did not complete)" >&2
   fi
-  rm -f "${SRC:-}" "${DST:-}" "${REMOTE_BIN:-}" "${BUILD_LOG:-}"
+  rm -f "${SRC:-}" "${DST:-}" "${REMOTE_BIN:-}" "${DESCRIBE_ERR:-}" "${BUILD_LOG:-}"
   return $rc
 }
 trap cleanup EXIT
@@ -229,17 +229,20 @@ if not isinstance(b,dict) or any(k != key and (k not in b or b[k] != v) for k,v 
 
 # gcs_generation gs://obj -> prints the generation, or 0 when the object does not exist; any other failure aborts.
 # Not-found is gcloud's own 404 only ("gs://<object> not found: 404.", or "HTTPError 404:" without a URL), never
-# any message that merely says "not found" or holds "404".
+# any message that merely says "not found" or holds "404". stderr is kept apart: gcloud may print a notice
+# there after a describe that succeeded, and it is not part of the generation.
 gcs_generation() {
   local out
-  if out="$(gcloud storage objects describe "$1" --format='value(generation)' 2>&1)"; then printf '%s' "$out"
-  elif printf '%s' "$out" | grep -qE 'not found: 404\.|HTTPError 404:'; then echo 0
-  else echo "abort: cannot describe $1: $out" >&2; return 1; fi
+  if out="$(gcloud storage objects describe "$1" --format='value(generation)' 2>"$DESCRIBE_ERR")"; then
+    [[ "$out" =~ ^[0-9]+$ ]] || { echo "abort: cannot describe $1: generation '$out' is not a number" >&2; return 1; }
+    printf '%s' "$out"
+  elif grep -qE 'not found: 404\.|HTTPError 404:' "$DESCRIBE_ERR"; then echo 0
+  else echo "abort: cannot describe $1: $(cat "$DESCRIBE_ERR")" >&2; return 1; fi
 }
 
 echo ">> uploading firmware $VER ($SIZE bytes, sha256=$SHA)"
 echo "   dest: $BIN_GS"
-SRC="$(mktemp)"; DST="$(mktemp)"; REMOTE_BIN="$(mktemp)"   # removed by cleanup() on EXIT
+SRC="$(mktemp)"; DST="$(mktemp)"; REMOTE_BIN="$(mktemp)"; DESCRIBE_ERR="$(mktemp)"   # removed by cleanup() on EXIT
 BIN_GEN="$(gcs_generation "$BIN_GS")" || exit 1
 if [ "$BIN_GEN" != 0 ]; then
   gcloud storage cp "$BIN_GS#$BIN_GEN" "$REMOTE_BIN" || { echo "abort: cannot fetch $BIN_GS#$BIN_GEN to compare" >&2; exit 1; }
