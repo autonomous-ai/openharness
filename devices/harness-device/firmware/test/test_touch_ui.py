@@ -46,6 +46,7 @@ code = r'''
 #include "pets.h"
 #include "workspace.h"
 #include "needs.h"
+#include "needs_glow.h"
 #include "command_face.h"
 #include "arc_geometry.inc"
 #include <assert.h>
@@ -525,7 +526,7 @@ static void portrait(const char *dir, const char *name);
 static bool focus_inter(const ht_font_t *f) {
     return f==&ht_lv_inter_20.base || f==&ht_lv_inter_25.base || f==&ht_lv_inter_med_26.base ||
            f==&ht_lv_inter_30.base || f==&ht_lv_inter_36.base || f==&ht_lv_inter_28.base || f==&ht_lv_inter_44.base ||
-           f==&ht_lv_inter_bold_48.base;
+           f==&ht_lv_inter_bold_48.base || f==&ht_lv_inter_bold_30.base;
 }
 static void focus_only_inter(void) {
     for (int i = 0; i < scene.count; i++) {
@@ -553,7 +554,7 @@ static const char *spec_font(const ht_font_t *f) {
     static const struct { const ht_font_t *f; const char *name; } names[] = {
         {&ht_lv_inter_20.base,"inter_20"},{&ht_lv_inter_25.base,"inter_25"},{&ht_lv_inter_med_26.base,"inter_med_26"},
         {&ht_lv_inter_30.base,"inter_30"},{&ht_lv_inter_36.base,"inter_36"},
-        {&ht_lv_inter_28.base,"inter_28"},{&ht_lv_inter_44.base,"inter_44"},{&ht_lv_inter_bold_48.base,"inter_bold_48"},
+        {&ht_lv_inter_28.base,"inter_28"},{&ht_lv_inter_44.base,"inter_44"},{&ht_lv_inter_bold_48.base,"inter_bold_48"},{&ht_lv_inter_bold_30.base,"inter_bold_30"},
         {&ht_lv_montserrat_14.base,"montserrat_14"},
         {&ht_lv_montserrat_22.base,"montserrat_22"},{&ht_done_28,"done_28"},{&ht_wave,"wave"},{&ht_spark,"spark"},
         {&ht_mono_16,"mono_16"},{&ht_mono_20,"mono_20"},{&ht_mono_24,"mono_24"},{&ht_mono_28,"mono_28"}};
@@ -1240,6 +1241,131 @@ static void needs_none_checks(void) {
     }
     reset();
     printf("needs: none, %u home faces drawn pixel for pixel as before the rows PASS\n",faces);
+}
+/*
+ * THE NEEDS YOU PILL AND RING (#4940): on the home face an orange pill counts the Needs you rows (ht_needs_bell, rows
+ * past the 8 sent included) and an orange ring sits at the glass edge, where the blue bell was. Ordinary notices add
+ * nothing. Previews, not goldens: needs-pill-0, -1, -12 and needs-pill-working-2.
+ */
+static const ht_run_t *pill_count(void) {
+    for (int i = 0; i < scene.count; i++)
+        if (scene.runs[i].font == &ht_lv_inter_bold_30.base && scene.runs[i].text[0]) return &scene.runs[i];
+    return NULL;
+}
+static const ht_run_t *ring_run(int *count) {
+    const ht_run_t *ring = NULL; *count = 0;
+    for (int i = 0; i < scene.count; i++) if (scene.runs[i].ring.set) { ring = &scene.runs[i]; ++*count; }
+    return ring;
+}
+static int hit_index(action_kind_t action) {
+    for (int i = 0; i < s.hit_count; i++) if (s.hits[i].action == action) return i;
+    return -1;
+}
+// `waiting` rows for agents off the face: the first 8 sent, the rest only in `total`.
+static void pill_rows(unsigned waiting) {
+    ht_need_t rows[HT_NEEDS_MAX]; int sent = waiting < HT_NEEDS_MAX ? (int)waiting : HT_NEEDS_MAX;
+    for (int i = 0; i < sent; i++) {
+        char id[12]; snprintf(id, sizeof id, "0000a%03d", i);
+        rows[i] = need(id, "off-roster", "Which one?", false);
+    }
+    ui_needs_replace(rows, sent, (int)waiting);
+}
+// No pill and no ring, and nothing to tap for them.
+static void pill_none(void) {
+    int rings; ring_run(&rings);
+    assert(!pill_count() && !rings && hit_index(A_INBOX) < 0 && !blue_bell_drawn());
+}
+// The pill says `waiting`, the ring is solid orange, and the pill's target comes before the face's.
+static void pill_counts(unsigned waiting) {
+    char text[12]; snprintf(text, sizeof text, "%u", waiting);
+    int rings; const ht_run_t *ring = ring_run(&rings), *count = pill_count();
+    assert(ht_needs_bell(&needs) == (int)waiting && count && !strcmp(count->text, text));
+    assert(rings == 1 && ring->ring.colour == ht_rgb(0xff9f1c) && !blue_bell_drawn());
+    int pill = hit_index(A_INBOX), pet = hit_index(A_PET);
+    const ht_rect_t want = HT_NEEDS_PILL_HIT, *got = &s.hits[pill].rect;
+    assert(pill >= 0 && pet > pill && s.hits[pill].enabled);
+    assert(got->x == want.x && got->y == want.y && got->w == want.w && got->h == want.h);
+}
+// The run that starts with `text` on the lower arc (arc 2), or straight at y `y`.
+static bool status_run(const char *text, int y) {
+    for (int i = 0; i < scene.count; i++) {
+        const ht_run_t *r = &scene.runs[i];
+        if (!strncmp(r->text, text, strlen(text)) && (y ? !r->arc && r->y == y : r->arc == 2)) return true;
+    }
+    return false;
+}
+static bool arc_status_drawn(void) {
+    for (int i = 0; i < scene.count; i++) if (scene.runs[i].arc == 2 && scene.runs[i].text[0]) return true;
+    return false;
+}
+static void pill_checks(const char *dir) {
+    reset(); fake_ms = 1000; scene_take(); pill_none();
+    portrait(dir, "needs-pill-0");
+    // One, two and twelve waiting (8 rows sent, the other 4 in the total); 40, the most the daemon holds.
+    static const unsigned waiting[] = {1, 2, 12, 40};
+    for (unsigned k = 0; k < sizeof waiting / sizeof waiting[0]; k++) {
+        reset(); fake_ms = 1000; pill_rows(waiting[k]); scene_take();
+        assert(needs.count == (waiting[k] < HT_NEEDS_MAX ? (int)waiting[k] : HT_NEEDS_MAX));
+        pill_counts(waiting[k]);
+        if (waiting[k] == 1) portrait(dir, "needs-pill-1");
+        if (waiting[k] == 12) portrait(dir, "needs-pill-12");
+    }
+    // Three unread ordinary notices and no row: nothing.
+    reset(); fake_ms = 1000;
+    ui_notify_task_done("b", "Site", "M2", "The site is up.");
+    ui_notify_task_done("c", "Docs", "M2", "The docs are up.");
+    ui_notify_task_done("d", "API", "M2", "The API is up.");
+    scene_take(); assert(s.notice_count == 3); pill_none();
+    // The Working face: with two waiting its status is the straight line at y 334, never on the arc under the pill.
+    for (int rows = 0; rows < 2; rows++) {
+        reset(); fake_ms = 1000; strcpy(s.agents[0].engine, "claude");
+        s.agents[0].busy = true; strcpy(s.agents[0].tool, "Coalescing");
+        scene_take(); int bare = scene.count;
+        assert(status_run("Coalescing", 0) && !status_run("Coalescing", 334));
+        if (!rows) continue;
+        pill_rows(2); scene_take(); pill_counts(2);
+        assert(scene.count == bare + 4);   // the pill's three runs and the ring: the face itself keeps its count
+        assert(!arc_status_drawn() && status_run("Coalescing", 334));
+        portrait(dir, "needs-pill-working-2");
+    }
+    // The relaxing face: its lower-arc line is left out under the pill.
+    reset(); fake_ms = 1000; strcpy(s.agents[0].engine, "claude"); scene_take();
+    int relaxing = scene.count; assert(arc_status_drawn());
+    pill_rows(1); scene_take(); pill_counts(1);
+    assert(!arc_status_drawn() && scene.count == relaxing + 4);
+    // What has the lower edge hides the pill; the ring stays.
+    for (int what = 0; what < 4; what++) {
+        reset(); fake_ms = 1000; pill_rows(2);
+        if (what == 0) carry.active = true;
+        else if (what == 1) COPY(carry.error, "expired");
+        else if (what == 2) visit.available = true;
+        else s.voice_retry_until = fake_ms + 2000;
+        scene_take();
+        int rings; const ht_run_t *ring = ring_run(&rings);
+        assert(!pill_count() && hit_index(A_INBOX) < 0 && rings == 1 && ring->ring.colour == ht_rgb(0xff9f1c));
+    }
+    // Only the home face: not voice, the lists, Controls or the Needs you screen.
+    for (int v = 0; v < 4; v++) {
+        reset(); fake_ms = 1000; pill_rows(2);
+        if (v == 0) dispatch((action_t){.kind = A_VOICE, .id = "a"});
+        else if (v == 1) dispatch((action_t){.kind = A_AGENTS});
+        else if (v == 2) view(SETTINGS);
+        else ui_notif_open();
+        scene_take();
+        static const int views[] = {VOICE, AGENTS, SETTINGS, NEEDS};
+        int rings; ring_run(&rings);
+        assert(s.view == views[v] && !rings && !pill_count());
+    }
+    // A tap on the pill opens the Needs you screen at its first row.
+    reset(); pill_rows(2); scene_take(); tap(1000, 233, 410);
+    assert(s.view == NEEDS && needs.index == 0 && !starts);
+    // A turn's news and a failed turn still beep and wake with a row waiting.
+    reset(); fake_ms = 5000; pill_rows(1); wakes = 0;
+    assert(ui_notify_summary("b", "B", "M2", "Built.", "alert", false, false) && wakes == 1);
+    reset(); fake_ms = 5000; pill_rows(1); wakes = 0;
+    assert(ui_turn_error("b", "The build crashed.") && s.view == MESSAGE && wakes == 1);
+    reset();
+    puts("needs pill: the count of the rows and a solid ring on the home face only, the Working status straight above it, hidden by the lower edge's controls, a tap opens the first row PASS");
 }
 static void needs_face_checks(const char *dir) {
     // An agent's card counts on its own face, where its news does not.
@@ -4661,6 +4787,7 @@ int main(int argc, char **argv) {
     test_character = HT_CHARACTER_FOCUS;
     notification_read_checks(argc>1 ? argv[1] : NULL);
     bell_checks(argc>1 ? argv[1] : NULL);
+    pill_checks(argc>1 ? argv[1] : NULL);
     needs_none_checks();
     needs_face_checks(argc>1 ? argv[1] : NULL);
     needs_newest_open_checks();
@@ -6381,7 +6508,7 @@ with tempfile.TemporaryDirectory(prefix='harness-touch-ui-') as d:
                     '-fsanitize='+os.environ.get('SANITIZERS','undefined,bounds'),
                     *extra_includes, '-I',str(native),str(out/'touch_ui.c'), *extra_sources, str(native/'gestures.c'),
                     str(native/'form.c'),str(native/'visit.c'),str(native/'draft.c'), str(native/'scroll.c'),str(native/'selection.c'),str(native/'carry.c'),str(native/'character_motion.c'),str(native/'character_layout.c'),str(native/'character.c'),str(native/'focus.c'),str(native/'lvgl_fonts.c'),str(native/'lvgl_icons.c'),str(native/'focus_marks.c'),str(native/'focus_faces.c'),str(native/'pets.c'),str(native/'../../pet_store.c'),str(native/'../../elapsed.c'),str(native/'terminal.c'),
-                    str(native/'fonts.c'),str(native/'workspace.c'),str(native/'needs.c'),str(native/'command_face.c'),'-o',str(out/'touch_ui'),'-lm'],check=True)
+                    str(native/'fonts.c'),str(native/'workspace.c'),str(native/'needs.c'),str(native/'needs_glow.c'),str(native/'needs_bubble.c'),str(native/'command_face.c'),'-o',str(out/'touch_ui'),'-lm'],check=True)
     args=[str(out/'touch_ui')]
     if os.environ.get('HABITAT_PREVIEW_DIR'):
         dest=Path(os.environ['HABITAT_PREVIEW_DIR']);dest.mkdir(parents=True,exist_ok=True)
