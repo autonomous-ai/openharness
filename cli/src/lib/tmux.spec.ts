@@ -874,8 +874,10 @@ fi
 
   it('answers a timed-out buffer load once, though its killed client closes after the deadline', async () => {
     const clients: Array<EventEmitter & { stdin: PassThrough, kill: ReturnType<typeof vi.fn> }> = []
+    const closed = new Set<EventEmitter>()
     const client = () => {
       const made = Object.assign(new EventEmitter(), { stdin: new PassThrough(), kill: vi.fn() })
+      made.once('close', () => closed.add(made))
       clients.push(made)
       return made
     }
@@ -900,13 +902,14 @@ fi
       expect(error).toHaveBeenCalledWith('[tmux] load-buffer for %7 failed')
     } finally {
       // A failed check leaves the paste in flight. It ends here on clients that fail: after the real spawn and the
-      // worker's PATH are back, its next load-buffer reached whatever tmux that PATH has.
+      // worker's PATH are back, its next load-buffer reached whatever tmux that PATH has. Only a client still open
+      // is closed: closing one again on a passing run would cover the late-close guard from here, not from the test.
       vi.mocked(spawn).mockImplementation((() => {
         const late = client()
         queueMicrotask(() => late.emit('close', 1))
         return late
       }) as unknown as typeof spawn)
-      for (const open of clients) open.emit('close', 1)
+      for (const open of clients) if (!closed.has(open)) open.emit('close', 1)
       await pasted
       error.mockRestore()
       vi.mocked(spawn).mockReset()
