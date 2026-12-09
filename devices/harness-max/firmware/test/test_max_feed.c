@@ -2016,6 +2016,41 @@ static void test_link_down_ends_the_reply(void)
     CHECK(sc.kind == MAX_SCREEN_OVERVIEW && !s_feed.page_open && !s_feed.card.up && !s_feed.card.replying);
 }
 
+// needs_off: the card goes with its rows, and so does a Reply that has not sent: Talk down at once, so no tap sends it
+// for a row that is gone, and the voice it leaves is the next step's orphan (pro_app.c's orphan rule). A Reply whose
+// clip is out is left to its result, as on the Pro.
+static void test_needs_off_ends_the_reply(void)
+{
+    reply_listening();
+    max_feed_needs_on(&s_feed, false, false);
+    CHECK(screen().kind == MAX_SCREEN_OVERVIEW && !s_feed.card.up && !s_feed.card.replying);
+    CHECK(s_feed.talk.phase == MAX_TALK_IDLE && !s_model.needs.sending[0]);
+    CHECK(max_feed_talk_tap(&s_feed, false, false, T_REPLY + 600) == MAX_TALK_DO_NOTHING);
+    CHECK(max_feed_talk_tick(&s_feed, &V_OPEN, T_REPLY + 700) == MAX_TALK_DO_CANCEL);
+    late_result_moves_nothing(T_REPLY + 800);
+    CHECK(s_feed.talk.sent == 0 && s_feed.talk.cancels == 0);   // the person neither sent nor cancelled it
+
+    // Its begin still on the way: the begin opens the voice, and the step after it ends it.
+    card_short();
+    CHECK(max_feed_reply(&s_feed, "c1", false, T_REPLY) == MAX_TALK_DO_BEGIN);
+    max_feed_needs_on(&s_feed, false, false);
+    CHECK(screen().kind == MAX_SCREEN_OVERVIEW && !s_feed.card.replying && s_feed.talk.phase == MAX_TALK_IDLE);
+    CHECK(max_feed_talk_tick(&s_feed, &V_OPEN, T_REPLY + 5) == MAX_TALK_DO_NOTHING);   // the begin owns it
+    max_feed_talk_begun(&s_feed, true, T_REPLY + 10);
+    CHECK(notice_is(T_REPLY + 10, NULL));
+    CHECK(max_feed_talk_tick(&s_feed, &V_OPEN, T_REPLY + 20) == MAX_TALK_DO_CANCEL);
+    late_result_moves_nothing(T_REPLY + 100);
+
+    // Sent: the words are on their way; the reached result shows the agent's page.
+    reply_sent();
+    max_feed_needs_on(&s_feed, false, false);
+    CHECK(screen().kind == MAX_SCREEN_TALK && s_feed.talk.phase == MAX_TALK_SENDING && s_feed.card.replying);
+    const max_voice_t sending = {.open = true, .waiting = true};
+    CHECK(max_feed_talk_tick(&s_feed, &sending, T_REPLY + 1500) == MAX_TALK_DO_NOTHING);
+    max_feed_voice_result(&s_feed, true, true, "a2", T_REPLY + 2000);
+    CHECK(agent_page("a2") && !s_feed.card.replying && s_feed.talk.phase == MAX_TALK_IDLE);
+}
+
 // Decision 14: the open mic of a Reply holds a ringing card back too, so its toast shows over Talk.
 static void test_toast_during_reply(void)
 {
@@ -2121,6 +2156,7 @@ int main(void)
     test_reply_unheard_again();
     test_row_gone_under_reply();
     test_link_down_ends_the_reply();
+    test_needs_off_ends_the_reply();
     test_toast_during_reply();
     printf("test_max_feed: %d checks passed\n", checks);
     return 0;
