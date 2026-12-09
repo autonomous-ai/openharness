@@ -63,6 +63,13 @@ describe('privateFolders', () => {
     expect(logs.join('\n')).not.toContain('src')
   })
 
+  it('a runner that throws is a failure like any other, held and logged', async () => {
+    const logs: string[] = []
+    const make = privateFolders({ runner: async () => { throw new Error('spawn EACCES') }, log: (line) => logs.push(line), now: () => 0 })
+    await expect(make(FOLDER)).rejects.toEqual(new HandoffError('HANDOFF_UNAVAILABLE'))
+    expect(logs).toEqual(['[handoff] private folder · WHOAMI_FAILED'])
+  })
+
   it('a failed owner read is not kept: the next one reads it again', async () => {
     const { make, calls } = rig({ whoami: [{ code: 1, stdout: '', stderr: '' }, whoamiOk], icacls: [ok] })
     await expect(make(FOLDER)).rejects.toBeInstanceOf(HandoffError)

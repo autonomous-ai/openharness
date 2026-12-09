@@ -77,7 +77,10 @@ it('makes a folder private on Windows only (#4946)', async () => {
   const { handoffPrivateFolder } = await import('./handoffPublication.js')
   expect(handoffPrivateFolder('darwin')).toBeUndefined()
   expect(handoffPrivateFolder('linux')).toBeUndefined()
-  expect(handoffPrivateFolder('win32')).toBeTypeOf('function')
+  // Here there is no System32: the Windows one's whoami cannot start, so it holds, and says so in the core's log.
+  const warned = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  await expect(handoffPrivateFolder('win32')!(join(cwd, '.harness', 'handoff'))).rejects.toMatchObject({ code: 'HANDOFF_UNAVAILABLE' })
+  expect(warned).toHaveBeenCalledWith('[handoff] private folder · WHOAMI_FAILED')
 })
 
 /** A .gitignore an earlier publication left: one this publication did not write, so it flushes it (a file it wrote was
