@@ -50,13 +50,23 @@ Non-goals: no new keys, no new layout shapes beyond what the existing presets gi
 
 The desk is synced data (`Desk.tabs`, one document per user, written by `POST /api/desk/ops`).
 
-1. **Growth:** unchanged in kind: a tab holds up to 20 `(machineId, agentId)` pairs instead of 9, and `sizes` up to 20
-   tiles per arrangement (16 arrangements a tab, `DESK_MAX_SIZES`); 24 tabs a desk. Bound per desk: 24 × 20 panes.
-   Records are deleted as today (`pane.remove`, `tab.close`).
+1. **Growth:** unchanged in kind: a tab holds up to 20 `(machineId, agentId)` pairs instead of 9, each once, and
+   `sizes` up to 20 tiles per arrangement (16 arrangements a tab, `DESK_MAX_SIZES`; a write may carry at most 64, as
+   many as a window keeps); 24 tabs a desk. Bound per desk: 24 × 20 panes. Records are deleted as today
+   (`pane.remove`, `tab.close`).
 2. **Concurrency:** unchanged: ops are idempotent and applied in order under `revision`; a full tab still drops
    `pane.add`, at 20.
-3. **Read cost:** the desk is read whole; at its new bound (24 tabs × 20 panes, each pair under 300 bytes, plus sizes)
-   it stays well under 1 MB. The plan measures the JSON size of a full desk, with a test.
+3. **Read cost:** the desk is read whole. Its worst case, measured with the backend's own serialization (24 tabs,
+   the longest ids, every preset, 16 arrangements of 20 tiles in the longest number JSON prints, the longest tmux
+   layout), depends on the characters: names, agent ids, keys and the tmux layout take any language.
+
+   | Characters | 20 panes a tab | 64 panes a tab (seeded) |
+   |---|---|---|
+   | ASCII | 1.09 MB (test: under 1.1 MB) | 1.43 MB (test: under 1.5 MB) |
+   | CJK (3 bytes in UTF-8) | 1.53 MB | 2.19 MB |
+   | Escaped by JSON (`\u0001`, 6 bytes) | 2.19 MB | 3.35 MB |
+
+   A heavy real desk is ~175 KB. All are far under MongoDB's 16 MiB document; one ops body is held to 2 MiB.
 4. **Scale:** 10× (200 panes a tab) is not allowed: the schema caps at 20. The first warning is the desk's document
    size; the plan names it.
 5. **Compatibility:** every reader of `Desk.tabs` is listed by the plan (backend `parseTabs`, `agentMessages`, `zoo`,
@@ -67,11 +77,15 @@ The desk is synced data (`Desk.tabs`, one document per user, written by `POST /a
 6. **Migration and rollback:** no data migration. Order: backend first, then Desktop and mobile. **Read leniently,
    write strictly** (PM, 2026-12-09): `parseTabs` accepts a tab of up to the apps' own limit (64 panes) and keeps every
    pane, dropping only a layout over the cap; only writes (`pane.add`, `seed`) are held at 20. So a rollback, or a lower
-   cap later, never loses a tab or a pane. (A backend rolled back to the release before this one still drops a tab of
-   more than 9 on read, as it does today: once tabs of 10+ panes exist, this release is fixed forward.)
+   cap later, never loses a tab or a pane for the count alone. (A backend rolled back to the release before this one
+   drops on read, whole, every tab it cannot parse: a tab of more than 9 panes, and any tab whose layout holds a preset
+   keyed 10 or more or an arrangement of more than 9 tiles, which a window keeps after those panes close, so a 3-pane
+   tab can be lost too. Once this release has stored such a layout, it is fixed forward.)
 7. **Audience:** unchanged: the desk is the owner's, read and written under their session; shared tabs keep their rule.
 8. **Identity:** unchanged.
-9. **Failure:** `pane.add` on a full tab is dropped as today; the app shows its existing refusal with 20.
+9. **Failure:** `pane.add` on a full tab is dropped as today; the app shows its existing refusal with 20. A write that
+   drops a pane or a layout entry over the cap logs one line of counts (`desk write dropped what is over the cap`),
+   with no user, tab, machine or agent.
 10. **Platforms:** backend; Desktop on macOS, Windows, Linux; mobile on iOS and Android.
 
 ## Tests
