@@ -439,3 +439,26 @@ Local gates: none (`python3 scripts/local-checks.py --list` on the touched paths
 2. **Yes.** Send's paper plane is re-baked over black in place (0 B); only `talk:*:send` lines move. Task 3's marked
    step is in.
 3. **No new Max golden.** `test_max_view.c` checks which art the Max draws; the Pro goldens check the pixels.
+
+### Task 6 (#4949): Notices, the Needs you card and the Update (OTA) screen on black
+
+PM go 2026-12-09 (#4949, Diego approved). Runs after Task 5. Effort medium.
+
+**Files:** Modify `$FW/main/pod/home/ph_inbox.c`, `ph_need.c`, `ph_ota.c`; Test `$FW/test/test_ph_views.c`;
+re-record `$FW/test/golden.txt`, `$FW/test/golden-liberation.txt`.
+
+- Notices (`ph_inbox.c`): `BG` `PH_ROOM_BG` -> `PH_AGENT_BG`; the avatar box `AV_FILL` `PH_RAISED` -> `PH_AGENT_BG`
+  (option A: the box melts into the black, as in the agent room). The REST pet at `:95` goes through
+  `pod_pet_draw_flat` on ground `0x000000`, so Task 5's rule draws the black twin.
+- The Needs you card (`ph_need.c`): `s->background` -> `PH_AGENT_BG` (the letter's covers in `ph_need_text.c` follow
+  `s->background`); the dimmed buttons mix over `PH_AGENT_BG` instead of `PH_ROOM_BG` (`:62-65`);
+  `ph_engine_logo(..., PH_ROOM_BG)` at `:104` -> `PH_AGENT_BG`. No pet is drawn there.
+- The Update screen (`ph_ota.c`): `OTA_BG` `0x0E1B2C` -> `0x000000`; the ring's track `OTA_TRACK` and the inks stay.
+- Unchanged: Home and Overview (`ph_overview.c`, `ph_view.c`'s `PH_GROUND`), the toast, the brightness.
+
+**Failing test first** (`test_ph_views.c`): the Notices, Needs you and Update screens clear to `0x000000`; a dimmed
+button's colours are mixed over black; the Notices REST pet of a Codex agent is drawn from the black twin's palette.
+
+**Goldens:** besides Task 5's keys, only `inbox:`, `need:` and `ota:` keys (and any Update-screen key) may change, in
+both fonts; every tab, Home and Overview key stays byte-identical (the Verification key-diff script, extended with
+those prefixes).
