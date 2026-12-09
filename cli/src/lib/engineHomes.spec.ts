@@ -26,7 +26,7 @@ const clock = vi.hoisted(() => ({ remaining: Infinity }))
 vi.mock('node:perf_hooks', async original => ({ ...await original<object>(), performance: { now: () => --clock.remaining < 0 ? 3_001 : 0 } })) // past NATIVE_EVIDENCE_MS
 vi.mock('node:fs', async original => {
   const actual = await original<typeof fs>()
-  return { ...actual, linkSync: vi.fn(actual.linkSync), lstatSync: vi.fn(actual.lstatSync) }
+  return { ...actual, linkSync: vi.fn(actual.linkSync), lstatSync: vi.fn(actual.lstatSync), opendirSync: vi.fn(actual.opendirSync) }
 })
 
 const saved = () => join(env.ADAPTER_DATA_DIR, 'engine-homes.json')
@@ -40,6 +40,7 @@ describe('the homes the person moved', () => {
     const actual = await vi.importActual<typeof fs>('node:fs')
     vi.mocked(fs.linkSync).mockReset().mockImplementation(actual.linkSync)
     vi.mocked(fs.lstatSync).mockReset().mockImplementation(actual.lstatSync)
+    vi.mocked(fs.opendirSync).mockReset().mockImplementation(actual.opendirSync)
     root = mkdtempSync(join(tmpdir(), 'engine-homes-'))
     originalData = env.ADAPTER_DATA_DIR
     env.ADAPTER_DATA_DIR = join(root, 'data')
@@ -166,18 +167,23 @@ describe('the homes the person moved', () => {
   it('shares held observations with native roots and empty-environment recovery', async () => {
     const actual = await vi.importActual<typeof fs>('node:fs')
     const file = saved(), requested = join(root, 'requested'), competitor = join(root, 'competitor')
-    let probes = 0
+    let listings = 0
     vi.mocked(fs.linkSync).mockImplementation((from, to) => {
       if (String(to).endsWith('/000.json')) actual.writeFileSync(file, JSON.stringify({ codex: [competitor] }), { mode: 0o600 })
       return actual.linkSync(from, to)
     })
-    vi.mocked(fs.lstatSync).mockImplementation(((path, options) => {
-      if (String(path) === file + '.adoptions/127.json' && ++probes === 2) clock.remaining = 1
-      return actual.lstatSync(path, options)
-    }) as typeof fs.lstatSync)
+    vi.mocked(fs.opendirSync).mockImplementation((path, options) => {
+      const dir = actual.opendirSync(path, options)
+      // The fourth listing of the journal is the last of the final read's final pass.
+      if (String(path) === file + '.adoptions' && ++listings === 4) {
+        const close = dir.closeSync.bind(dir)
+        dir.closeSync = () => { close(); clock.remaining = 1 }
+      }
+      return dir
+    })
     expect(() => confirmHomes({ CODEX_HOME: requested })).toThrow('work deadline')
     clock.remaining = Infinity
-    vi.mocked(fs.lstatSync).mockImplementation(actual.lstatSync)
+    vi.mocked(fs.opendirSync).mockImplementation(actual.opendirSync)
     actual.writeFileSync(file, '{}', { mode: 0o600 })
     expect(movedHomes('codex')).not.toContain(competitor)
     expect(() => nativeSessionRoots('codex')).toThrow('previously observed or unsaved home')

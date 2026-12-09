@@ -251,21 +251,26 @@ describe('durable monotone home adoption', () => {
   })
 
   it.each(['replacement', 'removal'] as const)('retains a completely observed baseline across a deadline hold and %s', change => {
-    let probes = 0
+    let listings = 0
     vi.mocked(fs.linkSync).mockImplementation((from, to) => {
       if (String(to) === record(0)) actual.writeFileSync(file, '{"codex":["/competitor"]}', { mode: 0o600 })
       return actual.linkSync(from, to)
     })
-    vi.mocked(fs.lstatSync).mockImplementation(((path, options) => {
-      // Let the final complete read return B, then exhaust the next rebase before B is imported.
-      if (String(path) === record(127) && ++probes === 2) clock.remaining = 1
-      return actual.lstatSync(path, options)
-    }) as typeof fs.lstatSync)
+    vi.mocked(fs.opendirSync).mockImplementation((path, options) => {
+      const dir = actual.opendirSync(path, options)
+      // Let the final complete read return B, then exhaust the next rebase before B is imported: the fourth listing of
+      // the journal is the last of that read's final pass.
+      if (String(path) === file + '.adoptions' && ++listings === 4) {
+        const close = dir.closeSync.bind(dir)
+        dir.closeSync = () => { close(); clock.remaining = 1 }
+      }
+      return dir
+    })
     expect(() => adopter.adopt(add('/requested'))).toThrow('work deadline')
     expect(adopter.observations()).toEqual({ homes: add('/requested', '/competitor'), legacyRequired: true, exhausted: false })
     expect(actual.existsSync(record(1))).toBe(false)
     clock.remaining = Infinity
-    vi.mocked(fs.lstatSync).mockImplementation(actual.lstatSync)
+    vi.mocked(fs.opendirSync).mockImplementation(actual.opendirSync)
     if (change === 'removal') {
       actual.unlinkSync(file)
       expect(() => adopter.adopt(add('/requested'))).toThrow('missing its observed legacy catalog')
@@ -312,11 +317,13 @@ describe('durable monotone home adoption', () => {
     adopter.adopt(add('/saved'))
     let probes = 0, appended = false
     vi.mocked(fs.lstatSync).mockImplementation(((path, options) => {
-      if (String(path) === record(127) && ++probes === 2) {
+      // The next slot is 001: the read looks it up after each pass's listings, and the second time is the final pass's.
+      const info = actual.lstatSync(path, options)
+      if (String(path) === record(1) && ++probes === 2) {
         appended = true
         createHomeAdopter(file).adopt(add('/late-competitor'))
       }
-      return actual.lstatSync(path, options)
+      return info
     }) as typeof fs.lstatSync)
     expect(() => readAdoptedHomes(file)).toThrow('changed its directory during enumeration')
     expect(appended).toBe(true)
