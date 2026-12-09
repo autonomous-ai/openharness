@@ -757,6 +757,10 @@ mod windows {
         // Outside is answered first, whatever else the file is.
         fs::hard_link(&far, outside.path().join("second.md")).unwrap();
         assert_refused(&link_out, "outside");
+        // A device is never a file in the folder.
+        let link_device = dir.path().join("link-device.md");
+        assert!(file_link(Path::new(r"\\.\NUL"), &link_device));
+        assert_refused(&link_device, "outside");
     }
 
     /// Outside is answered first, before what the last name leads to is told apart.
