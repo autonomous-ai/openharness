@@ -243,7 +243,8 @@ class TerminalSession extends ChangeNotifier {
   TerminalClientDescriptor? heldBy;
 
   /// The holder of a watched terminal let it go (`terminal_free`), so nobody
-  /// controls it until someone takes it. Reset by every open.
+  /// controls it until someone takes it. Reset by every open, and when the
+  /// daemon closes the stream (`terminal_closed`): a taker is somebody.
   bool holderLeft = false;
 
   /// Asked when another client takes this terminal (`TERMINAL_TAKEN_OVER`):
@@ -772,6 +773,7 @@ class TerminalSession extends ChangeNotifier {
         _generation++;
         _cancelTimers();
         heldBy = null;
+        holderLeft = false;
         final code = payload['code']?.toString();
         final takenOver = code == 'TERMINAL_TAKEN_OVER';
         if (takenOver &&
