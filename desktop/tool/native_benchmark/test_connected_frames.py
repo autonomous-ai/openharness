@@ -28,21 +28,32 @@ class FrameSummaryTest(unittest.TestCase):
         self.assertEqual(frame_summary([]), {'count': 0})
 
 
+def snapshot(drawn, timings=()):
+    """A fixture status reply: the framework's drawn-frame count and the frame timings reported so far."""
+    return {'framework': {'drawnFrames': drawn}, 'frames': list(timings)}
+
+
 class ValidateFramesTest(unittest.TestCase):
     def test_a_foreground_output_phase_that_drew_nothing_fails(self):
         # Seen on an idle, locked Mac: nine visible panes got output, drawnFrames stayed flat.
         with self.assertRaisesRegex(RuntimeError, 'foreground-active drew no frames'):
-            validate_frames('foreground-active', {'count': 0})
+            validate_frames('foreground-active', snapshot(40), snapshot(40))
 
-    def test_a_foreground_output_phase_with_frames_passes(self):
-        validate_frames('foreground-active', frame_summary([[1000, 1000, 2000]]))
+    def test_timings_reported_while_nothing_drew_do_not_count(self):
+        # Flutter reports timings in batches up to ~1 s late: these are of frames drawn before the phase.
+        with self.assertRaisesRegex(RuntimeError, 'foreground-active drew no frames'):
+            validate_frames('foreground-active', snapshot(40),
+                            snapshot(40, [[1000, 1000, 2000], [1000, 1000, 2000]]))
+
+    def test_a_foreground_output_phase_that_drew_passes_before_its_timings_arrive(self):
+        validate_frames('foreground-active', snapshot(40), snapshot(41))
 
     def test_idle_and_hidden_phases_may_draw_nothing(self):
         # An idle pane without a focused cursor has nothing to draw; a hidden app must not draw.
         for label in ['foreground-idle-visible', 'foreground-idle-hidden',
                       'background-idle-hidden', 'background-active']:
             with self.subTest(label=label):
-                validate_frames(label, {'count': 0})
+                validate_frames(label, snapshot(40), snapshot(40))
 
 
 class ParseArgsTest(unittest.TestCase):
