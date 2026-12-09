@@ -800,6 +800,9 @@ mod windows {
         let here = dir.path().join("note.md");
         fs::write(&here, b"inside bytes").unwrap();
         let with_own_environment = |path: &Path| {
+            // SystemDrive reaches the folder only through a profile path in the registry that holds
+            // `%SystemDrive%`. Windows writes a user's out in full, and changing a runner's would
+            // change it for every process there, so `drive`'s own test covers that case.
             let names = ["TEMP", "TMP", "USERPROFILE", "LOCALAPPDATA", "SystemDrive"];
             answer(
                 command(MAX, path)

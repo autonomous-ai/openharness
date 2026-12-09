@@ -76,8 +76,11 @@ back.
    the unknown command.
 2. **The temporary folder is the account's.** It is the profile folder `GetUserProfileDirectoryW` gives for the
    process token, plus `\AppData\Local\Temp`. Nothing from an environment chooses it: not the process's own, and not
-   `TEMP` in the account's registry (`HKCU\Environment`), which the account itself can write. The folder is opened in
-   its `\\?\` form as a directory (`FILE_FLAG_BACKUP_SEMANTICS`) and named by `GetFinalPathNameByHandleW`
+   `TEMP` in the account's registry (`HKCU\Environment`), which the account itself can write. The profile's path in
+   the registry may hold `%SystemDrive%`, which `GetUserProfileDirectoryW` expands from the process's environment, so
+   `read-file` first sets its own `SystemRoot` and `SystemDrive` from `GetSystemWindowsDirectoryW` and that folder's
+   drive (none of the caller's), and names no folder if it cannot (a security review, 2026-12-10). The folder is
+   opened in its `\\?\` form as a directory (`FILE_FLAG_BACKUP_SEMANTICS`) and named by `GetFinalPathNameByHandleW`
    (`VOLUME_NAME_DOS`, then `open_files::dos_path`). That name must be the expected path, A–Z case aside (the profile's
    path as Windows keeps it may differ in case from the names on the disk), on a drive of this computer, and not a
    drive's root. So a link on the way, a share or a root names no folder. If any of this fails, the answer is
@@ -185,8 +188,9 @@ back.
 ## Constraints
 
 - Within the architecture: Rust stays in a binary that already ships. `windows-sys` 0.59 already enables
-  `Win32_Storage_FileSystem` and `Win32_UI_Shell` (`GetUserProfileDirectoryW`); `Wdk_Storage_FileSystem` alone is
-  added, for the file's list of its names (`NtQueryInformationFile`).
+  `Win32_Storage_FileSystem` and `Win32_UI_Shell` (`GetUserProfileDirectoryW`); `Wdk_Storage_FileSystem` is added,
+  for the file's list of its names (`NtQueryInformationFile`), and `Win32_System_SystemInformation`, for the
+  computer's Windows folder (`GetSystemWindowsDirectoryW`).
 - No content, name, path or id in a log or an error.
 - No hot path: one short process per `send --file` on Windows.
 - Platforms: Windows (x64 and arm64) is changed. macOS and Linux are unchanged and checked by their existing specs.

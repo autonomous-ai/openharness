@@ -126,11 +126,18 @@ pub fn verbatim(full: &str) -> String {
 /// names on the disk. So no link on the way led anywhere else. It is also on a drive of this
 /// computer (`C:\…`), never a share, and not a drive's root.
 pub fn named_as_expected(expected: &str, named: &str) -> bool {
-    let on_a_drive = match named.as_bytes() {
-        [drive, b':', b'\\', first, ..] => drive.is_ascii_alphabetic() && *first != b'\\',
-        _ => false,
-    };
-    on_a_drive && named.eq_ignore_ascii_case(expected)
+    drive(named).is_some() && named.eq_ignore_ascii_case(expected)
+}
+
+/// The drive [path] is on (`C:` of `C:\Windows`): a letter, a colon and a separator, then a name.
+/// A share, a device or raw path, and a drive's root are on none.
+pub fn drive(path: &str) -> Option<&str> {
+    match path.as_bytes() {
+        [letter, b':', b'\\', first, ..] if letter.is_ascii_alphabetic() && *first != b'\\' => {
+            Some(&path[..2])
+        }
+        _ => None,
+    }
 }
 
 /// Whether `path` is inside `folder`, both final paths as Windows names them: the folder (its
@@ -203,13 +210,14 @@ mod windows {
         SECURITY_SQOS_PRESENT, VOLUME_NAME_DOS,
     };
     use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
+    use windows_sys::Win32::System::SystemInformation::GetSystemWindowsDirectoryW;
     use windows_sys::Win32::System::Threading::{
         GetCurrentProcess, OpenProcessToken, ProcessRedirectionTrustPolicy,
         SetProcessMitigationPolicy,
     };
     use windows_sys::Win32::UI::Shell::GetUserProfileDirectoryW;
 
-    use super::{Answer, Why, inside, named_as_expected, namespaced, typed_inside, verbatim};
+    use super::{Answer, Why, drive, inside, named_as_expected, namespaced, typed_inside, verbatim};
     use crate::open_files::{MAX_PATH_UNITS, dos_path};
 
     /// The account's temporary folder as Windows names it, and with its names in their 8.3 form
@@ -336,10 +344,14 @@ mod windows {
 
     /// The account's own temporary folder: its profile folder as Windows keeps it for this
     /// process's user (`GetUserProfileDirectoryW`), and `AppData\Local\Temp`. Nothing the account
-    /// can set chooses it: not this process's environment, which whoever started it chose, nor the
-    /// account's registry `TEMP`. Taken only where Windows names the folder opened there by that
-    /// same path ([named_as_expected]). `None` when any step fails.
+    /// can set chooses it: not this process's environment, which whoever started it chose
+    /// ([own_system_variables]), nor the account's registry `TEMP`. Taken only where Windows names
+    /// the folder opened there by that same path ([named_as_expected]). `None` when any step
+    /// fails.
     fn account_folder() -> Option<Folder> {
+        if !own_system_variables() {
+            return None;
+        }
         let expected = format!(r"{}\AppData\Local\Temp", profile_folder()?);
         // Through `\\?\`, so a folder named past 260 characters opens.
         let folder = open(&verbatim(&expected)).ok()?;
@@ -349,6 +361,35 @@ mod windows {
         }
         let short = short_path(&named);
         Some(Folder { named, short })
+    }
+
+    /// `SystemRoot` and `SystemDrive` set for this process as Windows keeps them for the computer
+    /// (`GetSystemWindowsDirectoryW` and its [drive]), before the profile is named: the profile's
+    /// path in the registry may hold `%SystemDrive%`, which `GetUserProfileDirectoryW` expands
+    /// from this process's environment, and whoever started `read-file` chose that. False when the
+    /// Windows folder cannot be had or is on no drive.
+    fn own_system_variables() -> bool {
+        let mut windows = vec![0u16; MAX_PATH_UNITS + 1];
+        let len = unsafe {
+            GetSystemWindowsDirectoryW(windows.as_mut_ptr(), windows.len() as u32)
+        } as usize;
+        // 0 when it fails; the length it needs when `windows` is too small.
+        if len == 0 || len >= windows.len() {
+            return false;
+        }
+        let Ok(windows) = String::from_utf16(&windows[..len]) else {
+            return false;
+        };
+        let Some(drive) = drive(&windows) else {
+            return false;
+        };
+        // SAFETY: `read-file` runs on its one thread and starts none, so nothing reads the
+        // environment while it changes.
+        unsafe {
+            std::env::set_var("SystemRoot", &windows);
+            std::env::set_var("SystemDrive", drive);
+        }
+        true
     }
 
     fn profile_folder() -> Option<String> {
