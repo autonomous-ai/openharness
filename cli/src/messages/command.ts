@@ -12,7 +12,7 @@
  */
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { closeSync, constants, fstatSync, openSync, readFileSync, readSync, realpathSync, statSync, type Stats } from 'node:fs'
+import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readSync, realpathSync, type Stats } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join, posix, win32 } from 'node:path'
 import { env } from '../config/env.js'
@@ -56,43 +56,29 @@ export interface TempFolderOs { platform: NodeJS.Platform; realpath(path: string
 
 const NODE_OS: TempFolderOs = { platform: process.platform, realpath: realpathSync.native }
 
+const pathsOf = (os: TempFolderOs) => (os.platform === 'win32' ? win32 : posix)
+
 /**
- * The real path of `path` when it is inside one of `folders`, else null; the OS's error when `path` has none. Both sides
- * are named by the OS's own realpath: on Windows Node's JS `realpathSync` keeps an 8.3 short name (GitHub's runners give
- * TEMP as `C:\Users\RUNNER~1\…`) and the case as typed, so a file in the folder typed in another form was refused. The
- * native one names the long form and the true case; Windows' names have no case, so the comparison has none there
- * either, and stays exact elsewhere. Only A-Z are folded: `toLowerCase` folds more than NTFS does (the Kelvin sign to
- * `k`), which would take a folder beside the temporary one for it. A folder is matched with its separator, so
- * `C:\Temp2` is not inside `C:\Temp`.
+ * Whether `real`, a real path, is inside one of `folders`. Both sides are named by the OS's own realpath: on Windows
+ * Node's JS `realpathSync` keeps an 8.3 short name (GitHub's runners give TEMP as `C:\Users\RUNNER~1\…`) and the case as
+ * typed, so a file in the folder typed in another form was refused. The native one names the long form and the true
+ * case; Windows' names have no case, so the comparison has none there either, and stays exact elsewhere. Only A-Z are
+ * folded: `toLowerCase` folds more than NTFS does (the Kelvin sign to `k`), which would take a folder beside the
+ * temporary one for it. A folder is matched with its separator, so `C:\Temp2` is not inside `C:\Temp`.
  */
-export function realInFolders(path: string, folders: readonly string[], os: TempFolderOs = NODE_OS): string | null {
-  const paths = os.platform === 'win32' ? win32 : posix
+function inFolders(real: string, folders: readonly string[], os: TempFolderOs): boolean {
   const key = (p: string): string => os.platform === 'win32' ? p.replace(/[A-Z]+/g, (upper) => upper.toLowerCase()) : p
-  const real = os.realpath(paths.resolve(path))
   const allowed = folders.flatMap((folder) => { try { return [key(os.realpath(folder))] } catch { return [] } })
-  return allowed.some((folder) => key(real).startsWith(folder + paths.sep)) ? real : null
+  return allowed.some((folder) => key(real).startsWith(folder + pathsOf(os).sep))
 }
 
-/**
- * The one check of a file `harness send` reads for an agent, `--text-file`'s and `--file`'s alike. `harness send` runs
- * without a permission question (engines/kit/hookSettings.ts) and, on Codex, outside the sandbox, so it must not read for
- * an agent what the agent could not read itself: a file a deny rule or the sandbox keeps from it would otherwise go,
- * unasked, to a teammate on another machine. The agent's folder is no boundary, since the same command can `cd`
- * anywhere first; the temporary folder is, as the agent's own copy into it ran under its own permissions. The real path
- * is checked, so a link out of the folder is refused, and a file with another name (a hard link) too. A path outside
- * the folder is looked at no further.
- */
-export function inTempFolder(path: string, folders: readonly string[], os: TempFolderOs = NODE_OS): { real: string; stat: Stats } | Refused {
-  let real: string | null
-  try { real = realInFolders(path, folders, os) } catch (error) { return { refused: 'missing', code: osCode(error) } }
-  if (real === null) return { refused: 'outside' }
-  let stat: Stats
-  try { stat = statSync(real) } catch (error) { return { refused: 'missing', code: osCode(error) } }
-  if (!stat.isFile()) return { refused: 'not_a_file' }
-  return stat.nlink === 1 ? { real, stat } : { refused: 'linked' }
+/** The real path of `path` when it is inside one of `folders` ([inFolders]), else null; the OS's error when `path` has none. */
+export function realInFolders(path: string, folders: readonly string[], os: TempFolderOs = NODE_OS): string | null {
+  const real = os.realpath(pathsOf(os).resolve(path))
+  return inFolders(real, folders, os) ? real : null
 }
 
-/** The calls [readInTempFolder] makes once the path is checked: a test's own puts another file in its place. */
+/** The calls [readHere] makes once the folder is checked: a test's own puts another file in its place. */
 export interface SendFileFs {
   openSync(path: string, flags: number): number
   fstatSync(fd: number): Stats
@@ -106,23 +92,63 @@ const NODE_FS: SendFileFs = { openSync, fstatSync, readSync, closeSync }
 // (Windows), the identity check after the open refuses what was swapped in.
 const READ_FLAGS = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)
 
+type Read = { bytes: Buffer; size: number }
+
 /**
  * A file `harness send` reads for an agent, `--text-file`'s and `--file`'s alike, at most LIMITS.fileBytes + 1 bytes of
- * it, and the size it was opened at. Checked by [inTempFolder], then checked again by what was opened, the same device
- * and inode, a regular file of one name: a file put in its place between the two (a link out, another file) is refused
- * unread, as one outside the folder. An OS failure to open or read it is refused as `missing`, with its code alone.
+ * it, and the size it was opened at. `harness send` runs without a permission question (engines/kit/hookSettings.ts)
+ * and, on Codex, outside the sandbox, so it must not read for an agent what the agent could not read itself: a file a
+ * deny rule or the sandbox keeps from it would otherwise go, unasked, to a teammate on another machine. The agent's
+ * folder is no boundary, since the same command can `cd` anywhere first; the temporary folder is, as the agent's own copy
+ * into it ran under its own permissions. The real path is checked, so a link out of the folder is refused, and a file
+ * with another name (a hard link) too. A path outside the folder is looked at no further.
+ *
+ * After the check the path is never looked up whole again: a folder on it the agent swapped for a link out since would
+ * be followed by every later lookup, to one outside file, and O_NOFOLLOW guards only the last name (the final review read
+ * a secret through such a swap, 1 time in 53,331). So the CLI, a short-lived process, enters the file's folder, checks
+ * that the folder it is in is still inside, opens the file by its one name there and goes back ([readHere]). An OS
+ * failure is refused as `missing`, with its code alone: Node's words for a failed `chdir` name both folders.
+ * On macOS and Linux this closes the race. On Windows it narrows it only: Node makes every relative path whole again
+ * from the folder's name (`\\?\C:\…`) before Windows sees it, and a junction needs no privilege, so a folder swapped
+ * out, back and out again between those lookups can still be followed; the identity check stands in for O_NOFOLLOW.
  */
-function readInTempFolder(path: string, folders: readonly string[], fs: SendFileFs, os: TempFolderOs): { bytes: Buffer; size: number } | Refused {
-  const checked = inTempFolder(path, folders, os)
-  if ('refused' in checked) return checked
+function readInTempFolder(path: string, folders: readonly string[], fs: SendFileFs, os: TempFolderOs): Read | Refused {
+  let real: string | null
+  try { real = realInFolders(path, folders, os) } catch (error) { return { refused: 'missing', code: osCode(error) } }
+  if (real === null) return { refused: 'outside' }
+  let back: string
+  try {
+    back = process.cwd()
+    process.chdir(pathsOf(os).dirname(real))
+  } catch (error) { return { refused: 'missing', code: osCode(error) } }
+  let read: Read | Refused
+  try { read = readHere(pathsOf(os).basename(real), folders, fs, os) } finally {
+    try { process.chdir(back) } catch (error) { read = { refused: 'missing', code: osCode(error) } }
+  }
+  return read
+}
+
+/**
+ * The file `name` in the folder the CLI is in, when that folder is inside one of `folders`: by '.', which on macOS and
+ * Linux is the folder itself, never the path to it. Then the same file as opened, the same device and inode, a regular
+ * file of one name: a file put in its place since (a link out, another file) is refused unread, as one outside the folder.
+ */
+function readHere(name: string, folders: readonly string[], fs: SendFileFs, os: TempFolderOs): Read | Refused {
+  let named: Stats
+  try {
+    if (!inFolders(pathsOf(os).join(os.realpath('.'), name), folders, os)) return { refused: 'outside' }
+    named = lstatSync(name)
+  } catch (error) { return { refused: 'missing', code: osCode(error) } }
+  if (!named.isFile()) return { refused: 'not_a_file' }
+  if (named.nlink !== 1) return { refused: 'linked' }
   let fd: number
-  try { fd = fs.openSync(checked.real, READ_FLAGS) } catch (error) {
+  try { fd = fs.openSync(name, READ_FLAGS) } catch (error) {
     // ELOOP: a link put in its place since the check, which O_NOFOLLOW refused to follow.
     return osCode(error) === 'ELOOP' ? { refused: 'outside' } : { refused: 'missing', code: osCode(error) }
   }
   try {
     const opened = fs.fstatSync(fd)
-    if (!opened.isFile() || opened.nlink !== 1 || opened.dev !== checked.stat.dev || opened.ino !== checked.stat.ino) return { refused: 'outside' }
+    if (!opened.isFile() || opened.nlink !== 1 || opened.dev !== named.dev || opened.ino !== named.ino) return { refused: 'outside' }
     // One byte past the bound tells a file too large, one that grew since it was looked at too.
     const bytes = Buffer.alloc(LIMITS.fileBytes + 1)
     let length = 0

@@ -377,6 +377,33 @@ describe('a file sent with the message', () => {
     expect(reads).toBe(0)
   })
 
+  // The read enters the file's folder and goes back (readInTempFolder). Node's own words for a failed chdir name both
+  // folders, so a folder gone says the OS's code alone. Windows keeps a process's own folder from being deleted.
+  it.skipIf(process.platform === 'win32')('goes back to its own folder after a read, and says only the OS\'s code when that folder is gone', () => {
+    const path = join(temp, 'build.zip'), own = join(dir, 'own'), before = process.cwd()
+    writeFileSync(path, 'the build')
+    const unreadable = { code: 'FILE_UNREADABLE', message: `Harness could not read ${path} (ENOENT).` }
+    try {
+      mkdirSync(own)
+      process.chdir(own)
+      const inOwn = process.cwd()
+      expect(readSendFile(path, [temp]).bytes.toString()).toBe('the build')
+      expect(refusal(() => readSendFile(join(temp, 'missing'), [temp]))?.code).toBe('FILE_UNREADABLE')
+      expect(process.cwd()).toBe(inOwn)
+      // Gone during the read.
+      const removing: SendFileFs = { fstatSync, readSync, closeSync,
+        openSync: (at, flags) => { rmSync(own, { recursive: true }); return openSync(at, flags) } }
+      expect(refusal(() => readSendFile(path, [temp], removing))).toEqual(unreadable)
+      // Gone before it.
+      mkdirSync(own)
+      process.chdir(own)
+      rmSync(own, { recursive: true })
+      expect(refusal(() => readSendFile(path, [temp]))).toEqual(unreadable)
+    } finally {
+      process.chdir(before)
+    }
+  })
+
   it('sends the text of --text-file with the file of --file', async () => {
     writeFileSync(join(temp, 'note.md'), 'the long note')
     writeFileSync(join(temp, 'build.zip'), 'zip')
