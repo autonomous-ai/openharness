@@ -1919,6 +1919,14 @@ static void test_reply_up(void)
     CHECK(!s_feed.card.replying && !s_model.needs.sending[0] && s_feed.talk.phase == MAX_TALK_IDLE);
 }
 
+// Talk's send, a Reply's too, goes through max_feed_talk_tap: the card's act takes no TALK.
+static void test_card_act_refuses_talk(void)
+{
+    reply_listening();
+    CHECK(!act(POD_A_TALK, "", T_REPLY + 500) && s_out.fx == POD_FX_NONE);
+    CHECK(s_feed.card.replying && !s_feed.card.reply_sending && s_feed.talk.phase == MAX_TALK_LISTENING);
+}
+
 // A card's row says a voice takes it (#4725): the page's gate (an open question here) does not stop its Reply.
 static void test_reply_skips_the_talk_gate(void)
 {
@@ -2239,6 +2247,7 @@ int main(void)
     test_clarify_after_glass_moved();
     test_link_down_ends_the_clarify();
     test_reply_up();
+    test_card_act_refuses_talk();
     test_reply_skips_the_talk_gate();
     test_reply_every_end();
     test_reply_reached();
