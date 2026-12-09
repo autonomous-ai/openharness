@@ -1400,14 +1400,19 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     /**
      * The chunks above `have`, the highest the machine holds in order (go-back-N): those of the next FILE_IN_FLIGHT not in
      * flight go, each answered with how far the machine holds the file now, so a chunk lost on its way is sent again and
-     * one whose answer was lost is not. 'whole' once the machine holds the file; 'again' when it is to be begun again,
-     * the machine having forgotten it or found it damaged the first time. A refusal, a final code, a stop, or
-     * PUSH_FAILURES requests failed in a row with no chunk taken end the push; what is in flight is answered first.
+     * one whose answer was lost is not. One answered "not taken" while the chunk the machine needs next is still on its
+     * way waits (`held`) until that one is taken or its request fails: sent again at once, it was answered the same,
+     * 201 times each for the three after one lost chunk while that one's request waited out its 10 s (final review).
+     * 'whole' once the machine holds the file; 'again' when it is to be begun again, the machine having forgotten it or
+     * found it damaged the first time. A refusal, a final code, a stop, or PUSH_FAILURES requests failed in a row with
+     * no chunk taken end the push; what is in flight is answered first.
      */
     const chunks = async (have: number): Promise<'whole' | 'again'> => {
       let top = have, whole = false, damaged = false, forgotten = false, failures = 0
       let failed: unknown = null
       const flying = new Map<number, Promise<void>>()
+      // Only ever above the chunk needed next, which is always sent when it is not on its way: nothing here waits for good.
+      const held = new Set<number>()
       const one = async (index: number): Promise<void> => {
         try {
           const got = progressOf(await paced(() => {
@@ -1418,9 +1423,10 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
             return { action: 'file_chunk', messageId, index, data }
           }), total)
           if (got && 'whole' in got) whole = true
-          else if (got && got.have > top) { top = got.have; failures = 0; progressed = true }
+          else if (got && got.have > top) { top = got.have; failures = 0; progressed = true; held.clear() }
           // The chunk the machine needed next, answered but not taken: as good as lost.
-          else if ((!got || index === top + 1) && ++failures >= PUSH_FAILURES) failed ??= new MessageError('INVALID_RESPONSE', 'That machine does not take the file.')
+          else if (!got || index === top + 1) { if (++failures >= PUSH_FAILURES) failed ??= new MessageError('INVALID_RESPONSE', 'That machine does not take the file.') }
+          else held.add(index)
         } catch (error) {
           if (whole) return
           const code = error instanceof MessageError ? error.code : null
@@ -1428,11 +1434,13 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
           else if (error instanceof RefusedError && code === 'FILE_NOT_BEGUN') forgotten = true
           // A refusal, a final code, a stop or a disk error ends it; a request lost on its way once it keeps failing.
           else if (error instanceof RefusedError || !(error instanceof MessageError) || code === 'FILE_LOST' || code === 'CANCELLED' || ++failures >= PUSH_FAILURES) failed ??= error
+          // The chunk needed next is lost: those held behind it go again with it.
+          if (index === top + 1) held.clear()
         }
       }
       while (!whole && !failed && !damaged && !forgotten) {
         for (let index = top + 1; index < Math.min(top + 1 + FILE_IN_FLIGHT, total); index++) {
-          if (!flying.has(index)) flying.set(index, one(index).finally(() => flying.delete(index)))
+          if (!flying.has(index) && !held.has(index)) flying.set(index, one(index).finally(() => flying.delete(index)))
         }
         // Nothing left to send and the file not whole: the machine's answers cannot be gone on from.
         if (!flying.size) { failed = new MessageError('INVALID_RESPONSE', 'That machine does not take the file.'); break }
