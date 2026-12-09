@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, mkdtempSync, opendirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, opendirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { readdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -31,6 +31,7 @@ import { NativeFiles } from '../../engines/kit/nativeFiles.js'
 import { agentLaunchArgs } from '../../lib/agentAttribution.js'
 import { WindowsBatchLaunchRefused } from '../../lib/windows/launch.js'
 import { FOLDER_NOT_ANSWERING, folderNotAnswering } from '../../lib/workspaceCheck.js'
+import { LARGE_INO, NEAR_INO, withIno } from '../../testing/largeFileId.js'
 
 // Real native preparation asks the fixture engine for its help: answered in this process (testing/engineHelpInProcess.ts).
 vi.mock('node:child_process', async (real) => (await import('../../testing/engineHelpInProcess.js')).withEngineHelp(await real<typeof import('node:child_process')>()))
@@ -42,7 +43,7 @@ vi.mock('../../lib/projectFolder.js', async real => {
 vi.mock('../../scm/launch.js', async real => ({ ...await real<object>(), prepareInstructionWrites: vi.fn(async () => {}) }))
 vi.mock('node:fs', async real => {
   const actual = await real<typeof import('node:fs')>()
-  return { ...actual, opendirSync: vi.fn(actual.opendirSync) }
+  return { ...actual, opendirSync: vi.fn(actual.opendirSync), statSync: vi.fn(actual.statSync) }
 })
 vi.mock('node:fs/promises', async real => {
   const actual = await real<typeof import('node:fs/promises')>()
@@ -173,6 +174,7 @@ describe('creating an agent', () => {
   beforeEach(() => {
     vi.mocked(projectsRoot).mockReset()
     vi.mocked(opendirSync).mockReset()
+    vi.mocked(statSync).mockReset()
     vi.spyOn(console, 'log').mockImplementation(() => {})
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     vi.mocked(createAndRegisterPane).mockReset().mockResolvedValue({ ok: true, spawned: { runtime: { paneId: '%1' } }, pending } as never)
@@ -191,13 +193,23 @@ describe('creating an agent', () => {
     }
   })
 
-  it.each(['local', 'remote', 'nonempty', 'unreadable', 'unreadable before trust', 'revoked', 'revoked before trust', 'changed contents', 'replaced workspace', 'changed after enumeration', 'redirected during enumeration', 'error', 'thrown text', 'no trust contract', 'legacy'] as const)(
+  it.each(['local', 'remote', 'nonempty', 'unreadable', 'unreadable before trust', 'revoked', 'revoked before trust', 'changed contents', 'replaced workspace', 'replaced workspace, ids alike', 'changed after enumeration', 'redirected during enumeration', 'error', 'thrown text', 'no trust contract', 'legacy'] as const)(
     'decides local trust before workspace preparation and writes it before final proof: %s', async mode => {
       const parent = mode === 'redirected during enumeration' ? folder() : root
       vi.mocked(projectsRoot).mockReturnValueOnce(parent)
       const cwd = parent === root ? folder(mode === 'nonempty' ? ['user-file'] : []) : join(parent, 'workspace')
       mkdirSync(cwd, { recursive: true })
       let current = true
+      // NTFS gives ids above 2^53, which a Number stat rounds: a folder put in the workspace's place reads as the same
+      // folder unless its id is read whole (#5007).
+      let replaced = false
+      if (mode === 'replaced workspace, ids alike') {
+        const actual = await vi.importActual<typeof import('node:fs')>('node:fs')
+        vi.mocked(statSync).mockImplementation(((path: string, options?: object) => {
+          const info = actual.statSync(path, options)
+          return path === cwd && info ? withIno(info, replaced ? NEAR_INO : LARGE_INO) : info
+        }) as typeof statSync)
+      }
       if (mode === 'unreadable') vi.mocked(readdir).mockRejectedValueOnce(Error('fixture denied'))
       if (mode === 'unreadable before trust') vi.spyOn(NativeFiles.prototype, 'entries').mockImplementationOnce(() => { throw Error('fixture denied') })
       if (mode === 'revoked') vi.mocked(readdir).mockImplementationOnce(async () => { current = false; return [] })
@@ -222,7 +234,7 @@ describe('creating an agent', () => {
         })
       }
       if (mode === 'error' || mode === 'thrown text') preTrustCodexProject.mockImplementationOnce(() => { throw mode === 'error' ? Error('fixture denied') : 'fixture denied' })
-      const expected = !['remote', 'nonempty', 'unreadable', 'unreadable before trust', 'revoked', 'revoked before trust', 'changed contents', 'replaced workspace', 'changed after enumeration', 'redirected during enumeration', 'no trust contract'].includes(mode)
+      const expected = !['remote', 'nonempty', 'unreadable', 'unreadable before trust', 'revoked', 'revoked before trust', 'changed contents', 'replaced workspace', 'replaced workspace, ids alike', 'changed after enumeration', 'redirected during enumeration', 'no trust contract'].includes(mode)
       const launch = { current: () => current, environment: { HOME: '/fixture/home', CODEX_HOME: '/fixture/selected' },
         permission: async () => 'supported', prepareHooks: vi.fn(async () => {
           expect(preTrustCodexProject, JSON.stringify(vi.mocked(console.warn).mock.calls)).toHaveBeenCalledTimes(expected ? 1 : 0)
@@ -232,6 +244,7 @@ describe('creating an agent', () => {
       const run = setup(mode === 'legacy' ? {} : { native: async () => {
         if (mode === 'changed contents') writeFileSync(join(cwd, 'user-file'), 'user content')
         if (mode === 'replaced workspace') { renameSync(cwd, cwd + '-original'); mkdirSync(cwd) }
+        if (mode === 'replaced workspace, ids alike') replaced = true
         return { ok: true, launch }
       } })
       const result = await run.create.prepare(request({ cwd, engine: mode === 'no trust contract' ? 'opencode' : 'codex' }),
