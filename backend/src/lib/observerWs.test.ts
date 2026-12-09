@@ -282,6 +282,23 @@ describe('isolated observer WebSocket boundary', () => {
     ws = new Socket(); await attach(); input(); await flush()
     expect(ws.close).toHaveBeenCalledWith(1008, 'Observer connections are view only')
   })
+  // Input the server drops never reaches the owner, which would have answered it: the guest is told, in a frame that
+  // carries nothing, once each time the share stops letting it type.
+  it('tells a guest once that its input is refused, and once again after each switch back from write', async () => {
+    const refusals = () => ws.send.mock.calls.map(([raw]) => JSON.parse(raw as string)).filter(f => f.type !== 'observer_connected')
+    m.grant.mockResolvedValue(readShare)
+    await attach(); hello(); await flush()
+    input(); input(); input(); await flush()
+    expect(refusals()).toEqual([{ type: 'observer_input_refused' }])
+    // The same answer read again tells nothing new.
+    changed(); await flush(); input(); await flush()
+    expect(refusals()).toHaveLength(1)
+    m.grant.mockResolvedValue(writeShare); changed(); await flush(); input(); await flush()
+    expect(passed('observer_input')).toBe(1); expect(refusals()).toHaveLength(1)
+    m.grant.mockResolvedValue(readShare); changed(); await flush(); input(); input(); await flush()
+    expect(refusals()).toEqual([{ type: 'observer_input_refused' }, { type: 'observer_input_refused' }])
+    expect(passed('observer_input')).toBe(1); expect(ws.close).not.toHaveBeenCalled()
+  })
   // The ws library keeps emitting what the guest sends while its close handshake waits on the guest, up to 30 s: a
   // guest that withholds its reply kept passing input after the server ended its share.
   it.each([

@@ -315,6 +315,57 @@ describe('recipient relay', () => {
       expect(discover).toHaveBeenCalledTimes(2)
     })
 
+    // The server drops input once the share no longer lets the guest type, and tells it once (backend observerWs.ts):
+    // the owner never sees that input, so nothing else would answer a Take control in it.
+    it('reads from then on once the server refuses its input, and answers the Take control it never passed', async () => {
+      invitedToWrite()
+      const { session, ws, owner, sent } = await ready()
+      const take = (requestId: string) => session.send({ type: 'terminal_open', payload: { requestId, agentId: 'agent', takeover: true } })
+      await take('answered')
+      frame(ws, 'observer_frame', owner.cipher.seal({ type: 'terminal_ready', payload: { requestId: 'answered', streamId: STREAM } }))
+      await take('refused')
+      await vi.advanceTimersByTimeAsync(1000)
+      sink.sendFrame.mockClear()
+      frame(ws, 'observer_input_refused')
+      expect(sink.sendFrame.mock.calls).toEqual([[{ type: 'terminal_error', payload: { requestId: 'refused', code: 'VIEW_ONLY' } }]])
+      await session.send({ type: 'terminal_resize', payload: { requestId: 'r', streamId: STREAM } })
+      expect(sink.sendFrame).toHaveBeenLastCalledWith({ type: 'terminal_resize_result', payload: { requestId: 'r', error: 'VIEW_ONLY' } })
+      await session.sendBinary(key(0))
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(sent().map(({ frame }) => frame.payload.requestId)).toEqual(['answered', 'refused'])
+      // Told again, it has nothing more to answer.
+      frame(ws, 'observer_input_refused')
+      expect(sink.sendFrame).toHaveBeenCalledTimes(2)
+      session.detach();
+      (await ready()).session.detach()
+      expect(discover).toHaveBeenCalledTimes(2)
+    })
+
+    it('answers a Take control still waiting to leave when its input is refused, and never sends it', async () => {
+      invitedToWrite()
+      const { session, ws, sent } = await ready()
+      await session.sendBinary(key(0))
+      await session.send({ type: 'terminal_open', payload: { requestId: 'take', agentId: 'agent', takeover: true } })
+      frame(ws, 'observer_input_refused')
+      expect(sink.sendFrame).toHaveBeenLastCalledWith({ type: 'terminal_error', payload: { requestId: 'take', code: 'VIEW_ONLY' } })
+      const told = sink.sendFrame.mock.calls.length
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(sent().map(({ frame }) => frame.type)).toEqual(['binary'])
+      expect(sink.sendFrame).toHaveBeenCalledTimes(told)
+    })
+
+    // The same wait, from the relay's own drop: a Take control still queued when the owner took Can control back.
+    it('answers a Take control still waiting to leave when the owner removes write', async () => {
+      invitedToWrite()
+      const { session, ws, owner, sent } = await ready()
+      await session.sendBinary(key(0))
+      await session.send({ type: 'terminal_open', payload: { requestId: 'take', agentId: 'agent', takeover: true } })
+      frame(ws, 'observer_frame', owner.cipher.seal({ type: 'terminal_closed', payload: { streamId: STREAM, code: 'WRITE_REMOVED' } }))
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(sink.sendFrame).toHaveBeenLastCalledWith({ type: 'terminal_error', payload: { requestId: 'take', code: 'VIEW_ONLY' } })
+      expect(sent().map(({ frame }) => frame.type)).toEqual(['binary'])
+    })
+
     // Review Focus 1 of the plan: key repeat, acks (up to one per 16 ms), resizing and more together can pass the
     // server's 120 messages a second, and the server then closes the guest.
     it('paces a burst under the server\'s bound', async () => {
