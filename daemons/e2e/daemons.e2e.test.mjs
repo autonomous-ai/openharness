@@ -11,7 +11,8 @@
  *
  *   E2E_OLD_CLI=<dir>/cli E2E_OLD_BACKEND=<dir>/backend
  *
- * And the desktop's own zoo client (desktop_zoo_e2e_test.dart), in a desktop build that has the daemons client:
+ * And the desktop's own zoo client (desktop_zoo_e2e_test.dart), in a desktop build that has #5009's
+ * test/support/daemon_e2e_transport.dart; the run hands it HARNESS_DAEMONS_E2E_SOCKET:
  *
  *   E2E_DESKTOP=<that build>/desktop E2E_FLUTTER=<flutter binary>
  *
@@ -25,7 +26,7 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { connect, http, REPO, sandboxState, sleep, until } from './client.mjs'
+import { connect, http, REPO, sandboxState, sleep, socketPath, until } from './client.mjs'
 
 const ON = process.env.HARNESS_DAEMONS_E2E === '1' && !!process.env.E2E_DIR
 const E2E = process.env.E2E_DIR
@@ -198,7 +199,10 @@ function desktopCheck(expect) {
   writeFileSync(test, readFileSync(join(REPO, 'daemons', 'e2e', 'desktop_zoo_e2e_test.dart')))
   const r = spawnSync(FLUTTER, ['test', 'test/desktop_zoo_e2e_test.dart'], {
     cwd: DESKTOP, encoding: 'utf8', timeout: 10 * 60_000,
-    env: { ...process.env, TMUX: '', HARNESS_DAEMONS_E2E_PORT: String(S().ports.daemon), HARNESS_DAEMONS_E2E_EXPECT: expect },
+    env: {
+      ...process.env, TMUX: '', HARNESS_DAEMONS_E2E_PORT: String(S().ports.daemon),
+      HARNESS_DAEMONS_E2E_SOCKET: socketPath(S()), HARNESS_DAEMONS_E2E_EXPECT: expect,
+    },
   })
   const line = /zoo: [^\n]*/.exec(r.stdout ?? '')?.[0] ?? (r.stderr || r.stdout || '').trim().split('\n').pop()
   return { ok: r.status === 0, line }
