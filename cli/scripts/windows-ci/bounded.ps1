@@ -4,7 +4,11 @@
 # Why: the GitHub runner ends a step only once the shell's stdout and stderr pipes close, and its kill reaches only the
 # shell's process tree. A process holding an inherited copy of those pipes outside that tree holds the step past every
 # timeout: in run 48392824396 the OpenCode step hung to the job's 30-minute limit, as `node --import tsx` starts
-# esbuild's service with stderr inherited. Here the command inherits files, so the shell running this ends on the bound.
+# esbuild's service with stderr inherited. So the command starts through ShellExecuteEx (Start-Process with neither
+# -NoNewWindow nor -RedirectStandard*), which hands the new process no handle at all: only this shell holds the
+# runner's pipes, and it ends on the bound. Start-Process's other way, CreateProcess, hands on every inheritable handle
+# of this shell, and in run 48413282406 one of them still reached the pipe under Windows PowerShell 5.1 with the
+# standard handles made non-inheritable. A hidden cmd.exe runs the command and writes its output to the files.
 # Runs under Windows PowerShell 5.1 (check-install.ps1) and pwsh 7 (windows.yml). Stays ASCII: Windows PowerShell reads
 # a .ps1 without a BOM in the ANSI code page.
 param(
@@ -16,36 +20,29 @@ param(
 # Not Stop: under it Windows PowerShell 5.1 turns taskkill's stderr, redirected by 2>&1, into an error that ends this.
 $ErrorActionPreference = 'Continue'
 
-# Start-Process joins -ArgumentList with spaces, unquoted, in both PowerShells: quote each argument as
-# CommandLineToArgvW reads it back (backslashes doubled only before a quote and at the end).
-function Quote([string]$argument) {
-  if ($argument -and $argument -notmatch '[\s"]') { return $argument }
-  '"' + (($argument -replace '(\\*)"', '$1$1\"') -replace '(\\+)$', '$1$1') + '"'
-}
+# Every part of cmd.exe's line is quoted, so cmd takes none of its characters for its own, and the command reads each
+# argument back whole (CommandLineToArgvW): with no double quote inside (refused below), only backslashes at the end
+# are doubled.
+function Quote([string]$argument) { '"' + ($argument -replace '(\\+)$', '$1$1') + '"' }
 
 $out = [IO.Path]::GetTempFileName(); $err = [IO.Path]::GetTempFileName()
-$start = @{ FilePath = $FilePath; NoNewWindow = $true; PassThru = $true; RedirectStandardOutput = $out; RedirectStandardError = $err }
-if ($ArgumentList.Count) { $start.ArgumentList = @($ArgumentList | ForEach-Object { Quote $_ }) -join ' ' }
 $verdict = @()
 $p = $null
-# Start-Process creates the process with every inheritable handle of this shell, not only the files named above: the
-# command would still hold this shell's stdout and stderr, and node's spawn (libuv) hands them on to its own children.
-# So they are not inheritable while it starts, and are again after, for the native commands that follow.
-Add-Type -Namespace HarnessBounded -Name Handles -MemberDefinition @'
-[DllImport("kernel32.dll")] public static extern IntPtr GetStdHandle(int which);
-[DllImport("kernel32.dll")] public static extern bool GetHandleInformation(IntPtr handle, out int flags);
-[DllImport("kernel32.dll")] public static extern bool SetHandleInformation(IntPtr handle, int mask, int flags);
-'@
-$held = @(@(-11, -12) | ForEach-Object {
-  $handle = [HarnessBounded.Handles]::GetStdHandle($_)
-  $flags = 0
-  if ([HarnessBounded.Handles]::GetHandleInformation($handle, [ref]$flags) -and ($flags -band 1)) {
-    [void][HarnessBounded.Handles]::SetHandleInformation($handle, 1, 0)
-    $handle
-  }
-})
-try { $p = Start-Process @start -ErrorAction Stop } catch { $verdict += "${Name}: did not start: $($_.Exception.Message)"; $code = 127 }
-finally { foreach ($handle in $held) { [void][HarnessBounded.Handles]::SetHandleInformation($handle, 1, 1) } }
+# Inside quotes cmd.exe still expands %VAR% and ends the command at a line break, and a double quote would leave the
+# rest of the line outside quotes, where & | < > ( ) ^ act. Escaping for cmd and then again for the command's own
+# reading is easy to get wrong, and the callers pass paths, flags and words: such a part is refused, nothing runs. A
+# missing file is told here too, as cmd.exe would start and only say it found nothing to run.
+$refused = @(@($FilePath) + $ArgumentList + @($out, $err) | Where-Object { $_ -match '["%\r\n]' })
+if ($refused.Count) { $verdict += "${Name}: not started: cmd.exe would not pass on $($refused[0]) whole"; $code = 127 }
+elseif (-not (Test-Path -LiteralPath $FilePath -PathType Leaf)) { $verdict += "${Name}: did not start: no file at $FilePath"; $code = 127 }
+else {
+  $line = @(@($FilePath) + $ArgumentList | ForEach-Object { Quote $_ }) -join ' '
+  # /d: no AutoRun command first. /v:off: ! stays literal whatever the registry says. /s /c: cmd takes off only the
+  # first and the last quote, and exits with the command's exit code. The environment carries over, and so does the
+  # working folder: with no -WorkingDirectory both PowerShells give ShellExecuteEx the current file-system location.
+  try { $p = Start-Process -FilePath $env:ComSpec -ArgumentList "/d /v:off /s /c `"$line > $(Quote $out) 2> $(Quote $err)`"" -WindowStyle Hidden -PassThru -ErrorAction Stop }
+  catch { $verdict += "${Name}: did not start: $($_.Exception.Message)"; $code = 127 }
+}
 if ($p) {
   # Read now: Windows PowerShell 5.1 leaves ExitCode empty once the process has ended if its handle was never opened.
   $null = $p.Handle
