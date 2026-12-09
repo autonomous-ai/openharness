@@ -770,21 +770,34 @@ static int texts_of(const ht_pro_font_t *font)
     return k;
 }
 
-// The header row (spec "The Inbox pages", v7's head): the pet in a 72 px #2c2c2e circle at (28, 20) with a 3 px #ff9f1c
-// rim, the name in ph_sb_32 white from x 118 on y 18..58; no ✕, mic or Talk button; the card's body under it.
+// The header row (spec "The Inbox pages", v7's head): the pet in a 72 px #2c2c2e circle at (28, 20) (drawn 1 px larger,
+// under the rim) with a 3 px #ff9f1c rim ringed over the pet, the name in ph_sb_32 white from x 118 on y 18..58; no ✕, mic
+// or Talk button; the card's body under it.
+static const ht_run_t *rim_ring(void)   // the ring centred on (64, 56), its band 36..39 px out
+{
+    for (int i = 0; i < S.count; i++) {
+        const ht_run_t *r = &S.runs[i];
+        int16_t c[2]; uint16_t rw[2];
+        memcpy(c, r->text, sizeof c);
+        memcpy(rw, r->text + 4, sizeof rw);
+        if (r->pro_kind == POD_ARC && c[0] == 64 * 16 && c[1] == 56 * 16 && rw[0] == 600 && rw[1] == 48 && r->fg == ht_rgb(0xFF9F1C)) return r;
+    }
+    return NULL;
+}
 static void needs_page_header(void)
 {
     inbox_rows("vscode", "harness-api");
     draw_needs_page(1000);
     CHECK(S.background == ht_rgb(PH_AGENT_BG));
-    const ht_run_t *rim = rect_at(K_RECT_AA, 25, 17, 78, 78, 0xFF9F1C), *disc = rect_at(K_RECT_AA, 28, 20, 72, 72, 0x2C2C2E);
-    CHECK(rim && disc && rim->radius == 39 && disc->radius == 36 && run_index(rim) < run_index(disc));
+    const ht_run_t *rim = rim_ring(), *disc = rect_at(K_RECT_AA, 27, 19, 74, 74, 0x2C2C2E);
+    CHECK(rim && disc && disc->radius == 37 && run_index(rim) > run_index(disc));
     const ht_run_t *name = text_run("api-review");
     CHECK(name && name->pro_font == &ph_sb_32 && name->fg == ht_rgb(0xFFFFFF) && name->x == 118);
     CHECK(name->y + name->pro_height / 2 > 18 && name->y + name->pro_height / 2 < 58);
-    // the pet: every run between the circle and the name lies inside the circle's box
-    CHECK(run_index(name) > run_index(disc) + 1);
-    for (int i = run_index(disc) + 1; i < run_index(name); i++) {
+    CHECK(run_index(name) > run_index(rim));
+    // the pet: every run between the circle and the rim lies inside the circle's box
+    CHECK(run_index(rim) > run_index(disc) + 1);
+    for (int i = run_index(disc) + 1; i < run_index(rim); i++) {
         const ht_rect_t b = ht_run_bounds(&S.runs[i]);
         CHECK(b.x >= 28 && b.y >= 20 && b.x + b.w <= 100 && b.y + b.h <= 92);
     }

@@ -5,6 +5,7 @@
 
 #include "pod/app_icons.h"
 #include "pod/home/ph.h"
+#include "pod/pod_draw.h"
 #include "pod/pod_pet.h"
 #include "pro_canvas.h"
 
@@ -14,20 +15,21 @@ enum { AV_X = 28, AV_Y = 20, AV = 72, RIM = 3, LOGO = 44, NAME_X = 118, NAME_CY 
 // v7's colours: the rim (--o), the circle (--surf2), the name (--ink) and the second line (--ink2).
 enum { RIM_RGB = 0xFF9F1C, AV_FILL = 0x2C2C2E, NAME_RGB = 0xFFFFFF, LINE_RGB = 0x8E8E93 };
 
-// The pet's asking loop from the clock, as v7's moves, centred in the circle's square at 1x: the asking arts go no smaller,
-// and their ink stays inside the rim (Claude's raised hand reaches into it). No pet: the engine's logo, else ">_".
+// The pet's asking loop from the clock, as v7's moves, centred in the circle's square at 1x: the asking arts go no smaller.
+// Claude's raised hand reaches past the circle, where v7 clips it: the rim is a ring drawn over the pet, so it stays whole.
+// The circle reaches 1 px under the ring, so the ring's inner edge blends into the circle, not the ground. No pet: the
+// engine's logo, else ">_".
 static void avatar(ht_scene_t *s, const char *engine, uint32_t now_ms)
 {
     const int cx = AV_X + AV / 2, cy = AV_Y + AV / 2;
-    ht_pro_rect_aa(s, AV_X - RIM, AV_Y - RIM, AV + 2 * RIM, AV + 2 * RIM, AV / 2 + RIM, C(RIM_RGB));
-    ht_pro_rect_aa(s, AV_X, AV_Y, AV, AV, AV / 2, C(AV_FILL));
+    ht_pro_rect_aa(s, AV_X - 1, AV_Y - 1, AV + 2, AV + 2, AV / 2 + 1, C(AV_FILL));
     if (pod_pet_for(engine)) {
         pod_pet_draw_flat(s, AV_X, AV_Y, AV, engine, POD_SCENE_ASK, now_ms, 0, AV_FILL, 8);
-        return;
+    } else if (!pod_logo_draw(s, cx - LOGO / 2, cy - LOGO / 2, LOGO, engine)) {
+        const int w = ht_pro_width(&ph_mono_26, ">_");
+        ph_text(s, cx - w / 2, cy, w + 2, &ph_mono_26, PH_ROOM_INK, ">_");
     }
-    if (pod_logo_draw(s, cx - LOGO / 2, cy - LOGO / 2, LOGO, engine)) return;
-    const int w = ht_pro_width(&ph_mono_26, ">_");
-    ph_text(s, cx - w / 2, cy, w + 2, &ph_mono_26, PH_ROOM_INK, ">_");
+    pod_arc(s, cx * 16, cy * 16, (AV + RIM) * 8, RIM * 16, 90, 180, C(RIM_RGB));
 }
 
 // "app · place · age" (D15): the app's name when the apps frame gives one, the place unless it repeats it, the age
