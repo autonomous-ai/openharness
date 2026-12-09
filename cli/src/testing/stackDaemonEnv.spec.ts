@@ -9,8 +9,17 @@ import { homedir, tmpdir } from 'node:os'
 import { dirname, join, relative, isAbsolute } from 'node:path'
 import { promisify } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { TILE_SHELL } from './daemonStubs.js'
 import { SYSTEM_FOLDERS } from './testPath.js'
 import { stackDaemonEnv } from './stackDaemonEnv.js'
+
+// Whether the tile shell is there is this spec's to say: PR CI's unit runner has no /bin/zsh, which only a stack's panes
+// run, never the helper. Every other path is the disk's.
+const shell = vi.hoisted(() => ({ present: false }))
+vi.mock('node:fs', async (real) => {
+  const actual = await real<typeof import('node:fs')>()
+  return { ...actual, existsSync: (path: Parameters<typeof actual.existsSync>[0]) => path === TILE_SHELL ? shell.present : actual.existsSync(path) }
+})
 
 const exec = promisify(execFile)
 const inside = (folder: string, path: string | undefined) => {
@@ -96,6 +105,12 @@ describe.skipIf(process.platform === 'win32')('stackDaemonEnv', () => {
     // A root that holds the real home: nothing is made in it.
     await expect(stackDaemonEnv(dirname(homedir()), { HOME: homedir() })).rejects.toThrow(/real home/)
     await expect(stackDaemonEnv('relative/root', {})).rejects.toThrow(/absolute/)
+  })
+
+  it('refuses with no zsh, and makes nothing in the root', async () => {
+    shell.present = false
+    await expect(stackDaemonEnv(root, {})).rejects.toThrow(`stackDaemonEnv: ${TILE_SHELL} is required`)
+    expect(existsSync(join(root, 'home'))).toBe(false)
   })
 
   it('refuses a home that is there already', async () => {
