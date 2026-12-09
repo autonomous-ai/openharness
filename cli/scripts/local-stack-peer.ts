@@ -228,8 +228,8 @@ createServer((_, res) => res.end('Fixture viewer')).listen(Number(process.env.HA
         const clear = crypto.decryptTerminal(new Uint8Array(raw as Buffer))
         if (!clear) return
         encryptedFrames++
-        // A frame too big for the local protocol is dropped, as the daemon's own socket drops it (backendSocket.ts):
-        // ws throws on a null send, which would end this peer.
+        // A frame too big for the local protocol is dropped, as the daemon's own socket drops it (backendSocket.ts),
+        // not sent: ws sends a null as an empty binary frame, which is no frame of that protocol.
         const bytes = encodeTerminalLocal(clear)
         if (bytes) local.send(bytes)
         return
