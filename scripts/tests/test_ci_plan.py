@@ -61,7 +61,7 @@ def imported(root, source, specifier):
     """The file a relative import in `source` names, or None."""
     path = posixpath.normpath(posixpath.join(posixpath.dirname(source), specifier))
     stem = re.sub(r"\.[mc]?js$", "", path)
-    return next((name for name in (stem + ".ts", stem + ".tsx", stem + ".mts", path, stem + "/index.ts")
+    return next((name for name in (stem + ".ts", stem + ".tsx", stem + ".mts", stem + ".cts", path, stem + "/index.ts")
                  if (root / name).is_file()), None)
 
 
@@ -97,19 +97,55 @@ RUNTIME_REEXPORT = re.compile(r"""(?m)^\s*export(?!\s+type\s)(?!\s*""" + TYPE_NA
                               r"""\s+[^'"]*?\bfrom\s+['"](\.{1,2}/[^'"]+)['"]""")
 
 
+# A relative path as a literal: quoted, or in backticks with no `${`, which a dynamic import may take.
+RELATIVE_LITERAL = r"""(?:'(\.{1,2}/[^']+)'|"(\.{1,2}/[^"]+)"|`(\.{1,2}/(?:[^`$]|\$(?!\{))+)`)"""
+# Where a statement may start: a line, or after `;`, `}` or `*/` on one.
+STATEMENT = r"""(?:^|[;}]|\*/)\s*"""
+# An import or export clause, `a, { b, c as d }` or `* as e`: at most one brace group, so a match does not run on
+# from an earlier statement into a type-only import.
+CLAUSE = r"""[^'"`;(){}=]*?(?:\{[^'"`;(){}=]*\}[^'"`;(){}=]*?)?"""
+# What a file loads by a relative path when run, for runtime_imports: SPEC_IMPORT's and RUNTIME_REEXPORT's forms, with
+# a statement that does not start its line, no space before a brace or quote, and a dynamic import in backticks.
+LOADED = re.compile(r"""(?m)""" + STATEMENT + r"""(?:import|export)(?!\s+type\s)(?!\s*""" + TYPE_NAMES
+                    + r"""\s*from\b)\b\s*""" + CLAUSE + r"""\bfrom\s*""" + RELATIVE_LITERAL
+                    + r"""|""" + STATEMENT + r"""import\s*""" + RELATIVE_LITERAL
+                    + r"""|(?<!typeof )\b(?:import|vi\.importActual(?:<[^>]*>)?)\s*\(\s*""" + RELATIVE_LITERAL
+                    + r"""|\bnew URL\(\s*""" + RELATIVE_LITERAL + r"""\s*,\s*import\.meta\.url""")
+# A type-only import or re-export, which loads nothing, and any `from` of a relative path: each such `from` must end one
+# LOADED or TYPE_ONLY reads, or runtime_imports reports it, as a statement it could not read may load the file.
+TYPE_ONLY = re.compile(r"""(?m)""" + STATEMENT + r"""(?:import|export)(?:\s+type\b\s*""" + CLAUSE
+                       + r"""|\s*""" + TYPE_NAMES + r"""\s*)\bfrom\s*""" + RELATIVE_LITERAL)
+RELATIVE_FROM = re.compile(r"""\bfrom\s*""" + RELATIVE_LITERAL)
+# A load runtime_imports cannot follow: an import() of anything but a literal, a require() of anything but a package's
+# name, createRequire (it cannot see the calls of the function it makes) and import.meta.resolve.
+UNFOLLOWED = re.compile(r"""\bimport\s*\((?!\s*(?:'[^']*'|"[^"]*"|`(?:[^`$]|\$(?!\{))*`))"""
+                        r"""|\brequire\s*\((?!\s*(?:'[^'./][^']*'|"[^"./][^"]*"))"""
+                        r"""|\bcreateRequire\b|\bimport\.meta\.resolve\b""")
+
+
 def runtime_imports(root, source):
     """The source and every file it loads when run, through the relative imports and re-exports of each in turn: not a
-    type-only one, which TypeScript's loaders (tsx, vitest) erase."""
-    seen, todo = set(), [source]
+    type-only one, which TypeScript's loaders (tsx, vitest) erase. With it, each load it could not follow, as
+    'file: what': a relative path that names no file, or a form it does not read, so a missed file fails, not passes."""
+    seen, todo, unfollowed = set(), [source], []
     while todo:
         path = todo.pop()
         if path in seen:
             continue
         seen.add(path)
         text = (root / path).read_text()
-        specs = [next(group for group in groups if group) for groups in SPEC_IMPORT.findall(text)]
-        todo += [found for spec in specs + RUNTIME_REEXPORT.findall(text) if (found := imported(root, path, spec))]
-    return seen
+        read = {match.end() for pattern in (LOADED, TYPE_ONLY) for match in pattern.finditer(text)}
+        unread = [*UNFOLLOWED.finditer(text),
+                  *(match for match in RELATIVE_FROM.finditer(text) if match.end() not in read)]
+        unfollowed += [f"{path}: {text[match.start():match.start() + 60].splitlines()[0]}" for match in unread]
+        for groups in LOADED.findall(text):
+            spec = next(group for group in groups if group)
+            found = imported(root, path, spec)
+            if found:
+                todo.append(found)
+            else:
+                unfollowed.append(f"{path}: {spec} names no file")
+    return seen, unfollowed
 
 
 def windows_yml_suite_command(workflow):
@@ -1372,15 +1408,18 @@ class SelectionTests(unittest.TestCase):
         # daemons-checks does not typecheck (cli-typecheck does); counting them would list ten times the files and run
         # daemons-checks on most CLI PRs.
         full_checkout(self, "cli/src/testing/localDaemon.ts")
-        loaded = runtime_imports(REPOSITORY, "cli/src/testing/localDaemon.ts")
+        loaded, unfollowed = runtime_imports(REPOSITORY, "cli/src/testing/localDaemon.ts")
+        # A load the follower cannot read, or a path that names no file, could hide a file the helper loads: it fails.
+        self.assertEqual(unfollowed, [])
         for path in ("cli/src/testing/socketPathRoom.ts", "cli/src/lib/localTransport.ts", "cli/src/lib/localSocket.ts",
                      "cli/src/lib/localCredential.ts", "cli/src/config/env.ts", "cli/src/config/harnessHome.ts"):
             self.assertIn(path, loaded)
         for path in sorted(loaded):
             with self.subTest(path=path):
                 self.assertIn("daemons", planner.select([path])[0])
-        # The list is the helper's files and no more: one it stops loading leaves the list with it.
-        self.assertEqual({entry for entry in planner.PR_READS["daemons"] if entry.startswith("cli/src/")}, loaded)
+        # Each is listed, not merely selected some other way. A file the helper stops loading may stay listed: a CLI PR
+        # that drops an import need not change the planner; test_every_declared_input_exists catches one deleted.
+        self.assertEqual(loaded - set(planner.PR_READS["daemons"]), set())
         # A CLI file the helper does not load stays the CLI's alone on a PR; reuse still counts it.
         self.assertNotIn("cli/src/lib/tmuxBackend.ts", loaded)
         self.assertTrue(planner.reads("daemons", "cli/src/lib/tmuxBackend.ts"))
