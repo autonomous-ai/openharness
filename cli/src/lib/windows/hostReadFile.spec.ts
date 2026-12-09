@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve, sep } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -194,5 +194,39 @@ describe('hostReadFile', () => {
     const path = 'C:\\Users\\Đức\\Báo cáo & "ảnh" 100%.zip'
     expect(hostReadFile(path, MAX, { binary: () => host })).toEqual({ bytes: Buffer.from('ok'), size: 2 })
     expect(readFileSync(said, 'utf8')).toBe(`read-file\n--max\n21\n--\n${path}\n`)
+  })
+
+  // A shell script is no program on Windows. Node, copied as the host, runs the script `read-file` it is given only from a
+  // working folder that holds one.
+  it.runIf(process.platform === 'win32')('on Windows runs the host from its own folder', () => {
+    const dir = folder()
+    const host = join(dir, BINARY), said = join(dir, 'folder')
+    copyFileSync(process.execPath, host)
+    writeFileSync(join(dir, 'read-file'), `process.getBuiltinModule('node:fs').writeFileSync(${JSON.stringify(said)}, process.cwd())
+process.stdout.write('{"size":2}\\nok')
+`)
+    expect(realpathSync.native(process.cwd())).not.toBe(realpathSync.native(dir))
+    expect(hostReadFile(FILE, MAX, { binary: () => host })).toEqual({ bytes: Buffer.from('ok'), size: 2 })
+    expect(realpathSync.native(readFileSync(said, 'utf8'))).toBe(realpathSync.native(dir))
+  })
+
+  it.runIf(process.platform === 'win32')('on Windows passes the path to the built host as one argument', (context) => {
+    // The harness-pty.exe built from this checkout's pty/, which windows.yml names: on CI every case runs.
+    const host = process.env.HARNESS_PTY_BIN
+    if (!host) {
+      if (process.env.CI) throw new Error('Set HARNESS_PTY_BIN to the harness-pty.exe built from pty/ to run this case.')
+      return context.skip()
+    }
+    // The account's folder, as the host names it when it refuses a path outside it, unopened.
+    const outside = hostReadFile(join(process.env.SystemRoot ?? 'C:\\Windows', 'win.ini'), MAX, { binary: () => host })
+    const account = 'folder' in outside ? outside.folder : null
+    if (!account) throw new Error(`The built host named no folder: ${JSON.stringify(outside)}`)
+    const dir = mkdtempSync(join(account, 'host-read-'))
+    dirs.push(dir)
+    writeFileSync(join(dir, 'Báo cáo & ảnh 100%.zip'), 'ok')
+    const read = (name: string) => hostReadFile(join(dir, name), MAX, { binary: () => host })
+    expect(read('Báo cáo & ảnh 100%.zip')).toEqual({ bytes: Buffer.from('ok'), size: 2 })
+    // A `"` reaches it too: no file's name holds one, and without it the name is the file's above.
+    expect(read('Báo cáo & "ảnh" 100%.zip')).toEqual({ refused: 'missing', code: 'ERROR_INVALID_NAME' })
   })
 })
