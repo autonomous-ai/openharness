@@ -770,7 +770,7 @@ void pro_app_screen(bool inbox)
 {
     pro_app_lock();
     const bool voice = voice_on_locked();
-    const bool replaced = voice && s_held_screen >= 0;
+    const bool replaced = voice && s_held_screen >= 0 && s_held_screen != inbox;   // the held value again replaces nothing
     const bool wait = replaced || (voice && s_pod.model.mode != (inbox ? POD_MODE_NEEDS : POD_MODE_PETS));
     if (wait) s_held_screen = inbox;
     else if (!voice) screen_apply_locked(inbox);
