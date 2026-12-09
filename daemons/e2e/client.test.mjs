@@ -272,16 +272,22 @@ test('a process whose ADAPTER_DATA_DIR names another folder is refused at once, 
   assert.equal(fake.tcpHeard(), heard)
 })
 
+/** The variables that decide where Harness's files go (cli/src/config/harnessHome.ts): the home, and on Linux the XDG
+ *  data and state folders. */
+const HOME_VARIABLES = ['HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME']
+
 /**
  * [call], an expression of [client]'s `http` and `until`, awaited in a child, as the helper loads once a process and
- * this one's is loaded, with HOME at [person] and the rest of its environment [env]: what it ended with, and HOME after.
+ * this one's is loaded, with HOME at [person] and the rest of its environment [env], the XDG folders only as [env]
+ * names them: what it ended with, the home variables after (one unset is absent), and what a fake helper saw (`seen`).
  */
 async function inChild(call, person, env, client = join(HERE, 'client.mjs')) {
-  const { ADAPTER_DATA_DIR: _data, E2E_DIR: _dir, ...inherited } = process.env
+  const { ADAPTER_DATA_DIR: _data, E2E_DIR: _dir, XDG_DATA_HOME: _xdgData, XDG_STATE_HOME: _xdgState, ...inherited } = process.env
   const child = spawn(process.execPath, ['--input-type=module', '-e',
     `import { http, until } from ${JSON.stringify(pathToFileURL(client).href)}
      const outcome = await (${call}).then(() => 'reached', (e) => e.message)
-     console.log(JSON.stringify({ outcome, home: process.env.HOME }))`],
+     const after = Object.fromEntries(${JSON.stringify(HOME_VARIABLES)}.filter((n) => n in process.env).map((n) => [n, process.env[n]]))
+     console.log(JSON.stringify({ outcome, after, seen: globalThis.seen }))`],
   { env: { ...inherited, ...env, HOME: person }, stdio: ['ignore', 'pipe', 'inherit'], timeout: 20_000 })
   let stdout = ''
   child.stdout.on('data', (chunk) => { stdout += chunk })
@@ -306,27 +312,36 @@ function sandboxWithId() {
 test('loading the helper leaves the person\'s home empty and the sandbox\'s computer-id in place, and gives HOME back', async () => {
   const { c, person } = sandboxWithId()
   // No socket in its data folder: the helper loaded, and found no daemon.
-  assert.deepEqual(await inChild(status(c.state), person, { E2E_DIR: c.dir }), { outcome: 'fetch failed', home: person })
+  assert.deepEqual(await inChild(status(c.state), person, { E2E_DIR: c.dir }), { outcome: 'fetch failed', after: { HOME: person } })
   assert.deepEqual(readdirSync(person), [])
   assert.equal(readFileSync(join(c.dataDir, 'computer-id'), 'utf8'), 'data-folder-id\n')
 })
 
 test('with no E2E_DIR the helper is not loaded, as it would load in the person\'s home', async () => {
   const { c, person } = sandboxWithId()
-  const { outcome, home } = await inChild(status(c.state), person, {})
+  const { outcome, after } = await inChild(status(c.state), person, {})
   assert.match(outcome, /E2E_DIR is not set/)
-  assert.equal(home, person)
+  assert.deepEqual(after, { HOME: person })
   assert.deepEqual(readdirSync(person), [])
   assert.equal(readFileSync(join(c.dataDir, 'computer-id'), 'utf8'), 'data-folder-id\n')
 })
 
-/** client.mjs in a checkout whose cli/node_modules has ws but no tsx, so the helper cannot load. */
-function clientWithoutTsx() {
+/**
+ * client.mjs in a checkout whose cli/node_modules has ws and, for tsx, [tsxApi]: the source of a stand-in for
+ * `tsx/esm/api`, or null for none, so the helper cannot load.
+ */
+function clientWith(tsxApi) {
   const root = scratch('/tmp/hde2e-r-')
   mkdirSync(join(root, 'daemons', 'e2e'), { recursive: true })
   copyFileSync(join(HERE, 'client.mjs'), join(root, 'daemons', 'e2e', 'client.mjs'))
   mkdirSync(join(root, 'cli', 'node_modules'), { recursive: true })
   symlinkSync(join(REPO, 'cli', 'node_modules', 'ws'), join(root, 'cli', 'node_modules', 'ws'))
+  if (tsxApi !== null) {
+    const tsx = join(root, 'cli', 'node_modules', 'tsx')
+    mkdirSync(join(tsx, 'esm'), { recursive: true })
+    writeFileSync(join(tsx, 'package.json'), '{}')
+    writeFileSync(join(tsx, 'esm', 'api.js'), tsxApi)
+  }
   return join(root, 'daemons', 'e2e', 'client.mjs')
 }
 
@@ -335,8 +350,50 @@ test('a helper that cannot load ends until at once, naming why, and gives HOME b
   c.state.ports.daemon = fake.port
   const person = scratch('/tmp/hde2e-p-')
   const wait = `until('harnessd ready', () => ${status(c.state)}, 10_000)`
-  const { outcome, home } = await inChild(wait, person, { E2E_DIR: c.dir }, clientWithoutTsx())
+  const { outcome, after } = await inChild(wait, person, { E2E_DIR: c.dir }, clientWith(null))
   assert.doesNotMatch(outcome, /^timed out/)
   assert.match(outcome, /Cannot find module 'tsx\/esm\/api'/)
-  assert.equal(home, person)
+  assert.deepEqual(after, { HOME: person })
 })
+
+/**
+ * A stand-in for tsx whose `tsImport` keeps the home variables the import ran under in `globalThis.seen` (one unset is
+ * absent), then gives a helper whose every call fails ([loads]) or fails itself.
+ */
+const recordingTsx = (loads) => `exports.tsImport = async () => {
+  globalThis.seen = Object.fromEntries(${JSON.stringify(HOME_VARIABLES)}.filter((n) => n in process.env).map((n) => [n, process.env[n]]))
+  ${loads ? `return { localDaemonFetch: () => async () => { throw new Error('no daemon here') }, notYet() {} }` : `throw new Error('no helper here')`}
+}
+`
+
+for (const [loads, outcome] of [[true, 'no daemon here'], [false, 'cli/src/testing/localDaemon.ts did not load: no helper here']]) {
+  test(`the helper's import ${loads ? 'that loads' : 'that fails'} runs with no XDG folder, and each comes back as it was, an unset one unset`, async () => {
+    const c = box()
+    c.state.ports.daemon = fake.port
+    const person = scratch('/tmp/hde2e-p-')
+    const client = clientWith(recordingTsx(loads))
+    // One set and the other unset, then the other way round.
+    for (const name of ['XDG_DATA_HOME', 'XDG_STATE_HOME']) {
+      const xdg = { [name]: scratch('/tmp/hde2e-x-') }
+      assert.deepEqual(await inChild(status(c.state), person, { E2E_DIR: c.dir, ...xdg }, client),
+        { outcome, after: { HOME: person, ...xdg }, seen: { HOME: join(c.dir, 'home') } })
+    }
+  })
+}
+
+// harnessHome.ts reads the XDG folders on Linux alone: elsewhere they name no Harness folder, so nothing could land there.
+test('loading the helper puts nothing in the person\'s XDG folders, where their Harness has moved, and gives them back',
+  { skip: process.platform !== 'linux' && 'Harness reads XDG_DATA_HOME and XDG_STATE_HOME on Linux only' }, async () => {
+    const { c, person } = sandboxWithId()
+    const xdg = { XDG_DATA_HOME: scratch('/tmp/hde2e-d-'), XDG_STATE_HOME: scratch('/tmp/hde2e-s-') }
+    // Harness moved to the XDG folders: the data root holds the marker, and no computer-id for env.ts to adopt one into.
+    const moved = join(xdg.XDG_DATA_HOME, 'harness')
+    mkdirSync(moved, { mode: 0o700 })
+    writeFileSync(join(moved, '.harness-root'), '1\n', { mode: 0o600 })
+    assert.deepEqual(await inChild(status(c.state), person, { E2E_DIR: c.dir, ...xdg }),
+      { outcome: 'fetch failed', after: { HOME: person, ...xdg } })
+    assert.deepEqual(readdirSync(moved), ['.harness-root'])
+    assert.deepEqual(readdirSync(xdg.XDG_STATE_HOME), [])
+    assert.deepEqual(readdirSync(person), [])
+    assert.equal(readFileSync(join(c.dataDir, 'computer-id'), 'utf8'), 'data-folder-id\n')
+  })
