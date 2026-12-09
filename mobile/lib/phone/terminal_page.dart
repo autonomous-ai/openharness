@@ -4177,9 +4177,13 @@ class _TerminalPageState extends State<TerminalPage>
   ///
   /// `selectAgent` works out which of the two it is from the stream as it stands, and declines
   /// quietly when the pane cannot be attached at all (its machine went offline meanwhile, the
-  /// agent was withdrawn).
-  Future<void> _takeControl() =>
-      widget.notifier.selectAgent(widget.machineId, widget.agentId);
+  /// agent was withdrawn). A person's own gesture, so it takes the terminal from a guest of a
+  /// write-shared harness too, as arriving on the page does not (#5035).
+  Future<void> _takeControl() => widget.notifier.selectAgent(
+    widget.machineId,
+    widget.agentId,
+    intent: AttachIntent.takeControl,
+  );
 
   /// The sheet's Interrupt: Esc, on a terminal taken back first when another client holds it.
   ///

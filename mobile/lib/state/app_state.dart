@@ -470,11 +470,15 @@ const kAgentsListPayload = {'includeStopped': true};
 ///
 /// A terminal has ONE controller and an ordinary `terminal_open` wins it, so
 /// every attach has to say whether a person on THIS phone asked for it.
-/// [person] may take the terminal from whoever holds it; [automatic] never may
-/// — it opens as a watcher where the daemon supports that (`noTakeover`), and
-/// does not open at all where it does not. The dial turning, a reconnect, a
-/// desk another screen wrote, a push: all automatic.
-enum AttachIntent { person, automatic }
+/// [person] is somebody arriving on the agent (opening the app, a relaunch's
+/// restore, a swipe): it takes the terminal from whoever holds it but a guest
+/// of a write-shared harness (#5035). [takeControl] is a person's own gesture
+/// on the page (a tap, a scroll, a send): it takes the terminal from anyone, a
+/// guest included. [automatic] never takes it — it opens as a watcher where
+/// the daemon supports that (`noTakeover`), and does not open at all where it
+/// does not. The dial turning, a reconnect, a desk another screen wrote, a
+/// push: all automatic.
+enum AttachIntent { person, automatic, takeControl }
 
 class AppNotifier extends ChangeNotifier {
   final AuthSession session;
@@ -1266,13 +1270,13 @@ class AppNotifier extends ChangeNotifier {
     String machineId,
     String agentId, {
     String? swarmId,
-    bool takeControl = false,
+    AttachIntent intent = AttachIntent.automatic,
   }) => assignAgentToPane(
     null,
     machineId,
     agentId,
     swarmId: swarmId,
-    takeControl: takeControl,
+    intent: intent,
   );
 
   /// Which tile the keyboard, the dial and the rail's highlight all mean.
@@ -9726,7 +9730,7 @@ class AppNotifier extends ChangeNotifier {
     machineStates[machineId]?.activeAgentId = agentId;
     focusPane(existing.id);
     if (existing.session == null) {
-      await _attachSession(existing, takeControl: false);
+      await _attachSession(existing, intent: AttachIntent.automatic);
     }
   }
 
@@ -9743,6 +9747,11 @@ class AppNotifier extends ChangeNotifier {
   ///
   /// The one open that stays polite is [warmAgentPane]'s guess about the next swipe, which is
   /// nobody arriving anywhere. See [_attachSession].
+  ///
+  /// ⚠️ **A guest of a write-shared harness keeps the terminal through an arrival (#5035).** An
+  /// arrival on a pane a guest is seen to hold reopens nothing, and one whose holder is not known
+  /// yet opens politely and takes only when no guest holds it ([TerminalSession.armArrival]).
+  /// Only [AttachIntent.takeControl], a person's own gesture on the page, takes it from a guest.
   Future<void> selectAgent(
     String machineId,
     String agentId, {
@@ -9751,7 +9760,7 @@ class AppNotifier extends ChangeNotifier {
     /// terminal — the road `_showAgentFromDevice` and recovery take.
     AttachIntent intent = AttachIntent.person,
   }) async {
-    final person = intent == AttachIntent.person;
+    final person = intent != AttachIntent.automatic;
     // ⚠️ **A person arriving does not wait out a reconnect backoff — see [_redialNow].** First,
     // before anything below can return early on a machine that is not up.
     if (person) _redialNow(machineId);
@@ -9770,17 +9779,29 @@ class AppNotifier extends ChangeNotifier {
       }
       final terminal = existing.session;
       if (terminal != null) {
+        // The guest keeps the terminal; the page watches what they do.
+        if (intent == AttachIntent.person && terminal.heldByGuest) return;
         // Arming the NEXT open, and only that one: the flag is lowered again the moment an open it
         // armed is answered (see the `terminal_ready` branch of `TerminalSession`), so a claim
         // cannot outlive the arrival that made it and come back as a reconnect hours later. Coming
-        // back to the agent raises it again, because that is another arrival.
-        terminal.takeover = person;
+        // back to the agent raises it again, because that is another arrival. A holder already
+        // known, and no guest, is taken at once: there is nothing for a polite open to learn.
+        final heldElsewhere =
+            terminal.watching ||
+            terminal.status == TerminalSessionStatus.takenOver;
+        _armOpen(
+          terminal,
+          machineId,
+          intent == AttachIntent.person && heldElsewhere
+              ? AttachIntent.takeControl
+              : intent,
+        );
       }
       if (terminal == null) {
         // The pane wanted this agent before `_attachSession` could actually attach it (the agent's
         // terminal wasn't verified yet, the machine was briefly offline, ...). Nothing else retries a
         // null session on its own — see `_attachPendingPanes` — so a click here has to.
-        await _attachSession(existing, takeControl: person);
+        await _attachSession(existing, intent: intent);
       } else if (terminal.watching && person) {
         // ⚠️ **The one reopen that replaces a perfectly live stream.** A watcher renders the
         // terminal without holding it (see [TerminalSession.watching]), so by every other measure
@@ -9804,7 +9825,31 @@ class AppNotifier extends ChangeNotifier {
       }
       return;
     }
-    await addAgentToSwarm(machineId, agentId, takeControl: person);
+    await addAgentToSwarm(machineId, agentId, intent: intent);
+  }
+
+  /// What the next open of [terminal] claims, for [intent]: [AttachIntent.automatic] nothing,
+  /// [AttachIntent.takeControl] the terminal from anyone, and [AttachIntent.person] the terminal
+  /// unless a guest holds it — asked politely first where the daemon answers a polite open as a
+  /// watcher naming the holder (`noTakeover`). An older daemon takes on every open anyway, and
+  /// has no guests to spare.
+  void _armOpen(
+    TerminalSession terminal,
+    String machineId,
+    AttachIntent intent,
+  ) {
+    switch (intent) {
+      case AttachIntent.automatic:
+        terminal.takeover = false;
+      case AttachIntent.takeControl:
+        terminal.takeover = true;
+      case AttachIntent.person:
+        if (machineStates[machineId]?.terminalNoTakeoverAvailable == true) {
+          terminal.armArrival();
+        } else {
+          terminal.takeover = true;
+        }
+    }
   }
 
   /// Dial [machineId] now if its socket is down and sitting out a reconnect backoff — somebody has
@@ -9886,7 +9931,7 @@ class AppNotifier extends ChangeNotifier {
     // Told, so the parked page for this agent builds its panel — which is what
     // measures the viewport `_attachSession` is about to wait for.
     notifyListeners();
-    await _attachSession(pane, takeControl: false);
+    await _attachSession(pane, intent: AttachIntent.automatic);
   }
 
   /// Show a MACHINE in the grid, for the states that belong to the machine
@@ -9940,7 +9985,7 @@ class AppNotifier extends ChangeNotifier {
     String machineId,
     String agentId, {
     String? swarmId,
-    bool takeControl = false,
+    AttachIntent intent = AttachIntent.automatic,
   }) async {
     final target = swarms
         .where((s) => s.id == (swarmId ?? activeSwarmId))
@@ -10025,7 +10070,7 @@ class AppNotifier extends ChangeNotifier {
     _stopOfflineRetry(machineId);
     notifyListeners();
     if (target == activeSwarm || pane.session != null) {
-      await _attachSession(pane, takeControl: takeControl);
+      await _attachSession(pane, intent: intent);
     }
   }
 
@@ -10049,9 +10094,10 @@ class AppNotifier extends ChangeNotifier {
   /// Separate from [assignAgentToPane] because a restored tile takes this path
   /// on its own, later, when its machine finally answers — the intent was
   /// settled at launch, and nothing about the selection should move again then.
-  /// ⚠️ **Every session built here CLAIMS the terminal** — [takeControl] is
-  /// true unless the caller is a guess about where the thumb goes next
-  /// ([warmAgentPane]), and nothing else opens a stream.
+  /// ⚠️ **Every session a person causes CLAIMS the terminal** — see
+  /// [AttachIntent] and [_armOpen]: an arrival spares only a guest of a
+  /// write-shared harness, and the polite open is a guess about where the
+  /// thumb goes next ([warmAgentPane]).
   ///
   /// The phone used to ask politely and land on a read-only stream with a "Take
   /// control" band over it, which is what opening the app looked like whenever
@@ -10061,7 +10107,7 @@ class AppNotifier extends ChangeNotifier {
   /// has the same button back.
   Future<void> _attachSession(
     TerminalPane pane, {
-    bool takeControl = true,
+    required AttachIntent intent,
   }) async {
     if (_disposed || !allPanes.contains(pane) || pane.session != null) return;
     final wantedAgentId = pane.agentId;
@@ -10129,12 +10175,12 @@ class AppNotifier extends ChangeNotifier {
           why: 'a terminal stream and its socket went quiet',
         );
       },
-      // ⚠️ **Opening IS taking, for everything a person does.** A page opened, swiped onto or
-      // restored at launch claims the terminal; the one open that still asks politely is the warm
-      // tile the pager builds ahead of the thumb, which is a guess and must not cost the desktop
-      // anything. See [TerminalSession.takeover] and [warmAgentPane].
-      takeover: takeControl,
     );
+    // ⚠️ **Opening IS taking, for everything a person does.** A page opened, swiped onto or
+    // restored at launch claims the terminal, from anyone but a guest; the one open that still
+    // asks politely is the warm tile the pager builds ahead of the thumb, which is a guess and
+    // must not cost the desktop anything. See [TerminalSession.takeover] and [warmAgentPane].
+    _armOpen(terminal, pane.machineId, intent);
     pane.session = terminal;
     // Back to an agent read a moment ago: its last screen, at once, until the stream's arrives.
     final keptKey = '${pane.machineId}/${agent.id}';
@@ -10593,9 +10639,11 @@ class AppNotifier extends ChangeNotifier {
     if (!_canAttachPane(pane)) return;
     final session = pane.session;
     if (session == null) {
-      await _attachSession(pane, takeControl: intent == AttachIntent.person);
+      await _attachSession(pane, intent: intent);
     } else {
-      if (intent == AttachIntent.person) session.takeover = true;
+      if (intent != AttachIntent.automatic) {
+        _armOpen(session, pane.machineId, intent);
+      }
       await session.reopen();
     }
   }
