@@ -106,7 +106,7 @@ mod windows {
         AdjustTokenPrivileges, LUID_AND_ATTRIBUTES, LookupPrivilegeValueW, SE_BACKUP_NAME,
         SE_PRIVILEGE_ENABLED, TOKEN_ADJUST_PRIVILEGES, TOKEN_PRIVILEGES, TOKEN_QUERY,
     };
-    use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_BACKUP_SEMANTICS, GetShortPathNameW};
+    use windows_sys::Win32::Storage::FileSystem::GetShortPathNameW;
     use windows_sys::Win32::System::Registry::{
         HKEY, HKEY_CURRENT_USER, KEY_QUERY_VALUE, KEY_SET_VALUE, REG_SZ, RegCloseKey,
         RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
@@ -416,23 +416,47 @@ mod windows {
         }
     }
 
-    /// [path]'s bytes kept from everyone, as `icacls /deny` keeps them: its attributes are still
-    /// read, and it can still be deleted.
-    fn deny_reading(path: &Path) {
+    /// `icacls <path> <args>`: its output when it fails.
+    fn icacls(path: &Path, args: &[&str]) -> Result<(), String> {
         let icacls = PathBuf::from(std::env::var_os("SystemRoot").unwrap())
             .join("System32")
             .join("icacls.exe");
-        let out = Command::new(icacls)
-            .arg(path)
-            .args(["/deny", "*S-1-1-0:(RD)"])
-            .output()
-            .unwrap();
-        assert!(
-            out.status.success(),
+        let out = Command::new(icacls).arg(path).args(args).output().unwrap();
+        if out.status.success() {
+            return Ok(());
+        }
+        Err(format!(
             "icacls: {} {}",
             String::from_utf8_lossy(&out.stdout),
             String::from_utf8_lossy(&out.stderr)
-        );
+        ))
+    }
+
+    /// [path]'s bytes kept from everyone, as `icacls /deny` keeps them: its attributes are still
+    /// read, and it can still be deleted.
+    fn deny_reading(path: &Path) {
+        icacls(path, &["/deny", "*S-1-1-0:(RD)"]).unwrap();
+    }
+
+    /// [rights] (as icacls names them) kept from everyone on a path while this lives; every such
+    /// deny is taken away again when it is dropped, a panic included, so the path can be removed.
+    struct Denied(PathBuf);
+
+    impl Denied {
+        fn on(path: &Path, rights: &str) -> Denied {
+            let denied = Denied(path.to_owned());
+            icacls(path, &["/deny", &format!("*S-1-1-0:({rights})")]).unwrap();
+            denied
+        }
+    }
+
+    impl Drop for Denied {
+        fn drop(&mut self) {
+            // No panic in a drop, which may run in one.
+            if let Err(err) = icacls(&self.0, &["/remove:d", "*S-1-1-0"]) {
+                eprintln!("{err}");
+            }
+        }
     }
 
     /// This process's right to back files up, on until it is dropped: a `read-file` it starts
@@ -799,7 +823,9 @@ mod windows {
     }
 
     /// The bytes are read with the account's own right to read the file, whatever right its
-    /// caller has on: the handle judged has backup semantics, the one read through has none.
+    /// caller has on: the handle judged has backup semantics, the one read through has none. A
+    /// folder no one may open is judged with the right on and not without it, so the right is seen
+    /// to reach `read-file` itself.
     #[test]
     fn a_file_no_one_may_read_is_not_read_with_the_backup_right_on() {
         let dir = inside_dir();
@@ -809,15 +835,16 @@ mod windows {
         deny_reading(&file);
         let denied = fs::read(&file).unwrap_err();
         assert_eq!(denied.kind(), std::io::ErrorKind::PermissionDenied, "{denied}");
+        let locked = dir.path().join("locked");
+        fs::create_dir(&locked).unwrap();
+        let _locked = Denied::on(&locked, "F");
+        // Listing its parent would let its attributes be read.
+        let _unlisted = Denied::on(dir.path(), "RD");
+        assert_missing(&locked, "ERROR_ACCESS_DENIED");
         let Some(_right) = BackupRight::on() else {
             return;
         };
-        // With the right on, an open with backup semantics reads it.
-        fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
-            .open(&file)
-            .expect("an open with backup semantics");
+        assert_refused(&locked, "not_a_file");
         assert_missing(&file, "ERROR_ACCESS_DENIED");
     }
 }
