@@ -101,6 +101,12 @@ it('ENOENT and ENOTDIR are folders with nothing in them, and are not counted', a
  }
  expect(warn).not.toHaveBeenCalled()
 })
+it('a PATH entry that is a file, not a folder, holds nothing and is not counted', async () => {
+ const good = folder('good', 'codex'), file = join(folder('file', 'go'), 'go')
+ onPath(file, good)
+ expect(await found()).toEqual([join(good, 'codex')])
+ expect(warn).not.toHaveBeenCalled()
+})
 it('a candidate file whose read fails is skipped, not the pass', async () => {
  const { bad, good } = badThenGood(); fail.file.set(join(bad, 'codex'), 'EPERM')
  expect(await found()).toEqual([join(good, 'codex')])
