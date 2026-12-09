@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { CIRCLE_OTA_KEY } from './fwPush.js'
+import { hour24, localOffsetMin } from './dialClock.js'
 import { DaemonCableHost, HARNESS_OPEN_WAIT_MS, cableEventFor, cableStepFor, type CableHostWiring, type RingScope } from './cableHost.js'
 import { FleetError, type FleetMachine, type MachineFleet } from './machineFleet.js'
 import type { FleetRouting } from '../services/fleet.js'
@@ -5086,5 +5087,11 @@ describe('the recents of a Pro', () => {
     items = [item]
     expect(host.recents()).toEqual([item])
     expect(new DaemonCableHost(wiring()).recents()).toEqual([])
+  })
+})
+
+describe('the local clock', () => {
+  it("is this computer's offset and hour cycle", () => {
+    expect(new DaemonCableHost(wiring()).localClock()).toEqual({ offsetMin: localOffsetMin(Date.now()), h24: hour24() })
   })
 })

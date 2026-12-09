@@ -14231,3 +14231,71 @@ describe('the recents frame (docs/plans/2026-12-09-pro-inbox-mode-plan.md, Task 
     expect(items.length).toBeLessThan(10)
   })
 })
+
+describe('the clock frame (docs/plans/2026-12-09-pro-inbox-mode-plan.md, Task A3)', () => {
+  const HELLO = { t: 'hello', product: 'harness', mac: 'aa:bb', fw: '0.1.16', proto: 3, ...PRO, clock: 'v1' }
+  const frames = (port: LoopbackPort) => port.sent.filter((m) => m.t === 'clock')
+  const settled = async () => { for (let i = 0; i < 5; i++) await settle() }
+  const tick = async () => {
+    vi.advanceTimersByTime(1_000)
+    await settled()
+  }
+
+  /** A dial greeted with `says`, the host's clock that of `local`. Time moves only when the test moves it. */
+  async function greeted(says: Record<string, unknown> = HELLO) {
+    vi.useFakeTimers({ toFake: ['Date', 'performance', 'setInterval', 'clearInterval'], now: 1_700_000_000_000 })
+    onTestFinished(() => { vi.useRealTimers() })
+    const local = { offsetMin: 60, h24: true }
+    const lines: string[] = []
+    const c = await connect(makeHost({ localClock: () => local, log: (line) => lines.push(line) }))
+    onTestFinished(() => c.session.stop())
+    c.port.say(says)
+    await settled()
+    return { ...c, local, lines }
+  }
+  /** `ms` later on the wall clock with no tick between; the dial has just spoken, so silence does not close the port. */
+  const later = (port: LoopbackPort, ms: number) => {
+    vi.setSystemTime(Date.now() + ms)
+    port.say({ t: 'pong' })
+  }
+
+  it('a hello with clock v1 gets a clock frame after the welcome', async () => {
+    const { port, lines } = await greeted()
+    const types = port.types()
+    expect(types.indexOf('clock')).toBeGreaterThan(types.indexOf('welcome'))
+    expect(frames(port)).toEqual([{ t: 'clock', epochS: 1_700_000_000, offsetMin: 60, h24: true }])
+    expect(lines).toContain('cable: clock · session')
+  })
+
+  it('a hello without clock gets none', async () => {
+    for (const clock of [undefined, 'v2', true]) {
+      const { port } = await greeted({ ...HELLO, clock })
+      later(port, 600_000)
+      await tick()
+      expect(frames(port)).toEqual([])
+    }
+  })
+
+  it('the clock is sent again after 600 s', async () => {
+    const { port, lines } = await greeted()
+    port.sent.length = 0
+    later(port, 598_000)
+    await tick()
+    expect(frames(port)).toEqual([])
+    await tick()
+    expect(frames(port)).toEqual([{ t: 'clock', epochS: Math.floor(Date.now() / 1_000), offsetMin: 60, h24: true }])
+    expect(lines).toContain('cable: clock · tick')
+  })
+
+  it('an offset change sends at the next tick', async () => {
+    const { port, local, lines } = await greeted()
+    await tick()
+    port.sent.length = 0
+    local.offsetMin = 120
+    await tick()
+    expect(frames(port)).toEqual([expect.objectContaining({ t: 'clock', offsetMin: 120 })])
+    expect(lines).toContain('cable: clock · offset')
+    await tick()
+    expect(frames(port)).toHaveLength(1)
+  })
+})
