@@ -129,6 +129,34 @@ void main() {
     });
   });
 
+  test('hears that the guest let go of the terminal it watches', () async {
+    final s = session();
+    s.armArrival();
+    await s.open();
+    final streamId = await ready(
+      s,
+      readOnly: true,
+      heldBy: {'kind': 'guest', 'name': 'Dana'},
+    );
+    var told = 0;
+    s.addListener(() => told++);
+
+    await s.handleFrame('terminal_free', {
+      'protocolVersion': TerminalSession.protocolVersion,
+      'streamId': 'another',
+    });
+    expect(s.heldByGuest, isTrue);
+
+    await s.handleFrame('terminal_free', {
+      'protocolVersion': TerminalSession.protocolVersion,
+      'streamId': streamId,
+    });
+    expect(s.heldBy, isNull);
+    expect(s.heldByGuest, isFalse);
+    expect(s.watching, isTrue, reason: 'read only until a person takes it');
+    expect(told, 1);
+  });
+
   test('a free pane is opened once by an arrival', () async {
     final s = session();
     s.armArrival();
