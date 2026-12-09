@@ -25,10 +25,37 @@ export interface GuestStreamsDeps {
   measure(name: ShareMeasure): void
 }
 
-/** What a guest may send about a stream it opened here; anything else of its never reaches the core. */
-const ON_STREAM = new Set(['terminal_alive', 'terminal_ack', 'terminal_resync', 'terminal_close', 'terminal_resize', 'terminal_scroll'])
+/** A size, a protocol version, a count of lines or attempts: a terminal's size is 16 bits (`struct winsize`). */
+const SMALL_MAX = 0xffff
+/** A guest's request id goes back to it as it sent it, and tags its request on the connection. */
+const REQUEST_ID_MAX = 128
+/** The encodings the core knows (terminalStreamManager.ts `capabilities`). */
+const ENCODINGS = ['zlib', 'none']
 /** The client name the core takes (terminalStreamManager.ts `CLIENT_NAME_MAX`). */
 const NAME_MAX = 64
+
+/** A whole number from `min` to `max`, else undefined. */
+const whole = (value: unknown, min: number, max: number): number | undefined =>
+  Number.isSafeInteger(value) && (value as number) >= min && (value as number) <= max ? value as number : undefined
+/** `fields` when each is there, else null. */
+const needs = (fields: Payload): Payload | null => Object.values(fields).includes(undefined) ? null : fields
+/** A field the guest may leave out: kept only when it is what the core takes. */
+const optional = (key: string, value: unknown): Payload => value === undefined ? {} : { [key]: value }
+const flag = (key: string, value: unknown): Payload => optional(key, typeof value === 'boolean' ? value : undefined)
+
+/** What a guest may send about a stream it opened here, each rebuilt from the typed, bounded fields the core reads (the
+ *  core logs some of them, a resync's `attempt`), or null when one it needs is missing or out of bounds. Anything else
+ *  of a guest's never reaches the core. */
+const ON_STREAM = new Map<string, (payload: Payload) => Payload | null>([
+  ['terminal_alive', (p) => flag('reportMissing', p.reportMissing)],
+  ['terminal_ack', (p) => needs({ lastSeq: whole(p.lastSeq, -1, Number.MAX_SAFE_INTEGER) })],
+  ['terminal_resync', (p) => ({ ...optional('attempt', whole(p.attempt, 0, SMALL_MAX)), ...flag('reportMissing', p.reportMissing) })],
+  ['terminal_close', () => ({})],
+  ['terminal_resize', (p) => needs({ resizeSeq: whole(p.resizeSeq, 0, Number.MAX_SAFE_INTEGER),
+    cols: whole(p.cols, 1, SMALL_MAX), rows: whole(p.rows, 1, SMALL_MAX) })],
+  ['terminal_scroll', (p) => needs({ direction: p.direction === 'up' || p.direction === 'down' ? p.direction : undefined,
+    lines: whole(p.lines, 1, SMALL_MAX) })],
+])
 
 /** A guest with a frame on the connection. `reopening`: its controlling stream was closed by its own open, which is
  *  still on its way, so whether it still holds control waits for that open's answer. */
@@ -54,18 +81,22 @@ export class GuestStreams {
   async frame(connId: string, guest: { agentId: string; name: string }, type: string, payload: Payload,
     takeover: boolean): Promise<void> {
     if (type === 'terminal_open' || type === 'terminal_capabilities') return this.ask(connId, guest, type, payload, takeover)
-    if (!ON_STREAM.has(type)) return
+    const rebuild = ON_STREAM.get(type)
+    if (!rebuild) return
     if (!this.owns(connId, payload.streamId)) {
       this.deps.toGuest(connId, 'terminal_error', { streamId: payload.streamId, code: 'TERMINAL_STREAM_NOT_FOUND' })
       return
     }
+    const streamId = payload.streamId as string, typed = rebuild(payload)
+    // A broken or forged guest's frame reaches nothing, as a keystroke that does not decode (`binary`).
+    if (!typed) return
     // The guest let control go: released, whatever the core answers about the stream after.
     if (type === 'terminal_close') {
-      this.streams.get(payload.streamId as string)!.controls = false
+      this.streams.get(streamId)!.controls = false
       this.settle(connId, 'released')
     }
     // A stream of its own is open, so the connection is.
-    this.live!.send(type, payload)
+    this.live!.send(type, { streamId, ...typed })
   }
 
   /** Keystrokes and pastes, on a stream the guest opened here; a read-path stream or another guest's reaches nothing. */
@@ -108,17 +139,23 @@ export class GuestStreams {
 
   private async ask(connId: string, guest: { agentId: string; name: string }, type: string, payload: Payload,
     takeover: boolean): Promise<void> {
-    const tagged = `${this.guestOf(connId).tag}:${String(payload.requestId)}`
-    const request: Request = { connId, requestId: payload.requestId, open: type === 'terminal_open' }
+    const { requestId } = payload, open = type === 'terminal_open'
+    const asked = needs({ protocolVersion: whole(payload.protocolVersion, 0, SMALL_MAX),
+      ...(open ? { cols: whole(payload.cols, 1, SMALL_MAX), rows: whole(payload.rows, 1, SMALL_MAX) } : {}) })
+    // A request the core could not take reaches nothing, as a frame on a stream (`frame`).
+    if (!asked || !((typeof requestId === 'string' && requestId.length <= REQUEST_ID_MAX) || Number.isFinite(requestId))) return
+    const tagged = `${this.guestOf(connId).tag}:${String(requestId)}`
+    const request: Request = { connId, requestId, open }
     this.requests.set(tagged, request)
     const link = await this.link().catch(() => null)
     // Cut off while the connection opened (closeGuest, stop), or asked again under the same id: nothing goes.
     if (this.requests.get(tagged) !== request) { this.idle(); return }
     if (!link) { this.fail(tagged, request); return }
-    if (!request.open) { link.send(type, { protocolVersion: payload.protocolVersion, requestId: tagged }); return }
+    if (!open) { link.send(type, { ...asked, requestId: tagged }); return }
+    const compression = Array.isArray(payload.compression) ? payload.compression as unknown[] : []
     // Nothing else of the guest's open goes: not its agent, nor `watch`, nor a view or a client of its choosing.
     link.send(type, {
-      protocolVersion: payload.protocolVersion, cols: payload.cols, rows: payload.rows, compression: payload.compression,
+      ...asked, compression: ENCODINGS.filter((encoding) => compression.includes(encoding)),
       requestId: tagged, agentId: guest.agentId, takeover, viewId: connId,
       client: { kind: 'guest', name: guest.name.slice(0, NAME_MAX) },
     })
