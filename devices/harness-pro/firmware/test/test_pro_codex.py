@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """main/pod/pets_codex.c (scripts/gen_pro_codex.py): scene timings, palettes, size, bars inside the bubble, the
-relax plane hidden behind the robot, and the black-only art's soft edges baked over black."""
+relax plane hidden behind the robot, the black-only art's soft edges baked over black, and the black twins' edge
+patches."""
 import hashlib, importlib.util, math, re, sys
 from pathlib import Path
+
+from PIL import Image
 
 fw = Path(__file__).resolve().parents[1]
 src = (fw / 'main/pod/pets_codex.c').read_text()
@@ -94,25 +97,38 @@ digest = hashlib.sha256('\n'.join(f'{k}:' + ','.join(map(str, arrays[k])) for k 
 assert digest == '21a0845df32ddffd61816ba5055b370d98bf9ac8f49850a428239f496eb6f832', (len(warm), digest)
 
 
+def runs(data, at, cols, r, out):
+    """Write row r of the pack_rows data (row starts `at`) over `out` (cols * rows), its non-zero indices only."""
+    p, x = at[r], 0
+    while x < cols:
+        skip, n = data[p], data[p + 1]
+        for j in range(n):
+            if data[p + 2 + j]:
+                out[r * cols + x + skip + j] = data[p + 2 + j]
+        x += skip + n
+        p += 2 + n
+
+
 def cells_of(name, i):
     """Frame i's palette indices, cols * rows, with its edge patch (7th and 8th fields, when not NULL) written over."""
     cols, rows, _, _, cells, row_at, patch, patch_at = frames(name)[i]
-
-    def runs(data, at, r, out):
-        p, x = at[r], 0
-        while x < cols:
-            skip, n = data[p], data[p + 1]
-            for j in range(n):
-                if data[p + 2 + j]:
-                    out[r * cols + x + skip + j] = data[p + 2 + j]
-            x += skip + n
-            p += 2 + n
     out = list(arrays[cells]) if row_at == 'NULL' else [0] * (cols * rows)
     for r in range(rows):
         if row_at != 'NULL':
-            runs(arrays[cells], arrays[row_at], r, out)
+            runs(arrays[cells], arrays[row_at], cols, r, out)
         if patch != 'NULL':
-            runs(arrays[patch], arrays[patch_at], r, out)
+            runs(arrays[patch], arrays[patch_at], cols, r, out)
+    return out
+
+
+def patch_of(name, i):
+    """Frame i's edge patch alone (cols * rows, 0 = the cell's own index), or None when it has none."""
+    cols, rows, *_, patch, patch_at = frames(name)[i]
+    if patch == 'NULL':
+        return None
+    out = [0] * (cols * rows)
+    for r in range(rows):
+        runs(arrays[patch], arrays[patch_at], cols, r, out)
     return out
 
 
@@ -181,4 +197,45 @@ for name, sources in (('pxc_listen', cropped(gen.load('scene/listening', 4))),
                       ('pxc_relax_ov', overlay_sources('pxc_relax_ov', thrown))):
     n = near(name, sources)
     assert n['black'] < n['warm'], (name, n)
+
+# The art drawn on warm and black screens (the small pet's rest, work, send and ask) gets a black twin for the black
+# ones (#4912): the warm frame's cells and row_at, a black palette (the warm one, edge colours appended), an edge patch.
+for warm_name, twin in (('pxc', 'pxc_black'), ('pxc_work', 'pxc_work_black'), ('pxc_send', 'pxc_send_black')):
+    assert f'ht_cell_frame_t {twin}_frames[' in src, f'{twin}_frames: no black twin'
+    wf, tf = frames(warm_name), frames(twin)
+    assert len(tf) == len(wf), (twin, len(tf), len(wf))
+    patched = 0
+    for k, (w, t) in enumerate(zip(wf, tf)):
+        assert [t[f] for f in (0, 1, 2, 4, 5)] == [w[f] for f in (0, 1, 2, 4, 5)], (twin, k, t)
+        assert t[3] == f'{twin}_pal', (twin, k, t)
+        assert t[6:] in (('NULL', 'NULL'), (f'{twin}_p{k}', f'{twin}_a{k}')), (twin, k, t[6:])
+        p = patch_of(twin, k)
+        if p is None:
+            continue
+        patched += 1
+        cells, npal = cells_of(warm_name, k), len(arrays[f'{twin}_pal'])
+        assert any(p), (twin, k, 'an empty patch is NULL, NULL')
+        assert all(not v or (cells[j] and v != cells[j] and v < npal) for j, v in enumerate(p)), (twin, k)   # ink only
+    assert 4 * patched >= 3 * len(tf), (twin, patched, len(tf))
+    pal = arrays[f'{warm_name}_pal']
+    assert arrays[f'{twin}_pal'][:len(pal)] == pal and len(pal) < len(arrays[f'{twin}_pal']) <= 256, twin
+    if warm_name != 'pxc':
+        line = re.search(rf'static const ht_pet_scene_t {warm_name} = \{{.*?\}};\n', src).group(0)
+        assert line.replace(f'{warm_name} =', f'{twin} =').replace(f'{warm_name}_frames', f'{twin}_frames') in src, twin
+assert ('const ht_pet_scene_t pod_codex_ask_black = {221,274,pxc_send_black_frames,pxc_ask_loop,10,140,NULL,0,0,'
+        'NULL,NULL,NULL,NULL,NULL};') in src
+assert ('const ht_pet_t pod_codex_pet_black = {"codex",44,56,NULL,pxc_loops,pxc_step_ms,&pxc_work_black,&pxc_listen,'
+        '&pxc_send_black,pxc_black_frames,NULL,0,&pxc_relax,NULL};') in src
+
+# Each twin's soft edge sits nearer the source over black; each warm set's stays nearer the source over the warm ground.
+used = gen.small_used()
+assert len(used) == 10, used
+small = [Image.open(gen.HD / 'small' / st / f'{i:02d}.png').convert('RGBA') for st, i in used]   # uncropped, as baked
+for warm_name, twin, sources in (('pxc', 'pxc_black', small),
+                                 ('pxc_work', 'pxc_work_black', cropped(gen.load('scene/running', 6))),
+                                 ('pxc_send', 'pxc_send_black', cropped(gen.load('scene/waving', 4)))):
+    n = near(twin, sources)
+    assert n['black'] < n['warm'], (twin, n)
+    n = near(warm_name, sources)
+    assert n['warm'] < n['black'], (warm_name, n)
 print(f'ok: {total} array elements, {len(behind)} behind-steps checked')
