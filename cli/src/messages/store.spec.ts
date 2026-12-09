@@ -179,13 +179,13 @@ describe('Agent Messages\' saved state', () => {
     expect(disk.touched.filter((t) => t.includes(join(dir, 'state', 'file-')))).toEqual([])
   })
 
-  it('a release without files leaves the hand-overs and their headers for the next release to take up', () => {
+  it('a release without files sees neither a file message nor its hand-overs, and leaves both for the next release', () => {
     const store = new MessageStore(join(dir, 'state'))
     store.record(fileMessage(1))
     store.state.fileOutbox.push(handOver)
     store.save()
     savedByReleaseWithoutFiles(store.file)
-    expect(JSON.parse(readFileSync(store.file, 'utf8')).history[0].message.file).toBeUndefined()
+    expect(JSON.parse(readFileSync(store.file, 'utf8'))).toMatchObject({ history: [], outbox: [] })
     const upgraded = new MessageStore(join(dir, 'state'))
     expect(upgraded.state.fileOutbox).toEqual([handOver])
     expect(upgraded.entry('m0000001')!.message.file).toEqual({ name: 'build.zip', size: 1_048_576, sha256: SHA })
@@ -208,7 +208,7 @@ describe('Agent Messages\' saved state', () => {
     const saved = JSON.parse(readFileSync(store.file, 'utf8')) as { history: Array<{ message: Message }>; local: Array<{ messageId: string }> }
     expect(saved.local.map((d) => d.messageId)).toEqual(['m0000002'])
     expect(saved.history.map((e) => e.message.id)).toEqual(['m0000002'])
-    // Saved in the other order, a stop between the two would leave the file message's delivery in neither.
+    // Kept apart whole, message and delivery in one file, written before `state.json` as every file kept apart is.
     const kept = join(dir, 'state', 'file-messages.json')
     expect(disk.touched.filter((t) => t.startsWith('rename '))).toEqual([`rename ${kept}`, `rename ${store.file}`])
     expect(statSync(kept).mode & 0o777).toBe(0o600)

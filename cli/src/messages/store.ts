@@ -11,10 +11,13 @@
  *   keys it knows and each message without `file`: in its outbox a file message's text would go alone, and a list
  *   inside `state.json` would be gone after its first save. It never reads this file, so after a downgrade a file
  *   message is not sent, and after an upgrade it goes on, or fails `FILE_EXPIRED` at 7 days (send-file design, call 16);
- * - the file headers of the messages a delivery here still waits for (`file-headers.json`): those deliveries stay in
- *   `state.json`'s local queue, whose messages a release without files saves without `file`, so after an upgrade each
- *   message is given its header back and reaches its agent with its file's line. Kept apart from the hand-overs, which
- *   the service pushes and ends: these are only kept, by the store alone, from the queue at each save.
+ * - the file messages (`file-messages.json`): each message with a file the history keeps, and its deliveries here, never
+ *   in `state.json`. There, a release without files would type a waiting one's text alone, and `harness send` alone,
+ *   which lists the history's messages still waiting for its agent, would give its text without its file. That release
+ *   never reads this file: while it runs a file message waits unseen, and after an upgrade it is delivered with its file
+ *   (call 8: the message and its file go together). Split by whether a message has a file, which never changes, so no
+ *   record moves between this file and `state.json`, and a stop between their writes never loses a delivery or keeps
+ *   one twice.
  */
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync } from 'node:fs'
 import { join } from 'node:path'
@@ -58,13 +61,13 @@ export interface FileOutgoing extends Outgoing { file: FileHeader; resent?: true
 const isOutgoing = (o: Partial<Outgoing> | null): o is Outgoing =>
   !!o && typeof o.messageId === 'string' && (o.sharedTabId === undefined || typeof o.sharedTabId === 'string')
 
-/** A file message's header, kept apart while a delivery of it waits here. */
-interface HeldHeader { messageId: string; file: FileHeader }
-
 export interface Entry { message: Message; statuses: DeliveryStatus[] }
 
 export interface State {
+  /** Those of messages with a file, with their deliveries in `local`, are kept in `file-messages.json`, never in
+   *  `state.json`: bounded as the history is, each tab's newest `LIMITS.history` and those still waiting. */
   history: Entry[]
+  /** At most `LIMITS.waiting` waiting, and the finished ones of the last day (mailbox.ts `FINISHED_KEEP_MS`). */
   local: LocalDelivery[]
   outbox: Outgoing[]
   /** Kept in `file-outbox.json`, never in `state.json`. Bounded by its files: each is in the spool (500 MB) until its
@@ -81,10 +84,34 @@ const empty = (): State => ({ history: [], local: [], outbox: [], fileOutbox: []
 /** An unreadable file is kept for a person to inspect, never read as empty and then overwritten. */
 const setAside = (path: string): void => renameSync(path, `${path}.unreadable-${Date.now()}`)
 
+/** The history and deliveries a file holds, each kept only if it parses. */
+function parseKept(raw: Partial<Pick<State, 'history' | 'local'>>): Pick<State, 'history' | 'local'> {
+  const history = (Array.isArray(raw.history) ? raw.history : []).flatMap((entry) => {
+    const message = parseMessage(entry?.message) ?? parseKeysEntry(entry?.message)
+    return message ? [{ message, statuses: Array.isArray(entry.statuses) ? entry.statuses : [] }] : []
+  })
+  // Written before panes were keyed by their backend, a pane is a bare tmux `%N`: read as that tmux pane's key,
+  // so a delivery made then is still the same inbox file, never one put again beside the hook's claim.
+  const local = Array.isArray(raw.local) ? raw.local.filter((d) => d && typeof d.key === 'string' && typeof d.pane === 'string') : []
+  for (const delivery of local) delivery.pane = inboxPaneKey(delivery.pane)
+  return { history, local }
+}
+
+/** [rest] with [kept] put back among it by [at], each keeping its own order: only what was kept apart moves. */
+function mergedByTime<T>(rest: T[], kept: T[], at: (item: T) => number): T[] {
+  const out: T[] = []
+  let next = 0
+  for (const item of rest) {
+    while (next < kept.length && at(kept[next]) < at(item)) out.push(kept[next++])
+    out.push(item)
+  }
+  return out.concat(kept.slice(next))
+}
+
 export class MessageStore {
   readonly file: string
   readonly fileOutboxFile: string
-  readonly fileHeadersFile: string
+  readonly fileMessagesFile: string
   state: State
   /** Each file kept apart from `state.json`, as it is on disk: a save writes one only when what it holds changed, so a
    *  machine that never sent or received a file has neither, and a save of anything else writes `state.json` alone. */
@@ -96,10 +123,10 @@ export class MessageStore {
   constructor(readonly dir: string) {
     this.file = join(dir, 'state.json')
     this.fileOutboxFile = join(dir, 'file-outbox.json')
-    this.fileHeadersFile = join(dir, 'file-headers.json')
+    this.fileMessagesFile = join(dir, 'file-messages.json')
     this.state = this.load()
+    this.loadFileMessages()
     this.state.fileOutbox = this.loadFileOutbox()
-    this.loadFileHeaders()
   }
 
   private load(): State {
@@ -109,19 +136,11 @@ export class MessageStore {
       setAside(this.file)
       return empty()
     }
-    const history = (Array.isArray(raw.history) ? raw.history : []).flatMap((entry) => {
-      const message = parseMessage(entry?.message) ?? parseKeysEntry(entry?.message)
-      return message ? [{ message, statuses: Array.isArray(entry.statuses) ? entry.statuses : [] }] : []
-    })
-    // Written before panes were keyed by their backend, a pane is a bare tmux `%N`: read as that tmux pane's key,
-    // so a delivery or a note made then is still the same inbox file, never one put again beside the hook's claim.
-    const local = Array.isArray(raw.local) ? raw.local.filter((d) => d && typeof d.key === 'string' && typeof d.pane === 'string') : []
-    for (const delivery of local) delivery.pane = inboxPaneKey(delivery.pane)
     const notes = raw.notes && typeof raw.notes === 'object' && !Array.isArray(raw.notes) ? raw.notes : {}
+    // A note's pane is read as a delivery's is (parseKept).
     for (const note of Object.values(notes)) if (note && typeof note.pane === 'string') note.pane = inboxPaneKey(note.pane)
     return {
-      history,
-      local,
+      ...parseKept(raw),
       outbox: Array.isArray(raw.outbox) ? raw.outbox.filter(isOutgoing) : [],
       fileOutbox: [],
       noted: raw.noted && typeof raw.noted === 'object' ? raw.noted : {},
@@ -129,68 +148,60 @@ export class MessageStore {
     }
   }
 
-  /** A file kept apart from `state.json`, as a list; an unreadable one set aside and read as empty. */
-  private readApart<T>(path: string): Array<T | null> {
-    if (!existsSync(path)) return []
-    let raw: unknown
+  /** A file kept apart from `state.json`, parsed; none, or an unreadable one set aside, is null. */
+  private readApart(path: string): unknown {
+    if (!existsSync(path)) return null
     try {
       const text = readFileSync(path, 'utf8')
-      raw = JSON.parse(text)
+      const raw: unknown = JSON.parse(text)
       this.apart.set(path, text)
+      return raw
     } catch {
       setAside(path)
-      return []
+      return null
     }
-    return Array.isArray(raw) ? raw : []
   }
 
-  private writeApart(path: string, list: unknown[]): void {
-    const text = JSON.stringify(list)
-    if (text === (this.apart.get(path) ?? '[]')) return
+  /** Writes [value] to a file kept apart when it changed; [none]: what no file holds. */
+  private writeApart(path: string, value: unknown, none: unknown): void {
+    const text = JSON.stringify(value)
+    if (text === (this.apart.get(path) ?? JSON.stringify(none))) return
     atomicWriteFile(path, text, 'cache')
     this.apart.set(path, text)
   }
 
-  /** The file hand-overs of messages still in the history, each message given back the header a release without
-   *  files took off it. */
+  /**
+   * The file messages and their deliveries here, put back in their place in time: the history by when each message was
+   * sent, each file's own order kept; the queue by when each delivery came, the order its waiting ones are typed in (a
+   * finished one's `at` is when it finished, so the queue is sorted, not merged).
+   */
+  private loadFileMessages(): void {
+    const kept = parseKept((this.readApart(this.fileMessagesFile) ?? {}) as Partial<State>)
+    this.state.history = mergedByTime(this.state.history, kept.history, (e) => e.message.at)
+    this.state.local = [...this.state.local, ...kept.local].sort((a, b) => a.at - b.at)
+  }
+
+  /** The file hand-overs of messages still in the history. */
   private loadFileOutbox(): FileOutgoing[] {
-    return this.readApart<FileOutgoing>(this.fileOutboxFile).flatMap((o) => {
-      if (!isOutgoing(o)) return []
-      const file = parseFileHeader(o.file), entry = this.entry(o.messageId)
-      if (!file || !entry) return []
-      entry.message.file ??= file
-      return [{ ...o, file }]
-    })
-  }
-
-  /** Gives each message still in the history the header a release without files took off it. */
-  private loadFileHeaders(): void {
-    for (const held of this.readApart<Partial<HeldHeader>>(this.fileHeadersFile)) {
-      const file = parseFileHeader(held?.file), entry = typeof held?.messageId === 'string' ? this.entry(held.messageId) : undefined
-      if (file && entry) entry.message.file ??= file
-    }
-  }
-
-  /** The header of each file message a delivery here still waits for, once a message: at most `LIMITS.waiting`, the
-   *  queue's bound. */
-  private heldHeaders(): HeldHeader[] {
-    const waiting = new Set(this.state.local.filter((d) => d.state === 'queued').map((d) => d.messageId))
-    return [...waiting].flatMap((messageId) => {
-      const file = this.entry(messageId)?.message.file
-      return file ? [{ messageId, file }] : []
+    const kept = this.readApart(this.fileOutboxFile)
+    return (Array.isArray(kept) ? kept as Array<Partial<FileOutgoing> | null> : []).flatMap((o) => {
+      const file = parseFileHeader(o?.file)
+      return isOutgoing(o) && file && this.entry(o.messageId) ? [{ ...o, file }] : []
     })
   }
 
   save(): void {
     mkdirSync(this.dir, { recursive: true, mode: 0o700 })
     chmodSync(this.dir, 0o700)
-    // The files kept apart first: a stop before `state.json` is written leaves a hand-over or a header whose message is
-    // not yet kept, which the next load drops; the other order would leave a file message waiting with nothing to send
-    // it, or a queued delivery whose header a release without files then takes off for good.
-    this.writeApart(this.fileOutboxFile, this.state.fileOutbox)
-    this.writeApart(this.fileHeadersFile, this.heldHeaders())
-    const { fileOutbox: _apart, ...state } = this.state
-    atomicWriteFile(this.file, JSON.stringify(state), 'cache')
+    const { history, local, fileOutbox, ...rest } = this.state
+    const hasFile = (messageId: string): boolean => this.entry(messageId)?.message.file !== undefined
+    // The files kept apart first, the hand-overs before their messages: a stop between two writes leaves at worst a
+    // hand-over whose message is not kept yet, which the next load drops; the other way round would leave a file message
+    // waiting with nothing to send it. A file message and its deliveries are in one file, so no stop splits them.
+    this.writeApart(this.fileOutboxFile, fileOutbox, [])
+    this.writeApart(this.fileMessagesFile, { history: history.filter((e) => e.message.file), local: local.filter((d) => hasFile(d.messageId)) },
+      { history: [], local: [] })
+    atomicWriteFile(this.file, JSON.stringify({ history: history.filter((e) => !e.message.file), local: local.filter((d) => !hasFile(d.messageId)), ...rest }), 'cache')
   }
 
   entry(messageId: string): Entry | undefined {
