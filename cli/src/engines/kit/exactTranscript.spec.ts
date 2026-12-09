@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { linkSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync, type Dirent } from 'node:fs'
+import { linkSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync, type Dirent, type Stats } from 'node:fs'
 import * as fs from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -8,6 +8,10 @@ import { removeLink } from '../../lib/removePath.js'
 
 const clock = vi.hoisted(() => ({ now: 0 }))
 vi.mock('node:perf_hooks', async original => ({ ...await original<object>(), performance: { now: () => clock.now } }))
+vi.mock('node:fs', async original => {
+  const actual = await original<typeof import('node:fs')>()
+  return { ...actual, statSync: vi.fn(actual.statSync) }
+})
 vi.mock('node:fs/promises', async original => {
   const actual = await original<typeof import('node:fs/promises')>()
   return { ...actual, lstat: vi.fn(actual.lstat), opendir: vi.fn(actual.opendir), open: vi.fn(actual.open), realpath: vi.fn(actual.realpath) }
@@ -36,6 +40,7 @@ beforeEach(async () => {
   vi.mocked(fs.opendir).mockReset().mockImplementation(actual.opendir)
   vi.mocked(fs.open).mockReset().mockImplementation(actual.open)
   vi.mocked(fs.realpath).mockReset().mockImplementation(actual.realpath)
+  vi.mocked(statSync).mockReset().mockImplementation((await vi.importActual<typeof import('node:fs')>('node:fs')).statSync)
   root = realpathSync(mkdtempSync(join(tmpdir(), 'exact-transcript-')))
   for (const [name, value] of Object.entries({ HOME: path('home'), ADAPTER_DATA_DIR: path('data'),
     ADAPTER_RUNTIME_DIR: path('runtime'), CLAUDE_CONFIG_DIR: path('claude'), CLAUDE_PROJECTS_DIR: path('claude', 'projects'),
@@ -161,6 +166,23 @@ describe('exact resume uses complete native evidence', () => {
     mkdirSync(path('first', 'work'), { recursive: true }); file(path('second', 'work', `${ID}.jsonl`))
     await expect(lookup([path('first'), path('second')], projects, { accepts: async () => {
       file(path('first', 'work', `${ID}.jsonl`)); return true
+    } })).rejects.toThrow('pool changed')
+  })
+  // A Windows folder's size is 0 and its times move per ~15.6 ms tick, so its stat cannot show an entry added within one
+  // tick (#4924). The folder's first stat answers every later one, as one tick does; the proof was taken by lstat.
+  it('holds a transcript added in an already listed folder in the same tick', async () => {
+    mkdirSync(path('first')); file(path('second', `${ID}.jsonl`))
+    const actual = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')
+    const actualSync = await vi.importActual<typeof import('node:fs')>('node:fs')
+    let held: Stats | undefined
+    vi.mocked(fs.lstat).mockImplementation((async (name: string) => {
+      const info = await actual.lstat(name)
+      return String(name) === path('first') ? held ??= info : info
+    }) as never)
+    vi.mocked(statSync).mockImplementation(((name: string) =>
+      String(name) === path('first') && held ? held : actualSync.statSync(name)) as never)
+    await expect(lookup([path('first'), path('second')], walk, { accepts: async () => {
+      file(path('first', `${ID}.jsonl`)); return true
     } })).rejects.toThrow('pool changed')
   })
   it('rechecks a previously absent root', async () => {
