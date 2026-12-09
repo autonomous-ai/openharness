@@ -179,7 +179,7 @@ pub fn typed_inside<'a>(folder: &str, short: &str, path: &'a str) -> Option<&'a 
 }
 
 #[cfg(windows)]
-pub use windows::run;
+pub use windows::{own_system_variables, run};
 
 #[cfg(windows)]
 mod windows {
@@ -377,12 +377,14 @@ mod windows {
         })
     }
 
-    /// `SystemRoot` and `SystemDrive` set for this process as Windows keeps them for the computer
-    /// (`GetSystemWindowsDirectoryW` and its [drive]), before the profile is named: the profile's
-    /// path in the registry may hold `%SystemDrive%`, which `GetUserProfileDirectoryW` expands
-    /// from this process's environment, and whoever started `read-file` chose that. False when the
-    /// Windows folder cannot be had or is on no drive.
-    fn own_system_variables() -> bool {
+    /// `SystemRoot`, `windir` and `SystemDrive` set for this process as Windows keeps them for the
+    /// computer (`GetSystemWindowsDirectoryW` and its [drive]), whatever this process was given.
+    /// `read-file` sets them before the profile is named: the profile's path in the registry may
+    /// hold `%SystemDrive%`, which `GetUserProfileDirectoryW` expands from this process's
+    /// environment, and whoever started `read-file` chose that. harness.exe sets them before it
+    /// starts node, so node gets the computer's own Windows folder, never the command's. False when
+    /// the Windows folder cannot be had or is on no drive.
+    pub fn own_system_variables() -> bool {
         let mut windows = vec![0u16; MAX_PATH_UNITS + 1];
         let len = unsafe {
             GetSystemWindowsDirectoryW(windows.as_mut_ptr(), windows.len() as u32)
@@ -397,10 +399,11 @@ mod windows {
         let Some(drive) = drive(&windows) else {
             return false;
         };
-        // SAFETY: `read-file` runs on its one thread and starts none, so nothing reads the
-        // environment while it changes.
+        // SAFETY: on Windows the environment may change while another thread reads it
+        // (`std::env::set_var`); each program calls this before it starts a thread anyway.
         unsafe {
             std::env::set_var("SystemRoot", &windows);
+            std::env::set_var("windir", &windows);
             std::env::set_var("SystemDrive", drive);
         }
         true

@@ -5,8 +5,8 @@
 //! It runs `node.exe <cli\<version>\cli.js> <its own arguments>` and exits with node's exit code. It is a program,
 //! not a batch file, so the arguments reach the CLI without a cmd parse: a `harness.cmd` re-parsed them, and an
 //! argument holding `"` and then `&`, `|`, `<` or `>` ran commands of its own. Node gets the same console, stdio,
-//! environment but for Node's own settings (`NODE_START_VARIABLES`) and working folder, and handles Ctrl-C and
-//! Ctrl-Break itself.
+//! working folder and environment, but for Node's own settings (`NODE_START_VARIABLES`) and, on Windows, the
+//! computer's own Windows folder (`SystemRoot`, `windir`, `SystemDrive`), and handles Ctrl-C and Ctrl-Break itself.
 //!
 //! The install is the folder above its own (`<root>\bin\harness.exe`), and the Node and CLI are the ones the
 //! install's pointers name, by the rules harness-launch applies (`launcher::resolve`).
@@ -147,13 +147,19 @@ pub fn run_resolved(resolved: &Resolved, args: &[OsString]) -> io::Result<ExitSt
 }
 
 /// The program, given its own path and its arguments: node's exit code; 3 when the install does not resolve, 4 when
-/// node does not start.
+/// node does not start or, on Windows, Windows does not name the computer's Windows folder.
 pub fn run(exe: io::Result<PathBuf>, args: Vec<OsString>) -> i32 {
     let resolved = exe.ok().and_then(|exe| root_of(&exe)).ok_or_else(String::new).and_then(|root| resolve(&root));
     let Ok(resolved) = resolved else {
         eprintln!("{BROKEN}");
         return EXIT_BROKEN;
     };
+    // Node gets the computer's own Windows folder, never the command's: without it, node does not start.
+    #[cfg(windows)]
+    if !crate::read_file::own_system_variables() {
+        eprintln!("Harness could not start its Node runtime: Windows did not name this computer's Windows folder.");
+        return EXIT_SPAWN;
+    }
     leave_ctrl_c_to_node();
     keep_standard_handles_from_node();
     match run_resolved(&resolved, &args) {

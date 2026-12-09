@@ -1,6 +1,7 @@
 //! The real `harness` binary, installed as install.ps1 installs it: `<root>\bin\harness.exe`, beside the pointers
 //! it reads. It runs the CLI they name with its arguments untouched, in the caller's working folder and
-//! environment but for Node's own settings, and exits with the CLI's exit code. A broken install says so in one sentence and exits 3.
+//! environment but for Node's own settings and, on Windows, the computer's own Windows folder, and exits with the
+//! CLI's exit code. A broken install says so in one sentence and exits 3.
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
