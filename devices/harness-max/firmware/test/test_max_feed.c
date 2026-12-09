@@ -2051,6 +2051,47 @@ static void test_needs_off_ends_the_reply(void)
     CHECK(agent_page("a2") && !s_feed.card.replying && s_feed.talk.phase == MAX_TALK_IDLE);
 }
 
+// The toast, the bell and a needing cell open a card only with no voice in the way: a stale hit under Talk would put the
+// card under it, and under a Reply another row's card would move the page off the Reply's row. A begin on its way owns
+// the voice it opens, so it refuses them too. Refused, they change nothing.
+static void test_openers_refuse_under_talk(void)
+{
+    // The page's Talk, with c1 rung behind it.
+    needs_fresh();
+    listening("a1", 1000);
+    CHECK(feed(1, (ht_need_t[]){rung(C1)}, 1100) && !strcmp(toast_id(), "c1"));
+    uint32_t rev = s_model.revision;
+    CHECK(!max_feed_toast_open(&s_feed, "c1", 1200));
+    CHECK(!max_feed_bell(&s_feed, 1200));
+    CHECK(!max_feed_cell_open(&s_feed, "c1", 1200));
+    CHECK(!s_feed.card.up && screen().kind == MAX_SCREEN_TALK && !strcmp(toast_id(), "c1") && s_model.revision == rev);
+
+    // c1's Reply, with c3 rung behind it: the page stays the Reply's row.
+    reply_listening();
+    CHECK(feed(2, (ht_need_t[]){C1, rung(C3)}, T_REPLY + 500) && !strcmp(toast_id(), "c3"));
+    rev = s_model.revision;
+    CHECK(!max_feed_toast_open(&s_feed, "c3", T_REPLY + 600));
+    CHECK(!max_feed_bell(&s_feed, T_REPLY + 600));
+    CHECK(!max_feed_cell_open(&s_feed, "c3", T_REPLY + 600));
+    CHECK(!strcmp(page_id(), "c1") && s_feed.card.replying && screen().kind == MAX_SCREEN_TALK);
+    CHECK(!strcmp(toast_id(), "c3") && s_model.revision == rev);
+
+    // A Reply's begin still on its way after needs off took its Talk down: Talk is idle, the begin is not.
+    card_short();
+    CHECK(max_feed_reply(&s_feed, "c1", false, T_REPLY) == MAX_TALK_DO_BEGIN);
+    max_feed_needs_on(&s_feed, false, false);
+    max_feed_needs_on(&s_feed, true, true);
+    feed(1, (ht_need_t[]){C2}, T_REPLY + 5);
+    CHECK(s_feed.talk.phase == MAX_TALK_IDLE && s_feed.talk.begin_pending && screen().waiting == 1);
+    CHECK(!max_feed_toast_open(&s_feed, "c2", T_REPLY + 6));
+    CHECK(!max_feed_bell(&s_feed, T_REPLY + 6));
+    CHECK(!max_feed_cell_open(&s_feed, "c2", T_REPLY + 6));
+    CHECK(!s_feed.card.up);
+    max_feed_talk_begun(&s_feed, true, T_REPLY + 10);
+    CHECK(max_feed_talk_tick(&s_feed, &V_OPEN, T_REPLY + 20) == MAX_TALK_DO_CANCEL);
+    CHECK(max_feed_bell(&s_feed, T_REPLY + 30) && card_up() && !strcmp(page_id(), "c2"));
+}
+
 // Decision 14: the open mic of a Reply holds a ringing card back too, so its toast shows over Talk.
 static void test_toast_during_reply(void)
 {
@@ -2157,6 +2198,7 @@ int main(void)
     test_row_gone_under_reply();
     test_link_down_ends_the_reply();
     test_needs_off_ends_the_reply();
+    test_openers_refuse_under_talk();
     test_toast_during_reply();
     printf("test_max_feed: %d checks passed\n", checks);
     return 0;
