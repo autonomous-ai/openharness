@@ -5,7 +5,7 @@ import { mkdtempSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { PathToWatchDeps } from '../lib/pathToWatch.js'
-import { FakeFolderWatches } from '../testing/fakeFolderWatches.js'
+import { fakeFolderWatchesHere } from '../testing/fakeFolderWatches.js'
 import { inChild } from '../testing/inChild.js'
 import { DshVerdictWatcher, parseVerdict, type DshVerdict } from './verdict.js'
 
@@ -35,7 +35,9 @@ vi.mock('../lib/folderWatches.js', async (importOriginal) => {
   }
 })
 
-const fake = new FakeFolderWatches()
+// The worker watches with the fake: vitest runs this file in a process of its own, and the worker starts at the first
+// folder watched, after this.
+const fake = fakeFolderWatchesHere()
 afterAll(() => fake.close())
 
 /** No case here waits on real FSEvents: on a busy Mac they hold the worker tens of seconds, and the process's exit joins
