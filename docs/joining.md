@@ -648,7 +648,8 @@ builder or teammate does not see it. Only a builder's phase-line pings go `--fyi
 - **The watcher.** `bash scripts/watch-builders.sh <name>...` runs from the leader's clone as a background command while
   there is anyone to watch: every busy builder (`<name>@<machine>` for one on another machine). It ends, printing the
   teammate and the change, when one needs the person (a dialog, a sign-in, a usage limit), is held, stopped or failed,
-  or its watch ended. Before each start, read each one with `harness show <name>`: a change it shows now is handled
+  or its watch ended. A name Harness refuses is named on stderr while the others are still watched; when no watch
+  started, the watcher exits 1. Before each start, read each one with `harness show <name>`: a change it shows now is handled
   first, since the watcher reports only later ones. Then:
   - **Needs the person or held:** Harness has already rung the person. A dialog whose action stays inside the item: the
     leader answers it with `harness keys <name> <key>...` (a digit for an option, Up, Down, Left, Right, Tab, Enter,
