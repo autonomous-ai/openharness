@@ -130,8 +130,11 @@ cur=d[key].get("version") if isinstance(d[key],dict) else None
 if not isinstance(cur,str) or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+",cur):
     sys.exit("abort: cannot read %s: %s version %r is not X.Y.Z" % (url, key, cur))
 print(cur)'
+# curl's stderr stays apart: a read that succeeded can still print there (a .curlrc that says `verbose`), and
+# it is not part of the manifest. On a failure curl's own error is printed just above the abort.
 META_URL="${GCS_PUBLIC_BASE_URL%/}/${METADATA_PATH#/}"
-MANIFEST="$(curl -fsSL "$META_URL" 2>&1)" || { echo "abort: cannot read $META_URL: $MANIFEST" >&2; exit 1; }
+MANIFEST="$(curl -fsSL "$META_URL")" \
+  || { echo "abort: cannot read $META_URL: curl failed (its error is above)" >&2; exit 1; }
 CUR="$(printf '%s' "$MANIFEST" | python3 -I -c "$CUR_PY" "$OTA_KEY" "$META_URL")" || exit 1
 if [ -n "$CUR" ]; then
   echo ">> current published version (from metadata.json): $CUR"
