@@ -153,11 +153,11 @@ def cell_frames(prefix, items, palette_name):
             if len(packed) + 2 * rows < cols * rows:
                 code.append(f'static const uint8_t {prefix}_c{n}[{len(packed)}] = {{' + ','.join(map(str, packed)) + '};\n')
                 code.append(f'static const uint16_t {prefix}_r{n}[{rows}] = {{' + ','.join(map(str, at)) + '};\n')
-                refs.append(f'{{{cols},{rows},1,{palette_name},{prefix}_c{n},{prefix}_r{n}}}')
+                refs.append(f'{{{cols},{rows},1,{palette_name},{prefix}_c{n},{prefix}_r{n},NULL,NULL}}')
                 nbytes += len(packed) + 2 * rows
             else:
                 code.append(f'static const uint8_t {prefix}_c{n}[{cols * rows}] = {{' + ','.join(map(str, grid)) + '};\n')
-                refs.append(f'{{{cols},{rows},1,{palette_name},{prefix}_c{n},NULL}}')
+                refs.append(f'{{{cols},{rows},1,{palette_name},{prefix}_c{n},NULL,NULL,NULL}}')
                 nbytes += cols * rows
         order.append(seen[key])
     code.append(f'static const ht_cell_frame_t {prefix}_frames[{len(refs)}] = {{' + ','.join(refs) + '};\n')

@@ -23,7 +23,7 @@ def frames(name):
 
 def ink(name, i):
     """The inked (col, row) cells of frame i of the scene/overlay `name`, from the RLE (or raw) cells."""
-    cols, rows, _, _, cells, row_at = frames(name)[i]
+    cols, rows, _, _, cells, row_at, *_ = frames(name)[i]
     data, out = arrays[cells], set()
     for r in range(rows):
         if row_at == 'NULL':
