@@ -107,10 +107,14 @@ mod windows {
         SE_PRIVILEGE_ENABLED, TOKEN_ADJUST_PRIVILEGES, TOKEN_PRIVILEGES, TOKEN_QUERY,
     };
     use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_BACKUP_SEMANTICS, GetShortPathNameW};
-    use windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId;
+    use windows_sys::Win32::System::Registry::{
+        HKEY, HKEY_CURRENT_USER, KEY_QUERY_VALUE, KEY_SET_VALUE, REG_SZ, RegCloseKey,
+        RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
+    };
     use windows_sys::Win32::System::Threading::{
         CREATE_NO_WINDOW, GetCurrentProcess, OpenProcessToken,
     };
+    use windows_sys::Win32::UI::Shell::GetUserProfileDirectoryW;
 
     /// The most `--max` takes: the CLI's 20 MiB and one byte more.
     const MAX: u64 = 20 * 1024 * 1024 + 1;
@@ -231,12 +235,115 @@ mod windows {
         String::from_utf16(&short[..len]).unwrap()
     }
 
-    /// The logon session this process runs in.
-    fn session_id() -> u32 {
-        let mut session = 0;
-        let found = unsafe { ProcessIdToSessionId(std::process::id(), &mut session) };
+    fn wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain([0]).collect()
+    }
+
+    /// `<the account's profile folder>\AppData\Local\Temp`, the profile folder as Windows keeps it
+    /// for this process's user (`GetUserProfileDirectoryW`).
+    fn profile_temp() -> String {
+        let mut token: HANDLE = null_mut();
+        let opened = unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) };
+        assert_ne!(opened, 0, "{}", std::io::Error::last_os_error());
+        let token = unsafe { OwnedHandle::from_raw_handle(token as _) };
+        let mut profile = vec![0u16; 32 * 1024];
+        let mut len = profile.len() as u32;
+        let handle = token.as_raw_handle() as HANDLE;
+        let found = unsafe { GetUserProfileDirectoryW(handle, profile.as_mut_ptr(), &mut len) };
         assert_ne!(found, 0, "{}", std::io::Error::last_os_error());
-        session
+        let end = profile.iter().position(|&unit| unit == 0).unwrap();
+        format!(r"{}\AppData\Local\Temp", String::from_utf16(&profile[..end]).unwrap())
+    }
+
+    /// The account's `TEMP` and `TMP` in its own registry (`HKCU\Environment`) set to another
+    /// folder while this lives, each put back as it was when it is dropped, a panic included.
+    struct RegistryTemp {
+        key: HKEY,
+        /// Each name's value before, or `None` where it had none.
+        was: Vec<(&'static str, Option<Value>)>,
+    }
+
+    /// A registry value: its type and its bytes.
+    type Value = (u32, Vec<u8>);
+
+    impl RegistryTemp {
+        fn set(folder: &Path) -> RegistryTemp {
+            let mut key: HKEY = null_mut();
+            let rights = KEY_QUERY_VALUE | KEY_SET_VALUE;
+            let opened = unsafe {
+                RegOpenKeyExW(HKEY_CURRENT_USER, wide("Environment").as_ptr(), 0, rights, &mut key)
+            };
+            assert_eq!(opened, 0, "{}", std::io::Error::from_raw_os_error(opened as i32));
+            let mut registry = RegistryTemp { key, was: Vec::new() };
+            let value: Vec<u8> = wide(folder.to_str().unwrap())
+                .iter()
+                .flat_map(|unit| unit.to_le_bytes())
+                .collect();
+            for name in ["TEMP", "TMP"] {
+                // Kept before it is changed, so a failed write is put back too.
+                let was = registry.value(name);
+                registry.was.push((name, was));
+                registry.write(name, REG_SZ, &value).unwrap();
+            }
+            registry
+        }
+
+        fn value(&self, name: &str) -> Option<Value> {
+            let name = wide(name);
+            let (mut kind, mut size) = (0, 0);
+            let asked = unsafe {
+                RegQueryValueExW(self.key, name.as_ptr(), null(), &mut kind, null_mut(), &mut size)
+            };
+            // Not there.
+            if asked == 2 {
+                return None;
+            }
+            assert_eq!(asked, 0, "{}", std::io::Error::from_raw_os_error(asked as i32));
+            let mut bytes = vec![0u8; size as usize];
+            let read = unsafe {
+                RegQueryValueExW(
+                    self.key,
+                    name.as_ptr(),
+                    null(),
+                    &mut kind,
+                    bytes.as_mut_ptr(),
+                    &mut size,
+                )
+            };
+            assert_eq!(read, 0, "{}", std::io::Error::from_raw_os_error(read as i32));
+            bytes.truncate(size as usize);
+            Some((kind, bytes))
+        }
+
+        fn write(&self, name: &str, kind: u32, bytes: &[u8]) -> std::io::Result<()> {
+            let name = wide(name);
+            let written = unsafe {
+                RegSetValueExW(self.key, name.as_ptr(), 0, kind, bytes.as_ptr(), bytes.len() as u32)
+            };
+            match written {
+                0 => Ok(()),
+                code => Err(std::io::Error::from_raw_os_error(code as i32)),
+            }
+        }
+    }
+
+    impl Drop for RegistryTemp {
+        fn drop(&mut self) {
+            for (name, was) in &self.was {
+                let put_back = match was {
+                    Some((kind, bytes)) => self.write(name, *kind, bytes),
+                    None => match unsafe { RegDeleteValueW(self.key, wide(name).as_ptr()) } {
+                        0 => Ok(()),
+                        code => Err(std::io::Error::from_raw_os_error(code as i32)),
+                    },
+                };
+                // No panic in a drop, which may run in one.
+                if let Err(err) = put_back {
+                    eprintln!("HKCU\\Environment {name} was not put back: {err}");
+                }
+            }
+            unsafe { RegCloseKey(self.key) };
+        }
     }
 
     /// A folder of the test's own in the account's temporary folder.
@@ -378,17 +485,37 @@ mod windows {
         }
     }
 
-    /// The account's `TEMP` as Windows names it: this process's own, or, where Windows keeps a
-    /// folder for each logon session, that session's folder inside it (a runner's `…\Temp\2`).
+    /// The account's folder is its profile's `AppData\Local\Temp`, as Windows names it. Where
+    /// Windows keeps a folder for each logon session (a runner's `…\Temp\2`), that one is inside it.
     #[test]
-    fn the_account_folder_is_this_process_temp_or_its_session_folder() {
-        let temp = resolved(&std::env::temp_dir());
-        let session = format!(r"{temp}\{}", session_id());
+    fn the_account_folder_is_its_profiles_temp() {
+        let expected = profile_temp();
         let folder = account_folder();
-        assert!(
-            folder == temp || folder == session,
-            "{folder} is neither {temp} nor {session}"
-        );
+        assert!(folder.eq_ignore_ascii_case(&expected), "{folder} is not {expected}");
+        assert_eq!(folder, resolved(Path::new(&expected)));
+    }
+
+    /// Whatever the account's own registry says its `TEMP` and `TMP` are, the folder is its
+    /// profile's: a file in the folder the registry names is outside, and one in the profile's is
+    /// read.
+    #[test]
+    fn the_registrys_temp_and_tmp_do_not_choose_the_folder() {
+        let expected = profile_temp();
+        let dir = inside_dir();
+        let here = dir.path().join("note.md");
+        fs::write(&here, b"inside bytes").unwrap();
+        let other = outside_dir();
+        let there = other.path().join("note.md");
+        fs::write(&there, b"outside bytes").unwrap();
+        let _registry = RegistryTemp::set(other.path());
+        let read = read(&there);
+        let line: serde_json::Value = serde_json::from_str(&read.line).unwrap();
+        assert_eq!(read.code, 1, "{}", read.line);
+        assert_eq!(line["refused"], "outside", "{}", read.line);
+        let folder = line["folder"].as_str().expect("the folder is named");
+        assert!(folder.eq_ignore_ascii_case(&expected), "{folder} is not {expected}");
+        assert!(read.bytes.is_empty());
+        assert_read(&here, b"inside bytes");
     }
 
     #[test]
@@ -565,24 +692,24 @@ mod windows {
     }
 
     #[test]
-    fn its_own_temp_and_tmp_do_not_choose_the_folder() {
+    fn its_own_environment_does_not_choose_the_folder() {
         let outside = outside_dir();
         let there = outside.path().join("note.md");
         fs::write(&there, b"outside bytes").unwrap();
         let dir = inside_dir();
         let here = dir.path().join("note.md");
         fs::write(&here, b"inside bytes").unwrap();
-        let with_own_temp = |path: &Path| {
+        let with_own_environment = |path: &Path| {
+            let names = ["TEMP", "TMP", "USERPROFILE", "LOCALAPPDATA", "SystemDrive"];
             answer(
                 command(MAX, path)
-                    .env("TEMP", outside.path())
-                    .env("TMP", outside.path())
+                    .envs(names.map(|name| (name, outside.path())))
                     .output()
                     .unwrap(),
             )
         };
-        assert_refusal(with_own_temp(&there), "outside", there.as_os_str());
-        let read = with_own_temp(&here);
+        assert_refusal(with_own_environment(&there), "outside", there.as_os_str());
+        let read = with_own_environment(&here);
         assert_eq!((read.code, read.line.as_str()), (0, "{\"size\":12}\n"));
         assert_eq!(read.bytes, b"inside bytes");
     }

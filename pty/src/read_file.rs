@@ -577,6 +577,50 @@ mod tests {
         assert!(typed_inside(long, other, r"C:\Program Files\Long Name\Temp\note.md"));
     }
 
+    /// The profile's path as Windows keeps it may differ in A-Z case from the names on the disk;
+    /// any other difference is another folder.
+    #[test]
+    fn the_folder_is_named_as_expected_a_to_z_aside() {
+        let expected = r"C:\Users\RUNNERADMIN\AppData\Local\Temp";
+        for named in [
+            expected,
+            r"C:\Users\runneradmin\AppData\Local\Temp",
+            r"c:\users\runneradmin\appdata\local\temp",
+        ] {
+            assert!(named_as_expected(expected, named), "{named}");
+        }
+        for named in [
+            r"D:\Users\RUNNERADMIN\AppData\Local\Temp",
+            r"C:\Users\RUNNERADMIN\AppData\Local\Temp\2",
+            r"C:\Users\RUNNERADMIN\AppData\Local",
+            r"C:\Users\RUNNERADMIN\AppData\Local\Temp\",
+            r"C:\Users\RUNNER~1\AppData\Local\Temp",
+            r"C:\Other\Temp",
+        ] {
+            assert!(!named_as_expected(expected, named), "{named}");
+        }
+        // NTFS keeps the Kelvin sign apart from k, and đ from Đ.
+        let expected = r"C:\Users\ken\AppData\Local\Temp";
+        assert!(!named_as_expected(expected, "C:\\Users\\\u{212A}en\\AppData\\Local\\Temp"));
+        assert!(!named_as_expected(r"C:\Users\Đức\Temp", r"C:\Users\đức\Temp"));
+    }
+
+    /// A share's folder or a drive's root is never the account's, even named as expected.
+    #[test]
+    fn a_share_or_a_drives_root_is_no_folder() {
+        for path in [
+            r"\\srv\share\ken\AppData\Local\Temp",
+            r"\\?\C:\Users\ken\AppData\Local\Temp",
+        ] {
+            assert!(!named_as_expected(path, path), "{path}");
+        }
+        let expected = r"C:\Users\ken\AppData\Local\Temp";
+        assert!(!named_as_expected(expected, r"\\srv\share\ken\AppData\Local\Temp"));
+        for root in [r"C:\", "C:", r"C:\\", r"\\srv\share", r"\\srv\share\"] {
+            assert!(!named_as_expected(root, root), "{root}");
+        }
+    }
+
     #[test]
     fn namespaced_paths_are_device_or_raw() {
         for p in [
