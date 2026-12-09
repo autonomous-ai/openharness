@@ -47,10 +47,12 @@ The leader's answers (7546604274, and 7546738924 after the builder check):
    says (`accountTempFolders`, `command.ts`): `TMPDIR` is a setting the command picks, so it would choose the folder the
    rule allows. On macOS it is the account's own folder as the OS names it (`/usr/bin/getconf DARWIN_USER_TEMP_DIR`;
    a failed answer counts none) and `/tmp`; on Linux `/tmp` alone. Claude Code's sandbox gives its agents a `TMPDIR`
-   under `/tmp`, so their copy counts. Windows still takes it from the environment until #5036 reads the account's
-   `TEMP` from the registry. The refusal names the folders: `Copy the file to the temporary folder (<account temp> or
-   /tmp) first; <path> is not in it.` The CLI checks the size and type, then streams the bytes to the service in chunks; the
-   service never opens a path it is given. The MCP `harness_send` tool (`agentClient/mcp.ts`), which runs outside
+   under `/tmp`, so their copy counts. On Windows it is the account's `TEMP` from `CreateEnvironmentBlock`, never the
+   command's own, and the file is read through `harness-pty read-file`, which judges the handle it opened by its final
+   path; a host too old to read refuses `FILE_READER_OLD` (#5036, `docs/plans/2026-12-09-windows-send-read-design.md`).
+   The refusal names the folders: `Copy the file to the temporary folder (<account temp> or /tmp) first; <path> is not
+   in it.` (on Windows the one folder `read-file` named). The CLI checks the size and type, then streams the bytes to
+   the service in chunks; the service never opens a path it is given. The MCP `harness_send` tool (`agentClient/mcp.ts`), which runs outside
    any sandbox, gets no file parameter in this item, for the same reason.
 2. **The sender keeps a spool copy** in the messages data folder (mode 0700) until every recipient machine holds the
    whole file; it is deleted then. `harness send` returns once the file is spooled and the message recorded, as a

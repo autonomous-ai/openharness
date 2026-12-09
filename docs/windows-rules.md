@@ -253,6 +253,12 @@ Claude Code's plugins on Windows (Claude Code 2.1.328 and 2.1.329, VM, 2026-11-2
   (`nativeOpenFiles`, `cli/src/lib/nativeConversation.ts`).
   Tests: the "on Windows" cases of `cli/src/lib/sessionSearch/externals/support.spec.ts`, `pty/src/open_files.rs`,
   `cli/src/lib/openclawStore.spec.ts`.
+- **A path checked, then opened, can be two files.** Node looks every path up whole again and cannot open without
+  following links or name the file a handle holds. A read that must stay inside a folder goes through
+  `harness-pty read-file` (`pty/src/read_file.rs`, `cli/src/lib/windows/hostReadFile.ts`): it judges the handle it
+  opened by its final path and reads through it. The account's temporary folder is `TEMP` from
+  `CreateEnvironmentBlock`, never the process's own. An older host fails closed (`FILE_READER_OLD`).
+  Tests: `pty/tests/read_file.rs`, the Windows cases of `cli/src/messages/command.windows.spec.ts`.
 - **What Git Bash runs has a parent that has gone.** Walking Windows' parent links does not reach it (`lib/windows/gitBashTree.ts`).
 - **A file Windows writes is read in Git Bash as Windows wrote it.** `current-node` holds `C:\…\node.exe` and a CRLF,
   and `${x%/*}` cuts nothing from it: every store package's `harness_node` failed under `set -e` on a computer whose
