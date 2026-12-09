@@ -8,7 +8,7 @@ import { recipientHandshake, type ObserverCipher } from './crypto.js'
 import { BACKEND_IDLE_DEADLINE_MS, watchSocketLiveness } from '../lib/wsLiveness.js'
 import { declaredClientQuery } from '../lib/declaredClient.js'
 import { encodeTerminalLocal, type TerminalBinaryClear } from '../lib/terminalBinary.js'
-import { INPUT_PIECE_BYTES, INPUT_PIECES_MAX, inputFrame, inputKind } from './input.js'
+import { INPUT_FRAME_MAX_BYTES, INPUT_PIECE_BYTES, inputFrame, inputKind } from './input.js'
 
 export interface SharedHarnessReference {
   id: string; agentId: string; name: string; engine: string | null; ownerPublicKey: string; expiresAt: string
@@ -281,7 +281,7 @@ export class HarnessShareRelay {
         // core as it is. A write guest pastes and drops files as the owner does (#5035), so a frame past the backend's
         // 512 KiB, or one it could not read, is refused as the backend refuses the owner's own remote pane.
         const framed = encodeTerminalLocal(clear)
-        if (!framed || framed.length > INPUT_PIECES_MAX * INPUT_PIECE_BYTES) {
+        if (!framed || framed.length > INPUT_FRAME_MAX_BYTES) {
           sink.sendFrame({ type: 'terminal_transport_error', payload: { code: 'TERMINAL_BINARY_REJECTED' } }); return
         }
         post('observer_input', { type: 'binary' }, { streamId: clear.streamId },

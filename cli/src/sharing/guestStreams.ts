@@ -11,7 +11,7 @@
 import { deflateSync } from 'node:zlib'
 import { AgentClientError } from '../agentClient/daemon.js'
 import type { ControlEnd } from './controlHistory.js'
-import { inputKind, inputPiece } from './input.js'
+import { INPUT_FRAME_MAX_BYTES, inputKind, inputPiece } from './input.js'
 import type { ShareToolLink, ToolLinkHandlers } from './toolLink.js'
 import { decodeTerminalLocal, encodeTerminalLocal, TERMINAL_LOCAL_HEADER_BYTES, TERMINAL_LOCAL_PASTE_FILE_MAX_PAYLOAD_BYTES,
   TerminalBinaryKind, type TerminalBinaryClear } from '../lib/terminalBinary.js'
@@ -272,7 +272,9 @@ export class GuestStreams {
   /** A whole frame of a guest's: keystrokes, a paste or an upload's chunk, on a stream the guest opened here; a
    *  read-path stream's or another guest's reaches nothing. */
   private forward(connId: string, bytes: Uint8Array): void {
-    const frame = decodeTerminalLocal(bytes)
+    // No frame is over the backend's 512 KiB, which a guest's relay refuses (relay.ts): its sixteen pieces could carry
+    // 1 KiB more.
+    const frame = bytes.length > INPUT_FRAME_MAX_BYTES ? null : decodeTerminalLocal(bytes)
     if (!frame || !inputKind(frame.kind) || !this.owns(connId, frame.streamId)) return
     // A chunk larger than the core's own (UPLOAD_CHUNK_BYTES) would only fail the upload there: it goes no further.
     const chunk = frame.kind === TerminalBinaryKind.imagePaste || frame.kind === TerminalBinaryKind.pasteFile

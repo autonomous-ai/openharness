@@ -9,12 +9,18 @@ const INPUT = new Set(['binary', 'terminal_chunked_upload_begin', 'terminal_chun
 const INPUT_KINDS = new Set<number>([TerminalBinaryKind.input, TerminalBinaryKind.paste, TerminalBinaryKind.imagePaste,
   TerminalBinaryKind.pasteFile])
 
-/** A binary frame crosses the guest path in pieces of at most this: base64 inside the sealed frame and base64 again
- *  around it, a piece is about 58 KiB, under the server's 64 KiB a message (backend observerWs.ts), which closes the
- *  guest past it. */
-export const INPUT_PIECE_BYTES = 32 * 1024
-/** A frame's pieces, at most: no frame is over 512 KiB, the backend's bound on a binary frame, which is the longest
- *  paste the owner's own remote panes send. */
+/** A binary frame, at most: the backend's bound on one, which is the longest paste the owner's own remote panes send. */
+export const INPUT_FRAME_MAX_BYTES = 512 * 1024
+/**
+ * A binary frame crosses the guest path in pieces of at most this: 32 KiB and room for the frame's header (12 + 24
+ * bytes, and a tab's 1 + 128), so an upload's 256 KiB chunk leaves as 8 messages, not 9. Under the server's 64 KiB a
+ * message (backend observerWs.ts), which closes the guest past it: 32,832 bytes are 43,776 in base64, 43,839 in the
+ * inner frame (`{"type":"binary","payload":{"bytes":"…","piece":15,"pieces":16}}`), 43,855 sealed with its 16-byte
+ * tag, 58,476 in base64 again, and 58,566 in `observer_input` with the largest counter, 6,970 under 65,536.
+ */
+export const INPUT_PIECE_BYTES = 32 * 1024 + 64
+/** A frame's pieces, at most: 512 KiB in pieces of this size. Sixteen of them could carry 1 KiB more, so the frame's own
+ *  bound is checked too. */
 export const INPUT_PIECES_MAX = 16
 
 /**
