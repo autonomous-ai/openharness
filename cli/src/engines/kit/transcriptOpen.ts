@@ -2,7 +2,7 @@
  * A transcript is read through the same checks each time it is opened, in whichever process reads it. What was opened is
  * checked, never its length: an engine has just created an empty one. The open's own errors (a missing file) pass as they are.
  */
-import { closeSync, constants, fstatSync, openSync, statSync, type Stats } from 'node:fs'
+import { closeSync, constants, fstatSync, openSync, statSync, type BigIntStats, type Stats } from 'node:fs'
 import { open, realpath, stat, type FileHandle } from 'node:fs/promises'
 
 export class TranscriptRefused extends Error {
@@ -29,7 +29,7 @@ function refuseShape(path: string, platform: NodeJS.Platform, share?: true): voi
   if (shape && !(share && shape === 'share')) throw new TranscriptRefused('not-a-file')
 }
 
-function regular(info: Stats): Stats {
+function regular<T extends Stats | BigIntStats>(info: T): T {
   if (!info.isFile()) throw new TranscriptRefused('not-a-file')
   return info
 }
@@ -86,10 +86,13 @@ export function openTranscriptSync(path: string, { share, platform = process.pla
 }
 
 /** Its stat by name, refused when it is not a regular file: a length of 0 would pass for an empty transcript. On Windows
- *  it takes what openTranscript does. */
-export async function transcriptStat(path: string, platform: NodeJS.Platform = process.platform): Promise<Stats> {
+ *  it takes what openTranscript does. `{ bigint: true }` reads its file id exactly: an NTFS id passes 2^53. */
+export function transcriptStat(path: string, platform?: NodeJS.Platform): Promise<Stats>
+export function transcriptStat(path: string, platform: NodeJS.Platform, options: { bigint: true }): Promise<BigIntStats>
+export async function transcriptStat(path: string, platform: NodeJS.Platform = process.platform,
+  options?: { bigint: true }): Promise<Stats | BigIntStats> {
   refuseShape(path, platform, true)
-  return regular(await stat(path))
+  return regular(await stat(path, options))
 }
 
 /** Its real path. On Windows it takes what openTranscript does. */

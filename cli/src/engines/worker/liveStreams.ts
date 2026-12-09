@@ -25,7 +25,7 @@ interface Stream {
 }
 
 /** Where a read found its file rewritten: the length then, and the bytes and file identity there. */
-interface Rewrite { offset: number; device: number; inode: number; stamp: LiveStamp | null }
+interface Rewrite { offset: number; device: bigint; inode: bigint; stamp: LiveStamp | null }
 
 const emptySpan = (): AttachSpan => ({ end: 0, turnFrom: 0, profileFrom: 0, head: null, seeds: [] })
 const sameCursor = (a: LiveCursor | null, b: LiveCursor | null): boolean => JSON.stringify(a) === JSON.stringify(b)
@@ -57,7 +57,7 @@ export class LiveStreams {
   /** The file as it is at `offset` now, or null when it cannot be read there. */
   private async at(file: string, offset: number): Promise<Rewrite | null> {
     try {
-      const { dev, ino } = await transcriptStat(file)
+      const { dev, ino } = await transcriptStat(file, process.platform, { bigint: true })
       return { offset, device: dev, inode: ino, stamp: await stampAt(file, offset) }
     } catch { return null }
   }
