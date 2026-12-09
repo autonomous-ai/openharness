@@ -12,7 +12,8 @@
 // `on`: harnessd answers with the account's zoo, and the window shows it. `off` (the server's switch off,
 // harnessd's kill switch, or a harnessd from before daemons): harnessd answers that daemons are off, and
 // nothing daemon-related is drawn — no daemon, no egg, no first-egg hint. A zoo read that fails (nothing
-// reached harnessd, or it answered an error) fails either at once, with its reason: that is not off.
+// reached harnessd, or it answered an error) or an answer the window does not take fails either at once, with
+// its reason: that is not off.
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -24,15 +25,21 @@ import 'package:harness/daemons/zoo_controller.dart';
 
 import 'support/daemon_e2e_transport.dart';
 
-/// The zoo reads, keeping the first one that failed: the controller only logs it and asks again later.
+/// The zoo reads: whether harnessd answered (and with what), and the first read that failed, which the
+/// controller only logs before asking again later.
 class _Reads implements ZooTransport {
   _Reads(this.inner);
   final ZooTransport inner;
+  bool answered = false;
+  Map<String, dynamic>? answer;
   Object? failure;
   @override
   Future<Map<String, dynamic>?> fetch() async {
     try {
-      return await inner.fetch();
+      final result = await inner.fetch();
+      answered = true;
+      answer = result;
+      return result;
     } catch (error) {
       failure ??= error;
       rethrow;
@@ -81,7 +88,7 @@ void main() {
         port: int.parse(port),
         socketPath: Platform.environment['HARNESS_DAEMONS_E2E_SOCKET'],
         noSocket:
-            'Set HARNESS_DAEMONS_E2E_SOCKET to the sandbox harnessd\'s socket (sandbox.mjs status prints it).',
+            'zoo: set HARNESS_DAEMONS_E2E_SOCKET to the sandbox harnessd\'s socket (sandbox.mjs status prints it).',
       )..useSocket(),
     );
     final zoo = ZooController(storage: store);
@@ -90,18 +97,25 @@ void main() {
     zoo.bind('account:e2e', remote: reads);
     final deadline = DateTime.now().add(const Duration(seconds: 20));
     while (zoo.daemons == DaemonsSwitch.unknown &&
+        !reads.answered &&
         reads.failure == null &&
         DateTime.now().isBefore(deadline)) {
       await Future<void>.delayed(const Duration(milliseconds: 50));
     }
+    // The controller takes the answer in a few more async steps; once it has, nothing changes the switch.
+    await pumpEventQueue();
+    // Every failure worded here starts with `zoo: `: daemons.e2e.test.mjs's desktopCheck reports the first
+    // such line.
     if (zoo.daemons == DaemonsSwitch.unknown) {
+      final answer = reads.answer;
       fail(
-        'The zoo read failed, so harnessd never said on or off: '
-        '${reads.failure ?? 'no answer within 20 s'}',
+        answer != null
+            ? 'zoo: harnessd answered, but not with a zoo the window takes '
+                  '(keys: ${answer.keys.join(', ')})'
+            : 'zoo: the read failed, so harnessd never said on or off: '
+                  '${reads.failure ?? 'no answer within 20 s'}',
       );
     }
-    // Long enough for a retry or a guest fallback to land, too.
-    await Future<void>.delayed(const Duration(seconds: 2));
     final drawn =
         zoo.loaded &&
         (zoo.zoo.daemons.isNotEmpty ||
@@ -109,23 +123,27 @@ void main() {
             zoo.needsHint);
     // ignore: avoid_print
     print(
-      'zoo: loaded=${zoo.loaded} source=${zoo.source.name} '
+      'zoo: switch=${zoo.daemons.name} loaded=${zoo.loaded} source=${zoo.source.name} '
       'daemons=${zoo.zoo.daemons.length} eggs=${zoo.zoo.eggs.length} '
       'hint=${zoo.needsHint} drawn=$drawn',
     );
     if (expected == 'on') {
-      expect(zoo.source, ZooSource.account);
+      expect(
+        zoo.source,
+        ZooSource.account,
+        reason: 'zoo: on: harnessd answered with the account\'s zoo',
+      );
     } else {
       // Off only from harnessd's answer (a 404 or 401), never from a read that keeps failing.
       expect(
         zoo.daemons,
         DaemonsSwitch.off,
-        reason: 'off: harnessd answered that daemons are off',
+        reason: 'zoo: off: harnessd answered that daemons are off',
       );
       expect(
         drawn,
         isFalse,
-        reason: 'off: no daemon, egg or first-egg hint is drawn',
+        reason: 'zoo: off: no daemon, egg or first-egg hint is drawn',
       );
     }
   });
