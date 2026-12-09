@@ -20017,12 +20017,20 @@ class AppNotifier extends ChangeNotifier {
 
   /// The tab's layout as the desk holds it: the chosen presets and the
   /// arrangements the window keeps (`paneSizes`), tiles as fractions. The
-  /// desk carries at most 16 arrangements; the newest are the ones a hand
-  /// just made, so those are what travel.
+  /// desk keeps them for up to [deskMaxPanes] tiles only (20 harnesses and a
+  /// viewer are 21), so the rest stay this window's and never travel. It
+  /// carries at most 16 arrangements; the newest are the ones a hand just
+  /// made, so those are what travel.
   static DeskLayout _deskLayoutOf(Swarm swarm) {
-    final sizes = swarm.paneSizes.entries.toList();
+    final sizes = [
+      for (final e in swarm.paneSizes.entries)
+        if (e.value.tiles.length <= deskMaxPanes) e,
+    ];
     return DeskLayout(
-      presets: {for (final e in swarm.presets.entries) '${e.key}': e.value.id},
+      presets: {
+        for (final e in swarm.presets.entries)
+          if (e.key <= deskMaxPanes) '${e.key}': e.value.id,
+      },
       sizes: {
         for (final e in sizes.skip((sizes.length - 16).clamp(0, sizes.length)))
           e.key: e.value.toJson(),
@@ -20071,10 +20079,14 @@ class AppNotifier extends ChangeNotifier {
 
   /// The desk's layout for a tab, made this window's: presets the shape
   /// supports, arrangements whose tile count matches their key. Replaces
-  /// what was there — a layout is one thing, not a merge of two.
+  /// what the desk holds of it — a layout is one thing, not a merge of two —
+  /// and keeps this window's own entries past [deskMaxPanes] tiles, which the
+  /// desk never holds ([_deskLayoutOf]).
   static void _applyDeskLayout(Swarm swarm, DeskLayout? layout) {
-    swarm.presets.clear();
-    swarm.paneSizes.clear();
+    swarm.presets.removeWhere((count, _) => count <= deskMaxPanes);
+    swarm.paneSizes.removeWhere(
+      (_, arrangement) => arrangement.tiles.length <= deskMaxPanes,
+    );
     if (layout == null) return;
     for (final e in layout.presets.entries) {
       final count = int.tryParse(e.key);
