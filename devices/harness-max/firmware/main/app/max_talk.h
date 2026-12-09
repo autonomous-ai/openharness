@@ -54,7 +54,8 @@ max_talk_do_t max_talk_reply(max_talk_t *t, const char *agent, const char *name,
 void max_talk_begun(max_talk_t *t, bool voice_open, uint32_t now_ms);
 // A tap on Talk: `on_close` the close, else anywhere. `start_pending`: pro_voice_start_pending().
 max_talk_do_t max_talk_tap(max_talk_t *t, bool on_close, bool start_pending, uint32_t now_ms);
-// The render step, after pro_voice_tick: the mic opening, the cap's send, the silence rule, the wave and orphans.
+// The render step, after pro_voice_tick: the mic opening, the cap's send, the silence rule, the wave and orphans (an
+// open voice with Talk idle and no clip sent).
 max_talk_do_t max_talk_tick(max_talk_t *t, const max_voice_t *v, uint32_t now_ms);
 // pro_app_voice_result. `voice_was_open`: pro_voice_open() before its pro_voice_close().
 void max_talk_result(max_talk_t *t, bool voice_was_open, bool ok, const char *text, uint32_t now_ms);
