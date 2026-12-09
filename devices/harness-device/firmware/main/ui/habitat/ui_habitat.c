@@ -214,6 +214,8 @@ static EXT_RAM_BSS_ATTR struct {
     bool needs_under;        // NEEDS is under what shows: its voice, that voice's draft, a message
     bool needs_turned;       // its pages turned since the last contact on them let go, and have not come to rest
     int needs_scroll_from;   // the page's drawn scroll as this contact began on its text's target; -1: it began elsewhere
+    ht_needs_pulse_t needs_pulse;   // the ring's pulse window: what is left of its 30 s that can be seen (#4940)
+    ht_needs_known_t needs_known;   // the row ids seen lately: a new one starts that window again
     view_t boot_view;        // the button went down on it and counts as it is let go: NEEDS, a MESSAGE over it; HOME, none
     uint32_t boot_began;
     bool quiet, nap, focus_face, straight_title;
@@ -277,7 +279,7 @@ static EXT_RAM_BSS_ATTR struct {
     uint8_t status_phase;
     ht_focus_working_pick_t working_pick;   // which working scene the shown agent's pet plays (Claude: chef or builder)
     uint32_t timer_at;      // when the working line's elapsed text next changes (ms() clock), 0 = never (elapsed.h)
-    uint32_t pet_next_ms;   // when the pet's (or the voice screen's listening scene's) drawn frame next changes (clock_ms), 0 = never
+    uint32_t pet_next_ms;   // when the pet's (or the voice screen's listening scene's) drawn frame, or the ring's step, next changes (clock_ms), 0 = never
     int start_x, start_y, last_x, last_y;
     int touch_far2;         // the largest squared distance from (start_x, start_y) this contact has reached, release included
     uint32_t touch_started;
@@ -511,6 +513,13 @@ static void needs_closed(void)
     ht_need_texts_forget(&need_texts);   // asked again when the screen opens (Q3)
     ht_needs_scroll_reset(&needs);       // and drawn from the top again (Q4)
 }
+// The ring's window (#4940): an update that brings a row the dial has not seen starts it again; no row waiting ends it.
+static void needs_glow_note(bool update)
+{
+    bool fresh = update && ht_needs_known_update(&s.needs_known, &needs);
+    if (!ht_needs_bell(&needs)) ht_needs_pulse_stop(&s.needs_pulse);
+    else if (fresh) ht_needs_pulse_start(&s.needs_pulse);
+}
 // Opens NEEDS on that row. It goes back to the view it opened over: not to the news its own last page led to, and not to
 // a failed turn's note, which leaves by itself. A view that stays (a live recording) leaves the row unopened.
 static void needs_enter(const char *id, bool by_itself, uint32_t now)
@@ -725,6 +734,9 @@ static void view(view_t v)
     s.needs_under = needs_here() && (v == VOICE || v == DRAFT || v == DRAFT_OPTIONS || v == MESSAGE);
     if (s.needs_under && v == MESSAGE && s.needs_from == MESSAGE) s.needs_from = HOME;   // its words are these by now
     s.view = v;
+    // Every way into the Needs you screen comes here, past the refusals above: the person has seen the rows, and the
+    // ring stops pulsing (PM, 2026-12-09). Only a new row id starts it again.
+    if (v == NEEDS) ht_needs_pulse_stop(&s.needs_pulse);
     s.error_until = 0;   // whoever opens a timed message sets its time after this; any move off or onto MESSAGE ends it
     s.offset = 0;
     s.pressed = -1;
@@ -1396,7 +1408,7 @@ static void surface_tick(uint32_t now)
     }
     uint8_t phase = status_animated() ? ht_shimmer_phase(now * status_speed()) : 0;
     if (phase != s.status_phase) { s.status_phase = phase; change(); }
-    // The voice screen's listening scene runs while the finger is down (hold-to-talk); the pets do not.
+    // The voice screen's listening scene runs while the finger is down (hold-to-talk); the pets and the ring do not.
     if (s.pet_next_ms && (((s.view == HOME || s.view == AGENT) && !s.touch_down) || s.view == VOICE) &&
         (int32_t)(now - s.pet_next_ms) >= 0) { s.pet_next_ms = 0; change(); }
     if (s.timer_at && (s.view == HOME || s.view == AGENT) && (int32_t)(now - s.timer_at) >= 0) { s.timer_at = 0; change(); }
@@ -1483,7 +1495,9 @@ static void render_updated(ht_scene_t *f)
 static void render_home(ht_scene_t *f)
 {
     s.pet_next_ms = 0; s.timer_at = 0;
+    needs_glow_note(false);   // a `once` row seen on its page may have taken the count to 0 (C7)
     if (!s.connected || s.loading) {
+        ht_needs_pulse_frame(&s.needs_pulse, 0);   // the wordmark, not the face: the ring is not seen
         render_brand(f);
         // Loading (the boot before the first list, or a daemon that answered and whose list is on its way): the
         // wordmark alone. Otherwise say where the dial is stuck, two lines at most, centred under the wordmark
@@ -1501,7 +1515,11 @@ static void render_home(ht_scene_t *f)
         return;
     }
     ht_focus_set_hold_apps(hold_picks_app());   // the face's hint names what a hold opens
-    if (workspace.touching && workspace.moved && !workspace.cancelled) { render_workspace_preview(f); return; }
+    if (workspace.touching && workspace.moved && !workspace.cancelled) {
+        ht_needs_pulse_frame(&s.needs_pulse, 0);   // the tab preview, not the face
+        render_workspace_preview(f);
+        return;
+    }
     agent_t *a = active();
     // The top caption belongs to the current pane; only completed work gets
     // a recap. The Needs you pill has its own lower target, outside the voice surface.
@@ -1565,10 +1583,15 @@ static void render_home(ht_scene_t *f)
     // A tap on an agent without V only says where it lives, so its resting face must not invite talking.
     ht_focus_set_voice(!a || !(a->caps_off & CABLE_CAP_V));
     ht_character_face(f, &character, &f_, ACCENT, recap);
-    s.pet_next_ms = ht_focus_pet_next_ms(&f_, recap);
+    // The ring's window drains only while it can be seen: this face, awake and not quiet (#4940). Its next step joins
+    // the pet's next frame as the face's one redraw deadline, the earlier of the two.
+    uint32_t seen = s.view == HOME || s.view == AGENT ? f_.clock_ms : 0;
+    uint8_t step = ht_needs_pulse_frame(&s.needs_pulse, seen);
+    uint32_t pet = ht_focus_pet_next_ms(&f_, recap), ring = ht_needs_pulse_next_ms(&s.needs_pulse, seen);
+    s.pet_next_ms = pet && (!ring || (int32_t)(pet - ring) <= 0) ? pet : ring;
     ht_rect_t box;
     if (pill) ht_needs_pill(f, waiting, &box);
-    if (waiting) ht_needs_ring(f, 0);
+    if (waiting) ht_needs_ring(f, step);
     s.status_phase = 0;   // the home face has no shimmer: only the voice screen's lower arc sweeps
     for (int i = 0; i < f->count; i++)
         if (f->runs[i].arc == 1) f->runs[i].fg = FG;
@@ -2661,6 +2684,8 @@ bool habitat_scene_take(ht_scene_t *f)
     // staged pet mapping, so every pet lookup while building this scene sees one snapshot.
     pet_store_release_frame();
     ht_scene_clear(f, BG);
+    // Off the home face the ring is not seen: its window waits for the face (render_home drains it).
+    if (s.view != HOME && s.view != AGENT) ht_needs_pulse_frame(&s.needs_pulse, 0);
     switch (s.view) {
     case FORM:
         render_form(f);
@@ -4132,8 +4157,11 @@ static void power(bool on)
     if (!on) {
         input_cancel();
         if (!s.voice_open && selection.active) view(HOME);
+        ht_needs_pulse_frame(&s.needs_pulse, 0);   // dark: the ring's window waits, and the dark time never counts
         return;
     }
+    // A wake redraws nothing by itself: the ring's window goes on at once from where it stood.
+    if (s.needs_pulse.left) change();
 }
 void ui_init(void)
 {
@@ -4966,6 +4994,7 @@ bool ui_needs_replace(const ht_need_t *rows, int count, int total)
     needs_texts_sync();
     notice_repage(news);
     if (clarify) s.clarify_shut = true;   // after all that the list moves itself
+    needs_glow_note(true);
     change();
     if (rings) display_wake();
     display_unlock();
@@ -4976,6 +5005,7 @@ void ui_needs_forget(void)
     display_lock();
     uint32_t news = notice_paged_rows();
     ht_needs_forget(&needs);
+    needs_glow_note(false);   // no ring; the ids it knew stay known, so rows sent again after a replug stay solid
     ht_need_texts_forget(&need_texts);
     s.clarify_request[0] = 0;
     if (s.view == NEEDS) needs_back();

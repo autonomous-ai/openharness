@@ -18,6 +18,7 @@ code=r'''
 #include "selection.h"
 #include "form.h"
 #include "needs.h"
+#include "needs_glow.h"
 #include "workspace.h"
 #include <stdbool.h>
 #include <stdint.h>
@@ -46,7 +47,7 @@ static void needs_texts_sync(void){}   // no daemon here says needsText
 static ht_tab_carousel_t inbox_carousel,needs_carousel;
 static struct {bool voice_open,voice_waiting,voice_review;int voice_return,view,offset;uint32_t voice_draft_revision;char title[80],message[256];
     bool needs_under,needs_news,clarify_shut;int needs_from,needs_offset,notice_count,tab_count,pressed,active;uint32_t voice_retry_until,error_until;
-    char voice_need[16],selected_tab[64],opening_notice[48];} s;
+    char voice_need[16],selected_tab[64],opening_notice[48];ht_needs_pulse_t needs_pulse;ht_needs_known_t needs_known;} s;
 static int gesture,changes;
 static uint32_t ms(void){return 1000;}
 static void change(void){changes++;}
@@ -223,5 +224,5 @@ int main(void){
 with tempfile.TemporaryDirectory(prefix='harness-draft-ui-') as d:
     root=Path(d);(root/'test.c').write_text(code)
     subprocess.run(['cc','-std=c11', '-D_POSIX_C_SOURCE=200809L','-Wall','-Wextra','-Werror','-O1','-g','-fsanitize='+os.environ.get('SANITIZERS','undefined,bounds'),
-        '-I',str(native),str(root/'test.c'),str(native/'draft.c'),str(native/'carry.c'),str(native/'selection.c'),str(native/'form.c'),str(native/'needs.c'),str(native/'workspace.c'),str(native/'terminal.c'),str(native/'fonts.c'),str(native/'focus_faces.c'),str(native/'lvgl_fonts.c'),'-o',str(root/'test')],check=True)
+        '-I',str(native),str(root/'test.c'),str(native/'draft.c'),str(native/'carry.c'),str(native/'selection.c'),str(native/'form.c'),str(native/'needs.c'),str(native/'needs_glow.c'),str(native/'needs_bubble.c'),str(native/'workspace.c'),str(native/'terminal.c'),str(native/'fonts.c'),str(native/'focus_faces.c'),str(native/'lvgl_fonts.c'),'-o',str(root/'test')],check=True)
     subprocess.run([str(root/'test')],check=True)

@@ -36,6 +36,7 @@ static bool cable_client_supports(uint32_t features) { return (host_features & f
 #include "draft.h"
 #include "workspace.h"
 #include "needs.h"
+#include "needs_glow.h"
 #define EXT_RAM_BSS_ATTR
 enum { HOME, AGENTS, AGENT, COMPANION, VOICE, MESSAGE, SELECTION, FORM, QUESTION, CHOICE, ANSWER_REVIEW, DRAFT, DRAFT_OPTIONS, INBOX, OTA, NEEDS, TABS, APPS, SETTINGS, STOP };
 enum { A_VOICE, A_VOICE_STOP, A_VOICE_ABORT, A_HOME, A_NEED_ASIDE, A_NEED_SEND, A_NEED_TEXT };
@@ -61,6 +62,7 @@ static struct {
     int voice_question_index;
     char hint[40];
     bool needs_under, needs_news; int needs_from, needs_offset, notice_count, tab_count; uint32_t last_touch;
+    ht_needs_pulse_t needs_pulse; ht_needs_known_t needs_known;
     char voice_need[16], selected_tab[64], stop_agent[64];
     char clarify_request[24], clarify_agent[48]; uint32_t clarify_ms; bool clarify_shut;
     int boot_view; uint32_t boot_began;
@@ -157,7 +159,7 @@ static const esp_app_desc_t *esp_app_get_description(void) { static const esp_ap
 # The update screen's own state, as production keeps it beside `s`.
 harness += re.search(r'^static struct \{\n(?:    .*\n)*\} ota;\n', source, re.M).group(0)
 harness += function('question_view') + function('copy') + function('input_cancel') + function('needs_here') + function('needs_texts_ask') + function('needs_texts_sync') + function('view') + function('voice_close') + function('workspace_failed')
-for name in ['recap_preview', 'needs_closed', 'needs_enter', 'needs_not_sent', 'needs_room', 'needs_emit', 'needs_back',
+for name in ['recap_preview', 'needs_closed', 'needs_glow_note', 'needs_enter', 'needs_not_sent', 'needs_room', 'needs_emit', 'needs_back',
              'needs_return', 'needs_resume', 'needs_face', 'needs_reached', 'needs_clarify', 'message_over', 'ui_needs_replace', 'ui_needs_forget']:
     harness += function(name)
 dispatch = source.split('case A_VOICE:\n', 1)[1].split('case A_PET:', 1)[0]
@@ -509,6 +511,8 @@ static void needs_voice_checks(void) {
  */
 enum { TODAY_NONE, TODAY_ROWS, TODAY_AFTER, TODAYS };
 enum { BY_ROUTE, BY_REVIEW, BY_UNHEARD, BY_ERROR, BY_DISCARD, BY_TIMEOUT, BY_DEATH, BY_IGNORED, BY_CAP, BY_UNPLUG, BY_FULL, BY_UPDATE, ENDS };
+static ht_needs_pulse_t rows_pulse;   // the ring's window and the ids seen, as the dial's rows left them before the voice
+static ht_needs_known_t rows_known;
 static void as_today_run(int dial, int value, int end) {
     reset(); strcpy(s.agents[0].engine, "claude"); memset(&selection, 0, sizeof selection); memset(&form, 0, sizeof form);
     if (dial == TODAY_ROWS) needs_list("ab");
@@ -519,6 +523,7 @@ static void as_today_run(int dial, int value, int end) {
         ht_needs_t rows = needs; view_t from = s.needs_from; char card[16]; COPY(card, s.voice_need);
         reset(); strcpy(s.agents[0].engine, "claude"); needs = rows; s.needs_from = from; s.voice_return = NEEDS; COPY(s.voice_need, card);
     }
+    memcpy(&rows_pulse, &s.needs_pulse, sizeof rows_pulse); memcpy(&rows_known, &s.needs_known, sizeof rows_known);
     action_t a = {.kind = A_VOICE, .value = value, .id = "agent"};
     if (value == 2) { strcpy(form.id, "form-test"); form.page.active = form.page.can_query = true; form.page.revision = 3;
         s.view = FORM; a.dy = 3; strcpy(a.text, "form-test"); }
@@ -569,6 +574,9 @@ static void as_today_checks(void) {
                 s.needs_from = HOME; memset(s.voice_need, 0, sizeof s.voice_need);
                 if (s.voice_return == NEEDS) { assert(end == BY_FULL); s.voice_return = HOME; }
             }
+            // The voice leaves the ring's window and the ids seen as the rows set them; they are the rows' own, not the voice's.
+            assert(!memcmp(&rows_pulse, &s.needs_pulse, sizeof rows_pulse) && !memcmp(&rows_known, &s.needs_known, sizeof rows_known));
+            memset(&s.needs_pulse, 0, sizeof s.needs_pulse); memset(&s.needs_known, 0, sizeof s.needs_known);
             if (dial == TODAY_NONE) { memcpy(&was, &s, sizeof s); memcpy(counts, got, sizeof counts); }
             assert(!memcmp(&was, &s, sizeof s) && !memcmp(counts, got, sizeof counts)); runs++;
         }
@@ -775,5 +783,7 @@ with tempfile.TemporaryDirectory(prefix='harness-voice-ui-') as directory:
     subprocess.run(['cc', '-std=c11', '-D_POSIX_C_SOURCE=200809L', '-Wall', '-Wextra', '-Werror', '-O1', '-g',
                     '-fsanitize=' + os.environ.get('SANITIZERS', 'undefined,bounds'),
                     '-I', str(native), str(root / 'voice_ui.c'), str(native / 'selection.c'), str(native / 'carry.c'), str(native / 'visit.c'), str(native / 'form.c'), str(native / 'draft.c'), str(native / 'workspace.c'), str(native / 'needs.c'),
+                    str(native / 'needs_glow.c'), str(native / 'needs_bubble.c'), str(native / 'focus_faces.c'),
+                    str(native / 'lvgl_fonts.c'), str(native / 'terminal.c'), str(native / 'fonts.c'),
                     '-o', str(root / 'voice_ui')], check=True)
     subprocess.run([str(root / 'voice_ui')], check=True)
