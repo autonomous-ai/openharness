@@ -205,6 +205,8 @@ class _SharedHarnessPanelState extends State<SharedHarnessPanel>
           _onViewerFrame(payload);
         } else if (type == 'observer_comments') {
           _commentUpdates.value++;
+        } else if (type == 'observer_share_changed') {
+          _shareChanged();
         } else if (write &&
             type == 'terminal_closed' &&
             payload['code'] == 'WRITE_REMOVED') {
@@ -346,6 +348,17 @@ class _SharedHarnessPanelState extends State<SharedHarnessPanel>
     _failure = null;
     _status = ConnectionStatus.connecting;
     _start();
+  }
+
+  /// The guest's daemon read this share again on the owner's word, and it is
+  /// Can control now (#5035). The shares are read at once, and a pane the
+  /// daemon answered read under a grant that still says write reopens as
+  /// write now: the shares may say nothing new.
+  void _shareChanged() {
+    if (!mounted) return;
+    _relayRead = false;
+    widget.notifier.sharedHarnessChanged();
+    if (_canWrite != _writing) setState(_restart);
   }
 
   /// The guest's daemon or the owner answered this write pane read only:

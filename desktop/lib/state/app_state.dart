@@ -10007,6 +10007,15 @@ class AppNotifier extends ChangeNotifier {
     await _rereadMachinesInBackground(pushed: false);
   }
 
+  /// A shared pane's own daemon read its share again on the owner's word, and
+  /// it is Can control now (#5035): the shares are read at once, so the pane
+  /// reopens as write. The account's notice would come too, but this
+  /// computer's daemon spreads it over 10 s, and [machinesPushCollapse] after.
+  void sharedHarnessChanged() {
+    api.sharesChanged();
+    unawaited(_rereadMachinesInBackground(pushed: true));
+  }
+
   /// Re-read the machine list because something other than the person asked:
   /// a `machines_changed` push, or the safety-net timer.
   ///
