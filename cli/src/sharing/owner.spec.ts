@@ -421,6 +421,18 @@ describe('owner authority and read-only observation', () => {
       expect(opened[0].handle.writeRaw).not.toHaveBeenCalled()
     })
 
+    // An open goes by its key alone: one naming a stream the guest drives is still a keyless open.
+    it('sends a keyless open to the read path whatever stream it names', async () => {
+      await write()
+      const ken = await connect()
+      await take(ken)
+      read(ken)
+      await request(ken, 'terminal_open', { ...OPEN, requestId: 'old', streamId: S1 })
+      expect(read(ken)[0]).toMatchObject({ type: 'terminal_ready', payload: { requestId: 'old', readOnly: true } })
+      expect(link.send.mock.calls.map(([type]) => type)).toEqual(['terminal_open'])
+      expect(opened).toHaveLength(1)
+    })
+
     it('keeps a read guest\'s explicit watcher open on the read path', async () => {
       await invite()
       const ken = await connect()
