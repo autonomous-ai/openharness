@@ -1,10 +1,16 @@
-import { linkSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { createHash, randomBytes } from 'node:crypto'
+import {
+  chmodSync, closeSync, fstatSync, linkSync, mkdirSync, mkdtempSync, openSync, readSync, realpathSync, rmSync, statSync,
+  symlinkSync, truncateSync, writeFileSync,
+} from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { formatSent, paneOwner, parseSendArgs, readMessageFile, SEND_USAGE, sendCommand, sendPane } from './command.js'
+import {
+  formatSent, paneOwner, parseSendArgs, readMessageFile, readSendFile, SEND_USAGE, sendCommand, sendPane, type SendFileFs,
+} from './command.js'
 import { MessageError } from './model.js'
-import type { Rpc } from './rpc.js'
+import { RefusedError, type MessagesLine, type Rpc, type RpcTarget } from './rpc.js'
 
 const SEND_NEXT = 'Next: harness send  (alone: who is here, and any reply to you)'
 
@@ -22,6 +28,8 @@ describe('harness send arguments', () => {
     // News no one must act on now: it starts no turn of theirs.
     expect(parseSendArgs(['api', '--fyi', 'quiet', 'window', 'open'])).toEqual({ names: ['api'], text: 'quiet window open', json: false, fyi: true })
     expect(() => parseSendArgs(['--fyi'])).toThrow(SEND_USAGE)
+    // A file goes with the message: its path only, read when the command runs (a file sent with the message, below).
+    expect(parseSendArgs(['api', 'the', 'build', '--file', 'build.zip'])).toEqual({ names: ['api'], text: 'the build', json: false, file: 'build.zip' })
   })
 
   it('says in its usage what `harness send` alone lists in a tab shared with other accounts, and how their harnesses are named', () => {
@@ -174,6 +182,166 @@ describe('a message file', () => {
       expect(() => readMessageFile(join(temp, 'note.md'), [join(temp, 'gone')])).toThrow(MessageError)
     } finally {
       rmSync(temp, { recursive: true, force: true }); rmSync(outside, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('a file sent with the message', () => {
+  // The temporary folder these tests allow, and a folder beside it that is not one.
+  let temp: string, outside: string
+  beforeEach(() => {
+    temp = join(dir, 'tmp'); outside = join(dir, 'outside')
+    mkdirSync(temp); mkdirSync(outside)
+  })
+
+  const TRANSFER = 'f'.repeat(32)
+  /** What the messages service answers each request of `send --file`. */
+  const service = (payload: Record<string, unknown>): Record<string, unknown> => payload.action === 'file_begin' ? { transfer: TRANSFER }
+    : payload.action === 'file_chunk' ? { ok: true } : { id: 'm1234567', recipients: [{ name: 'api', state: 'queued' }] }
+
+  /** `harness send` in pane %4, its file read from the temporary folder [temp], on a line to the pane's daemon. */
+  async function send(argv: string[], answer: (payload: Record<string, unknown>) => Record<string, unknown> = service) {
+    const out: string[] = [], err: string[] = [], asked: Array<Record<string, unknown>> = [], targets: RpcTarget[] = []
+    let closed = 0
+    const line = async (target: RpcTarget): Promise<MessagesLine> => {
+      targets.push(target)
+      return { request: async (payload) => { asked.push(payload); return answer(payload) }, close: () => { closed++ } }
+    }
+    const code = await sendCommand(argv, { pane: '%4', owner: () => ({ port: 19000, dataDir: '/d' }), out: (l) => out.push(l),
+      err: (l) => err.push(l), line, readFile: (path) => readSendFile(path, [temp]),
+      rpc: async () => { throw new Error('a file goes on a line, not in one request') } })
+    return { code, out, err, asked, targets, closed }
+  }
+
+  /** What readSendFile refused, by its code and words. */
+  function refusal(read: () => unknown): { code: string; message: string } | null {
+    try { read() } catch (error) { return { code: (error as MessageError).code, message: (error as Error).message } }
+    return null
+  }
+
+  it('refuses by name a file outside the temporary folder, a link out of it, a second name, a folder and one too large, and opens no line', async () => {
+    writeFileSync(join(outside, 'secret'), 'kept from the agent')
+    writeFileSync(join(temp, 'build.zip'), 'zip')
+    symlinkSync(join(outside, 'secret'), join(temp, 'link'))
+    linkSync(join(temp, 'build.zip'), join(temp, 'second-name'))
+    mkdirSync(join(temp, 'folder'))
+    const big = join(temp, 'big.bin')
+    writeFileSync(big, '')
+    truncateSync(big, 20 * 1024 * 1024 + 1)
+    const notInTemp = (path: string) => ({ error: 'FILE_NOT_IN_TMP', detail: `Copy the file to the temporary folder (${temp}) first; ${path} is not in it.` })
+    const cases: Array<[string, { error: string; detail: string }]> = [
+      [join(outside, 'secret'), notInTemp(join(outside, 'secret'))],
+      [join(temp, 'link'), notInTemp(join(temp, 'link'))],
+      // A hard link: either name of a file with two is refused.
+      [join(temp, 'second-name'), notInTemp(join(temp, 'second-name'))],
+      [join(temp, 'build.zip'), notInTemp(join(temp, 'build.zip'))],
+      [join(temp, 'folder'), { error: 'NOT_A_FILE', detail: `${join(temp, 'folder')} is not a file. Send one file; zip a folder first.` }],
+      [big, { error: 'FILE_TOO_LARGE', detail: `${big} is 20.0 MB; a file sent holds at most 20 MB.` }],
+      [join(temp, 'missing'), { error: 'FILE_UNREADABLE', detail: `Harness could not read ${join(temp, 'missing')} (ENOENT).` }],
+    ]
+    for (const [path, refused] of cases) {
+      const run = await send(['api', 'the build', '--file', path, '--json'])
+      expect(run.code, path).toBe(1)
+      expect(JSON.parse(run.out.at(-1)!), path).toEqual(refused)
+      expect(run.targets, path).toEqual([])
+    }
+    const plain = await send(['api', '--file', join(outside, 'secret')])
+    expect([plain.code, plain.err, plain.targets]).toEqual([1, [notInTemp(join(outside, 'secret')).detail], []])
+  })
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('refuses a file it cannot open, with the OS\'s reason', async () => {
+    const locked = join(temp, 'locked.bin')
+    writeFileSync(locked, 'x')
+    chmodSync(locked, 0)
+    const run = await send(['api', '--file', locked, '--json'])
+    expect(JSON.parse(run.out.at(-1)!)).toEqual({ error: 'FILE_UNREADABLE', detail: `Harness could not read ${locked} (EACCES).` })
+    expect(run.targets).toEqual([])
+  })
+
+  it('streams the file in 64 KiB chunks on one line, then sends the message naming its transfer, never a path', async () => {
+    const path = join(temp, 'build.zip')
+    const content = randomBytes(200_000)
+    writeFileSync(path, content)
+    const run = await send(['api', 'the', 'build', '--file', path])
+    expect(run.code).toBe(0)
+    expect(run.targets.map((t) => t.port)).toEqual([19000])
+    expect(run.asked.map((p) => p.action)).toEqual(['file_begin', 'file_chunk', 'file_chunk', 'file_chunk', 'file_chunk', 'send'])
+    expect(run.asked[0]).toEqual({ action: 'file_begin', pane: '%4', to: ['api'], name: 'build.zip', size: 200_000,
+      sha256: createHash('sha256').update(content).digest('hex') })
+    const chunks = run.asked.slice(1, 5)
+    expect(chunks.map(({ data: _, ...rest }) => rest)).toEqual([0, 1, 2, 3].map((index) => ({ action: 'file_chunk', pane: '%4', transfer: TRANSFER, index })))
+    const bytes = chunks.map((chunk) => Buffer.from(String(chunk.data), 'base64'))
+    expect(bytes.map((b) => b.length)).toEqual([65_536, 65_536, 65_536, 3_392])
+    expect(Buffer.concat(bytes).equals(content)).toBe(true)
+    expect(run.asked[5]).toEqual({ action: 'send', pane: '%4', to: ['api'], text: 'the build', transfer: TRANSFER })
+    expect(run.out).toEqual([`m1234567 → api: queued\n${SEND_NEXT}`])
+    expect(run.closed).toBe(1)
+    // The service never receives a path: neither the one typed nor the real one.
+    for (const typed of [path, realpathSync(path), temp, realpathSync(temp)]) {
+      expect(JSON.stringify(run.asked)).not.toContain(JSON.stringify(typed).slice(1, -1))
+    }
+
+    // An empty file has no chunk.
+    writeFileSync(join(temp, 'empty'), '')
+    const empty = await send(['api', '--file', join(temp, 'empty')])
+    expect(empty.asked).toEqual([
+      { action: 'file_begin', pane: '%4', to: ['api'], name: 'empty', size: 0, sha256: 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855' },
+      { action: 'send', pane: '%4', to: ['api'], transfer: TRANSFER },
+    ])
+  })
+
+  it('reads only the file it checked: one put in its place since is refused unread', () => {
+    const path = join(temp, 'build.zip')
+    writeFileSync(path, 'the build')
+    writeFileSync(join(outside, 'secret'), 'kept from the agent')
+    writeFileSync(join(temp, 'other'), 'another file')
+    let reads = 0
+    const real: SendFileFs = { openSync, fstatSync, closeSync,
+      readSync: (fd, buffer, offset, length, position) => { reads++; return readSync(fd, buffer, offset, length, position) } }
+    const notInTemp = { code: 'FILE_NOT_IN_TMP', message: `Copy the file to the temporary folder (${temp}) first; ${path} is not in it.` }
+    // What was opened is another file than the one checked.
+    expect(refusal(() => readSendFile(path, [temp], { ...real, fstatSync: () => statSync(join(temp, 'other')) }))).toEqual(notInTemp)
+    // A link put in its place between the check and the open.
+    const swapped: SendFileFs = { ...real, openSync: (at, flags) => {
+      rmSync(at)
+      symlinkSync(join(outside, 'secret'), at)
+      return openSync(at, flags)
+    } }
+    expect(refusal(() => readSendFile(path, [temp], swapped))).toEqual(notInTemp)
+    expect(reads).toBe(0)
+  })
+
+  it('sends the text of --text-file with the file of --file', async () => {
+    writeFileSync(join(temp, 'note.md'), 'the long note')
+    writeFileSync(join(temp, 'build.zip'), 'zip')
+    const run = await send(['api', '--text-file', join(temp, 'note.md'), '--file', join(temp, 'build.zip')])
+    expect(run.code).toBe(0)
+    expect(run.asked[0]).toMatchObject({ action: 'file_begin', name: 'build.zip', size: 3 })
+    expect(run.asked.at(-1)).toEqual({ action: 'send', pane: '%4', to: ['api'], text: 'the long note', transfer: TRANSFER })
+  })
+
+  it('stops at the daemon\'s refusal of the file, or an answer with no transfer, and sends no chunk and no message', async () => {
+    writeFileSync(join(temp, 'build.zip'), randomBytes(100_000))
+    const budget = 'This harness sent 100 MB of files into this tab in 10 minutes. This file fits again at 14:05 (in 3 min).'
+    const refusing = (payload: Record<string, unknown>) => {
+      if (payload.action === 'file_begin') throw new RefusedError('FILE_BUDGET', budget)
+      return service(payload)
+    }
+    const run = await send(['api', 'the build', '--file', join(temp, 'build.zip')], refusing)
+    expect([run.code, run.err, run.asked.map((p) => p.action), run.closed]).toEqual([1, [budget], ['file_begin'], 1])
+    const json = await send(['api', 'the build', '--file', join(temp, 'build.zip'), '--json'], refusing)
+    expect(JSON.parse(json.out.at(-1)!)).toEqual({ error: 'FILE_BUDGET', detail: budget })
+    // Without a transfer to name, the message would go without its file.
+    const odd = await send(['api', 'the build', '--file', join(temp, 'build.zip'), '--json'], (payload) => payload.action === 'file_begin' ? {} : service(payload))
+    expect(JSON.parse(odd.out.at(-1)!)).toEqual({ error: 'INVALID_RESPONSE', detail: 'The daemon answered something that is not a message reply.' })
+    expect(odd.asked.map((p) => p.action)).toEqual(['file_begin'])
+  })
+
+  it('takes no --file without a path or a recipient: the usage, exit 2', async () => {
+    const err: string[] = []
+    for (const argv of [['api', '--file'], ['--file', 'build.zip']]) {
+      expect(await sendCommand(argv, { pane: '%4', owner: () => null, rpc: async () => ({}), err: (l) => err.push(l) }), argv.join(' ')).toBe(2)
+      expect(err.at(-1)).toBe(SEND_USAGE)
     }
   })
 })
