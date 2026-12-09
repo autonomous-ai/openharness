@@ -10,6 +10,7 @@ import { errorKind } from '../../lib/log.js'
 import { managedNodePath } from '../../lib/nodeRuntime.js'
 import { secureStateDirectory } from '../../lib/secureState.js'
 import type { AgentEngine } from '../types.js'
+import { sameListingSync } from './identityScan.js'
 import { LAUNCH_LOCATION_VARIABLES } from './nativeLocations.js'
 import { NativeEvidenceBudget } from './nativeEvidence.js'
 import { NativeFiles } from './nativeFiles.js'
@@ -286,7 +287,9 @@ export function createNativeInstallations({ directory, node = managedNodePath, d
           return physical()
         } catch { return false }
       }
-      const historyCurrent = () => historyOwner() && directoryStamp(directory) === stamp
+      // The folder's stamp cannot prove no record was added: Linux's coarse folder times can hold still across one
+      // (#4924). So the history is listed again and compared with the names this examination used.
+      const historyCurrent = () => historyOwner() && directoryStamp(directory) === stamp && sameListingSync(directory, entries)
       if (!current() || !historyCurrent()) return hold('Waiting to confirm current installation ownership.')
       // A helper may have linked its result just before its final directory sync failed.
       if (lastResult) await confirm(lastResult.file, lastResult.record, historyCurrent)
