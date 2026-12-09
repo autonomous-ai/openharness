@@ -90,6 +90,19 @@ describe('whitespace runs (#4993)', () => {
     })
 })
 
+// #4993's sweep, the same shape in the link pattern: `!?\[([^\]]*)\]\([^)]*\)` was retried from every `[` before the
+// same `]` (or before a `](` with no `)` after it), each scan running to it: 101 ms for 8 KB of `[`, about 6 s at 64 KB.
+describe('runs of link brackets (#4993)', () => {
+  it.each([['[', '['], ['[a](', '[a](']])('derives the long text of 64 KB of %s in under 200 ms', (_name, piece) => {
+    const text = piece.repeat(64 * 1024 / piece.length)
+    const started = performance.now()
+    const long = deriveLongRecap(text)
+    const ms = performance.now() - started
+    expect(long).toBe(text.slice(0, 1199) + '…')
+    expect(ms).toBeLessThan(200)
+  })
+})
+
 describe('derivations against their code at 6bd578ced4 (#4993)', () => {
   // #4993's oracle: the derivations as they were before the line-start patterns stopped crossing line breaks.
   // Remove it only with the property tests below.
@@ -281,6 +294,16 @@ describe('derivations against their code at 6bd578ced4 (#4993)', () => {
     // The corpus must reach the clip and the empty answer; when a floor fails, change the share of long texts.
     expect(long).toBeGreaterThanOrEqual(20)
     expect(none).toBeGreaterThanOrEqual(20)
+  })
+
+  it('matches its code at 6bd578ced4 on every text of up to 5 link brackets, words and line breaks', () => {
+    // A link's parts alone and in every order: a `[` with no `]`, a `]` with no `(`, a `](` with no `)`, an image's `!`.
+    const pieces = ['[', ']', '(', ')', '!', 'a', '\n']
+    let texts = ['']
+    for (let length = 1; length <= 5; length++) {
+      texts = texts.flatMap((t) => pieces.map((piece) => t + piece))
+      for (const t of texts) expect(all(current, t), `input ${show(t)}`).toEqual(all(base, t))
+    }
   })
 
   it('derives the CRLF form of 2,000 generated texts as their LF form', () => {
