@@ -18932,11 +18932,24 @@ class AppNotifier extends ChangeNotifier {
     return changed;
   }
 
-  /// What a person is told when [tab] takes no more harnesses: at the
-  /// window's own [maxPanes] tiles, or at the desk's [deskMaxPanes].
-  String _tabFullText(Swarm tab) => tab.panes.length >= maxPanes
+  /// What a person is told when [tab] cannot take [count] more harnesses:
+  /// past the window's own [maxPanes] tiles, or past the desk's
+  /// [deskMaxPanes].
+  String _tabFullText(Swarm tab, [int count = 1]) =>
+      tab.panes.length + count > maxPanes
       ? 'This tab holds $maxPanes harnesses. Open another tab to add more.'
       : 'This tab holds $deskMaxPanes harnesses. Close one, then try again.';
+
+  /// Whether [tab] takes [count] more harnesses ([harnessRoom]). When it does
+  /// not, the person is told as for one, and the caller adds none: a picker
+  /// selection is refused whole, never placed in part.
+  bool takesHarnesses(Swarm tab, int count) {
+    if (count <= harnessRoom(tab)) return true;
+    _lastError = _tabFullText(tab, count);
+    _lastErrorRetryable = false;
+    notifyListeners();
+    return false;
+  }
 
   Future<void> assignAgentToPane(
     int? paneId,

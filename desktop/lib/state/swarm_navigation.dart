@@ -960,8 +960,7 @@ Future<bool> _activateSwarmSearchSelection(
         members.add(row);
       }
     }
-    if (members.isEmpty ||
-        currentPanes.length + members.length > AppNotifier.maxPanes) {
+    if (members.isEmpty || !_fits(app, target, members.length, separateTab)) {
       return false;
     }
     // Validate the complete selection before recording any membership. Every
@@ -969,7 +968,10 @@ Future<bool> _activateSwarmSearchSelection(
     for (final row in members) {
       await _resumeStoppedDestination(app, row);
     }
-    if (!app.swarms.contains(target)) return false;
+    if (!app.swarms.contains(target) ||
+        !_fits(app, target, members.length, separateTab)) {
+      return false;
+    }
     if (separateTab) {
       app.newSwarm();
       target = app.activeSwarm;
@@ -1088,14 +1090,14 @@ Future<bool> _activateSwarmSearchSelection(
           )
           .toList();
       if (members.isEmpty ||
-          currentPanes.length + members.length > AppNotifier.maxPanes ||
           members.any(
             (row) =>
                 !(app.machineStates[row.machineId]?.agents.any(
                       (agent) => agent.id == row.agentId,
                     ) ??
                     false),
-          )) {
+          ) ||
+          !_fits(app, target, members.length, separateTab)) {
         return false;
       }
       // Every membership is recorded before awaiting any attachment. A slow
@@ -1103,7 +1105,10 @@ Future<bool> _activateSwarmSearchSelection(
       for (final row in members) {
         await _resumeStoppedDestination(app, row);
       }
-      if (!app.swarms.contains(target)) return false;
+      if (!app.swarms.contains(target) ||
+          !_fits(app, target, members.length, separateTab)) {
+        return false;
+      }
       if (separateTab) {
         app.newSwarm();
         target = app.activeSwarm;
@@ -1213,13 +1218,24 @@ Future<bool> _activateSwarmSearchSelection(
   return true;
 }
 
+/// Whether [count] harnesses fit in [target], or in a tab of their own with
+/// [separateTab] ([AppNotifier.harnessRoom]). The desk drops a `pane.add`
+/// past a tab's 20 harnesses without a word, so a selection that does not
+/// fit is refused whole, before any is added; into [target], the person is
+/// told why.
+bool _fits(AppNotifier app, Swarm target, int count, bool separateTab) =>
+    separateTab
+    ? count <= app.harnessRoom(null)
+    : app.takesHarnesses(target, count);
+
 bool canOpenSwarmGroup(
   AppNotifier app,
   SwarmDestination destination, {
   required String destinationSwarmId,
 }) =>
-    // With no tab cap a group always has somewhere to open; only its size is bounded.
-    destination.isGroup && destination.members.length <= AppNotifier.maxPanes;
+    // With no tab cap a group always has somewhere to open; only its size is
+    // bounded, by what a new tab takes (the desk's 20 while it is joined).
+    destination.isGroup && destination.members.length <= app.harnessRoom(null);
 
 Swarm? _matchingGroupSwarm(AppNotifier app, SwarmDestination destination) {
   bool matches(Swarm swarm) =>
