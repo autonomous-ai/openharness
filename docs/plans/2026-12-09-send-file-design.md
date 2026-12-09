@@ -211,10 +211,11 @@ cleans it again.
 | Sender's spool | 500 MB per machine | `FILE_BUDGET` ("too many files still on their way") |
 | Received files | ~500 MB per machine, files whose message never came idle 10 min first, then oldest delivered | `RECEIVED_FULL` when only files still waiting remain |
 | Receiver's disk full | — | `DISK_FULL` |
-| Shared tab relay share | 10 chunk frames a second, 4 in flight, per tab | none: paced |
+| Files arriving on one machine | 30 per sending harness, 500 in all | `RATE_LIMITED`, sent again later |
+| Shared tab relay share | 10 file frames per 1.1 s, chunks and replies together, 4 chunks in flight, per tab | none: paced |
 | Undelivered file | 7 days | `FILE_EXPIRED` |
 | Received file age | 7 days | deleted by the sweep |
-| Peer without file support | — | `FILE_UNSUPPORTED` ("update Harness on <machine name>") |
+| Peer without file support | — | `FILE_UNSUPPORTED` ("update Harness on <machine name>"; another account's: "<owner>'s computer's Harness cannot take files") |
 
 **Sweep.** At the service's start and once an hour while it runs: received folders older than 7 days, then the oldest
 whose message has reached its pane until the total is under 500 MB; `.part` files no transfer owns (older than 1 hour); whole files whose message

@@ -75,7 +75,8 @@ reopened here).
   `data` is standard base64 of exactly `chunkLength(size, index)` bytes. A sealed `file_chunk` is about 117 KB, under
   the 128 KiB shared-tab frame; the local line holds 512 KiB.
 - **Failure codes the sender shows** (its own words; another machine's words are never shown for these codes):
-  `FILE_UNSUPPORTED` "its computer's Harness cannot take files: update Harness on <machine name>"; `FILE_CORRUPT` "the
+  `FILE_UNSUPPORTED` "its computer's Harness cannot take files: update Harness on <machine name>" (another account's:
+  "<owner>'s computer's Harness cannot take files"); `FILE_CORRUPT` "the
   file arrived damaged twice"; `RECEIVED_FULL` "its computer holds 500 MB of received files still waiting to be read";
   `DISK_FULL` "its computer's disk is full";
   `FILE_BUDGET` "its computer took 100 MB of files from this harness in 10 minutes"; `FILE_EXPIRED` "its computer was

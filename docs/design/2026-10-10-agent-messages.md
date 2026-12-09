@@ -315,10 +315,11 @@ Files (below; MB means MiB):
 | The sender's spool | 500 MB per machine | `FILE_BUDGET` ("too many files still on their way") |
 | Received files | about 500 MB per machine; first whole files whose message never came, idle 10 minutes, then the oldest delivered | `RECEIVED_FULL` when only files still waiting remain |
 | A receiver whose disk is full | — | `DISK_FULL` |
-| A shared tab's relay | 10 chunk frames a second and 4 in flight per tab; the receiver 10 replies per 1.1 s per tab | none: paced |
+| Files arriving on one machine | 30 from one harness, 500 in all | `RATE_LIMITED`, sent again later |
+| A shared tab's relay | 10 file frames per 1.1 s per tab, a computer's chunks and its replies together; 4 chunks in flight per tab | none: paced |
 | A file not delivered | 7 days | `FILE_EXPIRED`, the spool copy deleted |
 | A file damaged on the way | sent again once | `FILE_CORRUPT` |
-| A receiver without files | — | `FILE_UNSUPPORTED` ("update Harness on <machine name>") |
+| A receiver without files | — | `FILE_UNSUPPORTED` ("update Harness on <machine name>"; another account's: "<owner>'s computer's Harness cannot take files") |
 
 ### Files
 
@@ -344,9 +345,9 @@ another account's through a shared tab.
   4 in flight; its answers name its highest whole chunk, and a lost link resumes from there. Last, today's `deliver`,
   which the receiver takes only once the file is whole. The person's own machines go over the paired relay; another
   account's, sealed in the shared tab's requests, each under its 128 KiB frame. Files take at most half of a shared
-  tab's relay, on both sides: 10 chunk frames a second and 4 in flight per tab from the sender, 10 replies per 1.1 s
-  per tab from the receiver; messages are never held for a file. 20 MB reaches one machine of another account in
-  about 32 s. Chunks are not messages and count toward no message limit.
+  tab's relay on each computer: 10 file frames per 1.1 s per tab, its chunks and its replies to another's chunks
+  together, and 4 chunks in flight per tab; messages are never held for a file. 20 MB reaches one machine of another
+  account in about 32 s. Chunks are not messages and count toward no message limit.
 - **The receiver.** It writes `<received>/<message id>/<name>.part`, checks size and SHA-256, renames it into place,
   and only then delivers the message, whose last line is `File: <absolute local path> (<size>)`. An agent never sees a
   half-written file. A damaged file is sent again from the start once, then fails `FILE_CORRUPT`. On one machine the
