@@ -120,7 +120,8 @@ void pod_nav_init(pod_nav_t *);
 // TALK_LIST does (BACK pops one list); TABS_LIST (from TALK_LIST) and TAB_AGENTS (from TABS_LIST, arg the tab) push their lists;
 // TALK_APP (arg the row of model->apps) pushes the app's AGENTS_LIST and emits APP_PICK; TALK_TO (arg a row of Recents or of
 // the agents list) opens listening and emits VOICE_BEGIN. While listening nothing under it moves: TALK sends (VOICE_END), BACK
-// ends it on its list and NEEDS_HOME at the root (VOICE_ABORT, none once its words were sent). pod_nav_sync leaves listening
+// ends it on its list and NEEDS_HOME at the root (VOICE_ABORT); under the check, its words sent, both end it at the root with no
+// effect (D18). pod_nav_sync leaves listening
 // alone and pops an agents list whose tab or app went to TALK_LIST; pod_nav_follow and pod_nav_open_app do nothing.
 void pod_nav_init_needs(pod_nav_t *, pod_model_t *);
 // One effect per call. PREV/NEXT also emit AGENT_OPEN for the neighbour, marked swipe (except from TALK, which emits

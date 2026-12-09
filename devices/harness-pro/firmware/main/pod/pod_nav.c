@@ -309,8 +309,9 @@ static pod_out_t needs_act(pod_nav_t *n, pod_model_t *m, pod_action_t a, int arg
             v->started_ms = now_ms;   // the send's start, for the scene
             return out_fx(POD_FX_VOICE_END, v->agent);
         }
-        if (a == POD_A_BACK) return listen_off(n);   // back where it began
-        if (a != POD_A_NEEDS_HOME) return out_none();
+        // Back where it began; under the check its words went, and the way back is the Inbox, as the check's end (D18)
+        if (a == POD_A_BACK && !v->checked) return listen_off(n);
+        if (a != POD_A_NEEDS_HOME && a != POD_A_BACK) return out_none();
         const pod_out_t o = listen_off(n);
         needs_home(n, m);
         return o;
