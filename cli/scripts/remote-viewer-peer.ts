@@ -9,11 +9,12 @@ import { spawn, execFileSync } from 'node:child_process'
 import { once } from 'node:events'
 import { harnessPath } from '../src/config/harnessHome.js'
 import { newIdentity, b64e } from '../src/lib/e2ee/core.js'
-import { localDaemonFetch, notYet } from '../src/testing/localDaemon.js'
 
 if (process.env.HARNESS_VIEWER_LIVE_TEST !== '1') throw new Error('Opt in with HARNESS_VIEWER_LIVE_TEST=1')
-// After the opt-in: loading the config makes and migrates the developer's data folder.
+// After the opt-in: loading the config makes and migrates the developer's data folder, and the helper loads it too
+// (lib/localTransport.ts, through lib/unreachable.ts).
 const { env: localEnv } = await import('../src/config/env.js')
+const { localDaemonFetch, notYet } = await import('../src/testing/localDaemon.js')
 const clientPub = process.argv[2]
 if (!clientPub || Buffer.from(clientPub, 'base64').length !== 32) throw new Error('Provide the disposable test client public key')
 const root = resolve(process.argv[3] || 'viewer-peer')

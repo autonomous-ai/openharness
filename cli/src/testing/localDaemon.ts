@@ -9,6 +9,10 @@
  * and `daemonFetch` would fall back to TCP. And an answer that came over TCP all the same (a port or folder that names
  * no daemon's socket): waiting on it again only hears the same refusal. `notYet` lets every other failure, a daemon
  * still starting, keep its wait going.
+ *
+ * Importing this loads config/env.ts (lib/localTransport.ts, through lib/unreachable.ts), which reads the script's own
+ * environment and moves a default data folder's legacy files, as every CLI command does: a script that must not do
+ * that before its opt-in imports this after it (scripts/remote-viewer-peer.ts).
  */
 import { join } from 'node:path'
 import { WebSocket, type ClientOptions } from 'ws'
