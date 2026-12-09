@@ -651,14 +651,16 @@ builder or teammate does not see it. Only a builder's phase-line pings go `--fyi
   or its watch ended. Before each start, read each one with `harness show <name>`: a change it shows now is handled
   first, since the watcher reports only later ones. Then:
   - **Needs the person or held:** Harness has already rung the person. A dialog whose action stays inside the item: the
-    leader answers it with `harness keys <name> <key>...` (a digit for an option, Enter, Esc). One whose action does
-    not (production, secrets, real accounts, the user's own apps or services, deleting outside the worktree, pushing to
-    the base, a release or deploy), one the leader is not sure stays inside the item, and a question popup (a
-    product choice): the leader does not answer it, and tells the user in one line: the teammate, what it waits on, and
-    why it is theirs. After a permission dialog, answered or not, the leader tells the user once per teammate that it
-    runs with permissions that ask, with the flag it should have (Requires). A sign-in that needs a password or code
-    stays with the person: tell the user in one line. No 5-minute job. A dialog already told still showing at the
-    restart is not told again.
+    leader answers it with `harness keys <name> <key>...` (a digit for an option, Up, Down, Left, Right, Tab, Enter,
+    Esc; at most 16 keys and one digit a call; never `C-c`, which can end a command the builder runs). `harness keys`
+    reaches only panes on the leader's own account's computers: a teammate on another account's computer (a shared tab)
+    is the user's to answer, told in one line as below. One whose action does not (production, secrets, real accounts,
+    the user's own apps or services, deleting outside the worktree, pushing to the base, a release or deploy), one the
+    leader is not sure stays inside the item, and a question popup (a product choice): the leader does not answer it,
+    and tells the user in one line: the teammate, what it waits on, and why it is theirs. After a permission dialog,
+    answered or not, the leader tells the user once per teammate that it runs with permissions that ask, with the flag
+    it should have (Requires). A sign-in that needs a password or code stays with the person: tell the user in one line.
+    No 5-minute job. A dialog already told still showing at the restart is not told again.
   - **A usage limit** (its words give the reset time): a one-shot CronCreate job just after it: "Team leader: send
     <name> continue."; it sends `continue` with `harness send`.
   - **Stopped, failed, or the watch ended:** read it with `harness show`; a teammate whose agent ended goes to the user,
