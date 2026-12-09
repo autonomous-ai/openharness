@@ -11,6 +11,7 @@ import type { CableHostWiring, DaemonCableHost } from '../cable/cableHost.js'
 import { heardClip } from '../cable/__fixtures__/heardClip.js'
 import { CableSession } from '../cable/cableSession.js'
 import { DialLog } from '../cable/dialLog.js'
+import type { VoiceEnd } from '../cable/dialUsage.js'
 import { DIAL_USAGE_WRITE_MS, DialUsageFile } from '../cable/dialUsageFile.js'
 import { AppFilter, DIAL_BRINGS_MS, FRONT_SETTLE_MS } from '../cable/hosts/appFilter.js'
 import { claudeStoreRoots } from '../cable/hosts/appPlaces.js'
@@ -174,6 +175,12 @@ vi.mock('../cable/cableFleet.js', async (real) => {
     needsSaid = 0
     syncNeeds() {
       this.needsSaid++
+      return Promise.resolve()
+    }
+    /** How often the devices said the Recents changed. */
+    recentsSaid = 0
+    syncRecents() {
+      this.recentsSaid++
       return Promise.resolve()
     }
     petDial = () => ({ supported: false, held: [] as string[], sending: null })
@@ -3009,6 +3016,146 @@ describe('agents outside a pane, from their hooks and the open sessions (cable/h
     expect(await host().activitySnapshot(ID)).toBeNull()
     expect(core.agents.activityText).not.toHaveBeenCalledWith(ID)
     expect(core.agents.activitySnapshot).not.toHaveBeenCalledWith(ID)
+  })
+
+  describe('Recents (docs/plans/2026-12-09-pro-inbox-mode-design.md, D14 and D17)', () => {
+    const ID2 = observedAgentId('claude', 'sess-2')
+    const other = (event: ObservedHookEvent['event'], over: Partial<ObservedHookEvent> = {}) =>
+      hook(event, { sessionId: 'sess-2', callerPid: 4343, transcriptPath: '/t/sess-2.jsonl', ...over })
+    const recents = () => seen.host.recents!().map(({ id }) => id)
+    /** How often the devices asked the cable to send the Recents. */
+    const asked = () => (seen.cable as unknown as { recentsSaid: number }).recentsSaid
+    /** A second later, another session's message to that session: no prompt of the person's, so only a stamp keeps an
+     *  agent in front of this later active one. */
+    const later = (port: DevicesPort, event: ObservedHookEvent) => {
+      vi.advanceTimersByTime(1_000)
+      port.observed({ ...event, event: 'turn-start', relayed: true })
+    }
+    /** sess-1 listed, then sess-2 a second later: with nothing logged, sess-2 leads. */
+    const two = () => {
+      const started = start({ faults: ['fleet'] })
+      started.port.observed(hook('session-start'))
+      vi.advanceTimersByTime(1_000)
+      started.port.observed(other('session-start'))
+      return started
+    }
+    /** Words the dial sends to that session, taken by its mod. */
+    const sent = async (port: DevicesPort, agentId: string, sessionId: string, what?: SendKind) => {
+      const poll = port.inboxPoll({ pollId: `p-${sessionId}`, sessionId })
+      expect(await host().sendTurn(agentId, 'run the tests', what)).toEqual({ ok: true })
+      expect(await poll).toEqual({ text: 'run the tests' })
+    }
+    beforeEach(() => { vi.useFakeTimers() })
+
+    // Only the core knows who started a Harness agent's turn (D14): its turn_started carries no starter, so it is no prompt
+    // of the person's here.
+    it('a Harness agent\'s turn start does not stamp Recents', async () => {
+      const { port } = start({ core: harnessAgent(), faults: ['fleet'] })
+      await host().listAgentSnapshot()
+      port.card({ type: 'commander_event', agentId: 'h1', payload: { kind: 'turn_started' } })
+      vi.advanceTimersByTime(1_000)
+      port.observed(hook('session-start'))
+      await Promise.resolve()
+      expect(asked()).toBe(0)
+      expect(recents()).toEqual([ID, 'h1'])
+    })
+
+    it('a person\'s turn-start stamps Recents and a dial\'s does too', async () => {
+      const { port } = two()
+      expect(recents()).toEqual([ID2, ID])
+      port.observed(hook('turn-start'))
+      later(port, other('turn-start'))
+      expect(recents()).toEqual([ID, ID2])
+      await sent(port, ID2, 'sess-2')
+      port.observed(other('turn-start'))
+      later(port, hook('turn-start'))
+      expect(recents()).toEqual([ID2, ID])
+    })
+
+    it('a clarify turn-start does not', async () => {
+      const { port } = two()
+      recorded('idle')
+      await sent(port, ID, 'sess-1', 'clarify')
+      port.observed(hook('turn-start'))
+      recorded('busy')
+      later(port, other('turn-start'))
+      await Promise.resolve()
+      expect(asked()).toBe(0)
+      expect(recents()).toEqual([ID2, ID])
+    })
+
+    it.each<[string, VoiceEnd]>([
+      ['sent', { outcome: 'sent', agentId: ID, since: 1, spoken: 1 }],
+      ['draft_sent', { outcome: 'draft_sent', agentId: ID, since: 1 }],
+      ['a Reply sent', { outcome: 'sent', agentId: ID, since: 1, spoken: 1, card: true }],
+      ['a Reply\'s draft sent', { outcome: 'draft_sent', agentId: ID, since: 1, card: true }],
+    ])('a voice that reached an agent stamps it: %s', async (_, end) => {
+      const { port } = two()
+      seen.host.voiceEnded!(end)
+      later(port, other('turn-start'))
+      expect(recents()).toEqual([ID, ID2])
+    })
+
+    it.each<[string, VoiceEnd]>([
+      ['failed', { outcome: 'failed', code: 'refused', agentId: ID }],
+      ['cancelled', { outcome: 'cancelled', agentId: ID }],
+      ['other', { outcome: 'other' }],
+    ])('a failed or cancelled voice does not: %s', async (_, end) => {
+      two()
+      seen.host.voiceEnded!(end)
+      await Promise.resolve()
+      expect(asked()).toBe(0)
+      expect(recents()).toEqual([ID2, ID])
+    })
+
+    it('an outside agent that leaves the lists is forgotten', async () => {
+      const { port } = two()
+      seen.host.voiceEnded!({ outcome: 'sent', agentId: ID, since: 1, spoken: 1 })
+      port.observed(hook('session-end'))
+      readers.ended.add(4242)
+      await vi.advanceTimersByTimeAsync(2_000)
+      expect(recents()).toEqual([ID2])
+      // Back under the same session, before sess-2's latest hook: it leads no more.
+      readers.ended.delete(4242)
+      port.observed(hook('session-start'))
+      later(port, other('turn-start'))
+      expect(recents()).toEqual([ID2, ID])
+    })
+
+    it('a stamp asks the cable for recents once per loop turn', async () => {
+      two()
+      seen.host.voiceEnded!({ outcome: 'sent', agentId: ID, since: 1, spoken: 1 })
+      seen.host.voiceEnded!({ outcome: 'draft_sent', agentId: ID2, since: 1 })
+      expect(asked()).toBe(0)
+      await Promise.resolve()
+      expect(asked()).toBe(1)
+      // The same agent again: the order is as it was.
+      seen.host.voiceEnded!({ outcome: 'sent', agentId: ID2, since: 1, spoken: 1 })
+      await Promise.resolve()
+      expect(asked()).toBe(1)
+      seen.host.voiceEnded!({ outcome: 'sent', agentId: ID, since: 1, spoken: 1 })
+      await Promise.resolve()
+      expect(asked()).toBe(2)
+    })
+
+    it('the recents wiring lists registry agents and drops logged agents the registry no longer lists', async () => {
+      const sessions = [{ agentId: 'h1', registeredAt: 1, engine: 'claude' }] as RegisteredSession[]
+      const { port } = start({ core: fakeCore({ dataDir, agents: { advertised: vi.fn(() => sessions) } }), faults: ['fleet'] })
+      await host().listAgentSnapshot()
+      port.observed(hook('session-start'))
+      seen.host.voiceEnded!({ outcome: 'sent', agentId: 'h1', since: 1, spoken: 1 })
+      expect(seen.host.recents!()).toEqual([
+        expect.objectContaining({ id: 'h1', engine: 'claude', host: 'harness', state: 'idle' }),
+        expect.objectContaining({ id: ID, name: 'api', engine: 'claude', host: 'orca', state: 'idle', ageS: 0 }),
+      ])
+      sessions.length = 0
+      await host().listAgentSnapshot()
+      expect(recents()).toEqual([ID])
+      // Listed again: its stamp went with it, and the later active leads.
+      sessions.push({ agentId: 'h1', registeredAt: 1, engine: 'claude' } as RegisteredSession)
+      await host().listAgentSnapshot()
+      expect(recents()).toEqual([ID, 'h1'])
+    })
   })
 
   describe('the app a dial that says appFilter shows (cable/hosts/appFilter.ts)', () => {
