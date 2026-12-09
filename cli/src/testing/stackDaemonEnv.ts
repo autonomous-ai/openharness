@@ -56,7 +56,8 @@ export async function stackDaemonEnv(root: string, own: NodeJS.ProcessEnv): Prom
   await keepLoginPath(home)
   await mkdir(places.TMPDIR!)
   await mkdir(stubs)
-  const orca = await writeDaemonStubs(stubs, root, root)
+  // The open scan's filter by the root's real path, as lsof names files: through a link, it hid every one.
+  const orca = await writeDaemonStubs(stubs, realpathSync(root), root)
   return daemonEnvironment(process.env, {
     ...places,
     SHELL: TILE_SHELL,

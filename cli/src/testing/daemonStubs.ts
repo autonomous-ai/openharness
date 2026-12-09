@@ -31,7 +31,8 @@ export async function keepLoginPath(home: string): Promise<void> {
 
 /**
  * Writes the stubs into [bin], which goes first on the daemon's PATH, and Orca's launcher under [own]; returns that
- * launcher, for HARNESS_ORCA_APP_BIN. [root] is the folder whose open files the daemon's open scan may see.
+ * launcher, for HARNESS_ORCA_APP_BIN. [root] is the folder whose open files the daemon's open scan may see, by its real
+ * path, as lsof names them.
  */
 export async function writeDaemonStubs(bin: string, root: string, own: string): Promise<string> {
   // A daemon never finds the developer's own gh (shared tabs' tasks run it): a stub that refuses, until a test writes its own.
