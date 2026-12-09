@@ -128,9 +128,11 @@ if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -qF 'harness/esp32-pro/bin/0.1.0
 then pass "pro plan names esp32-pro and harness-pro only"
 else flunk "pro plan" "rc=$rc: $out"; fi
 
-# 10. A mistyped board gets the usage line before anything is checked, and never falls back to pro.
+# 10. A mistyped board gets the usage line before anything is checked, and never falls back to pro. So does a second
+# --board: make upload-max ARGS="--board pro" must not publish the Pro.
 for args in "--board maxx --check-only $T/max.bin" "--board MAX --check-only $T/max.bin" \
-            "--check-only $T/pro.bin --board maxx" "--board"; do
+            "--check-only $T/pro.bin --board maxx" "--board" \
+            "--board max --board pro --check-only $T/pro.bin"; do
     # shellcheck disable=SC2086 # the cases are word lists
     out="$(bash "$S" $args 2>&1)"; rc=$?
     if [ "$rc" -eq 64 ] && printf '%s' "$out" | grep -q '^usage:' && ! printf '%s' "$out" | grep -qE '^(ok|refused):'
