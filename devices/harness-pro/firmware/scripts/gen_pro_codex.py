@@ -3,7 +3,9 @@
 K = hd/K.txt times the 192 x 208 source); overlays are drawn at 4K and Lanczos-downsampled. Every pixel is composited
 over the room ground and given alpha 255 (source alpha >= ALPHA_CUT) or 0, then quantised per scene with
 Floyd-Steinberg dither. Listen, relax and send's paper plane are drawn only on black (Talk, the Recap, the agent room,
-the Max), so they are composited over BLACK instead (#4912). Timings, loops and levels are the round dial's.
+the Max), so they are composited over BLACK instead (#4912). The small pet, work and send (and the ask look) are drawn
+on warm and black screens: their black twins share the warm cells and add an edge patch, the soft-edge pixels composited
+over BLACK (#4912). Timings, loops and levels are the round dial's.
 Usage: python3 scripts/gen_pro_codex.py [--check]"""
 import math
 import sys
@@ -145,8 +147,9 @@ def pack_rows(cols, rows, grid):
     return out, at
 
 
-def cell_frames(prefix, items, palette_name):
-    """C definitions of de-duplicated cell frames (packed when smaller); returns (code, index per item, count, bytes)."""
+def cell_frames(prefix, items, palette_name, names=None):
+    """C definitions of de-duplicated cell frames (packed when smaller); returns (code, index per item, count, bytes).
+    `names`, when given, receives each frame's (cells, row_at or 'NULL') array names, for its black twin."""
     code, seen, refs, order, nbytes = [], {}, [], [], 0
     for cols, rows, grid in items:
         key = (cols, rows, tuple(grid))
@@ -157,14 +160,88 @@ def cell_frames(prefix, items, palette_name):
                 code.append(f'static const uint8_t {prefix}_c{n}[{len(packed)}] = {{' + ','.join(map(str, packed)) + '};\n')
                 code.append(f'static const uint16_t {prefix}_r{n}[{rows}] = {{' + ','.join(map(str, at)) + '};\n')
                 refs.append(f'{{{cols},{rows},1,{palette_name},{prefix}_c{n},{prefix}_r{n},NULL,NULL}}')
+                if names is not None:
+                    names.append((f'{prefix}_c{n}', f'{prefix}_r{n}'))
                 nbytes += len(packed) + 2 * rows
             else:
                 code.append(f'static const uint8_t {prefix}_c{n}[{cols * rows}] = {{' + ','.join(map(str, grid)) + '};\n')
                 refs.append(f'{{{cols},{rows},1,{palette_name},{prefix}_c{n},NULL,NULL,NULL}}')
+                if names is not None:
+                    names.append((f'{prefix}_c{n}', 'NULL'))
                 nbytes += cols * rows
         order.append(seen[key])
     code.append(f'static const ht_cell_frame_t {prefix}_frames[{len(refs)}] = {{' + ','.join(refs) + '};\n')
     return code, order, len(refs), nbytes
+
+
+def edge_patch(warm, black, grids, palette):
+    """Per image (prep'd over BG and the same image prep'd over BLACK, with its warm grid) the edge patch: 0 where the
+    pixel keeps its warm index, else the black palette's nearest colour to its black composite. Only the soft edge
+    changes (opaque pixels composite the same over any ground). The black palette is the warm one with the changed
+    pixels' colours appended (median cut into the free slots when there are more), so warm indices stay valid in it."""
+    changed = [[j for j, (v, wp, bp) in enumerate(zip(g, w.get_flattened_data(), b.get_flattened_data()))
+                if v and rgb565(wp[:3]) != rgb565(bp[:3])] for g, w, b in zip(grids, warm, black)]
+    px = [b.get_flattened_data() for b in black]
+    edge = [px[i][j][:3] for i, js in enumerate(changed) for j in js]
+    free, have = 256 - len(palette), set(palette[1:])
+    new = [c for c in dict.fromkeys(edge) if c not in have]
+    if len(new) > free:
+        strip = Image.new('RGB', (len(edge), 1))
+        strip.putdata(edge)
+        q = strip.quantize(colors=free, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
+        qp = q.getpalette()
+        new = [c for c in dict.fromkeys(tuple(qp[3 * v:3 * v + 3]) for v in sorted(set(q.get_flattened_data())))
+               if c not in have]
+    black_palette = palette + new
+    assert len(black_palette) <= 256
+    nearest = {}
+
+    def index(c):                                 # squared RGB distance over 1.. (0 is transparent), ties to the lowest
+        if c not in nearest:
+            nearest[c] = min(range(1, len(black_palette)),
+                             key=lambda i: (sum((a - b) ** 2 for a, b in zip(c, black_palette[i])), i))
+        return nearest[c]
+    patches = []
+    for g, js, p in zip(grids, changed, px):
+        patch = [0] * len(g)
+        for j in js:
+            v = index(p[j][:3])
+            patch[j] = 0 if v == g[j] else v
+        assert all(g[j] for j, v in enumerate(patch) if v), 'a patch index off the ink'
+        patches.append(patch)
+    return patches, black_palette
+
+
+def twin_frames(prefix, items, patches, palette_name, names):
+    """The black twin of cell_frames(items, names=names): its frames share the warm cells and row_at (`names`), take
+    `palette_name` and add each frame's packed patch (NULL, NULL when it has none); returns (code, patch bytes)."""
+    code, seen, refs, nbytes = [], {}, [], 0
+    for (cols, rows, grid), patch in zip(items, patches):
+        key = (cols, rows, tuple(grid))
+        if key in seen:
+            assert seen[key] == patch, f'{prefix}: one warm frame, two patches'
+            continue
+        seen[key], n = patch, len(refs)
+        cells, row_at = names[n]
+        if any(patch):
+            packed, at = pack_rows(cols, rows, patch)
+            code.append(f'static const uint8_t {prefix}_p{n}[{len(packed)}] = {{' + ','.join(map(str, packed)) + '};\n')
+            code.append(f'static const uint16_t {prefix}_a{n}[{rows}] = {{' + ','.join(map(str, at)) + '};\n')
+            refs.append(f'{{{cols},{rows},1,{palette_name},{cells},{row_at},{prefix}_p{n},{prefix}_a{n}}}')
+            nbytes += len(packed) + 2 * rows
+        else:
+            refs.append(f'{{{cols},{rows},1,{palette_name},{cells},{row_at},NULL,NULL}}')
+    assert len(refs) == len(names), prefix
+    code.append(f'static const ht_cell_frame_t {prefix}_frames[{len(refs)}] = {{' + ','.join(refs) + '};\n')
+    return code, nbytes
+
+
+def emit_twin(prefix, items, warm, black, grids, palette, names):
+    """The black twin's palette and frames (`prefix`_black); returns (code, stats line)."""
+    twin = prefix + '_black'
+    patches, bpal = edge_patch(warm, black, grids, palette)
+    code, nbytes = twin_frames(twin, items, patches, f'{twin}_pal', names)
+    return [pal_code(f'{twin}_pal', bpal)] + code, (twin, len(names), nbytes + len(bpal) * 2)
 
 
 def emit_overlay(prefix, shapes, opal, origin, copies=1):
@@ -252,8 +329,14 @@ def scene(prefix, kind):
     w, h = box[2] - box[0], box[3] - box[1]
     grids, palette = quantise([f.crop(box) for f in frames], ground)
     out = [pal_code(f'{prefix}_pal', palette)]
-    code, order, nf, nbytes = cell_frames(prefix, [(w, h, g) for g in grids], f'{prefix}_pal')
+    items, names = [(w, h, g) for g in grids], []
+    code, order, nf, nbytes = cell_frames(prefix, items, f'{prefix}_pal', names)
     out += code
+    twin = None
+    if kind != 'listen':                          # work and send: a black twin for the black screens
+        tcode, twin = emit_twin(prefix, items, [f.crop(box) for f in frames], [prep(f, BLACK).crop(box) for f in raw],
+                                grids, palette, names)
+        out += tcode
     loop = [order[i] for _ in range(levels) for i in seq]
     out.append(f'static const uint8_t {prefix}_loop[{len(loop)}] = {{' + ','.join(map(str, loop)) + '};\n')
     out.append(f'_Static_assert(sizeof {prefix}_loop == {len(seq)} * {"HT_PET_SCENE_LEVELS" if levels > 1 else 1}, "{prefix}: steps x levels");\n')
@@ -276,12 +359,14 @@ def scene(prefix, kind):
         out.append(f'static const ht_pet_bars_t {prefix}_bars = {{{{{",".join(str(k(x) - box[0]) for x in BAR_X)}}},{k(BAR_CY) - box[1]},'
                    f'{k(BAR_W + 1)},{k(BAR_RADIUS)},{k(BAR_MIN)},{k(BAR_SWING)},{{{fills}}},{BAR_PERIOD_MS},{BAR_PHASE}f}};\n')
         bars = f'&{prefix}_bars'
-    out.append(f'static const ht_pet_scene_t {prefix} = {{{w},{h},{prefix}_frames,{prefix}_loop,{len(seq)},{ms},{ovref},0,0,{bars},NULL,NULL,NULL,NULL}};\n')
+    for name in [prefix] + ([twin[0]] if twin else []):
+        out.append(f'static const ht_pet_scene_t {name} = {{{w},{h},{name}_frames,{prefix}_loop,{len(seq)},{ms},{ovref},0,0,{bars},NULL,NULL,NULL,NULL}};\n')
     if kind == 'send':
         ask = [order[i] for i in ASK_STEPS]
         out.append(f'static const uint8_t pxc_ask_loop[{len(ask)}] = {{' + ','.join(map(str, ask)) + '};\n')
-        out.append(f'const ht_pet_scene_t pod_codex_ask = {{{w},{h},{prefix}_frames,pxc_ask_loop,{len(ask)},{ms},NULL,0,0,NULL,NULL,NULL,NULL,NULL}};\n')
-    return out, nf, nbytes
+        for name, fr in (('pod_codex_ask', prefix), ('pod_codex_ask_black', twin[0])):
+            out.append(f'const ht_pet_scene_t {name} = {{{w},{h},{fr}_frames,pxc_ask_loop,{len(ask)},{ms},NULL,0,0,NULL,NULL,NULL,NULL,NULL}};\n')
+    return out, [(prefix, nf, nbytes)] + ([twin] if twin else [])
 
 
 def relax_loop_at(kk):
@@ -348,13 +433,12 @@ def relax(prefix):
     o, on, ob = emit_overlay(prefix, shapes, opal, (rx + box[0], ry + box[1]))
     out += o
     out.append(f'static const ht_pet_scene_t {prefix} = {{{w},{h},{prefix}_frames,{prefix}_loop,{RELAX_N},{RELAX_MS},&{prefix}_ov,0,0,NULL,NULL,NULL,NULL,NULL}};\n')
-    return out, n + on, nbytes + ob + len(palette) * 2
+    return out, [(prefix, n + on, nbytes + ob + len(palette) * 2)]
 
 
-def small_pet(prefix):
-    names = list(LOOPS)
-    raw = {(st, i): prep(Image.open(HD / 'small' / st / f'{i:02d}.png').convert('RGBA')) for st in names for i in range(6)}
-    loops, step_ms, used = [], [], []
+def small_loops():
+    """Per state its 24 steps ((state, frame) of the pack, None for a row Pod never plays) and its step_ms."""
+    loops, step_ms = [], []
     for si, st in enumerate(STATE_LOOPS):
         times = LOOPS[st]
         each = round(sum(times) / STEPS)
@@ -363,20 +447,33 @@ def small_pet(prefix):
             t, kk = i * each, 0
             while kk < 5 and t >= sum(times[:kk + 1]):
                 kk += 1
-            if si in PLAYED and (st, kk) not in used:
-                used.append((st, kk))
             steps.append((st, kk) if si in PLAYED else None)
         loops.append(steps)
         step_ms.append(each)
-    imgs = [raw[u] for u in used]
+    return loops, step_ms
+
+
+def small_used():
+    """The small pet's frames, (state, frame) in the order they are emitted: first played first."""
+    return list(dict.fromkeys(s for steps in small_loops()[0] for s in steps if s))
+
+
+def small_pet(prefix):
+    loops, step_ms = small_loops()
+    used = small_used()
+    src = [Image.open(HD / 'small' / st / f'{i:02d}.png').convert('RGBA') for st, i in used]
+    imgs = [prep(im) for im in src]
     grids, palette = quantise(imgs)
     out = [pal_code(f'{prefix}_pal', palette)]
-    code, order, n, nbytes = cell_frames(prefix, [(im.width, im.height, g) for im, g in zip(imgs, grids)], f'{prefix}_pal')
+    items, names = [(im.width, im.height, g) for im, g in zip(imgs, grids)], []
+    code, order, n, nbytes = cell_frames(prefix, items, f'{prefix}_pal', names)
     out += code
+    tcode, twin = emit_twin(prefix, items, imgs, [prep(im, BLACK) for im in src], grids, palette, names)
+    out += tcode
     rows = ['{' + ','.join('{0,0}' if s is None else f'{{{order[used.index(s)]},0}}' for s in steps) + '}' for steps in loops]
     out.append(f'static const ht_pet_step_t {prefix}_loops[HT_PET_STATES][HT_PET_STEPS] = {{' + ','.join(rows) + '};\n')
     out.append(f'static const uint16_t {prefix}_step_ms[HT_PET_STATES] = {{' + ','.join(map(str, step_ms)) + '};\n')
-    return out, n, nbytes + len(palette) * 2
+    return out, [(prefix, n, nbytes + len(palette) * 2), twin]
 
 
 def generate():
@@ -384,12 +481,13 @@ def generate():
     stats = []
     for name, gen in (('pxc', small_pet), ('pxc_work', lambda p: scene(p, 'work')), ('pxc_listen', lambda p: scene(p, 'listen')),
                       ('pxc_send', lambda p: scene(p, 'send')), ('pxc_relax', relax)):
-        code, n, nbytes = gen(name)
+        code, st = gen(name)
         out += code
-        stats.append((name, n, nbytes))
+        stats += st
     w, h = SMALL_SIZE
-    out.append(f'const ht_pet_t pod_codex_pet = {{"codex",{w},{h},NULL,pxc_loops,pxc_step_ms,&pxc_work,&pxc_listen,&pxc_send,'
-               f'pxc_frames,NULL,0,&pxc_relax,NULL}};\n')
+    for b in ('', '_black'):                          # the warm pet, then its black twin (the black screens, the Max)
+        out.append(f'const ht_pet_t pod_codex_pet{b} = {{"codex",{w},{h},NULL,pxc_loops,pxc_step_ms,&pxc_work{b},&pxc_listen,'
+                   f'&pxc_send{b},pxc{b}_frames,NULL,0,&pxc_relax,NULL}};\n')
     return ''.join(out), stats
 
 
@@ -399,8 +497,8 @@ def main():
         sys.exit(0 if OUT.exists() and OUT.read_text() == text else 'main/pod/pets_codex.c is stale: run scripts/gen_pro_codex.py')
     OUT.write_text(text)
     for name, n, nbytes in stats:
-        print(f'{name:12s} {n:3d} frames {nbytes:8d} bytes')
-    print(f'total        {sum(s[2] for s in stats):8d} bytes')
+        print(f'{name:14s} {n:3d} frames {nbytes:8d} bytes')
+    print(f'total          {sum(s[2] for s in stats):8d} bytes')
 
 
 if __name__ == '__main__':

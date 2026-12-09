@@ -58,8 +58,9 @@ for k, v in arrays.items():
     if k.endswith('_pal'):
         assert len(v) <= 256, k
 total = sum(len(v) for v in arrays.values())
-# 1.32 M before the small pet's WORKING / DONE frames (nothing in main/ reads them) went: 1,165,112 now
-assert total <= 1_170_000, total
+# 1.32 M before the small pet's WORKING / DONE frames (nothing in main/ reads them) went: 1,165,112. The black twins
+# (#4912) add 60,217: their edge patches (64,435 B) and 200 black-edge palette entries: 1,225,336 now
+assert total <= 1_230_000, total
 steps = re.findall(r'\{(\d+),(\d+)\}', re.search(r'pxc_loops\[HT_PET_STATES\]\[HT_PET_STEPS\] = \{(.*?)\};\n', src).group(1))
 rows = [steps[24 * i:24 * i + 24] for i in range(4)]
 assert len(steps) == 96 and all(p == ('0', '0') for p in rows[1] + rows[2]) and len(set(rows[0])) > 1 < len(set(rows[3])), 'WORKING / DONE rows must be {0,0}'
@@ -228,9 +229,13 @@ assert ('const ht_pet_t pod_codex_pet_black = {"codex",44,56,NULL,pxc_loops,pxc_
         '&pxc_send_black,pxc_black_frames,NULL,0,&pxc_relax,NULL};') in src
 
 # Each twin's soft edge sits nearer the source over black; each warm set's stays nearer the source over the warm ground.
-used = gen.small_used()
-assert len(used) == 10, used
-small = [Image.open(gen.HD / 'small' / st / f'{i:02d}.png').convert('RGBA') for st, i in used]   # uncropped, as baked
+# The small pet's 12 played pack frames de-duplicate to 10: each emitted frame's source is the first step pxc_loops
+# shows it at (uncropped, as baked).
+small = [None] * len(frames('pxc'))
+for step, (f, _) in zip((s for row in gen.small_loops()[0] for s in row), steps):   # steps: pxc_loops, above
+    if step and small[int(f)] is None:
+        small[int(f)] = Image.open(gen.HD / 'small' / step[0] / f'{step[1]:02d}.png').convert('RGBA')
+assert len(gen.small_used()) == 12 and len(small) == 10 and all(small), small
 for warm_name, twin, sources in (('pxc', 'pxc_black', small),
                                  ('pxc_work', 'pxc_work_black', cropped(gen.load('scene/running', 6))),
                                  ('pxc_send', 'pxc_send_black', cropped(gen.load('scene/waving', 4)))):
