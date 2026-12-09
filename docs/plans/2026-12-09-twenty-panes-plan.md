@@ -169,7 +169,7 @@ Landed (04ba3c9cda red, 3c52ffd9e7) as the PM answers 2 and 3 set, beyond the st
   - `shared_tab_panes_test.dart`: the group renamed `the desk's cap`: the 21st harness refused with
     `This tab holds 20 harnesses. Close one, then try again.`; tiles without a harness do not count (19 harnesses and 3
     empty tiles: the 20th lands); a move into the full tab refused with `That tab holds 20 harnesses. Close one there
-    to move this in.`; the dialog's `This tab already shows 20 panes. Close one, then try again.`
+    to move this in.`; the dialog's `This tab already shows 20 harnesses. Close one, then try again.`
   - `shared_tabs_desk_test.dart`: the fake holds `deskMaxPanes`; `a member tab takes the desk's 20; the 21st waits,
     unrecorded, and is placed when room frees`.
 - [ ] **Step 2: Run and see them fail:** `cd desktop && flutter test --no-pub test/desk_sync_test.dart
