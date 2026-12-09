@@ -10,7 +10,7 @@
 import { z } from 'zod'
 
 export const DESK_MAX_TABS = 24      // the window's own ceiling (localWsServer.ts, appSwarmsFrom)
-export const DESK_MAX_PANES = 9      // the window's grid (`maxPanes`)
+export const DESK_MAX_PANES = 20     // the apps' own desk cap (`deskMaxPanes`, Desktop and mobile)
 export const DESK_NAME_MAX = 80
 
 const id = z.string().min(1).max(64).regex(/^[A-Za-z0-9_-]+$/)
@@ -19,6 +19,8 @@ const agentId = z.string().min(1).max(160)
 const name = z.string().trim().min(1).max(DESK_NAME_MAX)
 
 export const deskPaneSchema = z.object({ machineId, agentId }).strict()
+// A preset's key is the pane count it is for, 2 to the cap, written as JSON writes a number ('10', never '010').
+const presetKey = z.string().regex(/^[1-9][0-9]*$/).refine((k) => Number(k) >= 2 && Number(k) <= DESK_MAX_PANES)
 /**
  * How the tab's tiles are laid out — the same on every computer since 2026-09-22 (owner: "máy kia không
  * có layout"). `presets` is pane-count → the named shape chosen; `sizes` is the window's arrangement
@@ -27,7 +29,7 @@ export const deskPaneSchema = z.object({ machineId, agentId }).strict()
  */
 const tile = z.tuple([z.number().min(0).max(1), z.number().min(0).max(1), z.number().min(0).max(1), z.number().min(0).max(1)])
 export const deskLayoutSchema = z.object({
-  presets: z.record(z.string().regex(/^[2-9]$/), z.string().min(1).max(32)).optional(),
+  presets: z.record(presetKey, z.string().min(1).max(32)).optional(),
   sizes: z.record(z.string().min(1).max(80), z.array(tile).min(2).max(DESK_MAX_PANES)).optional(),
   // The terminal client's (hn) exact arrangement, as tmux writes a layout (`acfd,120x31,0,0{…}`):
   // other terminals lay the tab out so; the desktop and phone keep to presets and sizes.
