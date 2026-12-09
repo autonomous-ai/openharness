@@ -1741,7 +1741,12 @@ class AppNotifier extends ChangeNotifier {
     if (_disposed) return false;
     if (saved.kind == 'devices' && !devicesEnabled) return false;
     final target = swarms.where((swarm) => swarm.id == saved.id).firstOrNull;
-    if (target == null) return true;
+    // A new tab takes what the desk keeps of it: past that, the rest would be
+    // gone at the desk's next reply.
+    if (target == null) {
+      return saved.panes.where((pane) => pane.agentId != null).length <=
+          harnessRoom(null);
+    }
     final present = {
       for (final pane in target.panes) (pane.machineId, pane.agentId),
     };
