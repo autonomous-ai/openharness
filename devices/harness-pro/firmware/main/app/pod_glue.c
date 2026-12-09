@@ -697,7 +697,9 @@ static pod_out_t touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bo
             card_down(u, y, now_ms);
             return none;
         }
-        if (u->hands_free && pod_ui_talking(u)) {   // the send tap is the whole screen's, even before Talk is drawn (u->frame is the old screen's)
+        // The send tap is the whole screen's, even before the voice's screen is drawn (u->frame is the old screen's): Pets' Talk
+        // after a tap, and the Inbox mode's listening, whose top edge (u->bar) still ends it
+        if ((u->hands_free && pod_ui_talking(u)) || (u->nav.listen.on && !u->nav.listen.sending)) {
             memset(&u->hit, 0, sizeof u->hit);
             u->hit.w = POD_W;
             u->hit.h = POD_W;
