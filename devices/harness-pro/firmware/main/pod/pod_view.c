@@ -125,7 +125,13 @@ int pod_tabs_pages_of(const pod_nav_t *nav, const pod_model_t *m)
 int pod_scroll_pitch(const pod_nav_t *nav)
 {
     const pod_frame_t *top = nav->depth ? &nav->stack[nav->depth - 1] : NULL;
-    return top && top->view == POD_V_INBOX ? ph_inbox_pitch() : 0;   // Home pages with a swipe and a recap is the host's pane: no device scroll
+    switch (top ? top->view : POD_V_TABS) {   // Home pages with a swipe and a recap is the host's pane: no device scroll
+    case POD_V_INBOX: return ph_inbox_pitch();
+    case POD_V_TALK_LIST:
+    case POD_V_TABS_LIST: return 100;   // the Inbox mode's lists scroll by their rows (ph.h)
+    case POD_V_AGENTS_LIST: return 112;
+    default: return 0;
+    }
 }
 int pod_scroll_max(const pod_nav_t *nav, const pod_model_t *m)
 {

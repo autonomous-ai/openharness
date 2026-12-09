@@ -292,7 +292,8 @@ static bool scrolls(const pod_ui_t *u)
     const pod_frame_t *f = top(u);
     if (!f) return false;
     // Home pages sideways; the Inbox scrolls by rows; on a room or a recap a drag scrolls the host's pane, except one that began on a long
-    // recap's bubble, which scrolls the bubble (recap_drag)
+    // recap's bubble, which scrolls the bubble (recap_drag). The Inbox mode's lists scroll by rows, but not under listening.
+    if (f->view == POD_V_TALK_LIST || f->view == POD_V_TABS_LIST || f->view == POD_V_AGENTS_LIST) return !u->nav.listen.on;
     return f->view == POD_V_INBOX || f->view == POD_V_AGENT || f->view == POD_V_RECAP;
 }
 // Whether a vertical drag on this screen also goes to the host (the scroll sink): Agent and Recap scroll the agent's pane.
@@ -391,11 +392,18 @@ static bool same_screen(const pod_ui_t *u)
            !strcmp(f->agent, u->down_agent) && !strcmp(f->tab_id, u->down_tab);
 }
 
+// The top screen's last valid row: the one an Inbox mode list drew, which its drag-only hit carries (ph.h), else pod_scroll_max's.
+static int scroll_max(const pod_ui_t *u)
+{
+    for (int i = 0; i < u->frame.hit_count; i++)
+        if (u->frame.hits[i].action == POD_A_SCROLL) return u->frame.hits[i].arg;
+    return pod_scroll_max(&u->nav, &u->model);
+}
 // Scroll counts rows (pod_scroll_pitch px each), not pixels: travel accumulates, half a row of it steps one row,
 // and the offset stays within the screen's last valid row. True when the offset moved.
 static bool scroll_rows(pod_ui_t *u, int travel_px, uint32_t now_ms)
 {
-    int pitch = pod_scroll_pitch(&u->nav), max = pod_scroll_max(&u->nav, &u->model);
+    int pitch = pod_scroll_pitch(&u->nav), max = scroll_max(u);
     if (pitch <= 0) return false;
     pod_frame_t *f = &u->nav.stack[u->nav.depth - 1];
     int row = f->scroll, before = row;
@@ -620,10 +628,10 @@ pod_out_t pod_ui_touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bo
         u->sw_last_x = x;
         u->sw_last_ms = now_ms;
         screen_mark(u);
-        // The later hit is drawn on top of the earlier ones: the last added wins.
+        // The later hit is drawn on top of the earlier ones: the last added wins. A list's drag-only hit is for its scroll alone (ph.h).
         int pick = -1;
         for (int i = (int)u->frame.hit_count - 1; i >= 0; i--)
-            if (inside(&u->frame.hits[i], x, y)) { pick = i; break; }
+            if (u->frame.hits[i].action != POD_A_SCROLL && inside(&u->frame.hits[i], x, y)) { pick = i; break; }
         if (pick >= 0) {
             u->hit = u->frame.hits[pick];
             u->hit_valid = true;
@@ -791,21 +799,24 @@ pod_out_t pod_ui_touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bo
     }
     // The list can have changed since the scene was drawn: a hit that names its agent or tab is resolved now.
     int arg = u->hit.arg;
-    if (u->hit.id[0] && u->hit.action == POD_A_OPEN_AGENT) {
+    if (u->hit.id[0] && (u->hit.action == POD_A_OPEN_AGENT || (u->hit.action == POD_A_TALK_TO && top(u)->view == POD_V_AGENTS_LIST))) {
         const pod_agent_t *l[POD_AGENTS_MAX];
         int cnt = pod_nav_list(&u->nav, &u->model, l, POD_AGENTS_MAX);
         arg = -1;
         for (int i = 0; i < cnt; i++) if (!strcmp(l[i]->id, u->hit.id)) { arg = i; break; }
+    } else if (u->hit.id[0] && u->hit.action == POD_A_TALK_TO) {   // a Recents row
+        arg = -1;
+        for (int i = 0; i < u->model.talked_count; i++) if (!strcmp(u->model.talked[i].id, u->hit.id)) { arg = i; break; }
     } else if (u->hit.id[0] && u->hit.action == POD_A_OPEN_NOTIF) {
         arg = -1;
         for (int i = 0; i < u->model.unread_count; i++) if (!strcmp(u->model.unread[i].agent, u->hit.id)) { arg = i; break; }
     } else if (u->hit.id[0] && u->hit.action == POD_A_FOLLOW) {
         arg = -1;
         for (int i = 0; i < u->model.agent_count; i++) if (!strcmp(u->model.agents[i].id, u->hit.id)) { arg = i; break; }
-    } else if (u->hit.id[0] && (u->hit.action == POD_A_OPEN_TAB || u->hit.action == POD_A_ENTER_TAB)) {
+    } else if (u->hit.id[0] && (u->hit.action == POD_A_OPEN_TAB || u->hit.action == POD_A_ENTER_TAB || u->hit.action == POD_A_TAB_AGENTS)) {
         arg = -1;
         for (int i = 0; i < u->model.tab_count; i++) if (!strcmp(u->model.tabs[i].id, u->hit.id)) { arg = i; break; }
-    } else if (u->hit.id[0] && u->hit.action == POD_A_PICK_APP) {
+    } else if (u->hit.id[0] && (u->hit.action == POD_A_PICK_APP || u->hit.action == POD_A_TALK_APP)) {
         arg = -1;
         for (int i = 0; i < u->model.app_count; i++)
             if (!strcmp(u->model.apps[i].id, u->hit.id) && u->model.apps[i].count) { arg = i; break; }
