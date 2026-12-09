@@ -1676,6 +1676,11 @@ class AppNotifier extends ChangeNotifier {
   Future<void> deskFetchForTest() => _deskFetch();
   @visibleForTesting
   Future<void> deskFlushForTest() => _deskFlush();
+
+  /// A write's body bound in place of [deskWriteMaxBytes], so a test sizes
+  /// writes without building megabytes of ops.
+  @visibleForTesting
+  int? deskWriteMaxBytesForTest;
   @visibleForTesting
   void persistLayoutForTest() => _persistLayout();
   String _activeSwarmId = 'swarm-1';
@@ -10598,6 +10603,16 @@ class AppNotifier extends ChangeNotifier {
   final StreamController<NewDeviceNotice> _deviceJoins =
       StreamController<NewDeviceNotice>.broadcast();
   Stream<NewDeviceNotice> get deviceJoins => _deviceJoins.stream;
+
+  /// Each desk write the backend refused for good ([_deskDropRefused]), at most one a minute: the
+  /// workspace says a tab change did not sync. Broadcast: with nobody listening, it is dropped,
+  /// like [deviceJoins].
+  final StreamController<void> _deskWriteRefusals =
+      StreamController<void>.broadcast();
+  Stream<void> get deskWriteRefusals => _deskWriteRefusals.stream;
+
+  /// When [deskWriteRefusals] last said so.
+  DateTime? _deskRefusalSaid;
 
   /// Devices taken out of the account by another device, not yet dismissed. Not persisted: the
   /// history is the durable record.
@@ -20287,15 +20302,32 @@ class AppNotifier extends ChangeNotifier {
     }
     _desk.inFlight = true;
     final authRevision = _authRevision;
-    final batch = List<Map<String, dynamic>>.from(_desk.pending);
+    // No more than the route takes in one write: a queue that grew while the
+    // backend was out of reach goes in the writes after, never refused whole.
+    final batch = _desk.pending.sublist(
+      0,
+      deskWriteLength(
+        _desk.pending,
+        maxBytes: deskWriteMaxBytesForTest ?? deskWriteMaxBytes,
+      ),
+    );
     Map<String, dynamic>? raw;
     try {
       raw = await api.deskOps(batch);
     } catch (error) {
       _desk.inFlight = false;
       if (_disposed || !_authWorkCurrent(authRevision)) return;
-      // Kept, not dropped: a tab closed while the backend was unreachable is
-      // still closed everywhere once it is back. Backoff, capped at a minute.
+      // Refused for good: the same body cannot pass (a 400 is the schema or
+      // the daemon's body bound, a 413 the backend's), and kept it would hold
+      // every later edit behind it.
+      if (error case ApiException(status: final int status)
+          when status == 400 || status == 413) {
+        await _deskDropRefused(batch, status);
+        return;
+      }
+      // Anything else is kept, not dropped: a tab closed while the backend was
+      // unreachable is still closed everywhere once it is back. Backoff,
+      // capped at a minute.
       _desk.failures++;
       final wait = Duration(
         seconds: (5 * (1 << (_desk.failures - 1).clamp(0, 4))).clamp(5, 60),
@@ -20328,6 +20360,34 @@ class AppNotifier extends ChangeNotifier {
     }
     _deskApply(doc);
     if (_desk.pending.isNotEmpty) unawaited(_deskFlush());
+  }
+
+  /// [batch], refused for good with [status], leaves the queue. The desk is
+  /// read again, which puts the refused change back as the desk has it on
+  /// screen, and what queued behind it is sent.
+  Future<void> _deskDropRefused(
+    List<Map<String, dynamic>> batch,
+    int status,
+  ) async {
+    _desk.pending.removeRange(0, batch.length.clamp(0, _desk.pending.length));
+    _desk.failures = 0;
+    _deskRetry?.cancel();
+    _deskRetry = null;
+    // A status and a count only: the ops carry tab names and ids, and the
+    // server's message can repeat them.
+    appLog.warn(
+      'desk',
+      'write refused ($status, ${batch.length} ops), dropped',
+    );
+    // Once a minute at most: a burst of refusals is one thing to know.
+    final now = clock.now();
+    final said = _deskRefusalSaid;
+    if (said == null || now.difference(said) >= const Duration(minutes: 1)) {
+      _deskRefusalSaid = now;
+      _deskWriteRefusals.add(null);
+    }
+    await _deskFetch();
+    await _deskFlush();
   }
 
   Future<void> _deskFetch() async {
@@ -22549,6 +22609,7 @@ class AppNotifier extends ChangeNotifier {
     unawaited(_spokenTasks.close());
     unawaited(_deviceWindowRequests.close());
     unawaited(_deviceJoins.close());
+    unawaited(_deskWriteRefusals.close());
     unawaited(_zooPushes.close());
     unawaited(_daemonFrames.close());
     unawaited(_modelsRequests.close());
