@@ -478,6 +478,39 @@ mod tests {
     }
 
     #[test]
+    fn a_watch_line_with_screen_inbox_reads_inbox() {
+        let screen = |line: &str| serde_json::from_str::<DialStatus>(line).map(|status| status.screen);
+        assert_eq!(screen(r#"{"attached":true,"screen":"inbox"}"#).unwrap(), Some(Some(ScreenMode::Inbox)));
+        assert_eq!(screen(r#"{"attached":true,"screen":"pets"}"#).unwrap(), Some(Some(ScreenMode::Pets)));
+        assert_eq!([ScreenMode::Pets, ScreenMode::Inbox].map(ScreenMode::code), ["pets", "inbox"]);
+    }
+
+    #[test]
+    fn an_unknown_screen_reads_some_none() {
+        let screen = |line: &str| serde_json::from_str::<DialStatus>(line).map(|status| status.screen);
+        // A mode a newer Pro has: the submenu shows, none checked.
+        for code in ["clock", "Inbox", "inbox ", ""] {
+            let line = format!(r#"{{"attached":true,"screen":"{code}"}}"#);
+            assert_eq!(screen(&line).unwrap(), Some(None), "{line}");
+        }
+    }
+
+    #[test]
+    fn no_screen_key_reads_none() {
+        let screen = |line: &str| serde_json::from_str::<DialStatus>(line).map(|status| status.screen);
+        assert_eq!(screen(r#"{"attached":true}"#).unwrap(), None);
+        // A value of another type is no mode: the line is still a status.
+        for line in [
+            r#"{"attached":true,"screen":7}"#,
+            r#"{"attached":true,"screen":null}"#,
+            r#"{"attached":true,"screen":["inbox"]}"#,
+            r#"{"attached":true,"screen":{}}"#,
+        ] {
+            assert_eq!(screen(line).unwrap(), None, "{line}");
+        }
+    }
+
+    #[test]
     fn the_seven_voice_languages() {
         assert_eq!(VoiceLang::ALL.map(VoiceLang::code), ["en", "vi", "es", "fr", "ja", "it", "de"]);
         assert_eq!(

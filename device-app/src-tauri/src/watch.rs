@@ -154,7 +154,7 @@ mod tests {
     use crate::cli::{HarnessCli, LINE_MAX, find_cli};
     use crate::tabs::{MAX_TEXT, TabApp, Typing};
     use crate::testing::{Fake, WAIT, wait_gone};
-    use crate::types::{DialStatus, Event, MemoryLog, NotifyMode, VoiceLang};
+    use crate::types::{DialStatus, Event, MemoryLog, NotifyMode, ScreenMode, VoiceLang};
     use std::io;
     use std::sync::{Arc, mpsc};
     use std::time::Duration;
@@ -493,6 +493,24 @@ mod tests {
         // A watch that has ended takes nothing.
         watch.notify(NotifyMode::You);
         assert_eq!(fake.stdin(), [WRITES, you, full]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_screen_line_reaches_the_watch() {
+        let (inbox, pets) = (r#"{"screen":"inbox"}"#, r#"{"screen":"pets"}"#);
+        let fake = Fake::new();
+        fake.script("hardware watch --json", &[r#"{"attached":true}"#, "@record"]);
+        let (watch, events) = start(&fake);
+        assert_eq!(events.recv_timeout(WAIT), Ok(dial(true, None, None)));
+        watch.screen(ScreenMode::Inbox);
+        watch.screen(ScreenMode::Pets);
+        watch.stop();
+        assert_eq!(events.recv_timeout(WAIT), Ok(Event::WatchExit(Some(0))));
+        assert_eq!(fake.stdin(), [WRITES, inbox, pets]);
+        // A watch that has ended takes nothing.
+        watch.screen(ScreenMode::Inbox);
+        assert_eq!(fake.stdin(), [WRITES, inbox, pets]);
     }
 
     #[cfg(unix)]

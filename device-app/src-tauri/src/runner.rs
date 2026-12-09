@@ -596,7 +596,7 @@ mod tests {
     use crate::testing::{Fake, WAIT, alive, fake_harness, wait_gone};
     use crate::types::{
         DialStatus, Effect, Event, ExportFailure, Exported, LoginEvent, MemoryLog, MenuItem, NotifyMode, Output, Saved,
-        UpdateFailure, VoiceLang,
+        ScreenMode, UpdateFailure, VoiceLang,
     };
     use crate::update::AppUpdater;
     use std::collections::VecDeque;
@@ -1307,6 +1307,7 @@ mod tests {
             Effect::SetSound(true),
             Effect::SetNotify(NotifyMode::You),
             Effect::SetVoice(VoiceLang::Vi),
+            Effect::SetScreen(ScreenMode::Pets),
             Effect::OpenUrl("https://id.example/a".into()),
             Effect::OpenDesktop,
             Effect::RegisterLoginItem,
@@ -1445,6 +1446,25 @@ mod tests {
         assert_eq!(w.fake.stdin(), [WRITES, you, full]);
         let lines = w.fake.log().lines();
         assert!(lines.iter().all(|line| !line.contains("notify")), "{lines:?}");
+        assert_eq!(w.rest(), []);
+    }
+
+    #[test]
+    fn a_screen_change_is_written_to_the_watch() {
+        let (inbox, pets) = (r#"{"screen":"inbox"}"#, r#"{"screen":"pets"}"#);
+        let w = world();
+        assert!(w.runner.find_cli());
+        w.fake.script("hardware watch --json", &RECORDING);
+        assert_eq!(w.answer(Effect::SpawnWatch), no_dial());
+        assert_eq!(w.runner.run(Effect::SetScreen(ScreenMode::Inbox)), None);
+        assert_eq!(w.runner.run(Effect::SetScreen(ScreenMode::Pets)), None);
+        assert_eq!(w.answer(Effect::StopWatch), Event::WatchExit(Some(0)));
+        assert_eq!(w.fake.stdin(), [WRITES, inbox, pets]);
+        // With no watch running there is nothing to write to.
+        assert_eq!(w.runner.run(Effect::SetScreen(ScreenMode::Inbox)), None);
+        assert_eq!(w.fake.stdin(), [WRITES, inbox, pets]);
+        let lines = w.fake.log().lines();
+        assert!(lines.iter().all(|line| !line.contains("screen")), "{lines:?}");
         assert_eq!(w.rest(), []);
     }
 
