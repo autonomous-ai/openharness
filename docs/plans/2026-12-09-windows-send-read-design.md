@@ -212,7 +212,8 @@ back.
   the computer's Windows folder (`GetSystemWindowsDirectoryW`), and `Win32_System_Environment`, for a test's
   `ExpandEnvironmentStringsW`.
 - `read-file` loads libraries from System32 only.
-- harness.exe and harness-launch.exe give node the computer's own Windows folder.
+- harness.exe and harness-launch.exe give node the computer's own Windows folder, and none of Node's own start
+  settings (`NODE_START_VARIABLES`).
 - No content, name, path or id in a log or an error.
 - No hot path: one short process per `send --file` on Windows.
 - Platforms: Windows (x64 and arm64) is changed. macOS and Linux are unchanged and checked by their existing specs.

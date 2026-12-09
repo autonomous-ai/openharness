@@ -4,7 +4,8 @@
 //! It resolves the installed Node and CLI from the pointer files that install.ps1 and the updater keep. It then
 //! starts `node.exe <cli.js> <args>` with no visible window and outside any job, and exits 0 as soon as the CLI has
 //! started. When it cannot, it exits non-zero and says why in `<root>\cli\data\logs\launch.log`: a GUI-subsystem
-//! program has no console to say it on.
+//! program has no console to say it on. Node gets the launcher's environment, but for Node's own settings
+//! (`NODE_START_VARIABLES`, as harness.exe) and, on Windows, with the computer's own Windows folder.
 //!
 //! It reads the pointers by the CLI's rules (cli/src/lib/windows/installLayout.ts):
 //! - `cli\current` names one version folder;
@@ -22,6 +23,7 @@ use std::process::{Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::breakaway::{CREATE_BREAKAWAY_FROM_JOB, CREATE_NEW_PROCESS_GROUP};
+use crate::command::NODE_START_VARIABLES;
 use crate::harness_home::{Root, harness_root, home};
 
 /// The CLI runs as a console program whose console nobody sees. It does not also get `DETACHED_PROCESS`, because
@@ -215,8 +217,8 @@ fn spawn_cli(resolved: &Resolved, args: &[OsString], root: &Path, flags: u32) ->
 /// output, or the pipe a PowerShell pipeline reads `harness start` through, went from the CLI to the master, its core
 /// and the terminal host. The caller then waited on it for as long as the daemon ran: `ssh host "harness start"` did
 /// not return, and install.ps1 hung (B3.15, on the VM). `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` names the one handle the
-/// CLI gets: NUL, as its stdin, stdout and stderr. The environment is this launcher's, as `Command` passed it, with the
-/// computer's own Windows folder (`run`).
+/// CLI gets: NUL, as its stdin, stdout and stderr. The environment is this launcher's, as `Command` passed it, without
+/// `NODE_START_VARIABLES` and with the computer's own Windows folder (`run`).
 #[cfg(windows)]
 fn spawn_cli(resolved: &Resolved, args: &[OsString], root: &Path, flags: u32) -> io::Result<u32> {
     use std::os::windows::ffi::OsStrExt;
@@ -323,6 +325,13 @@ pub fn run(args: Vec<OsString>) -> i32 {
             return EXIT_UNRESOLVED;
         }
     };
+    // Node starts without Node's own settings, as harness.exe starts it (`command::run_resolved`). Node inherits this
+    // launcher's environment, so the launcher drops them from its own. Windows matches a variable's name in any case,
+    // and so does `remove_var` there.
+    for name in NODE_START_VARIABLES {
+        // SAFETY: the environment may change while another thread reads it; this program has started none.
+        unsafe { std::env::remove_var(name) };
+    }
     // Node gets the computer's own Windows folder, never the command's: without it, node does not start.
     #[cfg(windows)]
     if !crate::read_file::own_system_variables() {
