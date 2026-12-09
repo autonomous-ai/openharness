@@ -145,7 +145,7 @@ max: swipe not sent (link busy)
 max: stack touch=<B> render=<B>
 max: page <p>/<n>
 max_audio: mic stream open (16000 Hz mono)
-max_audio: beep
+max_audio: beep stack_free=<B>
 max_audio: spk open failed
 max_audio: spk write failed
 pro_rec: voice_ms=<ms> produced=<B> delivered=<B> ring_peak=<B> read_max_us=<us> send_max_us=<us> rx_overruns=<n> aborted=<0|1> heard=<0|1> stack_rx=<B> stack_tx=<B>
@@ -168,7 +168,9 @@ max: update offer refused (no update screen until M5)
 - `open sent` or `open not sent (link busy)` follows a tap on an agent's cell or on a card's question (a needing cell's
   tap opens its card and sends nothing). `swipe sent` or `swipe not sent (link busy)` follows a move to the next or
   previous agent. No agent id is logged.
-- `beep` comes with each chime that played.
+- `beep` comes with each chime that played. `stack_free` is the bytes the chime task's stack has never used, to size
+  `STACK_BEEP` from. A reset during a chime leaves the step it was in (`beep.open`, `pa_on`, `write`, `pa_off`,
+  `close`) in the next boot's last words; `beep.done` once it closed.
 - `stack` comes once, after the first talk or Reply begins: the bytes the touch and render tasks' stacks have never
   used, to size `STACK_TOUCH` and `RENDER_STACK` in `max_app.c` from.
 - `page <p>/<n>` follows a swipe that moved the Overview's page.
