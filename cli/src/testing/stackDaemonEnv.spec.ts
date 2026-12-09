@@ -6,7 +6,7 @@
 import { execFile } from 'node:child_process'
 import { mkdtempSync, realpathSync, rmSync, statSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
-import { join, relative, isAbsolute } from 'node:path'
+import { dirname, join, relative, isAbsolute } from 'node:path'
 import { promisify } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { SYSTEM_FOLDERS } from './testPath.js'
@@ -76,6 +76,8 @@ describe.skipIf(process.platform === 'win32')('stackDaemonEnv', () => {
     await expect(stackDaemonEnv(root, { HOME: '/fake/elsewhere' })).rejects.toThrow(/outside/)
     await expect(stackDaemonEnv(root, { CODEX_HOME: '/fake/developer/.codex' })).rejects.toThrow(/outside/)
     await expect(stackDaemonEnv(root, { HOME: homedir() })).rejects.toThrow(/real home|outside/)
+    // A root that holds the real home: nothing is made in it.
+    await expect(stackDaemonEnv(dirname(homedir()), { HOME: homedir() })).rejects.toThrow(/real home/)
     await expect(stackDaemonEnv('relative/root', {})).rejects.toThrow(/absolute/)
   })
 
