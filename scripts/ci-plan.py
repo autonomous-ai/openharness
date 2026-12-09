@@ -134,7 +134,8 @@ WINDOWS_SPECS = (
     "cli/src/lib/nativeHistoryAuthority.spec.ts", "cli/src/engines/transcriptBindings.spec.ts",
     "cli/src/engines/kit/sessionLocation.spec.ts", "cli/src/lib/worktreeDeletion.spec.ts",
     "cli/src/core/handoffPublication.spec.ts", "cli/src/lib/agentHandoff.spec.ts", "cli/src/lib/handoffFiles.spec.ts",
-    "cli/src/lib/handoffPublication.spec.ts",
+    "cli/src/lib/handoffPublication.spec.ts", "cli/src/engines/kit/homeAdoption.spec.ts",
+    "cli/src/engines/kit/homeCatalog.spec.ts", "cli/src/lib/engineHomes.spec.ts",
     # The two real builds.
     "cli/src/lib/hostMove/hostMove.real.spec.ts", "cli/src/lib/ptyHost/drain.spec.ts",
     "cli/src/lib/windows/ptyInstall.windows.real.spec.ts", "cli/src/scripts/installPs1.spec.ts",
@@ -171,7 +172,7 @@ WINDOWS_SPEC_FOLDER_IMPORTS = (
     "cli/src/dsh/preparation.ts", "cli/src/dsh/shell.ts", "cli/src/harnessd/platform.ts", "cli/src/localWsServer.ts",
     "cli/src/testing/fakePid.ts", "cli/src/testing/sourceFiles.ts",
     *(f"cli/src/engines/{name}.ts" for name in ("claude/lists", "codex/hookContract", "commandcode/contract",
-                                                 "copilot/contract", "hooks", "kit/homeAdoption", "kit/nativeEvidence",
+                                                 "copilot/contract", "hooks", "kit/nativeEvidence",
                                                  "kit/nativeHookFiles", "kit/notifyHooks", "nativeHooks",
                                                  "nativeLaunch", "providerMoves")),
     *(f"cli/src/lib/{name}.ts" for name in ("agentCreationReceipt", "autonomous-device/resultJournal",

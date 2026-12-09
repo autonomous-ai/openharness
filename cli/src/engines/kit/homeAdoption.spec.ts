@@ -1,6 +1,6 @@
 import * as fs from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve, sep } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createHomeAdopter, homeIsAbsolute, homeIsNetworkOrDevice, inspectJournalEntry, networkHomeSentence, readAdoptedHomes } from './homeAdoption.js'
 import { NATIVE_EVIDENCE_MS } from './nativeEvidence.js'
@@ -28,7 +28,12 @@ vi.mock('node:fs', async original => {
 let actual: typeof fs, root = '', file = ''
 let adopter: ReturnType<typeof createHomeAdopter>
 const empty = () => ({ claude: [], codex: [] as string[] })
-const add = (...codex: string[]) => ({ claude: [], codex })
+/** A home absolute on this host, as the journal takes one (`homeIsAbsolute`): `/one` here, `<drive>:\one` on Windows. */
+const hostHome = (posix: string) => resolve(posix)
+/** A request for these Codex homes as written: a Windows home, for a check that runs as Windows on any host. */
+const written = (...codex: string[]) => ({ claude: [], codex })
+/** A request for these Codex homes, each absolute on this host (`hostHome`). */
+const add = (...codex: string[]) => written(...codex.map(hostHome))
 const record = (index: number) => join(file + '.adoptions', `${String(index).padStart(3, '0')}.json`)
 const seal = (index: number) => index ? join(file + '.confirmations', `${String(index).padStart(3, '0')}.committed`) : file + '.adopted'
 const unavailable = () => Object.assign(new Error('fixture storage unavailable'), { code: 'EIO' })
@@ -57,7 +62,7 @@ afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); actual.rmSync(root, 
 describe('durable monotone home adoption', () => {
   it('does not reopen a Windows journal record for a flush after its staged bytes were synced', () => {
     platform.windows = true
-    expect(adopter.adopt(add('C:\\saved'))).toEqual(add('C:\\saved'))
+    expect(adopter.adopt(written('C:\\saved'))).toEqual(written('C:\\saved'))
     const writableRecordOpens = vi.mocked(fs.openSync).mock.calls.filter(([path, flags]) =>
       String(path) === record(0) && typeof flags === 'number' && (flags & 3) === fs.constants.O_RDWR)
     expect(writableRecordOpens).toHaveLength(0)
@@ -70,7 +75,7 @@ describe('durable monotone home adoption', () => {
 
   it('preserves the imported file and reads committed homes independently of module memory', () => {
     actual.mkdirSync(join(root, 'data'), { mode: 0o700 })
-    const original = '{"codex":["/previous"]}\n'
+    const original = JSON.stringify({ codex: [hostHome('/previous')] }) + '\n'
     actual.writeFileSync(file, original, { mode: 0o600 })
     expect(() => adopter.adopt(add('/new'))).not.toThrow()
     expect(adopter.adopt(add('/new'))).toEqual(add('/previous', '/new'))
@@ -80,13 +85,13 @@ describe('durable monotone home adoption', () => {
     expect(adopter.adopt(add('/new'))).toEqual(add('/previous', '/new'))
     expect(actual.readFileSync(record(0), 'utf8')).toBe(first)
     expect(actual.existsSync(record(1))).toBe(false)
-    actual.writeFileSync(file, '{"claude":["/external"]}', { mode: 0o600 })
-    expect(adopter.adopt(add('/later'))).toEqual({ claude: ['/external'], codex: ['/previous', '/new', '/later'] })
-    expect(readAdoptedHomes(file).homes).toEqual({ claude: ['/external'], codex: ['/previous', '/new', '/later'] })
+    actual.writeFileSync(file, JSON.stringify({ claude: [hostHome('/external')] }), { mode: 0o600 })
+    expect(adopter.adopt(add('/later'))).toEqual({ claude: [hostHome('/external')], codex: add('/previous', '/new', '/later').codex })
+    expect(readAdoptedHomes(file).homes).toEqual({ claude: [hostHome('/external')], codex: add('/previous', '/new', '/later').codex })
   })
 
   it.each(['same', 'different', 'last-slot'] as const)('rebases an exclusive-publication loser without losing a winner: %s', mode => {
-    const prior = mode === 'last-slot' ? Array.from({ length: 62 }, (_, n) => `/saved-${n}`) : ['/saved']
+    const prior = add(...(mode === 'last-slot' ? Array.from({ length: 62 }, (_, n) => `/saved-${n}`) : ['/saved'])).codex
     adopter.adopt(add(...prior))
     let raced = false
     vi.mocked(fs.linkSync).mockImplementation((from, to) => {
@@ -97,47 +102,52 @@ describe('durable monotone home adoption', () => {
       return actual.linkSync(from, to)
     })
     if (mode === 'last-slot') expect(() => adopter.adopt(add('/requested'))).toThrow('known session-home limit')
-    else expect(adopter.adopt(add('/requested')).codex).toEqual([...prior, ...(mode === 'same' ? [] : ['/peer']), '/requested'])
+    else expect(adopter.adopt(add('/requested')).codex).toEqual(add(...prior, ...(mode === 'same' ? [] : ['/peer']), '/requested').codex)
     const found = readAdoptedHomes(file).homes.codex
-    expect(found).toEqual([...prior, ...(mode === 'same' ? ['/requested'] : ['/peer']), ...(mode === 'different' ? ['/requested'] : [])])
+    expect(found).toEqual(add(...prior, ...(mode === 'same' ? ['/requested'] : ['/peer']), ...(mode === 'different' ? ['/requested'] : [])).codex)
     expect(actual.existsSync(record(mode === 'different' ? 3 : 2))).toBe(false)
     expect(raced).toBe(true)
   })
 
-  it.each(['write', 'stage-flush', 'record-link', 'journal-flush', 'confirmation-link', 'confirmation-flush'] as const)
-    ('does not acknowledge a failed %s, and an idempotent retry confirms it', phase => {
-      adopter.adopt(add('/saved'))
-      let published = false, confirmed = false, failed = false
-      const fail = () => { failed = true; throw unavailable() }
-      vi.mocked(fs.writeFileSync).mockImplementation((...args) => {
-        if (!failed && phase === 'write') fail()
-        return actual.writeFileSync(...args)
-      })
-      vi.mocked(fs.linkSync).mockImplementation((from, to) => {
-        if (String(to) === record(1)) {
-          if (!failed && phase === 'record-link') fail()
-          published = true
-        }
-        if (String(to) === seal(1)) {
-          if (!failed && phase === 'confirmation-link') fail()
-          confirmed = true
-        }
-        return actual.linkSync(from, to)
-      })
-      vi.mocked(fs.fsyncSync).mockImplementation(fd => {
-        const path = files.get(fd)
-        if (!failed && ((phase === 'stage-flush' && path?.includes('/.staging/'))
-          || (phase === 'journal-flush' && published && path === file + '.adoptions')
-          || (phase === 'confirmation-flush' && confirmed && path === file + '.confirmations'))) fail()
-        actual.fsyncSync(fd)
-      })
-      expect(() => adopter.adopt(add('/requested'))).toThrow(/durable adoption/)
-      expect(failed).toBe(true)
-      if (published && !confirmed) expect(() => readAdoptedHomes(file)).toThrow('unconfirmed adoption')
-      expect(adopter.adopt(add('/requested'))).toEqual(add('/saved', '/requested'))
-      expect(readAdoptedHomes(file).homes).toEqual(add('/saved', '/requested'))
-      expect(files.size).toBe(0)
+  type Phase = 'write' | 'stage-flush' | 'record-link' | 'journal-flush' | 'confirmation-link' | 'confirmation-flush'
+  const unacknowledged = 'does not acknowledge a failed %s, and an idempotent retry confirms it'
+  function unacknowledgedUntilRetried(phase: Phase): void {
+    adopter.adopt(add('/saved'))
+    let published = false, confirmed = false, failed = false
+    const fail = () => { failed = true; throw unavailable() }
+    vi.mocked(fs.writeFileSync).mockImplementation((...args) => {
+      if (!failed && phase === 'write') fail()
+      return actual.writeFileSync(...args)
     })
+    vi.mocked(fs.linkSync).mockImplementation((from, to) => {
+      if (String(to) === record(1)) {
+        if (!failed && phase === 'record-link') fail()
+        published = true
+      }
+      if (String(to) === seal(1)) {
+        if (!failed && phase === 'confirmation-link') fail()
+        confirmed = true
+      }
+      return actual.linkSync(from, to)
+    })
+    vi.mocked(fs.fsyncSync).mockImplementation(fd => {
+      const path = files.get(fd)
+      if (!failed && ((phase === 'stage-flush' && path?.includes(`${sep}.staging${sep}`))
+        || (phase === 'journal-flush' && published && path === file + '.adoptions')
+        || (phase === 'confirmation-flush' && confirmed && path === file + '.confirmations'))) fail()
+      actual.fsyncSync(fd)
+    })
+    expect(() => adopter.adopt(add('/requested'))).toThrow(/durable adoption/)
+    expect(failed).toBe(true)
+    if (published && !confirmed) expect(() => readAdoptedHomes(file)).toThrow('unconfirmed adoption')
+    expect(adopter.adopt(add('/requested'))).toEqual(add('/saved', '/requested'))
+    expect(readAdoptedHomes(file).homes).toEqual(add('/saved', '/requested'))
+    expect(files.size).toBe(0)
+  }
+  it.each(['write', 'stage-flush', 'record-link', 'confirmation-link'] as const)(unacknowledged, unacknowledgedUntilRetried)
+  // POSIX only: Windows flushes no folder (secureState.ts `directorySyncSupported`; NTFS journals the names), so there
+  // is no folder flush to fail.
+  it.skipIf(process.platform === 'win32').each(['journal-flush', 'confirmation-flush'] as const)(unacknowledged, unacknowledgedUntilRetried)
 
   it.each([false, true])('finishes a complete abandoned record after restart, including without another home request (empty=%s)', emptyRequest => {
     adopter.adopt(add('/saved'))
@@ -155,7 +165,7 @@ describe('durable monotone home adoption', () => {
 
   it.each(['journal', 'confirmations', 'tail', 'legacy'] as const)('holds missing committed %s evidence and recovers when restored', target => {
     actual.mkdirSync(join(root, 'data'), { mode: 0o700 })
-    actual.writeFileSync(file, '{"codex":["/previous"]}', { mode: 0o600 })
+    actual.writeFileSync(file, JSON.stringify({ codex: [hostHome('/previous')] }), { mode: 0o600 })
     adopter.adopt(add('/first')); adopter.adopt(add('/second'))
     const lost = target === 'journal' ? file + '.adoptions' : target === 'confirmations' ? file + '.confirmations' : target === 'tail' ? record(1) : file
     actual.renameSync(lost, lost + '.owned-backup')
@@ -165,23 +175,28 @@ describe('durable monotone home adoption', () => {
     expect(readAdoptedHomes(file).homes).toEqual(add('/previous', '/first', '/second'))
   })
 
-  it.each(['record', 'confirmation', 'unknown', 'symlink-staging', 'writable-record', 'oversized'] as const)
-    ('preserves foreign or incomplete %s evidence without repair by replacement', target => {
-      adopter.adopt(add('/saved'))
-      if (target === 'record') actual.writeFileSync(record(0), '{ partial')
-      if (target === 'confirmation') actual.writeFileSync(seal(0), 'foreign\n')
-      if (target === 'unknown') actual.writeFileSync(join(file + '.adoptions', 'unknown'), 'foreign')
-      if (target === 'symlink-staging') {
-        actual.renameSync(join(file + '.adoptions', '.staging'), join(root, 'owned-staging'))
-        actual.symlinkSync(join(root, 'owned-staging'), join(file + '.adoptions', '.staging'))
-      }
-      if (target === 'writable-record') actual.chmodSync(record(0), 0o666)
-      if (target === 'oversized') actual.writeFileSync(record(0), 'x'.repeat(70_000))
-      const before = actual.readFileSync(record(0), 'utf8')
-      expect(() => readAdoptedHomes(file)).toThrow()
-      expect(() => adopter.adopt(add('/new'))).toThrow()
-      expect(actual.readFileSync(record(0), 'utf8')).toBe(before)
-    })
+  type Foreign = 'record' | 'confirmation' | 'unknown' | 'symlink-staging' | 'writable-record' | 'oversized'
+  const preserved = 'preserves foreign or incomplete %s evidence without repair by replacement'
+  function preservesForeignEvidence(target: Foreign): void {
+    adopter.adopt(add('/saved'))
+    if (target === 'record') actual.writeFileSync(record(0), '{ partial')
+    if (target === 'confirmation') actual.writeFileSync(seal(0), 'foreign\n')
+    if (target === 'unknown') actual.writeFileSync(join(file + '.adoptions', 'unknown'), 'foreign')
+    if (target === 'symlink-staging') {
+      actual.renameSync(join(file + '.adoptions', '.staging'), join(root, 'owned-staging'))
+      actual.symlinkSync(join(root, 'owned-staging'), join(file + '.adoptions', '.staging'))
+    }
+    if (target === 'writable-record') actual.chmodSync(record(0), 0o666)
+    if (target === 'oversized') actual.writeFileSync(record(0), 'x'.repeat(70_000))
+    const before = actual.readFileSync(record(0), 'utf8')
+    expect(() => readAdoptedHomes(file)).toThrow()
+    expect(() => adopter.adopt(add('/new'))).toThrow()
+    expect(actual.readFileSync(record(0), 'utf8')).toBe(before)
+  }
+  it.each(['record', 'confirmation', 'unknown', 'symlink-staging', 'oversized'] as const)(preserved, preservesForeignEvidence)
+  // POSIX only: Windows trusts a journal entry by where it is, not by its mode bits, as NTFS reports every file writable
+  // (`inspectJournalEntry`, #4919).
+  it.skipIf(process.platform === 'win32').each(['writable-record'] as const)(preserved, preservesForeignEvidence)
 
   it('rechecks the whole record pool after reading its final entry', () => {
     adopter.adopt(add('/saved')); adopter.adopt(add('/later'))
@@ -190,7 +205,7 @@ describe('durable monotone home adoption', () => {
       const count = actual.readSync(...args as Parameters<typeof actual.readSync>)
       if (!changed && files.get(args[0]) === record(1)) {
         changed = true
-        actual.writeFileSync(record(0), actual.readFileSync(record(0), 'utf8').replace('/saved', '/other'))
+        actual.writeFileSync(record(0), actual.readFileSync(record(0), 'utf8').replace('saved', 'other'))
       }
       return count
     })
@@ -232,28 +247,30 @@ describe('durable monotone home adoption', () => {
   it.each(['first', 'append', 'idempotent'] as const)('imports a baseline appearing during %s publication before acknowledgement', phase => {
     if (phase !== 'first') adopter.adopt(add('/saved'))
     let changed = false
-    const external = () => { changed = true; actual.writeFileSync(file, '{"codex":["/external"]}', { mode: 0o600 }) }
+    const external = () => { changed = true; actual.writeFileSync(file, JSON.stringify({ codex: [hostHome('/external')] }), { mode: 0o600 }) }
     vi.mocked(fs.linkSync).mockImplementation((from, to) => {
       if (!changed && phase !== 'idempotent' && String(to) === record(phase === 'first' ? 0 : 1)) external()
       return actual.linkSync(from, to)
     })
-    vi.mocked(fs.fsyncSync).mockImplementation(fd => {
-      if (!changed && phase === 'idempotent' && files.get(fd) === file + '.confirmations') external()
-      actual.fsyncSync(fd)
+    // At the open of the confirmations folder for its flush: Windows opens it too, but flushes no folder.
+    const open = vi.mocked(fs.openSync).getMockImplementation()!
+    vi.mocked(fs.openSync).mockImplementation((...args) => {
+      if (!changed && phase === 'idempotent' && String(args[0]) === file + '.confirmations') external()
+      return open(...args)
     })
     const result = adopter.adopt(add(phase === 'idempotent' ? '/saved' : '/requested'))
-    expect(result.codex).toContain('/external')
+    expect(result.codex).toContain(hostHome('/external'))
     expect(changed).toBe(true)
     actual.unlinkSync(file)
     expect(() => readAdoptedHomes(file)).toThrow('missing its adopted legacy catalog')
     actual.writeFileSync(file, '{}', { mode: 0o600 })
-    expect(readAdoptedHomes(file).homes.codex).toContain('/external')
+    expect(readAdoptedHomes(file).homes.codex).toContain(hostHome('/external'))
   })
 
   it.each(['replacement', 'removal'] as const)('retains a completely observed baseline across a deadline hold and %s', change => {
     let listings = 0
     vi.mocked(fs.linkSync).mockImplementation((from, to) => {
-      if (String(to) === record(0)) actual.writeFileSync(file, '{"codex":["/competitor"]}', { mode: 0o600 })
+      if (String(to) === record(0)) actual.writeFileSync(file, JSON.stringify({ codex: [hostHome('/competitor')] }), { mode: 0o600 })
       return actual.linkSync(from, to)
     })
     vi.mocked(fs.opendirSync).mockImplementation((path, options) => {
@@ -276,8 +293,8 @@ describe('durable monotone home adoption', () => {
       expect(() => adopter.adopt(add('/requested'))).toThrow('missing its observed legacy catalog')
     }
     actual.writeFileSync(file, '{}', { mode: 0o600 })
-    expect(adopter.adopt(empty()).codex).toEqual(['/requested', '/competitor'])
-    expect(readAdoptedHomes(file).homes.codex).toContain('/competitor')
+    expect(adopter.adopt(empty()).codex).toEqual(add('/requested', '/competitor').codex)
+    expect(readAdoptedHomes(file).homes.codex).toContain(hostHome('/competitor'))
     actual.unlinkSync(file)
     expect(() => readAdoptedHomes(file)).toThrow('missing its adopted legacy catalog')
   })
@@ -339,7 +356,9 @@ describe('durable monotone home adoption', () => {
       expect(redirects).toBeGreaterThan(0)
     })
 
-  it('holds an addition after its next slot was inspected during the final numbered pass', () => {
+  // Windows reports a folder's size as 0, so its signature misses a child added in the same ~15.6 ms clock tick:
+  // https://github.com/autonomous-ai/openharness/issues/4924
+  it.skipIf(process.platform === 'win32')('holds an addition after its next slot was inspected during the final numbered pass', () => {
     adopter.adopt(add('/saved'))
     let probes = 0, appended = false
     vi.mocked(fs.lstatSync).mockImplementation(((path, options) => {
@@ -358,18 +377,20 @@ describe('durable monotone home adoption', () => {
   // A read of a 3-record journal made 550 lstats, 512 of them probes of every numbered slot, 128 a folder listing (#4927).
   // The read's own proofs are 42: two for each file it reads, one or two for each folder it lists, and one for the
   // numbered slot after each listing. 44 holds those and fails any probe that grows with the slot limit, 128 a listing,
-  // rather than with the records.
+  // rather than with the records. On Windows the location check (`requireWindowsStateFile`, #4919) adds one lstat to
+  // each of the read's 12 file reads: 54 there (#4957, Windows 11).
   it('inspects the paths of its records in one read, not every numbered slot', () => {
     for (const home of ['/one', '/two', '/three']) adopter.adopt(add(home))
     expect(actual.existsSync(record(2))).toBe(true)
     vi.mocked(fs.lstatSync).mockClear()
     expect(readAdoptedHomes(file).homes).toEqual(add('/one', '/two', '/three'))
-    expect(vi.mocked(fs.lstatSync).mock.calls.length).toBeLessThanOrEqual(44)
+    expect(vi.mocked(fs.lstatSync).mock.calls.length).toBeLessThanOrEqual(process.platform === 'win32' ? 44 + 12 : 44)
   })
 
-  it.each([['relative'], ['/bad\0path'], ['/' + 'x'.repeat(4096)], Array.from({ length: 64 }, (_, n) => `/home-${n}`)].map(paths => ({ paths })))
+  // Each absolute but for 'relative', so each is refused for its own fault on Windows too.
+  it.each([['relative'], [hostHome('/bad\0path')], [hostHome('/' + 'x'.repeat(4096))], Array.from({ length: 64 }, (_, n) => hostHome(`/home-${n}`))].map(paths => ({ paths })))
     ('refuses an invalid request without publishing any prefix: $paths', ({ paths }) => {
-      expect(() => adopter.adopt(add(...paths))).toThrow('invalid home list')
+      expect(() => adopter.adopt(written(...paths))).toThrow('invalid home list')
       expect(actual.existsSync(record(0))).toBe(false)
     })
 
@@ -463,14 +484,14 @@ describe('the adoption journal on Windows', () => {
   // Dell (2026-12-09). A read resolves them once, for all its checks; the next read resolves them again.
   it('resolves the Windows state roots once per journal read', () => {
     platform.windows = true
-    for (const home of ['C:\\one', 'C:\\two', 'C:\\three']) adopter.adopt(add(home))
+    for (const home of ['C:\\one', 'C:\\two', 'C:\\three']) adopter.adopt(written(home))
     expect(actual.existsSync(record(2))).toBe(true)
     const roots = windowsStateRoots(), resolutions = () => vi.mocked(fs.realpathSync.native).mock.calls
       .filter(([path]) => roots.includes(String(path))).length
     vi.mocked(fs.realpathSync.native).mockClear()
-    expect(readAdoptedHomes(file).homes).toEqual(add('C:\\one', 'C:\\two', 'C:\\three'))
+    expect(readAdoptedHomes(file).homes).toEqual(written('C:\\one', 'C:\\two', 'C:\\three'))
     expect(resolutions()).toBe(roots.length)
-    expect(readAdoptedHomes(file).homes).toEqual(add('C:\\one', 'C:\\two', 'C:\\three'))
+    expect(readAdoptedHomes(file).homes).toEqual(written('C:\\one', 'C:\\two', 'C:\\three'))
     expect(resolutions()).toBe(roots.length * 2)
   })
 

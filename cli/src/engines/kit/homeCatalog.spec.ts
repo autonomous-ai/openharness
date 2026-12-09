@@ -183,14 +183,19 @@ describe('fresh complete native home evidence', () => {
     await expect(repair.findResumedTranscript('codex', ID)).resolves.toBe(transcript(path('codex')))
   })
 
-  it.each(['directory', 'symlink', 'dangling parent', 'write permission'])('holds unsafe native file evidence: %s', kind => {
+  const unsafe = 'holds unsafe native file evidence: %s'
+  function holdsUnsafeEvidence(kind: 'directory' | 'symlink' | 'dangling parent' | 'write permission'): void {
     fs.mkdirSync(path('data'))
     if (kind === 'directory') fs.mkdirSync(catalog())
     else if (kind === 'symlink') { fs.writeFileSync(path('target'), '{}'); fs.symlinkSync(path('target'), catalog()) }
     else if (kind === 'dangling parent') { fs.rmdirSync(path('data')); fs.symlinkSync(path('missing'), path('data')) }
     else { write({}); fs.chmodSync(catalog(), 0o666) }
     expect(() => homes.nativeSessionRoots('codex')).toThrow(/catalog/)
-  })
+  }
+  it.each(['directory', 'symlink', 'dangling parent'] as const)(unsafe, holdsUnsafeEvidence)
+  // POSIX only: Windows trusts the catalog by where it is, not by its mode bits, as NTFS reports every file writable
+  // (#4919; 'the catalog on Windows' below).
+  it.skipIf(process.platform === 'win32').each(['write permission'] as const)(unsafe, holdsUnsafeEvidence)
 
   it.each(['inspect', 'open', 'read'])('holds %s errors and succeeds on the next fresh read', stage => {
     write({ codex: [path('a')] })
@@ -221,7 +226,8 @@ describe('fresh complete native home evidence', () => {
     expect(fs.closeSync).toHaveBeenCalledTimes(1)
   })
 
-  it.each(['append', 'rename', 'ancestor replacement'])('rejects a catalog changed by %s during its descriptor read', kind => {
+  const changed = 'rejects a catalog changed by %s during its descriptor read'
+  function rejectsChangedCatalog(kind: 'append' | 'rename' | 'ancestor replacement'): void {
     write({ codex: [path('a')] })
     vi.mocked(fs.readSync).mockImplementationOnce((fd, buffer, options) => {
       const count = actual.readSync(fd, buffer, options)
@@ -236,7 +242,11 @@ describe('fresh complete native home evidence', () => {
     })
     expect(() => readHomeCatalog(catalog())).toThrow('changed during its read')
     expect(fs.closeSync).toHaveBeenCalledTimes(1)
-  })
+  }
+  it.each(['append'] as const)(changed, rejectsChangedCatalog)
+  // POSIX only: Windows refuses to rename a file over one that is open, or to rename the folder of an open file (EPERM:
+  // windowsFiles.ts, handoffPublication.spec.ts), so the catalog cannot change these ways while its descriptor reads it.
+  it.skipIf(process.platform === 'win32').each(['rename', 'ancestor replacement'] as const)(changed, rejectsChangedCatalog)
 
   it('ties an opened descriptor to the inspected inode even when the pathname returns before fstat', () => {
     write({ codex: [path('a')] }); actual.writeFileSync(path('other'), '{}', { mode: 0o600 })
@@ -260,6 +270,8 @@ describe('fresh complete native home evidence', () => {
 // The data folder is path('data') and the profile path('home'): a data folder outside the profile, as
 // ADAPTER_DATA_DIR=D:\harness is (#4919).
 describe('the catalog on Windows', () => {
+  // The profile is path('home') on Windows too, where os.homedir() reads USERPROFILE, not HOME.
+  beforeEach(() => { vi.stubEnv('USERPROFILE', path('home')) })
   // The check's own words, whole: a Windows refusal names no path.
   const REFUSED = 'Conversation identity is held: the saved engine-home catalog has an unsafe owner, type or write permission.'
   /** What NTFS gives Node for the real file: no owner (uid 0) and every write bit, or [bits] (0o444 read-only). */
