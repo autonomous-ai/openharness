@@ -1474,7 +1474,8 @@ function availabilityScript(recipe: EngineInstallRecipe | undefined): string {
  * execFile, ended after 5 seconds by a timer of this module's own. execFile's `timeout` counts on Node's internal clock,
  * which no fake timer moves, so each spec of a hung probe waited the real 5 s and timed out on a loaded machine (#4961).
  * It ends the call as that timeout does: the output closed first, so a grandchild still holding it cannot keep the call
- * open, then SIGTERM, which the callback sees as `killed`.
+ * open, then SIGTERM; and the callback sees `killed`, as there, even when the shell had already exited and only what it
+ * left held the output.
  */
 function execFileWithin5s(
   file: string,
@@ -1482,11 +1483,15 @@ function execFileWithin5s(
   options: { maxBuffer?: number; windowsHide?: boolean },
   done: (error: ExecFileException | null, stdout: string, stderr: string) => void,
 ): void {
+  let timedOut = false
   const child = execFile(file, args, options, (error, stdout, stderr) => {
     clearTimeout(timer)
+    // execFile sets `killed` (false here) only on an error of the exit; others, a spawn's or maxBuffer's, have none.
+    if (timedOut && error?.killed === false) error.killed = true
     done(error, stdout, stderr)
   })
   const timer = setTimeout(() => {
+    timedOut = true
     child.stdout?.destroy()
     child.stderr?.destroy()
     child.kill()
