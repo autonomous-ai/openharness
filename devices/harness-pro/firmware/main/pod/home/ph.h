@@ -245,6 +245,9 @@ void ph_needs_agents_list(pod_out_frame_t *, const pod_nav_t *, pod_model_t *, u
 // The agents list's agents: pod_nav_list's for the top frame (a tab's members in pane order, or the app's ring as pod_app_agents gives
 // it) while it is an agents list, else 0.
 int ph_needs_agents_of(const pod_nav_t *, const pod_model_t *, const pod_agent_t *out[], int max);
+// Ms to the top list's next change: the 66 ms beat (POD_PH_ANIM_MS) while a row it shows works (its equaliser; Tabs' rows have none),
+// else 1000.
+uint32_t ph_needs_list_next_ms(const pod_nav_t *, const pod_model_t *, uint32_t now_ms);
 
 // ---- The notice toast (ph_toast.c) ----
 // The toast for unread entry `u` over whatever the frame holds (call it last, as the glue draws it): see the file's header. shown_ms: when it appeared; it

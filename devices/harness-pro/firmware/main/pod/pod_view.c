@@ -11,8 +11,29 @@ void pod_render(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uint32
     ph_render(f, nav, m, now_ms);
 }
 
+// The Needs mode's, for what ph_render draws there, in its order: listening, the card's Inbox page, then the calm scene or a Talk list.
+static uint32_t needs_next_ms(const pod_nav_t *nav, const pod_model_t *m, uint32_t now_ms)
+{
+    const pod_listen_t *v = &nav->listen;
+    if (v->on && v->checked) return 1000;   // the sent check holds still
+    if (v->on) return ph_talk_scene_next_ms(v->engine, v->name, v->sending, v->started_ms, now_ms);
+    if (nav->card.up) {
+        const uint32_t next = ph_needs_page_next_ms(nav, m, now_ms);
+        const ht_need_t *row = ht_needs_page(&m->needs);
+        if (nav->card.replying || !row) return next;   // the listening scene alone: no age on the glass
+        // The header's age, pod_fmt_age(age_s + (now - got_ms) / 1000), next turns at a whole minute of it.
+        const uint64_t age_ms = (uint64_t)row->age_s * 1000u + (uint32_t)(now_ms - row->got_ms);
+        const uint32_t minute = 60000u - (uint32_t)(age_ms % 60000u);
+        return minute < next ? minute : next;
+    }
+    const pod_view_t top = nav->depth ? nav->stack[nav->depth - 1].view : POD_V_CALM;
+    if (top == POD_V_TALK_LIST || top == POD_V_TABS_LIST || top == POD_V_AGENTS_LIST) return ph_needs_list_next_ms(nav, m, now_ms);
+    return ph_needs_calm_next_ms(nav, m, now_ms);
+}
+
 uint32_t pod_view_next_ms(const pod_nav_t *nav, const pod_model_t *m, uint32_t now_ms)
 {
+    if (m->mode == POD_MODE_NEEDS) return needs_next_ms(nav, m, now_ms);
     if (nav->card.up) return ph_need_next_ms(nav, m, now_ms);   // the card screen is what the glass shows
     const pod_frame_t *top = nav->depth ? &nav->stack[nav->depth - 1] : NULL;
     switch (top ? top->view : POD_V_TABS) {

@@ -19,8 +19,9 @@ enum {
     BACK_X = 28, BACK_Y = 24, BACK = 60,
     // a list card's row: v7's .li, 24 px in on the left, 30 on the right, 22 between its parts; the rule between rows from 108 px in
     LIST_X = 32, LIST_W = 656, LIST_R = 34, PAD_L = 24, PAD_R = 30, GAP = 22, SEP_IN = 108, SEP_H = 2,
-    // a section label (v7's .sec: 24 px at line-height 1.45) and the 14 px under it, and the 28 px before a second section
-    LABEL_X = 48, LABEL_H = 35, LABEL_GAP = 14, SECTION_GAP = 28, END_PAD = 40,
+    // a section label (v7's .sec: 24 px at line-height 1.45) and the 14 px under it, the two a section's head over its card, and the
+    // 28 px before a second section
+    LABEL_X = 48, LABEL_H = 35, LABEL_GAP = 14, HEAD = LABEL_H + LABEL_GAP, SECTION_GAP = 28, END_PAD = 40,
     // where each list's window begins, and Tabs' card under its label (v7 places both)
     TALK_Y = 100, TABS_Y = 110, TABS_CARD = 42, AGENTS_Y = 106,
     // Talk's and Tabs' rows, then an agents list's; the name and second line centred so v7's two lines (1.45) sit in the middle
@@ -59,6 +60,19 @@ static list_t window(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t
 }
 static int at(const list_t *l, int y) { return l->top + y - l->shift; }   // content y -> the glass
 static bool shown(const list_t *l, int y, int h) { return at(l, y) < GLASS && at(l, y) + h > l->top; }
+
+// Talk's list: Recents (once a recents frame has rows) from its top, then Apps (apps_at), each its label over its card.
+static int recents_of(const pod_model_t *m) { return m->talked_known ? m->talked_count : 0; }
+static int apps_at(const pod_model_t *m) { return recents_of(m) ? HEAD + recents_of(m) * ROW + SECTION_GAP : 0; }
+static list_t talk_window(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t *m, uint32_t now_ms)
+{
+    const int end = m->app_count ? apps_at(m) + HEAD + m->app_count * ROW : recents_of(m) ? HEAD + recents_of(m) * ROW : 0;
+    return window(f, nav, m, TALK_Y, end + END_PAD, ROW, now_ms);
+}
+static list_t agents_window(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t *m, int n, uint32_t now_ms)
+{
+    return window(f, nav, m, AGENTS_Y, n * AROW + END_PAD, AROW, now_ms);
+}
 
 // A hit over a row of the window, cut to it.
 static void row_hit(const list_t *l, int y, int h, pod_action_t a, int arg, const char *id)
@@ -226,16 +240,14 @@ void ph_needs_talk_list(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m
 {
     ht_scene_t *s = f->scene;
     s->background = C(BG);
-    const int recents = m->talked_known ? m->talked_count : 0, head = LABEL_H + LABEL_GAP;
-    const int apps_y = recents ? head + recents * ROW + SECTION_GAP : 0;
-    const int end = m->app_count ? apps_y + head + m->app_count * ROW : recents ? head + recents * ROW : 0;
-    const list_t l = window(f, nav, m, TALK_Y, end + END_PAD, ROW, now_ms);
+    const int recents = recents_of(m), apps_y = apps_at(m);
+    const list_t l = talk_window(f, nav, m, now_ms);
     if (recents) {
         label(&l, 0, "Recents");
-        card(&l, head, recents, ROW);
+        card(&l, HEAD, recents, ROW);
         for (int i = 0; i < recents; i++) {
             const pod_talked_t *r = &m->talked[i];
-            const int y = head + i * ROW;
+            const int y = HEAD + i * ROW;
             if (!shown(&l, y, ROW)) continue;
             const int top = at(&l, y), right = LIST_X + LIST_W - PAD_R - MIC_W - GAP, x = LIST_X + PAD_L + PET + GAP;
             avatar(s, LIST_X + PAD_L, top + (ROW - PET) / 2, PET, r->engine, false);
@@ -248,10 +260,10 @@ void ph_needs_talk_list(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m
     }
     if (m->app_count) {
         label(&l, apps_y, "Apps");
-        card(&l, apps_y + head, m->app_count, ROW);
+        card(&l, apps_y + HEAD, m->app_count, ROW);
         for (int i = 0; i < m->app_count; i++) {
             const pod_app_t *a = &m->apps[i];
-            const int y = apps_y + head + i * ROW;
+            const int y = apps_y + HEAD + i * ROW;
             if (!shown(&l, y, ROW)) continue;
             const int top = at(&l, y), cy = top + ROW / 2;
             const pod_app_style_t *style = pod_app_style(a->id);
@@ -308,7 +320,7 @@ void ph_needs_agents_list(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t 
     s->background = C(BG);
     const pod_agent_t *list[POD_AGENTS_MAX];
     const int n = ph_needs_agents_of(nav, m, list, POD_AGENTS_MAX);
-    const list_t l = window(f, nav, m, AGENTS_Y, n * AROW + END_PAD, AROW, now_ms);
+    const list_t l = agents_window(f, nav, m, n, now_ms);
     card(&l, 0, n, AROW);
     for (int i = 0; i < n; i++) {
         const pod_agent_t *a = list[i];
@@ -336,4 +348,20 @@ void ph_needs_agents_list(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t 
         header(&l, true, m->tabs[top->tab].name, NULL, c);
     }
     drag(&l);
+}
+
+uint32_t ph_needs_list_next_ms(const pod_nav_t *nav, const pod_model_t *m, uint32_t now_ms)
+{
+    const pod_view_t v = nav->depth ? nav->stack[nav->depth - 1].view : POD_V_CALM;
+    bool moves = false;   // a working row on the glass: its equaliser steps
+    if (v == POD_V_TALK_LIST) {
+        const list_t l = talk_window(NULL, nav, m, now_ms);
+        for (int i = 0; i < recents_of(m) && !moves; i++) moves = m->talked[i].state == POD_TALKED_WORKING && shown(&l, HEAD + i * ROW, ROW);
+    } else if (v == POD_V_AGENTS_LIST) {
+        const pod_agent_t *list[POD_AGENTS_MAX];
+        const int n = ph_needs_agents_of(nav, m, list, POD_AGENTS_MAX);
+        const list_t l = agents_window(NULL, nav, m, n, now_ms);
+        for (int i = 0; i < n && !moves; i++) moves = pod_model_eff(m, list[i]) == POD_WORKING && shown(&l, i * AROW, AROW);
+    }
+    return moves ? POD_PH_ANIM_MS : 1000;
 }
