@@ -2,12 +2,12 @@
  * `harness send --file` on one account (docs/plans/2026-12-09-send-file-design.md), on real daemons: two machines of one
  * account linked over the fake relay (harness/fleet.ts), Agent Messages on, one tab with lead and other on A and builder
  * on B. The lead's pane runs the CLI with a file from A's temporary folder; the recipient's hook gives its model the
- * message, whose last line names the received copy, byte-identical, under the recipient machine's home. A file outside
- * the temporary folder is refused before anything is sent.
+ * message, whose last line names the received copy, byte-identical, under the recipient machine's home. A file the
+ * temporary folder holds under a second name (a hard link) is refused before anything is sent.
  */
 import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { linkSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join, sep } from 'node:path'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFailed } from 'vitest'
 import { LocalClient, type Frame } from './harness/client.js'
@@ -141,13 +141,21 @@ describe('harness send --file on one account, end to end', () => {
     await sendTo(other, 'other', 'a')
   })
 
-  it('refuses a file outside the temporary folder, and sends nothing', async () => {
-    const path = join(fleet.a.daemon.projectsDir, 'build.bin')
-    writeFileSync(path, randomBytes(1024))
-    const before = (await history(onA)).length
-    const sent = await send(['builder', 'the build', '--file', path])
-    expect(sent.code, JSON.stringify(sent)).toBe(1)
-    expect(sent.err).toContain(`Copy the file to the temporary folder (${fleet.a.daemon.env.TMPDIR}) first; ${path} is not in it.`)
-    expect((await history(onA)).length).toBe(before)
+  // A hard link, not a file outside the folder: the isolated root is itself in the temporary folder, and /tmp always
+  // counts as one, so on Linux with TMPDIR unset (linux-e2e) every file the test can write is inside it.
+  it('refuses a file the temporary folder holds under a second name, and sends nothing', async () => {
+    const file = tmpFile()
+    const path = join(dirname(file.path), 'build2.bin')
+    linkSync(file.path, path)
+    try {
+      const before = (await history(onA)).length
+      const sent = await send(['builder', 'the build', '--file', path])
+      expect(sent.code, JSON.stringify(sent)).toBe(1)
+      expect(sent.err).toContain(`Copy the file to the temporary folder (${fleet.a.daemon.env.TMPDIR}) first; ${path} is not in it.`)
+      expect((await history(onA)).length).toBe(before)
+    } finally {
+      // build.bin is one name again, for a test that sends it after this one.
+      unlinkSync(path)
+    }
   })
 })
