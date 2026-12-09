@@ -5,7 +5,7 @@ import type { Stats } from 'node:fs'
 import { readlink, stat } from 'node:fs/promises'
 import { basename, isAbsolute, join, sep } from 'node:path'
 import { promisify } from 'node:util'
-import { identityEntries, identityFile, identityScanBudget, IdentityReadUnavailable } from './identityScan.js'
+import { identityEntries, identityFile, identityScanBudget, IdentityReadUnavailable, sameListing } from './identityScan.js'
 
 export type TranscriptLocation = { id: RegExp; root: string } & (
   | { kind: 'direct'; file: readonly string[] }
@@ -38,14 +38,16 @@ async function verifyWorkspace(proof: WorkspaceProof): Promise<void> {
   const current = await identityFile(proof.path).catch(() => { throw new IdentityReadUnavailable('a workspace sidecar became unavailable during lookup') })
   if (digest(current) !== proof.digest) throw new IdentityReadUnavailable('a workspace sidecar changed during lookup')
 }
-// Evidence belongs to this one listing, not a cache reused by later polls.
-const groupProofs = new WeakMap<readonly string[], { root: string; signature: string | null }>()
+// Evidence belongs to this one listing, not a cache reused by later polls. A root's signature cannot show a child
+// added in the same Windows clock tick (#4924), so the proof keeps every name the root listed, to list it again.
+const groupProofs = new WeakMap<readonly string[], { root: string; signature: string | null; names: readonly string[] }>()
 
 /** A complete bounded listing. An unreadable directory is not an empty store. */
 export async function transcriptGroups(home: string, rule: TranscriptLocation): Promise<string[]> {
-  const root = join(home, rule.root), groups: string[] = []
+  const root = join(home, rule.root), groups: string[] = [], names: string[] = []
   const before = signature(await inspect(root))
   for await (const entry of identityEntries(root, identityScanBudget())) {
+    names.push(entry.name)
     if (entry.isDirectory()) groups.push(entry.name)
     else if (entry.isSymbolicLink()) {
       const info = await inspect(join(root, entry.name))
@@ -53,8 +55,10 @@ export async function transcriptGroups(home: string, rule: TranscriptLocation): 
       if (info.isDirectory()) groups.push(entry.name)
     }
   }
-  if (signature(await inspect(root)) !== before) throw new IdentityReadUnavailable('the native directory list changed during lookup')
-  groupProofs.set(groups, { root, signature: before })
+  if (signature(await inspect(root)) !== before || !await sameListing(root, names)) {
+    throw new IdentityReadUnavailable('the native directory list changed during lookup')
+  }
+  groupProofs.set(groups, { root, signature: before, names })
   return groups
 }
 
@@ -125,7 +129,9 @@ export async function locateTranscript(rule: TranscriptLocation, home: string, i
   for (const sidecar of sidecars) {
     if (sidecar !== selected?.workspace) await verifyWorkspace(sidecar)
   }
-  if (signature(await inspect(root)) !== proof.signature) throw new IdentityReadUnavailable('the native directory list changed during lookup')
+  if (signature(await inspect(root)) !== proof.signature || !await sameListing(root, proof.names)) {
+    throw new IdentityReadUnavailable('the native directory list changed during lookup')
+  }
   if (!selected) return null
   // Appending conversation records does not change the identity of its file.
   if (fileIdentity(await fileInfo(selected.path)) !== fileIdentity(selected.info)) {
@@ -146,10 +152,11 @@ export async function locateProcessSession(rule: ProcessSessionLocation, home: s
   const root = join(home, rule.root)
   if (rule.kind === 'newest-lock') {
     const before = signature(await inspect(root))
-    const claims: { path: string; id: string; info: Stats | null }[] = []
+    const claims: { path: string; id: string; info: Stats | null }[] = [], names: string[] = []
     let best: typeof claims[number] | null = null
     let tied = false
     for await (const entry of identityEntries(root, identityScanBudget())) {
+      names.push(entry.name)
       if (!rule.id.test(entry.name)) continue
       if (entry.isSymbolicLink()) throw new IdentityReadUnavailable('a native session directory is a symbolic link')
       if (!entry.isDirectory()) continue
@@ -167,7 +174,10 @@ export async function locateProcessSession(rule: ProcessSessionLocation, home: s
         throw new IdentityReadUnavailable('a process lock changed during lookup')
       }
     }
-    if (signature(await inspect(root)) !== before) throw new IdentityReadUnavailable('the native session directories changed during lookup')
+    // The root's signature misses a session folder added in its clock tick (#4924), so the root is listed again.
+    if (signature(await inspect(root)) !== before || !await sameListing(root, names)) {
+      throw new IdentityReadUnavailable('the native session directories changed during lookup')
+    }
     if (best && signature(await fileInfo(best.path)) !== signature(best.info)) {
       throw new IdentityReadUnavailable('a process lock changed during lookup')
     }
