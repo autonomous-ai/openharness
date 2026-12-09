@@ -1,11 +1,12 @@
 /** Filesystem evidence for binding, declared by each engine and available before optional readers load. */
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import type { Stats } from 'node:fs'
+import type { BigIntStats } from 'node:fs'
 import { readlink, stat } from 'node:fs/promises'
 import { basename, isAbsolute, join, sep } from 'node:path'
 import { promisify } from 'node:util'
-import { identityEntries, identityFile, identityScanBudget, IdentityReadUnavailable, listingHeld } from './identityScan.js'
+import { identityEntries, identityFile, identityScanBudget, IdentityReadUnavailable, listingHeld, mtimeMsUp } from './identityScan.js'
+import { nativeFileKey } from './nativePaths.js'
 
 export type TranscriptLocation = { id: RegExp; root: string } & (
   | { kind: 'direct'; file: readonly string[] }
@@ -18,22 +19,23 @@ export type ProcessSessionLocation = { id: RegExp; root: string; suffix: string 
   | { kind: 'open-lock'; timeoutMs: number }
 )
 
-async function inspect(path: string): Promise<Stats | null> {
-  try { return await stat(path) }
+// A bigint stat: NTFS ids above 2^53 round as Numbers, so two files would read as one (#5007).
+async function inspect(path: string): Promise<BigIntStats | null> {
+  try { return await stat(path, { bigint: true }) }
   catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
     throw new IdentityReadUnavailable('a native location could not be inspected')
   }
 }
-async function fileInfo(path: string): Promise<Stats | null> {
+async function fileInfo(path: string): Promise<BigIntStats | null> {
   const info = await inspect(path)
   if (info && !info.isFile()) throw new IdentityReadUnavailable('a native identity location is not a regular file')
   return info
 }
-const signature = (info: Stats | null) => info && `${info.dev}:${info.ino}:${info.size}:${info.mtimeMs}:${info.ctimeMs}`
-const fileIdentity = (info: Stats | null) => info && `${info.dev}:${info.ino}`
+const signature = (info: BigIntStats | null) => info && `${nativeFileKey(info)}:${info.size}:${info.mtimeNs}:${info.ctimeNs}`
+const fileIdentity = (info: BigIntStats | null) => info && nativeFileKey(info)
 // A root the stamp saw missing has no time, so it is always listed again: a missing folder lists as empty.
-const stampTime = (info: Stats | null) => info?.mtimeMs ?? null
+const stampTime = (info: BigIntStats | null) => info ? mtimeMsUp(info) : null
 const digest = (text: string) => createHash('sha256').update(text).digest('hex')
 type WorkspaceProof = { path: string; digest: string }
 async function verifyWorkspace(proof: WorkspaceProof): Promise<void> {
@@ -93,10 +95,10 @@ export async function locateTranscript(rule: TranscriptLocation, home: string, i
   const shared = options.groups && groupProofs.get(options.groups)
   const groups = shared?.root === root ? options.groups! : await transcriptGroups(home, rule)
   const proof = groupProofs.get(groups)!
-  const files: { path: string; info: Stats | null }[] = []
+  const files: { path: string; info: BigIntStats | null }[] = []
   // Keep fixed-size digests, not up to 64 KiB of retained text for every project.
   const sidecars: WorkspaceProof[] = []
-  let selected: { path: string; info: Stats; workspace?: WorkspaceProof } | null = null
+  let selected: { path: string; info: BigIntStats; workspace?: WorkspaceProof } | null = null
   for (const group of groups) {
     const directory = join(root, group)
     const path = rule.kind === 'projects'
@@ -121,7 +123,7 @@ export async function locateTranscript(rule: TranscriptLocation, home: string, i
     }
     // Only an existing candidate pays for the registry's synchronous realpath validation.
     if (options.valid && !options.valid(path)) continue
-    if (selected && (selected.info.dev !== info.dev || selected.info.ino !== info.ino)) {
+    if (selected && nativeFileKey(selected.info) !== nativeFileKey(info)) {
       throw new IdentityReadUnavailable('more than one transcript matches the conversation')
     }
     selected ??= { path, info, workspace }
@@ -160,7 +162,7 @@ export async function locateProcessSession(rule: ProcessSessionLocation, home: s
   const root = join(home, rule.root)
   if (rule.kind === 'newest-lock') {
     const stampedAt = Date.now(), first = await inspect(root), before = signature(first)
-    const claims: { path: string; id: string; info: Stats | null }[] = [], names: string[] = []
+    const claims: { path: string; id: string; info: BigIntStats | null }[] = [], names: string[] = []
     let best: typeof claims[number] | null = null
     let tied = false
     for await (const entry of identityEntries(root, identityScanBudget())) {
@@ -172,8 +174,9 @@ export async function locateProcessSession(rule: ProcessSessionLocation, home: s
       const claim = { path, id: entry.name, info: await fileInfo(path) }
       claims.push(claim)
       if (!claim.info) continue
-      if (!best || claim.info.mtimeMs > best.info!.mtimeMs) { best = claim; tied = false }
-      else if (claim.info.mtimeMs === best.info!.mtimeMs) tied = true
+      // In nanoseconds: a bigint stat's mtimeMs is whole milliseconds, so two locks 1 µs apart would read as tied.
+      if (!best || claim.info.mtimeNs > best.info!.mtimeNs) { best = claim; tied = false }
+      else if (claim.info.mtimeNs === best.info!.mtimeNs) tied = true
     }
     if (tied) throw new IdentityReadUnavailable('the newest process lock is ambiguous')
     // A current claim is checked last so no later native await can make its answer stale.
