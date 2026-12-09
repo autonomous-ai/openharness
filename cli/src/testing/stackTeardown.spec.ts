@@ -4,35 +4,40 @@
  * `viewer.mjs` running under launchd, as the daemon starts it detached, in a group of its own.
  */
 import { spawn, type ChildProcess } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readdirSync, renameSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, renameSync } from 'node:fs'
+import { createServer, type Server } from 'node:net'
+import { once } from 'node:events'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { teardownStack } from '../../scripts/lib/stackTeardown.js'
+import { answers, recordFixture, teardownStack } from '../../scripts/lib/stackTeardown.js'
 import { removeRoot } from './removeRoot.js'
 
 const options = { graceMs: 200, settleMs: 500 }
 const keepAlive = 'setInterval(() => {}, 1000)'
-// A fixture as the script writes one: it records its own pid under the run's root as it starts.
-const viewer = `require('node:fs').writeFileSync(require('node:path').join(process.argv[1], 'viewer-' + process.pid), ''); ${keepAlive}`
+// A fixture as the script writes one: it records itself under the run's root as it starts.
+const viewer = (pids: string) => `${recordFixture(pids, 'viewer')}; ${keepAlive}`
 // A daemon as the script starts one, in a group of its own and ignoring SIGTERM, that starts the viewer detached, in a
 // group of the viewer's own, as the daemon does.
-const daemon = `process.on('SIGTERM', () => {})
-require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(viewer)}, process.argv[1]], { detached: true, stdio: 'ignore' }).unref()
+const daemon = (pids: string) => `process.on('SIGTERM', () => {})
+require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(viewer(pids))}], { detached: true, stdio: 'ignore' }).unref()
 ${keepAlive}`
 
-/** Every pid this spec started, the viewers included: ended after each case, by its own pid. */
-const started: number[] = []
+/** This spec's own processes, ended after each case: its children while node has not reaped them, so their pids are
+ *  still theirs, and its viewers while their records answer, so a pid that ended is never signalled. */
+const started: ChildProcess[] = []
+const viewers: Array<{ pid: number; record: string }> = []
+const servers: Server[] = []
 const roots: string[] = []
 
 function alive(pid: number): boolean {
   try { process.kill(pid, 0); return true } catch { return false }
 }
 
-async function until<T>(read: () => T | undefined, ms = 5_000): Promise<T> {
+async function until<T>(read: () => T | undefined | Promise<T | undefined>, ms = 5_000): Promise<T> {
   const end = Date.now() + ms
   for (;;) {
-    const value = read()
+    const value = await read()
     if (value !== undefined) return value
     if (Date.now() > end) throw new Error('timed out')
     await new Promise(resolve => setTimeout(resolve, 25))
@@ -48,15 +53,20 @@ function pidsDir(): string {
 }
 
 async function startDaemon(pids: string): Promise<{ child: ChildProcess; viewerPid: number }> {
-  const child = spawn(process.execPath, ['-e', daemon, pids], { detached: true, stdio: 'ignore' })
-  started.push(child.pid!)
-  const viewerPid = await until(() => readdirSync(pids).map(name => /^viewer-(\d+)$/.exec(name)).find(Boolean)?.[1])
-  started.push(Number(viewerPid))
-  return { child, viewerPid: Number(viewerPid) }
+  const child = spawn(process.execPath, ['-e', daemon(pids)], { detached: true, stdio: 'ignore' })
+  started.push(child)
+  const viewerPid = Number(await until(() => readdirSync(pids).map(name => /^viewer-(\d+)$/.exec(name)).find(Boolean)?.[1]))
+  const record = join(pids, `viewer-${viewerPid}`)
+  viewers.push({ pid: viewerPid, record })
+  // The socket is bound a moment before it listens.
+  await until(async () => await answers(record) || undefined)
+  return { child, viewerPid }
 }
 
 afterEach(async () => {
-  for (const pid of started.splice(0)) try { process.kill(pid, 'SIGKILL') } catch { /* already ended */ }
+  for (const child of started.splice(0)) if (child.exitCode == null && child.signalCode == null) child.kill('SIGKILL')
+  for (const { pid, record } of viewers.splice(0)) if (await answers(record)) try { process.kill(pid, 'SIGKILL') } catch { /* already ended */ }
+  for (const server of servers.splice(0)) server.close()
   for (const root of roots.splice(0)) await removeRoot(root)
 })
 
@@ -85,22 +95,21 @@ describe.skipIf(process.platform === 'win32')('teardownStack', () => {
     await until(() => alive(viewerPid) ? undefined : true)
     // Its pid then taken by a process the run never started: one of this spec's own, so a wrong signal ends nothing else.
     const other = spawn('/bin/sleep', ['30'], { stdio: 'ignore' })
-    started.push(other.pid!)
+    started.push(other)
     renameSync(join(pids, `viewer-${viewerPid}`), join(pids, `viewer-${other.pid}`))
     await expect(teardownStack([child], pids, options)).resolves.toBeUndefined()
     expect(other.signalCode).toBeNull()
     expect(alive(other.pid!)).toBe(true)
   })
 
-  it('names a recorded pid still there after its SIGKILL', async () => {
+  it('names a recorded fixture still answering after its SIGKILL', async () => {
     const pids = pidsDir()
-    // A zombie: its parent, the shell `exec`ed into sleep, never reaps it, so no signal ends it while that parent lives.
-    const parent = spawn('/bin/sh', ['-c', 'sleep 0 & echo $!; exec sleep 30'], { stdio: ['ignore', 'pipe', 'ignore'] })
-    started.push(parent.pid!)
-    let out = ''
-    parent.stdout!.on('data', chunk => { out += chunk })
-    const zombie = Number(await until(() => /^(\d+)\n/.exec(out)?.[1]))
-    writeFileSync(join(pids, `codex-${zombie}`), '')
-    await expect(teardownStack([], pids, options)).rejects.toThrow(`pid ${zombie} (codex-${zombie})`)
+    // A record no signal to its pid closes: this spec listens on it itself, under the pid of a sleep of its own.
+    const sleeper = spawn('/bin/sleep', ['30'], { stdio: 'ignore' })
+    started.push(sleeper)
+    const record = createServer(socket => socket.destroy()).listen(join(pids, `codex-${sleeper.pid}`))
+    servers.push(record)
+    await once(record, 'listening')
+    await expect(teardownStack([], pids, options)).rejects.toThrow(`pid ${sleeper.pid} (codex-${sleeper.pid})`)
   })
 })

@@ -20,7 +20,7 @@ import { decodeTerminalLocal, encodeTerminalLocal, TerminalBinaryKind, type Term
 import { readDaemonRecord } from '../src/lib/daemonRecord.js'
 import { backendListeningPortIn } from '../src/testing/backendListeningPort.js'
 import { localDaemonFetch, notYet, openLocalDaemonWs } from '../src/testing/localDaemon.js'
-import { teardownStack } from './lib/stackTeardown.js'
+import { recordFixture, teardownStack } from './lib/stackTeardown.js'
 
 if (!process.env.HARNESS_SHARE_E2E_SERVICES) throw new Error('Set HARNESS_SHARE_E2E_SERVICES to disposable service URLs.')
 const exec = promisify(execFile), repo = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
@@ -30,8 +30,8 @@ const loader = fileURLToPath(import.meta.resolve('tsx'))
 // Short: each daemon's socket lies under it (`<root>/owner/data/daemon-<port>.sock`, 91 bytes under macOS's
 // `os.tmpdir()`), and a socket path has room for 96. The preload's guard names the same prefix.
 const root = await mkdtemp(join(tmpdir(), 'hshare-'))
-// Each fixture the daemons start records its pid here as it starts, `<name>-<pid>`: the teardown ends them, as a daemon
-// starts the viewer detached, out of reach of its own group's stop (#5011).
+// Each fixture the daemons start records itself here as it starts, a socket named `<name>-<pid>`: the teardown ends
+// those still answering, as a daemon starts the viewer detached, out of reach of its own group's stop (#5011).
 const pids = join(root, 'pids')
 await mkdir(pids)
 const services = JSON.parse(await readFile(process.env.HARNESS_SHARE_E2E_SERVICES, 'utf8'))
@@ -195,7 +195,7 @@ try {
     && fetch(`http://127.0.0.1:${backendPort}/api/ready`, { signal: AbortSignal.timeout(5_000) }).then(r => r.ok).catch(() => false))
   backendUrl = `http://127.0.0.1:${backendPort}`
   const engine = join(root, 'codex')
-  await writeFile(engine, `#!${process.execPath}\nif (process.argv.includes('--version')) { console.log('codex-cli 1.0.0'); process.exit(0) }\nif (process.argv.includes('status')) process.exit(0) // its sign-in status, which nothing of Harness's ends (lib/engineAccount.ts)\nif (process.argv.includes('--help')) { console.log('--approve-for-me --dangerously-bypass-approvals-and-sandbox --ask-for-approval'); process.exit(0) }\nconst { appendFileSync, writeFileSync } = require('node:fs'); writeFileSync(${JSON.stringify(join(pids, 'codex-'))} + process.pid, ''); process.title = 'codex'; process.stdin.setRawMode?.(true); console.log('SHARING_READY'); process.stdin.on('data', x => { appendFileSync(${JSON.stringify(join(root, 'fixture-input.bin'))}, x); process.stdout.write('ECHO:' + x + '\\r\\n'); }); setInterval(() => {}, 1000);\n// Asked for its rate limits, which nothing of Harness's ends (lib/codexRateLimits.ts).\nprocess.stdin.on('end', () => process.exit(0));\n`, { mode: 0o700 })
+  await writeFile(engine, `#!${process.execPath}\nif (process.argv.includes('--version')) { console.log('codex-cli 1.0.0'); process.exit(0) }\nif (process.argv.includes('status')) process.exit(0) // its sign-in status, which nothing of Harness's ends (lib/engineAccount.ts)\nif (process.argv.includes('--help')) { console.log('--approve-for-me --dangerously-bypass-approvals-and-sandbox --ask-for-approval'); process.exit(0) }\nconst { appendFileSync } = require('node:fs'); ${recordFixture(pids, 'codex')}; process.title = 'codex'; process.stdin.setRawMode?.(true); console.log('SHARING_READY'); process.stdin.on('data', x => { appendFileSync(${JSON.stringify(join(root, 'fixture-input.bin'))}, x); process.stdout.write('ECHO:' + x + '\\r\\n'); }); setInterval(() => {}, 1000);\n// Asked for its rate limits, which nothing of Harness's ends (lib/codexRateLimits.ts).\nprocess.stdin.on('end', () => process.exit(0));\n`, { mode: 0o700 })
   const fixture = join(root, 'harness-source')
   await mkdir(join(fixture, 'template'), { recursive: true })
   await writeFile(join(fixture, 'harness.json'), JSON.stringify({ spec: 1, id: 'fixture/sharing', name: 'Sharing demo', engine: 'codex',
@@ -204,7 +204,7 @@ try {
   await writeFile(join(fixture, 'AGENTS.md'), 'Share harness test fixture.\n')
   await writeFile(join(fixture, 'template/result.txt'), 'Sharing demo')
   const viewerPage = `<html><body style="margin:0;background:#152238;color:white;font:40px sans-serif"><h1 style="position:absolute;left:20px;top:20px;margin:0;font-size:36px">Live harness</h1><button style="position:absolute;left:20px;top:100px;width:200px;height:56px;font-size:24px" onclick="fetch('/event?click=1')">Click me</button><input aria-label="Viewer text" style="position:absolute;left:20px;top:180px;width:400px;height:56px;font-size:24px" oninput="fetch('/event?text='+encodeURIComponent(this.value))"><p id="clock" style="position:absolute;left:20px;top:250px"></p><script>setInterval(() => document.getElementById('clock').textContent=Date.now(), 200)</script></body></html>`
-  await writeFile(join(fixture, 'viewer.mjs'), `#!${process.execPath}\nimport { createServer } from 'node:http';\nimport { appendFileSync, writeFileSync } from 'node:fs';\nwriteFileSync(${JSON.stringify(join(pids, 'viewer-'))} + process.pid, '');\ncreateServer((req, res) => { if (req.url.startsWith('/event?')) { appendFileSync(${JSON.stringify(join(root, 'viewer-events.log'))}, req.url + '\\n'); res.end('ok'); return; } res.setHeader('Content-Type', 'text/html'); res.end(${JSON.stringify(viewerPage)}); }).listen(Number(process.env.HARNESS_VIEWER_PORT), '127.0.0.1');\n`, { mode: 0o700 })
+  await writeFile(join(fixture, 'viewer.mjs'), `#!${process.execPath}\nimport { createServer } from 'node:http';\nimport { appendFileSync } from 'node:fs';\n${recordFixture(pids, 'viewer')}\ncreateServer((req, res) => { if (req.url.startsWith('/event?')) { appendFileSync(${JSON.stringify(join(root, 'viewer-events.log'))}, req.url + '\\n'); res.end('ok'); return; } res.setHeader('Content-Type', 'text/html'); res.end(${JSON.stringify(viewerPage)}); }).listen(Number(process.env.HARNESS_VIEWER_PORT), '127.0.0.1');\n`, { mode: 0o700 })
   const machines: Array<{ machineId: string; port: number; data: string; configuredPort: number; env: NodeJS.ProcessEnv; child: ChildProcess; socket: string; workspace: string }> = []
   for (const account of accounts.slice(0, 3)) {
     const folder = join(root, account.name), data = join(folder, 'data'), auth = join(folder, 'auth'), workspace = join(folder, 'project')
