@@ -3194,6 +3194,46 @@ static void needs_pages_checks(void) {
     reset();
     puts("needs: the pages, past the last into the news and back PASS");
 }
+// The doors to the Notices list are shut (#4940): none of them leads anywhere but a Needs you row, and notices still
+// arrive and are kept.
+static void doors_closed_checks(void) {
+    static const cable_notif_t news[2]={{.agent_id="b",.name="Site",.summary="The site is up."},
+        {.agent_id="c",.name="Docs",.summary="The docs are up."}};
+    // Controls has no Inbox row, whatever the daemon supports.
+    for(int features=0;features<2;features++) {
+        reset(); host_features=features ? 31 : 0;
+        for(int i=0;settings_item(i,NULL);i++) assert(strcmp(settings_item(i,NULL),"Inbox"));
+        view(SETTINGS); for(s.offset=0;s.offset<settings_count();s.offset++) { scene_take(); assert(hit_index(A_INBOX)<0); }
+    }
+    // Notices and no row: the pull from the face stays on it, and a tap at the bottom is the face's own voice.
+    reset(); ui_notif_replace(news,2); scene_take(); pull(1000); assert(s.view==HOME && s.notice_count==2);
+    reset(); ui_notif_replace(news,2); s.notice[0].question=true; scene_take(); tap(1000,233,420);
+    assert(s.view==VOICE && starts==1 && !desktop_opens);
+    // The pill's action with no row, from the face or another view: nothing moves, the notices stay.
+    static const int views[]={HOME,AGENT,SETTINGS};
+    for(unsigned k=0;k<sizeof views/sizeof views[0];k++) {
+        reset(); ui_notif_replace(news,2); view(views[k]); scene_take();
+        dispatch((action_t){.kind=A_INBOX}); scene_take();
+        assert(s.view==views[k] && s.notice_count==2 && !starts && !desktop_opens);
+        ui_notif_open(); assert(s.view==views[k]);
+    }
+    // The last Needs you row with news behind it: a swipe left, and a tap on the right, stay on it; no arrow points on.
+    for(int arrow=0;arrow<2;arrow++) {
+        needs_up("ab",false); ui_notif_replace(news,2); scene_take();
+        needs_drag(11000,290,233,180,233); assert(needs_page_is("b") && !drawn("\xe2\x80\xba"));
+        if(arrow) { needs_touch(12000,436,233); for(uint32_t i=1;i<9;i++) { needs_tick(12075+i*30); scene_take(); } }
+        else needs_drag(12000,290,233,180,233);
+        assert(needs_page_is("b") && needs.index==needs.count-1 && !s.needs_news && s.notice_count==2);
+        assert(!queued && !desktop_opens && !starts);
+    }
+    // Review Focus 1: the row goes under a finger already on the pill; the lift opens nothing.
+    reset(); ui_notif_replace(news,2); pill_rows(1); scene_take(); assert(pill_says("1"));
+    habitat_touch(true,233,410,1000); ui_needs_forget(); scene_take(); assert(!pill_count());
+    habitat_touch(false,233,410,1075); scene_take();
+    assert(s.view==HOME && !starts && !recording && !desktop_opens && s.notice_count==2);
+    reset();
+    puts("needs: the doors to the Notices list are shut, Controls' row, the pull, the swipe past the last row, the pill's tap with no row PASS");
+}
 // A pane question is one page, its needs row's: the inbox leaves the question row of an agent that has one out, of its
 // pages, its count and its arrows, and gives it back when the needs row goes. Every other row stays.
 static const cable_notif_t one_page_news[4]={{.agent_id="a",.name="Build",.summary="The build passed."},
@@ -4976,6 +5016,7 @@ int main(int argc, char **argv) {
     needs_face_checks(argc>1 ? argv[1] : NULL);
     needs_newest_open_checks();
     needs_door_checks();
+    doors_closed_checks();
     needs_page_checks(argc>1 ? argv[1] : NULL);
     needs_timing();
     inbox_full_checks();
