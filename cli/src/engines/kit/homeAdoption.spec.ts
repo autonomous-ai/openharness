@@ -313,6 +313,31 @@ describe('durable monotone home adoption', () => {
     expect(redirected).toBe(true)
   })
 
+  // The redirect starts after a folder's first lookup and holds over its listings and the lookup of the slot after them,
+  // then ends: right after that lookup (the 128-slot probe saw the second hidden record then), or just before the stamp.
+  it.each(['the lookup of its next numbered slot', 'its stamp'] as const)
+    ('holds an ancestor redirected from a folder\'s first lookup until %s, hiding two records', until => {
+      adopter.adopt(add('/saved'))
+      const old = join(root, 'old-data'), current = join(root, 'data'), aside = join(root, 'aside')
+      actual.cpSync(current, old, { recursive: true })
+      adopter.adopt(add('/second')); adopter.adopt(add('/third'))
+      const folders = [file + '.adoptions', file + '.confirmations'], next = [record(1), seal(1)]
+      let lookups = 0, redirected = false, redirects = 0
+      const back = () => { if (redirected) { actual.unlinkSync(current); actual.renameSync(aside, current); redirected = false } }
+      vi.mocked(fs.lstatSync).mockImplementation(((path, options) => {
+        // A folder's lookups alternate: the first of its pass, then its stamp.
+        const folder = folders.includes(String(path)), first = folder && ++lookups % 2 === 1
+        if (folder && !first && until === 'its stamp') back()
+        const info = actual.lstatSync(path, options)
+        if (first) { actual.renameSync(current, aside); actual.symlinkSync(old, current); redirected = true; redirects++ }
+        if (next.includes(String(path)) && until !== 'its stamp') back()
+        return info
+      }) as typeof fs.lstatSync)
+      try { expect(() => readAdoptedHomes(file)).toThrow('numbered entry pool') }
+      finally { back() }
+      expect(redirects).toBeGreaterThan(0)
+    })
+
   it('holds an addition after its next slot was inspected during the final numbered pass', () => {
     adopter.adopt(add('/saved'))
     let probes = 0, appended = false
