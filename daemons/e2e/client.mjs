@@ -1,15 +1,16 @@
 /**
  * What the sandbox tests talk to harnessd with: its local WebSocket (`/api/local-ws`), over the daemon's Unix
- * socket the way a window does (the only way `daemon_*` frames are taken) or over loopback TCP the way a tool,
- * the CLI or an older window does; and its loopback HTTP (`/api/zoo`, `/api/status`).
+ * socket the way a window does (the only way `daemon_*` frames are taken) or over loopback TCP with the sandbox's
+ * own credential, only to test that the daemon refuses daemon keys there (A6, A9, A11); and its loopback HTTP
+ * (`/api/zoo`, `/api/status`).
  *
  * The frames are the desktop's own: `machine_select { machineId, localProtocolVersion: 1, tool? }`, then
  * requests `{ type, payload: { requestId, … } }` answered by `<type>_result`.
  */
 import { createRequire } from 'node:module'
 import { randomUUID } from 'node:crypto'
-import { readFileSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { readFileSync, realpathSync } from 'node:fs'
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -26,6 +27,31 @@ export function sandboxState(dir = process.env.E2E_DIR) {
 
 export function socketPath(state) {
   return join(state.dataLink, 'data', `daemon-${state.ports.daemon}.sock`)
+}
+
+/** The sandbox harnessd's data folder: the `ADAPTER_DATA_DIR` sandbox.mjs `harnessdEnv` gives it. */
+function dataDir(state) {
+  return join(state.dataLink, 'data')
+}
+
+/**
+ * The sandbox daemon's own hook-credential, read only when its real path lies inside the real path of `$E2E_DIR`:
+ * `state` is whatever state.json says, and a credential from anywhere else (the person's own daemon) must never be read
+ * or sent. Real paths on both sides, as `dataLink` is a link from /tmp into `$E2E_DIR` and macOS's /tmp is itself one.
+ * The error names paths only, never the content.
+ */
+function sandboxCredential(state) {
+  const sandbox = process.env.E2E_DIR
+  if (!sandbox) throw new Error('E2E_DIR is not set')
+  const root = realpathSync(resolve(sandbox))
+  const file = join(dataDir(state), 'hook-credential')
+  const real = realpathSync(file)
+  const inside = relative(root, real)
+  if (inside === '' || inside === '..' || inside.startsWith('../') || isAbsolute(inside)) {
+    throw new Error(`Not read: ${file} resolves to ${real}, outside E2E_DIR ${root}`)
+  }
+  // The path just checked, not the link, so a link swapped after the check reads nothing new.
+  return readFileSync(real, 'utf8').trim()
 }
 
 export async function until(label, check, ms = 30_000, every = 100) {
@@ -56,12 +82,18 @@ export async function machineId(state) {
 
 /**
  * One connection to harnessd, like one window. `transport: 'unix'` (a window on this computer, the default) or
- * `'tcp'`. Every frame received is kept in `frames` with the time it arrived.
+ * `'tcp'` (the daemon guard's tests alone). Every frame received is kept in `frames` with the time it arrived.
  */
 export async function connect(state, { transport = 'unix', tool = false, machine } = {}) {
+  // Read before anything is sent: a credential refused here sends the daemon nothing.
+  const credential = transport === 'unix' ? undefined : sandboxCredential(state)
   const id = machine ?? await machineId(state)
-  const url = transport === 'unix' ? `ws+unix://${socketPath(state)}:/api/local-ws` : `ws://127.0.0.1:${state.ports.daemon}/api/local-ws`
-  const ws = new WebSocket(url)
+  const ws = transport === 'unix'
+    ? new WebSocket(`ws+unix://${socketPath(state)}:/api/local-ws`)
+    // A test of the daemon's guard (A6, A9, A11; PM's answer A on #4996), not a client: since audit H1 the daemon lets
+    // a TCP window in only with its credential, and must then refuse it daemon keys. The credential goes in this header
+    // alone: never printed, logged or put in a message.
+    : new WebSocket(`ws://127.0.0.1:${state.ports.daemon}/api/local-ws`, { headers: { 'X-Harness-Local': credential } })
   const frames = []
   const waiters = new Set()
   ws.on('message', (data, isBinary) => {

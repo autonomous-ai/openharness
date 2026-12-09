@@ -349,6 +349,7 @@ if (!ON) {
       alpha ??= await harness(win, 'alpha')
       const set = await ops([{ op: 'zoo.autonomy', level: 'suggest' }])
       assert.equal(set.zoo.autonomy, 'suggest')
+      // A test of the daemon's guard, not a client: a TCP window with the sandbox's own credential must get LOCAL_SOCKET_REQUIRED.
       const tcp = await connect(S(), { transport: 'tcp' })
       const tool = await connect(S(), { tool: true })
       try {
@@ -440,6 +441,7 @@ if (!ON) {
       note(`confirm line "${c.line}"`)
       const early = await win.request('daemon_confirm', { kind: 'autonomy', nonce: c.nonce, accept: true })
       assert.equal(early.error, 'NOT_SHOWN')
+      // A test of the daemon's guard, not a client: a TCP window with the sandbox's own credential must get LOCAL_SOCKET_REQUIRED.
       const tcp = await connect(S(), { transport: 'tcp' })
       const overTcp = await tcp.request('daemon_confirm', { kind: 'autonomy', nonce: c.nonce, accept: true })
       await tcp.close()
@@ -516,6 +518,7 @@ if (!ON) {
     })
 
     scenario('A11', 'talk: daemon_talk from a window starts the pair harness on the engine and hands it the words', async (note) => {
+      // A test of the daemon's guard, not a client: a TCP window with the sandbox's own credential must get LOCAL_SOCKET_REQUIRED.
       const tcp = await connect(S(), { transport: 'tcp' })
       const tool = await connect(S(), { tool: true })
       const overTcp = await tcp.request('daemon_talk', { text: 'hello' })
