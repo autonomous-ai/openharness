@@ -4,10 +4,14 @@ import { projectDisplayName, type RegisteredSession } from '../lib/registry.js'
 import type { TerminalBackendCoordinator } from '../lib/terminalBackendCoordinator.js'
 import { encodeTerminalLocal } from '../lib/terminalBinary.js'
 import { TerminalStreamManager } from '../lib/terminalStreamManager.js'
-import { HarnessGrantStore, inviteSchema, type HarnessGrant } from './grants.js'
+import { HarnessGrantStore, inviteSchema, writable, type HarnessGrant } from './grants.js'
 import { ownerHandshake, signedOwnerHandshake, type ObserverCipher, type OwnerKey } from './crypto.js'
 import { HarnessCollaborationStore, linkVisibility, type CommentAuthor } from './collaboration.js'
+import type { ControlEnd } from './controlHistory.js'
+import { GuestStreams, type ShareMeasure } from './guestStreams.js'
+import { inputFrame } from './input.js'
 import { rosterGrants } from './rosterGrants.js'
+import type { ShareToolLink, ToolLinkHandlers } from './toolLink.js'
 import type { Roster } from '../messages/roster.js'
 
 type Payload = Record<string, unknown>
@@ -22,6 +26,9 @@ export const DERIVED_DAYS = 30, RENEW_DAYS = 7
  *  Remove on or after 2026-12-14, when the last of them (DERIVED_DAYS) has expired. */
 const swarmGrant = (grant: Pick<HarnessGrant, 'tab'>): boolean => grant.tab?.startsWith('super:') === true
 interface Observer { grant: HarnessGrant; cipher: ObserverCipher; linkId?: string; author: CommentAuthor | null }
+/** What any observer may send that is not input: it reads, acks or ends a stream, or is its comments and viewers. */
+const OBSERVER_FRAMES = new Set(['terminal_capabilities', 'terminal_open', 'terminal_alive', 'terminal_ack',
+  'terminal_resync', 'terminal_close', 'observer_viewer', 'observer_comments', 'observer_comment_post', 'observer_comment_remove'])
 /** What reads an observer's terminal: the owner's own read-only stream manager, or the core's (`streams`). */
 export type ObserverStreams = Pick<TerminalStreamManager, 'handleFrame' | 'closeConnection' | 'stop'>
 
@@ -45,6 +52,10 @@ export interface ShareOwnerDeps {
   /** The shared tabs' rosters this computer verified against their pins, and the account signed in here, which the
    *  observers each tab wants are derived from (`harness_share_rosters`); null when either cannot be read. */
   rosters?: () => Promise<{ accountId: string; rosters: Roster[]; consent: ReadonlySet<string> } | null>
+  /** Opens a tool connection to this daemon, which write guests' streams ride (guestStreams.ts). Without one, every
+   *  invitation is read. */
+  toolLink?: (handlers: ToolLinkHandlers) => Promise<Pick<ShareToolLink, 'send' | 'sendBinary' | 'close'>>
+  measure?: (name: ShareMeasure) => void
   now?: () => number
 }
 
@@ -53,6 +64,9 @@ export class HarnessShareOwner {
   private readonly observers = new Map<string, Observer>()
   private readonly viewers = new Map<string, () => void>()
   private readonly streams: ObserverStreams
+  /** Write guests' streams, on the tool connection; read guests never reach it. */
+  private readonly guests: GuestStreams
+  private readonly measure: (name: ShareMeasure) => void
   private readonly timer: ReturnType<typeof setInterval>
   private readonly now: () => number
   private syncing: Promise<void> | null = null
@@ -72,10 +86,19 @@ export class HarnessShareOwner {
           payload: { bytes: Buffer.from(bytes).toString('base64') } })
       },
     })
+    this.measure = deps.measure ?? ignore
+    this.guests = new GuestStreams({
+      // Only a guest who writes reaches the connection, and nobody writes without one (`writes`).
+      connect: (handlers) => deps.toolLink!(handlers),
+      toGuest: (id, type, payload) => { this.send(id, { type, payload }) },
+      control: ignore,
+      measure: this.measure,
+    })
     let ticks = 0
     this.timer = setInterval(() => {
       for (const [id, observer] of this.observers) {
-        if (!this.authorized(observer)) this.close(id, 'Sharing ended or invitation expired')
+        if (!this.authorized(observer)) this.close(id, 'Sharing ended or invitation expired', false, this.lapsed(observer))
+        else if (!this.writes(observer)) void this.guests.closeGuest(id, 'removed')
       }
       // Derived again every 30 s: the renewals fall due, and a roster change whose nudge never came is caught here. A
       // refused grant is tried again at most hourly from here: up to 256 of them every 30 s would hammer the backend.
@@ -96,27 +119,49 @@ export class HarnessShareOwner {
     return !!this.deps.grants.active(observer.grant.id, observer.grant.recipientEmail, this.deps.machineId())
       && !!this.deps.resolveAgent(observer.grant.agentId)
   }
+  /** Whether an observer still authorized may type: its own invitation, as the store holds it at this moment, is Can
+   *  control, and there is a tool connection to type over. A link's viewer never may. Asked on every input frame, so a
+   *  switch to Can view applies to the next one, whatever queue it waited in. */
+  private writes(observer: Observer): boolean {
+    return !observer.linkId && !!this.deps.toolLink
+      && writable(this.deps.grants.active(observer.grant.id, observer.grant.recipientEmail, this.deps.machineId())!)
+  }
+  /** How the control of an observer no longer authorized ended: its invitation expired, its harness went, or it was
+   *  taken away. */
+  private lapsed(observer: Observer): ControlEnd {
+    if (this.deps.grants.all().some(g => g.id === observer.grant.id && Date.parse(g.expiresAt) <= this.now())) return 'expired'
+    return this.deps.resolveAgent(observer.grant.agentId) ? 'removed' : 'disconnected'
+  }
   private invited(agentId: string, email: string): boolean {
     return this.deps.grants.list(this.deps.machineId(), agentId)
       .some(g => !!this.deps.grants.active(g.id, email, this.deps.machineId()))
   }
   private recheck(): void {
-    for (const [id, observer] of this.observers) if (!this.authorized(observer)) this.close(id, 'Access removed')
+    for (const [id, observer] of this.observers) if (!this.authorized(observer)) this.close(id, 'Access removed', false, 'removed')
   }
   private send(connId: string, frame: Payload): boolean {
     const observer = this.observers.get(connId)
     if (!observer || !this.authorized(observer)) return false
     return this.deps.send(connId, 'observer_frame', observer.cipher.seal(frame) as unknown as Payload)
   }
-  close(connId: string, reason = 'Observation ended', retry = false): void {
-    if (!this.observers.delete(connId)) return
+  /** `end`: how a write guest's control ends with it. */
+  close(connId: string, reason = 'Observation ended', retry = false, end: ControlEnd = 'disconnected'): void {
+    if (!this.observers.has(connId)) return
+    // The guest's tool streams go first, so nothing it sent lands in the owner's pane once it is told.
+    void this.guests.closeGuest(connId, end)
+    this.observers.delete(connId)
     this.viewers.get(connId)?.()
     this.viewers.delete(connId)
     void this.streams.closeConnection(connId)
     this.deps.send(connId, 'observer_closed', { reason, retry })
   }
-  closeAll(): void { for (const id of this.observers.keys()) this.close(id, 'Owner disconnected', true) }
-  async stop(): Promise<void> { clearInterval(this.timer); this.closeAll(); await this.streams.stop() }
+  closeAll(): void { for (const id of this.observers.keys()) this.close(id, 'Owner disconnected', true, 'owner offline') }
+  async stop(): Promise<void> {
+    clearInterval(this.timer)
+    this.closeAll()
+    await this.streams.stop()
+    await this.guests.stop()
+  }
 
   async receive(connId: string, type: string, payload: Payload): Promise<void> {
     if (!connId.startsWith('observer:')) return
@@ -150,16 +195,28 @@ export class HarnessShareOwner {
     }
     const observer = this.observers.get(connId)
     if (!observer) return
-    if (!this.authorized(observer)) { this.close(connId, 'Sharing ended or invitation expired'); return }
-    const frame = type === 'observer_frame' ? observer.cipher.open(payload) : null
+    if (!this.authorized(observer)) {
+      this.close(connId, 'Sharing ended or invitation expired', false, this.lapsed(observer)); return
+    }
+    // Input is sealed in `observer_input` exactly as the rest is in `observer_frame`.
+    const frame = type === 'observer_frame' || type === 'observer_input' ? observer.cipher.open(payload) : null
     if (!frame || typeof frame.type !== 'string' || !frame.payload || typeof frame.payload !== 'object') {
       this.close(connId, 'Invalid observer message'); return
     }
     const p = frame.payload as Payload
-    const allowed = ['terminal_capabilities', 'terminal_open', 'terminal_alive', 'terminal_ack',
-      'terminal_resync', 'terminal_close', 'observer_viewer', 'observer_comments', 'observer_comment_post', 'observer_comment_remove']
-    if (!allowed.includes(frame.type) || (p.agentId !== undefined && p.agentId !== observer.grant.agentId)
-      || (frame.type === 'terminal_open' && p.agentId !== observer.grant.agentId)) {
+    const input = inputFrame(frame.type, p)
+    // The server passes `observer_input` for a live write share alone: input outside it, or anything else inside it,
+    // came from a forged or broken guest.
+    if (input !== (type === 'observer_input')) {
+      this.measure('input_refused_outer')
+      this.close(connId, 'Invalid observer message'); return
+    }
+    const write = this.writes(observer)
+    // A guest whose invitation no longer lets it type loses control before anything it sent is looked at.
+    if (!write) void this.guests.closeGuest(connId, 'removed')
+    const otherAgent = p.agentId !== observer.grant.agentId && (p.agentId !== undefined || frame.type === 'terminal_open')
+    if ((input ? !write : !OBSERVER_FRAMES.has(frame.type)) || otherAgent) {
+      if (input) this.measure(write ? 'input_refused_agent' : 'input_refused_read')
       this.send(connId, { type: 'terminal_error', payload: { requestId: p.requestId, code: 'VIEW_ONLY' } })
       return
     }
@@ -175,6 +232,18 @@ export class HarnessShareOwner {
           data => { this.send(connId, { type: 'observer_viewer', payload: data }) }))
       }
       return
+    }
+    if (write) {
+      // Keystrokes and pastes reach only a stream this guest opened on the tool connection.
+      if (frame.type === 'binary') { await this.guests.binary(connId, Buffer.from(String(p.bytes), 'base64')); return }
+      // Only an open that says whether it takes control is a write guest's; one with no key is every open an older
+      // Desktop sends, and stays read (#5035, answer 3). Any other frame goes by the stream it names.
+      if ((frame.type === 'terminal_open' && typeof p.takeover === 'boolean') || frame.type === 'terminal_capabilities'
+        || this.guests.owns(connId, p.streamId)) {
+        await this.guests.frame(connId, { agentId: observer.grant.agentId, name: observer.author?.name ?? 'Harness user' },
+          frame.type, p, p.takeover === true)
+        return
+      }
     }
     await this.streams.handleFrame(connId, frame.type, p)
   }
@@ -219,10 +288,14 @@ export class HarnessShareOwner {
         // A switch of permission is the invitation given again with no expiry: a live one keeps its own.
         const live = days === undefined ? this.deps.grants.list(machineId, agentId)
           .find(g => g.recipientEmail === email && Date.parse(g.expiresAt) > this.now()) : undefined
-        this.deps.grants.invite({ machineId, agentId, recipientEmail: email,
+        const grant = this.deps.grants.invite({ machineId, agentId, recipientEmail: email,
           name: projectDisplayName(session), engine: session.engine,
           ownerPublicKey: await this.ownerPublicKey(), permission,
           expiresAt: live?.expiresAt ?? new Date(this.now() + (days ?? 30) * DAY).toISOString() })
+        // A switch to Can view takes control back now, not once it is published; the guest watches on, read only.
+        if (!writable(grant)) {
+          for (const [id, observer] of this.observers) if (observer.grant.id === grant.id) void this.guests.closeGuest(id, 'removed')
+        }
       }
       await this.syncing
       await this.sync()
@@ -230,7 +303,7 @@ export class HarnessShareOwner {
       if (typeof payload.id !== 'string' || !this.deps.grants.revoke(payload.id, machineId, agentId)) {
         return { error: 'INVITATION_NOT_FOUND', detail: 'This invitation is no longer available.' }
       }
-      for (const [id, observer] of this.observers) if (observer.grant.id === payload.id) this.close(id, 'Access removed')
+      for (const [id, observer] of this.observers) if (observer.grant.id === payload.id) this.close(id, 'Access removed', false, 'removed')
       this.recheck()
       await this.syncing
       await this.sync()
