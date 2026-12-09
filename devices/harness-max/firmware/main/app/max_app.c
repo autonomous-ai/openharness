@@ -198,17 +198,16 @@ void pro_app_needs_on(bool needs, bool text)
 }
 
 // A row that rings chimes as the Pro's alert_locked: once per POD_BEEP_COALESCE_MS, a muted ring counting as one, and
-// never over an update (the Max refuses every one until M5). Sound off is read from NVS before the lock, and the chime
-// plays after it.
+// never over an update (the Max refuses every one until M5). Sound off is read from NVS only for a ring that is due,
+// after the lock, as the Pro's leave() (pro_app.c): not on every needs frame.
 void pro_app_needs(const ht_need_t *rows, int count, int total)
 {
-    const bool muted = pro_settings_muted();
     const uint32_t revision = lock_feed();
     const uint32_t now = now_ms();
     const bool rang = max_feed_needs(&s_feed, rows, count, total, now);
-    const bool chime = max_feed_chime(&s_feed, rang, muted, false, now);
+    const bool due = max_feed_chime(&s_feed, rang, false, false, now);
     unlock_redraw(revision);
-    if (chime) audio_beep();
+    if (due && !pro_settings_muted()) audio_beep();
 }
 
 // A card's whole text (needs.text), asked by the render task; the card draws it now.
