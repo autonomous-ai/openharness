@@ -127,7 +127,7 @@ describe('a file sent from the temporary folder on this platform', () => {
 
   // Off Windows the folder allowed here is one inside the temporary folder; on Windows the host allows the account's.
   // Outside both is the checkout's own folder: the specs' HOME is itself in the temporary folder (vitest.setup.ts).
-  it('refuses a file outside it, and a link to one where the OS lets the test make it; reads a link to a file in it', (context) => {
+  it('refuses a file outside it, and a link to one where the OS lets the test make it; a link to a file in it is read off Windows', (context) => {
     const temp = join(dir, 'tmp'), outside = outsideTemp()
     const allowed = process.platform === 'win32' ? named : temp
     mkdirSync(temp)
@@ -145,8 +145,11 @@ describe('a file sent from the temporary folder on this platform', () => {
     }
     expect(codeOf(() => readSendFile(link, [temp], undefined, hostOs))).toBe('FILE_NOT_IN_TMP')
     expect(() => readSendFile(link, [temp], undefined, hostOs)).toThrow(notInTemp(allowed, link))
-    // A link as the last name is followed, and judged by the file it leads to, as on a Mac.
-    expect(readSendFile(inside, [temp], undefined, hostOs).bytes.toString()).toBe('the build')
+    // A link as the last name: a Mac follows it and judges the file it leads to. The Windows host follows no link below
+    // the profile folder, wherever it leads, and refuses it unread.
+    const read = () => readSendFile(inside, [temp], undefined, hostOs)
+    if (process.platform === 'win32') expect(codeOf(read)).toBe('FILE_NOT_IN_TMP')
+    else expect(read().bytes.toString()).toBe('the build')
   })
 
   it('a name with spaces, Vietnamese letters and shell characters is read and named as typed', () => {
