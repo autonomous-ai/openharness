@@ -11,10 +11,13 @@ typedef enum { POD_SCENE_REST, POD_SCENE_WORK, POD_SCENE_ASK, POD_SCENE_RELAX, P
 // The engine's pet, or NULL when it has none (the player then shows its mark on a pale rounded box).
 const ht_pet_t *pod_pet_for(const char *engine);
 extern const ht_pet_t pod_codex_pet;   // the HD Codex (pets_codex.c, scripts/gen_pro_codex.py)
+// Its black twin (#4912): the same cells, loops and scenes, with a black palette and an edge patch for the small pet, work and send (and ask,
+// pod_codex_ask_black, which shares send's frames); listen and relax are baked over black already and shared.
+extern const ht_pet_t pod_codex_pet_black;
 // The asking look: ASK plays pod_claude_ask (pets_ask.c, scripts/gen_pro_ask.py) for Claude and pod_codex_ask (pets_codex.c; it shares the send scene's
 // frames) for Codex, the small pet's asking loop for the others. In the Agent room (zoom8 16) pod_ask_bubble, a "?" bubble, is drawn over the pet as one
 // extra run: beside its head, popping in over 250 ms at each loop's start and bobbing 4 px once a loop. Cards, Inbox and Recap (zoom8 8) have none.
-extern const ht_pet_scene_t pod_claude_ask, pod_codex_ask;
+extern const ht_pet_scene_t pod_claude_ask, pod_codex_ask, pod_codex_ask_black;
 extern const ht_cell_frame_t pod_ask_bubble;
 // Whether the engine has this scene of its own: REST and ASK need a pet; WORK, RELAX, LISTEN and SEND need the
 // pet to carry that scene. pod_pet_draw falls back to REST for a scene the pet lacks.
@@ -33,8 +36,13 @@ void pod_pet_draw(ht_scene_t *s, int x, int y, int side, const char *engine, pod
 // when the screen redraws on the beat), and pod_pet_next_beat_ms is its pod_pet_next_step_ms. Below, the same on a
 // ground that is ONE colour under the scene's main frame (everything drawn before it stays clear of it): a frame zoomed below 1x is then resampled
 // once and kept (pod_cell_flat), the pixels unchanged. For the Notices faces and the recap's pet.
+// A ground_rgb of 0x000000 (the Recap, the Notices faces) draws the pet's black twin, as pod_pet_draw_black does.
 void pod_pet_draw_flat(ht_scene_t *s, int x, int y, int side, const char *engine, pod_scene_t scene,
                        uint32_t clock_ms, uint32_t started_ms, uint32_t ground_rgb, unsigned zoom8);
+// pod_pet_draw on the black screens (the agent room, Talk, the Max): the pet's black twin where it has one (Codex's, without the warm rim its
+// edges carry), the pet itself otherwise. The same runs in the same places as pod_pet_draw; the listening waves fade toward black (#4941).
+void pod_pet_draw_black(ht_scene_t *s, int x, int y, int side, const char *engine, pod_scene_t scene,
+                        uint32_t clock_ms, uint32_t started_ms, unsigned zoom8);
 uint32_t pod_pet_next_beat_ms(const char *engine, pod_scene_t scene, uint32_t clock_ms, uint32_t started_ms);
 // The same on a ground of ground_rgb (0xRRGGBB): the listening waves fade toward it instead of white.
 void pod_pet_draw_on(ht_scene_t *s, int x, int y, int side, const char *engine, pod_scene_t scene,

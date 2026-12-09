@@ -1,5 +1,6 @@
 // Task 4: the pet player.
 #include <assert.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 #include "pod/pod_draw.h"
@@ -584,8 +585,158 @@ static void pet_test_ask_bubble(void)
     ht_scene_t s; ask_draw(&s, "claude", 0, 16);   // beside the pet: left edge = its right + 6, top = its top + 6 (+ bob 0 at the loop's start)
     CHECK(s.runs[1].x == s.runs[0].x + s.runs[0].w + 6 && s.runs[1].y == s.runs[0].y + 6);
 }
+// #4912: the black screens (the agent room, Talk, the Recap, Notices, the Max) draw Codex's black twin: the warm frames' cells with a black palette and an
+// edge patch. Layout, run count and timing are the warm scene's; every other pet, and Codex's listen and relax (baked over black in place), draw the same.
+static bool frame_in(const void *f, const ht_cell_frame_t *frames, unsigned n)
+{
+    const uintptr_t a = (uintptr_t)f, b = (uintptr_t)frames;
+    return a >= b && a < b + n * sizeof *frames && (a - b) % sizeof *frames == 0;
+}
+static unsigned scene_frames(const ht_pet_scene_t *e) { unsigned n = 0; for (unsigned i = 0; i < e->steps; i++) if (e->loop[i] + 1u > n) n = e->loop[i] + 1u; return n; }
+static unsigned pet_frames(const ht_pet_t *p)
+{
+    unsigned n = 0;
+    for (unsigned st = 0; st < HT_PET_STATES; st++)
+        for (unsigned i = 0; i < ht_pet_steps(p); i++) if (p->loops[st][i].frame + 1u > n) n = p->loops[st][i].frame + 1u;
+    return n;
+}
+static void draw_both(ht_scene_t *warm, ht_scene_t *black, const char *engine, pod_scene_t scene, uint32_t t, unsigned zoom8)
+{
+    ht_scene_clear(warm, 0); ht_scene_clear(black, 0);
+    pod_pet_draw(warm, 250, 270, 260, engine, scene, t, 0, zoom8);
+    pod_pet_draw_black(black, 250, 270, 260, engine, scene, t, 0, zoom8);
+}
+static void pet_test_black_twin(void)
+{
+    const ht_pet_t *w = &pod_codex_pet, *b = &pod_codex_pet_black;
+    CHECK(pod_codex_ask_black.frames == b->sending_scene->frames);
+    const struct { pod_scene_t scene; const ht_cell_frame_t *warm, *black; unsigned n; } art[] = {
+        {POD_SCENE_REST, w->cells, b->cells, pet_frames(w)},
+        {POD_SCENE_WORK, w->working_scene->frames, b->working_scene->frames, scene_frames(w->working_scene)},
+        {POD_SCENE_ASK, pod_codex_ask.frames, pod_codex_ask_black.frames, scene_frames(&pod_codex_ask)},
+        {POD_SCENE_SEND, w->sending_scene->frames, b->sending_scene->frames, scene_frames(w->sending_scene)},
+    };
+    static ht_scene_t x, y;
+    for (unsigned k = 0; k < 4; k++)
+        for (unsigned zi = 0; zi < 2; zi++)
+            for (uint32_t t = 0; t <= 5000; t += 37) {
+                draw_both(&x, &y, "codex", art[k].scene, t, zi ? 16u : 8u);
+                CHECK(frame_in(x.runs[0].bitmap.asset, art[k].warm, art[k].n));
+                CHECK(frame_in(y.runs[0].bitmap.asset, art[k].black, art[k].n));
+            }
+    static const char *const others[] = {"claude", "muse", "fo"};
+    for (unsigned zi = 0; zi < 2; zi++)
+        for (uint32_t t = 0; t <= 5000; t += 37) {
+            draw_both(&x, &y, "codex", POD_SCENE_LISTEN, t, zi ? 16u : 8u); CHECK(same_runs(&x, &y));
+            draw_both(&x, &y, "codex", POD_SCENE_RELAX, t, zi ? 16u : 8u); CHECK(same_runs(&x, &y));
+            for (unsigned e = 0; e < 3; e++)
+                for (unsigned k = 0; k < NSCENES; k++) {
+                    if (scenes[k] == POD_SCENE_LISTEN) continue;   // the waves' colour differs (pet_test_black_waves)
+                    draw_both(&x, &y, others[e], scenes[k], t, zi ? 16u : 8u); CHECK(same_runs(&x, &y));
+                }
+        }
+}
+// On the black screens the listening waves fade toward black (#4941), on the white glass still toward white: a wave's arc is darker than the
+// scene's wave colour through pod_pet_draw_black and lighter through pod_pet_draw. Every other run is the same.
+static void pet_test_black_waves(void)
+{
+    static const char *const waving[] = {"claude", "muse", "fo"};
+    static ht_scene_t x, y;
+    for (unsigned e = 0; e < 3; e++) {
+        const uint8_t *rgb = pod_pet_for(waving[e])->listening_scene->waves->rgb;
+        const int base = luma(ht_rgb((uint32_t)rgb[0] << 16 | (uint32_t)rgb[1] << 8 | rgb[2]));
+        unsigned waves = 0;
+        for (unsigned zi = 0; zi < 2; zi++)
+            for (uint32_t t = 0; t <= 5000; t += 37) {
+                draw_both(&x, &y, waving[e], POD_SCENE_LISTEN, t, zi ? 16u : 8u);
+                CHECK(x.count == y.count && x.count > 0);
+                for (int i = 0; i < x.count; i++) {
+                    ht_run_t a, b;
+                    memcpy(&a, &x.runs[i], sizeof a); memcpy(&b, &y.runs[i], sizeof b);
+                    if (a.pro_kind == POD_ARC && b.pro_kind == POD_ARC && a.fg != b.fg) {
+                        CHECK(luma(b.fg) <= base && base <= luma(a.fg));
+                        waves++;
+                        a.fg = b.fg = 0;
+                    }
+                    CHECK(!memcmp(&a, &b, sizeof a));
+                }
+            }
+        printf("%s listen: %u wave arcs fade toward black on black\n", waving[e], waves);
+        CHECK(waves > 0);
+    }
+}
+// The twin moves nothing: the same runs in the same places (the "?" bubble sits where it did), only the frame differs, and its extent is the warm scene's.
+static void pet_test_black_layout_same(void)
+{
+    static ht_scene_t x, y;
+    static const uint32_t clocks[] = {0, 450, 1337, 2900, 4100};
+    for (unsigned k = 0; k < NSCENES; k++)
+        for (unsigned zi = 0; zi < 2; zi++)
+            for (unsigned c = 0; c < 5; c++) {
+                ht_scene_clear(&x, 0);
+                pod_pet_draw(&x, 250, 270, 260, "codex", scenes[k], clocks[c], 0, zi ? 16u : 8u);
+                const unsigned scans = pod_pet_extent_scans();
+                ht_scene_clear(&y, 0);
+                pod_pet_draw_black(&y, 250, 270, 260, "codex", scenes[k], clocks[c], 0, zi ? 16u : 8u);
+                CHECK(pod_pet_extent_scans() == scans);
+                CHECK(x.count == y.count && x.count > 0);
+                for (int i = 0; i < x.count; i++) {
+                    ht_run_t a, b;
+                    memcpy(&a, &x.runs[i], sizeof a); memcpy(&b, &y.runs[i], sizeof b);
+                    a.bitmap.asset = b.bitmap.asset = NULL;
+                    CHECK(!memcmp(&a, &b, sizeof a));
+                }
+            }
+}
+// The Recap and the Notices faces draw on black through pod_pet_draw_flat: a black ground picks the twin, any other (here PH_RAISED; the
+// Working card's gradient) the warm frame.
+static void pet_test_flat_black_ground(void)
+{
+    const unsigned n = pet_frames(&pod_codex_pet);
+    ht_scene_t s;
+    ht_scene_clear(&s, 0);
+    pod_pet_draw_flat(&s, 0, 0, 150, "codex", POD_SCENE_REST, 0, 0, 0x000000, 8);
+    CHECK(frame_in(s.runs[0].bitmap.asset, pod_codex_pet_black.cells, n));
+    ht_scene_clear(&s, 0);
+    pod_pet_draw_flat(&s, 0, 0, 92, "codex", POD_SCENE_REST, 0, 0, 0x2C2826, 8);
+    CHECK(frame_in(s.runs[0].bitmap.asset, pod_codex_pet.cells, n));
+}
+// Over black, the twin's edge is darker than the warm frame's rim: many pixels differ, and together they are dimmer. (The pixel check against the
+// source art is the generator's, test_pro_codex.py.)
+static void raster_on_black(const ht_scene_t *s, uint16_t *buf)
+{
+    for (int i = 0; i < 520 * 520; i++) buf[i] = 0;
+    ht_rect_t clip = {0, 0, 520, 520};
+    for (int i = 0; i < s->count; i++) {
+        if (s->runs[i].pro_kind >= POD_KIND_BASE) pod_draw_raster(&s->runs[i], clip, buf);
+        else ht_pro_raster(&s->runs[i], clip, buf);
+    }
+}
+static void pet_test_black_rim_gone(void)
+{
+    static uint16_t a[520 * 520], b[520 * 520];
+    static ht_scene_t x, y;
+    static const pod_scene_t sc[] = {POD_SCENE_REST, POD_SCENE_WORK};
+    for (unsigned k = 0; k < 2; k++) {
+        ht_scene_clear(&x, 0); ht_scene_clear(&y, 0);
+        pod_pet_draw(&x, 130, 130, 260, "codex", sc[k], 0, 0, 16);   // the room's square: 520 px at (0, 0)
+        pod_pet_draw_black(&y, 130, 130, 260, "codex", sc[k], 0, 0, 16);
+        raster_on_black(&x, a);
+        raster_on_black(&y, b);
+        long diff = 0, la = 0, lb = 0;
+        for (int i = 0; i < 520 * 520; i++)
+            if (a[i] != b[i]) { diff++; la += luma(a[i]); lb += luma(b[i]); }
+        printf("codex %s: %ld pixels differ over black, luma %ld -> %ld\n", k ? "work" : "rest", diff, la / 1000, lb / 1000);
+        CHECK(diff >= 500 && lb < la);
+    }
+}
 int main(void)
 {
+    pet_test_black_twin();
+    pet_test_black_waves();
+    pet_test_black_layout_same();
+    pet_test_flat_black_ground();
+    pet_test_black_rim_gone();
     pet_test_ask_bodies();
     pet_test_ask_bubble();
     pet_test_codex_is_hd();

@@ -1,5 +1,5 @@
 // Pets Update (owner, harness-pro-ui-review.html option B "Harness ring"): the device itself is updating, not an agent, so it wears the first screen's
-// navy world (ph_overview.c wordmark): "Harness" on top, a progress ring with the percent inside, "Updating to <to>" and one line of status. The device
+// look (ph_overview.c wordmark) on the black of the agent room (#4949): "Harness" on top, a progress ring with the percent inside, "Updating to <to>" and one line of status. The device
 // is told the percent and whether it is restarting, nothing more, so the status reads the stage off those: writing below 100, checking at 100,
 // restarting once restarting. The glue calls this instead of the stack while an update runs; it draws no hits.
 #include <stdio.h>
@@ -10,7 +10,7 @@
 #include "pro_canvas.h"
 
 #define C(rgb) ht_rgb(rgb)
-enum { OTA_BG = 0x0E1B2C, OTA_INK = 0xF2F7FC, OTA_LIGHT = 0x9CC6FF, OTA_MUTED = 0x7F93AA, OTA_TRACK = 0x1B2A3D, OTA_FILL = 0x5F8FD6,
+enum { OTA_BG = 0x000000, OTA_INK = 0xF2F7FC, OTA_LIGHT = 0x9CC6FF, OTA_MUTED = 0x7F93AA, OTA_TRACK = 0x1B2A3D, OTA_FILL = 0x5F8FD6,
        TITLE_CY = 132, RING_CX = 360, RING_CY = 365, RING_R = 150, RING_W = 16, LINE1_CY = 590, LINE2_CY = 636, PCT_GAP = 4 };
 
 static void centred(ht_scene_t *s, int cy, const ht_pro_font_t *f, unsigned rgb, const char *t)
