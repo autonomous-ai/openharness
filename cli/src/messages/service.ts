@@ -1292,8 +1292,9 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     if (isFile(outgoing) && !store.state.fileOutbox.some((o) => o.messageId === outgoing.messageId)) spool.drop(outgoing.messageId)
   }
 
-  /** A hand-over that did not go, tried again later: each try waits longer, up to 5 minutes, and a file's push that got
-   *  further (`progressed`) starts the count again. Its reason is what the person reads meanwhile. */
+  /** A hand-over that did not go, tried again later: each try waits longer, up to 5 minutes, and a file's push that left
+   *  its machine holding more of the file (`progressed`) starts the count again. Its reason is what the person reads
+   *  meanwhile. */
   function tryLater(outgoing: Outgoing, entry: Entry, way: 'relay' | { tab: string | null }, error: unknown, progressed = false): void {
     outgoing.tries = progressed ? 0 : outgoing.tries + 1
     outgoing.nextTryAt = now() + Math.min(5 * 60_000, 5_000 * 2 ** Math.min(outgoing.tries, 6))
@@ -1378,7 +1379,12 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     const started = now()
     const measure = { chunks: 0, resent: 0 }
     const sentChunks = new Set<number>()
-    let progressed = false
+    /** How much of the file the machine holds, as it last said: its highest chunk in order, `total` once whole, -1 once
+     *  it dropped the file; and as the try's first begin said. A try counts as getting further (`tryLater`) only when
+     *  the machine ends it holding more than at its start: one that lost again what it took (forgotten, damaged, a
+     *  chunk refused) went again every 5 s for 7 days (final review). */
+    let holds = -1
+    let began: number | null = null
     /** Over the relay, every request of this try goes on one line, opened at its first: a connection for each was
      *  hundreds for one file, and its chunks overtook each other on the way and were sent again. Closed as the push
      *  ends; a stop ends it at once. One that ends mid-push fails what waits on it, which ends this try; the next try
@@ -1408,7 +1414,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
      * no chunk taken end the push; what is in flight is answered first.
      */
     const chunks = async (have: number): Promise<'whole' | 'again'> => {
-      let top = have, whole = false, damaged = false, forgotten = false, failures = 0
+      let top = have, whole = false, damaged = false, forgotten = false, dropped = false, failures = 0
       let failed: unknown = null
       const flying = new Map<number, Promise<void>>()
       // Only ever above the chunk needed next, which is always sent when it is not on its way: nothing here waits for good.
@@ -1423,13 +1429,15 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
             return { action: 'file_chunk', messageId, index, data }
           }), total)
           if (got && 'whole' in got) whole = true
-          else if (got && got.have > top) { top = got.have; failures = 0; progressed = true; held.clear() }
+          else if (got && got.have > top) { top = got.have; failures = 0; held.clear() }
           // The chunk the machine needed next, answered but not taken: as good as lost.
           else if (!got || index === top + 1) { if (++failures >= PUSH_FAILURES) failed ??= new MessageError('INVALID_RESPONSE', 'That machine does not take the file.') }
           else held.add(index)
         } catch (error) {
           if (whole) return
           const code = error instanceof MessageError ? error.code : null
+          // A refused chunk drops what the machine held of the file (fileReceive.ts), or may have.
+          if (error instanceof RefusedError) dropped = true
           if (error instanceof RefusedError && code === 'FILE_CORRUPT') damaged = true
           else if (error instanceof RefusedError && code === 'FILE_NOT_BEGUN') forgotten = true
           // A refusal, a final code, a stop or a disk error ends it; a request lost on its way once it keeps failing.
@@ -1447,6 +1455,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
         await Promise.race(flying.values())
       }
       await Promise.all(flying.values())
+      holds = whole ? total : dropped ? -1 : top
       if (whole) return 'whole'
       if (failed) throw failed
       if (damaged) {
@@ -1462,6 +1471,8 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       for (let begins = 1; ; begins++) {
         const begun = progressOf(await paced(() => ({ action: 'file_begin', message })), total)
         if (!begun) throw new MessageError('INVALID_RESPONSE', 'That machine answered something that is not a file\'s progress.')
+        holds = 'whole' in begun ? total : begun.have
+        began ??= holds
         if ('have' in begun && await chunks(begun.have) === 'again') {
           if (begins === PUSH_BEGINS) throw new MessageError('FILE_NOT_BEGUN', 'That machine did not keep the file.')
           continue
@@ -1490,7 +1501,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
         setStatuses(entry, machineId, { state: 'failed', code, reason })
         endHandOver(outgoing)
         console.log(fileLog({ kind: 'handed over', bytes: file.size, way: by, ...measure, ms: now() - started, code }))
-      } else tryLater(outgoing, entry, way, error, progressed)
+      } else tryLater(outgoing, entry, way, error, began !== null && holds > began)
       saveQuietly()
     } finally {
       void line?.then((open) => open.close(), () => {})
@@ -1691,6 +1702,16 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
 
   const sameFile = (a: FileHeader, b: FileHeader): boolean => a.name === b.name && a.size === b.size && a.sha256 === b.sha256
 
+  /** What a received file's sender is answered when this disk would not write it: a full disk as a full received folder,
+   *  which no try changes; any other failure by a code of its own, which a later try may not meet. Never
+   *  MESSAGES_UNAVAILABLE, which said nothing of why. */
+  function writeRefusal(error: unknown): unknown {
+    if (error instanceof MessageError) return error
+    const code = (error as NodeJS.ErrnoException | null)?.code
+    return code === 'ENOSPC' || code === 'EDQUOT' ? new MessageError('RECEIVED_FULL', 'This computer\'s disk is full.')
+      : new MessageError('RECEIVED_UNWRITABLE', 'This computer could not write the file.')
+  }
+
   /** A file's `received` line as it ends here, whole or refused (`error`): its bytes, seconds and code alone, since an
    *  error's own words can carry a path (files.ts `fileLog`). */
   function arrived(bytes: number, since: number, way: 'relay' | 'tab', error?: unknown): void {
@@ -1763,7 +1784,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       // Nothing of it is kept (fileReceive.ts): its sender begins it again, or fails it on a final code.
       arriving.delete(message.id)
       arrived(file.size, now(), way, error)
-      throw error
+      throw writeRefusal(error)
     }
     if (!begun) {
       if (arriving.size >= LIMITS.waiting) {
@@ -1795,7 +1816,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       // sends it again from chunk 0. One fileReceive.ts no longer held had ended before.
       arriving.delete(id)
       if (!(error instanceof MessageError && error.code === 'FILE_NOT_BEGUN')) arrived(begun.file.size, begun.at, begun.way, error)
-      throw error
+      throw writeRefusal(error)
     }
     if ('whole' in answer && !whole) arrived(begun.file.size, begun.at, begun.way)
     return answer
