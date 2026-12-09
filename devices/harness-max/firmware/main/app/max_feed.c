@@ -458,14 +458,15 @@ uint32_t max_feed_edge(const max_feed_t *f, uint32_t now_ms)
     return pod_card_edge(f->model, &f->card, &guard, now_ms, edge);
 }
 
-// pro_app.c alert_locked: none while updating, and one per POD_BEEP_COALESCE_MS, a muted ring counting as one.
-bool max_feed_chime(max_feed_t *f, bool rang, bool muted, bool updating, uint32_t now_ms)
+// pro_app.c alert_locked: none while updating, and one per POD_BEEP_COALESCE_MS. Sound off is the caller's, after its
+// unlock: a muted ring due here still counts as one.
+bool max_feed_chime(max_feed_t *f, bool rang, bool updating, uint32_t now_ms)
 {
     if (!rang || updating) return false;
     if (f->chimed && since(now_ms, f->chime_ms) < (int32_t)POD_BEEP_COALESCE_MS) return false;
     f->chimed = true;
     f->chime_ms = now_ms;
-    return !muted;
+    return true;
 }
 
 // Decision 6: the newest row that waits on the person and is not on the glass, opened by the person (no dead time).

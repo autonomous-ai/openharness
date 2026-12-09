@@ -205,7 +205,7 @@ void pro_app_needs(const ht_need_t *rows, int count, int total)
     const uint32_t revision = lock_feed();
     const uint32_t now = now_ms();
     const bool rang = max_feed_needs(&s_feed, rows, count, total, now);
-    const bool due = max_feed_chime(&s_feed, rang, false, false, now);
+    const bool due = max_feed_chime(&s_feed, rang, false, now);
     unlock_redraw(revision);
     if (due && !pro_settings_muted()) audio_beep();
 }
