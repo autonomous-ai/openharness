@@ -2875,6 +2875,15 @@ static void recents_drops_are_counted(void)
     feed("{\"t\":\"recents\",\"items\":[{\"id\":\"a1\"}]}");
     feed("{\"t\":\"recents\",\"items\":[]}");
     CHECK(rec_talked_n == 0 && log_count == 0);
+    // A list that is not an array drops the whole frame, the last list kept: the line names the field, as a dropped clock's does
+    static const char *const whole[] = {"{\"t\":\"recents\",\"items\":{\"id\":\"secret-1\",\"name\":\"Secret Name\"}}",
+                                        "{\"t\":\"recents\",\"items\":\"Secret\"}", "{\"t\":\"recents\"}"};
+    for (unsigned i = 0; i < sizeof whole / sizeof whole[0]; i++) {
+        log_clear();
+        reset();
+        feed(whole[i]);
+        CHECK(talked_calls == 0 && !strcmp(only_line(), "recents dropped: items"));
+    }
 }
 
 // Recents are the session's: an older daemon sends none, so a new session (after an unplug, or another computer on the
