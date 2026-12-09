@@ -17,6 +17,24 @@ const HEAD_MASKED = /^[.,;:!?()[\]{}"'`]*\[secret\]/
 // A private key's END line, as secretMask.ts's shape ends it. A head cut that fell inside the key leaves its body before
 // this line with no BEGIN, which no shape matches.
 const PRIVATE_KEY_END = /-----END[A-Z ]*PRIVATE KEY(?: BLOCK)?-----\s*/
+// One code unit of JS `\s`, the tail cut's regex's own set. No `g` or `y`: a `lastIndex` kept between tests would skip
+// characters.
+const WHITE_SPACE = /\s/
+
+/**
+ * Where [text]'s last run of non-white-space code units starts, with the white space before it, or -1 when [text] is
+ * empty or ends in white space: what `/\s*\S+$/` matched. That regex is unanchored at its start, so it retried from
+ * every position of a run before the last word: 103 ms at 8,000 newlines and quadratic (#4993). This scan is the same
+ * cut in one pass. It steps by code unit, as the regex does; no white space is outside the BMP, so a surrogate, paired
+ * or alone, is never white space and the last run never starts inside a pair.
+ */
+function tailRunStart(text: string): number {
+  let start = text.length
+  while (start > 0 && !WHITE_SPACE.test(text[start - 1])) start--
+  if (start === text.length) return -1
+  while (start > 0 && WHITE_SPACE.test(text[start - 1])) start--
+  return start
+}
 
 /** [text] masked, with the run at each cut end ([cut.head], [cut.tail]) dropped unless a mask stands whole at it. */
 export function maskCut(text: string, cut: { head?: boolean; tail?: boolean }): { text: string; count: number } {
@@ -34,7 +52,10 @@ export function maskCut(text: string, cut: { head?: boolean; tail?: boolean }): 
   const { text: masked, count } = maskSecrets(body)
   let rest = masked
   if (head) rest = rest.replace(/^\S+\s*/, (run) => (HEAD_MASKED.test(run) ? run : ''))
-  if (cut.tail) rest = rest.replace(/\s*\S+$/, (run) => (TAIL_MASKED.test(run) ? run : ''))
+  if (cut.tail) {
+    const start = tailRunStart(rest)
+    if (start >= 0 && !TAIL_MASKED.test(rest.slice(start))) rest = rest.slice(0, start)
+  }
   return { text: before + rest + after, count }
 }
 
