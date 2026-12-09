@@ -262,6 +262,10 @@ describe('the temporary folder a file is read from', () => {
     expect(accountTempFolders('freebsd', never)).toEqual(['/tmp'])
   })
 
+  it('is none on Windows, whose terminal host names the account\'s', () => {
+    expect(accountTempFolders('win32', () => { throw new Error('getconf is asked on macOS only') })).toEqual([])
+  })
+
   it.skipIf(process.platform === 'win32')('names /tmp alone in a refusal on Linux', () => {
     const linux: TempFolderOs = { platform: 'linux', realpath: realpathSync.native }
     const outside = outsideBoth()
