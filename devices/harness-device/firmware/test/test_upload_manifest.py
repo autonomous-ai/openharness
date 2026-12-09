@@ -68,6 +68,7 @@ if args[:3] == ['storage', 'objects', 'describe']:
         # gcloud names the object as its request URL does, '/' as %2F (googlecloudsdk api_lib/storage/errors.py).
         die('ERROR: (gcloud.storage.objects.describe) gs://fake/%s not found: 404.' % urllib.parse.quote(path, safe=''))
     print(gen)
+    sys.stderr.write(os.environ.get('FAKE_DESCRIBE_STDERR', ''))
     sys.exit(0)
 if args[:2] == ['storage', 'cp'] and len(pos) == 2:
     src, dst = pos
@@ -196,6 +197,17 @@ class UploadCircle(unittest.TestCase):
         reads = [c for c in self.calls() if c[:2] == ['storage', 'cp'] and c[2].startswith(f'gs://fake/{META}')]
         self.assertEqual([c[2] for c in reads], [f'gs://fake/{META}#{gen}'])
         self.assertIn(f'--if-generation-match={gen}', self.writes_to(META)[0])
+
+    def test_notice_on_stderr_after_a_describe_is_not_the_generation(self):
+        # gcloud can print a notice on stderr after a command that succeeded ("Updates are available ...").
+        self.seed(META, {'harness-pro': {'version': '0.1.25'}})
+        self.seed(BIN_OBJ, IMAGE)
+        gen, bgen = self.gen(META), self.gen(BIN_OBJ)
+        notice = '\nUpdates are available for some Google Cloud CLI components.\n'
+        self.assertEqual(self.run_upload(FAKE_DESCRIBE_STDERR=notice), 0, self.out)
+        self.assertIn(f'--if-generation-match={gen}', self.writes_to(META)[0])
+        self.assertEqual((self.gen(BIN_OBJ), self.writes_to(BIN_OBJ)), (bgen, []))
+        self.assert_commander(self.manifest())
 
     def assert_aborted_untouched(self, before, gen, message, **hooks):
         self.assertNotEqual(self.run_upload(**hooks), 0, self.out)
