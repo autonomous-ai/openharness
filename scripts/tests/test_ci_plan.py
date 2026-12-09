@@ -186,12 +186,14 @@ def store_checks_files(root):
 
 
 def max_build_reads(root):
-    """The Pro's files Harness Max's builds read: each path in the Pro its main/CMakeLists.txt and test scripts name,
+    """The Pro's files Harness Max's builds read: each path in the Pro its main/CMakeLists.txt, the wdt_pc bootloader
+    component's CMakeLists.txt and its test scripts name,
     and each file a quoted #include reaches through the folders named in the same command (CMakeLists.txt is one; a
     script, one per line, with the words of each array it expands). A quoted path in CMakeLists.txt is in the Max's
     main/."""
     pro, fw = (root / "devices/harness-pro/firmware").resolve(), (root / "devices/harness-max/firmware").resolve()
-    commands = [((fw / "main/CMakeLists.txt").read_text(), {"${PRO_MAIN}": pro / "main", "${PRO_FW}": pro, '"': fw / "main"})]
+    commands = [((fw / "main/CMakeLists.txt").read_text(), {"${PRO_MAIN}": pro / "main", "${PRO_FW}": pro, '"': fw / "main"}),
+                ((fw / "bootloader_components/wdt_pc/CMakeLists.txt").read_text(), {"${PRO_FW}": pro})]
     for script in ("test/run.sh", "test/golden.sh"):
         text = (fw / script).read_text().replace("\\\n", " ")
         # An array set over several lines (run.sh's voice_inc) names the include folders of the command that expands it.
@@ -374,6 +376,9 @@ class SelectionTests(unittest.TestCase):
                      "devices/harness-pro/firmware/test/host_esp/esp_random.h"):
             self.assertIn(path, read)
         self.assertNotIn("devices/harness-pro/firmware/main/app/pro_app.c", read)
+        # The Max's bootloader compiles the Pro's wdt_pc hook where it is; c5_hold is the Pro module's alone.
+        self.assertIn("devices/harness-pro/firmware/bootloader_components/wdt_pc/wdt_pc.c", read)
+        self.assertEqual([p for p in read if "/c5_hold/" in p], [])
         # Two reads the scan cannot see: the top-level CMakeLists.txt puts the Pro's patched USB-Serial-JTAG driver in
         # place of IDF's (EXTRA_COMPONENT_DIRS), and test_max_icons.py runs gen_app_icons.py --max --check. The build
         # takes the driver's whole folder, so every file in it must select max, not one picked to stand for it.
