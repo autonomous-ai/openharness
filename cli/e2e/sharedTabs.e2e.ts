@@ -14,16 +14,16 @@
  *
  * Needs the backend's in-memory Mongo and Redis (HARNESS_E2E_SERVICES_DIR, see harness/realBackend.ts).
  */
-import { execFile } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
+import { execFile, spawn } from 'node:child_process'
+import { randomBytes, randomUUID } from 'node:crypto'
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, sep } from 'node:path'
 import { promisify } from 'node:util'
 import { afterAll, beforeAll, describe, expect, it, onTestFailed } from 'vitest'
 import { b64d, fingerprint } from '../src/lib/e2ee/core.js'
 import { parseRoster, type Roster } from '../src/messages/roster.js'
-import { LocalClient } from './harness/client.js'
-import { until, type IsolatedDaemon } from './harness/daemon.js'
+import { LocalClient, type Frame } from './harness/client.js'
+import { CLI_ROOT, until, type IsolatedDaemon } from './harness/daemon.js'
 import { account, signIn, startRealBackend, type Account, type RealBackend } from './harness/realBackend.js'
 
 const exec = promisify(execFile)
@@ -34,6 +34,7 @@ const named = (name: string, domain: string): Account => ({ ...account(name), em
 const alice1b = named('alice', 'delivery'), bob1b = named('bob', 'delivery')
 const aliceCore = named('alice', 'incore'), bobCore = named('bob', 'incore')
 const aliceAct = named('alice', 'activity'), bobAct = named('bob', 'activity')
+const carolFiles = named('carol', 'files'), bobFiles = named('bob', 'files')
 const times: string[] = []
 let backend: RealBackend
 type Side = { who: Account; d: IsolatedDaemon; machineId: string; client: LocalClient }
@@ -80,7 +81,7 @@ const storedShare = async (a: Account, id: string) =>
   ((await backend.api(a, '/api/agent-messages/shares')).body?.data?.shares ?? []).find((s: Record<string, any>) => s.sharedTabId === id) as Record<string, any> | undefined
 
 describe.skipIf(!process.env.HARNESS_E2E_SERVICES_DIR)('shared tabs across accounts (step 1a), real processes', () => {
-  beforeAll(async () => { backend = await startRealBackend([alice, bob, alice1b, bob1b, aliceCore, bobCore, aliceAct, bobAct], (l) => times.push(l)) }, 180_000)
+  beforeAll(async () => { backend = await startRealBackend([alice, bob, alice1b, bob1b, aliceCore, bobCore, aliceAct, bobAct, carolFiles, bobFiles], (l) => times.push(l)) }, 180_000)
   afterAll(async () => {
     console.log('timings', times.join(' | '))
     if (process.env.SHARED_TABS_TIMINGS_FILE) appendFileSync(process.env.SHARED_TABS_TIMINGS_FILE, `${times.join(' | ')}\n`)
@@ -544,6 +545,43 @@ describe.skipIf(!process.env.HARNESS_E2E_SERVICES_DIR)('shared tabs across accou
     expect(await am(A, { action: 'share_remove_member', sharedTabId, accountId: bobId })).toEqual({ ok: true })
     await holdThenNotInTab(A, String(stranded.id), removed, 'in-core')
   }, 1_200_000)
+
+  // `harness send --file` (docs/plans/2026-12-09-send-file-design.md, call 6): a file to another account's harness goes
+  // through the shared tab's relay, one to the member's own second computer over his account's relay; each arrives
+  // byte-identical on the recipient's machine and its message ends with the line naming it.
+  it.concurrent('send --file: a file crosses accounts through the shared tab, and reaches the member\'s second computer over his own relay', async ({ expect, onTestFailed }) => {
+    const sides: Side[] = []
+    onTestFailed(() => failureLogs('files', sides))
+    const mark = (label: string, since: number) => times.push(`files ${label} ${Date.now() - since}ms`)
+    const { A, B, lead, api, sharedTabId } = await sharedPair(carolFiles, bobFiles, 'files', sides)
+    const two = await signIn(backend, bobFiles, { HARNESSD_SERVICE_INITIAL_BACKOFF_MS: '200' })
+    const B2: Side = { who: bobFiles, d: two.daemon, machineId: two.machineId, client: two.client }
+    sides.push(B2)
+    await until('bob\'s second computer to hold the roster', async () => await rosterOf(B2, sharedTabId) ?? null, 90_000, 500)
+    const web = await create(B2, 'files-web')
+    expect(await am(B2, { action: 'share_add', sharedTabId, harness: { machineId: B2.machineId, agentId: web.id, name: 'web', engine: 'claude' } })).toEqual({ queued: true })
+    const three = [`${A.machineId}/${lead.id}`, `${B.machineId}/${api.id}`, `${B2.machineId}/${web.id}`].sort()
+    await until('all three computers to hold the roster with web', async () => {
+      const rs = await Promise.all([A, B, B2].map((s) => rosterOf(s, sharedTabId)))
+      return rs.every((r) => r && r.version === rs[0]!.version && JSON.stringify(harnessKeys(r)) === JSON.stringify(three)) || null
+    }, 90_000, 500)
+
+    let t = Date.now()
+    await sendFileTo(A, lead, B, api, 'bob/api', 'tab')
+    mark('carol → bob/api, through the tab', t)
+    // Bob's own harness is listed under its own name, not the one it was added to the tab with: read from api's roster, by
+    // its project.
+    const webName = await until('api\'s roster to name web', async () => {
+      const answer = await am(B, { action: 'send', pane: api.tmuxPane })
+      const listed = /^ {2}(\S.*?) {2,}.* · files-web$/m.exec(String(answer.roster ?? ''))?.[1]
+      if (listed) return listed
+      // Thrown, so a timeout says what the roster named instead.
+      throw new Error(JSON.stringify(answer))
+    }, 60_000, 1_000)
+    t = Date.now()
+    await sendFileTo(B, api, B2, web, webName, 'relay')
+    mark('bob/api → web, over bob\'s relay', t)
+  }, 900_000)
 })
 
 /** messages/service.ts HELD_OUTSIDE_MS: how long a message for a harness no tab carries any more waits before it fails. */
@@ -600,6 +638,58 @@ const delivered = (s: Side, id: string, ms = 60_000) => until(`${id} to be deliv
   const status = await statusOf(s, id)
   return status?.state === 'delivered' ? status : null
 }, ms, 500)
+
+/** `harness <args>` from [pane], as an agent's shell tool runs it. */
+function harness(d: IsolatedDaemon, pane: string, args: string[]): Promise<{ code: number; out: string; err: string }> {
+  return new Promise((done) => {
+    const child = spawn(process.execPath, ['--import', 'tsx', 'src/cli.ts', ...args], {
+      cwd: CLI_ROOT, env: { ...d.env, TMUX_PANE: pane }, stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    let out = '', err = ''
+    child.stdout.on('data', (chunk) => { out += chunk })
+    child.stderr.on('data', (chunk) => { err += chunk })
+    child.on('close', (code) => done({ code: code ?? -1, out, err }))
+  })
+}
+
+/**
+ * `harness send <name> "the build" --file <1 MiB in the sender's temporary folder>` from [agent]'s pane, to [toAgent] at
+ * work with a draft in its box, so the message waits for its next tool call and its hook gives the model the message
+ * whole (a working agent with an empty box is typed to instead, #4836). The message ends with the received copy's line;
+ * that copy, under the recipient machine's home, is byte-identical, and came by [way], as the recipient's measure says.
+ */
+async function sendFileTo(from: Side, agent: Record<string, any>, to: Side, toAgent: Record<string, any>, name: string,
+  way: 'tab' | 'relay'): Promise<void> {
+  const working = to.client.next((frame: Frame) => frame.type === 'turn_started' && frame.agentId === toAgent.id, 60_000, `${name}'s long turn to start`)
+  to.client.send('message', { agentId: toAgent.id, content: '!work 40', requestId: randomUUID() })
+  await working
+  const draft = 'a draft the person is still writing'
+  await to.d.tmux.run('send-keys', '-t', toAgent.tmuxPane, '-l', draft)
+  await until(`${name}'s draft to be drawn`, async () => (await to.d.capture(toAgent.tmuxPane)).includes(draft) || null, 15_000, 250)
+
+  const since = to.d.log().length
+  const path = join(from.d.env.TMPDIR!, 'build.bin')
+  const bytes = randomBytes(1024 * 1024)
+  writeFileSync(path, bytes)
+  const sent = await harness(from.d, String(agent.tmuxPane), ['send', name, 'the build', '--file', path])
+  expect(sent, JSON.stringify(sent)).toMatchObject({ code: 0 })
+  // The line names the harness as it calls itself (`→ api`), not as it was sent to (`bob/api`).
+  const id = /^(\S+) → /m.exec(sent.out)?.[1]
+  expect(id, sent.out).toBeTruthy()
+
+  const line = await until(`${name}'s hook to give the model the message`, () =>
+    to.d.hookLog().split('\n').find((l) => l.includes('PostToolUse context=') && l.includes(String(id))) ?? null, 90_000, 500)
+  const context = JSON.parse(line.slice(line.indexOf('context=') + 'context='.length)) as string
+  const fileLine = /\nFile: (.+) \(1\.0 MB\)$/.exec(context)
+  expect(fileLine, context).not.toBeNull()
+  const received = fileLine![1]
+  const home = to.d.env.HOME!
+  expect(received.startsWith(`${home}${sep}`), `${received} under ${home}`).toBe(true)
+  expect(readFileSync(received).equals(bytes), 'the received copy is byte-identical').toBe(true)
+  const measure = new RegExp(`\\[agent-files\\] received · ${bytes.length} bytes · ${way} · [\\d.]+ s · ok`)
+  await until(`${name}'s computer to log the file received by ${way}`, () => measure.test(to.d.log().slice(since)) || null, 15_000, 250)
+  await delivered(from, String(id))
+}
 
 /** What was typed into an agent's conversation: the user prompts its (fake) engine wrote to its transcript. */
 function prompts(s: Side, agent: Record<string, any>): string[] {
