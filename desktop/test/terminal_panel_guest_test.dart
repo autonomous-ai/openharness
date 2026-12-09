@@ -154,6 +154,8 @@ void main() {
     // writable terminal the guest is typing into.
     expect(takeControl, findsOneWidget);
     expect(find.text('Taking control…'), findsNothing);
+    // It names the taker the daemon named, before the watcher's answer does.
+    expect(find.text('Dana took control of this terminal'), findsOneWidget);
 
     await session.handleFrame('terminal_ready', {
       'requestId': opens().last['requestId'],
