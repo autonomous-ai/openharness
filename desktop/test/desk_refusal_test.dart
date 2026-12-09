@@ -1,9 +1,9 @@
 // A desk write the backend refuses for good (400, 413) is dropped, logged by
 // its status and count, the desk read again and what queued behind it sent,
 // and the person hears of it at most once a minute (#4966, Task D2). Every
-// write fits the route's 200 ops and its body bound. An op once refused is
-// never sent again this session (Task D3). A refused seed's tabs stay on
-// screen, outside the desk for the session (Task D4).
+// write fits the route's 200 ops and its body bound. A refused op is left out
+// of later writes until a read undoes it on screen (Task D3). A refused seed's
+// tabs stay on screen, outside the desk for the session (Task D4).
 import 'dart:async';
 import 'dart:convert';
 
@@ -353,7 +353,44 @@ void main() {
     expect(api.tab('d1')!.name, 'Ours');
   });
 
-  test('the 51st refused op forgets the first, with one log line', () async {
+  test('a tab closed in a refused write, reopened by the read and closed again is sent', () async {
+    final api = DeskApi()
+      ..doc = const DeskDoc(
+        revision: 1,
+        tabs: [
+          DeskTab(
+            id: 'd1',
+            name: 'Hardware',
+            nameIsCustom: true,
+            panes: [DeskPaneRef(machineId: 'm', agentId: 'b0')],
+          ),
+          DeskTab(
+            id: 'd2',
+            name: 'Notes',
+            nameIsCustom: true,
+            panes: [DeskPaneRef(machineId: 'm', agentId: 'b1')],
+          ),
+        ],
+      );
+    final app = await _joined(api);
+    api.refusals.add(400);
+    await app.closeSwarm('d2');
+    await pumpEventQueue();
+    // The read put it back.
+    expect(app.swarms.map((s) => s.id), contains('d2'));
+
+    final sent = api.batches.length;
+    await app.closeSwarm('d2');
+    await pumpEventQueue();
+    expect(_opsFrom(api, sent), [
+      {'op': 'tab.close', 'id': 'd2'},
+    ]);
+    expect(api.tab('d2'), isNull);
+  });
+
+  // The read forgets what it undid on screen, so a person repeating an undone
+  // change is tried again (the leader's decision B, 2026-12-10).
+  test('the 51st refused op forgets the first, with one log line; a change the read undid is sent again', () async {
     final log = _captureLog();
     final api = _desk();
     final app = await _joined(api);
@@ -361,7 +398,7 @@ void main() {
     api.refusals.addAll([400, 400]);
     app.renameSwarm('d1', 'hold');
     await pumpEventQueue();
-    for (var i = 0; i < 50; i++) {
+    for (var i = 0; i < 51; i++) {
       app.renameSwarm('d1', 'n$i');
     }
     api.writeGate!.complete();
@@ -373,15 +410,16 @@ void main() {
           .where((line) => line == 'refused ops full (50), oldest forgotten'),
       hasLength(1),
     );
+    expect(_nameOf(app, 'd1'), 'Hardware');
 
     final sent = api.batches.length;
     app.renameSwarm('d1', 'hold');
     await pumpEventQueue();
     expect(api.tab('d1')!.name, 'hold');
-    app.renameSwarm('d1', 'n0');
+    app.renameSwarm('d1', 'n1');
     await pumpEventQueue();
-    expect(api.tab('d1')!.name, 'hold');
-    expect([for (final op in _opsFrom(api, sent)) op['name']], ['hold']);
+    expect(api.tab('d1')!.name, 'n1');
+    expect([for (final op in _opsFrom(api, sent)) op['name']], ['hold', 'n1']);
   });
 
   test(
