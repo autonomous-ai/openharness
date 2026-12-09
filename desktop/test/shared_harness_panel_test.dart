@@ -32,6 +32,11 @@ class _GuestDaemon {
   /// Who holds the owner's terminal: a polite open then watches them.
   Map<String, dynamic>? heldBy;
 
+  /// While true, opens wait in [held] until [answerHeld]: the pane is between
+  /// an open and its answer.
+  bool holdOpens = false;
+  final held = <({int connection, Map payload})>[];
+
   final sockets = <WebSocket>[];
   final frames = <({int connection, String type, Map payload})>[];
   final binary = <({int connection, List<int> bytes})>[];
@@ -61,33 +66,54 @@ class _GuestDaemon {
             'readOnly': readOnly(connection),
           });
         } else if (type == 'terminal_open') {
-          final watcher =
-              readOnly(connection) || (heldBy != null && p['takeover'] != true);
-          send(connection, 'terminal_ready', {
-            'requestId': p['requestId'],
-            'protocolVersion': 3,
-            'streamId': streamId,
-            'agentId': 'agent',
-            'readOnly': watcher,
-            if (watcher && heldBy != null) 'heldBy': heldBy,
-          });
-          ws.add(
-            encodeTerminalLocal(
-              TerminalBinaryFrame(
-                kind: TerminalBinaryKind.keyframe,
-                streamId: streamId,
-                seq: 0,
-                bytes: Uint8List.fromList(utf8.encode('OWNER_OUTPUT')),
-                compressed: false,
-                cols: 80,
-                rows: 24,
-              ),
-            )!,
-          );
+          if (holdOpens) {
+            held.add((connection: connection, payload: p));
+          } else {
+            _answer(connection, p);
+          }
         }
       });
     });
   }
+
+  void _answer(int connection, Map open) {
+    final watcher =
+        readOnly(connection) || (heldBy != null && open['takeover'] != true);
+    send(connection, 'terminal_ready', {
+      'requestId': open['requestId'],
+      'protocolVersion': 3,
+      'streamId': streamId,
+      'agentId': 'agent',
+      'readOnly': watcher,
+      if (watcher && heldBy != null) 'heldBy': heldBy,
+    });
+    sockets[connection].add(
+      encodeTerminalLocal(
+        TerminalBinaryFrame(
+          kind: TerminalBinaryKind.keyframe,
+          streamId: streamId,
+          seq: 0,
+          bytes: Uint8List.fromList(utf8.encode('OWNER_OUTPUT')),
+          compressed: false,
+          cols: 80,
+          rows: 24,
+        ),
+      )!,
+    );
+  }
+
+  /// Answers the opens [holdOpens] kept, and every later one at once.
+  void answerHeld() {
+    holdOpens = false;
+    for (final open in held) {
+      _answer(open.connection, open.payload);
+    }
+    held.clear();
+  }
+
+  /// The link to the owner drops: the connection closes under the pane.
+  Future<void> drop(int connection) =>
+      sockets[connection].close(1001, 'Owner disconnected');
 
   void send(int connection, String type, Map<String, dynamic> payload) =>
       sockets[connection].add(jsonEncode({'type': type, 'payload': payload}));
@@ -731,6 +757,67 @@ void main() {
       expect(daemon.opens(1).single, containsPair('takeover', false));
       expect(panel(tester).readOnly, isFalse);
       expect(panel(tester).sharedGuest, isTrue);
+      await finish(tester);
+    });
+
+    final takeControl = find.widgetWithText(FilledButton, 'Take control');
+
+    /// The link drops, and the pane says so.
+    Future<void> dropLink(WidgetTester tester) async {
+      await tester.runAsync(() => daemon.drop(daemon.sockets.length - 1));
+      await settle(
+        tester,
+        () => find.text('Reconnecting').evaluate().isNotEmpty,
+      );
+    }
+
+    // Take control asks once. Whatever became of that open, the pane's own
+    // reopens after it never take the owner's terminal (#5035).
+    testWidgets('a Take control answered as a watcher is spent', (
+      tester,
+    ) async {
+      await startDaemon(tester, (_) => false);
+      grant = grantOf('write');
+      await draw(tester);
+      await liveOn(tester, 0);
+
+      // The owner's Mac takes the terminal, and the person here presses Take
+      // control while the pane's open to watch it is still out.
+      daemon
+        ..holdOpens = true
+        ..heldBy = {'kind': 'desktop', 'name': 'MacBook Pro'};
+      daemon.send(0, 'terminal_closed', {
+        'streamId': _GuestDaemon.streamId,
+        'code': 'TERMINAL_TAKEN_OVER',
+        'takenBy': daemon.heldBy,
+      });
+      await settle(tester, () => daemon.held.isNotEmpty);
+      await tester.tap(takeControl);
+      await tester.pump();
+      daemon.answerHeld();
+      await settle(tester, () => panel(tester).session.watching);
+      expect(daemon.opens(0), hasLength(2));
+
+      await dropLink(tester);
+      // The reconnect's backoff.
+      await tester.pump(const Duration(seconds: 1));
+      await liveOn(tester, 1);
+      expect(daemon.opens(1).single, containsPair('takeover', false));
+      await finish(tester);
+    });
+
+    testWidgets('a Take control the link lost is spent', (tester) async {
+      await startDaemon(tester, (_) => false);
+      daemon.heldBy = {'kind': 'desktop', 'name': 'MacBook Pro'};
+      grant = grantOf('write');
+      await draw(tester);
+      await liveOn(tester, 0);
+
+      await dropLink(tester);
+      // The band still offers it; the open cannot go, and redials.
+      await tester.tap(takeControl);
+      await liveOn(tester, 1);
+      expect(daemon.opens(1).single, containsPair('takeover', false));
       await finish(tester);
     });
 

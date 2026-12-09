@@ -1410,6 +1410,29 @@ void main() {
       expect(session.heldByGuest, isTrue);
     });
 
+    test('a Take control answered as a watcher is spent', () async {
+      session.keepWatchingAfterTakeover = (_) => true;
+      await ready();
+      await session.handleFrame('terminal_closed', {
+        'streamId': streamId,
+        'code': 'TERMINAL_TAKEN_OVER',
+        'takenBy': guest,
+      });
+      expect(session.rewatching, isTrue);
+      // Pressed while the watcher's open is out: that open answers it.
+      await session.reopen(force: true);
+      await readyAs({'readOnly': true, 'heldBy': guest});
+      expect(session.watching, isTrue);
+
+      // The link drops and comes back; nobody pressed anything since.
+      session.transportLost('Waiting for the owner to reconnect.');
+      await session.reopen();
+      expect(
+        sent.lastWhere((f) => f.type == 'terminal_open').payload['takeover'],
+        isFalse,
+      );
+    });
+
     for (final answer in <String, bool Function(TerminalClientDescriptor?)?>{
       'no callback': null,
       'a callback that says no': (_) => false,

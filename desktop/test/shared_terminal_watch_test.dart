@@ -30,12 +30,18 @@ void main() {
   List<Map<String, dynamic>> opens(List<Map<String, dynamic>> sent) =>
       sent.where((frame) => frame['type'] == 'terminal_open').toList();
 
-  Future<void> attach(TerminalSession session, Object? requestId) async {
+  /// [watcher]: another client holds the terminal, and the stream only shows it.
+  Future<void> attach(
+    TerminalSession session,
+    Object? requestId, {
+    bool watcher = false,
+  }) async {
     await session.handleFrame('terminal_ready', {
       'requestId': requestId,
       'protocolVersion': 3,
       'streamId': streamId,
       'agentId': 'agent',
+      if (watcher) 'readOnly': true,
     });
     await session.handleBinary(
       TerminalBinaryFrame(
@@ -161,6 +167,58 @@ void main() {
     expect(watch.stopped, isFalse);
     await tester.pump(const Duration(seconds: 30));
     expect(opens(sent), hasLength(2), reason: 'only its own polite reopen');
+    expect(opens(sent).last['takeover'], isFalse);
+    watch.dispose();
+    session.dispose();
+  });
+
+  testWidgets('a retry never takes the terminal for a refused Take control', (
+    tester,
+  ) async {
+    final sent = <Map<String, dynamic>>[];
+    final session = TerminalSession(
+      machineId: 'shared',
+      agentId: 'agent',
+      agentName: 'Demo',
+      engineId: 'codex',
+      takeover: false,
+      send: (type, payload) async {
+        sent.add({'type': type, ...payload});
+        return true;
+      },
+      sendBinary: (_) async => true,
+    );
+    final watch = SharedTerminalWatch(
+      session,
+      canRetry: () => true,
+      onChanged: () {},
+    );
+    Future<void> refuse() => session.handleFrame('terminal_error', {
+      'requestId': opens(sent).last['requestId'],
+      'code': 'TERMINAL_RUNTIME_UNAVAILABLE',
+    });
+    await session.open();
+    await attach(session, opens(sent).single['requestId'], watcher: true);
+    expect(session.watching, isTrue);
+
+    // Take control, refused: the owner's harness stopped meanwhile.
+    await session.reopen(force: true);
+    expect(opens(sent).last['takeover'], isTrue);
+    await refuse();
+    expect(watch.stopped, isTrue);
+    // Shown again, the pane asks at once, without taking anything.
+    watch
+      ..seen = false
+      ..seen = true;
+    expect(opens(sent), hasLength(3));
+    expect(opens(sent).last['takeover'], isFalse);
+    await refuse();
+
+    // Refused again: the timed retry does not take it either.
+    await session.reopen(force: true);
+    await refuse();
+    await tester.pump(const Duration(seconds: 10));
+    expect(opens(sent), hasLength(5));
     expect(opens(sent).last['takeover'], isFalse);
     watch.dispose();
     session.dispose();
