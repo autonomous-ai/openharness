@@ -133,7 +133,8 @@ export class HarnessShareOwner {
         owner: payload.owner === true,
       } : null
       const grant: HarnessGrant | null = link && (link.visibility === 'public' || author?.owner || this.invited(link.agentId, email))
-        ? { ...link, recipientEmail: email, createdAt: '', expiresAt: '', revoked: false, publicationError: null, tab: null, failedAt: null }
+        ? { ...link, recipientEmail: email, createdAt: '', expiresAt: '', revoked: false, publicationError: null, tab: null, failedAt: null,
+          permission: 'read' }
         : payload.linkId ? null : this.deps.grants.active(String(payload.shareId), email, this.deps.machineId())
       if (!grant || swarmGrant(grant) || !this.deps.resolveAgent(grant.agentId) || this.observers.size >= 100) {
         this.deps.send(connId, 'observer_closed', { reason: 'Sharing ended or invitation expired', retry: false }); return
@@ -216,8 +217,8 @@ export class HarnessShareOwner {
       for (const email of new Set(parsed.data.emails)) {
         this.deps.grants.invite({ machineId, agentId, recipientEmail: email,
           name: projectDisplayName(session), engine: session.engine,
-          ownerPublicKey: await this.ownerPublicKey(),
-          expiresAt: new Date(this.now() + parsed.data.days * 86400_000).toISOString() })
+          ownerPublicKey: await this.ownerPublicKey(), permission: parsed.data.permission,
+          expiresAt: new Date(this.now() + (parsed.data.days ?? 30) * 86400_000).toISOString() })
       }
       await this.syncing
       await this.sync()

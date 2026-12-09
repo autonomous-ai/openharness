@@ -5,9 +5,14 @@ import { z } from 'zod'
 import { atomicWriteFile } from '../lib/secureState.js'
 
 export const emailSchema = z.string().trim().toLowerCase().email().max(254)
+/** 'write': the guest may type into the harness; 'read' only watches. Read when absent, the safe side. */
+const permissionSchema = z.enum(['read', 'write']).default('read')
 export const inviteSchema = z.object({
   emails: z.array(emailSchema).min(1).max(20),
-  days: z.union([z.literal(7), z.literal(30), z.literal(90)]).default(30),
+  // No default: what an absent expiry means is the owner's call (owner.ts `harness_share_invite`), as a switch of
+  // permission is the same invitation given again with no expiry.
+  days: z.union([z.literal(7), z.literal(30), z.literal(90)]).optional(),
+  permission: permissionSchema,
 })
 const grantSchema = z.object({
   id: z.string().uuid(), machineId: z.string().min(1), agentId: z.string().min(1),
@@ -20,8 +25,18 @@ const grantSchema = z.object({
   tab: z.string().nullable().default(null),
   // When the backend last refused it: a derived grant is tried again from then on (`derive`'s `retryFailedBefore`).
   failedAt: z.number().nullable().default(null),
+  // Every grant saved before write invitations reads as read.
+  permission: permissionSchema,
 })
 export type HarnessGrant = z.infer<typeof grantSchema>
+/** What a person gives in an invitation; a permission left out is read. */
+type Invitation = Omit<HarnessGrant, 'id' | 'createdAt' | 'pending' | 'revoked' | 'publicationError' | 'tab' | 'failedAt' | 'permission'>
+  & Partial<Pick<HarnessGrant, 'permission'>>
+/** Whether a grant's guest may control the terminal: only an invitation a person made as write. A shared tab's grant
+ *  is never one, whatever its file says. */
+export function writable(grant: Pick<HarnessGrant, 'tab' | 'permission'>): boolean {
+  return grant.tab === null && grant.permission === 'write'
+}
 /** An observer a shared tab's roster wants for one of this machine's harnesses (`derive`). */
 interface DerivedGrant { agentId: string; email: string; tab: string; name: string; engine: string | null; ownerPublicKey: string }
 /** The backend's bounds on a share's name (backend/src/routes/harnessShares.ts): a roster allows 200 characters, and
@@ -54,7 +69,7 @@ export class HarnessGrantStore {
   list(machineId: string, agentId: string): HarnessGrant[] {
     return this.all().filter(g => g.machineId === machineId && g.agentId === agentId && !g.revoked && g.tab === null)
   }
-  invite(input: Omit<HarnessGrant, 'id' | 'createdAt' | 'pending' | 'revoked' | 'publicationError' | 'tab' | 'failedAt'>): HarnessGrant {
+  invite(input: Invitation): HarnessGrant {
     const previous = this.grants.find(g => g.machineId === input.machineId && g.agentId === input.agentId
       && g.recipientEmail === input.recipientEmail)
     const grant = grantSchema.parse({ ...input, id: previous?.id ?? randomUUID(),
@@ -106,7 +121,9 @@ export class HarnessGrantStore {
         && !(previous.publicationError !== null && (previous.failedAt ?? 0) <= retryFailedBefore)))) continue
       const grant = grantSchema.parse({ id: previous?.id ?? randomUUID(), machineId, agentId: w.agentId, recipientEmail: w.email,
         name: w.name, engine: w.engine, ownerPublicKey: w.ownerPublicKey, expiresAt,
-        createdAt: previous?.createdAt ?? new Date(this.now()).toISOString(), pending: true, revoked: false, publicationError: null, tab: w.tab })
+        createdAt: previous?.createdAt ?? new Date(this.now()).toISOString(), pending: true, revoked: false, publicationError: null, tab: w.tab,
+        // A roster lets its members watch; control is only ever given by a person, one invitation at a time.
+        permission: 'read' })
       next = [...next.filter(g => g.id !== grant.id), grant]
       invited.push({ ...grant })
     }
