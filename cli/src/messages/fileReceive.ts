@@ -57,6 +57,7 @@ const progress = (t: Transfer): FileProgress => (t.done ? { whole: true } : { ha
 const reserved = (size: number): number => Math.max(1, chunkCount(size)) * CHUNK_BYTES
 const corrupt = (): MessageError => new MessageError('FILE_CORRUPT', 'The file arrived damaged.')
 const refused = (): MessageError => new MessageError('REFUSED', 'That message\'s file comes from another harness.')
+const full = (): MessageError => new MessageError('RECEIVED_FULL', 'This computer holds 500 MB of received files still waiting to be read.')
 /** Times on disk are the clock's this was given, so its age and idle rules read one clock. */
 const stamp = (path: string, now: number): void => utimesSync(path, now / 1000, now / 1000)
 
@@ -69,8 +70,8 @@ export class ReceivedFiles {
   /** Listed from the disk at first use and at each sweep, and kept as this process changes it. */
   private folders: Map<string, Folder> | null = null
 
-  /** `taken` hears of each folder the sweep or the room for another file took, so what its owner keeps of that
-   *  transfer goes with it. */
+  /** `taken` hears of each folder the sweep or the room for another file took (deleted, or left for the next sweep
+   *  when it will not go), so what its owner keeps of that transfer goes with it. */
   constructor(private readonly root: string, private readonly taken: (messageId: string) => void = () => {}) {}
 
   /**
@@ -86,7 +87,10 @@ export class ReceivedFiles {
       if (!sameSender(known.from, from)) throw refused()
       return progress(known)
     }
-    this.drop(messageId)
+    // What an earlier run left goes first. A folder that will not go fails the begin with its own error, before any
+    // other is taken for its room: its sender begins again later.
+    removePath(dir)
+    this.list().delete(messageId)
     this.makeRoom(reserved(file.size), message, now)
     const transfer: Transfer = { from: { machineId: from.machineId, agentId: from.agentId }, header: file, next: 0, hash: createHash('sha256'), done: false }
     this.transfers.set(messageId, transfer)
@@ -187,10 +191,12 @@ export class ReceivedFiles {
   sweep(message: (messageId: string) => FileMessage, now: number): Array<{ rule: SweepRule; count: number; bytes: number }> {
     this.folders = null
     const swept = { age: { count: 0, bytes: 0 }, part: { count: 0, bytes: 0 }, room: { count: 0, bytes: 0 } }
-    const remove = (rule: SweepRule, id: string, folder: Folder): void => {
+    // Counted once gone: one that will not go is tried again by the next sweep.
+    const remove = (rule: SweepRule, id: string, folder: Folder): boolean => {
+      if (!this.take(id)) return false
       swept[rule].count++
       swept[rule].bytes += folder.bytes
-      this.take(id)
+      return true
     }
     for (const [id, folder] of [...this.list()]) {
       if (now - folder.at > LIMITS.receivedAge) remove('age', id, folder)
@@ -200,8 +206,7 @@ export class ReceivedFiles {
     let total = this.bytes()
     for (const [id, folder] of this.takeable(message, now)) {
       if (total <= LIMITS.receivedBytes) break
-      remove('room', id, folder)
-      total -= folder.bytes
+      if (remove('room', id, folder)) total -= folder.bytes
     }
     return SWEEP_RULES.filter((rule) => swept[rule].count > 0).map((rule) => ({ rule, ...swept[rule] }))
   }
@@ -226,32 +231,46 @@ export class ReceivedFiles {
     this.list().set(messageId, { bytes: transfer.header.size, at: now, whole: true })
   }
 
-  /** Deletes the message's folder and ends its transfer. */
-  private drop(messageId: string): void {
-    removePath(join(this.root, messageId))
-    this.list().delete(messageId)
+  /**
+   * Ends the message's transfer, then deletes its folder; false when the folder will not go (Windows refuses a file an
+   * agent or a scanner holds open; a read-only folder in it), which stays listed as the disk now holds it, as a fresh
+   * listing would. Never throws: one such folder would stop a sweep, or replace the error that ended its transfer.
+   */
+  private drop(messageId: string): boolean {
     this.transfers.delete(messageId)
+    const dir = join(this.root, messageId)
+    try {
+      removePath(dir)
+    } catch {
+      const left = this.look(dir)
+      if (left) this.list().set(messageId, left)
+      else this.list().delete(messageId)
+      return false
+    }
+    this.list().delete(messageId)
+    return true
   }
 
-  /** Drops a folder the sweep or the room for another file took, and tells its owner. */
-  private take(messageId: string): void {
-    this.drop(messageId)
+  /** Drops a folder the sweep or the room for another file took, and tells its owner; false when it will not go. */
+  private take(messageId: string): boolean {
+    const gone = this.drop(messageId)
     this.taken(messageId)
+    return gone
   }
 
-  /** Makes `bytes` more fit, deleting what `takeable` gives in its order; nothing when that cannot make it fit. */
+  /** Makes `bytes` more fit, deleting what `takeable` gives in its order; RECEIVED_FULL, deleting nothing, when that
+   *  cannot make it fit, and once it is through them when those that would not go leave it short. */
   private makeRoom(bytes: number, message: (messageId: string) => FileMessage, now: number): void {
     let total = this.bytes()
     if (total + bytes <= LIMITS.receivedBytes) return
     const candidates = this.takeable(message, now)
-    if (total - candidates.reduce((sum, [, folder]) => sum + folder.bytes, 0) + bytes > LIMITS.receivedBytes) {
-      throw new MessageError('RECEIVED_FULL', 'This computer holds 500 MB of received files still waiting to be read.')
-    }
+    if (total - candidates.reduce((sum, [, folder]) => sum + folder.bytes, 0) + bytes > LIMITS.receivedBytes) throw full()
     for (const [id, folder] of candidates) {
-      if (total + bytes <= LIMITS.receivedBytes) break
-      this.take(id)
-      total -= folder.bytes
+      if (total + bytes <= LIMITS.receivedBytes) return
+      // One that will not go frees nothing: the next is taken in its place.
+      if (this.take(id)) total -= folder.bytes
     }
+    if (total + bytes > LIMITS.receivedBytes) throw full()
   }
 
   /** The folders that may go for room, in the order they go: whole files whose message never came, idle `ORPHAN_IDLE`,
