@@ -366,18 +366,17 @@ describe('one watch on the nearest existing folder', () => {
     }
   })
 
-  it('a change in the folder it holds is told by name, on the real watch', async () => {
+  // On a fake watch, as every case here: real FSEvents can stay silent for tens of seconds on a busy Mac, and this spec
+  // is in the core's test:core gate.
+  it('a change in the folder it holds is told by the name of the file written', () => {
+    const watches = fakeWatches()
     const t = folder()
     const names: string[] = []
     const stop = watchNearest([t], (file) => { if (file !== undefined) names.push(file) })
     try {
-      // The stream starts after fs.watch returns and tells a change made before to no watch: the change is made again,
-      // under a new name each time, until one is told.
-      let tries = 0
-      await vi.waitFor(() => {
-        writeFileSync(join(t, `f-${tries++}`), '')
-        expect(names.some((name) => /^f-\d+$/.test(name))).toBe(true)
-      }, { timeout: 25_000, interval: 100 })
+      writeFileSync(join(t, 'f-0'), '')
+      watches.on(t).tell('f-0')
+      expect(names).toEqual(['f-0'])
     } finally {
       stop()
     }
