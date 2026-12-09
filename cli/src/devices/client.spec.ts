@@ -356,6 +356,21 @@ describe('harness hardware watch', () => {
     ])
     await stillRunning(run)
   })
+  it("the watch line carries screen inbox from the primary dial's settings and never focus", async () => {
+    const run = watch()
+    await opened(run.socket)
+    connected(run.socket, ['dial-watch'])
+    const usb = { attached: true, id: 'usb-1', fw: '0.0.95' }
+    dial(run.socket, { ...usb, settings: { muted: false, voiceLang: 'vi', screen: 'inbox' }, notify: 'you' })
+    dial(run.socket, { ...usb, settings: { muted: false, voiceLang: 'vi', screen: 'focus' }, notify: 'you' })
+    dial(run.socket, { ...usb, settings: { muted: false, voiceLang: 'vi', screen: 'pets' }, notify: 'you' })
+    expect(run.printed).toEqual([
+      '{"attached":true,"fw":"0.0.95","muted":false,"voiceLang":"vi","screen":"inbox","notify":"you"}',
+      '{"attached":true,"fw":"0.0.95","muted":false,"voiceLang":"vi","notify":"you"}',
+      '{"attached":true,"fw":"0.0.95","muted":false,"voiceLang":"vi","screen":"pets","notify":"you"}',
+    ])
+    await stillRunning(run)
+  })
   it('without an id, settings or a voiceLang on the pattern the line is as before', async () => {
     const run = watch()
     await opened(run.socket)
@@ -1362,7 +1377,7 @@ const USB = { attached: true, id: 'usb-1', fw: '0.0.95', settings: { muted: fals
 const USB_LINE = '{"attached":true,"fw":"0.0.95","muted":false}'
 // A status the daemon puts in its answer: a watch that printed it would print a second line.
 const MUTED = { ...USB, settings: { muted: true } }
-interface SettingFrame { type: string; payload: { id: string; patch: { muted?: boolean; voiceLang?: string }; requestId: string } }
+interface SettingFrame { type: string; payload: { id: string; patch: { muted?: boolean; voiceLang?: string; screen?: string }; requestId: string } }
 /** A watch the daemon has answered, sent the dial's status. */
 async function attached(over: Partial<DialWatchDeps> = {}) {
   const run = watch(over)
@@ -1375,11 +1390,14 @@ async function attached(over: Partial<DialWatchDeps> = {}) {
 const sound = (run: ReturnType<typeof watch>, value: unknown) => run.stdin.emit('data', `${JSON.stringify({ muted: value })}\n`)
 // What it writes when a Voice language item is clicked.
 const voice = (run: ReturnType<typeof watch>, value: unknown) => run.stdin.emit('data', `${JSON.stringify({ voiceLang: value })}\n`)
+// What it writes when a Screen item is clicked.
+const screen = (run: ReturnType<typeof watch>, value: unknown) => run.stdin.emit('data', `${JSON.stringify({ screen: value })}\n`)
 /** Every change the watch sent the daemon, then those of Sound and those of Voice language. */
 const settings = (run: ReturnType<typeof watch>): SettingFrame[] =>
   run.socket.send.mock.calls.map(([data]) => JSON.parse(data) as SettingFrame).filter(frame => frame.type === 'harness_device_settings')
 const sounds = (run: ReturnType<typeof watch>) => settings(run).filter(frame => 'muted' in frame.payload.patch)
 const voices = (run: ReturnType<typeof watch>) => settings(run).filter(frame => 'voiceLang' in frame.payload.patch)
+const screens = (run: ReturnType<typeof watch>) => settings(run).filter(frame => 'screen' in frame.payload.patch)
 const answer = (run: ReturnType<typeof watch>, request: SettingFrame, reply: Record<string, unknown>) =>
   run.socket.emit('message', JSON.stringify({ type: 'harness_device_settings_result', payload: { ...reply, requestId: request.payload.requestId } }))
 
@@ -1671,6 +1689,58 @@ describe('harness hardware watch: Voice language', () => {
     expect(settings(closed)).toHaveLength(2)
     closed.socket.emit('close', 1006, '')
     expect(await closed.done).toBe(3)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+})
+
+describe('harness hardware watch: Screen', () => {
+  // The event loop's turns stay real: only the watch's own timers are the test's.
+  beforeEach(() => { vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }) })
+  it('a screen line sends the setting on the socket', async () => {
+    const run = await attached()
+    screen(run, 'inbox')
+    expect(screens(run)).toEqual([{ type: 'harness_device_settings', payload: { id: 'usb-1', patch: { screen: 'inbox' }, requestId: expect.any(String) } }])
+    answer(run, screens(run)[0]!, { ok: true })
+    for (const line of ['{"screen":"focus"}', '{"screen":""}', '{"screen":1}', '{"screen":"pets","muted":true}']) run.stdin.emit('data', `${line}\n`)
+    expect(screens(run)).toHaveLength(1)
+    screen(run, 'pets')
+    expect(screens(run)).toHaveLength(2)
+    expect(screens(run)[1]!.payload.patch).toEqual({ screen: 'pets' })
+    expect(run.errors).toEqual([])
+    await stillRunning(run)
+  })
+  it('a screen change answered with an error prints screen: <code>', async () => {
+    const run = await attached()
+    screen(run, 'inbox')
+    answer(run, screens(run)[0]!, { error: 'DEVICE_OFFLINE' })
+    expect(run.errors).toEqual(['screen: DEVICE_OFFLINE'])
+    screen(run, 'pets')
+    answer(run, screens(run)[1]!, { error: 'The device said no\nscreen: OK' })
+    expect(run.errors).toEqual(['screen: DEVICE_OFFLINE', 'screen: FAILED'])
+    expect(run.printed).toEqual([USB_LINE])
+    await stillRunning(run)
+  })
+  it('screen has its own slot', async () => {
+    const run = await attached()
+    sound(run, true)
+    screen(run, 'inbox')
+    expect(sounds(run)).toHaveLength(1)
+    expect(screens(run)).toHaveLength(1)
+    answer(run, screens(run)[0]!, { ok: true })
+    screen(run, 'pets')
+    expect(screens(run)).toHaveLength(2)
+    expect(sounds(run)).toHaveLength(1)
+    answer(run, sounds(run)[0]!, { ok: true })
+    answer(run, screens(run)[1]!, { ok: true })
+    expect(run.errors).toEqual([])
+    await stillRunning(run)
+  })
+  it("the watch's end stops the screen slot's timer", async () => {
+    const run = await attached()
+    screen(run, 'inbox')
+    expect(screens(run)).toHaveLength(1)
+    run.stdin.emit('end')
+    expect(await run.done).toBe(0)
     expect(vi.getTimerCount()).toBe(0)
   })
 })
