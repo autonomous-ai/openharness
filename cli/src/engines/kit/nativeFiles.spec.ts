@@ -1,13 +1,23 @@
+import * as fs from 'node:fs'
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { inChild } from '../../testing/inChild.js'
 import { notAFile } from '../../testing/notAFile.js'
 import { TRANSCRIPT_REPLACED } from './identityScan.js'
+import { NativeFiles } from './nativeFiles.js'
 
+vi.mock('node:fs', async original => {
+  const actual = await original<typeof import('node:fs')>()
+  return { ...actual, lstatSync: vi.fn(actual.lstatSync), opendirSync: vi.fn(actual.opendirSync) }
+})
+
+const actual = await vi.importActual<typeof fs>('node:fs')
 let dir = '', file = ''
 beforeEach(() => {
+  vi.mocked(fs.lstatSync).mockReset().mockImplementation(actual.lstatSync)
+  vi.mocked(fs.opendirSync).mockReset().mockImplementation(actual.opendirSync)
   dir = realpathSync(mkdtempSync(join(tmpdir(), 'native-files-')))
   file = join(dir, 't.jsonl')
 })
@@ -50,5 +60,55 @@ describe.skipIf(process.platform === 'win32')('a transcript that is not a regula
     chmodSync(file, 0)
     const unread = 'Conversation identity is held: the binding file could not be read.'
     expect(said()).toEqual([unread, unread])
+  })
+})
+
+/** One Windows clock tick (#4924): every later lstat of `path` gets its first answer, per `bigint` option, so the
+ *  folder's stamp cannot see an entry added meanwhile. */
+function freeze(path: string): void {
+  const first = new Map<boolean, ReturnType<typeof actual.lstatSync>>()
+  vi.mocked(fs.lstatSync).mockImplementation(((target: fs.PathLike, options?: fs.StatSyncOptions) => {
+    if (target !== path) return actual.lstatSync(target, options)
+    const bigint = !!options?.bigint
+    if (!first.has(bigint)) first.set(bigint, actual.lstatSync(target, options))
+    return first.get(bigint)
+  }) as typeof fs.lstatSync)
+}
+
+describe('a folder whose stamp cannot move', () => {
+  beforeEach(() => { writeFileSync(file, '{}\n') })
+
+  it('lists again an entry added in the same tick as a listing', () => {
+    freeze(dir)
+    vi.mocked(fs.opendirSync).mockImplementationOnce((path, options) => {
+      const handle = actual.opendirSync(path, options), read = handle.readSync.bind(handle)
+      let added = false
+      vi.spyOn(handle, 'readSync').mockImplementation(() => {
+        const entry = read()
+        if (!entry && !added) { added = true; writeFileSync(join(dir, 'late'), '') }
+        return entry
+      })
+      return handle
+    })
+    expect(new NativeFiles().entries(dir).sort()).toEqual(['late', 't.jsonl'])
+  })
+
+  it('holds a pool that gained an entry in the same tick after its listing', () => {
+    freeze(dir)
+    const files = new NativeFiles()
+    files.entries(dir)
+    writeFileSync(join(dir, 'late'), '')
+    expect(() => files.verify()).toThrow('directory pool changed')
+  })
+
+  it('lists 4,000 entries again without reaching the entry limit', () => {
+    // Generated names, as in transcriptBindings.spec.ts: thousands of real files made teardown time out.
+    vi.mocked(fs.opendirSync).mockImplementation((path, options) => {
+      const handle = actual.opendirSync(path, options)
+      let next = 0
+      vi.spyOn(handle, 'readSync').mockImplementation(() => next < 4000 ? { name: String(next++) } as fs.Dirent : null)
+      return handle
+    })
+    expect(new NativeFiles().entries(dir)).toHaveLength(4000)
   })
 })
