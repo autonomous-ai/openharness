@@ -35,8 +35,7 @@ typedef struct { max_hit_t hit[MAX_VIEW_HITS]; int n; int16_t band_x0, band_x1;
 // letter lines. Returns the ms (>= 1) until something drawn next changes: a pet's beat (the card's and the toast's
 // too), a working clock's second, a Done/Failed chip's age, a notice's end (on the card's line too) or Talk's next wave
 // sample (100 ms after the last); UINT32_MAX when nothing moves. Call it from one task, the render task: it bakes its
-// strokes (the chevrons, Talk's ✕, the bell) on first use and keeps them, and lays the card's letter out in a static
-// buffer.
+// strokes (the chevrons, Talk's ✕, the bell) on first use and keeps them.
 uint32_t max_view(ht_scene_t *s, const max_screen_t *screen, uint32_t now_ms, max_hits_t *hits);
 // The first hit holding (x, y), or NULL: read from the frame drawn, never the list now.
 const max_hit_t *max_view_hit(const max_hits_t *hits, int x, int y);

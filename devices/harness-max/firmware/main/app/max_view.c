@@ -1024,27 +1024,75 @@ static void button(ht_scene_t *s, int y, const button_t *b, const char *label, b
     ht_pro_text(s, x + MIC_W + MIC_GAP, ty, tw, &mx_sb_34, ht_rgb(ink), label);
 }
 
-// The letter's lines, laid out at each draw (decision 12: up to the Pro's 48 lines of its 959 B). Static, as the
-// strokes are: the render task's alone.
-static char letter_rows[HT_NEEDS_TEXT_LINES][POD_ROW_MAX];
+static bool continuation(char c) { return ((unsigned char)c & 0xc0) == 0x80; }
 
-// The page's whole text when its slot holds it, else the row's, into letter_rows. Returns the lines.
-static int letter_layout(const pod_model_t *m, const ht_need_t *row)
+// The first len bytes of t in the letter's face, as one line of it draws.
+static int line_width(const char *t, size_t len)
+{
+    char row[HT_TEXT_BYTES];
+    memcpy(row, t, len);
+    row[len] = 0;
+    return ht_pro_width(&mx_rg_36, row);
+}
+
+// The text in lines as the Pro's ph_need_layout lays its letter out (decision 12: up to 48 lines of its 959 B; past
+// them it is cut): a word at a time while the line stays within LETTER_W and a run's 127 B, and a word too wide or too
+// long for a line broken by width a whole letter at a time, so no byte is lost. Unlike it, a newline ends a line, as it
+// ends M2's rows. The Max does not build ph_need_text.c, whose face and width are the Pro's. Returns the lines.
+static int lay_out(const char *t, ht_need_line_t *out)
+{
+    int n = 0;
+    size_t pos = 0;
+    while (n < HT_NEEDS_TEXT_LINES) {
+        pos += strspn(t + pos, " \n");
+        if (!t[pos]) break;
+        size_t fit = pos, q = pos;
+        for (;;) {   // grow the line a word at a time
+            q += strcspn(t + q, " \n");
+            if (q - pos >= HT_TEXT_BYTES || line_width(t + pos, q - pos) > LETTER_W) break;
+            fit = q;
+            q += strspn(t + q, " ");
+            if (!t[q] || t[q] == '\n') break;
+        }
+        if (fit == pos) {   // its first word, up to q, does not fit: break it, never past it
+            for (size_t e = pos; e < q;) {
+                size_t next = e + 1;
+                while (continuation(t[next])) next++;
+                if (next - pos >= HT_TEXT_BYTES || (e > pos && line_width(t + pos, next - pos) > LETTER_W)) break;
+                fit = e = next;
+            }
+        }
+        if (fit == pos) {   // a run of stray continuation bytes longer than a run: skip it, never an empty line
+            do pos++; while (continuation(t[pos]));
+            continue;
+        }
+        out[n++] = (ht_need_line_t){(uint16_t)pos, (uint8_t)(fit - pos)};
+        pos = fit;
+    }
+    return n;
+}
+
+// The page's whole text when its slot holds it, else the row's, into `text` and its lines. Returns the lines.
+static int letter_layout(const pod_model_t *m, const ht_need_t *row, const char **text, ht_need_line_t *lines)
 {
     for (size_t i = 0; i < sizeof m->texts.slot / sizeof m->texts.slot[0]; i++) {
         const ht_need_text_t *t = &m->texts.slot[i];
         if (!t->held || strcmp(t->id, row->id)) continue;
-        const int n = wrap(t->text, &mx_rg_36, LETTER_W, HT_NEEDS_TEXT_LINES, letter_rows);
-        if (n) return n;
+        const int n = lay_out(t->text, lines);
+        if (n) {
+            *text = t->text;
+            return n;
+        }
     }
-    return wrap(row->text, &mx_rg_36, LETTER_W, HT_NEEDS_TEXT_LINES, letter_rows);
+    *text = row->text;
+    return lay_out(row->text, lines);
 }
 
-// The n lines in their window from `top`, `window` px tall, `scroll` px down (held to the end). A line is drawn once
-// LETTER_SHOW px of it are in the window. The scene has no clip: a letter that overflows paints the ground a pitch past
-// each edge of the window, over what of a line falls there, and fades an edge with more beyond it (ph_need_text.c).
-// Draw it before what sits within a pitch of its window.
-static void letter(ht_scene_t *s, int top, int window, int n, int scroll)
+// The n lines of text in their window from `top`, `window` px tall, `scroll` px down (held to the end). A line is drawn
+// once LETTER_SHOW px of it are in the window. The scene has no clip: a letter that overflows paints the ground a pitch
+// past each edge of the window, over what of a line falls there, and fades an edge with more beyond it
+// (ph_need_text.c). Draw it before what sits within a pitch of its window.
+static void letter(ht_scene_t *s, int top, int window, const char *text, const ht_need_line_t *lines, int n, int scroll)
 {
     const int end = ht_needs_scroll_end(n, window);
     const int bottom = top + (n * HT_NEEDS_PITCH < window ? n * HT_NEEDS_PITCH : window);
@@ -1054,7 +1102,10 @@ static void letter(ht_scene_t *s, int top, int window, int n, int scroll)
         const int y = top + i * HT_NEEDS_PITCH - scroll;
         if (y + HT_NEEDS_PITCH - top < LETTER_SHOW) continue;
         if (bottom - y < LETTER_SHOW) break;
-        ht_pro_text(s, LETTER_X, y + lead, LETTER_W, &mx_rg_36, ht_rgb(WORDS), letter_rows[i]);
+        char row[HT_TEXT_BYTES];
+        memcpy(row, text + lines[i].at, lines[i].len);
+        row[lines[i].len] = 0;
+        ht_pro_text(s, LETTER_X, y + lead, LETTER_W, &mx_rg_36, ht_rgb(WORDS), row);
     }
     if (!end) return;   // every line in the window: nothing to cover or fade
     const uint16_t ground = ht_rgb(GROUND);
@@ -1083,10 +1134,12 @@ static uint32_t card(ht_scene_t *s, const max_screen_t *screen, uint32_t now_ms,
     const char *line = strcmp(n->line_id, row->id) ? NULL : n->line;
     if (!line && screen->talk && (line = max_talk_notice_now(screen->talk, now_ms)))
         next = screen->talk->notice_until - now_ms;
-    const int lines = letter_layout(m, row);
+    const char *text;
+    ht_need_line_t laid[HT_NEEDS_TEXT_LINES];
+    const int lines = letter_layout(m, row, &text, laid);
     hits->letter_lines = (int16_t)lines;
-    letter(s, line ? LETTER_TOP + HT_NEEDS_PITCH : LETTER_TOP, line ? HT_NEEDS_WINDOW_LINE : HT_NEEDS_WINDOW, lines,
-           row->scroll);
+    letter(s, line ? LETTER_TOP + HT_NEEDS_PITCH : LETTER_TOP, line ? HT_NEEDS_WINDOW_LINE : HT_NEEDS_WINDOW, text, laid,
+           lines, row->scroll);
     if (line) ht_pro_text(s, LETTER_X, LETTER_TOP, LETTER_W, &mx_sb_32, ht_rgb(INK), line);
 
     const char *who, *engine;
