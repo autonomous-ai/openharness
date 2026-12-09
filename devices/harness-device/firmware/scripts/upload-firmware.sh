@@ -138,6 +138,7 @@ META_URL="${GCS_PUBLIC_BASE_URL%/}/${METADATA_PATH#/}"
 MANIFEST="$(curl -fsSL -H 'Cache-Control: no-cache' "$META_URL")" \
   || { echo "abort: cannot read $META_URL: curl failed (its error is above)" >&2; exit 1; }
 CUR="$(printf '%s' "$MANIFEST" | python3 -I -c "$CUR_PY" "$OTA_KEY" "$META_URL")" || exit 1
+PREV="$CUR"   # the published entry's version, empty when absent: step 3 checks the bucket still says it
 if [ -n "$CUR" ]; then
   echo ">> current published version (from metadata.json): $CUR"
 else
@@ -274,6 +275,17 @@ src,dst,key=sys.argv[1:4]
 a,b=json.load(open(src)),json.load(open(dst))
 if not isinstance(b,dict) or any(k != key and (k not in b or b[k] != v) for k,v in a.items()):
     sys.exit("abort: merge changed or dropped a key other than %s" % key)'
+# SAME_PY SRC KEY PREV: the bucket copy's KEY version must be PREV, the one step 1 read publicly (#5068), as
+# devices/harness-pro's script checks: the generation match guards only against a write after our read, so
+# someone who published between step 1 and that read (an explicit higher version mid-build) would otherwise
+# be rolled back. Absent equals absent only (an empty PREV, a manifest without KEY, or none: {}).
+SAME_PY='import json,sys
+src,key,prev=sys.argv[1:4]
+v=json.load(open(src)).get(key)
+got=None if v is None else (v.get("version") if isinstance(v,dict) else v)
+show=lambda x: "absent" if x is None else "%r" % str(x)
+if got!=(prev or None):
+    sys.exit("abort: %s is %s in the bucket but %s publicly; someone published meanwhile. Re-run." % (key, show(got), show(prev or None)))'
 
 # gcs_generation gs://obj -> prints the generation, or 0 when the object does not exist; any other failure aborts.
 # Not-found is gcloud's own 404 only ("gs://<object> not found: 404.", or "HTTPError 404:" without a URL), never
@@ -313,6 +325,7 @@ else
 fi
 python3 -I -c "$MERGE_PY" "$SRC" "$DST" "$OTA_KEY" "$VER" "$URL" "$SHA" "$SIZE" || exit 1
 python3 -I -c "$CHECK_PY" "$SRC" "$DST" "$OTA_KEY" || exit 1
+python3 -I -c "$SAME_PY" "$SRC" "$OTA_KEY" "$PREV" || exit 1   # after MERGE_PY has checked SRC is a JSON object
 if [ "$BIN_GEN" = 0 ]; then
   # Generation 0 = create only. Not --no-clobber: it skips an object someone uploaded since our check and
   # exits 0, and the manifest would then name their bytes with our sha256 (gcloud refuses both together).
