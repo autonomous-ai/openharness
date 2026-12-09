@@ -250,18 +250,30 @@ void main() {
         final row = swarmDestinations(app)
             .singleWhere((row) => row.agentId == 'saved');
 
-        final opening = way == 'Open'
-            ? activateSwarmDestination(app, row, destinationSwarmId: f.full.id)
-            : activateSwarmSearchSelection(
-                app,
-                SwarmSearchSelection(row, SwarmSearchAction.addHere),
-                destinationSwarmId: f.full.id,
+        // The picker hears the refusal as the tab's; Open's other callers,
+        // as nothing opened.
+        final refused = way == 'Open'
+            ? expectLater(
+                activateSwarmDestination(
+                  app,
+                  row,
+                  destinationSwarmId: f.full.id,
+                ),
+                completion(isFalse),
+              )
+            : expectLater(
+                activateSwarmSearchSelection(
+                  app,
+                  SwarmSearchSelection(row, SwarmSearchAction.addHere),
+                  destinationSwarmId: f.full.id,
+                ),
+                throwsA(isA<SwarmFull>()),
               );
         await pumpEventQueue();
 
         expect(f.machine.calls, isNot(contains('agent_resume')));
         expect(app.lastError, _fullCopy);
-        expect(await opening, isFalse);
+        await refused;
         expect(f.shows('saved'), isFalse);
         f.holdsTwenty();
       },

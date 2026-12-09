@@ -461,6 +461,13 @@ class SwarmResumeFailure implements Exception {
   bool get busy => code == 'SESSION_BUSY_IN_TERMINAL';
 }
 
+/// The tab cannot take the harnesses asked for. The window has already told
+/// the person why ([AppNotifier.lastError]): the result itself is still
+/// there, so the caller says nothing more.
+class SwarmFull implements Exception {
+  const SwarmFull();
+}
+
 Future<void> _resumeStoppedDestination(
   AppNotifier app,
   SwarmDestination destination,
@@ -869,6 +876,9 @@ Future<void> _attachSearchHarness(
   return attachment;
 }
 
+/// Opens or adds [selection], or false when the result is no longer there.
+/// Throws [SwarmResumeFailure] when a stopped harness would not resume, and
+/// [SwarmFull] when the tab cannot take it (the person is told why).
 Future<bool> activateSwarmSearchSelection(
   AppNotifier app,
   SwarmSearchSelection selection, {
@@ -947,19 +957,15 @@ Future<bool> _activateSwarmSearchSelection(
         .where((tab) => tab.id == destinationSwarmId)
         .firstOrNull;
     if (placement == HarnessPlacement.currentTab) {
-      if (target == null ||
-          target.isUtility ||
-          target.isOrchestrator ||
-          !_takesHarness(app, target, machineId, agentId)) {
+      if (target == null || target.isUtility || target.isOrchestrator) {
         return false;
       }
+      _requireRoomFor(app, target, machineId, agentId);
     }
     await _resumeStoppedDestination(app, destination);
     if (placement == HarnessPlacement.currentTab) {
-      if (!app.swarms.contains(target) ||
-          !_takesHarness(app, target!, machineId, agentId)) {
-        return false;
-      }
+      if (!app.swarms.contains(target)) return false;
+      _requireRoomFor(app, target!, machineId, agentId);
     } else {
       // Validate the saved target and wait for its terminal before allocating
       // a tab, so a refusal cannot leave an empty tab behind.
@@ -981,7 +987,7 @@ Future<bool> _activateSwarmSearchSelection(
     );
   }
   if (selection.action == SwarmSearchAction.open && !destination.isGroup) {
-    return activateSwarmDestination(
+    return _activateSwarmDestination(
       app,
       destination,
       destinationSwarmId: destinationSwarmId,
@@ -1067,29 +1073,21 @@ Future<bool> _activateSwarmSearchSelection(
     final live = swarmDestinations(app)
         .where((e) => e.id == destination.id)
         .firstOrNull;
-    if (live == null ||
-        !_takesHarness(
-          app,
-          app.swarms.singleWhere((s) => s.id == destinationSwarmId),
-          destination.machineId!,
-          destination.agentId!,
-        )) {
-      return false;
-    }
+    if (live == null) return false;
+    _requireRoomFor(
+      app,
+      app.swarms.singleWhere((s) => s.id == destinationSwarmId),
+      destination.machineId!,
+      destination.agentId!,
+    );
     await _resumeStoppedDestination(app, live);
     final target = app.swarms
         .where((s) => s.id == destinationSwarmId)
         .firstOrNull;
-    if (target == null ||
-        (split != null && !app.isPaneSplitCurrent(split)) ||
-        !_takesHarness(
-          app,
-          target,
-          destination.machineId!,
-          destination.agentId!,
-        )) {
+    if (target == null || (split != null && !app.isPaneSplitCurrent(split))) {
       return false;
     }
+    _requireRoomFor(app, target, destination.machineId!, destination.agentId!);
     final targetId = target.id;
     await _attachSearchHarness(
       app,
@@ -1158,30 +1156,37 @@ Future<bool> _activateSwarmSearchSelection(
   return true;
 }
 
-/// Whether [count] harnesses fit in [target], or in a tab of their own with
-/// [separateTab] ([AppNotifier.harnessRoom]). The desk drops a `pane.add`
-/// past a tab's 20 harnesses without a word, so a selection that does not
-/// fit is refused whole, before any is added; into [target], the person is
-/// told why.
-bool _fits(AppNotifier app, Swarm target, int count, bool separateTab) =>
-    separateTab
-    ? count <= app.harnessRoom(null)
-    : app.takesHarnesses(target, count);
+/// Whether [count] harnesses fit in a tab of their own with [separateTab]
+/// ([AppNotifier.harnessRoom]); into [target], [_requireRoom]. The desk drops
+/// a `pane.add` past a tab's 20 harnesses without a word, so a selection that
+/// does not fit is refused whole, before any is added.
+bool _fits(AppNotifier app, Swarm target, int count, bool separateTab) {
+  if (separateTab) return count <= app.harnessRoom(null);
+  _requireRoom(app, target, count);
+  return true;
+}
 
-/// Whether [target] takes the harness [agentId]: it shows it already, or it
-/// has room for one more ([AppNotifier.takesHarnesses], which tells the
-/// person when it has not). Asked before a stopped harness is resumed, so
-/// none is resumed for a tab that cannot show it, and again after.
-bool _takesHarness(
+/// Throws [SwarmFull] when [target] does not take [count] more harnesses
+/// ([AppNotifier.takesHarnesses], which tells the person why).
+void _requireRoom(AppNotifier app, Swarm target, int count) {
+  if (!app.takesHarnesses(target, count)) throw const SwarmFull();
+}
+
+/// [_requireRoom] for the harness [agentId], unless [target] shows it
+/// already. Asked before a stopped harness is resumed, so none is resumed for
+/// a tab that cannot show it, and again after.
+void _requireRoomFor(
   AppNotifier app,
   Swarm target,
   String machineId,
   String agentId,
-) =>
-    target.panes.any(
-      (pane) => pane.machineId == machineId && pane.agentId == agentId,
-    ) ||
-    app.takesHarnesses(target, 1);
+) {
+  if (!target.panes.any(
+    (pane) => pane.machineId == machineId && pane.agentId == agentId,
+  )) {
+    _requireRoom(app, target, 1);
+  }
+}
 
 bool canOpenSwarmGroup(
   AppNotifier app,
@@ -1669,7 +1674,26 @@ List<SwarmDestination> rankSwarmDestinations(
   return [for (final row in ranked) row.entry];
 }
 
+/// Opens [destination], or false. A tab that cannot take it has told the
+/// person why ([SwarmFull]); this answers false for it, as its callers show
+/// nothing more either way.
 Future<bool> activateSwarmDestination(
+  AppNotifier app,
+  SwarmDestination destination, {
+  required String destinationSwarmId,
+}) async {
+  try {
+    return await _activateSwarmDestination(
+      app,
+      destination,
+      destinationSwarmId: destinationSwarmId,
+    );
+  } on SwarmFull {
+    return false;
+  }
+}
+
+Future<bool> _activateSwarmDestination(
   AppNotifier app,
   SwarmDestination destination, {
   required String destinationSwarmId,
@@ -1721,17 +1745,16 @@ Future<bool> activateSwarmDestination(
       .where((s) => s.id == destinationSwarmId)
       .firstOrNull;
   if ((agent?.terminalAvailable != true && agent?.isStopped != true) ||
-      before == null ||
-      !_takesHarness(app, before, machineId, agentId)) {
+      before == null) {
     return false;
   }
+  _requireRoomFor(app, before, machineId, agentId);
   await _resumeStoppedDestination(app, destination);
   final target = app.swarms
       .where((s) => s.id == destinationSwarmId)
       .firstOrNull;
-  if (target == null || !_takesHarness(app, target, machineId, agentId)) {
-    return false;
-  }
+  if (target == null) return false;
+  _requireRoomFor(app, target, machineId, agentId);
   final targetId = target.id;
   await _attachSearchHarness(
     app,

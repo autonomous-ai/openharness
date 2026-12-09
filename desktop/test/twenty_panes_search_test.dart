@@ -82,10 +82,13 @@ void main() {
       final choice = search.addHere();
       expect(choice?.action, SwarmSearchAction.addHere);
 
-      await activateSwarmSearchSelection(
-        f.app,
-        choice!,
-        destinationSwarmId: f.tab.id,
+      await expectLater(
+        activateSwarmSearchSelection(
+          f.app,
+          choice!,
+          destinationSwarmId: f.tab.id,
+        ),
+        throwsA(isA<SwarmFull>()),
       );
       await f.app.deskFlushForTest();
 

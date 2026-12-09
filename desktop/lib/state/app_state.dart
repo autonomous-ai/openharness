@@ -1313,14 +1313,7 @@ class AppNotifier extends ChangeNotifier {
 
   WsPool? _pool;
   late String _autonomousEnv;
-  String? _lastErrorText;
-  int _errorsShown = 0;
-  String? get _lastError => _lastErrorText;
-  set _lastError(String? text) {
-    _lastErrorText = text;
-    if (text != null) _errorsShown++;
-  }
-
+  String? _lastError;
   // Retrying re-runs `refreshMachines()` — a real fix for "could not load
   // machines" or a daemon hiccup, but a no-op for a failure that already
   // finished (an agent's launch), where the only honest control is to
@@ -4457,10 +4450,6 @@ class AppNotifier extends ChangeNotifier {
   LocalDaemonTransport get localDaemonTransport => _discovery.transport;
 
   String? get lastError => _lastError;
-
-  /// How many errors this app has shown: an action that sees it move knows
-  /// the app already told the person why it did not happen.
-  int get errorsShown => _errorsShown;
 
   /// The machine list's own failure, separate from [lastError] — that slot is shared with agent-launch
   /// and other one-off errors, and is cleared by [dismissError]. A pane asking "is this machine missing
