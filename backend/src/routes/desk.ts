@@ -13,13 +13,19 @@ import { Prisma } from '@prisma/client'
 import type { z } from 'zod'
 import { prisma } from '../lib/prisma.js'
 import { publishDeskChanged } from '../lib/bus.js'
-import { applyDeskOps, deskOpsBodySchema, parseTabs, type DeskDoc } from '../lib/desk.js'
+import { applyDeskOps, deskOpsBodySchema, parseTabs, type DeskDoc, type DeskDropped } from '../lib/desk.js'
 import { validateBody } from '../middlewares/validation.js'
+import { logger } from '../utils/logger.js'
 import { sendError, sendSuccess } from '../utils/response.js'
 
 const WRITE_ATTEMPTS = 5
 // A seed of the fullest desk (24 tabs of 64 panes) is ~1.43 MB, over Fastify's default 1 MiB.
 const OPS_BODY_LIMIT = 2 * 1024 * 1024
+
+// Once a request, from the attempt that answered it: counts only, never whose desk, tab or pane.
+function logDropped({ panes, layoutEntries }: DeskDropped): void {
+  if (panes || layoutEntries) logger.info('desk write dropped what is over the cap', { panes, layoutEntries })
+}
 
 async function readDesk(userId: string): Promise<DeskDoc> {
   const row = await prisma.desk.findUnique({ where: { userId } })
@@ -37,9 +43,13 @@ export async function deskRoutes(app: FastifyInstance): Promise<void> {
       const userId = req.user!.sub
       for (let attempt = 0; attempt < WRITE_ATTEMPTS; attempt++) {
         const current = await readDesk(userId)
-        const applied = applyDeskOps(current.tabs, req.body.ops)
+        const dropped: DeskDropped = { panes: 0, layoutEntries: 0 }
+        const applied = applyDeskOps(current.tabs, req.body.ops, dropped)
         // Nothing moved — the same click twice, or ops on tabs already gone. Say where we are.
-        if (!applied.changed) return sendSuccess(reply, current)
+        if (!applied.changed) {
+          logDropped(dropped)
+          return sendSuccess(reply, current)
+        }
         const next = { revision: current.revision + 1, tabs: applied.tabs }
         const tabs = next.tabs as unknown as Prisma.InputJsonValue
         // Compare-and-set on the revision: whoever wrote first wins, the other re-reads and replays.
@@ -55,6 +65,7 @@ export async function deskRoutes(app: FastifyInstance): Promise<void> {
             throw error
           }
         }
+        logDropped(dropped)
         void publishDeskChanged(userId, { revision: next.revision })
         return sendSuccess(reply, next)
       }

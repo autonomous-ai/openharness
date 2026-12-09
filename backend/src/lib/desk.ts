@@ -107,13 +107,17 @@ const DESK_MAX_SIZES = 16
  * over the cap (a preset for more panes, an arrangement of more tiles: harnesses beside viewers) is dropped, never
  * refused: a 400 would hold every later desk write of that window behind its batch.
  */
-function layoutKept(layout: DeskLayout): DeskLayout {
+function layoutKept(layout: DeskLayout, dropped?: DeskDropped): DeskLayout {
   const out: DeskLayout = {}
-  const presets = Object.entries(layout.presets ?? {}).filter(([count]) => Number(count) <= DESK_MAX_PANES)
+  const allPresets = Object.entries(layout.presets ?? {})
+  const presets = allPresets.filter(([count]) => Number(count) <= DESK_MAX_PANES)
   if (presets.length) out.presets = Object.fromEntries(presets)
   if (layout.tmux) out.tmux = layout.tmux
-  const sizes = Object.entries(layout.sizes ?? {}).filter(([, tiles]) => tiles.length <= DESK_MAX_PANES).slice(-DESK_MAX_SIZES)
+  const allSizes = Object.entries(layout.sizes ?? {})
+  const underCap = allSizes.filter(([, tiles]) => tiles.length <= DESK_MAX_PANES)
+  const sizes = underCap.slice(-DESK_MAX_SIZES)
   if (sizes.length) out.sizes = Object.fromEntries(sizes)
+  if (dropped) dropped.layoutEntries += allPresets.length - presets.length + allSizes.length - underCap.length
   return out
 }
 
@@ -124,20 +128,27 @@ const samePane = (a: DeskPane, b: { machineId: string; agentId: string }): boole
  * A tab as the desk keeps it, read, seeded or laid out: every pane once, as pane.add keeps them, and what layoutKept
  * keeps of its layout (none if empty).
  */
-function tabKept({ layout, ...tab }: DeskTab): DeskTab {
+function tabKept({ layout, ...tab }: DeskTab, dropped?: DeskDropped): DeskTab {
   const panes = tab.panes.filter((pane, i) => tab.panes.findIndex((p) => samePane(p, pane)) === i)
-  const kept = layout && layoutKept(layout)
+  const kept = layout && layoutKept(layout, dropped)
   return kept && Object.keys(kept).length ? { ...tab, panes, layout: kept } : { ...tab, panes }
 }
+
+/**
+ * What a batch of writes dropped over the cap — a pane.add on a full tab, a layout entry for more panes — for the one
+ * log line its route writes (routes/desk.ts). Reads are not counted: what they drop was written by another backend.
+ */
+export interface DeskDropped { panes: number; layoutEntries: number }
 
 const clampIndex = (index: number | undefined, length: number): number =>
   index === undefined ? length : Math.max(0, Math.min(index, length))
 
 /**
  * Apply one op to a copy of `tabs`. Returns the new list and whether anything changed — an op that
- * finds its tab gone, or its pane already there, changes nothing and says so.
+ * finds its tab gone, or its pane already there, changes nothing and says so. What it drops over the
+ * cap is added to `dropped`.
  */
-export function applyDeskOp(tabs: DeskTab[], op: DeskOp): { tabs: DeskTab[]; changed: boolean } {
+export function applyDeskOp(tabs: DeskTab[], op: DeskOp, dropped?: DeskDropped): { tabs: DeskTab[]; changed: boolean } {
   const next = tabs.map((t) => ({ ...t, panes: [...t.panes] }))
   const at = (tabId: string) => next.findIndex((t) => t.id === tabId)
   switch (op.op) {
@@ -176,7 +187,10 @@ export function applyDeskOp(tabs: DeskTab[], op: DeskOp): { tabs: DeskTab[]; cha
       if (i < 0) return { tabs: next, changed: false }
       const panes = next[i].panes
       if (panes.some((p) => samePane(p, op))) return { tabs: next, changed: false }
-      if (panes.length >= DESK_MAX_PANES) return { tabs: next, changed: false }
+      if (panes.length >= DESK_MAX_PANES) {
+        if (dropped) dropped.panes++
+        return { tabs: next, changed: false }
+      }
       panes.splice(clampIndex(op.index, panes.length), 0, { machineId: op.machineId, agentId: op.agentId })
       return { tabs: next, changed: true }
     }
@@ -203,7 +217,7 @@ export function applyDeskOp(tabs: DeskTab[], op: DeskOp): { tabs: DeskTab[]; cha
     case 'tab.layout': {
       const i = at(op.id)
       if (i < 0) return { tabs: next, changed: false }
-      const tab = tabKept({ ...next[i], layout: op.layout })
+      const tab = tabKept({ ...next[i], layout: op.layout }, dropped)
       if (JSON.stringify(next[i].layout ?? null) === JSON.stringify(tab.layout ?? null)) return { tabs: next, changed: false }
       next[i] = tab
       return { tabs: next, changed: true }
@@ -212,7 +226,7 @@ export function applyDeskOp(tabs: DeskTab[], op: DeskOp): { tabs: DeskTab[]; cha
       let changed = false
       for (const tab of op.tabs) {
         if (at(tab.id) >= 0 || next.length >= DESK_MAX_TABS) continue
-        next.push(tabKept(tab))
+        next.push(tabKept(tab, dropped))
         changed = true
       }
       return { tabs: next, changed }
@@ -220,11 +234,11 @@ export function applyDeskOp(tabs: DeskTab[], op: DeskOp): { tabs: DeskTab[]; cha
   }
 }
 
-export function applyDeskOps(tabs: DeskTab[], ops: DeskOp[]): { tabs: DeskTab[]; changed: boolean } {
+export function applyDeskOps(tabs: DeskTab[], ops: DeskOp[], dropped?: DeskDropped): { tabs: DeskTab[]; changed: boolean } {
   let current = tabs
   let changed = false
   for (const op of ops) {
-    const result = applyDeskOp(current, op)
+    const result = applyDeskOp(current, op, dropped)
     current = result.tabs
     changed ||= result.changed
   }
