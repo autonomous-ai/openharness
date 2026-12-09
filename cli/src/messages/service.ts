@@ -250,7 +250,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   // A file another machine was sending here whose folder the sweep, or the room for another file, took is forgotten:
   // its sender's next begin is a new file here, which another account's harness pays for from its budget again, and
   // its `received` line counts the seconds from then, not from the begin before.
-  const received = new ReceivedFiles(options.receivedRoot ?? receivedRoot(), (messageId) => { arriving.delete(messageId) })
+  const received = new ReceivedFiles(options.receivedRoot ?? receivedRoot(core.dataDir), (messageId) => { arriving.delete(messageId) })
   /** The file bytes each sending harness here sent into each tab (call 7), a file counted once however many get it. */
   const fileBudget = new ByteBudget()
   /** The messages whose `send` made the spool's copy of their file and has not yet given it a hand-over: it waits on

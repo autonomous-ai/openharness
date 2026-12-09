@@ -352,8 +352,10 @@ another account's through a shared tab.
   spool copy is copied into the received folder the same way. An agent that reads its messages with `harness send`
   alone reads the `File:` line too.
 - **The received folder.** `<received>/<message id>/<name>`, folder 0700, file 0600, never executable. `<received>`
-  is `received` in Harness's data folder: `~/.harness/received`, and on Linux's XDG layout
-  `~/.local/share/harness/received`; `HARNESS_RECEIVED_DIR` moves it. The name is cleaned on both sides: only its last
+  is `received` in the daemon's own data folder: `~/.harness/cli/data/received`
+  (`%USERPROFILE%\.harness\cli\data\received` on Windows), and on Linux's XDG layout
+  `~/.local/share/harness/cli/data/received`; `HARNESS_RECEIVED_DIR` moves it. Each daemon on a computer has its own, as
+  the sweep takes a file whose message its daemon does not hold. The name is cleaned on both sides: only its last
   segment is kept; `.` and `..` become `_`; `< > : " | ? *`, control and format characters (bidi, zero-width) become
   `_`; a name ending in `.part` ends in `_part` instead; Windows reserved names (`CON`, `COM1`…) are prefixed with `_`;
   trailing dots and spaces are removed; it is cut to 200 bytes, keeping an extension of up to 20 bytes. A file is only

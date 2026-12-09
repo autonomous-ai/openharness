@@ -656,7 +656,7 @@ function harness(d: IsolatedDaemon, pane: string, args: string[]): Promise<{ cod
  * `harness send <name> "the build" --file <1 MiB in the sender's temporary folder>` from [agent]'s pane, to [toAgent] at
  * work with a draft in its box, so the message waits for its next tool call and its hook gives the model the message
  * whole (a working agent with an empty box is typed to instead, #4836). The message ends with the received copy's line;
- * that copy, under the recipient machine's home, is byte-identical, and came by [way], as the recipient's measure says.
+ * that copy, in the recipient daemon's own data folder, is byte-identical, and came by [way], as the recipient's measure says.
  */
 async function sendFileTo(from: Side, agent: Record<string, any>, to: Side, toAgent: Record<string, any>, name: string,
   way: 'tab' | 'relay'): Promise<void> {
@@ -683,8 +683,7 @@ async function sendFileTo(from: Side, agent: Record<string, any>, to: Side, toAg
   const fileLine = /\nFile: (.+) \(1\.0 MB\)$/.exec(context)
   expect(fileLine, context).not.toBeNull()
   const received = fileLine![1]
-  const home = to.d.env.HOME!
-  expect(received.startsWith(`${home}${sep}`), `${received} under ${home}`).toBe(true)
+  expect(received.startsWith(`${join(to.d.dataDir, 'received')}${sep}`), `${received} under ${to.d.dataDir}`).toBe(true)
   expect(readFileSync(received).equals(bytes), 'the received copy is byte-identical').toBe(true)
   const measure = new RegExp(`\\[agent-files\\] received · ${bytes.length} bytes · ${way} · [\\d.]+ s · ok`)
   await until(`${name}'s computer to log the file received by ${way}`, () => measure.test(to.d.log().slice(since)) || null, 15_000, 250)

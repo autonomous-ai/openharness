@@ -41,8 +41,9 @@ reopened here).
   link. Refusal copy, verbatim: `Copy the file to the temporary folder (<tmp>) first; <path> is not in it.`
 - The service never opens a path it is given. The MCP `harness_send` tool gets no file parameter. The phone neither
   sends nor receives files. No engine setting or permission rule changes.
-- Received folder `~/.harness/received/<message id>/<name>`: folder 0700, file 0600, never executable; override
-  `HARNESS_RECEIVED_DIR`. The delivered message's last line: `File: <absolute local path> (<size>)`.
+- Received folder `~/.harness/cli/data/received/<message id>/<name>` (the daemon's own data folder): folder 0700, file
+  0600, never executable; override `HARNESS_RECEIVED_DIR`. The delivered message's last line:
+  `File: <absolute local path> (<size>)`.
 - No file content, file name, path or identifier (message, tab, machine, agent ids) in any log line; errors echo only
   the path the agent typed. Measures are these log lines only, no product-usage counter (call 15).
 - A file message's hand-overs never sit in the state's `outbox`, the list a release without files reads: they are kept
@@ -100,7 +101,7 @@ reopened here).
 - **Budget** is a byte-weighted sliding window per key (`ByteBudget`): the sender keys `<agentId> <tabId>` (the
   message's tab), the receiver `<sharedTabId> <machineId>/<agentId>` of the sender. In memory, as `RateCounter` is.
 - **Env override:** `HARNESS_RECEIVED_DIR`, read where it is used (`fileReceive.ts`), default
-  `join(harnessRoot('data'), 'received')`, added to `homeMove/conditions.ts OVERRIDE_NAMES`; `config/env.ts` and
+  `join(core.dataDir, 'received')`, added to `homeMove/conditions.ts OVERRIDE_NAMES`; `config/env.ts` and
   `HARNESS_ENTRIES` (core-loaded) are not touched (a home move takes an unlisted entry as `data`, `homeMove/plan.ts`).
 - **Measures** (code standard 8; call 15: named log lines only, counts, bytes, seconds and failure codes; no
   product-usage counter, since `lib/productUsageContract.ts` is loaded by the core) are log lines from one helper
@@ -295,8 +296,8 @@ model.spec.ts: `parseMessage` keeps `file`; rejects a message whose `file` has s
 
 **Interfaces:**
 - Consumes: Task 1's header, chunk helpers, `cleanFileName`, `LIMITS`.
-- Produces: `receivedRoot(env: NodeJS.ProcessEnv = process.env): string` (`homePath(env.HARNESS_RECEIVED_DIR ?? '') ||
-  join(harnessRoot('data'), 'received')`); `interface FileFrom { machineId: string; agentId: string }`;
+- Produces: `receivedRoot(dataDir: string, env: NodeJS.ProcessEnv = process.env): string`
+  (`homePath(env.HARNESS_RECEIVED_DIR ?? '') || join(dataDir, 'received')`); `interface FileFrom { machineId: string; agentId: string }`;
   `class ReceivedFiles { constructor(root: string); begin(messageId: string, from: FileFrom, header: FileHeader, evictable: (messageId: string) => boolean, now: number): { whole: true } | { have: number }; chunk(messageId: string, from: FileFrom, index: number, data: Buffer, now: number): { whole: true } | { have: number }; whole(messageId: string, from: FileFrom): boolean; path(messageId: string, header: FileHeader): string; copyIn(messageId: string, header: FileHeader, source: string, evictable: (messageId: string) => boolean, now: number): string; forget(messageId: string): void; bytes(): number; sweep(evictable: (messageId: string) => boolean, now: number): Array<{ rule: 'age' | 'part' | 'room'; count: number; bytes: number }> }`.
 - `begin`: same sender's known transfer → `whole` or `have`; another sender's → `REFUSED`; unknown but a folder exists
   (restart) → the folder deleted, started again; room past `LIMITS.receivedBytes` → the oldest folders `evictable`
@@ -316,7 +317,7 @@ model.spec.ts: `parseMessage` keeps `file`; rejects a message whose `file` has s
   transfers fill the room and the 26th `begin` is `RECEIVED_FULL`; with sparse 20 MiB files (`truncateSync`) of
   delivered messages, `begin` evicts the oldest first and never one `evictable` refuses; a new `ReceivedFiles` on the
   same root (a restart) deletes a stale folder and answers `{ have: -1 }`; `sweep` applies `age`, `part`, `room`;
-  `receivedRoot({ HARNESS_RECEIVED_DIR: '/x/r' })` is `/x/r`, the default is absolute and ends in `received`;
+  `receivedRoot('/data/dev', { HARNESS_RECEIVED_DIR: '/x/r' })` is `/x/r`, the default `/data/dev/received`;
   `OVERRIDE_NAMES` contains `HARNESS_RECEIVED_DIR`; POSIX modes 0700 / 0600, never executable.
 - [ ] **Step 2: Run:** `cd cli && npx vitest run src/messages/fileReceive.spec.ts` — FAIL.
 - [ ] **Step 3: Implement** (synchronous `fs`; running SHA-256 per transfer, no re-read; `renameSync` within the folder).
@@ -416,7 +417,7 @@ model.spec.ts: `parseMessage` keeps `file`; rejects a message whose `file` has s
 - Consumes: `FileSpool` (4), `ReceivedFiles`, `receivedRoot` (5), `ByteBudget`, `fileLog` (2), `FileOutgoing`,
   `fileOutbox` (7), Task 1's model.
 - Produces: `MessagesOptions.receivedRoot?: string` (a test's own); the service holds `spool = new
-  FileSpool(join(stateDir, 'outgoing'))`, `received = new ReceivedFiles(options.receivedRoot ?? receivedRoot())`,
+  FileSpool(join(stateDir, 'outgoing'))`, `received = new ReceivedFiles(options.receivedRoot ?? receivedRoot(core.dataDir))`,
   `fileBudget = new ByteBudget()`, and `evictable(messageId)`: the message is recorded here and none of its local
   deliveries is `queued`.
 - `send`'s steps before its rate limits (pane, session, on, directory, peers, names → recipients, the first
@@ -739,7 +740,7 @@ the task changes that one tuple entry and nothing else in the file; phase 4 revi
       Harness's cli folder and restarts the daemon on it).
    2. Open one tab with a harness on each Mac (here `lead` on the Mac Studio, `mbp` on the MacBook Pro).
    3. In `lead`'s pane: `cp <a 15 MB zip> "$TMPDIR"/ && harness send mbp "the build" --file "$TMPDIR"/<zip>`.
-      Expect: on the MacBook Pro, `mbp`'s message ends with `File: <home>/.harness/received/<id>/<zip> (<size> MB)`;
+      Expect: on the MacBook Pro, `mbp`'s message ends with `File: <home>/.harness/cli/data/received/<id>/<zip> (<size> MB)`;
       `shasum -a 256` of the source and of that file are equal; the Mac Studio's `agent-messages/outgoing/` is empty;
       Desktop's Agent Messages row shows `<zip> · <size> MB` under its first line.
    4. Quit Harness on the MacBook Pro and send a second file the same way. Expect: the Mac Studio shows the message

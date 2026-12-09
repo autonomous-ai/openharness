@@ -20,7 +20,8 @@ the file its task needs. This adds a file to an Agent Message.
   Agent Messages already uses (sealed frames). The backend relays it and can read none of it. No upload to a server,
   no new hosted service (approach C rejected), and not through a terminal stream (approach B rejected).
 - **Receiving:** the receiving daemon writes the file to a folder of its own per message,
-  `~/.harness/received/<message id>/<name>`. The delivered message ends with one line: `File: <local path> (<size>)`.
+  `~/.harness/cli/data/received/<message id>/<name>` (`received` in the daemon's own data folder). The delivered
+  message ends with one line: `File: <local path> (<size>)`.
   On one machine the file is copied there too, so one behavior covers both cases.
 - **Safety:** the original name is kept but cleaned (no `..`, no absolute path, no separators); the file is only
   written, never opened or run; nothing of its content goes into logs or errors.
@@ -80,8 +81,8 @@ The leader's answers (7546604274, and 7546738924 after the builder check):
     would deliver the text without the file; an old daemon refuses an unknown action, so the sender fails that machine
     with `FILE_UNSUPPORTED` before any text goes.
 11. **Reading the received folder:** an agent on default settings may be asked once before it reads
-    `~/.harness/received/` (outside its working folders). Accepted: no change to the engines' settings, by the product
-    rule that agents keep their defaults; the terminal drop also lands outside the project.
+    `~/.harness/cli/data/received/` (outside its working folders). Accepted: no change to the engines' settings, by the
+    product rule that agents keep their defaults; the terminal drop also lands outside the project.
 
 The leader's answers to the planner's questions (7547709785):
 
@@ -187,8 +188,10 @@ to copy it there; not a regular file (a folder, a device), refused `NOT_A_FILE`;
 - `deliver` of a message with a file: a known message id does nothing (as today); its file not whole and checked:
   refused, and the sender goes on with the chunks; else delivered to the pane with `File: <path> (<size>)` as its last
   line.
-- The received folder is `~/.harness/received/` (an env override beside `HARNESS_AGENT_MESSAGES_DIR`), each message's
-  folder mode 0700, files 0600, never executable.
+- The received folder is `received` in the daemon's own data folder, `~/.harness/cli/data/received/` (an env override
+  beside `HARNESS_AGENT_MESSAGES_DIR`), each message's folder mode 0700, files 0600, never executable. Each daemon on a
+  computer has its own: the sweep takes a file whose message its daemon does not hold, so one folder shared by a dev
+  daemon and the release one would lose the release one's files still waiting (final review).
 
 **Name cleaning** (one function, both sides): the last segment of the name only; `/`, `\`, `:` and control characters
 become `_`, as do `< > " | ? *`, which Windows refuses in a name; `.` and `..` alone, an empty name, and a Windows

@@ -2,7 +2,7 @@
  * `harness send --file` on one account (docs/plans/2026-12-09-send-file-design.md), on real daemons: two machines of one
  * account linked over the fake relay (harness/fleet.ts), Agent Messages on, one tab with lead and other on A and builder
  * on B. The lead's pane runs the CLI with a file from A's temporary folder; the recipient's hook gives its model the
- * message, whose last line names the received copy, byte-identical, under the recipient machine's home. A file the
+ * message, whose last line names the received copy, byte-identical, in the recipient daemon's own data folder. A file the
  * temporary folder holds under a second name (a hard link) is refused before anything is sent.
  */
 import { spawn } from 'node:child_process'
@@ -123,8 +123,7 @@ describe('harness send --file on one account, end to end', () => {
     const named = /\nFile: (.+) \(1\.0 MB\)$/.exec(context)
     expect(named, context).not.toBeNull()
     const path = named![1]
-    const home = daemon.env.HOME!
-    expect(path.startsWith(`${home}${sep}`), `${path} under ${home}`).toBe(true)
+    expect(path.startsWith(`${join(daemon.dataDir, 'received')}${sep}`), `${path} under ${daemon.dataDir}`).toBe(true)
     expect(readFileSync(path).equals(file.bytes)).toBe(true)
     if (process.platform !== 'win32') {
       expect(statSync(path).mode & 0o777).toBe(0o600)

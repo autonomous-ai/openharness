@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, truncateSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { basename, isAbsolute, join } from 'node:path'
+import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { OVERRIDE_NAMES } from '../homeMove/conditions.js'
 import { ReceivedFiles, receivedRoot, type FileFrom, type FileMessage } from './fileReceive.js'
@@ -463,12 +463,9 @@ describe('the received folder', () => {
 })
 
 describe('where received files go', () => {
-  it('is HARNESS_RECEIVED_DIR when set, else `received` in Harness\'s data folder', () => {
-    expect(receivedRoot({ HARNESS_RECEIVED_DIR: '/x/r' })).toBe('/x/r')
-    for (const env of [{}, { HARNESS_RECEIVED_DIR: '' }]) {
-      expect(isAbsolute(receivedRoot(env))).toBe(true)
-      expect(basename(receivedRoot(env))).toBe('received')
-    }
+  it('is HARNESS_RECEIVED_DIR when set, else `received` in the daemon\'s own data folder', () => {
+    expect(receivedRoot('/data/dev', { HARNESS_RECEIVED_DIR: '/x/r' })).toBe('/x/r')
+    for (const env of [{}, { HARNESS_RECEIVED_DIR: '' }]) expect(receivedRoot('/data/dev', env)).toBe(join('/data/dev', 'received'))
   })
 
   it('keeps a home move off while the received folder is set inside the home\'s Harness folder', () => {

@@ -13,14 +13,15 @@ import { createHash, type Hash } from 'node:crypto'
 import { closeSync, futimesSync, type Dirent, lstatSync, mkdirSync, openSync, readdirSync, readSync, renameSync, utimesSync, writeSync } from 'node:fs'
 import { join } from 'node:path'
 import { homePath } from '../config/envFields.js'
-import { harnessRoot } from '../config/harnessHome.js'
 import { removePath } from '../lib/removePath.js'
 import { cleanFileName, PART } from './fileName.js'
 import { CHUNK_BYTES, chunkCount, chunkLength, isMessageId, LIMITS, MessageError, parseFileHeader, type FileHeader } from './model.js'
 
-/** Where received files go: `HARNESS_RECEIVED_DIR`, read here where it is used, else `received` in Harness's data folder. */
-export const receivedRoot = (env: NodeJS.ProcessEnv = process.env): string =>
-  homePath(env.HARNESS_RECEIVED_DIR ?? '') || join(harnessRoot('data'), 'received')
+/** Where received files go: `HARNESS_RECEIVED_DIR`, read here where it is used, else `received` in the daemon's own data
+ *  folder. Never one folder for every daemon on a computer: each sweeps the files whose message it does not hold, so a dev
+ *  daemon would delete the release daemon's still waiting. */
+export const receivedRoot = (dataDir: string, env: NodeJS.ProcessEnv = process.env): string =>
+  homePath(env.HARNESS_RECEIVED_DIR ?? '') || join(dataDir, 'received')
 
 /** The harness a file comes from. */
 export interface FileFrom { machineId: string; agentId: string }
