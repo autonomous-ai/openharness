@@ -24,7 +24,8 @@ typedef struct {
     uint32_t recap_key;    // RECAP frames: a hash of the text ph_recap.c last drew in it; another text starts it again at row 1
 } pod_frame_t;
 
-// The Needs you card screen: drawn over the stack, which stays as it was under it. The glue owns it; the nav only keeps it.
+// The Needs you card screen: drawn over the stack, which stays as it was under it. Its owner (the Pro's glue, the Max's
+// feed) holds it and pod_card.c runs it; the nav only keeps it.
 typedef struct {
     bool up;                                   // the card screen is on the glass, over the stack
     bool replying, reply_sending;              // its Reply records, then sends
@@ -33,6 +34,8 @@ typedef struct {
     char clarify_request[24], clarify_agent[ID_MAX];
     uint32_t clarify_ms;
     bool clarify_shut;                         // the list took the Clarify's row while its page was up
+    char text_ask[2][16];                      // the whole texts to ask of the daemon (pod_card_take_text_asks)
+    uint8_t text_asks;
 } pod_card_t;
 
 typedef struct {

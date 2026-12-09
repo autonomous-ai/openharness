@@ -52,9 +52,15 @@ cc "${cflags[@]}" -I"$fw/main/app" -I"$pro/main/display" -o "$out/test_max_gestu
 cc "${cflags[@]}" -I"$fw/main/app" -o "$out/test_max_beat" "$here/test_max_beat.c" "$out/max_beat.o"
 "$out/test_max_beat"
 
-# The cable's callbacks into the Pod model, the order by need, the pages and the library sweep.
+# The Pro's Needs you card, compiled alone under the Pro's cable-task cap of 1 KB: the card runs on the Max's
+# cable_link task too.
+cc "${cflags[@]}" -Wframe-larger-than=1024 -I"$pro/main" -I"$pro/main/pod" -c -o "$out/pod_card.o" \
+   "$pro/main/pod/pod_card.c"
+
+# The cable's callbacks into the Pod model, the order by need, the pages and the library sweep. pod_card.o is linked
+# with the Pod model and needs.c alone, all it may use; M3's card drives it.
 cc "${cflags[@]}" -I"$fw/main/app" -I"$pro/main" -I"$pro/main/pod" -o "$out/test_max_feed" "$here/test_max_feed.c" \
-   "$out/max_feed.o" "$out/max_talk.o" "$pro/main/pod/pod_model.c" "$pro/main/pod/needs.c"
+   "$out/max_feed.o" "$out/max_talk.o" "$out/pod_card.o" "$pro/main/pod/pod_model.c" "$pro/main/pod/needs.c"
 "$out/test_max_feed"
 
 # Talk's rules alone: start, the mic opening, silence, send, cancel, the reply and orphans.

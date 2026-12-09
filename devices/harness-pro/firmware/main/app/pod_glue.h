@@ -116,9 +116,6 @@ typedef struct {
     bool ota, ota_restarting;
     int ota_pct;
     char ota_from[24], ota_to[24];
-    // The whole texts to ask of the daemon (pod_ui_take_text_asks): ids the text slots hold and wait for.
-    char text_ask[2][16];
-    uint8_t text_asks;
 } pod_ui_t;
 
 // The root is Home; the start (pod_ui_start) waits for the next link-up.
@@ -228,7 +225,8 @@ bool pod_ui_notif_seen(pod_ui_t *, const char *agent_id, const char *token);
 int pod_ui_take_reads(pod_ui_t *, pod_read_out_t out[], int max);
 
 // ---- Needs you cards. The card screen (nav.card) is drawn over the stack: while it is up, a host focus, the window's
-// tab, an app's ring and the start change only what is under it, and no toast draws. ----
+// tab, an app's ring and the start change only what is under it, and no toast draws. The card's rules are in
+// pod/pod_card.h; these apply them to the Pro's glass, contact and nav. ----
 bool pod_ui_needs(pod_ui_t *, const ht_need_t *rows, int count, int total, uint32_t now_ms);   // true: a row rings
 void pod_ui_needs_on(pod_ui_t *, bool needs, bool text, uint32_t now_ms);   // off: the screen closes, rows and texts go; text off: slots go
 void pod_ui_needs_text(pod_ui_t *, const char *id, const char *text);   // text cleaned by the caller

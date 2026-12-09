@@ -42,8 +42,8 @@ following the computer's focus, Wi-Fi and Ethernet.
 - `main/app_main.c`: hold, describe, settings, I2C, display, the app, the cable, the recorder, and the update confirm.
 - `test/`: host tests and the 1920 x 480 goldens.
 
-The Pro's cable, compositor, Pod model, pets and settings, and its voice (`pro_voice.c`, `pro_recorder.c`,
-`voice_buffer.c`), are compiled where they are, unchanged (`main/CMakeLists.txt`).
+The Pro's cable, compositor, Pod model, pets, Needs you card (`pod_card.c`) and settings, and its voice
+(`pro_voice.c`, `pro_recorder.c`, `voice_buffer.c`), are compiled where they are, unchanged (`main/CMakeLists.txt`).
 
 ## Host tests
 

@@ -12,9 +12,16 @@
 #define HT_NEEDS_TEXT_BYTES 960     // the daemon's 959 B and the end
 #define HT_NEEDS_TEXT_LINES 48      // the lines of a whole text the letter keeps; past them it is cut
 #define HT_NEEDS_TEXT_RETRY_MS 1000u
+// A build that sets these sets them for every file it compiles, so that needs.c's ht_needs_scroll_end and the view agree.
+#ifndef HT_NEEDS_PITCH
 #define HT_NEEDS_PITCH 46            // a line of the letter
+#endif
+#ifndef HT_NEEDS_WINDOW
 #define HT_NEEDS_WINDOW 372          // the letter's text window, 8 lines
+#endif
+#ifndef HT_NEEDS_WINDOW_LINE
 #define HT_NEEDS_WINDOW_LINE 326     // under the daemon's line, 7 lines
+#endif
 
 typedef enum { HT_NEED_CARD, HT_NEED_WAIT, HT_NEED_PANE } ht_need_kind_t;
 // BEHIND: in Notices only; AHEAD: may take the screen, once nothing stands in its way; OPENED: its page has been on the

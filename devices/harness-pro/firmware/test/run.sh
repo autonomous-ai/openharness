@@ -26,10 +26,11 @@ python3 "$here/test_pro_ask.py"
 python3 "$here/codex_size.py"   # Codex's on-screen size against the pre-change baseline
 python3 "$here/test_sanitize_recover.py"   # every sanitizer build here aborts on a report
 
-# Stack guard. Pod's model, nav and glue run on the cable_link task (STACK_CABLE_LINK, 12 KB, under pro_app_lock); the
-# render task (24 KB) draws. A frame over the limit overflows the stack on the device ("Stack protection fault"), so
-# every function frame is capped at compile time: -Wframe-larger-than with -Werror fails the suite. The caps (1 KB for
-# the cable task's code) predate the 12 KB stack and are kept: a tighter cap than the stack needs is only margin.
+# Stack guard. Pod's model, nav, Needs you card and glue run on the cable_link task (STACK_CABLE_LINK, 12 KB, under
+# pro_app_lock); the render task (24 KB) draws. A frame over the limit overflows the stack on the device ("Stack
+# protection fault"), so every function frame is capped at compile time: -Wframe-larger-than with -Werror fails the
+# suite. The caps (1 KB for the cable task's code) predate the 12 KB stack and are kept: a tighter cap than the stack
+# needs is only margin.
 # -D_DEFAULT_SOURCE: glibc hides POSIX calls (strnlen, strcasecmp) under a strict -std=c11; newlib and macOS do not.
 # -fno-sanitize-recover=all: a sanitizer report aborts the test; by default UBSan prints it and exits 0.
 cflags=(-std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Werror -O1 -g -fsanitize="${SANITIZERS:-undefined,bounds}"
@@ -44,7 +45,7 @@ build_obj() {   # build_obj <limit-bytes> <source>...
         objs+=("$o")
     done
 }
-cable_task=("$pod/pod_model.c" "$pod/pod_nav.c" "$pod/needs.c")
+cable_task=("$pod/pod_model.c" "$pod/pod_nav.c" "$pod/needs.c" "$pod/pod_card.c")
 cable_task+=("$fw/main/app/pod_glue.c")
 render_task=("$pod/pod_draw.c" "$pod/pod_pet.c" "$pod/pod_view.c" "$pod/pod_shared.c" "$pod/pod_time.c" "$pod"/home/*.c)
 other=()
