@@ -153,7 +153,7 @@ pub fn inside(folder: &str, path: &str) -> bool {
 /// the folder's for A-Z, so those are folded, and nothing else: a wider folding (Unicode's takes
 /// the Kelvin sign for `k`, which NTFS keeps apart) would take a folder beside the temporary one
 /// for it.
-pub fn typed_inside(folder: &str, path: &str) -> bool {
+pub fn typed_inside(folder: &str, _short: &str, path: &str) -> bool {
     begins(folder, path, <[u8]>::eq_ignore_ascii_case)
 }
 
@@ -213,8 +213,8 @@ mod windows {
         /// open only, so a path outside is never opened; the opened file's own final path decides.
         fn may_hold(&self, full: &str) -> bool {
             let holds = |folder: &str| {
-                typed_inside(folder, full)
-                    || long_head(folder, full).is_some_and(|long| typed_inside(folder, &long))
+                typed_inside(folder, folder, full)
+                    || long_head(folder, full).is_some_and(|long| typed_inside(folder, folder, &long))
             };
             !namespaced(full) && (holds(&self.typed) || holds(&self.named))
         }
@@ -502,7 +502,8 @@ mod tests {
 
     #[test]
     fn inside_needs_the_folder_and_a_separator() {
-        for inside in [inside, typed_inside] {
+        let typed: fn(&str, &str) -> bool = |folder, path| typed_inside(folder, folder, path);
+        for inside in [inside, typed] {
             assert!(inside(r"C:\Temp", r"C:\Temp\a"));
             // GetFullPathNameW keeps a trailing separator TEMP was given with.
             assert!(inside(r"C:\Temp\", r"C:\Temp\a"));
@@ -529,13 +530,43 @@ mod tests {
 
     #[test]
     fn typed_inside_folds_a_to_z_and_nothing_else() {
-        assert!(typed_inside(
-            r"C:\Users\RUNNERADMIN\AppData\Local\Temp",
-            r"c:\users\runneradmin\appdata\local\temp\note.md"
-        ));
+        let folder = r"C:\Users\RUNNERADMIN\AppData\Local\Temp";
+        let path = r"c:\users\runneradmin\appdata\local\temp\note.md";
+        assert!(typed_inside(folder, folder, path));
         // NTFS keeps the Kelvin sign apart from k: a folder named with it is another folder.
-        assert!(!typed_inside(r"C:\Users\ken\Temp", "C:\\Users\\\u{212A}en\\Temp\\note.md"));
-        assert!(!typed_inside(r"C:\Users\Đức\Temp", r"C:\Users\đức\Temp\x"));
+        let (folder, path) = (r"C:\Users\ken\Temp", "C:\\Users\\\u{212A}en\\Temp\\note.md");
+        assert!(!typed_inside(folder, folder, path));
+        let (folder, path) = (r"C:\Users\Đức\Temp", r"C:\Users\đức\Temp\x");
+        assert!(!typed_inside(folder, folder, path));
+    }
+
+    /// Each of the folder's own names, as the disk keeps it or in its 8.3 form, in any mix: a pane
+    /// whose `TEMP` gives the 8.3 form reads as on a Mac. No other name is taken for one of them.
+    #[test]
+    fn typed_inside_takes_each_of_the_folders_names_in_its_8_3_form() {
+        let (long, short) = (r"C:\Program Files\Long Name\Temp", r"C:\PROGRA~1\LONGNA~1\Temp");
+        for path in [
+            r"C:\Program Files\Long Name\Temp\note.md",
+            r"C:\PROGRA~1\LONGNA~1\Temp\note.md",
+            r"c:\progra~1\Long Name\temp\sub\note.md",
+            r"C:\Program Files\LONGNA~1\Temp\note.md",
+        ] {
+            assert!(typed_inside(long, short, path), "{path}");
+        }
+        for path in [
+            // One name's 8.3 form in another's place, the parent, a folder beside it, the folder.
+            r"C:\LONGNA~1\PROGRA~1\Temp\note.md",
+            r"C:\PROGRA~1\LONGNA~1\note.md",
+            r"C:\PROGRA~1\LONGNA~1\Temp2\note.md",
+            r"C:\PROGRA~1\LONGNA~1\Temp",
+            r"C:\PROGRA~1\LONGNA~1\Temp\",
+        ] {
+            assert!(!typed_inside(long, short, path), "{path}");
+        }
+        // A form that is not the folder's name for name adds none.
+        let other = r"C:\PROGRA~1\Temp";
+        assert!(!typed_inside(long, other, r"C:\PROGRA~1\Temp\note.md"));
+        assert!(typed_inside(long, other, r"C:\Program Files\Long Name\Temp\note.md"));
     }
 
     #[test]
