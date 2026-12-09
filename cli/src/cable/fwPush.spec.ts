@@ -5,9 +5,9 @@
 //    noticed, because `idf.py flash` said Done and the panel looked fine.
 //  · HOW FAST it goes out. The ESP32-S3 USB peripheral has no back-pressure, so sending past the credit
 //    window does not slow this side down — the dial's ring overflows and the bytes are gone with no error.
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { CIRCLE_OTA_KEY, FW_MAX_RESENDS, FW_SLICE_BYTES, FW_WINDOW_BYTES, FirmwareTransfer, MAX_OTA_KEY, PRO_OTA_KEY, isP4Board, otaKeyFor, otaKeyForBoard, shouldOffer } from './fwPush.js'
+import { CIRCLE_OTA_KEY, FW_MAX_RESENDS, FW_SLICE_BYTES, FW_WINDOW_BYTES, FirmwareTransfer, MAX_OTA_KEY, PRO_OTA_KEY, fetchRelease, isP4Board, otaKeyFor, otaKeyForBoard, shouldOffer } from './fwPush.js'
 
 describe('shouldOffer', () => {
   it('offers a strictly newer release', () => {
@@ -31,6 +31,33 @@ describe('shouldOffer', () => {
     expect(shouldOffer('v0.3.38-36-gbc64073-dirty', '9.9.9')).toBe(false)
     expect(shouldOffer('0.0.35-dirty', '0.0.36')).toBe(false)
     expect(shouldOffer('', '0.0.36')).toBe(false)
+  })
+
+  it('never offers to the Max dev or CI build', () => {
+    // The Max's local build says 0.0.99-dev and its CI build 0.0.99-ci; neither is plain X.Y.Z.
+    expect(shouldOffer('0.0.99-dev', '0.1.0')).toBe(false)
+    expect(shouldOffer('0.0.99-ci', '0.1.0')).toBe(false)
+  })
+})
+
+describe('fetchRelease', () => {
+  // Until the first harness-max image is published, the manifest has only the Pro's entry, and a Max that
+  // greets with ota v1 must find nothing to be offered.
+  const manifest = { 'harness-pro': { version: '0.1.25', url: 'https://x.test/p.bin', sha256: 'a'.repeat(64), size: 10 } }
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('finds no harness-max entry in a manifest that has none', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify(manifest)))
+    expect(await fetchRelease('http://manifest.test/metadata.json', MAX_OTA_KEY)).toBeNull()
+  })
+
+  it('reads the entry its key names', async () => {
+    // The control: the same manifest gives the Pro its entry.
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify(manifest)))
+    expect(await fetchRelease('http://manifest.test/metadata.json', PRO_OTA_KEY)).toEqual(manifest['harness-pro'])
   })
 })
 

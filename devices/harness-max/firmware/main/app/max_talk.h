@@ -54,6 +54,9 @@ max_talk_do_t max_talk_reply(max_talk_t *t, const char *agent, const char *name,
                              const char *quote, bool voice_open, uint32_t now_ms);
 // pro_voice_begin returned; `voice_open`: pro_voice_open() after it (false: the start was refused).
 void max_talk_begun(max_talk_t *t, bool voice_open, uint32_t now_ms);
+// pro_voice_begin returned and its voice was ended at once (an update holds voice off): as max_talk_begun refused, with
+// `why` as the notice.
+void max_talk_backed_out(max_talk_t *t, const char *why, uint32_t now_ms);
 // A tap on Talk: `on_close` the close, else anywhere. `start_pending`: pro_voice_start_pending().
 max_talk_do_t max_talk_tap(max_talk_t *t, bool on_close, bool start_pending, uint32_t now_ms);
 // The render step, after pro_voice_tick: the mic opening, the cap's send, the silence rule, the wave and orphans (an

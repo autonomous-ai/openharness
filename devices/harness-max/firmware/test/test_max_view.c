@@ -3214,6 +3214,248 @@ static void test_needing_cell_hit(void)
     CHECK(hits.band_x0 == 272 && hits.band_x1 == 1744);
 }
 
+// ---- the update (M5) ------------------------------------------------------------------------------------------------
+
+// The mockup's update frame (max-update-m5.html, C1): the headline and status from x 200, the percent right-aligned to
+// x 1720 (the digits end 6 px before the 52 px face's "%"), one bar across 200..1720 under them.
+#define UPD_X0 200
+#define UPD_X1 1720
+#define UPD_HEAD_Y 135
+#define UPD_STATUS_Y 211
+#define UPD_PCT_Y 131
+#define UPD_SIGN_Y 191
+#define UPD_BAR_Y 315
+#define UPD_BAR_H 16
+#define WRITING "Writing the new firmware \xc2\xb7 keep the cable in"
+#define CHECKING "Checking the new firmware \xc2\xb7 keep the cable in"
+static max_update_t up;
+
+// The update screen, built by hand: the view reads only screen->update.
+static void update_screen(const char *to, int pct, bool restarting)
+{
+    memset(&sc, 0, sizeof sc);
+    memset(&up, 0, sizeof up);
+    up.held = up.on = true;
+    pod_copy_str(up.to, sizeof up.to, to);
+    up.pct = pct;
+    up.restarting = restarting;
+    sc.kind = MAX_SCREEN_UPDATE;
+    sc.model = &m;
+    sc.update = &up;
+}
+
+static uint32_t draw_update(void)
+{
+    hits.n = MAX_VIEW_HITS;   // stale hits from a frame before: the view replaces them
+    hits.band_x0 = 1;
+    hits.band_x1 = 2;
+    const uint32_t next = max_view(&s, &sc, NOW, &hits);
+    paint();
+    return next;
+}
+
+static int text_runs(void)
+{
+    int n = 0;
+    for (int i = 0; i < s.count; i++) n += s.runs[i].pro_font != NULL;
+    return n;
+}
+
+// The frame's four text runs where the mockup puts them, and the bar: the RIM track, the INK fill floor(1520 x pct /
+// 100) wide, none at 0.
+static void check_update(const char *head, const char *status, const char *digits, int pct)
+{
+    const ht_run_t *h = text_run(&mx_sb_52, head), *st = text_run(&mx_sb_32, status), *d = text_run(&mx_sb_112, digits),
+                   *sign = text_run(&mx_sb_52, "%");
+    CHECK(h && st && d && sign);
+    CHECK(text_runs() == 4);
+    CHECK(h->x == UPD_X0 && h->y == UPD_HEAD_Y && h->fg == ht_rgb(INK));
+    CHECK(st->x == UPD_X0 && st->y == UPD_STATUS_Y && st->fg == ht_rgb(DIM));
+    CHECK(sign->x + sign->w == UPD_X1 && sign->y == UPD_SIGN_Y && sign->fg == ht_rgb(INK));
+    CHECK(d->x + d->w == sign->x - 6 && d->y == UPD_PCT_Y && d->fg == ht_rgb(INK));
+    for (int i = 0; i < s.count; i++) {
+        if (!s.runs[i].pro_font) continue;
+        CHECK(strstr(s.runs[i].text, "\xe2\x86\x92") == NULL);
+        CHECK(s.runs[i].x >= 0 && s.runs[i].x + s.runs[i].w <= HT_WIDTH);
+    }
+    const int fill = (UPD_X1 - UPD_X0) * pct / 100;
+    int tracks = 0, fills = 0;
+    for (int i = 0; i < s.count; i++) {
+        const ht_run_t *r = &s.runs[i];
+        if (r->pro_font || ht_run_bounds(r).y != UPD_BAR_Y) continue;
+        if (r->fg == ht_rgb(RIM)) {
+            CHECK(same_rect(ht_run_bounds(r), UPD_X0, UPD_BAR_Y, UPD_X1 - UPD_X0, UPD_BAR_H) &&
+                  r->radius == UPD_BAR_H / 2);
+            tracks++;
+        } else {
+            CHECK(r->fg == ht_rgb(INK) && same_rect(ht_run_bounds(r), UPD_X0, UPD_BAR_Y, fill, UPD_BAR_H));
+            fills++;
+        }
+    }
+    CHECK(tracks == 1 && fills == (fill ? 1 : 0));
+    CHECK(at(UPD_X0 + 20, UPD_BAR_Y + UPD_BAR_H / 2) == ht_rgb(fill > 20 ? INK : RIM));
+}
+
+static void test_update_writing(void)
+{
+    fresh();
+    update_screen("0.1.4", 42, false);
+    CHECK(draw_update() == UINT32_MAX);
+    check_update("Updating to 0.1.4", WRITING, "42", 42);
+    // Only the Pro's words: the version once, in the headline; no running version, no "<from> -> <to>" line.
+    int versions = 0;
+    for (int i = 0; i < s.count; i++) versions += s.runs[i].pro_font && strstr(s.runs[i].text, "0.1.4");
+    CHECK(versions == 1);
+}
+
+static void test_update_frame_has_no_hits(void)
+{
+    fresh();
+    update_screen("0.1.4", 42, false);
+    toast_row = row_of("t1", "fix-login", "fix-login", "claude", HT_NEED_VOICE, HT_NEED_CARD, "Orca", "Keep it?");
+    sc.toast = &toast_row;   // the feed sends none over the update; the view draws none either
+    draw_update();
+    CHECK(hits.n == 0);
+    CHECK(hits.band_x0 == 0 && hits.band_x1 == 0);
+    CHECK(hits.kind == MAX_SCREEN_UPDATE);
+    CHECK(text_run(&mx_sb_34, "fix-login") == NULL && !find_rect(960, 332, 760, 124));
+    CHECK(max_view_hit(&hits, 960, 240) == NULL);
+    const max_touch_t t = max_view_touch(&hits, 960, 240);
+    CHECK(!t.hit && !t.drag_ok && t.band_x0 == 0 && t.band_x1 == 0);
+}
+
+static void test_update_zero(void)
+{
+    fresh();
+    update_screen("0.1.4", 0, false);
+    draw_update();
+    check_update("Updating to 0.1.4", WRITING, "0", 0);
+}
+
+static void test_update_checking(void)
+{
+    fresh();
+    update_screen("0.1.4", 100, false);
+    draw_update();
+    check_update("Updating to 0.1.4", CHECKING, "100", 100);
+}
+
+static void test_update_restarting(void)
+{
+    fresh();
+    update_screen("0.1.4", 100, true);
+    draw_update();
+    check_update("Restarting into 0.1.4", "Almost there", "100", 100);
+}
+
+// ph_ota.c's %.20s: the headline stays on the glass, left of the percent.
+static void test_update_long_version(void)
+{
+    fresh();
+    update_screen("8888888888888888888888888888888", 7, false);
+    CHECK(strlen(up.to) == 31);
+    draw_update();
+    const ht_run_t *h = text_run(&mx_sb_52, "Updating to 88888888888888888888");
+    CHECK(h != NULL);
+    CHECK(h->x >= 0 && h->x + h->w <= 1920);
+    CHECK(h->x + h->w < text_run(&mx_sb_112, "7")->x);
+    update_screen("8888888888888888888888888888888", 100, true);
+    draw_update();
+    CHECK(text_run(&mx_sb_52, "Restarting into 88888888888888888888") != NULL);
+}
+
+// The notice's pill as the mockup's C4 draws it: centred on x 1008, y 368..440, at least 440 wide, a 2 px rim (FAIL
+// for the failure, else RIM) round the CARD fill, the words centred in it (FAIL, else INK), drawn last.
+static void check_notice(const char *text, bool bad)
+{
+    const int tw = ht_pro_width(&mx_sb_32, text), w = tw + 72 > 440 ? tw + 72 : 440, x = 1008 - w / 2;
+    const ht_run_t *words = text_run(&mx_sb_32, text), *rim = find_rect(x, 368, w, 72),
+                   *fill = find_rect(x + 2, 370, w - 4, 68);
+    CHECK(words && rim && fill);
+    CHECK(words->fg == ht_rgb(bad ? FAIL : INK));
+    CHECK(words->x == 1008 - tw / 2 && words->y == 368 + (72 - mx_sb_32.height) / 2);
+    CHECK(rim->fg == ht_rgb(bad ? FAIL : RIM) && rim->radius == 36);
+    CHECK(fill->fg == ht_rgb(CARD) && fill->radius == 34);
+    CHECK(rim == &s.runs[s.count - 3] && fill == &s.runs[s.count - 2] && words == &s.runs[s.count - 1]);
+}
+
+// The page-1 Overview drawn without and then with the notice: the hits are the same, box for box.
+static void notice_over_the_overview(const char *text, bool bad)
+{
+    max_hits_t plain;
+    three_cells();
+    draw_overview();
+    plain = hits;
+    CHECK(text_run(&mx_sb_32, text) == NULL);
+    sc.notice = text;
+    sc.notice_bad = bad;
+    draw_overview();
+    check_notice(text, bad);
+    CHECK(hits.n == plain.n && hits.band_x0 == plain.band_x0 && hits.band_x1 == plain.band_x1);
+    for (int i = 0; i < hits.n; i++) {
+        const max_hit_t *a = &hits.hit[i], *b = &plain.hit[i];
+        CHECK(a->kind == b->kind && a->x == b->x && a->y == b->y && a->w == b->w && a->h == b->h &&
+              !strcmp(a->agent, b->agent));
+    }
+}
+
+static void test_failed_notice_over_the_overview(void)
+{
+    notice_over_the_overview(MAX_UPDATE_FAILED, true);
+}
+
+static void test_updated_notice_over_the_overview(void)
+{
+    notice_over_the_overview("Updated to 0.1.4", false);
+    CHECK(text_run(&mx_sb_32, "Updated to 0.1.4")->fg != ht_rgb(FAIL));
+}
+
+static void test_notice_over_each_linked_screen(void)
+{
+    // No agents yet.
+    fresh();
+    memset(&sc, 0, sizeof sc);
+    sc.kind = MAX_SCREEN_EMPTY;
+    sc.model = &m;
+    sc.app_id = "orca";
+    sc.app_name = "Orca";
+    sc.notice = MAX_UPDATE_FAILED;
+    sc.notice_bad = true;
+    draw_overview();
+    check_notice(MAX_UPDATE_FAILED, true);
+
+    // An agent's page, with the toast over it: the notice is drawn over the toast.
+    fresh();
+    pod_agent_t *a = agent(0, "flaky-e2e", "claude", POD_DONE);
+    page(a, MAX_STATE_DONE, NULL, MAX_STATE_DONE);
+    toast_row = row_of("t1", "fix-login", "fix-login", "claude", HT_NEED_VOICE, HT_NEED_CARD, "Orca", "Keep it?");
+    sc.toast = &toast_row;
+    sc.notice = "Updated to 0.1.4";
+    draw_page_at(NOW);
+    CHECK(text_run(&mx_sb_34, "fix-login") != NULL);
+    check_notice("Updated to 0.1.4", false);
+
+    // Talk.
+    fresh();
+    a = agent(0, "auth-refactor", "claude", POD_WORKING);
+    listen_from(a, NOW - 1000);
+    talk_screen();
+    sc.notice = MAX_UPDATE_FAILED;
+    sc.notice_bad = true;
+    draw_page_at(NOW);
+    check_notice(MAX_UPDATE_FAILED, true);
+
+    // The card.
+    fresh();
+    agent(0, "fix-login", "claude", POD_ASKING);
+    R[0] = row_of("w1", "fix-login", "fix-login", "claude", HT_NEED_VOICE, HT_NEED_CARD, "Orca", "Keep it?");
+    card_screen(1, 1, 0);
+    sc.notice = MAX_UPDATE_FAILED;
+    sc.notice_bad = true;
+    draw_card(NOW);
+    check_notice(MAX_UPDATE_FAILED, true);
+}
+
 int main(void)
 {
     test_unlinked();
@@ -3287,6 +3529,15 @@ int main(void)
     test_reply_talk_quote();
     test_overview_run_budget_with_bell_and_toast();
     test_needing_cell_hit();
+    test_update_writing();
+    test_update_frame_has_no_hits();
+    test_update_zero();
+    test_update_checking();
+    test_update_restarting();
+    test_update_long_version();
+    test_failed_notice_over_the_overview();
+    test_updated_notice_over_the_overview();
+    test_notice_over_each_linked_screen();
     printf("test_max_view: %d checks passed\n", checks);
     return 0;
 }

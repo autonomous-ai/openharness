@@ -1444,6 +1444,22 @@ describe('cable session', () => {
     await session.stop()
   })
 
+  it('a max with ota v1 and no harness-max image is offered nothing', async () => {
+    // The guard for the hello's flip: before the first harness-max image is published, firmwareFor finds no
+    // entry, so there is no offer, no transfer and no firmware log line, only the greeting.
+    const lines: string[] = []
+    const firmwareFor = vi.fn(async (_v: string, _k: string) => null)
+    const { session, port } = await connect(makeHost({ firmwareFor, log: (l: string) => lines.push(l) }))
+    port.say({ t: 'hello', product: 'harness', fw: '0.1.0', proto: 2, mac: 'aa:bb', hw: 'harness-max', board: 'max', ota: 'v1' })
+    await settle()
+    expect(firmwareFor).toHaveBeenCalledWith('0.1.0', 'harness-max')
+    expect(port.types()).not.toContain('fw.offer')
+    expect((session as unknown as { transfer: unknown }).transfer).toBeNull()
+    expect(lines.filter((l) => l.startsWith('cable: dial aa:bb on fw 0.1.0 proto 2 hw harness-max board max'))).toHaveLength(1)
+    expect(lines.filter((l) => l.includes('offering firmware') || l.includes('no image channel'))).toEqual([])
+    await session.stop()
+  })
+
   it('a max without ota is offered nothing and says so once', async () => {
     const lines: string[] = []
     const firmwareFor = vi.fn(async () => null)

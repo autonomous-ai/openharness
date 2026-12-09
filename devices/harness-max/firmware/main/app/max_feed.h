@@ -17,16 +17,33 @@ typedef enum { MAX_STATE_NEEDS, MAX_STATE_WORKING, MAX_STATE_FAILED, MAX_STATE_D
 // NEEDS: pod_model_eff == POD_ASKING; WORKING; FAILED: POD_IDLE with a->failed; DONE; RESTING: POD_IDLE; OFFLINE.
 max_state_t max_state_of(const pod_model_t *m, const pod_agent_t *a);
 
+// An update over the cable (spec M5; pro_app.c:1185-1255). Only the Pro's words.
+#define MAX_UPDATE_NOTICE_MS 3000u                                       // pod_ui_notice(_bad)'s 3 s
+#define MAX_UPDATE_FAILED "Update failed \xc2\xb7 trying again later"   // pro_app.c fw_update_ui_failed
+#define MAX_UPDATED_FMT "Updated to %s"                                  // pro_app.c show_updated
+#define MAX_UPDATE_BACKED_OUT "Updating"                                 // pro_app.c block_reason
+typedef struct {
+    bool held;                        // voice held off: the gate raises it, the screen keeps it
+    bool on;                          // the update screen owns the glass
+    char to[32];                      // the new version (esp_app_desc_t.version's size), cut to fit
+    int pct;                          // 0..100
+    bool restarting;
+    char notice[48];                  // MAX_UPDATE_FAILED or "Updated to <v>"; "": none (pro_app.c's text[48])
+    bool notice_bad;                  // the failure's: drawn in FAIL
+    uint32_t notice_ms;               // shown from; ends at + MAX_UPDATE_NOTICE_MS
+    char updated[24];                 // a confirmed update's version until a linked tick shows it; "": none (s_updated)
+} max_update_t;
+
 #define MAX_PER_PAGE 3
 #define MAX_PAGES_MAX ((POD_AGENTS_MAX + MAX_PER_PAGE - 1) / MAX_PER_PAGE)   // 11
 #define MAX_DOTS_MAX 8
 typedef enum { MAX_SCREEN_UNLINKED, MAX_SCREEN_EMPTY, MAX_SCREEN_OVERVIEW, MAX_SCREEN_AGENT, MAX_SCREEN_TALK,
-               MAX_SCREEN_CARD } max_screen_kind_t;
+               MAX_SCREEN_CARD, MAX_SCREEN_UPDATE } max_screen_kind_t;
 // What max_view draws: filled by max_feed_screen (M4), or by hand in the view tests.
 // AGENT: cell[0]/cell_state[0] is the agent shown, cell[1]/cell_state[1] the next one (cells == 1: it is alone);
 // app_id and app_name as the Overview's (the Back column's icon).
 // CARD reads model->needs (page, index, total, again, sending, line), model->texts and talk (its notice, decision 10);
-// TALK with talk->reply[0] is a card's Reply.
+// TALK with talk->reply[0] is a card's Reply. UPDATE reads only update.
 typedef struct {
     max_screen_kind_t kind;
     const pod_model_t *model;                     // for pod_model_asks and the agents' words
@@ -43,6 +60,9 @@ typedef struct {
     const ht_need_t *toast;                       // the toast's row over OVERVIEW, EMPTY, AGENT and TALK; NULL: none
     const ht_need_t *cell_need[MAX_PER_PAGE];     // OVERVIEW: the row cell i's tap opens (max_feed_cell_need); NULL:
                                                   // its agent's page, as in M2
+    const max_update_t *update;                   // UPDATE: the whole frame
+    const char *notice;                           // update.notice over a linked screen while it lasts; NULL: none
+    bool notice_bad;                              // update.notice_bad
 } max_screen_t;
 
 typedef struct {
@@ -69,7 +89,8 @@ typedef struct {
     pod_card_t card;                              // pod_card.c runs it; zeroed by max_feed_init
     bool finger, touched;                         // a finger is down; a touch since boot (the guard's quiet)
     uint32_t last_touch_ms;
-    bool dropped;                                 // the contact under way reaches nothing (dead time at its DOWN, or res.drop)
+    bool dropped;                                 // the contact under way reaches nothing (its DOWN in dead time or on
+                                                  // the update screen, that screen coming up, or res.drop)
     int16_t drag_from;                            // the page's scroll when the drag began
     char toast[16];                               // the toast's row ("" none) and its start
     uint32_t toast_ms;
@@ -80,6 +101,7 @@ typedef struct {
     char page_agent[ID_MAX];
     char frozen[POD_AGENTS_MAX][ID_MAX];          // the Overview's order when the page opened (spec section 3)
     uint8_t frozen_n;
+    max_update_t update;
 } max_feed_t;
 
 void max_feed_init(max_feed_t *f, pod_model_t *m);          // pod_model_reset
@@ -101,11 +123,15 @@ bool max_feed_needs(max_feed_t *f, const ht_need_t *rows, int count, int total, 
 // The card on the glass: whole texts, touches, the take and the next edge.
 void max_feed_needs_text(max_feed_t *f, const char *id, const char *text);   // cleaned as max_feed_needs' rows
 void max_feed_touch(max_feed_t *f, bool down, uint32_t now_ms);   // every DOWN and every lift
-bool max_feed_card_tick(max_feed_t *f, uint32_t now_ms);   // the Clarify's 80 s, then the take; true: the glass changed
+// The Clarify's 80 s, the toast's and the update notice's ends, "Updated to" on a linked screen, then the take; true:
+// the glass changed.
+bool max_feed_card_tick(max_feed_t *f, uint32_t now_ms);
 int max_feed_text_asks(max_feed_t *f, uint32_t now_ms, char out[2][16]);   // the needs.text ids to send now
-uint32_t max_feed_edge(const max_feed_t *f, uint32_t now_ms);   // ms to the card's next edge or the toast's end
+// ms to the card's next edge, or the toast's or the update notice's end
+uint32_t max_feed_edge(const max_feed_t *f, uint32_t now_ms);
 // The ring: the chime, and the bell, the toast and a needing cell that open the card (none under a voice).
-bool max_feed_chime(max_feed_t *f, bool rang, bool updating, uint32_t now_ms);   // true: due now (muted or not)
+// true: due now (muted or not); unconfirmed: this boot runs a new image not confirmed yet (fw_update_unconfirmed)
+bool max_feed_chime(max_feed_t *f, bool rang, bool updating, bool unconfirmed, uint32_t now_ms);
 bool max_feed_bell(max_feed_t *f, uint32_t now_ms);                 // the newest waiting row's card; false: none
 bool max_feed_toast_open(max_feed_t *f, const char *row, uint32_t now_ms);   // false: the row went
 // The row a cell that needs you opens (decision 11): ht_needs_of's, else the agent's newest row that waits on the
@@ -139,13 +165,25 @@ max_talk_do_t max_feed_talk_tap(max_feed_t *f, bool on_close, bool start_pending
 max_talk_do_t max_feed_talk_tick(max_feed_t *f, const max_voice_t *v, uint32_t now_ms);
 void max_feed_voice_result(max_feed_t *f, bool voice_was_open, bool ok, const char *text, uint32_t now_ms);
 
+// An update over the cable (sys/fw_update.c's hooks and pro_app_begin/_end_update_gate, through max_app.c). The gate
+// raises the hold first, then asks `voice_busy` (pro_voice_open() || pro_voice_start_pending()); busy: false, the hold
+// back to whether the screen is on.
+bool max_feed_update_gate(max_feed_t *f, bool (*voice_busy)(void));
+void max_feed_update_end_gate(max_feed_t *f);                        // held down unless the screen is on
+void max_feed_update_begin(max_feed_t *f, const char *to);           // the screen at 0 % (the `from` is not drawn)
+void max_feed_update_pct(max_feed_t *f, int pct);                    // clamped to 0..100
+void max_feed_update_restarting(max_feed_t *f, const char *to);      // 100 %, restarting
+void max_feed_update_failed(max_feed_t *f, uint32_t now_ms);         // the screen under it, the failure notice
+void max_feed_update_confirmed(max_feed_t *f, const char *version);  // pro_app_note_update: waits for a linked tick
+void max_feed_talk_backed_out(max_feed_t *f, uint32_t now_ms);       // a start that met the hold
+
 // The Overview's list: by need (max_state_t), ties in the daemon's order. At most `max` agents.
 int max_feed_list(const max_feed_t *f, const pod_agent_t *out[], int max);
 int max_feed_pages(const max_feed_t *f);                    // ceil(list / 3); 0 for none
 bool max_feed_turn_page(max_feed_t *f, int delta);          // +1 next, -1 previous; false (no change) past either end
-// UNLINKED; TALK while Talk is up; CARD while the card is up and not replying; AGENT while the page is open on a listed
-// agent (one no longer listed closes it: the glass moved); else M1's EMPTY or OVERVIEW. Clamps f->page to the list
-// first.
+// UPDATE while its screen is on, over everything; UNLINKED; TALK while Talk is up; CARD while the card is up and not
+// replying; AGENT while the page is open on a listed agent (one no longer listed closes it: the glass moved); else M1's
+// EMPTY or OVERVIEW. Clamps f->page to the list first. A linked screen carries the update's notice while it lasts.
 void max_feed_screen(max_feed_t *f, max_screen_t *out);
 
 // The agent page (spec section 3). While it is open the page walks the Overview's order as it was when the page opened,

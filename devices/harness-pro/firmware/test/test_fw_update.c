@@ -33,13 +33,19 @@ static int end_fails, begin_fails;
 static esp_app_desc_t new_desc;
 static uint32_t chip_rev = 300;
 static int64_t now_us;
+// The project the running image was built as: the Pro's, or the Max's in products_apart.
+static char running_project[32] = "harness_pro";
 
 static int c_rollback;
 void fw_confirm_test_reset(void);   // fw_update.c, under FW_UPDATE_HOST_TEST
 esp_err_t esp_ota_mark_app_invalid_rollback_and_reboot(void) { c_rollback++; return ESP_FAIL; }
 int64_t esp_timer_get_time(void) { return now_us; }
 const esp_app_desc_t *esp_app_get_description(void)
-{ static const esp_app_desc_t d = { "0.0.99-pod", "harness-pro" }; return &d; }
+{
+    static esp_app_desc_t d = { "0.0.99-pod", "" };
+    snprintf(d.project_name, sizeof d.project_name, "%s", running_project);
+    return &d;
+}
 uint32_t efuse_hal_chip_revision(void) { return chip_rev; }
 const esp_partition_t *esp_ota_get_running_partition(void) { return &running; }
 const esp_partition_t *esp_ota_get_next_update_partition(const esp_partition_t *s) { (void)s; return &target; }
@@ -83,7 +89,7 @@ static void reset(void)
     h_accept = h_progress = h_done = h_error = h_begin = h_failed = h_restarting = h_restart = h_pcts = h_resend = 0;
     end_fails = begin_fails = 0; chip_rev = 300; now_us = 5000000; img_state = ESP_OTA_IMG_VALID;
     memset(flash, 0, sizeof flash); last_err[0] = 0;
-    memset(&new_desc, 0, sizeof new_desc); strcpy(new_desc.version, "0.1.0"); strcpy(new_desc.project_name, "harness-pro");
+    memset(&new_desc, 0, sizeof new_desc); strcpy(new_desc.version, "0.1.0"); strcpy(new_desc.project_name, running_project);
     esp_image_header_t hd; memcpy(&hd, img, sizeof hd); hd.min_chip_rev_full = 300; memcpy(img, &hd, sizeof hd);
 }
 
@@ -264,6 +270,30 @@ static void end_checks(void)
     run_bad("esp_ota_end fails", arm_end);
 }
 
+// The Pro and the Max take updates through this same receiver: each refuses the other's image at the end checks
+// (the project names differ), so a wrong-board image never reaches the boot partition; the Max takes its own.
+static void products_apart(void)
+{
+    static const struct { const char *running, *image; bool takes; } rows[] = {
+        { "harness_max", "harness_pro", false },
+        { "harness_pro", "harness_max", false },
+        { "harness_max", "harness_max", true },
+    };
+    for (size_t i = 0; i < sizeof rows / sizeof rows[0]; i++) {
+        snprintf(running_project, sizeof running_project, "%s", rows[i].running);
+        make_image();
+        strcpy(new_desc.project_name, rows[i].image);
+        assert(offer()); feed();
+        if (rows[i].takes) {
+            assert(c_set_boot == 1 && h_restart == 1);
+        } else {
+            assert(c_set_boot == 0 && c_abort && h_failed == 1 && strstr(last_err, "another product"));
+        }
+    }
+    snprintf(running_project, sizeof running_project, "%s", "harness_pro");
+    reset();
+}
+
 static void happy_path(void)
 {
     make_image();
@@ -360,7 +390,7 @@ int main(void)
 {
     make_image();
     offer_validation(); busy_declined(); second_offer_declined(); slice_without_offer_is_ignored();
-    slice_past_size_aborts(); stall_aborts_after_10s(); offsets_and_resend(); silence_asks_for_resend(); short_payload_ignored(); end_checks(); happy_path(); mark_valid_only_when_pending();
+    slice_past_size_aborts(); stall_aborts_after_10s(); offsets_and_resend(); silence_asks_for_resend(); short_payload_ignored(); end_checks(); products_apart(); happy_path(); mark_valid_only_when_pending();
     confirm_policy(); confirm_timing(); no_frame_rolls_back(); unconfirmed_until_confirmed();
     puts("test_fw_update: ok");
     return 0;

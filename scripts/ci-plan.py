@@ -529,14 +529,16 @@ PR_READS = {
     "firmware": (".github/assets/apps/", "cli/src/cable/hosts/hostDetect.ts", "cli/src/services/devices.ts",
                  "daemons/plates/tux.mjs", "daemons/review/traits.html", "daemons/tools/illustrated/daemon_art.py",
                  "daemons/tools/plate.mjs", "desktop/assets/model-icons/claude.png"),
-    # The Pro files the Max's builds compile, include or bake fonts with (main/CMakeLists.txt, test/run.sh and
-    # test/golden.sh; Talk compiles the Pro's voice files, on the host over the Pro's host_esp stubs). test_ci_plan's
-    # test_every_pro_file_the_max_builds_read_selects_max fails on one missing here.
+    # The Pro files the Max's builds compile, include or bake fonts with (main/CMakeLists.txt,
+    # bootloader_components/wdt_pc/CMakeLists.txt, test/run.sh and test/golden.sh; the bootloader compiles the Pro's
+    # wdt_pc.c, Talk the Pro's voice files, and the update the Pro's fw_update.c with its test_fw_update.c, on the host
+    # over the Pro's host_esp stubs). test_ci_plan's test_every_pro_file_the_max_builds_read_selects_max
+    # fails on one missing here.
     # By hand, as that scan cannot see them: the Pro's patched USB-Serial-JTAG driver, which the Max's top-level
     # CMakeLists.txt builds instead of IDF's (EXTRA_COMPONENT_DIRS), and gen_app_icons.py, which test_max_icons.py runs
     # with --max --check against main/app/max_app_icons.c and the art in .github/assets/apps, as the Pro's run.sh does.
     "max": (".github/assets/apps/",) + tuple(f"devices/harness-pro/firmware/{path}" for path in (
-        "components/esp_driver_usb_serial_jtag/",
+        "bootloader_components/wdt_pc/wdt_pc.c", "components/esp_driver_usb_serial_jtag/",
         "fonts/Inter-Bold.ttf", "fonts/Inter-Regular.ttf", "fonts/Inter-SemiBold.ttf", "fonts/JetBrainsMono-Medium.ttf",
         "fonts/LiberationSans-Regular.ttf", "main/app/pod_glue.h", "main/app/pro_app.h", "main/app/pro_voice.h",
         "main/audio/audio_capture.h", "main/audio/beep_tone.c", "main/audio/beep_tone.h", "main/audio/pro_recorder.c",
@@ -562,9 +564,12 @@ PR_READS = {
         "main/sys/device_mac.c", "main/sys/device_mac.h", "main/sys/fw_update.c", "main/sys/fw_update.h",
         "main/sys/last_words.c", "main/sys/last_words.h", "main/sys/ram_telemetry.c", "main/sys/ram_telemetry.h",
         "main/sys/wdt_pc.h", "main/task_stacks.h",
-        "scripts/gen_app_icons.py", "scripts/gen_fonts.py", "test/host_esp/driver/gpio.h", "test/host_esp/esp_attr.h",
-        "test/host_esp/esp_err.h", "test/host_esp/esp_log.h", "test/host_esp/esp_random.h", "test/host_esp/esp_timer.h",
-        "test/host_esp/freertos/FreeRTOS.h", "test/host_esp/freertos/task.h")),
+        "scripts/gen_app_icons.py", "scripts/gen_fonts.py", "test/host_esp/driver/gpio.h",
+        "test/host_esp/esp_app_desc.h", "test/host_esp/esp_app_format.h", "test/host_esp/esp_attr.h",
+        "test/host_esp/esp_err.h", "test/host_esp/esp_log.h", "test/host_esp/esp_ota_ops.h",
+        "test/host_esp/esp_partition.h", "test/host_esp/esp_random.h", "test/host_esp/esp_system.h",
+        "test/host_esp/esp_timer.h", "test/host_esp/freertos/FreeRTOS.h", "test/host_esp/freertos/task.h",
+        "test/host_esp/hal/efuse_hal.h", "test/host_esp/mbedtls/sha256.h", "test/test_fw_update.c")),
     # Its tests run in a sparse checkout (ci.SOURCE_INPUTS["desktop"]) and read these from it. By hand: the phone's P2P and
     # E2EE files test/p2p/mobile_parity_test.dart compares (its paths are built), the phone's lockfile, store/ (its
     # agents, branding and hands-on list) and docs/images/ (the Store's example images store_discover_test.dart opens);

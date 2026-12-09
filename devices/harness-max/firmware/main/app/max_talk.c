@@ -53,11 +53,17 @@ max_talk_do_t max_talk_reply(max_talk_t *t, const char *agent, const char *name,
 
 void max_talk_begun(max_talk_t *t, bool voice_open, uint32_t now_ms)
 {
+    if (voice_open) t->begin_pending = false;
+    else max_talk_backed_out(t, "Can't talk right now", now_ms);   // no recorder, or the last clip still finishing
+}
+
+void max_talk_backed_out(max_talk_t *t, const char *why, uint32_t now_ms)
+{
     t->begin_pending = false;
     // Only a Talk still waiting for this begin is judged: a link lost meanwhile already took it down.
-    if (t->phase != MAX_TALK_STARTING || voice_open) return;
-    t->phase = MAX_TALK_IDLE;   // refused: no recorder, or the last clip still finishing
-    show(t, "Can't talk right now", now_ms);
+    if (t->phase != MAX_TALK_STARTING) return;
+    t->phase = MAX_TALK_IDLE;
+    show(t, why, now_ms);
     t->vfail++;
 }
 

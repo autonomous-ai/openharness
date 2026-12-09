@@ -35,8 +35,11 @@ endif()
 file(WRITE "${_stamp}" "${_defaults_hash}")
 
 # The Pro's patched USB-Serial-JTAG driver, in place of IDF's: the same driver with the isr_rx and ring_drop counters the
-# cable's heartbeat reports. The Pro's bootloader hooks (wdt_pc, c5_hold) stay out: the bootloader is the factory
-# image's until the update path (M5).
+# cable's heartbeat reports. Of the Pro's bootloader hooks:
+# - the bootloader takes the Pro's wdt_pc (bootloader_components/wdt_pc): a watchdog reset leaves each core's PC for the
+#   next boot's crash record;
+# - c5_hold stays the Pro's: it holds the Pro module's ESP32-C5 in reset through GPIO13, and whether the Max board has
+#   that line is open (#5049).
 get_filename_component(_pro_usj
     "${CMAKE_CURRENT_LIST_DIR}/../../harness-pro/firmware/components/esp_driver_usb_serial_jtag" ABSOLUTE)
 set(EXTRA_COMPONENT_DIRS "${_pro_usj}")
