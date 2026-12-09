@@ -3,7 +3,7 @@ import { constants, lstatSync, realpathSync, statSync, type Stats } from 'node:f
 import { lstat, open, readlink, realpath } from 'node:fs/promises'
 import { dirname, isAbsolute, join, parse, resolve, sep } from 'node:path'
 import { performance } from 'node:perf_hooks'
-import { identityEntries, identityScanBudget, IdentityReadUnavailable, sameListingSync, type IdentityVersion } from './identityScan.js'
+import { identityEntries, identityScanBudget, IdentityReadUnavailable, listingHeldSync, type IdentityVersion } from './identityScan.js'
 
 type Layout = { kind: 'projects'; filename: string }
   | { kind: 'walk' | 'directory'; matches: (name: string) => boolean }
@@ -33,7 +33,7 @@ export async function exactTranscript(roots: readonly string[], layout: Layout,
   const pathParts = new Map<string, { info: Stats; target?: string }>()
   const aliases = new Map<string, Stats>()
   const selected = new Map<string, Proof>()
-  const listings: { path: string; names: string[] }[] = []
+  const listings: { path: string; names: string[]; mtimeMs: number; stampedAt: number }[] = []
   let candidates = 0
   const deadline = () => {
     if (performance.now() - started > 2000) throw new IdentityReadUnavailable('the exact transcript lookup deadline was reached')
@@ -110,6 +110,8 @@ export async function exactTranscript(roots: readonly string[], layout: Layout,
   }
   const walk = async (path: string, depth = 0): Promise<void> => {
     if (depth > 32) throw new IdentityReadUnavailable('the exact transcript depth limit was reached')
+    // Taken before the stat, so never later than the stamp's own time (#4924's one rule).
+    const stampedAt = Date.now()
     const info = await inspect(path)
     proofs.push({ path, info, content: true })
     if (!info) return
@@ -117,7 +119,7 @@ export async function exactTranscript(roots: readonly string[], layout: Layout,
     const key = identity(info)!
     if (visited.has(key)) return // Directory aliases retain their path proof without another scan.
     visited.add(key)
-    const listing = { path, names: [] as string[] }
+    const listing = { path, names: [] as string[], mtimeMs: info.mtimeMs, stampedAt }
     listings.push(listing)
     for await (const entry of identityEntries(path, budget, false)) {
       deadline()
@@ -147,10 +149,11 @@ export async function exactTranscript(roots: readonly string[], layout: Layout,
     } catch { throw new IdentityReadUnavailable('an exact transcript alias changed during lookup') }
   }
   // A folder's stat cannot prove no entry was added (#4924): on Windows its size is 0 and its times move per ~15.6 ms
-  // tick, and #4919's probe missed 494 of 500 additions. So each listed folder is listed again.
-  for (const listing of listings) {
+  // tick, and #4919's probe missed 494 of 500 additions. So a listed folder changed inside the racy window is listed
+  // again; an older one is proven by its stamp, which the proofs loop checks.
+  for (const { path, names, mtimeMs, stampedAt } of listings) {
     deadline()
-    if (!sameListingSync(listing.path, listing.names)) throw new IdentityReadUnavailable('the exact transcript pool changed during lookup')
+    if (!listingHeldSync(path, names, mtimeMs, stampedAt)) throw new IdentityReadUnavailable('the exact transcript pool changed during lookup')
   }
   for (const proof of [...proofs.filter(proof => proof !== only), ...(only ? [only] : [])]) {
     deadline()
