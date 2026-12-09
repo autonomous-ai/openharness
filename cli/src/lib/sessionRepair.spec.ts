@@ -1,11 +1,12 @@
 import { clearEngineHomeFixture } from '../testing/engineHomeFixture.js'
 import { nativeConversationFixture } from '../testing/nativeConversationEvidence.js'
 import { darwinProcessImages } from '../testing/darwinProcessImages.js'
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { SYSTEM_FOLDERS } from '../testing/testPath.js'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'fs'
 import { execFileSync, spawn } from 'child_process'
 import { tmpdir } from 'os'
-import { join } from 'path'
+import { delimiter, join } from 'path'
 import { continuationOf } from '../engines/sessionFiles.js'
 
 const claudeContinuation = (path: string) => continuationOf('claude', path)
@@ -523,6 +524,9 @@ describe('session repair — a Codex process names its own rollout', () => {
   // idle, more loaded, inside the first live case's budget, and nothing the cases are about. Linux has no helper to
   // build. A build that fails is said by the live cases, which ask for it again; the others never need it.
   beforeAll(() => { if (process.platform === 'darwin') try { darwinProcessImages() } catch { /* said by the live cases */ } }, 120_000)
+  // The engine lookup reads PATH: never the worker's, whose folders decide what engineBin.ts covers (#4983). The live
+  // cases run the system's ps and lsof by name. The file's afterEach unstubs it.
+  beforeEach(() => { vi.stubEnv('PATH', SYSTEM_FOLDERS.join(delimiter)) })
   it('reads the native child of the npm launcher, never another launcher or a nested tool', async () => {
     const { processFilesOf } = await import('./sessionRepair.js')
     const own = '/tmp/profile/sessions/rollout-own.jsonl'
