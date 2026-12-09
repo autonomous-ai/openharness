@@ -428,6 +428,38 @@ static char *needs_worst_frame(void)
     return s;
 }
 
+#if CABLE_SCREEN_MODES
+// The worst `recents` frame: 10 items with every field at its limit (id 47 B, name 39 B as 39 escaped quotes or 13
+// three-byte letters, engine 11 B, host 15 B, the longest state, ageS 86400) and the daemon's `seq`. The caller frees it.
+static char *recents_worst_frame(int seq)
+{
+    char *s = NULL;
+    size_t len = 0;
+    FILE *f = open_memstream(&s, &len);
+    CHECK(f);
+    char *id = repeat("i", 45), *quotes = repeat("\\\"", 39), *letters = repeat("\xE2\x80\xA6", 13);
+    char *engine = repeat("e", 11), *host = repeat("h", 15);
+    fprintf(f, "{\"t\":\"recents\",\"seq\":%d,\"items\":[", seq);
+    for (int i = 0; i < POD_TALKED_MAX; i++)
+        fprintf(f, "%s{\"id\":\"%s%02d\",\"name\":\"%s\",\"engine\":\"%s\",\"host\":\"%s\",\"state\":\"working\","
+                   "\"ageS\":86400}", i ? "," : "", id, i, i % 2 ? letters : quotes, engine, host);
+    fputs("]}", f);
+    fclose(f);
+    free(id); free(quotes); free(letters); free(engine); free(host);
+    return s;
+}
+// Every item of the worst frame, whole.
+static void recents_whole(void)
+{
+    CHECK(rec_talked_n == POD_TALKED_MAX);
+    for (int i = 0; i < POD_TALKED_MAX; i++) {
+        const pod_talked_t *r = &rec_talked[i];
+        CHECK(strlen(r->id) == 47 && strlen(r->name) == 39 && utf8_ok(r->name) && (i % 2 || r->name[38] == '"'));
+        CHECK(strlen(r->engine) == 11 && strlen(r->app) == 15 && r->state == POD_TALKED_WORKING);
+    }
+}
+#endif
+
 static void pro_cable_test_turn_activity(void)
 {
     welcome();   // frames only count inside a session
@@ -856,6 +888,12 @@ static void *parse_heavy(void *arg)
         char *apps = apps_frame(CABLE_APPS_MAX, 23);
         feed(apps);
         free(apps);
+#if CABLE_SCREEN_MODES
+        char *recents = recents_worst_frame(round);
+        feed(recents);
+        free(recents);
+        recents_whole();
+#endif
     }
     free(big); free(needs); free(card); free(id15); free(req23); free(m119);
     CHECK(nev > 10);
@@ -2744,6 +2782,27 @@ static void recents_frame_reaches_the_model(void)
     CHECK(talked_calls == 0);
 }
 
+// The worst frame passes the guard and lands whole on a numbered session (the parser's stack is measured on it in
+// pro_cable_test_small_stack).
+static void recents_worst_case(void)
+{
+    feed(SEQ_WELCOME);
+    char *s = recents_worst_frame(1);
+    cable_guard_why_t why;
+    CHECK(cable_json_guard((const uint8_t *)s, strlen(s), &why) && why == CABLE_GUARD_OK);
+    uint32_t b0, b1, u0, u1;
+    const uint32_t gaps = pro_cable_seq_gaps();
+    pro_cable_counters(&b0, &u0);
+    rec_talked_n = -1;
+    reset();
+    feed(s);
+    free(s);
+    pro_cable_counters(&b1, &u1);
+    CHECK(talked_calls == 1 && b1 == b0 && u1 == u0 && pro_cable_seq_gaps() == gaps);   // no refusal, and its seq counted
+    recents_whole();
+    end_session();
+}
+
 // A state a later daemon adds, or none, reads as idle.
 static void recents_state_unknown_is_idle(void)
 {
@@ -3125,6 +3184,7 @@ int main(void)
     settings_set_screen_other_is_ignored();
     clock_frame_reaches_the_model();
     recents_frame_reaches_the_model();
+    recents_worst_case();
     recents_state_unknown_is_idle();
     clock_drop_names_the_field();
     recents_drops_are_counted();
