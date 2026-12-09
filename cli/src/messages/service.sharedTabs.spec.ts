@@ -2471,6 +2471,24 @@ describe('messages across accounts, through a shared tab\'s relay', () => {
       t.service.stop()
     })
 
+    it('leaves no timer of the tab\'s file frames running once it stops', async () => {
+      // The final review's finding: the frames' wait for their window was neither ended at stop nor kept from holding the
+      // process up.
+      const t = memberOfTheirs()
+      t.service.start()
+      await t.settle()
+      const bob = await bobConnects(t)
+      const bytes = randomBytes(11 * CHUNK_BYTES)
+      const message = bobsFile('m00000s1', bytes)
+      // A begin and ten chunks of Bob's at once: the eleventh frame waits for the next window.
+      const asked = [{ action: 'file_begin', message }, ...Array.from({ length: 10 }, (_, index) => ({ action: 'file_chunk', messageId: message.id, index, data: piece(bytes, index) }))]
+      for (const [i, payload] of asked.entries()) await bob.seal({ ...payload, kind: 'agent_messages', rid: `s${String(i).padStart(23, '0')}` })
+      await until(t, async () => { await bob.opened(); return bob.frames.filter((f) => f.kind === 'agent_messages_result').length === 10 })
+      t.service.stop()
+      await t.settle()
+      expect(vi.getTimerCount()).toBe(0)
+    })
+
     it('takes Bob\'s 2 MiB file whole and delivers his message with its File: line: its 32 chunks are no messages', async () => {
       const t = memberOfTheirs()
       t.service.start()
