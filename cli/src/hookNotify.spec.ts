@@ -7,7 +7,8 @@ import { homedir, tmpdir } from 'os'
 import { dirname, join, win32 } from 'path'
 import { fileURLToPath, pathToFileURL } from 'url'
 import { runInNewContext } from 'vm'
-import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi, type RunnerTestCase } from 'vitest'
+import { getCurrentTest } from 'vitest/suite'
 import { APP_BUNDLES } from './cable/hosts/hostDetect.js'
 import { observedTitle } from './cable/hosts/observedTitle.js'
 import { MAX_HINTS, MAX_TITLE, parseObservedHook } from './core/observedHook.js'
@@ -216,8 +217,36 @@ function ptyAnswers(table: { rows: Array<{ pid: number; parentPid: number }> }):
   return dir
 }
 
+/** The hook's deadline in these specs (runHook): what one hook may take under load. */
+const HOOK_DEADLINE_MS = 30_000
+/** Each case's hooks: how many run now, and the deadlines of those it ran one after another. */
+const caseHooks = new WeakMap<RunnerTestCase, { running: number; inSeries: number; budget: number }>()
+
+/**
+ * Counts a hook against its case's timeout, and throws, naming the case, when the hooks it runs one after another
+ * could take longer than that timeout: at load ~124 a hook took ~12 s, and the offline Hermes cases ran 3 and 5 of
+ * them in series inside vitest's 30 s (#4961). A hook started while another of the case's runs counts once, with it.
+ * Returns what to call once the hook has ended.
+ */
+function countHook(deadlineMs: number): () => void {
+  const test = getCurrentTest()!
+  const hooks = caseHooks.get(test) ?? { running: 0, inSeries: 0, budget: 0 }
+  caseHooks.set(test, hooks)
+  if (hooks.running === 0) {
+    if (hooks.budget + deadlineMs > test.timeout) {
+      throw new Error(`"${test.name}" runs ${hooks.inSeries + 1} hooks in series, ${hooks.budget + deadlineMs} ms at`
+        + ` their deadlines, past its ${test.timeout} ms timeout`)
+    }
+    hooks.inSeries++
+    hooks.budget += deadlineMs
+  }
+  hooks.running++
+  return () => { hooks.running-- }
+}
+
 function runHook(opts: RunHookOpts): Promise<string> {
-  return new Promise((resolve, reject) => {
+  const ended = countHook(Number(opts.env?.HARNESS_HOOK_DEADLINE_MS ?? HOOK_DEADLINE_MS))
+  return new Promise<string>((resolve, reject) => {
     const env = { ...process.env }
     delete env.HARNESS_PANE
     // The hook abandons its optional work (including the offline registry fallback) when its 4.5s
@@ -225,7 +254,7 @@ function runHook(opts: RunHookOpts): Promise<string> {
     // the hook, and the assertion below then reads a registry nobody wrote — measured as roughly one
     // failure in five full-suite runs. Give the child room so these specs test behaviour, not the load
     // on the machine running them.
-    env.HARNESS_HOOK_DEADLINE_MS = '30000'
+    env.HARNESS_HOOK_DEADLINE_MS = String(HOOK_DEADLINE_MS)
     // Run inside a named herdr or Herdr Core session, the hook would leave out the HERDR_PANE_ID or HC_TERMINAL_ID a
     // spec sets.
     delete env.HERDR_SESSION
@@ -414,7 +443,7 @@ fs.readFileSync = (path, ...args) => {
       reason: 'logout',
     }))
     }, reject)
-  })
+  }).finally(ended)
 }
 
 /** A throwaway localhost adapter that records every hook POST. */
