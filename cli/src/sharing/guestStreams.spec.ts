@@ -341,6 +341,27 @@ describe("write guests' streams on the tool connection", () => {
     expect(forwarded(t).slice(broken.length)).toEqual([longer, largest].map(digest))
   })
 
+  // A whole frame Share cannot hand on went nowhere unseen (#5035 review): its guest waited on it, and nothing said why.
+  it('measures each whole frame it cannot hand on, and tells its guest of one on its own stream', async () => {
+    const t = setup()
+    await ready(t, A, dana, 'r1', S1)
+    await ready(t, B, eli, 'r1', S2)
+    t.measure.mockClear()
+    t.toGuest.mockClear()
+    // On its own stream: a frame one byte past the length it gives, a kind no window sends up, an upload's chunk past the
+    // core's 256 KiB, and a frame past the backend's 512 KiB.
+    const own = [Buffer.concat([frameOf(TerminalBinaryKind.paste, S1, 100 * 1024), Buffer.from('x')]),
+      Buffer.from(bytesOf(TerminalBinaryKind.output, S1)), frameOf(TerminalBinaryKind.pasteFile, S1, 256 * 1024 + 1),
+      frameOf(TerminalBinaryKind.paste, S1, 16 * PIECE - 36)]
+    // Another guest's stream, one nobody opened here, and bytes that name none.
+    const others = [frameOf(TerminalBinaryKind.paste, S2, 100 * 1024), Buffer.from(bytesOf(TerminalBinaryKind.input, S3)),
+      Buffer.from([1, 2, 3])]
+    for (const bytes of [...own, ...others]) await give(t, A, bytes)
+    expect(forwarded(t)).toEqual([])
+    expect(t.measure.mock.calls).toEqual([...own, ...others].map(() => ['input_refused_frame']))
+    expect(t.toGuest.mock.calls).toEqual(own.map(() => inputFailed({ connId: A, streamId: S1 })))
+  })
+
   // What half-joined frames hold is counted as their pieces come (#5035 review): counted at their most, 512 KiB each, the
   // first byte of a stalled frame on 32 connections held all of it, and every other guest's paste was refused.
   it('holds one frame a guest and at most 16 MiB across guests, counted as their pieces come', async () => {
