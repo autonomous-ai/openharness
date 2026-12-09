@@ -210,6 +210,7 @@ cleans it again.
 | Files per sending harness into one tab | 100 MB per 10 min, each file once | `FILE_BUDGET`, with when it frees (sender; and receiver for another account's sender) |
 | Sender's spool | 500 MB per machine | `FILE_BUDGET` ("too many files still on their way") |
 | Received files | ~500 MB per machine, files whose message never came idle 10 min first, then oldest delivered | `RECEIVED_FULL` when only files still waiting remain |
+| Receiver's disk full | — | `DISK_FULL` |
 | Shared tab relay share | 10 chunk frames a second, 4 in flight, per tab | none: paced |
 | Undelivered file | 7 days | `FILE_EXPIRED` |
 | Received file age | 7 days | deleted by the sweep |

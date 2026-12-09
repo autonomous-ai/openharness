@@ -20,6 +20,7 @@ export const FILE_FRAME_WINDOW_MS = 1_100
 export const FILE_REASONS = {
   FILE_CORRUPT: 'the file arrived damaged twice',
   RECEIVED_FULL: 'its computer holds 500 MB of received files still waiting to be read',
+  DISK_FULL: 'its computer\'s disk is full',
   FILE_BUDGET: 'its computer took 100 MB of files from this harness in 10 minutes',
   FILE_EXPIRED: 'its computer was away for 7 days: the file was not delivered',
   FILE_LOST: 'the file is no longer on this computer',

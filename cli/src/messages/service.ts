@@ -138,7 +138,7 @@ const PUSH_BEGINS = 3
 /** The codes that end a machine's file for good: no try changes them. NOT_IN_TAB only as another account's machine's word
  *  that it never put its harness in the tab, as it fails a message for good (`deliverFromTab`): this computer's own, its
  *  roster no longer listing that machine, holds the file HELD_OUTSIDE_MS as it holds a message (`carriedNow`). */
-const FILE_FINAL = new Set(['FILE_UNSUPPORTED', 'FILE_CORRUPT', 'RECEIVED_FULL', 'FILE_BUDGET', 'FILE_TOO_LARGE', 'INVALID_FILE', 'FILE_LOST', 'NOT_IN_TAB'])
+const FILE_FINAL = new Set(['FILE_UNSUPPORTED', 'FILE_CORRUPT', 'RECEIVED_FULL', 'DISK_FULL', 'FILE_BUDGET', 'FILE_TOO_LARGE', 'INVALID_FILE', 'FILE_LOST', 'NOT_IN_TAB'])
 /** The most file frames that wait for their turn in one shared tab before another account's is refused (`answerFile`):
  *  those answered while their sender waits for them (FILE_REQUEST_MS). One more would come after its sender gave up on
  *  it, and a sender sending faster than it is answered would make the line grow for good. */
@@ -1726,13 +1726,13 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
 
   const sameFile = (a: FileHeader, b: FileHeader): boolean => a.name === b.name && a.size === b.size && a.sha256 === b.sha256
 
-  /** What a received file's sender is answered when this disk would not write it: a full disk as a full received folder,
-   *  which no try changes; any other failure by a code of its own, which a later try may not meet. Never
-   *  MESSAGES_UNAVAILABLE, which said nothing of why. */
+  /** What a received file's sender is answered when this disk would not write it: a full disk by a code of its own, which
+   *  no try changes, never RECEIVED_FULL, whose words tell of received files waiting to be read; any other failure by
+   *  another, which a later try may not meet. Never MESSAGES_UNAVAILABLE, which said nothing of why. */
   function writeRefusal(error: unknown): unknown {
     if (error instanceof MessageError) return error
     const code = (error as NodeJS.ErrnoException | null)?.code
-    return code === 'ENOSPC' || code === 'EDQUOT' ? new MessageError('RECEIVED_FULL', 'This computer\'s disk is full.')
+    return code === 'ENOSPC' || code === 'EDQUOT' ? new MessageError('DISK_FULL', 'This computer\'s disk is full.')
       : new MessageError('RECEIVED_UNWRITABLE', 'This computer could not write the file.')
   }
 

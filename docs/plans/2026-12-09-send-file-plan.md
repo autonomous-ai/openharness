@@ -77,6 +77,7 @@ reopened here).
 - **Failure codes the sender shows** (its own words; another machine's words are never shown for these codes):
   `FILE_UNSUPPORTED` "its computer's Harness cannot take files: update Harness on <machine name>"; `FILE_CORRUPT` "the
   file arrived damaged twice"; `RECEIVED_FULL` "its computer holds 500 MB of received files still waiting to be read";
+  `DISK_FULL` "its computer's disk is full";
   `FILE_BUDGET` "its computer took 100 MB of files from this harness in 10 minutes"; `FILE_EXPIRED` "its computer was
   away for 7 days: the file was not delivered"; `FILE_LOST` "the file is no longer on this computer" (spool copy gone).
 - **Refusal copy the agent reads:** `FILE_NOT_IN_TMP` (above, verbatim); `NOT_A_FILE` "<path> is not a file. Send one

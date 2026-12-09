@@ -314,6 +314,7 @@ Files (below; MB means MiB):
 | Files from one harness into one tab | 100 MB per 10 minutes, each file once however many machines get it | `FILE_BUDGET`, with when it frees (the sender; the receiver too, for another account's sender) |
 | The sender's spool | 500 MB per machine | `FILE_BUDGET` ("too many files still on their way") |
 | Received files | about 500 MB per machine; first whole files whose message never came, idle 10 minutes, then the oldest delivered | `RECEIVED_FULL` when only files still waiting remain |
+| A receiver whose disk is full | — | `DISK_FULL` |
 | A shared tab's relay | 10 chunk frames a second and 4 in flight per tab; the receiver 10 replies per 1.1 s per tab | none: paced |
 | A file not delivered | 7 days | `FILE_EXPIRED`, the spool copy deleted |
 | A file damaged on the way | sent again once | `FILE_CORRUPT` |
