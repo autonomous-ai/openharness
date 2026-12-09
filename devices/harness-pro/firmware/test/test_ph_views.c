@@ -781,6 +781,25 @@ static void views_test_needs_talk(void)
     CHECK(text_run("worker") && text_run("worker")->pro_font == &ph_sb_32 && text_run("worker")->x == 142 && text_on("worker", 149 + 32));
     CHECK(mics_in(149, 449) == 3 && text_on("Working", 149 + 74) && text_run("Working")->pro_font == &ph_rg_24);
 
+    // offline_recent_dimmed_without_status_or_hit (D29, as D22b): far (on an offline machine) keeps its place, its pet and name mixed
+    // 40 % over the card, the name centred in the row, no second line, no mic and no hit: a tap on it lands on the list's drag
+    {
+        const pod_talked_t off[2] = {talked("far", "faraway", "codex", "vscode", POD_TALKED_WORKING), talked("w1", "worker", "codex", "vscode", POD_TALKED_WORKING)};
+        pod_model_talked(&TM, off, 2);
+        talk_at(POD_V_TALK_LIST, 0, NULL, 0);
+        CHECK(pod_model_eff(&TM, pod_model_find(&TM, "far")) == POD_OFFLINE);
+        CHECK(!strcmp(texts_in(149, 249), "faraway") && text_run("faraway")->fg == ht_rgb(ph_mix(0xFFFFFF, T_SURF, 40)) && text_on("faraway", 149 + 50));
+        CHECK(mics_in(149, 249) == 0 && kind_in(POD_VEIL, 149, 249) == 1 && !hit_id(POD_A_TALK_TO, "far"));
+        const pod_hit_t *under = hit_under(360, 149 + 50);
+        CHECK(under && under->action == POD_A_SCROLL);
+        CHECK(!strcmp(texts_in(249, 349), "worker|Working|\xc2\xb7|VS Code") && mics_in(249, 349) == 1 && hit_id(POD_A_TALK_TO, "w1")->arg == 1);
+        pod_model_talked(&TM, off, 1);   // far alone: no equaliser on the glass, so nothing steps on the beat
+        talk_at(POD_V_TALK_LIST, 0, NULL, 0);
+        int bars = 0;
+        for (int i = 0; i < S.count; i++) bars += S.runs[i].pro_kind == K_RECT && S.runs[i].fg == ht_rgb(PH_ROOM_GREEN);
+        CHECK(bars == 0 && ph_needs_list_next_ms(&TN, &TM, 0) == 1000);
+    }
+
     // recents_rows_newest_first_max_10: twelve rows come, ten are kept and listed in the frame's order, newest first
     pod_talked_t twelve[12];
     char nm[12][16];
