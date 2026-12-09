@@ -11,12 +11,14 @@ import 'package:harness/state/desk_sync.dart';
 import 'support/desk_api.dart';
 import 'support/open_harness.dart';
 import 'support/pane_footer_matrix.dart' show PaneArea;
+import 'support/restart_connection.dart';
 import 'support/resource_picker.dart';
 import 'swarm_interactions_test.dart' show chord;
 import 'swarm_screen_test.dart' show mount, terminal;
 import 'swarm_state_test.dart' show createApp;
 
 const _fullCopy = 'This tab holds 20 harnesses. Close one, then try again.';
+const _goneCopy = 'That result is no longer available. Search again.';
 
 final _frames = find.byWidgetPredicate(
   (w) =>
@@ -110,7 +112,10 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
       await app.deskFlushForTest();
 
+      await tester.pump();
       expect(find.text(_fullCopy), findsOneWidget);
+      // The refusal is told once, as the tab's: the result is still there.
+      expect(find.text(_goneCopy), findsNothing);
       expect(_frames, findsNWidgets(deskMaxPanes));
       expect(full.panes.any((p) => p.agentId == 'a20'), isFalse);
       expect(api.tab(full.id)!.panes, hasLength(deskMaxPanes));
@@ -121,4 +126,51 @@ void main() {
     },
     variant: TargetPlatformVariant.only(TargetPlatform.macOS),
   );
+
+  testWidgets('a result gone before it opens is told as gone', (tester) async {
+    final connection = RestartConnection();
+    final app = createApp(
+      connectionForTest: (_) => connection,
+      connected: true,
+    );
+    app.machineStates['m']!.agents.add(
+      const Agent(
+        id: 'saved',
+        name: 'Saved work',
+        engine: 'codex',
+        sessionId: 'conversation',
+        status: 'stopped',
+      ),
+    );
+    app.adoptSessionForTest(terminal('a0', []));
+    final kept = app.activeSwarm;
+    app.newSwarm(name: 'Gone');
+    final gone = app.activeSwarm;
+    await mount(tester, app);
+
+    await openHarnessPicker(tester);
+    await tester.enterText(resourceField, 'Saved work');
+    await tester.pump();
+    expect(resourceSearch(tester).selected?.agentId, 'saved');
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    final request = connection.requests.single;
+    // Its tab closes while the stopped harness resumes.
+    await app.closeSwarm(gone.id);
+    connection.restartReplies.single.complete(
+      restartReceipt(
+        request['creationId'] as String,
+        agentId: 'saved',
+        sessionId: 'conversation',
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(find.text(_goneCopy), findsOneWidget);
+    expect(kept.panes.any((p) => p.agentId == 'saved'), isFalse);
+
+    await tester.pumpWidget(const SizedBox());
+    app.dispose();
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 }
