@@ -21,7 +21,8 @@ const { TmuxBackend } = await import('./tmuxBackend.js')
 const { processRows } = await import('./processTable.js')
 
 beforeEach(() => {
-  // The engine lookup reads PATH: never the worker's, whose folders decide what engineBin.ts covers (#4983).
+  // lookupPaneEngineProcess takes the engine lookup, which reads PATH, once it has a pane's processes. No case here gets
+  // that far today; one that does reads no worker's PATH, whose folders decide what engineBin.ts covers (#4983).
   vi.stubEnv('PATH', '')
 })
 afterEach(() => { vi.unstubAllEnvs() })
