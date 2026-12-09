@@ -55,6 +55,14 @@ if args[:3] == ['storage', 'objects', 'describe']:
     if path == os.environ.get('FAKE_FAIL_DESCRIBE'):
         die('ERROR: (gcloud.storage.objects.describe) HTTPError 403: caller does not have storage.objects.get access')
     gen = state['gens'].get(path)
+    if gen is None and path == os.environ.get('FAKE_RACE_AFTER_DESCRIBE'):
+        # Someone else uploads this object right after we saw it missing.
+        os.makedirs(os.path.dirname(os.path.join(root, path)), exist_ok=True)
+        with open(os.path.join(root, path), 'wb') as f:
+            f.write(b'racer image')
+        state['counter'] += 1
+        state['gens'][path] = state['counter']
+        save()
     if gen is None:
         die('ERROR: (gcloud.storage.objects.describe) gs://fake/%s not found: 404.' % path)
     print(gen)
@@ -81,6 +89,8 @@ if args[:2] == ['storage', 'cp'] and len(pos) == 2:
         sys.exit(0)
     path, _ = obj(dst)
     cur = state['gens'].get(path)
+    if '--no-clobber' in flags and any(fl.startswith('--if-generation-match=') for fl in flags):
+        die('ERROR: (gcloud.storage.cp) Cannot specify both generation precondition and no-clobber.')
     if '--no-clobber' in flags and cur is not None:
         sys.stderr.write('Skipping existing destination item (no-clobber): %s\n' % dst)
         sys.exit(0)
@@ -225,6 +235,16 @@ class UploadCircle(unittest.TestCase):
         self.assertEqual(self.writes_to(BIN_OBJ), [])
         self.assertEqual(self.gen(BIN_OBJ), gen)
         self.assert_commander(self.manifest())
+
+    def test_image_uploaded_by_someone_else_after_the_check_stops(self):
+        # --no-clobber would skip silently here, and the manifest would then name their bytes with our sha256.
+        self.seed(META, {'harness-pro': {'version': '0.1.25'}})
+        before, mgen = (self.root / META).read_bytes(), self.gen(META)
+        self.assertNotEqual(self.run_upload(FAKE_RACE_AFTER_DESCRIBE=BIN_OBJ), 0, self.out)
+        self.assertIn(f'abort: cannot upload gs://fake/{BIN_OBJ}', self.out)
+        self.assertEqual((self.root / BIN_OBJ).read_bytes(), b'racer image')
+        self.assertEqual(((self.root / META).read_bytes(), self.gen(META)), (before, mgen))
+        self.assertEqual(self.writes_to(META), [])
 
     def test_different_existing_image_stops(self):  # (e)
         other = b'another image under the same version'
