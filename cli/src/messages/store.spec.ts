@@ -189,6 +189,26 @@ describe('Agent Messages\' saved state', () => {
     expect(upgraded.entry('m0000001')!.message.file).toEqual({ name: 'build.zip', size: 1_048_576, sha256: SHA })
   })
 
+  it('a release without files leaves the header of a file message still to be delivered here for the next release', () => {
+    const store = new MessageStore(join(dir, 'state'))
+    // Received here, or sent here to an agent of this machine: its delivery waits in the local queue `state.json` holds.
+    store.record({ ...fileMessage(1), to: [{ machineId: 'm1', agentId: 'b', name: 'b' }] })
+    store.state.local.push({ key: 'k', messageId: 'm0000001', agentId: 'b', pane: '%1', state: 'queued', tries: 0, nextTryAt: 0, at: 0 })
+    disk.touched = []
+    store.save()
+    const renames = disk.touched.filter((t) => t.startsWith('rename '))
+    savedByReleaseWithoutFiles(store.file)
+    const upgraded = new MessageStore(join(dir, 'state'))
+    expect(upgraded.state.local.map((d) => d.messageId)).toEqual(['m0000001'])
+    expect(upgraded.entry('m0000001')!.message.file).toEqual({ name: 'build.zip', size: 1_048_576, sha256: SHA })
+    // Saved in the other order, a stop between the two would leave a queued delivery whose header is kept nowhere apart.
+    expect(renames).toEqual([`rename ${join(dir, 'state', 'file-headers.json')}`, `rename ${store.file}`])
+    // Delivered, it is no longer kept apart: the file holds only messages still waiting here.
+    upgraded.state.local[0].state = 'delivered'
+    upgraded.save()
+    expect(JSON.parse(readFileSync(join(dir, 'state', 'file-headers.json'), 'utf8'))).toEqual([])
+  })
+
   it('drops a hand-over without a sound file header, or whose message is no longer kept', () => {
     const store = new MessageStore(join(dir, 'state'))
     store.record(fileMessage(1))
