@@ -282,6 +282,23 @@ describe('derivations against their code at 6bd578ced4 (#4993)', () => {
       }
     })
 
+  // The body changes where a fence meets a lone break: the fence leaves a `\n`, which the line-start patterns ate, so an
+  // inline code span ran across the lone break and kept the `_` in it. Now the `\n` stays and the span ends there, as in
+  // the LF form.
+  it.each([['CR', '\r'], ['U+2028', '\u2028'], ['U+2029', '\u2029']])(
+    'derives the body of a fence after a lone %s break as its LF form does', (_name, sep) => {
+      const t = ['Note `x', '```sh', 'ls', '```', '- _y_` done.'].join(sep)
+      const lf = t.replaceAll(sep, '\n')
+      for (const m of [current, base]) {
+        expect(m.deriveTurnBody(lf), show(lf)).toBe('Note x y done.')
+        expect(m.deriveLongRecap(lf), show(lf)).toBe('Note x y done.')
+      }
+      expect(deriveTurnBody(t), show(t)).toBe('Note x y done.')
+      expect(deriveLongRecap(t), show(t)).toBe('Note x y done.')
+      expect(base.deriveTurnBody(t), show(t)).toBe('Note x _y_ done.')
+      expect(base.deriveLongRecap(t), show(t)).toBe('Note x _y_ done.')
+    })
+
   it('matches its code at 6bd578ced4 on 2,000 generated texts with LF line breaks', () => {
     let long = 0
     let none = 0
