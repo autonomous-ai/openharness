@@ -187,8 +187,11 @@ class _ShareHarnessDialogState extends State<ShareHarnessDialog>
   /// A removed invitation is listed only while its control history is kept.
   static bool _removed(Map<String, dynamic> share) => share['removed'] == true;
 
+  /// An expired invitation lets no one in, whatever it was for.
   static bool _controls(Map<String, dynamic> share) =>
-      share['permission'] == 'write' && !_removed(share);
+      share['permission'] == 'write' &&
+      !_removed(share) &&
+      share['expired'] != true;
 
   /// Whether a row's Permission can switch it. The switch invites its email
   /// again with no days, so an expired row would come back for 30 days:
