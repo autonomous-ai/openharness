@@ -76,13 +76,14 @@ the signed comment of the same step.
 - `proposal`, then `approved` or `rejected`: the PM's gate (PM).
 - `tab:<tab name>`: every issue and PR of a tab, its description `harness-tab:<tab id>`. The hidden marker stays too,
   for Harness's Tasks view.
-- `status:taken`: a builder has the item.
+- `builder:<tab>/<pane>`: the builder that has the item, on its issue and its PR. `<tab>` is the part of the tab's label
+  after `tab:` (`builder:8d84c1/Builder03`), so two tabs' panes of one name never meet; its description
+  `harness-tab:<tab id> pane:<pane>`. One per builder, made when it checks in and reused for each item.
+- `hold`: the user holds this PR's merge. The PM merges no PR that carries it.
 - `waiting:pm` and `waiting:user`: a question on the issue waits on the PM, or on the user. Whoever answers it, or
   acts on its recommendation, takes the label off.
 - `ready-to-merge`, `needs-rebase` and `changes-requested` on a PR (Phases); `nightly-failure` (PM); `help wanted`,
   with `needs:windows`, `needs:linux` or `needs:macos` for a machine the part needs (Help between tabs).
-
-No label names a builder: pane names repeat across tabs, and the item comment names it.
 
 **The bell between tabs.** Optional: one encrypted `pmchat` channel for the PM and every leader; builders never use
 it. The user makes one code (`pmchat new`) and runs `pmchat join <code>` once on each member's machine, in a terminal
@@ -313,9 +314,9 @@ never change code under a running check; remove it when the tester reports.
 
 **The pull request beside the testers.** Before they start: fetch the base; if the branch conflicts, rebase first
 (below). Push (`git push -u origin <branch>`) and open the PR as a draft, its body after the template, with the tab's
-label the item comment names (`gh pr create --draft --label <tab label>`), so a workflow can run on the branch. When the
-local gates group passes (at once when none applies), put its receipts in the PR body (`gh pr edit`), then mark it ready
-(`gh pr ready`): CI's component checks then run beside the remaining testers.
+and the builder's labels the item comment names (`gh pr create --draft --label <tab label> --label <builder label>`), so
+a workflow can run on the branch. When the local gates group passes (at once when none applies), put its receipts in the
+PR body (`gh pr edit`), then mark it ready (`gh pr ready`): CI's component checks then run beside the remaining testers.
 
 From here on, every fix (a tester or CI failure) goes to an implementer in its own worktree and lands as in phase 3;
 two fixes that touch one file run one after the other. A rebase is the exception: it runs in the main checkout with no
@@ -377,7 +378,8 @@ instead of stopping:
 
 **Issues.** Every item has its GitHub issue (Leader). The leader posts its milestones there (enough for a reporter): the
 builder that took it, the PR link and the merge; the PM adds the version once a release carries it. The PR body carries
-`Closes #<issue>` and the issue's tab marker, so Harness's Tasks view links them, and the PR the tab's label.
+`Closes #<issue>` and the issue's tab marker, so Harness's Tasks view links them, and the PR the tab's and the builder's
+labels.
 
 **Done.** Once the PR is labelled `ready-to-merge` (or a stop drops the item): remove every worktree made for the item
 but the item worktree, and their branches, then post the final report; the builder is free. When the leader says the PR
@@ -455,9 +457,10 @@ bell when set up. A leader reads them at its next board run, or at once on a rin
     (`gh issue view <n> --json comments`), the leader comments that start, after their signature, with
     `Question for the PM:` and have no PM comment after them. Answer them on the issue, from the issue, the user's word
     and the product rules, in one comment, and take `waiting:pm` off.
-  - **A silent item:** each open issue labelled `status:taken` and a `tab:` label, not `waiting:user`, that nothing has
-    updated for 24 hours (`gh issue list --label status:taken --state open --limit 100 --json number,labels,updatedAt`;
-    an issue with no `tab:` label is not a team's): its tab may be gone. One signed comment asking its leader (the
+  - **A silent item**, on the first scan of each hour: each open issue with a `tab:` and a `builder:<tab>/<pane>` label,
+    not `waiting:user`, that nothing has updated for 24 hours
+    (`gh issue list --state open --limit 200 --json number,labels,updatedAt`; a `builder:` label with no `/` is not a
+    team's): its tab may be gone. One signed comment asking its leader (the
     `tab:` label names the tab) where it stands, and a ring; still not updated 24 hours after that comment: tell the
     user, once.
 - **The merge batch**, each command in the background, one batch at a time (a job that fires mid-batch does nothing).
@@ -469,8 +472,9 @@ bell when set up. A leader reads them at its next board run, or at once on a rin
   comment with the link and the failed jobs in a few lines (`gh run view <id> --log-failed`), on the open
   `nightly-failure` issue of the same failure, else on a new issue labelled `nightly-failure` and `approved` (a fix:
   approved at once), which a leader claims (Help between tabs); then ring `all` and tell the user. The merges go on.
-  Then list `gh pr list --base main --label ready-to-merge --json number,body,headRefOid,createdAt`, every team's in
-  one queue, and take them oldest first. Just before each merge, check phase 6 with its commands: the label still on,
+  Then list `gh pr list --base main --label ready-to-merge --json number,labels,body,headRefOid,createdAt` but those
+  labelled `hold`, every team's in one queue, and take them oldest first. Just before each merge, check phase 6 with its
+  commands: the label still on and no `hold`,
   `ci/required` green on the head, mergeable with no conflict and no unresolved review conversation (a PR still
   `UNKNOWN` goes last; still so, to the next batch), the evidence and local-check receipts in the body, and the change
   (`gh pr diff <PR>`) what its approved issue asks; one that changes the merge helper or planner also has the two
@@ -508,31 +512,34 @@ builder or teammate does not see it. Only a builder's phase-line pings go `--fyi
   to make it the tab's leader) and each teammate's name, agent, machine and folder: the builders, which check in (the PM
   is in a tab of its own). None listed, or a send refused (Agent Messages off): tell the user what to turn on and stop.
   Check CronCreate, CronDelete, CronList, TaskStop and `gh auth status`, and create the labels `proposal`, `approved`,
-  `rejected`, `status:taken`, `waiting:pm`, `waiting:user`, `ready-to-merge`, `needs-rebase`, `changes-requested`,
+  `rejected`, `hold`, `waiting:pm`, `waiting:user`, `ready-to-merge`, `needs-rebase`, `changes-requested`,
   `nightly-failure`, `needs:windows`, `needs:linux` and `needs:macos` that `gh label list --limit 200` does not show
   (`gh label create`). Its own label is `tab:<tab name>`, created with the description `harness-tab:<tab id>`; one of
   that name whose description holds another id is another tab's, and it takes `tab:<first 6 characters of its id>`
-  instead. Then send each teammate one plain line (not `--fyi`) naming itself the leader, so a builder waiting for a
-  leader checks in, create the board job (Jobs) and start the listener (The bell between tabs). An item goes only to a
-  builder that has checked in and has no item. Harness's own tab note gives the tab's marker
+  instead. Each builder that checks in gets its label `builder:<tab>/<pane>` (Labels are the state) if missing. Then
+  send each teammate one plain line (not `--fyi`) naming itself the leader, so a builder waiting for a leader checks in,
+  create the board job (Jobs) and start the listener (The bell between tabs). An item goes only to a builder that has
+  checked in and has no item. Harness's own tab note gives the tab's marker
   `<!-- harness-tab:<tab id> assignee:<account>/<harness> -->` and each harness's `<account>/<harness>`; a branch or
   base it names (in a shared tab) gives way to phase 0 and the item comment. A builder on another machine also takes
   `--machine <its machine>` in `harness show` and `harness watch` (`harness send` needs none).
 - **Issues.** Every item is an issue of this repository with the tab's label and the tab's marker in its body, so
-  Harness's Tasks view shows it; the marker's assignee and `status:taken` stay out (`<!-- harness-tab:<tab id> -->`)
-  until a builder takes it. What the leader wants built (a feature, a fix) it first opens as a proposal (label
-  `proposal`): what and why, in a few lines, and rings `pm`; the PM approves or rejects it on that ring or its scan.
+  Harness's Tasks view shows it; the marker's assignee and a `builder:` label stay out
+  (`<!-- harness-tab:<tab id> -->`) until a builder takes it. What the leader wants built (a feature, a fix) it first
+  opens as a proposal (label `proposal`): what and why, in a few lines, and rings `pm`; the PM approves or rejects it on
+  that ring or its scan.
   Work the user gives directly gets an issue too, its body saying it is from the user, labelled `approved` at once: the
   PM does not gate the user's own requests. An item from an existing issue: add the marker to its body instead of
   opening another, and label it the same way, with the tab's label (a proposal's what and why go in the leader's
   comment). An item dropped or replaced: close its issue as not planned, with a signed comment saying why (reopen it if
   the item comes back).
 - **Giving an item.** Only an issue labelled `approved`. Fetch the base, name the branch (phase 0), size the item, set
-  the marker's assignee to the builder and add `status:taken` (`gh issue edit <n> --body-file <file> --add-label
-  status:taken`), post the item comment, which is also the milestone of who took it, and ping the builder. The comment
-  names the builder, the item, `Size: <small|full>`, the tab's label for the PR, the branch, the base (`main`: PR CI and
-  `make merge-pr` take only pull requests into it; a help item's, Help between tabs), and every decision the user and
-  the PM made, so the brainstorm asks only what is still open.
+  the marker's assignee to the builder and add its label
+  (`gh issue edit <n> --body-file <file> --add-label <builder label>`; a fix item's goes on its PR too, in place of the
+  last builder's on both), post the item comment, which is also the milestone of who took it, and ping the builder. The
+  comment names the builder, the item, `Size: <small|full>`, the tab's and the builder's labels for the PR, the branch,
+  the base (`main`: PR CI and `make merge-pr` take only pull requests into it; a help item's, Help between tabs), and
+  every decision the user and the PM made, so the brainstorm asks only what is still open.
 - **Approves specs and plans** without asking the user: it holds their requirements. It checks each against the
   approved issue, what the user asked and this repository's rules (the daemon core above all), and sends back what
   misses or goes beyond them: a new data path, component, platform or visible feature the issue does not ask for.
@@ -563,8 +570,8 @@ builder or teammate does not see it. Only a builder's phase-line pings go `--fyi
   user. A held merge shows on each board run, with no new 5-minute job.
 - **The user's word on running work** (hold merges, stop one item) goes at once to every busy builder it concerns, and
   into later item comments; it overrides phase 6. A builder answers a hold with "held", "ready <PR>" or "merged <SHA>";
-  the leader takes `ready-to-merge` off each PR the hold covers, with a signed comment, and when the user lifts the
-  hold, puts it back and tells the held builders. The PM merges only labelled PRs, so it is told nothing. A merge the
+  the leader adds `hold` to each PR the hold covers, with a signed comment, and when the user lifts the hold, takes it
+  off and tells the held builders. The PM merges no PR labelled `hold`, so it is told nothing. A merge the
   user held waits for their word, never for a 5-minute job.
 - **Each new word against the running work.** Every new item, product rule or change of direction, and every spec it
   approves: compare what it is for with what each running and backlog item is for, and act at once (first taking
@@ -592,10 +599,10 @@ builder or teammate does not see it. Only a builder's phase-line pings go `--fyi
   recommendation follows the newer word.
 - **Stop.** When the user says to stop everything: delete every job made (5-minute, usage-limit; the board job and the
   watcher once every builder reports stopped), tell each busy builder to stop, and give nothing out until the user says
-  go; it takes `ready-to-merge` off the tab's PRs, with a signed comment, so the PM merges none. Stopping the PM itself
+  go; it adds `hold` to the tab's open PRs, with a signed comment, so the PM merges none. Stopping the PM itself
   is the user's word in the PM's tab. A told builder stops its agents and background commands, cancels the GitHub runs
   it started (`gh run cancel <id>`) before giving back a shared turn, deletes its jobs, and reports where it stands; its
-  item worktree, branch and PR stay. On go: put back the labels it took off, create the board job, start the watcher, a
+  item worktree, branch and PR stay. On go: take off the `hold` it added, create the board job, start the watcher, a
   5-minute job for each user question still open, and tell each builder whose item was not replaced to resume
   (Resuming).
 - **Restarted** (a new leader session, or the old one lost its conversation): list the tab, send each teammate the
@@ -660,11 +667,11 @@ builder or teammate does not see it. Only a builder's phase-line pings go `--fyi
   board run: `harness show` again, then tell the user.
 - **A builder that checks in with no item** while the board shows it busy (it lost its conversation and had no state
   file): ping it its item comment's link again, with a comment of the decisions so far and the branch to reuse.
-- **The backlog:** the tab's open issues labelled `approved` and not `status:taken` (`gh issue list --label <tab label>
-  --label approved --state open --limit 100 --json number,labels,createdAt`): the user's first, in their order, then
-  approved proposals, oldest first. Give the next at once to a free builder that has checked in, while no builder is
-  stopped by a usage limit on the same account; the user can set a cap. An item that needs another merged first, or
-  would likely change the same files, waits for that merge.
+- **The backlog:** the tab's open issues labelled `approved` with no `builder:` label
+  (`gh issue list --label <tab label> --label approved --state open --limit 100 --json number,labels,createdAt`): the
+  user's first, in their order, then approved proposals, oldest first. Give the next at once to a free builder that has
+  checked in, while no builder is stopped by a usage limit on the same account; the user can set a cap. An item that
+  needs another merged first, or would likely change the same files, waits for that merge.
 - **Shared things**, one builder at a time each: the turn for heavy GitHub workflows (the builders share the account's
   runners), and each test machine or device. Requests wait in order. The holder gives it back when its run ends and asks
   again for a rerun; its `ready-to-merge` label or stop frees it too. A holder silent for 45 minutes loses it once the
@@ -738,8 +745,11 @@ once on a ring (The bell between tabs).
 - **Resuming** (woken after a usage limit, a stop or a crash, or the user starting you again): read the state file in
   each item worktree beside the clone (`git -C <clone> worktree list`); an item it shows replaced stays stopped, and
   one it shows `ready-to-merge` only waits for its merge (Done). With one other, tell the leader on its issue what you
-  found and go on; with none, check in. A **cut-off** agent is no longer running and never reported, or ended on the
-  usage limit; one still running is left alone.
+  found and go on. With none, list the open issues and PRs with your label (the one whose description is
+  `harness-tab:<tab id> pane:<your pane>` in `gh label list --limit 200 --json name,description`;
+  `gh issue list --label <builder label> --state open`, and `gh pr list`): with one, tell the leader on its issue that
+  you lost its state and wait for its item comment again; with none, check in. A **cut-off** agent is no longer
+  running and never reported, or ended on the usage limit; one still running is left alone.
   1. A main checkout left mid-rebase, mid-cherry-pick or with a cut-off agent's edits: `git rebase --abort` (or
      `git cherry-pick --abort`), then `git stash push -u -m "team: <label> cut off"` for leftover edits.
   2. Remove each cut-off agent's worktree and start its work again from the head under the same label (it does not
