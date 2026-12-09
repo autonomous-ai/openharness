@@ -142,4 +142,40 @@ void main() {
       },
     );
   }
+
+  test(
+    'a group of 21 whose tab is open selects that tab while the desk is joined',
+    () async {
+      final app = createApp(connected: true)..api = DeskApi();
+      addTearDown(app.dispose);
+      final machine = app.machineStates['m']!;
+      machine.agents = machine.agents.take(deskMaxPanes + 1).toList();
+      // Its tab, from before the desk was joined: the desk reads it whole.
+      for (var i = 0; i <= deskMaxPanes; i++) {
+        app.adoptSessionForTest(terminal('a$i', []));
+      }
+      final group = app.activeSwarm;
+      app.newSwarm(name: 'Other');
+      await app.deskStartForTest();
+      final tabs = app.swarms.length;
+
+      final search = SwarmSearchController(app, []);
+      addTearDown(search.dispose);
+      search.setQuery('Test host');
+      final row = search.rows.firstWhere((row) => row.isMachine);
+      search.move(search.rows.indexOf(row) - search.cursor);
+      expect(row.members, hasLength(deskMaxPanes + 1));
+      expect(search.canAccept, isTrue);
+
+      final opened = await activateSwarmSearchSelection(
+        app,
+        SwarmSearchSelection(row),
+        destinationSwarmId: app.activeSwarmId,
+      );
+
+      expect(opened, isTrue);
+      expect(app.activeSwarm, same(group));
+      expect(app.swarms, hasLength(tabs));
+    },
+  );
 }
