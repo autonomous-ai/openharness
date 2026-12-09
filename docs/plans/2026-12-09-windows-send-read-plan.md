@@ -543,13 +543,18 @@ that touches them.
   Design step 2). It no longer comes from `TEMP` in the account's registry (`HKCU\Environment`), which the account
   itself can write: the leader's rule A after a security review (2026-12-10).
 - A link inside the folder is followed by the open before any check of the handle can run (spec: a link as the last
-  name is followed); the PR body states the one case this leaves (below).
+  name is followed); the PR body states the one case this leaves (below). On Windows 11 22H2 and later `read-file`
+  follows no junction an account that is no administrator made (spec, Design step 4).
+- The bytes are read through a handle that shares no deletion and is judged again, the file's own list of its names
+  included (spec, Design step 6), so a name the first judgement saw cannot go between the judgement and the read.
 
 ## Pull request body notes
 
-- **Known limit** (the leader, 2026-12-09; no issue, no task), in these words or shorter: "A link inside the temporary
-  folder that points to another computer makes Windows contact that computer when the file is opened, before the handle
-  is checked. Today's check does the same, and making such a link needs Developer Mode or admin." No exploit steps.
+- **Known limit** (the leader, 2026-12-09, corrected 2026-12-10; no issue, no task), in these words or shorter: "A name
+  in the temporary folder can lead to another computer, and making one needs no right. Windows contacts that computer
+  when the file is opened, before the handle is checked; no bytes are sent, as the final path is outside. On Windows
+  11 22H2 and later read-file follows no junction an account that is no administrator made; older Windows keeps this
+  limit, as does a symbolic link where Developer Mode lets the account make one." No exploit steps.
 - The links and outcomes of CI runs R and G (and any fix rerun), the Rust gate's results, the `local-checks.py --run`
   fence, the real-Windows check (Verification 3) and the platforms: Windows x64 and arm64 changed; macOS and Linux
   checked by their existing specs.
