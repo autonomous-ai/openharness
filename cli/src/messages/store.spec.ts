@@ -238,6 +238,26 @@ describe('Agent Messages\' saved state', () => {
     expect(JSON.parse(readFileSync(join(dir, 'state', 'file-messages.json'), 'utf8'))).toEqual({ history: [], local: [] })
   })
 
+  it('keeps a finished delivery where it was once the history lets its message go', () => {
+    const store = new MessageStore(join(dir, 'state'))
+    store.record({ ...fileMessage(1), to: [{ machineId: 'm1', agentId: 'b', name: 'b' }] })
+    store.record(message(2))
+    store.state.local.push({ key: 'k1', messageId: 'm0000001', agentId: 'b', pane: '%1', state: 'delivered', tries: 1, nextTryAt: 0, at: 1 },
+      { key: 'k2', messageId: 'm0000002', agentId: 'b', pane: '%1', state: 'delivered', tries: 1, nextTryAt: 0, at: 2 })
+    store.save()
+    // 2,000 newer messages in their tab within the day the mailbox keeps a finished delivery: the history lets both
+    // messages go. Moved to the other file, a delivery a stop between the two writes catches is lost, and the message
+    // handed over again is delivered twice.
+    for (let n = 3; n <= LIMITS.history + 2; n++) store.record(message(n))
+    expect([store.entry('m0000001'), store.entry('m0000002')]).toEqual([undefined, undefined])
+    store.save()
+    const local = (path: string): string[] => (JSON.parse(readFileSync(path, 'utf8')) as { local: Array<{ key: string }> }).local.map((d) => d.key)
+    const kept = join(dir, 'state', 'file-messages.json')
+    expect([local(kept), local(store.file)]).toEqual([['k1'], ['k2']])
+    new MessageStore(join(dir, 'state')).save()
+    expect([local(kept), local(store.file)]).toEqual([['k1'], ['k2']])
+  })
+
   it('drops a hand-over without a sound file header, or whose message is no longer kept', () => {
     const store = new MessageStore(join(dir, 'state'))
     store.record(fileMessage(1))
