@@ -192,7 +192,7 @@ void main() {
     expect(session.watching, isTrue);
   });
 
-  group('on the page, a person takes a pane a guest holds', () {
+  group('the page of a pane a guest holds', () {
     late AppNotifier app;
     late TerminalSession session;
     late VoiceInputController voice;
@@ -236,13 +236,16 @@ void main() {
       app.dispose();
     }
 
-    /// The page on a terminal the guest drives, this phone watching it.
-    Future<void> pumpHeldByGuest(WidgetTester tester) async {
+    /// The page on a terminal [holder] drives, this phone watching it.
+    Future<void> pumpHeldBy(
+      WidgetTester tester,
+      Map<String, dynamic> holder,
+    ) async {
       session.status = TerminalSessionStatus.controlling;
       session.streamId = 's';
       session.terminal.write('output\r\n');
       session.watching = true;
-      session.heldBy = TerminalClientDescriptor.fromJson(guest);
+      session.heldBy = TerminalClientDescriptor.fromJson(holder);
       // A phone's screen, so the terminal is on it to tap.
       tester.view.physicalSize = const Size(1170, 2532);
       tester.view.devicePixelRatio = 3;
@@ -258,8 +261,47 @@ void main() {
         ),
       );
       await tester.pump(const Duration(milliseconds: 100));
+    }
+
+    /// The page on a terminal the guest drives.
+    Future<void> pumpHeldByGuest(WidgetTester tester) async {
+      await pumpHeldBy(tester, guest);
       expect(session.heldByGuest, isTrue);
     }
+
+    testWidgets('names the guest, until they let go', (tester) async {
+      await pumpHeldByGuest(tester);
+      expect(find.text('Dana controls this terminal'), findsOneWidget);
+
+      await session.handleFrame('terminal_free', {
+        'protocolVersion': TerminalSession.protocolVersion,
+        'streamId': 's',
+      });
+      await tester.pump();
+
+      expect(find.textContaining('controls this terminal'), findsNothing);
+      await leave(tester);
+    });
+
+    testWidgets('a long name is shortened', (tester) async {
+      await pumpHeldBy(tester, {
+        'kind': 'guest',
+        'name': 'Dana Whitfield-Okonkwo of the Platform Team',
+      });
+
+      expect(
+        find.text('Dana Whitfield-Okonkwo o… controls this terminal'),
+        findsOneWidget,
+      );
+      await leave(tester);
+    });
+
+    testWidgets('names no desktop of the owner', (tester) async {
+      await pumpHeldBy(tester, desktop);
+
+      expect(find.textContaining('controls this terminal'), findsNothing);
+      await leave(tester);
+    });
 
     testWidgets('a tap takes it', (tester) async {
       await pumpHeldByGuest(tester);
