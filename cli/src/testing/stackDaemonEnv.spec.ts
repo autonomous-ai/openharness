@@ -89,6 +89,9 @@ describe.skipIf(process.platform === 'win32')('stackDaemonEnv', () => {
   it('refuses a home outside the root, and the real home', async () => {
     await expect(stackDaemonEnv(root, { HOME: '/fake/elsewhere' })).rejects.toThrow(/outside/)
     await expect(stackDaemonEnv(root, { CODEX_HOME: '/fake/developer/.codex' })).rejects.toThrow(/outside/)
+    // Every place an engine's launch reads (engines/kit/nativeLocations.ts), not only the ones the helper names.
+    await expect(stackDaemonEnv(root, { XDG_DATA_HOME: '/fake/developer/.local/share' })).rejects.toThrow(/XDG_DATA_HOME is outside/)
+    await expect(stackDaemonEnv(root, { OPENCODE_CONFIG_DIR: '/fake/developer/.opencode' })).rejects.toThrow(/OPENCODE_CONFIG_DIR is outside/)
     await expect(stackDaemonEnv(root, { HOME: homedir() })).rejects.toThrow(/real home|outside/)
     // A root that holds the real home: nothing is made in it.
     await expect(stackDaemonEnv(dirname(homedir()), { HOME: homedir() })).rejects.toThrow(/real home/)
