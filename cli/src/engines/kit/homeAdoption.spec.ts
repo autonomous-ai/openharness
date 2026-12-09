@@ -313,8 +313,9 @@ describe('durable monotone home adoption', () => {
     expect(redirected).toBe(true)
   })
 
-  // The redirect starts after a folder's first lookup and holds over its listings and the lookup of the slot after them,
-  // then ends: right after that lookup (the 128-slot probe saw the second hidden record then), or just before the stamp.
+  // The redirect starts after a folder's first lookup and holds over its first listing and the lookup of the slot after
+  // it, then ends: right after that lookup (the 128-slot probe saw the second hidden record then), or just before the
+  // stamp. Only the second listing, after the stamp, sees the real folder.
   it.each(['the lookup of its next numbered slot', 'its stamp'] as const)
     ('holds an ancestor redirected from a folder\'s first lookup until %s, hiding two records', until => {
       adopter.adopt(add('/saved'))
