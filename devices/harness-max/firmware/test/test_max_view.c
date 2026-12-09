@@ -2825,6 +2825,60 @@ static void test_toast_over_talk_has_no_hit(void)
     CHECK(max_view_hit(&hits, 1000, 400)->kind == MAX_HIT_SEND);
 }
 
+// A contact on the frame drawn: its hit, the swipe band it may page in and whether it drags the card's letter.
+static bool touch_is(int x, int y, max_hit_kind_t kind, int band_x0, int band_x1, bool drag_ok)
+{
+    const max_touch_t t = max_view_touch(&hits, x, y);
+    return t.hit == max_view_hit(&hits, x, y) && t.hit && t.hit->kind == kind && t.band_x0 == band_x0 &&
+           t.band_x1 == band_x1 && t.drag_ok == drag_ok;
+}
+
+// As the Pro's toast: a contact that starts on the toast belongs to it. It taps (the card opens), and its swipe or
+// drag reaches nothing: neither the Overview's page of cells nor an agent's next agent moves under it. Off the toast,
+// the frame's own band and hits as before.
+static void test_toast_takes_the_contact(void)
+{
+    three_cells();
+    toast_on();
+    draw_overview();
+    CHECK(touch_is(1000, 400, MAX_HIT_TOAST, 0, 0, false));
+    CHECK(touch_is(1700, 340, MAX_HIT_TOAST, 0, 0, false));
+    CHECK(touch_is(1000, 200, MAX_HIT_CELL, MAX_BAND_CELLS_X0, MAX_BAND_CELLS_X1, false));
+    max_touch_t t = max_view_touch(&hits, 100, 470);   // the app column: no hit, the cells' band
+    CHECK(!t.hit && t.band_x0 == MAX_BAND_CELLS_X0 && t.band_x1 == MAX_BAND_CELLS_X1 && !t.drag_ok);
+    sc.toast = NULL;
+    draw_overview();
+    CHECK(touch_is(1000, 400, MAX_HIT_CELL, MAX_BAND_CELLS_X0, MAX_BAND_CELLS_X1, false));
+
+    fresh();
+    pod_agent_t *w = agent(0, "auth-refactor", "claude", POD_WORKING);
+    agent(1, "rate-limiter", "codex", POD_ASKING);
+    page(w, MAX_STATE_WORKING, &m.agents[1], MAX_STATE_NEEDS);
+    toast_on();
+    draw_page_at(NOW);
+    CHECK(touch_is(1000, 400, MAX_HIT_TOAST, 0, 0, false));
+    CHECK(touch_is(1000, 200, MAX_HIT_PAGE, MAX_BAND_PAGE_X0, MAX_BAND_PAGE_X1, false));
+
+    // Over Talk the toast has no hit: a tap there sends, as anywhere.
+    fresh();
+    listen_from(agent(0, "auth-refactor", "claude", POD_WORKING), NOW - 3000);
+    talk_screen();
+    toast_on();
+    draw_page_at(NOW);
+    CHECK(touch_is(1000, 400, MAX_HIT_SEND, hits.band_x0, hits.band_x1, false));
+
+    // The card: its letter drags, its other hits do not; both turn k/N in the card's band.
+    R[0] = toast_row;
+    card_screen(1, 1, 0);
+    draw_card(NOW);
+    for (int i = 0; i < hits.n; i++) {
+        const max_hit_t *h = &hits.hit[i];
+        const int x = h->x + h->w / 2, y = h->y + h->h / 2;
+        if (max_view_hit(&hits, x, y) != h) continue;
+        CHECK(touch_is(x, y, h->kind, MAX_BAND_CARD_X0, MAX_BAND_CARD_X1, h->kind == MAX_HIT_NEED_OPEN));
+    }
+}
+
 // The toast's pet shows its face, as in v5's toast frame. The Agent room's "?" bubble is drawn at its own size,
 // clamped into the pet's square: in the toast's 96 px box it lands on the pet's face. Whatever the toast draws, the
 // pet's own pixels are the same with every "?" bubble taken out of the scene.
@@ -3028,6 +3082,7 @@ int main(void)
     test_toast_over_page();
     test_toast_over_talk_has_no_hit();
     test_toast_pet_face_shows();
+    test_toast_takes_the_contact();
     test_toast_long_texts_stay_in_the_box();
     test_reply_talk_quote();
     test_overview_run_budget_with_bell_and_toast();
