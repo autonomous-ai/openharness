@@ -45,8 +45,7 @@ static int checks;
 
 // ---- the recorder --------------------------------------------------------------------------------------
 enum { EV_STATS, EV_LINK, EV_AGENTS, EV_SWARMS, EV_LIBRARY, EV_CONTEXT, EV_TURN, EV_SUMMARY, EV_QUESTION, EV_QCLOSE, EV_FOCUS,
-       EV_VOICE, EV_MACHINES, EV_NREPLACE, EV_NSEEN, EV_APPS, EV_NEEDS, EV_NTEXT, EV_CLARIFY, EV_RELINK, EV_SCREEN, EV_WALL,
-       EV_TALKED };
+       EV_VOICE, EV_MACHINES, EV_NREPLACE, EV_NSEEN, EV_APPS, EV_NEEDS, EV_NTEXT, EV_CLARIFY, EV_RELINK, EV_SCREEN, EV_WALL };
 typedef struct { int kind; char id[64]; char a[2400], b[2400], c[2400], d[128]; long n1, n2, n3, n4, n5; } ev_t;
 #define EV_MAX 64
 static ev_t evs[EV_MAX];
@@ -172,13 +171,16 @@ void pro_app_wall(uint32_t epoch_s, int offset_min, bool h24)
 {
     ev_t *e = add(EV_WALL, NULL); e->n1 = epoch_s; e->n2 = offset_min; e->n3 = h24;
 }
+// Outside evs[], as apps_switch: every new session empties Recents, and the checks that a welcome makes one EV_LINK stay
+// as they are. reset() zeroes the count.
 static pod_talked_t rec_talked[POD_TALKED_MAX];   // the rows of the last pro_app_talked: the recents the Pro holds
 static int rec_talked_n = -1;                     // -1: none came
+static int talked_calls;
 void pro_app_talked(const pod_talked_t *rows, int n)
 {
-    ev_t *e = add(EV_TALKED, NULL); e->n1 = n;
-    CHECK(n >= 0 && n <= POD_TALKED_MAX);
-    memcpy(rec_talked, rows, (size_t)n * sizeof *rows);
+    talked_calls++;
+    CHECK(n >= 0 && n <= POD_TALKED_MAX && (rows || !n));
+    if (n) memcpy(rec_talked, rows, (size_t)n * sizeof *rows);
     rec_talked_n = n;
 }
 
@@ -342,7 +344,7 @@ void fw_update_abort(const char *why) { fw.aborts++; snprintf(fw.why, sizeof fw.
 void fw_update_tick(uint32_t now) { fw.ticks++; fw.now = now; }
 
 // ---- helpers -------------------------------------------------------------------------------------------
-static void reset(void) { nev = 0; nsent = 0; }
+static void reset(void) { nev = 0; nsent = 0; talked_calls = 0; }
 
 static void feed(const char *json)
 {
@@ -2520,7 +2522,7 @@ static void guard_refusal_keeps_the_last_recents(void)
     reset();
     feed("{\"t\":\"recents\",\"items\":[{\"id\":\"a1\",\"name\":\"Alpha\",\"engine\":\"claude\",\"host\":\"harness\","
          "\"state\":\"working\",\"ageS\":5}]}");
-    CHECK(nev == 1 && evs[0].kind == EV_TALKED && rec_talked_n == 1);
+    CHECK(talked_calls == 1 && rec_talked_n == 1);
     pod_talked_t kept[POD_TALKED_MAX];
     memcpy(kept, rec_talked, sizeof kept);
 #endif
@@ -2703,7 +2705,7 @@ static void recents_frame_reaches_the_model(void)
     reset();
     feed(s);
     free(s);
-    CHECK(nev == 1 && evs[0].kind == EV_TALKED && evs[0].n1 == POD_TALKED_MAX);
+    CHECK(talked_calls == 1 && rec_talked_n == POD_TALKED_MAX);
     for (int i = 0; i < POD_TALKED_MAX; i++) {
         char id[8], name[16];
         snprintf(id, sizeof id, "a%d", i);
@@ -2719,7 +2721,7 @@ static void recents_frame_reaches_the_model(void)
     feedf("{\"t\":\"recents\",\"items\":[{\"name\":\"No id\",\"state\":\"idle\"},{\"id\":\"b1\",\"state\":\"done\"},"
           "{\"id\":\"\",\"state\":\"idle\"},{\"id\":7,\"state\":\"idle\"},{\"id\":\"%s\"},\"b2\",{\"id\":\"%s\"}]}",
           id48, id47);
-    CHECK(nev == 1 && evs[0].n1 == 2 && !strcmp(rec_talked[0].id, "b1") && !strcmp(rec_talked[1].id, id47));
+    CHECK(talked_calls == 1 && rec_talked_n == 2 && !strcmp(rec_talked[0].id, "b1") && !strcmp(rec_talked[1].id, id47));
     CHECK(rec_talked[0].state == POD_TALKED_DONE && !rec_talked[0].name[0] && !rec_talked[0].app[0]);
     free(id48); free(id47);
 
@@ -2728,18 +2730,18 @@ static void recents_frame_reaches_the_model(void)
     reset();
     feedf("{\"t\":\"recents\",\"items\":[{\"id\":\"c1\",\"name\":\"%s\",\"engine\":\"%s\",\"host\":\"%s\",\"state\":\"needs\"}]}",
           name, engine, host);
-    CHECK(nev == 1 && evs[0].n1 == 1 && !strcmp(rec_talked[0].id, "c1") && !rec_talked[0].app[0]);
+    CHECK(talked_calls == 1 && rec_talked_n == 1 && !strcmp(rec_talked[0].id, "c1") && !rec_talked[0].app[0]);
     CHECK(strlen(rec_talked[0].name) == 38 && utf8_ok(rec_talked[0].name) && strlen(rec_talked[0].engine) == 11);
     free(name); free(engine); free(host);
 
     // An empty list empties Recents; a list that is not an array keeps the last one.
     reset();
     feed("{\"t\":\"recents\",\"items\":[]}");
-    CHECK(nev == 1 && evs[0].n1 == 0);
+    CHECK(talked_calls == 1 && rec_talked_n == 0);
     reset();
     feed("{\"t\":\"recents\",\"items\":{\"id\":\"d1\"}}");
     feed("{\"t\":\"recents\"}");
-    CHECK(nev == 0);
+    CHECK(talked_calls == 0);
 }
 
 // A state a later daemon adds, or none, reads as idle.
@@ -2749,7 +2751,7 @@ static void recents_state_unknown_is_idle(void)
     reset();
     feed("{\"t\":\"recents\",\"items\":[{\"id\":\"a1\",\"state\":\"asleep\"},{\"id\":\"a2\"},{\"id\":\"a3\",\"state\":3},"
          "{\"id\":\"a4\",\"state\":\"Working\"},{\"id\":\"a5\",\"state\":\"working\"}]}");
-    CHECK(nev == 1 && evs[0].n1 == 5);
+    CHECK(talked_calls == 1 && rec_talked_n == 5);
     for (int i = 0; i < 4; i++) CHECK(rec_talked[i].state == POD_TALKED_IDLE);
     CHECK(rec_talked[4].state == POD_TALKED_WORKING);
 }
@@ -2826,7 +2828,7 @@ static void a_new_session_clears_recents(void)
     CHECK(rec_talked_n == 1);
     reset();
     welcome();   // a keepalive
-    CHECK(rec_talked_n == 1 && nev == 0);
+    CHECK(rec_talked_n == 1 && talked_calls == 0);
     end_session();
     welcome();
     CHECK(rec_talked_n == 0);

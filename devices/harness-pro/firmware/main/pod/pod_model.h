@@ -175,7 +175,7 @@ typedef struct {
     pod_wall_t wall;
     pod_talked_t talked[POD_TALKED_MAX];
     uint8_t talked_count;
-    bool talked_known;                   // a `recents` frame came this boot: an old daemon sends none, and Recents hides
+    bool talked_known;                   // pod_model_talked was called this boot (a `recents` frame, or a session's empty list)
 } pod_model_t;
 
 // Copy src into dst[cap], cut on a UTF-8 codepoint boundary (always valid, always NUL-terminated); src may be dst.

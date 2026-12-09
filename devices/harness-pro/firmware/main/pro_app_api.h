@@ -129,7 +129,8 @@ void pro_app_screen(bool inbox);
 // A `clock` frame, checked whole: epoch_s is UTC seconds, offset_min is -720..840 minutes east of UTC.
 void pro_app_wall(uint32_t epoch_s, int offset_min, bool h24);
 // A `recents` frame's whole list, newest first, replacing the last one: 0..POD_TALKED_MAX rows, each with a non-empty id
-// kept whole, app "" when the daemon's did not fit. A frame whose list is not an array is not delivered.
+// kept whole, app "" when the daemon's did not fit. A frame whose list is not an array is not delivered. Each new session
+// sends none (NULL, 0) before its daemon's own: an older daemon sends no frame, and the last session's agents go.
 void pro_app_talked(const pod_talked_t *rows, int n);
 
 // ---- voice ----

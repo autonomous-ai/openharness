@@ -1149,6 +1149,11 @@ static void session_up(const cJSON *p)
     s_agents_torn = false;
     s_agent_count = 0;
     atomic_store(&s_lib_requested, false);
+#if CABLE_SCREEN_MODES
+    // Recents are the session's: this daemon sends its own at session up, and an older one none, so a tap never sends
+    // voice to an agent of the last session. The wall clock stays: the time is the same on any computer.
+    pro_app_talked(NULL, 0);
+#endif
     // The same computer back inside the hold: pro_app would read another link-up as a new host and empty the app ring.
     // It relinks instead, asking again for the library whose request the unplug dropped.
     if (!s_shown || moved) pro_app_link(true, s_machine_name);
