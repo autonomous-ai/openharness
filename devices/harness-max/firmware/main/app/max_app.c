@@ -199,14 +199,14 @@ void pro_app_needs_on(bool needs, bool text)
 
 // A row that rings chimes as the Pro's alert_locked: once per POD_BEEP_COALESCE_MS, a muted ring counting as one, and
 // never while an update holds voice off (its gate's hold, from the offer to the end of its screen, as the Pro's
-// s_updating). Sound off is read from NVS only for a ring that is due, after the lock, as the Pro's leave()
-// (pro_app.c): not on every needs frame.
+// s_updating) or while this boot runs a new image not confirmed yet (the Pro's leave(), #4851). Sound off is read from
+// NVS only for a ring that is due, after the lock, as the Pro's leave() (pro_app.c): not on every needs frame.
 void pro_app_needs(const ht_need_t *rows, int count, int total)
 {
     const uint32_t revision = lock_feed();
     const uint32_t now = now_ms();
     const bool rang = max_feed_needs(&s_feed, rows, count, total, now);
-    const bool due = max_feed_chime(&s_feed, rang, s_feed.update.held, now);
+    const bool due = max_feed_chime(&s_feed, rang, s_feed.update.held, fw_update_unconfirmed(), now);
     unlock_redraw(revision);
     if (due && !pro_settings_muted()) audio_beep();
 }
@@ -792,6 +792,8 @@ void max_app_start(void)
         abort();
     }
     max_feed_init(&s_feed, &s_model);
+    // The image's state, read here at boot (pro_app.c's start) so a chime's check under the lock is an atomic load.
+    (void)fw_update_unconfirmed();
     if (xTaskCreatePinnedToCore(render_task, "max_render", RENDER_STACK, NULL, 5, &s_render, 1) != pdPASS) {
         ESP_LOGE(TAG, "render task not started (stack %d B)", RENDER_STACK);
         abort();
