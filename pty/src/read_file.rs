@@ -189,8 +189,9 @@ mod windows {
 
     use windows_sys::Wdk::Foundation::OBJECT_ATTRIBUTES;
     use windows_sys::Wdk::Storage::FileSystem::{
-        FILE_LINKS_INFORMATION, FILE_OPEN, FILE_OPEN_REPARSE_POINT, FILE_SYNCHRONOUS_IO_NONALERT,
-        FileAlternateNameInformation, FileHardLinkInformation, NtCreateFile, NtQueryInformationFile,
+        FILE_DIRECTORY_FILE, FILE_LINKS_INFORMATION, FILE_OPEN, FILE_OPEN_BY_FILE_ID,
+        FILE_OPEN_REPARSE_POINT, FILE_SYNCHRONOUS_IO_NONALERT, FileAlternateNameInformation,
+        FileHardLinkInformation, NtCreateFile, NtQueryInformationFile,
     };
     use windows_sys::Win32::Foundation::{
         ERROR_DELETE_PENDING, ERROR_FILE_NOT_FOUND, ERROR_FILENAME_EXCED_RANGE, ERROR_INVALID_NAME,
@@ -200,11 +201,11 @@ mod windows {
     use windows_sys::Win32::Security::TOKEN_QUERY;
     use windows_sys::Win32::Storage::FileSystem::{
         FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_TAG_INFO,
-        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_FLAG_SEQUENTIAL_SCAN,
-        FILE_ID_DESCRIPTOR, FILE_ID_DESCRIPTOR_0, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE,
-        FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_STANDARD_INFO, FileAttributeTagInfo, FileIdType,
-        FileStandardInfo, GetFileInformationByHandleEx, GetFinalPathNameByHandleW,
-        GetFullPathNameW, OpenFileById, ReOpenFile, SYNCHRONIZE, VOLUME_NAME_DOS, VOLUME_NAME_NT,
+        FILE_FLAG_OPEN_REPARSE_POINT, FILE_FLAG_SEQUENTIAL_SCAN, FILE_READ_ATTRIBUTES,
+        FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_STANDARD_INFO,
+        FileAttributeTagInfo, FileStandardInfo, GetFileInformationByHandleEx,
+        GetFinalPathNameByHandleW, GetFullPathNameW, ReOpenFile, SYNCHRONIZE, VOLUME_NAME_DOS,
+        VOLUME_NAME_NT,
     };
     use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
     use windows_sys::Win32::System::Kernel::OBJ_CASE_INSENSITIVE;
@@ -525,17 +526,18 @@ mod windows {
         Ok((links.EntriesReturned == 1).then_some(links.Entry.ParentFileId))
     }
 
-    /// The kernel's path of the folder [id] names on [volume]'s drive, opened by that id alone.
+    /// The kernel's path of the folder [id] names on [volume]'s drive, opened by that id alone and
+    /// only if it is a folder ([nt_create]), relative to a handle on that drive as Windows opens
+    /// by id.
     fn folder_by_id(volume: HANDLE, id: i64) -> Result<Option<String>, u32> {
-        let id = FILE_ID_DESCRIPTOR {
-            dwSize: size_of::<FILE_ID_DESCRIPTOR>() as u32,
-            Type: FileIdType,
-            Anonymous: FILE_ID_DESCRIPTOR_0 { FileId: id },
-        };
-        // A folder opens with backup semantics alone.
-        let (rights, flags) = (FILE_READ_ATTRIBUTES, FILE_FLAG_BACKUP_SEMANTICS);
-        let opened = unsafe { OpenFileById(volume, &id, rights, SHARE, null(), flags) };
-        kernel_path(owned(opened)?.as_raw_handle() as HANDLE)
+        // The name is the id's eight bytes, as they are in memory.
+        let name: Vec<u16> = id
+            .to_ne_bytes()
+            .chunks(2)
+            .map(|pair| u16::from_ne_bytes([pair[0], pair[1]]))
+            .collect();
+        let opened = nt_create(volume, &name, FILE_OPEN_BY_FILE_ID | FILE_DIRECTORY_FILE)?;
+        kernel_path(opened.as_raw_handle() as HANDLE)
     }
 
     /// Shared for reading, writing and deletion: a handle opened only to be judged keeps no other
@@ -548,25 +550,31 @@ mod windows {
         nt_open(Some(folder), name, FILE_OPEN_REPARSE_POINT)
     }
 
-    /// [name] opened to be judged, for its attributes alone: one name in [folder], or with no
-    /// folder the one path opened by name, the root of the profile's drive ([global_root]).
-    /// [options] are `NtCreateFile`'s. A folder opens as a file does, and only with the account's
-    /// own rights: with no backup intent, no right of the caller's opens what the account may not.
+    /// [name] opened to be judged ([nt_create]): one name in [folder], or with no folder the one
+    /// path opened by name, the root of the profile's drive ([global_root]).
     fn nt_open(folder: Option<&OwnedHandle>, name: &str, options: u32) -> Result<OwnedHandle, u32> {
         // One name alone: with a separator in it, Windows would open the names before it too.
         if folder.is_some() && (name.contains('\\') || matches!(name, "" | "." | "..")) {
             return Err(ERROR_INVALID_NAME);
         }
+        let root = folder.map_or(null_mut(), |folder| folder.as_raw_handle() as HANDLE);
         let units: Vec<u16> = name.encode_utf16().collect();
-        let bytes = u16::try_from(units.len() * 2).map_err(|_| ERROR_FILENAME_EXCED_RANGE)?;
+        nt_create(root, &units, options)
+    }
+
+    /// [name] opened relative to [root], for its attributes alone; [options] are
+    /// `NtCreateFile`'s. A folder opens as a file does, and only with the account's own rights:
+    /// with no backup intent, no right of the caller's opens what the account may not.
+    fn nt_create(root: HANDLE, name: &[u16], options: u32) -> Result<OwnedHandle, u32> {
+        let bytes = u16::try_from(size_of_val(name)).map_err(|_| ERROR_FILENAME_EXCED_RANGE)?;
         let name = UNICODE_STRING {
             Length: bytes,
             MaximumLength: bytes,
-            Buffer: units.as_ptr().cast_mut(),
+            Buffer: name.as_ptr().cast_mut(),
         };
         let object = OBJECT_ATTRIBUTES {
             Length: size_of::<OBJECT_ATTRIBUTES>() as u32,
-            RootDirectory: folder.map_or(null_mut(), |folder| folder.as_raw_handle() as HANDLE),
+            RootDirectory: root,
             ObjectName: &name,
             // As Windows' own opens by path compare names.
             Attributes: OBJ_CASE_INSENSITIVE as u32,
@@ -1044,8 +1052,8 @@ mod tests {
     /// variables alone and reads none; it starts no process, opens no connection, loads no library
     /// itself, and reaches the crate only by `crate::`. Of its opens by name, one is the drive's
     /// root in global names ([global_root]) and every other is one name in a folder it holds open;
-    /// it opens again only from a handle or an id it holds. Its tests may call what they like, to
-    /// check it.
+    /// it opens again only from a handle or a folder's id it holds, and no open asks for backup
+    /// intent. Its tests may call what they like, to check it.
     #[test]
     fn the_read_calls_only_what_its_lists_allow() {
         let windows = [
@@ -1055,11 +1063,10 @@ mod tests {
             ("OpenProcessToken", "that token"),
             ("GetUserProfileDirectoryW", "the profile folder Windows keeps for the token"),
             ("GetFullPathNameW", "the typed path made whole, a string alone: nothing is opened"),
-            ("NtCreateFile", "the drive's root, or one name in a folder held open"),
+            ("NtCreateFile", "the drive's root, one name in a folder held open, a folder by id"),
             ("NtQueryInformationFile", "a handle's 8.3 name, and its file's list of its names"),
             ("GetFileInformationByHandleEx", "a handle's attributes, size, names and deletion"),
             ("GetFinalPathNameByHandleW", "the path of a handle's file"),
-            ("OpenFileById", "the folder holding the file's one name, by its id"),
             ("ReOpenFile", "the judged file opened again from its handle, to be read"),
             ("GetLastError", "a failed call's code, for the answer"),
             ("RtlNtStatusToDosError", "a failed open's or query's code, for the answer"),
@@ -1107,6 +1114,9 @@ mod tests {
         for word in ["Path", "PathBuf", "OpenOptions"] {
             assert!(!words.contains(&word), "{word}");
         }
+        for word in ["FILE_FLAG_BACKUP_SEMANTICS", "FILE_OPEN_FOR_BACKUP_INTENT"] {
+            assert!(!words.contains(&word), "{word}");
+        }
         // Each name above is the one it calls.
         for statement in code.split(';') {
             let words: Vec<&str> =
@@ -1138,6 +1148,10 @@ mod tests {
         let code: String = code.split_whitespace().collect();
         assert!(!code.contains("super::super"), "the crate by another way than `crate::`");
         assert_eq!(code.matches("NtCreateFile(").count(), 1, "one call opens a name");
+        // `nt_create`, which makes that call: its own line, `nt_open`'s, and a folder by its id.
+        assert_eq!(code.matches("nt_create(").count(), 3);
+        assert!(code.contains("nt_create(root,&units,options)"));
+        assert!(code.contains("nt_create(volume,&name,FILE_OPEN_BY_FILE_ID|FILE_DIRECTORY_FILE)"));
         // `nt_open`: its own line, the drive's root, and names in a folder it holds open.
         let root = code.matches("nt_open(None,&global_root(").count();
         let in_folder = code.matches("nt_open(Some(").count();

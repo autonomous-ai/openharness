@@ -122,8 +122,9 @@ back.
    `FILE_FLAG_OPEN_REPARSE_POINT` so a file that became a link since is not followed, no backup semantics, so the
    file's own access rules apply). It shares reading and writing, not deletion, so while it is held no name of the
    file can be removed or renamed. It judges that handle again: the checks of step 5, then the file's own list of its
-   names (`FileHardLinkInformation`) holds exactly one, whose folder, opened by its
-   id, is the folder or inside it, and no delete is pending (else `missing`, `ERROR_DELETE_PENDING`). A name the first
+   names (`FileHardLinkInformation`) holds exactly one, whose folder, opened by its id (`NtCreateFile`,
+   `FILE_OPEN_BY_FILE_ID` and `FILE_DIRECTORY_FILE`, with no backup intent, as every open of the read), is the folder
+   or inside it, and no delete is pending (else `missing`, `ERROR_DELETE_PENDING`). A name the first
    judgement saw may have gone since; this one stays. A file another program holds open with the right to delete it
    answers `missing` (`ERROR_SHARING_VIOLATION`) until that program lets it go. `read-file` reads through that
    handle, at most `--max` bytes, writes one header line `{"size":<bytes at open>}` and then the bytes, and exits 0.
@@ -192,7 +193,8 @@ back.
     function and file system call its code makes to a list, each with its reason, so no other open or look-up by name
     (`CreateFileW`, `GetShortPathNameW` and the like) passes;
   - with the backup right on in the caller, a folder no one may open is not opened, as the last name or on the way,
-    and a file no one may read is not read;
+    nor by its id as the folder holding the file's one name, and a file no one may read is not read; the list test
+    refuses backup intent in the read's code;
   - a missing file answers `missing`;
   - bad arguments exit 2;
   - `{"unsupported":true}` with exit 3 off Windows (Linux `pty-checks`).
