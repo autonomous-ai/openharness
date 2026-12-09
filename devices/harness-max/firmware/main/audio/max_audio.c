@@ -10,6 +10,7 @@
 #include "board_max.h"
 #include "max_i2c.h"
 #include "pins_max.h"
+#include "sys/last_words.h"
 #include "task_stacks.h"
 
 #include "driver/gpio.h"
@@ -129,19 +130,27 @@ static int16_t s_block[MAX_BEEP_BLOCK];   // the chime task's block, off its sta
 // The amplifier is ours, not the codec driver's, as the Pro's since #4851 (its first beep after a new image once hung
 // inside esp_codec_dev_open, which also raised the amplifier): GPIO53 is high only between the open and the close.
 // board_max_hold_amp drove it low as an output from boot, and audio_beep_init checks that it did.
+// Each step's crumb goes to RTC memory before the step runs (a few stores, no log line), as the Pro's play_beep since
+// #4851: the next boot after a hang names the step that never finished, and "beep.done" keeps a later reset from
+// being blamed on the chime.
 static bool spk_open(void *ctx)
 {
     (void)ctx;
     esp_codec_dev_sample_info_t fs = { .sample_rate = AUDIO_SAMPLE_RATE, .channel = 1, .bits_per_sample = 16 };
+    last_words_phase(LW_VOICE, "beep.open");   // the ES8311's DAC half set up, and the volume
     if (esp_codec_dev_open(s_spk, &fs) != ESP_CODEC_DEV_OK) {
         // esp_codec_dev 1.6.2 marks the device open before it sets the chip up and keeps that mark on a failure, so
         // without the close the next open would return OK with the DAC half never set up.
+        last_words_phase(LW_VOICE, "beep.close");
         esp_codec_dev_close(s_spk);
+        last_words_phase(LW_VOICE, "beep.done");
         ESP_LOGW(TAG, "spk open failed");
         return false;
     }
     esp_codec_dev_set_out_vol(s_spk, MAX_BEEP_VOLUME);
+    last_words_phase(LW_VOICE, "beep.pa_on");
     gpio_set_level(MAX_PA_IO, 1);
+    last_words_phase(LW_VOICE, "beep.write");   // once for the whole tone, not per 20 ms block
     return true;
 }
 
@@ -156,8 +165,11 @@ static bool spk_write(void *ctx, const int16_t *pcm, size_t n)
 static void spk_close(void *ctx)
 {
     (void)ctx;
+    last_words_phase(LW_VOICE, "beep.pa_off");
     gpio_set_level(MAX_PA_IO, 0);
+    last_words_phase(LW_VOICE, "beep.close");
     esp_codec_dev_close(s_spk);
+    last_words_phase(LW_VOICE, "beep.done");
 }
 
 static bool mic_wants(void *ctx)
@@ -175,7 +187,8 @@ static void chime_task(void *arg)
         xSemaphoreTake(s_chip, portMAX_DELAY);
         const size_t played = max_beep_play(&io, s_block);
         xSemaphoreGive(s_chip);
-        if (played) ESP_LOGI(TAG, "beep");
+        // The chime task's stack is the Pro beep task's 4 KB: its low-water mark, read after the deepest call.
+        if (played) ESP_LOGI(TAG, "beep stack_free=%u", (unsigned)uxTaskGetStackHighWaterMark(NULL));
     }
 }
 
