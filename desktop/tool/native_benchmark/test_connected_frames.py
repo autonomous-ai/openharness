@@ -1,0 +1,46 @@
+"""Frame-time summaries and the panes-per-tab option of the connected run."""
+import contextlib
+import io
+import unittest
+
+from connected_run import frame_summary, parse_args
+
+REQUIRED = ['--app', '/a', '--root', '/r', '--node', '/n', '--tmux', '/t',
+            '--sampler', '/s', '--label', 'x']
+
+
+class FrameSummaryTest(unittest.TestCase):
+    def test_nearest_rank_percentiles_in_milliseconds(self):
+        # Build 1..100 ms, raster 2x build, total 3x build, shuffled.
+        frames = [[ms * 1000, ms * 2000, ms * 3000] for ms in range(100, 0, -1)]
+        self.assertEqual(frame_summary(frames), {
+            'count': 100,
+            'buildMs': {'p50': 50.0, 'p95': 95.0, 'p99': 99.0},
+            'rasterMs': {'p50': 100.0, 'p95': 190.0, 'p99': 198.0},
+            'totalMs': {'p50': 150.0, 'p95': 285.0, 'p99': 297.0},
+        })
+
+    def test_nearest_rank_rounds_up_on_a_short_list(self):
+        frames = [[1500, 0, 0], [2500, 0, 0], [500, 0, 0]]
+        self.assertEqual(frame_summary(frames)['buildMs'], {'p50': 1.5, 'p95': 2.5, 'p99': 2.5})
+
+    def test_a_phase_with_no_frames_has_only_a_count(self):
+        self.assertEqual(frame_summary([]), {'count': 0})
+
+
+class ParseArgsTest(unittest.TestCase):
+    def test_panes_per_tab_defaults_to_four(self):
+        self.assertEqual(parse_args(REQUIRED).per_tab, 4)
+        self.assertEqual(parse_args(REQUIRED + ['--per-tab', '20']).per_tab, 20)
+
+    def test_panes_per_tab_is_held_to_one_through_forty_eight(self):
+        self.assertEqual(parse_args(REQUIRED + ['--per-tab', '1']).per_tab, 1)
+        self.assertEqual(parse_args(REQUIRED + ['--per-tab', '48']).per_tab, 48)
+        for value in ['0', '49']:
+            with self.subTest(value=value), contextlib.redirect_stderr(io.StringIO()), \
+                    self.assertRaises(SystemExit):
+                parse_args(REQUIRED + ['--per-tab', value])
+
+
+if __name__ == '__main__':
+    unittest.main()
