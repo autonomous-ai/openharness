@@ -449,13 +449,13 @@ describe('a file from another machine of this account', () => {
     expect(receivedLines()).toEqual(['[agent-files] received · 0 bytes · relay · 0.0 s · ok'])
   })
 
-  it.each(['ENOSPC', 'EDQUOT'])('answers a chunk its disk has no room for (%s) RECEIVED_FULL, which no try changes, and drops the file', async (code) => {
+  it.each(['ENOSPC', 'EDQUOT'])('answers a chunk its disk has no room for (%s) DISK_FULL, which no try changes, and drops the file', async (code) => {
     const t = setup()
     const bytes = randomBytes(2 * CHUNK_BYTES)
     const message = incoming(bytes)
     expect(await begin(t, message)).toEqual({ have: -1 })
     disk.full = code
-    expect(await chunk(t, message.id, 0, piece(bytes, 0))).toEqual({ error: 'RECEIVED_FULL', detail: expect.any(String) })
+    expect(await chunk(t, message.id, 0, piece(bytes, 0))).toEqual({ error: 'DISK_FULL', detail: expect.any(String) })
     disk.full = null
     expect(existsSync(join(t.receivedDir, message.id))).toBe(false)
     expect(await chunk(t, message.id, 0, piece(bytes, 0))).toMatchObject({ error: 'FILE_NOT_BEGUN' })
@@ -1118,6 +1118,22 @@ describe('a file pushed to another machine of this account', () => {
     const gone = await sendFile(p.m1, '%1', 'phone', randomBytes(MiB))
     await settle()
     expect(await phoneStatus(p, gone.id)).toMatchObject({ state: 'failed', code: 'FILE_LOST', reason: FILE_REASONS.FILE_LOST })
+    expect(pushed(p).map((r) => r.payload.action)).not.toContain('deliver')
+    expect(p.m2.delivered).toEqual([])
+    expect(fileOutbox(p)).toEqual([])
+  })
+
+  it('fails a machine whose disk is full for good, saying so, never that received files wait there', async () => {
+    // Its received folder has room: what is full is the disk under it. Read as RECEIVED_FULL, its sender was told 500 MB
+    // of received files waited to be read there.
+    const p = pair()
+    p.around = (payload, call) => {
+      if (payload.action === 'file_chunk') disk.full = 'ENOSPC'
+      return call()
+    }
+    const reply = await sendFile(p.m1, '%1', 'phone', randomBytes(MiB))
+    await settle()
+    expect(await phoneStatus(p, reply.id)).toMatchObject({ state: 'failed', code: 'DISK_FULL', reason: 'its computer\'s disk is full' })
     expect(pushed(p).map((r) => r.payload.action)).not.toContain('deliver')
     expect(p.m2.delivered).toEqual([])
     expect(fileOutbox(p)).toEqual([])
