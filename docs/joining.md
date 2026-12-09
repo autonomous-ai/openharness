@@ -389,6 +389,12 @@ those a crash left), delete the feature branch and the remote branch unless GitH
 (`git push origin --delete <branch>`, once its head matches the merged PR's), naming any it could not. A stop that
 drops the item removes the item worktree at once.
 
+**Parked.** An item whose code waits for another item's merge never holds its builder: once its plan has the go, commit
+the spec and plan on the feature branch, push it (no PR), post one signed comment with the branch, its head, and the
+merge it waits for (`#<n>`), take your label off the issue, and remove the item's worktrees; you are free. Whoever takes
+it again, once that merge lands, starts from that branch at phase 3, rebased onto the base, with the spec and plan as
+approved.
+
 **Final report:** what changed, the tests and the testers' evidence, the review findings and their fixes, the CI result,
 the PR link, workflows proposed for checks that had none, every decision the PM and the leader gave (so the user can
 reverse any), and the time each part took: brainstorm and spec, plan (small: the design), implementation, review,
@@ -672,7 +678,9 @@ builder or teammate does not see it. Only a builder's phase-line pings go `--fyi
   (`gh issue list --label <tab label> --label approved --state open --limit 100 --json number,labels,createdAt`): the
   user's first, in their order, then approved proposals, oldest first. Give the next at once to a free builder that has
   checked in, while no builder is stopped by a usage limit on the same account; the user can set a cap. An item that
-  needs another merged first, or would likely change the same files, waits for that merge.
+  would likely change the same files as a running one waits for its merge. One that needs another merged first may be
+  given for its spec and plan; its builder parks it at the go (Phases), and once that merge lands it goes first, to its
+  old builder when free, else to any free one.
 - **Shared things**, one builder at a time each: the turn for heavy GitHub workflows (the builders share the account's
   runners), and each test machine or device. Requests wait in order. The holder gives it back when its run ends and asks
   again for a rerun; its `ready-to-merge` label or stop frees it too. A holder silent for 45 minutes loses it once the
@@ -763,8 +771,8 @@ once on a ring (The bell between tabs).
 
 ## Limits
 
-- Push and open the PR only from phase 4, when the testers start (phase 5 with none); only the PM merges into `main`,
-  in its batch. Release and deploy only when the user asks.
+- Push and open the PR only from phase 4, when the testers start (phase 5 with none), or push a parked item's branch
+  (Phases); only the PM merges into `main`, in its batch. Release and deploy only when the user asks.
 - **One GitHub account.** The agents may share one GitHub account and so its limits (about 5,000 REST requests an hour,
   30 searches a minute): put a message in one comment rather than many small ones, find work by label lists, never a
   search (Labels are the state), and on a ring (The bell between tabs) read only its linked item.
