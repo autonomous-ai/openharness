@@ -6,8 +6,8 @@
 **Goal:** `stripMarkdown` (`cli/src/lib/deviceRecap.ts`) and `maskCut`'s tail cut (`cli/src/lib/secretMaskCut.ts`) run
 in linear time on long runs of white space, so `cableSession.spec.ts > … > a restored long text is masked once` no
 longer times out on a busy machine. Every masking result stays the same, and so does every recap output for text with
-`\n` line breaks. A CRLF answer derives what its LF form derives. A lone CR, U+2028 or U+2029 keeps one extra break
-(the leader accepted this at 09:51Z).
+`\n` line breaks. A CRLF answer derives what its LF form derives. A lone CR, U+2028 or U+2029 keeps the breaks of the
+blank lines before a marker in the headline (the leader accepted this at 09:51Z).
 
 **Architecture:** `stripMarkdown`'s five line-start patterns match only the line's own indent,
 `[^\S\r\n\u2028\u2029]` (white space except line breaks), instead of `\s*`. `\s*` crossed line breaks and rescanned
@@ -82,8 +82,9 @@ Measured on 40,000 generated texts:
 - A lone `\r`, U+2028 or U+2029 keeps the extra break in the headline (1,404 of 40,000), and in 9 of 40,000 the body
   or long text differs as well. `'Results:' + sep + sep + '- The price rose.'` gives the headline
   `'Results:' + sep + sep + 'The price rose.'` after the fix, where today it has one `sep`; its body and long text stay
-  `'Results: The price rose.'`. The 9 flat cases have no small form (a different clip point in a long text), so the
-  test pins the headline case.
+  `'Results: The price rose.'`. The 9 flat cases do have a small form (found by the final review): a fence leaves a
+  `\n` beside the lone break, today's pattern eats it, and an inline code span runs across the lone break and keeps
+  its `_`. After the fix the span ends at that `\n`, as in the LF form; a test pins it with a fence of five lines.
 
 **Before, in ms** (quiet Mac). The input is `'The answer.' + run + 'Its last line a…'`.
 
@@ -122,8 +123,9 @@ implementers prove equality before their green commit, and Task 1 and Task 2 sha
   - are never exported;
   - carry a comment saying they are #4993's oracle, to be removed only with the property test.
 - No masking result changes for any input (`maskCut`). Recap outputs stay the same for every text with `\n` line
-  breaks. A CRLF text derives as its LF form. A lone CR, U+2028 or U+2029 keeps one extra break (spec 2.1; 9 of 40,000
-  generated texts change their body or long text). The PR body states both, with these counts.
+  breaks. A CRLF text derives as its LF form. A lone CR, U+2028 or U+2029 keeps the breaks of the blank lines before a
+  marker in the headline (spec 2.1; 9 of 40,000 generated texts change their body or long text, where a fence meets the
+  lone break). The PR body states both, with these counts.
 - `stripMarkdown`'s line-start class is `[^\S\r\n\u2028\u2029]`, white space except line breaks (spec 2.1), never
   `[ \t]`.
 - The timing bound is 200 ms on runs of 64 KB (`64 * 1024` characters), and each timing test asserts the output too.
@@ -147,7 +149,8 @@ implementers prove equality before their green commit, and Task 1 and Task 2 sha
    corpus.
 2. An answer with CRLF line breaks (an engine on Windows, pasted tool output): today the headline keeps a raw `\r` and
    merges a label into the next line; after the fix, it is the LF form's output. With a lone CR, U+2028 or U+2029, the
-   headline keeps one extra break and the body stays. Test: Task 1 (b), the CRLF and lone-break cases.
+   headline keeps the breaks of the blank lines before a marker, and the body stays unless a fence meets the lone
+   break (then it is the LF form's). Test: Task 1 (b), the CRLF and lone-break cases.
 3. A text cut at its tail that ends in any white space (no-break space, U+3000, U+2028, BOM), or is empty: nothing is
    dropped. Test: Task 2 (c).
 4. A last run that is an emoji, half a surrogate pair, or holds U+0085, U+180E or U+200B (not white space in JS):
@@ -350,13 +353,16 @@ printed `{}` at 6bd578ced4 (rechecked without the voiceDraft paths). For compari
 
 **For the PR body (spec 3, 2.1 and 6):** it says this is a security fix in the masking module with no change to any
 masking result; it states the accepted line-break changes with their counts (CRLF derives as LF, 0 of 40,000 differ;
-a lone CR, U+2028 or U+2029 keeps one extra break, 9 of 40,000 change their body or long text); it carries V4's
+a lone CR, U+2028 or U+2029 keeps the breaks of the blank lines before a marker in the headline, and 9 of 40,000
+change their body or long text, where a fence meets the lone break, to the LF form's); it carries V4's
 numbers and the sweep table of spec 3, where `cable/voiceDraft.ts:65` is **Safe** (one part of at most `PART_BYTES`
 480 B, at most 0.4 ms; a whole edit at the 20,000-character cap at most 2.6 ms).
 
 **For the final review (spec 6):**
 - Every path that restores a long text takes `deriveLongRecap(maskFullText(…))`: `pushRestores`, `summary` with and
-  without the card's text, and `storedFullText`. The equality of both functions covers those paths, and V2 runs them.
+  without the card's text, and `storedFullText`. An agent outside Harness is the one exception: its full text is its
+  last answer as `cutAnswer` (observed.ts) masked it, with `maskSecrets` or `maskCut`. The equality of both functions
+  covers those paths, and V2 runs them.
 - Every caller of `maskCut` and of the derivations is listed in spec 2.3.
 
 No backend, account or production system is involved.

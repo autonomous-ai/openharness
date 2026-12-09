@@ -51,8 +51,11 @@ product code**, not the order of cases, and no key leaks.
      - **CRLF:** today the pattern eats the `\n`, so a headline keeps a raw `\r` and merges a label line into the next
        one (`'Results:\rThe price rose.'` derives `'The price rose.'`). After the fix, a CRLF answer derives exactly
        what its LF form derives (0 of 40,000 differ). A test that fails today pins it.
-     - **Lone CR, U+2028 and U+2029:** they keep one extra break, which changes the body or long text in 9 of 40,000
-       generated texts.
+     - **Lone CR, U+2028 and U+2029:** the headline keeps the breaks of the white-space-only lines before a marker,
+       where today one is left (`'Results:\r\r- The price rose.'` keeps both). The body or long text changes in 9 of
+       40,000 generated texts, all where a fence meets a lone break: the fence leaves a `\n`, which today's pattern
+       eats, so an inline code span runs across the lone break and keeps its `_` or `*`. After the fix the span ends at
+       that `\n` and the body is the LF form's (`'Note x y done.'`, today `'Note x _y_ done.'`). Tests pin both.
      - No masking result changes. The PR body states both, with these counts.
 2. `maskCut`'s tail cut: the last run is found by a linear scan from the end, with exactly the regex's semantics:
    - The cut takes the last run of non-space characters and the whitespace before it, but only when the text ends in
@@ -64,7 +67,9 @@ product code**, not the order of cases, and no key leaks.
      (lines 195, 1060), `cable/windowSelection.ts`, `cable/hosts/observed.ts` (139, 1894), `cloud/service.ts`, and
      `autonomous-device/stream.ts`.
    - **`stripMarkdown`'s derivations:** `cable/cableSession.ts`, `services/recaps.ts`, `lib/commander.ts`,
-     `lib/recapMask.ts`, and `cloud/service.ts`.
+     `cloud/service.ts`, `cable/cableHost.ts` and `services/devices.ts` (`deriveAnswerCard`), and
+     `services/fleetRouter.ts` (`extendShortRecap`). `lib/recapMask.ts` reads only their caps. Every one derives from
+     masked text.
 
    Each keeps its spec green unchanged. A property test compares the old and new functions on generated texts: runs of
    spaces, tabs and newlines, markdown markers, keys cut at either end, and the ellipsis marker.
@@ -84,6 +89,7 @@ The script is not added to the repository; the PR body carries its output. Every
 |---|---|---|
 | `deviceRecap.ts:101, 103, 104, 105` | about 1.8 s each | **Fixed** (2.1). |
 | `secretMaskCut.ts:37` | about 1.8 s | **Fixed** (2.2). |
+| `deviceRecap.ts` link pattern `!?\[([^\]]*)\]\([^)]*\)`, no `\s` (found by the final review, timing every `stripMarkdown` pattern on runs of its own markers) | 6.4 s at 64 KB of `[`, 1.6 s of `[a](`; 101 ms at 8 KB | **Fixed** (final review): a run that is no link is matched whole from its first `[` and kept, with the same outputs. |
 | `cable/voiceDraft.ts:65`, `/\s*$/` on one part of a voice draft | about 1.8 s at 32 KB, which this path never sees | **Safe** (leader, 09:51Z): the regex only ever sees one part, at most 480 B (0.4 ms at most). A whole edit at the 20,000-character draft cap takes at most 2.6 ms today. |
 | `deviceRecap.ts:89` (`clip`'s `[\s,;:–—-]+$`) | about 1.8 s at 32 KB | **Safe**: `clip` applies it to `head`, at most `max - 1` characters, and `max` is at most `LONG_RECAP_MAX_CHARS` 1,200, so at most about 3 ms. |
 | `cable/hosts/linuxRaiseKwin.ts:25`, `linuxDesktop.ts:132` (`^\s*…$`, `m`) | about 1.8 s at 32 KB | **Safe**: each runs once per raise on the output of a local `dbus-send`/`gdbus` call, a few lines from the system. It is not text an agent or a person writes. Linux only. |
