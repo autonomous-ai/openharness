@@ -56,7 +56,7 @@
 #ifndef CABLE_BOARD
 #error "CABLE_BOARD is not set: main/CMakeLists.txt names the Max in the hello"
 #endif
-_Static_assert(CABLE_HELLO_OTA == 0, "the Max's hello offers no update until M5 (main/CMakeLists.txt)");
+_Static_assert(CABLE_HELLO_OTA == 0, "the Max's hello offers no update until its first release (main/CMakeLists.txt)");
 
 static const char *TAG = "max";
 
@@ -198,14 +198,15 @@ void pro_app_needs_on(bool needs, bool text)
 }
 
 // A row that rings chimes as the Pro's alert_locked: once per POD_BEEP_COALESCE_MS, a muted ring counting as one, and
-// never over an update (the Max refuses every one until M5). Sound off is read from NVS only for a ring that is due,
-// after the lock, as the Pro's leave() (pro_app.c): not on every needs frame.
+// never while an update holds voice off (its gate's hold, from the offer to the end of its screen, as the Pro's
+// s_updating). Sound off is read from NVS only for a ring that is due, after the lock, as the Pro's leave()
+// (pro_app.c): not on every needs frame.
 void pro_app_needs(const ht_need_t *rows, int count, int total)
 {
     const uint32_t revision = lock_feed();
     const uint32_t now = now_ms();
     const bool rang = max_feed_needs(&s_feed, rows, count, total, now);
-    const bool due = max_feed_chime(&s_feed, rang, false, now);
+    const bool due = max_feed_chime(&s_feed, rang, s_feed.update.held, now);
     unlock_redraw(revision);
     if (due && !pro_settings_muted()) audio_beep();
 }
@@ -251,19 +252,38 @@ void pro_app_machines(const cable_machine_t *rows, int count, const char *select
     (void)rows; (void)count; (void)selected;
 }
 
-// No update screen until M5, and the hello offers no update: a stray fw.offer is refused (pro_cable.c answers fw.error).
+// The Max takes an update behind the Pro's gate: an fw.offer is accepted only while no voice start or recording is
+// open, and voice stays held off from then on (max_feed_update_gate). The hold goes up before the voice is read, and
+// begin_voice opens the voice before it reads the hold, so one of the two always sees the other. voice_busy's two
+// readers are atomic, so they may run under the lock (see VOICE above).
+static bool voice_busy(void) { return pro_voice_open() || pro_voice_start_pending(); }
+
 bool pro_app_begin_update_gate(void)
 {
-    ESP_LOGW(TAG, "update offer refused (no update screen until M5)");
-    return false;
+    lock();
+    const bool ok = max_feed_update_gate(&s_feed, voice_busy);
+    unlock();   // nothing drawn yet: the screen comes with fw_update_ui_begin; a refusal is fw_update_offer's to log
+    return ok;
 }
-void pro_app_end_update_gate(void) {}   // the refused offer held nothing
 
-// Called once the image is confirmed (app_main); only the first boot of an update says so, as on the Pro.
+// The offer was refused before accept: no screen came, so voice may start again.
+void pro_app_end_update_gate(void)
+{
+    const uint32_t revision = lock_feed();
+    max_feed_update_end_gate(&s_feed);
+    unlock_redraw(revision);
+}
+
+// Called once the image is confirmed (app_main); only the first boot of an update says so, as on the Pro. The render
+// task's max_feed_card_tick shows "Updated to <v>" on the first linked screen, at once if the cable is already up.
 void pro_app_note_update(void)
 {
     char version[24];
-    if (fw_was_updated(version, sizeof version)) ESP_LOGI(TAG, "update confirmed");
+    if (!fw_was_updated(version, sizeof version)) return;
+    ESP_LOGI(TAG, "update confirmed");
+    const uint32_t revision = lock_feed();
+    max_feed_update_confirmed(&s_feed, version);
+    unlock_redraw(revision);
 }
 
 // ---- the voice's callbacks -------------------------------------------------------------------------------------
@@ -306,19 +326,38 @@ const board_t *board(void) { return &s_board; }
 // pro_cable.c reports the Pro's AXP2101 power line at session up; the Max has no AXP2101, so nothing to report.
 void power_report(void) {}
 
-// sys/fw_update.c's glass hooks: numbers only, never reached while the gate refuses every offer.
+// sys/fw_update.c's glass hooks, on the cable_link task: the update screen in the feed, woken on its revision. The
+// Pro's also light the glass and bump its activity (pro_app.c:937, :1010); the Max has no sleep, dim or button
+// (app_main.c), so there is nothing to keep awake.
 void fw_update_ui_begin(const char *from, const char *to)
 {
-    (void)from; (void)to;
-    ESP_LOGI(TAG, "update ui begin");
+    ESP_LOGI(TAG, "update ui begin %s -> %s", from ? from : "", to ? to : "");   // `from` is logged, never drawn
+    const uint32_t revision = lock_feed();
+    max_feed_update_begin(&s_feed, to);
+    unlock_redraw(revision);
 }
-void fw_update_ui_pct(int pct) { ESP_LOGI(TAG, "update ui pct %d", pct); }
+void fw_update_ui_pct(int pct)
+{
+    ESP_LOGI(TAG, "update ui pct %d", pct);
+    const uint32_t revision = lock_feed();
+    max_feed_update_pct(&s_feed, pct);
+    unlock_redraw(revision);
+}
 void fw_update_ui_restarting(const char *to)
 {
-    (void)to;
     ESP_LOGI(TAG, "update ui restarting");
+    const uint32_t revision = lock_feed();
+    max_feed_update_restarting(&s_feed, to);
+    unlock_redraw(revision);
 }
-void fw_update_ui_failed(void) { ESP_LOGW(TAG, "update ui failed"); }
+// The screen under it comes back as it was, voice is free, and the failure notice shows while linked.
+void fw_update_ui_failed(void)
+{
+    ESP_LOGW(TAG, "update ui failed");
+    const uint32_t revision = lock_feed();
+    max_feed_update_failed(&s_feed, now_ms());
+    unlock_redraw(revision);
+}
 
 // ---- the render task -------------------------------------------------------------------------------------------
 
@@ -529,12 +568,19 @@ static void next_tap(const char *id)
 
 // MAX_TALK_DO_BEGIN, with Talk (reply "") or a card's Reply already on the glass: the begin reads NVS and starts the
 // recorder with no lock held; max_feed_talk_begun then judges whether it opened the voice (a Reply's card comes back if
-// not).
+// not). The voice opens BEFORE the update's hold is read, as the Pro's voice_begin_effect: the offer's gate raises the
+// hold before it reads the voice, so one of the two always sees the other. A hold met here ends the voice, no recording
+// over a firmware write, and Talk backs out with "Updating". test_max_talk_voice.c's feed_begin holds this order.
 static void begin_voice(const char *agent, const char *reply)
 {
     pro_voice_begin(agent, reply[0] ? reply : NULL);
     lock();
-    max_feed_talk_begun(&s_feed, pro_voice_open(), now_ms());
+    const bool held = s_feed.update.held;
+    unlock();
+    if (held) pro_voice_end(false);   // the gate came first: no recording over a firmware write
+    lock();
+    if (held) max_feed_talk_backed_out(&s_feed, now_ms());
+    else max_feed_talk_begun(&s_feed, pro_voice_open(), now_ms());
     unlock();
     xTaskNotifyGive(s_render);
     // Once, after the first begin, the touch task's deepest call: the bytes each stack has never used (ESP-IDF counts

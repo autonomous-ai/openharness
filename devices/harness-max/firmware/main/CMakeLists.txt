@@ -101,7 +101,10 @@ idf_component_register(
 target_compile_definitions(${COMPONENT_LIB} PRIVATE HT_WIDTH=1920 HT_HEIGHT=480 PRO_STRIP_LINES=12)
 # needs.c and the card view agree on the letter (needs.h)
 target_compile_definitions(${COMPONENT_LIB} PRIVATE HT_NEEDS_PITCH=48 HT_NEEDS_WINDOW=240 HT_NEEDS_WINDOW_LINE=192)
-# The Pro's hello says it is a Max and offers no update path (no update screen until M5). The Pro's build sets neither.
+# The Pro's hello says it is a Max and offers no update path yet. The update screen is in (max_app.c takes an offer
+# behind the voice gate), but the hello offers no update until the Max's first release: the PM's first-release PR flips
+# CABLE_HELLO_OTA with the first harness-max image, so no daemon polls the manifest for an image that does not exist.
+# The Pro's build sets neither.
 target_compile_definitions(${COMPONENT_LIB} PRIVATE "CABLE_BOARD=\"max\"" CABLE_HELLO_OTA=0)
 
 # As the Pro: snprintf() truncates safely, and -O2's format-truncation analysis errors on same-size copies.
