@@ -269,7 +269,7 @@ if [ "$BIN_GEN" = 0 ]; then
   # Generation 0 = create only. Not --no-clobber: it skips an object someone uploaded since our check and
   # exits 0, and the manifest would then name their bytes with our sha256 (gcloud refuses both together).
   gcloud storage cp --if-generation-match=0 "$NOCACHE" "$BIN" "$BIN_GS" \
-    || { echo "abort: cannot upload $BIN_GS (another upload may have created it since it was checked); the manifest is unchanged. Re-run: identical bytes are accepted, different bytes stop the upload." >&2; exit 1; }
+    || { echo "abort: cannot upload $BIN_GS (another upload may have created it since it was checked); the manifest is unchanged. Re-run with --no-build: identical bytes are accepted, different bytes stop the upload." >&2; exit 1; }
 fi
 gcloud storage cp --if-generation-match="$GEN" --content-type=application/json "$NOCACHE" "$DST" "$META_GS" \
   || { echo "abort: manifest changed since it was read (generation $GEN); someone else published. Re-run with --no-build: the uploaded image stays and is accepted." >&2; exit 1; }
