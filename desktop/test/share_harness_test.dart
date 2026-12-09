@@ -1091,6 +1091,37 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('a switch says what its answer holds', (tester) async {
+    var answer = <String, Object?>{};
+    await show(tester, (action, payload) async {
+      final row = person('ken@example.com', permission: 'write');
+      if (action == 'invite') row.addAll(answer);
+      return {
+        'shares': [row],
+      };
+    }, size: const Size(1600, 900));
+    await field(tester, 'people');
+    for (final (held, notice) in [
+      (
+        {'error': 'Could not share.'},
+        'Some invitations could not be shared. Check the details below.',
+      ),
+      (
+        {'pending': true},
+        'Invitations saved. They will appear when the connection returns.',
+      ),
+      (<String, Object?>{}, 'Access updated.'),
+    ]) {
+      answer = held;
+      await tester.tap(find.byKey(const ValueKey('share-choice-2')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Can view').last);
+      await tester.pumpAndSettle();
+      expect(find.text(notice), findsOneWidget);
+    }
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('an expired row offers no Permission', (tester) async {
     await show(
       tester,
