@@ -3,6 +3,7 @@ import { writeFileSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { encryptDownFrame, encryptRpcResult } from './e2ee/applicationFrames.js'
@@ -464,11 +465,23 @@ exec '${realGit}' "$@"
       await git('config', `filter.${name}.smudge`, smudge)
       await git('config', `filter.${name}.required`, 'true')
     }
-    afterEach(() => { vi.restoreAllMocks() })
+    afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
+    /** Fakes only the start's timeout and its wait for what git left (gitProject.ts's only timers), so each runs out
+     *  when a test advances it: in real time, git and what it left outlasted them on a loaded Mac (#4961). */
+    const fakeTimeout = () => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    /** Waits until a hook has written [file], once git has checked out, by reading it: no file watch. Not `vi.waitFor`,
+     *  which advances faked time at each check and so ran the timeout out mid-checkout; these delays are not faked. */
+    const written = async (file: string) => {
+      for (let tries = 0; tries < 750; tries++) {
+        if (await readFile(file).then(() => true, () => false)) return
+        await delay(20)
+      }
+      throw new Error('the hook never ran')
+    }
 
     it('uses a checkout that finished although git was still running at the timeout, and stops what git left running', async () => {
       // git checked everything out and is in its post-checkout hook when the time runs out. The checkout takes longer
-      // than the timeout in real time, as one on a loaded Mac does.
+      // than the timeout in real time, as one on a loaded Mac does, so the timeout runs out once the hook has started.
       await filtered('slow', 'sleep 2; cat')
       // A required filter with no clean command fails the `git status` that tells a finished checkout.
       await git('config', 'filter.slow.clean', 'cat')
@@ -477,7 +490,11 @@ exec '${realGit}' "$@"
       const pidFile = join(root, 'hook.pid')
       writeExecutable(join(hooks, 'post-checkout'), `#!/bin/sh\necho $$ > '${pidFile}'\nexec sleep 60\n`)
       await git('config', 'core.hooksPath', hooks)
-      const path = await prepareGitProject(repo, { root: harnesses(), worktree: true, branchName: 'slow', worktreeTimeout: 1_500 })
+      fakeTimeout()
+      const started = prepareGitProject(repo, { root: harnesses(), worktree: true, branchName: 'slow', worktreeTimeout: 1_500 })
+      await written(pidFile)
+      vi.advanceTimersByTime(1_500)
+      const path = await started
       expect(path).toBe(join(worktrees(), 'slow'))
       expect(await readFile(join(path, 'src', 'value'), 'utf8')).toBe('main')
       expect(await current(path)).toBe('slow')
@@ -575,25 +592,31 @@ exec '${realGit}' "$@"
       // taskkill is System32's, which is not here: it fails to stop git as it does where git's tree has moved on.
       beforeEach(() => { Object.defineProperty(process, 'platform', { value: 'win32', configurable: true }) })
       afterEach(() => { Object.defineProperty(process, 'platform', { value: platform, configurable: true }) })
-      /** git checks out and exits; its post-checkout hook leaves a process behind, holding git's stderr, that ends once
-       *  [wait] (shell) returns by touching `ended`. */
+      /** git checks out and exits; its post-checkout hook touches `ran` and leaves a process behind, holding git's
+       *  stderr, that ends once [wait] (shell) returns by touching `ended`. */
       const leftBehind = async (wait: string) => {
         const hooks = join(root, 'hooks')
         await mkdir(hooks)
-        await writeFile(join(hooks, 'post-checkout'), `#!/bin/sh\n(${wait}; : > '${join(root, 'ended')}') &\nexit 0\n`, { mode: 0o755 })
+        await writeFile(join(hooks, 'post-checkout'),
+          `#!/bin/sh\n: > '${join(root, 'ran')}'\n(${wait}; : > '${join(root, 'ended')}') &\nexit 0\n`, { mode: 0o755 })
         await git('config', 'core.hooksPath', hooks)
       }
 
       it('waits for what git left running to end before it looks at the checkout, and says taskkill failed', async () => {
         // What git left ends 2 s after the start has given up on stopping it, longer than the start's own wait in real
-        // time, as a loaded Mac takes. Still after the timeout, so a start that stopped waiting for git's stderr would
-        // read it unfinished. Bounded (30 s), so a test that fails first leaves nothing running.
+        // time, as a loaded Mac takes; the timeout runs out once git has checked out, and the wait never in this case.
+        // Still after the timeout, so a start that stopped waiting for git's stderr would read it unfinished. Bounded
+        // (30 s), so a test that fails first leaves nothing running.
         const stopped = join(root, 'stop-failed')
         const said = vi.spyOn(console, 'error').mockImplementation((...line: unknown[]) => {
           if (String(line[0]).startsWith('[worktree] could not stop git')) writeFileSync(stopped, '')
         })
         await leftBehind(`n=0; while [ ! -e '${stopped}' ] && [ $n -lt 600 ]; do sleep 0.05; n=$((n + 1)); done; sleep 2`)
-        const path = await prepareGitProject(repo, { root: harnesses(), worktree: true, branchName: 'outlived', worktreeTimeout: 1_500 })
+        fakeTimeout()
+        const started = prepareGitProject(repo, { root: harnesses(), worktree: true, branchName: 'outlived', worktreeTimeout: 1_500 })
+        await written(join(root, 'ran'))
+        vi.advanceTimersByTime(1_500)
+        const path = await started
         expect(await readFile(join(root, 'ended'), 'utf8')).toBe('')
         expect(await readFile(join(path, 'src', 'value'), 'utf8')).toBe('main')
         expect(said.mock.calls.map(call => call.join(' ')).join('\n')).toMatch(/\[worktree\] could not stop git.*taskkill/)
@@ -601,11 +624,17 @@ exec '${realGit}' "$@"
 
       it('removes nothing while something git started may still be writing', async () => {
         const said = vi.spyOn(console, 'error').mockImplementation(() => {})
-        // The checkout takes longer than the timeout and the start's wait together in real time, as one on a loaded Mac does.
+        // The checkout takes longer than the timeout and the start's wait together in real time, as one on a loaded Mac
+        // does, so both run out once git has checked out.
         await filtered('slow', 'sleep 4; cat')
         await leftBehind('sleep 8')
-        await expect(prepareGitProject(repo, { root: harnesses(), worktree: true, branchName: 'still-running', worktreeTimeout: 1_500 }))
+        fakeTimeout()
+        const failed = expect(prepareGitProject(repo, { root: harnesses(), worktree: true, branchName: 'still-running', worktreeTimeout: 1_500 }))
           .rejects.toMatchObject({ code: 'WORKTREE_FAILED' })
+        await written(join(root, 'ran'))
+        // The timeout, then the wait it starts.
+        vi.advanceTimersByTime(3_000)
+        await failed
         await expect(readFile(join(root, 'ended'))).rejects.toThrow()
         expect(await readFile(join(worktrees(), 'still-running', 'src', 'value'), 'utf8')).toBe('main')
         expect(said.mock.calls.map(call => call.join(' ')).join('\n')).toMatch(/\[worktree\] .*still running.*left as it is/)
