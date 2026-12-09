@@ -639,23 +639,31 @@ class SelectionTests(unittest.TestCase):
                 self.assertNotIn("windows-e2e", planner.select([path])[0])
 
     def test_docs_and_images_run_no_windows_end_to_end(self):
-        # Nothing windows.yml builds or runs reads them, but the notices the TUI compiles in (tui/src/main.rs).
+        # Nothing windows.yml builds or runs reads them.
         for path in ("tui/README.md", "tui/docs/panes.png", "tui/docs/tmux-improved.md", "tui/vendor/README.md",
                      "plugins/harness-device/README.md", "plugins/harness-device-vscode/README.md", "pty/README.md",
-                     "cli/src/devices/notes.md", "tui/docs/shot.jpg"):
+                     "cli/src/devices/notes.md", "tui/docs/shot.jpg", "tui/THIRD_PARTY_NOTICES.md"):
             with self.subTest(path=path):
                 self.assertFalse(planner.windows_only(path))
                 self.assertNotIn("windows-e2e", planner.select([path])[0])
-        self.assertIn("windows-e2e", planner.select(["tui/THIRD_PARTY_NOTICES.md"])[0])
+
+    def test_the_tui_runs_no_windows_end_to_end_but_the_terminal_the_host_builds_on(self):
+        # The terminal app is no longer on Windows (#5058): windows.yml neither builds nor tests it. The host still
+        # builds on the vendored terminal in tui/vendor/, on both Windows legs.
+        for path in ("tui/src/main.rs", "tui/Cargo.toml", "tui/Cargo.lock", "tui/tests/smoke.rs"):
+            with self.subTest(path=path):
+                self.assertNotIn("windows-e2e", planner.select([path])[0])
+        self.assertTrue(planner.windows_only("tui/vendor/vte/src/lib.rs"))
+        self.assertIn("windows-e2e", planner.select(["tui/vendor/vte/src/lib.rs"])[0])
 
     def test_the_widened_paths_run_windows_end_to_end_on_x64_alone(self):
-        # Decision 4: cross-platform code with win32 branches that broke only on Windows (#4513), the TUI windows.yml
-        # tests, its specs' modules and the flasher it runs.
+        # Decision 4: cross-platform code with win32 branches that broke only on Windows (#4513), its specs' modules
+        # and the flasher it runs.
         for path in ("cli/src/devices/listenerPipe.ts", "cli/src/cable/hosts/kitty.ts", "cli/src/lib/windows/program.ts",
                      "cli/hook/notify.mjs", "plugins/harness-device/hooks/hooks.json", "plugins/harness-device-orca/src/dial.ts",
                      "plugins/harness-device-vscode/src/loop.ts", "cli/src/lib/secureState.spec.ts",
                      "cli/src/lib/secureState.ts", "cli/src/lib/uninstall/steps.ts", "cli/src/lib/tied.ts",
-                     "website/src/app/flash-circle.ps1/flash-circle.ps1", "tui/src/main.rs", "tui/Cargo.toml"):
+                     "website/src/app/flash-circle.ps1/flash-circle.ps1"):
             with self.subTest(path=path):
                 self.assertIn("windows-e2e", planner.select([path])[0])
                 self.assertFalse(planner.windows_only(path))

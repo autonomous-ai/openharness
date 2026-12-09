@@ -299,7 +299,7 @@ describe('check-pty-signatures.ps1', () => {
     writeFileSync(join(dir, 'm.json'), JSON.stringify({ pty: { 'win32-x64': entry, 'win32-arm64': entry } }))
     return join(dir, 'm.json')
   }
-  const names = ['harness-pty.exe', 'harness-launch.exe', 'harness.exe', 'conpty.dll', 'OpenConsole.exe', 'harness-serial.exe', 'harness-tui.exe']
+  const names = ['harness-pty.exe', 'harness-launch.exe', 'harness.exe', 'conpty.dll', 'OpenConsole.exe', 'harness-serial.exe']
   const check = (manifest: string, version = '9.9.9') => spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, '-Version', version, '-ManifestUrl', manifest], {
     encoding: 'utf8', env: { ...process.env, GITHUB_OUTPUT: '', GITHUB_STEP_SUMMARY: '', HARNESS_ALLOW_UNSIGNED: '1' }, timeout: 120_000,
   })

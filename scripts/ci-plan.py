@@ -446,13 +446,14 @@ DEPENDS = {
                 "tests/fixtures/app-list-entry-vectors.json"),
 }
 # An end-to-end suite reads what the unit suites of the code it runs read, and all of that code: windows.yml builds the
-# PTY host, the serial bridge and the TUI, and runs the CLI's specs, the dial plugins' and the website's flasher; the
-# Device jobs run the app, Desktop's install of it and the website's one-line installer. linux-e2e and dial-hosts run the
-# CLI's e2e files on its build, which inlines the dial plugins and Claude Code's marketplace; linux-e2e also starts the
-# real backend.
+# PTY host (with the terminal vendored in tui/vendor/) and the serial bridge, and runs the CLI's specs, the dial
+# plugins' and the website's flasher; the Device jobs run the app, Desktop's install of it and the website's one-line
+# installer. linux-e2e and dial-hosts run the CLI's e2e files on its build, which inlines the dial plugins and Claude
+# Code's marketplace; linux-e2e also starts the real backend.
 DEPENDS.update({
-    "windows-e2e": DEPENDS["cli"] + DEPENDS["pty"] + DEPENDS["tui"] + (
-        "cli/", "tests/", "plugins/", ".claude-plugin/marketplace.json", "pty/", "serial/", "term/", "tui/", "website/"),
+    "windows-e2e": DEPENDS["cli"] + DEPENDS["pty"] + (
+        "cli/", "tests/", "plugins/", ".claude-plugin/marketplace.json", "pty/", "serial/", "term/", "tui/vendor/",
+        "website/"),
     # device-app/src-tauri/: dialAppFilterOnDial.e2e.ts starts the Device app's debug build (with a dial, by hand).
     # .github/actions/, in both: their setup action's folder (a shared input), where the scan also places the action's
     # `../backend`.
@@ -697,10 +698,8 @@ def owners(path):
 
 
 def windows_docs(path):
-    """Docs and images in windows-e2e's folders: nothing windows.yml builds or runs reads them, but the notices the TUI
-    compiles in (tui/src/main.rs)."""
-    return (path.endswith((".md", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp"))
-            and path != "tui/THIRD_PARTY_NOTICES.md")
+    """Docs and images in windows-e2e's folders: nothing windows.yml builds or runs reads them."""
+    return path.endswith((".md", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp"))
 
 
 def windows_only(path):
@@ -720,13 +719,13 @@ def windows_only(path):
 
 def windows_e2e(path):
     """What windows-e2e tests: Windows-only code, cross-platform code with win32 branches that broke only on Windows
-    (#4513: the devices, the cable, the engines' hook scripts, the dial plugins), the TUI and the flasher windows.yml
-    runs, its specs with the modules they test, what its specs in cli/src/lib/windows/ run from outside it, the inbox
-    follower its install check runs, what starts an engine's command, the Store's pipe test with what it imports,
+    (#4513: the devices, the cable, the engines' hook scripts, the dial plugins), the flasher windows.yml runs, its
+    specs with the modules they test, what its specs in cli/src/lib/windows/ run from outside it, the inbox follower
+    its install check runs, what starts an engine's command, the Store's pipe test with what it imports,
     and the dial desk bundle dialWindowsTools.e2e.ts builds and runs, with the harness and the testing helpers it and
     windows.yml's e2e config run."""
     return windows_only(path) or not windows_docs(path) and (
-        path.startswith(("cli/src/lib/windows/", "cli/src/devices/", "cli/src/cable/", "cli/hook/", "tui/",
+        path.startswith(("cli/src/lib/windows/", "cli/src/devices/", "cli/src/cable/", "cli/hook/",
                          "website/src/app/flash-circle.ps1/", "cli/scripts/windows-dial-e2e/"))
         or re.match(r"plugins/harness-device[^/]*/", path) is not None
         or path in WINDOWS_SPEC_MODULES or path in WINDOWS_E2E_HARNESS_PATHS or path in WINDOWS_STORE_PIPE_PATHS

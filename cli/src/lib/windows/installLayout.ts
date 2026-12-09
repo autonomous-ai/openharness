@@ -4,7 +4,6 @@
  *
  *   %USERPROFILE%\.harness\
  *     bin\harness.exe, bin\harness-launch.exe
- *     bin\hn.exe               harness.exe's bytes again: by this name it is `harness tui`
  *     cli\<version>\cli.js, notify.mjs, package.json
  *     cli\current              the version in use: one line, one folder name
  *     cli\notify.mjs           the stable copy that hook command lines name (B4)

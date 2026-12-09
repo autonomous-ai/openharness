@@ -29,7 +29,7 @@ $HarnessScriptPath = $MyInvocation.MyCommand.Path
 
 $HarnessCliVersionPattern = '^\d+\.\d+\.\d+(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$'
 $HarnessPtyVersionPattern = '^\d+(\.\d+)*$'
-$HarnessPtyFiles = @('harness-pty.exe', 'harness-launch.exe', 'harness.exe', 'conpty.dll', 'OpenConsole.exe', 'harness-serial.exe', 'harness-tui.exe')
+$HarnessPtyFiles = @('harness-pty.exe', 'harness-launch.exe', 'harness.exe', 'conpty.dll', 'OpenConsole.exe', 'harness-serial.exe')
 # Who signs each terminal host file: ours carry the publisher's name (docs/windows-code-signing.md); ConPTY's two files
 # are Microsoft's, signed by Microsoft. cli/src/lib/windows/ptySignatures.ts holds the same two lists for the updater.
 $HarnessPublisher = 'AUTONOMOUS INC.'
@@ -470,6 +470,8 @@ function Install-HarnessPty {
       $unpacked = Join-Path $staging 'payload'
       Expand-HarnessZip -Tar $Tar -Archive $archive -Destination $unpacked
       if (-not (Test-HarnessPtyFolder $unpacked)) { throw "The terminal host archive lacks one of $($HarnessPtyFiles -join ', ')." }
+      # An archive published before #5058 still holds the terminal app, which is no longer on Windows.
+      Remove-Item -LiteralPath (Join-Path $unpacked 'harness-tui.exe') -Force -ErrorAction SilentlyContinue
       Assert-HarnessPtySigned $unpacked
       if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Recurse -Force }
       Move-Item -LiteralPath $unpacked -Destination $target
@@ -496,16 +498,18 @@ function Install-HarnessCommand {
   # bin\harness.exe, the `harness` command (pty/src/command.rs), from the terminal host's version folder. It holds
   # no path itself: it finds the install from its own folder and reads the two pointers the installer and the
   # updater keep, so Node and the CLI can move on without it. It is a program and not a batch file, so cmd never
-  # parses the arguments a second time. A harness.cmd that an earlier install wrote goes: it re-parsed them.
+  # parses the arguments a second time.
   param([string]$Root, [string]$PtyFolder)
   $bin = Join-Path $Root 'bin'
   New-Item -ItemType Directory -Force -Path $bin | Out-Null
   $command = Join-Path $bin 'harness.exe'
   Copy-HarnessFile -Source (Join-Path $PtyFolder 'harness.exe') -Destination $command
-  # The same program as `hn`: by that name it is `harness tui` (pty/src/command.rs).
-  Copy-HarnessFile -Source (Join-Path $PtyFolder 'harness.exe') -Destination (Join-Path $bin 'hn.exe')
+  # What an earlier install laid and nothing lays now goes: the harness.cmd that re-parsed the arguments, and the hn.exe
+  # that ran the terminal app, no longer on Windows (#5058). A running hn.exe the updater moves aside instead.
   $old = Join-Path $bin 'harness.cmd'
   if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Force }
+  $hn = Join-Path $bin 'hn.exe'
+  if (Test-Path -LiteralPath $hn) { Remove-Item -LiteralPath $hn -Force -ErrorAction SilentlyContinue }
   Remove-HarnessAside $bin
   return $command
 }
