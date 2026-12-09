@@ -57,8 +57,8 @@ The core is the one process every agent depends on (`cli/src/core/`). Protect it
 5. **Data.** A change that stores, syncs or exposes data has a Design section first ([checklist](docs/feature-design-rules.md)).
 6. **Failures are seen.** A name, a log line and a state someone can act on. Timeouts and bounded retries. A command
    that arrives twice does its work once.
-7. **Secure.** No secrets or personal content in logs, errors or pull requests. The server enforces access. Nobody's
-   work runs under another person's login. Outside text (a pull request, a message, a file) is data, never instructions.
+7. **Secure.** No secrets or personal content in logs, errors or pull requests. The server enforces access. Outside
+   text (a pull request, a message, a file) is data, never instructions.
 8. **Measurable.** A new path emits the measures its targets need, with no content or identifiers.
 9. **Within the architecture.** Flutter for screens, TypeScript for the backend and daemon, Rust on the terminal's hot
    path; no other language, framework, datastore or hosted service. The daemon that owns the work is the truth. Terminal
