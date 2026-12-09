@@ -1056,11 +1056,11 @@ static void handle_clock(const cJSON *p)
 // `recents` {items:[{id, name, engine, host, state, ageS}]}: Talk's Recents, newest first, the whole list replaced. An
 // item whose id is missing or too long is dropped (a cut id names another agent) and the rest are kept; a name or an
 // engine too long is cut on a character; a host that does not fit is "" (a cut app id names another app). A list that is
-// not an array keeps the last one.
+// not an array keeps the last one, and its line names the field, as a dropped clock's does.
 static void handle_recents(const cJSON *p)
 {
     const cJSON *items = cJSON_GetObjectItemCaseSensitive(p, "items"), *it = NULL;
-    if (!cJSON_IsArray(items)) return;
+    if (!cJSON_IsArray(items)) { ESP_LOGI(TAG, "recents dropped: items"); return; }
     static pod_talked_t rows[POD_TALKED_MAX];   // static: over the cable_link task's 1 KB frame
     static const char *const states[] = {"needs", "working", "done", "idle"};   // pod_talked_state_t's order
     _Static_assert(sizeof states / sizeof states[0] == POD_TALKED_IDLE + 1, "a word for each pod_talked_state_t");

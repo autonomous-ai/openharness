@@ -220,11 +220,12 @@ most once a second. An older daemon sends none, and the Pro hides Recents.
 
 The Pro drops an item with no id, or one too long to keep whole, and keeps the rest; it cuts a name or an engine too
 long on a character, reads a host too long as `""`, and reads an unknown `state` as `idle`. An `items` that is not an
-array keeps the last list. A frame that drops items says how many, never which: `recents: <kept> kept · <dropped>
-dropped`, past 10 among them. A `clock` or `recents` frame the guard or the parser refuses keeps the last values too;
-the warning says `frame refused by the guard: <recents|clock|other> · <reason> · <n> B` or `frame did not parse:
-<recents|clock|other> · <n> B`, with no name, id or text. A link loss keeps both until the next session: its welcome
-empties Recents (the daemon sends its own, an older one none) and keeps the clock. A reboot clears both.
+array keeps the last list, and the info line says `recents dropped: items`. A frame that drops items says how many, never
+which: `recents: <kept> kept · <dropped> dropped`, past 10 among them. A `clock` or `recents` frame the guard or the
+parser refuses keeps the last values too; the warning says
+`frame refused by the guard: <recents|clock|other> · <reason> · <n> B` or `frame did not parse: <recents|clock|other> · <n> B`,
+with no name, id or text. A link loss keeps both until the next session: its welcome empties Recents (the daemon sends
+its own, an older one none) and keeps the clock. A reboot clears both.
 
 **Voice to the agent the board names.** For a device whose hello says `swarms: "members-v1"` (the Pro and the Max), the
 daemon never swaps a `voice.begin`'s `agentId` for the window's focused agent, in either Pro mode: the board sends the
