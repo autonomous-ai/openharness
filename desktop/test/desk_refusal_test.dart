@@ -2,7 +2,8 @@
 // its status and count, the desk read again and what queued behind it sent,
 // and the person hears of it at most once a minute (#4966, Task D2). Every
 // write fits the route's 200 ops and its body bound. An op once refused is
-// never sent again this session (Task D3).
+// never sent again this session (Task D3). A refused seed's tabs stay on
+// screen, outside the desk for the session (Task D4).
 import 'dart:async';
 import 'dart:convert';
 
@@ -18,6 +19,7 @@ import 'package:harness/logging/log_stream.dart';
 import 'package:harness/logging/log_stream_sinks.dart';
 import 'package:harness/state/app_state.dart';
 import 'package:harness/state/desk_sync.dart';
+import 'package:harness/state/swarm.dart';
 
 import 'support/desk_api.dart';
 import 'swarm_state_test.dart' show createApp;
@@ -73,6 +75,37 @@ String _nameOf(AppNotifier app, String id) =>
 /// Every op the writes from [from] on carried, in order.
 List<Map<String, dynamic>> _opsFrom(DeskApi api, int from) =>
     api.batches.skip(from).expand((write) => write).toList();
+
+/// A window not yet joined to [api]'s desk, whose own tabs are 25 named by
+/// hand, `Work 0`…`Work 24`, each holding agent `a<i>`: more than a seed may
+/// carry (the backend takes 24), so its first write is refused.
+Future<(AppNotifier, List<Swarm>)> _working(DeskApi api) async {
+  final app = createApp()..api = api;
+  addTearDown(app.dispose);
+  final work = <Swarm>[];
+  for (var i = 0; i < 25; i++) {
+    app.newSwarm(name: 'Work $i');
+    await app.addAgentToSwarm('m', 'a$i');
+    work.add(app.activeSwarm);
+  }
+  return (app, work);
+}
+
+/// The ids of the tabs the `seed` ops among [ops] carry.
+Set<String> _seededIds(Iterable<Map<String, dynamic>> ops) => {
+  for (final op in ops)
+    if (op['op'] == 'seed')
+      for (final tab in op['tabs'] as List) (tab as Map)['id'] as String,
+};
+
+/// `Work <i>` on screen under [ids]`[i]`, its name and its agent as before.
+void _expectOnScreen(AppNotifier app, List<String> ids) {
+  for (var i = 0; i < ids.length; i++) {
+    final tab = app.swarms.where((s) => s.id == ids[i]).singleOrNull;
+    expect(tab?.name, 'Work $i', reason: 'Work $i');
+    expect(tab?.panes.map((p) => p.agentId), ['a$i'], reason: 'Work $i');
+  }
+}
 
 /// Signing out without the real CLI.
 class _SignOut extends CliLogin {
@@ -360,6 +393,119 @@ void main() {
       );
       expect(said(), 0);
       expect(api.reads, reads);
+    },
+  );
+
+  test('a refused seed of 25 tabs keeps each on screen with its name and panes, and sends nothing about them', () async {
+    final log = _captureLog();
+    final api = _desk()..refusals.add(400);
+    final (app, work) = await _working(api);
+    final said = _countNotices(app);
+    await app.deskStartForTest();
+    final ids = [for (final tab in work) tab.id];
+    expect(_seededIds(api.batches.first), containsAll(ids));
+    expect(api.refusals, isEmpty);
+    _expectOnScreen(app, ids);
+    expect(app.swarms.map((s) => s.id), contains('d1'));
+    expect(
+      _deskWarnings(log).where((line) => line.startsWith('write refused')),
+      [startsWith('write refused (400, ')],
+    );
+    expect(said(), 1);
+
+    await app.deskFetchForTest();
+    _expectOnScreen(app, ids);
+
+    app.renameSwarm(ids[3], 'Renamed');
+    await app.addAgentToSwarm('m', 'c4', swarmId: ids[4]);
+    await app.closeSwarm(ids[5]);
+    await pumpEventQueue();
+    expect(
+      _opsFrom(
+        api,
+        1,
+      ).where((op) => ids.contains(op['id']) || ids.contains(op['tabId'])),
+      isEmpty,
+    );
+
+    app.renameSwarm('d1', 'Lab');
+    await pumpEventQueue();
+    expect(api.tab('d1')!.name, 'Lab');
+  });
+
+  // When the read after the refusal fails, `_desk.synced` still lists the
+  // seeded tabs as the next edit is diffed.
+  for (final read in ['answers', 'fails']) {
+    test(
+      'an edit to a seeded tab made while the seed is out is never sent, the read after the refusal $read',
+      () async {
+        final api = _desk()
+          ..refusals.add(400)
+          ..writeGate = Completer<void>();
+        final (app, work) = await _working(api);
+        final joining = app.deskStartForTest();
+        await pumpEventQueue();
+        expect(_seededIds(api.batches.single), contains(work[1].id));
+        final edited = work[1].id;
+        app.renameSwarm(edited, 'Edited');
+        // The write that is out has already been taken: only the read fails.
+        if (read == 'fails') {
+          api.failWith = DioException(
+            requestOptions: RequestOptions(),
+            type: DioExceptionType.connectionError,
+          );
+        }
+        api.writeGate!.complete();
+        await joining;
+        api.failWith = null;
+        app.renameSwarm('d1', 'Lab');
+        await pumpEventQueue();
+        expect(api.tab('d1')!.name, 'Lab');
+        expect(
+          _opsFrom(
+            api,
+            1,
+          ).where((op) => op['id'] == edited || op['tabId'] == edited),
+          isEmpty,
+        );
+        expect(
+          api.batches.expand((write) => write).map((op) => op['op']),
+          isNot(contains('tab.close')),
+        );
+      },
+    );
+  }
+
+  test(
+    'a seed refused again at the next sign-in keeps its tabs the same way',
+    () async {
+      var now = DateTime(2026, 12, 9, 10);
+      await withClock(Clock(() => now), () async {
+        final log = _captureLog();
+        final api = _desk()..refusals.add(400);
+        final (app, work) = await _working(api);
+        final said = _countNotices(app);
+        await app.deskStartForTest();
+        final ids = [for (final tab in work) tab.id];
+
+        // What sign-out does to the desk (`_clearAccountWorkspace`).
+        app.deskSyncForTest.reset();
+        now = now.add(const Duration(minutes: 2));
+        api.refusals.add(400);
+        final sent = api.batches.length;
+        await app.deskStartForTest();
+        expect(
+          _seededIds(api.batches.skip(sent).expand((write) => write)),
+          containsAll(ids),
+        );
+        expect(api.refusals, isEmpty);
+        _expectOnScreen(app, ids);
+        expect(
+          _deskWarnings(log).where((line) => line.startsWith('write refused')),
+          hasLength(2),
+        );
+        expect(said(), 2);
+      });
     },
   );
 }
