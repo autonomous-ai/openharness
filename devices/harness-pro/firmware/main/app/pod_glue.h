@@ -112,7 +112,7 @@ typedef struct {
     // Recent.
     char landing[CABLE_APP_ID_MAX], landed[CABLE_APP_ID_MAX];
     uint32_t landing_ms;
-    // The Inbox mode: the row its last Reply reached, "" none: no page at its root until the daemon drops it (its frame has not).
+    // The row the last Reply reached (in either mode), "" none: no page at the Inbox's root until the daemon drops it (its frame has not).
     char answered[16];
     // The software update (see pod_ui_ota): while on, the stack stays as it was and ph_view_ota is what is drawn.
     bool ota, ota_restarting;

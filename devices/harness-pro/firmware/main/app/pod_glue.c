@@ -1387,10 +1387,9 @@ bool pod_ui_reply_reached(pod_ui_t *u, const char *agent_id, uint32_t now_ms)
     if (!pod_card_reply_reached(&u->model, &u->nav.card, needs_mode(u) ? "" : agent_id, now_ms, &r)) return false;
     card_apply(u, &r);
     if (r.face[0]) pod_nav_follow(&u->nav, &u->model, r.face, now_ms);   // the agent's screen, which the card closed over
-    if (needs_mode(u)) {
-        pod_copy_str(u->answered, sizeof u->answered, u->nav.card.reply_row);
-        sent_check(u, now_ms);
-    }
+    // In Pets too: a switch held for this Reply opens the Inbox right after, and the page just answered is not its root.
+    pod_copy_str(u->answered, sizeof u->answered, u->nav.card.reply_row);
+    if (needs_mode(u)) sent_check(u, now_ms);
     return true;
 }
 

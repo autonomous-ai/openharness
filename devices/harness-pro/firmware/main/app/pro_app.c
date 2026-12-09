@@ -905,7 +905,7 @@ static void voice_begin_effect(const char *agent, const char *row)
         }
         change();
     }
-    pro_app_unlock();
+    leave();   // a refused start ends the voice: a switch held for it applies now
 }
 
 // R12: stopped before the recorder even started means nothing was recorded: cancel the start, say "Not sent".
@@ -916,7 +916,7 @@ static void voice_end_effect(void)
         pro_app_lock();
         pod_ui_unsend(&s_pod, ms());
         change();
-        pro_app_unlock();
+        leave();   // nothing went: a switch held for it applies now
     } else {
         pro_voice_end(true);
     }
