@@ -1063,6 +1063,7 @@ static void handle_recents(const cJSON *p)
     if (!cJSON_IsArray(items)) return;
     static pod_talked_t rows[POD_TALKED_MAX];   // static: over the cable_link task's 1 KB frame
     static const char *const states[] = {"needs", "working", "done", "idle"};   // pod_talked_state_t's order
+    _Static_assert(sizeof states / sizeof states[0] == POD_TALKED_IDLE + 1, "a word for each pod_talked_state_t");
     int n = 0;
     cJSON_ArrayForEach(it, items) {
         if (n >= POD_TALKED_MAX) break;

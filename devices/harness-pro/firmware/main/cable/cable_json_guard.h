@@ -26,7 +26,7 @@ typedef enum {
 // Lexical values/keys/containers also have a budget: a flat array must not
 // spend the whole internal heap on cJSON nodes. No extra payload copy is needed.
 // This checks framing/shape only; cJSON still validates the complete grammar.
-// False: refused, and `why` (may be NULL) says how; true sets it to CABLE_GUARD_OK.
+// False: refused, and `why` says how; true sets it to CABLE_GUARD_OK.
 bool cable_json_guard(const uint8_t *bytes, size_t length, cable_guard_why_t *why);
 // The reason's word in the measure line: "size", "tokens", ...
 const char *cable_guard_why_name(cable_guard_why_t why);

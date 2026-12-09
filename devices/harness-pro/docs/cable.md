@@ -216,7 +216,7 @@ most once a second. An older daemon sends none, and the Pro hides Recents.
 | `.engine` | string | 11 B | |
 | `.host` | string | 15 B | the agent's app id as the `apps` frame names it (`pagesOf(agent)[0]`) |
 | `.state` | `"needs"`, `"working"`, `"done"`, `"idle"` | | `done` for a done or failed turn |
-| `.ageS` | int | 0..86400 | |
+| `.ageS` | int | 0..86400 | the Pro reads none: v7's Recents row shows no age |
 
 The Pro drops an item with no id, or one too long to keep whole, and keeps the rest; it cuts a name or an engine too
 long on a character, reads a host too long as `""`, and reads an unknown `state` as `idle`. An `items` that is not an

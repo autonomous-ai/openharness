@@ -2,13 +2,13 @@
 
 static bool refuse(cable_guard_why_t *why, cable_guard_why_t reason)
 {
-    if (why) *why = reason;
+    *why = reason;
     return false;
 }
 
 bool cable_json_guard(const uint8_t *bytes, size_t length, cable_guard_why_t *why)
 {
-    if (why) *why = CABLE_GUARD_OK;
+    *why = CABLE_GUARD_OK;
     if (!bytes || !length || length >= CABLE_JSON_MAX) return refuse(why, CABLE_GUARD_SIZE);
     uint8_t stack[CABLE_JSON_DEPTH];
     unsigned depth = 0, tokens = 0;
