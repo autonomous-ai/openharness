@@ -7,10 +7,10 @@ import type { TurnDelivery } from '../core/api.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import { setAgentSettingsForTest, signedOutForTest } from '../testing/agentSettings.js'
 import { fakeCore } from '../testing/fakeCore.js'
-import { FILE_REASONS } from './files.js'
-import { CHUNK_BYTES, LIMITS } from './model.js'
-import type { Rpc } from './rpc.js'
-import { REMOTE_STATUS_MS, startAgentMessages, TICK_MS } from './service.js'
+import { FILE_IN_FLIGHT, FILE_REASONS } from './files.js'
+import { CHUNK_BYTES, type DeliveryStatus, LIMITS, type Message, MessageError } from './model.js'
+import { RefusedError, type Rpc, type RpcTarget } from './rpc.js'
+import { type AgentMessages, REMOTE_STATUS_MS, startAgentMessages, TICK_MS } from './service.js'
 import { MessageStore } from './store.js'
 
 /* `harness send --file` on the sender's machine (docs/plans/2026-12-09-send-file-design.md, Task 8 of its plan): the CLI
@@ -67,13 +67,26 @@ function setup(remote: Array<{ machineId: string; agentId: string }> = [{ machin
   const stateDir = join(root, 'state')
   const receivedDir = join(root, 'received')
   const service = startAgentMessages(core, { stateDir, inboxRoot: join(root, 'inbox-root'), receivedRoot: receivedDir, rpc, now: () => Date.now() })
-  const ask = (payload: Record<string, unknown>, asker = OWNER_LOCAL) => service.requests.agent_messages!(payload, asker)
+  const ask: Ask = async (payload, asker = OWNER_LOCAL) => service.requests.agent_messages!(payload, asker)
   return {
-    service, ask, delivered, rpcCalls, stateDir, receivedDir,
+    service, delivered, rpcCalls, stateDir, receivedDir, ...cli(ask),
     /** What is in the sender's spool, `<state>/outgoing`: nothing before the first file. */
-    outgoing: (): string[] => (existsSync(join(stateDir, 'outgoing')) ? readdirSync(join(stateDir, 'outgoing')) : []),
+    outgoing: (): string[] => spooled(stateDir),
     deliveryEvent: (event: TurnDelivery) => { for (const l of deliveryListeners) l(event) },
-    /** The CLI's first request for a file (command.ts). */
+  }
+}
+type Setup = ReturnType<typeof setup>
+
+type Ask = (payload: Record<string, unknown>, asker?: { local: boolean; owner: boolean }) => Promise<Record<string, unknown>>
+
+/** What is in a sender's spool, `<state>/outgoing`: nothing before the first file. */
+const spooled = (stateDir: string): string[] => (existsSync(join(stateDir, 'outgoing')) ? readdirSync(join(stateDir, 'outgoing')) : [])
+
+/** The requests `harness send --file` makes of its daemon's service (command.ts), which `ask` reaches. */
+function cli(ask: Ask) {
+  return {
+    ask,
+    /** The CLI's first request for a file. */
     begin: (pane: string, to: string, bytes: Buffer, name = 'build.zip') => ask({ action: 'file_begin', pane, to, name, size: bytes.length, sha256: sha(bytes) }),
     /** Every chunk of the file in order, as the CLI streams them; the first refusal. */
     chunks: async (pane: string, transfer: unknown, bytes: Buffer): Promise<Record<string, unknown>> => {
@@ -85,11 +98,11 @@ function setup(remote: Array<{ machineId: string; agentId: string }> = [{ machin
     },
   }
 }
-type Setup = ReturnType<typeof setup>
+type Cli = ReturnType<typeof cli>
 
 /** `harness send <to> "<text>" --file`, as the CLI does it: `file_begin`, every chunk, then `send` naming the transfer. */
-async function sendFile(t: Setup, pane: string, to: string, bytes: Buffer, text = 'the build'): Promise<Record<string, unknown>> {
-  const begun = await t.begin(pane, to, bytes)
+async function sendFile(t: Cli, pane: string, to: string, bytes: Buffer, text = 'the build', name = 'build.zip'): Promise<Record<string, unknown>> {
+  const begun = await t.begin(pane, to, bytes, name)
   if (begun.error) return begun
   const chunks = await t.chunks(pane, begun.transfer, bytes)
   if (chunks.error) return chunks
@@ -154,12 +167,12 @@ describe('a file sent with a message', () => {
     const first = await sendFile(t, '%1', remote.map((r) => r.agentId).join(','), big)
     expect(first.recipients).toHaveLength(8)
     expect(logged).toContain(`[agent-files] spooled · ${LIMITS.fileBytes} bytes · 8 machines`)
-    for (let i = 0; i < 3; i++) expect((await sendFile(t, '%1', 'r2', big)).recipients).toEqual([{ name: 'r2', state: 'queued' }])
+    for (let i = 0; i < 3; i++) expect((await sendFile(t, '%1', 'r2', big)).recipients).toMatchObject([{ name: 'r2', state: 'queued' }])
     // Two at once both fit when they begin; only one fits when they are sent: the budget is looked at again.
     const a = await t.begin('%1', 'r2', big), b = await t.begin('%1', 'r2', big)
     expect(await t.chunks('%1', a.transfer, big)).toEqual({ ok: true })
     expect(await t.chunks('%1', b.transfer, big)).toEqual({ ok: true })
-    expect((await t.ask({ action: 'send', pane: '%1', to: 'r2', text: 'a', transfer: a.transfer })).recipients).toEqual([{ name: 'r2', state: 'queued' }])
+    expect((await t.ask({ action: 'send', pane: '%1', to: 'r2', text: 'a', transfer: a.transfer })).recipients).toMatchObject([{ name: 'r2', state: 'queued' }])
     const late = await t.ask({ action: 'send', pane: '%1', to: 'r2', text: 'b', transfer: b.transfer })
     const refusal = `This harness sent 100 MB of files into this tab in 10 minutes. This file fits again at ${clock(start + LIMITS.window)} (in 10 min).`
     expect(late).toEqual({ error: 'FILE_BUDGET', detail: refusal })
@@ -220,9 +233,10 @@ describe('a file sent with a message', () => {
     for (let ms = 0; ms <= REMOTE_STATUS_MS; ms += TICK_MS) await vi.advanceTimersByTimeAsync(TICK_MS)
     const store = new MessageStore(t.stateDir)
     expect(store.state.outbox).toEqual([])
-    expect(store.state.fileOutbox).toEqual([expect.objectContaining({ messageId: id, machineId: 'm2', tries: 0, file: { name: 'build.zip', size: MiB, sha256: sha(bytes) } })])
-    expect(t.rpcCalls.filter(([, payload]) => JSON.stringify(payload).includes(id))).toEqual([])
-    expect(reply.recipients).toEqual([{ name: 'api', state: 'queued' }, { name: 'phone', state: 'queued' }])
+    expect(store.state.fileOutbox).toEqual([expect.objectContaining({ messageId: id, machineId: 'm2', file: { name: 'build.zip', size: MiB, sha256: sha(bytes) } })])
+    // Its push only begins the file there, which this machine never answers as begun: neither `deliver` nor `status`.
+    expect(new Set(t.rpcCalls.filter(([, payload]) => JSON.stringify(payload).includes(id)).map(([, payload]) => payload.action))).toEqual(new Set(['file_begin']))
+    expect(reply.recipients).toMatchObject([{ name: 'api', state: 'queued' }, { name: 'phone', state: 'queued' }])
     t.service.stop()
   })
 
@@ -413,5 +427,507 @@ describe('a file from another machine of this account', () => {
     expect(existsSync(join(t.receivedDir, ids[0]))).toBe(false)
     expect(await chunk(t, ids[1], 0, bytes.toString('base64'))).toEqual({ whole: true })
     expect(await begin(t, incoming(bytes, ids[0]))).toEqual({ have: -1 })
+  })
+})
+
+/* A file pushed to another machine of this account (Task 10 of the plan): m1, with lead and api, sends phone on m2 a
+ * file. Each machine is a service on roots of its own, and the paired relay between them is a call of the other's
+ * `agent_messages`, which a test may lose, hold or damage on its way (`around`). */
+describe('a file pushed to another machine of this account', () => {
+  /** One request between the machines: the service that asked it, and its answer or its refusal's code. */
+  interface Relayed { by: AgentMessages; to: string; payload: Record<string, unknown>; answer?: Record<string, unknown>; error?: string }
+  type Call = (payload?: Record<string, unknown>) => Promise<Record<string, unknown>>
+  interface Machine extends Cli {
+    service: AgentMessages
+    delivered: Array<[string, string, string]>
+    stateDir: string
+    receivedDir: string
+    outgoing(): string[]
+    /** A new service on the same roots, as after its daemon restarted: the one before is stopped first. */
+    restart(): AgentMessages
+  }
+
+  const directory = {
+    revision: 4,
+    machines: [{ machineId: 'm1', name: 'studio' }, { machineId: 'm2', name: 'laptop' }],
+    tabs: [{ id: 'app', name: 'app', panes: [{ machineId: 'm1', agentId: 'lead' }, { machineId: 'm1', agentId: 'api' }, { machineId: 'm2', agentId: 'phone' }] }],
+  }
+  let live: Machine[] = []
+  afterEach(() => { for (const m of live) m.service.stop(); live = [] })
+
+  function pair() {
+    let flying = 0
+    const p = {
+      m1: null as unknown as Machine,
+      m2: null as unknown as Machine,
+      requests: [] as Relayed[],
+      /** The most of m1's file requests (`file_begin`, `file_chunk`) in flight to m2 at once. */
+      mostFlying: 0,
+      /** What happens to each of m1's requests to m2 on its way: carried, unless a test says otherwise. */
+      around: (_payload: Record<string, unknown>, call: Call): Promise<Record<string, unknown>> => call(),
+    }
+    const relay = async (by: AgentMessages, target: RpcTarget, payload: Record<string, unknown>): Promise<Record<string, unknown>> => {
+      const to = target.machineId === 'm1' ? p.m1 : target.machineId === 'm2' ? p.m2 : null
+      if (!to) throw new MessageError('NO_PEER_LINK', 'That machine is not paired with this one.')
+      const sent: Relayed = { by, to: target.machineId, payload }
+      p.requests.push(sent)
+      const call: Call = async (carried = payload) => {
+        const answer = await to.service.requests.agent_messages!(carried, OWNER_REMOTE)
+        if (answer.error !== undefined) {
+          sent.error = String(answer.error)
+          throw new RefusedError(String(answer.error), String(answer.detail))
+        }
+        return (sent.answer = answer)
+      }
+      const file = target.machineId === 'm2' && (payload.action === 'file_begin' || payload.action === 'file_chunk')
+      if (file) p.mostFlying = Math.max(p.mostFlying, ++flying)
+      try { return await (target.machineId === 'm2' ? p.around(payload, call) : call()) } finally { if (file) flying-- }
+    }
+    const machine = (machineId: string, agents: RegisteredSession[]): Machine => {
+      const dir = join(root, machineId)
+      mkdirSync(dir)
+      setAgentSettingsForTest(dir, { agentMessages: true })
+      const delivered: Array<[string, string, string]> = []
+      const core = fakeCore({
+        dataDir: dir,
+        daemon: { machineId: () => machineId, port: 18473 },
+        agents: { live: () => agents, displayName: (s) => (s as unknown as { title: string }).title, terminalAvailable: () => true },
+        turns: { deliver: (agentId, text, id) => { delivered.push([agentId, text, id]) }, onDelivery: () => () => {} },
+        account: { backend: vi.fn(async () => ({ status: 200, body: { success: true, data: directory } })) },
+      })
+      const stateDir = join(dir, 'state'), receivedDir = join(dir, 'received')
+      const m: Machine = {
+        ...cli(async (payload, asker = OWNER_LOCAL) => m.service.requests.agent_messages!(payload, asker)),
+        service: null as unknown as AgentMessages, delivered, stateDir, receivedDir,
+        outgoing: () => spooled(stateDir),
+        restart: () => {
+          m.service?.stop()
+          const service: AgentMessages = startAgentMessages(core, { stateDir, inboxRoot: join(dir, 'inbox'), receivedRoot: receivedDir, now: () => Date.now(),
+            rpc: (target, payload) => relay(service, target, payload) })
+          return (m.service = service)
+        },
+      }
+      m.restart()
+      live.push(m)
+      return m
+    }
+    p.m1 = machine('m1', [session('lead', '%1', 'codex'), session('api', '%2')])
+    p.m2 = machine('m2', [session('phone', '%1')])
+    return p
+  }
+  type Pair = ReturnType<typeof pair>
+
+  /** Every job a push started and its answers run, none of which waits on a timer. */
+  const settle = () => vi.advanceTimersByTimeAsync(0)
+  /** A request, or its answer, lost on its way: what the relay's line says once its time is up. */
+  const lost = (): MessageError => new MessageError('UNCONFIRMED', 'The daemon did not answer in time.')
+  /** m1's requests to m2 that push a file and hand its message over, in the order they went; only `by`'s, if said. */
+  const pushed = (p: Pair, by?: AgentMessages): Relayed[] =>
+    p.requests.filter((r) => r.to === 'm2' && (!by || r.by === by) && ['file_begin', 'file_chunk', 'deliver'].includes(String(r.payload.action)))
+  const indexes = (requests: Relayed[]): unknown[] => requests.filter((r) => r.payload.action === 'file_chunk').map((r) => r.payload.index)
+  const range = (from: number, to: number): number[] => Array.from({ length: to - from }, (_, i) => from + i)
+  /** What became of the message for phone, as m1's log says. */
+  const phoneStatus = async (p: Pair, id: unknown): Promise<DeliveryStatus | undefined> =>
+    ((await p.m1.ask({ action: 'history', tabId: 'app' })).messages as Array<{ id: string; statuses: DeliveryStatus[] }>)
+      .find((e) => e.id === id)?.statuses.find((s) => s.agentId === 'phone')
+  const fileOutbox = (p: Pair) => new MessageStore(p.m1.stateDir).state.fileOutbox
+  const received = (p: Pair, id: unknown): string => join(p.m2.receivedDir, String(id), 'build.zip')
+  const handedLines = (): string[] => logged.filter((line) => line.startsWith('[agent-files] handed over'))
+  /** What a release without files leaves of `state.json` after its load and first save (store.spec.ts has the same): only
+   *  the keys it knows, and each history message without `file`. */
+  const savedByReleaseWithoutFiles = (stateDir: string): void => {
+    const path = join(stateDir, 'state.json')
+    const state = JSON.parse(readFileSync(path, 'utf8')) as { history: Array<{ message: Message; statuses: unknown[] }>; local: unknown; outbox: unknown; noted: unknown; notes: unknown }
+    writeFileSync(path, JSON.stringify({
+      history: state.history.map(({ message: { file: _file, ...known }, statuses }) => ({ message: known, statuses })),
+      local: state.local, outbox: state.outbox, noted: state.noted, notes: state.notes,
+    }))
+  }
+
+  it('pushes the file, and its message reaches the pane there only once the file is whole and checked', async () => {
+    const p = pair()
+    const bytes = randomBytes(MiB)
+    // Before each request reaches m2: whether its pane was given anything, and whether the file is there under its name.
+    const seen: Array<{ action: unknown; delivered: number; whole: boolean }> = []
+    p.around = (payload, call) => {
+      const id = (payload.messageId ?? (payload.message as Message | undefined)?.id) as string | undefined
+      if (id) seen.push({ action: payload.action, delivered: p.m2.delivered.length, whole: existsSync(received(p, id)) })
+      return call()
+    }
+    const reply = await sendFile(p.m1, '%1', 'phone', bytes)
+    expect(reply.recipients).toEqual([{ name: 'phone', state: 'queued' }])
+    await settle()
+    expect(seen.map((s) => s.action)).toEqual(['file_begin', ...Array(16).fill('file_chunk'), 'deliver'])
+    expect(seen.slice(0, -1).filter((s) => s.delivered || s.whole)).toEqual([])
+    expect(seen.at(-1)).toEqual({ action: 'deliver', delivered: 0, whole: true })
+    expect(indexes(pushed(p))).toEqual(range(0, 16))
+    expect(p.m2.delivered).toHaveLength(1)
+    expect(p.m2.delivered[0][0]).toBe('phone')
+    expect(p.m2.delivered[0][1].endsWith(`\nthe build\nFile: ${received(p, reply.id)} (1.0 MB)`)).toBe(true)
+    expect(readFileSync(received(p, reply.id)).equals(bytes)).toBe(true)
+    // Handed over: nothing of it is left to send.
+    expect(fileOutbox(p)).toEqual([])
+    expect(p.m1.outgoing()).toEqual([])
+    expect(handedLines()).toEqual([`[agent-files] handed over · ${MiB} bytes · relay · 16 chunks · 0 resent · 0.0 s · ok`])
+  })
+
+  it('sends a lost chunk again, not one whose answer was lost, and delivers the message once', async () => {
+    const p = pair()
+    p.m1.service.start()
+    const bytes = randomBytes(MiB)
+    const once = new Set<string>()
+    const first = (what: string): boolean => !once.has(what) && !!once.add(what)
+    p.around = async (payload, call) => {
+      // Chunk 5 never reaches m2; chunk 9 and the message do, and their answers are lost on the way back.
+      if (payload.action === 'file_chunk' && payload.index === 5 && first('5')) throw lost()
+      const answer = await call()
+      if ((payload.action === 'file_chunk' && payload.index === 9 && first('9')) || (payload.action === 'deliver' && first('deliver'))) throw lost()
+      return answer
+    }
+    const reply = await sendFile(p.m1, '%1', 'phone', bytes)
+    await settle()
+    expect(indexes(pushed(p)).filter((index) => index === 5)).toHaveLength(2)
+    expect(new Set(indexes(pushed(p)))).toEqual(new Set(range(0, 16)))
+    // The message's answer was lost: it waits for m1's next try, its tries back to the first since the file got through.
+    expect(p.m2.delivered).toHaveLength(1)
+    expect(await phoneStatus(p, reply.id)).toMatchObject({ state: 'queued', reason: 'that machine is away: it is handed over once it is back' })
+    expect(fileOutbox(p)).toEqual([expect.objectContaining({ messageId: reply.id, tries: 0 })])
+    const tried = pushed(p).length
+    await vi.advanceTimersByTimeAsync(TICK_MS)
+    // The file whole there and its message known: begun, answered whole, and the message handed over again, taken once.
+    expect(pushed(p).slice(tried).map((r) => [r.payload.action, r.answer])).toEqual([['file_begin', { whole: true }], ['deliver', expect.objectContaining({ statuses: expect.any(Array) })]])
+    expect(p.m2.delivered).toHaveLength(1)
+    expect(readFileSync(received(p, reply.id)).equals(bytes)).toBe(true)
+    expect(fileOutbox(p)).toEqual([])
+    expect(p.m1.outgoing()).toEqual([])
+  })
+
+  it('ends a push whose requests keep failing, and goes on later from what the machine holds', async () => {
+    const p = pair()
+    p.m1.service.start()
+    const bytes = randomBytes(MiB)
+    let away = true
+    p.around = (payload, call) => (away && payload.action === 'file_chunk' && Number(payload.index) >= 4 ? Promise.reject(lost()) : call())
+    const reply = await sendFile(p.m1, '%1', 'phone', bytes)
+    await settle()
+    // Chunks 0-3 went; of the window after them, three failures in a row with nothing taken ended the push, none sent
+    // again. It got further, so its tries start again.
+    expect(indexes(pushed(p))).toEqual(range(0, 8))
+    expect(pushed(p).map((r) => r.payload.action)).not.toContain('deliver')
+    expect(await phoneStatus(p, reply.id)).toMatchObject({ state: 'queued', reason: 'that machine is away: it is handed over once it is back' })
+    expect(fileOutbox(p)).toEqual([expect.objectContaining({ messageId: reply.id, tries: 0 })])
+    away = false
+    const tried = pushed(p).length
+    await vi.advanceTimersByTimeAsync(TICK_MS)
+    const resumed = pushed(p).slice(tried)
+    expect(resumed[0]).toMatchObject({ payload: { action: 'file_begin' }, answer: { have: 3 } })
+    expect(indexes(resumed)).toEqual(range(4, 16))
+    expect(p.m2.delivered).toHaveLength(1)
+    expect(readFileSync(received(p, reply.id)).equals(bytes)).toBe(true)
+  })
+
+  it('begins a damaged file once more from its first chunk, and fails it when it arrives damaged again', async () => {
+    const p = pair()
+    const bytes = randomBytes(MiB)
+    let damage = 1
+    p.around = (payload, call) => {
+      if (payload.action !== 'file_chunk' || payload.index !== 3 || damage <= 0) return call()
+      damage--
+      const data = Buffer.from(String(payload.data), 'base64')
+      data[7] ^= 1
+      return call({ ...payload, data: data.toString('base64') })
+    }
+    const once = await sendFile(p.m1, '%1', 'phone', bytes)
+    await settle()
+    expect(pushed(p).filter((r) => r.payload.action === 'file_begin').map((r) => r.answer)).toEqual([{ have: -1 }, { have: -1 }])
+    expect(p.m2.delivered).toHaveLength(1)
+    expect(readFileSync(received(p, once.id)).equals(bytes)).toBe(true)
+    expect(handedLines()).toEqual([`[agent-files] handed over · ${MiB} bytes · relay · 32 chunks · 16 resent · 0.0 s · ok`])
+
+    // Damaged every time it goes: failed after its second try, with nothing delivered and nothing left to send.
+    damage = Infinity
+    const twice = await sendFile(p.m1, '%1', 'phone', bytes, 'again')
+    await settle()
+    expect(await phoneStatus(p, twice.id)).toMatchObject({ state: 'failed', code: 'FILE_CORRUPT', reason: 'the file arrived damaged twice' })
+    expect(pushed(p).filter((r) => r.payload.action === 'deliver').map((r) => (r.payload.message as Message).id)).toEqual([once.id])
+    expect(p.m2.delivered).toHaveLength(1)
+    expect(readdirSync(p.m2.receivedDir)).toEqual([once.id])
+    expect(fileOutbox(p)).toEqual([])
+    expect(p.m1.outgoing()).toEqual([])
+    expect(handedLines().at(-1)).toBe(`[agent-files] handed over · ${MiB} bytes · relay · 32 chunks · 16 resent · 0.0 s · FILE_CORRUPT`)
+  })
+
+  it('delivers a message handed over twice once', async () => {
+    const p = pair()
+    const bytes = randomBytes(2 * CHUNK_BYTES)
+    // m1's hand-over as the message went: a daemon stopped before it saved the hand-over's end hands it over again.
+    let kept = ''
+    p.around = (payload, call) => {
+      if (payload.action === 'deliver') kept = readFileSync(join(p.m1.stateDir, 'file-outbox.json'), 'utf8')
+      return call()
+    }
+    const reply = await sendFile(p.m1, '%1', 'phone', bytes)
+    await settle()
+    expect(p.m2.delivered).toHaveLength(1)
+    p.m1.service.stop()
+    writeFileSync(join(p.m1.stateDir, 'file-outbox.json'), kept)
+    const again = p.m1.restart()
+    again.start()
+    await vi.advanceTimersByTimeAsync(TICK_MS)
+    expect(pushed(p, again).map((r) => [r.payload.action, r.answer])).toEqual([['file_begin', { whole: true }], ['deliver', expect.objectContaining({ statuses: expect.any(Array) })]])
+    expect(p.m2.delivered).toHaveLength(1)
+    expect(readFileSync(received(p, reply.id)).equals(bytes)).toBe(true)
+    expect(fileOutbox(p)).toEqual([])
+  })
+
+  it('fails a machine whose Harness cannot take files, and sends it neither the file nor the message', async () => {
+    const p = pair()
+    // A daemon from before files answers an action it does not know so (service.ts `unknownAction`).
+    p.around = (payload, call) => (String(payload.action).startsWith('file_') ? Promise.reject(new RefusedError('UNKNOWN_ACTION', 'Unknown Agent Messages request.')) : call())
+    const reply = await sendFile(p.m1, '%1', 'phone', randomBytes(MiB))
+    await settle()
+    expect(await phoneStatus(p, reply.id)).toMatchObject({ state: 'failed', code: 'FILE_UNSUPPORTED', reason: 'its computer\'s Harness cannot take files: update Harness on laptop' })
+    expect(pushed(p).map((r) => r.payload.action)).toEqual(['file_begin'])
+    expect(p.m2.delivered).toEqual([])
+    expect(fileOutbox(p)).toEqual([])
+    expect(p.m1.outgoing()).toEqual([])
+    expect(handedLines()).toEqual([`[agent-files] handed over · ${MiB} bytes · relay · 0 chunks · 0 resent · 0.0 s · FILE_UNSUPPORTED`])
+  })
+
+  it('fails a machine for good on what no try changes: no room there, or its copy gone here', async () => {
+    const p = pair()
+    // 500 MB of received files (sparse) on m2 whose messages it does not hold: none may go to make room.
+    for (let i = 0; i < 25; i++) {
+      const dir = join(p.m2.receivedDir, `m00000${i.toString(36).padStart(2, '0')}`)
+      mkdirSync(dir, { recursive: true })
+      writeFileSync(join(dir, 'old.bin'), '')
+      truncateSync(join(dir, 'old.bin'), LIMITS.fileBytes)
+    }
+    const full = await sendFile(p.m1, '%1', 'phone', randomBytes(10))
+    await settle()
+    expect(await phoneStatus(p, full.id)).toMatchObject({ state: 'failed', code: 'RECEIVED_FULL', reason: FILE_REASONS.RECEIVED_FULL })
+    // Room again on m2, which reads its received folder afresh as it starts.
+    rmSync(p.m2.receivedDir, { recursive: true })
+    p.m2.restart()
+
+    // The spool's copy deleted under the push: no chunk can be read.
+    p.around = (payload, call) => {
+      if (payload.action === 'file_begin') rmSync(join(p.m1.stateDir, 'outgoing', (payload.message as Message).id))
+      return call()
+    }
+    const gone = await sendFile(p.m1, '%1', 'phone', randomBytes(MiB))
+    await settle()
+    expect(await phoneStatus(p, gone.id)).toMatchObject({ state: 'failed', code: 'FILE_LOST', reason: FILE_REASONS.FILE_LOST })
+    expect(pushed(p).map((r) => r.payload.action)).not.toContain('deliver')
+    expect(p.m2.delivered).toEqual([])
+    expect(fileOutbox(p)).toEqual([])
+  })
+
+  it('has at most 4 file requests in flight to a machine, whatever files go to it', async () => {
+    const p = pair()
+    const held: Array<() => void> = []
+    p.around = async (payload, call) => {
+      if (String(payload.action).startsWith('file_')) await new Promise<void>((go) => held.push(go))
+      return call()
+    }
+    const a = randomBytes(MiB), b = randomBytes(MiB)
+    const first = await sendFile(p.m1, '%1', 'phone', a, 'a')
+    const second = await sendFile(p.m1, '%2', 'phone', b, 'b')
+    await settle()
+    while (held.length) {
+      held.shift()!()
+      await settle()
+    }
+    expect(p.mostFlying).toBe(FILE_IN_FLIGHT)
+    expect(p.m2.delivered).toHaveLength(2)
+    expect(readFileSync(received(p, first.id)).equals(a)).toBe(true)
+    expect(readFileSync(received(p, second.id)).equals(b)).toBe(true)
+  })
+
+  it('fails a file whose machine was away for 7 days, and deletes its copy', async () => {
+    const p = pair()
+    p.m1.service.start()
+    p.around = () => Promise.reject(new MessageError('DISCONNECTED', 'The daemon connection closed.'))
+    const reply = await sendFile(p.m1, '%1', 'phone', randomBytes(MiB))
+    await settle()
+    expect(await phoneStatus(p, reply.id)).toMatchObject({ state: 'queued', reason: 'that machine is away: it is handed over once it is back' })
+    expect(fileOutbox(p)).toEqual([expect.objectContaining({ messageId: reply.id, tries: 1 })])
+    expect(p.m1.outgoing()).toEqual([reply.id])
+    vi.setSystemTime(Date.now() + LIMITS.fileExpiry)
+    await vi.advanceTimersByTimeAsync(TICK_MS)
+    expect(await phoneStatus(p, reply.id)).toMatchObject({ state: 'failed', code: 'FILE_EXPIRED', reason: FILE_REASONS.FILE_EXPIRED })
+    expect(p.m1.outgoing()).toEqual([])
+    expect(fileOutbox(p)).toEqual([])
+    expect(pushed(p).map((r) => r.payload.action)).not.toContain('deliver')
+    expect(handedLines()).toEqual([expect.stringMatching(new RegExp(`^\\[agent-files\\] handed over · ${MiB} bytes · relay · 0 chunks · 0 resent · \\d+\\.\\d s · FILE_EXPIRED$`))])
+  })
+
+  it('begins a file a machine keeps forgetting at most 3 times a try, then waits for its next try', async () => {
+    const p = pair()
+    p.around = (payload, call) => (payload.action === 'file_chunk' ? Promise.reject(new RefusedError('FILE_NOT_BEGUN', 'That file was not begun here.')) : call())
+    const reply = await sendFile(p.m1, '%1', 'phone', randomBytes(MiB))
+    await settle()
+    expect(pushed(p).filter((r) => r.payload.action === 'file_begin')).toHaveLength(3)
+    expect(pushed(p).map((r) => r.payload.action)).not.toContain('deliver')
+    expect(await phoneStatus(p, reply.id)).toMatchObject({ state: 'queued' })
+    expect(fileOutbox(p)).toEqual([expect.objectContaining({ messageId: reply.id, tries: 1 })])
+  })
+
+  it('sends the file again from its first chunk to a machine that restarted mid-file, and its message reaches the pane once', async () => {
+    // The plan's Review Focus 2: a receiver that restarts forgets its transfer, and takes the file again from chunk 0.
+    const p = pair()
+    const bytes = randomBytes(MiB)
+    let restarted = false
+    p.around = (payload, call) => {
+      if (payload.action === 'file_chunk' && payload.index === 8 && !restarted) {
+        restarted = true
+        p.m2.restart()
+      }
+      return call()
+    }
+    const reply = await sendFile(p.m1, '%1', 'phone', bytes)
+    await settle()
+    const begins = pushed(p).filter((r) => r.payload.action === 'file_begin')
+    expect(begins.map((r) => r.answer)).toEqual([{ have: -1 }, { have: -1 }])
+    expect(indexes(pushed(p).slice(pushed(p).indexOf(begins[1])))).toEqual(range(0, 16))
+    expect(p.m2.delivered).toHaveLength(1)
+    expect(p.m2.delivered[0][1].endsWith(`\nFile: ${received(p, reply.id)} (1.0 MB)`)).toBe(true)
+    expect(readFileSync(received(p, reply.id)).equals(bytes)).toBe(true)
+    expect(readdirSync(join(p.m2.receivedDir, String(reply.id)))).toEqual(['build.zip'])
+  })
+
+  it('begins the file again when the machine restarted between its last chunk and the message', async () => {
+    const p = pair()
+    const bytes = randomBytes(2 * CHUNK_BYTES)
+    let restarted = false
+    p.around = (payload, call) => {
+      if (payload.action === 'deliver' && !restarted) {
+        restarted = true
+        p.m2.restart()
+      }
+      return call()
+    }
+    const reply = await sendFile(p.m1, '%1', 'phone', bytes)
+    await settle()
+    // Its file not whole there any more (FILE_INCOMPLETE): begun again from chunk 0, and the message then taken once.
+    expect(pushed(p).map((r) => [r.payload.action, r.error ?? r.answer])).toEqual([
+      ['file_begin', { have: -1 }], ['file_chunk', { have: 0 }], ['file_chunk', { whole: true }], ['deliver', 'FILE_INCOMPLETE'],
+      ['file_begin', { have: -1 }], ['file_chunk', { have: 0 }], ['file_chunk', { whole: true }], ['deliver', expect.objectContaining({ statuses: expect.any(Array) })],
+    ])
+    expect(p.m2.delivered).toHaveLength(1)
+    expect(readFileSync(received(p, reply.id)).equals(bytes)).toBe(true)
+    expect(fileOutbox(p)).toEqual([])
+  })
+
+  it('goes on from what the machine holds once the sender restarted mid-file, sending no chunk it has again', async () => {
+    // The plan's Review Focus 3.
+    const p = pair()
+    const bytes = randomBytes(MiB)
+    const before = p.m1.service
+    let stoppedAt = -1
+    p.around = async (payload, call) => {
+      const answer = await call()
+      if (payload.action === 'file_chunk' && payload.index === 8 && stoppedAt < 0) {
+        before.stop()
+        stoppedAt = p.requests.length
+      }
+      return answer
+    }
+    const reply = await sendFile(p.m1, '%1', 'phone', bytes)
+    await settle()
+    // Stopped, it asks nothing more.
+    expect(stoppedAt).toBeGreaterThan(0)
+    expect(p.requests.slice(stoppedAt).filter((r) => r.by === before)).toEqual([])
+    expect(p.m2.delivered).toEqual([])
+    const after = p.m1.restart()
+    after.start()
+    await vi.advanceTimersByTimeAsync(TICK_MS)
+    const resumed = pushed(p, after)
+    const have = (resumed[0].answer as { have: number }).have
+    expect(have).toBeGreaterThanOrEqual(8)
+    expect(indexes(resumed)).toEqual(range(have + 1, 16))
+    expect(resumed.at(-1)!.payload.action).toBe('deliver')
+    expect(p.m2.delivered).toHaveLength(1)
+    expect(readFileSync(received(p, reply.id)).equals(bytes)).toBe(true)
+    expect(p.m1.outgoing()).toEqual([])
+  })
+
+  it('delivers an empty file at its first request, with no chunk', async () => {
+    // The plan's Review Focus 4.
+    const p = pair()
+    const reply = await sendFile(p.m1, '%1', 'phone', Buffer.alloc(0))
+    await settle()
+    expect(pushed(p).map((r) => [r.payload.action, r.answer])).toEqual([['file_begin', { whole: true }], ['deliver', expect.objectContaining({ statuses: expect.any(Array) })]])
+    expect(p.m2.delivered[0][1].endsWith(`\nFile: ${received(p, reply.id)} (0 B)`)).toBe(true)
+    expect(p.m1.outgoing()).toEqual([])
+    expect(handedLines()).toEqual(['[agent-files] handed over · 0 bytes · relay · 0 chunks · 0 resent · 0.0 s · ok'])
+  })
+
+  describe('after a release without files ran on the sender mid-file', () => {
+    // The plan's Review Focus 6 (call 16): it kept no hand-over of the file message and took `file` off it.
+    async function downgraded(p: Pair, bytes: Buffer): Promise<string> {
+      const before = p.m1.service
+      p.around = async (payload, call) => {
+        const answer = await call()
+        if (payload.action === 'file_chunk' && payload.index === 8) before.stop()
+        return answer
+      }
+      const reply = await sendFile(p.m1, '%1', 'phone', bytes)
+      await settle()
+      savedByReleaseWithoutFiles(p.m1.stateDir)
+      return reply.id as string
+    }
+
+    it('goes on with the file once upgraded, and never delivers its text alone', async () => {
+      const p = pair()
+      const bytes = randomBytes(MiB)
+      const id = await downgraded(p, bytes)
+      expect(p.m2.delivered).toEqual([])
+      p.m1.restart().start()
+      await vi.advanceTimersByTimeAsync(TICK_MS)
+      expect(p.m2.delivered).toHaveLength(1)
+      expect(p.m2.delivered[0][1].endsWith(`\nthe build\nFile: ${received(p, id)} (1.0 MB)`)).toBe(true)
+      expect(readFileSync(received(p, id)).equals(bytes)).toBe(true)
+      expect(p.m1.outgoing()).toEqual([])
+    })
+
+    it('fails the file once 7 days old, sending nothing more', async () => {
+      const p = pair()
+      const id = await downgraded(p, randomBytes(MiB))
+      vi.setSystemTime(Date.now() + LIMITS.fileExpiry)
+      p.m1.restart().start()
+      await vi.advanceTimersByTimeAsync(TICK_MS)
+      expect(await phoneStatus(p, id)).toMatchObject({ state: 'failed', code: 'FILE_EXPIRED', reason: FILE_REASONS.FILE_EXPIRED })
+      expect(p.m1.outgoing()).toEqual([])
+      expect(pushed(p).map((r) => r.payload.action)).not.toContain('deliver')
+      expect(p.m2.delivered).toEqual([])
+    })
+  })
+
+  it('writes no file name, content, message id or machine id into a log line', async () => {
+    const p = pair()
+    p.m1.service.start()
+    vi.spyOn(console, 'warn').mockImplementation((line: unknown) => { logged.push(String(line)) })
+    const content = Buffer.from('quarterly-roadmap-secret '.repeat(50_000))
+    const once = new Set<string>()
+    const first = (what: string): boolean => !once.has(what) && !!once.add(what)
+    p.around = async (payload, call) => {
+      if (payload.action === 'file_chunk' && payload.index === 2 && first('lose')) throw lost()
+      if (payload.action === 'file_chunk' && payload.index === 3 && first('damage')) {
+        const data = Buffer.from(String(payload.data), 'base64')
+        data[0] ^= 1
+        return call({ ...payload, data: data.toString('base64') })
+      }
+      const answer = await call()
+      if (payload.action === 'deliver' && first('deliver')) throw lost()
+      return answer
+    }
+    const reply = await sendFile(p.m1, '%1', 'phone', content, 'the plan', 'roadmap-q3.pdf')
+    await settle()
+    await vi.advanceTimersByTimeAsync(TICK_MS)
+    expect(p.m2.delivered).toHaveLength(1)
+    expect(handedLines()).toHaveLength(1)
+    const secrets = ['roadmap-q3', content.subarray(0, 16).toString(), String(reply.id), 'm1', 'm2']
+    expect(logged.filter((line) => secrets.some((secret) => line.includes(secret)))).toEqual([])
   })
 })
