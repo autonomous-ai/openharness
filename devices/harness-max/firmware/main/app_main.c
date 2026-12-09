@@ -1,6 +1,6 @@
 // Harness Max entry point: the coprocessor held, the board described, the settings, the I2C bus, the glass, the Pro's
-// recorder and the chime, the app (app/max_app.c: the render and touch tasks and the callbacks the cable makes), then the Pro's cable
-// over the USB-Serial-JTAG port, and a freshly installed image confirmed as the Pro confirms its own.
+// recorder and the chime, the app (app/max_app.c: the render and touch tasks and the callbacks the cable makes), then
+// the Pro's cable over the USB-Serial-JTAG port, and a freshly installed image confirmed as the Pro confirms its own.
 #include <inttypes.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -74,8 +74,8 @@ void app_main(void)
     max_app_start();
     pro_cable_start();
 
-    // A freshly installed image is confirmed by fw_confirm_* (sys/fw_update.h): never before the first frame, then after
-    // 60 s up with a 30 s cable session (or 180 s up without). One that never paints is reverted at once.
+    // A freshly installed image is confirmed by fw_confirm_* (sys/fw_update.h): never before the first frame, then
+    // after 60 s up with a 30 s cable session (or 180 s up without). One that never paints is reverted at once.
     if (max_app_wait_first_frame(10000)) {
         fw_confirm_frame_painted();
         while (fw_confirm_pending()) {

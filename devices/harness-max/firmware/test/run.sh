@@ -100,7 +100,7 @@ cc "${cflags[@]}" -I"$fw/main/app" -I"$pro/main/display" -I"$pro/main" -I"$pro/m
    "$pro/main/pod/pod_model.c" "$pro/main/pod/needs.c"
 "$out/test_max_view"
 
-# The Max's faces from the Pro's baker, and its committed 104 px app icons against gen_app_icons.py --max --check.
+# The Max's faces from the Pro's baker, and its committed 104 and 44 px app icons (gen_app_icons.py --max --check).
 python3 "$here/test_max_fonts.py"
 python3 "$here/test_max_icons.py"
 
