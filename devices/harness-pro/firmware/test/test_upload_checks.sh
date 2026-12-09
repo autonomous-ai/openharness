@@ -167,4 +167,56 @@ expect "non-object manifest aborts" 1 "not a JSON object" --merge-test "$T/arr.j
 echo 'not json' > "$T/bad.json"
 expect "unparseable manifest aborts" 1 "not valid JSON" --merge-test "$T/bad.json"
 
+# 12. A Max release waits for the hello's flip (README, "Release over the cable", step 1): until the Max's
+# main/CMakeLists.txt defines CABLE_HELLO_OTA=1, --dry-run and the upload refuse before the manifest is read. The
+# test-only UPLOAD_FW_HELLO_CMAKELISTS stands in for that file. Past the check, the run's next step is the curl stub.
+FLIP="CABLE_HELLO_OTA=1"
+# hello_refused NAME ARGS...: exits 1 naming the flip, and no stub ran.
+hello_refused() {
+    local name="$1" out rc; shift
+    out="$(bash "$S" "$@" 2>&1)"; rc=$?
+    if [ "$rc" -eq 1 ] && printf '%s' "$out" | grep -qF "$FLIP" && printf '%s' "$out" | grep -qF "step 1" \
+        && ! printf '%s' "$out" | grep -qF "must not run"
+    then pass "$name"
+    else flunk "$name" "rc=$rc, want 1 naming $FLIP and no stub: $out"; fi
+}
+# past_hello NAME ARGS...: the hello check let the run through to the manifest read (the curl stub).
+past_hello() {
+    local name="$1" out rc; shift
+    out="$(bash "$S" "$@" 2>&1)"; rc=$?
+    if printf '%s' "$out" | grep -qF "curl must not run" && ! printf '%s' "$out" | grep -qF "$FLIP"
+    then pass "$name"
+    else flunk "$name" "rc=$rc, want the curl stub reached: $out"; fi
+}
+hello_file() { printf '%s\n' "# CABLE_HELLO_OTA with the first harness-max image" \
+    "target_compile_definitions(\${COMPONENT_LIB} PRIVATE HT_WIDTH=1920)" "$@" > "$T/CMakeLists.txt"; }
+
+hello_file 'target_compile_definitions(${COMPONENT_LIB} PRIVATE "CABLE_BOARD=\"max\"" CABLE_HELLO_OTA=0)'
+for args in "--board max --dry-run" "--board max" "--dry-run --board max"; do
+    # shellcheck disable=SC2086 # the cases are word lists
+    UPLOAD_FW_HELLO_CMAKELISTS="$T/CMakeLists.txt" hello_refused "max hello at 0 refuses: $args" $args
+done
+UPLOAD_FW_HELLO_CMAKELISTS="$T/CMakeLists.txt" past_hello "pro --dry-run never checks the Max's hello" --dry-run
+UPLOAD_FW_HELLO_CMAKELISTS="$T/CMakeLists.txt" past_hello "pro upload never checks the Max's hello" --board pro
+UPLOAD_FW_HELLO_CMAKELISTS="$T/CMakeLists.txt" expect "max --check-only still runs at hello 0" 0 \
+    "ok: $T/max.bin is harness_max 0.1.0" --board max --check-only "$T/max.bin"
+
+hello_file '    target_compile_definitions(${COMPONENT_LIB} PRIVATE "CABLE_BOARD=\"max\"" CABLE_HELLO_OTA=1)'
+UPLOAD_FW_HELLO_CMAKELISTS="$T/CMakeLists.txt" past_hello "max --dry-run passes at hello 1" --board max --dry-run
+UPLOAD_FW_HELLO_CMAKELISTS="$T/CMakeLists.txt" past_hello "max upload passes at hello 1" --board max
+
+# Fail closed: a =1 only in a comment, no define at all, a value other than 1, or no file.
+hello_file '# target_compile_definitions(${COMPONENT_LIB} PRIVATE CABLE_HELLO_OTA=1)' \
+    'target_compile_definitions(${COMPONENT_LIB} PRIVATE "CABLE_BOARD=\"max\"" CABLE_HELLO_OTA=0)'
+UPLOAD_FW_HELLO_CMAKELISTS="$T/CMakeLists.txt" hello_refused "max hello at 1 only in a comment refuses" --board max --dry-run
+hello_file 'target_compile_definitions(${COMPONENT_LIB} PRIVATE "CABLE_BOARD=\"max\"")'
+UPLOAD_FW_HELLO_CMAKELISTS="$T/CMakeLists.txt" hello_refused "max with no hello define refuses" --board max --dry-run
+hello_file 'target_compile_definitions(${COMPONENT_LIB} PRIVATE CABLE_HELLO_OTA=yes)'
+UPLOAD_FW_HELLO_CMAKELISTS="$T/CMakeLists.txt" hello_refused "max hello not 1 refuses" --board max --dry-run
+UPLOAD_FW_HELLO_CMAKELISTS="$T/no-such-CMakeLists.txt" hello_refused "max with no CMakeLists refuses" --board max
+
+# The repository's own Max says CABLE_HELLO_OTA=0 until its first release: a dry run refuses before the network. The
+# first release's PR, which flips it, turns this case into past_hello.
+hello_refused "max --dry-run refuses against the repository's hello" --board max --dry-run
+
 exit $fail
