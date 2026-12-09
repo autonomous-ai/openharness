@@ -54,9 +54,8 @@ it('refuses on Windows a configuration folder outside the profile and the data f
 // the launch is refused before anything is written, in words a person reads.
 it('refuses on Windows a configuration that borrows a link, writing nothing, and publishes one without', async () => {
   const target = join(root, 'native', 'sessions'), links = [{ name: 'sessions', target }]
-  const held = publish('fixture-agent', files, links, () => true, 'win32')
-  await expect(held).rejects.toThrow(/^Hook preparation is waiting: Grok on a grid model does not run on Windows\.$/)
-  await expect(held).rejects.toMatchObject({ hold: 'Grok on a grid model does not run on Windows.' })
+  const refused = publish('fixture-agent', files, links, () => true, 'win32')
+  await expect(refused).rejects.toThrow(/^Grok on a grid model does not run on Windows\.$/)
   expect(readdirSync(root)).toEqual([])
   const plain = await publish('fixture-agent', files, [], () => true, 'win32')
   expect(readFileSync(join(plain.directory, 'models.json'), 'utf8')).toBe(files[0]!.content)

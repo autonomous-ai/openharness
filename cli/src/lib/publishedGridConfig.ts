@@ -10,6 +10,7 @@ import { hostPlatform } from '../engines/kit/windowsFiles.js'
 import { HookPreparationHeld, directoryChanged, flushDirectory, hookPreparationRoutes, inspectHookFile, runHookPreparation, type HookPreparationAttempt, type HookPreparationProof } from '../engines/kit/nativeHookFiles.js'
 import type { GridConfigFile, GridConfigLink } from './gridLaunchWire.js'
 import { requireWindowsStateDirectory } from './secureState.js'
+import { WindowsLaunchRefused } from './windows/launch.js'
 
 const identity = (info: NonNullable<ReturnType<typeof lstatSync>>) => `${info.dev}:${info.ino}:${info.mode}:${info.uid}`
 const missing = (error: unknown) => (error as NodeJS.ErrnoException).code === 'ENOENT'
@@ -64,8 +65,9 @@ export async function publishGridConfigDir(key: string, inputFiles: readonly Gri
     throw new HookPreparationHeld('the generated configuration request is invalid')
   }
   // Windows cannot hold a borrowed link: a standard user's symlink fails with EPERM, and an administrator's is a reparse
-  // point NativePaths refuses, so the launch is refused here, before anything is written (the Dell, #4938; #4945).
-  if (platform === 'win32' && links.length) throw new HookPreparationHeld('Grok on a grid model does not run on Windows.')
+  // point NativePaths refuses, so the launch is refused here, before anything is written (the Dell, #4938; #4945). A
+  // refusal, not a hold: it never runs, so the person reads that, not "Hook preparation is waiting".
+  if (platform === 'win32' && links.length) throw new WindowsLaunchRefused('Grok on a grid model does not run on Windows.')
   const content = JSON.stringify({ version: 1, key, files, links })
   if (Buffer.byteLength(content) > 1024 * 1024) throw new HookPreparationHeld('the generated configuration exceeds its limit')
   const digest = createHash('sha256').update(content).digest('hex')
