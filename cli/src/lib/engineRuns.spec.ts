@@ -38,6 +38,17 @@ vi.mock('node:fs/promises', async (original) => {
     rm: async (...args: Parameters<typeof actual.rm>) => { await disk.removing?.(String(args[0])); return actual.rm(...args) },
   }
 })
+/** The pid [asPid] gives this worker: a small one is a process of this machine's, whose start no case may read. */
+const pretended = vi.hoisted(() => ({ pid: null as number | null }))
+vi.mock('./processLiveness.js', async (original) => {
+  const actual = await original<typeof import('./processLiveness.js')>()
+  // Its start is none, as `ps` says of a pid that is not there: in the record, and in the lock's line.
+  return { ...actual,
+    processStartMarker: (pid: number) => pid === pretended.pid ? null : actual.processStartMarker(pid),
+    processLockIdentity: (pid: number) =>
+      pid === pretended.pid ? { startMarker: '', generationMarker: '' } : actual.processLockIdentity(pid),
+  }
+})
 
 const onWindows = process.platform === 'win32'
 const asRoot = process.getuid?.() === 0
@@ -146,7 +157,11 @@ const asWindows = <T>(act: () => Promise<T> | T): Promise<T> => asPlatform('win3
 async function asPid<T>(value: number, act: () => Promise<T> | T): Promise<T> {
   const pid = Object.getOwnPropertyDescriptor(process, 'pid')!
   Object.defineProperty(process, 'pid', { ...pid, value })
-  try { return await act() } finally { Object.defineProperty(process, 'pid', pid) }
+  pretended.pid = value
+  try { return await act() } finally {
+    Object.defineProperty(process, 'pid', pid)
+    pretended.pid = null
+  }
 }
 /** An exact start, as Windows' process table says one: [ms] after the test's time. */
 const startAt = (ms: number): string => `w:${BigInt(clock + ms + 11_644_473_600_000) * 10_000n}`
