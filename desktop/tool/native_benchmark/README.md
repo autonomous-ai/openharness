@@ -11,7 +11,9 @@ savings. The connected fixture runs the Release desktop, its full local daemon,
 and real tmux terminals with a private home, identity, control port and socket.
 `FLUTTER_TEST` is absent: local background services and daemon supervision
 remain active. Environment installation, sign-in and update acquisition are
-substituted; the workspace is signed out. The injected discovery uses the
+substituted; the workspace is signed out. The product never shows a signed-out
+workspace: its required sign-in page comes first (`lib/app_shell.dart`). The
+fixture skips that page, so the measured screen exists only in the fixture. The injected discovery uses the
 externally owned test daemon and disables ownership-triggered restarts. It does
 not use real conversations, model accounts or the installed daemon.
 

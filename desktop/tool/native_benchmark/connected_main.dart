@@ -1,6 +1,8 @@
-// A real, signed-out local workspace in an isolated Release application.
+// A signed-out local workspace in an isolated Release application. The product
+// never shows one: it puts its required sign-in page in front (lib/app_shell.dart),
+// and this fixture skips that page, so the measured screen exists only here.
 // All terminal I/O, discovery, daemon supervision, UI and local background
-// services run normally. Only installer/auth/update acquisition is substituted.
+// services run normally. Installer/auth/update acquisition is substituted.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
