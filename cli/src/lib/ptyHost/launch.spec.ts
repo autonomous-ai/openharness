@@ -157,7 +157,7 @@ describe('listDiscoveries', () => {
 /**
  * A stand-in for `harness-pty serve --home <dir>`: a Node script that records each start in
  * `<home>/spawns`, then serves (writing its discovery file once it listens), fails, or exits
- * at once as a host that found another one serving does.
+ * cleanly as a host that found another one serving does, after a start slower than the 300 ms a test waits.
  */
 function fakeBinary(mode: 'serve' | 'fail' | 'quiet' | 'deaf', options: { instance?: string; versionLine?: string; file?: string } = {}): string {
   const instance = options.instance ?? LEGACY
@@ -182,7 +182,10 @@ fs.appendFileSync(path.join(home, 'spawns'), process.pid + '\\n')
 fs.writeFileSync(path.join(home, 'env.json'), JSON.stringify({ TMUX: process.env.TMUX ?? null, TMUX_PANE: process.env.TMUX_PANE ?? null, KEPT: process.env.PTY_LAUNCH_KEPT ?? null }))
 fs.writeFileSync(path.join(home, 'cwd'), process.cwd())
 if (${JSON.stringify(mode)} === 'fail') process.exit(4)
-if (${JSON.stringify(mode)} === 'quiet') process.exit(0)
+if (${JSON.stringify(mode)} === 'quiet') {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500)
+  process.exit(0)
+}
 const endpoint = path.join(run, 'h.sock')
 fs.rmSync(endpoint, { force: true })
 if (${JSON.stringify(mode)} === 'deaf') {
@@ -338,9 +341,16 @@ describe.skipIf(process.platform === 'win32')('ensurePtyHost', () => {
     expect(Date.now() - started).toBeLessThan(4_000)
   })
 
-  it('is unavailable when no discovery file appears in time', async () => {
-    const result = await ensurePtyHost(home(), { target: null, binary: fakeBinary('quiet'), waitMs: 300 })
+  it('is unavailable when no discovery file appears in time, though the host started exits cleanly', async () => {
+    const dir = home()
+    // The host the started one found serving: dead, so it does not answer.
+    writeDiscovery(dir, { protocol: PTY_PROTOCOL, instance: LEGACY, endpoint: path.join(dir, 'gone.sock'), pid: deadPid(), version: 'old', token: 't' })
+    // Once a host has started, only the wait after its clean exit asks whether a host is alive.
+    let cleanExitSeen = false
+    const liveness = { alive: () => { if (spawnCount(dir) > 0) cleanExitSeen = true; return false } }
+    const result = await ensurePtyHost(dir, { target: null, binary: fakeBinary('quiet'), waitMs: 300, liveness })
     expect(result).toEqual({ unavailable: expect.stringContaining('300 ms'), code: 'PTY_HOST_UNAVAILABLE' })
+    expect(cleanExitSeen).toBe(true)
   })
 
   it('is unavailable, saying so, when the endpoint a new discovery file names refuses connections', async () => {
