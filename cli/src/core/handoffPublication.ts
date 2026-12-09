@@ -26,12 +26,13 @@ export interface HandoffPublicationDeps {
   now?(): number
   /** How long a discovery or a selection is kept for its request: the request's deadline. */
   deadlineMs?: number
-  /** Makes the project's handoff folder owner-only; by default handoffPrivateFolder's. */
-  privateFolder?: (path: string) => Promise<void>
+  /** Makes the project's handoff folder owner-only before [until], the request's end by [now]; by default
+   *  handoffPrivateFolder's. */
+  privateFolder?: (path: string, until: number) => Promise<void>
 }
 /** On Windows, where a POSIX mode is ignored and a folder inherits its repository's access, the core runs icacls (and
  *  whoami, once) for each handoff (#4946); elsewhere the modes the files are made with suffice. */
-export function handoffPrivateFolder(platform: NodeJS.Platform = hostPlatform()): ((path: string) => Promise<void>) | undefined {
+export function handoffPrivateFolder(platform: NodeJS.Platform = hostPlatform()): ((path: string, until: number) => Promise<void>) | undefined {
   return platform === 'win32'
     ? privateFolders({ runner: runGuestCommand, log: line => console.warn(line), now: () => performance.now() })
     : undefined
@@ -58,6 +59,8 @@ export function createHandoffPublisher(deps: HandoffPublicationDeps) {
       engine: source.engine, sessionId: source.sessionId, transcriptPath: source.transcriptPath }, until: now() + keptMs })
   }
   const publish = async (prepared: PreparedHandoff, permit: HandoffPermit) => {
+    // The request's end, as far as the core knows it: what the folder's commands may take is what is left of it.
+    const until = now() + keptMs
     try {
       validateHandoff(prepared)
       prepared = structuredClone(prepared)
@@ -139,7 +142,7 @@ export function createHandoffPublisher(deps: HandoffPublicationDeps) {
       }
       return await publishHandoff(join(deps.directory, 'handoff-receipts'), prepared, verify, () => {
         if (!permit.current(request)) throw new HandoffError('HANDOFF_UNAVAILABLE')
-      }, privateFolder)
+      }, privateFolder && (path => privateFolder(path, until)))
     } catch (error) {
       if (error instanceof HandoffError) throw error
       return hold()

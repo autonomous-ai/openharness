@@ -1,4 +1,6 @@
-import { writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import type { GuestRunOptions, GuestRunResult } from '../guestRunner.js'
 import { HandoffError } from '../handoffAuthority.js'
@@ -186,6 +188,33 @@ describe('privateFolders', () => {
       expect(logs).toEqual(['[handoff] private folder · saved list not removed · EBUSY', '[handoff] private folder · ACL_UNREADABLE'])
     } finally {
       removal.throws = undefined
+    }
+  })
+
+  it('a saved list holding only the folder name is not what it set', async () => {
+    const logs: string[] = []
+    const make = privateFolders({ key: () => '1:42', log: (line) => logs.push(line), now: () => 0,
+      runner: async (_command, args) => { if (args.includes('/save')) writeFileSync(args[2]!, FOLDER, 'utf16le'); return whoamiOk } })
+    await expect(make(FOLDER, LEFT)).rejects.toBeInstanceOf(HandoffError)
+    expect(logs).toEqual(['[handoff] private folder · ACL_OPEN'])
+  })
+
+  it('by default knows a folder by its file id: the same folder once, another one made in its place again', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'private-folder-')), folder = join(root, 'handoff')
+    try {
+      mkdirSync(folder)
+      let saves = 0
+      const make = privateFolders({ log: () => {}, now: () => 0, runner: async (_command, args) => {
+        if (args.includes('/save')) { saves += 1; writeFileSync(args[2]!, `${folder}\r\n${PRIVATE_SDDL}\r\n`, 'utf16le') }
+        return whoamiOk
+      } })
+      await make(folder, LEFT); await make(folder, LEFT)
+      expect(saves).toBe(1)
+      rmSync(folder, { recursive: true }); mkdirSync(join(root, 'other')); mkdirSync(folder)
+      await make(folder, LEFT)
+      expect(saves).toBe(2)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
     }
   })
 

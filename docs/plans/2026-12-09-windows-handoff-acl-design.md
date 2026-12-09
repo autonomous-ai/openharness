@@ -27,9 +27,9 @@ conversation's transcript. Make the folder and its files owner-only on Windows t
   `(path) => Promise<void>`; on success logs `[handoff] private folder · whoami <n> ms · icacls <n> ms · read back <n> ms`
   (whoami 0 once kept); on failure logs `[handoff] private folder · <CODE>` with no path (`WHOAMI_FAILED`,
   `WHOAMI_TIMEOUT`, `ICACLS_FAILED`, `ICACLS_TIMEOUT`, `FOLDER_UNREADABLE`, `ACL_UNREADABLE`, `ACL_OPEN`) and throws
-  `HandoffError('HANDOFF_UNAVAILABLE')`. The three commands share one 4 s budget, each bounded by what the ones before it
-  left (the request has 5 s, `HANDOFF_DEADLINE_MS`). A saved list it cannot remove is logged
-  (`saved list not removed · <code>`) and changes nothing. A failure is kept for nothing: the next publication tries
+  `HandoffError('HANDOFF_UNAVAILABLE')`. Each command is bounded by what the request has left (the core passes its end, the
+  publication's start plus `HANDOFF_DEADLINE_MS`); one with no time left does not run. A saved list it cannot remove is logged
+  (`saved list not removed · <code>`) and changes nothing; with two failures the cause is the last line. A failure is kept for nothing: the next publication tries
   again.
 - `publishHandoff` (`lib/handoffPublication.ts`) takes an optional `privateFolder`; it is called right after the
   handoff folder is made and trusted, before the ignore file or any stage is written in it (an existing folder from an
@@ -37,10 +37,11 @@ conversation's transcript. Make the folder and its files owner-only on Windows t
 - Once a process for a folder (review, Builder01): icacls walks every file in the folder and a handoff's stages stay, so
   a folder is remembered by its path and file id (64 at most) and not made private again; one removed and made again
   (another id) is. Then the folder's access list is read back (`icacls /save`, SDDL by SID): a DACL not protected, or
-  any allowed entry for another account (an explicit one `/grant:r` leaves included), holds with `ACL_OPEN` (PM). The
-  read fails closed (fix review): every entry but a deny one lets someone in, a conditional one (`XA`, `ZA`) too, and an
-  entry it cannot read holds (`ACL_UNREADABLE`). `LA` is the owner when whoami's SID is the built-in Administrator's
-  (RID 500); `OW` (owner rights) is not accepted, as the folder's owner is not checked on Windows.
+  anything but exactly what was set holds with `ACL_OPEN` (PM, after the fix reviews): the DACL `D:P` or `D:PAI` with
+  the three entries `(A;OICI;FA;;;<owner>)`, `(A;OICI;FA;;;SY)`, `(A;OICI;FA;;;BA)` in any order, no more and no fewer;
+  the owner by its SID, or `LA` when whoami's SID is the built-in Administrator's (RID 500). Nothing is parsed: another
+  entry, a condition, a quote, a NULL DACL or a SACL is refused. `OW` (owner rights) is not accepted, as the folder's
+  owner is not checked on Windows.
 - A folder remembered is not read back again until the daemon restarts: only its owner, an administrator or SYSTEM can
   change its access list then (accepted, PM).
 - `createHandoffPublisher` (`core/handoffPublication.ts`) passes one, made on Windows (`hostPlatform() === 'win32'`)

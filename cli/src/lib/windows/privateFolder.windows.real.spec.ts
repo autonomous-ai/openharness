@@ -10,6 +10,7 @@ import { join } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { afterEach, describe, expect, it } from 'vitest'
 import { runGuestCommand } from '../guestRunner.js'
+import { HANDOFF_DEADLINE_MS } from '../handoffAuthority.js'
 import { powershellPath, systemProgram } from './powershell.js'
 import { privateFolders } from './privateFolder.js'
 
@@ -45,7 +46,8 @@ describe.runIf(process.platform === 'win32')('a handoff folder made private on W
     expect(await grantees(old)).toContain(USERS)
 
     const logs: string[] = []
-    await privateFolders({ runner: runGuestCommand, log: (line) => logs.push(line), now: () => performance.now() })(folder)
+    await privateFolders({ runner: runGuestCommand, log: (line) => logs.push(line), now: () => performance.now() })(folder,
+      performance.now() + HANDOFF_DEADLINE_MS)
 
     for (const path of [folder, old]) {
       const sids = await grantees(path)
@@ -78,7 +80,8 @@ describe.runIf(process.platform === 'win32')('a handoff folder made private on W
       expect(raw.code).toBe(0)
       // Then as a handoff runs it, on the same files, made open again first.
       expect((await runGuestCommand(systemProgram('icacls.exe'), [folder, '/reset', '/T', '/Q'], { timeoutMs: 30_000 })).code).toBe(0)
-      const outcome = await make(folder).then(() => logs.at(-1)!.replace('[handoff] private folder · ', ''), (error: Error) => `${error.message} ${logs.at(-1)}`)
+      // With the whole of a request's time: what a handoff that reaches the folder at once would have.
+      const outcome = await make(folder, performance.now() + HANDOFF_DEADLINE_MS).then(() => logs.at(-1)!.replace('[handoff] private folder · ', ''), (error: Error) => `${error.message} ${logs.at(-1)}`)
       costs.push(`${count} files: icacls ${icaclsMs} ms; handoff ${outcome}`)
     }
     // For the pull request.
