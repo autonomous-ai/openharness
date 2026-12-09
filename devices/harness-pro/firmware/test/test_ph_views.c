@@ -596,7 +596,10 @@ static void views_test_needs_calm(void)
     pod_model_turn(&CM, "w4", "done", NULL, 0, 1000);   // three working: three dots, "3"
     calm_at(0); CHECK(orbit_dots(NULL) == 3 && text_run("3") && !text_run("4"));
     for (int i = 0; i < 3; i++) pod_model_turn(&CM, (const char *[]){"w1", "w2", "w3"}[i], "done", NULL, 0, 1000);
-    calm_at(0); CHECK(orbit_dots(NULL) == 0 && text_run("0") && text_run("working") && text_run("All clear"));
+    // orbit_at_zero_working_is_rings_and_all_clear (D28, as D24): no count, no "working"
+    calm_at(0);
+    CHECK(orbit_dots(NULL) == 0 && rings_at(360, 300, NULL) == 2 && centred_text("All clear", &ph_sb_48, 0xFFFFFF) && text_runs() == 1);
+    CHECK(!text_run("0") && no_text_has("working") && F.hit_count == 0);
 
     // unlinked_never_says_all_clear: Ripple and Orbit draw the hint line in its place, or nothing there without a hint
     for (int scene = 0; scene < 2; scene++)
