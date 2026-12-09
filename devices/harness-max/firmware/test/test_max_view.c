@@ -2699,7 +2699,11 @@ static void check_bell(const char *count)
     CHECK(max_view_hit(&hits, 1800, 100) == h && max_view_hit(&hits, 1800, 400) == NULL);
 }
 
-// The page dots by the bell: n of them from y 352, 36 px apart; `current` the ink one.
+// The page dots by the bell's column start at y 352; four of them at y 340, so the fourth's wait ring ends on the glass
+// (PM decision (a)).
+static int bell_dots_top(int n) { return n == 4 ? 340 : 352; }
+
+// The page dots by the bell: n of them from bell_dots_top, 36 px apart; `current` the ink one.
 static void check_bell_dots(int n, int current)
 {
     int dots = 0;
@@ -2709,7 +2713,7 @@ static void check_bell_dots(int n, int current)
     }
     CHECK(dots == n);
     for (int i = 0; i < n; i++) {
-        const ht_run_t *d = find_rect(1822, 352 + 36 * i, 18, 18);
+        const ht_run_t *d = find_rect(1822, bell_dots_top(n) + 36 * i, 18, 18);
         CHECK(d != NULL && d->radius == 9 && d->fg == ht_rgb(i == current ? INK : OTHER_PAGE));
     }
 }
@@ -2809,12 +2813,13 @@ static void test_bell_many_pages(void)
         draw_overview();
         check_bell("3");
         check_bell_dots(4, cases[c].page - cases[c].first);
+        // Every dot, and every wait ring round one (the fourth's too: 10 and 7), under the bell's disc and on the glass.
         for (int i = 0; i < s.count; i++) {
             const ht_rect_t b = ht_run_bounds(&s.runs[i]);
-            if (b.x == 1822 && b.w == 18) CHECK(b.y >= 340 && b.y + b.h <= 480);
+            if ((b.x == 1822 && b.w == 18) || (b.x == 1815 && b.w == 32)) CHECK(b.y >= 240 && b.y + b.h <= 480);
         }
         // The rings follow the pages shown: the current page's, and page 0's when it is shown.
-        CHECK(find_rect(1815, 352 + 36 * (cases[c].page - cases[c].first) - 7, 32, 32) != NULL);
+        CHECK(find_rect(1815, 340 + 36 * (cases[c].page - cases[c].first) - 7, 32, 32) != NULL);
         int rings = 0;
         for (int i = 0; i < s.count; i++)
             if (s.runs[i].x == 1815 && s.runs[i].fg == ht_rgb(WAIT)) rings++;
