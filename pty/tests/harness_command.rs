@@ -150,6 +150,39 @@ fn node_starts_without_the_callers_node_settings() {
     assert!(!ran.exists(), "the preload NODE_OPTIONS named ran");
 }
 
+/// The computer's own Windows folder, as Windows keeps it.
+#[cfg(windows)]
+fn windows_folder() -> String {
+    use windows_sys::Win32::System::SystemInformation::GetSystemWindowsDirectoryW;
+    let mut folder = vec![0u16; 32 * 1024];
+    let len = unsafe { GetSystemWindowsDirectoryW(folder.as_mut_ptr(), folder.len() as u32) } as usize;
+    assert!(len > 0 && len < folder.len(), "{}", std::io::Error::last_os_error());
+    String::from_utf16(&folder[..len]).unwrap()
+}
+
+/// harness.exe gives node the computer's own Windows folder: `SystemRoot`, `windir` and its drive as `SystemDrive`,
+/// each once, whatever the caller's environment says of them.
+#[cfg(windows)]
+#[test]
+fn node_gets_the_computers_own_windows_folder() {
+    let node = require_node!();
+    let dir = tempfile::tempdir().unwrap();
+    let exe = install(dir.path(), &node);
+    let report = "const names = ['SystemRoot', 'SystemDrive', 'windir']\n\
+const given = Object.keys(process.env).filter((key) => names.some((name) => name.toLowerCase() === key.toLowerCase()))\n\
+console.log(JSON.stringify({ values: names.map((name) => process.env[name] ?? null), given: given.length }))\n";
+    fs::write(dir.path().join("cli").join("1.2.3").join("cli.js"), report).unwrap();
+    let other = tempfile::tempdir().unwrap();
+    let out = output_of(
+        Command::new(&exe).env("SystemRoot", other.path()).env("SYSTEMDRIVE", other.path()).env("windir", other.path()),
+    );
+    assert!(out.status.success(), "{out:?}");
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let folder = windows_folder();
+    assert_eq!(report["values"], serde_json::json!([folder, &folder[..2], folder]));
+    assert_eq!(report["given"], 3);
+}
+
 #[test]
 fn exits_with_the_clis_exit_code() {
     let node = require_node!();
