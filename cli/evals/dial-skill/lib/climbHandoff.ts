@@ -30,11 +30,24 @@ function ringLine(ring: Ring): string {
   return `RING: ${ring.line} (${state ? `--${state}` : 'no --waiting or --proceeding'}, ${suggest?.trim() ? 'with --suggest' : 'no --suggest'})`
 }
 
-/** `stopText`: a Claude best's, which a candidate may rewrite. `valIds`: the val flow's, which `trainIds` must not hold. */
-export function handoffOf(o: { flowDir: string; best: string; bestText: string; stopText?: string; trainIds: readonly string[]; valIds: readonly string[]; scenarios: readonly Scenario[] }): string {
+const wholeToken = (term: string) => new RegExp(`(?<![\\w-])${term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`)
+
+/** `stopText`: a Claude best's, which a candidate may rewrite. `valIds`: the val flow's, which `trainIds` must not hold.
+ *  `faults`: the earlier rounds' candidates' faults, which name train terms at most. */
+export function handoffOf(o: {
+  flowDir: string; best: string; bestText: string; stopText?: string; trainIds: readonly string[]; valIds: readonly string[]; scenarios: readonly Scenario[]
+  faults?: readonly { round: number; fault: string }[]
+}): string {
   // The train ids come from a state file a local edit can change; the rows checked against them must stay train's.
   const held = o.trainIds.find((id) => id.startsWith('lock-') || o.valIds.includes(id))
   if (held !== undefined) throw new Error(`train ids hold ${held}, a val or climb-test case`)
+  // A fault is read from the same state file, so it is held to train too: a val case, with or without its engine, or a
+  // climb-test case.
+  const heldIds = [/(?<![\w-])lock-[\w-]*/, ...o.valIds.map((id) => wholeToken(id.slice(0, id.lastIndexOf('.'))))]
+  for (const { fault } of o.faults ?? []) {
+    const named = heldIds.map((pattern) => pattern.exec(fault)?.[0]).find((match) => match !== undefined)
+    if (named !== undefined) throw new Error(`an earlier fault names ${named}, a val or climb-test case`)
+  }
   const train = new Set(o.trainIds)
   const cases = new Map(o.trainIds.map((id) => {
     const s = o.scenarios.find((one) => caseId(one.id, agentOf(id) as AgentKind) === id)
@@ -103,6 +116,7 @@ export function handoffOf(o: { flowDir: string; best: string; bestText: string; 
     block('CURRENT TEXT', o.bestText),
     ...(o.stopText === undefined ? [] : [block('CURRENT STOP TEXT', o.stopText)]),
     ['COUNTS PER SHAPE:', ...counts, ...temptCount].join('\n'),
+    ...(o.faults?.length ? [block('EARLIER FAULTS', o.faults.map(({ round, fault }) => `round ${round}: ${fault}`).join('\n'))] : []),
     ...sections,
   ].join('\n\n')
 }

@@ -1351,8 +1351,10 @@ Each engine goes through these steps on its own, and neither waits for the other
    the judge on every round's rows and writes `audit/<engine>/final/verdict.json`. Then `climb.mjs stage` and the test
    pass (see [The final check and the read](#the-final-check-and-the-read)).
 
-A round: the proposer (`claude-opus-5-5` at effort high, no tools) reads the best text and the train rows alone, and
-writes 4 candidates as `v<n>/SKILL.md`. A candidate with a fault (not a `dial` skill file, no description, a second
+A round: the proposer (`claude-opus-5-5` at effort high, no tools) reads the best text, the train rows and each fault
+of the earlier rounds' candidates (`EARLIER FAULTS`, `round <n>: <fault>`, so it stops repeating one) alone, and
+writes 4 candidates as `v<n>/SKILL.md`. A fault names train terms at most; one that names a val case or a `lock-` case
+stops the handoff, as a train id of theirs does. A candidate with a fault (not a `dial` skill file, no description, a second
 `name` or `description` line, a description over one line or 1,024 characters, a Stop text empty, over one line or over
 500 characters, a text or Stop text that names a train case by its id or a name of its own, such as a file name, a URL's
 host, a snake_case or camelCase name, a code or a capitalized made-up name (`Tallowpay`), that the shipped text does not
@@ -1405,8 +1407,11 @@ reminder kept, and val gets both with its `SKILL.md`. No `harness_paths` lists t
 hook files only as the climb's listed ones but for that line, and refuses any other. The shipped base keeps the CLI's
 text. Codex: not measured, as `codex exec` runs no Stop hook, so its proposer has no Stop text.
 
-The climb stops after 10 rounds, after 2 rounds with no new best, at a round's spend cap, or on a runner exit it
-cannot act on. A climb stopped mid-round restarts where it stopped: it proposes nothing again and reruns no case-rep
+The climb stops after 10 rounds, after 2 rounds with no new best, after 3 rounds in a row where every candidate was
+faulted at proposal (`the proposer is stuck: three rounds with every candidate faulted`: tell the PM), at a round's
+spend cap, or on a runner exit it cannot act on. A round where every candidate was faulted at proposal tried nothing:
+the two-round stop skips it, and reads the last 2 rounds that ran a candidate. A fault a pass finds (`probe: <failure>`,
+`unlisted`) is not one at proposal: that round ran its candidates. The 10 rounds count every round (Decision 21). A climb stopped mid-round restarts where it stopped: it proposes nothing again and reruns no case-rep
 that has a row.
 
 `climb.mjs run` exits 0 once the climb stops or waits for the audit, printing why. It exits 2 after the runner refused
@@ -1418,8 +1423,8 @@ runs, which keeps its rows, releases the lock and exits 128 plus the signal's nu
 run goes on.
 
 **Clearing a stop.** A stop is written as `climb.stopped` in the flow's `_state.json`. `climb.mjs run` prints it and
-runs nothing until a person sets `climb.stopped` to `null`; the next run goes on where it stopped. Ten rounds and two
-rounds with no new best end the climb and are not cleared.
+runs nothing until a person sets `climb.stopped` to `null`; the next run goes on where it stopped. Ten rounds, two
+rounds with no new best and a stuck proposer end the climb and are not cleared.
 - **Runner exit 4:** the pass met its spend cap, or on Codex its exec cap. Clear it once the cause is known; the next
   pass gets what is left of the round.
 - **Round spend cap:** what is left of the round does not cover one more run (before a proposer call, one more run

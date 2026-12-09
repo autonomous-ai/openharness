@@ -24,6 +24,8 @@ import { writeSummaries } from './summarize.js'
 export const ROUND_CAP_USD = { claude: 600, codex: 100 } as const
 export const MAX_ROUNDS = 10
 export const STALL_ROUNDS = 2
+export const STUCK_ROUNDS = 3
+export const STUCK = 'the proposer is stuck: three rounds with every candidate faulted'
 export const SCREEN_REPS = 1
 export const VAL_REPS = 4
 export const WAITING_FOR_AUDIT = 'the judge audit does not stand yet; the next round proposes once it does'
@@ -35,6 +37,15 @@ const CANDIDATES = 4
 /** The probe failures a skill's text decides (lib/probe.ts's probeFailure): how its listing came out. Any other, a
  *  timeout, an error, a hook's start line or a Codex home's layer, would fail every candidate and the best alike. */
 const LISTING_FAULT = /^(?:dial \S+, expected \S+|\d+ crowd skills? cut|listing over [\d,]+ characters)$/
+
+/** The two faults a pass finds, of a candidate that was run. Every other fault is found at proposal. */
+const PROBE_FAULT = 'probe: '
+const UNLISTED = 'unlisted'
+
+/** A round whose every candidate was faulted at proposal ran none, so it tried nothing (Decision 21: flow-climb's rounds
+ *  2 and 3, all 8 candidates naming a train case's vendor, stopped the climb as two rounds with no new best). */
+const triedNothing = (r: Round): boolean =>
+  r.candidates.every(({ fault }) => fault !== null && fault !== UNLISTED && !fault.startsWith(PROBE_FAULT))
 
 export interface ClimbDeps {
   clock: Clock
@@ -105,8 +116,12 @@ export async function climb(run: ClimbRun, deps: ClimbDeps): Promise<Outcome> {
     } else if (last && !last.narrated) {
       narrate(ctx, last)
     } else {
-      const stalled = rounds.length >= STALL_ROUNDS && rounds.slice(-STALL_ROUNDS).every((r) => r.best_after === r.best_before)
+      // A round that tried nothing is no round with no new best: the two-round stop skips it.
+      const tried = rounds.filter((r) => !triedNothing(r))
+      const stalled = tried.length >= STALL_ROUNDS && tried.slice(-STALL_ROUNDS).every((r) => r.best_after === r.best_before)
+      const stuck = rounds.length >= STUCK_ROUNDS && rounds.slice(-STUCK_ROUNDS).every(triedNothing)
       if (rounds.length >= MAX_ROUNDS) return stop(ctx, 'ten rounds')
+      if (stuck) return stop(ctx, STUCK)
       if (stalled) return stop(ctx, 'two rounds with no new best')
       startRound(ctx, rounds.length + 1, c.best ?? 'baseline')
     }
@@ -211,8 +226,10 @@ async function proposeRound(ctx: Ctx, best: string, round: Round): Promise<Outco
   const staged = (dir: string): Staged => ({ text: readFileSync(join(dir, 'SKILL.md'), 'utf8'), ...(hooks && { stop: stopTextOf(dir, hooks) }) })
   const bestStaged = staged(join(ctx.outer, best))
   const trainIds = [...ctx.trainIds, ...temptIds(ctx)]
+  // Every earlier candidate's fault, so the proposer stops repeating one; this round has none yet.
+  const faults = climbOf(ctx).rounds!.flatMap((r) => r.candidates.flatMap(({ fault }) => (fault === null ? [] : [{ round: r.round, fault }])))
   const input = handoffOf({
-    flowDir: ctx.outer, best, bestText: bestStaged.text, stopText: bestStaged.stop, trainIds, valIds: ctx.valIds, scenarios: ctx.scenarios,
+    flowDir: ctx.outer, best, bestText: bestStaged.text, stopText: bestStaged.stop, trainIds, valIds: ctx.valIds, scenarios: ctx.scenarios, faults,
   })
   const id = randomUUID()
   reserve(deps.ledgerFile, { id, who: `climb ${ctx.run.flow}`, claude: 1, codex: 0 })
@@ -453,8 +470,8 @@ async function passes(ctx: Ctx, variant: string, { split, ids, reps }: Call): Pr
     // the climb: the round goes on with the other candidates.
     if (split !== 'val' && variant !== 'baseline') {
       const probe = readRows<{ failure?: string | null }>(join(dir, variant, 'probes.jsonl')).slice(before.probes.length).find((row) => row.failure)
-      if (action === 'refused' && probe && LISTING_FAULT.test(probe.failure!) && !added.length) return faultCandidate(ctx, variant, `probe: ${probe.failure}`)
-      if (action === 'retry-once' && retried) return faultCandidate(ctx, variant, 'unlisted')
+      if (action === 'refused' && probe && LISTING_FAULT.test(probe.failure!) && !added.length) return faultCandidate(ctx, variant, `${PROBE_FAULT}${probe.failure}`)
+      if (action === 'retry-once' && retried) return faultCandidate(ctx, variant, UNLISTED)
     }
     // Recorded nowhere, so the next run tries the same pass again.
     if (action === 'refused') return { at: deps.clock.now().toISOString(), why: REFUSED, waiting: true }
