@@ -7,7 +7,7 @@ import { homedir, tmpdir } from 'os'
 import { dirname, join, win32 } from 'path'
 import { fileURLToPath, pathToFileURL } from 'url'
 import { runInNewContext } from 'vm'
-import { afterAll, afterEach, beforeEach, describe, expect, it, vi, type RunnerTestCase } from 'vitest'
+import { afterAll, afterEach, beforeEach, describe, expect, it, onTestFinished, vi, type RunnerTestCase } from 'vitest'
 import { getCurrentTest } from 'vitest/suite'
 import { APP_BUNDLES } from './cable/hosts/hostDetect.js'
 import { observedTitle } from './cable/hosts/observedTitle.js'
@@ -224,7 +224,7 @@ const HOOK_DEADLINE_MS = 30_000
 function hookCase(hooks: number): number {
   return hooks * HOOK_DEADLINE_MS
 }
-/** Each case's hooks: how many run now, and the deadlines of those it ran one after another. */
+/** Each case's hooks in its attempt: how many run now, and the deadlines of those it ran one after another. */
 const caseHooks = new WeakMap<RunnerTestCase, { running: number; inSeries: number; budget: number }>()
 
 /**
@@ -235,8 +235,13 @@ const caseHooks = new WeakMap<RunnerTestCase, { running: number; inSeries: numbe
  */
 function countHook(deadlineMs: number): () => void {
   const test = getCurrentTest()!
-  const hooks = caseHooks.get(test) ?? { running: 0, inSeries: 0, budget: 0 }
-  caseHooks.set(test, hooks)
+  let hooks = caseHooks.get(test)
+  if (!hooks) {
+    hooks = { running: 0, inSeries: 0, budget: 0 }
+    caseHooks.set(test, hooks)
+    // A retry or repeat runs the same test again, with the whole timeout: its count starts again.
+    onTestFinished(() => { caseHooks.delete(test) })
+  }
   if (hooks.running === 0) {
     if (hooks.budget + deadlineMs > test.timeout) {
       throw new Error(`"${test.name}" runs ${hooks.inSeries + 1} hooks in series, ${hooks.budget + deadlineMs} ms at`
