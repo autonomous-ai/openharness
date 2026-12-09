@@ -6,12 +6,18 @@
  *
  * The frames are the desktop's own: `machine_select { machineId, localProtocolVersion: 1, tool? }`, then
  * requests `{ type, payload: { requestId, … } }` answered by `<type>_result`.
+ *
+ * harnessd is reached over its Unix socket only, HTTP and WebSocket both, through cli/src/testing/localDaemon.ts loaded
+ * with tsx from cli/node_modules: on its TCP port the daemon answers a caller without its credential with a cut-down
+ * status and 401s (#4996). The helper is loaded after ADAPTER_DATA_DIR names the sandbox's data folder, as its import
+ * loads cli/src/config/env.ts, which reads that variable and would otherwise describe the person's own data folder. The
+ * TCP window is for the daemon's guard alone.
  */
 import { createRequire } from 'node:module'
 import { randomUUID } from 'node:crypto'
 import { readFileSync, realpathSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 export const REPO = resolve(HERE, '..', '..')
@@ -54,22 +60,59 @@ function sandboxCredential(state) {
   return readFileSync(real, 'utf8').trim()
 }
 
+/** This process's ADAPTER_DATA_DIR names a folder other than the sandbox's: the helper would describe another daemon. */
+class DataFolderRefused extends Error {
+  name = 'DataFolderRefused'
+}
+
+let helperLoad
+let helper
+
+/**
+ * cli/src/testing/localDaemon.ts, imported once for the process. The one import: tsx gives a new module on each
+ * `tsImport`, so a second would bring a second `LocalDaemonRefused` class, which `notYet` would not know.
+ */
+function localDaemon(state) {
+  if (!helperLoad) {
+    const set = process.env.ADAPTER_DATA_DIR
+    if (set && resolve(set) !== resolve(dataDir(state))) {
+      return Promise.reject(new DataFolderRefused(`ADAPTER_DATA_DIR names ${set}, not this sandbox's data folder ${dataDir(state)}. Unset it: the suite sets it to the sandbox's.`))
+    }
+    process.env.ADAPTER_DATA_DIR = dataDir(state)
+    helperLoad = require('tsx/esm/api')
+      .tsImport(pathToFileURL(join(REPO, 'cli/src/testing/localDaemon.ts')).href, import.meta.url)
+      .then((loaded) => { helper = loaded; return loaded })
+  }
+  return helperLoad
+}
+
+/**
+ * Polls [check] until it gives a truthy value. A failure is "not yet" and the wait goes on, but for a refusal (a data
+ * folder the helper must not describe, a daemon it cannot reach over its socket), which ends it at once with its reason.
+ */
 export async function until(label, check, ms = 30_000, every = 100) {
   const deadline = Date.now() + ms
   let last
   while (Date.now() < deadline) {
-    try { last = await check(); if (last) return last } catch (err) { last = err }
+    try {
+      last = await check()
+      if (last) return last
+    } catch (err) {
+      if (err instanceof DataFolderRefused) throw err
+      helper?.notYet(err)
+      last = err
+    }
     await sleep(every)
   }
   throw new Error(`timed out: ${label}${last instanceof Error ? ` (${last.message})` : ''}`)
 }
 
-/** harnessd's loopback HTTP, as the desktop calls it (`x-adapter-local: 1` on writes). */
+/** harnessd's local HTTP over its socket, as the desktop calls it (the helper sets `x-adapter-local: 1`). */
 export async function http(state, method, path, body) {
-  const res = await fetch(`http://127.0.0.1:${state.ports.daemon}${path}`, {
+  const send = (await localDaemon(state)).localDaemonFetch(dataDir(state), state.ports.daemon)
+  const res = await send(`http://127.0.0.1:${state.ports.daemon}${path}`, {
     method,
-    headers: { 'x-adapter-local': '1', ...(body !== undefined ? { 'content-type': 'application/json' } : {}) },
-    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    ...(body !== undefined ? { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {}),
   })
   let json = null
   try { json = await res.json() } catch { /* no body */ }
@@ -89,7 +132,7 @@ export async function connect(state, { transport = 'unix', tool = false, machine
   const credential = transport === 'unix' ? undefined : sandboxCredential(state)
   const id = machine ?? await machineId(state)
   const ws = transport === 'unix'
-    ? new WebSocket(`ws+unix://${socketPath(state)}:/api/local-ws`)
+    ? (await localDaemon(state)).openLocalDaemonWs(dataDir(state), state.ports.daemon)
     // A test of the daemon's guard (A6, A9, A11; PM's answer A on #4996), not a client: since audit H1 the daemon lets
     // a TCP window in only with its credential, and must then refuse it daemon keys. The credential goes in this header
     // alone: never printed, logged or put in a message.
