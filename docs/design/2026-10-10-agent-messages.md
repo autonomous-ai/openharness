@@ -349,11 +349,14 @@ another account's through a shared tab.
   half-written file. A damaged file is sent again from the start once, then fails `FILE_CORRUPT`. On one machine the
   spool copy is copied into the received folder the same way. An agent that reads its messages with `harness send`
   alone reads the `File:` line too.
-- **The received folder.** `~/.harness/received/<message id>/<name>`, folder 0700, file 0600, never executable;
-  `HARNESS_RECEIVED_DIR` moves it. The name is cleaned on both sides: its last segment only, separators, `:` and
-  control characters as `_`, `.`, `..` and Windows reserved names (`CON`, `COM1`…) prefixed with `_`, at most
-  200 bytes. A file is only written, never opened or run. An agent on default settings may be asked once before it
-  reads the folder, which is outside its working folders; the engines' settings stay their defaults.
+- **The received folder.** `<received>/<message id>/<name>`, folder 0700, file 0600, never executable. `<received>`
+  is `received` in Harness's data folder: `~/.harness/received`, and on Linux's XDG layout
+  `~/.local/share/harness/received`; `HARNESS_RECEIVED_DIR` moves it. The name is cleaned on both sides: only its last
+  segment is kept; `.` and `..` become `_`; `< > : " | ? *`, control and format characters (bidi, zero-width) become
+  `_`; a name ending in `.part` gets `_` added; Windows reserved names (`CON`, `COM1`…) are prefixed with `_`;
+  trailing dots and spaces are removed; it is cut to 200 bytes, keeping an extension of up to 20 bytes. A file is only
+  written, never opened or run. An agent on default settings may be asked once before it reads the folder, which is
+  outside its working folders; the engines' settings stay their defaults.
 - **Old daemons.** An older receiver refuses the unknown `file_begin`, and the sender fails that machine with
   `FILE_UNSUPPORTED` before any text goes. The message and its file are delivered together or fail together. An older
   Desktop shows the message without its file.
@@ -364,7 +367,7 @@ another account's through a shared tab.
 - **What the person sees.** Show Agent Messages shows `<name> · <size>` under the message's first line; nothing to
   click. The phone neither sends nor receives files.
 - **Logs and measures.** Named log lines only (`[agent-files] spooled`, `handed over`, `received`, `refused`,
-  `swept`): bytes, counts, seconds and failure codes, never a file's content, name, path or an id.
+  `swept`, `sweep failed`): bytes, counts, seconds and failure codes, never a file's content, name, path or an id.
 
 ### Keys from the leader
 
@@ -470,9 +473,9 @@ Experimental, its conversation views on desktop and mobile, and the backend's `t
   (`files.spec.ts`), the local line (`rpc.spec.ts`), spool and received folder (`fileSpool.spec.ts`,
   `fileReceive.spec.ts`), `--file` (`command.spec.ts`), the hand-overs kept apart through a downgrade (`store.spec.ts`),
   the service on one and two machines and the sweep (`service.files.spec.ts`), shared tabs
-  (`service.sharedTabs.spec.ts`), and Windows paths on Windows CI (`files.windows.spec.ts`). End to end: one account,
-  same machine and two (`e2e/agentFiles.e2e.ts`); another account through a shared tab on the real backend
-  (`e2e/sharedTabs.e2e.ts`). Desktop's row: `agent_messages_test.dart`, `agent_messages_view_test.dart`, and the
+  (`service.sharedTabs.spec.ts`), and Windows paths on Windows CI (`fileReceive.windows.spec.ts`,
+  `command.windows.spec.ts`). End to end: one account, same machine and two (`e2e/agentFiles.e2e.ts`); another
+  account through a shared tab on the real backend (`e2e/sharedTabs.e2e.ts`). Desktop's row: `agent_messages_test.dart`, `agent_messages_view_test.dart`, and the
   gallery's `agent-messages` images.
 - Measured: the hook's cost per tool call with nothing waiting.
 - Not claimed: model behavior (whether agents ask at the right moments) until a real team runs on it.
