@@ -107,7 +107,10 @@ function stripMarkdown(text: string): string {
     .replace(/^[^\S\r\n\u2028\u2029]*[-*+]\s+/gm, '')        // bullet markers
     .replace(/^[^\S\r\n\u2028\u2029]*\d+\.\s+/gm, '')        // ordered-list markers
     .replace(/^[^\S\r\n\u2028\u2029]*>\s?/gm, '')            // block quotes
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')  // links and images → their label
+    // Links and images → their label. Every `[` before the same `]` ends as the first one does, so a run that is no link
+    // is kept and passed over whole: `!?\[([^\]]*)\]\([^)]*\)` retried it from each `[`, scanning to that `]` (or to the
+    // end, after a `](` with no `)`) every time, 6 s on 64 KB of `[` (#4993).
+    .replace(/!?\[([^\]]*)(\]\([^)]*\)?)?/g, (run: string, label: string, tail?: string) => (tail?.endsWith(')') ? label : run))
     // Emphasis marks go, but never from inside code or a word: an agent's "name it `MAX_SIZE`" read back as
     // "name it MAXSIZE" in `harness ps` (2026-10-11, in a clean VM), and agents act on what they read there.
     .split(/(`[^`\n]*`)/)
