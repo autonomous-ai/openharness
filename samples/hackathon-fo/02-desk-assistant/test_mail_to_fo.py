@@ -1,10 +1,13 @@
 """Unit tests for mail_to_fo.py: the mail-to-text step, the state file and the daemon's socket. Run: python3 -m unittest -v"""
 import json
 import os
+import select
 import shutil
 import socket
 import tempfile
+import threading
 import unittest
+from unittest import mock
 from email.mime.application import MIMEApplication
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
@@ -329,6 +332,148 @@ class Privacy(unittest.TestCase):
         os.chmod(plain, 0o600)
         self.assertFalse(m.socket_is_private(plain))
         self.assertFalse(m.socket_is_private(os.path.join(folder, "missing")))
+
+
+class Served:
+    """A listening socket answered on a thread of its own, one connection at a time, until stopped. A socket pair
+    wakes it to stop, so nothing polls."""
+
+    def __init__(self, listener, answer):
+        self.listener, self.answer, self.taken = listener, answer, 0
+        self.wake, self.waker = socket.socketpair()
+        self.thread = threading.Thread(target=self._serve, daemon=True)
+        self.thread.start()
+
+    def _serve(self):
+        while True:
+            ready, _, _ = select.select([self.listener, self.wake], [], [])
+            if self.wake in ready:
+                return
+            conn, _ = self.listener.accept()
+            self.taken += 1
+            with conn:
+                conn.settimeout(5)
+                try:
+                    self.answer(conn)
+                except OSError:
+                    pass
+
+    def stop(self):
+        """Every connection it took, those still waiting to be accepted too."""
+        if self.thread.is_alive():
+            self.waker.send(b"x")
+            self.thread.join(10)
+        if self.listener.fileno() != -1:
+            self.listener.setblocking(False)
+            try:
+                while True:
+                    self.listener.accept()[0].close()
+                    self.taken += 1
+            except OSError:
+                pass
+            for each in (self.listener, self.wake, self.waker):
+                each.close()
+        return self.taken
+
+
+def read_head(conn):
+    head = b""
+    while b"\r\n\r\n" not in head:
+        chunk = conn.recv(4096)
+        if not chunk:
+            break
+        head += chunk
+    return head
+
+
+def refuse(conn):
+    """What the daemon's TCP port answers since audit H1 to a client without its credential."""
+    read_head(conn)
+    conn.sendall(b"HTTP/1.1 401 Unauthorized\r\n\r\n")
+
+
+class Connect(unittest.TestCase):
+    """Daemon reaches the daemon over its socket in ADAPTER_DATA_DIR. The daemon's configured port is a TCP trap that
+    answers 401 and must hear nothing."""
+
+    def setUp(self):
+        self.folder = short_folder(self)
+        env = mock.patch.dict(os.environ, {"ADAPTER_DATA_DIR": self.folder})
+        env.start()
+        self.addCleanup(env.stop)
+        self.trap = Served(socket.create_server(("127.0.0.1", 0)), refuse)
+        self.addCleanup(self.trap.stop)
+        self.port = self.trap.listener.getsockname()[1]
+        self.path = os.path.join(self.folder, f"daemon-{self.port}.sock")
+        self.heads = []
+
+    def tearDown(self):
+        self.assertEqual(self.trap.stop(), 0, "the client dialled the daemon's TCP port")
+
+    def serve(self, answer):
+        """A fake daemon on the socket, 0600 in the 0700 folder."""
+        listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        listener.bind(self.path)
+        os.chmod(self.path, 0o600)
+        listener.listen()
+        daemon = Served(listener, answer)
+        self.addCleanup(daemon.stop)
+        return daemon
+
+    def upgrade(self, conn):
+        self.heads.append(read_head(conn))
+        frame = b'{"type":"connected"}'
+        conn.sendall(b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n"
+                     + bytes([0x81, len(frame)]) + frame)
+        while conn.recv(4096):  # until the client closes
+            pass
+
+    def unreachable(self):
+        with self.assertRaises(m.DaemonError) as caught:
+            m.Daemon(self.port, machine_id="m1")
+        self.assertEqual(caught.exception.code, "DAEMON_UNREACHABLE")
+        return str(caught.exception)
+
+    def test_connects_over_the_socket_never_tcp(self):
+        self.serve(self.upgrade)
+        m.Daemon(self.port, machine_id="m1").close()
+        [head] = self.heads
+        self.assertTrue(head.startswith(b"GET /api/local-ws HTTP/1.1\r\n"), head)
+        self.assertIn(b"\r\nHost: localhost\r\n", head)
+        self.assertNotIn(b"\r\norigin:", head.lower())
+
+    def test_missing_socket_is_unreachable(self):
+        text = self.unreachable()
+        self.assertIn(f"no socket at {self.path}", text)
+        self.assertIn("Run `harness start`.", text)
+
+    def test_socket_not_private_is_unreachable(self):
+        daemon = self.serve(self.upgrade)
+        os.chmod(self.path, 0o666)
+        with self.subTest("socket 0666"):
+            self.assertIn("is not its private socket", self.unreachable())
+        os.chmod(self.path, 0o600)
+        os.chmod(self.folder, 0o777)
+        with self.subTest("folder 0777"):
+            self.assertIn("is not its private socket", self.unreachable())
+        os.chmod(self.folder, 0o700)
+        self.assertEqual(daemon.stop(), 0)
+
+    def test_stale_socket_is_unreachable(self):
+        stale = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        stale.bind(self.path)
+        stale.close()
+        os.chmod(self.path, 0o600)
+        text = self.unreachable()
+        self.assertIn("nothing answers at", text)
+        self.assertIn(self.path, text)
+
+    def test_refused_handshake(self):
+        self.serve(refuse)
+        with self.assertRaises(m.DaemonError) as caught:
+            m.Daemon(self.port, machine_id="m1")
+        self.assertEqual(caught.exception.code, "DAEMON_REFUSED")
+        self.assertEqual(caught.exception.detail, "HTTP/1.1 401 Unauthorized")
 
 
 if __name__ == "__main__":
