@@ -67,9 +67,12 @@ Notes:
 
 - The version baked **into the binary** (`esp_app_desc.version`) and the version in the **manifest**
   both come from the same `devices/harness-device/firmware/version.txt`, so the device's equality check is exact. Keep them
-  in sync by only ever changing the version there.
+  in sync by only ever changing the version there. Every upload, built or `--no-build`, reads the image's app
+  version and stops before touching the bucket unless it is the version being published.
 - If a rebuild doesn't seem to pick up the new version, `touch devices/harness-device/firmware/version.txt` before step 3
-  to force the app-descriptor to regenerate.
+  to force the app-descriptor to regenerate. If the upload stops because the built image has another version, a
+  `PROJECT_VER` cached in `build-prod/`'s CMake cache wins over `version.txt` (how `0.0.94-habitat` shipped on
+  2026-09-29): run `idf.py -B build-prod fullclean`, or delete `build-prod/`, and upload again.
 - GCS layout (all overridable via env in `scripts/upload-firmware.sh`): bucket
   `s3-autonomous-upgrade-3`, binary `harness/esp32/bin/<version>.bin`, manifest
   `harness/esp32/ota/metadata.json`, key `commander`.
