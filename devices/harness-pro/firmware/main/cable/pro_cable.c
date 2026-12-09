@@ -873,13 +873,14 @@ static void handle_needs(const cJSON *p)
     const cJSON *items = cJSON_GetObjectItemCaseSensitive(p, "items"), *it = NULL;
     if (!supports(CABLE_FEATURE_NEEDS) || !cJSON_IsArray(items)) return;
     static ht_need_t rows[HT_NEEDS_MAX];   // static: too much for the cable_link task's 1 KB frame
+    const uint32_t now_ms = (uint32_t)(esp_timer_get_time() / 1000);
     int n = 0;
     cJSON_ArrayForEach(it, items) {
         if (n >= HT_NEEDS_MAX) break;
         ht_need_t *row = &rows[n];
         memset(row, 0, sizeof *row);
-        // Nothing shows the age or the machine, but a row whose `ageS` is not 0..86400 or whose `machine` does not fit
-        // is malformed and dropped whole, as the round's.
+        // Nothing shows the machine, but a row whose `ageS` is not 0..86400 or whose `machine` does not fit is malformed
+        // and dropped whole, as the round's.
         const cJSON *age = cJSON_GetObjectItemCaseSensitive(it, "ageS");
         const char *kind = str_of(it, "kind");
         if (!need_text(it, "id", row->id, sizeof row->id, true) ||
@@ -901,6 +902,11 @@ static void handle_needs(const cJSON *p)
         }
         row->ring = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(it, "ring"));
         row->take = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(it, "take"));
+        row->age_s = (uint32_t)age->valuedouble;
+        row->got_ms = now_ms;
+        // `app` is optional (an old daemon sends none); one that does not fit is "", never cut: a cut id names another app.
+        const char *app = str_of(it, "app");
+        if (app && strlen(app) < sizeof row->app) strcpy(row->app, app);
         n++;
     }
     // As the round's: a whole number 0..999; absent, negative, NaN or not a number is 0.
@@ -1199,6 +1205,21 @@ static void handle_message(const cJSON *root)
     ESP_LOGD(TAG, "unhandled message '%s'", t);
 }
 
+// The refused frame's type for its measure line, from the first 32 bytes only: `{"t":"recents"` or `{"t":"clock"` as the
+// daemon writes them (`t` first), else "other". Never the frame's own words: the line carries no name, id or text.
+static const char *refused_type(const uint8_t *payload, size_t payload_len)
+{
+    static const char head[] = "{\"t\":\"";
+    const size_t n = payload_len < 32 ? payload_len : 32, h = sizeof head - 1;
+    if (!payload || n <= h || memcmp(payload, head, h)) return "other";
+    const uint8_t *name = payload + h, *quote = memchr(name, '"', n - h);
+    if (!quote) return "other";
+    const size_t len = (size_t)(quote - name);
+    if (len == 7 && !memcmp(name, "recents", 7)) return "recents";
+    if (len == 5 && !memcmp(name, "clock", 5)) return "clock";
+    return "other";
+}
+
 void pro_cable_on_frame(uint8_t version, uint8_t type, const uint8_t *payload, size_t payload_len, void *ctx)
 {
     (void)version;
@@ -1215,7 +1236,14 @@ void pro_cable_on_frame(uint8_t version, uint8_t type, const uint8_t *payload, s
         return;
     }
     // Parse straight from the bounded frame; the guard caps depth and token count so cJSON fits the cable_link stack.
-    if (!cable_json_guard(payload, payload_len)) { s_bad++; ESP_LOGW(TAG, "frame refused by the guard: %u B", (unsigned)payload_len); return; }
+    // A refusal is a measure (type, reason, size), logged at info as the session-up measure is.
+    cable_guard_why_t why;
+    if (!cable_json_guard(payload, payload_len, &why)) {
+        s_bad++;
+        ESP_LOGI(TAG, "frame refused by the guard: %s · %s · %u B", refused_type(payload, payload_len),
+                 cable_guard_why_name(why), (unsigned)payload_len);
+        return;
+    }
     const char *end = NULL;
     cJSON *root = cJSON_ParseWithLengthOpts((const char *)payload, payload_len, &end, false);
     if (root) {
