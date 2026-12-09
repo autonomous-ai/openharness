@@ -8,9 +8,10 @@ import { MessageError } from './model.js'
 /** Chunks in flight at once, per own-account machine and per shared tab: the spec's window of 4 (call 3). */
 export const FILE_IN_FLIGHT = 4
 /**
- * Chunk frames a shared tab carries in any `FILE_FRAME_WINDOW_MS`, and its receiver's answers to them: half of what the
- * gateway lets through on the tab's one relay socket (gateway/tabRelay.ts `TAB_RELAY_FRAMES`, 20, in
- * `TAB_RELAY_WINDOW_MS`, 1,100 ms), so deliveries, statuses and `who` keep the other half (calls 6 and 12).
+ * File frames this computer gives each shared tab's relay in any `FILE_FRAME_WINDOW_MS`, its chunks and its answers to
+ * other accounts' chunks from one count (service.ts `tabFrames`): half of what the gateway lets through on the tab's one
+ * relay socket (gateway/tabRelay.ts `TAB_RELAY_FRAMES`, 20, in `TAB_RELAY_WINDOW_MS`, 1,100 ms), so deliveries,
+ * statuses and `who` keep the other half (calls 6 and 12).
  */
 export const FILE_FRAMES = 10
 export const FILE_FRAME_WINDOW_MS = 1_100
