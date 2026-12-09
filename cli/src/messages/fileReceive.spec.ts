@@ -1,0 +1,336 @@
+import { createHash, randomBytes } from 'node:crypto'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, truncateSync, utimesSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { basename, isAbsolute, join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { OVERRIDE_NAMES } from '../homeMove/conditions.js'
+import { ReceivedFiles, receivedRoot, type FileFrom } from './fileReceive.js'
+import { CHUNK_BYTES, chunkCount, chunkLength, LIMITS, type FileHeader } from './model.js'
+
+/* The received folder (docs/plans/2026-12-09-send-file-design.md, "Receiver's service"): a file another harness sends
+ * is written as `<root>/<message id>/<name>.part`, checked, renamed into place, and only then whole. */
+
+const MiB = 1024 * 1024
+const T0 = Date.UTC(2026, 11, 9, 12)
+const MINUTE = 60_000
+const ID = 'm0000001'
+const lead: FileFrom = { machineId: 'm1', agentId: 'lead' }
+const stranger: FileFrom = { machineId: 'm2', agentId: 'lead' }
+const never = (): boolean => false
+const always = (): boolean => true
+
+const sha = (data: Buffer): string => createHash('sha256').update(data).digest('hex')
+const header = (data: Buffer, name = 'build.zip'): FileHeader => ({ name, size: data.length, sha256: sha(data) })
+const chunks = (data: Buffer): Buffer[] => Array.from({ length: chunkCount(data.length) }, (_, index) =>
+  data.subarray(index * CHUNK_BYTES, index * CHUNK_BYTES + chunkLength(data.length, index)))
+const id = (n: number): string => `m${String(n).padStart(7, '0')}`
+/** A 20 MiB header that is never sent: its transfer only holds room. */
+const big = (name = 'big.bin'): FileHeader => ({ name, size: 20 * MiB, sha256: '0'.repeat(64) })
+const codeOf = (act: () => unknown): string | undefined => {
+  try { act() } catch (error) { return (error as { code?: string }).code }
+  return undefined
+}
+
+let tmp: string
+let root: string
+beforeEach(() => { tmp = mkdtempSync(join(tmpdir(), 'received-')); root = join(tmp, 'received') })
+afterEach(() => { rmSync(tmp, { recursive: true, force: true }) })
+
+/** A folder an earlier run left: a sparse file of `size` bytes, it and its folder last changed `minutes` before T0. */
+function left(messageId: string, minutes: number, size = 20 * MiB, name = 'f.bin'): void {
+  const dir = join(root, messageId)
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(join(dir, name), '')
+  truncateSync(join(dir, name), size)
+  const at = (T0 - minutes * MINUTE) / 1000
+  utimesSync(join(dir, name), at, at)
+  utimesSync(dir, at, at)
+}
+
+/** Sends every chunk of `data` in order. */
+function receive(files: ReceivedFiles, messageId: string, data: Buffer, from = lead, now = T0): void {
+  chunks(data).forEach((chunk, index) => files.chunk(messageId, from, index, chunk, now))
+}
+
+describe('the received folder', () => {
+  it('writes a file sent in three chunks as a .part, and renames it into place once whole and checked', () => {
+    const data = randomBytes(2 * CHUNK_BYTES + 100)
+    const [first, second, last] = chunks(data)
+    const files = new ReceivedFiles(root)
+    expect(files.begin(ID, lead, header(data), never, T0)).toEqual({ have: -1 })
+    expect(readdirSync(join(root, ID))).toEqual(['build.zip.part'])
+    expect(files.chunk(ID, lead, 0, first!, T0)).toEqual({ have: 0 })
+    expect(files.chunk(ID, lead, 1, second!, T0)).toEqual({ have: 1 })
+    expect(files.whole(ID, lead)).toBe(false)
+    expect(files.chunk(ID, lead, 2, last!, T0)).toEqual({ whole: true })
+    expect(files.whole(ID, lead)).toBe(true)
+    expect(files.whole(ID, stranger)).toBe(false)
+    expect(readdirSync(join(root, ID))).toEqual(['build.zip'])
+    expect(readFileSync(join(root, ID, 'build.zip')).equals(data)).toBe(true)
+    expect(files.path(ID, header(data))).toBe(join(root, ID, 'build.zip'))
+    expect(files.bytes()).toBe(data.length)
+    // Begun again by its sender (a lost answer), it is whole: nothing is sent again.
+    expect(files.begin(ID, lead, header(data), never, T0)).toEqual({ whole: true })
+    expect(files.chunk(ID, lead, 2, last!, T0)).toEqual({ whole: true })
+  })
+
+  it('answers a repeated or an early chunk with its highest contiguous chunk, writing nothing', () => {
+    const data = randomBytes(2 * CHUNK_BYTES + 100)
+    const [first, second, last] = chunks(data)
+    const files = new ReceivedFiles(root)
+    files.begin(ID, lead, header(data), never, T0)
+    files.chunk(ID, lead, 0, first!, T0)
+    const part = join(root, ID, 'build.zip.part')
+    expect(files.chunk(ID, lead, 0, first!, T0)).toEqual({ have: 0 })
+    expect(files.chunk(ID, lead, 2, last!, T0)).toEqual({ have: 0 })
+    expect(readFileSync(part).equals(first!)).toBe(true)
+    // A lost link: its sender begins again and goes on from there.
+    expect(files.begin(ID, lead, header(data), never, T0)).toEqual({ have: 0 })
+    files.chunk(ID, lead, 1, second!, T0)
+    expect(files.chunk(ID, lead, 2, last!, T0)).toEqual({ whole: true })
+    expect(readFileSync(join(root, ID, 'build.zip')).equals(data)).toBe(true)
+  })
+
+  it('refuses a damaged file, FILE_CORRUPT, and leaves no .part', () => {
+    const data = randomBytes(2 * CHUNK_BYTES + 100)
+    const [first, second, last] = chunks(data)
+    const files = new ReceivedFiles(root)
+    files.begin(ID, lead, header(data), never, T0)
+    files.chunk(ID, lead, 0, first!, T0)
+    files.chunk(ID, lead, 1, second!, T0)
+    const flipped = Buffer.from(last!)
+    flipped[0]! ^= 1
+    expect(codeOf(() => files.chunk(ID, lead, 2, flipped, T0))).toBe('FILE_CORRUPT')
+    expect(existsSync(join(root, ID))).toBe(false)
+    expect(files.bytes()).toBe(0)
+    // The sender resends from chunk 0, as a new transfer.
+    expect(codeOf(() => files.chunk(ID, lead, 2, last!, T0))).toBe('FILE_NOT_BEGUN')
+    expect(files.begin(ID, lead, header(data), never, T0)).toEqual({ have: -1 })
+    receive(files, ID, data)
+    expect(readFileSync(join(root, ID, 'build.zip')).equals(data)).toBe(true)
+  })
+
+  it('refuses a chunk of the wrong length, FILE_CORRUPT, and leaves no .part', () => {
+    const data = randomBytes(2 * CHUNK_BYTES + 100)
+    const files = new ReceivedFiles(root)
+    files.begin(ID, lead, header(data), never, T0)
+    expect(codeOf(() => files.chunk(ID, lead, 0, data.subarray(0, CHUNK_BYTES - 1), T0))).toBe('FILE_CORRUPT')
+    expect(existsSync(join(root, ID))).toBe(false)
+  })
+
+  it('refuses another sender\'s begin or chunk on a message id, REFUSED, and its transfer goes on', () => {
+    const data = randomBytes(CHUNK_BYTES + 1)
+    const [first, last] = chunks(data)
+    const files = new ReceivedFiles(root)
+    files.begin(ID, lead, header(data), never, T0)
+    expect(codeOf(() => files.begin(ID, stranger, header(data), never, T0))).toBe('REFUSED')
+    expect(codeOf(() => files.chunk(ID, stranger, 0, first!, T0))).toBe('REFUSED')
+    expect(codeOf(() => files.chunk(ID, { machineId: 'm1', agentId: 'api' }, 0, first!, T0))).toBe('REFUSED')
+    files.chunk(ID, lead, 0, first!, T0)
+    expect(files.chunk(ID, lead, 1, last!, T0)).toEqual({ whole: true })
+    expect(codeOf(() => files.begin(ID, stranger, header(data), never, T0))).toBe('REFUSED')
+  })
+
+  it('refuses a chunk of a file never begun, FILE_NOT_BEGUN', () => {
+    expect(codeOf(() => new ReceivedFiles(root).chunk(ID, lead, 0, Buffer.from('x'), T0))).toBe('FILE_NOT_BEGUN')
+  })
+
+  it('cleans the name again: a path or a reserved name lands inside the message\'s folder', () => {
+    const data = Buffer.from('hello')
+    const files = new ReceivedFiles(root)
+    files.begin(id(1), lead, header(data, '../../x'), never, T0)
+    receive(files, id(1), data)
+    files.begin(id(2), lead, header(data, 'CON'), never, T0)
+    receive(files, id(2), data)
+    expect(readdirSync(join(root, id(1)))).toEqual(['x'])
+    expect(readdirSync(join(root, id(2)))).toEqual(['_CON'])
+    expect(files.path(id(1), header(data, '../../x'))).toBe(join(root, id(1), 'x'))
+    expect(readdirSync(tmp)).toEqual(['received'])
+  })
+
+  it('refuses a message id that is not one, and a header that is not one', () => {
+    const files = new ReceivedFiles(root)
+    expect(codeOf(() => files.begin('../m0000001', lead, header(Buffer.from('x')), never, T0))).toBe('INVALID_MESSAGE')
+    expect(codeOf(() => files.begin(ID, lead, { ...big(), size: LIMITS.fileBytes + 1 }, never, T0))).toBe('INVALID_FILE')
+    expect(existsSync(root)).toBe(false)
+  })
+
+  it('makes an empty file whole at begin', () => {
+    const files = new ReceivedFiles(root)
+    expect(files.begin(ID, lead, header(Buffer.alloc(0), 'empty.txt'), never, T0)).toEqual({ whole: true })
+    expect(files.whole(ID, lead)).toBe(true)
+    expect(statSync(join(root, ID, 'empty.txt')).size).toBe(0)
+    expect(readdirSync(join(root, ID))).toEqual(['empty.txt'])
+  })
+
+  it('refuses an empty file whose digest is not the empty one, FILE_CORRUPT', () => {
+    const files = new ReceivedFiles(root)
+    expect(codeOf(() => files.begin(ID, lead, { name: 'empty.txt', size: 0, sha256: '0'.repeat(64) }, never, T0))).toBe('FILE_CORRUPT')
+    expect(existsSync(join(root, ID))).toBe(false)
+  })
+
+  it('fills its 500 MB with 25 waiting 20 MB transfers, and refuses the 26th, RECEIVED_FULL', () => {
+    const files = new ReceivedFiles(root)
+    for (let n = 1; n <= 25; n++) expect(files.begin(id(n), lead, big(), always, T0)).toEqual({ have: -1 })
+    expect(files.bytes()).toBe(LIMITS.receivedBytes)
+    expect(codeOf(() => files.begin(id(26), lead, big(), always, T0))).toBe('RECEIVED_FULL')
+    expect(readdirSync(root)).toHaveLength(25)
+    expect(existsSync(join(root, id(26)))).toBe(false)
+  })
+
+  it('makes room by deleting the oldest files whose messages reached their panes, never one that waits', () => {
+    for (let n = 1; n <= 25; n++) left(id(n), 100 - n)
+    const waiting = new Set([id(1), id(3)])
+    const evictable = (messageId: string): boolean => !waiting.has(messageId)
+    const files = new ReceivedFiles(root)
+    expect(files.bytes()).toBe(500 * MiB)
+    expect(files.begin(id(26), lead, big(), evictable, T0)).toEqual({ have: -1 })
+    expect(existsSync(join(root, id(1)))).toBe(true)
+    expect(existsSync(join(root, id(2)))).toBe(false)
+    expect(existsSync(join(root, id(3)))).toBe(true)
+    expect(files.begin(id(27), lead, big(), evictable, T0)).toEqual({ have: -1 })
+    expect(existsSync(join(root, id(3)))).toBe(true)
+    expect(existsSync(join(root, id(4)))).toBe(false)
+    expect(existsSync(join(root, id(5)))).toBe(true)
+    expect(files.bytes()).toBe(500 * MiB)
+  })
+
+  it('refuses RECEIVED_FULL, deleting nothing, when every file it may delete would not make room', () => {
+    for (let n = 1; n <= 24; n++) left(id(n), 100 - n)
+    left(id(25), 50, 15 * MiB)
+    left(id(26), 200, 5 * MiB)
+    const files = new ReceivedFiles(root)
+    expect(codeOf(() => files.begin(id(27), lead, big(), (messageId) => messageId === id(26), T0))).toBe('RECEIVED_FULL')
+    expect(existsSync(join(root, id(26)))).toBe(true)
+    expect(files.bytes()).toBe(500 * MiB)
+  })
+
+  it('after a restart deletes a folder no transfer owns and takes the file again from chunk 0', () => {
+    const data = randomBytes(2 * CHUNK_BYTES + 100)
+    const before = new ReceivedFiles(root)
+    before.begin(ID, lead, header(data), never, T0)
+    receive(before, ID, data.subarray(0, CHUNK_BYTES))
+    const files = new ReceivedFiles(root)
+    expect(files.bytes()).toBe(CHUNK_BYTES)
+    expect(files.whole(ID, lead)).toBe(false)
+    expect(codeOf(() => files.chunk(ID, lead, 1, chunks(data)[1]!, T0))).toBe('FILE_NOT_BEGUN')
+    expect(files.begin(ID, lead, header(data), never, T0)).toEqual({ have: -1 })
+    expect(statSync(join(root, ID, 'build.zip.part')).size).toBe(0)
+    receive(files, ID, data)
+    expect(readFileSync(join(root, ID, 'build.zip')).equals(data)).toBe(true)
+  })
+
+  it('drops a transfer whose .part went from under it, so its next begin starts again', () => {
+    const data = randomBytes(2 * CHUNK_BYTES)
+    const [first, last] = chunks(data)
+    const files = new ReceivedFiles(root)
+    files.begin(ID, lead, header(data), never, T0)
+    files.chunk(ID, lead, 0, first!, T0)
+    rmSync(join(root, ID), { recursive: true })
+    expect(codeOf(() => files.chunk(ID, lead, 1, last!, T0))).toBe('ENOENT')
+    expect(files.begin(ID, lead, header(data), never, T0)).toEqual({ have: -1 })
+  })
+
+  it('forgets a whole transfer and keeps its file; a transfer not whole loses its .part', () => {
+    const data = Buffer.from('hello')
+    const files = new ReceivedFiles(root)
+    files.begin(id(1), lead, header(data), never, T0)
+    receive(files, id(1), data)
+    files.forget(id(1))
+    expect(files.whole(id(1), lead)).toBe(false)
+    expect(readFileSync(join(root, id(1), 'build.zip')).equals(data)).toBe(true)
+    files.begin(id(2), lead, big(), never, T0)
+    files.forget(id(2))
+    expect(existsSync(join(root, id(2)))).toBe(false)
+    expect(files.bytes()).toBe(data.length)
+  })
+
+  it('copies a file of this machine in, checked, and refuses a copy that is not the header\'s', () => {
+    const source = join(tmp, 'spool')
+    const data = randomBytes(MiB + 1)
+    writeFileSync(source, data)
+    const files = new ReceivedFiles(root)
+    expect(files.copyIn(id(1), header(data), source, never, T0)).toBe(join(root, id(1), 'build.zip'))
+    expect(readFileSync(join(root, id(1), 'build.zip')).equals(data)).toBe(true)
+    expect(readdirSync(join(root, id(1)))).toEqual(['build.zip'])
+    expect(files.whole(id(1), lead)).toBe(false)
+    expect(files.bytes()).toBe(data.length)
+    expect(codeOf(() => files.copyIn(id(2), { ...header(data), sha256: '0'.repeat(64) }, source, never, T0))).toBe('FILE_CORRUPT')
+    expect(codeOf(() => files.copyIn(id(3), { ...header(data), size: MiB + 2 }, source, never, T0))).toBe('FILE_CORRUPT')
+    expect(codeOf(() => files.copyIn(id(4), header(data), join(tmp, 'gone'), never, T0))).toBe('ENOENT')
+    expect(readdirSync(root)).toEqual([id(1)])
+    expect(files.bytes()).toBe(data.length)
+  })
+
+  it('never copies over another sender\'s transfer', () => {
+    const source = join(tmp, 'spool')
+    writeFileSync(source, 'hello')
+    const files = new ReceivedFiles(root)
+    files.begin(ID, lead, header(Buffer.from('hello')), never, T0)
+    expect(codeOf(() => files.copyIn(ID, header(Buffer.from('hello')), source, never, T0))).toBe('REFUSED')
+    expect(files.chunk(ID, lead, 0, Buffer.from('hello'), T0)).toEqual({ whole: true })
+  })
+
+  it('sweeps folders 7 days old, .part files idle an hour, then the oldest delivered files over 500 MB', () => {
+    left(id(1), 7 * 24 * 60 + 1, 3 * MiB)
+    left(id(2), 61, 5, 'x.part')
+    left(id(3), 10, 7, 'y.part')
+    // A whole file whose message still waits is no .part: only its age or its delivery lets it go.
+    left(id(4), 120, MiB)
+    for (let n = 10; n <= 35; n++) left(id(n), 100 - n)
+    const waiting = new Set([id(1), id(2), id(3), id(4), id(10)])
+    const files = new ReceivedFiles(root)
+    expect(files.sweep((messageId) => !waiting.has(messageId), T0)).toEqual([
+      { rule: 'age', count: 1, bytes: 3 * MiB },
+      { rule: 'part', count: 1, bytes: 5 },
+      { rule: 'room', count: 2, bytes: 40 * MiB },
+    ])
+    expect(readdirSync(root).sort()).toEqual([id(3), id(4), id(10), ...Array.from({ length: 23 }, (_, n) => id(n + 13))])
+    expect(files.bytes()).toBe(7 + MiB + 25 * 20 * MiB - 20 * MiB)
+    expect(files.sweep(always, T0)).toEqual([])
+  })
+
+  it('sweeps a transfer idle an hour and keeps one still going', () => {
+    const data = randomBytes(2 * CHUNK_BYTES)
+    const [first, last] = chunks(data)
+    const files = new ReceivedFiles(root)
+    files.begin(id(1), lead, header(data), never, T0 - 2 * 60 * MINUTE)
+    files.chunk(id(1), lead, 0, first!, T0 - 2 * 60 * MINUTE)
+    files.begin(id(2), lead, header(data), never, T0 - 2 * 60 * MINUTE)
+    files.chunk(id(2), lead, 0, first!, T0 - 10 * MINUTE)
+    expect(files.sweep(never, T0)).toEqual([{ rule: 'part', count: 1, bytes: CHUNK_BYTES }])
+    expect(codeOf(() => files.chunk(id(1), lead, 1, last!, T0))).toBe('FILE_NOT_BEGUN')
+    expect(files.chunk(id(2), lead, 1, last!, T0)).toEqual({ whole: true })
+  })
+
+  it.skipIf(process.platform === 'win32')('keeps each folder 0700 and each file 0600, never executable', () => {
+    const data = randomBytes(CHUNK_BYTES + 1)
+    const [first, last] = chunks(data)
+    const files = new ReceivedFiles(root)
+    files.begin(ID, lead, header(data), never, T0)
+    files.chunk(ID, lead, 0, first!, T0)
+    expect(statSync(root).mode & 0o777).toBe(0o700)
+    expect(statSync(join(root, ID)).mode & 0o777).toBe(0o700)
+    expect(statSync(join(root, ID, 'build.zip.part')).mode & 0o777).toBe(0o600)
+    files.chunk(ID, lead, 1, last!, T0)
+    expect(statSync(join(root, ID, 'build.zip')).mode & 0o777).toBe(0o600)
+    const source = join(tmp, 'spool')
+    writeFileSync(source, data, { mode: 0o755 })
+    files.copyIn(id(2), header(data), source, never, T0)
+    expect(statSync(join(root, id(2), 'build.zip')).mode & 0o777).toBe(0o600)
+  })
+})
+
+describe('where received files go', () => {
+  it('is HARNESS_RECEIVED_DIR when set, else `received` in Harness\'s data folder', () => {
+    expect(receivedRoot({ HARNESS_RECEIVED_DIR: '/x/r' })).toBe('/x/r')
+    for (const env of [{}, { HARNESS_RECEIVED_DIR: '' }]) {
+      expect(isAbsolute(receivedRoot(env))).toBe(true)
+      expect(basename(receivedRoot(env))).toBe('received')
+    }
+  })
+
+  it('keeps a home move off while the received folder is set inside the home\'s Harness folder', () => {
+    expect(OVERRIDE_NAMES).toContain('HARNESS_RECEIVED_DIR')
+  })
+})
