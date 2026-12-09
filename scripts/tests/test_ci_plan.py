@@ -185,15 +185,22 @@ def store_checks_files(root):
     return tracked, read
 
 
+def max_build_cmakelists(root):
+    """The Max's CMakeLists.txt files max_build_reads parses, each with the bases its paths start from: main/'s, and
+    every bootloader component's (IDF links each one into the bootloader by itself)."""
+    pro, fw = (root / "devices/harness-pro/firmware").resolve(), (root / "devices/harness-max/firmware").resolve()
+    return [(fw / "main/CMakeLists.txt", {"${PRO_MAIN}": pro / "main", "${PRO_FW}": pro, '"': fw / "main"}),
+            *((path, {"${PRO_FW}": pro}) for path in sorted(fw.glob("bootloader_components/*/CMakeLists.txt")))]
+
+
 def max_build_reads(root):
-    """The Pro's files Harness Max's builds read: each path in the Pro its main/CMakeLists.txt, the wdt_pc bootloader
+    """The Pro's files Harness Max's builds read: each path in the Pro its main/CMakeLists.txt, each bootloader
     component's CMakeLists.txt and its test scripts name,
     and each file a quoted #include reaches through the folders named in the same command (CMakeLists.txt is one; a
     script, one per line, with the words of each array it expands). A quoted path in CMakeLists.txt is in the Max's
     main/."""
     pro, fw = (root / "devices/harness-pro/firmware").resolve(), (root / "devices/harness-max/firmware").resolve()
-    commands = [((fw / "main/CMakeLists.txt").read_text(), {"${PRO_MAIN}": pro / "main", "${PRO_FW}": pro, '"': fw / "main"}),
-                ((fw / "bootloader_components/wdt_pc/CMakeLists.txt").read_text(), {"${PRO_FW}": pro})]
+    commands = [(path.read_text(), bases) for path, bases in max_build_cmakelists(root)]
     for script in ("test/run.sh", "test/golden.sh"):
         text = (fw / script).read_text().replace("\\\n", " ")
         # An array set over several lines (run.sh's voice_inc) names the include folders of the command that expands it.
@@ -376,9 +383,19 @@ class SelectionTests(unittest.TestCase):
                      "devices/harness-pro/firmware/test/host_esp/esp_random.h"):
             self.assertIn(path, read)
         self.assertNotIn("devices/harness-pro/firmware/main/app/pro_app.c", read)
-        # The Max's bootloader compiles the Pro's wdt_pc hook where it is; c5_hold is the Pro module's alone.
+        # The Max's bootloader compiles the Pro's wdt_pc hook where it is; c5_hold is the Pro module's alone. Every
+        # bootloader component is parsed, so a Max one that compiled c5_hold.c would put it in `read`.
         self.assertIn("devices/harness-pro/firmware/bootloader_components/wdt_pc/wdt_pc.c", read)
         self.assertEqual([p for p in read if "/c5_hold/" in p], [])
+        # A Max CMakeLists.txt that names the Pro is parsed above or its reads are listed by hand below; one that is
+        # neither would read Pro files the scan never sees.
+        parsed = {path.relative_to(REPOSITORY.resolve()).as_posix() for path, _ in max_build_cmakelists(REPOSITORY)}
+        by_hand = {"devices/harness-max/firmware/CMakeLists.txt"}
+        cmakelists = subprocess.check_output(["git", "ls-files", "-z", "--", "devices/harness-max/*CMakeLists.txt"],
+                                             cwd=REPOSITORY, text=True).split("\0")
+        for path in sorted(path for path in cmakelists if path and "harness-pro" in (REPOSITORY / path).read_text()):
+            with self.subTest(cmakelists=path):
+                self.assertIn(path, parsed | by_hand)
         # Two reads the scan cannot see: the top-level CMakeLists.txt puts the Pro's patched USB-Serial-JTAG driver in
         # place of IDF's (EXTRA_COMPONENT_DIRS), and test_max_icons.py runs gen_app_icons.py --max --check. The build
         # takes the driver's whole folder, so every file in it must select max, not one picked to stand for it.
@@ -394,7 +411,8 @@ class SelectionTests(unittest.TestCase):
     def test_harness_max_adds_jobs_of_its_own_and_leaves_the_dial_and_pro_jobs_as_they_were(self):
         workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml").read_text()
         jobs = dict(re.findall(r"(?m)^  ([\w-]+):\n((?:(?:    .*)?\n)+)", workflow))
-        # A Max failure never fails a Dial or Pro job: none of them builds, tests or even names Max.
+        # A Max failure never fails a Dial or Pro job: no job's definition names the Max. firmware-checks reads the Max's
+        # hello on purpose (#5049), through the Pro's test_upload_checks.sh.
         for job in ("firmware-checks", "pro-firmware-build", "pro-golden"):
             with self.subTest(job=job):
                 self.assertNotIn("harness-max", jobs[job])
@@ -413,14 +431,31 @@ class SelectionTests(unittest.TestCase):
         # upload-firmware.sh refuses a Max release while the Max's main/CMakeLists.txt keeps CABLE_HELLO_OTA=0, and the
         # Pro's test_upload_checks.sh holds that refusal to the repository's own file: the PR that flips the hello must
         # run it. It runs in firmware-checks, through the Pro's run.sh, which every devices/ change selects.
-        full_checkout(self, "devices/harness-pro/firmware/test/run.sh")
+        test = "devices/harness-pro/firmware/test"
+        full_checkout(self, ".github/workflows/ci.yml", f"{test}/run.sh", f"{test}/test_upload_checks.sh")
         self.assertIn("firmware", planner.select(["devices/harness-max/firmware/main/CMakeLists.txt"])[0])
         self.assertEqual(planner.JOBS["firmware"], {"firmware-checks"})
-        workflow = (REPOSITORY / ".github/workflows/ci.yml").read_text()
-        jobs = dict(re.findall(r"(?m)^  ([\w-]+):\n((?:(?:    .*)?\n)+)", workflow))
-        self.assertIn("bash devices/harness-pro/firmware/test/run.sh", jobs["firmware-checks"])
-        run_sh = (REPOSITORY / "devices/harness-pro/firmware/test/run.sh").read_text()
-        self.assertIn('bash "$here/test_upload_checks.sh"', run_sh)
+        # The step, uncommented (ci_jobs leaves comment lines out), as a line of its own: nothing after it forgives a
+        # failure.
+        job = planner.ci_jobs((REPOSITORY / ".github/workflows/ci.yml").read_text())["firmware-checks"]
+        self.assertRegex(job, rf"(?m)^\s+bash {re.escape(test)}/run\.sh$")
+        self.assertNotIn("continue-on-error", job)
+        # run.sh stops on the first failure and reaches the call, which is a line of its own: no exit at the top level
+        # before it (the `exit 1`s of its checks are inside them).
+        run_sh = (REPOSITORY / f"{test}/run.sh").read_text()
+        self.assertRegex(run_sh, r"(?m)^set -euo pipefail$")
+        call = re.search(r'(?m)^bash "\$here/test_upload_checks\.sh"$', run_sh)
+        self.assertIsNotNone(call)
+        self.assertEqual(re.findall(r"(?m)^exit\b.*$", run_sh[:call.start()]), [])
+        # The test keeps the case that reads the repository's own hello (no UPLOAD_FW_HELLO_CMAKELISTS in its place, set
+        # nowhere but as a prefix of one command), and its failures fail it. The flip turns that case's hello_refused
+        # into past_hello.
+        checks = (REPOSITORY / f"{test}/test_upload_checks.sh").read_text()
+        self.assertRegex(checks, r'(?m)^(hello_refused|past_hello) "[^"\n]*" --board max --dry-run$')
+        for line in re.findall(r"(?m)^(?!\s*#).*UPLOAD_FW_HELLO_CMAKELISTS.*$", checks):
+            with self.subTest(line=line):
+                self.assertRegex(line, r'^\s*UPLOAD_FW_HELLO_CMAKELISTS="[^"]*" \w')
+        self.assertEqual(checks.rstrip("\n").rsplit("\n", 1)[-1], "exit $fail")
 
     def test_the_device_app_runs_its_own_suite_and_its_end_to_end_suites(self):
         for path, expected in {
