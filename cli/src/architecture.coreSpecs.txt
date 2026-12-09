@@ -35,6 +35,7 @@ backendSocket.toolWatch.spec.ts
 cable/cableHost.spec.ts
 cable/cableVoice.spec.ts
 cable/devWatch.spec.ts
+cable/dialCodexPluginSetup.spec.ts
 cable/dialSetup.spec.ts
 cable/hosts/cmuxCli.spec.ts
 cable/hosts/codexAppThreads.spec.ts
