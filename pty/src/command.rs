@@ -5,7 +5,8 @@
 //! It runs `node.exe <cli\<version>\cli.js> <its own arguments>` and exits with node's exit code. It is a program,
 //! not a batch file, so the arguments reach the CLI without a cmd parse: a `harness.cmd` re-parsed them, and an
 //! argument holding `"` and then `&`, `|`, `<` or `>` ran commands of its own. Node gets the same console, stdio,
-//! environment and working folder, and handles Ctrl-C and Ctrl-Break itself.
+//! environment but for Node's own settings (`NODE_START_VARIABLES`) and working folder, and handles Ctrl-C and
+//! Ctrl-Break itself.
 //!
 //! The install is the folder above its own (`<root>\bin\harness.exe`), and the Node and CLI are the ones the
 //! install's pointers name, by the rules harness-launch applies (`launcher::resolve`).
@@ -24,6 +25,24 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus};
 
 use crate::launcher::{Resolved, contained, resolve};
+
+/// The variables Node, its ICU, OpenSSL, libuv and undici read as Node starts, each a setting of Node's own: node starts without
+/// them, so the CLI runs on the settings its release chose, whatever command runs it. The same list as the macOS and
+/// Linux launchers' (`NODE_START_VARIABLES`, `cli/src/lib/launchers.ts`, whose spec holds the two equal), which says
+/// why NODE_EXTRA_CA_CERTS, SSL_CERT_FILE and SSL_CERT_DIR are kept.
+pub const NODE_START_VARIABLES: [&str; 43] = [
+    "NODE_OPTIONS", "NODE_PATH", "NODE_REPL_EXTERNAL_MODULE", "NODE_ICU_DATA",
+    "NODE_CHANNEL_FD", "NODE_CHANNEL_SERIALIZATION_MODE", "NODE_UNIQUE_ID", "NODE_CLUSTER_SCHED_POLICY",
+    "NODE_COMPILE_CACHE", "NODE_COMPILE_CACHE_PORTABLE", "NODE_DISABLE_COMPILE_CACHE", "NODE_V8_COVERAGE",
+    "NODE_REDIRECT_WARNINGS", "NODE_DEBUG", "NODE_DEBUG_NATIVE", "NODE_DISABLE_COLORS", "NODE_NO_WARNINGS",
+    "NODE_PENDING_DEPRECATION", "NODE_PENDING_PIPE_INSTANCES", "NODE_PRESERVE_SYMLINKS", "NODE_PRESERVE_SYMLINKS_MAIN",
+    "NODE_REPL_HISTORY", "NODE_REPL_HISTORY_SIZE", "NODE_REPL_MODE", "NODE_NO_READLINE", "NODE_INSPECT_RESUME_ON_START",
+    "NODE_SKIP_PLATFORM_CHECK", "NODE_TEST_CONTEXT", "NODE_TEST_WORKER_ID", "NODE_TLS_REJECT_UNAUTHORIZED",
+    "NODE_USE_ENV_PROXY", "NODE_USE_SYSTEM_CA",
+    "ICU_TIMEZONE_FILES_DIR", "ICU_ENABLE_TENTATIVE_ERA",
+    "OPENSSL_CONF", "OPENSSL_CONF_INCLUDE", "OPENSSL_ENGINES", "OPENSSL_MODULES", "OPENSSL_armcap", "OPENSSL_ia32cap",
+    "UV_THREADPOOL_SIZE", "UV_USE_IO_URING", "UNDICI_NO_WASM_SIMD",
+];
 
 /// The inbox follower's own file, beside `cli.js` in a version folder.
 const INBOX: &str = "inbox.mjs";
@@ -117,9 +136,14 @@ fn keep_standard_handles_from_node() {
 #[cfg(not(windows))]
 fn keep_standard_handles_from_node() {}
 
-/// Run node on the script for [args] (`script_for`) with [args] unchanged, and wait for it.
+/// Run node on the script for [args] (`script_for`) with [args] unchanged, without `NODE_START_VARIABLES`, and wait
+/// for it. Windows matches a variable's name in any case, and so does `env_remove`.
 pub fn run_resolved(resolved: &Resolved, args: &[OsString]) -> io::Result<ExitStatus> {
-    Command::new(&resolved.node).arg(script_for(resolved, args)).args(args).status()
+    let mut node = Command::new(&resolved.node);
+    for name in NODE_START_VARIABLES {
+        node.env_remove(name);
+    }
+    node.arg(script_for(resolved, args)).args(args).status()
 }
 
 /// [args] as `harness tui` takes them when this program runs as `hn.exe`.

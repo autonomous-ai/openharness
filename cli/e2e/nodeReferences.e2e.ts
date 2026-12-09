@@ -13,6 +13,7 @@ import { chmodSync, constants, copyFileSync, mkdirSync, mkdtempSync, readFileSyn
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFailed } from 'vitest'
+import { LAUNCHER_UNSET_LINE } from '../src/lib/launchers.js'
 import { refuseRosettaNode } from '../src/testing/placeNode.js'
 import { CLI_ROOT, IsolatedDaemon, until } from './harness/daemon.js'
 
@@ -77,9 +78,19 @@ describe.skipIf(!copies)('the launcher follows the Node the daemon runs on', { t
   it('an installed copy\'s master points the launcher at the Node its core came up on', async () => {
     const d = await start(false)
     await until('the launcher to name the Node the daemon runs on', () => readFileSync(launcher(), 'utf8').includes(`exec '${node()}' `) || null, 60_000, 200)
-    expect(readFileSync(launcher(), 'utf8')).toBe(before().replace(/^exec .*$/m, `exec '${node()}' '${join(cli(), 'cli.js')}' "$@"`))
+    // An earlier release's launcher gets the unset line with its Node (lib/launchers.ts).
+    expect(readFileSync(launcher(), 'utf8')).toBe(before().replace(/^exec .*$/m, () => `${LAUNCHER_UNSET_LINE}\nexec '${node()}' '${join(cli(), 'cli.js')}' "$@"`))
     // Said by the master, which did it, after the file is in place: its line comes over a pipe, so it is waited for.
     await until('the master to say so', () => d.log().includes('[node-runtime] ✓ repointed bin/harness at the new Node') || null, 30_000, 100)
+  })
+
+  // A launcher no master repoints (a Node of its own, or no master) gets the line from the installed CLI's next command.
+  it('an installed CLI command gives an earlier launcher the line, its Node as it was', () => {
+    writeFileSync(launcher(), before(), { mode: 0o755 })
+    const home = join(scratch, 'home')
+    mkdirSync(home, { recursive: true })
+    execFileSync(node(), [join(cli(), 'cli.js'), 'version'], { env: { PATH: process.env.PATH, HOME: home, ...environment() }, stdio: 'pipe' })
+    expect(readFileSync(launcher(), 'utf8')).toBe(before().replace(/^exec /m, () => `${LAUNCHER_UNSET_LINE}\nexec `))
   })
 
   it('a core with no master leaves the launcher as it is', async () => {

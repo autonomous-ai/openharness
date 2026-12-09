@@ -118,7 +118,7 @@ import { TrustGroupStore } from './lib/e2ee/trustGroup.js'
 import { fetchManifest, semverGt, isLocalDevBuild, type UpdateEntry } from './lib/selfUpdate.js'
 import { managedNodePath } from './lib/nodeRuntime.js'
 import { updateManagedTui } from './tui/manage.js'
-import { ensureHnLauncher, ensureLauncher } from './lib/launchers.js'
+import { ensureHnLauncher, ensureLauncher, ensureLauncherLine } from './lib/launchers.js'
 import { ensureManagedGrid, ensureManagedRuntime } from './lib/runtimeInstall.js'
 // Before ANY child is spawned: on Linux an absent locale makes tmux and ps mangle their output,
 // which silently costs the daemon every pane it would have discovered. See lib/childLocale.ts.
@@ -328,6 +328,7 @@ function supervisorRow(platform: string): string {
 
 /** The currently-running script — dist/cli.js when built, src/cli.ts under tsx. */
 const SCRIPT_PATH = fileURLToPath(import.meta.url)
+ensureLauncherLine(SCRIPT_PATH)
 ensureHnLauncher(SCRIPT_PATH)
 
 

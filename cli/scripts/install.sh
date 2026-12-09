@@ -816,7 +816,10 @@ const bin = path.join(os.homedir(), '.local', 'bin')
   await fetchVerified(entry.notify, 'notify.mjs')
   fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ type: 'module' }) + '\n')
   const shellQuote = value => "'" + value.replaceAll("'", "'\\''") + "'"
-  fs.writeFileSync(path.join(bin, 'harness'), '#!/bin/sh\nexec ' + shellQuote(NODE) + ' ' + shellQuote(path.join(dir, 'cli.js')) + ' "$@"\n', { mode: 0o755 })
+  // Node starts on the release's own settings, whatever runs harness: NODE_START_VARIABLES, cli/src/lib/launchers.ts,
+  // whose line install.spec.ts holds this one to.
+  const unset = 'unset NODE_OPTIONS NODE_PATH NODE_REPL_EXTERNAL_MODULE NODE_ICU_DATA NODE_CHANNEL_FD NODE_CHANNEL_SERIALIZATION_MODE NODE_UNIQUE_ID NODE_CLUSTER_SCHED_POLICY NODE_COMPILE_CACHE NODE_COMPILE_CACHE_PORTABLE NODE_DISABLE_COMPILE_CACHE NODE_V8_COVERAGE NODE_REDIRECT_WARNINGS NODE_DEBUG NODE_DEBUG_NATIVE NODE_DISABLE_COLORS NODE_NO_WARNINGS NODE_PENDING_DEPRECATION NODE_PENDING_PIPE_INSTANCES NODE_PRESERVE_SYMLINKS NODE_PRESERVE_SYMLINKS_MAIN NODE_REPL_HISTORY NODE_REPL_HISTORY_SIZE NODE_REPL_MODE NODE_NO_READLINE NODE_INSPECT_RESUME_ON_START NODE_SKIP_PLATFORM_CHECK NODE_TEST_CONTEXT NODE_TEST_WORKER_ID NODE_TLS_REJECT_UNAUTHORIZED NODE_USE_ENV_PROXY NODE_USE_SYSTEM_CA ICU_TIMEZONE_FILES_DIR ICU_ENABLE_TENTATIVE_ERA OPENSSL_CONF OPENSSL_CONF_INCLUDE OPENSSL_ENGINES OPENSSL_MODULES OPENSSL_armcap OPENSSL_ia32cap UV_THREADPOOL_SIZE UV_USE_IO_URING UNDICI_NO_WASM_SIMD'
+  fs.writeFileSync(path.join(bin, 'harness'), '#!/bin/sh\n' + unset + '\nexec ' + shellQuote(NODE) + ' ' + shellQuote(path.join(dir, 'cli.js')) + ' "$@"\n', { mode: 0o755 })
   console.log('  ✓ installed harness ' + entry.version + ' → ' + dir)
   // Delegate through harness so runtime repairs and update pins apply to both commands.
   // Preserve existing entries, including dangling development links. Never write through a link
