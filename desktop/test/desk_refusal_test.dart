@@ -1,0 +1,299 @@
+// A desk write the backend refuses for good (400, 413) is dropped, logged by
+// its status and count, the desk read again and what queued behind it sent,
+// and the person hears of it at most once a minute (#4966, Task D2). Every
+// write fits the route's 200 ops and its body bound.
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:clock/clock.dart';
+import 'package:dio/dio.dart';
+import 'package:fake_async/fake_async.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:harness/auth/auth_session.dart';
+import 'package:harness/auth/cli_login.dart';
+import 'package:harness/core/config.dart';
+import 'package:harness/logging/app_log.dart';
+import 'package:harness/logging/log_stream.dart';
+import 'package:harness/logging/log_stream_sinks.dart';
+import 'package:harness/state/app_state.dart';
+import 'package:harness/state/desk_sync.dart';
+
+import 'support/desk_api.dart';
+import 'swarm_state_test.dart' show createApp;
+
+/// The desk holds `d1`, named `Hardware` by hand, with agent `b0`.
+DeskApi _desk() => DeskApi()
+  ..doc = const DeskDoc(
+    revision: 1,
+    tabs: [
+      DeskTab(
+        id: 'd1',
+        name: 'Hardware',
+        nameIsCustom: true,
+        panes: [DeskPaneRef(machineId: 'm', agentId: 'b0')],
+      ),
+    ],
+  );
+
+/// A window joined to [api]'s desk.
+Future<AppNotifier> _joined(DeskApi api, [AppNotifier? window]) async {
+  final app = (window ?? createApp())..api = api;
+  addTearDown(app.dispose);
+  await app.deskStartForTest();
+  return app;
+}
+
+/// Sends [appLog] to a fresh [LogStream] for one test.
+LogStream _captureLog() {
+  final previous = appLog;
+  final stream = LogStream();
+  appLog = StreamAppLog(stream);
+  addTearDown(() => appLog = previous);
+  return stream;
+}
+
+/// The desk's warnings, oldest first.
+List<String> _deskWarnings(LogStream log) => [
+  for (final e in log.entries.reversed)
+    if (e.category == 'desk' && e.level == AppLogLevel.warn) e.message,
+];
+
+/// How many times [app] said a tab change did not sync.
+int Function() _countNotices(AppNotifier app) {
+  var said = 0;
+  final listening = app.deskWriteRefusals.listen((_) => said++);
+  addTearDown(listening.cancel);
+  return () => said;
+}
+
+String _nameOf(AppNotifier app, String id) =>
+    app.swarms.firstWhere((s) => s.id == id).name;
+
+/// Every op the writes from [from] on carried, in order.
+List<Map<String, dynamic>> _opsFrom(DeskApi api, int from) =>
+    api.batches.skip(from).expand((write) => write).toList();
+
+/// Signing out without the real CLI.
+class _SignOut extends CliLogin {
+  @override
+  Future<void> logout() async {}
+}
+
+void main() {
+  for (final status in [400, 413]) {
+    test(
+      'a write refused with $status is dropped, logged by count, read again, and the next edit is sent',
+      () async {
+        final log = _captureLog();
+        final api = _desk();
+        final app = await _joined(api);
+        api.refusals.add(status);
+        final reads = api.reads;
+        app.renameSwarm('d1', 'Secret plan');
+        await pumpEventQueue();
+        expect(app.deskSyncForTest.pending, isEmpty);
+        expect(api.reads, reads + 1);
+        expect(_nameOf(app, 'd1'), 'Hardware');
+        expect(_deskWarnings(log), ['write refused ($status, 1 ops), dropped']);
+        for (final e in log.entries.where((e) => e.category == 'desk')) {
+          for (final content in ['Secret plan', 'd1']) {
+            expect(e.message, isNot(contains(content)));
+            expect(e.error ?? '', isNot(contains(content)));
+          }
+        }
+
+        app.renameSwarm('d1', 'Lab');
+        await pumpEventQueue();
+        expect(api.tab('d1')!.name, 'Lab');
+      },
+    );
+  }
+
+  test(
+    'an edit made while a refused write is out is sent after the read',
+    () async {
+      final api = _desk();
+      final app = await _joined(api);
+      final sent = api.batches.length;
+      api.writeGate = Completer<void>();
+      api.refusals.add(400);
+      app.renameSwarm('d1', 'Secret plan');
+      await pumpEventQueue();
+      app.newSwarm(name: 'Notes');
+      final notes = app.deskSyncForTest.pending.skip(1).toList();
+      expect(notes, isNotEmpty);
+      api.writeGate!.complete();
+      await pumpEventQueue();
+      expect(api.doc.tabs.map((t) => t.name), contains('Notes'));
+      expect(api.tab('d1')!.name, 'Hardware');
+      expect(api.batches[sent].single['name'], 'Secret plan');
+      expect(_opsFrom(api, sent + 1), notes);
+    },
+  );
+
+  test('409, 503 and a lost connection keep the write and retry it', () async {
+    final log = _captureLog();
+    final api = _desk();
+    final app = await _joined(api);
+    final said = _countNotices(app);
+    final failures = <String, void Function()>{
+      '409': () => api.refusals.add(409),
+      '503': () => api.refusals.add(503),
+      'a lost connection': () => api.failWith = DioException(
+        requestOptions: RequestOptions(),
+        type: DioExceptionType.connectionError,
+      ),
+    };
+    for (final MapEntry(key: failure, value: fail) in failures.entries) {
+      fail();
+      final reads = api.reads;
+      app.renameSwarm('d1', 'After $failure');
+      await pumpEventQueue();
+      expect(app.deskSyncForTest.pending.map((op) => op['name']), [
+        'After $failure',
+      ], reason: failure);
+      expect(api.reads, reads, reason: failure);
+      expect(said(), 0, reason: failure);
+      expect(
+        _deskWarnings(log).last,
+        startsWith('write failed (1 ops, retry in 5s)'),
+        reason: failure,
+      );
+
+      api.failWith = null;
+      await app.deskFlushForTest();
+      expect(api.tab('d1')!.name, 'After $failure', reason: failure);
+      expect(app.deskSyncForTest.pending, isEmpty, reason: failure);
+    }
+  });
+
+  test('a refusal stops the retry an earlier failure armed', () {
+    fakeAsync((async) {
+      final api = _desk();
+      final app = createApp()..api = api;
+      unawaited(app.deskStartForTest());
+      async.flushMicrotasks();
+      final sent = api.batches.length;
+      api.refusals.addAll([503, 400]);
+      app.renameSwarm('d1', 'Secret plan');
+      async.flushMicrotasks();
+      // The 503 kept the rename and armed a retry.
+      expect(app.deskSyncForTest.pending, hasLength(1));
+      unawaited(app.deskFlushForTest());
+      async.flushMicrotasks();
+      expect(api.batches.length, sent + 2);
+      // The next failure starts its backoff over.
+      expect(app.deskSyncForTest.failures, 0);
+      async.elapse(const Duration(seconds: 70));
+      expect(
+        _opsFrom(api, sent + 2).where((op) => op['name'] == 'Secret plan'),
+        isEmpty,
+      );
+      app.dispose();
+      async.flushMicrotasks();
+    });
+  });
+
+  test('250 queued edits go as a write of 200, then one of 50', () async {
+    final api = _desk();
+    final app = await _joined(api);
+    final sent = api.batches.length;
+    api.writeGate = Completer<void>();
+    app.renameSwarm('d1', 'First');
+    await pumpEventQueue();
+    for (var i = 0; i < 250; i++) {
+      app.renameSwarm('d1', 'n$i');
+    }
+    api.writeGate!.complete();
+    await pumpEventQueue();
+    final writes = api.batches.skip(sent).toList();
+    expect(writes.map((write) => write.length), [1, 200, 50]);
+    expect(
+      [for (final op in writes.skip(1).expand((write) => write)) op['name']],
+      [for (var i = 0; i < 250; i++) 'n$i'],
+    );
+  });
+
+  test('a queue past the body bound goes in writes within it', () async {
+    final api = _desk();
+    final app = await _joined(api);
+    app.deskWriteMaxBytesForTest = 600;
+    final sent = api.batches.length;
+    api.writeGate = Completer<void>();
+    app.renameSwarm('d1', 'First');
+    await pumpEventQueue();
+    final names = [
+      for (var i = 0; i < 12; i++) '${'$i'.padLeft(2, '0')}${'x' * 58}',
+    ];
+    for (final name in names) {
+      app.renameSwarm('d1', name);
+    }
+    api.writeGate!.complete();
+    await pumpEventQueue();
+    final writes = api.batches.skip(sent).toList();
+    for (final write in writes) {
+      expect(
+        utf8.encode(jsonEncode({'ops': write})).length,
+        lessThanOrEqualTo(600),
+      );
+    }
+    expect(writes.length, greaterThanOrEqualTo(3));
+    expect([
+      for (final op in writes.skip(1).expand((write) => write)) op['name'],
+    ], names);
+  });
+
+  test('two refusals within a minute say so once; one after a minute says so again', () async {
+    var now = DateTime(2026, 12, 9, 10);
+    await withClock(Clock(() => now), () async {
+      final api = _desk();
+      final app = await _joined(api);
+      final said = _countNotices(app);
+      api.refusals.addAll([400, 400]);
+      app.renameSwarm('d1', 'One');
+      await pumpEventQueue();
+      app.renameSwarm('d1', 'Two');
+      await pumpEventQueue();
+      expect(api.refusals, isEmpty);
+      expect(said(), 1);
+
+      now = now.add(const Duration(seconds: 61));
+      api.refusals.add(400);
+      app.renameSwarm('d1', 'Three');
+      await pumpEventQueue();
+      expect(said(), 2);
+    });
+  });
+
+  test(
+    'a refusal that answers after sign-out does nothing for the next account',
+    () async {
+      final log = _captureLog();
+      final api = _desk();
+      final app = await _joined(
+        api,
+        AppNotifier(
+          config: AppConfig.dev,
+          authSession: AuthSession(),
+          configStore: null,
+          cliLogin: _SignOut(),
+        ),
+      );
+      final said = _countNotices(app);
+      api.writeGate = Completer<void>();
+      api.refusals.add(400);
+      app.renameSwarm('d1', 'Secret plan');
+      await pumpEventQueue();
+      final reads = api.reads;
+      await app.logout();
+      api.writeGate!.complete();
+      await pumpEventQueue();
+      expect(
+        _deskWarnings(log).where((line) => line.startsWith('write refused')),
+        isEmpty,
+      );
+      expect(said(), 0);
+      expect(api.reads, reads);
+    },
+  );
+}

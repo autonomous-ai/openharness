@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:harness/api/api_client.dart';
 import 'package:harness/auth/auth_session.dart';
 import 'package:harness/core/config.dart';
@@ -51,8 +53,24 @@ class DeskApi extends ApiClient {
 
   DeskDoc doc = const DeskDoc(revision: 0, tabs: []);
 
-  /// Every batch a window sent, in order, whether it changed the desk or not.
+  /// Every batch a window sent, in order, whether it changed the desk or not,
+  /// refused ones included.
   final batches = <List<Map<String, dynamic>>>[];
+
+  /// The statuses the next writes are refused with, first first, as the
+  /// backend or the daemon refuses a body for good (400, 413) or for now (409,
+  /// 503): such a write is recorded and changes nothing.
+  final refusals = <int>[];
+
+  /// Thrown by every read and write while set: a connection that is not there.
+  Object? failWith;
+
+  /// How many times the desk was read.
+  int reads = 0;
+
+  /// While set, a write waits for it before it answers, so what a window does
+  /// meanwhile queues behind the write that is out.
+  Completer<void>? writeGate;
 
   DeskTab? tab(String id) => doc.tabs.where((t) => t.id == id).firstOrNull;
 
@@ -71,11 +89,19 @@ class DeskApi extends ApiClient {
   };
 
   @override
-  Future<Map<String, dynamic>?> desk() async => _json();
+  Future<Map<String, dynamic>?> desk() async {
+    reads++;
+    if (failWith case final error?) throw error;
+    return _json();
+  }
 
   @override
   Future<Map<String, dynamic>?> deskOps(List<Map<String, dynamic>> ops) async {
+    if (failWith case final error?) throw error;
     batches.add(ops);
+    final refusal = refusals.isEmpty ? null : refusals.removeAt(0);
+    if (writeGate case final gate?) await gate.future;
+    if (refusal != null) throw ApiException('refused', status: refusal);
     doc = DeskDoc(
       revision: doc.revision + 1,
       tabs: applyBackendDeskOps(doc.tabs, ops),
