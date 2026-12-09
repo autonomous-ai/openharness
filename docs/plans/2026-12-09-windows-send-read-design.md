@@ -177,7 +177,8 @@ back.
   - a hard link, a directory and a path outside are refused;
   - a process whose own `TEMP`, `TMP`, `USERPROFILE`, `LOCALAPPDATA` or `SystemDrive` names another folder, or whose
     account's registry `TEMP` and `TMP` do, still gets the profile's folder;
-  - a device path is refused before anything is opened;
+  - a device path is refused before anything is opened, and so is the folder typed through a share that leads to
+    it (`\\localhost\C$\…`, by name and by address), which the test's own process reads through;
   - a link or junction as the last name, or a link or junction folder on the way, is refused as `outside` and not
     followed, whether it leads into the folder, out of it or to a device; what it leads to is kept from every open, so
     a refusal shows it was never reached;

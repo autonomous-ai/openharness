@@ -757,6 +757,37 @@ mod windows {
         }
     }
 
+    /// The folder typed through a share that leads to it, its drive's administrative share by this
+    /// computer's name and by its address (`\\localhost\C$\…`), is refused as `outside` before
+    /// anything is opened: the test's own process reads the file through each, and once the file
+    /// is kept from every open, read-file answers `missing` for its own path but `outside` for each
+    /// share's. Under `CI`, whose account is an administrator, the share must be there.
+    #[test]
+    fn the_folder_typed_through_a_share_is_refused_unopened() {
+        let dir = inside_dir();
+        let file = note_in(dir.path(), b"inside bytes");
+        let plain = file.to_str().unwrap();
+        assert_read(plain, b"inside bytes");
+        let (drive, rest) = plain.split_at(2);
+        let letter = drive.strip_suffix(':').unwrap();
+        let shared = ["localhost", "127.0.0.1"].map(|host| format!(r"\\{host}\{letter}${rest}"));
+        for path in &shared {
+            match fs::read(path) {
+                Ok(bytes) => assert_eq!(bytes, b"inside bytes", "{path}"),
+                Err(err) if std::env::var_os("CI").is_none() => {
+                    eprintln!("skipped: {path} could not be read: {err}");
+                    return;
+                }
+                Err(err) => panic!("{path} could not be read: {err}"),
+            }
+        }
+        let _kept = kept_from_every_open(&file);
+        assert_missing(plain, "ERROR_ACCESS_DENIED");
+        for path in &shared {
+            assert_refused(path, "outside");
+        }
+    }
+
     /// A device's name is no file in the folder. Windows versions differ on whether a full path
     /// still names the device, so either refusal is right; a read that waits on one is not.
     #[test]
