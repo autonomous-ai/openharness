@@ -4352,6 +4352,27 @@ static void needs_band_tap_aborts_the_voice_it_leaves(void) {
     pod_model_random(NULL);
 }
 
+// The machine of the agent listening records for went offline before the send: as in Pets, the voice is aborted (nothing sent),
+// the notice says why, and listening ends on its list.
+static void needs_offline_at_send_aborts(void) {
+    inbox_fresh();
+    act(POD_A_NEEDS_TALK, 0);
+    CHECK(act(POD_A_TALK_TO, 0).fx == POD_FX_VOICE_BEGIN && !strcmp(U.nav.listen.agent, "far"));   // a Recents agent the ring does not hold
+    static cable_swarm_members_t mem;
+    memset(&mem, 0, sizeof mem);
+    const cable_swarm_t sw[1] = {{"s1", "Build", 4, 4}};
+    mem.count[0] = 4;
+    strcpy(mem.id[0][0], "a1"); strcpy(mem.id[0][1], "a2"); strcpy(mem.id[0][2], "a3"); strcpy(mem.id[0][3], "far");
+    mem.meta[0][3] = (cable_swarm_member_meta_t){"Faraway", "codex", "Far Mac", true, false};
+    pod_ui_swarms(&U, sw, 1, &mem, "s1", NULL, 0);   // far, a member on an offline machine
+    CHECK(pod_model_find(&U.model, "far") && pod_model_find(&U.model, "far")->state == POD_OFFLINE && U.nav.listen.on);
+    render(1000);
+    pod_out_t o = tap_(MID_X, 400, 2000);
+    CHECK(o.fx == POD_FX_VOICE_ABORT && !strcmp(o.agent, "far") && !U.nav.listen.on && U.nav.depth == 2);
+    CHECK(U.notice_on && !strcmp(U.notice, "That machine is offline"));
+    pod_model_random(NULL);
+}
+
 // The check covers the glass (D18): a contact under it takes nothing from the page below, neither the swipe up to Talk nor, past the
 // page's dead time, a sideways turn. Once it ends, the page is as it was and the same swipe turns it.
 static void needs_check_takes_no_touch(void) {
@@ -4552,6 +4573,7 @@ int main(void) {
     needs_check_takes_no_touch();
     needs_listening_first_tap_sends();
     needs_band_tap_aborts_the_voice_it_leaves();
+    needs_offline_at_send_aborts();
     printf("test_ph_glue: %d checks ok\n", checks);
     return 0;
 }
