@@ -346,11 +346,16 @@ describe.skipIf(process.platform === 'win32')('ensurePtyHost', () => {
     // The host the started one found serving: dead, so it does not answer.
     writeDiscovery(dir, { protocol: PTY_PROTOCOL, instance: LEGACY, endpoint: path.join(dir, 'gone.sock'), pid: deadPid(), version: 'old', token: 't' })
     // Once a host has started, only the wait after its clean exit asks whether a host is alive.
-    let cleanExitSeen = false
-    const liveness = { alive: () => { if (spawnCount(dir) > 0) cleanExitSeen = true; return false } }
-    const result = await ensurePtyHost(dir, { target: null, binary: fakeBinary('quiet'), waitMs: 300, liveness })
-    expect(result).toEqual({ unavailable: expect.stringContaining('300 ms'), code: 'PTY_HOST_UNAVAILABLE' })
-    expect(cleanExitSeen).toBe(true)
+    let cleanExitSeen!: () => void
+    const cleanExit = new Promise<void>(resolve => { cleanExitSeen = resolve })
+    const liveness = { alive: () => { if (spawnCount(dir) > 0) cleanExitSeen(); return false } }
+    // The wait's clock stands still until the host has exited, however long its start takes; then its time runs out.
+    vi.useFakeTimers({ toFake: ['Date'] })
+    cleanup.push(() => vi.useRealTimers())
+    const result = ensurePtyHost(dir, { target: null, binary: fakeBinary('quiet'), waitMs: 300, liveness })
+    await cleanExit
+    vi.setSystemTime(Date.now() + 300)
+    expect(await result).toEqual({ unavailable: expect.stringContaining('300 ms'), code: 'PTY_HOST_UNAVAILABLE' })
   })
 
   it('is unavailable, saying so, when the endpoint a new discovery file names refuses connections', async () => {
