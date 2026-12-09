@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { windowsRunnerSpecs } from '../testing/windowsRunnerSpecs.js'
 
 const checkInstall = readFileSync(join(process.cwd(), 'scripts', 'windows-ci', 'check-install.ps1'), 'utf8')
 const windowsYml = readFileSync(join(process.cwd(), '..', '.github', 'workflows', 'windows.yml'), 'utf8')
@@ -200,7 +201,7 @@ describe('the install job', () => {
   })
 
   it('runs these checks on Windows, where the PowerShell ones run at all', () => {
-    expect(windowsYml).toContain("'src/scripts/windowsCiChecks.spec.ts'")
+    expect(windowsRunnerSpecs()).toContain('src/scripts/windowsCiChecks.spec.ts')
   })
 })
 

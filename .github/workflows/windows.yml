@@ -84,6 +84,9 @@ jobs:
     # target is dropped: it needs extra MSVC components and adds little signal.
     runs-on: ${{ matrix.runner }}
     timeout-minutes: ${{ matrix.timeout }}
+    env:
+      # The specs the step 'Two real builds' runs, cli/-relative; the contract suite's step leaves them to it.
+      REAL_BUILD_SPECS: src/lib/hostMove/hostMove.real.spec.ts src/lib/ptyHost/drain.spec.ts src/lib/windows/ptyInstall.windows.real.spec.ts src/scripts/installPs1.spec.ts src/testing/windowsPowerShell.spec.ts
     steps:
       # The head ci.yml tested: a pull request's own head, not GitHub's merge commit; else the run's commit.
       - uses: actions/checkout@v7
@@ -214,7 +217,10 @@ jobs:
           # serialWindows.spec.ts runs the real harness-serial.exe, placed beside the host by the payload step.
           HARNESS_SERIAL_BIN: ${{ github.workspace }}\pty\target\${{ matrix.target }}\release\harness-serial.exe
         run: |
-          $paths = @('src/lib/ptyHostBackend.contract.spec.ts', 'src/lib/ptyHostBackend.spec.ts', 'src/lib/ptyHostBackend.restart.spec.ts', 'src/lib/ptyHost/', 'src/lib/windows/', 'src/scripts/windowsCiChecks.spec.ts', 'src/lib/uninstall/', 'src/engines/kit/hookRemoval.spec.ts', 'src/engines/kit/windowsHooks.spec.ts', 'src/engines/kit/windowsFiles.spec.ts', 'src/engines/kit/nativePaths.windows.spec.ts', 'src/engines/kit/launchExecutable.windows.spec.ts', 'src/dsh/runtime.windows.spec.ts', 'src/engines/removeHooks.spec.ts', 'src/engines/windowsHomes.spec.ts', 'src/cable/windowsSerial.spec.ts', 'src/cable/serialWindows.spec.ts', 'src/engines/kit/folderTrust.spec.ts', 'src/lib/tied.spec.ts', 'src/lib/connectors/call.spec.ts', 'src/lib/secureState.spec.ts', 'src/lib/registryLock.publish.spec.ts', 'src/lib/pidFileSettle.spec.ts', 'src/devices/listenerPipe.windows.real.spec.ts', 'src/devices/claudePlugin.windows.real.spec.ts', 'src/devices/pluginFolder.windows.real.spec.ts', 'src/deviceClaude/inbox.windows.real.spec.ts', 'src/hookCaller.windows.real.spec.ts', 'src/harnessDevicePlugin.spec.ts', '../plugins/harness-device-vscode/src/', 'src/lib/engineBin.pathEntries.spec.ts', 'src/hookServer.wait.spec.ts', 'src/core/engines/sessionHookWait.spec.ts', 'src/deviceClaude/codexTurn.spec.ts', 'src/devices/codexPluginTrust.spec.ts', 'src/devices/codexPlugin.spec.ts', 'src/lib/engineCommand.spec.ts', 'src/lib/engineRuns.spec.ts', 'src/lib/fileLock.spec.ts', 'src/lib/purgeAgentService.spec.ts', 'src/lib/nativeHistoryDeletion.spec.ts', 'src/lib/nativeHistoryAuthority.spec.ts', 'src/engines/transcriptBindings.spec.ts', 'src/engines/kit/sessionLocation.spec.ts', 'src/lib/worktreeDeletion.spec.ts', 'src/core/handoffPublication.spec.ts', 'src/lib/agentHandoff.spec.ts', 'src/lib/handoffFiles.spec.ts', 'src/lib/handoffPublication.spec.ts')
+          # Read from the commit under test: GitHub takes this file from the merge commit, but the checkout is the pull
+          # request's own head, and a list written here would run main's specs against the head's older code (#4939).
+          $paths = @(python -c "import importlib.util as u, sys; s = u.spec_from_file_location('ci_plan', sys.argv[1]); m = u.module_from_spec(s); s.loader.exec_module(m); print('\n'.join(n for n in (p[4:] if p.startswith('cli/') else '../' + p for p in m.WINDOWS_SPECS) if n not in sys.argv[2].split()))" ../scripts/ci-plan.py $env:REAL_BUILD_SPECS)
+          if ($LASTEXITCODE -ne 0 -or $paths.Count -eq 0) { throw "scripts/ci-plan.py gave no Windows spec list (exit $LASTEXITCODE)" }
           npx vitest run @paths --maxWorkers=1
       # The dial end to end (e2e/dialWindows.e2e.ts): a daemon from the run's bundle in a temp root, and a stand-in dial
       # (e2e/harness/windowsDaemon.ts). It reaches nothing outside the runner: the daemon is signed out, its URLs local.
@@ -240,7 +246,7 @@ jobs:
           # installPs1.spec.ts runs the real harness.exe; a --target build is not where it looks by default.
           HARNESS_EXE_BIN: ${{ github.workspace }}\pty\target\${{ matrix.target }}\release\harness.exe
         run: |
-          $paths = @('src/lib/hostMove/hostMove.real.spec.ts', 'src/lib/ptyHost/drain.spec.ts', 'src/lib/windows/ptyInstall.windows.real.spec.ts', 'src/scripts/installPs1.spec.ts', 'src/testing/windowsPowerShell.spec.ts')
+          $paths = $env:REAL_BUILD_SPECS -split ' '
           npx vitest run @paths --maxWorkers=1 --reporter=verbose
       - name: Collect the payload
         shell: pwsh
