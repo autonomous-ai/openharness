@@ -9,9 +9,9 @@
  *
  * harnessd is reached over its Unix socket only, HTTP and WebSocket both, through cli/src/testing/localDaemon.ts loaded
  * with tsx from cli/node_modules: on its TCP port the daemon answers a caller without its credential with a cut-down
- * status and 401s (#4996). The helper is loaded after ADAPTER_DATA_DIR names the sandbox's data folder, as its import
- * loads cli/src/config/env.ts, which reads that variable and would otherwise describe the person's own data folder. The
- * TCP window is for the daemon's guard alone.
+ * status and 401s (#4996). The helper is loaded after ADAPTER_DATA_DIR names the sandbox's data folder, and with HOME at
+ * the sandbox's home, as its import loads cli/src/config/env.ts, which reads both and would otherwise describe, and write
+ * into, the person's own. The TCP window is for the daemon's guard alone.
  */
 import { createRequire } from 'node:module'
 import { randomUUID } from 'node:crypto'
@@ -68,9 +68,20 @@ class DataFolderRefused extends Error {
 let helperLoad
 let helper
 
+/** The sandbox's own home: the `HOME` sandbox.mjs `harnessdEnv` gives harnessd. */
+function sandboxHome() {
+  const sandbox = process.env.E2E_DIR
+  if (!sandbox) throw new Error('E2E_DIR is not set')
+  return join(resolve(sandbox), 'home')
+}
+
 /**
  * cli/src/testing/localDaemon.ts, imported once for the process. The one import: tsx gives a new module on each
  * `tsImport`, so a second would bring a second `LocalDaemonRefused` class, which `notYet` would not know.
+ *
+ * HOME names the sandbox's home while it loads, and the person's again once it has, or failed: its env.ts moves a
+ * computer-id from the data folder into `$HOME/.harness` when that has none, which would put the sandbox's id in the
+ * person's home. In the sandbox's, signIn has written one, so nothing moves.
  */
 function localDaemon(state) {
   if (!helperLoad) {
@@ -79,8 +90,12 @@ function localDaemon(state) {
       return Promise.reject(new DataFolderRefused(`ADAPTER_DATA_DIR names ${set}, not this sandbox's data folder ${dataDir(state)}. Unset it: the suite sets it to the sandbox's.`))
     }
     process.env.ADAPTER_DATA_DIR = dataDir(state)
-    helperLoad = require('tsx/esm/api')
-      .tsImport(pathToFileURL(join(REPO, 'cli/src/testing/localDaemon.ts')).href, import.meta.url)
+    const home = process.env.HOME
+    helperLoad = (async () => {
+      process.env.HOME = sandboxHome()
+      return require('tsx/esm/api').tsImport(pathToFileURL(join(REPO, 'cli/src/testing/localDaemon.ts')).href, import.meta.url)
+    })()
+      .finally(() => { if (home === undefined) delete process.env.HOME; else process.env.HOME = home })
       .then((loaded) => { helper = loaded; return loaded })
   }
   return helperLoad
