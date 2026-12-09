@@ -8,13 +8,16 @@ vi.mock('../lib/prisma.js', () => ({ prisma: mocks.prisma }))
 vi.mock('../lib/bus.js', () => ({ publishDeskChanged: mocks.changed }))
 vi.mock('../lib/ssoAuth.js', async original => ({ ...await original<typeof import('../lib/ssoAuth.js')>(), authenticateAccessToken: mocks.auth }))
 import { deskRoutes } from './desk.js'
-import { applyDeskOp, applyDeskOps, deskTabSchema, parseTabs, DESK_MAX_TABS, type DeskLayout, type DeskTab } from '../lib/desk.js'
+import { applyDeskOp, applyDeskOps, deskLayoutSchema, deskTabSchema, parseTabs, DESK_MAX_TABS, type DeskLayout, type DeskTab } from '../lib/desk.js'
 import { registerAuthMiddleware } from '../middlewares/authMiddleware.js'
 import { errorHandler } from '../middlewares/errorHandler.js'
 
 const user = { sub: 'u1', email: 'd@example.com', role: 'user', autonomousEnv: 'prod' as const }
 const tab = (id: string, panes: Array<[string, string]> = []): DeskTab =>
   ({ id, name: `Tab ${id}`, panes: panes.map(([machineId, agentId]) => ({ machineId, agentId })) })
+const panesOf = (n: number): Array<[string, string]> => Array.from({ length: n }, (_, i) => ['m1', `a${i}`])
+const tiles = (n: number): Array<[number, number, number, number]> =>
+  Array.from({ length: n }, (_, i) => [i / n, 0, (i + 1) / n, 1])
 
 describe('desk ops — the merge rule', () => {
   it('creates, renames, moves and closes tabs, and says when nothing moved', () => {
@@ -88,6 +91,31 @@ describe('desk ops — the merge rule', () => {
     expect(applyDeskOp(r.tabs, { op: 'tab.create', id: 'one-more', name: 'x' }).changed).toBe(false)
   })
 
+  it('holds 20 panes a tab: the 21st pane.add changes nothing', () => {
+    const adds = panesOf(21).map(([machineId, agentId]) => ({ op: 'pane.add' as const, tabId: 'a', machineId, agentId }))
+    const r = applyDeskOps([tab('a')], adds)
+    expect(r.tabs[0].panes).toHaveLength(20)
+    expect(applyDeskOp(applyDeskOps([tab('a')], adds.slice(0, 20)).tabs, adds[20]).changed).toBe(false)
+  })
+
+  it('two adds at 19 panes: the first lands, the second changes nothing', () => {
+    // Two windows add the 20th and the 21st at once: the desk applies them in order and takes one.
+    const r = applyDeskOps([tab('a', panesOf(19))], [
+      { op: 'pane.add', tabId: 'a', machineId: 'm2', agentId: 'first' },
+      { op: 'pane.add', tabId: 'a', machineId: 'm2', agentId: 'second' },
+    ])
+    expect(r.tabs[0].panes).toHaveLength(20)
+    expect(r.tabs[0].panes.at(-1)).toEqual({ machineId: 'm2', agentId: 'first' })
+  })
+
+  it('takes a layout of 20 tiles and presets keyed 2 to 20', () => {
+    const preset = (key: string) => deskLayoutSchema.safeParse({ presets: { [key]: 'auto' } }).success
+    for (const key of ['2', '9', '10', '20']) expect(preset(key)).toBe(true)
+    for (const key of ['1', '21', '02']) expect(preset(key)).toBe(false)
+    expect(deskLayoutSchema.safeParse({ sizes: { '20:manual': tiles(20) } }).success).toBe(true)
+    expect(deskLayoutSchema.safeParse({ sizes: { '21:manual': tiles(21) } }).success).toBe(false)
+  })
+
   it('reads stored tabs shape by shape and drops what does not parse', () => {
     expect(parseTabs([tab('a'), { id: 'b' }, 'junk', tab('a')])).toEqual([tab('a')])
     expect(parseTabs(null)).toEqual([])
@@ -153,6 +181,22 @@ describe('desk routes', () => {
     expect((await post([{ op: 'tab.explode', id: 'a' }])).statusCode).toBe(400)
     expect((await post([{ op: 'tab.create', id: 'a', name: 'x'.repeat(81) }])).statusCode).toBe(400)
     expect((await post([])).statusCode).toBe(400)
+  })
+
+  it('takes a seed of a 20-pane tab and refuses one of 21', async () => {
+    mocks.prisma.desk.findUnique.mockResolvedValue({ revision: 1, tabs: [] })
+    mocks.prisma.desk.updateMany.mockResolvedValue({ count: 1 })
+    const ok = await post([{ op: 'seed', tabs: [tab('s', panesOf(20))] }])
+    expect(ok.statusCode).toBe(200)
+    expect(ok.json().data.tabs[0].panes).toHaveLength(20)
+    expect(mocks.prisma.desk.updateMany).toHaveBeenCalledWith({
+      where: { userId: 'u1', revision: 1 },
+      data: { revision: 2, tabs: [tab('s', panesOf(20))] },
+    })
+    mocks.prisma.desk.updateMany.mockClear()
+    expect((await post([{ op: 'seed', tabs: [tab('s', panesOf(21))] }])).statusCode).toBe(400)
+    expect(mocks.prisma.desk.updateMany).not.toHaveBeenCalled()
+    expect(mocks.prisma.desk.create).not.toHaveBeenCalled()
   })
 
   it('gives up after five lost races rather than spinning', async () => {
