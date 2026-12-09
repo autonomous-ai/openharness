@@ -64,9 +64,12 @@ export function hostReadFile(path: string, max: number, options: HostReadOptions
     // Room for a read's answer or a refusal's, whichever is longer: a read past max is still refused below.
     const maxBuffer = Math.max(max + HOST_READ_HEADER_BYTES, HOST_READ_REFUSAL_BYTES)
     // None of the caller's variables but SystemRoot, which Windows' own libraries need: nothing the command set changes
-    // how the host that judges its file starts. libuv still copies a few that Windows programs expect (PATH, TEMP,
-    // USERPROFILE and others) from this process when they are missing; the host reads none of them.
-    const env = { SystemRoot: process.env.SystemRoot ?? 'C:\\Windows' }
+    // how the host that judges its file starts. PATH is that folder's System32 alone, so libuv, which copies a few
+    // variables Windows programs expect from this process when they are missing, copies none of the caller's folders
+    // for Windows to look for a library in. Of the others it copies (TEMP, USERPROFILE, SystemDrive and more), the
+    // host reads none: it sets its own SystemRoot and SystemDrive before it names the folder (pty/src/read_file.rs).
+    const systemRoot = process.env.SystemRoot ?? 'C:\\Windows'
+    const env = { SystemRoot: systemRoot, PATH: `${systemRoot}\\System32` }
     result = (options.run ?? defaultRun)(binary, ['read-file', '--max', String(max), '--', path],
       { cwd: dirname(binary), env, timeout: HOST_READ_TIMEOUT_MS, maxBuffer, windowsHide: true })
   } catch {

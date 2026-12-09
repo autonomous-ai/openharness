@@ -133,9 +133,10 @@ back.
 - The call is `execFile` with `windowsHide`, a 10 s timeout and `maxBuffer` of the header plus `--max`, and never less
   than the longest refusal line: its folder is at most 32,767 UTF-16 units, each at most 6 bytes once JSON-escaped.
   - `--max` is `LIMITS.fileBytes + 1`, as today.
-  - The host's environment is `SystemRoot` alone, never the caller's (the leader, after a security review,
-    2026-12-10). Node's libuv still adds the few variables Windows programs expect from the CLI's own; `read-file`
-    reads none.
+  - The host's environment is `SystemRoot` and a `PATH` of its `System32` alone, never the caller's (the leader,
+    after a security review, 2026-12-10): with `PATH` given, libuv copies none of the caller's folders for Windows to
+    look for a library in. libuv still adds the other few variables Windows programs expect from the CLI's own;
+    `read-file` reads none of them, and sets its own `SystemRoot` and `SystemDrive` (Design step 2).
   - The path is the typed one, resolved against the working folder. On Windows the CLI names no folders: `read-file`
     takes the account's.
   - The refusal copy names the folder `read-file` reported.

@@ -568,12 +568,15 @@ describe('a file read on Windows', () => {
   /** Windows, with [binary] as its terminal host. */
   const winOs = (binary: string | null): TempFolderOs => ({ platform: 'win32', ptyHost: () => binary })
 
-  /** A terminal host that keeps its arguments, writes [answer] on stdout and exits with [status]. */
+  /**
+   * A terminal host that keeps its arguments, writes [answer] on stdout and exits with [status]. `cat` by its full path:
+   * the host's PATH is Windows' System32 alone.
+   */
   function standIn(answer: string | Buffer, status = 0): { binary: string; args: () => string[] } {
     const folder = mkdtempSync(join(dir, 'host-'))
     const binary = join(folder, 'harness-pty'), said = join(folder, 'arguments'), out = join(folder, 'answer')
     writeFileSync(out, answer)
-    writeExecutable(binary, `#!/bin/sh\nprintf '%s\\n' "$@" > '${said}'\ncat '${out}'\nexit ${status}\n`)
+    writeExecutable(binary, `#!/bin/sh\nprintf '%s\\n' "$@" > '${said}'\n/bin/cat '${out}'\nexit ${status}\n`)
     return { binary, args: () => readFileSync(said, 'utf8').split('\n').slice(0, -1) }
   }
 
