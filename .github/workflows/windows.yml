@@ -411,19 +411,22 @@ jobs:
       - name: OpenCode binds its session through the installed daemon (x64, not gating)
         if: matrix.arch == 'x64'
         continue-on-error: true
-        # opencode.mjs bounds itself to about 7 minutes: its socket's open, each request, and its exit.
+        # opencode.mts bounds itself to about 7 minutes: its pipe's open, each request, and its exit.
         timeout-minutes: 10
+        # From cli/, through the tsx its npm ci installed above: the script imports the CLI's own pipe client.
+        working-directory: cli
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\oc-proj" | Out-Null
-          node cli/scripts/windows-ci/opencode.mjs bind "$env:RUNNER_TEMP\oc-proj"
+          node --import tsx scripts/windows-ci/opencode.mts bind "$env:RUNNER_TEMP\oc-proj"
           if ($LASTEXITCODE -ne 0) { Write-Host '::warning::OpenCode did not bind its session on this runner (the reason is in the log above)'; exit 1 }
       - name: OpenCode is refused on Windows on Arm before a pane opens (B4.12)
         if: matrix.arch == 'arm64'
+        working-directory: cli
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\oc-proj" | Out-Null
-          node cli/scripts/windows-ci/opencode.mjs refused "$env:RUNNER_TEMP\oc-proj"
+          node --import tsx scripts/windows-ci/opencode.mts refused "$env:RUNNER_TEMP\oc-proj"
           if ($LASTEXITCODE -ne 0) { throw 'OpenCode was not refused the way B4.12 says' }
       # Not gating: in run 46889845591 pwsh itself crashed here ("Releasing the double mapped memory failed") before it
       # copied a file, and failed the job; the step after it says so instead, as a crashed pwsh runs no catch.
