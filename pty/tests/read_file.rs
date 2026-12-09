@@ -101,10 +101,14 @@ mod windows {
     use std::sync::{OnceLock, mpsc};
     use std::time::Duration;
 
-    use windows_sys::Win32::Foundation::{HANDLE, LUID};
+    use windows_sys::Win32::Foundation::{HANDLE, LUID, WAIT_OBJECT_0};
     use windows_sys::Win32::Security::{
-        AdjustTokenPrivileges, LUID_AND_ATTRIBUTES, LookupPrivilegeValueW, SE_BACKUP_NAME,
-        SE_PRIVILEGE_ENABLED, TOKEN_ADJUST_PRIVILEGES, TOKEN_PRIVILEGES, TOKEN_QUERY,
+        AdjustTokenPrivileges, CreateRestrictedToken, CreateWellKnownSid, DISABLE_MAX_PRIVILEGE,
+        GetTokenInformation, LUID_AND_ATTRIBUTES, LookupPrivilegeValueW, SE_BACKUP_NAME,
+        SE_PRIVILEGE_ENABLED, SECURITY_MAX_SID_SIZE, SID_AND_ATTRIBUTES, SetTokenInformation,
+        TOKEN_ADJUST_PRIVILEGES, TOKEN_ASSIGN_PRIMARY, TOKEN_DUPLICATE, TOKEN_OWNER,
+        TOKEN_PRIVILEGES, TOKEN_QUERY, TOKEN_USER, TokenOwner, TokenUser,
+        WinBuiltinAdministratorsSid,
     };
     use windows_sys::Win32::Storage::FileSystem::GetShortPathNameW;
     use windows_sys::Win32::System::Registry::{
@@ -112,7 +116,9 @@ mod windows {
         RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
     };
     use windows_sys::Win32::System::Threading::{
-        CREATE_NO_WINDOW, GetCurrentProcess, OpenProcessToken,
+        CREATE_NO_WINDOW, CreateProcessAsUserW, GetCurrentProcess, GetExitCodeProcess,
+        GetProcessMitigationPolicy, OpenProcessToken, PROCESS_INFORMATION,
+        ProcessRedirectionTrustPolicy, STARTUPINFOW, WaitForSingleObject,
     };
     use windows_sys::Win32::UI::Shell::GetUserProfileDirectoryW;
 
@@ -401,6 +407,109 @@ mod windows {
             String::from_utf8_lossy(&out.stdout),
             String::from_utf8_lossy(&out.stderr)
         );
+    }
+
+    /// Whether this Windows can keep a process from following a junction an account that is no
+    /// administrator made (its redirection trust policy, Windows 11 22H2 and later): an older one
+    /// knows no such policy to be asked about.
+    fn redirection_trust_known() -> bool {
+        let mut flags = 0u32;
+        let policy = (&mut flags as *mut u32).cast();
+        let asked = unsafe {
+            GetProcessMitigationPolicy(
+                GetCurrentProcess(),
+                ProcessRedirectionTrustPolicy,
+                policy,
+                size_of::<u32>(),
+            )
+        };
+        asked != 0
+    }
+
+    /// [link] made a junction to [target] as an account that is no administrator makes one, also
+    /// where the test runs as one (a runner): by `mklink /J` in a process whose token holds the
+    /// Administrators group for deny only, and whose account, not that group, owns what it makes.
+    fn junction_as_a_user(link: &Path, target: &Path) {
+        let last_error = || std::io::Error::last_os_error();
+        let mut own: HANDLE = null_mut();
+        let rights = TOKEN_ASSIGN_PRIMARY | TOKEN_DUPLICATE | TOKEN_QUERY;
+        let opened = unsafe { OpenProcessToken(GetCurrentProcess(), rights, &mut own) };
+        assert_ne!(opened, 0, "{}", last_error());
+        let own = unsafe { OwnedHandle::from_raw_handle(own as _) };
+        let own = own.as_raw_handle() as HANDLE;
+        let mut admins = [0u8; SECURITY_MAX_SID_SIZE as usize];
+        let mut size = SECURITY_MAX_SID_SIZE;
+        let sid = admins.as_mut_ptr().cast();
+        let admin = WinBuiltinAdministratorsSid;
+        let named = unsafe { CreateWellKnownSid(admin, null_mut(), sid, &mut size) };
+        assert_ne!(named, 0, "{}", last_error());
+        let deny = SID_AND_ATTRIBUTES {
+            Sid: sid,
+            Attributes: 0,
+        };
+        let mut user: HANDLE = null_mut();
+        let flags = DISABLE_MAX_PRIVILEGE;
+        let made = unsafe {
+            CreateRestrictedToken(own, flags, 1, &deny, 0, null(), 0, null(), &mut user)
+        };
+        assert_ne!(made, 0, "{}", last_error());
+        let user = unsafe { OwnedHandle::from_raw_handle(user as _) };
+        let user = user.as_raw_handle() as HANDLE;
+        // A TOKEN_USER and the SID it points into, aligned.
+        let mut account = [0u64; 32];
+        let mut len = 0;
+        let (into, room) = (account.as_mut_ptr().cast(), size_of_val(&account) as u32);
+        let told = unsafe { GetTokenInformation(own, TokenUser, into, room, &mut len) };
+        assert_ne!(told, 0, "{}", last_error());
+        let account = unsafe { &*account.as_ptr().cast::<TOKEN_USER>() };
+        let owner = TOKEN_OWNER {
+            Owner: account.User.Sid,
+        };
+        let owner_size = size_of::<TOKEN_OWNER>() as u32;
+        let set = unsafe {
+            SetTokenInformation(user, TokenOwner, (&owner as *const TOKEN_OWNER).cast(), owner_size)
+        };
+        assert_ne!(set, 0, "{}", last_error());
+        let cmd = PathBuf::from(std::env::var_os("SystemRoot").unwrap())
+            .join("System32")
+            .join("cmd.exe");
+        // A relative ASCII name, as [junction] gives it; the test's own folders hold no quote.
+        let line = format!(
+            r#""{}" /d /v:off /c mklink /J {} "{}""#,
+            cmd.display(),
+            link.file_name().unwrap().to_str().unwrap(),
+            target.display()
+        );
+        let mut line = wide(&line);
+        let folder = wide(link.parent().unwrap().to_str().unwrap());
+        let mut startup: STARTUPINFOW = unsafe { std::mem::zeroed() };
+        startup.cb = size_of::<STARTUPINFOW>() as u32;
+        let mut started: PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
+        let ran = unsafe {
+            CreateProcessAsUserW(
+                user,
+                null(),
+                line.as_mut_ptr(),
+                null(),
+                null(),
+                0,
+                CREATE_NO_WINDOW,
+                null(),
+                folder.as_ptr(),
+                &startup,
+                &mut started,
+            )
+        };
+        assert_ne!(ran, 0, "{}", last_error());
+        let process = unsafe { OwnedHandle::from_raw_handle(started.hProcess as _) };
+        drop(unsafe { OwnedHandle::from_raw_handle(started.hThread as _) });
+        let process = process.as_raw_handle() as HANDLE;
+        let waited = unsafe { WaitForSingleObject(process, 30_000) };
+        assert_eq!(waited, WAIT_OBJECT_0, "mklink did not end within 30 s");
+        let mut code = 1;
+        let told = unsafe { GetExitCodeProcess(process, &mut code) };
+        assert_ne!(told, 0, "{}", last_error());
+        assert_eq!(code, 0, "mklink /J exited {code}");
     }
 
     /// [link] made a file link to [target]. False, with a line on stderr, when Windows refuses
@@ -800,6 +909,29 @@ mod windows {
         let junction_out = dir.path().join("junction-out");
         junction(&junction_out, outside.path());
         assert_refused(&junction_out, "outside");
+    }
+
+    /// A junction the account made in the folder, to a folder in it: where Windows can keep
+    /// read-file from following one an account that is no administrator made (Windows 11 22H2 and
+    /// later), it is not followed, and the read answers why; an older Windows follows it, and what
+    /// it leads to is judged, as on a Mac.
+    #[test]
+    fn a_junction_the_account_made_is_followed_only_where_windows_cannot_refuse_it() {
+        let dir = inside_dir();
+        let real = dir.path().join("real");
+        fs::create_dir(&real).unwrap();
+        fs::write(real.join("note.md"), b"inside bytes").unwrap();
+        assert_read(real.join("note.md"), b"inside bytes");
+        let via = dir.path().join("via");
+        junction_as_a_user(&via, &real);
+        let file = via.join("note.md");
+        // The test's own process follows it.
+        assert_eq!(fs::read(&file).unwrap(), b"inside bytes");
+        if redirection_trust_known() {
+            assert_missing(&file, "ERROR_UNTRUSTED_MOUNT_POINT");
+        } else {
+            assert_read(&file, b"inside bytes");
+        }
     }
 
     #[test]
