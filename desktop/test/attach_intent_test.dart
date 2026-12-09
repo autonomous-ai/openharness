@@ -662,6 +662,48 @@ void main() {
       await finish(tester);
     });
 
+    testWidgets('arriving at the tab leaves a guest the terminal they hold', (
+      tester,
+    ) async {
+      final storage = await savedTwoTabs();
+      app.dispose();
+      app = await opened(storage: storage);
+      await mount(tester);
+      await machineAnswers(tester, about: 'a1');
+      // The second tab's tile watches a guest of a shared harness typing.
+      app.selectSwarm('swarm-2');
+      await tester.pump(const Duration(milliseconds: 200));
+      final behind = app.swarms
+          .firstWhere((s) => s.id == 'swarm-2')
+          .panes
+          .single;
+      await behind.session!.handleFrame('terminal_ready', {
+        'requestId': conn.opens.lastWhere(
+          (o) => o['agentId'] == 'a1',
+        )['requestId'],
+        'protocolVersion': 3,
+        'streamId': 'stream-a1',
+        'agentId': 'a1',
+        'readOnly': true,
+        'heldBy': {'kind': 'guest', 'name': 'Dana'},
+      });
+      behind.session!.status = TerminalSessionStatus.controlling;
+      expect(behind.session!.heldByGuest, isTrue);
+      app.selectSwarm('swarm-1');
+      await tester.pump(const Duration(milliseconds: 200));
+      conn.opens.clear();
+
+      app.selectSwarm('swarm-2');
+      await tester.pump(const Duration(milliseconds: 200));
+
+      expect(
+        conn.opens.where((o) => o['agentId'] == 'a1'),
+        isEmpty,
+        reason: 'only Take control on that pane takes it from the guest',
+      );
+      await finish(tester);
+    });
+
     testWidgets('the claim is spent once, not carried into a reconnect', (
       tester,
     ) async {
