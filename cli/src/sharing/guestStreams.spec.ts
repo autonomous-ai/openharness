@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { AgentClientError } from '../agentClient/daemon.js'
 import { encodeTerminalLocal, TerminalBinaryKind } from '../lib/terminalBinary.js'
 import { GuestStreams, type GuestStreamsDeps } from './guestStreams.js'
 import type { ToolLinkHandlers } from './toolLink.js'
@@ -82,9 +83,9 @@ describe("write guests' streams on the tool connection", () => {
     expect(t.links[1].sent.map(([type, payload]) => [type, payload.requestId])).toEqual([['terminal_open', 'g1:r2']])
   })
 
-  it('answers TERMINAL_OPEN_FAILED when the daemon cannot be reached', async () => {
+  it('answers TERMINAL_OPEN_FAILED when the daemon cannot be reached, and logs why by its code alone', async () => {
     const t = setup()
-    t.connect.mockRejectedValueOnce(new Error('unreachable'))
+    t.connect.mockRejectedValueOnce(new AgentClientError('DAEMON_UNREACHABLE', 'Harness is not running in /Users/dana/.harness.'))
     await Promise.all([
       t.guests.frame(A, dana, 'terminal_open', openFrame('r1'), true),
       t.guests.frame(A, dana, 'terminal_capabilities', { protocolVersion: 3, requestId: 'c1' }, false),
@@ -94,12 +95,17 @@ describe("write guests' streams on the tool connection", () => {
       [A, 'terminal_error', { requestId: 'r1', code: 'TERMINAL_OPEN_FAILED' }],
       [A, 'terminal_error', { requestId: 'c1', code: 'TERMINAL_OPEN_FAILED' }],
     ])
-    expect(t.measure).not.toHaveBeenCalled()
+    // Once for the connection, however many waited on it: its words name a folder, so only its code is said.
+    expect(t.measure.mock.calls).toEqual([['tool_link_failed DAEMON_UNREACHABLE']])
     // A guest that never got a connection leaves nothing to close.
     await t.guests.closeGuest(A, 'disconnected')
 
+    t.connect.mockRejectedValueOnce(new Error('/Users/dana/.harness'))
     await t.guests.frame(B, eli, 'terminal_open', openFrame('r2'), false)
-    expect(t.connect).toHaveBeenCalledTimes(2)
+    expect(t.measure.mock.calls.at(-1)).toEqual(['tool_link_failed UNKNOWN'])
+
+    await t.guests.frame(B, eli, 'terminal_open', openFrame('r3'), false)
+    expect(t.connect).toHaveBeenCalledTimes(3)
     expect(t.link().sent).toHaveLength(1)
   })
 
@@ -437,8 +443,10 @@ describe("write guests' streams on the tool connection", () => {
     t.link().daemon.frame('terminal_closed', { streamId: S3, code: 'TERMINAL_TAKEN_OVER', reason: 'terminal reopened in another view' })
     t.toGuest.mockClear()
     t.control.mockClear()
+    t.measure.mockClear()
 
     t.link().daemon.closed(CLOSED)
+    expect(t.measure.mock.calls).toEqual([['tool_link_lost']])
     expect(t.toGuest.mock.calls).toEqual([
       [A, 'terminal_closed', { streamId: S1, reason: CLOSED }],
       [B, 'terminal_closed', { streamId: S2, reason: CLOSED }],
