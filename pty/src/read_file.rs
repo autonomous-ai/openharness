@@ -2,9 +2,10 @@
 //! account's temporary folder, for `harness send --file` and `--text-file`
 //! (cli/src/messages/command.ts). Those read with no permission question, so they must never read
 //! for an agent a file it could not read itself. Node can neither open a file without following
-//! links nor name the file a handle holds, so the CLI asks this: it judges the file one handle
-//! holds by that handle's own final path, and reads it through that handle opened again for
-//! reading (docs/plans/2026-12-09-windows-send-read-design.md).
+//! links nor name the file a handle holds, so the CLI asks this: it opens the file one name at a
+//! time from the folder, following no link or junction, judges the file that handle holds by its
+//! own final path, and reads it through that handle opened again for reading
+//! (docs/plans/2026-12-09-windows-send-read-design.md).
 //!
 //! Its answers and path rules are every OS's code, so every OS tests them; the read is Windows'
 //! (`run`).
@@ -84,7 +85,6 @@ pub fn error_name(code: u32) -> String {
         33 => "ERROR_LOCK_VIOLATION",
         123 => "ERROR_INVALID_NAME",
         303 => "ERROR_DELETE_PENDING",
-        448 => "ERROR_UNTRUSTED_MOUNT_POINT",
         1920 => "ERROR_CANT_ACCESS_FILE",
         1921 => "ERROR_CANT_RESOLVE_FILENAME",
         _ => return code.to_string(),
@@ -108,19 +108,6 @@ pub fn namespaced(path: &str) -> bool {
     [r"\\.\", r"\\?\", r"\??\"].iter().any(|prefix| path.starts_with(prefix))
 }
 
-/// A whole path in the `\\?\` namespace, where Windows takes each name as given: a path past
-/// 260 characters opens, and a device's name in the folder is a plain name. A path already in a
-/// device or raw namespace is kept as it is given.
-pub fn verbatim(full: &str) -> String {
-    if namespaced(full) {
-        return full.to_owned();
-    }
-    match full.strip_prefix(r"\\") {
-        Some(share) => format!(r"\\?\UNC\{share}"),
-        None => format!(r"\\?\{full}"),
-    }
-}
-
 /// Whether [named], the final path of the folder opened at [expected], is that folder: the same
 /// names, A-Z case aside, since the profile's path as Windows keeps it may differ in case from the
 /// names on the disk. So no link on the way led anywhere else. It is also on a drive of this
@@ -140,6 +127,13 @@ pub fn drive(path: &str) -> Option<&str> {
     }
 }
 
+/// The root of [path]'s drive in Windows' global names (`\GLOBAL??\C:\` for `C:\Users\ken`): the
+/// one path `read-file` opens by name, where no drive letter a session or a process defines for
+/// itself is seen. `None` for a path on no drive ([drive]).
+pub fn global_root(path: &str) -> Option<String> {
+    drive(path).map(|drive| format!(r"\GLOBAL??\{drive}\"))
+}
+
 /// Whether `path` is inside `folder`, both final paths as Windows names them: the folder (its
 /// trailing separators dropped) and a separator begin the path, and a name follows. Final paths
 /// name things as the disk keeps them, so they are compared as they are: in a folder whose names
@@ -152,14 +146,14 @@ pub fn inside(folder: &str, path: &str) -> bool {
         && path.as_bytes()[folder.len()] == b'\\'
 }
 
-/// [inside] for paths as typed, before anything is opened: each of the folder's names begins the
-/// path as the folder gives it or in its 8.3 form ([short], the same folder name for name, as
-/// `GetShortPathNameW` gives it), then a separator and a name. Only the folder's own names are
-/// compared, so nothing on a typed path is looked up before it is opened. Typed names may differ
-/// in case from the folder's for A-Z, so those are folded, and nothing else: a wider folding
-/// (Unicode's takes the Kelvin sign for `k`, which NTFS keeps apart) would take a folder beside
-/// the temporary one for it.
-pub fn typed_inside(folder: &str, short: &str, path: &str) -> bool {
+/// [inside] for paths as typed, before anything is opened: the names of [path] below [folder],
+/// `None` when it is not in it. Each of the folder's names begins the path as the folder gives it
+/// or in its 8.3 form ([short], the same folder name for name), then a separator and a name. Only
+/// the folder's own names are compared, so nothing on a typed path is looked up before it is
+/// opened. Typed names may differ in case from the folder's for A-Z, so those are folded, and
+/// nothing else: a wider folding (Unicode's takes the Kelvin sign for `k`, which NTFS keeps apart)
+/// would take a folder beside the temporary one for it.
+pub fn typed_inside<'a>(folder: &str, short: &str, path: &'a str) -> Option<&'a str> {
     fn names(folder: &str) -> Vec<&str> {
         folder.trim_end_matches('\\').split('\\').collect()
     }
@@ -177,11 +171,11 @@ pub fn typed_inside(folder: &str, short: &str, path: &str) -> bool {
             {
                 rest = after
             }
-            _ => return false,
+            _ => return None,
         }
     }
     // A folder with no name holds nothing.
-    long != [""] && !rest.is_empty()
+    (long != [""] && !rest.is_empty()).then_some(rest)
 }
 
 #[cfg(windows)]
@@ -193,47 +187,83 @@ mod windows {
     use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
     use std::ptr::{null, null_mut};
 
+    use windows_sys::Wdk::Foundation::OBJECT_ATTRIBUTES;
     use windows_sys::Wdk::Storage::FileSystem::{
-        FILE_LINKS_INFORMATION, FileHardLinkInformation, NtQueryInformationFile,
+        FILE_LINKS_INFORMATION, FILE_OPEN, FILE_OPEN_FOR_BACKUP_INTENT, FILE_OPEN_REPARSE_POINT,
+        FILE_SYNCHRONOUS_IO_NONALERT, FileAlternateNameInformation, FileHardLinkInformation,
+        NtCreateFile, NtQueryInformationFile,
     };
     use windows_sys::Win32::Foundation::{
-        ERROR_DELETE_PENDING, ERROR_FILENAME_EXCED_RANGE, ERROR_INVALID_NAME, GENERIC_READ,
-        GetLastError, HANDLE, INVALID_HANDLE_VALUE, RtlNtStatusToDosError, STATUS_BUFFER_OVERFLOW,
+        ERROR_DELETE_PENDING, ERROR_FILE_NOT_FOUND, ERROR_FILENAME_EXCED_RANGE, ERROR_INVALID_NAME,
+        ERROR_PATH_NOT_FOUND, GENERIC_READ, GetLastError, HANDLE, INVALID_HANDLE_VALUE,
+        RtlNtStatusToDosError, STATUS_BUFFER_OVERFLOW, UNICODE_STRING,
     };
     use windows_sys::Win32::Security::TOKEN_QUERY;
     use windows_sys::Win32::Storage::FileSystem::{
-        CreateFileW, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_SEQUENTIAL_SCAN, FILE_ID_DESCRIPTOR,
-        FILE_ID_DESCRIPTOR_0, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ,
-        FILE_SHARE_WRITE, FILE_STANDARD_INFO, FILE_TYPE_DISK, FileIdType, FileStandardInfo,
-        GetFileInformationByHandleEx, GetFileType, GetFinalPathNameByHandleW, GetFullPathNameW,
-        GetShortPathNameW, OPEN_EXISTING, OpenFileById, ReOpenFile, SECURITY_IDENTIFICATION,
-        SECURITY_SQOS_PRESENT, VOLUME_NAME_DOS,
+        FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_TAG_INFO,
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_FLAG_SEQUENTIAL_SCAN,
+        FILE_ID_DESCRIPTOR, FILE_ID_DESCRIPTOR_0, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE,
+        FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_STANDARD_INFO, FileAttributeTagInfo, FileIdType,
+        FileStandardInfo, GetFileInformationByHandleEx, GetFinalPathNameByHandleW,
+        GetFullPathNameW, OpenFileById, ReOpenFile, SYNCHRONIZE, VOLUME_NAME_DOS,
     };
     use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
+    use windows_sys::Win32::System::Kernel::OBJ_CASE_INSENSITIVE;
     use windows_sys::Win32::System::SystemInformation::GetSystemWindowsDirectoryW;
-    use windows_sys::Win32::System::Threading::{
-        GetCurrentProcess, OpenProcessToken, ProcessRedirectionTrustPolicy,
-        SetProcessMitigationPolicy,
-    };
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
     use windows_sys::Win32::UI::Shell::GetUserProfileDirectoryW;
 
-    use super::{Answer, Why, drive, inside, named_as_expected, namespaced, typed_inside, verbatim};
+    use super::{Answer, Why, drive, global_root, inside, named_as_expected, namespaced, typed_inside};
     use crate::open_files::{MAX_PATH_UNITS, dos_path};
 
-    /// The account's temporary folder as Windows names it, and with its names in their 8.3 form
-    /// ([short_path]).
+    /// The account's temporary folder: held open, as Windows names it, and with its names in their
+    /// 8.3 form where they have one.
     struct Folder {
+        handle: OwnedHandle,
         named: String,
         short: String,
     }
 
     impl Folder {
-        /// Whether [full], a path made whole, may name a file in the folder: it is in no device or
-        /// raw namespace, and it begins with the folder, each name as given or in its 8.3 form
-        /// ([typed_inside]). A check before the open only, of the folder's own names, so nothing on
-        /// a path outside is looked up or opened; the opened file's own final path decides.
-        fn may_hold(&self, full: &str) -> bool {
-            !namespaced(full) && typed_inside(&self.named, &self.short, full)
+        /// The names of [full], a path made whole, below the folder: it is in no device or raw
+        /// namespace, and it begins with the folder, each name as given or in its 8.3 form
+        /// ([typed_inside]). A check of the folder's own names before anything is opened, so
+        /// nothing on a path outside is looked up.
+        fn below<'a>(&self, full: &'a str) -> Option<&'a str> {
+            if namespaced(full) {
+                return None;
+            }
+            typed_inside(&self.named, &self.short, full)
+        }
+
+        /// The file [below] names, each name opened in the folder the one before it opened
+        /// ([open_in]), from this folder on, so every one is on its disk and none is a pipe or a
+        /// device. A folder on the way that is a link or junction is refused as `outside`,
+        /// wherever it leads, and one that is missing or no folder answers as Windows answers
+        /// for it. The last name is judged next ([judge]).
+        fn walk(&self, below: &str) -> Result<OwnedHandle, Answer> {
+            let mut folders: Vec<&str> = below.split('\\').collect();
+            // `split` gives one name at least.
+            let name = folders.pop().unwrap_or_default();
+            let mut at: Option<OwnedHandle> = None;
+            for folder in folders {
+                let opened = open_in(at.as_ref().unwrap_or(&self.handle), folder);
+                // A folder on the way that is not there leaves no path.
+                let opened = opened.map_err(|code| match code {
+                    ERROR_FILE_NOT_FOUND => Answer::Missing(ERROR_PATH_NOT_FOUND),
+                    code => Answer::Missing(code),
+                })?;
+                let attributes = attributes(opened.as_raw_handle() as HANDLE);
+                let attributes = attributes.map_err(Answer::Missing)?;
+                if attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                    return Err(self.refused(Why::Outside));
+                }
+                if attributes & FILE_ATTRIBUTE_DIRECTORY == 0 {
+                    return Err(Answer::Missing(ERROR_PATH_NOT_FOUND));
+                }
+                at = Some(opened);
+            }
+            open_in(at.as_ref().unwrap_or(&self.handle), name).map_err(Answer::Missing)
         }
 
         /// The refusal for [why], naming the folder.
@@ -243,22 +273,6 @@ mod windows {
                 folder: Some(self.named.clone()),
             }
         }
-    }
-
-    /// [path] with each of its names in its 8.3 form where it has one (`GetShortPathNameW`, name
-    /// for name), so a pane whose `TEMP` gives that form reads as on a Mac; [path] itself when it
-    /// cannot be had. Asked of the account's folder alone, never of a path a command typed.
-    fn short_path(path: &str) -> String {
-        let long = wide(&verbatim(path));
-        let mut short = vec![0u16; MAX_PATH_UNITS + 1];
-        let len = unsafe {
-            GetShortPathNameW(long.as_ptr(), short.as_mut_ptr(), short.len() as u32)
-        } as usize;
-        // 0 when it fails; the length it needs when `short` is too small.
-        (len > 0 && len < short.len())
-            .then(|| dos_path(&short[..len]))
-            .flatten()
-            .unwrap_or_else(|| path.to_owned())
     }
 
     /// Write [path]'s answer on stdout: its size and at most [max] of its bytes, or why it is not
@@ -283,7 +297,6 @@ mod windows {
     /// whose own final path was judged, opened again for reading and judged again; or the answer
     /// that refuses it.
     fn read(max: u64, path: &str) -> Result<(u64, Vec<u8>), Answer> {
-        follow_no_junction_a_user_made();
         let Some(folder) = account_folder() else {
             return Err(Answer::Refused {
                 why: Why::Outside,
@@ -296,21 +309,14 @@ mod windows {
             return Err(folder.refused(Why::Outside));
         }
         let full = full_path(path).map_err(Answer::Missing)?;
-        if !folder.may_hold(&full) {
+        let Some(below) = folder.below(&full) else {
             return Err(folder.refused(Why::Outside));
-        }
-        // A link as the last name is followed, as on a Mac, and what was opened is judged next.
-        // A name in the folder can lead to another computer, with no right needed to make it, and
-        // Windows then contacts that computer; nothing of it is read, as its final path is
-        // outside. Windows 11 22H2 and later follows no junction an account that is no
-        // administrator made ([follow_no_junction_a_user_made]); older Windows keeps this limit.
-        let judged = open(&verbatim(&full)).map_err(Answer::Missing)?;
+        };
+        // No link or junction below the account's folder is followed, as the last name or on the
+        // way, wherever it leads: one is refused as `outside`. One at or above the profile folder
+        // is an administrator's to make, and is followed ([account_folder]).
+        let judged = folder.walk(below)?;
         let handle = judged.as_raw_handle() as HANDLE;
-        // A pipe or a device is never a file in the folder, so what it is tells nothing of what is
-        // outside. A disk file or folder alone is named: naming a pipe may wait on it.
-        if unsafe { GetFileType(handle) } != FILE_TYPE_DISK {
-            return Err(folder.refused(Why::Outside));
-        }
         judge(&folder, handle)?;
         let file = reopen(handle).map_err(Answer::Missing)?;
         // Again on the handle the bytes are read through, which keeps every name of the file in
@@ -326,41 +332,49 @@ mod windows {
         Ok((size, bytes))
     }
 
-    /// Windows' redirection trust policy on for this process, before anything is opened (Windows
-    /// 11 22H2 and later): an open then follows no junction an account that is no administrator
-    /// made, so no such name in the folder leads it anywhere else. Older Windows has no such
-    /// policy and refuses the call, and `read-file` goes on without it there, as it does if a
-    /// Windows that has it refuses: every open is still judged by its final path, so what a link
-    /// leads to outside is never read, and refusing every file instead would leave its sender
-    /// nothing to do about it.
-    fn follow_no_junction_a_user_made() {
-        // The policy's one flag word, EnforceRedirectionTrust its lowest bit.
-        let enforce: u32 = 1;
-        let policy = (&enforce as *const u32).cast();
-        unsafe {
-            SetProcessMitigationPolicy(ProcessRedirectionTrustPolicy, policy, size_of::<u32>())
-        };
-    }
-
     /// The account's own temporary folder: its profile folder as Windows keeps it for this
     /// process's user (`GetUserProfileDirectoryW`), and `AppData\Local\Temp`. Nothing the account
     /// can set chooses it: not this process's environment, which whoever started it chose
-    /// ([own_system_variables]), nor the account's registry `TEMP`. Taken only where Windows names
-    /// the folder opened there by that same path ([named_as_expected]). `None` when any step
-    /// fails.
+    /// ([own_system_variables]), nor the account's registry `TEMP`, nor a drive letter of its own
+    /// ([global_root]). Opened one name at a time from the root of the profile's drive: a link or
+    /// junction on the profile folder's own path is followed, as it is an administrator's to
+    /// make, and none below it is. Taken only where Windows names the folder opened by the path
+    /// expected ([named_as_expected]). `None` when any step fails.
     fn account_folder() -> Option<Folder> {
         if !own_system_variables() {
             return None;
         }
-        let expected = format!(r"{}\AppData\Local\Temp", profile_folder()?);
-        // Through `\\?\`, so a folder named past 260 characters opens.
-        let folder = open(&verbatim(&expected)).ok()?;
-        let named = final_path(folder.as_raw_handle() as HANDLE).ok()??;
+        let profile = profile_folder()?;
+        let expected = format!(r"{profile}\AppData\Local\Temp");
+        let mut at = nt_open(None, &global_root(&profile)?, 0).ok()?;
+        let (_, names) = profile.split_once('\\')?;
+        let mut short = Vec::new();
+        for name in names.split('\\') {
+            at = nt_open(Some(&at), name, 0).ok()?;
+            short.push(short_name(&at));
+        }
+        for name in ["AppData", "Local", "Temp"] {
+            at = open_in(&at, name).ok()?;
+            let attributes = attributes(at.as_raw_handle() as HANDLE).ok()?;
+            if attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                return None;
+            }
+            short.push(short_name(&at));
+        }
+        let named = final_path(at.as_raw_handle() as HANDLE).ok()??;
         if !named_as_expected(&expected, &named) {
             return None;
         }
-        let short = short_path(&named);
-        Some(Folder { named, short })
+        // Named as expected: its drive, then one name for each opened.
+        let mut long = named.split('\\');
+        let drive = long.next()?.to_owned();
+        let names = long.zip(short).map(|(long, short)| short.unwrap_or_else(|| long.to_owned()));
+        let short = std::iter::once(drive).chain(names).collect::<Vec<_>>().join(r"\");
+        Some(Folder {
+            handle: at,
+            named,
+            short,
+        })
     }
 
     /// `SystemRoot` and `SystemDrive` set for this process as Windows keeps them for the computer
@@ -431,11 +445,14 @@ mod windows {
     }
 
     /// [handle]'s file judged, the size it has when it passes. In this order, so nothing more is
-    /// told of what is outside the folder: its final path is inside the folder, else `outside`;
-    /// it is no folder, else `not_a_file`; it has one name, else `linked`; the file's own list of
-    /// its names, which no link on a path can change, holds exactly that one, in the folder; and
-    /// it is not being deleted.
+    /// told of what is outside the folder: it is no link or junction, and its final path is
+    /// inside the folder, else `outside`; it is no folder, else `not_a_file`; it has one name,
+    /// else `linked`; the file's own list of its names, which no link on a path can change, holds
+    /// exactly that one, in the folder; and it is not being deleted.
     fn judge(folder: &Folder, handle: HANDLE) -> Result<u64, Answer> {
+        if attributes(handle).map_err(Answer::Missing)? & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Err(folder.refused(Why::Outside));
+        }
         match final_path(handle).map_err(Answer::Missing)? {
             Some(named) if inside(&folder.named, &named) => {}
             _ => return Err(folder.refused(Why::Outside)),
@@ -504,33 +521,70 @@ mod windows {
     /// program from anything.
     const SHARE: u32 = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
 
-    /// [path] opened to be judged: for its attributes alone. A folder opens too
-    /// (`FILE_FLAG_BACKUP_SEMANTICS`), so it is told apart from a file, and a pipe may identify
-    /// this process, never act as it.
-    fn open(path: &str) -> Result<OwnedHandle, u32> {
-        let name = wide(path);
-        let handle = unsafe {
-            CreateFileW(
-                name.as_ptr(),
-                FILE_READ_ATTRIBUTES,
-                SHARE,
+    /// [name], one name, opened in [folder] ([nt_open]) and not followed if it is a link or
+    /// junction: what opens is the link itself, so what it leads to is never reached.
+    fn open_in(folder: &OwnedHandle, name: &str) -> Result<OwnedHandle, u32> {
+        nt_open(Some(folder), name, FILE_OPEN_REPARSE_POINT)
+    }
+
+    /// [name] opened to be judged, for its attributes alone: one name in [folder], or with no
+    /// folder the one path opened by name, the root of the profile's drive ([global_root]).
+    /// [options] are `NtCreateFile`'s. With backup intent, so a folder opens too and the caller's
+    /// backup right reaches the open; the bytes are read through another handle ([reopen]).
+    fn nt_open(folder: Option<&OwnedHandle>, name: &str, options: u32) -> Result<OwnedHandle, u32> {
+        // One name alone: with a separator in it, Windows would open the names before it too.
+        if folder.is_some() && (name.contains('\\') || matches!(name, "" | "." | "..")) {
+            return Err(ERROR_INVALID_NAME);
+        }
+        let units: Vec<u16> = name.encode_utf16().collect();
+        let bytes = u16::try_from(units.len() * 2).map_err(|_| ERROR_FILENAME_EXCED_RANGE)?;
+        let name = UNICODE_STRING {
+            Length: bytes,
+            MaximumLength: bytes,
+            Buffer: units.as_ptr().cast_mut(),
+        };
+        let object = OBJECT_ATTRIBUTES {
+            Length: size_of::<OBJECT_ATTRIBUTES>() as u32,
+            RootDirectory: folder.map_or(null_mut(), |folder| folder.as_raw_handle() as HANDLE),
+            ObjectName: &name,
+            // As Windows' own opens by path compare names.
+            Attributes: OBJ_CASE_INSENSITIVE as u32,
+            SecurityDescriptor: null(),
+            SecurityQualityOfService: null(),
+        };
+        let mut handle: HANDLE = null_mut();
+        let mut status: IO_STATUS_BLOCK = unsafe { std::mem::zeroed() };
+        let opened = unsafe {
+            NtCreateFile(
+                &mut handle,
+                FILE_READ_ATTRIBUTES | SYNCHRONIZE,
+                &object,
+                &mut status,
                 null(),
-                OPEN_EXISTING,
-                FILE_FLAG_BACKUP_SEMANTICS | SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION,
-                null_mut(),
+                0,
+                SHARE,
+                FILE_OPEN,
+                FILE_SYNCHRONOUS_IO_NONALERT | FILE_OPEN_FOR_BACKUP_INTENT | options,
+                null(),
+                0,
             )
         };
-        owned(handle)
+        if opened < 0 {
+            return Err(unsafe { RtlNtStatusToDosError(opened) });
+        }
+        Ok(unsafe { OwnedHandle::from_raw_handle(handle as _) })
     }
 
     /// The file [judged] holds, opened again from that handle to read its bytes: the same file,
-    /// with no backup semantics, so the account's own right to read it decides. It shares no
-    /// deletion, so while it is held no name of the file can be removed or renamed and the name
-    /// it is judged by stays its own. So a file another program holds open with the right to
-    /// delete it answers `missing` (`ERROR_SHARING_VIOLATION`) until that program lets it go.
+    /// not followed if it has become a link since, and with no backup semantics, so the account's
+    /// own right to read it decides. It shares no deletion, so while it is held no name of the
+    /// file can be removed or renamed and the name it is judged by stays its own. So a file
+    /// another program holds open with the right to delete it answers `missing`
+    /// (`ERROR_SHARING_VIOLATION`) until that program lets it go.
     fn reopen(judged: HANDLE) -> Result<OwnedHandle, u32> {
         let share = FILE_SHARE_READ | FILE_SHARE_WRITE;
-        owned(unsafe { ReOpenFile(judged, GENERIC_READ, share, FILE_FLAG_SEQUENTIAL_SCAN) })
+        let flags = FILE_FLAG_SEQUENTIAL_SCAN | FILE_FLAG_OPEN_REPARSE_POINT;
+        owned(unsafe { ReOpenFile(judged, GENERIC_READ, share, flags) })
     }
 
     fn owned(handle: HANDLE) -> Result<OwnedHandle, u32> {
@@ -538,6 +592,51 @@ mod windows {
             return Err(unsafe { GetLastError() });
         }
         Ok(unsafe { OwnedHandle::from_raw_handle(handle as _) })
+    }
+
+    /// [handle]'s attributes (`FILE_ATTRIBUTE_*`).
+    fn attributes(handle: HANDLE) -> Result<u32, u32> {
+        let mut info: FILE_ATTRIBUTE_TAG_INFO = unsafe { std::mem::zeroed() };
+        let told = unsafe {
+            GetFileInformationByHandleEx(
+                handle,
+                FileAttributeTagInfo,
+                (&mut info as *mut FILE_ATTRIBUTE_TAG_INFO).cast(),
+                size_of::<FILE_ATTRIBUTE_TAG_INFO>() as u32,
+            )
+        };
+        if told == 0 {
+            return Err(unsafe { GetLastError() });
+        }
+        Ok(info.FileAttributes)
+    }
+
+    /// The 8.3 name [handle]'s file was opened by, asked of the handle
+    /// (`FileAlternateNameInformation`), so no name is looked up; `None` when it has none.
+    fn short_name(handle: &OwnedHandle) -> Option<String> {
+        // Aligned for the length that begins it; an 8.3 name is 12 units at most.
+        let mut info = [0u32; 16];
+        let mut status: IO_STATUS_BLOCK = unsafe { std::mem::zeroed() };
+        let asked = unsafe {
+            NtQueryInformationFile(
+                handle.as_raw_handle() as HANDLE,
+                &mut status,
+                info.as_mut_ptr().cast(),
+                size_of_val(&info) as u32,
+                FileAlternateNameInformation,
+            )
+        };
+        if asked < 0 {
+            return None;
+        }
+        // The name's length in bytes, then the name.
+        let (len, name) = info.split_first()?;
+        let units = *len as usize / 2;
+        if units > size_of_val(name) / 2 {
+            return None;
+        }
+        let name = unsafe { std::slice::from_raw_parts(name.as_ptr().cast::<u16>(), units) };
+        String::from_utf16(name).ok().filter(|name| !name.is_empty())
     }
 
     fn standard_info(handle: HANDLE) -> Result<FILE_STANDARD_INFO, u32> {
@@ -582,25 +681,40 @@ mod windows {
 
     #[cfg(test)]
     mod tests {
+        use windows_sys::Win32::Storage::FileSystem::GetShortPathNameW;
+
         use super::*;
 
-        /// A pane whose `TEMP` is the 8.3 form of the account's folder (a runner's user folder has
-        /// one): the pane's paths may be in it.
+        /// [path] with each of its names in its 8.3 form, as Windows looks them up by name
+        /// (`GetShortPathNameW`).
+        fn looked_up_short(path: &str) -> String {
+            let long = wide(&format!(r"\\?\{path}"));
+            let mut short = vec![0u16; MAX_PATH_UNITS + 1];
+            let len = unsafe {
+                GetShortPathNameW(long.as_ptr(), short.as_mut_ptr(), short.len() as u32)
+            } as usize;
+            assert!(len > 0 && len < short.len(), "{}", std::io::Error::last_os_error());
+            dos_path(&short[..len]).expect("a path")
+        }
+
+        /// The folder's 8.3 form, asked of the handles it was opened through, is the one Windows
+        /// looks up by name. A runner's user folder has an 8.3 name, so under `CI` it is seen to
+        /// differ from the long form. A pane whose `TEMP` gives it reads as on a Mac.
         #[test]
         fn a_path_through_the_folders_8_3_form_may_be_in_it() {
             let folder = account_folder().expect("the account's folder");
-            let short = short_path(&folder.named);
+            let short = looked_up_short(&folder.named);
             if std::env::var_os("CI").is_some() {
                 assert!(short.contains('~'), "{short} has no 8.3 name");
             }
             assert_eq!(folder.short, short);
-            assert!(folder.may_hold(&format!(r"{short}\note.md")), "{short}");
-            assert!(folder.may_hold(&format!(r"{short}\sub\note.md")), "{short}");
+            assert_eq!(folder.below(&format!(r"{short}\note.md")), Some("note.md"));
+            assert_eq!(folder.below(&format!(r"{short}\sub\note.md")), Some(r"sub\note.md"));
             // Its parent, a folder beside it and the folder itself are not in it.
             let (parent, _) = short.rsplit_once('\\').unwrap();
-            assert!(!folder.may_hold(&format!(r"{parent}\note.md")), "{short}");
-            assert!(!folder.may_hold(&format!(r"{short}-beside\note.md")), "{short}");
-            assert!(!folder.may_hold(&format!(r"{short}\")), "{short}");
+            assert_eq!(folder.below(&format!(r"{parent}\note.md")), None);
+            assert_eq!(folder.below(&format!(r"{short}-beside\note.md")), None);
+            assert_eq!(folder.below(&format!(r"{short}\")), None);
         }
 
         /// A file with one name in the folder and one beside it, opened by the one in the folder:
@@ -623,7 +737,8 @@ mod windows {
             std::fs::write(&there, b"outside bytes").unwrap();
             let here = dir.path().join("note.md");
             std::fs::hard_link(&there, &here).unwrap();
-            let opened = open(&verbatim(here.to_str().unwrap())).unwrap();
+            let below = folder.below(here.to_str().unwrap()).unwrap();
+            let opened = folder.walk(below).unwrap();
             let handle = opened.as_raw_handle() as HANDLE;
             let linked = Answer::Refused {
                 why: Why::Linked,
@@ -866,16 +981,6 @@ mod tests {
     }
 
     #[test]
-    fn a_verbatim_path() {
-        assert_eq!(verbatim(r"C:\Users\Đức\Temp\x"), r"\\?\C:\Users\Đức\Temp\x");
-        assert_eq!(verbatim(r"\\srv\share\T\x"), r"\\?\UNC\srv\share\T\x");
-        // A path already in a device or raw namespace is opened as it is given.
-        for path in [r"\\?\C:\Temp", r"\\?\UNC\srv\share\T", r"\\.\C:\Temp", r"\??\C:\Temp"] {
-            assert_eq!(verbatim(path), path);
-        }
-    }
-
-    #[test]
     fn an_absolute_windows_path() {
         for p in [r"C:\x", "c:/x", r"\\srv\share\x", "//srv/share/x", r"\\?\C:\x"] {
             assert!(windows_absolute(p), "{p}")
@@ -921,7 +1026,6 @@ mod tests {
             (33, "ERROR_LOCK_VIOLATION"),
             (123, "ERROR_INVALID_NAME"),
             (303, "ERROR_DELETE_PENDING"),
-            (448, "ERROR_UNTRUSTED_MOUNT_POINT"),
             (1920, "ERROR_CANT_ACCESS_FILE"),
             (1921, "ERROR_CANT_RESOLVE_FILENAME"),
             (0, "0"),
