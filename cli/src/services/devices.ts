@@ -1769,11 +1769,12 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       // Words that reached the agent, a Reply's too: a failed or cancelled voice never did.
       if (end.outcome === 'sent' || end.outcome === 'draft_sent') stampTalked(end.agentId)
     },
-    // Agents the registry no longer lists leave the log as the list is read, so a Harness agent that went and came back
-    // is not in front for words before it went.
+    // This computer's Harness agents from the fleet's list, which a window open does not leave behind as it does the
+    // registry's (D14), beside the registry's outside agents. An agent neither lists leaves the log as the list is read,
+    // so a Harness agent that went and came back is not in front for words before it went.
     recents: () => {
-      // Typed, or its type would be read from the registry, which is built on this host.
-      const agents: HostAgent[] = registry.entries().map(({ agent }) => agent)
+      // Typed, or its type would be read from this host's.
+      const agents: HostAgent[] = [...cableHost.harnessAgents(), ...outsideEntries().map(({ agent }) => agent)]
       talked.keep(new Set(agents.map(({ id }) => id)))
       return recentItems(talked, agents, wallClock())
     },

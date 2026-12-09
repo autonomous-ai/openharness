@@ -751,6 +751,10 @@ export class DaemonCableHost implements CableHost {
 
   /** This computer's Harness agents, fed from the list this host reads; the devices put it in their registry. */
   readonly harness: HarnessSource
+  /** The fleet's list and this computer's agents' last activity, as the dials' reads last left them: Recents reads them
+   *  between those reads at no cost of its own (harnessAgents). */
+  private flat: CableAgent[] = []
+  private times = new Map<string, number>()
 
   /** A tap on a Harness agent that started Desktop, until its window comes (setSwarms), and its timer's cancel. One at
    *  a time: the last tap on any agent wins (openAgent), and so does a Pro's swipe openAgent is given; a swipe starts
@@ -1172,7 +1176,7 @@ export class DaemonCableHost implements CableHost {
     // The engine session bound to each agent, so one that moved into a Harness pane is not listed again as observed.
     const bound = new Map(this.wiring.sessions().map((s) => [s.agentId, s.sessionId]))
     this.harness.update(flat.map((a) => bound.get(a.id) ? { ...a, sessionId: bound.get(a.id) } : a), local.id,
-      await this.viaFleet((r) => r.activityTimes()))
+      await this.activityTimes())
     const waiting = this.waiting
     if (waiting && !this.harness.list().some((a) => a.id === waiting.agentId)) {
       this.endWaiting({ outcome: 'failed', code: 'unknown_agent' })
@@ -1322,9 +1326,29 @@ export class DaemonCableHost implements CableHost {
    * another machine's is unknown.
    */
   async playerLibrary(): Promise<PlayerSession[]> {
-    const [agents, times] = await Promise.all([this.listAgentsFlat(), this.viaFleet((r) => r.activityTimes())])
+    const [agents, times] = await Promise.all([this.listAgentsFlat(), this.activityTimes()])
     return agents.map((a) => ({ id: a.id, name: a.name, engine: a.engine ?? '', machineId: a.machineId ?? '',
       status: LIBRARY_STATUS[this.harness.stateOf(a.id) ?? 'idle'], lastActivityAt: times?.get(a.id) ?? null }))
+  }
+
+  /** When each of this computer's agents last did something — see the router's activityTimes. */
+  private async activityTimes(): Promise<Map<string, number>> {
+    this.times = await this.viaFleet((r) => r.activityTimes())
+    return this.times
+  }
+
+  /**
+   * This computer's Harness agents in the fleet's last list, for Recents (D14). The registry's are the last machine
+   * list's, not kept up with a window open (hosts/harness.ts): an agent made since is listed here with the state its
+   * cards left and its last activity as last read. One HarnessSource holds is its row, as the registry lists it.
+   */
+  harnessAgents(): HostAgent[] {
+    const local = this.localId()
+    const held = new Map(this.harness.list().map((a) => [a.id, a]))
+    return this.flat.filter((a) => a.machineId === local && a.engine !== 'terminal').map((a) => held.get(a.id) ?? {
+      id: a.id, name: a.name, engine: a.engine ?? '', host: 'harness', app: 'harness',
+      state: this.harness.stateOf(a.id) ?? 'idle', lastActivityAt: this.times.get(a.id) ?? 0, unseenDone: false,
+    })
   }
 
   /** A card arrived from a machine for an agent — see the router's noteAgent. */
@@ -1337,8 +1361,9 @@ export class DaemonCableHost implements CableHost {
    * list, the one ⌘K weighs a typed task against; `listAgents()` is the DIAL's view of the same snapshot,
    * re-cut around the tiles the window has open.
    */
-  listAgentsFlat(): Promise<CableAgent[]> {
-    return this.viaFleet((r) => r.listAgentsFlat())
+  async listAgentsFlat(): Promise<CableAgent[]> {
+    this.flat = await this.viaFleet((r) => r.listAgentsFlat())
+    return this.flat
   }
 
   /** Which machine an agent lives on, or '' — never a guess. See the router's machineOf. */
