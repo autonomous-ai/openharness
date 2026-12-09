@@ -207,6 +207,27 @@ void main() {
     },
   );
 
+  test('a closed tab of more harnesses than the desk keeps does not reopen and stays in the list', () async {
+    // A tab of 21 from before the desk was joined: the desk reads it whole.
+    final f = await _tab(harnesses: deskMaxPanes + 1);
+    final app = f.app;
+    expect(f.api.tab(f.full.id)!.panes, hasLength(deskMaxPanes + 1));
+    app.newSwarm(name: 'Other');
+    await app.closeSwarm(f.full.id);
+    await app.deskFlushForTest();
+    final closed = app.closedSwarms.single.historyId;
+    f.api.batches.clear();
+
+    expect(app.canReopenClosed(closed), isFalse);
+    expect(app.canReopenClosedSwarm, isFalse);
+    expect(app.reopenClosed(historyId: closed), isFalse);
+    await app.deskFlushForTest();
+
+    expect(app.closedHistory.map((entry) => entry.historyId), [closed]);
+    expect(app.swarms.any((s) => s.id == f.full.id), isFalse);
+    expect(f.api.batches, isEmpty);
+  });
+
   test(
     'a harness started from a full tab is not placed, and the person is told',
     () async {
