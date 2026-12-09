@@ -74,9 +74,10 @@ describe.skipIf(!binary)('native guard publication on private tmux servers', () 
     const token = randomUUID(), pidFile = join(tmux.root, 'client-pid'), binary = join(tmux.root, 'stalled-tmux')
     // The pid is written aside and renamed in whole: the case reads the file once it exists, and a client off the CPU
     // between creating it and writing it, as on a loaded Mac, left it empty, read as pid 0, the test's own process
-    // group, alive (#4961). The client is held off the CPU 500 ms there, so a write in place fails here too.
+    // group, alive (#4961). The client is held off the CPU 200 ms there, so a write in place fails here too: four of
+    // the wait's 50 ms looks, and little of the 2 s its transition gives it, after its own Node start, before the kill.
     writeExecutable(binary, `#!${process.execPath}\nconst fs = require('node:fs'); const part = ${JSON.stringify(`${pidFile}.part`)}; const fd = fs.openSync(part, 'w');
-Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500); fs.writeSync(fd, String(process.pid)); fs.closeSync(fd);
+Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200); fs.writeSync(fd, String(process.pid)); fs.closeSync(fd);
 fs.renameSync(part, ${JSON.stringify(pidFile)}); setInterval(() => {}, 1000);\n`)
     const pane = await start(token, hold(token, binary, held(token)))
     await vi.waitFor(() => expect(existsSync(pidFile)).toBe(true), { timeout: 3_000 })
