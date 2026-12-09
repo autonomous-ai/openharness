@@ -180,7 +180,6 @@ typedef struct {
     bool failed; // Optional explicit host metadata; never inferred from prose.
     // Local display bookkeeping. Incoming snapshots never supply these values.
     bool read_on_dial;
-    uint32_t display_revision;
     uint32_t received_ms; // ms() when the row was filed; rows expire 6 h later (notice_expire)
 } cable_notif_t;
 

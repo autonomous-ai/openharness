@@ -83,7 +83,6 @@ bool ht_needs_dead(const ht_needs_t *, uint32_t touch_began, uint32_t now);
 // A card never shows on the face, which keeps the agent's last recap; it is behind the bell and on its page (Diego,
 // 2026-12-03).
 const ht_need_t *ht_needs_of(const ht_needs_t *, const char *agent);
-bool ht_needs_pane(const ht_needs_t *, const char *agent);   // it has a pane question's row
 // A person is behind the page on the glass: they opened it, turned to it, or touched it past its dead time. Only the
 // caller knows, so nothing here marks it.
 void ht_needs_saw(ht_needs_t *);

@@ -168,12 +168,6 @@ const ht_need_t *ht_needs_of(const ht_needs_t *n, const char *agent)
         if (n->row[i].kind != HT_NEED_CARD && !strcmp(n->row[i].agent, agent)) return &n->row[i];
     return NULL;
 }
-bool ht_needs_pane(const ht_needs_t *n, const char *agent)
-{
-    for (int i = 0; i < n->count; i++)
-        if (n->row[i].kind == HT_NEED_PANE && !strcmp(n->row[i].agent, agent)) return true;
-    return false;
-}
 void ht_needs_saw(ht_needs_t *n)
 {
     if (n->index < n->count) n->row[n->index].seen = true;
