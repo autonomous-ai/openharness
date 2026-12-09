@@ -23,7 +23,7 @@ type Link = Pick<ShareToolLink, 'send' | 'sendBinary' | 'close'>
 /** Fixed words, each a log line of Share's own process: the tool connection's failure by its code, never its words. */
 export type ShareMeasure = 'write_stream_opened' | 'guest_takeover' | 'input_refused_read'
   | 'input_refused_outer' | 'input_refused_agent' | 'input_refused_piece' | 'input_refused_busy' | 'input_refused_late'
-  | 'revoke_closed_control'
+  | 'input_refused_frame' | 'revoke_closed_control'
   | 'write_granted_told' | `tool_link_failed ${string}` | 'tool_link_lost'
 export type GuestControl = { connId: string; held: true } | { connId: string; held: false; end: ControlEnd; by?: string }
 export interface GuestStreamsDeps {
@@ -269,24 +269,29 @@ export class GuestStreams {
     if (takeover) this.deps.measure('guest_takeover')
   }
 
-  /** A whole frame of a guest's: keystrokes, a paste or an upload's chunk, on a stream the guest opened here; a
-   *  read-path stream's or another guest's reaches nothing. */
-  private forward(connId: string, bytes: Uint8Array): void {
+  /** A whole frame of a guest's: keystrokes, a paste or an upload's chunk, on a stream the guest opened here. Anything
+   *  else, a read-path stream's or another guest's included, reaches nothing, measured, and its guest is told when the
+   *  stream is its own (`refuse`), as for a frame dropped while it was joined. */
+  private forward(connId: string, bytes: Buffer): void {
     // No frame is over the backend's 512 KiB, which a guest's relay refuses (relay.ts): its sixteen pieces could carry
     // 1 KiB more.
     const frame = bytes.length > INPUT_FRAME_MAX_BYTES ? null : decodeTerminalLocal(bytes)
-    if (!frame || !inputKind(frame.kind) || !this.owns(connId, frame.streamId)) return
-    // A chunk larger than the core's own (UPLOAD_CHUNK_BYTES) would only fail the upload there: it goes no further.
-    const chunk = frame.kind === TerminalBinaryKind.imagePaste || frame.kind === TerminalBinaryKind.pasteFile
-    if (chunk && frame.bytes.length > UPLOAD_CHUNK_BYTES) return
+    // A chunk larger than the core's own (UPLOAD_CHUNK_BYTES) would only fail the upload there.
+    const chunk = frame?.kind === TerminalBinaryKind.imagePaste || frame?.kind === TerminalBinaryKind.pasteFile
+    if (!frame || !inputKind(frame.kind) || !this.owns(connId, frame.streamId)
+      || (chunk && frame.bytes.length > UPLOAD_CHUNK_BYTES)) {
+      this.deps.measure('input_refused_frame')
+      this.refuse(connId, bytes)
+      return
+    }
     // decodeTerminalLocal checked the whole frame, to its exact length: the bytes go on as they came.
     this.live!.sendBinary(bytes)
   }
 
   /** The guest is told that its frame went nowhere, on the frame's stream, as its relay tells of a frame it cannot queue
    *  (relay.ts `post`): its window fails an upload at once rather than at its stall. A frame's stream is in its first
-   *  piece, after its header (terminalBinary.ts), formatted as the core formats it; one too short names no stream, and a
-   *  stream not the guest's own is told of to nobody. */
+   *  piece, or the whole frame, after its header (terminalBinary.ts), formatted as the core formats it; one too short
+   *  names no stream, and a stream not the guest's own is told of to nobody. */
   private refuse(connId: string, first: Buffer): void {
     const hex = first.toString('hex', TERMINAL_LOCAL_HEADER_BYTES, TERMINAL_LOCAL_HEADER_BYTES + 16)
     const streamId = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
