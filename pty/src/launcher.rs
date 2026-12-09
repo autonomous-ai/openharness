@@ -50,6 +50,9 @@ pub fn parse(args: &[OsString]) -> Result<Invocation, String> {
             Some("--") => return Ok(Invocation { root, args: args[i + 1..].to_vec() }),
             Some("--root") => {
                 let dir = args.get(i + 1).ok_or_else(|| format!("--root needs a folder\n{USAGE}"))?;
+                if crate::local_path::refused(dir) {
+                    return Err(crate::local_path::refusal("--root"));
+                }
                 root = Some(PathBuf::from(dir));
                 i += 2;
             }
@@ -59,8 +62,8 @@ pub fn parse(args: &[OsString]) -> Result<Invocation, String> {
     Err(format!("missing `--` before the CLI's arguments\n{USAGE}"))
 }
 
-/// `%USERPROFILE%\.harness`, the folder install.ps1 installs into (`HOME` off Windows, for the tests): the data root,
-/// which holds `cli` and `bin`.
+/// `<profile>\.harness`, the folder install.ps1 installs into: the account's profile (`harness_home::home`, never
+/// USERPROFILE), and `HOME` off Windows, for the tests. The data root, which holds `cli` and `bin`.
 pub fn default_root(env: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
     home(env).map(|home| harness_root(&home, Root::Data))
 }
@@ -310,7 +313,7 @@ pub fn run(args: Vec<OsString>) -> i32 {
         }
     };
     let Some(root) = invocation.root.clone().or_else(|| default_root(|key| std::env::var_os(key))) else {
-        eprintln!("harness-launch: no USERPROFILE, and no --root");
+        eprintln!("harness-launch: no profile for this account, and no --root");
         return EXIT_UNRESOLVED;
     };
     let root = std::path::absolute(&root).unwrap_or(root);
@@ -375,14 +378,33 @@ mod tests {
         assert!(parse(&os(&["--root"])).unwrap_err().contains("--root needs a folder"));
     }
 
+    #[cfg(not(windows))]
     #[test]
-    fn the_default_root_is_the_profiles_harness_folder() {
-        let env = |key: &str| (key == "USERPROFILE").then(|| OsString::from("P"));
-        assert_eq!(default_root(env), Some(PathBuf::from("P").join(".harness")));
+    fn the_default_root_is_the_homes_harness_folder() {
         let unix = |key: &str| (key == "HOME").then(|| OsString::from("H"));
         assert_eq!(default_root(unix), Some(PathBuf::from("H").join(".harness")));
         assert_eq!(default_root(|_| None), None);
         assert_eq!(default_root(|_| Some(OsString::new())), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_default_root_is_the_account_profiles_harness_folder_whatever_userprofile_says() {
+        let profile = crate::local_path::account_profile().unwrap();
+        let env = |key: &str| (key == "USERPROFILE").then(|| OsString::from(r"\\127.0.0.1\x"));
+        assert_eq!(default_root(env), Some(profile.join(".harness")));
+    }
+
+    #[test]
+    fn refuses_a_root_off_this_computer_on_windows() {
+        for root in [r"\\127.0.0.1\x", "//127.0.0.1/x", r"\\?\UNC\h\s", "C:x"] {
+            let parsed = parse(&os(&["--root", root, "--", "start"]));
+            if cfg!(windows) {
+                assert_eq!(parsed.unwrap_err(), "--root must be a full path on this computer.");
+            } else {
+                assert!(parsed.is_ok());
+            }
+        }
     }
 
     /// An install under `root`: a node.exe inside runtime\ named by current-node, and cli\<version>\cli.js

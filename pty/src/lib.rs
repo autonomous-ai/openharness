@@ -10,6 +10,7 @@ pub mod instance;
 #[cfg(windows)]
 pub mod job;
 pub mod launcher;
+pub mod local_path;
 pub mod logfile;
 pub mod open_files;
 pub mod pane;

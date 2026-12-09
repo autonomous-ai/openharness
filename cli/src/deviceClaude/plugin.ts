@@ -3,13 +3,13 @@
  * ask before they act, and where Claude Code's user settings are. The calls that change the plugin are in
  * devices/claudePlugin.ts. This runs only in the `harness` command's own process, never in the daemon.
  */
-import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { claudePluginState } from '../devices/dialSkill.js'
+import { accountHome } from '../config/harnessHome.js'
 
 /** Claude Code's user settings: in CLAUDE_CONFIG_DIR, which a Claude Code session hands its hooks, else in ~/.claude. */
 export function claudeSettingsPath(): string {
-  return join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), 'settings.json')
+  return join(process.env.CLAUDE_CONFIG_DIR || join(accountHome(), '.claude'), 'settings.json')
 }
 
 /**

@@ -57,6 +57,9 @@ const devWatch = readDevWatchBundle({
 
 // `BUNDLE_OUT_DIR`: somewhere other than dist/ (the end-to-end update test builds real releases).
 const outDir = process.env.BUNDLE_OUT_DIR || 'dist'
+// `--test-home`: a bundle for tests, whose home on Windows follows USERPROFILE as a run from source does, so each run
+// keeps the throwaway home it is given (src/config/harnessHome.ts FOLLOWS_ENV_HOME). Never a release's.
+const testHome = process.argv.includes('--test-home')
 
 // Start clean so no stale per-file `dist/*.js` / sourcemaps leak into the release artifact.
 rmSync(outDir, { recursive: true, force: true })
@@ -104,6 +107,7 @@ const options = {
     __BUILTIN_REVISIONS__: JSON.stringify(builtinRevisions),
     __DARWIN_PROCESS_IMAGES__: processImages ? JSON.stringify(processImages) : 'undefined',
     __DARWIN_DEV_WATCH__: devWatch ? JSON.stringify(devWatch) : 'undefined',
+    __HARNESS_TEST_HOME__: testHome ? 'true' : 'undefined',
   },
   // The copyright line is MIT's one condition — it has to travel with the copy the user actually
   // receives, and the published bundle IS that copy (upload-cli.sh ships `cli.js`, `notify.mjs` and

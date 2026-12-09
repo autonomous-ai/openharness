@@ -1,8 +1,9 @@
 import { execFile } from 'node:child_process'
 import { readFile, statfs } from 'node:fs/promises'
-import { cpus, freemem, homedir, totalmem } from 'node:os'
+import { cpus, freemem, totalmem } from 'node:os'
 import { parse } from 'node:path'
 import { promisify } from 'node:util'
+import { accountHome } from '../config/harnessHome.js'
 
 const exec = promisify(execFile)
 const KiB = 1024
@@ -162,7 +163,7 @@ export async function readMachineGpus(): Promise<GpuResource[]> {
 
 export async function readMachineDisk(): Promise<{ diskFreeBytes: number | null; diskTotalBytes: number | null }> {
   try {
-    const disk = await statfs(parse(homedir()).root)
+    const disk = await statfs(parse(accountHome()).root)
     const free = disk.bavail * disk.bsize, total = disk.blocks * disk.bsize
     if (Number.isSafeInteger(free) && Number.isSafeInteger(total) && total > 0 && free >= 0 && free <= total) {
       return { diskFreeBytes: free, diskTotalBytes: total }

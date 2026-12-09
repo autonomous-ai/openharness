@@ -1,8 +1,8 @@
 import { execFile } from 'node:child_process'
 import { readdir, readFile, stat } from 'node:fs/promises'
-import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join } from 'node:path'
 import { isGitHubHost, MAX_CLONE_ALIASES, safeSshAlias } from './githubRepository.js'
+import { accountHome } from '../config/harnessHome.js'
 
 /** Runs `ssh` with [args] and gives its standard output. */
 export type SshRunner = (args: readonly string[]) => Promise<string>
@@ -75,7 +75,7 @@ async function hostNames(path: string, home: string, depth: number): Promise<str
  * clone, so a computer that clones fine never runs ssh for it.
  */
 export async function githubAliases(options: { home?: string; ssh?: SshRunner } = {}): Promise<string[]> {
-  const home = options.home ?? homedir()
+  const home = options.home ?? accountHome()
   const candidates = [...new Set(await hostNames(join(home, '.ssh', 'config'), home, 0))].filter(safeSshAlias).filter(n => n !== 'github.com')
   const found: string[] = []
   for (const alias of candidates.slice(0, MAX_ASKED)) {

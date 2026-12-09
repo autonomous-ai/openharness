@@ -20,7 +20,6 @@
  * and every agent bound in it lost its binding at each restart (measured, the same test).
  */
 import { readFileSync, statSync } from 'node:fs'
-import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { env } from '../config/env.js'
 import type { FolderSetting } from '../engines/facets/hooks.js'
@@ -31,6 +30,7 @@ import { loginShellEnvironment } from './loginShellEnv.js'
 import { MAX_CATALOG_HOMES, readHomeCatalog, type HomeCatalog } from '../engines/kit/homeCatalog.js'
 import { createHomeAdopter, homeIsNetworkOrDevice, networkHomeSentence, readAdoptedHomes } from '../engines/kit/homeAdoption.js'
 import { IdentityReadUnavailable } from '../engines/kit/identityScan.js'
+import { accountHome } from '../config/harnessHome.js'
 
 /** The homes each engine's person moved (its session store's `sessions.moved.variable`), by engine, as saved. */
 const movedByEngine = Object.fromEntries(Object.keys(sessionStoreContracts).map((engine) => [engine, [] as string[]])) as Record<SessionStoreEngine, string[]>
@@ -128,7 +128,7 @@ function adopt(environment: NodeJS.ProcessEnv, own: Partial<Record<SessionStoreE
     const dir = value?.trim()
     if (dir && homeIsNetworkOrDevice(dir)) {
       // Refused for this engine alone, and said once: the others still adopt, and a retry does not repeat it.
-      const sentence = networkHomeSentence(variable, homedir())
+      const sentence = networkHomeSentence(variable, accountHome())
       if (!refusedHomes.has(sentence)) { refusedHomes.add(sentence); console.warn(`[hooks] ${sentence}`) }
       return null
     }
@@ -359,7 +359,7 @@ export function sessionClaudeHome(session: { transcriptPath?: string | null }): 
 /**
  * The folder Claude Code keeps `.claude.json` in for an agent launched now: the CLAUDE_CONFIG_DIR the
  * person's shell sets, else the home folder. Claude Code's own rule (2.1.290:
- * `join(process.env.CLAUDE_CONFIG_DIR || homedir(), '.claude.json')`); its folder trust was read and
+ * `join(process.env.CLAUDE_CONFIG_DIR || accountHome(), '.claude.json')`); its folder trust was read and
  * written in `~/.claude.json` alone, which a moved Claude Code never reads.
  */
 export function launchClaudeConfigDir(environment: NodeJS.ProcessEnv = launchEnvironment()): string {
@@ -375,7 +375,7 @@ export function launchHomeOf(home: LaunchHome, profile: string | null | undefine
 
 /** The person's home folder for a launch made now: the HOME its shell sets, else this process's. */
 export function launchPersonalHome(environment: NodeJS.ProcessEnv = launchEnvironment()): string {
-  return movedHome(environment.HOME) || homedir()
+  return movedHome(environment.HOME) || accountHome()
 }
 
 /** The environment that runs an agent on its own profile `home`, for an engine whose sessions follow one (its

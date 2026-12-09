@@ -47,7 +47,7 @@ import { randomUUID } from 'node:crypto'
 import { join } from 'path'
 import { execFile, spawn } from 'child_process'
 import { createServer, type Server } from 'http'
-import { homedir, hostname } from 'os'
+import { hostname } from 'os'
 import { backendName, env } from '../config/env.js'
 import { VERSION } from '../version.js'
 import { isLocalOnly, withoutUpdate } from '../lib/cardUpdate.js'
@@ -280,6 +280,7 @@ import { createRuntimeTransport } from './engines/runtimeTransport.js'
 import { RuntimeProfileController } from '../lib/runtimeControl.js'
 import { installTimestampedConsole, sid, errorKind, prepareLogFile, trimLogFile, LOG_CHECK_INTERVAL_MS, ts } from '../lib/log.js'
 import { enterHome } from '../lib/workingFolder.js'
+import { accountHome } from '../config/harnessHome.js'
 
 // Daemon stdout/stderr. Capped at LOG_MAX_BYTES — see prepareLogFile/trimLogFile in lib/log.ts.
 const LOG_FILE = DAEMON_LOG_FILE
@@ -2631,7 +2632,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     backendFor: (runtime) => terminals.backendFor(runtime),
     newPanesOn: (backend) => isDrainBackend(backend) ? createBackend : null,
     listTmuxPanes: () => listTmuxPanes(),
-    cwd: homedir(),
+    cwd: accountHome(),
     label: (engine) => buildHarnessSessionLabel(engine),
   })
   // The receipts of creates asked with a creationId: the launches write them, a restore reads a held first launch's

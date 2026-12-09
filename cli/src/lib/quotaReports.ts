@@ -8,8 +8,8 @@
  */
 import { createHash } from 'node:crypto'
 import { readFileSync, realpathSync } from 'node:fs'
-import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { accountHome } from '../config/harnessHome.js'
 
 export type UsageProviderId = 'claude' | 'codex'
 
@@ -36,7 +36,7 @@ export interface ClaudeReport { at: number; five_hour?: ClaudeReportWindow; seve
  * it reads the folder from the session's shell and the daemon from its launch environment, which may spell one
  * folder two ways (#4252).
  */
-export function claudeReportKey(configDir?: string, home = homedir()): string {
+export function claudeReportKey(configDir?: string, home = accountHome()): string {
   const dir = configDir?.trim()
   if (!dir) return ''
   const key = realPath(resolve(dir))

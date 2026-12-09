@@ -214,6 +214,12 @@ Claude Code's plugins on Windows (Claude Code 2.1.328 and 2.1.329, VM, 2026-11-2
 
 ## 3. Files
 
+- **Harness's path settings and flags take a full path on this computer.** One rule, `refusedPath` in
+  `cli/src/config/localPath.ts`, checked at every start for every setting in `HARNESS_PATH_SETTINGS` and at every path
+  flag; Harness's own PATH lookups use `pathEntries`, and the home is `accountHome()`, the account's profile.
+  `localPath.guard.spec.ts` holds every reader to them. Tests: `localPath.spec.ts`,
+  `cli/src/lib/windows/localPath.windows.real.spec.ts`.
+
 - **A file's change time moves when its last handle closes**, after a rename that published it. Measured 2026-11-05: `ctimeNs`
   differed before and after `close`. Do not compare it across a close: three plugins were written and then reported as failed
   (`hookFileVersion` in `cli/src/engines/kit/nativeHookFiles.ts`).

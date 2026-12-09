@@ -5,11 +5,11 @@
  */
 import { constants } from 'node:fs'
 import { access, mkdir, stat } from 'node:fs/promises'
-import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { plausibleBranchName, projectFolderName, projectFolderSlug } from './agentNames.js'
 import { validProjectPath } from './projectPath.js'
 import { parseGitHubRepository } from './githubRepository.js'
+import { accountHome } from '../config/harnessHome.js'
 
 export type ProjectFolder = NewProjectFolder | GitProjectFolder
 /** `name` on a new project is what the person called it; without one the folder is named after the
@@ -23,7 +23,7 @@ export type GitProjectFolder = { source: 'remote'; repositoryUrl: string; name: 
 
 /** Where this daemon and the desktop app put the workspaces they make. A folder directly inside it is
  *  one of those; anywhere else is a folder the person chose and answers for themselves. */
-export function projectsRoot(home = homedir()): string {
+export function projectsRoot(home = accountHome()): string {
   return join(home, process.env.HARNESS_OS === '1' ? 'projects' : 'harnesses')
 }
 

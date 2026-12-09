@@ -26,6 +26,9 @@ import { localDaemonFetch, notYet } from '../src/testing/localDaemon.js'
 import { stackDaemonEnv } from '../src/testing/stackDaemonEnv.js'
 
 if (process.env.HARNESS_BOX_E2E !== '1') throw new Error('Opt in with HARNESS_BOX_E2E=1')
+// Its boxes run the built CLI, whose home on Windows is the account's whatever USERPROFILE says (#5070), and it needs
+// process groups and tmux besides.
+if (process.platform === 'win32') throw new Error('box-claim-e2e does not run on Windows')
 const servicesDir = process.env.HARNESS_E2E_SERVICES_DIR
 if (!servicesDir) throw new Error('HARNESS_E2E_SERVICES_DIR must contain mongodb-memory-server and redis-memory-server')
 const services = createRequire(join(resolve(servicesDir), 'package.json'))

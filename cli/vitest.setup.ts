@@ -36,6 +36,14 @@ for (const name of Object.keys(process.env)) if (name.startsWith('HARNESSD_')) d
 // (serviceProcess) and ~/.harness/runtime/current-node (hooks). CI's runner has an empty home, so nothing
 // there showed it. A spec that wants a home of its own still sets one.
 const home = process.env.HOME = mkdtempSync(join(tmpdir(), 'adapter-test-home-'))
+// Windows' own name for it too: a run from source follows it there (src/config/harnessHome.ts FOLLOWS_ENV_HOME), and a
+// run whose home is not this throwaway one is refused before any spec can write the account's profile (#5070).
+process.env.USERPROFILE = home
+if ((await import('./src/config/harnessHome.js')).accountHome() !== home) {
+  throw new Error('vitest.setup: the home is not the throwaway one, so no spec runs')
+}
+// Loaded again by each spec that needs it, under that spec's own mocks of node:os.
+vi.resetModules()
 // And no engine's or desktop's folder handed down from the shell that ran the suite (a Codex or Claude Code
 // session sets some of these for its own children), which would outrank that home. Nor an engine's binary: the
 // daemon's own lookup (lib/engineBin.ts) takes CLAUDE_PATH and the rest first, so a spec that looks for `claude` there

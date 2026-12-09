@@ -6,10 +6,9 @@
  * preserved, and hook and approval destinations are inspected before publication.
  */
 import { mkdirSync, readFileSync } from 'node:fs'
-import { homedir } from 'node:os'
 import { dirname, join, win32 } from 'node:path'
 import { env } from '../../config/env.js'
-import { harnessPath } from '../../config/harnessHome.js'
+import { harnessPath, accountHome } from '../../config/harnessHome.js'
 import { HARNESS_AGENT_COMMANDS, HARNESS_AGENT_TOOLS, HARNESS_AGENT_VERBS, type HarnessAgentVerb, type HookSettings } from '../facets/hooks.js'
 import { prepareReviewed } from './hookReview.js'
 import { managedNodePath } from '../../lib/nodeRuntime.js'
@@ -27,7 +26,7 @@ export type HookEngine = Parameters<typeof hookArgv>[1]
 
 /** The home an engine's settings are in when core names none. */
 export function defaultHookHome(settings: HookSettings): string {
-  return 'setting' in settings.home ? env[settings.home.setting] : join(homedir(), settings.home.inHome)
+  return 'setting' in settings.home ? env[settings.home.setting] : join(accountHome(), settings.home.inHome)
 }
 
 /**
@@ -152,7 +151,7 @@ async function installMessagesBlock(engine: HookEngine, settings: HookSettings, 
 export function harnessRules(rules: readonly string[], platform: NodeJS.Platform = hostPlatform(),
   quote: (path: string) => string = (path) => path): string[][] {
   const paths: Record<string, string> = {
-    launcher: platform === 'win32' ? win32.join(harnessPath('bin', homedir(), 'win32'), 'harness.exe') : join(env.HARNESS_BIN_DIR, 'harness'),
+    launcher: platform === 'win32' ? win32.join(harnessPath('bin', accountHome(), 'win32'), 'harness.exe') : join(env.HARNESS_BIN_DIR, 'harness'),
     node: managedNodePath(), cli: join(env.ADAPTER_CLI_DIR, 'cli.js'),
   }
   const verbs = `[${HARNESS_AGENT_VERBS.map((verb) => JSON.stringify(verb)).join(', ')}]`

@@ -18,12 +18,12 @@
  * write, adds nothing: it is never half-read.
  */
 import { existsSync, lstatSync, mkdirSync, readFileSync } from 'node:fs'
-import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, relative } from 'node:path'
 import { env } from '../config/env.js'
 import { ENGINES } from '../engines/types.js'
 import { codeOrLength } from './log.js'
 import { atomicWriteFile } from './secureState.js'
+import { accountHome } from '../config/harnessHome.js'
 
 export const MACHINE_MCP_FILE = 'mcp-servers.json'
 /** Engines with a launch path for a machine server in this Harness, read off each binary (below). Another engine in a
@@ -137,7 +137,7 @@ function inProjects(projects: readonly string[], cwd: string | null | undefined,
 }
 
 /** The servers [engine] gets for a launch in [cwd], and the names of those it would get but has no path for here. */
-export function machineMcpFor(servers: MachineMcpServers, engine: string, cwd: string | null | undefined, home: string = homedir()):
+export function machineMcpFor(servers: MachineMcpServers, engine: string, cwd: string | null | undefined, home: string = accountHome()):
   { servers: MachineMcpServers; unsupported: string[] } {
   const chosen: MachineMcpServers = {}
   const unsupported: string[] = []

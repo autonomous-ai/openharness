@@ -3,7 +3,6 @@
  *
  * Moved verbatim out of `runForeground` (the core boundary, step 11: docs/design/2026-10-03-harnessd.md).
  */
-import { homedir } from 'node:os'
 import { isTerminalEngine, type AgentEngine } from '../../engines/types.js'
 import { engineBin, enginePathOverride } from '../../lib/engineBin.js'
 import { engineInstallRecipe } from '../../lib/engineInstall.js'
@@ -29,6 +28,7 @@ import { moveHeldLine } from '../../lib/hostMove/moveAgent.js'
 import { guardHold, legacyNativeHold } from '../../lib/restoreAgents.js'
 import type { LaunchOverridesDeps } from '../../lib/launchOverrides.js'
 import { GUEST_HARNESS_REFUSAL } from '../guestPolicy.js'
+import { accountHome } from '../../config/harnessHome.js'
 
 type LaunchHelpers = ReturnType<typeof createLaunchHelpers>
 
@@ -241,7 +241,7 @@ export function createAgentRestarter({
           terminalHint: { machineName: terminalHintMachineName() },
         })
         // Windows: the shell starts in the folder itself, which the launch enters elsewhere (lib/windows/engineStart.ts).
-        const respawned = await backend.respawn(runtime, { command, cwd: homedir(), ...windowsPaneLaunch(engine, { cwd: session.cwd }) })
+        const respawned = await backend.respawn(runtime, { command, cwd: accountHome(), ...windowsPaneLaunch(engine, { cwd: session.cwd }) })
         if (!current()) return changed
         if (respawned.state !== 'succeeded') return { ok: false, error: 'RESTART_FAILED', detail: respawned.reason }
         const refreshed = await commitRelaunchedEngine({ registry, announceSession, refreshGridAssignment },

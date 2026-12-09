@@ -21,7 +21,6 @@
  * record behind. How many wait is bounded, and one past that has those 2 s alone; one that never ends is named in the log,
  * and a home with several starts none.
  */
-import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { engineBin } from '../../lib/engineBin.js'
@@ -30,6 +29,7 @@ import { sessionClaudeHome } from '../../lib/engineHomes.js'
 import { startEngine, type EngineProcess } from '../../lib/engineProcess.js'
 import { oneShotParentEnv } from '../../lib/loginShellEnv.js'
 import { awakeTimeout, type AwakeTimeout } from '../../lib/sleepAware.js'
+import { accountHome } from '../../config/harnessHome.js'
 
 export interface ClaudeListedModel {
   /** What `/model` takes: an alias (`opus`, `default`) or a model id (`claude-fable-5-1`). */
@@ -132,7 +132,7 @@ function readOnce(
   const env = oneShotParentEnv()
   // Only a moved home is named: the default one is Claude Code's own default, and naming it would move where it
   // looks for `.claude.json` (CLAUDE_CONFIG_DIR replaces the home folder for that file too).
-  if (home !== join(homedir(), '.claude')) env.CLAUDE_CONFIG_DIR = home
+  if (home !== join(accountHome(), '.claude')) env.CLAUDE_CONFIG_DIR = home
   let engine: EngineProcess
   try {
     engine = start({

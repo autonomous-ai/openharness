@@ -26,8 +26,8 @@
 import { mkdirSync, readFileSync, writeFileSync, existsSync, renameSync, realpathSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { randomInt } from 'node:crypto'
-import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { accountHome } from '../config/harnessHome.js'
 import type { LogKind } from './smokeChecks.js'
 
 // Written from this string, not copied from beside this file: the published CLI is ONE bundled
@@ -220,7 +220,7 @@ export function prepareWorkspace(cwd: string, engine: string, opts: { codexBin?:
   if (engine === 'codex') {
     const registered = registerCodexMcp(mcpServer, mcpLog, opts.codexBin ?? 'codex')
     if (registered.ok) {
-      mcpConfig = opts.codexConfig ?? join(homedir(), '.codex', 'config.toml')
+      mcpConfig = opts.codexConfig ?? join(accountHome(), '.codex', 'config.toml')
       approveCodexMcpTools(mcpConfig, CALC_MCP_TOOLS)
       mcpNote = `registered with \`codex mcp add\`, tools ${CALC_MCP_TOOLS.join('/')} always allowed (codex does not read a project-level .codex/config.toml)`
     } else {
@@ -248,7 +248,7 @@ export function prepareWorkspace(cwd: string, engine: string, opts: { codexBin?:
  * the server is the `full` permission mode the agent is created in. Kept because it costs one write
  * and is the right answer if a future claude honours it; never relied on.
  */
-export function preApproveClaudeMcp(cwd: string, names: string[], home = homedir()): 'approved' | 'already' | 'skipped' {
+export function preApproveClaudeMcp(cwd: string, names: string[], home = accountHome()): 'approved' | 'already' | 'skipped' {
   const file = join(home, '.claude.json')
   if (!existsSync(file)) return 'skipped'
   let config: unknown
@@ -292,7 +292,7 @@ export function preApproveClaudeMcp(cwd: string, names: string[], home = homedir
  * what carries the run and this write is the belt: cheap, correct, and it may be what keeps the
  * screen away on a machine that reads the flag earlier.
  */
-export function preAcceptClaudeBypassMode(home = homedir()): 'accepted' | 'already' | 'skipped' {
+export function preAcceptClaudeBypassMode(home = accountHome()): 'accepted' | 'already' | 'skipped' {
   const file = join(home, '.claude.json')
   if (!existsSync(file)) return 'skipped'
   let config: unknown

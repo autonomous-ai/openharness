@@ -15,8 +15,8 @@
  *           name, and for code mode's `exec` the `tools.<name>(` calls inside its JavaScript
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs'
-import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { accountHome } from '../config/harnessHome.js'
 
 export interface StepUse {
   /** The engine's tools this step called, in order, consecutive repeats folded. */
@@ -27,7 +27,7 @@ export interface StepUse {
 }
 
 /** ref → what the engine used for that step. */
-export function useByRef(engine: string, cwd: string, refs: readonly string[], home = homedir()): Record<string, StepUse> {
+export function useByRef(engine: string, cwd: string, refs: readonly string[], home = accountHome()): Record<string, StepUse> {
   const out: Record<string, StepUse> = {}
   if (!refs.length) return out
   const files = engine === 'claude' ? claudeSessionFiles(cwd, home) : engine === 'codex' ? codexSessionFiles(refs, home) : []
@@ -137,7 +137,7 @@ export interface ToolResult {
  *   claude  assistant `tool_use` { id, name } → user `tool_result` { tool_use_id, is_error, content }
  *   codex   `function_call` { name, namespace, call_id } → `function_call_output` { call_id, output }
  */
-export function toolResult(engine: string, cwd: string, ref: string, tool: string, home = homedir()): ToolResult {
+export function toolResult(engine: string, cwd: string, ref: string, tool: string, home = accountHome()): ToolResult {
   const files = engine === 'claude' ? claudeSessionFiles(cwd, home) : engine === 'codex' ? codexSessionFiles([ref], home) : []
   const calls = new Set<string>()
   const outputs: string[] = []

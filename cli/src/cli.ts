@@ -25,7 +25,7 @@ import { fileURLToPath } from 'url'
 import { spawn } from 'child_process'
 import { createServer } from 'http'
 import { createInterface, emitKeypressEvents } from 'readline'
-import { homedir, hostname, release } from 'os'
+import { hostname, release } from 'os'
 import { env } from './config/env.js'
 import { VERSION } from './version.js'
 import { runCoreInForeground } from './core/main.js'
@@ -34,6 +34,7 @@ import { backendHttpBase } from './lib/backendHttpBase.js'
 import { GRID_MINT_TIMEOUT_MS, requestJson, postJson, controlPlaneAuth } from './lib/controlPlane.js'
 import { LEGACY_LOG_FILE, MACHINE_NAME_FILE, tildify, computerId, thisDeviceLabel, DAEMON_LOG_FILE, HARNESSD_STATUS_FILE, daemonPort, failForegroundStart, isAlive, readPid } from './lib/daemonState.js'
 import { onError } from './lib/commandFailure.js'
+import { LocalPathRefused, refusedPath } from './config/localPath.js'
 import { ComputerIdUnreadable } from './lib/computerIdentity.js'
 import { START_READ_MS, daemonCame, notWorkingLines, startExitCode } from './lib/startReport.js'
 import { daemonUnreachableText, sandboxed, startRefusalText } from './lib/unreachable.js'
@@ -2849,7 +2850,7 @@ async function status(): Promise<void> {
     },
   })
   // Only Linux moves ~/.harness; a move that is held or failed says what to do.
-  const moveLine = process.platform === 'linux' ? moveStatusLine(readMoveRecord(homedir(), process.env)) : null
+  const moveLine = process.platform === 'linux' ? moveStatusLine(readMoveRecord(accountHome(), process.env)) : null
   if (moveLine) console.log(`  ${moveLine}\n`)
   const unreadable = unreadableTrustLines()
   if (unreadable.length) console.log(`${unreadable.join('\n')}\n`)
@@ -2869,6 +2870,7 @@ import { settingsCommand } from './agentClient/settings.js'
 import { mcpServersCommand } from './agentClient/mcpServers.js'
 import { computerUseCommand } from './agentClient/computerUse.js'
 import { browserCommand } from './agentClient/browser.js'
+import { accountHome } from './config/harnessHome.js'
 
 // ── arg parse ──────────────────────────────────────────────────────────────────────────────────
 // `hn` is the terminal client's short name (like tmux, fzf): the same CLI, entered at `tui`. A call
@@ -3009,6 +3011,7 @@ switch (cmd) {
     // `--device-dump[=<file>]`: the daemon (this process with -f, else the detached child, which inherits
     // the environment) records every frame to/from a paired Autonomous device — see lib/autonomous-device/dump.ts.
     const dump = flags.find((f) => f === '--device-dump' || f.startsWith('--device-dump='))
+    if (dump?.startsWith('--device-dump=') && refusedPath(dump.slice('--device-dump='.length))) onError(new LocalPathRefused('--device-dump'))
     if (dump) process.env.HARNESS_DEVICE_DUMP = dump === '--device-dump' ? '1' : resolve(dump.slice('--device-dump='.length))
     startCommand(foreground, repair, flags.includes('--if-down'), flags.includes(AT_LOGON_FLAG), flags.includes('--restart'))
       .catch(foreground ? failForegroundStart : onError)
@@ -3095,7 +3098,7 @@ switch (cmd) {
     newCommand({
       argv: rest,
       cwd: process.cwd(),
-      home: homedir(),
+      home: accountHome(),
       port: daemonPort(),
       localMachineId: wantedDaemonIdentity(),
       daemonRunning: isDaemonRunning, unreachable: () => daemonUnreachableText(),
@@ -3117,7 +3120,7 @@ switch (cmd) {
       create: async (argv) => {
         const lines: string[] = []
         const code = await newCommand({
-          argv, cwd: process.cwd(), home: homedir(), port: daemonPort(), localMachineId: wantedDaemonIdentity(),
+          argv, cwd: process.cwd(), home: accountHome(), port: daemonPort(), localMachineId: wantedDaemonIdentity(),
           daemonRunning: isDaemonRunning, unreachable: () => daemonUnreachableText(), listMachines: usableMachines,
           connect: (url, headers) => new NewCommandSocket(url, { headers }),
           output: (line) => lines.push(line), error: (line) => lines.push(line),
@@ -3204,7 +3207,7 @@ switch (cmd) {
   case 'device':
     runDeviceCommand(rest, {
       dataDir: env.ADAPTER_DATA_DIR,
-      home: homedir(),
+      home: accountHome(),
       port: daemonPort(),
       platform: process.platform,
       stdin: process.stdin,
@@ -3289,10 +3292,10 @@ switch (cmd) {
   case 'logs':
     if (args[0] === 'export') {
       logsExportCommand({
-        args: rest, logsDir: env.HARNESS_LOGS_DIR, dataDir: env.ADAPTER_DATA_DIR, version: VERSION, home: homedir(),
+        args: rest, logsDir: env.HARNESS_LOGS_DIR, dataDir: env.ADAPTER_DATA_DIR, version: VERSION, home: accountHome(),
         cwd: process.cwd(), now: new Date(), machineId: readAuthSession()?.machineId,
         facts: () => collectBundleFacts({
-          self: [process.execPath, ...process.execArgv, process.argv[1]], platform: process.platform, home: homedir(),
+          self: [process.execPath, ...process.execArgv, process.argv[1]], platform: process.platform, home: accountHome(),
           env: process.env, nodeVersion: process.version, osRelease: release(), exists: existsSync, run: runCommand,
         }),
         out: (line) => console.log(line),

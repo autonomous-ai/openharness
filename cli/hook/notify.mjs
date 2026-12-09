@@ -95,6 +95,30 @@ function argPort() {
   return parseInt(process.env.AGENT_ADAPTER_PORT || '18473', 10)
 }
 
+/**
+ * On Windows, a path that names another computer or a device (two separators first: `\\host\share`, `\\?\…`,
+ * `\\.\…`, or `\??\`), or a drive with no separator after it (`C:data`, found from a current folder per drive):
+ * src/config/localPath.ts refusedPath, which every Harness process applies (#5070). The hook is a file of its own, so
+ * it carries a copy; localPath.hook.spec.ts runs it on the same vectors.
+ */
+function refusedPath(value, platform = process.platform) {
+  if (platform !== 'win32' || typeof value !== 'string') return false
+  const path = value.trimStart()
+  return /^[\\/][\\/]/.test(path) || /^[\\/]\?\?[\\/]/.test(path) || /^[A-Za-z]:(?![\\/])/.test(path)
+}
+
+/** The flags and settings the hook reads as folders or programs. One off this computer and the hook does nothing, as
+ *  for a payload it cannot read: it never opens it. A program named bare is looked up on PATH, below. */
+const PATH_FLAGS = ['--data-dir', '--claude-projects-dir', '--codex-home', '--grok-home', '--cursor-home', '--hermes-home',
+  '--commandcode-home', '--devin-home', '--copilot-home', '--agy-home']
+const PATH_SETTINGS = ['ADAPTER_DATA_DIR', 'ADAPTER_RUNTIME_DIR', 'HARNESS_HOOK_ROUTES_DIR', 'HARNESS_PTY_BIN', 'CLAUDE_PROJECTS_DIR',
+  'CODEX_HOME', 'GROK_HOME', 'CURSOR_DATA_DIR', 'CURSOR_HOME', 'HERMES_HOME', 'COMMANDCODE_HOME', 'DEVIN_HOME', 'COPILOT_HOME',
+  'AGY_HOME', 'CLAUDE_PATH', 'CODEX_PATH', 'CURSOR_PATH', 'HERMES_PATH', 'COMMANDCODE_PATH', 'DEVIN_PATH', 'MUSE_PATH',
+  'GROK_PATH', 'AGY_PATH', 'COPILOT_PATH']
+function offComputer() {
+  return PATH_FLAGS.some((flag) => refusedPath(argValue(flag, ''))) || PATH_SETTINGS.some((name) => refusedPath(process.env[name]?.trim()))
+}
+
 function argValue(name, fallback) {
   const i = process.argv.indexOf(name)
   if (i !== -1 && process.argv[i + 1]) return process.argv[i + 1]
@@ -1488,7 +1512,10 @@ function commandIdentity(command) {
     try { accessSync(command, constants.X_OK) } catch { return null }
     return executableIdentity(command)
   }
-  for (const dir of String(process.env.PATH || '').split(delimiter).filter(Boolean)) {
+  // On Windows a drive's full path only, as src/config/localPath.ts pathEntries: a share's is another computer, and
+  // any other entry is found from the folder the hook runs in.
+  const entries = String(process.env.PATH || '').split(delimiter).filter(Boolean)
+  for (const dir of process.platform === 'win32' ? entries.filter((entry) => /^[A-Za-z]:[\\/]/.test(entry)) : entries) {
     const path = join(dir, command)
     try { accessSync(path, constants.X_OK) } catch { continue }
     const identity = executableIdentity(path)
@@ -2643,6 +2670,7 @@ async function fallbackSessionEnd(sessionId, reason, engine, tmuxPane) {
 }
 
 async function main() {
+  if (offComputer()) return
   let port = argPort()
   const engine = argEngine()
   const raw = await readStdin()

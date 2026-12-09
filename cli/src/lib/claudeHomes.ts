@@ -13,10 +13,9 @@
 
 import { createHash } from 'crypto'
 import { readdirSync, realpathSync, statSync } from 'fs'
-import { homedir } from 'os'
 import { basename, join, resolve, sep } from 'path'
 import { env } from '../config/env.js'
-import { harnessPath } from '../config/harnessHome.js'
+import { harnessPath, accountHome } from '../config/harnessHome.js'
 import { homeIsAbsolute } from '../engines/kit/homeAdoption.js'
 import { hardenPrivateStateFileIfPresent, jsonArray, readState, requireState } from './secureState.js'
 
@@ -133,7 +132,7 @@ export function listClaudeProfiles(
   observedPaths: readonly string[] = [],
   options: { home?: string; environment?: NodeJS.ProcessEnv; machineId: string },
 ): ClaudeProfile[] {
-  const home = options.home ?? homedir()
+  const home = options.home ?? accountHome()
   const linkedPaths = readLinkedPaths()
   const candidates = new Set<string>([...linkedPaths, ...observedPaths, ...discover(home, options.environment ?? process.env)])
   const defaultPath = resolveFolder(home)
@@ -159,7 +158,7 @@ export function listClaudeProfiles(
 export function claudeHomeListed(
   claudeHome: string, machineId: string, options: { home?: string; environment?: NodeJS.ProcessEnv } = {},
 ): boolean {
-  const own = harnessPath('claude-profiles', options.home ?? homedir()) + sep
+  const own = harnessPath('claude-profiles', options.home ?? accountHome()) + sep
   if (resolve(claudeHome) === claudeHome && claudeHome.startsWith(own)) return true
   return listClaudeProfiles([], { ...options, machineId }).some((p) => !p.default && p.path === claudeHome)
 }

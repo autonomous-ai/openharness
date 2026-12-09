@@ -20,9 +20,8 @@ import type { IncomingMessage } from 'node:http'
 import type { Socket } from 'node:net'
 import type { Duplex } from 'node:stream'
 import { chmodSync, linkSync, lstatSync, mkdirSync, renameSync, unlinkSync, type BigIntStats } from 'node:fs'
-import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join } from 'node:path'
-import { harnessPath } from '../config/harnessHome.js'
+import { harnessPath, accountHome } from '../config/harnessHome.js'
 import { configuredPortOf, readDaemonRecord } from './daemonRecord.js'
 import { daemonPipe, type LocalDaemonOptions } from './windows/daemonPipe.js'
 import { checkPipeAuth, newPipePath, NonceWindow, PIPE_AUTH_HEADER, PIPE_PROOF_HEADER, pipeIdOf, pipeProofValue } from './windows/pipeAuth.js'
@@ -76,13 +75,13 @@ export function runtimeShortRoot(environment: NodeJS.ProcessEnv = process.env): 
 /** Where a folder too long to hold a socket keeps its sockets: on Linux in the account's runtime folder when it has one, else under the
  *  home folder, as /tmp is shared and TMPDIR differs between launchd and a shell, so clients would disagree. The same rule is in
  *  cli/hook/notify.mjs, store/tools/local-daemon.mjs and Desktop's local_daemon_transport.dart. */
-export function shortSocketFolder(folder: string, home: string = homedir(), platform: NodeJS.Platform = process.platform): string {
+export function shortSocketFolder(folder: string, home: string = accountHome(), platform: NodeJS.Platform = process.platform): string {
   const root = (platform === 'linux' ? runtimeShortRoot() : null) ?? harnessPath('s', home, platform)
   return join(root, createHash('sha256').update(folder).digest('hex').slice(0, 16))
 }
 
 /** `name` in [folder], or in its short folder when that path is too long for a socket; null when even that is, the one case left on TCP. */
-export function socketPathIn(folder: string, name: string, home: string = homedir(), platform: NodeJS.Platform = process.platform): string | null {
+export function socketPathIn(folder: string, name: string, home: string = accountHome(), platform: NodeJS.Platform = process.platform): string | null {
   const beside = join(folder, name)
   if (Buffer.byteLength(beside) <= MAX_SOCKET_PATH_BYTES) return beside
   const short = join(shortSocketFolder(folder, home, platform), name)
@@ -92,7 +91,7 @@ export function socketPathIn(folder: string, name: string, home: string = homedi
 /** The daemon's Unix socket for `port` in this data directory, or null where there is none: Windows, or a home too long as well. */
 export function unixSocketPath(dataDir: string, port: number, platform: NodeJS.Platform = process.platform): string | null {
   if (platform === 'win32') return null
-  return socketPathIn(dataDir, localSocketName(port), homedir(), platform)
+  return socketPathIn(dataDir, localSocketName(port), accountHome(), platform)
 }
 
 /**

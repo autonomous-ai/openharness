@@ -3,6 +3,7 @@ import { join, relative, resolve, sep } from 'node:path'
 import { buildLogBundle, bundleFileName } from './logBundle.js'
 import type { BundleFacts } from './logBundleFacts.js'
 import { redactSecretsInText } from './redactSecrets.js'
+import { pathFlag } from '../config/localPath.js'
 
 export interface LogsExportDeps {
   /** What followed `harness logs`: `export`, `--to <dir>`, `--days <n>`, `--json`. */
@@ -35,7 +36,7 @@ export async function logsExportCommand(deps: LogsExportDeps): Promise<void> {
   const days = Math.max(1, Number(flagValue('--days') ?? 7) || 7)
   const desktop = join(deps.home, 'Desktop')
   // Resolved, so a relative --to still answers an absolute path: the apps reveal the file by it.
-  const to = resolve(deps.cwd, flagValue('--to') ?? (existsSync(desktop) ? desktop : deps.cwd))
+  const to = resolve(deps.cwd, pathFlag('--to', flagValue('--to') ?? (existsSync(desktop) ? desktop : deps.cwd)))
   const facts = await deps.facts()
   const { zip, included } = buildLogBundle({
     logsDir: deps.logsDir, dataDir: deps.dataDir, days, now: deps.now, version: deps.version,

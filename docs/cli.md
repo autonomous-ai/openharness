@@ -64,7 +64,8 @@ path is ignored. Which folders a Linux process uses:
 | state | `logs`, `runtime` (managed Node, tmux, PTY host), `hook-routes`, `s` (short socket folders), `run`, `shell-requests`, `pty`, `uninstalling`, `flasher`, `monitor` |
 
 Every `~/.harness/<entry>` in these docs is in the root this table names. An override such as `ADAPTER_DATA_DIR`
-still wins.
+still wins. On Windows, Harness's path settings and flags take folders on this computer only, and `~` is the account's
+profile.
 
 An existing `~/.harness` moves to the two roots the next time Harness starts (`harness start`, its `-f` and
 `--if-down` forms, or systemd's start). The move waits while an update awaits its verdict, another start is moving,

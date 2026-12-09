@@ -6,6 +6,7 @@
  */
 import { accessSync, constants } from 'node:fs'
 import { delimiter, join } from 'node:path'
+import { pathEntries } from '../config/localPath.js'
 
 export function binaryOnPath(command: string, env: NodeJS.ProcessEnv = process.env, accept: (path: string) => boolean = () => true): boolean {
   return resolveBinaryOnPath(command, env, accept) !== null
@@ -19,7 +20,7 @@ export function resolveBinaryOnPath(command: string, env: NodeJS.ProcessEnv = pr
   const extensions = process.platform === 'win32' ? ['.exe', '.cmd', '.bat', ''] : ['']
   const candidates = command.includes('/') || command.includes('\\')
     ? [command]
-    : (env.PATH ?? '').split(delimiter).filter(Boolean).map((dir) => join(dir, command))
+    : pathEntries(env.PATH).map((dir) => join(dir, command))
   for (const candidate of candidates) {
     for (const extension of extensions) {
       try {
@@ -40,7 +41,7 @@ export function windowsLaunchCandidates(command: string, environment: NodeJS.Pro
   const stem = command.replace(/\.ps1$/i, '')
   const candidates = stem.includes('/') || stem.includes('\\')
     ? [stem]
-    : (environment.PATH ?? environment.Path ?? '').split(';').filter(Boolean).map((dir) => join(dir, stem))
+    : pathEntries(environment.PATH ?? environment.Path, 'win32').map((dir) => join(dir, stem))
   return candidates.flatMap(candidate => WINDOWS_LAUNCH_EXTENSIONS.map(extension => candidate + extension))
 }
 

@@ -1,12 +1,11 @@
 /** Private, bounded replies to a shell helper. Never type protocol data into stdin. */
 import { constants, closeSync, fstatSync, lstatSync, openSync, renameSync, writeFileSync, writeSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
-import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { harnessPath } from '../config/harnessHome.js'
+import { harnessPath, accountHome } from '../config/harnessHome.js'
 import { removeQuietly } from './removePath.js'
 
-export function shellContextReply(payload: Record<string, unknown>, home = homedir()): boolean {
+export function shellContextReply(payload: Record<string, unknown>, home = accountHome()): boolean {
   const { context, id, code, text } = payload
   if (typeof context !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(context)
       || typeof id !== 'string' || !/^[a-zA-Z0-9-]{1,80}$/.test(id)

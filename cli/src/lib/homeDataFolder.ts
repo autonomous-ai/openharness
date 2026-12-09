@@ -1,7 +1,7 @@
 import { existsSync, realpathSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { homePath } from '../config/envFields.js'
-import { harnessRoots, legacyHarnessHome } from '../config/harnessHome.js'
+import { harnessRoots, legacyHarnessHome, accountHome } from '../config/harnessHome.js'
 
 /** `path` with symlinks resolved as far as it exists; the part that does not exist yet is kept as written. */
 function realOrResolved(path: string): string {
@@ -33,7 +33,7 @@ export function inheritedAccountDataFolder(
   accountHome: string,
   platform: NodeJS.Platform = process.platform,
 ): boolean {
-  if (platform === 'win32') return false // homedir() follows USERPROFILE there, not HOME
+  if (platform === 'win32') return false // accountHome() follows USERPROFILE there, not HOME
   const home = environ.HOME?.trim()
   const dataDir = environ.ADAPTER_DATA_DIR?.trim()
   if (!home || !dataDir || !accountHome) return false

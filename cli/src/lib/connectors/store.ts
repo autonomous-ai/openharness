@@ -7,11 +7,10 @@
  * `harness reset` must not sign a person out of their services. No zod: the edge host loads this.
  */
 import { closeSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync, constants, existsSync, chmodSync } from 'node:fs'
-import { homedir } from 'node:os'
 import { join, type PlatformPath } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { homePath } from '../../config/envFields.js'
-import { harnessPath } from '../../config/harnessHome.js'
+import { harnessPath, accountHome } from '../../config/harnessHome.js'
 import { removeQuietly } from '../removePath.js'
 import { cleanRestEntry, transport, type RestEntry, type Transport } from './rest.js'
 
@@ -64,13 +63,13 @@ export interface Client {
 
 /** By [p] and [platform], the host's unless given: forbiddenDirs builds another platform's paths with them. */
 export function connectorsDir(env: NodeJS.ProcessEnv = process.env, p?: PlatformPath, platform?: NodeJS.Platform): string {
-  const home = env.HOME || homedir()
+  const home = env.HOME || accountHome()
   return homePath(env.HARNESS_CONNECTIONS_DIR ?? '', home, p) || harnessPath('connections', home, platform)
 }
 
 /** Harness OS 0.1.2 kept them here, before the CLI did; read once, then the CLI's copy is the one. */
 function legacyDir(env: NodeJS.ProcessEnv): string {
-  return join(env.XDG_DATA_HOME || join(env.HOME || homedir(), '.local', 'share'), 'harness-os', 'connections')
+  return join(env.XDG_DATA_HOME || join(env.HOME || accountHome(), '.local', 'share'), 'harness-os', 'connections')
 }
 
 export function validateCode(code: unknown): string {

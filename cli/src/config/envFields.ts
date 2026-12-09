@@ -8,9 +8,10 @@
  * empty one is kept), and a value that cannot be what its variable must be is an issue, reported with
  * every other before the process exits.
  */
-import { homedir } from 'node:os'
 import * as platformPath from 'node:path'
+import { LocalPathRefused, refusedPath } from './localPath.js'
 import type { PlatformPath } from 'node:path'
+import { accountHome } from './harnessHome.js'
 
 /** Why a variable's value cannot be used; collected per variable, as zod's `fieldErrors` were. */
 export class EnvIssue extends Error {}
@@ -58,11 +59,13 @@ export const url = (accept: (url: URL) => boolean): EnvField<string | undefined>
 /** An absolute value exactly as written: the daemon's socket folder is a hash of the data folder's text
  *  (lib/localSocket.ts), and Desktop and the Store's clients keep it as given. Any other is resolved against the home
  *  (the folder enterHome enters), never the current folder or drive: a relative one is under the home, and on Windows a
- *  root-relative one (`\data`) or a drive-relative one (`C:data`) is on the home's drive. '' stays ''. Read by [p], the
+ *  root-relative one (`\data`) is on the home's drive. On Windows a value off this computer or drive-relative
+ *  (`C:data`) is refused (./localPath.ts): settings are checked by name at the start, so this only backs that up. '' stays ''. Read by [p], the
  *  path module of a caller that builds another platform's paths: by the host's own, forbiddenDirs' posix '/tmp/c' was
  *  'C:\tmp\c' on both Windows runners (windows.yml run 44827687986). */
-export function homePath(value: string, home: string = homedir(), p: PlatformPath = platformPath): string {
+export function homePath(value: string, home: string = accountHome(), p: PlatformPath = platformPath): string {
   if (!value) return value
+  if (p.sep === '\\' && refusedPath(value, 'win32')) throw new LocalPathRefused('A Harness path setting')
   return p.isAbsolute(value) && !(p.sep === '\\' && /^[\\/](?![\\/])/.test(value)) ? value : p.resolve(home, value)
 }
 
@@ -70,10 +73,14 @@ export function homePath(value: string, home: string = homedir(), p: PlatformPat
  *  else homePath(raw). */
 export const homeRelative = (fallback: string): EnvField<string> => (raw) => raw ? homePath(raw) : fallback
 
-/** HARNESS_ENV_FILE, else DOTENV_CONFIG_PATH, trimmed, through homePath; null when neither is set. */
-export function envFilePath(env: NodeJS.ProcessEnv, home?: string): string | null {
-  const file = env.HARNESS_ENV_FILE?.trim() || env.DOTENV_CONFIG_PATH?.trim()
-  return file ? homePath(file, home) : null
+/** HARNESS_ENV_FILE, else DOTENV_CONFIG_PATH, trimmed, through homePath; null when neither is set. A value Windows
+ *  would take off this computer is refused by its name (./localPath.ts). */
+export function envFilePath(env: NodeJS.ProcessEnv, home?: string, platform: NodeJS.Platform = process.platform): string | null {
+  const name = env.HARNESS_ENV_FILE?.trim() ? 'HARNESS_ENV_FILE' : 'DOTENV_CONFIG_PATH'
+  const file = env[name]?.trim()
+  if (!file) return null
+  if (refusedPath(file, platform)) throw new LocalPathRefused(name)
+  return homePath(file, home)
 }
 
 export type EnvOf<F extends Record<string, EnvField<unknown>>> = { [K in keyof F]: ReturnType<F[K]> }

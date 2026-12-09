@@ -23,7 +23,7 @@ describe('inbox.mjs, built beside cli.js', () => {
   const homes: string[] = []
   beforeAll(() => {
     scratch = mkdtempSync(join(tmpdir(), 'inbox-entry-'))
-    execFileSync(process.execPath, ['build-bundle.mjs'], {
+    execFileSync(process.execPath, ['build-bundle.mjs', '--test-home'], {
       cwd: CLI_ROOT, env: { ...process.env, BUNDLE_OUT_DIR: join(scratch, 'build'), ADAPTER_VERSION: VERSION }, stdio: 'pipe',
     })
     inbox = join(scratch, 'build', 'inbox.mjs')

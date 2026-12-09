@@ -1,13 +1,13 @@
 import { execFile } from 'node:child_process'
 import { open, opendir, realpath, stat } from 'node:fs/promises'
 import { constants } from 'node:fs'
-import { homedir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import { promisify } from 'node:util'
 import { checkFolder, checkFolderAgain } from './folderCheck.js'
 import { insideGitCheckout } from './gitProject.js'
 import { gitPath } from './gitOnPath.js'
 import { withinRoots } from './pathContainment.js'
+import { accountHome } from '../config/harnessHome.js'
 
 const exec = promisify(execFile)
 
@@ -20,7 +20,7 @@ export async function projectPreview(path: string, knownRoots: string[] = []) {
   if (await checkFolderAgain(path) === 'not-answering') return { error: 'UNREADABLE' }
   try {
     const target = await realpath(path)
-    if (!(await withinRoots(target, [homedir(), ...knownRoots], checkFolder))) return { error: 'FORBIDDEN' }
+    if (!(await withinRoots(target, [accountHome(), ...knownRoots], checkFolder))) return { error: 'FORBIDDEN' }
     if (!(await stat(target)).isDirectory()) return { error: 'NOT_FOUND' }
     const files: string[] = []
     let readme: string | undefined

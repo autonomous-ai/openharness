@@ -18,11 +18,11 @@
  */
 import { randomUUID } from 'node:crypto'
 import type { Socket } from 'node:net'
-import { homedir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import { HERDR_KIND } from './herdrClient.js'
 import { CONTROL, MAX_TEXT, RUN_TIMEOUT_MS } from './orca.js'
 import { connectLines, socketStampOf, type SocketFault } from './unixSocket.js'
+import { accountHome } from '../../config/harnessHome.js'
 
 /** hc's address of a terminal of this machine, `t7`, `t1b`: never another machine's `vps/t7`. */
 export const HC_TERMINAL = /^t[0-9][0-9a-z]{0,15}$/
@@ -62,7 +62,7 @@ export function hcSocketPath(vars: NodeJS.ProcessEnv, home: string): string {
 }
 
 export function hcClientDeps(): HcClientDeps {
-  const home = homedir()
+  const home = accountHome()
   return { socketPath: hcSocketPath(process.env, home), home, uid: process.getuid?.() ?? -1, platform: process.platform }
 }
 

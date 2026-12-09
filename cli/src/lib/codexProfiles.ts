@@ -10,12 +10,12 @@
  */
 
 import { lstatSync, realpathSync, statSync } from 'fs'
-import { homedir } from 'os'
 import { join, resolve, sep } from 'path'
 import { env } from '../config/env.js'
 import { homeIsAbsolute } from '../engines/kit/homeAdoption.js'
 import { discoverCodexProfiles } from './codexProfileDiscovery.js'
 import { atomicWriteJson, hardenPrivateStateFileIfPresent, jsonArray, probeState, readState, requireState, secureStateDirectory } from './secureState.js'
+import { accountHome } from '../config/harnessHome.js'
 
 export interface CodexProfile {
   path: string
@@ -179,7 +179,7 @@ export function linkCodexProfile(path: string): CodexProfile | CodexProfileError
 }
 
 /** The Codex account that needs no CODEX_HOME: an inherited CODEX_HOME, or ~/.codex. */
-export function defaultCodexHome(home: string = homedir(), environment: Record<string, string | undefined> = process.env): string {
+export function defaultCodexHome(home: string = accountHome(), environment: Record<string, string | undefined> = process.env): string {
   const folder = environment.CODEX_HOME || join(home, '.codex')
   try { return realpathSync(folder) } catch { return folder }
 }
@@ -202,7 +202,7 @@ export function listCodexProfiles(
   observedPaths: readonly string[] = [],
   /** Injectable for tests only; production always discovers this machine's own home/environment. */
   discoveryOptions: { home: string; environment: Record<string, string> } = {
-    home: homedir(),
+    home: accountHome(),
     environment: processEnvironment(),
   },
 ): CodexProfile[] {

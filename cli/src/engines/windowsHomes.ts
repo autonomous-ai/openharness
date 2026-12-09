@@ -1,10 +1,11 @@
 /**
  * Where each engine Harness reaches on Windows keeps the folder its hooks or plugin go in, relative to the profile
- * (`%USERPROFILE%`, what os.homedir() returns there), as measured on the Windows VM. env.ts's defaults already name each one:
+ * (`%USERPROFILE%`, what os.accountHome() returns there), as measured on the Windows VM. env.ts's defaults already name each one:
  * these engines read their homes from the profile on Windows as on a Mac, none from %APPDATA%. A new entry, or an
  * engine release that moves its home, is measured on the VM first (Task B4.15's check), then written here.
  */
 import type { Env } from '../config/env.js'
+import { accountHome } from '../config/harnessHome.js'
 
 export interface WindowsEngineHome {
   /** The daemon setting that names it (config/env.ts). */

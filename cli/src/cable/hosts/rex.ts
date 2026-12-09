@@ -15,7 +15,6 @@
  * Rex app runs.
  */
 import { statSync, type Stats } from 'node:fs'
-import { homedir } from 'node:os'
 import { delimiter, isAbsolute, join } from 'node:path'
 import { binaryFinder } from '../../lib/binaryFinder.js'
 import { INJECT_PASTE_DELAY_BASE_MS, INJECT_PASTE_DELAY_MAX_MS } from '../../lib/submitTiming.js'
@@ -24,6 +23,8 @@ import { type HostAdapter, type Pane, type Place, stillThere } from './adapter.j
 import { APP_BUNDLES } from './hostDetect.js'
 import { CONTROL, MAX_TEXT, RUN_TIMEOUT_MS, type OrcaDeps } from './orca.js'
 import type { PaneSwitch } from './types.js'
+import { pathEntries } from '../../config/localPath.js'
+import { accountHome } from '../../config/harnessHome.js'
 
 /** A Rex id's uuid, as `rex … --json` prints it (lower-case, RECORDED_REX). */
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
@@ -61,7 +62,7 @@ export interface RexFinderDeps {
 
 const defaultFinderDeps = (): RexFinderDeps => ({
   env: process.env,
-  home: homedir(),
+  home: accountHome(),
   platform: process.platform,
   uid: process.getuid?.() ?? -1,
   stat: (path) => { try { return statSync(path) } catch { return undefined } },
@@ -75,7 +76,7 @@ function rexBinary(deps: RexFinderDeps): string | undefined {
     return !!st && st.isFile() && (st.mode & 0o111) !== 0 && st.uid === deps.uid
   }
   // Only a PATH entry of the Rex Server app's (a Rex terminal's REX_BIN_DIR): a bare `rex` elsewhere is another program.
-  const onPath = (deps.env.PATH ?? '').split(delimiter).filter(Boolean).map((dir) => join(dir, 'rex'))
+  const onPath = pathEntries(deps.env.PATH).map((dir) => join(dir, 'rex'))
     .find((path) => path.endsWith(REX_APP_TAIL) && own(path))
   if (onPath) return onPath
   const fixed = join(deps.home, REX_BIN)

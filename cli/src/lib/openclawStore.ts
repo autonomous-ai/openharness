@@ -15,13 +15,13 @@
  * (`agents.entries.<id>.agentDir`). The config is read, never written.
  */
 import { access, readFile } from 'node:fs/promises'
-import { homedir } from 'node:os'
 import { isAbsolute, join, posix, win32 } from 'node:path'
 import { env } from '../config/env.js'
 import { OPENCLAW_KEY, openclawAgentDb } from '../engines/openclaw/contract.js'
 import { errorKind } from './log.js'
 import { nativeOpenFiles } from './nativeConversation.js'
 import { sqliteReadAll } from './sqliteRead.js'
+import { accountHome } from '../config/harnessHome.js'
 
 /** A TUI keeps its state folder for its whole life; a pid read again after this long may be another process. */
 const CACHE_MS = 60_000
@@ -70,7 +70,7 @@ async function configuredAgentDir(stateDir: string, agentId: string): Promise<st
     const config = JSON.parse(text) as { agents?: { entries?: Record<string, { agentDir?: unknown }> } }
     const dir = config.agents?.entries?.[agentId]?.agentDir
     if (typeof dir !== 'string' || !dir.trim()) return null
-    const expanded = dir.startsWith('~/') ? join(homedir(), dir.slice(2)) : dir
+    const expanded = dir.startsWith('~/') ? join(accountHome(), dir.slice(2)) : dir
     return isAbsolute(expanded) ? expanded : join(stateDir, expanded)
   } catch (error) {
     once(`[openclaw] the agent folder's config is unreadable · ${errorKind(error)} · using the default agent folder`)

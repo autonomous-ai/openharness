@@ -1,7 +1,6 @@
 /** Eager preparation shared by every way core starts a native engine. */
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { homedir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import { engineName } from '../lib/agentNames.js'
 import { failureReason } from '../lib/failureReason.js'
@@ -23,6 +22,7 @@ import { parseMajor, type NativeExecutableSnapshot } from './kit/nativeVersion.j
 import { OPENCLAW_LAUNCH, OPENCLAW_RUNTIME_PROBE, openclawRuntimeState } from './openclaw/contract.js'
 import { OPENCODE_VERSION } from './opencode/contract.js'
 import { type AgentEngine, isTerminalEngine } from './types.js'
+import { accountHome } from '../config/harnessHome.js'
 
 export interface NativeLaunchSource extends PermissionLaunchChoice {
   codexHome?: string | null
@@ -184,7 +184,7 @@ export async function inspectNativeLaunch(engine: AgentEngine, source: NativeLau
   // Only the variables this engine's homes come from count: another engine's setting is no reason to refuse this one.
   for (const [key, path] of Object.entries(selected)) {
     if (path && SHARED_LOCATIONS.has(key) || (path && (ENGINE_LOCATIONS[engine] ?? []).includes(key))) {
-      if (homeIsNetworkOrDevice(path)) return { ...waiting(networkHomeSentence(key, homedir())), refusal: 'ENGINE_LAUNCH_REFUSED' }
+      if (homeIsNetworkOrDevice(path)) return { ...waiting(networkHomeSentence(key, accountHome())), refusal: 'ENGINE_LAUNCH_REFUSED' }
     }
   }
   // Empty location variables use their native default. Relative locations cannot

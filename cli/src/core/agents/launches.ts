@@ -9,7 +9,6 @@
  * receipts the socket used to hold.
  */
 import { readdir, rmdir, stat } from 'node:fs/promises'
-import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, sep } from 'node:path'
 import type { BackendSocket } from '../../backendSocket.js'
 import { WORKSPACES_OFF, type Asker, type WorkspacesPort } from '../api.js'
@@ -41,6 +40,7 @@ import { buildHarnessSessionLabel } from '../../lib/harnessSessionLabel.js'
 import type { LaunchAuthority, LaunchPreparation } from '../../lib/launchPreparation.js'
 import { createPendingLaunches, type PreparedCreation } from './pendingLaunches.js'
 import type { GuestCreate } from './guestCreate.js'
+import { accountHome } from '../../config/harnessHome.js'
 
 /** Creates an agent (core/agents/create.ts). The orchestrator creates through the same one. */
 export type CreateAgent = NonNullable<BackendSocket['onCreateAgent']>
@@ -546,7 +546,7 @@ export function createLaunchRequests({ receipts, createAgent, prepareCreate, pre
     }
     const input: Parameters<CreateAgent>[0] = {
       engine,
-      cwd: typeof cwd === 'string' ? cwd : terminal ? homedir() : '',
+      cwd: typeof cwd === 'string' ? cwd : terminal ? accountHome() : '',
       // On unless a client says otherwise: a harness works without stopping to ask for each command.
       bypassPermission: permissionMode ? permissionModeApproves(permissionMode) : payload.bypassPermission !== false,
       permissionMode,

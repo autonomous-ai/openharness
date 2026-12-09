@@ -7,9 +7,9 @@
  * else's desktop. Every command runs with no shell, each value one argument, and none of them throws here.
  */
 import { lstatSync, readdirSync, statSync } from 'node:fs'
-import { homedir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import { RUN_TIMEOUT_MS, type OrcaDeps } from './orca.js'
+import { accountHome } from '../../config/harnessHome.js'
 
 export type LinuxDesktop =
   | { kind: 'sway'; socket: string }
@@ -184,7 +184,7 @@ export function linuxDesktopDeps(apps: Pick<OrcaDeps, 'run' | 'onPath'>): LinuxD
     env: { SWAYSOCK, HYPRLAND_INSTANCE_SIGNATURE, XDG_RUNTIME_DIR, WAYLAND_DISPLAY, DBUS_SESSION_BUS_ADDRESS, DISPLAY, XAUTHORITY },
     // No uid off POSIX: no socket is then this account's.
     uid: process.getuid?.() ?? -1,
-    home: homedir(),
+    home: accountHome(),
     list: (dir) => {
       try {
         return readdirSync(dir)

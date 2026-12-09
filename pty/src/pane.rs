@@ -301,12 +301,10 @@ pub struct Pane {
     sink: Sender<(String, PaneEvent)>,
 }
 
-/// The user's home directory, when the environment names one that exists.
+/// The user's home directory, when there is one that exists: on Windows the account's profile, never USERPROFILE
+/// (`harness_home::home`, #5070); `HOME` elsewhere.
 fn user_home() -> Option<PathBuf> {
-    let var = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
-    std::env::var_os(var)
-        .map(PathBuf::from)
-        .filter(|dir| dir.is_dir())
+    crate::harness_home::home(|key| std::env::var_os(key)).filter(|dir| dir.is_dir())
 }
 
 /// A seed as the terminal should read it: capture/history lines end in a bare `\n`, which does not return

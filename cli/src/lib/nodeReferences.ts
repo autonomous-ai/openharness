@@ -17,6 +17,7 @@ import { PlatformService, defaultPlatformDeps, platformFor } from '../harnessd/p
 import { DAEMON_LOG_FILE } from './daemonState.js'
 import { ensureLauncher } from './launchers.js'
 import { codeOrLength } from './log.js'
+import { accountHome } from '../config/harnessHome.js'
 
 /** Which reference was rewritten. */
 export interface NodeReferences { launcher: boolean; service: boolean }
@@ -26,7 +27,7 @@ export interface ServiceReference { service: PlatformService | null; logFile: st
 
 function thisComputer(): ServiceReference {
   const platform = platformFor(process.platform)
-  return { service: platform ? new PlatformService(platform, defaultPlatformDeps({ dataDir: env.ADAPTER_DATA_DIR })) : null, logFile: DAEMON_LOG_FILE }
+  return { service: platform ? new PlatformService(platform, defaultPlatformDeps({ dataDir: env.ADAPTER_DATA_DIR, home: accountHome() })) : null, logFile: DAEMON_LOG_FILE }
 }
 
 /**

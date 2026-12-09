@@ -9,12 +9,12 @@
  *   is asked for the first time Codex uses it, so "installed" is all this computer can know.
  */
 import { statSync } from 'node:fs'
-import { homedir } from 'node:os'
 import { resolveBinaryOnPath } from '../binaryOnPath.js'
 import { engineRunner, notOver } from '../engineCommand.js'
 import { loginShellEnvironment } from '../loginShellEnv.js'
 import { errorKind } from '../log.js'
 import { ConnectorError } from './store.js'
+import { accountHome } from '../../config/harnessHome.js'
 
 export type Via = 'claude' | 'codex'
 
@@ -140,7 +140,7 @@ export function engineBinary(name: Via, env: NodeJS.ProcessEnv = process.env): s
 // From the home folder: `claude mcp list` also checks the servers of the folder it runs in.
 const run: Run = async (bin, args, timeoutMs, engine) => {
   const env = { ...process.env, ...loginShellEnvironment(), NO_COLOR: '1' }
-  const answer = await engineRunner({ engine, bin, env, cwd: homedir(), maxBytes: 4 << 20, log: console.warn })(args, timeoutMs)
+  const answer = await engineRunner({ engine, bin, env, cwd: accountHome(), maxBytes: 4 << 20, log: console.warn })(args, timeoutMs)
   const held = notOver(engine, answer)
   // The code is the reason as errorKind logs it.
   if (held) throw Object.assign(new ConnectorError(held.line), { code: held.reason.toUpperCase().replaceAll(' ', '_') })

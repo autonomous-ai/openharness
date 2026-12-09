@@ -8,11 +8,12 @@
  * beside a working `gh` in every terminal (2026-10-17). So gh is looked for where its installers put it, and then
  * both in the PATH the person's login shell gives.
  */
-import { homedir } from 'node:os'
 import { delimiter, isAbsolute, join, win32 } from 'node:path'
 import { resolveBinaryOnPath } from './binaryOnPath.js'
 import { warmLoginShellEnvironment } from './loginShellEnv.js'
-import { fileExists, fixedFolder, gitForWindowsRoots, pathFolders, programFilesRoots, scoopRoots } from './windows/gitBash.js'
+import { fileExists, fixedFolder, gitForWindowsRoots, programFilesRoots, scoopRoots } from './windows/gitBash.js'
+import { pathEntries } from '../config/localPath.js'
+import { accountHome } from '../config/harnessHome.js'
 
 export type Program = 'git' | 'gh'
 
@@ -41,7 +42,7 @@ export function findGit(search: ProgramSearch = {}): Promise<string | null> {
 export function findGh(search: ProgramSearch = {}): Promise<string | null> {
   return findProgram('gh', search, (env, platform) => platform !== 'win32'
     // Homebrew on Apple silicon and on Intel, Linuxbrew, and a user install.
-    ? ['/opt/homebrew/bin', '/usr/local/bin', '/home/linuxbrew/.linuxbrew/bin', join(env.HOME || homedir(), '.local', 'bin')]
+    ? ['/opt/homebrew/bin', '/usr/local/bin', '/home/linuxbrew/.linuxbrew/bin', join(env.HOME || accountHome(), '.local', 'bin')]
     : [...programFilesRoots(env).map((root) => win32.join(root, 'GitHub CLI')), ...scoopRoots(env).map((root) => win32.join(root, 'shims'))])
 }
 
@@ -56,7 +57,7 @@ async function findProgram(name: Program, search: ProgramSearch,
       ?? resolveBinaryOnPath(name, { PATH: installFolders(env, platform).join(delimiter) }, isAbsolute) ?? await loginShell()
   }
   // The .exe alone: a .cmd runs only through cmd.exe.
-  const folders = [...pathFolders(env.PATH), ...installFolders(env, platform)].filter(fixedFolder)
+  const folders = [...pathEntries(env.PATH, 'win32'), ...installFolders(env, platform)].filter(fixedFolder)
   return folders.map((folder) => win32.join(folder, `${name}.exe`)).find((path) => isFile(path)) ?? null
 }
 

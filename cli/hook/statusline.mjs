@@ -29,6 +29,18 @@ const INPUT_WAIT_MS = 2000
 // change, and else at most once a minute, so its `at` says the numbers are current without a write per refresh.
 const REWRITE_AFTER_MS = 60_000
 
+/**
+ * On Windows, a path that names another computer or a device (two separators first: `\\host\share`, `\\?\…`,
+ * `\\.\…`, or `\??\`), or a drive with no separator after it (`C:data`, found from a current folder per drive):
+ * src/config/localPath.ts refusedPath, which every Harness process applies (#5070). The hook is a file of its own, so
+ * it carries a copy; localPath.hook.spec.ts runs it on the same vectors.
+ */
+function refusedPath(value, platform = process.platform) {
+  if (platform !== 'win32' || typeof value !== 'string') return false
+  const path = value.trimStart()
+  return /^[\\/][\\/]/.test(path) || /^[\\/]\?\?[\\/]/.test(path) || /^[A-Za-z]:(?![\\/])/.test(path)
+}
+
 function option(name) {
   const at = process.argv.indexOf(name)
   return at > 0 && at + 1 < process.argv.length ? process.argv[at + 1] : null
@@ -162,11 +174,13 @@ function firstOnPath(env, folder) {
 
 async function main() {
   const input = await readInput()
-  try { record(input, option('--data')) } catch { /* never in the way of the person's own line */ }
+  // A folder or shell off this computer is never opened (refusedPath): nothing is recorded, nothing is run.
+  const data = option('--data'), bash = option('--bash')
+  if (refusedPath(data) || refusedPath(bash) || refusedPath(process.env.CLAUDE_CONFIG_DIR?.trim())) process.exit(0)
+  try { record(input, data) } catch { /* never in the way of the person's own line */ }
   const command = ownCommand()
   if (!command) process.exit(0)
   // Through the shell, as Claude Code runs a status line command. No window on Windows, and no `detached`.
-  const bash = option('--bash')
   const child = bash
     ? spawn(asGitBashRunsIt(command), { shell: bash, env: firstOnPath(process.env, dirname(bash)), stdio: ['pipe', 'inherit', 'inherit'], windowsHide: true })
     : spawn(command, { shell: true, stdio: ['pipe', 'inherit', 'inherit'], windowsHide: true })

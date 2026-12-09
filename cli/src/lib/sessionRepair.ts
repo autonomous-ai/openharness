@@ -16,7 +16,6 @@
 
 import { readdir, readlink, realpath, stat } from 'fs/promises'
 import { basename, dirname, isAbsolute, join, sep } from 'path'
-import { homedir } from 'node:os'
 import { env } from '../config/env.js'
 import type { SessionStoreContract } from '../engines/facets/sessionStore.js'
 import { identityBytes, identityEntries, identityFile, identityHead, identityLines, identityScanBudget, IdentityReadUnavailable } from '../engines/kit/identityScan.js'
@@ -42,6 +41,7 @@ import type { ProcessIdentity } from './terminalTypes.js'
 import { NativeEvidenceBudget } from '../engines/kit/nativeEvidence.js'
 import { verifyProcessRecord } from '../engines/kit/processRecordEvidence.js'
 import { NativePaths } from '../engines/kit/nativePaths.js'
+import { accountHome } from '../config/harnessHome.js'
 
 /**
  * Clock granularity only. `ps` reports start time to the second, so a file created in the same second
@@ -169,7 +169,7 @@ async function ompSessionMeta(path: string): Promise<TranscriptMeta | null> {
 
 /** omp's sessions root. A symlinked `~/.omp` is resolved: /proc names the file the process actually holds. */
 async function ompSessionsRoot(): Promise<string> {
-  const root = join(homedir(), '.omp', 'agent', 'sessions')
+  const root = join(accountHome(), '.omp', 'agent', 'sessions')
   return realpath(root).catch(() => root)
 }
 
@@ -178,7 +178,7 @@ async function ompSessionsRoot(): Promise<string> {
  * separators turned into `-`, with a leading `-`. `/home/me/src/app` → `-src-app`, `/tmp/x` → `-tmp-x`.
  * Measured on 34 of 34 folders. Pi's `--<path>--` rule does not apply.
  */
-export function ompSessionFolder(cwd: string, home: string = homedir()): string {
+export function ompSessionFolder(cwd: string, home: string = accountHome()): string {
   const inside = cwd === home || cwd.startsWith(`${home}${sep}`)
   const path = inside ? cwd.slice(home.length).replace(/^[\\/]+/, '') : cwd.replace(/^[\\/]+/, '')
   return `-${path.split(/[\\/]+/).filter(Boolean).join('-')}`

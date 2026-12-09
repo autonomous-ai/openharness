@@ -30,7 +30,6 @@
  * of Windows (lib/windows/storePackage.ts), in the background, and the `codex` on PATH answers until it has. A signed-in
  * `codex queue` into a thread of the app, end to end, is not verified on Windows.
  */
-import { homedir } from 'node:os'
 import { delimiter, isAbsolute, join } from 'node:path'
 import { binaryOnPath, resolveBinaryOnPath } from '../../lib/binaryOnPath.js'
 import { engineBin } from '../../lib/engineBin.js'
@@ -39,6 +38,7 @@ import { loginShellEnvironment, oneShotParentEnv, warmLoginShellEnvironment } fr
 import { awakeTimeout } from '../../lib/sleepAware.js'
 import { storePackageLook, type StorePackageLook } from '../../lib/windows/storePackage.js'
 import { MAX_TEXT } from './orca.js'
+import { accountHome } from '../../config/harnessHome.js'
 
 // `--thread` also takes a session's name: only a thread id may reach it.
 export const CODEX_THREAD = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
@@ -134,7 +134,7 @@ export function codexQueueDeps(look: StorePackageLook = storePackageLook(APP_PAC
   }
   const appLook = process.platform === 'win32'
     ? packageCodex
-    : () => appCodexCandidates(process.env.HARNESS_CODEX_APP_BIN, homedir()).find((path) => binaryOnPath(path)) ?? null
+    : () => appCodexCandidates(process.env.HARNESS_CODEX_APP_BIN, accountHome()).find((path) => binaryOnPath(path)) ?? null
   return {
     run: async (file, args, { cwd, env, timeoutMs }) => {
       let codex: EngineProcess

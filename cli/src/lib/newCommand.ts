@@ -16,6 +16,7 @@ import { projectFolderSlug } from './agentNames.js'
 import { permissionModeFlags } from './engineLaunch.js'
 import { projectsRoot } from './projectFolder.js'
 import { NOT_RUNNING, SANDBOXED, refused } from './unreachable.js'
+import { refusedFlag } from '../config/localPath.js'
 
 /** Engine names, so an unknown word is judged rather than cast (the shape `registry.ts` uses). */
 const ENGINE_NAMES: ReadonlySet<string> = new Set(ENGINES)
@@ -195,6 +196,8 @@ export function parseNewArgs(argv: string[], env: { cwd: string; home: string; p
     }
     else words.push(word)
   }
+  const offComputer = refusedFlag('--local', local) ?? refusedFlag('--program-token-file', programTokenFile) ?? refusedFlag('The folder', folder)
+  if (offComputer) throw new NewUsageError(offComputer)
   if (local !== null) {
     if (words[0] !== 'openclaw') throw new NewUsageError('--local is for OpenClaw only.')
     if (machine !== null) throw new NewUsageError('--local runs on this computer only.')

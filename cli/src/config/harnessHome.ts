@@ -1,6 +1,28 @@
 import { existsSync, statSync } from 'node:fs'
-import { homedir } from 'node:os'
+import { homedir, userInfo } from 'node:os'
 import { posix, win32 } from 'node:path'
+
+/** Set to true by a bundle built for tests (build-bundle.mjs --test-home, src/__fixtures__/bundledCli.ts, the Windows
+ *  dial desk); undefined in every release build. */
+declare const __HARNESS_TEST_HOME__: boolean | undefined
+
+/**
+ * Whether the home follows the environment's (USERPROFILE) on Windows: a run from source (this module's own file is
+ * .ts, whatever started it), or a bundle built for tests. Tests and stack scripts give each run a throwaway home so;
+ * nothing set at run time makes a release build do it (#5070).
+ */
+export const FOLLOWS_ENV_HOME = import.meta.url.endsWith('.ts') || (typeof __HARNESS_TEST_HOME__ === 'boolean' && __HARNESS_TEST_HOME__)
+
+/**
+ * The account's home, where `~` and every Harness folder under it is. On Windows it is the profile Windows keeps for
+ * the account (userInfo: GetUserProfileDirectoryW on the process's token), not USERPROFILE, which any process may set
+ * for its children to a folder on another computer (config/localPath.ts). The profile itself may be a share an
+ * administrator chose: that is the account's, and taken. Elsewhere, and in a run that follows the environment's home,
+ * os.homedir().
+ */
+export function accountHome(platform: NodeJS.Platform = process.platform, follows: boolean = FOLLOWS_ENV_HOME): string {
+  return platform === 'win32' && !follows ? userInfo().homedir : homedir()
+}
 
 /** The folder in the account's home that holds every Harness file: `~/.harness`. */
 export const HARNESS_HOME_NAME = '.harness'
@@ -81,11 +103,11 @@ export function xdgRoots(home: string, env: HomeLook['env']): { data: string; st
 }
 
 /** `<home>/.harness`, whatever the rule says: where Harness kept everything before. */
-export function legacyHarnessHome(home = homedir(), platform = process.platform): string {
+export function legacyHarnessHome(home = accountHome(), platform = process.platform): string {
   return joinFor(platform)(home, HARNESS_HOME_NAME)
 }
 
-export function legacyHarnessPath(entry: HarnessEntry, home = homedir(), platform = process.platform): string {
+export function legacyHarnessPath(entry: HarnessEntry, home = accountHome(), platform = process.platform): string {
   return joinFor(platform)(legacyHarnessHome(home, platform), entry)
 }
 
@@ -100,16 +122,16 @@ function roots(home: string, platform: NodeJS.Platform, look: HomeLook): Record<
   return !holdsMarker(xdg.data, look.isFile) && look.exists(legacy) ? { data: legacy, state: legacy } : xdg
 }
 
-export function harnessRoot(kind: HarnessRootKind, home = homedir(), platform = process.platform, look = thisComputer()): string {
+export function harnessRoot(kind: HarnessRootKind, home = accountHome(), platform = process.platform, look = thisComputer()): string {
   return roots(home, platform, look)[kind]
 }
 
 /** The distinct roots, the data root first. Whatever works on the whole tree goes through every one. */
-export function harnessRoots(home = homedir(), platform = process.platform, look = thisComputer()): string[] {
+export function harnessRoots(home = accountHome(), platform = process.platform, look = thisComputer()): string[] {
   return [...new Set(Object.values(roots(home, platform, look)))]
 }
 
-export function harnessPath(entry: HarnessEntry, home = homedir(), platform = process.platform, look = thisComputer()): string {
+export function harnessPath(entry: HarnessEntry, home = accountHome(), platform = process.platform, look = thisComputer()): string {
   return joinFor(platform)(harnessRoot(HARNESS_ENTRIES[entry], home, platform, look), entry)
 }
 
@@ -121,7 +143,7 @@ const forDoubleQuotes = (text: string): string => text.replace(/[\\"$`]/g, '\\$&
  * their bytes. A root outside the home is written out. [home] is the text to write for the home (`$HOME`); [realHome] the
  * folder the rule is run for.
  */
-export function harnessPathText(entry: HarnessEntry, home = '$HOME', platform = process.platform, look = thisComputer(), realHome = homedir()): string {
+export function harnessPathText(entry: HarnessEntry, home = '$HOME', platform = process.platform, look = thisComputer(), realHome = accountHome()): string {
   // Off Linux the root is always the home's .harness: today's text, whatever separator the platform's paths use.
   if (platform !== 'linux') return `${home}/${HARNESS_HOME_NAME}/${entry}`
   const root = harnessRoot(HARNESS_ENTRIES[entry], realHome, platform, look)
