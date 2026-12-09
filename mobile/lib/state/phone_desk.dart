@@ -582,9 +582,13 @@ class PhoneDesk {
       'desk',
       'write refused ($status, ${batch.length} ops), dropped',
     );
+    // A clock set back since counts as the minute gone, or the person would
+    // hear nothing for as long as it went back.
     final at = now();
     final told = _refusalToldAt;
-    if (told == null || at.difference(told) >= const Duration(minutes: 1)) {
+    if (told == null ||
+        at.isBefore(told) ||
+        at.difference(told) >= const Duration(minutes: 1)) {
       _refusalToldAt = at;
       onRefused?.call();
     }
