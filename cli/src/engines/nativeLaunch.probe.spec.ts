@@ -49,7 +49,7 @@ vi.mock('node:child_process', async original => {
     }[fixture.help]
     const child = actual.execFile(process.execPath, ['-e', script], options, done)
     fixture.children.push(child)
-    // Registered after execFile's own listener, so it settles once the probe's slot is back (nativeLaunch.ts).
+    // execFile adds its own close listener before it returns, so this one settles after the probe's slot is back (nativeLaunch.ts).
     fixture.closed.push(new Promise(settle => child.once('close', () => settle())))
     // Same check-phase stall as e2e/stall.e2e.ts. Node's native timeout loses
     // unread output here even though the child already exited successfully.
@@ -100,7 +100,8 @@ it('holds inherited output pipes within a bound and recovers probe capacity afte
   fixture.identity = 'held-8'
   const held = { ok: false, error: 'NATIVE_LAUNCH_HELD', unavailable: 'native', detail: 'Waiting to confirm the selected executable’s permission flags (/fixture/permission-engine).' }
   expect(await inspectNativeLaunch('claude')).toEqual(held)
-  // A core stall lines every probe's deadline up in one turn: none of their slots is back yet when the test asks again.
+  // A core stall restarts every probe's deadline at once (patientExec.ts), so all eight answer in one turn: none of their
+  // slots is back yet when the test asks again.
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 600)
   let timer: ReturnType<typeof setTimeout> | undefined
   const answers = await Promise.race([Promise.all(pending), new Promise<'unsettled'>(done => { timer = setTimeout(() => done('unsettled'), 7000) })])
