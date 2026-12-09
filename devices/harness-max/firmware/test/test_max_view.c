@@ -2304,12 +2304,13 @@ static void test_card_line(void)
     CHECK(letter_runs(rows, 8) == 5 && rows[0]->y == 168 + lead());
 }
 
-// Decision 10: a Talk notice shows in the line's place for its 3 s.
+// Decision 10: the notice of a Talk that was this row's Reply shows in the line's place for its 3 s.
 static void test_card_talk_notice(void)
 {
     fresh();
     two_buttons_row();
     card_screen(1, 1, 0);
+    pod_copy_str(talk.reply, sizeof talk.reply, "n1");   // n1's Reply, refused: its Talk keeps the row
     max_talk_notice(&talk, "Can't talk right now", NOW);
     const uint32_t next = draw_card(NOW);
     const ht_run_t *notice = text_at(&mx_sb_32, "Can't talk right now", 340, 168);
@@ -2330,8 +2331,19 @@ static void test_card_talk_notice(void)
     CHECK(text_at(&mx_sb_32, "Not sent. Try again.", 340, 168) != NULL);
     CHECK(text_run(&mx_sb_32, "Can't talk right now") == NULL);
 
-    // No Talk at all: no notice.
+    // A page Talk's notice ("Session ended" as its voice closed), with a card taking the glass right after: the page's
+    // words, never this card's line, and no notice's end to wake for.
     m.needs.line_id[0] = 0;
+    max_talk_notice(&talk, "Session ended", NOW);
+    talk.reply[0] = 0;
+    CHECK(draw_card(NOW) == pod_pet_next_beat_ms("claude", POD_SCENE_ASK, NOW, 0));
+    CHECK(text_run(&mx_sb_32, "Session ended") == NULL && text_at(&mx_rg_36, R[0].text, 340, 168 + lead()) != NULL);
+    // Another row's Reply: not this card's either.
+    pod_copy_str(talk.reply, sizeof talk.reply, "n2");
+    draw_card(NOW);
+    CHECK(text_run(&mx_sb_32, "Session ended") == NULL && text_at(&mx_rg_36, R[0].text, 340, 168 + lead()) != NULL);
+
+    // No Talk at all: no notice.
     sc.talk = NULL;
     draw_card(NOW);
     CHECK(text_at(&mx_rg_36, R[0].text, 340, 168 + lead()) != NULL);
@@ -2461,6 +2473,29 @@ static void test_card_letter_fades(void)
             CHECK(letter_runs(rows, 8) <= 6);
         }
     }
+}
+
+// Under its Reply's notice the letter has the 192 px window from y 216, as under the daemon's line: 10 lines scroll to
+// 288, the last line at the window's foot (the drag's clamp, max_feed_card_drag, is the same).
+static void test_card_reply_notice_window(void)
+{
+    static const char ten[] = "Line 00\nLine 01\nLine 02\nLine 03\nLine 04\nLine 05\nLine 06\nLine 07\nLine 08\nLine 09";
+    fresh();
+    R[0] = row_of("n1", "a1", "fix-login", "claude", HT_NEED_VOICE | HT_NEED_CLARIFY, HT_NEED_CARD, "Orca", ten);
+    card_screen(1, 1, 0);
+    pod_copy_str(talk.reply, sizeof talk.reply, "n1");
+    max_talk_notice(&talk, "Can't talk right now", NOW);
+    const ht_run_t *rows[8];
+    m.needs.row[0].scroll = 288;
+    draw_card(NOW);
+    CHECK(hits.letter_lines == 10 && text_at(&mx_sb_32, "Can't talk right now", 340, 168) != NULL);
+    CHECK(letter_runs(rows, 8) == 4 && !strcmp(rows[0]->text, "Line 06") && rows[0]->y == 216 + lead());
+    CHECK(!strcmp(rows[3]->text, "Line 09") && rows[3]->y == 216 + 3 * 48 + lead());
+    CHECK(fade_run(true) && !fade_run(false));
+    // A page Talk's notice: the 240 px window from y 168, its end at 240.
+    talk.reply[0] = 0;
+    draw_card(NOW);
+    CHECK(letter_runs(rows, 8) == 5 && !strcmp(rows[0]->text, "Line 05") && rows[0]->y == 168 + lead());
 }
 
 // Every line of the page's letter as drawn, read at a scroll a pitch apart (line k at the window's top, or as near as
@@ -2679,7 +2714,8 @@ static void test_card_next_ms(void)
     pod_copy_str(R[0].engine, sizeof R[0].engine, "cursor");
     card_screen(1, 1, 0);
     CHECK(draw_card(NOW) == UINT32_MAX);
-    // But a Talk notice's end.
+    // But the end of its Reply's notice.
+    pod_copy_str(talk.reply, sizeof talk.reply, "n1");
     max_talk_notice(&talk, "Can't talk right now", NOW - 1000);
     CHECK(draw_card(NOW) == 2000);
     CHECK(draw_card(NOW + 2000) == UINT32_MAX);
@@ -3228,6 +3264,7 @@ int main(void)
     test_card_again_sending();
     test_card_whole_text();
     test_card_letter_fades();
+    test_card_reply_notice_window();
     test_card_long_word();
     test_card_who_icon_app();
     test_card_run_budget();

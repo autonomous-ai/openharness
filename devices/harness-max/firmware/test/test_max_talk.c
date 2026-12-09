@@ -370,11 +370,14 @@ static void test_reply_start(void)
     CHECK(max_talk_reply(&t, "a3", "Gamma", "claude", "c2", "Merge?", false, 1100) == MAX_TALK_DO_NOTHING);
     CHECK(strcmp(t.reply, "c1") == 0 && strcmp(t.agent, "a2") == 0 && t.talks == 1);
 
-    // The last talk's clip still out: no Talk, the notice, and no row taken.
+    // The last talk's clip still out: no Talk and the notice, with the row named, so the notice is that card's line
+    // (decision 10). Nothing else is taken.
     max_talk_t u = {0};
     CHECK(max_talk_reply(&u, "a2", "Beta", "codex", "c1", "Ship it?", true, 1000) == MAX_TALK_DO_NOTHING);
-    CHECK(u.phase == MAX_TALK_IDLE && !u.begin_pending && u.talks == 0 && u.vfail == 1 && !u.reply[0] && !u.quote[0]);
-    CHECK(notice_is(&u, 1000, "Still sending the last message"));
+    CHECK(u.phase == MAX_TALK_IDLE && !u.begin_pending && u.talks == 0 && u.vfail == 1 && !u.agent[0] && !u.quote[0]);
+    CHECK(strcmp(u.reply, "c1") == 0 && notice_is(&u, 1000, "Still sending the last message"));
+    // A page's Talk refused the same way: its notice is no card's.
+    CHECK(max_talk_start(&u, &A, true, 1100) == MAX_TALK_DO_NOTHING && !u.reply[0] && !u.agent[0]);
 
     // The page's Talk after it is no Reply.
     max_talk_begun(&t, true, 1200);
