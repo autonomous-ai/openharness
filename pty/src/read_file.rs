@@ -703,6 +703,27 @@ mod tests {
         assert!(!named_as_expected(r"C:\Users\Đức\Temp", r"C:\Users\đức\Temp"));
     }
 
+    /// `read-file`'s `SystemDrive` is the drive of the computer's Windows folder, as Windows itself
+    /// sets it. A folder on no drive has none, and then `read-file` names no folder.
+    #[test]
+    fn a_drive_is_a_letter_and_a_colon_before_a_name() {
+        assert_eq!(drive(r"C:\Windows"), Some("C:"));
+        assert_eq!(drive(r"d:\WINNT"), Some("d:"));
+        for path in [
+            r"\\srv\share\Windows",
+            r"\\?\C:\Windows",
+            r"\??\C:\Windows",
+            r"C:\",
+            r"C:\\Windows",
+            "C:Windows",
+            "C:",
+            r"1:\Windows",
+            "",
+        ] {
+            assert_eq!(drive(path), None, "{path:?}");
+        }
+    }
+
     /// A share's folder or a drive's root is never the account's, even named as expected.
     #[test]
     fn a_share_or_a_drives_root_is_no_folder() {
