@@ -1077,6 +1077,9 @@ void pro_app_tick(void)
     const uint32_t now = ms();
     pro_voice_tick(now);
     pro_app_lock();
+    // The model's clock moves on while the glass sleeps too, and the wall clock's base with it (pod_model_clock): with no draw
+    // and no feed for 49.7 days the wall's ms difference would wrap. Read under the lock, as the wall's own stamp is.
+    pod_model_clock(&s_pod.model, ms());
     // Read under the lock, once: s_begin_pending is read with it, and both checks below judge the same voice.
     const bool voice_open = pro_voice_open(), voice_waiting = pro_voice_waiting();
     if (voice_open || atomic_load(&s_updating)) pro_app_bump_activity();
