@@ -736,7 +736,9 @@ A note is gone the moment the daemon stops sending it.
 newest last: the time (`14:02` today, `Oct 9 14:02` before) in an 88-point
 column of tabular figures; then `<sender> → <recipients>` in the control's
 medium type with the state at the row's end in metadata type; then the text's
-first line in muted 13-point body. The state is one word (`queued`,
+first line in muted 13-point body. A message with a file shows `<name> · <size>`
+(`build.zip · 18.4 MB`) on a line of its own after its first line, in metadata
+type; nothing on it is clickable. The state is one word (`queued`,
 `delivered`, `failed`), or each recipient's when they differ. A failed state is
 in the error colour, and its reason has a line of its own below the first line,
 up to two lines in the error colour, `<name>: <reason>` for several recipients.

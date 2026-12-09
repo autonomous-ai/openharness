@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart' show IconData;
 
 import '../shared/theme/app_icons.dart';
+import '../widgets/update_notice.dart' show formatDownloadSize;
 import 'tab_settings.dart';
 
 /// Agent Messages (docs/design/2026-10-10-agent-messages.md) as this window
@@ -137,6 +138,38 @@ List<String>? agentMessageKeys(Object? value) {
   return List.unmodifiable(value.cast<String>());
 }
 
+/// The file a message carries (`harness send --file`), as the history's
+/// `file` header names it. The log shows it; nothing here opens it.
+@immutable
+class AgentMessageFile {
+  const AgentMessageFile({required this.name, required this.size});
+
+  final String name;
+
+  /// Bytes.
+  final int size;
+
+  /// Null unless [json] has a non-empty name and a whole size of 0 or more:
+  /// a header this window cannot read drops the file, never the message.
+  static AgentMessageFile? fromJson(Object? json) {
+    if (json is! Map) return null;
+    final name = json['name'], size = json['size'];
+    if (name is! String || name.isEmpty || size is! int || size < 0) {
+      return null;
+    }
+    return AgentMessageFile(name: name, size: size);
+  }
+}
+
+/// `build.zip · 18.4 MB`: the file's line in the log.
+String agentMessageFileText(AgentMessageFile file) {
+  // formatDownloadSize reads under 1 KB as nothing or `0 KB`.
+  final size = file.size < 1024
+      ? '${file.size} B'
+      : formatDownloadSize(file.size);
+  return '${file.name} · $size';
+}
+
 /// One message in a tab's log, as a daemon's `history` answers it, or a key
 /// command: the tab's leader pressed [keys] in a teammate's pane.
 @immutable
@@ -150,6 +183,7 @@ class AgentMessage {
     required this.at,
     this.statuses = const [],
     this.keys = const [],
+    this.file,
   });
 
   final String id, tabId, text;
@@ -160,6 +194,9 @@ class AgentMessage {
 
   /// The keys a key command pressed; empty for a message.
   final List<String> keys;
+
+  /// The file the message carries, if any.
+  final AgentMessageFile? file;
 
   bool get isKeys => keys.isNotEmpty;
 
@@ -199,6 +236,7 @@ class AgentMessage {
       at: at,
       statuses: best.values.toList(growable: false),
       keys: keys,
+      file: file ?? other.file,
     );
   }
 
@@ -235,6 +273,7 @@ class AgentMessage {
           ?AgentMessageStatus.fromJson(row, saidBy: saidBy),
       ],
       keys: keys ?? const [],
+      file: AgentMessageFile.fromJson(json['file']),
     );
   }
 }

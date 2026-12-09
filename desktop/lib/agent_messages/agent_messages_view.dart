@@ -515,9 +515,14 @@ class _MessageRow extends StatelessWidget {
     final state = agentMessageStateLabel(message, nameOf);
     final error = Theme.of(context).colorScheme.error;
     final time = agentMessageTime(message.at);
+    final file = switch (message.file) {
+      final f? => agentMessageFileText(f),
+      null => null,
+    };
     return Semantics(
       label:
-          '$time, $route, ${message.firstLine}, ${state.text}'
+          '$time, $route, ${message.firstLine}, '
+          '${file == null ? '' : '$file, '}${state.text}'
           '${state.reasons == null ? '' : ', ${state.reasons}'}',
       excludeSemantics: true,
       button: true,
@@ -609,6 +614,16 @@ class _MessageRow extends StatelessWidget {
                       color: DesktopChrome.muted,
                     ),
                   ),
+                  if (file != null) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      file,
+                      key: const ValueKey('agent-message-file'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: DesktopChrome.metadata(),
+                    ),
+                  ],
                   if (state.reasons case final reasons?) ...[
                     const SizedBox(height: 2),
                     Text(
