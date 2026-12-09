@@ -19,10 +19,14 @@ import { SYSTEM_FOLDERS } from '../testing/testPath.js'
 
 const processRows = vi.hoisted(() => vi.fn())
 
+// The rows' pids are made up: the real image probe and held-file listing would read whatever process has them on the
+// machine running the spec (#4985). They stand in with what those gave for a pid no process has: no image, no home.
 vi.mock('./processTable.js', async (importOriginal) => ({
   ...await importOriginal<typeof import('./processTable.js')>(),
   processRows,
+  enrichProcessRows: vi.fn(async (rows: unknown) => rows),
 }))
+vi.mock('./processHeldFiles.js', async (real) => ({ ...await real<object>(), heldHome: vi.fn(async () => undefined) }))
 
 const { probeTerminalAgents } = await import('./terminalAgentDiscovery.js')
 
@@ -44,7 +48,8 @@ function backendWith(name: 'tmux', instanceId: string, roots: TerminalRootObserv
 
 beforeEach(() => {
   // The engine lookup reads PATH: never the worker's, whose folders decide what engineBin.ts covers (#4983).
-  // It runs the real ps or lsof by name: the system's folders, which hold them and no engine.
+  // The registry's lock runs the real ps by name, on this process's own pid: the system's folders, which hold it and no
+  // engine.
   vi.stubEnv('PATH', SYSTEM_FOLDERS.join(delimiter))
   processRows.mockReset()
 })

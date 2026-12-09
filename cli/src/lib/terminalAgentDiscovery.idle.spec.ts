@@ -12,9 +12,12 @@ import type { TerminalRootObservation } from './terminalTypes.js'
 const processRows = vi.hoisted(() => vi.fn())
 const agentCommandOwnershipSnapshotAsync = vi.hoisted(() => vi.fn())
 
+// The row's pid is made up: the real image probe would read whatever process has it on the machine running the spec
+// (#4985). It stands in with what that gave for a pid no process has: no image.
 vi.mock('./processTable.js', async (importOriginal) => ({
   ...await importOriginal<typeof import('./processTable.js')>(),
   processRows,
+  enrichProcessRows: vi.fn(async (rows: unknown) => rows),
 }))
 vi.mock('./engineBin.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./engineBin.js')>()

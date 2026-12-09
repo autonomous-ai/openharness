@@ -1,4 +1,3 @@
-import { delimiter } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { IdentityReadUnavailable } from '../engines/kit/identityScan.js'
 import { checkSessionRuntime, EngineRenamed, lookupPaneEngineProcess, publishEngine, renamedEngine } from './paneEngineProcess.js'
@@ -7,7 +6,10 @@ import { registry, RegistryOwnershipChanged, type LaunchPublication, type Proces
 import { REGISTRY_WRITE_DEADLINE_MS, RegistryPersistenceUnavailable } from './registryPersistence.js'
 import type { TerminalBackend } from './terminalBackend.js'
 import type { TmuxRuntimeRef } from './terminalTypes.js'
-import { SYSTEM_FOLDERS } from '../testing/testPath.js'
+
+// The rows' pids are made up: the real image probe would read whatever process has them on the machine running the
+// spec (#4985). It stands in with what that gave for a pid no process has: no image.
+vi.mock('./processTable.js', async (real) => ({ ...await real<typeof import('./processTable.js')>(), enrichProcessRows: vi.fn(async (rows: unknown) => rows) }))
 
 const runtime = { backend: 'tmux' as const, paneId: '%1' }
 function backendWithRoot(root: number | 'missing' | null): TerminalBackend {
@@ -16,8 +18,7 @@ function backendWithRoot(root: number | 'missing' | null): TerminalBackend {
 
 beforeEach(() => {
   // The engine lookup reads PATH: never the worker's, whose folders decide what engineBin.ts covers (#4983).
-  // It runs the real lsof by name: the system's folders, which hold it and no engine.
-  vi.stubEnv('PATH', SYSTEM_FOLDERS.join(delimiter))
+  vi.stubEnv('PATH', '')
 })
 afterEach(() => { vi.unstubAllEnvs() })
 

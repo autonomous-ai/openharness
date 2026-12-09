@@ -2,7 +2,6 @@
  * An agent launched through a wrapper that `exec`s into another name (#4259): `sh hermes` is bound, becomes `unshare`
  * with the same pid and start, and the real Hermes shows up later as its child. Process rows through the real probe.
  */
-import { delimiter } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ProcessRow } from './processTable.js'
 import type { RegisteredSession } from './registry.js'
@@ -10,9 +9,11 @@ import type { DiscoveredTerminalAgent } from './terminalAgentDiscovery.js'
 import type { TerminalBackend } from './terminalBackend.js'
 import { terminalRouteKey } from './terminalRuntime.js'
 import type { TerminalRuntimeRef } from './terminalTypes.js'
-import { SYSTEM_FOLDERS } from '../testing/testPath.js'
 
 const processRows = vi.hoisted(() => vi.fn())
+// Its Hermes pid is made up: the real held-file listing would read whatever process has it on the machine running the
+// spec (#4985). It stands in with what that gave for a pid no process has: no home.
+vi.mock('./processHeldFiles.js', async (real) => ({ ...await real<object>(), heldHome: vi.fn(async () => undefined) }))
 vi.mock('./processMounts.js', async (real) => ({ ...await real<object>(), processView: vi.fn(async () => ({ state: 'same' })) }))
 vi.mock('./processTable.js', async (real) => ({ ...await real<typeof import('./processTable.js')>(), processRows, enrichProcessRows: vi.fn(async (rows: unknown) => rows) }))
 
@@ -49,8 +50,7 @@ function rig() {
 
 beforeEach(() => {
   // The engine lookup reads PATH: never the worker's, whose folders decide what engineBin.ts covers (#4983).
-  // It runs the real lsof by name: the system's folders, which hold it and no engine.
-  vi.stubEnv('PATH', SYSTEM_FOLDERS.join(delimiter))
+  vi.stubEnv('PATH', '')
 })
 afterEach(() => { vi.unstubAllEnvs() })
 
