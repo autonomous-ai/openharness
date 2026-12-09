@@ -171,7 +171,13 @@ void pro_voice_end(bool send) {
 bool pro_voice_open(void) { return V.open; }
 bool pro_voice_start_pending(void) { return V.pending; }
 bool pro_voice_waiting(void) { return V.waiting; }
-void pro_voice_close(void) { V.open = V.pending = V.waiting = false; }
+// TICK_IN_CLOSE: the render task's tick lands right after the voice closes, before the result takes the lock (#4943).
+static bool TICK_IN_CLOSE;
+void pro_voice_close(void) {
+    CHECK(LOCK_DEPTH == 0);
+    V.open = V.pending = V.waiting = false;
+    if (TICK_IN_CLOSE) { TICK_IN_CLOSE = false; pro_app_tick(); }
+}
 void pro_voice_link_lost(void) { CHECK(LOCK_DEPTH == 0); V.lost++; V.open = V.pending = V.waiting = false; }
 void pro_voice_tick(uint32_t t) { (void)t; }
 unsigned pro_rec_level(void) { return 0; }
@@ -3152,6 +3158,57 @@ static void clarify_fast_answer(void) {
     CHECK(!U.model.needs.sending[0] && !U.nav.card.clarify_request[0]);
 }
 
+// #4943: a voice result closes the voice (no lock held, as pro_voice.h says) before it takes the lock to apply itself.
+// The render task's tick in that gap must not end the card's Reply as "voice closed"; the result ends it.
+static bool on_c1(void) {
+    const ht_need_t *p = ht_needs_page(&U.model.needs);
+    return pod_ui_card_up(&U) && !pod_ui_replying(&U) && p && !strcmp(p->id, "c1");
+}
+// c1's Reply recorded and sent (the scene's tap), its result awaited.
+static void reply_sent(void) {
+    tap(POD_A_NEED_REPLY, 0);
+    CHECK(pod_ui_replying(&U) && V.open);
+    tap(POD_A_TALK, 0);
+    CHECK(LOCK_DEPTH == 0 && R.end_send == 1 && V.waiting && pod_ui_replying(&U));
+}
+static void result_in_the_gap(int kind, const char *text) {
+    TICK_IN_CLOSE = true;
+    pro_app_voice_result(kind, text);
+    CHECK(LOCK_DEPTH == 0 && !TICK_IN_CLOSE && !V.open);   // the tick ran in the gap
+}
+// Reached: the agent's page, not c1 back with Reply.
+static void reply_reached_over_a_gap_tick(void) {
+    card_c1();
+    now += HT_NEEDS_DEAD_MS;
+    reply_sent();
+    result_in_the_gap(PRO_VOICE_OK, "a2");
+    CHECK(!pod_ui_replying(&U) && !pod_ui_card_up(&U) && !pod_ui_talking(&U) && !strcmp(cur(), "a2"));
+}
+// "Didn't catch that": Again on c1, no 3 s notice.
+static void reply_unheard_over_a_gap_tick(void) {
+    card_c1();
+    now += HT_NEEDS_DEAD_MS;
+    reply_sent();
+    result_in_the_gap(PRO_VOICE_ERROR, "Didn't catch that");
+    CHECK(on_c1() && !strcmp(U.model.needs.again, "c1") && !U.notice_on);
+}
+// Any other error through the gap: c1 back with the words for 3 s, and nothing stays held off: the next Reply whose voice
+// closes with no result (the devices restarting under it) ends at the next tick, as without the gap.
+static void reply_error_over_a_gap_tick(void) {
+    card_c1();
+    now += HT_NEEDS_DEAD_MS;
+    reply_sent();
+    result_in_the_gap(PRO_VOICE_ERROR, "Quota");
+    CHECK(on_c1() && !U.model.needs.again[0] && U.notice_on && !strcmp(U.notice, "Quota"));
+    now += HT_NEEDS_DEAD_MS;   // the page that came back has its dead time too
+    render();
+    tap(POD_A_NEED_REPLY, 0);
+    CHECK(pod_ui_replying(&U) && V.open);
+    V.open = V.pending = V.waiting = false;
+    pro_app_tick();
+    CHECK(LOCK_DEPTH == 0 && on_c1());
+}
+
 int main(int argc, char **argv) {
     static const struct { const char *name; void (*run)(void); } tests[] = {
         {"journey", journey}, {"tabs_button_from_everywhere", tabs_button_from_everywhere}, 
@@ -3210,6 +3267,9 @@ int main(int argc, char **argv) {
         {"welcome_without_needs", welcome_without_needs}, {"button_sets_aside", button_sets_aside},
         {"clarify_perform", clarify_perform}, {"clarify_result_face", clarify_result_face},
         {"button_starts_quiet", button_starts_quiet}, {"clarify_fast_answer", clarify_fast_answer},
+        {"reply_reached_over_a_gap_tick", reply_reached_over_a_gap_tick},
+        {"reply_unheard_over_a_gap_tick", reply_unheard_over_a_gap_tick},
+        {"reply_error_over_a_gap_tick", reply_error_over_a_gap_tick},
     };
     if (argc > 1 && !strcmp(argv[1], "--each")) {   // every replay in its own process: which ones fail, not just the first
         int failed = 0;
