@@ -109,8 +109,9 @@ export class HarnessShareOwner {
     let ticks = 0
     this.timer = setInterval(() => {
       for (const [id, observer] of this.observers) {
-        if (!this.authorized(observer)) this.close(id, 'Sharing ended or invitation expired', false, this.lapsed(observer))
-        else if (!this.writes(observer)) void this.guests.closeGuest(id, 'removed')
+        const grant = this.invitation(observer)
+        if (!this.authorized(observer, grant)) this.close(id, 'Sharing ended or invitation expired', false, this.lapsed(observer))
+        else if (!this.writes(observer, grant)) void this.guests.closeGuest(id, 'removed')
       }
       if (++ticks % 30 === 0) {
         if (history) this.keepHistory(history)
@@ -124,22 +125,25 @@ export class HarnessShareOwner {
     // Once as it starts: a member removed while Share was off loses the view now, and a refused grant is tried again.
     void this.derive(this.now()).catch(ignore)
   }
-  private authorized(observer: Observer): boolean {
+  /** `grant`: its invitation as the store holds it (`invitation`), looked up once for both checks of a frame. */
+  private authorized(observer: Observer, grant = this.invitation(observer)): boolean {
     if (observer.linkId) {
       const link = this.deps.collaboration?.active(observer.linkId, this.deps.machineId())
       // A session that turns confidential closes its links' viewers too, as it refuses them at open (`receive`).
       return !!link && !!this.deps.resolveAgent(link.agentId) && (link.visibility === 'public'
         || observer.author?.owner === true || this.invited(link.agentId, observer.grant.recipientEmail))
     }
-    return !!this.deps.grants.active(observer.grant.id, observer.grant.recipientEmail, this.deps.machineId())
-      && !!this.deps.resolveAgent(observer.grant.agentId)
+    return !!grant && !!this.deps.resolveAgent(observer.grant.agentId)
   }
   /** Whether an observer still authorized may type: its own invitation, as the store holds it at this moment, is Can
    *  control, no revoke of it waits its turn (`withdrawn`), and there is a tool connection to type over. A link's
    *  viewer never may. Asked on every input frame, so a revoke applies to the next one. */
-  private writes(observer: Observer): boolean {
-    return !observer.linkId && !!this.deps.toolLink && !this.withdrawn.has(observer.grant.id)
-      && writable(this.deps.grants.active(observer.grant.id, observer.grant.recipientEmail, this.deps.machineId())!)
+  private writes(observer: Observer, grant: HarnessGrant | null): boolean {
+    return !observer.linkId && !!this.deps.toolLink && !this.withdrawn.has(observer.grant.id) && writable(grant!)
+  }
+  /** An observer's invitation as the store holds it at this moment; a link's viewer has none. */
+  private invitation(observer: Observer): HarnessGrant | null {
+    return observer.linkId ? null : this.deps.grants.active(observer.grant.id, observer.grant.recipientEmail, this.deps.machineId())
   }
   /** How the control of an observer no longer authorized ended: its invitation expired, its harness went, or it was
    *  taken away. */
@@ -222,7 +226,8 @@ export class HarnessShareOwner {
     }
     const observer = this.observers.get(connId)
     if (!observer) return
-    if (!this.authorized(observer)) {
+    const grant = this.invitation(observer)
+    if (!this.authorized(observer, grant)) {
       this.close(connId, 'Sharing ended or invitation expired', false, this.lapsed(observer)); return
     }
     // Input is sealed in `observer_input` exactly as the rest is in `observer_frame`.
@@ -238,7 +243,7 @@ export class HarnessShareOwner {
       this.measure('input_refused_outer')
       this.close(connId, 'Invalid observer message'); return
     }
-    const write = this.writes(observer)
+    const write = this.writes(observer, grant)
     // A guest whose invitation no longer lets it type loses control before anything it sent is looked at.
     if (!write) void this.guests.closeGuest(connId, 'removed')
     const otherAgent = p.agentId !== observer.grant.agentId && (p.agentId !== undefined || frame.type === 'terminal_open')
