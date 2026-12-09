@@ -11,7 +11,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
+import { afterEach, describe, expect, it, onTestFailed, onTestFinished } from 'vitest'
 import { LocalClient, type Frame } from './harness/client.js'
 import { IsolatedDaemon, until } from './harness/daemon.js'
 import { Ledger, ledgerPath } from '../src/agentClient/ledger.js'
@@ -250,7 +250,13 @@ describe('the edge host: several services in one process of their own', () => {
   // The probe of this machine's engines left the core's process for this one (the audit of 2026-11-12): a full
   // probe starts up to sixteen login shells.
   it('names the engines here, and a probe asked while it is down waits for it to be back', async () => {
-    const d = await fresh()
+    // As in CI runs 47359556439 and 48219911340: the projects reader has not connected yet (its first tries came
+    // before the core listened), so fs_list_dir is answered SERVICE_UNAVAILABLE while the edge host is still alive.
+    const holdDir = mkdtempSync(join(tmpdir(), 'probe-hold-'))
+    const hold = join(holdDir, 'hold')
+    writeFileSync(hold, '')
+    onTestFinished(() => rmSync(holdDir, { recursive: true, force: true }))
+    const d = await fresh({ HARNESSD_TEST_HOLD_CONNECT: `projects:${hold}` })
     const client = await LocalClient.connect(d)
     const connected = () => d.log().split('[services] engineProbe connected').length - 1
     await until('the engine probe to connect to the core', () => connected() >= 1 || null, 30_000, 200)
