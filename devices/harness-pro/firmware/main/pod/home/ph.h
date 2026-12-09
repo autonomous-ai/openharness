@@ -31,11 +31,14 @@ void ph_working_mark_big(ht_scene_t *, int x, int y, uint32_t now_ms);
 // The room's name: centred on y PH_NAME_CY, PH_NAME_CY_BAND (20 px lower, clear of it) while the Needs you band shows. The band (mockup
 // pro-needs-pending-v1 option 3): x PH_BAND_X, PH_BAND_W wide, PH_BAND_H tall from the top edge.
 enum { PH_NAME_CY = 46, PH_NAME_CY_BAND = 66, PH_BAND_X = 235, PH_BAND_W = 250, PH_BAND_H = 44 };
+// The bottom of the Agent and Recap header (#4844) while the band shows: the glue's POD_BAR_H (72) moved down with the name, by
+// PH_NAME_CY_BAND - PH_NAME_CY (pod_glue's head_y, which asserts this sum). Taps above it open the app, so the recap starts below.
+enum { PH_HEAD_END_BAND = 92 };
 // A title centred on x 360 and on y cy (ph_sb_26, PH_ROOM_INK), control characters as spaces, cut with an ellipsis at 640 px: the room's name.
 void ph_title(ht_scene_t *, const char *, int cy);
 // N, the Needs you rows that wait (ht_needs_waiting), when the band shows on this frame, else 0; `first` (may be NULL) the first such row,
-// -1 when none. It shows with needs on, the card down, and the top frame Home (none, TABS or TAB) or an AGENT frame whose agent does not
-// open on its recap (that frame draws the recap: no band, as on Recap). Talk, Recap and Notices have none.
+// -1 when none. It shows with needs on, the card down, and the top frame Home (none, TABS or TAB), AGENT or RECAP (#4933; an AGENT frame
+// may draw the recap until the nav flips it). Talk and Notices have none.
 int ph_band_count(const pod_nav_t *, const pod_model_t *, int *first);
 // The band, when ph_band_count > 0: PH_LETTER_BADGE, its bottom corners rounded 22 px and its top ones square, `Needs you · N` in ph_sb_22 and
 // PH_LETTER_INK with a 16 x 10 down chevron 8 px after it (pod_tri), the two centred on x 360 and y 22. One POD_A_NEED_BAND hit over it,
@@ -93,7 +96,7 @@ void ph_view_agent(pod_out_frame_t *, const pod_nav_t *, pod_model_t *, uint32_t
 // Recap (mockup "the pet signs it", group centred): a finished or failed agent's recap on the Max's black (PH_AGENT_BG), no title: a speech bubble (x 60, 600 wide, only as
 // tall as its text: 28 px above and below, 34 at the sides, at most 8 ph_rg_36 rows 46 px apart; failed: pink). A tail under its bottom left, then the who
 // row: the pet (RELAX, REST when failed) in a 150 px box at x 16 and the agent's name (ph_sb_34) beside it, centred on the pet. The group is centred
-// vertically (40 px clear at least). 8 rows or fewer: no hit, no scroll, a vertical drag scrolls the host's pane. Longer: up to 16 rows (row 16 lighter and
+// vertically (40 px clear at least; 6 px under PH_HEAD_END_BAND while the Needs you band shows, #4933). 8 rows or fewer: no hit, no scroll, a vertical drag scrolls the host's pane. Longer: up to 16 rows (row 16 lighter and
 // cut with an ellipsis when the text goes on) in a window of 8 at the top frame's scroll (px), fades at the edges with more beyond, and one drag-only
 // POD_A_RECAP_TEXT hit over the bubble, arg the scroll end, id the wrap of the text drawn (a new text, or another agent's, is a new wrap).
 // A new text of the same agent sets the frame's scroll back to 0.

@@ -7,6 +7,7 @@
 
 #include "app/pod_glue.h"
 #include "pod/home/ph.h"
+#include "pro_canvas.h"
 
 
 static int checks;
@@ -3911,6 +3912,92 @@ static void band_moves_the_header(void) {
     CHECK(find(POD_A_NEED_BAND) && t_(false, MID_X, 80, 2050).fx == POD_FX_VOICE_BEGIN);
 }
 
+// ---- #4933: the band on a Recap as on the room ----
+// a3's Recap (done, its recap open) while a4's row c4 waits, drawn with its band; `recap` replaces a3's recap first when given.
+static void band_recap(const char *recap) {
+    needs_fresh();
+    if (recap) pod_model_recap(&U.model, "a3", recap, false);
+    to_agent(0, 2);
+    const ht_need_t c4 = need_("c4", "a4", HT_NEED_CARD, HT_NEED_VOICE, false);
+    feed(1, &c4, 1000);
+    render(1000);
+    CHECK(top()->view == POD_V_RECAP && !strcmp(top()->agent, "a3") && find(POD_A_NEED_BAND));
+}
+// A tap or a swipe down on it opens the first waiting card over the recap; the header beside it (y 0..19) opens a3's app,
+// on it the band wins; below, a tap talks. Talk, the card and the update draw no band.
+static void band_on_recap(void) {
+    band_recap(NULL);
+    CHECK(tap_(BAND_TAP, 2000).fx == POD_FX_NONE && pod_ui_card_up(&U) && !strcmp(page_id(), "c4") && !pod_ui_talking(&U));
+    CHECK(top()->view == POD_V_RECAP && !strcmp(top()->agent, "a3"));   // the recap stays under it
+    render(2100);
+    CHECK(!find(POD_A_NEED_BAND));
+    band_recap(NULL);
+    t_(true, BAND_TAP, 2000);
+    t_(true, 360, 70, 2040);
+    t_(true, 360, 120, 2080);
+    CHECK(t_(false, 360, 120, 2100).fx == POD_FX_NONE);
+    CHECK(pod_ui_card_up(&U) && !strcmp(page_id(), "c4") && top()->view == POD_V_RECAP && U.nav.depth == 3 && sc_events == 0);
+    band_recap(NULL);
+    CHECK(opens(tap_(100, 10, 2000), "a3") && !pod_ui_card_up(&U) && top()->view == POD_V_RECAP);
+    band_recap(NULL);
+    CHECK(opens(tap_(620, 10, 2000), "a3") && !pod_ui_card_up(&U) && top()->view == POD_V_RECAP);
+    band_recap(NULL);
+    const pod_out_t o = tap_(360, 10, 2000);
+    CHECK(o.fx != POD_FX_AGENT_OPEN && pod_ui_card_up(&U) && !strcmp(page_id(), "c4"));
+    band_recap(NULL);
+    CHECK(tap_(MID_X, MID_Y, 2000).fx == POD_FX_VOICE_BEGIN && top()->view == POD_V_TALK);
+    render(2100);
+    CHECK(!find(POD_A_NEED_BAND));
+    band_recap(NULL);
+    pod_ui_ota(&U, "0.1.1", "0.1.2", 10, false);
+    render(3000);
+    CHECK(!find(POD_A_NEED_BAND) && tap_(BAND_TAP, 3100).fx == POD_FX_NONE && !pod_ui_card_up(&U));
+}
+// A long recap's bubble moves down clear of the band and the header it moves (its drag hit at y 98, not 78) and never takes
+// the band's touches: a swipe down from the band opens the card and scrolls neither the bubble nor the host; a drag on the
+// bubble still scrolls it.
+static void band_on_long_recap(void) {
+    const char *big = long_text("Edited a file and ran the tests again. ");
+    band_recap(big);
+    const pod_hit_t *h = find(POD_A_RECAP_TEXT);
+    CHECK(h && h->x == 60 && h->y == 98 && h->w == 600 && h->h == 424 && h->arg == 368);
+    t_(true, BAND_TAP, 2000);
+    t_(true, 360, 70, 2040);
+    t_(true, 360, 120, 2080);
+    CHECK(t_(false, 360, 120, 2100).fx == POD_FX_NONE);
+    CHECK(pod_ui_card_up(&U) && !strcmp(page_id(), "c4") && top()->scroll == 0 && sc_events == 0);
+    band_recap(big);
+    CHECK(tap_(BAND_TAP, 2000).fx == POD_FX_NONE && pod_ui_card_up(&U) && top()->scroll == 0);
+    band_recap(big);
+    bubble_drag(400, 300, 2000);
+    CHECK(top()->scroll == 100 && sc_events == 0 && !pod_ui_card_up(&U) && top()->view == POD_V_RECAP);
+}
+// The top of the recap's bubble (the 600 px wide paper at x 60, drawn before its text), or -1 when none is drawn.
+static int bubble_top(void) {
+    for (int i = 0; i < S.count; i++) if (S.runs[i].pro_kind == K_RECT_AA && S.runs[i].x == 60 && S.runs[i].w == 600) return S.runs[i].y;
+    return -1;
+}
+// The header reaches y 92 while the band shows (POD_BAR_H + 20, head_y): the bubble starts 6 px under it, as it starts 6 px
+// under the plain header's 72, so a tap on its top padding talks. An 8-row recap (no hit; the header would open the app) and
+// a longer one (its drag-only hit; nothing would happen) alike.
+static void band_recap_bubble_talks(void) {
+    static char eight[400];
+    size_t pos = 0;
+    for (int i = 0; i < 8; i++) {   // 8 words, each wider than half a row and no wider than a row: 8 rows under either font
+        char w[32];
+        snprintf(w, sizeof w, "Row%02d-of-the-long-recap", i + 1);
+        CHECK(ht_pro_width(&ph_rg_36, w) > 266 && ht_pro_width(&ph_rg_36, w) <= 532);
+        pos += (size_t)snprintf(eight + pos, sizeof eight - pos, "%s%s", i ? " " : "", w);
+    }
+    const char *texts[] = {eight, long_text("Edited a file and ran the tests again. ")};
+    for (int i = 0; i < 2; i++) {
+        band_recap(texts[i]);
+        const int by = bubble_top();
+        CHECK(by == POD_BAR_H + PH_NAME_CY_BAND - PH_NAME_CY + 6);
+        CHECK(tap_(360, by + 2, 2000).fx == POD_FX_VOICE_BEGIN && top()->view == POD_V_TALK);
+    }
+}
+
 
 int main(void) {
     notify_while_looking();
@@ -4071,6 +4158,9 @@ int main(void) {
     band_contact_on_a_replaced_screen();
     band_everyday();
     band_moves_the_header();
+    band_on_recap();
+    band_on_long_recap();
+    band_recap_bubble_talks();
     printf("test_ph_glue: %d checks ok\n", checks);
     return 0;
 }

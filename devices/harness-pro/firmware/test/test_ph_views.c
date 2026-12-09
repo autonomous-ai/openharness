@@ -192,6 +192,17 @@ static void recap_rows(char *out, size_t cap, int n)
         CHECK(pos < cap);
     }
 }
+// The top of the recap's bubble (the 600 px wide paper at x 60), or -1 when none is drawn.
+static int recap_top(void)
+{
+    for (int i = 0; i < S.count; i++) {
+        const ht_run_t *r = &S.runs[i];
+        if (r->pro_kind == K_RECT_AA && r->x == 60 && r->w == 600 && (r->fg == ht_rgb(PH_LETTER) || r->fg == ht_rgb(0xF3D9DA))) return r->y;
+    }
+    return -1;
+}
+// Where the hit for action a sits in the frame's list (the later one wins a touch), or -1.
+static int hit_index(pod_action_t a) { for (int i = 0; i < F.hit_count; i++) if (F.hits[i].action == a) return i; return -1; }
 static bool ends_with_ellipsis(const ht_run_t *r) { const size_t n = strlen(r->text); return n >= 3 && !strcmp(r->text + n - 3, "\xe2\x80\xa6"); }
 
 int main(void) {
@@ -2068,10 +2079,10 @@ int main(void) {
             fresh(); ph_render(&F, &N, &M, now);
             CHECK_BAND(3, "r1");
             CHECK(hits_of(POD_A_ENTER_TAB) == 1 && nth_hit(POD_A_ENTER_TAB, 0)->y == 56);
-            // None on Recap, Talk (its name where it always is) or Notices
+            // Recap too (#4933): the same band and hit; none on Talk (its name where it always is) or Notices
             OPEN("a1", POD_V_RECAP);
             fresh(); ph_render(&F, &N, &M, now);
-            CHECK_NO_BAND();
+            CHECK_BAND(3, "r1");
             OPEN("a1", POD_V_TALK);
             fresh(); ph_render(&F, &N, &M, now);
             CHECK_NO_BAND();
@@ -2115,14 +2126,52 @@ int main(void) {
             fresh(); ph_render(&F, &N, &M, now);
             CHECK_NO_BAND();
             CHECK(hits_of(POD_A_ENTER_TAB) == 1 && nth_hit(POD_A_ENTER_TAB, 0)->y == 56);
-            // An AGENT frame whose agent opens on its recap draws the recap before the nav flips it: no band, as on Recap
+            // An AGENT frame whose agent opens on its recap draws the recap before the nav flips it: the band too, as on Recap (#4933)
             pod_model_needs_on(&M, true, true);
             pod_model_needs(&M, rows, 3, 3, now);
             pod_model_recap(&M, "a1", "Shipped the release.", false);
             CHECK(pod_model_opens_on_recap(&M, pod_model_find(&M, "a1")));
             OPEN("a1", POD_V_AGENT);
             fresh(); ph_render(&F, &N, &M, now);
-            CHECK_NO_BAND();
+            CHECK_BAND(3, "r1");
+            CHECK(recap_top() > 0 && text_run("Shipped the release."));
+            // The recap's group (bubble, tail, who row) clears the band and the header it moves (#4933): its top at least 98 while
+            // the band shows (the header's bottom, POD_BAR_H 72 + 20, and 6 px, as 78 is under the plain 72), else 40. A short recap
+            // is centred lower already and does not move; an 8-row one (the group 564 px tall) moves from 78 to 98 and ends at 662,
+            // 58 px clear of the bottom; a longer one's window and drag hit move with it, and the band's hit comes after the drag hit
+            // (the later hit wins a touch). The same on a Recap frame and on an AGENT frame drawing it.
+            {
+                static char lr[1200];
+                for (int c = 0; c < 3; c++) {
+                    if (c == 0) snprintf(lr, sizeof lr, "Shipped the release.");
+                    else recap_rows(lr, sizeof lr, c == 1 ? 8 : 12);
+                    pod_model_recap(&M, "a1", lr, false);
+                    for (int v = 0; v < 2; v++) {
+                        OPEN("a1", v ? POD_V_AGENT : POD_V_RECAP);
+                        pod_model_needs_on(&M, false, false);
+                        fresh(); ph_render(&F, &N, &M, now);
+                        CHECK_NO_BAND();
+                        const int plain = recap_top();
+                        pod_model_needs_on(&M, true, true);
+                        pod_model_needs(&M, rows, 3, 3, now);
+                        fresh(); ph_render(&F, &N, &M, now);
+                        CHECK_BAND(3, "r1");
+                        const int with = recap_top();
+                        CHECK(plain >= 40 && with >= 98);
+                        if (c == 0) CHECK(with == plain);
+                        else CHECK(plain == 78 && with == 98 && with + 424 + 18 + 122 == 662);
+                        const ht_run_t *who = text_run("alpha");
+                        CHECK(who && who->x == 160 && who->y > with + (c ? 424 : 102));   // under the bubble (1 row: 102 px, 8: 424)
+                        const ht_run_t *t[24];
+                        CHECK(recap_texts(t, 24) >= 1 && t[0]->y > with);
+                        if (c == 2) {
+                            const pod_hit_t *h = nth_hit(POD_A_RECAP_TEXT, 0);
+                            CHECK(h && h->y == 98 && h->h == 424 && hit_index(POD_A_RECAP_TEXT) < hit_index(POD_A_NEED_BAND));
+                        }
+                    }
+                }
+                pod_model_recap(&M, "a1", "Shipped the release.", false);
+            }
             #undef CHECK_BAND
             #undef CHECK_NO_BAND
         }

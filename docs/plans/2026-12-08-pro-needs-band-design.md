@@ -28,7 +28,7 @@ Done when:
    (`ht_need_proceeds`) and whose page is not on the glass (state `BEHIND`, `AHEAD` or `ASIDE`, not `OPENED`). Not the
    daemon's `total`, which also counts progress-only rows and rows the device does not hold.
 2. **Where:** the agent screen and Overview only. Hidden on Recap (a long recap can reach under the band; the mockup
-   draws only the two screens).
+   draws only the two screens). Superseded by #4933: the band shows on Recap too (this covers every "no band on Recap" in this design).
 3. **Gestures:** a swipe down on the top edge outside the band still opens Notices, as today. Only a tap or a swipe
    down that starts on the band reopens the card.
 4. **Order:** the code starts after #4847 (recap 2x) and #4844 (Builder 5: a tap on the agent's header opens its app)
