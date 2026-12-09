@@ -874,18 +874,20 @@ fi
 
   it('answers a timed-out buffer load once, though its killed client closes after the deadline', async () => {
     const clients: Array<EventEmitter & { stdin: PassThrough, kill: ReturnType<typeof vi.fn> }> = []
-    vi.mocked(spawn).mockImplementation((() => {
-      const client = Object.assign(new EventEmitter(), { stdin: new PassThrough(), kill: vi.fn() })
-      clients.push(client)
-      return client
-    }) as unknown as typeof spawn)
+    const client = () => {
+      const made = Object.assign(new EventEmitter(), { stdin: new PassThrough(), kill: vi.fn() })
+      clients.push(made)
+      return made
+    }
+    vi.mocked(spawn).mockImplementation(client as unknown as typeof spawn)
     const expire: Array<() => void> = []
     const cancel = vi.fn()
     vi.mocked(patientDeadline).mockImplementation((_ms, onExpire) => { expire.push(onExpire); return cancel })
     const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    let pasted: Promise<boolean> | undefined
     try {
       assumeTmuxVersion({ major: 3, minor: 7 })
-      const pasted = pasteRawIntoTmux('%7', 'clipboard')
+      pasted = pasteRawIntoTmux('%7', 'clipboard')
       await vi.waitFor(() => expect(expire).toHaveLength(1))
       expire[0]()
       expect(clients[0].kill).toHaveBeenCalledWith('SIGKILL')
@@ -897,6 +899,15 @@ fi
       expect(await pasted).toBe(false)
       expect(error).toHaveBeenCalledWith('[tmux] load-buffer for %7 failed')
     } finally {
+      // A failed check leaves the paste in flight. It ends here on clients that fail: after the real spawn and the
+      // worker's PATH are back, its next load-buffer reached whatever tmux that PATH has.
+      vi.mocked(spawn).mockImplementation((() => {
+        const late = client()
+        queueMicrotask(() => late.emit('close', 1))
+        return late
+      }) as unknown as typeof spawn)
+      for (const open of clients) open.emit('close', 1)
+      await pasted
       error.mockRestore()
       vi.mocked(spawn).mockReset()
       vi.mocked(patientDeadline).mockReset()
