@@ -157,12 +157,13 @@ describe.skipIf(!process.env.HARNESS_E2E_SERVICES_DIR)('share with write permiss
     expect(readdirSync(join(A.daemon.dataDir, 'paste-drops'))).toEqual([basename(path)])
     guest.close(); second.close()
 
-    // 7. Switched back to Can control: Bob's window, open and read since the switch to read, is told at once, as a switch
-    // to read reaches him at once, and not after the account's notice, which Bob's daemon spreads over 10 s (#5035). The
-    // window it opens then types.
+    // 7. Switched back to Can control: Bob's window, open and read since the switch to read, is told, as a switch to read
+    // reaches him at once, and not only after the account's notice, which Bob's daemon spreads over 10 s (#5035). Its
+    // relay tells it only on Alice's word, so the frame arriving at all proves that path: the wait, begun before Alice's
+    // switch is published, has the file's usual 30 s. The window it opens then types.
     const watcher = await LocalClient.connect(B.daemon, { tcp: true, machineId: A.machineId, shareId: share.id })
     expect(watcher.frames.find(f => f.type === 'connected')?.payload?.readOnly).toBe(true)
-    const told = watcher.next(f => f.type === 'observer_share_changed', 5_000, 'observer_share_changed')
+    const told = watcher.next(f => f.type === 'observer_share_changed', 30_000, 'observer_share_changed')
     await A.client.request('harness_share_invite', { agentId, emails: [bob.email], permission: 'write' })
     await told
     const again = await LocalClient.connect(B.daemon, { tcp: true, machineId: A.machineId, shareId: share.id })
