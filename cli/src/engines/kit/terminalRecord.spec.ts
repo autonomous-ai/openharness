@@ -88,7 +88,7 @@ it.each([
 ])('judges the file it opened, not the one it looked at: %s put there in between', async (_name, swap, reason) => {
   const file = join(dir, 'tty-dev-pts-3')
   write('tty-dev-pts-3', { session_id: ID, ts: 1_000 })
-  vi.mocked(lstat).mockImplementationOnce(async path => { const info = lstatSync(path); swap(file); return info })
+  vi.mocked(lstat).mockImplementationOnce((async (...args: Parameters<typeof lstatSync>) => { const info = lstatSync(...args); swap(file); return info }) as typeof lstat)
   expect(await readTerminalRecord(rule, home, ['tty-dev-pts-3'], 0)).toEqual({ state: 'ignored', reason })
 })
 
