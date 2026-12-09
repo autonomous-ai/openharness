@@ -127,11 +127,15 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 /** One tmux command on a given server, its output trimmed: isolatedTmux's `run`, or a test's own call naming its socket. */
 export type TmuxCall = (...args: string[]) => Promise<string>
 
-/** The pid of each pane on the server [tmux] reaches; none when no server answers. Read before kill-server, which takes
- *  the list with it. */
+/** The pid of each pane still running on the server [tmux] reaches; none when no server answers. Read before
+ *  kill-server, which takes the list with it. A pane kept after its process exited (remain-on-exit) still has that
+ *  process's pid, which may be any process's by now: never waited on. */
 export async function panePids(tmux: TmuxCall): Promise<number[]> {
-  const listed = await tmux('list-panes', '-a', '-F', '#{pane_pid}').catch(() => '')
-  return listed.split('\n').map(Number).filter((pid) => Number.isSafeInteger(pid) && pid > 1)
+  const listed = await tmux('list-panes', '-a', '-F', '#{pane_dead} #{pane_pid}').catch(() => '')
+  return listed.split('\n').flatMap((line) => {
+    const [dead, pid] = line.split(' ').map(Number)
+    return dead === 0 && Number.isSafeInteger(pid) && pid! > 1 ? [pid!] : []
+  })
 }
 
 /** How long panes get to end after kill-server. A zsh writing its history ends within milliseconds on a quiet Mac; the

@@ -426,15 +426,19 @@ function ownerWritable(folder) {
 }
 
 /**
- * The pid of each pane on the tmux server at [socket], read before kill-server takes the list with it; none when no
- * server answers. Then, as src/testing/spawnedRuns.ts panesEnded, they are waited for, at most 5 s, before the root is
+ * The pid of each pane still running on the tmux server at [socket], read before kill-server takes the list with it;
+ * none when no server answers. A pane kept after its process exited (remain-on-exit) is left out: its pid may be any
+ * process's by now. Then, as src/testing/spawnedRuns.ts panesEnded, they are waited for, at most 5 s, before the root is
  * removed: kill-server returns before its panes have exited, and a zsh among them writes its history into the root's
  * home as it ends (#5028). What is still running then is logged, and the removal tried all the same.
  */
 function panePids(socket) {
   try {
-    return execFileSync('tmux', ['-S', socket, 'list-panes', '-a', '-F', '#{pane_pid}'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5_000 })
-      .split('\n').map(Number).filter((pid) => Number.isSafeInteger(pid) && pid > 1)
+    return execFileSync('tmux', ['-S', socket, 'list-panes', '-a', '-F', '#{pane_dead} #{pane_pid}'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5_000 })
+      .split('\n').flatMap((line) => {
+        const [dead, pid] = line.split(' ').map(Number)
+        return dead === 0 && Number.isSafeInteger(pid) && pid > 1 ? [pid] : []
+      })
   } catch { return [] }
 }
 
