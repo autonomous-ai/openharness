@@ -9,13 +9,15 @@ import { platform, arch } from 'node:os'
 import { deflateSync, inflateSync } from 'node:zlib'
 import { performance } from 'node:perf_hooks'
 import { parseArgs } from 'node:util'
+import { env } from '../src/config/env.js'
 import { decodeTerminalLocal, encodeTerminalLocal, TerminalBinaryKind } from '../src/lib/terminalBinary.js'
+import { openLocalDaemonWs } from '../src/testing/localDaemon.js'
 import { createBenchmarkRoute, verifyExchange, type BenchmarkRoute } from './benchmark-route.js'
 
 const { values } = parseArgs({ options: {
   machine: { type: 'string' }, label: { type: 'string', default: 'target' },
   output: { type: 'string' }, samples: { type: 'string', default: '200' },
-  port: { type: 'string', default: '18473' },
+  port: { type: 'string', default: String(env.PORT) },
   local: { type: 'boolean', default: false },
   'control-samples': { type: 'string', default: '30' },
   revision: { type: 'string' },
@@ -54,7 +56,10 @@ const result: Record<string, any> = {
 }
 
 class Peer {
-  readonly socket = new WebSocket(`ws://127.0.0.1:${port}/api/local-ws`, { handshakeTimeout: 10000 })
+  // A route adapter is an in-process test server, not the daemon, so it is reached over TCP; the daemon over its socket.
+  readonly socket = routeAdapter
+    ? new WebSocket(`ws://127.0.0.1:${port}/api/local-ws`, { handshakeTimeout: 10000 })
+    : openLocalDaemonWs(env.ADAPTER_DATA_DIR, daemonPort, { handshakeTimeout: 10000 })
   readonly opened: Promise<void>
   readonly waiters = new Set<Waiter>()
   readonly modes: { atMs: number; mode: string }[] = []
