@@ -5,19 +5,31 @@ import {
 } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   formatSent, paneOwner, parseSendArgs, readMessageFile, readSendFile, realInFolders, SEND_USAGE, sendCommand, sendPane,
   type SendFileFs, type TempFolderOs,
 } from './command.js'
 import { MessageError } from './model.js'
 import { RefusedError, type MessagesLine, type Rpc, type RpcTarget } from './rpc.js'
+import { LARGE_INO, NEAR_INO, withIno } from '../testing/largeFileId.js'
+
+/** The id a test gives the named file's lstat, as NTFS gives above 2^53; every argument passes through. */
+const ids = vi.hoisted((): { lstat?: bigint } => ({}))
+vi.mock('node:fs', async (original) => {
+  const fs = await original<typeof import('node:fs')>()
+  const lstatSync = (...args: Parameters<typeof fs.lstatSync>) => {
+    const info = fs.lstatSync(...args)
+    return ids.lstat === undefined || !info ? info : withIno(info, ids.lstat)
+  }
+  return { ...fs, lstatSync }
+})
 
 const SEND_NEXT = 'Next: harness send  (alone: who is here, and any reply to you)'
 
 let dir: string
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'send-')) })
-afterEach(() => rmSync(dir, { recursive: true, force: true }))
+afterEach(() => { delete ids.lstat; rmSync(dir, { recursive: true, force: true }) })
 
 /** What a read of a file for an agent refused, by its code and words. */
 function refusal(read: () => unknown): { code: string; message: string } | null {
@@ -374,6 +386,19 @@ describe('a file sent with the message', () => {
       return openSync(at, flags)
     } }
     expect(refusal(() => readSendFile(path, [temp], swapped))).toEqual(notInTemp)
+    expect(reads).toBe(0)
+  })
+
+  it('refuses a file opened in its place whose id rounds alike to the one checked (#5007)', () => {
+    const path = join(temp, 'build.zip')
+    writeFileSync(path, 'the build')
+    let reads = 0
+    const opened: SendFileFs = { openSync, closeSync,
+      fstatSync: ((fd: number, options?: { bigint?: boolean }) => withIno(fstatSync(fd, options), NEAR_INO)) as SendFileFs['fstatSync'],
+      readSync: (fd, buffer, offset, length, position) => { reads++; return readSync(fd, buffer, offset, length, position) } }
+    ids.lstat = LARGE_INO
+    expect(refusal(() => readSendFile(path, [temp], opened))?.code).toBe('FILE_NOT_IN_TMP')
+    expect(refusal(() => readMessageFile(path, [temp], opened))?.code).toBe('TEXT_FILE')
     expect(reads).toBe(0)
   })
 
