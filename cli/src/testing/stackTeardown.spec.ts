@@ -104,12 +104,17 @@ describe.skipIf(process.platform === 'win32')('teardownStack', () => {
 
   it('names a recorded fixture still answering after its SIGKILL', async () => {
     const pids = pidsDir()
-    // A record no signal to its pid closes: this spec listens on it itself, under the pid of a sleep of its own.
-    const sleeper = spawn('/bin/sleep', ['30'], { stdio: 'ignore' })
+    // A record no signal to its pid closes: this spec listens on it itself, under the pid of a sleep of its own. The
+    // sleep ignores SIGTERM (an ignored signal stays ignored across exec), so the SIGKILL after it still finds it: one
+    // that died of the SIGTERM would be reaped, and its pid free for any process, before the SIGKILL.
+    const sleeper = spawn('/bin/sh', ['-c', 'trap "" TERM; echo ready; exec /bin/sleep 30'], { stdio: ['ignore', 'pipe', 'ignore'] })
     started.push(sleeper)
+    await once(sleeper.stdout!, 'data')
     const record = createServer(socket => socket.destroy()).listen(join(pids, `codex-${sleeper.pid}`))
     servers.push(record)
     await once(record, 'listening')
     await expect(teardownStack([], pids, options)).rejects.toThrow(`pid ${sleeper.pid} (codex-${sleeper.pid})`)
+    await until(() => sleeper.signalCode ?? undefined)
+    expect(sleeper.signalCode).toBe('SIGKILL')
   })
 })
