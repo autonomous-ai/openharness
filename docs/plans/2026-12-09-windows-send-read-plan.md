@@ -39,7 +39,7 @@ its answer onto today's refusals; macOS and Linux keep today's read.
   `GetFullPathNameW` form does not start with the folder as `TEMP` gives it or as its final path.
 - The folder: `TEMP` (else `TMP`) from `CreateEnvironmentBlock(token, FALSE)` of this process's token. Never the
   process's own environment. No `<drive>:\tmp` on Windows.
-- CLI call: 10 s timeout, `windowsHide`, `maxBuffer` = header room + `--max`. The binary is
+- CLI call: 10 s timeout, `windowsHide`, `maxBuffer` = header room + `--max`, at least the longest refusal line. The binary is
   `ptyHostBinary({ env: {}, runtimeDir: harnessPath('runtime', <the account's home from the user database>) })`, never
   `HARNESS_PTY_BIN`.
 - Fail closed: exit 2, a missing binary, a timeout, any other exit or output that does not parse refuse

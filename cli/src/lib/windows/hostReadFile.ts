@@ -16,6 +16,11 @@ import { installedPtyHost } from '../ptyHost/launch.js'
 export const HOST_READ_TIMEOUT_MS = 10_000
 /** Room for the header line, `{"size":<up to 20 digits>}\n`. */
 export const HOST_READ_HEADER_BYTES = 64
+/**
+ * Room for the longest refusal line, `{"refused":"not_a_file","folder":"<folder>"}\n`: a folder Windows names is at
+ * most 32,767 UTF-16 units, each at most 6 bytes once JSON-escaped (`\u001f`).
+ */
+export const HOST_READ_REFUSAL_BYTES = 64 + 6 * 32_767
 
 /** Why the host gave no answer: it exited 2 (an older host), ran past its time, is not there, or answered otherwise. */
 export type ReaderOldCause = 'exit 2' | 'timed out' | 'not found' | 'bad answer'
@@ -56,8 +61,10 @@ export function hostReadFile(path: string, max: number, options: HostReadOptions
   let result: HostRunResult
   try {
     // The host runs from its own folder.
+    // Room for a read's answer or a refusal's, whichever is longer: a read past max is still refused below.
+    const maxBuffer = Math.max(max + HOST_READ_HEADER_BYTES, HOST_READ_REFUSAL_BYTES)
     result = (options.run ?? defaultRun)(binary, ['read-file', '--max', String(max), '--', path],
-      { cwd: dirname(binary), timeout: HOST_READ_TIMEOUT_MS, maxBuffer: max + HOST_READ_HEADER_BYTES, windowsHide: true })
+      { cwd: dirname(binary), timeout: HOST_READ_TIMEOUT_MS, maxBuffer, windowsHide: true })
   } catch {
     return BAD_ANSWER
   }

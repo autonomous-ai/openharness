@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { harnessPath } from '../../config/harnessHome.js'
 import { writeExecutable } from '../../testing/executableFixture.js'
 import { installedPtyHost } from '../ptyHost/launch.js'
-import { HOST_READ_HEADER_BYTES, HOST_READ_TIMEOUT_MS, hostReadFile, type HostRun } from './hostReadFile.js'
+import { HOST_READ_HEADER_BYTES, HOST_READ_REFUSAL_BYTES, HOST_READ_TIMEOUT_MS, hostReadFile, type HostRun } from './hostReadFile.js'
 
 // The host's file name on this OS, as launch.ts looks for it in a version folder.
 const BINARY = process.platform === 'win32' ? 'harness-pty.exe' : 'harness-pty'
@@ -53,9 +53,14 @@ describe('hostReadFile', () => {
     expect(readWith(run)).toEqual({ bytes: Buffer.from('the build'), size: 9 })
     expect(run).toHaveBeenCalledTimes(1)
     expect(run).toHaveBeenCalledWith(HOST, ['read-file', '--max', '21', '--', FILE],
-      { cwd: HOST_FOLDER, timeout: 10_000, maxBuffer: 85, windowsHide: true })
+      { cwd: HOST_FOLDER, timeout: 10_000, maxBuffer: 196_666, windowsHide: true })
     expect(HOST_READ_TIMEOUT_MS).toBe(10_000)
     expect(HOST_READ_HEADER_BYTES).toBe(64)
+    expect(HOST_READ_REFUSAL_BYTES).toBe(196_666)
+    // A send's max, past the longest refusal: a read's answer sets the room.
+    const send = answering(0, HEADER_AND_BYTES)
+    hostReadFile(FILE, 20 * 1024 * 1024 + 1, { binary: () => HOST, run: send })
+    expect(send.mock.calls[0]![2].maxBuffer).toBe(20 * 1024 * 1024 + 65)
   })
 
   it('reads an empty file, and a read of exactly max bytes with the whole file\'s size', () => {
@@ -69,7 +74,8 @@ describe('hostReadFile', () => {
     /** A host that wrote [line] and exited 1, cut at maxBuffer as spawnSync cuts it. */
     const writing = (line: string): HostRun => (_file, _args, { maxBuffer }) => {
       const out = Buffer.from(line)
-      return out.length > maxBuffer ? { status: null, stdout: out.subarray(0, maxBuffer), error: failed('ENOBUFS') } : { status: 1, stdout: out }
+      if (out.length <= maxBuffer) return { status: 1, stdout: out }
+      return { status: null, stdout: out.subarray(0, maxBuffer), error: failed('ENOBUFS') }
     }
     // 32,767 UTF-16 units, each 6 bytes once escaped (`\u001f`): no refusal line is longer.
     for (const folder of [`${FOLDER}\\2`, '\u001f'.repeat(32_767)]) {

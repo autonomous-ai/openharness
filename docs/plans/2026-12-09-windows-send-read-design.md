@@ -105,7 +105,8 @@ back.
   `windows/processTable.ts`. The binary is found as `callerPane` finds it:
   `ptyHostBinary({ env: {}, runtimeDir: harnessPath('runtime', accountHome()) })`. A binary that the command's
   environment names is never run.
-- The call is `execFile` with `windowsHide`, a 10 s timeout and `maxBuffer` of the header plus `--max`.
+- The call is `execFile` with `windowsHide`, a 10 s timeout and `maxBuffer` of the header plus `--max`, and never less
+  than the longest refusal line: its folder is at most 32,767 UTF-16 units, each at most 6 bytes once JSON-escaped.
   - `--max` is `LIMITS.fileBytes + 1`, as today.
   - The path is the typed one, resolved against the working folder. On Windows the CLI names no folders: `read-file`
     takes the account's.
