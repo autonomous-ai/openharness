@@ -250,29 +250,37 @@ describe('the edge host: several services in one process of their own', () => {
   // The probe of this machine's engines left the core's process for this one (the audit of 2026-11-12): a full
   // probe starts up to sixteen login shells.
   it('names the engines here, and a probe asked while it is down waits for it to be back', async () => {
-    // As in CI runs 47359556439 and 48219911340: the projects reader has not connected yet (its first tries came
-    // before the core listened), so fs_list_dir is answered SERVICE_UNAVAILABLE while the edge host is still alive.
+    // Absent at first, so the probe connects; there before the kill, so the restarted host's probe stays off the core
+    // until the test lets it go, and the probe asked meanwhile is held for as long as that takes.
     const holdDir = mkdtempSync(join(tmpdir(), 'probe-hold-'))
     const hold = join(holdDir, 'hold')
-    writeFileSync(hold, '')
     onTestFinished(() => rmSync(holdDir, { recursive: true, force: true }))
-    const d = await fresh({ HARNESSD_TEST_HOLD_CONNECT: `projects:${hold}` })
+    const d = await fresh({ HARNESSD_TEST_HOLD_CONNECT: `engineProbe:${hold}` })
     const client = await LocalClient.connect(d)
     const connected = () => d.log().split('[services] engineProbe connected').length - 1
     await until('the engine probe to connect to the core', () => connected() >= 1 || null, 30_000, 200)
-    const installed = async () => {
-      const answer = await client.request('engines_probe', { engines: ['claude', 'codex'] }, 60_000)
+    const probe = () => client.request('engines_probe', { engines: ['claude', 'codex'] }, 60_000)
+    const installed = (answer: Record<string, any>) => {
       expect(answer.error, JSON.stringify(answer)).toBeUndefined()
       return answer.engines.map((entry: Record<string, any>) => [entry.engine, entry.installed, entry.signedIn])
     }
-    expect(await installed()).toEqual([['claude', true, true], ['codex', true, true]])
+    expect(installed(await probe())).toEqual([['claude', true, true], ['codex', true, true]])
     // A caller told nothing would take it for no engine here: asked while the host is gone, the answer waits for the one
     // the master starts.
+    writeFileSync(hold, '')
     const before = edgePids(d)
     expect(before).toHaveLength(1)
     for (const pid of before) process.kill(pid, 'SIGKILL')
-    await until('the core to see the edge host gone', async () => (await client.request('fs_list_dir', {}, 30_000)).error === 'SERVICE_UNAVAILABLE' || null, 30_000, 50)
-    expect(await installed()).toEqual([['claude', true, true], ['codex', true, true]])
+    // Down as the core sees the probe itself. Another service's answer is no sign: in CI runs 47359556439 and
+    // 48219911340 the projects reader had not connected yet, so fs_list_dir was refused while the host was still up,
+    // and the probe went out on the dying connection. The core answers such a request SERVICE_UNAVAILABLE as that
+    // connection closes, by design: one already sent is never sent again, so a command never does its work twice.
+    await until('the core to see the engine probe gone', () => d.log().includes('[services] engineProbe disconnected') || null, 30_000, 50)
+    const asked = probe()
+    await until('the master to restart the edge host', () => restarts(d) >= 1 || null, 30_000, 200)
+    expect(connected()).toBe(1)
+    rmSync(hold)
+    expect(installed(await asked)).toEqual([['claude', true, true], ['codex', true, true]])
     expect(connected()).toBe(2)
     expect(edgePids(d).some((pid) => !before.includes(pid))).toBe(true)
     expect(d.coresStarted()).toBe(1)
