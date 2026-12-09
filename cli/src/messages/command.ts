@@ -57,9 +57,10 @@ const runGetconf: Getconf = (name) =>
  * allows. On macOS the account's own folder, which the OS names (`getconf DARWIN_USER_TEMP_DIR`), and /tmp; elsewhere
  * /tmp alone. Claude Code's sandbox gives its agents a TMPDIR under /tmp, so a copy there still counts. A failed or odd
  * answer from getconf counts no folder of its own: falling back to os.tmpdir() would bring the setting back.
- * Windows asks for none here: its terminal host names the account's ([readForAgent]).
+ * On Windows none: its terminal host names the account's ([readForAgent]).
  */
 export function accountTempFolders(platform: NodeJS.Platform = process.platform, getconf: Getconf = runGetconf): string[] {
+  if (platform === 'win32') return []
   if (platform !== 'darwin') return ['/tmp']
   let own = ''
   try { own = getconf('DARWIN_USER_TEMP_DIR').trim().replace(/\/+$/, '') } catch { /* counted as none: only /tmp */ }
