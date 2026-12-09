@@ -37,10 +37,10 @@ const LINES_QUEUED: usize = 16;
 /// How long a child's end waits for its stderr to end too, so the log has its last line. The stream ends with the child
 /// unless something it left behind holds it open.
 const STDERR_GRACE: Duration = Duration::from_secs(1);
-/// The four shapes of a child's stderr its log carries as it comes (`logged_stderr`), as the watch says only there that
-/// a newer one took its tabs stream and goes on, or that a sound, Notifications or Voice language change failed: this
-/// line exactly, or one of CODED_STDERR and a code. Every other line of stderr is outside text and stays out of the log
-/// but for a failure's last line.
+/// The five shapes of a child's stderr its log carries as it comes (`logged_stderr`), as the watch says only there that
+/// a newer one took its tabs stream and goes on, or that a sound, Notifications, Voice language or Screen change
+/// failed: this line exactly, or one of CODED_STDERR and a code. Every other line of stderr is outside text and stays
+/// out of the log but for a failure's last line.
 const LOGGED_STDERR: &str = "tabs stream replaced";
 /// A failed sound change, then its code: one of the watch's own words or the daemon's error code, never a message.
 const SOUND_STDERR: &str = "sound: ";
@@ -48,8 +48,10 @@ const SOUND_STDERR: &str = "sound: ";
 const NOTIFY_STDERR: &str = "notify: ";
 /// A failed Voice language change, then its code, of the same kind as a sound change's.
 const VOICE_STDERR: &str = "voice: ";
+/// A failed Screen change, then its code, of the same kind as a sound change's.
+const SCREEN_STDERR: &str = "screen: ";
 /// The prefixes a code follows, one list so the check and the line's bound cannot disagree.
-const CODED_STDERR: [&str; 3] = [SOUND_STDERR, NOTIFY_STDERR, VOICE_STDERR];
+const CODED_STDERR: [&str; 4] = [SOUND_STDERR, NOTIFY_STDERR, VOICE_STDERR, SCREEN_STDERR];
 const CODE_MAX: usize = 32;
 /// The longest version the About panel shows: what the CLI prints is outside text.
 const VERSION_MAX: usize = 32;
