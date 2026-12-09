@@ -1,5 +1,5 @@
 /** Registry preparation may wait; its final authority check and publication may not yield. */
-import { closeSync, constants, fstatSync, lstatSync, openSync, opendirSync, readSync, renameSync, rmdirSync, unlinkSync } from 'node:fs'
+import { closeSync, constants, fstatSync, lstatSync, openSync, opendirSync, readSync, renameSync, rmdirSync, unlinkSync, type BigIntStats } from 'node:fs'
 import * as fs from 'node:fs/promises'
 import type { FileHandle } from 'node:fs/promises'
 import { execFile } from 'node:child_process'
@@ -12,6 +12,7 @@ import { psEnv } from './childLocale.js'
 import { ownProcessGroup } from './windows/noWindow.js'
 import { errorKind } from './log.js'
 import { removeQuietly } from './removePath.js'
+import { mtimeMsUp } from '../engines/kit/identityScan.js'
 
 // Every registry write's bound: the queue's and confirmLaunch's (registry.ts). Specs read it too (testing/registryDeadline.ts).
 export const REGISTRY_WRITE_DEADLINE_MS = 5_000
@@ -293,24 +294,26 @@ function readOwnerNow(file: string): { owner: Owner | null; modified: number } {
   }
 }
 
-function lockNow(lock: string, identity: { ino: number; dev: number }) {
-  let stat: ReturnType<typeof lstatSync>
-  try { stat = lstatSync(lock) } catch (error) { if (missing(error)) return null; throw error }
+// The lock's identity is read exactly: NTFS ids above 2^53 round in a Number stat, so another folder put in the lock's
+// place could read as the one looked at (#5007).
+function lockNow(lock: string, identity: Pick<BigIntStats, 'dev' | 'ino'>) {
+  let stat: BigIntStats
+  try { stat = lstatSync(lock, { bigint: true }) } catch (error) { if (missing(error)) return null; throw error }
   const owner = uid()
-  if (!stat.isDirectory() || stat.isSymbolicLink() || (owner !== null && stat.uid !== owner)
-    || (process.platform !== 'win32' && (stat.mode & 0o777) !== 0o700)) {
+  if (!stat.isDirectory() || stat.isSymbolicLink() || (owner !== null && stat.uid !== BigInt(owner))
+    || (process.platform !== 'win32' && (stat.mode & 0o777n) !== 0o700n)) {
     throw new RegistryPersistenceUnavailable('registry lock has unsafe owner, mode, or type')
   }
   return stat.ino === identity.ino && stat.dev === identity.dev ? stat : null
 }
 
-function removeLockNow(lock: string, identity: { ino: number; dev: number }, expected?: Owner): boolean {
+function removeLockNow(lock: string, identity: Pick<BigIntStats, 'dev' | 'ino'>, expected?: Owner): boolean {
   const stat = lockNow(lock, identity)
   if (!stat) return false
   const current = readOwnerNow(join(lock, 'owner.json'))
   if (expected ? !current.owner || !sameOwner(current.owner, expected)
     : Number(current.owner?.pid) > 0 && !!current.owner?.token
-      || Date.now() - Math.max(stat.mtimeMs, current.modified) <= OWNERLESS_MS) return false
+      || Date.now() - Math.max(mtimeMsUp(stat), current.modified) <= OWNERLESS_MS) return false
   // A protocol lock contains at most one file. Read at most two entries;
   // unexpected state must never turn core cleanup into a recursive walk.
   const directory = opendirSync(lock, { bufferSize: 1 })
@@ -325,7 +328,7 @@ function removeLockNow(lock: string, identity: { ino: number; dev: number }, exp
   const final = readOwnerNow(join(lock, 'owner.json'))
   if (expected ? !final.owner || !sameOwner(final.owner, expected)
     : Number(final.owner?.pid) > 0 && !!final.owner?.token
-      || Date.now() - Math.max(stat.mtimeMs, final.modified) <= OWNERLESS_MS) return false
+      || Date.now() - Math.max(mtimeMsUp(stat), final.modified) <= OWNERLESS_MS) return false
   try { unlinkSync(join(lock, 'owner.json')) } catch (error) { if (!missing(error)) throw error }
   if (!lockNow(lock, identity)) return false
   try { rmdirSync(lock) }
@@ -370,7 +373,7 @@ export async function registryFileLock<T>(directory: string, deadline: RegistryW
   const ownerFile = join(lock, 'owner.json')
   const token = randomUUID()
   let created = false, entered = false
-  let identity: { ino: number; dev: number } | undefined
+  let identity: Pick<BigIntStats, 'dev' | 'ino'> | undefined
   const checkOwner = () => {
     deadline.check()
     const stat = identity && lockNow(lock, identity)
@@ -382,7 +385,7 @@ export async function registryFileLock<T>(directory: string, deadline: RegistryW
   const removeOwned = async () => {
     if (!identity) return
     try {
-      const stat = await fs.lstat(lock)
+      const stat = await fs.lstat(lock, { bigint: true })
       if (stat.ino !== identity.ino || stat.dev !== identity.dev) return
       const owner = await readOwner(ownerFile)
       if (owner?.token === token && owner.pid === process.pid) removeLockNow(lock, identity, owner)
@@ -419,7 +422,7 @@ export async function registryFileLock<T>(directory: string, deadline: RegistryW
       }
       if (created) {
         // Known before anything can end this turn, so a lock it holds is always removed, never left to a live owner.
-        identity = lstatSync(lock)
+        identity = lstatSync(lock, { bigint: true })
         check()
         checkOwner()
         entered = true
@@ -438,14 +441,15 @@ export async function registryFileLock<T>(directory: string, deadline: RegistryW
       check()
       let owner: Owner | undefined
       let since = Date.now()
-      let lockIdentity: { ino: number; dev: number } | undefined
+      let lockIdentity: Pick<BigIntStats, 'dev' | 'ino'> | undefined
       try {
-        const stat = await fs.lstat(lock)
+        const stat = await fs.lstat(lock, { bigint: true })
         lockIdentity = stat
-        since = stat.mtimeMs
+        // Rounded up, the lock never looks older than it is, so an ownerless one is never reclaimed early.
+        since = mtimeMsUp(stat)
         const ownerUid = uid()
-        if (!stat.isDirectory() || stat.isSymbolicLink() || (ownerUid !== null && stat.uid !== ownerUid)
-          || (process.platform !== 'win32' && (stat.mode & 0o777) !== 0o700)) throw new RegistryPersistenceUnavailable('registry lock has unsafe owner, mode, or type')
+        if (!stat.isDirectory() || stat.isSymbolicLink() || (ownerUid !== null && stat.uid !== BigInt(ownerUid))
+          || (process.platform !== 'win32' && (stat.mode & 0o777n) !== 0o700n)) throw new RegistryPersistenceUnavailable('registry lock has unsafe owner, mode, or type')
         const ownerStat = await fs.lstat(ownerFile)
         since = Math.max(since, ownerStat.mtimeMs)
         if (!ownerStat.isFile() || ownerStat.isSymbolicLink() || (ownerUid !== null && ownerStat.uid !== ownerUid)
@@ -455,7 +459,7 @@ export async function registryFileLock<T>(directory: string, deadline: RegistryW
       check()
       if (!(Number(owner?.pid) > 0 && owner?.token)) {
         if (Date.now() - since > OWNERLESS_MS && lockIdentity) {
-          const current = await fs.lstat(lock).catch(() => null)
+          const current = await fs.lstat(lock, { bigint: true }).catch(() => null)
           if (current?.ino === lockIdentity.ino && current.dev === lockIdentity.dev
             && removeLockNow(lock, lockIdentity)) continue
         }
