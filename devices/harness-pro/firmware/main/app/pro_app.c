@@ -145,6 +145,7 @@ static void settle(pod_out_t o)
 
 static void voice_begin_effect(const char *agent, const char *row);
 static void voice_end_effect(void);
+static void voice_abort(void);
 static void clarify_effect(const char *agent, const char *row);
 static void send_library(uint32_t request, int offset);
 
@@ -170,7 +171,7 @@ static void perform(const pod_out_t *o)
         break;
     case POD_FX_VOICE_BEGIN: voice_begin_effect(o->agent, o->row); break;
     case POD_FX_VOICE_END: voice_end_effect(); break;
-    case POD_FX_VOICE_ABORT: pro_voice_end(false); break;
+    case POD_FX_VOICE_ABORT: voice_abort(); break;
     case POD_FX_APP_PICK: pro_cable_send_app_pick(o->agent); break;
     case POD_FX_CLARIFY: clarify_effect(o->agent, o->row); break;
     case POD_FX_NONE: break;
@@ -908,6 +909,15 @@ static void voice_begin_effect(const char *agent, const char *row)
     leave();   // a refused start ends the voice: a switch held for it applies now
 }
 
+// Discard the voice, no lock held (it may notify pro_app and send on the cable). The leave() that queued the abort judged the
+// voice still open, so a switch held for it applies here (D11), not at the next tick.
+static void voice_abort(void)
+{
+    pro_voice_end(false);
+    pro_app_lock();
+    leave();
+}
+
 // R12: stopped before the recorder even started means nothing was recorded: cancel the start, say "Not sent".
 static void voice_end_effect(void)
 {
@@ -1111,7 +1121,7 @@ void pro_app_tick(void)
         }
     }
     leave();
-    if (orphan) pro_voice_end(false);   // no lock held: it may notify pro_app and send on the cable
+    if (orphan) voice_abort();
 }
 
 uint32_t pro_app_next_wake_ms(void)
