@@ -84,11 +84,7 @@ const own = {
   RECAP_WITHOUT_DEVICE: 'true', SUMMARY_MODE: 'local',
   TERMINAL_BACKENDS: 'tmux',
 }
-for (const name of ['CLAUDE_PROJECTS_DIR', 'GROK_HOME',
-  'AGY_HOME', 'AGY_CONFIG_DIR', 'COPILOT_HOME', 'CURSOR_HOME', 'CURSOR_CONFIG_DIR', 'CURSOR_DATA_DIR',
-  'OPENCODE_DATA_DIR', 'OPENCODE_PLUGIN_DIR', 'KILO_DATA_DIR', 'KILO_PLUGIN_DIR', 'PI_HOME',
-  'HERMES_HOME', 'COMMANDCODE_HOME', 'DEVIN_HOME', 'DEVIN_CONFIG_PATH', 'MUSE_HOME', 'MUSE_CONFIG_DIR',
-  'AMP_PLUGIN_DIR', 'AMP_SESSIONS_DIR', 'AMP_STATE_DIR', 'ORI_CREDENTIALS_PATH']) own[name] = join(root, name.toLowerCase())
+// The engines' homes are the helper's: each is its home's default, or the XDG folders' above, all in this run.
 const { stackDaemonEnv } = await tsImport(join(repo, 'cli/src/testing/stackDaemonEnv.ts'), import.meta.url)
 const env = await stackDaemonEnv(root, own)
 // Its tmux wrapper ahead of the helper's stubs and tools: a `tmux` the daemon or a pane runs is this run's server.
