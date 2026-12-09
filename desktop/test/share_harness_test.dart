@@ -1283,6 +1283,10 @@ void main() {
         );
       }
       expect(
+        shareSpanLabel(span(start, stop, 'taken', 'M' * 64), now),
+        'Took control 14:02 – 14:30 · Taken by ${'M' * 39}…',
+      );
+      expect(
         shareSpanLabel(span(start, null, null), now),
         'Took control 14:02 – now',
       );

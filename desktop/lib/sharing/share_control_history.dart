@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-import '../agent_messages/shared_tab_placement.dart' show plainSharedText;
+import '../agent_messages/shared_tab_placement.dart' show shortSharedText;
 import '../shared/theme/app_theme.dart' as grid;
 import '../widgets/desktop_chrome.dart';
 
@@ -16,7 +16,8 @@ String shareSpanLabel(Map<String, dynamic> span, DateTime now) {
   final until = time(span['until']);
   final today =
       at.year == now.year && at.month == now.month && at.day == now.day;
-  final by = span['by'] is String ? plainSharedText(span['by'] as String) : '';
+  // A guest's device name may run to 64 characters; it sits in a sentence.
+  final by = span['by'] is String ? shortSharedText(span['by'] as String) : '';
   final end = switch (span['end']) {
     'taken' when by.isNotEmpty => ' · Taken by $by',
     'taken' => ' · Taken',
