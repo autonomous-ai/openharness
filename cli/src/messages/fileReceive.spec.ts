@@ -291,6 +291,20 @@ describe('the received folder', () => {
     expect(files.sweep(always, T0)).toEqual([])
   })
 
+  it('keeps a whole file its sender named `.part`, whose message waits, past the hour a .part is kept, a restart too', () => {
+    const data = Buffer.from('a partial download, sent whole')
+    const files = new ReceivedFiles(root)
+    files.begin(ID, lead, header(data, 'video.mp4.part'), never, T0)
+    receive(files, ID, data)
+    const path = files.path(ID, header(data, 'video.mp4.part'))
+    expect(files.sweep(never, T0 + 61 * MINUTE)).toEqual([])
+    expect(readFileSync(path).equals(data)).toBe(true)
+    const again = new ReceivedFiles(root)
+    expect(again.sweep(never, T0 + 2 * 60 * MINUTE)).toEqual([])
+    expect(readFileSync(path).equals(data)).toBe(true)
+    expect(again.bytes()).toBe(data.length)
+  })
+
   it('sweeps a transfer idle an hour and keeps one still going', () => {
     const data = randomBytes(2 * CHUNK_BYTES)
     const [first, last] = chunks(data)
