@@ -25,7 +25,6 @@ function Quote([string]$argument) {
 
 $out = [IO.Path]::GetTempFileName(); $err = [IO.Path]::GetTempFileName()
 $start = @{ FilePath = $FilePath; NoNewWindow = $true; PassThru = $true; RedirectStandardOutput = $out; RedirectStandardError = $err }
-$start.WorkingDirectory = (Get-Location -PSProvider FileSystem).ProviderPath
 if ($ArgumentList.Count) { $start.ArgumentList = @($ArgumentList | ForEach-Object { Quote $_ }) -join ' ' }
 $verdict = @()
 $p = $null
