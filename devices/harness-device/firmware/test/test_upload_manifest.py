@@ -1,8 +1,9 @@
 """`make upload-circle` publishes against a fake bucket: merge, generation and image checks (#5051).
 
 scripts/upload-firmware.sh runs with --no-build and an explicit version (or bumping the published one,
-as `make upload-circle ARGS=--no-build` does), from a temp copy of the firmware dir (so the tracked version.txt is never written), with a fake `gcloud` first on PATH and
-the published version read by curl from a file:// URL. Nothing touches a real bucket or the network.
+as `make upload-circle ARGS=--no-build` does), from a temp copy of the firmware dir (so the tracked
+version.txt is never written), with a fake `gcloud` first on PATH and the published version read by
+curl from a file:// URL. Nothing touches a real bucket or the network.
 """
 from pathlib import Path
 import hashlib
