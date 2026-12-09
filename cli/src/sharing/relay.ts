@@ -7,8 +7,8 @@ import { DAEMON_LOCAL_ONLY_TYPES } from '../lib/relayFrames.js'
 import { recipientHandshake, type ObserverCipher } from './crypto.js'
 import { BACKEND_IDLE_DEADLINE_MS, watchSocketLiveness } from '../lib/wsLiveness.js'
 import { declaredClientQuery } from '../lib/declaredClient.js'
-import { encodeTerminalLocal, TerminalBinaryKind, type TerminalBinaryClear } from '../lib/terminalBinary.js'
-import { inputFrame } from './input.js'
+import { encodeTerminalLocal, type TerminalBinaryClear } from '../lib/terminalBinary.js'
+import { INPUT_PIECE_BYTES, INPUT_PIECES_MAX, inputFrame, inputKind } from './input.js'
 
 export interface SharedHarnessReference {
   id: string; agentId: string; name: string; engine: string | null; ownerPublicKey: string; expiresAt: string
@@ -35,25 +35,34 @@ const SHARE_LOOKUPS_MAX = 3
  *  responses or anything else into an observer stream by accident. */
 const READ_FRAMES = new Set(['terminal_capabilities', 'terminal_open', 'terminal_alive', 'terminal_ack', 'terminal_resync',
   'terminal_close', 'observer_viewer', 'observer_comments', 'observer_comment_post', 'observer_comment_remove'])
-/** What Can control adds: the input frames that come as JSON (`input.ts`). Keystrokes and pastes come as binary. */
-const WRITE_FRAMES = new Set([...READ_FRAMES, 'terminal_resize', 'terminal_scroll'])
+/** What Can control adds: the input frames that come as JSON (`input.ts`). Keystrokes, pastes and an upload's chunks
+ *  come as binary. */
+const WRITE_FRAMES = new Set([...READ_FRAMES, 'terminal_resize', 'terminal_scroll', 'terminal_chunked_upload_begin',
+  'terminal_chunked_upload_cancel'])
 
-/** A guest's paste, at most: base64 inside the sealed frame and base64 again around it, it stays under the server's
- *  64 KiB a message (backend observerWs.ts), which closes the guest past it (#5035). */
-export const GUEST_PASTE_MAX_BYTES = 32 * 1024
 /** What leaves one connection in a second, at most: the server closes one past 120, input and acks together. */
 export const RELAY_MESSAGES_PER_SECOND = 60
-/** How many frames, of any kind, may be waiting to leave when input comes; past it that input is refused and the
- *  window told it failed. */
+/** How many messages, a binary frame's pieces each counted, may be waiting to leave when input comes; past it that
+ *  input is refused whole and the window told it failed. 256 pieces are 8 MiB, four seconds at this pace. */
 const QUEUED_INPUT_MAX = 256
-/** Anything waiting to leave, at most. Acks and sizes fold into one a stream, scrolls into the one before them, and the
- *  other frames come one a person's action, so only a broken window queues this many; it is closed, as the server
- *  would have closed it. */
+/** Anything waiting to leave, at most, in messages. Acks and sizes fold into one a stream, scrolls into the one before
+ *  them, and the other frames come one a person's action, so only a broken window queues this many; it is closed, as
+ *  the server would have closed it. */
 const QUEUED_MAX = 512
 
 type Outer = 'observer_frame' | 'observer_input'
+/** A frame waiting to leave, `left` messages still to go: a binary one leaves as the owner's local API takes it
+ *  (`framed`), in pieces, and the rest whole. */
+interface Waiting { outer: Outer; frame: Frame; framed?: Buffer; left: number }
 /** A frame's payload as the window gave it, empty when it gave none. */
 const payloadOf = (frame: Frame): Record<string, unknown> => (frame.payload ?? {}) as Record<string, unknown>
+/** The next piece of `framed` to leave, `left` of them still to go: `binary` inside `observer_input` (input.ts
+ *  `inputPiece`). */
+function pieceOf(framed: Buffer, left: number): Frame {
+  const pieces = Math.ceil(framed.length / INPUT_PIECE_BYTES), piece = pieces - left
+  const bytes = framed.subarray(piece * INPUT_PIECE_BYTES, (piece + 1) * INPUT_PIECE_BYTES).toString('base64')
+  return { type: 'binary', payload: { bytes, piece, pieces } }
+}
 
 /** One invitation per connection. Never promoted into a full machine link or a shared connection pool. */
 export class HarnessShareRelay {
@@ -84,7 +93,7 @@ export class HarnessShareRelay {
     let inputs = false
     /** The owner said once that the share changed (`changed`). */
     let rechecked = false
-    const queue: { outer: Outer; frame: Frame }[] = []
+    const queue: Waiting[] = []
     let spacing: ReturnType<typeof setTimeout> | undefined
     /** Take control opens queued or sent and not yet answered by the owner. Input the server or this relay drops never
      *  reaches the owner, so the relay answers those itself, or the window would wait on them forever (#5035). */
@@ -196,16 +205,19 @@ export class HarnessShareRelay {
     // what the network holds back and then hands over at once: after a pause of 500 ms, a second of the server's that
     // begins with those 30 takes 90 (at 100 a second, 150). Each is sealed as it leaves, so the owner opens them in the
     // order they were sealed.
+    // A binary frame leaves in pieces, one a message, each at this pace, and nothing goes between them.
     const pump = () => {
       spacing = undefined
-      let next = queue.shift()
-      // Input still waiting when the owner took Can control back would only be refused there.
-      while (next?.outer === 'observer_input' && !writable) {
-        if (next.frame.type === 'terminal_open') viewOnly(payloadOf(next.frame).requestId)
-        next = queue.shift()
+      // Input still waiting when the owner took Can control back would only be refused there, and so would the rest of
+      // a frame part of which has left: Share drops a frame it holds only part of.
+      while (queue[0]?.outer === 'observer_input' && !writable) {
+        const dropped = queue.shift()!
+        if (dropped.frame.type === 'terminal_open') viewOnly(payloadOf(dropped.frame).requestId)
       }
+      const next = queue[0]
       if (!next || ws.readyState !== WebSocket.OPEN) return
-      ws.send(JSON.stringify({ type: next.outer, payload: cipher!.seal(next.frame) }))
+      ws.send(JSON.stringify({ type: next.outer, payload: cipher!.seal(next.framed ? pieceOf(next.framed, next.left) : next.frame) }))
+      if (--next.left === 0) queue.shift()
       // Node runs a timer at whole milliseconds, cut down: 16.7 would be 16, 62 a second.
       spacing = setTimeout(pump, Math.ceil(1000 / RELAY_MESSAGES_PER_SECOND))
     }
@@ -229,17 +241,20 @@ export class HarnessShareRelay {
       last.frame = { ...frame, payload: { ...payload, lines: Number(before.lines) + Number(payload.lines) } }
       return true
     }
-    /** `frame` leaves sealed in `outer`, in its turn. `refused` is what the window is told if it is input refused. */
-    const post = (outer: Outer, frame: Frame, refused?: Record<string, unknown>) => {
+    /** `frame` leaves sealed in `outer`, in its turn, or, given `framed`, those bytes in pieces. `refused` is what the
+     *  window is told if it is input refused. */
+    const post = (outer: Outer, frame: Frame, refused?: Record<string, unknown>, framed?: Buffer) => {
       if (merged(frame)) return
-      if (refused && queue.length >= QUEUED_INPUT_MAX) {
+      const left = framed ? Math.ceil(framed.length / INPUT_PIECE_BYTES) : 1
+      const waiting = queue.reduce((messages, queued) => messages + queued.left, 0)
+      if (refused && waiting + left > QUEUED_INPUT_MAX) {
         sink.sendFrame({ type: 'terminal_error', payload: { ...refused, code: 'TERMINAL_INPUT_FAILED' } }); return
       }
-      if (queue.length >= QUEUED_MAX) {
+      if (waiting + left > QUEUED_MAX) {
         console.log('[sharing] a window sent too many messages: closed')
         onClosed(1008, 'Too many messages for the shared harness.'); detach(); return
       }
-      queue.push({ outer, frame })
+      queue.push({ outer, frame, framed, left })
       if (outer === 'observer_input' && frame.type === 'terminal_open') taking.add(payloadOf(frame).requestId)
       if (!spacing) pump()
     }
@@ -260,19 +275,17 @@ export class HarnessShareRelay {
         else post('observer_frame', frame)
       },
       sendBinary: async (clear: TerminalBinaryClear) => {
-        // A read share's window has no bytes to send: what it sends goes nowhere.
-        if (gone() || !writable) return
-        if (clear.kind === TerminalBinaryKind.imagePaste || clear.kind === TerminalBinaryKind.pasteFile) {
-          // An image or a file is written to the owner's disk: Can control is typing, not that.
-          sink.sendFrame({ type: 'terminal_error', payload: { streamId: clear.streamId, code: 'VIEW_ONLY' } }); return
+        // A read share's window has no bytes to send, and no window sends output up: what it sends goes nowhere.
+        if (gone() || !writable || !inputKind(clear.kind)) return
+        // The bytes as the owner's local API takes them: Share joins the pieces back into this frame and hands it to the
+        // core as it is. A write guest pastes and drops files as the owner does (#5035), so a frame past the backend's
+        // 512 KiB, or one it could not read, is refused as the backend refuses the owner's own remote pane.
+        const framed = encodeTerminalLocal(clear)
+        if (!framed || framed.length > INPUT_PIECES_MAX * INPUT_PIECE_BYTES) {
+          sink.sendFrame({ type: 'terminal_transport_error', payload: { code: 'TERMINAL_BINARY_REJECTED' } }); return
         }
-        if (clear.kind === TerminalBinaryKind.paste && clear.bytes.length > GUEST_PASTE_MAX_BYTES) {
-          sink.sendFrame({ type: 'terminal_error', payload: { streamId: clear.streamId, code: 'TERMINAL_PASTE_FAILED',
-            message: 'Paste is too long for a shared harness.' } }); return
-        }
-        // The bytes as the owner's local API takes them; Share hands them to the core as they are.
-        const framed = clear.kind === TerminalBinaryKind.input || clear.kind === TerminalBinaryKind.paste ? encodeTerminalLocal(clear) : null
-        if (framed) post('observer_input', { type: 'binary', payload: { bytes: Buffer.from(framed).toString('base64') } }, { streamId: clear.streamId })
+        post('observer_input', { type: 'binary' }, { streamId: clear.streamId },
+          Buffer.from(framed.buffer, framed.byteOffset, framed.byteLength))
       },
       detach,
     }
