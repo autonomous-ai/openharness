@@ -145,7 +145,8 @@ authenticated `gcloud`. From the repository root:
    uploads with a generation precondition (a concurrent publish aborts). An existing .bin with the same size and
    sha256 is accepted; different bytes abort. Every build embeds its build time, so after an abort that leaves the
    image uploaded, re-run with `make upload-max ARGS=--no-build`: it publishes `build-release/`'s image as it is, once
-   it is the next version.
+   it is the next version. Build nothing in between: a plain `--dry-run` rebuilds `build-release/`, and that version
+   stays stuck behind the uploaded image. Preview the re-run with `ARGS="--dry-run --no-build"`.
 4. Vet any image by hand: `make upload-max ARGS="--check-only BIN"`.
 
 An image is refused unless it is chip esp32p4, minimum revision v3.0, project `harness_max`, and a plain `X.Y.Z`
