@@ -7,6 +7,7 @@ import { afterAll, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { alive } from '../testing/spawnedRuns.js'
 import { tiedScene } from '../testing/tiedStandIn.js'
 import { writeExecutable } from '../testing/executableFixture.js'
+import { windowsRunnerSpecs } from '../testing/windowsRunnerSpecs.js'
 import { execFileTied, spawnTied, type TiedExecError, type TiedExecOptions } from './tied.js'
 
 // The next spawn fails as Node's does out of fds (EMFILE), here in this process so its coverage counts: a child never
@@ -335,7 +336,7 @@ spawnTied(${JSON.stringify(fake)}, [], { env: process.env, detached: true, stdio
   })
 
   it('runs on the Windows runners, where the Windows half is proven', () => {
-    expect(readFileSync(join(CLI, '..', '.github', 'workflows', 'windows.yml'), 'utf8')).toContain("'src/lib/tied.spec.ts'")
+    expect(windowsRunnerSpecs()).toContain('src/lib/tied.spec.ts')
   })
 })
 
