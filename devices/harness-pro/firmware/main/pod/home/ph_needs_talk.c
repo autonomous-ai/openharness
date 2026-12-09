@@ -379,5 +379,5 @@ uint32_t ph_needs_list_next_ms(const pod_nav_t *nav, const pod_model_t *m, uint3
         const list_t l = agents_window(NULL, nav, m, n, now_ms);
         for (int i = 0; i < n && !moves; i++) moves = pod_model_eff(m, list[i]) == POD_WORKING && shown(&l, i * AROW, AROW);
     }
-    return moves ? POD_PH_ANIM_MS : 1000;
+    return moves ? POD_PH_ANIM_MS : 60000;   // still: every change comes by a feed, which redraws (Notices' edge)
 }

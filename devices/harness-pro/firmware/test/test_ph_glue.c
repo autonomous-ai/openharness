@@ -4050,7 +4050,8 @@ static void needs_still_screens_wait_for_a_feed(void) {
     const pod_app_t apps[1] = {{"vscode", "VS Code", 1, 0, 0}};
     (void)pod_ui_apps(&U, apps, 1, "vscode", 2300);
     CHECK(pod_ui_take_changed(&U));
-    CHECK(feed(1, &C1, 2400) && pod_ui_take_changed(&U));
+    (void)feed(1, &C1, 2400);
+    CHECK(U.model.needs.count == 1 && pod_ui_take_changed(&U));
     pod_model_wall(&U.model, 1796812980u, 0, true, 2500);
     CHECK(pod_ui_take_changed(&U));
     (void)pod_ui_link(&U, false);

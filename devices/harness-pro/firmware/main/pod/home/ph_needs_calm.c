@@ -171,5 +171,5 @@ void ph_needs_calm(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uin
 uint32_t ph_needs_calm_next_ms(const pod_nav_t *nav, const pod_model_t *m, uint32_t now_ms)
 {
     const bool still = nav->calm == POD_CALM_ORBIT && (!m->linked || pod_home_working(m) == 0);
-    return still ? 1000 : POD_PH_ANIM_MS - now_ms % POD_PH_ANIM_MS;
+    return still ? 60000 : POD_PH_ANIM_MS - now_ms % POD_PH_ANIM_MS;   // still: a feed (the link, a turn) redraws it (Notices' edge)
 }
