@@ -29,7 +29,7 @@ beforeEach(() => {
 })
 afterEach(() => { vi.restoreAllMocks(); vi.resetModules(); fs.rmSync(root, { recursive: true, force: true }) })
 /** [privateFolder]: by default none runs, on every host: the Windows one spawns icacls, which this spec forbids
- *  (node:child_process above); the #4946 cases and privateFolder.windows.real.spec.ts run it. */
+ *  (node:child_process above). The #4946 cases pass fakes; privateFolder.windows.real.spec.ts runs the real one. */
 async function setup(git = false, privateFolder: (path: string) => Promise<void> = async () => {}) {
   const { createHandoffPublisher } = await import('./handoffPublication.js')
   const { handoffSessionFact, handoffExcludeText } = await import('../lib/handoffAuthority.js')

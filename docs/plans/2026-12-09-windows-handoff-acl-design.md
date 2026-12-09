@@ -24,21 +24,29 @@ conversation's transcript. Make the folder and its files owner-only on Windows t
 
 ## Design
 - New `cli/src/lib/windows/privateFolder.ts`: `privateFolders({ runner, log, now })` returns
-  `(path) => Promise<void>`; on success logs `[handoff] private folder · whoami <n> ms · icacls <n> ms` (whoami 0 once
-  kept); on failure logs `[handoff] private folder · <CODE>` with no path (`WHOAMI_FAILED`, `ICACLS_FAILED`, and their
-  `…_TIMEOUT`) and throws `HandoffError('HANDOFF_UNAVAILABLE')`. Each command bounded at 2 s (the request has 5 s,
-  `HANDOFF_DEADLINE_MS`). A failed whoami is not kept: the next publication tries again.
+  `(path) => Promise<void>`; on success logs `[handoff] private folder · whoami <n> ms · icacls <n> ms · read back <n> ms`
+  (whoami 0 once kept); on failure logs `[handoff] private folder · <CODE>` with no path (`WHOAMI_FAILED`,
+  `WHOAMI_TIMEOUT`, `ICACLS_FAILED`, `ICACLS_TIMEOUT`, `FOLDER_UNREADABLE`, `ACL_UNREADABLE`, `ACL_OPEN`) and throws
+  `HandoffError('HANDOFF_UNAVAILABLE')`. The three commands share one 4 s budget, each bounded by what the ones before it
+  left (the request has 5 s, `HANDOFF_DEADLINE_MS`). A saved list it cannot remove is logged
+  (`saved list not removed · <code>`) and changes nothing. A failure is kept for nothing: the next publication tries
+  again.
 - `publishHandoff` (`lib/handoffPublication.ts`) takes an optional `privateFolder`; it is called right after the
   handoff folder is made and trusted, before the ignore file or any stage is written in it (an existing folder from an
   earlier release is fixed on its next publication).
 - Once a process for a folder (review, Builder01): icacls walks every file in the folder and a handoff's stages stay, so
   a folder is remembered by its path and file id (64 at most) and not made private again; one removed and made again
   (another id) is. Then the folder's access list is read back (`icacls /save`, SDDL by SID): a DACL not protected, or
-  any allowed entry for another account (an explicit one `/grant:r` leaves included), holds with `ACL_OPEN` (PM).
+  any allowed entry for another account (an explicit one `/grant:r` leaves included), holds with `ACL_OPEN` (PM). The
+  read fails closed (fix review): every entry but a deny one lets someone in, a conditional one (`XA`, `ZA`) too, and an
+  entry it cannot read holds (`ACL_UNREADABLE`). `LA` is the owner when whoami's SID is the built-in Administrator's
+  (RID 500); `OW` (owner rights) is not accepted, as the folder's owner is not checked on Windows.
+- A folder remembered is not read back again until the daemon restarts: only its owner, an administrator or SYSTEM can
+  change its access list then (accepted, PM).
 - `createHandoffPublisher` (`core/handoffPublication.ts`) passes one, made on Windows (`hostPlatform() === 'win32'`)
   with `runGuestCommand` and `console.warn`; none elsewhere.
-- The core spawns `icacls.exe` and `whoami.exe` (System32, by `systemProgram`), on Windows only, once per publication
-  (whoami once per process). `privateFolder.ts`, `whoami.ts` and their imports join the core's file list.
+- The core spawns `icacls.exe` (twice: the grant, then `/save` to read it back) the first time a process publishes into a
+  folder, and `whoami.exe` once a process (System32, by `systemProgram`), on Windows only. `privateFolder.ts`, `whoami.ts` and their imports join the core's file list.
 
 ## Tests
 - Mac/Linux (`privateFolder.spec.ts`, `handoffPublication.spec.ts`): the exact commands; the SID read once; a failed or

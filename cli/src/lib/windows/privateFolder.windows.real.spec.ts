@@ -77,13 +77,14 @@ describe.runIf(process.platform === 'win32')('a handoff folder made private on W
       const icaclsMs = Math.round(performance.now() - started)
       expect(raw.code).toBe(0)
       // Then as a handoff runs it, on the same files, made open again first.
-      await runGuestCommand(systemProgram('icacls.exe'), [folder, '/reset', '/T', '/Q'], { timeoutMs: 30_000 })
+      expect((await runGuestCommand(systemProgram('icacls.exe'), [folder, '/reset', '/T', '/Q'], { timeoutMs: 30_000 })).code).toBe(0)
       const outcome = await make(folder).then(() => logs.at(-1)!.replace('[handoff] private folder · ', ''), (error: Error) => `${error.message} ${logs.at(-1)}`)
       costs.push(`${count} files: icacls ${icaclsMs} ms; handoff ${outcome}`)
     }
     // For the pull request.
     console.log(`[handoff-acl-timing] ${costs.join(' | ')}`)
-    // A handoff's folder holds its stages, a few each: 500 files is about a hundred handoffs in one project.
-    expect(costs.slice(0, 3).every((line) => !line.includes('HANDOFF_UNAVAILABLE'))).toBe(true)
+    // A handoff's folder holds its stages, a few each, never removed: 2,000 files is some four hundred handoffs in one
+    // project. Each fits the budget.
+    for (const line of costs) expect(line).not.toContain('HANDOFF_UNAVAILABLE')
   })
 })
