@@ -3998,6 +3998,37 @@ static void band_recap_bubble_talks(void) {
     }
 }
 
+// ---- the Inbox mode (the Needs mode): the glue over its nav and views ----
+static uint32_t s_draws;
+static uint32_t draw_next(void) { return s_draws++; }   // the calm pick's seam: 0, 1, 2, ... is StandBy, Ripple, Orbit with the wall clock
+// fresh()'s model in the Inbox mode with needs on and the wall clock; Recents: far (an agent the ring does not hold, working), then a2.
+// The nav at its root, the calm screen, its scene the first draw (StandBy), as B10's switch will set them.
+static void inbox_fresh(void) {
+    fresh();
+    pod_ui_needs_on(&U, true, true, 0);
+    pod_model_wall(&U.model, 1796812920u, 0, true, 0);
+    const pod_talked_t r[2] = {{"far", "Faraway", "codex", "", POD_TALKED_WORKING}, {"a2", "Beta", "codex", "", POD_TALKED_IDLE}};
+    pod_model_talked(&U.model, r, 2);
+    s_draws = 0;
+    pod_model_random(draw_next);
+    pod_model_mode(&U.model, POD_MODE_NEEDS);
+    pod_nav_init_needs(&U.nav, &U.model);
+}
+// The glass wakes for what the screen draws (pod_view_next_ms), on the calm screen, a Talk list and listening as on a page.
+static void inbox_wakes_for_what_it_draws(void) {
+    inbox_fresh();
+    CHECK(top()->view == POD_V_CALM && U.nav.calm == POD_CALM_STANDBY);
+    for (uint32_t t = 1000; t < 1400; t += 37) CHECK(pod_ui_wake_ms(&U, t) == pod_view_next_ms(&U.nav, &U.model, t));
+    act(POD_A_NEEDS_TALK, 0);   // far works: its equaliser beats
+    render(1000);
+    CHECK(top()->view == POD_V_TALK_LIST);
+    for (uint32_t t = 1000; t < 1400; t += 37) CHECK(pod_ui_wake_ms(&U, t) == pod_view_next_ms(&U.nav, &U.model, t));
+    act(POD_A_TALK_TO, 1);   // a2: the listening scene
+    CHECK(U.nav.listen.on);
+    for (uint32_t t = 1000; t < 1400; t += 37) CHECK(pod_ui_wake_ms(&U, t) == pod_view_next_ms(&U.nav, &U.model, t));
+    pod_model_random(NULL);
+}
+
 
 int main(void) {
     notify_while_looking();
@@ -4161,6 +4192,7 @@ int main(void) {
     band_on_recap();
     band_on_long_recap();
     band_recap_bubble_talks();
+    inbox_wakes_for_what_it_draws();
     printf("test_ph_glue: %d checks ok\n", checks);
     return 0;
 }
