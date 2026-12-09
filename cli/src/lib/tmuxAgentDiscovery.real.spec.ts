@@ -20,26 +20,29 @@ import { isolatedTmux, type IsolatedTmux } from '../testing/isolatedTmux.js'
 // invisible to it by design, so every session this suite expects to find must wear it.
 const SESSION_PREFIX = `${HARNESS_SESSION_PREFIX}real-${process.pid}`
 
-const realDescribe = process.env.RUN_REAL_TMUX_DISCOVERY === '1' ? describe : describe.skip
+const runReal = process.env.RUN_REAL_TMUX_DISCOVERY === '1'
+const realDescribe = runReal ? describe : describe.skip
 let server: IsolatedTmux | undefined
 
-const ownership = agentCommandOwnershipSnapshot()
-const engines: Array<[AgentEngine, string, string | null]> = ENGINES.map((engine) => [
-  engine,
-  ENGINE_CLI_COMMANDS[engine],
-  installedEngineBin(engine, ownership),
-])
+// This suite finds the engines installed on the real machine, so its snapshot reads the worker's own PATH by design.
+// It is taken only when the suite runs: test:core loads this file skipped, and a snapshot at import there made its
+// coverage depend on the machine's PATH (#4983).
+const engines: Array<[AgentEngine, string, string | null]> = []
 const installedAgentAliases: Array<[AgentEngine, string]> = []
-const seenAgentAliases = new Set<string>()
-for (const [engine, candidates] of [
-  ['cursor', ownership.cursorAgentCandidates],
-  ['grok', ownership.grokCandidates],
-] as const) {
-  for (const candidate of candidates) {
-    const alias = executableFileIdentity(join(dirname(candidate.path), 'agent'))
-    if (!alias || seenAgentAliases.has(alias.realPath) || agentAliasOwner([alias.fileKey], ownership) !== engine) continue
-    seenAgentAliases.add(alias.realPath)
-    installedAgentAliases.push([engine, alias.path])
+if (runReal) {
+  const ownership = agentCommandOwnershipSnapshot()
+  for (const engine of ENGINES) engines.push([engine, ENGINE_CLI_COMMANDS[engine], installedEngineBin(engine, ownership)])
+  const seenAgentAliases = new Set<string>()
+  for (const [engine, candidates] of [
+    ['cursor', ownership.cursorAgentCandidates],
+    ['grok', ownership.grokCandidates],
+  ] as const) {
+    for (const candidate of candidates) {
+      const alias = executableFileIdentity(join(dirname(candidate.path), 'agent'))
+      if (!alias || seenAgentAliases.has(alias.realPath) || agentAliasOwner([alias.fileKey], ownership) !== engine) continue
+      seenAgentAliases.add(alias.realPath)
+      installedAgentAliases.push([engine, alias.path])
+    }
   }
 }
 
