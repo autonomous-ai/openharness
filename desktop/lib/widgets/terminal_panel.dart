@@ -73,6 +73,10 @@ const double _headerRule = 1;
 /// The terminal's inset inside its pane.
 const kTerminalPadding = EdgeInsets.all(10);
 
+/// A guest's paste into a shared harness, in UTF-8 bytes: under the relay's
+/// 64 KiB message once base64-encoded and sealed (#5035).
+const _sharedGuestPasteMaxBytes = 32 * 1024;
+
 /// What a terminal pane draws around its cells inside its rim: the header and
 /// the rule under it above, and the terminal's own padding all round. The
 /// grid's floor adds the cells to it, so a tile at the floor shows them all.
@@ -210,6 +214,13 @@ class TerminalPanel extends StatefulWidget {
   final String? firstTask;
   final VoidCallback? onFirstTaskSubmitted;
   final bool readOnly;
+
+  /// A guest's pane of a harness shared with write permission (#5035). It is
+  /// not one of this app's panes: Take control reopens this session alone,
+  /// nothing takes control by itself, a paste stays within the share's bound,
+  /// and no image is pasted, since the owner's agent would read the owner's
+  /// clipboard.
+  final bool sharedGuest;
   final TerminalNotice? notice;
 
   /// Flips [composerVisible]. Null where there is no composer to toggle.
@@ -249,6 +260,7 @@ class TerminalPanel extends StatefulWidget {
     this.firstTask,
     this.onFirstTaskSubmitted,
     this.readOnly = false,
+    this.sharedGuest = false,
     this.notice,
     this.onToggleComposer,
     this.onToggleBrowser,
@@ -373,6 +385,10 @@ class _TerminalPanelState extends State<TerminalPanel>
   /// The status the last frame was built for. The grid normally rebuilds this
   /// panel on every session change, but the banner must not depend on that.
   TerminalSessionStatus? _builtStatus;
+
+  /// Who held the watched terminal when the last frame was built, and whether
+  /// they left: the band names them, and both change with no status change.
+  (TerminalClientDescriptor?, bool)? _builtHolder;
   bool _wasBlocked = false;
 
   @override
@@ -620,7 +636,8 @@ class _TerminalPanelState extends State<TerminalPanel>
     if (_retakingControl &&
         widget.session.status != TerminalSessionStatus.opening) {
       setState(() => _retakingControl = false);
-    } else if (_builtStatus != widget.session.status) {
+    } else if (_builtStatus != widget.session.status ||
+        _builtHolder != (widget.session.heldBy, widget.session.holderLeft)) {
       setState(() {});
     }
     // The band promises ⏎, so the focused tile puts the keyboard in its
@@ -642,6 +659,7 @@ class _TerminalPanelState extends State<TerminalPanel>
     // as this tile's own ⏎ would, rather than dropping it a beat early.
     if (_wasBlocked &&
         !_retakingControl &&
+        !widget.session.rewatching &&
         widget.session.status == TerminalSessionStatus.opening) {
       setState(() => _retakingControl = true);
     }
@@ -888,8 +906,10 @@ class _TerminalPanelState extends State<TerminalPanel>
       !widget.session.readOnly &&
       // A watcher is the same situation seen from the other side: this window
       // has the output but another client has the terminal, and the band's
-      // button is how a person here asks for it.
+      // button is how a person here asks for it. Reopening to watch after a
+      // takeover is the same pane between two answers: the band stays up.
       (widget.session.watching ||
+          widget.session.rewatching ||
           widget.session.status == TerminalSessionStatus.takenOver);
 
   /// Retakes the stream, the same path as the header chip: `selectAgent` on a
@@ -898,14 +918,24 @@ class _TerminalPanelState extends State<TerminalPanel>
   ///
   /// Every caller is a person acting on this app (⏎, the band's button, the
   /// header chip, [_autoTakeControl]), so every other tile the same client
-  /// took comes back with this one — one gesture, the whole app.
+  /// took comes back with this one — one gesture, the whole app. A guest's
+  /// shared pane is not one of the app's tiles: it takes its own stream only.
   Future<void> _takeControl() async {
     final session = widget.session;
     if (_inputBlocked && !_retakingControl) {
       setState(() => _retakingControl = true);
     }
-    unawaited(widget.notifier.retakeTakenOverPanes());
-    await widget.notifier.selectAgent(session.machineId, session.agentId);
+    if (widget.sharedGuest) {
+      await session.reopen(force: true);
+    } else {
+      unawaited(widget.notifier.retakeTakenOverPanes());
+      // `takeControl`: the one way a pane a guest holds is taken back.
+      await widget.notifier.selectAgent(
+        session.machineId,
+        session.agentId,
+        takeControl: true,
+      );
+    }
     // `selectAgent` declines quietly when the pane cannot be attached (machine
     // gone offline meanwhile, agent withdrawn). No status change means no
     // listener call, so the flag is taken back here rather than left armed
@@ -931,8 +961,16 @@ class _TerminalPanelState extends State<TerminalPanel>
   /// pane pulls the keyboard into its terminal the moment it loses the stream
   /// (`_onSessionChanged`), and a retake on that would have two apps trading
   /// the one stream forever.
+  ///
+  /// Never for a guest's shared pane, nor a pane a guest holds or just took
+  /// (`rewatching`): a click there is reading what the other person types,
+  /// and only Take control takes it (#5035).
   void _autoTakeControl() {
     if (!mounted || !widget.visible) return;
+    final session = widget.session;
+    if (widget.sharedGuest || session.heldByGuest || session.rewatching) {
+      return;
+    }
     if (_inputBlocked) {
       unawaited(_takeControl());
     } else {
@@ -1850,6 +1888,18 @@ class _TerminalPanelState extends State<TerminalPanel>
     if (!stillOwnsPaste()) return;
     final text = data?.text;
     if (text != null && text.isNotEmpty) {
+      // The share's relay takes a bounded message, so a longer paste is
+      // refused here, whole, with a reason (#5035).
+      if (widget.sharedGuest &&
+          utf8.encode(text).length > _sharedGuestPasteMaxBytes) {
+        if (!mounted) return;
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          const SnackBar(
+            content: Text('Paste is too long for a shared harness.'),
+          ),
+        );
+        return;
+      }
       final machine = widget.notifier.stateOf(target.machineId);
       _controller.clearSelection();
       if (machine != null && machine.terminalPasteRawAvailable) {
@@ -1861,7 +1911,9 @@ class _TerminalPanelState extends State<TerminalPanel>
     }
     // An empty clipboard has no input for a shell. Ctrl-V there means
     // quoted-insert, so the agent image-paste fallback would change its mode.
-    if (isTerminalEngine(target.engineId)) return;
+    // A guest sends no image, and a Ctrl-V would have the owner's agent read
+    // the owner's clipboard.
+    if (widget.sharedGuest || isTerminalEngine(target.engineId)) return;
     final machine = widget.notifier.stateOf(target.machineId);
     // A local engine reads its own clipboard on Ctrl-V — except under WSL,
     // where WSLg leaves a Windows screenshot there as BMP or not at all, and
@@ -2262,6 +2314,7 @@ class _TerminalPanelState extends State<TerminalPanel>
     final session = widget.session;
     _syncTerminal(session.terminal);
     _builtStatus = session.status;
+    _builtHolder = (session.heldBy, session.holderLeft);
     _syncCursorLock(
       session.readOnly && WorkspaceChrome.of(context).labelsPaneStatus,
     );
@@ -2488,12 +2541,14 @@ class _TerminalPanelState extends State<TerminalPanel>
                           busy: !_inputBlocked,
                           nudged: _controlNudged,
                           nudge: _controlNudge,
-                          takerName: session.takenOverBy?.label(
-                            (id) => widget.notifier
-                                .stateOf(id)
-                                ?.machine
-                                .displayName,
-                          ),
+                          free: session.holderLeft,
+                          takerName: (session.takenOverBy ?? session.heldBy)
+                              ?.label(
+                                (id) => widget.notifier
+                                    .stateOf(id)
+                                    ?.machine
+                                    .displayName,
+                              ),
                           onTakeControl: _inputBlocked
                               ? () => unawaited(_takeControl())
                               : null,
@@ -3933,10 +3988,15 @@ class _ControlBanner extends StatelessWidget {
   final int nudge;
   final VoidCallback? onTakeControl;
 
-  /// Who has the terminal now, when the daemon said (`terminal_closed.takenBy`
-  /// — the fleet's current name for that machine when this app knows it);
-  /// null from an older daemon or a taker that did not introduce itself.
+  /// Who has the terminal now, when the daemon said (`terminal_closed.takenBy`,
+  /// or `terminal_ready.heldBy` for a watcher — the fleet's current name for
+  /// that machine when this app knows it); null from an older daemon or a
+  /// taker that did not introduce itself.
   final String? takerName;
+
+  /// The holder of the watched terminal let it go (`terminal_free`): nobody
+  /// has it, and the button still takes it.
+  final bool free;
 
   /// The pane-level notice this band is speaking for instead, when it is one a
   /// person can act on. Null for the takeover band above.
@@ -3952,6 +4012,7 @@ class _ControlBanner extends StatelessWidget {
     required this.nudge,
     required this.onTakeControl,
     this.takerName,
+    this.free = false,
     this.keyHints = true,
   }) : notice = null;
 
@@ -3964,12 +4025,15 @@ class _ControlBanner extends StatelessWidget {
       nudge = 0,
       onTakeControl = null,
       takerName = null,
+      free = false,
       keyHints = true;
 
   String get title => notice != null
       ? notice!.label
       : busy
       ? 'Taking control…'
+      : free
+      ? 'Nobody controls this terminal'
       : takerName == null
       ? 'Another app took control of this terminal'
       : '$takerName took control of this terminal';

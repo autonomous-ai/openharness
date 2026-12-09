@@ -65,11 +65,8 @@ void main() {
     )..streamId = 'stream-a0';
     app.adoptSessionForTest(session);
     sentOther = [];
-    other = sessionFor(
-      'm',
-      'a1',
-      onSend: (type, _) => sentOther.add(type),
-    )..streamId = 'stream-a1';
+    other = sessionFor('m', 'a1', onSend: (type, _) => sentOther.add(type))
+      ..streamId = 'stream-a1';
     app.adoptSessionForTest(other);
     app.focusPane(app.paneOfAgent('m', 'a0')!.id);
   });
@@ -166,7 +163,19 @@ void main() {
       'readOnly': true,
       'heldBy': dana,
     });
+    await session.handleBinary(
+      TerminalBinaryFrame(
+        kind: TerminalBinaryKind.keyframe,
+        streamId: 'stream-a0-2',
+        seq: 0,
+        bytes: Uint8List.fromList(utf8.encode('Dana typing')),
+        compressed: false,
+        cols: 60,
+        rows: 20,
+      ),
+    );
     await tester.pump();
+    expect(session.status, TerminalSessionStatus.controlling);
     expect(find.text('Dana took control of this terminal'), findsOneWidget);
     expect(takeControl, findsOneWidget);
 
@@ -215,7 +224,6 @@ void main() {
       'agent',
       onSend: (type, payload) => guestSent.add((type: type, payload: payload)),
     )..streamId = 'stream-guest';
-    addTearDown(guest.dispose);
     guest
       ..watching = true
       ..heldBy = const TerminalClientDescriptor(
@@ -242,71 +250,66 @@ void main() {
     expect(guestOpens().single['takeover'], isTrue);
     expect(opensOther(), isEmpty, reason: 'the owner\'s panes stay theirs');
     await finish(tester);
+    guest.dispose();
   });
 
-  testWidgets(
-    'refuses a paste too long for a shared harness',
-    (tester) async {
-      String? clipboard;
-      var imageReads = 0;
-      final messenger =
-          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-      const imageChannel = MethodChannel('harness/clipboard_image');
-      messenger.setMockMethodCallHandler(SystemChannels.platform, (
-        call,
-      ) async {
-        if (call.method == 'Clipboard.getData') {
-          return clipboard == null ? null : {'text': clipboard};
-        }
-        return null;
-      });
-      messenger.setMockMethodCallHandler(imageChannel, (_) async {
-        imageReads++;
-        return base64Decode(
-          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
-        );
-      });
-      addTearDown(() {
-        messenger.setMockMethodCallHandler(SystemChannels.platform, null);
-        messenger.setMockMethodCallHandler(imageChannel, null);
-      });
-      final frames = <TerminalBinaryFrame>[];
-      final guest = sessionFor(
-        'shared',
-        'agent',
-        engineId: 'claude',
-        onSend: (_, _) {},
-        frames: frames,
-      )..streamId = 'stream-guest';
-      addTearDown(guest.dispose);
-      await pump(tester, target: guest, sharedGuest: true);
-
-      // 32 KiB of UTF-8, counted in bytes: each é is two.
-      final limit = 'é' * (32 * 1024 ~/ 2);
-      clipboard = '${limit}a';
-      await key(tester, LogicalKeyboardKey.keyV, cmd: true);
-      await tester.pump(const Duration(milliseconds: 20));
-      expect(find.text('Paste is too long for a shared harness.'), findsOne);
-      expect(frames, isEmpty);
-
-      clipboard = limit;
-      await key(tester, LogicalKeyboardKey.keyV, cmd: true);
-      await tester.pump(const Duration(milliseconds: 20));
-      expect(
-        utf8.decode([for (final frame in frames) ...frame.bytes]),
-        contains(limit),
+  testWidgets('refuses a paste too long for a shared harness', (tester) async {
+    String? clipboard;
+    var imageReads = 0;
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    const imageChannel = MethodChannel('harness/clipboard_image');
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.getData') {
+        return clipboard == null ? null : {'text': clipboard};
+      }
+      return null;
+    });
+    messenger.setMockMethodCallHandler(imageChannel, (_) async {
+      imageReads++;
+      return base64Decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
       );
+    });
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(SystemChannels.platform, null);
+      messenger.setMockMethodCallHandler(imageChannel, null);
+    });
+    final frames = <TerminalBinaryFrame>[];
+    final guest = sessionFor(
+      'shared',
+      'agent',
+      engineId: 'claude',
+      onSend: (_, _) {},
+      frames: frames,
+    )..streamId = 'stream-guest';
+    addTearDown(guest.dispose);
+    await pump(tester, target: guest, sharedGuest: true);
 
-      // An image would be read here and sent; an empty clipboard would hand
-      // Ctrl+V to the owner's agent, which reads the owner's clipboard.
-      frames.clear();
-      clipboard = null;
-      await key(tester, LogicalKeyboardKey.keyV, cmd: true);
-      await tester.pump(const Duration(milliseconds: 20));
-      expect(imageReads, 0);
-      expect(frames, isEmpty);
-      await finish(tester);
-    },
-    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
-  );
+    // 32 KiB of UTF-8, counted in bytes: each é is two.
+    final limit = 'é' * (32 * 1024 ~/ 2);
+    clipboard = '${limit}a';
+    await key(tester, LogicalKeyboardKey.keyV, cmd: true);
+    await tester.pump(const Duration(milliseconds: 20));
+    expect(find.text('Paste is too long for a shared harness.'), findsOne);
+    expect(frames, isEmpty);
+
+    clipboard = limit;
+    await key(tester, LogicalKeyboardKey.keyV, cmd: true);
+    await tester.pump(const Duration(milliseconds: 20));
+    expect(
+      utf8.decode([for (final frame in frames) ...frame.bytes]),
+      contains(limit),
+    );
+
+    // An image would be read here and sent; an empty clipboard would hand
+    // Ctrl+V to the owner's agent, which reads the owner's clipboard.
+    frames.clear();
+    clipboard = null;
+    await key(tester, LogicalKeyboardKey.keyV, cmd: true);
+    await tester.pump(const Duration(milliseconds: 20));
+    expect(imageReads, 0);
+    expect(frames, isEmpty);
+    await finish(tester);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 }
