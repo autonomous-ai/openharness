@@ -222,11 +222,29 @@ export function sameListingSync(path: string, names: readonly string[]): boolean
   return same
 }
 
-/** A cache keeps a folder's listing only when the folder's mtime is this far before the listing began: a Windows
- *  tick (15.6 ms), Linux's coarse clock and FAT's 2 s mtime all fall inside it (#4924). */
+/** How long a folder's mtime may still move without its stamp showing it: a Windows tick (15.6 ms), Linux's coarse
+ *  clock and FAT's 2 s mtime all fall inside it (#4924). */
 export const RACY_WINDOW_MS = 2_000
-/** A folder time ahead of the clock (skew on a network drive) is never outside the window. */
-export const outsideRacyWindow = (mtimeMs: number, listedAt: number): boolean => listedAt - mtimeMs >= RACY_WINDOW_MS
+/** The one rule (#4924): a folder's stamp proves no entry was added since only when the folder's mtime was already
+ *  RACY_WINDOW_MS older than the stamp's own time. `stampedAt` is `Date.now()` taken just before the stat that made
+ *  the stamp; a stamp kept from an earlier listing keeps the time it was recorded at, never a later lookup's, which
+ *  would see the folder older and skip a listing it needs. An entry added after that time moves the mtime past it,
+ *  so the stamp changes, assuming the filesystem's clock lags this machine's by no more than the window. An mtime
+ *  ahead of the clock (skew on a network drive) is inside the window. */
+export const outsideRacyWindow = (mtimeMs: number, stampedAt: number): boolean => stampedAt - mtimeMs >= RACY_WINDOW_MS
+
+/** True when the folder still lists `names`. Under the one rule a stamp outside the racy window proves it without
+ *  opening the folder, the steady state; otherwise the folder is listed again. `mtimeMs` is null when the stamp saw
+ *  no folder, which is listed again: a missing folder lists as empty. */
+export async function listingHeld(path: string, names: readonly string[], mtimeMs: number | null,
+  stampedAt: number): Promise<boolean> {
+  return (mtimeMs !== null && outsideRacyWindow(mtimeMs, stampedAt)) || sameListing(path, names)
+}
+
+export function listingHeldSync(path: string, names: readonly string[], mtimeMs: number | null,
+  stampedAt: number): boolean {
+  return (mtimeMs !== null && outsideRacyWindow(mtimeMs, stampedAt)) || sameListingSync(path, names)
+}
 
 /** Small whole-file identity, never a prefix that could omit a conflicting field. */
 export async function identityFile(path: string, maxBytes = 64 * 1024): Promise<string> {
