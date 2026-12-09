@@ -133,7 +133,7 @@ describe('a file sent with a message', () => {
     expect(sent).toEqual([expect.objectContaining({ id, to: ['api'], text: 'the build' })])
   })
 
-  it('opens no transfer for a file it would refuse to send, and takes no file from another machine yet', async () => {
+  it('opens no transfer for a file it would refuse to send', async () => {
     const t = setup()
     const bytes = randomBytes(10)
     expect((await t.begin('%1', 'nobody', bytes)).error).toBe('UNKNOWN_RECIPIENT')
@@ -143,12 +143,6 @@ describe('a file sent with a message', () => {
     expect((await t.ask({ action: 'file_begin', pane: '%1', to: 'api', name: 'x', size: 10, sha256: sha(bytes).slice(1) })).error).toBe('INVALID_FILE')
     expect(t.outgoing()).toEqual([])
     expect(logged).toEqual(['UNKNOWN_RECIPIENT', 'NOT_A_HARNESS', 'FILE_TOO_LARGE', 'INVALID_FILE'].map((code) => `[agent-files] refused · ${code}`))
-    // Another machine's file is not taken here yet: answered as a daemon without files is, so its sender sends nothing more.
-    const message = { id: 'm0000001', tabId: 'app', text: 'x', at: 1, from: { machineId: 'm2', agentId: 'phone', name: 'phone', engine: 'claude', machine: 'laptop' },
-      to: [{ machineId: 'm1', agentId: 'api', name: 'api' }], file: { name: 'x', size: 10, sha256: sha(bytes) } }
-    expect((await t.ask({ action: 'file_begin', message }, OWNER_REMOTE)).error).toBe('UNKNOWN_ACTION')
-    expect((await t.ask({ action: 'file_chunk', messageId: 'm0000001', index: 0, data: bytes.toString('base64') }, OWNER_REMOTE)).error).toBe('UNKNOWN_ACTION')
-    expect(existsSync(t.receivedDir)).toBe(false)
   })
 
   it('counts each file once against a harness\'s 100 MB in a tab in 10 minutes, however many machines get it', async () => {
@@ -249,5 +243,175 @@ describe('a file sent with a message', () => {
     // Read by the agent itself, it points at no file.
     const recent = (await t.ask({ action: 'send', pane: '%2' })).recent as Array<Record<string, unknown>>
     expect(recent).toEqual([expect.objectContaining({ id: reply.id, state: 'failed', text: 'the build' })])
+  })
+})
+
+/* A file from another machine of this account (Task 9 of the plan): its sender opens it with `file_begin`, pushes its
+ * chunks with `file_chunk`, then hands the message over with today's `deliver`, which reaches a pane only once the file
+ * is whole and checked here. */
+describe('a file from another machine of this account', () => {
+  /** A message from phone on m2 (unless said) to api here (unless said), with `bytes` as its file. */
+  const incoming = (bytes: Buffer, id = 'm00000f1', from = { machineId: 'm2', agentId: 'phone' }, to = [{ machineId: 'm1', agentId: 'api', name: 'api' }]) => ({
+    id, tabId: 'app', text: 'the build', at: Date.now(),
+    from: { ...from, name: from.agentId, engine: 'claude', machine: 'laptop' }, to,
+    file: { name: 'build.zip', size: bytes.length, sha256: sha(bytes) },
+  })
+  const piece = (bytes: Buffer, index: number): string => bytes.subarray(index * CHUNK_BYTES, (index + 1) * CHUNK_BYTES).toString('base64')
+  /** Another machine's requests, over the paired relay. */
+  const begin = (t: Setup, message: unknown) => t.ask({ action: 'file_begin', message }, OWNER_REMOTE)
+  const chunk = (t: Setup, messageId: string, index: number, data: string) => t.ask({ action: 'file_chunk', messageId, index, data }, OWNER_REMOTE)
+  const deliver = (t: Setup, message: unknown) => t.ask({ action: 'deliver', message }, OWNER_REMOTE)
+  const receivedLines = (): string[] => logged.filter((line) => line.startsWith('[agent-files] received'))
+
+  it('delivers the message only once its file is whole and checked here, ending with where the file is', async () => {
+    const t = setup()
+    const bytes = randomBytes(MiB)
+    const message = incoming(bytes)
+    // Its text never goes alone: not before its file is begun, nor before its last chunk.
+    expect(await deliver(t, message)).toMatchObject({ error: 'FILE_INCOMPLETE' })
+    expect(await begin(t, message)).toEqual({ have: -1 })
+    vi.setSystemTime(Date.now() + 2_500)
+    for (let index = 0; index < 16; index++) {
+      if (index === 15) expect(await deliver(t, message)).toMatchObject({ error: 'FILE_INCOMPLETE' })
+      expect(await chunk(t, message.id, index, piece(bytes, index))).toEqual(index === 15 ? { whole: true } : { have: index })
+    }
+    expect(t.delivered).toEqual([])
+    expect((await t.ask({ action: 'history' })).messages).toEqual([])
+    const path = join(t.receivedDir, message.id, 'build.zip')
+    expect(readFileSync(path).equals(bytes)).toBe(true)
+    expect((await deliver(t, message)).statuses).toEqual([expect.objectContaining({ messageId: message.id, machineId: 'm1', agentId: 'api', state: 'queued' })])
+    expect(t.delivered).toHaveLength(1)
+    expect(t.delivered[0][0]).toBe('api')
+    expect(t.delivered[0][1]).toMatch(new RegExp(`\\[${message.id} from phone · [^\\]\\n]+\\]\\nthe build\\nFile: .+$`))
+    expect(t.delivered[0][1].endsWith(`\nFile: ${path} (1.0 MB)`)).toBe(true)
+    // Its measure, once: bytes, the way and seconds, with no name, path or id.
+    expect(receivedLines()).toEqual([`[agent-files] received · ${MiB} bytes · relay · 2.5 s · ok`])
+    expect(logged.filter((line) => line.includes('build.zip') || line.includes(message.id) || line.includes(t.receivedDir))).toEqual([])
+  })
+
+  it('answers a repeated chunk and one out of order with the highest it holds in order, writing neither', async () => {
+    const t = setup()
+    const bytes = randomBytes(3 * CHUNK_BYTES)
+    const message = incoming(bytes)
+    expect(await begin(t, message)).toEqual({ have: -1 })
+    expect(await chunk(t, message.id, 0, piece(bytes, 0))).toEqual({ have: 0 })
+    expect(await chunk(t, message.id, 0, piece(bytes, 0))).toEqual({ have: 0 })
+    expect(await chunk(t, message.id, 2, piece(bytes, 2))).toEqual({ have: 0 })
+    // Begun again by a sender that lost its answers: how far it got.
+    expect(await begin(t, message)).toEqual({ have: 0 })
+    expect(await chunk(t, message.id, 1, piece(bytes, 1))).toEqual({ have: 1 })
+    expect(await chunk(t, message.id, 2, piece(bytes, 2))).toEqual({ whole: true })
+    // The last chunk again, its answer lost: whole, and measured once.
+    expect(await chunk(t, message.id, 2, piece(bytes, 2))).toEqual({ whole: true })
+    expect(await begin(t, message)).toEqual({ whole: true })
+    expect(readFileSync(join(t.receivedDir, message.id, 'build.zip')).equals(bytes)).toBe(true)
+    expect(receivedLines()).toHaveLength(1)
+  })
+
+  it('drops a damaged file with its .part, and takes it again from chunk 0', async () => {
+    const t = setup()
+    const bytes = randomBytes(2 * CHUNK_BYTES)
+    const message = incoming(bytes)
+    expect(await begin(t, message)).toEqual({ have: -1 })
+    expect(await chunk(t, message.id, 0, piece(bytes, 0))).toEqual({ have: 0 })
+    const damaged = Buffer.from(bytes.subarray(CHUNK_BYTES))
+    damaged[7] ^= 1
+    expect(await chunk(t, message.id, 1, damaged.toString('base64'))).toMatchObject({ error: 'FILE_CORRUPT' })
+    expect(readdirSync(t.receivedDir)).toEqual([])
+    // Nothing of it is kept: its next chunk is of no file, its message is not delivered, and its sender begins it again.
+    expect(await chunk(t, message.id, 1, piece(bytes, 1))).toMatchObject({ error: 'FILE_NOT_BEGUN' })
+    expect(await deliver(t, message)).toMatchObject({ error: 'FILE_INCOMPLETE' })
+    expect(await begin(t, message)).toEqual({ have: -1 })
+    // A chunk of another length than the header's is damage too.
+    expect(await chunk(t, message.id, 0, bytes.subarray(0, 10).toString('base64'))).toMatchObject({ error: 'FILE_CORRUPT' })
+    expect(readdirSync(t.receivedDir)).toEqual([])
+    expect(t.delivered).toEqual([])
+    expect(receivedLines()).toEqual(Array(2).fill(`[agent-files] received · ${2 * CHUNK_BYTES} bytes · relay · 0.0 s · FILE_CORRUPT`))
+  })
+
+  it('refuses a file from a sender that is not who it says, for no harness here, or under an id another holds, writing nothing', async () => {
+    const t = setup()
+    const bytes = randomBytes(10)
+    const message = incoming(bytes)
+    // This machine's harnesses send from their panes: a file naming one is never handed over.
+    expect(await begin(t, incoming(bytes, message.id, { machineId: 'm1', agentId: 'lead' }))).toMatchObject({ error: 'NOT_FROM_THERE' })
+    expect(await begin(t, incoming(bytes, message.id, undefined, [{ machineId: 'm2', agentId: 'tablet', name: 'tablet' }]))).toMatchObject({ error: 'REFUSED' })
+    expect(await begin(t, { ...message, file: undefined })).toMatchObject({ error: 'INVALID_FILE' })
+    expect(await begin(t, { ...message, file: { ...message.file, sha256: 'x' } })).toMatchObject({ error: 'INVALID_FILE' })
+    expect(await begin(t, { ...message, file: { ...message.file, size: LIMITS.fileBytes + 1 } })).toMatchObject({ error: 'FILE_TOO_LARGE' })
+    expect(await begin(t, { ...message, to: [] })).toMatchObject({ error: 'INVALID_MESSAGE' })
+    expect(await t.ask({ action: 'file_chunk', messageId: message.id, index: 0, data: bytes.toString('base64') }, OWNER_REMOTE)).toMatchObject({ error: 'FILE_NOT_BEGUN' })
+    expect(existsSync(t.receivedDir)).toBe(false)
+    // An id another harness's file holds here: refused, and that file goes on.
+    expect(await begin(t, message)).toEqual({ have: -1 })
+    expect(await begin(t, incoming(bytes, message.id, { machineId: 'm3', agentId: 'other' }))).toMatchObject({ error: 'REFUSED' })
+    // Its own sender with another header: the file begun is the one its message must name.
+    expect(await begin(t, { ...message, file: { ...message.file, name: 'other.zip' } })).toMatchObject({ error: 'REFUSED' })
+    expect(await chunk(t, message.id, 0, bytes.toString('base64'))).toEqual({ whole: true })
+    expect(await deliver(t, { ...message, file: { ...message.file, name: 'other.zip' } })).toMatchObject({ error: 'FILE_INCOMPLETE' })
+    expect((await deliver(t, message)).statuses).toEqual([expect.objectContaining({ state: 'queued' })])
+    // Once its message is here, the id is that message's.
+    expect(await begin(t, incoming(bytes, message.id, { machineId: 'm3', agentId: 'other' }))).toMatchObject({ error: 'REFUSED' })
+    expect(readdirSync(t.receivedDir)).toEqual([message.id])
+    expect(readdirSync(join(t.receivedDir, message.id))).toEqual(['build.zip'])
+    expect(t.delivered).toHaveLength(1)
+    expect(t.delivered[0][1].endsWith(`\nFile: ${join(t.receivedDir, message.id, 'build.zip')} (10 B)`)).toBe(true)
+  })
+
+  it('answers whole to a file pushed again once its message is here, and delivers nothing twice', async () => {
+    const t = setup()
+    const bytes = randomBytes(CHUNK_BYTES + 1)
+    const message = incoming(bytes)
+    expect(await begin(t, message)).toEqual({ have: -1 })
+    expect(await chunk(t, message.id, 0, piece(bytes, 0))).toEqual({ have: 0 })
+    expect(await chunk(t, message.id, 1, piece(bytes, 1))).toEqual({ whole: true })
+    expect((await deliver(t, message)).statuses).toEqual([expect.objectContaining({ state: 'queued' })])
+    expect(t.delivered).toHaveLength(1)
+    // A sender that lost the answer pushes it again: the file is here, and its message too.
+    expect(await begin(t, message)).toEqual({ whole: true })
+    expect((await deliver(t, message)).statuses).toEqual([expect.objectContaining({ state: 'queued' })])
+    expect(t.delivered).toHaveLength(1)
+    expect(readFileSync(join(t.receivedDir, message.id, 'build.zip')).equals(bytes)).toBe(true)
+    expect(receivedLines()).toHaveLength(1)
+  })
+
+  it('takes an empty file whole at its first request', async () => {
+    const t = setup()
+    const message = incoming(Buffer.alloc(0))
+    expect(await begin(t, message)).toEqual({ whole: true })
+    expect((await deliver(t, message)).statuses).toEqual([expect.objectContaining({ state: 'queued' })])
+    expect(t.delivered[0][1].endsWith(`\nFile: ${join(t.receivedDir, message.id, 'build.zip')} (0 B)`)).toBe(true)
+    expect(readFileSync(join(t.receivedDir, message.id, 'build.zip'))).toHaveLength(0)
+    expect(receivedLines()).toEqual(['[agent-files] received · 0 bytes · relay · 0.0 s · ok'])
+  })
+
+  it('refuses a file while its received folder holds only files still waiting', async () => {
+    const t = setup()
+    // 500 MB of received files (sparse) whose messages this machine does not hold: none may be deleted to make room.
+    for (let i = 0; i < 25; i++) {
+      const dir = join(t.receivedDir, `m00000${i.toString(36).padStart(2, '0')}`)
+      mkdirSync(dir, { recursive: true })
+      writeFileSync(join(dir, 'old.bin'), '')
+      truncateSync(join(dir, 'old.bin'), LIMITS.fileBytes)
+    }
+    const message = incoming(randomBytes(10))
+    expect(await begin(t, message)).toMatchObject({ error: 'RECEIVED_FULL' })
+    expect(existsSync(join(t.receivedDir, message.id))).toBe(false)
+    expect(readdirSync(t.receivedDir)).toHaveLength(25)
+    expect(await deliver(t, message)).toMatchObject({ error: 'FILE_INCOMPLETE' })
+    expect(t.delivered).toEqual([])
+    expect(receivedLines()).toEqual(['[agent-files] received · 10 bytes · relay · 0.0 s · RECEIVED_FULL'])
+  })
+
+  it('forgets the oldest file begun and never finished once more are arriving than messages may wait here', async () => {
+    const t = setup()
+    const bytes = randomBytes(10)
+    const ids = Array.from({ length: LIMITS.waiting + 1 }, (_, i) => `m${i.toString(36).padStart(7, '0')}`)
+    for (const id of ids) expect(await begin(t, incoming(bytes, id))).toEqual({ have: -1 })
+    // The first is forgotten with its .part: its sender begins it again if it still means to send it.
+    expect(await chunk(t, ids[0], 0, bytes.toString('base64'))).toMatchObject({ error: 'FILE_NOT_BEGUN' })
+    expect(existsSync(join(t.receivedDir, ids[0]))).toBe(false)
+    expect(await chunk(t, ids[1], 0, bytes.toString('base64'))).toEqual({ whole: true })
+    expect(await begin(t, incoming(bytes, ids[0]))).toEqual({ have: -1 })
   })
 })
