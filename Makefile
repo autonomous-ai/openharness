@@ -23,7 +23,7 @@ desktop-test:
 
 ## cli-test: typecheck + run the CLI test suite.
 cli-test:
-	cd cli && npx tsc --noEmit && npx vitest run
+	cd cli && npm run typecheck && npx vitest run
 
 ## release-cli: tag this commit vX.Y.Z_cli and push the tag — CI bundles the CLI, publishes it to
 ## GCS, and cuts the GitHub Release. The version is bumped from max(last git tag, live

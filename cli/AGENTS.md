@@ -168,7 +168,7 @@ sessions to the owner's other machines, the Share relay for a harness shared wit
 ## Commands
 
 ```bash
-npm run typecheck        # tsc
+npm run typecheck        # tsc: src, e2e, evals, scripts and the root configs
 npm test                 # the unit suite
 npm run test:core        # src/core, src/services and every file the core loads
 npm run test:harnessd    # src/harnessd at 100%

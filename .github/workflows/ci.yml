@@ -329,7 +329,7 @@ jobs:
           cache: npm
           cache-dependency-path: cli/package-lock.json
       - run: npm ci --no-audit --no-fund
-      - run: npx tsc --noEmit
+      - run: npm run typecheck
 
   cli-tests:
     concurrency:
