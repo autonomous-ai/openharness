@@ -141,10 +141,10 @@ export async function until(label, check, ms = 30_000, every = 100) {
 }
 
 /**
- * How long one request waits for harnessd's answer. The socket request has no timeout of its own (the TCP `fetch` before
- * #4996 had undici's 300 s), so a harnessd that takes the connection and never answers would hold `until` and every
- * scenario with no reason given. A status read answers in well under a second on a busy harnessd: this only ends a hang,
- * and `until` keeps its own overall bound.
+ * How long one request, or a WebSocket's opening, waits for harnessd's whole answer. Neither has a timeout of its own over
+ * the socket (the TCP `fetch` before #4996 had undici's 300 s), so a harnessd that takes the connection and never answers,
+ * or sends a head and no body, would hold `until` and every scenario with no reason given. A status read answers in well
+ * under a second on a busy harnessd: this only ends a hang, and `until` keeps its own overall bound.
  */
 const HTTP_TIMEOUT_MS = 15_000
 
@@ -152,6 +152,7 @@ const HTTP_TIMEOUT_MS = 15_000
 export async function http(state, method, path, body) {
   const send = (await localDaemon(state)).localDaemonFetch(dataDir(state), state.ports.daemon)
   const signal = AbortSignal.timeout(HTTP_TIMEOUT_MS)
+  const unanswered = (err) => new Error(`harnessd did not answer ${method} ${path} within ${HTTP_TIMEOUT_MS / 1000} s`, { cause: err })
   let res
   try {
     res = await send(`http://127.0.0.1:${state.ports.daemon}${path}`, {
@@ -160,11 +161,12 @@ export async function http(state, method, path, body) {
       ...(body !== undefined ? { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {}),
     })
   } catch (err) {
-    if (signal.aborted) throw new Error(`harnessd did not answer ${method} ${path} within ${HTTP_TIMEOUT_MS / 1000} s`, { cause: err })
+    if (signal.aborted) throw unanswered(err)
     throw err
   }
   let json = null
-  try { json = await res.json() } catch { /* no body */ }
+  // The same signal ends a body that never comes: that is no answer, not an empty one.
+  try { json = await res.json() } catch (err) { if (signal.aborted) throw unanswered(err) }
   return { status: res.status, body: json }
 }
 
@@ -199,7 +201,15 @@ export async function connect(state, { transport = 'unix', tool = false, machine
     for (const w of [...waiters]) if (w.match(frame)) { waiters.delete(w); w.resolve(frame) }
   })
   const closed = new Promise((r) => ws.on('close', (code, reason) => r({ code, reason: reason.toString() })))
-  await new Promise((resolveOpen, reject) => { ws.once('open', resolveOpen); ws.once('error', reject) })
+  await new Promise((resolveOpen, reject) => {
+    // terminate() then emits ws's own error on the next tick: the listener below takes it, so none goes unhandled.
+    const timer = setTimeout(() => {
+      reject(new Error(`harnessd did not open /api/local-ws over ${transport} within ${HTTP_TIMEOUT_MS / 1000} s`))
+      ws.terminate()
+    }, HTTP_TIMEOUT_MS)
+    ws.once('open', () => { clearTimeout(timer); resolveOpen() })
+    ws.once('error', (err) => { clearTimeout(timer); reject(err) })
+  })
   const client = {
     ws, frames, closed, machineId: id,
     send(type, payload = {}) { ws.send(JSON.stringify({ type, payload })) },
