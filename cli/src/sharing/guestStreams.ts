@@ -46,6 +46,17 @@ const needs = (fields: Payload): Payload | null => Object.values(fields).include
 const optional = (key: string, value: unknown): Payload => value === undefined ? {} : { [key]: value }
 const flag = (key: string, value: unknown): Payload => optional(key, typeof value === 'boolean' ? value : undefined)
 
+/** What the core says, as a guest is shown it: who holds or took a pane by kind and name alone, never by the owner's
+ *  machine id, which the core gives the owner's own apps (terminalStreamManager.ts `TerminalClientDescriptor`). */
+function shownToGuest(payload: Payload): Payload {
+  const shown = { ...payload }
+  for (const key of ['heldBy', 'takenBy']) {
+    const who = payload[key] as { kind?: unknown; name?: unknown } | undefined
+    if (who) shown[key] = { kind: who.kind, name: who.name }
+  }
+  return shown
+}
+
 /** What a guest may send about a stream it opened here, each rebuilt from the typed, bounded fields the core reads (the
  *  core logs some of them, a resync's `attempt`), or null when one it needs is missing or out of bounds. Anything else
  *  of a guest's never reaches the core. */
@@ -197,7 +208,7 @@ export class GuestStreams {
     const stream = this.streams.get(payload.streamId)
     if (!stream) return
     if (type === 'terminal_closed') this.streamClosed(payload.streamId, stream, payload)
-    this.deps.toGuest(stream.connId, type, payload)
+    this.deps.toGuest(stream.connId, type, shownToGuest(payload))
     this.idle()
   }
 
@@ -214,7 +225,7 @@ export class GuestStreams {
       this.streams.set(String(payload.streamId), { connId: request.connId, controls: payload.readOnly !== true })
       this.deps.measure('write_stream_opened')
     }
-    this.deps.toGuest(request.connId, type, { ...payload, requestId: request.requestId })
+    this.deps.toGuest(request.connId, type, { ...shownToGuest(payload), requestId: request.requestId })
     if (request.open) {
       // Whatever came of the open, a span waiting on it is decided: held on if it controls, released if not.
       this.guests.get(request.connId)!.reopening = false
