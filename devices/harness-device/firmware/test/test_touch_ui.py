@@ -489,6 +489,12 @@ static void tap(uint32_t t, int x, int y) {
     habitat_touch(false, x, y, t + 75);
     scene_take();
 }
+// The Notices list has no door left (#4940). Until the view itself goes, its own checks put it on the glass as its last
+// door did: at the first unread page, or the face when there is nothing in it.
+static void inbox_open(void) {
+    view(s.notice_count ? INBOX : HOME);
+    if (s.view == INBOX) for (int i = 0; i < s.notice_count; i++) if (!s.notice[i].read_on_dial) { s.offset = i; break; }
+}
 static bool action_enabled(action_kind_t action) {
     for (int i=0;i<s.hit_count;i++) if (s.hits[i].action==action) return s.hits[i].enabled;
     return false;
@@ -828,7 +834,7 @@ static void notice_checks(const char *dir) {
         if(cached) ui_project_emit(id,"session","summary",result,result);
         ui_notify_task_done(id,"Build","M2",result);
         ui_notify_task_done("b","Another pane","M2","The website is ready.");
-        ui_notif_open(); s.offset=1; scene_take();
+        inbox_open(); s.offset=1; scene_take();
         tap(1000,233,340);
         assert(desktop_opens==1 && !strcmp(opened_agent,id));
         assert(s.notice_count==2 && s.view==INBOX); // wait for host acknowledgement
@@ -863,7 +869,7 @@ static void notice_checks(const char *dir) {
     reset();
     ui_project_emit("a","session","summary","The build is ready.","The build is ready.");
     ui_notify_task_done("a","Build","M2","The build is ready.");
-    ui_notif_open(); congestion=true;
+    inbox_open(); congestion=true;
     dispatch((action_t){.kind=A_NOTICE,.id="a"});
     assert(!desktop_opens && !s.pending_focus[0] && !s.opening_notice[0] && s.notice_count==1);
     assert(s.agents[0].recap_ready);
@@ -872,7 +878,7 @@ static void notice_checks(const char *dir) {
     ui_project_emit("a","session","summary","The previous build is ready.","The previous build is ready.");
     cable_notif_t pending_question={.agent_id="a",.name="Build",.question=true,
         .summary="May I deploy this build?"};
-    ui_notif_replace(&pending_question,1); ui_notif_open();
+    ui_notif_replace(&pending_question,1); inbox_open();
     dispatch((action_t){.kind=A_NOTICE,.id="a"}); ui_notif_seen("a");
     assert(desktop_opens==1 && !question_sends && s.notice_count==1);
     assert(s.agents[0].recap_ready);
@@ -881,7 +887,7 @@ static void notice_checks(const char *dir) {
     reset();
     ui_notify_task_done("a","Build","M2","The build is installed.");
     ui_notify_task_done("b","Website","M2","The site is deployed.");
-    ui_notif_open();
+    inbox_open();
     ui_focus_project("outside"); ui_project_set_name("outside","Other tab");
     ui_apply_pending_focus(); assert(s.view==INBOX && s.notice_count==2);
     // Back cancels the pending inbox landing, even if a delayed receipt arrives
@@ -889,9 +895,9 @@ static void notice_checks(const char *dir) {
     reset();
     ui_notify_task_done("a","Build","M2","The build is installed.");
     ui_notify_task_done("b","Website","M2","The site is deployed.");
-    ui_notif_open(); dispatch((action_t){.kind=A_NOTICE,.id="a"});
+    inbox_open(); dispatch((action_t){.kind=A_NOTICE,.id="a"});
     view(HOME); assert(!s.opening_notice[0]);
-    ui_notif_open(); ui_focus_project("a"); assert(s.view==INBOX);
+    inbox_open(); ui_focus_project("a"); assert(s.view==INBOX);
     const char *recaps[]={
         "It isn't external.",
         "Yes. The fix is installed.",
@@ -925,7 +931,7 @@ static void notice_checks(const char *dir) {
         }
         // Notifications may name a pane outside the device's current tab.
         ui_notify_task_done("off-tab","Other pane","Another Mac",recaps[i]);
-        ui_notif_open(); scene_take();
+        inbox_open(); scene_take();
         // The inbox keeps its own reading layout and the same source message.
         assert(!strcmp(s.notice[0].summary,s.agents[0].preview));
         assert(s.view==INBOX && s.notice_count==1 && !desktop_opens && !starts);
@@ -941,14 +947,14 @@ static void notice_checks(const char *dir) {
     reset();
     ui_notify_task_done("a","Deploy latest firmware","M2","Yes. The fix is installed.");
     ui_notify_task_done("b","Website","M2","The new page is live.");
-    ui_notif_open(); scene_take(); portrait(dir,"notification-multiple");
+    inbox_open(); scene_take(); portrait(dir,"notification-multiple");
     habitat_touch(true,300,260,2000); habitat_touch(true,170,260,2060);
     habitat_touch(false,170,260,2120); scene_take();
     assert(s.offset==1 && s.notice_count==2 && !desktop_opens && !starts);
     reset();
     cable_notif_t question={.agent_id="off-tab",.name="Release",.question=true,
         .summary="Should I deploy this build to staging?"};
-    ui_notif_replace(&question,1); ui_notif_open(); scene_take();
+    ui_notif_replace(&question,1); inbox_open(); scene_take();
     bool question_shown=false;
     for(int i=0;i<scene.count;i++) if(strstr(scene.runs[i].text,"Should I deploy"))question_shown=true;
     assert(question_shown && s.notice_count==1 && !question_sends);
@@ -956,11 +962,11 @@ static void notice_checks(const char *dir) {
     s.connected=false; scene_take(); assert(!action_enabled(A_NOTICE));
     portrait(dir,"inbox-offline");
     tap(3500,233,260); assert(s.view==INBOX && !desktop_opens && !question_sends && !starts);
-    s.connected=true; ui_notif_open(); scene_take();
+    s.connected=true; inbox_open(); scene_take();
     habitat_touch(true,233,260,3900); scene_take(); portrait(dir,"inbox-open-pressed");
     habitat_touch(false,233,260,3975); scene_take();
     assert(desktop_opens==1 && !strcmp(opened_agent,"off-tab") && !starts);
-    reset(); ui_notify_task_done("a","No saved recap","M2",NULL); ui_notif_open(); scene_take();
+    reset(); ui_notify_task_done("a","No saved recap","M2",NULL); inbox_open(); scene_take();
     portrait(dir,"notification-missing");
     reset();
 }
@@ -994,7 +1000,7 @@ static void pane_notification_soak(void) {
         case 4: ui_project_restore_event(id,"summary",result,result); break;
         case 5: ui_notify_task_done(id,name,"M2",result); break;
         case 6: ui_notif_seen(id); break;
-        case 7: ui_notif_open(); break;
+        case 7: inbox_open(); break;
         case 8: ui_focus_project(id); ui_apply_pending_focus(); break;
         case 9: {
             cable_notif_t rows[NOTICES]={0};
@@ -1486,13 +1492,12 @@ static void needs_door_checks(void) {
     ht_need_t rows[2]={need("0000000a","off-roster","Which one?",false),need("0000000b","a","And here?",false)};
     cable_notif_t news[2]={{.agent_id="b",.name="Site",.summary="The site is up."},
         {.agent_id="c",.name="Docs",.summary="The docs are up."}};
-    // The bell, the pull and Controls' Inbox open the frame's first needs row (the daemon sends the newest first), and
-    // nothing is told to the computer.
-    for(int door=0;door<4;door++) {
+    // The pill, the pull and the cable's open open the frame's first needs row (the daemon sends the newest first), and
+    // nothing is told to the computer. Controls has no door (#4940).
+    for(int door=0;door<3;door++) {
         reset(); ui_notif_replace(news,2); ui_needs_replace(rows,2,2); scene_take();
         if(door==0) tap(1000,233,420);
         else if(door==1) pull(1000);
-        else if(door==2) { view(SETTINGS); dispatch((action_t){.kind=A_INBOX}); }
         else ui_notif_open();
         assert(s.view==NEEDS && !strcmp(ht_needs_page(&needs)->id,"0000000a"));
         assert(needs.row[0].state==HT_NEED_OPENED && needs.row[1].state==HT_NEED_BEHIND && !needs.by_itself);
@@ -1500,9 +1505,9 @@ static void needs_door_checks(void) {
     }
     // Its own agent's card alone pulls down too: the bell is there.
     reset(); ui_needs_replace(rows+1,1,1); scene_take(); pull(1000); assert(s.view==NEEDS);
-    // No needs row: the inbox's own door opens its first unread page; the pull, with no pill, opens nothing (#4940).
+    // No needs row: the cable's open and the pull open nothing, news or none (#4940).
     reset(); ui_notif_replace(news,2); s.notice[0].read_on_dial=true; scene_take();
-    ui_notif_open(); assert(s.view==INBOX && s.offset==1);
+    ui_notif_open(); assert(s.view==HOME);
     reset(); ui_notif_replace(news,2); scene_take(); pull(1000); assert(s.view==HOME);
     reset(); scene_take(); pull(1000); assert(s.view==HOME);
     ui_notif_open(); assert(s.view==HOME);
@@ -1819,7 +1824,7 @@ static void needs_page_checks(const char *dir) {
     while(strlen(card.text)+3<sizeof card.text) strcat(card.text,"\xe1\xbb\x8b");   // ị: 7 px in Inter 30
     needs_show(&card,1,1); needs_page_holds(); runs_whole();
     cable_notif_t note={0}; COPY(note.agent_id,"a"); COPY(note.summary,card.text);
-    reset(); ui_notif_replace(&note,1); ui_notif_open(); assert(s.view==INBOX); scene_take(); runs_whole();
+    reset(); ui_notif_replace(&note,1); inbox_open(); assert(s.view==INBOX); scene_take(); runs_whole();
 
     // Several: the page's own place among all there are, and an arrow on a side that has another.
     for(int i=0;i<HT_NEEDS_MAX;i++) {
@@ -1952,7 +1957,7 @@ static void inbox_full_checks(void) {
     }
     strcpy(rows[NOTICES-2].agent_id,"read"); COPY(rows[NOTICES-2].summary,"The build passed.");
     strcpy(rows[NOTICES-1].agent_id,"read"); COPY(rows[NOTICES-1].summary,"May I ship?"); rows[NOTICES-1].question=true;
-    reset(); ui_notif_replace(rows,NOTICES); ui_notif_open();
+    reset(); ui_notif_replace(rows,NOTICES); inbox_open();
     s.offset=NOTICES-1; assert(!strcmp(s.notice[s.offset].agent_id,"read") && !s.notice[s.offset].question);
     ui_notify_task_done("new","New pane","M2","Another result arrived.");
     assert(s.notice_count==NOTICES && s.view==INBOX && !strcmp(s.notice[s.offset].agent_id,"read"));
@@ -1973,14 +1978,14 @@ static void inbox_full_checks(void) {
     assert(!ui_turn_error("new","The build crashed.") && !wakes && s.view==MESSAGE);
     assert(s.notice_count==NOTICES && !notice_has("new",false));
     for(int i=0;i<NOTICES;i++) { snprintf(id,sizeof id,"q-%d",i); assert(notice_has(id,true)); }
-    ui_notif_open(); s.offset=NOTICES-1; char oldest[ID_MAX]; COPY(oldest,s.notice[s.offset].agent_id);
+    inbox_open(); s.offset=NOTICES-1; char oldest[ID_MAX]; COPY(oldest,s.notice[s.offset].agent_id);
     char next[ID_MAX]; COPY(next,s.notice[NOTICES-2].agent_id);
     assert(notice_add("q-new","New pane","M2","May I go on?",true,false));
     assert(s.notice_count==NOTICES && notice_has("q-new",true) && notice_has(oldest,true) && !notice_has(next,true));
     assert(!strcmp(s.notice[s.offset].agent_id,oldest));
     // Messages and a question kept at the end while it was read: the oldest message gives way, not the question.
     cable_notif_t held={.agent_id="held",.name="Release",.summary="May I publish?",.question=true,.read_token="t"};
-    reset(); ui_notif_replace(&held,1); ui_notif_open(); notice_mark_read(&s.notice[s.offset]);
+    reset(); ui_notif_replace(&held,1); inbox_open(); notice_mark_read(&s.notice[s.offset]);
     for(int i=0;i<NOTICES-1;i++) {
         memset(&rows[i],0,sizeof rows[i]);
         snprintf(rows[i].agent_id,sizeof rows[i].agent_id,"m-%d",i); COPY(rows[i].summary,"Done.");
@@ -1997,20 +2002,20 @@ static void inbox_full_checks(void) {
         snprintf(rows[i].agent_id,sizeof rows[i].agent_id,i<4 ? "q-%d" : "m-%d",i);
         COPY(rows[i].summary,"Done."); rows[i].question=i<4;
     }
-    reset(); ui_notif_replace(&read,1); ui_notif_open(); notice_mark_read(&s.notice[s.offset]);
+    reset(); ui_notif_replace(&read,1); inbox_open(); notice_mark_read(&s.notice[s.offset]);
     ui_notif_replace(rows,NOTICES);
     assert(s.notice_count==NOTICES && s.view==INBOX && !strcmp(s.notice[s.offset].agent_id,"held") && !s.notice[s.offset].question);
     for(int i=0;i<4;i++) { snprintf(id,sizeof id,"q-%d",i); assert(notice_has(id,true)); }
     snprintf(id,sizeof id,"m-%d",NOTICES-1); assert(!notice_has(id,false));
     // 24 questions: none gives way to the message being read, which goes.
     for(int i=0;i<NOTICES;i++) { snprintf(rows[i].agent_id,sizeof rows[i].agent_id,"q-%d",i); rows[i].question=true; }
-    reset(); ui_notif_replace(&read,1); ui_notif_open(); notice_mark_read(&s.notice[s.offset]);
+    reset(); ui_notif_replace(&read,1); inbox_open(); notice_mark_read(&s.notice[s.offset]);
     ui_notif_replace(rows,NOTICES);
     assert(s.notice_count==NOTICES && !notice_has("held",false));
     for(int i=0;i<NOTICES;i++) { snprintf(id,sizeof id,"q-%d",i); assert(notice_has(id,true)); }
     // The question being read stays in its place: the oldest question gives way to it.
     read.question=true;
-    reset(); ui_notif_replace(&read,1); ui_notif_open(); notice_mark_read(&s.notice[s.offset]);
+    reset(); ui_notif_replace(&read,1); inbox_open(); notice_mark_read(&s.notice[s.offset]);
     ui_notif_replace(rows,NOTICES);
     assert(s.notice_count==NOTICES && s.view==INBOX && !strcmp(s.notice[s.offset].agent_id,"held") && s.notice[s.offset].question);
     snprintf(id,sizeof id,"q-%d",NOTICES-1); assert(!notice_has(id,true));
@@ -2022,7 +2027,7 @@ static void inbox_full_checks(void) {
 static void notification_read_checks(const char *dir) {
     // Exact occurrence receipts: no focus, no answering, idempotent retries.
     cable_notif_t synced={.agent_id="a",.name="Build",.summary="The build passed. All checks are green.",.read_token="turn-1"};
-    reset(); ui_notif_replace(&synced,1); ui_notif_open(); scene_take();
+    reset(); ui_notif_replace(&synced,1); inbox_open(); scene_take();
     assert(notice_reads_sent==1 && !notice_unread(NULL) && !strcmp(notice_read_queued.text,"turn-1"));
     assert(!desktop_opens && !starts && !question_sends);
     notice_flush_reads(ms()); assert(notice_reads_sent==1);
@@ -2034,13 +2039,13 @@ static void notification_read_checks(const char *dir) {
     ui_notif_read("a","turn-1"); assert(notice_unread(NULL)==1); // stale, identical text
     ui_notif_read("a","turn-2"); assert(!s.notice_count); // desktop clear
     synced.question=true; strcpy(synced.read_token,"question-1");
-    ui_notif_replace(&synced,1); ui_notif_open(); congestion=true; scene_take();
+    ui_notif_replace(&synced,1); inbox_open(); congestion=true; scene_take();
     assert(!notice_unread(NULL) && s.view==INBOX && !question_sends);
     unsigned before=notice_reads_sent; congestion=false; fake_ms+=3000; notice_flush_reads(ms());
     assert(notice_reads_sent==before+1 && !strcmp(notice_read_queued.text,"question-1"));
     ui_notif_read("a","question-1"); ui_notif_replace(NULL,0);
     assert(s.view==INBOX && s.notice_count==1 && !question_sends); // reading never answers
-    reset(); ui_notif_replace(&synced,1); ui_notif_open(); present_scene=false; scene_take();
+    reset(); ui_notif_replace(&synced,1); inbox_open(); present_scene=false; scene_take();
     uint32_t old_frame=habitat_scene_receipt(); strcpy(synced.read_token,"question-2");
     ui_notif_replace(&synced,1); habitat_scene_presented(old_frame);
     assert(notice_unread(NULL)==1 && !notice_reads_sent); // late DMA cannot read a new occurrence
@@ -2051,7 +2056,7 @@ static void notification_read_checks(const char *dir) {
     reset(); ui_notif_replace(rows,2); scene_take();
     // Two unread, and the face counts neither: only Needs you rows have a pill (#4940).
     assert(notice_unread(NULL)==2 && notice_unread("a")==1 && !pill_count());
-    ui_notif_open(); assert(s.notice[s.offset].question);
+    inbox_open(); assert(s.notice[s.offset].question);
     present_scene=false; scene_take(); uint32_t frame=habitat_scene_receipt();
     assert(frame && notice_unread(NULL)==2); // Constructing a frame is not reading it.
     fake_asleep=true; habitat_scene_presented(frame); assert(notice_unread(NULL)==2);
@@ -2060,7 +2065,7 @@ static void notification_read_checks(const char *dir) {
     assert(!question_sends && !desktop_opens && !starts);
     // The one left unread is "a"'s own, and "a" is on the face.
     present_scene=true; view(HOME); scene_take(); assert(!pill_count() && !notice_unread("a"));
-    ui_notif_open(); assert(!strcmp(s.notice[s.offset].agent_id,"a")); scene_take();
+    inbox_open(); assert(!strcmp(s.notice[s.offset].agent_id,"a")); scene_take();
     assert(!notice_unread(NULL) && s.notice_count==2 && s.view==INBOX);
     portrait(dir,"inbox-read-stays");
     dispatch((action_t){.kind=A_HOME}); scene_take(); assert(s.view==HOME && status_is("") && !action_enabled(A_INBOX));
@@ -2069,7 +2074,7 @@ static void notification_read_checks(const char *dir) {
     assert(!notice_unread(NULL) && status_is("")); // Late/reconnect snapshot stays read.
     strcpy(rows[0].summary,"The next build is ready.");
     ui_notif_replace(rows,2); assert(notice_unread(NULL)==1);
-    ui_notif_open(); scene_take(); assert(!notice_unread(NULL));
+    inbox_open(); scene_take(); assert(!notice_unread(NULL));
     // A new live result, even with identical words, is a new unread message.
     ui_notify_task_done("a","Build","M2",rows[0].summary);
     assert(notice_unread(NULL)==1);
@@ -2078,7 +2083,7 @@ static void notification_read_checks(const char *dir) {
     habitat_scene_presented(frame); assert(notice_unread(NULL)==1); // Old DMA, new same-text result.
     scene_take(); frame=habitat_scene_receipt();
     view(HOME); habitat_scene_presented(frame); assert(notice_unread(NULL)==1);
-    ui_notif_open(); scene_take(); frame=habitat_scene_receipt();
+    inbox_open(); scene_take(); frame=habitat_scene_receipt();
     cable_notif_t newer={.agent_id="a",.name="Build",.summary="This message replaced the old frame."};
     ui_notif_replace(&newer,1); habitat_scene_presented(frame); assert(notice_unread(NULL)==1);
     scene_take(); frame=habitat_scene_receipt();
@@ -2086,12 +2091,12 @@ static void notification_read_checks(const char *dir) {
     ui_notif_replace(&newer,1); assert(!notice_unread(NULL));
     newer.failed=true; ui_notif_replace(&newer,1); assert(notice_unread(NULL)==1);
     s.notice_revision=UINT32_MAX; ui_notif_replace(&newer,1);
-    ui_notif_open(); scene_take(); assert(habitat_scene_receipt()!=0);
+    inbox_open(); scene_take(); assert(habitat_scene_receipt()!=0);
     // Open clears the bell even before a display receipt and even if the local
     // focus queue refuses it. A queue failure must never pretend to open a pane.
     congestion=true; dispatch((action_t){.kind=A_NOTICE,.id="a"});
     assert(!notice_unread(NULL) && !desktop_opens && !question_sends && !starts);
-    congestion=false; present_scene=true; view(HOME); ui_notif_open(); scene_take();
+    congestion=false; present_scene=true; view(HOME); inbox_open(); scene_take();
     tap(2000,233,250); assert(!notice_unread(NULL) && desktop_opens==1 && !strcmp(opened_agent,"a"));
     // Bounded read history reuses a slot for the same pane and remains safe as
     // more than a full inbox's distinct identities are read.
@@ -2099,7 +2104,7 @@ static void notification_read_checks(const char *dir) {
     for(int i=0;i<NOTICES*3;i++) {
         char id[ID_MAX]; snprintf(id,sizeof id,"read-%d",i);
         ui_notify_task_done(id,"Build","M2","Finished.");
-        ui_notif_open(); scene_take(); assert(!notice_unread(NULL));
+        inbox_open(); scene_take(); assert(!notice_unread(NULL));
         assert(s.notice_read_next<NOTICES && s.notice_count<=NOTICES);
     }
     assert(!starts && !question_sends && !desktop_opens);
@@ -2190,7 +2195,7 @@ static void notification_read_checks(const char *dir) {
     assert(receipts==2); congestion=false;
     // The card being read, the news row, stays in place as another agent's news arrives, and as a drawer that names
     // only its agent's question replaces the rest.
-    reset(); ui_notif_replace(beside,2); ui_notif_open(); s.offset=1;
+    reset(); ui_notif_replace(beside,2); inbox_open(); s.offset=1;
     ui_notify_summary("c","C","M2","Done.","list",false,false);
     assert(s.notice_count==3 && !strcmp(s.notice[s.offset].agent_id,"b") && !s.notice[s.offset].question);
     notice_mark_read(&s.notice[s.offset]); ui_notif_replace(&asked,1);
@@ -3123,7 +3128,7 @@ static void needs_tap_checks(void) {
     reset();
     puts("needs: a tap opens the agent by its row, a pane question its own screens PASS");
 }
-// Its pages are the rows and then the news. Turning them tells nobody anything.
+// Its pages are the rows, and nothing past the last: the news are no page (#4940). Turning them tells nobody anything.
 static void needs_pages_checks(void) {
     static const cable_notif_t news[2]={{.agent_id="b",.name="Site",.summary="The site is up."},
         {.agent_id="d",.name="Docs",.summary="The docs are up."}};
@@ -3136,18 +3141,8 @@ static void needs_pages_checks(void) {
         #define BACK() do { t+=1000; if(from<4) needs_drag(t,180,y[from],290,y[from]); else { needs_touch(t,30,233); for(uint32_t i=1;i<9;i++) { needs_tick(t+75+i*30); scene_take(); } } } while(0)
         BACK(); assert(needs_page_is("a") && !drawn("\xe2\x80\xb9"));
         NEXT(); assert(needs_page_is("b") && needs_state("b")==HT_NEED_OPENED && needs_state("c")==HT_NEED_BEHIND && drawn("2/3"));
-        NEXT(); assert(needs_page_is("c") && drawn("3/3") && !!drawn("\xe2\x80\xba")==with);
-        NEXT();
-        if(!with) assert(needs_page_is("c"));
-        else {
-            // Past the last: the first of the news. The screen was closed, so what comes may take it again.
-            assert(s.view==INBOX && !s.offset && drawn("Site") && drawn("1/2") && drawn("\xe2\x80\xb9"));
-            for(int i=0;i<3;i++) assert(needs.row[i].state==HT_NEED_ASIDE);
-            NEXT(); assert(s.view==INBOX && s.offset==1);
-            BACK(); assert(s.view==INBOX && !s.offset);
-            BACK(); assert(needs_page_is("c") && !needs.by_itself && drawn("3/3"));
-            BACK(); assert(needs_page_is("b")); NEXT(); NEXT(); assert(s.view==INBOX); BACK(); assert(needs_page_is("c"));
-        }
+        NEXT(); assert(needs_page_is("c") && drawn("3/3") && !drawn("\xe2\x80\xba"));
+        NEXT(); assert(needs_page_is("c") && drawn("3/3") && !s.needs_news);
         assert(!queued && !desktop_opens && !starts && !switches && !presses);
         // The cross goes back past all of them, to what the first of them was opened from.
         needs_put_aside(BY_CROSS,t+2000); assert(s.view==SETTINGS && s.offset==1);
@@ -3157,23 +3152,9 @@ static void needs_pages_checks(void) {
     // The news opened first, and a swipe back to the rows: from there the cross goes to the news, at the page it was on.
     needs_at(INBOX); s.offset=0; needs_rows("ab",10000); needs_tick(11000); scene_take(); assert(s.view==INBOX && drawn("\xe2\x80\xb9"));
     needs_drag(12000,180,233,290,233); assert(needs_page_is("b")); needs_put_aside(BY_CROSS,13000); assert(s.view==INBOX && !s.offset);
-    // A row that opens by itself over the news a swipe led to goes back to the news, not past it.
-    needs_up("a",false); ui_notif_replace(news,2); scene_take(); needs_drag(11000,290,233,180,233); assert(s.view==INBOX);
-    needs_drag(12000,290,233,180,233); assert(s.view==INBOX && s.offset==1);
-    needs_rows("aB",13000); needs_tick(20000); assert(needs_page_is("b") && needs.by_itself); scene_take();
-    needs_put_aside(BY_CROSS,21000); assert(s.view==INBOX && s.offset==1);
-    // The news left, what a swipe to it once came from is forgotten; and so it is when the rows were come back to.
-    needs_at(SETTINGS); ui_notif_replace(news,2); needs_rows("a",10000); ui_notif_open(); scene_take();
-    needs_drag(11000,290,233,180,233); assert(s.view==INBOX); needs_touch(12000,233,32); assert(s.view==HOME);
-    ui_notif_open(); scene_take(); assert(needs_page_is("a")); needs_put_aside(BY_CROSS,13000); assert(s.view==HOME);
+    // A row that opens by itself over the news goes back to them; its own swipe left stays on it.
     needs_at(INBOX); s.offset=1; needs_rows("A",10000); needs_tick(10000); scene_take(); needs_drag(11000,290,233,180,233);
-    assert(s.view==INBOX && !s.offset); needs_drag(12000,180,233,290,233); needs_put_aside(BY_CROSS,13000); assert(s.view==INBOX && s.offset==1);
-    needs_drag(14000,180,233,290,233); assert(!s.offset); needs_drag(15000,180,233,290,233); assert(needs_page_is("a"));
-    needs_put_aside(BY_CROSS,16000); assert(s.view==INBOX && !s.offset);
-    // The news a swipe leads to are at rest on their first page, wherever a finger was taken off them.
-    needs_at(INBOX); needs_rows("a",10000); scene_take(); needs_finger(true,300,233,11000); needs_finger(true,230,233,11050); scene_take();
-    ui_show_error("Machine","It did not answer."); needs_finger(false,230,233,11100); view(HOME); ui_notif_open(); scene_take();
-    needs_drag(12000,290,233,180,233); assert(s.view==INBOX && !s.offset && drawn("Site") && drawn("\xe2\x80\xb9") && drawn("\xe2\x80\xba"));
+    assert(needs_page_is("a")); needs_put_aside(BY_CROSS,12000); assert(s.view==INBOX && s.offset==1);
     // Asked for again while it is up, it still goes back to where it came from.
     needs_at(SETTINGS); needs_rows("ab",10000); ui_notif_open(); ui_notif_open(); scene_take(); assert(needs_page_is("a"));
     needs_put_aside(BY_CROSS,11000); assert(s.view==SETTINGS && s.offset==2);
@@ -3192,7 +3173,7 @@ static void needs_pages_checks(void) {
     needs_drag(11000,180,233,290,233); assert(s.view==INBOX && !s.offset);
     needs_drag(12000,180,90,290,90); assert(s.view==INBOX && s.offset==2);
     reset();
-    puts("needs: the pages, past the last into the news and back PASS");
+    puts("needs: the pages, and none past the last PASS");
 }
 // The doors to the Notices list are shut (#4940): none of them leads anywhere but a Needs you row, and notices still
 // arrive and are kept.
@@ -3203,7 +3184,8 @@ static void doors_closed_checks(void) {
     for(int features=0;features<2;features++) {
         reset(); host_features=features ? 31 : 0;
         for(int i=0;settings_item(i,NULL);i++) assert(strcmp(settings_item(i,NULL),"Inbox"));
-        view(SETTINGS); for(s.offset=0;s.offset<settings_count();s.offset++) { scene_take(); assert(hit_index(A_INBOX)<0); }
+        // render_settings holds s.offset to the last page, so the loop counts on its own.
+        view(SETTINGS); for(int at=0;at<settings_count();at++) { s.offset=at; scene_take(); assert(hit_index(A_INBOX)<0); }
     }
     // Notices and no row: the pull from the face stays on it, and a tap at the bottom is the face's own voice.
     reset(); ui_notif_replace(news,2); scene_take(); pull(1000); assert(s.view==HOME && s.notice_count==2);
@@ -3258,13 +3240,15 @@ static void needs_one_page_checks(void) {
         {"a",{"Ask C","Build","Site"},3},{"c",{"Ask A","Build","Site"},3},{"ac",{"Build","Site"},2},{"b",{"Ask A","Ask C","Build","Site"},4}};
     for(unsigned k=0;k<sizeof mix/sizeof mix[0];k++) for(int way=0;way<3;way++) {
         const char *const *names=mix[k].names; int count=mix[k].count; uint32_t t=11000;
-        needs_at(SETTINGS); ui_notif_replace(one_page_news,4); one_page_rows(mix[k].panes); ui_notif_open();
-        while(ht_needs_turn(&needs,1)) {}
-        ht_tab_carousel_reset(&needs_carousel,needs.count,needs.index); scene_take(); assert(s.view==NEEDS && drawn("\xe2\x80\xba"));
+        needs_at(SETTINGS); ui_notif_replace(one_page_news,4); one_page_rows(mix[k].panes);
+        // No needs page leads to the news any more (#4940): the list is put up at its first page, as the last row's led.
+        #define NEWS() do { view(INBOX); s.offset=notice_row(0); ht_tab_carousel_reset(&inbox_carousel,notice_pages(),0); scene_take(); } while(0)
+        NEWS();
         #define STEP(by) do { t+=1000; if(way<2) needs_drag(t,(by)>0 ? 290 : 180,way ? 90 : 233,(by)>0 ? 180 : 290,way ? 90 : 233); \
             else { needs_touch(t,(by)>0 ? 436 : 30,233); for(uint32_t i=1;i<9;i++) { needs_tick(t+75+i*30); scene_take(); } } } while(0)
         for(int i=0;i<count;i++) {
-            STEP(1); assert(inbox_shows(names[i],i+1,count));
+            if(i) STEP(1);
+            assert(inbox_shows(names[i],i+1,count));
             assert(drawn("\xe2\x80\xb9") && !!drawn("\xe2\x80\xba")==(i+1<count));
             // What is left out was on nobody's glass.
             for(int j=0;j<s.notice_count;j++) if(s.notice[j].question && strstr(mix[k].panes,s.notice[j].agent_id)) assert(!s.notice[j].read_on_dial);
@@ -3275,12 +3259,15 @@ static void needs_one_page_checks(void) {
         if(way!=1) STEP(-1);
         assert(needs_page_is(ht_needs_page(&needs)->id) && needs.index==needs.count-1 && !queued && !starts);
         // A tap opens the agent of the page that is there.
+        NEWS();
         for(int i=0;i<count;i++) {
-            STEP(1); needs_touch(t+=1000,233,230);
+            if(i) STEP(1);
+            needs_touch(t+=1000,233,230);
             assert(desktop_opens==i+1 && s.view==INBOX && last_queued.kind==A_DESKTOP && !strcmp(last_queued.id,names[i][0]=='A' ?
                 names[i][4]=='A' ? "a" : "c" : names[i][0]=='B' ? "a" : "b"));
         }
         #undef STEP
+        #undef NEWS
     }
     // Any other row of the agent leaves its question row there: a card, a wait.
     for(int kind=HT_NEED_CARD;kind<=HT_NEED_PANE;kind++) {
@@ -3321,7 +3308,7 @@ static void needs_one_page_checks(void) {
     }
     // No needs row: the page that was still settling as the list shrank is the last one, as it was.
     needs_at(INBOX); s.offset=1; scene_take(); needs_finger(true,300,233,11000); needs_finger(true,240,233,11050); needs_finger(false,240,233,11100);
-    assert(inbox_carousel.animating); view(HOME); ui_notif_replace(one_page_news,2); ui_notif_open(); assert(s.view==INBOX && !s.offset);
+    assert(inbox_carousel.animating); view(HOME); ui_notif_replace(one_page_news,2); inbox_open(); assert(s.view==INBOX && !s.offset);
     needs_tick(11400); scene_take(); assert(s.offset==1 && drawn("Site") && drawn("2/2"));
     // The drawer comes again while its news are read: the row that has no page is filed before the others, and the inbox is
     // not empty for that. The news that was read here and left the list stays for as long as it is read.
@@ -3385,10 +3372,11 @@ static void needs_back_checks(void) {
         needs_rows("A",10000); needs_tick(10000); scene_take(); assert(needs_page_is("a")); LEAVE(); assert(s.view==HOME);
         #undef LEAVE
     }
-    // The face's own places: from the bell, the pull and Controls.
+    // The face's own places: from the pill and the pull. Controls has no door (#4940): a row that came over it by
+    // itself goes back there by the button.
     needs_at(AGENT); needs_rows("a",10000); scene_take(); pull(11000); assert(needs_page_is("a"));
     needs_put_aside(BY_SWIPE,12000); assert(s.view==AGENT && !queued);
-    needs_at(SETTINGS); needs_rows("a",10000); scene_take(); dispatch((action_t){.kind=A_INBOX}); scene_take(); assert(needs_page_is("a"));
+    needs_at(SETTINGS); needs_rows("A",10000); needs_tick(10000); scene_take(); assert(needs_page_is("a"));
     needs_put_aside(BY_BUTTON,12000); assert(s.view==SETTINGS && s.offset==2 && !queued && !s.stop_agent[0]);
     // The button elsewhere is today's: home, or the stop question on a busy agent's face.
     needs_at(AGENT); s.agents[0].busy=true; needs_rows("a",10000); boot_tap(); assert(s.view==STOP && !strcmp(s.stop_agent,"a"));
@@ -4287,7 +4275,7 @@ static void needs_once_checks(void) {
         assert(bell()==1 && pill_says("1"));
     }
     // Each door the person opens it by: seen at once, and the row stays.
-    enum { BELL_TAP, PULL, CONTROLS, INBOX_ARROW, INBOX_SWIPE, DOORS };
+    enum { BELL_TAP, PULL, INBOX_ARROW, INBOX_SWIPE, DOORS };
     for(int door=0;door<DOORS;door++) {
         bool inbox=door>=INBOX_ARROW;
         needs_at(inbox ? INBOX : HOME);
@@ -4296,7 +4284,6 @@ static void needs_once_checks(void) {
         switch(door) {
         case BELL_TAP: tap(11000,233,420); break;
         case PULL: pull(11000); break;
-        case CONTROLS: view(SETTINGS); dispatch((action_t){.kind=A_INBOX}); break;
         case INBOX_ARROW: needs_touch(11000,30,233); break;
         case INBOX_SWIPE: needs_drag(11000,180,233,290,233); break;
         }
@@ -5239,7 +5226,7 @@ int main(int argc, char **argv) {
     ui_notif_seen("b"); assert(!s.notice_count); scene_take(); portrait(dir,"inbox-handled");
     // The last seen result exits the inbox even while a finger is on the card.
     workspace_setup(); ui_notify_task_done("a","Deploy latest firmware","M2","Installed.");
-    ui_notif_open(); scene_take(); portrait(dir,"inbox-unread");
+    inbox_open(); scene_take(); portrait(dir,"inbox-unread");
     assert(s.view==INBOX && action_enabled(A_NOTICE));
     habitat_touch(true,233,215,1000); ui_notif_seen("a"); scene_take();
     assert(s.view==HOME && !s.notice_count && s.touch_cancelled);
@@ -5249,14 +5236,14 @@ int main(int argc, char **argv) {
     cable_notif_t notices[2]={
         {.agent_id="a",.name="Deploy latest firmware",.machine="M2",.summary="Installed."},
         {.agent_id="b",.name="Research",.machine="M2",.summary="Which branch?",.question=true}};
-    ui_notif_replace(notices,1); ui_notif_open();
+    ui_notif_replace(notices,1); inbox_open();
     ui_notif_replace(notices,1); assert(s.view==INBOX && s.notice_count==1);
     ui_notif_replace(notices,2); s.offset=1;
     ui_notif_seen("a"); assert(s.view==INBOX && s.notice_count==1 && s.offset==0);
     ui_notif_seen("b"); assert(s.view==INBOX && s.notice_count==1); // a glance is not an answer
     scene_take(); portrait(dir,"inbox-question");
     ui_question_close("b","question-1"); assert(s.view==HOME && !s.notice_count);
-    ui_notif_replace(notices,1); ui_notif_open(); scene_take();
+    ui_notif_replace(notices,1); inbox_open(); scene_take();
     habitat_touch(true,233,215,2000); ui_notif_replace(NULL,0); scene_take();
     assert(s.view==HOME && s.touch_cancelled);
     habitat_touch(false,233,215,2100); assert(!starts && !desktop_opens);
@@ -5268,7 +5255,7 @@ int main(int argc, char **argv) {
     workspace_setup();
     ui_notify_task_done("a","First pane","M2","The update is installed. Voice input sends to the selected agent. The summary has more room, the octopus is larger, and unread messages open from the bottom edge of the screen.");
     ui_notify_task_done("b","Second pane","M2","All tests pass.");
-    ui_notif_open(); s.offset=1; scene_take(); portrait(dir,"notification-long-reading");
+    inbox_open(); s.offset=1; scene_take(); portrait(dir,"notification-long-reading");
     assert(!strcmp(s.notice[s.offset].agent_id,"a"));
     habitat_touch(true,233,250,3000);
     ui_notify_task_done("c","Third pane","M2","The build is ready.");
@@ -5283,7 +5270,7 @@ int main(int argc, char **argv) {
     ui_notif_replace(reordered,3);assert(!strcmp(s.notice[s.offset].agent_id,"a")&&s.offset==1);
     ui_notif_seen("d");assert(!strcmp(s.notice[s.offset].agent_id,"a")&&s.offset==0);
     scene_take();view(HOME);
-    ui_notif_open();scene_take();tap(4400,233,260);
+    inbox_open();scene_take();tap(4400,233,260);
     assert(desktop_opens==1&&!strcmp(opened_agent,"b")&&!starts); // Reopening chooses the remaining unread card.
     // A full inbox evicts another row instead of the oldest card being read.
     workspace_setup();
@@ -5291,7 +5278,7 @@ int main(int argc, char **argv) {
         char id[24];snprintf(id,sizeof id,"notice-%d",i);
         ui_notify_task_done(id,"A pane","M2","A complete result to read.");
     }
-    ui_notif_open();s.offset=NOTICES-1;
+    inbox_open();s.offset=NOTICES-1;
     for(int i=0;i<2*NOTICES;i++) {
         char id[24];snprintf(id,sizeof id,"incoming-%d",i);
         ui_notify_task_done(id,"New pane","M2","Another result arrived.");
@@ -5759,7 +5746,7 @@ int main(int argc, char **argv) {
     reset(); ui_project_set_host_caps("b","orca",CABLE_CAP_S|CABLE_CAP_V|CABLE_CAP_A);
     ui_project_emit("b","sess","summary","The build is ready.","The build is ready.");
     ui_notify_task_done("b","Agent B","M2","The build is ready.");
-    ui_notif_open(); dispatch((action_t){.kind=A_NOTICE,.id="b"});
+    inbox_open(); dispatch((action_t){.kind=A_NOTICE,.id="b"});
     assert(!desktop_opens && !s.opening_notice[0] && !notice_unread(NULL));
     assert(switches==1 && s.view==AGENT && !strcmp(active()->id,"b"));
     scene_take(); assert(result_visible());
@@ -5769,7 +5756,7 @@ int main(int argc, char **argv) {
         reset(); s.agents[0].busy = true;
         ui_project_set_host_caps("a","orca",CABLE_CAP_S|CABLE_CAP_A|(voice ? CABLE_CAP_V : 0));
         view(SETTINGS); scene_take();
-        assert(action_enabled(A_STOP) == voice && action_enabled(A_MODELS) == voice && action_enabled(A_INBOX));
+        assert(action_enabled(A_STOP) == voice && action_enabled(A_MODELS) == voice && hit_index(A_INBOX) < 0);
         if (!voice) portrait(dir,"caps-controls-no-voice");
         COPY(s.stop_agent,"a"); view(STOP); dispatch((action_t){.kind=A_STOP_YES});
         assert(!strcmp(stopped_agent, voice ? "a" : ""));
@@ -6163,7 +6150,7 @@ int main(int argc, char **argv) {
         cable_notif_t rows[2]={{.agent_id="a",.name="Payments refactor",.machine="MacBook",
                                 .summary="Shipped the retry queue, moved the parser tests to new fixtures and fixed the flaky upload check on CI so the nightly build is green again."},
                                {.agent_id="b",.name="Landing page",.machine="Studio Mac",.summary="Hero and pricing are in."}};
-        ui_notif_replace(rows,2); ui_notif_open(); scene_take(); portrait_focus(dir,"focus-inbox");
+        ui_notif_replace(rows,2); inbox_open(); scene_take(); portrait_focus(dir,"focus-inbox");
         assert(s.view == INBOX && scene.background == BG);   // black, like the face
         assert(habitat_scene_receipt() == s.notice[0].display_revision);    // the page on the glass is the one read
         bool machine=false, name=false, right=false, left=false; int lines = 0, last = 0, name_y = -1, first_y = 999;
@@ -6208,7 +6195,7 @@ int main(int argc, char **argv) {
         for (uint32_t t=2100;t<=2600;t+=16) surface_tick(t);
         scene_take(); assert(s.view == INBOX && s.offset == 0 && !desktop_opens);
         tap(3000, 233, 233); assert(desktop_opens == 1 && !strcmp(opened_agent, "a"));   // a tap on the page opens it
-        ui_notif_open(); scene_take(); tap(3500, 233, 32); assert(s.view == HOME);        // the cross goes back
+        inbox_open(); scene_take(); tap(3500, 233, 32); assert(s.view == HOME);        // the cross goes back
     }
     // An open question on Focus: shown on the home face, in the recap's place, and nowhere else.
     reset(); ht_character_select(&character, HT_CHARACTER_FOCUS); strcpy(s.agents[0].engine, "claude");
@@ -6579,7 +6566,7 @@ int main(int argc, char **argv) {
         #undef FOCUS_QUESTION
         // The controls list, at the top and scrolled, and the pressed row.
         reset(); ht_character_select(&character, HT_CHARACTER_FOCUS); view(SETTINGS); FOCUS_PAGE("lit-controls");
-        assert(action_enabled(A_INBOX));
+        assert(hit_index(A_INBOX) < 0);   // no Inbox row (#4940)
         s.offset = 3; FOCUS_PAGE("lit-controls-scrolled");
         s.offset = 0; s.pressed = 1; FOCUS_PAGE("lit-controls-pressed");
         // The empty inbox ("No notification", design 2026-10-06) and the machines list.
@@ -6667,7 +6654,7 @@ int main(int argc, char **argv) {
             ui_project_emit("a", "", "activity", "Waiting for you \xc2\xb7 Orca", NULL); scene_take(); DESIGN("waiting-orca");
             DESIGN_HOME(); fake_ms = 1200; ui_project_set_host_caps("b", "orca", CABLE_CAP_S);
             ui_project_emit("b", "sess", "summary", "Hero and pricing are in.", "Hero and pricing are in.");
-            ui_notify_task_done("b", "Landing page", "MacBook", "Hero and pricing are in."); ui_notif_open();
+            ui_notify_task_done("b", "Landing page", "MacBook", "Hero and pricing are in."); inbox_open();
             dispatch((action_t){.kind = A_NOTICE, .id = "b"}); scene_take(); DESIGN("notice-no-focus");
             DESIGN_HOME(); s.agents[0].busy = true; ui_project_set_host_caps("a", "orca", CABLE_CAP_S);
             view(SETTINGS); scene_take(); DESIGN("controls-no-voice");
@@ -6677,12 +6664,12 @@ int main(int argc, char **argv) {
     }
     // Every advertised optional control is present, none appear for a legacy host.
     reset(); host_features=0; view(SETTINGS); scene_take();
-    assert(settings_count()==5 && !action_enabled(A_FORM) && !action_enabled(A_LATEST));
+    assert(settings_count()==4 && !action_enabled(A_FORM) && !action_enabled(A_LATEST));
     portrait(dir,"controls-core");
     habitat_touch(true,233,370,1000); habitat_touch(true,233,160,1250); habitat_touch(false,233,160,1300);
-    // Five rows without the optional controls, so the list scrolls to its one remaining offset and
-    // Nap — the only preference-shaped thing the glass kept — is reachable there.
-    scene_take(); assert(s.offset==1 && action_enabled(A_NAP));
+    // Four rows without the optional controls (no Inbox since #4940): they fit, so nothing scrolls and
+    // Nap — the only preference-shaped thing the glass kept — is on the list as it is.
+    scene_take(); assert(s.offset==0 && action_enabled(A_NAP));
     portrait(dir,"controls-core-scroll");
     dispatch((action_t){.kind=A_FIND}); assert(s.view==AGENTS && !form_actions && !starts);
     dispatch((action_t){.kind=A_LATEST,.id="a"}); assert(!visit_sends);

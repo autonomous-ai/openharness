@@ -564,16 +564,11 @@ static bool needs_emit(action_t a)
 {
     return needs_room(a.text) && xQueueSend(actions, &a, 0) == pdPASS;
 }
+// The pill's door opens the Needs you rows only: with none, nothing opens, the notices have no list (#4940).
 static void notice_open(void)
 {
-    if (needs_open()) {
-        // A second tap on the pill is not for the button that is under it by now.
-        if (s.view == NEEDS) ht_gesture_guard(&gesture, ms());
-        return;
-    }
-    view(s.notice_count ? INBOX : HOME);
-    if (s.view == INBOX) for (int i = 0; i < s.notice_count; i++)
-        if (!s.notice[i].read_on_dial) { s.offset = i; break; }
+    // A second tap on the pill is not for the button that is under it by now.
+    if (needs_open() && s.view == NEEDS) ht_gesture_guard(&gesture, ms());
 }
 uint32_t habitat_scene_receipt(void)
 {
@@ -928,17 +923,10 @@ static void needs_follow(void)
     // a contact on the slide takes the turn as its own, and its rest is no turn.
     if (!needs_carousel.animating && !needs_carousel.touching) ht_needs_settled(&needs);
 }
-// To the page beside; past the last row's is the news.
+// To the page beside; the carousel holds it to the rows, so past the last row's there is nothing (#4940).
 static void needs_step(int by, uint32_t now)
 {
-    if (needs.index + by < needs.count || !notice_pages()) {
-        ht_tab_carousel_go(&needs_carousel, needs.index + by, now);
-        return;
-    }
-    view(INBOX);
-    s.offset = notice_row(0);
-    ht_tab_carousel_reset(&inbox_carousel, notice_pages(), 0);
-    s.needs_news = true;
+    ht_tab_carousel_go(&needs_carousel, needs.index + by, now);
 }
 // A pick goes to the daemon, which answers with `apps` and that app's ring; the face lands on its first agent. The app
 // already shown is answered with nothing, so its face stays as it was.
@@ -1942,7 +1930,7 @@ static void render_answer_review(ht_scene_t *f)
 static const char *settings_item(int wanted, action_kind_t *action)
 {
     static const struct { const char *label; action_kind_t action; uint32_t feature; } items[] = {
-        {"Inbox", A_INBOX, 0}, {"Machines", A_MACHINES, 0},
+        {"Machines", A_MACHINES, 0},
         {"Model", A_MODELS, 0}, {"Stop current turn", A_STOP, 0},
         {"Nap", A_NAP, 0},
         {"Find Harness", A_FIND, CABLE_FEATURE_FORM},
@@ -2278,8 +2266,8 @@ static int inbox_pages(ht_scene_t *f, ht_tab_carousel_t *c, int count, int at,
     }
     return current;
 }
-// The middle page's target, from `y` for `h` px, and the arrows beside it. The needs rows and then the news are one
-// row of pages: past the last of the first, and before the first of the second, is the other's nearest.
+// The middle page's target, from `y` for `h` px, and the arrows beside it. Before the first of the news is the last
+// needs row; past the last needs row is nothing (#4940).
 static void inbox_arrows(ht_scene_t *f, const ht_tab_carousel_t *c, int y, int h, action_kind_t action)
 {
     enum { ARROW_X = 26, ARROW_W = 60 };
@@ -2293,9 +2281,6 @@ static void inbox_arrows(ht_scene_t *f, const ht_tab_carousel_t *c, int y, int h
         bool more = to.value >= 0 && to.value < c->count;
         if (!more && side < 0 && action == A_NOTICE && needs.count) {
             to = (hit_t){.action = A_NEED, .value = needs.count - 1};
-            more = true;
-        } else if (!more && side > 0 && action == A_NEED && notice_pages()) {
-            to = (hit_t){.action = A_NOTICE};
             more = true;
         }
         more = more && !c->touching;
@@ -2637,7 +2622,7 @@ static void render_settings(ht_scene_t *f)
         if (!label) break;
         if (action == A_NAP) label = s.nap ? "Wake" : "Nap";
         // An agent without V lives in another app: the dial cannot stop its turn or change its model there.
-        bool enabled = action == A_INBOX || action == A_NAP ||
+        bool enabled = action == A_NAP ||
             (s.connected && ((action != A_STOP && action != A_MODELS && action != A_SELECT_BEGIN && action != A_LATEST) ||
                 (active() && (action != A_STOP || active()->busy) && (action != A_LATEST || !visit.pending) &&
                  ((action != A_STOP && action != A_MODELS) || !(active()->caps_off & CABLE_CAP_V)))));
@@ -3835,11 +3820,11 @@ void habitat_touch(bool down, int x, int y, uint32_t now)
             change();
         } else if (need_contact) {
             // A tap on the page opens its agent, wherever its row stands in the list by now. A swipe or an arrow's side
-            // turns the pages, past the last to the news.
+            // turns the pages, never past the last.
             if (need_tap && result == HT_TOUCH_TAP) {
                 if (!strcmp(pressed_action.text, needs.row[needs.index].id)) dispatch(pressed_action);
                 else needs_step(x < HT_WIDTH / 2 ? -1 : 1, now);
-            } else if (gesture.axis == 2 && dx < -60 && needs.index == needs.count - 1) needs_step(1, now);
+            }
             if (s.view == NEEDS) needs_follow();
             change();
         } else if (pane_contact) {
@@ -3944,10 +3929,11 @@ void habitat_touch(bool down, int x, int y, uint32_t now)
                 // Reading/choosing consumed this contact; motion cannot submit an answer.
             } else if (s.view == SELECTION) {
                 // Its bounded reading cursor already consumed this vertical drag.
-            } else if (surface && dy > 0 && (ht_needs_bell(&needs) || needs.count)) {
+            } else if (surface && dy > 0 && needs.count) {
                 // Pull down from the badge: it sits at the top edge and a pull is the gesture the rest of the
-                // world already means by it. With the pill at 0 it still opens the rows a person has seen (C7).
-                if (!needs_open()) view(INBOX);
+                // world already means by it. With the pill at 0 it still opens the rows a person has seen (C7);
+                // with no row it opens nothing, the notices have no list (#4940).
+                needs_open();
             } else if (surface) {
                 // A congested scroll queue cannot turn a scroll into navigation or voice.
             } else if (s.start_y >= 400 && dy < 0 && s.view == NEEDS)
