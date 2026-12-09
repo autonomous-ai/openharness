@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ProcessRow } from './processTable.js'
 import type { TerminalBackend } from './terminalBackend.js'
 import type { TerminalRootObservation } from './terminalTypes.js'
@@ -32,6 +32,8 @@ const backendWith = (roots: TerminalRootObservation[]): TerminalBackend =>
   ({ name: 'tmux', instanceId: 'tmux', inventory: async () => ({ state: 'available', roots }) }) as unknown as TerminalBackend
 
 beforeEach(async () => {
+  // The pass that sees a pane reads PATH: never the machine's, whose folders decide what engineBin.ts covers.
+  vi.stubEnv('PATH', '')
   processRows.mockReset()
   processRows.mockResolvedValue([row(10, 1, 'bash')])
   // A pass that sees no pane, so the next one starts as a daemon at rest does.
@@ -39,6 +41,7 @@ beforeEach(async () => {
   processRows.mockClear()
   agentCommandOwnershipSnapshotAsync.mockClear()
 })
+afterEach(() => { vi.unstubAllEnvs() })
 
 describe('a discovery pass with no pane', () => {
   it('reads neither the process table nor the engines on PATH, and finds nothing', async () => {
