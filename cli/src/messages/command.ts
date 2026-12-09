@@ -14,7 +14,7 @@ import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { closeSync, constants, fstatSync, openSync, readFileSync, readSync, realpathSync, statSync, type Stats } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { isAbsolute, join, resolve, sep } from 'node:path'
+import { isAbsolute, join, posix, win32 } from 'node:path'
 import { env } from '../config/env.js'
 import { readAuthSession } from '../lib/authSession.js'
 import { HARNESS_OWNER_OPTION } from '../lib/harnessSessionLabel.js'
@@ -51,6 +51,28 @@ const osCode = (error: unknown): string => (error as NodeJS.ErrnoException).code
 /** Why a file was not read for an agent: the OS's code, or not one regular file of one name in the temporary folder. */
 type Refused = { refused: 'missing'; code: string } | { refused: 'outside' | 'not_a_file' | 'linked' }
 
+/** What [realInFolders] asks of the OS: a test's own is another platform's. */
+export interface TempFolderOs { platform: NodeJS.Platform; realpath(path: string): string }
+
+const NODE_OS: TempFolderOs = { platform: process.platform, realpath: realpathSync.native }
+
+/**
+ * The real path of `path` when it is inside one of `folders`, else null; the OS's error when `path` has none. Both sides
+ * are named by the OS's own realpath: on Windows Node's JS `realpathSync` keeps an 8.3 short name (GitHub's runners give
+ * TEMP as `C:\Users\RUNNER~1\…`) and the case as typed, so a file in the folder typed in another form was refused. The
+ * native one names the long form and the true case; Windows' names have no case, so the comparison has none there
+ * either, and stays exact elsewhere. Only A-Z are folded: `toLowerCase` folds more than NTFS does (the Kelvin sign to
+ * `k`), which would take a folder beside the temporary one for it. A folder is matched with its separator, so
+ * `C:\Temp2` is not inside `C:\Temp`.
+ */
+export function realInFolders(path: string, folders: readonly string[], os: TempFolderOs = NODE_OS): string | null {
+  const paths = os.platform === 'win32' ? win32 : posix
+  const key = (p: string): string => os.platform === 'win32' ? p.replace(/[A-Z]+/g, (upper) => upper.toLowerCase()) : p
+  const real = os.realpath(paths.resolve(path))
+  const allowed = folders.flatMap((folder) => { try { return [key(os.realpath(folder))] } catch { return [] } })
+  return allowed.some((folder) => key(real).startsWith(folder + paths.sep)) ? real : null
+}
+
 /**
  * The one check of a file `harness send` reads for an agent, `--text-file`'s and `--file`'s alike. `harness send` runs
  * without a permission question (engines/kit/hookSettings.ts) and, on Codex, outside the sandbox, so it must not read for
@@ -61,10 +83,9 @@ type Refused = { refused: 'missing'; code: string } | { refused: 'outside' | 'no
  * the folder is looked at no further.
  */
 export function inTempFolder(path: string, folders: readonly string[]): { real: string; stat: Stats } | Refused {
-  let real: string
-  try { real = realpathSync(resolve(path)) } catch (error) { return { refused: 'missing', code: osCode(error) } }
-  const allowed = folders.flatMap((folder) => { try { return [realpathSync(folder)] } catch { return [] } })
-  if (!allowed.some((folder) => real.startsWith(folder + sep))) return { refused: 'outside' }
+  let real: string | null
+  try { real = realInFolders(path, folders) } catch (error) { return { refused: 'missing', code: osCode(error) } }
+  if (real === null) return { refused: 'outside' }
   let stat: Stats
   try { stat = statSync(real) } catch (error) { return { refused: 'missing', code: osCode(error) } }
   if (!stat.isFile()) return { refused: 'not_a_file' }
