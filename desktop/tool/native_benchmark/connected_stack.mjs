@@ -1,6 +1,9 @@
 /** Own a private, source-built daemon and tmux server for connected resource measurements.
- * No account, model CLI, existing terminal or installed daemon is used. The macOS sandbox
- * additionally rejects writes outside this run and network connections outside loopback.
+ * No account, model CLI, existing terminal or installed daemon is used. The daemon's environment
+ * is the stack scripts' (cli/src/testing/stackDaemonEnv.ts, #5022): a throwaway home inside this
+ * run, whose login files keep macOS's path_helper from handing a pane the developer's PATH, and
+ * stubs for what reaches the developer's own whatever the home. The macOS sandbox additionally
+ * rejects writes outside this run and network connections outside loopback.
  * Keep stdin open while the desktop fixture runs; EOF cleans up only these owned processes.
  */
 import assert from 'node:assert/strict'
@@ -18,6 +21,7 @@ import { randomUUID, createHash } from 'node:crypto'
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 const require = createRequire(join(repo, 'cli/package.json'))
 const { WebSocket } = require('ws')
+const { tsImport } = require('tsx/esm/api')
 const exec = promisify(execFile)
 const options = Object.fromEntries(process.argv.slice(2).map(value => {
   const equal = value.indexOf('=')
@@ -38,16 +42,13 @@ const bundle = await realpath(options.bundle ?? join(repo, 'cli/dist/cli.js'))
 const count = Number(options.terminals ?? 10)
 assert(Number.isInteger(count) && count >= 1 && count <= 48, 'Use 1–48 terminals')
 await mkdir(root, { mode: 0o700 }) // Refuse an existing run; never erase another run's evidence.
-const childHome = join(root, 'home')
 const bin = join(root, 'bin')
-for (const path of [childHome, bin, join(root, 'workspace'), join(root, 'data'), join(root, 'auth')]) {
+for (const path of [bin, join(root, 'workspace'), join(root, 'data'), join(root, 'auth')]) {
   await mkdir(path, { recursive: true, mode: 0o700 })
 }
 const shellQuote = text => `'${text.replaceAll("'", "'\\''")}'`
 const socket = join(root, 'tmux.sock')
 await writeFile(join(bin, 'tmux'), `#!/bin/sh\nexec ${shellQuote(tmux)} -S ${shellQuote(socket)} "$@"\n`, { mode: 0o700 })
-// A fixture must never request a real Keychain item, even if a future bootstrap adds a reader.
-await writeFile(join(bin, 'security'), '#!/bin/sh\nexit 44\n', { mode: 0o700 })
 const policy = join(root, 'isolation.sb')
 // macOS refuses to launch setuid /bin/ps inside an inherited sandbox. Production
 // discovery needs this fixed, read-only program; grant it the same narrow exec
@@ -63,10 +64,11 @@ const machineId = randomUUID().replaceAll('-', '')
 // need the credential, sent before anything proves who listens, and a per-connection owner lookup that
 // refuses with 503 when a busy Mac takes over 3 s (cli/src/lib/peerAccount.ts).
 const daemonSocket = join(root, 'data', `daemon-${port}.sock`)
-const env = {
-  PATH: `${bin}:/usr/bin:/bin:/usr/sbin:/sbin`, LANG: 'en_US.UTF-8', LC_ALL: 'en_US.UTF-8',
-  HOME: childHome, CFFIXED_USER_HOME: childHome, ZDOTDIR: childHome, SHELL: '/bin/zsh',
-  TMPDIR: root, USER: 'harness-benchmark', LOGNAME: 'harness-benchmark', TERM: 'xterm-256color',
+const own = {
+  LANG: 'en_US.UTF-8', LC_ALL: 'en_US.UTF-8',
+  // The helper's home, which Foundation takes from here, not HOME: the app checks both (ConnectedResourceHost.swift).
+  CFFIXED_USER_HOME: join(root, 'home'),
+  USER: 'harness-benchmark', LOGNAME: 'harness-benchmark', TERM: 'xterm-256color',
   NODE_ENV: 'production', PORT: String(port), TMUX: `${socket},0,0`,
   ADAPTER_COMPUTER_ID: machineId, ADAPTER_COMPUTER_ID_FILE: join(root, 'computer-id'),
   ADAPTER_DATA_DIR: join(root, 'data'), HARNESS_AUTH_DIR: join(root, 'auth'),
@@ -82,11 +84,11 @@ const env = {
   RECAP_WITHOUT_DEVICE: 'true', SUMMARY_MODE: 'local',
   TERMINAL_BACKENDS: 'tmux',
 }
-for (const name of ['CLAUDE_PROJECTS_DIR', 'CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'GROK_HOME',
-  'AGY_HOME', 'AGY_CONFIG_DIR', 'COPILOT_HOME', 'CURSOR_HOME', 'CURSOR_CONFIG_DIR', 'CURSOR_DATA_DIR',
-  'OPENCODE_DATA_DIR', 'OPENCODE_PLUGIN_DIR', 'KILO_DATA_DIR', 'KILO_PLUGIN_DIR', 'PI_HOME',
-  'HERMES_HOME', 'COMMANDCODE_HOME', 'DEVIN_HOME', 'DEVIN_CONFIG_PATH', 'MUSE_HOME', 'MUSE_CONFIG_DIR',
-  'AMP_PLUGIN_DIR', 'AMP_SESSIONS_DIR', 'AMP_STATE_DIR', 'ORI_CREDENTIALS_PATH']) env[name] = join(root, name.toLowerCase())
+// The engines' homes are the helper's: each is its home's default, or the XDG folders' above, all in this run.
+const { stackDaemonEnv } = await tsImport(join(repo, 'cli/src/testing/stackDaemonEnv.ts'), import.meta.url)
+const env = await stackDaemonEnv(root, own)
+// Its tmux wrapper ahead of the helper's stubs and tools: a `tmux` the daemon or a pane runs is this run's server.
+env.PATH = `${bin}:${env.PATH}`
 await writeFile(join(root, 'environment.json'), JSON.stringify(env, null, 2), { mode: 0o600 })
 let daemon, connection, tmuxStart, stopping, shuttingDown = false
 const pending = new Map()
