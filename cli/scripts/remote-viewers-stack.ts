@@ -163,6 +163,8 @@ try {
 if (process.argv.includes('--version')) { console.log('2.1.0 (Claude Code)'); process.exit(0) }
 // Its sign-in status, which nothing of Harness's ends (lib/engineAccount.ts).
 if (process.argv.includes('status')) process.exit(0)
+// Its help, which Harness reads for the permission flag before a launch (lib/engineLaunch.ts refusePermissionFlagIfUnsupported).
+if (process.argv.includes('--help')) { console.log('  --permission-mode <mode>  Permission mode to use for the session'); process.exit(0) }
 process.title = 'claude'; process.stdin.setRawMode?.(true);
 console.log('VIEWER_STACK_READY');
 process.stdin.on('data', chunk => process.stdout.write('ECHO:' + chunk.toString() + '\\r\\n'));
