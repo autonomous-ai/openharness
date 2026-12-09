@@ -74,7 +74,8 @@ Notes:
   the message names the cause. With `--no-bump`, or the published version given again, `version.txt` is not
   written and the build stamps what it holds: write the published version there. Otherwise a `PROJECT_VER`
   cached in `build-prod/`'s CMake cache wins over `version.txt` (how `0.0.94-habitat` shipped on 2026-09-29):
-  run `idf.py -B build-prod fullclean`, or delete `build-prod/`, and upload again.
+  run `idf.py -B devices/harness-device/firmware/build-prod fullclean` from the repo root (a bare `build-prod`
+  names a folder there, and idf.py finds nothing to clean), or delete that folder, and upload again.
 - GCS layout (all overridable via env in `scripts/upload-firmware.sh`): bucket
   `s3-autonomous-upgrade-3`, binary `harness/esp32/bin/<version>.bin`, manifest
   `harness/esp32/ota/metadata.json`, key `commander`.
