@@ -188,8 +188,8 @@ to copy it there; not a regular file (a folder, a device), refused `NOT_A_FILE`;
 - `deliver` of a message with a file: a known message id does nothing (as today); its file not whole and checked:
   refused, and the sender goes on with the chunks; else delivered to the pane with `File: <path> (<size>)` as its last
   line.
-- The received folder is `received` in the daemon's own data folder, `~/.harness/cli/data/received/` (an env override
-  beside `HARNESS_AGENT_MESSAGES_DIR`), each message's folder mode 0700, files 0600, never executable. Each daemon on a
+- The received folder is `received` in the daemon's own data folder, `~/.harness/cli/data/received/` (it moves with the data
+  folder; no override of its own), each message's folder mode 0700, files 0600, never executable. Each daemon on a
   computer has its own: the sweep takes a file whose message its daemon does not hold, so one folder shared by a dev
   daemon and the release one would lose the release one's files still waiting (final review).
 

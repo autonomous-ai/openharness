@@ -57,9 +57,6 @@ for (const name of [
   'HARNESS_GRID_BIN', 'HARNESS_TUI_BIN',
   'ADAPTER_CLI_DIR', 'ADAPTER_COMPUTER_ID_FILE', 'HARNESS_AGENT_MESSAGES_DIR', 'HARNESS_BIN_DIR', 'HARNESS_DEVICES_DIR',
   'HARNESS_LOGS_DIR', 'HARNESS_PTY_DIR',
-  // Read where it is used (messages/fileReceive.ts), not in config/env.ts: a service spec started without its own
-  // received folder would sweep the developer's.
-  'HARNESS_RECEIVED_DIR',
 ]) delete process.env[name]
 
 const data = process.env.ADAPTER_DATA_DIR = mkdtempSync(join(tmpdir(), 'adapter-test-data-'))

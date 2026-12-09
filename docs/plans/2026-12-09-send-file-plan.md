@@ -42,7 +42,7 @@ reopened here).
 - The service never opens a path it is given. The MCP `harness_send` tool gets no file parameter. The phone neither
   sends nor receives files. No engine setting or permission rule changes.
 - Received folder `~/.harness/cli/data/received/<message id>/<name>` (the daemon's own data folder): folder 0700, file
-  0600, never executable; override `HARNESS_RECEIVED_DIR`. The delivered message's last line:
+  0600, never executable; it moves with the data folder, no override of its own. The delivered message's last line:
   `File: <absolute local path> (<size>)`.
 - No file content, file name, path or identifier (message, tab, machine, agent ids) in any log line; errors echo only
   the path the agent typed. Measures are these log lines only, no product-usage counter (call 15).
@@ -102,9 +102,9 @@ reopened here).
   how many can be open.
 - **Budget** is a byte-weighted sliding window per key (`ByteBudget`): the sender keys `<agentId> <tabId>` (the
   message's tab), the receiver `<sharedTabId> <machineId>/<agentId>` of the sender. In memory, as `RateCounter` is.
-- **Env override:** `HARNESS_RECEIVED_DIR`, read where it is used (`fileReceive.ts`), default
-  `join(core.dataDir, 'received')`, added to `homeMove/conditions.ts OVERRIDE_NAMES`; `config/env.ts` and
-  `HARNESS_ENTRIES` (core-loaded) are not touched (a home move takes an unlisted entry as `data`, `homeMove/plan.ts`).
+- **No env override:** the folder is `join(core.dataDir, 'received')` and moves with the daemon's data folder. An
+  override of its own was dropped in phase 4 once the folder moved into the daemon's data folder: it was a second way
+  to place the same folder.
 - **Measures** (code standard 8; call 15: named log lines only, counts, bytes, seconds and failure codes; no
   product-usage counter, since `lib/productUsageContract.ts` is loaded by the core) are log lines from one helper
   (`fileLog`), with no name, path, content or id: `[agent-files] spooled · <bytes> bytes · <n> machines`;
@@ -294,12 +294,10 @@ model.spec.ts: `parseMessage` keeps `file`; rejects a message whose `file` has s
 
 **Files:**
 - Create: `cli/src/messages/fileReceive.ts`, `cli/src/messages/fileReceive.spec.ts`
-- Modify: `cli/src/homeMove/conditions.ts` (`OVERRIDE_NAMES` gains `'HARNESS_RECEIVED_DIR'`)
 
 **Interfaces:**
 - Consumes: Task 1's header, chunk helpers, `cleanFileName`, `LIMITS`.
-- Produces: `receivedRoot(dataDir: string, env: NodeJS.ProcessEnv = process.env): string`
-  (`homePath(env.HARNESS_RECEIVED_DIR ?? '') || join(dataDir, 'received')`); `interface FileFrom { machineId: string; agentId: string }`;
+- Produces: `receivedRoot(dataDir: string): string` (`join(dataDir, 'received')`); `interface FileFrom { machineId: string; agentId: string }`;
   `class ReceivedFiles { constructor(root: string); begin(messageId: string, from: FileFrom, header: FileHeader, evictable: (messageId: string) => boolean, now: number): { whole: true } | { have: number }; chunk(messageId: string, from: FileFrom, index: number, data: Buffer, now: number): { whole: true } | { have: number }; whole(messageId: string, from: FileFrom): boolean; path(messageId: string, header: FileHeader): string; copyIn(messageId: string, header: FileHeader, source: string, evictable: (messageId: string) => boolean, now: number): string; forget(messageId: string): void; bytes(): number; sweep(evictable: (messageId: string) => boolean, now: number): Array<{ rule: 'age' | 'part' | 'room'; count: number; bytes: number }> }`.
 - `begin`: same sender's known transfer → `whole` or `have`; another sender's → `REFUSED`; unknown but a folder exists
   (restart) → the folder deleted, started again; room past `LIMITS.receivedBytes` → the oldest folders `evictable`
@@ -319,8 +317,7 @@ model.spec.ts: `parseMessage` keeps `file`; rejects a message whose `file` has s
   transfers fill the room and the 26th `begin` is `RECEIVED_FULL`; with sparse 20 MiB files (`truncateSync`) of
   delivered messages, `begin` evicts the oldest first and never one `evictable` refuses; a new `ReceivedFiles` on the
   same root (a restart) deletes a stale folder and answers `{ have: -1 }`; `sweep` applies `age`, `part`, `room`;
-  `receivedRoot('/data/dev', { HARNESS_RECEIVED_DIR: '/x/r' })` is `/x/r`, the default `/data/dev/received`;
-  `OVERRIDE_NAMES` contains `HARNESS_RECEIVED_DIR`; POSIX modes 0700 / 0600, never executable.
+  `receivedRoot('/data/dev')` is `/data/dev/received`; POSIX modes 0700 / 0600, never executable.
 - [ ] **Step 2: Run:** `cd cli && npx vitest run src/messages/fileReceive.spec.ts` — FAIL.
 - [ ] **Step 3: Implement** (synchronous `fs`; running SHA-256 per transfer, no re-read; `renameSync` within the folder).
 - [ ] **Step 4: Run:** PASS; `python3 scripts/local-checks.py --list cli/src/messages/fileReceive.spec.ts` prints `{}`.
