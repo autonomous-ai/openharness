@@ -263,9 +263,9 @@ only: no agent name, id or prompt text.
 |---|---|---|
 | Mode switch | Pro (`pro_app.c`) | `screen <pets\|inbox> applied` or `held for voice`; when a held switch is replaced, `held replaced`. |
 | `recents` frame sent | daemon (`cableSession`) | item count and frame bytes. |
-| `clock` frame sent | daemon (`cableSession`) | why it was sent: `session`, `tick` or `offset`. |
+| `clock` frame sent | daemon (`cableSession`) | why it was sent: `session`, `resync`, `tick` or `offset`. |
 | Frame refused by the guard | Pro (`pro_cable.c`) | the frame type (`recents`, `clock`) and the guard's reason. |
-| Voice to a Recents agent outside the ring | daemon (`cableSession`) | the outcome: sent, or refused with today's code. |
+| Voice to a Recents agent outside the ring | daemon (`cableSession`) | the outcome: sent, or failed with its code (`refused` for today's refusal). |
 | `screen` write refused | daemon | `not reported` (older firmware). |
 
 Host tests assert each line's shape, and that no name, id or prompt text appears in it.
