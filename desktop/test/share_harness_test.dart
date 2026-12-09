@@ -964,6 +964,45 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('chooses Permission with the keyboard', (tester) async {
+    final calls = <(String, Map<String, dynamic>)>[];
+    await show(
+      tester,
+      (action, payload) async {
+        calls.add((action, payload));
+        return {'collaboration': true, 'shares': []};
+      },
+      size: const Size(1600, 900),
+      engine: 'Claude Code',
+    );
+    const notice = 'They type into your own Claude Code login.';
+    await field(tester, 'options');
+    // Options, then Invite for, then Permission.
+    await key(tester, LogicalKeyboardKey.arrowDown);
+    await key(tester, LogicalKeyboardKey.arrowDown);
+    await key(tester, LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('share-choices-surface')), findsOneWidget);
+    await key(tester, LogicalKeyboardKey.arrowDown);
+    await key(tester, LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    // Back on the form, Permission reads Can control with what it hands over.
+    expect(find.byKey(const ValueKey('share-choices-surface')), findsNothing);
+    expect(find.text('Can control'), findsOneWidget);
+    expect(find.text(notice), findsOneWidget);
+    await field(tester, 'people');
+    await tester.enterText(find.byType(TextField), 'ken@example.com');
+    await tester.pump();
+    await tester.tap(submit);
+    await tester.pump();
+    expect(calls.last.$2, {
+      'emails': ['ken@example.com'],
+      'days': 30,
+      'permission': 'write',
+    });
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('switches a row', (tester) async {
     final calls = <(String, Map<String, dynamic>)>[];
     var permission = 'write';
