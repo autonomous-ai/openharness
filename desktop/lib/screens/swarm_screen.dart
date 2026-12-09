@@ -4518,6 +4518,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
       return;
     }
     _preparePaneFocus();
+    final errors = app.errorsShown;
     bool opened;
     try {
       opened = await activateSwarmSearchSelection(
@@ -4532,7 +4533,8 @@ class _SwarmScreenState extends State<SwarmScreen> {
       _showResumeFailure(failure, target: target, placement: placement);
       return;
     }
-    if (!opened && mounted) {
+    // A refusal the app explained (a full tab) is told once, by the app.
+    if (!opened && app.errorsShown == errors && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('That result is no longer available. Search again.'),
