@@ -103,12 +103,12 @@ back.
    outside is looked up or opened. What it leaves is the names below the folder, which step 4 opens.
 4. Each name below the folder is opened relative to the handle of the folder before it, one name at a time
    (`NtCreateFile`), for its attributes only, sharing read, write and delete. It is opened with
-   `FILE_OPEN_REPARSE_POINT`, so a link or junction is opened itself and never followed, and with backup intent
-   (`FILE_OPEN_FOR_BACKUP_INTENT`), so a folder can be judged too. A folder on the way that is a link or junction
-   (`FILE_ATTRIBUTE_REPARSE_POINT`) is refused as `outside`, wherever it leads. One that is missing or no folder
-   answers `missing` (`ERROR_PATH_NOT_FOUND`). The last name is judged in step 5. Every name is opened in a folder on
-   the disk, so nothing opened is a pipe or a device. A Mac follows a link as the last name, so this is a difference
-   (Goals).
+   `FILE_OPEN_REPARSE_POINT`, so a link or junction is opened itself and never followed, and with no backup intent,
+   so each opens only with the account's own rights, whatever right its caller holds; a folder opens too, to be
+   judged. A folder on the way that is a link or junction (`FILE_ATTRIBUTE_REPARSE_POINT`) is refused as `outside`,
+   wherever it leads. One that is missing or no folder answers `missing` (`ERROR_PATH_NOT_FOUND`). The last name is
+   judged in step 5. Every name is opened in a folder on the disk, so nothing opened is a pipe or a device. A Mac
+   follows a link as the last name, so this is a difference (Goals).
 5. On that handle, in order (the final review):
    - it is no link or junction (`FILE_ATTRIBUTE_REPARSE_POINT`), else `outside`;
    - the final path (`GetFinalPathNameByHandleW`, `dos_path`) is inside the folder, else `outside`: the folder's final
@@ -186,8 +186,8 @@ back.
   - the read opens one path by name, the drive's root in global names, and every other name relative to a folder it
     holds open: the builder of that root is tested on every OS, and a test of `read_file.rs` itself finds no other
     open or look-up by name (`CreateFileW`, `GetShortPathNameW` and the like);
-  - a file no one may read is not read with the backup right on, and a folder no one may open shows the right reaches
-    `read-file`;
+  - with the backup right on in the caller, a folder no one may open is not opened, as the last name or on the way,
+    and a file no one may read is not read;
   - a missing file answers `missing`;
   - bad arguments exit 2;
   - `{"unsupported":true}` with exit 3 off Windows (Linux `pty-checks`).

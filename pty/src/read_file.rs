@@ -189,9 +189,8 @@ mod windows {
 
     use windows_sys::Wdk::Foundation::OBJECT_ATTRIBUTES;
     use windows_sys::Wdk::Storage::FileSystem::{
-        FILE_LINKS_INFORMATION, FILE_OPEN, FILE_OPEN_FOR_BACKUP_INTENT, FILE_OPEN_REPARSE_POINT,
-        FILE_SYNCHRONOUS_IO_NONALERT, FileAlternateNameInformation, FileHardLinkInformation,
-        NtCreateFile, NtQueryInformationFile,
+        FILE_LINKS_INFORMATION, FILE_OPEN, FILE_OPEN_REPARSE_POINT, FILE_SYNCHRONOUS_IO_NONALERT,
+        FileAlternateNameInformation, FileHardLinkInformation, NtCreateFile, NtQueryInformationFile,
     };
     use windows_sys::Win32::Foundation::{
         ERROR_DELETE_PENDING, ERROR_FILE_NOT_FOUND, ERROR_FILENAME_EXCED_RANGE, ERROR_INVALID_NAME,
@@ -539,8 +538,8 @@ mod windows {
 
     /// [name] opened to be judged, for its attributes alone: one name in [folder], or with no
     /// folder the one path opened by name, the root of the profile's drive ([global_root]).
-    /// [options] are `NtCreateFile`'s. With backup intent, so a folder opens too and the caller's
-    /// backup right reaches the open; the bytes are read through another handle ([reopen]).
+    /// [options] are `NtCreateFile`'s. A folder opens as a file does, and only with the account's
+    /// own rights: with no backup intent, no right of the caller's opens what the account may not.
     fn nt_open(folder: Option<&OwnedHandle>, name: &str, options: u32) -> Result<OwnedHandle, u32> {
         // One name alone: with a separator in it, Windows would open the names before it too.
         if folder.is_some() && (name.contains('\\') || matches!(name, "" | "." | "..")) {
@@ -574,7 +573,7 @@ mod windows {
                 0,
                 SHARE,
                 FILE_OPEN,
-                FILE_SYNCHRONOUS_IO_NONALERT | FILE_OPEN_FOR_BACKUP_INTENT | options,
+                FILE_SYNCHRONOUS_IO_NONALERT | options,
                 null(),
                 0,
             )
