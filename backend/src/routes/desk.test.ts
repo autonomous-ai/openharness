@@ -8,7 +8,10 @@ vi.mock('../lib/prisma.js', () => ({ prisma: mocks.prisma }))
 vi.mock('../lib/bus.js', () => ({ publishDeskChanged: mocks.changed }))
 vi.mock('../lib/ssoAuth.js', async original => ({ ...await original<typeof import('../lib/ssoAuth.js')>(), authenticateAccessToken: mocks.auth }))
 import { deskRoutes } from './desk.js'
-import { applyDeskOp, applyDeskOps, deskLayoutSchema, deskTabSchema, parseTabs, DESK_MAX_TABS, type DeskLayout, type DeskTab } from '../lib/desk.js'
+import {
+  applyDeskOp, applyDeskOps, deskLayoutSchema, deskTabSchema, parseTabs,
+  DESK_MAX_PANES, DESK_MAX_TABS, DESK_NAME_MAX, type DeskLayout, type DeskTab,
+} from '../lib/desk.js'
 import { registerAuthMiddleware } from '../middlewares/authMiddleware.js'
 import { errorHandler } from '../middlewares/errorHandler.js'
 
@@ -108,17 +111,105 @@ describe('desk ops — the merge rule', () => {
     expect(r.tabs[0].panes.at(-1)).toEqual({ machineId: 'm2', agentId: 'first' })
   })
 
-  it('takes a layout of 20 tiles and presets keyed 2 to 20', () => {
+  it('takes a layout of up to 64 tiles, the apps\' own ceiling, with presets keyed 2 to 64', () => {
     const preset = (key: string) => deskLayoutSchema.safeParse({ presets: { [key]: 'auto' } }).success
-    for (const key of ['2', '9', '10', '20']) expect(preset(key)).toBe(true)
-    for (const key of ['1', '21', '02']) expect(preset(key)).toBe(false)
-    expect(deskLayoutSchema.safeParse({ sizes: { '20:manual': tiles(20) } }).success).toBe(true)
-    expect(deskLayoutSchema.safeParse({ sizes: { '21:manual': tiles(21) } }).success).toBe(false)
+    for (const key of ['2', '9', '10', '20', '21', '64']) expect(preset(key)).toBe(true)
+    for (const key of ['1', '65', '02']) expect(preset(key)).toBe(false)
+    expect(deskLayoutSchema.safeParse({ sizes: { '64:manual': tiles(64) } }).success).toBe(true)
+    expect(deskLayoutSchema.safeParse({ sizes: { '65:manual': tiles(65) } }).success).toBe(false)
+  })
+
+  it('keeps a layout\'s entries for up to 20 panes and drops the rest, never the op', () => {
+    // Harnesses beside viewers can make more tiles than the desk holds panes: that entry goes, the rest stays.
+    const layout: DeskLayout = {
+      presets: { '2': 'rows', '20': 'mainAndGrid', '21': 'auto' },
+      sizes: { '20:manual': tiles(20), '21:manual': tiles(21) },
+      tmux: 'acfd,120x31,0,0',
+    }
+    let r = applyDeskOp([tab('a')], { op: 'tab.layout', id: 'a', layout })
+    expect(r.tabs[0].layout).toEqual({ presets: { '2': 'rows', '20': 'mainAndGrid' }, sizes: { '20:manual': tiles(20) }, tmux: 'acfd,120x31,0,0' })
+    // The entry over the cap is dropped before the last 16 arrangements are kept, so it never takes a kept one's place.
+    const sixteen = Object.fromEntries(Array.from({ length: 16 }, (_, i) => [`${i}:manual`, tiles(2)]))
+    r = applyDeskOp(r.tabs, { op: 'tab.layout', id: 'a', layout: { sizes: { ...sixteen, '21:manual': tiles(21) } } })
+    expect(r.tabs[0].layout).toEqual({ sizes: sixteen })
+    // A layout all over the cap leaves the tab with none.
+    r = applyDeskOp(r.tabs, { op: 'tab.layout', id: 'a', layout: { presets: { '21': 'auto' }, sizes: { '21:manual': tiles(21) } } })
+    expect(r.changed).toBe(true)
+    expect(r.tabs[0]).not.toHaveProperty('layout')
+    expect(applyDeskOp(r.tabs, { op: 'tab.layout', id: 'a', layout: { presets: { '21': 'auto' } } }).changed).toBe(false)
+  })
+
+  it('seeds a tab of up to 64 panes whole, its layout held to the cap as any other', () => {
+    const seeded = { ...tab('s', panesOf(64)), layout: { presets: { '5': 'rows', '64': 'auto' } } }
+    expect(applyDeskOp([], { op: 'seed', tabs: [seeded] }).tabs).toEqual([{ ...tab('s', panesOf(64)), layout: { presets: { '5': 'rows' } } }])
   })
 
   it('reads stored tabs shape by shape and drops what does not parse', () => {
     expect(parseTabs([tab('a'), { id: 'b' }, 'junk', tab('a')])).toEqual([tab('a')])
     expect(parseTabs(null)).toEqual([])
+  })
+
+  it('reads a stored tab of up to 64 panes whole and drops only a layout over the cap', () => {
+    // A rollback, or a lower cap later, never loses a tab or a pane: what another backend stored is read as it is.
+    const big = { ...tab('big', panesOf(64)), layout: { presets: { '21': 'auto' }, sizes: { '21:manual': tiles(21) } } }
+    const mixed = { ...tab('mixed', panesOf(25)), layout: { presets: { '5': 'rows', '25': 'auto' }, tmux: 'acfd,120x31,0,0' } }
+    const team = { ...tab('team', panesOf(20)), layout: { presets: { '20': 'mainAndGrid' }, sizes: { '20:manual': tiles(20) } } }
+    const read = parseTabs([big, mixed, team])
+    expect(read).toEqual([
+      tab('big', panesOf(64)),
+      { ...tab('mixed', panesOf(25)), layout: { presets: { '5': 'rows' }, tmux: 'acfd,120x31,0,0' } },
+      team,
+    ])
+    expect(read[0]).not.toHaveProperty('layout')
+  })
+
+  it('drops a stored tab of 65 panes, as any shape it cannot read', () => {
+    expect(parseTabs([tab('over', panesOf(65)), tab('b')])).toEqual([tab('b')])
+  })
+
+  it('keeps a stored tab whose layout does not parse, without that layout', () => {
+    // A layout key this backend does not know (a later backend's) costs the layout, never the tab and its panes.
+    const [read] = parseTabs([{ ...tab('a', panesOf(3)), layout: { presets: { '3': 'rows' }, focus: 2 } }])
+    expect(read).toEqual(tab('a', panesOf(3)))
+    expect(read).not.toHaveProperty('layout')
+  })
+
+  it('keeps every pane of a stored tab over the cap through writes, and adds none', () => {
+    const stored = parseTabs([tab('a', panesOf(25))])
+    expect(stored[0]?.panes).toHaveLength(25)
+    expect(applyDeskOp(stored, { op: 'pane.add', tabId: 'a', machineId: 'm2', agentId: 'new' }).changed).toBe(false)
+    expect(applyDeskOp(stored, { op: 'pane.remove', tabId: 'a', machineId: 'm1', agentId: 'a0' }).tabs[0].panes).toHaveLength(24)
+    expect(applyDeskOp(stored, { op: 'tab.rename', id: 'a', name: 'Team' }).tabs[0].panes).toHaveLength(25)
+    const moved = applyDeskOp(stored, { op: 'pane.move', tabId: 'a', machineId: 'm1', agentId: 'a24', index: 0 }).tabs[0].panes
+    expect(moved).toHaveLength(25)
+    expect(moved[0]).toEqual({ machineId: 'm1', agentId: 'a24' })
+  })
+
+  it('a full desk at the caps stays under 1.1 MB', () => {
+    // The most the desk keeps of tabs at the cap (spec, Data 3): 24 tabs of 20 panes with the longest ids, every preset,
+    // 16 arrangements of 20 tiles in the longest number JSON prints, the longest tmux layout, name and tab id. Seeded with
+    // more arrangements than that, so what is measured is what the desk keeps. The desk is read whole on every GET and
+    // write; 1.1 MB is the first warning (565 KB at 9 panes; a heavy real desk is ~175 KB).
+    const fraction = 0.0000012345678901234567
+    expect(JSON.stringify(fraction)).toHaveLength(24)
+    const fullTab = (t: number): DeskTab => ({
+      id: `t${t}`.padEnd(64, 'x'),
+      name: `Tab ${t}`.padEnd(DESK_NAME_MAX, 'x'),
+      nameIsCustom: true,
+      panes: Array.from({ length: DESK_MAX_PANES }, (_, p) => ({ machineId: `m${p}`.padEnd(128, 'x'), agentId: `a${p}`.padEnd(160, 'x') })),
+      layout: {
+        presets: Object.fromEntries(Array.from({ length: DESK_MAX_PANES - 1 }, (_, i) => [String(i + 2), 'p'.repeat(32)])),
+        sizes: Object.fromEntries(Array.from({ length: 20 }, (_, s) => [`${s}:`.padEnd(80, 'x'),
+          Array.from({ length: DESK_MAX_PANES }, () => [fraction, fraction, fraction, fraction] as [number, number, number, number])])),
+        tmux: 'x'.repeat(4096),
+      },
+    })
+    const seed = Array.from({ length: DESK_MAX_TABS }, (_, t) => fullTab(t))
+    for (const t of seed) expect(deskTabSchema.safeParse(t).success).toBe(true)
+    const { tabs } = applyDeskOp([], { op: 'seed', tabs: seed })
+    expect(tabs.map(t => Object.keys(t.layout?.sizes ?? {}).length)).toEqual(Array(DESK_MAX_TABS).fill(16))
+    expect(parseTabs(tabs)).toEqual(tabs)
+    expect(Buffer.byteLength(JSON.stringify({ revision: 2_147_483_647, tabs }))).toBeLessThan(1_100_000)
   })
 })
 
@@ -183,20 +274,48 @@ describe('desk routes', () => {
     expect((await post([])).statusCode).toBe(400)
   })
 
-  it('takes a seed of a 20-pane tab and refuses one of 21', async () => {
+  it('takes a seed of tabs of up to 64 panes whole and refuses one of 65', async () => {
+    // A seed records what a computer already has, as a read keeps it; only pane.add is held to 20.
     mocks.prisma.desk.findUnique.mockResolvedValue({ revision: 1, tabs: [] })
     mocks.prisma.desk.updateMany.mockResolvedValue({ count: 1 })
-    const ok = await post([{ op: 'seed', tabs: [tab('s', panesOf(20))] }])
+    const ok = await post([{ op: 'seed', tabs: [tab('s', panesOf(21)), tab('t', panesOf(64))] }])
     expect(ok.statusCode).toBe(200)
-    expect(ok.json().data.tabs[0].panes).toHaveLength(20)
     expect(mocks.prisma.desk.updateMany).toHaveBeenCalledWith({
       where: { userId: 'u1', revision: 1 },
-      data: { revision: 2, tabs: [tab('s', panesOf(20))] },
+      data: { revision: 2, tabs: [tab('s', panesOf(21)), tab('t', panesOf(64))] },
     })
     mocks.prisma.desk.updateMany.mockClear()
-    expect((await post([{ op: 'seed', tabs: [tab('s', panesOf(21))] }])).statusCode).toBe(400)
+    expect((await post([{ op: 'seed', tabs: [tab('s', panesOf(65))] }])).statusCode).toBe(400)
     expect(mocks.prisma.desk.updateMany).not.toHaveBeenCalled()
     expect(mocks.prisma.desk.create).not.toHaveBeenCalled()
+  })
+
+  it('takes a tab.layout with an entry over the cap by dropping that entry, and the rest of its batch', async () => {
+    // A 400 would hold every later desk write of that window behind this batch.
+    mocks.prisma.desk.findUnique.mockResolvedValue({ revision: 1, tabs: [tab('a', panesOf(20))] })
+    mocks.prisma.desk.updateMany.mockResolvedValue({ count: 1 })
+    const res = await post([
+      { op: 'tab.layout', id: 'a', layout: { presets: { '20': 'mainAndGrid', '21': 'auto' }, sizes: { '20:manual': tiles(20), '21:manual': tiles(21) } } },
+      { op: 'tab.rename', id: 'a', name: 'Team' },
+    ])
+    expect(res.statusCode).toBe(200)
+    const written = { ...tab('a', panesOf(20)), name: 'Team', layout: { presets: { '20': 'mainAndGrid' }, sizes: { '20:manual': tiles(20) } } }
+    expect(res.json().data).toEqual({ revision: 2, tabs: [written] })
+    expect(mocks.prisma.desk.updateMany).toHaveBeenCalledWith({ where: { userId: 'u1', revision: 1 }, data: { revision: 2, tabs: [written] } })
+  })
+
+  it('serves a stored 25-pane tab whole, without its layout over the cap, and writes it back whole', async () => {
+    const stored = { ...tab('a', panesOf(25)), layout: { presets: { '25': 'auto' }, sizes: { '25:manual': tiles(25) } } }
+    mocks.prisma.desk.findUnique.mockResolvedValue({ revision: 3, tabs: [stored] })
+    mocks.prisma.desk.updateMany.mockResolvedValue({ count: 1 })
+    const res = await app.inject({ method: 'GET', url: '/api/desk', headers: auth })
+    expect(res.json().data).toEqual({ revision: 3, tabs: [tab('a', panesOf(25))] })
+    expect(res.json().data.tabs[0]).not.toHaveProperty('layout')
+    expect((await post([{ op: 'pane.remove', tabId: 'a', machineId: 'm1', agentId: 'a0' }])).statusCode).toBe(200)
+    expect(mocks.prisma.desk.updateMany).toHaveBeenCalledWith({
+      where: { userId: 'u1', revision: 3 },
+      data: { revision: 4, tabs: [tab('a', panesOf(25).slice(1))] },
+    })
   })
 
   it('gives up after five lost races rather than spinning', async () => {
