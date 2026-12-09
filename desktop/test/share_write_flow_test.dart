@@ -158,13 +158,11 @@ void main() {
     expect(daemon.opens.single, containsPair('takeover', false));
     expect(takeControl, findsOneWidget);
 
-    // Clicking in to read along takes nothing.
+    // Clicking in to read along takes nothing: the pane's next heartbeat
+    // reaches the daemon behind anything the click sent.
     await tester.tapAt(tester.getCenter(find.byType(TerminalView)));
-    await tester.pump();
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 100)),
-    );
-    await tester.pump();
+    await tester.pump(const Duration(seconds: 5));
+    await settle(() => daemon.heartbeats > 0);
     expect(daemon.opens, hasLength(1));
 
     await tester.tap(takeControl);
@@ -376,6 +374,7 @@ class _GuestDaemon {
   final sockets = <WebSocket>[];
   final opens = <Map>[];
   final binary = <List<int>>[];
+  var heartbeats = 0;
   late HttpServer server;
 
   static const streamId = '00112233-4455-6677-8899-aabbccddeeff';
@@ -396,6 +395,8 @@ class _GuestDaemon {
         final type = frame['type'] as String, p = frame['payload'] as Map;
         if (type == 'machine_select') {
           send(ws, 'connected', {'machineId': 'shared', 'readOnly': false});
+        } else if (type == 'terminal_alive') {
+          heartbeats++;
         } else if (type == 'terminal_open') {
           opens.add(p);
           if (p['takeover'] == true) heldBy = null;

@@ -716,11 +716,15 @@ void main() {
       expect(daemon.opens(1).single.containsKey('takeover'), isFalse);
       expect(panel(tester).readOnly, isTrue);
       expect(panel(tester).sharedGuest, isFalse);
-      // Once: the read pane does not ask again.
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 200)),
+      // Once: the read pane does not ask again. Asking again closes this
+      // connection first, so its heartbeat arriving says it is still the one.
+      await tester.pump(const Duration(seconds: 5));
+      await settle(
+        tester,
+        () => daemon.frames.any(
+          (f) => f.connection == 1 && f.type == 'terminal_alive',
+        ),
       );
-      await tester.pump();
       expect(daemon.sockets, hasLength(2));
       await finish(tester);
     });
