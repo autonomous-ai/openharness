@@ -1231,6 +1231,8 @@ uint32_t max_view(ht_scene_t *s, const max_screen_t *screen, uint32_t now_ms, ma
     case MAX_SCREEN_CARD:
         next = card(s, screen, now_ms, hits);
         break;
+    case MAX_SCREEN_UPDATE:   // its frame comes with the mockup (plan Task 6)
+        break;
     }
     if (toasting) next = min_u32(next, toast(s, screen, now_ms));
     return next ? next : 1;

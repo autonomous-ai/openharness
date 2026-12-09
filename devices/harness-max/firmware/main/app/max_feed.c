@@ -3,6 +3,7 @@
 // reads the model.
 #include "max_feed.h"
 
+#include <stdio.h>
 #include <string.h>
 
 #include "pod/pod_view.h"   // POD_TOAST_MS
@@ -161,10 +162,11 @@ static bool voice_in_the_way(const max_feed_t *f)
     return f->talk.phase != MAX_TALK_IDLE || f->talk.begin_pending || f->card.replying;
 }
 
-// What holds a row back from the glass (pod_glue.c needs_guard). The Max refuses every update in M3.
+// What holds a row back from the glass (pod_glue.c needs_guard): the update screen too, as the Pro's u->ota.
 static ht_needs_guard_t card_guard(const max_feed_t *f, uint32_t now_ms)
 {
-    return pod_card_guard(f->model, false, voice_in_the_way(f), f->finger, f->touched, f->last_touch_ms, now_ms);
+    return pod_card_guard(f->model, f->update.on, voice_in_the_way(f), f->finger, f->touched, f->last_touch_ms,
+                          now_ms);
 }
 
 void max_feed_init(max_feed_t *f, pod_model_t *m)
@@ -428,18 +430,30 @@ void max_feed_touch(max_feed_t *f, bool down, uint32_t now_ms)
 }
 
 // pod_glue.c pod_ui_clock_tick's Clarify end, then pro_app.c's take after every lock.
-// The toast's 5 s end here too: max_feed_edge wakes the render task for it.
+// The toast's 5 s and the update notice's 3 s end here too: max_feed_edge wakes the render task for them.
 bool max_feed_card_tick(max_feed_t *f, uint32_t now_ms)
 {
     const bool unanswered = ht_needs_tick(&f->model->needs, now_ms);   // its row says so
     const bool toast_over = f->toast[0] && since(now_ms, f->toast_ms) >= (int32_t)POD_TOAST_MS;
     if (toast_over) f->toast[0] = 0;
-    if (unanswered || toast_over) f->model->revision++;
+    max_update_t *u = &f->update;
+    const bool notice_over = u->notice[0] && since(now_ms, u->notice_ms) >= (int32_t)MAX_UPDATE_NOTICE_MS;
+    if (notice_over) u->notice[0] = 0;
+    // pro_app.c show_updated: the first linked screen after a confirmed update says so, once, never over the update
+    // screen. After the end above, so a notice that ends here leaves its place to it.
+    const bool updated = u->updated[0] && f->model->linked && !u->on;
+    if (updated) {
+        snprintf(u->notice, sizeof u->notice, MAX_UPDATED_FMT, u->updated);
+        u->notice_bad = false;
+        u->notice_ms = now_ms;
+        u->updated[0] = 0;
+    }
+    if (unanswered || toast_over || notice_over || updated) f->model->revision++;
     const ht_needs_guard_t guard = card_guard(f, now_ms);
     pod_card_res_t r;
     const bool took = pod_card_take(f->model, &f->card, &guard, now_ms, &r);
     card_apply(f, &r);
-    return unanswered || toast_over || took;
+    return unanswered || toast_over || notice_over || updated || took;
 }
 
 int max_feed_text_asks(max_feed_t *f, uint32_t now_ms, char out[2][16])
@@ -454,6 +468,11 @@ uint32_t max_feed_edge(const max_feed_t *f, uint32_t now_ms)
     if (f->toast[0]) {
         const int32_t left = (int32_t)POD_TOAST_MS - since(now_ms, f->toast_ms);
         edge = left < 1 ? 1 : (uint32_t)left;
+    }
+    if (f->update.notice[0]) {
+        const int32_t left = (int32_t)MAX_UPDATE_NOTICE_MS - since(now_ms, f->update.notice_ms);
+        const uint32_t end = left < 1 ? 1 : (uint32_t)left;
+        if (end < edge) edge = end;
     }
     return pod_card_edge(f->model, &f->card, &guard, now_ms, edge);
 }
@@ -674,6 +693,75 @@ void max_feed_voice_result(max_feed_t *f, bool voice_was_open, bool ok, const ch
     pod_copy_str(n->line, sizeof n->line, text && text[0] ? text : "Not sent. Try again.");
 }
 
+// ---- an update over the cable (pro_app.c:1185-1255, pod_glue.c pod_ui_ota) ---------------------------------------
+// Every call that changes what is drawn moves the revision, which max_app.c's unlock_redraw wakes the render task on.
+
+// The hold goes up first: a voice start that opens after this sees it and backs out (max_feed_talk_backed_out), so a
+// recording never starts over an accepted update. A busy voice puts it back to the screen's, never lower.
+bool max_feed_update_gate(max_feed_t *f, bool (*voice_busy)(void))
+{
+    f->update.held = true;
+    if (!voice_busy()) return true;
+    f->update.held = f->update.on;
+    return false;
+}
+
+// The offer was refused before accept: no screen was shown, so voice may start again.
+void max_feed_update_end_gate(max_feed_t *f)
+{
+    if (!f->update.on) f->update.held = false;
+}
+
+static void update_show(max_feed_t *f, int pct, bool restarting)
+{
+    max_update_t *u = &f->update;
+    if (!u->on) f->dropped = true;   // a contact under way when it came up ends with it (pod_ui_touch_cancel)
+    u->on = u->held = true;
+    u->pct = pct < 0 ? 0 : pct > 100 ? 100 : pct;
+    u->restarting = restarting;
+    f->model->revision++;
+}
+
+void max_feed_update_begin(max_feed_t *f, const char *to)
+{
+    pod_copy_str(f->update.to, sizeof f->update.to, to);
+    update_show(f, 0, false);
+}
+
+void max_feed_update_pct(max_feed_t *f, int pct) { update_show(f, pct, false); }
+
+void max_feed_update_restarting(max_feed_t *f, const char *to)
+{
+    pod_copy_str(f->update.to, sizeof f->update.to, to);
+    update_show(f, 100, true);
+}
+
+// The screen under it comes back exactly as it was, voice is free, and the failure says so while linked.
+void max_feed_update_failed(max_feed_t *f, uint32_t now_ms)
+{
+    max_update_t *u = &f->update;
+    u->on = u->held = false;
+    pod_copy_str(u->notice, sizeof u->notice, MAX_UPDATE_FAILED);
+    u->notice_bad = true;
+    u->notice_ms = now_ms;
+    f->model->revision++;
+}
+
+// Kept for the first linked tick (max_feed_card_tick). The revision moves so an already linked render task runs that
+// tick at once.
+void max_feed_update_confirmed(max_feed_t *f, const char *version)
+{
+    pod_copy_str(f->update.updated, sizeof f->update.updated, version);
+    f->model->revision++;
+}
+
+// pro_app.c voice_begin_effect's "Updating": a Reply's card comes back with it on its line (max_feed_card_line).
+void max_feed_talk_backed_out(max_feed_t *f, uint32_t now_ms)
+{
+    max_talk_backed_out(&f->talk, MAX_UPDATE_BACKED_OUT, now_ms);
+    if (f->card.replying && f->talk.phase == MAX_TALK_IDLE) reply_over(f, NULL, now_ms);
+}
+
 // ---- the Overview list, its pages and the screen (spec section 4) ---------------------------------------
 
 int max_feed_list(const max_feed_t *f, const pod_agent_t *out[], int max)
@@ -762,6 +850,17 @@ void max_feed_screen(max_feed_t *f, max_screen_t *out)
         .pages = pages_of(n),
         .talk = &f->talk,
     };
+    // The update screen owns the glass, Not connected's too: nothing else is drawn, no toast and no notice.
+    if (f->update.on) {
+        out->kind = MAX_SCREEN_UPDATE;
+        out->update = &f->update;
+        return;
+    }
+    // Every screen below UNLINKED is linked: the notice goes over each of them until the tick ends it.
+    if (m->linked && f->update.notice[0]) {
+        out->notice = f->update.notice;
+        out->notice_bad = f->update.notice_bad;
+    }
     // The shown app only while the daemon sends its ring; the window's tab, or a shown app the rows do not hold, is
     // Harness's own.
     if (m->machine_view && m->app_shown[0]) {
@@ -875,7 +974,8 @@ bool max_feed_swipe(max_feed_t *f, bool page_drawn, int dir)
     return page_drawn ? max_feed_step(f, dir) != NULL : max_feed_turn_page(f, dir);
 }
 
-// pro_app.c block_reason in its shipped words, first match wins; the Max has no machines list and no update screen.
+// pro_app.c block_reason in its shipped words, first match wins; the Max has no machines list, and no tap reaches
+// Talk on the update screen.
 const char *max_feed_why_not_talk(const max_feed_t *f, const pod_agent_t *a)
 {
     const pod_model_t *m = f->model;
