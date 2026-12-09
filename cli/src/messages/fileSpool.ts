@@ -5,8 +5,9 @@
  * until every one holds it. So the source may change or vanish once `harness send` returns.
  *
  * Bounded: an open transfer reserves its size in whole chunks (at least one, so empty files bound how many are open)
- * and a copy counts its bytes, together at most `LIMITS.spoolBytes`. Transfers are kept in memory only: a part idle
- * over `LIMITS.partIdle` (the CLI gone, or the service restarted under it) is swept, as is a copy no hand-over holds.
+ * and a copy counts its bytes, together at most `LIMITS.spoolBytes`. Transfers are kept in memory only: one its CLI no
+ * longer waits on gives its room to the next one opened, a part idle over `LIMITS.partIdle` (the CLI gone, or the
+ * service restarted under it) is swept, as is a copy no hand-over holds.
  *
  * No state file: what this writes is chunks of a data file, renamed into place whole once checked, never a record read
  * back (lib/stateWrites.guard.spec.ts). Synchronous `fs`: the messages service is a process of its own, and each write
@@ -24,7 +25,8 @@ interface Transfer {
   /** The next chunk: every one below it is written and in `hash`. */
   next: number
   hash: Hash
-  /** When it was opened or last written: idle over `LIMITS.partIdle`, it is swept. */
+  /** When it was opened or last written: idle over `ABANDONED_IDLE`, its room goes to the next file opened; over
+   *  `LIMITS.partIdle`, it is swept. */
   last: number
   /** The room it holds while open. */
   reserved: number
@@ -32,6 +34,13 @@ interface Transfer {
 
 const PART = /^([0-9a-f]{32})\.part$/
 const MiB = 1024 * 1024
+/**
+ * How long an open transfer is idle once its CLI gave up on it (killed, or its seal refused): `harness send --file`
+ * waits 30 s for each answer (command.ts `SEND_TIMEOUT_MS`) and sends its next request at once, and as long again is
+ * the margin. Its room then goes to the next file opened, not after the sweep's hour: 25 such transfers would refuse
+ * every file till then.
+ */
+const ABANDONED_IDLE = 60_000
 
 const chunkRefused = (message: string): MessageError => new MessageError('FILE_CHUNK', message)
 const lost = (): MessageError => new MessageError('FILE_LOST', 'The file is no longer on this computer.')
@@ -62,9 +71,11 @@ export class FileSpool {
     return total
   }
 
-  /** Opens a transfer for `owner` (the sending agent), reserving its room; refused `FILE_BUDGET` when the spool is full. */
+  /** Opens a transfer for `owner` (the sending agent), reserving its room once those given up on are dropped; refused
+   *  `FILE_BUDGET` when the spool is full. */
   open(owner: string, header: FileHeader, now: number): string {
     const reserved = Math.max(1, chunkCount(header.size)) * CHUNK_BYTES
+    for (const [id, open] of this.transfers) if (now - open.last > ABANDONED_IDLE) this.drop(id)
     if (this.bytes() + reserved > LIMITS.spoolBytes) {
       throw new MessageError('FILE_BUDGET',
         `Too many files are still on their way from this computer (${LIMITS.spoolBytes / MiB} MB). Try again once some are delivered.`)
