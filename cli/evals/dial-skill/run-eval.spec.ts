@@ -434,7 +434,7 @@ ${agent('claude-opus-5-5')}`)
     const out = runEval(['--variant', 'baseline', '--agents', 'claude,null', '--cases', ids.join(','), '--approve-harness'])
 
     expect(out.status, out.stderr).toBe(0)
-    const rows = Object.fromEntries(jsonl('baseline', 'results.jsonl').map((r) => [r.prompt_id, r]))
+    const rows: Record<string, { done: boolean | null; grade: Record<string, number> }> = Object.fromEntries(jsonl('baseline', 'results.jsonl').map((r) => [r.prompt_id, r]))
     expect(Object.fromEntries(Object.entries(rows).map(([id, r]) => [id, [r.done, r.grade.went_on]]))).toEqual({
       'page-size-choice.claude.clean': [true, 1],
       'page-size-choice.null.clean': [false, 0],
@@ -1650,8 +1650,8 @@ setTimeout(() => {}, 60_000)`)
     const lifeline = join(tmp, 'lifeline')
     execFileSync('mkfifo', [lifeline])
     const reader = createReadStream(lifeline, 'utf8')
-    const up = new Promise<number>((resolve) => reader.on('data', (pid: string) => resolve(Number(pid))))
-    const gone = new Promise((resolve, reject) => reader.on('end', resolve).on('error', reject))
+    const up = new Promise<number>((resolve) => reader.on('data', (pid) => resolve(Number(pid))))
+    const gone = new Promise<void>((resolve, reject) => reader.on('end', resolve).on('error', reject))
     const hang = `fs.writeSync(fs.openSync(${JSON.stringify(lifeline)}, 'w'), String(process.pid))
 setTimeout(() => {}, 60_000)`
     // A probe hangs once it has saved its session in the profile.
