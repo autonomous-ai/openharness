@@ -140,7 +140,8 @@ void pod_nav_flip_recaps(pod_nav_t *, pod_model_t *);
 // screen it came from, with the stack as it was, and the Needs mode's listening ends on its list. Nothing happens
 // when the top is not TALK and nobody listens.
 void pod_nav_talk_over(pod_nav_t *);
-// The send never started (the recorder was still starting): forget it and leave TALK for the screen it came from.
+// The send never started (the recorder was still starting): forget it and leave TALK for the screen it came from; the
+// Needs mode's listening ends on its list, as pod_nav_talk_over.
 void pod_nav_unsend(pod_nav_t *);
 // The list the top frame's agents come from (a TAB frame or an agent view): the tab in pane order, skipping
 // unknown slots, or the Recent list. An agent open from the Recent list stays in it (at the end if it has fallen

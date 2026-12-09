@@ -4003,7 +4003,7 @@ static uint32_t s_draws;
 static uint32_t draw_next(void) { return s_draws++; }   // the calm pick's seam: 0, 1, 2, ... is StandBy, Ripple, Orbit with the wall clock
 // needs_fresh()'s model and rows in the Inbox mode, with the wall clock; Recents: far (an agent the ring does not hold, working), then
 // a2. The nav at its root, the calm screen, its scene the first draw (StandBy), as B10's switch will set them.
-static void inbox_fresh(void) {
+static void needs_mode_fresh(void) {
     needs_fresh();
     pod_model_wall(&U.model, 1796812920u, 0, true, 0);
     const pod_talked_t r[2] = {{"far", "Faraway", "codex", "", POD_TALKED_WORKING}, {"a2", "Beta", "codex", "", POD_TALKED_IDLE}};
@@ -4014,8 +4014,8 @@ static void inbox_fresh(void) {
     pod_nav_init_needs(&U.nav, &U.model);
 }
 // The glass wakes for what the screen draws (pod_view_next_ms), on the calm screen, a Talk list and listening as on a page.
-static void inbox_wakes_for_what_it_draws(void) {
-    inbox_fresh();
+static void needs_wakes_for_what_it_draws(void) {
+    needs_mode_fresh();
     CHECK(top()->view == POD_V_CALM && U.nav.calm == POD_CALM_STANDBY);
     for (uint32_t t = 1000; t < 1400; t += 37) CHECK(pod_ui_wake_ms(&U, t) == pod_view_next_ms(&U.nav, &U.model, t));
     act(POD_A_NEEDS_TALK, 0);   // far works: its equaliser beats
@@ -4038,8 +4038,8 @@ static void list_drag(int y0, int y1, uint32_t t) { t_(true, MID_X, y0, t); t_(t
 // Talk's lists scroll by whole rows under a vertical drag (ph.h: 100 px, 112 on an agents list), to the last row the list drew (its
 // drag-only hit's arg) at most. A tap picks the row drawn under the finger, not that drag hit, and the agent drawn there even when
 // the list moved since.
-static void inbox_lists_scroll(void) {
-    inbox_fresh();
+static void needs_lists_scroll(void) {
+    needs_mode_fresh();
     pod_talked_t r[POD_TALKED_MAX];
     memset(r, 0, sizeof r);
     for (int i = 0; i < POD_TALKED_MAX; i++) {
@@ -4082,7 +4082,7 @@ static void inbox_lists_scroll(void) {
     pod_model_random(NULL);
 
     // Harness's Tabs: rows of 100. A tab's agents: rows of 112, so 160 px is one row (it would be two of 100).
-    inbox_fresh();
+    needs_mode_fresh();
     for (int i = 0; i < 8; i++) {
         char id[8], name[16];
         snprintf(id, sizeof id, "b%d", i);
@@ -4113,8 +4113,8 @@ static void inbox_lists_scroll(void) {
 // The edges (plan B9): the top edge's swipe down goes back to the Inbox from Talk (a list or listening) and is never armed on the
 // calm screen or a page (Notices are not reached, D12); the bottom zone's swipe up (from y 620, 80 px, vertical) opens Talk from the
 // calm screen and a page alone.
-static void inbox_edge_zones(void) {
-    inbox_fresh();
+static void needs_edge_zones(void) {
+    needs_mode_fresh();
     render(1000);
     t_(true, MID_X, 20, 1000);
     CHECK(!U.bar && !U.edge);
@@ -4169,8 +4169,8 @@ static void inbox_edge_zones(void) {
 
 // Unlinked, the calm screen is the Inbox mode's first screen alone, as Pets' Home is: its swipe up opens no Talk, whose way back is
 // the linked top edge.
-static void inbox_unlinked_stays_calm(void) {
-    inbox_fresh();
+static void needs_unlinked_stays_calm(void) {
+    needs_mode_fresh();
     pod_ui_link(&U, false);
     render(1000);
     t_(true, MID_X, 650, 1000);
@@ -4187,8 +4187,8 @@ static void inbox_unlinked_stays_calm(void) {
 // whether it may take the screen or not, the quiet after a touch or not; the page the person is on stays put under a new row; the
 // calm screen the pages give way to is drawn afresh (D3). A row that may take the screen takes it from Talk's lists, after the quiet,
 // and the stack pops to the root; never over listening.
-static void inbox_root_shows_pages(void) {
-    inbox_fresh();
+static void needs_root_shows_pages(void) {
+    needs_mode_fresh();
     CHECK(U.nav.calm == POD_CALM_STANDBY);
     U.touched = true;
     U.last_touch_ms = 1000;
@@ -4213,7 +4213,7 @@ static void inbox_root_shows_pages(void) {
     CHECK(!pod_ui_needs_take(&U, 9999) && !pod_ui_card_up(&U) && top()->view == POD_V_TALK_LIST);
     CHECK(pod_ui_needs_take(&U, 10000) && pod_ui_card_up(&U) && !strcmp(page_id(), "c1") && U.nav.depth == 1);
     // Listening holds it back, the quiet long over
-    inbox_fresh();
+    needs_mode_fresh();
     act(POD_A_NEEDS_TALK, 0);
     act(POD_A_TALK_TO, 1);
     feed(1, (ht_need_t[]){C1}, 1000);
@@ -4223,10 +4223,10 @@ static void inbox_root_shows_pages(void) {
 
 // The host's moves have no screen in the Inbox mode: a focus and an app the Mac brings forward move nothing on a list or a page. A
 // pane row's open asks the Mac for the agent and its page stays (no room to show). A link drop ends at the root, listening with it.
-static void inbox_host_moves_nothing(void) {
+static void needs_host_moves_nothing(void) {
     static pod_nav_t n0;
     static const pod_app_t apps[2] = {{"harness", "Harness", 4, 0, 0}, {"codex", "ChatGPT", 2, 0, 0}};
-    inbox_fresh();
+    needs_mode_fresh();
     act(POD_A_NEEDS_TALK, 0);
     act(POD_A_TABS_LIST, 0);
     memcpy(&n0, &U.nav, sizeof n0);
@@ -4234,7 +4234,7 @@ static void inbox_host_moves_nothing(void) {
     pod_ui_apps(&U, apps, 2, "codex", 10000);
     pod_ui_focus(&U, "a1", 10100);
     CHECK(!memcmp(&U.nav, &n0, sizeof n0) && !U.pending_focus[0]);
-    inbox_fresh();
+    needs_mode_fresh();
     ht_need_t p = need_("p1", "a3", HT_NEED_PANE, 0, true);
     feed(1, &p, 1000);
     CHECK(pod_ui_needs_take(&U, 1000) && !strcmp(page_id(), "p1"));
@@ -4245,7 +4245,7 @@ static void inbox_host_moves_nothing(void) {
     CHECK(o.fx == POD_FX_AGENT_OPEN && !strcmp(o.agent, "a3"));
     CHECK(pod_ui_card_up(&U) && !strcmp(page_id(), "p1") && U.nav.depth == 1);
     // The link drops from Tabs' list, and from listening
-    inbox_fresh();
+    needs_mode_fresh();
     act(POD_A_NEEDS_TALK, 0);
     act(POD_A_TABS_LIST, 0);
     pod_ui_link(&U, false);
@@ -4261,8 +4261,8 @@ static void inbox_host_moves_nothing(void) {
 // The sent check after a Reply (D18): reached, it shows over the next page, no agent's screen (the Inbox mode has none). It holds
 // 900 ms, the glass waking for its end, and nothing takes the screen under it; then the Inbox's root: the next page, or the calm
 // screen, where the answered row is no page while the daemon has yet to drop it.
-static void inbox_sent_check(void) {
-    inbox_fresh();
+static void needs_sent_check(void) {
+    needs_mode_fresh();
     feed(2, (ht_need_t[]){C1, C2}, 1000);
     CHECK(pod_ui_needs_take(&U, 1000) && !strcmp(page_id(), "c1"));
     render(2000);
@@ -4287,7 +4287,7 @@ static void inbox_sent_check(void) {
     CHECK(!pod_ui_needs_take(&U, 7500) && !pod_ui_card_up(&U));
     CHECK(pod_ui_clock_tick(&U, 8200) && !U.nav.listen.on && pod_ui_card_up(&U) && !strcmp(page_id(), "c3"));
     // The calm screen, the answered row lingering; once it went, a row by that id is a new one
-    inbox_fresh();
+    needs_mode_fresh();
     feed(1, (ht_need_t[]){C2}, 1000);
     CHECK(!pod_ui_needs_take(&U, 1000) && !strcmp(page_id(), "c2"));
     render(2000);
@@ -4306,7 +4306,7 @@ static void inbox_sent_check(void) {
 // Listening's first contact can come before its scene is drawn, the glass's hits still the list's: it is the whole screen's send
 // tap, not a row's pick (which listening ignores) nor the band's way back, and the top edge's swipe down still ends it.
 static void needs_listening_first_tap_sends(void) {
-    inbox_fresh();
+    needs_mode_fresh();
     act(POD_A_NEEDS_TALK, 0);
     render(1000);
     CHECK(hit_id(POD_A_TALK_TO, "a2") && hit_id(POD_A_TALK_TO, "far"));
@@ -4315,7 +4315,7 @@ static void needs_listening_first_tap_sends(void) {
     pod_out_t o = tap_hit(&far, 2200);
     CHECK(o.fx == POD_FX_VOICE_END && !strcmp(o.agent, "a2") && U.nav.listen.sending);
     // The band drawn over the list
-    inbox_fresh();
+    needs_mode_fresh();
     feed(1, (ht_need_t[]){C2}, 500);
     act(POD_A_NEEDS_TALK, 0);
     render(1000);
@@ -4325,7 +4325,7 @@ static void needs_listening_first_tap_sends(void) {
     o = tap_hit(&band, 2200);
     CHECK(o.fx == POD_FX_VOICE_END && U.nav.listen.sending && U.nav.depth == 2 && !pod_ui_card_up(&U));
     // The top edge's swipe down
-    inbox_fresh();
+    needs_mode_fresh();
     act(POD_A_NEEDS_TALK, 0);
     render(1000);
     CHECK(tap_hit(&a2, 2000).fx == POD_FX_VOICE_BEGIN && U.nav.listen.on);
@@ -4338,7 +4338,7 @@ static void needs_listening_first_tap_sends(void) {
 // While listening sends, a tap on the band the list drew (its scene not drawn yet) is still the way back to the Inbox's page: the
 // voice it leaves is aborted, not left open with no screen.
 static void needs_band_tap_aborts_the_voice_it_leaves(void) {
-    inbox_fresh();
+    needs_mode_fresh();
     feed(1, (ht_need_t[]){C2}, 500);
     act(POD_A_NEEDS_TALK, 0);
     render(1000);
@@ -4355,7 +4355,7 @@ static void needs_band_tap_aborts_the_voice_it_leaves(void) {
 // The machine of the agent listening records for went offline before the send: as in Pets, the voice is aborted (nothing sent),
 // the notice says why, and listening ends on its list.
 static void needs_offline_at_send_aborts(void) {
-    inbox_fresh();
+    needs_mode_fresh();
     act(POD_A_NEEDS_TALK, 0);
     CHECK(act(POD_A_TALK_TO, 0).fx == POD_FX_VOICE_BEGIN && !strcmp(U.nav.listen.agent, "far"));   // a Recents agent the ring does not hold
     static cable_swarm_members_t mem;
@@ -4376,7 +4376,7 @@ static void needs_offline_at_send_aborts(void) {
 // The check covers the glass (D18): a contact under it takes nothing from the page below, neither the swipe up to Talk nor, past the
 // page's dead time, a sideways turn. Once it ends, the page is as it was and the same swipe turns it.
 static void needs_check_takes_no_touch(void) {
-    inbox_fresh();
+    needs_mode_fresh();
     feed(3, (ht_need_t[]){C1, C2, C3}, 1000);
     CHECK(pod_ui_needs_take(&U, 1000) && !strcmp(page_id(), "c1"));
     render(2000);
@@ -4563,13 +4563,13 @@ int main(void) {
     band_on_recap();
     band_on_long_recap();
     band_recap_bubble_talks();
-    inbox_wakes_for_what_it_draws();
-    inbox_lists_scroll();
-    inbox_edge_zones();
-    inbox_unlinked_stays_calm();
-    inbox_root_shows_pages();
-    inbox_host_moves_nothing();
-    inbox_sent_check();
+    needs_wakes_for_what_it_draws();
+    needs_lists_scroll();
+    needs_edge_zones();
+    needs_unlinked_stays_calm();
+    needs_root_shows_pages();
+    needs_host_moves_nothing();
+    needs_sent_check();
     needs_check_takes_no_touch();
     needs_listening_first_tap_sends();
     needs_band_tap_aborts_the_voice_it_leaves();

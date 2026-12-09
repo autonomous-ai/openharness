@@ -68,7 +68,7 @@ static void land(pod_ui_t *u);
 static void card_close(pod_ui_t *u, uint32_t now_ms);
 static void card_open(pod_ui_t *u, const char *id, uint32_t now_ms);
 static void card_apply(pod_ui_t *u, const pod_card_res_t *r);
-static bool inbox_page(pod_ui_t *u, uint32_t now_ms);
+static bool needs_root_page(pod_ui_t *u, uint32_t now_ms);
 static pod_out_t synced(pod_ui_t *u)
 {
     const uint8_t depth = u->nav.depth;
@@ -125,7 +125,7 @@ pod_out_t pod_ui_screen(pod_ui_t *u, pod_mode_t mode, uint32_t now_ms)
     u->hands_free = false;
     u->started = true;                       // Pets Home is the person's: the start never moves them off it
     u->landing[0] = u->landed[0] = 0;        // a pick's wait was for the other mode's screen
-    (void)inbox_page(u, now_ms);
+    (void)needs_root_page(u, now_ms);
     u->dirty = true;
     return synced(u);
 }
@@ -629,7 +629,7 @@ static void card_open(pod_ui_t *u, const char *id, uint32_t now_ms)
 // The Inbox mode's root is its pages while a row waits (D2): the first shows there once nothing stands in its way (a finger,
 // listening, a list over it), whether it may take the screen or not, opened as the person's own (no dead time); not the row
 // a Reply answered. The calm screen the pages give way to is drawn afresh (D3). True when a page came up.
-static bool inbox_page(pod_ui_t *u, uint32_t now_ms)
+static bool needs_root_page(pod_ui_t *u, uint32_t now_ms)
 {
     const ht_needs_t *n = &u->model.needs;
     if (!needs_mode(u) || u->nav.depth != 1 || u->nav.card.up || u->nav.listen.on || u->down || u->ota) return false;
@@ -903,7 +903,9 @@ static pod_out_t touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bo
     pod_out_t out = pod_nav_act(&u->nav, &u->model, u->hit.action, arg, now_ms);
     *changed = true;
     if (u->hands_free && out.fx == POD_FX_VOICE_END) u->hands_free = false;   // sent
-    if (out.fx == POD_FX_APP_PICK && strcmp(out.agent, POD_APP_HARNESS)) {   // the ring is not here yet: wait for it; else its room opened at once
+    // Pets: the ring is not here yet: wait for it; else its room opened at once. The Inbox mode's agents list shows the ring as
+    // it lands, and no room follows the host there.
+    if (out.fx == POD_FX_APP_PICK && !needs_mode(u) && strcmp(out.agent, POD_APP_HARNESS)) {
         pod_copy_str(u->nav.depth == 1 ? u->landing : u->landed, CABLE_APP_ID_MAX, out.agent);
         u->landing_ms = now_ms;
     }
@@ -915,7 +917,7 @@ pod_out_t pod_ui_touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bo
     bool dummy;
     if (!changed) changed = &dummy;
     const pod_out_t o = touch(u, down, x, y, now_ms, changed);
-    if (!down && inbox_page(u, now_ms)) *changed = true;   // the lift frees the Inbox's root for the page that waited
+    if (!down && needs_root_page(u, now_ms)) *changed = true;   // the lift frees the Inbox's root for the page that waited
     return o;
 }
 
@@ -1031,7 +1033,7 @@ bool pod_ui_clock_tick(pod_ui_t *u, uint32_t now_ms)
     const bool checked = u->nav.listen.checked && now_ms - u->nav.listen.checked_ms >= PH_NEEDS_SENT_MS;
     if (checked) {
         (void)pod_nav_act(&u->nav, &u->model, POD_A_NEEDS_HOME, 0, now_ms);
-        (void)inbox_page(u, now_ms);
+        (void)needs_root_page(u, now_ms);
         u->dirty = true;
     }
     uint32_t next = now_ms + edge_ms(u, now_ms);
@@ -1356,7 +1358,7 @@ bool pod_ui_needs_take(pod_ui_t *u, uint32_t now_ms)
     card_apply(u, &r);
     // The Inbox mode's pages are its root: a take leaves Talk's lists for it, and a row that may not take the screen shows there
     if (took && needs_mode(u)) (void)pod_nav_act(&u->nav, &u->model, POD_A_NEEDS_HOME, 0, now_ms);
-    else (void)inbox_page(u, now_ms);
+    else (void)needs_root_page(u, now_ms);
     return took;
 }
 
