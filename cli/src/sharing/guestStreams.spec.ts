@@ -117,6 +117,17 @@ describe("write guests' streams on the tool connection", () => {
     expect(t.toGuest).toHaveBeenCalledWith(A, 'terminal_ready', { requestId: 7, streamId: S1, readOnly: false })
   })
 
+  // A name the core cannot take is no name, and the core then names the owner's own computer as the taker.
+  it("names the guest to the core as the core cleans a name, and as 'Harness user' when nothing is left", async () => {
+    const t = setup()
+    const names = ['  \u0001\u001f\u007f\t', '\n', ' \u0007 Dana\u001b[31m ', 'D'.repeat(80)]
+    for (const [n, name] of names.entries()) await t.guests.frame(`observer:${n}`, { agentId: 'agent-1', name }, 'terminal_open', openFrame('r1'), false)
+    expect(t.link().sent.map(([, payload]) => payload.client)).toEqual([
+      { kind: 'guest', name: 'Harness user' }, { kind: 'guest', name: 'Harness user' },
+      { kind: 'guest', name: 'Dana [31m' }, { kind: 'guest', name: 'D'.repeat(64) },
+    ])
+  })
+
   it("sends only frames for the guest's own streams", async () => {
     const t = setup()
     await ready(t, A, dana, 'r1', S1)
