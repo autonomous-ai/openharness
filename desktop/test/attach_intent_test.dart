@@ -375,6 +375,74 @@ void main() {
     await finish(tester);
   });
 
+  testWidgets('Take control is pressed, not Add Phone\'s card over it', (
+    tester,
+  ) async {
+    // A computer that has not put the card away: it stands in the window's
+    // top-right, where a lone pane's band has its button.
+    app.dispose();
+    app = createApp(store: MemoryStore(), connectionForTest: (_) => conn)
+      ..api = api
+      ..status = AppStatus.authenticated
+      ..signedIn = false;
+    seedMachine();
+    await app.offerPhoneForTest(atLaunch: true);
+    expect(app.phoneOfferShowing, isTrue);
+    api.doc = DeskDoc(
+      revision: 1,
+      tabs: [
+        _tab('d1', ['a0']),
+      ],
+    );
+    await app.deskStartForTest();
+    await tester.pump(const Duration(milliseconds: 60));
+    app.selectSwarm('d1');
+    await mount(tester);
+    final session = app.panes.single.session!;
+    await session.handleFrame('terminal_ready', {
+      'requestId': conn.opens.last['requestId'],
+      'protocolVersion': 3,
+      'streamId': 'stream-a0',
+      'agentId': 'a0',
+      'readOnly': true,
+    });
+    session
+      ..status = TerminalSessionStatus.controlling
+      ..notifyListeners();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(session.watching, isTrue);
+    // The corner yields on the frame after the band's.
+    await tester.pump();
+    conn.opens.clear();
+
+    // As a person does: a press where the button is drawn, which lands on
+    // whatever is on top there.
+    await tester.tap(find.text('Take control'), warnIfMissed: false);
+    await tester.pump(const Duration(milliseconds: 200));
+
+    expect(conn.opens, hasLength(1), reason: 'the press reached the band');
+    expect(conn.opens.single['takeover'], isTrue);
+
+    await session.handleFrame('terminal_ready', {
+      'requestId': conn.opens.single['requestId'],
+      'protocolVersion': 3,
+      'streamId': 'stream-a0-2',
+      'agentId': 'a0',
+    });
+    session
+      ..status = TerminalSessionStatus.controlling
+      ..notifyListeners();
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pump();
+    expect(find.text('Take control'), findsNothing);
+    expect(
+      find.byKey(const Key('phone-offer-card')),
+      findsOneWidget,
+      reason: 'the card comes back once the band is gone',
+    );
+    await finish(tester);
+  });
+
   group('opening the app is itself the gesture', () {
     /// A layout with two tiles, saved as a previous run would leave it.
     Future<MemoryStore> savedLayout() async {
