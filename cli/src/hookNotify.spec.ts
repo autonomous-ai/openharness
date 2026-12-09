@@ -643,7 +643,8 @@ describe('hook notify terminal scope', () => {
     const credential = join(dataDir, 'hook-credential')
     execFileSync('mkfifo', [credential])
 
-    const result = spawnSync(process.execPath, [HOOK, '--port', '9', '--data-dir', dataDir], {
+    // The hook starts 2 s late, as one on a loaded Mac took ~12 s: only a FIFO it opened and waited on blocks it.
+    const result = spawnSync('/bin/sh', ['-c', 'sleep 2; exec "$@"', 'hook', process.execPath, HOOK, '--port', '9', '--data-dir', dataDir], {
       encoding: 'utf8',
       env: { ...process.env, TMUX_PANE: '%42' },
       input: JSON.stringify({ hook_event_name: 'SessionEnd', session_id: 'fifo', reason: 'logout' }),
