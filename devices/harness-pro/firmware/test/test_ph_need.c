@@ -1,9 +1,11 @@
 // The Needs you card's letter: its text laid out in lines (ph_need_layout) and the letter drawn, scrolled and faded
-// (ph_need_letter); and the card page around it (ph_view_need), drawn over whatever the stack holds.
+// (ph_need_letter); the card page around it (ph_view_need), drawn over whatever the stack holds; and the Needs mode's
+// Inbox page (ph_needs_page: the header row over the card's body, its letter full size) and its sent check.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+#include "pod/app_icons.h"
 #include "pod/home/ph.h"
 #include "pod/needs.h"
 #include "pod/pod_draw.h"
@@ -720,6 +722,238 @@ static void next_ms(void)
     CHECK(pod_view_next_ms(&N, &M, 5010) == ph_talk_scene_next_ms("cursor", "billing-migrate", false, 1000, 5010));
 }
 
+// ---- the Needs mode's Inbox page (ph_needs_page) and its sent check (ph_needs_sent) ----
+enum { LETTER_FOOT = 528, LINE_MID = 76 };   // the full-size letter's foot; the middle of the header's second line (y 60..92)
+static void draw_needs_page(uint32_t now)
+{
+    memset(&F, 0, sizeof F);
+    memset(&S, 0, sizeof S);
+    ht_scene_clear(&S, ht_rgb(PH_GROUND));
+    F.scene = &S;
+    ph_needs_page(&F, &N, &M, now);
+}
+static const char *const INBOX_Q = "Two tests still fail on Windows. Skip them for now?";
+// R[0] api-review (Codex, Reply and Clarify) in `app` at `where`, 4 minutes old when its frame came at 1000 ms; R[1] a
+// second page. The apps frame names vscode "VS Code" and orca "Orca". The nav is the Needs mode's: no Pets card up.
+static void inbox_rows(const char *app, const char *where)
+{
+    R[0] = row_of("n1", "a1", "api-review", "codex", HT_NEED_VOICE | HT_NEED_CLARIFY, HT_NEED_CARD, where, INBOX_Q);
+    snprintf(R[0].app, sizeof R[0].app, "%s", app);
+    R[0].age_s = 240;
+    R[0].got_ms = 1000;
+    R[1] = row_of("n2", "a2", "fix-login", "claude", HT_NEED_VOICE, HT_NEED_CARD, "web-app", "Use the staging keys?");
+    rows(2, 2, 0);
+    N.card.up = false;
+    static const pod_app_t apps[] = { {"vscode", "VS Code", 3, 1, 1}, {"orca", "Orca", 2, 0, 1} };
+    pod_model_apps(&M, apps, 2, "vscode");
+}
+// The header's second line: the ph_rg_24 run whose middle is in y 60..92.
+static const ht_run_t *header_line(void)
+{
+    for (int i = 0; i < S.count; i++) {
+        const ht_run_t *r = &S.runs[i];
+        if (r->pro_kind == K_TEXT && r->pro_font == &ph_rg_24 && r->y + r->pro_height / 2 > 60 && r->y + r->pro_height / 2 < 92) return r;
+    }
+    return NULL;
+}
+static const ht_run_t *image_of(int size)
+{
+    for (int i = 0; i < S.count; i++)
+        if (S.runs[i].pro_kind == K_IMAGE && S.runs[i].bitmap.width == size && S.runs[i].bitmap.height == size) return &S.runs[i];
+    return NULL;
+}
+static int texts_of(const ht_pro_font_t *font)
+{
+    int k = 0;
+    for (int i = 0; i < S.count; i++) k += S.runs[i].pro_kind == K_TEXT && S.runs[i].pro_font == font;
+    return k;
+}
+
+// The header row (spec "The Inbox pages", v7's head): the pet in a 72 px #2c2c2e circle at (28, 20) with a 3 px #ff9f1c
+// rim, the name in ph_sb_32 white from x 118 on y 18..58; no ✕, mic or Talk button; the card's body under it.
+static void needs_page_header(void)
+{
+    inbox_rows("vscode", "harness-api");
+    draw_needs_page(1000);
+    CHECK(S.background == ht_rgb(PH_AGENT_BG));
+    const ht_run_t *rim = rect_at(K_RECT_AA, 25, 17, 78, 78, 0xFF9F1C), *disc = rect_at(K_RECT_AA, 28, 20, 72, 72, 0x2C2C2E);
+    CHECK(rim && disc && rim->radius == 39 && disc->radius == 36 && run_index(rim) < run_index(disc));
+    const ht_run_t *name = text_run("api-review");
+    CHECK(name && name->pro_font == &ph_sb_32 && name->fg == ht_rgb(0xFFFFFF) && name->x == 118);
+    CHECK(name->y + name->pro_height / 2 > 18 && name->y + name->pro_height / 2 < 58);
+    // the pet: every run between the circle and the name lies inside the circle's box
+    CHECK(run_index(name) > run_index(disc) + 1);
+    for (int i = run_index(disc) + 1; i < run_index(name); i++) {
+        const ht_rect_t b = ht_run_bounds(&S.runs[i]);
+        CHECK(b.x >= 28 && b.y >= 20 && b.x + b.w <= 100 && b.y + b.h <= 92);
+    }
+    // no ✕ (its hit, its pill), no Pets name row (its 44 px logo)
+    CHECK(!hit_of(POD_A_NEED_ASIDE) && !rect_at(K_RECT_AA, 612, 24, 84, 56, 0x47413C) && !logo_run());
+    // the card's body: Reply and Clarify at y 604, k/N
+    CHECK(hit_is(hit_of(POD_A_NEED_REPLY), 60, 604, 290, 84) && hit_is(hit_of(POD_A_NEED_CLARIFY), 370, 604, 290, 84));
+    CHECK(!strcmp(hit_of(POD_A_NEED_REPLY)->id, "n1") && text_run("Reply") && text_run("Clarify"));
+    CHECK(centred(text_run("1/2"), &ph_sb_26, 0x8F8790, 546, 590));
+    // link down: the letter greys out and the pills dim, as the card's
+    pod_model_link(&M, false);
+    draw_needs_page(1000);
+    CHECK(paper()->fg == ht_rgb(PH_LETTER_OFF) && !hit_of(POD_A_NEED_REPLY) && !hit_of(POD_A_NEED_CLARIFY));
+    CHECK(text_run("Reply")->fg == ht_rgb(ph_mix(0x3EE05B, PH_AGENT_BG, 40)));
+}
+
+// full_letter_is_the_whole_window_for_one_line (D2): the letter is y 100..528 whatever the question's length; the line
+// sits at its top, paper under it. pets_card_unchanged: the Pets card keeps min(lines × 46, window) + 56.
+static void full_letter_is_the_whole_window_for_one_line(void)
+{
+    inbox_rows("vscode", "harness-api");
+    draw_needs_page(1000);
+    CHECK(paper() && paper()->y == 100 && paper()->pro_height == LETTER_FOOT - 100 && paper()->radius == 34);
+    CHECK(text_run(INBOX_Q) && text_run(INBOX_Q)->y < 100 + PAD + HT_NEEDS_PITCH && M.needs_lines == 1);
+    CHECK(!fade(true) && !fade(false));
+    CHECK(rows_are(100 + PAD + HT_NEEDS_PITCH + 4, 80, PH_LETTER));   // paper under the one line
+    CHECK(rows_are(LETTER_FOOT - PAD, PAD, PH_LETTER));               // down to the letter's foot
+    CHECK(rows_are(LETTER_FOOT + 2, 14, PH_AGENT_BG));                // then black to k/N
+    const pod_hit_t *open = hit_of(POD_A_NEED_OPEN);
+    CHECK(hit_is(open, 40, 100, 640, LETTER_FOOT - 100) && !strcmp(open->id, "n1"));
+    N.card.up = true;
+    draw_page();
+    CHECK(paper()->y == 100 && paper()->pro_height == HT_NEEDS_PITCH + 56);
+}
+
+// full_letter_under_the_line: the agent's line at y 100..146, the letter 146..528 (a 326 px window).
+static void full_letter_under_the_line(void)
+{
+    inbox_rows("vscode", "harness-api");
+    snprintf(M.needs.line_id, sizeof M.needs.line_id, "%s", "n1");
+    snprintf(M.needs.line, sizeof M.needs.line, "%s", "Skipping leaves Windows red.");
+    draw_needs_page(1000);
+    CHECK(paper()->y == 146 && paper()->pro_height == LETTER_FOOT - 146);
+    CHECK(centred(text_run("Skipping leaves Windows red."), &ph_sb_26, 0xEFE7DE, 100, 146));
+    CHECK(rows_are(LETTER_FOOT - PAD, PAD, PH_LETTER) && rows_are(LETTER_FOOT + 2, 14, PH_AGENT_BG));
+    CHECK(hit_is(hit_of(POD_A_NEED_OPEN), 40, 146, 640, LETTER_FOOT - 146));
+}
+
+// full_letter_scrolls_past_8_lines: a whole text longer than the window scrolls inside the same letter, with its fades.
+static void full_letter_scrolls_past_8_lines(void)
+{
+    inbox_rows("vscode", "harness-api");
+    char ask[2][16];
+    CHECK(ht_need_texts_sync(&M.texts, &M.needs, true, 2000, ask) == 2 && ht_need_texts_land(&M.texts, "n1", LONG_TEXT));
+    draw_needs_page(1000);
+    const int n = ph_need_layout(LONG_TEXT, L, 48);
+    CHECK(n > 8 && M.needs_lines == n && texts_of(&ph_rg_36) == 8);
+    CHECK(paper()->y == 100 && paper()->pro_height == LETTER_FOOT - 100 && fade(false) && !fade(true));
+    M.needs.row[0].scroll = 9999;   // dragged to its end (the letter clamps it)
+    draw_needs_page(1000);
+    CHECK(paper()->y == 100 && paper()->pro_height == LETTER_FOOT - 100 && fade(true) && !fade(false));
+    char last[HT_TEXT_BYTES];
+    memcpy(last, LONG_TEXT + L[n - 1].at, L[n - 1].len);
+    last[L[n - 1].len] = 0;
+    CHECK(text_run(last));
+}
+
+// header_name_clips_before_692: a long name is cut with an ellipsis, its ink inside x 118..692.
+static void header_name_clips_before_692(void)
+{
+    inbox_rows("vscode", "harness-api");
+    snprintf(M.needs.row[0].name, sizeof M.needs.row[0].name, "%s", "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW");
+    draw_needs_page(1000);
+    const ht_run_t *name = NULL;
+    for (int i = 0; i < S.count; i++)
+        if (S.runs[i].pro_kind == K_TEXT && S.runs[i].pro_font == &ph_sb_32 && !strncmp(S.runs[i].text, "WWW", 3)) name = &S.runs[i];
+    CHECK(name && name->x == 118 && name->x + ht_pro_width(&ph_sb_32, name->text) <= 692);
+    CHECK(strstr(name->text, "\xe2\x80\xa6") && ht_pro_width(&ph_sb_32, name->text) > 692 - 118 - 60);   // cut where it must be, no sooner
+}
+
+// age_counts_on_from_receipt: the age is age_s + (now - got_ms) / 1000, as today's card formats it.
+static void age_counts_on_from_receipt(void)
+{
+    inbox_rows("vscode", "VS Code");
+    draw_needs_page(1000);
+    CHECK(header_line() && !strcmp(header_line()->text, "VS Code \xc2\xb7 4m"));
+    draw_needs_page(1000 + 59000);
+    CHECK(!strcmp(header_line()->text, "VS Code \xc2\xb7 4m"));
+    draw_needs_page(1000 + 60000);
+    CHECK(!strcmp(header_line()->text, "VS Code \xc2\xb7 5m"));
+    M.needs.row[0].age_s = 3590;
+    draw_needs_page(1000 + 10000);
+    CHECK(!strcmp(header_line()->text, "VS Code \xc2\xb7 1h"));
+    M.needs.row[0].age_s = 0;
+    draw_needs_page(1000);
+    CHECK(!strcmp(header_line()->text, "VS Code \xc2\xb7 now"));
+}
+
+// header_app_drops_where_that_repeats_it (D15): the 26 px app icon at x 118, then "app · place · age" in ph_rg_24 #8e8e93,
+// both on the line y 60..92; the place is left out when it is the app's name.
+static void header_app_drops_where_that_repeats_it(void)
+{
+    const pod_app_style_t *vs = pod_app_style("vscode");
+    CHECK(vs && vs->icon26);
+    inbox_rows("vscode", "VS Code");
+    draw_needs_page(1000);
+    const ht_run_t *line = header_line(), *icon = image_of(26);
+    CHECK(line && !strcmp(line->text, "VS Code \xc2\xb7 4m") && line->fg == ht_rgb(0x8E8E93));
+    CHECK(icon && icon->bitmap.pixels == vs->icon26->rgb565 && icon->x == 118 && abs(icon->y + 13 - LINE_MID) <= 1);
+    CHECK(line->x == 118 + 26 + 10 && abs(line->y + line->pro_height / 2 - LINE_MID) <= 3);
+    inbox_rows("vscode", "api");
+    draw_needs_page(1000);
+    CHECK(!strcmp(header_line()->text, "VS Code \xc2\xb7 api \xc2\xb7 4m") && image_of(26));
+    inbox_rows("vscode", "");   // an empty place and its " · " are left out
+    draw_needs_page(1000);
+    CHECK(!strcmp(header_line()->text, "VS Code \xc2\xb7 4m"));
+}
+
+// header_without_app_is_place_and_age: no app, or one the apps frame does not name: "place · age" and no icon.
+static void header_without_app_is_place_and_age(void)
+{
+    static const char *const unknown[] = { "", "rex" };
+    for (int k = 0; k < 2; k++) {
+        inbox_rows(unknown[k], "api");
+        draw_needs_page(1000);
+        CHECK(header_line() && !strcmp(header_line()->text, "api \xc2\xb7 4m") && header_line()->x == 118 && !image_of(26));
+    }
+    inbox_rows("", "");
+    draw_needs_page(1000);
+    CHECK(!strcmp(header_line()->text, "4m") && !image_of(26));
+}
+
+// While its Reply records or sends: today's listening scene alone, as the card's.
+static void needs_page_replying(void)
+{
+    inbox_rows("vscode", "harness-api");
+    N.card.replying = true;
+    N.card.reply_ms = 1000;
+    snprintf(N.card.reply_engine, sizeof N.card.reply_engine, "%s", "codex");
+    snprintf(N.card.reply_name, sizeof N.card.reply_name, "%s", "api-review");
+    draw_needs_page(5000);
+    memset(&F2, 0, sizeof F2);
+    memset(&S2, 0, sizeof S2);
+    ht_scene_clear(&S2, ht_rgb(PH_GROUND));
+    F2.scene = &S2;
+    ph_talk_scene(&F2, "codex", "api-review", false, 1000, 5000);
+    CHECK(S.count > 0 && S.count == S2.count && !memcmp(S.runs, S2.runs, sizeof S.runs[0] * S.count));
+    CHECK(F.hit_count == F2.hit_count && hits_same(F.hits, F2.hits, F.hit_count));
+    N.card.replying = false;
+}
+
+// The sent check (D18, v7's sentMark): a white circle 160 px across at (280, 280) holding a black check 90 px across
+// (ph_check), on black, no hits; it holds 900 ms.
+static void needs_sent(void)
+{
+    memset(&F, 0, sizeof F);
+    memset(&S, 0, sizeof S);
+    ht_scene_clear(&S, ht_rgb(PH_GROUND));
+    F.scene = &S;
+    ph_needs_sent(&F);
+    CHECK(S.background == ht_rgb(PH_AGENT_BG) && F.hit_count == 0);
+    const ht_run_t *disc = rect_at(K_RECT_AA, 280, 280, 160, 160, 0xFFFFFF);
+    CHECK(disc && disc->radius == 80 && run_index(disc) == 0 && S.count == 1 + 7);
+    for (int i = 1; i < S.count; i++) {
+        const ht_rect_t b = ht_run_bounds(&S.runs[i]);
+        CHECK(S.runs[i].fg == ht_rgb(0x000000) && b.x >= 360 - 47 && b.x + b.w <= 360 + 47 && b.y >= 360 - 47 && b.y + b.h <= 360 + 47);
+    }
+    CHECK(PH_NEEDS_SENT_MS == 900);
+}
+
 int main(void)
 {
     for (int i = 0; i < 20; i++) {   // "Line 00 Line 01 ...", a line each
@@ -751,6 +985,16 @@ int main(void)
     page_reply_scene();
     card_over_stack();
     next_ms();
+    needs_page_header();
+    full_letter_is_the_whole_window_for_one_line();
+    full_letter_under_the_line();
+    full_letter_scrolls_past_8_lines();
+    header_name_clips_before_692();
+    age_counts_on_from_receipt();
+    header_app_drops_where_that_repeats_it();
+    header_without_app_is_place_and_age();
+    needs_page_replying();
+    needs_sent();
     printf("test_ph_need: %d checks passed\n", checks);
     return 0;
 }
