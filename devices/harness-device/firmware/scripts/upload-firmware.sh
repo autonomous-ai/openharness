@@ -261,7 +261,10 @@ fi
 python3 -I -c "$MERGE_PY" "$SRC" "$DST" "$OTA_KEY" "$VER" "$URL" "$SHA" "$SIZE" || exit 1
 python3 -I -c "$CHECK_PY" "$SRC" "$DST" "$OTA_KEY" || exit 1
 if [ "$BIN_GEN" = 0 ]; then
-  gcloud storage cp --no-clobber "$NOCACHE" "$BIN" "$BIN_GS"
+  # Generation 0 = create only. Not --no-clobber: it skips an object someone uploaded since our check and
+  # exits 0, and the manifest would then name their bytes with our sha256 (gcloud refuses both together).
+  gcloud storage cp --if-generation-match=0 "$NOCACHE" "$BIN" "$BIN_GS" \
+    || { echo "abort: cannot upload $BIN_GS (another upload may have created it since it was checked); the manifest is unchanged. Re-run: identical bytes are accepted, different bytes stop the upload." >&2; exit 1; }
 fi
 gcloud storage cp --if-generation-match="$GEN" --content-type=application/json "$NOCACHE" "$DST" "$META_GS" \
   || { echo "abort: manifest changed since it was read (generation $GEN); someone else published. Re-run: the uploaded image stays and is accepted." >&2; exit 1; }
