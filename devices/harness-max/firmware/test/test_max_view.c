@@ -12,7 +12,7 @@
 #include "max_view.h"
 #include "pod_pet.h"
 #include "pod_view.h"
-#include "pod_view_shared.h"   // pod_wrap: the card's letter is laid out as M2's text
+#include "pod_view_shared.h"   // pod_wrap: a letter with no word too long for a line wraps as M2's text
 #include "pro_canvas.h"
 
 static int checks;
@@ -2463,21 +2463,104 @@ static void test_card_letter_fades(void)
     }
 }
 
-// A word longer than a row's bytes (a URL): cut with "...", inside the letter's 940 px.
+// Every line of the page's letter as drawn, read at a scroll a pitch apart (line k at the window's top, or as near as
+// the end lets it come). Returns the lines.
+static int letter_drawn(char rows[][HT_TEXT_BYTES], int max)
+{
+    ht_need_t *row = &m.needs.row[m.needs.index];
+    draw_card(NOW);
+    const int n = hits.letter_lines, end = n * 48 > 240 ? n * 48 - 240 : 0;
+    CHECK(n <= max);
+    for (int k = 0; k < n; k++) {
+        const int scroll = 48 * k < end ? 48 * k : end;
+        row->scroll = (uint16_t)scroll;
+        draw_card(NOW);
+        const ht_run_t *rs[8], *r = NULL;
+        for (int i = letter_runs(rs, 8) - 1; i >= 0; i--)
+            if (rs[i]->x == 340 && rs[i]->y == 168 + 48 * k - scroll + lead()) r = rs[i];
+        CHECK(r != NULL && r->fg == ht_rgb(WORDS));
+        pod_copy_str(rows[k], HT_TEXT_BYTES, r->text);
+    }
+    row->scroll = 0;
+    return n;
+}
+
+// The lines are the text, every byte in order, broken at its spaces and newlines or inside a word: none cut, none
+// with an ellipsis, each at most 940 px and 127 B. A line that ends inside a word ends there by width or by bytes.
+static void check_whole(const char *text, char rows[][HT_TEXT_BYTES], int n)
+{
+    const char *p = text;
+    for (int i = 0; i < n; i++) {
+        const size_t len = strlen(rows[i]);
+        CHECK(len > 0 && len <= 127 && ht_pro_width(&mx_rg_36, rows[i]) <= 940);
+        p += strspn(p, " \n");
+        CHECK(!strncmp(p, rows[i], len));
+        p += len;
+        if (*p && *p != ' ' && *p != '\n') {   // broken inside a word: its next letter would not have fit
+            char more[HT_TEXT_BYTES + 4];
+            size_t next = len + 1;
+            while (((unsigned char)p[next - len] & 0xc0) == 0x80) next++;
+            memcpy(more, rows[i], len);
+            memcpy(more + len, p, next - len);
+            more[next] = 0;
+            CHECK(next > 127 || ht_pro_width(&mx_rg_36, more) > 940);
+        }
+    }
+    CHECK(!p[strspn(p, " \n")]);
+}
+
+// Decision 12, as the Pro's layout_long_word: a word too wide for a line, or longer than its 127 B (a URL), is broken
+// by width a whole letter at a time, and nothing of the text is lost, the words after it too.
 static void test_card_long_word(void)
 {
-    char url[320] = "https://harness.example/";
+    static char url[320], text[HT_NEEDS_TEXT_BYTES], rows[HT_NEEDS_TEXT_LINES][HT_TEXT_BYTES];
+    pod_copy_str(url, sizeof url, "https://harness.example/");
     while (strlen(url) < 300) strcat(url, "abcdefghij");
     url[300] = 0;
     fresh();
     two_buttons_row();
     card_screen(1, 1, 0);
     land("n1", url);
-    draw_card(NOW);
-    const ht_run_t *rows[8];
-    const int n = letter_runs(rows, 8);
-    CHECK(n >= 1 && ends_with_dots(rows[0]->text));
-    for (int i = 0; i < n; i++) CHECK(rows[i]->x == 340 && rows[i]->x + rows[i]->w <= 1280);
+    int n = letter_drawn(rows, HT_NEEDS_TEXT_LINES);
+    CHECK(n >= 3);
+    check_whole(url, rows, n);
+
+    // The words after it draw, scrolled to.
+    snprintf(text, sizeof text, "Open %s and tell me which and I go on.", url);
+    card_screen(1, 1, 0);
+    land("n1", text);
+    n = letter_drawn(rows, HT_NEEDS_TEXT_LINES);
+    CHECK(n >= 4 && !strcmp(rows[0], "Open"));
+    check_whole(text, rows, n);
+    CHECK(strstr(rows[n - 1], "I go on.") != NULL);
+
+    // A 90 letter URL, under a line's bytes but wider than its 940 px, wraps across lines; the row's own text.
+    url[90] = 0;
+    CHECK(strlen(url) == 90 && ht_pro_width(&mx_rg_36, url) > 940);
+    snprintf(R[0].text, sizeof R[0].text, "The log is at %s if you want it.", url);
+    card_screen(1, 1, 0);
+    n = letter_drawn(rows, HT_NEEDS_TEXT_LINES);
+    CHECK(n >= 3 && !strcmp(rows[0], "The log is at"));
+    check_whole(R[0].text, rows, n);
+    for (int i = 0; i < n; i++) CHECK(strlen(rows[i]) < 90);
+
+    // Letters of three bytes, no space: the 127 B bind before the width, and a line never ends inside a letter.
+    text[0] = 0;
+    for (int i = 0; i < 200; i++) strcat(text, "\xe1\xba\xbf");   // ế
+    card_screen(1, 1, 0);
+    land("n1", text);
+    n = letter_drawn(rows, HT_NEEDS_TEXT_LINES);
+    CHECK(n >= 4 && strlen(rows[0]) == 126);
+    check_whole(text, rows, n);
+
+    // A run of stray continuation bytes longer than a line is skipped; the words round it draw.
+    snprintf(text, sizeof text, "ok ");
+    memset(text + 3, 0x80, 200);
+    snprintf(text + 203, sizeof text - 203, " done");
+    card_screen(1, 1, 0);
+    land("n1", text);
+    n = letter_drawn(rows, HT_NEEDS_TEXT_LINES);
+    CHECK(n == 2 && !strcmp(rows[0], "ok") && !strcmp(rows[1], "done"));
 }
 
 static void test_card_who_icon_app(void)
