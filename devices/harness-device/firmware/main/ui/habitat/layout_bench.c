@@ -2,6 +2,7 @@
 // Fixed local scenes only: no app actions, microphone or fabricated contacts.
 #include "focus.h"
 #include "layout_bench.h"
+#include "needs_glow.h"
 #ifdef DEVICE_LAYOUT_BASELINE82
 #define BASELINE_LABEL "regions82"
 #define CURRENT_LABEL "bands84"
@@ -104,6 +105,69 @@ static void checkpoint(const char *label)
         (unsigned)uxTaskGetStackHighWaterMark(NULL),
         (unsigned long)t.presses, (unsigned long)t.read_failures);
 }
+/*
+ * The Needs you ring's cost (#4940): it changes colour every 350 ms for 30 s of seen time, and a colour step damages
+ * the whole glass, as ht_ring_arc's bounds start at the centre. The PM accepted that, so this reports the step beside
+ * the same Working face's next pet frame, with and without the Needs you row, and a full-glass raster with and without
+ * the ring: the ring's standing cost per pet frame. It bounds nothing. The live renderer only.
+ */
+void ht_layout_pulse_report(uint16_t *scratch, ht_scene_t *a, ht_scene_t *b);
+enum { PULSE_SAMPLES = 20 };
+// needs: the Needs you row's pill and ring at that step; false: the same face with neither.
+static void needs_face(ht_scene_t *scene, const ht_character_face_t *f, bool needs, uint8_t step)
+{
+    ht_scene_clear(scene, ht_rgb(0x080c08));
+    make_scene(scene, f, 0, ht_rgb(0xc8a9f0), NULL);
+    if (!needs) return;
+    ht_rect_t box;
+    bool fits = ht_needs_pill(scene, 2, &box) && ht_needs_ring(scene, step);
+    assert(fits); (void)fits;
+}
+static uint32_t raster_median(const ht_scene_t *scene, const ht_damage_t *damage, uint16_t *scratch)
+{
+    uint32_t us[PULSE_SAMPLES];
+    for (int i = 0; i < PULSE_SAMPLES; i++) { esp_task_wdt_reset(); us[i] = raster(scene, damage, scratch); }
+    qsort(us, PULSE_SAMPLES, sizeof us[0], compare);
+    return (us[PULSE_SAMPLES / 2 - 1] + us[PULSE_SAMPLES / 2]) / 2;
+}
+void ht_layout_pulse_report(uint16_t *scratch, ht_scene_t *a, ht_scene_t *b)
+{
+    // The A/B leaves the reference renderer and the old damage on; the dial draws with neither.
+    reference_renderer = false;
+    ht_damage_banded(true);
+    // The Working face as render_home draws it under the pill: the status on the straight line (footer_action),
+    // and a clock, so the pet moves.
+    ht_character_face_t f = {.recipient="Deploy latest firmware", .status="Inbox 2 / Working",
+        .engine="claude", .activity="Coalescing", .clock_ms=1001, .footer_action=true,
+        .mood=HT_CHARACTER_WORKING, .foreground=0xffff};
+    ht_damage_t damage;
+    needs_face(a, &f, true, 0); needs_face(b, &f, true, 1);
+    find_damage(a, b, &damage);
+    ESP_LOGI("layout-bench", "PULSE rects=%u damaged=%u glass_pct=%u raster_us=%lu",
+        (unsigned)damage.count, (unsigned)damage.pixels,
+        (unsigned)(damage.pixels * 100u / (HT_WIDTH * HT_HEIGHT)),
+        (unsigned long)raster_median(b, &damage, scratch));
+    // The pet's own redraw, both frames under the solid ring, then both with no Needs you row: the ring adds no damage
+    // to a pet frame, only raster time where a damaged rect crosses it. A pet that holds still has none: 0 rects.
+    ht_character_face_t g = f;
+    uint32_t next = ht_focus_pet_next_ms(&g, NULL);
+    if (next) g.clock_ms = next;
+    static const char *const pet_label[2] = {"PETFRAME_NORING", "PETFRAME"};
+    for (int needs = 1; needs >= 0; needs--) {
+        needs_face(a, &f, needs, 0); needs_face(b, &g, needs, 0);
+        find_damage(a, b, &damage);
+        ESP_LOGI("layout-bench", "%s rects=%u damaged=%u raster_us=%lu", pet_label[needs],
+            (unsigned)damage.count, (unsigned)damage.pixels,
+            (unsigned long)raster_median(b, &damage, scratch));
+    }
+    // The whole glass rastered once, the same pet frame without and with the ring.
+    ht_damage_t full = {.count = 1, .pixels = HT_WIDTH * HT_HEIGHT, .rect = {{0, 0, HT_WIDTH, HT_HEIGHT}}};
+    for (int ring = 0; ring <= 1; ring++) {
+        needs_face(b, &g, ring, 0);
+        ESP_LOGI("layout-bench", "FULL ring=%d damaged=%u raster_us=%lu", ring, (unsigned)full.pixels,
+            (unsigned long)raster_median(b, &full, scratch));
+    }
+}
 void ht_layout_benchmark(uint16_t *scratch, ht_scene_t *a, ht_scene_t *b,
                          uint32_t (*paint)(const ht_scene_t *, const ht_damage_t *))
 {
@@ -189,6 +253,7 @@ void ht_layout_benchmark(uint16_t *scratch, ht_scene_t *a, ht_scene_t *b,
         }
         checkpoint("block");
     }
+    ht_layout_pulse_report(scratch, a, b);
     ESP_LOGI("layout-bench", "END complete; normal device control resumes");
     cable_scroll_benchmark();
 done:
