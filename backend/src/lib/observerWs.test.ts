@@ -219,4 +219,67 @@ describe('isolated observer WebSocket boundary', () => {
     expect(ws.close).toHaveBeenCalledWith(1008, 'Too many observer messages')
     release(); await flush(); await vi.advanceTimersByTimeAsync(1)
   })
+
+  // Share with write (#5035): input is its own sealed frame, passed only while the share's newest answer is an email
+  // invitation that says write. Refused input is dropped, not closed: the guest keeps watching.
+  const input = () => ws.message('observer_input', { __e2e: { encrypted: true } })
+  const passed = (type: string) => m.down.mock.calls.filter(call => call[1].frame.type === type).length
+  const writeShare = { ...share, permission: 'write' }, readShare = { ...share, permission: null }
+  it('passes observer_input down for a live write share', async () => {
+    m.grant.mockResolvedValue(writeShare)
+    await attach(); hello(); await flush(); input(); await flush()
+    expect(m.down).toHaveBeenLastCalledWith('m', { connId: m.down.mock.calls[0][1].connId,
+      frame: { type: 'observer_input', payload: { __e2e: { encrypted: true } } } })
+    expect(ws.close).not.toHaveBeenCalled()
+  })
+  it('drops observer_input for a read share and keeps the socket', async () => {
+    m.grant.mockResolvedValue(readShare)
+    await attach(); hello(); await flush(); input(); await flush()
+    expect(passed('observer_input')).toBe(0); expect(ws.close).not.toHaveBeenCalled()
+    ws.message('observer_frame', { __e2e: { encrypted: true } }); await flush()
+    expect(passed('observer_frame')).toBe(1)
+  })
+  it('never passes observer_input for a link, whatever its record says', async () => {
+    m.link.mockResolvedValue({ ...link, permission: 'write' })
+    await attachObserver(ws as never, user, link as never, 'prod'); hello(); await flush(); input(); await flush()
+    expect(passed('observer_input')).toBe(0); expect(ws.close).not.toHaveBeenCalled()
+    ws.message('observer_frame', { __e2e: { encrypted: true } }); await flush()
+    expect(passed('observer_frame')).toBe(1)
+  })
+  it('stops observer_input at once when the share changes to read, and lets it through again on write', async () => {
+    m.grant.mockResolvedValue(writeShare)
+    await attach(); hello(); await flush()
+    m.grant.mockResolvedValue(readShare); changed(); await flush(); input(); await flush()
+    expect(passed('observer_input')).toBe(0); expect(ws.close).not.toHaveBeenCalled()
+    m.grant.mockResolvedValue(writeShare); changed(); await flush(); input(); await flush()
+    expect(passed('observer_input')).toBe(1)
+  })
+  it('keeps observer_input stopped when an older write answer lands after the switch to read', async () => {
+    m.grant.mockResolvedValue(writeShare)
+    await attach(); hello(); await flush(); input(); await flush()
+    expect(passed('observer_input')).toBe(1)
+    let late!: (answer: unknown) => void
+    m.grant.mockImplementationOnce(() => new Promise(resolve => { late = resolve }))
+    await vi.advanceTimersByTimeAsync(60_000)
+    m.grant.mockResolvedValue(readShare); changed(); await flush()
+    late(writeShare); await flush(); input(); await flush()
+    expect(passed('observer_input')).toBe(1); expect(ws.close).not.toHaveBeenCalled()
+  })
+  it('counts observer_input in the bounds', async () => {
+    m.grant.mockResolvedValue(writeShare)
+    await attach(); hello(); await flush(); await vi.advanceTimersByTimeAsync(1000)
+    for (let i = 0; i < 120; i++) { if (i % 2) input(); else ws.message('observer_frame', { __e2e: {} }); await flush() }
+    expect(ws.close).not.toHaveBeenCalled(); expect(passed('observer_input')).toBe(60)
+    input(); await flush()
+    expect(ws.close).toHaveBeenCalledWith(1008, 'Invalid observer message')
+    for (const [send, reason] of [
+      [() => ws.message('observer_input', { __e2e: { sealed: 'x'.repeat(64 * 1024) } }), 'Invalid observer message'],
+      [() => ws.message('observer_input', { bytes: 'aGk=' }), 'Observer connections are view only'],
+    ] as const) {
+      ws = new Socket(); await attach(); hello(); await flush(); send(); await flush()
+      expect(ws.close).toHaveBeenCalledWith(1008, reason)
+    }
+    ws = new Socket(); await attach(); input(); await flush()
+    expect(ws.close).toHaveBeenCalledWith(1008, 'Observer connections are view only')
+  })
 })
