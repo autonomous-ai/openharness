@@ -1343,6 +1343,15 @@ class SelectionTests(unittest.TestCase):
                 self.assertIn("daemons", planner.select([path])[0])
                 self.assertTrue(planner.reads("daemons", path) or planner.shared_input(path))
 
+    def test_the_daemon_helper_the_daemons_e2e_client_loads_selects_daemons(self):
+        # daemons/e2e/client.mjs reaches the sandbox's harnessd through cli/src/testing/localDaemon.ts, and daemons-checks
+        # runs its tests (#4996). Reuse counts every file the helper imports.
+        for path in ("cli/src/testing/localDaemon.ts", "cli/src/testing/socketPathRoom.ts"):
+            with self.subTest(path=path):
+                self.assertIn("daemons", planner.select([path])[0])
+        self.assertTrue(planner.reads("daemons", "cli/src/lib/localTransport.ts"))
+        self.assertNotIn("daemons", planner.select(["cli/src/lib/localTransport.ts"])[0])
+
     def test_every_declared_input_exists(self):
         # A declaration of a removed file selects a suite for a look-alike someone adds later, and hides nothing it reads.
         root = REPOSITORY
