@@ -227,6 +227,10 @@ Claude Code's plugins on Windows (Claude Code 2.1.328 and 2.1.329, VM, 2026-11-2
   "on Windows" cases of `engines/kit/homeCatalog.spec.ts`, `engines/kit/homeAdoption.spec.ts`,
   `lib/handoffFiles.spec.ts`, `lib/handoffPublication.spec.ts`, `lib/publishedGridConfig.spec.ts` and
   `lib/sessionCheckpoint.spec.ts`.
+- **A file Harness writes outside the profile is as open as its folder.** A POSIX mode is ignored, so a file inherits
+  its folder's access: a repository on a second drive (`D:\src`) lets every account read it. Make such a folder private
+  by SID with icacls before writing in it (`privateFolders`, `cli/src/lib/windows/privateFolder.ts`; a handoff's folder,
+  #4946). Test: `cli/src/lib/windows/privateFolder.windows.real.spec.ts`.
 - **An fsync through a read-only handle fails with `EPERM`,** and opening a file for writing changes its ctime. So a
   file is not flushed again on Windows, as a folder already is not (`directorySyncSupported`,
   `cli/src/lib/handoffPublication.ts`): every second handoff in a project was held (#4919). Flush a file through the
