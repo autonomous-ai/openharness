@@ -2,6 +2,7 @@
 set -euo pipefail
 
 DESKTOP_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+source "$DESKTOP_ROOT/scripts/daemon-socket.sh"
 AUTONOMOUS_CODE_ROOT="${AUTONOMOUS_CODE_ROOT:-$DESKTOP_ROOT/../../autonomous-code}"
 [[ -d "$AUTONOMOUS_CODE_ROOT/apps/backend" ]] \
   || { echo "MISSING AUTONOMOUS_CODE_ROOT: $AUTONOMOUS_CODE_ROOT" >&2; exit 69; }
@@ -169,11 +170,12 @@ done
     ./node_modules/.bin/tsx src/cli.ts join -f "$API_KEY"
 ) >"$RUN_ROOT/harness.log" 2>&1 &
 HARNESS_PID=$!
+SOCKET="$(daemon_socket "$HARNESS_ROOT/cli" "$RUN_ROOT/adapter-data" "$CLI_PORT")"
 
 harness_ready=0
 for _ in $(seq 1 120); do
-  if curl --silent --fail -H 'x-adapter-local: 1' "http://127.0.0.1:${CLI_PORT}/api/status" \
-    | jq -e '.connected == true' >/dev/null 2>&1; then
+  if daemon_get "$SOCKET" /api/status >"$RUN_ROOT/status.json" \
+    && jq -e '.connected == true' "$RUN_ROOT/status.json" >/dev/null 2>&1; then
     harness_ready=1
     break
   fi
@@ -184,9 +186,9 @@ done
 
 agents_ready=0
 for _ in $(seq 1 80); do
-  if curl --silent --fail -H 'x-adapter-local: 1' "http://127.0.0.1:${CLI_PORT}/api/status" \
-    | jq -e --argjson expected "$EXPECTED_AGENT_COUNT" \
-        '.sessions | length >= (if $expected > 0 then $expected else 1 end)' >/dev/null 2>&1; then
+  if daemon_get "$SOCKET" /api/status >"$RUN_ROOT/status.json" \
+    && jq -e --argjson expected "$EXPECTED_AGENT_COUNT" \
+        '.sessions | length >= (if $expected > 0 then $expected else 1 end)' "$RUN_ROOT/status.json" >/dev/null 2>&1; then
     agents_ready=1
     break
   fi
@@ -194,8 +196,8 @@ for _ in $(seq 1 80); do
   sleep 0.25
 done
 [[ "$agents_ready" == "1" ]] || { echo "No live agents found in the local Harness registry" >&2; tail -120 "$RUN_ROOT/harness.log" >&2; exit 75; }
-AGENT_SUMMARY="$(curl --silent --fail -H 'x-adapter-local: 1' "http://127.0.0.1:${CLI_PORT}/api/status" \
-  | jq -r '.sessions | map(.engine + ":" + .name) | join(", ")')"
+daemon_get "$SOCKET" /api/status >"$RUN_ROOT/status.json"
+AGENT_SUMMARY="$(jq -r '.sessions | map(.engine + ":" + .name) | join(", ")' "$RUN_ROOT/status.json")"
 
 echo
 echo "LOCAL TERMINAL MANUAL STACK READY"
