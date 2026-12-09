@@ -948,6 +948,24 @@ mod tests {
         assert_eq!(code.matches("nt_open(").count(), 2 + in_folder);
     }
 
+    /// read-file loads libraries from System32 only, before it does anything else: `run` reads
+    /// first, and the read begins there.
+    #[test]
+    fn read_file_loads_libraries_from_system32_only_before_anything_else() {
+        let code: String = include_str!("read_file.rs")
+            .lines()
+            .map(|line| line.split("//").next().unwrap())
+            .collect::<String>()
+            .split_whitespace()
+            .collect();
+        let body = |signature: &str| code.split_once(signature).expect(signature).1;
+        let run = body("pubfnrun(max:u64,path:&str)->i32{");
+        assert!(run.starts_with("let(answer,bytes)=matchread(max,path){"), "{run:.80}");
+        let read = body("fnread(max:u64,path:&str)->Result<(u64,Vec<u8>),Answer>{");
+        let first = "ifunsafe{SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32)}==0{";
+        assert!(read.starts_with(first), "{read:.80}");
+    }
+
     /// A share's folder or a drive's root is never the account's, even named as expected.
     #[test]
     fn a_share_or_a_drives_root_is_no_folder() {
