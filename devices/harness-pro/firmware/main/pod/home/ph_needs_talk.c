@@ -307,18 +307,12 @@ void ph_needs_tabs_list(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m
     drag(&l);
 }
 
-int ph_needs_agents_of(const pod_nav_t *nav, const pod_model_t *m, const pod_agent_t *out[], int max)
-{
-    const pod_frame_t *f = nav->depth ? &nav->stack[nav->depth - 1] : NULL;
-    return f && f->view == POD_V_AGENTS_LIST ? pod_nav_list(nav, m, out, max) : 0;
-}
-
 void ph_needs_agents_list(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uint32_t now_ms)
 {
     ht_scene_t *s = f->scene;
     s->background = C(BG);
     const pod_agent_t *list[POD_AGENTS_MAX];
-    const int n = ph_needs_agents_of(nav, m, list, POD_AGENTS_MAX);
+    const int n = pod_nav_list(nav, m, list, POD_AGENTS_MAX);
     const list_t l = agents_window(f, nav, m, n, now_ms);
     card(&l, 0, n, AROW);
     for (int i = 0; i < n; i++) {
@@ -339,8 +333,8 @@ void ph_needs_agents_list(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t 
     const pod_frame_t *top = nav->depth ? &nav->stack[nav->depth - 1] : NULL;
     if (top && top->tab == POD_TAB_APP) {
         const pod_app_style_t *style = pod_app_style(top->tab_id);
-        const char *title = pod_model_app_name(m, top->tab_id);
-        header(&l, true, title ? title : top->tab_id, style ? style->icon44 : NULL, NULL);
+        // Always named: pod_nav's sync pops an app's list once the apps frame no longer names the app.
+        header(&l, true, pod_model_app_name(m, top->tab_id), style ? style->icon44 : NULL, NULL);
     } else if (top && top->tab >= 0 && top->tab < m->tab_count) {
         unsigned c[2];
         ph_engine_tint(ph_tab_engine(m, &m->tabs[top->tab]), &c[0], &c[1]);
@@ -358,7 +352,7 @@ uint32_t ph_needs_list_next_ms(const pod_nav_t *nav, const pod_model_t *m, uint3
         for (int i = 0; i < recents_of(m) && !moves; i++) moves = m->talked[i].state == POD_TALKED_WORKING && shown(&l, HEAD + i * ROW, ROW);
     } else if (v == POD_V_AGENTS_LIST) {
         const pod_agent_t *list[POD_AGENTS_MAX];
-        const int n = ph_needs_agents_of(nav, m, list, POD_AGENTS_MAX);
+        const int n = pod_nav_list(nav, m, list, POD_AGENTS_MAX);
         const list_t l = agents_window(NULL, nav, m, n, now_ms);
         for (int i = 0; i < n && !moves; i++) moves = pod_model_eff(m, list[i]) == POD_WORKING && shown(&l, i * AROW, AROW);
     }

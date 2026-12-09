@@ -860,7 +860,7 @@ static void views_test_needs_talk(void)
     talk_at(POD_V_AGENTS_LIST, 0, "s0", 0);
     {
         const pod_agent_t *l[8];
-        CHECK(ph_needs_agents_of(&TN, &TM, l, 8) == 5 && !strcmp(l[0]->id, "a1") && !strcmp(l[4]->id, "far"));
+        CHECK(pod_nav_list(&TN, &TM, l, 8) == 5 && !strcmp(l[0]->id, "a1") && !strcmp(l[4]->id, "far"));
         CHECK(text_run("Leader") && text_run("Leader")->pro_font == &ph_bd_36 && text_on("Leader", 54) && hits_of(POD_A_BACK) == 1);
         static const char *const want[4] = {"asker|Needs you", "worker|Working", "doner|Done", "idler|Done"};
         for (int k = 0; k < 4; k++) {
@@ -887,12 +887,10 @@ static void views_test_needs_talk(void)
     talk_at(POD_V_AGENTS_LIST, POD_TAB_APP, "vscode", 0);
     {
         const pod_agent_t *l[8];
-        CHECK(ph_needs_agents_of(&TN, &TM, l, 8) == 1 && !strcmp(l[0]->id, "v1"));
+        CHECK(pod_nav_list(&TN, &TM, l, 8) == 1 && !strcmp(l[0]->id, "v1"));
         CHECK(text_run("VS Code") && text_run("VS Code")->pro_font == &ph_bd_36 && icons_in(44, 24, 84) == 1);
         CHECK(!strcmp(texts_in(106, 218), "coder|Working") && hit_id(POD_A_TALK_TO, "v1"));
     }
-    talk_at(POD_V_TALK_LIST, 0, NULL, 0);
-    { const pod_agent_t *l[8]; CHECK(ph_needs_agents_of(&TN, &TM, l, 8) == 0); }   // only an agents list has agents
 
     // recents_row_without_app_name: the app part, its " · " and its icon go when the apps frame does not name the app; with it named,
     // "Working · VS Code" with the 24 px icon before the name; a done or idle row says the app alone

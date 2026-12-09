@@ -243,14 +243,12 @@ void ph_needs_talk_list(pod_out_frame_t *, const pod_nav_t *, pod_model_t *, uin
 // POD_A_TAB_AGENTS hits, arg the tab, id its swarm id.
 void ph_needs_tabs_list(pod_out_frame_t *, const pod_nav_t *, pod_model_t *, uint32_t now_ms);
 // Agents (POD_V_AGENTS_LIST, the frame's tab a tab index, or POD_TAB_APP with the app id in tab_id): ‹, the tab's 44 px tile (12 px
-// corners) and name, or the app's 44 px icon and name; from y 106 its agents (ph_needs_agents_of), rows 112 tall: an 80 px pet at x 56,
-// the name at x 158 (cy 38 down the row), "Needs you", "Working" or "Done" (done and idle) on cy 80, the mic; POD_A_TALK_TO hits, arg
+// corners) and name, or the app's 44 px icon and name (the apps frame names it while its list shows: pod_nav's sync pops it otherwise);
+// from y 106 its agents (pod_nav_list: a tab's members in pane order, or the app's ring as pod_app_agents gives it), rows 112 tall: an
+// 80 px pet at x 56, the name at x 158 (cy 38 down the row), "Needs you", "Working" or "Done" (done and idle) on cy 80, the mic; POD_A_TALK_TO hits, arg
 // the row, id the agent. An offline member (D22b) keeps its place, its pet and name mixed 40 % over the card, with no second line, no
 // mic and no hit.
 void ph_needs_agents_list(pod_out_frame_t *, const pod_nav_t *, pod_model_t *, uint32_t now_ms);
-// The agents list's agents: pod_nav_list's for the top frame (a tab's members in pane order, or the app's ring as pod_app_agents gives
-// it) while it is an agents list, else 0.
-int ph_needs_agents_of(const pod_nav_t *, const pod_model_t *, const pod_agent_t *out[], int max);
 // Ms to the top list's next change: the 66 ms beat (POD_PH_ANIM_MS) while a row it shows works (its equaliser; Tabs' rows have none),
 // else 1000.
 uint32_t ph_needs_list_next_ms(const pod_nav_t *, const pod_model_t *, uint32_t now_ms);
