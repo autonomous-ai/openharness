@@ -342,7 +342,8 @@ void main() {
     );
     final size = _drawn(tester, ' · 18.4 MB');
     expect(size, isNotNull, reason: 'the size is drawn');
-    expect(size!.right, lessThanOrEqualTo(line.right));
+    // Within a pixel: glyph boxes land on fractional offsets.
+    expect(size!.right, lessThanOrEqualTo(line.right + 1));
     expect(tester.takeException(), isNull);
   });
 

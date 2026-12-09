@@ -614,15 +614,27 @@ class _MessageRow extends StatelessWidget {
                   ),
                   if (file != null) ...[
                     const SizedBox(height: 2),
-                    Text(
-                      // Isolated (FSI … PDI), a name of right-to-left
-                      // letters keeps the size's digits out of its run: else
-                      // `דוח · 18.4 MB` draws as `18.4 · דוח MB`.
-                      '⁨${file.name}⁩ · ${agentMessageFileSize(file)}',
+                    // The name and the size are two paragraphs: a long name
+                    // is cut, never the size, and a name of right-to-left
+                    // letters cannot pull the size's digits into its run
+                    // (`דוח · 18.4 MB` drawn as `18.4 · דוח MB`).
+                    Row(
                       key: const ValueKey('agent-message-file'),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: DesktopChrome.metadata(),
+                      children: [
+                        Flexible(
+                          child: Text(
+                            file.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: DesktopChrome.metadata(),
+                          ),
+                        ),
+                        Text(
+                          ' · ${agentMessageFileSize(file)}',
+                          maxLines: 1,
+                          style: DesktopChrome.metadata(),
+                        ),
+                      ],
                     ),
                   ],
                   if (state.reasons case final reasons?) ...[
