@@ -722,6 +722,16 @@ static int icons_in(int size, int y0, int y1)
     for (int i = 0; i < S.count; i++) n += S.runs[i].pro_kind == K_IMAGE && S.runs[i].w == size && S.runs[i].y >= y0 && S.runs[i].y < y1;
     return n;
 }
+// One image run at (x, y) whose pixels are this icon's, at its size.
+static bool image_at(int x, int y, const pod_app_icon_t *icon)
+{
+    int n = 0;
+    for (int i = 0; i < S.count; i++) {
+        const ht_run_t *r = &S.runs[i];
+        n += r->pro_kind == K_IMAGE && r->x == x && r->y == y && r->w == icon->size && r->pro_height == icon->size && r->bitmap.pixels == icon->rgb565;
+    }
+    return n == 1;
+}
 static int orange_dots(void)
 {
     int n = 0;
@@ -797,7 +807,9 @@ static void views_test_needs_talk(void)
         h = nth_hit(POD_A_TALK_APP, 0);
         CHECK(hits_of(POD_A_TALK_APP) == 1 && h->arg == 1 && !strcmp(h->id, "vscode") && h->y == 249 && h->h == 100);
         CHECK(text_run("Harness")->x == 138 && text_run("Harness")->pro_font == &ph_sb_32 && text_on("Harness", 199) && text_on("VS Code", 299));
-        CHECK(!pod_app_style("harness") && icons_in(60, 149, 349) == 1 && orange_dots() == 1);   // no Harness icon is baked (.github/assets/apps has none)
+        const pod_app_style_t *hs = pod_app_style("harness");   // Harness's own icon (D25), at the Inbox sizes only: no 72 px
+        CHECK(hs && hs->icon60 && !hs->icon72 && icons_in(60, 149, 349) == 2 && orange_dots() == 1);
+        CHECK(hs && hs->icon60 && image_at(32 + 24, 199 - 30, hs->icon60) && image_at(32 + 24, 299 - 30, pod_app_style("vscode")->icon60));
         CHECK(text_run("5") && text_run("5")->pro_font == &ph_rg_28 && text_run("5")->fg == ht_rgb(T_GREY) && text_run("1"));
         int chev = 0;
         for (int i = 0; i < S.count; i++) chev += S.runs[i].pro_kind == K_TEXT && !strcmp(S.runs[i].text, "\xe2\x80\xba") && S.runs[i].fg == ht_rgb(T_MIC);
@@ -810,7 +822,12 @@ static void views_test_needs_talk(void)
     {
         const pod_hit_t *b = nth_hit(POD_A_BACK, 0);
         CHECK(hits_of(POD_A_BACK) == 1 && b->x == 28 && b->y == 24 && b->w == 60 && b->h == 60 && aa_at(28, 24, 60, 60, 30, 0x2C2C2E) == 1);
-        CHECK(centred_text("Harness", &ph_bd_36, 0xFFFFFF) && text_on("Harness", 54) && icons_in(44, 24, 84) == 0);
+        CHECK(text_run("Harness") && text_run("Harness")->pro_font == &ph_bd_36 && text_run("Harness")->fg == ht_rgb(0xFFFFFF));
+        CHECK(text_on("Harness", 54) && icons_in(44, 24, 84) == 1);
+        // the icon, a 14 px gap and the title are centred together
+        const pod_app_style_t *hs = pod_app_style("harness");
+        const int ix = text_run("Harness")->x - 44 - 14;
+        CHECK(hs && hs->icon44 && image_at(ix, 54 - 22, hs->icon44) && abs(ix + (44 + 14 + ht_pro_width(&ph_bd_36, "Harness")) / 2 - 360) <= 2);
         CHECK(text_on("Tabs", 127) && text_run("Tabs")->pro_font == &ph_sb_22);
         CHECK(text_on("Leader", 152 + 50) && text_on("Payments", 252 + 50) && text_run("5") && text_run("2") && orange_dots() == 1);
         unsigned c1, c2;

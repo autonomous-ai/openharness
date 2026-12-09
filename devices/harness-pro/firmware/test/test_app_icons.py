@@ -24,6 +24,9 @@ WHITE = (255, 255, 255, 255)
 # Every size a view draws: the Pets cards (72, 44) and the Inbox mode's rows (60, 26, 24); pod_app_style_t has one
 # iconN field per size.
 SIZES = (72, 44, 60, 26, 24)
+# Harness's own icon is baked at the Inbox mode's sizes only (D25): the Talk list's 60, the Tabs title's 44, the 26 and
+# 24 of the Inbox rows; never at the Pets card's 72, so no Pets screen changes.
+INBOX_ONLY = {"harness": (44, 60, 26, 24)}
 STEP = (8, 4, 8)   # one RGB565 step per channel, in 8-bit units
 
 
@@ -43,13 +46,19 @@ def within_a_step_of_half(bottom: int, top: int) -> bool:
     return all(abs(b - h) <= s for b, h, s in zip(gen.decode565(bottom), half, STEP))
 
 
-def lookup(c_path: Path, inc: Path, present: list, absent: list) -> None:
-    """Compiles a small C program against c_path and runs it: each present id has both icons, each absent one is NULL."""
+def lookup(c_path: Path, inc: Path, present: list, absent: list, inbox_only: tuple = ()) -> None:
+    """Compiles a small C program against c_path and runs it: each present id has every icon, each inbox_only id every
+    size but 72 (that one NULL), each absent one is NULL."""
     lit = lambda i: "NULL" if i is None else '"%s"' % i
     checks = []
     for i in present:
         checks.append(f"    s = pod_app_style({lit(i)});\n    if (!s) return bad({lit(i)});")
         for n in SIZES:
+            checks.append(f"    if (!s->icon{n} || s->icon{n}->size != {n} || !s->icon{n}->rgb565 || !s->icon{n}->alpha)\n"
+                          f"        return bad({lit(i)});")
+    for i in inbox_only:
+        checks.append(f"    s = pod_app_style({lit(i)});\n    if (!s || s->icon72) return bad({lit(i)});")
+        for n in INBOX_ONLY[i]:
             checks.append(f"    if (!s->icon{n} || s->icon{n}->size != {n} || !s->icon{n}->rgb565 || !s->icon{n}->alpha)\n"
                           f"        return bad({lit(i)});")
     for i in absent:
@@ -143,6 +152,24 @@ class GeneratorTests(unittest.TestCase):
             lookup(out / "app_icons.c", out, present=["vscode", "terminal-app"],
                    absent=["claude", "rex", "nope", "", "harness", "terminal", None])
 
+    def test_harness_is_baked_at_the_inbox_sizes_only(self):
+        with tempfile.TemporaryDirectory() as d:
+            src, out = Path(d) / "src", Path(d) / "out"
+            src.mkdir()
+            out.mkdir()
+            art([((0x1F, 0x9C, 0xF0, 255), 0.30)]).save(src / "vscode.png")
+            art([((0xFF, 0x9F, 0x1C, 255), 0.30)], size=256).save(src / "harness.png")
+            c, h = gen.render(src)
+            (out / "app_icons.c").write_text(c)
+            (out / "app_icons.h").write_text(h)
+            self.assertNotIn("a_harness_72", c)
+            for n in INBOX_ONLY["harness"]:
+                self.assertIn(f"a_harness_{n}_px[{n * n}]", c)
+            lookup(out / "app_icons.c", out, present=["vscode"], absent=["claude", "terminal", None],
+                   inbox_only=("harness",))
+            # The Max's set has no Harness icon: it stays as it was (D13).
+            self.assertNotIn("harness", gen.render(src, max_=True)[0])
+
     def test_check_mode(self):
         with tempfile.TemporaryDirectory() as d:
             src, out, empty = Path(d) / "src", Path(d) / "out", Path(d) / "empty"
@@ -190,15 +217,20 @@ class CommittedTests(unittest.TestCase):
             self.assertIn(norm(decl), norm(self.h))
 
     def test_rows_match_art_and_readme(self):
-        for app in gen.APPS:
+        for app in set(gen.APPS) - set(INBOX_ONLY):
             cid = app.replace("-", "_")
             baked = (app in self.rows and f"a_{cid}_72_px[5184]" in self.c and f"a_{cid}_44_px[1936]" in self.c)
             self.assertEqual(app in self.art, baked, app)
         # Each PNG has one source row and every other app is left out: no row outlives its art, no app is in both.
         self.assertEqual(sorted(self.readme_rows), self.art)
         self.assertEqual(sorted(self.left_out), sorted(set(gen.APPS) - set(self.art)))
-        for app in ("harness", "terminal"):
-            self.assertNotIn(app, self.rows)
+        self.assertNotIn("terminal", self.rows)
+        for app, sizes in INBOX_ONLY.items():
+            self.assertIn(app, self.art)
+            self.assertNotIn(app, self.rows)   # it has no card and no 72 px icon
+            self.assertNotIn(f"a_{app}_72", self.c)
+            for n in sizes:
+                self.assertIn(f"a_{app}_{n}_px[{n * n}]", self.c, (app, n))
 
     def test_art_is_clean(self):
         # Square RGBA, 512 px or the vendor's largest down to 128, and no ancillary PNG chunk (ICC profile, text, EXIF,
@@ -225,7 +257,7 @@ class CommittedTests(unittest.TestCase):
 
     def test_alpha_not_empty(self):
         arrays = re.findall(r"static const uint8_t (a_\w+_a)\[\d+\] = \{([^}]*)\};", self.c)
-        self.assertEqual(len(arrays), len(self.rows) * len(gen.SIZES))
+        self.assertEqual(len(arrays), len(self.rows) * len(gen.SIZES) + sum(map(len, INBOX_ONLY.values())))
         for name, values in arrays:
             self.assertTrue(any(int(v) >= 128 for v in values.split(",")), name)
 
@@ -261,7 +293,10 @@ class CommittedTests(unittest.TestCase):
     def test_lookup(self):
         self.assertIn("vscode", self.rows)
         lookup(gen.DEST / "app_icons.c", gen.DEST, present=list(self.rows),
-               absent=["nope", "", None, "harness", "terminal"] + self.left_out)
+               absent=["nope", "", None, "terminal"] + self.left_out, inbox_only=tuple(INBOX_ONLY))
+
+    def test_max_has_no_harness_icon(self):
+        self.assertNotIn('"harness"', (gen.MAX_DEST / "max_app_icons.c").read_text())
 
 
 if __name__ == "__main__":
