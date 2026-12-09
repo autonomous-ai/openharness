@@ -894,6 +894,10 @@ static void notice_checks(const char *dir) {
         ui_notify_task_done("off-tab","Other pane","Another Mac",recaps[i]);
         assert(s.notice_count==1 && !strcmp(s.notice[0].summary,s.agents[0].preview) && !desktop_opens && !starts);
     }
+    // A turn's end with no recap is still filed, with no words; the face draws none for it.
+    reset(); ui_notify_task_done("a","No saved recap","M2",NULL); scene_take();
+    assert(s.notice_count==1 && !strcmp(s.notice[0].agent_id,"a") && !strcmp(s.notice[0].name,"No saved recap"));
+    assert(!s.notice[0].summary[0] && !result_visible() && !desktop_opens && !starts);
     reset();
 }
 static uint32_t soak_random(uint32_t *state) {
@@ -906,7 +910,7 @@ static void pane_notification_soak(void) {
     // Everything uses local production handlers; no desktop or audio I/O.
     reset(); s.memory_serial=UINT32_MAX-100;
     uint32_t seed=0x48a6197u; fake_ms=UINT32_MAX-300000;
-    unsigned operations[10]={0},rasters=0;
+    unsigned operations[11]={0},needs_ops[4]={0},needs_shown=0,pulsing=0,known_full=0,rasters=0;
     static uint16_t pixels[HT_WIDTH*HT_HEIGHT];
     for(unsigned step=0;step<200000;step++) {
         uint32_t r=soak_random(&seed);
@@ -915,7 +919,7 @@ static void pane_notification_soak(void) {
         snprintf(name,sizeof name,"Pane %u / turn %u",(r>>8)%256,step);
         snprintf(result,sizeof result,"Turn %u is complete. The parser handles the next result after a notification has been opened.",step);
         fake_ms+=17;
-        unsigned op=r%10; operations[op]++;
+        unsigned op=r%11; operations[op]++;
         switch(op) {
         case 0: ui_project_set_name(id,name); break;
         case 1: ui_project_remove(id); break;
@@ -939,7 +943,31 @@ static void pane_notification_soak(void) {
             if(r&256) view(HOME);
             else ui_project_clear_all();
             break;
+        case 10: {
+            // The Needs you rows (#4940): a frame of up to 8 from 64 ids (more than the dial remembers), some past the
+            // ones sent; the cable gone; the pill's door; back from the screen.
+            unsigned what=(r>>16)&3; needs_ops[what]++;
+            if(what==0) {
+                ht_need_t rows[HT_NEEDS_MAX]={0};
+                int count=(int)((r>>18)%(HT_NEEDS_MAX+1)), total=count+(int)((r>>22)%4);
+                for(int i=0;i<count;i++) {
+                    rows[i].kind=HT_NEED_CARD; rows[i].act=HT_NEED_VOICE; rows[i].ring=(r>>(24+i))&1;
+                    snprintf(rows[i].id,sizeof rows[i].id,"0000n%03u",((r>>8)+(unsigned)i*7)%64);
+                    snprintf(rows[i].agent,sizeof rows[i].agent,"soak-%03u",((r>>8)+(unsigned)i)%256);
+                    COPY(rows[i].text,"Which database should the retry queue use?");
+                }
+                ui_needs_replace(rows,count,total);
+            } else if(what==1) ui_needs_forget();
+            else if(what==2) { notice_open(); needs_shown+=s.view==NEEDS; }
+            else if(s.view==NEEDS) needs_back();
+            break;
         }
+        }
+        // The ring's memory and window stay bounded. No row here is `once`, so the count falls only by an update or the
+        // cable going, and either ends the window when nothing is left waiting.
+        assert(s.needs_known.count<=HT_NEEDS_KNOWN && s.needs_pulse.left<=HT_NEEDS_PULSE_MS);
+        assert(ht_needs_bell(&needs) || !s.needs_pulse.left);
+        pulsing+=s.needs_pulse.left!=0; known_full+=s.needs_known.count==HT_NEEDS_KNOWN;
         assert(s.count>=0 && s.count<=MAX_PROJECTS);
         assert(s.active>=-1 && s.active<s.count);
         assert(s.notice_count>=0 && s.notice_count<=NOTICES);
@@ -965,8 +993,10 @@ static void pane_notification_soak(void) {
         }
         assert(!starts && !question_sends); // notice activity cannot start a mic/answer
     }
-    for(unsigned i=0;i<10;i++) assert(operations[i]>10000);
-    printf("Pane/notice soak: 200000 mixed updates, 256 identities, %u full rasters, cache/time wraps; bounds/identity/modal invariants PASS\n",rasters);
+    for(unsigned i=0;i<11;i++) assert(operations[i]>10000);
+    for(unsigned i=0;i<4;i++) assert(needs_ops[i]>2000);
+    assert(needs_shown>1000 && pulsing>10000 && known_full>10000);   // the bounds above were reached, not idle
+    printf("Pane/notice soak: 200000 mixed updates, 256 identities, %u Needs you screens, %u full rasters, cache/time wraps; bounds/identity invariants, the ring's memory and window PASS\n",needs_shown,rasters);
     reset();
 }
 static void pane_memory_checks(const char *dir) {
@@ -1446,7 +1476,7 @@ static void needs_door_checks(void) {
     }
     reset(); ui_notif_replace(news,2); ui_needs_replace(rows,2,2); notice_open(); unsigned drawn=changes;
     ui_needs_forget(); scene_take();
-    assert(s.view==HOME && !needs.count && changes!=drawn && !ht_needs_bell(&needs) && !pill_count());
+    assert(s.view==HOME && !needs.count && changes!=drawn && !ht_needs_bell(&needs)); pill_none();
     reset(); ui_needs_replace(rows,2,2); view(SETTINGS); ui_needs_replace(NULL,0,0); drawn=changes; ui_needs_forget();
     assert(s.view==SETTINGS && changes!=drawn);
     // Clarify's answer reaches the send it names, and no other.
@@ -1946,7 +1976,7 @@ static void notification_read_checks(const char *dir) {
         {.agent_id="b",.name="Release",.summary="May I publish this release?",.question=true}};
     reset(); ui_notif_replace(rows,2); scene_take();
     // Two unread, and the face counts neither: only Needs you rows have a pill (#4940).
-    assert(notice_unread(NULL)==2 && notice_unread("a")==1 && !pill_count());
+    assert(notice_unread(NULL)==2 && notice_unread("a")==1); pill_none();
     // Both seen on the desktop: the news goes, the question stays and is read.
     ui_notif_seen("a"); ui_notif_seen("b"); scene_take();
     assert(!notice_unread(NULL) && s.notice_count==1 && s.notice[0].question);
@@ -3059,7 +3089,7 @@ static void doors_closed_checks(void) {
     }
     // Review Focus 1: the row goes under a finger already on the pill; the lift opens nothing.
     reset(); ui_notif_replace(news,2); pill_rows(1); scene_take(); assert(pill_says("1"));
-    habitat_touch(true,233,410,1000); ui_needs_forget(); scene_take(); assert(!pill_count());
+    habitat_touch(true,233,410,1000); ui_needs_forget(); scene_take(); pill_none();
     habitat_touch(false,233,410,1075); scene_take();
     assert(s.view==HOME && !starts && !recording && !desktop_opens && s.notice_count==2);
     reset();
@@ -4096,7 +4126,7 @@ static void needs_once_checks(void) {
         needs_at(HOME); s.active=own; ui_notif_replace(news,2); needs_rows_once("b","b",10000);
         scene_take(); assert(bell()==1 && pill_says("1"));
         notice_open(); scene_take(); assert(needs_page_is("b")); needs_touch(11000,233,32);
-        assert(s.view==HOME && !bell() && !pill_count());
+        assert(s.view==HOME && !bell()); pill_none();
     }
     // Seen is of its id: kept by every list that has it, in whatever order. A new row counts; so does every row after a replug.
     once_up("A","a",false); view(HOME);
@@ -4935,7 +4965,7 @@ int main(int argc, char **argv) {
     fake_ms=30010; surface_tick(fake_ms); scene_take(); portrait(dir,"notification-glance-right");
     assert(character.motion.reaction.pose.look==2);
     fake_ms=30170; surface_tick(fake_ms); scene_take(); portrait(dir,"mail-lift");
-    assert(!pill_count());   // news has no pill (#4940)
+    pill_none();   // news has no pill, no ring and no target (#4940)
     fake_ms=30400; surface_tick(fake_ms); scene_take(); portrait(dir,"notification-glance-left");
     assert(character.motion.reaction.pose.look==-2);
     surface_tick(30860); assert(character.motion.reaction.pose.blink);
@@ -5558,8 +5588,8 @@ int main(int argc, char **argv) {
     {
         cable_notif_t asked={.agent_id="a",.name="Research",.question=true,.summary="Which colour do you like?"};
         ui_notif_replace(&asked,1); scene_take();
-        assert(s.view==HOME && s.active==0 && !action_enabled(A_INBOX) && !pill_count());
-        s.active=1; scene_take(); assert(!action_enabled(A_INBOX) && !pill_count());
+        assert(s.view==HOME && s.active==0); pill_none();
+        s.active=1; scene_take(); pill_none();
         ht_need_t row=need("0000000a","a","Which colour do you like?",false);
         ui_needs_replace(&row,1,1);
         for (int k=0;k<2;k++) { s.active=k; scene_take(); assert(action_enabled(A_INBOX) && pill_says("1")); }
