@@ -630,8 +630,40 @@ static void pet_test_black_twin(void)
             draw_both(&x, &y, "codex", POD_SCENE_LISTEN, t, zi ? 16u : 8u); CHECK(same_runs(&x, &y));
             draw_both(&x, &y, "codex", POD_SCENE_RELAX, t, zi ? 16u : 8u); CHECK(same_runs(&x, &y));
             for (unsigned e = 0; e < 3; e++)
-                for (unsigned k = 0; k < NSCENES; k++) { draw_both(&x, &y, others[e], scenes[k], t, zi ? 16u : 8u); CHECK(same_runs(&x, &y)); }   // Claude's waves too (#4941)
+                for (unsigned k = 0; k < NSCENES; k++) {
+                    if (scenes[k] == POD_SCENE_LISTEN) continue;   // the waves' colour differs (pet_test_black_waves)
+                    draw_both(&x, &y, others[e], scenes[k], t, zi ? 16u : 8u); CHECK(same_runs(&x, &y));
+                }
         }
+}
+// On the black screens the listening waves fade toward black (#4941), on the white glass still toward white: a wave's arc is darker than the
+// scene's wave colour through pod_pet_draw_black and lighter through pod_pet_draw. Every other run is the same.
+static void pet_test_black_waves(void)
+{
+    static const char *const waving[] = {"claude", "muse", "fo"};
+    static ht_scene_t x, y;
+    for (unsigned e = 0; e < 3; e++) {
+        const uint8_t *rgb = pod_pet_for(waving[e])->listening_scene->waves->rgb;
+        const int base = luma(ht_rgb((uint32_t)rgb[0] << 16 | (uint32_t)rgb[1] << 8 | rgb[2]));
+        unsigned waves = 0;
+        for (unsigned zi = 0; zi < 2; zi++)
+            for (uint32_t t = 0; t <= 5000; t += 37) {
+                draw_both(&x, &y, waving[e], POD_SCENE_LISTEN, t, zi ? 16u : 8u);
+                CHECK(x.count == y.count && x.count > 0);
+                for (int i = 0; i < x.count; i++) {
+                    ht_run_t a, b;
+                    memcpy(&a, &x.runs[i], sizeof a); memcpy(&b, &y.runs[i], sizeof b);
+                    if (a.pro_kind == POD_ARC && b.pro_kind == POD_ARC && a.fg != b.fg) {
+                        CHECK(luma(b.fg) <= base && base <= luma(a.fg));
+                        waves++;
+                        a.fg = b.fg = 0;
+                    }
+                    CHECK(!memcmp(&a, &b, sizeof a));
+                }
+            }
+        printf("%s listen: %u wave arcs fade toward black on black\n", waving[e], waves);
+        CHECK(waves > 0);
+    }
 }
 // The twin moves nothing: the same runs in the same places (the "?" bubble sits where it did), only the frame differs, and its extent is the warm scene's.
 static void pet_test_black_layout_same(void)
@@ -700,6 +732,7 @@ static void pet_test_black_rim_gone(void)
 int main(void)
 {
     pet_test_black_twin();
+    pet_test_black_waves();
     pet_test_black_layout_same();
     pet_test_flat_black_ground();
     pet_test_black_rim_gone();
