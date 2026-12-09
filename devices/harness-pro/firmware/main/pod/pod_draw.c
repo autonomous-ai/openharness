@@ -39,11 +39,28 @@ static const uint8_t *cell_row(const uint8_t *cells, const uint16_t *row_at, int
     }
     return buf;
 }
+// Row `sy` of a frame as it is drawn: its cells' row with the edge patch's runs written over it (#4912; the runs hold
+// only non-zero indices, so a run is a copy). A frame without a patch is cell_row. Called once per row a raster
+// unpacks, never per pixel.
+static const uint8_t *frame_row(const ht_cell_frame_t *f, int sy, uint8_t *buf)
+{
+    const uint8_t *row = cell_row(f->cells, f->row_at, f->cols, sy, buf);
+    if (!f->patch) return row;
+    if (row != buf) memcpy(buf, row, (size_t)f->cols);   // a plain grid's own row: patched in buf, never in the grid
+    const uint8_t *p = f->patch + f->patch_at[sy];
+    for (int x = 0; x < f->cols;) {
+        int skip = *p++, n = *p++;
+        x += skip;
+        memcpy(buf + x, p, (size_t)n);
+        p += n; x += n;
+    }
+    return buf;
+}
 uint8_t ht_cell_at(const ht_cell_frame_t *f, int col, int row)
 {
     uint8_t buf[HT_CELL_COLS_MAX];
     if (!f || f->cols > HT_CELL_COLS_MAX || col < 0 || row < 0 || col >= f->cols || row >= f->rows) return 0;
-    return cell_row(f->cells, f->row_at, f->cols, row, buf)[col];
+    return frame_row(f, row, buf)[col];
 }
 bool pod_cell(ht_scene_t *s, int x, int y, const ht_cell_frame_t *f, unsigned zoom8)
 {
@@ -76,7 +93,7 @@ static const uint8_t *cache_row(const ht_cell_frame_t *f, row_cache_t *rc, int r
     for (int i = 0; i < 8; i++) if (rc->row[i] == row) return rc->buf[i];
     unsigned slot = rc->next++ & 7;
     rc->row[slot] = row;
-    const uint8_t *p = cell_row(f->cells, f->row_at, f->cols, row, rc->buf[slot]);
+    const uint8_t *p = frame_row(f, row, rc->buf[slot]);
     if (p != rc->buf[slot]) memcpy(rc->buf[slot], p, (size_t)f->cols);   // a plain grid's own row: copied so the slot is valid
     return rc->buf[slot];
 }
@@ -285,12 +302,12 @@ static void cell_raster_core(const ht_run_t *r, ht_rect_t clip, uint16_t *out)
 // A frame drawn below 1x goes through the general resampler (13 to 19 ns a pixel, ten times an exact zoom) and a still one (the Notices faces, the
 // recap's small pet) is resampled again every frame. When the caller knows what is under the frame is one colour (pod_cell_flat), the first raster
 // resamples it once onto that colour into the arena and every later one is a row copy. The result is the very pixels the resampler writes onto
-// that ground: the golden screens do not change. Keyed by the frame's identity (its pointers and shape), zoom and ground, so another engine, another
+// that ground: the golden screens do not change. Keyed by the frame's identity (its pointers, its patch and shape), zoom and ground, so another engine, another
 // frame or another ground is another entry. When the table or the arena is full it starts over; a raster looks its entry up (and bakes it) when it
 // runs, so nothing holds an entry across rasters. Render task only.
 // 360 K pixels (720 KB of PSRAM): every frame the Notices faces and the recap's RELAX and REST scenes can show for all four pets at once come to 353 K.
 enum { BAKE_SLOTS = 64, BAKE_ARENA_PX = 360 * 1024 };
-typedef struct { const ht_cell_frame_t *f; const uint8_t *cells; const uint16_t *palette; uint16_t ground, w, h, cols, rows; uint8_t z, s16; uint32_t off; } bake_t;
+typedef struct { const ht_cell_frame_t *f; const uint8_t *cells, *patch; const uint16_t *palette; uint16_t ground, w, h, cols, rows; uint8_t z, s16; uint32_t off; } bake_t;
 static bake_t s_bake[BAKE_SLOTS];
 static unsigned s_nbake;
 static uint32_t s_arena_used;
@@ -316,7 +333,7 @@ static const bake_t *bake_of(const ht_run_t *r)
     const ht_cell_frame_t *f = r->bitmap.asset;
     for (unsigned i = 0; i < s_nbake; i++) {
         const bake_t *b = &s_bake[i];
-        if (b->f == f && b->cells == f->cells && b->palette == f->palette && b->z == r->radius && b->s16 == r->text[1] && b->ground == r->fg &&
+        if (b->f == f && b->cells == f->cells && b->patch == f->patch && b->palette == f->palette && b->z == r->radius && b->s16 == r->text[1] && b->ground == r->fg &&
             b->cols == f->cols && b->rows == f->rows && b->w == r->w && b->h == r->pro_height) return b;
     }
     size_t px = (size_t)r->w * (size_t)r->pro_height;
@@ -331,7 +348,7 @@ static const bake_t *bake_of(const ht_run_t *r)
     for (size_t i = 0; i < px; i++) dst[i] = r->fg;
     cell_raster_core(&plain, (ht_rect_t){0, 0, r->w, r->pro_height}, dst);
     bake_t *b = &s_bake[s_nbake++];
-    *b = (bake_t){f, f->cells, f->palette, r->fg, (uint16_t)r->w, (uint16_t)r->pro_height, f->cols, f->rows, r->radius, r->text[1], s_arena_used};
+    *b = (bake_t){f, f->cells, f->patch, f->palette, r->fg, (uint16_t)r->w, (uint16_t)r->pro_height, f->cols, f->rows, r->radius, r->text[1], s_arena_used};
     s_arena_used += (uint32_t)px;
     s_bakes_made++;
     return b;
