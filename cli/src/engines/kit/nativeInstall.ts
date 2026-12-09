@@ -10,7 +10,7 @@ import { errorKind } from '../../lib/log.js'
 import { managedNodePath } from '../../lib/nodeRuntime.js'
 import { secureStateDirectory } from '../../lib/secureState.js'
 import type { AgentEngine } from '../types.js'
-import { listingHeldSync } from './identityScan.js'
+import { listingHeldSync, mtimeMsUp } from './identityScan.js'
 import { LAUNCH_LOCATION_VARIABLES } from './nativeLocations.js'
 import { NativeEvidenceBudget } from './nativeEvidence.js'
 import { NativeFiles } from './nativeFiles.js'
@@ -291,7 +291,7 @@ export function createNativeInstallations({ directory, node = managedNodePath, d
       // folder times can hold still while a record is added (#4924). There the history is listed again and compared
       // with the names this examination used; a history older than the window is proven by its stamp.
       const historyCurrent = () => historyOwner() && directoryStamp(directory) === stamp
-        && listingHeldSync(directory, entries, Number(history.mtimeMs), stampedAt)
+        && listingHeldSync(directory, entries, mtimeMsUp(history), stampedAt)
       if (!current() || !historyCurrent()) return hold('Waiting to confirm current installation ownership.')
       // A helper may have linked its result just before its final directory sync failed.
       if (lastResult) await confirm(lastResult.file, lastResult.record, historyCurrent)
