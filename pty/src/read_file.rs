@@ -116,23 +116,31 @@ pub fn temp_folder<'a>(entries: &[&'a str]) -> Option<&'a str> {
     value("TEMP").or_else(|| value("TMP"))
 }
 
-/// Whether `path` is inside `folder`, both named in full: the folder (its trailing separators
-/// dropped) and a separator begin the path, and a name follows. Windows names have no case for
-/// A-Z, so those are folded, and nothing else: a wider folding (Unicode's takes the Kelvin sign
-/// for `k`, which NTFS keeps apart) would take a folder beside the temporary one for it. A folder
-/// with no name holds nothing.
+/// Whether `path` is inside `folder`, both final paths as Windows names them: the folder (its
+/// trailing separators dropped) and a separator begin the path, and a name follows. Final paths
+/// name things as the disk keeps them, so they are compared as they are: in a folder whose names
+/// have case, `temp` beside `Temp` is another folder. A folder with no name holds nothing.
 pub fn inside(folder: &str, path: &str) -> bool {
+    begins(folder, path, |a, b| a == b)
+}
+
+/// [inside] for paths as typed, before anything is opened. Typed names may differ in case from
+/// the folder's for A-Z, so those are folded, and nothing else: a wider folding (Unicode's takes
+/// the Kelvin sign for `k`, which NTFS keeps apart) would take a folder beside the temporary one
+/// for it.
+pub fn typed_inside(folder: &str, path: &str) -> bool {
+    begins(folder, path, <[u8]>::eq_ignore_ascii_case)
+}
+
+/// Whether `folder`, its trailing separators dropped and not empty, begins `path` as [same]
+/// compares them, with a separator and a name after it.
+fn begins(folder: &str, path: &str, same: impl Fn(&[u8], &[u8]) -> bool) -> bool {
     let folder = folder.trim_end_matches('\\').as_bytes();
     let path = path.as_bytes();
     !folder.is_empty()
         && path.len() > folder.len() + 1
-        && path[..folder.len()].eq_ignore_ascii_case(folder)
+        && same(&path[..folder.len()], folder)
         && path[folder.len()] == b'\\'
-}
-
-/// [inside] for paths as typed, A-Z folded.
-pub fn typed_inside(_folder: &str, _path: &str) -> bool {
-    unimplemented!()
 }
 
 #[cfg(windows)]
@@ -161,7 +169,7 @@ mod windows {
     };
     use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
-    use super::{Answer, Why, inside, namespaced, temp_folder, windows_absolute};
+    use super::{Answer, Why, inside, namespaced, temp_folder, typed_inside, windows_absolute};
     use crate::open_files::{MAX_PATH_UNITS, dos_path};
 
     /// The account's temporary folder: as its `TEMP` gives it, made whole, and as Windows names it.
@@ -172,13 +180,13 @@ mod windows {
 
     impl Folder {
         /// Whether [full], a path made whole, may name a file in the folder: it is in no device or
-        /// raw namespace, and it begins with the folder as `TEMP` gives it or as Windows names it,
-        /// as typed or with those names in their long form. A check before the open only, so a
-        /// path outside is never opened; the opened file's own final path decides.
+        /// raw namespace, and it begins with the folder as `TEMP` gives it or as Windows names it
+        /// ([typed_inside]), as typed or with those names in their long form. A check before the
+        /// open only, so a path outside is never opened; the opened file's own final path decides.
         fn may_hold(&self, full: &str) -> bool {
             let holds = |folder: &str| {
-                inside(folder, full)
-                    || long_head(folder, full).is_some_and(|long| inside(folder, &long))
+                typed_inside(folder, full)
+                    || long_head(folder, full).is_some_and(|long| typed_inside(folder, &long))
             };
             !namespaced(full) && (holds(&self.typed) || holds(&self.named))
         }
