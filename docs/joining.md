@@ -651,17 +651,19 @@ builder or teammate does not see it. Only a builder's phase-line pings go `--fyi
   or its watch ended. A name Harness refuses is named on stderr while the others are still watched; when no watch
   started, the watcher exits 1. Before each start, read each one with `harness show <name>`: a change it shows now is
   handled first, since the watcher reports only later ones. Then:
-  - **Needs the person or held:** Harness has already rung the person. A dialog whose action stays inside the item: the
-    leader answers it with `harness keys <name> <key>...` (a digit for an option, Up, Down, Left, Right, Tab, Enter,
-    Esc; at most 16 keys and one digit a call; never `C-c`, which can end a command the builder runs). `harness keys`
-    reaches only panes on the leader's own account's computers: a teammate on another account's computer (a shared tab)
-    is the user's to answer, told in one line as below. One whose action does not (production, secrets, real accounts,
-    the user's own apps or services, deleting outside the worktree, pushing to the base, a release or deploy), one the
-    leader is not sure stays inside the item, and a question popup (a product choice): the leader does not answer it,
-    and tells the user in one line: the teammate, what it waits on, and why it is theirs. After a permission dialog,
-    answered or not, the leader tells the user once per teammate that it runs with permissions that ask, with the flag
-    it should have (Requires). A sign-in that needs a password or code stays with the person: tell the user in one line.
-    No 5-minute job. A dialog already told still showing at the restart is not told again.
+  - **Needs the person or held:** Harness has already rung the person; the leader unsticks the teammate itself, at once,
+    and does not wait for the user. It reads the dialog with `harness show <name>` and answers it with
+    `harness keys <name> <key>...` (a digit for an option, Up, Down, Left, Right, Tab, Enter, Esc; at most 16 keys and
+    one digit a call; never `C-c`, which can end a command the builder runs). Not sure what an action touches: read its
+    command and paths, then decide; never hand a dialog to the user only for being unsure. The builder's temporary
+    folders (`/tmp`, its scratchpad, the system temp folder) are inside the item. A question popup (a product choice):
+    pick the builder's recommendation, then tell the user in one line. Only these go to the user, unanswered, in one
+    line (the teammate, what it waits on, and why it is theirs): an action on production, secrets, real accounts or the
+    user's own apps or services, deleting outside the item's worktree and those temporary folders, pushing to the base,
+    a release or deploy; a sign-in that needs a password or code; a locked screen or a sleeping computer; a teammate on
+    another account's computer, which `harness keys` does not reach. After a permission dialog, the leader tells the
+    user once per teammate that it runs with permissions that ask, with the flag it should have (Requires). No 5-minute
+    job. A dialog already told still showing at the restart is not told again.
   - **A usage limit** (its words give the reset time): a one-shot CronCreate job just after it: "Team leader: send
     <name> continue."; it sends `continue` with `harness send`.
   - **Stopped, failed, or the watch ended:** read it with `harness show`; a teammate whose agent ended goes to the user,
@@ -672,9 +674,11 @@ builder or teammate does not see it. Only a builder's phase-line pings go `--fyi
 - **A held message** (a ping to a builder that failed with "something opened over it first; press Enter in its
   pane"): read it with `harness show <builder>` first. No dialog shows: `harness keys <builder> Enter`. A dialog
   shows: the watcher's dialog rules apply.
-- **A silent builder**: nothing posted for 45 minutes, not waiting on an answer, and `harness show` shows it neither
-  working nor running background commands: one comment asking where it stands, with its ping; no answer by the next
-  board run: `harness show` again, then tell the user.
+- **A silent builder**: nothing posted for 45 minutes and not waiting on an answer. Read it with `harness show` first
+  and unstick what it shows: a dialog, by the watcher's rules; idle with its item unfinished, a plain ping to go on from
+  its last phase line; a background command past its usual time, a ping asking what it waits on. Nothing shows: one
+  comment asking where it stands, with its ping. No answer by the next board run: `harness show` again, then tell the
+  user.
 - **A builder that checks in with no item** while the board shows it busy (it lost its conversation and had no state
   file): ping it its item comment's link again, with a comment of the decisions so far and the branch to reuse.
 - **The backlog:** the tab's open issues labelled `approved` with no `builder:` label
