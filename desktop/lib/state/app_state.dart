@@ -1724,7 +1724,7 @@ class AppNotifier extends ChangeNotifier {
     if (entry is! ClosedAgent) return false;
     final target = swarms.where((s) => s.id == entry.swarmId).firstOrNull;
     return target == null ||
-        target.panes.length < maxPanes ||
+        harnessRoom(target) > 0 ||
         target.panes.any(
           (p) => p.machineId == entry.machineId && p.agentId == entry.agentId,
         );
@@ -1743,7 +1743,10 @@ class AppNotifier extends ChangeNotifier {
         if (!present.contains((pane.machineId, pane.agentId)))
           (pane.machineId, pane.agentId),
     };
-    return target.panes.length + missing.length <= maxPanes;
+    // Every view must fit, its harnesses within what the desk keeps too: a
+    // partial reopen would leave the rest with no way back.
+    return target.panes.length + missing.length <= maxPanes &&
+        missing.where((pane) => pane.$2 != null).length <= harnessRoom(target);
   }
 
   void _rememberClosed(ClosedWork entry) {
@@ -2003,9 +2006,7 @@ class AppNotifier extends ChangeNotifier {
       // shared tab is listed under People. Counted as [assignAgentToPane]
       // counts, so placement asks only for what it takes, and never sets an
       // error nobody asked for (final review of 1c, M1).
-      final full =
-          target != null &&
-          (deskTabFull(target) || target.panes.length >= maxPanes);
+      final full = target != null && harnessRoom(target) == 0;
       if (!known || target == null || full) {
         // Not placed, so not seen: tried again at the next inventory change
         // (or roster read), once the grant has reached this window or a pane
@@ -2058,14 +2059,36 @@ class AppNotifier extends ChangeNotifier {
     }
   }
 
-  /// Whether a shared desk tab holds all the harnesses the desk keeps a tab
-  /// ([deskMaxPanes]). The desk counts harness
-  /// panes only (a viewer or an empty tile is not on it), so placement, a
-  /// person's add and a move all count the same way (final review of 1c, M1).
-  /// An unshared tab is held to [maxPanes] alone, as before.
+  /// Whether the desk keeps [swarm]'s harnesses: a shared tab, or any tab the
+  /// desk tracks while this window has joined it. The desk drops a
+  /// `pane.add` past [deskMaxPanes] without a word, so such a tab is held to
+  /// that here. Signed out, a tab is held to [maxPanes] alone.
+  bool _deskHolds(Swarm swarm) =>
+      sharedTabs.isShared(swarm.id) || (_desk.enabled && _deskTracks(swarm));
+
+  /// Whether a tab the desk keeps holds all the harnesses the desk keeps a
+  /// tab ([deskMaxPanes]). The desk counts harness panes only (a viewer or an
+  /// empty tile is not on it), so placement, a person's add and a move all
+  /// count the same way (final review of 1c, M1).
   bool deskTabFull(Swarm swarm) =>
-      sharedTabs.isShared(swarm.id) &&
+      _deskHolds(swarm) &&
       swarm.panes.where((p) => p.agentId != null).length >= deskMaxPanes;
+
+  /// How many more harnesses [tab] takes: its tiles up to [maxPanes] and,
+  /// where the desk keeps it, its harnesses up to [deskMaxPanes]. A new tab
+  /// ([tab] null) takes [deskMaxPanes] while the desk is joined. Every path
+  /// that places a harness asks this, so none places one the desk would drop.
+  int harnessRoom(Swarm? tab) {
+    if (tab == null) return _desk.enabled ? deskMaxPanes : maxPanes;
+    final tiles = maxPanes - tab.panes.length;
+    final room = _deskHolds(tab)
+        ? min(
+            tiles,
+            deskMaxPanes - tab.panes.where((p) => p.agentId != null).length,
+          )
+        : tiles;
+    return room < 0 ? 0 : room;
+  }
 
   static bool _sameSeen(
     Map<String, Set<String>> a,
@@ -4019,7 +4042,7 @@ class AppNotifier extends ChangeNotifier {
   }
 
   PaneSplitRequest? preparePaneSplit(PaneResizeAxis axis, {int? paneId}) {
-    if (zoomedPaneId != null || panes.length >= maxPanes) return null;
+    if (zoomedPaneId != null || harnessRoom(activeSwarm) == 0) return null;
     final targetId = paneId ?? focusedPaneId;
     final before = activeSwarm.arranged;
     final minimum = activeSwarm.arrangedMinimum;
@@ -14054,7 +14077,7 @@ class AppNotifier extends ChangeNotifier {
     if (revealAgentView(machineId, agentId)) return;
     if (activeSwarm.isUtility ||
         activeSwarm.isOrchestrator ||
-        activeSwarm.panes.length >= maxPanes) {
+        harnessRoom(activeSwarm) == 0) {
       newSwarm();
     }
     await addAgentToSwarm(machineId, agentId, swarmId: activeSwarmId);
@@ -15318,7 +15341,7 @@ class AppNotifier extends ChangeNotifier {
     if (placement != null && (target.isUtility || target.isOrchestrator)) {
       return 'Open a new tab to add a harness.';
     }
-    if (target.panes.length >= maxPanes) {
+    if (harnessRoom(target) == 0) {
       return 'This tab is full. Open a new tab to start a harness.';
     }
     return null;
@@ -17835,11 +17858,11 @@ class AppNotifier extends ChangeNotifier {
     if (target == null || !swarms.contains(target)) {
       notice =
           'Fork created. Its original tab closed; use New Pane to open it.';
-    } else if (target.panes.length >= maxPanes && !keepFocus) {
+    } else if (harnessRoom(target) == 0 && !keepFocus) {
       notice =
           'Fork created. Its original tab is full; use New Tab to open it.';
     } else {
-      if (target.panes.length >= maxPanes) {
+      if (harnessRoom(target) == 0) {
         newSwarm(name: fork.name);
         target = activeSwarm;
       }
@@ -17882,7 +17905,7 @@ class AppNotifier extends ChangeNotifier {
     // pane's own menu or by the dial, which shows this tab too. `sourceAgentId`
     // is kept on the wire for a placement that wants the source's tab later.
     assert(sourceAgentId.isEmpty || sourceAgentId != agentId);
-    if (activeSwarm.panes.length >= maxPanes) {
+    if (harnessRoom(activeSwarm) == 0) {
       // Beside the source is the wish; a tab of its own is the honest fallback.
       newSwarm();
     }
@@ -17933,9 +17956,16 @@ class AppNotifier extends ChangeNotifier {
       machineId: machineId,
       child: child,
       now: DateTime.now(),
-      maxPanes: maxPanes,
+      room: harnessRoom,
     );
     if (place == null) return;
+    if (harnessRoom(place.tab) == 0) {
+      // It stays in ⌘O; the person is told why it did not open here.
+      _lastError = _tabFullText(place.tab);
+      _lastErrorRetryable = false;
+      notifyListeners();
+      return;
+    }
     unawaited(
       assignAgentToPane(
         null,
@@ -18902,6 +18932,12 @@ class AppNotifier extends ChangeNotifier {
     return changed;
   }
 
+  /// What a person is told when [tab] takes no more harnesses: at the
+  /// window's own [maxPanes] tiles, or at the desk's [deskMaxPanes].
+  String _tabFullText(Swarm tab) => tab.panes.length >= maxPanes
+      ? 'This tab holds $maxPanes harnesses. Open another tab to add more.'
+      : 'This tab holds $deskMaxPanes harnesses. Close one, then try again.';
+
   Future<void> assignAgentToPane(
     int? paneId,
     String machineId,
@@ -18991,19 +19027,17 @@ class AppNotifier extends ChangeNotifier {
     if (replaced == null &&
         existing == null &&
         targetPanes.length >= maxPanes) {
-      _lastError =
-          'This tab holds $maxPanes harnesses. Open another tab to add more.';
+      _lastError = _tabFullText(target);
       _lastErrorRetryable = false;
       notifyListeners();
       return;
     }
-    // A shared desk tab holds the desk's [deskMaxPanes] harnesses: one more
+    // A tab the desk keeps holds the desk's [deskMaxPanes] harnesses: one more
     // would never reach the desk ([deskTabFull]). Placement asks quietly and
     // tries again later; a person is told.
     if (existing == null && replaced?.agentId == null && deskTabFull(target)) {
       if (intent == AttachIntent.person) {
-        _lastError =
-            'This tab holds $deskMaxPanes harnesses. Close one, then try again.';
+        _lastError = _tabFullText(target);
         _lastErrorRetryable = false;
         notifyListeners();
       }
