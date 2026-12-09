@@ -88,8 +88,8 @@ describe.runIf(process.platform === 'win32')('a handoff folder made private on W
     }
     // For the pull request.
     console.log(`[handoff-acl-timing] ${costs.join(' | ')}`)
-    // A handoff's folder holds its stages, a few each, never removed: 2,000 files is some four hundred handoffs in one
-    // project. Each fits the budget.
+    // A handoff's folder keeps two files a handoff once its stages are removed (#4959): 2,000 files is some thousand
+    // handoffs in one project. Each fits the budget.
     for (const line of costs) expect(line).not.toContain('HANDOFF_UNAVAILABLE')
   })
 })
