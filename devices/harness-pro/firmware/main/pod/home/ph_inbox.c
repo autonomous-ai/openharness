@@ -1,4 +1,4 @@
-// Pets Notices (mockup "Notices", option B): navy ground; the header at the left, "Notices" in bold with "N new" after it. Rows from y 120, 170 px
+// Pets Notices (mockup "Notices", option B): the black ground of the agent room (#4949); the header at the left, "Notices" in bold with "N new" after it. Rows from y 120, 170 px
 // apart, three visible, a drag scrolls by rows: a 110 px avatar box (the pet's REST frame, still; an engine without a pet: its logo or ">_"),
 // a light speech bubble (470 wide, a small tail to the avatar) with the agent's name and its age at the right ("asks" for an asking agent),
 // then the text in at most two rows, the second cut with an ellipsis. Order: the asking agents (model order, their question), then the unread
@@ -16,10 +16,11 @@
 
 #define C(rgb) ht_rgb(rgb)
 #define ELL "\xe2\x80\xa6"
-enum { BG = PH_ROOM_BG, TOP = 120, PITCH = 170, SHOWN = 3, ROW_H = 150, AV_X = 60, AV_Y = 8, AV = 110, AV_ART = 92, BUB_X = 190, BUB_W = 470, PAD_X = 26, PAD_TOP = 20,
+enum { BG = PH_AGENT_BG, TOP = 120, PITCH = 170, SHOWN = 3, ROW_H = 150, AV_X = 60, AV_Y = 8, AV = 110, AV_ART = 92, BUB_X = 190, BUB_W = 470, PAD_X = 26, PAD_TOP = 20,
        PAD_BOT = 22, NAME_H = 30, MSG_PITCH = 39, MAX_ITEMS = 40, TAIL_X = 181, TAIL_Y = 52 };
-// The room's warm ground and the Notices letter's paper (owner, UI review option B): the letter card, this list and the recap are one family.
-enum { BUB_FILL = PH_LETTER, INK = PH_LETTER_INK, META = PH_LETTER_WHO, AV_FILL = PH_RAISED, HEAD_INK = PH_ROOM_INK, HEAD_MUTED = PH_ROOM_MUTED };
+// The Notices letter's paper (owner, UI review option B): the letter card, this list and the recap are one family. The avatar box is the
+// ground's black (#4949): it melts into it, as the agent room's pet does, and the face is the pet's black twin (no warm rim).
+enum { BUB_FILL = PH_LETTER, INK = PH_LETTER_INK, META = PH_LETTER_WHO, AV_FILL = PH_AGENT_BG, HEAD_INK = PH_ROOM_INK, HEAD_MUTED = PH_ROOM_MUTED };
 static const ht_pro_font_t *const MSG = &ph_sb_32, *const META_F = &ph_sb_22;
 
 // need: a Needs you row (a may be NULL: its agent is off the roster); else u: an unread entry; else a: an asking agent.

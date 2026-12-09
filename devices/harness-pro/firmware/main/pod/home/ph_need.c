@@ -53,16 +53,16 @@ static void aside_mark(ht_scene_t *s)
     stroke(s, bx + hi, by + lo, bx + lo, by + hi, C(PH_INK));
 }
 
-// A button at x: its rim round its fill and the label; dimmed it is all mixed 40 % over the room's ground and takes no tap.
+// A button at x: its rim round its fill and the label; dimmed it is all mixed 40 % over the page's black and takes no tap.
 static void button(pod_out_frame_t *f, int x, const button_t *b, const char *label, bool on, pod_action_t action,
                    const ht_needs_t *n)
 {
     ht_scene_t *s = f->scene;
     const unsigned pct = on ? 100 : DIM_PCT;
-    ht_pro_rect_aa(s, x, BTN_Y, BTN_W, BTN_H, BTN_H / 2, C(ph_mix(b->rim, PH_ROOM_BG, pct)));
+    ht_pro_rect_aa(s, x, BTN_Y, BTN_W, BTN_H, BTN_H / 2, C(ph_mix(b->rim, PH_AGENT_BG, pct)));
     ht_pro_rect_aa(s, x + b->edge, BTN_Y + b->edge, BTN_W - 2 * b->edge, BTN_H - 2 * b->edge, BTN_H / 2 - b->edge,
-                   C(ph_mix(b->fill, PH_ROOM_BG, pct)));
-    centre(s, x + BTN_W / 2, BTN_Y + BTN_H / 2, &ph_sb_32, ph_mix(b->ink, PH_ROOM_BG, pct), label);
+                   C(ph_mix(b->fill, PH_AGENT_BG, pct)));
+    centre(s, x + BTN_W / 2, BTN_Y + BTN_H / 2, &ph_sb_32, ph_mix(b->ink, PH_AGENT_BG, pct), label);
     if (on) pod_hit_add_id(f, x, BTN_Y, BTN_W, BTN_H, action, n->index, n->row[n->index].id);
 }
 
@@ -90,7 +90,7 @@ void ph_view_need(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uint
         return;
     }
     ht_scene_t *s = f->scene;
-    s->background = C(PH_ROOM_BG);   // the letter's covers paint this beyond its edges
+    s->background = C(PH_AGENT_BG);   // black, as the agent room (#4949); the letter's covers paint this beyond its edges
     const ht_needs_t *n = &m->needs;
     const ht_need_t *row = ht_needs_page(n);
     m->needs_lines = 0;
@@ -101,7 +101,7 @@ void ph_view_need(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uint
         pod_model_need_who(m, row, &who, &engine);   // as Notices and Home name it
         fit(name, sizeof name, who, &ph_sb_32, NAME_W - LOGO - LOGO_GAP);
         const int nw = ht_pro_width(&ph_sb_32, name), x = POD_W / 2 - (LOGO + LOGO_GAP + nw) / 2;
-        ph_engine_logo(s, x, NAME_Y + (NAME_H - LOGO) / 2, LOGO, engine, PH_ROOM_BG);
+        ph_engine_logo(s, x, NAME_Y + (NAME_H - LOGO) / 2, LOGO, engine, PH_AGENT_BG);
         ph_text(s, x + LOGO + LOGO_GAP, NAME_Y + NAME_H / 2, nw + 2, &ph_sb_32, PH_ROOM_INK, name);
 
         // The letter before all that sits within 18 px of it: its covers would paint over them.
