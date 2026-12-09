@@ -1086,8 +1086,14 @@ void pro_app_tick(void)
     // A card's Reply is drawn by the card, not as Talk: it ends here only with no voice behind it at all, since its
     // send, the cap's too, stays up until its result. Neither ends while its begin is still to open the voice, nor while
     // a result that closed the voice is still to take the lock (its result ends them). The Inbox mode's listening is Talk,
-    // but for its tapped send, up until its result as a Reply's, and its sent check, which ends on its own clock.
+    // but for its send, up until its result as a Reply's, and its sent check, which ends on its own clock.
     const pod_listen_t *listen = &s_pod.nav.listen;
+    // The cap stopped and sent listening's voice: it shows sending, as its tap would (the effect, a second send, is dropped), so
+    // the result brings the check and the Inbox (D18).
+    if (!s_begin_pending && listen->on && !listen->sending && voice_waiting) {
+        (void)pod_nav_act(&s_pod.nav, &s_pod.model, POD_A_TALK, 0, now);
+        change();
+    }
     if (!s_begin_pending && !s_result_arriving &&
         ((pod_ui_talking(&s_pod) && !s_pod.nav.sending && !listen->checked && (!voice_open || (voice_waiting && !listen->sending))) ||
          (pod_ui_replying(&s_pod) && !voice_open))) {
