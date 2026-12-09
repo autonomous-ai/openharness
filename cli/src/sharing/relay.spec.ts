@@ -15,7 +15,7 @@ vi.mock('ws', async () => {
   return { WebSocket: FakeWebSocket }
 })
 vi.mock('../lib/wsLiveness.js', () => ({ BACKEND_IDLE_DEADLINE_MS: 75_000, watchSocketLiveness: (_ws: unknown, opts: unknown) => { state.liveness = opts; return { stop: state.stop } } }))
-import { GUEST_PASTE_MAX_BYTES, HarnessShareRelay, RELAY_MESSAGES_PER_SECOND, SharingEndedError } from './relay.js'
+import { HarnessShareRelay, RELAY_MESSAGES_PER_SECOND, SharingEndedError } from './relay.js'
 import { VERSION } from '../version.js'
 import { SHARE_REQUEST_TYPES, SHARE_RESULT_TYPES } from './protocol.js'
 import { decodeTerminalLocal, encodeTerminalLocal, TerminalBinaryKind, type TerminalBinaryClear } from '../lib/terminalBinary.js'
@@ -69,9 +69,14 @@ describe('recipient relay', () => {
   function invitedToWrite() { discover.mockResolvedValue([{ machineId: 'machine', shares: [{ ...share, permission: 'write' }] }]) }
   const key = (seq: number, streamId = STREAM): TerminalBinaryClear =>
     ({ kind: TerminalBinaryKind.input, streamId, seq, bytes: Buffer.from(`k${seq}`), compressed: false })
+  /** A frame that crosses whole, as the owner's local API takes it: one piece. */
   const sealedBytes = (clear: TerminalBinaryClear) =>
-    ({ type: 'binary', payload: { bytes: Buffer.from(encodeTerminalLocal(clear)!).toString('base64') } })
+    ({ type: 'binary', payload: { bytes: Buffer.from(encodeTerminalLocal(clear)!).toString('base64'), piece: 0, pieces: 1 } })
   const unsealedBytes = (frame: any) => decodeTerminalLocal(Buffer.from(frame.payload.bytes, 'base64'))!
+  /** The pieces' bytes, joined in the order they left. */
+  const joined = (frames: any[]) => Buffer.concat(frames.map(frame => Buffer.from(frame.payload.bytes, 'base64')))
+  const paste = (length: number, extra: Partial<TerminalBinaryClear> = {}): TerminalBinaryClear =>
+    ({ kind: TerminalBinaryKind.paste, streamId: STREAM, seq: 0, bytes: Buffer.alloc(length, 'x'), compressed: false, ...extra })
   it('uses the account token and exact grant, authenticates the owner, and decrypts terminal/viewer output', async () => {
     const { session, ws, owner } = await ready()
     // It says it is a daemon's relay, and which CLI (WebSocket roadmap Phase 0).
@@ -225,8 +230,8 @@ describe('recipient relay', () => {
         { type: 'observer_comment_post', payload: { requestId: 'c', text: 'hi' } },
       ]
       for (const frame of frames) await session.send(frame)
-      // Keystrokes and pastes are binary; as JSON they are refused, as everything off the list is.
-      for (const type of ['binary', 'terminal_input', 'terminal_paste', 'terminal_chunked_upload_begin', 'agent_delete']) {
+      // Keystrokes, pastes and an upload's chunks are binary; as JSON they are refused, as everything off the list is.
+      for (const type of ['binary', 'terminal_input', 'terminal_paste', 'terminal_paste_file', 'agent_delete']) {
         await session.send({ type, payload: { requestId: type, bytes: 'aGk=' } })
         expect(sink.sendFrame).toHaveBeenLastCalledWith({ type: `${type}_result`, payload: { requestId: type, error: 'VIEW_ONLY' } })
       }
@@ -254,19 +259,20 @@ describe('recipient relay', () => {
       expect(third).toEqual({ outer: 'observer_input', frame: taking })
     })
 
-    it('refuses Take control, resizing, scrolling and keystrokes on a read share', async () => {
+    it('refuses Take control, resizing, scrolling, keystrokes, pastes and uploads on a read share', async () => {
       const { session, ws } = await ready()
       const count = ws.send.mock.calls.length
       await session.send({ type: 'terminal_open', payload: { requestId: 'take', agentId: 'agent', takeover: true } })
       expect(sink.sendFrame).toHaveBeenLastCalledWith({ type: 'terminal_error', payload: { requestId: 'take', code: 'VIEW_ONLY' } })
-      for (const type of ['terminal_resize', 'terminal_scroll']) {
-        await session.send({ type, payload: { requestId: type, streamId: STREAM } })
+      for (const type of ['terminal_resize', 'terminal_scroll', 'terminal_chunked_upload_begin', 'terminal_chunked_upload_cancel']) {
+        await session.send({ type, payload: { requestId: type, streamId: STREAM, uploadKind: 'file', totalBytes: 3, filename: 'a.txt' } })
         expect(sink.sendFrame).toHaveBeenLastCalledWith({ type: `${type}_result`, payload: { requestId: type, error: 'VIEW_ONLY' } })
       }
       const told = sink.sendFrame.mock.calls.length
       await session.sendBinary(key(0))
-      await session.sendBinary({ ...key(1), kind: TerminalBinaryKind.paste })
+      await session.sendBinary(paste(100 * 1024))
       await session.sendBinary({ ...key(2), kind: TerminalBinaryKind.imagePaste })
+      await session.sendBinary({ ...key(3), kind: TerminalBinaryKind.pasteFile })
       await vi.advanceTimersByTimeAsync(1000)
       expect(ws.send).toHaveBeenCalledTimes(count)
       expect(sink.sendFrame).toHaveBeenCalledTimes(told)
@@ -285,29 +291,123 @@ describe('recipient relay', () => {
       expect(unsealedBytes(out[1].frame)).toEqual({ ...pasted, bytes: Uint8Array.from(Buffer.from('pasted text')) })
     })
 
-    it('refuses a paste over 32 KiB and image or file pastes, and sends no other kind', async () => {
+    // A write guest pastes as the owner does (#5035): up to the backend's 512 KiB a binary frame, the longest paste the
+    // owner's own remote panes send, and refused past it as the backend refuses theirs.
+    it('refuses a paste over 512 KiB with the owner\'s answer', async () => {
       invitedToWrite()
       const { session, ws, sent } = await ready()
-      const paste = (length: number): TerminalBinaryClear => ({ kind: TerminalBinaryKind.paste, streamId: STREAM, seq: 0,
-        bytes: Buffer.alloc(length, 'x'), compressed: false, tabId: 't'.repeat(128) })
-      await session.sendBinary(paste(GUEST_PASTE_MAX_BYTES + 1))
-      expect(sink.sendFrame).toHaveBeenLastCalledWith({ type: 'terminal_error',
-        payload: { streamId: STREAM, code: 'TERMINAL_PASTE_FAILED', message: 'Paste is too long for a shared harness.' } })
-      for (const kind of [TerminalBinaryKind.imagePaste, TerminalBinaryKind.pasteFile]) {
-        await session.sendBinary({ ...key(0), kind })
-        expect(sink.sendFrame).toHaveBeenLastCalledWith({ type: 'terminal_error', payload: { streamId: STREAM, code: 'VIEW_ONLY' } })
-      }
-      const told = sink.sendFrame.mock.calls.length
-      // A kind no window sends up, and a frame that cannot be framed again, go nowhere.
-      await session.sendBinary({ ...key(0), kind: TerminalBinaryKind.sync, bytes: Buffer.alloc(0) })
-      await session.sendBinary(key(0, 'not-a-stream'))
+      // The frame's 12 + 24 bytes of header and the longest tab's 1 + 128 leave this much of 512 KiB to the paste.
+      const longest = 512 * 1024 - 12 - 24 - 1 - 128, tabId = 't'.repeat(128)
+      await session.sendBinary(paste(longest + 1, { tabId }))
+      expect(sink.sendFrame).toHaveBeenLastCalledWith({ type: 'terminal_transport_error', payload: { code: 'TERMINAL_BINARY_REJECTED' } })
       await vi.advanceTimersByTimeAsync(1000)
       expect(sent()).toEqual([])
+      const told = sink.sendFrame.mock.calls.length
+      await session.sendBinary(paste(longest, { tabId }))
+      await vi.advanceTimersByTimeAsync(1000)
+      const out = sent()
+      expect(out).toHaveLength(16)
+      expect(joined(out.map(({ frame }) => frame)).equals(Buffer.from(encodeTerminalLocal(paste(longest, { tabId }))!))).toBe(true)
+      // Each piece stays under the server's 64 KiB a message once sealed.
+      expect(Math.max(...ws.send.mock.calls.map(([raw]: [string]) => raw.length))).toBeLessThanOrEqual(64 * 1024)
       expect(sink.sendFrame).toHaveBeenCalledTimes(told)
-      // The longest paste, with the longest tab, stays under the server's 64 KiB a message once sealed.
-      await session.sendBinary(paste(GUEST_PASTE_MAX_BYTES))
-      expect(ws.send.mock.calls.at(-1)[0].length).toBeLessThanOrEqual(64 * 1024)
-      expect(unsealedBytes(sent()[0].frame).bytes).toHaveLength(GUEST_PASTE_MAX_BYTES)
+    })
+
+    it('sends no kind a window does not send up, and refuses a frame it cannot frame as the backend does', async () => {
+      invitedToWrite()
+      const { session, sent } = await ready()
+      const told = sink.sendFrame.mock.calls.length
+      for (const kind of [TerminalBinaryKind.output, TerminalBinaryKind.keyframe, TerminalBinaryKind.sync, TerminalBinaryKind.browser]) {
+        await session.sendBinary({ ...key(0), kind, cols: 80, rows: 24 })
+      }
+      expect(sink.sendFrame).toHaveBeenCalledTimes(told)
+      await session.sendBinary(key(0, 'not-a-stream'))
+      expect(sink.sendFrame).toHaveBeenLastCalledWith({ type: 'terminal_transport_error', payload: { code: 'TERMINAL_BINARY_REJECTED' } })
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(sent()).toEqual([])
+    })
+
+    // Across the guest path, whose messages are at most 64 KiB, a binary frame goes in pieces of at most 32 KiB, in
+    // order and at the relay's pace; the owner's Share joins them back into the frame the window sent.
+    it('cuts a long paste into pieces that join byte for byte', async () => {
+      invitedToWrite()
+      const { session, ws, sent } = await ready()
+      const times: number[] = []
+      ws.send.mockImplementation(() => { times.push(Date.now()) })
+      const long = paste(200 * 1024, { tabId: 'tab-1' })
+      await session.sendBinary(long)
+      await vi.advanceTimersByTimeAsync(1000)
+      const out = sent()
+      expect(out.map(({ outer, frame }) => [outer, frame.type, frame.payload.piece, frame.payload.pieces]))
+        .toEqual([0, 1, 2, 3, 4, 5, 6].map(piece => ['observer_input', 'binary', piece, 7]))
+      // 200 KiB and the frame's 12 + 24 + 1 + 5 bytes of header: six pieces of 32 KiB and 8234 bytes.
+      expect(out.map(({ frame }) => Buffer.from(frame.payload.bytes, 'base64').length)).toEqual([...Array(6).fill(32 * 1024), 8234])
+      expect(joined(out.map(({ frame }) => frame)).equals(Buffer.from(encodeTerminalLocal(long)!))).toBe(true)
+      // One message every 17 ms, as everything else the relay sends: 60 a second.
+      expect(times.slice(1).map((at, n) => at - times[n])).toEqual(Array(6).fill(17))
+    })
+
+    // An image paste and a file or image drop take the owner's own chunked upload (#5035): its start, its 256 KiB
+    // chunks and its cancel go as the window sends them, each chunk in pieces.
+    it('sends an upload as the owner does', async () => {
+      invitedToWrite()
+      const { session, sent } = await ready()
+      const chunk = (kind: TerminalBinaryKind, seq: number, length: number): TerminalBinaryClear =>
+        ({ kind, streamId: STREAM, seq, bytes: Buffer.alloc(length, seq + 1), compressed: false })
+      const file = [chunk(TerminalBinaryKind.pasteFile, 0, 256 * 1024), chunk(TerminalBinaryKind.pasteFile, 1, 256 * 1024)]
+      const begin = { type: 'terminal_chunked_upload_begin',
+        payload: { streamId: STREAM, uploadKind: 'file', totalBytes: 512 * 1024, filename: 'notes.txt' } }
+      const cancel = { type: 'terminal_chunked_upload_cancel', payload: { streamId: STREAM } }
+      const image = { type: 'terminal_chunked_upload_begin', payload: { streamId: STREAM, uploadKind: 'image', totalBytes: 1000 } }
+      const png = chunk(TerminalBinaryKind.imagePaste, 0, 1000)
+      await session.send(begin)
+      for (const frame of file) await session.sendBinary(frame)
+      await session.send(cancel)
+      await session.send(image)
+      await session.sendBinary(png)
+      await vi.advanceTimersByTimeAsync(2000)
+      const out = sent()
+      expect(out.every(({ outer }) => outer === 'observer_input')).toBe(true)
+      const frames = out.map(({ frame }) => frame)
+      expect(frames[0]).toEqual(begin)
+      // A chunk and its frame's 12 + 24 bytes of header: nine pieces.
+      const pieces = (from: number) => frames.slice(from, from + 9)
+      expect([...pieces(1), ...pieces(10)].map(({ payload }) => [payload.piece, payload.pieces]))
+        .toEqual([...[...Array(9).keys()], ...[...Array(9).keys()]].map(piece => [piece, 9]))
+      expect(joined(pieces(1)).equals(Buffer.from(encodeTerminalLocal(file[0])!))).toBe(true)
+      expect(joined(pieces(10)).equals(Buffer.from(encodeTerminalLocal(file[1])!))).toBe(true)
+      expect(frames.slice(19)).toEqual([cancel, image, sealedBytes(png)])
+    })
+
+    it('drops a frame\'s remaining pieces when the share stops being writable', async () => {
+      invitedToWrite()
+      const { session, ws, owner, sent } = await ready()
+      await session.sendBinary(paste(200 * 1024))
+      // Two of its seven pieces have left.
+      await vi.advanceTimersByTimeAsync(17)
+      frame(ws, 'observer_frame', owner.cipher.seal({ type: 'terminal_closed', payload: { streamId: STREAM, code: 'WRITE_REMOVED' } }))
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(sent().map(({ frame }) => frame.payload.piece)).toEqual([0, 1])
+    })
+
+    it('counts pieces against the queue, and queues a frame whole or refuses it', async () => {
+      invitedToWrite()
+      const { session, sent } = await ready()
+      const refused = { type: 'terminal_error', payload: { streamId: STREAM, code: 'TERMINAL_INPUT_FAILED' } }
+      // One keystroke leaves at once and 241 wait: a paste in 16 pieces would make 257, one in 15 makes 256.
+      for (let seq = 0; seq <= 241; seq++) void session.sendBinary(key(seq))
+      await session.sendBinary(paste(15 * 32 * 1024))
+      expect(sink.sendFrame).toHaveBeenLastCalledWith(refused)
+      const told = sink.sendFrame.mock.calls.length
+      await session.sendBinary(paste(15 * 32 * 1024 - 36))
+      expect(sink.sendFrame).toHaveBeenCalledTimes(told)
+      await session.sendBinary(key(242))
+      expect(sink.sendFrame).toHaveBeenLastCalledWith(refused)
+      await vi.advanceTimersByTimeAsync(10_000)
+      const out = sent()
+      expect(out.slice(0, 242).map(({ frame }) => unsealedBytes(frame).seq)).toEqual([...Array(242).keys()])
+      expect(out.slice(242).map(({ frame }) => [frame.payload.piece, frame.payload.pieces])).toEqual([...Array(15).keys()].map(piece => [piece, 15]))
+      expect(decodeTerminalLocal(joined(out.slice(242).map(({ frame }) => frame)))!.bytes).toHaveLength(15 * 32 * 1024 - 36)
     })
 
     it('reads from then on once the owner removes write, and puts the list in doubt', async () => {
