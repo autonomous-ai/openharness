@@ -68,6 +68,7 @@ export function hostReadFile(path: string, max: number, options: HostReadOptions
     // variables Windows programs expect from this process when they are missing, copies none of the caller's folders
     // for Windows to look for a library in. Of the others it copies (TEMP, USERPROFILE, SystemDrive and more), the
     // host reads none: it sets its own SystemRoot and SystemDrive before it names the folder (pty/src/read_file.rs).
+    // harness.exe gives node the computer's own Windows folder, so this SystemRoot is the computer's, not the command's.
     const systemRoot = process.env.SystemRoot ?? 'C:\\Windows'
     const env = { SystemRoot: systemRoot, PATH: `${systemRoot}\\System32` }
     result = (options.run ?? defaultRun)(binary, ['read-file', '--max', String(max), '--', path],
