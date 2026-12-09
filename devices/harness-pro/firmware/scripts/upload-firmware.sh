@@ -17,18 +17,20 @@ IDF_DIR="${IDF_DIR:-$HOME/esp/esp-idf-5.5.4}"
 BUILD_DIR="build-release"
 ESPTOOL="${ESPTOOL:-$HOME/.harness/flasher/esptool-v5.3.1-macos-amd64/esptool-macos-amd64/esptool}"
 
+usage() { echo "$USAGE" >&2; exit 64; }
+# A flag's value missing or empty is the usage line: an empty --check-only would otherwise fall through to a release.
 BOARD=""; DRY=0; CHECK_ONLY=""; MERGE_TEST=""; VERIFY_TEST=""; VERSION_TEST=""; PLAN_TEST=""
 while [ $# -gt 0 ]; do
     case "$1" in
         # A second --board is refused, never the last one wins: make upload-max ARGS="--board pro" adds one.
-        --board) [ -n "${2:-}" ] && [ -z "$BOARD" ] || { echo "$USAGE" >&2; exit 64; }; BOARD="$2"; shift 2 ;;
+        --board) [ -n "${2:-}" ] && [ -z "$BOARD" ] || usage; BOARD="$2"; shift 2 ;;
         --dry-run) DRY=1; shift ;;
-        --check-only) CHECK_ONLY="${2:?--check-only needs a BIN}"; shift 2 ;;
-        --merge-test) MERGE_TEST="${2:?--merge-test needs SRC.json}"; shift 2 ;;   # hidden, offline tests
-        --verify-test) VERIFY_TEST="${2:?need SRC.json DST.json}"; VERIFY_DST="${3:?need DST.json}"; shift 3 ;;
-        --version-test) VERSION_TEST="${2:?--version-test needs SRC.json}"; shift 2 ;;
-        --plan-test) PLAN_TEST="${2:?need VERSION BIN}"; PLAN_BIN="${3:?need BIN}"; shift 3 ;;
-        *) echo "$USAGE" >&2; exit 64 ;;
+        --check-only) [ -n "${2:-}" ] || usage; CHECK_ONLY="$2"; shift 2 ;;
+        --merge-test) [ -n "${2:-}" ] || usage; MERGE_TEST="$2"; shift 2 ;;   # hidden, offline tests
+        --verify-test) [ -n "${2:-}" ] && [ -n "${3:-}" ] || usage; VERIFY_TEST="$2"; VERIFY_DST="$3"; shift 3 ;;
+        --version-test) [ -n "${2:-}" ] || usage; VERSION_TEST="$2"; shift 2 ;;
+        --plan-test) [ -n "${2:-}" ] && [ -n "${3:-}" ] || usage; PLAN_TEST="$2"; PLAN_BIN="$3"; shift 3 ;;
+        *) usage ;;
     esac
 done
 BOARD="${BOARD:-pro}"
@@ -38,7 +40,7 @@ BOARD="${BOARD:-pro}"
 case "$BOARD" in
     pro) OTA_KEY="harness-pro"; PROJECT="harness_pro"; GCS_DIR="harness/esp32-pro/bin" ;;
     max) OTA_KEY="harness-max"; PROJECT="harness_max"; GCS_DIR="harness/esp32-max/bin" ;;
-    *) echo "$USAGE" >&2; exit 64 ;;
+    *) usage ;;
 esac
 
 # MERGE_PY: SRC -> DST with only data[key] set. CHECK_PY: every other key of SRC must be unchanged in DST.
