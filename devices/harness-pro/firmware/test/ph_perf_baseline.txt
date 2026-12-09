@@ -48,3 +48,7 @@ needs:calm:orbit 163
 # Pets card with the same rows (need:short, need:long). Each number is 1.25 x the check's highest, as above.
 needs:page 231
 needs:page:long 305
+# 2026-12-09 #4962 the Inbox mode's Talk list at T0: the title, Recents (six rows on the glass: a still pet in its circle, the name, the
+# status with its dot or equaliser, the app's icon and name, the mic) over the fade. Measured at most 207 host us over four runs of this
+# check (best of 7) on the Mac Studio; 1.25 x that, as above.
+needs:talk 259

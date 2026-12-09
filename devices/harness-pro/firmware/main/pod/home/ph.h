@@ -209,6 +209,39 @@ uint32_t ph_needs_calm_next_ms(const pod_nav_t *, const pod_model_t *, uint32_t 
 // (cx, cy), in rgb: four triangles and three dots. 7 runs.
 void ph_check(ht_scene_t *, int cx, int cy, int size, unsigned rgb);
 
+// ---- The Needs mode's Talk lists (ph_needs_talk.c): Talk, Harness's Tabs, and a tab's or an app's agents ----
+// On black, spec "Talk" with mockup v7's talkHome, tabs and agents. While a Needs you row waits (needs on, the card down) the content sits
+// 20 px lower, clear of the band (ph_render's to draw). Shared:
+// - The title in ph_bd_36 white centred on x 360 and y 54, cut to the 500 px box x 110..610, after a 44 px lead and 14 px where it has one;
+//   ‹ under the root: a 60 px #2c2c2e round button at (28, 24), a 4 px white chevron in it, one POD_A_BACK hit over it.
+// - List cards #1c1c1e at x 32, 656 wide, 34 px corners, a 2 px #38383a rule between rows from x 140; section labels in ph_sb_22 #8e8e93
+//   at x 48, 35 px tall and 14 px over their card. Row names ph_sb_32 white, second lines ph_rg_24 #8e8e93, counts ph_rg_28 #8e8e93, the ›
+//   in ph_rg_36 #636366 30 px in from the card's right, a grey mic (#636366, 22 x 29) there on agent rows.
+// - A pet is its engine's REST face, still, in a #2c2c2e circle (no pet: its 44 px logo, else ">_").
+// - The list scrolls in its window (the content's top to the glass's bottom) by whole rows (100 px; 112 on an agents list): the frame's
+//   scroll, clamped so the content's end meets the glass's. The last 60 px fade to black. Hits: each row on the glass (clipped to the
+//   window), then one drag-only POD_A_SCROLL over the window, arg its last row.
+// Talk (POD_V_TALK_LIST): "Talk", then from y 100 "Recents" (only once a recents frame has rows: an old daemon sends none) over its rows
+// 100 tall, newest first: a 64 px pet at x 56, the name at x 142 (cy 32 down the row), and on cy 74 "Needs you" (a 14 px #ff9f1c dot,
+// #ff9f1c), "Working" (the small equaliser) or nothing for done and idle, then the app named by the apps frame (pod_model_app_name) after
+// " · " with its 24 px icon (no name: neither, nor the " · "); the mic. POD_A_TALK_TO hits, arg the row, id the agent. Then, 28 px lower,
+// "Apps" over the apps frame's rows: the 60 px icon at x 56, the name at x 138, the count, an orange dot where one waits, ›. Each row's
+// hit has arg its index in m->apps and id the app: Harness's is POD_A_TABS_LIST, any other app's POD_A_TALK_APP.
+void ph_needs_talk_list(pod_out_frame_t *, const pod_nav_t *, pod_model_t *, uint32_t now_ms);
+// Tabs (POD_V_TABS_LIST): ‹, Harness's 44 px icon and "Harness", "Tabs" at y 110 over the tabs from y 152: a 60 px tile (16 px corners)
+// in the gradient of the tab's main engine (ph_engine_tint: the most agents, a tie to the first in pane order), the name, an orange dot
+// where a member asks, the member count, ›. POD_A_TAB_AGENTS hits, arg the tab, id its swarm id.
+void ph_needs_tabs_list(pod_out_frame_t *, const pod_nav_t *, pod_model_t *, uint32_t now_ms);
+// Agents (POD_V_AGENTS_LIST, the frame's tab a tab index, or POD_TAB_APP with the app id in tab_id): ‹, the tab's 44 px tile (12 px
+// corners) and name, or the app's 44 px icon and name; from y 106 its agents (ph_needs_agents_of), rows 112 tall: an 80 px pet at x 56,
+// the name at x 158 (cy 38 down the row), "Needs you", "Working" or "Done" (done and idle) on cy 80, the mic; POD_A_TALK_TO hits, arg
+// the row, id the agent. An offline member (D22b) keeps its place, its pet and name mixed 40 % over the card, with no second line, no
+// mic and no hit.
+void ph_needs_agents_list(pod_out_frame_t *, const pod_nav_t *, pod_model_t *, uint32_t now_ms);
+// The agents list's agents: pod_nav_list's for the top frame (a tab's members in pane order, or the app's ring as pod_app_agents gives
+// it) while it is an agents list, else 0.
+int ph_needs_agents_of(const pod_nav_t *, const pod_model_t *, const pod_agent_t *out[], int max);
+
 // ---- The notice toast (ph_toast.c) ----
 // The toast for unread entry `u` over whatever the frame holds (call it last, as the glue draws it): see the file's header. shown_ms: when it appeared; it
 // slides in over POD_TOAST_SLIDE_MS and its bar runs out at shown_ms + POD_TOAST_MS. Adds one POD_A_BANNER hit (arg 0, id = the agent). Returns the

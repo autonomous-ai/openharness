@@ -10,7 +10,8 @@
 //   inbox:needs, agent:fw:need, agent:be:needs (another room, the band), tabs:needs (Home on tab 0, the band), tabs:notices:needs, and a recap screen
 //   with the rows and the band: recap:<id>[:<suffix>]:need (recap:desk:short:need, recap:desk:long:need, recap:desk:long:mid:need), and the Needs
 //   mode's empty screen: needs:calm:standby|standby:h12|ripple|orbit|orbit:0|ripple:nocable|orbit:openapp (calm_screen), its Inbox page:
-//   needs:page[:3|long|said|sending|off|noapp] (page_screen), and its sent check: needs:sent. The demo is the
+//   needs:page[:3|long|said|sending|off|noapp] (page_screen), its sent check: needs:sent, and its Talk lists: needs:talk[:scrolled|
+//   norecents|band], needs:tabs, needs:agents:tab|offline|app (talk_screen). The demo is the
 //   HTML mockup's: the same agents, tabs and times. `--skin pets` is accepted and ignored (Pets is the only interface).
 #include <stdio.h>
 #include <stdlib.h>
@@ -410,12 +411,73 @@ static bool page_screen(const char *screen)
     if (!strcmp(v, "noapp")) M.needs.row[M.needs.index].app[0] = 0;
     return true;
 }
-static bool s_calm, s_page, s_sent;   // a needs: screen: the view is drawn directly (B8 brings the Needs mode's dispatch to pod_render)
+// needs:talk[:<variant>], needs:tabs, needs:agents:<variant>: the Needs mode's Talk lists over the demo, the apps frame listing Harness,
+// Terminal, VS Code (its ring shown: be, cli and web), Cursor, Claude and ChatGPT, and a recents frame of ten (vault's app unnamed).
+// scrolled: Talk 8 rows down, at Apps; norecents: no recents frame (an old daemon); band: the Needs you rows wait, so the content sits
+// 20 px lower (the band itself is ph_render's, B8). tabs: Harness's tabs; agents:tab the Harness repo tab's six; agents:offline the
+// Backend tab with a member whose machine is offline; agents:app VS Code's ring.
+static bool talk_screen(const char *screen)
+{
+    static const pod_app_t apps[] = { {"harness", "Harness", 13, 1, 5}, {"terminal-app", "Terminal", 3, 1, 1}, {"vscode", "VS Code", 3, 1, 2},
+                                      {"cursor", "Cursor", 1, 0, 1}, {"claude", "Claude", 1, 0, 0}, {"codex", "ChatGPT", 2, 0, 1} };
+    static const char *const ring[] = {"be", "cli", "web"};
+    for (int i = 0; i < 3; i++) pod_model_agent_app(&M, ring[i], "vscode", POD_CAPS_ALL);
+    pod_model_apps(&M, apps, 6, "vscode");
+    static const struct { const char *id, *app; pod_talked_state_t st; } RECENTS[] = {
+        {"cli", "vscode", POD_TALKED_NEEDS}, {"fw", "harness", POD_TALKED_WORKING}, {"be", "vscode", POD_TALKED_WORKING},
+        {"cur", "cursor", POD_TALKED_WORKING}, {"desk", "harness", POD_TALKED_DONE}, {"web", "terminal-app", POD_TALKED_WORKING},
+        {"docs", "codex", POD_TALKED_DONE}, {"vault", "", POD_TALKED_IDLE}, {"ota", "harness", POD_TALKED_WORKING}, {"kilo", "terminal-app", POD_TALKED_IDLE},
+    };
+    pod_talked_t rows[10];
+    memset(rows, 0, sizeof rows);
+    for (int i = 0; i < 10; i++) {
+        const pod_agent_t *a = pod_model_find(&M, RECENTS[i].id);
+        snprintf(rows[i].id, sizeof rows[i].id, "%s", a->id);
+        snprintf(rows[i].name, sizeof rows[i].name, "%s", a->name);
+        snprintf(rows[i].engine, sizeof rows[i].engine, "%s", a->engine);
+        snprintf(rows[i].app, sizeof rows[i].app, "%s", RECENTS[i].app);
+        rows[i].state = RECENTS[i].st;
+    }
+    if (strcmp(screen, "needs:talk:norecents")) pod_model_talked(&M, rows, 10);
+    pod_frame_t *f = &N.stack[0];
+    memset(f, 0, sizeof *f);
+    N.depth = 1;
+    if (!strcmp(screen, "needs:talk") || !strcmp(screen, "needs:talk:norecents") || !strcmp(screen, "needs:talk:band")) f->view = POD_V_TALK_LIST;
+    else if (!strcmp(screen, "needs:talk:scrolled")) { f->view = POD_V_TALK_LIST; f->scroll = 8; }
+    else if (!strcmp(screen, "needs:tabs")) f->view = POD_V_TABS_LIST;
+    else if (!strcmp(screen, "needs:agents:tab")) { f->view = POD_V_AGENTS_LIST; f->tab = 5; snprintf(f->tab_id, sizeof f->tab_id, "s5"); }
+    else if (!strcmp(screen, "needs:agents:app")) { f->view = POD_V_AGENTS_LIST; f->tab = POD_TAB_APP; snprintf(f->tab_id, sizeof f->tab_id, "vscode"); }
+    else if (!strcmp(screen, "needs:agents:offline")) {   // the demo's tabs again, Backend's with far (an offline machine's) after its own
+        static const char *const be_far[] = {"be", "cli", "web", "far"};
+        const char *const *ids[TABS];
+        uint8_t n[TABS];
+        cable_swarm_t sw[TABS];
+        static pod_member_meta_t meta[TABS][POD_PANES_MAX];
+        memset(sw, 0, sizeof sw);
+        memset(meta, 0, sizeof meta);
+        for (int i = 0; i < TABS; i++) {
+            ids[i] = i == 1 ? be_far : TAB_IDS[i];
+            n[i] = (uint8_t)(TAB_N[i] + (i == 1));
+            snprintf(sw[i].id, SWARM_ID_MAX, "s%d", i);
+            snprintf(sw[i].name, CABLE_NAME_MAX, "%s", TAB_NAMES[i]);
+            sw[i].panes = sw[i].agents = n[i];
+        }
+        meta[1][3] = (pod_member_meta_t){"stylist", "codex", "Studio Mac", true, false};
+        pod_model_swarms_meta(&M, sw, ids, n, TABS, "s5", NULL, 0, meta);
+        f->view = POD_V_AGENTS_LIST; f->tab = 1; snprintf(f->tab_id, sizeof f->tab_id, "s1");
+    } else return false;
+    return true;
+}
+static bool s_calm, s_page, s_sent, s_talk;   // a needs: screen: the view is drawn directly (B8 brings the Needs mode's dispatch to pod_render)
 static void render(uint32_t now)
 {
+    const pod_view_t top = N.stack[N.depth - 1].view;
     if (s_calm) ph_needs_calm(&F, &N, &M, now);
     else if (s_page) ph_needs_page(&F, &N, &M, now);
     else if (s_sent) ph_needs_sent(&F);
+    else if (s_talk && top == POD_V_TALK_LIST) ph_needs_talk_list(&F, &N, &M, now);
+    else if (s_talk && top == POD_V_TABS_LIST) ph_needs_tabs_list(&F, &N, &M, now);
+    else if (s_talk) ph_needs_agents_list(&F, &N, &M, now);
     else pod_render(&F, &N, &M, now);
 }
 
@@ -547,7 +609,9 @@ int main(int argc, char **argv)
         snprintf(((pod_unread_t *)pod_model_unread_find(&M, "ota"))->text, POD_UNREAD_TEXT, "Đã nạp mặt mới cho núm xoay, kênh cập nhật không đổi và mọi thứ vẫn chạy ổn định như trước đó.");
     }
     s_calm = !strncmp(screen, "needs:calm:", 11);
-    if (strstr(screen, "need") && !s_calm) needs_fixture();   // only the screens that read it: the older goldens keep needs off; nothing waits on a calm one
+    s_talk = !strncmp(screen, "needs:talk", 10) || !strcmp(screen, "needs:tabs") || !strncmp(screen, "needs:agents:", 13);
+    // only the screens that read it: the older goldens keep needs off; nothing waits on a calm one, or on a Talk list but :band
+    if (strstr(screen, "need") && !s_calm && (!s_talk || !strcmp(screen, "needs:talk:band"))) needs_fixture();
     s_page = !strncmp(screen, "needs:page", 10);
     s_sent = !strcmp(screen, "needs:sent");
     if (s_calm) {
@@ -555,6 +619,8 @@ int main(int argc, char **argv)
     } else if (s_page) {
         if (!page_screen(screen)) { fprintf(stderr, "unknown screen: %s\n", screen); return 2; }
     } else if (s_sent) {   // the check alone: nothing of the model shows
+    } else if (s_talk) {
+        if (!talk_screen(screen)) { fprintf(stderr, "unknown screen: %s\n", screen); return 2; }
     } else if (!strncmp(screen, "need:", 5)) {
         if (!need_screen(screen)) { fprintf(stderr, "unknown screen: %s\n", screen); return 2; }
     } else if (!strcmp(screen, "tabs:switch") || !strcmp(screen, "tabs:notices:switch") || !strncmp(screen, "apps", 4) || !strcmp(screen, "agent:chatgpt:seeit")) {   // before the tabs and agent branches

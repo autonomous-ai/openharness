@@ -786,7 +786,7 @@ static void views_test_needs_talk(void)
         h = nth_hit(POD_A_TALK_APP, 0);
         CHECK(hits_of(POD_A_TALK_APP) == 1 && h->arg == 1 && !strcmp(h->id, "vscode") && h->y == 249 && h->h == 100);
         CHECK(text_run("Harness")->x == 138 && text_run("Harness")->pro_font == &ph_sb_32 && text_on("Harness", 199) && text_on("VS Code", 299));
-        CHECK(icons_in(60, 149, 349) == 2 && orange_dots() == 1);
+        CHECK(!pod_app_style("harness") && icons_in(60, 149, 349) == 1 && orange_dots() == 1);   // no Harness icon is baked (.github/assets/apps has none)
         CHECK(text_run("5") && text_run("5")->pro_font == &ph_rg_28 && text_run("5")->fg == ht_rgb(T_GREY) && text_run("1"));
         int chev = 0;
         for (int i = 0; i < S.count; i++) chev += S.runs[i].pro_kind == K_TEXT && !strcmp(S.runs[i].text, "\xe2\x80\xba") && S.runs[i].fg == ht_rgb(T_MIC);
@@ -799,7 +799,7 @@ static void views_test_needs_talk(void)
     {
         const pod_hit_t *b = nth_hit(POD_A_BACK, 0);
         CHECK(hits_of(POD_A_BACK) == 1 && b->x == 28 && b->y == 24 && b->w == 60 && b->h == 60 && aa_at(28, 24, 60, 60, 30, 0x2C2C2E) == 1);
-        CHECK(text_run("Harness") && text_run("Harness")->pro_font == &ph_bd_36 && text_on("Harness", 54) && icons_in(44, 24, 84) == 1);
+        CHECK(centred_text("Harness", &ph_bd_36, 0xFFFFFF) && text_on("Harness", 54) && icons_in(44, 24, 84) == 0);
         CHECK(text_on("Tabs", 127) && text_run("Tabs")->pro_font == &ph_sb_22);
         CHECK(text_on("Leader", 152 + 50) && text_on("Payments", 252 + 50) && text_run("5") && text_run("2") && orange_dots() == 1);
         unsigned c1, c2;

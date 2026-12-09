@@ -1,0 +1,353 @@
+// The Needs mode's Talk lists (spec "Talk", mockup v7's talkHome, tabs and agents): Talk (Recents, then Apps), Harness's Tabs, and a
+// tab's or an app's agents, each a pick to talk to. Pure black (D1); the Pro draws no alpha, so the fade and an offline member's dimming
+// are mixed over what is under them. ph.h has the pixels; B8 pushes the frames and draws the band.
+#include <stdio.h>
+#include <string.h>
+
+#include "pod/app_icons.h"
+#include "pod/home/ph.h"
+#include "pod/pod_pet.h"
+#include "pro_canvas.h"
+
+#define C(rgb) ht_rgb(rgb)
+// v7's colours: --ink, --ink2, --ink3 (the mic and ›), --surf (the cards), --surf2 (‹ and the pets' circles), --sep, --o.
+enum { BG = PH_AGENT_BG, INK = 0xFFFFFF, GREY = 0x8E8E93, MIC = 0x636366, SURF = 0x1C1C1E, SURF2 = 0x2C2C2E, SEP = 0x38383A,
+       ORANGE = 0xFF9F1C };
+enum {
+    BAND_OFF = 20, GLASS = 720,
+    TITLE_CY = 54, TITLE_W = 500, LEAD = 44, LEAD_GAP = 14,
+    BACK_X = 28, BACK_Y = 24, BACK = 60,
+    // a list card's row: v7's .li, 24 px in on the left, 30 on the right, 22 between its parts; the rule between rows from 108 px in
+    LIST_X = 32, LIST_W = 656, LIST_R = 34, PAD_L = 24, PAD_R = 30, GAP = 22, SEP_IN = 108, SEP_H = 2,
+    // a section label (v7's .sec: 24 px at line-height 1.45) and the 14 px under it, and the 28 px before a second section
+    LABEL_X = 48, LABEL_H = 35, LABEL_GAP = 14, SECTION_GAP = 28, END_PAD = 40,
+    // where each list's window begins, and Tabs' card under its label (v7 places both)
+    TALK_Y = 100, TABS_Y = 110, TABS_CARD = 42, AGENTS_Y = 106,
+    // Talk's and Tabs' rows, then an agents list's; the name and second line centred so v7's two lines (1.45) sit in the middle
+    ROW = 100, PET = 64, ICON = 60, NAME_CY = 32, SUB_CY = 74,
+    AROW = 112, APET = 80, ANAME_CY = 38, ASUB_CY = 80,
+    // the second line's parts, 8 px apart: the dot, the equaliser (10 px more after it), the 24 px app icon
+    SUB_GAP = 8, DOT = 14, EQ_W = 32, EQ_GAP = 10, EQ_H = 22, SMALL = 24,
+    // the right of a row: the mic (v7's 22 px svg), the count 14 px before the ›, the dot 14 px before the count
+    MIC_W = 22, MIC_H = 29, RIGHT_GAP = 14, CHEV_UP = 2,
+    TILE_R = 16, LEAD_R = 12, FADE_H = 60,
+    DIM = 40,   // an offline member: its pet and name kept at 40 % over the card (D22b)
+};
+enum { ST_NONE, ST_NEEDS, ST_WORKING, ST_DONE };   // a second line's status
+
+// A list's window on the glass: its top (the content's top, under the band when it shows) and the content's y on the glass.
+typedef struct { pod_out_frame_t *f; const pod_model_t *m; int off, top, shift, last; uint32_t now; } list_t;
+
+static int band_off(const pod_nav_t *nav, const pod_model_t *m)
+{
+    return m->needs_on && !nav->card.up && ht_needs_waiting(&m->needs, NULL) > 0 ? BAND_OFF : 0;
+}
+
+// The window from `top` (+ the band's 20) to the glass's bottom over content `h` px tall: the frame's scroll in rows of `pitch`,
+// clamped to the last that still fills the window, and the content's shift up in px (the last row's lands the end on the bottom).
+static list_t window(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t *m, int top, int h, int pitch, uint32_t now_ms)
+{
+    list_t l = { f, m, band_off(nav, m), 0, 0, 0, now_ms };
+    l.top = top + l.off;
+    const int over = h - (GLASS - l.top);
+    l.last = over > 0 ? (over + pitch - 1) / pitch : 0;
+    int row = nav->depth ? nav->stack[nav->depth - 1].scroll : 0;
+    row = row < 0 ? 0 : row > l.last ? l.last : row;
+    l.shift = over > 0 && row * pitch > over ? over : row * pitch;
+    return l;
+}
+static int at(const list_t *l, int y) { return l->top + y - l->shift; }   // content y -> the glass
+static bool shown(const list_t *l, int y, int h) { return at(l, y) < GLASS && at(l, y) + h > l->top; }
+
+// A hit over a row of the window, cut to it.
+static void row_hit(const list_t *l, int y, int h, pod_action_t a, int arg, const char *id)
+{
+    int y0 = at(l, y), y1 = y0 + h;
+    if (y0 < l->top) y0 = l->top;
+    if (y1 > GLASS) y1 = GLASS;
+    if (y1 > y0) pod_hit_add_id(l->f, LIST_X, y0, LIST_W, y1 - y0, a, arg, id);
+}
+
+static void label(const list_t *l, int y, const char *t)
+{
+    if (shown(l, y, LABEL_H)) ph_text(l->f->scene, LABEL_X, at(l, y) + LABEL_H / 2, ht_pro_width(&ph_sb_22, t) + 2, &ph_sb_22, GREY, t);
+}
+
+// A card of n rows at content y, cut short of the glass's edges (its cut corners are off the glass or under the cover), and its rules.
+static void card(const list_t *l, int y, int n, int row)
+{
+    ht_scene_t *s = l->f->scene;
+    int y0 = at(l, y), y1 = y0 + n * row;
+    if (y0 >= GLASS || y1 <= l->top) return;
+    if (y0 < -LIST_R) y0 = -LIST_R;
+    if (y1 > GLASS + LIST_R) y1 = GLASS + LIST_R;
+    ht_pro_rect_aa(s, LIST_X, y0, LIST_W, y1 - y0, LIST_R, C(SURF));
+    for (int k = 1; k < n; k++)
+        if (shown(l, y + k * row, SEP_H)) ht_pro_rect(s, LIST_X + SEP_IN, at(l, y + k * row), LIST_W - SEP_IN, SEP_H, 0, C(SEP));
+}
+
+// The pet in a #2c2c2e circle z px across at (x, y): its REST face, still; no pet: its 44 px logo, else ">_". Dimmed: mixed over the card.
+static void avatar(ht_scene_t *s, int x, int y, int z, const char *engine, bool dim)
+{
+    ht_pro_rect_aa(s, x, y, z, z, z / 2, C(SURF2));
+    if (pod_pet_for(engine)) pod_pet_draw_flat(s, x, y, z, engine, POD_SCENE_REST, 0, 0, SURF2, 8);
+    else if (!pod_logo_draw(s, x + (z - LEAD) / 2, y + (z - LEAD) / 2, LEAD, engine)) {
+        const int w = ht_pro_width(&ph_mono_26, ">_");
+        ph_text(s, x + (z - w) / 2, y + z / 2, w + 2, &ph_mono_26, PH_ROOM_INK, ">_");
+    }
+    if (dim) pod_veil(s, x, y, z, z, x + z, true, y, z, C(SURF), C(SURF), C(SURF), 255u * (100 - DIM) / 100);
+}
+
+// v7's mic (a 20 x 26 svg at 22 px): the 9 x 17 body, the cup's lower half (radius 8.8, 2.6 px) and the stem, centred on cy.
+static void mic(ht_scene_t *s, int cy)
+{
+    const int x = LIST_X + LIST_W - PAD_R - MIC_W, y = cy - MIC_H / 2;
+    ht_pro_rect_aa(s, x + 7, y + 1, 9, 17, 4, C(MIC));
+    pod_arc(s, (x + 11) * 16, (y + 13) * 16 + 3, 141, 42, 270, 90, C(MIC));
+    ht_pro_rect(s, x + 10, y + 22, 3, 6, 0, C(MIC));
+}
+
+static void name(ht_scene_t *s, int x, int cy, int right, unsigned rgb, const char *t)
+{
+    char fit[CABLE_NAME_MAX + 4];
+    ph_fit(fit, sizeof fit, t, &ph_sb_32, right - x);
+    ph_text(s, x, cy, ht_pro_width(&ph_sb_32, fit) + 2, &ph_sb_32, rgb, fit);
+}
+
+// One part of the second line at x, the next part's x returned.
+static int part(ht_scene_t *s, int x, int cy, int right, unsigned rgb, const char *t)
+{
+    char fit[48];
+    ph_fit(fit, sizeof fit, t, &ph_rg_24, right - x);
+    const int w = ht_pro_width(&ph_rg_24, fit);
+    ph_text(s, x, cy, w + 2, &ph_rg_24, rgb, fit);
+    return x + w + SUB_GAP;
+}
+
+// The second line: the status (Needs you after its dot, Working after the equaliser, Done), then the app the apps frame names, with
+// " · " after a status and its 24 px icon before its name; an app it does not name: no app part at all.
+static void second_line(const list_t *l, int x, int cy, int right, int status, const char *app_id)
+{
+    ht_scene_t *s = l->f->scene;
+    if (status == ST_NEEDS) {
+        ht_pro_rect_aa(s, x, cy - DOT / 2, DOT, DOT, DOT / 2, C(ORANGE));
+        x = part(s, x + DOT + SUB_GAP, cy, right, ORANGE, "Needs you");
+    } else if (status == ST_WORKING) {
+        ph_working_mark(s, x, cy + EQ_H / 2, PH_ROOM_GREEN, l->now);
+        x = part(s, x + EQ_W + EQ_GAP + SUB_GAP, cy, right, GREY, "Working");
+    } else if (status == ST_DONE) {
+        part(s, x, cy, right, GREY, "Done");
+    }
+    const char *app = app_id ? pod_model_app_name(l->m, app_id) : NULL;
+    if (!app || !app[0]) return;
+    if (status != ST_NONE) x = part(s, x, cy, right, GREY, "\xc2\xb7");
+    const pod_app_style_t *style = pod_app_style(app_id);
+    if (style && style->icon24) {
+        const pod_app_icon_t *i = style->icon24;
+        const ht_pro_bitmap_t b = { i->rgb565, i->alpha, i->size, i->size, 0, NULL };
+        ht_pro_image(s, x, cy - SMALL / 2, &b);
+        x += SMALL + SUB_GAP;
+    }
+    part(s, x, cy, right, GREY, app);
+}
+
+// A row's right: the › 30 px in, the count before it, an orange dot before that where one waits. Returns where it begins.
+static int count_and_more(ht_scene_t *s, int cy, int count, bool waits)
+{
+    static const char more[] = "\xe2\x80\xba";
+    int x = LIST_X + LIST_W - PAD_R - ht_pro_width(&ph_rg_36, more);
+    ph_text(s, x, cy - CHEV_UP, ht_pro_width(&ph_rg_36, more) + 2, &ph_rg_36, MIC, more);
+    char n[8];
+    snprintf(n, sizeof n, "%d", count);
+    x -= RIGHT_GAP + ht_pro_width(&ph_rg_28, n);
+    ph_text(s, x, cy, ht_pro_width(&ph_rg_28, n) + 2, &ph_rg_28, GREY, n);
+    if (waits) {
+        x -= RIGHT_GAP + DOT;
+        ht_pro_rect_aa(s, x, cy - DOT / 2, DOT, DOT, DOT / 2, C(ORANGE));
+    }
+    return x;
+}
+
+// A stroke at 45 degrees from (x0, y0) to (x1, y1), in 16ths of a px, o 16ths to each side along each axis: two triangles sharing an
+// inner diagonal (ph_check's way).
+static void stroke45(ht_scene_t *s, int x0, int y0, int x1, int y1, int o, uint16_t ink)
+{
+    const int nx = (y1 > y0 ? 1 : -1) * o, ny = (x1 > x0 ? -1 : 1) * o;
+    pod_tri_inner(s, x0 + nx, y0 + ny, x1 + nx, y1 + ny, x1 - nx, y1 - ny, ink, 1u << 2);
+    pod_tri_inner(s, x0 + nx, y0 + ny, x1 - nx, y1 - ny, x0 - nx, y0 - ny, ink, 1u << 0);
+}
+
+// The header: ‹ (not at the root), and the title after its lead (an app's 44 px icon, or a tab's tile in c[0] -> c[1]), the two centred.
+static void header(const list_t *l, bool back, const char *title, const pod_app_icon_t *icon, const unsigned *tile)
+{
+    ht_scene_t *s = l->f->scene;
+    const int cy = TITLE_CY + l->off, lead = icon || tile ? LEAD + LEAD_GAP : 0;
+    char fit[CABLE_NAME_MAX + 4];
+    ph_fit(fit, sizeof fit, title, &ph_bd_36, TITLE_W - lead);
+    const int w = ht_pro_width(&ph_bd_36, fit), x = (GLASS - lead - w) / 2;
+    if (icon) {
+        const ht_pro_bitmap_t b = { icon->rgb565, icon->alpha, icon->size, icon->size, 0, NULL };
+        ht_pro_image(s, x, cy - LEAD / 2, &b);
+    } else if (tile) {
+        pod_grad_aa(s, x, cy - LEAD / 2, LEAD, LEAD, LEAD_R, C(tile[0]), C(tile[1]));
+    }
+    ph_text(s, x + lead, cy, w + 2, &ph_bd_36, INK, fit);
+    if (!back) return;
+    const int by = BACK_Y + l->off;
+    ht_pro_rect_aa(s, BACK_X, by, BACK, BACK, BACK / 2, C(SURF2));
+    // v7's ‹: M10 2 L2 10 l8 8 in a 12 x 20 box shown 20 x 32, a 2.6-unit stroke with round ends: 13 px arms, 4 px wide, its tip 23 px in.
+    enum { TIP_X = BACK_X + 23, ARM = 13, STROKE = 4 };
+    const int tx = TIP_X * 16, ty = (by + BACK / 2) * 16, ex = (TIP_X + ARM) * 16, o = STROKE * 16 * 707 / 2000;
+    stroke45(s, ex, ty - ARM * 16, tx, ty, o, C(INK));
+    stroke45(s, tx, ty, ex, ty + ARM * 16, o, C(INK));
+    const int pts[3][2] = { { TIP_X + ARM, by + BACK / 2 - ARM }, { TIP_X, by + BACK / 2 }, { TIP_X + ARM, by + BACK / 2 + ARM } };
+    for (int i = 0; i < 3; i++) ht_pro_rect_aa(s, pts[i][0] - STROKE / 2, pts[i][1] - STROKE / 2, STROKE, STROKE, STROKE / 2, C(INK));
+    pod_hit_add(l->f, BACK_X, by, BACK, BACK, POD_A_BACK, 0);
+}
+
+// What frames the list: the content that scrolled under the header covered, the last 60 px faded, and the drag over the window, last.
+static void frame(const list_t *l)
+{
+    ht_scene_t *s = l->f->scene;
+    if (l->shift > 0) ht_pro_rect(s, 0, 0, GLASS, l->top, 0, C(BG));
+    pod_fade(s, 0, GLASS - FADE_H, GLASS, FADE_H, false, C(BG));
+}
+static void drag(const list_t *l) { pod_hit_add(l->f, 0, l->top, GLASS, GLASS - l->top, POD_A_SCROLL, l->last); }
+
+// The tab's main engine: the most agents, a tie to the first in pane order (Home's cards' rule); NULL for none.
+static const char *main_engine(const pod_model_t *m, const pod_tab_t *t)
+{
+    const char *best = NULL;
+    int best_n = 0;
+    for (int k = 0; k < t->count && k < POD_PANES_MAX; k++) {
+        if (t->agent[k] < 0 || t->agent[k] >= m->agent_count) continue;
+        const char *e = m->agents[t->agent[k]].engine;
+        int n = 0;
+        for (int j = 0; j < t->count && j < POD_PANES_MAX; j++)
+            n += t->agent[j] >= 0 && t->agent[j] < m->agent_count && !strcmp(m->agents[t->agent[j]].engine, e);
+        if (n > best_n) { best_n = n; best = e; }
+    }
+    return best;
+}
+static bool tab_waits(const pod_model_t *m, const pod_tab_t *t)
+{
+    for (int k = 0; k < t->count && k < POD_PANES_MAX; k++)
+        if (t->agent[k] >= 0 && t->agent[k] < m->agent_count && pod_model_eff(m, &m->agents[t->agent[k]]) == POD_ASKING) return true;
+    return false;
+}
+
+void ph_needs_talk_list(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uint32_t now_ms)
+{
+    ht_scene_t *s = f->scene;
+    s->background = C(BG);
+    const int recents = m->talked_known ? m->talked_count : 0, head = LABEL_H + LABEL_GAP;
+    const int apps_y = recents ? head + recents * ROW + SECTION_GAP : 0;
+    const int end = m->app_count ? apps_y + head + m->app_count * ROW : recents ? head + recents * ROW : 0;
+    const list_t l = window(f, nav, m, TALK_Y, end + END_PAD, ROW, now_ms);
+    if (recents) {
+        label(&l, 0, "Recents");
+        card(&l, head, recents, ROW);
+        for (int i = 0; i < recents; i++) {
+            const pod_talked_t *r = &m->talked[i];
+            const int y = head + i * ROW;
+            if (!shown(&l, y, ROW)) continue;
+            const int top = at(&l, y), right = LIST_X + LIST_W - PAD_R - MIC_W - GAP, x = LIST_X + PAD_L + PET + GAP;
+            avatar(s, LIST_X + PAD_L, top + (ROW - PET) / 2, PET, r->engine, false);
+            name(s, x, top + NAME_CY, right, INK, r->name);
+            const int st = r->state == POD_TALKED_NEEDS ? ST_NEEDS : r->state == POD_TALKED_WORKING ? ST_WORKING : ST_NONE;
+            second_line(&l, x, top + SUB_CY, right, st, r->app);
+            mic(s, top + ROW / 2);
+            row_hit(&l, y, ROW, POD_A_TALK_TO, i, r->id);
+        }
+    }
+    if (m->app_count) {
+        label(&l, apps_y, "Apps");
+        card(&l, apps_y + head, m->app_count, ROW);
+        for (int i = 0; i < m->app_count; i++) {
+            const pod_app_t *a = &m->apps[i];
+            const int y = apps_y + head + i * ROW;
+            if (!shown(&l, y, ROW)) continue;
+            const int top = at(&l, y), cy = top + ROW / 2;
+            const pod_app_style_t *style = pod_app_style(a->id);
+            if (style && style->icon60) {
+                const pod_app_icon_t *i60 = style->icon60;
+                const ht_pro_bitmap_t b = { i60->rgb565, i60->alpha, i60->size, i60->size, 0, NULL };
+                ht_pro_image(s, LIST_X + PAD_L, cy - ICON / 2, &b);
+            }
+            const int right = count_and_more(s, cy, a->count, a->waiting > 0);
+            name(s, LIST_X + PAD_L + ICON + GAP, cy, right - GAP, INK, a->name);
+            row_hit(&l, y, ROW, strcmp(a->id, POD_APP_HARNESS) ? POD_A_TALK_APP : POD_A_TABS_LIST, i, a->id);
+        }
+    }
+    frame(&l);
+    header(&l, false, "Talk", NULL, NULL);
+    drag(&l);
+}
+
+void ph_needs_tabs_list(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uint32_t now_ms)
+{
+    ht_scene_t *s = f->scene;
+    s->background = C(BG);
+    const list_t l = window(f, nav, m, TABS_Y, TABS_CARD + m->tab_count * ROW + END_PAD, ROW, now_ms);
+    label(&l, 0, "Tabs");
+    card(&l, TABS_CARD, m->tab_count, ROW);
+    for (int t = 0; t < m->tab_count; t++) {
+        const pod_tab_t *tab = &m->tabs[t];
+        const int y = TABS_CARD + t * ROW;
+        if (!shown(&l, y, ROW)) continue;
+        const int cy = at(&l, y) + ROW / 2;
+        unsigned c[2];
+        ph_engine_tint(main_engine(m, tab), &c[0], &c[1]);
+        pod_grad_aa(s, LIST_X + PAD_L, cy - ICON / 2, ICON, ICON, TILE_R, C(c[0]), C(c[1]));
+        const int right = count_and_more(s, cy, tab->count, tab_waits(m, tab));
+        name(s, LIST_X + PAD_L + ICON + GAP, cy, right - GAP, INK, tab->name);
+        row_hit(&l, y, ROW, POD_A_TAB_AGENTS, t, tab->id);
+    }
+    frame(&l);
+    const pod_app_style_t *style = pod_app_style(POD_APP_HARNESS);
+    const char *title = pod_model_app_name(m, POD_APP_HARNESS);
+    header(&l, true, title ? title : "Harness", style ? style->icon44 : NULL, NULL);
+    drag(&l);
+}
+
+int ph_needs_agents_of(const pod_nav_t *nav, const pod_model_t *m, const pod_agent_t *out[], int max)
+{
+    const pod_frame_t *f = nav->depth ? &nav->stack[nav->depth - 1] : NULL;
+    return f && f->view == POD_V_AGENTS_LIST ? pod_nav_list(nav, m, out, max) : 0;
+}
+
+void ph_needs_agents_list(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uint32_t now_ms)
+{
+    ht_scene_t *s = f->scene;
+    s->background = C(BG);
+    const pod_agent_t *list[POD_AGENTS_MAX];
+    const int n = ph_needs_agents_of(nav, m, list, POD_AGENTS_MAX);
+    const list_t l = window(f, nav, m, AGENTS_Y, n * AROW + END_PAD, AROW, now_ms);
+    card(&l, 0, n, AROW);
+    for (int i = 0; i < n; i++) {
+        const pod_agent_t *a = list[i];
+        const int y = i * AROW;
+        if (!shown(&l, y, AROW)) continue;
+        const int top = at(&l, y), right = LIST_X + LIST_W - PAD_R - MIC_W - GAP, x = LIST_X + PAD_L + APET + GAP;
+        const pod_state_t st = pod_model_eff(m, a);
+        const bool off = st == POD_OFFLINE;
+        avatar(s, LIST_X + PAD_L, top + (AROW - APET) / 2, APET, a->engine, off);
+        name(s, x, top + (off ? AROW / 2 : ANAME_CY), right, off ? ph_mix(INK, SURF, DIM) : INK, a->name);
+        if (off) continue;   // D22b: no status, no mic, no hit
+        second_line(&l, x, top + ASUB_CY, right, st == POD_ASKING ? ST_NEEDS : st == POD_WORKING ? ST_WORKING : ST_DONE, NULL);
+        mic(s, top + AROW / 2);
+        row_hit(&l, y, AROW, POD_A_TALK_TO, i, a->id);
+    }
+    frame(&l);
+    const pod_frame_t *top = nav->depth ? &nav->stack[nav->depth - 1] : NULL;
+    if (top && top->tab == POD_TAB_APP) {
+        const pod_app_style_t *style = pod_app_style(top->tab_id);
+        const char *title = pod_model_app_name(m, top->tab_id);
+        header(&l, true, title ? title : top->tab_id, style ? style->icon44 : NULL, NULL);
+    } else if (top && top->tab >= 0 && top->tab < m->tab_count) {
+        unsigned c[2];
+        ph_engine_tint(main_engine(m, &m->tabs[top->tab]), &c[0], &c[1]);
+        header(&l, true, m->tabs[top->tab].name, NULL, c);
+    }
+    drag(&l);
+}
