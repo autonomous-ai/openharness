@@ -85,8 +85,7 @@ async function run(options: {
   /** How many times faster than the host's the helper's clock runs. */
   faster?: number
 } = {}) {
-  // Under /tmp, so the socket fits its 96 bytes (lib/localSocket.ts): this Mac's tmpdir() would put it at about 101.
-  const profile = mkdtempSync(join(windows ? tmpdir() : '/tmp', 'oc-'))
+  const profile = mkdtempSync(join(tmpdir(), 'oc-'))
   const root = join(profile, '.harness')
   const data = join(root, 'cli', 'data')
   mkdirSync(data, { recursive: true, mode: 0o700 })
