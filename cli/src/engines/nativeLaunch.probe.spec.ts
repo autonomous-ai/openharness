@@ -98,6 +98,8 @@ it('holds inherited output pipes within a bound and recovers probe capacity afte
   fixture.identity = 'held-8'
   const held = { ok: false, error: 'NATIVE_LAUNCH_HELD', unavailable: 'native', detail: 'Waiting to confirm the selected executable’s permission flags (/fixture/permission-engine).' }
   expect(await inspectNativeLaunch('claude')).toEqual(held)
+  // A core stall lines every probe's deadline up in one turn: none of their slots is back yet when the test asks again.
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 600)
   let timer: ReturnType<typeof setTimeout> | undefined
   const answers = await Promise.race([Promise.all(pending), new Promise<'unsettled'>(done => { timer = setTimeout(() => done('unsettled'), 7000) })])
   clearTimeout(timer)
