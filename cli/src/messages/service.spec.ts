@@ -1,7 +1,7 @@
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { BackendNotice, TurnDelivery } from '../core/api.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import { HACHI_ID } from '../dsh/builtinIds.js'
@@ -827,6 +827,10 @@ describe('from the owner\'s other machines', () => {
   })
 
   it('refuses a hand-over once too many messages wait on this machine', async () => {
+    // Each change rewrites the whole state.json: reached by hand-overs alone, the limit took 2,506 saves of a file
+    // growing to ~300 KB, 31.6 s on a loaded machine against the 30 s timeout (#4961).
+    const saves = vi.spyOn(MessageStore.prototype, 'save')
+    onTestFinished(() => saves.mockRestore())
     const t = setup()
     for (let i = 0; i < LIMITS.waiting; i++) {
       const m = { ...incoming(), id: `m${String(i).padStart(7, '0')}` }
@@ -834,6 +838,7 @@ describe('from the owner\'s other machines', () => {
       t.deliveryEvent({ deliveryId: t.delivered.at(-1)![2], sessionId: 'api', state: 'rejected', reason: 'team_waiting_idle' })
     }
     expect(await t.ask({ action: 'deliver', message: { ...incoming(), id: 'mzzzzzzz' } }, OWNER_REMOTE)).toMatchObject({ error: 'MAILBOX_FULL' })
+    expect(saves.mock.calls.length).toBeLessThan(50)
     // Five hundred deliveries, each saved to disk: about five seconds on a busy machine.
   }, 30_000)
 
