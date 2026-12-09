@@ -20,6 +20,8 @@ const HEADER_AND_BYTES = '{"size":9}\nthe build'
 
 const dirs: string[] = []
 afterEach(() => {
+  // A stubbed TEMP would otherwise move every later test's folder.
+  vi.unstubAllEnvs()
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
 })
 
