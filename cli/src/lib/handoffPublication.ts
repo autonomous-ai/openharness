@@ -117,6 +117,8 @@ async function directory(flushes: Flushes, path: string, kind: 'state' | 'projec
 export async function publishHandoff(directoryPath: string, candidate: PreparedHandoff,
   verify: (prepared: PreparedHandoff, reserved: boolean) => void,
   checkRequest: () => void,
+  /** Windows: makes the project's handoff folder owner-only before anything is written in it (lib/windows/privateFolder.ts). */
+  privateFolder?: (path: string) => Promise<void>,
 ): Promise<HandoffOutcome> {
   const token = Symbol(), locks: string[] = [], flushes = new Flushes()
   try {
@@ -273,6 +275,8 @@ export async function publishHandoff(directoryPath: string, candidate: PreparedH
     fence()
     exclusionBaseline()
     await directory(flushes, join(cwd, '.harness'), 'project'); await directory(flushes, folder, 'project')
+    // Every publication, so a folder an earlier release left open is closed with what is in it, then fenced again.
+    if (privateFolder) { await privateFolder(folder); fence() }
     if (!receipt.destination) {
       const folders = new NativeFiles(); folders.locate(folder)
       receipt.destination = folders.paths.snapshot(); await save()

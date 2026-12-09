@@ -11,6 +11,9 @@ import { verifyHandoffVersion } from '../lib/handoffFiles.js'
 import { isSubagentTranscript } from '../lib/subagentTranscript.js'
 import { SQLITE_BACKED_ENGINES } from '../lib/sqliteRead.js'
 import { publishHandoff } from '../lib/handoffPublication.js'
+import { runGuestCommand } from '../lib/guestRunner.js'
+import { privateFolders } from '../lib/windows/privateFolder.js'
+import { hostPlatform } from '../engines/kit/windowsFiles.js'
 import { validateHandoff } from '../lib/handoffValidation.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import type { TurnSource } from '../lib/sessionSearch/sessionTurns.js'
@@ -23,12 +26,22 @@ export interface HandoffPublicationDeps {
   now?(): number
   /** How long a discovery or a selection is kept for its request: the request's deadline. */
   deadlineMs?: number
+  /** Makes the project's handoff folder owner-only; by default handoffPrivateFolder's. */
+  privateFolder?: (path: string) => Promise<void>
+}
+/** On Windows, where a POSIX mode is ignored and a folder inherits its repository's access, the core runs icacls (and
+ *  whoami, once) for each handoff (#4946); elsewhere the modes the files are made with suffice. */
+export function handoffPrivateFolder(platform: NodeJS.Platform = hostPlatform()): ((path: string) => Promise<void>) | undefined {
+  return platform === 'win32'
+    ? privateFolders({ runner: runGuestCommand, log: line => console.warn(line), now: () => performance.now() })
+    : undefined
 }
 const hold = (): never => { throw new HandoffError('IDENTITY_UNAVAILABLE') }
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b)
 export function createHandoffPublisher(deps: HandoffPublicationDeps) {
   const now = deps.now ?? (() => performance.now())
   const keptMs = deps.deadlineMs ?? HANDOFF_DEADLINE_MS
+  const privateFolder = deps.privateFolder ?? handoffPrivateFolder()
   const discoveries = new Map<string, { found: Pick<TurnSource, 'engine' | 'sessionId' | 'transcriptPath'> | null; until: number }>()
   const located = new Map<string, { path: string | null; until: number }>()
   const locatorKey = (engine: string, id: string, profile?: string) => JSON.stringify([engine, id, profile ?? null])
@@ -126,7 +139,7 @@ export function createHandoffPublisher(deps: HandoffPublicationDeps) {
       }
       return await publishHandoff(join(deps.directory, 'handoff-receipts'), prepared, verify, () => {
         if (!permit.current(request)) throw new HandoffError('HANDOFF_UNAVAILABLE')
-      })
+      }, privateFolder)
     } catch (error) {
       if (error instanceof HandoffError) throw error
       return hold()

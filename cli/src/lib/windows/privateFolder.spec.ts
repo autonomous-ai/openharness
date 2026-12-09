@@ -57,7 +57,7 @@ describe('privateFolders', () => {
     ['ICACLS_FAILED', { whoami: [whoamiOk], icacls: [{ code: null, stdout: '', stderr: 'spawn ENOENT' }] }],
     ['ICACLS_TIMEOUT', { whoami: [whoamiOk], icacls: [{ code: null, stdout: '', stderr: '', ms: PRIVATE_FOLDER_TIMEOUT_MS }] }],
   ] as const)('holds on %s, its log naming the code and no path', async (code, answers) => {
-    const { make, logs } = rig(structuredClone(answers) as Record<string, Answer[]>)
+    const { make, logs } = rig(structuredClone(answers) as unknown as Record<string, Answer[]>)
     await expect(make(FOLDER)).rejects.toEqual(new HandoffError('HANDOFF_UNAVAILABLE'))
     expect(logs).toEqual([`[handoff] private folder · ${code}`])
     expect(logs.join('\n')).not.toContain('src')
