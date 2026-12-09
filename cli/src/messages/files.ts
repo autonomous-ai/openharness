@@ -37,8 +37,8 @@ export class ByteBudget {
    *  the limit). */
   freeAt(key: string, bytes: number, limit: number, windowMs: number, now: number): number | null {
     this.forget(windowMs, now)
-    // Oldest first: a clock set back leaves the takes out of the order they were made in.
-    const takes = [...(this.taken.get(key) ?? [])].sort((a, b) => a.at - b.at)
+    // Oldest first, as made: forget keeps every take at or before now, so one made later is never earlier.
+    const takes = this.taken.get(key) ?? []
     let used = takes.reduce((sum, t) => sum + t.bytes, 0)
     if (used + bytes <= limit) return null
     for (const t of takes) {
@@ -55,9 +55,11 @@ export class ByteBudget {
     return true
   }
 
+  /** Drops the takes past the window. A take from the clock's future (it was set back) counts as made now: kept as it
+   *  was, it would hold the budget for as long as the clock jumped, and a person read "in N min" with N that jump. */
   private forget(windowMs: number, now: number): void {
     for (const [key, takes] of this.taken) {
-      const kept = takes.filter((t) => now - t.at < windowMs)
+      const kept = takes.map((t) => (t.at > now ? { at: now, bytes: t.bytes } : t)).filter((t) => now - t.at < windowMs)
       if (kept.length) this.taken.set(key, kept)
       else this.taken.delete(key)
     }
@@ -123,6 +125,9 @@ export class FilePacer {
     if (lane.sleeping) return
     for (;;) {
       const now = this.clock.now()
+      // Frames begun in the clock's future (it was set back) count as begun now: kept as they were, they would never
+      // leave the window, and the tab's files would sleep for as long as the clock jumped. Now keeps the cap safe.
+      if (this.rate && lane.begun.length && lane.begun[lane.begun.length - 1] > now) lane.begun = lane.begun.map((t) => Math.min(t, now))
       if (this.rate) while (lane.begun.length && now - lane.begun[0] >= this.rate.windowMs) lane.begun.shift()
       if (!lane.waiting.length || lane.held >= this.inFlight) break
       if (this.rate) {
