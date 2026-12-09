@@ -502,6 +502,79 @@ describe('owner authority and read-only observation', () => {
       expect(opened).toHaveLength(1)
     })
 
+    /** Dana holds control while an earlier change of the owner's is still publishing, which holds the controls' queue
+     *  until `release`. */
+    async function danaBehindAPublish() {
+      await write(['dana@example.com'])
+      const dana = await connect('dana@example.com', 'observer:dana', { authorId: 'user-dana', authorName: 'Dana' })
+      await take(dana)
+      timeline(dana)
+      let answer!: () => void
+      const publishing = new Promise<void>(started => publish.mockImplementationOnce(() => new Promise(resolve => {
+        answer = () => resolve({ status: 200, body: {} }); started()
+      })))
+      const earlier = write(['eli@example.com'])
+      await publishing
+      return { dana, release: async () => { answer(); await earlier } }
+    }
+    const revokes: Array<{ name: string; control: (grantId: string) => Promise<unknown>; after: string[] }> = [
+      { name: 'a switch to read', after: [],
+        control: () => owner.manage('harness_share_invite', { agentId: 'agent', emails: ['dana@example.com'], permission: 'read' }) },
+      { name: 'a removal', after: ['observer_closed'],
+        control: (id) => owner.manage('harness_share_remove', { agentId: 'agent', id }) },
+      { name: 'the link turned off', after: ['observer_closed'],
+        control: () => owner.manage('harness_share_link', { agentId: 'agent', visibility: 'off' }) },
+    ]
+    // The PM's condition: a revoke applies at once, even mid-keystroke. The store changes only in the revoke's turn
+    // behind the owner's earlier changes, which may wait on a publish; the guest's input stops before that.
+    for (const { name, control, after } of revokes) {
+      it(`takes write away at once on ${name}, while an earlier change still publishes`, async () => {
+        const { dana, release } = await danaBehindAPublish()
+        const revoking = control(dana.grant.id)
+        await keystroke(dana, S1)
+        await input(dana, 'terminal_open', { ...OPEN, requestId: 'again', takeover: true })
+        expect(timeline(dana)).toEqual(['link terminal_close', 'terminal_closed WRITE_REMOVED',
+          'terminal_error VIEW_ONLY', 'terminal_error VIEW_ONLY'])
+        // Dana's write invitation, and Eli's, still held.
+        expect(publish).toHaveBeenCalledTimes(2)
+        await release()
+        await revoking
+        expect(timeline(dana)).toEqual(after)
+      })
+    }
+
+    // A failed switch gives write back, as the store still says Can control, but never while another revoke of the same
+    // invitation waits its turn.
+    it('holds write back until the last revoke waiting for an invitation has run', async () => {
+      const { dana, release } = await danaBehindAPublish()
+      vi.spyOn(store, 'invite').mockImplementationOnce(() => { throw new Error('Disk full') })
+      const failed = expect(owner.manage('harness_share_invite', { agentId: 'agent', emails: ['dana@example.com'],
+        permission: 'read' })).rejects.toThrow('Disk full')
+      const revoke = store.revoke.bind(store)
+      vi.spyOn(store, 'revoke').mockImplementationOnce((...args) => {
+        // The failed switch has ended, and the removal has not reached the store: Dana's Take control is still refused.
+        void input(dana, 'terminal_open', { ...OPEN, requestId: 'between', takeover: true })
+        return revoke(...args)
+      })
+      const removing = owner.manage('harness_share_remove', { agentId: 'agent', id: dana.grant.id })
+      await release()
+      await failed
+      await removing
+      expect(timeline(dana)).toEqual(['link terminal_close', 'terminal_closed WRITE_REMOVED', 'terminal_error VIEW_ONLY',
+        'observer_closed'])
+      expect(toolLink).toHaveBeenCalledTimes(1)
+    })
+
+    it('gives write back when a switch to read fails', async () => {
+      await write(['dana@example.com'])
+      const dana = await connect('dana@example.com', 'observer:dana')
+      vi.spyOn(store, 'invite').mockImplementationOnce(() => { throw new Error('Disk full') })
+      await expect(owner.manage('harness_share_invite', { agentId: 'agent', emails: ['dana@example.com'], permission: 'read' }))
+        .rejects.toThrow('Disk full')
+      await take(dana)
+      expect(read(dana)).toEqual([{ type: 'terminal_ready', payload: expect.objectContaining({ requestId: 'take', readOnly: false }) }])
+    })
+
     // The store is the truth at every frame and every tick, whatever changed it.
     it('takes control back at the next frame or tick once the store says read', async () => {
       await write(['ken@example.com', 'diego@example.com'])
@@ -526,7 +599,7 @@ describe('owner authority and read-only observation', () => {
       await take(ken)
       timeline(ken)
       await owner.manage('harness_share_remove', { agentId: 'agent', id: ken.grant.id })
-      expect(timeline(ken)).toEqual(['link terminal_close', 'observer_closed'])
+      expect(timeline(ken)).toEqual(['link terminal_close', 'terminal_closed WRITE_REMOVED', 'observer_closed'])
       expect(closeGuest).toHaveBeenCalledWith(ken.id, 'removed')
       await take(diego, S2)
       timeline(diego)
