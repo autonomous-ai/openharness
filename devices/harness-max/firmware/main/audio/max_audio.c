@@ -134,6 +134,9 @@ static bool spk_open(void *ctx)
     (void)ctx;
     esp_codec_dev_sample_info_t fs = { .sample_rate = AUDIO_SAMPLE_RATE, .channel = 1, .bits_per_sample = 16 };
     if (esp_codec_dev_open(s_spk, &fs) != ESP_CODEC_DEV_OK) {
+        // esp_codec_dev 1.6.2 marks the device open before it sets the chip up and keeps that mark on a failure, so
+        // without the close the next open would return OK with the DAC half never set up.
+        esp_codec_dev_close(s_spk);
         ESP_LOGW(TAG, "spk open failed");
         return false;
     }
@@ -244,6 +247,7 @@ bool audio_capture_start(void)
         esp_codec_dev_set_in_gain(s_mic, MAX_MIC_GAIN_DB);
         atomic_store(&s_rx_overruns, 0);
     } else {
+        esp_codec_dev_close(s_mic);   // undoes the open mark a failed open keeps, as spk_open's
         atomic_store(&s_open, false);
     }
     xSemaphoreGive(s_chip);
