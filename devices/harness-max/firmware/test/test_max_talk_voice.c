@@ -3,8 +3,9 @@
 // clock are host fakes, and a depth counter stands for the Max's lock. The replay functions below are max_app.c's
 // order: only the voice's atomic readers run under the lock, and every other pro_voice_* call runs after it.
 // Built: cc ... -DPRO_VOICE_TEST_HOOK -I main/app -I <pro>/main -I <pro>/main/app -I <pro>/main/display
-//        -I <pro>/main/pod -I <pro>/test/host_esp this main/app/max_talk.c <pro>/main/audio/pro_voice.c
-//        <pro>/main/pod/pod_model.c <pro>/main/pod/needs.c -lpthread
+//        -I <pro>/main/pod -I <pro>/test/host_esp this main/app/max_talk.c main/app/max_feed.c
+//        <pro>/main/audio/pro_voice.c <pro>/main/pod/pod_card.c <pro>/main/pod/pod_model.c <pro>/main/pod/needs.c
+//        -lpthread
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -18,6 +19,7 @@
 #include "cable/pro_cable.h"
 #include "esp_random.h"
 #include "esp_timer.h"
+#include "max_feed.h"
 #include "max_talk.h"
 #include "sys/config_store.h"
 #include "sys/last_words.h"
@@ -45,13 +47,12 @@ static struct {
     bool refuse, active, recording, mic_tried, heard;
     unsigned level;
     int starts, stops, aborts, aborts_quiet, cancels;
-    char agent[ID_MAX], lang[CFG_VLANG_MAX], upload[24], cancel_id[24];
+    char agent[ID_MAX], lang[CFG_VLANG_MAX], upload[24], cancel_id[24], reply[24];   // reply "": none
 } REC;
 bool pro_rec_init(void) { return true; }
 bool pro_rec_start(const char *agent, const char *lang, const char *upload, const char *reply)
 {
     CHECK(depth == 0);
-    (void)reply;
     if (REC.refuse || REC.active) return false;
     REC.starts++;
     REC.active = REC.recording = true;
@@ -60,6 +61,7 @@ bool pro_rec_start(const char *agent, const char *lang, const char *upload, cons
     snprintf(REC.agent, sizeof REC.agent, "%s", agent);
     snprintf(REC.lang, sizeof REC.lang, "%s", lang);
     snprintf(REC.upload, sizeof REC.upload, "%s", upload);
+    snprintf(REC.reply, sizeof REC.reply, "%s", reply ? reply : "");
     return true;
 }
 void pro_rec_stop(void) { CHECK(depth == 0); REC.stops++; REC.recording = false; }
@@ -91,12 +93,17 @@ static max_talk_t T;
 static pod_agent_t A1;
 static void (*AFTER_BEGIN)(void);   // another task acts between pro_voice_begin's return and max_talk_begun
 static void (*AFTER_CLOSE)(void);   // another task acts between the reply's pro_voice_close and its lock
+static void (*BEFORE_LOCK)(void);   // another task acts between a feed step's pro_voice_tick and its lock
+// A card's Reply runs through the feed, whose Talk is its own; pro_voice_tick's notices go to the Talk on the glass.
+static pod_model_t M;
+static max_feed_t F;
+static max_talk_t *NOTICE = &T;
 
 void pro_app_notice(const char *text)
 {
     CHECK(depth == 0);
     lock();
-    max_talk_notice(&T, text, now);
+    max_talk_notice(NOTICE, text, now);
     unlock();
 }
 
@@ -208,6 +215,8 @@ static void fresh(void)
     IN_BEGIN = NULL;
     AFTER_BEGIN = NULL;
     AFTER_CLOSE = NULL;
+    BEFORE_LOCK = NULL;
+    NOTICE = &T;
     now = 1000;
 }
 
@@ -219,7 +228,7 @@ static void listen(void)
     now += 100;
     step();
     CHECK(T.phase == MAX_TALK_LISTENING && T.mic_ms == now);
-    CHECK(strcmp(REC.agent, "a1") == 0 && strcmp(REC.lang, "vi") == 0 && strlen(REC.upload) == 16);
+    CHECK(strcmp(REC.agent, "a1") == 0 && strcmp(REC.lang, "vi") == 0 && strlen(REC.upload) == 16 && !REC.reply[0]);
 }
 
 // ---- the cases ------------------------------------------------------------------------------------------------------
@@ -509,6 +518,146 @@ static void error_after_a_step(void)
     CHECK(T.vfail == 1 && notice_is("Agent is busy"));
 }
 
+// ---- a card's Reply: max_app.c's order through the feed ---------------------------------------------------------
+// The render step with the card on the glass: Talk's rules, then the card's take.
+static void feed_step(void)
+{
+    pro_voice_tick(now);
+    if (BEFORE_LOCK) BEFORE_LOCK();
+    lock();
+    const max_voice_t v = {pro_voice_open(), pro_voice_waiting(), pro_voice_start_pending(), pro_rec_heard(),
+                           pro_rec_level()};
+    const max_talk_do_t todo = max_feed_talk_tick(&F, &v, now);
+    max_feed_card_tick(&F, now);
+    unlock();
+    if (todo == MAX_TALK_DO_CANCEL) pro_voice_end(false);
+}
+
+// The card's Reply: Talk for the row's agent, then the voice with the row's id as its replyId.
+static max_talk_do_t reply_tap(const char *row)
+{
+    lock();
+    const max_talk_do_t todo = max_feed_reply(&F, row, pro_voice_open(), now);
+    char agent[ID_MAX], reply[sizeof F.talk.reply];
+    snprintf(agent, sizeof agent, "%s", F.talk.agent);
+    snprintf(reply, sizeof reply, "%s", F.talk.reply);
+    unlock();
+    if (todo == MAX_TALK_DO_BEGIN) {
+        pro_voice_begin(agent, reply[0] ? reply : NULL);
+        lock();
+        max_feed_talk_begun(&F, pro_voice_open(), now);
+        unlock();
+    }
+    return todo;
+}
+
+static void feed_talk_tap(bool close)
+{
+    lock();
+    const max_talk_do_t todo = max_feed_talk_tap(&F, close, pro_voice_start_pending(), now);
+    unlock();
+    if (todo == MAX_TALK_DO_SEND) pro_voice_end(true);
+    if (todo == MAX_TALK_DO_CANCEL) pro_voice_end(false);
+}
+
+static void feed_result(bool ok, const char *text)
+{
+    const bool open = pro_voice_open();
+    if (open) pro_voice_close();
+    lock();
+    max_feed_voice_result(&F, open, ok, text, now);
+    unlock();
+}
+
+// c1's card on the glass and its Reply listening, the person heard. Returns when the Reply was pressed.
+static uint32_t card_reply_listening(void)
+{
+    fresh();
+    NOTICE = &F.talk;
+    max_feed_init(&F, &M);
+    max_feed_link(&F, true);
+    const pro_agent_row_t agents[] = {{.id = "a1", .name = "Alpha"}};
+    max_feed_agents(&F, agents, 1, false, true, now);
+    max_feed_needs_on(&F, true, true);
+    ht_need_t c1;
+    memset(&c1, 0, sizeof c1);
+    snprintf(c1.id, sizeof c1.id, "c1");
+    snprintf(c1.agent, sizeof c1.agent, "a1");
+    snprintf(c1.name, sizeof c1.name, "Alpha");
+    snprintf(c1.text, sizeof c1.text, "Ship it?");
+    c1.kind = HT_NEED_CARD;
+    c1.act = HT_NEED_VOICE;
+    c1.take = true;
+    lock();
+    max_feed_needs(&F, &c1, 1, 1, now);
+    unlock();
+    feed_step();
+    CHECK(F.card.up && !F.card.replying);
+    now += 700;   // past the dead time of a card that came by itself
+
+    const uint32_t begin = now;
+    CHECK(reply_tap("c1") == MAX_TALK_DO_BEGIN);
+    CHECK(strcmp(REC.reply, "c1") == 0 && strcmp(REC.agent, "a1") == 0 && REC.starts == 1);
+    CHECK(F.card.replying && strcmp(F.talk.reply, "c1") == 0 && strcmp(F.talk.quote, "Ship it?") == 0);
+    CHECK(F.talk.phase == MAX_TALK_STARTING && !F.talk.begin_pending && pro_voice_open());
+    REC.mic_tried = true;
+    now += 100;
+    feed_step();
+    CHECK(F.talk.phase == MAX_TALK_LISTENING && F.card.replying);
+    REC.heard = true;
+    now += 100;
+    feed_step();
+    return begin;
+}
+
+// 18. A card's Reply, spoken and sent: the row's id goes to pro_voice_begin as its replyId, Talk quotes the row, the
+// send is the card's too, and the reply that reached the agent shows its page with the card closed over it.
+static void card_reply_reached(void)
+{
+    card_reply_listening();
+    feed_talk_tap(false);
+    CHECK(REC.stops == 1 && pro_voice_waiting() && F.talk.phase == MAX_TALK_SENDING && F.card.reply_sending);
+    sender_done();
+    now += 1000;
+    feed_step();
+    CHECK(F.talk.phase == MAX_TALK_SENDING && F.card.replying && REC.cancels == 0);
+
+    feed_result(true, "a1");
+    max_screen_t sc;
+    max_feed_screen(&F, &sc);
+    CHECK(sc.kind == MAX_SCREEN_AGENT && strcmp(F.page_agent, "a1") == 0 && !F.card.up && !F.card.replying);
+    CHECK(F.talk.phase == MAX_TALK_IDLE && !pro_voice_open() && max_talk_notice_now(&F.talk, now) == NULL);
+    now += 100;
+    feed_step();
+    CHECK(REC.cancels == 0 && REC.aborts == 0 && REC.stops == 1 && F.talk.sent == 1 && F.talk.vfail == 0);
+}
+
+static void needs_off(void)
+{
+    lock();
+    max_feed_needs_on(&F, false, false);
+    unlock();
+}
+
+// 19. Needs off as the 600 s cap sends a card's Reply: the step's pro_voice_tick sent the clip, and needs off took the
+// Reply's Talk down before the step's lock. The clip is on its way, as the Pro's orphan rule leaves a voice that waits
+// for its reply: no voice.abort follows it, and its reply, when it comes, ends the voice.
+static void card_reply_cap_needs_off(void)
+{
+    const uint32_t begin = card_reply_listening();
+    BEFORE_LOCK = needs_off;
+    now = begin + 600000;
+    feed_step();
+    CHECK(REC.stops == 1 && pro_voice_open() && pro_voice_waiting() && REC.cancels == 0 && REC.aborts == 0);
+    CHECK(!F.card.up && !F.card.replying && F.talk.phase == MAX_TALK_IDLE);
+    BEFORE_LOCK = NULL;
+    now += 100;
+    feed_step();
+    CHECK(pro_voice_waiting() && REC.cancels == 0);
+    feed_result(true, "a1");
+    CHECK(!pro_voice_open() && F.talk.phase == MAX_TALK_IDLE && REC.cancels == 0 && REC.aborts == 0);
+}
+
 int main(void)
 {
     snprintf(A1.id, sizeof A1.id, "a1");
@@ -531,6 +680,8 @@ int main(void)
     next_talk_silent();
     next_talk_refused();
     error_after_a_step();
+    card_reply_reached();
+    card_reply_cap_needs_off();
     printf("test_max_talk_voice: %d checks passed\n", checks);
     return 0;
 }

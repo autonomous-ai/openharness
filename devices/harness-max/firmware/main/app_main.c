@@ -1,12 +1,13 @@
 // Harness Max entry point: the coprocessor held, the board described, the settings, the I2C bus, the glass, the Pro's
-// recorder, the app (app/max_app.c: the render and touch tasks and the callbacks the cable makes), then the Pro's cable
-// over the USB-Serial-JTAG port, and a freshly installed image confirmed as the Pro confirms its own.
+// recorder and the chime, the app (app/max_app.c: the render and touch tasks and the callbacks the cable makes), then
+// the Pro's cable over the USB-Serial-JTAG port, and a freshly installed image confirmed as the Pro confirms its own.
 #include <inttypes.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
 
 #include "app/pro_voice.h"
+#include "audio/audio_capture.h"
 #include "board_max.h"
 #include "cable/pro_cable.h"
 #include "max_app.h"
@@ -48,7 +49,7 @@ static void describe_chip(void)
 void app_main(void)
 {
     const bool held = board_max_hold_coprocessor();   // the unused coprocessor stays in reset from the first instant
-    board_max_hold_amp();   // the speaker stays off: M2 never opens it
+    board_max_hold_amp();   // the speaker off until a chime raises it; audio_beep_init checks the pin (max_audio.c)
     last_words_boot();   // before the first log line, so the previous boot's ring is read, not overwritten
     board_max_describe(held);
     describe_chip();
@@ -65,6 +66,7 @@ void app_main(void)
     pro_display_init();
     // The recorder's ring, tasks and mic while the heap is whole and no task can reach it, where the Pro starts them.
     if (!pro_voice_init()) ESP_LOGE(TAG, "recorder not started");
+    audio_beep_init();   // the chime's DAC half and task; on failure it logs once and audio_beep stays a no-op
     pro_app_set_brightness(config_load_brightness());   // the stored level (220 when none), logged as the daemon's are
     pod_model_random(esp_random);   // each turn draws the chef or the builder (pod_agent_t.work_alt)
 
@@ -72,8 +74,8 @@ void app_main(void)
     max_app_start();
     pro_cable_start();
 
-    // A freshly installed image is confirmed by fw_confirm_* (sys/fw_update.h): never before the first frame, then after
-    // 60 s up with a 30 s cable session (or 180 s up without). One that never paints is reverted at once.
+    // A freshly installed image is confirmed by fw_confirm_* (sys/fw_update.h): never before the first frame, then
+    // after 60 s up with a 30 s cable session (or 180 s up without). One that never paints is reverted at once.
     if (max_app_wait_first_frame(10000)) {
         fw_confirm_frame_painted();
         while (fw_confirm_pending()) {

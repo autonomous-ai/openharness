@@ -12,7 +12,9 @@ trap 'rm -rf "$out"' EXIT
 # -D_DEFAULT_SOURCE: glibc hides POSIX calls under a strict -std=c11; newlib and macOS do not.
 # -fno-sanitize-recover=all: a sanitizer report aborts the test; by default UBSan prints it and exits 0.
 cflags=(-std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Werror -O1 -g -fsanitize="${SANITIZERS:-undefined,bounds}"
-        -fno-sanitize-recover=all -DHT_WIDTH=1920 -DHT_HEIGHT=480 -DPRO_STRIP_LINES=12)
+        -fno-sanitize-recover=all -DHT_WIDTH=1920 -DHT_HEIGHT=480 -DPRO_STRIP_LINES=12
+        # needs.c and the card view agree on the letter (needs.h)
+        -DHT_NEEDS_PITCH=48 -DHT_NEEDS_WINDOW=240 -DHT_NEEDS_WINDOW_LINE=192)
 python3 "$pro/scripts/gen_fonts.py" --font "$pro/fonts/LiberationSans-Regular.ttf" --out "$out/pro_fonts.c"
 python3 "$pro/scripts/gen_fonts.py" --max --out "$out/max_fonts.c"
 
@@ -23,7 +25,7 @@ python3 "$pro/scripts/gen_fonts.py" --max --out "$out/max_fonts.c"
 cc "${cflags[@]}" -Wframe-larger-than=4096 -I"$fw/main/app" -I"$pro/main/display" -I"$pro/main" -I"$pro/main/pod" \
    -c -o "$out/max_view.o" "$fw/main/app/max_view.c"
 cc "${cflags[@]}" -Wframe-larger-than=4096 -I"$fw/main/app" -c -o "$out/max_beat.o" "$fw/main/app/max_beat.c"
-cc "${cflags[@]}" -Wframe-larger-than=4096 -I"$fw/main/app" -I"$pro/main" -I"$pro/main/pod" \
+cc "${cflags[@]}" -Wframe-larger-than=4096 -I"$fw/main/app" -I"$pro/main/display" -I"$pro/main" -I"$pro/main/pod" \
    -c -o "$out/max_feed.o" "$fw/main/app/max_feed.c"
 cc "${cflags[@]}" -Wframe-larger-than=4096 -I"$fw/main/app" -I"$pro/main/display" \
    -c -o "$out/max_gesture.o" "$fw/main/app/max_gesture.c"
@@ -52,6 +54,14 @@ cc "${cflags[@]}" -I"$fw/main/app" -I"$pro/main/display" -o "$out/test_max_gestu
 cc "${cflags[@]}" -I"$fw/main/app" -o "$out/test_max_beat" "$here/test_max_beat.c" "$out/max_beat.o"
 "$out/test_max_beat"
 
+# The chime's PCM path over a fake output: the Pro's beep in blocks, the recorder's claim, a failed open or write. It
+# runs on the chime task, whose stack is the Pro beep task's 4 KB, so it is compiled alone under a 1 KB frame cap.
+cc "${cflags[@]}" -Wframe-larger-than=1024 -I"$fw/main" -I"$pro/main" -c -o "$out/max_beep.o" \
+   "$fw/main/audio/max_beep.c"
+cc "${cflags[@]}" -I"$fw/main" -I"$pro/main" -o "$out/test_max_beep" "$here/test_max_beep.c" "$out/max_beep.o" \
+   "$pro/main/audio/beep_tone.c"
+"$out/test_max_beep"
+
 # The Pro's Needs you card, compiled alone under the Pro's cable-task cap of 1 KB: the card runs on the Max's
 # cable_link task too.
 cc "${cflags[@]}" -Wframe-larger-than=1024 -I"$pro/main" -I"$pro/main/pod" -c -o "$out/pod_card.o" \
@@ -59,8 +69,9 @@ cc "${cflags[@]}" -Wframe-larger-than=1024 -I"$pro/main" -I"$pro/main/pod" -c -o
 
 # The cable's callbacks into the Pod model, the order by need, the pages and the library sweep. pod_card.o is linked
 # with the Pod model and needs.c alone, all it may use; M3's card drives it.
-cc "${cflags[@]}" -I"$fw/main/app" -I"$pro/main" -I"$pro/main/pod" -o "$out/test_max_feed" "$here/test_max_feed.c" \
-   "$out/max_feed.o" "$out/max_talk.o" "$out/pod_card.o" "$pro/main/pod/pod_model.c" "$pro/main/pod/needs.c"
+cc "${cflags[@]}" -I"$fw/main/app" -I"$pro/main/display" -I"$pro/main" -I"$pro/main/pod" -o "$out/test_max_feed" \
+   "$here/test_max_feed.c" "$out/max_feed.o" "$out/max_talk.o" "$out/pod_card.o" "$pro/main/pod/pod_model.c" \
+   "$pro/main/pod/needs.c"
 "$out/test_max_feed"
 
 # Talk's rules alone: start, the mic opening, silence, send, cancel, the reply and orphans.
@@ -75,7 +86,8 @@ voice_inc=(-I"$fw/main/app" -I"$pro/main" -I"$pro/main/app" -I"$pro/main/display
 cc "${cflags[@]}" -DPRO_VOICE_TEST_HOOK -Wframe-larger-than=1024 "${voice_inc[@]}" -c -o "$out/pro_voice.o" \
    "$pro/main/audio/pro_voice.c"
 cc "${cflags[@]}" -DPRO_VOICE_TEST_HOOK "${voice_inc[@]}" -o "$out/test_max_talk_voice" "$here/test_max_talk_voice.c" \
-   "$out/max_talk.o" "$out/pro_voice.o" "$pro/main/pod/pod_model.c" "$pro/main/pod/needs.c" -lpthread
+   "$out/max_talk.o" "$out/max_feed.o" "$out/pro_voice.o" "$out/pod_card.o" "$pro/main/pod/pod_model.c" \
+   "$pro/main/pod/needs.c" -lpthread
 "$out/test_max_talk_voice"
 
 # Not connected, No agents yet, the Overview, an agent's page and Talk on the Pro's compositor, with the Pro's pets. It
@@ -89,7 +101,7 @@ cc "${cflags[@]}" -I"$fw/main/app" -I"$pro/main/display" -I"$pro/main" -I"$pro/m
    "$pro/main/pod/pod_model.c" "$pro/main/pod/needs.c"
 "$out/test_max_view"
 
-# The Max's faces from the Pro's baker, and its committed 104 px app icons against gen_app_icons.py --max --check.
+# The Max's faces from the Pro's baker, and its committed 104 and 44 px app icons (gen_app_icons.py --max --check).
 python3 "$here/test_max_fonts.py"
 python3 "$here/test_max_icons.py"
 

@@ -2,7 +2,6 @@
 // tasks, alone and over the Pro's real pro_voice.c.
 #include "max_talk.h"
 
-#include <stdio.h>
 #include <string.h>
 
 // One notice for every caller: cut on a codepoint, shown for MAX_TALK_NOTICE_MS. Each caller counts its own vfail.
@@ -13,17 +12,23 @@ static void show(max_talk_t *t, const char *text, uint32_t now_ms)
     t->notice_on = true;
 }
 
-max_talk_do_t max_talk_start(max_talk_t *t, const pod_agent_t *a, bool voice_open, uint32_t now_ms)
+// The page's Talk and a card's Reply start alike; only a Reply names a row (and its text, the quoted line).
+static max_talk_do_t start(max_talk_t *t, const char *agent, const char *name, const char *engine, const char *row,
+                           const char *quote, bool voice_open, uint32_t now_ms)
 {
     if (t->phase != MAX_TALK_IDLE || t->begin_pending) return MAX_TALK_DO_NOTHING;
+    // Named before the refusal below too: a notice belongs to the card whose row this is (max_feed_card_line), and a
+    // page Talk's to no card.
+    pod_copy_str(t->reply, sizeof t->reply, row);
     if (voice_open) {   // the last talk's clip is still out: pro_voice_begin would leave it and start nothing
         show(t, "Still sending the last message", now_ms);
         t->vfail++;
         return MAX_TALK_DO_NOTHING;
     }
-    snprintf(t->agent, sizeof t->agent, "%s", a->id);
-    snprintf(t->name, sizeof t->name, "%s", a->name);
-    snprintf(t->engine, sizeof t->engine, "%s", a->engine);
+    pod_copy_str(t->agent, sizeof t->agent, agent);
+    pod_copy_str(t->name, sizeof t->name, name);
+    pod_copy_str(t->engine, sizeof t->engine, engine);
+    pod_copy_str(t->quote, sizeof t->quote, quote);
     t->phase = MAX_TALK_STARTING;
     t->begin_pending = true;
     t->heard = false;
@@ -33,6 +38,17 @@ max_talk_do_t max_talk_start(max_talk_t *t, const pod_agent_t *a, bool voice_ope
     t->notice_on = false;
     t->talks++;
     return MAX_TALK_DO_BEGIN;
+}
+
+max_talk_do_t max_talk_start(max_talk_t *t, const pod_agent_t *a, bool voice_open, uint32_t now_ms)
+{
+    return start(t, a->id, a->name, a->engine, "", "", voice_open, now_ms);
+}
+
+max_talk_do_t max_talk_reply(max_talk_t *t, const char *agent, const char *name, const char *engine, const char *row,
+                             const char *quote, bool voice_open, uint32_t now_ms)
+{
+    return start(t, agent, name, engine, row, quote, voice_open, now_ms);
 }
 
 void max_talk_begun(max_talk_t *t, bool voice_open, uint32_t now_ms)
@@ -66,8 +82,10 @@ max_talk_do_t max_talk_tap(max_talk_t *t, bool on_close, bool start_pending, uin
 max_talk_do_t max_talk_tick(max_talk_t *t, const max_voice_t *v, uint32_t now_ms)
 {
     // A voice open with no Talk on the glass is a cross-task race: ended, as the Pro's tick does. A begin in flight
-    // owns the voice it is opening.
-    if (t->phase == MAX_TALK_IDLE) return v->open && !t->begin_pending ? MAX_TALK_DO_CANCEL : MAX_TALK_DO_NOTHING;
+    // owns the voice it is opening, and a clip already sent (the cap's, as needs off took its Reply down) waits for
+    // its reply, as the Pro's orphan rule leaves it.
+    if (t->phase == MAX_TALK_IDLE)
+        return v->open && !v->waiting && !t->begin_pending ? MAX_TALK_DO_CANCEL : MAX_TALK_DO_NOTHING;
     // The voice is over. pro_voice_tick's notice already said why, or the reply that closed it says why once it has
     // the lock, so nothing is added here.
     if (!v->open && !t->begin_pending) {
@@ -127,6 +145,13 @@ void max_talk_link_lost(max_talk_t *t)
     t->phase = MAX_TALK_IDLE;
     t->voice_gone = false;
     t->notice_on = false;
+}
+
+void max_talk_drop(max_talk_t *t)
+{
+    // begin_pending stays: a begin in flight clears its own flag, and owns the voice until then.
+    t->phase = MAX_TALK_IDLE;
+    t->voice_gone = false;   // nobody waits for a result: the orphan's cancel is its end
 }
 
 uint32_t max_talk_clock_s(const max_talk_t *t, uint32_t now_ms)
