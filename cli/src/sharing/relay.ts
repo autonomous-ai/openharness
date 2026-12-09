@@ -76,9 +76,10 @@ export class HarnessShareRelay {
     const ephemeral = newEphemeral()
     let cipher: ObserverCipher | null = null, detached = false, settled = false
     let heartbeat: ReturnType<typeof watchSocketLiveness> | null = null
-    // Can control until the owner or the server says otherwise (`WRITE_REMOVED`, `observer_input_refused`); both check
+    // Can control on a write share whose owner's welcome says it reads input (one from before #5035 closes the guest at
+    // its first), until the owner or the server says otherwise (`WRITE_REMOVED`, `observer_input_refused`); both check
     // it again anyway.
-    let writable = share.permission === 'write'
+    let writable = false
     const queue: { outer: Outer; frame: Frame }[] = []
     let spacing: ReturnType<typeof setTimeout> | undefined
     /** Take control opens queued or sent and not yet answered by the owner. Input the server or this relay drops never
@@ -124,6 +125,7 @@ export class HarnessShareRelay {
               ws.send(JSON.stringify({ type: 'observer_hello', payload: { ephemeral: b64e(ephemeral.pub) } }))
             } else if (frame.type === 'observer_welcome' && !cipher) {
               cipher = recipientHandshake(ephemeral, machineId, shareId, share.ownerPublicKey, frame.payload)
+              writable = share.permission === 'write' && frame.payload?.input === true
               ready()
             } else if (frame.type === 'observer_input_refused') {
               // The server no longer passes this share's input (it read a switch to Can view first) and dropped some:
