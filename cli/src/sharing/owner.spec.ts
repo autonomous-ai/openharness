@@ -246,6 +246,71 @@ describe('owner authority and read-only observation', () => {
     expect(store.all().find(g => g.id === other.id)).toMatchObject({ revoked: true, publicationError: null, pending: true })
   })
 
+  describe('permission', () => {
+    const DAY = 86400_000
+    const share = (payload: Record<string, unknown>) => owner.manage('harness_share_invite', { agentId: 'agent', ...payload })
+    const rows = async () => (await owner.manage('harness_share_list', { agentId: 'agent' })).shares as Array<Record<string, unknown>>
+    const row = async (email: string) => (await rows()).find(r => r.email === email)!
+
+    it('keeps a live invitation\'s expiry when days is absent', async () => {
+      await share({ emails: ['ken@example.com'], days: 7 })
+      const given = (await row('ken@example.com')).expiresAt
+      vi.setSystemTime(Date.now() + DAY)
+      // The row's switch to Can control is the same invitation given again, with no expiry.
+      await share({ emails: ['ken@example.com'], permission: 'write' })
+      expect(await row('ken@example.com')).toMatchObject({ expiresAt: given, permission: 'write' })
+      await share({ emails: ['diego@example.com'] })
+      expect((await row('diego@example.com')).expiresAt).toBe(new Date(Date.now() + 30 * DAY).toISOString())
+      vi.setSystemTime(Date.now() + 7 * DAY)
+      await share({ emails: ['ken@example.com'] })
+      expect(await row('ken@example.com')).toMatchObject({ expiresAt: new Date(Date.now() + 30 * DAY).toISOString(), permission: 'read' })
+      await share({ emails: ['ken@example.com'], days: 90 })
+      expect((await row('ken@example.com')).expiresAt).toBe(new Date(Date.now() + 90 * DAY).toISOString())
+    })
+
+    it('publishes permission only for write', async () => {
+      await share({ emails: ['ken@example.com'] })
+      await share({ emails: ['diego@example.com'], permission: 'write' })
+      const today = { machineId: 'machine', agentId: 'agent', recipientEmail: 'ken@example.com', name: expect.any(String),
+        engine: 'codex', ownerPublicKey: b64e(identity.pub), expiresAt: expect.any(String) }
+      expect(publish.mock.calls.map(call => call[2])).toStrictEqual([today,
+        { ...today, recipientEmail: 'diego@example.com', permission: 'write' }])
+    })
+
+    // Taken or refused, the answer was to the read invitation the backend was sent: the switch still has to go out.
+    it('publishes again a permission changed during a publication', async () => {
+      await share({ emails: ['ken@example.com'] })
+      const grant = store.all()[0]
+      for (const answer of [{ status: 200, body: {} }, { status: 400, body: {} }]) {
+        store.invite({ ...grant, permission: 'read' })
+        let finish!: (result: { status: number; body: {} }) => void
+        publish.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+        const syncing = owner.sync()
+        store.invite({ ...grant, permission: 'write' })
+        finish(answer)
+        await syncing
+        expect(store.all()[0]).toMatchObject({ permission: 'write', pending: true, publicationError: null })
+        await owner.sync()
+        expect(publish).toHaveBeenLastCalledWith('PUT', `/api/harness-shares/${grant.id}`, expect.objectContaining({ permission: 'write' }))
+        expect(store.all()[0]).toMatchObject({ pending: false, publicationError: null })
+      }
+    })
+
+    it('shows a write invite an older backend refused', async () => {
+      // An older backend's body is strict: it refuses the key it does not know.
+      publish.mockResolvedValue({ status: 400, body: {} })
+      expect((await share({ emails: ['ken@example.com'], permission: 'write' })).shares).toEqual([expect.objectContaining({
+        permission: 'write', pending: false, error: expect.stringContaining('could not be shared') })])
+    })
+
+    it('lists each row\'s permission', async () => {
+      await share({ emails: ['ken@example.com'] })
+      await share({ emails: ['diego@example.com'], permission: 'write' })
+      expect(await rows()).toEqual([expect.objectContaining({ email: 'ken@example.com', permission: 'read' }),
+        expect.objectContaining({ email: 'diego@example.com', permission: 'write' })])
+    })
+  })
+
   describe('observers derived from the shared tabs\' rosters', () => {
     const KEY = 'A'.repeat(43) + '=', TAB = 'a'.repeat(24), DAY = 86400_000
     /** Bob (this account) asked for his harness `agent` on this machine in Alice's tab. */
