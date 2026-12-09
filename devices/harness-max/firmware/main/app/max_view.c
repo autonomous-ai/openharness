@@ -973,10 +973,10 @@ static uint32_t toast(ht_scene_t *s, const max_screen_t *screen, uint32_t now_ms
                                  TOAST_PET_ROOM, TOAST_PET_ZOOM8, now_ms);
     ht_pro_text(s, TOAST_TEXT_X, TOAST_NAME_Y, TOAST_NAME_W, &mx_sb_34, ht_rgb(INK), who);
 
-    // M1's chip at v5's toast size.
+    // M1's chip at v5's toast size, with no fill of its own (v5): the card inside its border.
     const char *word = STATE_WORD[MAX_STATE_NEEDS];
     const int tw = ht_pro_width(&mx_sb_26, word), cw = TOAST_CHIP_FRAME + tw;
-    const uint16_t ink = ht_rgb(WAIT), fill = ht_rgb(NEEDS_FILL);
+    const uint16_t ink = ht_rgb(WAIT), fill = ht_rgb(CARD);
     ht_pro_rect_aa(s, TOAST_CHIP_X, TOAST_CHIP_Y, cw, TOAST_CHIP_H, TOAST_CHIP_H / 2, ht_pro_over(ink, fill, 0x55));
     ht_pro_rect_aa(s, TOAST_CHIP_X + 2, TOAST_CHIP_Y + 2, cw - 4, TOAST_CHIP_H - 4, TOAST_CHIP_H / 2 - 2, fill);
     ht_pro_rect_aa(s, TOAST_CHIP_X + TOAST_CHIP_DISC_DX, TOAST_CHIP_Y + (TOAST_CHIP_H - TOAST_CHIP_DISC) / 2,
