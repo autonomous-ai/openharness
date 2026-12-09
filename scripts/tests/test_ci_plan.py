@@ -1336,6 +1336,13 @@ class SelectionTests(unittest.TestCase):
                 self.assertTrue(planner.reads(suite, path))
                 self.assertNotIn(suite, planner.select([path])[0])
 
+    def test_the_cli_dependencies_the_daemons_e2e_client_loads_select_daemons(self):
+        # daemons/e2e/client.mjs and its test load ws (and tsx) from cli/, and daemons-checks installs them (#4996).
+        for path in ("cli/package.json", "cli/package-lock.json"):
+            with self.subTest(path=path):
+                self.assertIn("daemons", planner.select([path])[0])
+                self.assertTrue(planner.reads("daemons", path) or planner.shared_input(path))
+
     def test_every_declared_input_exists(self):
         # A declaration of a removed file selects a suite for a look-alike someone adds later, and hides nothing it reads.
         root = REPOSITORY
