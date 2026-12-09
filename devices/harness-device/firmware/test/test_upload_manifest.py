@@ -1,0 +1,328 @@
+"""`make upload-circle` publishes against a fake bucket: merge, generation and image checks (#5051).
+
+scripts/upload-firmware.sh runs with --no-build and an explicit version, from a temp copy of the
+firmware dir (so the tracked version.txt is never written), with a fake `gcloud` first on PATH and
+the published version read by curl from a file:// URL. Nothing touches a real bucket or the network.
+"""
+from pathlib import Path
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+FIRMWARE = Path(__file__).resolve().parent.parent
+SCRIPT = Path(os.environ.get('UPLOAD_SCRIPT', str(FIRMWARE / 'scripts/upload-firmware.sh')))
+META = 'harness/esp32/ota/metadata.json'
+VER = '1.2.3'
+BIN_OBJ = f'harness/esp32/bin/{VER}.bin'
+IMAGE = b'\xe9fake commander image\x00' * 64
+NOCACHE = '--cache-control=no-cache, no-store, must-revalidate'
+
+# The fake gcloud: objects live under FAKE_GCS_ROOT (so curl can read them over file://), generations
+# and upload headers in FAKE_GCS_STATE, every call is appended to FAKE_GCS_LOG.
+FAKE_GCLOUD = r'''
+import json, os, sys, urllib.parse
+root, state_path, log = os.environ['FAKE_GCS_ROOT'], os.environ['FAKE_GCS_STATE'], os.environ['FAKE_GCS_LOG']
+args = sys.argv[1:]
+with open(log, 'a') as f:
+    f.write(json.dumps(args) + '\n')
+state = json.load(open(state_path))
+
+def save():
+    json.dump(state, open(state_path, 'w'))
+
+def obj(url):
+    assert url.startswith('gs://fake/'), url
+    path, _, gen = url[len('gs://fake/'):].partition('#')
+    return path, gen
+
+def die(msg):
+    sys.stderr.write(msg + '\n')
+    sys.exit(1)
+
+if args in (['--help'], ['storage', '--help']):
+    sys.exit(0)
+rest = args[3:] if args[:3] == ['storage', 'objects', 'describe'] else args[2:]
+flags = [a for a in rest if a.startswith('--')]
+pos = [a for a in rest if not a.startswith('--')]
+if args[:3] == ['storage', 'objects', 'describe']:
+    assert flags == ['--format=value(generation)'], flags
+    path, _ = obj(pos[0])
+    if path == os.environ.get('FAKE_FAIL_DESCRIBE'):
+        die(os.environ.get('FAKE_DESCRIBE_ERROR') or
+            'ERROR: (gcloud.storage.objects.describe) HTTPError 403: caller does not have storage.objects.get access')
+    gen = state['gens'].get(path)
+    if gen is None and path == os.environ.get('FAKE_RACE_AFTER_DESCRIBE'):
+        # Someone else uploads this object right after we saw it missing.
+        os.makedirs(os.path.dirname(os.path.join(root, path)), exist_ok=True)
+        with open(os.path.join(root, path), 'wb') as f:
+            f.write(b'racer image')
+        state['counter'] += 1
+        state['gens'][path] = state['counter']
+        save()
+    if gen is None:
+        # gcloud names the object as its request URL does, '/' as %2F (googlecloudsdk api_lib/storage/errors.py).
+        die('ERROR: (gcloud.storage.objects.describe) gs://fake/%s not found: 404.' % urllib.parse.quote(path, safe=''))
+    print(os.environ.get('FAKE_DESCRIBE_STDOUT', gen))
+    sys.stderr.write(os.environ.get('FAKE_DESCRIBE_STDERR', ''))
+    sys.exit(0)
+if args[:2] == ['storage', 'cp'] and len(pos) == 2:
+    src, dst = pos
+    if src.startswith('gs://'):
+        path, gen = obj(src)
+        if path == os.environ.get('FAKE_FAIL_READ'):
+            die('ERROR: (gcloud.storage.cp) HTTPError 503: backend error')
+        cur = state['gens'].get(path)
+        if cur is None or (gen and int(gen) != cur):
+            die('ERROR: (gcloud.storage.cp) The following URLs matched no objects or files: %s' % src)
+        with open(os.path.join(root, path), 'rb') as f:
+            data = f.read()
+        with open(dst, 'wb') as f:
+            f.write(data)
+        if path == os.environ.get('FAKE_BUMP_AFTER_READ'):
+            # Someone else publishes right after our read.
+            with open(os.path.join(root, path), 'w') as f:
+                json.dump({'racer': {'version': '9.9.9'}}, f)
+            state['gens'][path] = cur + 1000
+            save()
+        sys.exit(0)
+    path, _ = obj(dst)
+    cur = state['gens'].get(path)
+    if '--no-clobber' in flags and any(fl.startswith('--if-generation-match=') for fl in flags):
+        die('ERROR: (gcloud.storage.cp) Cannot specify both generation precondition and no-clobber.')
+    if '--no-clobber' in flags and cur is not None:
+        sys.stderr.write('Skipping existing destination item (no-clobber): %s\n' % dst)
+        sys.exit(0)
+    for fl in flags:
+        if fl.startswith('--if-generation-match=') and int(fl.split('=', 1)[1]) != (cur or 0):
+            die('ERROR: (gcloud.storage.cp) HTTPError 412: At least one of the pre-conditions you specified did not hold.')
+    full = os.path.join(root, path)
+    os.makedirs(os.path.dirname(full), exist_ok=True)
+    with open(src, 'rb') as f:
+        data = f.read()
+    with open(full, 'wb') as f:
+        f.write(data)
+    state['counter'] += 1
+    state['gens'][path] = state['counter']
+    state['headers'][path] = sorted(fl for fl in flags if fl.startswith(('--content-type', '--cache-control')))
+    save()
+    sys.exit(0)
+die('fake gcloud: unsupported call %r' % (args,))
+'''
+
+MKTEMP_SHIM = r'''
+import os, sys, tempfile
+assert sys.argv[1:] == [], sys.argv
+fd, path = tempfile.mkstemp(prefix='tmp.', dir=os.environ['FAKE_SCRATCH'])
+os.close(fd)
+print(path)
+'''
+
+
+class UploadCircle(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix='harness-upload-'))
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.fw = self.tmp / 'firmware'
+        (self.fw / 'scripts').mkdir(parents=True)
+        shutil.copy(SCRIPT, self.fw / 'scripts/upload-firmware.sh')
+        shutil.copy(FIRMWARE / 'version.txt', self.fw / 'version.txt')
+        self.build = self.tmp / 'build'
+        self.build.mkdir()
+        (self.build / 'interns_commander.bin').write_bytes(IMAGE)
+        self.root = self.tmp / 'bucket'
+        self.root.mkdir()
+        self.state = self.tmp / 'state.json'
+        self.state.write_text(json.dumps({'counter': 100, 'gens': {}, 'headers': {}}))
+        self.log = self.tmp / 'gcloud.log'
+        self.log.write_text('')
+        # Every file the script's mktemp makes lands here and must be gone after a run. A shim, not TMPDIR:
+        # macOS mktemp does not honour TMPDIR.
+        self.scratch = self.tmp / 'scratch'
+        self.scratch.mkdir()
+        bindir = self.tmp / 'bin'
+        bindir.mkdir()
+        gcloud = bindir / 'gcloud'
+        gcloud.write_text('#!' + sys.executable + ' -I\n' + FAKE_GCLOUD)
+        gcloud.chmod(0o755)
+        mktemp = bindir / 'mktemp'
+        mktemp.write_text('#!' + sys.executable + ' -I\n' + MKTEMP_SHIM)
+        mktemp.chmod(0o755)
+        self.env = {k: v for k, v in os.environ.items()
+                    if k not in ('GCS_PATH', 'METADATA_PATH', 'OTA_KEY', 'BUILD_DIR', 'GCS_BUCKET', 'GCS_PUBLIC_BASE_URL')}
+        self.env.update(PATH=f'{bindir}{os.pathsep}{os.environ["PATH"]}', GCS_BUCKET='fake',
+                        GCS_PUBLIC_BASE_URL=self.root.as_uri(), BUILD_DIR=str(self.build), FAKE_SCRATCH=str(self.scratch),
+                        FAKE_GCS_ROOT=str(self.root), FAKE_GCS_STATE=str(self.state), FAKE_GCS_LOG=str(self.log))
+
+    def seed(self, path, data):
+        full = self.root / path
+        full.parent.mkdir(parents=True, exist_ok=True)
+        full.write_bytes(data if isinstance(data, bytes) else json.dumps(data).encode())
+        st = json.loads(self.state.read_text())
+        st['counter'] += 1
+        st['gens'][path] = st['counter']
+        self.state.write_text(json.dumps(st))
+
+    def gen(self, path):
+        return json.loads(self.state.read_text())['gens'].get(path)
+
+    def run_upload(self, **hooks):
+        r = subprocess.run(['bash', str(self.fw / 'scripts/upload-firmware.sh'), '--no-build', VER],
+                           env={**self.env, **hooks}, capture_output=True, text=True, timeout=60)
+        self.out = r.stdout + r.stderr
+        # version.txt keeps the new version only once the manifest is written; any stop puts back the
+        # version it was bumped from (cleanup()).
+        version_txt = (self.fw / 'version.txt').read_text()
+        if r.returncode == 0:
+            self.assertEqual(version_txt, f'{VER}\n', self.out)
+        else:
+            self.assertIn(f'>> restored version.txt to {version_txt.strip()} (release did not complete)', self.out)
+            self.assertNotEqual(version_txt, f'{VER}\n', self.out)
+        self.assertEqual(list(self.scratch.iterdir()), [], self.out)
+        return r.returncode
+
+    def calls(self):
+        return [json.loads(line) for line in self.log.read_text().splitlines()]
+
+    def writes_to(self, path):
+        return [c for c in self.calls() if c[:2] == ['storage', 'cp'] and c[-1] == f'gs://fake/{path}']
+
+    def manifest(self):
+        return json.loads((self.root / META).read_text())
+
+    def assert_commander(self, data):
+        self.assertEqual(data['commander'], {
+            'version': VER, 'url': f'{self.root.as_uri()}/{BIN_OBJ}',
+            'sha256': hashlib.sha256(IMAGE).hexdigest(), 'size': len(IMAGE)})
+
+    def test_new_manifest_is_created_with_commander(self):
+        self.assertEqual(self.run_upload(), 0, self.out)
+        self.assertEqual(list(self.manifest()), ['commander'])
+        self.assert_commander(self.manifest())
+        self.assertEqual((self.root / BIN_OBJ).read_bytes(), IMAGE)
+        headers = json.loads(self.state.read_text())['headers']
+        self.assertEqual(headers[META], sorted(['--content-type=application/json', NOCACHE]))
+        self.assertEqual(headers[BIN_OBJ], [NOCACHE])
+
+    def test_other_boards_keys_survive(self):  # (b)
+        pro = {'version': '0.1.25', 'url': 'u-pro', 'sha256': 'a' * 64, 'size': 7}
+        mx = {'version': '0.0.3', 'url': 'u-max', 'sha256': 'b' * 64, 'size': 9}
+        self.seed(META, {'harness-pro': pro, 'harness-max': mx, 'commander': {'version': '1.2.2'}})
+        gen = self.gen(META)
+        self.assertEqual(self.run_upload(), 0, self.out)
+        data = self.manifest()
+        self.assertEqual((data['harness-pro'], data['harness-max']), (pro, mx))
+        self.assert_commander(data)
+        # The merge starts from exactly the generation it then writes against, so no key can be lost to a race.
+        reads = [c for c in self.calls() if c[:2] == ['storage', 'cp'] and c[2].startswith(f'gs://fake/{META}')]
+        self.assertEqual([c[2] for c in reads], [f'gs://fake/{META}#{gen}'])
+        self.assertIn(f'--if-generation-match={gen}', self.writes_to(META)[0])
+
+    def test_notice_on_stderr_after_a_describe_is_not_the_generation(self):
+        # gcloud can print a notice on stderr after a command that succeeded ("Updates are available ...").
+        self.seed(META, {'harness-pro': {'version': '0.1.25'}})
+        self.seed(BIN_OBJ, IMAGE)
+        gen, bgen = self.gen(META), self.gen(BIN_OBJ)
+        notice = '\nUpdates are available for some Google Cloud CLI components.\n'
+        self.assertEqual(self.run_upload(FAKE_DESCRIBE_STDERR=notice), 0, self.out)
+        self.assertIn(f'--if-generation-match={gen}', self.writes_to(META)[0])
+        self.assertEqual((self.gen(BIN_OBJ), self.writes_to(BIN_OBJ)), (bgen, []))
+        self.assert_commander(self.manifest())
+
+    def assert_aborted_untouched(self, before, gen, message, **hooks):
+        self.assertNotEqual(self.run_upload(**hooks), 0, self.out)
+        self.assertIn(message, self.out)
+        self.assertNotIn('Traceback', self.out)
+        self.assertEqual((self.root / META).read_bytes(), before)
+        self.assertEqual(self.gen(META), gen)
+        self.assertEqual(self.writes_to(META) + self.writes_to(BIN_OBJ), [])
+
+    def test_failed_manifest_describe_stops(self):  # (a)
+        self.seed(META, {'harness-pro': {'version': '0.1.25'}})
+        self.assert_aborted_untouched((self.root / META).read_bytes(), self.gen(META),
+                                      f'abort: cannot describe gs://fake/{META}', FAKE_FAIL_DESCRIBE=META)
+
+    def test_describe_errors_that_only_mention_not_found_stop(self):  # (a)
+        # Only gcloud's own 404 means "no manifest yet"; other errors that say "not found" or "404" stop the upload.
+        self.seed(META, {'harness-pro': {'version': '0.1.25'}})
+        for err in ('ERROR: (gcloud.storage.objects.describe) Unable to read file [/creds/wif.json]: file not found',
+                    'ERROR: (gcloud.storage.objects.describe) HTTPError 503: backend error (request 404b7e)'):
+            with self.subTest(err=err):
+                self.log.write_text('')
+                self.assert_aborted_untouched((self.root / META).read_bytes(), self.gen(META),
+                                              f'abort: cannot describe gs://fake/{META}',
+                                              FAKE_FAIL_DESCRIBE=META, FAKE_DESCRIBE_ERROR=err)
+
+    def test_404_without_a_url_means_absent(self):
+        # gcloud's other not-found form, used when the error carries no request URL (api_lib/storage/errors.py).
+        err = f'ERROR: (gcloud.storage.objects.describe) HTTPError 404: No such object: fake/{META}'
+        self.assertEqual(self.run_upload(FAKE_FAIL_DESCRIBE=META, FAKE_DESCRIBE_ERROR=err), 0, self.out)
+        self.assertEqual(list(self.manifest()), ['commander'])
+        self.assertIn('--if-generation-match=0', self.writes_to(META)[0])
+
+    def test_describe_that_prints_no_generation_stops(self):  # (a)
+        # An empty generation would reach the write as --if-generation-match=, which gcloud drops as unset
+        # (request_config_factory.py), so the manifest would be overwritten with no precondition at all.
+        self.seed(META, {'harness-pro': {'version': '0.1.25'}})
+        self.assert_aborted_untouched((self.root / META).read_bytes(), self.gen(META),
+                                      f"abort: cannot describe gs://fake/{META}: generation '' is not a number",
+                                      FAKE_DESCRIBE_STDOUT='')
+
+    def test_failed_manifest_download_stops(self):  # (a)
+        self.seed(META, {'harness-pro': {'version': '0.1.25'}})
+        self.assert_aborted_untouched((self.root / META).read_bytes(), self.gen(META),
+                                      f'abort: cannot fetch gs://fake/{META}#', FAKE_FAIL_READ=META)
+
+    def test_invalid_or_non_object_manifest_stops(self):  # (a)
+        for bad, message in ((b'{"harness-pro": ', 'abort: manifest is not valid JSON'),
+                             (b'["harness-pro"]', 'abort: manifest is not a JSON object')):
+            with self.subTest(manifest=bad):
+                self.seed(META, bad)
+                self.log.write_text('')
+                self.assert_aborted_untouched(bad, self.gen(META), message)
+
+    def test_generation_change_between_read_and_write_stops(self):  # (c)
+        self.seed(META, {'harness-pro': {'version': '0.1.25'}})
+        self.assertNotEqual(self.run_upload(FAKE_BUMP_AFTER_READ=META), 0, self.out)
+        self.assertIn('someone else published', self.out)
+        self.assertEqual(self.manifest(), {'racer': {'version': '9.9.9'}})
+
+    def test_identical_existing_image_is_accepted(self):  # (d)
+        self.seed(BIN_OBJ, IMAGE)
+        gen = self.gen(BIN_OBJ)
+        self.assertEqual(self.run_upload(), 0, self.out)
+        self.assertIn('accepted', self.out)
+        self.assertEqual(self.writes_to(BIN_OBJ), [])
+        self.assertEqual(self.gen(BIN_OBJ), gen)
+        self.assert_commander(self.manifest())
+
+    def test_image_uploaded_by_someone_else_after_the_check_stops(self):
+        # --no-clobber would skip silently here, and the manifest would then name their bytes with our sha256.
+        self.seed(META, {'harness-pro': {'version': '0.1.25'}})
+        before, mgen = (self.root / META).read_bytes(), self.gen(META)
+        self.assertNotEqual(self.run_upload(FAKE_RACE_AFTER_DESCRIBE=BIN_OBJ), 0, self.out)
+        self.assertIn(f'abort: cannot upload gs://fake/{BIN_OBJ}', self.out)
+        self.assertEqual((self.root / BIN_OBJ).read_bytes(), b'racer image')
+        self.assertEqual(((self.root / META).read_bytes(), self.gen(META)), (before, mgen))
+        self.assertEqual(self.writes_to(META), [])
+
+    def test_different_existing_image_stops(self):  # (e)
+        other = b'another image under the same version'
+        self.seed(BIN_OBJ, other)
+        self.seed(META, {'commander': {'version': '1.2.2'}})
+        gen, mgen = self.gen(BIN_OBJ), self.gen(META)
+        self.assertNotEqual(self.run_upload(), 0, self.out)
+        for part in ('abort:', str(len(other)), str(len(IMAGE)),
+                     hashlib.sha256(other).hexdigest(), hashlib.sha256(IMAGE).hexdigest()):
+            self.assertIn(part, self.out)
+        self.assertEqual((self.root / BIN_OBJ).read_bytes(), other)
+        self.assertEqual((self.gen(BIN_OBJ), self.gen(META)), (gen, mgen))
+        self.assertEqual(self.writes_to(BIN_OBJ) + self.writes_to(META), [])
+
+
+if __name__ == '__main__':
+    unittest.main()
