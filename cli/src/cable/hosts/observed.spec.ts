@@ -4846,8 +4846,13 @@ describe('ObservedSource on Windows after a restart', () => {
   const homes: string[] = []
   const platform = process.platform
   // The transcript's head is judged by this machine's rules: a `C:\...` folder is a folder on Windows only.
-  beforeEach(() => { Object.defineProperty(process, 'platform', { value: 'win32', configurable: true }) })
+  beforeEach(() => {
+    // The engine lookup reads PATH: never the worker's, whose folders decide what engineBin.ts covers (#4983).
+    vi.stubEnv('PATH', '')
+    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
+  })
   afterEach(() => {
+    vi.unstubAllEnvs()
     Object.defineProperty(process, 'platform', { value: platform, configurable: true })
     for (const home of homes.splice(0)) rmSync(home, { recursive: true, force: true })
   })
@@ -4904,8 +4909,13 @@ describe('ObservedSource and a Codex on Windows after a restart', () => {
   const homes: string[] = []
   const platform = process.platform
   // The rollout's head is judged by this machine's rules: a `C:\...` folder is a folder on Windows only.
-  beforeEach(() => { Object.defineProperty(process, 'platform', { value: 'win32', configurable: true }) })
+  beforeEach(() => {
+    // The engine lookup reads PATH: never the worker's, whose folders decide what engineBin.ts covers (#4983).
+    vi.stubEnv('PATH', '')
+    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
+  })
   afterEach(() => {
+    vi.unstubAllEnvs()
     Object.defineProperty(process, 'platform', { value: platform, configurable: true })
     for (const home of homes.splice(0)) rmSync(home, { recursive: true, force: true })
   })
@@ -8440,6 +8450,9 @@ describe('ObservedSource and a nested session the scan found', () => {
 // Codex 0.167+ runs a `codex` typed in a terminal as a client of its daemon, which runs every hook with the first TUI's
 // environment and no terminal: its hints, its tty and its parents are another tab's (Diego, CLI 0.6.90, 2026-11-26).
 describe('ObservedSource and a Codex session its own server runs', () => {
+  // The engine lookup reads PATH: never the worker's, whose folders decide what engineBin.ts covers (#4983).
+  beforeEach(() => { vi.stubEnv('PATH', '') })
+  afterEach(() => { vi.unstubAllEnvs() })
   const CLIENT = { app: 'terminal-app', tty: '/dev/ttys005', pid: 500 }
   /** The hints of the first TUI's iTerm2 tab, which the daemon's environment keeps and every hook of its carries. */
   const ITERM2 = { TERM_PROGRAM: 'iTerm.app', __CFBundleIdentifier: 'com.googlecode.iterm2', TERM_SESSION_ID: 'w0t0p0:5B1C' }
