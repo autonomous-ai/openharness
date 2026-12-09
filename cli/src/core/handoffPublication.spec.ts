@@ -28,7 +28,7 @@ beforeEach(() => {
   vi.resetModules()
 })
 afterEach(() => { vi.restoreAllMocks(); vi.resetModules(); fs.rmSync(root, { recursive: true, force: true }) })
-async function setup(git = false) {
+async function setup(git = false, privateFolder?: (path: string) => Promise<void>) {
   const { createHandoffPublisher } = await import('./handoffPublication.js')
   const { handoffSessionFact, handoffExcludeText } = await import('../lib/handoffAuthority.js')
   const { NativeFiles } = await import('../engines/kit/nativeFiles.js')
@@ -45,10 +45,40 @@ async function setup(git = false) {
     documents: { markdown: 'The reviewed handoff\n', transcript: 'The reviewed transcript\n' },
     exclude: old && { path: exclusion, before: old.text, after: handoffExcludeText(old.text), version: old.version, route: old.route } }
   const rows = new Map([[row.agentId, row]])
-  const deps = { directory: data, resolve: (id: string) => rows.get(id), ownedByOther: () => false, isRecentlyDeleted: () => false }
+  const deps = { directory: data, resolve: (id: string) => rows.get(id), ownedByOther: () => false, isRecentlyDeleted: () => false,
+    ...(privateFolder && { privateFolder }) }
   const permit = { current: () => true }, publish = createHandoffPublisher(deps)
   return { prepared, permit, publish, deps, rows, exclusion, create: () => createHandoffPublisher(deps) }
 }
+
+it('makes the handoff folder private before it writes anything in it, and again on each publication (#4946)', async () => {
+  const folder = join(cwd, '.harness', 'handoff'), seen: string[][] = []
+  const ctx = await setup(false, async path => { seen.push([path, ...fs.readdirSync(path)]) })
+  await expect(ctx.publish(ctx.prepared, ctx.permit)).resolves.toEqual(ctx.prepared.result)
+  expect(seen).toEqual([[folder]])
+  // A folder an earlier release wrote: made private again by the next handoff, with what is in it.
+  const next = structuredClone(ctx.prepared); next.request.changeId = '2'.repeat(32)
+  next.result.file = `.harness/handoff/selected-${next.request.changeId}.md`
+  await expect(ctx.create()(next, ctx.permit)).resolves.toEqual(next.result)
+  expect(seen).toHaveLength(2)
+  expect(seen[1]![0]).toBe(folder)
+  expect(seen[1]).toContain(`selected-${CHANGE}.md`)
+})
+
+it('a folder it cannot make private holds the publication, with nothing written in it (#4946)', async () => {
+  const { HandoffError } = await import('../lib/handoffAuthority.js')
+  const folder = join(cwd, '.harness', 'handoff')
+  const ctx = await setup(false, async () => { throw new HandoffError('HANDOFF_UNAVAILABLE') })
+  await expect(ctx.publish(ctx.prepared, ctx.permit)).rejects.toMatchObject({ code: 'HANDOFF_UNAVAILABLE' })
+  expect(fs.readdirSync(folder)).toEqual([])
+})
+
+it('makes a folder private on Windows only (#4946)', async () => {
+  const { handoffPrivateFolder } = await import('./handoffPublication.js')
+  expect(handoffPrivateFolder('darwin')).toBeUndefined()
+  expect(handoffPrivateFolder('linux')).toBeUndefined()
+  expect(handoffPrivateFolder('win32')).toBeTypeOf('function')
+})
 
 /** A .gitignore an earlier publication left: one this publication did not write, so it flushes it (a file it wrote was
  *  flushed as it was written, and is not flushed again). */
