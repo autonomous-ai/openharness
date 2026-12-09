@@ -108,6 +108,15 @@ def frame_summary(frames):
     return summary
 
 
+def validate_frames(label, frames):
+    """Reject a visible app that drew nothing while its panes got output (an idle or locked Mac).
+
+    Idle phases may draw nothing: the cursor blinks only in a focused pane.
+    """
+    if label == 'foreground-active' and frames['count'] == 0:
+        raise RuntimeError(f'{label} drew no frames while its visible panes got output')
+
+
 def take_frames(snapshot):
     """Remove the fixture's frame list from a status reply; older fixtures have none."""
     frames = snapshot.pop('frames', None)
@@ -224,7 +233,7 @@ def run(args):
             workers_after = [rpc(root / f'worker-{index}.sock', {}) for index in range(args.terminals)]
             after = rpc(control, {'operation': 'status', 'includeText': True, 'frames': True})
             frames = frame_summary(take_frames(after))
-            result['pendingPhase']['after'] = after
+            result['pendingPhase'].update(after=after, frames=frames)
             validate_visibility(after, visibility, previous=before)
             for field in ['key', 'active', 'hidden', 'focusLosses', 'width', 'height', 'scale']:
                 if native_state[field] != after['native'][field]:
@@ -242,6 +251,7 @@ def run(args):
                     pane = next(pane for pane in after['panes'] if pane['agentId'] == manifest['agents'][index]['id'])
                     if f'RESOURCE {index} FRAME ' not in pane.get('tail', ''):
                         raise RuntimeError('Active output failed to reach a retained terminal')
+            validate_frames(label, frames)
             resource = json.loads(output.read_text())
             phase = {'label': label, 'before': before, 'after': after,
                      'workersBefore': workers_before, 'workersAfter': workers_after,
@@ -284,8 +294,8 @@ def run(args):
         if root.exists():
             with (root / 'run.json').open('x') as output:
                 json.dump(result, output, indent=2)
-        print(json.dumps({'success': result['success'], 'result': str(root / 'run.json'),
-                          'cleanup': result['cleanup']}), flush=True)
+        print(json.dumps({'success': result['success'], 'error': result.get('error'),
+                          'result': str(root / 'run.json'), 'cleanup': result['cleanup']}), flush=True)
     if not result['success']:
         raise RuntimeError('Connected fixture validation or cleanup did not pass')
 

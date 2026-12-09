@@ -73,7 +73,8 @@ This controls terminal traffic, not model behavior, inference or cloud latency.
 Each phase also records Flutter's frame timings (`FrameTiming`, at most 20,000
 held between reads): the frames drawn during the phase, summarized as p50, p95
 and p99 of build, raster and total milliseconds in `run.json` and the phase's
-printed line. A hidden phase draws none and reports `count: 0`. For a tab of 9
+printed line. A hidden phase draws none and reports `count: 0`; a foreground
+output phase that draws none fails the run, its reason in `run.json` and the last line. For a tab of 9
 or 20 live panes, run `--terminals 9 --per-tab 9` or `--terminals 20 --per-tab 20`,
 one run at a time.
 Use `--background-only` for the two hidden-app phases when foreground focus
