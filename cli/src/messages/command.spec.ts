@@ -17,7 +17,7 @@ import { RefusedError, type MessagesLine, type Rpc, type RpcTarget } from './rpc
 import { writeExecutable } from '../testing/executableFixture.js'
 import { LARGE_INO, NEAR_INO, withIno } from '../testing/largeFileId.js'
 
-/** The id a test gives the named file's lstat, as NTFS gives above 2^53; every argument passes through. */
+/** The id a test gives the named file's lstat, a 64-bit inode above 2^53; every argument passes through. */
 const ids = vi.hoisted((): { lstat?: bigint } => ({}))
 vi.mock('node:fs', async (original) => {
   const fs = await original<typeof import('node:fs')>()

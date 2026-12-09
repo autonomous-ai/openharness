@@ -154,7 +154,7 @@ function readInTempFolder(path: string, folders: readonly string[], fs: SendFile
  * file of one name: a file put in its place since (a link out, another file) is refused unread, as one outside the folder.
  */
 function readHere(name: string, folders: readonly string[], fs: SendFileFs, os: TempFolderOs): Read | Refused {
-  // Bigint stats: an NTFS file id above 2^53 rounds in a Number, and another file's can round alike (#5007).
+  // Bigint stats: an inode is 64 bits, and one above 2^53 rounds in a Number, where another file's can round alike (#5007).
   let named: BigIntStats
   try {
     if (!inFolders(posix.join(os.realpath('.'), name), folders, os)) return { refused: 'outside' }
