@@ -241,6 +241,25 @@
 #define QUOTE_Y 100
 #define QUOTE_W 1300
 
+// The update (M5's mockup, C1): the headline and status from x 200, the percent right-aligned to x 1720 as the working
+// clock, one bar across 200..1720 under them (C3: a RIM track, the INK fill).
+#define UPDATE_X0 200
+#define UPDATE_X1 1720
+#define UPDATE_HEAD_Y 135
+#define UPDATE_STATUS_Y 211
+#define UPDATE_PCT_Y 131   // the digits' and the "%"'s baselines are the status's
+#define UPDATE_SIGN_Y 191
+#define UPDATE_SIGN_GAP 6  // mx_sb_112 is cut to digits: the "%" is mx_sb_52's, this far after them
+#define UPDATE_BAR_Y 315
+#define UPDATE_BAR_H 16
+// The notices' pill (C4), over any linked screen in one place: centred on the middle cell, over the chips' row.
+#define NOTICE_CX 1008
+#define NOTICE_Y 368
+#define NOTICE_H 72
+#define NOTICE_PAD 36
+#define NOTICE_MIN_W 440   // wider than the widest chip, so no chip edge peeks out round it
+#define NOTICE_RIM 2
+
 // needs.c's ht_needs_scroll_end and this view agree on the letter: every Max build sets these (test/run.sh, golden.sh,
 // main/CMakeLists.txt), five lines of 48 px, four under a line.
 _Static_assert(HT_NEEDS_PITCH == 48 && HT_NEEDS_WINDOW == 240 && HT_NEEDS_WINDOW_LINE == 192,
@@ -1191,6 +1210,48 @@ static uint32_t card(ht_scene_t *s, const max_screen_t *screen, uint32_t now_ms,
     return next ? next : 1;
 }
 
+// ---- the update ---------------------------------------------------------------------------------------------------
+
+// The update screen, in the Pro's words (ph_ota.c): the headline, the status, the percent and its bar. Nothing on it
+// takes a tap, and nothing moves until the next percent bumps the model.
+static void update(ht_scene_t *s, const max_update_t *u)
+{
+    const int pct = u->restarting ? 100 : u->pct < 0 ? 0 : u->pct > 100 ? 100 : u->pct;
+    char head[64];   // ph_ota.c's %.20s keeps a long version on the glass
+    snprintf(head, sizeof head, "%s %.20s", u->restarting ? "Restarting into" : "Updating to", u->to);
+    ht_pro_text(s, UPDATE_X0, UPDATE_HEAD_Y, ht_pro_width(&mx_sb_52, head), &mx_sb_52, ht_rgb(INK), head);
+    const char *status = u->restarting ? "Almost there"
+                         : pct < 100   ? "Writing the new firmware " MID " keep the cable in"
+                                       : "Checking the new firmware " MID " keep the cable in";
+    ht_pro_text(s, UPDATE_X0, UPDATE_STATUS_Y, ht_pro_width(&mx_sb_32, status), &mx_sb_32, ht_rgb(DIM), status);
+
+    char digits[4];
+    snprintf(digits, sizeof digits, "%d", pct);
+    const int sign_w = ht_pro_width(&mx_sb_52, "%"), sign_x = UPDATE_X1 - sign_w,
+              digits_w = ht_pro_width(&mx_sb_112, digits);
+    ht_pro_text(s, sign_x - UPDATE_SIGN_GAP - digits_w, UPDATE_PCT_Y, digits_w, &mx_sb_112, ht_rgb(INK), digits);
+    ht_pro_text(s, sign_x, UPDATE_SIGN_Y, sign_w, &mx_sb_52, ht_rgb(INK), "%");
+
+    const int fill = (UPDATE_X1 - UPDATE_X0) * pct / 100;
+    ht_pro_rect_aa(s, UPDATE_X0, UPDATE_BAR_Y, UPDATE_X1 - UPDATE_X0, UPDATE_BAR_H, UPDATE_BAR_H / 2, ht_rgb(RIM));
+    if (fill > 0)
+        ht_pro_rect_aa(s, UPDATE_X0, UPDATE_BAR_Y, fill, UPDATE_BAR_H, min_u32(UPDATE_BAR_H / 2, fill / 2), ht_rgb(INK));
+}
+
+// The update's notice over a linked screen: a CARD pill with a 2 px rim, FAIL rim and words for the failure, RIM rim
+// and INK words for "Updated to". It adds no hit: a tap on it lands on the screen under it.
+static void notice(ht_scene_t *s, const char *text, bool bad)
+{
+    const int tw = ht_pro_width(&mx_sb_32, text), w = tw + 2 * NOTICE_PAD > NOTICE_MIN_W ? tw + 2 * NOTICE_PAD
+                                                                                          : NOTICE_MIN_W;
+    const int x = NOTICE_CX - w / 2;
+    ht_pro_rect_aa(s, x, NOTICE_Y, w, NOTICE_H, NOTICE_H / 2, ht_rgb(bad ? FAIL : RIM));
+    ht_pro_rect_aa(s, x + NOTICE_RIM, NOTICE_Y + NOTICE_RIM, w - 2 * NOTICE_RIM, NOTICE_H - 2 * NOTICE_RIM,
+                   NOTICE_H / 2 - NOTICE_RIM, ht_rgb(CARD));
+    ht_pro_text(s, NOTICE_CX - tw / 2, NOTICE_Y + (NOTICE_H - mx_sb_32.height) / 2, tw, &mx_sb_32,
+                ht_rgb(bad ? FAIL : INK), text);
+}
+
 uint32_t max_view(ht_scene_t *s, const max_screen_t *screen, uint32_t now_ms, max_hits_t *hits)
 {
     ht_scene_clear(s, ht_rgb(GROUND));
@@ -1202,8 +1263,10 @@ uint32_t max_view(ht_scene_t *s, const max_screen_t *screen, uint32_t now_ms, ma
         hits->band_x0 = MAX_BAND_CELLS_X0;
         hits->band_x1 = MAX_BAND_CELLS_X1;
     }
-    // The toast lies over the screen, so its hit comes first; over Talk it has none: a tap there sends.
-    const bool toasting = screen->toast && screen->kind != MAX_SCREEN_UNLINKED && screen->kind != MAX_SCREEN_CARD;
+    // The toast lies over the screen, so its hit comes first; over Talk it has none: a tap there sends. The update
+    // screen owns the glass: no toast and no notice over it.
+    const bool linked_screen = screen->kind != MAX_SCREEN_UNLINKED && screen->kind != MAX_SCREEN_UPDATE;
+    const bool toasting = screen->toast && linked_screen && screen->kind != MAX_SCREEN_CARD;
     if (toasting && screen->kind != MAX_SCREEN_TALK)
         add_hit(hits, MAX_HIT_TOAST, TOAST_X, TOAST_Y, TOAST_W, TOAST_H, screen->toast->id);
     uint32_t next = UINT32_MAX;   // nothing on Not connected or No agents yet moves
@@ -1231,10 +1294,13 @@ uint32_t max_view(ht_scene_t *s, const max_screen_t *screen, uint32_t now_ms, ma
     case MAX_SCREEN_CARD:
         next = card(s, screen, now_ms, hits);
         break;
-    case MAX_SCREEN_UPDATE:   // its frame comes with the mockup (plan Task 6)
+    case MAX_SCREEN_UPDATE:   // no hits, no band; a percent bumps the model's revision
+        update(s, screen->update);
         break;
     }
     if (toasting) next = min_u32(next, toast(s, screen, now_ms));
+    // Drawn last, over a toast; the feed's tick ends it and bumps the revision.
+    if (screen->notice && linked_screen) notice(s, screen->notice, screen->notice_bad);
     return next ? next : 1;
 }
 
