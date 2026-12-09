@@ -281,10 +281,11 @@ class TerminalPanel extends StatefulWidget {
     this.mediaDownloader,
   });
 
-  /// How many panes' bands ([_ControlBanner]) are on screen. The window's
-  /// corner yields to them (`AgentAlertBanners`): Add Phone's card stood over
-  /// a lone pane's band, and a click on its Take control landed on the card
-  /// (#5035). A band waits on a press; the card can wait for the band.
+  /// How many panes' bands ([_ControlBanner]) that wait on a press are on
+  /// screen. The window's corner yields to them (`AgentAlertBanners`): Add
+  /// Phone's card stood over a lone pane's band, and a click on its Take
+  /// control landed on the card (#5035). A band waits on a press; the card
+  /// can wait for the band. One with nothing to press counts nowhere.
   static ValueListenable<int> get bandsOnScreen => _bandsOnScreen;
   static final _bandsOnScreen = ValueNotifier<int>(0);
 
@@ -4079,8 +4080,19 @@ class _ControlBanner extends StatelessWidget {
         : 'Typing is paused. Click here to take control.';
   }
 
+  /// Whether there is something to press on this band: Take control, or a
+  /// notice's button. "Taking control…" and a notice that only reports
+  /// (Starting, Connecting…) have none.
+  bool get _press => switch (notice) {
+    final notice? =>
+      (notice.actionLabel != null && notice.onAction != null) ||
+          (notice.secondaryLabel != null && notice.onSecondary != null),
+    null => onTakeControl != null,
+  };
+
   @override
-  Widget build(BuildContext context) => _BandOnScreen(child: _band(context));
+  Widget build(BuildContext context) =>
+      _BandOnScreen(press: _press, child: _band(context));
 
   Widget _band(BuildContext context) {
     grid.AppTheme.watch(context);
@@ -4258,12 +4270,18 @@ class _ControlBanner extends StatelessWidget {
   }
 }
 
-/// Counts its band in [TerminalPanel.bandsOnScreen] while it is on screen: a
-/// tab behind or a pane zoomed past is kept mounted offstage with its tickers
-/// off, and a band there covers nothing.
+/// Counts its band in [TerminalPanel.bandsOnScreen] while it has a press and
+/// is on screen: a tab behind, a pane zoomed past and a shared pane's output
+/// behind its Comments or viewer are kept mounted offstage with their tickers
+/// off, and a band there covers nothing. One scrolled out of the pane area
+/// still counts: telling would take a look at every band after every frame,
+/// and counting it only keeps the card waiting.
 class _BandOnScreen extends StatefulWidget {
-  const _BandOnScreen({required this.child});
+  const _BandOnScreen({required this.press, required this.child});
 
+  /// The band has something to press. One with nothing is never counted:
+  /// the card may stand over it.
+  final bool press;
   final Widget child;
 
   @override
@@ -4276,8 +4294,17 @@ class _BandOnScreenState extends State<_BandOnScreen> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _count(TickerMode.valuesOf(context).enabled);
+    _recount();
   }
+
+  @override
+  void didUpdateWidget(_BandOnScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _recount();
+  }
+
+  void _recount() =>
+      _count(widget.press && TickerMode.valuesOf(context).enabled);
 
   @override
   void dispose() {

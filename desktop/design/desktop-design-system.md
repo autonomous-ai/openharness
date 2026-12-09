@@ -530,10 +530,17 @@ size.
 **The window's corner** (`AgentAlertBanners`) — an agent's banners stand in
 the window's top-right, and Add Phone's card (`PhoneOfferCard`) under them,
 below the top-right pane's header. The card stays away while a pane's band
-(Take control, a notice's way out) is on screen and comes back when the band
-goes: the band waits on a press, the card can wait. A band on a tab behind or
-in a pane hidden by zoom does not count. `test/attach_intent_test.dart`
-presses Take control with the card offered.
+with something to press is on screen (Take control, or a notice's button:
+Open, Close, Link…, Machines, Restart, Check again) and comes back when the
+band goes or has nothing left to press: the band waits on a press, the card
+can wait. A band with nothing to press (Taking control…, Opening, Starting,
+Waiting, Connecting…, Reconnecting…) leaves the card where it is. Any such
+band on screen counts, not only one under the card: telling which one the
+card covers would take a look at every band after every frame. A band on a
+tab behind, in a pane hidden by zoom, or behind a shared pane's Comments or
+viewer does not count; one scrolled out of the pane area does.
+`test/attach_intent_test.dart` presses Take control with the card offered,
+and holds the rest with `test/shared_harness_panel_test.dart`.
 
 **Old Team Account** (`widgets/old_team_account.dart`) — the one task dialog
 the app opens by itself: once a launch, as the workspace opens on a computer

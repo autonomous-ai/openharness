@@ -469,9 +469,15 @@ class _SharedHarnessPanelState extends State<SharedHarnessPanel>
                 children: [
                   Positioned.fill(
                     right: besideComments ? commentsWidth : 0,
+                    // Muted as well as hidden: Offstage mutes nothing, and a
+                    // band hidden under Comments is not one the window's
+                    // corner makes way for.
                     child: Offstage(
                       offstage: !outputShown,
-                      child: _output(split, outputShown),
+                      child: TickerMode(
+                        enabled: outputShown,
+                        child: _output(split, outputShown),
+                      ),
                     ),
                   ),
                   if (_commentsOpened)
@@ -522,9 +528,13 @@ class _SharedHarnessPanelState extends State<SharedHarnessPanel>
         ended: _ended,
       );
       if (!split) {
+        // The terminal behind the viewer is muted too, as under Comments.
         return IndexedStack(
           index: _viewerSelected ? 1 : 0,
-          children: [terminal, viewer],
+          children: [
+            TickerMode(enabled: !_viewerSelected, child: terminal),
+            viewer,
+          ],
         );
       }
       return Row(
