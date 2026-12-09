@@ -112,8 +112,9 @@ remote-machine:
 ## authenticated `gcloud storage` and a sourced IDF env on the machine that runs it. There is no CI runner with
 ## a board attached to check the result. See devices/harness-device/firmware/RELEASE.md.
 ##
-## ARGS="--dry-run" to preview, ARGS="X.Y.Z" for an explicit version, ARGS="--no-bump" to rebuild and
-## upload as the version already published in metadata.json; it stops unless the built image carries that version.
+## No --dry-run here: it stops as an unknown flag. ARGS="X.Y.Z" for an explicit version, ARGS="--no-bump" to
+## rebuild and upload as the version already published in metadata.json (version.txt's when metadata.json cannot
+## be read); it stops unless the built image carries that version.
 upload-circle:
 	bash devices/harness-device/firmware/scripts/upload-firmware.sh $(ARGS)
 

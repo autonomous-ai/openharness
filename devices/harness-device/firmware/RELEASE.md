@@ -56,7 +56,8 @@ make upload-circle ARGS="--no-commit" # deprecated no-op: a release never commit
 `make upload-circle` just runs `devices/harness-device/firmware/scripts/upload-firmware.sh` (a full pipeline: write the
 next version to `version.txt` → `idf.py -C devices/harness-device/firmware build` → upload `.bin` + merge
 `metadata.json` to GCS). The published version lives in `metadata.json`; the script never commits or pushes
-`version.txt`, which stays modified locally. You can call the script directly too. It auto-sources the ESP-IDF env
+`version.txt`, which stays modified locally. When `metadata.json` cannot be read, the script says so and takes the
+current version from `version.txt` instead: the bump starts from it, and `--no-bump` publishes it as it is. You can call the script directly too. It auto-sources the ESP-IDF env
 from `IDF_PATH` or `~/esp/esp-idf`; if a step fails before publishing, it reverts the `version.txt`
 bump so a failed run leaves no dangling version.
 
