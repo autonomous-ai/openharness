@@ -1,5 +1,7 @@
 import 'dart:ui' show Rect;
 
+import 'desk_sync.dart' show deskMaxPanes;
+
 /// The named shapes a grid of tiles can take.
 ///
 /// The picker offers concrete, distinct arrangements. Automatic and older
@@ -320,7 +322,11 @@ enum PanePreset {
       PanePreset.balanced3,
       PanePreset.balanced4,
       PanePreset.balanced5,
-      if (count <= 9) ...[PanePreset.mainAndGrid, PanePreset.mainOverGrid],
+      // Offered for every count a desk tab can hold, and no further.
+      if (count <= deskMaxPanes) ...[
+        PanePreset.mainAndGrid,
+        PanePreset.mainOverGrid,
+      ],
     ],
   };
 
