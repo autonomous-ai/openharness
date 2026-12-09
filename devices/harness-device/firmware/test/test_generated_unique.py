@@ -99,7 +99,12 @@ assert [[pkern(word, a, b) for b in range(glyphs)] for a in range(glyphs)] == WO
 count = new['ht_lv_inter_bold_30']
 assert count['codes'] == [32] + list(range(48, 58)), count['codes']
 assert 43 not in count['codes']
-assert 27 <= count['ascent'] <= 31, count['ascent']
+# Converted over TEXT and then cut, as the wordmark is, so its line metrics are the 30 px Inter faces' own (the
+# stacked Vietnamese capitals set them; inter_30's ascent is 35 too): line 42, a digit 22 px tall with its top 13 px
+# below the line's, so a baseline at y 419 puts the digits' ink at 397..418.
+assert count['ascent'] == 35, count['ascent']
+digits = [count['glyphs'][i:i + 6] for i in range(6, len(count['glyphs']), 6)]   # {offset,adv,w,h,ox,top}, past the space
+assert {g[3] for g in digits} == {22} and {g[5] for g in digits} == {13}, digits
 faces_script = (fw / 'scripts/gen_focus_faces.py').read_text()
 assert 'Inter-Bold.ttf' in faces_script
 assert '288316099b1e0a47a4716d159098005eef7c0066921f34e3200393dbdb01947f' in faces_script
