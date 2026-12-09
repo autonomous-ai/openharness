@@ -1474,7 +1474,8 @@ const ENGINE_PATH_ENV = {
 function executableIdentity(path) {
   try {
     const realPath = realpathSync(path)
-    const stat = statSync(realPath)
+    // Exact ids: NTFS gives ids above 2^53, which a Number stat rounds, so two binaries could share one key (#5007).
+    const stat = statSync(realPath, { bigint: true })
     return stat.isFile() ? { realPath, fileKey: `${String(stat.dev)}:${String(stat.ino)}` } : null
   } catch {
     return null
