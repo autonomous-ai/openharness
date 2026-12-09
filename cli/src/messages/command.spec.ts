@@ -548,8 +548,8 @@ describe('a file sent with the message', () => {
 describe('a file read on Windows', () => {
   const PATH = 'C:\\Users\\ken\\AppData\\Local\\Temp\\build.zip'
   const FOLDER = 'C:\\Users\\Đức\\AppData\\Local\\Temp'
-  const READER_OLD = { code: 'FILE_READER_OLD',
-    message: 'This computer\'s terminal host is too old to read files for harness send. Update Harness, then send again.' }
+  const readerOld = (cause: string) => ({ code: 'FILE_READER_OLD',
+    message: `This computer's terminal host could not read the file for harness send (${cause}). Update Harness, then send again.` })
   const sha = (data: string | Buffer): string => createHash('sha256').update(data).digest('hex')
 
   /** What the CLI asked of the file system itself, which on Windows is nothing. */
@@ -606,26 +606,30 @@ describe('a file read on Windows', () => {
   })
 
   it('on Windows a missing terminal host, or none, refuses FILE_READER_OLD, and nothing is sent', async () => {
+    const notFound = readerOld('not found')
     for (const binary of [null, join(dir, 'no-such-host')]) {
-      expect(refusal(() => readSendFile(PATH, undefined, throwingFs, winOs(binary))), String(binary)).toEqual(READER_OLD)
-      expect(refusal(() => readMessageFile(PATH, undefined, throwingFs, winOs(binary))), String(binary)).toEqual(READER_OLD)
+      expect(refusal(() => readSendFile(PATH, undefined, throwingFs, winOs(binary))), String(binary)).toEqual(notFound)
+      expect(refusal(() => readMessageFile(PATH, undefined, throwingFs, winOs(binary))), String(binary)).toEqual(notFound)
     }
     const out: string[] = []
     const code = await sendCommand(['api', 'x', '--file', 'C:\\T\\b.zip', '--json'], { pane: '%4', owner: () => ({ port: 19000, dataDir: '/d' }),
       out: (l) => out.push(l), err: (l) => out.push(l), readFile: (path) => readSendFile(path, undefined, throwingFs, winOs(null)),
       line: async () => { throw new Error('a file not read opens no line') },
       rpc: async () => { throw new Error('a file not read sends no message') } })
-    expect([code, out.map((line) => JSON.parse(line))]).toEqual([1, [{ error: READER_OLD.code, detail: READER_OLD.message }]])
+    expect([code, out.map((line) => JSON.parse(line))]).toEqual([1, [{ error: notFound.code, detail: notFound.message }]])
     expect(refusal(() => parseSendArgs(['api', '--text-file', 'C:\\T\\n.md'], (path) => readMessageFile(path, undefined, throwingFs, winOs(null)))))
-      .toEqual(READER_OLD)
+      .toEqual(notFound)
     expect(asked).toEqual([])
   })
 
-  it.skipIf(process.platform === 'win32')('on Windows an older terminal host, which knows no read-file, refuses FILE_READER_OLD', () => {
+  it.skipIf(process.platform === 'win32')('on Windows an older terminal host, which knows no read-file, or one whose answer does not parse, refuses FILE_READER_OLD with its cause', () => {
     // An older host answers a command it does not know with its usage on stderr and exit 2.
     const older = winOs(standIn('', 2).binary)
-    expect(refusal(() => readSendFile(PATH, undefined, throwingFs, older))).toEqual(READER_OLD)
-    expect(refusal(() => readMessageFile(PATH, undefined, throwingFs, older))).toEqual(READER_OLD)
+    expect(refusal(() => readSendFile(PATH, undefined, throwingFs, older))).toEqual(readerOld('exit 2'))
+    expect(refusal(() => readMessageFile(PATH, undefined, throwingFs, older))).toEqual(readerOld('exit 2'))
+    const garbled = winOs(standIn('the build', 0).binary)
+    expect(refusal(() => readSendFile(PATH, undefined, throwingFs, garbled))).toEqual(readerOld('bad answer'))
+    expect(refusal(() => readMessageFile(PATH, undefined, throwingFs, garbled))).toEqual(readerOld('bad answer'))
     expect(asked).toEqual([])
   })
 

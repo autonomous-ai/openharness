@@ -12,7 +12,8 @@ const MAX = 21
 const FOLDER = 'C:\\Users\\Đức\\AppData\\Local\\Temp'
 // The host's file name on this OS, as launch.ts looks for it in a version folder.
 const BINARY = process.platform === 'win32' ? 'harness-pty.exe' : 'harness-pty'
-const READER_OLD = { refused: 'reader_old' }
+/** The host's read failed, and why: the cause the refusal names. */
+const readerOld = (cause: 'exit 2' | 'timed out' | 'not found' | 'bad answer') => ({ refused: 'reader_old', cause })
 const HEADER_AND_BYTES = '{"size":9}\nthe build'
 
 const dirs: string[] = []
@@ -71,19 +72,24 @@ describe('hostReadFile', () => {
     expect(readWith(answering(1, '{"refused":"missing","code":"1920"}\n'))).toEqual({ refused: 'missing', code: '1920' })
   })
 
-  it('fails closed on anything else', () => {
+  it('fails closed on anything else, naming its cause', () => {
     const never = vi.fn<HostRun>()
-    expect(hostReadFile(FILE, MAX, { binary: () => null, run: never })).toEqual(READER_OLD)
-    expect(hostReadFile(FILE, MAX, { binary: () => { throw new Error('no home') }, run: never })).toEqual(READER_OLD)
+    expect(hostReadFile(FILE, MAX, { binary: () => null, run: never })).toEqual(readerOld('not found'))
+    expect(hostReadFile(FILE, MAX, { binary: () => { throw new Error('no home') }, run: never })).toEqual(readerOld('not found'))
     expect(never).not.toHaveBeenCalled()
 
-    const answers: Array<[string, HostRun]> = [
-      ['no binary there', answering(null, '', failed('ENOENT'))],
-      ['timed out', answering(null, HEADER_AND_BYTES, failed('ETIMEDOUT'))],
+    const causes: Array<[string, HostRun, ReturnType<typeof readerOld>]> = [
+      ['no binary there', answering(null, '', failed('ENOENT')), readerOld('not found')],
+      ['timed out', answering(null, HEADER_AND_BYTES, failed('ETIMEDOUT')), readerOld('timed out')],
+      ['an older host: usage on stderr, exit 2', answering(2), readerOld('exit 2')],
+      ['exit 2 with a read', answering(2, HEADER_AND_BYTES), readerOld('exit 2')],
+      ['exit 2 with a refusal', answering(2, '{"refused":"outside"}\n'), readerOld('exit 2')],
+    ]
+    for (const [what, run, cause] of causes) expect(readWith(run), what).toEqual(cause)
+
+    const badAnswers: Array<[string, HostRun]> = [
       ['wrote more than the buffer holds', answering(0, HEADER_AND_BYTES, failed('ENOBUFS'))],
-      ['an older host: usage on stderr, exit 2', answering(2)],
-      ['exit 2 with a read', answering(2, HEADER_AND_BYTES)],
-      ['exit 2 with a refusal', answering(2, '{"refused":"outside"}\n')],
+      ['could not be run', answering(null, '', failed('EACCES'))],
       ['off Windows', answering(3, '{"unsupported":true}\n')],
       ['ended by a signal, no exit', answering(null, HEADER_AND_BYTES)],
       ['a header with no newline', answering(0, '{"size":9}')],
@@ -112,7 +118,7 @@ describe('hostReadFile', () => {
       ['a refusal that is not an object', answering(1, 'null\n')],
       ['a run that throws', () => { throw new Error('spawnSync EINVAL') }],
     ]
-    for (const [what, run] of answers) expect(readWith(run), what).toEqual(READER_OLD)
+    for (const [what, run] of badAnswers) expect(readWith(run), what).toEqual(readerOld('bad answer'))
   })
 
   it('the installed host is the one current-pty names, never HARNESS_PTY_BIN', () => {
@@ -128,7 +134,7 @@ describe('hostReadFile', () => {
   it('a rolled-back host fails closed: current-pty names a version without read-file', () => {
     const runtime = runtimeWith('0.0.1')
     const run = answering(2)
-    expect(hostReadFile(FILE, MAX, { binary: () => installedPtyHost(runtime), run })).toEqual(READER_OLD)
+    expect(hostReadFile(FILE, MAX, { binary: () => installedPtyHost(runtime), run })).toEqual(readerOld('exit 2'))
     expect(run).toHaveBeenCalledTimes(1)
     expect(run.mock.calls[0]![0]).toBe(join(runtime, 'pty', '0.0.1', BINARY))
   })
@@ -138,7 +144,7 @@ describe('hostReadFile', () => {
       '0.0.1': '#!/bin/sh\necho "usage: harness-pty serve | version | ps --json" >&2\nexit 2\n',
       '0.0.2': `#!/bin/sh\nprintf '{"size":9}\\nthe build'\n`,
     })
-    expect(hostReadFile(FILE, MAX, { binary: () => installedPtyHost(runtime) })).toEqual(READER_OLD)
+    expect(hostReadFile(FILE, MAX, { binary: () => installedPtyHost(runtime) })).toEqual(readerOld('exit 2'))
     // The newer host, once current-pty names it, reads: the refusal above was the older host's answer.
     writeFileSync(join(runtime, 'pty', 'current-pty'), '0.0.2\n')
     expect(hostReadFile(FILE, MAX, { binary: () => installedPtyHost(runtime) })).toEqual({ bytes: Buffer.from('the build'), size: 9 })
