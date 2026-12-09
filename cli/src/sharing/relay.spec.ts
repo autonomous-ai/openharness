@@ -563,7 +563,7 @@ describe('recipient relay', () => {
         sink.sendFrame.mockClear()
         changed(first.ws, first.owner)
         await vi.advanceTimersByTimeAsync(0)
-        expect(log).toHaveBeenCalledWith('[sharing] a share its owner changed could not be read again')
+        expect(log).toHaveBeenCalledWith('[sharing] a share its owner changed could not be read again (Error)')
         changed(second.ws, second.owner)
         second.session.detach()
         await vi.advanceTimersByTimeAsync(0)

@@ -7,6 +7,7 @@ import { DAEMON_LOCAL_ONLY_TYPES } from '../lib/relayFrames.js'
 import { recipientHandshake, type ObserverCipher } from './crypto.js'
 import { BACKEND_IDLE_DEADLINE_MS, watchSocketLiveness } from '../lib/wsLiveness.js'
 import { declaredClientQuery } from '../lib/declaredClient.js'
+import { errorKind } from '../lib/log.js'
 import { encodeTerminalLocal, type TerminalBinaryClear } from '../lib/terminalBinary.js'
 import { INPUT_FRAME_MAX_BYTES, INPUT_PIECE_BYTES, inputFrame, inputKind } from './input.js'
 
@@ -121,7 +122,7 @@ export class HarnessShareRelay {
         if (!detached && this.find(machines, machineId, shareId)?.permission === 'write') {
           sink.sendFrame({ type: 'observer_share_changed', payload: {} })
         }
-      }, () => console.log('[sharing] a share its owner changed could not be read again'))
+      }, (error: unknown) => console.log(`[sharing] a share its owner changed could not be read again (${errorKind(error)})`))
     }
     this.sessions.add(detach)
     try {
