@@ -299,6 +299,26 @@ void main() {
     });
   });
 
+  test('a clock set back does not keep the line quiet', () async {
+    var now = DateTime(2026, 12, 9, 10);
+    await withClock(Clock(() => now), () async {
+      final api = _desk();
+      final app = await _joined(api);
+      final said = _countNotices(app);
+      api.refusals.add(400);
+      app.renameSwarm('d1', 'One');
+      await pumpEventQueue();
+      expect(said(), 1);
+
+      // The computer's clock goes back an hour, set by hand or corrected.
+      now = now.subtract(const Duration(hours: 1));
+      api.refusals.add(400);
+      app.renameSwarm('d1', 'Two');
+      await pumpEventQueue();
+      expect(said(), 2);
+    });
+  });
+
   test('a refused rename the read cannot undo is never sent again; a different one is', () async {
     final api = DeskApi()
       ..doc = const DeskDoc(
