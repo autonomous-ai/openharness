@@ -20012,9 +20012,12 @@ class AppNotifier extends ChangeNotifier {
   // ── desk sync ────────────────────────────────────────────────────────────
 
   /// Which tabs are the desk's business: harness tabs that are not drafts. The
-  /// Store tab, orchestrator tabs and an untouched New Tab are this window's.
+  /// Store tab, orchestrator tabs, an untouched New Tab and the tabs of a
+  /// refused seed ([DeskSyncState.untracked]) are this window's.
   bool _deskTracks(Swarm swarm) =>
-      swarm.kind == 'harness' && !isDraftSwarm(swarm.id);
+      swarm.kind == 'harness' &&
+      !isDraftSwarm(swarm.id) &&
+      !_desk.untracked.contains(swarm.id);
 
   /// `swarms` as the desk would hold them.
   List<DeskTab> _deskProjection() => [
@@ -20391,6 +20394,28 @@ class AppNotifier extends ChangeNotifier {
     if (said == null || now.difference(said) >= const Duration(minutes: 1)) {
       _deskRefusalSaid = now;
       _deskWriteRefusals.add(null);
+    }
+    // A refused seed's tabs stay on screen as this window's own for the
+    // session (the PM, issue comment 7545630939): tracked, the read would
+    // close them, as `_deskReconcile` closes tracked tabs the desk lacks,
+    // losing their names and arrangements. Out of `synced` too, else the next
+    // diff sends a `tab.close` for each, and out of the queue every edit made
+    // to them while the seed was out.
+    final seeded = {
+      for (final op in batch)
+        if (op['op'] == 'seed')
+          for (final tab in op['tabs'] as List)
+            if ((tab as Map)['id'] case final String id) id,
+    };
+    if (seeded.isNotEmpty) {
+      _desk.untracked.addAll(seeded);
+      _desk.synced = [
+        for (final tab in _desk.synced)
+          if (!seeded.contains(tab.id)) tab,
+      ];
+      _desk.pending.removeWhere(
+        (op) => seeded.contains(op['id']) || seeded.contains(op['tabId']),
+      );
     }
     await _deskFetch();
     await _deskFlush();

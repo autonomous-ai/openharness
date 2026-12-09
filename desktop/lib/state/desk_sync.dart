@@ -499,6 +499,10 @@ class DeskSyncState {
   /// Whether an op of the same JSON was refused.
   bool wasRefused(Map<String, dynamic> op) => refused.contains(jsonEncode(op));
 
+  /// The ids of the tabs a refused `seed` carried: this window's own until
+  /// [reset], so the next sign-in or start seeds them again.
+  final Set<String> untracked = {};
+
   void reset() {
     revision = 0;
     synced = const [];
@@ -507,5 +511,6 @@ class DeskSyncState {
     inFlight = false;
     failures = 0;
     refused.clear();
+    untracked.clear();
   }
 }
