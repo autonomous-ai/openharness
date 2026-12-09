@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { resolveBinaryOnPath } from '../lib/binaryOnPath.js'
 import { isolatedTmux } from './isolatedTmux.js'
 import { sourceFiles } from './sourceFiles.js'
-import { alive } from './spawnedRuns.js'
+import { alive, panePids } from './spawnedRuns.js'
 
 const exec = promisify(execFile)
 const hasTmux = (() => { try { execFileSync('tmux', ['-V']); return true } catch { return false } })()
@@ -137,6 +137,23 @@ describe.skipIf(!hasTmux)('real tmux test isolation', () => {
       expect([alive(pane), existsSync(tmux.root)]).toEqual([false, false])
     } finally {
       rmSync(tmux.root, { recursive: true, force: true, maxRetries: 40, retryDelay: 50 })
+    }
+  }, 20_000)
+
+  // An agent's pane is kept once its engine exits (remain-on-exit, lib/tmux.ts), and tmux still gives it the pid its
+  // process had: a pid that may be any process's by the time the server goes. Waited on, a teardown would wait out its
+  // bound on an unrelated process and fail on it.
+  it('waits on the panes still running, never on the pid of a pane kept after its process exited', async () => {
+    const tmux = await isolatedTmux()
+    try {
+      await tmux.run('new-session', '-d', '-s', 'live', '/bin/sleep', '600')
+      await tmux.run('set-option', '-g', 'remain-on-exit', 'on')
+      await tmux.run('new-session', '-d', '-s', 'dead', '/bin/sh', '-c', 'exit 0')
+      await vi.waitFor(async () => expect(await tmux.run('display-message', '-p', '-t', 'dead', '#{pane_dead}')).toBe('1'), { timeout: 10_000 })
+      const live = Number(await tmux.run('display-message', '-p', '-t', 'live', '#{pane_pid}'))
+      expect(await panePids(tmux.run)).toEqual([live])
+    } finally {
+      await tmux.close()
     }
   }, 20_000)
 
