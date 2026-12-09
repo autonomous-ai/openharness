@@ -3,7 +3,7 @@ import * as fsp from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { listingHeld, listingHeldSync, outsideRacyWindow, RACY_WINDOW_MS } from './identityScan.js'
+import { listingHeld, listingHeldSync, mtimeMsUp, outsideRacyWindow, RACY_WINDOW_MS } from './identityScan.js'
 
 vi.mock('node:fs', async original => {
   const actual = await original<typeof import('node:fs')>()
@@ -119,6 +119,17 @@ it('keeps only a folder time at least RACY_WINDOW_MS before its listing, never o
   expect(outsideRacyWindow(1000, 3000)).toBe(true)
   expect(outsideRacyWindow(1001, 3000)).toBe(false)
   expect(outsideRacyWindow(5000, 3000)).toBe(false)
+})
+
+it('rounds a bigint mtime up to the millisecond, so a folder never leaves the racy window early (#5007)', () => {
+  expect(mtimeMsUp({ mtimeNs: 1_000_000_000n })).toBe(1000)
+  expect(mtimeMsUp({ mtimeNs: 1_000_000_001n })).toBe(1001)
+  expect(mtimeMsUp({ mtimeNs: 999_999n })).toBe(1)
+  expect(mtimeMsUp({ mtimeNs: 0n })).toBe(0)
+  expect(mtimeMsUp({ mtimeNs: -1n })).toBe(0)
+  expect(mtimeMsUp({ mtimeNs: -1_000_001n })).toBe(-1)
+  // 1999.5 ms before the stamp is inside the window; the truncated millisecond would be outside it.
+  expect(outsideRacyWindow(mtimeMsUp({ mtimeNs: 1_000_500_000n }), 3000)).toBe(false)
 })
 
 describe.each([
