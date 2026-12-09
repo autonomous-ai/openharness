@@ -15,7 +15,8 @@ BASE_URL="${GCS_PUBLIC_BASE_URL:-https://storage.googleapis.com/${BUCKET}}"
 METADATA_PATH="harness/esp32/ota/metadata.json"
 IDF_DIR="${IDF_DIR:-$HOME/esp/esp-idf-5.5.4}"
 BUILD_DIR="build-release"
-ESPTOOL="${ESPTOOL:-$HOME/.harness/flasher/esptool-v5.3.1-macos-amd64/esptool-macos-amd64/esptool}"
+# UPLOAD_FW_ESPTOOL is for test_upload_checks.sh's fake only; a plain ESPTOOL some shell exports is never read.
+ESPTOOL="${UPLOAD_FW_ESPTOOL:-$HOME/.harness/flasher/esptool-v5.3.1-macos-amd64/esptool-macos-amd64/esptool}"
 
 usage() { echo "$USAGE" >&2; exit 64; }
 # A flag's value missing or empty is the usage line: an empty --check-only would otherwise fall through to a release.

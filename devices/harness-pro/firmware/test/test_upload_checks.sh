@@ -36,7 +36,7 @@ echo "Chip ID: ${FAKE_CHIP:-18 (ESP32-P4)}"
 echo "Minimal chip revision: ${FAKE_REV:-v3.0, (legacy min_rev = 3)}"
 SH
 chmod +x "$T/esptool"
-export ESPTOOL="$T/esptool" UPLOAD_FW_ESPTOOL="$T/esptool"
+export UPLOAD_FW_ESPTOOL="$T/esptool"
 
 pass() { echo "ok   $1"; }
 flunk() { echo "FAIL $1: $2"; fail=1; }
