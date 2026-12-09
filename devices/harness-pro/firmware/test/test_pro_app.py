@@ -3647,6 +3647,38 @@ static void screen_switch_after_voice_never_sent(void) {
     CHECK(LOCK_DEPTH == 0 && U.model.mode == POD_MODE_NEEDS && top() == POD_V_CALM && logged("screen inbox applied"));
 }
 
+// A voice discarded by an abort applies the held switch where it ends, not at the next tick (D11): the Inbox mode's listening ended
+// by the swipe down, Pets' Talk ended by its agent leaving the roster, and an orphan recording the tick discards.
+static void screen_switch_after_an_abort(void) {
+    inbox_setup();
+    swipe_up_to_talk();
+    expect(tap(POD_A_TALK_TO, 1), POD_FX_VOICE_BEGIN, "a2");
+    memset(&LOG, 0, sizeof LOG);
+    pro_app_screen(false);
+    CHECK(U.model.mode == POD_MODE_NEEDS && U.nav.listen.on && logged("screen pets held for voice"));
+    swipe_down_home();
+    CHECK(LOCK_DEPTH == 0 && R.end_abort == 1 && !V.open && U.model.mode == POD_MODE_PETS && top() == POD_V_TABS);
+    CHECK(logged("screen pets applied"));
+    to_talk();
+    memset(&LOG, 0, sizeof LOG);
+    pro_app_screen(true);
+    const pro_agent_row_t rows[2] = {{.id = "a2", .name = "Bravo", .engine = "codex", .machine = "mac"},
+                                     {.id = "a3", .name = "Charlie", .engine = "claude", .machine = "mac"}};
+    memset(&R, 0, sizeof R);
+    pro_app_agents(rows, 2, false, true);
+    CHECK(LOCK_DEPTH == 0 && R.end_abort == 1 && !V.open && U.model.mode == POD_MODE_NEEDS && top() == POD_V_CALM);
+    CHECK(logged("screen inbox applied"));
+    inbox_setup();
+    swipe_up_to_talk();
+    expect(tap(POD_A_TALK_TO, 1), POD_FX_VOICE_BEGIN, "a2");
+    pro_app_screen(false);
+    pod_ui_talk_over(&U, now);   // the abort that left listening landed before the recorder claimed the voice
+    V.open = true; V.pending = false; V.waiting = false;
+    memset(&R, 0, sizeof R);
+    pro_app_tick();
+    CHECK(LOCK_DEPTH == 0 && R.end_abort == 1 && !V.open && U.model.mode == POD_MODE_PETS && top() == POD_V_TABS);
+}
+
 // A Pets Reply reached its agent as the switch was held: the Inbox opens on its calm screen, not on the page just answered.
 static void screen_switch_after_reply_skips_its_page(void) {
     card_c1();
@@ -3740,6 +3772,7 @@ int main(int argc, char **argv) {
         {"screen_switch_waits_for_reply", screen_switch_waits_for_reply},
         {"second_switch_replaces_held", second_switch_replaces_held}, {"screen_measures_hold_no_id", screen_measures_hold_no_id},
         {"screen_switch_after_voice_never_sent", screen_switch_after_voice_never_sent},
+        {"screen_switch_after_an_abort", screen_switch_after_an_abort},
         {"screen_switch_after_reply_skips_its_page", screen_switch_after_reply_skips_its_page},
         {"boot_starts_in_stored_mode", boot_starts_in_stored_mode},
     };
