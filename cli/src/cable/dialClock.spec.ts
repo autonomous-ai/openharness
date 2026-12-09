@@ -17,6 +17,13 @@ describe('the clock frame', () => {
     expect(localOffsetMin(Date.UTC(2026, 6, 9))).toBe(-240)
   })
 
+  it('names UTC as 0, never -0, which a test of the frame tells apart', () => {
+    const tz = process.env.TZ
+    onTestFinished(() => { process.env.TZ = tz })
+    process.env.TZ = 'UTC'
+    expect(Object.is(localOffsetMin(1796812920_123), 0)).toBe(true)
+  })
+
   it('reads 24-hour from the hour cycle', () => {
     const cycle = vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions')
     onTestFinished(() => { cycle.mockRestore() })
