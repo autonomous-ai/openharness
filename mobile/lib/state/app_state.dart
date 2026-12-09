@@ -9736,17 +9736,20 @@ class AppNotifier extends ChangeNotifier {
 
   /// Open [agentId] on this phone, taking its terminal.
   ///
-  /// ⚠️ **Arriving IS the claim.** The daemon keeps ONE controller per agent, so every
-  /// `terminal_open` this sends takes the terminal from whoever held it — the desktop included.
-  /// That is the point: a phone is picked up to type at an agent, and asking politely first put a
-  /// read-only stream and a "Take control" band in front of every agent a desktop had open,
-  /// including the one the app opens on.
+  /// ⚠️ **Arriving IS the claim.** The daemon keeps ONE controller per agent, and a person
+  /// arriving takes the terminal from whoever held it — the desktop included. That is the point: a
+  /// phone is picked up to type at an agent, and stopping at a polite open put a read-only stream
+  /// and a "Take control" band in front of every agent a desktop had open, including the one the
+  /// app opens on. Where the daemon answers a polite open as a watcher naming the holder
+  /// (`noTakeover`), the arrival asks politely first and takes once answered; an older daemon is
+  /// taken from by the open itself.
   ///
   /// The displaced app is told who took it and has the same one press back; on the phone that
   /// press is a tap or a scroll on the terminal taken back off it.
   ///
-  /// The one open that stays polite is [warmAgentPane]'s guess about the next swipe, which is
-  /// nobody arriving anywhere. See [_attachSession].
+  /// What no person caused claims nothing: [AttachIntent.automatic] (a machine coming back, the
+  /// dial, a push), and [warmAgentPane]'s guess about the next swipe, which is nobody arriving
+  /// anywhere. See [_attachSession].
   ///
   /// ⚠️ **A guest of a write-shared harness keeps the terminal through an arrival (#5035).** An
   /// arrival on a pane a guest is seen to hold reopens nothing, and one whose holder is not known
@@ -10177,9 +10180,10 @@ class AppNotifier extends ChangeNotifier {
       },
     );
     // ⚠️ **Opening IS taking, for everything a person does.** A page opened, swiped onto or
-    // restored at launch claims the terminal, from anyone but a guest; the one open that still
-    // asks politely is the warm tile the pager builds ahead of the thumb, which is a guess and
-    // must not cost the desktop anything. See [TerminalSession.takeover] and [warmAgentPane].
+    // restored at launch claims the terminal, from anyone but a guest. What no person caused — a
+    // machine coming back, the dial, a push, and the warm tile the pager builds ahead of the thumb,
+    // which is a guess — asks politely and must not cost the desktop anything. See
+    // [TerminalSession.takeover] and [warmAgentPane].
     _armOpen(terminal, pane.machineId, intent);
     pane.session = terminal;
     // Back to an agent read a moment ago: its last screen, at once, until the stream's arrives.

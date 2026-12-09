@@ -247,16 +247,18 @@ class TerminalSession extends ChangeNotifier {
   /// for a terminal that is FREE, and is answered `CONTROL_LEASE_HELD` while anyone else holds it.
   ///
   /// Read by every open this session sends, its own recoveries included, so a polite session never
-  /// turns into a takeover behind a reconnect. What raises it is a person ARRIVING on the agent —
-  /// `AppNotifier.selectAgent`, whether that is the app opening, a swipe landing, a card in the
-  /// tabs panel or the "Take control" band — and a refusal that arrives after one asks again,
-  /// properly: see the `terminal_error` branch of [handleFrame].
+  /// turns into a takeover behind a reconnect. What raises it is a person's own take on the page (a
+  /// tap, a scroll, a send: `AttachIntent.takeControl`), an arrival on a pane another app is known
+  /// to hold and no guest does, and any arrival on a daemon without `noTakeover`. Any other
+  /// arrival does not raise it: it opens politely and takes only once answered ([armArrival]). A
+  /// polite open refused after it was raised asks again, properly: see the `terminal_error` branch
+  /// of [handleFrame].
   ///
-  /// ⚠️ **An arrival arms ONE open.** Lowered again as soon as an open it armed is answered (the
+  /// ⚠️ **A claim arms ONE open.** Lowered again as soon as an open it armed is answered (the
   /// `terminal_ready` branch of [handleFrame]), because by then the claim has become a lease this
-  /// session holds and later opens rest on holding it. Left standing it would outlive the arrival:
-  /// a phone in a pocket reconnecting hours later would take the terminal off whoever had it by
-  /// then, with nobody having picked the phone up at all.
+  /// session holds and later opens rest on holding it. Left standing it would outlive the person
+  /// who made it: a phone in a pocket reconnecting hours later would take the terminal off whoever
+  /// had it by then, with nobody having picked the phone up at all.
   ///
   /// ⚠️ Only meaningful against a daemon that advertises `noTakeover`: an older one ignores the key
   /// and takes over regardless. The caller checks — `MachineState.terminalNoTakeoverAvailable`.
