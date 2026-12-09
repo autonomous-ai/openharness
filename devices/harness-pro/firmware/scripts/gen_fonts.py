@@ -95,7 +95,9 @@ def has_glyph(f, cp):
 
 def bake(font_path, size, sparse_chars=None, extras=(), crop=False, stroke=0):
     height = math.ceil(size * 1.375)
-    f = ImageFont.truetype(str(font_path), size * 2, index=0)  # 2x supersampling
+    # 2x supersampling. The basic layout on every machine: Pillow picks Raqm where it finds libfribidi, and Raqm's unhinted
+    # advances would give the same face other widths, so text would wrap differently by where the firmware was built.
+    f = ImageFont.truetype(str(font_path), size * 2, index=0, layout_engine=ImageFont.Layout.BASIC)
     data = bytearray()
     glyphs = []
     masks = {}
