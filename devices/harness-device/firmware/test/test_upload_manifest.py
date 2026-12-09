@@ -404,6 +404,21 @@ class UploadCircle(unittest.TestCase):
         self.assertEqual(len(calls), 1, calls)
         self.assertIn(['-H', 'Cache-Control: no-cache'], [calls[0][i:i + 2] for i in range(len(calls[0]))])
 
+    # The merge reads the bucket's own copy again (#5051), and one that is not a JSON object stops there even when
+    # the public copy read well in step 1 (a cached copy, or a write in between). Here the public copy is served
+    # from another folder, so only the bucket's is bad.
+    def test_invalid_or_non_object_bucket_manifest_stops(self):  # (a)
+        public = self.tmp / 'public'
+        (public / META).parent.mkdir(parents=True)
+        (public / META).write_text(json.dumps({'commander': {'version': '1.2.2'}}))
+        for bad, message in ((b'{"harness-pro": ', 'abort: manifest is not valid JSON'),
+                             (b'["harness-pro"]', 'abort: manifest is not a JSON object')):
+            with self.subTest(manifest=bad):
+                self.seed(META, bad)
+                self.log.write_text('')
+                self.assert_aborted_untouched(bad, self.gen(META), message, GCS_PUBLIC_BASE_URL=public.as_uri())
+                self.assertIn('>> current published version (from metadata.json): 1.2.2', self.out)
+
     def test_generation_change_between_read_and_write_stops(self):  # (c)
         self.seed(META, {'harness-pro': {'version': '0.1.25'}})
         self.assertNotEqual(self.run_upload(FAKE_BUMP_AFTER_READ=META), 0, self.out)
