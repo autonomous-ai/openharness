@@ -1236,13 +1236,15 @@ describe('commandAvailableInInteractiveShell', () => {
     vi.useFakeTimers()
     try {
       const result = commandAvailableInInteractiveShell('git', shell, undefined, true)
+      // The 5 s is on the test's clock, not execFile's own, which no fake timer moves.
+      expect(vi.getTimerCount()).toBe(1)
       for (let tries = 0; !existsSync(hung) && tries < 500; tries++) await delay(20)
       await vi.advanceTimersByTimeAsync(5_000)
       await expect(result).resolves.toEqual({ status: 'unverified', detail: 'Interactive shell tool probe timed out after 5 seconds.' })
     } finally {
       vi.useRealTimers()
     }
-  }, 2_000)
+  })
   // As execFile's own timeout says it: a probe the 5 s ended timed out, though its shell had exited before.
   it('reports a probe whose shell exited but left its output held past 5 seconds as timed out', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'harness-held-probe-'))
@@ -1317,12 +1319,13 @@ describe('commandOutputInInteractiveShell', () => {
     vi.useFakeTimers()
     try {
       const ran = commandOutputInInteractiveShell('openclaw', 'stuck', [], bashProbeShell())
+      expect(vi.getTimerCount()).toBe(1)
       await vi.advanceTimersByTimeAsync(5_000)
       await expect(ran).resolves.toBeNull()
     } finally {
       vi.useRealTimers()
     }
-  }, 2_000)
+  })
 })
 
 /** A fake engine whose `--help` prints exactly `help`, and nothing else. */
@@ -1607,12 +1610,13 @@ describe('commandSupportsFlagInInteractiveShell', () => {
     vi.useFakeTimers()
     try {
       const answer = commandSupportsFlagInInteractiveShell('codex', '--approve-for-me', bashProbeShell())
+      expect(vi.getTimerCount()).toBe(1)
       await vi.advanceTimersByTimeAsync(5_000)
       await expect(answer).resolves.toBe('unknown')
     } finally {
       vi.useRealTimers()
     }
-  }, 2_000)
+  })
 
   // zsh makes `status` a read-only alias of `$?`, so a bare `status=$?` in the probe script is a
   // fatal error there: the shell dies with exit 1, which this function reads as `unsupported`.
