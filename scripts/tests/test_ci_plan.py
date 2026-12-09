@@ -409,6 +409,19 @@ class SelectionTests(unittest.TestCase):
                 with self.subTest(job=job, text=text):
                     self.assertIn(text, jobs.get(job, ""))
 
+    def test_the_maxs_hello_flip_runs_the_upload_guards_test(self):
+        # upload-firmware.sh refuses a Max release while the Max's main/CMakeLists.txt keeps CABLE_HELLO_OTA=0, and the
+        # Pro's test_upload_checks.sh holds that refusal to the repository's own file: the PR that flips the hello must
+        # run it. It runs in firmware-checks, through the Pro's run.sh, which every devices/ change selects.
+        full_checkout(self, "devices/harness-pro/firmware/test/run.sh")
+        self.assertIn("firmware", planner.select(["devices/harness-max/firmware/main/CMakeLists.txt"])[0])
+        self.assertEqual(planner.JOBS["firmware"], {"firmware-checks"})
+        workflow = (REPOSITORY / ".github/workflows/ci.yml").read_text()
+        jobs = dict(re.findall(r"(?m)^  ([\w-]+):\n((?:(?:    .*)?\n)+)", workflow))
+        self.assertIn("bash devices/harness-pro/firmware/test/run.sh", jobs["firmware-checks"])
+        run_sh = (REPOSITORY / "devices/harness-pro/firmware/test/run.sh").read_text()
+        self.assertIn('bash "$here/test_upload_checks.sh"', run_sh)
+
     def test_the_device_app_runs_its_own_suite_and_its_end_to_end_suites(self):
         for path, expected in {
             "device-app/src-tauri/src/keepalive.rs": {"cross-read-scan", "device-app", "device-app-e2e"},
