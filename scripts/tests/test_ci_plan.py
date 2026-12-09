@@ -93,10 +93,22 @@ SPEC_IMPORT = re.compile(r"""(?m)^\s*import(?!\s+type\s)(?!\s*""" + TYPE_NAMES +
                          r"""|\bnew URL\(\s*['"](\.{1,2}/[^'"]+)['"]\s*,\s*import\.meta\.url""")
 
 
+def windows_yml_suite_command(workflow):
+    """The Python program windows.yml's contract suite step runs to list its specs, and REAL_BUILD_SPECS, the two real
+    builds' specs it leaves out."""
+    builds = re.search(r"(?m)^      REAL_BUILD_SPECS: (.+)$", workflow)
+    program = re.search(r"""(?m)^ +\$paths = @\(python -c "([^"]+)" \.\./scripts/ci-plan\.py \$env:REAL_BUILD_SPECS\)$""",
+                        workflow)
+    return program.group(1), builds.group(1)
+
+
 def windows_yml_paths(root):
-    """windows.yml's `$paths` lists, each the cli/-relative filters one `npx vitest run @paths` gives vitest."""
-    workflow = (root / ".github/workflows/windows.yml").read_text()
-    return [re.findall(r"'([^']+)'", listed) for listed in re.findall(r"(?m)^ +\$paths = @\((.+)\)$", workflow)]
+    """The cli/-relative filters each `npx vitest run @paths` in windows.yml gives vitest: the contract suite's from the
+    checkout's scripts/ci-plan.py, run as the step runs it, and the two real builds' REAL_BUILD_SPECS."""
+    program, builds = windows_yml_suite_command((root / ".github/workflows/windows.yml").read_text())
+    suite = subprocess.run([sys.executable, "-c", program, "../scripts/ci-plan.py", builds], cwd=root / "cli",
+                           check=True, capture_output=True, text=True).stdout.splitlines()
+    return [suite, builds.split(" ")]
 
 
 def vitest_glob(pattern):
@@ -673,16 +685,24 @@ class SelectionTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertEqual(planner.select([path])[0] & planner.E2E, set())
 
-    def test_the_windows_spec_list_is_windows_ymls(self):
-        # windows.yml names its specs cli/-relative, a folder without its trailing slash.
-        lists = windows_yml_paths(REPOSITORY)
-        self.assertEqual(len(lists), 2)
-        named = set()
-        for entry in (entry for listed in lists for entry in listed):
-            path = posixpath.normpath(posixpath.join("cli", entry))
-            named.add(path if path.endswith(".ts") else path + "/")
-        self.assertIn("plugins/harness-device-vscode/src/", named)
-        self.assertEqual(set(planner.WINDOWS_SPECS), named)
+    def test_windows_yml_takes_its_spec_list_from_ci_plan(self):
+        # GitHub reads windows.yml from a pull request's merge commit, but it checks out the head: a list written in
+        # windows.yml ran main's specs against a head older than them (#4939). The contract suite's step runs
+        # WINDOWS_SPECS from the checked-out ci-plan.py, with no flag an older head's ci-plan.py lacks, and leaves
+        # REAL_BUILD_SPECS to the two real builds' step.
+        workflow = (REPOSITORY / ".github/workflows/windows.yml").read_text()
+        self.assertNotIn("$paths = @('", workflow)
+        self.assertIn("          $paths = $env:REAL_BUILD_SPECS -split ' '\n", workflow)
+        program, _ = windows_yml_suite_command(workflow)
+        # pwsh would expand a '$' or a backtick inside the double-quoted program.
+        self.assertNotRegex(program, r"[$`]")
+        suite, builds = windows_yml_paths(REPOSITORY)
+        # Vitest's filters are cli/-relative, and a folder keeps its trailing '/'.
+        named = [posixpath.relpath(spec, "cli") + ("/" if spec.endswith("/") else "") for spec in planner.WINDOWS_SPECS]
+        self.assertEqual(suite, [name for name in named if name not in builds])
+        self.assertEqual(sorted(suite + builds), sorted(named))
+        self.assertIn("../plugins/harness-device-vscode/src/", suite)
+        self.assertIn("src/lib/windows/", suite)
 
     def test_the_hook_wait_specs_run_on_windows(self):
         # #4622's hook-wait specs run on Windows CI, so a change to them or to the modules they test runs windows-e2e.
@@ -754,11 +774,12 @@ class SelectionTests(unittest.TestCase):
             modules = [*(f"cli/src/lib/{name}.ts" for name in ("multi", "mixed", "effect", "typeOnly", "inlineTypes",
                                                                 "typed", "dynamic", "actual", "windows/here")),
                        "cli/src/loaded.ts", "store/tools/script.sh"]
-            workflow = "      run: |\n          $paths = @('src/lib/ptyHost/', 'src/lib/windows/')\n"
+            workflow = (REPOSITORY / ".github/workflows/windows.yml").read_text()
             config = "export default defineConfig({ test: { include: ['src/**/*.spec.ts', 'src/**/*.check.ts'] } })\n"
             for path, text in [(spec, "\n".join(lines) + "\n"), *((module, "export {}\n") for module in modules),
                                ("cli/src/lib/windows/helper.ts", "import '../helped.js'\n"),
                                ("cli/src/lib/helped.ts", "export {}\n"), (".github/workflows/windows.yml", workflow),
+                               ("scripts/ci-plan.py", "WINDOWS_SPECS = ('cli/src/lib/ptyHost/', 'cli/src/lib/windows/')\n"),
                                ("cli/vitest.config.ts", config),
                                ("cli/src/lib/windows/left.test.ts", "import '../left.js'\n"),
                                ("cli/src/lib/left.ts", "export {}\n"),
