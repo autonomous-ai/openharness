@@ -100,7 +100,8 @@ let root: string
 let ws: string
 let outside: string
 beforeEach(() => {
-  root = realpathSync(mkdtempSync(join(tmpdir(), 'agent-handoff-')))
+  // The temp folder as git and the review name it: a runner's TEMP can be 8.3 (RUNNER~1), which JS realpathSync keeps.
+  root = realpathSync.native(mkdtempSync(join(tmpdir(), 'agent-handoff-')))
   ws = join(root, 'ws')
   outside = join(root, 'outside')
   mkdirSync(ws)
@@ -479,13 +480,18 @@ describe('prepareAgentHandoff: a repository', () => {
     expect(readFileSync(join(ws, '.git', 'info', 'exclude'), 'utf8')).toContain('**/.harness/handoff/')
   })
 
-  it('keeps the folder out of git, once, and locks the files down', async () => {
+  it('keeps the folder out of git, once', async () => {
     await prepareAgentHandoff(depsFor([session()]), request(cid(1)))
     await prepareAgentHandoff(depsFor([session()]), request(cid(2)))
     const exclude = readFileSync(join(ws, '.git', 'info', 'exclude'), 'utf8')
     expect(exclude.split('\n').filter((line) => line === '**/.harness/handoff/')).toHaveLength(1)
     expect(git('status', '--porcelain', '--untracked-files=all')).not.toContain('.harness')
     expect(readFileSync(join(hdir(), '.gitignore'), 'utf8')).toBe('*\n')
+  })
+
+  // Windows has no POSIX mode: Node reports 0o666 for a writable file there and 0o777 for a folder.
+  it.skipIf(process.platform === 'win32')('locks the files down', async () => {
+    await prepareAgentHandoff(depsFor([session()]), request(cid(1)))
     expect(mode(mdOf(cid(1)))).toBe(0o600)
     expect(mode(join(hdir(), `agent-1-${cid(1)}.transcript.md`))).toBe(0o600)
     expect(mode(join(ws, '.harness'))).toBe(0o700)

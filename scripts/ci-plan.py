@@ -132,7 +132,9 @@ WINDOWS_SPECS = (
     "cli/src/lib/engineCommand.spec.ts", "cli/src/lib/engineRuns.spec.ts", "cli/src/lib/fileLock.spec.ts",
     "cli/src/lib/purgeAgentService.spec.ts", "cli/src/lib/nativeHistoryDeletion.spec.ts",
     "cli/src/lib/nativeHistoryAuthority.spec.ts", "cli/src/engines/transcriptBindings.spec.ts",
-    "cli/src/engines/kit/sessionLocation.spec.ts",
+    "cli/src/engines/kit/sessionLocation.spec.ts", "cli/src/lib/worktreeDeletion.spec.ts",
+    "cli/src/core/handoffPublication.spec.ts", "cli/src/lib/agentHandoff.spec.ts", "cli/src/lib/handoffFiles.spec.ts",
+    "cli/src/lib/handoffPublication.spec.ts",
     # The two real builds.
     "cli/src/lib/hostMove/hostMove.real.spec.ts", "cli/src/lib/ptyHost/drain.spec.ts",
     "cli/src/lib/windows/ptyInstall.windows.real.spec.ts", "cli/src/scripts/installPs1.spec.ts",

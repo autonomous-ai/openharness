@@ -2,7 +2,7 @@
 import * as fs from 'node:fs'
 import * as timers from 'node:timers/promises'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { RegisteredSession } from '../lib/registry.js'
@@ -18,7 +18,9 @@ vi.mock('node:child_process', () => {
 let root: string, cwd: string, data: string, row: RegisteredSession
 const CHANGE = '1'.repeat(32)
 beforeEach(() => {
-  root = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), 'handoff-publication-')))
+  // The temp folder by its long name, as the publication's path checks name it: a runner's TEMP can be 8.3 (RUNNER~1),
+  // which JS realpathSync keeps.
+  root = fs.realpathSync.native(fs.mkdtempSync(join(tmpdir(), 'handoff-publication-')))
   cwd = join(root, 'project'); data = join(root, 'data')
   fs.mkdirSync(cwd, { mode: 0o700 }); fs.mkdirSync(data, { mode: 0o700 })
   row = { agentId: 'selected', engine: 'opencode', sessionId: 'ses-fixture', cwd, transcriptPath: null,
@@ -68,17 +70,18 @@ it('a flush runs off the loop: a setImmediate callback runs while it is pending,
 
 it('a second publication of the same key while a flush is pending is BUSY', async () => {
   const ctx = await setup(), flush = fs.fsync
-  let release!: () => void, flushing = false
-  const held = new Promise<void>(resolve => { release = resolve })
-  vi.spyOn(fs, 'fsync').mockImplementation((fd, done) => { flushing = true; void held.then(() => flush(fd, done)) })
+  let release!: () => void, started!: () => void
+  const held = new Promise<void>(resolve => { release = resolve }), flushing = new Promise<void>(resolve => { started = resolve })
+  vi.spyOn(fs, 'fsync').mockImplementation((fd, done) => { started(); void held.then(() => flush(fd, done)) })
   const first = ctx.publish(ctx.prepared, ctx.permit)
-  expect(flushing).toBe(true)
+  // On Windows the first flush is the receipt's, a few turns in: Windows flushes no folder (lib/handoffPublication.ts `sync`).
+  await flushing
   await expect(ctx.publish(ctx.prepared, ctx.permit)).rejects.toMatchObject({ code: 'BUSY' })
   release()
   expect(await first).toEqual(ctx.prepared.result)
 })
 
-it.each(['directory', 'receipt', 'stage', 'guard'])('rechecks the original facts after a slow %s flush', async kind => {
+async function slowFlush(kind: string) {
   const ctx = await setup(), open = fs.openSync, flush = fs.fsync
   if (kind === 'guard') leftIgnore()
   const paths = new Map<number, string>()
@@ -89,7 +92,7 @@ it.each(['directory', 'receipt', 'stage', 'guard'])('rechecks the original facts
   vi.spyOn(fs, 'fsync').mockImplementation((fd, done) => flush(fd, error => {
     const path = paths.get(fd)!
     if (!fired && (kind === 'directory' && path === data || kind === 'receipt' && path.endsWith('.tmp')
-      || kind === 'stage' && path.endsWith('.stage') || kind === 'guard' && path.endsWith('/.gitignore'))) {
+      || kind === 'stage' && path.endsWith('.stage') || kind === 'guard' && basename(path) === '.gitignore')) {
       fired = true; clock += 300
     }
     done(error)
@@ -98,9 +101,13 @@ it.each(['directory', 'receipt', 'stage', 'guard'])('rechecks the original facts
   expect(fired).toBe(true)
   expect(fs.readFileSync(join(cwd, ctx.prepared.result.file!), 'utf8')).toBe(ctx.prepared.documents!.markdown)
   expect(await ctx.create()(ctx.prepared, ctx.permit)).toEqual(ctx.prepared.result)
-})
+}
+it.each(['receipt', 'stage'])('rechecks the original facts after a slow %s flush', slowFlush)
+// Windows flushes no folder, and no file the publication did not write, such as the .gitignore an earlier one left
+// (lib/handoffPublication.ts `sync`): there is no such flush to slow.
+it.skipIf(process.platform === 'win32').each(['directory', 'guard'])('rechecks the original facts after a slow %s flush', slowFlush)
 
-it.each(['directory', 'receipt', 'stage', 'guard'])('holds a replaced %s after a slow flush without further publication', async kind => {
+async function replacedAfterFlush(kind: string) {
   const ctx = await setup(), open = fs.openSync, flush = fs.fsync, link = fs.linkSync, rename = fs.renameSync
   if (kind === 'guard') leftIgnore()
   const paths = new Map<number, string>()
@@ -113,7 +120,7 @@ it.each(['directory', 'receipt', 'stage', 'guard'])('holds a replaced %s after a
   vi.spyOn(fs, 'fsync').mockImplementation((fd, done) => flush(fd, error => {
     const path = paths.get(fd)!
     if (!fired && (kind === 'directory' && path === data || kind === 'receipt' && path.endsWith('.tmp')
-      || kind === 'stage' && path.endsWith('.stage') || kind === 'guard' && path.endsWith('/.gitignore'))) {
+      || kind === 'stage' && path.endsWith('.stage') || kind === 'guard' && basename(path) === '.gitignore')) {
       // Replace a retained parent for directory/stage checks, and the exact file for receipt/guard checks.
       const target = kind === 'stage' ? dirname(path) : path
       const directory = fs.statSync(target).isDirectory(), content = directory ? null : fs.readFileSync(target)
@@ -127,10 +134,14 @@ it.each(['directory', 'receipt', 'stage', 'guard'])('holds a replaced %s after a
   await expect(ctx.publish(ctx.prepared, ctx.permit)).rejects.toThrow()
   expect(fired).toBe(true); expect(laterEffects).toBe(0)
   expect(fs.existsSync(join(cwd, ctx.prepared.result.file!))).toBe(false)
-})
+}
+it.each(['receipt'])('holds a replaced %s after a slow flush without further publication', replacedAfterFlush)
+// Windows flushes no folder and no file the publication did not write (lib/handoffPublication.ts `sync`), so no directory
+// or guard flush happens there; and it refuses to rename a folder while the stage in it is open, as it is while it flushes.
+it.skipIf(process.platform === 'win32').each(['directory', 'stage', 'guard'])('holds a replaced %s after a slow flush without further publication',
+  replacedAfterFlush)
 
-it.each(['reservation write', 'reservation sync', 'project directory sync', 'partial stage', 'exclude rename', 'transcript link', 'committed receipt sync'])
-('recovers the same intent after %s fails, including a fresh core instance', async fault => {
+async function recovers(fault: string) {
   const ctx = await setup(true), original = structuredClone(ctx.prepared)
   const open = fs.openSync, write = fs.writeFileSync, rename = fs.renameSync, link = fs.linkSync, flush = fs.fsync
   const paths = new Map<number, string>()
@@ -176,7 +187,12 @@ it.each(['reservation write', 'reservation sync', 'project directory sync', 'par
   expect(fs.readFileSync(join(cwd, original.result.file!.replace(/\.md$/, '.transcript.md')), 'utf8')).toBe(original.documents!.transcript)
   expect(fs.readFileSync(ctx.exclusion, 'utf8')).toBe(original.exclude!.after)
   expect(await ctx.create()(original, ctx.permit)).toEqual(original.result)
-})
+}
+it.each(['reservation write', 'partial stage', 'exclude rename', 'transcript link'])
+('recovers the same intent after %s fails, including a fresh core instance', recovers)
+// Each of these fails a folder's flush, and Windows flushes no folder (lib/handoffPublication.ts `sync`).
+it.skipIf(process.platform === 'win32').each(['reservation sync', 'project directory sync', 'committed receipt sync'])
+('recovers the same intent after %s fails, including a fresh core instance', recovers)
 
 it('never adopts or overwrites a public file without its durable intent receipt', async () => {
   const ctx = await setup(), target = join(cwd, ctx.prepared.result.file!)
@@ -185,7 +201,8 @@ it('never adopts or overwrites a public file without its durable intent receipt'
   expect(fs.readFileSync(target, 'utf8')).toBe('Someone else owns this')
 })
 
-it('does not write a staged descriptor opened under a temporarily substituted project directory', async () => {
+// Windows refuses to rename a folder while a file in it is open, as the stage is here.
+it.skipIf(process.platform === 'win32')('does not write a staged descriptor opened under a temporarily substituted project directory', async () => {
   const ctx = await setup(), open = fs.openSync, folder = join(cwd, '.harness', 'handoff')
   let foreign: string | undefined
   vi.spyOn(fs, 'openSync').mockImplementation((...args) => {
@@ -314,14 +331,14 @@ it.each(['ignore guard', 'exclusion guard', 'final confirmation'])('holds a requ
   // is there beside the ignore's); the final confirmation the last pass.
   vi.spyOn(fs, 'openSync').mockImplementation((...args) => {
     const path = String(args[0])
-    if (!fired && (fault === 'ignore guard' && path.endsWith('/.gitignore') && staged(dirname(ctx.exclusion)) === 1
+    if (!fired && (fault === 'ignore guard' && basename(path) === '.gitignore' && staged(dirname(ctx.exclusion)) === 1
       || fault === 'exclusion guard' && path === ctx.exclusion && fs.existsSync(folder) && staged(folder) === 2
       || fault === 'final confirmation' && path === document && checkpoint === 7) && ++guarded === 2) {
       fired = true; clock = 1_001
     }
     return open(...args)
   })
-  const visible = (path: fs.PathLike) => String(path) === ctx.exclusion || String(path).endsWith('.md') || String(path).endsWith('/.gitignore')
+  const visible = (path: fs.PathLike) => String(path) === ctx.exclusion || String(path).endsWith('.md') || basename(String(path)) === '.gitignore'
   vi.spyOn(fs, 'linkSync').mockImplementation((from, to) => { if (clock && visible(to)) lateWrites++; link(from, to) })
   vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => { if (clock && visible(to)) lateWrites++; rename(from, to) })
   await expect(ctx.publish(ctx.prepared, ctx.permit)).rejects.toMatchObject({ code: 'HANDOFF_UNAVAILABLE' })
