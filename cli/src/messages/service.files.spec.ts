@@ -462,16 +462,24 @@ describe('a file from another machine of this account', () => {
     expect(receivedLines()).toEqual(['[agent-files] received · 10 bytes · relay · 0.0 s · RECEIVED_FULL'])
   })
 
-  it('forgets the oldest file begun and never finished once more are arriving than messages may wait here', async () => {
+  it('refuses a harness\'s file past the 30 it has arriving here, and any past 500 from all, RATE_LIMITED, forgetting none', async () => {
     const t = setup()
     const bytes = randomBytes(10)
-    const ids = Array.from({ length: LIMITS.waiting + 1 }, (_, i) => `m${i.toString(36).padStart(7, '0')}`)
-    for (const id of ids) expect(await begin(t, incoming(bytes, id))).toEqual({ have: -1 })
-    // The first is forgotten with its .part: its sender begins it again if it still means to send it.
-    expect(await chunk(t, ids[0], 0, bytes.toString('base64'))).toMatchObject({ error: 'FILE_NOT_BEGUN' })
-    expect(existsSync(join(t.receivedDir, ids[0]))).toBe(false)
-    expect(await chunk(t, ids[1], 0, bytes.toString('base64'))).toEqual({ whole: true })
-    expect(await begin(t, incoming(bytes, ids[0]))).toEqual({ have: -1 })
+    const id = (n: number): string => `m${n.toString(36).padStart(7, '0')}`
+    // phone and 16 more harnesses of m2 begin 30 files each: 510, of which 500 may arrive at once.
+    const from = (n: number) => ({ machineId: 'm2', agentId: n < LIMITS.perSender ? 'phone' : `h${Math.floor(n / LIMITS.perSender)}` })
+    const answers: Array<Record<string, unknown>> = []
+    for (let n = 0; n < 17 * LIMITS.perSender; n++) answers.push(await begin(t, incoming(bytes, id(n), from(n))))
+    expect(answers.slice(0, LIMITS.waiting)).toEqual(Array(LIMITS.waiting).fill({ have: -1 }))
+    expect(answers.slice(LIMITS.waiting)).toEqual(Array(10).fill({ error: 'RATE_LIMITED', detail: `This computer has ${LIMITS.waiting} files arriving at once.` }))
+    expect(existsSync(join(t.receivedDir, id(LIMITS.waiting)))).toBe(false)
+    // phone's 31st, refused for phone alone; none of its 30 forgotten.
+    expect(await begin(t, incoming(bytes, id(600))))
+      .toEqual({ error: 'RATE_LIMITED', detail: `This computer has ${LIMITS.perSender} files from that harness arriving at once.` })
+    expect(await chunk(t, id(0), 0, bytes.toString('base64'))).toEqual({ whole: true })
+    // Its first message taken, its next file fits.
+    expect((await deliver(t, incoming(bytes, id(0)))).statuses).toEqual([expect.objectContaining({ state: 'queued' })])
+    expect(await begin(t, incoming(bytes, id(600)))).toEqual({ have: -1 })
   })
 
   it('forgets a file the sweep took, idle over an hour, so its sender\'s next begin is measured from then', async () => {

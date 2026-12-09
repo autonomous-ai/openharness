@@ -2518,6 +2518,34 @@ describe('messages across accounts, through a shared tab\'s relay', () => {
       t.service.stop()
     })
 
+    it('keeps a file this account\'s own machine is sending however many files Bob begins, refusing his past 30 at once RATE_LIMITED', async () => {
+      // The final review's finding: files arriving here were 500 for every sender together, the oldest forgotten for the
+      // next, so Bob's empty files, a chunk of his budget each, pushed every other sender's file out.
+      const t = memberOfTheirs()
+      t.service.start()
+      await t.settle()
+      const bob = await bobConnects(t)
+      // phone, on this account's laptop, begins a file of two chunks over the paired relay.
+      const bytes = randomBytes(2 * CHUNK_BYTES)
+      const own = { id: 'm00000a1', tabId: 'app', text: 'the build', at: Date.now(), from: { machineId: 'm2', agentId: 'phone', name: 'phone', engine: 'codex', machine: 'laptop' },
+        to: [{ machineId: 'm1', agentId: 'lead', name: 'lead' }], file: { name: 'build.zip', size: bytes.length, sha256: sha(bytes) } }
+      const ownChunk = (index: number) => t.ask({ action: 'file_chunk', messageId: own.id, index, data: piece(bytes, index) }, OWNER_REMOTE)
+      expect(await t.ask({ action: 'file_begin', message: own }, OWNER_REMOTE)).toEqual({ have: -1 })
+      expect(await ownChunk(0)).toEqual({ have: 0 })
+      // Bob begins 500 empty files, each whole at once, and sends none of their messages.
+      const answers: Array<Record<string, unknown>> = []
+      for (let batch = 0; batch < LIMITS.waiting / 50; batch++) {
+        const begins = Array.from({ length: 50 }, (_, i) => ({ action: 'file_begin', message: bobsFile(`m0b${(batch * 50 + i).toString(36).padStart(5, '0')}`, Buffer.alloc(0)) }))
+        answers.push(...(await bobAsks(t, bob, begins)).map((a) => a.answer))
+      }
+      expect(answers.slice(0, LIMITS.perSender)).toEqual(Array(LIMITS.perSender).fill({ whole: true }))
+      expect(new Set(answers.slice(LIMITS.perSender).map((a) => a.error))).toEqual(new Set(['RATE_LIMITED']))
+      expect(readdirSync(t.receivedDir)).toHaveLength(LIMITS.perSender + 1)
+      expect(await ownChunk(1)).toEqual({ whole: true })
+      expect(readFileSync(join(t.receivedDir, own.id, 'build.zip')).equals(bytes)).toBe(true)
+      t.service.stop()
+    })
+
     it('takes Bob\'s whole files whose messages never came once idle 10 minutes, so another harness\'s file still fits', async () => {
       const t = memberOfTheirs({ bobs: 2 })
       // Bob's first harness filled the received folder with 500 MB of whole files and never sent their messages: written
