@@ -129,15 +129,28 @@ async function fakeHarnessd(b, { credential }) {
   return { port, tcpHeard: () => heard }
 }
 
-/** A harnessd on `b`'s socket that takes each connection and never answers on it: what it took is `taken`. */
-async function muteHarnessd(b) {
-  const taken = []
-  const server = createNetServer((socket) => { taken.push(socket) })
+/**
+ * A harnessd on its own loopback TCP port, which `b` is given, and on `b`'s socket, that takes each connection and never
+ * answers on it, or, given [head], answers the first bytes it hears with that head alone and never its body: what each
+ * took is `overTcp` and `overSocket`.
+ */
+async function muteHarnessd(b, { head } = {}) {
+  const overTcp = []
+  const overSocket = []
+  const take = (taken) => (socket) => {
+    taken.push(socket)
+    socket.on('error', () => {})
+    if (head) socket.once('data', () => socket.write(head))
+  }
+  const tcp = createNetServer(take(overTcp))
+  await new Promise((resolveListen) => tcp.listen(0, '127.0.0.1', resolveListen))
+  b.state.ports.daemon = tcp.address().port
+  const unix = createNetServer(take(overSocket))
   const socketFile = join(b.dataDir, `daemon-${b.state.ports.daemon}.sock`)
-  await new Promise((resolveListen) => server.listen(socketFile, resolveListen))
+  await new Promise((resolveListen) => unix.listen(socketFile, resolveListen))
   chmodSync(socketFile, 0o600)
-  mutes.push({ server, taken })
-  return { taken }
+  mutes.push({ servers: [tcp, unix], taken: [overTcp, overSocket] })
+  return { overTcp, overSocket }
 }
 
 let b
@@ -161,10 +174,11 @@ after(async () => {
       await new Promise((resolveClose) => server.close(resolveClose))
     }
   }
-  // Closed here, not in its test: with http()'s bound gone, a request still waiting on one would keep the run from ending.
-  for (const { server, taken } of mutes) {
-    for (const socket of taken) socket.destroy()
-    await new Promise((resolveClose) => server.close(resolveClose))
+  // Closed here, not in its test: with a bound of client.mjs gone, a request still waiting on one would keep the run from
+  // ending.
+  for (const { servers: listeners, taken } of mutes) {
+    for (const socket of taken.flat()) socket.destroy()
+    for (const server of listeners) await new Promise((resolveClose) => server.close(resolveClose))
   }
   for (const dir of made) rmSync(dir, { recursive: true, force: true })
 })
@@ -257,17 +271,35 @@ test('a data folder too long for its socket fails http(), connect() and until at
   assert.equal(fake.tcpHeard(), heard)
 })
 
-test('a harnessd that takes the connection and never answers fails http() within 15 s, naming the request', { timeout: 30_000 }, async () => {
-  const heard = fake.tcpHeard()
-  const c = box()
-  c.state.ports.daemon = fake.port
-  const mute = await muteHarnessd(c)
+/** Rejects, as [call] must, within 15 s and no sooner than 14. */
+async function rejectsIn15s(call, expected) {
   const started = performance.now()
-  await assert.rejects(http(c.state, 'GET', '/api/status'), { message: 'harnessd did not answer GET /api/status within 15 s' })
+  await assert.rejects(call, expected)
   const took = performance.now() - started
   assert.ok(took >= 14_000 && took < 20_000, `rejected after ${Math.round(took)} ms`)
-  assert.equal(mute.taken.length, 1)
-  assert.equal(fake.tcpHeard(), heard)
+}
+
+test('a harnessd that takes the connection and never answers, or sends a head and no body, fails http() within 15 s, naming the request', { timeout: 30_000 }, async () => {
+  const c = box()
+  const silent = await muteHarnessd(c)
+  const d = box()
+  const half = await muteHarnessd(d, { head: 'HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 64\r\n\r\n' })
+  await Promise.all([
+    rejectsIn15s(http(c.state, 'GET', '/api/status'), { message: 'harnessd did not answer GET /api/status within 15 s' }),
+    rejectsIn15s(http(d.state, 'GET', '/api/status'), { message: 'harnessd did not answer GET /api/status within 15 s' }),
+  ])
+  assert.deepEqual([silent.overSocket.length, silent.overTcp.length, half.overSocket.length, half.overTcp.length], [1, 0, 1, 0])
+})
+
+test('a harnessd that takes the connection and never answers its WebSocket fails connect() within 15 s, over the socket and over TCP', { timeout: 30_000 }, async () => {
+  const c = box()
+  const mute = await muteHarnessd(c)
+  process.env.E2E_DIR = c.dir
+  await Promise.all([
+    rejectsIn15s(connect(c.state, { machine: MACHINE }), { message: 'harnessd did not open /api/local-ws over unix within 15 s' }),
+    rejectsIn15s(connect(c.state, { transport: 'tcp', machine: MACHINE }), { message: 'harnessd did not open /api/local-ws over tcp within 15 s' }),
+  ])
+  assert.deepEqual([mute.overSocket.length, mute.overTcp.length], [1, 1])
 })
 
 test('a socket not there yet, or one nobody answers on, keeps until waiting, and its timeout says why', async () => {
