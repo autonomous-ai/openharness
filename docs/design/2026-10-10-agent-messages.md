@@ -353,7 +353,7 @@ another account's through a shared tab.
   is `received` in Harness's data folder: `~/.harness/received`, and on Linux's XDG layout
   `~/.local/share/harness/received`; `HARNESS_RECEIVED_DIR` moves it. The name is cleaned on both sides: only its last
   segment is kept; `.` and `..` become `_`; `< > : " | ? *`, control and format characters (bidi, zero-width) become
-  `_`; a name ending in `.part` gets `_` added; Windows reserved names (`CON`, `COM1`…) are prefixed with `_`;
+  `_`; a name ending in `.part` ends in `_part` instead; Windows reserved names (`CON`, `COM1`…) are prefixed with `_`;
   trailing dots and spaces are removed; it is cut to 200 bytes, keeping an extension of up to 20 bytes. A file is only
   written, never opened or run. An agent on default settings may be asked once before it reads the folder, which is
   outside its working folders; the engines' settings stay their defaults.
