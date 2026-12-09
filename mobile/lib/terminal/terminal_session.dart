@@ -233,7 +233,7 @@ class TerminalSession extends ChangeNotifier {
     this.onTransportSilent,
     this.resyncTimeout = const Duration(seconds: 4),
     this.uploadStallTimeout = const Duration(seconds: 30),
-    this.takeover = true,
+    this._takeover = true,
     this.scrollMemory,
   }) {
     terminal = _newTerminal();
@@ -260,7 +260,19 @@ class TerminalSession extends ChangeNotifier {
   ///
   /// ⚠️ Only meaningful against a daemon that advertises `noTakeover`: an older one ignores the key
   /// and takes over regardless. The caller checks — `MachineState.terminalNoTakeoverAvailable`.
-  bool takeover;
+  bool get takeover => _takeover;
+
+  /// ⚠️ **Setting the claim drops a pending arrival ([armArrival]).** An arrival on a live pane
+  /// sends no open, so nothing answers it and its flag stays up. The next write decides the claim
+  /// instead: a machine coming back lowers it (`AttachIntent.automatic`), as does the reopen after
+  /// this phone's own takeover, and a stale arrival then took a desktop's terminal off the polite
+  /// open they meant.
+  set takeover(bool value) {
+    _takeover = value;
+    _arrival = false;
+  }
+
+  bool _takeover;
 
   /// What the open now in flight asked for — [takeover] as it was when that `terminal_open` was
   /// built. The two differ when a person lands on the page while its polite open is still out.
@@ -280,8 +292,8 @@ class TerminalSession extends ChangeNotifier {
   /// (`harness_share_list`), which would start it on every daemon: the watcher's `heldBy` is what
   /// it keys on. A free terminal is controlled by the polite open itself.
   void armArrival() {
+    _takeover = false;
     _arrival = true;
-    takeover = false;
   }
 
   /// Whether a guest of a write-shared harness holds this terminal: it took this stream, or it
