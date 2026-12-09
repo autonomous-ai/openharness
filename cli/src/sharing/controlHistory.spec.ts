@@ -130,6 +130,17 @@ describe('the control history', () => {
     expect(f.open().has('ana')).toBe(false)
   })
 
+  it('lists the invitations it holds a history for', () => {
+    const f = fixture()
+    for (const id of ['ken', 'ana']) { f.store.began(id); f.store.ended(id, 'released') }
+    f.store.invitationEnded('nobody', T)
+    expect(f.store.ids()).toEqual(['ken', 'ana'])
+    expect(f.open().ids()).toEqual(['ken', 'ana'])
+    f.store.invitationEnded('ken', T)
+    f.at(T + 30 * DAY + 1); f.store.prune()
+    expect(f.store.ids()).toEqual(['ana'])
+  })
+
   it('writes privately and whole', () => {
     const f = fixture()
     fsCalls.length = 0

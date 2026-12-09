@@ -803,6 +803,19 @@ describe('owner authority and read-only observation', () => {
         await vi.advanceTimersByTimeAsync(30_000)
         expect(history.has(ken.grant.id)).toBe(false)
       })
+
+      // The grants file was lost or replaced: a history whose invitation it does not hold at all must still leave.
+      it('ends the history of an invitation the grants file does not have', async () => {
+        history.began('lost'); history.ended('lost', 'released')
+        // The clock's 30th tick, the first that keeps the history, comes 30 s after Share started.
+        await vi.advanceTimersByTimeAsync(30_000)
+        const ended = Date.now()
+        vi.setSystemTime(ended + 30 * DAY - 30_000)
+        await vi.advanceTimersByTimeAsync(30_000)
+        expect(history.has('lost')).toBe(true)
+        await vi.advanceTimersByTimeAsync(30_000)
+        expect(history.has('lost')).toBe(false)
+      })
     })
   })
 
