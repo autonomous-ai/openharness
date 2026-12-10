@@ -111,8 +111,8 @@ export class Browsers {
    * machine with room for one (review, 2026-11-10).
    */
   private readonly starting = new Set<string>()
-  /** Each agent's newest start until it has measured Podman (`measured`). */
-  private readonly measures = new Map<string, { done: Promise<void>; settle: () => void }>()
+  /** Each agent's starts that have not measured Podman yet, in the order asked: `measured` reads the newest. */
+  private readonly measures = new Map<string, Set<{ done: Promise<void>; settle: () => void }>>()
   /** Whether the last look at what runs failed, so a Podman that stays down is logged once. */
   private listingFailed = false
   /**
@@ -163,7 +163,8 @@ export class Browsers {
    * An agent's command waits for this, never for the machine's start, the image or the container.
    */
   measured(agentId: string): Promise<void> {
-    return this.measures.get(agentId)?.done ?? Promise.resolve()
+    const starts = this.measures.get(agentId)
+    return starts ? [...starts].at(-1)!.done : Promise.resolve()
   }
 
   /** A new core lease must recheck the live browser; work from the old lease cannot publish into it. */
@@ -603,8 +604,10 @@ export class Browsers {
     this.restarts.delete(agentId)
     this.waiting.delete(agentId)
     this.died.delete(agentId)
-    // Its start ends without measuring: what waits for it reads the browser off now, not once the queue reaches it.
-    this.measures.get(agentId)?.settle()
+    // Its starts end without measuring: what waits for any of them reads the browser off now, not once the queue reaches
+    // it. When only the newest settled, a command that waited for an older one, queued behind an image build, waited for
+    // the build (review, #5080).
+    for (const start of this.measures.get(agentId) ?? []) start.settle()
     if (this.states.delete(agentId)) this.deps.changed(agentId)
   }
 
@@ -620,10 +623,12 @@ export class Browsers {
       done,
       settle: () => {
         resolve()
-        if (this.measures.get(agentId) === start) this.measures.delete(agentId)
+        const starts = this.measures.get(agentId)
+        if (starts?.delete(start) && starts.size === 0) this.measures.delete(agentId)
       },
     }
-    this.measures.set(agentId, start)
+    const starts = this.measures.get(agentId) ?? new Set()
+    this.measures.set(agentId, starts.add(start))
     return start.settle
   }
 
