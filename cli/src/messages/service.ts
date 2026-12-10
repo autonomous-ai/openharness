@@ -768,11 +768,14 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   /**
    * The Hachi harness on another of the owner's machines closed, and a harness it started here is the person's now
    * (services/hachiHandOver.ts): kept in this machine's record, so this machine's idle cleanup never closes it and Hachi
-   * may no longer tell it. Only what this machine records that Hachi started, and only by that Hachi; asked twice, once.
+   * may no longer tell it. Only what this machine records that Hachi started, and only by that Hachi, whose computer is
+   * the relay's record; asked twice, once. That check comes before the answer to a hand-over already kept, which is
+   * Hachi's computer's alone.
    */
-  function handed(payload: Record<string, unknown>): Record<string, unknown> {
+  function handed(payload: Record<string, unknown>, asker: Asker): Record<string, unknown> {
     const row = parseHanded(JSON.stringify(payload.row ?? null))
     if (!row || row.handed.machineId !== self() || row.from.machineId === self()) throw new MessageError('INVALID_RECORD', 'That is not a harness another machine started here.')
+    fromAsker(row.from.machineId, asker)
     if (lineage.handedAt(row.handed) !== null) return { handed: true }
     const parent = lineage.parentOf(row.handed)
     if (!parent?.by.hachi || parent.by.machineId !== row.from.machineId || parent.by.agentId !== row.from.agentId) {
@@ -2459,7 +2462,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
           case 'status': return statusOf(payload)
           case 'who': return whoAre(payload)
           case 'started': return started(payload, asker)
-          case 'handed': return handed(payload)
+          case 'handed': return handed(payload, asker)
           // From a pane here, or another of the owner's machines over the relay: `tell` tells them apart.
           case 'tell': return tell(payload, asker.local)
           // A file sent with a message: from `harness send --file` in a pane here before its `send` (command.ts), or from
