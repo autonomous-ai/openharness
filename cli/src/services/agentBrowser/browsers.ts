@@ -60,7 +60,7 @@ function sameState(a: BrowserState, b: BrowserState): boolean {
 
 /**
  * How a start asks Podman: measured again unless the answer it has was ready, or whatever it was (`fresh`); `measured`
- * is told once the outcome shows, before the machine's start, the image or the container.
+ * is told once the outcome shows, the browser limit's included, before the machine's start, the image or the container.
  */
 interface Measure { fresh: boolean; measured: () => void }
 
@@ -158,9 +158,9 @@ export class Browsers {
   }
 
   /**
-   * Settles once the agent's newest start has measured Podman and shows what follows (`starting`, or the failure), or
-   * has ended without measuring (stopped, or joined setup); at once when no start waits. An agent's command waits for
-   * this, never for the machine's start, the image or the container.
+   * Settles once the agent's newest start has measured Podman and looked at the browser limit, and shows what follows
+   * (`starting`, or the failure), or has ended without measuring (stopped, or joined setup); at once when no start waits.
+   * An agent's command waits for this, never for the machine's start, the image or the container.
    */
   measured(agentId: string): Promise<void> {
     return this.measures.get(agentId)?.done ?? Promise.resolve()
@@ -440,6 +440,10 @@ export class Browsers {
       }
       this.starting.add(agentId)
       claimed = true
+      // Told once the limit has room, not at the measure: told there, the agent's command answered `starting` over the
+      // limit, and each of its retries `starting` again, never the fix (e2e, #5080). A failure before here is told by the
+      // start's end; a stopped machine's start was told before it began.
+      measure?.measured()
       const slow = setTimeout(() => { if (current()) this.set(agentId, BUILDING) }, IMAGE_LOOKUP_MS)
       const image = await this.deps.image().finally(() => clearTimeout(slow))
       if (!current()) return
@@ -479,7 +483,10 @@ export class Browsers {
     }
   }
 
-  /** A failure is thrown, its outcome told as it shows; a stopped machine is started after [measure] is told. */
+  /**
+   * A failure is thrown. A stopped machine is started after [measure] is told; with one that runs, `launch` tells it once
+   * the browser limit has room.
+   */
   private async podmanUp(agentId: string, measure: Measure): Promise<void> {
     // Once measured, it waits for setup only if Podman still needs it (needsSetup). Left waiting, the person's Install
     // started its running browser a second time, a failed setup showed over it, and Retry of a failure setup cannot fix
@@ -488,10 +495,11 @@ export class Browsers {
       .finally(() => this.waiting.delete(agentId))
     if (availability.state === 'needs_setup') throw new PodmanError('needs_setup', 'Podman needs setup', undefined, availability.cause)
     if (availability.state !== 'ready' && availability.state !== 'stopped') throw new PodmanError(availability.state, `Podman is ${availability.state}`)
+    if (availability.state === 'ready') return
     // The browser shows starting from here on: a machine's start can take minutes, and an agent's command never waits
     // for it.
     measure.measured()
-    if (availability.state === 'stopped') await this.deps.podman.startMachine()
+    await this.deps.podman.startMachine()
   }
 
   private needsSetup(agentId: string, cause?: SetupCause): void {
