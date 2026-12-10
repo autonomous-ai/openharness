@@ -34,11 +34,14 @@ Five test builds copy the same `external` list and banner: `src/__fixtures__/bun
 
 1. The bundle requires neither helper: both resolve at build time to one module that throws, so `ws` takes its
    JavaScript path, as it does today on a machine without them.
-2. The banner's `require` loads Node's built-ins only and throws on any other name, naming it. It covers a
-   `require` whose name the bundler cannot read, which no build list shows.
+2. The banner's `require` loads Node's built-ins only, never the `module` built-in, and throws on any other name,
+   naming it. It covers a `require` whose name the bundler cannot read, which no build list shows. `module` is a
+   built-in, but its `createRequire` and `_load` load any module by name, and a build list shows only `module`.
 3. A check on every build of `build-bundle.mjs` fails the build, naming each file and module, when an output loads a
-   module by name that is not a Node built-in, or calls `require` or `import()` with a name the bundler cannot read.
-   It covers `cli.js`, every lean file, `inbox.mjs`, and the two hook scripts shipped as written.
+   module by name that is not a Node built-in, loads the `module` built-in in any way (`import`, `require`,
+   `import()`), or calls `require` or `import()` with a name the bundler cannot read. It covers `cli.js`, every lean
+   file, `inbox.mjs`, and the two hook scripts shipped as written, which take in no other file: the release ships
+   each alone.
 4. The test builds take the stub, the banner and nothing else from the same place as the release build: one way.
 5. `src/engines/cursor/subagent.ts` loads `node:sqlite` through `builtinSqlite()` (`src/lib/sqliteBuiltin.ts`), the
    one way the CLI already loads it, so no `import()` with a name the bundler cannot read is left.
@@ -46,10 +49,22 @@ Five test builds copy the same `external` list and banner: `src/__fixtures__/bun
    `folderWatches.ts`, `sqliteThread.ts`, `offThreadExec.ts`; `node -e` probes and helpers such as
    `launchStartup.ts`, `nativeInstall.ts`, `engineLaunch.ts`, `nativePaneHold.ts`, `windowsInstall.ts`,
    `engineProcess.ts`) gets no banner and is text to the bundler, and its `require` looks names up from the working
-   folder. Every such call names a built-in today. A guard spec keeps it so: every `require(` in a non-test source
-   file under `cli/src` (outside comments) names a Node built-in as a string literal, else it fails naming the file
-   and line. A `.ts` file uses `import` for itself, so each `require(` in one is in such a string; an `import(` the
-   bundler reads is goal 3's.
+   folder. Every such call names a built-in today. A guard spec keeps it so. It reads each non-test source file
+   under `cli/src` with the TypeScript parser, so a comment or a regular expression is no finding, and fails naming
+   the file and line:
+   - in a string or template literal, where that code is: an `import(`, `import … from` or `export … from`, with or
+     without spaces, that names no built-in (`import type` loads nothing), and a `require` that is not a direct call
+     on a built-in's quoted name (an aliased `require`, `module.require`, `require.call`), but in prose (`may require
+     interaction`) and an option (`--require`);
+   - in the file's own code: a `require` that is not a direct call on a built-in's quoted name. Its own imports and
+     each `import(` the bundler reads are goal 3's;
+   - in both: any `createRequire` or `_load`, which load any name.
+
+   A built-in is a name as Node's `isBuiltin` takes it (`node:test`; `test` is none), and not `module`.
+7. The release uploads only files this checkout's build wrote. `upload-cli.sh` and `publish-cli-staging.sh`, with or
+   without `--no-build`, refuse a `cli.js`, a lean file or an `inbox.mjs` that does not start with this checkout's
+   banner: goal 3's check cannot run again on a finished, minified file, and `--no-build` uploads `dist/` as it is,
+   which an older checkout may have built.
 
 ## Non-goals
 
@@ -67,23 +82,34 @@ Five test builds copy the same `external` list and banner: `src/__fixtures__/bun
   `require`. `build-bundle.mjs` spreads it into its options; the five test builds spread it into theirs (a build
   that adds its own banner lines appends them).
 - The banner: `import{createRequire as ___cr,isBuiltin as ___ib}from"module";` then a `require` that throws
-  `Error('harness loads no module by name: <name>')` unless `___ib(name)`, else calls the real one. `isBuiltin` is in
-  every Node the CLI supports (`target: 'node20'`).
+  `Error('harness loads no module by name: <name>')` unless `___ib(name)` and the name is not `module` or
+  `node:module`, else calls the real one. `isBuiltin` is in every Node the CLI supports (`target: 'node20'`). The
+  banner's own import of `module` is banner text, which the metafile does not list.
 - `byNameLoads(metafile)`: from an esbuild metafile, each output's imports (every kind: `import-statement`,
-  `require-call`, `dynamic-import`) that are external and neither relative (`./`, `../`, a chunk of the same build) nor
-  `isBuiltin`. Returns `{ output, module }` pairs.
+  `require-call`, `dynamic-import`) that are external and neither a file of the output's own folder (`./` with no `..`
+  segment, by either slash: a chunk of the same build, `./harness-builtin-assets.mjs`) nor `isBuiltin` other than
+  `module` and `node:module`. Returns `{ output, module }` pairs.
 - `checkBuild(result)`: throws one error listing `byNameLoads` and every message with id `unsupported-require-call`
   or `unsupported-dynamic-import`. The build raises those two to warnings with `logOverride`, so they reach
   `result.warnings` (esbuild reports them at debug level by default).
 
 **`build-bundle.mjs`** sets `metafile: true` and the `logOverride` on its shared options and calls `checkBuild` on
 every build's result: the built-in assets, the lean master and services, the lean core, `cli.js` and `inbox.mjs`.
-The two hook scripts are not built today; each is checked by one more esbuild pass (`bundle: true`,
-`packages: 'external'`, `write: false`), so any import by name in them shows as external.
+The two hook scripts are not built today; each is checked by one more esbuild pass, `shippedAsWritten`
+(`bundle: true`, `packages: 'external'`, `write: false`), in which any import by name shows as external. It throws
+when the pass takes in any file but the script: the release ships the script alone. The check runs in a `try`,
+before `notify.mjs` is copied; its `catch` removes the output folder, retrying a removal Windows refuses for a file it
+still holds, logs a removal that still fails, and throws the build's own error.
+
+**The upload checks.** `bundleLoads.mjs` also exports `startsGuarded(code)`: whether a file starts, after its hashbang
+and copyright lines, with the banner. `check-lean-bundle.mjs` holds `cli.js` and each lean file to it, and
+`check-inbox-bundle.mjs` holds `inbox.mjs` to it before running it; `upload-cli.sh` and `publish-cli-staging.sh` run
+both after their build step, with or without `--no-build`, before anything is uploaded. `install-cli.sh --no-build`
+installs `dist/` on the developer's own computer and uploads nothing, so it runs neither.
 
 **Allowed by path.** No file the CLI ships loads anything from disk by path today but its own lean files and chunks
-(relative). A native addon added later loads by an absolute path inside the install; the check then names that exact
-path in an allow list beside it. None is added now.
+(`./`, never `..`). A native addon added later loads by an absolute path inside the install; the check then names
+that exact path in an allow list beside it. None is added now.
 
 ## Tests (red first)
 
