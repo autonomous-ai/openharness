@@ -20,7 +20,7 @@
  * sub-agent's tool call carries its own `agent_id`, and a Codex sub-agent's another session: neither takes the
  * agent's messages.
  */
-import { mkdirSync, readFileSync } from 'node:fs'
+import { closeSync, constants, fstatSync, mkdirSync, openSync, readFileSync } from 'node:fs'
 import { basename, isAbsolute, join } from 'node:path'
 import { managedNodePath } from '../../lib/nodeRuntime.js'
 import { atomicWriteFile } from '../../lib/secureState.js'
@@ -131,12 +131,18 @@ export function isMessagesBlock(block: HookBlock): boolean {
   return Array.isArray(block?.hooks) && block.hooks.some(hook => hook?.type === 'command' && isMessagesCommand(hook.command))
 }
 
-/** Whether the script at [root] is this release's, as writeMessagesHook writes it. */
+/** Whether the script at [root] is this release's, as writeMessagesHook writes it: a file of its own, opened without
+ *  following a link, as a link runs whatever it comes to lead to; and without waiting on a pipe planted there. */
 export function messagesHookWritten(root: string): boolean {
-  try { return readFileSync(join(root, 'hook.mjs'), 'utf8') === MESSAGES_HOOK_SOURCE } catch { return false }
+  let fd: number | undefined
+  try {
+    fd = openSync(join(root, 'hook.mjs'), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+    return fstatSync(fd).isFile() && readFileSync(fd, 'utf8') === MESSAGES_HOOK_SOURCE
+  } catch { return false } finally { if (fd !== undefined) closeSync(fd) }
 }
 
-/** Write the script where the command runs it, when it is not already there as it should be. */
+/** Write the script where the command runs it, when it is not already there as it should be: a link or another
+ *  kind of file there is replaced whole, by the rename, and where it cannot be this throws, and the block is left out. */
 export function writeMessagesHook(root: string): void {
   if (messagesHookWritten(root)) return
   mkdirSync(root, { recursive: true, mode: 0o700 })

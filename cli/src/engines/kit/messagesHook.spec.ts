@@ -1,4 +1,4 @@
-import { lstatSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -61,6 +61,15 @@ it.skipIf(process.platform === 'win32')('replaces a link at the script with a fi
   expect(lstatSync(file).isFile()).toBe(true)
   expect(messagesHookWritten(root)).toBe(true)
   expect(readFileSync(elsewhere, 'utf8')).toBe(MESSAGES_HOOK_SOURCE)
+})
+
+// What a rename cannot replace (a folder) is no script either: the write throws, and its block is left out
+// (kit/hookSettings.ts installMessagesBlock).
+it.skipIf(process.platform === 'win32')('throws where a folder holds the script\'s place', () => {
+  const root = scratch()
+  mkdirSync(join(root, 'hook.mjs'))
+  expect(messagesHookWritten(root)).toBe(false)
+  expect(() => writeMessagesHook(root)).toThrow()
 })
 
 it.each(['/fixture/messages', "/fixture/space and ' quote"])('recognizes the complete literal Messages protocol at %s', root => {
