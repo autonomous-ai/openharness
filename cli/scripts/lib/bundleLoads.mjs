@@ -10,16 +10,22 @@ import { build } from 'esbuild'
 
 const absentModule = fileURLToPath(new URL('./absentModule.cjs', import.meta.url))
 
+/** Node's module built-in, by either name: a built-in, but its createRequire, _load and the rest load any module by
+ *  name, and the bundler records only the built-in, not the name loaded through it. */
+const loaderBuiltin = /^(?:node:)?module$/
+
 /** What every build of the CLI takes so that it loads only its own files and Node's built-ins:
  *  - alias: ws's optional native helpers, bufferutil and utf-8-validate, resolve to absentModule.cjs, which throws on
  *    every require, so ws takes its JavaScript path, as it does on a machine without them. By its absolute path, so a
  *    build in any working folder finds it.
- *  - banner: the require the bundled CommonJS code calls. It loads Node's built-ins only and throws naming any other
- *    name, which covers a require whose name the bundler cannot read. A build that adds banner lines appends them. */
+ *  - banner: the require the bundled CommonJS code calls. It loads Node's built-ins only, never the module built-in,
+ *    and throws naming any other name, which covers a require whose name the bundler cannot read. Its own import of
+ *    the module built-in is banner text, which the metafile does not list. A build that adds banner lines appends
+ *    them. */
 export const bundleRuntime = {
   alias: { bufferutil: absentModule, 'utf-8-validate': absentModule },
   banner: {
-    js: 'import{createRequire as ___cr,isBuiltin as ___ib}from"module";const ___rq=___cr(import.meta.url);const require=(name)=>{if(!___ib(name))throw new Error("harness loads no module by name: "+name);return ___rq(name)};',
+    js: `import{createRequire as ___cr,isBuiltin as ___ib}from"module";const ___rq=___cr(import.meta.url);const require=(name)=>{if(!___ib(name)||${loaderBuiltin}.test(name))throw new Error("harness loads no module by name: "+name);return ___rq(name)};`,
   },
 }
 
@@ -39,10 +45,12 @@ const unreadableName = new Set(Object.keys(bundleCheckOptions.logOverride))
 const shown = (file) => (file.startsWith('../') ? resolve(file) : file)
 
 /** Each output's imports a run loads by name: external, and neither relative (the build's own files and chunks) nor a
- *  Node built-in. An absolute path counts as one: none is allowed yet. */
+ *  Node built-in other than the module built-in, of any kind (import, require(), import()). An absolute path counts as
+ *  one: none is allowed yet. */
 export function byNameLoads(metafile) {
   return Object.entries(metafile.outputs).flatMap(([output, { imports }]) => imports
-    .filter(({ path, external }) => external && !path.startsWith('./') && !path.startsWith('../') && !isBuiltin(path))
+    .filter(({ path, external }) => external && !path.startsWith('./') && !path.startsWith('../')
+      && (!isBuiltin(path) || loaderBuiltin.test(path)))
     .map(({ path }) => ({ output, module: path })))
 }
 
