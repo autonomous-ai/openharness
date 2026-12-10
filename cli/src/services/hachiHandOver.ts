@@ -66,13 +66,14 @@ export function createHachiHandOver(deps: HachiHandOverDeps) {
               deps.log('[hachi] its machine refused to hand a harness to the person (NOT_YOURS): not asked again.')
               continue
             }
-            deps.log(`[hachi] could not hand ${row.child.agentId.slice(0, 8)} to the person on its machine yet: ${errorKind(error)}. Asked again at the next look.`)
+            // No harness is named, by its id or its name: the error's kind alone (security review, 2026-12-11).
+            deps.log(`[hachi] could not hand a harness to the person on its machine yet: ${errorKind(error)}. Asked again at the next look.`)
             continue
           }
         }
         deps.ledger.append(line)
         deps.count('hachi_handed_to_person')
-        deps.log(`[hachi] handed ${row.child.agentId.slice(0, 8)} to the person: Hachi closed.`)
+        deps.log('[hachi] handed a harness to the person: Hachi closed.')
       }
     } finally {
       handing.delete(agentId)
