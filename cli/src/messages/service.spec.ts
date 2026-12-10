@@ -702,6 +702,25 @@ describe('harness tell: more work from the harness that started it', () => {
     expect(t.delivered).toHaveLength(1)
   })
 
+  it('from another computer, its header names that computer as this one knows it, never as the request does', async () => {
+    const t = setup({ tabs: [] })
+    start('phone', 'web', 'm2', 'claude')
+    allow(t)
+    // The relay's record labels m2 `phone-mac`; the account's directory names it `laptop`.
+    const relayed: Asker = { local: false, owner: true, machine: { machineId: 'm2', label: 'phone-mac' } }
+    const tell = { action: 'tell', from: { machineId: 'm2', agentId: 'phone' }, machine: 'studio', agentId: 'web', text: 'Ship the fix.' }
+    const headed = (machine: string) => `[from phone · Claude Code · ${machine}, the harness that started you: more work. It reads your answer itself.]\n\nShip the fix.`
+    // Agent Messages off: no directory is read here, and the relay's label names it.
+    expect(await t.ask(tell, relayed)).toMatchObject({ state: 'queued' })
+    expect(t.delivered.at(-1)![1]).toBe(headed('phone-mac'))
+    // On, the directory's name.
+    setAgentSettingsForTest(root, { agentMessages: true, agentsTellAgents: true })
+    t.tick(SETTING_FRESH_MS)
+    await t.ask({ action: 'send', pane: '%1' })
+    expect(await t.ask(tell, relayed)).toMatchObject({ state: 'queued' })
+    expect(t.delivered.at(-1)![1]).toBe(headed('laptop'))
+  })
+
   // The sending computer is the relay's record (`Asker.machine`), never the request's `from.machineId`.
   it('tell from another computer: refuses a starter whose computer is not the one the relay names', async () => {
     const t = setup({ tabs: [] })
