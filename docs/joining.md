@@ -89,6 +89,17 @@ the signed comment of the same step.
 - `ready-to-merge`, `needs-rebase` and `changes-requested` on a PR (Phases); `nightly-failure` (PM); `help wanted`,
   with `needs:windows`, `needs:linux` or `needs:macos` for a machine the part needs (Help between tabs).
 
+**The GitHub watch.** Each role waits on GitHub without spending a turn:
+`python3 scripts/watch-github.py [--since <t>] <label>...`, a background command from its clone, asks GitHub every
+minute for the issues and PRs of each label changed since `<t>` (UTC; an unchanged answer costs nothing) and ends at the
+first change, printing one line per item (`#<n>`, `issue` or `pr`, its update time, its labels) and `since <t>`. The
+role wakes on its end, reads what changed (the labels, the comments others signed), acts, and starts it again with that
+`since`; its own changes come back once and need nothing. Labels: the PM `proposal waiting:pm ready-to-merge`; a leader
+its tab's label; a Claude Code builder its `builder:` label, while it waits with nothing running. Three failed asks in a
+row end it with exit 1 and the reason on stderr: start it again once; failing again, tell the user (a builder: the
+leader) once, and the 2-hour scheduled runs still cover the role. Each role starts it at start, Restarted, Back in a new
+process and Resuming, when none runs.
+
 **The bell between tabs.** Optional: one encrypted `pmchat` channel for the PM and every leader; builders never use
 it. The user makes one code (`pmchat new`) and runs `pmchat join <code>` once on each member's machine, in a terminal
 of their own, not in an agent's tab, so the code stays out of every transcript; an agent never prints, copies or asks
@@ -444,16 +455,18 @@ wait. A builder whose only step left is the label while the user holds the merge
 The PM decides which proposals get built, answers the leaders' product questions and merges every team's pull requests
 into `main`. It never coordinates builders, gives items or uses `harness send`, and writes no spec, plan or code. Its
 channel with the leaders is GitHub: issues, labels and signed comments (GitHub is the record), with `pmchat` as the
-bell when set up. A leader reads them at its next board run, or at once on a ring.
+bell when set up. A leader reads them at once through its GitHub watch, on a ring, or at its next board run.
 
 - **At start:** check CronCreate, CronDelete, CronList, `gh auth status` and that its clone is clean, and create the
-  labels the leader's start names that are missing (Leader). Start the listener (The bell between tabs). Scan once, and
-  create two recurring CronCreate jobs (Jobs): the scan every 30 minutes (`15,45 * * * *`), "Team PM: scan the
-  repository's issues.", and the merge batch every 30 minutes (`0,30 * * * *`), "Team PM: run the merge batch."
+  labels the leader's start names that are missing (Leader). Start the listener (The bell between tabs) and the GitHub
+  watch. Scan once, and create two recurring CronCreate jobs (Jobs), the net under the watch: the scan every 2 hours
+  (`15 */2 * * *`), "Team PM: scan the repository's issues.", and the merge batch every 2 hours (`0 */2 * * *`), "Team
+  PM: run the merge batch." The watch's end runs the scan's steps on the items it printed, and the merge batch when one
+  of them is a `ready-to-merge` PR.
 - **Restarted** (a new PM session, or the old one lost its conversation): the same start, its first scan reading every
   open proposal and every open issue labelled `waiting:pm`, whatever its date; an issue labelled `waiting:user` whose
   question is the PM's own is asked again. **Back in a new process** with its conversation: recreate each job CronList
-  does not show and the listener, and nothing else.
+  does not show, the listener and the GitHub watch, and nothing else.
 - **Stop.** On the user's stop, in its own chat, it lets a running merge end, deletes its jobs and does nothing more
   until the user's go; then it starts again as Back in a new process says.
 - **The scan**, on its job, covers every team; a leader's ring runs its steps on the one linked item at once. It acts
@@ -474,7 +487,7 @@ bell when set up. A leader reads them at its next board run, or at once on a rin
     (`gh issue view <n> --json comments`), the leader comments that start, after their signature, with
     `Question for the PM:` and have no PM comment after them. Answer them on the issue, from the issue, the user's word
     and the product rules, in one comment, and take `waiting:pm` off.
-  - **A silent item**, on the first scan of each hour: each open issue with a `tab:` and a `builder:<tab>/<pane>` label,
+  - **A silent item**, on each scheduled scan: each open issue with a `tab:` and a `builder:<tab>/<pane>` label,
     not `waiting:user`, that nothing has updated for 24 hours
     (`gh issue list --state open --limit 200 --json number,labels,updatedAt`; a `builder:` label with no `/` is not a
     team's): its tab may be gone. One signed comment asking its leader (the
@@ -629,18 +642,18 @@ builder or teammate does not see it. Only a builder's phase-line pings go `--fyi
 - **Restarted** (a new leader session, or the old one lost its conversation): list the tab, send each teammate the
   leader's name and ask where it stands. Each builder answers on its item's issue (a free one in a plain line): its item
   comment's link, phase, what it waits for, the leader's decisions and the user's word it got, and any shared workflow
-  or device it holds; it writes the new leader's name in its state file. Create the board job, start the watcher and
-  the listener, rebuild the queue of shared things, the backlog and its help requests (linked on their parents) from
-  the tab's issues, and ask the user only what is still unknown.
+  or device it holds; it writes the new leader's name in its state file. Create the board job, start the watcher, the
+  GitHub watch and the listener, rebuild the queue of shared things, the backlog and its help requests (linked on their
+  parents) from the tab's issues, and ask the user only what is still unknown.
 - **Back in a new process** with its conversation (resumed after a crash): when CronList shows none of its jobs,
-  recreate them (the board job, each 5-minute and usage-limit job still due), the watcher and the listener, unless the
-  user stopped everything. No start checks, no messages to the builders.
+  recreate them (the board job, each 5-minute and usage-limit job still due), the watcher, the GitHub watch and the
+  listener, unless the user stopped everything. No start checks, no messages to the builders.
 - **Relays to the user** at once, in a few lines: a question only they can answer, a blocker, a PR link, a final report,
   each merge, and each item it gives (item, size, builder, branch). The rest goes in the **board**: a CronCreate job
-  (`10,40 * * * *`) made at start, whose prompt is "Team leader: read the PM's words, post the board, check on silent
-  builders and help requests, give the backlog items that can start, then wait." It first reads what the PM did since
-  its last run: the tab's issues and PRs, open or closed, updated since that run started (`<t>`, UTC), in one list that
-  also tells a merged PR (`merged` not null),
+  (`10 */2 * * *`, the net under the GitHub watch, whose end runs the same steps at once) made at start, whose prompt is
+  "Team leader: read the PM's words, post the board, check on silent builders and help requests, give the backlog items
+  that can start, then wait." It first reads what the PM did since its last run: the tab's issues and PRs, open or
+  closed, updated since that run started (`<t>`, UTC), in one list that also tells a merged PR (`merged` not null),
   ```
   gh api -X GET 'repos/{owner}/{repo}/issues' -f labels='<tab label>' -f state=all -f since=<t> -f per_page=100 \
     --jq '.[] | {number, state, labels: [.labels[].name], pr: (.pull_request != null), merged: .pull_request.merged_at}'
@@ -749,9 +762,10 @@ once on a ring (The bell between tabs).
   fixed (only the person reopens a session). Then look for state files (Resuming); with none, wait for an item.
 - A superpowers skill this file names is missing: stop and tell the leader; never run that step from memory.
 - **The leader stands in for the user** everywhere, in this file and in the superpowers skills: the brainstorm's
-  questions, the spec's approval, the plan's questions and go, every stop condition. Post each on the item's issue
-  with its ping, wait for the reply when it blocks the next step, and act on it as the user's. With nothing running, end
-  the turn and the reply's ping starts the next (a Codex builder never ends its turn while work runs).
+  questions, the spec's approval, the plan's questions and go, every stop condition. Post each on the item's issue with
+  its ping, wait for the reply when it blocks the next step, and act on it as the user's. With nothing running, start
+  the GitHub watch on your `builder:` label and end the turn; the reply's ping or the watch's end starts the next (a
+  Codex builder never ends its turn while work runs).
 - **State file:** `$(git -C <main checkout> rev-parse --git-dir)/team-state.md`, never tracked. Write it in phase 0
   (the leader's name, the item comment's link, size, branch, base) and update it at each phase line and leader decision
   (phase, decisions, running labels, PR, any shared turn held, the user's word received; at the end `ready-to-merge`).
@@ -816,11 +830,11 @@ once on a ring (The bell between tabs).
   recreates every job still due (each role's Restarted, Back in a new process and Resuming). A recurring job ends 30
   days after it is made, and its last run says so: the user's standing word is to create it again then, the same. A
   job may run late, a recurring one by up to half its period (at most 30 minutes): no step counts on a job's minute.
-- **Waiting.** Never `sleep` in the foreground or in a loop (the watcher and a Codex builder's timer excepted). Wait
-  for an event with a background command that ends when it does (`gh run watch`, `gh pr checks --watch`) or with the
-  message itself; wait for a time with a timed check (Team). A GitHub run a tester could not find gets a fresh tester
-  for that group (`P<phase> e2e-rerun#n <group>`), its brief naming the workflow, the head SHA and the first tester's
-  start time. Still missing after that: a blocker for the leader.
+- **Waiting.** Never `sleep` in the foreground or in a loop (the watcher, the GitHub watch and a Codex builder's timer
+  excepted). Wait for an event with a background command that ends when it does (`gh run watch`, `gh pr checks --watch`)
+  or with the message itself; wait for a time with a timed check (Team). A GitHub run a tester could not find gets a
+  fresh tester for that group (`P<phase> e2e-rerun#n <group>`), its brief naming the workflow, the head SHA and the
+  first tester's start time. Still missing after that: a blocker for the leader.
 - **Machine gate**, checked by each builder on its own machine before starting tasks or testers: at least a tenth of
   memory free (`memory_pressure | tail -1` on macOS; `MemAvailable` against `MemTotal` in `/proc/meminfo` on Linux;
   the system's equivalent elsewhere). CPU load never gates. Gate shut: start nothing new, and check again when a task
