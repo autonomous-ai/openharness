@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { accountScope, accountTabsOf, type DirectoryTab, inAccount, keysTab, leads, type Member, MessageDirectory } from './directory.js'
+import { accountScope, accountTabsOf, type DirectoryTab, inAccount, keysTab, leads, type Member, MessageDirectory, parseDirectory } from './directory.js'
 
 /* The account's own part of the directory (docs/plans/2026-12-10-account-agent-messages-design.md, section 1): its own
  * tabs and harnesses, and who leads, from the account's own tab data only. This computer is m1, the account's other
@@ -29,6 +29,13 @@ function directoryOver(tabs: Array<Record<string, unknown>>,
 }
 
 afterEach(() => { vi.restoreAllMocks() })
+
+describe('the desk\'s tabs as read', () => {
+  it('takes no tab under an id this computer keeps for messages no tab carries', () => {
+    const tabs = ['hachi', 'replied', 'told', 'started', 'relayed', 'app'].map((id) => ({ id, name: id, panes: [LEAD] }))
+    expect(parseDirectory(answer(tabs))?.tabs.map((t) => t.id)).toEqual(['app'])
+  })
+})
 
 describe('the account in the directory', () => {
   it('the account is its own tabs and its own harnesses, never another account\'s', async () => {
