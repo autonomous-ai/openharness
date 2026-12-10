@@ -1,0 +1,396 @@
+import { createHash } from 'node:crypto'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { Asker, BackendNotice } from '../core/api.js'
+import { TabSessions } from '../gateway/tabKey.js'
+import { b64e, newIdentity } from '../lib/e2ee/core.js'
+import type { RegisteredSession } from '../lib/registry.js'
+import { setAgentSettingsForTest, signedOutForTest } from '../testing/agentSettings.js'
+import { fakeCore } from '../testing/fakeCore.js'
+import { FRESH_MS, type Member } from './directory.js'
+import { PaneInbox } from './inbox.js'
+import { deliveryKey, PUMP_MS } from './mailbox.js'
+import { type Message, MessageError } from './model.js'
+import { RefusedError, type MessagesLine, type Rpc, type RpcTarget } from './rpc.js'
+import { RosterStore } from './rosterStore.js'
+import { HELD_LEFT_REASON, HELD_OUTSIDE_MS, startAgentMessages, TICK_MS, WHO_MS } from './service.js'
+import { resign, shareIdOf } from './sharedTabsFixtures.js'
+
+/* Agent Messages across the whole account (docs/plans/2026-12-10-account-agent-messages-design.md, sections 3 and 7):
+ * `harness send` reaches every harness of the account in a tab, on every computer; the receiving computer takes the
+ * sending computer from the relay's record (`Asker.machine`), never the request; an older computer is told apart by its
+ * answer to `who`. Tabs `app` on m1 and `web` on m2, unless a test says. */
+
+let root: string
+let logged: string[]
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), 'agent-account-'))
+  setAgentSettingsForTest(root, { agentMessages: true })
+  logged = []
+  vi.spyOn(console, 'log').mockImplementation((line: unknown) => { logged.push(String(line)) })
+})
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); rmSync(root, { recursive: true, force: true }); signedOutForTest() })
+
+const OWNER_LOCAL: Asker = { local: true, owner: true }
+/** Another of the person's computers, over its own link: the relay's record names it, as the core hands it over. */
+const relayed = (machineId: string, label: string): Asker => ({ local: false, owner: true, machine: { machineId, label } })
+const STUDIO = relayed('m1', 'studio'), LAPTOP = relayed('m2', 'laptop'), DESK = relayed('m3', 'desk')
+/** A pairing record that carries no machine id: the relay names no computer. */
+const NO_MACHINE: Asker = { local: false, owner: true }
+/** The spec's not-yours line (section 10), copied here to check the words the person reads. */
+const NOT_FROM_ASKER = 'That request did not come from the computer it names.'
+
+const session = (agentId: string, pane: string, engine = 'claude') =>
+  ({ agentId, sessionId: `s-${agentId}`, engine, cwd: `/work/${agentId}`, tmuxPane: pane, runtimes: [{ backend: 'tmux', paneId: pane }], active: true, title: agentId }) as unknown as RegisteredSession
+const sha = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex')
+
+const lead: Member = { machineId: 'm1', agentId: 'lead' }
+const api: Member = { machineId: 'm1', agentId: 'api' }
+const docs: Member = { machineId: 'm1', agentId: 'docs' }
+const builder: Member = { machineId: 'm2', agentId: 'builder' }
+const pm: Member = { machineId: 'm2', agentId: 'pm' }
+const phone: Member = { machineId: 'm2', agentId: 'phone' }
+/** Stopped on m2: in a tab, but no answer of its computer names it. */
+const gone: Member = { machineId: 'm2', agentId: 'gone' }
+
+/** Each computer's harnesses that run, on panes %1, %2, %3. */
+const AGENTS: Record<string, RegisteredSession[]> = {
+  m1: [session('lead', '%1', 'codex'), session('api', '%2'), session('docs', '%3')],
+  m2: [session('builder', '%1'), session('pm', '%2'), session('phone', '%3')],
+}
+
+/** `lead` on m1, in `app`, to `builder` on m2, in `web`: as m1 hands it over. */
+const handed = (over: Partial<Message> = {}): Message => ({
+  id: 'm0000a01', tabId: 'app', text: 'Is the build green?', at: 5,
+  from: { ...lead, name: 'lead-lead', engine: 'codex', machine: 'studio' }, to: [{ ...builder, name: 'builder-buil' }], ...over,
+})
+
+interface Tab { id: string; name: string; panes: Member[]; leader?: Member | null }
+interface Setup {
+  /** This computer: m1 unless said. */
+  machineId?: string
+  tabs?: Tab[]
+  /** Another computer's answer to a request, before the usual one (undefined for that one); a throw is its failure. */
+  answer?: (machineId: string, payload: Record<string, unknown>) => Promise<Record<string, unknown> | undefined> | Record<string, unknown> | undefined
+  /** The computers whose Harness is from before the account's rules: their `who` answer carries no account mark. */
+  old?: string[]
+  /** This account shares tab `app` from m2, and the roster lists Bob's `web` on his machine beside `lead` and `api`. */
+  bob?: boolean
+}
+
+function setup(over: Setup = {}) {
+  let clock = 1_000_000
+  const machineId = over.machineId ?? 'm1'
+  const tabs: Tab[] = over.tabs ?? [{ id: 'app', name: 'app', panes: [lead, api], leader: lead }, { id: 'web', name: 'web', panes: [builder, pm], leader: pm }]
+  const machines = [{ machineId: 'm1', name: 'studio' }, { machineId: 'm2', name: 'laptop' }, { machineId: 'm3', name: 'desk' }]
+  const directory = { revision: 4, machines, tabs }
+  const old = new Set(over.old ?? [])
+  const stateDir = join(root, `state-${machineId}`)
+  const shares: unknown[] = []
+  let shared = {}
+  if (over.bob) {
+    // Signed by m2, the computer the tab is shared from, and pinned here as this account's other computer's key.
+    const m2 = newIdentity(), bob = newIdentity()
+    const own = (m: Member) => ({ accountId: 'u-alice', machineId: m.machineId, machinePublicKey: b64e(m2.pub), agentId: m.agentId, name: m.agentId, engine: 'claude' })
+    const signed = resign(m2, { sharedTabId: shareIdOf('u-alice', 'app'), version: 3, name: 'app', leader: null, invites: [],
+      members: [{ accountId: 'u-bob', email: 'bob@y.io', name: 'Bob', acceptedAt: '2026-10-15T00:00:00.000Z' }],
+      owner: { accountId: 'u-alice', email: 'alice@x.io', machineId: 'm2', machinePublicKey: b64e(m2.pub) },
+      harnesses: [own(lead), own(api), { accountId: 'u-bob', machineId: 'mB', machinePublicKey: b64e(bob.pub), agentId: 'b0b0aaaa', name: 'web', engine: 'claude' }] })
+    const store = new RosterStore(join(stateDir, 'shared-tabs.json'))
+    store.pin(shareIdOf('u-alice', 'app'), b64e(m2.pub))
+    store.offer(signed)
+    shares.push({ sharedTabId: shareIdOf('u-alice', 'app'), owner: true, ownerEmail: 'alice@x.io', ownerMachineId: 'm2', version: 3, roster: signed, tabId: 'app',
+      members: [{ userId: 'u-bob', email: 'bob@y.io', acceptedAt: '2026-10-15T00:00:00.000Z' }], invites: [] })
+    const identity = newIdentity()
+    shared = { identity: async () => ({ accountId: 'u-alice', email: 'alice@x.io' }), tabKey: new TabSessions(() => identity, () => machineId),
+      tabRelay: { open: vi.fn(async () => {}), send: vi.fn(async () => true), close: vi.fn() } }
+  }
+  const ok = (data: unknown) => ({ status: 200, body: { success: true, data } })
+  const backend = vi.fn(async (_method: string, path: string) => path === '/api/agent-messages' ? ok(directory)
+    : path === '/api/agent-messages/shares' ? ok({ shares }) : path === '/api/agent-messages/invites' ? ok({ invites: [] })
+      : { status: 404, body: { success: false, error: { code: 'NOT_FOUND', message: 'no' } } })
+  const rpcCalls: Array<[string, Record<string, unknown>]> = []
+  const rpc: Rpc = async (target, payload) => {
+    rpcCalls.push([target.machineId, payload])
+    const answered = await over.answer?.(target.machineId, payload)
+    if (answered) return answered
+    if (payload.action === 'who') {
+      const ids = payload.agentIds as string[]
+      return { agents: (AGENTS[target.machineId] ?? []).filter((s) => ids.includes(s.agentId)).map((s) => ({ agentId: s.agentId, name: s.agentId, engine: s.engine })),
+        ...(old.has(target.machineId) ? {} : { accountScope: true }) }
+    }
+    if (payload.action === 'deliver' || payload.action === 'file_begin') {
+      const message = payload.message as Message
+      if (payload.action === 'file_begin') return { have: -1 }
+      return { statuses: message.to.filter((r) => r.machineId === target.machineId).map((r) => ({ messageId: message.id, agentId: r.agentId, state: 'queued' })) }
+    }
+    return { statuses: [] }
+  }
+  // A file's push asks its machine over a line of its own, here each request through `rpc`.
+  const openLine = async (target: RpcTarget): Promise<MessagesLine> => ({ request: (payload, timeoutMs) => rpc(target, payload, timeoutMs), close: () => {} })
+  const delivered: Array<[string, string, string]> = []
+  const notices = new Set<(notice: BackendNotice) => void>()
+  const core = fakeCore({
+    dataDir: root,
+    daemon: { machineId: () => machineId, port: 18473 },
+    agents: { live: () => AGENTS[machineId], displayName: (s) => (s as unknown as { title: string }).title, terminalAvailable: () => true },
+    turns: { deliver: (agentId, text, id) => { delivered.push([agentId, text, id]) }, onDelivery: () => () => {} },
+    account: { backend, onNotice: (listener) => { notices.add(listener); return () => notices.delete(listener) }, ...shared },
+  })
+  const inboxRoot = join(root, `inbox-${machineId}`)
+  const service = startAgentMessages(core, { stateDir, inboxRoot, receivedRoot: join(root, `received-${machineId}`), rpc, openLine, now: () => clock,
+    watchSetting: () => () => {}, project: async () => null, tasks: async () => { throw new MessageError('GH_MISSING', 'No gh runs in a test.') } })
+  const ask = (payload: Record<string, unknown>, asker: Asker = OWNER_LOCAL) => service.requests.agent_messages!(payload, asker)
+  /** What became of a message for one recipient, as this computer's log keeps it. */
+  const status = async (messageId: string, agentId: string) => ((await ask({ action: 'history' })).messages as Array<{ id: string; statuses: Array<Record<string, unknown>> }>)
+    .find((m) => m.id === messageId)?.statuses.find((s) => s.agentId === agentId)
+  return {
+    service, ask, status, delivered, rpcCalls, tabs, machines, old,
+    inbox: new PaneInbox(inboxRoot),
+    /** The requests of one kind this computer made of others, by computer. */
+    asked: (action: string) => rpcCalls.filter(([, p]) => p.action === action).map(([to, p]) => [to, ...(action === 'who' ? [p.agentIds] : [])]),
+    tick: (ms: number) => { clock += ms },
+    /** The account's tabs changed: told as the backend tells it, and read again. */
+    deskChanged: () => { for (const listener of notices) listener({ type: 'desk_changed', revision: ++directory.revision }) },
+    settle: async () => { for (let i = 0; i < 20; i++) await new Promise((done) => setImmediate(done)) },
+  }
+}
+
+/** `harness send <to> "the build" --file`, as the CLI does it: `file_begin`, its one chunk, then `send` naming the transfer. */
+async function sendFile(t: ReturnType<typeof setup>, pane: string, to: string, bytes: Buffer): Promise<Record<string, unknown>> {
+  const begun = await t.ask({ action: 'file_begin', pane, to, name: 'build.txt', size: bytes.length, sha256: sha(bytes) })
+  if (begun.error) return begun
+  await t.ask({ action: 'file_chunk', pane, transfer: begun.transfer, index: 0, data: bytes.toString('base64') })
+  return t.ask({ action: 'send', pane, to, text: 'the build', transfer: begun.transfer })
+}
+
+describe('harness send across the account', () => {
+  it('a message to a harness in another tab of the account, on another computer, is handed over', async () => {
+    const t = setup()
+    const reply = await t.ask({ action: 'send', pane: '%1', to: 'builder', text: 'Is the build green?' })
+    // Logged under the sender's tab: the two share none.
+    expect(reply).toMatchObject({ tab: 'app', recipients: [{ name: 'builder-buil', state: 'queued' }] })
+    expect(t.rpcCalls.filter(([, p]) => p.action === 'deliver')).toEqual([['m2', { action: 'deliver', message: expect.objectContaining({
+      id: reply.id, tabId: 'app', text: 'Is the build green?', from: expect.objectContaining({ ...lead, name: 'lead-lead' }), to: [{ ...builder, name: 'builder-buil' }] }) }]])
+  })
+
+  it('the receiving computer takes a hand-over between two harnesses of the account in different tabs', async () => {
+    const t = setup({ machineId: 'm2' })
+    expect(await t.ask({ action: 'deliver', message: handed() }, STUDIO)).toEqual({ statuses: [expect.objectContaining({ machineId: 'm2', agentId: 'builder', state: 'queued' })] })
+    expect(t.delivered.map(([agentId]) => agentId)).toEqual(['builder'])
+    expect(t.delivered[0][1]).toContain('[m0000a01 from lead-lead · Codex · studio]\nIs the build green?')
+  })
+
+  it('refuses a hand-over whose sender\'s computer is not the one the relay names', async () => {
+    const t = setup({ machineId: 'm2' })
+    expect(await t.ask({ action: 'deliver', message: handed() }, DESK)).toEqual({ error: 'NOT_YOURS', detail: NOT_FROM_ASKER })
+    expect(t.delivered).toEqual([])
+    expect((await t.ask({ action: 'history' })).messages).toEqual([])
+  })
+
+  it('refuses a hand-over whose asker carries no machine', async () => {
+    // A pairing record with no machine id names no computer: the request's word for its own is never taken (Review Focus 1).
+    const t = setup({ machineId: 'm2' })
+    const bytes = Buffer.from('the build')
+    expect(await t.ask({ action: 'deliver', message: handed() }, NO_MACHINE)).toEqual({ error: 'NOT_YOURS', detail: NOT_FROM_ASKER })
+    expect(await t.ask({ action: 'file_begin', message: handed({ file: { name: 'build.txt', size: bytes.length, sha256: sha(bytes) } }) }, NO_MACHINE))
+      .toEqual({ error: 'NOT_YOURS', detail: NOT_FROM_ASKER })
+    expect(t.delivered).toEqual([])
+    expect((await t.ask({ action: 'history' })).messages).toEqual([])
+  })
+
+  it('a hand-over refused NOT_YOURS fails at once, with its line', async () => {
+    // The person sees why on the message, rather than a hand-over tried again as "away" for good (Review Focus 1).
+    vi.useFakeTimers()
+    const t = setup({ answer: (_machineId, payload) => {
+      if (payload.action === 'deliver' || payload.action === 'file_begin') throw new RefusedError('NOT_YOURS', NOT_FROM_ASKER)
+      return undefined
+    } })
+    t.service.start()
+    await vi.advanceTimersByTimeAsync(0)
+    const reply = await t.ask({ action: 'send', pane: '%1', to: 'builder', text: 'x' })
+    expect(reply.recipients).toEqual([{ name: 'builder-buil', state: 'failed', code: 'NOT_YOURS', reason: NOT_FROM_ASKER }])
+    // A file's hand-over too: its push ends at that refusal.
+    const file = await sendFile(t, '%1', 'builder', Buffer.from('the build'))
+    await vi.waitFor(async () => expect(await t.status(file.id as string, 'builder')).toMatchObject({ state: 'failed', code: 'NOT_YOURS', reason: NOT_FROM_ASKER }))
+    // No try changes it: neither is asked again.
+    t.tick(10 * 60_000)
+    await vi.advanceTimersByTimeAsync(3 * TICK_MS)
+    expect(t.asked('deliver')).toEqual([['m2']])
+    expect(t.asked('file_begin')).toEqual([['m2']])
+    t.service.stop()
+  })
+
+  it('a file\'s chunk comes only from the computer that began it', async () => {
+    const t = setup({ machineId: 'm2' })
+    const bytes = Buffer.from('the build')
+    const message = handed({ file: { name: 'build.txt', size: bytes.length, sha256: sha(bytes) } })
+    expect(await t.ask({ action: 'file_begin', message }, DESK)).toEqual({ error: 'NOT_YOURS', detail: NOT_FROM_ASKER })
+    expect(await t.ask({ action: 'file_begin', message }, STUDIO)).toEqual({ have: -1 })
+    const chunk = { action: 'file_chunk', messageId: message.id, index: 0, data: bytes.toString('base64') }
+    expect(await t.ask(chunk, DESK)).toEqual({ error: 'NOT_YOURS', detail: NOT_FROM_ASKER })
+    expect(await t.ask(chunk, NO_MACHINE)).toEqual({ error: 'NOT_YOURS', detail: NOT_FROM_ASKER })
+    // Refused before it was written: the file its computer began is still there to go on with.
+    expect(await t.ask(chunk, STUDIO)).toEqual({ whole: true })
+    expect((await t.ask({ action: 'deliver', message }, STUDIO)).statuses).toEqual([expect.objectContaining({ agentId: 'builder', state: 'queued' })])
+  })
+
+  it('another account\'s harness is still reached only in its shared tab', async () => {
+    // docs, on this computer, is in `web` with builder; Bob's harness is in `app`, shared with him, beside lead.
+    const t = setup({ bob: true, tabs: [{ id: 'app', name: 'app', panes: [lead, api] }, { id: 'web', name: 'web', panes: [builder, docs] }] })
+    t.service.start()
+    await t.settle()
+    // The tabs read again with the shared tab merged in, Bob's harness among them.
+    t.tick(FRESH_MS)
+    expect(await t.ask({ action: 'send', pane: '%3', to: 'bob/web-b0b0', text: 'x' }))
+      .toEqual({ error: 'UNKNOWN_RECIPIENT', detail: 'No harness named "bob/web-b0b0" in your account. harness send lists them.' })
+    expect(await t.ask({ action: 'send', pane: '%1', to: 'bob/web-b0b0', text: 'x' })).toMatchObject({ tab: 'app', recipients: [{ name: 'bob/web-b0b0' }] })
+    t.service.stop()
+  })
+
+  it('the mailbox keeps a message whose recipient moved tabs, and holds then fails one whose recipient left every tab', async () => {
+    // Review Focus 2: account scope, not the tab, carries a message while it waits.
+    vi.useFakeTimers()
+    const t = setup({ machineId: 'm2' })
+    t.service.start()
+    await vi.advanceTimersByTimeAsync(0)
+    // News for builder and pm: it waits in each pane's inbox for its hook, typed into neither.
+    const news = handed({ fyi: true, to: [{ ...builder, name: 'builder-buil' }, { ...pm, name: 'pm-pm' }] })
+    expect((await t.ask({ action: 'deliver', message: news }, STUDIO)).statuses).toEqual([
+      expect.objectContaining({ agentId: 'builder', state: 'queued' }), expect.objectContaining({ agentId: 'pm', state: 'queued' })])
+    expect(t.inbox.waiting('%1', deliveryKey(news.id, 'builder'))).toBe(true)
+    expect(t.inbox.waiting('%2', deliveryKey(news.id, 'pm'))).toBe(true)
+    // builder moves to a tab of its own; pm leaves every tab.
+    t.tabs[1].panes = []
+    t.tabs.push({ id: 'ops', name: 'ops', panes: [builder] })
+    t.deskChanged()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(await t.status(news.id, 'builder')).toMatchObject({ state: 'queued' })
+    expect(await t.status(news.id, 'builder')).not.toMatchObject({ reason: HELD_LEFT_REASON })
+    expect(t.inbox.waiting('%1', deliveryKey(news.id, 'builder'))).toBe(true)
+    expect(await t.status(news.id, 'pm')).toMatchObject({ state: 'queued', reason: HELD_LEFT_REASON })
+    expect(t.inbox.waiting('%2', deliveryKey(news.id, 'pm'))).toBe(false)
+    t.tick(HELD_OUTSIDE_MS)
+    await vi.advanceTimersByTimeAsync(PUMP_MS)
+    expect(await t.status(news.id, 'pm')).toMatchObject({ state: 'failed', reason: 'it is no longer in a tab with the sender' })
+    expect(await t.status(news.id, 'builder')).toMatchObject({ state: 'queued' })
+    expect(t.inbox.waiting('%1', deliveryKey(news.id, 'builder'))).toBe(true)
+    t.service.stop()
+  })
+})
+
+describe('an older computer', () => {
+  it('a message outside a tab both share is refused, nothing sent; one inside goes', async () => {
+    const t = setup({ old: ['m2'], tabs: [{ id: 'app', name: 'app', panes: [lead, api, phone] }, { id: 'web', name: 'web', panes: [builder, pm] }] })
+    expect(await t.ask({ action: 'send', pane: '%1', to: 'builder', text: 'x' })).toEqual({ error: 'TOO_OLD', detail: 'Update Harness on laptop. Nothing was sent.' })
+    // A file is refused before any of it is spooled.
+    const bytes = Buffer.from('the build')
+    expect(await t.ask({ action: 'file_begin', pane: '%1', to: 'builder', name: 'build.txt', size: bytes.length, sha256: sha(bytes) }))
+      .toEqual({ error: 'TOO_OLD', detail: 'Update Harness on laptop. Nothing was sent.' })
+    expect(t.asked('deliver')).toEqual([])
+    expect((await t.ask({ action: 'history' })).messages).toEqual([])
+    // In a tab with the sender, the older computer takes it by its own tab rule.
+    expect(await t.ask({ action: 'send', pane: '%1', to: 'phone', text: 'x' })).toMatchObject({ recipients: [{ name: 'phone-phon', state: 'queued' }] })
+    expect(t.asked('deliver')).toEqual([['m2']])
+  })
+
+  it('an older computer\'s tab refusal reads Update Harness on <computer>', async () => {
+    // Its `who` was not answered as the message was sent, so nothing said it is older: it takes the hand-over, and
+    // refuses it by its tab rule, with no code.
+    const t = setup({ tabs: [{ id: 'app', name: 'app', panes: [lead, api, phone] }, { id: 'web', name: 'web', panes: [builder, pm] }], answer: (_machineId, payload) => {
+      if (payload.action === 'who') throw new MessageError('DISCONNECTED', 'away')
+      if (payload.action !== 'deliver') return undefined
+      const message = payload.message as Message
+      return { statuses: message.to.map((r) => ({ messageId: message.id, agentId: r.agentId, state: 'failed',
+        reason: r.agentId === 'phone' ? 'Agent Messages are off on its computer' : 'it is not in a tab with the sender' })) }
+    } })
+    const out = await t.ask({ action: 'send', pane: '%1', to: 'harness-buil', text: 'x' })
+    expect(out.recipients).toEqual([{ name: 'harness-buil', state: 'failed', code: 'TOO_OLD', reason: 'Update Harness on laptop.' }])
+    // In a tab with the sender, its refusal is its own.
+    const inTab = await t.ask({ action: 'send', pane: '%1', to: 'harness-phon', text: 'x' })
+    expect(inTab.recipients).toEqual([{ name: 'harness-phon', state: 'failed', reason: 'Agent Messages are off on its computer' }])
+  })
+})
+
+describe('who, and the names it learns', () => {
+  it('answers who with the account mark to the account\'s computers', async () => {
+    // Through a shared tab it never does: service.sharedTabs.spec.ts, `who` asked through the tab.
+    const t = setup()
+    expect(await t.ask({ action: 'who', agentIds: ['lead', 'gone'] }, LAPTOP))
+      .toEqual({ agents: [{ agentId: 'lead', name: 'lead', engine: 'codex', project: 'lead', state: 'unknown' }], accountScope: true })
+  })
+
+  it('asks each computer for names at most once a minute', async () => {
+    // gone stopped on m2: no answer names it, and every send would ask m2 again (Review Focus 4).
+    const t = setup({ tabs: [{ id: 'app', name: 'app', panes: [lead, api] }, { id: 'web', name: 'web', panes: [builder, gone] }] })
+    for (let i = 0; i < 10; i++) expect(await t.ask({ action: 'send', pane: '%1', to: 'builder', text: `n${i}` })).toMatchObject({ recipients: [{ name: 'builder-buil' }] })
+    expect(t.asked('who')).toEqual([['m2', ['builder', 'gone']]])
+    t.tick(WHO_MS)
+    await t.ask({ action: 'send', pane: '%1', to: 'builder', text: 'later' })
+    expect(t.asked('who')).toEqual([['m2', ['builder', 'gone']], ['m2', ['builder', 'gone']]])
+  })
+
+  it('a send that waits for names joins the ask already under way', async () => {
+    let answer!: () => void
+    const answered = new Promise<void>((done) => { answer = done })
+    const t = setup({ answer: async (_machineId, payload) => { if (payload.action === 'who') await answered; return undefined } })
+    const first = t.ask({ action: 'send', pane: '%1', to: 'builder', text: 'one' })
+    const second = t.ask({ action: 'send', pane: '%2', to: 'builder', text: 'two' })
+    await t.settle()
+    answer()
+    expect(await first).toMatchObject({ recipients: [{ name: 'builder-buil', state: 'queued' }] })
+    expect(await second).toMatchObject({ recipients: [{ name: 'builder-buil', state: 'queued' }] })
+    expect(t.asked('who')).toEqual([['m2', ['builder', 'pm']]])
+  })
+
+  it('forgets the names of harnesses that left the directory', async () => {
+    let away = false
+    const t = setup({ answer: (_machineId, payload) => {
+      if (away && (payload.action === 'who' || payload.action === 'deliver')) throw new MessageError('DISCONNECTED', 'away')
+      return undefined
+    } })
+    expect(await t.ask({ action: 'send', pane: '%1', to: 'builder', text: 'x' })).toMatchObject({ recipients: [{ name: 'builder-buil' }] })
+    // builder leaves its tab, and is back while its computer is away: what was learnt of it went with it.
+    t.tabs[1].panes = [pm]
+    t.deskChanged()
+    await t.settle()
+    away = true
+    t.tabs[1].panes = [builder, pm]
+    t.deskChanged()
+    await t.settle()
+    expect(await t.ask({ action: 'send', pane: '%1', to: 'builder', text: 'x' })).toMatchObject({ recipients: [{ name: 'harness-buil', state: 'queued' }] })
+  })
+
+  it('forgets the mark of a computer that left the directory', async () => {
+    let away = false
+    const t = setup({ old: ['m2'], answer: (_machineId, payload) => {
+      if (away && (payload.action === 'who' || payload.action === 'deliver')) throw new MessageError('DISCONNECTED', 'away')
+      return undefined
+    } })
+    expect(await t.ask({ action: 'send', pane: '%1', to: 'builder', text: 'x' })).toMatchObject({ error: 'TOO_OLD' })
+    // m2 leaves the account, and is back, perhaps updated, while it is away: nothing says it is older now.
+    const laptop = t.machines.splice(1, 1)
+    t.tabs[1].panes = []
+    t.deskChanged()
+    await t.settle()
+    away = true
+    t.machines.splice(1, 0, ...laptop)
+    t.tabs[1].panes = [builder, pm]
+    t.deskChanged()
+    await t.settle()
+    expect(await t.ask({ action: 'send', pane: '%1', to: 'builder', text: 'x' })).toMatchObject({ recipients: [{ state: 'queued' }] })
+  })
+})
+
+describe('refusals', () => {
+  it('logs each refusal by its code alone', async () => {
+    const t = setup()
+    expect(await t.ask({ action: 'send', pane: '%1', to: 'nobody', text: 'x' })).toMatchObject({ error: 'UNKNOWN_RECIPIENT' })
+    const there = setup({ machineId: 'm2' })
+    expect(await there.ask({ action: 'deliver', message: handed() }, DESK)).toMatchObject({ error: 'NOT_YOURS' })
+    expect(logged.filter((line) => line.startsWith('[agent-messages] refused'))).toEqual(['[agent-messages] refused · UNKNOWN_RECIPIENT', '[agent-messages] refused · NOT_YOURS'])
+    expect(logged.filter((line) => line.includes('nobody'))).toEqual([])
+  })
+})
