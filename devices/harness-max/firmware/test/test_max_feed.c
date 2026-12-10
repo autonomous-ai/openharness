@@ -74,7 +74,7 @@ static void test_full_list_keeps_what_it_names(void)
     for (int i = 0; i <= POD_AGENTS_MAX; i++) snprintf(ids[i], sizeof ids[i], "%c%d", i < POD_AGENTS_MAX ? 'r' : 'n', i);
     for (int i = 0; i < POD_AGENTS_MAX; i++) rows[i] = (pro_agent_row_t){.id = ids[i], .name = ""};
     max_feed_agents(&s_feed, rows, POD_AGENTS_MAX, false, true, 1000);
-    for (int i = 0; i < POD_AGENTS_MAX; i++) max_feed_summary(&s_feed, ids[i], NULL, "Shipped", NULL, false, 2000);
+    for (int i = 0; i < POD_AGENTS_MAX; i++) max_feed_summary(&s_feed, ids[i], NULL, "Shipped", NULL, false, POD_TIER_SILENT, 2000);
     rows[0] = (pro_agent_row_t){.id = ids[POD_AGENTS_MAX], .name = ""};   // a new one first, then all but the last old one
     for (int i = 1; i < POD_AGENTS_MAX; i++) rows[i] = (pro_agent_row_t){.id = ids[i - 1], .name = ""};
     max_feed_agents(&s_feed, rows, POD_AGENTS_MAX, false, true, 3000);
@@ -182,16 +182,16 @@ static void test_summary(void)
 {
     fresh();
     max_feed_turn(&s_feed, "a", "started", "", 0, 2000);
-    max_feed_summary(&s_feed, "a", "Did it", "Line one\nLine two", NULL, false, 3000);
+    max_feed_summary(&s_feed, "a", "Did it", "Line one\nLine two", NULL, false, POD_TIER_SILENT, 3000);
     CHECK(state("a") == MAX_STATE_DONE);
     CHECK(agent("a")->recap_lines == 2 && !strcmp(agent("a")->recap, "Line one"));
 
     // A restore is history: it ends no turn.
     max_feed_turn(&s_feed, "b", "started", "", 0, 3100);
-    max_feed_summary(&s_feed, "b", NULL, "Older", NULL, true, 3200);
+    max_feed_summary(&s_feed, "b", NULL, "Older", NULL, true, POD_TIER_SILENT, 3200);
     CHECK(state("b") == MAX_STATE_WORKING);
 
-    max_feed_summary(&s_feed, "c", "done", NULL, NULL, false, 3300);
+    max_feed_summary(&s_feed, "c", "done", NULL, NULL, false, POD_TIER_SILENT, 3300);
     CHECK(agent("c")->recap_lines == 0);
 }
 
@@ -496,7 +496,7 @@ static void test_sweep_keeps_done(void)
     lib_rows();
     fresh();
     max_feed_turn(&s_feed, "a", "started", "", 0, 2000);
-    max_feed_summary(&s_feed, "a", "Did it", "Line one", NULL, false, 3000);
+    max_feed_summary(&s_feed, "a", "Did it", "Line one", NULL, false, POD_TIER_SILENT, 3000);
     max_feed_turn(&s_feed, "b", "started", "", 0, 3100);
     max_feed_turn(&s_feed, "c", "started", "", 0, 3200);
     max_feed_turn(&s_feed, "c", "error", "", 0, 3300);
@@ -935,7 +935,7 @@ static void recap_open(void)
 {
     fresh();
     max_feed_turn(&s_feed, "a", "started", "", 0, 2000);
-    max_feed_summary(&s_feed, "a", "", "One. Two. Three. Four. Five. Six. Seven. Eight. Nine. Ten.", NULL, false, 3000);
+    max_feed_summary(&s_feed, "a", "", "One. Two. Three. Four. Five. Six. Seven. Eight. Nine. Ten.", NULL, false, POD_TIER_SILENT, 3000);
     CHECK(max_feed_open(&s_feed, "a"));
     CHECK(screen().kind == MAX_SCREEN_AGENT && screen().recap_scroll == 0);
 }
@@ -971,7 +971,7 @@ static void recap_scrolled(void)
 static void test_recap_scroll_resets(void)
 {
     recap_scrolled();
-    max_feed_summary(&s_feed, "a", "", "Another recap.", NULL, false, 4000);
+    max_feed_summary(&s_feed, "a", "", "Another recap.", NULL, false, POD_TIER_SILENT, 4000);
     CHECK(screen().recap_scroll == 0);
 
     recap_scrolled();
@@ -2609,6 +2609,71 @@ static void test_page_reads_its_entry(void)
     CHECK(agent_page("a") && !pod_model_unread_find(&s_model, "a"));
 }
 
+// ---- M4: `tier`, a turn that asked to be told (spec "tier") ---------------------------------------------
+
+// a's turn ends with a two-line recap at 3000, filed by `tier`.
+static void told(pod_tier_t tier, bool restore)
+{
+    max_feed_turn(&s_feed, "a", "started", "", 0, 2000);
+    max_feed_summary(&s_feed, "a", "Did it", "Fixed the bug.\nTests pass.", NULL, restore, tier, 3000);
+}
+
+static void test_summary_tier_silent(void)
+{
+    fresh();
+    told(POD_TIER_SILENT, false);
+    CHECK(!pod_model_unread_find(&s_model, "a") && screen().waiting == 0);
+}
+
+// The entry holds the recap as the Pro's Notices joins it, and the turn's time; the bell counts it, and nothing toasts.
+static void test_summary_tier_list(void)
+{
+    fresh();
+    told(POD_TIER_LIST, false);
+    const pod_unread_t *u = pod_model_unread_find(&s_model, "a");
+    char joined[POD_UNREAD_TEXT];
+    pod_model_recap_joined(agent("a"), joined, sizeof joined);
+    CHECK(u && joined[0] && !strcmp(u->text, joined));
+    CHECK(u->elapsed_s == agent("a")->elapsed_s);
+    CHECK(screen().toast == NULL && screen().waiting == 1);
+}
+
+// Frame 08: a done turn never toasts and never beeps on the Max, whatever its tier.
+static void test_summary_tier_alert_is_quiet(void)
+{
+    fresh();
+    told(POD_TIER_ALERT, false);
+    CHECK(pod_model_unread_find(&s_model, "a"));
+    CHECK(s_feed.toast[0] == 0 && !s_feed.chimed);
+    CHECK(screen().kind == MAX_SCREEN_OVERVIEW);
+}
+
+// A restore is history, never news.
+static void test_summary_restore_files_nothing(void)
+{
+    fresh();
+    told(POD_TIER_ALERT, true);
+    CHECK(!pod_model_unread_find(&s_model, "a"));
+}
+
+// The agent's own page is on the glass: the entry is read in the call, before any screen is derived.
+static void test_summary_on_glass_reads_at_once(void)
+{
+    fresh();
+    CHECK(max_feed_open(&s_feed, "a"));
+    told(POD_TIER_ALERT, false);
+    CHECK(!pod_model_unread_find(&s_model, "a"));
+}
+
+// The bell opens the told turn's page, its recap, and reads the entry.
+static void test_bell_after_tier(void)
+{
+    fresh();
+    told(POD_TIER_LIST, false);
+    CHECK(max_feed_bell(&s_feed, 4000));
+    CHECK(agent_page("a") && !pod_model_unread_find(&s_model, "a"));
+}
+
 // ---- M4: the Apps page (frame 09) ---------------------------------------------------------------------------
 
 static cable_app_t app_(const char *id, const char *name, int count, int waiting, int working)
@@ -2880,6 +2945,12 @@ int main(void)
     test_bell_rows_before_entries();
     test_bell_entry_under_talk();
     test_page_reads_its_entry();
+    test_summary_tier_silent();
+    test_summary_tier_list();
+    test_summary_tier_alert_is_quiet();
+    test_summary_restore_files_nothing();
+    test_summary_on_glass_reads_at_once();
+    test_bell_after_tier();
     test_apps_open_and_close();
     test_apps_cards_order();
     test_apps_pages();
