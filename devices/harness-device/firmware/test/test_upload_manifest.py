@@ -340,7 +340,7 @@ class UploadCircle(unittest.TestCase):
     # does in the merge (#5051). version.txt is never the fallback: a stale one (1.2.2 here, with 1.2.3 or later
     # possibly out) would be bumped, or published as it is, below the version already out. Every form stops
     # before the build and the bucket, and leaves version.txt as it was.
-    UNREAD_FORMS = (('--no-build',), ('--no-build', VER), ('--no-bump',), (), (VER,))
+    UNREAD_FORMS = (('--no-build',), ('--no-build', VER), (), (VER,))
 
     def assert_unread_stops(self, manifest, *messages):
         for args in self.UNREAD_FORMS:
@@ -577,51 +577,94 @@ class UploadCircle(unittest.TestCase):
         self.assert_commander(self.manifest())
         self.assertEqual((self.root / BIN_OBJ).read_bytes(), IMAGE)
 
-    # --no-bump, or the published version given again, does not write version.txt: the build stamps what it
-    # already holds, and the manifest names the published version. When they differ, cleaning the build dir
-    # cannot help, so the stop must name version.txt instead.
-    def test_unbumped_build_from_another_version_txt_names_it(self):
-        for args in (('--no-bump',), (VER,)):
-            with self.subTest(args=args):
-                self.setUp()
-                (self.build / 'interns_commander.bin').unlink()
-                (self.fw / 'version.txt').write_text('1.2.2\n')
-                self.seed(META, {'harness-pro': {'version': '0.1.25'}, 'commander': {'version': VER}})
-                before, gen = (self.root / META).read_bytes(), self.gen(META)
-                self.assertNotEqual(self.run_upload(*args), 0, self.out)
-                self.assertIn('fake idf.py: built 1.2.2', self.out)
-                self.assertIn('abort:', self.out)
-                self.assertIn('app version 1.2.2', self.out)
-                self.assertIn(f'{VER} is being published', self.out)
-                self.assertIn('version.txt, which holds 1.2.2', self.out)
-                self.assertNotIn('fullclean', self.out)
-                self.assertEqual(self.calls(), [['storage', '--help']])
-                self.assertEqual(((self.root / META).read_bytes(), self.gen(META)), (before, gen))
-                self.assertFalse((self.root / BIN_OBJ).exists())
+    # A RELEASE ONLY GOES UP (#5075). A version that is not strictly higher than the published one stops in step 1,
+    # built or --no-build: before version.txt is written, before the build and before any bucket call. A rollback
+    # is the older code published under a higher version; no flag skips the check.
+    def assert_not_higher_stops(self, published, args):
+        with self.subTest(published=published, args=args):
+            self.setUp()
+            (self.fw / 'version.txt').write_text('1.2.2\n')
+            self.seed(META, {'harness-pro': {'version': '0.1.25'}, 'commander': {'version': published}})
+            before, gen = (self.root / META).read_bytes(), self.gen(META)
+            self.assertNotEqual(self.run_upload(*args), 0, self.out)
+            self.assertIn(f'abort: version {args[-1]} is not higher than the published {published}', self.out)
+            self.assertIn('to roll back, publish the older code under a higher version', self.out)
+            self.assertNotIn('Traceback', self.out)
+            self.assertNotIn('restored version.txt', self.out)   # never written, so nothing to put back
+            self.assertEqual((self.fw / 'version.txt').read_text(), '1.2.2\n')
+            self.assertNotIn('fake idf.py: built', self.out)
+            self.assertEqual(self.idf_log.read_text(), '')
+            self.assertEqual(self.calls(), [['storage', '--help']])
+            self.assertEqual(((self.root / META).read_bytes(), self.gen(META)), (before, gen))
+            self.assertFalse((self.root / BIN_OBJ).exists())
 
-    # Both causes at once: version.txt holds another version and a cached PROJECT_VER beats it, so the image is
-    # neither. Naming only version.txt contradicts the image's own version, and the next run stops again.
-    def test_unbumped_build_with_a_cached_version_names_both(self):
-        (self.build / 'interns_commander.bin').unlink()
-        (self.fw / 'version.txt').write_text('1.2.2\n')
-        self.seed(META, {'harness-pro': {'version': '0.1.25'}, 'commander': {'version': VER}})
-        self.assertNotEqual(self.run_upload('--no-bump', FAKE_BUILD_VERSION='0.0.94-habitat'), 0, self.out)
-        self.assertIn('app version 0.0.94-habitat', self.out)
-        self.assertIn('PROJECT_VER in its CMake cache', self.out)
-        self.assertIn('fullclean', self.out)
-        self.assertIn('version.txt, which holds 1.2.2', self.out)
-        self.assertNotIn('--no-build', self.out)
-        self.assertEqual(self.calls(), [['storage', '--help']])
-        self.assertFalse((self.root / BIN_OBJ).exists())
+    def test_lower_version_stops(self):
+        for args in (('1.0.0',), ('--no-build', '1.0.0')):
+            self.assert_not_higher_stops('1.2.2', args)
 
-    def test_unbumped_build_from_version_txt_publishes(self):
-        (self.build / 'interns_commander.bin').unlink()
+    # The published version given again (what --no-bump did): devices already on it would never take the image.
+    def test_published_version_given_again_stops(self):
+        for args in ((VER,), ('--no-build', VER)):
+            self.assert_not_higher_stops(VER, args)
+
+    # Compared as numbers: as strings 1.2.3 sorts after 1.2.10, but it is the lower version.
+    def test_versions_compare_as_numbers(self):
+        for args in ((VER,), ('--no-build', VER)):
+            self.assert_not_higher_stops('1.2.10', args)
+
+    # Higher in its first differing part is higher, whatever the parts after it: a higher minor over a higher
+    # patch (an explicit 0.2.0 over 0.1.9, or the bump from 0.1.99 to 0.2.1), and a part of two digits (1.1.10).
+    def test_higher_version_with_a_lower_later_part_publishes(self):
+        for published in ('1.1.9', '1.1.10', '0.9.9'):
+            for args in ((VER,), ('--no-build', VER)):
+                with self.subTest(published=published, args=args):
+                    self.setUp()
+                    self.seed(META, {'harness-pro': {'version': '0.1.25'}, 'commander': {'version': published}})
+                    self.assertEqual(self.run_upload(*args), 0, self.out)
+                    self.assertIn(f'>> current published version (from metadata.json): {published}', self.out)
+                    self.assert_commander(self.manifest())
+                    self.assertEqual(self.manifest()['harness-pro'], {'version': '0.1.25'})
+
+    # --no-bump is gone: it stops as an unknown flag, before gcloud is called at all.
+    def test_no_bump_is_an_unknown_flag(self):
         (self.fw / 'version.txt').write_text(f'{VER}\n')
         self.seed(META, {'harness-pro': {'version': '0.1.25'}, 'commander': {'version': VER}})
-        self.assertEqual(self.run_upload('--no-bump'), 0, self.out)
+        before, gen = (self.root / META).read_bytes(), self.gen(META)
+        self.assertNotEqual(self.run_upload('--no-bump'), 0, self.out)
+        self.assertIn("error: unknown flag '--no-bump'", self.out)
+        self.assertEqual(self.calls(), [])
+        self.assertEqual(self.idf_log.read_text(), '')
+        self.assertEqual(((self.root / META).read_bytes(), self.gen(META)), (before, gen))
+        self.assertFalse((self.root / BIN_OBJ).exists())
+
+    # Only a key's first release leaves version.txt alone: no commander entry yet, and the explicit version is the
+    # one version.txt holds. The build stamps it, unless a PROJECT_VER cached in the build dir beats it.
+    def test_first_release_of_version_txt_publishes(self):
+        (self.build / 'interns_commander.bin').unlink()
+        (self.fw / 'version.txt').write_text(f'{VER}\n')
+        self.seed(META, {'harness-pro': {'version': '0.1.25'}})
+        self.assertEqual(self.run_upload(VER), 0, self.out)
+        self.assertIn('no commander entry', self.out)
+        self.assertIn(f'>> version: {VER} (unchanged)', self.out)
         self.assertIn(f'fake idf.py: built {VER}', self.out)
         self.assert_commander(self.manifest())
         self.assertEqual((self.root / BIN_OBJ).read_bytes(), IMAGE)
+
+    def test_first_release_with_a_cached_version_names_the_cache(self):
+        (self.build / 'interns_commander.bin').unlink()
+        (self.fw / 'version.txt').write_text(f'{VER}\n')
+        self.seed(META, {'harness-pro': {'version': '0.1.25'}})
+        before, gen = (self.root / META).read_bytes(), self.gen(META)
+        self.assertNotEqual(self.run_upload(VER, FAKE_BUILD_VERSION='0.0.94-habitat'), 0, self.out)
+        self.assertIn('app version 0.0.94-habitat', self.out)
+        self.assertIn(f'{VER} is being published', self.out)
+        self.assertIn('PROJECT_VER in its CMake cache', self.out)
+        self.assertIn('fullclean', self.out)
+        self.assertNotIn('version.txt, which holds', self.out)   # version.txt holds the right version
+        self.assertNotIn('--no-build', self.out)
+        self.assertEqual(self.calls(), [['storage', '--help']])
+        self.assertEqual(((self.root / META).read_bytes(), self.gen(META)), (before, gen))
+        self.assertFalse((self.root / BIN_OBJ).exists())
 
 
 if __name__ == '__main__':
