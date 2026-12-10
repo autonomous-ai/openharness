@@ -24,6 +24,10 @@ pub struct DialStatus {
     /// code outside the seven, shown with none checked. Some(Some(lang)): that one checked.
     #[serde(default, rename = "voiceLang", deserialize_with = "voice_lang")]
     pub voice_lang: Option<Option<VoiceLang>>,
+    /// A Pro's screen mode. None: no `screen` (a round dial, a Max, an older CLI or Pro), so no submenu. Some(None): a
+    /// mode this app does not know, shown with none checked. Some(Some(mode)): that one checked.
+    #[serde(default, deserialize_with = "screen_mode")]
+    pub screen: Option<Option<ScreenMode>>,
 }
 
 /// This computer's Notifications setting, kept by the daemon. Needs you (`You`): an ordinary finished turn neither
@@ -46,6 +50,43 @@ fn notify_mode<'de, D: serde::Deserializer<'de>>(value: D) -> Result<Option<Noti
 /// Lenient, as `notify_mode`: a value that is no string is no language, and the line is still a status.
 fn voice_lang<'de, D: serde::Deserializer<'de>>(value: D) -> Result<Option<Option<VoiceLang>>, D::Error> {
     Ok(serde_json::Value::deserialize(value)?.as_str().map(VoiceLang::from_code))
+}
+
+/// Lenient, as `voice_lang`: a value that is no string is no mode, and the line is still a status.
+fn screen_mode<'de, D: serde::Deserializer<'de>>(value: D) -> Result<Option<Option<ScreenMode>>, D::Error> {
+    Ok(serde_json::Value::deserialize(value)?.as_str().map(ScreenMode::from_code))
+}
+
+/// What a Harness Pro shows: its pets, or only the agents that need you. Not `Screen`, the window's screens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScreenMode {
+    Pets,
+    Inbox,
+}
+
+impl ScreenMode {
+    pub const ALL: [ScreenMode; 2] = [Self::Pets, Self::Inbox];
+
+    /// The value the Pro holds: static text, so a line built from it is fixed text.
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Pets => "pets",
+            Self::Inbox => "inbox",
+        }
+    }
+
+    /// Its word in the menu.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Pets => "Pets",
+            Self::Inbox => "Inbox",
+        }
+    }
+
+    /// None for any text but the two codes, exactly.
+    fn from_code(code: &str) -> Option<ScreenMode> {
+        Self::ALL.into_iter().find(|mode| mode.code() == code)
+    }
 }
 
 /// The language the dial listens in, saved on the dial. The seven Desktop offers, in its order.
@@ -174,6 +215,7 @@ pub enum MenuAction {
     NotifyFull,
     NotifyYou,
     Voice(VoiceLang),
+    Screen(ScreenMode),
     Update,
     OpenHarness,
     About,
@@ -279,6 +321,7 @@ pub enum Effect {
     SetSound(bool),
     SetNotify(NotifyMode),
     SetVoice(VoiceLang),
+    SetScreen(ScreenMode),
     OpenUrl(String),
     OpenDesktop,
     RegisterLoginItem,
@@ -421,6 +464,7 @@ mod tests {
                 muted: None,
                 notify: None,
                 voice_lang: None,
+                screen: None,
             }
         );
         for line in [r#"{}"#, r#"{"error":"x"}"#, r#"{"attached":"yes"}"#] {
@@ -474,6 +518,39 @@ mod tests {
             r#"{"attached":true,"voiceLang":{}}"#,
         ] {
             assert_eq!(voice(line).unwrap(), None, "{line}");
+        }
+    }
+
+    #[test]
+    fn a_watch_line_with_screen_inbox_reads_inbox() {
+        let screen = |line: &str| serde_json::from_str::<DialStatus>(line).map(|status| status.screen);
+        assert_eq!(screen(r#"{"attached":true,"screen":"inbox"}"#).unwrap(), Some(Some(ScreenMode::Inbox)));
+        assert_eq!(screen(r#"{"attached":true,"screen":"pets"}"#).unwrap(), Some(Some(ScreenMode::Pets)));
+        assert_eq!(ScreenMode::ALL.map(ScreenMode::code), ["pets", "inbox"]);
+    }
+
+    #[test]
+    fn an_unknown_screen_reads_some_none() {
+        let screen = |line: &str| serde_json::from_str::<DialStatus>(line).map(|status| status.screen);
+        // A mode a newer Pro has: the submenu shows, none checked.
+        for code in ["clock", "Inbox", "inbox ", ""] {
+            let line = format!(r#"{{"attached":true,"screen":"{code}"}}"#);
+            assert_eq!(screen(&line).unwrap(), Some(None), "{line}");
+        }
+    }
+
+    #[test]
+    fn no_screen_key_reads_none() {
+        let screen = |line: &str| serde_json::from_str::<DialStatus>(line).map(|status| status.screen);
+        assert_eq!(screen(r#"{"attached":true}"#).unwrap(), None);
+        // A value of another type is no mode: the line is still a status.
+        for line in [
+            r#"{"attached":true,"screen":7}"#,
+            r#"{"attached":true,"screen":null}"#,
+            r#"{"attached":true,"screen":["inbox"]}"#,
+            r#"{"attached":true,"screen":{}}"#,
+        ] {
+            assert_eq!(screen(line).unwrap(), None, "{line}");
         }
     }
 

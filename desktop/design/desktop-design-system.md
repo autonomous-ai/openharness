@@ -863,6 +863,7 @@ theme: the app runs from macOS 13, older than WebKit's `color-mix()`.
   the check, a label that never changes. Sound is the first.
 - A choice among named options in the menu is one native submenu of check items,
   the one in force checked. Notifications is the first.
+- **Screen** (`Pets` or `Inbox`) is there only while a Harness Pro is attached.
 - A menu action that asks for more before it is done ends in `…`; one that acts at
   once has none.
 - The dial line names no firmware version: it reads `Updating device…`
@@ -898,6 +899,7 @@ The menu, top to bottom:
   Signed in
 ✓ Sound
   Notifications ▸
+  Screen ▸
   Voice language ▸
 ──────────
   Open Harness

@@ -24,7 +24,7 @@ applicable design system, including the [desktop Design System](../desktop/desig
 | Desktop, web, and mobile interfaces | **Harness** | Use descriptors such as “the Harness desktop app” or “Harness on your phone.” |
 | Compute hardware | **Autonomous Computer** | The physical computer. “Personal AI computer” can describe it. |
 | Optional companion controller | **Harness device** | The input and status device connected to the computer. |
-| Menu-bar app for the round dial | **Harness Device** | The small app in the menu bar that keeps the dial's line to Harness: its status, sign-in, Sound, Notifications and Voice language. It is named Harness Device everywhere a person sees it, since the desktop app is Harness; its code name is `device-app`. On Windows and Linux it sits in the tray. In its copy the hardware is the **device**; outside the app, as on the website, it is the **Harness device**. |
+| Menu-bar app for the round dial | **Harness Device** | The small app in the menu bar that keeps the dial's line to Harness: its status, sign-in, Sound, Notifications, Screen and Voice language. It is named Harness Device everywhere a person sees it, since the desktop app is Harness; its code name is `device-app`. On Windows and Linux it sits in the tray. In its copy the hardware is the **device**; outside the app, as on the website, it is the **Harness device**. |
 | Optional inference network | **Grid** | Routes model requests to the computers serving them. |
 | Open source project and repository | **OpenHarness** | Use for the source project and repository identity; the product interface says Harness. |
 
@@ -43,6 +43,8 @@ Owning Autonomous hardware is optional. Describe the round and square devices as
 form factors until model names are chosen; a concept image does not establish that
 a variant or integration has shipped. The square device's two modes are **Harness**
 and **Browser**. Technical documentation may still call the terminal interface a TUI.
+
+**Inbox** (Harness Pro mode): the Pro shows only the agents that need you, one page each; **Pets** is its other mode.
 
 ## Work and interface terms
 
