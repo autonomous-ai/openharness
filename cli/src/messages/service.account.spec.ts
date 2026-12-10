@@ -15,7 +15,7 @@ import { deliveryKey, PUMP_MS } from './mailbox.js'
 import { type Message, MessageError } from './model.js'
 import { RefusedError, type MessagesLine, type Rpc, type RpcTarget } from './rpc.js'
 import { RosterStore } from './rosterStore.js'
-import { HELD_LEFT_REASON, HELD_OUTSIDE_MS, MESSAGES_OFF_TEXT, startAgentMessages, TICK_MS, WHO_MS } from './service.js'
+import { HELD_LEFT_REASON, HELD_OUTSIDE_MS, MESSAGES_OFF_TEXT, SETTING_FRESH_MS, startAgentMessages, TICK_MS, WHO_MS } from './service.js'
 import { resign, shareIdOf } from './sharedTabsFixtures.js'
 
 /* Agent Messages across the whole account (docs/plans/2026-12-10-account-agent-messages-design.md, sections 3 and 7):
@@ -511,6 +511,20 @@ describe('harness show by an account name (`resolve`, the spec\'s section 5)', (
     setAgentSettingsForTest(root, { agentMessages: false })
     const t = setup()
     expect(await t.ask({ action: 'resolve', name: 'builder-buil' })).toEqual({ error: 'MESSAGES_OFF', detail: MESSAGES_OFF_TEXT })
+    expect(t.rpcCalls).toEqual([])
+  })
+
+  it('turned off while its computers are asked for names, it says Agent Messages are off', async () => {
+    // Off meanwhile, no harness is the account's: each would read as another account's.
+    let off = (): void => {}
+    const t = setup({ answer: (_machineId, payload) => { if (payload.action === 'who') off(); return undefined } })
+    off = () => { setAgentSettingsForTest(root, { agentMessages: false }); t.tick(SETTING_FRESH_MS) }
+    expect(await t.ask({ action: 'resolve', name: 'builder-buil' })).toEqual({ error: 'MESSAGES_OFF', detail: MESSAGES_OFF_TEXT })
+  })
+
+  it('refuses a request that names no harness', async () => {
+    const t = setup()
+    for (const name of [undefined, '', '  ', 7]) expect(await t.ask({ action: 'resolve', name })).toEqual({ error: 'USAGE', detail: 'Name the harness to show.' })
     expect(t.rpcCalls).toEqual([])
   })
 
