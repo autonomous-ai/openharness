@@ -199,21 +199,29 @@ export function engineName(engine: string): string {
   return ({ claude: 'Claude Code', pi: 'pi' } as Record<string, string>)[engine] ?? engineLabel(engine)
 }
 
+/** The tab a message came from, as its header names it for a recipient not in it: by its name when the person named
+ *  it, else as another tab (the plan's call 10), as `tabWords` speaks of tabs. */
+export interface FromTab { name: string; named: boolean }
+
 /**
  * The one line above a message: who sent it, so a teammate's words never pass as the person's. A message from another
  * account's harness in a shared tab names that account (`· Bob's account ·`) for a recipient of any other account
- * (`ownAccountId`): in a shared tab a teammate may be someone else's agent.
+ * (`ownAccountId`): in a shared tab a teammate may be someone else's agent. One from another tab of the account names
+ * that tab (`fromTab`, docs/plans/2026-12-10-account-agent-messages-design.md, section 3): its sender is no tabmate of
+ * the recipient, and the recipient's note does not list it.
  */
-export function header(message: Message, ownAccountId?: string): string {
+export function header(message: Message, ownAccountId?: string, fromTab?: FromTab): string {
   const from = message.from
   const account = from.account && from.accountId !== ownAccountId ? shown(from.account) : ''
-  return `[${message.id} from ${shown(from.name)}${account ? ` · ${account}'s account` : ''} · ${engineName(shown(from.engine))} · ${shown(from.machine)}${message.fyi ? ' · FYI' : ''}]`
+  const tabName = fromTab?.named ? shown(fromTab.name) : ''
+  const tab = fromTab ? (tabName ? ` · from tab "${tabName}"` : ' · from another tab') : ''
+  return `[${message.id} from ${shown(from.name)}${account ? ` · ${account}'s account` : ''} · ${engineName(shown(from.engine))} · ${shown(from.machine)}${tab}${message.fyi ? ' · FYI' : ''}]`
 }
 
 /** A message as its recipient reads it, ending with where its file is here (`filePath`) when it has one. */
-export function rendered(message: Message, ownAccountId?: string, filePath?: string): string {
+export function rendered(message: Message, ownAccountId?: string, filePath?: string, fromTab?: FromTab): string {
   const file = message.file && filePath ? `\n${fileLine(filePath, message.file.size)}` : ''
-  return `${header(message, ownAccountId)}\n${message.text}${file}`
+  return `${header(message, ownAccountId, fromTab)}\n${message.text}${file}`
 }
 
 /** How long the pane's line for a message is: its sender and the start of its first line. */

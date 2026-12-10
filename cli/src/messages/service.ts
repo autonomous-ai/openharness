@@ -49,7 +49,8 @@ import { primaryRuntime, sessionForPaneId, terminalRouteKey } from '../lib/termi
 import { accountTabsOf, type DirectoryTab, inAccount, MessageDirectory, type Member } from './directory.js'
 import { PaneInbox } from './inbox.js'
 import { Mailbox, type MailboxAgent } from './mailbox.js'
-import { CHUNK_BYTES, chunkCount, type DeliveryStatus, type FileHeader, fileLine, LIMITS, LONG_TEXT, longAdvice, type Message, MessageError, messageId, NOT_FROM_ASKER, note, parseFileHeader, parseMessage, type Recipient, rendered, shown, type TabNote, type Teammate } from './model.js'
+import { CHUNK_BYTES, chunkCount, type DeliveryStatus, type FileHeader, fileLine, type FromTab, LIMITS, LONG_TEXT, longAdvice, type Message, MessageError, messageId, NOT_FROM_ASKER, note, parseFileHeader, parseMessage, type Recipient, rendered, shown, type TabNote, type Teammate } from './model.js'
+import { type LogTab, logTabsFor } from './logTabs.js'
 import { FileSpool } from './fileSpool.js'
 import { type FileFrom, type FileMessage, type FileProgress, ReceivedFiles, receivedRoot } from './fileReceive.js'
 import { ByteBudget, FILE_FRAME_WINDOW_MS, FILE_FRAMES, FILE_IN_FLIGHT, FILE_REASONS, fileLog, FilePacer, unsupportedReason } from './files.js'
@@ -428,7 +429,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       // Hachi's wake, a line built by code (lib/hachiWake.ts).
       if (message.tabId === REPLIED_TAB || message.tabId === HACHI_TAB) return message.text
       const roster = rosterOf(delivery.agentId)
-      const text = rendered(message, account?.accountId, message.file && received.path(message.id, message.file))
+      const text = rendered(message, account?.accountId, message.file && received.path(message.id, message.file), fromTabOf(message, delivery.agentId))
       return roster && store.state.noted[delivery.agentId] !== roster.signature ? `${roster.text}\n\n${text}` : text
     },
     changed: (status, delivery) => localChanged(status, delivery),
@@ -461,6 +462,30 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     if (directory.shared(from, to, account)) return true
     const scope = directory.account()
     return account === undefined && inAccount(scope, from) && inAccount(scope, to)
+  }
+
+  /**
+   * The account's own tabs that list a harness, by id (logTabs.ts `tabsOf`): one of the account's, the tabs it is in;
+   * another account's, the tabs shared from here whose roster lists it. Without the last, a message from that harness
+   * in a tab shared from here was marked `from` that very tab in its log. Another account's tab is in nobody's (the
+   * plan's call 5): a message there is logged as before.
+   */
+  function ownTabIds(member: Member): string[] {
+    return (foreign(member) ? directory.tabsOf(member, member.accountId).filter((t) => t.id !== t.sharedTabId)
+      : accountTabsOf(directory.account(), member)).map((t) => t.id)
+  }
+
+  /** The tabs a message is logged under here (logTabs.ts `logTabsFor`): each end's that is on this computer, marked
+   *  where the other end is not in it. */
+  const logTabs = (message: Message): LogTab[] =>
+    logTabsFor({ from: message.from, to: message.to, here: (m) => m.machineId === self(), primary: message.tabId, tabsOf: ownTabIds })
+
+  /** The tab a message came from, for its header, when its recipient here is not in it (the spec's section 3), as this
+   *  computer's tabs say; none before they are read, when nothing says where the recipient is. */
+  function fromTabOf(message: Message, agentId: string): FromTab | undefined {
+    const read = directory.current()
+    if (!read || directory.tabsOf({ machineId: self(), agentId }).some((t) => t.id === message.tabId)) return undefined
+    return read.tabs.find((t) => t.id === message.tabId) ?? { name: '', named: false }
   }
 
   /**
@@ -518,6 +543,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   function tellWindows(id: string): void {
     const entry = store.entry(id)
     if (!entry) return
+    const tabIds = store.tabsOf(entry)
     core.clients.windows({ type: 'messages_changed', payload: {
       tabId: entry.message.tabId, messageId: id, at: entry.message.at,
       from: { machineId: entry.message.from.machineId, agentId: entry.message.from.agentId },
@@ -527,6 +553,9 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       }),
       // A key command's keys: Desktop marks the pane they went into `⌨ <leader>` (agent_messages.dart `_markKeys`).
       ...(entry.message.keys ? { keys: entry.message.keys } : {}),
+      // Every tab the entry is under here, where that is not its message's tab alone (the plan's call 1): Desktop counts
+      // its traffic in each, so each of those tabs' open logs reads again.
+      ...(tabIds.length === 1 && tabIds[0] === entry.message.tabId ? {} : { tabIds }),
     } })
   }
 
@@ -1203,7 +1232,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     sent.set(session.agentId, [...times, now()])
     for (const sharedTabId of tabs) tabSent.take(sharedTabId, LIMITS.perTab, LIMITS.window, now())
     if (file) fileBudget.take(budget, fileCost(file.size), LIMITS.fileBudget, LIMITS.window, now())
-    store.record(message)
+    store.record(message, logTabs(message))
     for (const r of recipients) store.status({ messageId: id, machineId: r.machineId, agentId: r.agentId, state: 'queued', at: now() })
     for (const r of here) {
       if (full) store.status({ messageId: id, machineId: r.machineId, agentId: r.agentId, state: 'failed', code: 'RECEIVED_FULL', reason: FILE_REASONS.RECEIVED_FULL, at: now() })
@@ -1983,7 +2012,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       throw new MessageError('MAILBOX_FULL', 'Too many messages are waiting on that machine. It is handed over again later.')
     }
     const known = store.entry(message.id)
-    if (!known) store.record(message)
+    if (!known) store.record(message, logTabs(message))
     const statuses: DeliveryStatus[] = []
     for (const r of message.to.filter((r) => r.machineId === self())) {
       if (!known && !store.state.local.some((d) => d.messageId === message.id && d.agentId === r.agentId)) {
@@ -2191,11 +2220,13 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   }
 
   function history(payload: Record<string, unknown>): Record<string, unknown> {
-    const tabId = typeof payload.tabId === 'string' ? payload.tabId : null
+    const tabId = typeof payload.tabId === 'string' && payload.tabId ? payload.tabId : null
     const limit = typeof payload.limit === 'number' && payload.limit > 0 ? Math.min(payload.limit, LIMITS.history) : 200
-    const entries = store.state.history.filter((e) => !tabId || e.message.tabId === tabId)
-    // A key command's entry has no words: its keys are what the log shows (agent_messages.dart reads `keys` for its line).
-    return { messages: entries.slice(-limit).map(({ message: { text, ...rest }, statuses }) => ({ ...rest, ...(rest.keys ? {} : { text }), statuses })) }
+    // An entry once in each tab it is under here (store.ts `rows`), each row's `tabId` that tab, and `otherTabs` the
+    // other end's where that end is not in it (the plan's call 1). A key command's entry has no words: its keys are what
+    // the log shows (agent_messages.dart reads `keys` for its line).
+    return { messages: store.rows(tabId).slice(-limit).map(({ entry: { message: { text, ...rest }, statuses }, tabId: under, other }) =>
+      ({ ...rest, tabId: under, ...(rest.keys ? {} : { text }), statuses, ...(other ? { otherTabs: other } : {}) })) }
   }
 
   /**
