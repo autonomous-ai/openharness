@@ -186,8 +186,7 @@ if [ -n "$PLAN_TEST" ]; then VER="$PLAN_TEST"; BIN="$PLAN_BIN"; PREV=""; release
 # so an Apple Silicon Mac gets the arm64 build and needs no Rosetta. Resolved before the manifest read and the build. A
 # plain ESPTOOL some shell exports is never read.
 ESPTOOL="$(bash "$(dirname "$0")/../../../../website/src/app/flash-circle.sh/flash-circle.sh" --esptool-path)" || {
-    echo "error: no esptool for this Mac ($(uname -s)-$(uname -m)): Harness's flasher could not install its pinned" \
-         "esptool (the reason is above). Connect to the network once and re-run." >&2
+    echo "error: no esptool for this Mac ($(uname -s)-$(uname -m))" >&2   # the flasher's reason is the line above
     exit 1
 }
 

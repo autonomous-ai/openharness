@@ -36,8 +36,7 @@ done
 # it runs without Rosetta. Resolved with the other things this script needs, before it looks at the boards and stops the
 # daemon, so a failed install leaves the daemon running and the port untouched.
 ESPTOOL=$(bash ../../../website/src/app/flash-circle.sh/flash-circle.sh --esptool-path) || {
-    echo "error: no esptool for this Mac ($(uname -s)-$(uname -m)): Harness's flasher could not install its pinned" \
-         "esptool (the reason is above). Connect to the network once and re-run." >&2
+    echo "error: no esptool for this Mac ($(uname -s)-$(uname -m))" >&2   # the flasher's reason is the line above
     exit 1
 }
 

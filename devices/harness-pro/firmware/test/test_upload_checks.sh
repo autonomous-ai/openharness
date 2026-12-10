@@ -45,6 +45,7 @@ echo "Minimal chip revision: ${FAKE_REV:-v3.0, (legacy min_rev = 3)}"
 SH
 printf '#!/bin/sh\ncase "$*" in -s) echo Darwin ;; -m) echo arm64 ;; *) exec /usr/bin/uname "$@" ;; esac\n' > "$T/bin/uname"
 chmod +x "$ESPTOOL_DIR/esptool" "$T/bin/uname"
+unset ESPTOOL_VERSION   # a maintainer's shell may export it
 export HARNESS_FLASHER_CACHE="$T/cache" FLASHER_BASE=http://127.0.0.1:9 ESPTOOL_RELEASE_BASE=http://127.0.0.1:9
 
 # Fake python3s for the build's font bake (#5114): each answers the script's probe (-c) as a real python3 does, with
@@ -123,7 +124,7 @@ ESPTOOL="$T/bin/stub" expect "ESPTOOL from the environment is not used" 0 "ok: $
 # second way (python3 -m esptool).
 mkdir "$T/real-curl"; ln -s "$REAL_CURL" "$T/real-curl/curl"
 HARNESS_FLASHER_CACHE="$T/empty" PATH="$T/real-curl:$PATH" expect "no esptool: refused with the reason" 1 \
-    "error: no esptool for this Mac (Darwin-arm64):" --check-only "$T/pro.bin"
+    "error: no esptool for this Mac (Darwin-arm64)" --check-only "$T/pro.bin"
 
 # 6. The merge sets only the board's key (--merge-test merges and verifies).
 echo '{"commander":{"version":"1.0.0"},"flasher":{"version":"2.0.0"},"harness-pro":{"version":"0.1.25"}}' > "$T/ok.json"

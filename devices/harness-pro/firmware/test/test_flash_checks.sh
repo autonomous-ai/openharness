@@ -9,7 +9,8 @@ cd "$(dirname "$0")/.." || exit 1
 S=scripts/flash.sh
 FLASHER=../../../website/src/app/flash-circle.sh/flash-circle.sh
 fail=0
-T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
+# Physical (cd -P): the flasher prints its esptool's path with symlinks resolved, and macOS's temp folder is one.
+T="$(cd -P "$(mktemp -d)" && pwd)"; trap 'rm -rf "$T"' EXIT
 
 mkdir -p "$T/bin" "$T/home" "$T/build/bootloader" "$T/build/partition_table"
 for f in bootloader/bootloader.bin partition_table/partition-table.bin ota_data_initial.bin harness_pro.bin; do
@@ -32,6 +33,7 @@ done
 printf '#!/bin/sh\necho "$*" >> "%s/exported.log"\n' "$T" > "$T/bin/exported-esptool"
 mkdir "$T/empty"
 chmod +x "$T/bin/ioreg" "$T/bin/harness" "$T/bin/uname" "$T/bin/exported-esptool"
+unset ESPTOOL_VERSION GCS_BUCKET GCS_PUBLIC_BASE_URL FLASHER_BASE   # a maintainer's shell may export them
 export PATH="$T/bin:$PATH" HOME="$T/home" FLASH_PORT=/dev/cu.usbmodem31101 FAKE_OS=Darwin FAKE_ARCH=arm64 \
     HARNESS_FLASHER_CACHE="$T/cache" FLASHER_BASE=http://127.0.0.1:9 ESPTOOL_RELEASE_BASE=http://127.0.0.1:9
 
@@ -129,10 +131,12 @@ for list in garbled crash; do
     else flunk "$list list: exit 1 naming no board, no harness stop" "rc=$rc: $out"; fi
 done
 
-# 5. No esptool for this Mac (an empty cache, no network): exit 1 with the reason, before the daemon is stopped or the
-# flasher flag set.
+# 5. No esptool for this Mac (an empty cache, no network): exit 1 with the flasher's reason and then what failed, with no
+# second guess at the cause, before the daemon is stopped or the flasher flag set.
 HARNESS_FLASHER_CACHE="$T/empty" flash "$USB/pro_alone.plist"
-if [ "$rc" -eq 1 ] && printf '%s' "$out" | grep -qF "error: no esptool for this Mac (Darwin-arm64):" \
+if [ "$rc" -eq 1 ] && printf '%s' "$out" | grep -qxF "error: no esptool for this Mac (Darwin-arm64)" \
+    && printf '%s' "$out" | grep -qF "error: no esptool for this machine (esptool-v5.3.1-macos-arm64)" \
+    && [ "$(printf '%s' "$out" | grep -c "error:")" -eq 2 ] \
     && [ ! -e "$T/harness.log" ] && [ ! -e "$T/esptool.log" ] && [ ! -e "$HOME/.harness/flasher/flashing" ]
 then pass "no esptool: exit 1 with the reason, no harness stop"
 else flunk "no esptool: exit 1 with the reason, no harness stop" \

@@ -87,6 +87,8 @@ while [ $# -gt 0 ]; do
 done
 [ -z "$WANT_VERSION" ] || [[ "$WANT_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "--version must look like X.Y.Z"
 
+# Every curl here starts with -q (curl honours it only first): the user's ~/.curlrc is not read, as one
+# that says `include` or `output` would corrupt the download or the manifest (#5109).
 command -v curl >/dev/null 2>&1 || die "curl is required"
 command -v tar  >/dev/null 2>&1 || die "tar is required"
 mkdir -p "$CACHE_DIR"
@@ -164,7 +166,7 @@ esptool_pinned_sha() {
 esptool_install_from() {  # <url> <want-sha> <asset> <dir>
   local url="$1" want="$2" asset="$3" dir="$4" tgz got found
   tgz="$CACHE_DIR/$asset"
-  curl -fsL --retry 2 -o "$tgz" "$url" || { rm -f "$tgz"; return 1; }
+  curl -q -fsL --retry 2 -o "$tgz" "$url" || { rm -f "$tgz"; return 1; }
   if [ -n "$want" ]; then
     got="$(sha256_of "$tgz")"
     if [ "$got" != "$want" ]; then
@@ -174,7 +176,9 @@ esptool_install_from() {  # <url> <want-sha> <asset> <dir>
     fi
   fi
   mkdir -p "$dir"
-  tar -xzf "$tgz" -C "$dir" || { rm -f "$tgz"; return 1; }
+  # A failed unpack takes the folder with it: a truncated esptool keeps its exec bit, and the cache
+  # lookup would run it next time.
+  tar -xzf "$tgz" -C "$dir" || { rm -f "$tgz"; rm -rf "$dir"; return 1; }
   rm -f "$tgz"
   # A browser download tags files with com.apple.quarantine and Gatekeeper then refuses to run the
   # binary with a message operations cannot act on. curl does not set it; strip it anyway.
@@ -205,7 +209,7 @@ pinned_esptool() {  # <asset>
   #    falls back to the mirror's own .sha256.
   mirror_url="${FLASHER_BASE%/}/esptool/${ESPTOOL_VERSION}/${asset}"
   mirror_sha="$pinned"
-  [ -n "$mirror_sha" ] || mirror_sha="$(curl -fsL --retry 1 "${mirror_url}.sha256" 2>/dev/null | awk '{print $1}' || true)"
+  [ -n "$mirror_sha" ] || mirror_sha="$(curl -q -fsL --retry 1 "${mirror_url}.sha256" 2>/dev/null | awk '{print $1}' || true)"
   if [ -n "$mirror_sha" ] && esptool_install_from "$mirror_url" "$mirror_sha" "$asset" "$dir"; then
     say "   installed from the mirror ✓"; return 0
   fi
@@ -260,10 +264,10 @@ if [ "$ESPTOOL_PATH" -eq 1 ]; then
   asset="$(esptool_asset)"
   [ -n "$(esptool_pinned_sha "$asset")" ] || die "esptool $ESPTOOL_VERSION has no pinned sha256 in this flasher
   (${asset%.tar.gz}): the Harness Pro takes only a pinned esptool. Unset ESPTOOL_VERSION and re-run."
-  pinned_esptool "$asset" || die "no esptool for this machine (${asset%.tar.gz}): neither the mirror
-  ($FLASHER_BASE) nor the esptool release could be reached. Connect to the network once and re-run:
-  it is installed into $CACHE_DIR, checked against its sha256."
-  printf '%s/%s\n' "$(cd "$(dirname "$ESPTOOL")" && pwd)" "$(basename "$ESPTOOL")" >&3
+  pinned_esptool "$asset" || die "no esptool for this machine (${asset%.tar.gz}): none from the mirror
+  ($FLASHER_BASE) or the esptool release matched its pinned sha256 (a mismatch is named above;
+  otherwise neither download came through). It installs into $CACHE_DIR on a run that gets one."
+  printf '%s/%s\n' "$(cd -P "$(dirname "$ESPTOOL")" >/dev/null && pwd)" "$(basename "$ESPTOOL")" >&3
   exit 0
 fi
 
@@ -382,7 +386,7 @@ pick_port() {
 FW_VER=""; FW_URL=""; FW_SHA=""; FW_SIZE=""; FW_FILE=""
 resolve_release() {
   local meta; meta="$(mktemp)"
-  curl -fsSL --retry 2 "${GCS_PUBLIC_BASE_URL%/}/${METADATA_PATH#/}" -o "$meta" \
+  curl -q -fsSL --retry 2 "${GCS_PUBLIC_BASE_URL%/}/${METADATA_PATH#/}" -o "$meta" \
     || die "cannot read the release manifest (network? bucket?)"
   if [ -n "$WANT_VERSION" ]; then
     FW_VER="$WANT_VERSION"
@@ -410,7 +414,7 @@ fetch_firmware() {
     say ">> cached: $FW_FILE"
   else
     say ">> downloading…"
-    curl -fL --retry 2 --progress-bar -o "$FW_FILE.part" "$FW_URL" || { rm -f "$FW_FILE.part"; die "download failed"; }
+    curl -q -fL --retry 2 --progress-bar -o "$FW_FILE.part" "$FW_URL" || { rm -f "$FW_FILE.part"; die "download failed"; }
     mv -f "$FW_FILE.part" "$FW_FILE"
   fi
   if [ -n "$FW_SHA" ]; then
