@@ -25,11 +25,25 @@ const key = (m: Member): string => `${m.machineId}/${m.agentId}`
  *  and would clear the terminal it is shown in (review of B1). */
 export const idStart = (id: string): string => cleanName(id).slice(0, 8) || '?'
 
-/** `base` cut so `<base>-<id>` fits `NAME_MAX` with the whole id, the most a collision can add, so the id is never cut
- *  and names stay unique; never between the two halves of a character. */
-const fit = (base: string, id: string): string => {
-  const cut = base.slice(0, Math.max(0, NAME_MAX - 1 - id.length))
-  return /[\uD800-\uDBFF]$/u.test(cut) && cut.length < base.length ? cut.slice(0, -1) : cut
+/** The most of its id a name carries: a UUID's length, as Harness gives its harnesses ids, so any two of those are told
+ *  apart. Ids alike past that, which only another account's roster can make (up to 160 characters), read as one name,
+ *  refused as ambiguous: a name never runs past `NAME_MAX`, and room for a whole id never takes a label's (`fit`). */
+const ID_MAX = 36
+/** The most of an account's label a name carries (`<label>/`): an address's local part at its longest. */
+const LABEL_MAX = 64
+
+/** `text` cut to `max`, never between the two halves of a character. */
+const cutTo = (text: string, max: number): string => {
+  const cut = text.slice(0, Math.max(0, max))
+  return /[\uD800-\uDBFF]$/u.test(cut) && cut.length < text.length ? cut.slice(0, -1) : cut
+}
+
+/** `<label>/<name>` (`<name>` alone for one of the account's own), cut so that with `-<id>` it fits `NAME_MAX` with as
+ *  much of the id as a collision can add (`ID_MAX`), so names stay unique. Only the name is cut: the label, at most
+ *  LABEL_MAX, always stays, and another account's harness never reads as one of the account's own. */
+const fit = (name: string, id: string, label?: string): string => {
+  const prefix = label === undefined ? '' : `${cutTo(label, LABEL_MAX)}/`
+  return prefix + cutTo(name, NAME_MAX - 1 - Math.min(id.length, ID_MAX) - prefix.length)
 }
 
 /** How many characters two strings share from their start. */
@@ -48,20 +62,20 @@ function idLengths<G extends { id: string }>(group: readonly G[]): Map<G, number
   const lengths = new Map<G, number>()
   order.forEach((at, i) => {
     const shared = Math.max(i > 0 ? common(ids[at], ids[order[i - 1]]) : 0, i + 1 < order.length ? common(ids[at], ids[order[i + 1]]) : 0)
-    lengths.set(group[at], Math.max(NAME_ID_CHARS, Math.min(ids[at].length, shared + 1)))
+    lengths.set(group[at], Math.max(NAME_ID_CHARS, Math.min(ids[at].length, shared + 1, ID_MAX)))
   })
   return lengths
 }
 
 /**
  * Each entry's name, `<name>-<id4>` (another account's `<account>/<name>-<id4>`), by `${machineId}/${agentId}`, its
- * `<name>` (with `<account>/`) cut to fit `NAME_MAX`. A name is told apart by its id alone, so one name reads the same
- * in every command, list and error: two harnesses whose names read the same in any case and whose ids share their first
- * 4 characters both get more (`idLengths`). An entry with `account` is another account's whatever that label is, `?/`
- * where nothing is left of it: unprefixed, it would read as one of the account's own. One of the account's own is told
- * apart from the account's others alone, so another account's harness never lengthens its name, whatever that harness
- * is called or its id; another account's is told apart from every harness of its name, the account's own included, so
- * it carries more of its id rather than read as one of them.
+ * `<name>` cut to fit `NAME_MAX` (`fit`), never its `<account>/`. A name is told apart by its id alone, so one name
+ * reads the same in every command, list and error: two harnesses whose names read the same in any case and whose ids
+ * share their first 4 characters both get more (`idLengths`). An entry with `account` is another account's whatever
+ * that label is, `?/` where nothing is left of it: unprefixed, it would read as one of the account's own. One of the
+ * account's own is told apart from the account's others alone, so another account's harness never lengthens its name,
+ * whatever that harness is called or its id; another account's is told apart from every harness of its name, the
+ * account's own included, so it carries more of its id rather than read as one of them.
  */
 export function nameAll(entries: readonly NameEntry[]): Map<string, string> {
   const groups = new Map<string, Array<{ member: Member; base: string; id: string; theirs: boolean }>>()
@@ -70,7 +84,7 @@ export function nameAll(entries: readonly NameEntry[]): Map<string, string> {
     const id = plainName(e.member.agentId) || '?'
     const theirs = e.account !== undefined
     // Cut before grouping: two long titles that differ only past the cut then share a group and differ by their ids.
-    const base = fit(theirs ? `${plainName(e.account!) || '?'}/${name}` : name, id)
+    const base = fit(name, id, theirs ? plainName(e.account!) || '?' : undefined)
     const group = groups.get(base.toLowerCase()) ?? []
     group.push({ member: e.member, base, id, theirs })
     groups.set(base.toLowerCase(), group)
