@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { browserHelp, START_STOP_USAGE } from './browserArgs.js'
+import { browserHelp, START_USAGE } from './browserArgs.js'
 import { OUTPUT_CAP_CHARS } from './browserOutput.js'
 import { browserCommand } from './browser.js'
 import { AgentClientError, type Where } from './daemon.js'
@@ -57,24 +57,38 @@ async function run(argv: string[], options: {
 }
 
 describe('harness browser', () => {
-  it('--help prints every command and opens no daemon', async () => {
-    for (const argv of [['--help'], ['-h'], []]) {
-      const r = await run(argv)
-      expect(r.code).toBe(0)
-      expect(r.out).toBe(`${browserHelp()}\n`)
-      expect(r.err).toBe('')
-      expect(r.open).not.toHaveBeenCalled()
+  it('--help prints this platform\'s help and opens no daemon', async () => {
+    for (const platform of ['darwin', 'linux'] as const) {
+      for (const argv of [['--help'], ['-h'], []]) {
+        const r = await run(argv, { platform })
+        expect(r.code).toBe(0)
+        expect(r.out).toBe(`${browserHelp(platform)}\n`)
+        expect(r.err).toBe('')
+        expect(r.open).not.toHaveBeenCalled()
+      }
     }
+    expect(browserHelp('darwin')).not.toBe(browserHelp('linux'))
   })
 
-  it('start and stop exit 2 with the line that names the person', async () => {
-    for (const verb of ['start', 'stop']) {
-      const r = await run([verb])
-      expect(r.code).toBe(2)
-      expect(r.err).toBe(`${START_STOP_USAGE}\n`)
-      expect(r.out).toBe('')
-      expect(r.open).not.toHaveBeenCalled()
-    }
+  it('start exits 2 with its usage and opens no daemon', async () => {
+    const r = await run(['start'])
+    expect(r.code).toBe(2)
+    expect(r.err).toBe(`${START_USAGE}\n`)
+    expect(r.out).toBe('')
+    expect(r.open).not.toHaveBeenCalled()
+  })
+
+  it('stop asks the daemon and prints Browser stopped.', async () => {
+    const r = await run(['stop'], { answer: { ok: true } })
+    expect(r.code).toBe(0)
+    expect(r.out).toBe('Browser stopped.\n')
+    expect(r.err).toBe('')
+    expect(r.requests).toEqual([{
+      type: 'agent_browser_run',
+      payload: { pane: '%7', ancestors: [300, 200, 100], command: 'stop', args: {} },
+      timeoutMs: 35_000,
+    }])
+    expect(r.close).toHaveBeenCalled()
   })
 
   it('a wrong command exits 2 with its usage', async () => {
