@@ -56,16 +56,20 @@ describe('the managed Node', () => {
     expect(installedNodePath()).toBeNull()
   })
 
-  // Contained by real path, on both sides: a link inside the runtime folder that leads out of it is not the install's
-  // (a junction on Windows, which needs no privilege), and a runtime folder reached through a link still holds its own.
-  it('is judged by its real path', () => {
+  // The install's, for an allow rule, by real path on both sides: a link inside the runtime folder that leads out of it is
+  // not (a junction on Windows, which needs no privilege), and a runtime folder reached through a link, as current-node
+  // spells it, still holds its own. What runs is what current-node names, as the daemon, its service and its hooks
+  // have run a Node reached through such a link (e2e/cli.e2e.ts).
+  it('is judged by its real path for an allow rule, and run as current-node names it', () => {
     const at = runtime((at) => join(at, 'link', 'bin', 'node'), (at) => join(dirname(at), 'outside', 'bin', 'node'))
     symlinkSync(join(dirname(at), 'outside'), join(at, 'link'), 'junction')
     expect(installedNodePath()).toBeNull()
-    expect(managedNodePath()).toBe(process.execPath)
+    expect(managedNodePath()).toBe(join(at, 'link', 'bin', 'node'))
     rmSync(root, { recursive: true, force: true })
-    const real = runtime(node, node)
-    symlinkSync(real, env.ADAPTER_RUNTIME_DIR = join(root, 'runtime-link'), 'junction')
-    expect(installedNodePath()).toBe(node(real))
+    const linked = (at: string) => join(dirname(at), 'runtime-link')
+    const real = runtime((at) => node(linked(at)), node)
+    symlinkSync(real, env.ADAPTER_RUNTIME_DIR = linked(real), 'junction')
+    expect(installedNodePath()).toBe(node(linked(real)))
+    expect(managedNodePath()).toBe(node(linked(real)))
   })
 })
