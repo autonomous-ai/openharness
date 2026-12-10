@@ -760,11 +760,13 @@ export function engineLaunchEnv(
 
 /**
  * Job control, before the install and the engine: a pane's interactive shell has it already, the
- * hand-off's non-interactive one (`throughPosixShell`) gets it here (`STOP_PROOF_FUNCTIONS`), and
- * without a terminal (the specs) a shell goes on without it. zsh is asked by its own option: a
- * `set -m` that fails ends a zsh script, `|| :` or not.
+ * hand-off's non-interactive one (`throughPosixShell`) gets it here (`STOP_PROOF_FUNCTIONS`). Only
+ * with a terminal on stdin: without one job control does nothing for the script, yet bash takes
+ * `set -m` and puts every command in a group of its own through a parent/child setpgid pair, whose
+ * race printed `child setpgid (…): Operation not permitted` (#5113). zsh is asked by its own option:
+ * a `set -m` that fails ends a zsh script, `|| :` or not.
  */
-const JOB_CONTROL = 'if [ -n "${ZSH_VERSION:-}" ]; then setopt monitor 2>/dev/null || :; else set -m 2>/dev/null || :; fi\n'
+const JOB_CONTROL = 'if [ -t 0 ]; then if [ -n "${ZSH_VERSION:-}" ]; then setopt monitor 2>/dev/null || :; else set -m 2>/dev/null || :; fi; fi\n'
 
 /**
  * An engine that dies of SIGINT or SIGQUIT must not take the script with it. zsh, seeing its

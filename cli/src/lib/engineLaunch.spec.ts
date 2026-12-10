@@ -113,9 +113,9 @@ const FALLBACK = (engine: AgentEngine, shell: string) => engineFallbackPrelude(e
 const NO_TMUX = null
 /** The screen Harness runs Codex on (facets/launch.ts `ScreenContract`), ahead of the launch's extra arguments. */
 const CODEX_SCREEN = ['-c', 'tui.fullscreen_transcript=false']
-/** How a plain launch ends: job control on, the binary its command names run at the script's top
- *  level, where a stop is resumed, then the exit handling (`engineRunScript`). */
-const RUN = 'if [ -n "${ZSH_VERSION:-}" ]; then setopt monitor 2>/dev/null || :; else set -m 2>/dev/null || :; fi\n'
+/** How a plain launch ends: job control on when stdin is a terminal, the binary its command names run
+ *  at the script's top level, where a stop is resumed, then the exit handling (`engineRunScript`). */
+const RUN = 'if [ -t 0 ]; then if [ -n "${ZSH_VERSION:-}" ]; then setopt monitor 2>/dev/null || :; else set -m 2>/dev/null || :; fi; fi\n'
   + 'trap : INT QUIT\n'
   + 'harness_engine_bin=$1\nshift\nharness_status=0\n"$harness_engine_bin" "$@" || harness_status=$?\nharness_resume\nharness_after'
 /** The engine's own run, in every launch. */
@@ -179,6 +179,16 @@ describe('buildEngineLaunchArgv', () => {
     const run = execFileSync('/bin/sh', ['-c', argv[4], 'harness-engine', '/', '/bin/sh', '-c', 'printf "%s|" "$PWD" "$@"', 'engine', 'a b'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
     expect(run).toBe('/|a b|')
     expect(existsSync(file)).toBe(false)
+  })
+
+  // #5113: with job control on, bash gave the engine a process group of its own through a parent/child setpgid
+  // pair, which now and then failed with EPERM on stderr. With no terminal job control does nothing for the script.
+  it.each(['/bin/sh', '/bin/bash', '/bin/zsh'].filter(shell => existsSync(shell)))('runs the engine in %s\'s own process group when there is no terminal', (shell) => {
+    const script = launchScriptOf(buildEngineLaunchArgv('claude', {}, shell, undefined, undefined, NO_TMUX))
+    const probe = 'ps -o pgid= -p $$; ps -o pgid= -p $PPID'
+    const out = execFileSync(shell, ['-c', script, 'harness-engine', '/bin/sh', '-c', probe], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+    const [engine, launch] = out.trim().split('\n').map(line => line.trim())
+    expect(engine).toBe(launch)
   })
 
   it('runs Codex under dash, where there is one, when no login shell resolves', () => {
