@@ -856,7 +856,9 @@ class _BrowserPanelState extends State<BrowserPanel> {
               onCopy: () => unawaited(_copy(command)),
             ),
           ],
-          if (commands.isNotEmpty)
+          // An agent can't give sudo a password, so a fix that needs one is the person's alone.
+          if (commands.isNotEmpty &&
+              !commands.any((command) => command.startsWith('sudo ')))
             Text('or ask the agent to do it', style: DesktopChrome.metadata()),
           if (action case (final label, final onPressed))
             FilledButton(

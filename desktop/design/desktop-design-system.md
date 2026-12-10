@@ -401,7 +401,8 @@ is never in the saved layout or the desk.
   from podman.io.` with the same two commands and Retry; `Podman isn't
   answering` with `podman info` and Retry. On both,
   `Too many browsers on Ken Mac. Stop one, then retry.` alone with Retry. A
-  line with no command has no `or ask the agent to do it`. A computer with an
+  line with no command has no `or ask the agent to do it`, nor does one whose
+  command needs an admin password (`sudo`), which an agent can't give. A computer with an
   older Harness, which does not say which it is, gets the failed states'
   words alone (`Podman is not running` and Retry, `Browser isn't set up` and
   Install on that computer, `Set up Browser on Mac Studio first` alone from
