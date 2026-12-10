@@ -1,0 +1,327 @@
+import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:harness/measurement/terminal_measure.dart';
+
+// #5138: where the typing lag of a 9-pane tab is read. The rig reads the same
+// lines, so the golden file is shared with its Python parser.
+
+/// The wall clock runs this far ahead of the monotonic one.
+const _wall = 1000000000;
+
+ui.FrameTiming _frame(int number, {required int rasterWall}) => ui.FrameTiming(
+  vsyncStart: 0,
+  buildStart: 0,
+  buildFinish: 0,
+  rasterStart: 0,
+  rasterFinish: 0,
+  rasterFinishWallTime: rasterWall,
+  frameNumber: number,
+);
+
+Map<String, int> _fields(String line) => {
+  for (final pair in line.split(' ').skip(1))
+    pair.split('=').first: int.parse(pair.split('=').last),
+};
+
+class _Rig {
+  _Rig({void Function(void Function(int frameNumber) built)? afterNextFrame}) {
+    measure = TerminalMeasure(
+      sink: lines.add,
+      monotonicMicros: () => now,
+      wallMicros: () => now + _wall,
+      afterNextFrame: afterNextFrame ?? ((built) => built(nextFrame)),
+      attach: (_) => attached++,
+    );
+  }
+
+  int now = 0;
+  int nextFrame = 1;
+  int attached = 0;
+  final lines = <String>[];
+  late final TerminalMeasure measure;
+
+  void at(int micros, void Function() action) {
+    now = micros;
+    action();
+  }
+
+  void raster(int frame, int monotonic) =>
+      measure.frameTimings([_frame(frame, rasterWall: monotonic + _wall)]);
+
+  /// One key echoed from [start]: sent 100 µs later, answered at 1.1 ms,
+  /// written at 1.2 ms, its frame rastered at 3 ms.
+  void echo(TypingProbe probe, int start) {
+    at(start, probe.key);
+    at(start + 100, () => probe.framed()!.sent());
+    at(start + 1100, probe.received);
+    nextFrame++;
+    at(start + 1200, probe.written);
+    at(start + 3000, () => raster(nextFrame, start + 3000));
+  }
+}
+
+void main() {
+  late _Rig rig;
+
+  setUp(() => rig = _Rig());
+
+  test('two echoed keys and one unanswered give the golden typing line', () {
+    final probe = rig.measure.typing();
+    rig.at(0, probe.key);
+    rig.at(1000, () => probe.framed()!.sent());
+    rig.at(5000, probe.received);
+    rig.nextFrame = 7;
+    rig.at(5500, probe.written);
+    rig.at(12000, () => rig.raster(7, 12000));
+
+    rig.at(20000, probe.key);
+    rig.at(20200, () => probe.framed()!.sent());
+    rig.at(30200, probe.received);
+    rig.nextFrame = 8;
+    rig.at(30400, probe.written);
+    rig.at(40000, () => rig.raster(8, 40000));
+
+    rig.at(50000, probe.key);
+    rig.at(50100, () => probe.framed()!.sent());
+    rig.at(1100000, rig.measure.flush);
+
+    const golden =
+        'typing keys=2 unmatched=1 '
+        'send_p50_us=200 send_p95_us=1000 send_max_us=1000 '
+        'echo_p50_us=4000 echo_p95_us=10000 echo_max_us=10000 '
+        'write_p50_us=200 write_p95_us=500 write_max_us=500 '
+        'raster_p50_us=6500 raster_p95_us=9600 raster_max_us=9600 '
+        'total_p50_us=12000 total_p95_us=20000 total_max_us=20000';
+    expect(rig.lines, [golden]);
+    final shared = File(
+      'tool/native_benchmark/fixtures/terminal_measure_lines.txt',
+    ).readAsLinesSync();
+    expect(shared.first, golden);
+  });
+
+  test('an output frame answers every frame sent before it, not one sent '
+      'after', () {
+    final probe = rig.measure.typing();
+    rig.at(0, probe.key);
+    rig.at(100, () => probe.framed()!.sent());
+    rig.at(200, probe.key);
+    rig.at(300, () => probe.framed()!.sent());
+    rig.at(400, probe.key);
+    final afterOutput = probe.framed()!;
+    rig.at(1000, probe.received);
+    rig.at(1000, probe.written);
+    rig.at(1200, afterOutput.sent);
+    rig.at(1600, probe.received);
+    rig.nextFrame = 2;
+    rig.at(1700, probe.written);
+    rig.at(1800, () => rig.raster(1, 1500));
+    rig.at(2000, () => rig.raster(2, 2000));
+    rig.at(2100, rig.measure.flush);
+
+    final line = _fields(rig.lines.single);
+    expect(line['keys'], 3);
+    expect(line['unmatched'], 0);
+    // Echo 900 and 700 for the two sent before the first output, 400 for the
+    // one sent after it.
+    expect(line['echo_p50_us'], 700);
+    expect(line['echo_max_us'], 900);
+    expect(line['send_max_us'], 800);
+  });
+
+  test('keys coalesced in one frame share echo, write and raster', () {
+    final probe = rig.measure.typing();
+    rig.at(0, probe.key);
+    rig.at(100, probe.key);
+    rig.at(200, () => probe.framed()!.sent());
+    rig.at(1200, probe.received);
+    rig.at(1500, probe.written);
+    rig.at(3500, () => rig.raster(1, 3500));
+    rig.at(3600, rig.measure.flush);
+
+    final line = _fields(rig.lines.single);
+    expect(line['keys'], 2);
+    expect(line['send_p50_us'], 100);
+    expect(line['send_max_us'], 200);
+    for (final (stage, micros) in [
+      ('echo', 1000),
+      ('write', 300),
+      ('raster', 2000),
+    ]) {
+      expect(line['${stage}_p50_us'], micros, reason: stage);
+      expect(line['${stage}_max_us'], micros, reason: stage);
+    }
+    expect(line['total_p50_us'], 3400);
+    expect(line['total_max_us'], 3500);
+  });
+
+  test('a key unanswered after one second is unmatched at the next call', () {
+    final probe = rig.measure.typing();
+    rig.at(0, probe.key);
+    rig.at(10, () => probe.framed()!.sent());
+    // The next key, a second on: the first gives up here, so the output that
+    // follows answers only the second.
+    rig.at(1000000, probe.key);
+    rig.at(1000010, () => probe.framed()!.sent());
+    rig.at(1000500, probe.received);
+    rig.at(1000600, probe.written);
+    rig.at(1001000, () => rig.raster(1, 1001000));
+    rig.at(1001100, rig.measure.flush);
+
+    final line = _fields(rig.lines.single);
+    expect(line['keys'], 1);
+    expect(line['unmatched'], 1);
+    expect(line['echo_max_us'], 490);
+  });
+
+  test('the window closes at thirty seconds, at a thousand keys, and on '
+      'flush; an empty window writes nothing', () {
+    rig.measure.flush();
+    expect(rig.lines, isEmpty);
+
+    final probe = rig.measure.typing();
+    rig.echo(probe, 0);
+    rig.echo(probe, 29000000);
+    expect(rig.lines, isEmpty);
+    // Its sample comes 30 s after the window's first: the window closes
+    // before it, and it opens the next.
+    rig.echo(probe, 30000000);
+    expect(rig.lines, hasLength(1));
+    expect(_fields(rig.lines.single)['keys'], 2);
+    rig.at(30010000, rig.measure.flush);
+    expect(rig.lines, hasLength(2));
+    expect(_fields(rig.lines.last)['keys'], 1);
+    rig.measure.flush();
+    expect(rig.lines, hasLength(2));
+
+    final many = _Rig();
+    final typed = many.measure.typing();
+    for (var i = 0; i < TerminalMeasure.windowMostKeys; i++) {
+      many.echo(typed, i * 10000);
+    }
+    expect(many.lines, hasLength(1));
+    expect(_fields(many.lines.single)['keys'], TerminalMeasure.windowMostKeys);
+    many.measure.flush();
+    expect(many.lines, hasLength(1));
+  });
+
+  test('a line carries only the fixed vocabulary', () {
+    final probe = rig.measure.typing();
+    rig.echo(probe, 0);
+    rig.at(5000, rig.measure.flush);
+    rig.at(6000, probe.key);
+    // A keyframe or a lost connection drops the keys in flight.
+    rig.at(7000, probe.reset);
+    rig.at(8000, rig.measure.flush);
+
+    expect(rig.lines, hasLength(2));
+    expect(rig.lines.last, 'typing keys=0 unmatched=1');
+    for (final line in rig.lines) {
+      expect(line, matches(RegExp(r'^typing( [a-z0-9_]+=\d+)+$')));
+    }
+  });
+
+  test('a sink that throws, a frame number of -1 and a raster before the '
+      'write never reach the caller', () {
+    var now = 0;
+    final broken = TerminalMeasure(
+      sink: (_) => throw StateError('disk full'),
+      monotonicMicros: () => now,
+      wallMicros: () => now + _wall,
+      afterNextFrame: (_) => throw StateError('no binding'),
+      attach: (_) => throw StateError('no binding'),
+    );
+    final probe = broken.typing();
+    expect(() {
+      probe.key();
+      now = 100;
+      probe.framed()?.sent();
+      now = 200;
+      probe.received();
+      probe.written();
+      broken.frameTimings([_frame(1, rasterWall: _wall + 300)]);
+      probe.key();
+      probe.reset();
+      now = 2000000;
+      broken.flush();
+    }, returnsNormally);
+
+    final noFrame = rig.measure.typing();
+    rig.nextFrame = -1;
+    rig.at(0, noFrame.key);
+    rig.at(100, () => noFrame.framed()!.sent());
+    rig.at(1100, noFrame.received);
+    rig.at(1200, noFrame.written);
+    rig.at(3000, () => rig.raster(-1, 3000));
+    rig.at(3100, rig.measure.flush);
+    expect(rig.lines, ['typing keys=0 unmatched=1']);
+
+    final early = _Rig();
+    final probeEarly = early.measure.typing();
+    early.at(0, probeEarly.key);
+    early.at(100, () => probeEarly.framed()!.sent());
+    early.at(1100, probeEarly.received);
+    early.at(1200, probeEarly.written);
+    early.at(3000, () => early.raster(1, 1000));
+    early.at(3100, early.measure.flush);
+    expect(early.lines, ['typing keys=0 unmatched=1']);
+  });
+
+  test('pending keys and frame joins stay within pendingMost', () {
+    const most = TerminalMeasure.pendingMost;
+    const over = 44;
+
+    // Keys typed while nothing is sent: the newest past the bound give up at
+    // once; the rest are still in flight at the flush.
+    final quiet = rig.measure.typing();
+    for (var i = 0; i < most + over; i++) {
+      rig.at(i, quiet.key);
+    }
+    rig.at(most + over, rig.measure.flush);
+    expect(rig.lines, ['typing keys=0 unmatched=$over']);
+
+    // Keys written while their frame is not built yet: one request for all.
+    final held = <void Function(int frameNumber)>[];
+    final unbuilt = _Rig(afterNextFrame: held.add);
+    final waiting = unbuilt.measure.typing();
+    for (var i = 0; i < most + over; i++) {
+      unbuilt.at(i * 10, waiting.key);
+      unbuilt.at(i * 10 + 1, () => waiting.framed()!.sent());
+      unbuilt.at(i * 10 + 2, waiting.received);
+      unbuilt.at(i * 10 + 3, waiting.written);
+    }
+    expect(held, hasLength(1));
+    held.single(1);
+    unbuilt.at(5000, () => unbuilt.raster(1, 5000));
+    unbuilt.at(5100, unbuilt.measure.flush);
+    expect(_fields(unbuilt.lines.single)['keys'], most);
+    expect(_fields(unbuilt.lines.single)['unmatched'], over);
+
+    // Keys built into a frame whose timing has not come yet.
+    final unrastered = _Rig();
+    final built = unrastered.measure.typing();
+    for (var i = 0; i < most + over; i++) {
+      unrastered.at(i * 10, built.key);
+      unrastered.at(i * 10 + 1, () => built.framed()!.sent());
+      unrastered.at(i * 10 + 2, built.received);
+      unrastered.at(i * 10 + 3, built.written);
+    }
+    unrastered.at(5000, () => unrastered.raster(1, 5000));
+    unrastered.at(5100, unrastered.measure.flush);
+    expect(_fields(unrastered.lines.single)['keys'], most);
+    expect(_fields(unrastered.lines.single)['unmatched'], over);
+  });
+
+  test('attach runs once, on the first key', () {
+    final probe = rig.measure.typing();
+    rig.measure.frameTimings(<ui.FrameTiming>[]);
+    rig.measure.flush();
+    expect(rig.attached, 0);
+
+    rig.at(0, probe.key);
+    rig.at(10, rig.measure.typing().key);
+    rig.at(20, probe.key);
+    expect(rig.attached, 1);
+  });
+}
