@@ -3793,6 +3793,10 @@ static void test_apps_page(void)
     // The icons: orca's 104 px image at (612, 64); the harness card draws the Harness tile with its Bold 44 "H".
     const ht_run_t *orca = find_rect(612, 64, 104, 104);
     CHECK(orca != NULL && orca->bitmap.pixels == max_app_icon("orca")->rgb565);
+    // Terminal's card (the daemon's `terminal`) draws its baked `>_` tile at (card_x(3) + 80, 64).
+    const max_app_icon_t *term_icon = max_app_icon("terminal");
+    const ht_run_t *term = find_rect(card_x(3) + 80, 64, 104, 104);
+    CHECK(term_icon != NULL && term != NULL && term->bitmap.pixels == term_icon->rgb565);
     const ht_run_t *tile = find_rect(336, 64, 104, 104);
     CHECK(tile != NULL);
     check_tile(index_of(tile), 336, 64, 104, 25, &mx_bd_44);
