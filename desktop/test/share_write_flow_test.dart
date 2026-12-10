@@ -167,10 +167,18 @@ void main() {
     await settle(() => daemon.heartbeats > 0);
     expect(daemon.opens, hasLength(1));
 
+    // The band goes as the press reopens, before the open reaches the
+    // daemon: the pane is waited for until it types.
     await tester.tap(takeControl);
-    await settle(() => find.text(band).evaluate().isEmpty);
+    await settle(
+      () => tester
+          .widget<TerminalPanel>(find.byType(TerminalPanel))
+          .session
+          .acceptsInput,
+    );
     expect(daemon.opens, hasLength(2));
     expect(daemon.opens.last, containsPair('takeover', true));
+    expect(find.text(band), findsNothing);
     expect(takeControl, findsNothing);
 
     await tester.tapAt(tester.getCenter(find.byType(TerminalView)));

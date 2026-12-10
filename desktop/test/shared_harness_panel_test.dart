@@ -957,12 +957,12 @@ void main() {
         'code': 'TERMINAL_TAKEN_OVER',
         'takenBy': daemon.heldBy,
       });
-      await settle(
-        tester,
-        () => find
-            .text('MacBook Pro took control of this terminal')
-            .evaluate()
-            .isNotEmpty,
+      // The band is up from the takeover itself, before the watcher's open
+      // reaches the daemon: the pane is waited for until it watches.
+      await settle(tester, () => panel(tester).session.watching);
+      expect(
+        find.text('MacBook Pro took control of this terminal'),
+        findsOneWidget,
       );
       expect(daemon.opens(0), hasLength(2));
       expect(daemon.opens(0).last, containsPair('takeover', false));
