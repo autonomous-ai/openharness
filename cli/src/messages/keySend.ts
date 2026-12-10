@@ -14,6 +14,7 @@ import { ambiguousText } from './accountNames.js'
 import type { Directory, Member } from './directory.js'
 import {
   checkKeys, KEYS_TIMES, keysLogLine, keysRefusal, type KeyPressRequest, type KeyPressResult, type KeyRate, type KeysCode, type KeysEntry,
+  type RefusalSaid,
 } from './keys.js'
 import type { LogTab } from './logTabs.js'
 import { MessageError } from './model.js'
@@ -96,8 +97,7 @@ function relayCode(error: unknown): KeysCode {
   return code === 'UNKNOWN_ACTION' || code === 'UNSUPPORTED' || code === 'NOT_IN_TAB' ? 'TOO_OLD' : 'UNCONFIRMED'
 }
 
-const refusal = (code: KeysCode, said: Parameters<typeof keysRefusal>[1] = {}): MessageError =>
-  new MessageError(code, keysRefusal(code, said))
+const refusal = <C extends KeysCode>(code: C, said: RefusalSaid<C>): MessageError => new MessageError(code, keysRefusal(code, said))
 
 export function createKeySend(deps: KeySendDeps): (payload: Record<string, unknown>) => Promise<{ id: string; state: 'sent' }> {
   /** The command, refused in the order the sender can act on: its own pane and setting, the keys, then the teammate.
@@ -112,8 +112,8 @@ export function createKeySend(deps: KeySendDeps): (payload: Record<string, unkno
     if (!deps.on()) throw new MessageError('MESSAGES_OFF', deps.offText)
     if (!('keys' in checked)) throw refusal(checked.code, { key: checked.key })
     const name = typeof payload.to === 'string' ? payload.to.trim() : ''
-    if (!name) throw refusal('USAGE')
-    if (!await deps.refresh()) throw refusal('DIRECTORY_UNAVAILABLE')
+    if (!name) throw refusal('USAGE', {})
+    if (!await deps.refresh()) throw refusal('DIRECTORY_UNAVAILABLE', {})
     const me: Member = { machineId: deps.self(), agentId: session.agentId }
     const { mates, myName } = await deps.mates(me)
     const found = deps.match(name, mates)
@@ -146,7 +146,7 @@ export function createKeySend(deps: KeySendDeps): (payload: Record<string, unkno
     const at = deps.now()
     // The tabs and the names read: the teammate's computer is asked only while its whole time is left of this command's,
     // so the command line never gives up while a press may still happen. Nothing is sent, and nothing taken of the rate.
-    if (at - started > KEYS_TIMES.send - KEYS_TIMES.ask) throw refusal('DIRECTORY_UNAVAILABLE')
+    if (at - started > KEYS_TIMES.send - KEYS_TIMES.ask) throw refusal('DIRECTORY_UNAVAILABLE', {})
     const retryIn = deps.rate.wait(session.agentId, checked.keys.length, at)
     if (retryIn > 0) throw refusal('RATE_LIMITED', { retryIn })
     deps.rate.take(session.agentId, checked.keys.length, at)

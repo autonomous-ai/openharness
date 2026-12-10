@@ -68,9 +68,13 @@ export function terminalKey(key: KeyName): string {
   return key === 'Esc' ? 'Escape' : key
 }
 
-/** One line the sender can act on, naming the harness by this computer's name for it, and the computer by its name.
- *  Every caller whose code may be TOO_OLD gives `computer`: the person updates a computer, never a harness. */
-export function keysRefusal(code: KeysCode, said: { name?: string; key?: string; retryIn?: number; computer?: string }): string {
+/** What a refusal's line names. A code that may be TOO_OLD comes with the computer: the person updates a computer, and
+ *  "Update Harness on undefined." would tell them none. */
+export type RefusalSaid<C extends KeysCode> = { name?: string; key?: string; retryIn?: number; computer?: string }
+  & ('TOO_OLD' extends C ? { computer: string } : unknown)
+
+/** One line the sender can act on, naming the harness by this computer's name for it, and the computer by its name. */
+export function keysRefusal<C extends KeysCode>(code: C, said: RefusalSaid<C>): string {
   const name = said.name ?? 'the teammate'
   switch (code) {
     case 'USAGE': return 'harness keys <teammate> <key> [<key>...]'

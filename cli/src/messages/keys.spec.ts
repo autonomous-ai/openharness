@@ -74,7 +74,19 @@ describe('keysRefusal', () => {
       ['TEAMMATE_OFF', {}, 'Agent Messages are off on api\'s computer'],
       ['DIRECTORY_UNAVAILABLE', {}, 'Harness could not read who is in which tab. Try again in a moment.'],
     ]
-    for (const [code, said, text] of words) expect(keysRefusal(code, { name, ...said }), code).toBe(text)
+    for (const [code, said, text] of words) expect(keysRefusal(code, { name, computer: 'laptop', ...said }), code).toBe(text)
+  })
+
+  it('a code that may be TOO_OLD comes with the computer to update, as its type says', () => {
+    const maybe = 'TOO_OLD' as KeysCode
+    expect(keysRefusal(maybe, { name: 'api', computer: 'laptop' })).toBe('Update Harness on laptop.')
+    // Never called: `npm run typecheck` fails unless each line fails to compile.
+    void (() => [
+      // @ts-expect-error "Update Harness on undefined." names no computer.
+      keysRefusal('TOO_OLD', { name: 'api' }),
+      // @ts-expect-error nor may a code that could be TOO_OLD leave it out.
+      keysRefusal(maybe, { name: 'api' }),
+    ])
   })
 
   it('each refusal\'s line across the account (docs/plans/2026-12-10-account-agent-messages-design.md, section 10)', () => {
