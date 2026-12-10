@@ -12,7 +12,7 @@ import { ConsentStore } from './consentStore.js'
 import { rosterGrants } from '../sharing/rosterGrants.js'
 import { RosterStore } from './rosterStore.js'
 import { NoticeStore } from './noticeStore.js'
-import { HELLO_RETRY_MS, PULL_RETRY_MS, RELAY_TAKEOVER_MS, RELAY_TAKEOVER_WINDOW_MS, RETRY_MS, SharedTabs, type SharedNotice, type SharedTabsDeps } from './sharedTabs.js'
+import { HELLO_RETRY_MS, PULL_BACKOFF_MS, PULL_RETRY_MS, RELAY_TAKEOVER_MS, RELAY_TAKEOVER_WINDOW_MS, RETRY_MS, SharedTabs, type SharedNotice, type SharedTabsDeps } from './sharedTabs.js'
 import { FakeBackend, ok, resign, shareIdOf, type Pane } from './sharedTabsFixtures.js'
 
 /*
@@ -1822,45 +1822,56 @@ describe('the pin reaches the member\'s other computers', () => {
     expect(laptop.relay.open).toHaveBeenCalledWith(id)
   })
 
-  it('asks again for a pin it could not get only after a minute, or at once when told it changed', async () => {
-    const w = world()
-    const { id, laptop } = await invited(w)
-    laptop.online = false
-    await accept(w)
-    laptop.online = true
-    // The mini is asleep: the laptop's ask is not answered for a while.
-    let answer!: (v: null) => void
-    laptop.answer = () => new Promise((done) => { answer = done })
-    await laptop.shared.refresh()
-    await laptop.shared.refresh()
-    expect(pins(laptop)).toHaveLength(1)
-    answer(null)
-    await w.net.settle()
-    laptop.answer = undefined
-    w.bob.online = false
-    w.tick(PULL_RETRY_MS - 1)
-    await laptop.shared.refresh()
-    await w.net.settle()
-    expect(pins(laptop)).toHaveLength(1)
-    w.tick(1)
-    await laptop.shared.refresh()
-    await w.net.settle()
-    expect(pins(laptop)).toHaveLength(2)
-    expect(laptop.store.pinned(id)).toBeNull()
-    // Back within the minute, the mini is not asked again until it says the pin changed.
-    w.bob.online = true
-    await laptop.shared.refresh()
-    await w.net.settle()
-    expect(pins(laptop)).toHaveLength(2)
-    expect(await remote(laptop, { action: 'tab_pin_changed', sharedTabId: id })).toEqual({ ok: true })
-    await w.net.settle()
-    expect(pins(laptop)).toHaveLength(3)
-    expect(laptop.store.pinned(id)).toBe(w.alice.pub)
-    // Pinned, it asks no more.
-    w.tick(PULL_RETRY_MS)
-    await laptop.shared.refresh()
-    await w.net.settle()
-    expect(pins(laptop)).toHaveLength(3)
+  it('asks for a pin one ask at a time; past its own asks again, as the shares are read at most once a minute, or at once when told it changed', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const w = world()
+      const { id, laptop } = await invited(w)
+      laptop.online = false
+      await accept(w)
+      laptop.online = true
+      // The mini is asleep: the laptop's ask is not answered for a while, and no other goes meanwhile.
+      let answer!: (v: null) => void
+      laptop.answer = () => new Promise((done) => { answer = done })
+      await laptop.shared.refresh()
+      await laptop.shared.refresh()
+      expect(pins(laptop)).toHaveLength(1)
+      answer(null)
+      await w.net.settle()
+      laptop.answer = undefined
+      w.bob.online = false
+      // Its own asks again, PULL_BACKOFF_MS apart, go unanswered.
+      for (const ms of PULL_BACKOFF_MS) {
+        w.tick(ms)
+        await vi.advanceTimersByTimeAsync(ms)
+        await w.net.settle()
+      }
+      expect(pins(laptop)).toHaveLength(1 + PULL_BACKOFF_MS.length)
+      w.tick(PULL_RETRY_MS - 1)
+      await laptop.shared.refresh()
+      await w.net.settle()
+      expect(pins(laptop)).toHaveLength(1 + PULL_BACKOFF_MS.length)
+      w.tick(1)
+      await laptop.shared.refresh()
+      await w.net.settle()
+      expect(pins(laptop)).toHaveLength(2 + PULL_BACKOFF_MS.length)
+      expect(laptop.store.pinned(id)).toBeNull()
+      // Back within the minute, the mini is not asked again until it says the pin changed.
+      w.bob.online = true
+      await laptop.shared.refresh()
+      await w.net.settle()
+      expect(pins(laptop)).toHaveLength(2 + PULL_BACKOFF_MS.length)
+      expect(await remote(laptop, { action: 'tab_pin_changed', sharedTabId: id })).toEqual({ ok: true })
+      await w.net.settle()
+      expect(pins(laptop)).toHaveLength(3 + PULL_BACKOFF_MS.length)
+      expect(laptop.store.pinned(id)).toBe(w.alice.pub)
+      // Pinned, it asks no more.
+      w.tick(PULL_RETRY_MS)
+      await vi.advanceTimersByTimeAsync(PULL_RETRY_MS)
+      await laptop.shared.refresh()
+      await w.net.settle()
+      expect(pins(laptop)).toHaveLength(3 + PULL_BACKOFF_MS.length)
+    } finally { vi.useRealTimers() }
   })
 
   // #5100: a member's new computer reads the shares once as it wakes and asks the others for the pin, often before the
@@ -1915,6 +1926,35 @@ describe('the pin reaches the member\'s other computers', () => {
       await w.net.settle()
       expect(pins(laptop)).toHaveLength(7)
       expect(laptop.store.pinned(id)).toBeNull()
+    } finally { vi.useRealTimers() }
+  })
+
+  it('an ask for a pin that throws counts as one not answered; a closed service asks no more, mid-ask or waiting', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const w = world()
+      const { laptop } = await invited(w)
+      laptop.online = false
+      await accept(w)
+      laptop.online = true
+      laptop.answer = async () => { throw new Error('the relay went away') }
+      await laptop.shared.refresh()
+      await w.net.settle()
+      const at = async (ms: number) => { w.tick(ms); await vi.advanceTimersByTimeAsync(ms); await w.net.settle(); return pins(laptop).length }
+      expect(await at(2_000)).toBe(2)
+      // Closed while an ask again waits: it never goes.
+      laptop.shared.close()
+      expect(await at(PULL_RETRY_MS)).toBe(2)
+      // Closed while one is on its way: none is left to go after it.
+      const again = new SharedTabs(laptop.deps)
+      let answer!: (v: null) => void
+      laptop.answer = () => new Promise((done) => { answer = done })
+      w.tick(PULL_RETRY_MS)
+      await again.refresh()
+      expect(pins(laptop)).toHaveLength(3)
+      again.close()
+      answer(null)
+      expect(await at(PULL_RETRY_MS)).toBe(3)
     } finally { vi.useRealTimers() }
   })
 
