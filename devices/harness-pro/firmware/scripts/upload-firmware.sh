@@ -49,28 +49,44 @@ case "$BOARD" in
     *) usage ;;
 esac
 
-# The build's font bake needs Pillow at CI's pin, and the IDF venv has none (#5114): a run that builds picks the first
-# python3, in CMake's own order, that has it, and passes it to idf.py as -DPRO_PYTHON. With none it stops here, before
-# the manifest read and the IDF export, not halfway through the build. A run that builds nothing never asks.
-# UPLOAD_FW_PYTHONS is for test_upload_checks.sh's fakes only.
+# The build's font bake needs Pillow at CI's pin (#5114). A run that builds picks the first python3 that has it, from
+# CMake's list minus the IDF venv (no Pillow by default), with the python3 on PATH resolved before the IDF export
+# changes PATH, and passes the checked interpreter, its sys.executable, to idf.py as -DPRO_PYTHON. With none it stops
+# here, before the manifest read and the IDF export, not halfway through the build. A run that builds nothing never
+# asks. UPLOAD_FW_PYTHONS is for test_upload_checks.sh's fakes only.
 PILLOW=12.1.1
+# PROBE_PY: one line, "sys.executable<TAB>X.Y<TAB>Pillow's version or none". Only the last line is read: a
+# sitecustomize may print before it.
+PROBE_PY='import sys
+try:
+    import PIL; pil = PIL.__version__
+except Exception: pil = "none"
+print("%s\t%d.%d\t%s" % (sys.executable, sys.version_info[0], sys.version_info[1], pil))'
 BAKE_PY=""
 if [ "$NO_BUILD" -eq 0 ] && [ -z "$CHECK_ONLY$MERGE_TEST$VERIFY_TEST$VERSION_TEST$PLAN_TEST" ]; then
     if [ -n "${UPLOAD_FW_PYTHONS:-}" ]; then read -ra CANDIDATES <<<"$UPLOAD_FW_PYTHONS"
     else CANDIDATES=(/usr/local/bin/python3 /opt/homebrew/bin/python3 /usr/bin/python3 "$(command -v python3 || true)"); fi
-    tried=""; first=""; seen="|"
+    # tried: what each candidate has. fix_py: the first that is Python 3.10 or later, the oldest Pillow 12.1.1 takes.
+    tried=""; fix_py=""; seen="|"
     for py in "${CANDIDATES[@]}"; do
         [ -x "$py" ] || continue
         case "$seen" in *"|$py|"*) continue ;; esac
         seen="$seen$py|"
-        have="$("$py" -c 'import PIL; print(PIL.__version__)' 2>/dev/null)" || have=""
-        [ "$have" = "$PILLOW" ] && { BAKE_PY="$py"; break; }
-        tried="${tried:+$tried, }$py: ${have:-none}"
-        first="${first:-$py}"
+        probe="$("$py" -c "$PROBE_PY" 2>/dev/null)" || probe=""
+        IFS=$'\t' read -r exe pyver pil <<<"${probe##*$'\n'}"
+        if [ -z "$exe" ] || ! [[ "$pyver" =~ ^([0-9]+)\.([0-9]+)$ ]]; then
+            tried="${tried:+$tried; }$py: no answer"; continue
+        fi
+        [ "$pil" = "$PILLOW" ] && { BAKE_PY="$exe"; break; }
+        tried="${tried:+$tried; }$py: Python $pyver, $([ "$pil" = none ] && echo "no Pillow" || echo "Pillow $pil")"
+        if [ -z "$fix_py" ] && { [ "${BASH_REMATCH[1]}" -gt 3 ] || { [ "${BASH_REMATCH[1]}" -eq 3 ] && [ "${BASH_REMATCH[2]}" -ge 10 ]; }; }
+        then fix_py="$py"; fi
     done
     [ -n "$BAKE_PY" ] || {
+        install="-m pip install --user --break-system-packages pillow==$PILLOW"
+        if [ -n "$fix_py" ]; then fix="$fix_py $install"; else fix="install Python 3.10 or later, then python3 $install"; fi
         echo "refused: the font bake needs Pillow $PILLOW (CI's pin); no python3 here has it" \
-             "(tried: ${tried:-no python3 found}). Fix: ${first:-python3} -m pip install --user pillow==$PILLOW" >&2
+             "(tried: ${tried:-no python3 found}). Fix: $fix" >&2
         exit 1
     }
 fi
