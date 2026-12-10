@@ -62,10 +62,11 @@ describe('harness mcp', () => {
     const tell = (await names(true)).find((t) => t.name === 'harness_tell') as unknown as { description: string }
     expect(tell.description).toMatch(/^Give more work to a harness you started, on any machine, in the conversation it already has/)
     expect(tell.description).toContain('only while the person allows it (Harness Settings, agents-tell-agents)')
-    // It reaches teammates in the agent's tab while Agent Messages are on (Settings ▸ Experimental, owner 2026-10-12), and
-    // nothing else: not a harness the agent started (owner, 2026-10-11: Agent Messages off means off).
+    // It reaches the account's harnesses in its tabs and the agent's tabmates while Agent Messages are on (Settings ▸
+    // Experimental, owner 2026-10-12; the account's rule, #5104), and nothing else: not a harness the agent started
+    // (owner, 2026-10-11: Agent Messages off means off).
     const send = (await names(true)).find((t) => t.name === 'harness_send') as unknown as { description: string }
-    expect(send.description).toMatch(/teammate: a harness in the same tab as you, while Agent Messages are on \(Settings ▸ Experimental, off by default\)\. Refused anywhere else, even to a harness you started/)
+    expect(send.description).toMatch(/a harness in any tab of your account, or in a tab with you, while Agent Messages are on \(Settings ▸ Experimental, off by default\)\. Refused anywhere else, even to a harness you started/)
     expect(INSTRUCTIONS).toContain('More work for a harness you started goes by harness_tell, once you have read its answer, while the person allows it; a message to a harness of your account by harness_send, while Agent Messages are on')
     expect(INSTRUCTIONS).not.toContain('Send follow-ups for the same work to the harness you started')
     // When to start one at all, and to close it, as every harness is told as it starts (lib/agentAttribution.ts).
