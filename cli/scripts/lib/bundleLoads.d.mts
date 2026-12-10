@@ -19,5 +19,6 @@ export function byNameLoads(metafile: Metafile): { output: string, module: strin
  *  read, across all [results]; returns when there is none. */
 export function checkBuild(...results: Pick<BuildResult, 'metafile' | 'warnings'>[]): void
 
-/** bundleLoads.mjs: one esbuild pass, for checkBuild, over a script the release ships as written. Writes nothing. */
+/** bundleLoads.mjs: one esbuild pass, for checkBuild, over a script the release ships as written; rejects when it takes
+ *  in any file but the script. Writes nothing. */
 export function shippedAsWritten(file: string): Promise<BuildResult>

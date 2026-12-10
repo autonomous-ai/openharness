@@ -70,9 +70,10 @@ export function checkBuild(...results) {
 
 /** One esbuild pass, for checkBuild, over a script the release ships as written (hook/notify.mjs, the status line
  *  script). Every package it imports stays external, so the metafile names it under the script's own path (outfile).
- *  Nothing is written. */
-export function shippedAsWritten(file) {
-  return build({
+ *  Throws when the pass takes in any file but the script: the release ships the script alone, so a file it imports
+ *  is not beside it, and whatever is found at that path would run. Nothing is written. */
+export async function shippedAsWritten(file) {
+  const result = await build({
     entryPoints: [file],
     bundle: true,
     platform: 'node',
@@ -84,4 +85,7 @@ export function shippedAsWritten(file) {
     logLevel: 'silent',
     ...bundleCheckOptions,
   })
+  const inputs = Object.keys(result.metafile.inputs)
+  if (inputs.length !== 1) throw new Error(`${file} is shipped alone, so it imports no file: its bundle holds ${inputs.map(shown).join(', ')}`)
+  return result
 }
