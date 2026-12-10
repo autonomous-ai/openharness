@@ -282,6 +282,12 @@ An older computer, whose `who` answer carries no account mark, takes a message o
 sender; outside one the sender refuses first with `Update Harness on <computer>.` `show` by name reaches it, as
 `--machine` does. One that answers no `who` is offline.
 
+Measures, counts only, on the computer that asked, once each, with no name, tab or id: `agent_messages_sent_across_tabs`
+(a message to a harness that shares no tab with its sender), `agent_messages_show_by_name` (a `show` by its account
+name), `agent_keys_sent_across_tabs` (a key command into a harness that shares no tab with its leader), and
+`agent_messages_refused_<reason>`, by its code: `unknown`, `ambiguous`, `other_account`, `not_yours` (counted on the
+computer that refused it) and `too_old`.
+
 ### Delivery
 
 Each recipient's daemon owns its delivery. A message for an agent on another machine is handed to that
@@ -508,6 +514,9 @@ Experimental, its conversation views on desktop and mobile, and the backend's `t
   answers; an idle recipient gets a typed prompt, from the edge host, from the core's process and from an edge host
   of its own; working Claude Code and Codex agents get the hook's context at the next tool call with nothing typed;
   turned off for the account, it refuses; a hand-over from a process on this machine is refused.
+- Across the account on real daemons (`e2e/agentMessagesAccount.e2e.ts`): two computers of one account over the fake
+  relay, two tabs each with its leader, the PM's among them; `send`, `show` and `keys` by `Name-xxxx` across a computer
+  and a tab, and a refused key command pressing nothing.
 - A core and a master of different builds (`e2e/messagesSkew.e2e.ts`, opt-in with a build from before): each message
   typed once, under either.
 - In unit tests (`messages/*.spec.ts`): drafts, dialogs and refusals that may have typed; parking; restarts and a

@@ -76,7 +76,7 @@ for workloads, slow tails, connection failures and raw data.
 In the workspace, a **harness** is one running session of an agent such as Codex
 or Claude Code, with its own conversation and working context. A **tab** groups
 harnesses. Use **New Harness** to start one and **New Tab** to group work.
-Harnesses in the same tab can message each other with `harness send`: **Agent Messages**,
+Every harness of your account, in any tab and on any computer, can message the others with `harness send`: **Agent Messages**,
 an experiment of your account, off by default and turned on in Settings ▸ Experimental.
 
 The Store offers **harnesses** with instructions, tools, and optional viewers for

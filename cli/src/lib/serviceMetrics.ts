@@ -3,8 +3,9 @@
  * names the contract declares (lib/productUsageContract.ts): Hachi's, which its services in the edge host count, the
  * agent browser's, which its process counts, and Agent Messages' `harness keys` commands, sent and refused, and its
  * sends, shows and key commands across the account and their refusals, which it counts through its own link
- * (core/messagesLink.ts `count`). Kept here, not in the contract: the contract is the backend's vocabulary, byte for byte (backend/src/lib/productUsage.test.ts), and which of its names a daemon service may count is the
- * daemon's own rule. Of Hachi's, not the App's (`ui_desktop_*`), and not those the recorder derives itself
+ * (core/messagesLink.ts `count`). Kept here, not in the contract: the contract is the backend's vocabulary, byte for
+ * byte (backend/src/lib/productUsage.test.ts), and which of its names a daemon service may count is the daemon's own
+ * rule. Of Hachi's, not the App's (`ui_desktop_*`), and not those the recorder derives itself
  * (gateway/productUsage.ts): the launch twins, from the create, and the days the person typed to Hachi, from
  * `hachi_turns_person`.
  */

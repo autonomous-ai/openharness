@@ -1,9 +1,11 @@
 /**
- * `harness send`: an agent messages its teammates, the harnesses in its tab, while Agent Messages are on
- * (Settings ▸ Experimental, off by default; docs/design/2026-10-10-agent-messages.md). Run in the agent's own pane: the pane says who is sending.
+ * `harness send`: an agent messages any other harness of its account that is in a tab, on any computer, while Agent
+ * Messages are on (Settings ▸ Experimental, off by default; docs/design/2026-10-10-agent-messages.md). Run in the
+ * agent's own pane: the pane says who is sending.
  *
- *   harness send                       who is in this tab, and the rules; in a tab shared with other accounts,
- *                                      their accounts, branches and leader, and the GitHub conventions
+ *   harness send                       every harness it can reach, by tab, and the rules; in a tab shared with
+ *                                      other accounts, their accounts, branches and leader, and the GitHub
+ *                                      conventions
  *   harness send <name>[,<name>] text  message them (or --text-file PATH, in the temporary folder)
  *   harness send <name> text --file PATH  with a file from the temporary folder
  *
