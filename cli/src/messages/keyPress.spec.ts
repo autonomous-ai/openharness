@@ -52,6 +52,7 @@ function setup(over: Partial<KeyPressDeps> & { directory?: Directory | null } = 
     ownMachine: (machineId) => ['m1', 'm2', 'm3'].includes(machineId),
     live: (agentId) => (['builder', 'pm', 'guest'].includes(agentId) ? { engine: 'claude' } : null),
     guest: () => false,
+    learn: async () => {},
     door: vi.fn(async (): Promise<Record<string, unknown>> => ({ ok: true })),
     taken: () => false,
     recorded: (id) => records.find((r) => r.entry.id === id)?.result ?? null,
@@ -182,6 +183,20 @@ describe('createKeyPress', () => {
     const listed = setup({ directory: directoryOf({ ...app, panes: [{ ...lead, accountId: 'u-bob' }, other] }, web) })
     expect(await listed.press(request())).toEqual({ error: 'NOT_LEADER' })
     for (const s of [roster, only, gone, listed]) expect(s.deps.door).not.toHaveBeenCalled()
+  })
+
+  it('asks the sender\'s computer which harnesses it started for a guest before judging, and the sender leads only once it said', async () => {
+    // lead@m2's computer has not said yet: until it answers, lead could be a guest's.
+    let said = false
+    const learn = vi.fn(async (_member: Member) => { said = true })
+    const { press, deps } = setup({ learn, guest: (member) => member.machineId !== 'm1' && !said })
+    expect(await press(request())).toEqual({ state: 'sent' })
+    expect(learn.mock.calls).toEqual([[{ machineId: 'm2', agentId: 'lead' }]])
+    expect(deps.door).toHaveBeenCalledTimes(1)
+    // Its computer never answers: lead leads nothing here.
+    const quiet = setup({ learn: async () => {}, guest: (member) => member.machineId !== 'm1' })
+    expect(await quiet.press(request())).toEqual({ error: 'NOT_LEADER' })
+    expect(quiet.deps.door).not.toHaveBeenCalled()
   })
 
   it('refuses a target that is not the account\'s', async () => {

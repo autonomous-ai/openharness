@@ -15,7 +15,7 @@ import { MessageError } from './model.js'
 import { RosterStore } from './rosterStore.js'
 import { RefusedError, type Rpc } from './rpc.js'
 import { FRESH_MS } from './directory.js'
-import { startAgentMessages } from './service.js'
+import { startAgentMessages, WHO_MS } from './service.js'
 import { MessageStore } from './store.js'
 import { resign, shareIdOf } from './sharedTabsFixtures.js'
 
@@ -65,6 +65,9 @@ const THEIRS_DESK = '6b254f710b5fea86c299aa2f174000c8'
 const at = '2026-10-15T00:00:00.000Z'
 /** m2's harnesses that run, as its `who` answers them. */
 const M2_AGENTS = [session('builder', '%1'), session('pm', '%2'), session('phone', '%3')]
+/** Each computer's harnesses that run, unless a test says: m1's by default. */
+const M1_AGENTS = [session('lead', '%1', 'codex'), session('api', '%2'), session('web', '%3')]
+const AGENTS_OF: Record<string, RegisteredSession[]> = { m1: M1_AGENTS, m2: M2_AGENTS }
 
 interface Tab { id: string; name: string; panes: Member[]; leader?: Member | null }
 /** Two tabs of the account: `app` on m1, which lead leads, and `web` on m2, which pm leads. */
@@ -94,7 +97,7 @@ interface Setup {
 function setup(over: Setup = {}) {
   let clock = 1_000_000
   const machineId = over.machineId ?? 'm1'
-  const agents = over.agents ?? [session('lead', '%1', 'codex'), session('api', '%2'), session('web', '%3')]
+  const agents = over.agents ?? M1_AGENTS
   const tabs: Tab[] = over.tabs ?? [{ id: 'app', name: 'app', panes: over.panes ?? [lead, api, phone], leader: over.leader === undefined ? lead : over.leader }]
   const machines = [{ machineId: 'm1', name: 'studio' }, { machineId: 'm2', name: 'laptop' }, { machineId: 'm3', name: 'desk' }]
   const directory = { revision: 4, machines, tabs }
@@ -154,7 +157,8 @@ function setup(over: Setup = {}) {
     // An updated computer: its answer carries the account mark.
     if (payload.action === 'who') {
       const ids = payload.agentIds as string[]
-      return { agents: M2_AGENTS.filter((s) => ids.includes(s.agentId)).map((s) => ({ agentId: s.agentId, name: s.agentId, engine: s.engine })), accountScope: true }
+      return { agents: (AGENTS_OF[target.machineId] ?? []).filter((s) => ids.includes(s.agentId)).map((s) => ({ agentId: s.agentId, name: s.agentId, engine: s.engine })),
+        accountScope: true }
     }
     if (payload.action === 'press_account') return { state: 'sent' }
     return {}
@@ -504,10 +508,29 @@ describe('a harness started for a guest', () => {
       rpc: async (_target, payload) => (payload.action === 'who' ? { accountScope: true,
         agents: [...M2_AGENTS.map((s) => ({ agentId: s.agentId, name: s.agentId, engine: s.engine })), { agentId: 'visit', guest: true, state: 'working' }] }
         : { statuses: [] }) })
-    // lead's message to builder waits for m2's answer.
-    expect(await t.ask({ action: 'send', pane: '%1', to: 'builder', text: 'x' })).toMatchObject({ recipients: [{ name: 'builder-buil' }] })
+    // Its computer is asked before the command is judged, as nothing here asked it before.
     expect(await t.ask(pressOf({ from: { ...visit, name: 'visit', engine: 'claude', machine: 'laptop' } }), LAPTOP)).toEqual({ error: 'NOT_LEADER', detail: NOT_LEADER })
+    expect(t.rpcCalls.filter(([, p]) => p.action === 'who').map(([machineId]) => machineId)).toEqual(['m2'])
     expect(t.pressKeys).not.toHaveBeenCalled()
+  })
+
+  it('a harness on another computer leads nothing here until its computer said whether it started it for a guest', async () => {
+    // pm leads `web` by the tab setting; m2 does not answer who, then does.
+    let away = true
+    const t = setup({ tabs: ACROSS, rpc: async (_target, payload) => {
+      if (payload.action !== 'who') return { statuses: [] }
+      if (away) throw new Error('away')
+      return { agents: M2_AGENTS.map((s) => ({ agentId: s.agentId, name: s.agentId, engine: s.engine })), accountScope: true }
+    } })
+    expect(await t.ask(pressOf({ from: fromPm }), LAPTOP)).toEqual({ error: 'NOT_LEADER', detail: NOT_LEADER })
+    // Asked at most once a minute: the next command within it is judged on what is known.
+    away = false
+    expect(await t.ask(pressOf({ id: 'm0000002', from: fromPm }), LAPTOP)).toEqual({ error: 'NOT_LEADER', detail: NOT_LEADER })
+    expect(t.rpcCalls.filter(([, p]) => p.action === 'who')).toHaveLength(1)
+    expect(t.pressKeys).not.toHaveBeenCalled()
+    t.tick(WHO_MS)
+    expect(await t.ask(pressOf({ id: 'm0000003', from: fromPm }), LAPTOP)).toEqual({ state: 'sent' })
+    expect(t.pressKeys.mock.calls).toEqual([['api', ['2', 'Enter'], by()]])
   })
 })
 
@@ -630,8 +653,8 @@ describe('harness keys across the account', () => {
       statuses: [expect.objectContaining({ agentId: 'builder', state: 'delivered' })] }
     // Under the leader's tab on its computer, marked to the target's; under the target's on its own, marked from the leader's.
     expect(await m1.history('app')).toEqual([{ ...row, tabId: 'app', otherTabs: { way: 'to', tabIds: ['web'] } }])
-    // The target's computer names the leader as it knows it, never as the command says: m1 told it no names.
-    expect(await m2.history('web')).toEqual([{ ...row, from: { ...fromLead, name: 'harness-lead' }, tabId: 'web', otherTabs: { way: 'from', tabIds: ['app'] } }])
+    // The target's computer names the leader as the leader's computer told it, asked before the command was judged.
+    expect(await m2.history('web')).toEqual([{ ...row, tabId: 'web', otherTabs: { way: 'from', tabIds: ['app'] } }])
     expect(await m2.history('app')).toEqual([])
     // The target's windows count it in its tab.
     expect(m2.frames().at(-1)).toMatchObject({ messageId: reply.id, tabId: 'app', tabIds: ['web'], keys: ['Esc'] })

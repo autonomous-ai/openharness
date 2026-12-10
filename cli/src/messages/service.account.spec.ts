@@ -247,6 +247,22 @@ describe('harness send across the account', () => {
     expect(t.delivered[0][1]).toContain('[m0000a01 from lead-lead · Codex · studio · from tab "app"]\nIs the build green?')
   })
 
+  it('takes a hand-over across tabs only once the sender\'s computer said whether it started it for a guest', async () => {
+    // m1 does not answer who, then does: until then lead could be a guest's, and its message is handed over again later.
+    let away = true
+    const t = setup({ machineId: 'm2', answer: (_machineId, payload) => {
+      if (payload.action === 'who' && away) throw new Error('away')
+      return undefined
+    } })
+    expect(await t.ask({ action: 'deliver', message: handed() }, STUDIO))
+      .toEqual({ error: 'DIRECTORY_UNAVAILABLE', detail: 'Harness could not read who is in which tab. It is handed over again later.' })
+    expect(t.delivered).toEqual([])
+    away = false
+    t.tick(WHO_MS)
+    expect(await t.ask({ action: 'deliver', message: handed() }, STUDIO)).toEqual({ statuses: [expect.objectContaining({ agentId: 'builder', state: 'queued' })] })
+    expect(t.delivered.map(([agentId]) => agentId)).toEqual(['builder'])
+  })
+
   it('names the sender of a hand-over and its computer as the receiving computer names them, never as the request does', async () => {
     const t = setup({ machineId: 'm2' })
     const message = handed({ from: { ...lead, name: 'pm-pm', engine: 'codex', machine: 'laptop' } })
