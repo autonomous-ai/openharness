@@ -88,6 +88,16 @@ def test_a_hub_on_controller_0_is_told_from_controller_1(tmp):
         "/dev/cu.usbmodem1201 (location 0x00120000, serial AA:BB:CC:00:00:02)"], f"rc={rc}: {out}{err}")
 
 
+def test_a_root_port_shares_no_hub(tmp):
+    # An Intel Mac's controller (0x14) has several root ports. The Pro straight into one is under no hub, and a board on
+    # another port of the same controller is allowed (#5115), straight in (0x14200000) or behind a hub (0x14310000).
+    usb = device_list(tmp, controller(0x14000000, board(0x14100000, "AA:BB:CC:00:00:01"),
+                                      board(0x14200000, "AA:BB:CC:00:00:02"),
+                                      usb_hub(0x14300000, board(0x14310000, "AA:BB:CC:00:00:03"))))
+    rc, out, err = run("--port", "/dev/cu.usbmodem14101", "--ioreg-plist", usb)
+    check("root port", rc == 0 and not out, f"rc={rc}: {out}{err}")
+
+
 def test_a_target_missing_from_the_list_still_checks_its_hub():
     # Port 31501 is not plugged in: the warning says so, and the boards on its hub (31) are still named.
     rc, out, err = run("--port", "/dev/cu.usbmodem31501", "--ioreg-plist", str(USB / "hub_5086.plist"))
