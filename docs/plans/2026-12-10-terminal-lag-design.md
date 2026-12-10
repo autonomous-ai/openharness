@@ -46,9 +46,12 @@ around.
   control client. There is no process spawn and no disk I/O.
 - **Output.** Output comes back as octal-escaped `%output` lines and is decoded in JS. It is coalesced with a 2 ms
   window for the focused loopback pane and 8 ms for every other pane, and cut at 32 KiB.
-- **Shared connection.** All panes share one WebSocket and one serial request queue per connection. A paste, or an open,
-  resize or resync building a keyframe, in any pane delays the others. Keyframes hold that pane's echo for 8-40 ms plus
-  a 500-line history capture, and they fire on every resize, even one to the same size.
+- **Shared connection.** All panes share one WebSocket.
+  - A local window's keystrokes go straight to their stream (`handleLocalBinary`), and other frames run one lane per
+    stream (`backendSocket.ts` `inStreamLane`). So another pane's keyframe no longer holds a keystroke; a paste still
+    holds the keys typed after it.
+  - A keyframe holds its own pane's echo for 8-40 ms plus a 500-line history capture. Keyframes fire on every resize,
+    even one to the same size.
 - **Hidden panes.** Panes nobody looks at still stream at full rate on the 8 ms window.
 
 **Existing tools**
@@ -146,8 +149,8 @@ measurements, not built ahead of them:
   printing panes may crowd the focused pane's frame.
 - **Normal-buffer scrolling over 10,000 lines.** This is the cost of layout and paint per scroll frame in xterm's
   renderer and its line picture cache.
-- **The daemon's shared serial queue per connection.** A keyframe or open in one pane delays keys in another. There are
-  also redundant keyframes on same-size resizes.
+- **Keyframes in the daemon.** A keyframe holds its pane's echo. There are also redundant keyframes on same-size
+  resizes.
 - **Hidden panes streaming at full rate**, which adds event-loop and UI-isolate work.
 
 Each fix gets the following:
