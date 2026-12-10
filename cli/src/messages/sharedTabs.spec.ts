@@ -1958,6 +1958,47 @@ describe('the pin reaches the member\'s other computers', () => {
     } finally { vi.useRealTimers() }
   })
 
+  it('an ask left behind by a pin change ends with it: once pinned, nothing asks again; leaving a tab ends its asks', async () => {
+    // The laptop's clock is the timers' own, as on a computer: a timer is never refused for firing early by another clock.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    try {
+      const w = world()
+      const { id, laptop } = await invited(w)
+      laptop.shared.close()
+      laptop.shared = new SharedTabs({ ...laptop.deps, now: Date.now })
+      laptop.online = false
+      await accept(w)
+      laptop.online = true
+      const run = async (ms: number) => { await vi.advanceTimersByTimeAsync(ms); await w.net.settle() }
+      // The first ask hangs; told the pin changed, the laptop asks again at once and takes it.
+      let answer!: (v: null) => void
+      laptop.answer = () => new Promise((done) => { answer = done })
+      await laptop.shared.refresh()
+      const first = answer
+      laptop.answer = undefined
+      expect(await remote(laptop, { action: 'tab_pin_changed', sharedTabId: id })).toEqual({ ok: true })
+      await w.net.settle()
+      expect(pins(laptop)).toHaveLength(2)
+      expect(laptop.store.pinned(id)).toBe(w.alice.pub)
+      // The first ask fails only now: it leaves nothing to ask again.
+      first(null)
+      w.bob.online = false
+      await run(2 * PULL_RETRY_MS)
+      expect(pins(laptop)).toHaveLength(2)
+      // A computer that left a tab while an ask again waits: it never goes.
+      laptop.online = false
+      const other = w.make('m9-bob', 'u-bob', 'bob@y.io')
+      other.shared.close()
+      other.shared = new SharedTabs({ ...other.deps, now: Date.now })
+      await other.shared.refresh()
+      await w.net.settle()
+      expect(pins(other)).toHaveLength(2)
+      await other.shared.leave(id)
+      await run(2 * PULL_RETRY_MS)
+      expect(pins(other)).toHaveLength(2)
+    } finally { vi.useRealTimers() }
+  })
+
   it('tells every other computer of the account once it accepts, without waiting for any; a directory it cannot read tells none', async () => {
     const w = world()
     const id = await share(w)
