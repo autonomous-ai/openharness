@@ -9,7 +9,8 @@ export const UNKNOWN_NAME = 'harness'
 /** How many harnesses an ambiguous name's refusal names; one line an agent reads, not the whole account. */
 export const AMBIGUOUS_SHOWN = 6
 
-/** `name`: the display name, '' when not known; `account`: another account's label (`bob`). */
+/** `name`: the display name, '' when not known; `account`: another account's label (`bob`), set for another account's
+ *  harness only. */
 export interface NameEntry { member: Member; name: string; account?: string }
 
 /** A whole CSI sequence: `cleanName` takes out its ESC alone and would leave `[2J` in the name of a harness another
@@ -19,6 +20,10 @@ const ESCAPE = /\u001b\[[0-?]*[ -/]*[@-~]/gu
  *  so a bare name is the start of the one name (service.ts `bareName`). */
 export const plainName = (value: string): string => cleanName(value.replace(ESCAPE, ''))
 const key = (m: Member): string => `${m.machineId}/${m.agentId}`
+/** The start of an id, as a name or a suffix shows it, and as another account is named where its roster names it nothing.
+ *  A shared tab's roster is another account's word, and its ids may hold any character: `\x1b[2J\x1b[H` fits in eight
+ *  and would clear the terminal it is shown in (review of B1). */
+export const idStart = (id: string): string => cleanName(id).slice(0, 8) || '?'
 
 /** `base` cut so `<base>-<id>` fits `NAME_MAX` with the whole id, the most a collision can add, so the id is never cut
  *  and names stay unique; never between the two halves of a character. */
@@ -34,34 +39,46 @@ const common = (a: string, b: string): number => {
   return i
 }
 
+/** How much of its id each of `group` carries: NAME_ID_CHARS, or up to the shortest start of its id no other of the
+ *  group shares. Ids are sorted, so that is one more than the longest start a neighbour shares: the directory holds up
+ *  to 24 tabs of 64 panes, and comparing every pair of one name would be 1,536² reads. */
+function idLengths<G extends { id: string }>(group: readonly G[]): Map<G, number> {
+  const ids = group.map((g) => g.id.toLowerCase())
+  const order = ids.map((_, i) => i).sort((a, b) => (ids[a] < ids[b] ? -1 : ids[a] > ids[b] ? 1 : 0))
+  const lengths = new Map<G, number>()
+  order.forEach((at, i) => {
+    const shared = Math.max(i > 0 ? common(ids[at], ids[order[i - 1]]) : 0, i + 1 < order.length ? common(ids[at], ids[order[i + 1]]) : 0)
+    lengths.set(group[at], Math.max(NAME_ID_CHARS, Math.min(ids[at].length, shared + 1)))
+  })
+  return lengths
+}
+
 /**
  * Each entry's name, `<name>-<id4>` (another account's `<account>/<name>-<id4>`), by `${machineId}/${agentId}`, its
  * `<name>` (with `<account>/`) cut to fit `NAME_MAX`. A name is told apart by its id alone, so one name reads the same
- * in every command, list and error: two harnesses whose
- * names read the same in any case and whose ids share their first 4 characters both get more, each up to the shortest
- * start of its id no other of that name shares. Ids are sorted, so that is one more than the longest start a neighbour
- * shares: the directory holds up to 24 tabs of 64 panes, and comparing every pair of one name would be 1,536² reads.
+ * in every command, list and error: two harnesses whose names read the same in any case and whose ids share their first
+ * 4 characters both get more (`idLengths`). An entry with `account` is another account's whatever that label is, `?/`
+ * where nothing is left of it: unprefixed, it would read as one of the account's own. One of the account's own is told
+ * apart from the account's others alone, so another account's harness never lengthens its name, whatever that harness
+ * is called or its id; another account's is told apart from every harness of its name, the account's own included, so
+ * it carries more of its id rather than read as one of them.
  */
 export function nameAll(entries: readonly NameEntry[]): Map<string, string> {
-  const groups = new Map<string, Array<{ member: Member; base: string; id: string }>>()
+  const groups = new Map<string, Array<{ member: Member; base: string; id: string; theirs: boolean }>>()
   for (const e of entries) {
     const name = plainName(e.name) || UNKNOWN_NAME
     const id = plainName(e.member.agentId) || '?'
+    const theirs = e.account !== undefined
     // Cut before grouping: two long titles that differ only past the cut then share a group and differ by their ids.
-    const base = fit(e.account ? `${plainName(e.account)}/${name}` : name, id)
+    const base = fit(theirs ? `${plainName(e.account!) || '?'}/${name}` : name, id)
     const group = groups.get(base.toLowerCase()) ?? []
-    group.push({ member: e.member, base, id })
+    group.push({ member: e.member, base, id, theirs })
     groups.set(base.toLowerCase(), group)
   }
   const names = new Map<string, string>()
   for (const group of groups.values()) {
-    const ids = group.map((g) => g.id.toLowerCase())
-    const order = ids.map((_, i) => i).sort((a, b) => (ids[a] < ids[b] ? -1 : ids[a] > ids[b] ? 1 : 0))
-    order.forEach((at, i) => {
-      const shared = Math.max(i > 0 ? common(ids[at], ids[order[i - 1]]) : 0, i + 1 < order.length ? common(ids[at], ids[order[i + 1]]) : 0)
-      const length = Math.max(NAME_ID_CHARS, Math.min(ids[at].length, shared + 1))
-      names.set(key(group[at].member), `${group[at].base}-${group[at].id.slice(0, length)}`)
-    })
+    const own = idLengths(group.filter((g) => !g.theirs)), all = idLengths(group)
+    for (const g of group) names.set(key(g.member), `${g.base}-${g.id.slice(0, (g.theirs ? all : own).get(g)!)}`)
   }
   return names
 }

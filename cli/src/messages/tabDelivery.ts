@@ -8,6 +8,7 @@
  * reaches a pane, and the account, name and engine a header names are the roster's, whatever the sender wrote.
  */
 import { SHARED_TAB_FRAME_MAX, sealedFrameBytes } from '../lib/e2ee/tabSession.js'
+import { idStart } from './accountNames.js'
 import type { Message } from './model.js'
 import { cleanName, type Roster } from './roster.js'
 import { accountsIn } from './sharedDirectory.js'
@@ -86,7 +87,7 @@ export function checkHandedOver(roster: Roster, ctx: TabContext, message: Messag
   const { accountId: _forgot, account: _theirs, ...said } = from
   return { ok: true, message: { ...message,
     from: { ...said, name: shown(sender.name, SENDER_MAX), engine: shown(sender.engine, ENGINE_MAX), machine: shown(self.machineName(from.machineId), SENDER_MAX),
-      accountId: ctx.from.userId, account: accountsIn([roster]).get(ctx.from.userId)!.name },
+      accountId: ctx.from.userId, account: accountsIn([roster]).get(ctx.from.userId)!.name || idStart(ctx.from.userId) },
     to: message.to.map((r) => ({ ...r, name: shown(r.name, SENDER_MAX) })) } }
 }
 

@@ -58,7 +58,7 @@ import { type LogTab, logTabsFor } from './logTabs.js'
 import { FileSpool } from './fileSpool.js'
 import { type FileFrom, type FileMessage, type FileProgress, ReceivedFiles, receivedRoot } from './fileReceive.js'
 import { ByteBudget, FILE_FRAME_WINDOW_MS, FILE_FRAMES, FILE_IN_FLIGHT, FILE_REASONS, fileLog, FilePacer, unsupportedReason } from './files.js'
-import { ambiguousText, matchNamed, nameAll, type NameEntry, plainName, UNKNOWN_NAME } from './accountNames.js'
+import { ambiguousText, idStart, matchNamed, nameAll, type NameEntry, plainName, UNKNOWN_NAME } from './accountNames.js'
 import { createKeyPress, type KeyDoor, localDoor } from './keyPress.js'
 import { createKeySend } from './keySend.js'
 import { checkKeys, KeyRate, keysLogLine, keysMessage, keysRefusal, parseKeyPress, type KeyPressResult, type KeysCode, type KeysEntry } from './keys.js'
@@ -68,7 +68,7 @@ import { HACHI_ID } from '../dsh/builtinIds.js'
 import { wakeItems, wakeLine } from '../lib/hachiWake.js'
 import { type MessagesLine, messagesRpc, openMessagesLine, RefusedError, type Rpc } from './rpc.js'
 import { RequestStore } from './requestStore.js'
-import { cleanName, type Roster } from './roster.js'
+import type { Roster } from './roster.js'
 import { consentKey, ConsentStore } from './consentStore.js'
 import { NoticeStore } from './noticeStore.js'
 import { RosterStore } from './rosterStore.js'
@@ -214,9 +214,6 @@ const NOBODY_TEXT = 'No other harness is in a tab you reach.'
  *  as the count's number is left out of every note's signature, so it is given once, and again only with a tabmate. */
 const ALONE_SIGNATURE = createHash('sha256').update('[Harness] more in other tabs').digest('hex').slice(0, 12)
 const key = (m: Member): string => `${m.machineId}/${m.agentId}`
-/** The start of an id, as a name or a suffix shows it. A shared tab's roster is another account's word, and its ids may
- *  hold any character: `\x1b[2J\x1b[H` fits in eight and would clear the terminal it is shown in (review of B1). */
-const idStart = (id: string): string => cleanName(id).slice(0, 8) || '?'
 const MiB = 1024 * 1024
 /** What a file costs of its harness's budget (call 7), on the computer that sends it and on the one that takes it alike: a
  *  chunk at least. An empty file, whole at once, holds no room, and free it would let another account make folders here
@@ -622,7 +619,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     for (const m of [...(directory.current()?.tabs ?? []).flatMap((t) => t.panes), ...extra]) {
       if (entries.has(key(m))) continue
       entries.set(key(m), { member: m, name: toldName(m, here.get(m.agentId)),
-        ...(foreign(m) ? { account: accounts.get(m.accountId!)?.label ?? idStart(m.accountId!) } : {}) })
+        ...(foreign(m) ? { account: accounts.get(m.accountId!)?.label || idStart(m.accountId!) } : {}) })
     }
     return nameAll([...entries.values()])
   }
@@ -647,7 +644,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     for (const [name, holder] of [[teammate(me).name, ''], ...mates.map((m) => [m.name, accountOf(m.member)])]) {
       holders.set(name.toLowerCase(), (holders.get(name.toLowerCase()) ?? new Set<string>()).add(holder))
     }
-    const label = (m: Member): string => accounts.get(m.accountId!)?.label ?? idStart(m.accountId!)
+    const label = (m: Member): string => accounts.get(m.accountId!)?.label || idStart(m.accountId!)
     const said = mates.map((m) => (foreign(m.member) && holders.get(m.name.toLowerCase())!.size > 1 ? `${label(m.member)}/${m.name}` : m.name))
     const counts = new Map<string, number>()
     for (const name of [teammate(me).name, ...said]) counts.set(name.toLowerCase(), (counts.get(name.toLowerCase()) ?? 0) + 1)
@@ -656,7 +653,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       return { ...m, name: names.get(key(m.member))!, bare: bareName(m.told),
         harness: (counts.get(said[i].toLowerCase()) ?? 0) > 1 ? `${m.name} (${idStart(m.member.agentId)})` : m.name,
         // A shared tab's note names its account (`Bob's account`), as a message's header does.
-        ...(foreign(m.member) ? { account: named?.name ?? idStart(m.member.accountId!), marker: named?.marker ?? markerLabel(idStart(m.member.accountId!)) } : {}) }
+        ...(foreign(m.member) ? { account: named?.name || idStart(m.member.accountId!), marker: named?.marker ?? markerLabel(idStart(m.member.accountId!)) } : {}) }
     })
   }
 
