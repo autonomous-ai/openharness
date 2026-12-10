@@ -696,7 +696,44 @@ static void open_card(max_hit_kind_t kind, const char *row)
     if (opened) xTaskNotifyGive(s_render);
 }
 
-// A tap acts on what was drawn under its touch-down. A card's hit carries its row's id.
+// The app column's tap: the Apps page, over the Overview or No agents yet.
+static void apps_open(void)
+{
+    lock();
+    const bool opened = max_feed_apps_open(&s_feed);
+    unlock();
+    if (opened) xTaskNotifyGive(s_render);
+}
+
+// An Apps card's tap: the Overview's first page, and the app drawn under the finger picked on the computer, whose ring
+// then replaces the list. No id goes in the log.
+static void app_pick(const char *id)
+{
+    lock();
+    const bool picked = max_feed_apps_pick(&s_feed);
+    unlock();
+    if (!picked) return;
+    xTaskNotifyGive(s_render);
+    if (!pro_cable_send_app_pick(id)) {
+        ESP_LOGW(TAG, "app pick not sent (link busy)");
+        return;
+    }
+    ESP_LOGI(TAG, "app pick sent");
+}
+
+// A swipe on Apps: its next page of cards (+1, finger left) or the previous one.
+static void apps_turn(int dir)
+{
+    lock();
+    const bool moved = max_feed_apps_turn(&s_feed, dir);
+    const int page = s_feed.apps_page + 1, pages = max_feed_apps_pages(&s_feed);
+    unlock();
+    if (!moved) return;
+    xTaskNotifyGive(s_render);
+    ESP_LOGI(TAG, "apps page %d/%d", page, pages);
+}
+
+// A tap acts on what was drawn under its touch-down. A card's hit carries its row's id, an Apps card's its app's.
 static void tap(const max_hit_t *hit)
 {
     switch (hit->kind) {
@@ -713,8 +750,8 @@ static void tap(const max_hit_t *hit)
     case MAX_HIT_TOAST:
     case MAX_HIT_BELL:
     case MAX_HIT_NEED_CELL: open_card(hit->kind, hit->agent); break;
-    case MAX_HIT_APPS:   // the feed opens no Apps page yet (#5048 Task 9)
-    case MAX_HIT_APP: break;
+    case MAX_HIT_APPS: apps_open(); break;
+    case MAX_HIT_APP: app_pick(hit->agent); break;
     }
 }
 
@@ -749,7 +786,7 @@ static void card_turn(int delta)
 
 // A swipe, by the frame drawn at its touch-down: on an agent's page, the next agent (+1, finger left) or the previous
 // one, opened as a swipe; on the Overview, M1's page of cells. Talk's frame has no swipe band, so no swipe reaches here
-// while it is up, and the card's goes to card_turn.
+// while it is up, the card's goes to card_turn and Apps' to apps_turn.
 static void swipe(bool page_drawn, int dir)
 {
     char id[ID_MAX] = "";
@@ -788,6 +825,7 @@ static void touch_task(void *arg)
             const int dir = gesture == MAX_GESTURE_NEXT ? +1 : -1;
             if (touch_dropped()) break;
             if (touch.kind == MAX_SCREEN_CARD) card_turn(dir);
+            else if (touch.kind == MAX_SCREEN_APPS) apps_turn(dir);
             else swipe(touch.kind == MAX_SCREEN_AGENT, dir);
             break;
         }

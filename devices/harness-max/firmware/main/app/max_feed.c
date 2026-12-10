@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "pod/pod_apps.h"
 #include "pod/pod_view.h"   // POD_TOAST_MS
 
 // recap_preview, activity_text, generic_label, held, id_ok, set_find, set_add and set_remove: copied from
@@ -144,13 +145,17 @@ static int32_t since(uint32_t now_ms, uint32_t then_ms) { return (int32_t)(now_m
 // What pod_card.c says, applied as pod_glue.c's card_apply: a contact under way reaches nothing, and a redraw the
 // revision would not show moves it (max_app.c wakes the render task on the revision). A face is the agent whose page
 // the card closed over (pod_glue.c's pod_nav_follow); one the list does not hold, or under Talk, shows nothing new. A
-// card on the glass ends the toast: what it announced is there, and it must not come back when the card closes.
+// card on the glass ends the toast: what it announced is there, and it must not come back when the card closes. It
+// closes Apps too, so the card closes onto the Overview.
 static void card_apply(max_feed_t *f, const pod_card_res_t *r)
 {
     if (r->drop) f->dropped = true;
     if (r->redraw) f->model->revision++;
     if (r->face[0]) max_feed_open(f, r->face);
-    if (f->card.up && !f->card.replying) f->toast[0] = 0;
+    if (f->card.up && !f->card.replying) {
+        f->toast[0] = 0;
+        f->apps_open = false;
+    }
 }
 
 // The row the model holds by that id, or NULL.
@@ -208,8 +213,9 @@ void max_feed_link(max_feed_t *f, bool up)
         // The sweep is abandoned; the next link starts it again from offset 0.
         f->sweep.active = f->sweep.ask = f->sweep.pending = false;
         // The page is forgotten with the model; the next link shows the Overview. The cable is dead, so the talk ends
-        // quietly (max_app.c has already called pro_voice_link_lost).
+        // quietly (max_app.c has already called pro_voice_link_lost). Apps goes with the apps it listed.
         close_page(f);
+        f->apps_open = false;
         max_talk_link_lost(&f->talk);
         return;
     }
@@ -810,6 +816,7 @@ int max_feed_list(const max_feed_t *f, const pod_agent_t *out[], int max)
 }
 
 static int pages_of(int agents) { return (agents + MAX_PER_PAGE - 1) / MAX_PER_PAGE; }
+static int apps_pages_of(int cards) { return (cards + MAX_APPS_PER_PAGE - 1) / MAX_APPS_PER_PAGE; }
 
 int max_feed_pages(const max_feed_t *f)
 {
@@ -818,18 +825,18 @@ int max_feed_pages(const max_feed_t *f)
     return pages_of(n);
 }
 
-// The page is kept across updates; a list that shrank under it moves it to its last page.
-static int clamp_page(max_feed_t *f, int pages)
+// The page (the Overview's, or Apps') is kept across updates; a list that shrank under it moves it to its last page.
+static int clamp_page(int *page, int pages)
 {
-    if (f->page >= pages) f->page = pages - 1;
-    if (f->page < 0) f->page = 0;
-    return f->page;
+    if (*page >= pages) *page = pages - 1;
+    if (*page < 0) *page = 0;
+    return *page;
 }
 
 bool max_feed_turn_page(max_feed_t *f, int delta)
 {
     const int pages = max_feed_pages(f);
-    const int p = clamp_page(f, pages) + delta;
+    const int p = clamp_page(&f->page, pages) + delta;
     if (p < 0 || p >= pages) return false;
     f->page = p;
     return true;
@@ -905,7 +912,7 @@ void max_feed_screen(max_feed_t *f, max_screen_t *out)
             }
         }
     }
-    out->page = clamp_page(f, out->pages);
+    out->page = clamp_page(&f->page, out->pages);
     // The toast over every linked screen but the card, while its row is held and its page has not been on the glass
     // (the tick ends its 5 s).
     if (m->linked && f->toast[0] && m->needs_on) {
@@ -921,6 +928,21 @@ void max_feed_screen(max_feed_t *f, max_screen_t *out)
     if (m->linked && f->card.up && !f->card.replying) {
         out->kind = MAX_SCREEN_CARD;
         out->toast = NULL;
+        return;
+    }
+    // Apps: this page's cards, and the Shown card, the app the Overview's column names (decision 4); the toast stays.
+    if (m->linked && f->apps_open) {
+        out->kind = MAX_SCREEN_APPS;
+        uint8_t card[POD_APPS_MAX];
+        const int n_cards = pod_apps_cards(m, card, POD_APPS_MAX);
+        const int first = clamp_page(&f->apps_page, apps_pages_of(n_cards)) * MAX_APPS_PER_PAGE;
+        const char *shown = out->app_id[0] ? out->app_id : POD_APP_HARNESS;
+        out->app_shown_card = -1;
+        for (int i = first; i < n_cards && out->app_cards < MAX_APPS_PER_PAGE; i++) {
+            const pod_app_t *a = &m->apps[card[i]];
+            if (!strcmp(a->id, shown)) out->app_shown_card = out->app_cards;
+            out->app_card[out->app_cards++] = a;
+        }
         return;
     }
     if (m->linked && f->page_open) {
@@ -973,12 +995,17 @@ bool max_feed_open(max_feed_t *f, const char *id)
     f->frozen_n = (uint8_t)n;
     pod_copy_str(f->page_agent, ID_MAX, id);
     f->page_open = true;
+    f->apps_open = false;   // the bell's or a card's face: Back from the page goes to the Overview
     scroll_reset(f);
     return true;
 }
 
 void max_feed_back(max_feed_t *f)
 {
+    if (f->apps_open) {   // the Overview's page as it was
+        f->apps_open = false;
+        return;
+    }
     if (!f->page_open) return;
     const pod_agent_t *list[POD_AGENTS_MAX];
     const int n = max_feed_list(f, list, POD_AGENTS_MAX);
@@ -1043,6 +1070,40 @@ const char *max_feed_why_not_talk(const max_feed_t *f, const pod_agent_t *a)
     // else an open question.
     if (m->needs_on ? pod_model_asks(m, a) != NULL : set_find(f->quest, a->id) >= 0) return "Answer its question first.";
     return NULL;
+}
+
+// ---- the Apps page (frame 09) -----------------------------------------------------------------------------------
+
+int max_feed_apps_pages(const max_feed_t *f) { return apps_pages_of(pod_apps_cards(f->model, NULL, 0)); }
+
+// From the glass the app column is drawn on: the Overview, or No agents yet.
+bool max_feed_apps_open(max_feed_t *f)
+{
+    if (!f->model->linked || f->update.on || f->talk.phase != MAX_TALK_IDLE || f->card.up || f->page_open ||
+        f->apps_open)
+        return false;
+    f->apps_open = true;
+    f->apps_page = 0;
+    return true;
+}
+
+bool max_feed_apps_turn(max_feed_t *f, int dir)
+{
+    if (!f->apps_open) return false;
+    const int pages = max_feed_apps_pages(f);
+    const int p = clamp_page(&f->apps_page, pages) + dir;
+    if (p < 0 || p >= pages) return false;
+    f->apps_page = p;
+    return true;
+}
+
+// Decision 5: the picked app's ring replaces the list, so the Overview starts at its first page.
+bool max_feed_apps_pick(max_feed_t *f)
+{
+    if (!f->apps_open) return false;
+    f->apps_open = false;
+    f->page = 0;
+    return true;
 }
 
 // ---- the library sweep (spec "State on connect"; pro_app.c R15, pod_glue.c pod_ui_sweep_*) ----------------

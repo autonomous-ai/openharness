@@ -38,6 +38,7 @@ typedef struct {
 #define MAX_PAGES_MAX ((POD_AGENTS_MAX + MAX_PER_PAGE - 1) / MAX_PER_PAGE)   // 11
 #define MAX_DOTS_MAX 8
 #define MAX_APPS_PER_PAGE 6   // the Apps page's cards (frame 09)
+#define MAX_APPS_PAGES_MAX ((POD_APPS_MAX + MAX_APPS_PER_PAGE - 1) / MAX_APPS_PER_PAGE)   // 3
 typedef enum { MAX_SCREEN_UNLINKED, MAX_SCREEN_EMPTY, MAX_SCREEN_OVERVIEW, MAX_SCREEN_AGENT, MAX_SCREEN_TALK,
                MAX_SCREEN_CARD, MAX_SCREEN_UPDATE, MAX_SCREEN_APPS } max_screen_kind_t;
 // What max_view draws: filled by max_feed_screen (M4), or by hand in the view tests.
@@ -113,6 +114,8 @@ typedef struct {
     max_update_t update;
     int16_t recap_scroll;                         // the page's recap: its first row on the glass (frame 07)
     int16_t recap_from;                           // the recap's scroll when the drag began
+    bool apps_open;                               // the Apps page is up (frame 09)
+    int apps_page;                                // its page of cards; max_feed_screen clamps it
 } max_feed_t;
 
 void max_feed_init(max_feed_t *f, pod_model_t *m);          // pod_model_reset
@@ -195,9 +198,17 @@ int max_feed_list(const max_feed_t *f, const pod_agent_t *out[], int max);
 int max_feed_pages(const max_feed_t *f);                    // ceil(list / 3); 0 for none
 bool max_feed_turn_page(max_feed_t *f, int delta);          // +1 next, -1 previous; false (no change) past either end
 // UPDATE while its screen is on, over everything; UNLINKED; TALK while Talk is up; CARD while the card is up and not
-// replying; AGENT while the page is open on a listed agent (one no longer listed closes it: the glass moved); else M1's
-// EMPTY or OVERVIEW. Clamps f->page to the list first. A linked screen carries the update's notice while it lasts.
+// replying; APPS while it is open; AGENT while the page is open on a listed agent (one no longer listed closes it: the
+// glass moved); else M1's EMPTY or OVERVIEW. Clamps f->page to the list and f->apps_page to the cards first. A linked
+// screen carries the update's notice while it lasts.
 void max_feed_screen(max_feed_t *f, max_screen_t *out);
+
+// The Apps page (frame 09): pod_apps_cards' cards, six a page. Back (max_feed_back) closes it onto the Overview's page
+// as it was; so do a link drop, an agent's page opening and the card taking the glass.
+bool max_feed_apps_open(max_feed_t *f);            // on page 0 over OVERVIEW or EMPTY; false (no change) otherwise
+bool max_feed_apps_turn(max_feed_t *f, int dir);   // +1 next (finger left); false (no change) past either end
+bool max_feed_apps_pick(max_feed_t *f);            // closes onto the Overview's page 0; false when Apps is not open
+int max_feed_apps_pages(const max_feed_t *f);      // ceil(cards / 6); 0 for none
 
 // The agent page (spec section 3). While it is open the page walks the Overview's order as it was when the page opened,
 // minus the agents no longer listed, then the agents listed since, by need.

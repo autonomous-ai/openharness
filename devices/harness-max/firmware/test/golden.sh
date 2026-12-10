@@ -8,7 +8,8 @@
 # after a Reply heard nothing (card-again), Not sent. Try again. after a Clarify (card-not-sent), a Reply's Talk 7 s in
 # with the card quoted (card-reply-talk), the toast over the Overview (toast) and the bell with two waiting (bell). The
 # update to 0.1.4 over page 1: at its begin (update-0), at 42 % (update-42), restarting (update-restarting), and the
-# Overview back with the failure notice (update-failed).
+# Overview back with the failure notice (update-failed). The Apps page of frame 09 from page 1: six cards with Orca shown
+# (apps), the second page of nine apps (apps-page2), and its header and Back alone with no app (apps-none).
 #   test/golden.sh --record   writes the baseline, test/golden.txt
 #   test/golden.sh --check    compares a fresh render with it: exit 0 match, 1 differs, 2 no baseline
 # Builds test/max_render.c with the Max's feed, Talk and view, and the Pro's compositor, Pod model and pets, into
@@ -46,7 +47,7 @@ cc -std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Werror -O1 -g -DHT_WIDTH=1920 -DHT_
 
 for s in unlinked empty page1 page2 page-working page-done page-needs recap recap-scrolled talk-listening talk-sending \
          card card-reply-alone card-answer-in card-kn card-sending card-again card-not-sent card-reply-talk toast bell \
-         update-0 update-42 update-restarting update-failed; do
+         update-0 update-42 update-restarting update-failed apps apps-page2 apps-none; do
     "$out/max_render" "$s" "$out/$s.ppm" >/dev/null
     echo "$(shasum -a 256 < "$out/$s.ppm" | cut -d' ' -f1)  $s"
 done | LC_ALL=C sort > "$out/now.txt"
