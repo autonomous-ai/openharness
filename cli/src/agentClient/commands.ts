@@ -471,13 +471,13 @@ async function targetAway(s: Setup, o: Opened, name: string, away: Away): Promis
  * section 5), asked of this computer's Agent Messages once no harness here has the name (`target` listed the stopped ones
  * too), then read on its computer by its id as `--machine` reads it: that computer's own owner check decides what is
  * shown, and [away] becomes it, so the next steps name it. Null where Agent Messages say nothing of the name: off, a
- * daemon from before `resolve`, a refusal with no line (the service not running there), or no answer in time; the caller
- * then says what it said before. A refusal of theirs (another account's harness, a name two could be) is said in its own
- * code and line.
+ * daemon from before `resolve`, no harness of the account by it (a typo is still a show's), a refusal with no line (the
+ * service not running there), or no answer in time; the caller then says what it said before. A refusal of theirs
+ * (another account's harness, a name two could be) is said in its own code and line.
  */
 async function accountTarget(s: Setup, o: Opened, name: string): Promise<{ target: Target; away: Away | null } | null> {
   const answer = await o.daemon.request('agent_messages', { action: 'resolve', name }).catch(() => null)
-  if (!answer || answer.error === 'MESSAGES_OFF' || answer.error === 'UNKNOWN_ACTION') return null
+  if (!answer || answer.error === 'MESSAGES_OFF' || answer.error === 'UNKNOWN_ACTION' || answer.error === 'UNKNOWN_RECIPIENT') return null
   if (typeof answer.error === 'string') {
     if (typeof answer.detail === 'string') throw new AgentClientError(answer.error, answer.detail)
     return null
