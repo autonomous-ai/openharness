@@ -136,6 +136,7 @@ export class Mailbox {
 
   stop(): void {
     this.pause()
+    this.deps.store.saveDue()
   }
 
   /**
@@ -388,6 +389,6 @@ export class Mailbox {
   }
 
   private save(): void {
-    try { this.deps.store.save() } catch { /* kept in memory; the next change saves again */ }
+    this.deps.store.saveSoon()
   }
 }

@@ -186,6 +186,7 @@ describe('Agent Messages\' saved state', () => {
     expect(readdirSync(join(dir, 'state'))).toEqual(['state.json'])
     store.record(fileMessage(2))
     store.state.fileOutbox.push({ ...handOver, messageId: 'm0000002' })
+    store.record(message(3))
     disk.touched = []
     store.save()
     // A stop after the hand-overs leaves one whose message is not kept yet, which the next load drops; the other order
@@ -193,7 +194,7 @@ describe('Agent Messages\' saved state', () => {
     expect(disk.touched.filter((t) => t.startsWith('rename '))).toEqual([`rename ${join(dir, 'state', 'file-outbox.json')}`,
       `rename ${join(dir, 'state', 'file-messages.json')}`, `rename ${store.file}`])
     disk.touched = []
-    store.record(message(3))
+    store.record(message(4))
     store.save()
     expect(disk.touched.filter((t) => t.includes(join(dir, 'state', 'file-')))).toEqual([])
   })
