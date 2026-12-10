@@ -101,6 +101,11 @@ const _failed = {
 /// A failed browser's fix, for its person: the line, and the commands that do it, the same the agent's CLI prints.
 typedef _Fix = ({String line, List<String> commands});
 
+/// Linux's install, which the person runs in their own terminal: nothing here asks for a password. Ubuntu 22.04's and
+/// Debian 12's package managers give a Podman older than 4.6, so every line that gives these says where a newer one is.
+const _linuxInstall = ['sudo apt install podman', 'sudo dnf install podman'];
+const _newerPodman = 'If it gives no 4.6 or newer, get one from podman.io.';
+
 /// The fix for [browser] on its own computer, which [computer] names, or null with none: a state only the person's
 /// Retry answers, or a frame with no platform (an older daemon), whose commands the panel can't pick.
 _Fix? _fix(AgentBrowser browser, String computer) {
@@ -138,13 +143,11 @@ _Fix? _fix(AgentBrowser browser, String computer) {
             'machine start',
       ],
     ),
-    // The person runs sudo in their own terminal: nothing here asks for a password. Ubuntu 22.04's and Debian 12's
-    // package managers give a Podman older than 4.6.
     ('needs_setup', 'no_podman') => (
       line:
-          'Podman isn\'t installed. Install it with your package manager. If it '
-          'gives no 4.6 or newer, get one from podman.io.',
-      commands: const ['sudo apt install podman', 'sudo dnf install podman'],
+          'Podman isn\'t installed. Install it with your package manager. '
+          '$_newerPodman',
+      commands: _linuxInstall,
     ),
     // A machine is macOS's alone: Linux runs Podman on the computer itself.
     ('needs_setup', 'no_machine') when mac => (
@@ -162,8 +165,8 @@ _Fix? _fix(AgentBrowser browser, String computer) {
       commands: const ['brew install podman'],
     ),
     ('podman_manual' || 'podman_install_failed', _) => (
-      line: 'Install Podman yourself with your package manager',
-      commands: const [],
+      line: 'Install Podman yourself with your package manager. $_newerPodman',
+      commands: _linuxInstall,
     ),
     // Homebrew upgrades only its own: Podman's pkg installer puts it in /opt/podman.
     ('podman_old', _) when mac => (
@@ -174,9 +177,9 @@ _Fix? _fix(AgentBrowser browser, String computer) {
     ),
     ('podman_old', _) => (
       line:
-          'Podman is older than 4.6. Update it with your package manager. If it '
-          'gives no 4.6 or newer, get one from podman.io.',
-      commands: const [],
+          'Podman is older than 4.6. Update it with your package manager. '
+          '$_newerPodman',
+      commands: _linuxInstall,
     ),
     // A machine that runs while its Podman fails: `machine start` on it fails ("VM already running or starting").
     ('podman_down', _) when mac => (

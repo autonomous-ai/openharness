@@ -395,9 +395,10 @@ is never in the saved layout or the desk.
   manager. If it gives no 4.6 or newer, get one from podman.io.` with `sudo
   apt install podman` or `sudo dnf install podman`, which the person runs
   in their own terminal (nothing in the panel asks for a password), and
-  Install; `Install Podman yourself with your package manager` and `Podman
-  is older than 4.6. Update it with your package manager. If it gives no 4.6
-  or newer, get one from podman.io.` alone with Retry; `Podman isn't
+  Install; `Install Podman yourself with your package manager. If it gives
+  no 4.6 or newer, get one from podman.io.` and `Podman is older than 4.6.
+  Update it with your package manager. If it gives no 4.6 or newer, get one
+  from podman.io.` with the same two commands and Retry; `Podman isn't
   answering` with `podman info` and Retry. On both,
   `Too many browsers on Ken Mac. Stop one, then retry.` alone with Retry. A
   line with no command has no `or ask the agent to do it`. A computer with an
