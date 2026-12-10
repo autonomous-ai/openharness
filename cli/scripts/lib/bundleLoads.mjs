@@ -4,6 +4,7 @@
  * what runs would depend on what those folders hold. build-bundle.mjs checks each of its builds with checkBuild.
  */
 import { isBuiltin } from 'node:module'
+import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 
@@ -32,6 +33,11 @@ export const bundleCheckOptions = {
 
 const unreadableName = new Set(Object.keys(bundleCheckOptions.logOverride))
 
+/** A file as checkBuild names it. esbuild names each file from the build's working folder (process.cwd() unless
+ *  absWorkingDir is set), so one outside it, such as a BUNDLE_OUT_DIR elsewhere, would read as a run of ../: its
+ *  absolute path reads clearer. */
+const shown = (file) => (file.startsWith('../') ? resolve(file) : file)
+
 /** Each output's imports a run loads by name: external, and neither relative (the build's own files and chunks) nor a
  *  Node built-in. An absolute path counts as one: none is allowed yet. */
 export function byNameLoads(metafile) {
@@ -46,9 +52,9 @@ export function checkBuild(...results) {
   const lines = new Set()
   for (const result of results) {
     if (!result.metafile) throw new Error("checkBuild needs each build's metafile (metafile: true)")
-    for (const { output, module } of byNameLoads(result.metafile)) lines.add(`  ${output}: ${module}`)
+    for (const { output, module } of byNameLoads(result.metafile)) lines.add(`  ${shown(output)}: ${module}`)
     for (const { id, location, text } of result.warnings) {
-      if (unreadableName.has(id)) lines.add(`  ${location.file}:${location.line}: ${text}`)
+      if (unreadableName.has(id)) lines.add(`  ${shown(location.file)}:${location.line}: ${text}`)
     }
   }
   if (lines.size) throw new Error(['the bundle loads modules by name (cli/scripts/lib/bundleLoads.mjs):', ...lines].join('\n'))
