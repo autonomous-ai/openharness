@@ -56,6 +56,7 @@ function setup(over: Partial<KeyPressDeps> & { directory?: Directory | null } = 
     record: (entry, result, reason) => { records.push({ entry, result, ...(reason !== undefined ? { reason } : {}) }) },
     log: (line) => { logs.push(line) },
     now: () => 1_000,
+    computer: () => 'studio',
     ...deps,
   }
   const keyPress = createKeyPress(all)
@@ -404,7 +405,8 @@ describe('createKeyPress', () => {
       ['PANE_BUSY', said({ ok: false, code: 'PANE_BUSY', pressed: 0 }), { error: 'PANE_BUSY' }, 'builder\'s pane is busy: try again'],
       ['AGENT_CHANGED', said({ ok: false, code: 'AGENT_CHANGED', pressed: 0 }), { error: 'CHANGED' }, 'builder changed, ask again'],
       ['AGENT_NOT_FOUND', said({ ok: false, code: 'AGENT_NOT_FOUND', pressed: 0 }), { error: 'NOT_RUNNING' }, 'builder is not running'],
-      ['UNSUPPORTED', said({ ok: false, code: 'UNSUPPORTED', pressed: 0 }), { error: 'TOO_OLD' }, 'Update Harness on builder\'s computer.'],
+      // This computer's own daemon has no key door: named as the person knows this computer.
+      ['UNSUPPORTED', said({ ok: false, code: 'UNSUPPORTED', pressed: 0 }), { error: 'TOO_OLD' }, 'Update Harness on studio.'],
       ['INVALID_REQUEST', said({ ok: false, code: 'INVALID_REQUEST', pressed: 0 }), { error: 'KEY_NOT_TAKEN' }, NOT_TAKEN],
       ['DAEMON_UNREACHABLE', said({ ok: false, code: 'DAEMON_UNREACHABLE', pressed: 0 }), { error: 'KEY_NOT_TAKEN' }, NOT_TAKEN],
       // The door may have pressed them before the line went quiet: pressed again, they could answer the next dialog.

@@ -84,6 +84,10 @@ describe('createKeySend', () => {
     t.pressHere.mockResolvedValueOnce({ error: 'PANE_BUSY' })
     await expect(t.send({ pane: '%1', to: 'api', keys: ['Enter'] })).rejects.toMatchObject({ code: 'PANE_BUSY', message: 'api\'s pane is busy: try again' })
     expect(t.count.mock.calls.at(-1)).toEqual(['agent_keys_refused_busy'])
+    // This computer's own daemon without the key door: named as the person knows this computer.
+    t.pressHere.mockResolvedValueOnce({ error: 'TOO_OLD' })
+    await expect(t.send({ pane: '%1', to: 'api', keys: ['Enter'] })).rejects.toMatchObject({ code: 'TOO_OLD', message: 'Update Harness on Mac.' })
+    expect(t.count.mock.calls.at(-1)).toEqual(['agent_keys_refused_too_old'])
   })
 
   it('asks another of the person\'s machines with press', async () => {

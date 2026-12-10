@@ -360,6 +360,18 @@ describe('harness keys, on the teammate\'s computer', () => {
     expect(t.pressKeys).toHaveBeenCalledTimes(1)
   })
 
+  it('a daemon here without the key door names this computer to update, for a leader here and on another', async () => {
+    // lead leads `app` here; phone, on laptop, leads `ops`.
+    const t = setup({ tabs: [{ id: 'app', name: 'app', panes: [lead, api, phone], leader: lead }, { id: 'ops', name: 'ops', panes: [phone], leader: phone }] })
+    t.pressKeys.mockResolvedValue({ ok: false, code: 'UNSUPPORTED', pressed: 0 })
+    const UPDATE = 'Update Harness on studio.'
+    expect(await t.ask({ action: 'keys', pane: '%1', to: 'api', keys: ['Enter'] })).toEqual({ error: 'TOO_OLD', detail: UPDATE })
+    expect(await t.ask(pressOf(), LAPTOP)).toEqual({ error: 'TOO_OLD', detail: UPDATE })
+    // Kept with the same line on this computer.
+    const failed = expect.objectContaining({ statuses: [expect.objectContaining({ code: 'TOO_OLD', reason: UPDATE })] })
+    expect(await t.history()).toEqual([failed, failed])
+  })
+
   it('carries a door that may have pressed the keys to the leader as unconfirmed', async () => {
     const { m1, m2 } = pair()
     expect(await m1.ask({ action: 'keys', pane: '%1', to: 'phone', keys: ['2', 'Enter'] })).toMatchObject({ state: 'sent' })
