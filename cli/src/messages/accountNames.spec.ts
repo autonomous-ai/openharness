@@ -1,9 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import { ambiguousText, matchNamed, nameAll, type NameEntry } from './accountNames.js'
 import type { Member } from './directory.js'
+import { parseMessage } from './model.js'
 
 const member = (agentId: string, machineId = 'm1'): Member => ({ machineId, agentId })
 const entry = (name: string, agentId: string, account?: string): NameEntry => ({ member: member(agentId), name, ...(account ? { account } : {}) })
+/** A message from `name`, as the receiving computer and the sender's own store read it back (model.ts `parseMessage`). */
+const sent = (name: string): unknown => ({ id: 'm0000001', tabId: 't1', at: 1, text: 'hi',
+  from: { machineId: 'm1', agentId: 'a1', name, engine: 'claude', machine: 'mac' }, to: [{ machineId: 'm2', agentId: 'a2', name }] })
 const named = (entries: NameEntry[]): string[] => {
   const names = nameAll(entries)
   return entries.map((e) => names.get(`${e.member.machineId}/${e.member.agentId}`)!)
@@ -32,6 +36,32 @@ describe('nameAll', () => {
 
   it('names a harness its computer has not told harness-<id4>', () => {
     expect(named([entry('', '1a2b3c4d')])).toEqual(['harness-1a2b'])
+  })
+
+  it('cuts a long title so the whole name fits the 200 characters a message keeps, never its id', () => {
+    const uuid = '1a2b3c4d-0000-4000-8000-000000000001'
+    const [one] = named([entry('t'.repeat(200), uuid)])
+    expect(one).toBe(`${'t'.repeat(200 - 1 - uuid.length)}-1a2b`)
+    expect(parseMessage(sent(one))).not.toBeNull()
+  })
+
+  it('keeps two long titles that differ only past the cut apart by their ids, each within 200 characters', () => {
+    const a = '1a2b3c4d-0000-4000-8000-00000000000a', b = '1a2b3c4d-0000-4000-8000-00000000000b'
+    const names = named([entry(`${'t'.repeat(199)}x`, a), entry(`${'t'.repeat(199)}y`, b)])
+    expect(names).toEqual([`${'t'.repeat(200 - 1 - a.length)}-${a}`, `${'t'.repeat(200 - 1 - b.length)}-${b}`])
+    for (const name of names) expect(parseMessage(sent(name))).not.toBeNull()
+  })
+
+  it("cuts another account's long name the same way, its id whole", () => {
+    const uuid = 'b0b0aaaa-0000-4000-8000-000000000001'
+    const [one] = named([entry('w'.repeat(200), uuid, 'bob')])
+    expect(one).toBe(`bob/${'w'.repeat(200 - 1 - uuid.length - 4)}-b0b0`)
+  })
+
+  it('never cuts a character in two', () => {
+    const uuid = '1a2b3c4d-0000-4000-8000-000000000001'
+    const [one] = named([entry(`${'t'.repeat(200 - 1 - uuid.length - 1)}😀`, uuid)])
+    expect(one).toBe(`${'t'.repeat(200 - 1 - uuid.length - 1)}-1a2b`)
   })
 
   it('takes out what could redraw a terminal', () => {
