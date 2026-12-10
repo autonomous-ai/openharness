@@ -231,11 +231,11 @@ describe('harness browser', () => {
         "Podman isn't answering. `podman info` shows why. Then run this again."],
       ['browser_limit', { state: 'browser_limit' },
         ...SAME('Too many browsers run on this computer for its memory. Ask your person to stop one, then run this again.')],
-      ['image_failed', { state: 'image_failed' }, ...SAME("The browser's image didn't build. Ask your person to press Retry in your Browser.")],
+      ['image_failed', { state: 'image_failed' }, ...SAME("The browser's image didn't build. Ask your person to press Retry or Start in your Browser.")],
       ...([
         ['profile_unwritable', "Browser can't save its login"], ['proxy_failed', 'Proxy is not reachable'],
         ['device_failed', "Device settings didn't apply"], ['browser_stopped', 'Browser stopped'],
-      ] as const).map(([state, line]) => [state, { state }, ...SAME(`${line}. Ask your person to press Retry in your Browser.`)] as const),
+      ] as const).map(([state, line]) => [state, { state }, ...SAME(`${line}. Ask your person to press Retry or Start in your Browser.`)] as const),
       ['state_unreadable', { state: 'state_unreadable' }, ...SAME("Harness can't read its browser data. Ask your person.")],
     ]
     const cases = rows.flatMap(([name, reply, mac, linux]) => (['darwin', 'linux'] as const).flatMap((platform) =>
