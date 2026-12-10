@@ -8,6 +8,9 @@ export const NAME_ID_CHARS = 4
 export const UNKNOWN_NAME = 'harness'
 /** How many harnesses an ambiguous name's refusal names; one line an agent reads, not the whole account. */
 export const AMBIGUOUS_SHOWN = 6
+/** The longest name a message's sender and recipient hold (model.ts `parseMessage`): a longer one is refused by the
+ *  receiving computer and leaves the sender's own kept copy unread at its next start. */
+export const NAME_MAX = 200
 
 /** `name`: the display name, '' when not known; `account`: another account's label (`bob`). */
 export interface NameEntry { member: Member; name: string; account?: string }
@@ -18,6 +21,13 @@ const ESCAPE = /\u001b\[[0-?]*[ -/]*[@-~]/gu
 const clean = (value: string): string => cleanName(value.replace(ESCAPE, ''))
 const key = (m: Member): string => `${m.machineId}/${m.agentId}`
 
+/** `base` cut so `<base>-<id>` fits `NAME_MAX` with the whole id, the most a collision can add, so the id is never cut
+ *  and names stay unique; never between the two halves of a character. */
+const fit = (base: string, id: string): string => {
+  const cut = base.slice(0, Math.max(0, NAME_MAX - 1 - id.length))
+  return /[\uD800-\uDBFF]$/u.test(cut) && cut.length < base.length ? cut.slice(0, -1) : cut
+}
+
 /** How many characters two strings share from their start. */
 const common = (a: string, b: string): number => {
   let i = 0
@@ -26,8 +36,9 @@ const common = (a: string, b: string): number => {
 }
 
 /**
- * Each entry's name, `<name>-<id4>` (another account's `<account>/<name>-<id4>`), by `${machineId}/${agentId}`. A name
- * is told apart by its id alone, so one name reads the same in every command, list and error: two harnesses whose
+ * Each entry's name, `<name>-<id4>` (another account's `<account>/<name>-<id4>`), by `${machineId}/${agentId}`, its
+ * `<name>` (with `<account>/`) cut to fit `NAME_MAX`. A name is told apart by its id alone, so one name reads the same
+ * in every command, list and error: two harnesses whose
  * names read the same in any case and whose ids share their first 4 characters both get more, each up to the shortest
  * start of its id no other of that name shares. Ids are sorted, so that is one more than the longest start a neighbour
  * shares: the directory holds up to 24 tabs of 64 panes, and comparing every pair of one name would be 1,536² reads.
@@ -36,9 +47,11 @@ export function nameAll(entries: readonly NameEntry[]): Map<string, string> {
   const groups = new Map<string, Array<{ member: Member; base: string; id: string }>>()
   for (const e of entries) {
     const name = clean(e.name) || UNKNOWN_NAME
-    const base = e.account ? `${clean(e.account)}/${name}` : name
+    const id = clean(e.member.agentId) || '?'
+    // Cut before grouping: two long titles that differ only past the cut then share a group and differ by their ids.
+    const base = fit(e.account ? `${clean(e.account)}/${name}` : name, id)
     const group = groups.get(base.toLowerCase()) ?? []
-    group.push({ member: e.member, base, id: clean(e.member.agentId) || '?' })
+    group.push({ member: e.member, base, id })
     groups.set(base.toLowerCase(), group)
   }
   const names = new Map<string, string>()
