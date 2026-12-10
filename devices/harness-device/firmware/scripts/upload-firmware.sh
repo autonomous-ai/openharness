@@ -98,6 +98,8 @@ gcloud storage --help >/dev/null 2>&1 || { echo "error: this gcloud is too old f
 # failed or interrupted run (e.g. build error, Ctrl-C) doesn't leave version.txt advanced with nothing published.
 # It gets back the exact bytes it held before the run (#5110), not the published version bumped from: a stale
 # local one stays stale, and its newline or CRLF stay as they were. One the run created is removed.
+# Every name it reads starts empty here: one exported in the caller's shell is not the run's to restore or delete.
+VER_SAVED=""; VER_SNAP=""; PUBLISHED=0; SRC=""; DST=""; REMOTE_BIN=""; DESCRIBE_ERR=""; BUILD_LOG=""
 cleanup() {
   local rc=$?
   if [ -n "${VER_SAVED:-}" ] && [ "${PUBLISHED:-0}" -ne 1 ]; then
