@@ -4,8 +4,8 @@ send_hello is lifted out of main/cable/pro_cable.c and compiled against stubs th
 checks the real builder. The capability keys (swarms, recap, activity, stats, player, ota, appFilter, questionTier,
 appCards, needs, clock, recents) are what make the daemon send the Pro extra fields; the round dial's carry, draft, form, visit, workspace, selection and metrics, and speech, must not appear.
 
-A Harness Max compiles the same file with CABLE_BOARD="max", CABLE_HELLO_OTA=0 and CABLE_SCREEN_MODES=0: its hello names
-its board, offers no update path, and has no clock, recents or screen."""
+A Harness Max compiles the same file with CABLE_BOARD="max", CABLE_HELLO_OTA=1 and CABLE_SCREEN_MODES=0: its hello names
+its board, offers the update path, and has no clock, recents or screen."""
 from pathlib import Path
 import re
 import subprocess
@@ -106,14 +106,15 @@ assert pairs == [
     ("clock", "v1"),
     ("recents", "v1"),
 ], pairs
-# A Harness Max build: its own board, no update offer (the daemon then offers it nothing), and no Inbox mode.
-max_pairs = hello_pairs(['-DCABLE_BOARD="max"', "-DCABLE_HELLO_OTA=0", "-DCABLE_SCREEN_MODES=0", "-DHT_WIDTH=1920",
+# A Harness Max build: its own board, the update offer (the daemon offers it the harness-max manifest key), and no
+# Inbox mode.
+max_pairs = hello_pairs(['-DCABLE_BOARD="max"', "-DCABLE_HELLO_OTA=1", "-DCABLE_SCREEN_MODES=0", "-DHT_WIDTH=1920",
                          "-DHT_HEIGHT=480"], 1920, False)
 assert max_pairs == [("board", "max") if p == ("board", "pro") else p for p in pairs
-                     if p not in (("ota", "v1"), ("clock", "v1"), ("recents", "v1"))], max_pairs
+                     if p not in (("clock", "v1"), ("recents", "v1"))], max_pairs
 keys = {k for k, _ in pairs}
 for round_only in ("carry", "draft", "speech", "form", "visit", "workspace", "selection", "metrics", "pcm16"):
     assert round_only not in keys and round_only not in body, f"hello mentions {round_only}"
 # The real hello is not conditional on a board define: nothing in it may be compiled out.
 assert "#if" not in body and "DEVICE_" not in body
-print("Pro hello: fw product proto hw board swarms recap activity stats player ota appFilter questionTier appCards mac settings needs clock recents, and no round-dial keys; Max hello: the same with board=max and no ota, clock, recents or screen")
+print("Pro hello: fw product proto hw board swarms recap activity stats player ota appFilter questionTier appCards mac settings needs clock recents, and no round-dial keys; Max hello: the same with board=max, ota, and no clock, recents or screen")

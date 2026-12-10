@@ -2911,7 +2911,7 @@ static void a_new_session_clears_recents(void)
 }
 #else
 // The Max builds pro_cable.c with CABLE_SCREEN_MODES 0: its hello and settings are as before, and a `clock`, `recents` or
-// `screen` from a daemon reaches nothing.
+// `screen` from a daemon reaches nothing. Its hello offers the update path (CABLE_HELLO_OTA 1, as run.sh builds it).
 static void max_hello_has_no_clock_recents_or_screen(void)
 {
     cfg_screen = 1;
@@ -2919,7 +2919,9 @@ static void max_hello_has_no_clock_recents_or_screen(void)
     CHECK(!cJSON_GetObjectItemCaseSensitive(hello, "clock") && !cJSON_GetObjectItemCaseSensitive(hello, "recents"));
     CHECK(cJSON_GetObjectItemCaseSensitive(hello, "settings") && !settings_screen(hello));
     const cJSON *board = cJSON_GetObjectItemCaseSensitive(hello, "board");   // run.sh builds it with the Max's board
-    CHECK(cJSON_IsString(board) && !strcmp(board->valuestring, "max") && !cJSON_GetObjectItemCaseSensitive(hello, "ota"));
+    const cJSON *ota = cJSON_GetObjectItemCaseSensitive(hello, "ota");
+    CHECK(cJSON_IsString(board) && !strcmp(board->valuestring, "max"));
+    CHECK(cJSON_IsString(ota) && !strcmp(ota->valuestring, "v1"));
     cJSON_Delete(hello);
     welcome();
     uint32_t b0, b1, u0, u1;

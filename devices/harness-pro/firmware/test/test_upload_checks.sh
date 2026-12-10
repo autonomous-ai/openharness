@@ -169,15 +169,15 @@ expect "non-object manifest aborts" 1 "not a JSON object" --merge-test "$T/arr.j
 echo 'not json' > "$T/bad.json"
 expect "unparseable manifest aborts" 1 "not valid JSON" --merge-test "$T/bad.json"
 
-# 12. A Max release waits for the hello's flip (README, "Release over the cable", step 1): until the Max's
+# 12. A Max release needs the hello's update offer (README, "Release over the cable"): unless the Max's
 # main/CMakeLists.txt defines CABLE_HELLO_OTA=1, --dry-run and the upload refuse before the manifest is read. The
 # test-only UPLOAD_FW_HELLO_CMAKELISTS stands in for that file. Past the check, the run's next step is the curl stub.
 FLIP="CABLE_HELLO_OTA=1"
-# hello_refused NAME ARGS...: exits 1 naming the flip, and no stub ran.
+# hello_refused NAME ARGS...: exits 1 naming the flip in the Max's main/CMakeLists.txt, and no stub ran.
 hello_refused() {
     local name="$1" out rc; shift
     out="$(bash "$S" "$@" 2>&1)"; rc=$?
-    if [ "$rc" -eq 1 ] && printf '%s' "$out" | grep -qF "$FLIP" && printf '%s' "$out" | grep -qF "step 1" \
+    if [ "$rc" -eq 1 ] && printf '%s' "$out" | grep -qF "$FLIP in the Max's main/CMakeLists.txt" \
         && ! printf '%s' "$out" | grep -qF "must not run"
     then pass "$name"
     else flunk "$name" "rc=$rc, want 1 naming $FLIP and no stub: $out"; fi
@@ -217,9 +217,9 @@ hello_file 'target_compile_definitions(${COMPONENT_LIB} PRIVATE CABLE_HELLO_OTA=
 UPLOAD_FW_HELLO_CMAKELISTS="$T/CMakeLists.txt" hello_refused "max hello not 1 refuses" --board max --dry-run
 UPLOAD_FW_HELLO_CMAKELISTS="$T/no-such-CMakeLists.txt" hello_refused "max with no CMakeLists refuses" --board max
 
-# The repository's own Max says CABLE_HELLO_OTA=0 until its first release: a dry run refuses before the network. The
-# first release's PR, which flips it, turns this case into past_hello.
-hello_refused "max --dry-run refuses against the repository's hello" --board max --dry-run
+# The repository's own Max says CABLE_HELLO_OTA=1 (its hello offers the update path): a dry run passes the hello check
+# and reaches the manifest read.
+past_hello "max --dry-run passes against the repository's hello" --board max --dry-run
 
 # 13. Publishing, for both boards, against a fake bucket (#5051). Each case runs a copy of the script in a fresh temp
 # tree laid out as devices/, so a build lands there and never in this checkout, with fakes first on PATH: gcloud

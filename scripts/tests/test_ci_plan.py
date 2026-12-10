@@ -483,9 +483,9 @@ class SelectionTests(unittest.TestCase):
                     self.assertIn(text, jobs.get(job, ""))
 
     def test_the_maxs_hello_flip_runs_the_upload_guards_test(self):
-        # upload-firmware.sh refuses a Max release while the Max's main/CMakeLists.txt keeps CABLE_HELLO_OTA=0, and the
-        # Pro's test_upload_checks.sh holds that refusal to the repository's own file: the PR that flips the hello must
-        # run it. It runs in firmware-checks, through the Pro's run.sh, which every devices/ change selects.
+        # upload-firmware.sh refuses a Max release unless the Max's main/CMakeLists.txt defines CABLE_HELLO_OTA=1, and the
+        # Pro's test_upload_checks.sh holds that check to the repository's own file: a PR that changes the hello must run
+        # it. It runs in firmware-checks, through the Pro's run.sh, which every devices/ change selects.
         test = "devices/harness-pro/firmware/test"
         full_checkout(self, ".github/workflows/ci.yml", f"{test}/run.sh", f"{test}/test_upload_checks.sh")
         self.assertIn("firmware", planner.select(["devices/harness-max/firmware/main/CMakeLists.txt"])[0])
@@ -503,8 +503,8 @@ class SelectionTests(unittest.TestCase):
         self.assertIsNotNone(call)
         self.assertEqual(re.findall(r"(?m)^exit\b.*$", run_sh[:call.start()]), [])
         # The test keeps the case that reads the repository's own hello (no UPLOAD_FW_HELLO_CMAKELISTS in its place, set
-        # nowhere but as a prefix of one command), and its failures fail it. The flip turns that case's hello_refused
-        # into past_hello.
+        # nowhere but as a prefix of one command), and its failures fail it. That case is past_hello, as the hello offers
+        # updates (CABLE_HELLO_OTA=1); it would be hello_refused were the hello turned off.
         checks = (REPOSITORY / f"{test}/test_upload_checks.sh").read_text()
         self.assertRegex(checks, r'(?m)^(hello_refused|past_hello) "[^"\n]*" --board max --dry-run$')
         for line in re.findall(r"(?m)^(?!\s*#).*UPLOAD_FW_HELLO_CMAKELISTS.*$", checks):

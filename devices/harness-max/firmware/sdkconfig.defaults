@@ -18,8 +18,8 @@ CONFIG_PARTITION_TABLE_CUSTOM=y
 CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
 
 # --- OTA ---
-# Dual-OTA partitions (see partitions.csv) + rollback, as the Pro. M0 has no update path; rollback is in the bootloader
-# now so the OTA that comes later finds it there (OTA never writes the bootloader).
+# Dual-OTA partitions (see partitions.csv) + rollback, as the Pro. Rollback has been in the bootloader since M0, before
+# the update over the cable (M5), because an update never writes the bootloader.
 CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
 CONFIG_BOOTLOADER_LOG_LEVEL_WARN=y
 

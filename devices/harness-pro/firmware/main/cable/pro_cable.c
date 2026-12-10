@@ -37,7 +37,7 @@
 
 // The hello's board, whether it offers the update path, and whether it has the Inbox mode (the `screen` setting, and the
 // `clock` and `recents` frames it reads); another device that builds this file sets all three (Harness Max:
-// CABLE_BOARD="max", CABLE_HELLO_OTA=0, CABLE_SCREEN_MODES=0). The Pro's build sets none.
+// CABLE_BOARD="max", CABLE_HELLO_OTA=1, CABLE_SCREEN_MODES=0). The Pro's build sets none.
 #ifndef CABLE_BOARD
 #define CABLE_BOARD "pro"
 #endif

@@ -123,11 +123,11 @@ cable_obj() {   # cable_obj <limit-bytes> <source>...  (every frame capped at 1 
 cable_obj 1024 "$cable/cable_json_guard.c" "$cable/cable_features.c" "$cable/cable_machines.c" "$cable/cable_scroll.c" \
                "$cable/cable_frame.c" "$cable/hello_pace.c"
 cc -std=c11 -D_DEFAULT_SOURCE -w -O1 -g -c -o "$out/cJSON.o" "$cjson/cJSON.c"
-# Twice: as the Pro builds pro_cable.c, and as the Max does (its CMakeLists' three: board max, no update path, and
+# Twice: as the Pro builds pro_cable.c, and as the Max does (its CMakeLists' three: board max, the update path, and
 # CABLE_SCREEN_MODES=0: no screen, clock or recents).
 for build in pro max; do
     modes=()
-    if [[ "$build" == max ]]; then modes=(-DCABLE_BOARD=\"max\" -DCABLE_HELLO_OTA=0 -DCABLE_SCREEN_MODES=0); fi
+    if [[ "$build" == max ]]; then modes=(-DCABLE_BOARD=\"max\" -DCABLE_HELLO_OTA=1 -DCABLE_SCREEN_MODES=0); fi
     cc "${cc_flags[@]}" ${modes[@]+"${modes[@]}"} -DHOST_ESP_LOG_HOOK -Wframe-larger-than=1024 -c \
        -o "$out/pro_cable_$build.o" "$cable/pro_cable.c"
     cc "${cc_flags[@]}" ${modes[@]+"${modes[@]}"} -DHOST_ESP_LOG_HOOK -o "$out/test_pro_cable_$build" \
