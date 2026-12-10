@@ -343,9 +343,10 @@ exit 0
 
 // Run 48392824396: the install job's OpenCode step hung from 20:28 to the job's 30-minute limit, past its own 10. The
 // runner ends a step once the shell's stdout and stderr pipes close, and its kill reaches only the shell's tree, so a
-// process holding an inherited copy of those pipes outside that tree holds the step past every timeout: `node --import
-// tsx` starts esbuild's service with stderr inherited. bounded.ps1 starts a command with none of its handles, its
-// output in files, and ends on its bound.
+// process holding an inherited copy of those pipes outside that tree would hold the step past every timeout.
+// bounded.ps1 starts a command with none of its handles, its output in files, and ends on its bound. Runs 48485187304,
+// 48490726042 and 48467047107 then showed the runner running out of memory, which runs no timeout: it also ends at a
+// memory floor.
 describe('bounded.ps1', () => {
   const text = () => readFileSync(boundedPs1, 'utf8')
 
@@ -392,15 +393,40 @@ describe('bounded.ps1', () => {
     expect(script.slice(print)).toContain("[IO.File]::Open($file, 'Open', 'Read', 'ReadWrite, Delete')")
   })
 
-  // Windows PowerShell 5.1 leaves ExitCode empty unless the handle was read while the process ran; a bound that fired
-  // exits 124, as GNU timeout does.
-  it('exits with the command\'s exit code, or 124 when the bound fired', () => {
+  // Windows PowerShell 5.1 leaves ExitCode empty unless the handle was read while the process ran; the time bound
+  // exits 124, as GNU timeout does, and the memory floor 125.
+  it('exits with the command\'s exit code, 124 on the time bound or 125 at the memory floor', () => {
     const script = text()
-    expect(script.indexOf('$null = $p.Handle')).toBeGreaterThan(-1)
-    expect(script.indexOf('$null = $p.Handle')).toBeLessThan(script.indexOf('$p.WaitForExit($Seconds * 1000)'))
+    const handle = script.indexOf('$null = $p.Handle')
+    const loop = script.indexOf('while ($true) {')
+    expect(handle).toBeGreaterThan(-1)
+    expect(handle).toBeLessThan(loop)
+    expect(script.indexOf('$p.WaitForExit(', loop)).toBeGreaterThan(loop)
     expect(script).toContain('$code = $p.ExitCode')
-    expect(script).toContain('$code = 124')
+    expect(script).toMatch(/\$code = 124; \$bound = "after \$Seconds s"/)
+    expect(script).toContain('$code = 125')
     expect(script.trimEnd().split('\n').at(-1)).toBe('exit $code')
+  })
+
+  // A runner out of memory runs no timeout (run 48467047107), so the floor is read between waits of at most 2 s, and a
+  // read that fails ends nothing.
+  it('reads the free commit between waits of at most 2 s', () => {
+    const script = text()
+    expect(script).toMatch(/^ *\[int\]\$MinFreeMB = 2048,?\r?$/m)
+    expect(script).toMatch(/\$p\.WaitForExit\(\[int\]\[Math\]::Max\(0, \[Math\]::Min\(2000, /)
+    expect(script).toMatch(/try \{ \$free = .*\(Get-CimInstance Win32_OperatingSystem -ErrorAction Stop\)\.FreeVirtualMemory \/ 1024\) \} catch \{ \}/)
+  })
+
+  // The memory lines go to the live log: they name processes by name and pid only, as a command line or a path can carry
+  // a token.
+  it('names the processes holding the most memory with no command line or path', () => {
+    const lines = text().split('\n')
+    const from = lines.findIndex((line) => line.includes('$byId = @{}'))
+    const to = lines.findIndex((line) => line.includes('the most memory: '))
+    expect(from).toBeGreaterThan(-1)
+    expect(to).toBeGreaterThan(from)
+    const code = lines.slice(from, to + 1).filter((line) => !/^\s*#/.test(line)).join('\n')
+    expect(code).not.toMatch(/CommandLine|ExecutablePath|(?<!IO)\.Path\b|MainModule/)
   })
 
   // Over SSH a standard user is refused taskkill (docs/windows-rules.md: "Access denied", nothing ended): the command
@@ -414,7 +440,8 @@ describe('bounded.ps1', () => {
     const said = lines[at].match(/^\s*(\$\w+) = /)?.[1] ?? '$said'
     const refused = lines[at + 1].match(/^\s*(\$\w+) = \$LASTEXITCODE\b/)?.[1]
     expect(refused, lines[at + 1]).toBeTruthy()
-    const killed = lines.find((line) => line.includes('killed after $Seconds s')) ?? ''
+    // $bound is "after $Seconds s" on the time bound (the exit-code case above pins it), the memory floor otherwise.
+    const killed = lines.find((line) => line.includes(': killed $bound')) ?? ''
     expect(killed).toMatch(/^\s*if \(\$p\.WaitForExit\(5000\)\) \{ \$verdict \+= /)
     expect(killed).toContain(refused ?? '$refused')
     expect(killed).toContain(said)

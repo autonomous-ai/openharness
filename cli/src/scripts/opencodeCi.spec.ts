@@ -257,7 +257,7 @@ describe('the OpenCode installed-daemon CI helper', { timeout: 90_000 }, () => {
     // Each step to the next line indented less than its keys; `\r?` for a CRLF checkout. Through bounded.ps1
     // (windowsCiChecks.spec.ts says why).
     const steps = windowsYml.match(/^ {6}- name: OpenCode[^\n]*\n(?: {8}[^\n]*\n)+/gm) ?? []
-    expect(steps.map(step => /-FilePath \(Get-Command node\)\.Source -ArgumentList '--import', 'tsx', 'scripts\/windows-ci\/opencode\.mts', '(\w+)', "\$env:RUNNER_TEMP\\oc-proj"\r?$/m.exec(step)?.[1]))
+    expect(steps.map(step => /-FilePath \(Get-Command node\)\.Source -ArgumentList '--import', 'tsx', 'scripts\/windows-ci\/opencode\.mts', '(\w+)', "\$env:RUNNER_TEMP\\oc-proj"(?: -AlsoEnd [^\n]*)?\r?$/m.exec(step)?.[1]))
       .toEqual(['bind', 'refused'])
     for (const step of steps) expect(step).toMatch(/^ {8}working-directory: cli\r?$/m)
     expect(windowsYml).not.toContain('opencode.mjs')
