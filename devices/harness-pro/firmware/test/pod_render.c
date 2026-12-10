@@ -11,7 +11,8 @@
 //   with the rows and the band: recap:<id>[:<suffix>]:need (recap:desk:short:need, recap:desk:long:need, recap:desk:long:mid:need), and the Needs
 //   mode's empty screen: needs:calm:standby|standby:h12|standby:0|orbit|orbit:0|orbit:openapp|orbit:nocable (calm_screen), its Inbox page:
 //   needs:page[:3|long|said|sending|off|noapp] (page_screen), its sent check: needs:sent, and its Talk lists: needs:talk[:scrolled|
-//   norecents|band|offline], needs:tabs, needs:agents:tab|offline|app (talk_screen). The demo is the
+//   norecents|band|offline], needs:tabs, needs:agents:tab|offline|app (talk_screen), and Talk's frame over its list, Pets' own screens
+//   with the lists' ‹: needs:pets:<id>:talk|send|w|r[:band] (pets_screen). The demo is the
 //   HTML mockup's: the same agents, tabs and times. `--skin pets` is accepted and ignored (Pets is the only interface).
 #include <stdio.h>
 #include <stdlib.h>
@@ -472,6 +473,35 @@ static bool talk_screen(const char *screen)
     return true;
 }
 
+// needs:pets:<id>:<state>[:band]: Talk's frame (#5127), opened by <id>'s Recents row on Talk's list (talk_screen's ten), Pets' own
+// screen with the lists' ‹ over it: talk listening since T0, send sending since T0 + 1000; w its send went and the room shows the
+// turn it began (its question closed, "Reading your message"), r that turn done with a short recap. band: the Needs you rows wait,
+// the band over the room and the ‹ 20 px lower.
+static bool pets_screen(const char *screen)
+{
+    char id[16] = "", state[8] = "";
+    if (sscanf(screen, "needs:pets:%15[a-z0-9]:%7[a-z]", id, state) != 2 || !talk_screen("needs:talk")) return false;
+    int row = -1;
+    for (int i = 0; i < M.talked_count; i++)
+        if (!strcmp(M.talked[i].id, id)) row = i;
+    const bool listen = !strcmp(state, "talk"), send = !strcmp(state, "send"), w = !strcmp(state, "w"), r = !strcmp(state, "r");
+    if (row < 0 || !(listen || send || w || r)) return false;
+    const uint32_t at = listen || send ? T0 : T0 - 2000;   // the room's: its words sent before the turn at T0
+    if (pod_nav_act(&N, &M, POD_A_TALK_TO, row, at).fx != POD_FX_VOICE_BEGIN) return false;
+    if (!listen) pod_nav_act(&N, &M, POD_A_TALK, 0, at + 1000);
+    if (w || r) {
+        pod_model_question_close(&M, id);
+        pod_model_turn(&M, id, "activity", "Reading your message", 3, T0);
+        if (r) {
+            pod_model_turn(&M, id, "done", NULL, 0, T0);
+            pod_model_recap(&M, id, "Read your message and fixed the checkout test. Everything is green.", false);
+        }
+        N.sending = false;   // released by its turn, as pod_nav_flip_recaps does
+        N.stack[N.depth - 1].view = r ? POD_V_RECAP : POD_V_AGENT;
+    }
+    return true;
+}
+
 // --spec <out.json>: every run of the finished scene and every hit rect, for the design-spec export (dev only).
 // Run kinds 1..5 are pro_canvas.c's private PRO_TEXT / PRO_RECT / PRO_IMAGE / PRO_RECT_AA / PRO_RECT_AA_STROKE; 16..19 are pod_draw.h's. Colours are RGB565
 // (the scene's own) expanded to 8 bits per channel; build.py recovers the original hex from the C(0x...) sources.
@@ -601,8 +631,10 @@ int main(int argc, char **argv)
     }
     const bool calm = !strncmp(screen, "needs:calm:", 11), page = !strncmp(screen, "needs:page", 10), sent = !strcmp(screen, "needs:sent");
     const bool talk = !strncmp(screen, "needs:talk", 10) || !strcmp(screen, "needs:tabs") || !strncmp(screen, "needs:agents:", 13);
-    // only the screens that read it: the older goldens keep needs off; nothing waits on a calm one, or on a Talk list but :band
-    if (strstr(screen, "need") && !calm && (!talk || !strcmp(screen, "needs:talk:band"))) needs_fixture();
+    const bool pets = !strncmp(screen, "needs:pets:", 11);
+    // only the screens that read it: the older goldens keep needs off; nothing waits on a calm one, or on a Talk list or Talk's
+    // frame but :band
+    if (strstr(screen, "need") && !calm && (!(talk || pets) || strstr(screen, ":band"))) needs_fixture();
     if (!strncmp(screen, "needs:", 6)) pod_model_mode(&M, POD_MODE_NEEDS);   // the Inbox mode: ph_render's Needs dispatch draws them
     if (calm) {
         if (!calm_screen(screen)) { fprintf(stderr, "unknown screen: %s\n", screen); return 2; }
@@ -612,6 +644,8 @@ int main(int argc, char **argv)
         N.card.sent_check = true;
     } else if (talk) {
         if (!talk_screen(screen)) { fprintf(stderr, "unknown screen: %s\n", screen); return 2; }
+    } else if (pets) {
+        if (!pets_screen(screen)) { fprintf(stderr, "unknown screen: %s\n", screen); return 2; }
     } else if (!strncmp(screen, "need:", 5)) {
         if (!need_screen(screen)) { fprintf(stderr, "unknown screen: %s\n", screen); return 2; }
     } else if (!strcmp(screen, "tabs:switch") || !strcmp(screen, "tabs:notices:switch") || !strncmp(screen, "apps", 4) || !strcmp(screen, "agent:chatgpt:seeit")) {   // before the tabs and agent branches
