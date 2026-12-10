@@ -138,20 +138,24 @@ _Fix? _fix(AgentBrowser browser, String computer) {
             'machine start',
       ],
     ),
+    // The person runs sudo in their own terminal: nothing here asks for a password. Ubuntu 22.04's and Debian 12's
+    // package managers give a Podman older than 4.6.
     ('needs_setup', 'no_podman') => (
-      line: 'Podman isn\'t installed. Install it with your package manager.',
+      line:
+          'Podman isn\'t installed. Install it with your package manager. If it '
+          'gives no 4.6 or newer, get one from podman.io.',
       commands: const ['sudo apt install podman', 'sudo dnf install podman'],
     ),
-    ('needs_setup', 'no_machine') => (
+    // A machine is macOS's alone: Linux runs Podman on the computer itself.
+    ('needs_setup', 'no_machine') when mac => (
       line: 'Podman has no machine',
       commands: [
-        if (mac)
-          'podman machine init --memory 4096$m && podman machine start$m',
+        'podman machine init --memory 4096$m && podman machine start$m',
       ],
     ),
-    ('needs_setup', 'wont_start') => (
+    ('needs_setup', 'wont_start') when mac => (
       line: 'Podman\'s machine won\'t start',
-      commands: [if (mac) 'podman machine start$m'],
+      commands: ['podman machine start$m'],
     ),
     ('podman_manual' || 'podman_install_failed', _) when mac => (
       line: 'Install Podman yourself',
@@ -161,17 +165,29 @@ _Fix? _fix(AgentBrowser browser, String computer) {
       line: 'Install Podman yourself with your package manager',
       commands: const [],
     ),
+    // Homebrew upgrades only its own: Podman's pkg installer puts it in /opt/podman.
     ('podman_old', _) when mac => (
-      line: 'Podman is older than 4.6',
+      line:
+          'Podman is older than 4.6. Upgrade it with Homebrew, or if Homebrew '
+          'didn\'t install it, install the newer one from podman.io.',
       commands: const ['brew upgrade podman'],
     ),
     ('podman_old', _) => (
-      line: 'Podman is older than 4.6. Update it with your package manager.',
+      line:
+          'Podman is older than 4.6. Update it with your package manager. If it '
+          'gives no 4.6 or newer, get one from podman.io.',
       commands: const [],
+    ),
+    // A machine that runs while its Podman fails: `machine start` on it fails ("VM already running or starting").
+    ('podman_down', _) when mac => (
+      line:
+          'Podman\'s machine runs but isn\'t answering. Restarting it stops what '
+          'runs on it.',
+      commands: ['podman machine stop$m && podman machine start$m'],
     ),
     ('podman_down', _) => (
       line: 'Podman isn\'t answering',
-      commands: [mac ? 'podman machine start$m' : 'podman info'],
+      commands: const ['podman info'],
     ),
     ('browser_limit', _) => (
       line: 'Too many browsers on $computer. Stop one, then retry.',

@@ -385,14 +385,20 @@ is never in the saved layout or the desk.
   `podman machine init --memory 4096 && podman machine start` and `Podman's
   machine won't start` with `podman machine start`, each with Install on
   that computer and none from another; `Install Podman yourself` with `brew
-  install podman`; `Podman is older than 4.6` with `brew upgrade podman`;
-  `Podman isn't answering` with `podman machine start`; each with Retry. On
-  Linux: `Ken Mac has less than 3 GB for Podman; the browser can't run on
-  it.` alone with Retry; `Podman isn't installed. Install it with your
-  package manager.` with `sudo apt install podman` or `sudo dnf install
-  podman` and Install; `Install Podman yourself with your package manager`
-  and `Podman is older than 4.6. Update it with your package manager.` alone
-  with Retry; `Podman isn't answering` with `podman info` and Retry. On both,
+  install podman`; `Podman is older than 4.6. Upgrade it with Homebrew, or
+  if Homebrew didn't install it, install the newer one from podman.io.` with
+  `brew upgrade podman`; `Podman's machine runs but isn't answering.
+  Restarting it stops what runs on it.` with `podman machine stop && podman
+  machine start`; each with Retry. On Linux, where Podman has no machine:
+  `Ken Mac has less than 3 GB for Podman; the browser can't run on it.`
+  alone with Retry; `Podman isn't installed. Install it with your package
+  manager. If it gives no 4.6 or newer, get one from podman.io.` with `sudo
+  apt install podman` or `sudo dnf install podman`, which the person runs
+  in their own terminal (nothing in the panel asks for a password), and
+  Install; `Install Podman yourself with your package manager` and `Podman
+  is older than 4.6. Update it with your package manager. If it gives no 4.6
+  or newer, get one from podman.io.` alone with Retry; `Podman isn't
+  answering` with `podman info` and Retry. On both,
   `Too many browsers on Ken Mac. Stop one, then retry.` alone with Retry. A
   line with no command has no `or ask the agent to do it`. A computer with an
   older Harness, which does not say which it is, gets the failed states'
