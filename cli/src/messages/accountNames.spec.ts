@@ -48,6 +48,16 @@ describe('nameAll', () => {
     expect(named([own, copied, near])).toEqual(['bob/api-9f3c', 'bob/api-9f3c1234', 'bob/api-9f3c5'])
   })
 
+  it("never gives another account's harness a name one of the account's own has", () => {
+    // An own harness titled as another account's would be named, and that account's harness whose whole id is the start
+    // of the own one's: no more of its id tells the two apart.
+    const theirs = (agentId: string): NameEntry => ({ member: member(agentId, 'mB'), name: 'api', account: 'bob' })
+    expect(named([entry('bob/api', '9f3c1234'), theirs('9f3c')])).toEqual(['bob/api-9f3c', 'bob/api-9f3c~'])
+    // Nor the name of an own harness whose title is shaped as its name.
+    expect(named([entry('bob/api-9f3c', 'zzzz1234'), theirs('9f3c-zzzz'), theirs('9f3c-zzzy')]))
+      .toEqual(['bob/api-9f3c-zzzz', 'bob/api-9f3c-zzzz~', 'bob/api-9f3c-zzzy'])
+  })
+
   it('names a harness its computer has not told harness-<id4>', () => {
     expect(named([entry('', '1a2b3c4d')])).toEqual(['harness-1a2b'])
   })
