@@ -10,7 +10,7 @@ import { hooks as codex } from '../codex/hookContract.js'
 import { defaultHookHome, harnessRules, installedFiles, installHookSettings, writtenRuleFiles } from './hookSettings.js'
 import { command, HOOK_SCRIPT, type HookBlock } from './notifyHooks.js'
 import type { HookPreparationProof } from './nativeHookFiles.js'
-import { isMessagesBlock, messagesCommand } from './messagesHook.js'
+import { isMessagesBlock, messagesCommand, MESSAGES_HOOK_SOURCE } from './messagesHook.js'
 import { managedNodePath } from '../../lib/nodeRuntime.js'
 import * as preparations from './nativeHookFiles.js'
 import { reviewHash, reviewRecords } from './hookReview.js'
@@ -667,6 +667,65 @@ it.skipIf(process.getuid?.() === 0)('says only the allowance failed when a read-
     expect(existsSync(join(env.HARNESS_AGENT_MESSAGES_DIR, 'hook.mjs'))).toBe(true)
   } finally { chmodSync(file, 0o644) }
 })
+
+/** Agent Messages' folder at [dir] while [run] runs: this test's own, so whether hook.mjs is there is up to the test. */
+async function withMessagesDir<T>(dir: string, run: () => Promise<T>): Promise<T> {
+  const saved = env.HARNESS_AGENT_MESSAGES_DIR
+  env.HARNESS_AGENT_MESSAGES_DIR = dir
+  try { return await run() } finally { env.HARNESS_AGENT_MESSAGES_DIR = saved }
+}
+
+// Codex runs a hook it recorded as reviewed without asking: a block of Harness's names only a script already written,
+// in every settings file and review record written.
+it.each(['claude', 'codex'] as const)('writes Agent Messages\' script before %s\'s settings or review records name it', async engine => {
+  vi.spyOn(console, 'log').mockImplementation(() => {})
+  const settings = engine === 'claude' ? claude.settings : codex.settings
+  const home = join(root, engine), dir = join(root, 'messages'), script = join(dir, 'hook.mjs')
+  const names = (path: string, next: string): boolean => path === join(home, settings.fileName)
+    ? (JSON.parse(next).hooks?.[settings.inbox!.event] ?? []).some(isMessagesBlock)
+    : next.includes(':post_tool_use:')
+  const inspect = preparations.inspectHookFile, found: (string | null)[] = []
+  vi.spyOn(preparations, 'inspectHookFile').mockImplementation((path, mode) => {
+    const observed = inspect(path, mode)
+    return { ...observed, replace: async (next, attempt, exclusive) => {
+      if (next !== observed.content && names(path, next)) found.push(existsSync(script) ? readFileSync(script, 'utf8') : null)
+      return observed.replace(next, attempt, exclusive)
+    } }
+  })
+  expect(await withMessagesDir(dir, () => installHookSettings(engine, settings, 19473, home))).toBe(true)
+  expect(new Set(found)).toEqual(new Set([MESSAGES_HOOK_SOURCE]))
+})
+
+// Without its script Harness's block would run nothing it can find: it stays out, one an earlier install wrote goes with
+// its review record, and the person's blocks and Harness's allowance stay.
+it.each([['claude', false], ['claude', true], ['codex', false], ['codex', true]] as const)(
+  'leaves Agent Messages\' block out of %s\'s settings while its script cannot be written (installed before: %s)', async (engine, before) => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const settings = engine === 'claude' ? claude.settings : codex.settings, event = settings.inbox!.event
+    const home = join(root, engine), file = join(home, settings.fileName), dir = join(root, 'messages')
+    const theirs = { hooks: [{ type: 'command', command: 'my-own-hook', timeout: 7 }] }
+    if (before) {
+      expect(await withMessagesDir(dir, () => installHookSettings(engine, settings, 19473, home))).toBe(true)
+      const installed = JSON.parse(readFileSync(file, 'utf8'))
+      installed.hooks[event].push(theirs)
+      writeFileSync(file, JSON.stringify(installed, null, 2) + '\n')
+      rmSync(dir, { recursive: true })
+      warn.mockClear()
+    }
+    writeFileSync(dir, 'a file where the folder goes')
+    const installed = await withMessagesDir(dir, () => installHookSettings(engine, settings, 19473, home))
+    const written = JSON.parse(readFileSync(file, 'utf8'))
+    expect(written.hooks[event]).toEqual(before ? [theirs] : undefined)
+    if (engine === 'codex') {
+      const keys = Object.keys((parseToml(readFileSync(join(home, codex.settings.reviewed!.fileName), 'utf8')) as { hooks: { state: object } }).hooks.state)
+      expect(keys.filter(key => key.includes(':post_tool_use:'))).toEqual([])
+      expect(keys.some(key => key.includes(':stop:'))).toBe(true)
+      expect(readFileSync(join(home, 'rules', 'harness.rules'), 'utf8')).toContain('decision="allow"')
+    } else expect(written.permissions.allow).toEqual(claudeRules())
+    expect(warn.mock.calls).toEqual([[`[hooks] Agent Messages' hook not installed in ${engine === 'claude' ? "Claude Code's settings.json" : "Codex's hooks.json"} (messages reach its agents once they are idle):`, 'EEXIST']])
+    expect(installed).toBe(true)
+  })
 
 /** Claude Code's contract as a release that declares only [events]: no Agent Messages, no allowance. */
 const declaring = (events: typeof claude.settings.events) => ({ ...claude.settings, events, inbox: undefined, allow: undefined })
