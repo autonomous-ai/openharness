@@ -1,0 +1,90 @@
+import type { Member } from './directory.js'
+import { shown } from './model.js'
+import { cleanName } from './roster.js'
+
+/** How much of its agent id a harness's name carries (`api-1a2b`), more only where two would read the same. */
+export const NAME_ID_CHARS = 4
+/** The name of a harness whose computer has not told it yet (a computer away, a stopped harness). */
+export const UNKNOWN_NAME = 'harness'
+/** How many harnesses an ambiguous name's refusal names; one line an agent reads, not the whole account. */
+export const AMBIGUOUS_SHOWN = 6
+
+/** `name`: the display name, '' when not known; `account`: another account's label (`bob`). */
+export interface NameEntry { member: Member; name: string; account?: string }
+
+/** A whole CSI sequence: `cleanName` takes out its ESC alone and would leave `[2J` in the name of a harness another
+ *  account's roster names `\x1b[2Japi`. */
+const ESCAPE = /\u001b\[[0-?]*[ -/]*[@-~]/gu
+const clean = (value: string): string => cleanName(value.replace(ESCAPE, ''))
+const key = (m: Member): string => `${m.machineId}/${m.agentId}`
+
+/** How many characters two strings share from their start. */
+const common = (a: string, b: string): number => {
+  let i = 0
+  while (i < a.length && i < b.length && a[i] === b[i]) i++
+  return i
+}
+
+/**
+ * Each entry's name, `<name>-<id4>` (another account's `<account>/<name>-<id4>`), by `${machineId}/${agentId}`. A name
+ * is told apart by its id alone, so one name reads the same in every command, list and error: two harnesses whose
+ * names read the same in any case and whose ids share their first 4 characters both get more, each up to the shortest
+ * start of its id no other of that name shares. Ids are sorted, so that is one more than the longest start a neighbour
+ * shares: the directory holds up to 24 tabs of 64 panes, and comparing every pair of one name would be 1,536² reads.
+ */
+export function nameAll(entries: readonly NameEntry[]): Map<string, string> {
+  const groups = new Map<string, Array<{ member: Member; base: string; id: string }>>()
+  for (const e of entries) {
+    const name = clean(e.name) || UNKNOWN_NAME
+    const base = e.account ? `${clean(e.account)}/${name}` : name
+    const group = groups.get(base.toLowerCase()) ?? []
+    group.push({ member: e.member, base, id: clean(e.member.agentId) || '?' })
+    groups.set(base.toLowerCase(), group)
+  }
+  const names = new Map<string, string>()
+  for (const group of groups.values()) {
+    const ids = group.map((g) => g.id.toLowerCase())
+    const order = ids.map((_, i) => i).sort((a, b) => (ids[a] < ids[b] ? -1 : ids[a] > ids[b] ? 1 : 0))
+    order.forEach((at, i) => {
+      const shared = Math.max(i > 0 ? common(ids[at], ids[order[i - 1]]) : 0, i + 1 < order.length ? common(ids[at], ids[order[i + 1]]) : 0)
+      const length = Math.max(NAME_ID_CHARS, Math.min(ids[at].length, shared + 1))
+      names.set(key(group[at].member), `${group[at].base}-${group[at].id.slice(0, length)}`)
+    })
+  }
+  return names
+}
+
+/** Whether `wanted` is the whole of a name the engine cut short: Codex titles its terminal with the folder cut to fit
+ *  ("claude-code-2026-10-1..."), and an agent that wrote the folder out in full was told no teammate had that name
+ *  (a fresh Mac, 2026-10-12). Both arguments in lower case. */
+export const cutShort = (name: string, wanted: string): boolean => {
+  const stem = name.replace(/\s*(?:\.{3}|…)$/u, '')
+  return stem !== name && stem.length >= 3 && wanted.startsWith(stem)
+}
+
+/**
+ * The harnesses `wanted` could be. The full name first, in any case; then a bare name only one harness has, so `web`
+ * still reaches the one `web`; then the start of a name, full or bare (`bob/d`, a cut-short title); last, the start of
+ * its id, 6 characters or more: a name is the session's title until someone names it, and a title can hold a comma,
+ * which the recipient list splits on. `name` is the harness's full name (`api-1a2b`); `bare`, its display name in
+ * lower case.
+ */
+export function matchNamed<M extends { member: Member; name: string; bare?: string }>(wanted: string, mates: readonly M[]): M[] {
+  const lower = wanted.toLowerCase()
+  const full = mates.filter((m) => m.name.toLowerCase() === lower)
+  if (full.length) return full
+  const bare = mates.filter((m) => m.bare === lower)
+  if (bare.length === 1) return bare
+  const starts = (n: string | undefined): boolean => n !== undefined && (n.startsWith(lower) || cutShort(n, lower))
+  const prefix = mates.filter((m) => starts(m.name.toLowerCase()) || starts(m.bare))
+  return prefix.length || lower.length < 6 ? prefix : mates.filter((m) => m.member.agentId.toLowerCase().startsWith(lower))
+}
+
+/** The refusal of a name more than one harness could be: `"x" could be A-1a2b or A-9f3c.`, naming at most
+ *  `AMBIGUOUS_SHOWN`. `wanted` is shown without what could redraw the asking agent's terminal. */
+export function ambiguousText(wanted: string, found: ReadonlyArray<{ name: string }>): string {
+  const names = found.slice(0, AMBIGUOUS_SHOWN).map((f) => f.name)
+  const more = found.length - names.length
+  const list = more ? `${names.join(', ')} or ${more} more` : `${names.slice(0, -1).join(', ')} or ${names[names.length - 1]}`
+  return `"${shown(wanted)}" could be ${list}.`
+}
