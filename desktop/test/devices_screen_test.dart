@@ -249,6 +249,49 @@ void main() {
     }
   }
 
+  testWidgets('a Max shows its bar picture on its card and beside it; a Pro '
+      'keeps its square photograph', (tester) async {
+    final dial = DialState();
+    final controller = DevicesController(
+      dial: dial,
+      accountId: 'max-bar',
+      sendSettings: (_, _) async => true,
+    );
+    await controller.load();
+    report(dial, [
+      deviceStatus('max', board: 'max', round: false),
+      deviceStatus('pro', board: 'pro', round: false),
+    ]);
+    await pump(tester, controller);
+    final [max, pro] = controller.devices;
+    final bar = find.byKey(const Key('device-artwork-bar'));
+    final square = find.image(
+      const AssetImage('assets/devices/harness-square.png'),
+    );
+    Finder onCard(HarnessDevice device, Finder what) => find.descendant(
+      of: find.byKey(ValueKey('device-card-${device.key}')),
+      matching: what,
+    );
+
+    await tester.tap(find.byKey(ValueKey('device-card-${max.key}')));
+    await tester.pumpAndSettle();
+    // The Max's card and the showcase beside it: the bar, never the square photograph.
+    expect(onCard(max, bar), findsOneWidget);
+    expect(onCard(max, square), findsNothing);
+    expect(bar, findsNWidgets(2));
+    expect(onCard(pro, square), findsOneWidget);
+    expect(square, findsOneWidget);
+
+    await tester.tap(find.byKey(ValueKey('device-card-${pro.key}')));
+    await tester.pumpAndSettle();
+    expect(square, findsNWidgets(2));
+    expect(bar, findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+    controller.dispose();
+    dial.dispose();
+  });
+
   testWidgets('the facts line leaves out a display size the firmware did '
       'not report', (tester) async {
     final dial = DialState();
