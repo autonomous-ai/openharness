@@ -2728,6 +2728,23 @@ static void test_new_turn_reads_the_entry(void)
     CHECK(!max_feed_bell(&s_feed, 4200) && screen().kind == MAX_SCREEN_OVERVIEW);
 }
 
+// A live turn the library reports moves a Done agent on with no turn.started (test_sweep_keeps_done), and covers the
+// recap as one does: the told turn's entry is read. The library's idle keeps it.
+static void test_sweep_turn_reads_the_entry(void)
+{
+    static const char *const live[] = {"working", "question"};
+    for (int k = 0; k < 2; k++) {
+        lib_rows();
+        fresh();
+        told(POD_TIER_LIST, false);
+        page(0, 3, 3500);
+        CHECK(pod_model_unread_find(&s_model, "a") && screen().waiting == 1);
+        s_lib[0].status = live[k];
+        page(0, 3, 4000);
+        CHECK(state("a") != MAX_STATE_DONE && !pod_model_unread_find(&s_model, "a") && screen().waiting == 0);
+    }
+}
+
 // ---- M4: the Apps page (frame 09) ---------------------------------------------------------------------------
 
 static cable_app_t app_(const char *id, const char *name, int count, int waiting, int working)
@@ -3031,6 +3048,7 @@ int main(void)
     test_summary_under_the_update();
     test_bell_after_tier();
     test_new_turn_reads_the_entry();
+    test_sweep_turn_reads_the_entry();
     test_apps_open_and_close();
     test_apps_cards_order();
     test_apps_pages();
