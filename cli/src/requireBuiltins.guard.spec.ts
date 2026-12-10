@@ -29,7 +29,7 @@ const namesBuiltin = (code: string, at: number): boolean => {
 }
 
 /** Each `require(` on a line of [source], outside comments, that does not name a Node built-in, as `file:line: code`. */
-function requireHits(file: string, source: string): string[] {
+function loadHits(file: string, source: string): string[] {
   return withoutComments(source.split('\n'), false).flatMap((code, index) => [...code.matchAll(CALL)]
     .filter((call) => !namesBuiltin(code, call.index))
     .map(() => `${file}:${index + 1}: ${code.trim()}`))
@@ -40,7 +40,7 @@ const productFiles = (): string[] => sourceFiles(SRC).filter((file) => /\.[cm]?[
   && !/\.(?:spec|test)\./.test(file.slice(file.lastIndexOf('/') + 1))
   && !file.split('/').slice(0, -1).some((folder) => folder === 'testing' || folder === '__fixtures__'))
 
-describe('every require( in the CLI names a Node built-in', () => {
+describe('every load in the CLI names a Node built-in', () => {
   it('finds a require( that names a package or a computed name, and none in a comment', () => {
     const lines = [
       'const a = `require(\'node:fs\')`',
@@ -50,14 +50,52 @@ describe('every require( in the CLI names a Node built-in', () => {
       'const d = `require(${name})`',
       'const e = \'module.require ( "ws" )\'',
     ]
-    expect(requireHits('a.ts', lines.join('\n'))).toEqual([3, 5, 6].map((line) => `a.ts:${line}: ${lines[line - 1].trim()}`))
+    expect(loadHits('a.ts', lines.join('\n'))).toEqual([3, 5, 6].map((line) => `a.ts:${line}: ${lines[line - 1].trim()}`))
   })
 
-  it('every require( in the code the CLI runs from a string names a Node built-in', () => {
+  it.each([
+    'const a = \'createRequire(__filename)("node:fs")\'',
+    "import { createRequire } from 'node:module'",
+    'const b = \'await import("left-pad")\'',
+    'const c = `await import(${name})`',
+    'const d = \'import("sqlite")\'',
+    'const e = `\nimport x from "left-pad"\n`',
+    'const f = \'export * from "left-pad"\'',
+    'const g = \'import "left-pad"\'',
+    'const h = \'const r = require; r("left-pad")\'',
+    'const i = \'(0, require)("left-pad")\'',
+    'const j = `const fs = require\n("left-pad")`',
+    'const k = \'require.call(null, "left-pad")\'',
+    'const l = \'require.apply(null, ["left-pad"])\'',
+    'const m = \'module.require("node:fs")\'',
+    'const n = \'require("module")._load("left-pad")\'',
+    'const o = \'module.constructor._load("left-pad")\'',
+    'const p = \'require("test")\'',
+    'const q = require',
+    "module.require('node:fs')",
+  ])('finds %s', (code) => expect(loadHits('a.ts', code)).not.toEqual([]))
+
+  it.each([
+    'const a = \'require("node:fs")\'',
+    'const b = \'require("node:test")\'',
+    String.raw`const c = 'x=require(\'node:child_process\')'`,
+    'const d = \'const { request } = await import("node:http")\'',
+    'const e = `\nimport { readFileSync } from "node:fs"\n`',
+    'const f = \'import type { ExtensionAPI } from "left-pad"\'',
+    'const g = \'new URL(import.meta.url)\'',
+    "const h = await import('./engine.js')",
+    'const i = await import(name)',
+    '// require("left-pad") in a comment',
+    '/* const r = require */',
+    "const j = 'login may require interaction.'",
+    "const k = ['-r', '--require', '--import']",
+  ])('passes %s', (code) => expect(loadHits('a.ts', code)).toEqual([]))
+
+  it('every load in the code the CLI runs from a string names a Node built-in', () => {
     const files = productFiles()
     // A scan that reads no file finds nothing, whatever the code strings hold.
     expect(files).not.toEqual([])
-    const hits = files.flatMap((file) => requireHits(file, readFileSync(join(SRC, file), 'utf8')))
+    const hits = files.flatMap((file) => loadHits(file, readFileSync(join(SRC, file), 'utf8')))
     expect(hits, 'Code the CLI runs from a string requires Node built-ins only, each by its quoted name.').toEqual([])
   })
 })
