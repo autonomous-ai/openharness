@@ -2201,10 +2201,13 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
    * Taken again after a lost reply, it is the same delivery, never a second. Its file (`fileHere`) stays for its agents,
    * and nothing more of it is awaited.
    */
-  function acceptHandedOver(message: Message, account?: string): Record<string, unknown> {
+  function acceptHandedOver(handed: Message, account?: string): Record<string, unknown> {
     if (store.state.local.filter((d) => d.state === 'queued').length >= LIMITS.waiting) {
       throw new MessageError('MAILBOX_FULL', 'Too many messages are waiting on that machine. It is handed over again later.')
     }
+    // Its recipients as this computer names them, as it names its sender: never as the sending computer wrote them.
+    const names = namesOf(handed.to.map(({ machineId, agentId }) => ({ machineId, agentId })))
+    const message = { ...handed, to: handed.to.map((r) => ({ ...r, name: names.get(key(r))! })) }
     const known = store.entry(message.id)
     if (!known) store.record(message, logTabs(message))
     const statuses: DeliveryStatus[] = []

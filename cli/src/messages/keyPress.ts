@@ -59,7 +59,7 @@ export interface KeyPressDeps {
   /** This computer's name as the person knows it: the one to update when its daemon has no key door. */
   computer(): string
   /** A harness of the account's name and its computer's, as this computer names them (service.ts `namesOf`,
-   *  `machineName`): a key entry shows the sender so, never as its request says. */
+   *  `machineName`): a key entry shows its sender and its target so, never as its request says. */
   named(member: Member): { name: string; machine: string }
 }
 
@@ -98,11 +98,12 @@ export function createKeyPress(deps: KeyPressDeps): (request: KeyPressRequest, a
   }
 
   async function press(request: KeyPressRequest, asker: string): Promise<KeyPressResult> {
-    const { id, to, keys } = request
-    // The sender by its computer and agent id: its entry gives it this computer's names for it and its computer
-    // (`named`, once the tabs are read) and its request's engine; an account it names is its own word, as only the
+    const { id, keys } = request
+    // The sender and the target by their computer and agent id: the entry gives each this computer's names (`named`,
+    // once the tabs are read), and the sender its request's engine; an account it names is its own word, as only the
     // person's own harnesses get this far.
     const from: Member = { machineId: request.from.machineId, agentId: request.from.agentId }
+    const to: Member = { machineId: request.to.machineId, agentId: request.to.agentId }
     const at = deps.now()
     // One deadline from arrival: the leader's computer waits for this answer `KEYS_TIMES.ask`, and the tabs read from
     // the backend can take longer than that.
@@ -114,9 +115,10 @@ export function createKeyPress(deps: KeyPressDeps): (request: KeyPressRequest, a
       logged(asker, keys, result)
       if (tabId) {
         const sender = { ...from, ...deps.named(from), engine: request.from.engine }
-        const entry: KeysEntry = { id, tabId, from: sender, to, keys, at, ...(tabs.length ? { tabs } : {}) }
+        const target = { ...to, name: deps.named(to).name }
+        const entry: KeysEntry = { id, tabId, from: sender, to: target, keys, at, ...(tabs.length ? { tabs } : {}) }
         if ('state' in result) deps.record(entry, result)
-        else deps.record(entry, result, keysRefusal(result.error, { name: to.name, computer: deps.computer() }))
+        else deps.record(entry, result, keysRefusal(result.error, { name: target.name, computer: deps.computer() }))
       } else {
         refused.set(id, { sender: senderOf(request), result })
         if (refused.size > REFUSALS_KEPT) refused.delete(refused.keys().next().value!)
