@@ -116,6 +116,10 @@ export class MessageStore {
   /** Each file kept apart from `state.json`, as it is on disk: a save writes one only when what it holds changed, so a
    *  machine that never sent or received a file has neither, and a save of anything else writes `state.json` alone. */
   private readonly apart = new Map<string, string>()
+  /** The state as last written (`save`): '' until this store has written it. */
+  private written = ''
+  /** A save `saveSoon` queued that has not run yet. */
+  private due = false
   /** The keys of the deliveries `file-messages.json` holds: one whose message the history has let go (only a finished
    *  one's ever is) stays there, as the message's file can no longer say where it belongs. */
   private keptApart = new Set<string>()
@@ -194,6 +198,30 @@ export class MessageStore {
     })
   }
 
+  /** Saves once for the changes made together: the notes pump changed the state once for each harness and a send
+   *  several times, each a whole-file save, which a disk other processes keep flushing made ~45 ms (#5112). Queued as a
+   *  microtask, through the event loop with no timer. A save that fails is kept in memory for the next. */
+  saveSoon(): void {
+    if (this.due) return
+    this.due = true
+    queueMicrotask(() => this.saveDue())
+  }
+
+  /** Saves now what `saveSoon` left to save, if anything: as the mailbox stops. */
+  saveDue(): void {
+    if (this.due) this.saveQuietly()
+  }
+
+  /** Saves now, with what `saveSoon` left: before what was changed is handed on, so a stop never leaves it unsaved. */
+  saveNow(): void {
+    this.saveQuietly()
+  }
+
+  private saveQuietly(): void {
+    this.due = false
+    try { this.save() } catch { /* kept in memory; the next change saves again */ }
+  }
+
   save(): void {
     mkdirSync(this.dir, { recursive: true, mode: 0o700 })
     chmodSync(this.dir, 0o700)
@@ -209,7 +237,12 @@ export class MessageStore {
     this.writeApart(this.fileOutboxFile, fileOutbox, [])
     this.writeApart(this.fileMessagesFile, { history: history.filter((e) => e.message.file), local: keptLocal }, { history: [], local: [] })
     this.keptApart = new Set(keptLocal.map((d) => d.key))
-    atomicWriteFile(this.file, JSON.stringify({ history: history.filter((e) => !e.message.file), local: ownLocal, ...rest }), 'cache')
+    const text = JSON.stringify({ history: history.filter((e) => !e.message.file), local: ownLocal, ...rest })
+    // An unchanged state is not written again: each write is a rename, which a disk other processes keep flushing made
+    // ~45 ms (#5112). Set once written: a save that failed is written by the next one.
+    if (text === this.written) return
+    atomicWriteFile(this.file, text, 'cache')
+    this.written = text
   }
 
   entry(messageId: string): Entry | undefined {

@@ -134,8 +134,10 @@ export class Mailbox {
     this.resume()
   }
 
+  /** Stops, saving what is left to save: the service stops the mailbox last of what changes the store. */
   stop(): void {
     this.pause()
+    this.deps.store.saveDue()
   }
 
   /**
@@ -178,7 +180,7 @@ export class Mailbox {
       delivery.nextTryAt = this.now()
       any = true
     }
-    if (any) { this.save(); this.deps.writable?.() }
+    if (any) { this.deps.store.saveNow(); this.deps.writable?.() }
   }
 
   /** A message for one of this machine's agents: it waits in the agent's inbox from now on. */
@@ -272,7 +274,7 @@ export class Mailbox {
       if (!this.deps.inbox.reclaim(delivery.pane, delivery.key)) continue
       delivery.tries += 1
       delivery.attempt = { id: `team:msg:${delivery.key}:${delivery.tries}`, at: this.now() }
-      this.save()
+      this.deps.store.saveNow()
       this.deps.deliver(delivery.agentId, this.deps.text(delivery, message), delivery.attempt.id, message)
     }
   }
@@ -314,7 +316,7 @@ export class Mailbox {
       attempt.parkedAt = now
       this.deps.inbox.restore(delivery.pane, delivery.key)
       this.report(delivery, this.idleReason(delivery))
-      this.save()
+      this.deps.store.saveNow()
       this.deps.writable?.()
     } else if ((attempt.parked && now - (attempt.parkedAt ?? now) > PARKED_MAX_MS)
       || (!attempt.parked && attempt.queuedAt === undefined && now - (attempt.at ?? now) > ATTEMPT_MS)) {
@@ -322,7 +324,7 @@ export class Mailbox {
       if (!attempt.parked) this.deps.inbox.restore(delivery.pane, delivery.key)
       delivery.attempt = undefined
       delivery.nextTryAt = now
-      this.save()
+      this.deps.store.saveNow()
       this.deps.writable?.()
     }
   }
@@ -388,6 +390,6 @@ export class Mailbox {
   }
 
   private save(): void {
-    try { this.deps.store.save() } catch { /* kept in memory; the next change saves again */ }
+    this.deps.store.saveSoon()
   }
 }

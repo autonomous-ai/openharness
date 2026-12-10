@@ -826,6 +826,29 @@ describe('from the owner\'s other machines', () => {
     expect(await down.ask({ action: 'deliver', message: incoming() }, OWNER_REMOTE)).toMatchObject({ error: 'DIRECTORY_UNAVAILABLE' })
   })
 
+  // #5112: the notes pump saved the whole state once for each harness, a send several times, each a rename that took
+  // ~45 ms on a disk other processes keep flushing; 30 sends ran past their test's 30 s.
+  it('saves its state once for the changes made together', async () => {
+    // Saves made together, with no microtask run between them, share an epoch. One before a hand-over saves at once.
+    let epoch = 0, ending = false, handing = false
+    const epochs: number[] = []
+    const save = MessageStore.prototype.save, saveNow = MessageStore.prototype.saveNow
+    const saves = vi.spyOn(MessageStore.prototype, 'save').mockImplementation(function (this: MessageStore) {
+      if (!handing) epochs.push(epoch)
+      if (!ending) { ending = true; queueMicrotask(() => { ending = false; epoch++ }) }
+      return save.call(this)
+    })
+    const now = vi.spyOn(MessageStore.prototype, 'saveNow').mockImplementation(function (this: MessageStore) {
+      handing = true
+      try { saveNow.call(this) } finally { handing = false }
+    })
+    onTestFinished(() => { saves.mockRestore(); now.mockRestore() })
+    const t = setup()
+    for (let i = 0; i < 3; i++) await t.ask({ action: 'send', pane: '%1', to: 'api', text: `n${i}` })
+    expect(epochs.length).toBeGreaterThan(0)
+    expect(new Set(epochs).size).toBe(epochs.length)
+  })
+
   it('refuses a hand-over once too many messages wait on this machine', async () => {
     // All but one already wait, for a teammate whose harness is stopped: reached by hand-overs alone, the limit took
     // 2,506 whole-file saves of a state.json growing to ~300 KB, 31.6 s on a loaded machine (#4961).

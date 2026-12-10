@@ -2111,7 +2111,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   }
 
   function saveQuietly(): void {
-    try { store.save() } catch { /* kept in memory; the next change saves again */ }
+    store.saveSoon()
   }
 
   // ── tabs shared with other accounts ──────────────────────────────────────────────────────────────
