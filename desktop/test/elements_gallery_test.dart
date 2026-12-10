@@ -32,6 +32,7 @@ import 'package:harness/state/pane_preset.dart';
 import 'package:harness/terminal/terminal_theme.dart';
 import 'package:harness/terminal/terminal_theme_store.dart';
 import 'package:harness/terminal/terminal_typography.dart';
+import 'package:harness/widgets/copied_chip.dart';
 import 'package:harness/widgets/desk_sync_snack_bar.dart';
 import 'package:harness/widgets/desktop_workspace_tab.dart';
 import 'package:harness/widgets/device_app_band.dart';
@@ -766,6 +767,25 @@ class _Gallery extends StatelessWidget {
                     (reached: true, complete: true, messages: _agentMessages),
                 onClose: () {},
                 onOpen: (_) {},
+              ),
+            ],
+          ),
+          section(
+            'copied-chip',
+            'Copied, by the pointer after a mouse selection in a terminal',
+            [
+              // Without the shadow it shares with tooltips: a test draws one
+              // as a black frame.
+              Theme(
+                data: Theme.of(context).copyWith(
+                  tooltipTheme: Theme.of(context).tooltipTheme.copyWith(
+                    decoration:
+                        (Theme.of(context).tooltipTheme.decoration!
+                                as BoxDecoration)
+                            .copyWith(boxShadow: const []),
+                  ),
+                ),
+                child: const CopiedChip(),
               ),
             ],
           ),
