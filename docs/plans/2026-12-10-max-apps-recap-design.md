@@ -180,7 +180,9 @@ Pro's image grows by at most +1 KB (M3's bar).
 ### Out of scope
 
 - Any `cli/` change.
-- New icons: Harness keeps its drawn tile, and #5045's baked Harness icon is not used here.
+- New icons, but one: Harness keeps its drawn tile, and #5045's baked Harness icon is not used here. The one new icon is
+  the Terminal card's `>_` tile in the Max's 104 px set (the leader, 2026-12-10, after the final review: the daemon's
+  `terminal` app had no icon), drawn in the set's style as v5's mockup draws it.
 - Page dots on Apps.
 - A per-app done dot.
 - The Recents/`talked` list and `POD_A_TALK_APP` from #5045.
