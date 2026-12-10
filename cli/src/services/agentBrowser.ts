@@ -30,8 +30,10 @@
  * The agent drives it with `harness browser <command>` from its own pane (`agent_browser_run`, from this computer only):
  * the core proves the pane and names its agent, never an id the command sends, and the command runs on that agent's tool
  * server, which this service holds while the browser is ready (agentBrowser/toolServers.ts), one at a time. A command on
- * a browser that is off starts it, one while it readies answers its state at once, and none reads the backend. The
- * person's panel sizes Chrome's window through the same tool server (`agent_browser_window`).
+ * a browser that is off starts it, and one on a failure the agent can fix tries it again with Podman measured anew:
+ * either waits for that measure, never for the machine's start, the image or the container, and answers what it found
+ * with what its fix needs. One while it readies answers its state at once, and none reads the backend. The person's
+ * panel sizes Chrome's window through the same tool server (`agent_browser_window`).
  *
  * The settings are its person's before the first Start too: a proxy set then is the one the browser first connects
  * through, never the machine's own address.
@@ -78,6 +80,19 @@ const INVALID_REQUEST = { error: 'INVALID_REQUEST' }
 const UNANSWERED = { error: 'SERVICE_UNAVAILABLE', service: 'agentBrowser', retryable: true }
 /** What the agent's command is answered while its person's Stop holds its browser off (#5080, decision 8). */
 const HELD = { error: 'HELD' }
+/**
+ * The failures the agent fixes itself from the commands its reply names (#5080, decision 10): its next command tries
+ * again, with Podman measured anew. Every other waits for its person's Retry or Start, so an image build never loops.
+ */
+const AGENT_FIXABLE: ReadonlySet<string> = new Set(['needs_setup', 'podman_manual', 'podman_install_failed', 'podman_old', 'podman_memory', 'podman_down', 'browser_limit'])
+/**
+ * How long the agent's command waits for Podman's measure (#5080). It took 0.2-0.4 s on the Mac Studio (2026-12-10) and
+ * runs about 35 s at worst (`podman info`'s 5 s, then `machine list`'s 30 s): past this the command says it checks
+ * Podman, and the next reads what it found. Catch-up's 10 s and this fit in the 35 s `harness browser` waits.
+ */
+const MEASURE_WAIT_MS = 10_000
+/** A measure that outlasted the command's wait. */
+const CHECKING_PODMAN = { error: 'NOT_READY', state: 'starting', step: 'checking_podman' }
 /** Setup's own failures whose Retry installs Podman again (agentBrowser/setup.ts); no start fails with them. */
 const SETUP_INSTALL_FAILURES = new Set(['podman_install_failed', 'podman_manual'])
 /** What a viewer's bytes are piped through inside a browser's container: to Xvnc, which listens on the container's own
@@ -107,6 +122,8 @@ export interface AgentBrowserOptions {
   setup?: Partial<Omit<SetupDeps, 'podman' | 'platform' | 'step'>>
   lookup?: ExitLookupDeps
   now?: () => Date
+  /** For a spec: how long the agent's command waits for Podman's measure (`MEASURE_WAIT_MS`). */
+  measureWaitMs?: number
 }
 
 /** The daemon's id on Podman's labels: a dev or test daemon beside the installed one never touches another's. The
@@ -125,10 +142,33 @@ function machineHost(): BrowserHost {
   return { timeZone, languages: locale }
 }
 
-/** What a browser that is not ready is, as the agent reads it: `setup`, `starting`, or its failure's name. One that reads
- *  ready, or reads nothing, is coming back: its tool server ended with its container before Podman's event said so. */
+/**
+ * What a browser that is not ready is, as the agent reads it: `setup` with its step, `starting`, or its failure's name
+ * with what its fix needs, the setup's cause and the machine its commands name (#5080). Never the platform: the agent's
+ * CLI runs on the browser's computer. One that reads ready, or reads nothing, is coming back: its tool server ended with
+ * its container before Podman's event said so.
+ */
 function notReady(shown: BrowserState | undefined): Reply {
-  return { error: 'NOT_READY', state: shown && shown.state !== 'ready' ? shown.error ?? shown.state : 'starting' }
+  if (!shown || shown.state === 'ready') return { error: 'NOT_READY', state: 'starting' }
+  const { state, step, error, cause, machine } = shown
+  return { error: 'NOT_READY', state: error ?? state, ...(step ? { step } : {}), ...(cause ? { cause } : {}), ...(machine ? { machine } : {}) }
+}
+
+/** Whether [work] settles within [ms], and before [gone] aborts: an asker that went reads no answer. Its timer and its
+ *  listener go either way. */
+function settlesWithin(work: Promise<void>, ms: number, gone?: AbortSignal): Promise<boolean> {
+  if (gone?.aborted) return Promise.resolve(false)
+  return new Promise((resolve) => {
+    const end = (settled: boolean) => {
+      clearTimeout(timer)
+      gone?.removeEventListener('abort', left)
+      resolve(settled)
+    }
+    const left = () => end(false)
+    const timer = setTimeout(left, ms)
+    gone?.addEventListener('abort', left, { once: true })
+    void work.then(() => end(true))
+  })
 }
 
 /** A tool's answer as `harness browser` prints it: its words, its image, and whether the tool failed. */
@@ -169,6 +209,7 @@ export function startAgentBrowser(core: CoreApi, ports: Pick<CorePorts, 'agentBr
   if (platform === 'win32') return unsupported(ports)
   const podman = options.podman ?? createPodman()
   const now = options.now ?? (() => new Date())
+  const measureWaitMs = options.measureWaitMs ?? MEASURE_WAIT_MS
   const log = (line: string) => console.log(line)
   const count = (name: string) => core.count?.(name as ProductUsageMetric)
   const daemonId = daemonIdOf(core.dataDir)
@@ -260,8 +301,8 @@ export function startAgentBrowser(core: CoreApi, ports: Pick<CorePorts, 'agentBr
   /** The agents whose browser this service started and has not stopped since. */
   const attached = new Set<string>()
   /** The starts still waiting for catch-up, the person's and the agent's: a later Stop, end or purge must win before that
-   *  answer arrives. */
-  const pendingStarts = new Map<string, object>()
+   *  answer arrives. `done` once it is answered, for the agent's commands that joined it. */
+  const pendingStarts = new Map<string, { done: Promise<void> }>()
   /** The pane moves still queued, by the agent each goes to (an agent takes one pane), with whether its person's last
    *  choice since was Start. The move brings the previous agent's hold, which is older than that Start: lifted once the
    *  move is done (`move`). The agent's own start is asked again until then (`turnOn`). */
@@ -545,7 +586,8 @@ export function startAgentBrowser(core: CoreApi, ports: Pick<CorePorts, 'agentBr
   const turnOn = async (agentId: string, by: 'person' | 'agent'): Promise<Reply> => {
     // Not caught up with the core (it has not answered since this process connected) is not knowing whether the agent
     // runs: never read as an agent that does not.
-    const intent = {}
+    let answered!: () => void
+    const intent = { done: new Promise<void>((resolve) => { answered = resolve }) }
     pendingStarts.set(agentId, intent)
     try {
       const caughtUp = await followed()
@@ -569,6 +611,8 @@ export function startAgentBrowser(core: CoreApi, ports: Pick<CorePorts, 'agentBr
       return { ok: true }
     } finally {
       if (pendingStarts.get(agentId) === intent) pendingStarts.delete(agentId)
+      // A command that joined it reads what it did: started, or left off.
+      answered()
     }
   }
 
@@ -581,15 +625,43 @@ export function startAgentBrowser(core: CoreApi, ports: Pick<CorePorts, 'agentBr
   }
 
   /**
-   * A command of the agent's on its browser that is off starts it, unless its person's Stop holds it, and answers what
-   * it shows then. A start already on its way, the person's or another command's, is joined and never superseded: the
-   * person's Start is not lost to their agent's command.
+   * What the agent's command answers once its browser's start is on its way (#5080): what Podman's measure found, which
+   * names the fix in this one call, waited for [measureWaitMs] at most. Never the machine's start, the image or the
+   * container, which take minutes: the browser shows what it does then, and the next command reads it. A start that
+   * left the browser off was stopped, or never went on: its person's Stop holds it, or, asked again, it is answered.
    */
-  const startByAgent = async (agentId: string): Promise<Reply> => {
-    if (pendingStarts.has(agentId)) return notReady(undefined)
-    const answer: Reply = isHeld(agentId) ? HELD : await turnOn(agentId, 'agent')
+  const measuredAnswer = async (agentId: string, closed?: AbortSignal): Promise<Reply> => {
+    if (!(await settlesWithin(browsers.measured(agentId), measureWaitMs, closed))) return CHECKING_PODMAN
+    if (!attached.has(agentId)) return isHeld(agentId) ? HELD : UNANSWERED
+    return notReady(browsers.state(agentId))
+  }
+
+  /**
+   * A command of the agent's on its browser that is off starts it, unless its person's Stop holds it, and answers what
+   * Podman's measure found. A start already on its way, the person's or another command's, is joined and never
+   * superseded, so the person's Start is not lost to their agent's command: once it is past catch-up, this command
+   * waits for its measure too.
+   */
+  const startByAgent = async (agentId: string, closed?: AbortSignal): Promise<Reply> => {
+    const joined = pendingStarts.get(agentId)
+    if (joined) await joined.done
+    const started: Reply = joined ? { ok: true } : isHeld(agentId) ? HELD : await turnOn(agentId, 'agent')
+    const answer = started.ok === true ? await measuredAnswer(agentId, closed) : started
     if (answer.error === HELD.error) log(`agent browser ${agentId}: held`)
-    return answer.ok === true ? notReady(browsers.state(agentId)) : answer
+    return answer
+  }
+
+  /**
+   * The agent's command on a failure it can fix from its reply (#5080, decision 10): the browser starts again with Podman
+   * measured anew, and the command answers what that found. Never setup's Retry (`browsers.retry`), which installs Podman
+   * or makes a machine: that is the person's Install. A start already queued is joined, so commands at once try it once.
+   */
+  const retryByAgent = (agentId: string, failure: string, closed?: AbortSignal): Promise<Reply> => {
+    if (!browsers.pending(agentId)) {
+      log(`agent browser ${agentId}: retry by agent (${failure})`)
+      void browsers.start(agentId, { fresh: true })
+    }
+    return measuredAnswer(agentId, closed)
   }
 
   /**
@@ -676,7 +748,8 @@ export function startAgentBrowser(core: CoreApi, ports: Pick<CorePorts, 'agentBr
       return { ok: true }
     },
     // One of the agent's commands, on its own browser and nothing else's: the agent is its pane's, never an id the payload
-    // names. On a browser that is off it starts it, and while the browser readies it says what it is, at once (#5080).
+    // names. On a browser that is off it starts it, on a failure the agent can fix it tries again, and while the browser
+    // readies it says what it is, at once (#5080).
     agent_browser_run: async (payload, asker, closed) => {
       if (!asker.local) return LOCAL_ONLY
       sweepTmp()
@@ -692,7 +765,9 @@ export function startAgentBrowser(core: CoreApi, ports: Pick<CorePorts, 'agentBr
       if (command === 'stop') return stopByAgent(agentId)
       const shown = browsers.state(agentId)
       // Off, or turned on with its start still queued.
-      if (!shown) return attached.has(agentId) ? notReady(undefined) : startByAgent(agentId)
+      if (!shown) return attached.has(agentId) ? notReady(undefined) : startByAgent(agentId, closed)
+      // A failed browser has its failure's name.
+      if (shown.state === 'failed' && AGENT_FIXABLE.has(shown.error!)) return retryByAgent(agentId, shown.error!, closed)
       if (shown.state !== 'ready') return notReady(shown)
       const result = await toolServers.call(agentId, `browser_${command}`, args as Reply, humanMode(browsers.settings(agentId)), closed)
       const answer = 'reply' in result ? commandReply(result.reply) : result.error === 'ENDED' ? notReady(browsers.state(agentId)) : { error: result.error }
