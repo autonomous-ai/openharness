@@ -1007,10 +1007,13 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     }
     // Named as it was started: who started it is this machine's record, not the request's.
     const started = lineage.parentOf({ machineId: self(), agentId })!
-    // The machine's name as the starter's CLI reads it (`machine-name`), as a start's header names it: Agent Messages'
-    // directory knows names only while it is on, and without it this one was headed with the host's name
-    // ("Macbooks-MacBook-Pro-5" for "Mac Auto", 2026-10-26).
-    const machine = typeof payload.machine === 'string' && payload.machine.trim() ? payload.machine.trim().slice(0, 200) : machineName(from.machineId)
+    // From a pane here, this machine's name as the starter's CLI reads it (`machine-name`), as a start's header names it:
+    // Agent Messages' directory knows names only while it is on, and without it this one was headed with the host's name
+    // ("Macbooks-MacBook-Pro-5" for "Mac Auto", 2026-10-26). From another computer, that computer as this one knows it,
+    // never as its request says: the directory's name, else the label the relay's record gives it.
+    const said = typeof payload.machine === 'string' && payload.machine.trim() ? payload.machine.trim().slice(0, 200) : ''
+    const machine = asker.local ? said || machineName(from.machineId)
+      : directory.machineName(from.machineId) ?? (asker.machine?.label?.slice(0, 200) || machineName(from.machineId))
     const message: Message = {
       id: messageId(), tabId: TOLD_TAB, text, at: now(),
       to: [{ machineId: self(), agentId, name: started.child.name || agentId.slice(0, 8) }],
