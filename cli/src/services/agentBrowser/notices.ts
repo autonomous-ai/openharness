@@ -1,12 +1,12 @@
 /**
- * The two lines typed into an agent about its browser (spec § Telling the agent): the ready line once per its person's
- * Start, and the stop line at its person's Stop. Nothing else of the browser's reaches the agent: a browser that
- * fails, restarts or is created again for new settings is not told, and its next command says the state.
+ * The two lines typed into an agent about its browser (spec § Telling the agent): the ready line once per start, the
+ * person's or the agent's, and the stop line at its person's Stop. Nothing else of the browser's reaches the agent: a
+ * browser that fails, restarts or is created again for new settings is not told, and its next command says the state.
  *
  * Once per start: the state file's `told` mark is set when the ready line was written (or may have been: a line is
- * never typed twice) and cleared by the person's Stop, so a daemon restart and a resume type nothing. A line the core
- * gives up on is tried again, three times in all, unless its agent is gone; a ready line given up on leaves the browser
- * owed, and its next ready tries again.
+ * never typed twice) and cleared by the person's Stop or the agent's own, so a daemon restart and a resume type
+ * nothing. A line the core gives up on is tried again, three times in all, unless its agent is gone; a ready line given
+ * up on leaves the browser owed, and its next ready tries again.
  */
 import { randomUUID } from 'node:crypto'
 import { codeOrLength, errorKind } from '../../lib/log.js'
@@ -45,7 +45,8 @@ interface Line {
   deliveryId?: string
   /** The wait before the next try. */
   timer?: NodeJS.Timeout
-  /** Taken back while the core may already be writing it: by the person's Stop or by the agent's end. */
+  /** Taken back while the core may already be writing it: by a stop, the person's or the agent's own, or by the
+   *  agent's end. */
   takenBack?: 'stopped' | 'ended'
   /** A ready line the Stop took back that turns out written is followed by the stop line. */
   stopAfter?: boolean
@@ -93,6 +94,15 @@ export class Notices {
       return
     }
     if (told && !saidByCommand) this.send({ agentId, kind: 'stopped', tries: 0 })
+  }
+
+  /** The agent stopped its own browser: it knows, so no stop line is typed, and its next start is told again. */
+  stoppedByAgent(agentId: string): void {
+    this.clearMark(agentId)
+    const waiting = this.lines.get(`${agentId}:ready`)
+    if (!waiting) return
+    this.lines.delete(`${agentId}:ready`)
+    this.takeBack(waiting, 'stopped', false)
   }
 
   /** The agent stopped or was deleted: what waits for it is taken back and never tried again. The mark stays. */
