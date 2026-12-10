@@ -191,8 +191,8 @@ export function parseMessage(value: unknown): Message | null {
 /** What a header or a pane's line shows of a field another machine or account wrote: no control or format character
  *  (an escape sequence, a bidi override, a zero-width space), which could redraw a terminal or pass one name for
  *  another, and no line or paragraph separator, which breaks the line (lib/cleanText.ts `shownText`, the one cleaner).
- *  The roster cleans harness names where it is read (roster.ts `cleanName`); a machine, an account's name and a name
- *  another machine of this account sends are cleaned here. */
+ *  The roster cleans harness names where it is read (roster.ts `cleanName`); an engine, a machine, an account's name and
+ *  a name another machine of this account sends are cleaned here. */
 export const shown = shownText
 
 /** An engine as another computer or account names it: an engine's id (lower case, digits and hyphens, as Harness names

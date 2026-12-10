@@ -459,11 +459,14 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
    *  the harness could be a guest's, and is not the account's beyond the tabs it is in: it leads none, and its message
    *  crosses no tab (security review, 2026-12-11). */
   const heard = (member: Member): boolean => member.machineId === self() || who.has(key(member)) || guestsThere.has(key(member))
-  /** Whether a harness's message may cross the account's tabs: heard from (`heard`), on this computer or one whose last
-   *  answer to `who` carried the account mark (`scopes`). An older computer marks none of its harnesses as a guest's or
-   *  as in another account's tab, so any of them could be one: its harnesses reach only the tabs they are in, as by its
-   *  own rule (security review, 2026-12-11). */
-  const crosses = (member: Member): boolean => heard(member) && (member.machineId === self() || computerScope(member.machineId) === 'account')
+  /** Whether a computer judges by the account's rules: this one, or another whose last answer to `who` carried the
+   *  account mark (`scopes`). An older computer marks none of its harnesses as a guest's or as in another account's tab,
+   *  so any of them could be one: its harnesses reach only the tabs they are in, by message or by key, as by its own rule
+   *  (security review, 2026-12-11). */
+  const accountRules = (machineId: string): boolean => machineId === self() || computerScope(machineId) === 'account'
+  /** Whether a harness's message may cross the account's tabs: heard from (`heard`), on a computer that judges by the
+   *  account's rules (`accountRules`). */
+  const crosses = (member: Member): boolean => heard(member) && accountRules(member.machineId)
   const machineName = (machineId: string): string => directory.machineName(machineId) ?? (machineId === self() ? hostname().replace(/\.local$/, '') : idStart(machineId))
 
   const mailbox: Mailbox = new Mailbox({
@@ -2009,7 +2012,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       return session?.active && core.agents.terminalAvailable(agentId) ? { engine: session.engine } : null
     },
     outside: (member) => guestOf(member) || theirTabsThere.has(key(member)) || !heard(member),
-    accountRules: (machineId) => machineId === self() || computerScope(machineId) === 'account',
+    accountRules,
     learn: (member) => learnNames([member], true),
     // The machine id read at each press: it is the sign-in's, which can change while this service runs.
     door: options.pressKeys ?? ((agentId, keys, by) => localDoor(at(self()))(agentId, keys, by)),
