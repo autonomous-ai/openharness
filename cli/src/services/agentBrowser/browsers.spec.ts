@@ -890,6 +890,23 @@ describe('Browsers, measured for each start', () => {
     }
   })
 
+  // Podman's answer from before said ready, and its machine was removed since: shown as Podman not answering, the agent
+  // was told to start a machine that is not there (e2e, #5080).
+  it('a listing that fails after a measure Podman answered ready measures it again, and shows what it needs now', async () => {
+    const r = rig()
+    r.podman.available.mockImplementation(async fresh => (fresh === 'always' ? { state: 'needs_setup', cause: 'no_machine' } : { state: 'ready' }))
+    r.containers.running.mockRejectedValueOnce(new PodmanError('podman_failed', 'podman ps failed: VM does not exist'))
+    await r.browsers.start('a1')
+    expect(r.browsers.state('a1')).toEqual({ state: 'failed', error: 'needs_setup', cause: 'no_machine', platform: 'darwin' })
+    expect(r.podman.available.mock.calls).toEqual([['unlessReady'], ['always']])
+    // Measured afresh already, it is not measured twice.
+    const fresh = rig()
+    fresh.containers.running.mockRejectedValueOnce(new PodmanError('podman_failed', 'podman ps failed: machine is not running'))
+    await fresh.browsers.start('a1', { fresh: true })
+    expect(shown(fresh, 'a1')).toBe('failed/podman_down')
+    expect(fresh.podman.available.mock.calls).toEqual([['always']])
+  })
+
   it('measured settles with the failure shown, cause, machine and platform with it', async () => {
     const r = rig()
     // The person's machine would not start: Podman lists it as the default.
