@@ -1,6 +1,7 @@
 import { config } from 'dotenv'
 import { envFilePath } from './envFields.js'
 import { assertHarnessSettings, LocalPathRefused } from './localPath.js'
+import { accountHome, NoAccountProfile } from './harnessHome.js'
 
 // Harness is started from users' projects. Their .env belongs to the project, not to the daemon:
 // reading it can move this machine to a different backend, account store or encryption identity.
@@ -18,18 +19,19 @@ export function loadEnvFile(env: NodeJS.ProcessEnv = process.env, platform: Node
   assertHarnessSettings(env, platform)
 }
 
-export interface StartOut { write(line: string): void; exit(code: number): void }
-const PROCESS_OUT: StartOut = { write: (line) => { process.stderr.write(line) }, exit: (code) => process.exit(code) }
 
-/** [loadEnvFile] as every start runs it: a refused setting is one line and exit 1, the person's to change, not a crash.
- *  The daemon's line goes to its log. */
-export function loadEnvAtStart(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform, out: StartOut = PROCESS_OUT): void {
+/** [loadEnvFile] as every start runs it, and the account's home asked once ([home]) before anything reads it: a
+ *  refused setting, or no profile on Windows, is one line and exit 1, not a crash. The daemon's line goes to its log. */
+export function loadEnvAtStart(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform,
+  write: (line: string) => unknown = process.stderr.write.bind(process.stderr), exit: (code: number) => unknown = process.exit.bind(process),
+  home: () => string = () => accountHome(platform)): void {
   try {
+    home()
     loadEnvFile(env, platform)
   } catch (error) {
-    if (!(error instanceof LocalPathRefused)) throw error
-    out.write(`harness: ${error.message}\n`)
-    out.exit(1)
+    if (!(error instanceof LocalPathRefused || error instanceof NoAccountProfile)) throw error
+    write(`harness: ${error.message}\n`)
+    exit(1)
   }
 }
 

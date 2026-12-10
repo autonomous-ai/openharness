@@ -48,6 +48,8 @@ try {
     outExtension: { '.js': '.js' },
     define: {
       __ADAPTER_VERSION__: JSON.stringify(version),
+      // A release build never follows USERPROFILE for its home (src/config/harnessHome.ts).
+      'globalThis.__HARNESS_TEST_HOME__': 'undefined',
       __DSH_REGISTRY__: JSON.stringify(dshRegistry),
       __MODEL_MANAGER_BUNDLE__: JSON.stringify(modelManagerBundle),
       __DEVICES_BUNDLE__: JSON.stringify(devicesBundle),

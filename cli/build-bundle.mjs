@@ -107,7 +107,7 @@ const options = {
     __BUILTIN_REVISIONS__: JSON.stringify(builtinRevisions),
     __DARWIN_PROCESS_IMAGES__: processImages ? JSON.stringify(processImages) : 'undefined',
     __DARWIN_DEV_WATCH__: devWatch ? JSON.stringify(devWatch) : 'undefined',
-    __HARNESS_TEST_HOME__: testHome ? 'true' : 'undefined',
+    'globalThis.__HARNESS_TEST_HOME__': testHome ? 'true' : 'undefined',
   },
   // The copyright line is MIT's one condition — it has to travel with the copy the user actually
   // receives, and the published bundle IS that copy (upload-cli.sh ships `cli.js`, `notify.mjs` and

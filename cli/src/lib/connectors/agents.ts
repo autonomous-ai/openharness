@@ -26,7 +26,7 @@ import { isPipePath } from '../windows/pipeAuth.js'
 import type { PipeTarget } from '../windows/pipeClient.js'
 import { BRIDGE_PIPE_FILE } from './bridge.js'
 import { pathEntries } from '../../config/localPath.js'
-import { accountHome } from '../../config/harnessHome.js'
+import { envHome } from '../../config/harnessHome.js'
 
 const validPort = (port: unknown): port is number => typeof port === 'number' && Number.isInteger(port) && port >= 0 && port < 65536
 
@@ -154,7 +154,7 @@ function writeShim(vault: Store): string {
   return path
 }
 
-function home(env: NodeJS.ProcessEnv): string { return env.HOME || accountHome() }
+function home(env: NodeJS.ProcessEnv): string { return envHome(env) }
 
 function onPath(binary: string, env: NodeJS.ProcessEnv): boolean {
   const names = process.platform === 'win32' ? [binary + '.cmd', binary + '.exe', binary] : [binary]

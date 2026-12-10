@@ -22,6 +22,8 @@ export interface ProgramSearch {
   env?: NodeJS.ProcessEnv
   /** Windows: whether a file is at this path. */
   isFile?: (path: string) => boolean
+  /** Windows: the account's profile, where Scoop installs for it: accountHome's, never USERPROFILE. */
+  home?: string
   /** macOS and Linux: where the login shell finds the program. By default in its PATH as loginShellEnv.ts read it,
    *  once a process (the daemon's as it starts): gh is missing on most computers, and a shell for each miss, up to
    *  5 s each, kept the pull request reader's slots full. The PATH is looked in again at each miss, so a program
@@ -32,32 +34,32 @@ export interface ProgramSearch {
 /** The absolute path of the git to run, or null. Never a file in the working folder. */
 export function findGit(search: ProgramSearch = {}): Promise<string | null> {
   // Git for Windows' installer puts git.exe in <root>\cmd; Scoop puts a shim that starts it in <root>\shims.
-  return findProgram('git', search, (env, platform) => platform !== 'win32' ? [] : [
+  return findProgram('git', search, (env, platform, home) => platform !== 'win32' ? [] : [
     ...gitForWindowsRoots(env).map((root) => win32.join(root, 'cmd')),
-    ...scoopRoots(env).map((root) => win32.join(root, 'shims')),
+    ...scoopRoots(env, home).map((root) => win32.join(root, 'shims')),
   ])
 }
 
 /** The absolute path of the gh to run, or null. Never a file in the working folder. */
 export function findGh(search: ProgramSearch = {}): Promise<string | null> {
-  return findProgram('gh', search, (env, platform) => platform !== 'win32'
+  return findProgram('gh', search, (env, platform, home) => platform !== 'win32'
     // Homebrew on Apple silicon and on Intel, Linuxbrew, and a user install.
     ? ['/opt/homebrew/bin', '/usr/local/bin', '/home/linuxbrew/.linuxbrew/bin', join(env.HOME || accountHome(), '.local', 'bin')]
-    : [...programFilesRoots(env).map((root) => win32.join(root, 'GitHub CLI')), ...scoopRoots(env).map((root) => win32.join(root, 'shims'))])
+    : [...programFilesRoots(env).map((root) => win32.join(root, 'GitHub CLI')), ...scoopRoots(env, home).map((root) => win32.join(root, 'shims'))])
 }
 
 async function findProgram(name: Program, search: ProgramSearch,
-  installFolders: (env: NodeJS.ProcessEnv, platform: NodeJS.Platform) => string[]): Promise<string | null> {
-  const { platform = process.platform, env = process.env, isFile = fileExists,
+  installFolders: (env: NodeJS.ProcessEnv, platform: NodeJS.Platform, home: string) => string[]): Promise<string | null> {
+  const { platform = process.platform, env = process.env, isFile = fileExists, home = accountHome(platform),
     loginShell = async () => resolveBinaryOnPath(name, { PATH: (await warmLoginShellEnvironment()).PATH }, isAbsolute) } = search
   // A relative PATH entry names a folder under the one the program runs in. The login shell last: reading its PATH
   // the first time starts it.
   if (platform !== 'win32') {
     return resolveBinaryOnPath(name, env, isAbsolute)
-      ?? resolveBinaryOnPath(name, { PATH: installFolders(env, platform).join(delimiter) }, isAbsolute) ?? await loginShell()
+      ?? resolveBinaryOnPath(name, { PATH: installFolders(env, platform, home).join(delimiter) }, isAbsolute) ?? await loginShell()
   }
   // The .exe alone: a .cmd runs only through cmd.exe.
-  const folders = [...pathEntries(env.PATH, 'win32'), ...installFolders(env, platform)].filter(fixedFolder)
+  const folders = [...pathEntries(env.PATH, 'win32'), ...installFolders(env, platform, home)].filter(fixedFolder)
   return folders.map((folder) => win32.join(folder, `${name}.exe`)).find((path) => isFile(path)) ?? null
 }
 

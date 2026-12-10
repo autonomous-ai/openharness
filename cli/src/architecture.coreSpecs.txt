@@ -60,6 +60,7 @@ config/envFields.win32.spec.ts
 config/envIsolation.spec.ts
 config/harnessHome.defaults.spec.ts
 config/harnessHome.guard.spec.ts
+config/harnessHome.profile.spec.ts
 config/harnessHome.spec.ts
 config/loadEnv.spec.ts
 config/localPath.guard.spec.ts
@@ -507,6 +508,7 @@ lib/commander.spec.ts
 lib/compactSummary.spec.ts
 lib/computerIdentity.spec.ts
 lib/connectors/bridgePipe.spec.ts
+lib/connectors/call.spec.ts
 lib/connectors/connectors.spec.ts
 lib/connectors/elsewhere.left.spec.ts
 lib/connectors/elsewhere.spec.ts
@@ -578,6 +580,7 @@ lib/gitProjectFolder.spec.ts
 lib/gitPullRequest.spec.ts
 lib/githubRepository.spec.ts
 lib/goalCommand.spec.ts
+lib/gpuProcesses.spec.ts
 lib/gridActs.spec.ts
 lib/gridAnnotation.spec.ts
 lib/gridAssignment.spec.ts
@@ -632,6 +635,7 @@ lib/loginShellEnv.deadline.spec.ts
 lib/loginShellEnv.spec.ts
 lib/loopbackGet.spec.ts
 lib/loopbackRequest.spec.ts
+lib/machineHardware.spec.ts
 lib/machineMcp.spec.ts
 lib/machineNames.spec.ts
 lib/messageHold.spec.ts

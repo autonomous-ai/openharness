@@ -67,7 +67,7 @@ await esbuild.build({
       + 'process.env.E2E_BUNDLE_PATH=___fp(new URL("./cli.js",import.meta.url));',
   },
   // The desk's own modules find the home as the CLI beside it does: the sealed profile it is given.
-  define: { __HARNESS_TEST_HOME__: 'true' },
+  define: { 'globalThis.__HARNESS_TEST_HOME__': 'true' },
   plugins: [noVitest],
   logLevel: 'warning',
 })

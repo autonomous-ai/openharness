@@ -33,7 +33,7 @@ export function inheritedAccountDataFolder(
   accountHome: string,
   platform: NodeJS.Platform = process.platform,
 ): boolean {
-  if (platform === 'win32') return false // accountHome() follows USERPROFILE there, not HOME
+  if (platform === 'win32') return false // accountHome() is the account's profile there, never HOME
   const home = environ.HOME?.trim()
   const dataDir = environ.ADAPTER_DATA_DIR?.trim()
   if (!home || !dataDir || !accountHome) return false

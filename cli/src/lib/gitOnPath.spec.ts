@@ -89,7 +89,7 @@ describe('findGit on Windows', () => {
     const machine = 'C:\\Program Files\\Git\\cmd\\git.exe'
     const user = 'C:\\Users\\ana\\AppData\\Local\\Programs\\Git\\cmd\\git.exe'
     const scoop = 'C:\\Users\\ana\\scoop\\shims\\git.exe'
-    const find = (...files: string[]) => findGit({ platform: 'win32', env: { ...WINDOWS_ROOTS, PATH: '' }, isFile: windowsDisk(...files).isFile })
+    const find = (...files: string[]) => findGit({ platform: 'win32', env: { ...WINDOWS_ROOTS, PATH: '' }, home: 'C:\\Users\\ana', isFile: windowsDisk(...files).isFile })
     expect(await find(machine, user, scoop)).toBe(machine)
     expect(await find(user, scoop)).toBe(user)
     expect(await find(scoop)).toBe(scoop)
@@ -118,7 +118,7 @@ describe('findGh on Windows', () => {
   it("with none on PATH: GitHub CLI's folder in Program Files, then Scoop's shims", async () => {
     const machine = 'C:\\Program Files\\GitHub CLI\\gh.exe'
     const scoop = 'C:\\Users\\ana\\scoop\\shims\\gh.exe'
-    const find = (...files: string[]) => findGh({ platform: 'win32', env: { ...WINDOWS_ROOTS, PATH: '' }, isFile: windowsDisk(...files).isFile })
+    const find = (...files: string[]) => findGh({ platform: 'win32', env: { ...WINDOWS_ROOTS, PATH: '' }, home: 'C:\\Users\\ana', isFile: windowsDisk(...files).isFile })
     expect(await find(machine, scoop)).toBe(machine)
     expect(await find(scoop)).toBe(scoop)
   })

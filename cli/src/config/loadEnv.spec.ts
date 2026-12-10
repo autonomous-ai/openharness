@@ -91,15 +91,24 @@ describe('Harness environment loading', () => {
     const { loadEnvAtStart } = await import('./loadEnv.js')
     const lines: string[] = []
     const codes: number[] = []
-    const out = { write: (line: string) => { lines.push(line) }, exit: (code: number) => { codes.push(code) } }
-    loadEnvAtStart({ HARNESS_ENV_FILE: '\\\\127.0.0.1\\x\\h.env' }, 'win32', out)
+    const write = (line: string) => lines.push(line), exit = (code: number) => codes.push(code)
+    loadEnvAtStart({ HARNESS_ENV_FILE: '\\\\127.0.0.1\\x\\h.env' }, 'win32', write, exit)
     const root = folder()
     const file = join(root, 'harness.env')
     writeFileSync(file, 'ADAPTER_DATA_DIR=//127.0.0.1/x\n')
-    loadEnvAtStart({ HARNESS_ENV_FILE: file }, 'win32', out)
+    loadEnvAtStart({ HARNESS_ENV_FILE: file }, 'win32', write, exit)
     expect(lines).toEqual(['harness: HARNESS_ENV_FILE must be a full path on this computer.\n', 'harness: ADAPTER_DATA_DIR must be a full path on this computer.\n'])
     expect(codes).toEqual([1, 1])
     // Any other failure is thrown as it was.
-    expect(() => loadEnvAtStart({ HARNESS_ENV_FILE: join(root, 'missing.env') }, 'win32', out)).toThrow('Cannot read Harness environment file')
+    expect(() => loadEnvAtStart({ HARNESS_ENV_FILE: join(root, 'missing.env') }, 'win32', write, exit)).toThrow('Cannot read Harness environment file')
+  })
+
+  it('says in one line, and exits 1, when Windows keeps no profile for the account', async () => {
+    const { loadEnvAtStart } = await import('./loadEnv.js')
+    const { NoAccountProfile } = await import('./harnessHome.js')
+    const lines: string[] = [], codes: number[] = []
+    loadEnvAtStart({}, 'win32', (line: string) => lines.push(line), (code: number) => codes.push(code), () => { throw new NoAccountProfile() })
+    expect(lines).toEqual(['harness: Windows has no profile for this account.\n'])
+    expect(codes).toEqual([1])
   })
 })

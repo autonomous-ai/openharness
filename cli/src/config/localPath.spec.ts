@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { win32 } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
-  assertHarnessSettings, HARNESS_PATH_SETTINGS, LocalPathRefused, pathEntries, pathFlag, refusedPath,
+  assertHarnessSettings, HARNESS_PATH_SETTINGS, LocalPathRefused, pathEntries, pathFlag, refusedFlag, refusedFolder, refusedPath,
 } from './localPath.js'
 import { envFilePath, homePath } from './envFields.js'
 
@@ -56,6 +56,12 @@ describe('pathFlag', () => {
     expect(() => pathFlag('--to', '\\\\h\\s\\out.zip', 'win32')).toThrow('--to must be a full path on this computer.')
     expect(() => pathFlag('--to', 'C:out.zip', 'win32')).toThrow(LocalPathRefused)
     expect(pathFlag('--to', 'out.zip', 'win32')).toBe('out.zip')
+    expect(refusedFlag('--file', '\\\\h\\s\\a.txt', 'win32')).toBe('--file must be a full path on this computer.')
+    expect(refusedFlag('--file', 'a.txt', 'win32')).toBeNull()
+    expect(refusedFlag('--file', undefined, 'win32')).toBeNull()
+    expect(refusedFolder('\\\\h\\s\\repo', 'win32')).toBe('The folder must be on this computer: map a network folder to a drive letter.')
+    expect(refusedFolder('Z:\\repo', 'win32')).toBeNull()
+    expect(refusedFolder(null, 'win32')).toBeNull()
     expect(pathFlag('--to', '\\\\h\\s', 'darwin')).toBe('\\\\h\\s')
   })
 })
@@ -69,6 +75,13 @@ describe('pathEntries', () => {
     expect(pathEntries('tools;.\\bin;\\root;C:rel;C:\\ok', 'win32')).toEqual(['C:\\ok'])
     // As Node's spawn reads a Windows PATH: a quoted entry may hold a `;`, and a quoted share is a share.
     expect(pathEntries('"C:\\a;b";"\\\\h\\s";\'C:\\c\'', 'win32')).toEqual(['C:\\a;b', 'C:\\c'])
+  })
+
+  it("reads this host's PATH as Windows' on a Windows host, where only a drive's full paths count", () => {
+    expect(pathEntries('C:\\bin;/usr/bin;\\\\h\\s', undefined, ';')).toEqual(['C:\\bin'])
+    expect(pathEntries('/usr/bin:/bin', undefined, ':')).toEqual(['/usr/bin', '/bin'])
+    // A test on a Mac or Linux reads a Windows PATH of this host's folders.
+    expect(pathEntries('/tmp/x;\\\\h\\s', 'win32', ':')).toEqual(['/tmp/x'])
   })
 })
 

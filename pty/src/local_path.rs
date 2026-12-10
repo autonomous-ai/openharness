@@ -13,11 +13,16 @@ pub fn refused_on(value: &str, windows: bool) -> bool {
     if !windows {
         return false;
     }
-    let path = value.trim_start().as_bytes();
+    // What JavaScript's trimStart passes over too (U+FEFF), so the copies agree.
+    let text = value.trim_start_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
+    let path = text.as_bytes();
     let sep = |at: usize| matches!(path.get(at), Some(b'\\' | b'/'));
-    (sep(0) && sep(1))
-        || (sep(0) && path.get(1) == Some(&b'?') && path.get(2) == Some(&b'?') && sep(3))
-        || (path.first().is_some_and(u8::is_ascii_alphabetic) && path.get(1) == Some(&b':') && !sep(2))
+    // Windows takes any one UTF-16 unit before a colon as a drive (`1:data` as `C:data`).
+    let mut chars = text.chars();
+    let drive_relative = chars.next().is_some_and(|c| c.len_utf16() == 1 && c != '\\' && c != '/')
+        && chars.next() == Some(':')
+        && !matches!(chars.next(), Some('\\' | '/'));
+    (sep(0) && sep(1)) || (sep(0) && path.get(1) == Some(&b'?') && path.get(2) == Some(&b'?') && sep(3)) || drive_relative
 }
 
 /// [refused_on] for this platform; a value that is not text is refused on Windows.

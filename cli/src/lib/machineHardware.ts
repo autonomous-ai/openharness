@@ -4,6 +4,7 @@ import { cpus, freemem, totalmem } from 'node:os'
 import { parse } from 'node:path'
 import { promisify } from 'node:util'
 import { accountHome } from '../config/harnessHome.js'
+import { programPath } from './binaryOnPath.js'
 
 const exec = promisify(execFile)
 const KiB = 1024
@@ -153,9 +154,10 @@ export async function readMachineGpus(): Promise<GpuResource[]> {
       return parseDarwinGpus(await command('/usr/sbin/ioreg', ['-r', '-c', 'IOAccelerator', '-d', '1', '-l']))
     }
     if (process.platform === 'linux' || process.platform === 'win32') {
-      return parseNvidiaGpus(await command('nvidia-smi', [
+      const smi = programPath('nvidia-smi')
+      return smi ? parseNvidiaGpus(await command(smi, [
         '--query-gpu=uuid,name,utilization.gpu,memory.used,memory.total', '--format=csv,noheader,nounits',
-      ]))
+      ])) : []
     }
   } catch { /* GPU telemetry is optional; lack of it must never fail CPU/RAM. */ }
   return []

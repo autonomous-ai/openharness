@@ -3011,8 +3011,10 @@ switch (cmd) {
     // `--device-dump[=<file>]`: the daemon (this process with -f, else the detached child, which inherits
     // the environment) records every frame to/from a paired Autonomous device — see lib/autonomous-device/dump.ts.
     const dump = flags.find((f) => f === '--device-dump' || f.startsWith('--device-dump='))
-    if (dump?.startsWith('--device-dump=') && refusedPath(dump.slice('--device-dump='.length))) onError(new LocalPathRefused('--device-dump'))
-    if (dump) process.env.HARNESS_DEVICE_DUMP = dump === '--device-dump' ? '1' : resolve(dump.slice('--device-dump='.length))
+    // Checked where it resolves: a relative file typed in a folder on another computer is on it too.
+    const dumpFile = dump?.startsWith('--device-dump=') ? resolve(dump.slice('--device-dump='.length)) : null
+    if (dumpFile !== null && refusedPath(dumpFile)) onError(new LocalPathRefused('--device-dump'))
+    if (dump) process.env.HARNESS_DEVICE_DUMP = dumpFile ?? '1'
     startCommand(foreground, repair, flags.includes('--if-down'), flags.includes(AT_LOGON_FLAG), flags.includes('--restart'))
       .catch(foreground ? failForegroundStart : onError)
     break

@@ -13,9 +13,12 @@
 import { statSync } from 'node:fs'
 import { win32 } from 'node:path'
 import { pathEntries } from '../../config/localPath.js'
+import { accountHome } from '../../config/harnessHome.js'
 
 export interface GitBashSearch {
   env?: NodeJS.ProcessEnv
+  /** The account's profile, where Scoop installs for it: accountHome's, never USERPROFILE (config/localPath.ts). */
+  home?: string
   isFile?: (path: string) => boolean
 }
 
@@ -25,7 +28,7 @@ export const INSTALL_GIT_FOR_WINDOWS = 'Install Git for Windows from https://git
 /** Git's bash under a Scoop root: Scoop keeps each app's current version at apps\<app>\current. */
 const SCOOP_GIT_BASH = win32.join('apps', 'git', 'current', 'bin', 'bash.exe')
 
-export function findGitBash({ env = process.env, isFile = fileExists }: GitBashSearch = {}): string | null {
+export function findGitBash({ env = process.env, home = accountHome('win32'), isFile = fileExists }: GitBashSearch = {}): string | null {
   const candidates: string[] = []
   // The git on PATH first, as the person's own terminal would run it. Git for Windows puts it in <root>\cmd (the
   // installer's default), <root>\bin or <root>\mingw64\bin; its bash is <root>\bin\bash.exe in each.
@@ -38,7 +41,7 @@ export function findGitBash({ env = process.env, isFile = fileExists }: GitBashS
   }
   // Then where its installer puts it, then where Scoop does for this user.
   for (const root of gitForWindowsRoots(env)) candidates.push(win32.join(root, 'bin', 'bash.exe'))
-  for (const root of scoopRoots(env)) candidates.push(win32.join(root, SCOOP_GIT_BASH))
+  for (const root of scoopRoots(env, home)) candidates.push(win32.join(root, SCOOP_GIT_BASH))
   return candidates.find((candidate) => isFile(candidate)) ?? null
 }
 
@@ -53,17 +56,18 @@ export function gitForWindowsRoots(env: NodeJS.ProcessEnv): string[] {
   return [...programFilesRoots(env).map((root) => win32.join(root, 'Git')), ...user]
 }
 
-/** Scoop's root for this user: SCOOP, else ~\scoop. Never its root for everyone (SCOOP_GLOBAL, %ProgramData%\scoop):
- *  any user of the computer may make and fill it, a Harness guest included, and a real global install puts its shims
- *  on PATH. */
-export function scoopRoots(env: NodeJS.ProcessEnv): string[] {
-  return [env.SCOOP, env.USERPROFILE && win32.join(env.USERPROFILE, 'scoop')].filter((root): root is string => !!root)
+/** Scoop's root for this user: SCOOP, else ~\scoop in the account's profile; one on a drive only (fixedFolder).
+ *  Never its root for everyone (SCOOP_GLOBAL, %ProgramData%\scoop): any user of the computer may make and fill it, a
+ *  Harness guest included, and a real global install puts its shims on PATH. */
+export function scoopRoots(env: NodeJS.ProcessEnv, home: string): string[] {
+  return [env.SCOOP, win32.join(home, 'scoop')].filter((root): root is string => !!root && fixedFolder(root))
 }
 
-/** A folder that is the same whatever folder a program runs in: a drive's (C:\…) or a share's (\\server\…). Any other
- *  is looked up from the working folder, `\tools` included (from its drive). */
+/** A folder on this computer that is the same whatever folder a program runs in: a drive's (C:\…). Any other is looked
+ *  up from the working folder, `\tools` included (from its drive), and a share's is another computer's
+ *  (config/localPath.ts). */
 export function fixedFolder(folder: string): boolean {
-  return /^(?:[A-Za-z]:\\|\\\\[^\\])/.test(win32.normalize(folder))
+  return /^[A-Za-z]:\\/.test(win32.normalize(folder))
 }
 
 export function fileExists(path: string): boolean {

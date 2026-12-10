@@ -9,6 +9,7 @@ import { tmpdir, userInfo } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 import { accountHome } from '../../config/harnessHome.js'
+import { LocalPathRefused } from '../../config/localPath.js'
 import { openclawProgram } from '../../agentClient/ensure.js'
 import { resolveBinaryOnPath } from '../binaryOnPath.js'
 
@@ -37,7 +38,7 @@ describe.runIf(process.platform === 'win32')('a Harness path setting off this co
     ]
     const ran = await Promise.all(cases.map(([name, value]) => start(name, value)))
     expect(ran.map(({ code, stderr, home }) => ({ code, stderr, home })))
-      .toEqual(cases.map(([name]) => ({ code: 1, stderr: `harness: ${name} must be a full path on this computer.\n`, home: [] })))
+      .toEqual(cases.map(([name]) => ({ code: 1, stderr: `harness: ${new LocalPathRefused(name).message}\n`, home: [] })))
   })
 })
 

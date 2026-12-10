@@ -181,7 +181,7 @@ const answerFailure = (f: PortFailure): Record<string, unknown> => ({ error: f.f
 export function machineGuests(log: (line: string) => void, file: string, platform: NodeJS.Platform = process.platform): GuestLaunches {
   return createGuestLaunches({
     accounts: platform === 'win32'
-      ? createWindowsGuestAccounts({ ownerHome: process.env.USERPROFILE ?? accountHome() })
+      ? createWindowsGuestAccounts({ ownerHome: accountHome() })
       : createGuestAccounts(),
     helperState: async () => (await guestHelperStatus()).state,
     folders: () => readPolicy(file).folders,

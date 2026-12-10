@@ -2735,7 +2735,7 @@ describe('the hook\'s Harness folder override, with Windows paths', () => {
   const hookHomePath = (): ((value: string) => string) => {
     const source = /^function homePath\(value\) \{\n[\s\S]*?\n\}$/m.exec(readFileSync(HOOK, 'utf8'))?.[0]
     if (!source) throw new Error('hook/notify.mjs has no homePath')
-    return runInNewContext(`(${source})`, { ...win32, homedir: () => 'C:\\Users\\me' }) as (value: string) => string
+    return runInNewContext(`(${source})`, { ...win32, accountHome: () => 'C:\\Users\\me' }) as (value: string) => string
   }
 
   it('is under the home: relative, root-relative on its drive and drive-relative; absolute as given; empty as it is', () => {

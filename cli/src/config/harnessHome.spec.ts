@@ -1,9 +1,10 @@
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, rmdirSync, rmSync, writeFileSync } from 'node:fs'
-import { homedir, tmpdir } from 'node:os'
+import { homedir, tmpdir, userInfo } from 'node:os'
 import { join, posix } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
+  accountHome, followsEnvHome,
   HARNESS_ENTRIES, harnessPath, harnessPathText, harnessRoot, harnessRoots, legacyHarnessHome, legacyHarnessPath, xdgRoots,
   type HarnessEntry, type HomeLook,
 } from './harnessHome.js'
@@ -182,5 +183,20 @@ describe('Harness\'s home folder', () => {
     const source = readFileSync(new URL('./harnessHome.ts', import.meta.url), 'utf8')
     const loaded = [...source.matchAll(/(?:\bfrom|\bimport)\s*\(?\s*['"]([^'"]+)['"]/g)].map((match) => match[1])
     expect(loaded.filter((name) => !['node:os', 'node:path', 'node:fs'].includes(name))).toEqual([])
+  })
+})
+
+// #5070: on Windows the home is the account's profile, not USERPROFILE, except in a run from source or a test build.
+describe('the account\'s home', () => {
+  it('is the token\'s profile on Windows, and os.homedir() where it follows the environment or off Windows', () => {
+    expect(accountHome('win32', false)).toBe(userInfo().homedir)
+    expect(accountHome('win32', true)).toBe(homedir())
+    expect(accountHome('darwin', false)).toBe(homedir())
+  })
+
+  it('follows the environment in a run from source or a bundle built for tests, never in a release bundle', () => {
+    expect(followsEnvHome('file:///x/src/config/harnessHome.ts', undefined)).toBe(true)
+    expect(followsEnvHome('file:///x/dist/cli.js', true)).toBe(true)
+    expect(followsEnvHome('file:///x/dist/cli.js', undefined)).toBe(false)
   })
 })

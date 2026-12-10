@@ -51,7 +51,11 @@ describe('findGitBash', () => {
     const custom = disk('D:\\scoop\\apps\\git\\current\\bin\\bash.exe')
     expect(findGitBash({ env: { SCOOP: 'D:\\scoop' }, isFile: custom })).toBe('D:\\scoop\\apps\\git\\current\\bin\\bash.exe')
     const home = disk('C:\\Users\\ana\\scoop\\apps\\git\\current\\bin\\bash.exe')
-    expect(findGitBash({ env: { USERPROFILE: 'C:\\Users\\ana' }, isFile: home })).toBe('C:\\Users\\ana\\scoop\\apps\\git\\current\\bin\\bash.exe')
+    expect(findGitBash({ env: {}, home: 'C:\\Users\\ana', isFile: home })).toBe('C:\\Users\\ana\\scoop\\apps\\git\\current\\bin\\bash.exe')
+    // The account's profile, not USERPROFILE, and a Scoop root on a drive only (config/localPath.ts).
+    expect(findGitBash({ env: { USERPROFILE: 'C:\\Users\\ana' }, home: 'C:\\Users\\bo', isFile: home })).toBeNull()
+    const share = disk('\\\\host\\s\\apps\\git\\current\\bin\\bash.exe')
+    expect(findGitBash({ env: { SCOOP: '\\\\host\\s' }, home: 'C:\\Users\\ana', isFile: share })).toBeNull()
   })
 
   it("never looks in Scoop's root for everyone, which any user of the computer can fill", () => {

@@ -32,6 +32,13 @@ export function resolveBinaryOnPath(command: string, env: NodeJS.ProcessEnv = pr
   return null
 }
 
+/** A program Harness runs itself, with no shell: its full path by Harness's own lookup (pathEntries), never the working
+ *  folder or a share as a spawn of a bare name searches them on Windows; there its `.exe`, as CreateProcess runs. Null
+ *  when there is none, and the caller goes on without it. */
+export function programPath(name: string, env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string | null {
+  return resolveBinaryOnPath(name, env, (path) => platform !== 'win32' || /\.exe$/i.test(path))
+}
+
 const WINDOWS_PROGRAM = /\.(?:exe|cmd|bat|com)$/i
 const WINDOWS_LAUNCH_EXTENSIONS = ['.exe', '.cmd', '.bat', '.com']
 

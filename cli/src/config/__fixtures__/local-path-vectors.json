@@ -1,5 +1,5 @@
 {
-  "about": "Windows path values Harness's settings and flags refuse or take (cli/src/config/localPath.ts, cli/hook/localPath.mjs, pty/src/local_path.rs). Off Windows every value is taken.",
+  "about": "Windows path values Harness's settings and flags refuse or take (cli/src/config/localPath.ts, cli/hook/notify.mjs, cli/hook/statusline.mjs, pty/src/local_path.rs). Off Windows every value is taken.",
   "refused": [
     "\\\\host\\share",
     "\\\\host\\share\\data",
@@ -17,7 +17,13 @@
     "C:",
     "C:data",
     "c:..\\data",
-    " \\\\host\\share"
+    " \\\\host\\share",
+    "1:data",
+    "1:",
+    "é:data",
+    "﻿\\\\host\\share",
+    "\\\\host\\share",
+    "\t//host/share"
   ],
   "taken": [
     "C:\\Users\\a",
@@ -28,6 +34,8 @@
     ".harness\\data",
     "\\data",
     "/data",
-    "..\\data"
+    "..\\data",
+    "1:\\data",
+    "Z:/data"
   ]
 }

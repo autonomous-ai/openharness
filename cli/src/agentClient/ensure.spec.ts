@@ -95,6 +95,17 @@ describe('engineRuns', () => {
 })
 
 describe('harness ensure (#4393)', () => {
+  it('takes a folder, --local and a token file on this computer only, where each resolves, on Windows', async () => {
+    const d = new FakeDaemon()
+    const onShare = harness(d, { platform: 'win32', cwd: '\\\\host\\share\\work' })
+    expect(await ensureCommand(['openclaw', '--name', 'lamp', '--program-token-file', 'C:\\t\\token', '--json'], onShare.deps)).toBe(EXIT.usage)
+    expect(onShare.out.join('\n') + onShare.err.join('\n')).toContain('map a network folder to a drive letter')
+    const local = harness(d, { platform: 'win32', cwd: 'C:\\work' })
+    expect(await ensureCommand(['openclaw', '--name', 'lamp', '--program-token-file', '\\\\h\\s\\t', '--json'], local.deps)).toBe(EXIT.usage)
+    expect(local.out.join('\n') + local.err.join('\n')).toContain('--program-token-file must be a full path on this computer.')
+    expect(onShare.made).toEqual([])
+  })
+
   it('starts a new one as harness new does, with the token, and says the daemon it started', async () => {
     const d = new FakeDaemon()
     const h = harness(d, { daemonUp: async () => ({ started: true, ms: 912 }) })

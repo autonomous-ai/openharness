@@ -91,7 +91,7 @@ everywhere), [Process Creation Flags](https://learn.microsoft.com/en-us/windows/
   `cli/src/lib/windows/systemProgram.spec.ts`, `desktop/test/windows_folder_test.dart`.
 - **git, gh and any program run in a project's folder run by an absolute path, found once.** Node and Dart on Windows
   run a `git.exe` in the child's working folder before PATH, so a `git.exe` committed to a repository would run as
-  `git` there, and adding a folder to PATH cannot stop it. Take PATH's drive or share folders only, the `.exe` alone
+  `git` there, and adding a folder to PATH cannot stop it. Take PATH's drive folders only (`pathEntries`), the `.exe` alone
   (a `.cmd` needs `cmd.exe`), then the installers' folders: `gitPath()` and `ghPath()` (`cli/src/lib/gitOnPath.ts`),
   `ProgramPath` in Desktop, for git, ssh and winget (`desktop/lib/core/program_path.dart`). Never Scoop's machine-wide
   root (`SCOOP_GLOBAL`, `%ProgramData%\scoop`): any user can write there. Tests: `cli/src/lib/gitOnPath.spec.ts`,
@@ -216,8 +216,11 @@ Claude Code's plugins on Windows (Claude Code 2.1.328 and 2.1.329, VM, 2026-11-2
 
 - **Harness's path settings and flags take a full path on this computer.** One rule, `refusedPath` in
   `cli/src/config/localPath.ts`, checked at every start for every setting in `HARNESS_PATH_SETTINGS` and at every path
-  flag; Harness's own PATH lookups use `pathEntries`, and the home is `accountHome()`, the account's profile.
-  `localPath.guard.spec.ts` holds every reader to them. Tests: `localPath.spec.ts`,
+  flag. Harness's own PATH lookups use `pathEntries`, a program Harness starts itself is named by its full path
+  (`programPath`), and the home is `accountHome()`, the account's profile (the hooks' too). An agent's folder on
+  another computer is taken from a drive letter it is mapped to (`refusedFolder`); the Desktop's folder picker, where a
+  person chooses it, takes a share. The same rule is in the hooks and `pty/src/local_path.rs`, tied to one set of
+  vectors. `localPath.guard.spec.ts` holds every reader to them. Tests: `localPath.spec.ts`,
   `cli/src/lib/windows/localPath.windows.real.spec.ts`.
 
 - **A file's change time moves when its last handle closes**, after a rename that published it. Measured 2026-11-05: `ctimeNs`

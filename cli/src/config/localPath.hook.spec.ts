@@ -58,11 +58,13 @@ describe('the hook\'s gate', () => {
     expect(/^async function main\(\) \{\n {2}if \(offComputer\(\)\) return\n/m.test(text)).toBe(true)
   })
 
-  it('in the status line, before it records or runs anything', () => {
+  it('in the status line: it records nothing in a folder off this computer, and runs no shell off it', () => {
     const line = readFileSync(join(CLI_ROOT, 'hook', 'statusline.mjs'), 'utf8')
-    const gate = line.indexOf('if (refusedPath(data) || refusedPath(bash)')
-    expect(gate).toBeGreaterThan(0)
-    expect(gate).toBeLessThan(line.indexOf('try { record(input, data) }'))
+    const record = line.indexOf('try { record(input, data) }')
+    expect(line.lastIndexOf('if (!refusedPath(data) && !refusedPath(process.env.CLAUDE_CONFIG_DIR?.trim())) {', record)).toBeGreaterThan(0)
+    // The person's own line still runs when only the record's folder is off this computer; a shell off it never does.
+    expect(line.indexOf('if (!command || refusedPath(bash)) process.exit(0)')).toBeLessThan(line.indexOf('spawn('))
+    expect(line.indexOf('if (!command || refusedPath(bash)) process.exit(0)')).toBeGreaterThan(record)
   })
 })
 

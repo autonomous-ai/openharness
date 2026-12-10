@@ -3,6 +3,7 @@ import { readdir, readFile, stat } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join } from 'node:path'
 import { isGitHubHost, MAX_CLONE_ALIASES, safeSshAlias } from './githubRepository.js'
 import { accountHome } from '../config/harnessHome.js'
+import { programPath } from './binaryOnPath.js'
 
 /** Runs `ssh` with [args] and gives its standard output. */
 export type SshRunner = (args: readonly string[]) => Promise<string>
@@ -10,7 +11,9 @@ export type SshRunner = (args: readonly string[]) => Promise<string>
 /** `ssh -G` prints the configuration it would use and connects to nothing. Bounded as the project readers are: four
  *  seconds, 64 KiB. */
 const runSsh: SshRunner = (args) => new Promise((resolve, reject) => {
-  execFile('ssh', [...args], { timeout: 4000, killSignal: 'SIGKILL', maxBuffer: 64 * 1024 },
+  const ssh = programPath('ssh')
+  if (!ssh) { reject(new Error('no ssh')); return }
+  execFile(ssh, [...args], { timeout: 4000, killSignal: 'SIGKILL', maxBuffer: 64 * 1024 },
     (error, stdout) => error ? reject(error) : resolve(stdout))
 })
 
