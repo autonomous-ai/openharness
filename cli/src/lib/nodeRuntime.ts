@@ -22,18 +22,7 @@ import { env } from '../config/env.js'
  * than one naming the interpreter we are demonstrably running on.
  */
 export function managedNodePath(): string {
-  try {
-    const recorded = readFileSync(join(env.ADAPTER_RUNTIME_DIR, 'current-node'), 'utf-8').trim()
-    // Only ever trust a path inside the runtime directory we own — the same containment check the
-    // desktop app applies to this file before executing what it names.
-    if (recorded && recorded.startsWith(env.ADAPTER_RUNTIME_DIR + sep)) {
-      accessSync(recorded, constants.X_OK)
-      return recorded
-    }
-  } catch {
-    // absent, unreadable, or not executable → fall through
-  }
-  return process.execPath
+  return installedNodePath() ?? process.execPath
 }
 
 /**
