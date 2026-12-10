@@ -467,7 +467,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   /**
    * The account's own tabs that list a harness, by id (logTabs.ts `tabsOf`): one of the account's, the tabs it is in;
    * another account's, the tabs shared from here whose roster lists it. Without the last, a message from that harness
-   * in a tab shared from here was marked `from` that very tab in its log. Another account's tab is in nobody's (the
+   * in a tab shared from here would be marked `from` that very tab in its log. Another account's tab is in nobody's (the
    * plan's call 5): a message there is logged as before.
    */
   function ownTabIds(member: Member): string[] {
@@ -2092,7 +2092,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
    * the roster does not list its sender under the account the relay stamped, or lists a recipient here under another
    * account (tabDelivery.ts `checkHandedOver`, the plan's Review Focus 3); with a file not whole here, FILE_INCOMPLETE
    * (`fileHere`); over the tab's limits, failed RATE_LIMITED. On the account that shares the tab, logged under the desk
-   * tab it is shared from, as its windows show it.
+   * tab it is shared from, as its windows show it. Its sender is named as this computer names it everywhere else.
    */
   async function deliverFromTab(ctx: TabContext, roster: Roster, accountId: string, payload: Record<string, unknown>): Promise<Record<string, unknown>> {
     const parsed = parseMessage(payload.message)
@@ -2104,7 +2104,12 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       if (checked.code) return failAll(parsed, checked.code, checked.refused)
       throw new MessageError('REFUSED', checked.refused)
     }
-    let message = checked.message
+    // The name its header and log give the sender is the one `harness send` lists here (`namesOf`, `<account>/<name>-<id4>`),
+    // made from the roster's entry and the agent id alone, never a name the sender wrote (the leader's decision 4: one
+    // name in every place). Cut to the 200 characters a kept message's name holds (model.ts `parseMessage`): a longer
+    // one would be dropped from the history when it is read again, and its delivery with it.
+    const from = checked.message.from
+    let message: Message = { ...checked.message, from: { ...from, name: namesOf([from]).get(key(from))!.slice(0, 200) } }
     if (roster.owner.accountId === accountId) {
       const desk = shared?.deskTab(ctx.sharedTabId)
       if (!desk) throw new MessageError('DIRECTORY_UNAVAILABLE', 'Harness has not read which tab this is shared from yet. It is handed over again later.')
