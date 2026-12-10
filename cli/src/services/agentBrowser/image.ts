@@ -56,18 +56,35 @@ async function build(podman: Podman, tag: string): Promise<void> {
 // build for a newer tag waits for the one in flight.
 const inFlight = new WeakMap<Podman, { tag: string; done: Promise<void> }>()
 
-function buildOnce(podman: Podman, tag: string, log: (line: string) => void): Promise<void> {
+/** The build's log lines, logged once however many browsers wait on it. No tag: a log line carries kinds only. */
+async function timedBuild(podman: Podman, tag: string, log: (line: string) => void, clock: () => number): Promise<void> {
+  log('agent browser: image build started')
+  const start = clock()
+  const seconds = () => Math.round((clock() - start) / 1000)
+  try {
+    await build(podman, tag)
+  } catch (error) {
+    log(`agent browser: image build failed after ${seconds()} s · ${errorKind(error)}`)
+    throw error
+  }
+  log(`agent browser: image built in ${seconds()} s`)
+}
+
+function buildOnce(podman: Podman, tag: string, log: (line: string) => void, clock: () => number): Promise<void> {
   const running = inFlight.get(podman)
   if (running?.tag === tag) return running.done
-  const done = (running?.done.catch(() => {}) ?? Promise.resolve()).then(() => build(podman, tag))
+  const done = (running?.done.catch(() => {}) ?? Promise.resolve()).then(() => timedBuild(podman, tag, log, clock))
   const entry = { tag, done }
   inFlight.set(podman, entry)
   // Registered before any caller's wait, so a caller that goes on to build again never finds this one.
   const clear = () => { if (inFlight.get(podman) === entry) inFlight.delete(podman) }
   done.then(clear, clear)
-  // Pruned once per build, however many browsers waited on it. A failure is logged here, and also thrown to a
-  // caller that has no older image to run.
-  done.then(() => pruneImages(podman, tag)).catch((error: unknown) => log(`agent browser: image ${tag}: its build or prune failed · ${errorKind(error)}`))
+  // Pruned once per build, however many browsers waited on it. A failed build was logged by timedBuild, and is also
+  // thrown to a caller that has no older image to run.
+  done.then(
+    () => pruneImages(podman, tag).catch((error: unknown) => log(`agent browser: image prune failed · ${errorKind(error)}`)),
+    () => {},
+  )
   return done
 }
 
@@ -75,12 +92,12 @@ function buildOnce(podman: Podman, tag: string, log: (line: string) => void): Pr
  * The tag to run: the current one when it exists; else the newest older image at once, while the current one builds
  * in the background; else the current one once built. Throws `image_failed` only when there is no image at all.
  */
-export async function ensureImage(podman: Podman, now: Date, log: (line: string) => void): Promise<string> {
+export async function ensureImage(podman: Podman, now: Date, log: (line: string) => void, clock: () => number = Date.now): Promise<string> {
   const tag = imageTag(browserAssetsHash(), now)
   const images = await listImages(podman)
   if (images.some(image => image.name === tag)) return tag
   const older = images.sort((a, b) => b.created - a.created)[0]
-  const built = buildOnce(podman, tag, log)
+  const built = buildOnce(podman, tag, log, clock)
   if (!older) {
     await built
     return tag
