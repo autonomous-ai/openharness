@@ -1170,9 +1170,13 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
    */
   async function resolve(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
     const wanted = typeof payload.name === 'string' ? payload.name.trim() : ''
+    // A blank name begins every name: it would be refused as any harness of the directory.
+    if (!wanted) throw new MessageError('USAGE', 'Name the harness to show.')
     await freshDirectory()
     await learnNames(directory.account().members, true)
-    // Read once the names are in: the tabs may have changed while other computers were asked.
+    // Read once the names are in: the tabs may have changed while other computers were asked, and Agent Messages turned
+    // off meanwhile leave no harness the account's, each of which would read as another account's.
+    if (!directory.on()) throw new MessageError('MESSAGES_OFF', MESSAGES_OFF_TEXT)
     const scope = directory.account()
     const listed = new Map<string, Member>()
     for (const m of [...scope.members, ...(directory.current()?.tabs ?? []).flatMap((t) => t.panes)]) if (!listed.has(key(m))) listed.set(key(m), m)
