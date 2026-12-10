@@ -873,6 +873,32 @@ void main() {
     }
   });
 
+  // The agent starts its own browser with `harness browser` after the person's Start was refused.
+  testWidgets('a refused Start\'s line goes when the browser comes on', (
+    tester,
+  ) async {
+    app.startRefused = const WsRequestFailure(
+      responseType: 'agent_browser_start_result',
+      code: 'NOT_RUNNING',
+    );
+    await show(tester, null);
+    await tester.tap(key('swarm-browser-start'));
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('Faye isn\'t running'), findsOneWidget);
+    app.browser(const AgentBrowser(state: 'starting'));
+    await tester.pump();
+    expect(find.text('Starting browser…'), findsOneWidget);
+    expect(find.text('Faye isn\'t running'), findsNothing);
+    app.browser(ready);
+    await tester.pump();
+    app.answer();
+    await tester.pump();
+    await tester.pump();
+    expect(key('browser-screen'), findsOneWidget);
+    expect(find.text('Faye isn\'t running'), findsNothing);
+  });
+
   testWidgets('a Start taken with no frame after it goes back to off, and '
       'says so in the log', (tester) async {
     final previousLog = appLog;
