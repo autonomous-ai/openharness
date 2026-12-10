@@ -243,6 +243,8 @@ void main() {
     expect(markerName('Fix  --  Login'), 'fix-login');
     expect(markerName('Ünï cødé'), 'n-c-d');
     expect(markerName('b\u202Eo\u0007b'), 'bob');
+    // The CLI's cleanName strips line and paragraph separators too.
+    expect(markerName('b\u2028o\u2029b'), 'bob');
     expect(markerName('x' * 70), 'x' * 64);
     expect(markerName('${'x' * 63} yyy'), 'x' * 63);
     expect(markerName('((('), 'harness');

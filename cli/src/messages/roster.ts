@@ -9,14 +9,17 @@
  */
 import { b64d, lvCat, verify } from '../lib/e2ee/core.js'
 import { ROSTER_BODY_MAX, SHARED_TAB_FRAME_MAX, sealedFrameBytes } from '../lib/e2ee/tabSession.js'
+import { shownText } from '../lib/cleanText.js'
+import { cleanEngine } from './model.js'
 import { datetime, int, list, NO, nullable, object, text, andThen } from './shape.js'
 
 export const ROSTER_LIMITS = { harnesses: 32, members: 8 } as const
 
 /** A harness's name is shown to people and handed to agents in a message's header: control and format characters (an
- *  escape sequence, a bidi override, a zero-width space) could redraw a terminal or pass one name for another. Taken
- *  out where a roster is built (sharedTabsRoster.ts `wireHarness`) and again where one is read, here. */
-export const cleanName = (name: string): string => name.replace(/[\p{Cc}\p{Cf}]/gu, '')
+ *  escape sequence, a bidi override, a zero-width space) could redraw a terminal or pass one name for another, and a
+ *  line or paragraph separator (U+2028, U+2029) breaks the header's line as a newline does. Taken out where a roster is
+ *  built (sharedTabsRoster.ts `wireHarness`) and again where one is read, here, by the one cleaner (lib/cleanText.ts). */
+export const cleanName = shownText
 
 const id = text(160, 1)
 const pub = text(Infinity, 0, /^[A-Za-z0-9+/]{43}=$/)
@@ -29,9 +32,10 @@ export type Roster = {
   harnesses: RosterHarness[]
   invites: Array<{ email: string; expiresAt: string }>
 }
-/** Every object strict (an unknown key refuses the roster), with the limits and patterns the zod schema had. */
+/** Every object strict (an unknown key refuses the roster), with the limits and patterns the zod schema had. A
+ *  harness's engine is an engine's id or `agent` (model.ts `cleanEngine`): the note and a message's header name it. */
 const harness = object<RosterHarness>({ accountId: id, machineId: id, machinePublicKey: pub, agentId: id,
-  name: andThen(text(200), cleanName), engine: text(64) })
+  name: andThen(text(200), cleanName), engine: andThen(text(64), cleanEngine) })
 const schema = object<Roster>({
   sharedTabId: text(Infinity, 0, /^[a-f0-9]{24}$/),
   version: int(1),

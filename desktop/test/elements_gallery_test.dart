@@ -200,6 +200,8 @@ Future<AgentMessagesController> _show(
     read: () async => null,
     request: (_, _) async => const {},
     nameOf: (_, agentId) => agentId,
+    // The tab strip names tab app: the message between tabs comes from it.
+    tabNames: () => const {'app': 'app'},
     markLife: const Duration(days: 1),
   );
   paneMarks
@@ -225,7 +227,7 @@ Future<AgentMessagesController> _show(
     });
   tester.view.devicePixelRatio = 1;
   // Taller than the gallery needs: each section is its own image, so the page's height is in none of them.
-  tester.view.physicalSize = const Size(760, 6300);
+  tester.view.physicalSize = const Size(760, 6400);
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
     MaterialApp(
@@ -757,12 +759,12 @@ class _Gallery extends StatelessWidget {
           ),
           section(
             'agent-messages',
-            'Agent Messages: a message delivered, and one queued with its file',
+            'Agent Messages: a message delivered, one queued with its file, and one from another tab',
             [
               AgentMessagesView(
                 controller: paneMarks,
                 tabId: 'tab',
-                tabName: 'app',
+                tabName: 'web',
                 load: () async =>
                     (reached: true, complete: true, messages: _agentMessages),
                 onClose: () {},
@@ -795,27 +797,35 @@ class _Gallery extends StatelessWidget {
   }
 }
 
-/// lead's review, delivered to api, then its build for web, queued with the
-/// file it carries. Days past, so each row's time reads the same on any day.
+/// lead's review, delivered to api, then its build for qa, queued with the
+/// file it carries, then pm in tab app asking builder here, marked
+/// `from app`. Days past, so each row's time reads the same on any day.
 final _agentMessages = [
-  for (final (id, to, text, state, file) in [
-    ('m1', 'api', 'Review of 3f2a9c1', 'delivered', null),
+  for (final (id, from, to, text, state, file, otherTabs) in [
+    ('m1', 'lead', 'api', 'Review of 3f2a9c1', 'delivered', null, null),
     (
       'm2',
-      'web',
+      'lead',
+      'qa',
       'The build',
       'queued',
       const AgentMessageFile(name: 'build.zip', size: 19293798),
+      null,
+    ),
+    (
+      'm3',
+      'pm',
+      'builder',
+      'Ship the login fix',
+      'delivered',
+      null,
+      (to: false, tabIds: const ['app']),
     ),
   ])
     AgentMessage(
       id: id,
       tabId: 'tab',
-      from: const AgentMessageParty(
-        machineId: 'm',
-        agentId: 'lead',
-        name: 'lead',
-      ),
+      from: AgentMessageParty(machineId: 'm', agentId: from, name: from),
       to: [AgentMessageParty(machineId: 'm', agentId: to, name: to)],
       text: text,
       at: DateTime(2026, 10, 9, 14, 2),
@@ -828,6 +838,7 @@ final _agentMessages = [
         ),
       ],
       file: file,
+      otherTabs: otherTabs,
     ),
 ];
 

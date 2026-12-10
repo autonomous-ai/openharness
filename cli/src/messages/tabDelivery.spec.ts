@@ -39,6 +39,11 @@ describe('checkHandedOver: a message another account\'s machine hands over throu
     expect(checked).toEqual({ ok: true, message: expect.objectContaining({ id: 'm0000001', from: expect.objectContaining({ accountId: 'u-alice', account: 'alice' }) }) })
   })
 
+  it('names the sender\'s account by the start of its id where the roster gives it no name', () => {
+    const nameless = { ...roster, owner: { ...roster.owner, email: '\u0007' } }
+    expect(checkHandedOver(nameless, ctx, message(), bob)).toEqual({ ok: true, message: expect.objectContaining({ from: expect.objectContaining({ accountId: 'u-alice', account: 'u-alice' }) }) })
+  })
+
   it('refuses a sender on another machine than the one the relay stamped', () => {
     expect(checkHandedOver(roster, { ...ctx, from: { machineId: 'carol-pc', userId: 'u-alice' } }, message(), bob)).toEqual({ refused: expect.stringContaining('machine') })
   })
@@ -131,19 +136,27 @@ describe('the sender\'s side', () => {
   it('puts on the wire the shared tab\'s id, no account of the sender\'s, and names cleaned and cut short', () => {
     const long = 'n'.repeat(300)
     const wire = wireMessage(message({ tabId: 'desk-tab', to: [{ machineId: 'bob-mini', agentId: 'api', name: `\u001b[2J${long}` }, { machineId: 'bob-mini', agentId: 'db', name: '‮' }] },
-      { name: `le\u0007ad${long}`, engine: 'co\u001bdex', machine: '‮', accountId: 'u-alice', account: 'Alice' }), TAB)
+      { name: `le\u0007ad${long}`, engine: 'co\u001bdex', machine: '‮', accountId: 'u-alice', account: 'Alice' }), roster)
     expect(wire).toEqual({ id: 'm0000001', tabId: TAB, text: 'hello', at: 5,
       from: { machineId: 'alice-mac', agentId: 'lead', name: `lead${long}`.slice(0, 200), engine: 'codex', machine: '?' },
       to: [{ machineId: 'bob-mini', agentId: 'api', name: `[2J${long}`.slice(0, WIRE_NAME_MAX) }, { machineId: 'bob-mini', agentId: 'db', name: '?' }] })
-    expect(wireMessage(message({ fyi: true }), TAB).fyi).toBe(true)
+    expect(wireMessage(message({ fyi: true }), roster).fyi).toBe(true)
+  })
+
+  it('names on the wire only the tab\'s harnesses, by computer, agent id and name', () => {
+    // A message to Bob's api, this account's harness in another tab and another account's harness in its own tab.
+    const to = [{ machineId: 'bob-mini', agentId: 'api', name: 'bob/api-api', accountId: 'u-bob', engine: 'claude' },
+      { machineId: 'alice-laptop', agentId: 'docs', name: 'docs-docs' }, { machineId: 'dave-pc', agentId: 'ops', name: 'dave/ops-ops' }]
+    expect(wireMessage(message({ to }), roster).to).toEqual([{ machineId: 'bob-mini', agentId: 'api', name: 'bob/api-api' }])
   })
 
   it('measures a request as the relay carries it: a worst-case message with eight long names does not fit, a plain one does', () => {
-    const plain = wireMessage(message({ text: 'x'.repeat(LIMITS.text) }), TAB)
+    const plain = wireMessage(message({ text: 'x'.repeat(LIMITS.text) }), roster)
     expect(fitsRequest({ action: 'deliver', message: plain })).toBe(true)
     // Every character one JSON writes as six bytes, to eight recipients with the longest ids and escaped names (review of A7).
-    const worst = wireMessage(message({ text: '\u0001'.repeat(LIMITS.text), to: Array.from({ length: 8 }, (_, i) => (
-      { machineId: '\u0001'.repeat(127) + i, agentId: '\u0001'.repeat(160), name: '"'.repeat(200) })) }), TAB)
+    const to = Array.from({ length: 8 }, (_, i) => ({ machineId: '\u0001'.repeat(127) + i, agentId: '\u0001'.repeat(160), name: '"'.repeat(200) }))
+    const listed = { ...roster, harnesses: [...roster.harnesses, ...to.map((r) => ({ ...r, accountId: 'u-bob', machinePublicKey: KEY, engine: 'claude' }))] }
+    const worst = wireMessage(message({ text: '\u0001'.repeat(LIMITS.text), to }), listed)
     expect(fitsRequest({ action: 'deliver', message: worst })).toBe(false)
     // The measure is the frame's, with a request id as long as any.
     const payload = { action: 'deliver', message: plain }
@@ -152,6 +165,7 @@ describe('the sender\'s side', () => {
 
   it('shows another account\'s words cleaned and cut short, and takes only a code that looks like one', () => {
     expect(cleanText('re\u001b[2Jfused‮', 9)).toBe('re[2Jfuse')
+    expect(cleanText('re\u2028fu\u2029sed', 9)).toBe('refused')
     expect(cleanText(42, 9)).toBe('')
     expect(statusCode('NOT_IN_TAB')).toBe('NOT_IN_TAB')
     for (const bad of ['not_in_tab', 'X'.repeat(33), '\u001bA', 7, undefined]) expect(statusCode(bad)).toBeUndefined()

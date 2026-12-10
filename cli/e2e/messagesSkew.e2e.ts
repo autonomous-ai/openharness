@@ -131,7 +131,7 @@ describe.skipIf(!FROM)('Agent Messages between a core and a master of different 
     const [lead, api] = agents
     const roster = await until('the roster', async () => {
       const answer = await client.request('agent_messages', { action: 'send', pane: lead.tmuxPane }, 40_000)
-      return String(answer.roster ?? '').includes('Teammates:') ? answer : null
+      return String(answer.roster ?? '').includes('Teammates') ? answer : null
     }, 60_000, 1_000)
     const apiName = String(roster.roster).split('\n')[1].trim().split(/\s{2,}/)[0]
     const sent = await client.request('agent_messages', { action: 'send', pane: lead.tmuxPane, to: [apiName], text }, 40_000)

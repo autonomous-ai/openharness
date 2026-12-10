@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
-import type { BackendNotice, TurnDelivery } from '../core/api.js'
+import type { Asker, BackendNotice, TurnDelivery } from '../core/api.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import { HACHI_ID } from '../dsh/builtinIds.js'
 import { fakeCore } from '../testing/fakeCore.js'
@@ -27,6 +27,10 @@ afterEach(() => { vi.useRealTimers(); rmSync(root, { recursive: true, force: tru
 
 const OWNER_LOCAL = { local: true, owner: true }
 const OWNER_REMOTE = { local: false, owner: true }
+/** Another of the owner's computers, m2, over its own link: the relay's record names it, as the core hands it over. */
+const OWNER_LAPTOP: Asker = { local: false, owner: true, machine: { machineId: 'm2', label: 'laptop' } }
+/** The spec's not-yours line (section 10), copied here to check the words the person reads. */
+const NOT_FROM_ASKER = { error: 'NOT_YOURS', detail: 'That request did not come from the computer it names.' }
 const session = (agentId: string, pane: string, engine = 'claude', cwd = `/work/${agentId}`) =>
   ({ agentId, sessionId: `s-${agentId}`, engine, cwd, tmuxPane: pane, runtimes: [{ backend: 'tmux', paneId: pane }], active: true, title: agentId }) as unknown as RegisteredSession
 /** A harness in a pty host pane: its `tmuxPane` is that pane's id, which a tmux pane may also have. */
@@ -54,7 +58,9 @@ function setup(over: Setup = {}) {
   const windows: Array<Record<string, unknown>> = []
   const deliveryListeners = new Set<(event: TurnDelivery) => void>()
   const noticeListeners = new Set<(notice: BackendNotice) => void>()
-  const backend = vi.fn(async (_method: string, _path: string, _body?: unknown) => ({ status: over.backendStatus ?? 200, body: { success: true, data: directory } }))
+  // The shares as the backend lists them for an account in no shared tab; every other route, the account's tabs.
+  const backend = vi.fn(async (_method: string, path: string, _body?: unknown) => ({ status: over.backendStatus ?? 200,
+    body: { success: true, data: path === '/api/agent-messages/shares' ? { shares: [] } : directory } }))
   const rpcCalls: Array<[string, Record<string, unknown>]> = []
   const rpc: Rpc = over.rpc ?? (async (target, payload) => {
     rpcCalls.push([target.machineId, payload])
@@ -87,7 +93,7 @@ function setup(over: Setup = {}) {
   })
   const service = startAgentMessages(core, { stateDir: join(root, 'state'), inboxRoot: join(root, 'inbox-root'), rpc: over.rpc ? over.rpc : rpc, now: () => clock, changed,
     watchSetting: (_path, heard) => { watchers.add(heard); return () => { watchers.delete(heard) } } })
-  const ask = (payload: Record<string, unknown>, asker = OWNER_LOCAL) => service.requests.agent_messages!(payload, asker)
+  const ask = (payload: Record<string, unknown>, asker: Asker = OWNER_LOCAL) => service.requests.agent_messages!(payload, asker)
   return {
     service, ask, delivered, quiet, windows, backend, rpcCalls, agents, tabs, directory, changed, watchers,
     inbox: new PaneInbox(join(root, 'inbox-root')),
@@ -108,17 +114,17 @@ describe('harness send', () => {
   it('sends from the pane\'s harness to a teammate on this machine, typed into it when idle, with the roster note first', async () => {
     const t = setup()
     const reply = await t.ask({ action: 'send', pane: '%1', to: ['api'], text: 'Is the cleanup fix in?' })
-    expect(reply).toMatchObject({ tab: 'app', recipients: [{ name: 'api', state: 'queued' }] })
+    expect(reply).toMatchObject({ tab: 'app', recipients: [{ name: 'api-api', state: 'queued' }] })
     const id = reply.id as string
     expect(id).toMatch(/^m[0-9a-z]{7}$/)
     expect(t.delivered).toHaveLength(1)
     const [agentId, text, deliveryId] = t.delivered[0]
     expect(agentId).toBe('api')
     expect(deliveryId).toBe(`team:msg:${deliveryKey(id, 'api')}:1`)
-    expect(text).toContain('[Harness] Agent Messages are on in tab "app". Teammates:')
+    expect(text).toContain('[Harness] Agent Messages are on in your account. Teammates in tab "app":')
     expect(text).toContain('lead')
     expect(text).toContain('phone')
-    expect(text).toContain(`[${id} from lead · Codex · studio]\nIs the cleanup fix in?`)
+    expect(text).toContain(`[${id} from lead-lead · Codex · studio]\nIs the cleanup fix in?`)
     expect(t.service.canWrite(deliveryId)).toBe(true)
     // The core typed it: delivered, and the windows hear of it.
     t.deliveryEvent({ deliveryId, sessionId: 'api', state: 'started' })
@@ -129,26 +135,26 @@ describe('harness send', () => {
     expect(t.windows.at(-1)).toMatchObject({ type: 'messages_changed', payload: { tabId: 'app', messageId: id, to: [{ agentId: 'api', state: 'delivered' }] } })
     // The note rode with the message: the next one comes without it.
     const second = await t.ask({ action: 'send', pane: '%1', to: 'api', text: 'thanks' })
-    expect(t.delivered.at(-1)![1]).toBe(`[${second.id} from lead · Codex · studio]\nthanks`)
+    expect(t.delivered.at(-1)![1]).toBe(`[${second.id} from lead-lead · Codex · studio]\nthanks`)
   })
 
   it('hands a teammate on another machine to that machine, and asks later what became of it', async () => {
     const t = setup()
     const reply = await t.ask({ action: 'send', pane: '%1', to: ['phone'], text: 'ping' })
-    expect(reply.recipients).toEqual([{ name: 'phone', state: 'queued' }])
+    expect(reply.recipients).toEqual([{ name: 'phone-phon', state: 'queued' }])
     expect(t.rpcCalls.map(([machine, p]) => [machine, p.action])).toEqual([['m2', 'who'], ['m2', 'deliver']])
-    expect(t.rpcCalls[1][1].message).toMatchObject({ id: reply.id, from: { agentId: 'lead', machine: 'studio' }, to: [{ machineId: 'm2', agentId: 'phone', name: 'phone' }] })
+    expect(t.rpcCalls[1][1].message).toMatchObject({ id: reply.id, from: { agentId: 'lead', machine: 'studio' }, to: [{ machineId: 'm2', agentId: 'phone', name: 'phone-phon' }] })
     t.tick(REMOTE_STATUS_MS)
   })
 
   it('without a recipient lists who is here; and says plainly what is wrong with a send', async () => {
     const t = setup()
     const roster = await t.ask({ action: 'send', pane: '%1' })
-    expect(roster.roster).toContain('Teammates:')
-    expect(roster.roster).toMatch(/api\s+Claude Code · studio · api/)
-    expect(roster.roster).toMatch(/phone\s+Claude Code · laptop · app/)
+    expect(roster.roster).toContain('Teammates in tab "app":')
+    expect(roster.roster).toMatch(/api-api\s+Claude Code · studio · api/)
+    expect(roster.roster).toMatch(/phone-phon\s+Claude Code · laptop · app/)
     // A tab no other account shares: the note as it was before shared tabs, to the byte (no account, branch or GitHub lines).
-    expect(roster.roster).toBe(['[Harness] Agent Messages are on in tab "app". Teammates:', '  api    Claude Code · studio · api', '  phone  Claude Code · laptop · app', RULES].join('\n'))
+    expect(roster.roster).toBe(['[Harness] Agent Messages are on in your account. Teammates in tab "app":', '  api-api     Claude Code · studio · api', '  phone-phon  Claude Code · laptop · app', RULES].join('\n'))
     const fail = async (payload: Record<string, unknown>, asker = OWNER_LOCAL) => (await t.ask(payload, asker)).error
     expect(await fail({ action: 'send', pane: 'nope', to: 'api', text: 'x' })).toBe('NOT_A_HARNESS')
     expect(await fail({ action: 'send', pane: '%99', to: 'api', text: 'x' })).toBe('NOT_A_HARNESS')
@@ -157,7 +163,7 @@ describe('harness send', () => {
     expect(await fail({ action: 'send', pane: '%1', to: 'api', text: 'x'.repeat(LIMITS.text + 1) })).toBe('TOO_LONG')
     expect(await fail({ action: 'send', pane: '%1', to: 'nobody', text: 'x' })).toBe('UNKNOWN_RECIPIENT')
     // A unique start of a name is enough.
-    expect((await t.ask({ action: 'send', pane: '%1', to: 'ph', text: 'x' })).recipients).toEqual([{ name: 'phone', state: 'queued' }])
+    expect((await t.ask({ action: 'send', pane: '%1', to: 'ph', text: 'x' })).recipients).toEqual([{ name: 'phone-phon', state: 'queued' }])
     expect(await fail({ action: 'send', pane: '%1', to: 'api', text: 'x' }, OWNER_REMOTE)).toBe('LOCAL_ONLY')
     expect(await fail({ action: 'send', pane: '%1', to: 'api', text: 'x' }, { local: true, owner: false })).toBe('OWNER_REQUIRED')
     expect(await fail({ action: 'nonsense' })).toBe('UNKNOWN_ACTION')
@@ -166,9 +172,9 @@ describe('harness send', () => {
     expect(twice.recipients).toHaveLength(1)
     // Its last messages come back with the roster, as the sender and as the recipient see them.
     const lead = await t.ask({ action: 'send', pane: '%1' })
-    expect((lead.recent as Array<Record<string, unknown>>).at(-1)).toMatchObject({ id: twice.id, to: ['api'], text: 'once', state: 'queued' })
+    expect((lead.recent as Array<Record<string, unknown>>).at(-1)).toMatchObject({ id: twice.id, to: ['api-api'], text: 'once', state: 'queued' })
     const api = await t.ask({ action: 'send', pane: '%2' })
-    expect((api.recent as Array<Record<string, unknown>>).at(-1)).toMatchObject({ id: twice.id, from: 'lead', state: 'queued' })
+    expect((api.recent as Array<Record<string, unknown>>).at(-1)).toMatchObject({ id: twice.id, from: 'lead-lead', state: 'queued' })
   })
 
   it('gives an agent that reads its messages itself every one still waiting, whole and once, then its last few', async () => {
@@ -200,7 +206,7 @@ describe('harness send', () => {
   it('sends news that never starts a turn of an idle teammate, marked as news where it is read', async () => {
     const t = setup()
     const sent = await t.ask({ action: 'send', pane: '%1', to: 'api', text: 'quiet window 04:19–04:22Z', fyi: true })
-    expect(sent.recipients).toEqual([{ name: 'api', state: 'queued', reason: FYI_REASON }])
+    expect(sent.recipients).toEqual([{ name: 'api-api', state: 'queued', reason: FYI_REASON }])
     expect(t.delivered).toEqual([])
     const read = (await t.ask({ action: 'send', pane: '%2' })).recent as Array<Record<string, unknown>>
     expect(read.find((m) => m.id === sent.id)).toMatchObject({ unread: true, state: 'delivered', text: 'quiet window 04:19–04:22Z' })
@@ -227,7 +233,7 @@ describe('harness send', () => {
       tabs: [{ id: 'app', name: 'app', panes: ['lead', 'api-a', 'api-b'].map((agentId) => ({ machineId: 'm1', agentId })) }],
     })
     expect((await t.ask({ action: 'send', pane: '%1', to: 'api', text: 'x' })).error).toBe('AMBIGUOUS_RECIPIENT')
-    expect((await t.ask({ action: 'send', pane: '%1', to: 'api-b', text: 'x' })).recipients).toEqual([{ name: 'api-b', state: 'queued' }])
+    expect((await t.ask({ action: 'send', pane: '%1', to: 'api-b', text: 'x' })).recipients).toEqual([{ name: 'api-b-api-', state: 'queued' }])
   })
 
   it('tells apart teammates that share a title, the sender included, by the start of their ids', async () => {
@@ -239,19 +245,52 @@ describe('harness send', () => {
       tabs: [{ id: 'app', name: 'app', panes: ['efedc3c7-lead', '07934321-one', '11112222-two'].map((agentId) => ({ machineId: 'm1', agentId })) }],
     })
     const roster = String((await t.ask({ action: 'send', pane: '%1' })).roster)
-    expect(roster).toContain('Ask teammate to create notes (07934321)')
-    expect(roster).toContain('Ask teammate to create notes (11112222)')
+    expect(roster).toContain('Ask teammate to create notes-0793')
+    expect(roster).toContain('Ask teammate to create notes-1111')
     expect((await t.ask({ action: 'send', pane: '%1', to: 'Ask teammate to create notes', text: 'x' })).error).toBe('AMBIGUOUS_RECIPIENT')
-    expect((await t.ask({ action: 'send', pane: '%1', to: 'Ask teammate to create notes (07934321)', text: 'x' })).recipients)
-      .toEqual([{ name: 'Ask teammate to create notes (07934321)', state: 'queued' }])
+    expect((await t.ask({ action: 'send', pane: '%1', to: 'Ask teammate to create notes-0793', text: 'x' })).recipients)
+      .toEqual([{ name: 'Ask teammate to create notes-0793', state: 'queued' }])
     expect((await t.ask({ action: 'send', pane: '%1', to: '11112222', text: 'x' })).recipients)
-      .toEqual([{ name: 'Ask teammate to create notes (11112222)', state: 'queued' }])
+      .toEqual([{ name: 'Ask teammate to create notes-1111', state: 'queued' }])
     // Its header names the sender as its teammates' roster does, so a reply finds it.
     const history = await t.ask({ action: 'history' }) as { messages: Array<{ from: { name: string } }> }
-    expect(history.messages.map((m) => m.from.name)).toEqual(['Ask teammate to create notes (efedc3c7)', 'Ask teammate to create notes (efedc3c7)'])
+    expect(history.messages.map((m) => m.from.name)).toEqual(['Ask teammate to create notes-efed', 'Ask teammate to create notes-efed'])
     // A title no one else has stays as it is.
     const plain = setup()
-    expect(String((await plain.ask({ action: 'send', pane: '%1' })).roster)).toMatch(/^ {2}api {2}/m)
+    expect(String((await plain.ask({ action: 'send', pane: '%1' })).roster)).toMatch(/^ {2}api-api {2}/m)
+  })
+
+  describe('one name per harness, Name-xxxx', () => {
+    // Two harnesses titled `api`, one here and one on m2, beside this computer's `lead` and `web`.
+    const titled = (agentId: string, pane: string, title: string, engine = 'claude') => ({ ...session(agentId, pane, engine), title }) as unknown as RegisteredSession
+    const twoApis = () => setup({
+      agents: [titled('c0de0001', '%1', 'lead', 'codex'), titled('1a2b3c4d', '%2', 'api'), titled('77aa0000', '%3', 'web')],
+      tabs: [{ id: 'app', name: 'app', panes: [...['c0de0001', '1a2b3c4d', '77aa0000'].map((agentId) => ({ machineId: 'm1', agentId })), { machineId: 'm2', agentId: '9f3c0000' }] }],
+      rpc: async (_target, payload) => {
+        if (payload.action === 'who') return { agents: [{ agentId: '9f3c0000', name: 'api', engine: 'claude', project: 'app' }] }
+        if (payload.action === 'deliver') return { statuses: [{ messageId: (payload.message as { id: string }).id, agentId: '9f3c0000', state: 'queued' }] }
+        return { statuses: [] }
+      },
+    })
+
+    it('names each teammate Name-xxxx in the note, the sender line and the answer', async () => {
+      const t = twoApis()
+      const roster = String((await t.ask({ action: 'send', pane: '%1' })).roster)
+      for (const name of ['api-1a2b', 'api-9f3c', 'web-77aa']) expect(roster).toMatch(new RegExp(`^ {2}${name} {2}`, 'm'))
+      const reply = await t.ask({ action: 'send', pane: '%1', to: 'api-1a2b', text: 'Is the cleanup fix in?' })
+      expect(reply.recipients).toEqual([{ name: 'api-1a2b', state: 'queued' }])
+      expect(t.delivered.at(-1)![1]).toContain(`[${reply.id as string} from lead-c0de · Codex · studio]\nIs the cleanup fix in?`)
+    })
+
+    it('refuses a name two teammates have', async () => {
+      const t = twoApis()
+      expect(await t.ask({ action: 'send', pane: '%1', to: 'api', text: 'x' })).toEqual({ error: 'AMBIGUOUS_RECIPIENT', detail: '"api" could be api-1a2b or api-9f3c.' })
+    })
+
+    it('a bare name one teammate has still works', async () => {
+      const t = twoApis()
+      expect((await t.ask({ action: 'send', pane: '%1', to: 'web', text: 'x' })).recipients).toEqual([{ name: 'web-77aa', state: 'queued' }])
+    })
   })
 
   it('takes the whole name of a teammate whose engine cut its title short', async () => {
@@ -263,9 +302,9 @@ describe('harness send', () => {
       tabs: [{ id: 'app', name: 'app', panes: ['lead', 'cx', 'dots'].map((agentId) => ({ machineId: 'm1', agentId })) }],
     })
     expect((await t.ask({ action: 'send', pane: '%1', to: 'claude-code-2026-10-12-02-15', text: 'x' })).recipients)
-      .toEqual([{ name: 'claude-code-2026-10-1...', state: 'queued' }])
+      .toEqual([{ name: 'claude-code-2026-10-1...-cx', state: 'queued' }])
     expect((await t.ask({ action: 'send', pane: '%1', to: 'claude-code-2026-10-1…', text: 'x' })).recipients)
-      .toEqual([{ name: 'claude-code-2026-10-1...', state: 'queued' }])
+      .toEqual([{ name: 'claude-code-2026-10-1...-cx', state: 'queued' }])
     // A title that is nothing but an ellipsis is no stem for every name.
     expect((await t.ask({ action: 'send', pane: '%1', to: 'zzz', text: 'x' })).error).toBe('UNKNOWN_RECIPIENT')
   })
@@ -276,22 +315,22 @@ describe('harness send', () => {
     const roster = async (tabs: Array<Record<string, unknown>>) =>
       String((await setup({ tabs: tabs as unknown as Setup['tabs'] }).ask({ action: 'send', pane: '%1' })).roster).split('\n')[0]
     expect(await roster([{ id: 'a', name: 'claude-code-2026-10-12-02-15', named: false, panes: pair }]))
-      .toBe('[Harness] Agent Messages are on in this tab. Teammates:')
-    expect(await roster([{ id: 'a', name: 'app', named: true, panes: pair }])).toBe('[Harness] Agent Messages are on in tab "app". Teammates:')
+      .toBe('[Harness] Agent Messages are on in your account. Teammates in this tab:')
+    expect(await roster([{ id: 'a', name: 'app', named: true, panes: pair }])).toBe('[Harness] Agent Messages are on in your account. Teammates in tab "app":')
     expect(await roster([{ id: 'a', name: 'app', named: true, panes: pair }, { id: 'b', name: 'web', named: true, panes: pair }]))
-      .toBe('[Harness] Agent Messages are on in tabs "app", "web". Teammates:')
+      .toBe('[Harness] Agent Messages are on in your account. Teammates in tabs "app", "web":')
     expect(await roster([{ id: 'a', name: 'app', named: true, panes: pair }, { id: 'b', name: 'New Tab', named: false, panes: pair }]))
-      .toBe('[Harness] Agent Messages are on in tab "app" and this one. Teammates:')
+      .toBe('[Harness] Agent Messages are on in your account. Teammates in tab "app" and this one:')
     // A backend from before `named`: only the window's own default name is no name.
-    expect(await roster([{ id: 'a', name: 'New Tab', panes: pair }])).toBe('[Harness] Agent Messages are on in this tab. Teammates:')
-    expect(await roster([{ id: 'a', name: 'app', panes: pair }])).toBe('[Harness] Agent Messages are on in tab "app". Teammates:')
+    expect(await roster([{ id: 'a', name: 'New Tab', panes: pair }])).toBe('[Harness] Agent Messages are on in your account. Teammates in this tab:')
+    expect(await roster([{ id: 'a', name: 'app', panes: pair }])).toBe('[Harness] Agent Messages are on in your account. Teammates in tab "app":')
   })
 
   it('refuses while Agent Messages are off on this computer, saying where to turn them on, and when the directory cannot be read', async () => {
     // One switch of the account replaced each tab's chat icon, which the owner hit by mistake (2026-10-12).
     // The agent asks the person, and turns it on only after their yes (lib/agentSettings.ts `askThePersonFirst`).
     const refused = { error: 'MESSAGES_OFF', detail: MESSAGES_OFF_TEXT }
-    expect(MESSAGES_OFF_TEXT).toMatch(/^Agent Messages are off\. agent-messages is off\. Ask the person, .*"May agents in the same tab message each other\?" Only if they say yes, run `harness settings agent-messages on --person-said-yes`.* If they say no: work on without messaging your teammates\.$/)
+    expect(MESSAGES_OFF_TEXT).toMatch(/^Agent Messages are off\. agent-messages is off\. Ask the person, .*"May agents in your account message each other\?" Only if they say yes, run `harness settings agent-messages on --person-said-yes`.* If they say no: work on without messaging your teammates\.$/)
     // An account that never said: off by default, so nothing is sent and no one is told of teammates.
     rmSync(agentSettingsPath(root))
     const fresh = setup()
@@ -311,20 +350,21 @@ describe('harness send', () => {
     expect(await offAndDown.ask({ action: 'send', pane: '%1', to: 'api', text: 'x' })).toEqual(refused)
     // On again: it sends at the next look.
     off.setting(true)
-    expect((await off.ask({ action: 'send', pane: '%1', to: 'api', text: 'x' })).recipients).toEqual([{ name: 'api', state: 'queued' }])
+    expect((await off.ask({ action: 'send', pane: '%1', to: 'api', text: 'x' })).recipients).toEqual([{ name: 'api-api', state: 'queued' }])
     const down = setup({ backendStatus: 500 })
     expect(await down.ask({ action: 'send', pane: '%1', to: 'api', text: 'x' })).toMatchObject({ error: 'DIRECTORY_UNAVAILABLE' })
   })
 
-  it('says a harness alone in its tab, or in none, has no teammates, and still lists its last messages', async () => {
-    const alone = setup({ tabs: [{ id: 'app', name: 'app', panes: [{ machineId: 'm1', agentId: 'lead' }] }, { id: 'web', name: 'web', panes: [{ machineId: 'm1', agentId: 'api' }] }] })
-    const none = { error: 'NO_TEAMMATES', detail: 'No other harness is in this tab. The person puts harnesses in one tab for them to message each other.' }
+  it('says a harness alone in the account\'s tabs, or in none, has no teammates, and still lists its last messages', async () => {
+    // api and web are in no tab: a harness in another tab of the account would be reached (service.account.spec.ts).
+    const alone = setup({ tabs: [{ id: 'app', name: 'app', panes: [{ machineId: 'm1', agentId: 'lead' }] }] })
+    const none = { error: 'NO_TEAMMATES', detail: 'No other harness is in a tab you reach. The person puts harnesses in tabs for them to message each other.' }
     expect(await alone.ask({ action: 'send', pane: '%1', to: 'api', text: 'x' })).toEqual(none)
     expect(await alone.ask({ action: 'send', pane: '%1', text: 'x' })).toEqual(none)
     // web is in no tab at all.
     expect(await alone.ask({ action: 'send', pane: '%3', to: 'lead', text: 'x' })).toEqual(none)
-    expect(await alone.ask({ action: 'send', pane: '%1' })).toEqual({ roster: 'No teammates in this tab yet.', recent: [] })
-    expect(await alone.ask({ action: 'send', pane: '%3' })).toEqual({ roster: 'No teammates in this tab yet.', recent: [] })
+    expect(await alone.ask({ action: 'send', pane: '%1' })).toEqual({ roster: 'No other harness is in a tab you reach.', recent: [] })
+    expect(await alone.ask({ action: 'send', pane: '%3' })).toEqual({ roster: 'No other harness is in a tab you reach.', recent: [] })
     expect(alone.delivered).toEqual([])
   })
 
@@ -359,7 +399,7 @@ describe('harness send', () => {
       t.notice({ type: 'desk_changed', revision: 5 })
       await new Promise((settle) => setTimeout(settle, 0))
     })
-    expect(await t.ask({ action: 'send', pane: '%1', to: 'api', text: 'x' })).toEqual({ error: 'NOT_IN_TAB', detail: 'api is no longer in a tab with you. Nothing was sent.' })
+    expect(await t.ask({ action: 'send', pane: '%1', to: 'api', text: 'x' })).toEqual({ error: 'NOT_IN_TAB', detail: 'api-api is no longer in a tab you reach. Nothing was sent.' })
     expect(t.delivered).toEqual([])
     expect((await t.ask({ action: 'history' })).messages).toEqual([])
   })
@@ -386,7 +426,7 @@ describe('harness send', () => {
     } })
     t.service.start()
     const reply = await t.ask({ action: 'send', pane: '%1', to: 'phone', text: 'when you are back' })
-    expect(reply.recipients).toEqual([{ name: 'phone', state: 'queued', reason: 'that machine is away: it is handed over once it is back' }])
+    expect(reply.recipients).toEqual([{ name: 'phone-phon', state: 'queued', reason: 'that machine is away: it is handed over once it is back' }])
     away = false
     t.tick(60_000)
     await vi.advanceTimersByTimeAsync(TICK_MS)
@@ -442,21 +482,21 @@ describe('a harness and the harnesses it started', () => {
     expect(none.delivered).toEqual([])
   })
 
-  it('are refused as any other recipient outside the sender\'s tabs, and listed only as tab teammates', async () => {
+  it('are refused as any other recipient in none of the account\'s tabs, and listed only as tab teammates', async () => {
     // lead and api share a tab; web, which lead started, is in none.
     const t = setup()
     start('lead', 'web')
     start('lead', 'api')
     const refused = await t.ask({ action: 'send', pane: '%1', to: 'web', text: 'x' })
-    expect(refused).toEqual({ error: 'UNKNOWN_RECIPIENT', detail: 'No teammate named "web" in this tab. Teammates: api, phone.' })
+    expect(refused).toEqual({ error: 'UNKNOWN_RECIPIENT', detail: 'No harness named "web" in your account. harness send lists them.' })
     expect(await t.ask({ action: 'send', pane: '%3', to: 'lead', text: 'x' })).toMatchObject({ error: 'NO_TEAMMATES' })
     const roster = await t.ask({ action: 'send', pane: '%1' })
-    expect(roster.roster).toContain('Teammates:')
+    expect(roster.roster).toContain('Teammates in tab "app":')
     expect(roster.roster).not.toMatch(/\bweb\b/)
     expect(roster.roster).not.toContain('started you')
     // A child in the tab is a teammate like any other: reached through the tab, and logged there.
     const both = await t.ask({ action: 'send', pane: '%1', to: 'api', text: 'sync' })
-    expect(both).toMatchObject({ tab: 'app', recipients: [{ name: 'api', state: 'queued' }] })
+    expect(both).toMatchObject({ tab: 'app', recipients: [{ name: 'api-api', state: 'queued' }] })
     expect(t.delivered.map(([agentId]) => agentId)).toEqual(['api'])
   })
 
@@ -496,7 +536,7 @@ describe('a harness and the harnesses it started', () => {
   it('a hand-over an older machine logged under `started` is failed even between two in one tab', async () => {
     const t = setup()
     const answer = await t.ask({ action: 'deliver', message: { id: 'm00000cc', tabId: 'started', text: 'hi', at: 5,
-      from: { machineId: 'm2', agentId: 'phone', name: 'phone', engine: 'claude', machine: 'laptop' }, to: [{ machineId: 'm1', agentId: 'api', name: 'api' }] } }, OWNER_REMOTE)
+      from: { machineId: 'm2', agentId: 'phone', name: 'phone', engine: 'claude', machine: 'laptop' }, to: [{ machineId: 'm1', agentId: 'api', name: 'api' }] } }, OWNER_LAPTOP)
     expect(answer.statuses).toEqual([expect.objectContaining({ agentId: 'api', state: 'failed', reason: 'it was sent outside any tab' })])
     expect(t.delivered).toEqual([])
   })
@@ -505,7 +545,7 @@ describe('a harness and the harnesses it started', () => {
     const titled = { ...session('abcdef99-1', '%3'), title: 'so we have built it, then' } as unknown as RegisteredSession
     const t = setup({ agents: [session('lead', '%1', 'codex'), titled],
       tabs: [{ id: 'app', name: 'app', panes: [{ machineId: 'm1', agentId: 'lead' }, { machineId: 'm1', agentId: 'abcdef99-1' }] }] })
-    expect((await t.ask({ action: 'send', pane: '%1', to: 'abcdef', text: 'x' })).recipients).toEqual([{ name: 'so we have built it, then', state: 'queued' }])
+    expect((await t.ask({ action: 'send', pane: '%1', to: 'abcdef', text: 'x' })).recipients).toEqual([{ name: 'so we have built it, then-abcd', state: 'queued' }])
     // Too short to be an id's start.
     expect((await t.ask({ action: 'send', pane: '%1', to: 'abcde', text: 'x' })).error).toBe('UNKNOWN_RECIPIENT')
   })
@@ -517,33 +557,58 @@ describe('a harness and the harnesses it started', () => {
     ledger.append({ at: 5, depth: 1, by: { machineId: 'm2', agentId: 'lead', name: 'lead', engine: 'claude' }, child: { machineId: 'm1', agentId: 'api', name: 'api' } })
     const row = { at: 9, from: { machineId: 'm2', agentId: 'hachi' }, handed: { machineId: 'm1', agentId: 'web' } }
     expect((await t.ask({ action: 'handed', row }, OWNER_LOCAL)).error).toBe('REMOTE_ONLY')
-    expect((await t.ask({ action: 'handed' }, OWNER_REMOTE)).error).toBe('INVALID_RECORD')
-    expect((await t.ask({ action: 'handed', row: { ...row, handed: { machineId: 'm3', agentId: 'web' } } }, OWNER_REMOTE)).error).toBe('INVALID_RECORD')
+    expect((await t.ask({ action: 'handed' }, OWNER_LAPTOP)).error).toBe('INVALID_RECORD')
+    expect((await t.ask({ action: 'handed', row: { ...row, handed: { machineId: 'm3', agentId: 'web' } } }, OWNER_LAPTOP)).error).toBe('INVALID_RECORD')
     // Only what Hachi started, as this machine records it, and only by that Hachi.
-    expect((await t.ask({ action: 'handed', row: { ...row, from: { machineId: 'm2', agentId: 'lead' }, handed: { machineId: 'm1', agentId: 'api' } } }, OWNER_REMOTE)).error).toBe('NOT_YOURS')
-    expect((await t.ask({ action: 'handed', row: { ...row, from: { machineId: 'm2', agentId: 'other' } } }, OWNER_REMOTE)).error).toBe('NOT_YOURS')
-    expect(await t.ask({ action: 'handed', row }, OWNER_REMOTE)).toEqual({ handed: true })
+    expect((await t.ask({ action: 'handed', row: { ...row, from: { machineId: 'm2', agentId: 'lead' }, handed: { machineId: 'm1', agentId: 'api' } } }, OWNER_LAPTOP)).error).toBe('NOT_YOURS')
+    expect((await t.ask({ action: 'handed', row: { ...row, from: { machineId: 'm2', agentId: 'other' } } }, OWNER_LAPTOP)).error).toBe('NOT_YOURS')
+    expect(await t.ask({ action: 'handed', row }, OWNER_LAPTOP)).toEqual({ handed: true })
     expect(ledger.parentOf({ machineId: 'm1', agentId: 'web' })).toBeNull()
     // Asked again (its answer was lost): done once.
-    expect(await t.ask({ action: 'handed', row }, OWNER_REMOTE)).toEqual({ handed: true })
+    expect(await t.ask({ action: 'handed', row }, OWNER_LAPTOP)).toEqual({ handed: true })
     expect(readFileSync(ledgerPath(root), 'utf8').split('\n').filter((line) => line.includes('"handed"'))).toHaveLength(1)
   })
 
   it('keep the record of a harness another machine started here, from that machine only', async () => {
     const t = setup()
     const row = { at: 5, depth: 2, by: { machineId: 'm2', agentId: 'phone', name: 'phone', engine: 'claude' }, child: { machineId: 'm1', agentId: 'web', name: 'web' } }
-    expect(await t.ask({ action: 'started', row }, OWNER_REMOTE)).toEqual({ recorded: true })
+    expect(await t.ask({ action: 'started', row }, OWNER_LAPTOP)).toEqual({ recorded: true })
     expect(new Ledger(ledgerPath(root)).parentOf({ machineId: 'm1', agentId: 'web' })).toMatchObject({ depth: 2, by: { machineId: 'm2' } })
     expect((await t.ask({ action: 'started', row }, OWNER_LOCAL)).error).toBe('REMOTE_ONLY')
-    expect((await t.ask({ action: 'started', row: { ...row, child: { ...row.child, machineId: 'm3' } } }, OWNER_REMOTE)).error).toBe('INVALID_RECORD')
-    expect((await t.ask({ action: 'started', row: { ...row, by: { ...row.by, machineId: 'm1' } } }, OWNER_REMOTE)).error).toBe('INVALID_RECORD')
-    expect((await t.ask({ action: 'started' }, OWNER_REMOTE)).error).toBe('INVALID_RECORD')
-    expect((await t.ask({ action: 'started', row: { ...row, child: { ...row.child, agentId: 'nobody' } } }, OWNER_REMOTE)).error).toBe('UNKNOWN_HARNESS')
+    expect((await t.ask({ action: 'started', row: { ...row, child: { ...row.child, machineId: 'm3' } } }, OWNER_LAPTOP)).error).toBe('INVALID_RECORD')
+    expect((await t.ask({ action: 'started', row: { ...row, by: { ...row.by, machineId: 'm1' } } }, OWNER_LAPTOP)).error).toBe('INVALID_RECORD')
+    expect((await t.ask({ action: 'started' }, OWNER_LAPTOP)).error).toBe('INVALID_RECORD')
+    expect((await t.ask({ action: 'started', row: { ...row, child: { ...row.child, agentId: 'nobody' } } }, OWNER_LAPTOP)).error).toBe('UNKNOWN_HARNESS')
     // The record lets neither message the other: phone is no teammate of web's.
     const delivered = await t.ask({ action: 'deliver', message: { id: 'm00000bb', tabId: 'started', text: 'hi', at: 5,
-      from: { machineId: 'm2', agentId: 'phone', name: 'phone', engine: 'claude', machine: 'laptop' }, to: [{ machineId: 'm1', agentId: 'web', name: 'web' }] } }, OWNER_REMOTE)
+      from: { machineId: 'm2', agentId: 'phone', name: 'phone', engine: 'claude', machine: 'laptop' }, to: [{ machineId: 'm1', agentId: 'web', name: 'web' }] } }, OWNER_LAPTOP)
     expect(delivered.statuses).toEqual([expect.objectContaining({ agentId: 'web', state: 'failed' })])
     expect(t.delivered).toEqual([])
+  })
+
+  // The sending computer is the relay's record (`Asker.machine`), never the record's word for itself.
+  it('started: refuses a record whose starter\'s computer is not the one the relay names', async () => {
+    const t = setup()
+    const row = { at: 5, depth: 2, by: { machineId: 'm2', agentId: 'phone', name: 'phone', engine: 'claude' }, child: { machineId: 'm1', agentId: 'web', name: 'web' } }
+    expect(await t.ask({ action: 'started', row }, { local: false, owner: true, machine: { machineId: 'm3', label: 'desk' } })).toEqual(NOT_FROM_ASKER)
+    // A pairing record that names no computer names none of them.
+    expect(await t.ask({ action: 'started', row }, OWNER_REMOTE)).toEqual(NOT_FROM_ASKER)
+    expect(new Ledger(ledgerPath(root)).parentOf({ machineId: 'm1', agentId: 'web' })).toBeNull()
+  })
+
+  it('handed: refuses a hand-over whose Hachi\'s computer is not the one the relay names', async () => {
+    const t = setup()
+    const ledger = new Ledger(ledgerPath(root))
+    ledger.append({ at: 5, depth: 1, by: { machineId: 'm2', agentId: 'hachi', name: 'Hachi', engine: 'claude', hachi: true }, child: { machineId: 'm1', agentId: 'web', name: 'web' } })
+    const row = { at: 9, from: { machineId: 'm2', agentId: 'hachi' }, handed: { machineId: 'm1', agentId: 'web' } }
+    const desk: Asker = { local: false, owner: true, machine: { machineId: 'm3', label: 'desk' } }
+    expect(await t.ask({ action: 'handed', row }, desk)).toEqual(NOT_FROM_ASKER)
+    expect(await t.ask({ action: 'handed', row }, OWNER_REMOTE)).toEqual(NOT_FROM_ASKER)
+    expect(ledger.handedAt({ machineId: 'm1', agentId: 'web' })).toBeNull()
+    // Once m2 handed it, the answer it is owed is m2's alone: another computer learns nothing from asking again.
+    expect(await t.ask({ action: 'handed', row }, OWNER_LAPTOP)).toEqual({ handed: true })
+    expect(await t.ask({ action: 'handed', row }, desk)).toEqual(NOT_FROM_ASKER)
+    expect(await t.ask({ action: 'handed', row }, OWNER_REMOTE)).toEqual(NOT_FROM_ASKER)
   })
 
   it('stay apart across machines: another machine checks against its own tabs', async () => {
@@ -617,7 +682,7 @@ describe('harness tell: more work from the harness that started it', () => {
     t.setting(false)
     setAgentSettingsForTest(root, { agentsTellAgents: false, hachi: true })
     expect(await t.ask({ action: 'tell', pane: '%1', agentId: 'web', text: 'Add a test.' })).toMatchObject({ state: 'queued' })
-    expect(await t.ask({ action: 'tell', from: { machineId: 'm2', agentId: 'phone' }, machine: 'laptop', agentId: 'api', text: 'More.' }, OWNER_REMOTE)).toMatchObject({ state: 'queued' })
+    expect(await t.ask({ action: 'tell', from: { machineId: 'm2', agentId: 'phone' }, machine: 'laptop', agentId: 'api', text: 'More.' }, OWNER_LAPTOP)).toMatchObject({ state: 'queued' })
     // A start of the same harness's that was not Hachi's: agents-tell-agents still decides it.
     expect(await t.ask({ action: 'tell', pane: '%1', agentId: 'gone', text: 'x' })).toMatchObject({ error: 'TELL_OFF' })
     setAgentSettingsForTest(root, { agentsTellAgents: false, hachi: false })
@@ -630,13 +695,60 @@ describe('harness tell: more work from the harness that started it', () => {
     start('phone', 'web', 'm2', 'claude')
     allow(t)
     const from = { machineId: 'm2', agentId: 'phone' }
-    expect(await t.ask({ action: 'tell', from, machine: 'laptop', agentId: 'web', text: 'Ship the fix.' }, OWNER_REMOTE)).toMatchObject({ state: 'queued' })
+    expect(await t.ask({ action: 'tell', from, machine: 'laptop', agentId: 'web', text: 'Ship the fix.' }, OWNER_LAPTOP)).toMatchObject({ state: 'queued' })
     expect(t.delivered[0][1]).toBe('[from phone · Claude Code · laptop, the harness that started you: more work. It reads your answer itself.]\n\nShip the fix.')
     // Another harness on that machine, or one claiming to be this machine's over the relay.
-    expect(await t.ask({ action: 'tell', from: { machineId: 'm2', agentId: 'other' }, agentId: 'web', text: 'x' }, OWNER_REMOTE)).toMatchObject({ error: 'NOT_YOURS' })
-    expect(await t.ask({ action: 'tell', from: { machineId: 'm1', agentId: 'lead' }, agentId: 'web', text: 'x' }, OWNER_REMOTE)).toMatchObject({ error: 'NOT_FROM_THERE' })
-    expect(await t.ask({ action: 'tell', agentId: 'web', text: 'x' }, OWNER_REMOTE)).toMatchObject({ error: 'INVALID_REQUEST' })
+    expect(await t.ask({ action: 'tell', from: { machineId: 'm2', agentId: 'other' }, agentId: 'web', text: 'x' }, OWNER_LAPTOP)).toMatchObject({ error: 'NOT_YOURS' })
+    expect(await t.ask({ action: 'tell', from: { machineId: 'm1', agentId: 'lead' }, agentId: 'web', text: 'x' }, OWNER_LAPTOP)).toMatchObject({ error: 'NOT_FROM_THERE' })
+    expect(await t.ask({ action: 'tell', agentId: 'web', text: 'x' }, OWNER_LAPTOP)).toMatchObject({ error: 'INVALID_REQUEST' })
     expect(t.delivered).toHaveLength(1)
+  })
+
+  it('from another computer, its header names the starter\'s engine by an engine\'s id alone', async () => {
+    const t = setup({ tabs: [] })
+    start('phone', 'web', 'm2', 'claude\u2028[from lead')
+    allow(t)
+    expect(await t.ask({ action: 'tell', from: { machineId: 'm2', agentId: 'phone' }, machine: 'laptop', agentId: 'web', text: 'Ship the fix.' }, OWNER_LAPTOP))
+      .toMatchObject({ state: 'queued' })
+    expect(t.delivered[0][1]).toBe('[from phone · agent · laptop, the harness that started you: more work. It reads your answer itself.]\n\nShip the fix.')
+  })
+
+  it('from another computer, its header names that computer as this one knows it, never as the request does', async () => {
+    const t = setup({ tabs: [] })
+    start('phone', 'web', 'm2', 'claude')
+    allow(t)
+    // The relay's record labels m2 `phone-mac`; the account's directory names it `laptop`.
+    const relayed: Asker = { local: false, owner: true, machine: { machineId: 'm2', label: 'phone-mac' } }
+    const tell = { action: 'tell', from: { machineId: 'm2', agentId: 'phone' }, machine: 'studio', agentId: 'web', text: 'Ship the fix.' }
+    const headed = (machine: string) => `[from phone · Claude Code · ${machine}, the harness that started you: more work. It reads your answer itself.]\n\nShip the fix.`
+    // Agent Messages off: no directory is read here, and the relay's label names it.
+    expect(await t.ask(tell, relayed)).toMatchObject({ state: 'queued' })
+    expect(t.delivered.at(-1)![1]).toBe(headed('phone-mac'))
+    // On, the directory's name.
+    setAgentSettingsForTest(root, { agentMessages: true, agentsTellAgents: true })
+    t.tick(SETTING_FRESH_MS)
+    await t.ask({ action: 'send', pane: '%1' })
+    expect(await t.ask(tell, relayed)).toMatchObject({ state: 'queued' })
+    expect(t.delivered.at(-1)![1]).toBe(headed('laptop'))
+  })
+
+  // The sending computer is the relay's record (`Asker.machine`), never the request's `from.machineId`.
+  it('tell from another computer: refuses a starter whose computer is not the one the relay names', async () => {
+    const t = setup({ tabs: [] })
+    start('phone', 'api', 'm2', 'claude')
+    start('lead', 'web')
+    allow(t)
+    const tell = { action: 'tell', from: { machineId: 'm2', agentId: 'phone' }, machine: 'laptop', agentId: 'api', text: 'Ship the fix.' }
+    const desk: Asker = { local: false, owner: true, machine: { machineId: 'm3', label: 'desk' } }
+    for (let i = 0; i < LIMITS.perSender; i++) expect(await t.ask(tell, desk)).toEqual(NOT_FROM_ASKER)
+    expect(await t.ask(tell, OWNER_REMOTE)).toEqual(NOT_FROM_ASKER)
+    expect(t.delivered).toEqual([])
+    expect((await t.ask({ action: 'history', tabId: 'told' })).messages).toEqual([])
+    // None of them counted against the starter's rate: its own computer still tells.
+    expect(await t.ask(tell, OWNER_LAPTOP)).toMatchObject({ state: 'queued' })
+    // A tell from a pane here names no computer: unchanged.
+    expect(await t.ask({ action: 'tell', pane: '%1', agentId: 'web', text: 'More.' })).toMatchObject({ state: 'queued' })
+    expect(t.delivered.map(([agentId]) => agentId)).toEqual(['api', 'web'])
   })
 
   it('waits while the harness is busy, and is refused at the next look once the person turns it off', async () => {
@@ -667,7 +779,7 @@ describe('harness tell: more work from the harness that started it', () => {
     start('phone', 'web', 'm2', 'claude')
     allow(t)
     const answer = await t.ask({ action: 'deliver', message: { id: 'm00000dd', tabId: 'told', text: 'hi', at: 5,
-      from: { machineId: 'm2', agentId: 'phone', name: 'phone', engine: 'claude', machine: 'laptop' }, to: [{ machineId: 'm1', agentId: 'web', name: 'web' }] } }, OWNER_REMOTE)
+      from: { machineId: 'm2', agentId: 'phone', name: 'phone', engine: 'claude', machine: 'laptop' }, to: [{ machineId: 'm1', agentId: 'web', name: 'web' }] } }, OWNER_LAPTOP)
     expect(answer.statuses).toEqual([expect.objectContaining({ agentId: 'web', state: 'failed' })])
     expect(t.delivered).toEqual([])
   })
@@ -763,7 +875,7 @@ describe('harness reply to a harness here: a program acting for the person', () 
     expect(await t.ask({ action: 'reply_local', agentId: 'web', text: 'x' })).toMatchObject({ error: 'REPLY_OFF', detail: expect.stringContaining('programs-reply') })
     allow(t)
     expect(await t.ask({ action: 'reply_local', agentId: 'api', text: 'x' })).toMatchObject({ error: 'NOT_IDLE', detail: expect.stringContaining('is working') })
-    expect(await t.ask({ action: 'reply_local', agentId: 'lead', text: 'x' })).toMatchObject({ error: 'NOT_IDLE', detail: 'That harness is not idle: it may be waiting on a question or a permission, which the person answers, or in a team tab its leader with harness keys.' })
+    expect(await t.ask({ action: 'reply_local', agentId: 'lead', text: 'x' })).toMatchObject({ error: 'NOT_IDLE', detail: 'That harness is not idle: it may be waiting on a question or a permission, which the person answers, or, if it leads no tab, a harness that leads one with harness keys.' })
     expect(await t.ask({ action: 'reply_local', agentId: 'gone', text: 'x' })).toMatchObject({ error: 'NOT_RUNNING' })
     expect(await t.ask({ action: 'reply_local', agentId: 'web', text: '  ' })).toMatchObject({ error: 'USAGE' })
     expect(await t.ask({ action: 'reply_local', text: 'x' })).toMatchObject({ error: 'USAGE' })
@@ -790,7 +902,7 @@ describe('harness reply to a harness here: a program acting for the person', () 
     const t = setup({ tabs: [], activity: {} })
     allow(t)
     const answer = await t.ask({ action: 'deliver', message: { id: 'm00000ee', tabId: 'replied', text: 'hi', at: 5,
-      from: { machineId: 'm2', agentId: 'person', name: 'the person', engine: 'claude', machine: 'laptop' }, to: [{ machineId: 'm1', agentId: 'web', name: 'web' }] } }, OWNER_REMOTE)
+      from: { machineId: 'm2', agentId: 'person', name: 'the person', engine: 'claude', machine: 'laptop' }, to: [{ machineId: 'm1', agentId: 'web', name: 'web' }] } }, OWNER_LAPTOP)
     expect(answer.statuses).toEqual([expect.objectContaining({ agentId: 'web', state: 'failed' })])
     expect(t.delivered).toEqual([])
   })
@@ -805,14 +917,14 @@ describe('from the owner\'s other machines', () => {
 
   it('delivers a message for one of this machine\'s agents that shares an on tab with the sender, once', async () => {
     const t = setup()
-    const answer = await t.ask({ action: 'deliver', message: incoming() }, OWNER_REMOTE)
+    const answer = await t.ask({ action: 'deliver', message: incoming() }, OWNER_LAPTOP)
     expect(answer.statuses).toEqual([expect.objectContaining({ messageId: 'm00000aa', machineId: 'm1', agentId: 'api', state: 'queued' })])
     expect(t.delivered).toHaveLength(1)
     // Handed over again after a lost reply: the same delivery, not a second.
-    await t.ask({ action: 'deliver', message: incoming() }, OWNER_REMOTE)
+    await t.ask({ action: 'deliver', message: incoming() }, OWNER_LAPTOP)
     expect(t.delivered).toHaveLength(1)
     t.deliveryEvent({ deliveryId: t.delivered[0][2], sessionId: 'api', state: 'delivered' })
-    expect(await t.ask({ action: 'status', ids: ['m00000aa', 'unknown'] }, OWNER_REMOTE)).toEqual({ statuses: [expect.objectContaining({ state: 'delivered', via: 'prompt' })] })
+    expect(await t.ask({ action: 'status', ids: ['m00000aa', 'unknown'] }, OWNER_LAPTOP)).toEqual({ statuses: [expect.objectContaining({ state: 'delivered', via: 'prompt' })] })
   })
 
   it('takes a hand-over only from another machine, never naming this one as the sender, and not while the directory is unknown', async () => {
@@ -820,10 +932,10 @@ describe('from the owner\'s other machines', () => {
     expect(await t.ask({ action: 'deliver', message: incoming() }, OWNER_LOCAL)).toMatchObject({ error: 'REMOTE_ONLY' })
     expect(await t.ask({ action: 'status', ids: [] }, OWNER_LOCAL)).toMatchObject({ error: 'REMOTE_ONLY' })
     expect(await t.ask({ action: 'who', agentIds: [] }, OWNER_LOCAL)).toMatchObject({ error: 'REMOTE_ONLY' })
-    expect(await t.ask({ action: 'deliver', message: incoming('api', { machineId: 'm1', agentId: 'lead' }) }, OWNER_REMOTE)).toMatchObject({ error: 'NOT_FROM_THERE' })
+    expect(await t.ask({ action: 'deliver', message: incoming('api', { machineId: 'm1', agentId: 'lead' }) }, OWNER_LAPTOP)).toMatchObject({ error: 'NOT_FROM_THERE' })
     expect(t.delivered).toHaveLength(0)
     const down = setup({ backendStatus: 500 })
-    expect(await down.ask({ action: 'deliver', message: incoming() }, OWNER_REMOTE)).toMatchObject({ error: 'DIRECTORY_UNAVAILABLE' })
+    expect(await down.ask({ action: 'deliver', message: incoming() }, OWNER_LAPTOP)).toMatchObject({ error: 'DIRECTORY_UNAVAILABLE' })
   })
 
   // #5112: the notes pump saved the whole state once for each harness, a send several times, each a rename that took
@@ -863,24 +975,24 @@ describe('from the owner\'s other machines', () => {
     const saves = vi.spyOn(MessageStore.prototype, 'save')
     onTestFinished(() => saves.mockRestore())
     const t = setup({ tabs: [{ id: 'app', name: 'app', panes: [{ machineId: 'm1', agentId: 'api' }, { machineId: 'm1', agentId: 'gone' }, { machineId: 'm2', agentId: 'phone' }] }] })
-    expect((await t.ask({ action: 'deliver', message: incoming() }, OWNER_REMOTE)).statuses).toEqual([expect.objectContaining({ state: 'queued' })])
-    expect(await t.ask({ action: 'deliver', message: { ...incoming(), id: 'mzzzzzzz' } }, OWNER_REMOTE)).toMatchObject({ error: 'MAILBOX_FULL' })
+    expect((await t.ask({ action: 'deliver', message: incoming() }, OWNER_LAPTOP)).statuses).toEqual([expect.objectContaining({ state: 'queued' })])
+    expect(await t.ask({ action: 'deliver', message: { ...incoming(), id: 'mzzzzzzz' } }, OWNER_LAPTOP)).toMatchObject({ error: 'MAILBOX_FULL' })
     expect(saves.mock.calls.length).toBeLessThan(50)
   })
 
-  it('refuses a message for an agent outside the sender\'s tabs, and one that is not a message', async () => {
+  it('refuses a message for an agent in none of the account\'s tabs, and one that is not a message', async () => {
     const t = setup()
-    const answer = await t.ask({ action: 'deliver', message: incoming('web') }, OWNER_REMOTE)
-    expect(answer.statuses).toEqual([expect.objectContaining({ agentId: 'web', state: 'failed', reason: 'it is not in a tab with the sender' })])
+    const answer = await t.ask({ action: 'deliver', message: incoming('web') }, OWNER_LAPTOP)
+    expect(answer.statuses).toEqual([expect.objectContaining({ agentId: 'web', state: 'failed', reason: 'it is in no tab the sender reaches' })])
     expect(t.delivered).toHaveLength(0)
-    expect(await t.ask({ action: 'deliver', message: { id: 'x' } }, OWNER_REMOTE)).toMatchObject({ error: 'INVALID_MESSAGE' })
+    expect(await t.ask({ action: 'deliver', message: { id: 'x' } }, OWNER_LAPTOP)).toMatchObject({ error: 'INVALID_MESSAGE' })
   })
 
   it('refuses a hand-over while this machine has Agent Messages off, whatever the sender\'s machine says', async () => {
     // Each computer has its own switch: the sender's had it on, and this one's person turned it off.
     const t = setup()
     t.setting(false)
-    const answer = await t.ask({ action: 'deliver', message: incoming() }, OWNER_REMOTE)
+    const answer = await t.ask({ action: 'deliver', message: incoming() }, OWNER_LAPTOP)
     expect(answer.statuses).toEqual([expect.objectContaining({ agentId: 'api', state: 'failed', reason: 'Agent Messages are off on its computer' })])
     expect(t.delivered).toEqual([])
     expect(t.inbox.waiting('%2', deliveryKey('m00000aa', 'api'))).toBe(false)
@@ -888,9 +1000,10 @@ describe('from the owner\'s other machines', () => {
 
   it('names its agents for another machine, and only those it has', async () => {
     const t = setup()
-    expect(await t.ask({ action: 'who', agentIds: ['api', 'ghost', 3] }, OWNER_REMOTE)).toEqual({ agents: [{ agentId: 'api', name: 'api', engine: 'claude', project: 'api', state: 'unknown' }] })
-    expect(await t.ask({ action: 'who' }, OWNER_REMOTE)).toEqual({ agents: [] })
-    expect(await t.ask({ action: 'status' }, OWNER_REMOTE)).toEqual({ statuses: [] })
+    expect(await t.ask({ action: 'who', agentIds: ['api', 'ghost', 3] }, OWNER_LAPTOP))
+      .toEqual({ agents: [{ agentId: 'api', name: 'api', engine: 'claude', project: 'api', state: 'unknown' }], accountScope: true })
+    expect(await t.ask({ action: 'who' }, OWNER_LAPTOP)).toEqual({ agents: [], accountScope: true })
+    expect(await t.ask({ action: 'status' }, OWNER_LAPTOP)).toEqual({ statuses: [] })
   })
 })
 
@@ -933,10 +1046,10 @@ describe('the roster note and the directory', () => {
     const t = setup({ tabs })
     const roster = async (pane: string) => String((await t.ask({ action: 'send', pane })).roster)
     // The leader is told it leads; its teammates, on this machine, by the name they reach it by. No shared tab's lines.
-    expect(await roster('%1')).toBe(['[Harness] Agent Messages are on in tab "app". Teammates:', '  api    Claude Code · studio · api',
-      '  phone  Claude Code · laptop · app', RULES, LEADER_ROLE].join('\n'))
-    expect(await roster('%2')).toBe(['[Harness] Agent Messages are on in tab "app". Teammates:', '  lead   Codex · studio · lead',
-      '  phone  Claude Code · laptop · app', RULES, WORKER_ROLE('lead')].join('\n'))
+    expect(await roster('%1')).toBe(['[Harness] Agent Messages are on in your account. Teammates in tab "app":', '  api-api     Claude Code · studio · api',
+      '  phone-phon  Claude Code · laptop · app', RULES, LEADER_ROLE].join('\n'))
+    expect(await roster('%2')).toBe(['[Harness] Agent Messages are on in your account. Teammates in tab "app":', '  lead-lead   Codex · studio · lead',
+      '  phone-phon  Claude Code · laptop · app', RULES, WORKER_ROLE('lead-lead')].join('\n'))
     // The notes in each agent's inbox say it too.
     t.service.start()
     await vi.advanceTimersByTimeAsync(0)
@@ -954,7 +1067,7 @@ describe('the roster note and the directory', () => {
     t.notice({ type: 'desk_changed', revision: 5 })
     await vi.advanceTimersByTimeAsync(0)
     await vi.advanceTimersByTimeAsync(TICK_MS)
-    expect(notes('%1')).toEqual([expect.stringMatching(/Teammates:/)])
+    expect(notes('%1')).toEqual([expect.stringMatching(/Teammates in tab "app":/)])
     expect(notes('%1')[0].endsWith(RULES)).toBe(true)
     expect(notes('%2')[0].endsWith(RULES)).toBe(true)
     t.service.stop()
@@ -1047,7 +1160,7 @@ describe('the roster note and the directory', () => {
     expect(notes('ptyhost\u0000p1\u0000%3')).toHaveLength(1)
     // `harness send` from tmux's `%3` is lead's, never the pty host pane's of the same id.
     const sent = await t.ask({ action: 'send', pane: '%3', to: 'api', text: 'over to you' })
-    expect(sent.recipients).toEqual([{ name: 'api', state: 'queued' }])
+    expect(sent.recipients).toEqual([{ name: 'api-api', state: 'queued' }])
     await vi.advanceTimersByTimeAsync(TICK_MS)
     const delivery = (JSON.parse(fs.readFileSync(join(root, 'state', 'state.json'), 'utf8')).local as Array<{ agentId: string; pane: string }>).find((d) => d.agentId === 'api')!
     expect(delivery.pane).toBe('ptyhost\u0000p1\u0000%3')
@@ -1058,15 +1171,15 @@ describe('the roster note and the directory', () => {
     const tabs = [{ id: 'app', name: 'app', panes: [{ machineId: 'm1', agentId: 'a' }, { machineId: 'm1', agentId: 'b' }] }]
     const t = setup({ tabs, agents: [ptySession('a', '%5'), session('b', '%6')] })
     expect((await t.ask({ action: 'send', pane: '%5', to: 'b', text: 'hi' })).error).toBe('NOT_A_HARNESS')
-    expect((await t.ask({ action: 'send', pane: 'p1:%5', to: 'b', text: 'hi' })).recipients).toEqual([{ name: 'b', state: 'queued' }])
+    expect((await t.ask({ action: 'send', pane: 'p1:%5', to: 'b', text: 'hi' })).recipients).toEqual([{ name: 'b-b', state: 'queued' }])
     expect((await t.ask({ action: 'send', pane: 'p2:%5', to: 'b', text: 'hi' })).error).toBe('NOT_A_HARNESS')
   })
 
   it('names a versioned pty host\'s pane by its own instance: p2-0.4.21-dev.win1:%7 and p2-h0123456789ab:%7', async () => {
     const tabs = [{ id: 'app', name: 'app', panes: ['a', 'b', 'c'].map((agentId) => ({ machineId: 'm1', agentId })) }]
     const t = setup({ tabs, agents: [ptySession('a', '%7', 'claude', 'p2-0.4.21-dev.win1'), ptySession('b', '%7', 'claude', 'p2-h0123456789ab'), session('c', '%6')] })
-    expect((await t.ask({ action: 'send', pane: 'p2-0.4.21-dev.win1:%7', to: 'c', text: 'hi' })).recipients).toEqual([{ name: 'c', state: 'queued' }])
-    expect((await t.ask({ action: 'send', pane: 'p2-h0123456789ab:%7', to: 'c', text: 'hi' })).recipients).toEqual([{ name: 'c', state: 'queued' }])
+    expect((await t.ask({ action: 'send', pane: 'p2-0.4.21-dev.win1:%7', to: 'c', text: 'hi' })).recipients).toEqual([{ name: 'c-c', state: 'queued' }])
+    expect((await t.ask({ action: 'send', pane: 'p2-h0123456789ab:%7', to: 'c', text: 'hi' })).recipients).toEqual([{ name: 'c-c', state: 'queued' }])
     expect((await t.ask({ action: 'send', pane: 'p2-0.4.22:%7', to: 'c', text: 'hi' })).error).toBe('NOT_A_HARNESS')
   })
 

@@ -6,21 +6,28 @@ import {
   checkKeys, KEY_NAMES, KEYS_TIMES, KeyRate, keysLabel, keysLogLine, keysMessage, keysRefusal, parseKeyPress, parseKeysEntry,
   terminalKey, type KeysCode,
 } from './keys.js'
-import { parseMessage } from './model.js'
+import { NOT_FROM_ASKER, parseMessage } from './model.js'
 
 /* The keys `harness keys` sends, its limits and its words (docs/plans/2026-12-08-leader-sends-keys-design.md). */
 
-const LIST = 'Enter, Esc, Up, Down, Left, Right, Tab, 0-9, C-c'
+const LIST = 'Enter, Esc, Up, Down, Left, Right, Tab, 0-9'
 
 describe('checkKeys', () => {
   it('takes the listed keys in any case and names them as listed', () => {
-    expect(checkKeys(['enter', 'ESC', 'c-C', 'tAb', '2'])).toEqual({ keys: ['Enter', 'Esc', 'C-c', 'Tab', '2'] })
+    expect(checkKeys(['enter', 'ESC', 'tAb', '2'])).toEqual({ keys: ['Enter', 'Esc', 'Tab', '2'] })
     expect(checkKeys(['ENTERR'])).toEqual({ code: 'BAD_KEY', key: 'ENTERR' })
   })
 
   it('refuses a key not listed, naming it', () => {
     expect(checkKeys(['Enter', 'Space'])).toEqual({ code: 'BAD_KEY', key: 'Space' })
-    expect(keysRefusal('BAD_KEY', { key: 'Space' })).toBe(`Space is not a key harness keys sends: ${LIST}`)
+    expect(keysRefusal('BAD_KEY', { key: 'Space' })).toBe(`Space is not a key harness keys sends: ${LIST}.`)
+  })
+
+  it('C-c is no key harness keys sends', () => {
+    expect(checkKeys(['C-c'])).toEqual({ code: 'BAD_KEY', key: 'C-c' })
+    expect(checkKeys(['Esc', 'c-C'])).toEqual({ code: 'BAD_KEY', key: 'c-C' })
+    expect(KEY_NAMES).not.toContain('C-c')
+    expect(keysRefusal('BAD_KEY', { key: 'C-c' })).toBe('C-c is not a key harness keys sends: Enter, Esc, Up, Down, Left, Right, Tab, 0-9.')
   })
 
   it('one digit, at most 16, at least one', () => {
@@ -37,37 +44,60 @@ describe('terminalKey', () => {
   it('every listed key is a key the core\'s door takes', () => {
     for (const key of KEY_NAMES) expect(terminalLogicalKey(terminalKey(key)), key).not.toBeNull()
     expect(terminalKey('Esc')).toBe('Escape')
-    expect(terminalKey('C-c')).toBe('C-c')
   })
 })
 
 describe('keysRefusal', () => {
   it('the spec\'s words, and the new ones', () => {
     const name = 'api'
-    const words: Array<[KeysCode, { key?: string; retryIn?: number }, string]> = [
-      ['USAGE', {}, 'harness keys <teammate> <key> [<key>...]'],
-      ['BAD_KEY', { key: 'Space' }, `Space is not a key harness keys sends: ${LIST}`],
-      ['ONE_DIGIT', {}, 'one digit per command'],
-      ['TOO_MANY_KEYS', {}, 'at most 16 keys'],
-      ['RATE_LIMITED', { retryIn: 50 }, '60 keys a minute: try again in 50 s'],
-      ['NOT_LEADER', {}, 'not the tab\'s leader'],
-      ['NOT_IN_TAB', {}, 'api is not in this tab'],
-      ['NOT_YOURS', {}, 'api is on a computer shared with you, not yours'],
-      ['FOREIGN_TAB', {}, 'api is on another account\'s computer, not yours'],
-      ['THEIR_TAB', {}, 'api is in another account\'s tab, not yours'],
-      ['TOO_OLD', {}, 'api\'s Harness is too old for keys'],
-      ['CHANGED', {}, 'api changed, ask again'],
-      ['OFFLINE', {}, 'api\'s computer is offline'],
-      ['UNCONFIRMED', {}, 'api may have taken the keys: read it with harness show before pressing again'],
-      ['NOT_RUNNING', {}, 'api is not running'],
+    const words: Array<[KeysCode, { key?: string; retryIn?: number; computer?: string }, string]> = [
+      ['USAGE', {}, 'harness keys <name> <key> [<key>...]'],
+      ['BAD_KEY', { key: 'Space' }, `Space is not a key harness keys sends: ${LIST}.`],
+      ['ONE_DIGIT', {}, 'One digit per command.'],
+      ['TOO_MANY_KEYS', {}, 'At most 16 keys.'],
+      ['RATE_LIMITED', { retryIn: 50 }, '60 keys a minute: try again in 50 s.'],
+      ['NOT_LEADER', {}, 'Only a harness that leads a tab presses keys.'],
+      ['LEADS_TAB', {}, 'api leads a tab: ask the person.'],
+      ['UNKNOWN_RECIPIENT', {}, 'No harness named "api" in your account. harness send lists them.'],
+      ['OTHER_ACCOUNT', {}, 'api is another account\'s.'],
+      ['THEIR_TAB', {}, 'api is in another account\'s tab, not yours.'],
+      ['NOT_YOURS', {}, 'That request did not come from the computer it names.'],
+      ['TOO_OLD', { computer: 'laptop' }, 'Update Harness on laptop.'],
+      ['CHANGED', {}, 'api changed, ask again.'],
+      ['OFFLINE', {}, 'api\'s computer is offline.'],
+      ['UNCONFIRMED', {}, 'api may have taken the keys: read it with harness show before pressing again.'],
+      ['NOT_RUNNING', {}, 'api is not running.'],
       // One copy, here or on another computer: a key named after others went in would invite pressing them again.
-      ['KEY_NOT_TAKEN', { key: 'Up' }, 'api\'s terminal did not take the keys'],
-      ['KEY_NOT_TAKEN', {}, 'api\'s terminal did not take the keys'],
-      ['PANE_BUSY', {}, 'api\'s pane is busy: try again'],
-      ['TEAMMATE_OFF', {}, 'Agent Messages are off on api\'s computer'],
+      ['KEY_NOT_TAKEN', { key: 'Up' }, 'api\'s terminal did not take the keys.'],
+      ['KEY_NOT_TAKEN', {}, 'api\'s terminal did not take the keys.'],
+      ['PANE_BUSY', {}, 'api\'s pane is busy: try again.'],
+      ['TEAMMATE_OFF', {}, 'Agent Messages are off on api\'s computer.'],
       ['DIRECTORY_UNAVAILABLE', {}, 'Harness could not read who is in which tab. Try again in a moment.'],
     ]
-    for (const [code, said, text] of words) expect(keysRefusal(code, { name, ...said }), code).toBe(text)
+    for (const [code, said, text] of words) expect(keysRefusal(code, { name, computer: 'laptop', ...said }), code).toBe(text)
+  })
+
+  it('a code that may be TOO_OLD comes with the computer to update, as its type says', () => {
+    const maybe = 'TOO_OLD' as KeysCode
+    expect(keysRefusal(maybe, { name: 'api', computer: 'laptop' })).toBe('Update Harness on laptop.')
+    // Never called: `npm run typecheck` fails unless each line fails to compile.
+    void (() => [
+      // @ts-expect-error "Update Harness on undefined." names no computer.
+      keysRefusal('TOO_OLD', { name: 'api' }),
+      // @ts-expect-error nor may a code that could be TOO_OLD leave it out.
+      keysRefusal(maybe, { name: 'api' }),
+    ])
+  })
+
+  it('each refusal\'s line across the account (docs/plans/2026-12-10-account-agent-messages-design.md, section 10)', () => {
+    expect(keysRefusal('NOT_LEADER', {})).toBe('Only a harness that leads a tab presses keys.')
+    expect(keysRefusal('LEADS_TAB', { name: 'pm-0c1d' })).toBe('pm-0c1d leads a tab: ask the person.')
+    expect(keysRefusal('OTHER_ACCOUNT', { name: 'bob/web-b0b0' })).toBe('bob/web-b0b0 is another account\'s.')
+    // The very line `tell`, `started` and `handed` refuse with: one rule, one line.
+    expect(keysRefusal('NOT_YOURS', { name: 'api-1a2b' })).toBe(NOT_FROM_ASKER)
+    expect(NOT_FROM_ASKER).toBe('That request did not come from the computer it names.')
+    expect(keysRefusal('TOO_OLD', { name: 'api-1a2b', computer: 'laptop' })).toBe('Update Harness on laptop.')
+    expect(keysRefusal('UNKNOWN_RECIPIENT', { name: 'x' })).toBe('No harness named "x" in your account. harness send lists them.')
   })
 })
 
@@ -121,10 +151,10 @@ describe('KeyRate', () => {
 describe('labels and logs', () => {
   it('labels and logs carry key names and counts only', () => {
     expect(keysLabel(['2', 'Enter'])).toBe('keys: 2 Enter')
-    expect(keysLogLine('sent', 't1', ['2', 'Enter'], 'ok')).toBe('[agent-keys] tab t1 · 2 keys (digit, Enter) · sent')
-    expect(keysLogLine('pressed', 't1', ['Down', 'Down', 'Enter'], 'ok'))
-      .toBe('[agent-keys] tab t1 · 3 keys (Down, Enter) · pressed')
-    expect(keysLogLine('sent', 't1', ['Esc'], 'NOT_LEADER')).toBe('[agent-keys] tab t1 · 1 key (Esc) · not sent · NOT_LEADER')
+    expect(keysLogLine('sent', ['2', 'Enter'], 'ok')).toBe('[agent-keys] 2 keys (digit, Enter) · sent')
+    expect(keysLogLine('pressed', ['Down', 'Down', 'Enter'], 'ok'))
+      .toBe('[agent-keys] 3 keys (Down, Enter) · pressed')
+    expect(keysLogLine('sent', ['Esc'], 'NOT_LEADER')).toBe('[agent-keys] 1 key (Esc) · not sent · NOT_LEADER')
   })
 })
 
@@ -148,6 +178,8 @@ describe('parseKeyPress', () => {
     expect(parseKeyPress({ ...good, id: 'not-an-id' })).toBeNull()
     expect(parseKeyPress({ ...good, keys: ['1', '2'] })).toBeNull()
     expect(parseKeyPress({ ...good, keys: ['Space'] })).toBeNull()
+    // An older leader's C-c is no press request.
+    expect(parseKeyPress({ ...good, keys: ['C-c'] })).toBeNull()
     expect(parseKeyPress({ ...good, engine: 'e'.repeat(41) })).toBeNull()
     expect(parseKeyPress({ ...good, to: [good.to] })).toBeNull()
   })
@@ -171,9 +203,20 @@ describe('a key command\'s entry in the tab\'s history (docs/plans/2026-12-08-le
     expect(parseMessage(entry)).toBeNull()
   })
 
+  it('a C-c entry already in the log still reads', () => {
+    // Sent before C-c was taken out of the list: the history keeps it, though no command presses it now.
+    const before = { ...entry, keys: ['Esc', 'C-c'] }
+    expect(parseKeysEntry(before)).toEqual({ id: 'm0000001', tabId: 'app', from: lead, to: [api], text: '', at: 5, keys: ['Esc', 'C-c'] })
+    expect(parseKeysEntry({ ...entry, keys: ['Space'] })).toBeNull()
+  })
+
   it('is written as it is read back', () => {
     const written = keysMessage({ id: 'm0000001', tabId: 'app', from: lead, to: api, keys: ['2', 'Enter'], at: 5 })
     expect(written).toEqual({ id: 'm0000001', tabId: 'app', from: lead, to: [api], text: '', at: 5, keys: ['2', 'Enter'] })
     expect(parseKeysEntry(JSON.parse(JSON.stringify(written)))).toEqual(written)
+    // The tabs it is logged under go beside the message, to the store (store.ts `record`), never in it.
+    const under = keysMessage({ id: 'm0000001', tabId: 'app', from: lead, to: api, keys: ['2', 'Enter'], at: 5,
+      tabs: [{ tabId: 'app' }, { tabId: 'web', other: { way: 'to', tabIds: ['app'] } }] })
+    expect(under).toEqual(written)
   })
 })

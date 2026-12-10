@@ -466,6 +466,41 @@ async function targetAway(s: Setup, o: Opened, name: string, away: Away): Promis
   } catch (error) { daemon.close(); throw error }
 }
 
+/**
+ * The harness of the account [name] is (`harness show <Name-xxxx>`, docs/plans/2026-12-10-account-agent-messages-design.md,
+ * section 5), asked of this computer's Agent Messages once no harness here has the name (`target` listed the stopped ones
+ * too), then read on its computer by its id as `--machine` reads it: that computer's own owner check decides what is
+ * shown, and [away] becomes it, so the next steps name it. Null where Agent Messages say nothing of the name: off, a
+ * daemon from before `resolve`, no harness of the account by it (a typo is still a show's), or a refusal with no line
+ * (the service not running there); the caller then says what it said before. A refusal of theirs (another account's
+ * harness, a name two could be) is said in its own code and line, and so is no answer from this computer's Harness (no
+ * answer in time, the line closed): read as no harness by the name, it sent the person looking for one that is there.
+ */
+async function accountTarget(s: Setup, o: Opened, name: string): Promise<{ target: Target; away: Away | null } | null> {
+  const answer = await o.daemon.request('agent_messages', { action: 'resolve', name })
+  if (answer.error === 'MESSAGES_OFF' || answer.error === 'UNKNOWN_ACTION' || answer.error === 'UNKNOWN_RECIPIENT') return null
+  if (typeof answer.error === 'string') {
+    if (typeof answer.detail === 'string') throw new AgentClientError(answer.error, answer.detail)
+    return null
+  }
+  const { machineId, agentId } = answer
+  if (typeof machineId !== 'string' || !machineId || typeof agentId !== 'string' || !agentId) return null
+  const gone = (): AgentClientError => new AgentClientError('GONE', `${typeof answer.name === 'string' && answer.name ? answer.name : name} is no longer on its machine.`)
+  if (machineId === o.where.machineId) {
+    const frame = named(o.frames).find((f) => f.id === agentId)
+    if (!frame) throw gone()
+    return { target: { daemon: o.daemon, frame, machineId, machine: o.machine, yours: yoursOn(o, machineId, agentId), remote: false }, away: null }
+  }
+  const label = typeof answer.machine === 'string' && answer.machine ? answer.machine : machineId.slice(0, 8)
+  const daemon = await s.open(o.where, machineId)
+  try {
+    const frame = named(await list(daemon, true, o.engineLiveness)).find((f) => f.id === agentId)
+    if (!frame) throw gone()
+    // The next steps name it by its id: always one computer, where its name may be another's too, or none at all.
+    return { target: { daemon, frame, machineId, machine: label, yours: yoursOn(o, machineId, agentId), remote: true }, away: { word: machineId, machineId, label } }
+  } catch (error) { daemon.close(); throw error }
+}
+
 export type Screen = 'working' | 'needs-input' | 'idle' | 'draft'
 
 /** What the screen says now (the windows' read, `agent_close` `inspect`); null when it cannot be read. `draft`:
@@ -868,7 +903,7 @@ async function psMachines(s: Setup, all: boolean, json: boolean): Promise<number
  *  [sentence]: what a held one tells the person. */
 function showNext(env: NodeJS.ProcessEnv, state: State, yours: boolean, at: string, canTell: boolean, background: number | null, sentence?: string): NextStep[] {
   if (state === 'held') return [{ tell: `tell the person: ${sentence}` }]
-  if (state === 'needs-input') return [{ tell: "tell the person (it waits on a question or a permission), or answer it with harness keys if you lead its tab." }]
+  if (state === 'needs-input') return [{ tell: "tell the person (it waits on a question or a permission), or answer it with harness keys if you lead a tab and it leads none." }]
   if (state === 'working' || state === 'unknown' || state === 'starting' || state === 'installing') return [{ run: step(env, 'wait', at), when: 'until it stops working' }]
   // It keeps what it learned: more work for it costs less than a new harness told everything again.
   const tell: NextStep[] = canTell ? [{ run: tellStep(env, at), when: 'to give it more work in the same conversation' }] : []
@@ -962,12 +997,19 @@ export function showCommand(argv: readonly string[], deps: ClientDeps = {}): Pro
     const chars = flags.has('--chars') ? Number(flags.get('--chars')) : DEFAULT_CHARS
     if (!Number.isInteger(chars) || chars < 1) throw new UsageError('--chars takes a whole number.')
     if (flags.has(PROGRAM_TOKEN_FLAG) && machine !== null) throw new UsageError(`${PROGRAM_TOKEN_FLAG} is for a harness on this computer: leave out --machine.`)
-    const away = await machineOf(s, s.where(), machine)
+    let away = await machineOf(s, s.where(), machine)
     const o = await opened(s, false, true)
     let t: Target | null = null
     try {
       const p = flags.has(PROGRAM_TOKEN_FLAG) ? (refuseAgentWithToken(o), programOf(flags, o.where.dataDir)) : null
-      t = p ? await programTarget(o, p, names[0]) : await target(s, o, names[0], away)
+      t = p ? await programTarget(o, p, names[0]) : await target(s, o, names[0], away).catch(async (error: unknown) => {
+        // No harness here by that name, and no machine named: one of the account's, by the name Agent Messages give it.
+        if (away || !(error instanceof AgentClientError) || error.code !== 'UNKNOWN_HARNESS') throw error
+        const found = await accountTarget(s, o, names[0])
+        if (!found) throw error
+        away = found.away
+        return found.target
+      })
       if (flags.has('--work') && t.frame.location === 'cloud') {
         const name = t.frame.name ?? t.frame.id.slice(0, 8)
         throw new UsageError(`${name} runs in its maker's cloud: it has no folder here to read. Its links are in ${step(s.env, 'show', onAway(name, away))}.`)
@@ -1223,7 +1265,7 @@ async function replyInPane(s: Setup, o: Opened, t: Target, text: string, at: str
   }
   // An idle screen before its first task is taken is not idle: words typed now would go before that task.
   if (listedStateOf(t.frame) === 'starting') throw new AgentClientError('NOT_IDLE', `${name} is starting: wait for it, then reply.`)
-  if (state !== 'idle') throw new AgentClientError('NOT_IDLE', state === 'working' ? `${name} is working. Wait for it to finish (${step(s.env, 'wait', at)}), then reply.` : `${name} is not idle: it may be waiting on a question or a permission, which the person answers, or in a team tab its leader with harness keys.`)
+  if (state !== 'idle') throw new AgentClientError('NOT_IDLE', state === 'working' ? `${name} is working. Wait for it to finish (${step(s.env, 'wait', at)}), then reply.` : `${name} is not idle: it may be waiting on a question or a permission, which the person answers, or, if it leads no tab, a harness that leads one with harness keys.`)
   let reply: Record<string, unknown>
   try { reply = await s.record({ port: o.where.port, dataDir: o.where.dataDir, machineId: t.machineId }, { action: 'reply_local', machine: o.machine, agentId: t.frame.id, text }, 20_000) } catch (error) {
     if (error instanceof MessageError) throw new AgentClientError(error.code, error.message)
@@ -1441,7 +1483,7 @@ function pushedBy(s: Setup) {
 function waitNext(state: string, run: { read: string; again: string; list: string }, sentence?: string): NextStep[] {
   switch (state) {
     case 'idle': return [{ run: run.read, when: 'to read its answer' }]
-    case 'needs-input': return [{ tell: "tell the person (it waits on a question or a permission), or answer it with harness keys if you lead its tab." }]
+    case 'needs-input': return [{ tell: "tell the person (it waits on a question or a permission), or answer it with harness keys if you lead a tab and it leads none." }]
     case 'held': return [{ tell: `tell the person: ${sentence}` }]
     case 'timeout': case 'installing': case 'starting': return [{ run: run.again, when: 'to keep waiting' }]
     case 'stopped': return [{ run: run.read, when: 'its answer is kept' }]
@@ -1656,7 +1698,7 @@ export function waitCommand(argv: readonly string[], deps: ClientDeps = {}): Pro
         if (r.state === 'closed') { s.out(`${r.name}: closed (you closed it)`); continue }
         const read = step(s.env, 'show', onAway(addressOf({ machineId: '', agentId: r.id, name: r.name, engine: '' }), away))
         const next = r.state === 'idle' ? `read it: ${read}`
-          : r.state === 'needs-input' ? "it waits on a question or a permission; tell the person, or answer it with harness keys if you lead its tab"
+          : r.state === 'needs-input' ? "it waits on a question or a permission; tell the person, or answer it with harness keys if you lead a tab and it leads none"
           : r.state === 'held' ? `${r.namedState} Only the person can fix this.`
           : r.state === 'timeout' && r.backgroundCommands ? `${backgroundSaid(r.backgroundCommands)}; wait again or read it: ${read}`
           // Recovering by itself (a live view rebuilding): what it says replaces "still working".

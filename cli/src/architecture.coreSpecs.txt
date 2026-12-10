@@ -766,6 +766,7 @@ lib/runtimeProfileState.spec.ts
 lib/secureState.spec.ts
 lib/selfUpdate.spec.ts
 lib/serviceCommand.spec.ts
+lib/serviceMetrics.spec.ts
 lib/sessionCheckpoint.spec.ts
 lib/sessionCheckpoint.sqlite.spec.ts
 lib/sessionGitContext.spec.ts

@@ -149,6 +149,7 @@ import 'session_content_search.dart';
 import 'session_preview.dart';
 import 'session_tail.dart';
 import 'window_names.dart';
+import 'workspace_status.dart' show workspaceTabNames;
 import '../shared/theme/appearance_prefs_store.dart';
 import '../usage/models_menu_controller.dart';
 import '../usage/remote_usage.dart';
@@ -1817,6 +1818,8 @@ class AppNotifier extends ChangeNotifier {
     // the daemons file it under (R1).
     logTabsOf: (deskTabId) => sharedTabs.agentMessagesTabIds(deskTabId),
     deskTabOf: deskTabIdForMessages,
+    // A message between tabs names the other end's tab as the tab strip does.
+    tabNames: () => workspaceTabNames(this),
   );
 
   /// Tabs shared with other accounts, as this computer's daemon holds them
@@ -2298,33 +2301,39 @@ class AppNotifier extends ChangeNotifier {
         expected: _agentMessageMembers(tabId),
       );
 
-  /// The desk tabs with two or more of the owner's harnesses — the fewest
-  /// that can message each other — each with its connected machines other
-  /// than this computer: their daemons' `messages_changed` reaches only their
-  /// own computer's windows, so [agentMessagesRemote] asks them instead. In a
-  /// browser every machine is another computer. No tab has a switch to wait
-  /// for: a computer whose account has messaging off just answers with nothing
-  /// new.
+  /// Once the account's desk tabs hold two or more of the owner's harnesses —
+  /// the fewest that can message each other, in one tab or across tabs —
+  /// each desk tab with its connected machines other than this computer that
+  /// have a harness in it: their daemons' `messages_changed` reaches only
+  /// their own computer's windows, so [agentMessagesRemote] asks them
+  /// instead. In a browser every machine is another computer. No tab has a
+  /// switch to wait for: a computer whose account has messaging off just
+  /// answers with nothing new.
   List<AgentMessagesRemoteTab> agentMessagesRemoteTabs() {
     final local = localMachineState?.machine.machineId;
-    return [
+    final tabs = [
       for (final swarm in swarms)
-        if (agentMessagesOffered(swarm.id) && _messagingHarnesses(swarm) >= 2)
-          if ([
-                for (final id in agentMessageMachines(swarm.id))
-                  if (id != local) id,
-              ]
-              case final remote when remote.isNotEmpty)
-            (tabId: swarm.id, machineIds: remote),
+        if (agentMessagesOffered(swarm.id)) swarm,
+    ];
+    if (_messagingHarnesses(tabs) < 2) return const [];
+    return [
+      for (final swarm in tabs)
+        if ([
+              for (final id in agentMessageMachines(swarm.id))
+                if (id != local) id,
+            ]
+            case final remote when remote.isNotEmpty)
+          (tabId: swarm.id, machineIds: remote),
     ];
   }
 
-  /// How many of the owner's harnesses [swarm] holds, each once.
-  int _messagingHarnesses(Swarm swarm) => {
-    for (final pane in swarm.panes)
-      if (pane.agentId case final agentId?
-          when machineStates[pane.machineId]?.belongsToOtherAccount != true)
-        agentMessageKey(pane.machineId, agentId),
+  /// How many of the owner's harnesses [tabs] hold, each once.
+  int _messagingHarnesses(Iterable<Swarm> tabs) => {
+    for (final swarm in tabs)
+      for (final pane in swarm.panes)
+        if (pane.agentId case final agentId?
+            when machineStates[pane.machineId]?.belongsToOtherAccount != true)
+          agentMessageKey(pane.machineId, agentId),
   }.length;
 
   /// Polls [agentMessagesRemoteTabs] while the window is in front; the

@@ -1,17 +1,20 @@
 import { describe, expect, it, vi } from 'vitest'
 import { PRODUCT_USAGE_AGENT_KEYS_METRICS } from '../lib/productUsageContract.js'
 import type { RegisteredSession } from '../lib/registry.js'
+import { matchNamed } from './accountNames.js'
 import type { Directory, DirectoryTab, Member } from './directory.js'
 import { KEYS_TIMES, KeyRate, keysLogLine, type KeyPressRequest, type KeyPressResult, type KeysCode } from './keys.js'
 import { createKeySend, metricOf, type KeySendDeps, type Mate } from './keySend.js'
+import type { LogTab } from './logTabs.js'
 import { MessageError } from './model.js'
 import { NotSentError, RefusedError } from './rpc.js'
 
-/* The leader's computer for `harness keys` (docs/plans/2026-12-08-leader-sends-keys-design.md): it checks a command
- * whole, names the teammate as `harness send` does, and hands it to the teammate's computer, here or over the relay. */
+/* The leader's computer for `harness keys` (docs/plans/2026-12-08-leader-sends-keys-design.md,
+ * docs/plans/2026-12-10-account-agent-messages-design.md): it checks a command whole, names the target over the whole
+ * account as `harness send` does, and hands it to the target's computer, here or over the relay. */
 
-const LIST = 'Enter, Esc, Up, Down, Left, Right, Tab, 0-9, C-c'
-const UNCONFIRMED_TEXT = 'phone may have taken the keys: read it with harness show before pressing again'
+const LIST = 'Enter, Esc, Up, Down, Left, Right, Tab, 0-9'
+const UNCONFIRMED_TEXT = 'phone may have taken the keys: read it with harness show before pressing again.'
 const T0 = 1_000_000
 
 const lead: Member = { machineId: 'm1', agentId: 'lead' }
@@ -20,57 +23,72 @@ const phone: Mate = { member: { machineId: 'm2', agentId: 'phone' }, name: 'phon
 const app: DirectoryTab = { id: 'app', name: 'app', named: true, panes: [lead, api.member, phone.member], leader: lead }
 const directory: Directory = { revision: 1, machines: new Map([['m1', 'Mac'], ['m2', 'Phone']]), tabs: [app] }
 const from = { machineId: 'm1', agentId: 'lead', name: 'lead', engine: 'claude', machine: 'Mac' }
+/** A harness of the account in the tab `web`, which the leader is not in, on another computer. */
+const builder: Mate = { member: { machineId: 'm2', agentId: '9f3c2d1e' }, name: 'builder-9f3c', bare: 'builder', engine: 'claude', known: true }
+const toBuilder = { machineId: 'm2', agentId: '9f3c2d1e', name: 'builder-9f3c' }
+/** A command into `web` from the leader of `app`: logged under the leader's tab, marked to the target's. */
+const across: { tabId: string; tabs: LogTab[] } = { tabId: 'app', tabs: [{ tabId: 'app', other: { way: 'to', tabIds: ['web'] } }] }
+/** The harnesses the leader reaches, named with the leader by one name map. */
+const named = (...mates: Mate[]) => ({ mates, myName: 'lead' })
 
 function setup(over: Partial<KeySendDeps> = {}) {
   let clock = T0, ids = 0
   const rate = new KeyRate()
   const take = vi.spyOn(rate, 'take')
-  const pressHere = vi.fn(async (_request: KeyPressRequest): Promise<KeyPressResult> => ({ state: 'sent' }))
+  const pressHere = vi.fn(async (_request: KeyPressRequest, _asker: string): Promise<KeyPressResult> => ({ state: 'sent' }))
   const ask = vi.fn(async (_machineId: string, _payload: Record<string, unknown>, _timeoutMs: number): Promise<Record<string, unknown>> => ({ state: 'sent' }))
   const refresh = vi.fn(async (): Promise<Directory | null> => directory)
   const record = vi.fn(), count = vi.fn(), log = vi.fn(), forget = vi.fn()
+  const scope = vi.fn((_machineId: string): 'account' | 'old' | 'unknown' => 'account')
   const deps: KeySendDeps = {
     self: () => 'm1',
     sender: (pane) => (pane === '%1' ? { agentId: 'lead', engine: 'claude' } as RegisteredSession : null),
     on: () => true,
     offText: 'Agent Messages are off.',
     refresh,
-    mates: async () => [api, phone],
-    ownName: () => 'lead',
-    match: (name, mates) => mates.filter((m) => m.name.startsWith(name.toLowerCase())),
-    tabOf: () => app,
+    mates: async () => named(api, phone),
+    match: matchNamed,
+    // Every target shares the leader's tab but where a test says otherwise: logged under it alone, as before.
+    logTabs: () => ({ tabId: 'app', tabs: [] }),
+    scope,
+    leads: (member) => member.machineId === 'm1' && member.agentId === 'lead',
+    computer: (machineId) => (machineId === 'm1' ? 'Mac' : 'Phone'),
     way: (member) => (member.accountId ? 'foreign' : member.machineId === 'm1' ? 'here' : 'relay'),
     pressHere, ask, rate, record, count, log, forget,
     now: () => clock,
     newId: () => `m000000${++ids}`,
-    machine: () => 'Mac',
     ...over,
   }
-  return { send: createKeySend(deps), pressHere, ask, refresh, record, count, log, take, forget, tick: (ms: number) => { clock += ms } }
+  return { send: createKeySend(deps), pressHere, ask, refresh, record, count, log, take, forget, scope, tick: (ms: number) => { clock += ms } }
 }
 
 describe('createKeySend', () => {
   it('presses a teammate here', async () => {
     const t = setup()
     await expect(t.send({ pane: '%1', to: 'api', keys: ['2', 'enter'] })).resolves.toEqual({ id: 'm0000001', state: 'sent' })
-    expect(t.pressHere.mock.calls).toEqual([[{ id: 'm0000001', from, to: { machineId: 'm1', agentId: 'api', name: 'api' }, keys: ['2', 'Enter'], engine: 'claude' }]])
+    // Asked by this computer: the command came from a pane here.
+    expect(t.pressHere.mock.calls).toEqual([[{ id: 'm0000001', from, to: { machineId: 'm1', agentId: 'api', name: 'api' }, keys: ['2', 'Enter'], engine: 'claude' }, 'm1']])
     expect(t.ask).not.toHaveBeenCalled()
     // The receiving side here records it, as on any other computer.
     expect(t.record).not.toHaveBeenCalled()
     expect(t.count.mock.calls).toEqual([['agent_keys_sent']])
-    expect(t.log.mock.calls).toEqual([[keysLogLine('sent', 'app', ['2', 'Enter'], 'ok')]])
+    expect(t.log.mock.calls).toEqual([[keysLogLine('sent', ['2', 'Enter'], 'ok')]])
   })
 
   it('says what this computer\'s pane refused, as another computer\'s refusal reads', async () => {
     const t = setup()
     t.pressHere.mockResolvedValueOnce({ error: 'KEY_NOT_TAKEN' })
-    await expect(t.send({ pane: '%1', to: 'api', keys: ['2', 'Enter'] })).rejects.toMatchObject({ code: 'KEY_NOT_TAKEN', message: 'api\'s terminal did not take the keys' })
+    await expect(t.send({ pane: '%1', to: 'api', keys: ['2', 'Enter'] })).rejects.toMatchObject({ code: 'KEY_NOT_TAKEN', message: 'api\'s terminal did not take the keys.' })
     expect(t.record).not.toHaveBeenCalled()
     expect(t.count.mock.calls).toEqual([['agent_keys_refused_not_taken']])
     // A pane held by another write: nothing pressed, counted as its own reason.
     t.pressHere.mockResolvedValueOnce({ error: 'PANE_BUSY' })
-    await expect(t.send({ pane: '%1', to: 'api', keys: ['Enter'] })).rejects.toMatchObject({ code: 'PANE_BUSY', message: 'api\'s pane is busy: try again' })
+    await expect(t.send({ pane: '%1', to: 'api', keys: ['Enter'] })).rejects.toMatchObject({ code: 'PANE_BUSY', message: 'api\'s pane is busy: try again.' })
     expect(t.count.mock.calls.at(-1)).toEqual(['agent_keys_refused_busy'])
+    // This computer's own daemon without the key door: named as the person knows this computer.
+    t.pressHere.mockResolvedValueOnce({ error: 'TOO_OLD' })
+    await expect(t.send({ pane: '%1', to: 'api', keys: ['Enter'] })).rejects.toMatchObject({ code: 'TOO_OLD', message: 'Update Harness on Mac.' })
+    expect(t.count.mock.calls.at(-1)).toEqual(['agent_keys_refused_too_old'])
   })
 
   it('asks another of the person\'s machines with press', async () => {
@@ -78,18 +96,28 @@ describe('createKeySend', () => {
     await expect(t.send({ pane: '%1', to: 'phone', keys: ['Esc'] })).resolves.toEqual({ id: 'm0000001', state: 'sent' })
     const to = { machineId: 'm2', agentId: 'phone', name: 'phone' }
     // No engine: this computer does not know the teammate's, so its own computer does not check it.
-    expect(t.ask.mock.calls).toEqual([['m2', { action: 'press', id: 'm0000001', from, to, keys: ['Esc'] }, KEYS_TIMES.ask]])
+    expect(t.ask.mock.calls).toEqual([['m2', { action: 'press_account', id: 'm0000001', from, to, keys: ['Esc'] }, KEYS_TIMES.ask]])
     expect(t.pressHere).not.toHaveBeenCalled()
-    expect(t.record.mock.calls).toEqual([[{ id: 'm0000001', tabId: 'app', from, to, keys: ['Esc'], at: T0 }, { state: 'sent' }]])
+    expect(t.record.mock.calls).toEqual([[{ id: 'm0000001', tabId: 'app', from, to, keys: ['Esc'], at: T0, tabs: [] }, { state: 'sent' }]])
     expect(t.count.mock.calls).toEqual([['agent_keys_sent']])
-    expect(t.log.mock.calls).toEqual([[keysLogLine('sent', 'app', ['Esc'], 'ok')]])
+    expect(t.log.mock.calls).toEqual([[keysLogLine('sent', ['Esc'], 'ok')]])
+  })
+
+  it('names the leader by the name map its target was named by', async () => {
+    // One map of names for the command (the plan's Global Constraints): the leader's name is the one it read, not a second map made.
+    const t = setup({ mates: async () => ({ mates: [builder], myName: 'lead-1a2b' }) })
+    await expect(t.send({ pane: '%1', to: 'builder', keys: ['Up'] })).resolves.toMatchObject({ state: 'sent' })
+    expect(t.ask.mock.calls[0]?.[1]).toMatchObject({ from: { ...from, name: 'lead-1a2b' }, to: toBuilder })
   })
 
   it('refuses before anything is sent', async () => {
     const cases: Array<[unknown, Record<string, unknown>, string, string]> = [
-      [['Enter', 'Space'], { code: 'BAD_KEY', message: `Space is not a key harness keys sends: ${LIST}` }, 'agent_keys_refused_bad_key', 'BAD_KEY'],
-      [['1', '2'], { code: 'ONE_DIGIT', message: 'one digit per command' }, 'agent_keys_refused_digits', 'ONE_DIGIT'],
-      [Array(17).fill('Down'), { code: 'TOO_MANY_KEYS', message: 'at most 16 keys' }, 'agent_keys_refused_too_many', 'TOO_MANY_KEYS'],
+      [['Enter', 'Space'], { code: 'BAD_KEY', message: `Space is not a key harness keys sends: ${LIST}.` }, 'agent_keys_refused_bad_key', 'BAD_KEY'],
+      // Said back without what could redraw the agent's terminal.
+      [['\u001b[2JSpace'], { code: 'BAD_KEY', message: `[2JSpace is not a key harness keys sends: ${LIST}.` }, 'agent_keys_refused_bad_key', 'BAD_KEY'],
+      [['\u0007'], { code: 'BAD_KEY', message: `That is not a key harness keys sends: ${LIST}.` }, 'agent_keys_refused_bad_key', 'BAD_KEY'],
+      [['1', '2'], { code: 'ONE_DIGIT', message: 'One digit per command.' }, 'agent_keys_refused_digits', 'ONE_DIGIT'],
+      [Array(17).fill('Down'), { code: 'TOO_MANY_KEYS', message: 'At most 16 keys.' }, 'agent_keys_refused_too_many', 'TOO_MANY_KEYS'],
       [[], { code: 'USAGE' }, 'agent_keys_refused_usage', 'USAGE'],
     ]
     for (const [keys, refusal, metric, code] of cases) {
@@ -97,7 +125,7 @@ describe('createKeySend', () => {
       await expect(t.send({ pane: '%1', to: 'api', keys })).rejects.toMatchObject(refusal)
       expect(t.count.mock.calls).toEqual([[metric]])
       // No key is logged for a command whose keys are not all listed: what was typed may be anything.
-      expect(t.log.mock.calls).toEqual([[keysLogLine('sent', '-', [], code)]])
+      expect(t.log.mock.calls).toEqual([[keysLogLine('sent', [], code)]])
       for (const spy of [t.refresh, t.pressHere, t.ask, t.record, t.take]) expect(spy).not.toHaveBeenCalled()
     }
     const t = setup()
@@ -113,7 +141,7 @@ describe('createKeySend', () => {
       message: 'This pane is not a harness Harness knows. Run harness keys from an agent\'s pane.' })
     await expect(t.send({ to: 'api', keys: ['Enter'] })).rejects.toMatchObject({ code: 'NOT_A_HARNESS' })
     expect(t.count.mock.calls).toEqual([['agent_keys_refused_other'], ['agent_keys_refused_other']])
-    expect(t.log.mock.calls[0]).toEqual([keysLogLine('sent', '-', ['Enter'], 'NOT_A_HARNESS')])
+    expect(t.log.mock.calls[0]).toEqual([keysLogLine('sent', ['Enter'], 'NOT_A_HARNESS')])
     expect(t.refresh).not.toHaveBeenCalled()
   })
 
@@ -129,7 +157,7 @@ describe('createKeySend', () => {
     for (const [to, slow, sent] of [['api', spare, true], ['phone', spare, true], ['api', spare + 1, false], ['phone', spare + 1, false]] as const) {
       let clock = T0
       // The tabs and the names read slowly: the backend, or a teammate's computer asked for its names.
-      const t = setup({ now: () => clock, mates: async () => { clock += slow; return [api, phone] } })
+      const t = setup({ now: () => clock, mates: async () => { clock += slow; return named(api, phone) } })
       const sending = t.send({ pane: '%1', to, keys: ['Enter'] })
       if (sent) {
         await expect(sending).resolves.toMatchObject({ state: 'sent' })
@@ -148,63 +176,156 @@ describe('createKeySend', () => {
     expect(t.count.mock.calls).toEqual([['agent_keys_refused_other']])
   })
 
-  it('refuses a teammate not the person\'s own', async () => {
-    for (const [way, refusal] of [
-      ['shared', { code: 'NOT_YOURS', message: 'api is on a computer shared with you, not yours' }],
-      ['foreign', { code: 'FOREIGN_TAB', message: 'api is on another account\'s computer, not yours' }],
-    ] as const) {
+  it('names the target over the whole account', async () => {
+    const logTabs = vi.fn((_me: Member, mate: Member) => (mate.agentId === builder.member.agentId ? across : { tabId: 'app', tabs: [] }))
+    const t = setup({ mates: async () => named(api, phone, builder), logTabs })
+    // Its bare name while no other harness has it, and its full name in any case.
+    for (const to of ['builder', 'BUILDER-9F3C']) await expect(t.send({ pane: '%1', to, keys: ['Esc'] })).resolves.toMatchObject({ state: 'sent' })
+    expect(t.ask.mock.calls).toEqual([
+      ['m2', { action: 'press_account', id: 'm0000001', from, to: toBuilder, keys: ['Esc'], engine: 'claude' }, KEYS_TIMES.ask],
+      ['m2', { action: 'press_account', id: 'm0000002', from, to: toBuilder, keys: ['Esc'], engine: 'claude' }, KEYS_TIMES.ask],
+    ])
+    expect(logTabs.mock.calls).toEqual([[lead, builder.member], [lead, builder.member]])
+    expect(t.pressHere).not.toHaveBeenCalled()
+    expect(t.count.mock.calls).toEqual([['agent_keys_sent'], ['agent_keys_sent_across_tabs'], ['agent_keys_sent'], ['agent_keys_sent_across_tabs']])
+  })
+
+  it('counts a command into a harness that shares no tab with its leader as across tabs, once', async () => {
+    // On another computer: the leader's tab marked to the target's.
+    const there = setup({ mates: async () => named(builder), logTabs: () => across })
+    await expect(there.send({ pane: '%1', to: 'builder', keys: ['Up'] })).resolves.toMatchObject({ state: 'sent' })
+    expect(there.count.mock.calls).toEqual([['agent_keys_sent'], ['agent_keys_sent_across_tabs']])
+    // On this computer: the target's tab is marked from the leader's too.
+    const here = setup({ logTabs: () => ({ tabId: 'app', tabs: [{ tabId: 'app', other: { way: 'to', tabIds: ['web'] } }, { tabId: 'web', other: { way: 'from', tabIds: ['app'] } }] }) })
+    await expect(here.send({ pane: '%1', to: 'api', keys: ['Up'] })).resolves.toMatchObject({ state: 'sent' })
+    expect(here.count.mock.calls).toEqual([['agent_keys_sent'], ['agent_keys_sent_across_tabs']])
+    // In a tab both are in, the leader's other tab marked: sent alone.
+    const shared = setup({ logTabs: () => ({ tabId: 'app', tabs: [{ tabId: 'app' }, { tabId: 'ops', other: { way: 'to', tabIds: ['app'] } }] }) })
+    await expect(shared.send({ pane: '%1', to: 'api', keys: ['Up'] })).resolves.toMatchObject({ state: 'sent' })
+    expect(shared.count.mock.calls).toEqual([['agent_keys_sent']])
+    // Refused, its refusal alone.
+    const refused = setup({ mates: async () => named(builder), logTabs: () => across,
+      ask: vi.fn(() => Promise.reject(new RefusedError('LEADS_TAB', 'builder leads a tab: ask the person.'))) })
+    await expect(refused.send({ pane: '%1', to: 'builder', keys: ['Up'] })).rejects.toMatchObject({ code: 'LEADS_TAB' })
+    expect(refused.count.mock.calls).toEqual([['agent_keys_refused_leads_tab']])
+  })
+
+  it('records the command under the leader\'s tabs', async () => {
+    const t = setup({ mates: async () => named(builder), logTabs: () => across })
+    await expect(t.send({ pane: '%1', to: 'builder-9f3c', keys: ['Up'] })).resolves.toEqual({ id: 'm0000001', state: 'sent' })
+    expect(t.record.mock.calls).toEqual([[{ id: 'm0000001', tabId: 'app', from, to: toBuilder, keys: ['Up'], at: T0, tabs: across.tabs }, { state: 'sent' }]])
+    expect(t.log.mock.calls).toEqual([[keysLogLine('sent', ['Up'], 'ok')]])
+    // A command the target's computer refused is recorded under the same tabs, with its line.
+    const refused = setup({ mates: async () => named(builder), logTabs: () => across,
+      ask: vi.fn(() => Promise.reject(new RefusedError('LEADS_TAB', 'builder leads a tab: ask the person.'))) })
+    await expect(refused.send({ pane: '%1', to: 'builder', keys: ['Up'] })).rejects.toMatchObject({ code: 'LEADS_TAB' })
+    expect(refused.record.mock.calls).toEqual([[{ id: 'm0000001', tabId: 'app', from, to: toBuilder, keys: ['Up'], at: T0, tabs: across.tabs },
+      { error: 'LEADS_TAB' }, 'builder-9f3c leads a tab: ask the person.']])
+  })
+
+  it('refuses another account\'s harness and one on a computer shared with this one', async () => {
+    for (const way of ['shared', 'foreign'] as const) {
       const t = setup({ way: () => way })
-      await expect(t.send({ pane: '%1', to: 'api', keys: ['Enter'] })).rejects.toMatchObject(refusal)
+      await expect(t.send({ pane: '%1', to: 'api', keys: ['Enter'] })).rejects.toMatchObject({ code: 'OTHER_ACCOUNT', message: 'api is another account\'s.' })
       expect(t.count.mock.calls).toEqual([['agent_keys_refused_not_yours']])
-      for (const spy of [t.pressHere, t.ask, t.record, t.take]) expect(spy).not.toHaveBeenCalled()
+      expect(t.log.mock.calls).toEqual([[keysLogLine('sent', ['Enter'], 'OTHER_ACCOUNT')]])
+      for (const spy of [t.pressHere, t.ask, t.record, t.take, t.scope]) expect(spy).not.toHaveBeenCalled()
     }
   })
 
   it('in the person\'s own tab shared with another account, presses the person\'s own teammate', async () => {
-    const bob: Mate = { member: { machineId: 'mB', agentId: 'bob', accountId: 'u-bob' }, name: 'bob', engine: 'claude', known: true }
-    const web: Mate = { member: { machineId: 'm1', agentId: 'web' }, name: 'web', engine: 'codex', known: true }
-    const shared: DirectoryTab = { ...app, sharedTabId: 's-app', panes: [lead, api.member, bob.member] }
-    // `web` is listed with the leader only in a tab another account owns: no tab of this account's lists both.
-    const t = setup({ mates: async () => [api, bob, web], tabOf: (_me, mate) => (mate.agentId === 'web' ? null : shared) })
+    const bob: Mate = { member: { machineId: 'mB', agentId: 'b0b0aaaa', accountId: 'u-bob' }, name: 'bob/bob-b0b0', bare: 'bob', engine: 'claude', known: true }
+    const t = setup({ mates: async () => named(api, bob) })
     await expect(t.send({ pane: '%1', to: 'api', keys: ['Enter'] })).resolves.toEqual({ id: 'm0000001', state: 'sent' })
     expect(t.pressHere).toHaveBeenCalledTimes(1)
     // Another account's harness in the person's own tab: its computer is that account's.
-    await expect(t.send({ pane: '%1', to: 'bob', keys: ['Enter'] })).rejects.toMatchObject({ code: 'FOREIGN_TAB', message: 'bob is on another account\'s computer, not yours' })
-    // The person's own harness, listed with the leader only in another account's tab.
-    await expect(t.send({ pane: '%1', to: 'web', keys: ['Enter'] })).rejects.toMatchObject({ code: 'THEIR_TAB', message: 'web is in another account\'s tab, not yours' })
+    await expect(t.send({ pane: '%1', to: 'bob', keys: ['Enter'] })).rejects.toMatchObject({ code: 'OTHER_ACCOUNT', message: 'bob/bob-b0b0 is another account\'s.' })
     expect(t.pressHere).toHaveBeenCalledTimes(1)
     expect(t.ask).not.toHaveBeenCalled()
-    expect(t.count.mock.calls).toEqual([['agent_keys_sent'], ['agent_keys_refused_not_yours'], ['agent_keys_refused_not_yours']])
+    expect(t.count.mock.calls).toEqual([['agent_keys_sent'], ['agent_keys_refused_not_yours']])
+  })
+
+  it('refuses an own harness only in another account\'s tab', async () => {
+    // `web` is listed with the leader only in a tab another account owns: its leader is that account's to name.
+    const web: Mate = { member: { machineId: 'm1', agentId: '0e0e1111' }, name: 'web-0e0e', bare: 'web', engine: 'codex', known: true }
+    const t = setup({ mates: async () => named(api, web), logTabs: (_me, mate) => (mate.agentId === web.member.agentId ? 'THEIR_TAB' : { tabId: 'app', tabs: [] }) })
+    await expect(t.send({ pane: '%1', to: 'web', keys: ['Enter'] })).rejects.toMatchObject({ code: 'THEIR_TAB', message: 'web-0e0e is in another account\'s tab, not yours.' })
+    for (const spy of [t.pressHere, t.ask, t.record, t.take]) expect(spy).not.toHaveBeenCalled()
+    expect(t.count.mock.calls).toEqual([['agent_keys_refused_not_yours']])
+    expect(t.log.mock.calls).toEqual([[keysLogLine('sent', ['Enter'], 'THEIR_TAB')]])
+  })
+
+  it('refuses a leader in none of the account\'s tabs as no leader, whatever its teammate', async () => {
+    // The leader is only in another account's tab: it leads none of the account's, so nothing is the teammate's fault.
+    const t = setup({ logTabs: () => 'NOT_LEADER' })
+    await expect(t.send({ pane: '%1', to: 'phone', keys: ['Enter'] })).rejects.toMatchObject({ code: 'NOT_LEADER', message: 'Only a harness that leads a tab presses keys.' })
+    for (const spy of [t.pressHere, t.ask, t.record, t.take, t.scope]) expect(spy).not.toHaveBeenCalled()
+    expect(t.count.mock.calls).toEqual([['agent_keys_refused_not_leader']])
+    expect(t.log.mock.calls).toEqual([[keysLogLine('sent', ['Enter'], 'NOT_LEADER')]])
+  })
+
+  it('refuses keys to a computer whose Harness is older, in a tab too', async () => {
+    // `phone` shares the leader's tab: an older computer would judge keys by its tab rule alone, a leader and C-c included.
+    const t = setup({ computer: (machineId) => (machineId === 'm2' ? 'laptop' : 'Mac') })
+    t.scope.mockReturnValue('old')
+    await expect(t.send({ pane: '%1', to: 'phone', keys: ['Esc'] })).rejects.toMatchObject({ code: 'TOO_OLD', message: 'Update Harness on laptop.' })
+    expect(t.scope.mock.calls).toEqual([['m2']])
+    for (const spy of [t.pressHere, t.ask, t.record, t.take]) expect(spy).not.toHaveBeenCalled()
+    expect(t.count.mock.calls).toEqual([['agent_keys_refused_too_old']])
+    expect(t.log.mock.calls).toEqual([[keysLogLine('sent', ['Esc'], 'TOO_OLD')]])
+    // A harness here is judged by this computer, which knows the rules: no `who` answer is read for it.
+    await expect(t.send({ pane: '%1', to: 'api', keys: ['Esc'] })).resolves.toMatchObject({ state: 'sent' })
+    expect(t.scope).toHaveBeenCalledTimes(1)
+    expect(t.pressHere).toHaveBeenCalledTimes(1)
+  })
+
+  it('refuses as offline a computer that answered no who', async () => {
+    const t = setup()
+    t.scope.mockReturnValue('unknown')
+    await expect(t.send({ pane: '%1', to: 'phone', keys: ['Esc'] })).rejects.toMatchObject({ code: 'OFFLINE', message: 'phone\'s computer is offline.' })
+    expect(t.scope.mock.calls).toEqual([['m2']])
+    for (const spy of [t.pressHere, t.ask, t.record, t.take]) expect(spy).not.toHaveBeenCalled()
+    expect(t.count.mock.calls).toEqual([['agent_keys_refused_offline']])
   })
 
   it('Agent Messages turned off while the names were learned leaves no tab, said as off', async () => {
     let on = true
-    const t = setup({ on: () => on, mates: async () => { on = false; return [api] }, tabOf: () => null })
+    // Off, the account has no tabs: the sender is in none of them.
+    const t = setup({ on: () => on, mates: async () => { on = false; return named(api) }, logTabs: () => 'NOT_LEADER' })
     await expect(t.send({ pane: '%1', to: 'api', keys: ['Enter'] })).rejects.toMatchObject({ code: 'MESSAGES_OFF', message: 'Agent Messages are off.' })
     expect(t.count.mock.calls).toEqual([['agent_keys_refused_off']])
   })
 
-  it('names a teammate not in the tab with the spec\'s words', async () => {
+  it('refuses a name no harness has', async () => {
     const t = setup()
-    await expect(t.send({ pane: '%1', to: 'zed', keys: ['Enter'] })).rejects.toMatchObject({ code: 'NOT_IN_TAB', message: 'zed is not in this tab' })
+    await expect(t.send({ pane: '%1', to: 'nobody', keys: ['Enter'] })).rejects.toMatchObject({ code: 'UNKNOWN_RECIPIENT',
+      message: 'No harness named "nobody" in your account. harness send lists them.' })
+    for (const spy of [t.pressHere, t.ask, t.record, t.take]) expect(spy).not.toHaveBeenCalled()
     expect(t.count.mock.calls).toEqual([['agent_keys_refused_not_in_tab']])
-    expect(t.log.mock.calls).toEqual([[keysLogLine('sent', '-', ['Enter'], 'NOT_IN_TAB')]])
+    expect(t.log.mock.calls).toEqual([[keysLogLine('sent', ['Enter'], 'UNKNOWN_RECIPIENT')]])
+    // Said back without what could redraw the agent's terminal.
+    await expect(t.send({ pane: '%1', to: '\u001b[2Jnobody', keys: ['Enter'] })).rejects.toMatchObject({ code: 'UNKNOWN_RECIPIENT',
+      message: 'No harness named "[2Jnobody" in your account. harness send lists them.' })
   })
 
-  it('a name two teammates could be is refused with send\'s words', async () => {
-    const apx: Mate = { member: { machineId: 'm1', agentId: 'apx' }, name: 'apx', engine: 'claude', known: true }
-    const t = setup({ mates: async () => [api, apx] })
-    await expect(t.send({ pane: '%1', to: 'ap', keys: ['Enter'] })).rejects.toMatchObject({ code: 'AMBIGUOUS_RECIPIENT',
-      message: '"ap" could be api or apx. Use more of the name.' })
-    expect(t.pressHere).not.toHaveBeenCalled()
-    expect(t.count.mock.calls).toEqual([['agent_keys_refused_other']])
+  it('refuses a name two harnesses could be, naming at most six', async () => {
+    const apis = Array.from({ length: 8 }, (_, i): Mate => ({ member: { machineId: 'm2', agentId: `a${i}000000` }, name: `api-a${i}00`, bare: 'api', engine: 'claude', known: true }))
+    for (const [mates, message] of [
+      [apis.slice(0, 2), '"api" could be api-a000 or api-a100.'],
+      [apis, '"api" could be api-a000, api-a100, api-a200, api-a300, api-a400, api-a500 or 2 more.'],
+    ] as const) {
+      const t = setup({ mates: async () => named(...mates) })
+      await expect(t.send({ pane: '%1', to: 'api', keys: ['Enter'] })).rejects.toMatchObject({ code: 'AMBIGUOUS_RECIPIENT', message })
+      for (const spy of [t.pressHere, t.ask, t.record, t.take]) expect(spy).not.toHaveBeenCalled()
+      expect(t.count.mock.calls).toEqual([['agent_keys_refused_other']])
+    }
   })
 
   it('60 keys a minute', async () => {
     const t = setup()
     const sixteen = Array(16).fill('Down')
     for (let i = 0; i < 3; i++) await expect(t.send({ pane: '%1', to: 'api', keys: sixteen })).resolves.toMatchObject({ state: 'sent' })
-    await expect(t.send({ pane: '%1', to: 'api', keys: sixteen })).rejects.toMatchObject({ code: 'RATE_LIMITED', message: '60 keys a minute: try again in 60 s' })
+    await expect(t.send({ pane: '%1', to: 'api', keys: sixteen })).rejects.toMatchObject({ code: 'RATE_LIMITED', message: '60 keys a minute: try again in 60 s.' })
     expect(t.pressHere).toHaveBeenCalledTimes(3)
     expect(t.take).toHaveBeenCalledTimes(3)
     expect(t.count.mock.calls.at(-1)).toEqual(['agent_keys_refused_rate'])
@@ -212,20 +333,40 @@ describe('createKeySend', () => {
     await expect(t.send({ pane: '%1', to: 'api', keys: sixteen })).resolves.toMatchObject({ state: 'sent' })
   })
 
+  it('a sender that leads no tab fills this computer\'s log no faster than a leader presses keys', async () => {
+    const t = setup({ leads: () => false })
+    const enter = () => t.send({ pane: '%1', to: 'api', keys: ['Enter'] }).catch((error: unknown) => error)
+    for (let i = 0; i < 100; i++) await enter()
+    expect(t.record).toHaveBeenCalledTimes(60)
+    expect(t.record.mock.calls.every(([, result]) => (result as { error?: string }).error === 'NOT_LEADER')).toBe(true)
+    // Past its 60 a minute, refused as over the rate, kept nowhere; nothing of a leader's rate was taken.
+    expect(await enter()).toMatchObject({ code: 'RATE_LIMITED', message: '60 keys a minute: try again in 60 s.' })
+    expect(t.count.mock.calls.at(-1)).toEqual(['agent_keys_refused_rate'])
+    expect(t.take).not.toHaveBeenCalled()
+    expect(t.ask).not.toHaveBeenCalled()
+    t.tick(60_000)
+    expect(await enter()).toMatchObject({ code: 'NOT_LEADER' })
+    expect(t.record).toHaveBeenCalledTimes(61)
+  })
+
   it('says what another machine said, in this computer\'s words', async () => {
     const cases: Array<[() => Promise<Record<string, unknown>>, KeysCode, string, string]> = [
-      [() => Promise.reject(new RefusedError('NOT_LEADER', 'not the tab\'s leader')), 'NOT_LEADER', 'not the tab\'s leader', 'not_leader'],
+      [() => Promise.reject(new RefusedError('NOT_LEADER', 'not the tab\'s leader')), 'NOT_LEADER', 'Only a harness that leads a tab presses keys.', 'not_leader'],
+      [() => Promise.reject(new RefusedError('LEADS_TAB', 'pixel leads a tab: ask the person.')), 'LEADS_TAB', 'phone leads a tab: ask the person.', 'leads_tab'],
       // That machine names the teammate by its own name for it; this one says it by the name the leader typed.
-      [() => Promise.reject(new RefusedError('CHANGED', 'pixel changed, ask again')), 'CHANGED', 'phone changed, ask again', 'changed'],
-      [() => Promise.reject(new RefusedError('KEY_NOT_TAKEN', 'pixel\'s terminal did not take Esc')), 'KEY_NOT_TAKEN', 'phone\'s terminal did not take the keys', 'not_taken'],
-      [() => Promise.reject(new RefusedError('UNKNOWN_ACTION', 'Unknown Agent Messages request.')), 'TOO_OLD', 'phone\'s Harness is too old for keys', 'too_old'],
-      [() => Promise.reject(new RefusedError('UNSUPPORTED', 'UNSUPPORTED')), 'TOO_OLD', 'phone\'s Harness is too old for keys', 'too_old'],
+      [() => Promise.reject(new RefusedError('CHANGED', 'pixel changed, ask again.')), 'CHANGED', 'phone changed, ask again.', 'changed'],
+      [() => Promise.reject(new RefusedError('KEY_NOT_TAKEN', 'pixel\'s terminal did not take Esc')), 'KEY_NOT_TAKEN', 'phone\'s terminal did not take the keys.', 'not_taken'],
+      // A computer that gave the account mark, then answered as one without `press`: named as the person knows it.
+      [() => Promise.reject(new RefusedError('UNKNOWN_ACTION', 'Unknown Agent Messages request.')), 'TOO_OLD', 'Update Harness on Phone.', 'too_old'],
+      [() => Promise.reject(new RefusedError('UNSUPPORTED', 'UNSUPPORTED')), 'TOO_OLD', 'Update Harness on Phone.', 'too_old'],
+      // One from before the account's rules judges by its tab rule alone: a teammate outside the leader's tab is refused.
+      [() => Promise.reject(new RefusedError('NOT_IN_TAB', 'pixel is not in this tab')), 'TOO_OLD', 'Update Harness on Phone.', 'too_old'],
       // Only a request that never left this computer proves no key was pressed.
-      [() => Promise.reject(new NotSentError('NO_PEER_LINK', 'That machine is not paired with this one.')), 'OFFLINE', 'phone\'s computer is offline', 'offline'],
-      [() => Promise.reject(new NotSentError('MACHINE_UNAVAILABLE', 'That machine is unavailable.')), 'OFFLINE', 'phone\'s computer is offline', 'offline'],
-      [() => Promise.reject(new NotSentError('NOT_PAIRED', 'That machine is unavailable.')), 'OFFLINE', 'phone\'s computer is offline', 'offline'],
-      [() => Promise.reject(new NotSentError('DAEMON_UNREACHABLE', 'Harness is not running.')), 'OFFLINE', 'phone\'s computer is offline', 'offline'],
-      [() => Promise.reject(new NotSentError('DISCONNECTED', 'The daemon connection closed.')), 'OFFLINE', 'phone\'s computer is offline', 'offline'],
+      [() => Promise.reject(new NotSentError('NO_PEER_LINK', 'That machine is not paired with this one.')), 'OFFLINE', 'phone\'s computer is offline.', 'offline'],
+      [() => Promise.reject(new NotSentError('MACHINE_UNAVAILABLE', 'That machine is unavailable.')), 'OFFLINE', 'phone\'s computer is offline.', 'offline'],
+      [() => Promise.reject(new NotSentError('NOT_PAIRED', 'That machine is unavailable.')), 'OFFLINE', 'phone\'s computer is offline.', 'offline'],
+      [() => Promise.reject(new NotSentError('DAEMON_UNREACHABLE', 'Harness is not running.')), 'OFFLINE', 'phone\'s computer is offline.', 'offline'],
+      [() => Promise.reject(new NotSentError('DISCONNECTED', 'The daemon connection closed.')), 'OFFLINE', 'phone\'s computer is offline.', 'offline'],
       // The line closed after the request left, or the other computer failed on its own: the keys may be in.
       [() => Promise.reject(new MessageError('DISCONNECTED', 'The daemon connection closed.')), 'UNCONFIRMED', UNCONFIRMED_TEXT, 'unconfirmed'],
       [() => Promise.reject(new MessageError('DAEMON_UNREACHABLE', 'Harness is not running.')), 'UNCONFIRMED', UNCONFIRMED_TEXT, 'unconfirmed'],
@@ -240,14 +381,14 @@ describe('createKeySend', () => {
       const t = setup({ ask: vi.fn(answer) })
       await expect(t.send({ pane: '%1', to: 'phone', keys: ['Esc'] })).rejects.toMatchObject({ code, message: text })
       const to = { machineId: 'm2', agentId: 'phone', name: 'phone' }
-      expect(t.record.mock.calls).toEqual([[{ id: 'm0000001', tabId: 'app', from, to, keys: ['Esc'], at: T0 }, { error: code }, text]])
+      expect(t.record.mock.calls).toEqual([[{ id: 'm0000001', tabId: 'app', from, to, keys: ['Esc'], at: T0, tabs: [] }, { error: code }, text]])
       expect(t.count.mock.calls).toEqual([[`agent_keys_refused_${reason}`]])
-      expect(t.log.mock.calls).toEqual([[keysLogLine('sent', 'app', ['Esc'], code)]])
+      expect(t.log.mock.calls).toEqual([[keysLogLine('sent', ['Esc'], code)]])
     }
   })
 
   it('forgets the teammate\'s engine once its computer said it changed', async () => {
-    const t = setup({ ask: vi.fn(() => Promise.reject(new RefusedError('CHANGED', 'pixel changed, ask again'))) })
+    const t = setup({ ask: vi.fn(() => Promise.reject(new RefusedError('CHANGED', 'pixel changed, ask again.'))) })
     await expect(t.send({ pane: '%1', to: 'phone', keys: ['Esc'] })).rejects.toMatchObject({ code: 'CHANGED' })
     expect(t.forget.mock.calls).toEqual([[phone.member]])
     const other = setup({ ask: vi.fn(() => Promise.reject(new RefusedError('NOT_LEADER', 'not the tab\'s leader'))) })
@@ -260,7 +401,7 @@ describe('createKeySend', () => {
     const t = setup({ mates: () => Promise.reject(fault) })
     await expect(t.send({ pane: '%1', to: 'api', keys: ['Enter'] })).rejects.toBe(fault)
     expect(t.count.mock.calls).toEqual([['agent_keys_refused_other']])
-    expect(t.log.mock.calls).toEqual([[keysLogLine('sent', '-', ['Enter'], 'MESSAGES_UNAVAILABLE')]])
+    expect(t.log.mock.calls).toEqual([[keysLogLine('sent', ['Enter'], 'MESSAGES_UNAVAILABLE')]])
   })
 
   it('logs one line per command, with no name or id', async () => {
@@ -269,7 +410,7 @@ describe('createKeySend', () => {
     await t.send({ pane: '%1', to: 'phone', keys: ['Esc'] }).catch(() => {})
     await t.send({ pane: '%1', to: 'zed', keys: ['Up'] }).catch(() => {})
     expect(t.log).toHaveBeenCalledTimes(3)
-    for (const [line] of t.log.mock.calls) expect(line).not.toMatch(/lead|api|phone|zed|m1|m2|m000/)
+    for (const [line] of t.log.mock.calls) expect(line).not.toMatch(/lead|api|phone|zed|m1|m2|m000|Mac|Phone/)
   })
 })
 
@@ -277,9 +418,9 @@ describe('metricOf', () => {
   it('every code counts a measure the contract names', () => {
     const reasons: Record<KeysCode, string> = {
       USAGE: 'usage', BAD_KEY: 'bad_key', ONE_DIGIT: 'digits', TOO_MANY_KEYS: 'too_many', RATE_LIMITED: 'rate',
-      NOT_LEADER: 'not_leader', NOT_IN_TAB: 'not_in_tab', NOT_YOURS: 'not_yours', FOREIGN_TAB: 'not_yours', THEIR_TAB: 'not_yours',
-      TOO_OLD: 'too_old', CHANGED: 'changed', OFFLINE: 'offline', UNCONFIRMED: 'unconfirmed', NOT_RUNNING: 'not_running', KEY_NOT_TAKEN: 'not_taken',
-      PANE_BUSY: 'busy', TEAMMATE_OFF: 'off', DIRECTORY_UNAVAILABLE: 'other',
+      NOT_LEADER: 'not_leader', LEADS_TAB: 'leads_tab', UNKNOWN_RECIPIENT: 'not_in_tab', OTHER_ACCOUNT: 'not_yours',
+      THEIR_TAB: 'not_yours', NOT_YOURS: 'not_yours', TOO_OLD: 'too_old', CHANGED: 'changed', OFFLINE: 'offline',
+      UNCONFIRMED: 'unconfirmed', NOT_RUNNING: 'not_running', KEY_NOT_TAKEN: 'not_taken', PANE_BUSY: 'busy', TEAMMATE_OFF: 'off', DIRECTORY_UNAVAILABLE: 'other',
     }
     const all = { ...reasons, NOT_A_HARNESS: 'other', MESSAGES_OFF: 'off', AMBIGUOUS_RECIPIENT: 'other', MESSAGES_UNAVAILABLE: 'other' }
     for (const [code, reason] of Object.entries(all)) {
@@ -287,6 +428,9 @@ describe('metricOf', () => {
       expect(PRODUCT_USAGE_AGENT_KEYS_METRICS, code).toContain(metricOf(code))
     }
     expect(metricOf('sent')).toBe('agent_keys_sent')
+    expect(metricOf('LEADS_TAB')).toBe('agent_keys_refused_leads_tab')
+    expect(metricOf('OTHER_ACCOUNT')).toBe('agent_keys_refused_not_yours')
+    expect(metricOf('UNKNOWN_RECIPIENT')).toBe('agent_keys_refused_not_in_tab')
     // A name on the object's prototype is no code.
     expect(metricOf('toString')).toBe('agent_keys_refused_other')
   })

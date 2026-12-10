@@ -20,9 +20,11 @@ AgentMessage _message(
   Map<String, (String, String?)> states = const {},
   List<String> keys = const [],
   AgentMessageFile? file,
+  String tabId = 'tab',
+  AgentMessageOtherTabs? otherTabs,
 }) => AgentMessage(
   id: id,
-  tabId: 'tab',
+  tabId: tabId,
   from: AgentMessageParty(machineId: 'studio', agentId: from, name: from),
   to: [
     for (final r in to)
@@ -42,6 +44,7 @@ AgentMessage _message(
   ],
   keys: keys,
   file: file,
+  otherTabs: otherTabs,
 );
 
 void main() {
@@ -52,6 +55,7 @@ void main() {
       read: () async => {'tabs': const []},
       request: (_, _) async => {},
       nameOf: (_, agentId) => agentId,
+      tabNames: () => const {'t-app': 'app', 't-web': 'web'},
     );
   });
   tearDown(() => controller.dispose());
@@ -60,6 +64,8 @@ void main() {
     WidgetTester tester,
     Future<AgentMessageLog> Function() load, {
     Brightness brightness = Brightness.dark,
+    String tabId = 'tab',
+    String tabName = 'app',
   }) async {
     final opened = <AgentMessageParty>[];
     tester.view.physicalSize = const Size(1200, 900);
@@ -75,8 +81,8 @@ void main() {
               context,
               builder: (context) => AgentMessagesView(
                 controller: controller,
-                tabId: 'tab',
-                tabName: 'app',
+                tabId: tabId,
+                tabName: tabName,
                 load: load,
                 onClose: () => Navigator.pop(context),
                 onOpen: (recipient) {
@@ -344,6 +350,110 @@ void main() {
     expect(size, isNotNull, reason: 'the size is drawn');
     // Within a pixel: glyph boxes land on fractional offsets.
     expect(size!.right, lessThanOrEqualTo(line.right + 1));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a message from another tab says which beside its route; a '
+      'click on it opens its recipient', (tester) async {
+    final opened = await open(
+      tester,
+      () async => (
+        reached: true,
+        complete: true,
+        messages: [
+          _message('m0000001', today, tabId: 't-web'),
+          _message(
+            'm0000002',
+            today,
+            tabId: 't-web',
+            to: ['builder'],
+            otherTabs: (to: false, tabIds: ['t-app']),
+          ),
+        ],
+      ),
+      tabId: 't-web',
+      tabName: 'web',
+    );
+    expect(find.text('web · Agent Messages'), findsOneWidget);
+    // The mark follows the route in its line, in the metadata style.
+    final route = find.text('lead → builder · from app');
+    expect(route, findsOneWidget);
+    expect(find.text('lead → api'), findsOneWidget);
+    expect(
+      find.textContaining('from '),
+      findsOneWidget,
+      reason: 'only the row between tabs',
+    );
+    final text = tester.widget<Text>(route);
+    expect(text.maxLines, 1);
+    expect(text.overflow, TextOverflow.ellipsis);
+    final line = text.textSpan! as TextSpan;
+    final mark = line.children!.single as TextSpan;
+    expect(mark.text, ' · from app');
+    expect(mark.style, isNot(line.style));
+    expect(
+      find.byTooltip('lead → builder · from app'),
+      findsOneWidget,
+      reason: 'whole on hover',
+    );
+    expect(
+      find.bySemanticsLabel(
+        '14:02, lead → builder, from app, Review of 3f2a9c1, queued',
+      ),
+      findsOneWidget,
+    );
+
+    await tester.tap(route);
+    await tester.pumpAndSettle();
+    expect(opened.map((r) => r.agentId), ['builder']);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a route and its tab mark that fit the line are not cut', (
+    tester,
+  ) async {
+    await open(
+      tester,
+      () async => (
+        reached: true,
+        complete: true,
+        messages: [
+          _message(
+            'm0000001',
+            today,
+            tabId: 't-web',
+            from: 'pm',
+            otherTabs: (to: false, tabIds: ['t-app']),
+          ),
+        ],
+      ),
+      tabId: 't-web',
+      tabName: 'web',
+    );
+    final route = find.textContaining('pm → api', findRichText: true).first;
+    final paragraphs = {
+      for (final part in [
+        route,
+        find.textContaining('from app', findRichText: true).first,
+      ])
+        tester.renderObject<RenderParagraph>(part),
+    };
+    final line = paragraphs
+        .map((p) => p.getMaxIntrinsicWidth(double.infinity))
+        .fold<double>(0, (sum, width) => sum + width);
+    final room = tester
+        .getSize(
+          find.ancestor(of: route, matching: find.byType(Expanded)).first,
+        )
+        .width;
+    expect(line, lessThan(room), reason: 'route and mark fit the line');
+    for (final paragraph in paragraphs) {
+      expect(
+        paragraph.didExceedMaxLines,
+        isFalse,
+        reason: '"${paragraph.text.toPlainText()}" is whole',
+      );
+    }
     expect(tester.takeException(), isNull);
   });
 

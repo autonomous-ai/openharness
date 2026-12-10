@@ -183,6 +183,8 @@ export class SharedTabs {
   /** The desk tab each of this account's shares is shared from, as the shares list it: on every computer of the account,
    *  not only the one that shares it, whose harnesses in that tab are teammates of the members' too (`deskTab`). */
   private readonly desks = new Map<string, string>()
+  /** The tabs of other accounts this account is in, as the last read of the shares listed them (`memberTabs`). */
+  private members: ReadonlySet<string> | null = null
   private readonly noticed: NoticeStore
   /** The machines `checkOwn` looked at, for the version of each tab it last looked at: a roster is checked once. */
   private readonly checked = new Map<string, { version: number; machines: Set<string> }>()
@@ -280,10 +282,13 @@ export class SharedTabs {
     return dataOf(await this.deps.backend(method, path, body))
   }
   /** The shares as the backend lists them; null when they cannot be read now. A backend without the route says so
-   *  (SHARED_TABS_UNSUPPORTED) rather than "cannot be read now", which no wait would change. */
+   *  (SHARED_TABS_UNSUPPORTED) rather than "cannot be read now", which no wait would change. The list never answers 404
+   *  itself, so any 404 is a backend without it, whatever code its body names: one that names NOT_FOUND (a proxy's, the
+   *  end-to-end tests' backend) kept the account unknown for good, and Agent Messages never crossed a tab (tester,
+   *  2026-12-11). */
   private async shares(): Promise<ShareView[] | null> {
     const reply = await this.deps.backend('GET', '/api/agent-messages/shares')
-    if (missing(reply)) throw unsupported()
+    if (reply.status === 404) throw unsupported()
     const list = reply.status === 200 && reply.body.success === true ? record(reply.body.data)?.shares : null
     return Array.isArray(list) ? list.flatMap((s) => { const view = shareOf(s); return view ? [view] : [] }) : null
   }
@@ -523,7 +528,8 @@ export class SharedTabs {
       // A backend from before shared tabs has nothing to read; the tabs held here still open their relays, which a
       // backend that has them again then carries.
       const shares = await this.shares().catch((error: unknown) => {
-        if (error instanceof MessageError && error.code === 'SHARED_TABS_UNSUPPORTED') return null
+        // Nor is this account in any tab of another account's there.
+        if (error instanceof MessageError && error.code === 'SHARED_TABS_UNSUPPORTED') { this.members ??= new Set(); return null }
         throw error
       })
       await this.reread(shares)
@@ -553,8 +559,16 @@ export class SharedTabs {
     return this.owned.get(sharedTabId)?.tabId ?? this.desks.get(sharedTabId) ?? null
   }
 
+  /** The tabs of other accounts this account is in, as the last read of the shares listed them, whether or not a roster
+   *  of each is held here (its owner's key pinned and trusted): the directory marks the desk tab its Desktop shows each
+   *  in as that tab's (sharedDirectory.ts `theirs`). Null before the shares were read, when no tab can be told apart. */
+  memberTabs(): ReadonlySet<string> | null {
+    return this.members
+  }
+
   private async reread(shares: ShareView[] | null): Promise<void> {
     if (!shares) return
+    this.members = new Set(shares.filter((share) => !share.owner).map((share) => share.sharedTabId))
     const me = await this.self()
     for (const share of shares) {
       // A share of this account under an id the backend did not derive from the account and the tab: signing for it

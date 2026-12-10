@@ -215,7 +215,7 @@ describe('handing what Hachi started to the person, however Hachi closes', () =>
     startedByHachi('far', 'machine-2')
     const t = setup([], {})
     t.stopped('hachi')
-    await vi.waitFor(() => expect(t.log).toHaveBeenCalledWith(expect.stringMatching(/^\[hachi\] could not hand far to the person on its machine yet: .*Asked again at the next look\.$/)))
+    await vi.waitFor(() => expect(t.log).toHaveBeenCalledWith(expect.stringMatching(/^\[hachi\] could not hand a harness to the person on its machine yet: .*Asked again at the next look\.$/)))
     t.cleanup.port.stop()
   })
 
@@ -244,7 +244,7 @@ describe('handing what Hachi started to the person, however Hachi closes', () =>
     expect(ledger.parentOf({ machineId: 'machine-1', agentId: 'api' })).toBeNull()
     // The other machine was asleep: still Hachi's there and here, asked again at the next look.
     expect(ledger.childrenOf({ machineId: 'machine-1', agentId: 'hachi' }).map((r) => r.child.agentId)).toEqual(['far'])
-    expect(t.log).toHaveBeenCalledWith('[hachi] could not hand far to the person on its machine yet: Error. Asked again at the next look.')
+    expect(t.log).toHaveBeenCalledWith('[hachi] could not hand a harness to the person on its machine yet: Error. Asked again at the next look.')
     reachable = true
     t.advance(LOOK_EVERY_MS)
     await t.cleanup.look()

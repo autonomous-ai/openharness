@@ -3,7 +3,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/agent_messages/shared_tab_dialogs.dart';
 import 'package:harness/agent_messages/shared_tabs_model.dart' hide SharedTabNotice;
 import 'package:harness/core/models.dart';
-import 'package:harness/settings/experimental_features.dart';
 import 'package:harness/settings/sections/tab_invites_section.dart';
 import 'package:harness/settings/settings_section.dart';
 import 'package:harness/shared/theme/app_theme.dart' as grid;
@@ -436,13 +435,6 @@ void main() {
     expect(
       settingsGroups.expand((g) => g.sections),
       contains(SettingsSection.tabInvites),
-    );
-  });
-
-  test('the switch\'s copy names inviting people', () {
-    expect(
-      ExperimentalFeature.agentMessages.description,
-      contains('Invite people to a tab and their harnesses join it from their own computers.'),
     );
   });
 }

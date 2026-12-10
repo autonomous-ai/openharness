@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { chunkCount, chunkLength, fileSizeText, LEADER_ROLE, note, parseMessage, rendered, RULES, WORKER_ROLE, type Teammate } from './model.js'
+import { accountList, chunkCount, chunkLength, fileSizeText, header, LEADER_ROLE, LIST_MAX, moreLine, note, parseMessage, rendered, RULES, WORKER_ROLE, type Teammate } from './model.js'
 
 /* The note an agent reads (docs/design/2026-10-10-agent-messages.md, "The agent's side"), and the section a tab shared
  * with other accounts adds (docs/superpowers/specs/2026-10-15-agent-messages-across-accounts-design.md, "The tab's note"). */
@@ -7,8 +7,8 @@ import { chunkCount, chunkLength, fileSizeText, LEADER_ROLE, note, parseMessage,
 const APP = [{ name: 'app', named: true }]
 const SHARE = 'abcdef0123456789abcdef01'
 
-/** The note of a tab no other account shares and no harness leads, as it read before shared tabs. */
-const UNSHARED = '[Harness] Agent Messages are on in tab "app". Teammates:\n  api    Claude Code · studio · shop\n  phone  Codex · laptop\n'
+/** The note of a tab no other account shares and no harness leads. */
+const UNSHARED = '[Harness] Agent Messages are on in your account. Teammates in tab "app":\n  api    Claude Code · studio · shop\n  phone  Codex · laptop\n'
   + 'Message them: harness send <name> "…" (`harness send` alone lists them and your unread messages), rather\n'
   + 'than your own agent messaging (such as SendMessage): only harness send reaches every teammate.\n'
   + 'Work on your own task and message a teammate only when they need it: you are blocked on something they\n'
@@ -34,7 +34,7 @@ const mates: Teammate[] = [
 ]
 
 describe('the note', () => {
-  it('of a tab no other account shares and no harness leads is unchanged, byte for byte, and shows no branch or account', () => {
+  it('of a tab no other account shares and no harness leads is its tabmates and the rules, and shows no branch or account', () => {
     expect(note(APP, [{ name: 'api', engine: 'claude', machine: 'studio', where: 'shop' }, { name: 'phone', engine: 'codex', machine: 'laptop' }])).toBe(UNSHARED)
     // A branch or an account a teammate carries is the shared tab's: an unshared note never shows them.
     expect(note(APP, [{ name: 'api', engine: 'claude', machine: 'studio', where: 'shop', branch: 'feat', account: 'Bob' },
@@ -44,7 +44,7 @@ describe('the note', () => {
   it('of a shared tab lists each teammate\'s account, machine, project and branch, then the rules, the safety lines and the GitHub conventions', () => {
     const text = note(APP, mates, { sharedTabId: SHARE, youLead: false })
     expect(text).toBe([
-      '[Harness] Agent Messages are on in tab "app". Teammates:',
+      '[Harness] Agent Messages are on in your account. Teammates in tab "app":',
       '  bob/api  Claude Code · Bob\'s account · bob-laptop · shop (api-v2)',
       '  phone    Codex · laptop · app (main)',
       RULES, SAFETY, github(SHARE)].join('\n'))
@@ -108,6 +108,103 @@ describe('the note', () => {
       { name: 'c', engine: 'claude', machine: 'm' },
     ], { sharedTabId: SHARE, youLead: false })
     expect(text).toContain('\n  a  Claude Code · B]0;ob\'s account · m · (x[2Jy)\n  b  Claude Code · m · shop\n  c  Claude Code · m\n')
+  })
+})
+
+/* The note and `harness send`'s list across the account (docs/plans/2026-12-10-account-agent-messages-design.md,
+ * section 8): today's flat list for a harness in one tab, its tabmates grouped by tab for one in several, then how many
+ * more are in other tabs. */
+describe('the note across the account', () => {
+  const API: Teammate = { name: 'api-1a2b', engine: 'claude', machine: 'studio', where: 'shop' }
+  const DB: Teammate = { name: 'db-77aa', engine: 'codex', machine: 'laptop' }
+  const TWO = [{ name: 'app', named: true }, { name: 'web', named: true }]
+
+  it('the note of a harness in one tab is today\'s flat list', () => {
+    expect(note(APP, [{ ...API, tab: 0 }, { ...DB, tab: 0 }])).toBe(['[Harness] Agent Messages are on in your account. Teammates in tab "app":',
+      '  api-1a2b  Claude Code · studio · shop', '  db-77aa   Codex · laptop', RULES].join('\n'))
+  })
+
+  it('the note of a harness in two tabs groups its tabmates by tab, each once', () => {
+    // api-1a2b is in both tabs: the service gives it once, under the first (`tab`).
+    expect(note(TWO, [{ ...API, tab: 0 }, { ...DB, tab: 1 }])).toBe(['[Harness] Agent Messages are on in your account. Teammates in tabs "app", "web":',
+      '  "app":', '    api-1a2b  Claude Code · studio · shop', '  "web":', '    db-77aa   Codex · laptop', RULES].join('\n'))
+  })
+
+  it('a tab with no tabmate row has no heading', () => {
+    const three = [...TWO, { name: 'New Tab', named: false }]
+    expect(note(three, [{ ...API, tab: 0 }, { ...DB, tab: 2 }]).split('\n').slice(0, 5)).toEqual([
+      '[Harness] Agent Messages are on in your account. Teammates in tabs "app", "web" and this one:',
+      '  "app":', '    api-1a2b  Claude Code · studio · shop', '  a tab with no name:', '    db-77aa   Codex · laptop'])
+  })
+
+  it('tabs with no name are one heading, and counted where the note names its tabs', () => {
+    const NONE = { name: 'New Tab', named: false }
+    expect(note([...TWO, NONE, NONE], [{ ...API, tab: 0 }, { ...DB, tab: 2 }, { ...API, name: 'web-c0c0', tab: 3 }]).split('\n').slice(0, 6)).toEqual([
+      '[Harness] Agent Messages are on in your account. Teammates in tabs "app", "web" and 2 with no name:',
+      '  "app":', '    api-1a2b  Claude Code · studio · shop', '  tabs with no name:', '    db-77aa   Codex · laptop', '    web-c0c0  Claude Code · studio · shop'])
+    // Only in tabs with no name: one flat list.
+    expect(note([NONE, NONE], [{ ...API, tab: 0 }, { ...DB, tab: 1 }]).split('\n').slice(0, 3)).toEqual([
+      '[Harness] Agent Messages are on in your account. Teammates in 2 tabs with no name:', '  api-1a2b  Claude Code · studio · shop', '  db-77aa   Codex · laptop'])
+  })
+
+  it('a harness only in other accounts\' tabs is told Agent Messages are on in its tabs, not its account', () => {
+    expect(note(APP, [API], { youLead: false, outside: true }).split('\n').slice(0, 2)).toEqual([
+      '[Harness] Agent Messages are on in tab "app". Teammates:', '  api-1a2b  Claude Code · studio · shop'])
+  })
+
+  it('the note says how many more are in other tabs, and nothing when none', () => {
+    expect(moreLine(3)).toBe('3 more in other tabs: `harness send` lists them.')
+    expect(note(APP, [API], { youLead: false }, 3)).toBe(['[Harness] Agent Messages are on in your account. Teammates in tab "app":',
+      '  api-1a2b  Claude Code · studio · shop', '3 more in other tabs: `harness send` lists them.', RULES].join('\n'))
+    expect(note(APP, [API], { youLead: false }, 0)).toBe(note(APP, [API]))
+    expect(note(APP, [API])).not.toContain('more in other tabs')
+  })
+
+  it('the list names at most 200, then how many more and the directory\'s size', () => {
+    expect(LIST_MAX).toBe(200)
+    expect(accountList([{ tab: '"app"', mine: true, names: ['api-1a2b', 'db-77aa'] }, { tab: 'a tab with no name', mine: false, names: ['web-c0c0'] }],
+      { panes: 4, tabs: 2 })).toBe(['Every harness of your account, by tab (yours first):', '  "app" (yours): api-1a2b, db-77aa',
+      '  a tab with no name: web-c0c0'].join('\n'))
+    const names = (prefix: string, n: number) => Array.from({ length: n }, (_, i) => `${prefix}-${i}`)
+    const list = accountList([{ tab: '"app"', mine: true, names: names('a', 120) }, { tab: '"web"', mine: false, names: names('w', 80) },
+      { tab: '"ops"', mine: false, names: names('o', 1) }], { panes: 201, tabs: 3 }).split('\n')
+    expect(list).toEqual(['Every harness of your account, by tab (yours first):', `  "app" (yours): ${names('a', 120).join(', ')}`,
+      `  "web": ${names('w', 80).join(', ')}`, '…and 1 more (201 panes in 3 tabs).'])
+    // Cut inside a tab, and the counts as a person reads them.
+    expect(accountList([{ tab: '"app"', mine: true, names: names('a', 1203) }], { panes: 1203, tabs: 24 }).split('\n').slice(1))
+      .toEqual([`  "app" (yours): ${names('a', 200).join(', ')}`, '…and 1,003 more (1,203 panes in 24 tabs).'])
+  })
+})
+
+/* The line above a message (docs/plans/2026-12-10-account-agent-messages-design.md, section 3): a message from another
+ * tab of the account names the tab it came from. */
+describe('the header', () => {
+  const message = parseMessage({ id: 'm1234567', tabId: 'app', text: 'hi', at: 1,
+    from: { machineId: 'm1', agentId: 'lead', name: 'lead-1a2b', engine: 'codex', machine: 'studio' }, to: [{ machineId: 'm2', agentId: 'b', name: 'builder-9f3c' }] })!
+  const app = { name: 'app', named: true }
+
+  it('names no tab for a recipient in the message\'s tab', () => {
+    expect(header(message)).toBe('[m1234567 from lead-1a2b · Codex · studio]')
+    expect(rendered(message)).toBe('[m1234567 from lead-1a2b · Codex · studio]\nhi')
+  })
+
+  it('names the tab it came from, before FYI', () => {
+    expect(header(message, undefined, app)).toBe('[m1234567 from lead-1a2b · Codex · studio · from tab "app"]')
+    expect(header({ ...message, fyi: true }, undefined, app)).toBe('[m1234567 from lead-1a2b · Codex · studio · from tab "app" · FYI]')
+    expect(rendered(message, undefined, undefined, app)).toBe('[m1234567 from lead-1a2b · Codex · studio · from tab "app"]\nhi')
+    // A tab's name is shown without what could redraw the recipient's terminal.
+    expect(header(message, undefined, { name: 'a\u001b[2Jpp‮', named: true })).toBe('[m1234567 from lead-1a2b · Codex · studio · from tab "a[2Jpp"]')
+  })
+
+  it('shows no line or paragraph separator another computer wrote, which breaks its line as a newline does', () => {
+    const from = { ...message.from, name: 'lead\u2028-1a2b', machine: 'stu\u2029dio' }
+    expect(header({ ...message, from }, undefined, { name: 'a\u2028pp', named: true })).toBe('[m1234567 from lead-1a2b · Codex · studio · from tab "app"]')
+  })
+
+  it('names a tab the person did not name as another tab', () => {
+    expect(header(message, undefined, { name: 'New Tab', named: false })).toBe('[m1234567 from lead-1a2b · Codex · studio · from another tab]')
+    // Nothing left of a name once cleaned: no name to show either.
+    expect(header(message, undefined, { name: '‮', named: true })).toBe('[m1234567 from lead-1a2b · Codex · studio · from another tab]')
   })
 })
 

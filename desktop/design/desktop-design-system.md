@@ -771,8 +771,8 @@ button's 28-point square target, centred on the tab's body with one equal gap
 above, below and to the body's straight right side (3 points in the 40-point
 row; 11 from the outer tab bounds). × is the tab's only control: Agent
 Messages' 💬 that sat left of it was removed, since it was easy to hit by mistake
-and turned the tab off (owner, 2026-10-12); the account's Settings ▸ Experimental
-holds that switch now, off by default. At rest the name and status have the whole tab; on hover a name that would run
+and turned the tab off (owner, 2026-10-12); the account's switch is
+Settings ▸ Experimental ▸ Agent Messages, off by default. At rest the name and status have the whole tab; on hover a name that would run
 into × moves left only as far as it needs, then truncates, so hover never
 crowds the name or status. Holding Command shows the original small shortcut
 label in each tab's status slot. Release or window deactivation restores the
@@ -870,7 +870,11 @@ no chip. ⌘C and the platform's copy keys work as before.
 newest last: the time (`14:02` today, `Oct 9 14:02` before) in an 88-point
 column of tabular figures; then `<sender> → <recipients>` in the control's
 medium type with the state at the row's end in metadata type; then the text's
-first line in muted 13-point body. A message with a file shows `<name> · <size>`
+first line in muted 13-point body. A message between tabs follows the route with
+` · from <tab>` or ` · to <tab>` in metadata type (`pm → builder · from app`),
+the other end's tabs by the tab strip's names, `another tab` for one the window
+has no tab for. Route and mark are one line that each takes as it needs, cut
+with `…` only when both do not fit, the whole line on hover. A message with a file shows `<name> · <size>`
 (`build.zip · 18.4 MB`) on a line of its own after its first line, in metadata
 type; a long name is cut, never the size. The file line opens nothing of its
 own: a click on it opens the recipient, as anywhere on the row. The state is

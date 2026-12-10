@@ -441,12 +441,12 @@ describe('harness show', () => {
     const h = harness(d)
     started(h.ledger, 'lead', 'asker')
     expect(await showCommand(['asker'], h.deps)).toBe(EXIT.ok)
-    expect(h.out.join('\n').split('\n').at(-1)).toBe("Next: tell the person (it waits on a question or a permission), or answer it with harness keys if you lead its tab.")
+    expect(h.out.join('\n').split('\n').at(-1)).toBe("Next: tell the person (it waits on a question or a permission), or answer it with harness keys if you lead a tab and it leads none.")
     const json = harness(d)
     expect(await showCommand(['asker', '--json'], json.deps)).toBe(EXIT.ok)
     const parsed = JSON.parse(json.out[0])
     expect(parsed.state).toBe('needs-input')
-    expect(parsed.next).toEqual([{ tell: "tell the person (it waits on a question or a permission), or answer it with harness keys if you lead its tab." }])
+    expect(parsed.next).toEqual([{ tell: "tell the person (it waits on a question or a permission), or answer it with harness keys if you lead a tab and it leads none." }])
   })
 
   it('says why a harness never started', async () => {
@@ -544,6 +544,128 @@ describe('harness show', () => {
     const gone = harness(d, { others: { mini } })
     expect(await showCommand(['gpu-job'], gone.deps)).toBe(EXIT.failed)
     expect(gone.err[0]).toBe('gpu-job is no longer on its machine.')
+  })
+})
+
+describe('harness show by an account name (Agent Messages, the spec\'s section 5)', () => {
+  /** This computer `m`, studio, and the account's laptop `m2`, whose `builder` is `builder-buil` to Agent Messages. */
+  const account = (resolved: Handler) => {
+    const d = new FakeDaemon(), laptop = new FakeDaemon('m2')
+    d.frames = [frame('lead', { engine: 'claude' }), frame('api')]
+    d.extra.agent_messages = resolved
+    laptop.frames = [frame('builder', { engine: 'claude' })]
+    return { d, laptop, h: harness(d, { others: { m2: laptop } }) }
+  }
+  const resolves = (payload: Record<string, unknown>) => (payload.action === 'resolve' && payload.name === 'builder-buil'
+    ? { machineId: 'm2', agentId: 'builder', name: 'builder-buil', machine: 'laptop' }
+    : { error: 'UNKNOWN_RECIPIENT', detail: `No harness named "${String(payload.name)}" in your account. harness send lists them.` })
+  const today = 'No harness named "builder-buil" on this machine. `harness ps` lists them. One on another of your machines: add --machine <name> (`harness ps --machine <name>` lists those).'
+
+  it('shows a harness on another computer by its account name', async () => {
+    const { d, laptop, h } = account(resolves)
+    expect(await showCommand(['builder-buil'], h.deps)).toBe(EXIT.ok)
+    expect(h.out[0]).toBe('builder on laptop: idle · Claude Code · started by person')
+    // Asked of this computer's daemon, then read on that computer by its id, as --machine reads it.
+    expect(d.requests.filter((r) => r.type === 'agent_messages').map((r) => r.payload)).toEqual([{ action: 'resolve', name: 'builder-buil' }])
+    expect(laptop.requests.map((r) => r.type)).toEqual(['agents_list', 'agent_close', 'session_get'])
+    expect(laptop.closed).toBe(true)
+    // The next steps name that computer, as for --machine.
+    laptop.screens.set('builder', ['working'])
+    const busy = harness(d, { others: { m2: laptop } })
+    expect(await showCommand(['builder-buil', '--json'], busy.deps)).toBe(EXIT.ok)
+    expect(JSON.parse(busy.out.join('\n'))).toMatchObject({ name: 'builder', id: 'builder', machine: 'laptop', state: 'working',
+      next: [{ run: 'harness wait --machine m2 builder', when: 'until it stops working' }] })
+  })
+
+  it('reads a harness of this computer named by its account name from this computer\'s list', async () => {
+    const { d, laptop, h } = account((payload) => (payload.name === 'api-api' ? { machineId: 'm', agentId: 'api', name: 'api-api', machine: 'studio' } : resolves(payload)))
+    expect(await showCommand(['api-api'], h.deps)).toBe(EXIT.ok)
+    expect(h.out[0]).toBe('api on studio: idle · Codex · started by person')
+    expect(laptop.requests).toEqual([])
+    expect(d.closed).toBe(true)
+  })
+
+  it('names a computer with no name by its whole id in the next steps', async () => {
+    const id = 'f00dcafe-1234-4abc-9def-0123456789ab'
+    const d = new FakeDaemon(), laptop = new FakeDaemon(id)
+    d.frames = [frame('lead', { engine: 'claude' })]
+    d.extra.agent_messages = () => ({ machineId: id, agentId: 'builder', name: 'builder-buil' })
+    laptop.frames = [frame('builder', { engine: 'claude' })]
+    laptop.screens.set('builder', ['working'])
+    const h = harness(d, { others: { [id]: laptop } })
+    expect(await showCommand(['builder-buil', '--json'], h.deps)).toBe(EXIT.ok)
+    expect(JSON.parse(h.out.join('\n'))).toMatchObject({ name: 'builder', machine: 'f00dcafe',
+      next: [{ run: `harness wait --machine ${id} builder`, when: 'until it stops working' }] })
+  })
+
+  it('says a harness that left its computer is gone', async () => {
+    const { laptop, h } = account(resolves)
+    laptop.frames = []
+    expect(await showCommand(['builder-buil'], h.deps)).toBe(EXIT.failed)
+    expect(h.err).toEqual(['builder-buil is no longer on its machine.'])
+    expect(laptop.closed).toBe(true)
+  })
+
+  it('a local name is read as before, never resolved', async () => {
+    const { d, h } = account(resolves)
+    expect(await showCommand(['api'], h.deps)).toBe(EXIT.ok)
+    expect(h.out[0]).toBe('api on studio: idle · Codex · started by person')
+    expect(d.requests.filter((r) => r.type === 'agent_messages')).toEqual([])
+  })
+
+  it('with Agent Messages off, a name not here says what it said before', async () => {
+    // Off; a daemon from before `resolve`; Agent Messages not running there.
+    for (const answer of [() => ({ error: 'MESSAGES_OFF', detail: 'Agent Messages are off.' }), () => ({ error: 'UNKNOWN_ACTION', detail: 'Unknown Agent Messages request.' }),
+      () => ({ error: 'SERVICE_UNAVAILABLE', service: 'messages', retryable: true })]) {
+      const { laptop, h } = account(answer)
+      expect(await showCommand(['builder-buil'], h.deps)).toBe(EXIT.failed)
+      expect(h.err).toEqual([today])
+      expect(laptop.requests).toEqual([])
+    }
+  })
+
+  it('a name the account has no harness by says what it said before, in its own code', async () => {
+    const { laptop, h } = account(resolves)
+    expect(await showCommand(['buildr'], h.deps)).toBe(EXIT.failed)
+    expect(h.err).toEqual([today.replace('builder-buil', 'buildr')])
+    const json = account(resolves)
+    expect(await showCommand(['buildr', '--json'], json.h.deps)).toBe(EXIT.failed)
+    expect(JSON.parse(json.h.out.join('\n'))).toMatchObject({ error: 'UNKNOWN_HARNESS' })
+    expect(laptop.requests).toEqual([])
+  })
+
+  it('no answer from this computer\'s Harness is said as that, never as no harness by the name', async () => {
+    for (const error of [new AgentClientError('TIMEOUT', 'Harness did not answer agent_messages in time. Try again.'),
+      new AgentClientError('DISCONNECTED', 'The connection to Harness closed.')]) {
+      const { laptop, h } = account(() => { throw error })
+      expect(await showCommand(['builder-buil'], h.deps)).toBe(EXIT.failed)
+      expect(h.err).toEqual([error.message])
+      const json = account(() => { throw error })
+      expect(await showCommand(['builder-buil', '--json'], json.h.deps)).toBe(EXIT.failed)
+      expect(JSON.parse(json.h.out.join('\n'))).toMatchObject({ error: error.code })
+      expect(laptop.requests).toEqual([])
+    }
+  })
+
+  it('another account\'s harness is refused with its line', async () => {
+    const { laptop, h } = account(() => ({ error: 'OTHER_ACCOUNT', detail: 'bob/web-b0b0 is another account\'s.' }))
+    expect(await showCommand(['bob/web-b0b0'], h.deps)).toBe(EXIT.failed)
+    expect(h.err).toEqual(['bob/web-b0b0 is another account\'s.'])
+    const json = account(() => ({ error: 'OTHER_ACCOUNT', detail: 'bob/web-b0b0 is another account\'s.' }))
+    expect(await showCommand(['bob/web-b0b0', '--json'], json.h.deps)).toBe(EXIT.failed)
+    expect(JSON.parse(json.h.out.join('\n'))).toEqual({ error: 'OTHER_ACCOUNT', detail: 'bob/web-b0b0 is another account\'s.' })
+    expect(laptop.requests).toEqual([])
+  })
+
+  it('--machine reads as before', async () => {
+    const machines = async () => [{ machineId: 'm', label: 'studio', status: 'online', current: true }, { machineId: 'm2', label: 'laptop', status: 'online', current: false }]
+    const { d, laptop } = account(resolves)
+    const away = harness(d, { machines, others: { m2: laptop } })
+    expect(await showCommand(['--machine', 'laptop', 'builder-buil'], away.deps)).toBe(EXIT.failed)
+    expect(away.err).toEqual(['No harness named "builder-buil" on laptop. `harness ps --machine laptop` lists them.'])
+    expect(await showCommand(['--machine', 'laptop', 'builder'], away.deps)).toBe(EXIT.ok)
+    expect(away.out[0]).toBe('builder on laptop: idle · Claude Code · started by person')
+    expect(d.requests.filter((r) => r.type === 'agent_messages')).toEqual([])
   })
 })
 
@@ -657,10 +779,10 @@ describe('harness wait', () => {
     d.screens.set('busy', ['working'])
     const h = harness(d)
     expect(await waitCommand(['asks'], h.deps)).toBe(EXIT.needsInput)
-    expect(h.out[0]).toBe('asks: needs the person · it waits on a question or a permission; tell the person, or answer it with harness keys if you lead its tab')
+    expect(h.out[0]).toBe('asks: needs the person · it waits on a question or a permission; tell the person, or answer it with harness keys if you lead a tab and it leads none')
     const json = harness(d)
     expect(await waitCommand(['asks', '--json'], json.deps)).toBe(EXIT.needsInput)
-    expect(JSON.parse(json.out[0]).harnesses[0].next).toEqual([{ tell: "tell the person (it waits on a question or a permission), or answer it with harness keys if you lead its tab." }])
+    expect(JSON.parse(json.out[0]).harnesses[0].next).toEqual([{ tell: "tell the person (it waits on a question or a permission), or answer it with harness keys if you lead a tab and it leads none." }])
     const t = harness(d)
     expect(await waitCommand(['busy', '--timeout', '10s'], t.deps)).toBe(EXIT.timeout)
     expect(t.out[0]).toBe('busy: timeout · still working; wait again or read it: harness show busy')
@@ -3049,7 +3171,7 @@ describe('harness reply to a harness in a pane (a program acting for the person)
     expect(h.err.join('\n')).toMatch(/busy is working\. Wait for it to finish \(harness wait busy\)/)
     h = program(d, { record: r.record })
     expect(await replyCommand(['asks', '--', 'x'], h.deps)).toBe(EXIT.failed)
-    expect(h.err.join('\n')).toContain('asks is not idle: it may be waiting on a question or a permission, which the person answers, or in a team tab its leader with harness keys.')
+    expect(h.err.join('\n')).toContain('asks is not idle: it may be waiting on a question or a permission, which the person answers, or, if it leads no tab, a harness that leads one with harness keys.')
     h = program(d, { record: r.record })
     expect(await replyCommand(['done', '--', 'x'], h.deps)).not.toBe(EXIT.ok)
     expect(r.calls).toEqual([])

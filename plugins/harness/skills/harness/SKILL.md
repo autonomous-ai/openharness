@@ -7,8 +7,8 @@ description: Harness runs coding agents (Claude Code, Codex and others) as harne
 
 Harness runs coding agents in sessions of their own, called harnesses, and shows each one to the person in its
 desktop, web and phone apps. With the `harness` command (or Harness's MCP tools) you can start harnesses, read
-them, wait for them and close them, and message your teammates: the harnesses in your tab, while Agent Messages are
-on. Both are experiments of the person's Harness account, in Settings ▸ Experimental, off until the person turns
+them, wait for them and close them, and message the other harnesses of your account that are in a tab, on any of its
+computers, while Agent Messages are on. Both are experiments of the person's Harness account, in Settings ▸ Experimental, off until the person turns
 them on.
 
 ## Is it here?
@@ -57,12 +57,12 @@ the person can watch and step in.
 1. Start with `harness whoami`: who you are, whether you may start harnesses now (and if not, who can change that),
    and how many of yours are open. Then list: `harness ps`. It shows the harnesses here: state, who started each
    (`you` for yours), and what each is about.
-2. You may give work only to a harness **you started**, or to a teammate in your tab while Agent Messages are on
-   (`harness send` alone lists them). Never give work to, or close, a harness you did not start: those are the
+2. You may give work only to a harness **you started**, or to a harness of your account in a tab while Agent Messages
+   are on (`harness send` alone lists them, by tab). Never give work to, or close, a harness you did not start: those are the
    person's. You may `show` and `wait` on them.
 3. Put everything in the task when you start a harness: starting it does not let you message it. A follow-up
-   for the same work goes to it with `harness send` only if it is your teammate in your tab while Agent Messages are
-   on (Settings ▸ Experimental, off by default); otherwise start a new harness with the fuller task. Start a new one
+   for the same work goes to it with `harness send` only if it is in a tab while Agent Messages are on (Settings ▸
+   Experimental, off by default); otherwise start a new harness with the fuller task. Start a new one
    too for unrelated work, for work to run in parallel, or for another agent or machine.
 
 ## The verbs
@@ -73,7 +73,7 @@ harness ps [--all] [--machine <name>]               # the harnesses here, or on 
 harness new [agent] [--machine <name>] [folder | project] --name <name> -- <task>
 harness wait <name>[,<name>…] [--any] [--timeout 30m]
 harness show <name> [--chars N]                     # its state, the last ask and its answer
-harness send <name> "text"                          # a teammate in this tab, while Agent Messages are on
+harness send <name> "text"                          # a harness of your account in a tab, while Agent Messages are on
 harness close <name> [--now]                        # when you are done with one you started
 ```
 
@@ -88,7 +88,7 @@ harness close <name> [--now]                        # when you are done with one
   holds 2,000 characters; for a longer one, write it to a file and name the file in the task.
 - `wait` exits 0 when it is idle (or you closed it), 1 when its launch failed (`show` says why), 3 when it needs
   the person (a question, a permission, or a problem only they can fix: tell the person, or answer it with
-  `harness keys` if you lead its tab), 4 when it stopped, is gone, or its machine refused it, 124 on timeout.
+  `harness keys` if you lead a tab and it leads none), 4 when it stopped, is gone, or its machine refused it, 124 on timeout.
   `--timeout 0` waits as long as it takes.
 - Read the result with `show` instead of asking for a summary.
 - `close` what you started once you have its answer. It keeps the conversation; the person can resume it.
@@ -104,10 +104,10 @@ harness close <name> [--now]                        # when you are done with one
 
 ## Inside a harness, or outside
 
-- **In a harness** (Harness made your terminal pane): `harness send` works only to teammates in your tab, while
-  Agent Messages are on (Settings ▸ Experimental, off by default). A harness you started, or the one that started
-  you, is no exception: outside your tab, or with Agent Messages off, put everything in the task and read the answer
-  with `show`.
+- **In a harness** (Harness made your terminal pane): `harness send` reaches every harness of your account that is
+  in a tab, by its name (`api-1a2b`; the bare name when only one harness has it), while Agent Messages are on
+  (Settings ▸ Experimental, off by default). A harness you started, or the one that started you, is no exception: in
+  no tab, or with Agent Messages off, put everything in the task and read the answer with `show`.
 - **Outside Harness** (Claude Code or Codex in a terminal app, an editor or the person's own tmux): Harness tells
   you by your session. `harness whoami` (and the top of `harness ps`) says "You: <agent>, outside Harness, on
   <machine>.", and `harness ps` marks what this session started as `you`; the limits below apply; and you may close only what this session started. Nothing can

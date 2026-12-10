@@ -116,7 +116,7 @@ describe('Agent Messages, end to end', () => {
     relay.agentMessages = { revision: 1, machines: [{ machineId: ME.machineId, name: 'studio' }],
       tabs: [{ id: 'app', name: 'app', panes: [lead, api].map((agent) => ({ machineId: ME.machineId, agentId: agent.id })) }] }
     const roster = await client.request('agent_messages', { action: 'send', pane: lead.tmuxPane }, 40_000)
-    expect(roster.roster, JSON.stringify(roster)).toContain('Agent Messages are on in tab "app"')
+    expect(roster.roster, JSON.stringify(roster)).toContain('Agent Messages are on in your account. Teammates in tab "app":')
     const apiName = String(roster.roster).split('\n')[1].trim().split(/\s{2,}/)[0]
     const send = (text: string) => client.request('agent_messages', { action: 'send', pane: lead.tmuxPane, to: [apiName], text }, 40_000)
     return { d, relay, client, lead, api, apiName, send }
