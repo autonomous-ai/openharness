@@ -732,10 +732,13 @@ describe('the agent browser on real Podman', () => {
     expect(stop.code, stop.stderr).toBe(0)
     expect(stop.stdout.trim()).toBe(AGENT_STOP_LINE)
     await until('the agent\'s stopped browser\'s container to go', async () => (await container()) === null || null, 60_000, 500)
-    // Its next command starts it: `Browser is starting` (exit 1) until it is ready.
+    // As the person's Stop, the agent's keeps the volume, which holds the login.
+    expect(await exists('volume', name())).toBe(true)
+    // Its next command starts it: a line that ends with the readying words (exit 1) until it is ready. Any other line
+    // is the result, so a failure's own line is what the test shows.
     const on = await until('the agent\'s snapshot to start its browser', async () => {
       const ran = await browser(['snapshot'])
-      return ran.code === 1 ? null : ran
+      return ran.code === 1 && ran.stderr.trimEnd().endsWith('Run this command again.') ? null : ran
     }, START_MS, 1000)
     expect(on.code, on.stderr).toBe(0)
     expect((await row())?.browser).toEqual({ state: 'ready' })
