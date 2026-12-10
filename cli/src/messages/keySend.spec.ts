@@ -95,7 +95,7 @@ describe('createKeySend', () => {
     await expect(t.send({ pane: '%1', to: 'phone', keys: ['Esc'] })).resolves.toEqual({ id: 'm0000001', state: 'sent' })
     const to = { machineId: 'm2', agentId: 'phone', name: 'phone' }
     // No engine: this computer does not know the teammate's, so its own computer does not check it.
-    expect(t.ask.mock.calls).toEqual([['m2', { action: 'press', id: 'm0000001', from, to, keys: ['Esc'] }, KEYS_TIMES.ask]])
+    expect(t.ask.mock.calls).toEqual([['m2', { action: 'press_account', id: 'm0000001', from, to, keys: ['Esc'] }, KEYS_TIMES.ask]])
     expect(t.pressHere).not.toHaveBeenCalled()
     expect(t.record.mock.calls).toEqual([[{ id: 'm0000001', tabId: 'app', from, to, keys: ['Esc'], at: T0, tabs: [] }, { state: 'sent' }]])
     expect(t.count.mock.calls).toEqual([['agent_keys_sent']])
@@ -178,8 +178,8 @@ describe('createKeySend', () => {
     // Its bare name while no other harness has it, and its full name in any case.
     for (const to of ['builder', 'BUILDER-9F3C']) await expect(t.send({ pane: '%1', to, keys: ['Esc'] })).resolves.toMatchObject({ state: 'sent' })
     expect(t.ask.mock.calls).toEqual([
-      ['m2', { action: 'press', id: 'm0000001', from, to: toBuilder, keys: ['Esc'], engine: 'claude' }, KEYS_TIMES.ask],
-      ['m2', { action: 'press', id: 'm0000002', from, to: toBuilder, keys: ['Esc'], engine: 'claude' }, KEYS_TIMES.ask],
+      ['m2', { action: 'press_account', id: 'm0000001', from, to: toBuilder, keys: ['Esc'], engine: 'claude' }, KEYS_TIMES.ask],
+      ['m2', { action: 'press_account', id: 'm0000002', from, to: toBuilder, keys: ['Esc'], engine: 'claude' }, KEYS_TIMES.ask],
     ])
     expect(logTabs.mock.calls).toEqual([[lead, builder.member], [lead, builder.member]])
     expect(t.pressHere).not.toHaveBeenCalled()

@@ -135,14 +135,14 @@ function setup(over: Setup = {}) {
   const pressTimes: Array<number | undefined> = []
   const rpc: Rpc = async (target, payload, timeoutMs) => {
     rpcCalls.push([target.machineId, payload])
-    if (payload.action === 'press') pressTimes.push(timeoutMs)
+    if (payload.action === 'press_account') pressTimes.push(timeoutMs)
     if (over.rpc) return over.rpc(target, payload)
     // An updated computer: its answer carries the account mark.
     if (payload.action === 'who') {
       const ids = payload.agentIds as string[]
       return { agents: M2_AGENTS.filter((s) => ids.includes(s.agentId)).map((s) => ({ agentId: s.agentId, name: s.agentId, engine: s.engine })), accountScope: true }
     }
-    if (payload.action === 'press') return { state: 'sent' }
+    if (payload.action === 'press_account') return { state: 'sent' }
     return {}
   }
   /** This computer's key door (`agent_keys`), as keyPress.ts `localDoor` answers it. */
@@ -225,7 +225,7 @@ describe('harness keys, on the leader\'s computer', () => {
     const reply = await t.ask({ action: 'keys', pane: '%1', to: 'phone', keys: ['Esc'] })
     expect(reply).toEqual({ id: expect.stringMatching(ID), state: 'sent' })
     const to = { ...phone, name: 'phone-phon' }
-    expect(t.rpcCalls.filter(([, p]) => p.action === 'press')).toEqual([['m2', { action: 'press', id: reply.id, from: fromLead, to, keys: ['Esc'], engine: 'claude' }]])
+    expect(t.rpcCalls.filter(([, p]) => p.action === 'press_account')).toEqual([['m2', { action: 'press_account', id: reply.id, from: fromLead, to, keys: ['Esc'], engine: 'claude' }]])
     // Longer than the teammate's computer takes to answer, door included.
     expect(t.pressTimes).toEqual([KEYS_TIMES.ask])
     expect(t.pressKeys).not.toHaveBeenCalled()
@@ -238,13 +238,13 @@ describe('harness keys, on the leader\'s computer', () => {
     // m2's Harness is from before the account's rules: its `who` answer carries no mark, and it would judge keys by its tab
     // rule alone, a leader and C-c included. phone shares the leader's tab; builder is in `web`.
     const t = setup({ tabs: [{ id: 'app', name: 'app', panes: [lead, api, phone], leader: lead }, ACROSS[1]!], rpc: async (_target, payload) => {
-      if (payload.action === 'press') throw new RefusedError('UNKNOWN_ACTION', 'Unknown Agent Messages request.')
+      if (payload.action === 'press_account') throw new RefusedError('UNKNOWN_ACTION', 'Unknown Agent Messages request.')
       return { agents: M2_AGENTS.map((s) => ({ agentId: s.agentId, name: s.agentId, engine: s.engine })) }
     } })
     for (const to of ['phone', 'builder']) {
       expect(await t.ask({ action: 'keys', pane: '%1', to, keys: ['Esc'] })).toEqual({ error: 'TOO_OLD', detail: 'Update Harness on laptop.' })
     }
-    expect(t.rpcCalls.filter(([, p]) => p.action === 'press')).toEqual([])
+    expect(t.rpcCalls.filter(([, p]) => p.action === 'press_account')).toEqual([])
     expect(t.count.mock.calls).toEqual([['agent_keys_refused_too_old'], ['agent_keys_refused_too_old']])
   })
 
@@ -252,7 +252,7 @@ describe('harness keys, on the leader\'s computer', () => {
     let engine = 'claude'
     const t = setup({ rpc: async (_target, payload) => {
       if (payload.action === 'who') return { agents: [{ agentId: 'phone', name: 'phone', engine, project: 'app' }], accountScope: true }
-      if (payload.action === 'press' && payload.engine !== engine) throw new RefusedError('CHANGED', 'phone-phon changed, ask again.')
+      if (payload.action === 'press_account' && payload.engine !== engine) throw new RefusedError('CHANGED', 'phone-phon changed, ask again.')
       return { state: 'sent' }
     } })
     const esc = () => t.ask({ action: 'keys', pane: '%1', to: 'phone', keys: ['Esc'] })
@@ -262,7 +262,7 @@ describe('harness keys, on the leader\'s computer', () => {
     expect(await esc()).toEqual({ error: 'CHANGED', detail: 'phone-phon changed, ask again.' })
     // Asked again at once, inside the minute a name is kept and a computer is asked once: the new engine, and pressed.
     expect(await esc()).toMatchObject({ state: 'sent' })
-    expect(t.rpcCalls.filter(([, p]) => p.action === 'press').map(([, p]) => p.engine)).toEqual(['claude', 'claude', 'codex'])
+    expect(t.rpcCalls.filter(([, p]) => p.action === 'press_account').map(([, p]) => p.engine)).toEqual(['claude', 'claude', 'codex'])
   })
 
   it('names a teammate as harness send does', async () => {
@@ -309,7 +309,7 @@ describe('harness keys, on the leader\'s computer', () => {
     expect(await t.ask({ action: 'keys', pane: '%1', to: 'api', keys: ['Enter'] })).toMatchObject({ state: 'sent' })
     expect(t.pressKeys.mock.calls).toEqual([['api', ['Enter'], by()]])
     expect(await t.ask({ action: 'keys', pane: '%1', to: 'bob', keys: ['Enter'] })).toEqual({ error: 'OTHER_ACCOUNT', detail: 'bob/bob-bob is another account\'s.' })
-    expect(t.rpcCalls.filter(([, p]) => p.action === 'press')).toEqual([])
+    expect(t.rpcCalls.filter(([, p]) => p.action === 'press_account')).toEqual([])
     expect(t.pressKeys).toHaveBeenCalledTimes(1)
     expect(t.count.mock.calls).toEqual([['agent_keys_sent'], ['agent_keys_refused_not_yours']])
     t.service.stop()
@@ -469,7 +469,7 @@ describe('harness keys across the account', () => {
     const reply = await m1.ask({ action: 'keys', pane: '%1', to: 'builder', keys: ['2', 'Enter'] })
     expect(reply).toEqual({ id: expect.stringMatching(ID), state: 'sent' })
     // Named by its one name, and asked of its computer, to which the relay names m1.
-    expect(m1.rpcCalls.filter(([, p]) => p.action === 'press')).toEqual([['m2', { action: 'press', id: reply.id, from: fromLead, to: toBuilder, keys: ['2', 'Enter'], engine: 'claude' }]])
+    expect(m1.rpcCalls.filter(([, p]) => p.action === 'press_account')).toEqual([['m2', { action: 'press_account', id: reply.id, from: fromLead, to: toBuilder, keys: ['2', 'Enter'], engine: 'claude' }]])
     expect(m2.pressKeys.mock.calls).toEqual([['builder', ['2', 'Enter'], by()]])
     expect(m1.count.mock.calls).toEqual([['agent_keys_sent'], ['agent_keys_sent_across_tabs']])
   })
@@ -480,11 +480,50 @@ describe('harness keys across the account', () => {
     expect(await m1.ask({ action: 'keys', pane: '%1', to: 'pm', keys: ['Enter'] })).toEqual({ error: 'LEADS_TAB', detail: line })
     expect(m2.pressKeys).not.toHaveBeenCalled()
     expect(m1.count.mock.calls).toEqual([['agent_keys_refused_leads_tab']])
-    // Kept as refused on both computers, with the line.
-    for (const [t, tabId] of [[m1, 'app'], [m2, 'web']] as const) {
-      expect(await t.history(tabId)).toEqual([expect.objectContaining({ keys: ['Enter'],
-        statuses: [expect.objectContaining({ agentId: 'pm', state: 'failed', code: 'LEADS_TAB', reason: line })] })])
+    // Judged on the leader's computer from its own tabs: pm's computer is never asked, and the leader's log keeps it
+    // as refused, with the line.
+    expect(m1.rpcCalls.filter(([, p]) => p.action === 'press_account')).toEqual([])
+    expect(await m1.history('app')).toEqual([expect.objectContaining({ keys: ['Enter'],
+      statuses: [expect.objectContaining({ agentId: 'pm', state: 'failed', code: 'LEADS_TAB', reason: line })] })])
+    expect(await m2.history('web')).toEqual([])
+  })
+
+  it('the leader\'s computer judges the leader rule itself, before it takes the rate or asks the target\'s computer', async () => {
+    // pm's computer would press whatever it is asked, as one that judges by an older rule does (rolled back since it last
+    // answered who with the account mark).
+    const t = setup({ tabs: [{ id: 'app', name: 'app', panes: [lead, api], leader: lead }, { id: 'web', name: 'web', panes: [builder, pm, phone], leader: pm }] })
+    // lead into pm, which leads `web`: 64 keys of refusals take nothing of lead's 60 a minute.
+    for (let i = 0; i < 4; i++) {
+      expect(await t.ask({ action: 'keys', pane: '%1', to: 'pm', keys: Array(16).fill('Enter') })).toEqual({ error: 'LEADS_TAB', detail: 'pm-pm leads a tab: ask the person.' })
     }
+    // api leads no tab.
+    expect(await t.ask({ action: 'keys', pane: '%2', to: 'builder', keys: ['Enter'] })).toEqual({ error: 'NOT_LEADER', detail: NOT_LEADER })
+    expect(t.rpcCalls.filter(([, p]) => p.action === 'press' || p.action === 'press_account')).toEqual([])
+    expect(await t.ask({ action: 'keys', pane: '%1', to: 'builder', keys: ['Enter'] })).toMatchObject({ state: 'sent' })
+  })
+
+  it('a computer rolled back to a Harness without the account\'s key command is too old: never asked to press by an older rule', async () => {
+    // laptop answered who with the account mark, then went back to a release whose `press` judges by its tab rule alone.
+    const t = setup({ tabs: ACROSS, rpc: async (_target, payload) => {
+      if (payload.action === 'who') return { agents: M2_AGENTS.map((s) => ({ agentId: s.agentId, name: s.agentId, engine: s.engine })), accountScope: true }
+      if (payload.action === 'press') return { state: 'sent' }
+      throw new RefusedError('UNKNOWN_ACTION', 'Unknown Agent Messages request.')
+    } })
+    expect(await t.ask({ action: 'keys', pane: '%1', to: 'builder', keys: ['Enter'] })).toEqual({ error: 'TOO_OLD', detail: 'Update Harness on laptop.' })
+    expect(t.rpcCalls.filter(([, p]) => p.action === 'press')).toEqual([])
+  })
+
+  it('takes the account\'s key command, and an older sender\'s press by the same rules', async () => {
+    const t = setup({ machineId: 'm2', agents: M2_AGENTS, tabs: ACROSS })
+    const command = { id: 'm0000001', from: fromLead, to: toBuilder, keys: ['Enter'], engine: 'claude' }
+    expect(await t.ask({ action: 'press_account', ...command }, STUDIO)).toEqual({ state: 'sent' })
+    expect(t.pressKeys.mock.calls).toEqual([['builder', ['Enter'], by()]])
+    // An older sender's, into another tab's leader: refused as the account's rules refuse it.
+    expect(await t.ask({ action: 'press', ...command, id: 'm0000002', to: { ...pm, name: 'pm-pm' } }, STUDIO))
+      .toEqual({ error: 'LEADS_TAB', detail: 'pm-pm leads a tab: ask the person.' })
+    // Asked from another computer only.
+    expect(await t.ask({ action: 'press_account', ...command, id: 'm0000003' }, OWNER_LOCAL)).toMatchObject({ error: 'REMOTE_ONLY' })
+    expect(t.pressKeys).toHaveBeenCalledTimes(1)
   })
 
   it('a non-leader that claims to lead is refused as not yours', async () => {
