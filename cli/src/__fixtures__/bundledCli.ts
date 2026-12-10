@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build, type Plugin } from 'esbuild'
 import { afterAll, beforeAll } from 'vitest'
+import { bundleRuntime } from '../../scripts/lib/bundleLoads.mjs'
 
 const CLI_ROOT = fileURLToPath(new URL('../..', import.meta.url))
 
@@ -32,10 +33,9 @@ export function useBundledCli(options: { stubs?: Record<string, string> } = {}):
       platform: 'node',
       format: 'esm',
       target: 'node20',
-      external: ['bufferutil', 'utf-8-validate'],
+      ...bundleRuntime,
       // A bundle for tests: its home follows USERPROFILE on Windows (lib/accountHome.ts FOLLOWS_ENV_HOME).
       define: { __ADAPTER_VERSION__: JSON.stringify(version), 'globalThis.__HARNESS_TEST_HOME__': 'true' },
-      banner: { js: 'import { createRequire as ___cr } from "node:module"; const require = ___cr(import.meta.url);' },
       minify: true,
       keepNames: true,
       legalComments: 'eof',
