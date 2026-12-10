@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Publish the Harness Pro or Harness Max firmware OTA. MAINTAINER ONLY (needs gcloud auth + ESP-IDF 5.5.4).
+# Publish the Harness Pro or Harness Max firmware OTA. MAINTAINER ONLY (needs gcloud auth, ESP-IDF 5.5.4 and, to
+# build, a python3 with Pillow 12.1.1).
 #
 #   scripts/upload-firmware.sh [--board pro|max] --check-only BIN   image checks only; exit 0 ok / 1 refused
 #   scripts/upload-firmware.sh [--board pro|max] --dry-run          next version + build + checks; PRINT the gcloud commands
@@ -47,6 +48,32 @@ case "$BOARD" in
     max) OTA_KEY="harness-max"; PROJECT="harness_max"; GCS_DIR="harness/esp32-max/bin" ;;
     *) usage ;;
 esac
+
+# The build's font bake needs Pillow at CI's pin, and the IDF venv has none (#5114): a run that builds picks the first
+# python3, in CMake's own order, that has it, and passes it to idf.py as -DPRO_PYTHON. With none it stops here, before
+# the manifest read and the IDF export, not halfway through the build. A run that builds nothing never asks.
+# UPLOAD_FW_PYTHONS is for test_upload_checks.sh's fakes only.
+PILLOW=12.1.1
+BAKE_PY=""
+if [ "$NO_BUILD" -eq 0 ] && [ -z "$CHECK_ONLY$MERGE_TEST$VERIFY_TEST$VERSION_TEST$PLAN_TEST" ]; then
+    if [ -n "${UPLOAD_FW_PYTHONS:-}" ]; then read -ra CANDIDATES <<<"$UPLOAD_FW_PYTHONS"
+    else CANDIDATES=(/usr/local/bin/python3 /opt/homebrew/bin/python3 /usr/bin/python3 "$(command -v python3 || true)"); fi
+    tried=""; first=""; seen="|"
+    for py in "${CANDIDATES[@]}"; do
+        [ -x "$py" ] || continue
+        case "$seen" in *"|$py|"*) continue ;; esac
+        seen="$seen$py|"
+        have="$("$py" -c 'import PIL; print(PIL.__version__)' 2>/dev/null)" || have=""
+        [ "$have" = "$PILLOW" ] && { BAKE_PY="$py"; break; }
+        tried="${tried:+$tried, }$py: ${have:-none}"
+        first="${first:-$py}"
+    done
+    [ -n "$BAKE_PY" ] || {
+        echo "refused: the font bake needs Pillow $PILLOW (CI's pin); no python3 here has it" \
+             "(tried: ${tried:-no python3 found}). Fix: ${first:-python3} -m pip install --user pillow==$PILLOW" >&2
+        exit 1
+    }
+fi
 
 # MERGE_PY: SRC -> DST with only data[key] set. CHECK_PY: every other key of SRC must be unchanged in DST.
 MERGE_PY='import json,sys
@@ -210,7 +237,7 @@ if [ "$NO_BUILD" -eq 0 ]; then
     [ -f "$IDF_DIR/export.sh" ] && . "$IDF_DIR/export.sh" >/dev/null
     rm -rf "$BUILD_DIR"
     # throwaway sdkconfig: only sdkconfig.defaults applies, never the local project-root sdkconfig
-    idf.py -B "$BUILD_DIR" -DSDKCONFIG="$BUILD_DIR/sdkconfig.release" -DPROJECT_VER="$VER" build
+    idf.py -B "$BUILD_DIR" -DSDKCONFIG="$BUILD_DIR/sdkconfig.release" -DPROJECT_VER="$VER" -DPRO_PYTHON="$BAKE_PY" build
 fi
 BIN="$FW_DIR/$BUILD_DIR/$PROJECT.bin"
 check_image "$BIN" || exit 1
