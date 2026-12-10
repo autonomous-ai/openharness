@@ -19,6 +19,7 @@ void pod_ui_init(pod_ui_t *u)
 
 static const pod_frame_t *top(const pod_ui_t *u);
 static bool toast_fits(const pod_ui_t *u);
+static bool same_screen(const pod_ui_t *u);
 // The Inbox mode (the Needs mode): ph_render draws its screens by the model's mode, so the glue reads the same.
 static bool needs_mode(const pod_ui_t *u) { return u->model.mode == POD_MODE_NEEDS; }
 
@@ -35,6 +36,7 @@ void pod_ui_render(pod_ui_t *u, ht_scene_t *scene, uint32_t now_ms)
         return;
     }
     pod_nav_flip_recaps(&u->nav, &u->model);   // the clock alone can end a stale Working: show the recap it opens on
+    if (!same_screen(u)) u->nav.drag_px = 0;   // a drag holds only its own list: one a feed put under the finger rests on its row
     // The banner shows while its entry is still unread, the time has not run out, the cable is up and nobody is recording.
     const pod_unread_t *ban = NULL;
     if (u->ban_on && (int32_t)(now_ms - u->ban_until) >= 0) u->ban_on = false;
@@ -312,7 +314,7 @@ static bool scrolls(const pod_ui_t *u)
     const pod_frame_t *f = top(u);
     if (!f) return false;
     // Home pages sideways; the Inbox scrolls by rows; on a room or a recap a drag scrolls the host's pane, except one that began on a long
-    // recap's bubble, which scrolls the bubble (recap_drag). The Inbox mode's lists scroll by rows, but not under listening.
+    // recap's bubble, which scrolls the bubble (recap_drag). The Inbox mode's lists follow the finger (list_follow), but not under listening.
     if (f->view == POD_V_TALK_LIST || f->view == POD_V_TABS_LIST || f->view == POD_V_AGENTS_LIST) return !u->nav.listen.on;
     return f->view == POD_V_INBOX || f->view == POD_V_AGENT || f->view == POD_V_RECAP;
 }
@@ -426,6 +428,27 @@ static bool scroll_rows(pod_ui_t *u, int travel_px, uint32_t now_ms)
     if ((row == max && u->scroll_px > 0) || (row == 0 && u->scroll_px < 0)) u->scroll_px = 0;   // pushing past an end
     if (row != before) pod_nav_act(&u->nav, &u->model, POD_A_SCROLL, row - before, now_ms);
     return row != before;
+}
+
+// The Inbox mode's lists follow the finger by the px instead (#5086): a row step every half row, with nothing drawn between, read
+// as lag. The frame's scroll stays the row the list rests on until the lift (list_land); the drag is nav.drag_px off it, cut to the
+// list's ends, so travel past an end is not kept and coming back moves the list at once. True when the list moved.
+static bool list_follow(pod_ui_t *u, int travel_px)
+{
+    const int px = ph_needs_list_drag(&u->nav, &u->model, u->nav.drag_px + travel_px);
+    if (px == u->nav.drag_px) return false;
+    u->nav.drag_px = (int16_t)px;
+    return true;
+}
+// The lift: the list lands on the row nearest where the finger left it; a screen a feed put under the finger rests where it was.
+// True when a list was held off its row.
+static bool list_land(pod_ui_t *u, uint32_t now_ms)
+{
+    if (!u->nav.drag_px) return false;
+    const int row = ph_needs_list_rest(&u->nav, &u->model);
+    u->nav.drag_px = 0;
+    if (same_screen(u)) pod_nav_act(&u->nav, &u->model, POD_A_SCROLL, row - top(u)->scroll, now_ms);
+    return true;
 }
 
 void pod_ui_scroll_sink(pod_ui_t *u, ht_scroll_emit_t emit, void *ctx, bool reversed)
@@ -751,7 +774,8 @@ static pod_out_t touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bo
                 }
                 ht_scroll_move(&u->scroll, x, y, now_ms);
             }
-            if (dy && scroll_rows(u, -dy, now_ms)) { *changed = true; u->rows_moved = true; }
+            if (ph_needs_list_pitch(top(u)->view)) { if (dy && list_follow(u, -dy)) *changed = true; }
+            else if (dy && scroll_rows(u, -dy, now_ms)) { *changed = true; u->rows_moved = true; }
         }
         return none;
     }
@@ -760,6 +784,7 @@ static pod_out_t touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bo
     if (u->down) { u->touched = true; u->last_touch_ms = now_ms; }
     if (was) u->started = true;   // the person is driving: a later model feed never starts over them
     u->down = false;
+    if (list_land(u, now_ms)) *changed = true;
     const bool talk = u->talk_armed && iabs(x - u->start_x) <= POD_TAP_SLOP && iabs(y - u->start_y) <= POD_TAP_SLOP;
     u->talk_armed = false;
     if (u->scroll_begun) {   // the lift carries the rest of the travel and the speed it left at
@@ -921,6 +946,7 @@ pod_out_t pod_ui_touch_cancel(pod_ui_t *u)
     if (u->scroll_begun) { ht_scroll_cancel(&u->scroll); u->scroll_begun = false; }
     u->down = false;
     u->cancelled = true;
+    if (list_land(u, u->model.clock_ms)) u->dirty = true;
     u->hit_valid = false;
     u->ban_touch = u->band_touch = false;
     // A recording a tap started does not depend on this contact: it stays open, and the next tap sends it.

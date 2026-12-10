@@ -34,8 +34,9 @@ enum {
 };
 enum { ST_NONE, ST_NEEDS, ST_WORKING, ST_DONE };   // a second line's status
 
-// A list's window on the glass: its top (the content's top, under the band when it shows) and the content's y on the glass.
-typedef struct { pod_out_frame_t *f; const pod_model_t *m; int off, top, shift, last; uint32_t now; } list_t;
+// A list's window on the glass: its top (the content's top, under the band when it shows) and the content's y on the glass. Its rows
+// rest `pitch` apart, the last at `end` (the shift that meets the content's end with the glass's); `rest` is the frame's row's place.
+typedef struct { pod_out_frame_t *f; const pod_model_t *m; int off, top, shift, last, pitch, rest, end; uint32_t now; } list_t;
 
 // Under the band while it shows (ph_band_count): moved down as the room's name is.
 static int band_off(const pod_nav_t *nav, const pod_model_t *m)
@@ -45,15 +46,19 @@ static int band_off(const pod_nav_t *nav, const pod_model_t *m)
 
 // The window from `top` (+ the band's 20) to the glass's bottom over content `h` px tall: the frame's scroll in rows of `pitch`,
 // clamped to the last that still fills the window, and the content's shift up in px (the last row's lands the end on the bottom).
+// A dragging finger holds the list nav->drag_px off that row, within the same ends.
 static list_t window(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t *m, int top, int h, int pitch, uint32_t now_ms)
 {
-    list_t l = { f, m, band_off(nav, m), 0, 0, 0, now_ms };
+    list_t l = { f, m, band_off(nav, m), 0, 0, 0, pitch, 0, 0, now_ms };
     l.top = top + l.off;
     const int over = h - (POD_W - l.top);
-    l.last = over > 0 ? (over + pitch - 1) / pitch : 0;
+    l.end = over > 0 ? over : 0;
+    l.last = (l.end + pitch - 1) / pitch;
     int row = nav->depth ? nav->stack[nav->depth - 1].scroll : 0;
     row = row < 0 ? 0 : row > l.last ? l.last : row;
-    l.shift = over > 0 && row * pitch > over ? over : row * pitch;
+    l.rest = row * pitch > l.end ? l.end : row * pitch;
+    const int at = l.rest + nav->drag_px;
+    l.shift = at < 0 ? 0 : at > l.end ? l.end : at;
     return l;
 }
 static int at(const list_t *l, int y) { return l->top + y - l->shift; }   // content y -> the glass
@@ -355,14 +360,40 @@ int ph_needs_list_pitch(pod_view_t v)
     return v == POD_V_AGENTS_LIST ? AROW : v == POD_V_TALK_LIST || v == POD_V_TABS_LIST ? ROW : 0;
 }
 
-int ph_needs_list_max(const pod_nav_t *nav, const pod_model_t *m)
+// The top list's window, its rows unplaced (no frame); any other view: none (pitch 0).
+static list_t top_window(const pod_nav_t *nav, const pod_model_t *m)
 {
     const pod_view_t v = nav->depth ? nav->stack[nav->depth - 1].view : POD_V_CALM;
-    if (v == POD_V_TALK_LIST) return talk_window(NULL, nav, m, 0).last;
-    if (v == POD_V_TABS_LIST) return tabs_window(NULL, nav, m, 0).last;
-    if (v != POD_V_AGENTS_LIST) return 0;
-    const pod_agent_t *list[POD_AGENTS_MAX];
-    return agents_window(NULL, nav, m, pod_nav_list(nav, m, list, POD_AGENTS_MAX), 0).last;
+    if (v == POD_V_TALK_LIST) return talk_window(NULL, nav, m, 0);
+    if (v == POD_V_TABS_LIST) return tabs_window(NULL, nav, m, 0);
+    if (v == POD_V_AGENTS_LIST) {
+        const pod_agent_t *list[POD_AGENTS_MAX];
+        return agents_window(NULL, nav, m, pod_nav_list(nav, m, list, POD_AGENTS_MAX), 0);
+    }
+    const list_t none = { 0 };
+    return none;
+}
+
+int ph_needs_list_max(const pod_nav_t *nav, const pod_model_t *m)
+{
+    return top_window(nav, m).last;
+}
+
+int ph_needs_list_drag(const pod_nav_t *nav, const pod_model_t *m, int px)
+{
+    const list_t l = top_window(nav, m);
+    const int at = l.rest + px;
+    return (at < 0 ? 0 : at > l.end ? l.end : at) - l.rest;
+}
+
+int ph_needs_list_rest(const pod_nav_t *nav, const pod_model_t *m)
+{
+    const list_t l = top_window(nav, m);
+    if (l.pitch <= 0) return 0;
+    const int row = l.shift / l.pitch < l.last ? l.shift / l.pitch : l.last;   // its place is at or above the shift, the next's below
+    if (row == l.last) return row;
+    const int above = row * l.pitch, below = (row + 1) * l.pitch < l.end ? (row + 1) * l.pitch : l.end;
+    return 2 * l.shift >= above + below ? row + 1 : row;
 }
 
 uint32_t ph_needs_list_next_ms(const pod_nav_t *nav, const pod_model_t *m, uint32_t now_ms)

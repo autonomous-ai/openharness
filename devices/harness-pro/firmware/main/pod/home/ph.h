@@ -230,9 +230,9 @@ void ph_check(ht_scene_t *, int cx, int cy, int size, unsigned rgb);
 //   at x 48, 35 px tall and 14 px over their card. Row names ph_sb_32 white, second lines ph_rg_24 #8e8e93, counts ph_rg_28 #8e8e93, the ›
 //   in ph_rg_36 #636366 30 px in from the card's right, a grey mic (#636366, 22 x 29) there on agent rows.
 // - A pet is its engine's REST face, still, in a #2c2c2e circle (no pet: its 44 px logo, else ">_").
-// - The list scrolls in its window (the content's top to the glass's bottom) by whole rows (ph_needs_list_pitch): the frame's scroll,
-//   clamped to ph_needs_list_max so the content's end meets the glass's. The last 60 px fade to black. Hits: each row on the glass,
-//   clipped to the window.
+// - The list scrolls in its window (the content's top to the glass's bottom) and rests on whole rows (ph_needs_list_pitch): the frame's
+//   scroll, clamped to ph_needs_list_max so the content's end meets the glass's. A dragging finger holds it nav->drag_px off that row,
+//   within the same ends. The last 60 px fade to black. Hits: each row on the glass, clipped to the window.
 // Talk (POD_V_TALK_LIST): "Talk", then from y 100 "Recents" (only once a recents frame has rows: an old daemon sends none) over its rows
 // 100 tall, newest first: a 64 px pet at x 56, the name at x 142 (cy 32 down the row), and on cy 74 "Needs you" (a 14 px PH_LETTER_BADGE dot,
 // PH_LETTER_BADGE), "Working" (the small equaliser) or nothing for done and idle, then the app named by the apps frame (pod_model_app_name) after
@@ -256,6 +256,10 @@ void ph_needs_agents_list(pod_out_frame_t *, const pod_nav_t *, pod_model_t *, u
 // any other view), and its last row, from the same window the list draws in (the band's 20 px included).
 int ph_needs_list_pitch(pod_view_t);
 int ph_needs_list_max(const pod_nav_t *, const pod_model_t *);
+// A drag on the top list (#5086): `px` off the row it rests on cut to what the list can show (0 for any other view), and the row
+// whose place is nearest where it is drawn now, nav->drag_px included (the last row's place is the end, short of a whole pitch).
+int ph_needs_list_drag(const pod_nav_t *, const pod_model_t *, int px);
+int ph_needs_list_rest(const pod_nav_t *, const pod_model_t *);
 // Ms to the top list's next change: the 66 ms beat (POD_PH_ANIM_MS) while a row it shows works (its equaliser; Tabs' rows have none),
 // else 60000: nothing on it moves by itself, and every change comes by a feed, which redraws.
 uint32_t ph_needs_list_next_ms(const pod_nav_t *, const pod_model_t *, uint32_t now_ms);
