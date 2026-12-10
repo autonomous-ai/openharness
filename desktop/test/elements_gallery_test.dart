@@ -200,6 +200,8 @@ Future<AgentMessagesController> _show(
     read: () async => null,
     request: (_, _) async => const {},
     nameOf: (_, agentId) => agentId,
+    // The tab strip names tab app: the message between tabs comes from it.
+    tabNameOf: (tabId) => tabId == 'app' ? 'app' : null,
     markLife: const Duration(days: 1),
   );
   paneMarks
@@ -757,12 +759,12 @@ class _Gallery extends StatelessWidget {
           ),
           section(
             'agent-messages',
-            'Agent Messages: a message delivered, and one queued with its file',
+            'Agent Messages: a message delivered, one queued with its file, and one from another tab',
             [
               AgentMessagesView(
                 controller: paneMarks,
                 tabId: 'tab',
-                tabName: 'app',
+                tabName: 'web',
                 load: () async =>
                     (reached: true, complete: true, messages: _agentMessages),
                 onClose: () {},
@@ -796,16 +798,26 @@ class _Gallery extends StatelessWidget {
 }
 
 /// lead's review, delivered to api, then its build for web, queued with the
-/// file it carries. Days past, so each row's time reads the same on any day.
+/// file it carries, then lead in tab app asking builder here, marked
+/// `from app`. Days past, so each row's time reads the same on any day.
 final _agentMessages = [
-  for (final (id, to, text, state, file) in [
-    ('m1', 'api', 'Review of 3f2a9c1', 'delivered', null),
+  for (final (id, to, text, state, file, otherTabs) in [
+    ('m1', 'api', 'Review of 3f2a9c1', 'delivered', null, null),
     (
       'm2',
       'web',
       'The build',
       'queued',
       const AgentMessageFile(name: 'build.zip', size: 19293798),
+      null,
+    ),
+    (
+      'm3',
+      'builder',
+      'Ship the login fix',
+      'delivered',
+      null,
+      (to: false, tabIds: const ['app']),
     ),
   ])
     AgentMessage(
@@ -828,6 +840,7 @@ final _agentMessages = [
         ),
       ],
       file: file,
+      otherTabs: otherTabs,
     ),
 ];
 
