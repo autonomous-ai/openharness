@@ -1,12 +1,15 @@
 /**
- * The teammate's computer: a key command from the tab's leader (docs/plans/2026-12-08-leader-sends-keys-design.md, "Who
- * may send", "The leader check, on the receiving computer"). Everything is judged here, on the computer that holds the
- * teammate's pane, from its own Agent Messages directory read fresh: the sender's computer and its word (an account it
- * names, a leader it says it is) decide nothing. Then the keys go through this computer's own local API as its owner's
- * tool (`agent_keys`, core/input.ts), which presses them in the pane under its write lock and the control lease.
+ * The target's computer: a key command from a harness that leads a tab of the account, into one here that leads none
+ * (docs/plans/2026-12-10-account-agent-messages-design.md, section 6; docs/plans/2026-12-08-leader-sends-keys-design.md,
+ * "The leader check, on the receiving computer"). Everything is judged here, on the computer that holds the target's
+ * pane, from its own Agent Messages directory read fresh and the relay's record of the computer that asked: the request's
+ * word (the computer it names, an account, a leader it says it is) decides nothing. Then the keys go through this
+ * computer's own local API as its owner's tool (`agent_keys`, core/input.ts), which presses them in the pane under its
+ * write lock and the control lease.
  */
 import { AgentClientError, type Daemon, openDaemon, type Where } from '../agentClient/daemon.js'
-import type { Directory, DirectoryTab } from './directory.js'
+import { accountScope, accountTabsOf, type Directory, inAccount, leads, type Member } from './directory.js'
+import { type LogTab, logTabsFor } from './logTabs.js'
 import { MessageError } from './model.js'
 import { KEYS_TIMES, keysLogLine, keysRefusal, terminalKey, type KeyPressRequest, type KeyPressResult, type KeysCode,
   type KeysEntry } from './keys.js'
@@ -42,11 +45,7 @@ export interface KeyPressDeps {
   now(): number
 }
 
-const same = (a: { machineId: string; agentId: string }, b: { machineId: string; agentId: string }): boolean =>
-  a.machineId === b.machineId && a.agentId === b.agentId
-/** Listed in a tab as one of the person's own harnesses: a pane with an account is another account's, as a roster gives it. */
-const listsOwn = (tab: DirectoryTab, member: { machineId: string; agentId: string }): boolean =>
-  tab.panes.some((pane) => same(pane, member) && !pane.accountId)
+const same = (a: Member, b: Member): boolean => a.machineId === b.machineId && a.agentId === b.agentId
 
 /**
  * The door's answer (core/input.ts `agent_keys`: `{ ok: true, pressed }`, or `{ ok: false, code, pressed, key?,
@@ -65,15 +64,24 @@ function doorResult(answer: Record<string, unknown>): KeyPressResult {
   }
 }
 
-export function createKeyPress(deps: KeyPressDeps): (request: KeyPressRequest) => Promise<KeyPressResult> {
+/**
+ * `asker` is the relay's record of the computer that asked (`Asker.machine.machineId`; '' when the relay named none),
+ * this computer's own id for a command from a pane here.
+ */
+export function createKeyPress(deps: KeyPressDeps): (request: KeyPressRequest, asker: string) => Promise<KeyPressResult> {
   /** Commands being judged or pressed, by id, with their sender: the same command arriving again meanwhile (a relay ask
    *  retried after a lost answer) waits for the first. Each leaves as it settles; what it became is then the history's
    *  (`recorded`), or for one refused before its tab was known, `refused`'s, the last REFUSALS_KEPT of them. */
   const pressing = new Map<string, { sender: string; result: Promise<KeyPressResult> }>()
   const refused = new Map<string, { sender: string; result: KeyPressResult }>()
   const senderOf = (request: KeyPressRequest): string => `${request.from.machineId}/${request.from.agentId}`
+  /** Logged here for a command from another computer: this computer's own leader's is logged once, where it was sent
+   *  (keySend.ts). */
+  const logged = (asker: string, tabId: string | null, keys: KeyPressRequest['keys'], result: KeyPressResult): void => {
+    if (asker !== deps.self()) deps.log(keysLogLine('pressed', tabId ?? '-', keys, 'state' in result ? 'ok' : result.error))
+  }
 
-  async function press(request: KeyPressRequest): Promise<KeyPressResult> {
+  async function press(request: KeyPressRequest, asker: string): Promise<KeyPressResult> {
     const { id, to, keys } = request
     // The sender's name, engine and machine only: an account it names is its own word, and only the person's own
     // harnesses get this far.
@@ -84,12 +92,12 @@ export function createKeyPress(deps: KeyPressDeps): (request: KeyPressRequest) =
     // the backend can take longer than that.
     const deadlineMs = at + KEYS_TIMES.press
     let tabId: string | null = null
-    // Recorded in the tab's history once its tab is known. Logged here for a command from another computer: this
-    // computer's own leader's is logged once, where it was sent (keySend.ts).
+    let tabs: LogTab[] = []
+    // Recorded in the history once its tab is known.
     const done = (result: KeyPressResult): KeyPressResult => {
-      if (from.machineId !== deps.self()) deps.log(keysLogLine('pressed', tabId ?? '-', keys, 'state' in result ? 'ok' : result.error))
+      logged(asker, tabId, keys, result)
       if (tabId) {
-        const entry: KeysEntry = { id, tabId, from, to, keys, at }
+        const entry: KeysEntry = { id, tabId, from, to, keys, at, ...(tabs.length ? { tabs } : {}) }
         if ('state' in result) deps.record(entry, result)
         else deps.record(entry, result, keysRefusal(result.error, { name: to.name }))
       } else {
@@ -106,12 +114,24 @@ export function createKeyPress(deps: KeyPressDeps): (request: KeyPressRequest) =
     if (!directory) return refuse('DIRECTORY_UNAVAILABLE')
     // After the read: a machine paired a moment ago is in the directory just read, not in the one before.
     if (!deps.ownMachine(from.machineId)) return refuse('NOT_YOURS')
-    // A tab another account owns lists this account's harnesses too, but its leader is that account's to name.
-    const tabs = directory.tabs.filter((tab) => tab.id !== tab.sharedTabId && listsOwn(tab, from) && listsOwn(tab, to))
-    if (!tabs.length) return refuse('NOT_IN_TAB')
-    const led = tabs.find((tab) => tab.leader && same(tab.leader, from))
-    tabId = (led ?? tabs[0]!).id
-    if (!led) return refuse('NOT_LEADER')
+    // Only the account's own tabs, as just read, decide who leads and whose a harness is: another account's tab, or a
+    // pane its roster lists in one of the account's, never makes a leader (the PM's condition, 2026-12-10), and a
+    // harness of the account that is only in another account's tab is not the account's to press keys in.
+    const scope = accountScope(directory, (machineId) => deps.ownMachine(machineId))
+    const tabsOf = (member: Member): string[] => accountTabsOf(scope, member).map((tab) => tab.id)
+    const fromTabs = accountTabsOf(scope, from), toTabs = tabsOf(to)
+    // The command's tab (the plan's call 4): one both are in, else the first the sender leads, else the sender's first.
+    // A sender in no tab of the account leaves it unknown: refused, and kept out of every tab's history.
+    const primary = fromTabs.find((tab) => toTabs.includes(tab.id))
+      ?? fromTabs.find((tab) => !!tab.leader && same(tab.leader, from)) ?? fromTabs[0]
+    if (primary) {
+      tabId = primary.id
+      tabs = logTabsFor({ from, to: [to], here: (member) => member.machineId === deps.self(), primary: primary.id, tabsOf })
+    }
+    if (!leads(scope, from)) return refuse('NOT_LEADER')
+    // A stuck leader goes to the person: no leader presses keys in another, the PM, which leads its own tab, included.
+    if (leads(scope, to)) return refuse('LEADS_TAB')
+    if (!inAccount(scope, to)) return refuse('OTHER_ACCOUNT')
     const harness = deps.live(to.agentId)
     if (!harness) return refuse('NOT_RUNNING')
     // The same harness is the same agent id running the same engine: a "Change agent" to another engine is another
@@ -129,14 +149,22 @@ export function createKeyPress(deps: KeyPressDeps): (request: KeyPressRequest) =
     return done(doorResult(answer))
   }
 
-  return (request) => {
+  return (request, asker) => {
+    // The sending computer is the relay's record, never the request's word. One that names another is refused before
+    // anything is answered of a command under its id, which would tell it what became of the real sender's, and keeps
+    // nothing, so the real sender's command under that id is judged as if it had never come.
+    if (!asker || asker !== request.from.machineId) {
+      const result: KeyPressResult = { error: 'NOT_YOURS' }
+      logged(asker, null, request.keys, result)
+      return Promise.resolve(result)
+    }
     const known = deps.recorded(request.id)
     if (known) return Promise.resolve(known)
     const before = pressing.get(request.id) ?? refused.get(request.id)
     if (before) {
       return before.sender === senderOf(request) ? Promise.resolve(before.result) : Promise.reject(new MessageError('REFUSED', ID_TAKEN))
     }
-    const result = press(request).finally(() => pressing.delete(request.id))
+    const result = press(request, asker).finally(() => pressing.delete(request.id))
     pressing.set(request.id, { sender: senderOf(request), result })
     return result
   }

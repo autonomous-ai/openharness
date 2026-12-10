@@ -3,6 +3,7 @@ import { AgentClientError, type Daemon, type Where } from '../agentClient/daemon
 import type { Directory, DirectoryTab, Member } from './directory.js'
 import { KEYS_TIMES, keysLogLine, type KeyPressRequest, type KeyPressResult, type KeysCode, type KeysEntry } from './keys.js'
 import { createKeyPress, localDoor, REFUSALS_KEPT, type KeyPressDeps } from './keyPress.js'
+import type { LogTab } from './logTabs.js'
 
 /* The target's computer: it judges a key command from its own directory, read fresh, and from the relay's record of the
  * computer that asked, then presses the keys through its own local API
@@ -34,7 +35,7 @@ const toBuilder = { ...builder, name: 'builder' }
 const toPm = { ...pm, name: 'pm' }
 const toGuest = { ...guest, name: 'guest' }
 /** A command from `app` into `web`, which share no harness: logged here under the target's tab, marked from the leader's. */
-const FROM_APP = [{ tabId: 'web', other: { way: 'from', tabIds: ['app'] } }]
+const FROM_APP: LogTab[] = [{ tabId: 'web', other: { way: 'from', tabIds: ['app'] } }]
 const request = (over: Partial<KeyPressRequest> = {}): KeyPressRequest =>
   ({ id: 'm0abc123', from: fromLead, to: toBuilder, keys: ['2', 'Enter'], engine: 'claude', ...over })
 
