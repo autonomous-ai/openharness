@@ -88,17 +88,18 @@ void ph_view_talk(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uint
     ph_talk_scene(f, who.engine, who.name, nav->sending, nav->sending ? nav->send_started_ms : nav->talk_started_ms, now_ms);
 }
 
-// Ms to the voice screen's next change. The pet's own animation is all that moves. Listening's waves and bars are drawn from the clock, so
-// every 33 ms frame (POD_PET_STEP_MS, ~3 ms of drawing on the device); the pet's steps keep the 66 ms beat (POD_PH_ANIM_MS) inside it. SEND plays
-// once on the beat and holds its last step, then nothing moves.
+// Ms to the voice screen's next change. The pet's own animation is all that moves. A LISTEN scene draws its waves or bars from the clock,
+// so every 33 ms frame (POD_PET_STEP_MS, #5086: ~3 ms of drawing on the Pro), faster than the shared pet code's 66 ms beat the Max keeps; its
+// steps still change on that beat, which falls on a frame. Otherwise the pet's 66 ms beat (POD_PH_ANIM_MS). SEND plays once and holds its
+// last step, then nothing moves.
 uint32_t ph_talk_scene_next_ms(const char *engine, const char *name, bool sending, uint32_t started_ms, uint32_t now_ms)
 {
     const bool who = name && *name;
     uint32_t ms = 1000;
     if (who && !pod_pet_for(engine)) return sending ? SEND_MS - now_ms % SEND_MS : WAVE_MS - now_ms % WAVE_MS;   // the effect's own steps: 80 ms wave frames, 200 ms sparkles
+    if (who && !sending && pod_pet_has(engine, POD_SCENE_LISTEN)) return POD_PET_STEP_MS - now_ms % POD_PET_STEP_MS;
     if (who) ms = pod_pet_next_beat_ms(engine, sending ? POD_SCENE_SEND : POD_SCENE_LISTEN, now_ms, started_ms);
-    const uint32_t beat = sending ? POD_PH_ANIM_MS : POD_PET_STEP_MS;
-    if (ms < beat) ms = beat - now_ms % beat;   // never faster than the beat, and on it
+    if (ms < POD_PH_ANIM_MS) ms = POD_PH_ANIM_MS - now_ms % POD_PH_ANIM_MS;   // never faster than the beat, and on it
     return ms;
 }
 
