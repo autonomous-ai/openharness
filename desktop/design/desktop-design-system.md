@@ -297,7 +297,7 @@ The gallery (`test/elements_gallery_test.dart`) draws these elements in light
 and dark, each section against its own images,
 `test/goldens/elements/<section>-{light,dark}.png`, so a pull request that
 changes one element changes only its section's images: `browser-setup`,
-`browser-settings`, `browser-pane`, `hachi-tab`, `desk-sync`, `device-app`, `pane-area`, `pane-marks`, `share` and
+`browser-settings`, `browser-pane`, `hachi-tab`, `desk-sync`, `device-app`, `device-max`, `pane-area`, `pane-marks`, `share` and
 `agent-messages`. Words are left out of the
 comparison, since macOS and Linux smooth their edges differently; outside them
 at most 38 pixels of a section's image may differ, so a lost element fails. A
@@ -606,6 +606,15 @@ Windows and Linux:
 │ Follows the app in front.                                  │
 └────────────────────────────────────────────────────────────┘
 ```
+
+**Device artwork** (`devices/device_artwork.dart`; gallery `device-max`) — a
+device's card on the Devices page and the showcase beside it picture its
+hardware, never its live display. The round dial and the Pro keep their
+photographs; a Harness Max has none, so `DeviceArtwork(bar: true)` draws it: a
+near-black 4:1 bar (its 8.8" panel), a thin rim and a dark glass screen,
+centred on `DesktopChrome.field` with a soft shadow beneath. The board picks
+it (`HarnessDevice.hasBarDisplay`), never the model label, and it wins over the
+square photograph. Add a device keeps its side photograph.
 
 **Intern 3** (`lib/harness_os/`) — a Harness OS box with no screen, set up and
 managed from the Machines picker as the phone does it. Every dialog is one

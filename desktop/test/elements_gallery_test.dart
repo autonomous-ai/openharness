@@ -19,11 +19,14 @@ import 'package:harness/core/models.dart';
 import 'package:harness/devices/device_app.dart';
 import 'package:harness/devices/device_app_offer.dart';
 import 'package:harness/devices/device_app_row.dart';
+import 'package:harness/devices/devices_controller.dart';
+import 'package:harness/devices/devices_screen.dart';
 import 'package:harness/sharing/share_harness_dialog.dart';
 import 'package:harness/shared/theme/app_theme.dart' as grid;
 import 'package:harness/shared/theme/app_type.dart';
 import 'package:harness/shared/theme/workspace_bar_style.dart';
 import 'package:harness/state/app_state.dart';
+import 'package:harness/state/dial_status.dart';
 import 'package:harness/state/pane_arrangement.dart';
 import 'package:harness/state/pane_preset.dart';
 import 'package:harness/terminal/terminal_theme.dart';
@@ -220,7 +223,7 @@ Future<AgentMessagesController> _show(
     });
   tester.view.devicePixelRatio = 1;
   // Taller than the gallery needs: each section is its own image, so the page's height is in none of them.
-  tester.view.physicalSize = const Size(760, 5500);
+  tester.view.physicalSize = const Size(760, 5800);
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
     MaterialApp(
@@ -239,6 +242,17 @@ Future<AgentMessagesController> _show(
       ),
     ),
   );
+  // The device cards' photographs, decoded before the image is taken.
+  await tester.runAsync(() async {
+    final context = tester.element(find.byType(_Gallery));
+    await Future.wait([
+      for (final image in [
+        'assets/devices/harness-front.webp',
+        'assets/devices/harness-square.png',
+      ])
+        precacheImage(AssetImage(image), context),
+    ]);
+  });
   await tester.pump();
   await tester.pump();
   // The pane area's scrollbar thumbs fade in once their area overflows;
@@ -622,6 +636,50 @@ class _Gallery extends StatelessWidget {
                       platform: TargetPlatform.linux,
                     ),
                   ),
+                ],
+              ),
+            ],
+          ),
+          section(
+            'device-max',
+            'Device cards: a Harness Max\'s drawn bar, a Pro\'s and a round dial\'s photographs',
+            [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                spacing: 16,
+                children: [
+                  for (final (model, status) in [
+                    (
+                      HarnessDeviceModel.max,
+                      const DialStatus(attached: true, id: 'max', board: 'max'),
+                    ),
+                    (
+                      HarnessDeviceModel.pro,
+                      const DialStatus(
+                        attached: true,
+                        id: 'pro',
+                        hw: 'harness-pro',
+                        board: 'pro',
+                      ),
+                    ),
+                    (
+                      HarnessDeviceModel.harness,
+                      const DialStatus(attached: true, id: 'round'),
+                    ),
+                  ])
+                    SizedBox(
+                      width: 200,
+                      child: DeviceCard(
+                        device: HarnessDevice(
+                          key: model.name,
+                          name: model.label,
+                          model: model,
+                          status: status,
+                        ),
+                        selected: model == HarnessDeviceModel.max,
+                        onPressed: () {},
+                      ),
+                    ),
                 ],
               ),
             ],
