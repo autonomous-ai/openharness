@@ -119,13 +119,30 @@ describe('matchNamed', () => {
     const bobs = (name: string, agentId: string) => ({ member: { ...member(agentId, 'mB'), accountId: 'u-bob' }, name: `bob/${name}-${agentId.slice(0, 4)}`, bare: name, account: 'Bob' })
     // Two own `api` whose ids share 9f3c, named past it, and a harness titled as the one before them was named.
     const extended = [{ member: member('9f3c1111'), name: 'api-9f3c1', bare: 'api' }, { member: member('9f3c2222'), name: 'api-9f3c2', bare: 'api' }]
-    expect(found('api-9f3c', [...extended, bobs('api-9f3c', 'b0b0aaaa')])).toEqual(['bob/api-9f3c-b0b0', 'api-9f3c1', 'api-9f3c2'])
+    expect(found('api-9f3c', [...extended, bobs('api-9f3c', 'b0b0aaaa')])).toEqual(['api-9f3c1', 'api-9f3c2'])
     expect(found('api-9f3c', [...extended, { member: member('c0de0000'), name: 'api-9f3c-c0de', bare: 'api-9f3c' }])).toEqual(['api-9f3c-c0de', 'api-9f3c1', 'api-9f3c2'])
     // Another account's harness titled as the start of an own harness's id.
     expect(found('9f3c00', [...mates, bobs('9f3c00', 'b0b0bbbb')])).toEqual(['bob/9f3c00-b0b0', 'api-9f3c'])
     // The start of another name short of its id is no such name: `web` is still the one `web`, `api` the one `api`.
     expect(found('web', [...mates, { member: member('3c4d0000'), name: 'webapp-3c4d', bare: 'webapp' }])).toEqual(['web-77aa'])
     expect(found('db', [...mates, { member: member('3c4d0000'), name: 'dbadmin-3c4d', bare: 'dbadmin' }])).toEqual(['bob/db-b0b0'])
+  })
+
+  it('a name shaped <x>-<id> is each own harness whose id that starts, beside whatever else it matches: never another\'s by mistake', () => {
+    const bobs = (name: string, agentId: string) => ({ member: { ...member(agentId, 'mB'), accountId: 'u-bob' }, name: `bob/${name}-${agentId.slice(0, 4)}`, bare: name, account: 'Bob' })
+    // An own harness no one named, whose id starts 1a2b, and Bob's titled as it would be named had it a title.
+    const unnamed = { member: member('1a2b3c4d'), name: 'harness-1a2b', bare: 'harness' }
+    expect(found('api-1a2b', [unnamed, bobs('api-1a2b', 'b0b0aaaa')])).toEqual(['harness-1a2b'])
+    // An own harness titled so is one it could be too.
+    const titled = { member: member('c0de0000'), name: 'api-1a2b-c0de', bare: 'api-1a2b' }
+    expect(found('api-1a2b', [unnamed, titled])).toEqual(['api-1a2b-c0de', 'harness-1a2b'])
+    // Shaped so, it never takes another account's harness by its title, whole or begun: only by its full name.
+    expect(found('api-1a2b', [mates[2]!, bobs('api-1a2b-x', 'b0b0aaaa')])).toEqual([])
+    expect(found('bob/api-1a2b-x-b0b0', [mates[2]!, bobs('api-1a2b-x', 'b0b0aaaa')])).toEqual(['bob/api-1a2b-x-b0b0'])
+  })
+
+  it('never takes another account\'s harness by the start of its id', () => {
+    expect(found('b0b0aa')).toEqual([])
   })
 
   it('takes the start of a name', () => {

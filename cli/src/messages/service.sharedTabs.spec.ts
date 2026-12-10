@@ -1060,10 +1060,11 @@ describe('other accounts\' harnesses as teammates', () => {
     for (const name of ['bob/api-b0b0', 'carol/api-c0c00001', 'carol/api-c0c00002', 'bob/lead-b0b0']) expect(roster).toContain(`  ${name}  `)
     expect(await sent(t, 'carol/api')).toMatchObject({ error: 'AMBIGUOUS_RECIPIENT' })
     expect(await sent(t, 'carol/api-c0c00002')).toMatchObject({ recipients: [{ name: 'carol/api-c0c00002' }] })
-    expect(await sent(t, 'c0c00001')).toMatchObject({ recipients: [{ name: 'carol/api-c0c00001' }] })
+    // Never by the start of its id, which is its account's word.
+    expect(await sent(t, 'c0c00001')).toMatchObject({ error: 'UNKNOWN_RECIPIENT' })
     // Bob's lead is told apart by its account: this one's own name, in its messages' header, stays its own.
     const history = await t.ask({ action: 'history' }) as { messages: Array<{ from: { name: string } }> }
-    expect(history.messages.map((m) => m.from.name)).toEqual(['lead-lead', 'lead-lead'])
+    expect(history.messages.map((m) => m.from.name)).toEqual(['lead-lead'])
     t.service.stop()
   })
 
