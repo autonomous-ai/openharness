@@ -495,7 +495,8 @@ async function accountTarget(s: Setup, o: Opened, name: string): Promise<{ targe
   try {
     const frame = named(await list(daemon, true, o.engineLiveness)).find((f) => f.id === agentId)
     if (!frame) throw gone()
-    return { target: { daemon, frame, machineId, machine: label, yours: yoursOn(o, machineId, agentId), remote: true }, away: { word: label, machineId, label } }
+    // The next steps name it by its id: always one computer, where its name may be another's too, or none at all.
+    return { target: { daemon, frame, machineId, machine: label, yours: yoursOn(o, machineId, agentId), remote: true }, away: { word: machineId, machineId, label } }
   } catch (error) { daemon.close(); throw error }
 }
 

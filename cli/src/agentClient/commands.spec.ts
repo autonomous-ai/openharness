@@ -574,7 +574,7 @@ describe('harness show by an account name (Agent Messages, the spec\'s section 5
     const busy = harness(d, { others: { m2: laptop } })
     expect(await showCommand(['builder-buil', '--json'], busy.deps)).toBe(EXIT.ok)
     expect(JSON.parse(busy.out.join('\n'))).toMatchObject({ name: 'builder', id: 'builder', machine: 'laptop', state: 'working',
-      next: [{ run: 'harness wait --machine laptop builder', when: 'until it stops working' }] })
+      next: [{ run: 'harness wait --machine m2 builder', when: 'until it stops working' }] })
   })
 
   it('reads a harness of this computer named by its account name from this computer\'s list', async () => {
