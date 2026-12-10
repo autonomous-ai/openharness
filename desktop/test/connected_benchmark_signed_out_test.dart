@@ -1,3 +1,6 @@
+import 'dart:ui' show FrameTiming;
+
+import 'package:flutter/gestures.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/app_shell.dart';
@@ -99,4 +102,67 @@ void main() {
       app.dispose();
     },
   );
+
+  test(
+    'the fixture\'s frame records carry the frame number and raster wall time',
+    () {
+      final timing = FrameTiming(
+        vsyncStart: 100,
+        buildStart: 200,
+        buildFinish: 700,
+        rasterStart: 800,
+        rasterFinish: 1500,
+        rasterFinishWallTime: 1000,
+        frameNumber: 42,
+      );
+
+      expect(frameRecord(timing), [500, 700, 1400, 42, 1000]);
+    },
+  );
+
+  test('the screen-free scroll drive sends the host steps as the macOS embedder does', () {
+    const at = Offset(10, 20);
+    final fling = flutterScrollSteps(trackpad: true, up: true, at: at);
+    final events = [for (final (_, event) in fling.steps) event];
+    expect(events.first, isA<PointerPanZoomStartEvent>());
+    expect(fling.steps.first.$1, 0);
+    expect(events.last, isA<PointerPanZoomEndEvent>());
+    expect(fling.steps.last.$1, 250);
+    // The began step only starts the gesture; each changed step adds 20 points.
+    final updates = events.whereType<PointerPanZoomUpdateEvent>().toList();
+    expect(updates, hasLength(29));
+    expect(updates.last.pan, const Offset(0, 580));
+    expect(updates.last.panDelta, const Offset(0, 20));
+    // The framework's fling velocity reads the step times.
+    expect(updates.last.timeStamp, const Duration(milliseconds: 242));
+    expect(
+      events.every(
+        (event) =>
+            event.position == at && event.pointer == events.first.pointer,
+      ),
+      isTrue,
+    );
+    // The embedder drops momentum steps, so the window still ends with them.
+    expect(fling.endMs, 2000);
+    final down = flutterScrollSteps(trackpad: true, up: false, at: at);
+    expect(
+      down.steps
+          .map((step) => step.$2)
+          .whereType<PointerPanZoomUpdateEvent>()
+          .last
+          .pan,
+      const Offset(0, -580),
+    );
+
+    final wheel = flutterScrollSteps(trackpad: false, up: true, at: at);
+    expect(wheel.steps, hasLength(40));
+    expect(wheel.steps[1].$1, 50);
+    expect(wheel.endMs, 1950);
+    final notch = wheel.steps.first.$2 as PointerScrollEvent;
+    // 3 lines of 40 points; up is toward older lines, a negative delta.
+    expect(notch.scrollDelta, const Offset(0, -120));
+    expect(notch.kind, PointerDeviceKind.mouse);
+    expect(notch.position, at);
+    expect(wheel.steps.last.$2.timeStamp, const Duration(milliseconds: 1950));
+  });
 }
