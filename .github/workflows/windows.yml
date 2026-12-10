@@ -398,11 +398,14 @@ jobs:
         run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File cli\scripts\windows-ci\check-install.ps1 -Version $env:CLI_VERSION
       # Whether OpenCode's plugin binds a pane's conversation (B4.15 handed this to x64). Not gating: nothing signs in, so
       # OpenCode may have no model provider here. The step prints bound, or not bound and why.
-      # Both OpenCode steps run opencode.mts through bounded.ps1, 480 s. The runner ends a step only once the shell's
-      # pipes close, and esbuild's service, which `node --import tsx` starts, holds a copy of stderr: in run 48392824396
-      # that held this step to the job's limit, past its own timeout. bounded.ps1 hands opencode.mts files instead and
-      # ends its tree on the bound. opencode.mts bounds itself to about 7 minutes (open 15 s, connected 15 s, create
-      # 120 s, bind 180 s, delete 60 s, exit 15 s); each step's timeout-minutes stays as the backstop.
+      # Both OpenCode steps run opencode.mts through bounded.ps1, 480 s, which hands it files for its output and ends its
+      # tree on the bound (bounded.ps1 says why). In runs 48485187304 and 48490726042 the bind still hung to the job's
+      # limit with no log, and in run 48467047107 the runner ran out of memory 5 minutes into it: pwsh died "Out of
+      # memory." and so did the next step's. A runner out of memory runs no timeout, so bounded.ps1 also ends the step
+      # once free memory falls under its floor, and the bind step ends what runs from the OpenCode prefix too, as the
+      # daemon starts OpenCode outside the step's tree. opencode.mts bounds itself to about 7 minutes (open 15 s,
+      # connected 15 s, create 120 s, bind 180 s, delete 60 s, exit 15 s); each step's timeout-minutes stays as the
+      # backstop.
       - name: OpenCode binds its session through the installed daemon (x64, not gating)
         if: matrix.arch == 'x64'
         continue-on-error: true
@@ -412,7 +415,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\oc-proj" | Out-Null
-          & .\scripts\windows-ci\bounded.ps1 -Seconds 480 -Name 'opencode.mts bind' -FilePath (Get-Command node).Source -ArgumentList '--import', 'tsx', 'scripts/windows-ci/opencode.mts', 'bind', "$env:RUNNER_TEMP\oc-proj"
+          & .\scripts\windows-ci\bounded.ps1 -Seconds 480 -Name 'opencode.mts bind' -FilePath (Get-Command node).Source -ArgumentList '--import', 'tsx', 'scripts/windows-ci/opencode.mts', 'bind', "$env:RUNNER_TEMP\oc-proj" -AlsoEnd "$env:RUNNER_TEMP\opencode"
           if ($LASTEXITCODE -ne 0) { Write-Host '::warning::OpenCode did not bind its session on this runner (the reason is in the log above)'; exit 1 }
       - name: OpenCode is refused on Windows on Arm before a pane opens (B4.12)
         if: matrix.arch == 'arm64'
