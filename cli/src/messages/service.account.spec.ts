@@ -911,6 +911,20 @@ describe('the note and harness send\'s list (the spec\'s section 8)', () => {
     expect(list).toBe([LIST, '  "app" (yours): api-api', '  "ops" (yours): docs-docs, pm-pm', '  "web": builder-buil'].join('\n'))
   })
 
+  it('an older computer\'s harnesses are neither listed nor counted, and reached as before; one not heard from yet\'s are', async () => {
+    // m2 answers who without the account's mark: it marks none of its harnesses as started for a guest.
+    const tabs = (): Tab[] => [{ id: 'app', name: 'app', panes: [lead, api] }, { id: 'web', name: 'web', panes: [builder, pm] }]
+    const old = setup({ tabs: tabs(), old: ['m2'] })
+    // A message outside a tab both share is refused, as before; it waits for m2's answer.
+    expect(await old.ask({ action: 'send', pane: '%1', to: 'builder', text: 'x' })).toMatchObject({ error: 'TOO_OLD' })
+    const roster = String((await old.ask({ action: 'send', pane: '%1' })).roster)
+    expect(roster).not.toContain('more in other tabs')
+    expect(roster).not.toContain(LIST)
+    // m2 never answers: counted and listed as before.
+    const away = setup({ tabs: tabs(), answer: (_machineId, payload) => { if (payload.action === 'who') throw new MessageError('DISCONNECTED', 'away'); return undefined } })
+    expect(String((await away.ask({ action: 'send', pane: '%1' })).roster)).toContain('\n2 more in other tabs: `harness send` lists them.\n')
+  })
+
   it('another account\'s harness is listed only in a tab the sender is in', async () => {
     // Bob's harness is in `app`, shared with him, beside lead and api; docs, on this computer, is in `web` with builder.
     const t = setup({ bob: true, tabs: [{ id: 'app', name: 'app', panes: [lead, api] }, { id: 'web', name: 'web', panes: [builder, docs] }] })
