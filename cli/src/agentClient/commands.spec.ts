@@ -611,6 +611,16 @@ describe('harness show by an account name (Agent Messages, the spec\'s section 5
     }
   })
 
+  it('a name the account has no harness by says what it said before, in its own code', async () => {
+    const { laptop, h } = account(resolves)
+    expect(await showCommand(['buildr'], h.deps)).toBe(EXIT.failed)
+    expect(h.err).toEqual([today.replace('builder-buil', 'buildr')])
+    const json = account(resolves)
+    expect(await showCommand(['buildr', '--json'], json.h.deps)).toBe(EXIT.failed)
+    expect(JSON.parse(json.h.out.join('\n'))).toMatchObject({ error: 'UNKNOWN_HARNESS' })
+    expect(laptop.requests).toEqual([])
+  })
+
   it('another account\'s harness is refused with its line', async () => {
     const { laptop, h } = account(() => ({ error: 'OTHER_ACCOUNT', detail: 'bob/web-b0b0 is another account\'s.' }))
     expect(await showCommand(['bob/web-b0b0'], h.deps)).toBe(EXIT.failed)
