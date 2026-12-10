@@ -508,8 +508,9 @@ export interface CableHost {
   listAgents(): Promise<CableAgent[]>
   /** Pane rows and workspace identity from the same desktop announcement; with no window, `view: 'machine'` when the
    *  rows are this computer's agents instead. Asked with `apps` (a dial that says `appFilter`), the machine view is the
-   *  shown app's ring and `apps` the list the dial picks from, the same for a Harness Pro as for a round dial (#4862). */
-  listAgentSnapshot?(opts?: { apps?: boolean }): Promise<{ agents: CableAgent[]; tab: string; total: number; view?: 'machine'; apps?: AppList }>
+   *  shown app's ring and `apps` the list the dial picks from, the same for a Harness Pro as for a round dial (#4862).
+   *  `withHarness` puts a Harness row first among the tab's apps, counting the window's agents (#5087). */
+  listAgentSnapshot?(opts?: { apps?: boolean; withHarness?: boolean }): Promise<{ agents: CableAgent[]; tab: string; total: number; view?: 'machine'; apps?: AppList }>
   /** The dial picked an app, or a tapped notice turns it to its agent's app (`notice`). `ignored` on a window's tab;
    *  `tabs` when Harness was picked on an app's ring, and the dials hold the window's tab again. */
   pickApp?(app: string, cause?: 'pick' | 'notice'): AppPick
@@ -3368,9 +3369,12 @@ export class CableSession {
   }
 
   /** The list this dial is sent: the shown app's ring for a dial that says `appFilter`, the single ring for one that does
-   *  not, the tab's while a window holds it. */
+   *  not, the tab's while a window holds it. A dial that says `appCards` lists Harness among the tab's apps: the Pro's
+   *  Talk opens Harness's Tabs from that row (#5087), and the Max reads `apps` only in the machine view; the round dial's
+   *  switch is on Harness already. */
   private async agentSnapshot() {
-    return this.host.listAgentSnapshot ? await this.host.listAgentSnapshot(this.asItself) : {
+    const opts = this.appCards ? { ...this.asItself, withHarness: true } : this.asItself
+    return this.host.listAgentSnapshot ? await this.host.listAgentSnapshot(opts) : {
       agents: await this.host.listAgents(), tab: this.host.activeSwarm(this.asItself), total: this.host.agentTotal(),
     }
   }
