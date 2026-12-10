@@ -3,8 +3,9 @@
  * daemons: two machines of one account linked over the fake relay (harness/fleet.ts), Agent Messages on, one tab whose
  * leader the tab setting names. The leader on A presses keys in a builder's pane on B, through B's own Agent Messages,
  * which checks the leader from its own directory, then B's key door (`agent_keys`). The fake engines draw the dialogs the
- * CLIs draw and take digits, Esc and Ctrl-C as they do (harness/fakeEngine.mjs). Refused commands press nothing: none
- * reaches the builder's key door, and its composer stays empty.
+ * CLIs draw and take digits and Esc as they do (harness/fakeEngine.mjs). Refused commands press nothing: none reaches
+ * the builder's key door, and its composer stays empty; C-c is one of them (docs/plans/2026-12-10-account-agent-messages-design.md).
+ * Across tabs and the leader-into-leader refusal: agentMessagesAccount.e2e.ts.
  */
 import { spawn } from 'node:child_process'
 import { mkdirSync, readFileSync } from 'node:fs'
@@ -118,7 +119,7 @@ describe('harness keys across two of the person\'s computers, end to end', () =>
     await ended
   })
 
-  it('Esc closes a dialog; C-c interrupts a turn', async () => {
+  it('Esc closes a dialog', async () => {
     const dialog = asked()
     onB.send('message', { agentId: builder.id, content: '!permit echo declined' })
     await dialog
@@ -126,14 +127,6 @@ describe('harness keys across two of the person\'s computers, end to end', () =>
     expect(await keys(lead, 'builder', 'Esc')).toMatchObject({ code: 0, out: 'sent\n' })
     await declined
     expect(await fleet.b.daemon.capture(builder.tmuxPane)).toContain('did not run echo declined')
-
-    const working = onB.next(isTurn('turn_started', builder.id), 45_000, 'the builder at work')
-    // `!hold`, not `!work`: the fake's `!work` goes on writing its steps after an interrupt, which no CLI does.
-    onB.send('message', { agentId: builder.id, content: '!hold' })
-    await working
-    const stopped = onB.next(isTurn('turn_ended', builder.id), 45_000, 'the turn to end at C-c')
-    expect(await keys(lead, 'builder', 'C-c')).toMatchObject({ code: 0, out: 'sent\n' })
-    expect((await stopped).payload?.aborted).toBe(true)
   })
 
   it('refusals press nothing', async () => {
@@ -156,9 +149,11 @@ describe('harness keys across two of the person\'s computers, end to end', () =>
         statuses: [expect.objectContaining({ agentId: builder.id, state: 'failed', code: judged })] })] : [])
       expect(await composer()).toMatch(empty)
     }
-    await refused(other, ['1'], /^not the tab's leader$/, 'NOT_LEADER')
+    await refused(other, ['1'], /^Only a harness that leads a tab presses keys\.$/, 'NOT_LEADER')
     await refused(lead, ['1', '2'], /^one digit per command$/)
-    await refused(lead, ['Space'], /^Space is not a key harness keys sends: Enter, Esc, Up, Down, Left, Right, Tab, 0-9, C-c$/)
+    await refused(lead, ['Space'], /^Space is not a key harness keys sends: Enter, Esc, Up, Down, Left, Right, Tab, 0-9$/)
+    // A leader stops no one's turn: the person does.
+    await refused(lead, ['C-c'], /^C-c is not a key harness keys sends: Enter, Esc, Up, Down, Left, Right, Tab, 0-9$/)
     // 60 keys a minute: three commands of 16 go in, the fourth is refused.
     const sixteen = Array.from({ length: 16 }, () => 'Down')
     for (let i = 0; i < 3; i++) expect(await keys(lead, 'builder', ...sixteen)).toMatchObject({ code: 0, out: 'sent\n' })
