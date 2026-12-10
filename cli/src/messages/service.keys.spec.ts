@@ -484,6 +484,19 @@ describe('a harness started for a guest', () => {
     expect(await t.ask({ action: 'keys', pane: '%2', to: 'visit', keys: ['Enter'] })).toEqual({ error: 'OTHER_ACCOUNT', detail: line })
     expect(t.pressKeys).not.toHaveBeenCalled()
   })
+
+  it('presses no keys from one on another computer that its computer marked in its answer to who, though a tab setting names it to lead', async () => {
+    // visit runs on m2 for a guest of that computer, and leads `web` by the tab setting: m2's answer to who says whose it is.
+    const visit: Member = { machineId: 'm2', agentId: 'visit' }
+    const t = setup({ tabs: [{ id: 'app', name: 'app', panes: [lead, api], leader: lead }, { id: 'web', name: 'web', panes: [builder, pm, visit], leader: visit }],
+      rpc: async (_target, payload) => (payload.action === 'who' ? { accountScope: true,
+        agents: [...M2_AGENTS.map((s) => ({ agentId: s.agentId, name: s.agentId, engine: s.engine })), { agentId: 'visit', guest: true, state: 'working' }] }
+        : { statuses: [] }) })
+    // lead's message to builder waits for m2's answer.
+    expect(await t.ask({ action: 'send', pane: '%1', to: 'builder', text: 'x' })).toMatchObject({ recipients: [{ name: 'builder-buil' }] })
+    expect(await t.ask(pressOf({ from: { ...visit, name: 'visit', engine: 'claude', machine: 'laptop' } }), LAPTOP)).toEqual({ error: 'NOT_LEADER', detail: NOT_LEADER })
+    expect(t.pressKeys).not.toHaveBeenCalled()
+  })
 })
 
 describe('harness keys across the account', () => {
