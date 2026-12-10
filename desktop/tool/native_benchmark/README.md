@@ -137,6 +137,166 @@ pairs, inconsistent connected CPU results, and a diagnostic that keeps the same
 app and worker processes alive. The daemon result does not establish whole-app
 energy savings; native comparisons still require a valid framework lifecycle.
 
+## Typing and scrolling in a 9-pane tab
+
+`connected_run.py --scenario interaction` (`connected_interaction.py`) runs the connected fixture with one
+visible tab of 9 panes and drives keys and scrolls into pane 1, for #5138. It is macOS only, test-only and
+needs the same builds as the resource scenario above.
+
+- **Pane 1** is the installed Claude Code (`--pane1 claude`, the default), resuming a synthetic, seeded
+  session of `--session-lines` rendered lines (15,000) from `claude_session.py`. It runs with
+  `claude_pty.py`'s whole environment: HOME, CLAUDE_CONFIG_DIR and TMPDIR inside the run, a fake API key,
+  and nothing else of the person's. The stack's sandbox, which every pane runs under, allows loopback only,
+  refuses the person's own `~/.claude` and `~/.claude.json` and the Keychain tool. Enter is never typed.
+  Claude Code 2.1.341 draws in the alternate screen and tracks every mouse move, so xterm's scrollback stays
+  empty for pane 1, and a scroll over it is a wheel report that Claude Code answers with a redraw.
+  `--pane1 replay` is the control: `claude_replay_worker.mjs` holds the session in the normal scrollback
+  and answers each key with the redraw bytes recorded from Claude Code, whatever its version.
+- **Panes 2-9** are `connected_worker.mjs`: the last `--printing` (4) print like an agent mid-turn (spinner
+  and status at 10 Hz, 200 lines every 5 s), the others sit at a prompt.
+- **The run.** 20 warmup keys, then the app is hidden and shown (so the measure writes the warmups' window
+  alone), pane 1 must fall silent and then stay silent for 2 s, 300 keys at 30 a second
+  (lowercase letters and spaces, the same seeded stream as `claude_pty.py`), then 10 trackpad flings of
+  2 s (up, then down) and 10 mouse-wheel runs of 40 notches (up, then down) over pane 1's centre.
+  The app is hidden again, and the rig reads the measure's lines from the app log
+  (`home/.harness/logs/app-*.log`) and the daemon's `TYPING_TRACE` lines from `daemon.log`.
+
+What each number is:
+
+| Field in run.json | From | What is timed |
+|---|---|---|
+| `nativeUs` (stage a) | rig | the host queued the key (`NSApp.postEvent`) → Flutter's `HardwareKeyboard` key-down, joined by order |
+| `terminalLines.typing` send (b) | measure | key accepted by `TerminalSession` → the input frame carrying it sent |
+| … echo (c) | measure | frame sent → the first output frame received on that session after it |
+| … write (d) | measure | output received → written to xterm |
+| … raster (e) | measure | written → raster end of the first frame built after the write (`FrameTiming`) |
+| … total | measure | b + c + d + e, per key |
+| `typingTrace` | daemon | stage c inside the daemon: `laneWaitMs` (queued in the stream's lane before tmux) and `firstOutputMs` (written to tmux → first output out) |
+| `keyToRaster` | rig | the key's post → raster end of the first frame after pane 1's first change after the key (a to e, the rig's own join) |
+| `terminalLines.scroll` | measure | per gesture window: frames, over 8.3 / 16.7 ms (build or raster over budget), p50/p95/p99/max frame time |
+| `scrollFrames` | rig | every frame that finished during a scroll (its posts plus 250 ms): the same counts, and per pane the frames over 8.3 ms that drew a change of it (`slowFramePanes`, pane 1 = `"1"`) |
+| `scrollRedrawBytes` | rig | bytes pane 1 printed per fling and per wheel run (from the scroll's start to the next one's), counted by its tmux server (`pipe-pane`); `perWheelStep` divides a run by its 40 notches |
+| `typingUsage`, `scrollUsage` | rig | `process_forest_usage` over the app, daemon and tmux trees during each drive, and `appCpuPercent`, the app process alone |
+| `pane1` | tmux | pane 1's columns and rows (for `claude_pty.py measure`), `alternateOn`, `mouseAny` |
+| `displays` | `system_profiler` | each display's name, resolution and rate, whether it is built in and whether it is the main one |
+
+The two drives:
+
+- `--drive native` (the default): keys are AppKit key events posted to the fixture's own application queue,
+  scrolls are AppKit scroll events (trackpad phases with momentum, or line steps) handed to its window.
+  It includes AppKit's queue, Flutter's macOS embedder, the framework, the daemon, tmux and the agent, up
+  to raster end. It excludes the keyboard and trackpad hardware, the window server's routing, the GPU's
+  presentation and the display's scan-out. A locked console is refused before anything starts, with a
+  `NAME.preflight.json` receipt.
+- `--drive flutter` (screen-free): keys through the framework's text-input update, scrolls through
+  `GestureBinding.handlePointerEvent` (a fling's finger part only: the macOS embedder drops momentum steps
+  and the framework flings on its own). It excludes AppKit and the embedder, so it has no stage a, and it
+  still needs drawn frames. A locked console is recorded, not refused; its drives fail by name when
+  nothing drew. Its numbers are not comparable with a native run's.
+
+How a key is matched to its echo, and the limits that follow: a key is the bytes of one terminal input
+call (a paste or a mouse report is no key); keys ride the input frame that carries them, and every frame
+sent on a session is answered by the first output frame received on that session after it.
+- Output on pane 1 right after a send that is not the echo makes stage c too short. Pane 1 is the only
+  typed pane, and the run fails when it prints in the 2 s before typing.
+- Stage c is the first answer, not the end of Claude Code's redraw.
+- Keys coalesced into one frame share stages c-e.
+- A `sync` frame answers nothing, and a keyframe drops the keys in flight as unmatched.
+- A key unanswered after 1 s, or still waiting for its raster when the window closes, is unmatched.
+
+The run fails by name, its reason in `run.json` and the last printed line, when:
+- a pane is not ready in 90 s;
+- pane 1 prints before typing;
+- a drive drew no frames;
+- fewer than 95% of the typed keys reached a raster;
+- a scroll moved neither pane 1's scrollback nor got a redraw from Claude Code;
+- the fixture dropped watch entries;
+- the measure wrote no typing or no scroll line (or wrote lines in a `--baseline-without-measure` run);
+- a pane disconnected.
+
+`run.json` holds numbers and metadata only: no pane text, the run root as `RUN`, the home folder as `~`.
+The file of pane 1's output is deleted when the run ends.
+
+### Run it on the MacBook Pro (about 45 minutes, screen unlocked)
+
+Before the window, outside it, build everything. From this branch's worktree (`$WT`), with the pinned
+Flutter (`$FLUTTER`) and node (`$NODE`), Xcode, and `tmux` on PATH:
+
+```sh
+export WT=/absolute/path/to/this/worktree FLUTTER=/absolute/path/to/pinned/flutter
+export NODE=/absolute/path/to/pinned/node TMUX_BIN="$(command -v tmux)" CLAUDE="$(command -v claude)"
+export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer OUT=/private/tmp/harness-5138-results
+mkdir "$OUT"
+(cd "$WT/cli" && npm ci && "$NODE" build-bundle.mjs)
+cd "$WT/desktop"
+xcrun swiftc tool/native_benchmark/process_forest_usage.swift -o /private/tmp/harness-process-forest-usage
+# The measure on: this branch.
+python3 tool/native_benchmark/prepare.py --flutter "$FLUTTER" --connected-resource | tee "$OUT/build-on.txt"
+# The measure off: main's desktop source, with this branch's tooling (prepare.py copies it over).
+git -C "$WT" fetch origin main
+git -C "$WT" worktree add --detach /private/tmp/harness-5138-main origin/main
+python3 tool/native_benchmark/prepare.py --flutter "$FLUTTER" --connected-resource \
+  --source /private/tmp/harness-5138-main/desktop | tee "$OUT/build-off.txt"
+export ON_APP="$(sed -n 's/^BENCHMARK_APP=//p' "$OUT/build-on.txt")"
+export OFF_APP="$(sed -n 's/^BENCHMARK_APP=//p' "$OUT/build-off.txt")"
+"$CLAUDE" --version > "$OUT/claude-version.txt"
+```
+
+The fixture builds on `main` because `connected_main.dart` uses nothing this branch adds to `lib/`.
+
+Then, in the window:
+- Run on the built-in display only. Disconnect the external 4K, or make the built-in display the main one
+  (the one with the menu bar) in System Settings ▸ Displays: the fixture's window opens on the main display.
+  Leave the built-in display at ProMotion.
+- Use the power adapter, keep Low Power Mode off, and quit other apps.
+- Do not touch the keyboard, mouse or trackpad during a run.
+- Each run prints its `run.json` path last, and `displays` in it records which display was the main one.
+- Every root must be new. A run repeated after a failure takes a new name (`base-1b`), and the failed
+  one is kept.
+
+```sh
+cd "$WT/desktop"
+rig() {  # NAME APP [options]: one run in a new root, its result copied to $OUT
+  local name=$1 app=$2 root=/private/tmp/harness-connected-$1; shift 2
+  python3 tool/native_benchmark/connected_run.py --scenario interaction \
+    --app "$app" --root "$root" --node "$NODE" --tmux "$TMUX_BIN" \
+    --sampler /private/tmp/harness-process-forest-usage --claude "$CLAUDE" --label "$name" "$@"
+  cp "$root/run.json" "$OUT/$name.json" 2>/dev/null || cp "$root.preflight.json" "$OUT/$name.preflight.json"
+}
+# 1. Baseline: 9 panes, real Claude Code, 4 printing, 15,000 lines. Typing and scrolling, x3 (about 3 min each).
+rig base-1 "$ON_APP"
+rig base-2 "$ON_APP"
+rig base-3 "$ON_APP"
+# 2. The control: the Claude-like replay in pane 1, x1.
+rig replay-1 "$ON_APP" --pane1 replay
+# 3. Splits, x1 each: 1 pane against 9; workers idle against printing; a short session against a long one.
+rig one-pane-1 "$ON_APP" --terminals 1 --per-tab 1 --printing 0
+rig idle-1 "$ON_APP" --printing 0
+rig short-1 "$ON_APP" --session-lines 500
+# 4. Claude Code's own share: the same session in a raw PTY at pane 1's size, x3 (about 40 s each).
+read COLS ROWS < <(python3 -c "import json; p = json.load(open('$OUT/base-1.json'))['pane1']; print(p['cols'], p['rows'])")
+for n in 1 2 3; do
+  python3 tool/native_benchmark/claude_pty.py measure --claude "$CLAUDE" \
+    --root "/private/tmp/harness-claude-pty-raw-$n" --out "$OUT/raw-$n.json" \
+    --cols "$COLS" --rows "$ROWS" --session-lines 15000
+done
+# 5. The measure's own cost: the baseline on main's build, x2. Compare with base-1..3.
+rig off-1 "$OFF_APP" --baseline-without-measure
+rig off-2 "$OFF_APP" --baseline-without-measure
+```
+
+If time is left, one 20-pane tab for the record: `rig twenty-1 "$ON_APP" --terminals 20 --per-tab 20`.
+
+Post `$OUT` on #5138: every `*.json` (failed runs included, their `NAME.preflight.json` too),
+`claude-version.txt`, the machine (MacBook Pro M2 Max), the Flutter and Xcode versions, and which display
+was in use. Nothing in these files is terminal text. Then remove the main worktree with
+`git -C "$WT" worktree remove /private/tmp/harness-5138-main`.
+
+The pooled tables come from `interaction_results.pool` and `markdown` over the scenario runs. The
+measure's cost is the off runs' `keyToRaster`, `scrollFrames` and `typingUsage`/`scrollUsage`
+`appCpuPercent` against the baseline's. The Terminal.app yardstick is the raw PTY's `firstByte` plus one
+8.3 ms frame.
+
 ## Core experiences and process resources
 
 ```sh

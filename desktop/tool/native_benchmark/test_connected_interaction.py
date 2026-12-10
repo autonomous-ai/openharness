@@ -186,7 +186,8 @@ class PrivacyTest(unittest.TestCase):
         self.assertNotIn(pwd.getpwuid(os.getuid()).pw_dir + '/', command)
         # The pane's output is counted in the run, through its own tmux server.
         pipe = words[words.index('pipe-pane'):words.index('env')]
-        self.assertEqual(shlex.split(pipe[-2]), ['exec', 'cat', '>>', str(root / 'pane1-output.bin')])
+        self.assertEqual(pipe[1:4], ['-O', '-t', '$TMUX_PANE'])
+        self.assertEqual(shlex.split(pipe[4]), ['exec', 'cat', '>>', str(root / 'pane1-output.bin')])
 
 
 class PreflightTest(unittest.TestCase):

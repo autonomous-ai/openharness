@@ -15,6 +15,7 @@ import { createWriteStream } from 'node:fs'
 import { mkdir, writeFile, readFile, realpath } from 'node:fs/promises'
 import { resolve, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { userInfo } from 'node:os'
 import { createRequire } from 'node:module'
 import { randomUUID, createHash } from 'node:crypto'
 
@@ -25,10 +26,12 @@ const { tsImport } = require('tsx/esm/api')
 const exec = promisify(execFile)
 const options = Object.fromEntries(process.argv.slice(2).map(value => {
   const equal = value.indexOf('=')
-  assert(equal > 2, 'Use --root=NEW_DIRECTORY --tmux=ABSOLUTE_BINARY [--terminals=10]')
+  assert(equal > 2, 'Use --root=NEW_DIRECTORY --tmux=ABSOLUTE_BINARY [--terminals=10] [--typing-trace=1]')
   return [value.slice(2, equal), value.slice(equal + 1)]
 }))
-assert(Object.keys(options).every(key => ['root', 'tmux', 'terminals', 'bundle'].includes(key)), 'Unknown option')
+assert(Object.keys(options).every(key => ['root', 'tmux', 'terminals', 'bundle', 'typing-trace'].includes(key)), 'Unknown option')
+assert([undefined, '1'].includes(options['typing-trace']), 'Use --typing-trace=1 or leave it out')
+const typingTrace = options['typing-trace'] === '1'
 assert(process.platform === 'darwin', 'This fixture requires the macOS isolation policy')
 const root = resolve(options.root ?? '')
 assert(root.startsWith('/private/tmp/harness-connected-') && dirname(root) === '/private/tmp', 'Use a fresh /private/tmp/harness-connected-NAME root')
@@ -53,7 +56,11 @@ const policy = join(root, 'isolation.sb')
 // macOS refuses to launch setuid /bin/ps inside an inherited sandbox. Production
 // discovery needs this fixed, read-only program; grant it the same narrow exec
 // exception used by Apple's sandbox profiles for system inspection tools.
-await writeFile(policy, `(version 1)\n(allow default)\n(deny file-write*)\n(allow file-write* (subpath ${JSON.stringify(root)}) (literal "/dev/null") (regex #"^/dev/(ptmx|ttys[0-9]+|tty|fd/[0-9]+)$"))\n(deny network-outbound)\n(allow network-outbound (remote ip "localhost:*") (remote unix-socket (subpath ${JSON.stringify(root)})))\n(allow process-exec (with no-sandbox) (literal "/bin/ps"))\n`, { mode: 0o600 })
+// A pane may run the person's own Claude Code (connected_interaction.py), and macOS applies no
+// sandbox inside this one, so these rules are claude_pty.py's: the person's ~/.claude stays out of
+// reach whatever HOME says (the home is the user database's), and so does the Keychain tool.
+const realHome = userInfo().homedir
+await writeFile(policy, `(version 1)\n(allow default)\n(deny file-write*)\n(allow file-write* (subpath ${JSON.stringify(root)}) (literal "/dev/null") (regex #"^/dev/(ptmx|ttys[0-9]+|tty|fd/[0-9]+)$"))\n(deny network-outbound)\n(allow network-outbound (remote ip "localhost:*") (remote unix-socket (subpath ${JSON.stringify(root)})))\n(allow process-exec (with no-sandbox) (literal "/bin/ps"))\n(deny file-read* file-write* (subpath ${JSON.stringify(join(realHome, '.claude'))}) (literal ${JSON.stringify(join(realHome, '.claude.json'))}))\n(deny process-exec (literal "/usr/bin/security"))\n`, { mode: 0o600 })
 const listener = createServer()
 await new Promise((done, reject) => listener.once('error', reject).listen(0, '127.0.0.1', done))
 const port = listener.address().port
@@ -89,6 +96,8 @@ const { stackDaemonEnv } = await tsImport(join(repo, 'cli/src/testing/stackDaemo
 const env = await stackDaemonEnv(root, own)
 // Its tmux wrapper ahead of the helper's stubs and tools: a `tmux` the daemon or a pane runs is this run's server.
 env.PATH = `${bin}:${env.PATH}`
+// The daemon's per-keystroke lines in daemon.log (cli/src/config/env.ts), for the interaction scenario.
+if (typingTrace) env.TYPING_TRACE = 'true'
 await writeFile(join(root, 'environment.json'), JSON.stringify(env, null, 2), { mode: 0o600 })
 let daemon, connection, tmuxStart, stopping, shuttingDown = false
 const pending = new Map()
@@ -221,7 +230,7 @@ try {
   assert.equal(observed.agents?.length, count, 'The isolated inventory contains unexpected agents')
   const { stdout } = await exec(tmux, ['-S', socket, 'display-message', '-p', '#{pid}'], { env })
   const manifest = { schema: 1, ready: true, root, machineId, port, socket: daemonSocket, agents,
-    daemonPid: daemon.pid, corePid: status.corePid, tmuxPid: Number(stdout.trim()),
+    daemonPid: daemon.pid, corePid: status.corePid, typingTrace, tmuxPid: Number(stdout.trim()),
     bundleSha256: createHash('sha256').update(await readFile(bundle)).digest('hex'),
     sourceRevision: (await exec('git', ['rev-parse', 'HEAD'], { cwd: dirname(bundle) })).stdout.trim(),
     sourceDiffSha256: createHash('sha256').update((await exec('git',
