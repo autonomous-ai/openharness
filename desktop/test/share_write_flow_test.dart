@@ -106,7 +106,9 @@ void main() {
     addTearDown(tester.view.reset);
     // The owner's Mac is at the terminal when Dana opens the harness.
     final daemon = _GuestDaemon()
-      ..heldBy = {'kind': 'desktop', 'name': 'MacBook Pro'};
+      ..heldBy = {'kind': 'desktop', 'name': 'MacBook Pro'}
+      // A link as slow as the Windows runner's.
+      ..latency = const Duration(milliseconds: 30);
     await tester.runAsync(daemon.start);
     final app = AppNotifier(
       config: AppConfig(
@@ -371,6 +373,11 @@ class _OwnerConn extends WsConn {
 class _GuestDaemon {
   Map<String, dynamic>? heldBy;
 
+  /// How long each frame the pane sends takes to reach this daemon. On
+  /// Windows a frame can land after the pane has drawn what sent it: the
+  /// test waits for the frame itself.
+  Duration latency = Duration.zero;
+
   final sockets = <WebSocket>[];
   final opens = <Map>[];
   final binary = <List<int>>[];
@@ -385,7 +392,10 @@ class _GuestDaemon {
       final ws = await acceptWebSocket(request);
       if (ws == null) return;
       sockets.add(ws);
-      ws.listen((raw) {
+      final arriving = latency == Duration.zero
+          ? ws
+          : ws.asyncMap((raw) => Future.delayed(latency, () => raw));
+      arriving.listen((raw) {
         if (ws.readyState != WebSocket.open) return;
         if (raw is! String) {
           binary.add(raw as List<int>);

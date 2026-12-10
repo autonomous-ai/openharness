@@ -48,6 +48,11 @@ class _GuestDaemon {
   bool holdOpens = false;
   final held = <({int connection, Map payload})>[];
 
+  /// How long each frame the pane sends takes to reach this daemon, for the
+  /// connections opened after it is set. On Windows a frame can land after
+  /// the pane has drawn what sent it: a test waits for the frame itself.
+  Duration latency = Duration.zero;
+
   final sockets = <WebSocket>[];
   final frames = <({int connection, String type, Map payload})>[];
   final binary = <({int connection, List<int> bytes})>[];
@@ -63,7 +68,10 @@ class _GuestDaemon {
       if (ws == null) return;
       final connection = sockets.length;
       sockets.add(ws);
-      ws.listen((raw) {
+      final arriving = latency == Duration.zero
+          ? ws
+          : ws.asyncMap((raw) => Future.delayed(latency, () => raw));
+      arriving.listen((raw) {
         if (ws.readyState != WebSocket.open) return;
         if (raw is! String) {
           binary.add((connection: connection, bytes: raw as List<int>));
@@ -937,6 +945,8 @@ void main() {
 
     testWidgets('keeps watching after a takeover', (tester) async {
       await startDaemon(tester, (_) => false);
+      // A link as slow as the Windows runner's.
+      daemon.latency = const Duration(milliseconds: 30);
       grant = grantOf('write');
       await draw(tester);
       await liveOn(tester, 0);
