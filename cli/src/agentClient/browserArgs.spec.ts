@@ -56,8 +56,9 @@ const PREAMBLE: Record<'darwin' | 'linux', string[]> = {
   ],
   linux: [
     ...OPENING,
-    '  Podman 4.6 or newer. Install it with your package manager (`sudo apt install podman`, `sudo dnf install podman`):',
-    '  ask your person for the password.',
+    '  Podman 4.6 or newer. This needs an admin password: ask your person to run `sudo apt install podman`',
+    '  (or `sudo dnf install podman`) in their own terminal. Never ask for their password.',
+    '  If it gives no 4.6 or newer, ask your person.',
     IMAGE,
   ],
 }

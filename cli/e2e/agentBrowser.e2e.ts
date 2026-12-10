@@ -37,10 +37,10 @@ const GiB = 1024 ** 3
 /**
  * A `podman` that logs each argv as a line (the agent's own commands as `agent: <argv>`) and answers what a browser's
  * start asks, as Podman is in its mode file (`PodmanMode`, read at each call). Its machine commands change that file as
- * they would the real machine: `init` makes one, `start` runs it and gets Podman answering, `stop` stops it, and `set
- * --memory` gives it memory, on a stopped machine only. While Podman is down, or on macOS no machine runs, every call
- * but a machine command fails. `build` fails, waits for `<root>/build-release`, or builds; `ps` lists the browsers of
- * the daemon's other agents that the mode says run. `events` logs `events pid <pid>` before it waits, and streams
+ * they would the real machine: `init` makes one, `start` runs a stopped one and gets Podman answering, `stop` stops
+ * it, and `set --memory` gives it memory, on a stopped machine only. While Podman is down, or on macOS no machine runs,
+ * every call but a machine command fails. `build` fails, waits for `<root>/build-release`, or builds; `ps` lists the
+ * browsers of the daemon's other agents that the mode says run. `events` logs `events pid <pid>` before it waits, and streams
  * nothing. Its exec of the tool server (browser-tools.mjs) answers each line as the real one does: a snapshot with
  * [TREE], a screenshot with [SHOT], and the window with the size it was asked for. Its exec of the pipe to a browser's
  * screen (`socat`) logs which process started it, sends the server's banner, then sends back every byte it is sent, and
@@ -84,6 +84,8 @@ if (args[0] === 'machine') {
     save(mode)
   } else if (!machine) return fail((names[0] ?? ${JSON.stringify(MACHINE)}) + ': VM does not exist')
   else if (verb === 'start') {
+    // As Podman does (exit 125), so a running machine that stopped answering takes a stop first.
+    if (machine.Running) return fail(machine.Name + ': VM already running or starting')
     machine.Running = true
     mode.down = false
     save(mode)
@@ -203,11 +205,11 @@ function setMode(d: IsolatedDaemon, change: Partial<PodmanMode>): void {
 
 const PLAIN_NAME = '[A-Za-z0-9][A-Za-z0-9_.-]{0,63}'
 
-/** Every command a reply may give the agent to run: any other fails the test. */
+/** Every command a reply may name, the agent's to run or, with `sudo`, its person's: any other fails the test. */
 const AGENT_COMMANDS = [
   'podman ps', 'podman info', `podman machine (stop|start)( ${PLAIN_NAME})?`,
   `podman machine set --memory 4096( ${PLAIN_NAME})?`, `podman machine init --memory 4096( ${PLAIN_NAME})?`,
-  'brew install podman', 'brew upgrade podman',
+  'brew install podman', 'brew upgrade podman', 'sudo (apt|dnf) install podman',
 ].map((command) => new RegExp(`^${command}$`))
 
 /** The commands a reply names, as the agent reads them: each in backticks, split on ` && `. */
@@ -223,12 +225,14 @@ const runFile = promisify(execFile)
  * The agent runs each chain as its shell would, up to a command that fails. Podman's commands run the fake by its own
  * path, never through PATH, which finds the person's Podman on a developer's Mac, and the fake notes them as the agent's.
  * There is no "no Podman" mode (it is proved in the service's and Podman's specs), so `brew install podman` finds it
- * installed; `brew upgrade podman` brings it to the version a person's would.
+ * installed; `brew upgrade podman` brings it to the version a person's would. A `sudo` command is the person's, run in
+ * their own terminal (PERSON_FIXES), never the agent's.
  */
 async function runFixes(d: IsolatedDaemon, chains: string[][]): Promise<void> {
   for (const chain of chains) {
     for (const command of chain) {
       const [tool, ...args] = command.split(' ')
+      if (tool === 'sudo') continue
       if (tool === 'brew') {
         if (args[0] === 'upgrade') setMode(d, { version: HEALTHY.version })
         continue

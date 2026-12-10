@@ -191,6 +191,10 @@ describe('harness browser', () => {
   describe('each not-ready reply\'s line and fix', () => {
     const MACHINE = 'podman-machine-default'
     const AGAIN = 'Run this command again.'
+    /** Linux's install: the person's own password, which the agent never asks for, and a package manager that may give a
+     *  Podman older than 4.6 (Ubuntu 22.04, Debian 12). */
+    const ADMIN = 'This needs an admin password: ask your person to run `sudo apt install podman` (or `sudo dnf install podman`) '
+      + 'in their own terminal. Never ask for their password. If it gives no 4.6 or newer, ask your person. Then run this again.'
     const SAME = (line: string) => [() => line, line] as const
     /** The reply's state and its step or cause; macOS's line (given the machine's ` <name>`, or nothing); Linux's. */
     const rows: Array<readonly [name: string, reply: Record<string, unknown>, mac: (m: string) => string, linux: string]> = [
@@ -207,8 +211,7 @@ describe('harness browser', () => {
         "This computer has less than 3 GB for Podman; the browser can't run here. Ask your person."],
       ['needs_setup, no Podman', { state: 'needs_setup', cause: 'no_podman' },
         () => "Podman isn't installed. Run `brew install podman && podman machine init --memory 4096 && podman machine start`, then run this again.",
-        "Podman isn't installed. Install podman with your package manager (`sudo apt install podman` or `sudo dnf install podman`): "
-          + 'ask your person for the password. Then run this again.'],
+        `Podman isn't installed. ${ADMIN}`],
       ['needs_setup, no machine', { state: 'needs_setup', cause: 'no_machine' },
         (m) => `Podman has no machine. Run \`podman machine init --memory 4096${m} && podman machine start${m}\`, then run this again.`,
         "Browser isn't set up"],
@@ -217,12 +220,14 @@ describe('harness browser', () => {
         "Browser isn't set up"],
       ...(['podman_manual', 'podman_install_failed'] as const).map((state) => [state, { state },
         () => 'Install Podman yourself: `brew install podman`. Then run this again.',
-        'Install Podman yourself with your package manager (ask your person for the password). Then run this again.'] as const),
+        `Podman needs installing. ${ADMIN}`] as const),
       ['podman_old', { state: 'podman_old' },
-        () => 'Podman is older than 4.6. Run `brew upgrade podman`, then run this again.',
-        'Podman is older than 4.6. Update it with your package manager (ask your person for the password), then run this again.'],
+        () => 'Podman is older than 4.6. If Homebrew installed it: `brew upgrade podman`; otherwise ask your person to install '
+          + 'the newer one from podman.io. Then run this again.',
+        `Podman is older than 4.6. ${ADMIN}`],
       ['podman_down', { state: 'podman_down' },
-        (m) => `Podman isn't answering. Run \`podman machine start${m}\`, then run this again.`,
+        (m) => 'Podman\'s machine runs but isn\'t answering. Restarting it stops what runs on it: run `podman ps`; if anything '
+          + `runs, ask your person first. Then: \`podman machine stop${m} && podman machine start${m}\`, and run this again.`,
         "Podman isn't answering. `podman info` shows why. Then run this again."],
       ['browser_limit', { state: 'browser_limit' },
         ...SAME('Too many browsers run on this computer for its memory. Ask your person to stop one, then run this again.')],
