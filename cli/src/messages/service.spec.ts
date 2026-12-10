@@ -646,7 +646,7 @@ describe('harness tell: more work from the harness that started it', () => {
     t.setting(false)
     setAgentSettingsForTest(root, { agentsTellAgents: false, hachi: true })
     expect(await t.ask({ action: 'tell', pane: '%1', agentId: 'web', text: 'Add a test.' })).toMatchObject({ state: 'queued' })
-    expect(await t.ask({ action: 'tell', from: { machineId: 'm2', agentId: 'phone' }, machine: 'laptop', agentId: 'api', text: 'More.' }, OWNER_REMOTE)).toMatchObject({ state: 'queued' })
+    expect(await t.ask({ action: 'tell', from: { machineId: 'm2', agentId: 'phone' }, machine: 'laptop', agentId: 'api', text: 'More.' }, OWNER_LAPTOP)).toMatchObject({ state: 'queued' })
     // A start of the same harness's that was not Hachi's: agents-tell-agents still decides it.
     expect(await t.ask({ action: 'tell', pane: '%1', agentId: 'gone', text: 'x' })).toMatchObject({ error: 'TELL_OFF' })
     setAgentSettingsForTest(root, { agentsTellAgents: false, hachi: false })
@@ -659,13 +659,32 @@ describe('harness tell: more work from the harness that started it', () => {
     start('phone', 'web', 'm2', 'claude')
     allow(t)
     const from = { machineId: 'm2', agentId: 'phone' }
-    expect(await t.ask({ action: 'tell', from, machine: 'laptop', agentId: 'web', text: 'Ship the fix.' }, OWNER_REMOTE)).toMatchObject({ state: 'queued' })
+    expect(await t.ask({ action: 'tell', from, machine: 'laptop', agentId: 'web', text: 'Ship the fix.' }, OWNER_LAPTOP)).toMatchObject({ state: 'queued' })
     expect(t.delivered[0][1]).toBe('[from phone · Claude Code · laptop, the harness that started you: more work. It reads your answer itself.]\n\nShip the fix.')
     // Another harness on that machine, or one claiming to be this machine's over the relay.
-    expect(await t.ask({ action: 'tell', from: { machineId: 'm2', agentId: 'other' }, agentId: 'web', text: 'x' }, OWNER_REMOTE)).toMatchObject({ error: 'NOT_YOURS' })
-    expect(await t.ask({ action: 'tell', from: { machineId: 'm1', agentId: 'lead' }, agentId: 'web', text: 'x' }, OWNER_REMOTE)).toMatchObject({ error: 'NOT_FROM_THERE' })
-    expect(await t.ask({ action: 'tell', agentId: 'web', text: 'x' }, OWNER_REMOTE)).toMatchObject({ error: 'INVALID_REQUEST' })
+    expect(await t.ask({ action: 'tell', from: { machineId: 'm2', agentId: 'other' }, agentId: 'web', text: 'x' }, OWNER_LAPTOP)).toMatchObject({ error: 'NOT_YOURS' })
+    expect(await t.ask({ action: 'tell', from: { machineId: 'm1', agentId: 'lead' }, agentId: 'web', text: 'x' }, OWNER_LAPTOP)).toMatchObject({ error: 'NOT_FROM_THERE' })
+    expect(await t.ask({ action: 'tell', agentId: 'web', text: 'x' }, OWNER_LAPTOP)).toMatchObject({ error: 'INVALID_REQUEST' })
     expect(t.delivered).toHaveLength(1)
+  })
+
+  // The sending computer is the relay's record (`Asker.machine`), never the request's `from.machineId`.
+  it('tell from another computer: refuses a starter whose computer is not the one the relay names', async () => {
+    const t = setup({ tabs: [] })
+    start('phone', 'api', 'm2', 'claude')
+    start('lead', 'web')
+    allow(t)
+    const tell = { action: 'tell', from: { machineId: 'm2', agentId: 'phone' }, machine: 'laptop', agentId: 'api', text: 'Ship the fix.' }
+    const desk: Asker = { local: false, owner: true, machine: { machineId: 'm3', label: 'desk' } }
+    for (let i = 0; i < LIMITS.perSender; i++) expect(await t.ask(tell, desk)).toEqual(NOT_FROM_ASKER)
+    expect(await t.ask(tell, OWNER_REMOTE)).toEqual(NOT_FROM_ASKER)
+    expect(t.delivered).toEqual([])
+    expect((await t.ask({ action: 'history', tabId: 'told' })).messages).toEqual([])
+    // None of them counted against the starter's rate: its own computer still tells.
+    expect(await t.ask(tell, OWNER_LAPTOP)).toMatchObject({ state: 'queued' })
+    // A tell from a pane here names no computer: unchanged.
+    expect(await t.ask({ action: 'tell', pane: '%1', agentId: 'web', text: 'More.' })).toMatchObject({ state: 'queued' })
+    expect(t.delivered.map(([agentId]) => agentId)).toEqual(['api', 'web'])
   })
 
   it('waits while the harness is busy, and is refused at the next look once the person turns it off', async () => {
@@ -696,7 +715,7 @@ describe('harness tell: more work from the harness that started it', () => {
     start('phone', 'web', 'm2', 'claude')
     allow(t)
     const answer = await t.ask({ action: 'deliver', message: { id: 'm00000dd', tabId: 'told', text: 'hi', at: 5,
-      from: { machineId: 'm2', agentId: 'phone', name: 'phone', engine: 'claude', machine: 'laptop' }, to: [{ machineId: 'm1', agentId: 'web', name: 'web' }] } }, OWNER_REMOTE)
+      from: { machineId: 'm2', agentId: 'phone', name: 'phone', engine: 'claude', machine: 'laptop' }, to: [{ machineId: 'm1', agentId: 'web', name: 'web' }] } }, OWNER_LAPTOP)
     expect(answer.statuses).toEqual([expect.objectContaining({ agentId: 'web', state: 'failed' })])
     expect(t.delivered).toEqual([])
   })
