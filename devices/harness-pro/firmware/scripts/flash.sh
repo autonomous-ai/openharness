@@ -6,6 +6,7 @@
 # The daemon holds the port, so it is stopped for the flash and started again afterwards, and the flasher
 # flag tells it the port is busy on purpose. The chip and MAC are checked first: a different unit or
 # silicon revision gets exit status 2 and nothing is written.
+# Another Harness board on the same USB hub gets exit status 3 before the daemon is stopped (one board per hub, #5086).
 set -u
 
 BUILD_DIR=build
@@ -31,6 +32,16 @@ for f in "$BUILD_DIR/bootloader/bootloader.bin" "$BUILD_DIR/partition_table/part
         exit 1
     fi
 done
+
+# Checked before anything stops or writes. The script names each board on stdout (exit 1) or says why it cannot read
+# the USB device list on stderr (exit 2).
+neighbours=$(python3 -I scripts/usb_neighbours.py --port "$PORT"); rc=$?
+if [ "$rc" -eq 1 ]; then
+    echo "refusing to flash: another Harness board shares this USB hub: ${neighbours//$'\n'/; }. Unplug it first: one board per hub while flashing." >&2
+    exit 3
+elif [ "$rc" -ne 0 ]; then
+    exit 1
+fi
 
 mkdir -p "$(dirname "$FLAG")"
 date +%s > "$FLAG"

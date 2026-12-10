@@ -24,6 +24,8 @@ devices/harness-pro/firmware/scripts/flash.sh [--build-dir DIR]
 
 The script checks the chip revision (ESP32-P4 v3.2) and the MAC before it writes anything, and exits with status 2 if
 either differs. Never bypass it. The script stops the daemon for the flash and starts it again afterwards.
+Flash with one board per USB hub or port group: while another Harness board (Pro, Max or round dial) shares the hub,
+the script names it and exits with status 3 before it stops the daemon.
 
 ## Factory image
 

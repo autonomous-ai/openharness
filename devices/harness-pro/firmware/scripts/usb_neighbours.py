@@ -1,0 +1,78 @@
+#!/usr/bin/env python3
+"""Name every other Espressif board (a Pro, Max or round dial) under the same parent USB hub as PORT.
+
+    python3 -I usb_neighbours.py --port /dev/cu.usbmodem31101 [--ioreg-plist FILE]
+
+Flashing a Pro dropped mid-write while other boards shared its hub (#5086), so a flash wants one board per hub. It only
+reads macOS's USB device list (`ioreg -p IOUSB -l -a`, or FILE). Exit 0: no other board there; 1: one line per board
+on stdout; 2: the list or the port cannot be read. No ioreg (not macOS): a warning and exit 0.
+"""
+import argparse
+import plistlib
+import re
+import subprocess
+import sys
+
+ESPRESSIF = 0x303A
+
+
+def digits(location):
+    """A port name's location digits: the locationID in hex without its trailing zeros (0x03110000 -> 311)."""
+    return f"{location:x}".rstrip("0")
+
+
+def parent(loc_digits):
+    """The parent hub: the location with its last non-zero nibble dropped (311 -> 31)."""
+    return loc_digits[:-1].rstrip("0")
+
+
+def fail(message):
+    print(f"usb_neighbours: {message}", file=sys.stderr)
+    sys.exit(2)
+
+
+def boards(node):
+    if node.get("idVendor") == ESPRESSIF and isinstance(node.get("locationID"), int):
+        yield node
+    for child in node.get("IORegistryEntryChildren", []):
+        yield from boards(child)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--port", required=True)
+    ap.add_argument("--ioreg-plist")
+    args = ap.parse_args()
+    # The name is the location digits and a 2-digit interface number: /dev/cu.usbmodem31101 is location 311.
+    m = re.fullmatch(r"/dev/(?:cu|tty)\.usbmodem([0-9a-fA-F]+)[0-9]{2}", args.port)
+    if not m:
+        fail(f"{args.port!r} is no /dev/cu.usbmodem port: its hub cannot be told")
+    target = m[1].lower()
+    try:
+        if args.ioreg_plist:
+            with open(args.ioreg_plist, "rb") as f:
+                raw = f.read()
+        else:
+            raw = subprocess.run(["ioreg", "-p", "IOUSB", "-l", "-a"], capture_output=True, check=True,
+                                 timeout=30).stdout
+        tree = plistlib.loads(raw)
+    except FileNotFoundError as e:
+        if args.ioreg_plist:
+            fail(e)
+        print("usb_neighbours: no ioreg (macOS only): the USB hub was not checked", file=sys.stderr)
+        return 0
+    except (OSError, subprocess.SubprocessError, plistlib.InvalidFileException, ValueError) as e:
+        fail(f"cannot read the USB device list: {e}")
+    found = list(boards(tree)) if isinstance(tree, dict) else []
+    if target not in {digits(b["locationID"]) for b in found}:
+        print(f"usb_neighbours: {args.port} is not in the USB device list", file=sys.stderr)
+    others = [b for b in found if digits(b["locationID"]) != target
+              and parent(digits(b["locationID"])) == parent(target)]
+    for b in others:
+        print(f"/dev/cu.usbmodem{digits(b['locationID'])}01 (location 0x{b['locationID']:08x}, "
+              f"serial {b.get('USB Serial Number', 'unknown')})")
+    return 1 if others else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
