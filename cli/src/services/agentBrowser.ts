@@ -698,12 +698,16 @@ export function startAgentBrowser(core: CoreApi, ports: Pick<CorePorts, 'agentBr
    * it again.
    */
   const stopByAgent = (agentId: string): Reply => {
-    log(`agent browser ${agentId}: stop by agent`)
-    pendingStarts.delete(agentId)
+    const superseded = pendingStarts.delete(agentId)
+    // Stopped when it runs, readies or has failed, or when a pane move queued to it would turn it on (its stop keeps that
+    // off), never for a removal already queued: a loop of stops queued one each, without bound (review, #5080).
+    const running = attached.delete(agentId) || browsers.state(agentId) !== undefined || moving.has(agentId)
+    // A stop that changes nothing is not said: such a loop would fill the log.
+    if (superseded || running || isOn(agentId)) log(`agent browser ${agentId}: stop by agent`)
     stoppedByAgent.add(agentId)
     toolServers.end(agentId, 'STOPPED_BY_AGENT')
     notices.stoppedByAgent(agentId)
-    if (attached.delete(agentId) || browsers.state(agentId) || browsers.pending(agentId)) void browsers.stop(agentId)
+    if (running) void browsers.stop(agentId)
     let changed: 'changed' | 'same' | 'held'
     try { changed = setOn(agentId, false, 'agent') } catch (error) { return named(error) }
     if (changed === 'changed') count('agent_browser_agent_stopped')
