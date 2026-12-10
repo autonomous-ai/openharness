@@ -7,7 +7,7 @@
 //    window does not slow this side down — the dial's ring overflows and the bytes are gone with no error.
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { CIRCLE_OTA_KEY, FW_MAX_RESENDS, FW_SLICE_BYTES, FW_WINDOW_BYTES, FirmwareTransfer, MAX_OTA_KEY, PRO_OTA_KEY, fetchRelease, isP4Board, readRelease, otaKeyFor, otaKeyForBoard, shouldOffer } from './fwPush.js'
+import { CIRCLE_OTA_KEY, FW_MAX_RESENDS, FW_SLICE_BYTES, FW_WINDOW_BYTES, FirmwareTransfer, MAX_OTA_KEY, PRO_OTA_KEY, fetchRelease, isP4Board, otaKeyFor, otaKeyForBoard, readRelease, shouldOffer } from './fwPush.js'
 
 describe('shouldOffer', () => {
   it('offers a strictly newer release', () => {

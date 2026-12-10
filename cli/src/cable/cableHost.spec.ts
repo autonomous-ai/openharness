@@ -106,11 +106,16 @@ describe('firmwareFor with no entry for the key', () => {
     expect(fetched).toHaveBeenCalledTimes(1)
   })
 
-  it('reads again at a keepalive once the miss is older than its keep', async () => {
+  it('keeps the miss for its whole keep and reads again once it is that old', async () => {
+    // Both sides of the bound: two reads an hour per linked Max, and a first image reaches it within the keep.
     const fetched = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => noMax())
     const host = new DaemonCableHost(wiring())
+    const readAt = Date.now()
     await host.firmwareFor('0.1.0', 'harness-max', true)
-    vi.setSystemTime(Date.now() + MISSING_KEEP_MS + 1)
+    vi.setSystemTime(readAt + MISSING_KEEP_MS - 1)
+    await host.firmwareFor('0.1.0', 'harness-max', true)
+    expect(fetched).toHaveBeenCalledTimes(1)
+    vi.setSystemTime(readAt + MISSING_KEEP_MS)
     await host.firmwareFor('0.1.0', 'harness-max', true)
     expect(fetched).toHaveBeenCalledTimes(2)
   })

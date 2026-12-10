@@ -337,7 +337,7 @@ export class DaemonCableHost implements CableHost {
   private laneRetry: NodeJS.Timeout | null = null
   private laneTries = 0
 
-  /** The last good manifest read per OTA key, for keepalives, null when it had no entry — see firmwareFor. */
+  /** The last good manifest read per OTA key, for keepalives; its release is null when it had no entry — see firmwareFor. */
   private readonly releases = new Map<string, { release: FirmwareRelease | null; at: number }>()
 
   /**
