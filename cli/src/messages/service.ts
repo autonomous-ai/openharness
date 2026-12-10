@@ -1949,7 +1949,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       const session = localAgent(agentId)
       return session?.active && core.agents.terminalAvailable(agentId) ? { engine: session.engine } : null
     },
-    guest: guestHere,
+    guest: guestOf,
     // The machine id read at each press: it is the sign-in's, which can change while this service runs.
     door: options.pressKeys ?? ((agentId, keys, by) => localDoor(at(self()))(agentId, keys, by)),
     // As `deliverFromTab` refuses a message under an id another sender's holds.
