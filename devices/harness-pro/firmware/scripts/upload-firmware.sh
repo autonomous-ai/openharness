@@ -19,8 +19,6 @@ BASE_URL="${GCS_PUBLIC_BASE_URL:-https://storage.googleapis.com/${BUCKET}}"
 METADATA_PATH="harness/esp32/ota/metadata.json"
 IDF_DIR="${IDF_DIR:-$HOME/esp/esp-idf-5.5.4}"
 BUILD_DIR="build-release"
-# UPLOAD_FW_ESPTOOL is for test_upload_checks.sh's fake only; a plain ESPTOOL some shell exports is never read.
-ESPTOOL="${UPLOAD_FW_ESPTOOL:-$HOME/.harness/flasher/esptool-v5.3.1-macos-amd64/esptool-macos-amd64/esptool}"
 
 usage() { echo "$USAGE" >&2; exit 64; }
 # A flag's value missing or empty is the usage line: an empty --check-only would otherwise fall through to a release.
@@ -184,13 +182,20 @@ print_plan() {
 # The plan --dry-run prints, for a given version and app: no manifest read, no build.
 if [ -n "$PLAN_TEST" ]; then VER="$PLAN_TEST"; BIN="$PLAN_BIN"; PREV=""; release_facts; print_plan; exit 0; fi
 
+# Every run from here reads an image with esptool: the one Harness's flasher picks for this machine and pins (#5111),
+# so an Apple Silicon Mac gets the arm64 build and needs no Rosetta. Resolved before the manifest read and the build. A
+# plain ESPTOOL some shell exports is never read.
+ESPTOOL="$(bash "$(dirname "$0")/../../../../website/src/app/flash-circle.sh/flash-circle.sh" --esptool-path)" || {
+    echo "error: no esptool for this Mac ($(uname -s)-$(uname -m)): Harness's flasher could not install its pinned" \
+         "esptool (the reason is above). Connect to the network once and re-run." >&2
+    exit 1
+}
+
 # check_image BIN -> prints every reason it is refused; returns 1 if any.
 check_image() {
     local bin="$1" info bad=0
     [ -f "$bin" ] || { echo "refused: $bin not found" >&2; return 1; }
-    if [ -x "$ESPTOOL" ]; then info="$("$ESPTOOL" image-info "$bin" 2>&1)"
-    else info="$(python3 -m esptool image-info "$bin" 2>&1)" || { echo "refused: no esptool (flasher or python -m esptool)" >&2; return 1; }
-    fi
+    info="$("$ESPTOOL" image-info "$bin" 2>&1)"
     printf '%s' "$info" | grep -q 'Chip ID: 18 (ESP32-P4)' || { echo "refused: chip is not esp32p4" >&2; bad=1; }
     printf '%s' "$info" | grep -q 'Minimal chip revision: v3\.0,' || { echo "refused: minimum chip revision is not v3.0" >&2; bad=1; }
     # esptool 5.3.1 does not print the app description, so read esp_app_desc_t directly:
