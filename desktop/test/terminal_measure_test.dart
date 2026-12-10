@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/measurement/terminal_measure.dart';
 
@@ -19,6 +20,24 @@ ui.FrameTiming _frame(int number, {required int rasterWall}) => ui.FrameTiming(
   rasterFinishWallTime: rasterWall,
   frameNumber: number,
 );
+
+/// A frame drawn while a pane scrolls, finished at [finishedWall].
+ui.FrameTiming _drawn(
+  int finishedWall, {
+  int build = 1000,
+  int raster = 1000,
+  int total = 3000,
+}) => ui.FrameTiming(
+  vsyncStart: 0,
+  buildStart: 0,
+  buildFinish: build,
+  rasterStart: total - raster,
+  rasterFinish: total,
+  rasterFinishWallTime: finishedWall,
+);
+
+const _goldenLines =
+    'tool/native_benchmark/fixtures/terminal_measure_lines.txt';
 
 Map<String, int> _fields(String line) => {
   for (final pair in line.split(' ').skip(1))
@@ -95,9 +114,7 @@ void main() {
         'raster_p50_us=6500 raster_p95_us=9600 raster_max_us=9600 '
         'total_p50_us=12000 total_p95_us=20000 total_max_us=20000';
     expect(rig.lines, [golden]);
-    final shared = File(
-      'tool/native_benchmark/fixtures/terminal_measure_lines.txt',
-    ).readAsLinesSync();
+    final shared = File(_goldenLines).readAsLinesSync();
     expect(shared.first, golden);
   });
 
@@ -243,6 +260,9 @@ void main() {
       broken.frameTimings([_frame(1, rasterWall: _wall + 300)]);
       probe.key();
       probe.reset();
+      broken.scrollInput();
+      broken.scrollMoved();
+      broken.frameTimings([_drawn(_wall + 2000)]);
       now = 2000000;
       broken.flush();
     }, returnsNormally);
@@ -323,5 +343,117 @@ void main() {
     rig.at(10, rig.measure.typing().key);
     rig.at(20, probe.key);
     expect(rig.attached, 1);
+  });
+
+  test('one gesture over three frames gives the golden scroll line', () {
+    const start = 2000000000;
+    rig.at(start - _wall, rig.measure.scrollInput);
+    rig.measure.frameTimings([
+      _drawn(start - 5000),
+      _drawn(start + 10000, build: 4000, raster: 3000, total: 9000),
+      _drawn(start + 20000, build: 9000, raster: 2000, total: 12000),
+    ]);
+    rig.measure.frameTimings([
+      _drawn(start + 30000, build: 3000, raster: 18000, total: 22000),
+      // Past its last activity and the quiet time: it closes the gesture and
+      // is not one of its frames.
+      _drawn(start + 300000, build: 30000, raster: 30000, total: 60000),
+    ]);
+    rig.at(start - _wall + 400000, rig.measure.flush);
+
+    const golden =
+        'scroll gestures=1 frames=3 over_8ms=2 over_16ms=1 '
+        'frame_p50_us=12000 frame_p95_us=22000 frame_p99_us=22000 '
+        'frame_max_us=22000 build_p95_us=9000 raster_p95_us=18000';
+    expect(rig.lines, [golden]);
+    expect(File(_goldenLines).readAsLinesSync()[1], golden);
+  });
+
+  test('scroll moves within 250 ms keep the gesture open; a move with no '
+      'gesture opens none', () {
+    // Output that keeps a pane at its tail moves its scroll offset too: with
+    // no gesture open, that is not scrolling.
+    rig.at(0, rig.measure.scrollMoved);
+    rig.measure.frameTimings([_drawn(_wall + 1000)]);
+    rig.at(2000, rig.measure.flush);
+    expect(rig.lines, isEmpty);
+    expect(rig.attached, 0);
+
+    rig.at(1000000, rig.measure.scrollInput);
+    expect(rig.attached, 1);
+    // A fling: the pane goes on moving after the fingers leave.
+    rig.at(1200000, rig.measure.scrollMoved);
+    rig.at(1400000, rig.measure.scrollMoved);
+    rig.measure.frameTimings([
+      _drawn(_wall + 1600000),
+      // Past the last move and the quiet time: the gesture is over.
+      _drawn(_wall + 1700000),
+    ]);
+    rig.at(1800000, rig.measure.scrollMoved);
+    rig.measure.frameTimings([_drawn(_wall + 1850000)]);
+    // Input after a quiet time is a gesture of its own.
+    rig.at(3000000, rig.measure.scrollInput);
+    rig.at(3200000, rig.measure.scrollInput);
+    rig.at(3500000, rig.measure.scrollInput);
+    rig.at(4000000, rig.measure.flush);
+
+    expect(rig.lines, hasLength(1));
+    expect(rig.lines.single, matches(RegExp(r'^scroll( [a-z0-9_]+=\d+)+$')));
+    final line = _fields(rig.lines.single);
+    expect(line['gestures'], 3);
+    expect(line['frames'], 1);
+    expect(rig.attached, 1);
+  });
+
+  test('the scroll window closes at a hundred gestures', () {
+    for (var i = 0; i < TerminalMeasure.windowMostGestures; i++) {
+      final start = i * 290000;
+      rig.at(start, rig.measure.scrollInput);
+      rig.measure.frameTimings([_drawn(_wall + start + 260000)]);
+    }
+    expect(rig.lines, [
+      'scroll gestures=${TerminalMeasure.windowMostGestures} frames=0 '
+          'over_8ms=0 over_16ms=0',
+    ]);
+    rig.measure.flush();
+    expect(rig.lines, hasLength(1));
+  });
+
+  testWidgets('hiding the app flushes both windows', (tester) async {
+    final lines = <String>[];
+    var now = 0;
+    final measure = TerminalMeasure(
+      sink: lines.add,
+      monotonicMicros: () => now,
+      wallMicros: () => now + _wall,
+      afterNextFrame: (built) => built(1),
+    );
+    final binding = tester.binding;
+    addTearDown(() => binding.removeTimingsCallback(measure.frameTimings));
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+
+    final probe = measure.typing();
+    probe.key();
+    now = 100;
+    probe.framed()!.sent();
+    now = 1000;
+    probe.received();
+    probe.written();
+    measure.scrollInput();
+    expect(lines, isEmpty);
+
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    final whileInactive = List.of(lines);
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    final hidden = List.of(lines);
+    // A hidden app draws no frames: show it again for the tests after this.
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+
+    expect(whileInactive, isEmpty);
+    expect(hidden, [
+      'typing keys=0 unmatched=1',
+      'scroll gestures=1 frames=0 over_8ms=0 over_16ms=0',
+    ]);
   });
 }
