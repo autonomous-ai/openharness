@@ -1019,6 +1019,24 @@ describe('harness show by an account name (`resolve`, the spec\'s section 5)', (
     t.service.stop()
   })
 
+  it('so is it while a harness of the account on another computer has no name told, though that computer answered', async () => {
+    const t = setup({ bob: true })
+    t.service.start()
+    await t.settle()
+    t.tick(FRESH_MS)
+    expect(await t.ask({ action: 'send', pane: '%1', to: 'web', text: 'x' })).toMatchObject({ recipients: [{ name: 'bob/web-b0b0' }] })
+    // phone joins `web` within the minute m2 was asked: it could be called `web` there.
+    t.tabs[1].panes = [builder, pm, phone]
+    t.tick(FRESH_MS)
+    const ambiguous = { error: 'AMBIGUOUS_RECIPIENT', detail: '"web" could be bob/web-b0b0 or harness-phon.' }
+    expect(await t.ask({ action: 'send', pane: '%1', to: 'web', text: 'x' })).toEqual(ambiguous)
+    expect(await t.ask({ action: 'resolve', name: 'web' })).toEqual(ambiguous)
+    // Once m2 has told its name, the bare name is Bob's harness's, as before.
+    t.tick(WHO_MS)
+    expect(await t.ask({ action: 'send', pane: '%1', to: 'web', text: 'x' })).toMatchObject({ recipients: [{ name: 'bob/web-b0b0' }] })
+    t.service.stop()
+  })
+
   it('before this computer knows its account, says the tabs could not be read, and counts nothing', async () => {
     const t = setup({ joined: true, identity: () => new Promise(() => {}) })
     t.service.start()
