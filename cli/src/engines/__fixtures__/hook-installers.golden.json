@@ -1085,6 +1085,10 @@
    }
   ],
   "files": {
+   "home/.harness": {
+    "type": "dir",
+    "mode": "700"
+   },
    "moved/claude-work": {
     "type": "dir",
     "mode": "755"
@@ -2899,6 +2903,10 @@
    }
   ],
   "files": {
+   "home/.harness": {
+    "type": "dir",
+    "mode": "700"
+   },
    "moved/codex-work": {
     "type": "dir",
     "mode": "755"

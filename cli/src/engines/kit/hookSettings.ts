@@ -78,11 +78,12 @@ export async function installHookSettings(engine: HookEngine, settings: HookSett
 
 /**
  * Agent Messages' block (kit/messagesHook.ts) in the engine's settings: exactly one, in its event, running the
- * current command, every other block as it was; its script beside the inboxes; and for Codex, the block
- * recorded as reviewed like Harness's others. Harness's allowance goes in the same write where it is a list in
- * the same file, or in its own rules file. It shares their reservation and deadline. An optional failure is
- * harmless only while the required hooks remain exactly as confirmed; an uncertain partial write holds launch.
- * A message can still reach an idle agent, typed, and a command not allowed asks, as before.
+ * current command, every other block as it was; its script beside the inboxes, written first; and for Codex, the
+ * block recorded as reviewed like Harness's others. Without its script no block of ours stays in the event, and the
+ * review record of one an earlier install wrote goes in the same write. Harness's allowance goes in the same write
+ * where it is a list in the same file, or in its own rules file. It shares their reservation and deadline. An optional
+ * failure is harmless only while the required hooks remain exactly as confirmed; an uncertain partial write holds
+ * launch. A message can still reach an idle agent, typed, and a command not allowed asks, as before.
  */
 async function installMessagesBlock(engine: HookEngine, settings: HookSettings, home: string, attempt: HookPreparationAttempt, verifyRequired: () => void,
   platform: NodeJS.Platform): Promise<void> {
@@ -90,7 +91,14 @@ async function installMessagesBlock(engine: HookEngine, settings: HookSettings, 
   const root = env.HARNESS_AGENT_MESSAGES_DIR
   const inboxCommand = messagesCommand(root)
   const { inbox, allow } = settings
-  let blockChanged = inbox !== undefined
+  // The file by its fixed name and its engine's, never its path, which names the person's home.
+  const notInstalled = `[hooks] Agent Messages' hook not installed in ${engineName(engine)}'s ${settings.fileName} (messages reach its agents once they are idle):`
+  // The script before any settings or review record that names its block: Codex runs a hook it recorded as reviewed
+  // without asking, so a trusted hook names only a script already written.
+  let scripted = true
+  if (inbox) try { writeMessagesHook(root) } catch (err) { scripted = false; console.warn(notInstalled, errorKind(err)) }
+  // A block left out for want of its script is not installed, which is said once, above.
+  let blockChanged = inbox !== undefined && scripted
   // The settings file only for what goes in it: on Windows Codex has no Messages block and its allowance is a file of
   // its own, so its hooks.json and review records stay as the hooks' own write left them.
   if (inbox || (allow && 'list' in allow)) try {
@@ -107,31 +115,31 @@ async function installMessagesBlock(engine: HookEngine, settings: HookSettings, 
         allowed = withRules(current, allow.list, group, allow.unless ?? [], platform) || allowed
       }
     }
-    if (inbox) {
+    // The settings with ours still in them, whose review record goes with a block taken out below.
+    let removed = false, pruned: Settings | undefined
+    if (inbox && !scripted) {
+      pruned = { hooks: { ...current.hooks } }
+      removed = withoutOwnHooks(current.hooks, isMessagesBlock, (event) => event === inbox.event) > 0
+    } else if (inbox) {
       const blocks = current.hooks[inbox.event] ?? []
       const ours = blocks.filter(isMessagesBlock)
       blockChanged = ours.length !== 1 || ours[0].matcher !== undefined || ours[0].hooks?.length !== 1
         || ours[0].hooks[0]?.command !== inboxCommand || ours[0].hooks[0]?.timeout !== settings.timeout
       current.hooks[inbox.event] = [...foreignHookBlocks(blocks, isMessagesBlock), { hooks: [{ type: 'command', command: inboxCommand, timeout: settings.timeout }] }]
     }
-    const changed = allowed || blockChanged
+    const changed = allowed || blockChanged || removed
     const next = changed ? JSON.stringify(current, null, 2) + '\n' : observed.content!
-    const reviewed = settings.reviewed ? prepareReviewed(settings.reviewed, home, file, JSON.parse(next) as Settings, platform) : null
+    const reviewed = settings.reviewed ? prepareReviewed(settings.reviewed, home, file, JSON.parse(next) as Settings, platform, pruned) : null
     reviewed?.verify()
     const published = await observed.replace(next, attempt)
     const approval = await reviewed?.commit(attempt)
     published.verify(); approval?.verify()
-    if (inbox) writeMessagesHook(root)
   } catch (err) {
     const held = err instanceof HookPreparationHeld ? err.hold : errorKind(err)
-    // The file by its fixed name and its engine's, never its path, which names the person's home.
-    if (blockChanged) console.warn(`[hooks] Agent Messages' hook not installed in ${engineName(engine)}'s ${settings.fileName} (messages reach its agents once they are idle):`, held)
-    else {
-      // The hook was already in place and only the allowance was refused (a read-only file): its script is
-      // still kept current, and the log names what failed rather than calling the hook missing.
-      console.warn(`[hooks] could not allow Harness's agent commands in ${engineName(engine)}'s ${settings.fileName} (the engine asks before each one):`, held)
-      if (inbox) try { writeMessagesHook(root) } catch { /* the hook runs nothing it cannot find; messages wait for idle */ }
-    }
+    if (blockChanged) console.warn(notInstalled, held)
+    // The hook was already in place, or left out for want of its script, and the allowance was refused (a read-only
+    // file): the log names what failed rather than calling the hook missing again.
+    else console.warn(`[hooks] could not allow Harness's agent commands in ${engineName(engine)}'s ${settings.fileName} (the engine asks before each one):`, held)
     verifyRequired()
   }
   if (allow && 'fileName' in allow) {
