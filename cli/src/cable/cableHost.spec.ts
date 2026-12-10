@@ -2872,6 +2872,22 @@ describe('the dial that shows one app at a time', () => {
     expect(await harness()).toStrictEqual({ id: 'harness', name: 'Harness', count: 2, waiting: 1, working: 1 })
   })
 
+  it('on the tab, a window that lists no agent gives the Pro no Harness row, as no app with none is listed', async () => {
+    const host = setup(five(), { sessions })
+    const ids = async () => (await host.listAgentSnapshot({ apps: true, withHarness: true })).apps?.apps.map((a) => a.id)
+    onTab(host, [])
+    expect(await ids()).toEqual(['ghostty', 'vscode'])
+    onTab(host, ['gone'])
+    expect(await ids()).toEqual(['ghostty', 'vscode'])
+  })
+
+  it('eighteen other apps and a window agent: the Pro\'s tab apps are Harness and the first fifteen', async () => {
+    const others = APP_IDS.filter((app) => app !== 'harness')
+    const host = setup(others.map((app) => agent(`a-${app}`, app)), { sessions })
+    onTab(host, ['h1'])
+    expect((await host.listAgentSnapshot({ apps: true, withHarness: true })).apps?.apps.map((a) => a.id)).toEqual(['harness', ...others.slice(0, 15)])
+  })
+
   it('on the tab the list of apps switches no filter', async () => {
     const agents = five()
     const appSwitched = vi.fn()

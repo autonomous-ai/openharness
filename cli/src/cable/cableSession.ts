@@ -509,7 +509,7 @@ export interface CableHost {
   /** Pane rows and workspace identity from the same desktop announcement; with no window, `view: 'machine'` when the
    *  rows are this computer's agents instead. Asked with `apps` (a dial that says `appFilter`), the machine view is the
    *  shown app's ring and `apps` the list the dial picks from, the same for a Harness Pro as for a round dial (#4862).
-   *  `withHarness` keeps Harness among the tab's apps (#5087). */
+   *  `withHarness` puts a Harness row first among the tab's apps, counting the window's agents (#5087). */
   listAgentSnapshot?(opts?: { apps?: boolean; withHarness?: boolean }): Promise<{ agents: CableAgent[]; tab: string; total: number; view?: 'machine'; apps?: AppList }>
   /** The dial picked an app, or a tapped notice turns it to its agent's app (`notice`). `ignored` on a window's tab;
    *  `tabs` when Harness was picked on an app's ring, and the dials hold the window's tab again. */
@@ -3369,8 +3369,9 @@ export class CableSession {
   }
 
   /** The list this dial is sent: the shown app's ring for a dial that says `appFilter`, the single ring for one that does
-   *  not, the tab's while a window holds it. An `appCards` dial (the Pro) lists Harness among the tab's apps: its Talk
-   *  opens Harness's Tabs from that row (#5087); the round dial's switch is on Harness already. */
+   *  not, the tab's while a window holds it. A dial that says `appCards` lists Harness among the tab's apps: the Pro's
+   *  Talk opens Harness's Tabs from that row (#5087), and the Max reads `apps` only in the machine view; the round dial's
+   *  switch is on Harness already. */
   private async agentSnapshot() {
     const opts = this.appCards ? { ...this.asItself, withHarness: true } : this.asItself
     return this.host.listAgentSnapshot ? await this.host.listAgentSnapshot(opts) : {

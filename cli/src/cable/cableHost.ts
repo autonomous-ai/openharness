@@ -1128,7 +1128,7 @@ export class DaemonCableHost implements CableHost {
    *   - a window with panes                → those agents, in tile order; a tile whose machine dropped out
    *                                          is held from the router's `knownAgents` (see listAgentsFlat).
    * A dial that says `appFilter` is also sent, on the tab, the other apps it can switch to (see tabApps); with
-   * `withHarness` (a Pro, whose Talk lists Harness among its apps), Harness's row too.
+   * `withHarness` (a device that says `appCards`), a Harness row first that counts the window's agents.
    */
   async listAgents(): Promise<CableAgent[]> {
     return (await this.listAgentSnapshot()).agents
@@ -1268,21 +1268,22 @@ export class DaemonCableHost implements CableHost {
 
   /** The apps the window's tab can switch to: every app with agents but Harness, which the tab already is, in the order
    *  they appeared, as the machine view's list. It never asks `filter.shown()`, which can switch the filter and push
-   *  every dial from a read that shows no app. With `window`, the window's agents, Harness's row goes first: the Pro's
-   *  Talk lists it and opens Tabs from it, where the round dial draws every row it is sent (#5087). */
+   *  every dial from a read that shows no app. With `window`, the window's agents, a Harness row goes first, counting
+   *  them by the states their cards left, as the Pro's Harness card does: the Pro's Talk lists it and opens Tabs from it,
+   *  where the round dial draws every row it is sent (#5087). */
   private tabApps(agents: HostAgent[], window?: readonly string[]): AppList {
     this.rings.update(agents, this.ranks)
-    const others = this.rings.apps().filter((a) => a.id !== 'harness').map((a) => this.appRow(a, agents))
     const states = (window ?? []).map((id) => this.harness.stateOf(id))
     const harness: AppEntry[] = states.length ? [{
       id: 'harness', name: appDisplayName('harness'), count: states.length,
       waiting: states.filter((s) => s === 'needs-you').length, working: states.filter((s) => s === 'working').length,
     }] : []
-    return { shown: 'harness', apps: [...harness, ...others].slice(0, APP_LIMIT) }
+    const others = this.rings.apps().filter((a) => a.id !== 'harness').slice(0, APP_LIMIT - harness.length)
+    return { shown: 'harness', apps: [...harness, ...others.map((a) => this.appRow(a, agents))] }
   }
 
   /** The agents of every tab of the window, once each, that a machine lists: what Tabs and the Pro's Harness card show,
-   *  across machines, by the states their cards left. */
+   *  across machines. */
   private windowAgents(byId: ReadonlyMap<string, CableAgent>): string[] {
     return [...new Set(this.swarms?.swarms.flatMap((s) => s.agentIds) ?? [])].filter((id) => byId.has(id))
   }
