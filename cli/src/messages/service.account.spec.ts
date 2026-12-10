@@ -942,6 +942,18 @@ describe('harness show by an account name (`resolve`, the spec\'s section 5)', (
     t.service.stop()
   })
 
+  it('before this computer knows its account, says the tabs could not be read, and counts nothing', async () => {
+    const t = setup({ joined: true, identity: () => new Promise(() => {}) })
+    t.service.start()
+    await t.settle()
+    t.tick(FRESH_MS)
+    expect(await t.ask({ action: 'resolve', name: 'builder-buil' }))
+      .toEqual({ error: 'DIRECTORY_UNAVAILABLE', detail: 'Harness could not read who is in which tab. Try again in a moment.' })
+    expect(logged.filter((line) => line.includes(' refused · '))).toEqual([])
+    expect(t.counted()).toEqual([])
+    t.service.stop()
+  })
+
   it('refuses a name no harness has, and a name two could be', async () => {
     const t = setup({ tabs: [{ id: 'app', name: 'app', panes: [lead, api] }, { id: 'web', name: 'web', panes: [builder, pm, phone] }] })
     expect(await t.ask({ action: 'resolve', name: 'nobody' })).toEqual({ error: 'UNKNOWN_RECIPIENT', detail: 'No harness named "nobody" in your account. harness send lists them.' })
