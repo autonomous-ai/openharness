@@ -357,7 +357,13 @@ describe('harness keys, on the teammate\'s computer', () => {
         expect(await t.ask(pressOf({ id, from: tablet }), asker)).toEqual({ error: 'NOT_YOURS', detail: NOT_FROM_ASKER })
       }
     }
+    // laptop's command for a harness on desk is not this computer's to press either.
+    expect(await t.ask(pressOf({ id: 'm0000002', to: { machineId: 'm3', agentId: 'api', name: 'api-api' } }), LAPTOP))
+      .toEqual({ error: 'NOT_YOURS', detail: NOT_FROM_ASKER })
     expect(t.pressKeys).toHaveBeenCalledTimes(1)
+    // Counted on this computer, which refused them, as every request that names another computer is: the asking one
+    // learns only that it failed.
+    expect(t.count.mock.calls).toEqual(Array(5).fill(['agent_messages_refused_not_yours']))
   })
 
   it('a daemon here without the key door names this computer to update, for a leader here and on another', async () => {
