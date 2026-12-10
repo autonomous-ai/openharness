@@ -37,6 +37,7 @@ import 'package:harness/widgets/desktop_workspace_tab.dart';
 import 'package:harness/widgets/device_app_band.dart';
 import 'package:harness/widgets/pane_grid.dart';
 import 'package:harness/widgets/web_pane_panel.dart';
+import 'package:harness/ws/ws_conn.dart';
 
 import 'support/device_app.dart';
 import 'support/fake_browser_view.dart';
@@ -258,13 +259,20 @@ Future<AgentMessagesController> _show(
   // The pane area's scrollbar thumbs fade in once their area overflows;
   // before the Stop below, so its spinner holds its first frame.
   await tester.pump(const Duration(milliseconds: 300));
-  // One browser is being stopped, as a person presses its Stop.
-  await tester.tap(
-    find.descendant(
-      of: find.byKey(const ValueKey('gallery-browser-faye-stopping')),
-      matching: find.byKey(const ValueKey('swarm-browser-stop')),
-    ),
-  );
+  // One browser is being stopped, as a person presses its Stop; one is being
+  // started and one's Start was refused, as a person presses Start.
+  for (final (agent, button) in [
+    ('faye-stopping', 'swarm-browser-stop'),
+    ('faye-starting', 'swarm-browser-start'),
+    ('faye-refused', 'swarm-browser-start'),
+  ]) {
+    await tester.tap(
+      find.descendant(
+        of: find.byKey(ValueKey('gallery-browser-$agent')),
+        matching: find.byKey(ValueKey(button)),
+      ),
+    );
+  }
   await tester.pump();
   // Share, as a person opens it: Options in two forms, Can control chosen in
   // the second, and in the third People with Lan's History open.
@@ -505,7 +513,7 @@ class _Gallery extends StatelessWidget {
           ),
           section(
             'browser-pane',
-            'Browser in a terminal pane\'s header, plain, open and running; its tile off, running, failed and stopping',
+            'Browser in a terminal pane\'s header, plain, open and running; its tile off, starting, refused, running, failed and stopping',
             [
               Row(
                 children: [
@@ -523,6 +531,8 @@ class _Gallery extends StatelessWidget {
                 children: [
                   for (final agent in [
                     'faye-off',
+                    'faye-starting',
+                    'faye-refused',
                     'faye-ready',
                     'faye-failed',
                     'faye-stopping',
@@ -807,7 +817,8 @@ class _BrowserSettingsApp extends AppNotifier {
         authSession: AuthSession(),
         configStore: null,
       ) {
-    // Her computer, with one agent's browser off, one's running, one's whose Podman is down, and one's she is stopping.
+    // Her computer, with one agent's browser off, two she starts (one whose agent isn't running), one's running, one's
+    // whose Podman is down, and one's she is stopping.
     const machine = Machine(
       machineId: 'm',
       authMode: MachineAuthMode.remote,
@@ -820,6 +831,8 @@ class _BrowserSettingsApp extends AppNotifier {
       ..agentLoadStatus = AgentLoadStatus.loaded
       ..agents = const [
         Agent(id: 'faye-off', name: 'Faye', engine: 'claude'),
+        Agent(id: 'faye-starting', name: 'Faye', engine: 'claude'),
+        Agent(id: 'faye-refused', name: 'Faye', engine: 'claude'),
         Agent(
           id: 'faye-ready',
           name: 'Faye',
@@ -840,6 +853,18 @@ class _BrowserSettingsApp extends AppNotifier {
         ),
       ];
   }
+
+  /// A Start her computer has not yet answered, and one it refuses: that agent isn't running.
+  @override
+  Future<void> agentBrowserStart(String machineId, String agentId) =>
+      agentId == 'faye-refused'
+      ? Future.error(
+          const WsRequestFailure(
+            responseType: 'agent_browser_start_result',
+            code: 'NOT_RUNNING',
+          ),
+        )
+      : Completer<void>().future;
 
   /// A Stop her computer has taken and not yet finished: the browser is still on.
   @override

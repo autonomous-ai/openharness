@@ -347,7 +347,10 @@ is never in the saved layout or the desk.
   sends the clipboard's text, only while the screen shows) and the pane's ×
   (`Close Browser`). × only hides the tile: the browser runs on. Off, one
   centred line in 13, `A sandboxed Chrome the agent drives`, and the blue
-  `Start` under it. Ready, the screen fills the panel:
+  `Start` under it. From the person's Start until the computer says the
+  browser is on, the spinner over `Starting browser…`; a Start the computer
+  did not take, or took and still shows off 20 s later, goes back to off.
+  Ready, the screen fills the panel:
   the bundled noVNC page in the native webview, which the person uses as the
   agent does. It shows Chrome's window at 1:1, and the window follows the
   panel: the panel asks the computer for its size when the screen opens and
@@ -373,9 +376,11 @@ is never in the saved layout or the desk.
   can't show the browser`. A request the computer did not take adds one 12
   grey line under what the panel shows: `Update Harness on Mac Studio first`
   from an older Harness, `Browser doesn't run on Windows yet`, `Only its owner
-  can open this browser`, any other `Browser isn't available on Mac Studio
-  right now`. The gallery draws the button plain, open and running, and the
-  tile off, running, failed and stopping.
+  can open this browser`, `Faye isn't running` (the agent's name), `Browser
+  didn't answer. Try again.`, `Browser isn't available for this agent`, any
+  other `Browser isn't available on Mac Studio right now`. The gallery draws
+  the button plain, open and running, and the tile off, starting, refused
+  (`Faye isn't running` under Start), running, failed and stopping.
 - **Browser settings** (`BrowserSettingsPage`, `browser/browser_settings_page.dart`).
   Inside the agent's Browser tile, read from and saved to the agent's
   computer only. `‹ Browser settings` (a compact quiet `DesktopPill` with a

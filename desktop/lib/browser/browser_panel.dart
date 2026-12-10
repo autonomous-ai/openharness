@@ -166,6 +166,11 @@ class _BrowserPanelState extends State<BrowserPanel> {
   int _routeLosses = 0;
   bool _settings = false;
 
+  /// Its person pressed Start, and the machine has not yet said the browser is on: the panel says Starting at once,
+  /// not off for the seconds until the frame carries it. A Start taken with no frame by [_startEnds] goes back to off.
+  bool _starting = false;
+  Timer? _startEnds;
+
   /// Its person pressed Stop, and the machine has not yet said the browser is off: its stream closing and any state
   /// it says meanwhile are the stop's, never a start. A machine that took the Stop and still says on when [_stopEnds]
   /// fires is shown as it says.
@@ -184,10 +189,10 @@ class _BrowserPanelState extends State<BrowserPanel> {
   MachineState? get _machine => _app.stateOf(widget.machineId);
   String get _machineName => _machine?.machine.displayName ?? widget.machineId;
 
-  AgentBrowser? get _browser => _machine?.agents
-      .where((a) => a.id == widget.agentId)
-      .firstOrNull
-      ?.browser;
+  Agent? get _agent =>
+      _machine?.agents.where((a) => a.id == widget.agentId).firstOrNull;
+
+  AgentBrowser? get _browser => _agent?.browser;
 
   bool get _online {
     final machine = _machine;
@@ -216,6 +221,7 @@ class _BrowserPanelState extends State<BrowserPanel> {
   void dispose() {
     _app.removeListener(_sync);
     _waitEnds?.cancel();
+    _startEnds?.cancel();
     _stopEnds?.cancel();
     _end();
     super.dispose();
@@ -231,6 +237,10 @@ class _BrowserPanelState extends State<BrowserPanel> {
       _routeLosses = 0;
       _stopping = false;
       _stopEnds?.cancel();
+    } else {
+      // The machine said the browser is on: from here the panel shows what it says.
+      _starting = false;
+      _startEnds?.cancel();
     }
     if (_waiting != null && browser != _waiting) _waiting = null;
     if (_waiting == null) _waitEnds?.cancel();
@@ -399,6 +409,12 @@ class _BrowserPanelState extends State<BrowserPanel> {
       setState(
         () => _refused = switch (error) {
           StateError(:final message) => message,
+          WsRequestFailure(code: 'NOT_RUNNING') =>
+            '${_agent?.name ?? 'Agent'} isn\'t running',
+          WsRequestFailure(code: 'SERVICE_UNAVAILABLE') =>
+            'Browser didn\'t answer. Try again.',
+          WsRequestFailure(code: 'NOT_ALLOWED') =>
+            'Browser isn\'t available for this agent',
           WsRequestFailure(code: 'UNSUPPORTED') =>
             'Update Harness on $_machineName first',
           WsRequestFailure(code: 'NOT_ON_WINDOWS') =>
@@ -412,8 +428,28 @@ class _BrowserPanelState extends State<BrowserPanel> {
     }
   }
 
-  void _start() =>
-      _ask(() => _app.agentBrowserStart(widget.machineId, widget.agentId));
+  Future<void> _start() async {
+    _startEnds?.cancel();
+    _starting = true;
+    _sync();
+    final taken = await _ask(
+      () => _app.agentBrowserStart(widget.machineId, widget.agentId),
+    );
+    // The machine said on already.
+    if (!mounted || !_starting) return;
+    if (!taken) {
+      // Refused, the browser is still off.
+      _starting = false;
+      return _sync();
+    }
+    // Taken, the mark holds until the machine says on, for as long as Stopping waits for off.
+    _startEnds = Timer(BrowserStream.openTimeout, () {
+      if (!mounted || !_starting) return;
+      appLog.warn('browser', 'browser on ${widget.machineId} did not start');
+      _starting = false;
+      _sync();
+    });
+  }
 
   Future<void> _stop() async {
     // An earlier Stop's wait must not end the Stopping this one still waits on the machine for.
@@ -555,6 +591,9 @@ class _BrowserPanelState extends State<BrowserPanel> {
       );
     }
     final browser = _browser;
+    if (_starting && browser == null) {
+      return _progressLine('Starting browser…');
+    }
     if (browser == null) {
       return _line(
         'A sandboxed Chrome the agent drives',

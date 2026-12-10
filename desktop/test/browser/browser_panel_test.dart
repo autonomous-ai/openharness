@@ -743,7 +743,8 @@ void main() {
     expect(find.text('Browser settings'), findsOneWidget);
     await tester.tap(key('browser-settings-back'));
     await tester.pump();
-    expect(find.text('A sandboxed Chrome the agent drives'), findsOneWidget);
+    // The Start it took is still on its way.
+    expect(find.text('Starting browser…'), findsOneWidget);
   });
 
   testWidgets('Stop is an icon in the header in every state but off', (
