@@ -20,9 +20,11 @@ AgentMessage _message(
   Map<String, (String, String?)> states = const {},
   List<String> keys = const [],
   AgentMessageFile? file,
+  String tabId = 'tab',
+  AgentMessageOtherTabs? otherTabs,
 }) => AgentMessage(
   id: id,
-  tabId: 'tab',
+  tabId: tabId,
   from: AgentMessageParty(machineId: 'studio', agentId: from, name: from),
   to: [
     for (final r in to)
@@ -42,6 +44,7 @@ AgentMessage _message(
   ],
   keys: keys,
   file: file,
+  otherTabs: otherTabs,
 );
 
 void main() {
@@ -52,6 +55,8 @@ void main() {
       read: () async => {'tabs': const []},
       request: (_, _) async => {},
       nameOf: (_, agentId) => agentId,
+      tabNameOf: (deskTabId) =>
+          const {'t-app': 'app', 't-web': 'web'}[deskTabId],
     );
   });
   tearDown(() => controller.dispose());
@@ -60,6 +65,8 @@ void main() {
     WidgetTester tester,
     Future<AgentMessageLog> Function() load, {
     Brightness brightness = Brightness.dark,
+    String tabId = 'tab',
+    String tabName = 'app',
   }) async {
     final opened = <AgentMessageParty>[];
     tester.view.physicalSize = const Size(1200, 900);
@@ -75,8 +82,8 @@ void main() {
               context,
               builder: (context) => AgentMessagesView(
                 controller: controller,
-                tabId: 'tab',
-                tabName: 'app',
+                tabId: tabId,
+                tabName: tabName,
                 load: load,
                 onClose: () => Navigator.pop(context),
                 onOpen: (recipient) {
@@ -344,6 +351,64 @@ void main() {
     expect(size, isNotNull, reason: 'the size is drawn');
     // Within a pixel: glyph boxes land on fractional offsets.
     expect(size!.right, lessThanOrEqualTo(line.right + 1));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a message from another tab says which beside its route; a '
+      'click on it opens its recipient', (tester) async {
+    final opened = await open(
+      tester,
+      () async => (
+        reached: true,
+        complete: true,
+        messages: [
+          _message('m0000001', today, tabId: 't-web'),
+          _message(
+            'm0000002',
+            today,
+            tabId: 't-web',
+            to: ['builder'],
+            otherTabs: (to: false, tabIds: ['t-app']),
+          ),
+        ],
+      ),
+      tabId: 't-web',
+      tabName: 'web',
+    );
+    expect(find.text('web · Agent Messages'), findsOneWidget);
+    final route = find.text('lead → builder');
+    final mark = find.text(' · from app');
+    expect(route, findsOneWidget);
+    expect(mark, findsOneWidget, reason: 'only the row between tabs');
+    expect(find.textContaining('from '), findsOneWidget);
+    expect(
+      tester.getCenter(mark).dy,
+      moreOrLessEquals(tester.getCenter(route).dy, epsilon: 1),
+      reason: 'on the route\'s line',
+    );
+    expect(
+      tester.getTopLeft(mark).dx,
+      greaterThanOrEqualTo(tester.getTopRight(route).dx - 1),
+      reason: 'after the route',
+    );
+    final text = tester.widget<Text>(mark);
+    expect(text.maxLines, 1);
+    expect(text.overflow, TextOverflow.ellipsis);
+    expect(
+      find.byTooltip('from app'),
+      findsOneWidget,
+      reason: 'whole on hover',
+    );
+    expect(
+      find.bySemanticsLabel(
+        '14:02, lead → builder, from app, Review of 3f2a9c1, queued',
+      ),
+      findsOneWidget,
+    );
+
+    await tester.tap(route);
+    await tester.pumpAndSettle();
+    expect(opened.map((r) => r.agentId), ['builder']);
     expect(tester.takeException(), isNull);
   });
 

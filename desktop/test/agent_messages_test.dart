@@ -595,6 +595,212 @@ void main() {
     });
   });
 
+  group('between tabs', () {
+    // An entry between two tabs is logged under each end's tabs, and each copy
+    // names the other end's tabs (`otherTabs`); a frame names every tab the
+    // entry is under here (`tabIds`).
+    AgentMessage? read(Object? otherTabs) => AgentMessage.fromJson({
+      ..._row('m0000001', at: 1),
+      'otherTabs': otherTabs,
+    });
+
+    test('reads a row\'s other tabs, and keeps a row whose other tabs do not '
+        'read', () {
+      final from = read({
+        'way': 'from',
+        'tabIds': ['t-app'],
+      })!.otherTabs!;
+      expect(from.to, isFalse);
+      expect(from.tabIds, ['t-app']);
+      final to = read({
+        'way': 'to',
+        'tabIds': ['t-web', 't-ops'],
+      })!.otherTabs!;
+      expect(to.to, isTrue);
+      expect(to.tabIds, ['t-web', 't-ops']);
+      expect(AgentMessage.fromJson(_row('m0000001', at: 1))!.otherTabs, isNull);
+      for (final bad in <Object?>[
+        null,
+        'from app',
+        <String, Object?>{
+          'way': 'up',
+          'tabIds': ['t-app'],
+        },
+        <String, Object?>{'way': 'to'},
+        <String, Object?>{'way': 'to', 'tabIds': <String>[]},
+        <String, Object?>{'way': 'to', 'tabIds': 't-app'},
+        <String, Object?>{
+          'way': 'to',
+          'tabIds': ['t-app', 3],
+        },
+        <String, Object?>{
+          'way': 'to',
+          'tabIds': [''],
+        },
+        // A log entry marks at most 8 tabs.
+        <String, Object?>{
+          'way': 'to',
+          'tabIds': [for (var i = 0; i < 9; i++) 't-$i'],
+        },
+      ]) {
+        final message = read(bad);
+        expect(message, isNotNull, reason: 'otherTabs $bad');
+        expect(message!.otherTabs, isNull, reason: 'otherTabs $bad');
+      }
+    });
+
+    test('merge keeps the other tabs', () {
+      final marked = read({
+        'way': 'from',
+        'tabIds': ['t-app'],
+      })!;
+      final plain = AgentMessage.fromJson(_row('m0000001', at: 1))!;
+      expect(plain.merge(marked).otherTabs?.tabIds, ['t-app']);
+      expect(marked.merge(plain).otherTabs?.tabIds, ['t-app']);
+      expect(marked.merge(plain).otherTabs?.to, isFalse);
+    });
+
+    test('a frame with tabIds counts traffic in each tab', () {
+      fakeAsync((async) {
+        final messages = AgentMessagesController(
+          read: backend.read,
+          request: (_, _) async => throw StateError('offline'),
+          nameOf: (_, agentId) => names[agentId],
+          deskTabOf: (tabId) => tabId == 'shared' ? 'desk-shared' : tabId,
+        );
+        messages.handleEvent({
+          ..._sent(tabId: 't-web'),
+          'tabIds': ['t-web', 't-app', 'shared'],
+        });
+        expect(messages.trafficFor('t-web'), 1, reason: 'counted once');
+        expect(messages.trafficFor('t-app'), 1);
+        expect(messages.trafficFor('desk-shared'), 1);
+        expect(messages.trafficFor('shared'), 0);
+        // A frame whose tabIds do not read counts its tab alone.
+        messages.handleEvent({
+          ..._sent(tabId: 't-web', state: 'delivered'),
+          'tabIds': 't-app',
+        });
+        expect(messages.trafficFor('t-web'), 2);
+        expect(messages.trafficFor('t-app'), 1);
+        messages.handleEvent({
+          ..._sent(tabId: 't-web', state: 'delivered'),
+          'tabIds': ['t-app', 7, ''],
+        });
+        expect(messages.trafficFor('t-web'), 3);
+        expect(messages.trafficFor('t-app'), 2);
+        messages.dispose();
+        expect(async.pendingTimers, isEmpty);
+      });
+    });
+
+    test('names the other tab by the tab strip\'s label', () {
+      final messages = AgentMessagesController(
+        read: backend.read,
+        request: (_, _) async => throw StateError('offline'),
+        nameOf: (_, agentId) => names[agentId],
+        deskTabOf: (tabId) => tabId == 'shared' ? 't-ops' : tabId,
+        tabNameOf: (deskTabId) => const {
+          't-app': 'app',
+          't-web': 'web',
+          't-ops': 'ops',
+          't-blank': ' ',
+        }[deskTabId],
+      );
+      addTearDown(messages.dispose);
+      String? label(Object? otherTabs) =>
+          messages.otherTabsLabel(read(otherTabs)!);
+      expect(
+        label({
+          'way': 'from',
+          'tabIds': ['t-app'],
+        }),
+        'from app',
+      );
+      expect(
+        label({
+          'way': 'to',
+          'tabIds': ['t-web', 'shared'],
+        }),
+        'to web, ops',
+        reason: 'a shared tab is named by its desk tab',
+      );
+      expect(
+        label({
+          'way': 'to',
+          'tabIds': ['t-gone'],
+        }),
+        'to another tab',
+      );
+      expect(
+        label({
+          'way': 'from',
+          'tabIds': ['t-blank', 't-gone'],
+        }),
+        'from another tab',
+        reason: 'tabs this window cannot name are said once',
+      );
+      expect(label(null), isNull);
+      // A controller told no names names every tab so.
+      final unnamed = controller();
+      addTearDown(unnamed.dispose);
+      expect(
+        unnamed.otherTabsLabel(
+          read({
+            'way': 'from',
+            'tabIds': ['t-app'],
+          })!,
+        ),
+        'from another tab',
+      );
+    });
+
+    // The leader (2026-12-10): Desktop keeps the app's own names; the
+    // service's `Name-xxxx` is for agents.
+    test('names a party the app lists by the app\'s name, not the message\'s '
+        'Name-xxxx', () {
+      final messages = controller(
+        nameOf: (_, agentId) => agentId == 'lead' ? 'lead' : null,
+      );
+      addTearDown(messages.dispose);
+      final message = AgentMessage.fromJson({
+        ..._row('m0000001', at: 1),
+        'from': {'machineId': 'studio', 'agentId': 'lead', 'name': 'lead-1a2b'},
+        'to': [
+          {'machineId': 'laptop', 'agentId': 'api', 'name': 'api-9f3c'},
+        ],
+      })!;
+      expect(messages.nameOfParty(message.from), 'lead');
+      expect(
+        messages.nameOfParty(message.to.single),
+        'api-9f3c',
+        reason: 'a harness the app does not list keeps the daemon\'s name',
+      );
+    });
+
+    test('marks the pane keys went into with the app\'s name', () {
+      fakeAsync((async) {
+        final messages = controller(
+          nameOf: (_, agentId) => agentId == 'lead' ? 'lead' : null,
+        );
+        messages.handleEvent({
+          ..._keys(),
+          'from': {
+            'machineId': 'studio',
+            'agentId': 'lead',
+            'name': 'lead-1a2b',
+          },
+        });
+        final mark = messages.markFor('laptop', 'api')!;
+        expect(mark.label, 'lead');
+        expect(mark.icon, isNotNull, reason: 'the keyboard');
+        expect(mark.tooltip, 'Keys from lead: 2 Enter');
+        messages.dispose();
+        expect(async.pendingTimers, isEmpty);
+      });
+    });
+  });
+
   group('other machines', () {
     // A daemon tells `messages_changed` only to its own computer's windows:
     // traffic between harnesses elsewhere is read from their logs.
