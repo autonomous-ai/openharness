@@ -142,11 +142,8 @@ export const chatgptSteps: AppSteps = {
       ...step.sessions.filter((key) => !state.names.has(world.session(key).id)).map((key): [SessionKey, string] => [key, world.session(key).title]),
       ...Object.entries(step.names ?? {}),
     ]
-    for (const [key, name] of names) {
-      const { id } = world.session(key)
-      home.name(id, name)
-      state.names.set(id, name)
-    }
+    home.names(names.map(([key, name]) => [world.session(key).id, name] as const))
+    for (const [key, name] of names) state.names.set(world.session(key).id, name)
     if (step.walBusy) {
       // The app's own writer, open with a write of its rows in the WAL, as while it runs: the reader reads past it. Closed
       // as the test that runs the scenario ends, after its stop: the next scenario's start empties the home.

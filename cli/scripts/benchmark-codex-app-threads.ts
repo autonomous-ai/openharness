@@ -56,7 +56,7 @@ try {
       bytes += older.at(-1)!.length
     }
     if (older.length > 0) appendFileSync(join(fixture.home, 'session_index.jsonl'), older.join(''))
-    ids.forEach((id, i) => fixture.name(id, `Thread ${i}`))
+    fixture.names(ids.map((id, i) => [id, `Thread ${i}`] as const))
     return fixture
   }
 
