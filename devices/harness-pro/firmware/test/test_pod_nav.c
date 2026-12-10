@@ -2168,7 +2168,7 @@ static void nav_test_talk_app_emits_app_pick(void) {
 
 static const pod_frame_t *under(void) { return &N.stack[N.depth - 2]; }
 
-// A row's tap pushes Pets' TALK frame for its agent over the list (talk_prev AGENT, VOICE_BEGIN), the list under it as it was: from
+// A row's tap pushes Pets' TALK frame for its agent over the list (talk_prev the list, VOICE_BEGIN), the list under it as it was: from
 // Recents (its agent kept by id: the ring may not hold it) and from an agents list. Not from the calm screen, not for a row that is
 // not there, and not for an offline machine's.
 static void nav_test_needs_talk_to_pushes_talk(void) {

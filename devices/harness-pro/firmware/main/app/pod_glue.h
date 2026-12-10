@@ -237,8 +237,8 @@ void pod_ui_needs_on(pod_ui_t *, bool needs, bool text, uint32_t now_ms);   // o
 void pod_ui_needs_text(pod_ui_t *, const char *id, const char *text);   // text cleaned by the caller
 // A row that may take the screen opens its page once nothing stands in its way (the link, the update, Talk, a finger,
 // a touch under 2 s old, the card itself). In the Inbox mode the pages are its root: a take leaves Talk's lists for it, and
-// with none, a waiting row's page shows at the root once nothing is over it (a finger, listening, a list). True: a page took
-// the screen by itself (wake the glass).
+// with none, a waiting row's page shows at the root once nothing is over it (a finger, the sent check, a list or Talk's frame).
+// True: a page took the screen by itself (wake the glass).
 bool pod_ui_needs_take(pod_ui_t *, uint32_t now_ms);
 // The ids to ask now (needs.text): the slots taken since the last call, and the one retry of a text still not here.
 int pod_ui_take_text_asks(pod_ui_t *, uint32_t now_ms, char out[2][16]);
@@ -275,12 +275,12 @@ pod_out_t pod_ui_touch_cancel(pod_ui_t *);   // the contact is dropped; an open 
 // ---- voice and clock ---------------------------------------------------------------------------------------
 // The voice's own screen is up: a TALK frame (Pets', or the Inbox mode's over its list), or the Reply's sent check after it.
 bool pod_ui_talking(const pod_ui_t *);
-// Leave the voice's screen whose recording is already over (refused start, link loss, Pets' 600 s cap), no effect to
-// perform: a TALK frame goes back to the Agent or Recap screen it came from, same stack (the Inbox mode's: the agent's room, or its
-// list for an agent the model does not hold). A card's Reply ends as pod_ui_reply_over(NULL).
+// Leave the voice's screen whose recording is already over (refused start, link loss, the 600 s cap), no effect to perform: a
+// TALK frame goes back to the screen it came from, same stack: the Agent or Recap screen, or for the Inbox mode's Talk row the list
+// under it (pod_nav_talk_over). A card's Reply ends as pod_ui_reply_over(NULL).
 void pod_ui_talk_over(pod_ui_t *, uint32_t now_ms);
 // SEND was tapped but the recorder had not started, so nothing is sent: forget the send (no send scene), say
-// "Not sent" for a moment. The frame is already back on the Agent screen.
+// "Not sent" for a moment. The frame goes back to the screen Talk came from, as pod_ui_talk_over's.
 void pod_ui_unsend(pod_ui_t *, uint32_t now_ms);
 // The screen on the glass by name, for the `frames` log line: what pod_ui_render draws, named as test/golden.txt names it
 // (Pets: tabs, apps, agent, recap, talk, inbox, need; the Inbox mode: needs:calm:standby|orbit, needs:page,

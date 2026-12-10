@@ -1176,7 +1176,7 @@ static void talk_frame(pod_view_t view, const char *agent, bool sending)
     TN.stack[2].tab = POD_TAB_RECENT;
     snprintf(TN.stack[2].agent, sizeof TN.stack[2].agent, "%s", agent);
     TN.depth = 3;
-    TN.talk_prev = POD_V_AGENT;
+    TN.talk_prev = POD_V_TALK_LIST;   // as talk_to opens it
     TN.talk_started_ms = 500;
     TN.sending = sending;
     TN.send_started_ms = 950;
