@@ -1776,8 +1776,10 @@ export class DaemonCableHost implements CableHost {
     // linked Max's greetings each read the manifest again and found nothing, 240 times an hour (#5116).
     const kept = this.releases.get(key)
     const keep = kept?.release ? RELEASE_KEEP_MS : MISSING_KEEP_MS
+    // A negative age is a wall clock set back since the read: kept, it would hold until the clock caught up.
+    const age = kept ? Date.now() - kept.at : -1
     let release: FirmwareRelease | null
-    if (keepalive && kept && Date.now() - kept.at < keep) {
+    if (keepalive && kept && age >= 0 && age < keep) {
       release = kept.release
     } else {
       const read = await readRelease(env.CABLE_FW_MANIFEST_URL, key)
