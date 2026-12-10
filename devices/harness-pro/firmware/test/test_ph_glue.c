@@ -4240,6 +4240,63 @@ static void needs_list_follows_the_finger(void) {
     pod_model_random(NULL);
 }
 
+// A cancelled contact (the touch chip's reset, an update coming up) lands the list it held as a lift does: on the nearest row.
+static void needs_list_lands_on_cancel(void) {
+    pod_talked_t r[POD_TALKED_MAX];
+    talk_list_full(r);
+    render(1000);
+    const int y0 = row_y("r2");
+    t_(true, MID_X, 600, 2000);
+    CHECK(move_(570, 2016) && move_(470, 2032));   // 130 px
+    render(2033);
+    CHECK(row_y("r2") == y0 - 130);
+    pod_ui_touch_cancel(&U);
+    CHECK(top()->scroll == 1 && U.dirty);
+    render(2050);
+    CHECK(row_y("r2") == y0 - 100);
+    CHECK(U.nav.drag_px == 0);
+    pod_model_random(NULL);
+}
+
+// A drag holds only its own list: a screen put on top under the finger (as a feed does) is drawn at its own rest, not where the
+// finger held the list under it.
+static void needs_list_drag_stays_with_its_list(void) {
+    pod_talked_t r[POD_TALKED_MAX];
+    talk_list_full(r);
+    for (int i = 0; i < 8; i++) {
+        char id[8], name[16];
+        snprintf(id, sizeof id, "b%d", i);
+        snprintf(name, sizeof name, "Builder %d", i);
+        pod_model_agent(&U.model, id, name, "claude", "mac");
+    }
+    pod_model_agents_end(&U.model);
+    static const char *b[] = {"b0", "b1", "b2", "b3", "b4", "b5", "b6", "b7"};
+    const char *const *ids[1] = {b};
+    uint8_t cnt[1] = {8};
+    cable_swarm_t it[1] = {{"s9", "Crew", 8, 8}};
+    pod_model_swarms(&U.model, it, ids, cnt, 1, "s9", NULL, 0);
+    act(POD_A_TABS_LIST, 0);
+    act(POD_A_TAB_AGENTS, 0);
+    render(1000);
+    const int yb = row_y("b0");
+    CHECK(yb > 0 && pod_scroll_max(&U.nav, &U.model) > 1);
+    act(POD_A_BACK, 0);
+    act(POD_A_BACK, 0);
+    render(1500);
+    CHECK(top()->view == POD_V_TALK_LIST);
+    const int y0 = row_y("r2");
+    t_(true, MID_X, 600, 2000);
+    CHECK(move_(570, 2016) && move_(470, 2032));   // 130 px
+    render(2033);
+    CHECK(row_y("r2") == y0 - 130);
+    act(POD_A_TABS_LIST, 0);   // a tab's agents come up under the finger
+    act(POD_A_TAB_AGENTS, 0);
+    render(2050);
+    CHECK(top()->view == POD_V_AGENTS_LIST && top()->scroll == 0 && row_y("b0") == yb);
+    CHECK(U.nav.drag_px == 0);
+    pod_model_random(NULL);
+}
+
 // Pets' lists keep their whole-row steps (#5086 is the Inbox mode's): on Notices a move short of half a row (85 px) redraws nothing and
 // leaves the rows where they are; past half a row it steps one row.
 static void pets_list_steps_rows(void) {
@@ -4724,6 +4781,8 @@ int main(void) {
     needs_still_screens_wait_for_a_feed();
     needs_lists_scroll();
     needs_list_follows_the_finger();
+    needs_list_lands_on_cancel();
+    needs_list_drag_stays_with_its_list();
     pets_list_steps_rows();
     needs_edge_zones();
     needs_unlinked_stays_calm();
