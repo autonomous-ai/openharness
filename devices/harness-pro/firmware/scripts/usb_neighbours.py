@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Name every other Espressif board (a Pro, Max or round dial) under the same parent USB hub as PORT.
+"""Name every other Espressif board (a Pro, Max or round dial) under the same parent USB hub as PORT. A PORT straight
+into a computer's own port is under no hub, and has no such board.
 
     python3 -I usb_neighbours.py --port /dev/cu.usbmodem31101 [--ioreg-plist FILE]
 
@@ -75,8 +76,9 @@ def main():
     mine = {b["locationID"] for b in found if digits(b["locationID"]) == target}
     if mine:
         # The name drops the controller byte's leading zero (0x00110000 and 0x01100000 are both 11), so the hub is told
-        # from the listed board's locationID, not from the name.
-        hubs = {hub(location) for location in mine}
+        # from the listed board's locationID, not from the name. A root port's hub is its controller (no port nibbles),
+        # which is no shared hub: another port of the same controller is allowed (#5115).
+        hubs = {hub(location) for location in mine if hub(location) & 0xFFFFFF}
         others = [b for b in found if b["locationID"] not in mine and hub(b["locationID"]) in hubs]
     else:
         print(f"usb_neighbours: {args.port} is not in the USB device list", file=sys.stderr)
