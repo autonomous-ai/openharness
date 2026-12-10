@@ -4,8 +4,9 @@ import type { HostAgent } from './hosts/types.js'
 
 /** The agents the log remembers: past them the one talked to longest ago goes. */
 export const TALKED_MAX = 64
-/** The items a `recents` frame carries: with the wire's bounds on each, the frame stays under the Pro's JSON guard. */
-export const RECENTS_MAX = 10
+/** The items a `recents` frame carries: the user's pick (#5088). The Pro takes up to 10; with the wire's bounds on
+ *  each item the frame stays under its JSON guard. */
+export const RECENTS_MAX = 5
 
 const ID_MAX = 47
 const NAME_MAX = 39
@@ -57,8 +58,8 @@ const STATES: Record<HostAgent['state'], RecentItem['state']> = {
   'needs-you': 'needs', working: 'working', done: 'done', error: 'done', idle: 'idle',
 }
 
-/** The Recents list: the logged agents newest first, then the rest by last activity, up to 10 (D17). An ended agent,
- *  or an id too long for the board, is left out rather than cut, since the board sends the id back. */
+/** The Recents list: the logged agents newest first, then the rest by last activity, up to RECENTS_MAX (D17). An
+ *  ended agent, or an id too long for the board, is left out rather than cut, since the board sends the id back. */
 export function recentItems(log: TalkedLog, agents: readonly HostAgent[], nowMs: number): RecentItem[] {
   const live = new Map<string, HostAgent>()
   for (const a of agents) if (!a.ended && Buffer.byteLength(a.id, 'utf8') <= ID_MAX) live.set(a.id, a)
