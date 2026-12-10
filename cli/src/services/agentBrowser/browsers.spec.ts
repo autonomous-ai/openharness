@@ -649,6 +649,15 @@ describe('Browsers', () => {
     expect(r.state.read()).toMatchObject({ told: { a2: true }, on: { a2: true }, adopted: {} })
   })
 
+  it('a delete removes the agent\'s hold', async () => {
+    const r = rig()
+    await r.browsers.start('a1')
+    await r.browsers.start('a2')
+    r.state.update(s => { s.held = { a1: true, a2: true } })
+    await r.browsers.delete('a1')
+    expect(r.state.read().held).toEqual({ a2: true })
+  })
+
   // Its agent ended while the service could not hear it (its process and the core both restarted).
   it('stops every running browser its service does not want, keeps their profiles, and says why; a listing that fails stops nothing', async () => {
     const r = rig()
@@ -858,6 +867,27 @@ describe('Browsers, named by a profile', () => {
     expect(r.browsers.profile('b1')).toBe('a1')
   })
 
+  // The person's Stop holds the profile it stopped (#5080): the new agent in the pane must not start it with its first
+  // command.
+  it('a move takes the hold to the new agent and clears it from the previous one', async () => {
+    const r = rig()
+    await r.browsers.start('a1')
+    await r.browsers.stop('a1')
+    r.state.update(s => { s.held = { a1: true, a2: true } })
+    expect(await r.browsers.move('a1', 'b1')).toBe(true)
+    expect(r.state.read().held).toEqual({ a2: true, b1: true })
+  })
+
+  it('a move that does not happen moves no hold', async () => {
+    const r = rig()
+    await r.browsers.start('a1')
+    await r.browsers.stop('a1')
+    await r.browsers.saveSettings('b1', defaultSettings(host))
+    r.state.update(s => { s.held = { a1: true } })
+    expect(await r.browsers.move('a1', 'b1')).toBe(false)
+    expect(r.state.read().held).toEqual({ a1: true })
+  })
+
   it('a moved entry moves again and keeps its first profile', async () => {
     const r = rig()
     await r.browsers.start('a1')
@@ -944,13 +974,15 @@ describe('Browsers, named by a profile', () => {
     r.containers.stop.mockImplementationOnce(async () => { entered.resolve(); await release.promise })
     const moved = r.browsers.move('a1', 'b1')
     await entered.promise
-    r.state.update(s => { delete s.on?.b1 })
+    // The person's Stop of the new agent holds it (services/agentBrowser.ts), and the move keeps that hold.
+    r.state.update(s => { delete s.on?.b1; s.held = { b1: true } })
     const stopped = r.browsers.stop('b1')
     release.resolve()
     expect(await moved).toBe(true)
     await stopped
     expect(r.state.read().browsers.b1).toMatchObject({ profile: 'a1' })
     expect(r.state.read().on).toEqual({})
+    expect(r.state.read().held).toEqual({ b1: true })
     expect(shown(r, 'b1')).toBe('none')
   })
 
