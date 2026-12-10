@@ -517,7 +517,6 @@ static const ht_run_t *z_in(const ht_pro_font_t *f)
     for (int i = 0; i < S.count; i++) if (S.runs[i].pro_kind == K_TEXT && !strcmp(S.runs[i].text, "z") && S.runs[i].pro_font == f) return &S.runs[i];
     return NULL;
 }
-static uint16_t native(uint16_t panel) { return (uint16_t)(panel >> 8 | panel << 8); }
 static bool inside(ht_rect_t r, int x, int y, int w, int h) { return r.x >= x && r.y >= y && r.x + r.w <= x + w && r.y + r.h <= y + h; }
 
 static void views_test_needs_calm(void)
@@ -629,21 +628,22 @@ static void views_test_needs_calm(void)
                 for (int c = col - 4; c < col + PH_CALM_EYE_W + 4; c++)
                     if (ht_cell_at(fr, c, r) != body) { x0 = c < x0 ? c : x0; y0 = r < y0 ? r : y0; x1 = c > x1 ? c : x1; y1 = r > y1 ? r : y1; }
             CHECK(x0 == col && y0 == PH_CALM_EYE_ROW && x1 == col + PH_CALM_EYE_W - 1 && y1 == PH_CALM_EYE_ROW + PH_CALM_EYE_H - 1);
-            const uint16_t eye = native(fr->palette[ht_cell_at(fr, col + PH_CALM_EYE_W / 2, mid)]);
+            const uint16_t eye = pod_palette_rgb(fr->palette[ht_cell_at(fr, col + PH_CALM_EYE_W / 2, mid)]);
             CHECK((eye >> 11) < 8 && ((eye >> 5) & 63) < 16 && (eye & 31) < 8);   // dark: under a quarter of each channel
         }
     }
 
-    // asleep_claude_breathes_with_eyes_shut (nobody working, linked): the rings, the pet at 1x with its ink centred on (360, 372), each eye
-    // covered in the body's colour and shut with a 13 x 4 lid 10 rows down; 2 px higher from 2 s to 4 s; no dot, count or words but z's
+    // asleep_claude_breathes_with_eyes_shut (nobody working, linked): the rings, the pet at 1x with its ink centred on y 372 and column
+    // 359, each eye covered in the body's colour and shut with a 13 x 4 lid 10 rows down; 2 px higher from 2 s to 4 s; no dot, count or
+    // words but z's
     calm_asleep();
     CHECK(pod_home_working(&CM) == 0 && CM.linked);
     {
         const ht_pet_t *p = pod_pet_for("claude");
         const ht_cell_frame_t *fr = &p->cells[p->loops[HT_PET_IDLE][0].frame];
         const int mid = PH_CALM_EYE_ROW + PH_CALM_EYE_H / 2;
-        const uint16_t body = native(fr->palette[ht_cell_at(fr, PH_CALM_EYE_COL - 1, mid)]);
-        const uint16_t dark = native(fr->palette[ht_cell_at(fr, PH_CALM_EYE_COL + PH_CALM_EYE_W / 2, mid)]);
+        const uint16_t body = pod_palette_rgb(fr->palette[ht_cell_at(fr, PH_CALM_EYE_COL - 1, mid)]);
+        const uint16_t dark = pod_palette_rgb(fr->palette[ht_cell_at(fr, PH_CALM_EYE_COL + PH_CALM_EYE_W / 2, mid)]);
         static const struct { uint32_t t; int y; } BREATH[6] = {{0, 322}, {1999, 322}, {2000, 320}, {3999, 320}, {4000, 322}, {6500, 320}};
         for (int b = 0; b < 6; b++) {
             calm_at(BREATH[b].t);
@@ -657,7 +657,7 @@ static void views_test_needs_calm(void)
             CHECK(rect_run(K_RECT, 384, y + 13, 11, 16, body) && rect_run(K_RECT, 383, y + 23, 13, 4, dark));   // the right one
             CHECK(count_kind(K_RECT) == 4);
         }
-        calm_at(0);   // the pet's ink, rows 1..98 of the frame, is centred on y 372
+        calm_at(0);   // the pet's ink, rows 1..98 and all 145 columns of the frame, is centred on y 372 and column 359
         CHECK(pet_run()->y + 1 + 98 / 2 == 372 && pet_run()->x + fr->cols / 2 == 359);
     }
     // asleep_three_zs_drift_and_fade: z k starts 2k s later, centre (430, 290) -> (464, 226) over 6 s, ink 0 -> 90 % at 1.2 s -> 0; its face
@@ -678,11 +678,12 @@ static void views_test_needs_calm(void)
     // asleep_moves_on_the_frame
     CHECK(ph_needs_calm_next_ms(&CN, &CM, 0) == POD_PET_STEP_MS && ph_needs_calm_next_ms(&CN, &CM, 10) == POD_PET_STEP_MS - 10);
 
-    // asleep_redraws_only_its_box: everything but the two rings (runs 0 and 1, the same on every frame) lies in PH_CALM_SLEEP_*, and the
-    // damage between two asleep frames (each beat over 12 s, and frames a second apart) never leaves it: only that box is rasterised
+    // asleep_redraws_only_its_box: everything but the two rings (runs 0 and 1, the same on every frame) lies in the sleeping box (ph.h:
+    // 188 x 218 px at (286, 204)), and the damage between two asleep frames (each beat over 12 s, and frames a second apart) never leaves
+    // it: only that box is rasterised
     {
+        enum { PH_CALM_SLEEP_X = 286, PH_CALM_SLEEP_Y = 204, PH_CALM_SLEEP_W = 188, PH_CALM_SLEEP_H = 218 };   // x, y, w, h on the glass
         static ht_scene_t A;
-        CHECK(PH_CALM_SLEEP_X == 286 && PH_CALM_SLEEP_Y == 204 && PH_CALM_SLEEP_W == 188 && PH_CALM_SLEEP_H == 218);
         for (uint32_t t = 0; t < 12000; t += 7) {
             calm_at(t);
             CHECK(S.runs[0].pro_kind == POD_ARC && S.runs[1].pro_kind == POD_ARC);

@@ -20,7 +20,8 @@ enum {
     // Orbit: the count's baseline puts v7's 96 px digit (line-height 100) and "working" in its 400 x 120 box centred on the rings, as flex
     // centres them.
     OR_CY = 360, OR_D1 = 400, OR_D2 = 260, OR_BAND = 2, OR_MS = 24000, OR_NUM_BASE = 356, OR_LABEL_CY = 390, OR_HINT_CY = 640,
-    // Claude asleep in Orbit. A 168 px square draws the small pet at exactly 1x (pod_pet's rest zoom), its ink centred on (360, 372).
+    // Claude asleep in Orbit. A 168 px square draws the small pet at exactly 1x (pod_pet's rest zoom): its 145 x 99 frame at (287, 322),
+    // its ink centred on y 372 and on column 359, half a px left of the glass's middle (an odd width has a middle column, not an edge).
     PET_SIDE = 168, PET_X = CX - PET_SIDE / 2, PET_Y = 372 - PET_SIDE / 2, BREATH_MS = 4000, BREATH_UP = 2,
     LID_DOWN = 10, LID_H = 4,   // the lid's rows from the eye's top: low in the eye, 2 rows above its foot
     Z_MS = 6000, Z_STAGGER = 2000, Z_X = 430, Z_Y = 290, Z_DX = 34, Z_DY = 64, Z_IN_PCT = 20, Z_INK = 90,
@@ -96,8 +97,6 @@ static int sin_milli(int deg10)
     return deg10 < 1800 ? v : -v;
 }
 
-static uint16_t native(uint16_t panel) { return (uint16_t)(panel >> 8 | panel << 8); }   // a cell palette's panel order -> ht_rgb's
-
 // The pet's two eyes shut: each covered in the body's colour, then a lid in the eye's own dark across it. The colours are the art's:
 // the body beside the eye, the eye's middle.
 static void shut_eyes(ht_scene_t *s, const ht_run_t *pet)
@@ -105,8 +104,8 @@ static void shut_eyes(ht_scene_t *s, const ht_run_t *pet)
     const ht_pet_t *p = pod_pet_for("claude");
     const ht_cell_frame_t *fr = &p->cells[p->loops[HT_PET_IDLE][0].frame];
     const int mid = PH_CALM_EYE_ROW + PH_CALM_EYE_H / 2;
-    const uint16_t body = native(fr->palette[ht_cell_at(fr, PH_CALM_EYE_COL - 1, mid)]);
-    const uint16_t dark = native(fr->palette[ht_cell_at(fr, PH_CALM_EYE_COL + PH_CALM_EYE_W / 2, mid)]);
+    const uint16_t body = pod_palette_rgb(fr->palette[ht_cell_at(fr, PH_CALM_EYE_COL - 1, mid)]);
+    const uint16_t dark = pod_palette_rgb(fr->palette[ht_cell_at(fr, PH_CALM_EYE_COL + PH_CALM_EYE_W / 2, mid)]);
     for (int e = 0; e < 2; e++) {
         const int x = pet->x + PH_CALM_EYE_COL + e * PH_CALM_EYE_GAP, y = pet->y + PH_CALM_EYE_ROW;
         ht_pro_rect(s, x, y, PH_CALM_EYE_W, PH_CALM_EYE_H, 0, body);
