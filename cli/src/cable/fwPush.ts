@@ -106,8 +106,13 @@ export function shouldOffer(running: string, published: string): boolean {
   return false
 }
 
-/** Read the published release for the dial, or null when the manifest is unreachable or has no entry. */
-export async function fetchRelease(manifestUrl: string, key = CIRCLE_OTA_KEY): Promise<FirmwareRelease | null> {
+/**
+ * Read the manifest for one key: `{ release }` when it was read, with `release: null` when it has no usable
+ * entry for the key (none, or one missing a field), and null when it is unreachable or its answer is bad.
+ * The two nulls differ for the host: a manifest that has no entry yet is an answer it may keep, a failed read
+ * is not (see DaemonCableHost.firmwareFor).
+ */
+export async function readRelease(manifestUrl: string, key = CIRCLE_OTA_KEY): Promise<{ release: FirmwareRelease | null } | null> {
   try {
     // A cached copy is exactly the thing that makes a release look like it did not happen, and this
     // runtime's fetch has no `cache` option — so the URL carries the buster instead.
@@ -116,11 +121,16 @@ export async function fetchRelease(manifestUrl: string, key = CIRCLE_OTA_KEY): P
     if (!res.ok) return null
     const all = (await res.json()) as Record<string, Partial<FirmwareRelease>>
     const entry = all?.[key]
-    if (!entry?.version || !entry.url || !entry.sha256 || !entry.size) return null
-    return { version: entry.version, url: entry.url, sha256: entry.sha256, size: entry.size }
+    if (!entry?.version || !entry.url || !entry.sha256 || !entry.size) return { release: null }
+    return { release: { version: entry.version, url: entry.url, sha256: entry.sha256, size: entry.size } }
   } catch {
     return null
   }
+}
+
+/** Read the published release for the dial, or null when the manifest is unreachable or has no entry. */
+export async function fetchRelease(manifestUrl: string, key = CIRCLE_OTA_KEY): Promise<FirmwareRelease | null> {
+  return (await readRelease(manifestUrl, key))?.release ?? null
 }
 
 /**
