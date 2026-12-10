@@ -5,8 +5,7 @@
 #
 # Usage:
 #   bash scripts/upload-firmware.sh              # auto-bump (0.1.2 -> 0.1.3; 0.1.99 -> 0.2.1)
-#   bash scripts/upload-firmware.sh 0.2.0        # release an explicit version
-#   bash scripts/upload-firmware.sh --no-bump    # keep version.txt as-is, build + upload as the published version
+#   bash scripts/upload-firmware.sh 0.2.0        # release an explicit version, higher than the published one
 #   bash scripts/upload-firmware.sh --no-build   # skip the build, upload build-prod/'s image
 #   bash scripts/upload-firmware.sh --no-commit  # deprecated no-op (version is no longer git-tracked)
 #   GCS_BUCKET=other-bucket bash scripts/upload-firmware.sh   # env overrides (see below)
@@ -14,9 +13,10 @@
 # The CURRENT version is read from the remote metadata.json on GCS (single source of truth) and the
 # patch is bumped from there — the local version.txt is NOT committed/pushed (only written so the
 # build can stamp the firmware). A failed read of metadata.json stops the upload, with any arguments;
-# only a readable one with no commander entry yet starts from version.txt. Steps: (1) resolve+bump
-# version, (2) idf.py build, (3) upload .bin + merge metadata.json to GCS. Built or --no-build, the
-# upload stops unless the image's app version is the one published.
+# only a readable one with no commander entry yet starts from version.txt. A version that is not higher than
+# the published one stops the upload. Steps: (1) resolve+bump version, (2) idf.py build, (3) upload .bin +
+# merge metadata.json to GCS. Built or --no-build, the upload stops unless the image's app version is the one
+# published.
 # Prereqs: `gcloud storage` authenticated (gcloud auth) with WRITE access to the bucket; the bucket/objects
 # must be public-read so devices can download without credentials. `idf.py` on PATH (or IDF_PATH set).
 set -euo pipefail
@@ -74,12 +74,10 @@ next_firmware_version() {
 
 # --- Parse args (optional explicit version + flags) ---
 NEW_VER=""
-DO_BUMP=1
 DO_BUILD=1
 DO_COMMIT=1
 for arg in "$@"; do
   case "$arg" in
-    --no-bump)   DO_BUMP=0 ;;
     --no-build)  DO_BUILD=0 ;;
     --no-commit) DO_COMMIT=0 ;;   # deprecated no-op: version.txt is no longer committed
     -*)          echo "error: unknown flag '$arg'" >&2; exit 1 ;;
@@ -147,13 +145,19 @@ else
 fi
 if [ -n "$NEW_VER" ]; then
   VER="$NEW_VER"                                   # explicit version wins
-elif [ "$DO_BUMP" -eq 1 ]; then
-  VER="$(next_firmware_version "$CUR")"
 else
-  VER="$CUR"                                       # --no-bump: keep current
+  VER="$(next_firmware_version "$CUR")"
 fi
 
 [[ "$VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "error: version '$VER' must look like X.Y.Z" >&2; exit 1; }
+# A RELEASE ONLY GOES UP (#5075). The published version given again never reaches the dials already on it, and a
+# lower one is a rollback the version number hides. So VER must be strictly higher than PREV, compared as numbers
+# (1.2.10 > 1.2.9), and this stops before version.txt is written, the build and any bucket call. No flag skips it:
+# to roll back, publish the older code under a higher version. PREV is empty only on a key's first release.
+if [ -n "$PREV" ] && ! python3 -I -c 'import sys; v=lambda s: tuple(map(int, s.split("."))); sys.exit(v(sys.argv[1]) <= v(sys.argv[2]))' "$VER" "$PREV"; then
+  echo "abort: version $VER is not higher than the published $PREV; to roll back, publish the older code under a higher version" >&2
+  exit 1
+fi
 if [ "$VER" != "$CUR" ]; then
   echo ">> version: $CUR -> $VER"
   BUMPED_FROM="$CUR"                 # cleanup() reverts to this if the release later fails
@@ -228,8 +232,8 @@ fi
 # `0.0.94-habitat` shipped on 2026-09-29 (#5069). So the image's esp_app_desc_t.version must equal $VER on
 # every upload, read the way devices/harness-pro's check_image does (#5066): magic 0xABCD5432 at 0x20,
 # version at 0x30. Checked before any bucket call. The hint follows the cause: --no-build uploads an old image;
-# a build stamps version.txt, which step 1 leaves alone when $VER is already published (--no-bump, or that
-# version given again), unless a cached PROJECT_VER beats it. A built image that is not version.txt's names
+# a build stamps version.txt, which step 1 has set to $VER (or left alone: a key's first release, with the
+# version it holds given), unless a cached PROJECT_VER beats it. A built image that is not version.txt's names
 # the cache, and both when version.txt is wrong too.
 APP_VER_PY='import sys
 path,want,build,built,ver_file=sys.argv[1:6]

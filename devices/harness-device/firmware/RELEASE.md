@@ -47,9 +47,8 @@ the **repo root**:
 
 ```bash
 make upload-circle                    # auto-bump the patch (0.1.2 -> 0.1.3), build, upload
-make upload-circle ARGS="0.2.0"       # release an explicit version
+make upload-circle ARGS="0.2.0"       # release an explicit version; stops unless it is higher than the published one
 make upload-circle ARGS="--no-build"  # upload the existing build-prod/ image; stops unless its app version is the one published
-make upload-circle ARGS="--no-bump"   # keep version.txt as-is, build + upload as the published version; stops unless version.txt holds it
 make upload-circle ARGS="--no-commit" # deprecated no-op: a release never commits version.txt
 ```
 
@@ -59,9 +58,11 @@ next version to `version.txt` → `idf.py -C devices/harness-device/firmware bui
 `version.txt`, which stays modified locally. When `metadata.json` cannot be read (a network or HTTP error, invalid
 JSON, JSON that is not an object, or a `commander` version that is not X.Y.Z), the upload stops before the build,
 whatever the arguments: a stale `version.txt` could otherwise publish below the version already out. Only a readable
-`metadata.json` with no `commander` entry yet starts from `version.txt`. You can call the script directly too. It
-auto-sources the ESP-IDF env from `IDF_PATH` or `~/esp/esp-idf`; if a step fails before publishing, it reverts the
-`version.txt` bump so a failed run leaves no dangling version.
+`metadata.json` with no `commander` entry yet starts from `version.txt`. A version that is not higher than the
+published one (compared as numbers: 1.2.10 is higher than 1.2.9) stops the upload before the build, and no flag
+skips that check: to roll back, publish the older code under a higher version. You can call the script directly
+too. It auto-sources the ESP-IDF env from `IDF_PATH` or `~/esp/esp-idf`; if a step fails before publishing, it
+reverts the `version.txt` bump so a failed run leaves no dangling version.
 
 **Publish prerequisites:** `gcloud storage` must be installed and authenticated (`gcloud auth login` /
 service account) with write access to the bucket, and the bucket/objects must be **public-read** so
@@ -75,11 +76,10 @@ Notes:
   version and stops before touching the bucket unless it is the version being published.
 - If a rebuild doesn't seem to pick up the new version, `touch devices/harness-device/firmware/version.txt` before step 3
   to force the app-descriptor to regenerate. If the upload stops because the built image has another version,
-  the message names the cause. With `--no-bump`, or the published version given again, `version.txt` is not
-  written and the build stamps what it holds: write the published version there. Otherwise a `PROJECT_VER`
-  cached in `build-prod/`'s CMake cache wins over `version.txt` (how `0.0.94-habitat` shipped on 2026-09-29):
-  run `idf.py -B devices/harness-device/firmware/build-prod fullclean` from the repo root (a bare `build-prod`
-  names a folder there, and idf.py finds nothing to clean), or delete that folder, and upload again.
+  the message names the cause. Usually a `PROJECT_VER` cached in `build-prod/`'s CMake cache wins over
+  `version.txt` (how `0.0.94-habitat` shipped on 2026-09-29): run
+  `idf.py -B devices/harness-device/firmware/build-prod fullclean` from the repo root (a bare `build-prod` names a
+  folder there, and idf.py finds nothing to clean), or delete that folder, and upload again.
 - GCS layout (all overridable via env in `scripts/upload-firmware.sh`): bucket
   `s3-autonomous-upgrade-3`, binary `harness/esp32/bin/<version>.bin`, manifest
   `harness/esp32/ota/metadata.json`, key `commander`.
