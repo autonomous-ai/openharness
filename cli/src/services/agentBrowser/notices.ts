@@ -207,7 +207,8 @@ export class Notices {
       this.deps.state.update(s => { delete s.told?.[agentId] })
       return true
     } catch (error) {
-      this.deps.log(`agent browser ${agentId}: the stop line is not typed · ${errorKind(error)}`)
+      // Reached from the agent's own stop too, which types no stop line: what failed is the mark.
+      this.deps.log(`agent browser ${agentId}: the ready line's mark was not cleared · ${errorKind(error)}`)
       return null
     }
   }

@@ -413,7 +413,7 @@ describe('Notices', () => {
     expect(log).toHaveBeenCalledTimes(2)
     expect(log.mock.calls).toEqual([
       ['agent browser a1: the ready line is not typed · PodmanError STATE_UNREADABLE'],
-      ['agent browser a1: the stop line is not typed · PodmanError STATE_UNREADABLE'],
+      ['agent browser a1: the ready line\'s mark was not cleared · PodmanError STATE_UNREADABLE'],
     ])
   })
 

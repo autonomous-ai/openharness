@@ -59,8 +59,9 @@ function sameState(a: BrowserState, b: BrowserState): boolean {
 }
 
 /**
- * How a start asks Podman: measured again unless the answer it has was ready, or whatever it was (`fresh`); `measured`
- * is told once the outcome shows, the browser limit's included, before the machine's start, the image or the container.
+ * How a start asks Podman: measured again unless the answer it has was ready, or whatever it was (`fresh`). `measured`
+ * is told once the outcome shows: with Podman running, once the browser limit has room; with its machine stopped, before
+ * the machine's start. Never after the image or the container.
  */
 interface Measure { fresh: boolean; measured: () => void }
 
@@ -158,9 +159,10 @@ export class Browsers {
   }
 
   /**
-   * Settles once the agent's newest start has measured Podman and looked at the browser limit, and shows what follows
-   * (`starting`, or the failure), or has ended without measuring (stopped, or joined setup); at once when no start waits.
-   * An agent's command waits for this, never for the machine's start, the image or the container.
+   * Settles once the agent's newest start has measured Podman and shows what follows (`starting`, or the failure): with
+   * Podman running, once the browser limit has room; with its machine stopped, before the machine's start. Or once that
+   * start has ended without measuring (stopped, or joined setup); at once when no start waits. An agent's command waits
+   * for this, never for the machine's start, the image or the container.
    */
   measured(agentId: string): Promise<void> {
     const starts = this.measures.get(agentId)
