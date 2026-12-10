@@ -18,8 +18,7 @@ max_app_icon_44() and max_app_icon_72().
 Harness's own icon (INBOX_ONLY) is baked at the Inbox mode's sizes only: no 72 px icon (NULL), no card colours (0), and
 not in the Max's set.
 The daemon's `terminal` (an app it cannot name) has no icon to vendor, so --max draws v5's `>_` tile for it
-(terminal_tile, from the committed Inter Bold) at TERMINAL_SIZES only, 104 px: its 44 and 72 px lookups return NULL,
-and the Pro's set never has it.
+(terminal_tile, from the committed Inter Bold) at every Max size, and the Pro's set never has it.
 """
 import argparse
 import sys
@@ -35,9 +34,8 @@ SIZES = (72, 44, 60, 26, 24)   # the Pets cards draw 72 and 44, the Inbox mode's
 # Never at 72, so no Pets card changes; never on the Max (D13).
 INBOX_ONLY = {"harness": (44, 60, 26, 24)}
 MAX_SIZES = (104, 44, 72)       # the Max's app column, the Needs you card, then the agent page's 72 px Back
-# The daemon's `terminal`, drawn here, not vendored: the Apps card's 104 px only (the leader, 2026-12-10), as v5 draws
-# it (max-ui-v5.html APPS.terminal through its icon()).
-TERMINAL_SIZES = (104,)
+# The daemon's `terminal`, drawn here, not vendored, at every Max size (the leader, 2026-12-10: its Apps card, a terminal
+# agent's Back and its Needs you card), as v5 draws it (max-ui-v5.html APPS.terminal through its icon()).
 TERMINAL_TILE = {"bg": (0x22, 0x22, 0x22), "border": (0x2A, 0x2A, 0x32), "fg": (0xEA, 0xEA, 0xF0), "glyph": ">_"}
 TERMINAL_SCALE = 8              # drawn at 8x, so the 2 px border lands on whole pixels, then brought down by icon()
 CHARCOAL = (0x3A, 0x3A, 0x3F)   # the mockup's dark gradient top
@@ -131,15 +129,14 @@ def render(src: Path, max_: bool = False) -> tuple:
          "#include <string.h>", f'#include "{name}.h"', ""]
     rows = []
 
-    def max_row(app: str, source, sizes: tuple) -> None:
-        """The Max's arrays and row for app, from source(size); a size not in sizes is {NULL, NULL, 0}."""
+    def max_row(app: str, source) -> None:
+        """The Max's arrays and row for app, one icon per MAX_SIZES from source(size)."""
         cid = app.replace("-", "_")
-        for s in sizes:
+        for s in MAX_SIZES:
             px, alpha = icon(source(s), s)
             c.append(f"static const uint16_t m_{cid}_{s}_px[{s * s}] = {{{','.join(map(str, px))}}};")
             c.append(f"static const uint8_t m_{cid}_{s}_a[{s * s}] = {{{','.join(map(str, alpha))}}};")
-        icons = ", ".join(f"{{m_{cid}_{s}_px, m_{cid}_{s}_a, {s}}}" if s in sizes else "{NULL, NULL, 0}"
-                          for s in MAX_SIZES)
+        icons = ", ".join(f"{{m_{cid}_{s}_px, m_{cid}_{s}_a, {s}}}" for s in MAX_SIZES)
         rows.append(f'    {{"{app}", {icons}}},')
 
     for app in APPS:
@@ -151,7 +148,7 @@ def render(src: Path, max_: bool = False) -> tuple:
         if max_ and app in INBOX_ONLY:
             continue
         if max_:
-            max_row(app, lambda s: im, MAX_SIZES)
+            max_row(app, lambda s: im)
             continue
         sizes = INBOX_ONLY.get(app, SIZES)
         if app in INBOX_ONLY:
@@ -172,17 +169,14 @@ def render(src: Path, max_: bool = False) -> tuple:
         icons = "".join(f"&a_{cid}_{s}, " if s in sizes else "NULL, " for s in SIZES)
         rows.append(f'    {{"{app}", {{{icons}0x{top:04X}, 0x{bottom:04X}}}}},')
     if max_:
-        c.append(f"// terminal: v5's '>_' tile, drawn by the script in Inter Bold, "
-                 f"at {', '.join(map(str, TERMINAL_SIZES))} px only")
-        max_row("terminal", terminal_tile, TERMINAL_SIZES)
+        c.append("// terminal: v5's '>_' tile, drawn by the script in Inter Bold")
+        max_row("terminal", terminal_tile)
     fields = ", ".join(field for _, field in lookups)
     c += ["", f"static const struct {{ const char *id; {kind} {fields}; }} rows[] = {{"] + rows + ["};"]
     for fn, field in lookups:
-        # A Max size an app lacks is {NULL, NULL, 0}: its lookup returns NULL.
-        found = f"rows[i].{field}.size ? &rows[i].{field} : NULL" if max_ else f"&rows[i].{field}"
         c += ["", f"const {kind} *{fn}(const char *app_id) {{", "    if (!app_id) return NULL;",
               "    for (size_t i = 0; i < sizeof rows / sizeof rows[0]; i++)",
-              f"        if (!strcmp(rows[i].id, app_id)) return {found};", "    return NULL;", "}"]
+              f"        if (!strcmp(rows[i].id, app_id)) return &rows[i].{field};", "    return NULL;", "}"]
     c.append("")
     icon_t = "typedef struct { const uint16_t *rgb565; const uint8_t *alpha; uint16_t size; } %s;"
     h = [HEADER, "#pragma once", "#include <stdint.h>"] + ([
@@ -216,8 +210,8 @@ def main(argv: list, src: Path = SRC, dest: Path = None) -> int:
         p.write_text(text)
     baked = [app for app in APPS if (src / f"{app}.png").exists() and not (args.max and app in INBOX_ONLY)]
     sizes = lambda app: MAX_SIZES if args.max else INBOX_ONLY.get(app, SIZES)
-    drawn = sum(s * s * 3 for s in TERMINAL_SIZES) if args.max else 0
-    print("app icon bytes (px + alpha):", sum(s * s * 3 for app in baked for s in sizes(app)) + drawn)
+    drawn = ["terminal"] if args.max else []
+    print("app icon bytes (px + alpha):", sum(s * s * 3 for app in baked + drawn for s in sizes(app)))
     return 0
 
 
