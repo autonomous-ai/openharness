@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+
 import { describe, expect, it } from 'vitest'
 
 import type { HostAgent } from './hosts/types.js'
@@ -55,15 +57,26 @@ describe('TalkedLog', () => {
 })
 
 describe('recentItems', () => {
-  it('the items list logged agents newest first, then the rest by lastActivityAt, at most 5 (#5088)', () => {
+  it('the items list logged agents newest first, then the rest by lastActivityAt, at most 10 (#5122)', () => {
     const agents = Array.from({ length: 14 }, (_, i) => agent(`a${i}`, { lastActivityAt: NOW - 1000 + i }))
     const log = new TalkedLog()
     log.stamp('a2', NOW - 50)
     log.stamp('a0', NOW - 40)
-    expect(RECENTS_MAX).toBe(5)
-    expect(ids(recentItems(log, agents, NOW))).toEqual(['a0', 'a2', 'a13', 'a12', 'a11'])
-    // After a restart the log is empty: the 5 most recently active.
-    expect(ids(recentItems(new TalkedLog(), agents, NOW))).toEqual(['a13', 'a12', 'a11', 'a10', 'a9'])
+    expect(RECENTS_MAX).toBe(10)
+    expect(ids(recentItems(log, agents, NOW))).toEqual(['a0', 'a2', 'a13', 'a12', 'a11', 'a10', 'a9', 'a8', 'a7', 'a6'])
+    // After a restart the log is empty: the 10 most recently active.
+    expect(ids(recentItems(new TalkedLog(), agents, NOW)))
+      .toEqual(['a13', 'a12', 'a11', 'a10', 'a9', 'a8', 'a7', 'a6', 'a5', 'a4'])
+  })
+
+  it('RECENTS_MAX is the Pro\'s POD_TALKED_MAX, 10 (#5122)', () => {
+    const header = readFileSync(new URL('../../../devices/harness-pro/firmware/main/pod/pod_model.h', import.meta.url), 'utf8')
+    const define = /^#define POD_TALKED_MAX (\d+)\b/m.exec(header)
+    // A missing define fails here rather than passing on an undefined.
+    expect(define, 'pod_model.h defines POD_TALKED_MAX').not.toBeNull()
+    const podMax = Number(define![1])
+    expect(podMax).toBe(10)
+    expect(RECENTS_MAX).toBe(podMax)
   })
 
   it('an agent no longer listed, or ended, is left out', () => {

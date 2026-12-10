@@ -210,7 +210,7 @@ most once a second. An older daemon sends none, and the Pro hides Recents.
 | Field | Type | Limit | Meaning |
 |---|---|---|---|
 | `t` | `"recents"` | | |
-| `items` | array | 10 | newest first; the Pro keeps up to 10, the daemon sends at most 5 (`RECENTS_MAX`, #5088); the frame stays within 480 JSON tokens (the Pro's guard refuses past 512) and 2,048 B |
+| `items` | array | 10 | newest first; the Pro keeps up to 10, the daemon sends up to 10 (`RECENTS_MAX`, the Pro's `POD_TALKED_MAX`, #5122); the frame stays within 480 JSON tokens (the Pro's guard refuses past 512) and 2,048 B |
 | `.id` | string | 1..47 B | an agent with a longer id is left out of the frame |
 | `.name` | string | 39 B | `dialText(name, 39)` |
 | `.engine` | string | 11 B | |
