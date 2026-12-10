@@ -2964,6 +2964,15 @@ describe('what the directory reads of shared tabs', () => {
     expect(w.alice.deps.changed).toHaveBeenCalled()
   })
 
+  it('a backend whose list of shares answers 404, with a code or none, has no shared tabs: it lists no tab of another account\'s', async () => {
+    // The list never answers 404 itself: a backend or a proxy without the route may name a code all the same.
+    const w = world()
+    const missing = new SharedTabs({ ...w.bob.deps, backend: async (method, path, body) => (path === '/api/agent-messages/shares'
+      ? { status: 404, body: { success: false, error: { code: 'NOT_FOUND', message: 'not on this backend' } } } : w.bob.deps.backend(method, path, body)) })
+    await missing.refresh()
+    expect(missing.memberTabs()).toEqual(new Set())
+  })
+
   it('lists every tab of another account\'s this account is in, as the shares read lists it, its owner\'s key pinned here or not', async () => {
     const w = world()
     // Nothing is known of them before the shares are read.

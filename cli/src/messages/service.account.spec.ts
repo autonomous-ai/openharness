@@ -104,6 +104,8 @@ interface Setup {
   identity?: () => Promise<{ accountId: string; email: string } | null>
   /** How many reads of the shares fail first. */
   sharesFail?: number
+  /** The backend has no list of shares: it answers 404 there, as for any route it does not have. */
+  sharesMissing?: boolean
 }
 
 function setup(over: Setup = {}) {
@@ -161,7 +163,7 @@ function setup(over: Setup = {}) {
   const ok = (data: unknown) => ({ status: 200, body: { success: true, data } })
   let sharesFail = over.sharesFail ?? 0
   const backend = vi.fn(async (_method: string, path: string) => path === '/api/agent-messages' ? ok(directory)
-    : path === '/api/agent-messages/shares' ? (sharesFail-- > 0 ? { status: 503, body: {} } : ok({ shares }))
+    : path === '/api/agent-messages/shares' && !over.sharesMissing ? (sharesFail-- > 0 ? { status: 503, body: {} } : ok({ shares }))
       : path === '/api/agent-messages/invites' ? ok({ invites: [] })
       : { status: 404, body: { success: false, error: { code: 'NOT_FOUND', message: 'no' } } })
   const rpcCalls: Array<[string, Record<string, unknown>]> = []
@@ -569,6 +571,26 @@ describe('a harness of the account working in another account\'s tab is not the 
     const [noted, list] = String((await t.ask({ action: 'send', pane: '%3' })).roster).split('\n\n')
     expect(noted).toContain('\n2 more in other tabs: `harness send` lists them.')
     expect(list).toBe([LIST, '  "app" (yours): lead-lead', '  "web": builder-buil, pm-pm'].join('\n'))
+    t.service.stop()
+  })
+
+  it('a backend with no shared tabs lets the account be known: its harnesses reach each other across its tabs', async () => {
+    const t = setup({ sharesMissing: true })
+    t.service.start()
+    await t.settle()
+    t.tick(FRESH_MS)
+    expect(String((await t.ask({ action: 'send', pane: '%1' })).roster)).toContain('more in other tabs')
+    expect(await t.ask({ action: 'send', pane: '%1', to: 'builder', text: 'x' })).toMatchObject({ recipients: [{ name: 'builder-buil', state: 'queued' }] })
+    t.service.stop()
+  })
+
+  it('a read of the shares that keeps failing leaves the account unknown: nothing crosses its tabs', async () => {
+    const t = setup({ sharesFail: Infinity })
+    t.service.start()
+    await t.settle()
+    t.tick(FRESH_MS)
+    expect(String((await t.ask({ action: 'send', pane: '%1' })).roster)).not.toContain('more in other tabs')
+    expect(await t.ask({ action: 'send', pane: '%1', to: 'builder', text: 'x' })).toEqual(unknown('builder'))
     t.service.stop()
   })
 
