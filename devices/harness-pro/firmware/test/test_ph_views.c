@@ -1255,7 +1255,8 @@ static void views_test_needs_talk_frames(void)
 }
 
 // A long name on Talk's frame keeps to the lists' title box, x 110..610, clear of the ‹ (x 28..88), cut with an ellipsis: listening and
-// sending (for a Recents agent the model does not hold too), the room and the recap. Pets' own screens still cut it at 640 px.
+// sending (for a Recents agent the model does not hold too) and the room. The recap's name sits in its row beside the pet (x 160..660,
+// ph_sb_34), clear of it already. Pets' own screens still cut the top name at 640 px.
 static void views_test_needs_talk_frame_long_name(void)
 {
     static const char LONG[] = "WORKSHOP MARKETING WEBSITE MIGRATION QA";   // 39 bytes: as long as the cable keeps a name
@@ -1275,17 +1276,19 @@ static void views_test_needs_talk_frame_long_name(void)
         talk_frame(at[k].view, at[k].id, at[k].sending);
         fresh(); ph_render(&F, &TN, &TM, 1000);
         const ht_run_t *t = text_prefix("WORKSHOP");
-        CHECK(t && t->x >= 110 && t->x + ht_pro_width(&ph_sb_26, t->text) <= 610 && strstr(t->text, "\xe2\x80\xa6"));
+        CHECK(t && strstr(t->text, "\xe2\x80\xa6"));
+        if (at[k].view == POD_V_RECAP) CHECK(t->pro_font == &ph_sb_34 && t->x == 160 && ht_pro_width(t->pro_font, t->text) <= 500);
+        else CHECK(t->pro_font == &ph_sb_26 && t->x >= 110 && t->x + ht_pro_width(t->pro_font, t->text) <= 610);
     }
     pod_model_mode(&TM, POD_MODE_PETS);
     talk_frame(POD_V_AGENT, "w1", false);
     fresh(); ph_view_agent(&F, &TN, &TM, 1000);
     const ht_run_t *t = text_prefix("WORKSHOP");
-    CHECK(t && t->x < 110 && ht_pro_width(&ph_sb_26, t->text) > 2 * (360 - 88));
+    CHECK(t && t->pro_font == &ph_sb_26 && t->x < 110 && ht_pro_width(t->pro_font, t->text) > 2 * (360 - 88));
     talk_frame(POD_V_TALK, "w1", false);
     fresh(); ph_view_talk(&F, &TN, &TM, 1000);
     t = text_prefix("WORKSHOP");
-    CHECK(t && t->x < 110 && ht_pro_width(&ph_sb_26, t->text) > 2 * (360 - 88));
+    CHECK(t && t->pro_font == &ph_sb_26 && t->x < 110 && ht_pro_width(t->pro_font, t->text) > 2 * (360 - 88));
 }
 
 // ---- The Needs mode's pacing (pod_view_next_ms): when what ph_render draws there next changes ----
