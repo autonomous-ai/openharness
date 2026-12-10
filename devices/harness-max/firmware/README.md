@@ -49,8 +49,8 @@ M3 leaves out choices (tap to answer), the `Needs you · N` band, Allow and Deny
 speaker beyond the chime, OTA and the factory image (M5), the automatic microphone, held questions, screen sleep,
 following the computer's focus, Wi-Fi and Ethernet.
 
-M4 adds Apps and the Done page's own frame. A tap on the app column, on the Overview's first page or on No agents yet,
-opens Apps: the Harness card first, then the other apps in the daemon's order, an app with no agents left out, six
+M4 adds Apps and the Done page's own frame. A tap on the app column, on the Overview or on No agents yet, opens
+Apps: the Harness card first, then the other apps in the daemon's order, an app with no agents left out, six
 cards to a page, and a sideways swipe turns the page. Each card shows the app's 104 px icon, its name, its agent count
 and dots, and `Shown` on the app the Overview shows. A tap on a card brings that app forward on the computer and shows
 the Overview's first page, which the app's agents then fill. Back returns to the Overview as it was; a link drop, an
