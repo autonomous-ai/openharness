@@ -9,8 +9,9 @@ import '../widgets/update_notice.dart' show formatDownloadSize;
 import 'tab_settings.dart';
 
 /// Agent Messages (docs/design/2026-10-10-agent-messages.md) as this window
-/// sees them: harnesses in the same tab message each other with `harness send`,
-/// and the daemons deliver. Whether they may is the account's experiment
+/// sees them: the account's harnesses in tabs message each other with
+/// `harness send`, in one tab or across tabs and computers, and the daemons
+/// deliver. Whether they may is the account's experiment
 /// (Settings ▸ Experimental, `agent_messages`, off until a person turns it on),
 /// not the tab's: a tab's switch, a 💬 beside its ×, was easy to hit by mistake
 /// and turned the tab off, failing a message that was waiting (owner,
@@ -186,7 +187,8 @@ AgentMessageOtherTabs? _otherTabsFromJson(Object? json) {
 }
 
 /// One message in a tab's log, as a daemon's `history` answers it, or a key
-/// command: the tab's leader pressed [keys] in a teammate's pane.
+/// command: a tab's leader pressed [keys] in the pane of a harness that leads
+/// no tab.
 @immutable
 class AgentMessage {
   const AgentMessage({
@@ -316,7 +318,7 @@ typedef AgentMessagesRemoteTab = ({String tabId, List<String> machineIds});
 
 /// The short note a message leaves in a pane's header: `→ api` on the
 /// sender's, `← lead` on each recipient's, a keyboard and `lead` on a pane
-/// the tab's leader pressed keys in.
+/// a tab's leader pressed keys in.
 @immutable
 class PaneMessageMark {
   const PaneMessageMark({
