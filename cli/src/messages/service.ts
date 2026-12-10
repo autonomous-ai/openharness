@@ -2763,12 +2763,12 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
           ? { error: error.code, detail: error.message }
           : { error: 'MESSAGES_UNAVAILABLE', detail: 'Agent Messages are unavailable right now. Nothing was sent.' }
         // A file a pane here was refused to send: its measure, by its code alone (files.ts `fileLog`).
-        if (asker.local && (payload.action === 'file_begin' || payload.action === 'file_chunk' || (payload.action === 'send' && payload.transfer !== undefined))) {
-          console.log(fileLog({ kind: 'refused', code: answer.error }))
-        }
-        // Never the name asked for or the computer named: what a person or an agent wrote stays out of the log.
+        const fileRefused = asker.local && (payload.action === 'file_begin' || payload.action === 'file_chunk' || (payload.action === 'send' && payload.transfer !== undefined))
+        if (fileRefused) console.log(fileLog({ kind: 'refused', code: answer.error }))
+        // Never the name asked for or the computer named: what a person or an agent wrote stays out of the log. One line a
+        // refusal: a file's is its own line above.
         const refused = ACCOUNT_REFUSALS.get(answer.error)
-        if (refused && payload.action !== 'keys' && payload.action !== 'press') console.log(`[agent-messages] refused · ${answer.error}`)
+        if (refused && !fileRefused && payload.action !== 'keys' && payload.action !== 'press') console.log(`[agent-messages] refused · ${answer.error}`)
         // A `harness send` (a file's first request among them, refused for what its message would be) or `harness show`
         // refused for whom it names. NOT_YOURS is counted where it is found (`fromAsker`).
         if (refused && asker.local && (payload.action === 'send' || payload.action === 'file_begin' || payload.action === 'resolve')) {
