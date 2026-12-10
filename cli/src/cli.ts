@@ -98,6 +98,7 @@ import { askDataFolderServer, isLocalSocketName, localSocketPath, refuseServedDa
 import { nodeRow, readNodeStatus, type NodeStatus } from './lib/nodeStatus.js'
 import { legacyDaemonStatus, localDaemonCall, localDaemonStatus } from './lib/daemonEndpoint.js'
 import { openInBrowser } from './lib/openInBrowser.js'
+import { commandProcessTable } from './lib/windows/commandProcessTable.js'
 import { PipeUnproven } from './lib/windows/pipeClient.js'
 import { ptyManifestUrl, ptyPlatformKey, type PtyEntry } from './lib/windows/ptyPayload.js'
 import { newerPtyForUpdate } from './lib/windows/ptyUpdateCommand.js'
@@ -2901,6 +2902,9 @@ if (cmd === 'version' || cmd === '--version' || cmd === '-v') {
   console.log(flags.includes('--json') ? JSON.stringify({ version: VERSION, ptyProtocol: PTY_PROTOCOL }) : VERSION)
   process.exit(0)
 }
+// On Windows a command reads the process table through the terminal host this account installed, never one its
+// environment names; harnessd's own processes read their host's (lib/windows/commandProcessTable.ts).
+commandProcessTable(cmd)
 
 switch (cmd) {
   case 'privacy':
