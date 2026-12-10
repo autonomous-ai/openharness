@@ -1,0 +1,128 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { accountScope, accountTabsOf, type DirectoryTab, inAccount, leads, type Member, MessageDirectory } from './directory.js'
+
+/* The account's own part of the directory (docs/plans/2026-12-10-account-agent-messages-design.md, section 1): its own
+ * tabs and harnesses, and who leads, from the account's own tab data only. This computer is m1, the account's other
+ * computer m2; Bob is another account. */
+
+const pane = (machineId: string, agentId: string): Member => ({ machineId, agentId })
+const LEAD = pane('m1', 'lead'), API = pane('m2', 'api'), OPS = pane('m1', 'ops'), WEB = pane('m2', 'web')
+/** As a roster lists them (sharedDirectory.ts): Bob's harnesses, and this account's own harness in Bob's tab. */
+const BOB: Member = { machineId: 'mB', agentId: 'bob', accountId: 'u-bob' }
+const BOB2: Member = { machineId: 'mB', agentId: 'bob2', accountId: 'u-bob' }
+const GUEST: Member = { machineId: 'm1', agentId: 'guest', accountId: 'u-me' }
+
+/** The backend's answer (`GET /api/agent-messages`): the account's machines and its desk tabs. */
+const answer = (tabs: Array<Record<string, unknown>>) =>
+  ({ revision: 1, machines: [{ machineId: 'm1', name: 'studio' }, { machineId: 'm2', name: 'laptop' }], tabs })
+
+/** The shared tabs merged in as sharedTabsFor does: the account's own `ops`, shared as `s1`, gains Bob's harness; Bob's
+ *  tab `s2` is a tab of its own, listing this account's harness there under its account. */
+const merged = (s2: Partial<DirectoryTab> = {}) => (desk: DirectoryTab[]): DirectoryTab[] => [
+  ...desk.map((t) => (t.id === 'ops' ? { ...t, sharedTabId: 's1', panes: [...t.panes, BOB] } : t)),
+  { id: 's2', sharedTabId: 's2', name: 'bob', named: true, panes: [GUEST, BOB2], ...s2 },
+]
+
+function directoryOver(tabs: Array<Record<string, unknown>>, over: { on?: () => boolean; s2?: Partial<DirectoryTab>; read?: () => Promise<unknown> } = {}) {
+  return new MessageDirectory({ read: over.read ?? (async () => answer(tabs)), self: () => 'm1', on: over.on, extra: merged(over.s2), now: () => 0 })
+}
+
+afterEach(() => { vi.restoreAllMocks() })
+
+describe('the account in the directory', () => {
+  it('the account is its own tabs and its own harnesses, never another account\'s', async () => {
+    const directory = directoryOver([{ id: 'app', name: 'app', panes: [LEAD, API] }, { id: 'ops', name: 'ops', panes: [OPS] }])
+    await directory.refresh()
+    const scope = directory.account()
+    expect(scope.tabs.map((t) => t.id)).toEqual(['app', 'ops'])
+    // Bob's harness in the tab this account shares is his account's, and his tab is his.
+    expect(scope.tabs[1].panes).toEqual([OPS])
+    expect(scope.members).toEqual([LEAD, API, OPS])
+    expect(inAccount(scope, API)).toBe(true)
+    expect(inAccount(scope, BOB)).toBe(false)
+    expect(inAccount(scope, GUEST)).toBe(false)
+    expect(accountTabsOf(scope, OPS).map((t) => t.id)).toEqual(['ops'])
+    expect(accountTabsOf(scope, GUEST)).toEqual([])
+    // A pane a roster gave an account is that roster's entry, never the desk's word for one of this account's own,
+    // whatever machine it names.
+    expect(accountScope({ revision: 1, machines: new Map(), tabs: [{ id: 'x', name: 'x', named: true, panes: [GUEST] }] }, () => true).members).toEqual([])
+    // One value a settle: every request until the next read or merge reads the same account.
+    expect(directory.account()).toBe(scope)
+  })
+
+  it('a pane on a computer the account does not list is not the account\'s', async () => {
+    const directory = directoryOver([{ id: 'app', name: 'app', panes: [LEAD, pane('m9', 'stray'), API] }])
+    // This computer is the account's before any read; the others as the last read lists them.
+    expect(directory.ownMachine('m1')).toBe(true)
+    expect(directory.ownMachine('m2')).toBe(false)
+    await directory.refresh()
+    expect(directory.ownMachine('m2')).toBe(true)
+    expect(directory.ownMachine('m9')).toBe(false)
+    expect(directory.account().members).toEqual([LEAD, API])
+    expect(directory.account().tabs[0].panes).toEqual([LEAD, API])
+    // Signed out, this computer has no id: an empty one names no computer.
+    expect(new MessageDirectory({ read: async () => null, self: () => '' }).ownMachine('')).toBe(false)
+  })
+
+  it('each harness once, by agent id', async () => {
+    const directory = directoryOver([{ id: 'app', name: 'app', panes: [LEAD, API] }, { id: 'ops', name: 'ops', panes: [OPS, LEAD] }])
+    await directory.refresh()
+    const scope = directory.account()
+    expect(scope.members).toEqual([LEAD, API, OPS])
+    expect(accountTabsOf(scope, LEAD).map((t) => t.id)).toEqual(['app', 'ops'])
+  })
+
+  it('leads: the leader of an own tab, listed there as its own', async () => {
+    const directory = directoryOver([
+      { id: 'app', name: 'app', panes: [LEAD, API], leader: LEAD },
+      // A tab with no leader set has no leader.
+      { id: 'web', name: 'web', panes: [WEB], leader: null },
+      // A leader the tab does not list: api is a pane of `app` only.
+      { id: 'docs', name: 'docs', panes: [WEB], leader: API },
+      // The account's own shared tab, whose leader setting names Bob's harness.
+      { id: 'ops', name: 'ops', panes: [OPS], leader: { machineId: 'mB', agentId: 'bob' } },
+    ], { s2: { leader: { machineId: 'm1', agentId: 'guest' } } })
+    await directory.refresh()
+    const scope = directory.account()
+    expect(leads(scope, LEAD)).toBe(true)
+    expect(leads(scope, WEB)).toBe(false)
+    expect(leads(scope, API)).toBe(false)
+    expect(leads(scope, OPS)).toBe(false)
+    expect(leads(scope, BOB)).toBe(false)
+    // Another account's tab never makes a leader, even of this account's own harness.
+    expect(leads(scope, pane('m1', 'guest'))).toBe(false)
+  })
+
+  it('off, there is no account', async () => {
+    let on = false
+    const directory = directoryOver([{ id: 'app', name: 'app', panes: [LEAD, API] }], { on: () => on })
+    // Unread, there is none either.
+    expect(directory.account()).toEqual({ tabs: [], members: [] })
+    await directory.refresh()
+    expect(directory.account()).toEqual({ tabs: [], members: [] })
+    on = true
+    expect(directory.account().members).toEqual([LEAD, API])
+    on = false
+    expect(directory.account()).toEqual({ tabs: [], members: [] })
+  })
+
+  it('logs the directory\'s size at each read, counts only', async () => {
+    const logged: string[] = []
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { logged.push(String(line)) })
+    let down = false
+    const desk = [{ id: 'app', name: 'app', panes: [LEAD, API] }, { id: 'ops', name: 'ops', panes: [OPS] }, { id: 'web', name: 'web', panes: [WEB] }]
+    const directory = directoryOver([], { read: async () => { if (down) throw new Error('down'); return answer(desk) } })
+    // The size the backend answered, which the desk's caps bound (24 tabs of 64 panes): not Bob's, merged in after.
+    await directory.refresh()
+    expect(logged).toEqual(['[agent-messages] directory · 4 panes · 3 tabs'])
+    // Not a cached answer, a merge or a failed read.
+    await directory.refresh()
+    directory.rebuild()
+    down = true
+    await directory.refresh(true)
+    expect(logged).toHaveLength(1)
+    down = false
+    await directory.refresh(true)
+    expect(logged).toEqual(['[agent-messages] directory · 4 panes · 3 tabs', '[agent-messages] directory · 4 panes · 3 tabs'])
+  })
+})
