@@ -11,7 +11,7 @@ import type { RegisteredSession } from '../lib/registry.js'
 import { setAgentSettingsForTest, signedOutForTest } from '../testing/agentSettings.js'
 import { fakeCore } from '../testing/fakeCore.js'
 import { ConsentStore } from './consentStore.js'
-import { CHUNK_BYTES, LEADER_ROLE, LIMITS, MessageError, WORKER_ROLE } from './model.js'
+import { CHUNK_BYTES, LEADER_ROLE, LIMITS, MessageError, parseMessage, WORKER_ROLE } from './model.js'
 import { keyChangeBytes, parseRoster, type SignedRoster } from './roster.js'
 import { RosterStore } from './rosterStore.js'
 import { RefusedError, type Rpc } from './rpc.js'
@@ -1294,6 +1294,19 @@ describe('messages across accounts, through a shared tab\'s relay', () => {
     await t.ask({ action: 'send', pane: '%1', to: 'phone', text: 'ours' })
     const ours = (await historyOf(t)).find((m) => m.tabId === 'app')!.id
     expect(await bob.ask(fromBob(ours))).toMatchObject({ error: 'REFUSED' })
+    t.service.stop()
+  })
+
+  it('keeps a message whose sender\'s name runs past what a kept message holds, its name cut', async () => {
+    // A roster's name may be 200 characters, and `bob/` and `-b0b0` go around it: whole, the message kept here would not
+    // read back at the next start, and its delivery would go with it.
+    const t = memberOfTheirs({ harnesses: [{ ...bobs(1)[0], name: 'a'.repeat(200) }] })
+    t.service.start()
+    await t.settle()
+    const bob = await bobConnects(t)
+    expect(await bob.ask(fromBob('m00000b9'))).toEqual({ statuses: [expect.objectContaining({ messageId: 'm00000b9', agentId: 'lead', state: 'queued' })] })
+    const saved = JSON.parse(readFileSync(join(t.stateDir, 'state.json'), 'utf8')) as { history: Array<{ message: { id: string } }> }
+    expect(parseMessage(saved.history.find((e) => e.message.id === 'm00000b9')?.message)?.from.name).toBe(`bob/${'a'.repeat(196)}`)
     t.service.stop()
   })
 
