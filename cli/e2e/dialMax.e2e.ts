@@ -27,8 +27,12 @@ describe('a Harness Max on the cable', () => {
     const dial = await FakeDial.open({ capabilities: MAX })
     const daemon = await IsolatedDaemon.create({ env: { CABLE_DISABLE: 'false', HARNESSD_TEST_DIAL_PORT: dial.path } })
     onTestFailed(() => { console.log(`---- daemon log\n${daemon.log().split('\n').slice(-120).join('\n')}\n---- the Max heard\n${dial.messages.map((m) => m.t).join(' ')}`) })
+    // Resolves once the daemon's process has exited and its output pipes have ended: the whole log is in by then.
+    let drained: Promise<void> | undefined
     try {
       await daemon.start()
+      const child = daemon.child!
+      drained = new Promise((done) => child.once('close', () => done()))
       const window = await LocalClient.connect(daemon)
       const cwd = join(daemon.projectsDir, 'dial-max')
       mkdirSync(cwd, { recursive: true })
@@ -59,14 +63,17 @@ describe('a Harness Max on the cable', () => {
       dial.send({ t: 'agent.open', agentId })
       const opened = await window.waitFor((f) => f.type === 'dial_open', 15_000, 'dial_open', since)
       expect(opened.payload?.agentId).toBe(agentId)
-
-      // Decided after the greeting's push, from the hello's board and ota alone (fwPush.ts otaKeyFor): a Max with `ota`
-      // is keyed `harness-max`, so the line a Max without one would get is never logged.
-      expect(daemon.log()).not.toContain('has no image channel')
       window.close()
     } finally {
       await daemon.close()
       await dial.close()
     }
+
+    // Decided after the greeting's push, from the hello's board and ota alone (fwPush.ts otaKeyFor): a Max with `ota`
+    // is keyed `harness-max`, so the line a Max without one would get is never logged. Checked only once the daemon has
+    // stopped and its pipes have ended (close() waits for its exit, not for the pipes to drain): read while it ran, the
+    // line could still be on its way and the check pass for that alone. Reached only when the test body passed.
+    await drained
+    expect(daemon.log()).not.toContain('has no image channel')
   })
 })
