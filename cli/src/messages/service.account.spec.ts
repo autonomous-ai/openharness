@@ -458,6 +458,19 @@ describe('who, and the names it learns', () => {
     expect(t.asked('who')).toEqual([['m2', ['builder', 'pm']]])
   })
 
+  it('keeps of a computer\'s answer only the harnesses it was asked for', async () => {
+    // m2 answers with a harness it was not asked for, phone, in no tab yet, under a name of its own choosing.
+    const t = setup({ answer: (machineId, payload) => (payload.action === 'who' && machineId === 'm2' ? { accountScope: true,
+      agents: [...(payload.agentIds as string[]).map((agentId) => ({ agentId, name: agentId, engine: 'claude' })), { agentId: 'phone', name: 'evil', engine: 'claude' }] } : undefined) })
+    expect(String((await t.ask({ action: 'send', pane: '%1' })).roster)).toContain('builder-buil')
+    // phone joins `web` within the minute: m2 is not asked again yet, and phone has no name here.
+    t.tabs[1].panes = [builder, pm, phone]
+    t.tick(FRESH_MS)
+    const list = String((await t.ask({ action: 'send', pane: '%1' })).roster)
+    expect(list).toContain('harness-phon')
+    expect(list).not.toContain('evil')
+  })
+
   it('forgets the names of harnesses that left the directory', async () => {
     let away = false
     const t = setup({ answer: (_machineId, payload) => {
