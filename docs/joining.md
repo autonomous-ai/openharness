@@ -448,7 +448,7 @@ bell when set up. A leader reads them at its next board run, or at once on a rin
 
 - **At start:** check CronCreate, CronDelete, CronList, `gh auth status` and that its clone is clean, and create the
   labels the leader's start names that are missing (Leader). Start the listener (The bell between tabs). Scan once, and
-  create two recurring CronCreate jobs (Jobs): the scan every 5 minutes (`*/5 * * * *`), "Team PM: scan the
+  create two recurring CronCreate jobs (Jobs): the scan every 30 minutes (`15,45 * * * *`), "Team PM: scan the
   repository's issues.", and the merge batch every 30 minutes (`0,30 * * * *`), "Team PM: run the merge batch."
 - **Restarted** (a new PM session, or the old one lost its conversation): the same start, its first scan reading every
   open proposal and every open issue labelled `waiting:pm`, whatever its date; an issue labelled `waiting:user` whose
