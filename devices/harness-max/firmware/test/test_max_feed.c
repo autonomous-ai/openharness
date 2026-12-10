@@ -2674,6 +2674,21 @@ static void test_bell_after_tier(void)
     CHECK(agent_page("a") && !pod_model_unread_find(&s_model, "a"));
 }
 
+// Spec "a new turn covers the recap": the told turn's entry is read when the agent starts again, so the bell neither
+// counts it nor opens a Working page with no recap.
+static void test_new_turn_reads_the_entry(void)
+{
+    fresh();
+    told(POD_TIER_LIST, false);
+    done_entry("b", 3100);
+    CHECK(screen().waiting == 2);
+    max_feed_turn(&s_feed, "a", "started", "", 0, 4000);
+    CHECK(!pod_model_unread_find(&s_model, "a") && screen().waiting == 1);
+    CHECK(max_feed_bell(&s_feed, 4100) && agent_page("b"));
+    max_feed_back(&s_feed);
+    CHECK(!max_feed_bell(&s_feed, 4200) && screen().kind == MAX_SCREEN_OVERVIEW);
+}
+
 // ---- M4: the Apps page (frame 09) ---------------------------------------------------------------------------
 
 static cable_app_t app_(const char *id, const char *name, int count, int waiting, int working)
@@ -2951,6 +2966,7 @@ int main(void)
     test_summary_restore_files_nothing();
     test_summary_on_glass_reads_at_once();
     test_bell_after_tier();
+    test_new_turn_reads_the_entry();
     test_apps_open_and_close();
     test_apps_cards_order();
     test_apps_pages();
