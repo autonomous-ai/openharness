@@ -75,7 +75,7 @@ class WatchGithubTests(unittest.TestCase):
         self.assertEqual(done.stdout,
                          "#5035\tissue\t2026-12-10T09:59:00Z\tproposal,tab:x\n"
                          "#5093\tpr\t2026-12-10T09:58:00Z\tready-to-merge\n"
-                         "since\t2026-12-10T10:00:05Z\n")
+                         "since\t2026-12-10T10:00:00Z\n")
         self.assertIn("since=2026-12-10T09:00:00Z", calls[0])
 
     def test_a_304_is_no_change_and_the_etag_goes_with_the_next_ask(self):
@@ -122,6 +122,47 @@ class WatchGithubTests(unittest.TestCase):
 
     def test_no_label_is_a_usage_error(self):
         done, calls = self.watch([ok([])])
+        self.assertEqual(done.returncode, 2)
+        self.assertEqual(calls, [])
+
+    def test_a_label_that_failed_this_round_keeps_since_at_its_last_answer(self):
+        done, _ = self.watch(
+            [ok([], date="Thu, 10 Dec 2026 10:00:00 GMT"), ok([], date="Thu, 10 Dec 2026 10:00:01 GMT"),
+             {"fail": "timeout"}, ok([item(3, "2026-12-10T10:01:00Z", ["b"])], date="Thu, 10 Dec 2026 10:01:05 GMT")],
+            "a", "b")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertTrue(done.stdout.endswith("since\t2026-12-10T09:59:55Z\n"), done.stdout)
+
+    def test_a_full_page_keeps_since_at_its_last_item(self):
+        page = [item(n, "2026-12-10T09:%02d:00Z" % (n % 60), ["a"]) for n in range(100)]
+        page.sort(key=lambda found: found["updated_at"])
+        done, calls = self.watch([ok(page, date="Thu, 10 Dec 2026 10:30:00 GMT")], "a")
+        self.assertTrue(done.stdout.endswith("since\t%s\n" % page[-1]["updated_at"]), done.stdout[-80:])
+        self.assertIn("sort=updated", calls[0])
+        self.assertIn("direction=asc", calls[0])
+
+    def test_an_item_with_a_skipped_label_wakes_no_one(self):
+        done, _ = self.watch(
+            [ok([item(1, "2026-12-10T10:00:00Z", ["proposal", "approved"])]),
+             ok([item(2, "2026-12-10T10:00:30Z", ["proposal"])])],
+            "--skip", "approved", "proposal")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertTrue(done.stdout.startswith("#2\tissue\t"), done.stdout)
+        self.assertNotIn("#1\t", done.stdout)
+
+    def test_an_answer_that_is_not_json_counts_as_a_failure(self):
+        done, calls = self.watch([{"status": 200, "body": "<html>unicorn</html>"}], "a")
+        self.assertEqual((done.returncode, done.stderr), (1, "watch-github: a: not JSON\n"))
+        self.assertEqual(len(calls), 3)
+
+    def test_without_gh_it_says_so(self):
+        with tempfile.TemporaryDirectory() as empty:
+            done = subprocess.run([sys.executable, str(SCRIPT), "a"], env={**os.environ, "PATH": empty},
+                                  stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
+        self.assertEqual((done.returncode, done.stderr), (1, "watch-github: gh is not installed\n"))
+
+    def test_a_since_that_is_not_a_time_is_a_usage_error(self):
+        done, calls = self.watch([ok([])], "--since", "yesterday", "a")
         self.assertEqual(done.returncode, 2)
         self.assertEqual(calls, [])
 
