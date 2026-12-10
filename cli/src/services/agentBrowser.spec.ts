@@ -2241,6 +2241,41 @@ describe('the agent\'s command and Podman\'s measure', () => {
     expect(log.mock.calls.flat().join('\n')).not.toContain('retry by agent')
   })
 
+  // Decision 10: an image builds at most once per its person's Start or Retry. Stopped by the agent, the failure was off,
+  // and its next command started the browser and built the image again, at each stop (review, #5080).
+  it('the agent\'s stop of a failure it cannot fix keeps it: its next commands answer it and build nothing until its person\'s Start', async () => {
+    fake.reply('images --format json --filter reference=localhost/harness-browser', { stdout: '[]' })
+    fake.reply('build', { code: 1, stdout: 'E: Unable to locate package chromium' })
+    const s = alone({ platform: 'linux' })
+    const builds = () => asked().filter(call => call.startsWith('build ')).length
+    const stop = () => s.requests.agent_browser_run!({ pane: '%7', ancestors: ANCESTORS, command: 'stop', args: {} }, LOCAL)
+    const FAILED = { error: 'NOT_READY', state: 'image_failed' }
+    await s.run()
+    await eventually(() => expect(s.port.published('a1')).toMatchObject({ state: 'failed', error: 'image_failed' }))
+    await settled()
+    for (let n = 0; n < 4; n++) {
+      expect(await stop()).toEqual({ ok: true })
+      expect(await s.run()).toEqual(FAILED)
+    }
+    expect(builds()).toBe(1)
+    expect(s.port.published('a1')).toBeUndefined()
+    expect(turnedOn()).toEqual({})
+    // Its person's Start tries again, once.
+    expect(await s.requests.agent_browser_start!({ agentId: 'a1' }, LOCAL)).toEqual({ ok: true })
+    await eventually(() => expect(s.port.published('a1')).toMatchObject({ state: 'failed', error: 'image_failed' }))
+    await settled()
+    expect(builds()).toBe(2)
+    expect(await stop()).toEqual({ ok: true })
+    expect(await s.run()).toEqual(FAILED)
+    expect(builds()).toBe(2)
+    // Its person's Start again, and the image builds now: the agent's stop of a ready browser keeps no failure.
+    fake.reply('build', {})
+    expect(await s.requests.agent_browser_start!({ agentId: 'a1' }, LOCAL)).toEqual({ ok: true })
+    await ready(s.port, 'a1')
+    expect(await stop()).toEqual({ ok: true })
+    expect(await s.run()).toEqual({ error: 'NOT_READY', state: 'starting' })
+  })
+
   // Setup's Retry installs Podman, or makes a machine: that is the person's Install, on their computer (Review Focus 1).
   it.each(['podman_manual', 'podman_install_failed'] as const)('an agent\'s retry of %s runs no setup: it installs nothing and makes no machine', async (state) => {
     const s = alone()
