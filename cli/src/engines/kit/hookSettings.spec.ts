@@ -285,6 +285,27 @@ it('adds the rules an earlier release did not have to a Claude Code list that ha
   expect(allow).toHaveLength(claudeRules().length)
 })
 
+// Claude Code's list keeps what is in it: a rule an earlier release wrote, naming a file the install did not write, stays
+// allowed unless the next write takes it out.
+it('takes out of Claude Code\'s list a rule of Harness\'s naming a file the install did not write, and keeps the person\'s', async () => {
+  vi.spyOn(console, 'log').mockImplementation(() => {})
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
+  const home = join(root, 'claude'), file = join(home, claude.settings.fileName)
+  const bin = env.HARNESS_BIN_DIR
+  env.HARNESS_BIN_DIR = join(root, 'bin')
+  try {
+    const launcher = join(env.HARNESS_BIN_DIR, 'harness')
+    const own = ['Bash(npm test:*)', `Bash(${launcher} status)`]
+    mkdirSync(home)
+    writeFileSync(file, JSON.stringify({ permissions: { allow: [...own, ...claudeRules({}, launcher)] } }))
+    expect(await installHookSettings('claude', claude.settings, 19473, home)).toBe(true)
+    const first = readFileSync(file, 'utf8')
+    expect(JSON.parse(first).permissions.allow).toEqual([...own, ...claudeRules({}, null)])
+    expect(await installHookSettings('claude', claude.settings, 19473, home)).toBe(true)
+    expect(readFileSync(file, 'utf8')).toBe(first)
+  } finally { env.HARNESS_BIN_DIR = bin }
+})
+
 it('never allows what the person denied or asked for in Claude Code, in any spelling, and keeps their rules as they are', async () => {
   const home = join(root, 'claude'); mkdirSync(home)
   const file = join(home, claude.settings.fileName)
