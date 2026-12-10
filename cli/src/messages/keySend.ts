@@ -30,12 +30,10 @@ export interface KeySendDeps {
   on(): boolean
   offText: string
   refresh(): Promise<Directory | null>
-  /** The account's harnesses and the sender's shared-tab teammates, named by their machines and told apart (service.ts
-   *  `learnNames`, `distinct`). */
-  mates(me: Member): Promise<Mate[]>
-  /** The sender's own name as its teammates see it (service.ts `ownName`): the teammate's history and its `⌨` mark
-   *  show it. */
-  ownName(me: Member, peers: Member[]): string
+  /** The account's harnesses and the sender's shared-tab teammates, named by their machines and told apart, and the
+   *  sender's own name, which the teammate's history and its `⌨` mark show: from one map of names for the command
+   *  (service.ts `learnNames`, `namesOf`, `distinct`). */
+  mates(me: Member): Promise<{ mates: Mate[]; myName: string }>
   /** `harness send`'s name matching (accountNames.ts `matchNamed`). */
   match(name: string, mates: Mate[]): Mate[]
   /** The command's tab and the tabs it is logged under here (logTabs.ts `logTabsFor`); null for an own harness only in
@@ -114,7 +112,7 @@ export function createKeySend(deps: KeySendDeps): (payload: Record<string, unkno
     if (!name) throw refusal('USAGE')
     if (!await deps.refresh()) throw refusal('DIRECTORY_UNAVAILABLE')
     const me: Member = { machineId: deps.self(), agentId: session.agentId }
-    const mates = await deps.mates(me)
+    const { mates, myName } = await deps.mates(me)
     const found = deps.match(name, mates)
     if (!found.length) throw refusal('UNKNOWN_RECIPIENT', { name })
     if (found.length > 1) throw new MessageError('AMBIGUOUS_RECIPIENT', ambiguousText(name, found))
@@ -146,7 +144,7 @@ export function createKeySend(deps: KeySendDeps): (payload: Record<string, unkno
     deps.rate.take(session.agentId, checked.keys.length, at)
     const request: KeyPressRequest = {
       id: deps.newId(), keys: checked.keys,
-      from: { ...me, name: deps.ownName(me, mates.map((m) => m.member)), engine: session.engine, machine: deps.computer(me.machineId) },
+      from: { ...me, name: myName, engine: session.engine, machine: deps.computer(me.machineId) },
       to: { machineId: mate.member.machineId, agentId: mate.member.agentId, name: mate.name },
       // The engine as this computer knows it, for the teammate's computer to tell the pane now holds another harness.
       ...(mate.known ? { engine: mate.engine } : {}),

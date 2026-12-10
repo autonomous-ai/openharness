@@ -5,8 +5,9 @@
  * default). This is the whole service,
  * on the core's API, in the core's process or in its own (services/messages.ts, services/messagesProcess.ts):
  * - `send`: from `harness send` in an agent's pane, over this machine's socket. The pane names the sender.
- * - `keys`: from `harness keys` in the tab's leader's pane, the same way (keySend.ts); and `press`, its keys for a
- *   teammate here, from the owner's other machines over the paired relay (keyPress.ts).
+ * - `keys`: from `harness keys` in the pane of a harness that leads a tab, the same way (keySend.ts); and `press`, its
+ *   keys for a harness here that leads none, from another of the owner's machines over the paired relay, which must be
+ *   the computer the relay's record names (keyPress.ts).
  * - `file_begin`, `file_chunk`: a file sent with a message (docs/plans/2026-12-09-send-file-design.md), from
  *   `harness send --file` in a pane here before its `send`, and from another machine before its `deliver`: the
  *   owner's over the paired relay, another account's through a tab shared with this one (`answerTab`).
@@ -57,7 +58,7 @@ import { ByteBudget, FILE_FRAME_WINDOW_MS, FILE_FRAMES, FILE_IN_FLIGHT, FILE_REA
 import { ambiguousText, matchNamed, nameAll, type NameEntry, UNKNOWN_NAME } from './accountNames.js'
 import { createKeyPress, ID_TAKEN, type KeyDoor, localDoor } from './keyPress.js'
 import { createKeySend } from './keySend.js'
-import { KeyRate, keysMessage, keysRefusal, parseKeyPress, type KeyPressRequest, type KeyPressResult, type KeysCode, type KeysEntry } from './keys.js'
+import { checkKeys, KeyRate, keysLogLine, keysMessage, keysRefusal, parseKeyPress, type KeyPressRequest, type KeyPressResult, type KeysCode, type KeysEntry } from './keys.js'
 import { TOLD_TAB, tellRefusal, toldText } from './tell.js'
 import { PERSON_AGENT_ID, REPLIED_TAB, replyRefusal } from './replyLocal.js'
 import { HACHI_ID } from '../dsh/builtinIds.js'
@@ -638,11 +639,6 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
         // A shared tab's note names its account (`Bob's account`), as a message's header does.
         ...(foreign(m.member) ? { account: named?.name ?? idStart(m.member.accountId!), marker: named?.marker ?? markerLabel(idStart(m.member.accountId!)) } : {}) }
     })
-  }
-
-  /** This harness's one name, as its teammates see it and its messages and key commands carry it. */
-  function ownName(me: Member, members: readonly Member[]): string {
-    return namesOf([me, ...members]).get(key(me))!
   }
 
   /**
@@ -1742,15 +1738,16 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     if (waiting.size || changed) saveQuietly()
   }
 
-  // ── keys from the tab's leader (`harness keys`) ──────────────────────────────────────────────────
+  // ── keys from a harness that leads a tab (`harness keys`) ────────────────────────────────────────
 
   /**
-   * A key command's entry in the tab's history, with what became of it for its one teammate, and the windows told once,
-   * already settled: Desktop marks a pane `⌨ <leader>` from the first frame of an id only. Kept by the computer that
-   * judged it, and by the leader's when it asked another of the person's computers.
+   * A key command's entry in the history, under the tabs it is logged under here (`entry.tabs`, logTabs.ts), with what
+   * became of it for its one teammate, and the windows told once, already settled: Desktop marks a pane `⌨ <leader>` from
+   * the first frame of an id only. Kept by the computer that judged it, and by the leader's when it asked another of the
+   * person's computers.
    */
   function recordKeys(entry: KeysEntry, result: KeyPressResult, reason?: string): void {
-    store.record(keysMessage(entry))
+    store.record(keysMessage(entry), entry.tabs)
     store.status({ messageId: entry.id, machineId: entry.to.machineId, agentId: entry.to.agentId, at: now(),
       ...('state' in result ? { state: 'delivered' as const } : { state: 'failed' as const, code: result.error, ...(reason ? { reason } : {}) }) })
     saveQuietly()
@@ -1784,16 +1781,17 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   })
 
   /**
-   * A key command pressed here, from the leader on this computer (`keys`) or on another of the person's (`press`). An id
-   * this computer keeps for anything else, a message or another sender's command, is refused before anything is judged:
-   * answered as the same command again, it would tell what became of that one (as `deliverFromTab` refuses a message).
+   * A key command pressed here, from a leader on this computer (`keys`; `asker`, this computer) or on another of the
+   * person's (`press`; `asker`, the relay's record of it). An id this computer keeps for anything else, a message or
+   * another sender's command, is refused before anything is judged: answered as the same command again, it would tell
+   * what became of that one (as `deliverFromTab` refuses a message).
    */
-  function pressKeys(request: KeyPressRequest): Promise<KeyPressResult> {
+  function pressKeys(request: KeyPressRequest, asker: string): Promise<KeyPressResult> {
     const known = store.entry(request.id)?.message
     if (known && !(known.keys && key(known.from) === key(request.from))) {
       return Promise.reject(new MessageError('REFUSED', ID_TAKEN))
     }
-    return keyPress(request)
+    return keyPress(request, asker)
   }
 
   const keySend = createKeySend({
@@ -1802,38 +1800,61 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     on: () => directory.on(),
     offText: MESSAGES_OFF_TEXT,
     refresh: () => directory.refresh(),
+    // Every harness the leader reaches, as `harness send` names them, and the leader's own name, from one map of names
+    // for the command (the plan's Global Constraints).
     mates: async (me) => {
-      const peers = directory.peers(me)
+      const peers = reach(me)
       await learnNames(peers, true)
-      return distinct(me, peers, namesOf([me, ...peers]))
+      const names = namesOf([me, ...peers])
+      return { mates: distinct(me, peers, names), myName: names.get(key(me))! }
     },
-    ownName,
     match: matchNamed,
-    // Never a tab another account owns: its leader is that account's to name.
-    tabOf: (me, mate) => directory.tabsOf(me).find((t) => t.id !== t.sharedTabId && t.panes.some((p) => p.machineId === mate.machineId && p.agentId === mate.agentId)) ?? null,
+    // The command's tab by the plan's call 4, as the target's computer finds it (keyPress.ts): one of the account's own
+    // tabs both are in, else the first the leader leads, else the leader's first. None for a target in no tab of the
+    // account: an own harness only in another account's tab, whose leader is that account's to name.
+    logTabs: (me, mate) => {
+      const scope = directory.account()
+      if (!inAccount(scope, mate)) return null
+      const mine = accountTabsOf(scope, me)
+      const tab = mine.find((t) => t.panes.some((p) => key(p) === key(mate))) ?? mine.find((t) => !!t.leader && key(t.leader) === key(me)) ?? mine[0]
+      return tab ? { tabId: tab.id, tabs: logTabsFor({ from: me, to: [mate], here: (m) => m.machineId === self(), primary: tab.id, tabsOf: ownTabIds }) } : null
+    },
+    scope: computerScope,
+    computer: machineName,
     // A machine neither this one nor the account's is one shared with this account: its owner's, never the person's.
     way: (member) => (foreign(member) ? 'foreign' : member.machineId === self() ? 'here' : directory.ownMachine(member.machineId) ? 'relay' : 'shared'),
     pressHere: pressKeys,
     ask: (machineId, payload, timeoutMs) => rpc(at(machineId), payload, timeoutMs),
     rate: new KeyRate(),
-    forget: (member) => { who.delete(key(member)) },
+    // Its computer is asked again on the next command, past the one ask a minute (`learnNames`): the harness would
+    // otherwise be nameless there until the minute ends, and "changed, ask again" would find no one. Each such ask
+    // follows a CHANGED answer to a command, which took keys of the sender's 60 a minute.
+    forget: (member) => { who.delete(key(member)); asked.delete(member.machineId) },
     record: recordKeys,
     count: (metric) => core.count?.(metric),
     log: (line) => console.log(line),
     now,
     newId: messageId,
-    machine: () => machineName(self()),
   })
 
-  /** `press`: a key command from the leader on another of the person's computers, over the paired relay. A refusal is
-   *  answered in its own code, which the leader's computer says in its own words (keySend.ts): UNCONFIRMED stays
-   *  UNCONFIRMED, as the keys may be in. */
-  async function press(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
+  /** `press`: a key command from a leader on another of the person's computers, over the paired relay, whose record of
+   *  that computer (`asker`) the command must name (keyPress.ts). A refusal is answered in its own code, which the
+   *  leader's computer says in its own words (keySend.ts): UNCONFIRMED stays UNCONFIRMED, as the keys may be in. */
+  async function press(payload: Record<string, unknown>, asker: Asker): Promise<Record<string, unknown>> {
     const request = parseKeyPress(payload)
-    if (!request) throw new MessageError('INVALID_REQUEST', 'That is not a key command.')
+    if (!request) {
+      // A key not listed, an older leader's C-c among them, is answered in a code every sender knows (Review Focus 5),
+      // logged as the receiving computer logs a refusal (keyPress.ts), with no key: what was sent may be anything.
+      const checked = checkKeys(payload.keys)
+      if (!('keys' in checked) && checked.code === 'BAD_KEY') {
+        console.log(keysLogLine('pressed', '-', [], 'BAD_KEY'))
+        throw new MessageError('BAD_KEY', keysRefusal('BAD_KEY', {}))
+      }
+      throw new MessageError('INVALID_REQUEST', 'That is not a key command.')
+    }
     // This machine's own harnesses press with `keys`, named by their pane: never as another machine's.
     if (request.from.machineId === self()) throw new MessageError('NOT_FROM_THERE', 'A key command from this machine is pressed here, not handed over.')
-    const result = await pressKeys(request)
+    const result = await pressKeys(request, asker.machine?.machineId ?? '')
     if ('error' in result) throw new MessageError(result.error, keysRefusal(result.error, { name: request.to.name }))
     return { state: 'sent' }
   }
@@ -2608,11 +2629,11 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
         if (SHARE_ACTIONS.includes(String(payload.action))) return shareAction(payload)
         switch (payload.action) {
           case 'send': return send(payload)
-          // `harness keys` from the tab's leader's pane (keySend.ts); its keys for a teammate here, from another of the
-          // owner's machines (keyPress.ts).
+          // `harness keys` from the pane of a harness that leads a tab (keySend.ts); its keys for a harness here, from
+          // another of the owner's machines (keyPress.ts).
           case 'keys': return keySend(payload)
           case 'deliver': return deliver(payload, asker)
-          case 'press': return press(payload)
+          case 'press': return press(payload, asker)
           case 'status': return statusOf(payload)
           case 'who': return whoAre(payload)
           case 'started': return started(payload, asker)
