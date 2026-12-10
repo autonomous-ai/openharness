@@ -115,7 +115,7 @@ const NO_TMUX = null
 const CODEX_SCREEN = ['-c', 'tui.fullscreen_transcript=false']
 /** How a plain launch ends: job control on, the binary its command names run at the script's top
  *  level, where a stop is resumed, then the exit handling (`engineRunScript`). */
-const RUN = 'if [ -n "${ZSH_VERSION:-}" ]; then setopt monitor 2>/dev/null || :; else set -m 2>/dev/null || :; fi\n'
+const RUN = 'if [ -t 0 ]; then if [ -n "${ZSH_VERSION:-}" ]; then setopt monitor 2>/dev/null || :; else set -m 2>/dev/null || :; fi; fi\n'
   + 'trap : INT QUIT\n'
   + 'harness_engine_bin=$1\nshift\nharness_status=0\n"$harness_engine_bin" "$@" || harness_status=$?\nharness_resume\nharness_after'
 /** The engine's own run, in every launch. */
