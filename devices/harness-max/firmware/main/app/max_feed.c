@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "pod/pod_apps.h"
 #include "pod/pod_view.h"   // POD_TOAST_MS
 
 // recap_preview, activity_text, generic_label, held, id_ok, set_find, set_add and set_remove: copied from
@@ -124,11 +125,34 @@ max_state_t max_state_of(const pod_model_t *m, const pod_agent_t *a)
 
 // ---- the link (pro_app.c pro_app_link) ------------------------------------------------------------------
 
+// A new recap, a new turn or another page starts the recap's box at its top.
+static void scroll_reset(max_feed_t *f) { f->recap_scroll = f->recap_from = 0; }
+
+// The agent's page is open.
+static bool on_page(const max_feed_t *f, const char *id) { return f->page_open && !strcmp(f->page_agent, id); }
+
+// The agent is on the list max_feed_list walks: the last list named it and the model holds it.
+static bool listed(const max_feed_t *f, const char *id)
+{
+    for (int i = 0; i < f->order_n; i++)
+        if (!strcmp(f->order[i], id)) return held(f, id);
+    return false;
+}
+
+// The agent's page is what max_feed_screen draws now (its AGENT rule): its agent is still listed and nothing covers
+// it, not the update screen, Talk or a card that is not replying.
+static bool on_glass(const max_feed_t *f, const char *id)
+{
+    return f->model->linked && on_page(f, id) && listed(f, id) && !f->update.on && f->talk.phase == MAX_TALK_IDLE &&
+           (!f->card.up || f->card.replying);
+}
+
 // The page's order goes with it.
 static void close_page(max_feed_t *f)
 {
     f->page_open = false;
     f->frozen_n = 0;
+    scroll_reset(f);
 }
 
 // Every timer compares this difference, so it holds across the uint32 clock's wrap.
@@ -137,13 +161,17 @@ static int32_t since(uint32_t now_ms, uint32_t then_ms) { return (int32_t)(now_m
 // What pod_card.c says, applied as pod_glue.c's card_apply: a contact under way reaches nothing, and a redraw the
 // revision would not show moves it (max_app.c wakes the render task on the revision). A face is the agent whose page
 // the card closed over (pod_glue.c's pod_nav_follow); one the list does not hold, or under Talk, shows nothing new. A
-// card on the glass ends the toast: what it announced is there, and it must not come back when the card closes.
+// card on the glass ends the toast: what it announced is there, and it must not come back when the card closes. It
+// closes Apps too, so the card closes onto the Overview.
 static void card_apply(max_feed_t *f, const pod_card_res_t *r)
 {
     if (r->drop) f->dropped = true;
     if (r->redraw) f->model->revision++;
     if (r->face[0]) max_feed_open(f, r->face);
-    if (f->card.up && !f->card.replying) f->toast[0] = 0;
+    if (f->card.up && !f->card.replying) {
+        f->toast[0] = 0;
+        f->apps_open = false;
+    }
 }
 
 // The row the model holds by that id, or NULL.
@@ -201,8 +229,9 @@ void max_feed_link(max_feed_t *f, bool up)
         // The sweep is abandoned; the next link starts it again from offset 0.
         f->sweep.active = f->sweep.ask = f->sweep.pending = false;
         // The page is forgotten with the model; the next link shows the Overview. The cable is dead, so the talk ends
-        // quietly (max_app.c has already called pro_voice_link_lost).
+        // quietly (max_app.c has already called pro_voice_link_lost). Apps goes with the apps it listed.
         close_page(f);
+        f->apps_open = false;
         max_talk_link_lost(&f->talk);
         return;
     }
@@ -294,7 +323,12 @@ void max_feed_turn(max_feed_t *f, const char *id, const char *kind, const char *
         if (!set_add(f, f->busy, id)) return;
         // With needs on, a turn.started forgets the question's request, as on the Pro.
         if (m->needs_on) set_remove(f->quest, id);
-        if (new_turn) pod_model_turn(m, id, "started", "", 0, now_ms);
+        if (new_turn) {
+            pod_model_turn(m, id, "started", "", 0, now_ms);
+            // A new turn covers the recap: the bell no longer counts the last one's entry, nor opens a page without it.
+            pod_model_unread_read(m, id);
+            if (on_page(f, id)) scroll_reset(f);
+        }
         feed_verb(f, id, text, now_ms);
     } else if (!strcmp(kind, "verb")) {
         if (set_find(f->busy, id) >= 0) feed_verb(f, id, text, now_ms);   // a late read never revives an idle agent
@@ -323,8 +357,10 @@ void max_feed_turn_stats(max_feed_t *f, const char *id, int passed, int failed, 
     if (id_ok(id)) pod_model_turn_stats(f->model, id, passed, failed, commits, tokens_in, tokens_out);
 }
 
-// pro_app.c pro_app_summary. The tier is the Pro's beep and toast, which the Max has none of in M1.
-void max_feed_summary(max_feed_t *f, const char *id, const char *text, const char *recap, const char *full, bool restore, uint32_t now_ms)
+// pro_app.c pro_app_summary. A tier that is not silent files the Pro's unread entry (pod_ui_notify_text's join), which
+// the bell counts; the Pro's toast, wake and beep are not the Max's (frame 08).
+void max_feed_summary(max_feed_t *f, const char *id, const char *text, const char *recap, const char *full, bool restore,
+                      pod_tier_t tier, uint32_t now_ms)
 {
     if (!id_ok(id) || !held(f, id)) return;
     pod_model_t *m = f->model;
@@ -335,6 +371,14 @@ void max_feed_summary(max_feed_t *f, const char *id, const char *text, const cha
     const bool has_text = text && text[0] && strcmp(text, "done");
     if ((recap && recap[0]) || has_text) pod_model_recap(m, id, recap && recap[0] ? recap : text, restore);
     if (full && full[0]) pod_model_recap(m, id, full, restore);   // the long recap wins last (R6)
+    if (on_page(f, id)) scroll_reset(f);
+    if (restore || tier == POD_TIER_SILENT) return;   // a restore is history, never news
+    const pod_agent_t *a = pod_model_find(m, id);
+    char joined[POD_UNREAD_TEXT];
+    pod_model_recap_joined(a, joined, sizeof joined);
+    pod_model_unread_add(m, id, a->name, joined, (int32_t)a->elapsed_s, now_ms);
+    // Shown in place: read at once. A page under a card or Talk reads it when it is on the glass again (decision 8).
+    if (on_glass(f, id)) pod_model_unread_read(m, id);
 }
 
 // ---- questions (pro_app.c pro_app_question, pro_app_question_close) -------------------------------------
@@ -489,15 +533,31 @@ bool max_feed_chime(max_feed_t *f, bool rang, bool updating, bool unconfirmed, u
     return !unconfirmed;   // #4851: the first beep after an update once hung the V3 Pro, which then rolled it back
 }
 
+static bool counts(const max_feed_t *f, const pod_agent_t *const list[], int n, const pod_unread_t *u);
+
 // Decision 6: the newest row that waits on the person and is not on the glass, opened by the person (no dead time).
+// No row waits and no card is up: the newest entry the bell counts opens its agent's page, the recap, and is read
+// (decision 7). Neither sends anything to the computer.
 bool max_feed_bell(max_feed_t *f, uint32_t now_ms)
 {
+    if (voice_in_the_way(f)) return false;
     int first;
-    if (voice_in_the_way(f) || !ht_needs_waiting(&f->model->needs, &first)) return false;
-    pod_card_res_t r;
-    const bool opened = pod_card_open(f->model, &f->card, f->model->needs.row[first].id, now_ms, &r);
-    card_apply(f, &r);
-    return opened;
+    if (ht_needs_waiting(&f->model->needs, &first)) {
+        pod_card_res_t r;
+        const bool opened = pod_card_open(f->model, &f->card, f->model->needs.row[first].id, now_ms, &r);
+        card_apply(f, &r);
+        return opened;
+    }
+    if (f->card.up) return false;   // the page would open under the card
+    const pod_agent_t *list[POD_AGENTS_MAX];
+    const int n = max_feed_list(f, list, POD_AGENTS_MAX);
+    for (int i = 0; i < f->model->unread_count; i++) {   // newest first
+        if (!counts(f, list, n, &f->model->unread[i])) continue;
+        if (!max_feed_open(f, f->model->unread[i].agent)) return false;
+        pod_model_unread_read(f->model, f->page_agent);
+        return true;
+    }
+    return false;
 }
 
 // The toast's tap, by the person; a row that went since it was drawn opens nothing and changes nothing.
@@ -786,6 +846,7 @@ int max_feed_list(const max_feed_t *f, const pod_agent_t *out[], int max)
 }
 
 static int pages_of(int agents) { return (agents + MAX_PER_PAGE - 1) / MAX_PER_PAGE; }
+static int apps_pages_of(int cards) { return (cards + MAX_APPS_PER_PAGE - 1) / MAX_APPS_PER_PAGE; }
 
 int max_feed_pages(const max_feed_t *f)
 {
@@ -794,18 +855,18 @@ int max_feed_pages(const max_feed_t *f)
     return pages_of(n);
 }
 
-// The page is kept across updates; a list that shrank under it moves it to its last page.
-static int clamp_page(max_feed_t *f, int pages)
+// The page (the Overview's, or Apps') is kept across updates; a list that shrank under it moves it to its last page.
+static int clamp_page(int *page, int pages)
 {
-    if (f->page >= pages) f->page = pages - 1;
-    if (f->page < 0) f->page = 0;
-    return f->page;
+    if (*page >= pages) *page = pages - 1;
+    if (*page < 0) *page = 0;
+    return *page;
 }
 
 bool max_feed_turn_page(max_feed_t *f, int delta)
 {
     const int pages = max_feed_pages(f);
-    const int p = clamp_page(f, pages) + delta;
+    const int p = clamp_page(&f->page, pages) + delta;
     if (p < 0 || p >= pages) return false;
     f->page = p;
     return true;
@@ -835,6 +896,14 @@ static int walked(const max_feed_t *f, const pod_agent_t *out[])
         if (!frozen) out[w++] = list[k];
     }
     return w;
+}
+
+// Decision 7: an entry the bell counts and opens. Its agent is listed, holds no row (the bell counts the row, as the
+// Pro's Notices lists it in the entry's place) and does not need you (its cell opens what it asks).
+static bool counts(const max_feed_t *f, const pod_agent_t *const list[], int n, const pod_unread_t *u)
+{
+    const int i = index_of(list, n, u->agent);
+    return i >= 0 && !pod_model_holds_row(f->model, u->agent) && max_state_of(f->model, list[i]) != MAX_STATE_NEEDS;
 }
 
 void max_feed_screen(max_feed_t *f, max_screen_t *out)
@@ -873,7 +942,7 @@ void max_feed_screen(max_feed_t *f, max_screen_t *out)
             }
         }
     }
-    out->page = clamp_page(f, out->pages);
+    out->page = clamp_page(&f->page, out->pages);
     // The toast over every linked screen but the card, while its row is held and its page has not been on the glass
     // (the tick ends its 5 s).
     if (m->linked && f->toast[0] && m->needs_on) {
@@ -891,6 +960,21 @@ void max_feed_screen(max_feed_t *f, max_screen_t *out)
         out->toast = NULL;
         return;
     }
+    // Apps: this page's cards, and the Shown card, the app the Overview's column names (decision 4); the toast stays.
+    if (m->linked && f->apps_open) {
+        out->kind = MAX_SCREEN_APPS;
+        uint8_t card[POD_APPS_MAX];
+        const int n_cards = pod_apps_cards(m, card, POD_APPS_MAX);
+        const int first = clamp_page(&f->apps_page, apps_pages_of(n_cards)) * MAX_APPS_PER_PAGE;
+        const char *shown = out->app_id[0] ? out->app_id : POD_APP_HARNESS;
+        out->app_shown_card = -1;
+        for (int i = first; i < n_cards && out->app_cards < MAX_APPS_PER_PAGE; i++) {
+            const pod_app_t *a = &m->apps[card[i]];
+            if (!strcmp(a->id, shown)) out->app_shown_card = out->app_cards;
+            out->app_card[out->app_cards++] = a;
+        }
+        return;
+    }
     if (m->linked && f->page_open) {
         const pod_agent_t *walk[POD_AGENTS_MAX];
         const int w = walked(f, walk);
@@ -903,12 +987,18 @@ void max_feed_screen(max_feed_t *f, max_screen_t *out)
                 out->cell_state[k] = max_state_of(m, out->cell[k]);
             }
             out->cells = w > 1 ? 2 : 1;
+            out->recap_scroll = f->recap_scroll;
+            // Decision 8: the page on the glass reads its agent's entry, however it opened.
+            pod_model_unread_read(f->model, walk[i]->id);
             return;
         }
         close_page(f);   // its agent left the list: the Overview, at the page it was on
         pod_card_glass_moved(&f->card);
     }
-    if (m->linked) out->waiting = ht_needs_waiting(&m->needs, NULL);   // OVERVIEW and EMPTY: the bell's count
+    if (m->linked) {   // OVERVIEW and EMPTY: the bell's count
+        out->waiting = ht_needs_waiting(&m->needs, NULL);
+        for (int i = 0; i < m->unread_count; i++) out->waiting += counts(f, list, n, &m->unread[i]);
+    }
     for (int i = 0; i < n; i++) {
         const max_state_t s = max_state_of(m, list[i]);
         if (i < MAX_DOTS_MAX) out->dot[out->dots++] = s;
@@ -934,11 +1024,17 @@ bool max_feed_open(max_feed_t *f, const char *id)
     f->frozen_n = (uint8_t)n;
     pod_copy_str(f->page_agent, ID_MAX, id);
     f->page_open = true;
+    f->apps_open = false;   // the bell's or a card's face: Back from the page goes to the Overview
+    scroll_reset(f);
     return true;
 }
 
 void max_feed_back(max_feed_t *f)
 {
+    if (f->apps_open) {   // the Overview's page as it was
+        f->apps_open = false;
+        return;
+    }
     if (!f->page_open) return;
     const pod_agent_t *list[POD_AGENTS_MAX];
     const int n = max_feed_list(f, list, POD_AGENTS_MAX);
@@ -955,6 +1051,7 @@ const char *max_feed_step(max_feed_t *f, int dir)
     const int i = index_of(walk, n, f->page_agent);
     if (i < 0 || n < 2) return NULL;
     pod_copy_str(f->page_agent, ID_MAX, walk[(i + (dir < 0 ? n - 1 : 1)) % n]->id);
+    scroll_reset(f);
     return f->page_agent;
 }
 
@@ -965,6 +1062,19 @@ bool max_feed_goto(max_feed_t *f, const char *id)
     const int n = walked(f, walk);
     if (index_of(walk, n, id) < 0) return false;
     pod_copy_str(f->page_agent, ID_MAX, id);
+    scroll_reset(f);
+    return true;
+}
+
+bool max_feed_recap_drag(max_feed_t *f, const char *agent, bool first, int travel, int rows)
+{
+    if (!agent || !on_page(f, agent)) return false;   // another page is up now: the rest of the drag scrolls nothing
+    if (first) f->recap_from = f->recap_scroll;
+    const int end = rows > MAX_RECAP_ROWS ? rows - MAX_RECAP_ROWS : 0;
+    int to = f->recap_from + travel / MAX_RECAP_PITCH;
+    to = to < 0 ? 0 : to > end ? end : to;
+    if (to == f->recap_scroll) return false;
+    f->recap_scroll = (int16_t)to;
     return true;
 }
 
@@ -989,6 +1099,40 @@ const char *max_feed_why_not_talk(const max_feed_t *f, const pod_agent_t *a)
     // else an open question.
     if (m->needs_on ? pod_model_asks(m, a) != NULL : set_find(f->quest, a->id) >= 0) return "Answer its question first.";
     return NULL;
+}
+
+// ---- the Apps page (frame 09) -----------------------------------------------------------------------------------
+
+int max_feed_apps_pages(const max_feed_t *f) { return apps_pages_of(pod_apps_cards(f->model, NULL, 0)); }
+
+// From the glass the app column is drawn on: the Overview, or No agents yet.
+bool max_feed_apps_open(max_feed_t *f)
+{
+    if (!f->model->linked || f->update.on || f->talk.phase != MAX_TALK_IDLE || f->card.up || f->page_open ||
+        f->apps_open)
+        return false;
+    f->apps_open = true;
+    f->apps_page = 0;
+    return true;
+}
+
+bool max_feed_apps_turn(max_feed_t *f, int dir)
+{
+    if (!f->apps_open) return false;
+    const int pages = max_feed_apps_pages(f);
+    const int p = clamp_page(&f->apps_page, pages) + dir;
+    if (p < 0 || p >= pages) return false;
+    f->apps_page = p;
+    return true;
+}
+
+// Decision 5: the picked app's ring replaces the list, so the Overview starts at its first page.
+bool max_feed_apps_pick(max_feed_t *f)
+{
+    if (!f->apps_open) return false;
+    f->apps_open = false;
+    f->page = 0;
+    return true;
 }
 
 // ---- the library sweep (spec "State on connect"; pro_app.c R15, pod_glue.c pod_ui_sweep_*) ----------------
@@ -1040,7 +1184,11 @@ void max_feed_library(max_feed_t *f, const pro_library_row_t *rows, int count, i
         const char *status = rows[i].status;
         if (a && a->state == POD_DONE && !(status && (!strcmp(status, "working") || !strcmp(status, "question"))))
             continue;
+        const bool was_live = a && (a->state == POD_WORKING || a->state == POD_ASKING);
         pod_model_library_status(f->model, rows[i].id, status, now_ms);
+        // A turn the page found live covers the recap, as a new turn.started does (max_feed_turn): its entry is read.
+        if (a && !was_live && (a->state == POD_WORKING || a->state == POD_ASKING))
+            pod_model_unread_read(f->model, a->id);
     }
     if (!f->sweep.active) return;   // a page nobody here asked for: statuses only
     // The daemon clamps an offset past the last full page, so the page's own offset + count is where it ended.

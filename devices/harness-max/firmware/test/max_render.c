@@ -4,10 +4,14 @@
 //   max_render <screen> <out.ppm>
 //     unlinked: Not connected; empty: linked with the Orca row and no agents; page1, page2: the Overview's two pages;
 //     page-working, page-done, page-needs: auth-refactor's, flaky-e2e's and fix-login's pages;
+//     recap, recap-scrolled: flaky-e2e's page with frame 07's recap, and with four more lines after a 2-row drag;
 //     talk-listening, talk-sending: Talk from auth-refactor's page, 7 s in, before and after the send tap;
 //     the Needs you screens (needs()): card, card-reply-alone, card-answer-in, card-kn, card-sending, card-again,
 //     card-not-sent, card-reply-talk, toast, bell;
-//     the update over page 1 (updating()): update-0, update-42, update-restarting, update-failed
+//     the update over page 1 (updating()): update-0, update-42, update-restarting, update-failed;
+//     the Apps page from page 1 (apps_page()): apps, frame 09's six cards; apps-page2, the second page of nine apps;
+//     apps-none, no app with agents;
+//     overview-bell-done: page1 with flaky-e2e's turn filed POD_TIER_LIST, the bell counting its entry
 #include <stdio.h>
 #include <string.h>
 
@@ -34,8 +38,9 @@ static void apps(void)
     max_feed_apps(&f, &row, 1, "orca");
 }
 
-// Six agents of Orca, fed in the daemon's order: two asking, one working, one done, one failed, one resting.
-static void agents(void)
+// Six agents of Orca, fed in the daemon's order: two asking, one working, one done, one failed, one resting. flaky-e2e's
+// turn ends with `done_tier`.
+static void agents(pod_tier_t done_tier)
 {
     static const pro_agent_row_t rows[] = {
         {.id = "fix-login", .name = "fix-login", .engine = "claude", .host = "orca"},
@@ -52,9 +57,9 @@ static void agents(void)
     max_feed_turn(&f, "auth-refactor", "verb", "Editing", -1, NOW - 222000);
     max_feed_turn(&f, "auth-refactor", "activity", "session.ts", -1, NOW - 222000);
     max_feed_turn(&f, "flaky-e2e", "started", "", 0, NOW - 120000);
-    max_feed_summary(&f, "flaky-e2e", "", "Fixed the flaky login test.", "", false, NOW - 120000);
+    max_feed_summary(&f, "flaky-e2e", "", "Fixed the flaky login test.", "", false, done_tier, NOW - 120000);
     max_feed_turn(&f, "migrate-db", "started", "", 0, NOW - 300000);
-    max_feed_summary(&f, "migrate-db", "", "Migration stopped at step 3.", "", true, NOW - 300000);
+    max_feed_summary(&f, "migrate-db", "", "Migration stopped at step 3.", "", true, POD_TIER_SILENT, NOW - 300000);
     max_feed_turn(&f, "migrate-db", "error", "", 0, NOW - 300000);
 }
 
@@ -172,6 +177,26 @@ static const char *updating(const char *name)
     return screen.kind == MAX_SCREEN_UPDATE ? NULL : "the update is not on the glass";
 }
 
+// The Apps page opened from page 1, as the app column's tap opens it: frame 09's rows in the daemon's order with Orca
+// shown (Cursor has no agents, so six cards); apps-page2 adds three rows and turns to the second page; apps-none has no
+// rows. NULL, or why the fixture did not reach its screen.
+static const char *apps_page(const char *name)
+{
+    static const cable_app_t rows[] = {
+        {"orca", "Orca", 5, 2, 1},         {"vscode", "VS Code", 2, 0, 1}, {"harness", "Harness", 2, 0, 1},
+        {"terminal", "Terminal", 1, 0, 0}, {"claude", "Claude", 1, 1, 0},  {"cursor", "Cursor", 0, 0, 0},
+        {"codex", "Codex", 3, 0, 2},       {"ghostty", "Ghostty", 1, 0, 0}, {"warp", "Warp", 2, 0, 1},
+        {"kitty", "kitty", 1, 0, 0},
+    };
+    const bool page2 = !strcmp(name, "apps-page2");
+    if (!strcmp(name, "apps-none")) max_feed_apps(&f, NULL, 0, "");
+    else max_feed_apps(&f, rows, page2 ? 10 : 7, "orca");
+    if (!max_feed_apps_open(&f)) return "Apps did not open";
+    if (page2 && !max_feed_apps_turn(&f, +1)) return "no second page";
+    max_feed_screen(&f, &screen);
+    return screen.kind == MAX_SCREEN_APPS ? NULL : "Apps is not on the glass";
+}
+
 // Talk from the open page: the mic opens 7 s before now, then a render step every 100 ms hears speech at a fixed
 // spread of levels, so the wave and the clock read the same on every run. False when Talk is not listening.
 static bool talk(void)
@@ -190,11 +215,13 @@ int main(int argc, char **argv)
     static const struct { const char *name, *page; } screens[] = {
         {"unlinked", NULL}, {"empty", NULL}, {"page1", NULL}, {"page2", NULL},
         {"page-working", "auth-refactor"}, {"page-done", "flaky-e2e"}, {"page-needs", "fix-login"},
+        {"recap", "flaky-e2e"}, {"recap-scrolled", "flaky-e2e"},
         {"talk-listening", "auth-refactor"}, {"talk-sending", "auth-refactor"},
         {"card", NULL}, {"card-reply-alone", NULL}, {"card-answer-in", NULL}, {"card-kn", NULL},
         {"card-sending", NULL}, {"card-again", NULL}, {"card-not-sent", NULL}, {"card-reply-talk", NULL},
         {"toast", NULL}, {"bell", NULL},
         {"update-0", NULL}, {"update-42", NULL}, {"update-restarting", NULL}, {"update-failed", NULL},
+        {"apps", NULL}, {"apps-page2", NULL}, {"apps-none", NULL}, {"overview-bell-done", NULL},
     };
     if (argc != 3) {
         fprintf(stderr, "usage: max_render <screen> <out.ppm>\n");
@@ -214,12 +241,21 @@ int main(int argc, char **argv)
         max_feed_link(&f, true);
         apps();
         if (empty) max_feed_agents(&f, NULL, 0, true, true, NOW);
-        else agents();
+        else agents(!strcmp(name, "overview-bell-done") ? POD_TIER_LIST : POD_TIER_SILENT);
     }
     if (!strcmp(name, "page-working")) {
         max_feed_turn(&f, "auth-refactor", "step", "Read session.ts", -1, NOW - 222000);
         max_feed_turn(&f, "auth-refactor", "step", "Ran 14 tests", -1, NOW - 222000);
         max_feed_turn(&f, "auth-refactor", "step", "Edited token.ts", -1, NOW - 222000);
+    }
+    if (!strncmp(name, "recap", 5)) {
+        // Frame 07's recap; the scrolled one runs on past the box.
+        char recap[1024] = "Found it: the checkout test raced the cart request. It now waits for the response, and 50 "
+                           "runs in a row pass on macOS and Linux. The fix is one line in checkout.spec.ts.";
+        if (!strcmp(name, "recap-scrolled"))
+            strcat(recap, "\nThe other two flaky tests shared the same wait, so they pass now too.\nI left a note in "
+                          "the test plan.\nNothing else changed in checkout.\nThe CI run on main is green.");
+        max_feed_summary(&f, "flaky-e2e", "", recap, "", false, POD_TIER_SILENT, NOW - 120000);
     }
     if (!strcmp(name, "page2") && !max_feed_turn_page(&f, +1)) {
         fprintf(stderr, "max_render: no second page\n");
@@ -228,6 +264,14 @@ int main(int argc, char **argv)
     if (page && !max_feed_open(&f, page)) {
         fprintf(stderr, "max_render: no page for %s\n", page);
         return 1;
+    }
+    if (!strcmp(name, "recap-scrolled")) {   // a 2-row drag on the box, clamped by the rows of the frame drawn first
+        max_feed_screen(&f, &screen);
+        max_view(&s, &screen, NOW, &hits);
+        if (!max_feed_recap_drag(&f, "flaky-e2e", true, 96, hits.recap_rows)) {
+            fprintf(stderr, "max_render: the recap did not scroll (%d rows)\n", hits.recap_rows);
+            return 1;
+        }
     }
     // A fixture that stops reaching the screen named fails here, so the golden never records the wrong screen.
     const bool talking = !strncmp(name, "talk-", 5);
@@ -240,7 +284,10 @@ int main(int argc, char **argv)
         return 1;
     }
     const bool needing = !strncmp(name, "card", 4) || !strcmp(name, "toast") || !strcmp(name, "bell");
-    const char *why = needing ? needs(name) : !strncmp(name, "update-", 7) ? updating(name) : NULL;
+    const char *why = needing                        ? needs(name)
+                      : !strncmp(name, "update-", 7) ? updating(name)
+                      : !strncmp(name, "apps", 4)    ? apps_page(name)
+                                                     : NULL;
     if (why) {
         fprintf(stderr, "max_render: %s: %s\n", name, why);
         return 1;
@@ -248,6 +295,10 @@ int main(int argc, char **argv)
     max_feed_screen(&f, &screen);
     if (page && screen.kind != (talking ? MAX_SCREEN_TALK : MAX_SCREEN_AGENT)) {
         fprintf(stderr, "max_render: %s is not on the glass\n", name);
+        return 1;
+    }
+    if (!strcmp(name, "overview-bell-done") && (screen.kind != MAX_SCREEN_OVERVIEW || screen.waiting != 1)) {
+        fprintf(stderr, "max_render: the bell does not count flaky-e2e's entry\n");
         return 1;
     }
     max_view(&s, &screen, NOW, &hits);

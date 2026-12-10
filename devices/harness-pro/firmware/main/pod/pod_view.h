@@ -5,6 +5,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "pod_apps.h"   // POD_APP_HARNESS and the app helpers Home reads
 #include "pod_draw.h"
 #include "pod_nav.h"
 #include "pod_pet.h"
@@ -44,21 +45,9 @@ enum { POD_HOME_NOTICES = -2, POD_HOME_WORKING = -1, POD_HOME_APP0 = 32, POD_HOM
        POD_HOME_PAGES_MAX = POD_TABS_MAX + 2 };
 _Static_assert(POD_HOME_HARNESS >= POD_TABS_MAX, "the Harness card and the app pages are never a tab index");
 _Static_assert(POD_HOME_PAGES_MAX >= POD_APPS_MAX + 3, "Notices, Working, the Harness card and every app card fit the page list");
-#define POD_APP_HARNESS "harness"   // the app id of Harness itself: its agents are the tabs
 int pod_home_working(const pod_model_t *);                           // agents working now (pod_model_eff)
-// The pill condition: a window, the daemon's apps.switch, and another app (an app row with agents that is not Harness). While it
-// holds, Home has two levels: level 1 the app list (the Harness card, then the other apps' cards), level 2 Harness's tabs with
-// the Tabs | Apps pill.
-bool pod_home_switch(const pod_model_t *);
-// The app cards: indices into m->apps in the daemon's order, the rows with agents, minus Harness while the pill condition holds
-// (the Harness card stands for it). Returns how many (out may be NULL).
-int pod_home_app_cards(const pod_model_t *, uint8_t *out, int cap);
 // Home lists the app cards: with no window, whenever there is one; with the pill condition, on level 1 (!nav->home_tabs).
 bool pod_home_apps(const pod_nav_t *, const pod_model_t *);
-// The agents of an app's ring, in the order of the latest agents.* list (the daemon's, as the round dial shows it; never
-// sorted by state here): the agents on that list whose host is app_id, only while it is the app shown (the daemon sends
-// `apps` before the ring, so until the new app's ring comes the list is still the old app's). Returns how many.
-int pod_app_agents(const pod_model_t *, const char *app_id, const pod_agent_t *out[], int max);
 int pod_home_pages(const pod_nav_t *, const pod_model_t *, int16_t *out, int cap);   // the pages in order (out may be NULL); returns how many; none while unlinked
 int pod_home_clamp(const pod_nav_t *, const pod_model_t *, int scroll);           // a present page is kept, else the nearest to its right, else the nearest to its left; 0 with none; unlinked, scroll as it is
 int pod_tabs_pages_of(const pod_nav_t *, const pod_model_t *);       // the list's length

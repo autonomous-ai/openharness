@@ -1,13 +1,16 @@
 #!/usr/bin/env bash
 # Golden hashes of Harness Max's screens on the 1920 x 480 glass: unlinked (Not connected), empty (No agents yet with
 # the Orca row), the Overview's two pages (page1, page2) of six agents, an agent's page working with three steps
-# (page-working), done (page-done) and asking (page-needs, Answer its question first.), and Talk 7 s in, listening
-# (talk-listening) and after the send tap (talk-sending). Needs you: the card with Reply and Clarify (card), Reply alone
+# (page-working), done (page-done) and asking (page-needs, Answer its question first.), the Done recap of frame 07
+# (recap) and a longer one after a 2-row drag (recap-scrolled), and Talk 7 s in, listening (talk-listening) and after
+# the send tap (talk-sending). Needs you: the card with Reply and Clarify (card), Reply alone
 # (card-reply-alone), Answer in Orca (card-answer-in), page 2 of 3 (card-kn), Clarify on its way (card-sending), Again
 # after a Reply heard nothing (card-again), Not sent. Try again. after a Clarify (card-not-sent), a Reply's Talk 7 s in
 # with the card quoted (card-reply-talk), the toast over the Overview (toast) and the bell with two waiting (bell). The
 # update to 0.1.4 over page 1: at its begin (update-0), at 42 % (update-42), restarting (update-restarting), and the
-# Overview back with the failure notice (update-failed).
+# Overview back with the failure notice (update-failed). The Apps page of frame 09 from page 1: six cards with Orca shown
+# (apps), the second page of nine apps (apps-page2), and its header and Back alone with no app (apps-none). Page 1 with
+# flaky-e2e's turn filed as one that asked to be told: the bell counting its entry (overview-bell-done).
 #   test/golden.sh --record   writes the baseline, test/golden.txt
 #   test/golden.sh --check    compares a fresh render with it: exit 0 match, 1 differs, 2 no baseline
 # Builds test/max_render.c with the Max's feed, Talk and view, and the Pro's compositor, Pod model and pets, into
@@ -37,15 +40,15 @@ cc -std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Werror -O1 -g -DHT_WIDTH=1920 -DHT_
    -DHT_NEEDS_PITCH=48 -DHT_NEEDS_WINDOW=240 -DHT_NEEDS_WINDOW_LINE=192 \
    -I"$fw/main/app" -I"$pro/main/display" -I"$pro/main" -I"$pro/main/pod" -o "$out/max_render" "$here/max_render.c" \
    "$fw/main/app/max_feed.c" "$fw/main/app/max_talk.c" "$fw/main/app/max_view.c" "$fw/main/app/max_app_icons.c" \
-   "$pro/main/pod/pod_card.c" \
+   "$pro/main/pod/pod_card.c" "$pro/main/pod/pod_apps.c" \
    "$out/max_fonts.c" "$out/pro_fonts.c" "$pro/main/display/terminal.c" "$pro/main/display/pro_canvas.c" \
    "$pro/main/pod/pod_draw.c" "$pro/main/pod/pod_pet.c" "$pro/main/pod/pets.c" "$pro/main/pod/pets_ask.c" \
    "$pro/main/pod/pets_codex.c" "$pro/main/pod/engine_logos.c" "$pro/main/pod/pod_shared.c" \
    "$pro/main/pod/pod_time.c" "$pro/main/pod/pod_model.c" "$pro/main/pod/needs.c"
 
-for s in unlinked empty page1 page2 page-working page-done page-needs talk-listening talk-sending \
+for s in unlinked empty page1 page2 page-working page-done page-needs recap recap-scrolled talk-listening talk-sending \
          card card-reply-alone card-answer-in card-kn card-sending card-again card-not-sent card-reply-talk toast bell \
-         update-0 update-42 update-restarting update-failed; do
+         update-0 update-42 update-restarting update-failed apps apps-page2 apps-none overview-bell-done; do
     "$out/max_render" "$s" "$out/$s.ppm" >/dev/null
     echo "$(shasum -a 256 < "$out/$s.ppm" | cut -d' ' -f1)  $s"
 done | LC_ALL=C sort > "$out/now.txt"

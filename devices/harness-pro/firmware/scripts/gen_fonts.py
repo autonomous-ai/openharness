@@ -79,13 +79,14 @@ MAX_FACES = [('mx_sb_52', 'Inter-SemiBold.ttf', 52, '', CONSOLE_EXTRA),       # 
              ('mx_rg_36', 'Inter-Regular.ttf', 36, '', CONSOLE_EXTRA + A3),   # activity, recap, question
              ('mx_sb_112', 'Inter-SemiBold.ttf', 112, '0123456789:dhm+ ', CONSOLE_EXTRA),  # the working clock
              ('mx_sb_80', 'Inter-SemiBold.ttf', 80, '0123456789:', CONSOLE_EXTRA),        # the talk clock
-             ('mx_sb_36', 'Inter-SemiBold.ttf', 36, 'Listening Sending', CONSOLE_EXTRA),  # Talk's state word
+             ('mx_sb_36', 'Inter-SemiBold.ttf', 36, '', CONSOLE_EXTRA),       # Talk's state word, the Apps card's name
              # Talk, the card's buttons, Answer in <app>, the toast's name
              ('mx_sb_34', 'Inter-SemiBold.ttf', 34, '', CONSOLE_EXTRA),
              ('mx_sb_32', 'Inter-SemiBold.ttf', 32, '', CONSOLE_EXTRA + A3),  # the hint row (the daemon's words)
              ('mx_sb_28', 'Inter-SemiBold.ttf', 28, '', CONSOLE_EXTRA),       # the next agent's name
              ('mx_sb_26', 'Inter-SemiBold.ttf', 26, 'Needs you', CONSOLE_EXTRA),          # the toast's chip
-             ('mx_bd_28', 'Inter-Bold.ttf', 28, '0123456789', CONSOLE_EXTRA)]             # the bell's count
+             ('mx_bd_28', 'Inter-Bold.ttf', 28, '0123456789', CONSOLE_EXTRA),             # the bell's count
+             ('mx_bd_30', 'Inter-Bold.ttf', 30, 'H', CONSOLE_EXTRA)]          # the 72 px Harness tile (the agent page's Back)
 
 
 def has_glyph(f, cp):

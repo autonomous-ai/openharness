@@ -1,5 +1,6 @@
 #include "pod/pod_model.h"
 
+#include <stdio.h>
 #include <string.h>
 
 #include "pod/pod_mem.h"   // EXT_RAM_BSS_ATTR: the scratch below lives in PSRAM, not internal RAM
@@ -1049,6 +1050,20 @@ bool pod_model_unread_read(pod_model_t *m, const char *agent) {
 const pod_unread_t *pod_model_unread_find(const pod_model_t *m, const char *agent) {
     int i = unread_idx(m, agent);
     return i < 0 ? NULL : &m->unread[i];
+}
+
+void pod_model_recap_joined(const pod_agent_t *a, char *out, size_t cap) {
+    if (!cap) return;
+    size_t pos = 0;
+    out[0] = 0;
+    for (int i = 0; a && i < a->recap_lines && pos + 1 < cap; i++) {   // the recap's sentences, joined
+        const char *l = a->recap + a->line_at[i];
+        if (!*l) continue;
+        int n = snprintf(out + pos, cap - pos, "%s%s", pos ? " " : "", l);
+        if (n < 0) break;
+        pos += (size_t)n < cap - pos ? (size_t)n : cap - pos - 1;
+    }
+    pod_utf8_trim(out);
 }
 
 // ── Needs you rows ───────────────────────────────────────────────────────────────────────────────────

@@ -294,6 +294,9 @@ bool pod_model_unread_seen(pod_model_t *, const char *agent, const char *token);
 // Read here: the same, and an entry that had a token is queued in reads[] for notif.read.
 bool pod_model_unread_read(pod_model_t *, const char *agent);
 const pod_unread_t *pod_model_unread_find(const pod_model_t *, const char *agent);
+// The recap as a Notices entry holds it: its lines joined with one space, empty lines skipped, cut to cap on a
+// character. "" for a NULL agent or no lines; nothing written when cap is 0.
+void pod_model_recap_joined(const pod_agent_t *a, char *out, size_t cap);
 // How many notices Pets lists (the Notices screen and Home's Notices card): the asking agents, then the unread entries of agents that are not asking.
 // With needs on: every row (a proceeding card too), then the unread entries of agents that hold no row.
 int pod_notice_count(const pod_model_t *);

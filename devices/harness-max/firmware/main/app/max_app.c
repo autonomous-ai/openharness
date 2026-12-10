@@ -171,9 +171,9 @@ void pro_app_turn_stats(const char *id, int tests_passed, int tests_failed, int 
 
 void pro_app_summary(const char *id, const char *text, const char *recap, const char *full, bool restore, pod_tier_t tier)
 {
-    (void)tier;   // a finished turn gets no chime and no toast on the Max (M3 decision 13)
+    // The tier files the bell's entry; a finished turn still gets no chime and no toast on the Max (frame 08).
     const uint32_t revision = lock_feed();
-    max_feed_summary(&s_feed, id, text, recap, full, restore, now_ms());
+    max_feed_summary(&s_feed, id, text, recap, full, restore, tier, now_ms());
     unlock_redraw(revision);
 }
 
@@ -477,13 +477,20 @@ typedef struct {
     max_hit_t hit;             // the hit drawn under the finger: every TAP and DRAG follows its contact's DOWN
     bool on_hit;               // false: nothing was drawn there
     max_screen_kind_t kind;    // the frame drawn: an agent's page swipes to the next agent, the card turns k/N
-    int16_t lines;             // the card's letter's lines in the latest card frame: the drag's clamp
-    bool first_drag;           // no DRAG has scrolled the letter yet: the next one records where it was
+    int16_t lines;             // the card's letter's lines, or a Done recap's rows, in the latest frame of its kind:
+                               // the drag's clamp
+    bool first_drag;           // no DRAG has scrolled the letter or recap yet: the next one records where it was
 } touch_t;
 
-// The touch-down: the contact's hit and frame, the frame's swipe band and, on the card's letter, a drag; on the toast,
-// neither (max_view_touch). The feed hears the finger under the same lock: its quiet, and the dead time of a card that
-// just came by itself.
+// The rows a drag on this kind of frame scrolls, as last drawn: the card's letter or an agent page's recap.
+static int16_t drag_lines(max_screen_kind_t kind)
+{
+    return kind == MAX_SCREEN_AGENT ? s_hits.recap_rows : s_hits.letter_lines;
+}
+
+// The touch-down: the contact's hit and frame, the frame's swipe band and, on the card's letter or a long Done recap, a
+// drag; on the toast, neither (max_view_touch). The feed hears the finger under the same lock: its quiet, and the dead
+// time of a card that just came by itself.
 static void touch_down(int x, int y, max_gesture_state_t *contact, touch_t *t)
 {
     lock();
@@ -491,7 +498,7 @@ static void touch_down(int x, int y, max_gesture_state_t *contact, touch_t *t)
     t->on_hit = on.hit != NULL;
     if (on.hit) t->hit = *on.hit;
     t->kind = s_hits.kind;
-    t->lines = s_hits.letter_lines;
+    t->lines = drag_lines(s_hits.kind);
     t->first_drag = true;
     contact->band_x0 = on.band_x0;
     contact->band_x1 = on.band_x1;
@@ -689,7 +696,44 @@ static void open_card(max_hit_kind_t kind, const char *row)
     if (opened) xTaskNotifyGive(s_render);
 }
 
-// A tap acts on what was drawn under its touch-down. A card's hit carries its row's id.
+// The app column's tap: the Apps page, over the Overview or No agents yet.
+static void apps_open(void)
+{
+    lock();
+    const bool opened = max_feed_apps_open(&s_feed);
+    unlock();
+    if (opened) xTaskNotifyGive(s_render);
+}
+
+// An Apps card's tap: the Overview's first page, and the app drawn under the finger picked on the computer, whose ring
+// then replaces the list. No id goes in the log.
+static void app_pick(const char *id)
+{
+    lock();
+    const bool picked = max_feed_apps_pick(&s_feed);
+    unlock();
+    if (!picked) return;
+    xTaskNotifyGive(s_render);
+    if (!pro_cable_send_app_pick(id)) {
+        ESP_LOGW(TAG, "app pick not sent (link busy)");
+        return;
+    }
+    ESP_LOGI(TAG, "app pick sent");
+}
+
+// A swipe on Apps: its next page of cards (+1, finger left) or the previous one.
+static void apps_turn(int dir)
+{
+    lock();
+    const bool moved = max_feed_apps_turn(&s_feed, dir);
+    const int page = s_feed.apps_page + 1, pages = max_feed_apps_pages(&s_feed);
+    unlock();
+    if (!moved) return;
+    xTaskNotifyGive(s_render);
+    ESP_LOGI(TAG, "apps page %d/%d", page, pages);
+}
+
+// A tap acts on what was drawn under its touch-down. A card's hit carries its row's id, an Apps card's its app's.
 static void tap(const max_hit_t *hit)
 {
     switch (hit->kind) {
@@ -706,19 +750,25 @@ static void tap(const max_hit_t *hit)
     case MAX_HIT_TOAST:
     case MAX_HIT_BELL:
     case MAX_HIT_NEED_CELL: open_card(hit->kind, hit->agent); break;
+    case MAX_HIT_APPS: apps_open(); break;
+    case MAX_HIT_APP: app_pick(hit->agent); break;
     }
 }
 
 // A drag on the card's letter follows the finger from where its first scrolling sample found the letter (pod_glue.c
 // card_drag). Its clamp is the letter as last drawn, as the Pro's needs_lines: the whole text (needs.text) can land
 // mid-drag and lengthen it; its window, the one the card's line leaves now (max_feed_card_line, the view's too). The
-// feed moves no revision for it, so the render task is woken here.
+// feed moves no revision for it, so the render task is woken here. A drag on a Done recap's box (frame 07) scrolls it
+// the same way, by whole rows, clamped by its rows as last drawn; on the page's agent only, the one drawn at the DOWN.
 static void drag(touch_t *t, int travel)
 {
     lock();
-    if (s_hits.kind == MAX_SCREEN_CARD) t->lines = s_hits.letter_lines;
-    const bool moved = !s_feed.dropped &&
-                       max_feed_card_drag(&s_feed, t->hit.agent, t->first_drag, travel, t->lines, now_ms());
+    if (s_hits.kind == t->kind) t->lines = drag_lines(t->kind);
+    bool moved = false;
+    if (!s_feed.dropped && t->kind == MAX_SCREEN_AGENT)
+        moved = max_feed_recap_drag(&s_feed, t->hit.agent, t->first_drag, travel, t->lines);
+    else if (!s_feed.dropped)
+        moved = max_feed_card_drag(&s_feed, t->hit.agent, t->first_drag, travel, t->lines, now_ms());
     unlock();
     if (!moved) return;
     t->first_drag = false;
@@ -736,7 +786,7 @@ static void card_turn(int delta)
 
 // A swipe, by the frame drawn at its touch-down: on an agent's page, the next agent (+1, finger left) or the previous
 // one, opened as a swipe; on the Overview, M1's page of cells. Talk's frame has no swipe band, so no swipe reaches here
-// while it is up, and the card's goes to card_turn.
+// while it is up, the card's goes to card_turn and Apps' to apps_turn.
 static void swipe(bool page_drawn, int dir)
 {
     char id[ID_MAX] = "";
@@ -775,6 +825,7 @@ static void touch_task(void *arg)
             const int dir = gesture == MAX_GESTURE_NEXT ? +1 : -1;
             if (touch_dropped()) break;
             if (touch.kind == MAX_SCREEN_CARD) card_turn(dir);
+            else if (touch.kind == MAX_SCREEN_APPS) apps_turn(dir);
             else swipe(touch.kind == MAX_SCREEN_AGENT, dir);
             break;
         }
