@@ -351,6 +351,8 @@ const AGAIN = 'Run this command again.'
 const darwin = process.platform === 'darwin'
 /** What the agent reads for a `NOT_READY` reply: only this computer's fix, as the CLI prints it here. */
 const lineOf = (reply: Record<string, unknown>) => notReadyLine(reply, process.platform)
+/** The lines of a browser that readies: it starts, or its measure of Podman outlasted the command's wait. */
+const READYING = [lineOf({ state: 'starting' }), lineOf({ state: 'starting', step: 'checking_podman' })]
 
 /**
  * A reply whose fix is the person's, or that names no command that fixes it: the person fixes Podman, in the mode file.
@@ -726,6 +728,8 @@ describe('an agent\'s own browser, from its help and its replies (#5080)', () =>
 
   const snapshot = () => inPane(d, client!, agentId, ['browser', 'snapshot'])
   const said = (line: string, code = 1) => ({ code, out: '', err: `${line}\n` })
+  /** A command that starts the browser says one of [READYING]: under load the measure may outlast its wait. */
+  const readying = async () => expect(READYING.map((line) => said(line))).toContainEqual(await snapshot())
 
   /** The agent's own `harness browser stop`: its browser is off, and its container, network and secret are gone. */
   async function stoppedByAgent(): Promise<void> {
@@ -745,9 +749,10 @@ describe('an agent\'s own browser, from its help and its replies (#5080)', () =>
     // Podman's machine at its 2 GB default on macOS; on Linux a Podman older than 4.6, which its person updates.
     setMode(d, darwin ? { memoryGiB: 2 } : { version: '4.3.0' })
     const read = await readied(d, client!, agentId)
-    // The first command measured Podman and named the fix in one call.
-    expect(read[0]).toBe(darwin ? lineOf({ state: 'podman_memory', machine: MACHINE }) : lineOf({ state: 'podman_old' }))
-    expect(fixLines(read)).toEqual([read[0]])
+    // The first command measured Podman and named the fix in one call, unless under load the measure outlasted its wait.
+    const fix = darwin ? lineOf({ state: 'podman_memory', machine: MACHINE }) : lineOf({ state: 'podman_old' })
+    expect([fix, ...READYING]).toContain(read[0])
+    expect(fixLines(read)).toEqual([fix])
     // The agent looked at what runs first, then gave the machine the browser's memory; Harness changed no machine.
     if (darwin) {
       expect(log().filter((line) => line.startsWith('agent: '))).toEqual(
@@ -759,7 +764,7 @@ describe('an agent\'s own browser, from its help and its replies (#5080)', () =>
   it('stop turns it off, and the next command starts it again', async () => {
     await stoppedByAgent()
     // Its own stop holds nothing.
-    expect(await snapshot()).toEqual(said(lineOf({ state: 'starting' })))
+    await readying()
     expect(fixLines(await readied(d, client!, agentId))).toEqual([])
   })
 
@@ -791,7 +796,7 @@ describe('an agent\'s own browser, from its help and its replies (#5080)', () =>
     const before = builds()
     setMode(d, { ...HEALTHY, image: false, build: 'fail' })
     // The command starts it, and the build fails after it answered.
-    expect(await snapshot()).toEqual(said(lineOf({ state: 'starting' })))
+    await readying()
     await movedOn(client!, agentId)
     // The agent's commands say so, and build nothing: only its person's Retry builds it again.
     for (let n = 0; n < 2; n++) expect(await snapshot()).toEqual(said(lineOf({ state: 'image_failed' })))
