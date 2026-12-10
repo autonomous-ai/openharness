@@ -103,6 +103,8 @@ export class Browsers {
   private readonly generations = new Map<string, number>()
   /** Agents whose browser waits for Podman to be set up. */
   private readonly waiting = new Set<string>()
+  /** Agents setup took from the wait, until the start it queued for each begins. */
+  private readonly setupStarts = new Set<string>()
   /** Agents an exit was heard for, checked against Podman before anything acts on it. */
   private readonly died = new Set<string>()
   private readonly restarts = new Map<string, { count: number; readyAt: number | null; timer?: NodeJS.Timeout }>()
@@ -121,7 +123,13 @@ export class Browsers {
    * that waited for it alone: a start after it measures what Podman needs then (#5080).
    */
   private setupShown: BrowserState | null = null
-  private setupRun: Promise<void> | null = null
+  /**
+   * Whether setup's steps run: a start meanwhile waits for them, and an Install joins their run (`setupRun`). False from
+   * the turn setup takes the browsers that waited, or fails them. Kept until those had started, it held a browser asked
+   * for during their first image build in a wait setup had already taken: it showed `starting` until a Retry (#5080).
+   */
+  private setupRunning = false
+  private setupRun = Promise.resolve()
   private readonly now: () => number
 
   constructor(private readonly deps: {
@@ -175,9 +183,13 @@ export class Browsers {
     return this.start(agentId)
   }
 
-  /** Runs setup from its recorded step, then starts every browser waiting on it. One run at a time. */
+  /**
+   * Runs setup from its recorded step, then starts every browser waiting on it. One run of its steps at a time: an
+   * Install once they ended runs setup again, for the browsers that wait now.
+   */
   setUp(): Promise<void> {
-    return this.setupRun ??= this.runSetup().finally(() => { this.setupRun = null })
+    if (!this.setupRunning) this.setupRun = this.runSetup()
+    return this.setupRun
   }
 
   /** Setup's `step`: recorded first, so a daemon restart resumes where it stopped. */
@@ -383,6 +395,7 @@ export class Browsers {
   }
 
   private async runSetup(): Promise<void> {
+    this.setupRunning = true
     try {
       await this.deps.setup.run(this.deps.state.read().setup ?? { step: null })
     } catch (error) {
@@ -395,6 +408,9 @@ export class Browsers {
       this.setupShown = null
       for (const agentId of this.waiting) this.fail(agentId, state, undefined, failure?.setupCause)
       return
+    } finally {
+      // Ended in the turn that fails the browsers that waited, or takes them below: a start after is its own.
+      this.setupRunning = false
     }
     this.deps.measure('agent_browser_setup_ok')
     this.deps.state.update(s => { s.connection = this.deps.podman.connection() })
@@ -403,12 +419,10 @@ export class Browsers {
     this.waiting.clear()
     await Promise.all(waiting.map(agentId => {
       this.set(agentId, BUILDING)
+      this.setupStarts.add(agentId)
       const generation = this.generation(agentId)
       return this.queue(agentId, () => {
-        // A start queued before this one, whose measure began before setup ended, may have put the agent back in the
-        // wait. Left there, it was ready and still waiting: a later failed setup showed over its running browser, and a
-        // later setup started it a second time (review, #5080).
-        this.waiting.delete(agentId)
+        this.setupStarts.delete(agentId)
         return this.launch(agentId, generation)
       })
     }))
@@ -436,7 +450,7 @@ export class Browsers {
         settings = settingsOf(saved)
       })
       if (measure) {
-        if (this.setupRun) return this.needsSetup(agentId)
+        if (this.setupRunning) return this.needsSetup(agentId)
         await this.podmanUp(agentId, measure)
       }
       const running = await this.listRunning(agentId, measure)
@@ -527,9 +541,13 @@ export class Browsers {
   }
 
   private needsSetup(agentId: string, cause?: SetupCause): void {
+    // Setup took it, and the start it queued comes next: what a start ahead of that one found (a measure begun before
+    // setup ended, say) is not shown. Put back in the wait, it was ready and still waiting: a later failed setup showed
+    // over its running browser, and a later setup started it a second time (review, #5080).
+    if (this.setupStarts.has(agentId)) return
     this.waiting.add(agentId)
     if (this.setupShown) this.set(agentId, this.setupShown)
-    else if (!this.setupRun) this.fail(agentId, 'needs_setup', undefined, cause)
+    else if (!this.setupRunning) this.fail(agentId, 'needs_setup', undefined, cause)
   }
 
   private showSetup(shown: BrowserState): void {
