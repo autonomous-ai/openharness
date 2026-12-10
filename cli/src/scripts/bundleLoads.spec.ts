@@ -1,14 +1,16 @@
 /**
  * scripts/lib/bundleLoads.mjs: build-bundle.mjs checks with it that every file the release ships loads only its own
- * files and Node's built-ins. These run the check on small builds in a folder of their own, and on the two hook scripts.
+ * files and Node's built-ins. These run the check on small builds in a folder of their own, and on the two hook scripts,
+ * and run small builds that take bundleRuntime, as every build of the CLI does.
  */
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build, type BuildOptions, type BuildResult } from 'esbuild'
 import { afterEach, describe, expect, it } from 'vitest'
-import { bundleCheckOptions, byNameLoads, checkBuild, shippedAsWritten } from '../../scripts/lib/bundleLoads.mjs'
+import { bundleCheckOptions, bundleRuntime, byNameLoads, checkBuild, shippedAsWritten } from '../../scripts/lib/bundleLoads.mjs'
 
 const CLI_ROOT = fileURLToPath(new URL('../..', import.meta.url))
 const dirs: string[] = []
@@ -129,5 +131,59 @@ describe('shippedAsWritten', () => {
   it('passes the two hook scripts as they ship', async () => {
     const results = await Promise.all(['hook/notify.mjs', 'hook/statusline.mjs'].map((file) => shippedAsWritten(join(CLI_ROOT, file))))
     expect(() => checkBuild(...results)).not.toThrow()
+  })
+})
+
+describe('bundleRuntime', () => {
+  it('throws on every require of either helper', async () => {
+    // ws requires each helper inside a try and takes its JavaScript path when the require throws. A second require must
+    // throw too: one that returned the module's empty exports would leave ws calling a method that is not there.
+    const { result, dir } = await bundle({
+      'entry.mjs': [
+        'const outcomes = []',
+        "try { require('bufferutil'); outcomes.push('loaded') } catch (error) { outcomes.push(error.message) }",
+        "try { require('bufferutil'); outcomes.push('loaded') } catch (error) { outcomes.push(error.message) }",
+        "try { require('utf-8-validate'); outcomes.push('loaded') } catch (error) { outcomes.push(error.message) }",
+        'console.log(JSON.stringify(outcomes))',
+        '',
+      ].join('\n'),
+    }, { ...bundleRuntime, minify: true, keepNames: true })
+    const out = join(dir, 'out', 'entry.mjs')
+    expect(() => checkBuild(result)).not.toThrow()
+    expect(readFileSync(out, 'utf8')).not.toMatch(/bufferutil|utf-8-validate/)
+    expect(execFileSync(process.execPath, [out], { encoding: 'utf8' }).trim()).toBe('["not bundled","not bundled","not bundled"]')
+  })
+
+  it("gives a require that loads Node's built-ins and throws naming any other name", async () => {
+    const { dir } = await bundle({
+      'entry.mjs': 'const name = process.argv[2]\ntry { console.log(typeof require(name)) } catch (error) { console.log(error.message) }\n',
+    }, bundleRuntime)
+    const run = (name: string) => execFileSync(process.execPath, [join(dir, 'out', 'entry.mjs'), name], { encoding: 'utf8' }).trim()
+    expect(run('node:fs')).toBe('object')
+    expect(run('fs')).toBe('object')
+    expect(run('left-pad')).toBe('harness loads no module by name: left-pad')
+  })
+
+  it('keeps ws working: 64 KiB each way over a local socket', async () => {
+    // Past ws's sizes for its helpers (48 bytes to mask, 32 to unmask), so each frame takes the path a helper would
+    // otherwise have taken.
+    const { dir } = await bundle({
+      'entry.mjs': [
+        "import { randomBytes } from 'node:crypto'",
+        "import { WebSocket, WebSocketServer } from 'ws'",
+        "const server = new WebSocketServer({ host: '127.0.0.1', port: 0 })",
+        "server.on('connection', (socket) => socket.on('message', (data) => socket.send(data)))",
+        "await new Promise((resolve) => server.once('listening', resolve))",
+        'const sent = randomBytes(65536)',
+        'const client = new WebSocket(`ws://127.0.0.1:${server.address().port}`)',
+        "client.once('open', () => client.send(sent))",
+        "const echoed = await new Promise((resolve, reject) => { client.once('message', resolve); client.once('error', reject) })",
+        'console.log(JSON.stringify({ same: Buffer.compare(sent, echoed) === 0 }))',
+        'client.close()',
+        'server.close()',
+        '',
+      ].join('\n'),
+    }, { ...bundleRuntime, minify: true, keepNames: true })
+    expect(execFileSync(process.execPath, [join(dir, 'out', 'entry.mjs')], { encoding: 'utf8', timeout: 15_000 }).trim()).toBe('{"same":true}')
   })
 })
