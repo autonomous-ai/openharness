@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { b64e, newIdentity, sign } from '../lib/e2ee/core.js'
 import { ROSTER_BODY_MAX, SHARED_TAB_FRAME_MAX, sealedFrameBytes } from '../lib/e2ee/tabSession.js'
-import { encodeRoster, fitsRoster, keyChangeBytes, parseRoster, ROSTER_LIMITS, rosterBytes, verifyRoster, type Roster } from './roster.js'
+import { cleanName, encodeRoster, fitsRoster, keyChangeBytes, parseRoster, ROSTER_LIMITS, rosterBytes, verifyRoster, type Roster } from './roster.js'
 
 const owner = newIdentity(), next = newIdentity(), stranger = newIdentity()
 const TAB = 'a1b2c3d4e5f6a1b2c3d4e5f6'
@@ -162,5 +162,9 @@ describe('the roster', () => {
     const result = verifyRoster(signed(r), b64e(owner.pub))
     expect('roster' in result && result.roster.harnesses[1].name).toBe('api[2J')
     expect(parseRoster(encodeRoster(r))?.harnesses[1].name).toBe('api[2J')
+  })
+
+  it('strips line and paragraph separators from names too, which break a header\'s line as a newline does', () => {
+    expect(cleanName('a\u2028p\u2029i')).toBe('api')
   })
 })
