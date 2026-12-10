@@ -33,7 +33,8 @@ const desk = (): DirectoryTab[] => [
   { id: 'notes', name: 'New Tab', named: false, panes: [{ machineId: 'm1', agentId: 'lead' }] },
 ]
 /** Alice's account on m1, with its machines as its directory lists them, and her lead in Dave's tab, which m1 asked for. */
-const ALICE = { accountId: 'u-alice', machineId: 'm1', machineIds: new Set(['m1', 'm2']), consent: new Set([consentKey(THEIRS, 'm1', 'lead')]) }
+const ALICE = { accountId: 'u-alice', machineId: 'm1', machineIds: new Set(['m1', 'm2']), consent: new Set([consentKey(THEIRS, 'm1', 'lead')]),
+  memberTabs: new Set<string>() }
 
 describe('shared tabs in the directory', () => {
   it('the owner\'s desk tab gains the other accounts\' harnesses, each with its account, name and engine; its own are not repeated', () => {
@@ -98,6 +99,14 @@ describe('shared tabs in the directory', () => {
     expect(directory.account().tabs.map((t) => t.id)).toEqual(['app'])
     // In Dave's tab it is a teammate as before.
     expect(directory.shared(lead, { machineId: 'md', agentId: 'ops-lead' })).toMatchObject({ id: THEIRS })
+  })
+
+  it('the desk tab a member\'s Desktop shows another account\'s tab in is that tab\'s, its owner\'s key pinned here or not', () => {
+    // Dave's tab as the shares read lists it, with no roster of it held here: its owner's key not pinned yet, or not
+    // trusted again.
+    const shown: DirectoryTab = { id: memberDeskTabId(THEIRS), name: 'ops', named: true, panes: [{ machineId: 'm1', agentId: 'lead' }] }
+    const tabs = sharedTabsFor([], { ...ALICE, memberTabs: new Set([THEIRS]) }, () => null, [...desk(), shown])
+    expect(tabs).toEqual([...desk(), { ...shown, theirs: THEIRS }])
   })
 
   it('shows no character that could redraw a terminal or pass one name for another', () => {

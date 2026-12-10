@@ -16,7 +16,7 @@ import { deliveryKey, PUMP_MS } from './mailbox.js'
 import { type Message, MessageError } from './model.js'
 import { RefusedError, type MessagesLine, type Rpc, type RpcTarget } from './rpc.js'
 import { RosterStore } from './rosterStore.js'
-import { HELD_LEFT_REASON, HELD_OUTSIDE_MS, MESSAGES_OFF_TEXT, SETTING_FRESH_MS, startAgentMessages, TICK_MS, WHO_MS } from './service.js'
+import { HELD_LEFT_REASON, HELD_OUTSIDE_MS, MESSAGES_OFF_TEXT, SETTING_FRESH_MS, startAgentMessages, TASKS_WAIT_MS, TICK_MS, WHO_MS } from './service.js'
 import { resign, shareIdOf } from './sharedTabsFixtures.js'
 
 /* Agent Messages across the whole account (docs/plans/2026-12-10-account-agent-messages-design.md, sections 3 and 7):
@@ -95,6 +95,13 @@ interface Setup {
   /** This account is in Carol's tab: its roster lists these harnesses of the account, each added from its computer, and
    *  Carol's `web` on her machine. */
   theirs?: Member[]
+  /** The shares read lists Carol's tab, which this account joined, with no key of hers pinned here: no roster of it is
+   *  held. */
+  joined?: boolean
+  /** The account signed in here, as the core tells it, when it does. */
+  identity?: () => Promise<{ accountId: string; email: string } | null>
+  /** How many reads of the shares fail first. */
+  sharesFail?: number
 }
 
 function setup(over: Setup = {}) {
@@ -142,9 +149,18 @@ function setup(over: Setup = {}) {
     shared = { identity: async () => ({ accountId: 'u-alice', email: 'alice@x.io' }), tabKey: new TabSessions(() => identity, () => machineId),
       tabRelay: { open: vi.fn(async () => {}), send: vi.fn(async () => true), close: vi.fn() } }
   }
+  if (over.joined) {
+    const identity = newIdentity()
+    shares.push({ sharedTabId: THEIRS, owner: false, ownerEmail: 'carol@z.io', ownerMachineId: 'mc', version: 3, roster: null })
+    shared = { identity: async () => ({ accountId: 'u-alice', email: 'alice@x.io' }), tabKey: new TabSessions(() => identity, () => machineId),
+      tabRelay: { open: vi.fn(async () => {}), send: vi.fn(async () => true), close: vi.fn() } }
+  }
+  if (over.identity) shared = { ...shared, identity: over.identity }
   const ok = (data: unknown) => ({ status: 200, body: { success: true, data } })
+  let sharesFail = over.sharesFail ?? 0
   const backend = vi.fn(async (_method: string, path: string) => path === '/api/agent-messages' ? ok(directory)
-    : path === '/api/agent-messages/shares' ? ok({ shares }) : path === '/api/agent-messages/invites' ? ok({ invites: [] })
+    : path === '/api/agent-messages/shares' ? (sharesFail-- > 0 ? { status: 503, body: {} } : ok({ shares }))
+      : path === '/api/agent-messages/invites' ? ok({ invites: [] })
       : { status: 404, body: { success: false, error: { code: 'NOT_FOUND', message: 'no' } } })
   const rpcCalls: Array<[string, Record<string, unknown>]> = []
   const rpc: Rpc = async (target, payload) => {
@@ -403,6 +419,7 @@ describe('a harness of the account working in another account\'s tab is not the 
   const tabs = (): Tab[] => [{ id: 'app', name: 'app', panes: [lead, docs], leader: lead }, { id: 'web', name: 'web', panes: [builder, pm], leader: pm },
     { id: THEIRS_DESK, name: 'theirs', panes: [api, CAROL] }]
   const LIST = 'Every harness of your account, by tab (yours first):'
+  const unknown = (name: string) => ({ error: 'UNKNOWN_RECIPIENT', detail: `No harness named "${name}" in your account. harness send lists them.` })
 
   it('it is neither listed nor counted, no name reaches it from another tab, nor it another tab\'s harness; in its tab, as before', async () => {
     const t = setup({ tabs: tabs(), theirs: [lead, api] })
@@ -412,12 +429,80 @@ describe('a harness of the account working in another account\'s tab is not the 
     const [noted, list] = String((await t.ask({ action: 'send', pane: '%3' })).roster).split('\n\n')
     expect(noted).toContain('\n2 more in other tabs: `harness send` lists them.')
     expect(list).toBe([LIST, '  "app" (yours): lead-lead', '  "web": builder-buil, pm-pm'].join('\n'))
-    const unknown = (name: string) => ({ error: 'UNKNOWN_RECIPIENT', detail: `No harness named "${name}" in your account. harness send lists them.` })
     expect(await t.ask({ action: 'send', pane: '%3', to: 'api', text: 'x' })).toEqual(unknown('api'))
     expect(await t.ask({ action: 'send', pane: '%2', to: 'builder', text: 'x' })).toEqual(unknown('builder'))
     expect(await t.ask({ action: 'resolve', name: 'api-api' })).toEqual({ error: 'OTHER_ACCOUNT', detail: 'api-api is another account\'s.' })
     expect(t.asked('deliver')).toEqual([])
     expect(await t.ask({ action: 'send', pane: '%2', to: 'lead', text: 'x' })).toMatchObject({ tab: 'theirs', recipients: [{ name: 'lead-lead', state: 'queued' }] })
+    t.service.stop()
+  })
+
+  it('so is one in the desk tab its Desktop shows such a tab in, its owner\'s key pinned here or not', async () => {
+    const t = setup({ tabs: tabs(), joined: true })
+    t.service.start()
+    await t.settle()
+    t.tick(FRESH_MS)
+    const [noted, list] = String((await t.ask({ action: 'send', pane: '%3' })).roster).split('\n\n')
+    expect(noted).toContain('\n2 more in other tabs: `harness send` lists them.')
+    expect(list).toBe([LIST, '  "app" (yours): lead-lead', '  "web": builder-buil, pm-pm'].join('\n'))
+    expect(await t.ask({ action: 'send', pane: '%3', to: 'api', text: 'x' })).toEqual(unknown('api'))
+    expect(await t.ask({ action: 'resolve', name: 'api-api' })).toEqual({ error: 'OTHER_ACCOUNT', detail: 'api-api is another account\'s.' })
+    expect(t.asked('deliver')).toEqual([])
+    t.service.stop()
+  })
+
+  it('before this computer knows its account and the tabs of other accounts it is in, no other tab is listed or counted', async () => {
+    let signIn!: () => void
+    const known = new Promise<{ accountId: string; email: string }>((resolve) => { signIn = () => resolve({ accountId: 'u-alice', email: 'alice@x.io' }) })
+    const t = setup({ tabs: tabs(), joined: true, identity: () => known })
+    t.service.start()
+    await t.settle()
+    t.tick(FRESH_MS)
+    // The tasks wait for the account too, as long as `harness send` waits for them.
+    vi.useFakeTimers({ toFake: ['setTimeout'] })
+    const before = t.ask({ action: 'send', pane: '%3' })
+    await vi.advanceTimersByTimeAsync(TASKS_WAIT_MS)
+    vi.useRealTimers()
+    expect(String((await before).roster)).not.toContain('more in other tabs')
+    // Known, the tabs are merged again: the account's own, and the one its Desktop shows Carol's tab in, hers.
+    signIn()
+    await t.settle()
+    t.tick(FRESH_MS)
+    const [noted, list] = String((await t.ask({ action: 'send', pane: '%3' })).roster).split('\n\n')
+    expect(noted).toContain('\n2 more in other tabs: `harness send` lists them.')
+    expect(list).toBe([LIST, '  "app" (yours): lead-lead', '  "web": builder-buil, pm-pm'].join('\n'))
+    t.service.stop()
+  })
+
+  it('a read of the shares that failed is asked again at the next read of the tabs', async () => {
+    const t = setup({ tabs: tabs(), joined: true, sharesFail: 1 })
+    t.service.start()
+    await t.settle()
+    t.tick(FRESH_MS)
+    await t.ask({ action: 'send', pane: '%3' })
+    await t.settle()
+    t.tick(FRESH_MS)
+    const [noted, list] = String((await t.ask({ action: 'send', pane: '%3' })).roster).split('\n\n')
+    expect(noted).toContain('\n2 more in other tabs: `harness send` lists them.')
+    expect(list).toBe([LIST, '  "app" (yours): lead-lead', '  "web": builder-buil, pm-pm'].join('\n'))
+    t.service.stop()
+  })
+
+  it('a hand-over across tabs before this computer knows its account is handed over again later, never failed', async () => {
+    let signIn!: () => void
+    const known = new Promise<{ accountId: string; email: string }>((resolve) => { signIn = () => resolve({ accountId: 'u-alice', email: 'alice@x.io' }) })
+    const t = setup({ machineId: 'm2', tabs: tabs(), joined: true, identity: () => known })
+    t.service.start()
+    await t.settle()
+    t.tick(FRESH_MS)
+    expect(await t.ask({ action: 'deliver', message: handed() }, STUDIO))
+      .toEqual({ error: 'DIRECTORY_UNAVAILABLE', detail: 'Harness could not read who is in which tab. It is handed over again later.' })
+    expect(t.delivered).toEqual([])
+    signIn()
+    await t.settle()
+    t.tick(FRESH_MS)
+    expect(await t.ask({ action: 'deliver', message: handed() }, STUDIO)).toEqual({ statuses: [expect.objectContaining({ agentId: 'builder', state: 'queued' })] })
+    expect(t.delivered.map(([agentId]) => agentId)).toEqual(['builder'])
     t.service.stop()
   })
 

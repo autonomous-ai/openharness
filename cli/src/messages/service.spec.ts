@@ -58,7 +58,9 @@ function setup(over: Setup = {}) {
   const windows: Array<Record<string, unknown>> = []
   const deliveryListeners = new Set<(event: TurnDelivery) => void>()
   const noticeListeners = new Set<(notice: BackendNotice) => void>()
-  const backend = vi.fn(async (_method: string, _path: string, _body?: unknown) => ({ status: over.backendStatus ?? 200, body: { success: true, data: directory } }))
+  // The shares as the backend lists them for an account in no shared tab; every other route, the account's tabs.
+  const backend = vi.fn(async (_method: string, path: string, _body?: unknown) => ({ status: over.backendStatus ?? 200,
+    body: { success: true, data: path === '/api/agent-messages/shares' ? { shares: [] } : directory } }))
   const rpcCalls: Array<[string, Record<string, unknown>]> = []
   const rpc: Rpc = over.rpc ?? (async (target, payload) => {
     rpcCalls.push([target.machineId, payload])

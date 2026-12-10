@@ -256,10 +256,12 @@ describe('the owner', () => {
     await expect(bob.retrustOffer(id)).rejects.toMatchObject(unsupported)
     await expect(bob.leave(id)).rejects.toMatchObject(unsupported)
     expect(w.backend.puts).toHaveLength(puts)
-    // A refresh reads nothing, and still opens the relay of every tab held: nothing to say, as the desk changes.
+    // A refresh reads nothing, and still opens the relay of every tab held: nothing to say, as the desk changes. Such a
+    // backend lists no tab of another account's.
     w.alice.relay.open.mockClear()
     await expect(alice.refresh()).resolves.toBeUndefined()
     expect(w.alice.relay.open).toHaveBeenCalledWith(id)
+    expect(alice.memberTabs()).toEqual(new Set())
     // A 404 the route explains is its own answer: an invitation gone is told as it said it.
     old = false
     await expect(alice.revoke('inv-404')).rejects.toMatchObject({ code: 'NOT_FOUND' })
@@ -2960,5 +2962,32 @@ describe('what the directory reads of shared tabs', () => {
     await w.alice.shared.stop(id)
     expect(w.alice.shared.deskTab(id)).toBeNull()
     expect(w.alice.deps.changed).toHaveBeenCalled()
+  })
+
+  it('lists every tab of another account\'s this account is in, as the shares read lists it, its owner\'s key pinned here or not', async () => {
+    const w = world()
+    // Nothing is known of them before the shares are read.
+    expect(w.bob.shared.memberTabs()).toBeNull()
+    const id = await joined(w)
+    await w.bob.shared.refresh()
+    expect(w.bob.shared.memberTabs()).toEqual(new Set([id]))
+    // The owner's account is in its own tab as its owner.
+    await w.alice.shared.refresh()
+    expect(w.alice.shared.memberTabs()).toEqual(new Set())
+    // Bob's other computer, which cannot take the pin from his first: listed all the same.
+    const bob2 = w.make('m5-bob', 'u-bob', 'bob@y.io')
+    bob2.answer = async () => null
+    await bob2.shared.refresh()
+    await w.net.settle()
+    expect(bob2.store.pinned(id)).toBeFalsy()
+    expect(bob2.shared.memberTabs()).toEqual(new Set([id]))
+    // A read that fails keeps the last one.
+    const failing = new SharedTabs({ ...w.bob.deps, backend: async () => ({ status: 503, body: {} }) })
+    await failing.refresh()
+    expect(failing.memberTabs()).toBeNull()
+    // Left, the tab is no longer listed.
+    await w.bob.shared.leave(id)
+    await w.bob.shared.refresh()
+    expect(w.bob.shared.memberTabs()).toEqual(new Set())
   })
 })

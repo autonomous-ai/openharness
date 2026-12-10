@@ -84,6 +84,11 @@ interface Setup {
   /** This account is in Carol's tab: its roster lists this computer's `lead` and `api`, each added from here, and
    *  Carol's `web`. */
   theirs?: boolean
+  /** The shares read lists Carol's tab, which this account joined, with no key of hers pinned here: no roster of it is
+   *  held. */
+  joined?: boolean
+  /** The account signed in here, as the core tells it, when it does. */
+  identity?: () => Promise<{ accountId: string; email: string } | null>
 }
 
 function setup(over: Setup = {}) {
@@ -129,6 +134,13 @@ function setup(over: Setup = {}) {
     shared = { identity: async () => ({ accountId: 'u-alice', email: 'alice@x.io' }), tabKey: new TabSessions(() => identity, () => machineId),
       tabRelay: { open: vi.fn(async () => {}), send: vi.fn(async () => true), close: vi.fn() } }
   }
+  if (over.joined) {
+    const identity = newIdentity()
+    shares.push({ sharedTabId: THEIRS, owner: false, ownerEmail: 'carol@z.io', ownerMachineId: 'mc', version: 3, roster: null })
+    shared = { identity: async () => ({ accountId: 'u-alice', email: 'alice@x.io' }), tabKey: new TabSessions(() => identity, () => machineId),
+      tabRelay: { open: vi.fn(async () => {}), send: vi.fn(async () => true), close: vi.fn() } }
+  }
+  if (over.identity) shared = { ...shared, identity: over.identity }
   const ok = (data: unknown) => ({ status: 200, body: { success: true, data } })
   const backend = vi.fn(async (_method: string, path: string) => path === '/api/agent-messages' ? ok(directory)
     : path === '/api/agent-messages/shares' ? ok({ shares }) : path === '/api/agent-messages/invites' ? ok({ invites: [] })
@@ -496,6 +508,29 @@ describe('a harness started for a guest', () => {
     expect(await t.ask({ action: 'send', pane: '%1', to: 'builder', text: 'x' })).toMatchObject({ recipients: [{ name: 'builder-buil' }] })
     expect(await t.ask(pressOf({ from: { ...visit, name: 'visit', engine: 'claude', machine: 'laptop' } }), LAPTOP)).toEqual({ error: 'NOT_LEADER', detail: NOT_LEADER })
     expect(t.pressKeys).not.toHaveBeenCalled()
+  })
+})
+
+describe('harness keys before this computer knows its account', () => {
+  it('presses nothing, from a leader here or on another computer, until it knows the account and the tabs of other accounts it is in', async () => {
+    // The account is in Carol's tab: which desk tab is hers is told by the account, not known yet.
+    let signIn!: () => void
+    const known = new Promise<{ accountId: string; email: string }>((resolve) => { signIn = () => resolve({ accountId: 'u-alice', email: 'alice@x.io' }) })
+    const t = setup({ tabs: ACROSS, joined: true, identity: () => known })
+    const settle = async () => { for (let i = 0; i < 20; i++) await new Promise((done) => setImmediate(done)) }
+    t.service.start()
+    await settle()
+    const unread = { error: 'DIRECTORY_UNAVAILABLE', detail: 'Harness could not read who is in which tab. Try again in a moment.' }
+    expect(await t.ask({ action: 'keys', pane: '%1', to: 'api', keys: ['Enter'] })).toEqual(unread)
+    expect(await t.ask(pressOf({ from: fromPm }), LAPTOP)).toEqual(unread)
+    expect(t.pressKeys).not.toHaveBeenCalled()
+    signIn()
+    await settle()
+    t.tick(FRESH_MS)
+    expect(await t.ask({ action: 'keys', pane: '%1', to: 'api', keys: ['Enter'] })).toMatchObject({ state: 'sent' })
+    expect(await t.ask(pressOf({ id: 'm0000002', from: fromPm }), LAPTOP)).toEqual({ state: 'sent' })
+    expect(t.pressKeys).toHaveBeenCalledTimes(2)
+    t.service.stop()
   })
 })
 
