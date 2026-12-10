@@ -241,8 +241,9 @@ export function paneNotice(message: Message): string {
 }
 
 /** One teammate in the note. `account` (its name, `Bob`) and `branch` are shown only in a shared tab's note: an
- *  account only for another account's harness, a branch where its harness works. */
-export interface Teammate { name: string; engine: string; machine: string; where?: string; account?: string; branch?: string }
+ *  account only for another account's harness, a branch where its harness works. `tab`: the index, in the note's tabs,
+ *  of the first of them it is in (0 when not said), under whose heading a harness in several tabs reads it. */
+export interface Teammate { name: string; engine: string; machine: string; where?: string; account?: string; branch?: string; tab?: number }
 
 /**
  * The rules, said once in the note and never in a message (the design's "The agent's side"). "Say what and where" and
@@ -349,19 +350,64 @@ const keyLine = (key: string, label = '<account>'): string => `Track work as Git
  * follow the rules. In every tab with a leader, each harness's role follows them too, and in every tab the marker
  * (`tabKey` when not shared). Without a tab key and a leader (no account known yet) an unshared note reads as it did
  * before shared tabs, to the byte. The role and marker lines changed every note once (plan ruling T9): its signature
- * changed with it, so each agent is given the new note one time, as for any change of its teammates.
+ * changed with it, so each agent is given the new note one time, as for any change of its teammates. The header says
+ * the account, since a message reaches every harness of it in a tab (docs/plans/2026-12-10-account-agent-messages-design.md,
+ * section 8), and the rows are the tabmates; `more`, the account's harnesses in no tab with this one, is one line after
+ * them (`moreLine`), left out at 0.
  */
-export function note(tabs: ReadonlyArray<{ name: string; named: boolean }>, teammates: readonly Teammate[], about: TabNote = { youLead: false }): string {
+export function note(tabs: ReadonlyArray<{ name: string; named: boolean }>, teammates: readonly Teammate[], about: TabNote = { youLead: false }, more = 0): string {
   const shared = about.sharedTabId
   const width = Math.max(...teammates.map((t) => t.name.length))
-  const rows = teammates.map((t) => {
+  // A harness in several tabs reads its tabmates under each tab's heading (the leader, 2026-12-10): one in a single tab
+  // reads today's flat list, to the byte.
+  const grouped = tabs.length > 1
+  const row = (t: Teammate): string => {
     // An account's name and a branch are another account's or another machine's word: shown without what could redraw
     // a terminal (`shown`).
     const account = shared && t.account ? `${shown(t.account)}'s account` : ''
     const where = shared ? [t.where, t.branch && `(${shown(t.branch)})`].filter(Boolean).join(' ') : t.where
-    return `  ${t.name.padEnd(width)}  ${[engineName(t.engine), account, t.machine, where].filter(Boolean).join(' · ')}`
-  })
-  return [`[Harness] Agent Messages are on in ${tabWords(tabs)}. Teammates:`, ...rows, RULES, ...(shared ? SHARED_WARNING : []),
+    return `${grouped ? '    ' : '  '}${t.name.padEnd(width)}  ${[engineName(t.engine), account, t.machine, where].filter(Boolean).join(' · ')}`
+  }
+  const rows = grouped ? tabs.flatMap((tab, i) => {
+    const mine = teammates.filter((t) => (t.tab ?? 0) === i)
+    return mine.length ? [`  ${tabLabel(tab)}:`, ...mine.map(row)] : []
+  }) : teammates.map(row)
+  return [`[Harness] Agent Messages are on in your account. Teammates in ${tabWords(tabs)}:`, ...rows, ...(more > 0 ? [moreLine(more)] : []),
+    RULES, ...(shared ? SHARED_WARNING : []),
     ...leaderLines(about), ...(shared ? markerLines(shared, about.account) : about.tabKey ? [keyLine(about.tabKey, about.account)] : []),
     ...(shared || about.tabKey ? assigneeLines(about) : [])].join('\n')
+}
+
+/** A tab as the note's headings and `harness send`'s list name it: by its name when the person named it (the plan's call
+ *  15), shown without what could redraw a terminal, as a message's header names it. */
+export function tabLabel(tab: { name: string; named: boolean }): string {
+  const name = tab.named ? shown(tab.name) : ''
+  return name ? `"${name}"` : 'a tab with no name'
+}
+
+/** The note's one line for the account's harnesses in no tab with this one (the spec's section 8): their names are in
+ *  `harness send`'s list, so the note stays its tabmates' size however large the account. */
+export const moreLine = (more: number): string => `${more} more in other tabs: \`harness send\` lists them.`
+
+/** The most harnesses `harness send` alone names (the spec's section 8): the desk holds 24 tabs of 64 panes, and every
+ *  name is in the agent's context from then on. */
+export const LIST_MAX = 200
+
+/**
+ * `harness send` alone's list of every harness the sender reaches, by tab, its own tabs first (`mine`), each harness once:
+ * at most LIST_MAX names, then how many more and the directory's size, for the agent to see what it does not.
+ */
+export function accountList(groups: ReadonlyArray<{ tab: string; mine: boolean; names: readonly string[] }>, size: { panes: number; tabs: number }): string {
+  const lines = ['Every harness of your account, by tab (yours first):']
+  let left = LIST_MAX
+  for (const group of groups) {
+    if (left <= 0) break
+    const names = group.names.slice(0, left)
+    left -= names.length
+    lines.push(`  ${group.tab}${group.mine ? ' (yours)' : ''}: ${names.join(', ')}`)
+  }
+  const more = groups.reduce((n, g) => n + g.names.length, 0) - LIST_MAX
+  const count = (n: number): string => n.toLocaleString('en-US')
+  if (more > 0) lines.push(`…and ${count(more)} more (${count(size.panes)} panes in ${count(size.tabs)} tabs).`)
+  return lines.join('\n')
 }

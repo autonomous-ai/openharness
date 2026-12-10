@@ -52,7 +52,7 @@ import { primaryRuntime, sessionForPaneId, terminalRouteKey } from '../lib/termi
 import { accountTabsOf, type DirectoryTab, inAccount, keysTab, MessageDirectory, type Member } from './directory.js'
 import { PaneInbox } from './inbox.js'
 import { Mailbox, type MailboxAgent } from './mailbox.js'
-import { CHUNK_BYTES, chunkCount, type DeliveryStatus, type FileHeader, fileLine, type FromTab, LIMITS, LONG_TEXT, longAdvice, type Message, MessageError, messageId, NOT_FROM_ASKER, note, parseFileHeader, parseMessage, type Recipient, rendered, shown, type TabNote, type Teammate } from './model.js'
+import { accountList, CHUNK_BYTES, chunkCount, type DeliveryStatus, type FileHeader, fileLine, type FromTab, LIMITS, LONG_TEXT, longAdvice, type Message, MessageError, messageId, moreLine, NOT_FROM_ASKER, note, parseFileHeader, parseMessage, type Recipient, rendered, shown, tabLabel, type TabNote, type Teammate } from './model.js'
 import { type LogTab, logTabsFor } from './logTabs.js'
 import { FileSpool } from './fileSpool.js'
 import { type FileFrom, type FileMessage, type FileProgress, ReceivedFiles, receivedRoot } from './fileReceive.js'
@@ -203,6 +203,11 @@ export const SHARES_COALESCE_MS = 250
 const PANE = new RegExp(`^(?:${PTY_HOST_INSTANCE_SOURCE}:)?%\\d{1,9}$`)
 /** The most messages `harness send` alone gives an agent at once, unread ones first. */
 const UNREAD_MAX = 20
+/** What `harness send` says to a harness that reaches no other: alone, and NO_TEAMMATES's first sentence. */
+const NOBODY_TEXT = 'No other harness is in a tab you reach.'
+/** The signature of the note of a harness alone in its tabs (the plan's call 13), which is its count line alone: fixed,
+ *  as the count is left out of every note's signature, so it is given once, and again only with a tabmate. */
+const ALONE_SIGNATURE = createHash('sha256').update('[Harness] more in other tabs').digest('hex').slice(0, 12)
 const key = (m: Member): string => `${m.machineId}/${m.agentId}`
 /** The start of an id, as a name or a suffix shows it. A shared tab's roster is another account's word, and its ids may
  *  hold any character: `\x1b[2J\x1b[H` fits in eight and would clear the terminal it is shown in (review of B1). */
@@ -737,21 +742,56 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     for (const machineId of scopes.keys()) if (!machines.has(machineId)) scopes.delete(machineId)
   }
 
-  /** The note a local agent should have read, or null when it shares no tab with a teammate, or Agent Messages are
-   *  off here. */
+  /** The note a local agent should have read, or null when it reaches no other harness, or Agent Messages are off here.
+   *  Alone in its tabs, with others in the account, it is the count line alone (the leader, 2026-12-10). */
   function rosterOf(agentId: string, names?: ReadonlyMap<string, string>): { text: string; signature: string } | null {
     const me = { machineId: self(), agentId }
     const peers = directory.peers(me)
-    if (!peers.length) return null
-    const mates = distinct(me, peers, names ?? namesOf([me]))
+    const more = elsewhere(me, peers).length
+    if (!peers.length) return more ? { text: `[Harness] ${moreLine(more)}`, signature: ALONE_SIGNATURE } : null
     const tabs = directory.tabsOf(me)
+    // Each tabmate under the first of this harness's tabs it is in: one pass over the tabs, not one a tabmate.
+    const first = new Map<string, number>()
+    tabs.forEach((tab, i) => { for (const p of tab.panes) if (!first.has(key(p))) first.set(key(p), i) })
+    const mates = distinct(me, peers, names ?? namesOf([me])).map((m) => ({ ...m, tab: first.get(key(m.member)) ?? 0 }))
     const about = tabNote(me, tabs, mates)
-    const text = note(tabs, mates, about)
+    const text = note(tabs, mates, about, more)
     // The signature, which decides whether the agent is given the note again, leaves the branches out: an agent switches
     // branches many times in a task, and each switch would otherwise put the whole note in every teammate's context
-    // again. `harness send` alone prints the branches as they are now.
-    const signed = about.sharedTabId ? note(tabs, mates.map(({ branch: _branch, ...mate }) => mate), about) : text
+    // again. `harness send` alone prints the branches as they are now. It leaves the count out too (the spec's section
+    // 8): a harness put in any tab of the account would otherwise give every harness of it its note again.
+    const signed = note(tabs, about.sharedTabId ? mates.map(({ branch: _branch, ...mate }) => mate) : mates, about)
     return { text, signature: createHash('sha256').update(signed).digest('hex').slice(0, 12) }
+  }
+
+  /** The account's harnesses that share no tab with `me` (the spec's section 8); none for a harness not in the account,
+   *  which reaches nobody outside its tabs (the plan's call 14). */
+  function elsewhere(me: Member, peers: readonly Member[]): Member[] {
+    const scope = directory.account()
+    if (!inAccount(scope, me)) return []
+    const near = new Set([key(me), ...peers.map(key)])
+    return scope.members.filter((m) => !near.has(key(m)))
+  }
+
+  /**
+   * `harness send` alone's list (the spec's section 8): every harness `me` reaches, by tab, its own tabs first and then
+   * the account's others, each harness once, under the first tab it is in. A tab `me` is not in lists only the account's
+   * own harnesses (`scope.tabs` holds no other: the plan's call 11). Given only with the note's count line, which says
+   * the list has them: without it every harness `me` reaches is in its note already.
+   */
+  function listOf(me: Member, reach: readonly Member[], names: ReadonlyMap<string, string>): string | null {
+    if (!elsewhere(me, directory.peers(me)).length) return null
+    const own = directory.tabsOf(me)
+    const reached = new Set(reach.map(key))
+    const listed = new Set([key(me)])
+    const groups = [...own.map((tab) => ({ tab, mine: true })),
+      ...directory.account().tabs.filter((tab) => !own.some((t) => t.id === tab.id)).map((tab) => ({ tab, mine: false }))].flatMap(({ tab, mine }) => {
+      const members = tab.panes.filter((p) => reached.has(key(p)) && !listed.has(key(p)))
+      for (const p of members) listed.add(key(p))
+      return members.length ? [{ tab: tabLabel(tab), mine, names: members.map((p) => names.get(key(p))!) }] : []
+    })
+    const tabs = directory.current()?.tabs ?? []
+    return accountList(groups, { panes: tabs.reduce((n, t) => n + t.panes.length, 0), tabs: tabs.length })
   }
 
   /**
@@ -1130,7 +1170,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     const mates = distinct(me, peers, called)
     const names = recipientNames(payload)
     // Alone in the account's tabs, or in none: a name it gives can be no one's, and the person is the one who can change that.
-    if (!peers.length) throw new MessageError('NO_TEAMMATES', 'No other harness is in a tab you reach. The person puts harnesses in tabs for them to message each other.')
+    if (!peers.length) throw new MessageError('NO_TEAMMATES', `${NOBODY_TEXT} The person puts harnesses in tabs for them to message each other.`)
     if (!names.length) throw new MessageError('USAGE', 'Name who to message: harness send <name> "text"')
     if (text !== undefined) {
       if (!text.trim()) throw new MessageError('USAGE', 'Write the message: harness send <name> "text"')
@@ -1198,9 +1238,12 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     // was compacted asks this to learn again what it was told: seen on a real team, one rebuilt it from its team
     // history in five commands.
     if (!names.length && !text) {
-      const { session, me } = await caller(payload)
+      const { session, me, peers } = await caller(payload)
       await branchesFor(me)
-      const roster = rosterOf(session.agentId)?.text ?? 'No teammates in this tab yet.'
+      // One map of names for the note and the list, made once the computers they are on were asked.
+      const names = namesOf([me, ...peers])
+      const list = listOf(me, peers, names)
+      const roster = `${rosterOf(session.agentId, names)?.text ?? NOBODY_TEXT}${list ? `\n\n${list}` : ''}`
       const section = await tasksSection(me)
       return { roster, recent: recentFor(me), ...(section ? { tasks: section } : {}) }
     }
