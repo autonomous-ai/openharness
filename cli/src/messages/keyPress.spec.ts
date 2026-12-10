@@ -217,7 +217,7 @@ describe('createKeyPress', () => {
     expect(led.deps.door).not.toHaveBeenCalled()
 
     const fromBob = setup({ directory: directoryOf({ ...shared, leader: { machineId: 'mB', agentId: 'bob' } }, web) })
-    expect(await fromBob.press(request({ from: { ...bob, name: 'bob', engine: 'claude', machine: 'bob-mac' } }))).toEqual({ error: 'NOT_YOURS' })
+    expect(await fromBob.press(request({ from: { ...bob, name: 'bob', engine: 'claude', machine: 'bob-mac' } }))).toEqual({ error: 'NOT_LEADER' })
     expect(fromBob.deps.door).not.toHaveBeenCalled()
     expect(fromBob.records).toEqual([])
 
@@ -227,10 +227,11 @@ describe('createKeyPress', () => {
     expect(listed.deps.door).not.toHaveBeenCalled()
   })
 
-  it('refuses a leader on a machine not this account\'s, and a target on another machine', async () => {
+  it('refuses a leader on a machine not this account\'s as no leader, and a target on another machine', async () => {
+    // The relay's record names mX, as the request does: only the account's own tabs, on its own machines, make a leader.
     const stranger = { machineId: 'mX', agentId: 'lead' }
     const { press, deps, records } = setup({ directory: directoryOf({ ...app, panes: [stranger, other], leader: stranger }, web) })
-    expect(await press(request({ from: { ...fromLead, machineId: 'mX' } }))).toEqual({ error: 'NOT_YOURS' })
+    expect(await press(request({ from: { ...fromLead, machineId: 'mX' } }))).toEqual({ error: 'NOT_LEADER' })
     expect(await press(request({ id: 'm0abc124', to: { ...other, name: 'other' } }))).toEqual({ error: 'NOT_YOURS' })
     expect(deps.door).not.toHaveBeenCalled()
     expect(records).toEqual([])
