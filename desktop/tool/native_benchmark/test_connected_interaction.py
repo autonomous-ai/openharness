@@ -1,0 +1,258 @@
+"""The 9-pane typing and scrolling scenario: its options, its checks and what its result may hold."""
+import contextlib
+import io
+import json
+import os
+from pathlib import Path
+import pwd
+import shlex
+import socket
+import tempfile
+import threading
+import unittest
+from unittest.mock import patch
+import uuid
+
+import claude_session
+import connected_interaction
+from connected_interaction import (app_cpu_percent, check_drew, check_measure_lines, check_quiet, check_scrolled,
+                                   claude_command, content_free, display_summary, measure_lines,
+                                   parse_interaction_args, variant_name)
+import connected_run
+from interaction_results import parse_terminal_lines
+
+HERE = Path(__file__).resolve().parent
+GOLDEN = HERE / 'fixtures' / 'terminal_measure_lines.txt'
+STAMP = '[2026-12-10 10:00:00.000] '
+REQUIRED = ['--app', '/a', '--root', '/r', '--node', '/n', '--tmux', '/t', '--sampler', '/s', '--label', 'x']
+CLAUDE = ['--claude', '/opt/claude/bin/claude']
+
+
+def golden_lines():
+    return [f'{STAMP}DEBUG terminal {line}\n' for line in GOLDEN.read_text().splitlines()]
+
+
+def parse_quietly(argv):
+    with contextlib.redirect_stderr(io.StringIO()):
+        return parse_interaction_args(argv)
+
+
+class OptionsTest(unittest.TestCase):
+    def test_defaults_are_the_spec_tab(self):
+        args = parse_interaction_args(REQUIRED + CLAUDE)
+        self.assertEqual((args.terminals, args.per_tab, args.printing), (9, 9, 4))
+        self.assertEqual((args.pane1, args.session_lines, args.drive), ('claude', 15000, 'native'))
+        self.assertEqual((args.keys, args.rate, args.warmups), (300, 30, 20))
+        self.assertEqual((args.flings, args.wheel_runs), (10, 10))
+        self.assertFalse(args.baseline_without_measure)
+        self.assertEqual(variant_name(args), 'claude-9panes-4printing-15000lines-native')
+
+    def test_the_measure_off_run_is_its_own_variant(self):
+        args = parse_interaction_args(REQUIRED + ['--pane1', 'replay', '--baseline-without-measure'])
+        self.assertEqual(variant_name(args), 'replay-9panes-4printing-15000lines-native-measure-off')
+
+    def test_the_tab_is_one_visible_tab_with_room_for_its_printing_panes(self):
+        one = parse_interaction_args(REQUIRED + CLAUDE + ['--terminals', '1', '--per-tab', '1', '--printing', '0'])
+        self.assertEqual(variant_name(one), 'claude-1panes-0printing-15000lines-native')
+        for wrong in (['--terminals', '9', '--per-tab', '4'],  # panes outside the visible tab
+                      ['--terminals', '1', '--per-tab', '1'],  # 4 printing panes beside pane 1 in a 1-pane tab
+                      ['--printing', '9']):
+            with self.subTest(wrong=wrong), self.assertRaises(SystemExit):
+                parse_quietly(REQUIRED + CLAUDE + wrong)
+
+    def test_real_claude_code_needs_its_absolute_path(self):
+        for wrong in ([], ['--claude', 'claude']):
+            with self.subTest(wrong=wrong), self.assertRaises(SystemExit):
+                parse_quietly(REQUIRED + wrong)
+        self.assertIsNone(parse_interaction_args(REQUIRED + ['--pane1', 'replay']).claude)
+
+    def test_connected_run_hands_the_interaction_scenario_its_arguments(self):
+        with patch.object(connected_interaction, 'run_interaction') as interaction, \
+                patch.object(connected_run, 'run') as resources:
+            connected_run.main(['--scenario', 'interaction'] + REQUIRED + CLAUDE)
+            connected_run.main(REQUIRED)
+        self.assertEqual(interaction.call_args.args[0].per_tab, 9)
+        self.assertEqual(resources.call_args.args[0].per_tab, 4)
+
+
+class ChecksTest(unittest.TestCase):
+    def test_a_pane_that_prints_before_typing_fails_the_run(self):
+        check_quiet([])
+        with self.assertRaisesRegex(RuntimeError, 'pane 1 printed in the 2 s before typing'):
+            check_quiet([[1765360800000000, 812]])
+
+    def test_a_drive_that_drew_no_frames_fails_the_run(self):
+        # A locked or sleeping console: the drive ran and the framework drew nothing.
+        def status(drawn):
+            return {'framework': {'drawnFrames': drawn}}
+        check_drew(status(40), status(41), 'typing')
+        with self.assertRaisesRegex(RuntimeError, 'typing drew no frames'):
+            check_drew(status(40), status(40), 'typing')
+
+    def test_missing_measure_lines_fail_unless_baseline_without_measure(self):
+        both = parse_terminal_lines(golden_lines())
+        check_measure_lines(both, baseline_without_measure=False)
+        check_measure_lines(parse_terminal_lines([]), baseline_without_measure=True)
+        with self.assertRaisesRegex(RuntimeError, 'the measure wrote no typing line'):
+            check_measure_lines(parse_terminal_lines([]), baseline_without_measure=False)
+        with self.assertRaisesRegex(RuntimeError, 'the measure wrote no scroll line'):
+            check_measure_lines({'typing': both['typing'], 'scroll': []}, baseline_without_measure=False)
+        # A typing line for a window with no echoed key is no line of the drive.
+        with self.assertRaisesRegex(RuntimeError, 'the measure wrote no typing line'):
+            check_measure_lines({'typing': [{'keys': 0, 'unmatched': 3}], 'scroll': both['scroll']},
+                                baseline_without_measure=False)
+        with self.assertRaisesRegex(RuntimeError, 'measure lines in a run built without the measure'):
+            check_measure_lines(both, baseline_without_measure=True)
+
+    def test_measure_lines_are_read_from_every_app_log_in_order(self):
+        folder = Path(tempfile.mkdtemp(prefix='harness-connected-logs-', dir='/private/tmp'))
+        self.addCleanup(lambda: [path.unlink() for path in folder.iterdir()] and folder.rmdir())
+        lines = golden_lines()
+        (folder / 'app-20261211.log').write_text(lines[1])
+        (folder / 'app-20261210.log').write_text(lines[0])
+        (folder / 'cli-20261210.log').write_text(f'{STAMP}DEBUG terminal typing keys=9 unmatched=0\n')
+        self.assertEqual(measure_lines(folder), [line.rstrip('\n') for line in lines])
+        self.assertEqual(measure_lines(folder / 'not-yet'), [])
+
+    def test_a_scroll_that_reached_neither_scrollback_nor_claude_code_fails(self):
+        check_scrolled({'offsetMoved': True}, 0, 'trackpad up 1')
+        check_scrolled({'offsetMoved': False}, 5120, 'wheel up 1')  # Claude Code answered with a redraw
+        with self.assertRaisesRegex(RuntimeError, 'trackpad down 3 reached neither'):
+            check_scrolled({'offsetMoved': False}, 0, 'trackpad down 3')
+
+    def test_app_cpu_comes_from_the_app_process_alone(self):
+        def row(pid, user, system):
+            return {'pid': pid, 'userTicks': user, 'systemTicks': system,
+                    'childUserTicks': 7, 'childSystemTicks': 7}
+        usage = {'cpuClock': {'timebaseNumer': 125, 'timebaseDenom': 3},
+                 'samples': [{'elapsedSeconds': 1.0, 'processes': [row(10, 0, 0), row(11, 0, 0)]},
+                             {'elapsedSeconds': 3.0, 'processes': [row(10, 24_000_000, 24_000_000),
+                                                                    row(11, 48_000_000, 0)]}]}
+        # 48,000,000 ticks x 125/3 ns = 2 s of CPU in 2 s.
+        self.assertEqual(app_cpu_percent(usage, 10), 100.0)
+
+    def test_displays_keep_only_what_places_the_window(self):
+        report = {'SPDisplaysDataType': [{'_name': 'Apple M2 Max', 'spdisplays_ndrvs': [
+            {'_name': 'Color LCD', '_spdisplays_resolution': '1728 x 1117 @ 120.00Hz',
+             'spdisplays_main': 'spdisplays_yes', 'spdisplays_connection_type': 'spdisplays_internal',
+             '_spdisplays_display-serial-number': 'abc123'},
+            {'_name': 'LG HDR 4K', '_spdisplays_pixels': '3840 x 2160', '_spdisplays_resolution': '1920 x 1080 @ 60.00Hz',
+             '_spdisplays_display-serial-number': 'def456', 'spdisplays_display_id': '42'},
+        ]}]}
+        self.assertEqual(display_summary(report), [
+            {'name': 'Color LCD', 'main': True, 'builtIn': True, 'resolution': '1728 x 1117 @ 120.00Hz'},
+            {'name': 'LG HDR 4K', 'main': False, 'builtIn': False, 'resolution': '1920 x 1080 @ 60.00Hz',
+             'pixels': '3840 x 2160'},
+        ])
+
+
+class PrivacyTest(unittest.TestCase):
+    def test_the_result_holds_no_terminal_text(self):
+        root = '/private/tmp/harness-connected-privacy-1'
+        home = pwd.getpwuid(os.getuid()).pw_dir
+        result = {
+            'root': root, 'label': 'base-1', 'success': False,
+            'error': "RuntimeError('pane 1 not ready; tail: SEED END 5138')",
+            'helperStdout': f'{{"ready": true, "root": "{root}"}}',
+            'buildIdentity': {'source': f'{home}/harnesses/openharness/desktop'},
+            'final': {'panes': [{'agentId': 'a', 'status': 'controlling', 'rows': 40, 'tail': '$ ls\nsecret'}]},
+            'keyToRaster': {'values': [9000, 12000], 'unmatched': 0},
+        }
+        clean = content_free(result)
+        text = json.dumps(clean)
+        for private in ('"tail"', root, 'SEED', home, 'secret'):
+            self.assertNotIn(private, text)
+        self.assertEqual(clean['keyToRaster'], result['keyToRaster'])
+        self.assertEqual(clean['final']['panes'], [{'agentId': 'a', 'status': 'controlling', 'rows': 40}])
+        self.assertEqual(clean['buildIdentity']['source'], '~/harnesses/openharness/desktop')
+        self.assertIn('pane 1 not ready', clean['error'])
+
+    def test_pane1_command_quotes_the_claude_path_and_env(self):
+        root = Path('/private/tmp/harness-connected-quote-1')
+        claude = Path("/private/tmp/odd folder/it's/claude")
+        command = claude_command(root, claude, 'session-id-1')
+        self.assertTrue(command.endswith('\r'))
+        words = shlex.split(command)
+        self.assertEqual(words[:2], ['cd', str(root / 'workspace')])
+        launch = words[words.index('env'):]
+        self.assertEqual(launch[1], '-i')
+        self.assertEqual(launch[-3:], [str(claude), '--resume', 'session-id-1'])
+        env = dict(word.split('=', 1) for word in launch[2:-3])
+        expected = claude_session.claude_env(root)
+        self.assertEqual({key: env[key] for key in expected}, expected)
+        # Claude Code runs under tmux in Harness, and knows it: the pane's own tmux, not the person's.
+        self.assertEqual((env['TMUX'], env['TMUX_PANE']), ('$TMUX', '$TMUX_PANE'))
+        self.assertEqual(set(env) - set(expected), {'TMUX', 'TMUX_PANE'})
+        self.assertNotIn(pwd.getpwuid(os.getuid()).pw_dir + '/', command)
+        # The pane's output is counted in the run, through its own tmux server.
+        pipe = words[words.index('pipe-pane'):words.index('env')]
+        self.assertEqual(shlex.split(pipe[-2]), ['exec', 'cat', '>>', str(root / 'pane1-output.bin')])
+
+
+class PreflightTest(unittest.TestCase):
+    def args(self, drive):
+        root = Path('/private/tmp') / ('harness-connected-locked-' + uuid.uuid4().hex)
+        return parse_interaction_args([
+            '--app', '/private/tmp/harness-native-benchmark-not-built/Fixture.app', '--root', str(root),
+            '--node', '/usr/bin/false', '--tmux', '/usr/bin/false', '--sampler', str(HERE / 'connected_run.py'),
+            '--label', 'locked', '--pane1', 'replay', '--drive', drive])
+
+    def test_native_drive_refuses_a_locked_console_and_flutter_drive_records_it(self):
+        native = self.args('native')
+        with patch.object(connected_run, 'validate_benchmark_bundle'), \
+                patch.object(connected_run, 'console_session_state', return_value={'screenLocked': True}), \
+                patch.object(connected_run.subprocess, 'Popen') as spawn:
+            with self.assertRaisesRegex(RuntimeError, 'Unlock the desktop'):
+                connected_interaction.run_interaction(native)
+            spawn.assert_not_called()
+        self.assertFalse(native.root.exists())
+        receipt = json.loads(native.root.with_name(native.root.name + '.preflight.json').read_text())
+        self.assertFalse(receipt['success'])
+        self.assertTrue(receipt['consoleSession']['screenLocked'])
+
+        flutter = self.args('flutter')
+        with patch.object(connected_run, 'validate_benchmark_bundle'), \
+                patch.object(connected_run, 'console_session_state', return_value={'screenLocked': True}), \
+                patch.object(connected_run.subprocess, 'Popen', side_effect=RuntimeError('stack held by the test')):
+            with self.assertRaisesRegex(RuntimeError, 'stack held by the test'):
+                connected_interaction.run_interaction(flutter)
+            result = {}
+            with self.assertRaisesRegex(RuntimeError, 'stack held by the test'):
+                with connected_run.owned_fixture(flutter, result, HERE, locked_error=None):
+                    pass
+        self.assertTrue(result['consoleSession']['screenLocked'])
+        self.assertFalse(flutter.root.with_name(flutter.root.name + '.preflight.json').exists())
+
+
+class RpcTest(unittest.TestCase):
+    def test_a_drive_waits_as_long_as_its_rpc_timeout(self):
+        # A drive replies only when it is done: a 300-key drive takes 10 s, past the 5 s status timeout.
+        path = Path(tempfile.mkdtemp(prefix='harness-rpc-', dir='/private/tmp')) / 'control.sock'
+        self.addCleanup(lambda: (path.unlink(missing_ok=True), path.parent.rmdir()))
+        done = threading.Event()
+        server = socket.socket(socket.AF_UNIX)
+        server.bind(str(path))
+        server.listen(2)
+        self.addCleanup(server.close)
+
+        def serve():
+            for _ in range(2):
+                connection, _ = server.accept()
+                with connection:
+                    connection.recv(4096)
+                    done.wait(10)
+                    try:
+                        connection.sendall(b'{"success": true, "postedWallUs": [1]}\n')
+                    except OSError:
+                        pass  # The first client gave up.
+        thread = threading.Thread(target=serve, daemon=True)
+        thread.start()
+        with self.assertRaises(TimeoutError):
+            connected_run.rpc(path, {'operation': 'type'}, timeout=0.2)
+        done.set()
+        self.assertEqual(connected_run.rpc(path, {'operation': 'type'}, timeout=5)['postedWallUs'], [1])
+        thread.join(5)
+
+
+if __name__ == '__main__':
+    unittest.main()

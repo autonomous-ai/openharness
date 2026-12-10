@@ -7,6 +7,7 @@ Failed and successful run receipts are retained in /private/tmp.
 import http.client
 import json
 import os
+import pwd
 from pathlib import Path
 import shutil
 import socket
@@ -195,6 +196,39 @@ class ConnectedStackTests(unittest.TestCase):
                             or entry in ('/usr/bin', '/bin', '/usr/sbin', '/sbin'), path)
         self.assertNotIn('/usr/local/bin', path)
         self.assertNotIn('/opt/homebrew/bin', path)
+        child.stdin.close()
+        self.assert_stopped(child, had_daemon=True)
+
+    def test_typing_trace_reaches_the_daemon_env_only_when_asked(self):
+        plain = self.start()
+        stack = json.loads(self.wait_for('stack.json', plain).read_text())
+        self.assertNotIn('TYPING_TRACE', json.loads((self.root / 'environment.json').read_text()))
+        self.assertFalse(stack['typingTrace'])
+        plain.stdin.close()
+        self.assert_stopped(plain, had_daemon=True)
+        self.root = self.root.with_name(self.root.name[:-8] + 'traced00')
+        self.command[2] = '--root=' + str(self.root)
+        self.command.append('--typing-trace=1')
+        traced = self.start()
+        stack = json.loads(self.wait_for('stack.json', traced).read_text())
+        self.assertEqual(json.loads((self.root / 'environment.json').read_text())['TYPING_TRACE'], 'true')
+        self.assertTrue(stack['typingTrace'])
+        traced.stdin.close()
+        self.assert_stopped(traced, had_daemon=True)
+
+    def test_the_policy_keeps_claude_code_off_the_persons_own_claude_and_keychain(self):
+        # A pane runs Claude Code under this policy, and a sandbox cannot be nested inside it, so the
+        # stack's own carries claude_pty.py's rules. Checked without reading the person's ~/.claude.
+        child = self.start()
+        self.wait_for('stack.json', child)
+        policy = (self.root / 'isolation.sb').read_text()
+        home = pwd.getpwuid(os.getuid()).pw_dir
+        self.assertIn(f'(deny file-read* file-write* (subpath {json.dumps(home + "/.claude")}) '
+                      f'(literal {json.dumps(home + "/.claude.json")}))', policy)
+        refused = subprocess.run(['/usr/bin/sandbox-exec', '-f', str(self.root / 'isolation.sb'),
+                                  '/usr/bin/security', 'help'], capture_output=True, text=True, timeout=10)
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn('Operation not permitted', refused.stderr)
         child.stdin.close()
         self.assert_stopped(child, had_daemon=True)
 
