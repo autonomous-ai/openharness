@@ -767,8 +767,9 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     // The signature, which decides whether the agent is given the note again, leaves the branches out: an agent switches
     // branches many times in a task, and each switch would otherwise put the whole note in every teammate's context
     // again. `harness send` alone prints the branches as they are now. It leaves the count out too (the spec's section
-    // 8): a harness put in any tab of the account would otherwise give every harness of it its note again.
-    const signed = note(tabs, about.sharedTabId ? mates.map(({ branch: _branch, ...mate }) => mate) : mates, about)
+    // 8): a harness put in any tab of the account would otherwise give every harness of it its note again. Whether there
+    // is a count line is in it, signed as one: the first harness in another tab is news, the next ones are not.
+    const signed = note(tabs, about.sharedTabId ? mates.map(({ branch: _branch, ...mate }) => mate) : mates, about, Math.min(more, 1))
     return { text, signature: createHash('sha256').update(signed).digest('hex').slice(0, 12) }
   }
 
