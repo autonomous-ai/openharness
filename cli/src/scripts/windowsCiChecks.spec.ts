@@ -203,7 +203,7 @@ exit 0
         expect(ok.out).toContain("ok   the engine allow rules name only files that exist: 3 path(s) in Codex's harness.rules, 3 in Claude Code's settings.json")
         expect(ok.status).toBe(0)
 
-        // The bundle where install.ps1 never writes it (today's {cli} on Windows).
+        // The bundle where install.ps1 never writes it.
         const stale = `${home}\\.harness\\cli\\cli.js`
         const noCli = runBlock(home, { '.codex/rules/harness.rules': rules(harness, node, stale) })
         expect(noCli.out).toContain(`FAIL an engine allow rule names a path that is not a file: {cli} ${stale} in Codex's harness.rules`)
