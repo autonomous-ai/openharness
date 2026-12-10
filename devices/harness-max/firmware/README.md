@@ -2,10 +2,10 @@
 
 M1, the hello and the Overview, for a Waveshare ESP32-P4-NANO-WIFI6-DB with the 8.8-DSI-TOUCH-A panel (480 x 1920,
 used landscape as a 1920 x 480 glass). It speaks the Pro's cable over the P4's USB-Serial-JTAG: the hello says
-`board:"max"` and offers updates (see "Release over the cable"). The bar shows the
-computer's agents for the shown app, three to a page, with their pets and states; a tap opens the agent on the
-computer and a sideways swipe moves a page. With no session it shows Not connected; with a session and no agents, No
-agents yet. The Wi-Fi coprocessor stays in reset.
+`board:"max"` and offers updates (see "Release over the cable"). The bar shows the computer's agents for the shown
+app, three to a page, with their pets and states; a tap opens the agent on the computer and a sideways swipe moves a
+page. With no session it shows Not connected; with a session and no agents, No agents yet. The Wi-Fi coprocessor stays
+in reset.
 
 M2 adds the agent page and Talk. A tap on a cell opens the agent on the computer, as in M1, and shows its page: Back,
 the state rail, the pet, the name, the state word or chip, the activity and the last three steps (working), or the
@@ -142,11 +142,9 @@ text while no daemon listens, framed during a session. The image must fit `ota_0
 ## Release over the cable
 
 The PM releases, uploads and flashes, each time on Diego's go. Needs ESP-IDF 5.5.4 at `~/esp/esp-idf-5.5.4` and an
-authenticated `gcloud`. From the repository root:
-
-The hello already offers updates (`CABLE_HELLO_OTA=1` in `main/CMakeLists.txt`). The script holds to it: `--dry-run`
-and the upload refuse while `main/CMakeLists.txt` does not define `CABLE_HELLO_OTA=1`, as an image published to Maxes
-whose hello carries no `ota` is never offered and needs a USB reflash.
+authenticated `gcloud`. The hello offers updates (`CABLE_HELLO_OTA=1` in `main/CMakeLists.txt`), and the script holds
+to it: `--dry-run` and the upload refuse while that file does not define `CABLE_HELLO_OTA=1`, as a Max running an image
+whose hello carries no `ota` is never offered a later one and needs a USB reflash. From the repository root:
 
 1. Preview: `make upload-max ARGS=--dry-run`. It reads the `harness-max` key of the shared manifest
    (`harness/esp32/ota/metadata.json`), picks its patch + 1 (`0.1.0` the first time, when the key is absent), builds
@@ -340,7 +338,7 @@ Not run yet. Each item: not measured yet.
 - Build: size and % of `ota_0`.
 - Boot before any daemon: M0's lines, then `max: backlight 220` or the stored level; no `Guru Meditation`, `abort()`
   or second `rst:` over the whole bench. Harness tile and Not connected, centred.
-- Hello, from the daemon log: `board max` with no `ota`, and `not offering firmware` once.
+- Hello, from the daemon log: `board max`, and no `not offering firmware` line (the hello says `ota: "v1"`).
 - `alive` during a session: `session=1 seq_gaps=0 ... ring_drop=0`.
 - 10 minutes with an agent working: `seq_gaps` and `ring_drop` stay 0; first and last `isr_rx` and `discarded`; any
   `resync` with its time; the `alive` heap and PSRAM lows.
