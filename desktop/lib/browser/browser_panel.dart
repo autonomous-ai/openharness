@@ -278,6 +278,12 @@ class _BrowserPanelState extends State<BrowserPanel> {
   Agent? get _agent =>
       _machine?.agents.where((a) => a.id == widget.agentId).firstOrNull;
 
+  /// The agent as the app shows it: an automatic name (`harness-3`) gives way to its title; with none, `Agent`.
+  String get _agentName => switch (_agent?.displayName) {
+    final name? when name != kUntitledPane => name,
+    _ => 'Agent',
+  };
+
   AgentBrowser? get _browser => _agent?.browser;
 
   bool get _online {
@@ -498,8 +504,7 @@ class _BrowserPanelState extends State<BrowserPanel> {
       setState(
         () => _refused = switch (error) {
           StateError(:final message) => message,
-          WsRequestFailure(code: 'NOT_RUNNING') =>
-            '${_agent?.name ?? 'Agent'} isn\'t running',
+          WsRequestFailure(code: 'NOT_RUNNING') => '$_agentName isn\'t running',
           WsRequestFailure(code: 'SERVICE_UNAVAILABLE') =>
             'Browser didn\'t answer. Try again.',
           WsRequestFailure(code: 'NOT_ALLOWED') =>

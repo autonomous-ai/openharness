@@ -403,8 +403,9 @@ is never in the saved layout or the desk.
   can't show the browser`. A request the computer did not take adds one 12
   grey line under what the panel shows: `Update Harness on Mac Studio first`
   from an older Harness, `Browser doesn't run on Windows yet`, `Only its owner
-  can open this browser`, `Faye isn't running` (the agent's name), `Browser
-  didn't answer. Try again.`, `Browser isn't available for this agent`, any
+  can open this browser`, `Faye isn't running` (the agent's name as its pane
+  shows it, `Agent` with none), `Browser didn't answer. Try again.`, `Browser
+  isn't available for this agent`, any
   other `Browser isn't available on Mac Studio right now`; it goes at the
   next request or when the browser comes on. The gallery draws
   the button plain, open and running, and the tile off, starting, refused
