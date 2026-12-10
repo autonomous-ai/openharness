@@ -51,7 +51,7 @@ function setup(over: Partial<KeyPressDeps> & { directory?: Directory | null } = 
     lastRead: () => 1_000,
     ownMachine: (machineId) => ['m1', 'm2', 'm3'].includes(machineId),
     live: (agentId) => (['builder', 'pm', 'guest'].includes(agentId) ? { engine: 'claude' } : null),
-    guest: () => false,
+    outside: () => false,
     learn: async () => {},
     door: vi.fn(async (): Promise<Record<string, unknown>> => ({ ok: true })),
     taken: () => false,
@@ -190,12 +190,12 @@ describe('createKeyPress', () => {
     // lead@m2's computer has not said yet: until it answers, lead could be a guest's.
     let said = false
     const learn = vi.fn(async (_member: Member) => { said = true })
-    const { press, deps } = setup({ learn, guest: (member) => member.machineId !== 'm1' && !said })
+    const { press, deps } = setup({ learn, outside: (member) => member.machineId !== 'm1' && !said })
     expect(await press(request())).toEqual({ state: 'sent' })
     expect(learn.mock.calls).toEqual([[{ machineId: 'm2', agentId: 'lead' }]])
     expect(deps.door).toHaveBeenCalledTimes(1)
     // Its computer never answers: lead leads nothing here.
-    const quiet = setup({ learn: async () => {}, guest: (member) => member.machineId !== 'm1' })
+    const quiet = setup({ learn: async () => {}, outside: (member) => member.machineId !== 'm1' })
     expect(await quiet.press(request())).toEqual({ error: 'NOT_LEADER' })
     expect(quiet.deps.door).not.toHaveBeenCalled()
   })
@@ -205,7 +205,7 @@ describe('createKeyPress', () => {
     const listed = directoryOf(app, web, { ...s2, panes: [...s2.panes, { ...lead, accountId: 'u-me' }] })
     expect(await setup({ directory: listed }).press(request())).toEqual({ state: 'sent' })
     // m2's answer to who marked it.
-    const marked = setup({ directory: listed, guest: (member) => member.machineId === 'm2' && member.agentId === 'lead' })
+    const marked = setup({ directory: listed, outside: (member) => member.machineId === 'm2' && member.agentId === 'lead' })
     expect(await marked.press(request())).toEqual({ error: 'NOT_LEADER' })
     // Its pane is also in the desk tab the Desktop shows another account's tab in: no roster or mark needed.
     const desk = setup({ directory: directoryOf(app, web, { id: 'member', name: 'carol', named: true, panes: [lead], theirs: 'c'.repeat(24) }) })

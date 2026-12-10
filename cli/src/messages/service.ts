@@ -305,6 +305,10 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   /** The account's other machines' harnesses each started for a guest, by `${machineId}/${agentId}`, as that machine's
    *  last answer to `who` said (`whoAre`): the guest's, never the account's here either (directory.ts `account`). */
   const guestsThere = new Set<string>()
+  /** The account's other machines' harnesses each working in another account's tab, by `${machineId}/${agentId}`, as that
+   *  machine's last answer to `who` marked them (`whoAre`): only it knows what it asked for, and a roster held here is
+   *  the other account's word (directory.ts `inTheirTabs`). Not the account's here either. */
+  const theirTabsThere = new Set<string>()
   /** When each sender sent, for the rate limit. */
   const sent = new Map<string, number[]>()
   /** The shared tabs' limits (the spec's "Limits"): what this computer sent into each tab, and what it took from each
@@ -416,7 +420,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       : desk),
     known: () => accountKnown(),
     self,
-    guests: () => new Set([...live().flatMap((s) => (s.guest ? [key({ machineId: self(), agentId: s.agentId })] : [])), ...guestsThere]),
+    outside: () => new Set([...live().flatMap((s) => (s.guest ? [key({ machineId: self(), agentId: s.agentId })] : [])), ...guestsThere, ...theirTabsThere]),
     now,
   })
 
@@ -715,9 +719,9 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
    * harness of it in another tab would go unnamed. A caller that waits for names joins an ask of this account's machine
    * still under way. The notes are looked at again only when a name or a guest mark changed: looked at on every answer,
    * a teammate no machine can name asked again at once, without end. Over this account's relay, the answer also says
-   * whether that machine judges by the account's rules (`scopes`), and which of its harnesses it started for a guest
-   * (`guestsThere`). True when it asked a machine or joined an ask: a name may have changed, and a request that waited
-   * reads its names again.
+   * whether that machine judges by the account's rules (`scopes`), which of its harnesses it started for a guest
+   * (`guestsThere`), and which work in another account's tab (`theirTabsThere`). True when it asked a machine or joined an
+   * ask: a name may have changed, and a request that waited reads its names again.
    */
   async function learnNames(members: Member[], wait: boolean): Promise<boolean> {
     const byMachine = new Map<string, { agentIds: string[]; tab: string | null }>()
@@ -752,13 +756,15 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
         if (!tab) {
           scopes.set(machineId, answer.accountScope === true ? 'account' : 'old')
           // A change of who the account reaches. An older machine marks none, and judges its own by its own rules.
-          const guests = new Set(agents.flatMap((a) => (a.guest === true ? [a.agentId] : [])))
-          for (const agentId of agentIds) {
-            const k = key({ machineId, agentId })
-            if (guests.has(agentId) === guestsThere.has(k)) continue
-            if (guests.has(agentId)) guestsThere.add(k)
-            else guestsThere.delete(k)
-            learned = true
+          for (const [mark, there] of [['guest', guestsThere], ['theirTab', theirTabsThere]] as const) {
+            const marked = new Set(agents.flatMap((a) => (a[mark] === true ? [a.agentId] : [])))
+            for (const agentId of agentIds) {
+              const k = key({ machineId, agentId })
+              if (marked.has(agentId) === there.has(k)) continue
+              if (marked.has(agentId)) there.add(k)
+              else there.delete(k)
+              learned = true
+            }
           }
         }
         // Only the harnesses asked for, of any computer: one of this account's answering for others would name them here
@@ -821,7 +827,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     return keysRefusal('TOO_OLD', { computer: machineName(machineId) })
   }
 
-  /** What left the directory is forgotten at each change (the spec's Design, 1): the names and guest marks of the
+  /** What left the directory is forgotten at each change (the spec's Design, 1): the names and marks of the
    *  harnesses no tab lists now, and the mark of a machine neither the account nor a tab lists, which may come back
    *  updated. */
   function forgetLeft(): void {
@@ -830,7 +836,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     const panes = read.tabs.flatMap((t) => t.panes)
     const listed = new Set(panes.map(key))
     for (const k of who.keys()) if (!listed.has(k)) who.delete(k)
-    for (const k of guestsThere) if (!listed.has(k)) guestsThere.delete(k)
+    for (const there of [guestsThere, theirTabsThere]) for (const k of there) if (!listed.has(k)) there.delete(k)
     const machines = new Set([...read.machines.keys(), ...panes.map((p) => p.machineId)])
     for (const machineId of scopes.keys()) if (!machines.has(machineId)) scopes.delete(machineId)
   }
@@ -1226,7 +1232,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   /**
    * Every harness `me` reaches (the spec's section 3), once each: the account's, when `me` is one of them, whatever tab
    * each is in; and its teammates in any tab it is in, as before, another account's harness in a shared tab among them.
-   * One of this account's harnesses that another account's tab lists reaches its teammates alone, in every tab it is in.
+   * One of this account's harnesses working in another account's tab reaches its teammates alone, in every tab it is in.
    */
   function reach(me: Member): Member[] {
     const scope = directory.account()
@@ -1315,7 +1321,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
    * `harness show <Name-xxxx>` (agentClient/commands.ts `showCommand`), asked on this computer only: the harness of the
    * account a name is, and its computer, which the CLI then reads as `--machine` reads it, through that computer's own
    * owner check (the spec's section 5). Matched over every harness the directory lists, so that another account's, or one
-   * on a computer the account does not list (an own harness another account's tab lists among them, the plan's call
+   * on a computer the account does not list (an own harness working in another account's tab among them, the plan's call
    * 8), is refused as another account's rather than not found: `show` never leaves the account. A computer without the
    * account mark is named all the same: that read is today's `--machine`, which it already answers (section 7).
    */
@@ -1991,7 +1997,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       const session = localAgent(agentId)
       return session?.active && core.agents.terminalAvailable(agentId) ? { engine: session.engine } : null
     },
-    guest: (member) => guestOf(member) || !heard(member),
+    outside: (member) => guestOf(member) || theirTabsThere.has(key(member)) || !heard(member),
     learn: (member) => learnNames([member], true),
     // The machine id read at each press: it is the sign-in's, which can change while this service runs.
     door: options.pressKeys ?? ((agentId, keys, by) => localDoor(at(self()))(agentId, keys, by)),
@@ -2024,7 +2030,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     match: matchNamed,
     // The command's tab, as the target's computer finds it (directory.ts `keysTab`). None for a sender in no tab of the
     // account, which leads none of them (judged first, as the target's computer judges it), and none for a target in no
-    // tab of it: an own harness another account's tab lists, whose leader is that account's to name.
+    // tab of it: an own harness working in another account's tab, whose leader is that account's to name.
     logTabs: (me, mate) => {
       const scope = directory.account()
       const tab = keysTab(scope, me, mate)
@@ -2454,7 +2460,9 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
    *  is also told this machine judges by the account's rules (`accountScope`), for it to tell an older one apart (the
    *  spec's section 7); another account's never learns which rules a machine of this account keeps. A harness this
    *  machine started for a guest is told to one of the account's own by its mark and its state alone: that one keeps it
-   *  out of the account as this one does (directory.ts `account`), and its windows still show what it does. */
+   *  out of the account as this one does (directory.ts `account`), and its windows still show what it does. So is one
+   *  working in another account's tab marked (`theirTab`, directory.ts `theirTab`): only this machine knows which tabs it
+   *  asked for, and that one would otherwise take another account's roster's word. */
   async function whoAre(payload: Record<string, unknown>, listed: (agentId: string) => boolean = () => true, ownMachine = true): Promise<Record<string, unknown>> {
     const ids = Array.isArray(payload.agentIds) ? payload.agentIds.filter((id): id is string => typeof id === 'string').slice(0, WHO_IDS) : []
     const sessions = ids.filter(listed).flatMap((agentId) => { const session = localAgent(agentId); return session ? [session] : [] })
@@ -2465,8 +2473,9 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       const state = ownMachine ? now[session.agentId] ?? { state: 'unknown' } : {}
       if (guest(session)) return { agentId: session.agentId, guest: true, ...state }
       const branch = session.cwd && shared.has(session.cwd) ? branches.get(session.cwd)?.branch : undefined
+      const theirTab = ownMachine && directory.theirTab({ machineId: self(), agentId: session.agentId })
       return { agentId: session.agentId, name: core.agents.displayName(session) || session.agentId.slice(0, 8), engine: session.engine,
-        ...(session.cwd ? { project: basename(session.cwd) } : {}), ...(branch ? { branch } : {}), ...state }
+        ...(session.cwd ? { project: basename(session.cwd) } : {}), ...(branch ? { branch } : {}), ...(theirTab ? { theirTab: true } : {}), ...state }
     }), ...(ownMachine ? { accountScope: true } : {}) }
   }
 

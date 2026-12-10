@@ -80,23 +80,37 @@ export interface AccountScope {
 
 const NO_ACCOUNT: AccountScope = { tabs: [], members: [] }
 
+const paneKey = (p: Member): string => `${p.machineId}/${p.agentId}`
+
+/** The account's harnesses working in another account's tab, by `${machineId}/${agentId}`, as the account's own data and
+ *  this computer (`here`) can tell: each with a pane in the desk tab the Desktop shows such a tab in (`theirs`), and this
+ *  computer's own that such a tab's roster lists, which this computer asked for (sharedDirectory.ts). Another computer's
+ *  harness that a roster lists is that computer's to say, in its answer to `who` (service.ts `whoAre`): a roster is the
+ *  other account's word, which would otherwise take any harness of the account out of it unasked (security review,
+ *  2026-12-11). */
+function inTheirTabs(directory: Directory, here: string): Set<string> {
+  return new Set(directory.tabs.flatMap((tab) => (tab.theirs !== undefined ? tab.panes
+    : tab.id === tab.sharedTabId ? tab.panes.filter((p) => p.machineId === here) : [])).map(paneKey))
+}
+
 /** A pane with an `accountId` is a roster's entry (sharedDirectory.ts), never the desk's word for one of the account's
- *  own: this account's own harness in another account's tab is reached only inside its tabs, wherever its desk pane
- *  sits, an own tab included, which may name it to lead: it takes that account's messages, and as the account's it
- *  would carry them to every tab and press keys across the account (the leader, 2026-12-11, #5104). `own` says whether
- *  a desk pane is the account's harness: one on a machine the account does not list is another account's, which the
- *  desk carries only to show it, and so is one its computer started for a guest. */
-export function accountScope(directory: Directory, own: (pane: Member) => boolean): AccountScope {
+ *  own: this account's own harness in another account's tab (`inTheirTabs`) is reached only inside its tabs, wherever its
+ *  desk pane sits, an own tab included, which may name it to lead: it takes that account's messages, and as the account's
+ *  it would carry them to every tab and press keys across the account (the leader, 2026-12-11, #5104). `own` says whether
+ *  a desk pane is the account's harness: one on a machine the account does not list is another account's, which the desk
+ *  carries only to show it, and so is one its computer keeps out of the account (a guest's, or one it marks as in
+ *  another account's tab). `here`: this computer's machine id. */
+export function accountScope(directory: Directory, own: (pane: Member) => boolean, here: string): AccountScope {
   const tabs: DirectoryTab[] = []
   const members: Member[] = []
   const seen = new Set<string>()
-  const theirs = new Set(directory.tabs.filter((tab) => tab.id === tab.sharedTabId).flatMap((tab) => tab.panes.map((p) => `${p.machineId}/${p.agentId}`)))
+  const theirs = inTheirTabs(directory, here)
   for (const tab of directory.tabs) {
     if (tab.id === tab.sharedTabId || tab.theirs !== undefined) continue
-    const panes = tab.panes.filter((p) => p.accountId === undefined && own(p) && !theirs.has(`${p.machineId}/${p.agentId}`))
+    const panes = tab.panes.filter((p) => p.accountId === undefined && own(p) && !theirs.has(paneKey(p)))
     tabs.push({ ...tab, panes })
     for (const p of panes) {
-      const key = `${p.machineId}/${p.agentId}`
+      const key = paneKey(p)
       if (!seen.has(key)) { seen.add(key); members.push(p) }
     }
   }
@@ -140,10 +154,10 @@ export interface DirectoryDeps {
   extra?(desk: DirectoryTab[], machines: ReadonlyMap<string, string | null>): DirectoryTab[]
   /** This computer's machine id, read at each use: it is the sign-in's, which can change while the service runs. */
   self?(): string
-  /** The harnesses their computers started for a guest, by `${machineId}/${agentId}`: this one's by their sessions'
-   *  `guest`, the account's others' as their answers to `who` say. Asked at each use, as one may start after the tabs
-   *  were read. */
-  guests?(): ReadonlySet<string>
+  /** The harnesses their computers keep out of the account, by `${machineId}/${agentId}`: this one's it started for a
+   *  guest, by their sessions' `guest`; the account's others' as their answers to `who` mark them, started for a guest or
+   *  working in another account's tab. Asked at each use, as one may start after the tabs were read. */
+  outside?(): ReadonlySet<string>
   /** Whether the account's part can be told: the account signed in here and the tabs of other accounts it is in are
    *  known (service.ts `accountKnown`); while they are not, none is. Told when not said. */
   known?(): boolean
@@ -205,7 +219,7 @@ export class MessageDirectory {
     // shared tabs merged in: a member's harness added to a tab is a change like a pane added on the desk.
     const before = JSON.stringify(this.value ? [this.value.revision, this.value.tabs, this.wasOn] : null)
     this.value = next
-    this.scope = accountScope(next, (pane) => this.ownMachine(pane.machineId))
+    this.scope = accountScope(next, (pane) => this.ownMachine(pane.machineId), this.deps.self?.() ?? '')
     this.wasOn = this.on()
     if (JSON.stringify([next.revision, next.tabs, this.wasOn]) !== before) this.deps.changed?.()
   }
@@ -261,13 +275,20 @@ export class MessageDirectory {
   }
 
   /** The account's own tabs and harnesses, while Agent Messages are on; none while they are off, nothing was read, or
-   *  the account is not known (`known`). A harness its computer started for a guest is the guest's, never the
+   *  the account is not known (`known`). A harness its computer keeps out of the account (`outside`) is not the
    *  account's, whatever tab of the account it is in: a tab both share still carries its messages (`shared`), as
    *  sharing works as before. */
   account(): AccountScope {
     if (!this.on() || this.deps.known?.() === false) return NO_ACCOUNT
-    const guests = this.deps.guests?.()
-    if (!guests?.size || !this.value) return this.scope
-    return accountScope(this.value, (pane) => this.ownMachine(pane.machineId) && !guests.has(`${pane.machineId}/${pane.agentId}`))
+    const outside = this.deps.outside?.()
+    if (!outside?.size || !this.value) return this.scope
+    return accountScope(this.value, (pane) => this.ownMachine(pane.machineId) && !outside.has(paneKey(pane)), this.deps.self?.() ?? '')
+  }
+
+  /** Whether a harness of this computer works in another account's tab (`inTheirTabs`), as its answer to `who` marks it
+   *  for the account's other computers, which cannot tell it themselves. */
+  theirTab(member: Member): boolean {
+    const here = this.deps.self?.() ?? ''
+    return !!this.value && member.machineId === here && inTheirTabs(this.value, here).has(paneKey(member))
   }
 }

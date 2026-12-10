@@ -1739,10 +1739,11 @@ describe('messages across accounts, through a shared tab\'s relay', () => {
       'Assignees in this marker: alice/lead for you, alice/phone for phone-phon, alice/api for api-api, bob/api for bob/api-b0b0, carol/web for carol/web-c0c0.',
     ])
     // Its own branch, for Bob's computer and this account's other machines alike: a harness in a shared tab. Only this
-    // account's machines are told it judges by the account's rules (service.account.spec.ts), never Bob's.
+    // account's machines are told it judges by the account's rules (service.account.spec.ts), and that a harness works in
+    // another account's tab, never Bob's.
     expect(await bob.ask({ action: 'who', agentIds: ['lead'] })).toEqual({ agents: [{ agentId: 'lead', name: 'lead', engine: 'claude', project: 'app', branch: 'main' }] })
-    expect(await t.ask({ action: 'who', agentIds: ['api'] }, OWNER_LAPTOP)).toEqual({ agents: [{ agentId: 'api', name: 'api', engine: 'claude', project: 'api', branch: 'feat/x', state: 'unknown' }],
-      accountScope: true })
+    expect(await t.ask({ action: 'who', agentIds: ['api'] }, OWNER_LAPTOP)).toEqual({ agents: [{ agentId: 'api', name: 'api', engine: 'claude', project: 'api', branch: 'feat/x',
+      theirTab: true, state: 'unknown' }], accountScope: true })
     t.service.stop()
   })
 
