@@ -1,9 +1,14 @@
 /**
  * The agent browser on the real daemon (services/agentBrowser.ts), with a fake `podman` first on the fixture's PATH and
- * in its login shell: the real Podman is never run here, another process may be using it.
+ * in its login shell, checked to be the one the daemon finds before it starts: the real Podman is never run here,
+ * another process may be using it.
  *
  * The person starts and stops an agent's browser from its chat (`agent_browser_start`, `_stop`), and the agent drives it
  * with `harness browser <command>` from its own pane (docs/superpowers/specs/2026-11-11-browser-from-chat-design.md).
+ * The agent also starts and stops its own: any command starts it, `harness browser stop` stops it, and each reply while
+ * it is not ready names the fix, which it runs from its pane, until its person's Stop holds it off
+ * (docs/plans/2026-12-10-agent-browser-from-help-design.md). The fake's mode file puts Podman in each state the agent
+ * fixes, and the agent's commands change it as they would the real one.
  * The command runs as an agent's shell tool runs it: a child of the engine in the agent's pane, so its parents prove the
  * pane. A browser left on follows its agent through a restart, a stop and a resume, and a daemon restart, and moves with
  * its pane to the agent typed there after it; its purge removes its container, volume, network and proxy secret; and
@@ -30,11 +35,16 @@ import { CLI_ROOT, fakeEngineShim, IsolatedDaemon, until } from './harness/daemo
 const GiB = 1024 ** 3
 
 /**
- * A `podman` that logs each argv as a line and answers what a browser's start asks; `events` logs `events pid <pid>`
- * before it waits, and streams nothing. Its exec of the tool server (browser-tools.mjs) answers each line as the real
- * one does: a snapshot with [TREE], a screenshot with [SHOT], and the window with the size it was asked for. Its exec
- * of the pipe to a browser's screen (`socat`) logs which process started it, sends the server's banner, then sends
- * back every byte it is sent, and logs `pipe ended` when it ends.
+ * A `podman` that logs each argv as a line (the agent's own commands as `agent: <argv>`) and answers what a browser's
+ * start asks, as Podman is in its mode file (`PodmanMode`, read at each call). Its machine commands change that file as
+ * they would the real machine: `init` makes one, `start` runs it and gets Podman answering, `stop` stops it, and `set
+ * --memory` gives it memory, on a stopped machine only. While Podman is down, or on macOS no machine runs, every call
+ * but a machine command fails. `build` fails, waits for `<root>/build-release`, or builds; `ps` lists the browsers of
+ * the daemon's other agents that the mode says run. `events` logs `events pid <pid>` before it waits, and streams
+ * nothing. Its exec of the tool server (browser-tools.mjs) answers each line as the real one does: a snapshot with
+ * [TREE], a screenshot with [SHOT], and the window with the size it was asked for. Its exec of the pipe to a browser's
+ * screen (`socat`) logs which process started it, sends the server's banner, then sends back every byte it is sent, and
+ * logs `pipe ended` when it ends.
  */
 function writeFakePodman(daemon: IsolatedDaemon): string {
   const calls = join(daemon.root, 'podman-calls.log')
@@ -44,8 +54,50 @@ function writeFakePodman(daemon: IsolatedDaemon): string {
   const script = `#!${process.execPath}
 const fs = require('node:fs')
 const args = process.argv.slice(2)
-fs.appendFileSync(${JSON.stringify(calls)}, args.join(' ') + '\\n')
 const line = args.join(' ')
+fs.appendFileSync(${JSON.stringify(calls)}, (process.env.HARNESS_E2E_PODMAN_BY === 'agent' ? 'agent: ' : '') + line + '\\n')
+const MODE = ${JSON.stringify(modeFile(daemon))}
+const read = () => { try { return { ...${JSON.stringify(HEALTHY)}, ...JSON.parse(fs.readFileSync(MODE, 'utf8')) } } catch { return ${JSON.stringify(HEALTHY)} } }
+// Whole, under a name of its own: the test and the daemon's other calls read it meanwhile.
+const save = (changed) => { fs.writeFileSync(MODE + '.' + process.pid, JSON.stringify(changed)); fs.renameSync(MODE + '.' + process.pid, MODE) }
+const fail = (why) => { process.stderr.write('Error: ' + why + '\\n'); process.exitCode = 125 }
+const mode = read()
+if (args[0] === 'machine') {
+  const [verb, ...rest] = args.slice(1)
+  const names = []
+  let memory
+  for (let i = 0; i < rest.length; i++) {
+    if (rest[i] === '--memory') memory = Number(rest[++i])
+    else if (rest[i].startsWith('--')) i++
+    else names.push(rest[i])
+  }
+  // The one named, else the default, as Podman picks it.
+  const machine = names[0] ? mode.machines.find((m) => m.Name === names[0])
+    : mode.machines.find((m) => m.Default) ?? (mode.machines.length === 1 ? mode.machines[0] : undefined)
+  if (verb === 'list') process.stdout.write(JSON.stringify(mode.machines))
+  else if (verb === 'init') {
+    const name = names[0] ?? ${JSON.stringify(MACHINE)}
+    if (mode.machines.some((m) => m.Name === name)) return fail(name + ': VM already exists')
+    mode.machines.push({ Name: name, Default: mode.machines.length === 0, Running: false })
+    // Podman's own default is 2 GB.
+    mode.memoryGiB = (memory ?? 2048) / 1024
+    save(mode)
+  } else if (!machine) return fail((names[0] ?? ${JSON.stringify(MACHINE)}) + ': VM does not exist')
+  else if (verb === 'start') {
+    machine.Running = true
+    mode.down = false
+    save(mode)
+  } else if (verb === 'stop') {
+    machine.Running = false
+    save(mode)
+  } else if (verb === 'set') {
+    if (machine.Running) return fail('unable to change settings unless vm is stopped')
+    if (memory) mode.memoryGiB = memory / 1024
+    save(mode)
+  } else return fail('machine ' + verb + ' is not faked')
+  return
+}
+if (mode.down || (process.platform === 'darwin' && !mode.machines.some((m) => m.Running))) return fail('Cannot connect to Podman')
 if (args[0] === 'events') {
   fs.appendFileSync(${JSON.stringify(calls)}, 'events pid ' + process.pid + '\\n')
   setInterval(() => {}, 1 << 30)
@@ -78,10 +130,26 @@ if (args[0] === 'exec' && args.at(-1) === 'TCP:127.0.0.1:5900') {
   process.stdout.write('RFB 003.008\\n')
   return
 }
-if (line.startsWith('info')) process.stdout.write(JSON.stringify({ version: { Version: '5.8.1' }, host: { memTotal: ${8 * GiB} } }))
-else if (line.startsWith('images')) process.stdout.write(JSON.stringify([{ Names: [${JSON.stringify(image)}], Created: 1, Containers: 0 }]))
-else if (line.startsWith('ps')) process.stdout.write('[]')
-else if (line.startsWith('machine list')) process.stdout.write('[{"Running":true}]')
+if (args[0] === 'info') process.stdout.write(JSON.stringify({ version: { Version: mode.version }, host: { memTotal: mode.memoryGiB * ${GiB} } }))
+else if (args[0] === 'images') process.stdout.write(JSON.stringify(mode.image ? [{ Names: [${JSON.stringify(image)}], Created: 1, Containers: 0 }] : []))
+else if (args[0] === 'build') {
+  // Read again: the mode may have changed while it was held.
+  const built = () => save({ ...read(), image: true })
+  if (mode.build === 'fail') {
+    process.stdout.write('E: Unable to locate package chromium\\n')
+    process.stderr.write('Error: building at STEP "RUN apt-get install": exit status 100\\n')
+    process.exitCode = 1
+  } else if (mode.build === 'hold') {
+    const held = setInterval(() => { if (fs.existsSync(${JSON.stringify(join(daemon.root, 'build-release'))})) { clearInterval(held); built() } }, 50)
+  } else built()
+} else if (args[0] === 'ps') {
+  // Labelled with the daemon its filter names: the daemon's own listing reads them as its other agents' browsers.
+  const filtered = args.find((arg) => arg.startsWith('label=harness.daemon='))?.slice('label=harness.daemon='.length)
+  process.stdout.write(JSON.stringify(Array.from({ length: mode.others }, (_, n) => ({
+    Names: ['harness-browser-other-' + n], Image: ${JSON.stringify(image)}, State: 'running', ExitCode: 0,
+    Labels: { 'harness.agent': 'other-' + n, ...(filtered ? { 'harness.daemon': filtered } : {}) },
+  }))))
+}
 `
   const bin = join(daemon.root, 'bin')
   mkdirSync(bin, { recursive: true })
