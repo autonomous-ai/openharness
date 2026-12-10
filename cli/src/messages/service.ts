@@ -791,13 +791,13 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   /**
    * `harness tell` (tell.ts): more work for a harness here from the harness that started it. From a pane on this
    * machine the starter is the pane's harness, never what the request says; from another of the owner's machines,
-   * over the relay, it is that machine's word, as a hand-over's sender is (`deliver`). Either way this machine's own
-   * record must say that starter started it. Queued in the mailbox, which types it once the harness's composer is
+   * over the relay, its computer is the relay's record and its harness that computer's word. Either way this machine's
+   * own record must say that starter started it. Queued in the mailbox, which types it once the harness's composer is
    * free, or gives it at its next tool call while it works.
    */
-  async function tell(payload: Record<string, unknown>, local: boolean): Promise<Record<string, unknown>> {
+  async function tell(payload: Record<string, unknown>, asker: Asker): Promise<Record<string, unknown>> {
     let from: Member
-    if (local) {
+    if (asker.local) {
       const pane = typeof payload.pane === 'string' ? payload.pane : ''
       const caller = PANE.test(pane) ? sessionForPaneId(live(), pane) : undefined
       if (!caller) throw new MessageError('NOT_A_HARNESS', 'Run harness tell from the pane of the harness that started it.')
@@ -809,6 +809,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       }
       // This machine's own harnesses tell from their pane.
       if (claimed.machineId === self()) throw new MessageError('NOT_FROM_THERE', 'A harness on this machine tells from its pane, not over the relay.')
+      fromAsker(claimed.machineId, asker)
       from = { machineId: claimed.machineId, agentId: claimed.agentId }
     }
     const agentId = typeof payload.agentId === 'string' ? payload.agentId : ''
@@ -2464,7 +2465,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
           case 'started': return started(payload, asker)
           case 'handed': return handed(payload, asker)
           // From a pane here, or another of the owner's machines over the relay: `tell` tells them apart.
-          case 'tell': return tell(payload, asker.local)
+          case 'tell': return tell(payload, asker)
           // A file sent with a message: from `harness send --file` in a pane here before its `send` (command.ts), or from
           // another of the owner's machines before its `deliver`, over the paired relay.
           case 'file_begin': return asker.local ? fileBegin(payload) : receiveFile(payload)
