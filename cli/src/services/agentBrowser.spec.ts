@@ -2337,6 +2337,42 @@ describe('the agent\'s command and Podman\'s measure', () => {
     expect(turnedOn()).toEqual({})
   })
 
+  // As its person's are: a command whose start was refused left no line to say why, and a hold its retry met none.
+  it('each refusal of the agent\'s start is logged by its code, and a hold as held on both paths', async () => {
+    const followed = vi.fn(async () => true)
+    fake.reply('info --format json', info({ memTotal: 2 * GiB }))
+    const s = alone({ platform: 'linux', options: { followed } })
+    const log = vi.spyOn(console, 'log')
+    // Its pane is proven before this service hears it run again.
+    s.end('a1')
+    expect(await s.run()).toEqual({ error: 'NOT_RUNNING' })
+    s.attach('a1')
+    followed.mockResolvedValueOnce(false)
+    expect(await s.run()).toEqual(UNANSWERED)
+    // What the measure found is no refusal.
+    expect(await s.run()).toEqual({ error: 'NOT_READY', state: 'podman_memory' })
+    await settled()
+    // Its retry, which the person's Stop overtakes while it measures.
+    let measured!: (answer: Availability) => void
+    const available = vi.spyOn(s.podman, 'available').mockImplementationOnce(() => new Promise(resolve => { measured = resolve }))
+    const retried = s.run()
+    await until(() => available.mock.calls.length === 1)
+    await s.requests.agent_browser_stop!({ agentId: 'a1' }, LOCAL)
+    expect(await retried).toEqual({ error: 'HELD' })
+    measured({ state: 'podman_memory' })
+    await eventually(() => expect(asked()).toContain('secret rm harness-proxy-a1'))
+    expect(await s.run()).toEqual({ error: 'HELD' })
+    writeFileSync(join(dataDir, 'agent-browser.json'), '{ not json')
+    expect(await s.run()).toEqual({ error: 'STATE_UNREADABLE' })
+    expect(log.mock.calls.map(([line]) => String(line)).filter(line => /: (start refused \w+|held)$/.test(line))).toEqual([
+      'agent browser a1: start refused NOT_RUNNING',
+      'agent browser a1: start refused SERVICE_UNAVAILABLE',
+      'agent browser a1: held',
+      'agent browser a1: held',
+      'agent browser a1: start refused STATE_UNREADABLE',
+    ])
+  })
+
   it('a command whose asker went waits for no measure', async () => {
     const s = alone({ platform: 'linux' })
     const held: Array<(answer: Availability) => void> = []
