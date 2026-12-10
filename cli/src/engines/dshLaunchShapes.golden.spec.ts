@@ -15,7 +15,7 @@
  * and say so in that change.
  */
 import { createHash } from 'node:crypto'
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -189,12 +189,14 @@ beforeAll(async () => {
   })
 }, 30_000)
 
+// The root is not removed here: its ~1,000 files took 17 s to unlink on a Mac whose disk other runs keep flushing, past
+// the hook's 10 s (#5112). It is in this worker's folder, in the run's own folder, which src/__fixtures__/vitestRun.ts
+// removes as the run exits, with no hook's deadline; on Windows, in the throwaway home vitest.setup.ts removes.
 afterAll(() => {
   for (const name of VARS) {
     if (saved[name] === undefined) delete process.env[name]
     else process.env[name] = saved[name]
   }
-  rmSync(root, { recursive: true, force: true })
   vi.resetModules()
 })
 
@@ -377,7 +379,9 @@ const PLATFORMS = ['darwin', 'linux'] as const
 async function sectionsOn(platform: (typeof PLATFORMS)[number]): Promise<Sections> {
   const real = Object.getOwnPropertyDescriptor(process, 'platform')!
   Object.defineProperty(process, 'platform', { ...real, value: platform })
-  rmSync(join(root, 'work'), { recursive: true, force: true })
+  // The last platform's workspaces are moved aside, one rename, not unlinked file by file inside the test (#5112): they
+  // go with the root (afterAll).
+  if (existsSync(join(root, 'work'))) renameSync(join(root, 'work'), join(root, `work-before-${platform}`))
   folders = 0
   installAll()
   try {
