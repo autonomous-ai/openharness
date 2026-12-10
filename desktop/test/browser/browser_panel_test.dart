@@ -17,6 +17,7 @@ import 'package:harness/logging/log_stream_sinks.dart';
 import 'package:harness/measurement/product_measurement.dart';
 import 'package:harness/shared/theme/app_icons.dart';
 import 'package:harness/shared/theme/app_theme.dart' as grid;
+import 'package:harness/shared/widgets/command_row.dart';
 import 'package:harness/state/app_state.dart';
 import 'package:harness/widgets/desktop_chrome.dart';
 import 'package:harness/widgets/web_pane_panel.dart';
@@ -659,6 +660,45 @@ void main() {
       thisComputer: false,
     );
     expect(on, findsNothing);
+  });
+
+  // Copying is the person's real action: the command goes to the clipboard whole, and the row says it went.
+  testWidgets('tapping a command copies it, and its icon becomes a check for '
+      'a moment', (tester) async {
+    final copied = <String>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+          if (call.method == 'Clipboard.setData') {
+            copied.add((call.arguments as Map)['text'] as String);
+          }
+          return null;
+        });
+    addTearDown(
+      () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+    await show(
+      tester,
+      const AgentBrowser(
+        state: 'failed',
+        error: 'podman_down',
+        machine: 'harness',
+        platform: 'darwin',
+      ),
+    );
+    final row = find.byType(CommandRow);
+    expect(row, findsOneWidget);
+    Finder icon(IconData data) =>
+        find.descendant(of: row, matching: find.byIcon(data));
+    expect(icon(AppIcons.copy), findsOneWidget);
+    await tester.tap(icon(AppIcons.copy));
+    await tester.pump();
+    await tester.pump();
+    expect(copied, [tester.widget<CommandRow>(row).command]);
+    expect(copied.single, contains('podman machine start harness'));
+    expect(icon(AppIcons.check), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 1400));
+    expect(icon(AppIcons.copy), findsOneWidget);
   });
 
   testWidgets('Linux podman_memory shows no command and no "or ask the '
