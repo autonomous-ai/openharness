@@ -167,7 +167,10 @@ A first start with a cached `ready` answer keeps the cache, as today. Two starts
 the cache holds the promise.
 
 **(Leader01) The agent's command waits for the measure, and only the measure.** The measure is `podman info`, and on
-macOS when that fails, `podman machine list`. The command waits for it for up to **10 s** (`MEASURE_WAIT_MS`):
+macOS when that fails, `podman machine list`. When Podman is ready, the measure also covers what the browser limit needs
+(`podman ps` and the memory read), so a command over the limit reads `browser_limit` in one call (found by the e2e,
+final review). It never covers the machine's start, the image build or the container. The command waits for it for up
+to **10 s** (`MEASURE_WAIT_MS`):
 - **The measure ends in time.** The command answers its outcome: a failed state with its fix in one call, or
   `starting` when Podman is ready, or when the machine is stopped and the start goes on to start it.
 - **It does not end in time.** The command answers the step `checking Podman` and `Run this command again.` The
@@ -198,8 +201,8 @@ Before the first start:
 - macOS: its machine needs 3 GB of memory, 4 GB advised. To give it more, run `podman ps` first: if anything runs,
   ask your person, since stopping the machine stops it. Then
   `podman machine stop && podman machine set --memory 4096 && podman machine start`.
-- Linux: install it with your package manager (`sudo apt install podman`, `sudo dnf install podman`): ask your
-  person for the password.
+- Linux: this needs an admin password: ask your person to run `sudo apt install podman` (or `sudo dnf install
+  podman`) in their own terminal. Never ask for their password. If it gives no 4.6 or newer, ask your person.
   The first start builds the browser's image: about 3 minutes.
   harness browser navigate <url>   ...
 ```
@@ -214,18 +217,18 @@ Before the first start:
 | State | Line |
 |---|---|
 | `podman_memory` | Podman's machine has less than 3 GB of memory; the browser needs 3 GB (4 GB advised). Run `podman ps`: if anything runs, ask your person first. Then: `podman machine stop && podman machine set --memory 4096 && podman machine start`, and run this again. |
-| `needs_setup` (no Podman) | Podman isn't installed. macOS: `brew install podman && podman machine init --memory 4096 && podman machine start`. Linux: install podman with your package manager (ask your person for the password). Then run this again. |
+| `needs_setup` (no Podman) | Podman isn't installed. macOS: `brew install podman && podman machine init --memory 4096 && podman machine start`. Linux: ask your person to run `sudo apt install podman` (or `dnf`) in their own terminal; never ask for their password. Then run this again. |
 | `needs_setup` (no machine, macOS) | Podman has no machine. Run `podman machine init --memory 4096 && podman machine start`, then run this again. |
 | `needs_setup` (machine won't start) | Podman's machine won't start. Run `podman machine start` and read its error; ask your person if it needs them. |
-| `podman_manual` | Install Podman yourself: macOS `brew install podman`, Linux your package manager. Then run this again. |
-| `podman_old` | Podman is older than 4.6. macOS: `brew upgrade podman`; Linux: your package manager. Then run this again. |
-| `podman_down` | Podman isn't answering. macOS: `podman machine start`. Linux: `podman info` shows why. Then run this again. |
+| `podman_manual` | Install Podman yourself: macOS `brew install podman`; Linux as `needs_setup` (the person runs `sudo`). Then run this again. |
+| `podman_old` | Podman is older than 4.6. macOS: `brew upgrade podman` if Homebrew installed it, otherwise ask your person to install the newer one from podman.io. Linux: as `needs_setup`; if it gives no 4.6 or newer, ask your person. Then run this again. |
+| `podman_down` | macOS: Podman's machine runs but isn't answering. Restarting it stops what runs on it: run `podman ps`; if anything runs, ask your person first. Then `podman machine stop <m> && podman machine start <m>` (a start on a running machine fails). Linux: `podman info` shows why. Then run this again. |
 | `podman_memory` (Linux) | This computer has less than 3 GB for Podman; the browser can't run here. Ask your person. (no command) |
 | `podman_install_failed` | As `podman_manual`. It retries like the fixable states, with a fresh measure, and an agent's retry never runs setup. |
 | `state_unreadable` | Harness can't read its browser data. Ask your person. |
 | `browser_limit` | Too many browsers run on this computer for its memory. Ask your person to stop one, then run this again. |
-| `image_failed` | The browser's image didn't build. Ask your person to press Retry in your Browser. |
-| `profile_unwritable`, `proxy_failed`, `device_failed`, `browser_stopped` | Today's line, then "Ask your person to press Retry in your Browser." |
+| `image_failed` | The browser's image didn't build. Ask your person to press Retry or Start in your Browser. |
+| `profile_unwritable`, `proxy_failed`, `device_failed`, `browser_stopped` | Today's line, then "Ask your person to press Retry or Start in your Browser." The agent's own stop keeps such a failure until the person's Start, so a stop and a command never build again. |
 
 **The machine the browser runs on (main's call).** On macOS, the service's `NOT_READY` reply carries `machine`, the name
 of the Podman machine the browser uses. That is the person's default, or the `harness` machine today's setup made. Every
@@ -254,11 +257,16 @@ that won't start.
   - `UNSUPPORTED`, `NOT_ON_WINDOWS` and `NOT_OWNER`: as today
   - a code it does not know: today's line
 - **Steps and failures (main's call).** The panel has its own copy, written for the person, with the same facts and
-  the same commands as the CLI. The commands are in monospace and selectable, and are followed by "or ask the agent to
-  do it". Install stays the button on that computer.
+  the same commands as the CLI (`podman ps` is said in words there). Each command is a `CommandRow` (mono, with copy),
+  followed by "or ask the agent to do it" unless a command needs `sudo`, which an agent can't run. On Linux the panel
+  shows the `sudo` install commands for the person. Install stays the button on that computer.
+  - For a browser on another computer, an `On <computer>` line comes above its commands, so nobody pastes them into
+    their own Podman; with no fix to show (an older daemon), it reads `Set up Browser on <computer> first`.
+  - A refused line clears once the browser comes on.
   - The frame's `browser` gains three optional fields, read by the panel only: `cause`, for `needs_setup`'s three
     causes, `machine`, and `platform` (`darwin` or `linux`), which picks the commands.
-  - The copy lives twice, in TypeScript and Dart, and each side's spec pins it.
+  - The copy lives twice, in TypeScript and Dart. One vectors file
+    (`cli/src/agentClient/__fixtures__/browser-fix-vectors.json`) pins the commands of both sides alike.
 - **The design doc** (`desktop/design/desktop-design-system.md`, Agent Browser) and its gallery (`browser-pane`) gain
   the Starting state, a refused line, and a failed state with its fix, with their goldens.
 
@@ -284,6 +292,8 @@ The person's `agent_browser_started` and `agent_browser_stopped` stay as they ar
 
 - **Stored.** `held: Record<agentId, true>` in `agent-browser.json`, beside `on`.
   - Written by the person's Stop and Start and by a purge; read on an agent's command while its browser is off.
+  - The person's Stop decides "here" from the state file itself (an id it already holds) or the agent running here,
+    never from a core answer: an id the file doesn't hold writes nothing, and no answer never drops a hold.
   - Bounded by the agents of this computer.
   - It holds nothing but ids the file already holds.
 - **Concurrency.** The service's per-agent queue and the state file's update, as `on` today. An agent's start and the
@@ -307,7 +317,13 @@ The person's `agent_browser_started` and `agent_browser_stopped` stay as they ar
   - `browser_limit`, as today.
   - One start at a time per agent, through the queue.
   - A command returns at once while the browser readies.
-  - Only fixable states retry, so an image build runs at most once per Start or Retry.
+  - Only fixable states retry, so an image build runs at most once per Start or Retry. The agent's own stop keeps a
+    failure it can't fix until the person's Start, and a failed background build is not built again by an agent's
+    start.
+  - A loop of the agent's `stop` queues one removal.
+- **Outside this item (noted).** Any process of the same user on this computer can send the person's own start and stop
+  over the local socket, and the pane proof's parent pids come from the client. Such a process can run `podman`
+  itself, so this item adds no reach; a fix takes the caller's pid from the socket, a core change.
 
 ## Failures
 
