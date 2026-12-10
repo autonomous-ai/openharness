@@ -356,7 +356,7 @@ describe('harness send', () => {
   it('says a harness alone in the account\'s tabs, or in none, has no teammates, and still lists its last messages', async () => {
     // api and web are in no tab: a harness in another tab of the account would be reached (service.account.spec.ts).
     const alone = setup({ tabs: [{ id: 'app', name: 'app', panes: [{ machineId: 'm1', agentId: 'lead' }] }] })
-    const none = { error: 'NO_TEAMMATES', detail: 'No other harness is in this tab. The person puts harnesses in one tab for them to message each other.' }
+    const none = { error: 'NO_TEAMMATES', detail: 'No other harness is in a tab you reach. The person puts harnesses in tabs for them to message each other.' }
     expect(await alone.ask({ action: 'send', pane: '%1', to: 'api', text: 'x' })).toEqual(none)
     expect(await alone.ask({ action: 'send', pane: '%1', text: 'x' })).toEqual(none)
     // web is in no tab at all.
@@ -397,7 +397,7 @@ describe('harness send', () => {
       t.notice({ type: 'desk_changed', revision: 5 })
       await new Promise((settle) => setTimeout(settle, 0))
     })
-    expect(await t.ask({ action: 'send', pane: '%1', to: 'api', text: 'x' })).toEqual({ error: 'NOT_IN_TAB', detail: 'api-api is no longer in a tab with you. Nothing was sent.' })
+    expect(await t.ask({ action: 'send', pane: '%1', to: 'api', text: 'x' })).toEqual({ error: 'NOT_IN_TAB', detail: 'api-api is no longer in a tab you reach. Nothing was sent.' })
     expect(t.delivered).toEqual([])
     expect((await t.ask({ action: 'history' })).messages).toEqual([])
   })
@@ -953,7 +953,7 @@ describe('from the owner\'s other machines', () => {
   it('refuses a message for an agent in none of the account\'s tabs, and one that is not a message', async () => {
     const t = setup()
     const answer = await t.ask({ action: 'deliver', message: incoming('web') }, OWNER_LAPTOP)
-    expect(answer.statuses).toEqual([expect.objectContaining({ agentId: 'web', state: 'failed', reason: 'it is not in a tab with the sender' })])
+    expect(answer.statuses).toEqual([expect.objectContaining({ agentId: 'web', state: 'failed', reason: 'it is in no tab the sender reaches' })])
     expect(t.delivered).toHaveLength(0)
     expect(await t.ask({ action: 'deliver', message: { id: 'x' } }, OWNER_LAPTOP)).toMatchObject({ error: 'INVALID_MESSAGE' })
   })

@@ -2179,7 +2179,7 @@ describe('messages across accounts, through a shared tab\'s relay', () => {
     down = true
     for (const l of t.notices) l({ type: 'desk_changed', revision: 2 } as BackendNotice)
     await t.settle()
-    expect(await t.ask({ action: 'send', pane: '%2', to: 'api', text: 'hi' })).toEqual({ error: 'NOT_IN_TAB', detail: 'bob/api-b0b0 is no longer in a tab with you. Nothing was sent.' })
+    expect(await t.ask({ action: 'send', pane: '%2', to: 'api', text: 'hi' })).toEqual({ error: 'NOT_IN_TAB', detail: 'bob/api-b0b0 is no longer in a tab you reach. Nothing was sent.' })
     expect(await historyOf(t)).toEqual([])
     t.service.stop()
   })

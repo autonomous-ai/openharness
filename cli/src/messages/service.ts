@@ -169,7 +169,7 @@ export const SWEEP_AFTER_MS = 10 * 60_000
  *  it fails. */
 export const HELD_OUTSIDE_MS = 5 * 60_000
 export const HELD_OFF_REASON = 'Agent Messages are off on its computer: it waits 5 minutes for them to be on again, then fails'
-export const HELD_LEFT_REASON = 'it is not in a tab with the sender: it waits 5 minutes for that to change, then fails'
+export const HELD_LEFT_REASON = 'it is in no tab the sender reaches: it waits 5 minutes for that to change, then fails'
 /** Why a message for another account's harness failed once it had waited HELD_OUTSIDE_MS outside every shared tab. */
 export const LEFT_TAB_REASON = 'it is no longer in a shared tab with the sender'
 /** Why a message already handed over to another account's harness failed once that harness had been outside every
@@ -529,7 +529,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       return { held: off ? HELD_OFF_REASON : HELD_LEFT_REASON }
     }
     outsideSince.delete(key)
-    return { refused: off ? 'Agent Messages were turned off on its computer' : 'it is no longer in a tab with the sender' }
+    return { refused: off ? 'Agent Messages were turned off on its computer' : 'it is no longer in a tab the sender reaches' }
   }
 
   function localChanged(status: DeliveryStatus, delivery: LocalDelivery): void {
@@ -1130,7 +1130,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     const mates = distinct(me, peers, called)
     const names = recipientNames(payload)
     // Alone in the account's tabs, or in none: a name it gives can be no one's, and the person is the one who can change that.
-    if (!peers.length) throw new MessageError('NO_TEAMMATES', 'No other harness is in this tab. The person puts harnesses in one tab for them to message each other.')
+    if (!peers.length) throw new MessageError('NO_TEAMMATES', 'No other harness is in a tab you reach. The person puts harnesses in tabs for them to message each other.')
     if (!names.length) throw new MessageError('USAGE', 'Name who to message: harness send <name> "text"')
     if (text !== undefined) {
       if (!text.trim()) throw new MessageError('USAGE', 'Write the message: harness send <name> "text"')
@@ -1151,7 +1151,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     // sent.
     const tab = messageTab(me, recipients[0])
     if (!tab && !directory.on()) throw new MessageError('MESSAGES_OFF', `${MESSAGES_OFF_TEXT} Nothing was sent.`)
-    if (!tab) throw new MessageError('NOT_IN_TAB', `${recipients[0].name} is no longer in a tab with you. Nothing was sent.`)
+    if (!tab) throw new MessageError('NOT_IN_TAB', `${recipients[0].name} is no longer in a tab you reach. Nothing was sent.`)
     // A machine whose last `who` said nothing of the account's rules judges by its tab rule alone, and would refuse it:
     // the person is told to update it rather than see the message fail. In a tab the two share it goes, as before, and
     // a machine not heard from yet is away, so it waits as before (the spec's section 7).
@@ -1245,7 +1245,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       if (way === null || way === 'relay') { ways.set(machineId, undefined); continue }
       const roster = way.tab ? rosters?.current(way.tab)?.roster : undefined
       if (!roster || !carries(roster, message, machineId, account!.accountId)) {
-        throw new MessageError('NOT_IN_TAB', `${recipients.find((r) => r.machineId === machineId)!.name} is no longer in a tab with you. Nothing was sent.`)
+        throw new MessageError('NOT_IN_TAB', `${recipients.find((r) => r.machineId === machineId)!.name} is no longer in a tab you reach. Nothing was sent.`)
       }
       // A file's message goes in its `file_begin` too, the larger of its two frames.
       if (!fitsRequest({ action: file ? 'file_begin' : 'deliver', message: wireMessage(message, roster.sharedTabId) })) {
@@ -2077,7 +2077,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
         // Off here, a hand-over fails at once, as one to an agent outside the sender's tabs does: only what already
         // waits here is held through a switch turned off and on again.
         if (!carried(message.from, r, account)) {
-          store.status({ messageId: message.id, machineId: self(), agentId: r.agentId, state: 'failed', reason: directory.on() ? 'it is not in a tab with the sender' : 'Agent Messages are off on its computer', at: now() })
+          store.status({ messageId: message.id, machineId: self(), agentId: r.agentId, state: 'failed', reason: directory.on() ? 'it is in no tab the sender reaches' : 'Agent Messages are off on its computer', at: now() })
         } else {
           store.status({ messageId: message.id, machineId: self(), agentId: r.agentId, state: 'queued', at: now() })
           mailbox.accept(message, r.agentId)

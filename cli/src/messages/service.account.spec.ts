@@ -281,7 +281,7 @@ describe('harness send across the account', () => {
     expect(t.inbox.waiting('%2', deliveryKey(news.id, 'pm'))).toBe(false)
     t.tick(HELD_OUTSIDE_MS)
     await vi.advanceTimersByTimeAsync(PUMP_MS)
-    expect(await t.status(news.id, 'pm')).toMatchObject({ state: 'failed', reason: 'it is no longer in a tab with the sender' })
+    expect(await t.status(news.id, 'pm')).toMatchObject({ state: 'failed', reason: 'it is no longer in a tab the sender reaches' })
     expect(await t.status(news.id, 'builder')).toMatchObject({ state: 'queued' })
     expect(t.inbox.waiting('%1', deliveryKey(news.id, 'builder'))).toBe(true)
     t.service.stop()
@@ -385,7 +385,7 @@ describe('an older computer', () => {
       if (payload.action !== 'deliver') return undefined
       const message = payload.message as Message
       return { statuses: message.to.map((r) => ({ messageId: message.id, agentId: r.agentId, state: 'failed',
-        reason: r.agentId === 'phone' ? 'Agent Messages are off on its computer' : 'it is not in a tab with the sender' })) }
+        reason: r.agentId === 'phone' ? 'Agent Messages are off on its computer' : 'it is in no tab the sender reaches' })) }
     } })
     const out = await t.ask({ action: 'send', pane: '%1', to: 'harness-buil', text: 'x' })
     expect(out.recipients).toEqual([{ name: 'harness-buil', state: 'failed', code: 'TOO_OLD', reason: 'Update Harness on laptop.' }])
