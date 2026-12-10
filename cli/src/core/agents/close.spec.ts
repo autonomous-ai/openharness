@@ -8,7 +8,8 @@ import { inspectCloseActivity, type CloseAgentServiceDeps } from '../../lib/clos
 import { projectDisplayName, type RegisteredSession } from '../../lib/registry.js'
 import { CLOSE_READ_RECONNECT_MS, createAgentClosing, createCloseRequests, type ClosingDeps } from './close.js'
 import * as TAKEOVER from '../../lib/__fixtures__/takeoverScreens.js'
-import { builtinSqlite, closeSqliteHandles } from '../../lib/sqliteBuiltin.js'
+import { closeSqliteHandles } from '../../lib/sqliteBuiltin.js'
+import { fixtureStore } from '../../testing/fixtureStore.js'
 import { env } from '../../config/env.js'
 import { nativeOpenFiles } from '../../lib/nativeConversation.js'
 
@@ -179,10 +180,8 @@ describe('closing agents no window shows', () => {
       stateDir = mkdtempSync(join(tmpdir(), 'close-openclaw-'))
       const database = join(stateDir, 'agents', 'main', 'agent')
       mkdirSync(database, { recursive: true })
-      const db = new (builtinSqlite()!)(join(database, 'openclaw-agent.sqlite'), { readOnly: false })
-      db.exec(readFileSync(join(fixtures, 'schema.sql'), 'utf8'))
-      db.exec(readFileSync(join(fixtures, 'plain.sql'), 'utf8'))
-      db.close()
+      fixtureStore(join(database, 'openclaw-agent.sqlite'), readFileSync(join(fixtures, 'schema.sql'), 'utf8'),
+        readFileSync(join(fixtures, 'plain.sql'), 'utf8')).close()
     })
     afterEach(() => { closeSqliteHandles(); rmSync(stateDir, { recursive: true, force: true }) })
     const empty = (over: Partial<RegisteredSession>) =>
