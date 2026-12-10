@@ -957,6 +957,40 @@ void pod_ui_unsend(pod_ui_t *u, uint32_t now_ms)
     pod_ui_notice(u, "Not sent", now_ms);
 }
 
+// In pod_ui_render's and ph_render's order, so the name is what those draw.
+const char *pod_ui_screen_name(const pod_ui_t *u)
+{
+    if (u->ota) return "ota";
+    const pod_frame_t *f = top(u);
+    if (needs_mode(u)) {
+        const pod_listen_t *v = &u->nav.listen;
+        if (v->on) return v->checked ? "needs:sent" : "needs:listen";
+        if (u->nav.card.up) return "needs:page";
+        switch (f ? f->view : POD_V_CALM) {
+        case POD_V_TALK_LIST: return "needs:talk";
+        case POD_V_TABS_LIST: return "needs:tabs";
+        case POD_V_AGENTS_LIST: return "needs:agents";
+        default: break;   // the root: the calm screen in its style
+        }
+        switch (u->nav.calm) {
+        case POD_CALM_STANDBY: return "needs:calm:standby";
+        case POD_CALM_RIPPLE: return "needs:calm:ripple";
+        case POD_CALM_ORBIT: return "needs:calm:orbit";
+        default: return "other";
+        }
+    }
+    if (u->nav.card.up) return "need";
+    switch (f ? f->view : POD_V_TABS) {
+    case POD_V_TABS:
+    case POD_V_TAB: return pod_home_apps(&u->nav, &u->model) ? "apps" : "tabs";
+    case POD_V_AGENT: return "agent";
+    case POD_V_RECAP: return "recap";
+    case POD_V_TALK: return "talk";
+    case POD_V_INBOX: return "inbox";
+    default: return "other";
+    }
+}
+
 bool pod_ui_pet_on_screen(const pod_ui_t *u)
 {
     const pod_frame_t *f = top(u);

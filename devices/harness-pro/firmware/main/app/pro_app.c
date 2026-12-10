@@ -13,6 +13,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "app/frame_stats.h"
 #include "app/pro_touch.h"
 #include "app/pro_voice.h"
 #include "audio/audio_capture.h"
@@ -110,6 +111,12 @@ static atomic_bool s_updating, s_painted;   // a firmware image is being written
 static char s_ota_from[24], s_ota_to[24];   // the update screen's versions, set at its begin
 static char s_updated[24];                  // "Updated to X": set by pro_app_note_update, shown (3 s) once the cable is up
 static atomic_uint s_last_activity;
+// The `frames` line (frame_stats.h). s_touch_ms, under the lock: the first touch that changed the scene since it was last
+// drawn (0 none). The render task's own: the screen and that touch of the scene it drew last, and the window.
+static uint32_t s_touch_ms;
+static const char *s_shown = "other";
+static uint32_t s_shown_touch_ms;
+static frame_stats_t s_frames;
 
 static uint32_t ms(void) { return (uint32_t)(esp_timer_get_time() / 1000); }
 
@@ -979,9 +986,12 @@ bool pro_app_touch(bool down, int x, int y)
     }
     pod_ui_scroll_sink(&s_pod, scroll_emit, NULL, false);   // before every contact (P5); no reversed setting on the Pro
     bool redraw = false;
-    const pod_out_t fx = pod_ui_touch(&s_pod, down, x, y, ms(), &redraw);
+    const uint32_t now = ms();
+    const bool was_dirty = s_dirty;
+    const pod_out_t fx = pod_ui_touch(&s_pod, down, x, y, now, &redraw);
     if (redraw) change();
     settle(fx);
+    if (!s_touch_ms && (redraw || (s_dirty && !was_dirty))) s_touch_ms = now;   // touch to glass: from a touch that changed the scene
     leave();
     flush_scroll();
     return true;
@@ -1151,10 +1161,20 @@ bool pro_app_take_scene(ht_scene_t *scene)
         ht_scene_clear(scene, ht_rgb(HT_THEME_CANVAS));
         s_pod.frame.mic_level = (int)pro_rec_level();   // the Pets voice wave
         pod_ui_render(&s_pod, scene, ms());
+        s_shown = pod_ui_screen_name(&s_pod);
+        s_shown_touch_ms = s_touch_ms;
+        s_touch_ms = 0;
         fresh = true;
     }
     pro_app_unlock();
     return fresh;
+}
+
+static void frames_log(const frame_stats_t *w)
+{
+    char line[FRAME_STATS_LINE_MAX];
+    frame_stats_line(w, line, sizeof line);
+    ESP_LOGI(TAG, "%s", line);
 }
 
 static void heartbeat(uint32_t frames, uint32_t raster_max_us, uint32_t frame_max_us)
@@ -1184,6 +1204,8 @@ static void heartbeat(uint32_t frames, uint32_t raster_max_us, uint32_t frame_ma
              (unsigned long)link.discarded_bytes, (unsigned long)link.dropped_logs, (unsigned long)bad, (unsigned long)unknown,
              touch.controller_ok ? "" : " TOUCH-DEAD", pro_app_asleep() ? " asleep" : "");
     ram_telemetry_periodic("alive");   // the heap checkpoint, and every tenth time the long-lived tasks' stack marks
+    frame_stats_t done;
+    if (frame_stats_close(&s_frames, now, &done)) frames_log(&done);
 }
 
 static void render_task(void *arg)
@@ -1204,6 +1226,8 @@ static void render_task(void *arg)
         const int64_t wake_at = esp_timer_get_time() + (int64_t)wake_ms * 1000;
         const bool on = !pro_app_asleep();
         if (on != panel_on) {
+            frame_stats_t done;   // asleep is no screen: the dark time counts in no window
+            if (frame_stats_close(&s_frames, ms(), &done)) frames_log(&done);
             // Backlit, so "off" is the light: cutting the DSI stream would need a full re-init to come back from.
             pro_display_power(on);
             panel_on = on;
@@ -1220,6 +1244,8 @@ static void render_task(void *arg)
                 if (raster_us > raster_max_us) raster_max_us = raster_us;   // dilute the heartbeat's frame count or hide the slowest real frame
                 if (frame_us > frame_max_us) frame_max_us = frame_us;
                 frames++;
+                frame_stats_t done;
+                if (frame_stats_frame(&s_frames, s_shown, ms(), raster_us, frame_us, pushed_px, fresh ? s_shown_touch_ms : 0, &done)) frames_log(&done);
             }
             front ^= 1;
             painted = true;
