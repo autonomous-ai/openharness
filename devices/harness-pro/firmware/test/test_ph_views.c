@@ -588,15 +588,15 @@ static void views_test_needs_calm(void)
     CHECK(text_run("1 working") && text_on("1 working", 516) && count_kind(K_RECT) == 4 && text_runs() == 5);
 
     // orbit_dots_count_working_agents: two rings (400 and 260 across, centred on (360, 360)), a dot per working agent, the count over
-    // "working"; no "All clear", nothing else
+    // "working", the pair's ink (y 300..419) centred on the rings' y 360; no "All clear", nothing else
     calm_model(POD_CALM_ORBIT);
     calm_at(0);
     {
         int x0 = 0;
         CHECK(S.background == ht_rgb(0x000000) && F.hit_count == 0 && ph_runs(&F) <= HT_RUNS);
         CHECK(rings_at(360, 360, NULL) == 2 && orbit_dots(&x0) == 4 && pet_run() == NULL);
-        CHECK(centred_text("4", &ph_num_96, 0xFFFFFF) && text_run("4")->y + ph_num_96.height * 8 / 11 == 356);   // the count's baseline
-        CHECK(centred_text("working", &ph_sb_26, 0x8E8E93) && text_on("working", 390) && text_runs() == 2);
+        CHECK(centred_text("4", &ph_num_96, 0xFFFFFF) && text_run("4")->y + ph_num_96.height * 8 / 11 == 370);   // the count's baseline
+        CHECK(centred_text("working", &ph_sb_26, 0x8E8E93) && text_on("working", 404) && text_runs() == 2);
         CHECK(no_text_has("All clear") && no_text_has("z"));
         int arcs[2] = {0, 0}, r = 0;
         for (int i = 0; i < S.count; i++) {
