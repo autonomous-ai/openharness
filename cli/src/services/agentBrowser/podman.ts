@@ -10,9 +10,15 @@ import { resolveViaLoginShell } from '../../lib/tmuxOnPath.js'
 import { ownProcessGroup } from '../../lib/windows/noWindow.js'
 import { execFileTied, spawnTied, type TiedExecError } from '../../lib/tied.js'
 
+/** Why Podman needs setup: it is not installed, it has no machine (macOS), or the person's machine won't start. */
+export type SetupCause = 'no_podman' | 'no_machine' | 'wont_start'
+
 export class PodmanError extends Error {
-  /** A call that exited with an error: all it printed, stdout then stderr. A build's RUN steps print to stdout. */
-  constructor(readonly state: string, message: string, readonly output?: string) {
+  /**
+   * `output`: a call that exited with an error: all it printed, stdout then stderr. A build's RUN steps print to stdout.
+   * `setupCause`: why, for `needs_setup`. Not `cause`, which is `Error.cause`, the chain `errorKind` walks.
+   */
+  constructor(readonly state: string, message: string, readonly output?: string, readonly setupCause?: SetupCause) {
     super(message)
     this.name = 'PodmanError'
   }
@@ -24,8 +30,9 @@ export class PodmanError extends Error {
 export type Availability =
   | { state: 'ready' }
   | { state: 'stopped' }
-  // ownMachine: Podman is here and the person's machine would not start; setup makes Harness's own beside it.
-  | { state: 'needs_setup'; ownMachine?: true }
+  // ownMachine (cause wont_start): Podman is here and the person's machine would not start; setup makes Harness's own
+  // beside it.
+  | { state: 'needs_setup'; cause: SetupCause; ownMachine?: true }
   | { state: 'podman_old' }
   | { state: 'podman_memory' }
 
@@ -34,7 +41,19 @@ export interface Podman {
   run(args: string[], opts?: { timeoutMs?: number; stdin?: string }): Promise<{ stdout: string; stderr: string }>
   /** Throws `needs_setup` until Podman has been found. */
   spawn(args: string[]): ChildProcess
-  available(): Promise<Availability>
+  /**
+   * Measured at most once a minute, and one measure in flight is shared by every caller. A start after a fix measures
+   * again: `unlessReady` drops a settled answer other than ready, `always` any settled answer.
+   */
+  available(fresh?: 'always' | 'unlessReady'): Promise<Availability>
+  /**
+   * The macOS machine the browser runs in, for the commands that fix it: Harness's own when it runs on it, else the
+   * default one of the last listing a measure read. Null on Linux, which runs none, before any listing, and for a name
+   * that is not plain.
+   */
+  machineName(): string | null
+  /** The platform it was made for, so what is said of a failure and the commands that fix it agree. */
+  readonly platform: NodeJS.Platform
   startMachine(): Promise<void>
   memoryBytes(): Promise<number>
   /** The connection every call but `machine` runs on: null for the person's default one. */
@@ -53,6 +72,9 @@ const MIN_VERSION: readonly [number, number] = [4, 6]
 const MiB = 1024 ** 2
 // Enough of Podman's complaint to act on, never a whole build log.
 const MESSAGE_LIMIT = 2_000
+// A machine's name goes into the commands an agent is given to paste into a shell (#5080): only a plain name, which
+// a shell passes as one word and Podman never reads as a flag.
+const PLAIN_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/
 // An image build prints a line per package it installs, megabytes of it. A call that prints more than this on stdout or
 // on stderr is ended, and fails saying so.
 export const OUTPUT_LIMIT = 64 * MiB
@@ -72,6 +94,14 @@ function installedPaths(platform: NodeJS.Platform): string[] {
 function parsed<T>(stdout: string, command: string): T {
   try { return JSON.parse(stdout) as T } catch { throw new PodmanError('podman_failed', `podman ${command} did not answer in JSON`) }
 }
+
+const plain = (name: unknown): string | null => (typeof name === 'string' && PLAIN_NAME.test(name) ? name : null)
+
+// Name as Podman wrote it: checked to be plain only where it is given out (`machineName`).
+interface Listing { Name?: unknown; Running?: boolean; Default?: boolean }
+
+/** A settled answer is kept by its state, a measure that threw as `rejected`; none while it is measured. */
+interface Measured { at: number; answer: Promise<Availability>; settled?: Availability['state'] | 'rejected' }
 
 function versionAtLeast(version: string): boolean {
   const [major = 0, minor = 0] = version.split('.').map(part => Number.parseInt(part, 10))
@@ -93,14 +123,18 @@ export function createPodman(deps: {
   const outputLimit = deps.outputLimit ?? OUTPUT_LIMIT
   // Kept once found; looked for again while missing, since setup may have just installed it.
   let found: string | null = null
-  let cached: { at: number; answer: Promise<Availability> } | null = null
+  let cached: Measured | null = null
   let connection: string | null = null
+  // The name of the person's default machine (or their only one) in the last listing a measure read.
+  let listedName: unknown = null
   // The person's machine failed to start. Kept in memory only: after a daemon restart one more start is tried.
   let wontStart = false
   /** A machine command's own argument: Harness's machine by name, or none for the person's default machine. */
   const machine = () => (connection ? [connection] : [])
   // Machine commands act on a machine by name and run on the host, never through a connection.
   const onConnection = (args: string[]) => (connection && args[0] !== 'machine' ? ['--connection', connection, ...args] : args)
+
+  const notInstalled = () => new PodmanError('needs_setup', 'Podman is not installed', undefined, 'no_podman')
 
   async function path(): Promise<string | null> {
     found ??= (await resolve('podman')) ?? installedPaths(platform).find(candidate => exists(candidate)) ?? null
@@ -109,7 +143,7 @@ export function createPodman(deps: {
 
   async function run(args: string[], opts: { timeoutMs?: number; stdin?: string } = {}): Promise<{ stdout: string; stderr: string }> {
     const file = await path()
-    if (!file) throw new PodmanError('needs_setup', 'Podman is not installed')
+    if (!file) throw notInstalled()
     const timeoutMs = opts.timeoutMs ?? RUN_TIMEOUT_MS
     // Podman 4 reads `secret create … -` only from a real pipe (cmd/podman/secrets/create.go, v4.9.3: "if `-` is
     // used, data must be passed into stdin" unless stdin is os.ModeNamedPipe), and Node hands a child a socket on
@@ -138,38 +172,60 @@ export function createPodman(deps: {
     return { version: String(info.version?.Version ?? ''), memTotal: Number(info.host?.memTotal ?? 0) }
   }
 
+  /** Every listing a measure reads names the default machine, and one that fails names none: never a stale one. */
+  async function listMachines(): Promise<Listing[]> {
+    listedName = null
+    const { stdout } = await run(['machine', 'list', '--format', 'json'])
+    const listed = parsed<Listing[]>(stdout, 'machine list')
+    const named = listed.find(listing => listing.Default === true) ?? (listed.length === 1 ? listed[0] : undefined)
+    listedName = named?.Name ?? null
+    return listed
+  }
+
   async function measure(): Promise<Availability> {
-    if (!(await path())) return { state: 'needs_setup' }
+    if (!(await path())) return { state: 'needs_setup', cause: 'no_podman' }
     const info = await readInfo().catch(() => null)
     if (info) {
       if (!versionAtLeast(info.version)) return { state: 'podman_old' }
-      return info.memTotal < MIN_MEMORY_BYTES ? { state: 'podman_memory' } : { state: 'ready' }
+      if (info.memTotal >= MIN_MEMORY_BYTES) return { state: 'ready' }
+      // Its fix names the machine to give more memory. The listing only names it: one that fails leaves the commands
+      // naming none, Podman's default, and the answer stands. Harness's own machine is named by its connection.
+      if (platform === 'darwin' && !connection) await listMachines().catch(() => undefined)
+      return { state: 'podman_memory' }
     }
     // Only macOS runs Podman in a machine; on Linux an unanswered info is Podman itself down.
     if (platform === 'darwin') {
-      const { stdout } = await run(['machine', 'list', '--format', 'json'])
-      const listed = parsed<Array<{ Name?: string; Running?: boolean }>>(stdout, 'machine list')
+      const listed = await listMachines()
       const own = machine()[0]
       const machines = own ? listed.filter(listing => listing.Name === own) : listed
       // Podman is here and has no machine (or Harness's own is gone): setup's machine steps make one.
-      if (machines.length === 0) return { state: 'needs_setup' }
-      if (!machines.some(listing => listing.Running)) return wontStart ? { state: 'needs_setup', ownMachine: true } : { state: 'stopped' }
+      if (machines.length === 0) return { state: 'needs_setup', cause: 'no_machine' }
+      if (!machines.some(listing => listing.Running)) {
+        return wontStart ? { state: 'needs_setup', cause: 'wont_start', ownMachine: true } : { state: 'stopped' }
+      }
     }
     throw new PodmanError('podman_down', 'Podman is not running')
   }
 
   return {
+    platform,
     path,
     run,
     spawn(args) {
-      if (!found) throw new PodmanError('needs_setup', 'Podman is not installed')
+      if (!found) throw notInstalled()
       // Tied to this process: a crash of it left its `podman events` running, one more per restart.
       return spawnTied(found, onConnection(args), { env: oneShotParentEnv(), ...ownProcessGroup(platform), platform })
     },
-    available() {
-      if (cached && now() - cached.at < AVAILABLE_CACHE_MS) return cached.answer
-      cached = { at: now(), answer: measure() }
-      return cached.answer
+    available(fresh) {
+      // After the agent gave Podman's machine more memory, the daemon answered podman_memory for up to 60 s more, from
+      // before the fix (Mac Studio, 2026-12-10, #5080). A measure in flight is always shared.
+      const dropped = cached?.settled !== undefined && (fresh === 'always' || (fresh === 'unlessReady' && cached.settled !== 'ready'))
+      if (cached && now() - cached.at < AVAILABLE_CACHE_MS && !dropped) return cached.answer
+      const measured: Measured = { at: now(), answer: measure() }
+      // Registered before any caller's, so a caller that awaited the answer and asks again finds it settled.
+      measured.answer.then(answer => { measured.settled = answer.state }, () => { measured.settled = 'rejected' })
+      cached = measured
+      return measured.answer
     },
     async startMachine() {
       cached = null
@@ -181,7 +237,7 @@ export function createPodman(deps: {
         if (connection) throw new PodmanError('podman_down', (error as Error).message)
         // Harness never repairs or removes the person's machine: setup makes one of its own instead.
         wontStart = true
-        throw new PodmanError('needs_setup', (error as Error).message)
+        throw new PodmanError('needs_setup', (error as Error).message, undefined, 'wont_start')
       }
     },
     async memoryBytes() {
@@ -195,6 +251,7 @@ export function createPodman(deps: {
         return Number(inspected?.Resources?.Memory ?? 0) * MiB
       }
     },
+    machineName: () => (platform === 'darwin' ? plain(connection ?? listedName) : null),
     connection: () => connection,
     useConnection(name) {
       connection = name
