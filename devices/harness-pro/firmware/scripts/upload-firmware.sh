@@ -62,6 +62,8 @@ try:
     import PIL; pil = PIL.__version__
 except Exception: pil = "none"
 print("%s\t%d.%d\t%s" % (sys.executable, sys.version_info[0], sys.version_info[1], pil))'
+# PROBE_RE: that line, split on its tabs alone, so an empty sys.executable is still a field.
+PROBE_RE=$'^(.*)\t([0-9]+)\\.([0-9]+)\t([^\t]+)$'
 BAKE_PY=""
 if [ "$NO_BUILD" -eq 0 ] && [ -z "$CHECK_ONLY$MERGE_TEST$VERIFY_TEST$VERSION_TEST$PLAN_TEST" ]; then
     if [ -n "${UPLOAD_FW_PYTHONS:-}" ]; then read -ra CANDIDATES <<<"$UPLOAD_FW_PYTHONS"
@@ -73,14 +75,12 @@ if [ "$NO_BUILD" -eq 0 ] && [ -z "$CHECK_ONLY$MERGE_TEST$VERIFY_TEST$VERSION_TES
         case "$seen" in *"|$py|"*) continue ;; esac
         seen="$seen$py|"
         probe="$("$py" -c "$PROBE_PY" 2>/dev/null)" || probe=""
-        IFS=$'\t' read -r exe pyver pil <<<"${probe##*$'\n'}"
-        if [ -z "$exe" ] || ! [[ "$pyver" =~ ^([0-9]+)\.([0-9]+)$ ]]; then
-            tried="${tried:+$tried; }$py: no answer"; continue
-        fi
-        [ "$pil" = "$PILLOW" ] && { BAKE_PY="$exe"; break; }
-        tried="${tried:+$tried; }$py: Python $pyver, $([ "$pil" = none ] && echo "no Pillow" || echo "Pillow $pil")"
-        if [ -z "$fix_py" ] && { [ "${BASH_REMATCH[1]}" -gt 3 ] || { [ "${BASH_REMATCH[1]}" -eq 3 ] && [ "${BASH_REMATCH[2]}" -ge 10 ]; }; }
-        then fix_py="$py"; fi
+        [[ "${probe##*$'\n'}" =~ $PROBE_RE ]] || { tried="${tried:+$tried; }$py: no answer"; continue; }
+        major="${BASH_REMATCH[2]}"; minor="${BASH_REMATCH[3]}"; pil="${BASH_REMATCH[4]}"
+        # An empty sys.executable (some embedded builds) leaves the candidate's own path.
+        [ "$pil" = "$PILLOW" ] && { BAKE_PY="${BASH_REMATCH[1]:-$py}"; break; }
+        tried="${tried:+$tried; }$py: Python $major.$minor, $([ "$pil" = none ] && echo "no Pillow" || echo "Pillow $pil")"
+        if [ -z "$fix_py" ] && { [ "$major" -gt 3 ] || { [ "$major" -eq 3 ] && [ "$minor" -ge 10 ]; }; }; then fix_py="$py"; fi
     done
     [ -n "$BAKE_PY" ] || {
         install="-m pip install --user --break-system-packages pillow==$PILLOW"
