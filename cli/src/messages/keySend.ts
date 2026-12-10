@@ -101,9 +101,8 @@ const refusal = <C extends KeysCode>(code: C, said: RefusalSaid<C>): MessageErro
 
 export function createKeySend(deps: KeySendDeps): (payload: Record<string, unknown>) => Promise<{ id: string; state: 'sent' }> {
   /** The command, refused in the order the sender can act on: its own pane and setting, the keys, then the teammate.
-   *  `seen.tab` is the tab once one is known, for the log; `seen.across`, whether the teammate shares no tab with the
-   *  sender, for the measure. */
-  async function keys(payload: Record<string, unknown>, checked: ReturnType<typeof checkKeys>, seen: { tab: string; across: boolean }): Promise<string> {
+   *  `seen.across`, whether the teammate shares no tab with the sender, for the measure. */
+  async function keys(payload: Record<string, unknown>, checked: ReturnType<typeof checkKeys>, seen: { across: boolean }): Promise<string> {
     const started = deps.now()
     const pane = typeof payload.pane === 'string' ? payload.pane : ''
     const session = pane ? deps.sender(pane) : null
@@ -131,7 +130,6 @@ export function createKeySend(deps: KeySendDeps): (payload: Record<string, unkno
       if (!deps.on()) throw new MessageError('MESSAGES_OFF', deps.offText)
       throw refusal(placed, { name: mate.name })
     }
-    seen.tab = placed.tabId
     // The sender is here, so each of its tabs is listed, marked `to` where the teammate is not in it (logTabs.ts); none
     // listed is the one tab both are in.
     seen.across = placed.tabs.length > 0 && placed.tabs.every((tab) => tab.other !== undefined)
@@ -183,18 +181,18 @@ export function createKeySend(deps: KeySendDeps): (payload: Record<string, unkno
     // that are not all listed are logged as none, as what was typed may be anything.
     const checked = checkKeys(payload.keys)
     const logged = 'keys' in checked ? checked.keys : []
-    const seen = { tab: '-', across: false }
+    const seen = { across: false }
     try {
       const id = await keys(payload, checked, seen)
       deps.count(metricOf('sent'))
       if (seen.across) deps.count('agent_keys_sent_across_tabs')
-      deps.log(keysLogLine('sent', seen.tab, logged, 'ok'))
+      deps.log(keysLogLine('sent', logged, 'ok'))
       return { id, state: 'sent' }
     } catch (error) {
       // A fault of its own is answered as the service's request gate answers it (service.ts `agent_messages`).
       const code = error instanceof MessageError ? error.code : 'MESSAGES_UNAVAILABLE'
       deps.count(metricOf(code))
-      deps.log(keysLogLine('sent', seen.tab, logged, code))
+      deps.log(keysLogLine('sent', logged, code))
       throw error
     }
   }

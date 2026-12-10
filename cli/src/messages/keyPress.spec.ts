@@ -448,10 +448,10 @@ describe('createKeyPress', () => {
     // Arrived again: the same command, no second line.
     await press(request())
     expect(logs).toEqual([
-      keysLogLine('pressed', 'app', ['2', 'Enter'], 'ok'),
-      keysLogLine('pressed', '-', ['2', 'Enter'], 'NOT_YOURS'),
-      keysLogLine('pressed', '-', ['2', 'Enter'], 'NOT_YOURS'),
-      keysLogLine('pressed', '-', ['2', 'Enter'], 'NOT_YOURS'),
+      keysLogLine('pressed', ['2', 'Enter'], 'ok'),
+      keysLogLine('pressed', ['2', 'Enter'], 'NOT_YOURS'),
+      keysLogLine('pressed', ['2', 'Enter'], 'NOT_YOURS'),
+      keysLogLine('pressed', ['2', 'Enter'], 'NOT_YOURS'),
     ])
     for (const line of logs) expect(line).not.toMatch(/lead|builder|other|laptop|studio|desk|m1|m2|m3|m0abc/)
   })

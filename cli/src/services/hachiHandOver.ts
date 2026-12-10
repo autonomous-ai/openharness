@@ -63,7 +63,7 @@ export function createHachiHandOver(deps: HachiHandOverDeps) {
           try { await deps.tell(row.child.machineId, { action: 'handed', row: line }) } catch (error) {
             if (error instanceof RefusedError && error.code === 'NOT_YOURS') {
               refused.add(childKey(row))
-              deps.log(`[hachi] its machine refused to hand ${row.child.agentId.slice(0, 8)} to the person (NOT_YOURS): not asked again.`)
+              deps.log('[hachi] its machine refused to hand a harness to the person (NOT_YOURS): not asked again.')
               continue
             }
             deps.log(`[hachi] could not hand ${row.child.agentId.slice(0, 8)} to the person on its machine yet: ${errorKind(error)}. Asked again at the next look.`)

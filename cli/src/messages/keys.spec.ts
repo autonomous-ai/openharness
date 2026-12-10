@@ -151,10 +151,10 @@ describe('KeyRate', () => {
 describe('labels and logs', () => {
   it('labels and logs carry key names and counts only', () => {
     expect(keysLabel(['2', 'Enter'])).toBe('keys: 2 Enter')
-    expect(keysLogLine('sent', 't1', ['2', 'Enter'], 'ok')).toBe('[agent-keys] tab t1 · 2 keys (digit, Enter) · sent')
-    expect(keysLogLine('pressed', 't1', ['Down', 'Down', 'Enter'], 'ok'))
-      .toBe('[agent-keys] tab t1 · 3 keys (Down, Enter) · pressed')
-    expect(keysLogLine('sent', 't1', ['Esc'], 'NOT_LEADER')).toBe('[agent-keys] tab t1 · 1 key (Esc) · not sent · NOT_LEADER')
+    expect(keysLogLine('sent', ['2', 'Enter'], 'ok')).toBe('[agent-keys] 2 keys (digit, Enter) · sent')
+    expect(keysLogLine('pressed', ['Down', 'Down', 'Enter'], 'ok'))
+      .toBe('[agent-keys] 3 keys (Down, Enter) · pressed')
+    expect(keysLogLine('sent', ['Esc'], 'NOT_LEADER')).toBe('[agent-keys] 1 key (Esc) · not sent · NOT_LEADER')
   })
 })
 

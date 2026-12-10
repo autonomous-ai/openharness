@@ -201,7 +201,7 @@ describe('harness keys, on the leader\'s computer', () => {
       from: { machineId: 'm1', agentId: 'lead' }, to: [{ machineId: 'm1', agentId: 'api', state: 'delivered' }], keys: ['2', 'Enter'] }])
     expect(t.count.mock.calls).toEqual([['agent_keys_sent']])
     // One line for the command on this computer, the sender's and the teammate's, with no name.
-    expect(logged.filter((line) => line.startsWith('[agent-keys]'))).toEqual([keysLogLine('sent', 'app', ['2', 'Enter'], 'ok')])
+    expect(logged.filter((line) => line.startsWith('[agent-keys]'))).toEqual([keysLogLine('sent', ['2', 'Enter'], 'ok')])
     // Kept across a restart.
     expect(new MessageStore(t.stateDir).entry(id)?.message.keys).toEqual(['2', 'Enter'])
     // The door takes the terminal's names: Esc is tmux's Escape.
@@ -351,7 +351,7 @@ describe('harness keys, on the teammate\'s computer', () => {
     expect(await t.ask(pressOf(), LAPTOP)).toEqual({ state: 'sent' })
     expect(t.pressKeys.mock.calls).toEqual([['api', ['2', 'Enter'], by()]])
     // The teammate's computer logs a command from another once; the leader's logs it where it was sent.
-    expect(logged.filter((line) => line.startsWith('[agent-keys]'))).toEqual([keysLogLine('pressed', 'app', ['2', 'Enter'], 'ok')])
+    expect(logged.filter((line) => line.startsWith('[agent-keys]'))).toEqual([keysLogLine('pressed', ['2', 'Enter'], 'ok')])
     expect(await t.history()).toEqual([{ id: 'm0000001', tabId: 'app', at: expect.any(Number), from: fromPhone, to: [toApi], keys: ['2', 'Enter'],
       statuses: [expect.objectContaining({ machineId: 'm1', agentId: 'api', state: 'delivered' })] }])
     expect(t.frames().at(-1)).toMatchObject({ messageId: 'm0000001', from: phone, to: [{ agentId: 'api', state: 'delivered' }], keys: ['2', 'Enter'] })
@@ -477,7 +477,7 @@ describe('harness keys across the account', () => {
     expect(t.pressKeys).not.toHaveBeenCalled()
     // One line each, by its code; no key for a command whose keys are not all listed, as what was sent may be anything.
     expect(logged.filter((line) => line.startsWith('[agent-keys]')))
-      .toEqual([keysLogLine('pressed', '-', [], 'BAD_KEY'), keysLogLine('pressed', 'web', ['Enter'], 'LEADS_TAB')])
+      .toEqual([keysLogLine('pressed', [], 'BAD_KEY'), keysLogLine('pressed', ['Enter'], 'LEADS_TAB')])
   })
 
   it('the key entry is in both ends\' tabs\' logs', async () => {

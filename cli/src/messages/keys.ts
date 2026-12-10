@@ -112,12 +112,12 @@ export function keysLabel(keys: readonly KeyName[]): string {
   return `keys: ${keys.join(' ')}`
 }
 
-/** One log line a command: the tab, the count of keys and their kinds, and the result. A digit is logged as `digit`,
- *  as the option it picked is the person's business; no name and no id of a harness or a person. */
-export function keysLogLine(side: 'sent' | 'pressed', tabId: string, keys: readonly KeyName[], result: 'ok' | KeysCode | string): string {
+/** One log line a command: the count of keys and their kinds, and the result. A digit is logged as `digit`, as the
+ *  option it picked is the person's business; no name and no id of a harness, a tab or a person. */
+export function keysLogLine(side: 'sent' | 'pressed', keys: readonly KeyName[], result: 'ok' | KeysCode | string): string {
   const kinds = [...new Set(keys.map((key) => (isDigit(key) ? 'digit' : key)))].join(', ')
   const count = `${keys.length} ${keys.length === 1 ? 'key' : 'keys'}`
-  return `[agent-keys] tab ${tabId} · ${count} (${kinds}) · ${result === 'ok' ? side : `not ${side} · ${result}`}`
+  return `[agent-keys] ${count} (${kinds}) · ${result === 'ok' ? side : `not ${side} · ${result}`}`
 }
 
 /** 60 keys a minute per sender. Only the last minute is kept, pruned on each use, so a sender that went quiet costs

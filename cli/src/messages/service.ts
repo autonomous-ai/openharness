@@ -1951,7 +1951,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       // logged as the receiving computer logs a refusal (keyPress.ts), with no key: what was sent may be anything.
       const checked = checkKeys(payload.keys)
       if (!('keys' in checked) && checked.code === 'BAD_KEY') {
-        console.log(keysLogLine('pressed', '-', [], 'BAD_KEY'))
+        console.log(keysLogLine('pressed', [], 'BAD_KEY'))
         throw new MessageError('BAD_KEY', keysRefusal('BAD_KEY', {}))
       }
       throw new MessageError('INVALID_REQUEST', 'That is not a key command.')

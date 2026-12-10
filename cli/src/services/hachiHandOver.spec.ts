@@ -63,7 +63,7 @@ describe('handing what Hachi started to the person', () => {
     await t.hand.over('hachi')
     await t.hand.over('hachi')
     expect(tell).toHaveBeenCalledOnce()
-    expect(t.log.mock.calls).toEqual([['[hachi] its machine refused to hand far-away to the person (NOT_YOURS): not asked again.']])
+    expect(t.log.mock.calls).toEqual([['[hachi] its machine refused to hand a harness to the person (NOT_YOURS): not asked again.']])
     expect(t.count).not.toHaveBeenCalled()
   })
 })

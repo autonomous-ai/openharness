@@ -90,8 +90,8 @@ export function createKeyPress(deps: KeyPressDeps): (request: KeyPressRequest, a
   const senderOf = (request: KeyPressRequest): string => `${request.from.machineId}/${request.from.agentId}`
   /** Logged here for a command from another computer: this computer's own leader's is logged once, where it was sent
    *  (keySend.ts). */
-  const logged = (asker: string, tabId: string | null, keys: KeyPressRequest['keys'], result: KeyPressResult): void => {
-    if (asker !== deps.self()) deps.log(keysLogLine('pressed', tabId ?? '-', keys, 'state' in result ? 'ok' : result.error))
+  const logged = (asker: string, keys: KeyPressRequest['keys'], result: KeyPressResult): void => {
+    if (asker !== deps.self()) deps.log(keysLogLine('pressed', keys, 'state' in result ? 'ok' : result.error))
   }
 
   async function press(request: KeyPressRequest, asker: string): Promise<KeyPressResult> {
@@ -108,7 +108,7 @@ export function createKeyPress(deps: KeyPressDeps): (request: KeyPressRequest, a
     let tabs: LogTab[] = []
     // Recorded in the history once its tab is known.
     const done = (result: KeyPressResult): KeyPressResult => {
-      logged(asker, tabId, keys, result)
+      logged(asker, keys, result)
       if (tabId) {
         const sender = { ...from, ...deps.named(from), engine: request.from.engine }
         const entry: KeysEntry = { id, tabId, from: sender, to, keys, at, ...(tabs.length ? { tabs } : {}) }
@@ -166,7 +166,7 @@ export function createKeyPress(deps: KeyPressDeps): (request: KeyPressRequest, a
     // nothing, so the real sender's command under that id is judged as if it had never come.
     if (!asker || asker !== request.from.machineId) {
       const result: KeyPressResult = { error: 'NOT_YOURS' }
-      logged(asker, null, request.keys, result)
+      logged(asker, request.keys, result)
       return Promise.resolve(result)
     }
     // Answered as the same command, an id kept for anything else would tell what became of that one.
