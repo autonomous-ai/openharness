@@ -1215,6 +1215,15 @@ describe('the person\'s Start and Stop', () => {
     expect(sw.port.published('a1')).toEqual({ state: 'ready' })
   })
 
+  // It may hold the agent: its Stop is tried, and that it was not kept is said, never taken for an id it does not hold.
+  it('a Stop of an agent not running here, on a state file that cannot be read, says it was not kept', async () => {
+    writeFileSync(join(dataDir, 'agent-browser.json'), '{ not json')
+    const sw = startSwitching([])
+    const log = vi.spyOn(console, 'log')
+    expect(await sw.requests.agent_browser_stop!({ agentId: 'a1' }, LOCAL)).toEqual({ ok: true })
+    expect(log).toHaveBeenCalledWith('agent browser: its Stop was not kept · PodmanError STATE_UNREADABLE')
+  })
+
   it('the person\'s Stop holds the browser; their Start lifts the hold', async () => {
     const sw = startSwitching()
     await sw.requests.agent_browser_start!({ agentId: 'a1' }, LOCAL)
