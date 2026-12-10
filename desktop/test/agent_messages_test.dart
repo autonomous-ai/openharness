@@ -916,7 +916,9 @@ void main() {
       await messages.pollRemote(tabs);
       await messages.pollRemote(tabs);
       expect(
-        [for (final tab in ['app', 'ops', 'web']) messages.trafficFor(tab)],
+        [
+          for (final tab in ['app', 'ops', 'web']) messages.trafficFor(tab),
+        ],
         [1, 1, 1],
       );
     });

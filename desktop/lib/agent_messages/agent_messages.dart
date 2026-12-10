@@ -406,6 +406,11 @@ class AgentMessagesController extends ChangeNotifier {
 
   final _traffic = <String, int>{};
   final _seenMessages = <String>{};
+
+  /// The messages each tab's log moved for, as `tab\nmessage`: one under
+  /// several tabs moves each of them once, whichever computer or frame says
+  /// it first.
+  final _movedIn = <String>{};
   // A mark holds the timer that ends it, so nothing has to compare clocks to
   // know it is over.
   final _marks = <String, (PaneMessageMark, Timer)>{};
@@ -503,6 +508,7 @@ class AgentMessagesController extends ChangeNotifier {
           if (tab is String && tab.isNotEmpty) tab,
     }.map(deskTabOf).toSet()) {
       _countTraffic(tab);
+      if (payload['messageId'] case final String id) _movesIn(tab, id);
     }
     final id = payload['messageId'];
     // Each status change says the message again; it marks its panes once.
@@ -531,6 +537,18 @@ class AgentMessagesController extends ChangeNotifier {
   /// shows nothing of it.
   void _countTraffic(String tabId) {
     _traffic[tabId] = trafficFor(tabId) + 1;
+  }
+
+  /// Whether [messageId] is new to [tabId]'s log; remembered either way.
+  /// A round reads at most 20 a tab, and only those of the last
+  /// [remoteRecency] are kept: 2,000 holds every desk tab's of a few
+  /// computers.
+  bool _movesIn(String tabId, String messageId) {
+    if (!_movedIn.add('$tabId\n$messageId')) return false;
+    while (_movedIn.length > 2000) {
+      _movedIn.remove(_movedIn.first);
+    }
+    return true;
   }
 
   /// Whether [messageId] is new to this window; remembered either way.
@@ -571,10 +589,7 @@ class AgentMessagesController extends ChangeNotifier {
         final messages = await _historyFrom(machineId, tabId, limit: 20);
         if (_disposed || account != _account) return;
         if (messages == null) continue;
-        // A message logged under two tabs is new only in the first one read:
-        // it moves every tab it is under, as its frame would.
-        final moved = <String>{};
-        var marked = false;
+        var moved = false, marked = false;
         for (final message in messages) {
           final fresh = _remember(message.id);
           if (now().difference(message.at) >= remoteRecency) continue;
@@ -590,14 +605,12 @@ class AgentMessagesController extends ChangeNotifier {
           } else if (fresh) {
             _markPanes(message.from, message.to);
           }
-          if (fresh) {
-            moved
-              ..add(tabId)
-              ..addAll((message.otherTabs?.tabIds ?? const []).map(deskTabOf));
-          }
+          // New to this tab, not to the window: a message under several
+          // tabs is read in each of them, and moves each once.
+          moved |= _movesIn(tabId, message.id);
         }
-        moved.forEach(_countTraffic);
-        if (moved.isNotEmpty || marked) _notify();
+        if (moved) _countTraffic(tabId);
+        if (moved || marked) _notify();
       }
     } finally {
       _polling.remove(machineId);
@@ -795,6 +808,7 @@ class AgentMessagesController extends ChangeNotifier {
     _reads++;
     _traffic.clear();
     _seenMessages.clear();
+    _movedIn.clear();
     _polling.clear();
     _stopTimers();
     _loaded = false;
