@@ -71,10 +71,16 @@ static void needs_names(void)
     NAME("needs:agents");
     U.nav.card.up = true;
     NAME("needs:page");
-    U.nav.listen.on = true;
-    NAME("needs:listen");   // the voice owns the glass, over the page too
-    U.nav.listen.checked = true;
-    NAME("needs:sent");
+    U.nav.card.up = false;
+    U.nav.depth = 3;
+    push(POD_V_TALK);       // a row's Talk: Pets' own screens over the list (#5127), named as Pets names them
+    NAME("talk");
+    top()->view = POD_V_AGENT;
+    NAME("agent");
+    top()->view = POD_V_RECAP;
+    NAME("recap");
+    U.nav.listen.on = U.nav.listen.checked = true;
+    NAME("needs:sent");     // the sent check after a Reply owns the glass
     pod_ui_ota(&U, "0.1.0", "0.1.1", 0, true);
     NAME("ota");
 }

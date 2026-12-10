@@ -2048,8 +2048,8 @@ static void nav_test_card_survives_follow(void) {
     CHECK(!N.card.up && !N.card.reply_row[0] && !N.card.clarify_ms);
 }
 
-// ---- the Needs mode (the Inbox mode): the stack is rooted at the calm screen and Talk's lists push on it; listening is an
-// overlay (N.listen), not a frame ----
+// ---- the Needs mode (the Inbox mode): the stack is rooted at the calm screen and Talk's lists push on it; a row's Talk pushes
+// Pets' own TALK frame over its list (#5127) ----
 static uint32_t s_draws;
 static uint32_t draw_next(void) { return s_draws++; }   // the calm pick's seam: 0, 1, 2, ... is StandBy, Orbit, StandBy with the wall clock
 static void talked_row(pod_talked_t *r, const char *id, const char *name, const char *engine, pod_talked_state_t st) {
@@ -2077,14 +2077,14 @@ static void needs_fresh(void) {
 static void nav_test_needs_init_is_calm(void) {
     fresh();
     to_agent(0, 0);                   // a Pets stack, a card and a voice: the mode's first screen forgets them
+    act(POD_A_TALK, 0, 0);
     N.card.up = true;
-    N.listen.on = true;
     pod_model_wall(&M, 1796812920u, 0, true, 0);
     s_draws = 0;
     pod_model_random(draw_next);
     pod_nav_init_needs(&N, &M);
     CHECK(N.depth == 1 && top()->view == POD_V_CALM && N.calm == POD_CALM_STANDBY && s_draws == 1);
-    CHECK(!N.card.up && !N.listen.on);
+    CHECK(!N.card.up && !N.sending);
     pod_model_reset(&M);              // no wall clock: StandBy is never drawn (D8), Orbit with no draw
     pod_nav_init_needs(&N, &M);
     CHECK(N.depth == 1 && top()->view == POD_V_CALM && N.calm == POD_CALM_ORBIT && s_draws == 1);
@@ -2166,26 +2166,34 @@ static void nav_test_talk_app_emits_app_pick(void) {
     pod_model_random(NULL);
 }
 
-static void nav_test_talk_to_recent_outside_ring_emits_voice_begin(void) {
+static const pod_frame_t *under(void) { return &N.stack[N.depth - 2]; }
+
+// A row's tap pushes Pets' TALK frame for its agent over the list (talk_prev AGENT, VOICE_BEGIN), the list under it as it was: from
+// Recents (its agent kept by id: the ring may not hold it) and from an agents list. Not from the calm screen, not for a row that is
+// not there, and not for an offline machine's.
+static void nav_test_needs_talk_to_pushes_talk(void) {
     needs_fresh();
     CHECK(!pod_model_find(&M, "far"));
-    CHECK(act(POD_A_TALK_TO, 0, 5).fx == POD_FX_NONE && !N.listen.on);   // not from the calm screen
+    CHECK(act(POD_A_TALK_TO, 0, 5).fx == POD_FX_NONE && N.depth == 1);   // not from the calm screen
     act(POD_A_NEEDS_TALK, 0, 0);
-    pod_out_t o = act(POD_A_TALK_TO, 0, 1234);
-    CHECK(o.fx == POD_FX_VOICE_BEGIN && !strcmp(o.agent, "far") && o.row[0] == 0);
-    CHECK(N.listen.on && !N.listen.sending && !N.listen.checked && N.listen.started_ms == 1234);
-    CHECK(!strcmp(N.listen.agent, "far") && !strcmp(N.listen.name, "Faraway") && !strcmp(N.listen.engine, "codex"));
-    CHECK(N.depth == 2 && top()->view == POD_V_TALK_LIST);               // an overlay: the list stays under it, no TALK frame
-    CHECK(act(POD_A_TALK_TO, 1, 1300).fx == POD_FX_NONE && !strcmp(N.listen.agent, "far"));   // one voice at a time
-    memset(&N.listen, 0, sizeof N.listen);
-    CHECK(act(POD_A_TALK_TO, 2, 1400).fx == POD_FX_NONE && !N.listen.on);                     // no such row
+    act(POD_A_SCROLL, 1, 0);
+    pod_out_t o = act(POD_A_TALK_TO, 1, 1234);                            // a2, from Recents
+    CHECK(o.fx == POD_FX_VOICE_BEGIN && !strcmp(o.agent, "a2") && o.row[0] == 0);
+    CHECK(N.depth == 3 && top()->view == POD_V_TALK && !strcmp(top()->agent, "a2") && N.talk_prev == POD_V_AGENT);
+    CHECK(N.talk_started_ms == 1234 && !N.sending && under()->view == POD_V_TALK_LIST && under()->scroll == 1);
+    CHECK(act(POD_A_TALK_TO, 0, 1300).fx == POD_FX_NONE && N.depth == 3 && !strcmp(top()->agent, "a2"));   // one voice at a time
+    act(POD_A_BACK, 0, 1400);
+    o = act(POD_A_TALK_TO, 0, 1500);                                      // far, which the ring does not hold
+    CHECK(o.fx == POD_FX_VOICE_BEGIN && !strcmp(o.agent, "far") && N.depth == 3 && top()->view == POD_V_TALK && !strcmp(top()->agent, "far"));
+    act(POD_A_BACK, 0, 1600);
+    CHECK(act(POD_A_TALK_TO, 2, 1700).fx == POD_FX_NONE && N.depth == 2);                       // no such row
     // An agents list's row: the agent as the roster has it
     act(POD_A_TABS_LIST, 0, 0);
     act(POD_A_TAB_AGENTS, 0, 0);                                          // Build: a1 a2 a3
-    o = act(POD_A_TALK_TO, 1, 1500);
-    CHECK(o.fx == POD_FX_VOICE_BEGIN && !strcmp(o.agent, "a2") && !strcmp(N.listen.name, "Beta") && !strcmp(N.listen.engine, "codex"));
-    CHECK(N.depth == 4 && top()->view == POD_V_AGENTS_LIST);
-    memset(&N.listen, 0, sizeof N.listen);
+    o = act(POD_A_TALK_TO, 1, 1800);
+    CHECK(o.fx == POD_FX_VOICE_BEGIN && !strcmp(o.agent, "a2") && N.depth == 5 && top()->view == POD_V_TALK && !strcmp(top()->agent, "a2"));
+    CHECK(under()->view == POD_V_AGENTS_LIST && !strcmp(under()->tab_id, "s1"));
+    act(POD_A_BACK, 0, 1900);
     // An offline machine has nobody to hear it (its row has no hit; a stale tap is no pick either)
     static const char *x[] = {"a1", "a2", "a3"}, *y[] = {"a4", "zz"};
     const char *const *ids[2] = {x, y};
@@ -2200,20 +2208,131 @@ static void nav_test_talk_to_recent_outside_ring_emits_voice_begin(void) {
     act(POD_A_TAB_AGENTS, 1, 0);                                          // Docs: a4, zz
     const pod_agent_t *l[POD_AGENTS_MAX];
     CHECK(pod_nav_list(&N, &M, l, POD_AGENTS_MAX) == 2 && pod_model_eff(&M, l[1]) == POD_OFFLINE);
-    CHECK(act(POD_A_TALK_TO, 1, 1600).fx == POD_FX_NONE && !N.listen.on);
-    o = act(POD_A_TALK_TO, 0, 1700);
-    CHECK(o.fx == POD_FX_VOICE_BEGIN && !strcmp(o.agent, "a4") && !strcmp(N.listen.name, "Delta"));
+    CHECK(act(POD_A_TALK_TO, 1, 2000).fx == POD_FX_NONE && N.depth == 4 && top()->view == POD_V_AGENTS_LIST);
+    o = act(POD_A_TALK_TO, 0, 2100);
+    CHECK(o.fx == POD_FX_VOICE_BEGIN && !strcmp(o.agent, "a4") && N.depth == 5 && top()->view == POD_V_TALK);
     pod_model_random(NULL);
 }
 
-static void nav_test_needs_listen_survives_sync(void) {
+// The deepest list, calm -> Talk -> Tabs -> a tab's agents, takes the fifth frame for Talk's; ‹ returns to that agents list as it was.
+// Pets' own stack still stops at four (nav_test_depth_cap).
+static void nav_test_needs_deepest_talk(void) {
+    needs_fresh();
+    act(POD_A_NEEDS_TALK, 0, 0);
+    act(POD_A_TABS_LIST, 0, 0);
+    act(POD_A_TAB_AGENTS, 0, 0);                                          // Build: a1 a2 a3
+    act(POD_A_SCROLL, 1, 0);
+    CHECK(N.depth == 4 && top()->view == POD_V_AGENTS_LIST && top()->scroll == 1);
+    pod_out_t o = act(POD_A_TALK_TO, 2, 1000);                            // a3
+    CHECK(o.fx == POD_FX_VOICE_BEGIN && !strcmp(o.agent, "a3") && N.depth == 5 && top()->view == POD_V_TALK);
+    o = act(POD_A_BACK, 0, 2000);                                         // the ‹
+    CHECK(o.fx == POD_FX_VOICE_ABORT && !strcmp(o.agent, "a3") && N.depth == 4 && !N.sending);
+    CHECK(top()->view == POD_V_AGENTS_LIST && top()->tab == 0 && !strcmp(top()->tab_id, "s1") && top()->scroll == 1);
+    pod_model_random(NULL);
+}
+
+// A second tap sends (VOICE_END) and the frame stays up, sending; the agent's real turn shows its room (AGENT) and done its recap
+// (RECAP), as in Pets. On them Pets' TALK, RECAP and SCROLL work, and the lists' own actions do not.
+static void nav_test_needs_talk_send_room_recap(void) {
+    needs_fresh();
+    act(POD_A_NEEDS_TALK, 0, 0);
+    act(POD_A_TALK_TO, 1, 1000);                                          // a2 (idle)
+    pod_out_t o = act(POD_A_TALK, 0, 2000);
+    CHECK(o.fx == POD_FX_VOICE_END && !strcmp(o.agent, "a2") && top()->view == POD_V_TALK && N.sending && N.send_started_ms == 2000);
+    CHECK(!strcmp(N.sent_agent, "a2") && act(POD_A_TALK, 0, 2100).fx == POD_FX_NONE && N.send_started_ms == 2000);   // sent once
+    CHECK(act(POD_A_TALK_TO, 0, 2100).fx == POD_FX_NONE && act(POD_A_TABS_LIST, 0, 2100).fx == POD_FX_NONE && N.depth == 3);
+    pod_model_turn(&M, "a2", "started", NULL, 0, 3000);                   // its real turn: the room while it works
+    CHECK(pod_nav_sync(&N, &M).fx == POD_FX_NONE && top()->view == POD_V_AGENT && !N.sending && N.depth == 3);
+    pod_model_turn(&M, "a2", "done", NULL, 0, 4000);
+    pod_model_recap(&M, "a2", "Done. Tests pass.", false);
+    pod_nav_flip_recaps(&N, &M);                                          // done: its recap
+    CHECK(top()->view == POD_V_RECAP && N.depth == 3 && !strcmp(top()->agent, "a2") && under()->view == POD_V_TALK_LIST);
+    act(POD_A_SCROLL, 40, 4100);                                          // the recap's px, as Pets' scroll
+    CHECK(top()->scroll == 40);
+    o = act(POD_A_TALK, 0, 5000);                                         // talk again from the recap
+    CHECK(o.fx == POD_FX_VOICE_BEGIN && !strcmp(o.agent, "a2") && top()->view == POD_V_TALK && N.talk_prev == POD_V_RECAP);
+    pod_nav_talk_over(&N);
+    CHECK(top()->view == POD_V_RECAP && N.depth == 3);
+    pod_model_turn(&M, "a2", "started", NULL, 0, 6000);                   // working again: the room, and RECAP toggles as in Pets
+    pod_nav_flip_recaps(&N, &M);
+    CHECK(top()->view == POD_V_AGENT);
+    act(POD_A_RECAP, 0, 6100);
+    CHECK(top()->view == POD_V_RECAP && N.depth == 3);
+    pod_model_random(NULL);
+}
+
+// ‹ (BACK, arg 0; the side button's arg 1 alike) on every screen Talk opened pops to the list under it, its scroll kept: from
+// listening and sending it aborts the voice, as Pets' back does; from the room and the recap nothing is left to abort. Home ends
+// any of them at the root, the voice aborted while it records or sends.
+static void nav_test_needs_back_from_talk_frames(void) {
+    static const pod_view_t want[4] = {POD_V_TALK, POD_V_TALK, POD_V_AGENT, POD_V_RECAP};   // listening, sending, room, recap
+    for (int from = 0; from < 4; from++) {
+        for (int side = 0; side < 3; side++) {   // ‹, the side button, Home
+            needs_fresh();
+            act(POD_A_NEEDS_TALK, 0, 0);
+            act(POD_A_SCROLL, 1, 0);
+            act(POD_A_TALK_TO, 1, 1000);                                  // a2
+            if (from >= 1) act(POD_A_TALK, 0, 2000);
+            if (from >= 2) { pod_model_turn(&M, "a2", "started", NULL, 0, 3000); pod_nav_sync(&N, &M); }
+            if (from == 3) { pod_model_turn(&M, "a2", "done", NULL, 0, 4000); pod_model_recap(&M, "a2", "Done.", false); pod_nav_sync(&N, &M); }
+            CHECK(top()->view == want[from] && N.depth == 3 && (from == 1) == N.sending);
+            pod_out_t o = act(side == 2 ? POD_A_NEEDS_HOME : POD_A_BACK, side, 5000);
+            CHECK(o.fx == (from < 2 ? POD_FX_VOICE_ABORT : POD_FX_NONE) && (from >= 2 || !strcmp(o.agent, "a2")) && !N.sending);
+            if (side < 2) CHECK(N.depth == 2 && top()->view == POD_V_TALK_LIST && top()->scroll == 1);
+            else CHECK(N.depth == 1 && top()->view == POD_V_CALM);
+        }
+    }
+    // From an agents list: back on it, its place kept
+    needs_fresh();
+    act(POD_A_NEEDS_TALK, 0, 0);
+    act(POD_A_TABS_LIST, 0, 0);
+    act(POD_A_TAB_AGENTS, 1, 0);                                          // Docs: a4
+    act(POD_A_TALK_TO, 0, 1000);
+    CHECK(act(POD_A_BACK, 0, 2000).fx == POD_FX_VOICE_ABORT && N.depth == 4 && top()->view == POD_V_AGENTS_LIST && !strcmp(top()->tab_id, "s2"));
+    pod_model_random(NULL);
+}
+
+// A recording that ends without the person (talk_over) or a send that never started (unsend) leaves TALK for the room, as in Pets.
+// A Recents agent the model does not hold has no room: listening stays up for it, and once its talk is over or its send released it
+// goes back to the list.
+static void nav_test_needs_talk_over_and_unsend(void) {
+    needs_fresh();
+    act(POD_A_NEEDS_TALK, 0, 0);
+    act(POD_A_TALK_TO, 1, 1000);                                          // a2
+    pod_nav_talk_over(&N);
+    pod_nav_flip_recaps(&N, &M);
+    CHECK(N.depth == 3 && top()->view == POD_V_AGENT && !strcmp(top()->agent, "a2") && !N.sending);
+    act(POD_A_BACK, 0, 1100);
+    act(POD_A_TALK_TO, 1, 1200);
+    act(POD_A_TALK, 0, 1300);
+    pod_nav_unsend(&N);
+    pod_nav_flip_recaps(&N, &M);
+    CHECK(N.depth == 3 && top()->view == POD_V_AGENT && !N.sending && N.sent_agent[0] == 0);
+    act(POD_A_BACK, 0, 1400);
+    act(POD_A_TALK_TO, 0, 1500);                                          // far, which the ring does not hold
+    pod_nav_flip_recaps(&N, &M);
+    CHECK(N.depth == 3 && top()->view == POD_V_TALK && !strcmp(top()->agent, "far"));
+    pod_nav_talk_over(&N);
+    pod_nav_flip_recaps(&N, &M);
+    CHECK(N.depth == 2 && top()->view == POD_V_TALK_LIST);
+    act(POD_A_TALK_TO, 0, 1600);
+    CHECK(act(POD_A_TALK, 0, 1700).fx == POD_FX_VOICE_END && N.sending);
+    pod_nav_flip_recaps(&N, &M);                                          // no agent to wait for: released, and no room to show
+    CHECK(N.depth == 2 && top()->view == POD_V_TALK_LIST && !N.sending);
+    pod_model_random(NULL);
+}
+
+// pod_nav_sync leaves Talk's frame alone: its agent is kept by id (a Recents agent may be outside the ring), so an agent that leaves
+// the roster keeps its listening, and its room, once shown, goes back to the list. An agents list whose tab closed pops to Talk's
+// list, the frame Talk opened kept on top of it.
+static void nav_test_needs_talk_frame_survives_sync(void) {
     needs_fresh();
     act(POD_A_NEEDS_TALK, 0, 0);
     act(POD_A_TALK_TO, 0, 100);                                           // far, which the ring does not hold
     pod_model_turn(&M, "a1", "done", NULL, 0, 200);
     pod_out_t o = pod_nav_sync(&N, &M);
-    CHECK(o.fx == POD_FX_NONE && N.listen.on && !strcmp(N.listen.agent, "far") && N.depth == 2 && top()->view == POD_V_TALK_LIST);
-    memset(&N.listen, 0, sizeof N.listen);
+    CHECK(o.fx == POD_FX_NONE && N.depth == 3 && top()->view == POD_V_TALK && !strcmp(top()->agent, "far"));
+    act(POD_A_BACK, 0, 250);
     // An agents list's agent that leaves the roster, then its tab closing: still listening, Talk's list under it
     act(POD_A_TABS_LIST, 0, 0);
     act(POD_A_TAB_AGENTS, 0, 0);                                          // Build
@@ -2224,14 +2343,17 @@ static void nav_test_needs_listen_survives_sync(void) {
     pod_model_agent(&M, "a4", "Delta", "claude", "box");
     pod_model_agents_end(&M);
     o = pod_nav_sync(&N, &M);
-    CHECK(!pod_model_find(&M, "a2") && o.fx == POD_FX_NONE && N.listen.on && !strcmp(N.listen.agent, "a2") && N.depth == 4);
+    CHECK(!pod_model_find(&M, "a2") && o.fx == POD_FX_NONE && N.depth == 5 && top()->view == POD_V_TALK && !strcmp(top()->agent, "a2"));
     static const char *y[] = {"a4"};
     const char *const *ids[1] = {y};
     uint8_t cnt[1] = {1};
     cable_swarm_t it[1] = {{"s2", "Docs", 1, 1}};
     pod_model_swarms(&M, it, ids, cnt, 1, "s2", NULL, 0);
     o = pod_nav_sync(&N, &M);
-    CHECK(o.fx == POD_FX_NONE && N.listen.on && !strcmp(N.listen.agent, "a2") && N.depth == 2 && top()->view == POD_V_TALK_LIST);
+    CHECK(o.fx == POD_FX_NONE && N.depth == 3 && top()->view == POD_V_TALK && !strcmp(top()->agent, "a2") && under()->view == POD_V_TALK_LIST);
+    pod_nav_talk_over(&N);                                                // its room: a2 has none any more
+    o = pod_nav_sync(&N, &M);
+    CHECK(o.fx == POD_FX_NONE && N.depth == 2 && top()->view == POD_V_TALK_LIST);
     pod_model_random(NULL);
 }
 
@@ -2264,49 +2386,6 @@ static void nav_test_gone_tab_pops_to_talk_list(void) {
     CHECK(pod_nav_sync(&N, &M).fx == POD_FX_NONE && N.depth == 3 && top()->tab == POD_TAB_APP && pod_nav_list(&N, &M, l, POD_AGENTS_MAX) == 0);
     apps_of("harness", "vscode", NULL);
     CHECK(pod_nav_sync(&N, &M).fx == POD_FX_NONE && N.depth == 2 && top()->view == POD_V_TALK_LIST);
-    pod_model_random(NULL);
-}
-
-// While listening, a tap sends; Back ends the voice on the list it began on, the swipe home ends it at the Inbox; a recording that
-// ends without the person (talk_over, unsend) shows that list again. Nothing under the overlay moves.
-static void nav_test_needs_listening_ends(void) {
-    needs_fresh();
-    act(POD_A_NEEDS_TALK, 0, 0);
-    act(POD_A_TABS_LIST, 0, 0);
-    act(POD_A_TAB_AGENTS, 0, 0);                                          // Build
-    act(POD_A_TALK_TO, 1, 100);                                           // a2
-    CHECK(act(POD_A_SCROLL, 2, 150).fx == POD_FX_NONE && top()->scroll == 0);
-    CHECK(act(POD_A_NEEDS_TALK, 0, 150).fx == POD_FX_NONE && act(POD_A_TAB_AGENTS, 1, 150).fx == POD_FX_NONE && N.depth == 4);
-    pod_out_t o = act(POD_A_TALK, 0, 900);
-    CHECK(o.fx == POD_FX_VOICE_END && !strcmp(o.agent, "a2") && N.listen.on && N.listen.sending && N.listen.started_ms == 900);
-    CHECK(act(POD_A_TALK, 0, 950).fx == POD_FX_NONE && N.listen.started_ms == 900);   // sent once
-    o = act(POD_A_BACK, 1, 1000);
-    CHECK(o.fx == POD_FX_VOICE_ABORT && !strcmp(o.agent, "a2") && !N.listen.on && N.depth == 4 && top()->view == POD_V_AGENTS_LIST);
-    act(POD_A_TALK_TO, 0, 1100);                                          // a1
-    o = act(POD_A_NEEDS_HOME, 0, 1200);
-    CHECK(o.fx == POD_FX_VOICE_ABORT && !strcmp(o.agent, "a1") && !N.listen.on && N.depth == 1 && N.calm == POD_CALM_ORBIT);
-    // Its words sent (the check is up): nothing is left to abort
-    act(POD_A_NEEDS_TALK, 0, 1300);
-    act(POD_A_TALK_TO, 0, 1300);                                          // far
-    N.listen.checked = true;
-    o = act(POD_A_NEEDS_HOME, 0, 1400);
-    CHECK(o.fx == POD_FX_NONE && !N.listen.on && N.depth == 1);
-    // Back under the check is the Inbox as well (D18): its words went, so not the list it began on
-    act(POD_A_NEEDS_TALK, 0, 1450);
-    act(POD_A_TABS_LIST, 0, 1450);
-    act(POD_A_TAB_AGENTS, 0, 1450);
-    act(POD_A_TALK_TO, 1, 1450);
-    N.listen.checked = true;
-    o = act(POD_A_BACK, 1, 1460);
-    CHECK(o.fx == POD_FX_NONE && !N.listen.on && N.depth == 1 && top()->view == POD_V_CALM);
-    act(POD_A_NEEDS_TALK, 0, 1500);
-    act(POD_A_TALK_TO, 1, 1500);                                          // a2, from Recents
-    pod_nav_talk_over(&N);
-    CHECK(!N.listen.on && N.depth == 2 && top()->view == POD_V_TALK_LIST);
-    act(POD_A_TALK_TO, 1, 1600);
-    act(POD_A_TALK, 0, 1700);
-    pod_nav_unsend(&N);
-    CHECK(!N.listen.on && N.depth == 2 && top()->view == POD_V_TALK_LIST);
     pod_model_random(NULL);
 }
 
@@ -2421,10 +2500,13 @@ int main(void) {
     nav_test_needs_home_picks_again();
     nav_test_tab_then_agents_then_back_twice();
     nav_test_talk_app_emits_app_pick();
-    nav_test_talk_to_recent_outside_ring_emits_voice_begin();
-    nav_test_needs_listen_survives_sync();
+    nav_test_needs_talk_to_pushes_talk();
+    nav_test_needs_deepest_talk();
+    nav_test_needs_talk_send_room_recap();
+    nav_test_needs_back_from_talk_frames();
+    nav_test_needs_talk_over_and_unsend();
+    nav_test_needs_talk_frame_survives_sync();
     nav_test_gone_tab_pops_to_talk_list();
-    nav_test_needs_listening_ends();
     nav_test_needs_ignores_pets_moves();
     printf("Pod nav: PASS (%d checks)\n", checks);
     return 0;
