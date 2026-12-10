@@ -749,6 +749,15 @@ void main() {
     TerminalPanel panel(WidgetTester tester) =>
         tester.widget<TerminalPanel>(find.byType(TerminalPanel));
 
+    /// The pane types on [connection], and has drawn it: Live comes with the
+    /// link, before the daemon's answer to the open, and a drop goes only to
+    /// a pane drawn taking input.
+    Future<void> typingOn(WidgetTester tester, int connection) async {
+      await liveOn(tester, connection);
+      await settle(tester, () => panel(tester).session.acceptsInput);
+      await tester.pump();
+    }
+
     Future<void> finish(WidgetTester tester) async {
       // A tap into a live terminal arms xterm's double-tap recognizer.
       await tester.pump(const Duration(milliseconds: 400));
@@ -1120,7 +1129,7 @@ void main() {
       daemon.latency = const Duration(milliseconds: 30);
       grant = grantOf('write');
       await draw(tester);
-      await liveOn(tester, 0);
+      await typingOn(tester, 0);
       app.activeSwarm.panes.add(pane);
 
       final notes = Uint8List.fromList(utf8.encode('the owner reads this'));
@@ -1232,7 +1241,7 @@ void main() {
       daemon.latency = const Duration(milliseconds: 30);
       grant = grantOf('write');
       await drawInGrid(tester);
-      await liveOn(tester, 0);
+      await typingOn(tester, 0);
 
       dropOnPane(tester, [
         DropItemFile.fromData(_png, path: '/Users/dana/shot.png'),
