@@ -62,8 +62,9 @@ a,b=json.load(open(src)),json.load(open(dst))
 if not isinstance(b,dict) or any(k != key and (k not in b or b[k] != v) for k,v in a.items()):
     sys.exit("abort: merge changed or dropped a key other than %s" % key)'
 # READ_PY KEY < manifest, the start of NEXT_PY and KEY_PY: cur, the key's version, and m, its X.Y.Z parts; cur is None
-# when the key, or its version, is missing or null (#5109). Anything else stops with the reason: not JSON, not an
-# object, an entry that is not an object (a falsy one too: [] once gave 0.1.0), a version that is not an X.Y.Z string.
+# only when the key is missing or null, as in the round dial's script (#5109). Anything else stops with the reason: not
+# JSON, not an object, an entry that is not an object (a falsy one too: [] once gave 0.1.0), or one whose version is
+# not an ASCII X.Y.Z string (a missing or null version too: {} once gave 0.1.0).
 READ_PY='import json, re, sys
 key = sys.argv[1]
 try: d = json.load(sys.stdin)
@@ -74,8 +75,8 @@ if e is not None and not isinstance(e, dict):
     kind = {bool: "boolean", int: "number", float: "number", str: "string", list: "array"}[type(e)]
     sys.exit("abort: manifest %s entry is %s %s, not an object" % (key, kind, repr(e)[:60]))
 cur = None if e is None else e.get("version")
-m = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", cur) if isinstance(cur, str) else None
-if cur is not None and not m: sys.exit("abort: manifest %s version %r is not X.Y.Z" % (key, cur))
+m = re.fullmatch(r"([0-9]+)\.([0-9]+)\.([0-9]+)", cur) if isinstance(cur, str) else None
+if e is not None and not m: sys.exit("abort: manifest %s version %r is not X.Y.Z" % (key, cur))
 '
 # NEXT_PY KEY < manifest: the version the release builds, the key's patch + 1, or 0.1.0 when the key is absent.
 NEXT_PY="$READ_PY"'print("0.1.0" if cur is None else "%s.%s.%d" % (m[1], m[2], int(m[3]) + 1))'
