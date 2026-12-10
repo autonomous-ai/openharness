@@ -644,6 +644,23 @@ describe('the note and harness send\'s list (the spec\'s section 8)', () => {
     t.service.stop()
   })
 
+  it('the note\'s signature says whether there are more in other tabs: the first one gives a new note, a second none', async () => {
+    vi.useFakeTimers()
+    const t = setup({ tabs: [{ id: 'app', name: 'app', panes: [lead, api] }] })
+    t.service.start()
+    await look(t)
+    expect(notes(t, '%1')).toEqual([expect.not.stringContaining('more in other tabs')])
+    claim(t, '%1')
+    t.tabs.push({ id: 'web', name: 'web', panes: [builder] })
+    await look(t)
+    expect(notes(t, '%1')).toEqual([expect.stringContaining('\n1 more in other tabs: `harness send` lists them.\n')])
+    claim(t, '%1')
+    t.tabs[1].panes.push(pm)
+    await look(t)
+    expect(notes(t, '%1')).toEqual([])
+    t.service.stop()
+  })
+
   it('harness send alone lists every harness by tab, its own tabs first, each once', async () => {
     const t = setup({ tabs: [{ id: 'web', name: 'web', panes: [builder, pm] }, { id: 'app', name: 'app', panes: [lead, api] }, { id: 'ops', name: 'ops', panes: [lead, docs, pm] }] })
     const [noted, list] = String((await t.ask({ action: 'send', pane: '%1' })).roster).split('\n\n')
