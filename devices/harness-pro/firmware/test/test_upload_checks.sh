@@ -42,14 +42,20 @@ SH
 chmod +x "$T/esptool"
 export UPLOAD_FW_ESPTOOL="$T/esptool"
 
-# Fake python3s for the build's font bake (#5114): each answers the script's Pillow probe (-c) with its Pillow version,
-# or fails as a python3 without Pillow does. The test-only UPLOAD_FW_PYTHONS stands in for the script's candidate list;
-# every case that builds gets the one with CI's pin unless it sets its own.
+# Fake python3s for the build's font bake (#5114): each answers the script's probe (-c) as a real python3 does, with
+# one tab-separated line: its sys.executable, its X.Y version and its Pillow version ("none" without Pillow). The
+# test-only UPLOAD_FW_PYTHONS stands in for the script's candidate list; every case that builds gets the one with CI's
+# pin unless it sets its own.
 mkdir "$T/py"
-printf '#!/bin/sh\n[ "$1" = -c ] || exit 2\necho "ModuleNotFoundError: No module named PIL" >&2; exit 1\n' > "$T/py/no-pil"
-cp "$T/py/no-pil" "$T/py/no-pil-2"
-for v in 11.0.0 12.1.1; do printf '#!/bin/sh\n[ "$1" = -c ] || exit 2\necho %s\n' "$v" > "$T/py/pil-$v"; done
-cp "$T/py/pil-12.1.1" "$T/py/pil-12.1.1-b"
+# mkpy NAME PYTHON PILLOW [EXECUTABLE [JUNK]]: EXECUTABLE is what sys.executable says (the fake itself unless given),
+# as a pyenv or asdf shim names another file; JUNK is a line a sitecustomize prints first.
+mkpy() {
+    printf '#!/bin/sh\n[ "$1" = -c ] || exit 2\n[ -z "%s" ] || echo "%s"\nprintf "%%s\\t%%s\\t%%s\\n" "%s" %s %s\n' \
+        "${5:-}" "${5:-}" "${4:-$T/py/$1}" "$2" "$3" > "$T/py/$1"
+}
+mkpy no-pil 3.12 none; mkpy no-pil-2 3.12 none; mkpy py39 3.9 none
+mkpy pil-11.0.0 3.12 11.0.0; mkpy pil-12.1.10 3.12 12.1.10; mkpy pil-12.1.1 3.12 12.1.1; mkpy pil-12.1.1-b 3.13 12.1.1
+mkpy shim 3.12 12.1.1 "$T/py/real-python"; mkpy noisy 3.12 11.0.0 "" "sitecustomize: hello"
 chmod +x "$T/py"/*
 export UPLOAD_FW_PYTHONS="$T/py/pil-12.1.1"
 
@@ -588,9 +594,11 @@ for board in pro max; do
 done
 
 # 14. The build's font bake needs Pillow at CI's pin (#5114). A run that builds picks the first candidate python3 with
-# Pillow 12.1.1 and passes it to idf.py as -DPRO_PYTHON; with none, it refuses before the manifest read and the build
-# (no stub runs), naming every candidate that exists with what it has, and the fix. A run that builds nothing never asks.
-FIX="-m pip install --user pillow==12.1.1"
+# Pillow 12.1.1 and passes its sys.executable to idf.py as -DPRO_PYTHON; with none, it refuses on one line before the
+# manifest read and the build (no stub runs), naming every candidate that exists with what it has, and CI's install
+# command for the first Python 3.10 or later (Pillow 12.1.1 needs one). A run that builds nothing never asks.
+FIX="-m pip install --user --break-system-packages pillow==12.1.1"
+NEWER="Fix: install Python 3.10 or later, then python3 $FIX"
 # pillow_refused NAME LINE ARGS...: exits 1 printing exactly the refusal LINE, and no stub ran.
 pillow_refused() {
     local name="$1" line="$2" out rc; shift 2
@@ -606,15 +614,26 @@ for board in pro max; do
         # shellcheck disable=SC2086 # the cases are word lists
         UPLOAD_FW_PYTHONS="$T/py/missing $T/py/no-pil $T/py/no-pil-2 $T/py/no-pil" pillow_refused \
             "no Pillow anywhere refuses: $args" \
-            "$NEEDS (tried: $T/py/no-pil: none, $T/py/no-pil-2: none). Fix: $T/py/no-pil $FIX" $args
+            "$NEEDS (tried: $T/py/no-pil: Python 3.12, no Pillow; $T/py/no-pil-2: Python 3.12, no Pillow). Fix: $T/py/no-pil $FIX" $args
         # 14b. Pillow at another version is not CI's pin.
         # shellcheck disable=SC2086 # the cases are word lists
         UPLOAD_FW_PYTHONS="$T/py/pil-11.0.0 $T/py/no-pil" pillow_refused "Pillow 11.0.0 refuses: $args" \
-            "$NEEDS (tried: $T/py/pil-11.0.0: 11.0.0, $T/py/no-pil: none). Fix: $T/py/pil-11.0.0 $FIX" $args
+            "$NEEDS (tried: $T/py/pil-11.0.0: Python 3.12, Pillow 11.0.0; $T/py/no-pil: Python 3.12, no Pillow). Fix: $T/py/pil-11.0.0 $FIX" $args
     done
-    # 14b2. No candidate exists at all.
+    # 14b2. No candidate exists at all: first a Python 3.10 or later, then CI's command.
     UPLOAD_FW_PYTHONS="$T/py/missing" pillow_refused "$board: no python3 at all refuses" \
-        "$NEEDS (tried: no python3 found). Fix: python3 $FIX" --board "$board" --dry-run
+        "$NEEDS (tried: no python3 found). $NEWER" --board "$board" --dry-run
+    # 14b3. Pillow 12.1.1 never installs on Python 3.9 (Apple's /usr/bin/python3): the fix names the first 3.10 or later.
+    UPLOAD_FW_PYTHONS="$T/py/py39 $T/py/no-pil" pillow_refused "$board: the fix skips a Python 3.9" \
+        "$NEEDS (tried: $T/py/py39: Python 3.9, no Pillow; $T/py/no-pil: Python 3.12, no Pillow). Fix: $T/py/no-pil $FIX" \
+        --board "$board" --dry-run
+    UPLOAD_FW_PYTHONS="$T/py/py39" pillow_refused "$board: only a Python 3.9 says to install a newer one" \
+        "$NEEDS (tried: $T/py/py39: Python 3.9, no Pillow). $NEWER" --board "$board" --dry-run
+    # 14b4. 12.1.10 is not 12.1.1; a line a sitecustomize prints before the probe's never splits the refusal.
+    UPLOAD_FW_PYTHONS="$T/py/pil-12.1.10" pillow_refused "$board: Pillow 12.1.10 refuses" \
+        "$NEEDS (tried: $T/py/pil-12.1.10: Python 3.12, Pillow 12.1.10). Fix: $T/py/pil-12.1.10 $FIX" --board "$board" --dry-run
+    UPLOAD_FW_PYTHONS="$T/py/noisy" pillow_refused "$board: a sitecustomize's line stays out of the refusal" \
+        "$NEEDS (tried: $T/py/noisy: Python 3.12, Pillow 11.0.0). Fix: $T/py/noisy $FIX" --board "$board" --dry-run
 
     # 14c. The first candidate with 12.1.1 builds: idf.py gets it as -DPRO_PYTHON, and the dry run finishes.
     fresh; board_row "$board"; seed "$META" "$T/manifest.json"
@@ -625,12 +644,24 @@ for board in pro max; do
     need "idf.py got the first Python with 12.1.1" grep -qF -- "-DPRO_PYTHON=$T/py/pil-12.1.1-b " "$W/idf.log"
     need "no refusal" not has "refused:"
     verdict "$board: the first python3 with Pillow 12.1.1 goes to the build"
+    # A shim's python3 runs another file: the build gets the interpreter that was checked, its sys.executable.
+    fresh; board_row "$board"; seed "$META" "$T/manifest.json"
+    UPLOAD_FW_PYTHONS="$T/py/shim" pub --dry-run --board "$board"
+    need "exit 0" [ "$rc" -eq 0 ]
+    need "idf.py got the shim's sys.executable" grep -qF -- "-DPRO_PYTHON=$T/py/real-python " "$W/idf.log"
+    verdict "$board: the build gets the checked interpreter's sys.executable"
 
     # 14d. --check-only, --no-build and the hidden test modes build nothing and never ask for Pillow.
     UPLOAD_FW_PYTHONS="$T/py/no-pil" expect "$board --check-only needs no Pillow" 0 \
         "ok: $T/$board.bin is harness_$board 0.1.0" --board "$board" --check-only "$T/$board.bin"
     UPLOAD_FW_PYTHONS="$T/py/no-pil" expect "$board --version-test needs no Pillow" 0 ">> next version: " \
         --board "$board" --version-test "$T/both.json"
+    UPLOAD_FW_PYTHONS="$T/py/no-pil" expect "$board --merge-test needs no Pillow" 0 '"commander"' \
+        --board "$board" --merge-test "$T/ok.json"
+    UPLOAD_FW_PYTHONS="$T/py/no-pil" expect "$board --verify-test needs no Pillow" 1 "changed or dropped a key" \
+        --board "$board" --verify-test "$T/ok.json" "$T/dropped.json"
+    UPLOAD_FW_PYTHONS="$T/py/no-pil" expect "$board --plan-test needs no Pillow" 0 ">> DRY RUN" \
+        --board "$board" --plan-test 0.1.0 "$T/$board.bin"
     for args in "--no-build --board $board" "--dry-run --no-build --board $board"; do
         fresh; board_row "$board"; seed "$META" "$T/manifest.json"
         mkdir -p "$(dirname "$BUILT")"; app "$BUILT" "$PROJ" "$NEXT"
