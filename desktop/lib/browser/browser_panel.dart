@@ -80,7 +80,7 @@ class BrowserButton extends StatelessWidget {
   );
 }
 
-/// What a failed browser says (`browser.error`), in the agent frame's words.
+/// What a failed browser says (`browser.error`), in the agent frame's words, when [_fix] has no fix for it.
 const _failed = {
   'needs_setup': 'Browser isn\'t set up',
   'podman_install_failed': 'Podman didn\'t install',
@@ -96,6 +96,89 @@ const _failed = {
   'browser_limit': 'Too many browsers on this machine',
   'device_failed': 'Device settings didn\'t apply',
 };
+
+/// A failed browser's fix, for its person: the line, and the commands that do it, the same the agent's CLI prints.
+typedef _Fix = ({String line, List<String> commands});
+
+/// The fix for [browser] on its own computer, which [computer] names, or null with none: a state only the person's
+/// Retry answers, or a frame with no platform (an older daemon), whose commands the panel can't pick.
+_Fix? _fix(AgentBrowser browser, String computer) {
+  final mac = switch (browser.platform) {
+    'darwin' => true,
+    'linux' => false,
+    _ => null,
+  };
+  if (mac == null) return null;
+  // Every machine command names the machine the browser runs on, so the person's other machine is never changed.
+  final m = switch (browser.machine) {
+    final machine? => ' $machine',
+    null => '',
+  };
+  return switch ((browser.error, browser.cause)) {
+    ('podman_memory', _) when mac => (
+      line:
+          'Podman needs 3 GB of memory, 4 GB advised. Stopping its machine '
+          'stops what runs in it.',
+      commands: [
+        'podman machine stop$m && podman machine set --memory 4096$m && '
+            'podman machine start$m',
+      ],
+    ),
+    ('podman_memory', _) => (
+      line:
+          '$computer has less than 3 GB for Podman; the browser can\'t run on '
+          'it.',
+      commands: const [],
+    ),
+    ('needs_setup', 'no_podman') when mac => (
+      line: 'Podman isn\'t installed',
+      commands: const [
+        'brew install podman && podman machine init --memory 4096 && podman '
+            'machine start',
+      ],
+    ),
+    ('needs_setup', 'no_podman') => (
+      line: 'Podman isn\'t installed. Install it with your package manager.',
+      commands: const ['sudo apt install podman', 'sudo dnf install podman'],
+    ),
+    ('needs_setup', 'no_machine') => (
+      line: 'Podman has no machine',
+      commands: [
+        if (mac)
+          'podman machine init --memory 4096$m && podman machine start$m',
+      ],
+    ),
+    ('needs_setup', 'wont_start') => (
+      line: 'Podman\'s machine won\'t start',
+      commands: [if (mac) 'podman machine start$m'],
+    ),
+    ('podman_manual' || 'podman_install_failed', _) when mac => (
+      line: 'Install Podman yourself',
+      commands: const ['brew install podman'],
+    ),
+    ('podman_manual' || 'podman_install_failed', _) => (
+      line: 'Install Podman yourself with your package manager',
+      commands: const [],
+    ),
+    ('podman_old', _) when mac => (
+      line: 'Podman is older than 4.6',
+      commands: const ['brew upgrade podman'],
+    ),
+    ('podman_old', _) => (
+      line: 'Podman is older than 4.6. Update it with your package manager.',
+      commands: const [],
+    ),
+    ('podman_down', _) => (
+      line: 'Podman isn\'t answering',
+      commands: [mac ? 'podman machine start$m' : 'podman info'],
+    ),
+    ('browser_limit', _) => (
+      line: 'Too many browsers on $computer. Stop one, then retry.',
+      commands: const [],
+    ),
+    _ => null,
+  };
+}
 
 /// The setup steps, in order, and the line each one has.
 const _steps = ['installing', 'starting_podman', 'building'];
@@ -604,7 +687,7 @@ class _BrowserPanelState extends State<BrowserPanel> {
     final view = _view;
     return switch (browser.state) {
       'setup' => _progress(browser.step),
-      'failed' => _failedLine(browser.error),
+      'failed' => _failedLine(browser),
       // Setup and its failures are words; only the screen needs a webview.
       'ready' when !WebPanePanel.webviewAvailable => _line(
         'This computer can\'t show the browser',
@@ -641,30 +724,33 @@ class _BrowserPanelState extends State<BrowserPanel> {
     };
   }
 
-  Widget _failedLine(String? error) {
+  /// A failed browser: its fix when it has one, then the button that answers it.
+  Widget _failedLine(AgentBrowser browser) {
+    final error = browser.error;
+    final fix = _fix(browser, _machineName);
     final retry = (
       'Retry',
       () =>
           _ask(() => _app.agentBrowserRetry(widget.machineId, widget.agentId)),
     );
-    return switch (error) {
-      'needs_setup' when !widget.thisComputer => _line(
-        'Set up Browser on $_machineName first',
-      ),
-      'needs_setup' => _line(_failed[error]!, action: ('Install', _install)),
-      'podman_install_failed' => _line(
-        _failed[error]!,
-        action: widget.thisComputer
-            ? (
-                'Retry',
-                () => _ask(() => _app.agentBrowserSetup(widget.machineId)),
-              )
-            : null,
-      ),
-      'state_unreadable' => _line(_failed[error]!),
+    return _line(
       // A failure this build has no words for reads as the browser stopping, which Retry answers too.
-      _ => _line(_failed[error] ?? _failed['browser_stopped']!, action: retry),
-    };
+      fix?.line ?? _failed[error] ?? _failed['browser_stopped']!,
+      commands: fix?.commands ?? const [],
+      action: switch (error) {
+        // Setup runs only on the computer it sets up.
+        'needs_setup' => widget.thisComputer ? ('Install', _install) : null,
+        'podman_install_failed' =>
+          widget.thisComputer
+              ? (
+                  'Retry',
+                  () => _ask(() => _app.agentBrowserSetup(widget.machineId)),
+                )
+              : null,
+        'state_unreadable' => null,
+        _ => retry,
+      },
+    );
   }
 
   /// A browser on its way up or down: a small spinner over [line].
@@ -683,31 +769,46 @@ class _BrowserPanelState extends State<BrowserPanel> {
     ),
   );
 
-  /// One centred line, with an action under it.
-  Widget _line(String line, {(String, VoidCallback)? action, Key? actionKey}) =>
-      Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            spacing: DesktopChrome.controlGap,
-            children: [
-              Text(
-                line,
-                textAlign: TextAlign.center,
-                style: DesktopChrome.control(),
-              ),
-              if (action case (final label, final onPressed))
-                FilledButton(
-                  key: actionKey,
-                  onPressed: onPressed,
-                  child: Text(label),
-                ),
-              if (_refused case final refused?) _refusedLine(refused),
-            ],
+  /// One centred line, with the [commands] that fix what it says and an action under it. A tile too short for them
+  /// scrolls.
+  Widget _line(
+    String line, {
+    List<String> commands = const [],
+    (String, VoidCallback)? action,
+    Key? actionKey,
+  }) => Center(
+    child: SingleChildScrollView(
+      padding: const EdgeInsets.all(24),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        spacing: DesktopChrome.controlGap,
+        children: [
+          Text(
+            line,
+            textAlign: TextAlign.center,
+            style: DesktopChrome.control(),
           ),
-        ),
-      );
+          for (final (i, command) in commands.indexed) ...[
+            if (i > 0) Text('or', style: DesktopChrome.metadata()),
+            SelectableText(
+              command,
+              textAlign: TextAlign.center,
+              style: grid.AppType.mono(color: DesktopChrome.foreground),
+            ),
+          ],
+          if (commands.isNotEmpty)
+            Text('or ask the agent to do it', style: DesktopChrome.metadata()),
+          if (action case (final label, final onPressed))
+            FilledButton(
+              key: actionKey,
+              onPressed: onPressed,
+              child: Text(label),
+            ),
+          if (_refused case final refused?) _refusedLine(refused),
+        ],
+      ),
+    ),
+  );
 
   /// A request the machine did not take, in one 12 grey line.
   Widget _refusedLine(String refused) => Text(

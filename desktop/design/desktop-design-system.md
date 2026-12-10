@@ -366,10 +366,34 @@ is never in the saved layout or the desk.
   `Stopping browser…`, never the starting line; a Stop the computer did not
   take, or took and still shows on 20 s later, goes back to what the browser
   shows. Otherwise one centred line in
-  13 with at most one blue button under it: the failed states' words (`Podman
-  is not running` and Retry, `Browser isn't set up` and Install on that
-  computer, `Set up Browser on Ken Mac first` from another, `Browser data
-  can't be read` alone) and the panel's own: `Browser is slow here` and Retry,
+  13 with at most one blue button under it. A failed state the person or the
+  agent can fix shows its fix, for the browser's computer (macOS or Linux, as
+  the computer says): the line, then each command that does it in 13
+  monospace, selectable, `or` in 12 grey between two, then `or ask the agent
+  to do it` in 12 grey, then the button; a tile too short for it scrolls.
+  The commands are the ones the agent's CLI prints, and name the Podman
+  machine the browser runs on. On macOS: `Podman needs 3 GB of memory, 4 GB
+  advised. Stopping its machine stops what runs in it.` with `podman machine
+  stop && podman machine set --memory 4096 && podman machine start` and
+  Retry; `Podman isn't installed` with `brew install podman && podman machine
+  init --memory 4096 && podman machine start`, `Podman has no machine` with
+  `podman machine init --memory 4096 && podman machine start` and `Podman's
+  machine won't start` with `podman machine start`, each with Install on
+  that computer and none from another; `Install Podman yourself` with `brew
+  install podman`; `Podman is older than 4.6` with `brew upgrade podman`;
+  `Podman isn't answering` with `podman machine start`; each with Retry. On
+  Linux: `Ken Mac has less than 3 GB for Podman; the browser can't run on
+  it.` alone with Retry; `Podman isn't installed. Install it with your
+  package manager.` with `sudo apt install podman` or `sudo dnf install
+  podman` and Install; `Install Podman yourself with your package manager`
+  and `Podman is older than 4.6. Update it with your package manager.` alone
+  with Retry; `Podman isn't answering` with `podman info` and Retry. On both,
+  `Too many browsers on Ken Mac. Stop one, then retry.` alone with Retry. A
+  line with no command has no `or ask the agent to do it`. A computer with an
+  older Harness, which does not say which it is, gets the failed states'
+  words alone (`Podman is not running` and Retry, `Browser isn't set up` and
+  Install on that computer only, `Browser data can't be read` alone), as do
+  the states no command fixes. Then the panel's own: `Browser is slow here` and Retry,
   `Browser lost its connection` and Retry (after the panel's one silent
   reconnect), `Browser is open in too many places`, `Only its owner can open
   this browser`, `Reconnect this machine to open its browser`, `This computer
@@ -380,7 +404,8 @@ is never in the saved layout or the desk.
   didn't answer. Try again.`, `Browser isn't available for this agent`, any
   other `Browser isn't available on Mac Studio right now`. The gallery draws
   the button plain, open and running, and the tile off, starting, refused
-  (`Faye isn't running` under Start), running, failed and stopping.
+  (`Faye isn't running` under Start), running, failed with its fix (too little
+  memory on a Mac's `podman-machine-default`) and stopping.
 - **Browser settings** (`BrowserSettingsPage`, `browser/browser_settings_page.dart`).
   Inside the agent's Browser tile, read from and saved to the agent's
   computer only. `‹ Browser settings` (a compact quiet `DesktopPill` with a

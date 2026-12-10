@@ -224,7 +224,7 @@ Future<AgentMessagesController> _show(
     });
   tester.view.devicePixelRatio = 1;
   // Taller than the gallery needs: each section is its own image, so the page's height is in none of them.
-  tester.view.physicalSize = const Size(760, 5800);
+  tester.view.physicalSize = const Size(760, 6100);
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
     MaterialApp(
@@ -513,7 +513,7 @@ class _Gallery extends StatelessWidget {
           ),
           section(
             'browser-pane',
-            'Browser in a terminal pane\'s header, plain, open and running; its tile off, starting, refused, running, failed and stopping',
+            'Browser in a terminal pane\'s header, plain, open and running; its tile off, starting, refused, running, failed with its fix and stopping',
             [
               Row(
                 children: [
@@ -540,7 +540,8 @@ class _Gallery extends StatelessWidget {
                     SizedBox(
                       key: ValueKey('gallery-browser-$agent'),
                       width: 340,
-                      height: 230,
+                      // Tall enough for the failed tile's whole fix, as a tile beside a terminal is.
+                      height: 310,
                       // In the workspace, whose pane headers are compact.
                       child: BrowserPanel(
                         app: browserApp,
@@ -818,7 +819,7 @@ class _BrowserSettingsApp extends AppNotifier {
         configStore: null,
       ) {
     // Her computer, with one agent's browser off, two she starts (one whose agent isn't running), one's running, one's
-    // whose Podman is down, and one's she is stopping.
+    // whose Podman machine has too little memory, with its fix, and one's she is stopping.
     const machine = Machine(
       machineId: 'm',
       authMode: MachineAuthMode.remote,
@@ -843,7 +844,12 @@ class _BrowserSettingsApp extends AppNotifier {
           id: 'faye-failed',
           name: 'Faye',
           engine: 'claude',
-          browser: AgentBrowser(state: 'failed', error: 'podman_down'),
+          browser: AgentBrowser(
+            state: 'failed',
+            error: 'podman_memory',
+            machine: 'podman-machine-default',
+            platform: 'darwin',
+          ),
         ),
         Agent(
           id: 'faye-stopping',
