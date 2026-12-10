@@ -345,6 +345,21 @@ describe('harness keys, on the teammate\'s computer', () => {
     expect(t.pressKeys).not.toHaveBeenCalled()
   })
 
+  it('a command that names another computer is refused as not yours before anything is said of its id', async () => {
+    const t = setup({ leader: phone })
+    expect(await t.ask(pressOf(), LAPTOP)).toEqual({ state: 'sent' })
+    const message = await t.ask({ action: 'send', pane: '%1', to: 'api', text: 'hi' })
+    // desk names another of laptop's harnesses, under the id of phone's command and under a message's: told neither is
+    // taken, as the computer the request names would be told.
+    const tablet = { ...fromPhone, agentId: 'tablet', name: 'tablet' }
+    for (const id of ['m0000001', message.id]) {
+      for (const asker of [DESK, NO_MACHINE]) {
+        expect(await t.ask(pressOf({ id, from: tablet }), asker)).toEqual({ error: 'NOT_YOURS', detail: NOT_FROM_ASKER })
+      }
+    }
+    expect(t.pressKeys).toHaveBeenCalledTimes(1)
+  })
+
   it('carries a door that may have pressed the keys to the leader as unconfirmed', async () => {
     const { m1, m2 } = pair()
     expect(await m1.ask({ action: 'keys', pane: '%1', to: 'phone', keys: ['2', 'Enter'] })).toMatchObject({ state: 'sent' })
