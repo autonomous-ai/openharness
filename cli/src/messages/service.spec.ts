@@ -560,6 +560,21 @@ describe('a harness and the harnesses it started', () => {
     expect(new Ledger(ledgerPath(root)).parentOf({ machineId: 'm1', agentId: 'web' })).toBeNull()
   })
 
+  it('handed: refuses a hand-over whose Hachi\'s computer is not the one the relay names', async () => {
+    const t = setup()
+    const ledger = new Ledger(ledgerPath(root))
+    ledger.append({ at: 5, depth: 1, by: { machineId: 'm2', agentId: 'hachi', name: 'Hachi', engine: 'claude', hachi: true }, child: { machineId: 'm1', agentId: 'web', name: 'web' } })
+    const row = { at: 9, from: { machineId: 'm2', agentId: 'hachi' }, handed: { machineId: 'm1', agentId: 'web' } }
+    const desk: Asker = { local: false, owner: true, machine: { machineId: 'm3', label: 'desk' } }
+    expect(await t.ask({ action: 'handed', row }, desk)).toEqual(NOT_FROM_ASKER)
+    expect(await t.ask({ action: 'handed', row }, OWNER_REMOTE)).toEqual(NOT_FROM_ASKER)
+    expect(ledger.handedAt({ machineId: 'm1', agentId: 'web' })).toBeNull()
+    // Once m2 handed it, the answer it is owed is m2's alone: another computer learns nothing from asking again.
+    expect(await t.ask({ action: 'handed', row }, OWNER_LAPTOP)).toEqual({ handed: true })
+    expect(await t.ask({ action: 'handed', row }, desk)).toEqual(NOT_FROM_ASKER)
+    expect(await t.ask({ action: 'handed', row }, OWNER_REMOTE)).toEqual(NOT_FROM_ASKER)
+  })
+
   it('stay apart across machines: another machine checks against its own tabs', async () => {
     const t = setup({ tabs: [] })
     start('lead', 'phone', 'm2')
