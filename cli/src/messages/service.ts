@@ -1346,8 +1346,10 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     const known = read()
     const learned = await learnNamesFor([wanted], known, directory.account().members)
     // Read once the names are in: the tabs may have changed while other computers were asked, and Agent Messages turned
-    // off meanwhile leave no harness the account's, each of which would read as another account's.
+    // off meanwhile leave no harness the account's, each of which would read as another account's. So does an account not
+    // known yet (`accountKnown`): that is the tabs not read, which no name changes, and no refusal of the name.
     if (!directory.on()) throw new MessageError('MESSAGES_OFF', MESSAGES_OFF_TEXT)
+    if (!accountKnown()) throw new MessageError('DIRECTORY_UNAVAILABLE', 'Harness could not read who is in which tab. Try again in a moment.')
     const scope = directory.account()
     const found = matchNamed(wanted, learned ? read() : known)
     if (!found.length) throw unknownRecipient(wanted)
