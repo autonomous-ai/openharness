@@ -282,10 +282,13 @@ export class SharedTabs {
     return dataOf(await this.deps.backend(method, path, body))
   }
   /** The shares as the backend lists them; null when they cannot be read now. A backend without the route says so
-   *  (SHARED_TABS_UNSUPPORTED) rather than "cannot be read now", which no wait would change. */
+   *  (SHARED_TABS_UNSUPPORTED) rather than "cannot be read now", which no wait would change. The list never answers 404
+   *  itself, so any 404 is a backend without it, whatever code its body names: one that names NOT_FOUND (a proxy's, the
+   *  end-to-end tests' backend) kept the account unknown for good, and Agent Messages never crossed a tab (tester,
+   *  2026-12-11). */
   private async shares(): Promise<ShareView[] | null> {
     const reply = await this.deps.backend('GET', '/api/agent-messages/shares')
-    if (missing(reply)) throw unsupported()
+    if (reply.status === 404) throw unsupported()
     const list = reply.status === 200 && reply.body.success === true ? record(reply.body.data)?.shares : null
     return Array.isArray(list) ? list.flatMap((s) => { const view = shareOf(s); return view ? [view] : [] }) : null
   }
