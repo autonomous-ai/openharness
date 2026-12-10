@@ -66,6 +66,51 @@ export function parseDirectory(value: unknown): Directory | null {
 
 const same = (a: Member, b: Member): boolean => a.machineId === b.machineId && a.agentId === b.agentId
 
+/** The account's own part of the directory (docs/plans/2026-12-10-account-agent-messages-design.md, section 1): what
+ *  `send` and `show` reach across tabs, and what decides who may press keys. */
+export interface AccountScope {
+  /** The account's own tabs (never one another account shares here: `id === sharedTabId`), each with only its own
+   *  panes: no `accountId`, on one of the account's machines. */
+  tabs: DirectoryTab[]
+  /** Every harness of those tabs, once by agent id, in directory order. */
+  members: Member[]
+}
+
+const NO_ACCOUNT: AccountScope = { tabs: [], members: [] }
+
+/** A pane with an `accountId` is a roster's entry (sharedDirectory.ts), never the desk's word for one of the account's
+ *  own: this account's own harness in another account's tab is reached only inside that tab. A desk pane on a machine
+ *  the account does not list is another account's, which the desk carries only to show it. */
+export function accountScope(directory: Directory, own: (machineId: string) => boolean): AccountScope {
+  const tabs: DirectoryTab[] = []
+  const members: Member[] = []
+  const seen = new Set<string>()
+  for (const tab of directory.tabs) {
+    if (tab.id === tab.sharedTabId) continue
+    const panes = tab.panes.filter((p) => p.accountId === undefined && own(p.machineId))
+    tabs.push({ ...tab, panes })
+    for (const p of panes) if (!seen.has(p.agentId)) { seen.add(p.agentId); members.push(p) }
+  }
+  return { tabs, members }
+}
+
+/** The account's own tabs a harness is in. */
+export function accountTabsOf(scope: AccountScope, member: Member): DirectoryTab[] {
+  return scope.tabs.filter((tab) => tab.panes.some((p) => same(p, member)))
+}
+
+/** Whether a harness is one of the account's, in one of its own tabs. */
+export function inAccount(scope: AccountScope, member: Member): boolean {
+  return scope.members.some((p) => same(p, member))
+}
+
+/** The `leader` of one of `scope.tabs`, listed in that tab as its own pane. Leadership comes from the account's own tab
+ *  data alone, never from a request or another account's roster (the PM's condition, 2026-12-10): a leader may press
+ *  keys in any harness of the account that leads none, so a leader another account could name would be a way in. */
+export function leads(scope: AccountScope, member: Member): boolean {
+  return scope.tabs.some((tab) => !!tab.leader && same(tab.leader, member) && tab.panes.some((p) => same(p, member)))
+}
+
 export interface DirectoryDeps {
   read(): Promise<unknown>
   /** The directory changed: deliveries and notes may need another look. */
@@ -75,6 +120,8 @@ export interface DirectoryDeps {
   /** The desk's tabs with the shared tabs merged in (sharedDirectory.ts `sharedTabsFor`), given the account's machines as
    *  read with them; the desk alone when not said. */
   extra?(desk: DirectoryTab[], machines: ReadonlyMap<string, string | null>): DirectoryTab[]
+  /** This computer's machine id, read at each use: it is the sign-in's, which can change while the service runs. */
+  self?(): string
   now?(): number
 }
 
@@ -82,6 +129,8 @@ export class MessageDirectory {
   /** The backend's answer, as read; `value` is it with the shared tabs merged in. */
   private read: Directory | null = null
   private value: Directory | null = null
+  /** `value`'s account, made once a settle: every request and note pass until the next one reads it as it is. */
+  private scope = NO_ACCOUNT
   private readAt = -Infinity
   private reading: Promise<Directory | null> | null = null
   private timer: ReturnType<typeof setInterval> | null = null
@@ -104,6 +153,9 @@ export class MessageDirectory {
       const next = parseDirectory(raw)
       this.failed = !next
       if (next) {
+        // The size that warns first (the spec's Design, 4): the backend's answer against the desk's caps of 24 tabs of
+        // 64 panes, before the shared tabs are merged in. Counts alone.
+        console.log(`[agent-messages] directory · ${next.tabs.reduce((n, t) => n + t.panes.length, 0)} panes · ${next.tabs.length} tabs`)
         this.read = next
         this.readAt = this.now()
         this.quietLooks = 0
@@ -124,6 +176,7 @@ export class MessageDirectory {
     // shared tabs merged in: a member's harness added to a tab is a change like a pane added on the desk.
     const before = JSON.stringify(this.value ? [this.value.revision, this.value.tabs, this.wasOn] : null)
     this.value = next
+    this.scope = accountScope(next, (machineId) => this.ownMachine(machineId))
     this.wasOn = this.on()
     if (JSON.stringify([next.revision, next.tabs, this.wasOn]) !== before) this.deps.changed?.()
   }
@@ -170,5 +223,16 @@ export class MessageDirectory {
 
   machineName(machineId: string): string | null {
     return this.value?.machines.get(machineId) ?? null
+  }
+
+  /** Whether a machine is the account's: this computer, or one the last read lists. Signed out, this computer has no
+   *  id, and an empty one names no computer. */
+  ownMachine(machineId: string): boolean {
+    return machineId !== '' && (machineId === this.deps.self?.() || !!this.value?.machines.has(machineId))
+  }
+
+  /** The account's own tabs and harnesses, while Agent Messages are on; none while they are off or nothing was read. */
+  account(): AccountScope {
+    return this.on() ? this.scope : NO_ACCOUNT
   }
 }

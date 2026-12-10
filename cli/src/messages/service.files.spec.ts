@@ -223,7 +223,7 @@ describe('a file sent with a message', () => {
       .toEqual({ error: 'FILE_TOO_LARGE', detail: 'A file sent holds at most 20 MB.' })
     expect((await t.ask({ action: 'file_begin', pane: '%1', to: 'api', name: 'x', size: 10, sha256: sha(bytes).slice(1) })).error).toBe('INVALID_FILE')
     expect(t.outgoing()).toEqual([])
-    expect(logged).toEqual(['UNKNOWN_RECIPIENT', 'NOT_A_HARNESS', 'FILE_TOO_LARGE', 'INVALID_FILE'].map((code) => `[agent-files] refused · ${code}`))
+    expect(logged.filter((line) => line.startsWith('[agent-files]'))).toEqual(['UNKNOWN_RECIPIENT', 'NOT_A_HARNESS', 'FILE_TOO_LARGE', 'INVALID_FILE'].map((code) => `[agent-files] refused · ${code}`))
   })
 
   it('counts each file once against a harness\'s 100 MB in a tab in 10 minutes, however many machines get it', async () => {
