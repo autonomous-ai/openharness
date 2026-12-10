@@ -111,9 +111,11 @@ async function installMessagesBlock(engine: HookEngine, settings: HookSettings, 
     }
     let allowed = false
     if (allow && 'list' in allow) {
-      for (const group of harnessRules(allow.rules, ruleFiles(engine, allow.rules, settings.fileName, platform))) {
-        allowed = withRules(current, allow.list, group, allow.unless ?? [], platform) || allowed
-      }
+      const groups = harnessRules(allow.rules, ruleFiles(engine, allow.rules, settings.fileName, platform))
+      // The list keeps what is in it: a rule an earlier release wrote naming a file the install did not write goes here.
+      const named = new Set(groups.flat())
+      allowed = withoutRules(current, allow.list, harnessRules(allow.rules, writtenRuleFiles(platform)).flat().filter((rule) => !named.has(rule)))
+      for (const group of groups) allowed = withRules(current, allow.list, group, allow.unless ?? [], platform) || allowed
     }
     // The settings with ours still in them, whose review record goes with a block taken out below.
     let removed = false, pruned: Settings | undefined
@@ -187,8 +189,8 @@ function ruleFiles(engine: HookEngine, rules: readonly string[], fileName: strin
   return files
 }
 
-/** Every file a rule of Harness's named on [platform] before installedFiles, there or not: uninstall takes out each rule
- *  an earlier release wrote (removeHooks.ts), the ones this one leaves out too. */
+/** Every file a rule of Harness's named on [platform] before installedFiles, there or not: by these a write takes out an
+ *  earlier release's rule this one leaves out, and uninstall each rule an earlier release wrote (removeHooks.ts). */
 export function writtenRuleFiles(platform: NodeJS.Platform): Required<RuleFiles> {
   return { launcher: launcherPath(platform), node: managedNodePath(), cli: join(env.ADAPTER_CLI_DIR, 'cli.js') }
 }
@@ -247,15 +249,22 @@ function withRules(settings: Settings, [table, list]: readonly [string, string],
   const current = lists[list] ?? []
   if (!Array.isArray(current)) return false
   const theirs = unless.flatMap((name) => Array.isArray(lists[name]) ? (lists[name] as unknown[]).filter((rule): rule is string => typeof rule === 'string') : [])
-  if (rules.some((rule) => theirs.some((other) => touches(other, rule, platform)))) {
-    const kept = current.filter((rule) => !rules.includes(rule))
-    if (kept.length === current.length) return false
-    settings[table] = { ...at, [list]: kept }
-    return true
-  }
+  if (rules.some((rule) => theirs.some((other) => touches(other, rule, platform)))) return withoutRules(settings, [table, list], rules)
   const missing = rules.filter((rule) => !current.includes(rule))
   if (!missing.length) return false
   settings[table] = { ...at, [list]: [...current, ...missing] }
+  return true
+}
+
+/** [rules] out of the list at `[table, list]`, every other rule kept; a shape Harness does not know is left as it is. */
+function withoutRules(settings: Settings, [table, list]: readonly [string, string], rules: readonly string[]): boolean {
+  const at = settings[table]
+  if (!at || typeof at !== 'object' || Array.isArray(at)) return false
+  const current = (at as Record<string, unknown>)[list]
+  if (!Array.isArray(current)) return false
+  const kept = current.filter((rule) => !rules.includes(rule))
+  if (kept.length === current.length) return false
+  settings[table] = { ...at, [list]: kept }
   return true
 }
 
