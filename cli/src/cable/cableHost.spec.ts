@@ -83,6 +83,62 @@ it('looks for firmware on this computer alone in a unit run, never on the releas
   expect(fetched.mock.calls.map(([url]) => new URL(String(url)).host)).toEqual(['127.0.0.1:9'])
 })
 
+// Until a harness-max image is published the manifest has no entry for a Max, and a linked Max greets every 15 s:
+// with no answer kept, each greeting read the manifest again (#5116).
+describe('firmwareFor with no entry for the key', () => {
+  const noMax = () => new Response(JSON.stringify({ 'harness-pro': { version: '0.1.25', url: 'https://x.test/p.bin', sha256: 'a'.repeat(64), size: 10 } }))
+  const MISSING_KEEP_MS = 30 * 60_000
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+  })
+
+  it('answers a keepalive from the miss it read, with no request', async () => {
+    const fetched = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => noMax())
+    const host = new DaemonCableHost(wiring())
+    expect(await host.firmwareFor('0.1.0', 'harness-max', true)).toBeNull()
+    vi.setSystemTime(Date.now() + 15_000)
+    expect(await host.firmwareFor('0.1.0', 'harness-max', true)).toBeNull()
+    expect(fetched).toHaveBeenCalledTimes(1)
+  })
+
+  it('reads again at a keepalive once the miss is older than its keep', async () => {
+    const fetched = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => noMax())
+    const host = new DaemonCableHost(wiring())
+    await host.firmwareFor('0.1.0', 'harness-max', true)
+    vi.setSystemTime(Date.now() + MISSING_KEEP_MS + 1)
+    await host.firmwareFor('0.1.0', 'harness-max', true)
+    expect(fetched).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps no unreachable read, so the next keepalive reads again', async () => {
+    const fetched = vi.spyOn(globalThis, 'fetch')
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce(new Response('nope', { status: 503 }))
+      .mockImplementation(async () => noMax())
+    const host = new DaemonCableHost(wiring())
+    await host.firmwareFor('0.1.0', 'harness-max', true)
+    await host.firmwareFor('0.1.0', 'harness-max', true)
+    await host.firmwareFor('0.1.0', 'harness-max', true)
+    expect(fetched).toHaveBeenCalledTimes(3)
+  })
+
+  it('reads at once for a new connection after a kept miss', async () => {
+    const fetched = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => noMax())
+    const host = new DaemonCableHost(wiring())
+    await host.firmwareFor('0.1.0', 'harness-max', true)
+    await host.firmwareFor('0.1.0', 'harness-max')
+    expect(fetched).toHaveBeenCalledTimes(2)
+    // That read refreshed the kept miss: the keepalive after it asks nothing.
+    await host.firmwareFor('0.1.0', 'harness-max', true)
+    expect(fetched).toHaveBeenCalledTimes(2)
+  })
+})
+
 it('reads the current window selection for each recording instead of caching it with the roster', () => {
   let focused: { machineId: string; agentId: string } | undefined
   const host = new DaemonCableHost(wiring({ appFocus: () => focused }))

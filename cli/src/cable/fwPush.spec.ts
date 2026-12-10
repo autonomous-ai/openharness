@@ -7,7 +7,7 @@
 //    window does not slow this side down — the dial's ring overflows and the bytes are gone with no error.
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { CIRCLE_OTA_KEY, FW_MAX_RESENDS, FW_SLICE_BYTES, FW_WINDOW_BYTES, FirmwareTransfer, MAX_OTA_KEY, PRO_OTA_KEY, fetchRelease, isP4Board, otaKeyFor, otaKeyForBoard, shouldOffer } from './fwPush.js'
+import { CIRCLE_OTA_KEY, FW_MAX_RESENDS, FW_SLICE_BYTES, FW_WINDOW_BYTES, FirmwareTransfer, MAX_OTA_KEY, PRO_OTA_KEY, fetchRelease, isP4Board, readRelease, otaKeyFor, otaKeyForBoard, shouldOffer } from './fwPush.js'
 
 describe('shouldOffer', () => {
   it('offers a strictly newer release', () => {
@@ -58,6 +58,44 @@ describe('fetchRelease', () => {
     // The control: the same manifest gives the Pro its entry.
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify(manifest)))
     expect(await fetchRelease('http://manifest.test/metadata.json', PRO_OTA_KEY)).toEqual(manifest['harness-pro'])
+  })
+})
+
+describe('readRelease', () => {
+  // A manifest read fine with no entry for the key is an answer the host may keep; an unreachable one is not.
+  const manifest = {
+    'harness-pro': { version: '0.1.25', url: 'https://x.test/p.bin', sha256: 'a'.repeat(64), size: 10 },
+    commander: { version: '0.1.15', url: 'https://x.test/c.bin', size: 10 },
+  }
+  const url = 'http://manifest.test/metadata.json'
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('says no entry for a manifest without the key', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify(manifest)))
+    expect(await readRelease(url, MAX_OTA_KEY)).toEqual({ release: null })
+  })
+
+  it('says no entry for an entry missing a field', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify(manifest)))
+    expect(await readRelease(url, CIRCLE_OTA_KEY)).toEqual({ release: null })
+  })
+
+  it('gives the entry its key names', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify(manifest)))
+    expect(await readRelease(url, PRO_OTA_KEY)).toEqual({ release: manifest['harness-pro'] })
+  })
+
+  it('says unreachable for a response that is not ok', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('nope', { status: 503 }))
+    expect(await readRelease(url, MAX_OTA_KEY)).toBeNull()
+  })
+
+  it('says unreachable for a fetch that fails', async () => {
+    vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('offline'))
+    expect(await readRelease(url, MAX_OTA_KEY)).toBeNull()
   })
 })
 
