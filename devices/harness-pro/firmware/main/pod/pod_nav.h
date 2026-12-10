@@ -64,6 +64,8 @@ typedef struct {
                                // card, a swipe across the tabs, Home from a tab's room and a pick of Harness's row; cleared by the
                                // pill's Apps cell and Home on an app's card; kept when the pill goes
     char home_app[CABLE_APP_ID_MAX];   // the app card Home is on, by id ("" none): an apps frame that reorders the list never moves the person
+    int16_t drag_px;       // the Inbox mode's top list held this far (px, + up) off the row it rests on (its frame's scroll) by a
+                           // dragging finger (the Pro's glue), 0 at rest: ph_needs_talk.c draws it there
     pod_card_t card;
     pod_calm_t calm;       // the Needs mode's calm screen, drawn once as it comes up (pod_model_calm_pick)
     pod_listen_t listen;   // the Needs mode's voice: an overlay, not a TALK frame

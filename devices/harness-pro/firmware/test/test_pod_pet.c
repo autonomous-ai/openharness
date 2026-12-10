@@ -326,11 +326,17 @@ static void pet_test_next_step(void)
                 CHECK(drawn_same(cases[c].eng, cases[c].sc, t, t + n - 1, beat));
                 CHECK(!drawn_same(cases[c].eng, cases[c].sc, t, t + n, beat));
             }
-    // Bars and waves are drawn in code from the clock: every step moves (every 66 ms beat, on it).
+    // Bars and waves are drawn in code from the clock: every step moves (every 66 ms beat, on it; the Pro's ph_talk_scene_next_ms
+    // redraws its listening every 33 ms frame, the Max keeps this beat: #5086).
     CHECK(pod_pet_next_step_ms("codex", POD_SCENE_LISTEN, 123, 0) == POD_PET_STEP_MS);
     CHECK(pod_pet_next_step_ms("muse", POD_SCENE_LISTEN, 123, 0) == POD_PET_STEP_MS);
     CHECK(pod_pet_next_beat_ms("codex", POD_SCENE_LISTEN, 123, 0) == POD_PH_ANIM_MS - 123 % POD_PH_ANIM_MS);
     CHECK(pod_pet_next_beat_ms("muse", POD_SCENE_LISTEN, 132, 0) == POD_PH_ANIM_MS);
+    // The pet's step art keeps the 66 ms beat: Claude's WORK scene (55 ms steps) changes only on it (pet_test_beat_steps_not_skipped: one step a beat)
+    for (uint32_t t = 0; t < 2000; t += 7) {
+        const uint32_t n = pod_pet_next_beat_ms("claude", POD_SCENE_WORK, t, 0);
+        CHECK(n >= 1 && (t + n) % POD_PH_ANIM_MS == 0);   // (a step that draws the same as the one before is skipped)
+    }
     CHECK(pod_pet_next_step_ms("nope", POD_SCENE_REST, 123, 0) == 1000);   // a still logo: only the second beat
     CHECK(pod_pet_next_beat_ms("nope", POD_SCENE_REST, 123, 0) == 1000);
     CHECK(pod_pet_next_step_ms("claude", POD_SCENE_WORK, 0, 0) > POD_PET_STEP_MS || pod_pet_next_step_ms("muse", POD_SCENE_REST, 0, 0) > POD_PET_STEP_MS);

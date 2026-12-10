@@ -4028,6 +4028,27 @@ static void needs_wakes_for_what_it_draws(void) {
     pod_model_random(NULL);
 }
 
+// The glass's wake lands on the 33 ms frame (POD_PET_STEP_MS), never between, on what is drawn from the clock alone (#5086): All clear
+// in each style while something moves, and listening's waves. The Talk list's equaliser keeps the 66 ms beat.
+static bool on_frame(uint32_t t) { const uint32_t w = pod_ui_wake_ms(&U, t); return w >= 1 && w <= POD_PET_STEP_MS && (t + w) % POD_PET_STEP_MS == 0; }
+static void needs_clock_scenes_every_frame(void) {
+    for (int c = POD_CALM_STANDBY; c <= POD_CALM_ORBIT; c++) {
+        needs_mode_fresh();
+        U.nav.calm = (pod_calm_t)c;
+        render(1000);
+        CHECK(top()->view == POD_V_CALM && pod_home_working(&U.model) > 0);
+        for (uint32_t t = 1000; t < 1400; t += 7) CHECK(on_frame(t));
+    }
+    act(POD_A_NEEDS_TALK, 0);   // far works: its equaliser beats
+    render(1000);
+    CHECK(top()->view == POD_V_TALK_LIST);
+    for (uint32_t t = 1000; t < 1400; t += 7) CHECK(pod_ui_wake_ms(&U, t) == POD_PH_ANIM_MS);
+    act(POD_A_TALK_TO, 1);   // a2: the listening scene
+    CHECK(U.nav.listen.on && !U.nav.listen.sending);
+    for (uint32_t t = 1000; t < 1400; t += 7) CHECK(on_frame(t));
+    pod_model_random(NULL);
+}
+
 // A still list and a still Orbit wait for the minute edge, not a second: every feed that changes them is a model change the
 // caller redraws on (pod_ui_take_changed, as pro_app's settle reads it), and one that makes something move brings the beat back
 // at once (pod_ui_clock_tick's sooner edge).
@@ -4078,12 +4099,9 @@ static const pod_hit_t *hit_id(pod_action_t a, const char *id) {
 }
 // A vertical drag from y0 to y1 in the list's window, then the lift.
 static void list_drag(int y0, int y1, uint32_t t) { t_(true, MID_X, y0, t); t_(true, MID_X, (y0 + y1) / 2, t + 30); t_(true, MID_X, y1, t + 60); t_(false, MID_X, y1, t + 90); }
-// Talk's lists scroll by whole rows under a vertical drag (ph.h: 100 px, 112 on an agents list), to the list's last row
-// (pod_scroll_max) at most. A tap picks the row drawn under the finger, and the agent drawn there even when the list moved since.
-static void needs_lists_scroll(void) {
+static void talk_list_full(pod_talked_t r[POD_TALKED_MAX]) {   // Talk over ten Recents (r0..r9) and three apps
     needs_mode_fresh();
-    pod_talked_t r[POD_TALKED_MAX];
-    memset(r, 0, sizeof r);
+    memset(r, 0, POD_TALKED_MAX * sizeof r[0]);
     for (int i = 0; i < POD_TALKED_MAX; i++) {
         snprintf(r[i].id, sizeof r[i].id, "r%d", i);
         snprintf(r[i].name, sizeof r[i].name, "Recent %d", i);
@@ -4094,6 +4112,13 @@ static void needs_lists_scroll(void) {
     const pod_app_t apps[3] = {{"harness", "Harness", 4, 0, 0}, {"codex", "ChatGPT", 2, 0, 0}, {"vscode", "VS Code", 1, 0, 0}};
     pod_model_apps(&U.model, apps, 3, "harness");
     act(POD_A_NEEDS_TALK, 0);
+}
+// Talk's lists land on whole rows after a vertical drag (ph.h: 100 px, 112 on an agents list), the nearest to where the finger left
+// them, up to the list's last row (pod_scroll_max). A tap picks the row drawn under the finger, and the agent drawn there even when
+// the list moved since.
+static void needs_lists_scroll(void) {
+    pod_talked_t r[POD_TALKED_MAX];
+    talk_list_full(r);
     CHECK(pod_scroll_pitch(&U.nav) == 100);
     render(1000);
     const int last = pod_scroll_max(&U.nav, &U.model);
@@ -4102,7 +4127,7 @@ static void needs_lists_scroll(void) {
     CHECK(top()->scroll == 3 && !U.nav.listen.on);
     for (int i = 0; i < 4; i++) list_drag(650, 150, 3000 + 1000 * i);
     CHECK(top()->scroll == last);
-    list_drag(200, 400, 8000);   // back two
+    list_drag(200, 350, 8000);   // back 150 px from the end (846): 696, nearest row 7
     CHECK(top()->scroll == last - 2);
     render(9000);
     // A tap on a Recents row on the glass: listening for that agent, the list's order changed since the draw or not
@@ -4149,6 +4174,153 @@ static void needs_lists_scroll(void) {
     h = hit_id(POD_A_TALK_TO, "b3");
     CHECK(h && tap_hit(h, 3000).fx == POD_FX_VOICE_BEGIN && !strcmp(U.nav.listen.agent, "b3"));
     pod_model_random(NULL);
+}
+
+// While a finger drags one of the Inbox mode's lists, the list follows it by the px (#5086), not in rows: every move redraws, the rows
+// where the finger put them (a row's hit moves with it), and the lift lands on the nearest whole row. A drag pulls neither end past its
+// place, and coming back from one moves the list at once.
+static int row_y(const char *id) { const pod_hit_t *h = hit_id(POD_A_TALK_TO, id); return h ? h->y : -1; }
+static bool move_(int y, uint32_t t) { bool c = false; pod_ui_touch(&U, true, MID_X, y, t, &c); return c; }
+static bool lift_(int y, uint32_t t) { bool c = false; pod_ui_touch(&U, false, MID_X, y, t, &c); return c; }
+static void needs_list_follows_the_finger(void) {
+    pod_talked_t r[POD_TALKED_MAX];
+    talk_list_full(r);
+    render(1000);
+    const int y0 = row_y("r2"), last = pod_scroll_max(&U.nav, &U.model);
+    CHECK(y0 > 0 && top()->scroll == 0 && last == 9);
+    t_(true, MID_X, 600, 2000);
+    CHECK(move_(570, 2016));   // past the tap's slop: the drag begins, and the list moves the 30 px it went
+    render(2017);
+    CHECK(row_y("r2") == y0 - 30);
+    for (int i = 1; i <= 10; i++) {   // ten moves of 10 px: each one redraws, the rows 10 px further up
+        CHECK(move_(570 - 10 * i, 2016 + 16 * (uint32_t)i));
+        render(2017 + 16 * (uint32_t)i);
+        CHECK(row_y("r2") == y0 - 30 - 10 * i);
+    }
+    CHECK(lift_(470, 2300) && top()->scroll == 1);   // 130 px: the nearest row is the first one down
+    render(2301);
+    CHECK(row_y("r2") == y0 - 100);
+    t_(true, MID_X, 600, 3000);
+    CHECK(move_(540, 3016));   // 60 px more: 160, nearer the second row
+    CHECK(lift_(540, 3032) && top()->scroll == 2);
+    render(3033);
+    CHECK(row_y("r2") == y0 - 200);
+    // Pulled past the top: the list stops on its first row; 10 px back up moves it 10 px at once, and the lift lands on row 0.
+    t_(true, MID_X, 200, 4000);
+    CHECK(move_(650, 4016));
+    render(4017);
+    CHECK(row_y("r2") == y0);
+    CHECK(!move_(700, 4032));   // further down: nothing more to show
+    CHECK(move_(690, 4048));
+    render(4049);
+    CHECK(row_y("r2") == y0 - 10);
+    CHECK(lift_(690, 4064) && top()->scroll == 0);
+    // At its end the last row rests where the content's end meets the glass (846 px, short of 9 x 100). Pushed further, nothing moves;
+    // 10 px back down moves it 10 px at once, and the lift lands on the row nearest that: the last.
+    for (int i = 0; i < 4; i++) list_drag(650, 150, 5000 + 1000 * (uint32_t)i);
+    CHECK(top()->scroll == last);
+    render(9000);
+    const int ye = row_y("r9");
+    CHECK(ye > 0);
+    t_(true, MID_X, 600, 10000);
+    CHECK(!move_(300, 10016));
+    render(10017);
+    CHECK(row_y("r9") == ye);
+    CHECK(move_(310, 10032));
+    render(10033);
+    CHECK(row_y("r9") == ye + 10);
+    CHECK(lift_(310, 10048) && top()->scroll == last);
+    render(10049);
+    CHECK(row_y("r9") == ye);
+    // A drag is never a tap: its lift talks to nobody.
+    t_(true, MID_X, 600, 11000);
+    CHECK(move_(640, 11016));
+    t_(false, MID_X, 640, 11032);
+    CHECK(!U.nav.listen.on);
+    pod_model_random(NULL);
+}
+
+// A cancelled contact (the touch chip's reset, an update coming up) lands the list it held as a lift does: on the nearest row.
+static void needs_list_lands_on_cancel(void) {
+    pod_talked_t r[POD_TALKED_MAX];
+    talk_list_full(r);
+    render(1000);
+    const int y0 = row_y("r2");
+    t_(true, MID_X, 600, 2000);
+    CHECK(move_(570, 2016) && move_(470, 2032));   // 130 px
+    render(2033);
+    CHECK(row_y("r2") == y0 - 130);
+    pod_ui_touch_cancel(&U);
+    CHECK(top()->scroll == 1 && U.dirty);
+    render(2050);
+    CHECK(row_y("r2") == y0 - 100);
+    CHECK(U.nav.drag_px == 0);
+    pod_model_random(NULL);
+}
+
+// A drag holds only its own list: a screen put on top under the finger (as a feed does) is drawn at its own rest, not where the
+// finger held the list under it.
+static void needs_list_drag_stays_with_its_list(void) {
+    pod_talked_t r[POD_TALKED_MAX];
+    talk_list_full(r);
+    for (int i = 0; i < 8; i++) {
+        char id[8], name[16];
+        snprintf(id, sizeof id, "b%d", i);
+        snprintf(name, sizeof name, "Builder %d", i);
+        pod_model_agent(&U.model, id, name, "claude", "mac");
+    }
+    pod_model_agents_end(&U.model);
+    static const char *b[] = {"b0", "b1", "b2", "b3", "b4", "b5", "b6", "b7"};
+    const char *const *ids[1] = {b};
+    uint8_t cnt[1] = {8};
+    cable_swarm_t it[1] = {{"s9", "Crew", 8, 8}};
+    pod_model_swarms(&U.model, it, ids, cnt, 1, "s9", NULL, 0);
+    act(POD_A_TABS_LIST, 0);
+    act(POD_A_TAB_AGENTS, 0);
+    render(1000);
+    const int yb = row_y("b0");
+    CHECK(yb > 0 && pod_scroll_max(&U.nav, &U.model) > 1);
+    act(POD_A_BACK, 0);
+    act(POD_A_BACK, 0);
+    render(1500);
+    CHECK(top()->view == POD_V_TALK_LIST);
+    const int y0 = row_y("r2");
+    t_(true, MID_X, 600, 2000);
+    CHECK(move_(570, 2016) && move_(470, 2032));   // 130 px
+    render(2033);
+    CHECK(row_y("r2") == y0 - 130);
+    act(POD_A_TABS_LIST, 0);   // a tab's agents come up under the finger
+    act(POD_A_TAB_AGENTS, 0);
+    render(2050);
+    CHECK(top()->view == POD_V_AGENTS_LIST && top()->scroll == 0 && row_y("b0") == yb);
+    CHECK(U.nav.drag_px == 0);
+    pod_model_random(NULL);
+}
+
+// Pets' lists keep their whole-row steps (#5086 is the Inbox mode's): on Notices a move short of half a row (85 px) redraws nothing and
+// leaves the rows where they are; past half a row it steps one row.
+static void pets_list_steps_rows(void) {
+    fresh();
+    act(POD_A_INBOX, 0);
+    for (int i = 0; i < 8; i++) {
+        char id[8], nm[8];
+        snprintf(id, sizeof id, "u%d", i);
+        snprintf(nm, sizeof nm, "n%d", i);
+        pod_model_unread_add(&U.model, id, nm, "A finished turn.", 40, 900);
+    }
+    render(1000);
+    CHECK(pod_scroll_pitch(&U.nav) == 170 && pod_scroll_max(&U.nav, &U.model) > 1);
+    const pod_hit_t *h = find(POD_A_OPEN_NOTIF);
+    CHECK(h);
+    const int y0 = h->y;
+    t_(true, MID_X, 600, 2000);
+    for (int i = 1; i <= 8; i++) {
+        CHECK(!move_(600 - 10 * i, 2000 + 16 * (uint32_t)i));
+        render(2001 + 16 * (uint32_t)i);
+        CHECK(find(POD_A_OPEN_NOTIF)->y == y0 && top()->scroll == 0);
+    }
+    CHECK(move_(510, 2200) && top()->scroll == 1);
+    CHECK(!lift_(510, 2216) && top()->scroll == 1);
 }
 
 // The edges (plan B9): the top edge's swipe down goes back to the Inbox from Talk (a list or listening) and is never armed on the
@@ -4605,8 +4777,13 @@ int main(void) {
     band_on_long_recap();
     band_recap_bubble_talks();
     needs_wakes_for_what_it_draws();
+    needs_clock_scenes_every_frame();
     needs_still_screens_wait_for_a_feed();
     needs_lists_scroll();
+    needs_list_follows_the_finger();
+    needs_list_lands_on_cancel();
+    needs_list_drag_stays_with_its_list();
+    pets_list_steps_rows();
     needs_edge_zones();
     needs_unlinked_stays_calm();
     needs_root_shows_pages();

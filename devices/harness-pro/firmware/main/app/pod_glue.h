@@ -286,6 +286,11 @@ void pod_ui_talk_over(pod_ui_t *, uint32_t now_ms);
 // SEND was tapped but the recorder had not started, so nothing is sent: forget the send (no send scene), say
 // "Not sent" for a moment. The frame is already back on the Agent screen.
 void pod_ui_unsend(pod_ui_t *, uint32_t now_ms);
+// The screen on the glass by name, for the `frames` log line: what pod_ui_render draws, named as test/golden.txt names it
+// (Pets: tabs, apps, agent, recap, talk, inbox, need; the Inbox mode: needs:calm:standby|ripple|orbit, needs:page,
+// needs:talk, needs:tabs, needs:agents, needs:listen, needs:sent; ota), else "other". A fixed string: never an agent's
+// name or any content.
+const char *pod_ui_screen_name(const pod_ui_t *);
 // Whether the top screen shows a pet (AGENT, RECAP, TALK, Home's equaliser) and is linked.
 bool pod_ui_pet_on_screen(const pod_ui_t *);
 // The next clock edge: the pet's step while one is on screen, 66 ms while Home's equaliser moves, else the next second.
