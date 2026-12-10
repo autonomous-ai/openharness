@@ -37,6 +37,8 @@ import { PassageCarry, withCarriedPassage, type CarryRead } from './passageCarry
 import { VoiceDraft, type DraftPin } from './voiceDraft.js'
 import { dialText, noticeSummary } from './dialText.js'
 import { NeedsDial, type NeedRow } from './needs.js'
+import { recentsKey, type RecentItem } from './recents.js'
+import { CLOCK_EVERY_MS, clockFrame } from './dialClock.js'
 import type { ReplyPin } from './notices.js'
 import { QuestionInbox, SHOWN_ONLY_PREFIX, type ReviewedAnswer, type AnswerReceipt, type QuestionSpeech } from './questionInbox.js'
 import { NOTICE_CARD_ID } from '../lib/dialNotice.js'
@@ -259,6 +261,16 @@ function jsonTokens(value: unknown): number {
  *  tokens whole. */
 function fitsFrame(m: unknown): boolean {
   return Buffer.byteLength(JSON.stringify(m), 'utf8') <= CABLE_MAX_PAYLOAD - 256 && jsonTokens(m) <= SWARM_TOKENS_MAX
+}
+
+/** The wire's bound on a `recents` frame, as written: its items are bounded, but a name of quotes doubles once escaped. */
+const RECENTS_BYTES_MAX = 2_048
+/** A `recents` frame goes at most once a second: a busy desk changes its states far more often. */
+const RECENTS_GAP_MS = 1_000
+
+/** Whether a `recents` frame, as written, fits the wire's bound and the firmware's JSON guard. */
+function fitsRecents(m: unknown): boolean {
+  return Buffer.byteLength(JSON.stringify(m), 'utf8') <= RECENTS_BYTES_MAX && jsonTokens(m) <= SWARM_TOKENS_MAX
 }
 
 /** An escaped backslash, matched so the text after it is not read as an escape, or half an emoji as JSON escapes it. */
@@ -511,8 +523,9 @@ export interface CableHost {
   /** The active tab's id, or '' with no window and for a dial on an app's ring: what lets the dial tell an empty tab from
    *  a shut app. */
   activeSwarm(opts?: { apps?: boolean }): string
-  /** Who an agent is, for a card about one the dial does not hold. Undefined for an id never listed. */
-  describe(agentId: string): { name: string; engine: string; machine: string } | undefined
+  /** Who an agent is, for a card about one the dial does not hold. Undefined for an id never listed. `app`: the page of
+   *  the `apps` frame it is on first, none for one known only by name. */
+  describe(agentId: string): { name: string; engine: string; machine: string; app?: string } | undefined
   activityText?(agentId: string): Promise<string | null>
   /** `activityText` plus the timer and the assistant's latest paragraph. Preferred when present. */
   activitySnapshot?(agentId: string): Promise<ActivitySnapshot | null>
@@ -637,6 +650,11 @@ export interface CableHost {
   failedRows?(): Array<{ agentId: string; text: string }>
   /** The Needs you rows, oldest first, read for a dial that says `needs` alone. Absent: no dial is sent any. */
   needRows?(): NeedRow[]
+  /** The Recents list, newest first, read for a dial that says `recents` alone. Absent: no dial is sent one. */
+  recents?(): RecentItem[]
+  /** This computer's offset from UTC in minutes east, and whether it writes 24-hour time, read for a dial that says
+   *  `clock` alone. Absent: no dial is sent one. */
+  localClock?(): { offsetMin: number; h24: boolean }
   /**
    * The custom pets kept on this computer, or null when there is no store (a host that never heard of pets).
    * Read by the session itself on every sync, so a mapping changed while a dial is attached is the one it sees.
@@ -706,6 +724,8 @@ export interface DeviceSettings {
   round: boolean
   /** Harness Pro only: which interface the screen shows. Absent from round dials and older Pro firmware. */
   uiSkin?: 'classic' | 'console'
+  /** Harness Pro only: Pets or Inbox mode. Absent from round dials, the Max and older Pro firmware. */
+  screen?: 'pets' | 'inbox'
   voiceLang: string
   /** Presence advertises companion.set support. Omitted by older firmware. */
   followCompanion?: boolean
@@ -790,8 +810,12 @@ export const openDialPort: PortOpener = async (onData, onClosed) => {
  * filled with defaults: a default is a value this computer invented, and the pane would then show a
  * setting the device does not have — the exact failure `settings.state` exists to prevent.
  */
-/** True when the device's settings carry a `uiSkin` at all (an older firmware has none and would ignore the patch). */
-const hasUiSkin = (value: unknown): boolean => typeof value === 'object' && value !== null && 'uiSkin' in value
+/** The optional settings a firmware may lack; a patch naming one the device did not report would be ignored by it. */
+type ReportedKey = 'uiSkin' | 'screen'
+const REPORTED_KEYS: readonly ReportedKey[] = ['uiSkin', 'screen']
+/** Which of those keys the device's settings carry at all. */
+const reportedKeys = (value: unknown): ReportedKey[] =>
+  typeof value === 'object' && value !== null ? REPORTED_KEYS.filter(key => key in value) : []
 
 function readSettings(value: unknown): DeviceSettings | undefined {
   if (!value || typeof value !== 'object') return undefined
@@ -814,6 +838,7 @@ function readSettings(value: unknown): DeviceSettings | undefined {
     round: raw.round as boolean,
     voiceLang: raw.voiceLang,
     ...(raw.uiSkin === 'classic' || raw.uiSkin === 'console' ? { uiSkin: raw.uiSkin as 'classic' | 'console' } : {}),
+    ...(raw.screen === 'pets' || raw.screen === 'inbox' ? { screen: raw.screen as 'pets' | 'inbox' } : {}),
     ...(raw.companionProtocol === 2 ? {companionProtocol:2, companionDetails:readCompanionIdentity(raw.companionDetails)} : {}),
     ...(typeof raw.followCompanion === 'boolean' &&
         (raw.companion === null || typeof raw.companion === 'string')
@@ -833,8 +858,9 @@ const PET_RETRY_MS = 1500
 const PET_TRANSIENT = new Set(['timeout', 'unreadable', 'memory', 'busy'])
 
 /** Voice capture in flight: how many PCM bytes arrived, plus what `voice.begin` said about them. The audio itself goes to
- *  `voiceSegments`. */
-type VoiceTurn = { agentId?: string; cmd?: string; lang: string; rate: number; bytes: number;
+ *  `voiceSegments`. `outsideRing`: a Pro or Max named an agent on none of its ring's tiles (a Recents pick), measured at
+ *  its end. */
+type VoiceTurn = { agentId?: string; cmd?: string; lang: string; rate: number; bytes: number; outsideRing?: true;
   selectionId?: string; selection?: Promise<SelectionResult>;
   carry?: CarryRead;
   reply?: { pin: ReplyPin; name: string };
@@ -928,6 +954,16 @@ export class CableSession {
    *  the count is how it notices). Per session: each welcome restarts it at 0. A round dial's frames stay as they were. */
   private seqOn = false
   private seq = 0
+  /** `hello.recents` is `v1` (a Pro): it is sent its Recents list at the greeting and on change. */
+  private recentsOn = false
+  /** The list it was last sent, its ages left out (recentsKey), and when, by performance.now(). */
+  private lastRecentsKey = ''
+  private recentsAt = -Infinity
+  /** `hello.clock` is `v1` (a Pro): it is sent the computer's time at the greeting, every CLOCK_EVERY_MS, and when the
+   *  offset changes. When it was last sent, by Date.now(), and the offset it carried. */
+  private clockOn = false
+  private clockAt = -Infinity
+  private clockOffset = 0
   private resyncAt = 0
   /** The agent of each `summary` sent with a seq, the last SUMMARY_SEQS of them: a resync naming a lost range restores
    *  those agents' history (resync). Restarted with `seq`. */
@@ -935,6 +971,9 @@ export class CableSession {
   /** From a dial's greeting to its push's walk of the open questions: a question asked meanwhile waits for that walk,
    *  which asks it after the drawer that would clear it. */
   private greeting = false
+  /** The last hello was a keepalive. A Pro that rebooted with its port open greets so, and its ask for the list that
+   *  follows is what sends its Recents and the time; after a new greeting, the greeting has sent them. */
+  private keptAlive = false
   /** The greetings waiting for the reads their attach started (awaitAttachReads): while any does, no list goes, as the
    *  last one's own push follows. A tick's list inside that wait lacked their rows and, with the agent the dial was on
    *  before a replug not in it, landed the first agent over that record. A count, not a flag: a dial back on new firmware
@@ -943,14 +982,17 @@ export class CableSession {
 
   /** For the greeting's log line: which capabilities this hello named, or nothing. */
   private capabilitiesNamed(): string {
-    const named = [this.swarmMembers && 'swarms', this.longRecap && 'recap', this.stepsActivity && 'activity', this.statsTurn && 'stats', this.playerCapable && 'player', this.appFilter && 'appFilter', this.questionTier && 'questionTier', this.appCards && 'appCards', this.needs && 'needs']
+    const named = [this.swarmMembers && 'swarms', this.longRecap && 'recap', this.stepsActivity && 'activity', this.statsTurn && 'stats', this.playerCapable && 'player', this.appFilter && 'appFilter', this.questionTier && 'questionTier', this.appCards && 'appCards', this.needs && 'needs', this.recentsOn && 'recents', this.clockOn && 'clock']
       .filter(Boolean)
     return named.length ? ` caps ${named.join(',')}` : ''
   }
 
   private resetCapabilities(): void {
     this.swarmMembers = this.longRecap = this.stepsActivity = this.statsTurn = this.playerCapable = this.appFilter = false
-    this.questionTier = this.appCards = this.needs = false
+    this.questionTier = this.appCards = this.needs = this.recentsOn = this.clockOn = false
+    this.lastRecentsKey = ''
+    this.recentsAt = -Infinity
+    this.clockAt = -Infinity
     this.seqOn = false
     this.seq = 0
     this.summarySeqs.clear()
@@ -1148,7 +1190,8 @@ export class CableSession {
   /** A recording refused at `voice.begin` (its agent has no `v`, the card it answers is gone), said on `voice.end`: today's
    *  firmware drops a voice error that arrives before the person lets go. Any later turn, abort or close moves the
    *  generation on and drops it. `rows`: the desk did not pin its card, so the dial's rows are said first (rowsFirst). */
-  private voiceRefusal?: { generation: number; message: string; code: DialVoiceFailure; agentId?: string; rows?: boolean }
+  private voiceRefusal?: { generation: number; message: string; code: DialVoiceFailure; agentId?: string; rows?: boolean;
+    outsideRing?: true }
 
   constructor(
     private readonly host: CableHost,
@@ -1280,6 +1323,8 @@ export class CableSession {
       await this.syncAgents()
       await this.syncPlayerLibrary()
       await this.syncNeeds()
+      await this.syncRecents()
+      await this.syncClock()
       void this.refreshFocusedActivity()
     }
   }
@@ -1636,6 +1681,8 @@ export class CableSession {
         this.questionTier = str('questionTier') === 'v1'
         this.appCards = str('appCards') === 'v1'
         this.needs = str('needs') === NEEDS_V1 && this.host.needRows !== undefined
+        this.recentsOn = str('recents') === 'v1' && this.host.recents !== undefined
+        this.clockOn = str('clock') === 'v1' && this.host.localClock !== undefined
         this.seqOn = isP4Board(str('board'))
         this.seq = 0
         this.summarySeqs.clear()
@@ -1694,8 +1741,9 @@ export class CableSession {
         const settings = readSettings(msg.settings)
         const settingsChanged = JSON.stringify(settings) !== JSON.stringify(this.greetedSettings)
         this.greetedSettings = settings
-        this.skinReported = hasUiSkin(msg.settings)
+        this.reported = new Set(reportedKeys(msg.settings))
         const keepalive = mac === this.greetedMac && fw === this.greetedFw
+        this.keptAlive = keepalive
         if (settingsChanged && keepalive) this.report()
         if (!keepalive) {
           this.playerOffset = this.playerRequest = 0
@@ -1731,6 +1779,10 @@ export class CableSession {
             // open question is asked now.
             if (this.greeting) await this.resendQuestions()
           }
+          // It held its Recents in RAM, which went with what it drew.
+          await this.syncRecents(true)
+          // Its clock too: it shows no time until told one.
+          await this.syncClock('session')
           const focused = this.host.appFocus?.(this.asItself)
           if (focused) await this.followApp(focused.machineId, focused.agentId)
         }
@@ -1751,10 +1803,18 @@ export class CableSession {
         // ring is re-asserted.
         this.lastRing = []
         this.splitAt = null
-        // Nor does it hold a row. One that rebooted with its port open greets as a keepalive, so this is what says them. Not
-        // while it greets: that push is yet to say them, and what came since the greeting must ring there.
-        if (!this.greeting) this.needsDial.greeted(performance.now())
+        // Nor does it hold a row, its Recents or the time. One that rebooted with its port open greets as a keepalive, so
+        // this is what says them. Not while it greets: that push is yet to say them, and what came since the greeting must
+        // ring there. Its Recents and the time not after a new greeting either, which has said them.
+        if (this.greeting) {
+          await this.pushAgents()
+          return
+        }
+        this.needsDial.greeted(performance.now())
         await this.pushAgents()
+        if (!this.keptAlive) return
+        await this.syncRecents(true)
+        await this.syncClock('session')
         return
       case 'agents.refresh':
         // A workspace receipt needs the roster, not machines, notices and history.
@@ -2084,7 +2144,8 @@ export class CableSession {
         const state = this.questionInbox.read(agentId)
         if (state.ok && !this.host.canSpeakQuestion?.(agentId))
           state.questions = state.questions.map(q => ({ ...q, canText: false }))
-        await this.send({ t: 'question.state', agentId, requestId, ...this.whoIs(agentId), ...state })
+        const { name, engine, machine } = this.whoIs(agentId)
+        await this.send({ t: 'question.state', agentId, requestId, name, engine, machine, ...state })
         return
       }
       case 'answer.reviewed': {
@@ -2214,13 +2275,16 @@ export class CableSession {
             : Promise.resolve({ ok: false, error: 'Choose a passage before searching.' } as const))
             .catch(() => ({ ok: false, error: 'Could not open output search. Try again.' })) }
         }
-        // The dial can still name the previous pane while a focus frame is in flight, or after the
-        // devices process restarted. Ordinary dictation belongs to the window's selection at capture
-        // start. Quoted text, carried text, questions, cards and edits already have their own pinned targets.
-        // On an app's ring the host names no selection: the words go to the agent on the dial's face, as with no window.
+        // A round dial mirrors the window and can still name the previous pane while a focus frame is in flight, or
+        // after the devices process restarted: its ordinary dictation belongs to the window's selection at capture
+        // start. A Pro or Max names the agent on its own screen (a Talk pick, an agent's room), which the window need not
+        // focus, so its words go to that agent (D21). Quoted text, carried text, questions, cards and edits already have
+        // their own pinned targets. On an app's ring the host names no selection: the words go to the agent on the dial's
+        // face, as with no window.
         const plain = str('agentId') && !reply && !formVoice && !searchVoice && !draftVoice && !questionVoice && !carryVoice && !('selectionId' in msg)
-        const focused = plain ? this.host.appFocus?.(this.asItself) : undefined
+        const focused = plain && !this.swarmMembers ? this.host.appFocus?.(this.asItself) : undefined
         const agentId = reply?.pin.agentId ?? focused?.agentId ?? str('agentId')
+        const outsideRing = plain && this.swarmMembers && !this.lastRing.some((a) => a.id === agentId) ? true : undefined
         // Words for an agent's terminal that the dial cannot type into (an agent outside Harness, or a Claude Code
         // session whose plugin or mod is not there yet): no audio is kept and nothing goes to the transcriber. A form,
         // a search, a draft or a question is not its terminal.
@@ -2232,12 +2296,13 @@ export class CableSession {
         const sentence = agentId && terminal && !waits ? this.host.voiceRefusal?.(agentId, this.asItself) : undefined
         if (agentId && terminal && (sentence || this.lacks(agentId, 'v'))) {
           this.voice = null
-          this.voiceRefusal = { generation: this.voiceGeneration, agentId, code: 'refused',
+          this.voiceRefusal = { generation: this.voiceGeneration, agentId, code: 'refused', outsideRing,
             message: sentence ?? `This agent is in ${this.hostName(agentId)}. Type your reply in ${this.hostName(agentId)}.` }
           return
         }
         this.voice = {
           agentId,
+          outsideRing,
           cmd: str('cmd'),
           lang: str('lang') ?? this.host.voiceLang(),
           // The DIAL's rate, never this side's guess. Describing 8 kHz audio as 16 kHz does not make the
@@ -2302,7 +2367,7 @@ export class CableSession {
         // it hopeful — which is why the settings are taken even when `ok` is false.
         const settings = readSettings(msg.settings)
         if (settings) this.greetedSettings = settings
-        if (hasUiSkin(msg.settings)) this.skinReported = true
+        for (const key of reportedKeys(msg.settings)) this.reported.add(key)
         if (msg.ok === false) this.log(`cable: device refused a settings change: ${refusal('error')}`)
         this.report()
         return
@@ -2807,8 +2872,19 @@ export class CableSession {
     const refused = this.voiceRefusal?.generation === this.voiceGeneration ? this.voiceRefusal : undefined
     if (!turn && !refused) return
     const agentId = turn?.agentId ?? refused?.agentId
-    this.voiceEnded(turn && otherVoice(turn) ? { outcome: 'other' }
-      : code ? { outcome: 'failed', code, agentId } : { outcome: 'cancelled', agentId })
+    const end: VoiceEnd = turn && otherVoice(turn) ? { outcome: 'other' }
+      : code ? { outcome: 'failed', code, agentId } : { outcome: 'cancelled', agentId }
+    this.voiceEnded(end)
+    // A refusal was decided when the recording began, though no voice.end came to say it.
+    if (refused?.outsideRing) this.outsideRingEnded({ outcome: 'failed', code: refused.code })
+    else if (turn?.outsideRing) this.outsideRingEnded(end)
+  }
+
+  /** The measure of a voice a Pro or Max sent outside its ring: sent, or failed with its code (`refused` among them), as
+   *  the usage counts name it. No id, no name. */
+  private outsideRingEnded(end: VoiceEnd): void {
+    if (end.outcome === 'sent') this.log('cable: voice outside the ring · sent')
+    else if (end.outcome === 'failed') this.log(`cable: voice outside the ring · failed ${end.code}`)
   }
 
   private async finishVoice(review = false): Promise<void> {
@@ -2816,14 +2892,17 @@ export class CableSession {
     const segments = this.voice ? this.voiceSegments : undefined
     // Read before the answer takes them: whether this voice.end ends a turn, and whether its words are for an agent.
     const turn = this.voice
+    const refused = this.voiceRefusal?.generation === this.voiceGeneration ? this.voiceRefusal : undefined
     // A voice.end with no turn ends none: its recording's end was said already.
-    let ended = !turn && this.voiceRefusal?.generation !== this.voiceGeneration
+    let ended = !turn && !refused
     const other = review || (!!turn && otherVoice(turn))
+    const outsideRing = !other && (turn ?? refused)?.outsideRing
     // Said once, as soon as it is decided: the agent's turn the words start may come before the dial is answered.
     const end = (decided: VoiceEnd) => {
       if (ended) return
       ended = true
       this.voiceEnded(other ? { outcome: 'other' } : decided)
+      if (outsideRing) this.outsideRingEnded(decided)
     }
     try {
       await this.answerVoice(segments, review, end)
@@ -3184,14 +3263,18 @@ export class CableSession {
    * `settings.state`, which arrives as a status update like any other. A caller that waited here would
    * be waiting on a device that may be asleep.
    */
-  private skinReported = false
+  private reported = new Set<ReportedKey>()
 
   async setSettings(patch: DeviceSettingsPatch): Promise<boolean> {
     // `id` addresses the DEVICE; it is not one of its settings and must not be sent as one.
     const fields = Object.entries(patch).filter(([key, value]) => value !== undefined && key !== 'id' && key !== 'companion' && key !== 'companionDetails' && key !== 'companionProtocol')
     if (!fields.length) return true
-    if (patch.uiSkin !== undefined && !this.skinReported) {
+    if (patch.uiSkin !== undefined && !this.reported.has('uiSkin')) {
       this.log('cable: uiSkin not written — this device did not report one (older firmware)')
+      return false
+    }
+    if (patch.screen !== undefined && !this.reported.has('screen')) {
+      this.log('cable: screen write refused · not reported')
       return false
     }
     const sent = await this.send({ t: 'settings.set', ...Object.fromEntries(fields) })
@@ -3591,7 +3674,8 @@ export class CableSession {
     if (!this.wantsNeeds) return
     await this.queued(async () => {
       if (!this.wantsNeeds || (this.greeting && !greets)) return
-      const frame = this.needsDial.frame(this.host.needRows!(), (id) => this.whoIs(id), performance.now(), Date.now(), always)
+      const frame = this.needsDial.frame(this.host.needRows!(), (id) => this.whoIs(id), performance.now(), Date.now(),
+        this.seqOn, always)
       if (frame) await this.send(frame)
     })
   }
@@ -3691,6 +3775,53 @@ export class CableSession {
     await this.syncAgents(true)
     await this.replaceNotifications()
     await this.syncNeeds(true)
+    await this.syncRecents(true)
+    await this.syncClock('resync')
+  }
+
+  /**
+   * The Recents list, to a dial that says `recents`: when it changed but for its ages, at most once a second, or `force`.
+   * A change inside the second waits for the tick after it. In the push chain's turn, after the lists whose agents it
+   * names. The frame keeps the newest items that fit, measured as written, its seq included.
+   */
+  async syncRecents(force = false): Promise<void> {
+    if (!this.recentsOn) return
+    await this.queued(async () => {
+      if (!this.recentsOn || (!force && performance.now() - this.recentsAt < RECENTS_GAP_MS)) return
+      const items = this.host.recents!()
+      const key = recentsKey(items)
+      if (!force && key === this.lastRecentsKey) return
+      this.lastRecentsKey = key
+      this.recentsAt = performance.now()
+      // Nothing is awaited from here to send's own framing, so the seq measured is the one written.
+      const kept = [...items]
+      const written = () => ({ t: 'recents', items: kept, ...(this.seqOn ? { seq: this.seq } : {}) })
+      while (kept.length > 0 && !fitsRecents(written())) kept.pop()
+      const bytes = Buffer.byteLength(JSON.stringify(written()), 'utf8')
+      if (await this.send({ t: 'recents', items: kept })) this.log(`cable: recents · ${kept.length} items · ${bytes} B`)
+    })
+  }
+
+  /**
+   * The computer's time, to a dial that says `clock`: at once when [forced], at a session the dial starts (its greeting,
+   * or its ask for the list after a reboot with the port open) or a resync (the lost frame may have been the clock); then
+   * every CLOCK_EVERY_MS, and at the tick after the offset changes (a daylight-saving change, or the computer moved). The
+   * period is checked first, so a frame sent for both is named for the period. The greeting sends the first: a tick while
+   * it waits for the attach's reads sends none.
+   */
+  private async syncClock(forced?: 'session' | 'resync'): Promise<void> {
+    if (!this.clockOn) return
+    await this.queued(async () => {
+      if (!this.clockOn || (!forced && this.clockAt === -Infinity)) return
+      const { offsetMin, h24 } = this.host.localClock!()
+      const now = Date.now()
+      const why = forced
+        ?? (now - this.clockAt >= CLOCK_EVERY_MS ? 'tick' : offsetMin !== this.clockOffset ? 'offset' : null)
+      if (!why) return
+      this.clockAt = now
+      this.clockOffset = offsetMin
+      if (await this.send(clockFrame(now, offsetMin, h24))) this.log(`cable: clock · ${why}`)
+    })
   }
 
   // ── swarms ────────────────────────────────────────────────────────────────────────────────────────
@@ -4046,11 +4177,11 @@ export class CableSession {
     this.activityReads.delete(agentId)
     this.activityEndedAt.set(agentId, Date.now())
     recap = extendShortRecap(recap, text)
-    const who = this.whoIs(agentId)
+    const { name, engine, machine } = this.whoIs(agentId)
     // The card carries the answer; the host is asked only when it did not, and not for long. The card's is the stored
     // copy as written, masked here; the host's comes masked already, and a second pass would drop another word at its cut.
     const full = this.fullField(this.longRecap ? (fullText !== undefined ? maskFullText(fullText) : await this.storedFullText(agentId, text)) : undefined)
-    await this.send(this.withinCap({ t: 'summary', agentId, ...who, recap, text, ...full, tier, ...(tier === 'list' ? { quiet: true } : {}), ...(tier === 'silent' ? { silent: true } : {}) }))
+    await this.send(this.withinCap({ t: 'summary', agentId, name, engine, machine, recap, text, ...full, tier, ...(tier === 'list' ? { quiet: true } : {}), ...(tier === 'silent' ? { silent: true } : {}) }))
     await this.reholdNotice(agentId)
   }
 
@@ -4105,11 +4236,15 @@ export class CableSession {
    *
    * Name and machine are cut to what the dial keeps: they are the host's words, of any length, and a frame of a few KB
    * of them passed the cable cap and was dropped, the card with it.
+   *
+   * And the app a P4 board's Needs you row shows (D15), which no card carries: only an id the `apps` frame names. Those
+   * keep eight rows within the bytes a needs frame has; any id of 15 bytes would not (needs.spec).
    */
-  private whoIs(agentId: string): { name: string; engine: string; machine: string } {
+  private whoIs(agentId: string): { name: string; engine: string; machine: string; app: string } {
     const who = this.host.describe(agentId)
-    if (!who) return { name: '', engine: '', machine: '' }
-    return { name: dialText(who.name, NAME_MAX), engine: who.engine, machine: dialText(who.machine, NAME_MAX) }
+    if (!who) return { name: '', engine: '', machine: '', app: '' }
+    return { name: dialText(who.name, NAME_MAX), engine: who.engine, machine: dialText(who.machine, NAME_MAX),
+      app: who.app !== undefined && APP_IDS.includes(who.app) ? who.app : '' }
   }
   /**
    * Replace the dial's whole drawer with what the window still has unread.

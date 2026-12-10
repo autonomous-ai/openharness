@@ -92,6 +92,7 @@ import { createEngineTally } from '../cable/engineTally.js'
 import { createVscodeExtensionSetup } from '../cable/vscodeExtensionSetup.js'
 import { noticeSummary } from '../cable/dialText.js'
 import { Needs, type NeedRow } from '../cable/needs.js'
+import { recentItems, TalkedLog } from '../cable/recents.js'
 import { paneAgent, PaneDelivery } from '../cable/paneDelivery.js'
 import { NoticeFile, NOTICES_FILE } from '../cable/noticeFile.js'
 import { NoticeReminder, type RemindNo } from '../cable/noticeReminder.js'
@@ -1514,6 +1515,23 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   const paneDelivery = new PaneDelivery({ turns: core.turns, uuid: randomUUID, after: timerIn('dial'), log })
   /** The name a pane's sentences give its agent: the one the dial lists it by (services/fleetRouter.ts `localAgents`). */
   const paneName = (own: AgentView): string => maskSecrets(core.agents.displayName(own)).text
+  // ── Recents (docs/plans/2026-12-09-pro-inbox-mode-design.md, D14 and D17) ─────────────────────────────────────────
+  /** The agents the person talked to: an outside agent's prompt by the person or the dial, and the dial's words that
+   *  reached any agent. A Harness agent's typed prompt is not among them: who started its turn only the core knows (D14). */
+  const talked = new TalkedLog()
+  let recentsSaying = false
+  /** The order changed: every dial that says `recents` is told, once for all that one turn of the loop changes. */
+  const recentsChanged = (): void => {
+    if (recentsSaying) return
+    recentsSaying = true
+    queueMicrotask(() => {
+      recentsSaying = false
+      void cable.syncRecents()
+    })
+  }
+  const stampTalked = (agentId: string): void => {
+    if (talked.stamp(agentId, wallClock())) recentsChanged()
+  }
   const cableHost = new DaemonCableHost({
     // The cloud harnesses too, where the core offers them: tiles on the desk the dial walks like any other.
     sessions: () => [...core.agents.advertised(), ...core.agents.cloud?.() ?? []],
@@ -1746,7 +1764,20 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     launchDesktop: opener.desktop,
     // A measure: the app's name only.
     desktopTimedOut: () => log('[device] open · harness · no window'),
-    voiceEnded: (end) => count((usage) => usage.voiceEnded(end)),
+    voiceEnded: (end) => {
+      count((usage) => usage.voiceEnded(end))
+      // Words that reached the agent, a Reply's too: a failed or cancelled voice never did.
+      if (end.outcome === 'sent' || end.outcome === 'draft_sent') stampTalked(end.agentId)
+    },
+    // This computer's Harness agents from the fleet's list, which a window open does not leave behind as it does the
+    // registry's (D14), beside the registry's outside agents. An agent neither lists leaves the log as the list is read,
+    // so a Harness agent that went and came back is not in front for words before it went.
+    recents: () => {
+      // Typed, or its type would be read from this host's.
+      const agents: HostAgent[] = [...cableHost.harnessAgents(), ...outsideEntries().map(({ agent }) => agent)]
+      talked.keep(new Set(agents.map(({ id }) => id)))
+      return recentItems(talked, agents, wallClock())
+    },
     // The dial's words that reached an agent outside a pane are the person's prompt to it as they arrive (Ken, 2026-12-07):
     // words held behind its turn or steered into it start none for its hook to tell. Found by its session's keys, as its
     // notice found it. Never a Harness agent's here: its words that went by the core's delivery were told as they reached it
@@ -2652,6 +2683,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       if (ids.has(id)) continue
       told.delete(id)
       prompted.delete(id)
+      talked.forget(id)
       endNotice(id)
       // Gone as a deleted agent is: its failure's row on the round dial's drawer has nothing left to open.
       failureOpened(id)
@@ -4306,7 +4338,10 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
           // Any other start drops its time: the turn under way is not the person's. Set after the delete, so the map stays
           // oldest first.
           prompted.delete(hooked)
-          if (byPerson) prompted.set(hooked, monotonic())
+          if (byPerson) {
+            prompted.set(hooked, monotonic())
+            stampTalked(hooked)
+          }
           if (prompted.size > PROMPTED_MAX) prompted.delete(prompted.keys().next().value as string)
           // Its voice delivered, and once a day where the dial found it: on no list, held, on the Other page or placed. Only
           // a dial on counts where, so with none the registry is not merged for it.

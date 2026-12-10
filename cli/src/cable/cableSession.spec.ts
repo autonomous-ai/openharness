@@ -20,6 +20,7 @@ import { DialLog } from './dialLog.js'
 import { noticeSummary } from './dialText.js'
 import type { NeedRow } from './needs.js'
 import type { ReplyPin } from './notices.js'
+import type { RecentItem } from './recents.js'
 import { NO_ACCESS, NO_ACCESS_YET, PortAccessError } from './portAccess.js'
 import type { PetStore } from './pets/store.js'
 import { DIAL_BRINGS_MS, FRONT_SETTLE_MS } from './hosts/appFilter.js'
@@ -37,6 +38,7 @@ import type { UnreadNotification } from '../lib/notificationRead.js'
 import { FULL_TEXT_MAX_BYTES, maskFullText, maskRecapText } from '../lib/recapMask.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import { ringOn } from '../testing/dialRing.js'
+import { jsonTokens } from '../testing/jsonTokens.js'
 
 // The voice router as it runs, watched: what it weighs, and the ranking it asks of the backend, leave this computer.
 const router = vi.hoisted(() => ({ routed: [] as unknown[], ranked: [] as unknown[] }))
@@ -1061,6 +1063,53 @@ describe('cable session', () => {
     expect(await session.setSettings({ uiSkin: 'console' })).toBe(false)
     expect(port.sent.length).toBe(before)
     expect(await session.setSettings({ brightness: 10 })).toBe(true)
+    await session.stop()
+  })
+
+  it('readSettings keeps screen pets and inbox and drops any other value', async () => {
+    const seen: any[] = []
+    const { session, port } = await connect(makeHost({ onDialStatus: (s) => seen.push(s) }))
+    const base = {
+      brightness: 80, character: 0, face: 720, muted: false, quiet: false, straightTitle: false,
+      focusFace: false, scrollReversed: false, round: false, voiceLang: 'en',
+    }
+    port.say({ t: 'hello', product: 'harness', mac: 'aa:bb', board: 'pro', proto: 3, settings: { ...base, screen: 'inbox' } })
+    await vi.waitFor(() => expect(seen.at(-1)?.settings?.screen).toBe('inbox'))
+    port.say({ t: 'settings.state', ok: true, settings: { ...base, brightness: 20, screen: 'pets' } })
+    await vi.waitFor(() => expect(seen.at(-1).settings.brightness).toBe(20))
+    expect(seen.at(-1).settings.screen).toBe('pets')
+    port.say({ t: 'settings.state', ok: true, settings: { ...base, brightness: 10, screen: 'focus' } })
+    await vi.waitFor(() => expect(seen.at(-1).settings.brightness).toBe(10))
+    expect(seen.at(-1).settings).not.toHaveProperty('screen')
+    await session.stop()
+  })
+
+  it('a screen write to a device that reported none is refused', async () => {
+    const lines: string[] = []
+    const { session, port } = await connect(makeHost({ log: (line) => lines.push(line) }))
+    const base = {
+      brightness: 80, character: 0, face: 720, muted: false, quiet: false, straightTitle: false,
+      focusFace: false, scrollReversed: false, round: false, voiceLang: 'en', uiSkin: 'classic',
+    }
+    port.say({ t: 'hello', product: 'harness', mac: 'aa:bb', board: 'pro', proto: 3, settings: base })
+    await settle()
+    const before = port.sent.length
+    expect(await session.setSettings({ screen: 'inbox' })).toBe(false)
+    expect(port.sent.length).toBe(before)
+    expect(lines.filter((line) => line.includes('screen'))).toEqual(['cable: screen write refused · not reported'])
+    await session.stop()
+  })
+
+  it('a screen write to a device that reported screen goes as settings.set', async () => {
+    const { session, port } = await connect(makeHost({}))
+    const base = {
+      brightness: 80, character: 0, face: 720, muted: false, quiet: false, straightTitle: false,
+      focusFace: false, scrollReversed: false, round: false, voiceLang: 'en',
+    }
+    port.say({ t: 'hello', product: 'harness', mac: 'aa:bb', board: 'pro', proto: 3, settings: { ...base, screen: 'pets' } })
+    await settle()
+    expect(await session.setSettings({ screen: 'inbox' })).toBe(true)
+    expect(port.sent.at(-1)).toEqual({ t: 'settings.set', screen: 'inbox' })
     await session.stop()
   })
 
@@ -2569,6 +2618,80 @@ describe('cable session', () => {
     expect(hachi).toHaveLength(1)
     expect(hachi).toEqual(ordinary)
     expect(hachi[0].pcm.equals(speech)).toBe(true)
+  })
+
+  // D21: a Pro (a Talk pick, an agent's room) and a Max name the agent on their own screen, which need not be the one the
+  // window focuses: the window's tab is on a2 throughout.
+  describe('a board that names its agent', () => {
+    // Each measure is matched whole, so none holds an agent's id or name.
+    const OUTSIDE = 'cable: voice outside the ring'
+    async function board(hello: Record<string, unknown>, over: Partial<CableHost> = {}) {
+      const lines: string[] = []
+      const host = makeHost({ appFocus: () => ({ machineId: 'mac-local', agentId: 'a2' }), route: vi.fn(),
+        log: (line) => lines.push(line), ...over })
+      const { session, port } = await connect(host)
+      onTestFinished(() => session.stop())
+      port.say({ t: 'hello', product: 'harness', mac: 'aa:bb', ...hello })
+      await vi.waitFor(() => expect(port.types()).toContain('agents.end'))
+      let turns = 0
+      const say = async (agentId: string, end: Record<string, unknown> = { t: 'voice.end' }) => {
+        const uploadId = `v${++turns}`
+        port.say({ t: 'voice.begin', agentId, uploadId })
+        for (const frame of heardClip()) port.pcm(frame)
+        port.say({ uploadId, ...end })
+        await vi.waitFor(() => expect(port.sent).toContainEqual(expect.objectContaining({ uploadId })))
+        return port.sent.find((m) => m.uploadId === uploadId)!
+      }
+      return { host, port, say, measures: () => lines.filter((line) => line.startsWith(OUTSIDE)) }
+    }
+
+    const named = async (hello: Record<string, unknown>) => {
+      const { host, say, measures } = await board(hello)
+      expect(await say('a1')).toMatchObject({ t: 'voice.transcript', agentId: 'a1', agentName: 'Fix login screen' })
+      expect(host.sendTurn).toHaveBeenCalledOnce()
+      expect(host.sendTurn).toHaveBeenCalledWith('a1', 'fix the login screen')
+      // In the ring: no measure.
+      expect(measures()).toEqual([])
+    }
+
+    it.each([['pets'], ['inbox'], [undefined]])("a Pro's voice goes to the agent it names, not the window's focused one (screen %s)",
+      async (screen) => named({ ...PRO, needs: 'v1', ...(screen ? { settings: { screen } } : {}) }))
+
+    it("a Max's voice goes to the agent it names", () => named({ board: 'max', swarms: 'members-v1' }))
+
+    it(`a Pro's voice to an agent outside the ring logs ${OUTSIDE} · sent`, async () => {
+      const { host, say, measures } = await board({ ...PRO, needs: 'v1' })
+      // A Recents pick: an agent the registry knows, on no tile of the ring.
+      expect(await say('r7')).toMatchObject({ t: 'voice.transcript', agentId: 'r7' })
+      expect(host.sendTurn).toHaveBeenCalledWith('r7', 'fix the login screen')
+      expect(measures()).toEqual([`${OUTSIDE} · sent`])
+    })
+
+    it(`one to an agent not in the registry is refused as today, and logs ${OUTSIDE} · failed <code>`, async () => {
+      const { say, measures } = await board({ ...PRO, needs: 'v1' }, {
+        sendTurn: vi.fn((id: string) => (id === 'gone' ? { ok: false as const, machine: '', reason: 'unknown agent' } : undefined)),
+      })
+      expect(await say('gone')).toEqual({ t: 'voice.error', uploadId: 'v1',
+        message: 'Could not reach that harness. Check its connection and try again.' })
+      expect(measures()).toEqual([`${OUTSIDE} · failed refused`])
+    })
+
+    it(`one refused when it begins logs ${OUTSIDE} · failed <code> once, whether its voice.end comes or an abort takes it`, async () => {
+      // An Orca agent off the ring, that takes no voice: refused at voice.begin.
+      const { port, say, measures } = await board({ ...PRO, needs: 'v1' },
+        { capsOf: (id) => (id === 'o1' ? 's' : undefined), hostOf: (id) => (id === 'o1' ? 'orca' : undefined) })
+      expect(await say('o1')).toMatchObject({ t: 'voice.error', message: 'This agent is in Orca. Type your reply in Orca.' })
+      port.say({ t: 'voice.begin', agentId: 'o1', uploadId: 'dropped' })
+      port.say({ t: 'voice.abort', uploadId: 'dropped' })
+      await vi.waitFor(() => expect(measures()).toHaveLength(2))
+      expect(measures()).toEqual([`${OUTSIDE} · failed refused`, `${OUTSIDE} · failed refused`])
+    })
+
+    it('a round dial logs no measure, whatever it names', async () => {
+      const { say, measures } = await board({}, { appFocus: undefined })
+      await say('r7')
+      expect(measures()).toEqual([])
+    })
   })
 
   it('logs one line per voice turn: agent, command, language, rate, level, the gate, voice, floor, gain, whether it was sent and transcript length, never the words', async () => {
@@ -5245,8 +5368,20 @@ describe('a voice that answers a card (docs/plans/2026-11-30-notice-reply-design
       return told.map((line) => line.replace(/[0-9a-f]{8}-[0-9a-f-]{27}/g, '<uuid>').replaceAll(String(now), '<now>'))
     }
 
-    it.each([['a round dial', ROUND], ['a round dial that says needs', NEEDS], ['a Harness Pro', { ...ROUND, ...PRO, fw: '0.1.16' }]])('%s', async (_, says) => {
+    it.each([['a round dial', ROUND], ['a round dial that says needs', NEEDS]])('%s', async (_, says) => {
       expect(await script(says)).toEqual(AS_IT_WAS)
+    })
+
+    // D21: a Pro names the agent on its own screen, so each plain voice naming a1 reaches a1 (u1, u2, the drafts of u12, u13
+    // and u15, u18, u20, u21 and the dropped one), not the window's a2. Every other line is as it was.
+    it('a Harness Pro', async () => {
+      const toA1 = new Set(['u1', 'u2', 'u12', 'u13', 'u15', 'u18', 'u20', 'u21'])
+      let at = ''
+      const proAsItWas = AS_IT_WAS.map((line) => {
+        if (line.startsWith('-- ')) at = line.slice(3)
+        return toA1.has(at) ? line.replaceAll('"a2"', '"a1"').replaceAll('Device firmware voice', 'Fix login screen') : line
+      })
+      expect(await script({ ...ROUND, ...PRO, fw: '0.1.16' })).toEqual(proAsItWas)
     })
 
     const AS_IT_WAS: string[] = [
@@ -6025,12 +6160,6 @@ describe('hello capabilities', () => {
   const swarmsOf = (agentIds: string[][]) => ({ selected: 't1', tiles: [] as never[],
     swarms: agentIds.map((ids, i) => ({ id: `t${i + 1}`, name: `Tab ${i + 1}`, agents: ids.length, agentIds: ids, panes: ids.length })) })
   const ofType = (port: LoopbackPort, t: string) => port.sent.filter((m) => m.t === t)
-  /** The firmware's JSON guard counts one token per object, array, string (keys included) and bare value. */
-  const jsonTokens = (value: unknown): number => {
-    if (Array.isArray(value)) return 1 + value.reduce((n: number, v) => n + jsonTokens(v), 0)
-    if (value && typeof value === 'object') return 1 + Object.entries(value).reduce((n, [, v]) => n + 1 + jsonTokens(v), 0)
-    return 1
-  }
 
   /** A host that offers everything a Pro could ask for, so only the hello decides what is sent. */
   function richHost(over: Partial<CableHost> = {}) {
@@ -8332,6 +8461,62 @@ describe('the Needs you rows (docs/plans/2026-11-30-notice-reply-design.md, "The
     })
   })
 
+  // A P4 board's header names each row's app; the round dial is told what it was (docs/plans/2026-12-09-pro-inbox-mode-design.md, D15).
+  describe("each row's app", () => {
+    const P4: Array<[string, Record<string, unknown>]> = [
+      ['a Pro', { ...POD, needs: 'v1' }], ['a Max', { ...POD, board: 'max', hw: 'harness-max', needs: 'v1' }],
+    ]
+    /** A dial greeted with [says] and the first needs frame it was sent, each agent of THREE on the page [apps] names. */
+    async function told(says: Record<string, unknown>, rows: NeedRow[], apps: Record<string, string>) {
+      const { host, state } = desk({ describe: (id) => {
+        const agent = THREE.find((a) => a.id === id)
+        return agent && { name: agent.name, engine: agent.engine ?? '', machine: 'Mac', app: apps[id] ?? '' }
+      } })
+      state.rows = rows
+      const { session, port } = await greeted(host, says)
+      return { session, port, needs: ofType(port, 'needs')[0] }
+    }
+
+    it.each(P4)("a P4 board's needs items carry app: %s", async (_, says) => {
+      const { needs } = await told(says, [needRow({ newAt: undefined })], { a1: 'orca' })
+      expect(needs.items).toEqual([{
+        id: '0a1b2c3d', agentId: 'a1', name: 'Fix login screen', machine: 'Mac', engine: 'claude', text: 'Waiting · Merge it?', ageS: 0,
+        kind: 'card', act: '', where: 'Orca', app: 'orca',
+      }])
+    })
+
+    it("an unknown agent's row carries app ''", async () => {
+      const { needs } = await told(P4[0][1], [needRow({ agentId: 'gone', newAt: undefined })], { gone: 'orca' })
+      expect(needs.items).toMatchObject([{ agentId: 'gone', name: '', machine: '', app: '' }])
+    })
+
+    // The dial keeps 15 bytes of it, and eight rows hold only the ids the `apps` frame names (needs.spec).
+    it("an app id of 16 bytes is sent as ''", async () => {
+      const rows = [needRow({ newAt: undefined }), needRow({ id: '1b2c3d4e', agentId: 'a2', newAt: undefined }),
+        needRow({ id: 'q0000001', agentId: 'h3', newAt: undefined })]
+      const { needs } = await told(P4[0][1], rows, { a1: 'x'.repeat(16), a2: 'y'.repeat(15), h3: 'terminal-app' })
+      expect(needs.items).toMatchObject([{ agentId: 'h3', app: 'terminal-app' }, { agentId: 'a2', app: '' }, { agentId: 'a1', app: '' }])
+    })
+
+    it("a round dial's frame is byte for byte as before", async () => {
+      const { needs } = await told(NEEDS, [needRow({ newAt: undefined })], { a1: 'orca' })
+      expect(JSON.stringify(needs)).toBe('{"t":"needs","total":1,"items":[{"id":"0a1b2c3d","agentId":"a1","name":"Fix login screen",'
+        + '"machine":"Mac","engine":"claude","text":"Waiting · Merge it?","ageS":0,"kind":"card","act":"","where":"Orca"}]}')
+    })
+
+    // The app is the Needs you rows' alone: a card's frames to the same board are what they were.
+    it("a Pro's question and summary carry no app", async () => {
+      const { session, port } = await told(P4[0][1], [], { a1: 'orca' })
+      await session.question('a1', CARD, notice)
+      port.say({ t: 'question.read', agentId: 'a1', requestId: 'read-1' })
+      await settled()
+      await session.summary('a1', 'Done.', 'Done. All checks passed.')
+      const cards = port.sent.filter(({ t }) => t === 'question.state' || t === 'summary')
+      expect(cards.map(({ t }) => t)).toEqual(['question.state', 'summary'])
+      for (const card of cards) expect(card).not.toHaveProperty('app')
+    })
+  })
+
   describe('the list', () => {
     it('comes at the attach after the lists and the drawer, and before the questions asked meanwhile', async () => {
       const { host, state } = desk()
@@ -8929,20 +9114,21 @@ describe('the Needs you rows (docs/plans/2026-11-30-notice-reply-design.md, "The
         CLOSE.card, drawer(ROW.a1News, ROW.h3News), PING, needs(),
       ],
     ]
-    /** A Pro that says needs: the new round dial's, with its drawer after the turn starts, and at its resync the rows
-     *  again, unchanged. */
+    /** A Pro that says needs: the new round dial's, each row with its app (none the host knows here), with its drawer
+     *  after the turn starts, and at its resync the rows again, unchanged. */
+    const APP = ',"app":""'
     const NEW_PRO = [
       [
         welcome('voice.draft', 'agents.refresh', 'resync', 'question.tier', 'needs', 'needsText', 'settings'), ...LISTS, drawer(), needs(),
-        drawer(), PING, needs(ITEM.card(1, NEW)),
-        drawer(), ASK.pane, needs(ITEM.pane(1, NEW), ITEM.wait(1, NEW), ITEM.card(2, TAKE)),
+        drawer(), PING, needs(ITEM.card(1, APP + NEW)),
+        drawer(), ASK.pane, needs(ITEM.pane(1, APP + NEW), ITEM.wait(1, APP + NEW), ITEM.card(2, APP + TAKE)),
         STARTED, drawer(ROW.pane), SUMMARY, drawer(ROW.pane, ROW.a1News),
-        CLOSE.wait, CLOSE.pane, drawer(ROW.a1News, ROW.h3News), needs(ITEM.card(4, TAKE)),
+        CLOSE.wait, CLOSE.pane, drawer(ROW.a1News, ROW.h3News), needs(ITEM.card(4, APP + TAKE)),
       ],
       [
-        welcome('voice.draft', 'agents.refresh', 'resync', 'question.tier', 'needs', 'needsText', 'settings'), ...LISTS, drawer(ROW.a1News, ROW.h3News), needs(ITEM.card(0)),
-        ...LISTS, drawer(ROW.a1News, ROW.h3News), needs(ITEM.card(0)),
-        ...LISTS, drawer(ROW.a1News, ROW.h3News), needs(ITEM.card(0)),
+        welcome('voice.draft', 'agents.refresh', 'resync', 'question.tier', 'needs', 'needsText', 'settings'), ...LISTS, drawer(ROW.a1News, ROW.h3News), needs(ITEM.card(0, APP)),
+        ...LISTS, drawer(ROW.a1News, ROW.h3News), needs(ITEM.card(0, APP)),
+        ...LISTS, drawer(ROW.a1News, ROW.h3News), needs(ITEM.card(0, APP)),
         CLOSE.card, drawer(ROW.a1News, ROW.h3News), PING, needs(),
       ],
     ].map((port) => port.map((frame, seq) => `${frame.slice(0, -1)},"seq":${seq}}`))
@@ -14045,5 +14231,268 @@ describe('a long recording is transcribed while the person talks', () => {
         expect.objectContaining({ t: 'voice.transcript', text: 'fix the login screen', uploadId: 'twice' })))
       expect(host.sendTurn).toHaveBeenCalledWith('a1', 'fix the login screen')
     } finally { await session.stop() }
+  })
+})
+
+describe('the recents frame (docs/plans/2026-12-09-pro-inbox-mode-plan.md, Task A5)', () => {
+  const HELLO = { t: 'hello', product: 'harness', mac: 'aa:bb', fw: '0.1.16', proto: 3, ...PRO, recents: 'v1' }
+  const item = (id: string, over: Partial<RecentItem> = {}): RecentItem =>
+    ({ id, name: `Agent ${id}`, engine: 'claude', host: 'iterm', state: 'working', ageS: 5, ...over })
+  const frames = (port: LoopbackPort) => port.sent.filter((m) => m.t === 'recents')
+  /** Each recents frame's JSON as written, its seq included (the loopback takes it off `sent`). */
+  const written = (port: LoopbackPort) => {
+    const out: string[] = []
+    const decoder = new CableDecoder()
+    for (const bytes of port.frames) decoder.feed(Buffer.from(bytes), (frame) => {
+      const text = Buffer.from(frame.payload).toString('utf8')
+      if (frame.type === CableType.Json && (JSON.parse(text) as { t?: unknown }).t === 'recents') out.push(text)
+    })
+    return out
+  }
+  const settled = async () => { for (let i = 0; i < 5; i++) await settle() }
+  const tick = async () => {
+    vi.advanceTimersByTime(1_000)
+    await settled()
+  }
+
+  /** A dial greeted with `says`, the host's recents those of `state`; the clock stands still but for a tick. */
+  async function greeted(says: Record<string, unknown> = HELLO) {
+    vi.useFakeTimers({ toFake: ['Date', 'performance', 'setInterval', 'clearInterval'], now: 1_700_000_000_000 })
+    onTestFinished(() => { vi.useRealTimers() })
+    const state = { items: [item('a1'), item('a2')] }
+    const lines: string[] = []
+    const c = await connect(makeHost({ recents: () => state.items, log: (line) => lines.push(line) }))
+    onTestFinished(() => c.session.stop())
+    c.port.say(says)
+    await settled()
+    return { ...c, state, lines }
+  }
+
+  it('a hello with recents v1 gets the recents frame at the greeting', async () => {
+    const { port, state } = await greeted()
+    expect(frames(port).map((m) => m.items)).toEqual([state.items])
+  })
+
+  it('a hello without it gets none', async () => {
+    for (const recents of [undefined, 'v2', true]) {
+      const { session, port } = await greeted({ ...HELLO, recents })
+      await session.syncRecents(true)
+      await tick()
+      await tick()
+      expect(frames(port)).toEqual([])
+    }
+  })
+
+  it('a keepalive hello sends it not again', async () => {
+    const { port } = await greeted()
+    port.sent.length = 0
+    port.say(HELLO)
+    await settled()
+    expect(port.types()).toContain('welcome')
+    await tick()
+    expect(frames(port)).toEqual([])
+  })
+
+  it('a new order is sent at once', async () => {
+    const { session, port, state } = await greeted()
+    await tick()
+    await tick()
+    port.sent.length = 0
+    state.items = [item('a2'), item('a1')]
+    await session.syncRecents()
+    expect(frames(port).map((m) => m.items)).toEqual([state.items])
+  })
+
+  it('an ageS-only change sends nothing', async () => {
+    const { session, port, state } = await greeted()
+    port.sent.length = 0
+    state.items = state.items.map((i) => ({ ...i, ageS: 99 }))
+    for (let i = 0; i < 3; i++) await tick()
+    await session.syncRecents()
+    expect(frames(port)).toEqual([])
+  })
+
+  it('a second change within 1 s waits and the tick sends it', async () => {
+    const { session, port, state } = await greeted()
+    await tick()
+    await tick()
+    port.sent.length = 0
+    state.items = [item('a2'), item('a1')]
+    await session.syncRecents()
+    expect(frames(port)).toHaveLength(1)
+    vi.advanceTimersByTime(300)
+    const second = [item('a2', { state: 'done' }), item('a1')]
+    state.items = second
+    await session.syncRecents()
+    expect(frames(port)).toHaveLength(1)
+    await tick()
+    await tick()
+    expect(frames(port).map((m) => m.items)).toEqual([[item('a2'), item('a1')], second])
+  })
+
+  it('a resync sends it again', async () => {
+    const { port } = await greeted()
+    port.sent.length = 0
+    port.say({ t: 'resync' })
+    await settled()
+    expect(frames(port)).toHaveLength(1)
+  })
+
+  // Its RAM held them: a Pro that rebooted with its port open greets as a keepalive, then asks for its list as every
+  // session it starts does (pro_cable.c).
+  it('a Pro that rebooted with its port open gets it again when it asks for its list', async () => {
+    const { port, state } = await greeted()
+    port.sent.length = 0
+    port.say(HELLO)
+    port.say({ t: 'agents.list' })
+    await settled()
+    expect(frames(port).map((m) => m.items)).toEqual([state.items])
+  })
+
+  // It asks for its list at every session it starts, a new greeting's too, which has sent it already.
+  it("a new greeting's ask for the list sends it not again", async () => {
+    const { port } = await greeted()
+    port.sent.length = 0
+    port.say({ t: 'agents.list' })
+    await settled()
+    expect(port.types()).toContain('agents.end')
+    expect(frames(port)).toEqual([])
+  })
+
+  it("a P4 board's recents frame carries seq", async () => {
+    const pro = await greeted()
+    expect(typeof JSON.parse(written(pro.port)[0]).seq).toBe('number')
+    const round = await greeted({ t: 'hello', product: 'harness', mac: 'cc:dd', fw: '0.1.6', proto: 3, recents: 'v1' })
+    expect(written(round.port)).toHaveLength(1)
+    expect(JSON.parse(written(round.port)[0])).not.toHaveProperty('seq')
+  })
+
+  it('the log line is cable: recents · <n> items · <bytes> B and holds no id or name', async () => {
+    const { port, lines } = await greeted()
+    const said = lines.filter((line) => line.startsWith('cable: recents'))
+    expect(said).toEqual([`cable: recents · 2 items · ${Buffer.byteLength(written(port)[0], 'utf8')} B`])
+    for (const word of ['a1', 'a2', 'Agent']) expect(said[0]).not.toContain(word)
+  })
+
+  it('a recents frame of escaped names is cut to fit 2,048 B and 480 tokens', async () => {
+    // A name of quotes is 39 B cut, and twice that once JSON escapes it: ten such items pass 2,048 B.
+    const wide = Array.from({ length: 10 }, (_, n) => item(`${'i'.repeat(45)}${String(n).padStart(2, '0')}`, {
+      name: '"'.repeat(39), engine: 'e'.repeat(11), host: 'h'.repeat(15), ageS: 86_400,
+    }))
+    expect(Buffer.byteLength(JSON.stringify({ t: 'recents', items: wide, seq: 0 }), 'utf8')).toBeGreaterThan(2_048)
+    const { session, port, state } = await greeted()
+    await tick()
+    await tick()
+    port.sent.length = 0
+    state.items = wide
+    await session.syncRecents()
+    const json = written(port).at(-1)!
+    const items = JSON.parse(json).items as RecentItem[]
+    expect(Buffer.byteLength(json, 'utf8')).toBeLessThanOrEqual(2_048)
+    expect(jsonTokens(JSON.parse(json))).toBeLessThanOrEqual(480)
+    expect(items.length).toBeGreaterThan(0)
+    expect(items).toEqual(wide.slice(0, items.length))
+    expect(items.length).toBeLessThan(10)
+  })
+})
+
+describe('the clock frame (docs/plans/2026-12-09-pro-inbox-mode-plan.md, Task A3)', () => {
+  const HELLO = { t: 'hello', product: 'harness', mac: 'aa:bb', fw: '0.1.16', proto: 3, ...PRO, clock: 'v1' }
+  const frames = (port: LoopbackPort) => port.sent.filter((m) => m.t === 'clock')
+  const settled = async () => { for (let i = 0; i < 5; i++) await settle() }
+  const tick = async () => {
+    vi.advanceTimersByTime(1_000)
+    await settled()
+  }
+
+  /** A dial greeted with `says`, the host's clock that of `local`. Time moves only when the test moves it. */
+  async function greeted(says: Record<string, unknown> = HELLO) {
+    vi.useFakeTimers({ toFake: ['Date', 'performance', 'setInterval', 'clearInterval'], now: 1_700_000_000_000 })
+    onTestFinished(() => { vi.useRealTimers() })
+    const local = { offsetMin: 60, h24: true }
+    const lines: string[] = []
+    const c = await connect(makeHost({ localClock: () => local, log: (line) => lines.push(line) }))
+    onTestFinished(() => c.session.stop())
+    c.port.say(says)
+    await settled()
+    return { ...c, local, lines }
+  }
+  /** `ms` later on the wall clock with no tick between; the dial has just spoken, so silence does not close the port. */
+  const later = (port: LoopbackPort, ms: number) => {
+    vi.setSystemTime(Date.now() + ms)
+    port.say({ t: 'pong' })
+  }
+
+  it('a hello with clock v1 gets a clock frame after the welcome', async () => {
+    const { port, lines } = await greeted()
+    const types = port.types()
+    expect(types.indexOf('clock')).toBeGreaterThan(types.indexOf('welcome'))
+    expect(frames(port)).toEqual([{ t: 'clock', epochS: 1_700_000_000, offsetMin: 60, h24: true }])
+    expect(lines).toContain('cable: clock · session')
+  })
+
+  it('a hello without clock gets none', async () => {
+    for (const clock of [undefined, 'v2', true]) {
+      const { port } = await greeted({ ...HELLO, clock })
+      later(port, 600_000)
+      await tick()
+      expect(frames(port)).toEqual([])
+    }
+  })
+
+  it('the clock is sent again after 600 s', async () => {
+    const { port, lines } = await greeted()
+    port.sent.length = 0
+    later(port, 598_000)
+    await tick()
+    expect(frames(port)).toEqual([])
+    await tick()
+    expect(frames(port)).toEqual([{ t: 'clock', epochS: Math.floor(Date.now() / 1_000), offsetMin: 60, h24: true }])
+    expect(lines).toContain('cable: clock · tick')
+  })
+
+  it('an offset change sends at the next tick', async () => {
+    const { port, local, lines } = await greeted()
+    await tick()
+    port.sent.length = 0
+    local.offsetMin = 120
+    await tick()
+    expect(frames(port)).toEqual([expect.objectContaining({ t: 'clock', offsetMin: 120 })])
+    expect(lines).toContain('cable: clock · offset')
+    await tick()
+    expect(frames(port)).toHaveLength(1)
+  })
+
+  // Its RAM held the time: a Pro that rebooted with its port open greets as a keepalive, then asks for its list as every
+  // session it starts does (pro_cable.c).
+  it('a Pro that rebooted with its port open gets it again when it asks for its list', async () => {
+    const { port, lines } = await greeted()
+    port.sent.length = 0
+    lines.length = 0
+    port.say(HELLO)
+    port.say({ t: 'agents.list' })
+    await settled()
+    expect(frames(port)).toEqual([{ t: 'clock', epochS: 1_700_000_000, offsetMin: 60, h24: true }])
+    expect(lines).toContain('cable: clock · session')
+  })
+
+  // It asks for its list at every session it starts, a new greeting's too, which has sent it already.
+  it("a new greeting's ask for the list sends it not again", async () => {
+    const { port } = await greeted()
+    port.sent.length = 0
+    port.say({ t: 'agents.list' })
+    await settled()
+    expect(port.types()).toContain('agents.end')
+    expect(frames(port)).toEqual([])
+  })
+
+  // A lost frame may have been the clock: with the first one lost, the Pro would show no time for ten minutes.
+  it('a resync sends it again', async () => {
+    const { port, lines } = await greeted()
+    port.sent.length = 0
+    port.say({ t: 'resync' })
+    await settled()
+    expect(frames(port)).toEqual([{ t: 'clock', epochS: 1_700_000_000, offsetMin: 60, h24: true }])
+    expect(lines).toContain('cable: clock · resync')
   })
 })

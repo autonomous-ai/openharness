@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { describe, expect, it, vi } from 'vitest'
+import { APP_IDS } from './hosts/hostDetect.js'
 import { cardAct, Needs, NeedsDial, type NeedRow } from './needs.js'
 import { NOTICE_RULES, type NoticeRules } from './noticeRules.js'
 import type { NeedCard } from './notices.js'
@@ -65,12 +66,13 @@ const nth = (n: number, over: Partial<NeedRow> = {}): NeedRow =>
   row({ id: `${n}`.padStart(8, '0'), at: CLOCK + n * 1_000, newAt: 1_000 + n * 1_000, ...over })
 
 interface Item { id: string; name: string; machine: string; engine: string; text: string; where: string; ageS: number; ring?: true; take?: true }
-const who = (agentId: string) => ({ name: `Agent ${agentId}`, machine: 'Mac' })
+const who = (agentId: string) => ({ name: `Agent ${agentId}`, machine: 'Mac', app: 'orca' })
 /** A dial greeted at [greetedAt], and its frames: [at] is how long past CLOCK, and past the monotonic 0, it is asked for. */
 function dial(greetedAt: number | undefined = 0) {
   const of = new NeedsDial()
   if (greetedAt !== undefined) of.greeted(greetedAt)
-  const frame = (rows: NeedRow[], at = 60_000, always = false, names = who) => of.frame(rows, names, at, CLOCK + at, always)
+  const frame = (rows: NeedRow[], at = 60_000, always = false, names = who, withApp = false) =>
+    of.frame(rows, names, at, CLOCK + at, withApp, always)
   const items = (rows: NeedRow[], at = 60_000, names = who): Item[] | undefined =>
     frame(rows, at, false, names)?.items as Item[] | undefined
   /** Each row of the next frame by its id, with `r` and `t` for its ring and take. */
@@ -650,7 +652,7 @@ describe("a dial's frame", () => {
     const nine = Array.from({ length: 9 }, (_, n) => nth(n))
     frame(nine)
     expect(frame(nine.slice(1))).toMatchObject({ total: 8 })
-    expect(frame(nine.slice(1), 60_000, false, () => ({ name: 'Another', machine: 'Mac' }))).toBeDefined()
+    expect(frame(nine.slice(1), 60_000, false, () => ({ name: 'Another', machine: 'Mac', app: 'orca' }))).toBeDefined()
   })
 
   it('is sent unchanged when it is always to be, with no second ring', () => {
@@ -775,8 +777,8 @@ describe('what rings and may take the screen on a dial', () => {
 
   it('does neither on a dial that was never greeted', () => {
     const of = new NeedsDial()
-    expect(of.frame([row()], who, 60_000, CLOCK)?.items[0]).not.toHaveProperty('ring')
-    expect(of.frame([row()], who, 60_000, CLOCK, true)?.items[0]).not.toHaveProperty('take')
+    expect(of.frame([row()], who, 60_000, CLOCK, false)?.items[0]).not.toHaveProperty('ring')
+    expect(of.frame([row()], who, 60_000, CLOCK, false, true)?.items[0]).not.toHaveProperty('take')
   })
 
   it('withdraws the take while the person is there, and gives it back', () => {
@@ -958,11 +960,13 @@ describe('the eight a frame holds', () => {
 })
 
 describe("a frame's bytes", () => {
+  /** The longest app id a row can carry, JSON-escaped as it is written. */
+  const LONGEST_APP = APP_IDS.reduce((a, b) => (JSON.stringify(b).length > JSON.stringify(a).length ? b : a))
   /** Eight rows with every field as wide as it can be, in a frame. */
-  const widest = (over: Partial<NeedRow> = {}) => dial().frame(Array.from({ length: 8 }, (_, n) => row({
+  const widest = (over: Partial<NeedRow> = {}, withApp = false) => dial().frame(Array.from({ length: 8 }, (_, n) => row({
     id: `${n}${'"'.repeat(14)}`, agentId: '"'.repeat(47), engine: '"'.repeat(11), text: '"'.repeat(239), where: '"'.repeat(23), act: 'vc', at: 0,
     newAt: 999_999_999_999, ...over,
-  })), 60_000, false, () => ({ name: '"'.repeat(39), machine: '"'.repeat(39) }))
+  })), 60_000, false, () => ({ name: '"'.repeat(39), machine: '"'.repeat(39), app: LONGEST_APP }), withApp)
 
   it('are within the cap with every field as wide as it can be, so no row is left out', () => {
     const frame = widest()
@@ -971,6 +975,16 @@ describe("a frame's bytes", () => {
       ageS: 86_400, text: '"'.repeat(239), ring: true, take: true,
     }))
     for (const item of frame!.items) expect(item).not.toHaveProperty('once')
+    expect(Buffer.byteLength(JSON.stringify(frame))).toBeLessThanOrEqual(7_936)
+  })
+
+  // A P4 board's rows carry their app (D15): an id the `apps` frame names, which the dial keeps in 15 bytes. Any id of 15
+  // bytes would not fit eight rows: the session sends none but those.
+  it('eight rows with app stay within 7,936 B', () => {
+    expect(Buffer.byteLength(LONGEST_APP)).toBeLessThanOrEqual(15)
+    const frame = widest({}, true)
+    expect(frame?.items).toHaveLength(8)
+    expect(frame?.items).toMatchObject(Array(8).fill({ app: LONGEST_APP, ring: true, take: true }))
     expect(Buffer.byteLength(JSON.stringify(frame))).toBeLessThanOrEqual(7_936)
   })
 
@@ -997,5 +1011,29 @@ describe("a frame's bytes", () => {
 
   it('cut the engine as the dial keeps it', () => {
     expect(dial().items([row({ engine: 'an-engine-too-long' })])?.[0].engine).toBe('an-engine-t')
+  })
+})
+
+// The app each row's agent is on, for a P4 board's header (docs/plans/2026-12-09-pro-inbox-mode-design.md, D15).
+describe("a row's app", () => {
+  it("a P4 board's needs items carry app", () => {
+    expect(dial().frame([row()], 60_000, false, who, true)?.items).toEqual([{
+      id: '0a1b2c3d', agentId: 'a1', name: 'Agent a1', machine: 'Mac', engine: 'claude', text: 'Waiting · Merge it?', ageS: 60,
+      kind: 'card', act: 'v', where: 'Orca', app: 'orca', ring: true, take: true,
+    }])
+  })
+
+  it("a round dial's frame is byte for byte as before", () => {
+    expect(JSON.stringify(dial().frame([row()]))).toBe('{"t":"needs","total":1,"items":[{"id":"0a1b2c3d","agentId":"a1",'
+      + '"name":"Agent a1","machine":"Mac","engine":"claude","text":"Waiting · Merge it?","ageS":60,"kind":"card","act":"v",'
+      + '"where":"Orca","ring":true,"take":true}]}')
+  })
+
+  it('a row whose app alone changed is told again', () => {
+    const { frame } = dial()
+    const on = (app: string) => () => ({ name: 'Agent a1', machine: 'Mac', app })
+    frame([row({ newAt: undefined })], 60_000, false, on('orca'), true)
+    expect(frame([row({ newAt: undefined })], 60_000, false, on('orca'), true)).toBeUndefined()
+    expect(frame([row({ newAt: undefined })], 60_000, false, on('ghostty'), true)?.items).toMatchObject([{ app: 'ghostty' }])
   })
 })

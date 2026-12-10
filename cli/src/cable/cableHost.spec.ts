@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { CIRCLE_OTA_KEY } from './fwPush.js'
+import { hour24, localOffsetMin } from './dialClock.js'
 import { DaemonCableHost, HARNESS_OPEN_WAIT_MS, cableEventFor, cableStepFor, type CableHostWiring, type RingScope } from './cableHost.js'
 import { FleetError, type FleetMachine, type MachineFleet } from './machineFleet.js'
 import type { FleetRouting } from '../services/fleet.js'
@@ -17,6 +18,7 @@ import { observedAgentId } from './hosts/observed.js'
 import type { HostAgent, HostSource, PaneSwitch, SendKind, SendResult } from './hosts/types.js'
 import type { CableAgent, ClarifyOutcome, SendOutcome } from './cableSession.js'
 import type { NeedRow } from './needs.js'
+import type { RecentItem } from './recents.js'
 import type { PinAnswer, ReplyPin } from './notices.js'
 
 // The voice router as it runs, watched: what it weighs, and the ranking it asks of the backend, leave this computer.
@@ -639,6 +641,21 @@ describe('DaemonCableHost.listAgentsFlat across machines, and the tab the dial g
     expect(host.describe('ghost')).toBeUndefined()
   })
 
+  // A P4 board's Needs you row shows no app for one of these: '' (D15).
+  it('describe gives no app for an agent known only by name', async () => {
+    AGENTS.length = 0
+    const noticeFrom = vi.fn((id: string) => id === 'n1' ? { name: 'api', engine: 'codex', machine: 'Mac' } : undefined)
+    const host = new DaemonCableHost(wiring({ noticeFrom }), crossFleet({ other: [{ id: 'r1', name: 'api' }] }))
+    await settled(host)
+    host.noteAgent('other', 'r9')
+    // Another machine's, listed or only heard from, and one that ended, known by its notice.
+    expect(['r1', 'r9', 'n1'].map((id) => host.describe(id))).toStrictEqual([
+      { name: 'api', engine: '', machine: 'office-imac' },
+      { name: '', engine: '', machine: 'office-imac' },
+      { name: 'api', engine: 'codex', machine: 'Mac' },
+    ])
+  })
+
   it('does not resurrect an agent that has no tile', async () => {
     // The memory is only a warrant for what the window is showing. An agent that was deleted must stay
     // deleted.
@@ -992,7 +1009,7 @@ describe('the dial with no window: this computer\'s agents', () => {
   it('describes an agent the fleet never listed from the registry, so its summary and question carry a name', () => {
     const host = new DaemonCableHost(wiring({ sessions }), fleetOf([]))
     host.setRegistry(new HostRegistry([host.harness, observed([observedAgent({ id: 'o1', engine: 'codex' })])]))
-    expect(host.describe('o1')).toEqual({ name: 'scratch', engine: 'codex', machine: 'MacbookPro.local' })
+    expect(host.describe('o1')).toEqual({ name: 'scratch', engine: 'codex', machine: 'MacbookPro.local', app: 'ghostty' })
     expect(host.describe('nobody')).toBeUndefined()
   })
 
@@ -1097,9 +1114,29 @@ describe('the dial with no window: this computer\'s agents', () => {
     expect(host.describe('n1')).toEqual({ name: 'api', engine: 'codex', machine: 'Mac' })
     noticeFrom.mockClear()
     expect(host.describe('h1')).toMatchObject({ name: 'h1', engine: 'claude', machine: 'MacbookPro.local' })
-    expect(host.describe('o1')).toEqual({ name: 'scratch', engine: 'codex', machine: 'MacbookPro.local' })
+    expect(host.describe('o1')).toEqual({ name: 'scratch', engine: 'codex', machine: 'MacbookPro.local', app: 'ghostty' })
     expect(noticeFrom).not.toHaveBeenCalled()
     expect(new DaemonCableHost(wiring({ sessions }), fleetOf([])).describe('n1')).toBeUndefined()
+  })
+
+  // The app a P4 board's Needs you row shows (D15): the first page the `apps` frame lists the agent on.
+  it('describe gives an outside agent its first page as app', () => {
+    const host = new DaemonCableHost(wiring({ sessions }), fleetOf([]))
+    host.setRegistry(new HostRegistry([host.harness, observed([
+      observedAgent({ id: 'o1', host: 'orca', app: 'orca' }),
+      observedAgent({ id: 'o2', app: 'cursor', nest: 'tmux' }),
+      observedAgent({ id: 'o3', app: 'an-app-no-page-names', nest: 'tmux' }),
+    ])]))
+    expect(['o1', 'o2', 'o3'].map((id) => host.describe(id)?.app)).toEqual(['orca', 'cursor', 'tmux'])
+  })
+
+  // With a window on its tab too, where no machine list feeds the Harness source.
+  it('describe gives a local Harness agent the Harness page as app', async () => {
+    const host = new DaemonCableHost(wiring({ sessions }), fleetOf([]))
+    host.setRegistry(new HostRegistry([host.harness, observed([])]))
+    onTab(host, ['h1'])
+    await host.listAgentSnapshot()
+    expect(host.describe('h1')).toMatchObject({ name: 'h1', app: 'harness' })
   })
 
   describe('a tap on a Harness agent with no window', () => {
@@ -3794,7 +3831,7 @@ describe('the dial reaches the fleet through the core\'s port', () => {
     // Its answer, as heard: one entry, which an attach restores without a beep.
     expect(await host.recentSummaries('outside-1')).toEqual([{ recap: 'Fixed the login.', text: 'Fixed the login.', ask: '', fullText: 'Fixed the login.' }])
     // What rides on each of its cards, and its line while it waits, every refresh: read here too.
-    expect(host.describe('outside-1')).toEqual({ name: 'scratch', engine: 'claude', machine: 'MacbookPro.local' })
+    expect(host.describe('outside-1')).toEqual({ name: 'scratch', engine: 'claude', machine: 'MacbookPro.local', app: 'orca' })
     expect(await host.activityText('outside-1')).toBe('Waiting for you · Orca')
     expect(await host.activitySnapshot('outside-1')).toEqual({ text: 'Waiting for you · Orca' })
     // Not one call to the fleet's router, or to the core's doors this host holds, names it.
@@ -5074,4 +5111,62 @@ describe('a plug-in whose first lane open fails', () => {
     expect(frames.find((frame) => frame.type === 'machine_select')?.payload?.machineId).toBe('mine')
     expect(link.status()).toBe('ready')
   }, 10_000)
+})
+
+describe('the recents of a Pro', () => {
+  it('are the devices\' at each read, and none where the devices give none', () => {
+    const item: RecentItem = { id: 'o1', name: 'scratch', engine: 'claude', host: 'iterm', state: 'working', ageS: 3 }
+    let items: RecentItem[] = []
+    const host = new DaemonCableHost(wiring({ recents: () => items }))
+    expect(host.recents()).toEqual([])
+    items = [item]
+    expect(host.recents()).toEqual([item])
+    expect(new DaemonCableHost(wiring()).recents()).toEqual([])
+  })
+
+  describe('this computer\'s Harness agents they list (D14)', () => {
+    const agent = (agentId: string, registeredAt: number, over: Partial<(typeof AGENTS)[number]> = {}) =>
+      ({ agentId, registeredAt, active: true, terminalAvailable: true, engine: 'claude', ...over })
+    beforeEach(() => { AGENTS.length = 0 })
+    afterEach(() => { AGENTS.length = 0 })
+
+    it('are the library\'s last read: no shell, no other machine\'s, aged by the activity read with them', async () => {
+      AGENTS.push(agent('term-1', 1, { engine: 'terminal' }), agent('a1', 2, { lastHookAt: 5000 }), agent('a2', 3))
+      const fleet = fleetOf([REMOTE])
+      fleet.listAgents = vi.fn(async () => [{ id: 'r1', name: 'api' }] as never)
+      const host = new DaemonCableHost(wiring(), fleet)
+      expect(host.harnessAgents()).toEqual([])
+      host.harness.noteCard('a2', 'question')
+      // The first read asks the other machine; the second reads its answer.
+      await host.playerLibrary()
+      await new Promise((r) => setTimeout(r, 0))
+      expect((await host.playerLibrary()).map((r) => r.id)).toEqual(['term-1', 'a1', 'a2', 'r1'])
+      expect(host.harnessAgents()).toEqual([
+        { id: 'a1', name: 'a1', engine: 'claude', host: 'harness', app: 'harness', state: 'idle', lastActivityAt: 5000, unseenDone: false },
+        { id: 'a2', name: 'a2', engine: 'claude', host: 'harness', app: 'harness', state: 'needs-you', lastActivityAt: 0, unseenDone: false },
+      ])
+    })
+
+    // With a window open the registry's Harness rows are the last machine list's: an agent renamed or busy since kept its
+    // old name and age in Recents.
+    it('are named and aged as the library last read them, with a window open', async () => {
+      AGENTS.push(agent('a1', 1, { lastHookAt: 1000 }))
+      const names = new Map([['a1', 'old']])
+      const host = new DaemonCableHost(wiring({ displayName: (s) => names.get(s.agentId) ?? s.agentId }), fleetOf([]))
+      host.setRegistry(new HostRegistry([host.harness]))
+      await host.listAgentSnapshot()
+      host.setSwarms({ active: 'w', swarms: [{ id: 'w', name: 'Work', agentIds: ['a1'], panes: 1 }], tiles: [] })
+      names.set('a1', 'new')
+      AGENTS[0]!.lastHookAt = 5000
+      await host.listAgentSnapshot()
+      await host.playerLibrary()
+      expect(host.harnessAgents()).toMatchObject([{ id: 'a1', name: 'new', lastActivityAt: 5000 }])
+    })
+  })
+})
+
+describe('the local clock', () => {
+  it("is this computer's offset and hour cycle", () => {
+    expect(new DaemonCableHost(wiring()).localClock()).toEqual({ offsetMin: localOffsetMin(Date.now()), h24: hour24() })
+  })
 })

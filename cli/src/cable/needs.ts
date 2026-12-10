@@ -223,19 +223,20 @@ export class NeedsDial {
    *  (Diego, 2026-12-03); nothing when only ages changed, unless [always]. [rows] come oldest first, as `rows()` gives
    *  them. A row just made new counts as of now, or it would leave again with the frame after its ring. The fields'
    *  bounds keep eight rows within the 7,936 bytes a frame has for them, so none is left out for its bytes. [who] answers
-   *  names as the dial keeps them. */
-  frame(rows: readonly NeedRow[], who: (id: string) => { name: string; machine: string }, now: number, clock: number,
-    always = false): { t: 'needs'; total: number; items: object[] } | undefined {
+   *  names, and the app, as the dial keeps them. Only a P4 board is told each row's app ([withApp], D15): the round
+   *  dial's frame stays byte for byte as it was. */
+  frame(rows: readonly NeedRow[], who: (id: string) => { name: string; machine: string; app: string }, now: number,
+    clock: number, withApp: boolean, always = false): { t: 'needs'; total: number; items: object[] } | undefined {
     const kept = rows.filter(({ id, agentId, text }) => keeps(id, ID_MAX) && keeps(agentId, AGENT_MAX) && text)
     const newest = ({ at, newAt }: NeedRow): number => newAt === undefined ? at : Math.max(at, clock - (now - newAt))
     const held = this.hold(kept, newest)
     const shown = kept.filter((row) => held.has(row)).reverse()
     const items = shown.map((row) => {
-      const { name, machine } = who(row.agentId)
+      const { name, machine, app } = who(row.agentId)
       return {
         id: row.id, agentId: row.agentId, name, machine, engine: dialText(row.engine, ENGINE_MAX), text: row.text,
         ageS: Math.min(DAY_S, Math.max(0, Math.floor((clock - row.at) / 1000))), kind: row.kind, act: row.act,
-        where: row.where, ...(this.rings(row) && { ring: true }), ...(this.takes(row) && { take: true }),
+        where: row.where, ...(withApp && { app }), ...(this.rings(row) && { ring: true }), ...(this.takes(row) && { take: true }),
       }
     })
     const total = Math.min(TOTAL_MAX, kept.length)

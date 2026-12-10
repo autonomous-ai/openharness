@@ -37,6 +37,8 @@ import type { VisitCommand, VisitResult } from './windowVisit.js'
 import type { FormCommand, FormResult } from './windowForm.js'
 import type { VoiceEnd } from './dialUsage.js'
 import type { NeedRow } from './needs.js'
+import type { RecentItem } from './recents.js'
+import { hour24, localOffsetMin } from './dialClock.js'
 import type { PinAnswer, ReplyPin } from './notices.js'
 import type { PetStore } from './pets/store.js'
 import { LANE_SESSION_OVER, LANE_TOKEN_UNAVAILABLE, type MachineFleet } from './machineFleet.js'
@@ -156,6 +158,8 @@ export interface CableHostWiring {
   noticeRows?: () => UnreadNotification[]
   /** The Needs you rows of the dials that say `needs`, oldest first. */
   needRows?: () => NeedRow[]
+  /** The Recents of the dials that say `recents`, newest first. */
+  recents?: () => RecentItem[]
   /** Whether a window's finished-turn row of that agent stays in the drawer: Needs you keeps a failed turn's alone.
    *  Absent, every row stays. */
   newsKept?: (agentId: string) => boolean
@@ -747,6 +751,9 @@ export class DaemonCableHost implements CableHost {
 
   /** This computer's Harness agents, fed from the list this host reads; the devices put it in their registry. */
   readonly harness: HarnessSource
+  /** The fleet's list and its agents' last activity, as the last read of both left them: Recents reads them between those
+   *  reads at no cost of its own (harnessAgents). */
+  private library: { agents: CableAgent[]; times: Map<string, number> } = { agents: [], times: new Map() }
 
   /** A tap on a Harness agent that started Desktop, until its window comes (setSwarms), and its timer's cancel. One at
    *  a time: the last tap on any agent wins (openAgent), and so does a Pro's swipe openAgent is given; a swipe starts
@@ -1053,6 +1060,18 @@ export class DaemonCableHost implements CableHost {
     return this.wiring.needRows?.() ?? []
   }
 
+  recents(): RecentItem[] {
+    return this.wiring.recents?.() ?? []
+  }
+
+  /** The offset is read at each call, as a daylight-saving change or a move moves it; the hour cycle once, as the
+   *  process's locale is fixed when it starts. */
+  private readonly h24 = hour24()
+
+  localClock(): { offsetMin: number; h24: boolean } {
+    return { offsetMin: localOffsetMin(Date.now()), h24: this.h24 }
+  }
+
   failedRows(): Array<{ agentId: string; text: string }> {
     return this.wiring.failedRows?.() ?? []
   }
@@ -1155,8 +1174,9 @@ export class DaemonCableHost implements CableHost {
     const local = this.localMachine()
     // The engine session bound to each agent, so one that moved into a Harness pane is not listed again as observed.
     const bound = new Map(this.wiring.sessions().map((s) => [s.agentId, s.sessionId]))
-    this.harness.update(flat.map((a) => bound.get(a.id) ? { ...a, sessionId: bound.get(a.id) } : a), local.id,
-      await this.viaFleet((r) => r.activityTimes()))
+    const times = await this.viaFleet((r) => r.activityTimes())
+    this.library = { agents: flat, times }
+    this.harness.update(flat.map((a) => bound.get(a.id) ? { ...a, sessionId: bound.get(a.id) } : a), local.id, times)
     const waiting = this.waiting
     if (waiting && !this.harness.list().some((a) => a.id === waiting.agentId)) {
       this.endWaiting({ outcome: 'failed', code: 'unknown_agent' })
@@ -1270,11 +1290,18 @@ export class DaemonCableHost implements CableHost {
    * Name, engine and machine of an agent this daemon has ever listed — for a `summary` or `question`
    * about one the dial no longer holds. See the router's describe. An agent outside Harness is only in the
    * registry, never in the router, and it runs on this computer.
+   *
+   * `app` is the page of the `apps` frame an agent of this computer is on first (pagesOf), and none for one known only by
+   * name: another machine's, or one that ended, known by its notice (D15).
    */
-  describe(agentId: string): { name: string; engine: string; machine: string } | undefined {
+  describe(agentId: string): { name: string; engine: string; machine: string; app?: string } | undefined {
     const outside = this.outside(agentId)
-    if (outside) return { name: outside.name, engine: outside.engine, machine: this.wiring.machineName() }
-    return this.viaFleet((r) => r.describe(agentId)) ?? this.wiring.noticeFrom?.(agentId)
+    if (outside) return { name: outside.name, engine: outside.engine, machine: this.wiring.machineName(), app: pagesOf(outside)[0] }
+    const listed = this.viaFleet((r) => r.describe(agentId))
+    // A Harness agent's one page is Harness's (HarnessSource). Asked of the router, whose list holds it with a window open
+    // too: the Harness source holds only what the last read with no window left it.
+    if (listed && this.viaFleet((r) => r.knows(agentId) && r.isLocalAgent(agentId))) return { ...listed, app: 'harness' }
+    return listed ?? this.wiring.noticeFrom?.(agentId)
   }
 
   async activityText(agentId: string): Promise<string | null> {
@@ -1300,8 +1327,24 @@ export class DaemonCableHost implements CableHost {
    */
   async playerLibrary(): Promise<PlayerSession[]> {
     const [agents, times] = await Promise.all([this.listAgentsFlat(), this.viaFleet((r) => r.activityTimes())])
+    this.library = { agents, times }
     return agents.map((a) => ({ id: a.id, name: a.name, engine: a.engine ?? '', machineId: a.machineId ?? '',
       status: LIBRARY_STATUS[this.harness.stateOf(a.id) ?? 'idle'], lastActivityAt: times?.get(a.id) ?? null }))
+  }
+
+  /**
+   * This computer's Harness agents for Recents (D14): the fleet's list as last read with their last activity (the Pro's
+   * library each tick, the machine list), in the state their cards left. The registry's are the last machine list's, not
+   * kept up with a window open (hosts/harness.ts). An agent listed since is left to the read of its activity, a second
+   * at most on a Pro, rather than shown a day old.
+   */
+  harnessAgents(): HostAgent[] {
+    const local = this.localId()
+    const { agents, times } = this.library
+    return agents.filter((a) => a.machineId === local && a.engine !== 'terminal').map((a) => ({
+      id: a.id, name: a.name, engine: a.engine ?? '', host: 'harness', app: 'harness',
+      state: this.harness.stateOf(a.id) ?? 'idle', lastActivityAt: times.get(a.id) ?? 0, unseenDone: false,
+    }))
   }
 
   /** A card arrived from a machine for an agent — see the router's noteAgent. */
