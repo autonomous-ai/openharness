@@ -497,7 +497,9 @@ void main() {
   ];
 
   testWidgets('each failure shows its fix: line, selectable commands, "or ask '
-      'the agent to do it", button', (tester) async {
+      'the agent to do it" unless a command needs sudo, button', (
+    tester,
+  ) async {
     for (final (error, cause, platform, line, commands, button) in fixes) {
       final reason = '$error $cause $platform';
       app.asked.clear();
@@ -526,21 +528,24 @@ void main() {
           reason: reason,
         );
       }
-      // "or" between two commands, and the agent offered only when there is a command to give it.
+      // "or" between two commands, and the agent offered only when there is a command it can run: an
+      // agent can't give sudo a password (Linux's install commands), so those go to the person alone.
       expect(
         find.text('or'),
         commands.length > 1 ? findsOneWidget : findsNothing,
         reason: reason,
       );
+      final agentCanRun =
+          commands.isNotEmpty && !commands.any((c) => c.startsWith('sudo '));
       expect(
         find.text('or ask the agent to do it'),
-        commands.isEmpty ? findsNothing : findsOneWidget,
+        agentCanRun ? findsOneWidget : findsNothing,
         reason: reason,
       );
       // The button comes last, under the fix.
       final pressed = find.widgetWithText(FilledButton, button);
       expect(pressed, findsOneWidget, reason: reason);
-      if (commands.isNotEmpty) {
+      if (agentCanRun) {
         expect(
           tester.getRect(pressed).top,
           greaterThan(
