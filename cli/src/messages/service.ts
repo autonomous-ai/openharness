@@ -226,6 +226,9 @@ const unknownAction = (): never => { throw new MessageError('UNKNOWN_ACTION', 'U
 const recipientNames = (payload: Record<string, unknown>): string[] =>
   (Array.isArray(payload.to) ? payload.to : typeof payload.to === 'string' ? payload.to.split(',') : []).map((n) => String(n).trim()).filter(Boolean)
 const isFile = (outgoing: Outgoing): outgoing is FileOutgoing => 'file' in outgoing
+/** A tab an older release logged a message under outside any tab: `started`, 0.3.75's log of starts; `relayed`, an older
+ *  release's words for its person's harness, no longer written. */
+const outsideAnyTab = (tabId: string): boolean => tabId === 'started' || tabId === 'relayed'
 /** How much of a file of `total` chunks a machine says it holds: whole, or the highest chunk in order (-1 for none);
  *  null for anything else, which a push does not go on from. */
 const progressOf = (answer: Record<string, unknown>, total: number): FileProgress | null =>
@@ -461,9 +464,8 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
    * cannot be read (signed out, the backend down) would otherwise leave it there to be taken.
    */
   function forbidden(delivery: LocalDelivery): string | null {
-    // `started`: 0.3.75's log of starts; `relayed`: an older release's words for its person's harness, no longer written.
     const tab = store.entry(delivery.messageId)?.message.tabId
-    return tab === 'started' || tab === 'relayed' ? 'it was sent outside any tab' : null
+    return tab !== undefined && outsideAnyTab(tab) ? 'it was sent outside any tab' : null
   }
 
   /** When the tabs stopped carrying each local delivery (`messageId agentId`), while they do not. */
@@ -2037,9 +2039,24 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     if (directory.on() && !await directory.refresh()) throw new MessageError('DIRECTORY_UNAVAILABLE', 'Harness could not read who is in which tab. It is handed over again later.')
     const sender = { machineId: handed.from.machineId, agentId: handed.from.agentId }
     await learnNames([sender], true)
-    const message = { ...handed, from: { ...handed.from, name: namesOf([sender]).get(key(sender))!, machine: machineName(sender.machineId) } }
+    const message = { ...handed, tabId: handedTab(handed), from: { ...handed.from, name: namesOf([sender]).get(key(sender))!, machine: machineName(sender.machineId) } }
     fileHere(message)
     return acceptHandedOver(message)
+  }
+
+  /**
+   * The tab a hand-over from another of the account's computers is logged and headed under: the one it names only where
+   * that is one of its sender's own tabs or a tab its sender shares with a recipient here; else the first of those, its
+   * sender's own first. The tab is the sender's word: it never names a tab its sender is not in, nor one this computer
+   * keeps for its own words (`hachi`, `replied`, `told`). A sender in none of those tabs reaches no one here, and one an
+   * older release sent outside any tab never does: each fails under the tab it named.
+   */
+  function handedTab(message: Message): string {
+    if (outsideAnyTab(message.tabId)) return message.tabId
+    const here = message.to.filter((r) => r.machineId === self())
+    const reaching = [...accountTabsOf(directory.account(), message.from),
+      ...directory.tabsOf(message.from).filter((t) => here.some((r) => t.panes.some((p) => p.machineId === r.machineId && p.agentId === r.agentId)))]
+    return reaching.some((t) => t.id === message.tabId) ? message.tabId : reaching[0]?.id ?? message.tabId
   }
 
   /**
