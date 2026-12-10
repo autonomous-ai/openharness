@@ -25,11 +25,9 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { bundleRuntime } from './lib/bundleLoads.mjs'
+import { startsGuarded } from './lib/bundleLoads.mjs'
 import { readLeanBlock } from './lib/leanBlock.mjs'
 
-/** Whether [code] starts, after its hashbang and copyright lines where present, with the guarded require. */
-const guarded = (code) => code.startsWith(bundleRuntime.banner.js, /^(#!.*\n)?(\/\*!.*\*\/\n)?/.exec(code)[0].length)
 const unguarded = "does not start with this checkout's guarded require (scripts/lib/bundleLoads.mjs); bundle it again"
 
 const cli = resolve(process.argv[2] ?? 'dist/cli.js')
@@ -70,7 +68,7 @@ try {
 } finally {
   rmSync(root, { recursive: true, force: true })
 }
-if (!guarded(bundle.toString('latin1'))) fail(unguarded)
-const lean = Object.keys(files).find((name) => !guarded(files[name]))
+if (!startsGuarded(bundle.toString('latin1'))) fail(unguarded)
+const lean = Object.keys(files).find((name) => !startsGuarded(files[name]))
 if (lean) fail(`its lean file ${lean} ${unguarded}`)
 console.log(`>> cli.js and its ${Object.keys(files).length} lean files start with the guarded require`)

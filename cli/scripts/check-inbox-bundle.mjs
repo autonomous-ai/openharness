@@ -16,12 +16,10 @@ import { spawnSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { bundleRuntime } from './lib/bundleLoads.mjs'
+import { startsGuarded } from './lib/bundleLoads.mjs'
 
 const inbox = resolve(process.argv[2] ?? 'dist/inbox.mjs')
-// The require build-bundle.mjs puts first in every file it builds (bundleRuntime), after its copyright line.
-const code = readFileSync(inbox, 'latin1')
-if (!code.startsWith(bundleRuntime.banner.js, /^(#!.*\n)?(\/\*!.*\*\/\n)?/.exec(code)[0].length)) {
+if (!startsGuarded(readFileSync(inbox, 'latin1'))) {
   console.error(`error: ${inbox}: does not start with this checkout's guarded require (scripts/lib/bundleLoads.mjs); bundle it again`)
   process.exit(1)
 }

@@ -29,6 +29,11 @@ export const bundleRuntime = {
   },
 }
 
+/** Whether [code], a file as build-bundle.mjs writes it, starts with bundleRuntime's banner, after its hashbang and
+ *  copyright lines where present. The upload checks hold every file they upload to it: the load check cannot run
+ *  again on a finished, minified file, and one an older checkout built does not start with this banner. */
+export const startsGuarded = (code) => code.startsWith(bundleRuntime.banner.js, /^(#!.*\n)?(\/\*!.*\*\/\n)?/.exec(code)[0].length)
+
 /** What checkBuild needs of a build: its metafile, and esbuild's messages for a require() or import() whose name it
  *  cannot read raised to warnings. esbuild reports those at debug level otherwise; as warnings they reach
  *  result.warnings at every logLevel, silent included. */

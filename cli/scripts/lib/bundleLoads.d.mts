@@ -4,6 +4,10 @@ import type { BuildResult, Metafile } from 'esbuild'
  *  every require, and a banner whose require loads Node's built-ins only, never the module built-in. */
 export const bundleRuntime: { alias: Record<string, string>, banner: { js: string } }
 
+/** bundleLoads.mjs: whether [code], a file as build-bundle.mjs writes it, starts with bundleRuntime's banner, after its
+ *  hashbang and copyright lines where present. */
+export function startsGuarded(code: string): boolean
+
 /** bundleLoads.mjs: what checkBuild needs of a build: its metafile, and a require() or import() whose name the bundler
  *  cannot read raised to a warning. */
 export const bundleCheckOptions: {
