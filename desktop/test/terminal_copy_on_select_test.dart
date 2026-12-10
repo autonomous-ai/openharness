@@ -174,6 +174,18 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
   }, variant: desktops);
 
+  testWidgets('a click that slips inside its letter copies nothing', (
+    tester,
+  ) async {
+    await open(tester, 'hello world');
+    final at = cell(tester, 1, 0);
+    // Past xterm's drag slop, so xterm selects that one letter.
+    await drag(tester, at, at + const Offset(3, 0));
+    expect(controller(tester).selection, isNotNull);
+    expect(clipboard, 'before');
+    expect(find.text('Copied'), findsNothing);
+  }, variant: desktops);
+
   testWidgets(
     'select all, a selection from code, output and Find copy nothing',
     (tester) async {
