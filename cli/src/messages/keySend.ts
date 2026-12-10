@@ -83,7 +83,8 @@ export function metricOf(code: KeysCode | string): ProductUsageMetric {
 
 /**
  * What another machine's answer means for the sender. Its refusal comes in its own code; a machine with no `press`
- * (UNKNOWN_ACTION), or a daemon with no Agent Messages for it (UNSUPPORTED), is too old. Only a request that never left
+ * (UNKNOWN_ACTION), a daemon with no Agent Messages for it (UNSUPPORTED), or one that judges by its tab rule alone
+ * (NOT_IN_TAB, from before the account's rules: the design's section 7), is too old. Only a request that never left
  * this computer is offline: after it left, a line that closed or went quiet, or a fault of the other computer's own,
  * may have come after the keys went in (UNCONFIRMED).
  */
@@ -91,7 +92,7 @@ function relayCode(error: unknown): KeysCode {
   if (error instanceof NotSentError) return 'OFFLINE'
   const code = error instanceof MessageError ? error.code : ''
   if (error instanceof RefusedError && isKeysCode(code)) return code
-  return code === 'UNKNOWN_ACTION' || code === 'UNSUPPORTED' ? 'TOO_OLD' : 'UNCONFIRMED'
+  return code === 'UNKNOWN_ACTION' || code === 'UNSUPPORTED' || code === 'NOT_IN_TAB' ? 'TOO_OLD' : 'UNCONFIRMED'
 }
 
 const refusal = (code: KeysCode, said: Parameters<typeof keysRefusal>[1] = {}): MessageError =>
