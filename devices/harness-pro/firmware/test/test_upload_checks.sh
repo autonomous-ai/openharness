@@ -56,6 +56,9 @@ mkpy() {
 mkpy no-pil 3.12 none; mkpy no-pil-2 3.12 none; mkpy py39 3.9 none
 mkpy pil-11.0.0 3.12 11.0.0; mkpy pil-12.1.10 3.12 12.1.10; mkpy pil-12.1.1 3.12 12.1.1; mkpy pil-12.1.1-b 3.13 12.1.1
 mkpy shim 3.12 12.1.1 "$T/py/real-python"; mkpy noisy 3.12 11.0.0 "" "sitecustomize: hello"
+# A python3 that answers nothing (broken), and two whose sys.executable is empty, as in some embedded builds.
+printf '#!/bin/sh\nexit 1\n' > "$T/py/broken"
+for pil in none 12.1.1; do printf '#!/bin/sh\n[ "$1" = -c ] || exit 2\nprintf "\\t3.12\\t%s\\n"\n' "$pil" > "$T/py/noexe-$pil"; done
 chmod +x "$T/py"/*
 export UPLOAD_FW_PYTHONS="$T/py/pil-12.1.1"
 
@@ -599,7 +602,7 @@ done
 # command for the first Python 3.10 or later (Pillow 12.1.1 needs one). A run that builds nothing never asks.
 FIX="-m pip install --user --break-system-packages pillow==12.1.1"
 NEWER="Fix: install Python 3.10 or later, then python3 $FIX"
-# pillow_refused NAME LINE ARGS...: exits 1 printing exactly the refusal LINE, and no stub ran.
+# pillow_refused NAME LINE ARGS...: exits 1 with LINE as one whole line of its output, and no stub ran.
 pillow_refused() {
     local name="$1" line="$2" out rc; shift 2
     out="$(bash "$S" "$@" 2>&1)"; rc=$?
@@ -634,6 +637,13 @@ for board in pro max; do
         "$NEEDS (tried: $T/py/pil-12.1.10: Python 3.12, Pillow 12.1.10). Fix: $T/py/pil-12.1.10 $FIX" --board "$board" --dry-run
     UPLOAD_FW_PYTHONS="$T/py/noisy" pillow_refused "$board: a sitecustomize's line stays out of the refusal" \
         "$NEEDS (tried: $T/py/noisy: Python 3.12, Pillow 11.0.0). Fix: $T/py/noisy $FIX" --board "$board" --dry-run
+    # 14b5. A python3 that answers nothing is listed as such and never named in the fix; one whose sys.executable is
+    # empty is still read, and named by its path.
+    UPLOAD_FW_PYTHONS="$T/py/broken $T/py/no-pil" pillow_refused "$board: a python3 that answers nothing is skipped" \
+        "$NEEDS (tried: $T/py/broken: no answer; $T/py/no-pil: Python 3.12, no Pillow). Fix: $T/py/no-pil $FIX" \
+        --board "$board" --dry-run
+    UPLOAD_FW_PYTHONS="$T/py/noexe-none" pillow_refused "$board: an empty sys.executable is still read" \
+        "$NEEDS (tried: $T/py/noexe-none: Python 3.12, no Pillow). Fix: $T/py/noexe-none $FIX" --board "$board" --dry-run
 
     # 14c. The first candidate with 12.1.1 builds: idf.py gets it as -DPRO_PYTHON, and the dry run finishes.
     fresh; board_row "$board"; seed "$META" "$T/manifest.json"
@@ -650,6 +660,18 @@ for board in pro max; do
     need "exit 0" [ "$rc" -eq 0 ]
     need "idf.py got the shim's sys.executable" grep -qF -- "-DPRO_PYTHON=$T/py/real-python " "$W/idf.log"
     verdict "$board: the build gets the checked interpreter's sys.executable"
+    # A python3 that answers nothing, first, does not stop the good one after it.
+    fresh; board_row "$board"; seed "$META" "$T/manifest.json"
+    UPLOAD_FW_PYTHONS="$T/py/broken $T/py/pil-12.1.1" pub --dry-run --board "$board"
+    need "exit 0" [ "$rc" -eq 0 ]
+    need "idf.py got the good one" grep -qF -- "-DPRO_PYTHON=$T/py/pil-12.1.1 " "$W/idf.log"
+    verdict "$board: a python3 that answers nothing before a good one builds"
+    # An empty sys.executable: the build gets the candidate's own path.
+    fresh; board_row "$board"; seed "$META" "$T/manifest.json"
+    UPLOAD_FW_PYTHONS="$T/py/noexe-12.1.1" pub --dry-run --board "$board"
+    need "exit 0" [ "$rc" -eq 0 ]
+    need "idf.py got the candidate's path" grep -qF -- "-DPRO_PYTHON=$T/py/noexe-12.1.1 " "$W/idf.log"
+    verdict "$board: an empty sys.executable builds with the candidate's path"
 
     # 14d. --check-only, --no-build and the hidden test modes build nothing and never ask for Pillow.
     UPLOAD_FW_PYTHONS="$T/py/no-pil" expect "$board --check-only needs no Pillow" 0 \
