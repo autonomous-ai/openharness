@@ -25,10 +25,14 @@ const DEFAULT_WAIT_MS = 35_000
 
 const AGAIN = 'Run this command again.'
 const PERSON_RETRIES = 'Ask your person to press Retry in your Browser.'
-const PACKAGE_MANAGER = 'with your package manager (ask your person for the password)'
+/** Linux's install, which needs the person's password: an agent told to ask for it collected it into its transcript.
+ *  Ubuntu 22.04's and Debian 12's package managers give a Podman older than 4.6. */
+const ADMIN_INSTALL = 'This needs an admin password: ask your person to run `sudo apt install podman` '
+  + '(or `sudo dnf install podman`) in their own terminal. Never ask for their password. '
+  + 'If it gives no 4.6 or newer, ask your person. Then run this again.'
 const INSTALL_YOURSELF: Fix = (mac) => mac
   ? 'Install Podman yourself: `brew install podman`. Then run this again.'
-  : `Install Podman yourself ${PACKAGE_MANAGER}. Then run this again.`
+  : `Podman needs installing. ${ADMIN_INSTALL}`
 
 /** [mac] is this computer's platform, [m] the Podman machine's name with its space, or nothing. */
 type Fix = (mac: boolean, m: string, reply: Record<string, unknown>) => string
@@ -49,8 +53,7 @@ const NOT_READY: Record<string, Fix> = {
   needs_setup: (mac, m, { cause }) => {
     if (cause === 'no_podman') return mac
       ? "Podman isn't installed. Run `brew install podman && podman machine init --memory 4096 && podman machine start`, then run this again."
-      : "Podman isn't installed. Install podman with your package manager (`sudo apt install podman` or `sudo dnf install podman`): "
-        + 'ask your person for the password. Then run this again.'
+      : `Podman isn't installed. ${ADMIN_INSTALL}`
     // A machine is macOS's alone: Linux runs Podman on the computer itself.
     if (mac && cause === 'no_machine') return `Podman has no machine. Run \`podman machine init --memory 4096${m} && podman machine start${m}\`, then run this again.`
     if (mac && cause === 'wont_start') return `Podman's machine won't start. Run \`podman machine start${m}\` and read its error; ask your person if it needs them.`
@@ -58,11 +61,16 @@ const NOT_READY: Record<string, Fix> = {
   },
   podman_manual: INSTALL_YOURSELF,
   podman_install_failed: INSTALL_YOURSELF,
+  // Homebrew upgrades only its own: Podman's pkg installer puts it in /opt/podman.
   podman_old: (mac) => mac
-    ? 'Podman is older than 4.6. Run `brew upgrade podman`, then run this again.'
-    : `Podman is older than 4.6. Update it ${PACKAGE_MANAGER}, then run this again.`,
+    ? 'Podman is older than 4.6. If Homebrew installed it: `brew upgrade podman`; otherwise ask your person to install the '
+      + 'newer one from podman.io. Then run this again.'
+    : `Podman is older than 4.6. ${ADMIN_INSTALL}`,
+  // On macOS this is a machine `machine list` shows running whose Podman fails: `machine start` on it fails ("VM already
+  // running or starting"), so the agent looped on it.
   podman_down: (mac, m) => mac
-    ? `Podman isn't answering. Run \`podman machine start${m}\`, then run this again.`
+    ? 'Podman\'s machine runs but isn\'t answering. Restarting it stops what runs on it: run `podman ps`; if anything runs, '
+      + `ask your person first. Then: \`podman machine stop${m} && podman machine start${m}\`, and run this again.`
     : "Podman isn't answering. `podman info` shows why. Then run this again.",
   browser_limit: () => 'Too many browsers run on this computer for its memory. Ask your person to stop one, then run this again.',
   // The states below are not the agent's to fix: its next command does not retry them (the service's AGENT_FIXABLE).

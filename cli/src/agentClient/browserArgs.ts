@@ -117,8 +117,10 @@ function firstStart(platform: NodeJS.Platform): string[] {
         '  `podman machine stop && podman machine set --memory 4096 && podman machine start`.',
       ]
     : [
-        '  Podman 4.6 or newer. Install it with your package manager (`sudo apt install podman`, `sudo dnf install podman`):',
-        '  ask your person for the password.',
+        // The person's own password: an agent told to ask for it collected it into its transcript.
+        '  Podman 4.6 or newer. This needs an admin password: ask your person to run `sudo apt install podman`',
+        '  (or `sudo dnf install podman`) in their own terminal. Never ask for their password.',
+        '  If it gives no 4.6 or newer, ask your person.',
       ]
   return [
     'Your browser: a Chrome your person can also see and use. Any command starts it when it is off;',
