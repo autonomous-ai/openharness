@@ -16,12 +16,14 @@ describe('harness keys arguments', () => {
   })
 
   it('says in its usage which keys, how many, and who may press them', () => {
-    expect(KEYS_USAGE.split('\n')[0]).toBe('harness keys — press keys in a teammate\'s pane, as the tab\'s leader')
+    expect(KEYS_USAGE.split('\n')[0]).toBe('harness keys — press keys in a harness\'s pane, as a tab\'s leader')
     expect(KEYS_USAGE).toContain('harness keys <teammate> <key> [<key>...]')
     expect(KEYS_USAGE).toContain(KEYS_LIST)
+    expect(KEYS_USAGE).not.toContain('C-c')
     expect(KEYS_USAGE).toContain('in any case')
     expect(KEYS_USAGE).toContain('at most 16, one digit')
-    expect(KEYS_USAGE).toContain('Only the tab\'s leader, on your own computers. Words go with harness send.')
+    expect(KEYS_USAGE).toContain('Only a harness that leads a tab, into one that leads none, on your own computers.')
+    expect(KEYS_USAGE).toContain('Words go with harness send.')
     expect(KEYS_USAGE).toContain('--json')
   })
 })

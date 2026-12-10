@@ -10,7 +10,7 @@ import { NotSentError, RefusedError } from './rpc.js'
 /* The leader's computer for `harness keys` (docs/plans/2026-12-08-leader-sends-keys-design.md): it checks a command
  * whole, names the teammate as `harness send` does, and hands it to the teammate's computer, here or over the relay. */
 
-const LIST = 'Enter, Esc, Up, Down, Left, Right, Tab, 0-9, C-c'
+const LIST = 'Enter, Esc, Up, Down, Left, Right, Tab, 0-9'
 const UNCONFIRMED_TEXT = 'phone may have taken the keys: read it with harness show before pressing again'
 const T0 = 1_000_000
 
@@ -150,8 +150,8 @@ describe('createKeySend', () => {
 
   it('refuses a teammate not the person\'s own', async () => {
     for (const [way, refusal] of [
-      ['shared', { code: 'NOT_YOURS', message: 'api is on a computer shared with you, not yours' }],
-      ['foreign', { code: 'FOREIGN_TAB', message: 'api is on another account\'s computer, not yours' }],
+      ['shared', { code: 'NOT_YOURS' }],
+      ['foreign', { code: 'OTHER_ACCOUNT', message: 'api is another account\'s.' }],
     ] as const) {
       const t = setup({ way: () => way })
       await expect(t.send({ pane: '%1', to: 'api', keys: ['Enter'] })).rejects.toMatchObject(refusal)
@@ -169,7 +169,7 @@ describe('createKeySend', () => {
     await expect(t.send({ pane: '%1', to: 'api', keys: ['Enter'] })).resolves.toEqual({ id: 'm0000001', state: 'sent' })
     expect(t.pressHere).toHaveBeenCalledTimes(1)
     // Another account's harness in the person's own tab: its computer is that account's.
-    await expect(t.send({ pane: '%1', to: 'bob', keys: ['Enter'] })).rejects.toMatchObject({ code: 'FOREIGN_TAB', message: 'bob is on another account\'s computer, not yours' })
+    await expect(t.send({ pane: '%1', to: 'bob', keys: ['Enter'] })).rejects.toMatchObject({ code: 'OTHER_ACCOUNT', message: 'bob is another account\'s.' })
     // The person's own harness, listed with the leader only in another account's tab.
     await expect(t.send({ pane: '%1', to: 'web', keys: ['Enter'] })).rejects.toMatchObject({ code: 'THEIR_TAB', message: 'web is in another account\'s tab, not yours' })
     expect(t.pressHere).toHaveBeenCalledTimes(1)
@@ -186,9 +186,10 @@ describe('createKeySend', () => {
 
   it('names a teammate not in the tab with the spec\'s words', async () => {
     const t = setup()
-    await expect(t.send({ pane: '%1', to: 'zed', keys: ['Enter'] })).rejects.toMatchObject({ code: 'NOT_IN_TAB', message: 'zed is not in this tab' })
+    await expect(t.send({ pane: '%1', to: 'zed', keys: ['Enter'] })).rejects.toMatchObject({ code: 'UNKNOWN_RECIPIENT',
+      message: 'No harness named "zed" in your account. harness send lists them.' })
     expect(t.count.mock.calls).toEqual([['agent_keys_refused_not_in_tab']])
-    expect(t.log.mock.calls).toEqual([[keysLogLine('sent', '-', ['Enter'], 'NOT_IN_TAB')]])
+    expect(t.log.mock.calls).toEqual([[keysLogLine('sent', '-', ['Enter'], 'UNKNOWN_RECIPIENT')]])
   })
 
   it('a name two teammates could be is refused with send\'s words', async () => {
@@ -214,12 +215,13 @@ describe('createKeySend', () => {
 
   it('says what another machine said, in this computer\'s words', async () => {
     const cases: Array<[() => Promise<Record<string, unknown>>, KeysCode, string, string]> = [
-      [() => Promise.reject(new RefusedError('NOT_LEADER', 'not the tab\'s leader')), 'NOT_LEADER', 'not the tab\'s leader', 'not_leader'],
+      [() => Promise.reject(new RefusedError('NOT_LEADER', 'not the tab\'s leader')), 'NOT_LEADER', 'Only a harness that leads a tab presses keys.', 'not_leader'],
+      [() => Promise.reject(new RefusedError('LEADS_TAB', 'pixel leads a tab: ask the person.')), 'LEADS_TAB', 'phone leads a tab: ask the person.', 'leads_tab'],
       // That machine names the teammate by its own name for it; this one says it by the name the leader typed.
       [() => Promise.reject(new RefusedError('CHANGED', 'pixel changed, ask again')), 'CHANGED', 'phone changed, ask again', 'changed'],
       [() => Promise.reject(new RefusedError('KEY_NOT_TAKEN', 'pixel\'s terminal did not take Esc')), 'KEY_NOT_TAKEN', 'phone\'s terminal did not take the keys', 'not_taken'],
-      [() => Promise.reject(new RefusedError('UNKNOWN_ACTION', 'Unknown Agent Messages request.')), 'TOO_OLD', 'phone\'s Harness is too old for keys', 'too_old'],
-      [() => Promise.reject(new RefusedError('UNSUPPORTED', 'UNSUPPORTED')), 'TOO_OLD', 'phone\'s Harness is too old for keys', 'too_old'],
+      [() => Promise.reject(new RefusedError('UNKNOWN_ACTION', 'Unknown Agent Messages request.')), 'TOO_OLD', 'Update Harness on phone\'s computer.', 'too_old'],
+      [() => Promise.reject(new RefusedError('UNSUPPORTED', 'UNSUPPORTED')), 'TOO_OLD', 'Update Harness on phone\'s computer.', 'too_old'],
       // Only a request that never left this computer proves no key was pressed.
       [() => Promise.reject(new NotSentError('NO_PEER_LINK', 'That machine is not paired with this one.')), 'OFFLINE', 'phone\'s computer is offline', 'offline'],
       [() => Promise.reject(new NotSentError('MACHINE_UNAVAILABLE', 'That machine is unavailable.')), 'OFFLINE', 'phone\'s computer is offline', 'offline'],
@@ -277,9 +279,9 @@ describe('metricOf', () => {
   it('every code counts a measure the contract names', () => {
     const reasons: Record<KeysCode, string> = {
       USAGE: 'usage', BAD_KEY: 'bad_key', ONE_DIGIT: 'digits', TOO_MANY_KEYS: 'too_many', RATE_LIMITED: 'rate',
-      NOT_LEADER: 'not_leader', NOT_IN_TAB: 'not_in_tab', NOT_YOURS: 'not_yours', FOREIGN_TAB: 'not_yours', THEIR_TAB: 'not_yours',
-      TOO_OLD: 'too_old', CHANGED: 'changed', OFFLINE: 'offline', UNCONFIRMED: 'unconfirmed', NOT_RUNNING: 'not_running', KEY_NOT_TAKEN: 'not_taken',
-      PANE_BUSY: 'busy', TEAMMATE_OFF: 'off', DIRECTORY_UNAVAILABLE: 'other',
+      NOT_LEADER: 'not_leader', LEADS_TAB: 'leads_tab', UNKNOWN_RECIPIENT: 'not_in_tab', OTHER_ACCOUNT: 'not_yours',
+      THEIR_TAB: 'not_yours', NOT_YOURS: 'not_yours', TOO_OLD: 'too_old', CHANGED: 'changed', OFFLINE: 'offline',
+      UNCONFIRMED: 'unconfirmed', NOT_RUNNING: 'not_running', KEY_NOT_TAKEN: 'not_taken', PANE_BUSY: 'busy', TEAMMATE_OFF: 'off', DIRECTORY_UNAVAILABLE: 'other',
     }
     const all = { ...reasons, NOT_A_HARNESS: 'other', MESSAGES_OFF: 'off', AMBIGUOUS_RECIPIENT: 'other', MESSAGES_UNAVAILABLE: 'other' }
     for (const [code, reason] of Object.entries(all)) {
@@ -287,6 +289,9 @@ describe('metricOf', () => {
       expect(PRODUCT_USAGE_AGENT_KEYS_METRICS, code).toContain(metricOf(code))
     }
     expect(metricOf('sent')).toBe('agent_keys_sent')
+    expect(metricOf('LEADS_TAB')).toBe('agent_keys_refused_leads_tab')
+    expect(metricOf('OTHER_ACCOUNT')).toBe('agent_keys_refused_not_yours')
+    expect(metricOf('UNKNOWN_RECIPIENT')).toBe('agent_keys_refused_not_in_tab')
     // A name on the object's prototype is no code.
     expect(metricOf('toString')).toBe('agent_keys_refused_other')
   })
