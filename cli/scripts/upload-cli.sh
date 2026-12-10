@@ -6,7 +6,8 @@
 #   bash scripts/upload-cli.sh              # auto-bump (0.0.1 -> 0.0.2; 0.0.99 -> 0.1.1)
 #   bash scripts/upload-cli.sh 0.1.0        # release an explicit version
 #   bash scripts/upload-cli.sh --no-bump    # keep the current version, bundle + upload
-#   bash scripts/upload-cli.sh --no-build   # upload the existing dist/ artifact as-is
+#   bash scripts/upload-cli.sh --no-build   # upload the existing dist/ artifact as-is; the checks below refuse one
+#                                           # built without this checkout's guarded require (check-lean-bundle.mjs)
 #   GCS_BUCKET=other bash scripts/upload-cli.sh   # env overrides (see below)
 #
 # The CURRENT version is read from the remote metadata.json on GCS (single source of truth) and the

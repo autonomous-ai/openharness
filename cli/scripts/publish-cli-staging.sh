@@ -7,6 +7,8 @@
 #   bash cli/scripts/publish-cli-staging.sh 0.4.18-dev.win1               # bundle with ADAPTER_VERSION, then publish
 #   CLI_DIST_DIR=<dir> bash cli/scripts/publish-cli-staging.sh <version> --no-build   # publish <dir>/cli.js as it is
 #
+# With or without --no-build, upload-cli.sh's checks refuse a bundle built without this checkout's guarded require.
+#
 # STAGING_PREFIX (default harness/staging) must be harness/staging or a folder under it; anything else is refused.
 # A version that is already there is refused before any upload: versioned objects are immutable (the CDN keeps the
 # first bytes). The manifest starts from {} only when it is confirmed absent (lib/gcs.sh).
