@@ -38,7 +38,6 @@ class SharedHarnessPanel extends StatefulWidget {
     this.onSignIn,
     this.onUsage,
     this.fileDrop,
-    @visibleForTesting this.allowLocalTcpFixtureForTest = false,
   });
   final AppNotifier notifier;
   final TerminalPane pane;
@@ -61,9 +60,6 @@ class SharedHarnessPanel extends StatefulWidget {
   final Widget Function(TerminalSession session, bool onScreen, Widget child)?
   fileDrop;
 
-  /// A loopback daemon fixture stands in for the Windows pipe under test
-  /// ([WsConn.allowLocalTcpFixture]).
-  final bool allowLocalTcpFixtureForTest;
   @override
   State<SharedHarnessPanel> createState() => _SharedHarnessPanelState();
 }
@@ -184,7 +180,7 @@ class _SharedHarnessPanelState extends State<SharedHarnessPanel>
       localTransport: viewer == null
           ? widget.notifier.localDaemonTransport
           : null,
-      allowLocalTcpFixture: widget.allowLocalTcpFixtureForTest,
+      allowLocalTcpFixture: widget.notifier.allowLocalTcpFixtureForTest,
       accessTokenProvider: (force, failedToken) async => viewer == null
           ? ''
           : widget.link && !await viewer.auth.hasSession()

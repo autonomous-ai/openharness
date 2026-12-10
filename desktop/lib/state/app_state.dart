@@ -1027,6 +1027,13 @@ class AppNotifier extends ChangeNotifier {
   final void Function(int code) _exitApp;
   @visibleForTesting
   final WsConn Function(String machineId)? connectionForTest;
+
+  /// A loopback daemon fixture stands in for the Windows pipe under test
+  /// ([WsConn.allowLocalTcpFixture]) on the connection a guest's shared
+  /// pane opens itself, wherever the pane is drawn: alone or in the grid.
+  /// Read by that pane, so not `@visibleForTesting`; [WsConn] honours it
+  /// only under test.
+  bool allowLocalTcpFixtureForTest = false;
   final Map<String, Timer> _turnActivityWatchdogs = {};
 
   /// What each machine's daemon last said the account's grids serve — the one list the pane
