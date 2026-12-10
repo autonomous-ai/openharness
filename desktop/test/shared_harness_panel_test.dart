@@ -1111,26 +1111,34 @@ void main() {
       app.activeSwarm.panes.add(pane);
 
       final notes = Uint8List.fromList(utf8.encode('the owner reads this'));
+      final plan = Uint8List.fromList(utf8.encode('the owner reads this too'));
+      // A Mac's path and a Windows one, on whichever computer runs this: the
+      // owner is sent each file's name, never where it was on the guest's.
       dropOnPane(tester, [
         DropItemFile.fromData(notes, path: '/Users/dana/notes.txt'),
         DropItemFile.fromData(_png, path: '/Users/dana/shot.png'),
+        DropItemFile.fromData(plan, path: r'C:\Users\dana\plan.md'),
       ]);
       await settle(
         tester,
         () =>
-            daemon.binary.length == 2 &&
+            daemon.binary.length == 3 &&
             panel(tester).session.uploadProgress == null,
       );
       // The image first, then each other file, as on the owner's panes.
       final begins = daemon.framesOf('terminal_chunked_upload_begin');
-      expect(begins, hasLength(2));
+      expect(begins, hasLength(3));
       expect(begins.first, containsPair('uploadKind', 'image'));
+      expect(begins[1], containsPair('uploadKind', 'file'));
+      expect(begins[1], containsPair('filename', 'notes.txt'));
       expect(begins.last, containsPair('uploadKind', 'file'));
-      expect(begins.last, containsPair('filename', 'notes.txt'));
+      expect(begins.last, containsPair('filename', 'plan.md'));
       expect(daemon.sent.first.kind, TerminalBinaryKind.imagePaste);
       expect(daemon.sent.first.bytes, _png);
+      expect(daemon.sent[1].kind, TerminalBinaryKind.pasteFile);
+      expect(daemon.sent[1].bytes, notes);
       expect(daemon.sent.last.kind, TerminalBinaryKind.pasteFile);
-      expect(daemon.sent.last.bytes, notes);
+      expect(daemon.sent.last.bytes, plan);
       await finish(tester);
     });
 
