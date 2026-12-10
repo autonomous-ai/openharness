@@ -42,6 +42,17 @@ SH
 chmod +x "$T/esptool"
 export UPLOAD_FW_ESPTOOL="$T/esptool"
 
+# Fake python3s for the build's font bake (#5114): each answers the script's Pillow probe (-c) with its Pillow version,
+# or fails as a python3 without Pillow does. The test-only UPLOAD_FW_PYTHONS stands in for the script's candidate list;
+# every case that builds gets the one with CI's pin unless it sets its own.
+mkdir "$T/py"
+printf '#!/bin/sh\n[ "$1" = -c ] || exit 2\necho "ModuleNotFoundError: No module named PIL" >&2; exit 1\n' > "$T/py/no-pil"
+cp "$T/py/no-pil" "$T/py/no-pil-2"
+for v in 11.0.0 12.1.1; do printf '#!/bin/sh\n[ "$1" = -c ] || exit 2\necho %s\n' "$v" > "$T/py/pil-$v"; done
+cp "$T/py/pil-12.1.1" "$T/py/pil-12.1.1-b"
+chmod +x "$T/py"/*
+export UPLOAD_FW_PYTHONS="$T/py/pil-12.1.1"
+
 pass() { echo "ok   $1"; }
 flunk() { echo "FAIL $1: $2"; fail=1; }
 
@@ -377,6 +388,7 @@ for board in pro max; do
     need "published" has ">> published $KEY $NEXT"
     need "the build is the bucket's image" cmp -s "$W/bucket/$OBJ" "$BUILT"
     need "only $KEY set" manifest_is "$BUILT"
+    need "idf.py got the Python with Pillow" grep -qF -- "-DPRO_PYTHON=$T/py/pil-12.1.1 " "$W/idf.log"
     verdict "$board: a new image is published and only $KEY changes"
 
     # 13b (d). An existing image with the same size and sha256 is accepted: nothing uploaded, the manifest updated.
@@ -573,6 +585,62 @@ for board in pro max; do
     need "published" has ">> published $KEY 0.1.0"
     need "only $KEY set" manifest_is "$BUILT" "$W/bucket-null.json"
     verdict "$board: no $KEY publicly and $KEY null in the bucket's copy is a first release"
+done
+
+# 14. The build's font bake needs Pillow at CI's pin (#5114). A run that builds picks the first candidate python3 with
+# Pillow 12.1.1 and passes it to idf.py as -DPRO_PYTHON; with none, it refuses before the manifest read and the build
+# (no stub runs), naming every candidate that exists with what it has, and the fix. A run that builds nothing never asks.
+FIX="-m pip install --user pillow==12.1.1"
+# pillow_refused NAME LINE ARGS...: exits 1 printing exactly the refusal LINE, and no stub ran.
+pillow_refused() {
+    local name="$1" line="$2" out rc; shift 2
+    out="$(bash "$S" "$@" 2>&1)"; rc=$?
+    if [ "$rc" -eq 1 ] && printf '%s\n' "$out" | grep -qxF -- "$line" && ! printf '%s' "$out" | grep -qF "must not run"
+    then pass "$name"
+    else flunk "$name" "rc=$rc, want 1, the line '$line' and no stub: $out"; fi
+}
+NEEDS="refused: the font bake needs Pillow 12.1.1 (CI's pin); no python3 here has it"
+for board in pro max; do
+    for args in "--board $board --dry-run" "--board $board"; do
+        # 14a. No candidate has Pillow: a missing one is skipped, a repeated one is tried once.
+        # shellcheck disable=SC2086 # the cases are word lists
+        UPLOAD_FW_PYTHONS="$T/py/missing $T/py/no-pil $T/py/no-pil-2 $T/py/no-pil" pillow_refused \
+            "no Pillow anywhere refuses: $args" \
+            "$NEEDS (tried: $T/py/no-pil: none, $T/py/no-pil-2: none). Fix: $T/py/no-pil $FIX" $args
+        # 14b. Pillow at another version is not CI's pin.
+        # shellcheck disable=SC2086 # the cases are word lists
+        UPLOAD_FW_PYTHONS="$T/py/pil-11.0.0 $T/py/no-pil" pillow_refused "Pillow 11.0.0 refuses: $args" \
+            "$NEEDS (tried: $T/py/pil-11.0.0: 11.0.0, $T/py/no-pil: none). Fix: $T/py/pil-11.0.0 $FIX" $args
+    done
+    # 14b2. No candidate exists at all.
+    UPLOAD_FW_PYTHONS="$T/py/missing" pillow_refused "$board: no python3 at all refuses" \
+        "$NEEDS (tried: no python3 found). Fix: python3 $FIX" --board "$board" --dry-run
+
+    # 14c. The first candidate with 12.1.1 builds: idf.py gets it as -DPRO_PYTHON, and the dry run finishes.
+    fresh; board_row "$board"; seed "$META" "$T/manifest.json"
+    UPLOAD_FW_PYTHONS="$T/py/missing $T/py/no-pil $T/py/pil-11.0.0 $T/py/pil-12.1.1-b $T/py/pil-12.1.1" \
+        pub --dry-run --board "$board"
+    need "exit 0" [ "$rc" -eq 0 ]
+    need "a plan" has ">> DRY RUN: nothing is uploaded"
+    need "idf.py got the first Python with 12.1.1" grep -qF -- "-DPRO_PYTHON=$T/py/pil-12.1.1-b " "$W/idf.log"
+    need "no refusal" not has "refused:"
+    verdict "$board: the first python3 with Pillow 12.1.1 goes to the build"
+
+    # 14d. --check-only, --no-build and the hidden test modes build nothing and never ask for Pillow.
+    UPLOAD_FW_PYTHONS="$T/py/no-pil" expect "$board --check-only needs no Pillow" 0 \
+        "ok: $T/$board.bin is harness_$board 0.1.0" --board "$board" --check-only "$T/$board.bin"
+    UPLOAD_FW_PYTHONS="$T/py/no-pil" expect "$board --version-test needs no Pillow" 0 ">> next version: " \
+        --board "$board" --version-test "$T/both.json"
+    for args in "--no-build --board $board" "--dry-run --no-build --board $board"; do
+        fresh; board_row "$board"; seed "$META" "$T/manifest.json"
+        mkdir -p "$(dirname "$BUILT")"; app "$BUILT" "$PROJ" "$NEXT"
+        # shellcheck disable=SC2086 # the cases are word lists
+        UPLOAD_FW_PYTHONS="$T/py/no-pil" pub $args
+        need "exit 0" [ "$rc" -eq 0 ]
+        need "no Pillow check" not has "Pillow"
+        need "no idf.py" not test -s "$W/idf.log"
+        verdict "$board: $args needs no Pillow"
+    done
 done
 
 exit $fail
