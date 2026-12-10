@@ -538,8 +538,8 @@ Before the first start:
 | `podman_old` | ``Podman is older than 4.6. Run `brew upgrade podman`, then run this again.`` | `Podman is older than 4.6. Update it with your package manager (ask your person for the password), then run this again.` |
 | `podman_down` | ``Podman isn't answering. Run `podman machine start<m>`, then run this again.`` | ``Podman isn't answering. `podman info` shows why. Then run this again.`` |
 | `browser_limit` | `Too many browsers run on this computer for its memory. Ask your person to stop one, then run this again.` | same |
-| `image_failed` | `The browser's image didn't build. Ask your person to press Retry in your Browser.` | same |
-| `profile_unwritable`, `proxy_failed`, `device_failed`, `browser_stopped` | today's line, then `. Ask your person to press Retry in your Browser.` | same |
+| `image_failed` | `The browser's image didn't build. Ask your person to press Retry or Start in your Browser.` | same |
+| `profile_unwritable`, `proxy_failed`, `device_failed`, `browser_stopped` | today's line, then `. Ask your person to press Retry or Start in your Browser.` | same |
 | `state_unreadable` | `Harness can't read its browser data. Ask your person.` | same |
 
 - `REFUSED` gains `HELD: ['Your person stopped your browser. Ask them to start it: Browser in your chat.', EXIT.stopped]`,

@@ -24,7 +24,8 @@ const WAIT_MS: Record<string, number> = { navigate: 75_000, wait: 45_000 }
 const DEFAULT_WAIT_MS = 35_000
 
 const AGAIN = 'Run this command again.'
-const PERSON_RETRIES = 'Ask your person to press Retry in your Browser.'
+// Retry while the browser shows its failure; Start once the agent's own stop turned it off, which keeps the failure.
+const PERSON_RETRIES = 'Ask your person to press Retry or Start in your Browser.'
 /** Linux's install, which needs the person's password: an agent told to ask for it collected it into its transcript.
  *  Ubuntu 22.04's and Debian 12's package managers give a Podman older than 4.6. */
 const ADMIN_INSTALL = 'This needs an admin password: ask your person to run `sudo apt install podman` '
