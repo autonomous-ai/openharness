@@ -20,7 +20,7 @@ import { basename, join } from 'node:path'
 import type { HookReviewRecord } from '../facets/hooks.js'
 import { errorKind, outsideHome } from '../../lib/log.js'
 import { HookPreparationHeld, inspectHookFile, runHookPreparation, type HookPreparationAttempt } from './nativeHookFiles.js'
-import { isMessagesBlock } from './messagesHook.js'
+import { isMessagesBlock, messagesHookWritten, messagesRoot } from './messagesHook.js'
 import { isOurs, type HookBlock, type Settings } from './notifyHooks.js'
 
 /** Harness's own: notify.mjs's blocks, as [platform] reads a hook (a PowerShell line is ours on Windows only), and
@@ -56,9 +56,16 @@ export function reviewHash(record: HookReviewRecord, event: string, matcher: str
   })
 }
 
-/** The records Harness's own blocks in `settings` need: key → hash. */
+/** Whether a hook of Harness's may be recorded as reviewed, as the engine then runs it without asking: Agent Messages'
+ *  only while the script it runs is written (kit/messagesHook.ts), notify.mjs's always. */
+const trustable = (command: string): boolean => {
+  const root = messagesRoot(command)
+  return root === null || messagesHookWritten(root)
+}
+
+/** The records Harness's own blocks in `settings` need: key → hash; only the hooks [trusted] keeps. */
 export function reviewRecords(record: HookReviewRecord, settingsFile: string, settings: Settings,
-  platform: NodeJS.Platform = process.platform): Map<string, string> {
+  platform: NodeJS.Platform = process.platform, trusted: (command: string) => boolean = () => true): Map<string, string> {
   const records = new Map<string, string>()
   for (const [event, label] of Object.entries(record.events)) {
     const blocks = settings.hooks?.[event]
@@ -71,6 +78,7 @@ export function reviewRecords(record: HookReviewRecord, settingsFile: string, se
         if (!harnessOwn({ hooks: [hook] }, platform) || hook.type !== 'command' || typeof hook.command !== 'string') continue
         // A hook edited into a shape Harness does not write is one the engine reads its own way: it asks.
         if ((hook.timeout !== undefined && typeof hook.timeout !== 'number') || (block.matcher !== undefined && typeof block.matcher !== 'string')) continue
+        if (!trusted(hook.command)) continue
         records.set(`${settingsFile}:${label}:${blockIndex}:${hookIndex}`, reviewHash(record, event, block.matcher, hook))
       }
     }
@@ -217,23 +225,27 @@ export function withoutReviewRecords(text: string, record: HookReviewRecord, own
 
 /** Inspect approvals before publishing hooks. An unreadable or conflicting
  * config cannot authorize even the first write of the installation. [pruned]: the settings as they were before
- * Harness's blocks were taken out of them, whose records of those blocks go in the same write. */
+ * Harness's blocks were taken out of them, whose records of those blocks go in the same write. Agent Messages' block is
+ * recorded only while its script is written, whichever stage writes first; until then the record an earlier install
+ * wrote goes in this write too, though the block itself may not be taken out, and the engine asks before running it. */
 export function prepareReviewed(record: HookReviewRecord, home: string, settingsFile: string, settings: Settings,
   platform: NodeJS.Platform = process.platform, pruned?: Settings) {
   const config = join(home, record.fileName), observed = inspectHookFile(config, 0o600)
   // Codex uses the real home plus the literal hooks filename, even when that
   // leaf is an alias. The config's own leaf alias does not change that home.
   const keyed = join(observed.directory, basename(settingsFile))
-  const records = reviewRecords(record, keyed, settings, platform)
+  const records = reviewRecords(record, keyed, settings, platform, trustable)
   if (records.size === 0) throw new HookPreparationHeld('the hooks have no verifiable approval records')
   const text = observed.content ?? ''
   try { parseToml(text, { integersAsBigInt: true, maxDepth: 64 }) }
   catch { throw new HookPreparationHeld('the hook review configuration is not complete TOML') }
   const next = withReviewRecords(text, record, records)
   if (next === 'unsafe') throw new HookPreparationHeld('the hook review configuration cannot be safely updated')
-  // A record [settings] still needs, the same hook at the same place, stays.
+  // A record [settings] still needs, the same hook at the same place, stays; one of a block taken out, or not trusted, goes.
   const gone = pruned ? reviewRecords(record, keyed, pruned, platform) : new Map<string, string>()
-  const output = withoutReviewRecords(next === 'unchanged' ? text : next, record, (key, hash) => gone.get(key) === hash && records.get(key) !== hash).text
+  const every = reviewRecords(record, keyed, settings, platform)
+  const output = withoutReviewRecords(next === 'unchanged' ? text : next, record,
+    (key, hash) => records.get(key) !== hash && (gone.get(key) === hash || every.get(key) === hash)).text
   try { parseToml(output, { integersAsBigInt: true, maxDepth: 64 }) }
   catch { throw new HookPreparationHeld('the prepared hook reviews are not complete TOML') }
   observed.prepare(output)

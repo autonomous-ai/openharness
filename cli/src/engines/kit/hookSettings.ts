@@ -5,14 +5,14 @@
  * It runs eagerly before launch. Unknown files are held, foreign commands are
  * preserved, and hook and approval destinations are inspected before publication.
  */
-import { mkdirSync, readFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join, win32 } from 'node:path'
 import { env } from '../../config/env.js'
 import { harnessPath } from '../../config/harnessHome.js'
 import { accountHome } from '../../lib/accountHome.js'
 import { HARNESS_AGENT_COMMANDS, HARNESS_AGENT_TOOLS, HARNESS_AGENT_VERBS, type HarnessAgentVerb, type HookSettings } from '../facets/hooks.js'
 import { prepareReviewed } from './hookReview.js'
-import { managedNodePath } from '../../lib/nodeRuntime.js'
+import { installedNodePath, managedNodePath } from '../../lib/nodeRuntime.js'
 import { errorKind, fileTag, hashOf } from '../../lib/log.js'
 import { atomicWriteFile } from '../../lib/secureState.js'
 import { isMessagesBlock, messagesCommand, writeMessagesHook } from './messagesHook.js'
@@ -56,14 +56,14 @@ export async function installHookSettings(engine: HookEngine, settings: HookSett
     // is a failed install with its reason, not a rejection (B4.1 review). So is a notify.mjs that is not there.
     requireHookScript(engine)
     const entry = notifyHookEntry(settings, hookArgv(port, engine, settings.commandNamesHome ? home : undefined, undefined, options.environment), platform)!
+    // Windows: Agent Messages' block is a POSIX shell line, so it is not installed there (Phase B4 notes). The
+    // allowance is: without it an agent there stops on a permission question nobody at the dial sees
+    // (docs/plans/2026-11-22-needs-you-notify-design.md).
+    const own = platform === 'win32' ? { ...settings, inbox: undefined } : settings
     return await runHookPreparation(files, async attempt => {
-      await installNotifyHooks(settings, port, home, entry, attempt, platform)
+      await installNotifyHooks(own, port, home, entry, attempt, platform)
       const required = files.map(file => inspectHookFile(file))
       const verifyRequired = () => { attempt.verify(); for (const file of required) file.verify() }
-      // Windows: Agent Messages' block is a POSIX shell line, so it is not installed there (Phase B4 notes). The
-      // allowance is: without it an agent there stops on a permission question nobody at the dial sees
-      // (docs/plans/2026-11-22-needs-you-notify-design.md).
-      const own = platform === 'win32' ? { ...settings, inbox: undefined } : settings
       if (own.inbox || own.allow) await installMessagesBlock(engine, own, home, attempt, verifyRequired, platform)
       return true
     }, { ...options, identity: JSON.stringify([engine, identitySettings(settings, platform), port, home, entry.args ? [entry.command, entry.args] : entry.command, env.HARNESS_AGENT_MESSAGES_DIR]) })
@@ -78,11 +78,14 @@ export async function installHookSettings(engine: HookEngine, settings: HookSett
 
 /**
  * Agent Messages' block (kit/messagesHook.ts) in the engine's settings: exactly one, in its event, running the
- * current command, every other block as it was; its script beside the inboxes; and for Codex, the block
- * recorded as reviewed like Harness's others. Harness's allowance goes in the same write where it is a list in
- * the same file, or in its own rules file. It shares their reservation and deadline. An optional failure is
- * harmless only while the required hooks remain exactly as confirmed; an uncertain partial write holds launch.
- * A message can still reach an idle agent, typed, and a command not allowed asks, as before.
+ * current command, every other block as it was; its script beside the inboxes, written before any write that names
+ * the block (installNotifyHooks writes it before its own); and for Codex, the block recorded as reviewed like
+ * Harness's others while its script is written (hookReview.ts prepareReviewed). Without its script no block of ours
+ * stays in the event, and the review record of one an earlier install wrote goes, in installNotifyHooks' review write
+ * already, so also where the block cannot be taken out. Harness's allowance goes in the same write
+ * where it is a list in the same file, or in its own rules file. It shares their reservation and deadline. An optional
+ * failure is harmless only while the required hooks remain exactly as confirmed; an uncertain partial write holds
+ * launch. A message can still reach an idle agent, typed, and a command not allowed asks, as before.
  */
 async function installMessagesBlock(engine: HookEngine, settings: HookSettings, home: string, attempt: HookPreparationAttempt, verifyRequired: () => void,
   platform: NodeJS.Platform): Promise<void> {
@@ -90,7 +93,17 @@ async function installMessagesBlock(engine: HookEngine, settings: HookSettings, 
   const root = env.HARNESS_AGENT_MESSAGES_DIR
   const inboxCommand = messagesCommand(root)
   const { inbox, allow } = settings
-  let blockChanged = inbox !== undefined
+  // The file by its fixed name and its engine's, never its path, which names the person's home.
+  const notInstalled = `[hooks] Agent Messages' hook not installed in ${engineName(engine)}'s ${settings.fileName} (messages reach its agents once they are idle):`
+  // The script before any settings or review record that names its block: Codex runs a hook it recorded as reviewed
+  // without asking, so a trusted hook names only a script already written. installNotifyHooks wrote it where it could;
+  // here it is found written, or why it cannot be is said.
+  let scripted = true
+  if (inbox) try { writeMessagesHook(root) } catch (err) { scripted = false; console.warn(notInstalled, errorKind(err)) }
+  // A block left out for want of its script is not installed, which is said once, above.
+  let blockChanged = inbox !== undefined && scripted
+  // An earlier block of ours taken out in this write, for want of its script.
+  let removed = false
   // The settings file only for what goes in it: on Windows Codex has no Messages block and its allowance is a file of
   // its own, so its hooks.json and review records stay as the hooks' own write left them.
   if (inbox || (allow && 'list' in allow)) try {
@@ -102,65 +115,123 @@ async function installMessagesBlock(engine: HookEngine, settings: HookSettings, 
       throw new HookPreparationHeld('the hook settings do not have the declared object shape')
     }
     let allowed = false
-    if (allow && 'list' in allow) for (const group of harnessRules(allow.rules, platform)) allowed = withRules(current, allow.list, group, allow.unless ?? [], platform) || allowed
-    if (inbox) {
+    if (allow && 'list' in allow) {
+      const groups = harnessRules(allow.rules, ruleFiles(engine, allow.rules, settings.fileName, platform))
+      // The list keeps what is in it: a rule an earlier release wrote naming a file the install did not write goes here.
+      const named = new Set(groups.flat())
+      allowed = withoutRules(current, allow.list, harnessRules(allow.rules, writtenRuleFiles(platform)).flat().filter((rule) => !named.has(rule)))
+      for (const group of groups) allowed = withRules(current, allow.list, group, allow.unless ?? [], platform) || allowed
+    }
+    // The settings with ours still in them, whose review record goes with a block taken out below.
+    let pruned: Settings | undefined
+    if (inbox && !scripted) {
+      pruned = { hooks: { ...current.hooks } }
+      removed = withoutOwnHooks(current.hooks, isMessagesBlock, (event) => event === inbox.event) > 0
+    } else if (inbox) {
       const blocks = current.hooks[inbox.event] ?? []
       const ours = blocks.filter(isMessagesBlock)
       blockChanged = ours.length !== 1 || ours[0].matcher !== undefined || ours[0].hooks?.length !== 1
         || ours[0].hooks[0]?.command !== inboxCommand || ours[0].hooks[0]?.timeout !== settings.timeout
       current.hooks[inbox.event] = [...foreignHookBlocks(blocks, isMessagesBlock), { hooks: [{ type: 'command', command: inboxCommand, timeout: settings.timeout }] }]
     }
-    const changed = allowed || blockChanged
+    const changed = allowed || blockChanged || removed
     const next = changed ? JSON.stringify(current, null, 2) + '\n' : observed.content!
-    const reviewed = settings.reviewed ? prepareReviewed(settings.reviewed, home, file, JSON.parse(next) as Settings, platform) : null
+    const reviewed = settings.reviewed ? prepareReviewed(settings.reviewed, home, file, JSON.parse(next) as Settings, platform, pruned) : null
     reviewed?.verify()
     const published = await observed.replace(next, attempt)
     const approval = await reviewed?.commit(attempt)
     published.verify(); approval?.verify()
-    if (inbox) writeMessagesHook(root)
   } catch (err) {
     const held = err instanceof HookPreparationHeld ? err.hold : errorKind(err)
-    // The file by its fixed name and its engine's, never its path, which names the person's home.
-    if (blockChanged) console.warn(`[hooks] Agent Messages' hook not installed in ${engineName(engine)}'s ${settings.fileName} (messages reach its agents once they are idle):`, held)
-    else {
-      // The hook was already in place and only the allowance was refused (a read-only file): its script is
-      // still kept current, and the log names what failed rather than calling the hook missing.
-      console.warn(`[hooks] could not allow Harness's agent commands in ${engineName(engine)}'s ${settings.fileName} (the engine asks before each one):`, held)
-      if (inbox) try { writeMessagesHook(root) } catch { /* the hook runs nothing it cannot find; messages wait for idle */ }
-    }
+    if (blockChanged) console.warn(notInstalled, held)
+    // The block an earlier install wrote stays without its script: said as that, not as an allowance that was refused.
+    else if (removed) console.warn(`[hooks] could not take Agent Messages' hook out of ${engineName(engine)}'s ${settings.fileName}:`, held)
+    // The hook was already in place, or left out for want of its script, and the allowance was refused (a read-only
+    // file): the log names what failed rather than calling the hook missing again.
+    else console.warn(`[hooks] could not allow Harness's agent commands in ${engineName(engine)}'s ${settings.fileName} (the engine asks before each one):`, held)
     verifyRequired()
   }
   if (allow && 'fileName' in allow) {
     // Each path written as a Starlark string's contents: the file's rules are `prefix_rule(pattern=["…"])`.
-    try { writeRulesFile(join(home, allow.fileName), harnessRules(allow.rules, platform, (path) => JSON.stringify(path).slice(1, -1)).flat().join('\n')) } catch (err) {
+    try { writeRulesFile(join(home, allow.fileName), hostLimited(harnessRules(allow.rules, ruleFiles(engine, allow.rules, allow.fileName, platform), (path) => JSON.stringify(path).slice(1, -1)).flat()).join('\n')) } catch (err) {
       console.warn(`[hooks] could not allow Harness's agent commands in ${engineName(engine)}'s ${allow.fileName} (the engine asks before each one):`, errorKind(err))
     }
   }
 }
 
+/** The files an allow rule names, by placeholder: the `harness` launcher, the managed Node and the CLI's bundle. */
+export type RuleFiles = Partial<Record<RuleFile, string>>
+type RuleFile = 'launcher' | 'node' | 'cli'
+const RULE_FILES: readonly RuleFile[] = ['launcher', 'node', 'cli']
+
+/** Where [platform]'s installer puts the launcher, as that platform spells it: `harness.exe` in Harness's `bin` folder
+ *  on Windows (install.ps1), else the `harness` in HARNESS_BIN_DIR (install.sh). */
+const launcherPath = (platform: NodeJS.Platform): string =>
+  platform === 'win32' ? win32.join(harnessPath('bin', accountHome(), 'win32'), 'harness.exe') : join(env.HARNESS_BIN_DIR, 'harness')
+
+/** A regular file, through a link as the installers' `test -f` looks; a folder, or nothing, is none. */
+function isFile(path: string): boolean {
+  try { return statSync(path).isFile() } catch { return false }
+}
+
+/** The files [platform]'s installer writes that a rule may name: no `{cli}` on Windows, where install.ps1 keeps the
+ *  bundle in `cli\<version>\cli.js`. */
+const installerFiles = (platform: NodeJS.Platform): readonly RuleFile[] => platform === 'win32' ? ['launcher', 'node'] : RULE_FILES
+
 /**
- * The declared rules as this computer has them (facets/hooks.ts HarnessAllowance): its paths in place of `{launcher}`
- * (as [platform] spells it: `harness.exe` in Harness's `bin` folder on Windows, where install.ps1 puts it, else the
- * `harness` in HARNESS_BIN_DIR), `{node}` and `{cli}` (on Windows `{cli}` names a file install.ps1 never writes, as
- * it keeps the bundle in `cli\<version>\cli.js`: Codex's `{node} {cli}` rule matches no command there), every verb as
- * one Starlark list in place of `{verbs}`, a rule that names `{verb}` or `{tool}` once for each agent verb (`{tool}`
- * only for a verb with an MCP tool), and a rule that names `{command}` or `{words}` once for each of
- * HARNESS_AGENT_COMMANDS. In groups that are added together or not at all: the rules naming no verb or command, then
- * each verb's rules of one kind (`Bash(…)`, `mcp__…`), its spellings of the same command, then each command's the same
- * way, so a deny for it keeps out its own rules alone; a kind with no rule for a verb is no group.
+ * The files Harness's allow rules may name on [platform], each only where that platform's installer writes it and it
+ * is a file now: an allow rule names only a file the install wrote. `{node}` is only the managed Node current-node
+ * names (lib/nodeRuntime.ts installedNodePath), never the Node this process runs on.
  */
-export function harnessRules(rules: readonly string[], platform: NodeJS.Platform = hostPlatform(),
-  quote: (path: string) => string = (path) => path): string[][] {
-  const paths: Record<string, string> = {
-    launcher: platform === 'win32' ? win32.join(harnessPath('bin', accountHome(), 'win32'), 'harness.exe') : join(env.HARNESS_BIN_DIR, 'harness'),
-    node: managedNodePath(), cli: join(env.ADAPTER_CLI_DIR, 'cli.js'),
+export function installedFiles(platform: NodeJS.Platform): RuleFiles {
+  const launcher = launcherPath(platform), node = installedNodePath(), cli = join(env.ADAPTER_CLI_DIR, 'cli.js')
+  return { ...(isFile(launcher) ? { launcher } : {}), ...(node ? { node } : {}), ...(installerFiles(platform).includes('cli') && isFile(cli) ? { cli } : {}) }
+}
+
+/** installedFiles for [rules] written to [engine]'s [fileName]: a rule naming a file the install did not write is left
+ *  out, and the log says which by its placeholder, as a path names the person's home; a file the platform's installer
+ *  never writes, by design, it does not. */
+function ruleFiles(engine: HookEngine, rules: readonly string[], fileName: string, platform: NodeJS.Platform): RuleFiles {
+  const files = installedFiles(platform)
+  const missing = installerFiles(platform).filter((name) => !files[name] && rules.some((rule) => rule.includes(`{${name}}`)))
+  if (missing.length) {
+    console.warn(`[hooks] left out Harness's ${missing.map((name) => `{${name}}`).join(', ')} allow rules in ${engineName(engine)}'s ${fileName}: not a file the install wrote`)
   }
+  return files
+}
+
+/** Every file a rule of Harness's named on [platform] before installedFiles, there or not: by these a write takes out an
+ *  earlier release's rule this one leaves out, and uninstall each rule an earlier release wrote (removeHooks.ts). */
+export function writtenRuleFiles(platform: NodeJS.Platform): Required<RuleFiles> {
+  return { launcher: launcherPath(platform), node: managedNodePath(), cli: join(env.ADAPTER_CLI_DIR, 'cli.js') }
+}
+
+/**
+ * A Codex rule naming its program by name alone is kept only beside the `host_executable` rule of that name
+ * (codex/hookContract.ts), which goes with the launcher it names where the install wrote none.
+ */
+function hostLimited(rules: string[]): string[] {
+  const hosts = rules.flatMap((rule) => /^host_executable\(name="([^"]+)"/.exec(rule)?.[1] ?? [])
+  return rules.filter((rule) => !/^prefix_rule\(pattern=\["[^"/\\]+"/.test(rule) || hosts.some((name) => rule.startsWith(`prefix_rule(pattern=["${name}"`)))
+}
+
+/**
+ * The declared rules as this computer has them (facets/hooks.ts HarnessAllowance): [files] in place of `{launcher}`,
+ * `{node}` and `{cli}`, a rule naming one [files] has none for left out, every verb as one Starlark list in place of
+ * `{verbs}`, a rule that names `{verb}` or `{tool}` once for each agent verb (`{tool}` only for a verb with an MCP
+ * tool), and a rule that names `{command}` or `{words}` once for each of HARNESS_AGENT_COMMANDS. In groups that are
+ * added together or not at all: the rules naming no verb or command, then each verb's rules of one kind (`Bash(…)`,
+ * `mcp__…`), its spellings of the same command, then each command's the same way, so a deny for it keeps out its own
+ * rules alone; a kind with no rule for a verb is no group.
+ */
+export function harnessRules(rules: readonly string[], files: RuleFiles, quote: (path: string) => string = (path) => path): string[][] {
   const verbs = `[${HARNESS_AGENT_VERBS.map((verb) => JSON.stringify(verb)).join(', ')}]`
   const tools: Partial<Record<HarnessAgentVerb, string>> = HARNESS_AGENT_TOOLS
-  const fill = (rule: string, verb?: HarnessAgentVerb, words: readonly string[] = []): string =>
-    rule.replace(/\{(launcher|node|cli|verbs|verb|tool|command|words)\}/g, (_, name: string) => name === 'verbs' ? verbs
-      : name === 'verb' ? verb! : name === 'tool' ? tools[verb!]! : name === 'command' ? words.join(' ')
-        : name === 'words' ? words.map((word) => JSON.stringify(word)).join(', ') : quote(paths[name]))
+  const fill = (rule: string, verb?: HarnessAgentVerb, words: readonly string[] = []): string | null =>
+    RULE_FILES.some((name) => !files[name] && rule.includes(`{${name}}`)) ? null
+      : rule.replace(/\{(launcher|node|cli|verbs|verb|tool|command|words)\}/g, (_, name: string) => name === 'verbs' ? verbs
+        : name === 'verb' ? verb! : name === 'tool' ? tools[verb!]! : name === 'command' ? words.join(' ')
+          : name === 'words' ? words.map((word) => JSON.stringify(word)).join(', ') : quote(files[name as RuleFile]!))
   const perVerb = (rule: string) => /\{(verb|tool)\}/.test(rule)
   const perCommand = (rule: string) => /\{(command|words)\}/.test(rule)
   const has = (rule: string, verb: HarnessAgentVerb) => !rule.includes('{tool}') || verb in tools
@@ -168,7 +239,7 @@ export function harnessRules(rules: readonly string[], platform: NodeJS.Platform
   const grouped = (named: (rule: string) => boolean, made: (rule: string) => string | null): string[][] =>
     [...new Set(rules.filter(named).map(kind))].map((k) => rules.filter((rule) => named(rule) && kind(rule) === k)
       .flatMap((rule) => made(rule) ?? [])).filter((group) => group.length > 0)
-  const whole = rules.filter((rule) => !perVerb(rule) && !perCommand(rule)).map((rule) => fill(rule))
+  const whole = rules.filter((rule) => !perVerb(rule) && !perCommand(rule)).flatMap((rule) => fill(rule) ?? [])
   return [...(whole.length ? [whole] : []),
     ...HARNESS_AGENT_VERBS.flatMap((verb) => grouped(perVerb, (rule) => has(rule, verb) ? fill(rule, verb) : null)),
     ...HARNESS_AGENT_COMMANDS.flatMap((words) => grouped(perCommand, (rule) => fill(rule, undefined, words)))]
@@ -189,15 +260,22 @@ function withRules(settings: Settings, [table, list]: readonly [string, string],
   const current = lists[list] ?? []
   if (!Array.isArray(current)) return false
   const theirs = unless.flatMap((name) => Array.isArray(lists[name]) ? (lists[name] as unknown[]).filter((rule): rule is string => typeof rule === 'string') : [])
-  if (rules.some((rule) => theirs.some((other) => touches(other, rule, platform)))) {
-    const kept = current.filter((rule) => !rules.includes(rule))
-    if (kept.length === current.length) return false
-    settings[table] = { ...at, [list]: kept }
-    return true
-  }
+  if (rules.some((rule) => theirs.some((other) => touches(other, rule, platform)))) return withoutRules(settings, [table, list], rules)
   const missing = rules.filter((rule) => !current.includes(rule))
   if (!missing.length) return false
   settings[table] = { ...at, [list]: [...current, ...missing] }
+  return true
+}
+
+/** [rules] out of the list at `[table, list]`, every other rule kept; a shape Harness does not know is left as it is. */
+function withoutRules(settings: Settings, [table, list]: readonly [string, string], rules: readonly string[]): boolean {
+  const at = settings[table]
+  if (!at || typeof at !== 'object' || Array.isArray(at)) return false
+  const current = (at as Record<string, unknown>)[list]
+  if (!Array.isArray(current)) return false
+  const kept = current.filter((rule) => !rules.includes(rule))
+  if (kept.length === current.length) return false
+  settings[table] = { ...at, [list]: kept }
   return true
 }
 
@@ -300,6 +378,11 @@ async function installNotifyHooks(settings: HookSettings, port: number, home: st
   const next = changed ? JSON.stringify(current, null, 2) + '\n' : observed.content!
   const reviewed = settings.reviewed ? prepareReviewed(settings.reviewed, home, file, JSON.parse(next) as Settings, platform, pruned) : null
   reviewed?.verify()
+  // Agent Messages' script before this stage's first write, which keeps the block an earlier install wrote: only once
+  // every check above has passed, so an install they hold writes nothing. Its failure is said where the block is
+  // installed (installMessagesBlock), which tries again; until it is written no review record trusts the block.
+  observed.prepare(next)
+  if (settings.inbox) try { writeMessagesHook(env.HARNESS_AGENT_MESSAGES_DIR) } catch { /* said by installMessagesBlock */ }
   if (!changed) {
     const published = await observed.replace(next, attempt)
     console.log(say(messages.current))

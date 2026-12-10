@@ -33,7 +33,8 @@ export const hooks: HookContract = {
     // Codex also matches an absolute program path by its last part, so `/any/folder/harness ps` met the `harness`
     // rule: a script an agent wrote in its own folder ran outside the sandbox (the review of #1232, codex-rs
     // execpolicy/src/policy.rs `match_host_executable_rules`). `host_executable` keeps that to the launcher, whose path
-    // then meets the `harness` rule and the person's own rules for `harness` alike (codex-cli 0.107 and later).
+    // then meets the `harness` rule and the person's own rules for `harness` alike (codex-cli 0.107 and later). Where the
+    // install wrote no launcher, neither it nor a rule naming `harness` is written (kit/hookSettings.ts installedFiles).
     // `harness device notify` as exactly its three words (facets/hooks.ts HARNESS_AGENT_COMMANDS), never `device` alone:
     // the pattern matches argv, so the line after `notify` is one argument. By name only: the dial skill names `harness`.
     allow: {

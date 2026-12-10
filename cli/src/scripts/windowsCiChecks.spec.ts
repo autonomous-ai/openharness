@@ -138,6 +138,110 @@ Write-Output ([pscustomobject]@{ Count = $watch.Count; IsArray = ($watch -is [ar
     expect(check).not.toMatch(/Fail "[^"\n]*\$out/)
   })
 
+  // #5072: an engine allow rule names only files the install wrote. The daemon writes Codex's rules file and Claude
+  // Code's permissions.allow at its start whether or not either engine is there (core/engines/hooks.ts
+  // installEngineHooks), so on the runner both are always read.
+  describe('the engine allow rules', () => {
+    const block = checkInstall.match(/^# The engine allow rules[\s\S]*?(?=^# The Store packages)/m)?.[0] ?? ''
+
+    it('reads both files once the daemon runs, each path as a file that must be there', () => {
+      expect(block).toBeTruthy()
+      expect(checkInstall.indexOf(block)).toBeGreaterThan(checkInstall.indexOf('if ($status -notmatch $running)'))
+      expect(block).toContain("'rules\\harness.rules'")
+      expect(block).toContain("'.claude\\settings.json'")
+      expect(block).toContain('Test-Path -LiteralPath $_.Path -PathType Leaf')
+      // Bounded: a wait with a deadline, and no file read past 1 MiB.
+      expect(block).toMatch(/\$deadline = \(Get-Date\)\.AddSeconds\(30\)/)
+      expect(block).toContain('-gt 1MB')
+    })
+
+    /** Runs the block under Windows PowerShell (its paths are Windows paths) against a profile at [home] holding [files]; its output and exit code. */
+    const runBlock = (home: string, files: Record<string, string>, codexHome = '') => {
+      for (const [name, text] of Object.entries(files)) {
+        mkdirSync(join(home, name, '..'), { recursive: true })
+        writeFileSync(join(home, name), text)
+      }
+      const quoted = (text: string) => `'${text.replace(/'/g, "''")}'`
+      const script = `
+$ErrorActionPreference = 'Stop'
+$env:USERPROFILE = ${quoted(home)}
+$env:CODEX_HOME = ${quoted(codexHome)}
+function Fail([string]$message) { Write-Output "FAIL $message"; exit 1 }
+$script:clock = 0
+function Get-Date { $script:clock++; if ($script:clock -eq 1) { [datetime]'2026-12-10T00:00:00' } else { [datetime]'2026-12-10T00:01:00' } }
+function Start-Sleep { }
+${block}
+exit 0
+`
+      const result = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], { encoding: 'utf8', timeout: 30_000 })
+      expect(result.error).toBeUndefined()
+      return { status: result.status, out: `${result.stdout}${result.stderr}` }
+    }
+
+    // As harnessRules writes them on Windows (engines/kit/hookSettings.ts): Codex's paths as Starlark strings, `\\` for
+    // `\`; Claude Code's as they are, inside Bash(…). A folder with a space and an apostrophe in its name (ASCII: the
+    // output comes back in the console's code page).
+    const rules = (harness: string, node: string, cli: string) => [
+      '# Written by Harness, which rewrites it: do not edit.',
+      `host_executable(name="harness", paths=[${JSON.stringify(harness)}])`,
+      'prefix_rule(pattern=["harness", ["ps", "send"]], decision="allow")',
+      `prefix_rule(pattern=[${JSON.stringify(node)}, ${JSON.stringify(cli)}, ["ps", "send"]], decision="allow")`,
+      'prefix_rule(pattern=["harness", "device", "notify"], decision="allow")', ''].join('\n')
+    const settings = (launcher: string) => JSON.stringify({ hooks: {}, permissions: { allow: ['Bash(harness --help)',
+      `Bash(${launcher} --help)`, 'Bash(harness ps:*)', `Bash(${launcher} ps:*)`, `Bash(${launcher} device notify:*)`, 'mcp__harness__ps'] } }, null, 2)
+
+    it.runIf(process.platform === 'win32')('passes when every path is a file, and names the kind and path of one that is not', () => {
+      const scratch = mkdtempSync(join(tmpdir(), 'check-allow-rules-'))
+      try {
+        const home = join(scratch, "Van A' x")
+        const harness = `${home}\\.harness\\bin\\harness.exe`
+        const node = `${home}\\.harness\\runtime\\node-v24.22.2-win-x64\\node.exe`
+        const cli = `${home}\\.harness\\cli\\0.0.1\\cli.js`
+        const present = { '.harness/bin/harness.exe': '', '.harness/runtime/node-v24.22.2-win-x64/node.exe': '', '.harness/cli/0.0.1/cli.js': '' }
+
+        const ok = runBlock(home, { ...present, '.codex/rules/harness.rules': rules(harness, node, cli), '.claude/settings.json': settings(harness) })
+        expect(ok.out).toContain("ok   the engine allow rules name only files that exist: 3 path(s) in Codex's harness.rules, 3 in Claude Code's settings.json")
+        expect(ok.status).toBe(0)
+
+        // The bundle where install.ps1 never writes it.
+        const stale = `${home}\\.harness\\cli\\cli.js`
+        const noCli = runBlock(home, { '.codex/rules/harness.rules': rules(harness, node, stale) })
+        expect(noCli.out).toContain(`FAIL an engine allow rule names a path that is not a file: {cli} ${stale} in Codex's harness.rules`)
+        expect(noCli.status).toBe(1)
+
+        const gone = `${home}\\.harness\\bin\\old\\harness.exe`
+        const noLauncher = runBlock(home, { '.codex/rules/harness.rules': rules(harness, node, cli), '.claude/settings.json': settings(gone) })
+        expect(noLauncher.out).toContain(`FAIL an engine allow rule names a path that is not a file: {launcher} ${gone} in Claude Code's settings.json`)
+        expect(noLauncher.status).toBe(1)
+      } finally {
+        rmSync(scratch, { recursive: true, force: true })
+      }
+    }, 90_000)
+
+    it.runIf(process.platform === 'win32')('reads Codex\'s rules from CODEX_HOME, and fails when a file was never written', () => {
+      const scratch = mkdtempSync(join(tmpdir(), 'check-allow-rules-'))
+      try {
+        const home = join(scratch, 'home')
+        const codexHome = join(scratch, 'codex home')
+        const harness = `${home}\\.harness\\bin\\harness.exe`
+        mkdirSync(join(home, '.harness', 'bin'), { recursive: true })
+        writeFileSync(join(home, '.harness', 'bin', 'harness.exe'), '')
+
+        const noCodex = runBlock(home, { '.claude/settings.json': settings(harness) }, codexHome)
+        expect(noCodex.out).toContain(`FAIL Harness wrote no ${codexHome}\\rules\\harness.rules within 30 s of the daemon's start`)
+        expect(noCodex.status).toBe(1)
+
+        mkdirSync(join(codexHome, 'rules'), { recursive: true })
+        writeFileSync(join(codexHome, 'rules', 'harness.rules'), rules(harness, harness, harness))
+        const noAllow = runBlock(home, { '.claude/settings.json': JSON.stringify({ hooks: {} }) }, codexHome)
+        expect(noAllow.out).toContain(`FAIL Harness wrote no permissions.allow in ${home}\\.claude\\settings.json within 30 s of the daemon's start`)
+        expect(noAllow.status).toBe(1)
+      } finally {
+        rmSync(scratch, { recursive: true, force: true })
+      }
+    }, 90_000)
+  })
+
   it('stays ASCII, which Windows PowerShell reads a .ps1 without a BOM in', () => {
     expect(checkInstall).toMatch(/^[\x00-\x7f]*$/)
   })
