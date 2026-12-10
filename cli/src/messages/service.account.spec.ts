@@ -489,6 +489,22 @@ describe('a harness of the account working in another account\'s tab is not the 
     t.service.stop()
   })
 
+  it('its computer answers who only once it knows its account and has read its tabs: before, it refuses, unmarked as it would be', async () => {
+    let signIn!: () => void
+    const known = new Promise<{ accountId: string; email: string }>((resolve) => { signIn = () => resolve({ accountId: 'u-alice', email: 'alice@x.io' }) })
+    const t = setup({ tabs: tabs(), theirs: [lead, api], identity: () => known })
+    t.service.start()
+    await t.settle()
+    t.tick(FRESH_MS)
+    expect(await t.ask({ action: 'who', agentIds: ['lead', 'api'] }, LAPTOP))
+      .toEqual({ error: 'DIRECTORY_UNAVAILABLE', detail: 'Harness could not read who is in which tab. Try again in a moment.' })
+    signIn()
+    await t.settle()
+    expect(await t.ask({ action: 'who', agentIds: ['lead', 'api'] }, LAPTOP)).toEqual({ accountScope: true, agents: [
+      expect.objectContaining({ agentId: 'lead', theirTab: true }), expect.objectContaining({ agentId: 'api', theirTab: true })] })
+    t.service.stop()
+  })
+
   it('another computer of the account keeps one Carol\'s roster lists in the account until its computer marks it; one in the desk tab of her tab, never', async () => {
     // m1 has not marked lead: Carol's roster alone never takes a harness of the account out of it.
     const t = setup({ machineId: 'm2', tabs: tabs(), theirs: [lead, api] })
