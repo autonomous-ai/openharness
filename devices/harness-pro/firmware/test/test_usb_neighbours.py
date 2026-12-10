@@ -107,6 +107,21 @@ def test_a_target_missing_from_the_list_still_checks_its_hub():
     check("missing target alone", rc == 1 and "31101" in out, f"rc={rc}: {out}{err}")
 
 
+def test_a_missing_root_port_target_shares_no_hub(tmp):
+    # usbmodem14101 is not plugged in. Its name is root port 1 of controller 0x14 (0x14100000), port 1 of a hub on root
+    # port 4 of controller 1 (0x01410000) or on controller 0 (0x00141000). None of those hubs has a board: another root
+    # port of controller 0x14 (0x14200000) and a hub there (0x14310000) are no shared hub, as when the Pro is listed.
+    usb = device_list(tmp, controller(0x14000000, board(0x14200000, "AA:BB:CC:00:00:02"),
+                                      usb_hub(0x14300000, board(0x14310000, "AA:BB:CC:00:00:03"))))
+    rc, out, err = run("--port", "/dev/cu.usbmodem14101", "--ioreg-plist", usb)
+    check("missing root port", rc == 0 and not out and "not in the USB device list" in err, f"rc={rc}: {out}{err}")
+    # Port 2 of a hub on controller 1's root port 4 (0x01420000) is that name's hub, and is named.
+    usb = device_list(tmp, controller(0x01000000, usb_hub(0x01400000, board(0x01420000, "AA:BB:CC:00:00:02"))))
+    rc, out, err = run("--port", "/dev/cu.usbmodem14101", "--ioreg-plist", usb)
+    check("missing target's hub", rc == 1 and out.splitlines() == [
+        "/dev/cu.usbmodem14201 (location 0x01420000, serial AA:BB:CC:00:00:02)"], f"rc={rc}: {out}{err}")
+
+
 def test_no_ioreg_passes_with_a_warning(tmp):
     rc, out, err = run("--port", PRO, env={"PATH": str(tmp)})
     check("no ioreg", rc == 0 and "ioreg" in err, f"rc={rc}: {out}{err}")
