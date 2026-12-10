@@ -673,10 +673,28 @@ static void views_test_needs_calm(void)
     }
     calm_at(0);   // z0 starts at 0 ink: not drawn; the other two are mid-drift
     CHECK(text_runs() == 2 && !z_in(&ph_sb_22) && z_in(&ph_sb_26) && z_in(&ph_sb_34));
-    calm_at(5999);   // z0 at its end, ink 90 * 1 / 4800: 0, not drawn
-    CHECK(text_runs() == 2 && z_in(&ph_sb_22) && z_in(&ph_sb_26) && !z_in(&ph_sb_34));
-    // asleep_moves_on_the_frame
-    CHECK(ph_needs_calm_next_ms(&CN, &CM, 0) == POD_PET_STEP_MS && ph_needs_calm_next_ms(&CN, &CM, 10) == POD_PET_STEP_MS - 10);
+    calm_at(5999);   // drawn as its step, 5.8 s: z0 near its end, ink 90 * 200 / 4800: 3 %, still drawn
+    CHECK(text_runs() == 3 && z_in(&ph_sb_34)->fg == ht_rgb(ph_mix(0x8E8E93, 0x000000, 90 * 200 / 4800)));
+    // asleep_steps_every_200_ms: the next frame is the next 200 ms step, not the 33 ms frame (an asleep frame costs ~0.43 ms on the
+    // device); every frame within a step is the same pixels, and the next step moves the z's
+    {
+        static const uint32_t NOW[7] = {0, 10, 199, 200, 1234, 5999, UINT32_MAX};
+        for (int i = 0; i < 7; i++) CHECK(ph_needs_calm_next_ms(&CN, &CM, NOW[i]) == 200 - NOW[i] % 200);
+        CHECK(ph_needs_calm_next_ms(&CN, &CM, 200) == 200 && ph_needs_calm_next_ms(&CN, &CM, UINT32_MAX) == 105);
+        static uint16_t step[720 * 720], later[720 * 720];
+        static const uint32_t T[3] = {1200, 2400, 4600};   // three z's showing in each
+        for (int i = 0; i < 3; i++) {
+            calm_at(T[i]);
+            CHECK(text_runs() == 3);
+            ht_raster(&S, (ht_rect_t){0, 0, 720, 720}, step);
+            calm_at(T[i] + 199);
+            ht_raster(&S, (ht_rect_t){0, 0, 720, 720}, later);
+            CHECK(!memcmp(step, later, sizeof step));
+            calm_at(T[i] + 200);
+            ht_raster(&S, (ht_rect_t){0, 0, 720, 720}, later);
+            CHECK(memcmp(step, later, sizeof step) != 0);
+        }
+    }
 
     // asleep_redraws_only_its_box: everything but the two rings (runs 0 and 1, the same on every frame) lies in the sleeping box (ph.h:
     // 188 x 218 px at (286, 204)), and the damage between two asleep frames (each beat over 12 s, and frames a second apart) never leaves
@@ -718,7 +736,7 @@ static void views_test_needs_calm(void)
             // linking brings it back on the next frame
             pod_model_link(&CM, true);
             calm_at(1234);
-            CHECK(no_text_has("Check") && no_text_has("Open") && ph_needs_calm_next_ms(&CN, &CM, 10) <= POD_PH_ANIM_MS);
+            CHECK(no_text_has("Check") && no_text_has("Open") && ph_needs_calm_next_ms(&CN, &CM, 10) == (asleep ? 190 : POD_PET_STEP_MS - 10));
             if (asleep) CHECK(pet_run() && orbit_dots(NULL) == 0);
             else CHECK(orbit_dots(NULL) == 5 && text_run("5") && text_run("working") && pet_run() == NULL);   // a1's question closed with the drop: it works on
         }

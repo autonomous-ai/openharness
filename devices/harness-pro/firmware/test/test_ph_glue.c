@@ -4079,18 +4079,18 @@ static void needs_still_screens_wait_for_a_feed(void) {
     CHECK(pod_ui_take_changed(&U));
     (void)pod_ui_link(&U, true);
     CHECK(pod_ui_take_changed(&U));
-    // Orbit with nobody working is Claude asleep, on the beat; unlinked it holds still, and the link brings the beat back
+    // Orbit with nobody working is Claude asleep, on its 200 ms step; unlinked it holds still, and the link brings the step back
     needs_mode_fresh();
     U.nav.calm = POD_CALM_ORBIT;
     pod_model_turn(&U.model, "a1", "done", NULL, 0, 900);
     render(1000);
     (void)pod_ui_take_changed(&U);
-    CHECK(top()->view == POD_V_CALM && pod_home_working(&U.model) == 0 && pod_ui_wake_ms(&U, 1000) <= POD_PH_ANIM_MS);
+    CHECK(top()->view == POD_V_CALM && pod_home_working(&U.model) == 0 && pod_ui_wake_ms(&U, 1000) == 200);
     (void)pod_ui_link(&U, false);
     CHECK(pod_ui_take_changed(&U) && pod_ui_wake_ms(&U, 1100) == 60000);
     CHECK(pod_ui_clock_tick(&U, 1100) && !pod_ui_clock_tick(&U, 2000));
     (void)pod_ui_link(&U, true);
-    CHECK(pod_ui_take_changed(&U) && pod_ui_wake_ms(&U, 2100) <= POD_PH_ANIM_MS && pod_ui_clock_tick(&U, 2100));
+    CHECK(pod_ui_take_changed(&U) && pod_ui_wake_ms(&U, 2100) == 100 && pod_ui_clock_tick(&U, 2100));
     pod_model_random(NULL);
 }
 
