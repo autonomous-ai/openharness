@@ -55,11 +55,12 @@ export interface KeySendDeps {
 }
 
 /** Each refusal's measure, keyed by every code: a code added to keys.ts cannot go uncounted. Another account's harness
- *  or tab counts with a computer shared with this one, as each is a teammate that is not the person's own. */
+ *  or tab counts with a request from a computer that is not the one it names, as each is a harness or a computer that
+ *  is not the person's own. A name no harness of the account has keeps the measure it had when only tabmates were named. */
 const REASONS: Record<KeysCode, typeof AGENT_KEYS_REFUSALS[number]> = {
   USAGE: 'usage', BAD_KEY: 'bad_key', ONE_DIGIT: 'digits', TOO_MANY_KEYS: 'too_many', RATE_LIMITED: 'rate',
-  NOT_LEADER: 'not_leader', NOT_IN_TAB: 'not_in_tab', NOT_YOURS: 'not_yours', FOREIGN_TAB: 'not_yours', THEIR_TAB: 'not_yours',
-  TOO_OLD: 'too_old', CHANGED: 'changed', OFFLINE: 'offline', UNCONFIRMED: 'unconfirmed', NOT_RUNNING: 'not_running',
+  NOT_LEADER: 'not_leader', LEADS_TAB: 'leads_tab', UNKNOWN_RECIPIENT: 'not_in_tab', OTHER_ACCOUNT: 'not_yours',
+  THEIR_TAB: 'not_yours', NOT_YOURS: 'not_yours', TOO_OLD: 'too_old', CHANGED: 'changed', OFFLINE: 'offline', UNCONFIRMED: 'unconfirmed', NOT_RUNNING: 'not_running',
   KEY_NOT_TAKEN: 'not_taken', PANE_BUSY: 'busy', TEAMMATE_OFF: 'off', DIRECTORY_UNAVAILABLE: 'other',
 }
 const isKeysCode = (code: string): code is KeysCode => Object.hasOwn(REASONS, code)
@@ -104,12 +105,12 @@ export function createKeySend(deps: KeySendDeps): (payload: Record<string, unkno
     const me: Member = { machineId: deps.self(), agentId: session.agentId }
     const mates = await deps.mates(me)
     const found = deps.match(name, mates)
-    if (!found.length) throw refusal('NOT_IN_TAB', { name })
+    if (!found.length) throw refusal('UNKNOWN_RECIPIENT', { name })
     if (found.length > 1) throw new MessageError('AMBIGUOUS_RECIPIENT', `"${name}" could be ${found.map((m) => m.name).join(' or ')}. Use more of the name.`)
     const mate = found[0]!
     const way = deps.way(mate.member)
     if (way === 'shared') throw refusal('NOT_YOURS', { name: mate.name })
-    if (way === 'foreign') throw refusal('FOREIGN_TAB', { name: mate.name })
+    if (way === 'foreign') throw refusal('OTHER_ACCOUNT', { name: mate.name })
     const tab = deps.tabOf(me, mate.member)
     // Agent Messages turned off while the teammates' machines were asked for names leaves no tab either: said as
     // `harness send` says it, not as another account's tab.

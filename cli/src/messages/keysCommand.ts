@@ -1,18 +1,19 @@
 /**
- * `harness keys`: the tab's leader presses keys in a teammate's pane, on this computer or another of the person's own
- * (docs/plans/2026-12-08-leader-sends-keys-design.md). Run in the leader's own pane, as `harness send` is: the pane
+ * `harness keys`: a harness that leads a tab presses keys in a harness of the account that leads none, on this computer
+ * or another of the person's own (docs/plans/2026-12-08-leader-sends-keys-design.md,
+ * docs/plans/2026-12-10-account-agent-messages-design.md). Run in the leader's own pane, as `harness send` is: the pane
  * says who is sending, and the daemon that made it judges the command.
  */
 import { paneCommand, type PaneCommandDeps } from './command.js'
 import { KEYS_LIMITS, KEYS_LIST, KEYS_TIMES } from './keys.js'
 import { MessageError } from './model.js'
 
-export const KEYS_USAGE = `harness keys — press keys in a teammate's pane, as the tab's leader
+export const KEYS_USAGE = `harness keys — press keys in a harness's pane, as a tab's leader
 
   harness keys <teammate> <key> [<key>...]   press them in order
 
 Keys: ${KEYS_LIST}, in any case; at most ${KEYS_LIMITS.perCommand}, one digit.
-Only the tab's leader, on your own computers. Words go with harness send.
+Only a harness that leads a tab, into one that leads none, on your own computers. Words go with harness send.
 Use --json for structured output.`
 
 export interface KeysArgs { name: string; keys: string[]; json: boolean }
