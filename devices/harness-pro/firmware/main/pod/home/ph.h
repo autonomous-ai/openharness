@@ -118,7 +118,9 @@ void ph_view_recap(pod_out_frame_t *, const pod_nav_t *, pod_model_t *, uint32_t
 // Talk, in the room: only the pet and the agent's name (centred on top). Listening = the LISTEN scene at 2x, sending = the SEND scene at 2x. No bubbles, dots or wave;
 // one full-screen POD_A_TALK hit while listening.
 void ph_view_talk(pod_out_frame_t *, const pod_nav_t *, pod_model_t *, uint32_t now_ms);
-// Ms to its next change: the pet's next step, never sooner than the 66 ms beat (the listening scene costs a frame each).
+// Ms to its next change (ph_talk_scene_next_ms): a pet's LISTEN scene wakes every 33 ms frame (POD_PET_STEP_MS: its waves move with the
+// clock, and a frame costs ~3 ms on the Pro); a name without a pet, its effect's own steps; anything else the pet's next step, never
+// sooner than the 66 ms beat.
 uint32_t ph_talk_next_ms(const pod_nav_t *, const pod_model_t *, uint32_t now_ms);
 // Today's listening (sending) screen for that name and engine, for a voice reply to any agent; started_ms is the recording's (the send's) start. Adds the
 // full-screen POD_A_TALK hit while not sending, last. name NULL or "": the black ground (PH_AGENT_BG) alone. ph_view_talk and ph_talk_next_ms call these with the frame's agent.
