@@ -170,6 +170,21 @@ String agentMessageFileSize(AgentMessageFile file) =>
     // formatDownloadSize reads under 1 KB as nothing or `0 KB`.
     file.size < 1024 ? '${file.size} B' : formatDownloadSize(file.size);
 
+/// The other end's tabs of an entry logged under both ends' tabs: it went
+/// [to] them, or came from them. Their daemon tab ids, at most 8.
+typedef AgentMessageOtherTabs = ({bool to, List<String> tabIds});
+
+/// Null unless [json] is `{way: 'to'|'from', tabIds: [1 to 8 ids]}`: a mark
+/// this window cannot read drops the mark, never the message.
+AgentMessageOtherTabs? _otherTabsFromJson(Object? json) {
+  if (json is! Map) return null;
+  final way = json['way'], tabIds = json['tabIds'];
+  if (way != 'to' && way != 'from') return null;
+  if (tabIds is! List || tabIds.isEmpty || tabIds.length > 8) return null;
+  if (tabIds.any((id) => id is! String || id.isEmpty)) return null;
+  return (to: way == 'to', tabIds: List.unmodifiable(tabIds.cast<String>()));
+}
+
 /// One message in a tab's log, as a daemon's `history` answers it, or a key
 /// command: the tab's leader pressed [keys] in a teammate's pane.
 @immutable
@@ -184,6 +199,7 @@ class AgentMessage {
     this.statuses = const [],
     this.keys = const [],
     this.file,
+    this.otherTabs,
   });
 
   final String id, tabId, text;
@@ -197,6 +213,10 @@ class AgentMessage {
 
   /// The file the message carries, if any.
   final AgentMessageFile? file;
+
+  /// Set when the other end is not in [tabId]: the entry is logged under each
+  /// end's tabs, and this copy names the other end's.
+  final AgentMessageOtherTabs? otherTabs;
 
   bool get isKeys => keys.isNotEmpty;
 
@@ -237,6 +257,7 @@ class AgentMessage {
       statuses: best.values.toList(growable: false),
       keys: keys,
       file: file ?? other.file,
+      otherTabs: otherTabs ?? other.otherTabs,
     );
   }
 
@@ -274,6 +295,7 @@ class AgentMessage {
       ],
       keys: keys ?? const [],
       file: AgentMessageFile.fromJson(json['file']),
+      otherTabs: _otherTabsFromJson(json['otherTabs']),
     );
   }
 }
@@ -337,12 +359,15 @@ class AgentMessagesController extends ChangeNotifier {
     this.markLife = const Duration(seconds: 5),
     List<String> Function(String deskTabId)? logTabsOf,
     String Function(String logTabId)? deskTabOf,
+    String? Function(String deskTabId)? tabNameOf,
   }) : now = now ?? DateTime.now,
+       tabNameOf = tabNameOf ?? _unnamed,
        logTabsOf = logTabsOf ?? _one,
        deskTabOf = deskTabOf ?? _same;
 
   static List<String> _one(String id) => [id];
   static String _same(String id) => id;
+  static String? _unnamed(String id) => null;
 
   /// The tab ids the daemons file a desk tab's log under, and the desk tab a
   /// daemon's tab id names. Everything here speaks of desk tabs; only what is
@@ -351,6 +376,10 @@ class AgentMessagesController extends ChangeNotifier {
   /// daemons file it under (1c, R1).
   final List<String> Function(String deskTabId) logTabsOf;
   final String Function(String logTabId) deskTabOf;
+
+  /// The name the tab strip shows for a desk tab; null for one this window
+  /// has no tab for.
+  final String? Function(String deskTabId) tabNameOf;
 
   /// The account's desk tabs as the daemon proxies them from the backend
   /// (`GET /api/agent-messages`). Only whether it answers is used: each tab's
@@ -461,7 +490,17 @@ class AgentMessagesController extends ChangeNotifier {
     }
     final tabId = payload['tabId'];
     if (tabId is! String || tabId.isEmpty) return;
-    _countTraffic(deskTabOf(tabId));
+    // An entry between tabs is under each end's tabs here: each open log of
+    // them reads again. A log entry is under at most 64 tabs.
+    final tabIds = payload['tabIds'];
+    for (final tab in {
+      tabId,
+      if (tabIds is List)
+        for (final tab in tabIds.take(64))
+          if (tab is String && tab.isNotEmpty) tab,
+    }.map(deskTabOf).toSet()) {
+      _countTraffic(tab);
+    }
     final id = payload['messageId'];
     // Each status change says the message again; it marks its panes once.
     final fresh = id is String && _remember(id);
@@ -630,6 +669,22 @@ class AgentMessagesController extends ChangeNotifier {
   }
 
   String nameOfParty(AgentMessageParty party) => _name(party);
+
+  /// `from app`, `to web, ops`: the other end's tabs by the tab strip's names,
+  /// `another tab` for one this window cannot name. Null for an entry whose
+  /// ends share its tab.
+  String? otherTabsLabel(AgentMessage message) {
+    final other = message.otherTabs;
+    if (other == null) return null;
+    final names = {
+      for (final tabId in other.tabIds)
+        switch (tabNameOf(deskTabOf(tabId))?.trim()) {
+          final name? when name.isNotEmpty => name,
+          _ => 'another tab',
+        },
+    };
+    return '${other.to ? 'to' : 'from'} ${names.join(', ')}';
+  }
 
   /// The person looked at this pane: its mark has done its job.
   void seen(String machineId, String agentId) {

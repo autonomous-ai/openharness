@@ -296,6 +296,7 @@ class _AgentMessagesViewState extends State<AgentMessagesView> {
             message: message,
             focusNode: index == 0 ? _newest : null,
             nameOf: controller.nameOfParty,
+            otherTabs: controller.otherTabsLabel(message),
             onOpen: () => widget.onOpen(message.to.first),
           );
         },
@@ -499,11 +500,15 @@ class _MessageRow extends StatelessWidget {
     required this.message,
     required this.nameOf,
     required this.onOpen,
+    this.otherTabs,
     this.focusNode,
   });
 
   final AgentMessage message;
   final String Function(AgentMessageParty) nameOf;
+
+  /// `from app`: where a message between tabs came from or went to.
+  final String? otherTabs;
   final VoidCallback onOpen;
   final FocusNode? focusNode;
 
@@ -518,7 +523,8 @@ class _MessageRow extends StatelessWidget {
     final file = message.file;
     return Semantics(
       label:
-          '$time, $route, ${message.firstLine}, '
+          '$time, $route, ${otherTabs == null ? '' : '$otherTabs, '}'
+          '${message.firstLine}, '
           '${file == null ? '' : '${agentMessageFileText(file)}, '}'
           '${state.text}'
           '${state.reasons == null ? '' : ', ${state.reasons}'}',
@@ -578,11 +584,31 @@ class _MessageRow extends StatelessWidget {
                   Row(
                     children: [
                       Expanded(
-                        child: Text(
-                          route,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: DesktopChrome.control(medium: true),
+                        child: Row(
+                          children: [
+                            Flexible(
+                              child: Text(
+                                route,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: DesktopChrome.control(medium: true),
+                              ),
+                            ),
+                            if (otherTabs case final otherTabs?)
+                              // Several tabs can outgrow the line: cut, and
+                              // whole on hover.
+                              Flexible(
+                                child: Tooltip(
+                                  message: otherTabs,
+                                  child: Text(
+                                    ' · $otherTabs',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: DesktopChrome.metadata(),
+                                  ),
+                                ),
+                              ),
+                          ],
                         ),
                       ),
                       const SizedBox(width: 12),

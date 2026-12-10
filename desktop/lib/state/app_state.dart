@@ -149,6 +149,7 @@ import 'session_content_search.dart';
 import 'session_preview.dart';
 import 'session_tail.dart';
 import 'window_names.dart';
+import 'workspace_status.dart' show workspaceTabNames;
 import '../shared/theme/appearance_prefs_store.dart';
 import '../usage/models_menu_controller.dart';
 import '../usage/remote_usage.dart';
@@ -1817,6 +1818,8 @@ class AppNotifier extends ChangeNotifier {
     // the daemons file it under (R1).
     logTabsOf: (deskTabId) => sharedTabs.agentMessagesTabIds(deskTabId),
     deskTabOf: deskTabIdForMessages,
+    // A message between tabs names the other end's tab as the tab strip does.
+    tabNameOf: (deskTabId) => workspaceTabNames(this)[deskTabId],
   );
 
   /// Tabs shared with other accounts, as this computer's daemon holds them
