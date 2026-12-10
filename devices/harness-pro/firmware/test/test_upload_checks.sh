@@ -158,6 +158,14 @@ for board in pro max; do
         "$board" "{\"$key\":{\"version\":\"\\u0661.\\u0662.\\u0663\"}}"
     version_read "$board: a $key entry null is absent" 0 ">> next version: 0.1.0 (public manifest has: none)" \
         "$board" "{\"commander\":{\"version\":\"1.0.0\"},\"$key\":null}"
+    # Only the board's own key is read: another board's entry, however malformed, is that board's release to fix and
+    # never stops this one (the merge keeps it as it is), as the round dial's script reads only its own key.
+    other="harness-max"; [ "$board" = max ] && other="harness-pro"
+    version_read "$board: malformed $other and commander entries do not stop the $key read" 0 \
+        ">> next version: 0.1.8 (public manifest has: 0.1.7)" \
+        "$board" "{\"commander\":[],\"$other\":{\"version\":null},\"$key\":{\"version\":\"0.1.7\"}}"
+    version_read "$board: a malformed $other entry beside no $key is a first release" 0 \
+        ">> next version: 0.1.0 (public manifest has: none)" "$board" "{\"$other\":\"x\"}"
     version_read "$board: a manifest that is not JSON stops" 1 "abort: manifest is not valid JSON" "$board" 'not json'
 done
 
@@ -542,6 +550,29 @@ for board in pro max; do
     need "no manifest write" not writes "$META"
     need "no image write" not writes "$OBJ"
     verdict "$board: a $KEY entry that is not an object in the bucket's copy stops, naming it"
+
+    # 13o. Every absent form reads the same in both copies (#5109): a $KEY null in the public copy and no manifest in
+    # the bucket (GEN=0, read as {}) is a first release at 0.1.0, created at generation 0, never "someone published
+    # meanwhile". A malformed entry of another key in the public copy does not stop it.
+    fresh; board_row "$board"; NEXT=0.1.0; OBJ="harness/esp32-$board/bin/0.1.0.bin"
+    echo "{\"$KEY\":null,\"commander\":[]}" > "$W/public-null.json"; echo '{}' > "$W/empty.json"
+    FAKE_PUBLIC_MANIFEST="$W/public-null.json" pub --board "$board"
+    need "exit 0" [ "$rc" -eq 0 ]
+    need "a first release" has ">> next version: 0.1.0 (public manifest has: none)"
+    need "published" has ">> published $KEY 0.1.0"
+    need "manifest created at generation 0" eval 'writes "$META" | grep -qF -- "--if-generation-match=0"'
+    need "only $KEY in the new manifest" manifest_is "$BUILT" "$W/empty.json"
+    need "no traceback" not has "Traceback"
+    verdict "$board: $KEY null publicly and no manifest in the bucket is a first release"
+    # The other way round: no $KEY publicly, null in the bucket's copy.
+    fresh; board_row "$board"; NEXT=0.1.0; OBJ="harness/esp32-$board/bin/0.1.0.bin"
+    echo '{"commander":{"version":"0.1.15"}}' > "$W/public-none.json"; echo "{\"$KEY\":null}" > "$W/bucket-null.json"
+    seed "$META" "$W/bucket-null.json"
+    FAKE_PUBLIC_MANIFEST="$W/public-none.json" pub --board "$board"
+    need "exit 0" [ "$rc" -eq 0 ]
+    need "published" has ">> published $KEY 0.1.0"
+    need "only $KEY set" manifest_is "$BUILT" "$W/bucket-null.json"
+    verdict "$board: no $KEY publicly and $KEY null in the bucket's copy is a first release"
 done
 
 exit $fail
