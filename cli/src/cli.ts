@@ -223,7 +223,8 @@ Machine:
                                in a harness of your account that leads none; \`harness keys --help\` lists them
   harness whoami               who you are to Harness: which agent, which machine, whether you may start harnesses
   harness ps [--all]           the harnesses here: state, who started each, what each is about
-  harness show <name>          a harness's state and last turn: what it was asked and what it answered
+  harness show <name>          a harness's state and last turn: what it was asked and what it answered;
+                               a Name-xxxx reaches any harness of your account (Agent Messages)
   harness wait <name>[,<name>] wait until they stop working (--any, --timeout 30m); exit 3 = needs the person
   harness watch <name>         follow a harness: a line (--json: an object) each time it changes, until it stops
   harness close <name> [--now] save a harness's screen and stop it; an agent closes only what it started
