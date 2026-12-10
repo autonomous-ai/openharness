@@ -123,7 +123,8 @@ void pod_nav_init(pod_nav_t *);
 // as in Pets; nothing under it moves. BACK pops it to its list and NEEDS_HOME to the root, with VOICE_ABORT from TALK. Its agent is
 // kept by id (a Recents agent may be outside the ring): pod_nav_sync never pops TALK, and an AGENT or RECAP frame whose agent the
 // model does not hold goes back to the list; a send to such an agent, with no turn to wait for, stays sending until the voice's
-// result or error ends it (pod_nav_talk_over) or POD_SENT_WAIT_MS passes. Under the Reply's sent check (card.sent_check) BACK and
+// result or error ends it (pod_nav_talk_over) or POD_SENT_WAIT_MS passes; one that leaves after its result marked it goes back at
+// once. Under the Reply's sent check (card.sent_check) BACK and
 // NEEDS_HOME end it at the root and nothing else moves (D18). pod_nav_sync pops an agents list whose tab or app went to TALK_LIST, Talk's frame kept over it;
 // pod_nav_follow and pod_nav_open_app do nothing.
 void pod_nav_init_needs(pod_nav_t *, pod_model_t *);

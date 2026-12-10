@@ -584,11 +584,13 @@ void pod_nav_unsend(pod_nav_t *n) {
 // marked the send (sent_seen) and the daemon has spoken since. With none in POD_SENT_WAIT_MS it goes back anyway.
 // An agent the model does not hold has no turn to wait for: Pets releases it at once (its sync pops such a TALK), while the Inbox
 // mode's Recents agent holds the sending screen until the voice's result or error ends it (pod_nav_talk_over), or POD_SENT_WAIT_MS.
+// One the model held when that result marked it (sent_seen) and that has left since has had its result: released at once.
 static void release_send(pod_nav_t *n, const pod_model_t *m, pod_frame_t *f) {
     const pod_agent_t *a = pod_model_find(m, n->sent_agent);
     if (a && a->sent) n->sent_seen = true;
     bool turn = a && a->state == POD_WORKING && !a->sent && (n->sent_seen || (int32_t)(a->since_ms - n->send_started_ms) >= 0);
-    if (turn || (!a && !needs_mode(m)) || (int32_t)(m->clock_ms - n->send_started_ms) >= (int32_t)POD_SENT_WAIT_MS) {
+    if (turn || (!a && (!needs_mode(m) || n->sent_seen)) ||
+        (int32_t)(m->clock_ms - n->send_started_ms) >= (int32_t)POD_SENT_WAIT_MS) {
         n->sending = false;
         f->view = turn ? POD_V_AGENT : n->talk_prev == POD_V_RECAP ? POD_V_RECAP : POD_V_AGENT;
     }
