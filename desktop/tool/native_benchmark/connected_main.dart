@@ -6,8 +6,9 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:ui' show FrameTiming;
+import 'dart:ui' show FramePhase, FrameTiming;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -29,8 +30,309 @@ import 'package:harness/state/pane_layout_store.dart';
 import 'package:harness/terminal/terminal_session.dart';
 import 'package:harness/update/desktop_updater.dart';
 import 'package:harness/ws/local_cli_discovery.dart';
+import 'package:xterm/xterm.dart';
+
+import 'core_driver.dart';
+import 'flutter_driver.dart';
 
 const _host = MethodChannel('harness/connected_resource_fixture');
+
+// Every list an interaction operation takes or returns holds at most this many.
+const _maxEntries = 4096;
+
+int _wallMicros() => DateTime.now().microsecondsSinceEpoch;
+
+/// A frame as the runner reads it. The first three columns are the resource
+/// scenario's; the frame number and raster wall time join a frame to the pane
+/// changes and keys the interaction scenario recorded before it.
+List<int> frameRecord(FrameTiming timing) => [
+  timing.buildDuration.inMicroseconds,
+  timing.rasterDuration.inMicroseconds,
+  timing.totalSpan.inMicroseconds,
+  timing.frameNumber,
+  timing.timestampInMicroseconds(FramePhase.rasterFinishWallTime),
+];
+
+/// The host's scroll steps (ConnectedInput.swift) as Flutter's macOS embedder
+/// hands them to the framework, for the screen-free drive. A fling's began step
+/// only starts the pan-zoom gesture and each changed step adds its delta to the
+/// pan. The embedder drops momentum steps (the framework flings on its own), so
+/// they remain only as the window's end. A wheel notch of 3 lines is 3 x 40
+/// points, inverted, as the embedder scales a line. Each event carries its step
+/// time, which the framework's fling velocity reads.
+({List<(int, PointerEvent)> steps, int endMs}) flutterScrollSteps({
+  required bool trackpad,
+  required bool up,
+  required Offset at,
+  int viewId = 0,
+}) {
+  // Apart from the ids the embedder gives real pointers.
+  const pointer = 1 << 30;
+  final sign = up ? 1.0 : -1.0;
+  Duration time(int ms) => Duration(milliseconds: ms);
+  if (!trackpad) {
+    final steps = [
+      for (var notch = 0; notch < 40; notch++)
+        (
+          notch * 50,
+          PointerScrollEvent(
+            viewId: viewId,
+            timeStamp: time(notch * 50),
+            kind: PointerDeviceKind.mouse,
+            device: pointer,
+            position: at,
+            scrollDelta: Offset(0, -3 * 40 * sign),
+          ),
+        ),
+    ];
+    return (steps: steps, endMs: steps.last.$1);
+  }
+  final steps = <(int, PointerEvent)>[
+    (
+      0,
+      PointerPanZoomStartEvent(
+        viewId: viewId,
+        timeStamp: time(0),
+        device: pointer,
+        pointer: pointer,
+        position: at,
+      ),
+    ),
+  ];
+  for (var frame = 1; frame < 30; frame++) {
+    final ms = (frame * 1000 / 120).round();
+    steps.add((
+      ms,
+      PointerPanZoomUpdateEvent(
+        viewId: viewId,
+        timeStamp: time(ms),
+        device: pointer,
+        pointer: pointer,
+        position: at,
+        pan: Offset(0, 20 * frame * sign),
+        panDelta: Offset(0, 20 * sign),
+      ),
+    ));
+  }
+  steps.add((
+    250,
+    PointerPanZoomEndEvent(
+      viewId: viewId,
+      timeStamp: time(250),
+      device: pointer,
+      pointer: pointer,
+      position: at,
+    ),
+  ));
+  return (steps: steps, endMs: 2000);
+}
+
+/// Waits until [micros] after [clock] started. Drives pace every step from
+/// their start, so a late step never delays the rest.
+Future<void> _at(Stopwatch clock, int micros) async {
+  final wait = micros - clock.elapsedMicroseconds;
+  if (wait > 0) await Future<void>.delayed(Duration(microseconds: wait));
+}
+
+/// What the interaction scenario watches: when each pane's terminal changed,
+/// with the number of the frame begun before it, and when the framework handled
+/// each typed key. Lists keep their first [_maxEntries]; later entries are
+/// counted as dropped, so the runner sees a loss instead of a gap.
+class _Watch {
+  _Watch(List<TerminalSession> sessions) {
+    for (final (index, session) in sessions.indexed) {
+      final changes = _changes[index] = [];
+      var terminal = session.terminal;
+      void changed() => _record(changes, [
+        _wallMicros(),
+        WidgetsBinding.instance.platformDispatcher.frameData.frameNumber,
+      ]);
+      // A keyframe replaces the session's terminal with a complete screen.
+      void replaced() {
+        if (identical(terminal, session.terminal)) return;
+        terminal.removeListener(changed);
+        terminal = session.terminal..addListener(changed);
+        changed();
+      }
+
+      terminal.addListener(changed);
+      session.addListener(replaced);
+      _unhook.add(() {
+        terminal.removeListener(changed);
+        session.removeListener(replaced);
+      });
+    }
+    HardwareKeyboard.instance.addHandler(_key);
+    _unhook.add(() => HardwareKeyboard.instance.removeHandler(_key));
+  }
+
+  final _changes = <int, List<List<int>>>{};
+  final _keys = <int>[];
+  final _unhook = <VoidCallback>[];
+  var _dropped = 0;
+
+  void _record<T>(List<T> list, T entry) {
+    if (list.length < _maxEntries) {
+      list.add(entry);
+    } else {
+      _dropped++;
+    }
+  }
+
+  bool _key(KeyEvent event) {
+    if (event is KeyDownEvent && event.character != null) {
+      _record(_keys, _wallMicros());
+    }
+    return false;
+  }
+
+  Map<String, Object> take() {
+    final taken = <String, Object>{
+      'keysHandledWallUs': List.of(_keys),
+      'paneChanges': {
+        for (final MapEntry(:key, :value) in _changes.entries)
+          '$key': List.of(value),
+      },
+      'dropped': _dropped,
+    };
+    _keys.clear();
+    for (final changes in _changes.values) {
+      changes.clear();
+    }
+    _dropped = 0;
+    return taken;
+  }
+
+  void stop() {
+    for (final unhook in _unhook) {
+      unhook();
+    }
+  }
+}
+
+TerminalSession _visibleSession(AppNotifier app, String agentId) => app.panes
+    .map((pane) => pane.session)
+    .whereType<TerminalSession>()
+    .firstWhere(
+      (session) => session.agentId == agentId,
+      orElse: () => throw StateError('No visible pane for that agent'),
+    );
+
+Element _terminalElement(TerminalSession session) {
+  final element = benchmarkFind(
+    (widget) =>
+        widget is TerminalView && identical(widget.terminal, session.terminal),
+  );
+  if (element == null) throw StateError('The pane has no terminal view');
+  return element;
+}
+
+/// The pane's terminal view in logical window points from the top-left.
+Rect _paneRect(TerminalSession session) {
+  final box = _terminalElement(session).renderObject;
+  if (box is! RenderBox || !box.hasSize) {
+    throw StateError('The pane has no laid-out terminal view');
+  }
+  return box.localToGlobal(Offset.zero) & box.size;
+}
+
+/// Focuses the pane and waits, a frame at a time, for its terminal to take
+/// keyboard focus: both drives type into whatever has it.
+Future<void> _focus(AppNotifier app, TerminalSession session) async {
+  final pane = app.panes.firstWhere((pane) => identical(pane.session, session));
+  app.focusPane(pane.id);
+  for (var frame = 0; frame < 30; frame++) {
+    final view = _terminalElement(session).widget as TerminalView;
+    if (view.focusNode?.hasFocus == true) return;
+    await benchmarkFrame();
+  }
+  throw StateError('The pane did not take keyboard focus');
+}
+
+/// Types [command]'s text into its pane at its rate in keys per second, each
+/// key at its own deadline from the start. Returns each key's post (native:
+/// the host queued it; flutter: the text-input update) in wall microseconds.
+Future<List<int>> _type(AppNotifier app, Map<String, dynamic> command) async {
+  final drive = command['drive'];
+  final text = command['text'] as String;
+  final rate = command['rate'] as num;
+  if (drive != 'native' && drive != 'flutter') {
+    throw StateError('Unknown drive');
+  }
+  if (text.isEmpty || text.length > _maxEntries || rate <= 0 || rate > 1000) {
+    throw StateError('Type takes 1-$_maxEntries keys at 1-1000 a second');
+  }
+  final session = _visibleSession(app, command['agentId'] as String);
+  await _focus(app, session);
+  final posted = <int>[];
+  final clock = Stopwatch()..start();
+  for (var index = 0; index < text.length; index++) {
+    await _at(clock, index * 1000000 ~/ rate);
+    final key = text[index];
+    if (drive == 'native') {
+      final reply = await _host.invokeMapMethod<String, dynamic>('key', {
+        'character': key,
+      });
+      posted.add(reply!['queuedWallMicros'] as int);
+    } else {
+      posted.add(_wallMicros());
+      benchmarkInsert(key);
+    }
+  }
+  return posted;
+}
+
+/// One fling or wheel run over the pane's centre. Returns the window the steps
+/// spanned and whether the pane's scroll offset moved, so a run whose events
+/// never reached the terminal fails by name.
+Future<Map<String, Object>> _scroll(
+  AppNotifier app,
+  Map<String, dynamic> command,
+) async {
+  final drive = command['drive'];
+  final kind = command['kind'];
+  final up = command['up'] as bool;
+  if (drive != 'native' && drive != 'flutter') {
+    throw StateError('Unknown drive');
+  }
+  if (kind != 'trackpad' && kind != 'wheel') {
+    throw StateError('Unknown scroll kind');
+  }
+  final session = _visibleSession(app, command['agentId'] as String);
+  final element = _terminalElement(session);
+  final controller = (element.widget as TerminalView).scrollController;
+  if (controller == null || !controller.hasClients) {
+    throw StateError('The pane has no scroll position');
+  }
+  final before = controller.offset;
+  final centre = _paneRect(session).center;
+  final List<int> window;
+  if (drive == 'native') {
+    final reply = await _host.invokeMapMethod<String, dynamic>('scroll', {
+      'kind': kind,
+      'up': up,
+      'x': centre.dx,
+      'y': centre.dy,
+    });
+    window = (reply!['postedWallMicros'] as List).cast<int>();
+  } else {
+    final run = flutterScrollSteps(
+      trackpad: kind == 'trackpad',
+      up: up,
+      at: centre,
+      viewId: View.of(element).viewId,
+    );
+    final clock = Stopwatch()..start();
+    final start = _wallMicros();
+    for (final (atMs, event) in run.steps) {
+      await _at(clock, atMs * 1000);
+      GestureBinding.instance.handlePointerEvent(event);
+    }
+    await _at(clock, run.endMs * 1000);
+    window = [start, _wallMicros()];
+  }
+  return {'windowWallUs': window, 'offsetMoved': controller.offset != before};
+}
 
 // Observe the framework's visibility decision independently of AppKit. A native
 // hidden window alone does not prove that Flutter has stopped drawing frames.
@@ -50,11 +352,7 @@ class _ResourceBinding extends HarnessWidgetsBinding {
 
   void _recordTimings(List<FrameTiming> timings) {
     for (final timing in timings) {
-      _frames.add([
-        timing.buildDuration.inMicroseconds,
-        timing.rasterDuration.inMicroseconds,
-        timing.totalSpan.inMicroseconds,
-      ]);
+      _frames.add(frameRecord(timing));
     }
     final excess = _frames.length - _maxFrames;
     if (excess > 0) _frames.removeRange(0, excess);
@@ -275,6 +573,7 @@ Future<void> main() async {
             'No cloud accounts, model inference, installer or update acquisition.',
       }),
     );
+    _Watch? watch;
     server.listen((socket) {
       socket
           .cast<List<int>>()
@@ -284,6 +583,7 @@ Future<void> main() async {
             try {
               final command = jsonDecode(line) as Map<String, dynamic>;
               final operation = command['operation'];
+              final reply = <String, Object?>{};
               if (operation == 'hide' || operation == 'show') {
                 await _host.invokeMethod<void>(operation as String);
               } else if (operation == 'input') {
@@ -293,11 +593,40 @@ Future<void> main() async {
                     .whereType<TerminalSession>()
                     .singleWhere((item) => item.agentId == agent);
                 session.terminal.textInput(command['text'] as String);
+              } else if (operation == 'geometry') {
+                final rect = _paneRect(
+                  _visibleSession(app, command['agentId'] as String),
+                );
+                reply.addAll({
+                  'left': rect.left,
+                  'top': rect.top,
+                  'width': rect.width,
+                  'height': rect.height,
+                });
+              } else if (operation == 'watch') {
+                final ids = (command['agentIds'] as List).cast<String>();
+                if (ids.isEmpty || ids.length > 48) {
+                  throw StateError('Watch takes 1-48 panes');
+                }
+                final sessions = [
+                  for (final id in ids) _visibleSession(app, id),
+                ];
+                watch?.stop();
+                watch = _Watch(sessions);
+              } else if (operation == 'take') {
+                final watching = watch;
+                if (watching == null) throw StateError('Nothing is watched');
+                reply.addAll(watching.take());
+              } else if (operation == 'type') {
+                reply['postedWallUs'] = await _type(app, command);
+              } else if (operation == 'scroll') {
+                reply.addAll(await _scroll(app, command));
               } else if (operation != 'status' && operation != 'finish') {
                 throw StateError('Unknown fixture operation');
               }
               socket.writeln(
                 jsonEncode({
+                  ...reply,
                   'success': true,
                   'pid': pid,
                   'native': await _host.invokeMapMethod<String, dynamic>(

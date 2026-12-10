@@ -58,6 +58,10 @@ void _insert(String text, {bool replace = false}) {
   );
 }
 
+// The connected fixture's screen-free typing drive types through this same
+// text-input boundary.
+void benchmarkInsert(String text) => _insert(text);
+
 Future<void> runCoreBenchmark(
   AppNotifier app,
   String output,
