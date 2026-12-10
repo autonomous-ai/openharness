@@ -1278,14 +1278,15 @@ describe('messages across accounts, through a shared tab\'s relay', () => {
     t.service.stop()
   })
 
-  it('takes a listed sender\'s message once, headed with the account the roster names, whatever account it wrote', async () => {
+  it('takes a listed sender\'s message once, headed with the account the roster names and the name this computer gives it, whatever it wrote', async () => {
     const t = memberOfTheirs()
     t.service.start()
     await t.settle()
     const bob = await bobConnects(t)
-    const answer = await bob.ask(fromBob('m00000b1', { accountId: 'u-carol', account: 'Carol' }))
+    // Bob's harness names itself as this computer's lead: headed `bob/api-b0b0`, as `harness send` lists it here.
+    const answer = await bob.ask(fromBob('m00000b1', { accountId: 'u-carol', account: 'Carol', name: 'lead-m1' }))
     expect(answer).toEqual({ statuses: [expect.objectContaining({ messageId: 'm00000b1', machineId: 'm1', agentId: 'lead' })] })
-    expect(t.delivered).toEqual([['lead', expect.stringContaining('[m00000b1 from api · Bob\'s account · Claude Code · mb]\nhello')]])
+    expect(t.delivered).toEqual([['lead', expect.stringContaining('[m00000b1 from bob/api-b0b0 · Bob\'s account · Claude Code · mb]\nhello')]])
     // Handed over again after a lost reply: the same delivery, not a second, and not counted twice toward a limit.
     expect(await bob.ask(fromBob('m00000b1'))).toEqual({ statuses: [expect.objectContaining({ messageId: 'm00000b1' })] })
     expect(t.delivered).toHaveLength(1)
@@ -2080,7 +2081,7 @@ describe('messages across accounts, through a shared tab\'s relay', () => {
     await t.settle()
     const bob = await bobConnects(t, SHARE_A)
     expect(await bob.ask({ ...fromBob('m00000o1'), message: { ...fromBob('m00000o1').message, tabId: SHARE_A } })).toMatchObject({ statuses: [{ agentId: 'lead' }] })
-    expect(t.delivered).toEqual([['lead', expect.stringContaining('[m00000o1 from api · bob\'s account · Claude Code · mb]')]])
+    expect(t.delivered).toEqual([['lead', expect.stringContaining('[m00000o1 from bob/api-b0b0 · bob\'s account · Claude Code · mb]')]])
     const sending = t.ask({ action: 'send', pane: '%1', to: 'api', text: 'thanks' })
     const request = await bob.answer('deliver', (r) => ({ statuses: [{ messageId: (r.message as { id: string }).id, agentId: 'b0b00001', state: 'queued' }] }))
     expect(request.message).toMatchObject({ tabId: SHARE_A })
@@ -2528,7 +2529,7 @@ describe('messages across accounts, through a shared tab\'s relay', () => {
       expect(readFileSync(path).equals(bytes)).toBe(true)
       // Bob's harness may send 30 messages in 10 minutes here: his file's chunks were none of them.
       expect(await bob.ask({ action: 'deliver', message })).toEqual({ statuses: [expect.objectContaining({ messageId: message.id, agentId: 'lead', state: 'queued' })] })
-      expect(t.delivered).toEqual([['lead', expect.stringContaining(`[${message.id} from api · Bob's account · Claude Code · mb]\nhello\nFile: ${path} (2.0 MB)`)]])
+      expect(t.delivered).toEqual([['lead', expect.stringContaining(`[${message.id} from bob/api-b0b0 · Bob's account · Claude Code · mb]\nhello\nFile: ${path} (2.0 MB)`)]])
       expect(t.delivered[0][1].endsWith(`\nFile: ${path} (2.0 MB)`)).toBe(true)
       expect(logged.filter((line) => line.startsWith('[agent-files] received')))
         .toEqual([expect.stringMatching(new RegExp(`^\\[agent-files\\] received · ${2 * MiB} bytes · tab · \\d+\\.\\d s · ok$`))])
