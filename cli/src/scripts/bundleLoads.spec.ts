@@ -116,6 +116,15 @@ describe('checkBuild', () => {
     expect(() => checkBuild(result)).toThrow(/entry\.mjs:3: /)
   })
 
+  it.each(['../up.mjs', './../up.mjs', './..\\up.mjs'])("fails an external relative path out of the output's folder: %s", async (path) => {
+    // Made external as written, by a plugin, as the release makes its shared built-in assets file. Node reads a
+    // backslash in an import's path as a slash.
+    const { result } = await bundle({ 'entry.mjs': `import ${JSON.stringify(path)}\n` }, {
+      plugins: [{ name: 'up', setup: (build) => build.onResolve({ filter: /up\.mjs$/ }, () => ({ path, external: true })) }],
+    })
+    expect(byNameLoads(result.metafile!)).toEqual([{ output: expect.stringMatching(/out\/entry\.mjs$/), module: path }])
+  })
+
   it('fails an import by an absolute path: none is allowed yet', async () => {
     const { result } = await bundle({ 'entry.mjs': "import '/opt/harness/addon.mjs'\n" }, { external: ['/opt/harness/addon.mjs'] })
     expect(() => checkBuild(result)).toThrow(/: \/opt\/harness\/addon\.mjs/)
