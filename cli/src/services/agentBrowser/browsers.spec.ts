@@ -895,6 +895,32 @@ describe('Browsers, measured for each start', () => {
     return settled
   }
 
+  // Decision 10: only the person's Start or Retry builds again an image whose build failed (image.ts). Setup runs at
+  // their Install or Retry, so the starts it queues are theirs.
+  it("the image is asked for as the person's by their Start, their Retry and setup's starts alone", async () => {
+    const r = rig()
+    await r.browsers.start('a1')
+    expect(r.image).toHaveBeenLastCalledWith(false)
+    await r.browsers.start('a1', { byPerson: true })
+    expect(r.image).toHaveBeenLastCalledWith(true)
+    await r.browsers.retry('a1')
+    expect(r.image).toHaveBeenLastCalledWith(true)
+    // The agent's retry.
+    await r.browsers.start('a1', { fresh: true })
+    expect(r.image).toHaveBeenLastCalledWith(false)
+    r.crash('a1', 137)
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(shown(r, 'a1')).toBe('ready')
+    expect(r.image).toHaveBeenLastCalledWith(false)
+    r.availability.value = { state: 'needs_setup', cause: 'no_podman' }
+    await r.browsers.start('a2')
+    r.availability.value = { state: 'ready' }
+    await r.browsers.setUp()
+    expect(shown(r, 'a2')).toBe('ready')
+    expect(r.image).toHaveBeenLastCalledWith(true)
+    expect(r.image).toHaveBeenCalledTimes(6)
+  })
+
   it('a start measures unless the cached answer was ready; a fresh start always measures', async () => {
     const r = rig()
     await r.browsers.start('a1')

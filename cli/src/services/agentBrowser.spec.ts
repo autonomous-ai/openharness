@@ -2285,6 +2285,50 @@ describe('the agent\'s command and Podman\'s measure', () => {
     expect(await s.run()).toEqual({ error: 'NOT_READY', state: 'starting' })
   })
 
+  // Decision 10, as above, for the image's background build: it failed, the browser ran ready on the older image, and
+  // each of the agent's stops and commands after it built the same image again, minutes of CPU each (review, #5080).
+  it('a background build that failed is not built again by the agent\'s stops and commands: its person\'s Start builds it once', async () => {
+    const OLDER = 'harness-browser:0123456789ab-2026w45'
+    fake.reply('images --format json --filter reference=localhost/harness-browser', { stdout: JSON.stringify([{ Names: [`localhost/${OLDER}`], Created: 1, Containers: 0 }]) })
+    fake.reply('build', { code: 1, stdout: 'E: Unable to locate package chromium' })
+    const s = alone({ platform: 'linux' })
+    // Each build this service ran, settled once it ended: a spec before this one may still log its own.
+    const builds: Array<Promise<unknown>> = []
+    const run = s.podman.run
+    vi.spyOn(s.podman, 'run').mockImplementation((args, opts) => {
+      const call = run(args, opts)
+      if (args[0] === 'build') builds.push(call.catch(() => {}))
+      return call
+    })
+    const built = async (count: number) => {
+      await until(() => builds.length === count)
+      await Promise.all(builds)
+      await settled()
+    }
+    const stop = () => s.requests.agent_browser_run!({ pane: '%7', ancestors: ANCESTORS, command: 'stop', args: {} }, LOCAL)
+    const STARTING = { error: 'NOT_READY', state: 'starting' }
+    expect(await s.run()).toEqual(STARTING)
+    await ready(s.port, 'a1')
+    await built(1)
+    for (let n = 0; n < 2; n++) {
+      expect(await stop()).toEqual({ ok: true })
+      expect(await s.run()).toEqual(STARTING)
+      await ready(s.port, 'a1')
+    }
+    await settled()
+    expect(builds).toHaveLength(1)
+    // Its person's Start, once the agent's stop turned it off, builds it again: once.
+    expect(await stop()).toEqual({ ok: true })
+    expect(await s.requests.agent_browser_start!({ agentId: 'a1' }, LOCAL)).toEqual({ ok: true })
+    await ready(s.port, 'a1')
+    await built(2)
+    expect(await stop()).toEqual({ ok: true })
+    expect(await s.run()).toEqual(STARTING)
+    await ready(s.port, 'a1')
+    await settled()
+    expect(builds).toHaveLength(2)
+  })
+
   // Setup's Retry installs Podman, or makes a machine: that is the person's Install, on their computer (Review Focus 1).
   it.each(['podman_manual', 'podman_install_failed'] as const)('an agent\'s retry of %s runs no setup: it installs nothing and makes no machine', async (state) => {
     const s = alone()

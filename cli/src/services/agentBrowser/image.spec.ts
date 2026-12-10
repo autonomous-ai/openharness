@@ -157,17 +157,79 @@ describe('ensureImage', () => {
     ])
   })
 
-  it('a failed background build is logged and the next call still returns the older image', async () => {
+  it('a failed background build is logged by its kind, with no tag, and prunes nothing', async () => {
     fake.reply(LIST, { stdout: images({ name: OLDER, created: 2 }) })
     fake.reply('build', { code: 1, stderr: 'no network' })
     const log = vi.fn(changed)
     await expect(ensureImage(podman, NOW, log, clock())).resolves.toBe(OLDER)
     await until(() => log.mock.calls.length === 2)
+    await settled()
     expect(logged(log)).toEqual(['agent browser: image build started', 'agent browser: image build failed after 42 s · PodmanError IMAGE_FAILED'])
-    await expect(ensureImage(podman, NOW, log, clock())).resolves.toBe(OLDER)
-    await until(() => log.mock.calls.length === 4)
     expect(removals()).toEqual([])
-    expect(logged(log).filter(line => line.includes('harness-browser:'))).toEqual([])
+  })
+
+  // Decision 10: a build runs at most once per the person's Start or Retry. Built again at every start, a tag that does
+  // not build took minutes of CPU at each of an agent's stops and commands, and at each restart, while its browser ran
+  // on the older image all along (review, #5080).
+  it('a tag whose build failed is not built again by a start that is not the person\'s: it runs the older image, and says why', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(0)
+      fake.reply(LIST, { stdout: images({ name: OLDER, created: 2 }) })
+      fake.reply('build', { code: 1, stderr: 'no network' })
+      const log = vi.fn(changed)
+      await expect(ensureImage(podman, NOW, log)).resolves.toBe(OLDER)
+      await until(() => log.mock.calls.length === 2)
+      vi.setSystemTime(90_000)
+      await expect(ensureImage(podman, NOW, log)).resolves.toBe(OLDER)
+      await until(() => log.mock.calls.length === 3)
+      expect(logged(log)[2]).toBe('agent browser: image build skipped · it failed 90 s ago; the person\'s Start or Retry builds it')
+      await settled()
+      expect(builds()).toHaveLength(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('with no older image, a start that is not the person\'s fails image_failed at once on a tag whose build failed', async () => {
+    fake.reply(LIST, { stdout: '[]' })
+    fake.reply('build', { code: 1, stderr: 'broken' })
+    await expect(ensureImage(podman, NOW, () => {})).rejects.toMatchObject({ state: 'image_failed' })
+    await expect(ensureImage(podman, NOW, () => {})).rejects.toMatchObject({ state: 'image_failed' })
+    expect(builds()).toHaveLength(1)
+  })
+
+  it('the person\'s Start or Retry builds a tag whose build failed again, once', async () => {
+    fake.reply(LIST, { stdout: '[]' })
+    fake.reply('build', { code: 1, stderr: 'broken' })
+    await expect(ensureImage(podman, NOW, () => {})).rejects.toMatchObject({ state: 'image_failed' })
+    await expect(ensureImage(podman, NOW, () => {}, true)).rejects.toMatchObject({ state: 'image_failed' })
+    expect(builds()).toHaveLength(2)
+    await expect(ensureImage(podman, NOW, () => {})).rejects.toMatchObject({ state: 'image_failed' })
+    expect(builds()).toHaveLength(2)
+  })
+
+  it('a start that is not the person\'s joins the person\'s build of a tag whose build failed', async () => {
+    fake.reply(LIST, { stdout: '[]' })
+    fake.reply('build', { code: 1, stderr: 'broken' })
+    const log = vi.fn(changed)
+    await expect(ensureImage(podman, NOW, log)).rejects.toMatchObject({ state: 'image_failed' })
+    fake.reply('build', { hangMs: 200 })
+    const person = ensureImage(podman, NOW, log, true)
+    await until(() => logged(log).filter(line => line === 'agent browser: image build started').length === 2)
+    await expect(Promise.all([person, ensureImage(podman, NOW, log)])).resolves.toEqual([TAG, TAG])
+    expect(builds()).toHaveLength(2)
+  })
+
+  it('a tag built since its build failed is built by any start once its image is gone', async () => {
+    fake.reply(LIST, { stdout: '[]' })
+    fake.reply('build', { code: 1, stderr: 'broken' })
+    await expect(ensureImage(podman, NOW, () => {})).rejects.toMatchObject({ state: 'image_failed' })
+    fake.reply('build', {})
+    await expect(ensureImage(podman, NOW, () => {}, true)).resolves.toBe(TAG)
+    // The listing still has no image: removed since, as `podman system reset` does.
+    await expect(ensureImage(podman, NOW, () => {})).resolves.toBe(TAG)
+    expect(builds()).toHaveLength(3)
   })
 
   it('with no image at all, a failed build throws image_failed with the last 50 lines', async () => {
