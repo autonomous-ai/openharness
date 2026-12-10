@@ -61,7 +61,7 @@ import { ByteBudget, FILE_FRAME_WINDOW_MS, FILE_FRAMES, FILE_IN_FLIGHT, FILE_REA
 import { ambiguousText, matchNamed, nameAll, type NameEntry, plainName, UNKNOWN_NAME } from './accountNames.js'
 import { createKeyPress, type KeyDoor, localDoor } from './keyPress.js'
 import { createKeySend } from './keySend.js'
-import { checkKeys, KeyRate, keysLogLine, keysMessage, keysRefusal, parseKeyPress, type KeyPressRequest, type KeyPressResult, type KeysCode, type KeysEntry } from './keys.js'
+import { checkKeys, KeyRate, keysLogLine, keysMessage, keysRefusal, parseKeyPress, type KeyPressResult, type KeysCode, type KeysEntry } from './keys.js'
 import { TOLD_TAB, tellRefusal, toldText } from './tell.js'
 import { PERSON_AGENT_ID, REPLIED_TAB, replyRefusal } from './replyLocal.js'
 import { HACHI_ID } from '../dsh/builtinIds.js'
