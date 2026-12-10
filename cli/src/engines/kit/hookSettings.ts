@@ -167,22 +167,26 @@ function isFile(path: string): boolean {
   try { return statSync(path).isFile() } catch { return false }
 }
 
+/** The files [platform]'s installer writes that a rule may name: no `{cli}` on Windows, where install.ps1 keeps the
+ *  bundle in `cli\<version>\cli.js`. */
+const installerFiles = (platform: NodeJS.Platform): readonly RuleFile[] => platform === 'win32' ? ['launcher', 'node'] : RULE_FILES
+
 /**
  * The files Harness's allow rules may name on [platform], each only where that platform's installer writes it and it
  * is a file now: an allow rule names only a file the install wrote. `{node}` is only the managed Node current-node
- * names (lib/nodeRuntime.ts installedNodePath), never the Node this process runs on. `{cli}` is none on Windows, where
- * install.ps1 keeps the bundle in `cli\<version>\cli.js`.
+ * names (lib/nodeRuntime.ts installedNodePath), never the Node this process runs on.
  */
 export function installedFiles(platform: NodeJS.Platform): RuleFiles {
   const launcher = launcherPath(platform), node = installedNodePath(), cli = join(env.ADAPTER_CLI_DIR, 'cli.js')
-  return { ...(isFile(launcher) ? { launcher } : {}), ...(node ? { node } : {}), ...(platform !== 'win32' && isFile(cli) ? { cli } : {}) }
+  return { ...(isFile(launcher) ? { launcher } : {}), ...(node ? { node } : {}), ...(installerFiles(platform).includes('cli') && isFile(cli) ? { cli } : {}) }
 }
 
 /** installedFiles for [rules] written to [engine]'s [fileName]: a rule naming a file the install did not write is left
- *  out, and the log says which by its placeholder, as a path names the person's home. */
+ *  out, and the log says which by its placeholder, as a path names the person's home; a file the platform's installer
+ *  never writes, by design, it does not. */
 function ruleFiles(engine: HookEngine, rules: readonly string[], fileName: string, platform: NodeJS.Platform): RuleFiles {
   const files = installedFiles(platform)
-  const missing = RULE_FILES.filter((name) => !files[name] && rules.some((rule) => rule.includes(`{${name}}`)))
+  const missing = installerFiles(platform).filter((name) => !files[name] && rules.some((rule) => rule.includes(`{${name}}`)))
   if (missing.length) {
     console.warn(`[hooks] left out Harness's ${missing.map((name) => `{${name}}`).join(', ')} allow rules in ${engineName(engine)}'s ${fileName}: not a file the install wrote`)
   }
