@@ -141,6 +141,9 @@ export interface DirectoryDeps {
    *  `guest`, the account's others' as their answers to `who` say. Asked at each use, as one may start after the tabs
    *  were read. */
   guests?(): ReadonlySet<string>
+  /** Whether the account's part can be told: the account signed in here and the tabs of other accounts it is in are
+   *  known (service.ts `accountKnown`); while they are not, none is. Told when not said. */
+  known?(): boolean
   now?(): number
 }
 
@@ -254,11 +257,12 @@ export class MessageDirectory {
     return machineId !== '' && (machineId === this.deps.self?.() || !!this.value?.machines.has(machineId))
   }
 
-  /** The account's own tabs and harnesses, while Agent Messages are on; none while they are off or nothing was read. A
-   *  harness its computer started for a guest is the guest's, never the account's, whatever tab of the account it is in:
-   *  a tab both share still carries its messages (`shared`), as sharing works as before. */
+  /** The account's own tabs and harnesses, while Agent Messages are on; none while they are off, nothing was read, or
+   *  the account is not known (`known`). A harness its computer started for a guest is the guest's, never the
+   *  account's, whatever tab of the account it is in: a tab both share still carries its messages (`shared`), as
+   *  sharing works as before. */
   account(): AccountScope {
-    if (!this.on()) return NO_ACCOUNT
+    if (!this.on() || this.deps.known?.() === false) return NO_ACCOUNT
     const guests = this.deps.guests?.()
     if (!guests?.size || !this.value) return this.scope
     return accountScope(this.value, (pane) => this.ownMachine(pane.machineId) && !guests.has(`${pane.machineId}/${pane.agentId}`))

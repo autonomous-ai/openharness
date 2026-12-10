@@ -50,7 +50,7 @@ import { agentSettingsPath, askThePersonFirst, readAgentSettings } from '../lib/
 import type { AGENT_MESSAGES_REFUSALS } from '../lib/productUsageContract.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import { primaryRuntime, sessionForPaneId, terminalRouteKey } from '../lib/terminalRuntime.js'
-import { accountTabsOf, type DirectoryTab, inAccount, keysTab, leads, MessageDirectory, type Member } from './directory.js'
+import { accountTabsOf, type Directory, type DirectoryTab, inAccount, keysTab, leads, MessageDirectory, type Member } from './directory.js'
 import { PaneInbox } from './inbox.js'
 import { Mailbox, type MailboxAgent } from './mailbox.js'
 import { accountList, CHUNK_BYTES, chunkCount, type DeliveryStatus, type FileHeader, fileLine, type FromTab, LIMITS, LONG_TEXT, longAdvice, type Message, MessageError, messageId, moreLine, NOT_FROM_ASKER, note, parseFileHeader, parseMessage, type Recipient, rendered, shown, tabLabel, type TabNote, type Teammate } from './model.js'
@@ -397,6 +397,10 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   const directory = new MessageDirectory({
     on: messagingOn,
     read: async () => {
+      // The shares not read yet (the first read failed, or the account was not known then), each read of the tabs asks
+      // again, one ask at a time: until then nothing is the account's (`accountKnown`), and no change of the desk may
+      // come to ask.
+      if (shared && !shared.memberTabs()) sharesAsked ??= shared.refresh().catch(() => {}).finally(() => { sharesAsked = null })
       const response = await core.account.backend('GET', '/api/agent-messages')
       if (response.status !== 200 || response.body.success !== true) throw new Error('directory unavailable')
       return response.body.data
@@ -404,15 +408,39 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     changed: () => { forgetLeft(); mailbox.refuseAll(); notesPump(); followLeaders(); options.changed?.() },
     // The shared tabs this computer holds, once it knows its account: which rosters are its own depends on it, and which
     // machines are its own, this one always (as sharedTabs.ts `checkOwn` takes them). This machine's harnesses are in
-    // another account's tab only as it asked (`consent`).
+    // another account's tab only as it asked (`consent`). Every tab of another account's it is in, as the shares read
+    // lists it, held or not (`memberTabs`).
     extra: (desk, machines) => (rosters && account
-      ? sharedTabsFor(rosters.all(), { accountId: account.accountId, machineId: self(), machineIds: new Set([self(), ...machines.keys()]), consent: consent?.keys() ?? new Set() },
-        (id) => shared?.deskTab(id) ?? null, desk)
+      ? sharedTabsFor(rosters.all(), { accountId: account.accountId, machineId: self(), machineIds: new Set([self(), ...machines.keys()]), consent: consent?.keys() ?? new Set(),
+        memberTabs: shared?.memberTabs() ?? new Set() }, (id) => shared?.deskTab(id) ?? null, desk)
       : desk),
+    known: () => accountKnown(),
     self,
     guests: () => new Set([...live().flatMap((s) => (s.guest ? [key({ machineId: self(), agentId: s.agentId })] : [])), ...guestsThere]),
     now,
   })
+
+  /**
+   * Whether the account's part of the directory can be told (directory.ts `account`): once the shares were read since
+   * shared tabs came up here, and the account signed in here is known, which tells the rosters held here and those tabs
+   * apart (`extra`); with no roster held and no tab of another account's listed, there is nothing to tell apart. Before,
+   * the desk tab its Desktop shows another account's tab in cannot be told from one of its own (sharedDirectory.ts
+   * `theirs`), so nothing is the account's: no other tab is listed or counted, no message crosses tabs and no key is
+   * pressed (security review, 2026-12-11). Awake with shared tabs down (their files unreadable), never. Not running,
+   * nothing of the account is read, and the tabs as read decide: the daemon runs this service before its first request
+   * (services/messagesProcess.ts).
+   */
+  const accountKnown = (): boolean => {
+    if (!shared) return mode === null
+    const members = shared.memberTabs()
+    return members !== null && (!!account || (!members.size && !rosters?.all().length))
+  }
+  /** The tabs read fresh for a key command; none while the account's part of them is not known (`accountKnown`), from
+   *  which alone who leads and whose a harness is are judged: refused as tabs that could not be read. */
+  const keysRead = async (): Promise<Directory | null> => {
+    const read = await directory.refresh()
+    return accountKnown() ? read : null
+  }
 
   const live = (): RegisteredSession[] => core.agents.live().filter((s) => s.engine !== ('terminal' as string))
   /** Where a harness's inbox is: its pane by route key (inbox.ts), so equal `%N` ids on two backends never share
@@ -1950,7 +1978,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   const pressKeys = createKeyPress({
     self,
     on: () => directory.on(),
-    refresh: () => directory.refresh(),
+    refresh: keysRead,
     lastRead: () => directory.lastRead(),
     ownMachine: (machineId) => directory.ownMachine(machineId),
     live: (agentId) => {
@@ -1979,7 +2007,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     sender: (pane) => (PANE.test(pane) ? sessionForPaneId(live(), pane) ?? null : null),
     on: () => directory.on(),
     offText: MESSAGES_OFF_TEXT,
-    refresh: () => directory.refresh(),
+    refresh: keysRead,
     // Every harness the leader reaches, as `harness send` names them, and the leader's own name, from one map of names
     // for the command (the plan's Global Constraints).
     mates: async (me, name) => {
@@ -2074,8 +2102,12 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     const tabId = handedTab(handed)
     // A sender that reaches no tab here reaches no one here: its message fails, and is kept under no tab, as the only tab
     // it could be kept under is the one its computer chose (security review, 2026-12-11). One already kept is answered
-    // from what became of it.
-    if (tabId === null && !store.entry(handed.id)) return unreached(handed)
+    // from what became of it. Before the account is known here, none but a tab it shares with a recipient: it is handed
+    // over again later, as it may be the account's.
+    if (tabId === null && !store.entry(handed.id)) {
+      if (directory.on() && !accountKnown()) throw new MessageError('DIRECTORY_UNAVAILABLE', 'Harness could not read who is in which tab. It is handed over again later.')
+      return unreached(handed)
+    }
     const message = { ...handed, tabId: tabId ?? handed.tabId, from: { ...handed.from, name: namesOf([sender]).get(key(sender))!, machine: machineName(sender.machineId) } }
     fileHere(message)
     return acceptHandedOver(message)
@@ -2548,6 +2580,8 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   const consented = (sharedTabId: string, agentId: string): boolean => !!consent?.keys().has(consentKey(sharedTabId, self(), agentId))
   /** Shared tabs, while awake only: asleep, no relay socket stays open and nothing about them runs. */
   let shared: SharedTabs | null = null
+  /** A read of the shares the directory's read asked for while none had been read, until it settles. */
+  let sharesAsked: Promise<void> | null = null
   let sharesRev = 0
   let sharesTimer: ReturnType<typeof setTimeout> | null = null
   let stopFrames: (() => void) | null = null
@@ -2558,7 +2592,11 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
    *  new daemon, so it is asked once. Never read from the backend here: in its process this service may call only the
    *  routes the core allows it (core/api.ts `MESSAGES_BACKEND_ROUTES`). */
   async function signedInAs(): Promise<{ machineId: string; accountId: string; email: string }> {
-    account ??= await core.account.identity()
+    if (!account) {
+      account = await core.account.identity()
+      // Known at last: the tabs are merged again by it, which rosters are its own and which tabs another account's.
+      if (account) directory.rebuild()
+    }
     if (!account) throw new MessageError('ACCOUNT_UNAVAILABLE', 'Harness could not read which account this computer is signed in to. Try again in a moment.')
     return { machineId: self(), accountId: account.accountId, email: account.email }
   }
