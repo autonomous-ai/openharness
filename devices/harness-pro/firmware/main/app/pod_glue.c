@@ -90,7 +90,7 @@ pod_out_t pod_ui_link(pod_ui_t *u, bool up)
     // The next link's ring is not this pick's, nor its agents this focus's.
     if (!up) { pod_ui_sweep_abort(u); u->landing[0] = u->landed[0] = u->pending_focus[0] = 0; }
     if (!up && u->model.linked) {   // the glass goes to the first screen by itself, as the round dial's view goes HOME while not connected
-        if (u->nav.depth > 1) {   // any room closes for Home; the Inbox mode's lists and listening for its root
+        if (u->nav.depth > 1) {   // any room closes for Home; the Inbox mode's lists and Talk's frame for its root
             // From Talk its abort is moot: pro_app ended the recording without telling the dead cable.
             (void)pod_nav_act(&u->nav, &u->model, needs_mode(u) ? POD_A_NEEDS_HOME : POD_A_TABS, 0, u->model.clock_ms);
             u->room_lost = true;
@@ -124,6 +124,7 @@ pod_out_t pod_ui_screen(pod_ui_t *u, pod_mode_t mode, uint32_t now_ms)
     if (mode == POD_MODE_NEEDS) pod_nav_init_needs(&u->nav, &u->model);
     else pod_nav_init(&u->nav);
     u->nav.card = card;
+    u->nav.card.sent_check = false;          // the Reply's check was the other mode's screen
     u->hands_free = false;
     u->started = true;                       // Pets Home is the person's: the start never moves them off it
     u->landing[0] = u->landed[0] = 0;        // a pick's wait was for the other mode's screen
@@ -314,8 +315,8 @@ static bool scrolls(const pod_ui_t *u)
     const pod_frame_t *f = top(u);
     if (!f) return false;
     // Home pages sideways; the Inbox scrolls by rows; on a room or a recap a drag scrolls the host's pane, except one that began on a long
-    // recap's bubble, which scrolls the bubble (recap_drag). The Inbox mode's lists follow the finger (list_follow), but not under listening.
-    if (f->view == POD_V_TALK_LIST || f->view == POD_V_TABS_LIST || f->view == POD_V_AGENTS_LIST) return !u->nav.listen.on;
+    // recap's bubble, which scrolls the bubble (recap_drag). The Inbox mode's lists follow the finger (list_follow).
+    if (f->view == POD_V_TALK_LIST || f->view == POD_V_TABS_LIST || f->view == POD_V_AGENTS_LIST) return true;
     return f->view == POD_V_INBOX || f->view == POD_V_AGENT || f->view == POD_V_RECAP;
 }
 // Whether a vertical drag on this screen also goes to the host (the scroll sink): Agent and Recap scroll the agent's pane.
@@ -643,12 +644,12 @@ static void card_open(pod_ui_t *u, const char *id, uint32_t now_ms)
 }
 
 // The Inbox mode's root is its pages while a row waits (D2): the first shows there once nothing stands in its way (a finger,
-// listening, a list over it), whether it may take the screen or not, opened as the person's own (no dead time); not the row
+// the sent check, a list or Talk's frame over it), whether it may take the screen or not, opened as the person's own (no dead time); not the row
 // a Reply answered. The calm screen the pages give way to is drawn afresh (D3). True when a page came up.
 static bool needs_root_page(pod_ui_t *u, uint32_t now_ms)
 {
     const ht_needs_t *n = &u->model.needs;
-    if (!needs_mode(u) || u->nav.depth != 1 || u->nav.card.up || u->nav.listen.on || u->down || u->ota) return false;
+    if (!needs_mode(u) || u->nav.depth != 1 || u->nav.card.up || u->nav.card.sent_check || u->down || u->ota) return false;
     for (int i = 0; i < n->count; i++) {   // ht_needs_waiting's rows
         if (ht_need_proceeds(&n->row[i]) || n->row[i].state == HT_NEED_OPENED || !strcmp(n->row[i].id, u->answered)) continue;
         card_open(u, n->row[i].id, now_ms);
@@ -678,8 +679,9 @@ static pod_out_t touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bo
         memset(&u->hit, 0, sizeof u->hit);   // a DOWN on nothing carries nothing over from the last contact
         if (u->hands_free && !pod_ui_talking(u)) u->hands_free = false;   // Talk ended some other way
         u->talk_armed = false;
-        // The Inbox mode's top edge is Talk's way back alone: its root has no Notices to open (D12)
-        u->bar = !u->hands_free && y < POD_BAR_H && top(u)->view != POD_V_TALK && (!needs_mode(u) || u->nav.depth > 1);
+        // The Inbox mode's top edge is Talk's way back alone, from its lists and from Talk's frame (its swipe down ends listening too):
+        // its root has no Notices to open (D12)
+        u->bar = y < POD_BAR_H && (needs_mode(u) ? u->nav.depth > 1 : !u->hands_free && top(u)->view != POD_V_TALK);
         u->rows_moved = false;
         u->start_x = x;
         u->start_y = y;
@@ -705,7 +707,7 @@ static pod_out_t touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bo
             u->hit = u->frame.hits[pick];
             u->hit_valid = true;
         }
-        if (u->nav.listen.checked) {   // the sent check covers the glass until it ends by itself (D18): what is under it is not touched
+        if (u->nav.card.sent_check) {   // the sent check covers the glass until it ends by itself (D18): what is under it is not touched
             u->cancelled = true;
             return none;
         }
@@ -713,9 +715,9 @@ static pod_out_t touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bo
             card_down(u, y, now_ms);
             return none;
         }
-        // The send tap is the whole screen's, even before the voice's screen is drawn (u->frame is the old screen's): Pets' Talk
-        // after a tap, and the Inbox mode's listening, whose top edge (u->bar) still ends it
-        if ((u->hands_free && pod_ui_talking(u)) || (u->nav.listen.on && !u->nav.listen.sending)) {
+        // The send tap is the whole screen's, even before the voice's screen is drawn (u->frame is the old screen's): Talk after a
+        // tap on a room or a Talk row. Not the ‹ drawn over the Inbox mode's (its way back), nor its top edge (u->bar), which ends it.
+        if (u->hands_free && pod_ui_talking(u) && !(u->hit_valid && u->hit.action == POD_A_BACK)) {
             memset(&u->hit, 0, sizeof u->hit);
             u->hit.w = POD_W;
             u->hit.h = POD_W;
@@ -903,8 +905,7 @@ static pod_out_t touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bo
     }
     if (arg == -1 && u->hit.id[0]) { *changed = true; return none; }   // what it named is gone: redraw, open nothing
     if (u->hit.action == POD_A_TALK && u->nav.depth) {   // an agent of an offline machine cannot be talked to: say why
-        // The Inbox mode's listening keeps its agent by value, over a list that has none
-        const char *id = u->nav.listen.on ? u->nav.listen.agent : top(u)->agent;
+        const char *id = top(u)->agent;
         const pod_agent_t *ag = pod_model_find(&u->model, id);
         if (ag && ag->state == POD_OFFLINE) {
             pod_out_t o = none;   // the machine went away under an open recording: discard it, send nothing
@@ -921,6 +922,7 @@ static pod_out_t touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bo
     pod_out_t out = pod_nav_act(&u->nav, &u->model, u->hit.action, arg, now_ms);
     *changed = true;
     if (u->hands_free && out.fx == POD_FX_VOICE_END) u->hands_free = false;   // sent
+    if (out.fx == POD_FX_VOICE_BEGIN && u->hit.action == POD_A_TALK_TO) u->hands_free = true;   // a Talk row's, as a room's: a later tap sends
     // Pets: the ring is not here yet: wait for it; else its room opened at once. The Inbox mode's agents list shows the ring as
     // it lands, and no room follows the host there.
     if (out.fx == POD_FX_APP_PICK && !needs_mode(u) && strcmp(out.agent, POD_APP_HARNESS)) {
@@ -959,11 +961,11 @@ pod_out_t pod_ui_touch_cancel(pod_ui_t *u)
 
 uint32_t pod_ui_banner_shown_ms(const pod_ui_t *u) { return u->ban_until - (uint32_t)POD_TOAST_MS; }
 
-// Talk's screen, or the Inbox mode's listening over its list: the voice's own screen either way.
+// Talk's screen (Pets', or the Inbox mode's over its list), or the Reply's sent check after it, which holds the glass as its voice did.
 bool pod_ui_talking(const pod_ui_t *u)
 {
     const pod_frame_t *f = top(u);
-    return (f && f->view == POD_V_TALK) || u->nav.listen.on;
+    return (f && f->view == POD_V_TALK) || u->nav.card.sent_check;
 }
 
 
@@ -989,13 +991,15 @@ const char *pod_ui_screen_name(const pod_ui_t *u)
     if (u->ota) return "ota";
     const pod_frame_t *f = top(u);
     if (needs_mode(u)) {
-        const pod_listen_t *v = &u->nav.listen;
-        if (v->on) return v->checked ? "needs:sent" : "needs:listen";
+        if (u->nav.card.sent_check) return "needs:sent";
         if (u->nav.card.up) return "needs:page";
         switch (f ? f->view : POD_V_CALM) {
         case POD_V_TALK_LIST: return "needs:talk";
         case POD_V_TABS_LIST: return "needs:tabs";
         case POD_V_AGENTS_LIST: return "needs:agents";
+        case POD_V_TALK: return "talk";   // Talk's frame: Pets' own screens, named as Pets names them
+        case POD_V_AGENT: return "agent";
+        case POD_V_RECAP: return "recap";
         default: break;   // the root: the calm screen in its style
         }
         switch (u->nav.calm) {
@@ -1042,7 +1046,7 @@ static uint32_t edge_ms(const pod_ui_t *u, uint32_t now_ms)
 {
     uint32_t edge;
     // The card screen covers the stack: it wakes for what it draws, as every Inbox mode screen does (its calm scene, a Talk list,
-    // listening, a page)
+    // Talk's frame, a page)
     if (needs_mode(u) || u->nav.card.up || pod_ui_pet_on_screen(u)) {
         edge = pod_view_next_ms(&u->nav, &u->model, now_ms);   // the views clamp it to their working agent's clock (pod_agent_timer_ms): no timer redraws unchanged
     }
@@ -1053,8 +1057,8 @@ static uint32_t edge_ms(const pod_ui_t *u, uint32_t now_ms)
         if (left < 1) left = 1;
         if ((uint32_t)left < edge) edge = (uint32_t)left;
     }
-    if (u->nav.listen.checked) {   // so does the sent check
-        int32_t left = (int32_t)(u->nav.listen.checked_ms + PH_NEEDS_SENT_MS - now_ms);
+    if (u->nav.card.sent_check) {   // so does the sent check
+        int32_t left = (int32_t)(u->nav.card.sent_ms + PH_NEEDS_SENT_MS - now_ms);
         if (left < 1) left = 1;
         if ((uint32_t)left < edge) edge = (uint32_t)left;
     }
@@ -1082,7 +1086,7 @@ bool pod_ui_clock_tick(pod_ui_t *u, uint32_t now_ms)
     const bool unanswered = ht_needs_tick(&u->model.needs, now_ms);
     if (unanswered) u->dirty = true;
     // The sent check's 900 ms are over (D18): the Inbox's root, its next page or what waits there (no ABORT: its words went)
-    const bool checked = u->nav.listen.checked && now_ms - u->nav.listen.checked_ms >= PH_NEEDS_SENT_MS;
+    const bool checked = u->nav.card.sent_check && now_ms - u->nav.card.sent_ms >= PH_NEEDS_SENT_MS;
     if (checked) {
         (void)pod_nav_act(&u->nav, &u->model, POD_A_NEEDS_HOME, 0, now_ms);
         (void)needs_root_page(u, now_ms);
@@ -1421,18 +1425,12 @@ bool pod_ui_card_aside(pod_ui_t *u, uint32_t now_ms)
 
 bool pod_ui_replying(const pod_ui_t *u) { return u->nav.card.replying; }
 
-// The sent check (D18): the listening overlay, its words sent and reached, over whatever is under it; pod_ui_clock_tick ends it.
+// The sent check (D18): the Inbox mode's Reply reached its agent, over whatever is under it; pod_ui_clock_tick ends it.
 static void sent_check(pod_ui_t *u, uint32_t now_ms)
 {
-    pod_listen_t *v = &u->nav.listen;
-    v->on = v->sending = v->checked = true;
-    v->checked_ms = now_ms;
+    u->nav.card.sent_check = true;
+    u->nav.card.sent_ms = now_ms;
     u->dirty = true;
-}
-
-void pod_ui_listen_sent(pod_ui_t *u, uint32_t now_ms)
-{
-    if (u->nav.listen.on) sent_check(u, now_ms);
 }
 
 bool pod_ui_reply_reached(pod_ui_t *u, const char *agent_id, uint32_t now_ms)

@@ -1153,31 +1153,16 @@ static void views_test_needs_render(void)
     fresh(); ph_needs_page(&F, &TN, &TM, 0); keep_alone();
     fresh(); ph_render(&F, &TN, &TM, 0);
     CHECK(as_alone() && S.count > 0 && no_band());
-    // Listening, over the card and over a list alike: today's listening scene for its agent (one POD_A_TALK hit), then its sending,
-    // then the sent check; never the band
+    // The Reply's sent check, over the card and over a list alike; never the band (Talk's frame: views_test_needs_talk_frames)
     for (int card = 1; card >= 0; card--) {
         TN.card.up = card;
-        memset(&TN.listen, 0, sizeof TN.listen);
-        TN.listen.on = true;
-        snprintf(TN.listen.agent, sizeof TN.listen.agent, "far");
-        snprintf(TN.listen.name, sizeof TN.listen.name, "faraway");
-        snprintf(TN.listen.engine, sizeof TN.listen.engine, "codex");
-        TN.listen.started_ms = 500;
-        fresh(); ph_talk_scene(&F, "codex", "faraway", false, 500, 900); keep_alone();
-        fresh(); ph_render(&F, &TN, &TM, 900);
-        CHECK(as_alone() && hits_of(POD_A_TALK) == 1 && no_band() && ph_band_count(&TN, &TM, NULL) == 0);
-        TN.listen.sending = true;
-        TN.listen.started_ms = 950;
-        fresh(); ph_talk_scene(&F, "codex", "faraway", true, 950, 1000); keep_alone();
-        fresh(); ph_render(&F, &TN, &TM, 1000);
-        CHECK(as_alone() && hits_of(POD_A_TALK) == 0 && no_band());
-        TN.listen.checked = true;
-        TN.listen.checked_ms = 1200;
+        TN.card.sent_check = true;
+        TN.card.sent_ms = 1200;
         fresh(); ph_needs_sent(&F); keep_alone();
         fresh(); ph_render(&F, &TN, &TM, 1300);
-        CHECK(as_alone() && S.count > 0 && no_band());
+        CHECK(as_alone() && S.count > 0 && no_band() && ph_band_count(&TN, &TM, NULL) == 0);
     }
-    memset(&TN.listen, 0, sizeof TN.listen);
+    TN.card.sent_check = false;
 }
 
 // ---- The Needs mode's Talk frame (#5127): a row's Talk opens Pets' own screens over the list, with the lists' ‹ ----
@@ -1301,19 +1286,11 @@ static void views_test_needs_pacing(void)
     pod_model_turn(&TM, "w1", "done", NULL, 0, 2000);
     talk_at(POD_V_AGENTS_LIST, 0, "s0", 0);
     CHECK(pod_view_next_ms(&TN, &TM, 0) == 60000);
-    // Listening over the list: the listening (sending) scene's own pace; the sent check holds still
-    TN.listen.on = true;
-    snprintf(TN.listen.agent, sizeof TN.listen.agent, "far");
-    snprintf(TN.listen.name, sizeof TN.listen.name, "faraway");
-    snprintf(TN.listen.engine, sizeof TN.listen.engine, "codex");
-    TN.listen.started_ms = 500;
-    CHECK(pod_view_next_ms(&TN, &TM, 900) == ph_talk_scene_next_ms("codex", "faraway", false, 500, 900));
-    TN.listen.sending = true;
-    CHECK(pod_view_next_ms(&TN, &TM, 900) == ph_talk_scene_next_ms("codex", "faraway", true, 500, 900));
-    TN.listen.checked = true;
-    TN.listen.checked_ms = 1000;
+    // The Reply's sent check holds still (Talk's frame: views_test_needs_talk_frames)
+    TN.card.sent_check = true;
+    TN.card.sent_ms = 1000;
     CHECK(pod_view_next_ms(&TN, &TM, 1100) == 1000);
-    memset(&TN.listen, 0, sizeof TN.listen);
+    TN.card.sent_check = false;
     // The Inbox page: its pet's beat (ph_needs_page_next_ms) or the header's age's next minute, whichever comes first. No pet: 125 s
     // old when it came at 1000, so 128.5 s at 4500, "2m" until 180 s.
     ht_need_t row;

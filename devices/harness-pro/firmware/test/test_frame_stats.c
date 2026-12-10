@@ -79,7 +79,7 @@ static void needs_names(void)
     NAME("agent");
     top()->view = POD_V_RECAP;
     NAME("recap");
-    U.nav.listen.on = U.nav.listen.checked = true;
+    U.nav.card.sent_check = true;
     NAME("needs:sent");     // the sent check after a Reply owns the glass
     pod_ui_ota(&U, "0.1.0", "0.1.1", 0, true);
     NAME("ota");

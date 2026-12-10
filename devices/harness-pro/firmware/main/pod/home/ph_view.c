@@ -1,21 +1,59 @@
 // The entry point: ph_render paints the ground and dispatches on the mode, then on the top frame.
+#include <string.h>
+
 #include "pod/home/ph.h"
+#include "pod/pod_view_shared.h"
 #include "pro_canvas.h"
 
-// The Needs mode (the Inbox mode): its voice owns the glass, then the card's page; else the stack's screen, with the band over a
-// Talk list. The update screen is the glue's, drawn instead of this.
+static bool talk_frame(pod_view_t v) { return v == POD_V_TALK || v == POD_V_AGENT || v == POD_V_RECAP; }
+
+// The Recents row Talk's frame was opened from, for an agent the model does not hold (a Recents agent may be outside the ring): its
+// name and engine, NULL when no row names it either.
+static const pod_talked_t *talked_row(const pod_nav_t *nav, const pod_model_t *m)
+{
+    const char *id = nav->stack[nav->depth - 1].agent;
+    for (int i = 0; i < m->talked_count; i++)
+        if (!strcmp(m->talked[i].id, id)) return &m->talked[i];
+    return NULL;
+}
+static uint32_t talk_started(const pod_nav_t *nav) { return nav->sending ? nav->send_started_ms : nav->talk_started_ms; }
+
+void ph_needs_talk_frame(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uint32_t now_ms)
+{
+    const pod_view_t v = nav->stack[nav->depth - 1].view;
+    if (v == POD_V_AGENT) ph_view_agent(f, nav, m, now_ms);
+    else if (v == POD_V_RECAP) ph_view_recap(f, nav, m, now_ms);
+    else if (pod_view_agent_of(nav, m)) ph_view_talk(f, nav, m, now_ms);
+    else {
+        const pod_talked_t *r = talked_row(nav, m);
+        ph_talk_scene(f, r ? r->engine : NULL, r ? r->name : NULL, nav->sending, talk_started(nav), now_ms);
+    }
+}
+
+uint32_t ph_needs_talk_frame_next_ms(const pod_nav_t *nav, const pod_model_t *m, uint32_t now_ms)
+{
+    const pod_view_t v = nav->stack[nav->depth - 1].view;
+    if (v != POD_V_TALK) return ph_room_next_ms(nav, m, now_ms);
+    if (pod_view_agent_of(nav, m)) return ph_talk_next_ms(nav, m, now_ms);
+    const pod_talked_t *r = talked_row(nav, m);
+    return ph_talk_scene_next_ms(r ? r->engine : NULL, r ? r->name : NULL, nav->sending, talk_started(nav), now_ms);
+}
+
+// The Needs mode (the Inbox mode): the Reply's sent check owns the glass, then the card's page; else the stack's screen, with the band
+// over a Talk list or Pets' room, and the lists' ‹ over Talk's frame last, so its hit wins. The update screen is the glue's, drawn
+// instead of this.
 static void needs_render(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uint32_t now_ms)
 {
-    const pod_listen_t *v = &nav->listen;
-    if (v->on && v->checked) { ph_needs_sent(f); return; }
-    if (v->on) { ph_talk_scene(f, v->engine, v->name, v->sending, v->started_ms, now_ms); return; }
+    if (nav->card.sent_check) { ph_needs_sent(f); return; }
     if (nav->card.up) { ph_needs_page(f, nav, m, now_ms); return; }
     const pod_view_t top = nav->depth ? nav->stack[nav->depth - 1].view : POD_V_CALM;
-    if (top == POD_V_TALK_LIST) ph_needs_talk_list(f, nav, m, now_ms);
+    if (talk_frame(top)) ph_needs_talk_frame(f, nav, m, now_ms);
+    else if (top == POD_V_TALK_LIST) ph_needs_talk_list(f, nav, m, now_ms);
     else if (top == POD_V_TABS_LIST) ph_needs_tabs_list(f, nav, m, now_ms);
     else if (top == POD_V_AGENTS_LIST) ph_needs_agents_list(f, nav, m, now_ms);
     else ph_needs_calm(f, nav, m, now_ms);   // the root
     ph_band(f, nav, m);   // over the list, its hit last so it wins where they overlap
+    if (talk_frame(top)) ph_needs_back(f, ph_band_count(nav, m, NULL) > 0 ? PH_NAME_CY_BAND - PH_NAME_CY : 0);
 }
 
 void ph_render(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uint32_t now_ms)

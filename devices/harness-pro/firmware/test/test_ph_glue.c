@@ -4486,21 +4486,21 @@ static void needs_sent_check(void) {
     render(2100);
     CHECK(tap_(360, 360, 2200).fx == POD_FX_VOICE_END);
     CHECK(pod_ui_reply_reached(&U, "a2", 3000));
-    CHECK(U.nav.listen.on && U.nav.listen.checked && pod_ui_card_up(&U) && !strcmp(page_id(), "c2") && U.nav.depth == 1);
+    CHECK(U.nav.card.sent_check && pod_ui_card_up(&U) && !strcmp(page_id(), "c2") && U.nav.depth == 1);
     CHECK(pod_ui_talking(&U) && pod_ui_wake_ms(&U, 3000) <= PH_NEEDS_SENT_MS && pod_ui_wake_ms(&U, 3500) <= 400);
     (void)pod_ui_clock_tick(&U, 3899);
-    CHECK(U.nav.listen.checked);
-    CHECK(pod_ui_clock_tick(&U, 3900) && !U.nav.listen.on && pod_ui_card_up(&U) && !strcmp(page_id(), "c2"));
+    CHECK(U.nav.card.sent_check);
+    CHECK(pod_ui_clock_tick(&U, 3900) && !U.nav.card.sent_check && pod_ui_card_up(&U) && !strcmp(page_id(), "c2"));
     // c1 went. The last page's: nothing takes the screen under the check; then the next row that waits, not the answered one
     feed(1, (ht_need_t[]){C2}, 4000);
     render(5000);
     tap_on(POD_A_NEED_REPLY, 5000);
     render(5100);
     tap_(360, 360, 5200);
-    CHECK(pod_ui_reply_reached(&U, "a3", 7300) && U.nav.listen.checked && !pod_ui_card_up(&U));
+    CHECK(pod_ui_reply_reached(&U, "a3", 7300) && U.nav.card.sent_check && !pod_ui_card_up(&U));
     feed(2, (ht_need_t[]){C2, C3}, 7400);
     CHECK(!pod_ui_needs_take(&U, 7500) && !pod_ui_card_up(&U));
-    CHECK(pod_ui_clock_tick(&U, 8200) && !U.nav.listen.on && pod_ui_card_up(&U) && !strcmp(page_id(), "c3"));
+    CHECK(pod_ui_clock_tick(&U, 8200) && !U.nav.card.sent_check && pod_ui_card_up(&U) && !strcmp(page_id(), "c3"));
     // The calm screen, the answered row lingering; once it went, a row by that id is a new one
     needs_mode_fresh();
     feed(1, (ht_need_t[]){C2}, 1000);
@@ -4509,8 +4509,8 @@ static void needs_sent_check(void) {
     tap_on(POD_A_NEED_REPLY, 2000);
     render(2100);
     tap_(360, 360, 2200);
-    CHECK(pod_ui_reply_reached(&U, "a3", 3000) && U.nav.listen.checked && !pod_ui_card_up(&U));
-    CHECK(pod_ui_clock_tick(&U, 3900) && !U.nav.listen.on && !pod_ui_card_up(&U) && top()->view == POD_V_CALM);
+    CHECK(pod_ui_reply_reached(&U, "a3", 3000) && U.nav.card.sent_check && !pod_ui_card_up(&U));
+    CHECK(pod_ui_clock_tick(&U, 3900) && !U.nav.card.sent_check && !pod_ui_card_up(&U) && top()->view == POD_V_CALM);
     CHECK(!pod_ui_needs_take(&U, 4000) && !pod_ui_card_up(&U));
     feed(0, NULL, 4100);
     feed(1, (ht_need_t[]){C2}, 4200);
@@ -4592,7 +4592,7 @@ static void needs_band_tap_aborts_the_voice_it_leaves(void) {
 }
 
 // The machine of the agent Talk records for went offline before the send: as in Pets, the voice is aborted (nothing sent), the
-// notice says why, and Talk's frame leaves for the agent's room, its list under it.
+// notice says why, and Talk's frame goes back to the list it came from.
 static void needs_offline_at_send_aborts(void) {
     needs_mode_fresh();
     act(POD_A_NEEDS_TALK, 0);
@@ -4607,7 +4607,7 @@ static void needs_offline_at_send_aborts(void) {
     CHECK(pod_model_find(&U.model, "far") && pod_model_find(&U.model, "far")->state == POD_OFFLINE && top()->view == POD_V_TALK);
     render(1000);
     pod_out_t o = tap_(MID_X, 400, 2000);
-    CHECK(o.fx == POD_FX_VOICE_ABORT && !strcmp(o.agent, "far") && !pod_ui_talking(&U) && U.nav.depth == 3 && top()->view == POD_V_AGENT);
+    CHECK(o.fx == POD_FX_VOICE_ABORT && !strcmp(o.agent, "far") && !pod_ui_talking(&U) && U.nav.depth == 2 && top()->view == POD_V_TALK_LIST);
     CHECK(U.notice_on && !strcmp(U.notice, "That machine is offline"));
     pod_model_random(NULL);
 }
@@ -4622,15 +4622,15 @@ static void needs_check_takes_no_touch(void) {
     tap_on(POD_A_NEED_REPLY, 2000);
     render(2100);
     CHECK(tap_(360, 360, 2200).fx == POD_FX_VOICE_END);
-    CHECK(pod_ui_reply_reached(&U, "a2", 3000) && U.nav.listen.checked && pod_ui_card_up(&U) && !strcmp(page_id(), "c2"));
+    CHECK(pod_ui_reply_reached(&U, "a2", 3000) && U.nav.card.sent_check && pod_ui_card_up(&U) && !strcmp(page_id(), "c2"));
     render(3000);
     t_(true, MID_X, 650, 3100);   // the bottom zone's swipe up
-    CHECK(t_(false, MID_X, 560, 3150).fx == POD_FX_NONE && U.nav.listen.checked);
+    CHECK(t_(false, MID_X, 560, 3150).fx == POD_FX_NONE && U.nav.card.sent_check);
     CHECK(pod_ui_card_up(&U) && !strcmp(page_id(), "c2") && U.nav.depth == 1);
     t_(true, 500, 300, 3700);     // past the page's 700 ms: a sideways swipe
     t_(true, 400, 302, 3720);
-    CHECK(t_(false, 300, 305, 3740).fx == POD_FX_NONE && U.nav.listen.checked && !strcmp(page_id(), "c2"));
-    CHECK(pod_ui_clock_tick(&U, 3900) && !U.nav.listen.on && pod_ui_card_up(&U) && !strcmp(page_id(), "c2"));
+    CHECK(t_(false, 300, 305, 3740).fx == POD_FX_NONE && U.nav.card.sent_check && !strcmp(page_id(), "c2"));
+    CHECK(pod_ui_clock_tick(&U, 3900) && !U.nav.card.sent_check && pod_ui_card_up(&U) && !strcmp(page_id(), "c2"));
     render(4000);
     t_(true, 500, 300, 4000);
     t_(true, 400, 302, 4020);

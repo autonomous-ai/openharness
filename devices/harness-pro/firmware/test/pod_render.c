@@ -609,7 +609,7 @@ int main(int argc, char **argv)
     } else if (page) {
         if (!page_screen(screen)) { fprintf(stderr, "unknown screen: %s\n", screen); return 2; }
     } else if (sent) {   // the check alone, after a send: nothing of the model shows
-        N.listen.on = N.listen.checked = true;
+        N.card.sent_check = true;
     } else if (talk) {
         if (!talk_screen(screen)) { fprintf(stderr, "unknown screen: %s\n", screen); return 2; }
     } else if (!strncmp(screen, "need:", 5)) {

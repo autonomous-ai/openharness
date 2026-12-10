@@ -220,8 +220,13 @@ static void header(const list_t *l, bool back, const char *title, const pod_app_
         pod_grad_aa(s, x, cy - LEAD / 2, LEAD, LEAD, LEAD_R, C(tile[0]), C(tile[1]));
     }
     ph_text(s, x + lead, cy, w + 2, &ph_bd_36, INK, fit);
-    if (!back) return;
-    const int by = BACK_Y + l->off;
+    if (back) ph_needs_back(l->f, l->off);
+}
+
+void ph_needs_back(pod_out_frame_t *f, int off)
+{
+    ht_scene_t *s = f->scene;
+    const int by = BACK_Y + off;
     ht_pro_rect_aa(s, BACK_X, by, BACK, BACK, BACK / 2, C(SURF2));
     // v7's ‹: M10 2 L2 10 l8 8 in a 12 x 20 box shown 20 x 32, a 2.6-unit stroke with round ends: 13 px arms, 4 px wide, its tip 23 px in.
     enum { TIP_X = BACK_X + 23, ARM = 13, STROKE = 4 };
@@ -230,7 +235,7 @@ static void header(const list_t *l, bool back, const char *title, const pod_app_
     stroke45(s, tx, ty, ex, ty + ARM * 16, o, C(INK));
     const int pts[3][2] = { { TIP_X + ARM, by + BACK / 2 - ARM }, { TIP_X, by + BACK / 2 }, { TIP_X + ARM, by + BACK / 2 + ARM } };
     for (int i = 0; i < 3; i++) ht_pro_rect_aa(s, pts[i][0] - STROKE / 2, pts[i][1] - STROKE / 2, STROKE, STROKE, STROKE / 2, C(INK));
-    pod_hit_add(l->f, BACK_X, by, BACK, BACK, POD_A_BACK, 0);
+    pod_hit_add(f, BACK_X, by, BACK, BACK, POD_A_BACK, 0);
 }
 
 // What frames the list: the content that scrolled under the header covered, and the last 60 px faded.

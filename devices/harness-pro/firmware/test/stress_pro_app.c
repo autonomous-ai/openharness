@@ -127,7 +127,7 @@ static volatile int g_step;
 static volatile uint32_t g_wake_min = 0xffffffff, g_zero_wakes;
 static long g_views[16], g_maxtabs, g_card_frames;
 static bool g_inbox;   // the mode the last settings.set asked for
-static long g_switches, g_results, g_inbox_frames, g_listen_frames;
+static long g_switches, g_results, g_inbox_frames, g_talk_frames;
 
 static void on_alarm(int sig)
 {
@@ -165,7 +165,7 @@ static void render_pass(void)
     if (fresh && U.nav.depth) { g_views[U.nav.stack[U.nav.depth - 1].view & 15]++; if (U.model.tab_count > g_maxtabs) g_maxtabs = U.model.tab_count; }
     if (fresh && pod_ui_card_up(&U)) g_card_frames++;
     if (fresh && U.model.mode == POD_MODE_NEEDS) g_inbox_frames++;
-    if (fresh && U.nav.listen.on) g_listen_frames++;
+    if (fresh && U.model.mode == POD_MODE_NEEDS && pod_ui_talking(&U)) g_talk_frames++;
     if (fresh) { g_phase = "raster"; ht_raster(&scene, (ht_rect_t){0, 0, 720, 720}, px); }
     check_mode();
     g_phase = "feed";
@@ -399,7 +399,7 @@ int main(int argc, char **argv)
     printf("frames per view:");
     for (int v = 0; v < 16; v++) if (g_views[v]) printf(" v%d=%ld", v, g_views[v]);
     printf("; most tabs %ld; card frames %ld, Clarify presses %d\n", g_maxtabs, g_card_frames, g_clarifies);
-    printf("Inbox mode: %ld switches, %ld frames, %ld listening frames, %ld voice results\n", g_switches, g_inbox_frames,
-           g_listen_frames, g_results);
+    printf("Inbox mode: %ld switches, %ld frames, %ld Talk frames, %ld voice results\n", g_switches, g_inbox_frames,
+           g_talk_frames, g_results);
     return 0;
 }

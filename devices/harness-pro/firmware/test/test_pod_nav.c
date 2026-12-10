@@ -2179,7 +2179,7 @@ static void nav_test_needs_talk_to_pushes_talk(void) {
     act(POD_A_SCROLL, 1, 0);
     pod_out_t o = act(POD_A_TALK_TO, 1, 1234);                            // a2, from Recents
     CHECK(o.fx == POD_FX_VOICE_BEGIN && !strcmp(o.agent, "a2") && o.row[0] == 0);
-    CHECK(N.depth == 3 && top()->view == POD_V_TALK && !strcmp(top()->agent, "a2") && N.talk_prev == POD_V_AGENT);
+    CHECK(N.depth == 3 && top()->view == POD_V_TALK && !strcmp(top()->agent, "a2") && N.talk_prev == POD_V_TALK_LIST);
     CHECK(N.talk_started_ms == 1234 && !N.sending && under()->view == POD_V_TALK_LIST && under()->scroll == 1);
     CHECK(act(POD_A_TALK_TO, 0, 1300).fx == POD_FX_NONE && N.depth == 3 && !strcmp(top()->agent, "a2"));   // one voice at a time
     act(POD_A_BACK, 0, 1400);
@@ -2292,34 +2292,49 @@ static void nav_test_needs_back_from_talk_frames(void) {
     pod_model_random(NULL);
 }
 
-// A recording that ends without the person (talk_over) or a send that never started (unsend) leaves TALK for the room, as in Pets.
-// A Recents agent the model does not hold has no room: listening stays up for it, and once its talk is over or its send released it
-// goes back to the list.
+// A recording that ends without the person (talk_over: a refused start, the link, the cap) or a send that never started (unsend)
+// leaves TALK for the screen it came from, as in Pets: the list under it. Talked to again from the room, its talk over is the room.
+// A Recents agent the model does not hold has no room: once its send is released it goes back to the list.
 static void nav_test_needs_talk_over_and_unsend(void) {
     needs_fresh();
     act(POD_A_NEEDS_TALK, 0, 0);
     act(POD_A_TALK_TO, 1, 1000);                                          // a2
     pod_nav_talk_over(&N);
-    pod_nav_flip_recaps(&N, &M);
-    CHECK(N.depth == 3 && top()->view == POD_V_AGENT && !strcmp(top()->agent, "a2") && !N.sending);
-    act(POD_A_BACK, 0, 1100);
+    CHECK(N.depth == 2 && top()->view == POD_V_TALK_LIST && !N.sending);
     act(POD_A_TALK_TO, 1, 1200);
     act(POD_A_TALK, 0, 1300);
     pod_nav_unsend(&N);
-    pod_nav_flip_recaps(&N, &M);
-    CHECK(N.depth == 3 && top()->view == POD_V_AGENT && !N.sending && N.sent_agent[0] == 0);
-    act(POD_A_BACK, 0, 1400);
-    act(POD_A_TALK_TO, 0, 1500);                                          // far, which the ring does not hold
+    CHECK(N.depth == 2 && top()->view == POD_V_TALK_LIST && !N.sending && N.sent_agent[0] == 0);
+    act(POD_A_TALK_TO, 1, 1400);
+    act(POD_A_TALK, 0, 1500);
+    pod_model_clock(&M, 1500 + POD_SENT_WAIT_MS);
+    pod_nav_flip_recaps(&N, &M);                                          // released with no turn: its room
+    CHECK(N.depth == 3 && top()->view == POD_V_AGENT && !N.sending);
+    CHECK(act(POD_A_TALK, 0, 1600).fx == POD_FX_VOICE_BEGIN && N.talk_prev == POD_V_AGENT);
+    pod_nav_talk_over(&N);
+    CHECK(N.depth == 3 && top()->view == POD_V_AGENT);
+    act(POD_A_BACK, 0, 1700);
+    act(POD_A_TALK_TO, 0, 1800);                                          // far, which the ring does not hold
     pod_nav_flip_recaps(&N, &M);
     CHECK(N.depth == 3 && top()->view == POD_V_TALK && !strcmp(top()->agent, "far"));
-    pod_nav_talk_over(&N);
-    pod_nav_flip_recaps(&N, &M);
-    CHECK(N.depth == 2 && top()->view == POD_V_TALK_LIST);
-    act(POD_A_TALK_TO, 0, 1600);
-    CHECK(act(POD_A_TALK, 0, 1700).fx == POD_FX_VOICE_END && N.sending);
+    CHECK(act(POD_A_TALK, 0, 1900).fx == POD_FX_VOICE_END && N.sending);
     pod_nav_flip_recaps(&N, &M);                                          // no agent to wait for: released, and no room to show
     CHECK(N.depth == 2 && top()->view == POD_V_TALK_LIST && !N.sending);
     pod_model_random(NULL);
+}
+
+// The Reply's sent check (D18), kept in the card: nothing under it moves, and BACK or NEEDS_HOME end it at the root.
+static void nav_test_needs_sent_check(void) {
+    for (int way = 0; way < 2; way++) {
+        needs_fresh();
+        act(POD_A_NEEDS_TALK, 0, 0);
+        N.card.sent_check = true;
+        CHECK(act(POD_A_TALK_TO, 1, 100).fx == POD_FX_NONE && act(POD_A_TABS_LIST, 0, 100).fx == POD_FX_NONE);
+        CHECK(N.depth == 2 && top()->view == POD_V_TALK_LIST && N.card.sent_check);
+        CHECK(act(way ? POD_A_NEEDS_HOME : POD_A_BACK, 0, 200).fx == POD_FX_NONE);
+        CHECK(N.depth == 1 && top()->view == POD_V_CALM && !N.card.sent_check);
+        pod_model_random(NULL);
+    }
 }
 
 // pod_nav_sync leaves Talk's frame alone: its agent is kept by id (a Recents agent may be outside the ring), so an agent that leaves
@@ -2506,6 +2521,7 @@ int main(void) {
     nav_test_needs_back_from_talk_frames();
     nav_test_needs_talk_over_and_unsend();
     nav_test_needs_talk_frame_survives_sync();
+    nav_test_needs_sent_check();
     nav_test_gone_tab_pops_to_talk_list();
     nav_test_needs_ignores_pets_moves();
     printf("Pod nav: PASS (%d checks)\n", checks);

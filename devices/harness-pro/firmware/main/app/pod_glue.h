@@ -261,10 +261,6 @@ void pod_ui_clarify_unsent(pod_ui_t *, const char *row, const char *request);
 // and no touch since: the agent's screen. Not ok: the daemon's words (else "Not sent. Try again.") above the letter.
 void pod_ui_clarify_result(pod_ui_t *, const char *id, const char *request, bool ok, const char *message, uint32_t now_ms);
 
-// The Inbox mode's Talk send reached its agent: the sent check over listening, for PH_NEEDS_SENT_MS (D18); then the Inbox's
-// root (pod_ui_clock_tick). Nothing while not listening.
-void pod_ui_listen_sent(pod_ui_t *, uint32_t now_ms);
-
 // True once per model or navigation change since the last call: the caller marks its scene dirty.
 bool pod_ui_take_changed(pod_ui_t *);
 
@@ -277,18 +273,18 @@ pod_out_t pod_ui_touch(pod_ui_t *, bool down, int x, int y, uint32_t now_ms, boo
 pod_out_t pod_ui_touch_cancel(pod_ui_t *);   // the contact is dropped; an open recording does not depend on it and stays
 
 // ---- voice and clock ---------------------------------------------------------------------------------------
-// The voice's own screen is up: Pets' TALK frame, or the Inbox mode's listening (its send and sent check too).
+// The voice's own screen is up: a TALK frame (Pets', or the Inbox mode's over its list), or the Reply's sent check after it.
 bool pod_ui_talking(const pod_ui_t *);
 // Leave the voice's screen whose recording is already over (refused start, link loss, Pets' 600 s cap), no effect to
-// perform: a TALK frame goes back to the Agent or Recap screen it came from, same stack; the Inbox mode's listening ends on
-// its list (its cap shows sending instead, D18). A card's Reply ends as pod_ui_reply_over(NULL).
+// perform: a TALK frame goes back to the Agent or Recap screen it came from, same stack (the Inbox mode's: the agent's room, or its
+// list for an agent the model does not hold). A card's Reply ends as pod_ui_reply_over(NULL).
 void pod_ui_talk_over(pod_ui_t *, uint32_t now_ms);
 // SEND was tapped but the recorder had not started, so nothing is sent: forget the send (no send scene), say
 // "Not sent" for a moment. The frame is already back on the Agent screen.
 void pod_ui_unsend(pod_ui_t *, uint32_t now_ms);
 // The screen on the glass by name, for the `frames` log line: what pod_ui_render draws, named as test/golden.txt names it
 // (Pets: tabs, apps, agent, recap, talk, inbox, need; the Inbox mode: needs:calm:standby|orbit, needs:page,
-// needs:talk, needs:tabs, needs:agents, needs:listen, needs:sent; ota), else "other". A fixed string: never an agent's
+// needs:talk, needs:tabs, needs:agents, needs:sent, and Talk's frame by Pets' names; ota), else "other". A fixed string: never an agent's
 // name or any content.
 const char *pod_ui_screen_name(const pod_ui_t *);
 // Whether the top screen shows a pet (AGENT, RECAP, TALK, Home's equaliser) and is linked.
