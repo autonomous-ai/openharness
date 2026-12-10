@@ -986,6 +986,22 @@ describe('Browsers, measured for each start', () => {
     expect(r.containers.start.mock.calls.map(call => call[0])).toEqual(['a1', 'a2'])
   })
 
+  it('a setup that ends while a waiting browser measures still starts it', async () => {
+    const r = rig()
+    r.availability.value = { state: 'needs_setup', cause: 'no_podman' }
+    await r.browsers.start('a1')
+    const answer = deferred<Availability>()
+    r.podman.available.mockReturnValueOnce(answer.promise)
+    const retried = r.browsers.retry('a1')
+    await settle()
+    // The person's Install ends while the measure, begun before it, is still out.
+    const setUp = r.browsers.setUp()
+    await settle()
+    answer.resolve({ state: 'needs_setup', cause: 'no_podman' })
+    await Promise.all([retried, setUp])
+    expect(shown(r, 'a1')).toBe('ready')
+  })
+
   it("the person's Retry of a failure measured since setup measures again, and runs no setup", async () => {
     const r = rig()
     r.availability.value = { state: 'needs_setup', cause: 'no_podman' }
