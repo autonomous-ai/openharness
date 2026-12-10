@@ -830,14 +830,22 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     const scope = directory.account()
     if (!inAccount(scope, me)) return []
     const near = new Set([key(me), ...peers.map(key)])
-    return scope.members.filter((m) => !near.has(key(m)))
+    return scope.members.filter((m) => !near.has(key(m)) && listable(m))
   }
+
+  /** Whether the account's list and count may name a harness outside its tabmates' tabs: not one on a computer whose last
+   *  answer to `who` carried no account mark. Such an older computer marks none of its harnesses as started for a guest,
+   *  so any of them could be a guest's (security review, 2026-12-11). One not heard from yet is named as before: asking
+   *  it only for the list would be a background ask a minute, for good, of a computer that never answers. Each is still
+   *  reached by name as the rules allow (`reach`). */
+  const listable = (m: Member): boolean => computerScope(m.machineId) !== 'old'
 
   /**
    * `harness send` alone's list (the spec's section 8): every harness `me` reaches, by tab, its own tabs first and then
    * the account's others, each harness once, under the first tab it is in. A tab `me` is not in lists only the account's
-   * own harnesses (`scope.tabs` holds no other: the plan's call 11). Given only with the note's count line, which says
-   * the list has them: without it every harness `me` reaches is in its note already.
+   * own harnesses (`scope.tabs` holds no other: the plan's call 11), none of an older computer's (`listable`). Given
+   * only with the note's count line, which says the list has them: without it every harness `me` reaches is in its
+   * note already.
    */
   function listOf(me: Member, reach: readonly Member[], names: ReadonlyMap<string, string>): string | null {
     if (!elsewhere(me, directory.peers(me)).length) return null
@@ -846,7 +854,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     const listed = new Set([key(me)])
     const groups = [...own.map((tab) => ({ tab, mine: true })),
       ...directory.account().tabs.filter((tab) => !own.some((t) => t.id === tab.id)).map((tab) => ({ tab, mine: false }))].flatMap(({ tab, mine }) => {
-      const members = tab.panes.filter((p) => reached.has(key(p)) && !listed.has(key(p)))
+      const members = tab.panes.filter((p) => reached.has(key(p)) && !listed.has(key(p)) && (mine || listable(p)))
       for (const p of members) listed.add(key(p))
       return members.length ? [{ tab: tabLabel(tab), mine, names: members.map((p) => names.get(key(p))!) }] : []
     })
