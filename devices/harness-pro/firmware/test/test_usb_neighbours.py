@@ -2,10 +2,12 @@
 """scripts/usb_neighbours.py names every other Espressif board under the target port's parent hub, or passes.
 
 Offline: the USB device lists are fixtures/usb/*.plist, shaped as `ioreg -p IOUSB -l -a` prints them (the controller
-nodes as recorded on a MacBook; the hub and board nodes with made-up serials). No ioreg runs here except as a fake.
+nodes as recorded on a MacBook; the hub and board nodes with made-up serials), or built in the same shape by
+device_list. No ioreg runs here except as a fake.
 """
 from pathlib import Path
 import os
+import plistlib
 import subprocess
 import sys
 import tempfile
@@ -24,6 +26,29 @@ def run(*args, env=None):
 def check(name, ok, detail):
     if not ok:
         raise SystemExit(f"FAIL {name}: {detail}")
+
+
+def controller(location, *children):
+    return {"IOObjectClass": "AppleT6000USBXHCI", "IORegistryEntryName": "AppleT6000USBXHCI", "locationID": location,
+            "IORegistryEntryChildren": list(children)}
+
+
+def usb_hub(location, *children):
+    return {"IOObjectClass": "IOUSBHostDevice", "IORegistryEntryName": "USB2.1 Hub", "idVendor": 0x05E3,
+            "idProduct": 0x0610, "locationID": location, "IORegistryEntryChildren": list(children)}
+
+
+def board(location, serial):
+    return {"IOObjectClass": "IOUSBHostDevice", "IORegistryEntryName": "USB JTAG_serial debug unit",
+            "USB Product Name": "USB JTAG/serial debug unit", "USB Serial Number": serial, "idVendor": 0x303A,
+            "idProduct": 0x1001, "locationID": location}
+
+
+def device_list(tmp, *controllers):
+    """The controllers as `ioreg -p IOUSB -l -a` prints them, in a file; its path."""
+    path = tmp / "ioreg.plist"
+    path.write_bytes(plistlib.dumps({"IORegistryEntryName": "Root", "IORegistryEntryChildren": list(controllers)}))
+    return str(path)
 
 
 def test_5086_layout_refuses_naming_the_dial_and_the_max():
@@ -45,6 +70,22 @@ def test_boards_under_other_hubs_pass():
     # only, nothing stricter (#5115).
     rc, out, err = run("--port", PRO, "--ioreg-plist", str(USB / "other_hubs.plist"))
     check("other hubs", rc == 0, f"rc={rc}: {out}{err}")
+
+
+def test_a_hub_on_controller_0_is_told_from_controller_1(tmp):
+    # A port name drops the controller byte's leading zero: the Pro straight into controller 1 (0x01100000) and a board
+    # on port 1 of a hub on controller 0 (0x00110000) are both usbmodem1101. The dial on that hub's port 2 (0x00120000)
+    # shares no hub with the first Pro, and shares one with the second.
+    dial = board(0x00120000, "AA:BB:CC:00:00:02")
+    usb = device_list(tmp, controller(0, usb_hub(0x00100000, dial)),
+                      controller(0x01000000, board(0x01100000, "AA:BB:CC:00:00:01")))
+    rc, out, err = run("--port", "/dev/cu.usbmodem1101", "--ioreg-plist", usb)
+    check("pro on controller 1", rc == 0 and not out, f"rc={rc}: {out}{err}")
+    usb = device_list(tmp, controller(0, usb_hub(0x00100000, board(0x00110000, "AA:BB:CC:00:00:01"), dial)),
+                      controller(0x01000000))
+    rc, out, err = run("--port", "/dev/cu.usbmodem1101", "--ioreg-plist", usb)
+    check("pro on controller 0's hub", rc == 1 and out.splitlines() == [
+        "/dev/cu.usbmodem1201 (location 0x00120000, serial AA:BB:CC:00:00:02)"], f"rc={rc}: {out}{err}")
 
 
 def test_a_target_missing_from_the_list_still_checks_its_hub():
