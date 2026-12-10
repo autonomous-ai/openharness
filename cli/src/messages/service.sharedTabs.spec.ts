@@ -1746,6 +1746,20 @@ describe('messages across accounts, through a shared tab\'s relay', () => {
     t.service.stop()
   })
 
+  it('names, matches and shows a roster\'s entry under this account, on a machine that is not one of the account\'s, as another account\'s', async () => {
+    // Carol's roster lists, under Alice's account, a harness on a machine her account does not list, titled as her lead.
+    const stray = { accountId: 'u-alice', machineId: 'mx', machinePublicKey: b64e(carol.pub), agentId: 'e0e00001', name: 'lead', engine: 'claude' }
+    const t = memberOfTheirs({ own: ['lead', 'api'], more: ['api'], harnesses: [...bobs(1), stray] })
+    t.service.start()
+    await t.settle()
+    const roster = String((await t.ask({ action: 'send', pane: '%2' })).roster)
+    expect(roster).toContain('alice/lead-e0e0')
+    expect(roster).not.toContain('harness-e0e0')
+    expect(await t.ask({ action: 'send', pane: '%2', to: 'lead', text: 'x' })).toMatchObject({ recipients: [{ name: 'lead-lead' }] })
+    expect(await t.ask({ action: 'resolve', name: 'alice/lead-e0e0' })).toEqual({ error: 'OTHER_ACCOUNT', detail: 'alice/lead-e0e0 is another account\'s.' })
+    t.service.stop()
+  })
+
   it('a harness only in another account\'s tab counts no others', async () => {
     // api is in Carol's tab alone; lead and phone, of this account, are in `app`: api reaches nobody outside its tab
     // (the plan's call 14), so its note says Agent Messages are on in that tab, no count, and `harness send` alone lists
