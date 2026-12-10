@@ -2609,6 +2609,154 @@ static void test_page_reads_its_entry(void)
     CHECK(agent_page("a") && !pod_model_unread_find(&s_model, "a"));
 }
 
+// ---- M4: the Apps page (frame 09) ---------------------------------------------------------------------------
+
+static cable_app_t app_(const char *id, const char *name, int count, int waiting, int working)
+{
+    cable_app_t r = {.count = (uint8_t)count, .waiting = (uint8_t)waiting, .working = (uint8_t)working};
+    snprintf(r.id, sizeof r.id, "%s", id);
+    snprintf(r.name, sizeof r.name, "%s", name);
+    return r;
+}
+
+// `n` apps of one agent each, a0, a1, ...: n cards in the daemon's order.
+static void apps_of_one(int n, const char *shown)
+{
+    cable_app_t rows[POD_APPS_MAX];
+    for (int i = 0; i < n; i++) {
+        char id[CABLE_APP_ID_MAX];
+        snprintf(id, sizeof id, "a%d", i);
+        rows[i] = app_(id, id, 1, 0, 0);
+    }
+    max_feed_apps(&s_feed, rows, n, shown);
+}
+
+static bool apps_on_glass(void) { return screen().kind == MAX_SCREEN_APPS; }
+
+// Apps opens over the Overview or No agents yet alone, and closes on Back, a link drop, a row that takes the glass
+// and an agent's page.
+static void test_apps_open_and_close(void)
+{
+    CHECK(MAX_APPS_PAGES_MAX == 3);
+    seven();
+    CHECK(max_feed_turn_page(&s_feed, +1) && s_feed.page == 1);
+    CHECK(max_feed_apps_open(&s_feed) && apps_on_glass() && s_feed.apps_page == 0);
+    max_feed_back(&s_feed);
+    CHECK(screen().kind == MAX_SCREEN_OVERVIEW && s_feed.page == 1 && !s_feed.apps_open);
+    // A link drop and a relink: the Overview.
+    fresh();
+    CHECK(max_feed_apps_open(&s_feed));
+    max_feed_link(&s_feed, false);
+    CHECK(screen().kind == MAX_SCREEN_UNLINKED && !s_feed.apps_open);
+    max_feed_link(&s_feed, true);
+    static const char *const ids[] = {"a", "b", "c"};
+    listed(ids, 3, 3000);
+    CHECK(screen().kind == MAX_SCREEN_OVERVIEW);
+    // A row that takes the glass: the card; aside, the Overview.
+    needs_fresh();
+    CHECK(max_feed_apps_open(&s_feed));
+    feed(1, (ht_need_t[]){C1}, T_TAKE);
+    CHECK(tick(T_TAKE) && card_up() && !s_feed.apps_open);
+    CHECK(act(POD_A_NEED_ASIDE, "c1", T_TAKE + 700));
+    CHECK(screen().kind == MAX_SCREEN_OVERVIEW);
+    // An agent's page (the bell's, a card's face): the page, and Back from it the Overview.
+    fresh();
+    CHECK(max_feed_apps_open(&s_feed));
+    CHECK(max_feed_open(&s_feed, "a") && agent_page("a") && !s_feed.apps_open);
+    max_feed_back(&s_feed);
+    CHECK(screen().kind == MAX_SCREEN_OVERVIEW);
+    // No agents yet opens it too.
+    max_feed_init(&s_feed, &s_model);
+    max_feed_link(&s_feed, true);
+    CHECK(screen().kind == MAX_SCREEN_EMPTY && max_feed_apps_open(&s_feed) && apps_on_glass());
+    // Refused, and nothing changes: unlinked, Talk up, a card up, a page open.
+    max_feed_init(&s_feed, &s_model);
+    CHECK(!max_feed_apps_open(&s_feed) && !s_feed.apps_open);
+    fresh();
+    listening("a", 1000);
+    CHECK(!max_feed_apps_open(&s_feed) && !s_feed.apps_open && screen().kind == MAX_SCREEN_TALK);
+    card_short();
+    CHECK(!max_feed_apps_open(&s_feed) && !s_feed.apps_open && card_up());
+    fresh();
+    CHECK(max_feed_open(&s_feed, "a"));
+    CHECK(!max_feed_apps_open(&s_feed) && !s_feed.apps_open && agent_page("a"));
+}
+
+// Decision 4: the cards are pod_apps_cards' (the harness row first, none without agents), and Shown is the app the
+// Overview's column names, the Harness card on the window's tab.
+static void test_apps_cards_order(void)
+{
+    fresh();
+    const pro_agent_row_t rows[] = {{.id = "a"}, {.id = "b"}, {.id = "c"}};
+    max_feed_agents(&s_feed, rows, 3, true, true, 2000);
+    const cable_app_t apps[] = {app_("orca", "Orca", 5, 2, 1), app_("vscode", "VS Code", 2, 0, 1),
+                                app_("harness", "Harness", 2, 0, 1), app_("cursor", "Cursor", 0, 0, 0),
+                                app_("codex", "Codex", 3, 0, 2)};
+    max_feed_apps(&s_feed, apps, 5, "orca");
+    CHECK(max_feed_apps_open(&s_feed) && max_feed_apps_pages(&s_feed) == 1);
+    max_screen_t sc = screen();
+    static const char *const order[] = {"harness", "orca", "vscode", "codex"};
+    CHECK(sc.kind == MAX_SCREEN_APPS && sc.app_cards == 4);
+    for (int i = 0; i < 4; i++) CHECK(!strcmp(sc.app_card[i]->id, order[i]));
+    CHECK(sc.app_shown_card == 1);
+    max_feed_agents(&s_feed, rows, 3, false, true, 2100);   // the window's tab
+    sc = screen();
+    CHECK(sc.kind == MAX_SCREEN_APPS && sc.app_shown_card == 0);
+}
+
+// Six cards a page; a turn past either end is refused.
+static void test_apps_pages(void)
+{
+    fresh();
+    CHECK(max_feed_apps_pages(&s_feed) == 0);
+    apps_of_one(9, "");
+    CHECK(max_feed_apps_open(&s_feed) && max_feed_apps_pages(&s_feed) == 2);
+    max_screen_t sc = screen();
+    CHECK(sc.app_cards == 6 && !strcmp(sc.app_card[0]->id, "a0"));
+    CHECK(max_feed_apps_turn(&s_feed, +1) && s_feed.apps_page == 1);
+    sc = screen();
+    CHECK(sc.app_cards == 3 && !strcmp(sc.app_card[0]->id, "a6") && !strcmp(sc.app_card[2]->id, "a8"));
+    CHECK(!max_feed_apps_turn(&s_feed, +1) && s_feed.apps_page == 1);
+    CHECK(max_feed_apps_turn(&s_feed, -1) && s_feed.apps_page == 0);
+    CHECK(!max_feed_apps_turn(&s_feed, -1) && s_feed.apps_page == 0);
+    apps_of_one(POD_APPS_MAX, "");
+    CHECK(max_feed_apps_pages(&s_feed) == 3);
+    static const int cards[] = {6, 6, 4};
+    for (int p = 0; p < 3; p++) {
+        CHECK(p == 0 || max_feed_apps_turn(&s_feed, +1));
+        CHECK(screen().app_cards == cards[p]);
+    }
+}
+
+// A pick lands on the Overview's first page (decision 5); with Apps closed there is nothing to pick.
+static void test_apps_pick(void)
+{
+    seven();
+    CHECK(max_feed_turn_page(&s_feed, +1) && s_feed.page == 1);
+    apps_of_one(9, "");
+    CHECK(max_feed_apps_open(&s_feed) && max_feed_apps_turn(&s_feed, +1));
+    CHECK(max_feed_apps_pick(&s_feed));
+    CHECK(screen().kind == MAX_SCREEN_OVERVIEW && s_feed.page == 0 && !s_feed.apps_open);
+    CHECK(!max_feed_apps_pick(&s_feed));
+}
+
+// Review Focus 2: a list that shrinks under the page moves it to its last page, and Shown follows the new list.
+static void test_apps_list_changes_under_the_page(void)
+{
+    fresh();
+    const pro_agent_row_t rows[] = {{.id = "a"}, {.id = "b"}, {.id = "c"}};
+    max_feed_agents(&s_feed, rows, 3, true, true, 2000);
+    apps_of_one(9, "a7");
+    CHECK(max_feed_apps_open(&s_feed) && max_feed_apps_turn(&s_feed, +1));
+    CHECK(screen().app_shown_card == 1);
+    const cable_app_t four[] = {app_("orca", "Orca", 1, 0, 0), app_("codex", "Codex", 1, 0, 0),
+                                app_("vscode", "VS Code", 1, 0, 0), app_("kitty", "kitty", 1, 0, 0)};
+    max_feed_apps(&s_feed, four, 4, "vscode");
+    const max_screen_t sc = screen();
+    CHECK(sc.kind == MAX_SCREEN_APPS && s_feed.apps_page == 0 && sc.app_cards == 4);
+    CHECK(sc.app_shown_card == 2 && !strcmp(sc.app_card[2]->id, "vscode"));
+}
+
 int main(void)
 {
     test_agents();
@@ -2732,6 +2880,11 @@ int main(void)
     test_bell_rows_before_entries();
     test_bell_entry_under_talk();
     test_page_reads_its_entry();
+    test_apps_open_and_close();
+    test_apps_cards_order();
+    test_apps_pages();
+    test_apps_pick();
+    test_apps_list_changes_under_the_page();
     printf("test_max_feed: %d checks passed\n", checks);
     return 0;
 }
