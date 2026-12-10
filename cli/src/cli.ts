@@ -217,10 +217,10 @@ Machine:
   harness machines             list the machines on this account (this computer's is marked)
   harness search <words>       find the conversation on this computer that said them: every turn of
                                every harness, live or stopped (--limit=N, --json)
-  harness send <name> "text"   from an agent's pane: message a teammate in this tab (Agent Messages,
-                               Settings ▸ Experimental); \`harness send\` alone lists who is here
-  harness keys <name> <key>... as the tab's leader: press Enter, Esc, an arrow, Tab, a digit or C-c
-                               in a teammate's pane; \`harness keys --help\` lists them
+  harness send <name> "text"   from an agent's pane: message a harness of your account (Agent Messages,
+                               Settings ▸ Experimental); \`harness send\` alone lists them
+  harness keys <name> <key>... from a harness that leads a tab: press Enter, Esc, an arrow, Tab or a digit
+                               in a harness of your account that leads none; \`harness keys --help\` lists them
   harness whoami               who you are to Harness: which agent, which machine, whether you may start harnesses
   harness ps [--all]           the harnesses here: state, who started each, what each is about
   harness show <name>          a harness's state and last turn: what it was asked and what it answered

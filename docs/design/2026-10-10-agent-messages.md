@@ -2,9 +2,11 @@
 
 October 10, 2026.
 
-Harnesses in the same tab can message each other with one command, `harness send`. Harness delivers each
-message safely, says who sent it, and shows the traffic. Nothing else is built in: no roles, no inbox, no
-question ledger. The one addition is keys from the tab's leader (below). Agents choose their own conventions on top.
+Every harness of the account that is in a tab can message every other, in any tab and on any of the account's
+computers, with one command, `harness send`. Harness delivers each message safely, says who sent it, and shows the
+traffic. Nothing else is built in: no roles, no inbox, no question ledger. The one addition is keys from a harness that
+leads a tab (below). Agents choose their own conventions on top. Until December 10, 2026 a message went only between
+harnesses of one tab ([design](../plans/2026-12-10-account-agent-messages-design.md), #5104).
 
 ## Why
 
@@ -36,7 +38,8 @@ So the product needs a safe doorbell, and nothing more.
 
 Setup is putting harnesses in a tab. **Agent Messages** is one switch of the account, in Settings ▸ Experimental
 (`harness settings agent-messages on|off` from a terminal), and it is **off by default**: while it is on, every
-tab carries messages between its harnesses, on every computer of the account; off, no tab does. Until October 12
+harness of the account that is in a tab reaches every other, on every computer of the account; off, none does. A
+harness in no tab is not reached. Until October 12
 each tab had a switch of its own, a 💬 beside its ×, off by default; it was easy to hit by mistake, and the owner
 turned a tab off that way and failed a message waiting in it, so it became one setting (owner, 2026-10-12). That
 setting was each computer's, in Settings ▸ Agents, and on by default for part of that day; then the owner made it
@@ -49,7 +52,7 @@ How they work together comes from how they are prompted:
 - **Lead:** one agent gets the goal and "you lead the others in this tab". It sends the others their tasks.
   Agents left without a task start when the lead's message arrives.
 
-Anyone can message anyone in the tab. A lead owns the shared parts (integration branch, devices, interfaces);
+Any harness can message any other. A lead owns the shared parts (integration branch, devices, interfaces);
 it is not a switchboard. Harness has no roles; shared tabs add one optional label, a leader
 (below, delivery plan step 6).
 
@@ -64,8 +67,8 @@ tab's 💬.
 
 ### Settings ▸ Experimental
 
-**Agents in the same tab can message each other** (`agent_messages`), beside the other things the person lets
-agents do (docs/design/2026-10-11-agent-client.md), off by default. It is the account's (backend
+**Agent Messages** (`agent_messages`), with the line `Agents in your account message each other.`, beside the
+other things the person lets agents do (docs/design/2026-10-11-agent-client.md), off by default. It is the account's (backend
 lib/experimentalSettings.ts), so one choice holds on every computer the account signs in to. Each daemon keeps a
 copy in its data folder for its agents (`agent-settings.json`, `agentMessages`; cli/src/lib/agentSettings.ts),
 read again as the core starts, at every `desk_changed` (turning it publishes one) and every 5 minutes: a computer
@@ -99,28 +102,34 @@ Agent traffic never interrupts the person. Harness alerts only when the rate lim
 
 ```
 harness send <name>[,<name>…] "text"      # or --text-file PATH, a file in the temporary folder
-harness send                              # who is in this tab, the rules, and your last messages
+harness send                              # every harness of the account, by tab, the rules, your last messages
 harness send <name> --fyi "text"          # news no one must act on now: it waits for their next tool call
 harness send <name> "text" --file PATH    # and one file, from the temporary folder (Files, below)
 ```
 
-`<name>` is a harness's name as the roster shows it; a unique prefix is enough. A name is the session's title, so two harnesses
-can share one (two Codex agents titled themselves after the same task): a name shared with anyone in the tab,
-the sender included, is shown with the start of its id, `Ask teammate to create notes (07934321)`, and the id
-alone works too. A title the engine cut short (`claude-code-2026-10-1...`, Codex's own terminal title) also
-answers to the whole name. The note names a tab the person named; any other, which the windows label
+`<name>` is `Name-xxxx`: the harness's name (the session's title) and the first 4 characters of its agent id, more
+for two that share both, up to the shortest length that tells them apart; another account's harness in a shared tab
+is `<account>/Name-xxxx`. The same name is used in `send`, `show`, `keys`, the note, the list, the sender line, the
+log and every error; `harness ps` and the pane header keep their own names. It matches, in order: the full name in any
+case, a bare name only one harness of the account has, then a prefix, a title the engine cut short
+(`claude-code-2026-10-1...`, Codex's own terminal title) or the start of an id. Two or more matches are refused with
+`"x" could be api-1a2b or api-9f3c.`, naming at most 6; none with `No harness named "x" in your account. harness send
+lists them.` The note names a tab the person named; any other, which the windows label
 themselves (`code`, a project), is "this tab" (`named` in the backend's directory). The command prints the message
 ID and each recipient's state.
 
-While Agent Messages are on and a tab has two or more harnesses, each agent receives a short note through the
-messages hook (below) at its next tool call, and again when the roster changes; turned off, the notes waiting
+While Agent Messages are on and the account has two or more harnesses in tabs, each agent receives a short note
+through the messages hook (below) at its next tool call, and again when the roster changes. It lists the harness's
+tabmates, grouped by tab only for a harness in more than one tab, each once; then `N more in other tabs: harness send
+lists them.`, left out at 0, so a harness alone in its tab gets only that line. `harness send` alone lists every
+harness of the account by tab, its own tabs first, each once, at most 200, then `N more`; turned off, the notes waiting
 are taken back. An agent whose context was
 compacted runs `harness send` alone to read them, and its last few messages, again:
 
 ```
 [Harness] Agent Messages are on in tab "app". Teammates:
-  lead   Codex · studio · shop (main)
-  api    Claude Code · laptop · shop (api-v2)
+  lead-07a1   Codex · studio · shop (main)
+  api-3c9e    Claude Code · laptop · shop (api-v2)
 Message them: harness send <name> "…" (`harness send` alone lists them and your unread messages), rather
 than your own agent messaging (such as SendMessage): only harness send reaches every teammate.
 Work on your own task and message a teammate only when they need it: you are blocked on something they
@@ -169,7 +178,7 @@ file in the temporary folder (its real path, one name): otherwise it could read 
 the sandbox keeps from it, and send that to a teammate on another machine.
 
 `harness send` says plainly why it sent nothing: `MESSAGES_OFF` while Agent Messages are off ("The person turns
-on "Agents in the same tab can message each other" in Settings ▸ Experimental, or runs `harness settings
+on "Agent Messages" in Settings ▸ Experimental, or runs `harness settings
 agent-messages on`"), answered
 before the tabs are read; `NO_TEAMMATES` for an agent alone in its tab, or in none (`harness send` alone still
 answers "No teammates in this tab yet." and its last messages); `NOT_IN_TAB` when the recipient left the tab
@@ -244,11 +253,20 @@ tab's flag beside its panes, and sets it at `PATCH /api/agent-messages/tabs/:tab
 a tab's 💬 from it and turn it through the daemon's proxy. No daemon reads the flag now, and the daemon passes the
 switch on without acting on it.
 
-A message goes only to harnesses that share a tab with the sender, while the sender's computer has Agent
-Messages on. The sender's daemon checks; the recipient's daemon checks again before delivering, against its own
-setting too (a hand-over to a computer with it off fails, "Agent Messages are off on its computer"), and holds
-its deliveries until it has read the directory. Only another of the owner's machines hands a message over
-(`deliver`), never a process on this one, and never naming this machine as the sender.
+A message goes to any harness of the account that is in one of the account's own tabs, while the sender's computer
+has Agent Messages on. Another account's harness is reached only inside the shared tab both are in, by that tab's
+signed roster, as before. The sender's daemon checks; the recipient's daemon checks again before delivering, against
+its own directory and its own setting too (a hand-over to a computer with it off fails, "Agent Messages are off on its
+computer"), and holds its deliveries until it has read the directory. Only another of the owner's machines hands a
+message over (`deliver`), never a process on this one. The sending computer is the relay's record of who asked
+(`Asker.machine`), never the request's own `machineId`: a request that names another is refused, `That request did
+not come from the computer it names.`; the same holds for a file's chunks, keys, and `tell`, `started` and `handed`
+from another computer. A message between two tabs is logged under each end's tabs, marked `to <tab>` or `from <tab>`,
+never twice in one tab, and the recipient reads which tab it came from.
+
+An older computer, whose `who` answer carries no account mark, takes a message only inside a tab it shares with the
+sender; outside one the sender refuses first with `Update Harness on <computer>.` `show` by name reaches it, as
+`--machine` does. One that answers no `who` is offline.
 
 ### Delivery
 
@@ -377,41 +395,45 @@ another account's through a shared tab.
 - **Logs and measures.** Named log lines only (`[agent-files] spooled`, `handed over`, `received`, `refused`,
   `swept`, `sweep failed`): bytes, counts, seconds and failure codes, never a file's content, name, path or an id.
 
-### Keys from the leader
+### Keys from a leader
 
-December 8, 2026 ([design](../plans/2026-12-08-leader-sends-keys-design.md), #4886). The tab's leader unsticks a
-teammate with the keys the person would press: a held message's Enter, a popup's Esc, a dialog's option, a turn's
-Ctrl-C.
+December 8, 2026 ([design](../plans/2026-12-08-leader-sends-keys-design.md), #4886); across the account since
+December 10 ([design](../plans/2026-12-10-account-agent-messages-design.md), #5104). A harness that leads a tab
+unsticks another with the keys the person would press: a held message's Enter, a popup's Esc, a dialog's option.
 
 ```
-harness keys <teammate> <key> [<key>...]
+harness keys <name> <key> [<key>...]
 ```
 
-- **Keys.** `Enter`, `Esc`, `Up`, `Down`, `Left`, `Right`, `Tab`, `0`-`9`, `C-c`, read in any case (`enter`, `ESC`).
+- **Keys.** `Enter`, `Esc`, `Up`, `Down`, `Left`, `Right`, `Tab`, `0`-`9`, read in any case (`enter`, `ESC`). No
+  `C-c`: an older leader's is refused as any key not listed.
   At most 16 in one command and one digit (a digit picks an option; two would type a code), pressed in order. No key
   types a letter, a word or a paste: `harness send` carries words. Anything else is refused before any key is pressed,
   and a command is checked whole before its first key. It prints `sent`, or the refusal in one line.
 - **No question.** It runs without a permission question, as `harness send` does.
-- **Who may.** Only the tab's leader, to a member of the same tab. The computer that holds the teammate's pane
-  checks it, from its own directory: the sender's pane is the tab's leader, and the named teammate is still the same
-  harness there (the same agent id running the same engine), else `<teammate> changed, ask again`. Any dialog may be
+- **Who may.** A harness that leads a tab (the `leader` of one of the account's own tabs; another account's roster
+  never makes one), into any harness of the account that leads none: a leader never presses keys in another leader,
+  the PM included, and a stuck leader goes to the person. The computer that holds the target's pane checks it, from
+  its own fresh directory: the asking computer is the relay's record (`That request did not come from the computer it
+  names.`), the sender leads a tab (`Only a harness that leads a tab presses keys.`), the target leads none (`<name>
+  leads a tab: ask the person.`), the target is the account's (`<name> is another account's.`), and it is still the
+  same harness there (the same agent id running the same engine), else `<name> changed, ask again`. Any dialog may be
   answered, a permission dialog included: the code limits the keys, never the dialog, and reads no screen first. When
-  the leader should answer one is guidance (docs/joining.md). "Only the leader" guards against mistakes, not a
+  a leader should answer one is guidance (docs/joining.md). "Only a leader" guards against mistakes, not a
   hostile agent: every agent on the computer runs as the person.
 - **Which computers.** This one and the person's own other computers, by `harness send`'s path (the paired E2EE
-  relay). A computer shared with this one (a guest, `NOT_YOURS`: `<teammate> is on a computer shared with you, not
-  yours`) and a tab another account owns (`THEIR_TAB`: `<teammate> is in another account's tab, not yours`) are
-  refused. In the person's own tab shared with another account, keys pass only between the person's own harnesses: another account's harness is
-  never a teammate for keys (`FOREIGN_TAB`: `<teammate> is on another account's computer, not yours`), and a leader
-  of another account never counts as the leader (`NOT_LEADER`). An older teammate computer answers
-  `<teammate>'s Harness is too old for keys`.
-- **Busy, offline or unconfirmed.** `OFFLINE` (`<teammate>'s computer is offline`) only when the request never
-  left the leader's computer. `UNCONFIRMED` (`<teammate> may have taken the keys: read it with harness show before
+  relay). Another account's harness, or one on a computer another account owns or shares with this one, is refused
+  (`OTHER_ACCOUNT`), and so is the person's own harness listed only in a tab another account owns (`THEIR_TAB`:
+  `<name> is in another account's tab, not yours`). An older computer (no account mark in its `who` answer) is
+  refused before any key, inside a tab too, so the rules hold wherever keys are pressed: `Update Harness on
+  <computer>.`
+- **Busy, offline or unconfirmed.** `OFFLINE` (`<name>'s computer is offline`) only when the request never
+  left the leader's computer. `UNCONFIRMED` (`<name> may have taken the keys: read it with harness show before
   pressing again`) whenever the keys may have gone in: some were pressed before one was not taken, or the answer was
-  lost after the request left (a line that closed or went quiet, a fault of the teammate's computer). `PANE_BUSY`
-  (`<teammate>'s pane is busy: try again`, counted as `busy`): a question's answer or the model picker holds the pane,
+  lost after the request left (a line that closed or went quiet, a fault of the target's computer). `PANE_BUSY`
+  (`<name>'s pane is busy: try again`, counted as `busy`): a question's answer or the model picker holds the pane,
   eight commands already wait for it, or it was not free in time; nothing was pressed. Each side has its deadline:
-  the teammate's computer reaches its key door within 10 s of the command's arrival or presses nothing, the door
+  the target's computer reaches its key door within 10 s of the command's arrival or presses nothing, the door
   waits for the pane 8 s at most, the leader's computer answers within 28 s (inside the daemon's 30 s wait for Agent
   Messages) and the command line waits 40 s.
 - **The core's door.** The receiving computer's Agent Messages presses the keys through `agent_keys`, a door the core
@@ -420,12 +442,12 @@ harness keys <teammate> <key> [<key>...]
   command never lands between a message's paste and its Enter. Desktop's raw terminal stream takes no lock, so an
   Enter can submit a person's half-typed draft in that pane: no screen is read before a key. It is an exception to the core audit's rule 5, for input (docs/design/2026-11-12-core-audit.md section 5).
   A command that arrives twice is pressed once.
-- **What the person sees.** Each command is an entry of its own kind in the tab's history (within its 2,000):
-  time, from → to, `keys: Enter` or `keys: 2 Enter`, and a short state, with a refusal's reason on a line under it,
-  in Show Agent Messages. The teammate's pane header shows `⌨ <leader>` for about 5 seconds, from the same
+- **What the person sees.** Each command is an entry of its own kind in the history of each end's tabs (within each
+  one's 2,000): time, from → to, `keys: Enter` or `keys: 2 Enter`, and a short state, with a refusal's reason on a line under it,
+  in Show Agent Messages. The target's pane header shows `⌨ <leader>` for about 5 seconds, from the same
   `messages_changed` frame as `← <sender>`; an older Desktop shows `← <leader>` there, as if a message.
 - **Limits.** 60 keys a minute per sender, then `60 keys a minute: try again in <n> s`.
-- **Logs and measures.** One log line per command on the sending computer, and one on the teammate's when it is
+- **Logs and measures.** One log line per command on the sending computer, and one on the target's when it is
   another, with the tab, the count of keys and their kinds (a digit as `digit`), and the result; no content, no ids of
   people or harnesses. The sending computer counts each command once, through Agent Messages' core link
   (`count`): `agent_keys_sent` and `agent_keys_refused_<reason>`; the receiving computer counts nothing.
