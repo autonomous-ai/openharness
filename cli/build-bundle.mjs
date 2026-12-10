@@ -23,6 +23,7 @@ import { readDevWatchBundle, readProcessImageBundle } from './scripts/lib/proces
 import { leanBlock } from './scripts/lib/leanBlock.mjs'
 import { asciiOnly } from './scripts/lib/asciiOnly.mjs'
 import { copyPtyPayload } from './scripts/lib/ptyPayload.mjs'
+import { bundleCheckOptions, checkBuild, shippedAsWritten } from './scripts/lib/bundleLoads.mjs'
 import { fileURLToPath } from 'node:url'
 import { basename } from 'node:path'
 const modelManagerBundle = JSON.stringify(readModelManagerBundle(fileURLToPath(new URL('../store/agents/autonomous-grid', import.meta.url))))
@@ -121,6 +122,7 @@ const options = {
   keepNames: true,
   legalComments: 'eof',
   logLevel: 'info',
+  ...bundleCheckOptions,
 }
 
 // Both lean builds refer to one asset file. Moving Store setup out of the core must not duplicate the
@@ -174,7 +176,7 @@ for (const file of leanCore.outputFiles) {
   leanFiles[name] = asciiOnly(file.text)
 }
 
-await esbuild.build({
+const cli = await esbuild.build({
   ...options,
   // Still one file, which the self-updater downloads, verifies and swaps whole. Its entry decides what a
   // process loads (src/entry.ts), and the master starts itself, the core and the services from the lean
@@ -187,7 +189,7 @@ appendFileSync(`${outDir}/cli.js`, leanBlock(leanFiles))
 
 // The Windows follower of a session's inbox, on its own (src/inboxEntry.ts): one runs per Claude Code session, and
 // Node compiles all of the file it starts on, so harness.exe starts it on this one instead of cli.js.
-await esbuild.build({ ...options, entryPoints: ['src/inboxEntry.ts'], outfile: `${outDir}/inbox.mjs` })
+const inbox = await esbuild.build({ ...options, entryPoints: ['src/inboxEntry.ts'], outfile: `${outDir}/inbox.mjs` })
 writeFileSync(`${outDir}/inbox.mjs`, asciiOnly(readFileSync(`${outDir}/inbox.mjs`, 'utf8')))
 
 copyFileSync('hook/notify.mjs', `${outDir}/notify.mjs`)
@@ -195,5 +197,16 @@ copyFileSync('hook/notify.mjs', `${outDir}/notify.mjs`)
 // Windows: the pty host and its ConPTY payload in dist/pty/, when they were built (scripts/lib/ptyPayload.mjs).
 const ptyFiles = copyPtyPayload({ ptyDir: fileURLToPath(new URL('../pty', import.meta.url)), outDir })
 if (ptyFiles.length) console.log(`✓ Copied ${ptyFiles.join(', ')} into ${outDir}/pty`)
+
+// Every file the release ships loads only its own files and Node's built-ins: each build above, and the two scripts
+// it ships as written (notify.mjs, and the status line script cli.js carries).
+const hookScripts = await Promise.all(['hook/notify.mjs', 'hook/statusline.mjs'].map((file) => shippedAsWritten(file)))
+try {
+  checkBuild(builtinAssets, lean, leanCore, cli, inbox, ...hookScripts)
+} catch (error) {
+  // No file is left that `upload-cli.sh --no-build` could ship.
+  rmSync(outDir, { recursive: true, force: true })
+  throw error
+}
 
 console.log(`✓ Bundled ${outDir}/cli.js (v${version}) + ${outDir}/notify.mjs + ${outDir}/inbox.mjs`)
