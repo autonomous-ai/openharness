@@ -1016,6 +1016,120 @@ static void pod_model_test_unread_expiry(void) {
     CHECK(M.unread_count == 1);
 }
 
+// The oracle: pod_ui_notify_text's join loop as it stood in pod_glue.c before pod_model_recap_joined, `sizeof joined`
+// become `cap`.
+static void old_recap_join(const pod_agent_t *a, char *joined, size_t cap) {
+    size_t pos = 0;
+    joined[0] = 0;
+    for (int i = 0; i < a->recap_lines && pos + 1 < cap; i++) {   // the recap's sentences, joined
+        const char *l = a->recap + a->line_at[i];
+        if (!*l) continue;
+        int n = snprintf(joined + pos, cap - pos, "%s%s", pos ? " " : "", l);
+        if (n < 0) break;
+        pos += (size_t)n < cap - pos ? (size_t)n : cap - pos - 1;
+    }
+    pod_utf8_trim(joined);
+}
+
+static pod_agent_t RJ;
+
+// recap[] laid out as pod_model_recap leaves it: n NUL-terminated lines back to back, line_at[] their offsets.
+static void recap_set(const char *const lines[], int n) {
+    memset(&RJ, 0, sizeof RJ);
+    size_t at = 0;
+    for (int i = 0; i < n; i++) {
+        size_t len = strlen(lines[i]);
+        assert(at + len < sizeof RJ.recap);
+        RJ.line_at[i] = (uint16_t)at;
+        memcpy(RJ.recap + at, lines[i], len + 1);
+        at += len + 1;
+    }
+    RJ.recap_lines = (uint8_t)n;
+}
+
+// The new join against the oracle at cap; the result ends within cap and writes nothing past it.
+static void recap_joined_matches(size_t cap) {
+    char want[POD_UNREAD_TEXT], got[POD_UNREAD_TEXT + 1];
+    assert(cap >= 1 && cap <= POD_UNREAD_TEXT);
+    old_recap_join(&RJ, want, cap);
+    memset(got, 0x55, sizeof got);
+    pod_model_recap_joined(&RJ, got, cap);
+    CHECK(memchr(got, 0, cap) != NULL);
+    CHECK(got[cap] == 0x55);
+    CHECK(!strcmp(got, want));
+    CHECK(utf8_ok(got));
+}
+
+static void pod_model_test_recap_joined_matches_the_old_join(void) {
+    const size_t cap = POD_UNREAD_TEXT;
+    char got[8];
+
+    recap_set(NULL, 0);   // no recap
+    recap_joined_matches(cap);
+    pod_model_recap_joined(&RJ, got, sizeof got);
+    CHECK(got[0] == 0);
+
+    const char *one[] = {"Fixed the bug."};
+    recap_set(one, 1);
+    recap_joined_matches(cap);
+
+    const char *three[] = {"Fixed the bug.", "Added a test.", "Tidy 3.5 version"};
+    recap_set(three, 3);
+    recap_joined_matches(cap);
+    char full[POD_UNREAD_TEXT];
+    pod_model_recap_joined(&RJ, full, sizeof full);
+    CHECK(!strcmp(full, "Fixed the bug. Added a test. Tidy 3.5 version"));
+
+    const char *gap[] = {"First.", "", "Second."};   // an empty line is skipped, with no double space
+    recap_set(gap, 3);
+    recap_joined_matches(cap);
+    pod_model_recap_joined(&RJ, full, sizeof full);
+    CHECK(!strcmp(full, "First. Second."));
+
+    const char *s40 = "This sentence holds exactly forty bytes.";   // 10 of them join past 239 bytes
+    const char *ten[10];
+    for (int i = 0; i < 10; i++) ten[i] = s40;
+    recap_set(ten, 10);
+    recap_joined_matches(cap);
+    pod_model_recap_joined(&RJ, full, sizeof full);
+    CHECK(strlen(full) == POD_UNREAD_TEXT - 1);
+
+    // A 2-byte character across byte 239: 200 + " " + 37 puts its lead byte at 238 and its tail past the cap.
+    char l200[201], l40[48];
+    memset(l200, 'x', 200); l200[200] = 0;
+    memset(l40, 'y', 37); memcpy(l40 + 37, "\xC3\xA9zz", 5);
+    const char *split[] = {l200, l40};
+    recap_set(split, 2);
+    recap_joined_matches(cap);
+    pod_model_recap_joined(&RJ, full, sizeof full);
+    CHECK(strlen(full) == 238);
+
+    // 64 lines filling recap[]'s 2048 bytes: 31 bytes each and their NULs.
+    static char lines64[POD_RECAP_LINES][40];
+    const char *many[POD_RECAP_LINES];
+    for (int i = 0; i < POD_RECAP_LINES; i++) {
+        snprintf(lines64[i], sizeof lines64[i], "Line %02d of the long recap here.", i);
+        assert(strlen(lines64[i]) == 31);
+        many[i] = lines64[i];
+    }
+    recap_set(many, POD_RECAP_LINES);
+    CHECK(RJ.line_at[POD_RECAP_LINES - 1] + 32 == POD_RECAP_BYTES);
+    recap_joined_matches(cap);
+
+    recap_set(three, 3);   // cap 1 holds only the NUL
+    recap_joined_matches(1);
+    got[0] = 'z';
+    pod_model_recap_joined(&RJ, got, 1);
+    CHECK(got[0] == 0);
+
+    got[0] = 'z';   // no agent: ""
+    pod_model_recap_joined(NULL, got, sizeof got);
+    CHECK(got[0] == 0);
+    got[0] = 'z';   // cap 0: nothing written
+    pod_model_recap_joined(&RJ, got, 0);
+    CHECK(got[0] == 'z');
+}
+
 static void pod_model_test_unread(void) {
     fresh();
     CHECK(M.unread_count == 0);
@@ -1905,6 +2019,7 @@ int main(void) {
     pod_model_test_offline_members();
     pod_model_test_unread();
     pod_model_test_unread_expiry();
+    pod_model_test_recap_joined_matches_the_old_join();
     pod_model_test_console_data();
     pod_model_test_step_total_and_fresh();
     pod_model_test_apps();
