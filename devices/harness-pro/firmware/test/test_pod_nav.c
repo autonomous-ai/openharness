@@ -2048,6 +2048,286 @@ static void nav_test_card_survives_follow(void) {
     CHECK(!N.card.up && !N.card.reply_row[0] && !N.card.clarify_ms);
 }
 
+// ---- the Needs mode (the Inbox mode): the stack is rooted at the calm screen and Talk's lists push on it; listening is an
+// overlay (N.listen), not a frame ----
+static uint32_t s_draws;
+static uint32_t draw_next(void) { return s_draws++; }   // the calm pick's seam: 0, 1, 2, ... is StandBy, Ripple, Orbit with the wall clock
+static void talked_row(pod_talked_t *r, const char *id, const char *name, const char *engine, pod_talked_state_t st) {
+    memset(r, 0, sizeof *r);
+    snprintf(r->id, sizeof r->id, "%s", id);
+    snprintf(r->name, sizeof r->name, "%s", name);
+    snprintf(r->engine, sizeof r->engine, "%s", engine);
+    r->state = st;
+}
+// ring()'s model (Build: a1 a2 a3, Docs: a4, ChatGPT's ring a5 a6 shown; apps Harness, ChatGPT, VS Code) in the Needs mode with the
+// wall clock set, and Recents: far (an agent the ring does not hold), then a2. The nav on the calm screen, its scene the first draw.
+static void needs_fresh(void) {
+    ring();
+    pod_model_mode(&M, POD_MODE_NEEDS);
+    pod_model_wall(&M, 1796812920u, 0, true, 0);
+    pod_talked_t r[2];
+    talked_row(&r[0], "far", "Faraway", "codex", POD_TALKED_WORKING);
+    talked_row(&r[1], "a2", "Beta", "codex", POD_TALKED_IDLE);
+    pod_model_talked(&M, r, 2);
+    s_draws = 0;
+    pod_model_random(draw_next);
+    pod_nav_init_needs(&N, &M);
+}
+
+static void nav_test_needs_init_is_calm(void) {
+    fresh();
+    to_agent(0, 0);                   // a Pets stack, a card and a voice: the mode's first screen forgets them
+    N.card.up = true;
+    N.listen.on = true;
+    pod_model_wall(&M, 1796812920u, 0, true, 0);
+    s_draws = 0;
+    pod_model_random(draw_next);
+    pod_nav_init_needs(&N, &M);
+    CHECK(N.depth == 1 && top()->view == POD_V_CALM && N.calm == POD_CALM_STANDBY && s_draws == 1);
+    CHECK(!N.card.up && !N.listen.on);
+    pod_model_reset(&M);              // no wall clock: StandBy is never drawn (D8), the next draw is {Ripple, Orbit}[1]
+    pod_nav_init_needs(&N, &M);
+    CHECK(N.depth == 1 && top()->view == POD_V_CALM && N.calm == POD_CALM_ORBIT);
+    pod_model_random(NULL);
+}
+
+static void nav_test_needs_talk_from_root(void) {
+    needs_fresh();
+    pod_out_t o = act(POD_A_NEEDS_TALK, 0, 0);
+    CHECK(o.fx == POD_FX_NONE && N.depth == 2 && N.stack[0].view == POD_V_CALM && top()->view == POD_V_TALK_LIST && top()->scroll == 0);
+    act(POD_A_SCROLL, 3, 0);
+    CHECK(top()->scroll == 3);
+    act(POD_A_TABS_LIST, 0, 0);
+    act(POD_A_TAB_AGENTS, 0, 0);
+    CHECK(N.depth == 4);
+    o = act(POD_A_NEEDS_TALK, 0, 0);   // from deeper in Talk: the root, then Talk's list at its top
+    CHECK(o.fx == POD_FX_NONE && N.depth == 2 && top()->view == POD_V_TALK_LIST && top()->scroll == 0);
+    fresh();                          // Pets has no Talk list
+    CHECK(act(POD_A_NEEDS_TALK, 0, 0).fx == POD_FX_NONE && N.depth == 1 && top()->view == POD_V_TABS);
+    pod_model_random(NULL);
+}
+
+// Home is the root with its scene drawn again (D3: a fresh pick each time the empty screen begins), from Talk or on the root.
+static void nav_test_needs_home_picks_again(void) {
+    needs_fresh();
+    act(POD_A_NEEDS_TALK, 0, 0);
+    act(POD_A_TALK_APP, 1, 0);
+    pod_out_t o = act(POD_A_NEEDS_HOME, 0, 0);
+    CHECK(o.fx == POD_FX_NONE && N.depth == 1 && top()->view == POD_V_CALM && N.calm == POD_CALM_RIPPLE);
+    act(POD_A_NEEDS_HOME, 0, 0);
+    CHECK(N.depth == 1 && N.calm == POD_CALM_ORBIT);
+    fresh();                          // Pets: nothing
+    to_agent(0, 0);
+    CHECK(act(POD_A_NEEDS_HOME, 0, 0).fx == POD_FX_NONE && N.depth == 3 && top()->view == POD_V_AGENT);
+    pod_model_random(NULL);
+}
+
+static void nav_test_tab_then_agents_then_back_twice(void) {
+    needs_fresh();
+    act(POD_A_NEEDS_TALK, 0, 0);
+    CHECK(act(POD_A_TAB_AGENTS, 1, 0).fx == POD_FX_NONE && N.depth == 2);   // a tab's agents come from Tabs' list only
+    pod_out_t o = act(POD_A_TABS_LIST, 0, 0);                               // Harness's row
+    CHECK(o.fx == POD_FX_NONE && N.depth == 3 && top()->view == POD_V_TABS_LIST);
+    CHECK(act(POD_A_TABS_LIST, 0, 0).fx == POD_FX_NONE && N.depth == 3);    // from Talk's list only
+    CHECK(act(POD_A_TAB_AGENTS, 2, 0).fx == POD_FX_NONE && N.depth == 3);   // no such tab
+    o = act(POD_A_TAB_AGENTS, 1, 0);                                        // Docs
+    CHECK(o.fx == POD_FX_NONE && N.depth == 4 && top()->view == POD_V_AGENTS_LIST && top()->tab == 1 && !strcmp(top()->tab_id, "s2"));
+    const pod_agent_t *l[POD_AGENTS_MAX];
+    CHECK(pod_nav_list(&N, &M, l, POD_AGENTS_MAX) == 1 && !strcmp(l[0]->id, "a4"));
+    CHECK(act(POD_A_BACK, 0, 0).fx == POD_FX_NONE && N.depth == 3 && top()->view == POD_V_TABS_LIST);   // the ‹ (arg 0)
+    CHECK(act(POD_A_BACK, 1, 0).fx == POD_FX_NONE && N.depth == 2 && top()->view == POD_V_TALK_LIST);   // the side button (arg 1)
+    // Back from Talk's list is the Inbox, its scene drawn again; on the root Back does nothing
+    CHECK(act(POD_A_BACK, 1, 0).fx == POD_FX_NONE && N.depth == 1 && top()->view == POD_V_CALM && N.calm == POD_CALM_RIPPLE);
+    act(POD_A_BACK, 1, 0);
+    CHECK(N.depth == 1 && N.calm == POD_CALM_RIPPLE && s_draws == 2);
+    pod_model_random(NULL);
+}
+
+static void nav_test_talk_app_emits_app_pick(void) {
+    needs_fresh();
+    CHECK(act(POD_A_TALK_APP, 1, 0).fx == POD_FX_NONE && N.depth == 1);   // from Talk's list only
+    act(POD_A_NEEDS_TALK, 0, 0);
+    pod_out_t o = act(POD_A_TALK_APP, 2, 0);                              // VS Code: its ring is not here yet
+    CHECK(o.fx == POD_FX_APP_PICK && !strcmp(o.agent, "vscode") && o.row[0] == 0);
+    CHECK(N.depth == 3 && top()->view == POD_V_AGENTS_LIST && top()->tab == POD_TAB_APP && !strcmp(top()->tab_id, "vscode"));
+    const pod_agent_t *l[POD_AGENTS_MAX];
+    CHECK(pod_nav_list(&N, &M, l, POD_AGENTS_MAX) == 0);                  // the list shows the ring once it lands
+    act(POD_A_BACK, 0, 0);
+    o = act(POD_A_TALK_APP, 1, 0);                                        // ChatGPT, whose ring is here: its agents at once
+    CHECK(o.fx == POD_FX_APP_PICK && !strcmp(o.agent, "codex") && top()->tab == POD_TAB_APP && !strcmp(top()->tab_id, "codex"));
+    CHECK(pod_nav_list(&N, &M, l, POD_AGENTS_MAX) == 2 && !strcmp(l[0]->id, "a5") && !strcmp(l[1]->id, "a6"));
+    act(POD_A_BACK, 0, 0);
+    CHECK(act(POD_A_TALK_APP, 3, 0).fx == POD_FX_NONE && N.depth == 2);   // no such row
+    pod_app_t none[3];                                                    // an app with no agents has nothing to pick, as on Home
+    memcpy(none, k_apps, sizeof none);
+    none[2].count = 0;
+    pod_model_apps(&M, none, 3, "codex");
+    CHECK(act(POD_A_TALK_APP, 2, 0).fx == POD_FX_NONE && N.depth == 2);
+    pod_model_random(NULL);
+}
+
+static void nav_test_talk_to_recent_outside_ring_emits_voice_begin(void) {
+    needs_fresh();
+    CHECK(!pod_model_find(&M, "far"));
+    CHECK(act(POD_A_TALK_TO, 0, 5).fx == POD_FX_NONE && !N.listen.on);   // not from the calm screen
+    act(POD_A_NEEDS_TALK, 0, 0);
+    pod_out_t o = act(POD_A_TALK_TO, 0, 1234);
+    CHECK(o.fx == POD_FX_VOICE_BEGIN && !strcmp(o.agent, "far") && o.row[0] == 0);
+    CHECK(N.listen.on && !N.listen.sending && !N.listen.checked && N.listen.started_ms == 1234);
+    CHECK(!strcmp(N.listen.agent, "far") && !strcmp(N.listen.name, "Faraway") && !strcmp(N.listen.engine, "codex"));
+    CHECK(N.depth == 2 && top()->view == POD_V_TALK_LIST);               // an overlay: the list stays under it, no TALK frame
+    CHECK(act(POD_A_TALK_TO, 1, 1300).fx == POD_FX_NONE && !strcmp(N.listen.agent, "far"));   // one voice at a time
+    memset(&N.listen, 0, sizeof N.listen);
+    CHECK(act(POD_A_TALK_TO, 2, 1400).fx == POD_FX_NONE && !N.listen.on);                     // no such row
+    // An agents list's row: the agent as the roster has it
+    act(POD_A_TABS_LIST, 0, 0);
+    act(POD_A_TAB_AGENTS, 0, 0);                                          // Build: a1 a2 a3
+    o = act(POD_A_TALK_TO, 1, 1500);
+    CHECK(o.fx == POD_FX_VOICE_BEGIN && !strcmp(o.agent, "a2") && !strcmp(N.listen.name, "Beta") && !strcmp(N.listen.engine, "codex"));
+    CHECK(N.depth == 4 && top()->view == POD_V_AGENTS_LIST);
+    memset(&N.listen, 0, sizeof N.listen);
+    // An offline machine has nobody to hear it (its row has no hit; a stale tap is no pick either)
+    static const char *x[] = {"a1", "a2", "a3"}, *y[] = {"a4", "zz"};
+    const char *const *ids[2] = {x, y};
+    uint8_t cnt[2] = {3, 2};
+    cable_swarm_t it[2] = {{"s1", "Build", 3, 3}, {"s2", "Docs", 2, 2}};
+    static pod_member_meta_t meta[2][POD_PANES_MAX];
+    memset(meta, 0, sizeof meta);
+    meta[1][1] = (pod_member_meta_t){"Zed", "codex", "Far Mac", true, false};
+    pod_model_swarms_meta(&M, it, ids, cnt, 2, "s1", NULL, 0, meta);
+    pod_nav_sync(&N, &M);
+    act(POD_A_BACK, 1, 0);
+    act(POD_A_TAB_AGENTS, 1, 0);                                          // Docs: a4, zz
+    const pod_agent_t *l[POD_AGENTS_MAX];
+    CHECK(pod_nav_list(&N, &M, l, POD_AGENTS_MAX) == 2 && pod_model_eff(&M, l[1]) == POD_OFFLINE);
+    CHECK(act(POD_A_TALK_TO, 1, 1600).fx == POD_FX_NONE && !N.listen.on);
+    o = act(POD_A_TALK_TO, 0, 1700);
+    CHECK(o.fx == POD_FX_VOICE_BEGIN && !strcmp(o.agent, "a4") && !strcmp(N.listen.name, "Delta"));
+    pod_model_random(NULL);
+}
+
+static void nav_test_needs_listen_survives_sync(void) {
+    needs_fresh();
+    act(POD_A_NEEDS_TALK, 0, 0);
+    act(POD_A_TALK_TO, 0, 100);                                           // far, which the ring does not hold
+    pod_model_turn(&M, "a1", "done", NULL, 0, 200);
+    pod_out_t o = pod_nav_sync(&N, &M);
+    CHECK(o.fx == POD_FX_NONE && N.listen.on && !strcmp(N.listen.agent, "far") && N.depth == 2 && top()->view == POD_V_TALK_LIST);
+    memset(&N.listen, 0, sizeof N.listen);
+    // An agents list's agent that leaves the roster, then its tab closing: still listening, Talk's list under it
+    act(POD_A_TABS_LIST, 0, 0);
+    act(POD_A_TAB_AGENTS, 0, 0);                                          // Build
+    act(POD_A_TALK_TO, 1, 300);                                           // a2
+    pod_model_agents_begin(&M);
+    pod_model_agent(&M, "a1", "Alpha", "claude", "mac");
+    pod_model_agent(&M, "a3", "Gamma", "gemini", "box");
+    pod_model_agent(&M, "a4", "Delta", "claude", "box");
+    pod_model_agents_end(&M);
+    o = pod_nav_sync(&N, &M);
+    CHECK(!pod_model_find(&M, "a2") && o.fx == POD_FX_NONE && N.listen.on && !strcmp(N.listen.agent, "a2") && N.depth == 4);
+    static const char *y[] = {"a4"};
+    const char *const *ids[1] = {y};
+    uint8_t cnt[1] = {1};
+    cable_swarm_t it[1] = {{"s2", "Docs", 1, 1}};
+    pod_model_swarms(&M, it, ids, cnt, 1, "s2", NULL, 0);
+    o = pod_nav_sync(&N, &M);
+    CHECK(o.fx == POD_FX_NONE && N.listen.on && !strcmp(N.listen.agent, "a2") && N.depth == 2 && top()->view == POD_V_TALK_LIST);
+    pod_model_random(NULL);
+}
+
+static void nav_test_gone_tab_pops_to_talk_list(void) {
+    needs_fresh();
+    act(POD_A_NEEDS_TALK, 0, 0);
+    act(POD_A_TABS_LIST, 0, 0);
+    act(POD_A_TAB_AGENTS, 1, 0);                                          // Docs (s2)
+    // A tab opened before it moves its index: the list follows its id
+    static const char *n0[] = {"a3"}, *b[] = {"a1", "a2"}, *d[] = {"a4"};
+    const char *const *ids[3] = {n0, b, d};
+    uint8_t cnt[3] = {1, 2, 1};
+    cable_swarm_t it[3] = {{"s9", "New", 1, 1}, {"s1", "Build", 2, 2}, {"s2", "Docs", 1, 1}};
+    pod_model_swarms(&M, it, ids, cnt, 3, "s1", NULL, 0);
+    CHECK(pod_nav_sync(&N, &M).fx == POD_FX_NONE && N.depth == 4 && top()->tab == 2 && !strcmp(top()->tab_id, "s2"));
+    const pod_agent_t *l[POD_AGENTS_MAX];
+    CHECK(pod_nav_list(&N, &M, l, POD_AGENTS_MAX) == 1 && !strcmp(l[0]->id, "a4"));
+    pod_model_swarms(&M, it, ids, cnt, 2, "s1", NULL, 0);                 // Docs closes
+    CHECK(pod_nav_sync(&N, &M).fx == POD_FX_NONE && N.depth == 2 && top()->view == POD_V_TALK_LIST);
+    // Tabs' list stays when the tabs go: an empty list shows nothing
+    act(POD_A_TABS_LIST, 0, 0);
+    pod_model_swarms(&M, NULL, NULL, NULL, 0, "", NULL, 0);
+    CHECK(pod_nav_sync(&N, &M).fx == POD_FX_NONE && N.depth == 3 && top()->view == POD_V_TABS_LIST);
+    act(POD_A_BACK, 1, 0);
+    // An app's agents stay while the apps frame lists it, its ring empty or not; it pops once the app is gone
+    act(POD_A_TALK_APP, 1, 0);                                            // ChatGPT
+    pod_model_agents_begin(&M);
+    pod_model_agent(&M, "a1", "Alpha", "claude", "mac");
+    pod_model_agents_end(&M);
+    CHECK(pod_nav_sync(&N, &M).fx == POD_FX_NONE && N.depth == 3 && top()->tab == POD_TAB_APP && pod_nav_list(&N, &M, l, POD_AGENTS_MAX) == 0);
+    apps_of("harness", "vscode", NULL);
+    CHECK(pod_nav_sync(&N, &M).fx == POD_FX_NONE && N.depth == 2 && top()->view == POD_V_TALK_LIST);
+    pod_model_random(NULL);
+}
+
+// While listening, a tap sends; Back ends the voice on the list it began on, the swipe home ends it at the Inbox; a recording that
+// ends without the person (talk_over, unsend) shows that list again. Nothing under the overlay moves.
+static void nav_test_needs_listening_ends(void) {
+    needs_fresh();
+    act(POD_A_NEEDS_TALK, 0, 0);
+    act(POD_A_TABS_LIST, 0, 0);
+    act(POD_A_TAB_AGENTS, 0, 0);                                          // Build
+    act(POD_A_TALK_TO, 1, 100);                                           // a2
+    CHECK(act(POD_A_SCROLL, 2, 150).fx == POD_FX_NONE && top()->scroll == 0);
+    CHECK(act(POD_A_NEEDS_TALK, 0, 150).fx == POD_FX_NONE && act(POD_A_TAB_AGENTS, 1, 150).fx == POD_FX_NONE && N.depth == 4);
+    pod_out_t o = act(POD_A_TALK, 0, 900);
+    CHECK(o.fx == POD_FX_VOICE_END && !strcmp(o.agent, "a2") && N.listen.on && N.listen.sending && N.listen.started_ms == 900);
+    CHECK(act(POD_A_TALK, 0, 950).fx == POD_FX_NONE && N.listen.started_ms == 900);   // sent once
+    o = act(POD_A_BACK, 1, 1000);
+    CHECK(o.fx == POD_FX_VOICE_ABORT && !strcmp(o.agent, "a2") && !N.listen.on && N.depth == 4 && top()->view == POD_V_AGENTS_LIST);
+    act(POD_A_TALK_TO, 0, 1100);                                          // a1
+    o = act(POD_A_NEEDS_HOME, 0, 1200);
+    CHECK(o.fx == POD_FX_VOICE_ABORT && !strcmp(o.agent, "a1") && !N.listen.on && N.depth == 1 && N.calm == POD_CALM_RIPPLE);
+    // Its words sent (the check is up): nothing is left to abort
+    act(POD_A_NEEDS_TALK, 0, 1300);
+    act(POD_A_TALK_TO, 0, 1300);                                          // far
+    N.listen.checked = true;
+    o = act(POD_A_NEEDS_HOME, 0, 1400);
+    CHECK(o.fx == POD_FX_NONE && !N.listen.on && N.depth == 1);
+    // Back under the check is the Inbox as well (D18): its words went, so not the list it began on
+    act(POD_A_NEEDS_TALK, 0, 1450);
+    act(POD_A_TABS_LIST, 0, 1450);
+    act(POD_A_TAB_AGENTS, 0, 1450);
+    act(POD_A_TALK_TO, 1, 1450);
+    N.listen.checked = true;
+    o = act(POD_A_BACK, 1, 1460);
+    CHECK(o.fx == POD_FX_NONE && !N.listen.on && N.depth == 1 && top()->view == POD_V_CALM);
+    act(POD_A_NEEDS_TALK, 0, 1500);
+    act(POD_A_TALK_TO, 1, 1500);                                          // a2, from Recents
+    pod_nav_talk_over(&N);
+    CHECK(!N.listen.on && N.depth == 2 && top()->view == POD_V_TALK_LIST);
+    act(POD_A_TALK_TO, 1, 1600);
+    act(POD_A_TALK, 0, 1700);
+    pod_nav_unsend(&N);
+    CHECK(!N.listen.on && N.depth == 2 && top()->view == POD_V_TALK_LIST);
+    pod_model_random(NULL);
+}
+
+// The Needs mode moves only by its own actions: Pets' moves and the host's focus have no screen in it (Notices is not reached, D12).
+static void nav_test_needs_ignores_pets_moves(void) {
+    static const pod_action_t pets[] = {POD_A_OPEN_TAB, POD_A_OPEN_AGENT, POD_A_PREV, POD_A_NEXT, POD_A_TALK, POD_A_RECAP, POD_A_PANES,
+                                        POD_A_TABS, POD_A_INBOX, POD_A_OPEN_NOTIF, POD_A_FOLLOW, POD_A_ENTER_TAB, POD_A_HOME_TABS,
+                                        POD_A_HOME_APPS, POD_A_PICK_APP};
+    static pod_nav_t n0;
+    for (int deep = 0; deep < 2; deep++) {
+        needs_fresh();
+        if (deep) { act(POD_A_NEEDS_TALK, 0, 0); act(POD_A_TABS_LIST, 0, 0); act(POD_A_TAB_AGENTS, 0, 0); }
+        memcpy(&n0, &N, sizeof N);
+        for (size_t i = 0; i < sizeof pets / sizeof pets[0]; i++)
+            CHECK(act(pets[i], 0, 0).fx == POD_FX_NONE && !memcmp(&N, &n0, sizeof N));
+        CHECK(!pod_nav_follow(&N, &M, "a1", 0) && !pod_nav_follow_tab(&N, &M) && !pod_nav_open_app(&N, &M, "codex"));
+        CHECK(!memcmp(&N, &n0, sizeof N));
+    }
+    pod_model_random(NULL);
+}
+
 int main(void) {
     nav_test_need_actions_are_hits();
     nav_test_out_row_empty();
@@ -2136,6 +2416,16 @@ int main(void) {
     nav_test_recap_flips_to_agent_on_work();
     nav_test_pets_back_from_room();
     nav_test_pets_notice_room_keeps_tab();
+    nav_test_needs_init_is_calm();
+    nav_test_needs_talk_from_root();
+    nav_test_needs_home_picks_again();
+    nav_test_tab_then_agents_then_back_twice();
+    nav_test_talk_app_emits_app_pick();
+    nav_test_talk_to_recent_outside_ring_emits_voice_begin();
+    nav_test_needs_listen_survives_sync();
+    nav_test_gone_tab_pops_to_talk_list();
+    nav_test_needs_listening_ends();
+    nav_test_needs_ignores_pets_moves();
     printf("Pod nav: PASS (%d checks)\n", checks);
     return 0;
 }

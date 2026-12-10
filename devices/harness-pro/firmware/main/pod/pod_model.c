@@ -38,17 +38,28 @@ void pod_model_reset(pod_model_t *m) { memset(m, 0, sizeof *m); }
 
 static uint32_t (*s_random)(void);
 void pod_model_random(uint32_t (*rnd)(void)) { s_random = rnd; }
+uint32_t pod_model_rand(void) { return s_random ? s_random() : 0; }
 
 // The model's own idea of "now": the newest now_ms any feed or the renderer has shown it. It only moves forward
 // (by signed difference, so it survives the uint32 wrap), and lets every reader apply the same stale rule.
 static void unread_expire(pod_model_t *m);
 static int unread_idx(const pod_model_t *m, const char *agent);
 static void unread_drop(pod_model_t *m, int i);
+// The wall runs on from at_ms by an unsigned difference, which wraps 49.7 days after the last `clock` frame. Past a day,
+// the whole seconds gone move into epoch_s, so the difference stays under a day however long no frame comes.
+static void wall_roll(pod_wall_t *w, uint32_t now_ms) {
+    const uint32_t gone_s = (now_ms - w->at_ms) / 1000u;
+    if (!w->set || gone_s < 86400u) return;
+    w->epoch_s += gone_s;
+    w->at_ms += gone_s * 1000u;
+}
+
 void pod_model_clock(pod_model_t *m, uint32_t now_ms) {
     if (!m->clock_set || (int32_t)(now_ms - m->clock_ms) > 0) {
         m->clock_ms = now_ms;
         m->clock_set = true;
         unread_expire(m);   // every tick that moves the clock
+        wall_roll(&m->wall, now_ms);
     }
 }
 
@@ -1073,4 +1084,67 @@ int pod_model_take_reads(pod_model_t *m, pod_read_out_t out[], int max) {
     memmove(&m->reads[0], &m->reads[n], (size_t)(m->read_count - n) * sizeof m->reads[0]);
     m->read_count = (uint8_t)(m->read_count - n);
     return n;
+}
+
+// ── the Needs mode ───────────────────────────────────────────────────────────────────────────────────
+
+bool pod_model_mode(pod_model_t *m, pod_mode_t mode) {
+    if (m->mode == mode) return false;
+    m->mode = mode;
+    m->revision++;
+    return true;
+}
+
+void pod_model_wall(pod_model_t *m, uint32_t epoch_s, int offset_min, bool h24, uint32_t now_ms) {
+    m->wall = (pod_wall_t){.set = true, .h24 = h24, .epoch_s = epoch_s, .at_ms = now_ms, .offset_min = (int16_t)offset_min};
+    m->revision++;
+}
+
+// A name or an engine that may hold no NUL, into a zeroed field of its size: cut there on a whole character.
+static void talked_text(char *dst, const char *src, size_t size) {
+    memcpy(dst, src, strnlen(src, size - 1));
+    pod_utf8_trim(dst);
+}
+
+void pod_model_talked(pod_model_t *m, const pod_talked_t *rows, int n) {
+    if (!rows || n < 0) n = 0;
+    if (n > POD_TALKED_MAX) n = POD_TALKED_MAX;
+    bool changed = !m->talked_known;
+    int from = 0, kept = 0;
+    // One row at a time: the whole list is over the cable task's 1 KB frame cap.
+    for (int i = 0; i < POD_TALKED_MAX; i++) {
+        pod_talked_t r;
+        memset(&r, 0, sizeof r);
+        // An id or an app is never cut (a cut one names another agent or app): an id with no NUL drops its row.
+        while (from < n && !memchr(rows[from].id, 0, sizeof rows[from].id)) from++;
+        if (from < n) {
+            const pod_talked_t *s = &rows[from++];
+            memcpy(r.id, s->id, strlen(s->id));
+            talked_text(r.name, s->name, sizeof r.name);
+            talked_text(r.engine, s->engine, sizeof r.engine);
+            if (memchr(s->app, 0, sizeof s->app)) memcpy(r.app, s->app, strlen(s->app));
+            r.state = s->state <= POD_TALKED_IDLE ? s->state : POD_TALKED_IDLE;
+            kept++;
+        }
+        if (memcmp(&r, &m->talked[i], sizeof r)) { m->talked[i] = r; changed = true; }
+    }
+    changed = changed || m->talked_count != kept;
+    m->talked_count = (uint8_t)kept;
+    m->talked_known = true;
+    if (changed) m->revision++;
+}
+
+pod_calm_t pod_model_calm_pick(const pod_model_t *m) {
+    static const pod_calm_t with_clock[] = {POD_CALM_STANDBY, POD_CALM_RIPPLE, POD_CALM_ORBIT};
+    // StandBy is the clock: without the wall clock (D8) it has nothing to show.
+    const pod_calm_t *from = m->wall.set ? with_clock : with_clock + 1;
+    uint32_t n = m->wall.set ? 3 : 2;
+    return from[pod_model_rand() % n];
+}
+
+const char *pod_model_app_name(const pod_model_t *m, const char *app_id) {
+    if (!app_id || !app_id[0]) return NULL;
+    for (int i = 0; i < m->app_count; i++)
+        if (!strcmp(m->apps[i].id, app_id)) return m->apps[i].name;
+    return NULL;
 }

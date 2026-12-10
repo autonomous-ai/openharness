@@ -18,7 +18,7 @@ import { settlePidFile, type Settled } from './pidFileSettle.js'
 import { PLATFORM_STOP_WAIT_MS, clearTaskStopped, stopUnderPlatform, waitGone, type PlatformStop } from './platformDaemon.js'
 import { identifyDaemonProcess, judgePidFileOwner, type DaemonProcessVerdict } from './windows/daemonProcesses.js'
 import { askDaemonToStop, processStopCallDeps } from './windows/daemonStopCall.js'
-import { windowsProcessRows } from './windows/processTable.js'
+import { installedProcessRows } from './windows/installedHost.js'
 import { terminateVerified, type TerminateOutcome } from './windows/terminate.js'
 
 export interface StopDeps {
@@ -64,7 +64,7 @@ export const ENDED_WAIT_MS = 2_000
 export function defaultWindowsStopDeps(): WindowsStopDeps {
   return {
     ask: () => askDaemonToStop(processStopCallDeps(env.ADAPTER_DATA_DIR, env.PORT)),
-    rows: () => windowsProcessRows(null),
+    rows: installedProcessRows,
     terminate: (pid, startMarker) => terminateVerified(pid, startMarker),
     pidFileWrittenMs: () => pidFileWrittenMs(),
     corePid: (masterPid) => readStatusFile(HARNESSD_STATUS_FILE, masterPid)?.corePid ?? null,

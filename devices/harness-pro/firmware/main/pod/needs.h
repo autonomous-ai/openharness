@@ -1,6 +1,7 @@
 #pragma once
 #include <stdbool.h>
 #include <stdint.h>
+#include "cable/cable_types.h"   // CABLE_APP_ID_MAX
 
 // The Needs you rows, in the frame's order (the daemon sends the newest first), and the screen that shows them (Diego,
 // 2026-11-30). Pure: every time is the caller's `now`, and what is drawn or sent is the caller's too. A row's state is of
@@ -34,6 +35,9 @@ typedef struct {
     uint8_t act, kind, state;
     bool ring, take;
     uint16_t scroll;   // the text's offset in px, of its id as `state` is
+    char app[CABLE_APP_ID_MAX];   // the app the agent is in, as the apps frame names it; "" unknown or an old daemon
+    // The age shown is age_s + (now - got_ms) / 1000: the daemon's age when the frame came, counted on from there.
+    uint32_t age_s, got_ms;
 } ht_need_t;
 typedef struct {
     ht_need_t row[HT_NEEDS_MAX];
@@ -45,6 +49,7 @@ typedef struct {
     uint8_t sending_kind;
     bool by_itself;
 } ht_needs_t;
+_Static_assert(sizeof(ht_needs_t) < 4096, "ht_needs_t stays under 4 KB");
 // All but `connected` is what the screen waits for. voice: Talk is up.
 typedef struct { bool connected, updating, voice, finger; uint32_t last_touch; } ht_needs_guard_t;
 // A card's whole text, asked of the daemon for the page on the glass and the next. Its own struct, not in ht_needs_t,

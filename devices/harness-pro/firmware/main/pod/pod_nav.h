@@ -6,7 +6,10 @@
 
 #include "pod/pod_model.h"
 
-typedef enum { POD_V_TABS, POD_V_TAB, POD_V_AGENT, POD_V_RECAP, POD_V_TALK, POD_V_INBOX } pod_view_t;
+// The Needs mode's views follow, so no Pets value moves: CALM (nothing waits: pod_nav_t.calm), Talk's list of apps and
+// recents, Tabs' list, and one tab's or app's agents.
+typedef enum { POD_V_TABS, POD_V_TAB, POD_V_AGENT, POD_V_RECAP, POD_V_TALK, POD_V_INBOX,
+               POD_V_CALM, POD_V_TALK_LIST, POD_V_TABS_LIST, POD_V_AGENTS_LIST } pod_view_t;
 // POD_TAB_RECENT: the Recent list, the agents with the most recent tasks, from every tab. POD_TAB_APP: an app's ring, the agents
 // of the app shown (pod_app_agents), tab_id the app id.
 enum { POD_TAB_RECENT = -1, POD_TAB_APP = -3 };
@@ -38,6 +41,14 @@ typedef struct {
     uint8_t text_asks;
 } pod_card_t;
 
+// The Needs mode's listening overlay over a Talk pick: the agent it records for is kept by value (a Recents agent may
+// be outside the ring), so pod_nav_sync has no frame of it to pop.
+typedef struct {
+    bool on, sending, checked;
+    char agent[ID_MAX], name[CABLE_NAME_MAX], engine[12];
+    uint32_t started_ms, checked_ms;
+} pod_listen_t;
+
 typedef struct {
     pod_frame_t stack[4];
     uint8_t depth;
@@ -54,6 +65,8 @@ typedef struct {
                                // pill's Apps cell and Home on an app's card; kept when the pill goes
     char home_app[CABLE_APP_ID_MAX];   // the app card Home is on, by id ("" none): an apps frame that reorders the list never moves the person
     pod_card_t card;
+    pod_calm_t calm;       // the Needs mode's calm screen, drawn once as it comes up (pod_model_calm_pick)
+    pod_listen_t listen;   // the Needs mode's voice: an overlay, not a TALK frame
 } pod_nav_t;
 
 typedef enum {
@@ -85,8 +98,11 @@ typedef enum {
     POD_A_NEED_OPEN,    // the letter or the name
     POD_A_RECAP_TEXT,   // hit only: the Recap bubble when its text has more than 8 rows; arg the scroll end in px. The glue
                         // scrolls the frame with it, pod_nav_act ignores it.
-    POD_A_NEED_BAND     // hit only: the `Needs you · N` band; arg N, id the first waiting row. The glue opens the card at
+    POD_A_NEED_BAND,    // hit only: the `Needs you · N` band; arg N, id the first waiting row. The glue opens the card at
                         // that row, pod_nav_act ignores it.
+    // The Needs mode's: Talk, back to its home, Tabs' list, one tab's agents (arg the tab), one app's agents (arg its
+    // index into model->apps) and a pick to talk to (arg its row).
+    POD_A_NEEDS_TALK, POD_A_NEEDS_HOME, POD_A_TABS_LIST, POD_A_TAB_AGENTS, POD_A_TALK_APP, POD_A_TALK_TO
 } pod_action_t;
 
 typedef enum { POD_FX_NONE, POD_FX_VOICE_BEGIN, POD_FX_VOICE_END, POD_FX_VOICE_ABORT, POD_FX_AGENT_OPEN,
@@ -98,6 +114,17 @@ typedef enum { POD_FX_NONE, POD_FX_VOICE_BEGIN, POD_FX_VOICE_END, POD_FX_VOICE_A
 typedef struct { pod_effect_t fx; char agent[ID_MAX]; char row[16]; bool swipe; } pod_out_t;
 
 void pod_nav_init(pod_nav_t *);
+// The Needs mode's first screen (the Inbox mode; pod_nav_init is Pets'): the stack is [CALM], its scene drawn by pod_model_calm_pick,
+// and the card and listening are cleared. The model's mode says which mode the nav is in (pod_model_mode, set with it). In the Needs
+// mode pod_nav_act takes only the Needs actions, BACK, SCROLL and, while listening, TALK:
+// NEEDS_TALK pops to the root and pushes TALK_LIST; NEEDS_HOME pops to the root and draws the scene again, as BACK from
+// TALK_LIST does (BACK pops one list); TABS_LIST (from TALK_LIST) and TAB_AGENTS (from TABS_LIST, arg the tab) push their lists;
+// TALK_APP (arg the row of model->apps) pushes the app's AGENTS_LIST and emits APP_PICK; TALK_TO (arg a row of Recents or of
+// the agents list) opens listening and emits VOICE_BEGIN. While listening nothing under it moves: TALK sends (VOICE_END), BACK
+// ends it on its list and NEEDS_HOME at the root (VOICE_ABORT); under the check, its words sent, both end it at the root with no
+// effect (D18). pod_nav_sync leaves listening alone and pops an agents list whose tab or app went to TALK_LIST; pod_nav_follow and
+// pod_nav_open_app do nothing.
+void pod_nav_init_needs(pod_nav_t *, pod_model_t *);
 // One effect per call. PREV/NEXT also emit AGENT_OPEN for the neighbour, marked swipe (except from TALK, which emits
 // the ABORT).
 pod_out_t pod_nav_act(pod_nav_t *, pod_model_t *, pod_action_t, int arg, uint32_t now_ms);
@@ -110,9 +137,11 @@ pod_out_t pod_nav_sync(pod_nav_t *, pod_model_t *);
 // effects, the stack depth untouched. Recap -> Agent when the open agent starts working or asking.
 void pod_nav_flip_recaps(pod_nav_t *, pod_model_t *);
 // The recording ended without the person (a refused start, the link, the 600 s cap): TALK goes back to the
-// screen it came from, with the stack as it was. Nothing happens when the top is not TALK.
+// screen it came from, with the stack as it was, and the Needs mode's listening ends on its list. Nothing happens
+// when the top is not TALK and nobody listens.
 void pod_nav_talk_over(pod_nav_t *);
-// The send never started (the recorder was still starting): forget it and leave TALK for the screen it came from.
+// The send never started (the recorder was still starting): forget it and leave TALK for the screen it came from; the
+// Needs mode's listening ends on its list, as pod_nav_talk_over.
 void pod_nav_unsend(pod_nav_t *);
 // The list the top frame's agents come from (a TAB frame or an agent view): the tab in pane order, skipping
 // unknown slots, or the Recent list. An agent open from the Recent list stays in it (at the end if it has fallen

@@ -15,6 +15,8 @@ alpha8 array, a table and pod_app_style(). --check writes nothing and fails when
 --max writes the Harness Max's set instead: a 104 px and a 44 px icon per app, the same crop, resize and alpha rule,
 no card colours, into devices/harness-max/firmware/main/app/max_app_icons.{c,h} with max_app_icon() and
 max_app_icon_44().
+Harness's own icon (INBOX_ONLY) is baked at the Inbox mode's sizes only: no 72 px icon (NULL), no card colours (0), and
+not in the Max's set.
 """
 import argparse
 import sys
@@ -23,9 +25,12 @@ from pathlib import Path
 from PIL import Image
 
 # cli/src/cable/hosts/hostDetect.ts NAMES order; "harness" and "terminal" get no card. codex is ChatGPT.
-APPS = ("orca herdr rex zellij tmux kitty wezterm iterm terminal-app ghostty cmux vscode cursor warp claude codex "
+APPS = ("harness orca herdr rex zellij tmux kitty wezterm iterm terminal-app ghostty cmux vscode cursor warp claude codex "
         "opencode").split()
-SIZES = (72, 44)
+SIZES = (72, 44, 60, 26, 24)   # the Pets cards draw 72 and 44, the Inbox mode's rows 60, 26 and 24
+# Harness's own icon shows only in the Inbox mode (D25): the Talk list's 60, the Tabs title's 44, the rows' 26 and 24.
+# Never at 72, so no Pets card changes; never on the Max (D13).
+INBOX_ONLY = {"harness": (44, 60, 26, 24)}
 MAX_SIZES = (104, 44)           # the Max's app column, then the Needs you card
 CHARCOAL = (0x3A, 0x3A, 0x3F)   # the mockup's dark gradient top
 PRO_DARK = (0x55, 0x55, 0x5C)   # PH_TINT_OTHER1, for an icon with no colour of its own
@@ -104,6 +109,8 @@ def render(src: Path, max_: bool = False) -> tuple:
             continue
         im = Image.open(path).convert("RGBA")
         cid = app.replace("-", "_")
+        if max_ and app in INBOX_ONLY:
+            continue
         if max_:
             for s in MAX_SIZES:
                 px, alpha = icon(im, s)
@@ -112,18 +119,24 @@ def render(src: Path, max_: bool = False) -> tuple:
             icons = ", ".join(f"{{m_{cid}_{s}_px, m_{cid}_{s}_a, {s}}}" for s in MAX_SIZES)
             rows.append(f'    {{"{app}", {icons}}},')
             continue
-        measured = measure(im)
-        top, bottom = card_colours(measured)
-        hexc = lambda rgb: "#%02X%02X%02X" % rgb
-        c.append(f"// {app}: measured {hexc(measured)}, "
-                 f"top {hexc(decode565(top))} {contrast_white(decode565(top)):.2f}:1, "
-                 f"bottom {hexc(decode565(bottom))} {contrast_white(decode565(bottom)):.2f}:1")
-        for s in SIZES:
+        sizes = INBOX_ONLY.get(app, SIZES)
+        if app in INBOX_ONLY:
+            top = bottom = 0
+            c.append(f"// {app}: the Inbox mode's sizes only, no card")
+        else:
+            measured = measure(im)
+            top, bottom = card_colours(measured)
+            hexc = lambda rgb: "#%02X%02X%02X" % rgb
+            c.append(f"// {app}: measured {hexc(measured)}, "
+                     f"top {hexc(decode565(top))} {contrast_white(decode565(top)):.2f}:1, "
+                     f"bottom {hexc(decode565(bottom))} {contrast_white(decode565(bottom)):.2f}:1")
+        for s in sizes:
             px, alpha = icon(im, s)
             c.append(f"static const uint16_t a_{cid}_{s}_px[{s * s}] = {{{','.join(map(str, px))}}};")
             c.append(f"static const uint8_t a_{cid}_{s}_a[{s * s}] = {{{','.join(map(str, alpha))}}};")
             c.append(f"static const pod_app_icon_t a_{cid}_{s} = {{a_{cid}_{s}_px, a_{cid}_{s}_a, {s}}};")
-        rows.append(f'    {{"{app}", {{&a_{cid}_72, &a_{cid}_44, 0x{top:04X}, 0x{bottom:04X}}}}},')
+        icons = "".join(f"&a_{cid}_{s}, " if s in sizes else "NULL, " for s in SIZES)
+        rows.append(f'    {{"{app}", {{{icons}0x{top:04X}, 0x{bottom:04X}}}}},')
     fields = ", ".join(field for _, field in lookups)
     c += ["", f"static const struct {{ const char *id; {kind} {fields}; }} rows[] = {{"] + rows + ["};"]
     for fn, field in lookups:
@@ -137,7 +150,8 @@ def render(src: Path, max_: bool = False) -> tuple:
         f"const max_app_icon_t *{fn}(const char *app_id);   // the {s} px icon; "
         "NULL for NULL, an unknown id or an app with no icon" for (fn, _), s in zip(lookups, MAX_SIZES)] if max_ else [
         icon_t % "pod_app_icon_t",
-        "typedef struct { const pod_app_icon_t *icon72, *icon44; uint16_t card_top, card_bottom; } pod_app_style_t;",
+        "typedef struct { const pod_app_icon_t %s; uint16_t card_top, card_bottom; } pod_app_style_t;"
+        % ", ".join(f"*icon{s}" for s in SIZES),
         "const pod_app_style_t *pod_app_style(const char *app_id);   "
         "// NULL for NULL, an unknown id or an app with no icon"]) + [""]
     return "\n".join(c), "\n".join(h)
@@ -160,9 +174,9 @@ def main(argv: list, src: Path = SRC, dest: Path = None) -> int:
         return 1
     for p, text in out.items():
         p.write_text(text)
-    baked = sum(1 for app in APPS if (src / f"{app}.png").exists())
-    sizes = MAX_SIZES if args.max else SIZES
-    print("app icon bytes (px + alpha):", baked * sum(s * s * 3 for s in sizes))
+    baked = [app for app in APPS if (src / f"{app}.png").exists() and not (args.max and app in INBOX_ONLY)]
+    sizes = lambda app: MAX_SIZES if args.max else INBOX_ONLY.get(app, SIZES)
+    print("app icon bytes (px + alpha):", sum(s * s * 3 for app in baked for s in sizes(app)))
     return 0
 
 

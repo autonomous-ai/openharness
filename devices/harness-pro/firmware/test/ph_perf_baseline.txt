@@ -35,3 +35,26 @@ tabs:switch 211
 # Recorded on a quiet Mac at 6cd31cb41f: measured 136 and 142 host us (tabs:switch 151, its pixels unchanged); each number is 1.25 x that, as above.
 apps 170
 apps:harness 178
+# 2026-12-09 #4962 the Inbox mode's screens at T0, all linked, drawn through the real ph_render dispatch. The empty screen: StandBy (the
+# time, the date, the equaliser and "5 working"), Ripple (three rings, the core and its check, "All clear"; its three 460 px rings are most
+# of it, pod_arc's per-pixel square root in each band) and Orbit (two rings, five dots, the count). The Inbox page: the header (the pet's
+# asking loop at 1x in its rimmed circle, the name, the app's icon and line) over the card's body with the full-size letter; :long has the
+# whole text landed (9 lines and the bottom fade). The Talk list: the title, Recents' six rows on the glass, Harness's own 60 px icon under
+# Apps, the fade. Highest over four runs of this check (best of 7) on the Mac Studio: standby 63, ripple 250, orbit 134, page 198,
+# page:long 258, talk 213 host us; each number is 1.25 x that, so a 63 us screen is not failed by a few us of noise.
+needs:calm:standby 79
+needs:calm:ripple 313
+needs:calm:orbit 168
+needs:page 248
+needs:page:long 323
+needs:talk 266
+# 2026-12-09 #4962 the Inbox mode's other two lists at T0: needs:agents:tab (‹, the tab's tile and name, six rows of an 80 px still pet,
+# the name, the status with its dot or equaliser, the mic, over the fade) and needs:tabs (‹, Harness's icon and title, "Tabs", the tabs'
+# rows: a 60 px gradient tile, the name, the count and ›). Highest over four runs of this check (best of 7) on the Mac Studio, with other
+# builders' work on it (load 10-13 of 24 cores): 226 and 149 host us; each number is 1.25 x that, as above.
+needs:agents:tab 283
+needs:tabs 186
+# 2026-12-09 #4962 pod_arc: a whole ring skips its slice test and the band's solid core its square root, pixel for pixel the same
+# (golden.sh, Pro and Max). Ripple measured 163..174 host us (was 247..266, at its 266 us limit under other builders' load: load
+# 7-15 of 24 cores), Orbit 89..96 (was 129..134), page 184..196 (was 189..198). Their baselines stay, as agent:be's and talk:be's
+# did when those got faster: 1.25 x Orbit's 91 would put its limit at 96, which a loaded run reaches.

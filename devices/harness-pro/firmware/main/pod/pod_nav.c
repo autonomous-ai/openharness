@@ -130,6 +130,15 @@ void pod_nav_init(pod_nav_t *n) {
     n->stack[0].view = POD_V_TABS;
 }
 
+void pod_nav_init_needs(pod_nav_t *n, pod_model_t *m) {
+    pod_nav_init(n);
+    n->stack[0].view = POD_V_CALM;
+    n->calm = pod_model_calm_pick(m);
+}
+
+// The model's mode, the one the glue and the views read; pod_nav_init_needs roots the Needs mode's stack at its calm screen.
+static bool needs_mode(const pod_model_t *m) { return m->mode == POD_MODE_NEEDS; }
+
 int pod_nav_list(const pod_nav_t *n, const pod_model_t *m, const pod_agent_t *out[], int max) {
     if (!n->depth) return 0;
     const pod_frame_t *f = &n->stack[n->depth - 1];
@@ -230,8 +239,121 @@ static pod_out_t step(pod_nav_t *n, pod_model_t *m, int dir) {
     return o;
 }
 
+// ---- the Needs mode ----
+
+// Back to the root with its scene drawn again: D3 picks one each time the empty screen begins.
+static void needs_home(pod_nav_t *n, const pod_model_t *m)
+{
+    n->depth = 1;
+    n->calm = pod_model_calm_pick(m);
+}
+
+static void push_list(pod_nav_t *n, pod_view_t v, int8_t tab, const char *tab_id)
+{
+    pod_frame_t f;
+    memset(&f, 0, sizeof f);
+    f.view = v;
+    f.tab = tab;
+    pod_copy_str(f.tab_id, sizeof f.tab_id, tab_id);
+    push(n, &f);
+}
+
+// A Recents row (its agent may be outside the ring: it is kept by value) or an agents list's row opens listening over the list.
+static pod_out_t talk_to(pod_nav_t *n, const pod_model_t *m, const pod_frame_t *f, int arg, uint32_t now_ms)
+{
+    const char *id, *name, *engine;
+    if (f->view == POD_V_TALK_LIST) {
+        if (!m->talked_known || arg < 0 || arg >= m->talked_count) return out_none();
+        id = m->talked[arg].id;
+        name = m->talked[arg].name;
+        engine = m->talked[arg].engine;
+    } else if (f->view == POD_V_AGENTS_LIST) {
+        const pod_agent_t *list[POD_AGENTS_MAX];
+        if (arg < 0 || arg >= pod_nav_list(n, m, list, POD_AGENTS_MAX)) return out_none();
+        id = list[arg]->id;
+        name = list[arg]->name;
+        engine = list[arg]->engine;
+    } else {
+        return out_none();
+    }
+    // No id: a voice.begin naming nobody would reach the window's focused agent. An offline machine has nobody to hear it.
+    const pod_agent_t *a = pod_model_find(m, id);
+    if (!id[0] || (a && pod_model_eff(m, a) == POD_OFFLINE)) return out_none();
+    pod_listen_t *v = &n->listen;
+    memset(v, 0, sizeof *v);
+    v->on = true;
+    pod_copy_str(v->agent, sizeof v->agent, id);
+    pod_copy_str(v->name, sizeof v->name, name);
+    pod_copy_str(v->engine, sizeof v->engine, engine);
+    v->started_ms = now_ms;
+    return out_fx(POD_FX_VOICE_BEGIN, id);
+}
+
+// Listening ends: the voice is aborted while it records or is on its way; once its words were sent (the check) nothing is left.
+static pod_out_t listen_off(pod_nav_t *n)
+{
+    const pod_out_t o = n->listen.checked ? out_none() : out_fx(POD_FX_VOICE_ABORT, n->listen.agent);
+    memset(&n->listen, 0, sizeof n->listen);
+    return o;
+}
+
+// The Needs mode's actions (pod_nav.h). Pets' moves have no screen here: Notices is not reached (D12), and a room or Home's
+// picks would put Pets' frames on this stack.
+static pod_out_t needs_act(pod_nav_t *n, pod_model_t *m, pod_action_t a, int arg, uint32_t now_ms)
+{
+    pod_frame_t *f = &n->stack[n->depth - 1];
+    pod_listen_t *v = &n->listen;
+    if (v->on) {   // the voice's own screen: nothing under it moves
+        if (a == POD_A_TALK && !v->sending && !v->checked) {
+            v->sending = true;
+            v->started_ms = now_ms;   // the send's start, for the scene
+            return out_fx(POD_FX_VOICE_END, v->agent);
+        }
+        // Back where it began; under the check its words went, and the way back is the Inbox, as the check's end (D18)
+        if (a == POD_A_BACK && !v->checked) return listen_off(n);
+        if (a != POD_A_NEEDS_HOME && a != POD_A_BACK) return out_none();
+        const pod_out_t o = listen_off(n);
+        needs_home(n, m);
+        return o;
+    }
+    switch (a) {
+    case POD_A_NEEDS_TALK:
+        n->depth = 1;
+        push_list(n, POD_V_TALK_LIST, 0, "");
+        break;
+    case POD_A_NEEDS_HOME:
+        needs_home(n, m);
+        break;
+    case POD_A_TABS_LIST:
+        if (f->view == POD_V_TALK_LIST) push_list(n, POD_V_TABS_LIST, 0, "");
+        break;
+    case POD_A_TAB_AGENTS:
+        if (f->view == POD_V_TABS_LIST && arg >= 0 && arg < m->tab_count) push_list(n, POD_V_AGENTS_LIST, (int8_t)arg, m->tabs[arg].id);
+        break;
+    case POD_A_TALK_APP:   // as Home's pick: the Mac shows that app's ring, which the list shows once it lands
+        if (f->view != POD_V_TALK_LIST || arg < 0 || arg >= m->app_count || !m->apps[arg].count) break;
+        push_list(n, POD_V_AGENTS_LIST, POD_TAB_APP, m->apps[arg].id);
+        return out_fx(POD_FX_APP_PICK, m->apps[arg].id);
+    case POD_A_TALK_TO:
+        return talk_to(n, m, f, arg, now_ms);
+    case POD_A_BACK:   // one list; from Talk's list, the Inbox
+        if (n->depth == 2) needs_home(n, m);
+        else if (n->depth > 2) n->depth--;
+        break;
+    case POD_A_SCROLL: {
+        const long s = (long)f->scroll + arg;
+        if (n->depth > 1) f->scroll = (int16_t)(s < 0 ? 0 : s > 32767 ? 32767 : s);
+        break;
+    }
+    default:
+        break;
+    }
+    return out_none();
+}
+
 static pod_out_t nav_act(pod_nav_t *n, pod_model_t *m, pod_action_t a, int arg, uint32_t now_ms) {
     if (!n->depth) pod_nav_init(n);
+    if (needs_mode(m)) return needs_act(n, m, a, arg, now_ms);
     pod_frame_t *f = &n->stack[n->depth - 1];
     switch (a) {
     case POD_A_OPEN_TAB:
@@ -401,6 +523,13 @@ static pod_out_t nav_act(pod_nav_t *n, pod_model_t *m, pod_action_t a, int arg, 
     case POD_A_NEED_OPEN:
     case POD_A_RECAP_TEXT:
     case POD_A_NEED_BAND:
+    // The Needs mode's (needs_act): Pets has no screen for them.
+    case POD_A_NEEDS_TALK:
+    case POD_A_NEEDS_HOME:
+    case POD_A_TABS_LIST:
+    case POD_A_TAB_AGENTS:
+    case POD_A_TALK_APP:
+    case POD_A_TALK_TO:
         break;
     }
     return out_none();
@@ -414,6 +543,7 @@ pod_out_t pod_nav_act(pod_nav_t *n, pod_model_t *m, pod_action_t a, int arg, uin
 }
 
 void pod_nav_talk_over(pod_nav_t *n) {
+    if (n->listen.on) { memset(&n->listen, 0, sizeof n->listen); return; }   // the Needs mode's: its list shows again
     if (!n->depth) return;
     pod_frame_t *f = &n->stack[n->depth - 1];
     if (f->view != POD_V_TALK) return;
@@ -461,8 +591,24 @@ void pod_nav_flip_recaps(pod_nav_t *n, pod_model_t *m) {
     else { n->seen_agent[0] = 0; n->seen_active = false; }
 }
 
+// The Needs mode's sync: an agents list whose tab or app went pops to Talk's list, stack[1] (an agents list is pushed only over
+// it or over Tabs' list on it); a tab's is found again by its id. Listening is an overlay that holds its agent by value, so a
+// model without that agent leaves it be.
+static void needs_sync(pod_nav_t *n, const pod_model_t *m)
+{
+    for (uint8_t i = 1; i < n->depth; i++) {
+        pod_frame_t *f = &n->stack[i];
+        if (f->view != POD_V_AGENTS_LIST) continue;
+        bool there = f->tab == POD_TAB_APP && pod_model_app_name(m, f->tab_id);   // listed by the apps frame, its ring here or not
+        for (int t = 0; f->tab != POD_TAB_APP && t < m->tab_count && !there; t++)
+            if (!strcmp(m->tabs[t].id, f->tab_id)) { f->tab = (int8_t)t; there = true; }
+        if (!there) { n->depth = 2; return; }
+    }
+}
+
 pod_out_t pod_nav_sync(pod_nav_t *n, pod_model_t *m) {
     if (!n->depth) { pod_nav_init(n); return out_none(); }
+    if (needs_mode(m)) { needs_sync(n, m); return out_none(); }
     if (n->stack[0].view == POD_V_TABS) {   // tabs that went away take their pages with them
         pod_frame_t *h = &n->stack[0];
         if (pod_home_apps(n, m)) {   // the card under the person, found again by id (the list can reorder)
@@ -549,6 +695,7 @@ bool pod_nav_follow(pod_nav_t *n, pod_model_t *m, const char *agent_id, uint32_t
     (void)now_ms;
     if (!agent_id || !*agent_id) return false;
     if (!n->depth) pod_nav_init(n);
+    if (needs_mode(m)) return false;   // the Needs mode has no room to open
     const pod_agent_t *a = pod_model_find(m, agent_id);
     if (!a) return false;
     const pod_frame_t *cur = &n->stack[n->depth - 1];
@@ -630,6 +777,7 @@ bool pod_nav_follow_tab(pod_nav_t *n, pod_model_t *m) {
 
 bool pod_nav_open_app(pod_nav_t *n, pod_model_t *m, const char *app_id) {
     if (!n->depth) pod_nav_init(n);
+    if (needs_mode(m)) return false;   // its agents list shows the ring as it lands (TALK_APP)
     if (n->stack[n->depth - 1].view == POD_V_TALK) return false;
     const pod_agent_t *l[POD_AGENTS_MAX];
     if (pod_app_agents(m, app_id, l, POD_AGENTS_MAX) < 1) return false;

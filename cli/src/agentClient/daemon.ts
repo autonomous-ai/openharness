@@ -11,7 +11,8 @@ import { WebSocket } from 'ws'
 import { env } from '../config/env.js'
 import { readAuthSession } from '../lib/authSession.js'
 import { localWsTarget } from '../lib/localTransport.js'
-import { daemonPipe, type LocalDaemonOptions } from '../lib/windows/daemonPipe.js'
+import type { LocalDaemonOptions } from '../lib/windows/daemonPipe.js'
+import { clientDaemonPipe } from '../lib/windows/installedHost.js'
 import { pipeWebSocket } from '../lib/windows/pipeClient.js'
 import { computerId } from '../lib/daemonState.js'
 import { daemonUnreachableText } from '../lib/unreachable.js'
@@ -78,11 +79,12 @@ export function whereFor(pane: string | undefined, owner: typeof paneOwner = pan
     harnessPane: !!found || (!!pane && pane.startsWith('p') && sendPane({ HARNESS_PANE: pane }) === pane) }
 }
 
-/** The Unix socket on macOS/Linux, or the authenticated daemon pipe on Windows. Neither falls back to the port:
- *  its listener may belong to another OS user or outlive a stale daemon record (lib/localTransport.ts). */
+/** The Unix socket on macOS/Linux, or the authenticated daemon pipe on Windows, its daemon proven by the installed
+ *  host's table (lib/windows/installedHost.ts). Neither falls back to the port: its listener may belong to another OS
+ *  user or outlive a stale daemon record (lib/localTransport.ts). */
 export async function connectSocket(where: Where, options: LocalDaemonOptions = {}): Promise<WebSocket> {
   if ((options.platform ?? process.platform) === 'win32') {
-    const target = await (options.pipe ?? daemonPipe)(where.dataDir, where.port)
+    const target = await (options.pipe ?? clientDaemonPipe)(where.dataDir, where.port)
     if (!target) throw new AgentClientError('DAEMON_UNREACHABLE', daemonUnreachableText(null, where.dataDir))
     return pipeWebSocket(target)
   }

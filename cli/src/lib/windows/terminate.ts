@@ -9,19 +9,19 @@
  * the pid would have to exit and be reissued inside it.
  */
 import type { ProcessRow } from '../processTable.js'
-import { windowsProcessRows } from './processTable.js'
+import { installedProcessRows } from './installedHost.js'
 
 export type TerminateOutcome = 'ended' | 'gone' | 'mismatch'
 
 export interface TerminateDeps {
-  /** The process table: A's host `ps` (./processTable.ts); null when it cannot be read. */
+  /** The process table: the installed host's `ps` (./installedHost.ts); null when it cannot be read. */
   rows(): Promise<readonly ProcessRow[] | null>
   /** TerminateProcess on [pid]. */
   kill(pid: number): void
 }
 
 export const defaultTerminateDeps: TerminateDeps = {
-  rows: () => windowsProcessRows(null),
+  rows: installedProcessRows,
   kill: (pid) => { process.kill(pid, 'SIGKILL') },
 }
 

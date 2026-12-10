@@ -117,6 +117,28 @@ typedef struct { char agent[ID_MAX], token[POD_TOKEN_MAX]; } pod_read_out_t;
 // host on the cable, or a host no daemon has answered for 5 s.
 typedef enum { POD_HINT_NONE, POD_HINT_NO_COMPUTER, POD_HINT_OPEN_APP } pod_link_hint_t;
 
+// The Pro's two modes (the `screen` setting): Pets, the default, and Needs, the Inbox mode (POD_V_INBOX already names
+// Notices, so the code says Needs).
+typedef enum { POD_MODE_PETS, POD_MODE_NEEDS } pod_mode_t;
+
+// The wall clock from the daemon's `clock` frame: epoch_s (UTC) was true at the device's at_ms; local time is
+// epoch_s + (now_ms - at_ms) / 1000 + offset_min * 60 (pod_clock.h reads it). Unset until the first frame. pod_model_clock
+// moves at_ms on past a day, so the difference never wraps however long no frame comes.
+typedef struct { bool set, h24; uint32_t epoch_s, at_ms; int16_t offset_min; } pod_wall_t;
+
+// Talk's Recents: the agents the person talked to, from the daemon's `recents` frame, newest first. Their own rows, not
+// the roster's: an agent outside the ring is listed too.
+#define POD_TALKED_MAX 10
+typedef enum { POD_TALKED_NEEDS, POD_TALKED_WORKING, POD_TALKED_DONE, POD_TALKED_IDLE } pod_talked_state_t;
+typedef struct {
+    char id[ID_MAX], name[CABLE_NAME_MAX], engine[12], app[CABLE_APP_ID_MAX];
+    pod_talked_state_t state;
+} pod_talked_t;
+
+// The Needs mode's screen while nothing waits, drawn by pod_model_calm_pick. Here and not in pod_nav.h, which includes
+// this header, so the model can return it; pod_nav_t.calm holds it.
+typedef enum { POD_CALM_STANDBY, POD_CALM_RIPPLE, POD_CALM_ORBIT } pod_calm_t;
+
 typedef struct {
     pod_agent_t agents[POD_AGENTS_MAX];
     uint8_t agent_count;
@@ -149,6 +171,11 @@ typedef struct {
     ht_need_texts_t texts;
     bool needs_on, texts_on;
     uint8_t needs_lines;                 // the page's lines as the card view last laid it out, for the glue's clamp
+    pod_mode_t mode;
+    pod_wall_t wall;
+    pod_talked_t talked[POD_TALKED_MAX];
+    uint8_t talked_count;
+    bool talked_known;                   // pod_model_talked was called this boot (a `recents` frame, or a session's empty list)
 } pod_model_t;
 
 // Copy src into dst[cap], cut on a UTF-8 codepoint boundary (always valid, always NUL-terminated); src may be dst.
@@ -160,6 +187,8 @@ void pod_model_reset(pod_model_t *);
 // The random source a new turn draws its working scene from (pod_agent_t.work_alt): esp_random on the device (pro_app);
 // NULL, the default, always the first scene (the host tests and goldens: the chef).
 void pod_model_random(uint32_t (*rnd)(void));
+// One draw from that source; 0 while it is NULL.
+uint32_t pod_model_rand(void);
 // Interface addition: call at agents.begin; agents_end then drops every agent not re-sent since. A new one on a full
 // roster may take the place of one the ring has not re-sent yet: name each of the list's ids first
 // (pod_model_agents_name), then send the rows in the list's order, so it never takes the place of one the list names
@@ -247,7 +276,8 @@ pod_state_t pod_model_eff(const pod_model_t *, const pod_agent_t *);
 // frame), else NULL. Without: its stored question until the daemon closes it or the link drops, else "" while a status
 // alone says POD_ASKING, else NULL.
 const char *pod_model_asks(const pod_model_t *, const pod_agent_t *);
-// Advance the model's clock (never backwards). Feeds that carry now_ms do it themselves; the renderer calls it.
+// Advance the model's clock (never backwards), and the wall clock's base with it. Feeds that carry now_ms do it
+// themselves; the renderer calls it.
 void pod_model_clock(pod_model_t *, uint32_t now_ms);
 bool pod_model_opens_on_recap(const pod_model_t *, const pod_agent_t *);
 
@@ -283,3 +313,18 @@ void pod_model_need_who(const pod_model_t *, const ht_need_t *row, const char **
 void pod_model_unread_ask(pod_model_t *, const char *agent, const char *name, const char *text, uint32_t now_ms);
 // Take the queued notif.read frames (at most max); returns the count.
 int pod_model_take_reads(pod_model_t *, pod_read_out_t out[], int max);
+
+// ---- the Needs mode ----
+// True on a change, which bumps the revision.
+bool pod_model_mode(pod_model_t *, pod_mode_t);
+// A `clock` frame: epoch_s true at now_ms. offset_min must be -720..840, the wire's range: the cable drops a frame
+// outside it whole.
+void pod_model_wall(pod_model_t *, uint32_t epoch_s, int offset_min, bool h24, uint32_t now_ms);
+// A `recents` frame: the whole list, replaced; n clamped to 0..POD_TALKED_MAX (NULL rows: none). A field with no NUL
+// within its size: a name or an engine is cut on a whole character, an app reads "", and an id drops its row.
+void pod_model_talked(pod_model_t *, const pod_talked_t *rows, int n);
+// A calm screen drawn at random (pod_model_rand) from StandBy, Ripple and Orbit; never StandBy, the clock, while the
+// wall clock is unset.
+pod_calm_t pod_model_calm_pick(const pod_model_t *);
+// The name the last `apps` frame gives app_id; NULL for NULL, "" or an id it does not list.
+const char *pod_model_app_name(const pod_model_t *, const char *app_id);

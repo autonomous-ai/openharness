@@ -4,7 +4,9 @@
 //! It resolves the installed Node and CLI from the pointer files that install.ps1 and the updater keep. It then
 //! starts `node.exe <cli.js> <args>` with no visible window and outside any job, and exits 0 as soon as the CLI has
 //! started. When it cannot, it exits non-zero and says why in `<root>\cli\data\logs\launch.log`: a GUI-subsystem
-//! program has no console to say it on.
+//! program has no console to say it on. Node gets the launcher's environment, but for Node's own settings
+//! (`NODE_START_VARIABLES`, as harness.exe) and, on Windows, with the computer's own Windows folder, each name once in
+//! any case.
 //!
 //! It reads the pointers by the CLI's rules (cli/src/lib/windows/installLayout.ts):
 //! - `cli\current` names one version folder;
@@ -22,6 +24,7 @@ use std::process::{Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::breakaway::{CREATE_BREAKAWAY_FROM_JOB, CREATE_NEW_PROCESS_GROUP};
+use crate::command::NODE_START_VARIABLES;
 use crate::harness_home::{Root, harness_root, home};
 
 /// The CLI runs as a console program whose console nobody sees. It does not also get `DETACHED_PROCESS`, because
@@ -192,13 +195,68 @@ pub fn command_line(node: &Path, cli_js: &Path, args: &[OsString]) -> Vec<u16> {
     line
 }
 
+/// Node's environment block, for CreateProcessW with `CREATE_UNICODE_ENVIRONMENT`: [own] (this launcher's) without
+/// `NODE_START_VARIABLES` and with [set] in place of its names, each name once. A caller's environment can hold one
+/// name twice in different case, which Windows takes for one name, and dropping or setting a variable in this
+/// launcher's own environment reaches only one copy. Of copies of one name the first is kept, [set]'s ahead of [own]'s:
+/// the copy a lookup by name (`GetEnvironmentVariableW`), reading the block from its start, finds. Sorted by name, as
+/// Windows asks of a block it is given.
+#[cfg(windows)]
+fn environment_block(own: impl IntoIterator<Item = (OsString, OsString)>, set: &[(&str, String)]) -> Vec<u16> {
+    use std::cmp::Ordering;
+    use std::os::windows::ffi::OsStrExt;
+    let wide = |text: &std::ffi::OsStr| text.encode_wide().collect::<Vec<u16>>();
+    let dropped: Vec<Vec<u16>> = NODE_START_VARIABLES.iter().map(|name| wide(name.as_ref())).collect();
+    let mut variables: Vec<(Vec<u16>, Vec<u16>)> = set
+        .iter()
+        .map(|(name, value)| (wide(name.as_ref()), wide(value.as_ref())))
+        .chain(own.into_iter().map(|(name, value)| (wide(&name), wide(&value))))
+        .filter(|(name, _)| !dropped.iter().any(|dropped| compare_names(dropped, name) == Ordering::Equal))
+        .collect();
+    // A stable sort, so the first copy of a name stays ahead of the others.
+    variables.sort_by(|(a, _), (b, _)| compare_names(a, b));
+    variables.dedup_by(|(later, _), (kept, _)| compare_names(later, kept) == Ordering::Equal);
+    let mut block = Vec::new();
+    for (name, value) in variables {
+        block.extend(name);
+        block.push(b'=' as u16);
+        block.extend(value);
+        block.push(0);
+    }
+    // An empty string ends the block: with no variable, two NULs.
+    if block.is_empty() {
+        block.push(0);
+    }
+    block.push(0);
+    block
+}
+
+/// Two variables' names in the order Windows gives them, case ignored as Windows ignores it in a name
+/// (`CompareStringOrdinal`, as libuv and Rust's `Command` compare names).
+#[cfg(windows)]
+fn compare_names(a: &[u16], b: &[u16]) -> std::cmp::Ordering {
+    use windows_sys::Win32::Foundation::TRUE;
+    use windows_sys::Win32::Globalization::{CSTR_EQUAL, CSTR_LESS_THAN, CompareStringOrdinal};
+    // It fails only for a length past `i32`, and a name is at most 32,767 units.
+    match unsafe { CompareStringOrdinal(a.as_ptr(), a.len() as i32, b.as_ptr(), b.len() as i32, TRUE) } {
+        CSTR_LESS_THAN => std::cmp::Ordering::Less,
+        CSTR_EQUAL => std::cmp::Ordering::Equal,
+        _ => std::cmp::Ordering::Greater,
+    }
+}
+
 /// Spawn `node.exe <cli.js> <args>` from the install's root with no stdio, so the CLI holds no handle of the
-/// launcher's and the launcher can exit. It returns the CLI's pid.
+/// launcher's and the launcher can exit. Node gets this launcher's environment without `NODE_START_VARIABLES` and with
+/// [set], as harness.exe gives it (`command::run_resolved`). It returns the CLI's pid.
 #[cfg(unix)]
-fn spawn_cli(resolved: &Resolved, args: &[OsString], root: &Path, flags: u32) -> io::Result<u32> {
+fn spawn_cli(resolved: &Resolved, args: &[OsString], root: &Path, set: &[(&str, String)], flags: u32) -> io::Result<u32> {
     use std::os::unix::process::CommandExt;
     let _ = flags;
-    Command::new(&resolved.node)
+    let mut node = Command::new(&resolved.node);
+    for name in NODE_START_VARIABLES {
+        node.env_remove(name);
+    }
+    node.envs(set.iter().cloned())
         .arg(&resolved.cli_js)
         .args(args)
         .current_dir(root)
@@ -215,17 +273,18 @@ fn spawn_cli(resolved: &Resolved, args: &[OsString], root: &Path, flags: u32) ->
 /// output, or the pipe a PowerShell pipeline reads `harness start` through, went from the CLI to the master, its core
 /// and the terminal host. The caller then waited on it for as long as the daemon ran: `ssh host "harness start"` did
 /// not return, and install.ps1 hung (B3.15, on the VM). `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` names the one handle the
-/// CLI gets: NUL, as its stdin, stdout and stderr. The environment is this launcher's, as `Command` passed it.
+/// CLI gets: NUL, as its stdin, stdout and stderr. Its environment is a block of its own, from this launcher's
+/// (`environment_block`).
 #[cfg(windows)]
-fn spawn_cli(resolved: &Resolved, args: &[OsString], root: &Path, flags: u32) -> io::Result<u32> {
+fn spawn_cli(resolved: &Resolved, args: &[OsString], root: &Path, set: &[(&str, String)], flags: u32) -> io::Result<u32> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Foundation::{CloseHandle, GENERIC_READ, GENERIC_WRITE, HANDLE, INVALID_HANDLE_VALUE, TRUE};
     use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
     use windows_sys::Win32::Storage::FileSystem::{CreateFileW, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING};
     use windows_sys::Win32::System::Threading::{
         CreateProcessW, DeleteProcThreadAttributeList, InitializeProcThreadAttributeList, UpdateProcThreadAttribute,
-        EXTENDED_STARTUPINFO_PRESENT, LPPROC_THREAD_ATTRIBUTE_LIST, PROCESS_INFORMATION, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
-        STARTF_USESTDHANDLES, STARTUPINFOEXW,
+        CREATE_UNICODE_ENVIRONMENT, EXTENDED_STARTUPINFO_PRESENT, LPPROC_THREAD_ATTRIBUTE_LIST, PROCESS_INFORMATION,
+        PROC_THREAD_ATTRIBUTE_HANDLE_LIST, STARTF_USESTDHANDLES, STARTUPINFOEXW,
     };
 
     let wide = |path: &Path| path.as_os_str().encode_wide().chain(std::iter::once(0)).collect::<Vec<u16>>();
@@ -233,6 +292,7 @@ fn spawn_cli(resolved: &Resolved, args: &[OsString], root: &Path, flags: u32) ->
     let directory = wide(root);
     let mut line = command_line(&resolved.node, &resolved.cli_js, args);
     line.push(0);
+    let environment = environment_block(std::env::vars_os(), set);
 
     let attributes = SECURITY_ATTRIBUTES {
         nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
@@ -277,8 +337,8 @@ fn spawn_cli(resolved: &Resolved, args: &[OsString], root: &Path, flags: u32) ->
             let created = unsafe {
                 CreateProcessW(
                     application.as_ptr(), line.as_mut_ptr(), std::ptr::null(), std::ptr::null(), TRUE,
-                    flags | EXTENDED_STARTUPINFO_PRESENT, std::ptr::null(), directory.as_ptr(),
-                    (&startup as *const STARTUPINFOEXW).cast(), &mut info,
+                    flags | EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT, environment.as_ptr().cast(),
+                    directory.as_ptr(), (&startup as *const STARTUPINFOEXW).cast(), &mut info,
                 )
             };
             if created == 0 {
@@ -300,7 +360,8 @@ fn spawn_cli(resolved: &Resolved, args: &[OsString], root: &Path, flags: u32) ->
 
 /// The program: 0 once the CLI has started. A usage error is 2 and goes unlogged: whatever called the launcher
 /// wrongly sees the code, and with no `--root` there is no folder of the caller's to log in. 3 when the install
-/// does not resolve, 4 when the CLI does not start; both are logged.
+/// does not resolve, 4 when the CLI does not start or, on Windows, Windows does not name the computer's Windows
+/// folder; both are logged.
 pub fn run(args: Vec<OsString>) -> i32 {
     let invocation = match parse(&args) {
         Ok(invocation) => invocation,
@@ -321,7 +382,16 @@ pub fn run(args: Vec<OsString>) -> i32 {
             return EXIT_UNRESOLVED;
         }
     };
-    match start(|flags| spawn_cli(&resolved, &invocation.args, &root, flags), |warning| log_failure(&root, &warning)) {
+    // Node gets the computer's own Windows folder, never the command's: without it, node does not start.
+    #[cfg(windows)]
+    let Some(system) = crate::read_file::system_variables() else {
+        log_failure(&root, "Windows did not name this computer's Windows folder, so the CLI was not started");
+        return EXIT_SPAWN;
+    };
+    #[cfg(not(windows))]
+    let system: [(&str, String); 0] = [];
+    let spawn = |flags| spawn_cli(&resolved, &invocation.args, &root, &system, flags);
+    match start(spawn, |warning| log_failure(&root, &warning)) {
         Ok(_) => 0,
         Err(err) => {
             log_failure(&root, &format!("could not start {} {}: {err}", resolved.node.display(), resolved.cli_js.display()));
@@ -530,6 +600,31 @@ mod tests {
         let mut expected = vec![r"C:\Program Files\node.exe".to_owned(), r"C:\x y\cli.js".to_owned()];
         expected.extend(args.iter().map(|a| a.to_string_lossy().into_owned()));
         assert_eq!(words, expected);
+    }
+
+    /// Node's block holds each name once, as Windows compares names (`É` and `é` are one): [set]'s value for its
+    /// names, the first copy of any other, no `NODE_START_VARIABLES` in any case, sorted by name and ended by an empty
+    /// string.
+    #[cfg(windows)]
+    #[test]
+    fn node_gets_each_name_once_sorted() {
+        let own = [
+            ("Path", "first"),
+            ("SYSTEMROOT", "elsewhere"),
+            ("PATH", "second"),
+            ("node_options", "--require=x"),
+            ("Uv_ThreadPool_Size", "2"),
+            ("Éa", "first"),
+            ("windir", "elsewhere"),
+            ("éA", "second"),
+            ("=C:", r"C:\x"),
+        ]
+        .map(|(name, value)| (OsString::from(name), OsString::from(value)));
+        let set = [("SystemRoot", r"C:\Windows".to_owned()), ("windir", r"C:\Windows".to_owned())];
+        let block = String::from_utf16(&environment_block(own, &set)).unwrap();
+        let variables: Vec<&str> = block.strip_suffix("\0\0").unwrap().split('\0').collect();
+        assert_eq!(variables, [r"=C:=C:\x", "Path=first", r"SystemRoot=C:\Windows", r"windir=C:\Windows", "Éa=first"]);
+        assert_eq!(environment_block([], &[]), [0, 0]);
     }
 
     #[test]

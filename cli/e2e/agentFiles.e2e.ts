@@ -154,9 +154,10 @@ describe('harness send --file on one account, end to end', () => {
       const before = (await history(onA)).length
       const sent = await send(['builder', 'the build', '--file', path])
       expect(sent.code, JSON.stringify(sent)).toBe(1)
-      // The account's folders, never the pane's TMPDIR, off Windows (accountTempFolders).
-      const named = process.platform === 'win32' ? fleet.a.daemon.env.TMPDIR : accountTempFolders().join(' or ')
-      expect(sent.err).toContain(`Copy the file to the temporary folder (${named}) first; ${path} is not in it.`)
+      // The account's folders, never the pane's TMPDIR. On Windows the terminal host names the account's, which this
+      // test cannot know: only the refusal's shape is checked there.
+      if (process.platform === 'win32') expect(sent.err).toMatch(/^Copy the file to the temporary folder \(.+\) first; .+ is not in it\.$/m)
+      else expect(sent.err).toContain(`Copy the file to the temporary folder (${accountTempFolders().join(' or ')}) first; ${path} is not in it.`)
       expect((await history(onA)).length).toBe(before)
     } finally {
       // build.bin is one name again, for a test that sends it after this one.

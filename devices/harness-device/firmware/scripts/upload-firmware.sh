@@ -5,16 +5,18 @@
 #
 # Usage:
 #   bash scripts/upload-firmware.sh              # auto-bump (0.1.2 -> 0.1.3; 0.1.99 -> 0.2.1)
-#   bash scripts/upload-firmware.sh 0.2.0        # release an explicit version
-#   bash scripts/upload-firmware.sh --no-bump    # keep version.txt as-is, build + upload
-#   bash scripts/upload-firmware.sh --no-build   # skip the build, upload the existing build/ artifact
+#   bash scripts/upload-firmware.sh 0.2.0        # release an explicit version, higher than the published one
+#   bash scripts/upload-firmware.sh --no-build   # skip the build, upload build-prod/'s image
 #   bash scripts/upload-firmware.sh --no-commit  # deprecated no-op (version is no longer git-tracked)
 #   GCS_BUCKET=other-bucket bash scripts/upload-firmware.sh   # env overrides (see below)
 #
 # The CURRENT version is read from the remote metadata.json on GCS (single source of truth) and the
 # patch is bumped from there — the local version.txt is NOT committed/pushed (only written so the
-# build can stamp the firmware). Steps: (1) resolve+bump version, (2) idf.py build, (3) upload .bin +
-# merge metadata.json to GCS.
+# build can stamp the firmware). A failed read of metadata.json stops the upload, with any arguments;
+# only a readable one with no commander entry yet starts from version.txt. A version that is not higher than
+# the published one stops the upload. Steps: (1) resolve+bump version, (2) idf.py build, (3) upload .bin +
+# merge metadata.json to GCS. Built or --no-build, the upload stops unless the image's app version is the one
+# being published.
 # Prereqs: `gcloud storage` authenticated (gcloud auth) with WRITE access to the bucket; the bucket/objects
 # must be public-read so devices can download without credentials. `idf.py` on PATH (or IDF_PATH set).
 set -euo pipefail
@@ -72,12 +74,10 @@ next_firmware_version() {
 
 # --- Parse args (optional explicit version + flags) ---
 NEW_VER=""
-DO_BUMP=1
 DO_BUILD=1
 DO_COMMIT=1
 for arg in "$@"; do
   case "$arg" in
-    --no-bump)   DO_BUMP=0 ;;
     --no-build)  DO_BUILD=0 ;;
     --no-commit) DO_COMMIT=0 ;;   # deprecated no-op: version.txt is no longer committed
     -*)          echo "error: unknown flag '$arg'" >&2; exit 1 ;;
@@ -109,31 +109,55 @@ trap cleanup EXIT
 
 # --- Step 1: resolve + write the version ---
 # Source of truth for the CURRENT version = the one already published in the remote metadata.json on
-# GCS (public, no auth), NOT the local version.txt (which drifts / isn't committed). Falls back to
-# version.txt then 0.0.0 if the fetch/parse fails.
+# GCS (public, no auth), NOT the local version.txt (which drifts / isn't committed).
+#
+# A FAILED READ STOPS THE UPLOAD (#5068, #5069), as a failed read of the manifest does in step 3 (#5051).
+# Falling back to version.txt let a stale one be bumped, or published as it is, below the version already
+# out. So a curl or HTTP error, invalid JSON, a manifest that is not an object, or an OTA_KEY entry whose
+# version is not X.Y.Z (as devices/harness-pro's script refuses it) stops here, before the build and any
+# bucket call, with version.txt untouched, whatever the arguments: an explicit version still needs the read.
+# Only a readable manifest with no OTA_KEY entry (the first release of this key) starts from version.txt.
+# CUR_PY KEY URL < manifest: the entry's version, nothing when the key is absent; anything else exits non-zero.
+CUR_PY='import json,re,sys
+key,url=sys.argv[1:3]
+try: d=json.load(sys.stdin)
+except ValueError as e: sys.exit("abort: cannot read %s: manifest is not valid JSON: %s" % (url, e))
+if not isinstance(d,dict): sys.exit("abort: cannot read %s: manifest is not a JSON object" % url)
+if d.get(key) is None: sys.exit(0)
+cur=d[key].get("version") if isinstance(d[key],dict) else None
+if not isinstance(cur,str) or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+",cur):
+    sys.exit("abort: cannot read %s: %s version %r is not X.Y.Z" % (url, key, cur))
+print(cur)'
+# curl's stderr stays apart: a read that succeeded can still print there (a .curlrc that says `verbose`), and
+# it is not part of the manifest. On a failure curl's own error is printed just above the abort.
+# Cache-Control: no-cache, as devices/harness-pro's script reads it: a cached copy names an older version, and
+# step 3's generation check guards only the manifest write, not the version bumped from here.
 META_URL="${GCS_PUBLIC_BASE_URL%/}/${METADATA_PATH#/}"
-CUR="$(curl -fsSL "$META_URL" 2>/dev/null | python3 -c '
-import json, sys
-try:
-    print(json.load(sys.stdin).get(sys.argv[1], {}).get("version", ""))
-except Exception:
-    print("")
-' "$OTA_KEY" 2>/dev/null || true)"
+MANIFEST="$(curl -fsSL -H 'Cache-Control: no-cache' "$META_URL")" \
+  || { echo "abort: cannot read $META_URL: curl failed (its error is above)" >&2; exit 1; }
+CUR="$(printf '%s' "$MANIFEST" | python3 -I -c "$CUR_PY" "$OTA_KEY" "$META_URL")" || exit 1
+PREV="$CUR"   # the published entry's version, empty when absent: step 3 checks the bucket still says it
 if [ -n "$CUR" ]; then
   echo ">> current published version (from metadata.json): $CUR"
 else
   CUR="$(tr -d ' \t\r\n' < "$VER_FILE" 2>/dev/null || echo '0.0.0')"
-  echo ">> could not read remote metadata — falling back to local version.txt: $CUR" >&2
+  echo ">> metadata.json has no $OTA_KEY entry yet (first release of this key) — starting from local version.txt: $CUR"
 fi
 if [ -n "$NEW_VER" ]; then
   VER="$NEW_VER"                                   # explicit version wins
-elif [ "$DO_BUMP" -eq 1 ]; then
-  VER="$(next_firmware_version "$CUR")"
 else
-  VER="$CUR"                                       # --no-bump: keep current
+  VER="$(next_firmware_version "$CUR")"
 fi
 
 [[ "$VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "error: version '$VER' must look like X.Y.Z" >&2; exit 1; }
+# A RELEASE ONLY GOES UP (#5075). The published version given again never reaches the dials already on it, and a
+# lower one is a rollback the version number hides. So VER must be strictly higher than PREV, compared as numbers
+# (1.2.10 > 1.2.9), and this stops before version.txt is written, the build and any bucket call. No flag skips it:
+# to roll back, publish the older code under a higher version. PREV is empty only on a key's first release.
+if [ -n "$PREV" ] && ! python3 -I -c 'import sys; v=lambda s: tuple(map(int, s.split("."))); sys.exit(v(sys.argv[1]) <= v(sys.argv[2]))' "$VER" "$PREV"; then
+  echo "abort: version $VER is not higher than the published $PREV; to roll back, publish the older code under a higher version" >&2
+  exit 1
+fi
 if [ "$VER" != "$CUR" ]; then
   echo ">> version: $CUR -> $VER"
   BUMPED_FROM="$CUR"                 # cleanup() reverts to this if the release later fails
@@ -199,6 +223,35 @@ fi
 
 [ -f "$BIN" ] || { echo "error: $BIN not found — build first (drop --no-build)" >&2; exit 1; }
 
+# THE IMAGE MUST BE THE VERSION IT GOES OUT AS, built or not.
+#
+# The manifest names $VER, and fw_update.c compares the offered version to the image's own. With --no-build,
+# $BUILD_DIR may hold a stale image (the last release's, or a dev build) that would go out to every dial under
+# the next version (#5067). A build is no proof either: $BUILD_DIR is reused between releases and only its
+# sdkconfig is deleted, so a PROJECT_VER cached in its CMake cache beats version.txt, which is how
+# `0.0.94-habitat` shipped on 2026-09-29 (#5069). So the image's esp_app_desc_t.version must equal $VER on
+# every upload, read the way devices/harness-pro's check_image does (#5066): magic 0xABCD5432 at 0x20,
+# version at 0x30. Checked before any bucket call. The hint follows the cause: --no-build uploads an old image;
+# a build stamps version.txt, which step 1 has set to $VER (or left alone: a key's first release, with the
+# version it holds given), unless a cached PROJECT_VER beats it. A built image that is not version.txt's names
+# the cache, and both when version.txt is wrong too.
+APP_VER_PY='import sys
+path,want,build,built,ver_file=sys.argv[1:6]
+d=open(path,"rb").read()[0x20:0x50]
+got=d[0x10:].split(b"\0")[0].decode("ascii","replace") if d[:4]==b"\x32\x54\xcd\xab" else None
+if got==want: sys.exit(0)
+try: txt=open(ver_file).read().strip()
+except OSError: txt=""
+clean="clean it (idf.py -B %s fullclean, or delete %s)" % (build, build)
+if built!="1": fix="--no-build uploads the image an earlier build left in %s: %s and run again without --no-build" % (build, clean)
+else:
+    fix=[]
+    if got!=txt: fix.append("%s holds a PROJECT_VER in its CMake cache, which beats version.txt: %s" % (build, clean))
+    if txt!=want: fix.append("The build stamps %s, which holds %s: write %s there" % (ver_file, txt or "nothing", want))
+    fix=". ".join(fix)+" and run again"
+sys.exit("abort: %s has %s, but %s is being published. %s" % (path, "no app description" if got is None else "app version "+got, want, fix))'
+python3 -I -c "$APP_VER_PY" "$BIN" "$VER" "$BUILD_DIR" "$DO_BUILD" "$VER_FILE" || exit 1
+
 # --- Step 3: upload the .bin + merge the manifest ---
 GCS_PATH="${GCS_PATH:-harness/esp32/bin/${VER}.bin}"
 SHA="$(shasum -a 256 "$BIN" | awk '{print $1}')"
@@ -226,6 +279,17 @@ src,dst,key=sys.argv[1:4]
 a,b=json.load(open(src)),json.load(open(dst))
 if not isinstance(b,dict) or any(k != key and (k not in b or b[k] != v) for k,v in a.items()):
     sys.exit("abort: merge changed or dropped a key other than %s" % key)'
+# SAME_PY SRC KEY PREV: the bucket copy's KEY version must be PREV, the one step 1 read publicly (#5068), as
+# devices/harness-pro's script checks: the generation match guards only against a write after our read, so
+# someone who published between step 1 and that read (an explicit higher version mid-build) would otherwise
+# be rolled back. Absent equals absent only (an empty PREV, a manifest without KEY, or none: {}).
+SAME_PY='import json,sys
+src,key,prev=sys.argv[1:4]
+v=json.load(open(src)).get(key)
+got=None if v is None else (v.get("version") if isinstance(v,dict) else v)
+show=lambda x: "absent" if x is None else "%r" % str(x)
+if got!=(prev or None):
+    sys.exit("abort: %s is %s in the bucket but %s publicly; someone published meanwhile. Re-run." % (key, show(got), show(prev or None)))'
 
 # gcs_generation gs://obj -> prints the generation, or 0 when the object does not exist; any other failure aborts.
 # Not-found is gcloud's own 404 only ("gs://<object> not found: 404.", or "HTTPError 404:" without a URL), never
@@ -265,14 +329,15 @@ else
 fi
 python3 -I -c "$MERGE_PY" "$SRC" "$DST" "$OTA_KEY" "$VER" "$URL" "$SHA" "$SIZE" || exit 1
 python3 -I -c "$CHECK_PY" "$SRC" "$DST" "$OTA_KEY" || exit 1
+python3 -I -c "$SAME_PY" "$SRC" "$OTA_KEY" "$PREV" || exit 1   # after MERGE_PY has checked SRC is a JSON object
 if [ "$BIN_GEN" = 0 ]; then
   # Generation 0 = create only. Not --no-clobber: it skips an object someone uploaded since our check and
   # exits 0, and the manifest would then name their bytes with our sha256 (gcloud refuses both together).
   gcloud storage cp --if-generation-match=0 "$NOCACHE" "$BIN" "$BIN_GS" \
-    || { echo "abort: cannot upload $BIN_GS (another upload may have created it since it was checked); the manifest is unchanged. Re-run: identical bytes are accepted, different bytes stop the upload." >&2; exit 1; }
+    || { echo "abort: cannot upload $BIN_GS (another upload may have created it since it was checked); the manifest is unchanged. Re-run with --no-build: identical bytes are accepted, different bytes stop the upload." >&2; exit 1; }
 fi
 gcloud storage cp --if-generation-match="$GEN" --content-type=application/json "$NOCACHE" "$DST" "$META_GS" \
-  || { echo "abort: manifest changed since it was read (generation $GEN); someone else published. Re-run: the uploaded image stays and is accepted." >&2; exit 1; }
+  || { echo "abort: manifest changed since it was read (generation $GEN); someone else published. Re-run with --no-build: the uploaded image stays and is accepted." >&2; exit 1; }
 PUBLISHED=1   # release completed — cleanup() must NOT revert version.txt
 
 # The version is tracked by the remote metadata.json (single source of truth) — we do NOT git-commit

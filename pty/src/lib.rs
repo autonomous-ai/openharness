@@ -19,6 +19,7 @@ pub mod peer;
 pub mod protocol;
 pub mod ps;
 pub mod raise;
+pub mod read_file;
 pub mod server;
 pub mod stream;
 pub mod transport;

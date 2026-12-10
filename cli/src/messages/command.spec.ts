@@ -1,8 +1,8 @@
 import { execFileSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import {
-  chmodSync, closeSync, fstatSync, linkSync, mkdirSync, mkdtempSync, openSync, readSync, realpathSync, rmSync, statSync,
-  symlinkSync, truncateSync, writeFileSync,
+  chmodSync, closeSync, fstatSync, linkSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, realpathSync, rmSync,
+  statSync, symlinkSync, truncateSync, writeFileSync,
 } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -10,13 +10,14 @@ import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   accountTempFolders, formatSent, paneOwner, parseSendArgs, readMessageFile, readSendFile, realInFolders, SEND_USAGE,
-  sendCommand, sendPane, type SendFileFs, type TempFolderOs,
+  sendCommand, sendPane, type RealpathOs, type SendFileFs, type TempFolderOs,
 } from './command.js'
 import { MessageError } from './model.js'
 import { RefusedError, type MessagesLine, type Rpc, type RpcTarget } from './rpc.js'
+import { writeExecutable } from '../testing/executableFixture.js'
 import { LARGE_INO, NEAR_INO, withIno } from '../testing/largeFileId.js'
 
-/** The id a test gives the named file's lstat, as NTFS gives above 2^53; every argument passes through. */
+/** The id a test gives the named file's lstat, a 64-bit inode above 2^53; every argument passes through. */
 const ids = vi.hoisted((): { lstat?: bigint } => ({}))
 vi.mock('node:fs', async (original) => {
   const fs = await original<typeof import('node:fs')>()
@@ -77,6 +78,15 @@ describe('the pane\'s own daemon', () => {
     expect(paneOwner('%3', () => { throw new Error('no tmux') }, dir)).toBeNull()
     writeFileSync(join(dir, `${tag}.json`), JSON.stringify({ dataDir: 'relative', port: 18999 }))
     expect(paneOwner('%3', () => tag, dir)).toBeNull()
+  })
+
+  // Windows has no tmux: a `tmux` found by name there is whatever PATH or the working folder holds.
+  it('is never asked of tmux on Windows', () => {
+    const tag = '0123456789abcdef'
+    writeFileSync(join(dir, `${tag}.json`), JSON.stringify({ dataDir: 'C:\\data', port: 18999 }))
+    const tmux = vi.fn(() => tag)
+    expect(paneOwner('%3', tmux, dir, 'win32')).toBeNull()
+    expect(tmux).not.toHaveBeenCalled()
   })
 })
 
@@ -167,7 +177,10 @@ describe('what harness send prints', () => {
   // On Windows a Harness terminal is a pty host pane: it names itself HARNESS_PANE=<instance>:%N and has no TMUX_PANE.
   it('sends from a pty host pane, whose daemon is this install\'s', () => {
     expect(sendPane({ HARNESS_PANE: 'p1:%3' })).toBe('p1:%3')
-    expect(sendPane({ TMUX_PANE: '%4', HARNESS_PANE: 'p1:%3' })).toBe('%4')
+    expect(sendPane({ TMUX_PANE: '%4', HARNESS_PANE: 'p1:%3' }, 'darwin')).toBe('%4')
+    // Windows has no tmux, so no tmux pane: the pty host's pane is the one.
+    expect(sendPane({ TMUX_PANE: '%4', HARNESS_PANE: 'p1:%3' }, 'win32')).toBe('p1:%3')
+    expect(sendPane({ TMUX_PANE: '%4' }, 'win32')).toBeUndefined()
     expect(sendPane({ HARNESS_PANE: 'p1:%3; calc' })).toBeUndefined()
     expect(sendPane({ HARNESS_PANE: 'p2-0.4.21-dev.win1:%7' })).toBe('p2-0.4.21-dev.win1:%7')
     expect(sendPane({ HARNESS_PANE: 'p2-h0123456789ab:%7' })).toBe('p2-h0123456789ab:%7')
@@ -255,11 +268,14 @@ describe('the temporary folder a file is read from', () => {
     expect(accountTempFolders('darwin', () => { throw new Error('timed out') })).toEqual(['/tmp'])
   })
 
-  it('is /tmp alone on Linux, and on Windows still the environment\'s until #5036', () => {
+  it('is /tmp alone on Linux', () => {
     const never = () => { throw new Error('getconf is asked on macOS only') }
     expect(accountTempFolders('linux', never)).toEqual(['/tmp'])
     expect(accountTempFolders('freebsd', never)).toEqual(['/tmp'])
-    expect(accountTempFolders('win32', never)).toEqual([tmpdir(), '/tmp'])
+  })
+
+  it('is none on Windows, whose terminal host names the account\'s', () => {
+    expect(accountTempFolders('win32', () => { throw new Error('getconf is asked on macOS only') })).toEqual([])
   })
 
   it.skipIf(process.platform === 'win32')('names /tmp alone in a refusal on Linux', () => {
@@ -324,43 +340,28 @@ describe('a message file', () => {
   })
 })
 
+// On Windows the terminal host judges the path (pty/src/read_file.rs); these are macOS's and Linux's.
 describe('the temporary folder, in any form of its path', () => {
-  // GitHub's Windows runners give TEMP by its 8.3 short name; the OS's own realpath names both forms by the long one.
-  const LONG = 'C:\\Users\\runneradmin\\AppData\\Local\\Temp'
-  const SHORT = 'C:\\Users\\RUNNER~1\\AppData\\Local\\Temp'
   /** A realpath that knows only the paths it is given, as the OS knows only what is on disk. */
   const realpath = (known: Record<string, string>) => (path: string): string => {
     if (path in known) return known[path]!
     throw Object.assign(new Error('no such file'), { code: 'ENOENT' })
   }
-  const windows = (known: Record<string, string>): TempFolderOs => ({ platform: 'win32', realpath: realpath(known) })
-  const posix = (known: Record<string, string>): TempFolderOs => ({ platform: 'darwin', realpath: realpath(known) })
+  const posix = (known: Record<string, string>): RealpathOs => ({ realpath: realpath(known) })
 
-  it('takes a file typed by the long name while the folder is given by the short one, and the reverse', () => {
-    const os = windows({ [SHORT]: LONG, [LONG]: LONG, [`${SHORT}\\note.md`]: `${LONG}\\note.md`, [`${LONG}\\note.md`]: `${LONG}\\note.md` })
-    expect(realInFolders(`${LONG}\\note.md`, [SHORT], os)).toBe(`${LONG}\\note.md`)
-    expect(realInFolders(`${SHORT}\\note.md`, [LONG], os)).toBe(`${LONG}\\note.md`)
-  })
-
-  it('takes another letter case on Windows, whose names have none, and not on macOS or Linux', () => {
-    const typed = 'c:\\users\\RUNNERADMIN\\appdata\\local\\temp\\note.md'
-    expect(realInFolders(typed, [LONG], windows({ [LONG]: LONG, [typed]: typed }))).toBe(typed)
+  it('keeps letter case apart', () => {
     expect(realInFolders('/TMP/note.md', ['/tmp'], posix({ '/tmp': '/tmp', '/TMP/note.md': '/TMP/note.md' }))).toBeNull()
   })
 
   it('refuses a folder whose name only begins with the folder\'s, and the folder itself', () => {
-    const os = windows({ 'C:\\Temp': 'C:\\Temp', 'C:\\Temp2\\note.md': 'C:\\Temp2\\note.md', 'c:\\temp2\\note.md': 'c:\\temp2\\note.md' })
-    for (const typed of ['C:\\Temp2\\note.md', 'c:\\temp2\\note.md', 'C:\\Temp']) expect(realInFolders(typed, ['C:\\Temp'], os), typed).toBeNull()
-    expect(realInFolders('/tmp2/note.md', ['/tmp'], posix({ '/tmp': '/tmp', '/tmp2/note.md': '/tmp2/note.md' }))).toBeNull()
-    // NTFS keeps the Kelvin sign apart from k: a folder named with it is another folder, beside the temporary one.
-    const beside = 'C:\\Users\\\u212Aen\\Temp\\note.md'
-    expect(realInFolders(beside, ['C:\\Users\\ken\\Temp'], windows({ 'C:\\Users\\ken\\Temp': 'C:\\Users\\ken\\Temp', [beside]: beside }))).toBeNull()
+    const os = posix({ '/tmp': '/tmp', '/tmp2/note.md': '/tmp2/note.md' })
+    for (const typed of ['/tmp2/note.md', '/tmp']) expect(realInFolders(typed, ['/tmp'], os), typed).toBeNull()
   })
 
   it('skips a folder that is not there and throws the OS\'s error for a file that is not', () => {
-    const os = windows({ [LONG]: LONG, [`${LONG}\\note.md`]: `${LONG}\\note.md` })
-    expect(realInFolders(`${LONG}\\note.md`, ['C:\\gone', LONG], os)).toBe(`${LONG}\\note.md`)
-    expect(() => realInFolders(`${LONG}\\missing`, [LONG], os)).toThrow(expect.objectContaining({ code: 'ENOENT' }))
+    const os = posix({ '/private/tmp': '/private/tmp', '/private/tmp/note.md': '/private/tmp/note.md' })
+    expect(realInFolders('/private/tmp/note.md', ['/gone', '/private/tmp'], os)).toBe('/private/tmp/note.md')
+    expect(() => realInFolders('/private/tmp/missing', ['/private/tmp'], os)).toThrow(expect.objectContaining({ code: 'ENOENT' }))
   })
 })
 
@@ -555,5 +556,111 @@ describe('a file sent with the message', () => {
       expect(await sendCommand(argv, { pane: '%4', owner: () => null, rpc: async () => ({}), err: (l) => err.push(l) }), argv.join(' ')).toBe(2)
       expect(err.at(-1)).toBe(SEND_USAGE)
     }
+  })
+})
+
+// On Windows the CLI reads no file itself: the terminal host reads it through a handle it judged, against the account's
+// own temporary folder (lib/windows/hostReadFile.ts). Its stand-ins here are shell scripts, run where /bin/sh is.
+describe('a file read on Windows', () => {
+  const PATH = 'C:\\Users\\ken\\AppData\\Local\\Temp\\build.zip'
+  const FOLDER = 'C:\\Users\\Đức\\AppData\\Local\\Temp'
+  const readerOld = (cause: string) => ({ code: 'FILE_READER_OLD',
+    message: `This computer's terminal host could not read the file for harness send (${cause}). Update Harness, then send again.` })
+  const sha = (data: string | Buffer): string => createHash('sha256').update(data).digest('hex')
+
+  /** What the CLI asked of the file system itself, which on Windows is nothing. */
+  const asked: string[] = []
+  afterEach(() => { asked.length = 0 })
+  const never = (call: string) => (): never => {
+    asked.push(call)
+    throw new Error(`${call}: on Windows the terminal host reads the file`)
+  }
+  const throwingFs: SendFileFs = { openSync: never('openSync'), fstatSync: never('fstatSync'), readSync: never('readSync'),
+    closeSync: never('closeSync') }
+  /** Windows, with [binary] as its terminal host. */
+  const winOs = (binary: string | null): TempFolderOs => ({ platform: 'win32', ptyHost: () => binary })
+
+  /**
+   * A terminal host that keeps its arguments, writes [answer] on stdout and exits with [status]. `cat` by its full path:
+   * the host's PATH is Windows' System32 alone.
+   */
+  function standIn(answer: string | Buffer, status = 0): { binary: string; args: () => string[] } {
+    const folder = mkdtempSync(join(dir, 'host-'))
+    const binary = join(folder, 'harness-pty'), said = join(folder, 'arguments'), out = join(folder, 'answer')
+    writeFileSync(out, answer)
+    writeExecutable(binary, `#!/bin/sh\nprintf '%s\\n' "$@" > '${said}'\n/bin/cat '${out}'\nexit ${status}\n`)
+    return { binary, args: () => readFileSync(said, 'utf8').split('\n').slice(0, -1) }
+  }
+
+  it.skipIf(process.platform === 'win32')('on Windows the terminal host reads the file, and its answer is the SendFile a Mac reads', () => {
+    const host = standIn('{"size":9}\nthe build')
+    expect(readSendFile(PATH, undefined, throwingFs, winOs(host.binary)))
+      .toEqual({ name: 'build.zip', bytes: Buffer.from('the build'), sha256: sha('the build') })
+    // One byte past the limit, so a file too large is told by its size; the path as one argument after `--`.
+    expect(host.args()).toEqual(['read-file', '--max', '20971521', '--', PATH])
+    expect(readMessageFile(PATH, undefined, throwingFs, winOs(host.binary))).toBe('the build')
+    expect(asked).toEqual([])
+  })
+
+  it.skipIf(process.platform === 'win32')('on Windows a refusal names the folder the terminal host reported', () => {
+    const refusals = (answer: string) => {
+      const os = winOs(standIn(`${answer}\n`, 1).binary)
+      return [refusal(() => readSendFile(PATH, undefined, throwingFs, os)), refusal(() => readMessageFile(PATH, undefined, throwingFs, os))]
+    }
+    const notIn = (folder: string) => [
+      { code: 'FILE_NOT_IN_TMP', message: `Copy the file to the temporary folder${folder} first; ${PATH} is not in it.` },
+      { code: 'TEXT_FILE', message: `Write the message to a file in the temporary folder${folder} first; ${PATH} is not one.` },
+    ]
+    for (const refused of ['outside', 'linked']) {
+      expect(refusals(JSON.stringify({ refused, folder: FOLDER })), refused).toEqual(notIn(` (${FOLDER})`))
+    }
+    expect(refusals(JSON.stringify({ refused: 'not_a_file', folder: FOLDER }))).toEqual([
+      { code: 'NOT_A_FILE', message: `${PATH} is not a file. Send one file; zip a folder first.` }, notIn(` (${FOLDER})`)[1]])
+    expect(refusals('{"refused":"missing","code":"ERROR_SHARING_VIOLATION"}')).toEqual([
+      { code: 'FILE_UNREADABLE', message: `Harness could not read ${PATH} (ERROR_SHARING_VIOLATION).` },
+      { code: 'TEXT_FILE', message: `There is no file at ${PATH}.` }])
+    // The host could not name the account's folder: the copy names none.
+    expect(refusals('{"refused":"outside"}')).toEqual(notIn(''))
+    expect(asked).toEqual([])
+  })
+
+  it('on Windows a missing terminal host, or none, refuses FILE_READER_OLD, and nothing is sent', async () => {
+    const notFound = readerOld('not found')
+    for (const binary of [null, join(dir, 'no-such-host')]) {
+      expect(refusal(() => readSendFile(PATH, undefined, throwingFs, winOs(binary))), String(binary)).toEqual(notFound)
+      expect(refusal(() => readMessageFile(PATH, undefined, throwingFs, winOs(binary))), String(binary)).toEqual(notFound)
+    }
+    const out: string[] = []
+    const code = await sendCommand(['api', 'x', '--file', 'C:\\T\\b.zip', '--json'], { pane: '%4', owner: () => ({ port: 19000, dataDir: '/d' }),
+      out: (l) => out.push(l), err: (l) => out.push(l), readFile: (path) => readSendFile(path, undefined, throwingFs, winOs(null)),
+      line: async () => { throw new Error('a file not read opens no line') },
+      rpc: async () => { throw new Error('a file not read sends no message') } })
+    expect([code, out.map((line) => JSON.parse(line))]).toEqual([1, [{ error: notFound.code, detail: notFound.message }]])
+    expect(refusal(() => parseSendArgs(['api', '--text-file', 'C:\\T\\n.md'], (path) => readMessageFile(path, undefined, throwingFs, winOs(null)))))
+      .toEqual(notFound)
+    expect(asked).toEqual([])
+  })
+
+  it.skipIf(process.platform === 'win32')('on Windows an older terminal host, which knows no read-file, or one whose answer does not parse, refuses FILE_READER_OLD with its cause', () => {
+    // An older host answers a command it does not know with its usage on stderr and exit 2.
+    const older = winOs(standIn('', 2).binary)
+    expect(refusal(() => readSendFile(PATH, undefined, throwingFs, older))).toEqual(readerOld('exit 2'))
+    expect(refusal(() => readMessageFile(PATH, undefined, throwingFs, older))).toEqual(readerOld('exit 2'))
+    const garbled = winOs(standIn('the build', 0).binary)
+    expect(refusal(() => readSendFile(PATH, undefined, throwingFs, garbled))).toEqual(readerOld('bad answer'))
+    expect(refusal(() => readMessageFile(PATH, undefined, throwingFs, garbled))).toEqual(readerOld('bad answer'))
+    expect(asked).toEqual([])
+  })
+
+  it.skipIf(process.platform === 'win32')('on Windows a file of 20 MiB is sent whole, and one byte more is FILE_TOO_LARGE', () => {
+    const bytes = randomBytes(20 * 1024 * 1024)
+    const whole = standIn(Buffer.concat([Buffer.from(`{"size":${bytes.length}}\n`), bytes]))
+    const sent = readSendFile(PATH, undefined, throwingFs, winOs(whole.binary))
+    expect([sent.name, sent.bytes.length, sent.sha256]).toEqual(['build.zip', bytes.length, sha(bytes)])
+    // The host reads one byte past the limit and names the size the file had when it was opened.
+    const over = standIn(Buffer.concat([Buffer.from('{"size":26214400}\n'), Buffer.alloc(bytes.length + 1)]))
+    expect(refusal(() => readSendFile(PATH, undefined, throwingFs, winOs(over.binary))))
+      .toEqual({ code: 'FILE_TOO_LARGE', message: `${PATH} is 25.0 MB; a file sent holds at most 20 MB.` })
+    expect(asked).toEqual([])
   })
 })

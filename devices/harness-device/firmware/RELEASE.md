@@ -47,17 +47,22 @@ the **repo root**:
 
 ```bash
 make upload-circle                    # auto-bump the patch (0.1.2 -> 0.1.3), build, upload
-make upload-circle ARGS="0.2.0"       # release an explicit version
-make upload-circle ARGS="--no-build"  # upload the existing build/ artifact as-is
-make upload-circle ARGS="--no-bump"   # keep version.txt as-is, build + upload
-make upload-circle ARGS="--no-commit" # don't git-commit the version.txt bump
+make upload-circle ARGS="0.2.0"       # release an explicit version; stops unless it is higher than the published one
+make upload-circle ARGS="--no-build"  # upload the existing build-prod/ image; stops unless its app version is the one being published
+make upload-circle ARGS="--no-commit" # deprecated no-op: a release never commits version.txt
 ```
 
-`make upload-circle` just runs `devices/harness-device/firmware/scripts/upload-firmware.sh` (a full pipeline: bump
-`version.txt` → `idf.py -C devices/harness-device/firmware build` → upload `.bin` + merge `metadata.json` to GCS → **git
-commit + push** the `version.txt` bump). You can call the script directly too. It auto-sources the ESP-IDF env
-from `IDF_PATH` or `~/esp/esp-idf`; if a step fails before publishing, it reverts the `version.txt`
-bump so a failed run leaves no dangling version.
+`make upload-circle` just runs `devices/harness-device/firmware/scripts/upload-firmware.sh` (a full pipeline: write the
+next version to `version.txt` → `idf.py -C devices/harness-device/firmware build` → upload `.bin` + merge
+`metadata.json` to GCS). The published version lives in `metadata.json`; the script never commits or pushes
+`version.txt`, which stays modified locally. When `metadata.json` cannot be read (a network or HTTP error, invalid
+JSON, JSON that is not an object, or a `commander` version that is not X.Y.Z), the upload stops before the build,
+whatever the arguments: a stale `version.txt` could otherwise publish below the version already out. Only a readable
+`metadata.json` with no `commander` entry yet starts from `version.txt`. A version that is not higher than the
+published one (compared as numbers: 1.2.10 is higher than 1.2.9) stops the upload before the build, and no flag
+skips that check: to roll back, publish the older code under a higher version. You can call the script directly
+too. It auto-sources the ESP-IDF env from `IDF_PATH` or `~/esp/esp-idf`; if a step fails before publishing, it
+reverts the `version.txt` bump so a failed run leaves no dangling version.
 
 **Publish prerequisites:** `gcloud storage` must be installed and authenticated (`gcloud auth login` /
 service account) with write access to the bucket, and the bucket/objects must be **public-read** so
@@ -67,9 +72,14 @@ Notes:
 
 - The version baked **into the binary** (`esp_app_desc.version`) and the version in the **manifest**
   both come from the same `devices/harness-device/firmware/version.txt`, so the device's equality check is exact. Keep them
-  in sync by only ever changing the version there.
+  in sync by only ever changing the version there. Every upload, built or `--no-build`, reads the image's app
+  version and stops before touching the bucket unless it is the version being published.
 - If a rebuild doesn't seem to pick up the new version, `touch devices/harness-device/firmware/version.txt` before step 3
-  to force the app-descriptor to regenerate.
+  to force the app-descriptor to regenerate. If the upload stops because the built image has another version,
+  the message names the cause. Usually a `PROJECT_VER` cached in `build-prod/`'s CMake cache wins over
+  `version.txt` (how `0.0.94-habitat` shipped on 2026-09-29): run
+  `idf.py -B devices/harness-device/firmware/build-prod fullclean` from the repo root (a bare `build-prod` names a
+  folder there, and idf.py finds nothing to clean), or delete that folder, and upload again.
 - GCS layout (all overridable via env in `scripts/upload-firmware.sh`): bucket
   `s3-autonomous-upgrade-3`, binary `harness/esp32/bin/<version>.bin`, manifest
   `harness/esp32/ota/metadata.json`, key `commander`.
@@ -94,13 +104,13 @@ The only requirements for a field device to update are:
 - **Automatic:** if a shipped build boots but can't confirm itself healthy, the bootloader rolls back
   to the previous slot on the next reboot (`CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE`). No action needed
   for a build that fails to run.
-- **Manual (a bad-but-runnable build):** re-publish a known-good build — rebuild from the good source
-  and run `scripts/upload-firmware.sh` so the manifest again advertises the good version. Devices that
-  haven't updated yet stay on the good version; devices that already took the bad build pick up the
-  good one on their next check.
-- Because the gate is an exact version-string compare, the "good" version you re-publish must
-  **differ** from the bad one the devices are now running (bump to e.g. `0.1.3` → `0.1.4`), or they'll
-  consider themselves up to date.
+- **Manual (a bad-but-runnable build):** publish the known-good code under a **higher** version — check
+  out the good source and run `make upload-circle`, which bumps past the bad version (bad `0.1.3`: the
+  good code goes out as `0.1.4`). Devices that took the bad build pick up the good code on their next
+  check; devices that haven't updated yet take the same good code.
+- Never publish the good code under its old version: the daemon offers a dial only a version strictly
+  higher than the one it runs (`cli/src/cable/fwPush.ts`), and the upload stops on any version that is not
+  higher than the published one.
 
 ## 5. Flashing a published build over USB (operations)
 

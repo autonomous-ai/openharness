@@ -393,7 +393,760 @@ static void views_test_need_black(void)
     CHECK(boxes == 1);
 }
 
+// ---- The Needs mode's calm screens (ph_needs_calm.c): StandBy, Ripple and Orbit, while nothing waits ----
+static pod_model_t CM;
+static pod_nav_t CN;
+// Four agents working (Claude, Codex, Muse, Claude), one done, one asking; the wall at 10:42 on Wed 9 Dec (UTC, 24-hour).
+static void calm_model(pod_calm_t calm)
+{
+    pod_model_reset(&CM);
+    pod_model_agents_begin(&CM);
+    static const char *const id[6] = {"w1", "w2", "w3", "w4", "d1", "a1"}, *const eng[6] = {"claude", "codex", "muse", "claude", "codex", "claude"};
+    for (int i = 0; i < 6; i++) pod_model_agent(&CM, id[i], id[i], eng[i], "Mac");
+    pod_model_agents_end(&CM);
+    for (int i = 0; i < 6; i++) pod_model_turn(&CM, id[i], "activity", "Working", 10, 1000);
+    pod_model_turn(&CM, "d1", "done", NULL, 0, 1000);
+    pod_model_question(&CM, "a1", "Ship it?");
+    pod_model_link(&CM, true);
+    pod_model_wall(&CM, 1796812920u, 0, true, 0);
+    pod_nav_init(&CN);
+    CN.calm = calm;
+}
+static void calm_at(uint32_t now) { fresh(); ph_needs_calm(&F, &CN, &CM, now); }
+// The text runs drawn in one face, joined in drawing order ("10" ":" "42" reads "10:42").
+static const char *face_text(const ht_pro_font_t *f)
+{
+    static char out[64];
+    out[0] = 0;
+    for (int i = 0; i < S.count; i++)
+        if (S.runs[i].pro_kind == K_TEXT && S.runs[i].pro_font == f) strncat(out, S.runs[i].text, sizeof out - strlen(out) - 1);
+    return out;
+}
+static int text_runs(void) { return count_kind(K_TEXT); }
+// The full rings (pod_arc runs) centred on (cx, cy): how many, and the largest band radius in px.
+static int rings_at(int cx, int cy, int *max_r)
+{
+    int n = 0;
+    if (max_r) *max_r = 0;
+    for (int i = 0; i < S.count; i++) {
+        if (S.runs[i].pro_kind != POD_ARC) continue;
+        int16_t c[2]; uint16_t rw[2];
+        memcpy(c, S.runs[i].text, sizeof c);
+        memcpy(rw, S.runs[i].text + 4, sizeof rw);
+        if (c[0] != cx * 16 || c[1] != cy * 16) continue;
+        n++;
+        if (max_r && rw[0] / 16 > *max_r) *max_r = rw[0] / 16;
+    }
+    return n;
+}
+// Orbit's dots: anti-aliased circles 16..22 px across in an engine's colour, their centres on the outer ring (r 199 +- 2 around (360, 300)).
+static int orbit_dots(int *first_x)
+{
+    int n = 0;
+    for (int i = 0; i < S.count; i++) {
+        const ht_run_t *r = &S.runs[i];
+        if (r->pro_kind != K_RECT_AA || r->w != r->pro_height || r->w < 16 || r->w > 22 || r->radius != r->w / 2) continue;
+        unsigned c1, c2;
+        bool engine = false;
+        static const char *const engines[3] = {"claude", "codex", "muse"};
+        for (int e = 0; e < 3; e++) { ph_engine_tint(engines[e], &c1, &c2); engine |= r->fg == ht_rgb(c1); }
+        const int dx = r->x + r->w / 2 - 360, dy = r->y + r->w / 2 - 300, d2 = dx * dx + dy * dy;
+        if (!engine || d2 < 196 * 196 || d2 > 202 * 202) continue;
+        if (n++ == 0 && first_x) *first_x = r->x;
+    }
+    return n;
+}
+static bool centred_text(const char *t, const ht_pro_font_t *f, unsigned rgb)
+{
+    const ht_run_t *r = text_run(t);
+    return r && r->pro_font == f && r->fg == ht_rgb(rgb) && abs(r->x + ht_pro_width(f, t) / 2 - 360) <= 2;
+}
+// Ripple's core (a #2c2c2e disc 131..146 px across centred on (360, 320)) and its check's strokes (#d1d1d6 triangles).
+static int ripple_core(void)
+{
+    int n = 0;
+    for (int i = 0; i < S.count; i++) {
+        const ht_run_t *q = &S.runs[i];
+        n += q->pro_kind == K_RECT_AA && q->fg == ht_rgb(0x2C2C2E) && q->w == q->pro_height && q->w >= 131 && q->w <= 146 && abs(q->x + q->w / 2 - 360) <= 1 && abs(q->y + q->w / 2 - 320) <= 1;
+    }
+    return n;
+}
+static int ripple_check(void)
+{
+    int n = 0;
+    for (int i = 0; i < S.count; i++) n += S.runs[i].pro_kind == POD_TRI && S.runs[i].fg == ht_rgb(0xD1D1D6);
+    return n;
+}
+// A text run's cell centred on cy within 2 px of its lowercase band (ph_text's rule).
+static bool text_on(const char *t, int cy) { const ht_run_t *r = text_run(t); return r && abs(r->y + r->pro_font->height * 15 / 32 - cy) <= 2; }
+
+static void views_test_needs_calm(void)
+{
+    static const char *const HINT[3] = {NULL, "Check the USB cable.", "Open Harness on your computer."};
+    // The hint's two lines live once: NULL without a hint
+    CHECK(ph_link_hint_line(POD_HINT_NONE) == NULL);
+    CHECK(!strcmp(ph_link_hint_line(POD_HINT_NO_COMPUTER), HINT[1]) && !strcmp(ph_link_hint_line(POD_HINT_OPEN_APP), HINT[2]));
+
+    // standby_text: the time in ph_num_230 (hours, the colon, minutes), the date, the equaliser and "4 working", on black
+    calm_model(POD_CALM_STANDBY);
+    calm_at(0);
+    CHECK(S.background == ht_rgb(0x000000) && F.hit_count == 0 && ph_runs(&F) <= HT_RUNS);
+    CHECK(!strcmp(face_text(&ph_num_230), "10:42") && text_run("10") && text_run(":") && text_run("42"));
+    CHECK(text_run("10")->fg == ht_rgb(0xFFFFFF) && text_run("42")->fg == ht_rgb(0xFFFFFF));
+    {   // the time centred on x 360 and inside y 140..400; the colon between its digits
+        const ht_run_t *h = text_run("10"), *c = text_run(":"), *mm = text_run("42");
+        const int left = h->x, right = mm->x + ht_pro_width(&ph_num_230, "42");
+        CHECK(abs((left + right) / 2 - 360) <= 3 && c->x >= h->x + ht_pro_width(&ph_num_230, "10") - 1 && mm->x >= c->x + ht_pro_width(&ph_num_230, ":") - 1);
+        CHECK(h->y + 230 - 167 >= 138 && h->y + 230 <= 400);   // the digits (baseline 230 down the cell, 167 px tall) sit in the slot
+    }
+    CHECK(centred_text("Wed 9 Dec", &ph_sb_30, 0x8E8E93) && text_on("Wed 9 Dec", 442));
+    {   // "4 working" in ph_rg_28 #d1d1d6 after the equaliser (four green bars), the pair centred on x 360 in y 496..536
+        const ht_run_t *w = text_run("4 working");
+        CHECK(w && w->pro_font == &ph_rg_28 && w->fg == ht_rgb(0xD1D1D6) && text_on("4 working", 516));
+        int bars = 0, bx = 999;
+        for (int i = 0; i < S.count; i++)
+            if (S.runs[i].pro_kind == K_RECT && S.runs[i].fg == ht_rgb(PH_ROOM_GREEN) && S.runs[i].w == 5 && S.runs[i].y >= 496 && S.runs[i].y + S.runs[i].pro_height <= 536) {
+                bars++; if (S.runs[i].x < bx) bx = S.runs[i].x;
+            }
+        CHECK(bars == 4 && bx < w->x && abs((bx + w->x + ht_pro_width(&ph_rg_28, "4 working")) / 2 - 360) <= 3);
+    }
+    CHECK(!text_run("All clear") && no_text_has("Check") && no_text_has("Open"));
+    // the colon breathes: full ink at 0, a quarter over black at 1 s, full again at 2 s
+    CHECK(text_run(":")->fg == ht_rgb(0xFFFFFF));
+    calm_at(1000); CHECK(text_run(":")->fg == ht_rgb(ph_mix(0xFFFFFF, 0x000000, 25)) && text_run("10")->fg == ht_rgb(0xFFFFFF));
+    calm_at(500);  { const uint16_t mid = text_run(":")->fg; CHECK(mid != ht_rgb(0xFFFFFF) && mid != ht_rgb(ph_mix(0xFFFFFF, 0x000000, 25))); }
+    calm_at(2000); CHECK(text_run(":")->fg == ht_rgb(0xFFFFFF));
+    CHECK(ph_needs_calm_next_ms(&CN, &CM, 0) <= POD_PH_ANIM_MS);
+    // the clock runs on: 61 s later it reads 10:43; 12-hour time with the offset of Vietnam reads 5:42, no AM or PM
+    calm_at(61000); CHECK(!strcmp(face_text(&ph_num_230), "10:43"));
+    pod_model_wall(&CM, 1796812920u, 420, false, 0);
+    calm_at(0); CHECK(!strcmp(face_text(&ph_num_230), "5:42") && no_text_has("AM") && no_text_has("PM"));
+    pod_model_wall(&CM, 1796812920u, 0, true, 0);
+
+    // unlinked_standby_keeps_clock_drops_working (D23): the time and date stay; the hint line takes the working line's place
+    for (int h = 0; h < 3; h++) {
+        pod_model_link(&CM, false);
+        CM.hint = (pod_link_hint_t)h;
+        calm_at(0);
+        CHECK(!strcmp(face_text(&ph_num_230), "10:42") && text_run("Wed 9 Dec") && no_text_has("working"));
+        CHECK(count_kind(K_RECT) == 0);   // no equaliser
+        if (HINT[h]) CHECK(centred_text(HINT[h], &ph_rg_28, PH_MUTED) && text_on(HINT[h], 516) && text_runs() == 5);
+        else CHECK(text_runs() == 4);
+        CHECK(!text_run("All clear"));
+    }
+    pod_model_link(&CM, true);   // the drop closed a1's question, so a1 works on: five now
+    calm_at(0); CHECK(pod_home_working(&CM) == 5 && text_run("5 working") && no_text_has("Check") && no_text_has("Open"));
+
+    // standby_at_zero_working_is_time_and_date (D24): nobody working, linked: only the time and the date, no equaliser, no line, no new words
+    for (int i = 0; i < 5; i++) pod_model_turn(&CM, (const char *[]){"w1", "w2", "w3", "w4", "a1"}[i], "done", NULL, 0, 1000);
+    calm_at(0);
+    CHECK(pod_home_working(&CM) == 0 && CM.linked && !strcmp(face_text(&ph_num_230), "10:42") && text_run("Wed 9 Dec"));
+    CHECK(text_runs() == 4 && count_kind(K_RECT) == 0 && no_text_has("working") && F.hit_count == 0 && S.background == ht_rgb(0x000000));
+    CHECK(ph_needs_calm_next_ms(&CN, &CM, 0) <= POD_PH_ANIM_MS);   // the colon still breathes
+    // the first working agent brings the line and the equaliser back
+    pod_model_turn(&CM, "w2", "started", NULL, 0, 2000);
+    calm_at(0);
+    CHECK(text_run("1 working") && text_on("1 working", 516) && count_kind(K_RECT) == 4 && text_runs() == 5);
+
+    // ripple_and_orbit_say_all_clear: Ripple's rings (3 px, #8e8e93 mixed over black, at most 460 across, centred at y 320), the core and its
+    // check, "All clear" in ph_sb_48 at y 556..616; no count, no time
+    calm_model(POD_CALM_RIPPLE);
+    for (uint32_t t = 0; t < 4800; t += 400) {
+        calm_at(t);
+        int r = 0;
+        const int n = rings_at(360, 320, &r);
+        CHECK(n >= 2 && n <= 3 && r <= 230 && ph_runs(&F) <= HT_RUNS && S.background == ht_rgb(0x000000) && F.hit_count == 0);
+        CHECK(centred_text("All clear", &ph_sb_48, 0xFFFFFF) && text_on("All clear", 586) && text_runs() == 1);
+        CHECK(ripple_core() == 1 && ripple_check() == 4);
+    }
+    {   // each ring grows from 0.3 to 1.0 of 460 px over 4.8 s; its ink rises to 0.9 at 15 % of the cycle, then fades out
+        uint16_t grey90 = ht_rgb(ph_mix(0x8E8E93, 0x000000, 90));
+        bool seen90 = false;
+        for (uint32_t t = 0; t < 4800; t += 40) {
+            calm_at(t);
+            for (int i = 0; i < S.count; i++) seen90 |= S.runs[i].pro_kind == POD_ARC && S.runs[i].fg == grey90;
+        }
+        CHECK(seen90);
+        calm_at(720);   // ring 0 at 15 %: the brightest
+        int r = 0; rings_at(360, 320, &r);
+        CHECK(r > 69 && r < 230);
+    }
+    CHECK(ph_needs_calm_next_ms(&CN, &CM, 10) <= POD_PH_ANIM_MS);
+
+    // orbit_dots_count_working_agents: two rings (400 and 260 across, at y 300), one dot per working agent, the count over "working"
+    calm_model(POD_CALM_ORBIT);
+    calm_at(0);
+    {
+        int x0 = 0;
+        CHECK(rings_at(360, 300, NULL) == 2 && orbit_dots(&x0) == 4 && ph_runs(&F) <= HT_RUNS && F.hit_count == 0);
+        CHECK(centred_text("4", &ph_num_96, 0xFFFFFF) && centred_text("working", &ph_sb_26, 0x8E8E93) && text_run("4")->y < text_run("working")->y);
+        CHECK(centred_text("All clear", &ph_sb_48, 0xFFFFFF) && text_on("All clear", 586));
+        int arcs[2] = {0, 0};
+        for (int i = 0; i < S.count; i++) {
+            if (S.runs[i].pro_kind != POD_ARC) continue;
+            arcs[0] += S.runs[i].fg == ht_rgb(0x2C2C2E);
+            arcs[1] += S.runs[i].fg == ht_rgb(0x1C1C1E);
+        }
+        CHECK(arcs[0] == 1 && arcs[1] == 1);
+        int x1 = 0;
+        calm_at(6000);   // a quarter of the 24 s round: the dots have moved on
+        CHECK(orbit_dots(&x1) == 4 && x1 != x0);
+        CHECK(ph_needs_calm_next_ms(&CN, &CM, 10) <= POD_PH_ANIM_MS);
+    }
+    pod_model_turn(&CM, "w4", "done", NULL, 0, 1000);   // three working: three dots, "3"
+    calm_at(0); CHECK(orbit_dots(NULL) == 3 && text_run("3") && !text_run("4"));
+    for (int i = 0; i < 3; i++) pod_model_turn(&CM, (const char *[]){"w1", "w2", "w3"}[i], "done", NULL, 0, 1000);
+    // orbit_at_zero_working_is_rings_and_all_clear (D28, as D24): no count, no "working"
+    calm_at(0);
+    CHECK(orbit_dots(NULL) == 0 && rings_at(360, 300, NULL) == 2 && centred_text("All clear", &ph_sb_48, 0xFFFFFF) && text_runs() == 1);
+    CHECK(!text_run("0") && no_text_has("working") && F.hit_count == 0);
+
+    // unlinked_never_says_all_clear: Ripple and Orbit draw the hint line in its place, or nothing there without a hint
+    for (int scene = 0; scene < 2; scene++)
+        for (int h = 0; h < 3; h++) {
+            calm_model(scene ? POD_CALM_ORBIT : POD_CALM_RIPPLE);
+            pod_model_link(&CM, false);
+            CM.hint = (pod_link_hint_t)h;
+            calm_at(1234);
+            CHECK(!text_run("All clear") && no_text_has("All clear") && ph_runs(&F) <= HT_RUNS);
+            if (HINT[h]) CHECK(centred_text(HINT[h], &ph_rg_28, PH_MUTED) && text_on(HINT[h], 586) && text_runs() == 1);
+            else CHECK(text_runs() == 0);
+            CHECK(rings_at(360, scene ? 300 : 320, NULL) >= 2);   // the scene stays as picked
+            // unlinked_orbit_draws_no_dots_or_count (D23): its two rings only, no dot, no count, no "working"
+            if (scene) CHECK(rings_at(360, 300, NULL) == 2 && orbit_dots(NULL) == 0 && count_kind(K_RECT_AA) == 0 && !text_run("4") && no_text_has("working"));
+            // unlinked_ripple_draws_no_check (D26): its rings and core, no ✓ (it says "All clear" in a picture)
+            else CHECK(ripple_core() == 1 && ripple_check() == 0);
+            // linking_brings_all_clear_back: the next frame says it
+            pod_model_link(&CM, true);
+            calm_at(1234);
+            CHECK(text_run("All clear") && no_text_has("Check") && no_text_has("Open"));
+            if (!scene) CHECK(ripple_core() == 1 && ripple_check() == 4);
+            if (scene) CHECK(orbit_dots(NULL) == 5 && text_run("5") && text_run("working"));   // a1's question closed with the drop: it works on
+        }
+    // an Orbit with no dot holds still, unlinked or with nobody working: a feed redraws it, not a timer (Notices' minute edge)
+    calm_model(POD_CALM_ORBIT);
+    pod_model_link(&CM, false);
+    CHECK(ph_needs_calm_next_ms(&CN, &CM, 10) == 60000);
+    calm_model(POD_CALM_ORBIT);
+    for (int i = 0; i < CM.agent_count; i++) pod_model_turn(&CM, CM.agents[i].id, "done", NULL, 0, 2000);
+    CHECK(pod_home_working(&CM) == 0 && ph_needs_calm_next_ms(&CN, &CM, 10) == 60000);
+}
+
+// ---- The Needs mode's Talk, Tabs and agents lists (ph_needs_talk.c) ----
+static pod_model_t TM;
+static pod_nav_t TN;
+enum { T_SURF = 0x1C1C1E, T_GREY = 0x8E8E93, T_MIC = 0x636366, T_ORANGE = PH_LETTER_BADGE };   // D27: one orange, the Needs you band's
+// asker asks, worker and coder work, doner is done, idler idles; far is a member whose machine is offline. Tab Leader (s0) holds
+// asker, worker, doner, idler and far; Payments (s1) worker and doner. The apps frame lists Harness (one waits) and VS Code, whose
+// ring is shown: coder lives in it.
+static void talk_model(void)
+{
+    pod_model_reset(&TM);
+    pod_model_agents_begin(&TM);
+    static const char *const id[5] = {"a1", "w1", "d1", "i1", "v1"}, *const name[5] = {"asker", "worker", "doner", "idler", "coder"},
+                             *const eng[5] = {"claude", "codex", "muse", "claude", "codex"};
+    for (int i = 0; i < 5; i++) pod_model_agent(&TM, id[i], name[i], eng[i], "Mac");
+    pod_model_agent_app(&TM, "v1", "vscode", POD_CAPS_ALL);
+    pod_model_agents_end(&TM);
+    pod_model_turn(&TM, "w1", "activity", "Working", 10, 1000);
+    pod_model_turn(&TM, "v1", "activity", "Working", 10, 1000);
+    pod_model_turn(&TM, "d1", "done", NULL, 0, 1000);
+    pod_model_question(&TM, "a1", "Ship it?");
+    static cable_swarm_t sw[2];
+    memset(sw, 0, sizeof sw);
+    snprintf(sw[0].id, SWARM_ID_MAX, "s0"); snprintf(sw[0].name, CABLE_NAME_MAX, "Leader"); sw[0].panes = sw[0].agents = 5;
+    snprintf(sw[1].id, SWARM_ID_MAX, "s1"); snprintf(sw[1].name, CABLE_NAME_MAX, "Payments"); sw[1].panes = sw[1].agents = 2;
+    static const char *const l0[] = {"a1", "w1", "d1", "i1", "far"}, *const l1[] = {"w1", "d1"};
+    static const char *const *lists[2] = {l0, l1};
+    static uint8_t counts[2] = {5, 2};
+    static pod_member_meta_t meta[2][POD_PANES_MAX];
+    memset(meta, 0, sizeof meta);
+    meta[0][4] = (pod_member_meta_t){"faraway", "codex", "Other Mac", true, false};
+    pod_model_swarms_meta(&TM, sw, lists, counts, 2, "s0", NULL, 0, meta);
+    static const pod_app_t apps[2] = {{"harness", "Harness", 5, 1, 1}, {"vscode", "VS Code", 1, 0, 1}};
+    pod_model_apps(&TM, apps, 2, "vscode");
+    pod_model_link(&TM, true);
+    pod_nav_init(&TN);
+}
+static pod_talked_t talked(const char *id, const char *name, const char *engine, const char *app, pod_talked_state_t st)
+{
+    pod_talked_t r;
+    memset(&r, 0, sizeof r);
+    snprintf(r.id, sizeof r.id, "%s", id);
+    snprintf(r.name, sizeof r.name, "%s", name);
+    snprintf(r.engine, sizeof r.engine, "%s", engine);
+    snprintf(r.app, sizeof r.app, "%s", app);
+    r.state = st;
+    return r;
+}
+// The top frame: `view`, with the tab (index, or POD_TAB_APP) and its id for an agents list, scrolled `scroll` rows; then the view drawn.
+static void talk_at(pod_view_t view, int tab, const char *tab_id, int scroll)
+{
+    pod_frame_t *f = &TN.stack[0];
+    memset(f, 0, sizeof *f);
+    TN.depth = 1;
+    f->view = view;
+    f->tab = (int8_t)tab;
+    snprintf(f->tab_id, sizeof f->tab_id, "%s", tab_id ? tab_id : "");
+    f->scroll = (int16_t)scroll;
+    fresh();
+    if (view == POD_V_TALK_LIST) ph_needs_talk_list(&F, &TN, &TM, 0);
+    else if (view == POD_V_TABS_LIST) ph_needs_tabs_list(&F, &TN, &TM, 0);
+    else ph_needs_agents_list(&F, &TN, &TM, 0);
+}
+// The one hit of `a` whose id is `id`, or NULL.
+static const pod_hit_t *hit_id(pod_action_t a, const char *id)
+{
+    for (int i = 0; i < F.hit_count; i++) if (F.hits[i].action == a && !strcmp(F.hits[i].id, id)) return &F.hits[i];
+    return NULL;
+}
+// The first hit (the glue's pick) under (x, y), or NULL.
+static const pod_hit_t *hit_under(int x, int y)
+{
+    for (int i = 0; i < F.hit_count; i++) {
+        const pod_hit_t *h = &F.hits[i];
+        if (x >= h->x && x < h->x + h->w && y >= h->y && y < h->y + h->h) return h;
+    }
+    return NULL;
+}
+// Runs of a kind whose top-left lies in the rows y0..y1 (a list row's band).
+static int kind_in(int kind, int y0, int y1) { int n = 0; for (int i = 0; i < S.count; i++) n += S.runs[i].pro_kind == kind && S.runs[i].y >= y0 && S.runs[i].y < y1; return n; }
+// The text runs in a row's band, joined in drawing order with "|" between.
+static const char *texts_in(int y0, int y1)
+{
+    static char out[160];
+    out[0] = 0;
+    for (int i = 0; i < S.count; i++) {
+        const ht_run_t *r = &S.runs[i];
+        if (r->pro_kind != K_TEXT || r->y < y0 || r->y >= y1) continue;
+        if (out[0]) strncat(out, "|", sizeof out - strlen(out) - 1);
+        strncat(out, r->text, sizeof out - strlen(out) - 1);
+    }
+    return out;
+}
+// The grey mic's body (a 9 x 17 capsule) in a row's band, and the app icons of `size` there.
+static int mics_in(int y0, int y1)
+{
+    int n = 0;
+    for (int i = 0; i < S.count; i++) {
+        const ht_run_t *r = &S.runs[i];
+        n += r->pro_kind == K_RECT_AA && r->fg == ht_rgb(T_MIC) && r->w == 9 && r->pro_height == 17 && r->y >= y0 && r->y < y1;
+    }
+    return n;
+}
+static int icons_in(int size, int y0, int y1)
+{
+    int n = 0;
+    for (int i = 0; i < S.count; i++) n += S.runs[i].pro_kind == K_IMAGE && S.runs[i].w == size && S.runs[i].y >= y0 && S.runs[i].y < y1;
+    return n;
+}
+// One image run at (x, y) whose pixels are this icon's, at its size.
+static bool image_at(int x, int y, const pod_app_icon_t *icon)
+{
+    int n = 0;
+    for (int i = 0; i < S.count; i++) {
+        const ht_run_t *r = &S.runs[i];
+        n += r->pro_kind == K_IMAGE && r->x == x && r->y == y && r->w == icon->size && r->pro_height == icon->size && r->bitmap.pixels == icon->rgb565;
+    }
+    return n == 1;
+}
+static int orange_dots(void)
+{
+    int n = 0;
+    for (int i = 0; i < S.count; i++) n += S.runs[i].pro_kind == K_RECT_AA && S.runs[i].w == 14 && S.runs[i].pro_height == 14 && S.runs[i].fg == ht_rgb(T_ORANGE);
+    return n;
+}
+
+static void views_test_needs_talk(void)
+{
+    // talk_list_hides_recents_without_a_frame: an old daemon sends no recents; Apps still show, from the top. The title "Talk" in
+    // ph_bd_36 centred on y 54, no ‹ at the root, on black.
+    talk_model();
+    talk_at(POD_V_TALK_LIST, 0, NULL, 0);
+    CHECK(S.background == ht_rgb(0x000000) && ph_runs(&F) <= HT_RUNS);
+    CHECK(centred_text("Talk", &ph_bd_36, 0xFFFFFF) && text_on("Talk", 54) && hits_of(POD_A_BACK) == 0);
+    CHECK(!text_run("Recents") && hits_of(POD_A_TALK_TO) == 0);
+    CHECK(text_run("Apps") && text_run("Apps")->pro_font == &ph_sb_22 && text_run("Apps")->fg == ht_rgb(T_GREY) && text_run("Apps")->x == 48 && text_on("Apps", 117));
+    // A frame with no rows: an empty list shows nothing
+    pod_model_talked(&TM, NULL, 0);
+    talk_at(POD_V_TALK_LIST, 0, NULL, 0);
+    CHECK(TM.talked_known && !text_run("Recents") && text_on("Apps", 117));
+    // Three rows: Recents first (y 117), its card at y 149 with rows 100 tall, then Apps 28 px under it
+    const pod_talked_t three[3] = {talked("w1", "worker", "codex", "vscode", POD_TALKED_WORKING), talked("a1", "asker", "claude", "harness", POD_TALKED_NEEDS),
+                                   talked("d1", "doner", "muse", "vscode", POD_TALKED_DONE)};
+    pod_model_talked(&TM, three, 3);
+    talk_at(POD_V_TALK_LIST, 0, NULL, 0);
+    CHECK(text_run("Recents") && text_run("Recents")->pro_font == &ph_sb_22 && text_run("Recents")->x == 48 && text_on("Recents", 117));
+    CHECK(text_on("Apps", 149 + 300 + 28 + 17));
+    CHECK(aa_at(32, 149, 656, 300, 34, T_SURF) == 1);   // the Recents card: x 32, 656 wide, 34 px corners
+    // Recents rows: a 64 px pet at x 56, the name in ph_sb_32 white at x 142 (cy 32 down the row), a grey mic at the right, the second line
+    // in ph_rg_24 (cy 74 down the row)
+    CHECK(text_run("worker") && text_run("worker")->pro_font == &ph_sb_32 && text_run("worker")->x == 142 && text_on("worker", 149 + 32));
+    CHECK(mics_in(149, 449) == 3 && text_on("Working", 149 + 74) && text_run("Working")->pro_font == &ph_rg_24);
+
+    // offline_recent_dimmed_without_status_or_hit (D29, as D22b): far (on an offline machine) keeps its place, its pet and name mixed
+    // 40 % over the card, the name centred in the row, no second line, no mic and no hit: a tap on it lands on nothing
+    {
+        const pod_talked_t off[2] = {talked("far", "faraway", "codex", "vscode", POD_TALKED_WORKING), talked("w1", "worker", "codex", "vscode", POD_TALKED_WORKING)};
+        pod_model_talked(&TM, off, 2);
+        talk_at(POD_V_TALK_LIST, 0, NULL, 0);
+        CHECK(pod_model_eff(&TM, pod_model_find(&TM, "far")) == POD_OFFLINE);
+        CHECK(!strcmp(texts_in(149, 249), "faraway") && text_run("faraway")->fg == ht_rgb(ph_mix(0xFFFFFF, T_SURF, 40)) && text_on("faraway", 149 + 50));
+        CHECK(mics_in(149, 249) == 0 && kind_in(POD_VEIL, 149, 249) == 1 && !hit_id(POD_A_TALK_TO, "far"));
+        CHECK(!hit_under(360, 149 + 50));
+        CHECK(!strcmp(texts_in(249, 349), "worker|Working|\xc2\xb7|VS Code") && mics_in(249, 349) == 1 && hit_id(POD_A_TALK_TO, "w1")->arg == 1);
+        pod_model_talked(&TM, off, 1);   // far alone: no equaliser on the glass, so nothing steps on the beat
+        talk_at(POD_V_TALK_LIST, 0, NULL, 0);
+        int bars = 0;
+        for (int i = 0; i < S.count; i++) bars += S.runs[i].pro_kind == K_RECT && S.runs[i].fg == ht_rgb(PH_ROOM_GREEN);
+        CHECK(bars == 0 && ph_needs_list_next_ms(&TN, &TM, 0) == 60000);
+    }
+
+    // recents_rows_newest_first_max_10: twelve rows come, ten are kept and listed in the frame's order, newest first
+    pod_talked_t twelve[12];
+    char nm[12][16];
+    for (int i = 0; i < 12; i++) {
+        snprintf(nm[i], sizeof nm[i], "recent-%d", i);
+        char id[8];
+        snprintf(id, sizeof id, "r%d", i);
+        twelve[i] = talked(id, nm[i], "claude", "vscode", POD_TALKED_IDLE);
+    }
+    pod_model_talked(&TM, twelve, 12);
+    CHECK(TM.talked_count == 10);
+    talk_at(POD_V_TALK_LIST, 0, NULL, 0);
+    for (int k = 0; k < 6; k++) {   // rows 0..5 on the glass (row 5 from y 649, cut by the edge)
+        const pod_hit_t *h = nth_hit(POD_A_TALK_TO, k);
+        char id[8];
+        snprintf(id, sizeof id, "r%d", k);
+        CHECK(h && h->arg == k && !strcmp(h->id, id) && h->x == 32 && h->w == 656 && h->y == 149 + 100 * k && h->h == (k < 5 ? 100 : 71));
+        CHECK(text_run(nm[k]) && text_on(nm[k], 149 + 100 * k + 32));
+    }
+    CHECK(hits_of(POD_A_TALK_TO) == 6 && !text_run(nm[6]));
+    // The content is 1,366 px (49 + 10 rows + 28 + 49 + 2 rows + 40) in a 620 px window from y 100: 8 rows of 100 px scroll it to
+    // its end, the window the glue scrolls by (pod_scroll_max). No hit of its own: a drag is the glue's.
+    CHECK(hits_of(POD_A_SCROLL) == 0 && pod_scroll_pitch(&TN) == 100 && pod_scroll_max(&TN, &TM) == 8);
+    for (int scroll = 8; scroll <= 99; scroll += 91) {   // the end, and past it (clamped to it)
+        talk_at(POD_V_TALK_LIST, 0, NULL, scroll);
+        const pod_hit_t *h = hit_id(POD_A_TALK_TO, "r9");
+        CHECK(h && h->arg == 9 && h->y == 149 + 900 - 746 && text_run("recent-9") && !text_run("recent-10") && !text_run("recent-11"));
+        CHECK(text_run("Harness") && text_run("VS Code") && text_run("Talk") && ph_runs(&F) <= HT_RUNS);
+    }
+
+    // harness_row_opens_tabs and app_row_hit_carries_the_app: with no Recents, Apps' card from y 149: Harness (one waits: the orange
+    // dot), then VS Code; each with its 60 px icon, its name in ph_sb_32 at x 138 and its count in ph_rg_28 grey, and a › in #636366
+    talk_model();
+    talk_at(POD_V_TALK_LIST, 0, NULL, 0);
+    {
+        const pod_hit_t *h = nth_hit(POD_A_TABS_LIST, 0);
+        CHECK(hits_of(POD_A_TABS_LIST) == 1 && h->x == 32 && h->y == 149 && h->w == 656 && h->h == 100 && !strcmp(h->id, "harness"));
+        h = nth_hit(POD_A_TALK_APP, 0);
+        CHECK(hits_of(POD_A_TALK_APP) == 1 && h->arg == 1 && !strcmp(h->id, "vscode") && h->y == 249 && h->h == 100);
+        CHECK(text_run("Harness")->x == 138 && text_run("Harness")->pro_font == &ph_sb_32 && text_on("Harness", 199) && text_on("VS Code", 299));
+        const pod_app_style_t *hs = pod_app_style("harness");   // Harness's own icon (D25), at the Inbox sizes only: no 72 px
+        CHECK(hs && hs->icon60 && !hs->icon72 && icons_in(60, 149, 349) == 2 && orange_dots() == 1);
+        CHECK(hs && hs->icon60 && image_at(32 + 24, 199 - 30, hs->icon60) && image_at(32 + 24, 299 - 30, pod_app_style("vscode")->icon60));
+        CHECK(text_run("5") && text_run("5")->pro_font == &ph_rg_28 && text_run("5")->fg == ht_rgb(T_GREY) && text_run("1"));
+        int chev = 0;
+        for (int i = 0; i < S.count; i++) chev += S.runs[i].pro_kind == K_TEXT && !strcmp(S.runs[i].text, "\xe2\x80\xba") && S.runs[i].fg == ht_rgb(T_MIC);
+        CHECK(chev == 2 && text_run("5")->x < text_run("\xe2\x80\xba")->x);
+    }
+
+    // The Tabs list: ‹ (a 60 px round button at x 28, y 24), the title "Harness" after its 44 px icon, "Tabs", then the tabs: a 60 px
+    // tile in the colours of the tab's main engine, the name, an orange dot where one waits, the member count and ›
+    talk_at(POD_V_TABS_LIST, 0, NULL, 0);
+    {
+        const pod_hit_t *b = nth_hit(POD_A_BACK, 0);
+        CHECK(hits_of(POD_A_BACK) == 1 && b->x == 28 && b->y == 24 && b->w == 60 && b->h == 60 && aa_at(28, 24, 60, 60, 30, 0x2C2C2E) == 1);
+        CHECK(text_run("Harness") && text_run("Harness")->pro_font == &ph_bd_36 && text_run("Harness")->fg == ht_rgb(0xFFFFFF));
+        CHECK(text_on("Harness", 54) && icons_in(44, 24, 84) == 1);
+        // the icon, a 14 px gap and the title are centred together
+        const pod_app_style_t *hs = pod_app_style("harness");
+        const int ix = text_run("Harness")->x - 44 - 14;
+        CHECK(hs && hs->icon44 && image_at(ix, 54 - 22, hs->icon44) && abs(ix + (44 + 14 + ht_pro_width(&ph_bd_36, "Harness")) / 2 - 360) <= 2);
+        CHECK(text_on("Tabs", 127) && text_run("Tabs")->pro_font == &ph_sb_22);
+        CHECK(text_on("Leader", 152 + 50) && text_on("Payments", 252 + 50) && text_run("5") && text_run("2") && orange_dots() == 1);
+        unsigned c1, c2;
+        ph_engine_tint("claude", &c1, &c2);   // Leader: two Claudes and two Codexes, a tie: the first in pane order
+        CHECK(grad_at(56, 172, 60, 60, ht_rgb(c1), ht_rgb(c2)));
+        ph_engine_tint("codex", &c1, &c2);    // Payments: a Codex and a Muse, a tie: the first
+        CHECK(grad_at(56, 272, 60, 60, ht_rgb(c1), ht_rgb(c2)));
+        const pod_hit_t *t0 = hit_id(POD_A_TAB_AGENTS, "s0"), *t1 = hit_id(POD_A_TAB_AGENTS, "s1");
+        CHECK(hits_of(POD_A_TAB_AGENTS) == 2 && t0->arg == 0 && t0->y == 152 && t0->h == 100 && t1->arg == 1 && t1->y == 252);
+        CHECK(ph_runs(&F) <= HT_RUNS && pod_scroll_pitch(&TN) == 100 && pod_scroll_max(&TN, &TM) == 0);   // two tabs fit: no scroll
+    }
+    // tabs_label_only_with_tabs: an empty list shows nothing, before the swarms frame and when Harness's agents are in no
+    // tab: the title and ‹ stay, no "Tabs" and no rows
+    for (int frame = 0; frame < 2; frame++) {
+        if (frame) {
+            talk_model();
+            pod_model_swarms(&TM, NULL, NULL, NULL, 0, NULL, NULL, 0);
+        } else {
+            pod_model_reset(&TM);
+            pod_model_link(&TM, true);
+        }
+        talk_at(POD_V_TABS_LIST, 0, NULL, 0);
+        CHECK(TM.tab_count == 0 && text_run("Harness") && hits_of(POD_A_BACK) == 1);
+        CHECK(!text_run("Tabs") && hits_of(POD_A_TAB_AGENTS) == 0);
+    }
+    talk_model();
+
+    // agents_row_status_lines: a tab's agents, rows 112 tall from y 106: an 80 px pet, the name (x 158, cy 38 down the row), and under it
+    // Needs you (an orange dot, orange), Working (the equaliser) or Done (done and idle alike), a grey mic at the right
+    talk_at(POD_V_AGENTS_LIST, 0, "s0", 0);
+    {
+        const pod_agent_t *l[8];
+        CHECK(pod_nav_list(&TN, &TM, l, 8) == 5 && !strcmp(l[0]->id, "a1") && !strcmp(l[4]->id, "far"));
+        CHECK(text_run("Leader") && text_run("Leader")->pro_font == &ph_bd_36 && text_on("Leader", 54) && hits_of(POD_A_BACK) == 1);
+        static const char *const want[4] = {"asker|Needs you", "worker|Working", "doner|Done", "idler|Done"};
+        for (int k = 0; k < 4; k++) {
+            const int top = 106 + 112 * k;
+            CHECK(!strcmp(texts_in(top, top + 112), want[k]) && mics_in(top, top + 112) == 1);
+            const pod_hit_t *h = nth_hit(POD_A_TALK_TO, k);
+            CHECK(h && h->arg == k && !strcmp(h->id, l[k]->id) && h->y == top && h->h == 112);
+        }
+        CHECK(text_run("asker")->x == 158 && text_on("asker", 106 + 38) && text_on("Needs you", 106 + 80));
+        CHECK(text_run("Needs you")->fg == ht_rgb(T_ORANGE) && text_run("Working")->fg == ht_rgb(T_GREY) && orange_dots() == 1);
+        int bars = 0;
+        for (int i = 0; i < S.count; i++) bars += S.runs[i].pro_kind == K_RECT && S.runs[i].fg == ht_rgb(PH_ROOM_GREEN) && S.runs[i].y >= 218 && S.runs[i].y < 330;
+        CHECK(bars == 4);
+        // five rows of 112 and the 40 px end in the 614 px window from y 106: no scroll
+        CHECK(pod_scroll_pitch(&TN) == 112 && pod_scroll_max(&TN, &TM) == 0);
+
+        // offline_member_dimmed_without_status_or_hit (D22b): far keeps its place, its name mixed 40 % over the row's ground, no second
+        // line, no mic and no hit: a tap on it lands on nothing
+        const int top = 106 + 112 * 4;
+        CHECK(!strcmp(texts_in(top, top + 112), "faraway") && text_run("faraway")->fg == ht_rgb(ph_mix(0xFFFFFF, T_SURF, 40)));
+        CHECK(mics_in(top, top + 112) == 0 && kind_in(POD_VEIL, top, top + 112) == 1 && !hit_id(POD_A_TALK_TO, "far"));
+        CHECK(!hit_under(360, top + 56) && hits_of(POD_A_TALK_TO) == 4 && ph_runs(&F) <= HT_RUNS);
+    }
+    // An app's agents: the ring of the app shown, the title its name after its 44 px icon
+    talk_at(POD_V_AGENTS_LIST, POD_TAB_APP, "vscode", 0);
+    {
+        const pod_agent_t *l[8];
+        CHECK(pod_nav_list(&TN, &TM, l, 8) == 1 && !strcmp(l[0]->id, "v1"));
+        CHECK(text_run("VS Code") && text_run("VS Code")->pro_font == &ph_bd_36 && icons_in(44, 24, 84) == 1);
+        CHECK(!strcmp(texts_in(106, 218), "coder|Working") && hit_id(POD_A_TALK_TO, "v1"));
+    }
+
+    // recents_row_without_app_name: the app part, its " · " and its icon go when the apps frame does not name the app; with it named,
+    // "Working · VS Code" with the 24 px icon before the name; a done or idle row says the app alone
+    const pod_talked_t four[4] = {talked("w1", "worker", "codex", "zed", POD_TALKED_WORKING), talked("v1", "coder", "codex", "vscode", POD_TALKED_WORKING),
+                                  talked("d1", "doner", "muse", "vscode", POD_TALKED_DONE), talked("a1", "asker", "claude", "harness", POD_TALKED_NEEDS)};
+    pod_model_talked(&TM, four, 4);
+    talk_at(POD_V_TALK_LIST, 0, NULL, 0);
+    CHECK(!strcmp(texts_in(149, 249), "worker|Working") && icons_in(24, 149, 249) == 0);
+    CHECK(!strcmp(texts_in(249, 349), "coder|Working|\xc2\xb7|VS Code") && icons_in(24, 249, 349) == 1);
+    CHECK(!strcmp(texts_in(349, 449), "doner|VS Code") && icons_in(24, 349, 449) == 1);
+    CHECK(!strcmp(texts_in(449, 549), "asker|Needs you|\xc2\xb7|Harness") && text_run("Needs you")->fg == ht_rgb(T_ORANGE));
+    // the last 60 px fade to black
+    CHECK(kind_in(POD_FADE, 660, 661) == 1);
+
+    // band_moves_content_20: while a Needs you row waits, every list's content sits 20 px lower, clear of the band
+    {
+        ht_need_t row;
+        memset(&row, 0, sizeof row);
+        snprintf(row.id, sizeof row.id, "n1");
+        snprintf(row.agent, sizeof row.agent, "x9");
+        snprintf(row.text, sizeof row.text, "Ship it?");
+        row.act = HT_NEED_VOICE;
+        pod_model_needs_on(&TM, true, false);
+        pod_model_needs(&TM, &row, 1, 1, 0);
+        CHECK(ht_needs_waiting(&TM.needs, NULL) == 1);
+    }
+    talk_at(POD_V_TALK_LIST, 0, NULL, 0);
+    CHECK(text_on("Talk", 74) && text_on("Recents", 137) && nth_hit(POD_A_TALK_TO, 0)->y == 169);
+    talk_at(POD_V_TABS_LIST, 0, NULL, 0);
+    CHECK(text_on("Harness", 74) && text_on("Tabs", 147) && nth_hit(POD_A_BACK, 0)->y == 44 && hit_id(POD_A_TAB_AGENTS, "s0")->y == 172);
+    talk_at(POD_V_AGENTS_LIST, 0, "s0", 0);
+    CHECK(text_on("Leader", 74) && nth_hit(POD_A_TALK_TO, 0)->y == 126 && text_on("asker", 126 + 38));
+    // the same 600 px of content in the band's 594 px window: one row to scroll
+    CHECK(pod_scroll_max(&TN, &TM) == 1);
+}
+
+// ---- The Needs mode's dispatch (ph_render): listening, else the card's Inbox page, else the top frame's view, then the band ----
+static ht_scene_t S_ALONE;
+static pod_out_frame_t F_ALONE;
+static void keep_alone(void) { memcpy(&S_ALONE, &S, sizeof S); memcpy(&F_ALONE, &F, sizeof F); }
+// ph_render drew what the view drew alone (keep_alone): no run differs, and the same hits in the same order.
+static bool as_alone(void)
+{
+    ht_damage_t d;
+    ht_damage(&S_ALONE, &S, &d);
+    return d.count == 0 && F.hit_count == F_ALONE.hit_count && !memcmp(F.hits, F_ALONE.hits, sizeof F.hits[0] * F.hit_count);
+}
+static bool band_on_top(int n, const char *first)
+{
+    char copy[24];
+    snprintf(copy, sizeof copy, "Needs you \xc2\xb7 %d", n);
+    const pod_hit_t *h = F.hit_count ? &F.hits[F.hit_count - 1] : NULL;
+    return text_run(copy) && hits_of(POD_A_NEED_BAND) == 1 && h && h->action == POD_A_NEED_BAND && h->arg == n && !strcmp(h->id, first) &&
+           h->x == PH_BAND_X && h->y == 0 && h->w == PH_BAND_W && h->h == PH_BAND_H;
+}
+static bool no_band(void) { return hits_of(POD_A_NEED_BAND) == 0 && !text_prefix("Needs you \xc2\xb7"); }   // an agents row says "Needs you" itself
+
+static void views_test_needs_render(void)
+{
+    talk_model();
+    pod_model_mode(&TM, POD_MODE_NEEDS);
+    pod_model_wall(&TM, 1796812920u, 0, true, 0);
+    const pod_talked_t two[2] = {talked("far", "faraway", "codex", "vscode", POD_TALKED_WORKING), talked("w1", "worker", "codex", "vscode", POD_TALKED_IDLE)};
+    pod_model_talked(&TM, two, 2);
+    // The calm screen: the scene nav->calm names, as ph_needs_calm draws it
+    for (int c = POD_CALM_STANDBY; c <= POD_CALM_ORBIT; c++) {
+        pod_nav_init_needs(&TN, &TM);
+        TN.calm = (pod_calm_t)c;
+        fresh(); ph_needs_calm(&F, &TN, &TM, 1234); keep_alone();
+        fresh(); ph_render(&F, &TN, &TM, 1234);
+        CHECK(as_alone() && S.count > 0);
+    }
+    // Talk's lists, each as its view draws it
+    static const struct { pod_view_t v; int tab; const char *id; } LISTS[] = {
+        {POD_V_TALK_LIST, 0, ""}, {POD_V_TABS_LIST, 0, ""}, {POD_V_AGENTS_LIST, 0, "s0"}, {POD_V_AGENTS_LIST, POD_TAB_APP, "vscode"}};
+    for (size_t i = 0; i < sizeof LISTS / sizeof LISTS[0]; i++) {
+        talk_at(LISTS[i].v, LISTS[i].tab, LISTS[i].id, 0);
+        keep_alone();
+        fresh(); ph_render(&F, &TN, &TM, 0);
+        CHECK(as_alone() && S.count > 0 && no_band() && ph_band_count(&TN, &TM, NULL) == 0);
+    }
+    // While a Needs you row waits the band hangs over each Talk list, its hit last (the later hit wins a touch), the list 20 px lower
+    ht_need_t row;
+    memset(&row, 0, sizeof row);
+    snprintf(row.id, sizeof row.id, "n1");
+    snprintf(row.agent, sizeof row.agent, "a1");
+    snprintf(row.text, sizeof row.text, "Ship it?");
+    row.act = HT_NEED_VOICE;
+    pod_model_needs_on(&TM, true, false);
+    pod_model_needs(&TM, &row, 1, 1, 0);
+    static const char *const TITLE[4] = {"Talk", "Harness", "Leader", "VS Code"};
+    for (size_t i = 0; i < sizeof LISTS / sizeof LISTS[0]; i++) {
+        talk_at(LISTS[i].v, LISTS[i].tab, LISTS[i].id, 0);
+        fresh(); ph_render(&F, &TN, &TM, 0);
+        CHECK(ph_band_count(&TN, &TM, NULL) == 1 && band_on_top(1, "n1") && text_on(TITLE[i], 54 + 20) && ph_runs(&F) <= HT_RUNS);
+    }
+    // Not on the calm screen
+    pod_nav_init_needs(&TN, &TM);
+    TN.calm = POD_CALM_RIPPLE;
+    fresh(); ph_render(&F, &TN, &TM, 0);
+    CHECK(no_band() && ph_band_count(&TN, &TM, NULL) == 0 && text_run("All clear"));
+    // The card up: the Inbox page, as ph_needs_page draws it, and no band
+    talk_at(POD_V_TALK_LIST, 0, "", 0);
+    CHECK(ht_needs_open(&TM.needs, "n1", false, 0));
+    TN.card.up = true;
+    fresh(); ph_needs_page(&F, &TN, &TM, 0); keep_alone();
+    fresh(); ph_render(&F, &TN, &TM, 0);
+    CHECK(as_alone() && S.count > 0 && no_band());
+    // Listening, over the card and over a list alike: today's listening scene for its agent (one POD_A_TALK hit), then its sending,
+    // then the sent check; never the band
+    for (int card = 1; card >= 0; card--) {
+        TN.card.up = card;
+        memset(&TN.listen, 0, sizeof TN.listen);
+        TN.listen.on = true;
+        snprintf(TN.listen.agent, sizeof TN.listen.agent, "far");
+        snprintf(TN.listen.name, sizeof TN.listen.name, "faraway");
+        snprintf(TN.listen.engine, sizeof TN.listen.engine, "codex");
+        TN.listen.started_ms = 500;
+        fresh(); ph_talk_scene(&F, "codex", "faraway", false, 500, 900); keep_alone();
+        fresh(); ph_render(&F, &TN, &TM, 900);
+        CHECK(as_alone() && hits_of(POD_A_TALK) == 1 && no_band() && ph_band_count(&TN, &TM, NULL) == 0);
+        TN.listen.sending = true;
+        TN.listen.started_ms = 950;
+        fresh(); ph_talk_scene(&F, "codex", "faraway", true, 950, 1000); keep_alone();
+        fresh(); ph_render(&F, &TN, &TM, 1000);
+        CHECK(as_alone() && hits_of(POD_A_TALK) == 0 && no_band());
+        TN.listen.checked = true;
+        TN.listen.checked_ms = 1200;
+        fresh(); ph_needs_sent(&F); keep_alone();
+        fresh(); ph_render(&F, &TN, &TM, 1300);
+        CHECK(as_alone() && S.count > 0 && no_band());
+    }
+    memset(&TN.listen, 0, sizeof TN.listen);
+}
+
+// ---- The Needs mode's pacing (pod_view_next_ms): when what ph_render draws there next changes ----
+static void views_test_needs_pacing(void)
+{
+    talk_model();
+    pod_model_mode(&TM, POD_MODE_NEEDS);
+    pod_model_wall(&TM, 1796812920u, 0, true, 0);
+    // Talk's list: the beat while a Recents row it shows works (its equaliser), else Notices' minute edge (a feed redraws a still
+    // list); a working row scrolled away does not count
+    pod_talked_t ten[10];
+    for (int i = 0; i < 10; i++) {
+        char id[12];
+        snprintf(id, sizeof id, "r%d", i);
+        ten[i] = talked(id, id, "codex", "vscode", POD_TALKED_IDLE);
+    }
+    pod_model_talked(&TM, ten, 10);
+    talk_at(POD_V_TALK_LIST, 0, "", 0);
+    CHECK(pod_view_next_ms(&TN, &TM, 0) == 60000);
+    ten[0].state = POD_TALKED_WORKING;
+    pod_model_talked(&TM, ten, 10);
+    talk_at(POD_V_TALK_LIST, 0, "", 0);
+    CHECK(text_run("r0") && pod_view_next_ms(&TN, &TM, 0) == POD_PH_ANIM_MS);
+    talk_at(POD_V_TALK_LIST, 0, "", 8);
+    CHECK(!text_run("r0") && text_run("r9") && pod_view_next_ms(&TN, &TM, 0) == 60000);
+    // Tabs' rows hold no equaliser, though worker works
+    talk_at(POD_V_TABS_LIST, 0, "", 0);
+    CHECK(pod_view_next_ms(&TN, &TM, 0) == 60000);
+    // A tab's agents: the beat while worker works, the minute edge after
+    talk_at(POD_V_AGENTS_LIST, 0, "s0", 0);
+    CHECK(pod_view_next_ms(&TN, &TM, 0) == POD_PH_ANIM_MS);
+    pod_model_turn(&TM, "w1", "done", NULL, 0, 2000);
+    talk_at(POD_V_AGENTS_LIST, 0, "s0", 0);
+    CHECK(pod_view_next_ms(&TN, &TM, 0) == 60000);
+    // Listening over the list: the listening (sending) scene's own pace; the sent check holds still
+    TN.listen.on = true;
+    snprintf(TN.listen.agent, sizeof TN.listen.agent, "far");
+    snprintf(TN.listen.name, sizeof TN.listen.name, "faraway");
+    snprintf(TN.listen.engine, sizeof TN.listen.engine, "codex");
+    TN.listen.started_ms = 500;
+    CHECK(pod_view_next_ms(&TN, &TM, 900) == ph_talk_scene_next_ms("codex", "faraway", false, 500, 900));
+    TN.listen.sending = true;
+    CHECK(pod_view_next_ms(&TN, &TM, 900) == ph_talk_scene_next_ms("codex", "faraway", true, 500, 900));
+    TN.listen.checked = true;
+    TN.listen.checked_ms = 1000;
+    CHECK(pod_view_next_ms(&TN, &TM, 1100) == 1000);
+    memset(&TN.listen, 0, sizeof TN.listen);
+    // The Inbox page: its pet's beat (ph_needs_page_next_ms) or the header's age's next minute, whichever comes first. No pet: 125 s
+    // old when it came at 1000, so 128.5 s at 4500, "2m" until 180 s.
+    ht_need_t row;
+    memset(&row, 0, sizeof row);
+    snprintf(row.id, sizeof row.id, "n1");
+    snprintf(row.agent, sizeof row.agent, "a1");
+    snprintf(row.engine, sizeof row.engine, "nopet");
+    snprintf(row.text, sizeof row.text, "Ship it?");
+    row.act = HT_NEED_VOICE;
+    row.age_s = 125;
+    row.got_ms = 1000;
+    pod_model_needs_on(&TM, true, false);
+    pod_model_needs(&TM, &row, 1, 1, 1000);
+    CHECK(ht_needs_open(&TM.needs, "n1", false, 1000));
+    TN.card.up = true;
+    CHECK(ph_needs_page_next_ms(&TN, &TM, 4500) == 60000 && pod_view_next_ms(&TN, &TM, 4500) == 51500);
+    snprintf(TM.needs.row[TM.needs.index].engine, sizeof row.engine, "claude");   // a pet: its beat, sooner
+    CHECK(pod_view_next_ms(&TN, &TM, 4500) == ph_needs_page_next_ms(&TN, &TM, 4500) && pod_view_next_ms(&TN, &TM, 4500) < 51500);
+    // Replying: the listening scene alone, no age on the glass, so not its minute (a millisecond away at 55999)
+    TN.card.replying = true;
+    TN.card.reply_ms = 55000;
+    snprintf(TN.card.reply_engine, sizeof TN.card.reply_engine, "codex");
+    snprintf(TN.card.reply_name, sizeof TN.card.reply_name, "asker");
+    CHECK(pod_view_next_ms(&TN, &TM, 55999) == ph_needs_page_next_ms(&TN, &TM, 55999) && pod_view_next_ms(&TN, &TM, 55999) > 1);
+    memset(&TN.card, 0, sizeof TN.card);
+    // The calm screen: its scene's (ph_needs_calm_next_ms); an unlinked Orbit holds still to the minute edge
+    pod_nav_init_needs(&TN, &TM);
+    for (int c = POD_CALM_STANDBY; c <= POD_CALM_ORBIT; c++) {
+        TN.calm = (pod_calm_t)c;
+        CHECK(pod_view_next_ms(&TN, &TM, 1234) == ph_needs_calm_next_ms(&TN, &TM, 1234));
+    }
+    pod_model_link(&TM, false);
+    CHECK(pod_view_next_ms(&TN, &TM, 1234) == 60000);
+}
+
 int main(void) {
+    views_test_needs_calm();
+    views_test_needs_talk();
+    views_test_needs_render();
+    views_test_needs_pacing();
     views_test_black_screens_twin();
     views_test_recap_notices_bake();
     views_test_need_black();
