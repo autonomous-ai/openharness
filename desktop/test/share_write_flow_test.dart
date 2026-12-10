@@ -25,8 +25,8 @@ import 'swarm_state_test.dart' show createApp;
 
 /// A harness shared with write permission, clicked through as people use it
 /// (#5035): the owner invites Dana to control; Dana's pane watches until she
-/// presses Take control, then types; the owner's own pane, taken by Dana,
-/// keeps watching her and is taken back only by Take control.
+/// presses Take control or clicks in it, then types; the owner's own pane,
+/// taken by Dana, keeps watching her until a click or Take control (#5082).
 void main() {
   setUpAll(() async {
     await loadRealFonts();
@@ -34,6 +34,8 @@ void main() {
   });
 
   final takeControl = find.widgetWithText(FilledButton, 'Take control');
+  Future<void> click(WidgetTester tester) =>
+      tester.tapAt(tester.getCenter(find.byType(TerminalView)));
 
   testWidgets('the owner invites someone to control', (tester) async {
     tester.view.physicalSize = const Size(1600, 900);
@@ -98,8 +100,11 @@ void main() {
     app.dispose();
   });
 
-  testWidgets('a guest takes control of a write share and types', (
-    tester,
+  /// Dana opens the harness while the owner's Mac holds it, takes control
+  /// with [take] and types.
+  Future<void> guestTakesAndTypes(
+    WidgetTester tester,
+    Future<void> Function() take,
   ) async {
     tester.view.physicalSize = const Size(1100, 760);
     tester.view.devicePixelRatio = 1;
@@ -160,16 +165,9 @@ void main() {
     expect(daemon.opens.single, containsPair('takeover', false));
     expect(takeControl, findsOneWidget);
 
-    // Clicking in to read along takes nothing: the pane's next heartbeat
-    // reaches the daemon behind anything the click sent.
-    await tester.tapAt(tester.getCenter(find.byType(TerminalView)));
-    await tester.pump(const Duration(seconds: 5));
-    await settle(() => daemon.heartbeats > 0);
-    expect(daemon.opens, hasLength(1));
-
-    // The band goes as the press reopens, before the open reaches the
+    // The band goes as the take reopens, before the open reaches the
     // daemon: the pane is waited for until it types.
-    await tester.tap(takeControl);
+    await take();
     await settle(
       () => tester
           .widget<TerminalPanel>(find.byType(TerminalPanel))
@@ -196,10 +194,22 @@ void main() {
     app.dispose();
     await tester.runAsync(daemon.stop);
     await tester.pump(const Duration(seconds: 6));
-  });
+  }
 
-  testWidgets('the owner\'s pane watches the guest until Take control', (
-    tester,
+  testWidgets(
+    'a guest takes control of a write share and types',
+    (tester) => guestTakesAndTypes(tester, () => tester.tap(takeControl)),
+  );
+
+  testWidgets(
+    'a guest\'s click takes control of a write share',
+    (tester) => guestTakesAndTypes(tester, () => click(tester)),
+  );
+
+  /// The owner's own pane, taken by Dana, watches her until [take].
+  Future<void> ownerWatchesGuestUntil(
+    WidgetTester tester,
+    Future<void> Function() take,
   ) async {
     final conn = _OwnerConn();
     final app = createApp(connectionForTest: (_) => conn);
@@ -279,21 +289,27 @@ void main() {
     expect(session.watching, isTrue);
     expect(find.text('Dana took control of this terminal'), findsOneWidget);
 
-    await tester.tapAt(tester.getCenter(find.byType(TerminalView)));
-    await tester.pump();
-    await tester.pump();
-    expect(conn.opens, hasLength(2), reason: 'a click is reading along');
-
-    await tester.tap(takeControl);
+    await take();
     await tester.pump();
     expect(conn.opens, hasLength(3));
     expect(conn.opens.last, containsPair('takeover', true));
+    expect(find.text('Taking control…'), findsOneWidget);
 
     // A tap into a live terminal arms xterm's double-tap recognizer.
     await tester.pump(const Duration(milliseconds: 400));
     await tester.pumpWidget(const SizedBox());
     app.dispose();
-  });
+  }
+
+  testWidgets(
+    'the owner\'s pane watches the guest until Take control',
+    (tester) => ownerWatchesGuestUntil(tester, () => tester.tap(takeControl)),
+  );
+
+  testWidgets(
+    'the owner\'s click takes the pane back from the guest',
+    (tester) => ownerWatchesGuestUntil(tester, () => click(tester)),
+  );
 }
 
 /// The owner's app, whose daemon keeps each invitation it is sent.
@@ -389,7 +405,6 @@ class _GuestDaemon {
   final sockets = <WebSocket>[];
   final opens = <Map>[];
   final binary = <List<int>>[];
-  var heartbeats = 0;
   late HttpServer server;
 
   static const streamId = '00112233-4455-6677-8899-aabbccddeeff';
@@ -413,8 +428,6 @@ class _GuestDaemon {
         final type = frame['type'] as String, p = frame['payload'] as Map;
         if (type == 'machine_select') {
           send(ws, 'connected', {'machineId': 'shared', 'readOnly': false});
-        } else if (type == 'terminal_alive') {
-          heartbeats++;
         } else if (type == 'terminal_open') {
           opens.add(p);
           if (p['takeover'] == true) heldBy = null;
