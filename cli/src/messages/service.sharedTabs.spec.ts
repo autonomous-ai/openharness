@@ -1124,10 +1124,11 @@ describe('other accounts\' harnesses as teammates', () => {
     const ours = setup({ stateDir: member([]) })
     ours.service.start()
     await ours.settle()
-    // An account this machine's relay carries is this account's, whatever the message says: no account part.
+    // An account this machine's relay carries is this account's, whatever the message says: no account part, and named
+    // as this computer names it.
     await ours.ask({ action: 'deliver', message: message('m00000a1', { machineId: 'm2', agentId: 'phone', name: 'phone', machine: 'laptop',
       accountId: 'u-mallory', account: 'Mallory' }) }, OWNER_LAPTOP)
-    expect(ours.delivered).toEqual([['lead', expect.stringContaining('[m00000a1 from phone · Codex · laptop]\nhello')]])
+    expect(ours.delivered).toEqual([['lead', expect.stringContaining('[m00000a1 from phone-phon · Codex · laptop]\nhello')]])
     ours.service.stop()
   })
 })

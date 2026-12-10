@@ -487,7 +487,8 @@ describe('harness keys across the account', () => {
       statuses: [expect.objectContaining({ agentId: 'builder', state: 'delivered' })] }
     // Under the leader's tab on its computer, marked to the target's; under the target's on its own, marked from the leader's.
     expect(await m1.history('app')).toEqual([{ ...row, tabId: 'app', otherTabs: { way: 'to', tabIds: ['web'] } }])
-    expect(await m2.history('web')).toEqual([{ ...row, tabId: 'web', otherTabs: { way: 'from', tabIds: ['app'] } }])
+    // The target's computer names the leader as it knows it, never as the command says: m1 told it no names.
+    expect(await m2.history('web')).toEqual([{ ...row, from: { ...fromLead, name: 'harness-lead' }, tabId: 'web', otherTabs: { way: 'from', tabIds: ['app'] } }])
     expect(await m2.history('app')).toEqual([])
     // The target's windows count it in its tab.
     expect(m2.frames().at(-1)).toMatchObject({ messageId: reply.id, tabId: 'app', tabIds: ['web'], keys: ['Esc'] })

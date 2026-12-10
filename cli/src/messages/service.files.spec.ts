@@ -382,7 +382,7 @@ describe('a file from another machine of this account', () => {
     expect((await deliver(t, message)).statuses).toEqual([expect.objectContaining({ messageId: message.id, machineId: 'm1', agentId: 'api', state: 'queued' })])
     expect(t.delivered).toHaveLength(1)
     expect(t.delivered[0][0]).toBe('api')
-    expect(t.delivered[0][1]).toMatch(new RegExp(`\\[${message.id} from phone · [^\\]\\n]+\\]\\nthe build\\nFile: .+$`))
+    expect(t.delivered[0][1]).toMatch(new RegExp(`\\[${message.id} from phone-phon · [^\\]\\n]+\\]\\nthe build\\nFile: .+$`))
     expect(t.delivered[0][1].endsWith(`\nFile: ${path} (1.0 MB)`)).toBe(true)
     // Its measure, once: bytes, the way and seconds, with no name, path or id.
     expect(receivedLines()).toEqual([`[agent-files] received · ${MiB} bytes · relay · 2.5 s · ok`])

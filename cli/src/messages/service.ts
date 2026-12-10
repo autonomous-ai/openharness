@@ -1891,6 +1891,8 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     log: (line) => console.log(line),
     now,
     computer: () => machineName(self()),
+    // Named from what this computer knows: a press is never held for its sender's computer to be asked its names.
+    named: (member) => ({ name: namesOf([member]).get(key(member))!, machine: machineName(member.machineId) }),
   })
 
   const keySend = createKeySend({
@@ -1978,11 +1980,17 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     return { ...parsed, from }
   }
 
-  /** A hand-over from another of the owner's machines, over the paired relay; one with a file, once the file is here. */
+  /** A hand-over from another of the owner's machines, over the paired relay; one with a file, once the file is here.
+   *  Its sender is named as this computer names it everywhere else, and its computer as the relay names it, never as
+   *  the request says: that computer is asked its harnesses' names first, as `harness send` asks, since the header's
+   *  name is the one its recipient replies to. */
   async function deliver(payload: Record<string, unknown>, asker: Asker): Promise<Record<string, unknown>> {
-    const message = handedOver(payload.message, asker)
+    const handed = handedOver(payload.message, asker)
     // Off here, it fails below whatever the tabs say: they are not read for it.
     if (directory.on() && !await directory.refresh()) throw new MessageError('DIRECTORY_UNAVAILABLE', 'Harness could not read who is in which tab. It is handed over again later.')
+    const sender = { machineId: handed.from.machineId, agentId: handed.from.agentId }
+    await learnNames([sender], true)
+    const message = { ...handed, from: { ...handed.from, name: namesOf([sender]).get(key(sender))!, machine: machineName(sender.machineId) } }
     fileHere(message)
     return acceptHandedOver(message)
   }

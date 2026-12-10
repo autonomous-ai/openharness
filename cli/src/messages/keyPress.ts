@@ -47,6 +47,9 @@ export interface KeyPressDeps {
   now(): number
   /** This computer's name as the person knows it: the one to update when its daemon has no key door. */
   computer(): string
+  /** A harness of the account's name and its computer's, as this computer names them (service.ts `namesOf`,
+   *  `machineName`): a key entry shows the sender so, never as its request says. */
+  named(member: Member): { name: string; machine: string }
 }
 
 /**
@@ -85,10 +88,10 @@ export function createKeyPress(deps: KeyPressDeps): (request: KeyPressRequest, a
 
   async function press(request: KeyPressRequest, asker: string): Promise<KeyPressResult> {
     const { id, to, keys } = request
-    // The sender's name, engine and machine only: an account it names is its own word, and only the person's own
-    // harnesses get this far.
-    const from = { machineId: request.from.machineId, agentId: request.from.agentId, name: request.from.name,
-      engine: request.from.engine, machine: request.from.machine }
+    // The sender by its computer and agent id: its entry gives it this computer's names for it and its computer
+    // (`named`, once the tabs are read) and its request's engine; an account it names is its own word, as only the
+    // person's own harnesses get this far.
+    const from: Member = { machineId: request.from.machineId, agentId: request.from.agentId }
     const at = deps.now()
     // One deadline from arrival: the leader's computer waits for this answer `KEYS_TIMES.ask`, and the tabs read from
     // the backend can take longer than that.
@@ -99,7 +102,8 @@ export function createKeyPress(deps: KeyPressDeps): (request: KeyPressRequest, a
     const done = (result: KeyPressResult): KeyPressResult => {
       logged(asker, tabId, keys, result)
       if (tabId) {
-        const entry: KeysEntry = { id, tabId, from, to, keys, at, ...(tabs.length ? { tabs } : {}) }
+        const sender = { ...from, ...deps.named(from), engine: request.from.engine }
+        const entry: KeysEntry = { id, tabId, from: sender, to, keys, at, ...(tabs.length ? { tabs } : {}) }
         if ('state' in result) deps.record(entry, result)
         else deps.record(entry, result, keysRefusal(result.error, { name: to.name, computer: deps.computer() }))
       } else {
