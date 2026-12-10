@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url'
 import { build, type BuildOptions, type BuildResult } from 'esbuild'
 import { afterEach, describe, expect, it } from 'vitest'
 import { bundleCheckOptions, bundleRuntime, byNameLoads, checkBuild, shippedAsWritten } from '../../scripts/lib/bundleLoads.mjs'
+import { sourceFiles } from '../testing/sourceFiles.js'
 
 const CLI_ROOT = fileURLToPath(new URL('../..', import.meta.url))
 const dirs: string[] = []
@@ -185,5 +186,14 @@ describe('bundleRuntime', () => {
       ].join('\n'),
     }, { ...bundleRuntime, minify: true, keepNames: true })
     expect(execFileSync(process.execPath, [join(dir, 'out', 'entry.mjs')], { encoding: 'utf8', timeout: 15_000 }).trim()).toBe('{"same":true}')
+  })
+
+  it("names ws's helpers in no build of the CLI but bundleLoads.mjs", () => {
+    // Every build of the CLI takes bundleRuntime, so the way it treats the helpers is written once, here.
+    const own = new Set(['scripts/lib/bundleLoads.mjs', 'scripts/lib/bundleLoads.d.mts', 'src/scripts/bundleLoads.spec.ts'])
+    const files = ['build-bundle.mjs', 'build.mjs', ...['src', 'scripts', 'e2e']
+      .flatMap((root) => sourceFiles(join(CLI_ROOT, root)).map((file) => `${root}/${file}`))]
+      .filter((file) => /\.[cm]?[jt]s$/.test(file) && !own.has(file))
+    expect(files.filter((file) => /\b(?:bufferutil|utf-8-validate)\b/.test(readFileSync(join(CLI_ROOT, file), 'utf8')))).toEqual([])
   })
 })
