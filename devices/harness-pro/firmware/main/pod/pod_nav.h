@@ -53,7 +53,7 @@ typedef struct {
     char sent_agent[ID_MAX];
     uint8_t work_page;     // Home's Working card: the page of three pets shown (0-based; reset when the card is not shown)
     pod_view_t talk_prev;  // AGENT, RECAP or an Inbox Talk list: the screen TALK was opened from (talk_over goes back to it)
-    bool sending;          // TALK after the stop tap: the voice screen shows SEND until the agent's real turn begins (or POD_SENT_WAIT_MS)
+    bool sending;          // TALK after the stop tap (or the Inbox mode's cap): the voice screen shows SEND until the agent's real turn begins (or POD_SENT_WAIT_MS)
     bool sent_seen;        // the model has marked sent_agent's optimistic Working (pod_model_sent) since the stop tap
     char seen_agent[ID_MAX];   // the open agent as pod_nav_flip_recaps last saw it (empty: none), and whether it was
     bool seen_active;          // WORKING or ASKING then: the Recap -> Agent flip fires on that edge, not on the level
@@ -122,8 +122,9 @@ void pod_nav_init(pod_nav_t *);
 // TALK sends (VOICE_END), the real turn shows AGENT and done RECAP (pod_nav_flip_recaps), TALK there talks again, RECAP and SCROLL
 // as in Pets; nothing under it moves. BACK pops it to its list and NEEDS_HOME to the root, with VOICE_ABORT from TALK. Its agent is
 // kept by id (a Recents agent may be outside the ring): pod_nav_sync never pops TALK, and an AGENT or RECAP frame whose agent the
-// model does not hold goes back to the list. Under the Reply's sent check (card.sent_check) BACK and NEEDS_HOME end it at the root
-// and nothing else moves (D18). pod_nav_sync pops an agents list whose tab or app went to TALK_LIST, Talk's frame kept over it;
+// model does not hold goes back to the list; a send to such an agent, with no turn to wait for, stays sending until the voice's
+// result or error ends it (pod_nav_talk_over) or POD_SENT_WAIT_MS passes. Under the Reply's sent check (card.sent_check) BACK and
+// NEEDS_HOME end it at the root and nothing else moves (D18). pod_nav_sync pops an agents list whose tab or app went to TALK_LIST, Talk's frame kept over it;
 // pod_nav_follow and pod_nav_open_app do nothing.
 void pod_nav_init_needs(pod_nav_t *, pod_model_t *);
 // One effect per call. PREV/NEXT also emit AGENT_OPEN for the neighbour, marked swipe (except from TALK, which emits
@@ -138,9 +139,9 @@ pod_out_t pod_nav_sync(pod_nav_t *, pod_model_t *);
 // depth untouched but in the Inbox mode, where an AGENT or RECAP frame whose agent the model does not hold pops to its list.
 // Recap -> Agent when the open agent starts working or asking.
 void pod_nav_flip_recaps(pod_nav_t *, pod_model_t *);
-// The recording ended without the person (a refused start, the link, the 600 s cap): TALK goes back to the
-// screen it came from, with the stack as it was (the Inbox mode's Talk frame: the list under it). Nothing happens when the top is
-// not TALK.
+// The recording ended without the person (a refused start, the link, Pets' 600 s cap) or its send's voice ended (an error; the Inbox
+// mode's result for an agent the model does not hold): TALK goes back to the screen it came from, with the stack as it was (the Inbox
+// mode's Talk frame: the list under it). Nothing happens when the top is not TALK.
 void pod_nav_talk_over(pod_nav_t *);
 // The send never started (the recorder was still starting): forget it and leave TALK for the screen it came from.
 void pod_nav_unsend(pod_nav_t *);

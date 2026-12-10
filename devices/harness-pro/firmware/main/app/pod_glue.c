@@ -981,6 +981,19 @@ void pod_ui_talk_over(pod_ui_t *u, uint32_t now_ms)
     u->hands_free = false;
 }
 
+void pod_ui_talk_capped(pod_ui_t *u, uint32_t now_ms)
+{
+    const pod_frame_t *f = top(u);
+    if (!needs_mode(u) || !f || f->view != POD_V_TALK) {   // Pets leaves the voice's screen at its cap, as does a card's Reply
+        pod_ui_talk_over(u, now_ms);
+        return;
+    }
+    // The stop tap's own step, so the frame sends exactly as after a tap. Its VOICE_END is not performed: the cap's stop already
+    // sent the recording's end, and a second would be a second end on the wire.
+    (void)pod_nav_act(&u->nav, &u->model, POD_A_TALK, 0, now_ms);
+    u->hands_free = false;
+}
+
 void pod_ui_unsend(pod_ui_t *u, uint32_t now_ms)
 {
     pod_nav_unsend(&u->nav);

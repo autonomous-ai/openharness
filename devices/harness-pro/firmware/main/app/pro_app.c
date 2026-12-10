@@ -877,6 +877,8 @@ void pro_app_voice_result(int kind, const char *text)
     // An error leaves the voice screen; a sent clip stays on it, sending, until its turn speaks (the Inbox mode's Talk too).
     else if (kind != PRO_VOICE_OK) pod_ui_talk_over(&s_pod, now);
     else if (text && text[0] && held(text)) settle(pod_ui_sent(&s_pod, text, now));   // Working until its turn speaks
+    // An agent the model does not hold (an Inbox Recents row's) has no turn to wait for: its sending screen ends with the result
+    else if (s_pod.nav.sending && !held(s_pod.nav.sent_agent)) pod_ui_talk_over(&s_pod, now);
     // owner decision 2: the daemon's message, as Pod's notice. A Reply's page says "Didn't catch that" as Again instead.
     if (kind == PRO_VOICE_ERROR && !(reply && text && !strcmp(text, "Didn't catch that")))
         pod_ui_notice(&s_pod, text && text[0] ? text : "Voice failed", now);
@@ -1095,12 +1097,14 @@ void pro_app_tick(void)
     // A tapped stop is not that: the voice screen stays up, sending, until the agent's turn begins (pod_nav.c).
     // A card's Reply is drawn by the card, not as Talk: it ends here only with no voice behind it at all, since its
     // send, the cap's too, stays up until its result. Neither ends while its begin is still to open the voice, nor while
-    // a result that closed the voice is still to take the lock (its result ends them). The Inbox mode's Talk is Pets' (#5127);
-    // the Reply's sent check after it is not Talk: it ends on its own clock.
+    // a result that closed the voice is still to take the lock (its result ends them). The Inbox mode's Talk is Pets' (#5127),
+    // but its cap (a voice still open, sent) works as a tap: the frame shows sending, then the room (pod_ui_talk_capped).
+    // The Reply's sent check after it is not Talk: it ends on its own clock.
     if (!s_begin_pending && !s_result_arriving &&
         ((pod_ui_talking(&s_pod) && !s_pod.nav.sending && !s_pod.nav.card.sent_check && (!voice_open || voice_waiting)) ||
          (pod_ui_replying(&s_pod) && !voice_open))) {
-        pod_ui_talk_over(&s_pod, now);
+        if (voice_open && voice_waiting) pod_ui_talk_capped(&s_pod, now);
+        else pod_ui_talk_over(&s_pod, now);
         change();
     }
     // A cross-task abort (link lost, side button, nav sync) can land between leave() and pro_voice_begin claiming

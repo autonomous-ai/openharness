@@ -276,10 +276,15 @@ pod_out_t pod_ui_touch_cancel(pod_ui_t *);   // the contact is dropped; an open 
 // ---- voice and clock ---------------------------------------------------------------------------------------
 // The voice's own screen is up: a TALK frame (Pets', or the Inbox mode's over its list), or the Reply's sent check after it.
 bool pod_ui_talking(const pod_ui_t *);
-// Leave the voice's screen whose recording is already over (refused start, link loss, the 600 s cap), no effect to perform: a
-// TALK frame goes back to the screen it came from, same stack: the Agent or Recap screen, or for the Inbox mode's Talk row the list
-// under it (pod_nav_talk_over). A card's Reply ends as pod_ui_reply_over(NULL).
+// Leave the voice's screen whose recording is already over (refused start, link loss, Pets' 600 s cap) or whose send's voice ended
+// (an error; the Inbox mode's result for an agent the model does not hold), no effect to perform: a TALK frame goes back to the screen
+// it came from, same stack: the Agent or Recap screen, or for the Inbox mode's Talk row the list under it (pod_nav_talk_over). A
+// card's Reply ends as pod_ui_reply_over(NULL).
 void pod_ui_talk_over(pod_ui_t *, uint32_t now_ms);
+// The 600 s cap stopped the recording and sent it, its end already on the wire (pro_voice_tick). In the Inbox mode Talk's frame then
+// sends as after the stop tap, with no effect to perform (#5127): sending, then the room once the agent's turn begins. Pets, and
+// anything but a TALK frame, leave as pod_ui_talk_over.
+void pod_ui_talk_capped(pod_ui_t *, uint32_t now_ms);
 // SEND was tapped but the recorder had not started, so nothing is sent: forget the send (no send scene), say
 // "Not sent" for a moment. The frame goes back to the screen Talk came from, as pod_ui_talk_over's.
 void pod_ui_unsend(pod_ui_t *, uint32_t now_ms);
