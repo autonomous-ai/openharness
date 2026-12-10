@@ -176,8 +176,9 @@ hello_offers_ota() {
 }
 
 # A Max image published while its hello says no update is never offered a later one; only a USB reflash moves it. So
-# the Max releases nothing, not even a dry run, until the first release's PR flips the hello. The Pro's hello already
-# offers updates. UPLOAD_FW_HELLO_CMAKELISTS is for test_upload_checks.sh's synthetic file only.
+# the Max releases nothing, not even a dry run, unless its main/CMakeLists.txt defines CABLE_HELLO_OTA=1 (it does): a
+# hello turned off stops the release here. The Pro's hello always offers updates (pro_cable.c's default).
+# UPLOAD_FW_HELLO_CMAKELISTS is for test_upload_checks.sh's synthetic file only.
 if [ "$BOARD" = max ]; then
     HELLO_CMAKELISTS="${UPLOAD_FW_HELLO_CMAKELISTS:-$(dirname "$0")/../../../harness-$BOARD/firmware/main/CMakeLists.txt}"
     hello_offers_ota "$HELLO_CMAKELISTS" || {
