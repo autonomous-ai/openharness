@@ -55,6 +55,29 @@ then pass "--esptool-path with an empty cache and no network fails with the reas
 else flunk "--esptool-path with an empty cache and no network fails with the reason" \
     "rc=$rc, stdout '$got': $(cat "$T/stderr")"; fi
 
+# 0b. The pin wins over the mirror. A mirror (a folder, over file://) serves for 5.3.1 and for 9.9.9 a tarball that is
+# not the vendor's, with its own .sha256 matching it. 5.3.1 is refused on the pin; 9.9.9 has no pin and is refused
+# outright. Either way nothing is printed on stdout and nothing lands in the cache.
+mkdir -p "$T/tarsrc/esptool-macos-arm64"
+printf '#!/bin/sh\necho mirror\n' > "$T/tarsrc/esptool-macos-arm64/esptool"
+chmod +x "$T/tarsrc/esptool-macos-arm64/esptool"
+for ver in 5.3.1 9.9.9; do
+    d="$T/mirror/esptool/$ver"; mkdir -p "$d" "$T/cache-$ver"
+    tar -czf "$d/esptool-v$ver-macos-arm64.tar.gz" -C "$T/tarsrc" esptool-macos-arm64
+    shasum -a 256 "$d/esptool-v$ver-macos-arm64.tar.gz" | awk '{print $1}' > "$d/esptool-v$ver-macos-arm64.tar.gz.sha256"
+done
+for row in "5.3.1|error: no esptool for this machine (esptool-v5.3.1-macos-arm64)" \
+           "9.9.9|error: esptool 9.9.9 has no pinned sha256"; do
+    ver="${row%%|*}"; want="${row#*|}"
+    got="$(ESPTOOL_VERSION="$ver" FLASHER_BASE="file://$T/mirror" HARNESS_FLASHER_CACHE="$T/cache-$ver" \
+        bash "$FLASHER" --esptool-path 2>"$T/stderr")"; rc=$?
+    if [ "$rc" -ne 0 ] && [ -z "$got" ] && grep -qF "$want" "$T/stderr" \
+        && [ -z "$(find "$T/cache-$ver" -name esptool 2>/dev/null)" ]
+    then pass "--esptool-path refuses the mirror's own sha256 for esptool $ver"
+    else flunk "--esptool-path refuses the mirror's own sha256 for esptool $ver" \
+        "rc=$rc, stdout '$got': $(cat "$T/stderr")"; fi
+done
+
 # flash LIST: runs flash.sh against the USB device list LIST, with fresh logs; sets out and rc.
 USB="$PWD/test/fixtures/usb"
 flash() {
