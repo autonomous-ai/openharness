@@ -8,6 +8,7 @@ import 'dart:math' as math;
 
 import 'package:harness/shared/theme/app_icons.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
 import 'package:flutter/services.dart';
@@ -17,6 +18,7 @@ import '../browser/browser_panel.dart' show BrowserButton;
 import '../clipboard/native_clipboard.dart';
 import '../core/models.dart';
 import '../core/runtime_platform.dart';
+import '../logging/app_log.dart';
 import '../state/app_state.dart';
 import '../state/workspace_chrome.dart';
 import '../state/harness_activity.dart';
@@ -24,6 +26,7 @@ import '../state/model_start_watch.dart';
 
 import 'agent_drag.dart';
 import 'box_chrome.dart';
+import 'copied_chip.dart';
 import 'rename_agent_dialog.dart';
 import 'terminal_composer.dart';
 import 'terminal_edit_actions.dart';
@@ -365,6 +368,18 @@ class _TerminalPanelState extends State<TerminalPanel>
   // selection or modifiers change. A new down always starts a fresh gesture.
   final _clipboardKeys = <PhysicalKeyboardKey>{};
 
+  // Copy on select (#5118). Only a person's mouse copies: a selection the app
+  // makes itself (Find, a restored selection, select all) never comes through
+  // a press, so it never writes the clipboard.
+  PointerDownEvent? _selectPress;
+  bool _selectionChanged = false;
+  // xterm has no triple-click (its third click clears the word), so the pane
+  // counts clicks in a row by the same timeout and slop as xterm's double.
+  PointerUpEvent? _lastClick;
+  int _clicks = 0;
+  Offset? _copiedAt;
+  Timer? _copiedTimer;
+
   bool _followTail = true;
   TerminalStyle _terminalFont = terminalFontStore.value;
   bool _observingLinkModifiers = false;
@@ -417,6 +432,7 @@ class _TerminalPanelState extends State<TerminalPanel>
     _mediaDownloader = widget.mediaDownloader ?? RemoteMediaDownloader();
     _focusNode.addListener(_handleFocusChange);
     _composerFocus.addListener(_handleComposerFocusChange);
+    _controller.addListener(_noteSelectionChange);
     WidgetsBinding.instance.addObserver(this);
     widget.session.attachViewport(this);
     widget.session.addListener(_onSessionChanged);
@@ -613,6 +629,7 @@ class _TerminalPanelState extends State<TerminalPanel>
     _cancelDialInertia();
     _cursorBlinkTimer?.cancel();
     _controlNudgeTimer?.cancel();
+    _copiedTimer?.cancel();
     _focusNode.removeListener(_handleFocusChange);
     _composerFocus.removeListener(_handleComposerFocusChange);
     _controller.dispose();
@@ -1882,6 +1899,86 @@ class _TerminalPanelState extends State<TerminalPanel>
     }
   }
 
+  void _noteSelectionChange() {
+    if (_selectPress != null) _selectionChanged = true;
+  }
+
+  void _onSelectPress(PointerDownEvent event) {
+    if (event.kind != PointerDeviceKind.mouse ||
+        event.buttons != kPrimaryMouseButton) {
+      return;
+    }
+    final last = _lastClick;
+    final again =
+        last != null &&
+        event.timeStamp - last.timeStamp <= kDoubleTapTimeout &&
+        (event.position - last.position).distance <= kDoubleTapSlop;
+    _clicks = again ? _clicks + 1 : 1;
+    _selectPress = event;
+    _selectionChanged = false;
+  }
+
+  void _onSelectRelease(PointerUpEvent event) {
+    final press = _selectPress;
+    if (press == null || press.pointer != event.pointer) return;
+    final click = (event.position - press.position).distance <= kDoubleTapSlop;
+    _lastClick = click ? event : null;
+    // xterm's tap and drag recognizers settle in the gesture arena, after this
+    // listener has seen the release: read the selection once they have.
+    scheduleMicrotask(() {
+      _selectPress = null;
+      if (!mounted) return;
+      if (click && _clicks == 3) {
+        _selectLine(event.position);
+      } else if (!_selectionChanged) {
+        return;
+      }
+      // The listener fills the pane's stack, so its local point is the stack's.
+      unawaited(_copyOnSelect(event.localPosition));
+    });
+  }
+
+  /// Selects the logical line at [global]: a wrapped row continues the one
+  /// above it, so the line is every row it wrapped onto.
+  void _selectLine(Offset global) {
+    final render = _laidOutTerminalView()?.renderTerminal;
+    if (render == null) return;
+    final buffer = widget.session.terminal.buffer;
+    var first = render.getCellOffset(render.globalToLocal(global)).y;
+    var last = first;
+    while (first > 0 && buffer.lines[first].isWrapped) {
+      first--;
+    }
+    while (last + 1 < buffer.lines.length && buffer.lines[last + 1].isWrapped) {
+      last++;
+    }
+    _controller.setSelection(
+      buffer.createAnchor(0, first),
+      buffer.createAnchor(buffer.viewWidth, last),
+    );
+  }
+
+  /// Unlike [_copySelection], keeps the selection: the person is still
+  /// looking at what they picked.
+  Future<void> _copyOnSelect(Offset at) async {
+    final selection = _controller.selection;
+    if (selection == null) return;
+    final text = widget.session.terminal.buffer.getText(selection);
+    if (text.isEmpty) return;
+    try {
+      await Clipboard.setData(ClipboardData(text: text));
+    } catch (error) {
+      appLog.warn('terminal', 'copy on select failed', error: error);
+      return;
+    }
+    if (!mounted) return;
+    _copiedTimer?.cancel();
+    _copiedTimer = Timer(const Duration(seconds: 1), () {
+      if (mounted) setState(() => _copiedAt = null);
+    });
+    setState(() => _copiedAt = at);
+  }
+
   /// Paste — including the kinds of clipboard this app cannot fully read.
   ///
   /// ⚠️ FLUTTER'S OWN `Clipboard` API ONLY SEES `text/plain`. A screenshot has no
@@ -2521,54 +2618,61 @@ class _TerminalPanelState extends State<TerminalPanel>
                               focusNode: _focusNode,
                               copy: _copySelection,
                               paste: _paste,
-                              child: TerminalView(
-                                session.terminal,
-                                key: _terminalViewKey,
-                                controller: _controller,
-                                autoResize: widget.visible && !session.readOnly,
-                                resizeBuffer: false,
-                                renderingEnabled: widget.visible,
-                                outputRepaintInterval:
-                                    widget.outputRepaintInterval,
-                                scrollController: _scrollController,
-                                focusNode: _focusNode,
-                                autofocus: widget.focused && !showComposer,
-                                readOnly:
-                                    widget.readOnly || !session.acceptsInput,
-                                theme: terminalScreenThemeFor(
-                                  grid.AppTheme.palette.value,
-                                  terminalThemeStore.value,
-                                ),
-                                padding: kTerminalPadding,
-                                backgroundOpacity: paneOpacity,
-                                textStyle: terminalFontStore.value,
-                                // The chosen point size already sizes each terminal cell.
-                                // Applying the OS text scale again would change rows/cols
-                                // and resize the remote terminal unexpectedly.
-                                textScaler: TextScaler.noScaling,
-                                onKeyEvent: _onTerminalKey,
-                                onTapDown: _onLinkTapDown,
-                                onTapUp: _onLinkTapUp,
-                                mouseCursor:
-                                    _hoveredLink != null && _linkModifierPressed
-                                    ? SystemMouseCursors.click
-                                    // An I-beam invites typing; a blocked pane does not.
-                                    : _inputBlocked
-                                    ? SystemMouseCursors.basic
-                                    : SystemMouseCursors.text,
-                                onSecondaryTapDown: (_, _) => _copyOrPaste(),
-                                deleteDetection: isTouchBrowser,
-                                // A <textarea>, not an <input>: iOS Safari hangs
-                                // its AutoFill bar (passwords, cards, places)
-                                // over the keyboard for every <input>. Return
-                                // still submits: see CustomTextEdit's action echo.
-                                keyboardType: isIOSBrowser
-                                    ? TextInputType.multiline
-                                    : TextInputType.text,
+                              child: Listener(
+                                onPointerDown: _onSelectPress,
+                                onPointerUp: _onSelectRelease,
+                                child: TerminalView(
+                                  session.terminal,
+                                  key: _terminalViewKey,
+                                  controller: _controller,
+                                  autoResize:
+                                      widget.visible && !session.readOnly,
+                                  resizeBuffer: false,
+                                  renderingEnabled: widget.visible,
+                                  outputRepaintInterval:
+                                      widget.outputRepaintInterval,
+                                  scrollController: _scrollController,
+                                  focusNode: _focusNode,
+                                  autofocus: widget.focused && !showComposer,
+                                  readOnly:
+                                      widget.readOnly || !session.acceptsInput,
+                                  theme: terminalScreenThemeFor(
+                                    grid.AppTheme.palette.value,
+                                    terminalThemeStore.value,
+                                  ),
+                                  padding: kTerminalPadding,
+                                  backgroundOpacity: paneOpacity,
+                                  textStyle: terminalFontStore.value,
+                                  // The chosen point size already sizes each terminal cell.
+                                  // Applying the OS text scale again would change rows/cols
+                                  // and resize the remote terminal unexpectedly.
+                                  textScaler: TextScaler.noScaling,
+                                  onKeyEvent: _onTerminalKey,
+                                  onTapDown: _onLinkTapDown,
+                                  onTapUp: _onLinkTapUp,
+                                  mouseCursor:
+                                      _hoveredLink != null &&
+                                          _linkModifierPressed
+                                      ? SystemMouseCursors.click
+                                      // An I-beam invites typing; a blocked pane does not.
+                                      : _inputBlocked
+                                      ? SystemMouseCursors.basic
+                                      : SystemMouseCursors.text,
+                                  onSecondaryTapDown: (_, _) => _copyOrPaste(),
+                                  deleteDetection: isTouchBrowser,
+                                  // A <textarea>, not an <input>: iOS Safari hangs
+                                  // its AutoFill bar (passwords, cards, places)
+                                  // over the keyboard for every <input>. Return
+                                  // still submits: see CustomTextEdit's action echo.
+                                  keyboardType: isIOSBrowser
+                                      ? TextInputType.multiline
+                                      : TextInputType.text,
 
-                                onAltBufferScroll: session.scrollViaTmuxCopyMode
-                                    ? (up) => session.sendScrollCommand(up, 1)
-                                    : null,
+                                  onAltBufferScroll:
+                                      session.scrollViaTmuxCopyMode
+                                      ? (up) => session.sendScrollCommand(up, 1)
+                                      : null,
+                                ),
                               ),
                             ),
                           ),
@@ -2695,6 +2799,8 @@ class _TerminalPanelState extends State<TerminalPanel>
                         child: _ControlBanner.notice(notice),
                       ),
                     ],
+                    if (_copiedAt case final at?)
+                      Positioned.fill(child: CopiedChip.above(at)),
                   ],
                 ),
               ),

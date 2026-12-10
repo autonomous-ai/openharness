@@ -297,8 +297,8 @@ The gallery (`test/elements_gallery_test.dart`) draws these elements in light
 and dark, each section against its own images,
 `test/goldens/elements/<section>-{light,dark}.png`, so a pull request that
 changes one element changes only its section's images: `browser-setup`,
-`browser-settings`, `browser-pane`, `hachi-tab`, `desk-sync`, `device-app`, `device-max`, `pane-area`, `pane-marks`, `share` and
-`agent-messages`. Words are left out of the
+`browser-settings`, `browser-pane`, `hachi-tab`, `desk-sync`, `device-app`, `device-max`, `pane-area`, `pane-marks`, `share`,
+`agent-messages` and `copied-chip`. Words are left out of the
 comparison, since macOS and Linux smooth their edges differently; outside them
 at most 38 pixels of a section's image may differ, so a lost element fails. A
 floating element is drawn without its shadow, which a test draws as a black
@@ -809,6 +809,15 @@ another where the pane has a picker) and a named state the daemon says only the
 person can fix (`Agent.namedState`, triangle mark, the daemon's sentence as it
 is, such as `OpenClaw Gateway is not running. Start it with openclaw gateway.`).
 A note is gone the moment the daemon stops sending it.
+
+**Copy on select** (`CopiedChip`; gallery `copied-chip`) — a mouse selection in
+a terminal pane (a drag, a double-click word, a triple-click line with its
+wrapped rows) goes to the clipboard as the button comes up, and stays selected.
+A chip, 16-point `AppIcons.check` and `Copied` on the tooltip's surface, shows
+8 points above the pointer, kept inside the pane, for 1 second; no motion. A
+selection the app makes (Find, select all, a restored selection) and touch copy
+nothing; a failed copy shows no chip. ⌘C and the platform's copy keys work as
+before.
 
 **Show Agent Messages rows** (`AgentMessagesView`) — one row per message,
 newest last: the time (`14:02` today, `Oct 9 14:02` before) in an 88-point

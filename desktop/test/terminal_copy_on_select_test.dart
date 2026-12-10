@@ -95,9 +95,10 @@ void main() {
   testWidgets(
     'a mouse drag copies what it selects, with Copied by the pointer for 1 s',
     (tester) async {
-      await open(tester, 'hello world\r\nsecond line');
-      final end = cell(tester, 4, 0);
-      await drag(tester, cell(tester, 0, 0), end);
+      // Below the top, where the chip has room above the pointer.
+      await open(tester, 'first\r\nsecond\r\nhello world');
+      final end = cell(tester, 4, 2);
+      await drag(tester, cell(tester, 0, 2), end);
       expect(clipboard, 'hello');
       // The selection stays, as ⌘C would leave it to read.
       expect(controller(tester).selection, isNotNull);
