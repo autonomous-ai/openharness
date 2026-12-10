@@ -389,13 +389,25 @@ describe('an older computer', () => {
       if (payload.action !== 'deliver') return undefined
       const message = payload.message as Message
       return { statuses: message.to.map((r) => ({ messageId: message.id, agentId: r.agentId, state: 'failed',
-        reason: r.agentId === 'phone' ? 'Agent Messages are off on its computer' : 'it is in no tab the sender reaches' })) }
+        reason: r.agentId === 'phone' ? 'Agent Messages are off on its computer' : 'it is not in a tab with the sender' })) }
     } })
     const out = await t.ask({ action: 'send', pane: '%1', to: 'harness-buil', text: 'x' })
     expect(out.recipients).toEqual([{ name: 'harness-buil', state: 'failed', code: 'TOO_OLD', reason: 'Update Harness on laptop.' }])
     // In a tab with the sender, its refusal is its own.
     const inTab = await t.ask({ action: 'send', pane: '%1', to: 'harness-phon', text: 'x' })
     expect(inTab.recipients).toEqual([{ name: 'harness-phon', state: 'failed', reason: 'Agent Messages are off on its computer' }])
+  })
+
+  it('an updated computer that has not said so keeps its own refusal', async () => {
+    // Its `who` was not answered either, but it refused by the account's rule, in its own words: no update changes that.
+    const t = setup({ answer: (_machineId, payload) => {
+      if (payload.action === 'who') throw new MessageError('DISCONNECTED', 'away')
+      if (payload.action !== 'deliver') return undefined
+      const message = payload.message as Message
+      return { statuses: message.to.map((r) => ({ messageId: message.id, agentId: r.agentId, state: 'failed', reason: 'it is in no tab the sender reaches' })) }
+    } })
+    const out = await t.ask({ action: 'send', pane: '%1', to: 'harness-buil', text: 'x' })
+    expect(out.recipients).toEqual([{ name: 'harness-buil', state: 'failed', reason: 'it is in no tab the sender reaches' }])
   })
 })
 
