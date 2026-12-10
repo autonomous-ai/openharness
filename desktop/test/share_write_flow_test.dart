@@ -117,9 +117,9 @@ void main() {
       ),
       authSession: AuthSession(),
       configStore: null,
-    )
-      // The loopback daemon fixture; Windows otherwise dials only its pipe.
-      ..allowLocalTcpFixtureForTest = true;
+    );
+    // The loopback daemon fixture; Windows otherwise dials only its pipe.
+    app.allowLocalTcpFixtureForTest = true;
     final grant = SharedHarness(
       id: 'grant',
       agentId: 'agent',

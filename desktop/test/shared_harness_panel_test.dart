@@ -358,9 +358,9 @@ void main() {
           ),
           authSession: AuthSession(),
           configStore: null,
-        )
-          // The loopback daemon fixture; Windows otherwise dials only its pipe.
-          ..allowLocalTcpFixtureForTest = true;
+        );
+        // The loopback daemon fixture; Windows otherwise dials only its pipe.
+        app.allowLocalTcpFixtureForTest = true;
         final grant = SharedHarness(
           id: 'grant',
           agentId: 'agent',
@@ -695,10 +695,10 @@ void main() {
         ),
         authSession: AuthSession(),
         configStore: null,
-      )
-        // The loopback daemon fixture, as the pane alone and in the grid
-        // dial it; Windows otherwise dials only its pipe.
-        ..allowLocalTcpFixtureForTest = true;
+      );
+      // The loopback daemon fixture, as the pane alone and in the grid dial
+      // it; Windows otherwise dials only its pipe.
+      app.allowLocalTcpFixtureForTest = true;
       pane = TerminalPane(id: 1, machineId: 'shared', agentId: 'agent');
     }
 
