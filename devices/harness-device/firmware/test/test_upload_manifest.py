@@ -612,6 +612,19 @@ class UploadCircle(unittest.TestCase):
         for args in ((VER,), ('--no-build', VER)):
             self.assert_not_higher_stops('1.2.10', args)
 
+    # Higher in its first differing part is higher, whatever the parts after it: a higher minor over a higher
+    # patch (an explicit 0.2.0 over 0.1.9, or the bump from 0.1.99 to 0.2.1), and a part of two digits (1.1.10).
+    def test_higher_version_with_a_lower_later_part_publishes(self):
+        for published in ('1.1.9', '1.1.10', '0.9.9'):
+            for args in ((VER,), ('--no-build', VER)):
+                with self.subTest(published=published, args=args):
+                    self.setUp()
+                    self.seed(META, {'harness-pro': {'version': '0.1.25'}, 'commander': {'version': published}})
+                    self.assertEqual(self.run_upload(*args), 0, self.out)
+                    self.assertIn(f'>> current published version (from metadata.json): {published}', self.out)
+                    self.assert_commander(self.manifest())
+                    self.assertEqual(self.manifest()['harness-pro'], {'version': '0.1.25'})
+
     # --no-bump is gone: it stops as an unknown flag, before gcloud is called at all.
     def test_no_bump_is_an_unknown_flag(self):
         (self.fw / 'version.txt').write_text(f'{VER}\n')
