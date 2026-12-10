@@ -6,6 +6,7 @@
  */
 import { randomBytes } from 'node:crypto'
 import { engineLabel } from '../lib/agentNames.js'
+import { shownText } from '../lib/cleanText.js'
 import { cleanFileName } from './fileName.js'
 import type { LoggedKey } from './keys.js'
 
@@ -189,9 +190,15 @@ export function parseMessage(value: unknown): Message | null {
 
 /** What a header or a pane's line shows of a field another machine or account wrote: no control or format character
  *  (an escape sequence, a bidi override, a zero-width space), which could redraw a terminal or pass one name for
- *  another. The roster cleans harness names where it is read (roster.ts `cleanName`); an engine, a machine, an account's
- *  name and a name another machine of this account sends are cleaned here. */
-export const shown = (value: string): string => value.replace(/[\p{Cc}\p{Cf}]/gu, '')
+ *  another, and no line or paragraph separator, which breaks the line (lib/cleanText.ts `shownText`, the one cleaner).
+ *  The roster cleans harness names where it is read (roster.ts `cleanName`); a machine, an account's name and a name
+ *  another machine of this account sends are cleaned here. */
+export const shown = shownText
+
+/** An engine as another computer or account names it: an engine's id (lower case, digits and hyphens, as Harness names
+ *  every engine), else `agent`. A header names it as a word of its own (`engineName`), and any other word would be the
+ *  sender's to write there (security review, 2026-12-11). */
+export const cleanEngine = (value: string): string => (/^[a-z0-9-]{1,40}$/.test(value) ? value : 'agent')
 
 /**
  * The engine's name as a person reads it: the app's own word for each (lib/agentNames.ts), Claude Code by its whole

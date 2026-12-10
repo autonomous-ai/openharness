@@ -53,7 +53,7 @@ import { primaryRuntime, sessionForPaneId, terminalRouteKey } from '../lib/termi
 import { accountTabsOf, type Directory, type DirectoryTab, inAccount, keysTab, leads, MessageDirectory, type Member } from './directory.js'
 import { PaneInbox } from './inbox.js'
 import { Mailbox, type MailboxAgent } from './mailbox.js'
-import { accountList, CHUNK_BYTES, chunkCount, type DeliveryStatus, type FileHeader, fileLine, type FromTab, LIMITS, LONG_TEXT, longAdvice, type Message, MessageError, messageId, moreLine, NOT_FROM_ASKER, note, parseFileHeader, parseMessage, type Recipient, rendered, shown, tabLabel, type TabNote, type Teammate } from './model.js'
+import { accountList, CHUNK_BYTES, chunkCount, cleanEngine, type DeliveryStatus, type FileHeader, fileLine, type FromTab, LIMITS, LONG_TEXT, longAdvice, type Message, MessageError, messageId, moreLine, NOT_FROM_ASKER, note, parseFileHeader, parseMessage, type Recipient, rendered, shown, tabLabel, type TabNote, type Teammate } from './model.js'
 import { type LogTab, logTabsFor } from './logTabs.js'
 import { FileSpool } from './fileSpool.js'
 import { type FileFrom, type FileMessage, type FileProgress, ReceivedFiles, receivedRoot } from './fileReceive.js'
@@ -2136,7 +2136,9 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       if (directory.on() && unsure) throw new MessageError('DIRECTORY_UNAVAILABLE', 'Harness could not read who is in which tab. It is handed over again later.')
       return unreached(handed)
     }
-    const message = { ...handed, tabId: tabId ?? handed.tabId, from: { ...handed.from, name: namesOf([sender]).get(key(sender))!, machine: machineName(sender.machineId) } }
+    // Its engine is the sending computer's word: an engine's id alone (`cleanEngine`).
+    const message = { ...handed, tabId: tabId ?? handed.tabId,
+      from: { ...handed.from, name: namesOf([sender]).get(key(sender))!, engine: cleanEngine(handed.from.engine), machine: machineName(sender.machineId) } }
     fileHere(message)
     return acceptHandedOver(message)
   }
