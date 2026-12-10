@@ -11,8 +11,8 @@ import { AgentClientError, type Daemon, openDaemon, type Where } from '../agentC
 import { accountScope, accountTabsOf, type Directory, inAccount, keysTab, leads, type Member } from './directory.js'
 import { type LogTab, logTabsFor } from './logTabs.js'
 import { MessageError } from './model.js'
-import { KEYS_TIMES, keysLogLine, keysRefusal, terminalKey, type KeyPressRequest, type KeyPressResult, type KeysCode,
-  type KeysEntry } from './keys.js'
+import { KEYS_TIMES, KeyRate, keysLogLine, keysRefusal, terminalKey, type KeyPressRequest, type KeyPressResult,
+  type KeysCode, type KeysEntry } from './keys.js'
 
 /** The core's key door (`agent_keys`): these keys, by their terminal names, in the agent's pane while it still runs
  *  `engine`, pressed only if the door is reached by `deadlineMs` (epoch ms). */
@@ -90,6 +90,11 @@ export function createKeyPress(deps: KeyPressDeps): (request: KeyPressRequest, a
    *  (`recorded`), or for one refused before its tab was known, `refused`'s, the last REFUSALS_KEPT of them. */
   const pressing = new Map<string, { sender: string; result: Promise<KeyPressResult> }>()
   const refused = new Map<string, { sender: string; result: KeyPressResult }>()
+  /** Each sender's keys pressed here in the last minute: the sending computer keeps it to 60, and so does this one, so a
+   *  computer of the account that does not (one changed, or from before its rate) presses no more here (security
+   *  review, 2026-12-11). Taken only for a leader of the account's tabs, which the backend caps at 24, and pruned to the
+   *  last minute at each use: no sender that went quiet stays. */
+  const rate = new KeyRate()
   const senderOf = (request: KeyPressRequest): string => `${request.from.machineId}/${request.from.agentId}`
   /** Logged here for a command from another computer: this computer's own leader's is logged once, where it was sent
    *  (keySend.ts). */
@@ -157,6 +162,8 @@ export function createKeyPress(deps: KeyPressDeps): (request: KeyPressRequest, a
     if (request.engine !== undefined && request.engine !== harness.engine) return refuse('CHANGED')
     // Nothing pressed, and said as what made it late: the read of the tabs.
     if (deps.now() >= deadlineMs) return refuse('DIRECTORY_UNAVAILABLE')
+    if (rate.wait(senderOf(request), keys.length, at) > 0) return refuse('RATE_LIMITED')
+    rate.take(senderOf(request), keys.length, at)
     let answer: Record<string, unknown>
     try {
       // The door checks the engine again, and the deadline, once the pane is its own.
