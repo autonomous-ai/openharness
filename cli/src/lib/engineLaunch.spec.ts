@@ -181,6 +181,16 @@ describe('buildEngineLaunchArgv', () => {
     expect(existsSync(file)).toBe(false)
   })
 
+  // #5113: with job control on, bash gave the engine a process group of its own through a parent/child setpgid
+  // pair, which now and then failed with EPERM on stderr. With no terminal job control does nothing for the script.
+  it.each(['/bin/sh', '/bin/bash', '/bin/zsh'].filter(shell => existsSync(shell)))('runs the engine in %s\'s own process group when there is no terminal', (shell) => {
+    const script = launchScriptOf(buildEngineLaunchArgv('claude', {}, shell, undefined, undefined, NO_TMUX))
+    const probe = 'ps -o pgid= -p $$; ps -o pgid= -p $PPID'
+    const out = execFileSync(shell, ['-c', script, 'harness-engine', '/bin/sh', '-c', probe], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+    const [engine, launch] = out.trim().split('\n').map(line => line.trim())
+    expect(engine).toBe(launch)
+  })
+
   it('runs Codex under dash, where there is one, when no login shell resolves', () => {
     // macOS's /bin/sh is bash 3.2, which never sees the engine stop: the engine would wait, stopped, for
     // good (STOP_PROOF_FUNCTIONS). dash resumes it like the rest.
