@@ -986,20 +986,37 @@ class _TerminalPanelState extends State<TerminalPanel>
   /// (`_onSessionChanged`), and a retake on that would have two apps trading
   /// the one stream forever.
   ///
-  /// Never for a guest's shared pane, nor a pane a guest holds or just took
-  /// (`rewatching`): a click there is reading what the other person types,
-  /// and only Take control takes it (#5035).
-  void _autoTakeControl() {
+  /// A guest's shared pane, and a pane a guest holds or just took
+  /// (`rewatching`), are taken only by a [click] in them: it is aimed at that
+  /// pane, and share write behaves like taking control across one's own
+  /// computers (#5082). Focus that is not a click (⌘1–9, a tab switched to)
+  /// takes nothing there. A guest's shared pane is not one of the app's
+  /// tiles, so a click while the guest holds it takes nothing else either.
+  void _autoTakeControl({bool click = false}) {
     if (!mounted || !widget.visible) return;
     final session = widget.session;
-    if (widget.sharedGuest || session.heldByGuest || session.rewatching) {
+    if (!click &&
+        (widget.sharedGuest || session.heldByGuest || session.rewatching)) {
       return;
     }
     if (_inputBlocked) {
       unawaited(_takeControl());
-    } else {
+    } else if (!widget.sharedGuest) {
       unawaited(widget.notifier.retakeTakenOverPanes());
     }
+  }
+
+  /// The band's Take control button. A press on it is the button's own: the
+  /// body's Listener leaves it, so one press is one take — a second would arm
+  /// a claim the first already spent (a link lost mid-open would carry it
+  /// into the redial).
+  final _takeControlButton = GlobalKey();
+
+  bool _onTakeControlButton(Offset position) {
+    final box = _takeControlButton.currentContext?.findRenderObject();
+    return box is RenderBox &&
+        box.hasSize &&
+        box.size.contains(box.globalToLocal(position));
   }
 
   /// [_autoTakeControl] from `didUpdateWidget`, which runs inside the build:
@@ -2469,7 +2486,11 @@ class _TerminalPanelState extends State<TerminalPanel>
               // taken. Translucent: the press still reaches what it landed on.
               child: Listener(
                 behavior: HitTestBehavior.translucent,
-                onPointerDown: (_) => _autoTakeControl(),
+                onPointerDown: (event) {
+                  if (!_onTakeControlButton(event.position)) {
+                    _autoTakeControl(click: true);
+                  }
+                },
                 child: Stack(
                   children: [
                     Positioned.fill(
@@ -2587,6 +2608,7 @@ class _TerminalPanelState extends State<TerminalPanel>
                           onTakeControl: _inputBlocked
                               ? () => unawaited(_takeControl())
                               : null,
+                          buttonKey: _takeControlButton,
                           keyHints: WorkspaceChrome.of(context).showsKeyHints,
                         ),
                       ),
@@ -4023,6 +4045,9 @@ class _ControlBanner extends StatelessWidget {
   final int nudge;
   final VoidCallback? onTakeControl;
 
+  /// On the Take control button, for the panel to tell a press on it.
+  final Key? buttonKey;
+
   /// Who has the terminal now, when the daemon said (`terminal_closed.takenBy`,
   /// or `terminal_ready.heldBy` for a watcher — the fleet's current name for
   /// that machine when this app knows it); null from an older daemon or a
@@ -4046,6 +4071,7 @@ class _ControlBanner extends StatelessWidget {
     required this.nudged,
     required this.nudge,
     required this.onTakeControl,
+    this.buttonKey,
     this.takerName,
     this.free = false,
     this.keyHints = true,
@@ -4059,6 +4085,7 @@ class _ControlBanner extends StatelessWidget {
       nudged = false,
       nudge = 0,
       onTakeControl = null,
+      buttonKey = null,
       takerName = null,
       free = false,
       keyHints = true;
@@ -4225,6 +4252,7 @@ class _ControlBanner extends StatelessWidget {
                     : busy
                     ? null
                     : _ControlBannerButton(
+                        key: buttonKey,
                         onPressed: onTakeControl,
                         showReturnKey: keyHints,
                         finger: finger,
@@ -4355,6 +4383,7 @@ class _ControlBannerButton extends StatelessWidget {
   /// A finger's height ([kFingerTarget]) on a phone; a mouse's elsewhere.
   final bool finger;
   const _ControlBannerButton({
+    super.key,
     required this.onPressed,
     this.label = 'Take control',
     this.showReturnKey = true,

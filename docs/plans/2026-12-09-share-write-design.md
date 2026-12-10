@@ -243,9 +243,11 @@ and file and image drop take the owner's own remote path and limits, not a guest
 ### Taking control: a person's gesture only, on both sides
 
 - On a pane a guest holds (`takenBy.kind == 'guest'` or `heldBy.kind == 'guest'`) the owner's Desktop does not take it
-  by focusing the tile (`_autoTakeControl`) nor by taking another pane (`retakeTakenOverPanes`); only the band's Take
-  control on that pane (its button or ⏎). Typing elsewhere in the pane only nudges the band, as now.
-- On the guest's Desktop a shared pane never takes control by itself either: open as a watcher, Take control only.
+  by focus that is not a click (⌘1–9, a tab switched to, the window brought to the front) nor by taking another pane
+  (`retakeTakenOverPanes`); a click in that pane takes it as the band's Take control does (its button or ⏎), the same
+  `terminal_open` with `takeover: true` (#5082). Typing elsewhere in the pane only nudges the band, as now.
+- On the guest's Desktop a shared pane never takes control by itself either: open as a watcher; a click in it or Take
+  control takes it, focus alone does not (#5082).
 - **The owner's phone** (`mobile/lib/terminal/terminal_session.dart`, which takes control on arrival: opening the app,
   swiping onto an agent) does not take a pane a guest holds that way; it watches with the band and takes control only
   when the owner presses Take control (leader). Owner side only; the phone's other panes and machines stay as today.
