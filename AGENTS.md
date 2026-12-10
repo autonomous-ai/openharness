@@ -16,7 +16,7 @@ change them only to remove them, or where a change elsewhere would otherwise bre
 
 # Scope
 
-- Build only what your task asks. An idea beyond it goes to the maintainers as a proposal.
+- Build only what your task asks. An idea or problem beyond it is noted and reported, never opened as a proposal.
 - Fixes, security fixes and anything that makes Harness faster or more reliable are a yes at once. New features are a
   no unless they strengthen the product.
 

@@ -342,8 +342,9 @@ runs after the push and the PR shows a conflict: rebase. On a failure: read the 
 of that run (a behavior fix red then green), then one push; a tester fix and a CI fix that land together go in one push.
 A fix in the area of a passed check: that group's tester reruns it once. Never rerun a job to get it green, apart from a
 recorded flaky test. A failure that is not this branch's (the same job fails the same way on other pull requests that do
-not touch its area; `ci.yml` never runs on `main`): fix nothing, give the leader the run links; the merge waits for its
-fix on `main` and a rebase onto it, and the leader proposes that fix (Leader) and tells the builder once it merges.
+not touch its area; `ci.yml` never runs on `main`): a small one whose cause is clear is fixed on this branch (red then
+green) and named in the PR body; otherwise fix nothing and give the leader the run links. The merge waits for its fix
+on `main` and a rebase onto it; the leader tells the user at once (Findings) and tells the builder once that fix merges.
 
 **6. Ready to merge.** When `ci/required` passes on the head, every tester group has passed (a check the user dropped
 aside), every check held for the user has passed, the user has not held the merge, GitHub shows the PR mergeable with
@@ -395,9 +396,13 @@ merge it waits for (`#<n>`), take your label off the issue, and remove the item'
 it again, once that merge lands, starts from that branch at phase 3, rebased onto the base, with the spec and plan as
 approved.
 
+**Found, not done.** A problem found outside the item (a bug, a flaky test, a missing check or workflow, a wrong doc) is
+never opened as an issue or proposal and never built: note where it is, what is wrong and how it shows, for the final
+report. One that blocks the item is handled as a CI failure that is not the branch's (phase 5).
+
 **Final report:** what changed, the tests and the testers' evidence, the review findings and their fixes, the CI result,
-the PR link, workflows proposed for checks that had none, every decision the PM and the leader gave (so the user can
-reverse any), and the time each part took: brainstorm and spec, plan (small: the design), implementation, review,
+the PR link, Found, not done (with the workflows checks lack), every decision the PM and the leader gave (so the user
+can reverse any), and the time each part took: brainstorm and spec, plan (small: the design), implementation, review,
 testers, CI, and apart from them the time waiting for answers. On the PR, it is also the PM's summary of the evidence.
 
 ## Run without stopping
@@ -534,12 +539,12 @@ builder or teammate does not see it. Only a builder's phase-line pings go `--fyi
 - **Issues.** Every item is an issue of this repository with the tab's label and the tab's marker in its body, so
   Harness's Tasks view shows it; the marker's assignee and a `builder:` label stay out (`<!-- harness-tab:<tab id> -->`)
   until a builder takes it. Every item first opens as a proposal (label `proposal`), and the leader rings `pm`; only the
-  PM approves or rejects it, on that ring or its scan, and the leader never adds `approved`. What the leader wants built
-  (a feature, a fix): what and why, in a few lines. Work the user gives directly: its body says it is from the user,
-  with what they asked; a rejection of it goes to the user with the PM's reason, and the user may answer the PM in the
-  PM's tab. An item from an existing issue: add the marker to its body instead of opening another, and label it the same
-  way, with the tab's label (a proposal's what and why go in the leader's comment). An item dropped or replaced: close
-  its issue as not planned, with a signed comment saying why (reopen it if the item comes back).
+  PM approves or rejects it, on that ring or its scan, and the leader never adds `approved`. A finding the user picked
+  (Findings): what and why, in a few lines. Work the user gives directly: its body says it is from the user, with what
+  they asked; a rejection of it goes to the user with the PM's reason, and the user may answer the PM in the PM's tab.
+  An item from an existing issue: add the marker to its body instead of opening another, and label it the same way, with
+  the tab's label (a proposal's what and why go in the leader's comment). An item dropped or replaced: close its issue
+  as not planned, with a signed comment saying why (reopen it if the item comes back).
 - **Giving an item.** Only an issue labelled `approved`. Fetch the base, name the branch (phase 0), size the item, set
   the marker's assignee to the builder and add its label
   (`gh issue edit <n> --body-file <file> --add-label <builder label>`; a fix item's goes on its PR too, in place of the
@@ -566,6 +571,11 @@ builder or teammate does not see it. Only a builder's phase-line pings go `--fyi
   again when a 5-minute job acts on it.
   Meanwhile the builder keeps running; only the merge waits for a check that needs the user, and the user does that
   check, never a tester.
+- **Findings.** The leader opens no proposal of its own. What it or a builder finds outside an item (a final report's
+  Found, not done) goes on one list in its state file, never into an issue. It tells the user the list, one line each,
+  when the backlog runs dry or the user asks, and opens an item only for what the user picks. One that blocks an item (a
+  failure on `main` that is not the branch's): tell the user at once in one line, with the run links and a
+  recommendation.
 - **Asking the user:** a plain chat message with the context, the question and its recommendation; questions pending
   together go in one numbered message. With each question, a one-shot CronCreate job 5 minutes out: "Team leader: if the
   user has not answered <question>, act on its recommendation."; an answer deletes it (CronDelete). When it fires, act
@@ -856,7 +866,7 @@ or device, against which isolated local or disposable backend per
 that runs it by hand on GitHub when one exists) and each check of
 [what PR CI does not run](validation-and-release.md#what-pr-ci-does-not-run) whose area the branch touches, or "none"
 with the reason; and the local gates its paths need (`python3 scripts/local-checks.py --list <path>...`). A check with
-no such workflow runs locally; one that should run on GitHub for later PRs: note that workflow as a proposal. Test
+no such workflow runs locally; one that should run on GitHub for later PRs: note that workflow for Found, not done. Test
 accounts only; mark a check that needs the user themselves. Never plan a check against production; if one truly needs
 it, list it as an open question.
 
