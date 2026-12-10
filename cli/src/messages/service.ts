@@ -686,11 +686,12 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   /** A harness's name told, as a bare name is matched (accountNames.ts `matchNamed`): in lower case, `harness` while none
    *  is told. */
   const bareName = (told: string): string => (plainName(told) || UNKNOWN_NAME).toLowerCase()
-  /** Whether a harness is one of the account's own on another of its computers that has not told its names since it came
-   *  into the directory (`scopes`, set by its answer to `who`): its name may be one another account's harness also has
-   *  (accountNames.ts `matchNamed`). */
+  /** Whether a harness is one of the account's own on another of its computers that has not told its name: that computer
+   *  gave no answer to `who` since it came into the directory (`scopes`), or its answers did not name this one (`who`:
+   *  one that joined a tab within the minute, or past the WHO_IDS asked for at once). Its name may be one another
+   *  account's harness also has (accountNames.ts `matchNamed`; security review, 2026-12-11). */
   const unheard = (member: Member): boolean => !foreign(member) && member.machineId !== self() && directory.ownMachine(member.machineId)
-    && !scopes.has(member.machineId)
+    && (!scopes.has(member.machineId) || !who.has(key(member)))
 
   /**
    * Teammates by their one name (`names`, from `namesOf`), with `bare`, the name told in lower case, which `harness send`
