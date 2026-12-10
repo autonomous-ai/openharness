@@ -505,7 +505,7 @@ describe('the adoption journal on Windows', () => {
   })
 
   it('catches a network or device path on Windows alone', () => {
-    for (const home of ['\\\\server\\share\\.codex', '\\\\?\\C:\\Users\\u', '\\\\.\\pipe\\x', '//server/share']) expect(homeIsNetworkOrDevice(home, 'win32')).toBe(true)
+    for (const home of ['\\\\server\\share\\.codex', '\\\\?\\C:\\Users\\u', '\\\\.\\pipe\\x', '//server/share', ' \\\\server\\s', '\\??\\C:\\x', 'C:x']) expect(homeIsNetworkOrDevice(home, 'win32')).toBe(true)
     for (const home of ['C:\\Users\\u\\.codex', 'C:/Users/u/.codex', '/Users/u/.codex', '']) expect(homeIsNetworkOrDevice(home, 'win32')).toBe(false)
     for (const platform of ['darwin', 'linux'] as const) expect(homeIsNetworkOrDevice('\\\\server\\share', platform)).toBe(false)
   })

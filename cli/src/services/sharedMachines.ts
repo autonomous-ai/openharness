@@ -25,7 +25,6 @@
  * sharing of one shared with this account changed), after each change made here, and every few minutes
  * while anything is shared either way.
  */
-import { homedir } from 'node:os'
 import { isAbsolute, join, parse, resolve, sep, win32 } from 'node:path'
 import { statSync } from 'node:fs'
 import type { CoreApi, CorePorts, GuestLaunchInput, ServiceRequests } from '../core/api.js'
@@ -37,6 +36,7 @@ import { createWindowsGuestAccounts } from '../lib/windows/windowsGuestAccounts.
 import { failed, type PortFailure, type ShareMember, type SharedMachinesPort, type SharePolicy,
   type SharedTrustPeer } from '../lib/sharedMachinesPort.js'
 import { createGuestLaunches, type GuestLaunches } from './guestLaunches.js'
+import { accountHome } from '../lib/accountHome.js'
 
 /** The request shared machines answers for the apps, declared in core/api.ts for the core to route. */
 export { SHARED_MACHINES_REQUESTS } from '../core/api.js'
@@ -127,7 +127,7 @@ export function withinSharedPath(path: string, root: string, platform: NodeJS.Pl
 
 /** The helper's own rules, said here first in words: a folder of the owner's, on this computer, never its whole
  *  home or a guest's. */
-export function ownerFolderProblem(path: string, home = homedir(), guests = guestHomeRoot(), uid = process.getuid?.()): string | null {
+export function ownerFolderProblem(path: string, home = accountHome(), guests = guestHomeRoot(), uid = process.getuid?.()): string | null {
   let info
   try { info = statSync(path) } catch { return `No such folder on this computer: ${path}` }
   if (!info.isDirectory()) return `Not a folder: ${path}`
@@ -181,7 +181,7 @@ const answerFailure = (f: PortFailure): Record<string, unknown> => ({ error: f.f
 export function machineGuests(log: (line: string) => void, file: string, platform: NodeJS.Platform = process.platform): GuestLaunches {
   return createGuestLaunches({
     accounts: platform === 'win32'
-      ? createWindowsGuestAccounts({ ownerHome: process.env.USERPROFILE ?? homedir() })
+      ? createWindowsGuestAccounts({ ownerHome: accountHome() })
       : createGuestAccounts(),
     helperState: async () => (await guestHelperStatus()).state,
     folders: () => readPolicy(file).folders,

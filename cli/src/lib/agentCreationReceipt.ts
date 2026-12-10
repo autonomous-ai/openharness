@@ -1,11 +1,11 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { closeSync, constants, fstatSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { opendir } from 'node:fs/promises'
-import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { readPrivateStateFile, secureStateDirectory, syncStateDirectory } from './secureState.js'
 import { removeQuietly } from './removePath.js'
 import type { LaunchModel } from './launchModel.js'
+import { accountHome } from './accountHome.js'
 
 export type AgentCreationOutcome =
   | { state: 'created'; agentId: string; level?: 'native' | 'handoff'; resumed?: boolean
@@ -76,7 +76,7 @@ function storageFailure(directory: string, error: unknown): AgentCreationReceipt
   const { code, message } = error as { code?: string; message?: string }
   const permissions = code === 'EACCES' || code === 'EPERM' || /unsafe owner|writable/.test(message ?? '')
   if (!permissions) return new AgentCreationReceiptError('CREATION_STORAGE_FAILED')
-  const home = homedir(), shown = directory === home || directory.startsWith(`${home}/`) ? `~${directory.slice(home.length)}` : directory
+  const home = accountHome(), shown = directory === home || directory.startsWith(`${home}/`) ? `~${directory.slice(home.length)}` : directory
   return new AgentCreationReceiptError('CREATION_STORAGE_FAILED',
     `The creation folder ${shown} is not usable by this account (permissions). It must belong to this account with mode 700; the owner of this computer fixes that, Harness does not change it.`)
 }

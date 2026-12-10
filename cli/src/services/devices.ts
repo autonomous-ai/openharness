@@ -18,7 +18,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import { existsSync, realpathSync, statSync, writeFileSync, type BigIntStats } from 'node:fs'
-import { homedir, tmpdir } from 'node:os'
+import { tmpdir } from 'node:os'
 import { dirname, join, relative } from 'node:path'
 import { env } from '../config/env.js'
 import { cursorDataDir } from '../engines/cursor/contract.js'
@@ -114,6 +114,7 @@ import { createOrcaHomesCache, orcaBinary, orcaHomesDeps, readOrcaHomes, type Or
 import { orcaPluginRun, type OrcaPluginRun } from '../devices/orcaPlugin.js'
 import { createOrcaPluginSetup, orcaPluginParts } from '../cable/orcaPluginSetup.js'
 import { harnessPath } from '../config/harnessHome.js'
+import { accountHome } from '../lib/accountHome.js'
 import { cursorFolderCli, editorCli, vscodeExtensionDeps, type VscodeExtensionDeps } from '../devices/vscodeExtension.js'
 import { WindowForm } from '../cable/windowForm.js'
 import { createWindowRouter } from '../cable/windowRoute.js'
@@ -252,7 +253,7 @@ export interface DevicesDeps {
    *  (devices/codexPlugin.ts codexFound). */
   codexFound?: (home: string, shell: boolean) => Promise<ClaudeRun | null>
   /** For this service's tests: Claude Code's marketplace folder and what cli.js carries for it;
-   *  `harnessPath('claude-marketplace', homedir())` and this build's when unset (devices/claudePlugin.ts). */
+   *  `harnessPath('claude-marketplace', accountHome())` and this build's when unset (devices/claudePlugin.ts). */
   claudePlugin?: ClaudePluginSource
   /** For this service's tests: Orca's account homes (devices/orcaHomes.ts); read with this computer's `orca` when unset. */
   orcaHomes?: OrcaHomesCache
@@ -263,7 +264,7 @@ export interface DevicesDeps {
    *  default. */
   cursorExtension?: VscodeExtensionDeps
   /** For this service's tests: Orca's CLI, the plugin's files and its folder; this computer's `orca` and
-   *  `harnessPath('orca-plugin', homedir())` when unset (devices/orcaPlugin.ts). */
+   *  `harnessPath('orca-plugin', accountHome())` when unset (devices/orcaPlugin.ts). */
   orcaPlugin?: OrcaPluginRun & { folder: string }
   /** For this service's tests: how a tap brings an agent's window forward on Linux; this login's desktop when unset
    *  (cable/hosts/linuxRaise.ts systemLinuxRaise). */
@@ -630,7 +631,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
    *  /Applications or /usr/lib: those are the computer's whatever the home, so the end-to-end harness points it inside
    *  the daemon's root, as it does `HARNESS_CODEX_APP_BIN` (cable/hosts/codexQueue.ts). On Windows it is the one place,
    *  and with none the app's Store package is asked for. */
-  const chatGptApps = chatGptPlaces(apps.platform, process.env.HARNESS_APPLICATIONS_DIR, homedir())
+  const chatGptApps = chatGptPlaces(apps.platform, process.env.HARNESS_APPLICATIONS_DIR, accountHome())
   /** The ChatGPT app's Store package on Windows: one answer, which the install check and the queue's codex share. */
   const chatGptPackage = storePackageLook(APP_PACKAGE, deps.storePackageFolder ?? storePackageFolder, monotonic)
   /** Where Herdr Core's socket is, from the daemon's own environment: the client reads it, and the hc source watches for
@@ -669,7 +670,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   const claude = createClaudeAppAdapter({ ...apps, bin: openBin, inFront: () => cableHost.latestFront() === 'claude', windows })
   const claudePane = (localId: string): Pane => ({ adapter: claude.id, id: localId })
   // Run from the home folder, so no project's .codex/ is read; each send names the Codex home whose config it loads.
-  const codexQueue = createCodexQueue({ ...(deps.codex ?? codexQueueDeps(chatGptPackage)), cwd: homedir() })
+  const codexQueue = createCodexQueue({ ...(deps.codex ?? codexQueueDeps(chatGptPackage)), cwd: accountHome() })
   // The stream a watch holds open on the devices' listener: a rest or a tap on an agent in Terminal, iTerm2 or Ghostty
   // asks it to select that agent's tab (docs/specs/2026-11-15-dial-terminal-follow.md). Only macOS's apps select a tab
   // by its tty: elsewhere no agent's is read, and none has a tab. The dial's words go on it too, for Harness Device to
@@ -947,7 +948,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     },
     // Once a process start. os.homedir() honours HOME, so a daemon under test with a home in a temporary folder has no
     // root that holds it.
-    temporary: temporaryRoots({ platform: apps.platform, tmpdir: tmpdir(), home: homedir(), realpath: realpathSync }),
+    temporary: temporaryRoots({ platform: apps.platform, tmpdir: tmpdir(), home: accountHome(), realpath: realpathSync }),
     removed: () => readRemoved(core.dataDir),
     // Cloud harnesses are in this view too, and match nothing: their engines are their own (fo, devin-cloud,
     // cursor-cloud).
@@ -964,7 +965,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     codexTurns: (): Promise<number[]> => codexTurnAges(observed, wallClock()),
     codexPluginState: (state) => count((usage) => usage.codexPluginState(state)),
     codexVersion: (version) => count((usage) => usage.codexVersion(version)),
-    claudePlugin: deps.claudePlugin ?? { folder: harnessPath('claude-marketplace', homedir()), files: carriedClaudePlugin },
+    claudePlugin: deps.claudePlugin ?? { folder: harnessPath('claude-marketplace', accountHome()), files: carriedClaudePlugin },
     version: VERSION,
   }) : null
   /** The dial setup's start pass, after a read of Orca's homes: the first, and each that changes them. A read that lands
@@ -1004,7 +1005,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   // end-to-end tests' Orca (devices/orcaHomes.ts).
   const orcaCount = createEngineTally('[device] orca plugin', ['orca'], SETUP_COUNTS, log)
   const orcaSetup = skill ? createOrcaPluginSetup({
-    ...orcaPluginParts({ ...(deps.orcaPlugin ?? { ...orcaPluginRun(), folder: harnessPath('orca-plugin', homedir()) }), dataDir: core.dataDir, err: () => {} }),
+    ...orcaPluginParts({ ...(deps.orcaPlugin ?? { ...orcaPluginRun(), folder: harnessPath('orca-plugin', accountHome()) }), dataDir: core.dataDir, err: () => {} }),
     removed: () => readRemoved(core.dataDir),
     connected: () => readOrcaConnected(core.dataDir),
     recorded: () => skill.orca(),
@@ -1016,7 +1017,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   /** What the lookups of an agent nested in the person's herdr, tmux or Zellij read: the table, the apps and their bundle
    *  ids. */
   const outerDeps = { run: apps.run, processes: readProcessNames, log, now: monotonic, platform: apps.platform,
-    roots: appRoots(homedir()), bundleId: readBundleId }
+    roots: appRoots(accountHome()), bundleId: readBundleId }
   /** What herdr's client lookup reads on Windows, which has no `ps` and no ttys: the PTY host's table the maker is read
    *  from, cut to four columns, and the server herdr's marker names, checked against that same table. */
   const herdrWindows: HerdrWindowsDeps | undefined = apps.platform === 'win32' ? {
@@ -1164,7 +1165,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   }) : null
   /** cmux's stores' folder, ~/.cmuxterm in the daemon's own home: the one cmux reads for the client's runs, which carry
    *  that home and no CMUX_* variable. */
-  const cmuxStoresAt = cmuxStoreDir(homedir())
+  const cmuxStoresAt = cmuxStoreDir(accountHome())
   /** cmux's agents, hook or no hook, listed from cmux's own stores when one changes
    *  (docs/plans/2026-11-17-dial-cmux-design.md). It runs only while a dial is attached, behind the observed agents'
    *  switch, on macOS alone, where cmux runs, and only with cmux installed (dialAttached). */
@@ -1172,7 +1173,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     client: cmuxClient,
     // watchSocket holds the folder of the path it is given: a name in ~/.cmuxterm, none of cmux's, makes it hold that
     // folder, else its parent until it appears.
-    watch: (changed) => watchSocket({ socketPath: join(cmuxStoresAt, 'stores'), home: homedir() }, changed),
+    watch: (changed) => watchSocket({ socketPath: join(cmuxStoresAt, 'stores'), home: accountHome() }, changed),
     events: () => part.call('cmux', () => cmuxRead(false)),
     folder: () => existsSync(cmuxStoresAt),
     stores: () => cmuxStores(cmuxStoresAt),
@@ -1205,7 +1206,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   // The folder of service.json, else the state folder above it, and none higher: on macOS a watch on ~/.local or the home
   // folder would wake the devices on every write below it. So no state folder that is the home folder or a disk's root,
   // as XDG_STATE_HOME can make it.
-  const opencodeFolders = opencodeState === homedir() || opencodeState === dirname(opencodeState) ? [opencodeFolder] : [opencodeFolder, opencodeState]
+  const opencodeFolders = opencodeState === accountHome() || opencodeState === dirname(opencodeState) ? [opencodeFolder] : [opencodeFolder, opencodeState]
   const opencode = observed ? new OpencodeSource({
     client: opencodeClient,
     // Set at each attach, so a folder made since is held.
@@ -1219,7 +1220,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     count: voiced,
   }) : null
   /** The Claude app's stores, in the person's home: the app's own folders, not a Harness path. */
-  const claudeAppRoots = claudeStoreRoots(apps.platform, process.env, homedir())
+  const claudeAppRoots = claudeStoreRoots(apps.platform, process.env, accountHome())
   /** One for the whole devices process and both apps, every dial's words for a resting Claude app session or ChatGPT app
    *  thread, one at a time, behind the observed agents' switch (docs/plans/2026-11-21-dial-claude-app-wake-send-design.md,
    *  docs/plans/2026-11-23-dial-chatgpt-voice-resting-design.md). */
@@ -1278,7 +1279,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     log,
   }) : null
   /** The ChatGPT app's own Codex home, in the person's home: the app's, not the `CODEX_HOME` Harness runs Codex under. */
-  const codexAppHome = join(homedir(), '.codex')
+  const codexAppHome = join(accountHome(), '.codex')
   /** Whether Harness's `CODEX_HOME` is that folder. `codex queue` runs under `CODEX_HOME` (cable/hosts/codexQueue.ts):
    *  under another home every queue to an app thread answers thread not found, so its row offers no voice it cannot
    *  give. The path's text, as a live thread's rollout is checked (observed.ts queueable): `relative` resolves both, so

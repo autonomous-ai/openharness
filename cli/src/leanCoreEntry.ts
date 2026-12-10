@@ -19,6 +19,7 @@
  */
 import './lib/connectWait.js'
 import { LEAN_CORE_SCRIPT_ENV } from './harnessd/protocol.js'
+import { refusedPath } from './config/localPath.js'
 
 const [, , command] = process.argv
 const cli = process.env[LEAN_CORE_SCRIPT_ENV]
@@ -27,6 +28,9 @@ if (command !== '__run') {
   process.exit(2)
 } else if (!cli) {
   console.error('[harnessd] the lean bundle runs a core only for the cli.js its master read it from, which hands over its path')
+  process.exit(2)
+} else if (refusedPath(cli)) {
+  console.error('[harnessd] HARNESSD_CORE_SCRIPT must be a full path on this computer.')
   process.exit(2)
 } else {
   delete process.env[LEAN_CORE_SCRIPT_ENV]

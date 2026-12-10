@@ -8,7 +8,6 @@
 import { execFile } from 'node:child_process'
 import { accessSync, constants, readlinkSync, realpathSync, statSync, type BigIntStats } from 'node:fs'
 import { access, lstat, opendir, readlink, realpath, stat } from 'node:fs/promises'
-import { homedir } from 'node:os'
 import { basename, delimiter, dirname, isAbsolute, join, normalize, resolve, sep } from 'node:path'
 import { env } from '../config/env.js'
 import { mtimeMsUp, outsideRacyWindow } from '../engines/kit/identityScan.js'
@@ -18,6 +17,8 @@ import { currentUserShell } from './userShell.js'
 import { resolveBinaryOnPath, windowsLaunchCandidates, windowsLaunchCommand } from './binaryOnPath.js'
 import { hermesBootFile, hermesRoot } from './windows/hermesLaunch.js'
 import { errorKind } from './log.js'
+import { pathEntries as localEntries } from '../config/localPath.js'
+import { accountHome } from './accountHome.js'
 
 // Keep this historical import surface for callers, but never duplicate the
 // catalog here. `engines/types.ts` is the one iterable source of truth.
@@ -136,7 +137,7 @@ function warmInteractivePath(): Promise<string[]> {
       }, (error, stdout) => {
         if (error) { finish([], 'ENGINE_PATH_FAILED'); return }
         const value = stdout.split('\n').reverse().find(line => line.startsWith(marker))?.slice(marker.length)
-        finish(value?.split(delimiter).filter(Boolean) ?? [], value === undefined ? 'ENGINE_PATH_INVALID' : undefined)
+        finish(localEntries(value), value === undefined ? 'ENGINE_PATH_INVALID' : undefined)
       })
       child.stdin?.end()
     } catch { finish([], 'ENGINE_PATH_FAILED') }
@@ -154,7 +155,7 @@ function interactivePathEntries(): string[] {
 
 /** Only what a spawned child inherits. A hit here is safe to return as a bare name. */
 function processPathEntries(): string[] {
-  return (process.env.PATH ?? '').split(delimiter).filter(Boolean)
+  return localEntries(process.env.PATH)
 }
 
 function pathEntries(): string[] {
@@ -219,7 +220,7 @@ function vendorFallbackCommands(engine: AgentEngine): string[] {
   const recipe = engineInstallRecipe(engine)
   const paths = recipe ? engineInstallPaths(recipe) : []
   switch (engine) {
-    case 'cursor': return [...paths, join(homedir(), '.local', 'bin', 'agent')]
+    case 'cursor': return [...paths, join(accountHome(), '.local', 'bin', 'agent')]
     case 'grok': return [join(env.GROK_HOME, 'bin', 'grok'), ...paths]
     default: return paths
   }
@@ -435,7 +436,7 @@ let ownershipFlight: Promise<AgentCommandOwnershipSnapshot> | null = null
 let ownershipFlightKey = ''
 // No process.cwd(): it throws once the start folder is deleted (the firmware flash's worktree), failing every pass.
 // A relative PATH entry still resolves against the working folder at read time.
-const ownershipKey = () => JSON.stringify([process.env.PATH, currentUserShell(), homedir(), env.GROK_HOME,
+const ownershipKey = () => JSON.stringify([process.env.PATH, currentUserShell(), accountHome(), env.GROK_HOME,
   process.platform, ...PROCESS_ENGINES.map(enginePathOverride)])
 
 const ownershipUnavailable = (error: unknown): Promise<never> => {
@@ -653,7 +654,7 @@ export function enginePathOverride(engine: AgentEngine): string | undefined {
  * app's alias cannot).
  */
 export function engineNearby(engine: ProcessEngine, options: { platform?: NodeJS.Platform; environment?: NodeJS.ProcessEnv; home?: string } = {}): string | null {
-  const { platform = process.platform, environment = process.env, home = homedir() } = options
+  const { platform = process.platform, environment = process.env, home = accountHome() } = options
   const recipe = ENGINE_INSTALL[engine]
   const names = platform === 'win32' ? recipe.executable.names.filter((name) => name !== 'cmd') : recipe.executable.names
   const commands = [enginePathOverride(engine), ...names, ...engineInstallPaths(recipe, home, platform, environment.LOCALAPPDATA)]

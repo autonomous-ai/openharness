@@ -1,8 +1,8 @@
 import { readdir, realpath, stat } from 'node:fs/promises'
-import { homedir } from 'os'
 import { isAbsolute, resolve } from 'path'
 import { checkFolder, checkFolderAgain } from './folderCheck.js'
 import { withinRoots } from './pathContainment.js'
+import { accountHome } from './accountHome.js'
 
 export interface DirEntry { name: string; isDir: true }
 export interface ListDirResult { path: string; entries: DirEntry[]; truncated: boolean }
@@ -15,7 +15,7 @@ const reads = new Map<string, Promise<ListDirResult | ListDirError>>()
 /** Share pending reads across searches: reopening a picker must not repeatedly
  * submit the same stuck provider read to Node's filesystem thread pool. */
 export function listDir(path: string): Promise<ListDirResult | ListDirError> {
-  const target = path || homedir()
+  const target = path || accountHome()
   if (!isAbsolute(target)) return Promise.resolve({ error: 'INVALID_PATH' })
   const key = resolve(target)
   let pending = reads.get(key)
@@ -38,7 +38,7 @@ export function listDir(path: string): Promise<ListDirResult | ListDirError> {
  *  Measured on the REAL path: a link inside the home folder is named inside it while pointing
  *  anywhere, so the caller resolves before asking (lib/pathContainment.ts). */
 function isAllowed(real: string): Promise<boolean> {
-  return withinRoots(real, [homedir()], checkFolder)
+  return withinRoots(real, [accountHome()], checkFolder)
 }
 
 /** The apps drop a project folder on NOT_FOUND (2026-12-02), so it must mean the folder is gone:
@@ -53,7 +53,7 @@ function readError(e: unknown): ListDirError {
 /** One-level directory listing (folders only). Filesystem providers and macOS
  * privacy checks may stall a read, so none may run on the daemon's event loop. */
 async function readDir(path: string): Promise<ListDirResult | ListDirError> {
-  const target = path || homedir()
+  const target = path || accountHome()
   if (!isAbsolute(target)) return { error: 'INVALID_PATH' }
   // Two spellings of one folder: the browser keeps showing the path the person picked, while the
   // fence — and every read below it — uses the folder that path actually opens.

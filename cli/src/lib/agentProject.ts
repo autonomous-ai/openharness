@@ -1,7 +1,6 @@
 import { validProjectPath } from './projectPath.js'
 import { execFile } from 'node:child_process'
 import { readFile, realpath, stat } from 'node:fs/promises'
-import { homedir } from 'node:os'
 import platformPath, { basename, dirname, join, resolve, type PlatformPath } from 'node:path'
 import { promisify } from 'node:util'
 import { checkFolder, type FolderAnswer } from './folderCheck.js'
@@ -9,6 +8,7 @@ import { isGitHubHost, safeSshAlias } from './githubRepository.js'
 import { insideGitCheckout } from './gitProject.js'
 import { gitPath } from './gitOnPath.js'
 import { resolveHost } from './sshHosts.js'
+import { accountHome } from './accountHome.js'
 
 const exec = promisify(execFile)
 export type AgentProject = {
@@ -247,8 +247,8 @@ async function metadataStamp(cwd: string, project: AgentProject, check: (path: s
         paths.add(join(commonDir, 'config'))
       }
     }
-    paths.add(process.env.GIT_CONFIG_GLOBAL || join(homedir(), '.gitconfig'))
-    paths.add(join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'git', 'config'))
+    paths.add(process.env.GIT_CONFIG_GLOBAL || join(accountHome(), '.gitconfig'))
+    paths.add(join(process.env.XDG_CONFIG_HOME || join(accountHome(), '.config'), 'git', 'config'))
     paths.add(process.env.GIT_CONFIG_SYSTEM || '/etc/gitconfig')
     const stamps = await Promise.all([...paths].map(async path => {
       const info = await stat(path).catch(error => {

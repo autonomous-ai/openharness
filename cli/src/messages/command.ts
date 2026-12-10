@@ -23,6 +23,7 @@ import { cleanFileName } from './fileName.js'
 import { CHUNK_BYTES, chunkCount, fileSizeText, LIMITS, MessageError } from './model.js'
 import { messagesRpc, openMessagesLine, type MessagesLine, type Rpc, type RpcTarget } from './rpc.js'
 import { PTY_HOST_PANE } from '../lib/ptyHost/instance.js'
+import { refusedFlag } from '../config/localPath.js'
 
 export const SEND_USAGE = `harness send — message your teammates in this tab
 
@@ -264,6 +265,8 @@ export function parseSendArgs(argv: readonly string[], read: (path: string) => s
     else if (value.startsWith('-') && !words.length) throw new MessageError('USAGE', SEND_USAGE)
     else words.push(value)
   }
+  const offComputer = refusedFlag('--file', file) ?? refusedFlag('--text-file', textFile)
+  if (offComputer) throw new MessageError('USAGE', offComputer)
   const [to, ...rest] = words
   const names = to ? to.split(',').map((n) => n.trim()).filter(Boolean) : []
   const text = textFile !== null ? read(textFile) : rest.join(' ')

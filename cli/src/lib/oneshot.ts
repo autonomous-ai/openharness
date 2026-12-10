@@ -6,7 +6,7 @@ import { chmod, copyFile, mkdtemp, readFile, readdir, rm, stat, unlink } from 'f
 import type { Socket } from 'net'
 import { dirname, join } from 'path'
 import { randomUUID } from 'crypto'
-import { homedir, tmpdir, userInfo } from 'os'
+import { tmpdir, userInfo } from 'os'
 import { env } from '../config/env.js'
 import { findCursorTranscript } from '../engines/cursor/discovery.js'
 import { cursorConfigDir, cursorDataDir } from '../engines/cursor/home.js'
@@ -27,6 +27,7 @@ import { scrubTerminalContext } from './terminalEnvironment.js'
 import { spawnTied } from './tied.js'
 import { ownProcessGroup } from './windows/noWindow.js'
 import { type Program, windowsProgram } from './windows/program.js'
+import { accountHome } from './accountHome.js'
 
 /**
  * What a one-shot worker of [engine] starts. On Windows `spawn` with no shell finds neither an npm `.cmd` nor a
@@ -75,7 +76,7 @@ function buildEnv(): NodeJS.ProcessEnv {
   return {
     ...windowsSystemEnv(),
     PATH: process.env.PATH || '',
-    HOME: process.env.HOME || homedir(),
+    HOME: process.env.HOME || accountHome(),
     USER: process.env.USER || userInfo().username,
     LOGNAME: process.env.LOGNAME || process.env.USER || userInfo().username,
     TMPDIR: tmpdir(),

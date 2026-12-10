@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process'
+import { programPath } from './binaryOnPath.js'
 
 /** A process holding memory on an NVIDIA card: its pid, its executable and the bytes it holds. */
 export interface GpuProcess { pid: number; name: string; bytes: number }
@@ -18,6 +19,8 @@ export function parseComputeApps(csv: string): GpuProcess[] {
 
 /** The processes computing on this machine's NVIDIA cards: none where there is no `nvidia-smi`, or it fails. */
 export function nvidiaComputeApps(): Promise<GpuProcess[]> {
-  return new Promise(resolve => execFile('nvidia-smi', ['--query-compute-apps=pid,process_name,used_memory', '--format=csv,noheader,nounits'],
+  const smi = programPath('nvidia-smi')
+  if (!smi) return Promise.resolve([])
+  return new Promise(resolve => execFile(smi, ['--query-compute-apps=pid,process_name,used_memory', '--format=csv,noheader,nounits'],
     { timeout: 5_000 }, (error, stdout) => resolve(error ? [] : parseComputeApps(String(stdout)))))
 }

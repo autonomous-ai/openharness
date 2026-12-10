@@ -5,7 +5,6 @@
  * one that cannot be read or written is reported and the rest still go.
  */
 import { readFileSync, rmdirSync } from 'node:fs'
-import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join } from 'node:path'
 import { env } from '../config/env.js'
 import { durableEngineHomes } from '../lib/engineHomes.js'
@@ -35,6 +34,7 @@ import { HERMES_HOOK_SETTINGS } from './hermes/contract.js'
 import { KILO_PLUGIN } from './kilo/contract.js'
 import { OPENCODE_LEGACY_PLUGIN, OPENCODE_TUI_PLUGIN } from './opencode/contract.js'
 import { PI_EXTENSION } from './pi/contract.js'
+import { accountHome } from '../lib/accountHome.js'
 
 export interface HookTargets {
   claude: { homes: string[]; allowRules: string[] }
@@ -92,7 +92,7 @@ export function defaultHookTargets(dataDir: string = env.ADAPTER_DATA_DIR, adopt
  */
 function commandCodeProfile(platform: NodeJS.Platform): NativeHookSettings[] {
   if (platform !== 'win32') return []
-  const file = join(homedir(), ...WINDOWS_ENGINE_HOMES.commandcode.folder, basename(COMMANDCODE_HOOK_SETTINGS.file))
+  const file = join(accountHome(), ...WINDOWS_ENGINE_HOMES.commandcode.folder, basename(COMMANDCODE_HOOK_SETTINGS.file))
   return file === COMMANDCODE_HOOK_SETTINGS.file ? [] : [{ ...COMMANDCODE_HOOK_SETTINGS, file }]
 }
 

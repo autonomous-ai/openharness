@@ -209,9 +209,12 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
                 match arg {
                     "--no-reexec" => reexec = false,
                     "--home" => {
-                        home = Some(PathBuf::from(
-                            args.next().ok_or("--home needs a directory")?,
-                        ))
+                        let dir = args.next().ok_or("--home needs a directory")?;
+                        // Never a folder off this computer (#5070): the host keeps its runtime files there.
+                        if crate::local_path::refused_on(dir, cfg!(windows)) {
+                            return Err(crate::local_path::refusal("--home"));
+                        }
+                        home = Some(PathBuf::from(dir))
                     }
                     "--history-limit" => {
                         history_limit = args
@@ -668,6 +671,15 @@ mod tests {
             ]))
             .is_err()
         );
+        // A home off this computer is refused on Windows, by the flag's name (#5070).
+        for home in [r"\\127.0.0.1\x", "//127.0.0.1/x", "C:x"] {
+            let parsed = parse(&args(&["serve", "--home", home]));
+            if cfg!(windows) {
+                assert_eq!(parsed, Err("--home must be a full path on this computer.".into()));
+            } else {
+                assert!(parsed.is_ok());
+            }
+        }
         assert_eq!(
             parse(&args(&["serve", "--home", "/h"])),
             Ok(Command::Serve {

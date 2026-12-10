@@ -10,6 +10,7 @@ import { NATIVE_EVIDENCE_MS } from './nativeEvidence.js'
 import { removeQuietly } from '../../lib/removePath.js'
 import { directorySyncSupported, realWindowsStateRoots, requireWindowsStateDirectory, requireWindowsStateFile } from '../../lib/secureState.js'
 import { hostPlatform, journalFlushFlags } from './windowsFiles.js'
+import { refusedPath } from '../../config/localPath.js'
 
 const MAX_RECORDS = MAX_CATALOG_HOMES * 2 + 2
 const MAX_BYTES = 64 * 1024
@@ -55,9 +56,10 @@ const inspect = (path: string, info: BigIntStats, directory = false, roots?: rea
 export function homeIsAbsolute(home: string, platform: NodeJS.Platform = hostPlatform()): boolean {
   return platform === 'win32' ? /^[A-Za-z]:\\/.test(home) : home.startsWith('/')
 }
-/** A Windows home that is a network share (`\\server\share`) or a device path (`\\?\`, `\\.\`): `homeIsAbsolute` refuses it. */
+/** A Windows home off this computer (`\\server\share`), a device path (`\\?\`, `\\.\`, `\??\`) or a drive's current
+ *  folder (`C:x`), by Harness's one rule (config/localPath.ts): `homeIsAbsolute` refuses it. */
 export function homeIsNetworkOrDevice(home: string, platform: NodeJS.Platform = hostPlatform()): boolean {
-  return platform === 'win32' && /^[\\/]{2}/.test(home)
+  return refusedPath(home, platform)
 }
 const FOLDER_OF: Record<string, string> = { CODEX_HOME: '.codex', CLAUDE_CONFIG_DIR: '.claude' }
 const HOME_NAMES = new Set(['HOME'])

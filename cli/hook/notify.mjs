@@ -40,7 +40,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep, win32 } from 'node:path'
-import { homedir, uptime } from 'node:os'
+import { homedir, uptime, userInfo } from 'node:os'
 import { fileURLToPath } from 'node:url'
 
 const BOOT_TOLERANCE_SEC = 120
@@ -93,6 +93,37 @@ function argPort() {
   const i = process.argv.indexOf('--port')
   if (i !== -1 && process.argv[i + 1]) return parseInt(process.argv[i + 1], 10)
   return parseInt(process.env.AGENT_ADAPTER_PORT || '18473', 10)
+}
+
+/** The account's home: on Windows the profile Windows keeps for it (userInfo, the process's token), not USERPROFILE,
+ *  which whatever starts the hook may set (src/lib/accountHome.ts accountHome). Windows is told by the path module,
+ *  as homePath does: a test that names its platform win32 elsewhere keeps its own home. */
+function accountHome() {
+  return sep === '\\' ? userInfo().homedir : homedir()
+}
+
+/**
+ * On Windows, a path that names another computer or a device (two separators first: `\\host\share`, `\\?\…`,
+ * `\\.\…`, or `\??\`), or a drive with no separator after it (`C:data`, found from a current folder per drive):
+ * src/config/localPath.ts refusedPath, which every Harness process applies (#5070). The hook is a file of its own, so
+ * it carries a copy; localPath.hook.spec.ts runs it on the same vectors.
+ */
+function refusedPath(value, platform = process.platform) {
+  if (platform !== 'win32' || typeof value !== 'string') return false
+  const path = value.replace(/^[\s\u0085]+/, '')
+  return /^[\\/][\\/]/.test(path) || /^[\\/]\?\?[\\/]/.test(path) || /^[^\\/]:(?![\\/])/.test(path)
+}
+
+/** The flags and settings the hook reads as folders or programs. One off this computer and the hook does nothing, as
+ *  for a payload it cannot read: it never opens it. A program named bare is looked up on PATH, below. */
+const PATH_FLAGS = ['--data-dir', '--claude-projects-dir', '--codex-home', '--grok-home', '--cursor-home', '--hermes-home',
+  '--commandcode-home', '--devin-home', '--copilot-home', '--agy-home']
+const PATH_SETTINGS = ['ADAPTER_DATA_DIR', 'ADAPTER_RUNTIME_DIR', 'HARNESS_HOOK_ROUTES_DIR', 'HARNESS_PTY_BIN', 'CLAUDE_PROJECTS_DIR',
+  'CODEX_HOME', 'GROK_HOME', 'CURSOR_DATA_DIR', 'CURSOR_HOME', 'HERMES_HOME', 'COMMANDCODE_HOME', 'DEVIN_HOME', 'COPILOT_HOME',
+  'AGY_HOME', 'CLAUDE_PATH', 'CODEX_PATH', 'CURSOR_PATH', 'HERMES_PATH', 'COMMANDCODE_PATH', 'DEVIN_PATH', 'MUSE_PATH',
+  'GROK_PATH', 'AGY_PATH', 'COPILOT_PATH', 'XDG_DATA_HOME', 'XDG_STATE_HOME', 'XDG_RUNTIME_DIR']
+function offComputer() {
+  return PATH_FLAGS.some((flag) => refusedPath(argValue(flag, ''))) || PATH_SETTINGS.some((name) => refusedPath(process.env[name]?.trim()))
 }
 
 function argValue(name, fallback) {
@@ -149,9 +180,9 @@ function agyStopStatus(input) {
  * XDG ones (a variable counts only as an absolute path); ~/.harness elsewhere.
  */
 function harnessRoots() {
-  const legacy = join(homedir(), '.harness')
+  const legacy = join(accountHome(), '.harness')
   if (process.platform !== 'linux') return { data: legacy, state: legacy }
-  const base = (name, ...fallback) => isAbsolute(process.env[name] || '') ? process.env[name] : join(homedir(), ...fallback)
+  const base = (name, ...fallback) => isAbsolute(process.env[name] || '') ? process.env[name] : join(accountHome(), ...fallback)
   const xdg = { data: join(base('XDG_DATA_HOME', '.local', 'share'), 'harness'), state: join(base('XDG_STATE_HOME', '.local', 'state'), 'harness') }
   return isRegularFile(join(xdg.data, '.harness-root')) || !existsSync(legacy) ? xdg : { data: legacy, state: legacy }
 }
@@ -163,7 +194,7 @@ function harnessRoots() {
  */
 function homePath(value) {
   if (!value) return value
-  return isAbsolute(value) && !(sep === '\\' && /^[\\/](?![\\/])/.test(value)) ? value : resolve(homedir(), value)
+  return isAbsolute(value) && !(sep === '\\' && /^[\\/](?![\\/])/.test(value)) ? value : resolve(accountHome(), value)
 }
 
 /** A regular file, through a link as the installers' `test -f` looks; a folder, or nothing, is none. */
@@ -174,15 +205,15 @@ function isRegularFile(path) {
 function paths() {
   // Every installed command names its data folder: the rule is looked up only for one that does not.
   const dataDir = routed?.dataDir ?? (argValue('--data-dir', '') || homePath(process.env.ADAPTER_DATA_DIR) || join(harnessRoots().data, 'cli', 'data'))
-  const claudeProjectsDir = argValue('--claude-projects-dir', process.env.CLAUDE_PROJECTS_DIR || join(homedir(), '.claude', 'projects'))
-  const codexHome = argValue('--codex-home', process.env.CODEX_HOME || join(homedir(), '.codex'))
-  const grokHome = argValue('--grok-home', process.env.GROK_HOME || join(homedir(), '.grok'))
-  const cursorHome = process.env.CURSOR_DATA_DIR?.trim() || argValue('--cursor-home', process.env.CURSOR_HOME || join(homedir(), '.cursor'))
-  const hermesHome = argValue('--hermes-home', process.env.HERMES_HOME || join(homedir(), '.hermes'))
-  const commandcodeHome = argValue('--commandcode-home', process.env.COMMANDCODE_HOME || join(homedir(), '.commandcode'))
-  const devinHome = argValue('--devin-home', process.env.DEVIN_HOME || join(homedir(), '.local', 'share', 'devin', 'cli'))
-  const copilotHome = argValue('--copilot-home', process.env.COPILOT_HOME || join(homedir(), '.copilot'))
-  const agyHome = argValue('--agy-home', process.env.AGY_HOME || join(homedir(), '.gemini', 'antigravity-cli'))
+  const claudeProjectsDir = argValue('--claude-projects-dir', process.env.CLAUDE_PROJECTS_DIR || join(accountHome(), '.claude', 'projects'))
+  const codexHome = argValue('--codex-home', process.env.CODEX_HOME || join(accountHome(), '.codex'))
+  const grokHome = argValue('--grok-home', process.env.GROK_HOME || join(accountHome(), '.grok'))
+  const cursorHome = process.env.CURSOR_DATA_DIR?.trim() || argValue('--cursor-home', process.env.CURSOR_HOME || join(accountHome(), '.cursor'))
+  const hermesHome = argValue('--hermes-home', process.env.HERMES_HOME || join(accountHome(), '.hermes'))
+  const commandcodeHome = argValue('--commandcode-home', process.env.COMMANDCODE_HOME || join(accountHome(), '.commandcode'))
+  const devinHome = argValue('--devin-home', process.env.DEVIN_HOME || join(accountHome(), '.local', 'share', 'devin', 'cli'))
+  const copilotHome = argValue('--copilot-home', process.env.COPILOT_HOME || join(accountHome(), '.copilot'))
+  const agyHome = argValue('--agy-home', process.env.AGY_HOME || join(accountHome(), '.gemini', 'antigravity-cli'))
   return {
     dataDir,
     registryFile: join(dataDir, 'registry.json'),
@@ -632,7 +663,7 @@ const WHOLE_HINTS = ['REX_SESSION', 'ZELLIJ_PANE_ID', 'ZELLIJ_SESSION_NAME', 'KI
 function onOwnRexServer() {
   if (process.platform !== 'darwin') return false
   const server = process.env.REX_SERVER
-  return !server || server === `unix://${encodeURI(join(homedir(), 'Library', 'Application Support', 'rex', 'server.sock'))}`
+  return !server || server === `unix://${encodeURI(join(accountHome(), 'Library', 'Application Support', 'rex', 'server.sock'))}`
 }
 /** The core's observed route takes no more (core/observedHook.ts MAX_HINTS, which hookNotify.spec.ts keeps this equal to). */
 const MAX_HINTS = 10
@@ -733,7 +764,7 @@ function ownGateway() {
 function ownCodexHome() {
   const home = process.env.CODEX_HOME
   const absolute = home && (process.platform === 'win32' ? /^[A-Za-z]:\\/.test(home) : home.startsWith('/'))
-  return absolute && home.length <= 1_024 && !CONTROL.test(home) && home !== join(homedir(), '.codex')
+  return absolute && home.length <= 1_024 && !CONTROL.test(home) && home !== join(accountHome(), '.codex')
     ? home : undefined
 }
 
@@ -1150,7 +1181,7 @@ function readHookCredential(name = 'hook-credential') {
  * refused.
  */
 function readWindowsStateFile(dataDir, file, maxBytes) {
-  const roots = [homedir(), dataDir].flatMap((root) => { try { return [realpathSync.native(root)] } catch { return [] } })
+  const roots = [accountHome(), dataDir].flatMap((root) => { try { return [realpathSync.native(root)] } catch { return [] } })
   const inside = (target) => roots.some((root) => {
     const rel = win32.relative(root, target)
     return rel === '' || (rel !== '..' && !rel.startsWith('..\\') && !win32.isAbsolute(rel))
@@ -1377,7 +1408,7 @@ async function routeToPaneOwner(pane) {
     const record = JSON.parse(readPrivateStateFile(join(dir, `${tag}.json`), 4096))
     const dataDir = record?.dataDir
     const port = record?.port
-    if (typeof dataDir !== 'string' || !isAbsolute(dataDir) || !Number.isInteger(port) || port < 1 || port > 65535) return null
+    if (typeof dataDir !== 'string' || !isAbsolute(dataDir) || refusedPath(dataDir) || !Number.isInteger(port) || port < 1 || port > 65535) return null
     // The record must be the tag's own, and its folder still there: a folder since removed would be
     // created again by the offline write, for a daemon that will never read it.
     if (daemonPaneOwner(dataDir) !== tag || !statSync(dataDir).isDirectory()) return null
@@ -1488,7 +1519,10 @@ function commandIdentity(command) {
     try { accessSync(command, constants.X_OK) } catch { return null }
     return executableIdentity(command)
   }
-  for (const dir of String(process.env.PATH || '').split(delimiter).filter(Boolean)) {
+  // On Windows a drive's full path only, as src/config/localPath.ts pathEntries: a share's is another computer, and
+  // any other entry is found from the folder the hook runs in.
+  const entries = String(process.env.PATH || '').split(delimiter).filter(Boolean)
+  for (const dir of process.platform === 'win32' ? entries.filter((entry) => /^[A-Za-z]:[\\/]/.test(entry)) : entries) {
     const path = join(dir, command)
     try { accessSync(path, constants.X_OK) } catch { continue }
     const identity = executableIdentity(path)
@@ -1588,7 +1622,7 @@ function ptyHostBinary() {
   const override = process.env.HARNESS_PTY_BIN?.trim()
   if (override) return override
   const binary = 'harness-pty.exe'
-  const root = join(homePath(process.env.ADAPTER_RUNTIME_DIR) || join(homedir(), '.harness', 'runtime'), 'pty')
+  const root = join(homePath(process.env.ADAPTER_RUNTIME_DIR) || join(accountHome(), '.harness', 'runtime'), 'pty')
   let version = ''
   try { version = readFileSync(join(root, 'current-pty'), 'utf8').trim() } catch { /* none installed */ }
   if (/^\d+(\.\d+)*$/.test(version)) {
@@ -2643,6 +2677,7 @@ async function fallbackSessionEnd(sessionId, reason, engine, tmuxPane) {
 }
 
 async function main() {
+  if (offComputer()) return
   let port = argPort()
   const engine = argEngine()
   const raw = await readStdin()

@@ -1,8 +1,10 @@
 import { execFile } from 'node:child_process'
 import { readFile, statfs } from 'node:fs/promises'
-import { cpus, freemem, homedir, totalmem } from 'node:os'
+import { cpus, freemem, totalmem } from 'node:os'
 import { parse } from 'node:path'
 import { promisify } from 'node:util'
+import { accountHome } from './accountHome.js'
+import { programPath } from './binaryOnPath.js'
 
 const exec = promisify(execFile)
 const KiB = 1024
@@ -152,9 +154,10 @@ export async function readMachineGpus(): Promise<GpuResource[]> {
       return parseDarwinGpus(await command('/usr/sbin/ioreg', ['-r', '-c', 'IOAccelerator', '-d', '1', '-l']))
     }
     if (process.platform === 'linux' || process.platform === 'win32') {
-      return parseNvidiaGpus(await command('nvidia-smi', [
+      const smi = programPath('nvidia-smi')
+      return smi ? parseNvidiaGpus(await command(smi, [
         '--query-gpu=uuid,name,utilization.gpu,memory.used,memory.total', '--format=csv,noheader,nounits',
-      ]))
+      ])) : []
     }
   } catch { /* GPU telemetry is optional; lack of it must never fail CPU/RAM. */ }
   return []
@@ -162,7 +165,7 @@ export async function readMachineGpus(): Promise<GpuResource[]> {
 
 export async function readMachineDisk(): Promise<{ diskFreeBytes: number | null; diskTotalBytes: number | null }> {
   try {
-    const disk = await statfs(parse(homedir()).root)
+    const disk = await statfs(parse(accountHome()).root)
     const free = disk.bavail * disk.bsize, total = disk.blocks * disk.bsize
     if (Number.isSafeInteger(free) && Number.isSafeInteger(total) && total > 0 && free >= 0 && free <= total) {
       return { diskFreeBytes: free, diskTotalBytes: total }

@@ -14,7 +14,7 @@
  */
 import { spawnSync } from 'node:child_process'
 import { mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { homedir, uptime, userInfo } from 'node:os'
+import { uptime, userInfo } from 'node:os'
 import { dirname, isAbsolute, join, win32 } from 'node:path'
 
 export type PlatformName = 'launchd' | 'systemd' | 'taskscheduler'
@@ -430,7 +430,8 @@ function windowsProgram(command: string): string {
  * commands are Windows' own (schtasks, whoami), run from System32: Node looks for a bare name in the current folder
  * before PATH.
  */
-export function defaultPlatformDeps(options: { env?: NodeJS.ProcessEnv; uid?: number; home?: string; dataDir?: string } = {}): PlatformDeps {
+/** [options.home] is the account's (lib/accountHome.ts accountHome), given by the caller: the master imports no config. */
+export function defaultPlatformDeps(options: { env?: NodeJS.ProcessEnv; uid?: number; home: string; dataDir?: string }): PlatformDeps {
   const env = options.env ?? process.env
   const configHome = env.XDG_CONFIG_HOME
   return {
@@ -460,7 +461,7 @@ export function defaultPlatformDeps(options: { env?: NodeJS.ProcessEnv; uid?: nu
     },
     removeFile: (path) => rmSync(path, { force: true }),
     uid: options.uid ?? currentUid(),
-    home: options.home ?? homedir(),
+    home: options.home,
     ...(configHome && isAbsolute(configHome) ? { configHome } : {}),
     // No USERDOMAIN: OpenSSH sets it to WORKGROUP (see taskSchedulerXml).
     ...(env.USERNAME ? { user: env.USERNAME } : {}),

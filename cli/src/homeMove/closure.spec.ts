@@ -12,13 +12,18 @@ const SRC = join(__dirname, '..')
 
 /**
  * The modules beyond Node and its own folder the move may import. config/envFields.ts is there for homePath, the one
- * rule for a relative Harness folder or file: it imports only node:os and node:path and resolves nothing as it loads
- * (homedir() runs only on a call). lib/log.ts is there for errorKind: a log line names a failure by its kind (the
+ * rule for a relative Harness folder or file: it imports only node:os, node:path and config/localPath.ts and resolves
+ * nothing as it loads (the home is asked only on a call). lib/log.ts is there for errorKind: a log line names a failure by its kind (the
  * lock's watch, secureState.ts's set-aside); it imports only node:crypto and node:fs. lib/removePath.ts is there for
  * removeQuietly, so a temporary the bridge cannot remove never replaces its error or its answer; it imports only node:fs and
- * resolves nothing as it loads.
+ * resolves nothing as it loads. lib/accountHome.ts is there for accountHome, the home a start's move is under (#5070),
+ * which config/harnessHome.ts asks too; it imports only node:os and asks the home only on a call.
  */
-const DOORS = ['config/harnessHome.ts', 'lib/harnessSessionLabel.ts', 'engines/kit/homeAdoption.ts', 'config/envFields.ts', 'lib/log.ts', 'lib/removePath.ts']
+const DOORS = ['config/harnessHome.ts', 'lib/harnessSessionLabel.ts', 'engines/kit/homeAdoption.ts', 'config/envFields.ts', 'lib/log.ts', 'lib/removePath.ts',
+  'lib/accountHome.ts']
+/** What envFields.ts reaches: the rule a Harness path setting is held to on Windows (#5070), which imports only node:path
+ *  and resolves nothing as it loads. */
+const BEHIND_FIELDS = ['config/localPath.ts']
 /** What homeAdoption.ts reaches: Node, and modules that import Node or each other and resolve no path as they load. */
 const BEHIND_ADOPTION = [
   'engines/kit/homeCatalog.ts', 'engines/kit/identityScan.ts', 'engines/kit/nativeEvidence.ts', 'engines/kit/windowsFiles.ts',
@@ -52,7 +57,7 @@ function named(file: string): Named[] {
 const target = (file: string, from: string): string => from.startsWith('.') ? relative(SRC, resolve(SRC, dirname(file), from)).replace(/\.js$/, '.ts') : from
 
 describe('what the move loads', () => {
-  it('its files import only Node, the six modules it may, and its own folder', () => {
+  it('its files import only Node, the seven modules it may, and its own folder', () => {
     for (const file of OWN) {
       for (const { from } of named(file)) {
         const to = target(file, from)
@@ -61,7 +66,7 @@ describe('what the move loads', () => {
     }
   })
 
-  it('every file it reaches is its own, those six, or the eight behind homeAdoption.ts, and they import only Node', () => {
+  it('every file it reaches is its own, those seven, or the eight behind homeAdoption.ts, and they import only Node', () => {
     const reached = new Set<string>(), packages = new Set<string>()
     const pending = [...OWN]
     while (pending.length > 0) {
@@ -73,7 +78,7 @@ describe('what the move loads', () => {
         else packages.add(from)
       }
     }
-    expect([...reached].sort()).toEqual([...OWN, ...DOORS, ...BEHIND_ADOPTION].sort())
+    expect([...reached].sort()).toEqual([...OWN, ...DOORS, ...BEHIND_FIELDS, ...BEHIND_ADOPTION].sort())
     expect(reached.has('config/env.ts')).toBe(false)
     expect([...packages].filter((from) => !from.startsWith('node:'))).toEqual([])
   })

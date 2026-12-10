@@ -5,7 +5,8 @@ export default defineConfig({
   test: {
     environment: 'node',
     // Gives the run a temporary folder of its own, which its workers' folders go in (vitest.tmpdir.ts).
-    globalSetup: ['./src/__fixtures__/vitestRun.ts'],
+    // The run never writes the account's real profile (src/testing/realProfile.ts, #5070).
+    globalSetup: ['./src/__fixtures__/vitestRun.ts', './src/testing/realProfile.ts'],
     setupFiles: ['./vitest.tmpdir.ts', './vitest.setup.ts'],
     // The VS Code extension's tests too: the CLI's build inlines the extension, and PR CI runs this suite for it. The
     // gate's guard tests launch no VS Code, so PR CI runs them as well; the gate itself is `*.gate.ts`, run by hand.

@@ -1,6 +1,5 @@
 /** Eager native transcript authority shared by binding, Stop and resume preflight. */
 import type { BigIntStats } from 'node:fs'
-import { homedir } from 'node:os'
 import { basename, dirname, join, relative } from 'node:path'
 import { env } from '../config/env.js'
 import { engineHomeSnapshot, sessionRoots, type EngineHomeSnapshot } from '../lib/engineHomes.js'
@@ -18,6 +17,7 @@ import { nativeFileKey } from './kit/nativePaths.js'
 import { nativeUnavailable } from './kit/nativeEvidence.js'
 import { sessionStoreOf } from './sessionStoreContracts.js'
 import type { AgentEngine } from './types.js'
+import { accountHome } from '../lib/accountHome.js'
 
 /** Null means the engine stores conversations in a database, or is only a shell. */
 export const transcriptRoot: Readonly<Record<AgentEngine, (() => string) | 'store' | null>> = {
@@ -29,7 +29,7 @@ export const transcriptRoot: Readonly<Record<AgentEngine, (() => string) | 'stor
   copilot: () => join(env.COPILOT_HOME, 'session-state'),
   cursor: () => join(cursorDataDir(), 'projects'),
   pi: () => join(env.PI_HOME, 'agent', 'sessions'),
-  omp: () => join(homedir(), '.omp', 'agent', 'sessions'),
+  omp: () => join(accountHome(), '.omp', 'agent', 'sessions'),
   commandcode: () => join(env.COMMANDCODE_HOME, 'projects'),
   claude: 'store',
   opencode: null, kilo: null, hermes: null, devin: null, openclaw: null, terminal: null,

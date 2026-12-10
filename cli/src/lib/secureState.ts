@@ -20,11 +20,11 @@ import {
 import * as fs from 'node:fs/promises'
 import type { FileHandle } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
-import { homedir } from 'node:os'
 import { basename, dirname, win32, type PlatformPath } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { homePath } from '../config/envFields.js'
 import { errorKind } from './log.js'
+import { accountHome } from './accountHome.js'
 
 const PRIVATE_DIRECTORY_MODE = 0o700
 const PRIVATE_FILE_MODE = 0o600
@@ -42,13 +42,13 @@ function isMissing(error: unknown): boolean {
 /**
  * Windows: the folders state may live in. POSIX mode bits mean nothing on NTFS (Node reports every directory as
  * 0o666 or 0o777, so the checks below refused them all, and the registry could not be saved). What protects a
- * folder there is its ACL, and the user's profile (`os.homedir()`) is one only its owner, SYSTEM and the
+ * folder there is its ACL, and the user's profile (lib/accountHome.ts) is one only its owner, SYSTEM and the
  * administrators can write; new folders and files in it inherit that. So state must be in the profile, or in the
  * data folder the person configured themselves (`ADAPTER_DATA_DIR`), whose ACL is then theirs to choose. Node
  * cannot set an ACL: state is created with the same modes as on Unix, which Windows ignores but for read-only.
  * Read by [p], the host's path module unless given.
  */
-export function windowsStateRoots(environment: NodeJS.ProcessEnv = process.env, home: string = homedir(), p?: PlatformPath): string[] {
+export function windowsStateRoots(environment: NodeJS.ProcessEnv = process.env, home: string = accountHome(), p?: PlatformPath): string[] {
   return [home, homePath(environment.ADAPTER_DATA_DIR?.trim() ?? '', home, p)].filter(Boolean)
 }
 
@@ -162,7 +162,7 @@ export function realWindowsStateRoots(): string[] {
 function* insideWindowsRootsSteps(path: string, kind: 'directory' | 'file', roots?: readonly string[]): Steps<void> {
   const real = yield* step<string>({ call: 'realpath', path })
   if (!insideWindowsRoots(real, roots ?? (yield* realRootsSteps()))) {
-    throw new Error(`state ${kind} ${path} is outside your user profile (${homedir()}), so its contents cannot be`
+    throw new Error(`state ${kind} ${path} is outside your user profile (${accountHome()}), so its contents cannot be`
       + ' trusted. Keep Harness state in your profile, or set ADAPTER_DATA_DIR to the folder you want it in.')
   }
 }

@@ -10,12 +10,14 @@
  */
 import { spawn } from 'node:child_process'
 import { accessSync, closeSync, constants, existsSync, fstatSync, mkdtempSync, openSync, readSync, realpathSync, statSync, writeFileSync } from 'node:fs'
-import { homedir, tmpdir } from 'node:os'
+import { tmpdir } from 'node:os'
 import { delimiter, dirname, isAbsolute, join, win32 } from 'node:path'
 import { ownProcessGroup } from '../lib/windows/noWindow.js'
 import { windowsProgram, type Program } from '../lib/windows/program.js'
 import { removeQuietly } from '../lib/removePath.js'
 import { writeZip } from '../lib/zipWriter.js'
+import { pathEntries } from '../config/localPath.js'
+import { accountHome } from '../lib/accountHome.js'
 
 declare const __VSCODE_EXTENSION__: string | undefined
 
@@ -89,7 +91,7 @@ function installed(deps: VscodeExtensionDeps): string | null {
     // launcher anew.
     const { localAppData, programFiles } = deps.folders ?? {}
     const folders = [
-      ...deps.pathVar.split(win32.delimiter),
+      ...pathEntries(deps.pathVar, 'win32'),
       localAppData && win32.join(localAppData, 'Programs', user),
       machine && programFiles && win32.join(programFiles, machine),
     ]
@@ -100,7 +102,7 @@ function installed(deps: VscodeExtensionDeps): string | null {
   if (deps.platform === 'linux') {
     // Told by its real path: a link on PATH that ends at the shim is the shim too.
     const shimAt = shim === undefined ? undefined : deps.real(join(deps.home, shim))
-    return deps.pathVar.split(delimiter).filter((dir) => isAbsolute(dir)).map((dir) => join(dir, cli))
+    return pathEntries(deps.pathVar).filter((dir) => isAbsolute(dir)).map((dir) => join(dir, cli))
       .find((path) => deps.executable(path) && (shimAt === undefined || deps.real(path) !== shimAt)) ?? null
   }
   return null
@@ -321,7 +323,7 @@ export function vscodeExtensionDeps(editor: VscodeEditor, bin?: string): VscodeE
       }
     },
     platform,
-    home: homedir(),
+    home: accountHome(),
     pathVar: process.env.PATH ?? '',
     folders: { localAppData: process.env.LOCALAPPDATA, programFiles: process.env.ProgramFiles },
     exists: existsSync,

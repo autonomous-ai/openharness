@@ -6,9 +6,9 @@
  * installs successfully but does not provide the expected executable is worse than no recipe.
  */
 
-import { homedir } from 'node:os'
 import { join, win32 } from 'node:path'
 import { isTerminalEngine, type AgentEngine, type ProcessEngine } from '../engines/types.js'
+import { accountHome } from './accountHome.js'
 
 /** How to find the executable after the installer returns. */
 export interface EngineInstallExecutable {
@@ -205,11 +205,11 @@ export function engineInstallRecipe(engine: AgentEngine): EngineInstallRecipe | 
 
 /** Stable across managed Node upgrades and writable by this OS user, unlike shared Homebrew. */
 export function npmEnginePrefix(): string {
-  return join(homedir(), '.local')
+  return join(accountHome(), '.local')
 }
 
 /** The same candidates are used by launch, availability checks, and process discovery. */
-export function engineInstallPaths(recipe: EngineInstallRecipe, home = homedir(), platform: NodeJS.Platform = process.platform,
+export function engineInstallPaths(recipe: EngineInstallRecipe, home = accountHome(), platform: NodeJS.Platform = process.platform,
   localAppData: string | undefined = process.env.LOCALAPPDATA): string[] {
   return [...new Set([
     ...(platform === 'win32' ? windowsInstallPaths(recipe, home, localAppData) : []),

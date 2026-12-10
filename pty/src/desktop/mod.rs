@@ -106,6 +106,16 @@ pub fn parse(args: &[OsString]) -> Result<Command, String> {
     }
 }
 
+/// The message for the first of the folder overrides that is not a full path on this computer, on Windows
+/// (`crate::local_path`); [windows] is `cfg!(windows)` but in the tests.
+pub fn refused_override(env: impl Fn(&str) -> Option<OsString>, windows: bool) -> Option<String> {
+    [INSTALL_ROOT_ENV, PROGRAMS_DIR_ENV].into_iter().find_map(|key| {
+        let value = env(key).filter(|value| !value.is_empty())?;
+        let refused = value.to_str().map_or(windows, |text| crate::local_path::refused_on(text, windows));
+        refused.then(|| crate::local_path::refusal(key))
+    })
+}
+
 /// The folder this program runs from: the root it launches from, unless [INSTALL_ROOT_ENV] names another (tests).
 pub fn launch_root(own_exe: &Path, env: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
     if let Some(root) = env(INSTALL_ROOT_ENV).filter(|root| !root.is_empty()) {
@@ -158,6 +168,9 @@ impl Paths {
         env: impl Fn(&str) -> Option<OsString>,
         known: impl Fn(KnownFolder) -> Option<PathBuf>,
     ) -> Result<Paths, String> {
+        if let Some(refusal) = refused_override(&env, cfg!(windows)) {
+            return Err(refusal);
+        }
         let set = |key: &str| env(key).filter(|value| !value.is_empty());
         // A test's install root never comes with the real Start Menu or registry.
         if set(INSTALL_ROOT_ENV).is_some()
@@ -289,6 +302,10 @@ pub fn run(args: Vec<OsString>) -> i32 {
             EXIT_OK
         }
         Command::Launch { wait_pid, args } => {
+            if let Some(refusal) = refused_override(|key| std::env::var_os(key), cfg!(windows)) {
+                system::say(&refusal);
+                return EXIT_BROKEN;
+            }
             let Some(root) = std::env::current_exe()
                 .ok()
                 .and_then(|exe| launch_root(&exe, |key| std::env::var_os(key)))
@@ -500,6 +517,24 @@ mod tests {
         assert_eq!(paths.programs, at("T/Programs"));
         assert_eq!(paths.registry, r"Software\HarnessTest\1");
         assert_eq!(paths.profile, at("T/Nguyễn Văn A'"));
+    }
+
+    #[test]
+    fn refuses_a_folder_override_off_this_computer_on_windows() {
+        let env = |share: &'static str| {
+            move |key: &str| (key == share).then(|| OsString::from(r"\\host\share\Harness"))
+        };
+        assert_eq!(
+            refused_override(env(INSTALL_ROOT_ENV), true),
+            Some(format!("{INSTALL_ROOT_ENV} must be a full path on this computer."))
+        );
+        assert_eq!(
+            refused_override(env(PROGRAMS_DIR_ENV), true),
+            Some(format!("{PROGRAMS_DIR_ENV} must be a full path on this computer."))
+        );
+        assert_eq!(refused_override(env(INSTALL_ROOT_ENV), false), None);
+        let local = |key: &str| (key == INSTALL_ROOT_ENV).then(|| OsString::from(r"C:\T\Harness"));
+        assert_eq!(refused_override(local, true), None);
     }
 
     #[test]

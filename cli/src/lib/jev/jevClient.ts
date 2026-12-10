@@ -13,9 +13,9 @@
  * the router holds no credential of its own.
  */
 import { readFile } from 'node:fs/promises'
-import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { resolveOpenRouterKey } from '../openrouter.js'
+import { accountHome } from '../accountHome.js'
 
 const ENDPOINT = 'https://openrouter.ai/api/alpha/decisions'
 const MODEL = 'typesafe/jev-1.13'
@@ -42,7 +42,7 @@ export const HOSTED_JEV_PATH = '/api/route/jev'
 export async function resolveJevKey(environment: NodeJS.ProcessEnv = process.env): Promise<string | null> {
   const known = await resolveOpenRouterKey()
   if (known) return known
-  const path = environment.TYPESAFE_CREDENTIALS || join(homedir(), '.config', 'typesafe', 'credentials')
+  const path = environment.TYPESAFE_CREDENTIALS || join(accountHome(), '.config', 'typesafe', 'credentials')
   try {
     for (const line of (await readFile(path, 'utf8')).split('\n')) {
       const match = /^\s*(?:export\s+)?OPENROUTER_API_KEY\s*=\s*(.*?)\s*$/.exec(line)

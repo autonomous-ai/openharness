@@ -5,6 +5,7 @@
  * it changes.
  */
 import { randomUUID } from 'node:crypto'
+import { posix, win32 } from 'node:path'
 import { engineName } from '../messages/model.js'
 import {
   EXIT, exactly, inspect, list, named, opened, programOf, refuseAgentWithToken, resumedAgent, run, STARTING_MS, UsageError, wantsJson, words,
@@ -15,6 +16,9 @@ import { outsideCaller, stateOf, type Frame } from './model.js'
 import type { AgentEngine } from '../engines/types.js'
 
 import { PROGRAM_TOKEN_FLAG, withProgramLock, type ProgramHarness } from './program.js'
+import { refusedFlag, refusedFolder } from '../config/localPath.js'
+import { resolveBinaryOnPath } from '../lib/binaryOnPath.js'
+import { windowsProgram, type Program } from '../lib/windows/program.js'
 
 export const ENSURE_USAGE = `Usage: harness ensure <engine> --name <name> ${PROGRAM_TOKEN_FLAG} <path> [--local <dir>] [--fresh] [<folder>] [--json]
 
@@ -44,6 +48,9 @@ export interface EnsureDeps extends ClientDeps {
   /** Whether OpenClaw's Gateway holds session [key]: true, false, or null when it cannot be asked. `gatewayHolds` when
    *  left out. */
   sessionHeld?: (key: string) => Promise<boolean | null>
+  /** Where the command was typed, and the computer's platform: this process's when left out. */
+  cwd?: string
+  platform?: NodeJS.Platform
 }
 
 type EnsureResult = 'live' | 'resumed' | 'new'
@@ -67,6 +74,12 @@ export function ensureCommand(argv: readonly string[], deps: EnsureDeps): Promis
     if (!name) throw new UsageError('Name the harness: --name <name>.')
     if (!flags.has(PROGRAM_TOKEN_FLAG)) throw new UsageError(`A program's harness is proven by its token: ${PROGRAM_TOKEN_FLAG} <path>.`)
     const [engine, folder] = names
+    // Each where it resolves: a relative one typed in a folder on another computer is on it too (config/localPath.ts).
+    const platform = deps.platform ?? process.platform
+    const at = (value: unknown) => typeof value === 'string' ? (platform === 'win32' ? win32 : posix).resolve(deps.cwd ?? process.cwd(), value) : undefined
+    const offComputer = refusedFlag(PROGRAM_TOKEN_FLAG, at(flags.get(PROGRAM_TOKEN_FLAG)), platform)
+      ?? refusedFlag('--local', at(flags.get('--local')), platform) ?? refusedFolder(at(folder ?? '.'), platform)
+    if (offComputer) throw new UsageError(offComputer)
     const json = flags.has('--json')
     const began = s.now()
     // The token read, and an agent outside Harness refused, before anything is started for them.
@@ -300,12 +313,23 @@ export async function gatewayHolds(key: string, call: (args: string[]) => Promis
   return /No session found/.test(ran.said) ? false : null
 }
 
+/** `openclaw` with [args] as it is run: by its full path on this computer, never a bare name, which Windows looks for
+ *  in the working folder and on every PATH entry (config/localPath.ts); an npm shim as Windows starts it with no
+ *  shell. Null when there is none to run. */
+export function openclawProgram(args: readonly string[], env: NodeJS.ProcessEnv = process.env): Program | null {
+  const found = resolveBinaryOnPath('openclaw', env)
+  if (!found) return null
+  try { return windowsProgram(found, args, { environment: env }) } catch { return null }
+}
+
 /** `openclaw` run with [args], never through a shell: whether it exited 0, and what it printed. */
 async function openclaw(args: string[]): Promise<{ ok: boolean; said: string }> {
+  const program = openclawProgram(args)
+  if (!program) return { ok: false, said: '' }
   const { execFile } = await import('node:child_process')
   return new Promise((done) => {
     // The Gateway is given 10 s (--timeout); the process 2 s more to start, so an ensure stays inside a caller's 30 s.
-    execFile('openclaw', args, { timeout: 12_000, maxBuffer: 1 << 20 },
+    execFile(program.file, program.args, { timeout: 12_000, maxBuffer: 1 << 20, ...(program.env ? { env: program.env } : {}) },
       (error, stdout, stderr) => done({ ok: !error, said: `${String(stdout)}\n${String(stderr)}` }))
   })
 }

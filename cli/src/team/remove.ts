@@ -10,13 +10,14 @@
  * Everything that touches the system goes through [TeamRemovalDeps]; the specs never run osascript, pkexec or PowerShell.
  */
 import { existsSync } from 'node:fs'
-import { homedir, userInfo } from 'node:os'
+import { userInfo } from 'node:os'
 import { runGuestCommand, type GuestRunner } from '../lib/guestRunner.js'
 import type { RunAdmin } from '../lib/windows/elevated.js'
 import { systemProgram } from '../lib/windows/powershell.js'
 import { WHOAMI_USER_ARGS, windowsUserSid } from '../lib/windows/whoami.js'
 import { readTeamConfig, teamConfigFile } from './config.js'
 import { REMOVE_REFUSED, buildLinuxRemoveScript, buildRemoveScript, type RemoveScriptInput } from './removeScript.js'
+import { accountHome } from '../lib/accountHome.js'
 
 export type TeamRemoval =
   /** [removed] false: there was no Team account here. [left]: what the removal could not take now (Windows' profile
@@ -51,7 +52,7 @@ const SETUP_HOMES: Partial<Record<NodeJS.Platform, string>> = {
 /** This computer's Team account, from its config; setup's own names when the config is there but unreadable. */
 export function teamRemovalTarget(platform: NodeJS.Platform = process.platform, exists: (path: string) => boolean = existsSync,
   read = () => readTeamConfig(teamConfigFile(platform), undefined, platform),
-  owner = () => ({ user: userInfo().username, home: homedir() })): TeamRemovalTarget | null {
+  owner = () => ({ user: userInfo().username, home: accountHome() })): TeamRemovalTarget | null {
   const config = read()
   if (config) return { user: config.user, home: config.home, owner: config.owner, ownerHome: config.ownerHome, realName: config.realName }
   const home = SETUP_HOMES[platform]

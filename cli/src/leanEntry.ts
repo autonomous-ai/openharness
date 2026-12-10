@@ -12,6 +12,7 @@
  */
 import './lib/connectWait.js'
 import { fileURLToPath } from 'node:url'
+import { refusedPath } from './config/localPath.js'
 
 const [, , command, name] = process.argv
 if (command === '__harnessd') {
@@ -19,6 +20,10 @@ if (command === '__harnessd') {
   const bundle = process.env[master.BUNDLE_ENV]
   if (!bundle) {
     console.error('[harnessd] the lean bundle runs a master only for the cli.js it was read from, which hands over its path')
+    process.exit(2)
+  }
+  if (refusedPath(bundle)) {
+    console.error('[harnessd] HARNESSD_BUNDLE must be a full path on this computer.')
     process.exit(2)
   }
   const bundleFingerprint = process.env[master.BUNDLE_SHA256_ENV]

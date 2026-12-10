@@ -23,10 +23,10 @@
  */
 import { existsSync } from 'node:fs'
 import { readdir, readFile, stat } from 'node:fs/promises'
-import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { homePath } from '../config/envFields.js'
 import { harnessPath } from '../config/harnessHome.js'
+import { accountHome } from './accountHome.js'
 import type { AgentEngine } from '../engines/types.js'
 import { engineBin } from './engineBin.js'
 import { startEngine, type EngineProcess } from './engineProcess.js'
@@ -195,7 +195,7 @@ async function savedBearerApi(dataDir: string): Promise<boolean> {
 
 /** Claude Code and Codex only; every other engine answers unknown. */
 export async function engineAccount(engine: AgentEngine, deps: EngineAccountDeps = {}): Promise<EngineAccount> {
-  const home = deps.home ?? homedir()
+  const home = deps.home ?? accountHome()
   // A daemon the app or launchd started never read the person's shell profile: a key or a config
   // folder exported in ~/.zshrc is seen through the login shell's environment, captured once per
   // process (loginShellEnv.ts), with the daemon's own on top.

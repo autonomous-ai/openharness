@@ -8,12 +8,12 @@
  */
 import { randomUUID } from 'node:crypto'
 import { closeSync, constants, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readSync, realpathSync, renameSync, rmdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
-import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { removeQuietly } from '../lib/removePath.js'
 import { insideWindowsRoots } from '../lib/secureState.js'
 import { settingsText } from '../lib/settingsText.js'
 import { readSetup, readWritten, type DialEngine } from './dialSkillFiles.js'
+import { accountHome } from '../lib/accountHome.js'
 
 export const DIAL_SKILL_DESCRIPTION = 'Before you end a turn that leaves the person something to decide, answer, do or give, ring their Harness dial: harness device notify "[the ask, under 100 letters, options named]" --suggest "[your pick]" --proceeding (your pick is built in and easy to change) or --waiting (irreversible, public, paid, needs their sign-in/role, or an urgent problem only they can fix). Not for finished work, progress, optional extras or guesses.'
 /** Codex's, as CLI shipped it before the needs text: it changes with Codex's text. */
@@ -148,7 +148,7 @@ function ownUid(): number {
  *  engine home, never Harness's data. None when it cannot be resolved, so nothing is this account's. */
 function profileRoots(): string[] {
   try {
-    return [realpathSync.native(homedir())]
+    return [realpathSync.native(accountHome())]
   } catch {
     return []
   }
