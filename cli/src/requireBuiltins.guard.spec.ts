@@ -119,6 +119,10 @@ describe('every load in the CLI names a Node built-in', () => {
     'const e = `\nimport x from "left-pad"\n`',
     'const f = \'export * from "left-pad"\'',
     'const g = \'import "left-pad"\'',
+    // Written with no space, as a bundler writes them.
+    'const r = \'import{x}from"left-pad"\'',
+    'const s = \'import"left-pad"\'',
+    'const t = \'export*from"left-pad"\'',
     'const h = \'const r = require; r("left-pad")\'',
     'const i = \'(0, require)("left-pad")\'',
     'const j = `const fs = require\n("left-pad")`',
@@ -138,6 +142,7 @@ describe('every load in the CLI names a Node built-in', () => {
     String.raw`const c = 'x=require(\'node:child_process\')'`,
     'const d = \'const { request } = await import("node:http")\'',
     'const e = `\nimport { readFileSync } from "node:fs"\n`',
+    'const l = \'import{readFileSync}from"node:fs"\'',
     'const f = \'import type { ExtensionAPI } from "left-pad"\'',
     'const g = \'new URL(import.meta.url)\'',
     "const h = await import('./engine.js')",
