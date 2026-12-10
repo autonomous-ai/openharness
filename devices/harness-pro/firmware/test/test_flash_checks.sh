@@ -1,9 +1,13 @@
 #!/usr/bin/env bash
-# flash.sh's checks before it writes, offline: a fake ioreg prints a recorded USB device list (fixtures/usb), and a fake
-# harness and esptool log their arguments, under a temp HOME. No board, daemon or real esptool is touched.
+# flash.sh's checks before it writes, offline: a fake ioreg prints a recorded USB device list (fixtures/usb), a fake
+# uname names the machine, and a fake harness and esptool log their arguments, under a temp HOME. The esptool is the
+# one Harness's flasher picks for the machine (flash-circle.sh --esptool-path, #5111), from a temp cache; its mirror
+# and release are an unreachable local port, so a cache miss fails at once. No board, daemon, network or real esptool
+# is touched.
 set -u
 cd "$(dirname "$0")/.." || exit 1
 S=scripts/flash.sh
+FLASHER=../../../website/src/app/flash-circle.sh/flash-circle.sh
 fail=0
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 
@@ -13,21 +17,48 @@ for f in bootloader/bootloader.bin partition_table/partition-table.bin ota_data_
 done
 printf '#!/bin/sh\ncat "$IOREG_FIXTURE"\n' > "$T/bin/ioreg"
 printf '#!/bin/sh\necho "$*" >> "%s/harness.log"\n' "$T" > "$T/bin/harness"
-# The fake esptool reads a unit that is not one of flash.sh's: the run ends at exit 2 before any write.
-ESPTOOL_DIR="$T/home/.harness/flasher/esptool-v5.3.1-macos-amd64/esptool-macos-amd64"
-mkdir -p "$ESPTOOL_DIR"
-printf '#!/bin/sh\necho "$*" >> "%s/esptool.log"\necho "Chip is ESP32-P4 (revision v3.2)"\necho "MAC: 00:00:00:00:00:01"\n' \
-    "$T" > "$ESPTOOL_DIR/esptool"
-chmod +x "$T/bin/ioreg" "$T/bin/harness" "$ESPTOOL_DIR/esptool"
-export PATH="$T/bin:$PATH" HOME="$T/home" FLASH_PORT=/dev/cu.usbmodem31101
+# The machine: an Apple Silicon Mac unless a case says otherwise. Anything but -s and -m is the real uname's.
+printf '#!/bin/sh\ncase "$*" in -s) echo "$FAKE_OS" ;; -m) echo "$FAKE_ARCH" ;; *) exec /usr/bin/uname "$@" ;; esac\n' \
+    > "$T/bin/uname"
+# One fake esptool per build the flasher can pick, each logging which it is. It reads a unit that is not one of
+# flash.sh's: the run ends at exit 2 before any write.
+for build in macos-arm64 macos-amd64 linux-aarch64; do
+    mkdir -p "$T/cache/esptool-v5.3.1-$build/esptool-$build"
+    printf '#!/bin/sh\necho "%s $*" >> "%s/esptool.log"\necho "Chip is ESP32-P4 (revision v3.2)"\necho "MAC: 00:00:00:00:00:01"\n' \
+        "$build" "$T" > "$T/cache/esptool-v5.3.1-$build/esptool-$build/esptool"
+    chmod +x "$T/cache/esptool-v5.3.1-$build/esptool-$build/esptool"
+done
+# An ESPTOOL a shell happens to export: never run.
+printf '#!/bin/sh\necho "$*" >> "%s/exported.log"\n' "$T" > "$T/bin/exported-esptool"
+mkdir "$T/empty"
+chmod +x "$T/bin/ioreg" "$T/bin/harness" "$T/bin/uname" "$T/bin/exported-esptool"
+export PATH="$T/bin:$PATH" HOME="$T/home" FLASH_PORT=/dev/cu.usbmodem31101 FAKE_OS=Darwin FAKE_ARCH=arm64 \
+    HARNESS_FLASHER_CACHE="$T/cache" FLASHER_BASE=http://127.0.0.1:9 ESPTOOL_RELEASE_BASE=http://127.0.0.1:9
 
 pass() { echo "ok   $1"; }
 flunk() { echo "FAIL $1: $2"; fail=1; }
 
+# 0. The flasher's --esptool-path prints, alone on stdout, the build for the machine from the cache, and runs nothing.
+# With an empty cache and no network it fails with the reason on stderr and prints nothing.
+for row in "Darwin arm64 macos-arm64" "Darwin x86_64 macos-amd64" "Linux aarch64 linux-aarch64"; do
+    read -r os arch build <<<"$row"
+    rm -f "$T/esptool.log"
+    got="$(FAKE_OS="$os" FAKE_ARCH="$arch" bash "$FLASHER" --esptool-path 2>"$T/stderr")"; rc=$?
+    want="$T/cache/esptool-v5.3.1-$build/esptool-$build/esptool"
+    if [ "$rc" -eq 0 ] && [ "$got" = "$want" ] && [ ! -e "$T/esptool.log" ]; then pass "--esptool-path on $os $arch: $build"
+    else flunk "--esptool-path on $os $arch: $build" "rc=$rc, got '$got', want '$want': $(cat "$T/stderr")"; fi
+done
+got="$(HARNESS_FLASHER_CACHE="$T/empty" bash "$FLASHER" --esptool-path 2>"$T/stderr")"; rc=$?
+if [ "$rc" -ne 0 ] && [ -z "$got" ] \
+    && grep -qF "error: no esptool for this machine (esptool-v5.3.1-macos-arm64)" "$T/stderr"
+then pass "--esptool-path with an empty cache and no network fails with the reason"
+else flunk "--esptool-path with an empty cache and no network fails with the reason" \
+    "rc=$rc, stdout '$got': $(cat "$T/stderr")"; fi
+
 # flash LIST: runs flash.sh against the USB device list LIST, with fresh logs; sets out and rc.
 USB="$PWD/test/fixtures/usb"
 flash() {
-    rm -f "$T/harness.log" "$T/esptool.log"
+    rm -f "$T/harness.log" "$T/esptool.log" "$T/exported.log"
     out="$(IOREG_FIXTURE="$1" bash "$S" --build-dir "$T/build" 2>&1)"; rc=$?
 }
 
@@ -44,14 +75,15 @@ then pass "5086 layout: no harness stop, no esptool, no flasher flag"
 else flunk "5086 layout: no harness stop, no esptool, no flasher flag" \
     "harness: $(cat "$T/harness.log" 2>/dev/null); esptool: $(cat "$T/esptool.log" 2>/dev/null)"; fi
 
-# 2. The Pro alone on its hub: the check passes, the daemon stops, chip-id reads the fake's MAC and the run ends at
-# exit 2 (wrong unit), unchanged, with the daemon started again and nothing written.
-flash "$USB/pro_alone.plist"
+# 2. The Pro alone on its hub: the check passes, the daemon stops, chip-id reads the fake's MAC with the Apple Silicon
+# build (#5111: never the Intel one) and the run ends at exit 2 (wrong unit), unchanged, with the daemon started again
+# and nothing written. An ESPTOOL the shell exports is not run.
+ESPTOOL="$T/bin/exported-esptool" flash "$USB/pro_alone.plist"
 if [ "$rc" -eq 2 ] && printf '%s' "$out" | grep -qF "refusing to flash: expected" \
-    && [ "$(cat "$T/esptool.log" 2>/dev/null)" = "--port /dev/cu.usbmodem31101 chip-id" ] \
-    && [ "$(tr '\n' ' ' 2>/dev/null < "$T/harness.log")" = "stop start " ]
-then pass "pro alone reaches chip-id and ends at exit 2"
-else flunk "pro alone reaches chip-id and ends at exit 2" \
+    && [ "$(cat "$T/esptool.log" 2>/dev/null)" = "macos-arm64 --port /dev/cu.usbmodem31101 chip-id" ] \
+    && [ "$(tr '\n' ' ' 2>/dev/null < "$T/harness.log")" = "stop start " ] && [ ! -e "$T/exported.log" ]
+then pass "pro alone reaches chip-id with the arm64 esptool and ends at exit 2"
+else flunk "pro alone reaches chip-id with the arm64 esptool and ends at exit 2" \
     "rc=$rc: $out; harness: $(cat "$T/harness.log" 2>/dev/null); esptool: $(cat "$T/esptool.log" 2>/dev/null)"; fi
 
 # 3. Boards under other hubs do not stop the flash.
@@ -73,5 +105,14 @@ for list in garbled crash; do
     then pass "$list list: exit 1 naming no board, no harness stop"
     else flunk "$list list: exit 1 naming no board, no harness stop" "rc=$rc: $out"; fi
 done
+
+# 5. No esptool for this Mac (an empty cache, no network): exit 1 with the reason, before the daemon is stopped or the
+# flasher flag set.
+HARNESS_FLASHER_CACHE="$T/empty" flash "$USB/pro_alone.plist"
+if [ "$rc" -eq 1 ] && printf '%s' "$out" | grep -qF "error: no esptool for this Mac (Darwin-arm64):" \
+    && [ ! -e "$T/harness.log" ] && [ ! -e "$T/esptool.log" ] && [ ! -e "$HOME/.harness/flasher/flashing" ]
+then pass "no esptool: exit 1 with the reason, no harness stop"
+else flunk "no esptool: exit 1 with the reason, no harness stop" \
+    "rc=$rc: $out; harness: $(cat "$T/harness.log" 2>/dev/null)"; fi
 
 exit $fail
