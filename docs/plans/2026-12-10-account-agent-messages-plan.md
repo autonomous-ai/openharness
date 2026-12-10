@@ -103,8 +103,9 @@ code this changes.
     once, and again only when the harness gets a tabmate or loses the line.
 14. N counts the account's harnesses that share no tab with the harness; 0 for a harness not in the account (one only
     in another account's tab reaches nobody outside that tab).
-15. A grouped note heads each group `  "<name>":` (an unnamed tab: `  a tab with no name:`), its rows indented two
-    more; a tab with no tabmate row has no heading. Draft copy, checked by the final review.
+15. A grouped note heads each group `  "<name>":` (an unnamed tab: `  a tab with no name:`; two or more unnamed tabs
+    share one heading, `  tabs with no name:`), its rows indented two more; a tab with no tabmate row has no heading.
+    Draft copy, checked by the final review.
 16. `tell`, `started` and `handed` refuse a relayed request whose named computer is not the relay's record with
     `NOT_YOURS` and the spec's not-yours line, checked right after the request parses and before anything it changes
     or answers (a `handed` already recorded included).

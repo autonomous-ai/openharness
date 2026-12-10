@@ -437,21 +437,21 @@ harness keys <name> <key> [<key>...]
   its own fresh directory: the asking computer is the relay's record (`That request did not come from the computer it
   names.`), the sender leads a tab (`Only a harness that leads a tab presses keys.`), the target leads none (`<name>
   leads a tab: ask the person.`), the target is the account's (`<name> is another account's.`), and it is still the
-  same harness there (the same agent id running the same engine), else `<name> changed, ask again`. Any dialog may be
+  same harness there (the same agent id running the same engine), else `<name> changed, ask again.` Any dialog may be
   answered, a permission dialog included: the code limits the keys, never the dialog, and reads no screen first. When
   a leader should answer one is guidance (docs/joining.md). "Only a leader" guards against mistakes, not a
   hostile agent: every agent on the computer runs as the person.
 - **Which computers.** This one and the person's own other computers, by `harness send`'s path (the paired E2EE
   relay). Another account's harness, or one on a computer another account owns or shares with this one, is refused
   (`OTHER_ACCOUNT`), and so is the person's own harness listed only in a tab another account owns (`THEIR_TAB`:
-  `<name> is in another account's tab, not yours`). An older computer (no account mark in its `who` answer) is
+  `<name> is in another account's tab, not yours.`). An older computer (no account mark in its `who` answer) is
   refused before any key, inside a tab too, so the rules hold wherever keys are pressed: `Update Harness on
   <computer>.`
-- **Busy, offline or unconfirmed.** `OFFLINE` (`<name>'s computer is offline`) only when the request never
+- **Busy, offline or unconfirmed.** `OFFLINE` (`<name>'s computer is offline.`) only when the request never
   left the leader's computer. `UNCONFIRMED` (`<name> may have taken the keys: read it with harness show before
-  pressing again`) whenever the keys may have gone in: some were pressed before one was not taken, or the answer was
+  pressing again.`) whenever the keys may have gone in: some were pressed before one was not taken, or the answer was
   lost after the request left (a line that closed or went quiet, a fault of the target's computer). `PANE_BUSY`
-  (`<name>'s pane is busy: try again`, counted as `busy`): a question's answer or the model picker holds the pane,
+  (`<name>'s pane is busy: try again.`, counted as `busy`): a question's answer or the model picker holds the pane,
   eight commands already wait for it, or it was not free in time; nothing was pressed. Each side has its deadline:
   the target's computer reaches its key door within 10 s of the command's arrival or presses nothing, the door
   waits for the pane 8 s at most, the leader's computer answers within 28 s (inside the daemon's 30 s wait for Agent
@@ -466,11 +466,12 @@ harness keys <name> <key> [<key>...]
   one's 2,000): time, from → to, `keys: Enter` or `keys: 2 Enter`, and a short state, with a refusal's reason on a line under it,
   in Show Agent Messages. The target's pane header shows `⌨ <leader>` for about 5 seconds, from the same
   `messages_changed` frame as `← <sender>`; an older Desktop shows `← <leader>` there, as if a message.
-- **Limits.** 60 keys a minute per sender, then `60 keys a minute: try again in <n> s`.
+- **Limits.** 60 keys a minute per sender, then `60 keys a minute: try again in <n> s.`
 - **Logs and measures.** One log line per command on the sending computer, and one on the target's when it is
   another, with the tab, the count of keys and their kinds (a digit as `digit`), and the result; no content, no ids of
   people or harnesses. The sending computer counts each command once, through Agent Messages' core link
-  (`count`): `agent_keys_sent` and `agent_keys_refused_<reason>`; the receiving computer counts nothing.
+  (`count`): `agent_keys_sent` and `agent_keys_refused_<reason>`; the receiving computer counts only a command that did not
+  come from the computer it names, as `agent_messages_refused_not_yours`.
 
 ## What goes
 
