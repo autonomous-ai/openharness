@@ -54,7 +54,10 @@ describe('every require( in the CLI names a Node built-in', () => {
   })
 
   it('every require( in the code the CLI runs from a string names a Node built-in', () => {
-    const hits = productFiles().flatMap((file) => requireHits(file, readFileSync(join(SRC, file), 'utf8')))
+    const files = productFiles()
+    // A scan that reads no file finds nothing, whatever the code strings hold.
+    expect(files).not.toEqual([])
+    const hits = files.flatMap((file) => requireHits(file, readFileSync(join(SRC, file), 'utf8')))
     expect(hits, 'Code the CLI runs from a string requires Node built-ins only, each by its quoted name.').toEqual([])
   })
 })
