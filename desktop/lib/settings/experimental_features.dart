@@ -39,8 +39,8 @@ enum ExperimentalFeature {
   /// that was waiting (owner, 2026-10-12).
   agentMessages(
     'agent_messages',
-    'Agents in the same tab can message each other',
-    'Turn on to let Claude Code and Codex in one tab send each other messages with harness send. Invite people to a tab and their harnesses join it from their own computers.',
+    'Agent Messages',
+    'Agents in your account message each other.',
   ),
 
   /// Stored inverted (ruling T4): every account experiment is "off unless true", and the summary is
@@ -75,7 +75,10 @@ enum ExperimentalFeature {
   /// Only these are offered in Settings. The old wire values stay readable for
   /// existing clients and sessions.
   bool get visibleInSettings =>
-      this == focusBarCreature || this == shareButton || this == hachi;
+      this == focusBarCreature ||
+      this == shareButton ||
+      this == agentMessages ||
+      this == hachi;
 
   /// The switch shows the opposite of the stored value.
   bool get inverted => this == agentMessagesHideSummary;
