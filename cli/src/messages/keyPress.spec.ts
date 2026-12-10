@@ -332,6 +332,23 @@ describe('createKeyPress', () => {
     }
   })
 
+  it('keeps each sender to 60 keys a minute here too, whatever its computer kept it to', async () => {
+    let clock = 1_000
+    const { press, deps, records } = setup({ now: () => clock, lastRead: () => clock })
+    const id = (n: number): string => `m${String(n).padStart(7, '0')}`
+    for (let n = 0; n < 30; n++) expect(await press(request({ id: id(n) }))).toEqual({ state: 'sent' })
+    expect(await press(request({ id: id(30) }))).toEqual({ error: 'RATE_LIMITED' })
+    expect(deps.door).toHaveBeenCalledTimes(30)
+    expect(records.at(-1)).toEqual({ entry: expect.objectContaining({ id: id(30), tabId: 'app' }), result: { error: 'RATE_LIMITED' },
+      reason: '60 keys a minute: try again in 60 s.' })
+    // Each sender has its own: pm, which leads `web`, presses on.
+    expect(await press(request({ id: id(31), from: fromPm }))).toEqual({ state: 'sent' })
+    // A minute on, the leader's keys are its own again.
+    clock += 60_000
+    expect(await press(request({ id: id(32) }))).toEqual({ state: 'sent' })
+    expect(deps.door).toHaveBeenCalledTimes(32)
+  })
+
   it('presses once for a command that arrives twice', async () => {
     let open!: () => void
     const door = vi.fn(() => new Promise<Record<string, unknown>>((resolve) => { open = () => resolve({ ok: true }) }))
