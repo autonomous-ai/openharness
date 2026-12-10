@@ -274,8 +274,7 @@ void main() {
   });
 
   testWidgets('needs_setup shows Install on this computer, which opens the '
-      'setup dialog; on another computer it shows "Set up Browser on Ken Mac '
-      'first" and no button', (tester) async {
+      'setup dialog', (tester) async {
     const needsSetup = AgentBrowser(state: 'failed', error: 'needs_setup');
     await show(tester, needsSetup);
     expect(find.text('Browser isn\'t set up'), findsOneWidget);
@@ -292,11 +291,345 @@ void main() {
     await tester.pump();
     await tester.pump();
     expect(app.asked, ['setup']);
+  });
 
-    await show(tester, needsSetup, thisComputer: false);
-    expect(find.text('Set up Browser on Ken Mac first'), findsOneWidget);
+  testWidgets('needs_setup on another computer shows its fix and no '
+      'Install', (tester) async {
+    await show(
+      tester,
+      const AgentBrowser(
+        state: 'failed',
+        error: 'needs_setup',
+        cause: 'no_machine',
+        platform: 'darwin',
+      ),
+      thisComputer: false,
+    );
+    expect(find.text('Podman has no machine'), findsOneWidget);
+    expect(
+      find.widgetWithText(
+        SelectableText,
+        'podman machine init --memory 4096 && podman machine start',
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('or ask the agent to do it'), findsOneWidget);
     expect(find.byType(FilledButton), findsNothing);
-    expect(find.text('Install'), findsNothing);
+    expect(find.text('Set up Browser on Ken Mac first'), findsNothing);
+  });
+
+  /// Each failed state with a fix, on each platform: its line, its commands and its button, as the agent's CLI
+  /// gives the same fix.
+  const fixes = <(String, String?, String, String, List<String>, String)>[
+    (
+      'podman_memory',
+      null,
+      'darwin',
+      'Podman needs 3 GB of memory, 4 GB advised. Stopping its machine stops '
+          'what runs in it.',
+      [
+        'podman machine stop && podman machine set --memory 4096 && podman '
+            'machine start',
+      ],
+      'Retry',
+    ),
+    (
+      'podman_memory',
+      null,
+      'linux',
+      'Ken Mac has less than 3 GB for Podman; the browser can\'t run on it.',
+      [],
+      'Retry',
+    ),
+    (
+      'needs_setup',
+      'no_podman',
+      'darwin',
+      'Podman isn\'t installed',
+      [
+        'brew install podman && podman machine init --memory 4096 && podman '
+            'machine start',
+      ],
+      'Install',
+    ),
+    (
+      'needs_setup',
+      'no_podman',
+      'linux',
+      'Podman isn\'t installed. Install it with your package manager.',
+      ['sudo apt install podman', 'sudo dnf install podman'],
+      'Install',
+    ),
+    (
+      'needs_setup',
+      'no_machine',
+      'darwin',
+      'Podman has no machine',
+      ['podman machine init --memory 4096 && podman machine start'],
+      'Install',
+    ),
+    (
+      'needs_setup',
+      'no_machine',
+      'linux',
+      'Podman has no machine',
+      [],
+      'Install',
+    ),
+    (
+      'needs_setup',
+      'wont_start',
+      'darwin',
+      'Podman\'s machine won\'t start',
+      ['podman machine start'],
+      'Install',
+    ),
+    (
+      'needs_setup',
+      'wont_start',
+      'linux',
+      'Podman\'s machine won\'t start',
+      [],
+      'Install',
+    ),
+    (
+      'podman_manual',
+      null,
+      'darwin',
+      'Install Podman yourself',
+      ['brew install podman'],
+      'Retry',
+    ),
+    (
+      'podman_manual',
+      null,
+      'linux',
+      'Install Podman yourself with your package manager',
+      [],
+      'Retry',
+    ),
+    (
+      'podman_install_failed',
+      null,
+      'darwin',
+      'Install Podman yourself',
+      ['brew install podman'],
+      'Retry',
+    ),
+    (
+      'podman_install_failed',
+      null,
+      'linux',
+      'Install Podman yourself with your package manager',
+      [],
+      'Retry',
+    ),
+    (
+      'podman_old',
+      null,
+      'darwin',
+      'Podman is older than 4.6',
+      ['brew upgrade podman'],
+      'Retry',
+    ),
+    (
+      'podman_old',
+      null,
+      'linux',
+      'Podman is older than 4.6. Update it with your package manager.',
+      [],
+      'Retry',
+    ),
+    (
+      'podman_down',
+      null,
+      'darwin',
+      'Podman isn\'t answering',
+      ['podman machine start'],
+      'Retry',
+    ),
+    (
+      'podman_down',
+      null,
+      'linux',
+      'Podman isn\'t answering',
+      ['podman info'],
+      'Retry',
+    ),
+    (
+      'browser_limit',
+      null,
+      'darwin',
+      'Too many browsers on Ken Mac. Stop one, then retry.',
+      [],
+      'Retry',
+    ),
+    (
+      'browser_limit',
+      null,
+      'linux',
+      'Too many browsers on Ken Mac. Stop one, then retry.',
+      [],
+      'Retry',
+    ),
+  ];
+
+  testWidgets('each failure shows its fix: line, selectable commands, "or ask '
+      'the agent to do it", button', (tester) async {
+    for (final (error, cause, platform, line, commands, button) in fixes) {
+      final reason = '$error $cause $platform';
+      app.asked.clear();
+      // Read as the agent frame carries it.
+      await show(
+        tester,
+        AgentBrowser.fromJson({
+          'state': 'failed',
+          'error': error,
+          'cause': ?cause,
+          'platform': platform,
+        })!,
+      );
+      expect(find.text(line), findsOneWidget, reason: reason);
+      expect(
+        find.byType(SelectableText),
+        findsNWidgets(commands.length),
+        reason: reason,
+      );
+      for (final command in commands) {
+        final selectable = find.widgetWithText(SelectableText, command);
+        expect(selectable, findsOneWidget, reason: reason);
+        expect(
+          tester.widget<SelectableText>(selectable).style?.fontFamily,
+          grid.AppType.monoFamily,
+          reason: reason,
+        );
+      }
+      // "or" between two commands, and the agent offered only when there is a command to give it.
+      expect(
+        find.text('or'),
+        commands.length > 1 ? findsOneWidget : findsNothing,
+        reason: reason,
+      );
+      expect(
+        find.text('or ask the agent to do it'),
+        commands.isEmpty ? findsNothing : findsOneWidget,
+        reason: reason,
+      );
+      // The button comes last, under the fix.
+      final pressed = find.widgetWithText(FilledButton, button);
+      expect(pressed, findsOneWidget, reason: reason);
+      if (commands.isNotEmpty) {
+        expect(
+          tester.getRect(pressed).top,
+          greaterThan(
+            tester.getRect(find.text('or ask the agent to do it')).bottom,
+          ),
+          reason: reason,
+        );
+      }
+      await tester.tap(pressed);
+      await tester.pump();
+      await tester.pump();
+      if (button == 'Install') {
+        expect(find.text('Set up Browser'), findsOneWidget, reason: reason);
+        await tester.tap(find.text('Cancel'));
+        await tester.pump();
+        await tester.pump();
+      } else {
+        expect(app.asked, [
+          error == 'podman_install_failed' ? 'setup' : 'retry a1',
+        ], reason: reason);
+      }
+      await tester.pumpWidget(const SizedBox());
+    }
+  });
+
+  testWidgets('the command names the machine the browser runs on', (
+    tester,
+  ) async {
+    await show(
+      tester,
+      AgentBrowser.fromJson({
+        'state': 'failed',
+        'error': 'podman_memory',
+        'machine': 'harness',
+        'platform': 'darwin',
+      })!,
+    );
+    expect(
+      find.widgetWithText(
+        SelectableText,
+        'podman machine stop harness && podman machine set --memory 4096 '
+        'harness && podman machine start harness',
+      ),
+      findsOneWidget,
+    );
+    await show(
+      tester,
+      const AgentBrowser(
+        state: 'failed',
+        error: 'podman_down',
+        machine: 'harness',
+        platform: 'darwin',
+      ),
+    );
+    expect(
+      find.widgetWithText(SelectableText, 'podman machine start harness'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('Linux podman_memory shows no command and no "or ask the '
+      'agent"', (tester) async {
+    await show(
+      tester,
+      const AgentBrowser(
+        state: 'failed',
+        error: 'podman_memory',
+        machine: 'harness',
+        platform: 'linux',
+      ),
+    );
+    expect(
+      find.text(
+        'Ken Mac has less than 3 GB for Podman; the browser can\'t run on it.',
+      ),
+      findsOneWidget,
+    );
+    expect(find.byType(SelectableText), findsNothing);
+    expect(find.text('or ask the agent to do it'), findsNothing);
+    expect(find.text('Retry'), findsOneWidget);
+  });
+
+  testWidgets('a failed browser with no platform shows today\'s line and no '
+      'command', (tester) async {
+    for (final (browser, line) in [
+      (
+        const AgentBrowser(
+          state: 'failed',
+          error: 'podman_memory',
+          machine: 'harness',
+        ),
+        'Give Podman 4 GB of memory, then retry',
+      ),
+      (
+        const AgentBrowser(
+          state: 'failed',
+          error: 'needs_setup',
+          cause: 'no_podman',
+        ),
+        'Browser isn\'t set up',
+      ),
+    ]) {
+      await show(tester, browser);
+      expect(find.text(line), findsOneWidget, reason: browser.error);
+      expect(find.byType(SelectableText), findsNothing, reason: browser.error);
+      expect(
+        find.text('or ask the agent to do it'),
+        findsNothing,
+        reason: browser.error,
+      );
+    }
   });
 
   testWidgets('podman_install_failed shows Retry on this computer only, and '
