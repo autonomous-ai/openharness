@@ -112,11 +112,11 @@ export function createKeyPress(deps: KeyPressDeps): (request: KeyPressRequest, a
     if (!deps.on()) return refuse('TEAMMATE_OFF')
     const directory = await deps.refresh()
     if (!directory) return refuse('DIRECTORY_UNAVAILABLE')
-    // After the read: a machine paired a moment ago is in the directory just read, not in the one before.
-    if (!deps.ownMachine(from.machineId)) return refuse('NOT_YOURS')
     // Only the account's own tabs, as just read, decide who leads and whose a harness is: another account's tab, or a
     // pane its roster lists in one of the account's, never makes a leader (the PM's condition, 2026-12-10), and a
-    // harness of the account that is only in another account's tab is not the account's to press keys in.
+    // harness of the account that is only in another account's tab is not the account's to press keys in. A sender on
+    // a computer the directory does not list leads none of them, so it is refused as no leader: its computer is the
+    // relay's record. The machines are this read's: one paired a moment ago is in it, not in the one before.
     const scope = accountScope(directory, (machineId) => deps.ownMachine(machineId))
     const tabsOf = (member: Member): string[] => accountTabsOf(scope, member).map((tab) => tab.id)
     // A sender in no tab of the account leaves the command's tab unknown: refused, and kept out of every tab's history.
