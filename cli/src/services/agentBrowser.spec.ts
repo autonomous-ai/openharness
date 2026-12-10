@@ -1807,7 +1807,6 @@ describe('the agent\'s commands', () => {
  *  start and stop **its own** browser." (Ken.) Its person's Stop holds it until their Start. */
 describe('the agent\'s own start and stop', () => {
   const counted = (count: ReturnType<typeof vi.fn>, name: string) => count.mock.calls.filter(([metric]) => metric === name).length
-  const UNANSWERED = { error: 'SERVICE_UNAVAILABLE', service: 'agentBrowser', retryable: true }
 
   it('a command on an off browser starts the agent\'s own, counts it once, and answers starting', async () => {
     const count = vi.fn()
@@ -1956,7 +1955,9 @@ describe('the agent\'s own start and stop', () => {
     expect(c.port.published('a2')).toBeUndefined()
   })
 
-  it('the agent\'s own stop during its start\'s catch-up leaves it off, and the start is asked again', async () => {
+  // Decision 15: its other commands are told it stopped it, the one whose start waits for catch-up too. Told "Browser
+  // didn't answer. Try again.", the agent started again the browser it had just stopped (review, #5080).
+  it('the agent\'s own stop during its start\'s catch-up leaves it off, and answers the start STOPPED_BY_AGENT', async () => {
     let caughtUp: ((ready: boolean) => void) | undefined
     const followed = vi.fn(async () => true)
     const count = vi.fn()
@@ -1966,7 +1967,7 @@ describe('the agent\'s own start and stop', () => {
     await until(() => caughtUp !== undefined)
     expect(await c.run('stop', {}, { pane: '%8' })).toEqual({ ok: true })
     caughtUp!(true)
-    expect(await answer).toEqual(UNANSWERED)
+    expect(await answer).toEqual({ error: 'STOPPED_BY_AGENT' })
     expect(turnedOn()).toEqual({ a1: true })
     expect(counted(count, 'agent_browser_agent_started')).toBe(0)
     expect(c.port.published('a2')).toBeUndefined()
@@ -2278,6 +2279,8 @@ describe('the agent\'s command and Podman\'s measure', () => {
       for (let turn = 0; turn < 5; turn++) await settled()
       return { started, joined }
     }
+    // After the agent's own stop, its person's Start is newer: the command that joins it is not told it stopped it.
+    expect(await s.requests.agent_browser_run!({ pane: '%7', ancestors: ANCESTORS, command: 'stop', args: {} }, LOCAL)).toEqual({ ok: true })
     // Catch-up fails: neither knows whether the agent runs, and each is asked again.
     const failed = await joining()
     caughtUp!(false)
@@ -2306,6 +2309,21 @@ describe('the agent\'s command and Podman\'s measure', () => {
     await eventually(() => expect(asked()).toContain('rm --force --time 10 harness-browser-a1'))
     expect(asked().filter(call => call.startsWith('create '))).toEqual([])
     expect(s.port.published('a1')).toBeUndefined()
+  })
+
+  it('the agent\'s own stop while its command waits for the measure answers it STOPPED_BY_AGENT, and nothing starts', async () => {
+    const s = alone({ platform: 'linux' })
+    let measured!: (answer: Availability) => void
+    const available = vi.spyOn(s.podman, 'available').mockImplementationOnce(() => new Promise(resolve => { measured = resolve }))
+    const answer = s.run()
+    await until(() => available.mock.calls.length === 1)
+    expect(await s.requests.agent_browser_run!({ pane: '%7', ancestors: ANCESTORS, command: 'stop', args: {} }, LOCAL)).toEqual({ ok: true })
+    expect(await answer).toEqual({ error: 'STOPPED_BY_AGENT' })
+    measured({ state: 'ready' })
+    await eventually(() => expect(asked()).toContain('rm --force --time 10 harness-browser-a1'))
+    expect(asked().filter(call => call.startsWith('create '))).toEqual([])
+    expect(s.port.published('a1')).toBeUndefined()
+    expect(turnedOn()).toEqual({})
   })
 
   it('a command whose asker went waits for no measure', async () => {
