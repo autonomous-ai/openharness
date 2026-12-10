@@ -36,7 +36,8 @@ export type KeysCode = 'USAGE' | 'BAD_KEY' | 'ONE_DIGIT' | 'TOO_MANY_KEYS' | 'RA
 /** Key names read in any case (`enter`, `ESC`, `tAb`), named as listed (PM, 2026-12-08). */
 const BY_LOWER = new Map<string, KeyName>(KEY_NAMES.map((key) => [key.toLowerCase(), key]))
 /** The keys a history entry may hold: `C-c` was sent before #5104, and an entry from then still reads. */
-const LOGGED_BY_LOWER = new Map<string, string>([...BY_LOWER, ['c-c', 'C-c']])
+export type LoggedKey = KeyName | 'C-c'
+const LOGGED_BY_LOWER = new Map<string, LoggedKey>([...BY_LOWER, ['c-c', 'C-c']])
 const isDigit = (key: string): boolean => key >= '0' && key <= '9'
 
 type KeysChecked<K> = { keys: K[] } | { code: 'USAGE' | 'BAD_KEY' | 'ONE_DIGIT' | 'TOO_MANY_KEYS'; key?: string }
@@ -181,6 +182,5 @@ export function parseKeysEntry(value: unknown): Message | null {
   if (!('keys' in checked)) return null
   // `parseMessage` takes no empty text: a stand-in lets it check the rest, and the entry keeps its own.
   const message = parseMessage({ id: v.id, tabId: v.tabId, from: v.from, to: v.to, text: '-', at: v.at })
-  // An entry's keys are only listed, never pressed: a `C-c` of before reads as a key's name.
-  return message ? { ...message, text: '', keys: checked.keys as KeyName[] } : null
+  return message ? { ...message, text: '', keys: checked.keys } : null
 }

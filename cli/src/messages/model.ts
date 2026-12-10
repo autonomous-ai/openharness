@@ -7,7 +7,7 @@
 import { randomBytes } from 'node:crypto'
 import { engineLabel } from '../lib/agentNames.js'
 import { cleanFileName } from './fileName.js'
-import type { KeyName } from './keys.js'
+import type { LoggedKey } from './keys.js'
 
 /** Who sent a message, as its header names them. */
 export interface Sender {
@@ -45,7 +45,7 @@ export interface Message {
   fyi?: true
   /** A key command's entry (`harness keys`), kept in the tab's history beside its messages and counted in its 2,000:
    *  the keys the leader pressed in its one teammate's pane. Its `text` is `''`, so it is never a message to deliver. */
-  keys?: readonly KeyName[]
+  keys?: readonly LoggedKey[]
   /** The one file sent with the message (`harness send --file`): delivered only once its copy here is whole and checked. */
   file?: FileHeader
 }
