@@ -36,9 +36,10 @@ export interface KeySendDeps {
   mates(me: Member): Promise<{ mates: Mate[]; myName: string }>
   /** `harness send`'s name matching (accountNames.ts `matchNamed`). */
   match(name: string, mates: Mate[]): Mate[]
-  /** The command's tab and the tabs it is logged under here (logTabs.ts `logTabsFor`); null for an own harness only in
-   *  another account's tab, whose leader is that account's to name. */
-  logTabs(me: Member, mate: Member): { tabId: string; tabs: LogTab[] } | null
+  /** The command's tab and the tabs it is logged under here (logTabs.ts `logTabsFor`); else why it has none: NOT_LEADER
+   *  for a sender in none of the account's tabs, which leads none of them, THEIR_TAB for an own harness only in another
+   *  account's tab, whose leader is that account's to name. */
+  logTabs(me: Member, mate: Member): { tabId: string; tabs: LogTab[] } | 'NOT_LEADER' | 'THEIR_TAB'
   /** What the target computer's last `who` answer said: the account mark, none, or no answer. */
   scope(machineId: string): 'account' | 'old' | 'unknown'
   /** A computer's name as the person knows it: this one's in the history of where the keys came from, the target's in
@@ -124,10 +125,12 @@ export function createKeySend(deps: KeySendDeps): (payload: Record<string, unkno
     // its owner's, as another account's harness is (the spec's section 4).
     if (way === 'shared' || way === 'foreign') throw refusal('OTHER_ACCOUNT', { name: mate.name })
     const placed = deps.logTabs(me, mate.member)
-    // Agent Messages turned off while the teammates' machines were asked for names leaves no tab either: said as
-    // `harness send` says it, not as another account's tab.
-    if (!placed && !deps.on()) throw new MessageError('MESSAGES_OFF', deps.offText)
-    if (!placed) throw refusal('THEIR_TAB', { name: mate.name })
+    if (typeof placed === 'string') {
+      // Agent Messages turned off while the teammates' machines were asked for names leaves no tab either: said as
+      // `harness send` says it, not as no leader or another account's tab.
+      if (!deps.on()) throw new MessageError('MESSAGES_OFF', deps.offText)
+      throw refusal(placed, { name: mate.name })
+    }
     seen.tab = placed.tabId
     // The sender is here, so each of its tabs is listed, marked `to` where the teammate is not in it (logTabs.ts); none
     // listed is the one tab both are in.

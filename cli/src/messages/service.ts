@@ -1900,13 +1900,15 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       return { mates: distinct(me, peers, names), myName: names.get(key(me))! }
     },
     match: matchNamed,
-    // The command's tab, as the target's computer finds it (directory.ts `keysTab`). None for a target in no tab of the
-    // account: an own harness only in another account's tab, whose leader is that account's to name.
+    // The command's tab, as the target's computer finds it (directory.ts `keysTab`). None for a sender in no tab of the
+    // account, which leads none of them (judged first, as the target's computer judges it), and none for a target in no
+    // tab of it: an own harness only in another account's tab, whose leader is that account's to name.
     logTabs: (me, mate) => {
       const scope = directory.account()
-      if (!inAccount(scope, mate)) return null
       const tab = keysTab(scope, me, mate)
-      return tab ? { tabId: tab.id, tabs: logTabsFor({ from: me, to: [mate], here: (m) => m.machineId === self(), primary: tab.id, tabsOf: ownTabIds }) } : null
+      if (!tab) return 'NOT_LEADER'
+      if (!inAccount(scope, mate)) return 'THEIR_TAB'
+      return { tabId: tab.id, tabs: logTabsFor({ from: me, to: [mate], here: (m) => m.machineId === self(), primary: tab.id, tabsOf: ownTabIds }) }
     },
     scope: computerScope,
     computer: machineName,

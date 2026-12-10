@@ -244,11 +244,20 @@ describe('createKeySend', () => {
   it('refuses an own harness only in another account\'s tab', async () => {
     // `web` is listed with the leader only in a tab another account owns: its leader is that account's to name.
     const web: Mate = { member: { machineId: 'm1', agentId: '0e0e1111' }, name: 'web-0e0e', bare: 'web', engine: 'codex', known: true }
-    const t = setup({ mates: async () => named(api, web), logTabs: (_me, mate) => (mate.agentId === web.member.agentId ? null : { tabId: 'app', tabs: [] }) })
+    const t = setup({ mates: async () => named(api, web), logTabs: (_me, mate) => (mate.agentId === web.member.agentId ? 'THEIR_TAB' : { tabId: 'app', tabs: [] }) })
     await expect(t.send({ pane: '%1', to: 'web', keys: ['Enter'] })).rejects.toMatchObject({ code: 'THEIR_TAB', message: 'web-0e0e is in another account\'s tab, not yours' })
     for (const spy of [t.pressHere, t.ask, t.record, t.take]) expect(spy).not.toHaveBeenCalled()
     expect(t.count.mock.calls).toEqual([['agent_keys_refused_not_yours']])
     expect(t.log.mock.calls).toEqual([[keysLogLine('sent', '-', ['Enter'], 'THEIR_TAB')]])
+  })
+
+  it('refuses a leader in none of the account\'s tabs as no leader, whatever its teammate', async () => {
+    // The leader is only in another account's tab: it leads none of the account's, so nothing is the teammate's fault.
+    const t = setup({ logTabs: () => 'NOT_LEADER' })
+    await expect(t.send({ pane: '%1', to: 'phone', keys: ['Enter'] })).rejects.toMatchObject({ code: 'NOT_LEADER', message: 'Only a harness that leads a tab presses keys.' })
+    for (const spy of [t.pressHere, t.ask, t.record, t.take, t.scope]) expect(spy).not.toHaveBeenCalled()
+    expect(t.count.mock.calls).toEqual([['agent_keys_refused_not_leader']])
+    expect(t.log.mock.calls).toEqual([[keysLogLine('sent', '-', ['Enter'], 'NOT_LEADER')]])
   })
 
   it('refuses keys to a computer whose Harness is older, in a tab too', async () => {
@@ -277,7 +286,8 @@ describe('createKeySend', () => {
 
   it('Agent Messages turned off while the names were learned leaves no tab, said as off', async () => {
     let on = true
-    const t = setup({ on: () => on, mates: async () => { on = false; return named(api) }, logTabs: () => null })
+    // Off, the account has no tabs: the sender is in none of them.
+    const t = setup({ on: () => on, mates: async () => { on = false; return named(api) }, logTabs: () => 'NOT_LEADER' })
     await expect(t.send({ pane: '%1', to: 'api', keys: ['Enter'] })).rejects.toMatchObject({ code: 'MESSAGES_OFF', message: 'Agent Messages are off.' })
     expect(t.count.mock.calls).toEqual([['agent_keys_refused_off']])
   })
