@@ -95,14 +95,21 @@ command -v gcloud >/dev/null 2>&1 || { echo "error: gcloud not found — install
 gcloud storage --help >/dev/null 2>&1 || { echo "error: this gcloud is too old for 'gcloud storage' — update the gcloud SDK" >&2; exit 1; }
 
 # Restore version.txt (if we bumped it) and clean temp files when the release doesn't finish — so a
-# failed run (e.g. build error) doesn't leave version.txt advanced with nothing published.
+# failed or interrupted run (e.g. build error, Ctrl-C) doesn't leave version.txt advanced with nothing published.
+# It gets back the exact bytes it held before the run (#5110), not the published version bumped from: a stale
+# local one stays stale, and its newline or CRLF stay as they were. One the run created is removed.
 cleanup() {
   local rc=$?
-  if [ -n "${BUMPED_FROM:-}" ] && [ "${PUBLISHED:-0}" -ne 1 ]; then
-    printf '%s\n' "$BUMPED_FROM" > "$VER_FILE"
-    echo ">> restored version.txt to $BUMPED_FROM (release did not complete)" >&2
+  if [ -n "${VER_SAVED:-}" ] && [ "${PUBLISHED:-0}" -ne 1 ]; then
+    if [ "$VER_SAVED" = absent ]; then
+      rm -f "$VER_FILE"
+      echo ">> removed version.txt, which the run created (release did not complete)" >&2
+    else
+      cat "$VER_SAVED" > "$VER_FILE"
+      echo ">> restored version.txt as it was before the run (release did not complete)" >&2
+    fi
   fi
-  rm -f "${SRC:-}" "${DST:-}" "${REMOTE_BIN:-}" "${DESCRIBE_ERR:-}" "${BUILD_LOG:-}"
+  rm -f "${VER_SNAP:-}" "${SRC:-}" "${DST:-}" "${REMOTE_BIN:-}" "${DESCRIBE_ERR:-}" "${BUILD_LOG:-}"
   return $rc
 }
 trap cleanup EXIT
@@ -167,7 +174,16 @@ if [ -n "$PREV" ] && ! python3 -I -c 'import sys; v=lambda s: tuple(map(int, s.s
 fi
 if [ "$VER" != "$CUR" ]; then
   echo ">> version: $CUR -> $VER"
-  BUMPED_FROM="$CUR"                 # cleanup() reverts to this if the release later fails
+  # Snapshot before the write, so there is no moment with version.txt changed and nothing to restore it from.
+  # cleanup() puts it back if the release later fails.
+  # VER_SAVED is set only once the copy is whole; cleanup() removes VER_SNAP either way.
+  if [ -e "$VER_FILE" ]; then
+    VER_SNAP="$(mktemp)"
+    cp "$VER_FILE" "$VER_SNAP"
+    VER_SAVED="$VER_SNAP"
+  else
+    VER_SAVED=absent
+  fi
   printf '%s\n' "$VER" > "$VER_FILE"
   touch "$VER_FILE"   # force esp_app_desc to pick up the new version on the next build
 else
