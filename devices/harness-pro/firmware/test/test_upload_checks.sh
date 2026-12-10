@@ -128,9 +128,9 @@ expect_only "pro's next version beside max's is 0.1.26" ">> next version: 0.1.26
 echo '{"harness-max":{"version":"0.1"}}' > "$T/short.json"
 expect "max version 0.1 aborts" 1 "not X.Y.Z" --board max --version-test "$T/short.json"
 
-# 8b. Only a missing key or null is absent (#5109). An entry that is not an object, falsy or not, stops both reads,
-# naming the key and what it found, and a version that is not a string stops as not X.Y.Z: never a traceback, and
-# never a first version ([] once gave 0.1.0). An object without a version, or with a null one, is absent as before.
+# 8b. Only a missing key or null is absent (#5109), as in the round dial's script. An entry that is not an object,
+# falsy or not, stops both reads, naming the key and what it found; an object whose version is missing, null, not a
+# string or not ASCII X.Y.Z stops as not X.Y.Z: never a traceback, and never a first version ([] and {} once gave 0.1.0).
 # version_read NAME RC NEEDLE BOARD JSON: --version-test on a manifest of JSON exits RC, prints NEEDLE, no traceback.
 version_read() {
     local name="$1" want="$2" needle="$3" out rc
@@ -142,16 +142,22 @@ version_read() {
 }
 for board in pro max; do
     key="harness-$board"
-    for pair in '[1,2]|array [1, 2]' "\"x\"|string 'x'" '0|number 0' '[]|array []' 'false|boolean False'; do
+    for pair in '[1,2]|array [1, 2]' "\"x\"|string 'x'" "\"\"|string ''" '0|number 0' '[]|array []' \
+        'false|boolean False'; do
         version_read "$board: a $key entry ${pair%%|*} stops" 1 "abort: manifest $key entry is ${pair#*|}, not an object" \
             "$board" "{\"commander\":{\"version\":\"1.0.0\"},\"$key\":${pair%%|*}}"
     done
     version_read "$board: a $key version 1 stops" 1 "abort: manifest $key version 1 is not X.Y.Z" \
         "$board" "{\"$key\":{\"version\":1}}"
-    for entry in null '{}' '{"version":null}'; do
-        version_read "$board: a $key entry $entry is absent" 0 ">> next version: 0.1.0 (public manifest has: none)" \
+    for entry in '{}' '{"version":null}'; do
+        version_read "$board: a $key entry $entry stops" 1 "abort: manifest $key version None is not X.Y.Z" \
             "$board" "{\"commander\":{\"version\":\"1.0.0\"},\"$key\":$entry}"
     done
+    # Arabic-Indic digits are digits to Python's \d, never to a device's X.Y.Z.
+    version_read "$board: a $key version in non-ASCII digits stops" 1 "is not X.Y.Z" \
+        "$board" "{\"$key\":{\"version\":\"\\u0661.\\u0662.\\u0663\"}}"
+    version_read "$board: a $key entry null is absent" 0 ">> next version: 0.1.0 (public manifest has: none)" \
+        "$board" "{\"commander\":{\"version\":\"1.0.0\"},\"$key\":null}"
     version_read "$board: a manifest that is not JSON stops" 1 "abort: manifest is not valid JSON" "$board" 'not json'
 done
 
