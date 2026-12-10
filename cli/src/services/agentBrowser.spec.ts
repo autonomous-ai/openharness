@@ -2828,6 +2828,31 @@ describe('the browser moves with its pane', () => {
     expect(created()).toHaveLength(1)
   })
 
+  // The first stop keeps the browser the move brings off; each further one queued another stop behind the move, which
+  // may wait minutes for the previous agent's queue: a loop of `harness browser stop` queued Podman work without bound.
+  it('a loop of the new agent\'s own stops while the move waits queues one stop, and says one', async () => {
+    const sw = startSwitching([session('a1', { browser: undefined }), session('b1', { browser: undefined })], b1Pane)
+    await sw.requests.agent_browser_start!({ agentId: 'a1' }, LOCAL)
+    await ready(sw.port, 'a1')
+    let release!: () => void
+    const released = new Promise<void>(resolve => { release = resolve })
+    vi.spyOn(Containers.prototype, 'stop').mockImplementationOnce(() => released)
+    sw.end('a1')
+    const move = vi.spyOn(Browsers.prototype, 'move')
+    const stops = vi.spyOn(Browsers.prototype, 'stop')
+    const log = vi.spyOn(console, 'log')
+    sw.move('a1', 'b1')
+    for (let n = 0; n < 25; n++) {
+      expect(await sw.requests.agent_browser_run!({ pane: '%8', ancestors: ANCESTORS, command: 'stop', args: {} }, LOCAL)).toEqual({ ok: true })
+    }
+    release()
+    expect(await move.mock.results[0]!.value).toBe(true)
+    expect(stops.mock.calls.filter(([agentId]) => agentId === 'b1')).toHaveLength(1)
+    expect(log.mock.calls.filter(([line]) => line === 'agent browser b1: stop by agent')).toHaveLength(1)
+    expect(turnedOn()).toEqual({})
+    expect(sw.port.published('b1')).toBeUndefined()
+  })
+
   it('a hold the move brings while the new agent\'s start waits for catch-up holds it', async () => {
     let caughtUp: ((ready: boolean) => void) | undefined
     const followed = vi.fn(async () => true)
