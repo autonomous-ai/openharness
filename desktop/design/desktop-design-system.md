@@ -871,9 +871,10 @@ newest last: the time (`14:02` today, `Oct 9 14:02` before) in an 88-point
 column of tabular figures; then `<sender> → <recipients>` in the control's
 medium type with the state at the row's end in metadata type; then the text's
 first line in muted 13-point body. A message between tabs follows the route with
-` · from <tab>` or ` · to <tab>` in metadata type (`lead → builder · from app`),
+` · from <tab>` or ` · to <tab>` in metadata type (`pm → builder · from app`),
 the other end's tabs by the tab strip's names, `another tab` for one the window
-has no tab for; one line, cut with its full text on hover. A message with a file shows `<name> · <size>`
+has no tab for. Route and mark are one line that each takes as it needs, cut
+with `…` only when both do not fit, the whole line on hover. A message with a file shows `<name> · <size>`
 (`build.zip · 18.4 MB`) on a line of its own after its first line, in metadata
 type; a long name is cut, never the size. The file line opens nothing of its
 own: a click on it opens the recipient, as anywhere on the row. The state is
