@@ -739,6 +739,10 @@ class _BrowserPanelState extends State<BrowserPanel> {
       () =>
           _ask(() => _app.agentBrowserRetry(widget.machineId, widget.agentId)),
     );
+    // With no fix to show, a computer that is not this one says where its setup runs, as there is no Install here.
+    if (fix == null && error == 'needs_setup' && !widget.thisComputer) {
+      return _line('Set up Browser on $_machineName first');
+    }
     return _line(
       // A failure this build has no words for reads as the browser stopping, which Retry answers too.
       fix?.line ?? _failed[error] ?? _failed['browser_stopped']!,

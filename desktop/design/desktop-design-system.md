@@ -394,8 +394,9 @@ is never in the saved layout or the desk.
   line with no command has no `or ask the agent to do it`. A computer with an
   older Harness, which does not say which it is, gets the failed states'
   words alone (`Podman is not running` and Retry, `Browser isn't set up` and
-  Install on that computer only, `Browser data can't be read` alone), as do
-  the states no command fixes. Then the panel's own: `Browser is slow here` and Retry,
+  Install on that computer, `Set up Browser on Mac Studio first` alone from
+  another, `Browser data can't be read` alone), as do the states no command
+  fixes (a setup with no cause too). Then the panel's own: `Browser is slow here` and Retry,
   `Browser lost its connection` and Retry (after the panel's one silent
   reconnect), `Browser is open in too many places`, `Only its owner can open
   this browser`, `Reconnect this machine to open its browser`, `This computer
