@@ -135,8 +135,9 @@ export interface DirectoryDeps {
   extra?(desk: DirectoryTab[], machines: ReadonlyMap<string, string | null>): DirectoryTab[]
   /** This computer's machine id, read at each use: it is the sign-in's, which can change while the service runs. */
   self?(): string
-  /** The harnesses here its computer started for a guest (their sessions' `guest`), by agent id: asked at each use, as
-   *  one may start after the tabs were read. */
+  /** The harnesses their computers started for a guest, by `${machineId}/${agentId}`: this one's by their sessions'
+   *  `guest`, the account's others' as their answers to `who` say. Asked at each use, as one may start after the tabs
+   *  were read. */
   guests?(): ReadonlySet<string>
   now?(): number
 }
@@ -252,13 +253,12 @@ export class MessageDirectory {
   }
 
   /** The account's own tabs and harnesses, while Agent Messages are on; none while they are off or nothing was read. A
-   *  harness here started for a guest is the guest's, never the account's, whatever tab of the account it is in: a tab
-   *  both share still carries its messages (`shared`), as sharing works as before. */
+   *  harness its computer started for a guest is the guest's, never the account's, whatever tab of the account it is in:
+   *  a tab both share still carries its messages (`shared`), as sharing works as before. */
   account(): AccountScope {
     if (!this.on()) return NO_ACCOUNT
     const guests = this.deps.guests?.()
     if (!guests?.size || !this.value) return this.scope
-    const self = this.deps.self?.()
-    return accountScope(this.value, (pane) => this.ownMachine(pane.machineId) && !(pane.machineId === self && guests.has(pane.agentId)))
+    return accountScope(this.value, (pane) => this.ownMachine(pane.machineId) && !guests.has(`${pane.machineId}/${pane.agentId}`))
   }
 }
