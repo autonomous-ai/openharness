@@ -14,11 +14,10 @@ CFLAGS = ['-std=c11', '-D_DEFAULT_SOURCE', '-Wall', '-Wextra', '-Werror', '-O1',
           '-fsanitize=undefined,bounds', '-fno-sanitize-recover=all']
 FACES = ['mx_sb_52', 'mx_sb_48', 'mx_sb_46', 'mx_sb_44', 'mx_sb_30', 'mx_rg_30', 'mx_bd_50', 'mx_bd_44',
          'mx_sb_64', 'mx_rg_36', 'mx_sb_112', 'mx_sb_80', 'mx_sb_36', 'mx_sb_34', 'mx_sb_32', 'mx_sb_28',
-         'mx_sb_26', 'mx_bd_28']
+         'mx_sb_26', 'mx_bd_28', 'mx_bd_30']
 # The faces that draw fixed words keep ink for those letters alone.
 CUT = {'mx_sb_48': 'No agents yet', 'mx_bd_50': 'H', 'mx_bd_44': 'H', 'mx_sb_112': '0123456789:dhm+ ',
-       'mx_sb_80': '0123456789:', 'mx_sb_36': 'Listening Sending', 'mx_sb_26': 'Needs you',
-       'mx_bd_28': '0123456789'}
+       'mx_sb_80': '0123456789:', 'mx_sb_26': 'Needs you', 'mx_bd_28': '0123456789', 'mx_bd_30': 'H'}
 # Latin-1, then the Vietnamese precomposed letters and the 12 outside that block; a face's extras follow.
 CODEPOINTS = list(range(32, 256)) + list(range(0x1ea0, 0x1efa)) + [0x102, 0x103, 0x110, 0x111, 0x128, 0x129,
                                                                    0x168, 0x169, 0x1a0, 0x1a1, 0x1af, 0x1b0]
@@ -95,6 +94,12 @@ class MaxFontTests(unittest.TestCase):
             font = parse(self.text, name)
             for cp in (ord('W'), 0x01a0, 0x2026):
                 self.assertTrue(ink(font, cp), '%s U+%04X' % (name, cp))
+
+    def test_apps_name_face_draws_any_name(self):
+        # The Apps card's name is the daemon's: any letter, as Talk's state word is drawn from the same face.
+        font = parse(self.text, 'mx_sb_36')
+        for cp in [ord(ch) for ch in 'VS Code Ghostty WezTerm'.replace(' ', '')] + [0x01a0]:
+            self.assertTrue(ink(font, cp), 'U+%04X' % cp)
 
     def test_card_text_faces_draw_the_rounds_marks(self):
         for name in ('mx_rg_36', 'mx_sb_32'):
