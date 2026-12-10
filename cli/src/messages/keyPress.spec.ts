@@ -339,14 +339,37 @@ describe('createKeyPress', () => {
     for (let n = 0; n < 30; n++) expect(await press(request({ id: id(n) }))).toEqual({ state: 'sent' })
     expect(await press(request({ id: id(30) }))).toEqual({ error: 'RATE_LIMITED' })
     expect(deps.door).toHaveBeenCalledTimes(30)
-    expect(records.at(-1)).toEqual({ entry: expect.objectContaining({ id: id(30), tabId: 'app' }), result: { error: 'RATE_LIMITED' },
-      reason: '60 keys a minute: try again in 60 s.' })
+    // Past its rate, a sender fills no history: the command is answered so again if it arrives late, and kept nowhere else.
+    expect(records).toHaveLength(30)
+    expect(await press(request({ id: id(30) }))).toEqual({ error: 'RATE_LIMITED' })
+    expect(records).toHaveLength(30)
     // Each sender has its own: pm, which leads `web`, presses on.
     expect(await press(request({ id: id(31), from: fromPm }))).toEqual({ state: 'sent' })
     // A minute on, the leader's keys are its own again.
     clock += 60_000
     expect(await press(request({ id: id(32) }))).toEqual({ state: 'sent' })
     expect(deps.door).toHaveBeenCalledTimes(32)
+  })
+
+  it('a sender that leads no tab fills the history no faster than a leader presses keys', async () => {
+    let clock = 1_000
+    const { press, deps, records } = setup({ directory: directoryOf(app, web), now: () => clock, lastRead: () => clock })
+    const id = (n: number): string => `m${String(n).padStart(7, '0')}`
+    const enter = (n: number) => press(request({ id: id(n), from: fromOther, keys: ['Enter'] }))
+    const answers: KeyPressResult[] = []
+    for (let n = 0; n < 100; n++) answers.push(await enter(n))
+    expect(records).toHaveLength(60)
+    expect(records.every((r) => 'error' in r.result && r.result.error === 'NOT_LEADER')).toBe(true)
+    // Past its 60 a minute, refused as over the rate and kept out of the history, for a late copy too.
+    expect(answers.slice(60)).toEqual(Array(40).fill({ error: 'RATE_LIMITED' }))
+    expect(await enter(99)).toEqual({ error: 'RATE_LIMITED' })
+    expect(records).toHaveLength(60)
+    expect(deps.door).not.toHaveBeenCalled()
+    // A leader's keys are its own.
+    expect(await press(request({ id: id(100) }))).toEqual({ state: 'sent' })
+    clock += 60_000
+    expect(await enter(101)).toEqual({ error: 'NOT_LEADER' })
+    expect(records).toHaveLength(62)
   })
 
   it('presses once for a command that arrives twice', async () => {

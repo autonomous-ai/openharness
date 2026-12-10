@@ -333,6 +333,22 @@ describe('createKeySend', () => {
     await expect(t.send({ pane: '%1', to: 'api', keys: sixteen })).resolves.toMatchObject({ state: 'sent' })
   })
 
+  it('a sender that leads no tab fills this computer\'s log no faster than a leader presses keys', async () => {
+    const t = setup({ leads: () => false })
+    const enter = () => t.send({ pane: '%1', to: 'api', keys: ['Enter'] }).catch((error: unknown) => error)
+    for (let i = 0; i < 100; i++) await enter()
+    expect(t.record).toHaveBeenCalledTimes(60)
+    expect(t.record.mock.calls.every(([, result]) => (result as { error?: string }).error === 'NOT_LEADER')).toBe(true)
+    // Past its 60 a minute, refused as over the rate, kept nowhere; nothing of a leader's rate was taken.
+    expect(await enter()).toMatchObject({ code: 'RATE_LIMITED', message: '60 keys a minute: try again in 60 s.' })
+    expect(t.count.mock.calls.at(-1)).toEqual(['agent_keys_refused_rate'])
+    expect(t.take).not.toHaveBeenCalled()
+    expect(t.ask).not.toHaveBeenCalled()
+    t.tick(60_000)
+    expect(await enter()).toMatchObject({ code: 'NOT_LEADER' })
+    expect(t.record).toHaveBeenCalledTimes(61)
+  })
+
   it('says what another machine said, in this computer\'s words', async () => {
     const cases: Array<[() => Promise<Record<string, unknown>>, KeysCode, string, string]> = [
       [() => Promise.reject(new RefusedError('NOT_LEADER', 'not the tab\'s leader')), 'NOT_LEADER', 'Only a harness that leads a tab presses keys.', 'not_leader'],

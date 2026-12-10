@@ -528,10 +528,11 @@ describe('harness keys across the account', () => {
     // pm's computer would press whatever it is asked, as one that judges by an older rule does (rolled back since it last
     // answered who with the account mark).
     const t = setup({ tabs: [{ id: 'app', name: 'app', panes: [lead, api], leader: lead }, { id: 'web', name: 'web', panes: [builder, pm, phone], leader: pm }] })
-    // lead into pm, which leads `web`: 64 keys of refusals take nothing of lead's 60 a minute.
-    for (let i = 0; i < 4; i++) {
-      expect(await t.ask({ action: 'keys', pane: '%1', to: 'pm', keys: Array(16).fill('Enter') })).toEqual({ error: 'LEADS_TAB', detail: 'pm-pm leads a tab: ask the person.' })
-    }
+    // lead into pm, which leads `web`: 48 keys of refusals take nothing of lead's 60 a minute. Its refusals have 60 a
+    // minute of their own, past which one is refused as over the rate.
+    const intoPm = () => t.ask({ action: 'keys', pane: '%1', to: 'pm', keys: Array(16).fill('Enter') })
+    for (let i = 0; i < 3; i++) expect(await intoPm()).toEqual({ error: 'LEADS_TAB', detail: 'pm-pm leads a tab: ask the person.' })
+    expect(await intoPm()).toEqual({ error: 'RATE_LIMITED', detail: '60 keys a minute: try again in 60 s.' })
     // api leads no tab.
     expect(await t.ask({ action: 'keys', pane: '%2', to: 'builder', keys: ['Enter'] })).toEqual({ error: 'NOT_LEADER', detail: NOT_LEADER })
     expect(t.rpcCalls.filter(([, p]) => p.action === 'press' || p.action === 'press_account')).toEqual([])
