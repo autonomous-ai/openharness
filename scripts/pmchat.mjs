@@ -26,7 +26,7 @@ const SEEN_MAX = 1024; // ids remembered across reconnects within one listen, to
 const USAGE = `usage: pmchat new
        pmchat join <code>
        pmchat send --as <name> --to <name|all> <text...>
-       pmchat listen --as <name>
+       pmchat listen --as <name> [--once]
        pmchat read --as <name> [--since <duration, e.g. 1h>]`;
 
 class Exit extends Error {
@@ -189,7 +189,7 @@ async function* lines(body, onChunk) {
 }
 
 // Handles one ntfy event: prints it if it is for `me`, then moves the saved position past it.
-function reader(me, key) {
+function reader(me, key, onMine) {
   const seen = new Set();
   return (line) => {
     let ev;
@@ -202,10 +202,10 @@ function reader(me, key) {
     seen.add(ev.id);
     if (seen.size > SEEN_MAX) seen.delete(seen.values().next().value);
     const msg = open(key, ev.message);
-    if (msg && msg.from !== me && (msg.to === me || msg.to === 'all')) {
-      process.stdout.write(`[${msg.from} → ${msg.to}] ${msg.text}\n`);
-    }
+    const mine = Boolean(msg && msg.from !== me && (msg.to === me || msg.to === 'all'));
+    if (mine) process.stdout.write(`[${msg.from} → ${msg.to}] ${msg.text}\n`);
     savePosition(me, ev.id);
+    if (mine) onMine?.();
     return ev.id;
   };
 }
@@ -297,7 +297,7 @@ async function stream(url, handle) {
 }
 
 async function cmdListen(args) {
-  const { values, positionals } = parse(args, { as: { type: 'string' } });
+  const { values, positionals } = parse(args, { as: { type: 'string' }, once: { type: 'boolean' } });
   if (positionals.length) throw usage();
   names(values, ['as']);
   const { topic, key } = channel();
@@ -313,8 +313,14 @@ async function cmdListen(args) {
   for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) {
     process.once(sig, () => process.stdout.write('', () => process.exit(128 + constants.signals[sig])));
   }
-  const read = reader(me, key);
-  const handle = (line) => { since = read(line) ?? since; };
+  // --once: end at the first message printed, its position saved, so an agent runs it as a background command that
+  // wakes it on that message (no tool's time limit), then starts it again; what came after is read by the next one.
+  let done = false;
+  const read = reader(me, key, values.once ? () => {
+    done = true;
+    process.stdout.write('', () => process.exit(0));
+  } : undefined);
+  const handle = (line) => { if (!done) since = read(line) ?? since; };
   let delay = BACKOFF_MIN;
   for (;;) {
     const started = Date.now();
