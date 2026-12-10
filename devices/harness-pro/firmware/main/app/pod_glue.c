@@ -989,7 +989,7 @@ void pod_ui_talk_capped(pod_ui_t *u, uint32_t now_ms)
         return;
     }
     // The stop tap's own step, so the frame sends exactly as after a tap. Its VOICE_END is not performed: the cap's stop already
-    // sent the recording's end, and a second would be a second end on the wire.
+    // sent the recording's end, and the one end on the wire is that (pro_voice_end would drop a second one while waiting anyway).
     (void)pod_nav_act(&u->nav, &u->model, POD_A_TALK, 0, now_ms);
     u->hands_free = false;
 }
