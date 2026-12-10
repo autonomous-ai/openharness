@@ -23,10 +23,11 @@ void ph_needs_talk_frame(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *
     const pod_view_t v = nav->stack[nav->depth - 1].view;
     if (v == POD_V_AGENT) ph_view_agent(f, nav, m, now_ms);
     else if (v == POD_V_RECAP) ph_view_recap(f, nav, m, now_ms);
-    else if (pod_view_agent_of(nav, m)) ph_view_talk(f, nav, m, now_ms);
-    else {
-        const pod_talked_t *r = talked_row(nav, m);
-        ph_talk_scene(f, r ? r->engine : NULL, r ? r->name : NULL, nav->sending, talk_started(nav), now_ms);
+    else {   // Pets' listening (sending) screen, as ph_view_talk draws it, its name clear of the ‹
+        const pod_agent_t *a = pod_view_agent_of(nav, m);
+        const pod_talked_t *r = a ? NULL : talked_row(nav, m);
+        ph_talk_scene_w(f, a ? a->engine : r ? r->engine : NULL, a ? a->name : r ? r->name : NULL, PH_NEEDS_TITLE_W, nav->sending,
+                        talk_started(nav), now_ms);
     }
 }
 

@@ -13,7 +13,7 @@
 // v7's colours: --ink, --ink2, --ink3 (the mic and ›), --surf (the cards), --surf2 (‹ and the pets' circles), --sep; its orange is the band's.
 enum { BG = PH_AGENT_BG, INK = 0xFFFFFF, GREY = PH_NEEDS_GREY, MIC = 0x636366, SURF = PH_NEEDS_SURF, SURF2 = PH_NEEDS_SURF2, SEP = 0x38383A };
 enum {
-    TITLE_CY = 54, TITLE_W = 500, LEAD = 44, LEAD_GAP = 14,
+    TITLE_CY = 54, TITLE_W = PH_NEEDS_TITLE_W, LEAD = 44, LEAD_GAP = 14,
     BACK_X = 28, BACK_Y = 24, BACK = 60,
     // a list card's row: v7's .li, 24 px in on the left, 30 on the right, 22 between its parts; the rule between rows from 108 px in
     LIST_X = 32, LIST_W = 656, LIST_R = 34, PAD_L = 24, PAD_R = 30, GAP = 22, SEP_IN = 108, SEP_H = 2,
