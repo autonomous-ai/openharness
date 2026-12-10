@@ -680,6 +680,11 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   /** A harness's name told, as a bare name is matched (accountNames.ts `matchNamed`): in lower case, `harness` while none
    *  is told. */
   const bareName = (told: string): string => (plainName(told) || UNKNOWN_NAME).toLowerCase()
+  /** Whether a harness is one of the account's own on another of its computers that has not told its names since it came
+   *  into the directory (`scopes`, set by its answer to `who`): its name may be one another account's harness also has
+   *  (accountNames.ts `matchNamed`). */
+  const unheard = (member: Member): boolean => !foreign(member) && member.machineId !== self() && directory.ownMachine(member.machineId)
+    && !scopes.has(member.machineId)
 
   /**
    * Teammates by their one name (`names`, from `namesOf`), with `bare`, the name told in lower case, which `harness send`
@@ -703,7 +708,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     for (const name of [teammate(me).name, ...said]) counts.set(name.toLowerCase(), (counts.get(name.toLowerCase()) ?? 0) + 1)
     return mates.map((m, i) => {
       const named = foreign(m.member) ? accounts.get(m.member.accountId!) : undefined
-      return { ...m, name: names.get(key(m.member))!, bare: bareName(m.told),
+      return { ...m, name: names.get(key(m.member))!, bare: bareName(m.told), ...(unheard(m.member) ? { unheard: true } : {}),
         harness: (counts.get(said[i].toLowerCase()) ?? 0) > 1 ? `${m.name} (${idStart(m.member.agentId)})` : m.name,
         // A shared tab's note names its account (`Bob's account`), as a message's header does.
         ...(foreign(m.member) ? { account: named?.name || idStart(m.member.accountId!), marker: named?.marker ?? markerLabel(idStart(m.member.accountId!)) } : {}) }
@@ -1336,7 +1341,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       const names = namesOf([])
       const here = new Map(live().map((s) => [s.agentId, s]))
       return [...listed.values()].map((member) => ({ member, name: names.get(key(member))!,
-        bare: bareName(toldName(member, here.get(member.agentId))), ...(foreign(member) ? { account: member.accountId } : {}) }))
+        bare: bareName(toldName(member, here.get(member.agentId))), ...(foreign(member) ? { account: member.accountId } : {}), ...(unheard(member) ? { unheard: true } : {}) }))
     }
     const known = read()
     const learned = await learnNamesFor([wanted], known, directory.account().members)

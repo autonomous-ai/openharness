@@ -156,15 +156,21 @@ const own = (m: { account?: string }): boolean => m.account === undefined
  * before its title changed, or before it had one (`harness-1a2b`). Another account's harness is that name only by its
  * full name, or the start of it: its title and its id are its account's word, and either could be shaped as an own
  * harness's name or id is.
+ *
+ * Another account's harness found by any other name is also each of the account's own whose computer has not told its
+ * name (`unheard`): that one may have the name, and the message meant for it would leave the account. Its full name,
+ * `<account>/…`, still reaches it.
  */
-export function matchNamed<M extends { member: Member; name: string; bare?: string; account?: string }>(wanted: string, mates: readonly M[]): M[] {
+export function matchNamed<M extends { member: Member; name: string; bare?: string; account?: string; unheard?: boolean }>(wanted: string, mates: readonly M[]): M[] {
   const lower = wanted.toLowerCase()
   const full = mates.filter((m) => m.name.toLowerCase() === lower)
   if (full.length) return full
   const shaped = SHAPED.exec(lower)?.[1]
   const byId = shaped === undefined ? [] : mates.filter((m) => own(m) && m.member.agentId.toLowerCase().startsWith(shaped))
   const found = byName(lower, mates, shaped !== undefined)
-  return [...found, ...byId.filter((m) => !found.includes(m))]
+  const all = [...found, ...byId.filter((m) => !found.includes(m))]
+  const unsure = all.some((m) => !own(m) && !m.name.toLowerCase().startsWith(lower))
+  return unsure ? [...all, ...mates.filter((m) => m.unheard && !all.includes(m))] : all
 }
 
 /** `matchNamed` past the full name and the ids a shaped name starts. `shaped`: `lower` is shaped as a name, and another

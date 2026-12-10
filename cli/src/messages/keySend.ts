@@ -21,8 +21,9 @@ import { MessageError, shown } from './model.js'
 import { NotSentError, RefusedError } from './rpc.js'
 
 /** A harness as `harness send` names it: `name` its one name (`api-1a2b`), `bare` its display name in lower case, which
- *  reaches it while no other harness has it; `known` when its engine is this computer's word or its machine's. */
-export interface Mate { member: Member; name: string; bare?: string; engine: string; known: boolean }
+ *  reaches it while no other harness has it; `known` when its engine is this computer's word or its machine's;
+ *  `unheard`, one of the account's own whose computer has not told its names (accountNames.ts `matchNamed`). */
+export interface Mate { member: Member; name: string; bare?: string; engine: string; known: boolean; unheard?: boolean }
 
 export interface KeySendDeps {
   self(): string
