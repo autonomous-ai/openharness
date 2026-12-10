@@ -315,8 +315,12 @@ void max_feed_turn(max_feed_t *f, const char *id, const char *kind, const char *
         if (!set_add(f, f->busy, id)) return;
         // With needs on, a turn.started forgets the question's request, as on the Pro.
         if (m->needs_on) set_remove(f->quest, id);
-        if (new_turn) pod_model_turn(m, id, "started", "", 0, now_ms);
-        if (new_turn && on_page(f, id)) scroll_reset(f);
+        if (new_turn) {
+            pod_model_turn(m, id, "started", "", 0, now_ms);
+            // A new turn covers the recap: the bell no longer counts the last one's entry, nor opens a page without it.
+            pod_model_unread_read(m, id);
+            if (on_page(f, id)) scroll_reset(f);
+        }
         feed_verb(f, id, text, now_ms);
     } else if (!strcmp(kind, "verb")) {
         if (set_find(f->busy, id) >= 0) feed_verb(f, id, text, now_ms);   // a late read never revives an idle agent
