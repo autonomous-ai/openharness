@@ -43,6 +43,8 @@ export interface KeySendDeps {
   logTabs(me: Member, mate: Member): { tabId: string; tabs: LogTab[] } | 'NOT_LEADER' | 'THEIR_TAB'
   /** What the target computer's last `who` answer said: the account mark, none, or no answer. */
   scope(machineId: string): 'account' | 'old' | 'unknown'
+  /** Whether a harness leads one of the account's tabs, as the tabs read for this command say (directory.ts `leads`). */
+  leads(member: Member): boolean
   /** A computer's name as the person knows it: this one's in the history of where the keys came from, the target's in
    *  "Update Harness on <computer>." */
   computer(machineId: string): string
@@ -84,8 +86,8 @@ export function metricOf(code: KeysCode | string): ProductUsageMetric {
 }
 
 /**
- * What another machine's answer means for the sender. Its refusal comes in its own code; a machine with no `press`
- * (UNKNOWN_ACTION), a daemon with no Agent Messages for it (UNSUPPORTED), or one that judges by its tab rule alone
+ * What another machine's answer means for the sender. Its refusal comes in its own code; a machine with no
+ * `press_account` (UNKNOWN_ACTION), a daemon with no Agent Messages for it (UNSUPPORTED), or one that judges by its tab rule alone
  * (NOT_IN_TAB, from before the account's rules: the design's section 7), is too old. Only a request that never left
  * this computer is offline: after it left, a line that closed or went quiet, or a fault of the other computer's own,
  * may have come after the keys went in (UNCONFIRMED).
@@ -145,9 +147,6 @@ export function createKeySend(deps: KeySendDeps): (payload: Record<string, unkno
     // The tabs and the names read: the teammate's computer is asked only while its whole time is left of this command's,
     // so the command line never gives up while a press may still happen. Nothing is sent, and nothing taken of the rate.
     if (at - started > KEYS_TIMES.send - KEYS_TIMES.ask) throw refusal('DIRECTORY_UNAVAILABLE', {})
-    const retryIn = deps.rate.wait(session.agentId, checked.keys.length, at)
-    if (retryIn > 0) throw refusal('RATE_LIMITED', { retryIn })
-    deps.rate.take(session.agentId, checked.keys.length, at)
     const request: KeyPressRequest = {
       id: deps.newId(), keys: checked.keys,
       from: { ...me, name: myName, engine: session.engine, machine: deps.computer(me.machineId) },
@@ -155,13 +154,27 @@ export function createKeySend(deps: KeySendDeps): (payload: Record<string, unkno
       // The engine as this computer knows it, for the teammate's computer to tell the pane now holds another harness.
       ...(mate.known ? { engine: mate.engine } : {}),
     }
+    const entry: KeysEntry = { id: request.id, tabId: placed.tabId, from: request.from, to: request.to, keys: checked.keys, at, tabs: placed.tabs }
+    // The leader rule, judged here too from this computer's own tabs, before the rate is taken: the target's computer is
+    // never the only judge, as one rolled back since it last answered who judges by an older rule. Kept in this
+    // computer's log as the target computer's refusal would be.
+    const judged = !deps.leads(me) ? 'NOT_LEADER' : deps.leads(mate.member) ? 'LEADS_TAB' : null
+    if (judged) {
+      const text = keysRefusal(judged, { name: mate.name })
+      deps.record(entry, { error: judged }, text)
+      throw new MessageError(judged, text)
+    }
+    const retryIn = deps.rate.wait(session.agentId, checked.keys.length, at)
+    if (retryIn > 0) throw refusal('RATE_LIMITED', { retryIn })
+    deps.rate.take(session.agentId, checked.keys.length, at)
     if (way === 'here') {
       const result = await deps.pressHere(request, me.machineId)
       if ('error' in result) throw refusal(result.error, { name: mate.name, computer: deps.computer(mate.member.machineId) })
       return request.id
     }
-    const entry: KeysEntry = { id: request.id, tabId: placed.tabId, from: request.from, to: request.to, keys: checked.keys, at, tabs: placed.tabs }
-    const result = await deps.ask(mate.member.machineId, { action: 'press', ...request }, KEYS_TIMES.ask).then(
+    // Under an action of its own: a computer from before the account's rules has none, answers UNKNOWN_ACTION, and is
+    // too old (`relayCode`), where its `press` would judge the command by its tab rule alone.
+    const result = await deps.ask(mate.member.machineId, { action: 'press_account', ...request }, KEYS_TIMES.ask).then(
       // An answer that is not `sent` says nothing of the keys: they may have gone in.
       (answer): KeyPressResult => (answer.state === 'sent' ? { state: 'sent' } : { error: 'UNCONFIRMED' }),
       (error: unknown): KeyPressResult => ({ error: relayCode(error) }))

@@ -5,9 +5,9 @@
  * default). This is the whole service,
  * on the core's API, in the core's process or in its own (services/messages.ts, services/messagesProcess.ts):
  * - `send`: from `harness send` in an agent's pane, over this machine's socket. The pane names the sender.
- * - `keys`: from `harness keys` in the pane of a harness that leads a tab, the same way (keySend.ts); and `press`, its
- *   keys for a harness here that leads none, from another of the owner's machines over the paired relay, which must be
- *   the computer the relay's record names (keyPress.ts).
+ * - `keys`: from `harness keys` in the pane of a harness that leads a tab, the same way (keySend.ts); and `press_account`
+ *   (`press` from an older sender), its keys for a harness here that leads none, from another of the owner's machines
+ *   over the paired relay, which must be the computer the relay's record names (keyPress.ts).
  * - `file_begin`, `file_chunk`: a file sent with a message (docs/plans/2026-12-09-send-file-design.md), from
  *   `harness send --file` in a pane here before its `send`, and from another machine before its `deliver`: the
  *   owner's over the paired relay, another account's through a tab shared with this one (`answerTab`).
@@ -50,7 +50,7 @@ import { agentSettingsPath, askThePersonFirst, readAgentSettings } from '../lib/
 import type { AGENT_MESSAGES_REFUSALS } from '../lib/productUsageContract.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import { primaryRuntime, sessionForPaneId, terminalRouteKey } from '../lib/terminalRuntime.js'
-import { accountTabsOf, type DirectoryTab, inAccount, keysTab, MessageDirectory, type Member } from './directory.js'
+import { accountTabsOf, type DirectoryTab, inAccount, keysTab, leads, MessageDirectory, type Member } from './directory.js'
 import { PaneInbox } from './inbox.js'
 import { Mailbox, type MailboxAgent } from './mailbox.js'
 import { accountList, CHUNK_BYTES, chunkCount, type DeliveryStatus, type FileHeader, fileLine, type FromTab, LIMITS, LONG_TEXT, longAdvice, type Message, MessageError, messageId, moreLine, NOT_FROM_ASKER, note, parseFileHeader, parseMessage, type Recipient, rendered, shown, tabLabel, type TabNote, type Teammate } from './model.js'
@@ -1961,6 +1961,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       return { tabId: tab.id, tabs: logTabsFor({ from: me, to: [mate], here: (m) => m.machineId === self(), primary: tab.id, tabsOf: ownTabIds }) }
     },
     scope: computerScope,
+    leads: (member) => leads(directory.account(), member),
     computer: machineName,
     // A machine neither this one nor the account's is one shared with this account: its owner's, never the person's. A
     // harness this computer started for a guest is the guest's, as another account's is.
@@ -1980,8 +1981,9 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     newId: messageId,
   })
 
-  /** `press`: a key command from a leader on another of the person's computers, over the paired relay, whose record of
-   *  that computer (`asker`) the command must name (keyPress.ts). A refusal is answered in its own code, which the
+  /** `press_account`, and `press` from an older sender, judged by the same rules: a key command from a leader on another
+   *  of the person's computers, over the paired relay, whose record of that computer (`asker`) the command must name
+   *  (keyPress.ts). A refusal is answered in its own code, which the
    *  leader's computer says in its own words (keySend.ts): UNCONFIRMED stays UNCONFIRMED, as the keys may be in. */
   async function press(payload: Record<string, unknown>, asker: Asker): Promise<Record<string, unknown>> {
     const request = parseKeyPress(payload)
@@ -2770,7 +2772,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
         // A pane is only this machine's to name, and `show`'s name only this machine's CLI to resolve; a hand-over, its
         // status and its names are another machine's daemon's to ask, over the relay, never a process here's.
         const fromHere = ['send', 'keys', 'wake', 'resolve'].includes(String(payload.action))
-        if (['send', 'keys', 'wake', 'resolve', 'deliver', 'press', 'status', 'who', 'started', 'handed', 'tab_pub', 'tab_pin', 'tab_pin_changed', 'tab_keychange'].includes(String(payload.action)) && asker.local !== fromHere) {
+        if (['send', 'keys', 'wake', 'resolve', 'deliver', 'press', 'press_account', 'status', 'who', 'started', 'handed', 'tab_pub', 'tab_pin', 'tab_pin_changed', 'tab_keychange'].includes(String(payload.action)) && asker.local !== fromHere) {
           throw new MessageError(fromHere ? 'LOCAL_ONLY' : 'REMOTE_ONLY', fromHere ? 'That is asked on this machine only.' : 'Only another of your machines hands messages over.')
         }
         // The person's own windows, here or over the relay, manage shared tabs; another of the owner's machines asks
@@ -2785,7 +2787,8 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
           // `harness show <Name-xxxx>`: which harness of the account that is, and on which computer.
           case 'resolve': return resolve(payload)
           case 'deliver': return deliver(payload, asker)
-          case 'press': return press(payload, asker)
+          case 'press':
+          case 'press_account': return press(payload, asker)
           case 'status': return statusOf(payload)
           // A harness this computer started for a guest is the guest's: never named to the account's other computers.
           case 'who': return whoAre(payload, (agentId) => !guestHere(agentId))
@@ -2824,7 +2827,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
         // refusal: a file's is its own line above. A `show` of a name no harness has is no refusal: the CLI shows by it
         // as before (agentClient/commands.ts).
         const refused = payload.action === 'resolve' && answer.error === 'UNKNOWN_RECIPIENT' ? undefined : ACCOUNT_REFUSALS.get(answer.error)
-        if (refused && !fileRefused && payload.action !== 'keys' && payload.action !== 'press') console.log(`[agent-messages] refused · ${answer.error}`)
+        if (refused && !fileRefused && !['keys', 'press', 'press_account'].includes(String(payload.action))) console.log(`[agent-messages] refused · ${answer.error}`)
         // A `harness send` (a file's first request among them, refused for what its message would be) or `harness show`
         // refused for whom it names. NOT_YOURS is counted where it is found (`fromAsker`).
         if (refused && asker.local && (payload.action === 'send' || payload.action === 'file_begin' || payload.action === 'resolve')) {

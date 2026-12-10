@@ -51,6 +51,7 @@ function setup(over: Partial<KeySendDeps> = {}) {
     // Every target shares the leader's tab but where a test says otherwise: logged under it alone, as before.
     logTabs: () => ({ tabId: 'app', tabs: [] }),
     scope,
+    leads: (member) => member.machineId === 'm1' && member.agentId === 'lead',
     computer: (machineId) => (machineId === 'm1' ? 'Mac' : 'Phone'),
     way: (member) => (member.accountId ? 'foreign' : member.machineId === 'm1' ? 'here' : 'relay'),
     pressHere, ask, rate, record, count, log, forget,
