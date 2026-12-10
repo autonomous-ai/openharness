@@ -175,27 +175,31 @@ describe('bundleRuntime', () => {
     expect(run('left-pad')).toBe('harness loads no module by name: left-pad')
   })
 
-  it('keeps ws working: 64 KiB each way over a local socket', async () => {
+  it('keeps ws working: 64 KiB of bytes and a UTF-8 text each way over a local socket', async () => {
     // Past ws's sizes for its helpers (48 bytes to mask, 32 to unmask), so each frame takes the path a helper would
-    // otherwise have taken.
+    // otherwise have taken. ws checks each text it receives is UTF-8, the other helper's work.
     const { dir } = await bundle({
       'entry.mjs': [
         "import { randomBytes } from 'node:crypto'",
         "import { WebSocket, WebSocketServer } from 'ws'",
         "const server = new WebSocketServer({ host: '127.0.0.1', port: 0 })",
-        "server.on('connection', (socket) => socket.on('message', (data) => socket.send(data)))",
+        "server.on('connection', (socket) => socket.on('message', (data, binary) => socket.send(data, { binary })))",
         "await new Promise((resolve) => server.once('listening', resolve))",
         'const sent = randomBytes(65536)',
+        "const text = 'é ✓ € '.repeat(64)",
         'const client = new WebSocket(`ws://127.0.0.1:${server.address().port}`)',
-        "client.once('open', () => client.send(sent))",
-        "const echoed = await new Promise((resolve, reject) => { client.once('message', resolve); client.once('error', reject) })",
-        'console.log(JSON.stringify({ same: Buffer.compare(sent, echoed) === 0 }))',
+        "client.on('error', (error) => { console.error(error); process.exit(1) })",
+        "const echo = (data) => new Promise((resolve) => { client.once('message', (echoed, binary) => resolve({ echoed, binary })); client.send(data) })",
+        "await new Promise((resolve) => client.once('open', resolve))",
+        'const bytes = await echo(sent)',
+        'const words = await echo(text)',
+        'console.log(JSON.stringify({ same: bytes.binary && Buffer.compare(sent, bytes.echoed) === 0, text: !words.binary && words.echoed.toString() === text }))',
         'client.close()',
         'server.close()',
         '',
       ].join('\n'),
     }, { ...bundleRuntime, minify: true, keepNames: true })
-    expect(execFileSync(process.execPath, [join(dir, 'out', 'entry.mjs')], { encoding: 'utf8', timeout: 15_000 }).trim()).toBe('{"same":true}')
+    expect(execFileSync(process.execPath, [join(dir, 'out', 'entry.mjs')], { encoding: 'utf8', timeout: 15_000 }).trim()).toBe('{"same":true,"text":true}')
   })
 
   it("names ws's helpers in no build of the CLI but bundleLoads.mjs", () => {
