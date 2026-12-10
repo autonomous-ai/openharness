@@ -12513,6 +12513,17 @@ describe('the app filter', () => {
       } finally { await session.stop() }
     })
 
+    it('an appCards dial (the Pro) asks for Harness among the tab\'s apps; a dial without appCards does not (#5087)', async () => {
+      for (const [fields, withHarness] of [[{ appCards: 'v1' }, true], [{}, undefined]] as const) {
+        const { host, asked } = appHost()
+        const { session } = await greet(host, fields)
+        try {
+          expect(asked.length).toBeGreaterThan(0)
+          for (const opts of asked) expect(opts).toEqual({ apps: true, ...(withHarness ? { withHarness } : {}) })
+        } finally { await session.stop() }
+      }
+    })
+
     it('a Pro and a round dial on one host: a working change alone pushes apps to the Pro only, held to the 1 s gap', async () => {
       vi.useFakeTimers({ toFake: ['Date', 'performance'] })
       const { host, state, cards } = appHost()

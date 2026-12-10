@@ -2841,6 +2841,19 @@ describe('the dial that shows one app at a time', () => {
     expect(appSwitched).not.toHaveBeenCalled()
   })
 
+  it('with a window, a dial that lists Harness among its apps (the Pro, #5087) gets its row too, in its place', async () => {
+    const host = setup(five(), { sessions })
+    onTab(host, ['h2'])
+    const tab = (await host.listAgentSnapshot({ apps: true, withHarness: true })).apps
+    expect(tab).toStrictEqual({ shown: 'harness', apps: [
+      { id: 'harness', name: 'Harness', count: 2, waiting: 0, working: 0 },
+      { id: 'ghostty', name: 'Ghostty', count: 3, waiting: 0, working: 0 },
+      { id: 'vscode', name: 'VS Code', count: 2, waiting: 0, working: 0 },
+    ] })
+    // The round dial's list is unchanged: its firmware draws every row, and on the tab it is in Harness already.
+    expect((await host.listAgentSnapshot({ apps: true })).apps?.apps.map((a) => a.id)).toEqual(['ghostty', 'vscode'])
+  })
+
   it('on the tab the list of apps switches no filter', async () => {
     const agents = five()
     const appSwitched = vi.fn()
