@@ -60,6 +60,8 @@ const ID = /^m[0-9a-z]{7}$/
 const SHARE_A = shareIdOf('u-alice', 'app')
 /** Carol's tab, which this account joined. */
 const THEIRS = 'c'.repeat(24)
+/** The desk tab this account's Desktop shows Carol's tab in (shared_tabs_model.dart `memberDeskTabId`). */
+const THEIRS_DESK = '6b254f710b5fea86c299aa2f174000c8'
 const at = '2026-10-15T00:00:00.000Z'
 /** m2's harnesses that run, as its `who` answers them. */
 const M2_AGENTS = [session('builder', '%1'), session('pm', '%2'), session('phone', '%3')]
@@ -324,6 +326,18 @@ describe('harness keys, on the leader\'s computer', () => {
     expect(await t.ask({ action: 'keys', pane: '%1', to: 'api', keys: ['Enter'] })).toEqual({ error: 'NOT_LEADER', detail: NOT_LEADER })
     expect(t.pressKeys).not.toHaveBeenCalled()
     expect(t.count.mock.calls).toEqual([['agent_keys_refused_not_leader']])
+    t.service.stop()
+  })
+
+  it('a harness of the account working in another account\'s tab, in the desk tab its Desktop shows that tab in, takes no keys', async () => {
+    // lead leads `app` and is in Carol's tab too; api works only there, in the desk tab the Desktop shows it in.
+    const t = setup({ theirs: true, tabs: [{ id: 'app', name: 'app', panes: [lead, phone], leader: lead },
+      { id: THEIRS_DESK, name: 'theirs', panes: [api, { machineId: 'mc', agentId: 'c0c00001' }] }] })
+    t.service.start()
+    for (let i = 0; i < 20; i++) await new Promise((done) => setImmediate(done))
+    t.tick(FRESH_MS)
+    expect(await t.ask({ action: 'keys', pane: '%1', to: 'api', keys: ['Enter'] })).toEqual({ error: 'THEIR_TAB', detail: 'api-api is in another account\'s tab, not yours.' })
+    expect(t.pressKeys).not.toHaveBeenCalled()
     t.service.stop()
   })
 

@@ -3,7 +3,7 @@ import { consentKey } from './consentStore.js'
 import { MessageDirectory, type DirectoryTab } from './directory.js'
 import { header, parseMessage, type Message } from './model.js'
 import type { Roster } from './roster.js'
-import { accountLabel, accountsIn, markerLabel, markerName, markerNameWithId, sharedTabsFor } from './sharedDirectory.js'
+import { accountLabel, accountsIn, markerLabel, markerName, markerNameWithId, memberDeskTabId, sharedTabsFor } from './sharedDirectory.js'
 
 /* The directory's side of shared tabs (sharedDirectory.ts): the rosters this computer holds, merged into the account's
  * desk tabs, and the words other accounts are named by. */
@@ -79,6 +79,25 @@ describe('shared tabs in the directory', () => {
     expect(panes([], laptop)).toEqual(['md/ops-lead', 'm2/phone'])
     // The tab this account owns needs no asking: its harnesses come from its own desk.
     expect(sharedTabsFor([owned], asked([]), () => 'app', desk())[0].panes).toContainEqual({ machineId: 'm1', agentId: 'lead' })
+  })
+
+  it('names the desk tab a member\'s Desktop shows another account\'s tab in as the Desktop does', () => {
+    // The pair the Desktop's own test pins (shared_tab_placement_test.dart): the first 32 hex of
+    // sha256('harness-member-tab' + sharedTabId).
+    expect(memberDeskTabId('a'.repeat(24))).toBe('cd442ba11c62db807e48f4021695be72')
+  })
+
+  it('a harness of the account working in another account\'s tab, in the desk tab its Desktop shows that tab in, is not the account\'s', async () => {
+    // Dave's tab, as Alice's Desktop shows it (memberDeskTabId(THEIRS)): her lead works there; ops is in her own `app`.
+    const lead = { machineId: 'm1', agentId: 'lead' }, ops = { machineId: 'm1', agentId: 'ops' }
+    const directory = new MessageDirectory({ self: () => 'm1', extra: (tabs) => sharedTabsFor([member], ALICE, () => null, tabs),
+      read: async () => ({ revision: 1, machines: [], tabs: [{ id: 'app', name: 'app', panes: [ops] },
+        { id: '6b254f710b5fea86c299aa2f174000c8', name: 'ops', panes: [lead, { machineId: 'md', agentId: 'ops-lead' }] }] }) })
+    await directory.refresh(true)
+    expect(directory.account().members).toEqual([ops])
+    expect(directory.account().tabs.map((t) => t.id)).toEqual(['app'])
+    // In Dave's tab it is a teammate as before.
+    expect(directory.shared(lead, { machineId: 'md', agentId: 'ops-lead' })).toMatchObject({ id: THEIRS })
   })
 
   it('shows no character that could redraw a terminal or pass one name for another', () => {

@@ -9,6 +9,7 @@ import { b64e, newIdentity } from '../lib/e2ee/core.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import { setAgentSettingsForTest, signedOutForTest } from '../testing/agentSettings.js'
 import { fakeCore } from '../testing/fakeCore.js'
+import { ConsentStore } from './consentStore.js'
 import { FRESH_MS, type Member } from './directory.js'
 import { PaneInbox } from './inbox.js'
 import { deliveryKey, PUMP_MS } from './mailbox.js'
@@ -57,6 +58,12 @@ const gone: Member = { machineId: 'm2', agentId: 'gone' }
 /** On m2, started there for a guest of that computer (its session's `guest`): never the account's harness. */
 const visit: Member = { machineId: 'm2', agentId: 'visit' }
 const VISIT = { ...session('visit', '%4'), guest: 'bob@y.io' } as RegisteredSession
+/** Carol's tab, which this account joined, and her harness `web` in it. */
+const THEIRS = 'c'.repeat(24)
+const CAROL: Member = { machineId: 'mc', agentId: 'c0c00001' }
+/** The desk tab this account's Desktop shows Carol's tab in (shared_tabs_model.dart `memberDeskTabId`), where it places
+ *  the account's harnesses working there and every other account's harness of the tab. */
+const THEIRS_DESK = '6b254f710b5fea86c299aa2f174000c8'
 
 /** Each computer's harnesses that run, on panes %1, %2, %3. */
 const AGENTS: Record<string, RegisteredSession[]> = {
@@ -85,6 +92,9 @@ interface Setup {
   guest?: boolean
   /** This computer knows the account it is signed in to, as the windows' tab activity asks. */
   signedIn?: boolean
+  /** This account is in Carol's tab: its roster lists these harnesses of the account, each added from its computer, and
+   *  Carol's `web` on her machine. */
+  theirs?: Member[]
 }
 
 function setup(over: Setup = {}) {
@@ -113,6 +123,22 @@ function setup(over: Setup = {}) {
     shares.push({ sharedTabId: shareIdOf('u-alice', 'app'), owner: true, ownerEmail: 'alice@x.io', ownerMachineId: 'm2', version: 3, roster: signed, tabId: 'app',
       members: [{ userId: 'u-bob', email: 'bob@y.io', acceptedAt: '2026-10-15T00:00:00.000Z' }], invites: [] })
     const identity = newIdentity()
+    shared = { identity: async () => ({ accountId: 'u-alice', email: 'alice@x.io' }), tabKey: new TabSessions(() => identity, () => machineId),
+      tabRelay: { open: vi.fn(async () => {}), send: vi.fn(async () => true), close: vi.fn() } }
+  }
+  if (over.theirs) {
+    const identity = newIdentity(), carol = newIdentity()
+    const own = (m: Member) => ({ accountId: 'u-alice', machineId: m.machineId, machinePublicKey: b64e(identity.pub), agentId: m.agentId, name: m.agentId, engine: 'claude' })
+    const signed = resign(carol, { sharedTabId: THEIRS, version: 3, name: 'theirs', leader: null, invites: [],
+      members: [{ accountId: 'u-alice', email: 'alice@x.io', name: 'Alice', acceptedAt: '2026-10-15T00:00:00.000Z' }],
+      owner: { accountId: 'u-carol', email: 'carol@z.io', machineId: 'mc', machinePublicKey: b64e(carol.pub) },
+      harnesses: [...over.theirs.map(own), { accountId: 'u-carol', ...CAROL, machinePublicKey: b64e(carol.pub), name: 'web', engine: 'codex' }] })
+    const store = new RosterStore(join(stateDir, 'shared-tabs.json'))
+    store.pin(THEIRS, b64e(carol.pub))
+    store.offer(signed)
+    const consent = new ConsentStore(join(stateDir, 'shared-tabs-consent.json'))
+    for (const m of over.theirs) if (m.machineId === machineId) consent.grant(THEIRS, m.machineId, m.agentId, true)
+    shares.push({ sharedTabId: THEIRS, owner: false, ownerEmail: 'carol@z.io', ownerMachineId: 'mc', version: 3, roster: signed })
     shared = { identity: async () => ({ accountId: 'u-alice', email: 'alice@x.io' }), tabKey: new TabSessions(() => identity, () => machineId),
       tabRelay: { open: vi.fn(async () => {}), send: vi.fn(async () => true), close: vi.fn() } }
   }
@@ -368,6 +394,43 @@ describe('a harness started for a guest is not the account\'s', () => {
     expect(t.asked('press_account')).toEqual([])
     // Its state still reaches the windows.
     expect((await t.ask({ action: 'tab_activity', tabId: 'app' })).harnesses).toContainEqual({ machineId: 'm2', agentId: 'visit', state: 'working' })
+  })
+})
+
+describe('a harness of the account working in another account\'s tab is not the account\'s (the plan\'s call 8)', () => {
+  // api works in Carol's tab, which the Desktop shows in its member desk tab; lead is in Carol's tab too, and in `app`
+  // with docs; builder and pm are in `web`.
+  const tabs = (): Tab[] => [{ id: 'app', name: 'app', panes: [lead, docs], leader: lead }, { id: 'web', name: 'web', panes: [builder, pm], leader: pm },
+    { id: THEIRS_DESK, name: 'theirs', panes: [api, CAROL] }]
+  const LIST = 'Every harness of your account, by tab (yours first):'
+
+  it('it is neither listed nor counted, no name reaches it from another tab, nor it another tab\'s harness; in its tab, as before', async () => {
+    const t = setup({ tabs: tabs(), theirs: [lead, api] })
+    t.service.start()
+    await t.settle()
+    t.tick(FRESH_MS)
+    const [noted, list] = String((await t.ask({ action: 'send', pane: '%3' })).roster).split('\n\n')
+    expect(noted).toContain('\n2 more in other tabs: `harness send` lists them.')
+    expect(list).toBe([LIST, '  "app" (yours): lead-lead', '  "web": builder-buil, pm-pm'].join('\n'))
+    const unknown = (name: string) => ({ error: 'UNKNOWN_RECIPIENT', detail: `No harness named "${name}" in your account. harness send lists them.` })
+    expect(await t.ask({ action: 'send', pane: '%3', to: 'api', text: 'x' })).toEqual(unknown('api'))
+    expect(await t.ask({ action: 'send', pane: '%2', to: 'builder', text: 'x' })).toEqual(unknown('builder'))
+    expect(await t.ask({ action: 'resolve', name: 'api-api' })).toEqual({ error: 'OTHER_ACCOUNT', detail: 'api-api is another account\'s.' })
+    expect(t.asked('deliver')).toEqual([])
+    expect(await t.ask({ action: 'send', pane: '%2', to: 'lead', text: 'x' })).toMatchObject({ tab: 'theirs', recipients: [{ name: 'lead-lead', state: 'queued' }] })
+    t.service.stop()
+  })
+
+  it('another computer of the account refuses a hand-over from it to a harness in another tab', async () => {
+    const t = setup({ machineId: 'm2', tabs: tabs(), theirs: [lead, api] })
+    t.service.start()
+    await t.settle()
+    t.tick(FRESH_MS)
+    const fromApi = handed({ from: { ...api, name: 'api-api', engine: 'claude', machine: 'studio' } })
+    expect(await t.ask({ action: 'deliver', message: fromApi }, STUDIO))
+      .toEqual({ statuses: [expect.objectContaining({ agentId: 'builder', state: 'failed', reason: 'it is in no tab the sender reaches' })] })
+    expect(t.delivered).toEqual([])
+    t.service.stop()
   })
 })
 
