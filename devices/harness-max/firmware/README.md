@@ -51,8 +51,8 @@ following the computer's focus, Wi-Fi and Ethernet.
 
 M4 adds Apps and the Done page's own frame. A tap on the app column, on the Overview or on No agents yet, opens
 Apps: the Harness card first, then the other apps in the daemon's order, an app with no agents left out, six
-cards to a page, and a sideways swipe turns the page. Each card shows the app's 104 px icon, its name, its agent count
-and dots, and `Shown` on the app the Overview shows. A tap on a card brings that app forward on the computer and shows
+cards to a page, and a sideways swipe turns the page. Each card shows the app's 104 px icon (Terminal, the daemon's
+`terminal`, a drawn `>_` tile), its name, its agent count and dots, and `Shown` on the app the Overview shows. A tap on a card brings that app forward on the computer and shows
 the Overview's first page, which the app's agents then fill. Back returns to the Overview as it was; a link drop, an
 agent's page or a Needs you card taking the glass closes Apps too. On the agent page, Back is the app's 72 px icon.
 A done agent's page carries its own chip, `Done · now` for the first minute and then `Done · <age> ago`, and its recap
@@ -86,8 +86,9 @@ scripts serve the Max with `--board max`.
   box), Apps, Talk, the card, the toast and the bell column, and where each tap zone was drawn.
 - `main/app/max_gesture.c`: one finger to a tap, a swipe or a drag.
 - `main/app/max_beat.c`: the heartbeat's 10 s window and its `alive` line.
-- `main/app/max_app_icons.c`, `max_fonts.h`: the 104 px, 72 px and 44 px app icons (committed) and the Max's faces
-  (baked at build).
+- `main/app/max_app_icons.c`, `max_fonts.h`: the 104 px, 72 px and 44 px app icons (committed), with v5's `>_` tile
+  for the daemon's `terminal` at 104 px only, drawn by the Pro's `scripts/gen_app_icons.py --max` in Inter Bold, and
+  the Max's faces (baked at build).
 - `main/audio/max_audio.c`: the ES8311's ADC and DAC behind the Pro's `audio_capture.h`, the chip lock and the
   amplifier; `max_beep.c`: the chime's pure PCM loop over the Pro's `beep_tone.c`.
 - `main/board/`: pins, the coprocessor and amplifier holds, the board lines, and the I2C bus.
