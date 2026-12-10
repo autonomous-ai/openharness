@@ -4,13 +4,17 @@
  * wires them to the core: the port the core tells an agent's start, stop and purge, and reads its frame's `browser`
  * through, and the requests the apps send.
  *
- * Only the agent's person turns its Browser on and off, from its chat (`agent_browser_start`, `_stop`;
- * docs/superpowers/specs/2026-11-11-browser-from-chat-design.md). Whose Browser is on is this service's own, kept in its
- * state file (`on`), and no part of the core: the browser starts and stops in the order the person asked, and comes back
- * with its agent while it is on. What happens to agents it hears as every service that follows agents does
- * (`CoreApi.agents.follow`): an agent here starts its browser if it is on, one that ended stops it and keeps its profile,
- * and one purged loses it. The agent learns of it from two lines typed into it (agentBrowser/notices.ts): when its
- * person's Start is ready, and at its person's Stop.
+ * Its person turns its Browser on and off from its chat (`agent_browser_start`, `_stop`;
+ * docs/superpowers/specs/2026-11-11-browser-from-chat-design.md), and so does the agent from its own pane: any of its
+ * commands starts its own browser, and `harness browser stop` stops it. "The agent does it all, with no switch to turn on
+ * first: it may start and stop **its own** browser." (Ken, #5080; docs/plans/2026-12-10-agent-browser-from-help-design.md.)
+ * The person keeps the last word: their Stop holds the browser off, and their agent's commands answer `HELD`, until their
+ * Start. Whose Browser is on, and whose is held, is this service's own, kept in its state file (`on`, `held`), and no
+ * part of the core: the browser starts and stops in the order it was asked, and comes back with its agent while it is on.
+ * What happens to agents it hears as every service that follows agents does (`CoreApi.agents.follow`): an agent here
+ * starts its browser if it is on, one that ended stops it and keeps its profile, and one purged loses it. The agent
+ * learns of it from two lines typed into it (agentBrowser/notices.ts): when its browser is ready, and at its person's
+ * Stop.
  *
  * The browser moves with its pane (decision 19): when a new agent takes the pane its previous agent ended in, the core
  * says so (`taken`). The entry, its profile and whether it is on go to the new agent in both agents' queues
@@ -24,10 +28,10 @@
  * 2026-12-18, with the row's field (lib/registry.ts `browser`).
  *
  * The agent drives it with `harness browser <command>` from its own pane (`agent_browser_run`, from this computer only):
- * the core proves the pane and names its agent, and the command runs on that agent's tool server, which this service
- * holds while the browser is ready (agentBrowser/toolServers.ts), one at a time. A command never starts or stops a
- * browser, never wakes Podman, and never reads the backend. The person's panel sizes Chrome's window
- * through the same tool server (`agent_browser_window`).
+ * the core proves the pane and names its agent, never an id the command sends, and the command runs on that agent's tool
+ * server, which this service holds while the browser is ready (agentBrowser/toolServers.ts), one at a time. A command on
+ * a browser that is off starts it, one while it readies answers its state at once, and none reads the backend. The
+ * person's panel sizes Chrome's window through the same tool server (`agent_browser_window`).
  *
  * The settings are its person's before the first Start too: a proxy set then is the one the browser first connects
  * through, never the machine's own address.
@@ -72,6 +76,8 @@ const LOCAL_ONLY = { error: 'LOCAL_ONLY' }
 const INVALID_REQUEST = { error: 'INVALID_REQUEST' }
 /** What a Start is answered while this service does not know whether its agent runs: asked again, it is answered. */
 const UNANSWERED = { error: 'SERVICE_UNAVAILABLE', service: 'agentBrowser', retryable: true }
+/** What the agent's command is answered while its person's Stop holds its browser off (#5080, decision 8). */
+const HELD = { error: 'HELD' }
 /** Setup's own failures whose Retry installs Podman again (agentBrowser/setup.ts); no start fails with them. */
 const SETUP_INSTALL_FAILURES = new Set(['podman_install_failed', 'podman_manual'])
 /** What a viewer's bytes are piped through inside a browser's container: to Xvnc, which listens on the container's own
@@ -182,8 +188,8 @@ export function startAgentBrowser(core: CoreApi, ports: Pick<CorePorts, 'agentBr
    *  (agentClient/browserOutput.ts), swept of what nothing changed in for a week, at most once a day (lib/agentTmp.ts):
    *  as this service begins, and as an agent runs a command. The core swept it at each launch until 2026-11-15. */
   const sweepTmp = () => sweepAgentTmpWhenDue({ platform, dataDir: core.dataDir, log: line => log(`[agent-tmp] ${line}`), now: () => now().getTime() })
-  /** Whether the agent's Browser is on: its person's Start, until their Stop. A state file that cannot be read has none
-   *  on, and every browser that tries to start says so. */
+  /** Whether the agent's Browser is on: its person's Start or its own command, until a Stop. A state file that cannot be
+   *  read has none on, and every browser that tries to start says so. */
   const isOn = (agentId: string): boolean => {
     try { return state.read().on?.[agentId] === true } catch { return false }
   }
@@ -253,11 +259,12 @@ export function startAgentBrowser(core: CoreApi, ports: Pick<CorePorts, 'agentBr
   const live = new Map<string, AgentView>()
   /** The agents whose browser this service started and has not stopped since. */
   const attached = new Set<string>()
-  /** Only Starts still waiting for catch-up: a later Stop/end/purge must win before that answer arrives. */
+  /** The starts still waiting for catch-up, the person's and the agent's: a later Stop, end or purge must win before that
+   *  answer arrives. */
   const pendingStarts = new Map<string, object>()
   /** The pane moves still queued, by the agent each goes to (an agent takes one pane), with whether its person's last
    *  choice since was Start. The move brings the previous agent's hold, which is older than that Start: lifted once the
-   *  move is done (`move`). */
+   *  move is done (`move`). The agent's own start is asked again until then (`turnOn`). */
   const moving = new Map<string, { started: boolean }>()
   /** Whether the state file lists the agent; null when the file cannot be read. */
   const listed = (agentId: string): boolean | null => {
@@ -266,11 +273,19 @@ export function startAgentBrowser(core: CoreApi, ports: Pick<CorePorts, 'agentBr
   /** The agent a request names, as a log line says it: only one live here, never an id a client made up. */
   const loggedId = (agentId: string): string => (live.has(agentId) ? ` ${agentId}` : '')
   /**
-   * Turn the agent's Browser on or off in the state file, as its person asked: whether that changed it. Their Stop holds
-   * it off until their Start, so their agent's commands never start what they stopped (#5080, decision 8). Rejects when
-   * the file cannot be written, with nothing changed.
+   * Turn the agent's Browser on or off in the state file, for its person or its own command: whether that changed it.
+   * The person's Stop holds it off until their Start, so their agent's commands never start what they stopped (#5080,
+   * decision 8): the agent's own start is `held` then, and writes nothing. The agent's own stop holds nothing, and one of
+   * a browser that is off writes nothing: a state file wakes this service, and Podman, at every start of the core
+   * (`forget`). The person's Stop holds only an agent of this computer ([here]): the map is bounded by its agents (spec
+   * § Data). Rejects when the file cannot be read or written, with nothing changed.
    */
-  const setOn = (agentId: string, on: boolean, by: 'person'): 'changed' | 'same' => {
+  const setOn =(agentId: string, on: boolean, by: 'person' | 'agent', here = true): 'changed' | 'same' | 'held' => {
+    if (by === 'agent') {
+      if (on && isHeld(agentId)) return 'held'
+      // Read as the update reads it: a file that cannot be read is named to the agent, whose stop it did not keep.
+      if (!on && state.read().on?.[agentId] !== true) return 'same'
+    }
     let changed = false
     state.update(s => {
       changed = (s.on?.[agentId] === true) !== on
@@ -279,12 +294,14 @@ export function startAgentBrowser(core: CoreApi, ports: Pick<CorePorts, 'agentBr
         delete s.held?.[agentId]
       } else {
         delete s.on?.[agentId]
-        s.held = { ...s.held, [agentId]: true }
+        if (by === 'person' && here) s.held = { ...s.held, [agentId]: true }
       }
-      // The person's choice is newer than a legacy row that catch-up may not have delivered yet.
+      // The person's choice, or the agent's, is newer than a legacy row that catch-up may not have delivered yet.
       s.adopted = { ...s.adopted, [agentId]: true }
     })
-    const queued = moving.get(agentId)
+    // Only the person's Start is newer than the hold a queued move brings: the agent's own start never runs during the
+    // move, and its own stop holds nothing.
+    const queued = by === 'person' ? moving.get(agentId) : undefined
     if (queued) queued.started = on
     return changed ? 'changed' : 'same'
   }
@@ -521,34 +538,76 @@ export function startAgentBrowser(core: CoreApi, ports: Pick<CorePorts, 'agentBr
   }
 
   /**
-   * The person's Start: turned on here, where whose Browser is on is kept, and started once its agent runs: at once for
-   * one that does. Only a live agent that is not a guest's: the machine's Podman, memory and network are its owner's.
+   * The person's Start, or the agent's own by a command (#5080): turned on here, where whose Browser is on is kept, and
+   * started once its agent runs: at once for one that does. Only a live agent that is not a guest's: the machine's
+   * Podman, memory and network are its owner's. The agent's is `HELD` while its person's Stop holds it.
    */
-  const startByPerson = async (agentId: string, asker: Asker): Promise<Reply> => {
-    if (!mayOpenBrowser(asker)) return { error: 'NOT_OWNER' }
-    const shown = browsers.state(agentId)
-    if (shown) return shown.state === 'failed' ? retry(agentId, asker) : { ok: true }
+  const turnOn = async (agentId: string, by: 'person' | 'agent'): Promise<Reply> => {
     // Not caught up with the core (it has not answered since this process connected) is not knowing whether the agent
     // runs: never read as an agent that does not.
     const intent = {}
     pendingStarts.set(agentId, intent)
     try {
       const caughtUp = await followed()
-      // Superseded by a later request or an end: this Start has no effect, even if catch-up failed.
-      if (pendingStarts.get(agentId) !== intent) return { ok: true }
+      // Superseded by a later request or an end: this start has no effect, even if catch-up failed. The agent is told
+      // whether its person's Stop came meanwhile; if not, asked again, it starts.
+      if (pendingStarts.get(agentId) !== intent) return by === 'person' ? { ok: true } : isHeld(agentId) ? HELD : UNANSWERED
       if (!caughtUp) return UNANSWERED
       const session = live.get(agentId)
       if (!session) return { error: 'NOT_RUNNING' }
       if (session.guest) return { error: 'NOT_ALLOWED' }
-      let changed: 'changed' | 'same'
-      try { changed = setOn(agentId, true, 'person') } catch (error) { return named(error) }
-      if (changed === 'changed') count('agent_browser_started')
-      log(`agent browser ${agentId}: start by person`)
+      // A pane move to the agent still queued brings the hold of the browser it moves, which the agent's start must not
+      // pass: asked again once it is done, it reads it. Not waited for: the move waits on the previous agent's queue, an
+      // image build in it included, and a command answers at once.
+      if (by === 'agent' && moving.has(agentId)) return UNANSWERED
+      let changed: 'changed' | 'same' | 'held'
+      try { changed = setOn(agentId, true, by) } catch (error) { return named(error) }
+      if (changed === 'held') return HELD
+      if (changed === 'changed') count(by === 'person' ? 'agent_browser_started' : 'agent_browser_agent_started')
+      log(`agent browser ${agentId}: start by ${by}`)
       startFor(session)
       return { ok: true }
     } finally {
       if (pendingStarts.get(agentId) === intent) pendingStarts.delete(agentId)
     }
+  }
+
+  /** The person's Start: a failed browser is tried again, as Retry does. */
+  const startByPerson = async (agentId: string, asker: Asker): Promise<Reply> => {
+    if (!mayOpenBrowser(asker)) return { error: 'NOT_OWNER' }
+    const shown = browsers.state(agentId)
+    if (shown) return shown.state === 'failed' ? retry(agentId, asker) : { ok: true }
+    return turnOn(agentId, 'person')
+  }
+
+  /**
+   * A command of the agent's on its browser that is off starts it, unless its person's Stop holds it, and answers what
+   * it shows then. A start already on its way, the person's or another command's, is joined and never superseded: the
+   * person's Start is not lost to their agent's command.
+   */
+  const startByAgent = async (agentId: string): Promise<Reply> => {
+    if (pendingStarts.has(agentId)) return notReady(undefined)
+    const answer: Reply = isHeld(agentId) ? HELD : await turnOn(agentId, 'agent')
+    if (answer.error === HELD.error) log(`agent browser ${agentId}: held`)
+    return answer.ok === true ? notReady(browsers.state(agentId)) : answer
+  }
+
+  /**
+   * The agent's own `harness browser stop`: off as its person's Stop turns it off, but it holds nothing and no stop line
+   * is typed, since the agent asked (#5080, decision 8). Its other commands running or waiting are answered that it
+   * stopped it. The browser stops even when the state file does not take it: the agent is told, and its next run starts
+   * it again.
+   */
+  const stopByAgent = (agentId: string): Reply => {
+    log(`agent browser ${agentId}: stop by agent`)
+    pendingStarts.delete(agentId)
+    toolServers.end(agentId, 'STOPPED_BY_AGENT')
+    notices.stoppedByAgent(agentId)
+    if (attached.delete(agentId) || browsers.state(agentId) || browsers.pending(agentId)) void browsers.stop(agentId)
+    let changed: 'changed' | 'same' | 'held'
+    try { changed = setOn(agentId, false, 'agent') } catch (error) { return named(error) }
+    if (changed === 'changed') count('agent_browser_agent_stopped')
+    return { ok: true }
   }
 
   return {
@@ -599,6 +658,9 @@ export function startAgentBrowser(core: CoreApi, ports: Pick<CorePorts, 'agentBr
     agent_browser_stop: async (payload, asker) => {
       if (!mayOpenBrowser(asker)) return { error: 'NOT_OWNER' }
       const agentId = idOf(payload)
+      // Held only for an agent of this computer (spec § Data: the map is bounded by its agents): one that runs here is,
+      // and of any other the core is asked. One it does not answer for is held by nothing, and still stopped.
+      const here = live.has(agentId) || (await isHere(agentId)) === true
       log(`agent browser${loggedId(agentId)}: stop by person`)
       pendingStarts.delete(agentId)
       // Every command running or waiting is answered the stop line: the agent has read it, and is typed nothing.
@@ -606,15 +668,15 @@ export function startAgentBrowser(core: CoreApi, ports: Pick<CorePorts, 'agentBr
       // Off even when it was never on: a Stop of a browser that is off, or of an agent gone since, is done already. One the
       // state file does not take still stops the browser, and starts it again at its agent's next run: said here.
       let changed = false
-      try { changed = setOn(agentId, false, 'person') === 'changed' } catch (error) {
-        log(`agent browser ${agentId}: its Stop was not kept · ${errorKind(error)}`)
+      try { changed = setOn(agentId, false, 'person', here) === 'changed' } catch (error) {
+        log(`agent browser${loggedId(agentId)}: its Stop was not kept · ${errorKind(error)}`)
       }
       if (attached.delete(agentId) || browsers.state(agentId) || browsers.pending(agentId)) void browsers.stop(agentId)
       if (changed) count('agent_browser_stopped')
       return { ok: true }
     },
-    // One of the agent's commands, on its own browser and nothing else's. It never wakes Podman: a browser that is not
-    // ready says what it is, and the agent asks its person.
+    // One of the agent's commands, on its own browser and nothing else's: the agent is its pane's, never an id the payload
+    // names. On a browser that is off it starts it, and while the browser readies it says what it is, at once (#5080).
     agent_browser_run: async (payload, asker, closed) => {
       if (!asker.local) return LOCAL_ONLY
       sweepTmp()
@@ -624,10 +686,13 @@ export function startAgentBrowser(core: CoreApi, ports: Pick<CorePorts, 'agentBr
       if (agent.guest) return { error: 'NOT_ALLOWED' }
       const command = typeof payload.command === 'string' ? payload.command : ''
       const args = payload.args
-      if (!tools.has(`browser_${command}`) || typeof args !== 'object' || args === null || Array.isArray(args)) return INVALID_REQUEST
+      // `stop` is the one command that is no tool.
+      if ((command !== 'stop' && !tools.has(`browser_${command}`)) || typeof args !== 'object' || args === null || Array.isArray(args)) return INVALID_REQUEST
       const { agentId } = agent
+      if (command === 'stop') return stopByAgent(agentId)
       const shown = browsers.state(agentId)
-      if (!shown) return { error: 'OFF' }
+      // Off, or turned on with its start still queued.
+      if (!shown) return attached.has(agentId) ? notReady(undefined) : startByAgent(agentId)
       if (shown.state !== 'ready') return notReady(shown)
       const result = await toolServers.call(agentId, `browser_${command}`, args as Reply, humanMode(browsers.settings(agentId)), closed)
       const answer = 'reply' in result ? commandReply(result.reply) : result.error === 'ENDED' ? notReady(browsers.state(agentId)) : { error: result.error }
