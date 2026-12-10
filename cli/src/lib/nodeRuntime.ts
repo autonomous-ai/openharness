@@ -1,4 +1,4 @@
-import { accessSync, constants, readFileSync, statSync } from 'node:fs'
+import { accessSync, constants, readFileSync, realpathSync, statSync } from 'node:fs'
 import { join, resolve, sep } from 'node:path'
 
 import { env } from '../config/env.js'
@@ -26,15 +26,18 @@ export function managedNodePath(): string {
 }
 
 /**
- * The managed Node `current-node` names, only where an install put it: an executable file inside the runtime folder,
- * its path resolved before that is checked. Null otherwise, never [process.execPath]: an allow rule names only a file
- * the install wrote (engines/kit/hookSettings.ts installedFiles).
+ * The managed Node `current-node` names, only where an install put it: an executable file whose real path is inside the
+ * runtime folder's, so a link or junction on the way that leads out of it is no install. Both sides real paths, as
+ * lib/windows/installLayout.ts currentCli compares them: the runtime folder may itself be reached through a link (a
+ * home, or macOS's /var). The path as named, which hook commands keep. Null otherwise, and where either cannot be
+ * resolved; never [process.execPath]: an allow rule names only a file the install wrote
+ * (engines/kit/hookSettings.ts installedFiles).
  */
 export function installedNodePath(): string | null {
   const runtime = resolve(env.ADAPTER_RUNTIME_DIR)
   try {
     const node = resolve(runtime, readFileSync(join(runtime, 'current-node'), 'utf-8').trim())
-    if (!node.startsWith(runtime + sep) || !statSync(node).isFile()) return null
+    if (!realpathSync(node).startsWith(realpathSync(runtime) + sep) || !statSync(node).isFile()) return null
     accessSync(node, constants.X_OK)
     return node
   } catch {
