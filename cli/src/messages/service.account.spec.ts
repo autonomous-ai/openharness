@@ -81,8 +81,10 @@ interface Setup {
   old?: string[]
   /** This account shares tab `app` from m2, and the roster lists Bob's `web` on his machine beside `lead` and `api`. */
   bob?: boolean
-  /** m2 also runs `visit`, started there for a guest. */
+  /** m2 also runs `visit`, started there for a guest, and its answer to who says so. */
   guest?: boolean
+  /** This computer knows the account it is signed in to, as the windows' tab activity asks. */
+  signedIn?: boolean
 }
 
 function setup(over: Setup = {}) {
@@ -96,6 +98,7 @@ function setup(over: Setup = {}) {
   const stateDir = join(root, `state-${machineId}`)
   const shares: unknown[] = []
   let shared = {}
+  if (over.signedIn) shared = { identity: async () => ({ accountId: 'u-alice', email: 'alice@x.io' }) }
   if (over.bob) {
     // Signed by m2, the computer the tab is shared from, and pinned here as this account's other computer's key.
     const m2 = newIdentity(), bob = newIdentity()
@@ -124,7 +127,9 @@ function setup(over: Setup = {}) {
     if (answered) return answered
     if (payload.action === 'who') {
       const ids = payload.agentIds as string[]
-      return { agents: (AGENTS[target.machineId] ?? []).filter((s) => ids.includes(s.agentId)).map((s) => ({ agentId: s.agentId, name: s.agentId, engine: s.engine })),
+      // visit, as m2 answers for it: its mark and its state alone.
+      const guests = over.guest && target.machineId === 'm2' && ids.includes('visit') ? [{ agentId: 'visit', guest: true, state: 'working' }] : []
+      return { agents: [...(AGENTS[target.machineId] ?? []).filter((s) => ids.includes(s.agentId)).map((s) => ({ agentId: s.agentId, name: s.agentId, engine: s.engine })), ...guests],
         ...(old.has(target.machineId) ? {} : { accountScope: true }) }
     }
     if (payload.action === 'deliver' || payload.action === 'file_begin') {
@@ -340,10 +345,29 @@ describe('a harness started for a guest is not the account\'s', () => {
     expect((await t.ask({ action: 'send', pane: '%1' })).roster).not.toContain('visit')
   })
 
-  it('its computer leaves it out of its answer to who', async () => {
+  it('its computer answers who for it with the guest mark and its state alone', async () => {
     const t = setup({ machineId: 'm2', tabs: tabs(), guest: true })
     expect(await t.ask({ action: 'who', agentIds: ['builder', 'visit'] }, STUDIO))
-      .toEqual({ agents: [expect.objectContaining({ agentId: 'builder' })], accountScope: true })
+      .toEqual({ agents: [expect.objectContaining({ agentId: 'builder', name: 'builder' }), { agentId: 'visit', guest: true, state: 'unknown' }], accountScope: true })
+  })
+
+  it('another computer of the account, told so by its answer to who, keeps it out of the account but in its tab, and reads its state', async () => {
+    const t = setup({ tabs: tabs(), guest: true, signedIn: true })
+    // In a tab with it, lead names it and messages it as before: `harness send` alone waits for its tabmates' computers.
+    expect(String((await t.ask({ action: 'send', pane: '%1' })).roster)).toContain('harness-visi')
+    expect(await t.ask({ action: 'send', pane: '%1', to: 'harness-visi', text: 'x' })).toMatchObject({ recipients: [{ name: 'harness-visi', state: 'queued' }] })
+    // docs, alone in `ops`, has it neither listed nor counted, and no name reaches it from there, as on its computer.
+    expect((await t.ask({ action: 'send', pane: '%3' })).roster).toBe(['[Harness] 4 more in other tabs: `harness send` lists them.', '',
+      'Every harness of your account, by tab (yours first):', '  "app": lead-lead, api-api', '  "web": builder-buil, pm-pm'].join('\n'))
+    expect(await t.ask({ action: 'send', pane: '%3', to: 'harness-visi', text: 'x' }))
+      .toEqual({ error: 'UNKNOWN_RECIPIENT', detail: 'No harness named "harness-visi" in your account. harness send lists them.' })
+    // No leader presses keys in it, and show refuses it, as another account's: its computer says the same.
+    const line = 'harness-visi is another account\'s.'
+    expect(await t.ask({ action: 'keys', pane: '%1', to: 'harness-visi', keys: ['Enter'] })).toEqual({ error: 'OTHER_ACCOUNT', detail: line })
+    expect(await t.ask({ action: 'resolve', name: 'harness-visi' })).toEqual({ error: 'OTHER_ACCOUNT', detail: line })
+    expect(t.asked('press_account')).toEqual([])
+    // Its state still reaches the windows.
+    expect((await t.ask({ action: 'tab_activity', tabId: 'app' })).harnesses).toContainEqual({ machineId: 'm2', agentId: 'visit', state: 'working' })
   })
 })
 
