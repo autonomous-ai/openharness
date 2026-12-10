@@ -141,7 +141,8 @@ describe('createKeyPress', () => {
       // One tab holds both: the command is that tab's, logged there alone, as before.
       ['in one tab', directoryOf(app, { ...web, panes: [builder, pm, lead] }, s2), request(), { state: 'sent' }, { tabId: 'web' }],
       ['the tab it leads', directoryOf(ops, app, web, s2), request(), { state: 'sent' }, { tabId: 'app', tabs: FROM_APP }],
-      ['a non-leader\'s first', directoryOf(ops, app, web, s2), request({ from: fromOther }), { error: 'NOT_LEADER' },
+      // other@m2 in no tab of another account's: one that lists it makes it no harness of the account's.
+      ['a non-leader\'s first', directoryOf(ops, app, web), request({ from: fromOther }), { error: 'NOT_LEADER' },
         { tabId: 'ops', tabs: [{ tabId: 'web', other: { way: 'from', tabIds: ['ops'] } }] }],
     ]
     for (const [name, directory, given, result, logged] of cases) {

@@ -431,13 +431,13 @@ describe('a harness started for a guest is not the account\'s', () => {
 
 describe('a harness of the account working in another account\'s tab is not the account\'s (the plan\'s call 8)', () => {
   // api works in Carol's tab, which the Desktop shows in its member desk tab; lead is in Carol's tab too, and in `app`
-  // with docs; builder and pm are in `web`.
+  // with docs, which it leads by the tab setting; builder and pm are in `web`. Neither api nor lead is the account's.
   const tabs = (): Tab[] => [{ id: 'app', name: 'app', panes: [lead, docs], leader: lead }, { id: 'web', name: 'web', panes: [builder, pm], leader: pm },
     { id: THEIRS_DESK, name: 'theirs', panes: [api, CAROL] }]
   const LIST = 'Every harness of your account, by tab (yours first):'
   const unknown = (name: string) => ({ error: 'UNKNOWN_RECIPIENT', detail: `No harness named "${name}" in your account. harness send lists them.` })
 
-  it('it is neither listed nor counted, no name reaches it from another tab, nor it another tab\'s harness; in its tab, as before', async () => {
+  it('it is neither listed nor counted, no name reaches it from another tab, nor it another tab\'s harness; in its tabs, as before', async () => {
     const t = setup({ tabs: tabs(), theirs: [lead, api] })
     t.service.start()
     await t.settle()
@@ -450,6 +450,35 @@ describe('a harness of the account working in another account\'s tab is not the 
     expect(await t.ask({ action: 'resolve', name: 'api-api' })).toEqual({ error: 'OTHER_ACCOUNT', detail: 'api-api is another account\'s.' })
     expect(t.asked('deliver')).toEqual([])
     expect(await t.ask({ action: 'send', pane: '%2', to: 'lead', text: 'x' })).toMatchObject({ tab: 'theirs', recipients: [{ name: 'lead-lead', state: 'queued' }] })
+    // lead, though the setting of the account's `app` names it, leads no tab: it presses no keys, nor is any pressed in
+    // it, and it reaches its tabmates alone, docs in `app` among them.
+    expect(await t.ask({ action: 'keys', pane: '%1', to: 'api', keys: ['Enter'] })).toEqual({ error: 'NOT_LEADER', detail: 'Only a harness that leads a tab presses keys.' })
+    const intoLead = { action: 'press_account', id: 'm0000b01', from: { ...pm, name: 'pm-pm', engine: 'claude', machine: 'laptop' }, to: { ...lead, name: 'lead-lead' },
+      keys: ['Enter'], engine: 'codex' }
+    expect(await t.ask(intoLead, LAPTOP)).toEqual({ error: 'OTHER_ACCOUNT', detail: 'lead-lead is another account\'s.' })
+    expect(await t.ask({ action: 'send', pane: '%1', to: 'builder', text: 'x' })).toEqual(unknown('builder'))
+    expect(await t.ask({ action: 'send', pane: '%1', to: 'docs', text: 'x' })).toMatchObject({ tab: 'app', recipients: [{ name: 'docs-docs', state: 'queued' }] })
+    expect(await t.ask({ action: 'send', pane: '%3', to: 'lead', text: 'x' })).toMatchObject({ tab: 'app', recipients: [{ name: 'lead-lead', state: 'queued' }] })
+    expect(t.asked('deliver')).toEqual([])
+    t.service.stop()
+  })
+
+  it('another computer of the account neither lists nor counts one in such a tab, and reaches it by no name, for messages or keys', async () => {
+    const t = setup({ machineId: 'm2', tabs: tabs(), theirs: [lead, api] })
+    t.service.start()
+    await t.settle()
+    t.tick(FRESH_MS)
+    await t.ask({ action: 'send', pane: '%1' })
+    await t.settle()
+    // builder, in `web`: of `app`, docs alone is the account's.
+    const [noted, list] = String((await t.ask({ action: 'send', pane: '%1' })).roster).split('\n\n')
+    expect(noted).toContain('\n1 more in other tabs: `harness send` lists them.')
+    expect(list).toBe([LIST, '  "web" (yours): pm-pm', '  "app": docs-docs'].join('\n'))
+    expect(await t.ask({ action: 'send', pane: '%1', to: 'lead', text: 'x' })).toEqual(unknown('lead'))
+    // pm leads `web`.
+    expect(await t.ask({ action: 'keys', pane: '%2', to: 'lead', keys: ['Enter'] })).toEqual(unknown('lead'))
+    expect(t.asked('deliver')).toEqual([])
+    expect(t.asked('press_account')).toEqual([])
     t.service.stop()
   })
 

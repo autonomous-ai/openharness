@@ -96,6 +96,22 @@ describe('the account in the directory', () => {
     expect(leads(scope, pane('m1', 'guest'))).toBe(false)
   })
 
+  it('a harness of the account that another account\'s tab lists is not the account\'s, wherever its desk pane is', async () => {
+    // guest@m1 works in Bob's tab, which lists it under this account, and its pane is also in the account's `app`, which
+    // names it to lead; lead is in `app` alone.
+    const guest = pane('m1', 'guest')
+    const directory = directoryOver([{ id: 'app', name: 'app', panes: [LEAD, guest], leader: guest }, { id: 'ops', name: 'ops', panes: [OPS, guest] }])
+    await directory.refresh()
+    const scope = directory.account()
+    expect(scope.members).toEqual([LEAD, OPS])
+    expect(inAccount(scope, guest)).toBe(false)
+    expect(leads(scope, guest)).toBe(false)
+    expect(accountTabsOf(scope, guest)).toEqual([])
+    // In its tabs it is a teammate as before.
+    expect(directory.shared(guest, LEAD)?.id).toBe('app')
+    expect(directory.shared(guest, BOB2)?.id).toBe('s2')
+  })
+
   it('a key command\'s tab: one both are in, else the first the leader leads, else the leader\'s first', async () => {
     const directory = directoryOver([
       { id: 'docs', name: 'docs', panes: [LEAD] },

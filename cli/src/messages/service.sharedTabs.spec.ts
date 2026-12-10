@@ -1714,9 +1714,9 @@ describe('messages across accounts, through a shared tab\'s relay', () => {
     await first
     await vi.waitFor(async () => expect(String((await t.ask({ action: 'send', pane: '%1' })).roster)).toContain('(api-v2)'))
     const lines = String((await t.ask({ action: 'send', pane: '%1' })).roster).split('\n')
-    // In two tabs: each tab's teammates under its heading.
+    // In two tabs: each tab's teammates under its heading. In Bob's tab, lead is not the account's: it reaches its tabs alone.
     expect(lines.slice(0, 7)).toEqual([
-      '[Harness] Agent Messages are on in your account. Teammates in tabs "app", "theirs":',
+      '[Harness] Agent Messages are on in tabs "app", "theirs". Teammates:',
       '  "app":',
       '    phone-phon      Codex · laptop · app (dev[2J)',
       '  "theirs":',

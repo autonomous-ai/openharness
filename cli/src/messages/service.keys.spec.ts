@@ -346,13 +346,16 @@ describe('harness keys, on the leader\'s computer', () => {
   })
 
   it('a harness of the account working in another account\'s tab, in the desk tab its Desktop shows that tab in, takes no keys', async () => {
-    // lead leads `app` and is in Carol's tab too; api works only there, in the desk tab the Desktop shows it in.
-    const t = setup({ theirs: true, tabs: [{ id: 'app', name: 'app', panes: [lead, phone], leader: lead },
+    // web leads `app`; api works only in Carol's tab, in the desk tab the Desktop shows it in: no name of the account's
+    // reaches it.
+    const web: Member = { machineId: 'm1', agentId: 'web' }
+    const t = setup({ theirs: true, tabs: [{ id: 'app', name: 'app', panes: [web, phone], leader: web },
       { id: THEIRS_DESK, name: 'theirs', panes: [api, { machineId: 'mc', agentId: 'c0c00001' }] }] })
     t.service.start()
     for (let i = 0; i < 20; i++) await new Promise((done) => setImmediate(done))
     t.tick(FRESH_MS)
-    expect(await t.ask({ action: 'keys', pane: '%1', to: 'api', keys: ['Enter'] })).toEqual({ error: 'THEIR_TAB', detail: 'api-api is in another account\'s tab, not yours.' })
+    expect(await t.ask({ action: 'keys', pane: '%3', to: 'api', keys: ['Enter'] }))
+      .toEqual({ error: 'UNKNOWN_RECIPIENT', detail: 'No harness named "api" in your account. harness send lists them.' })
     expect(t.pressKeys).not.toHaveBeenCalled()
     t.service.stop()
   })
