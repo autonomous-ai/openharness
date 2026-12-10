@@ -18,6 +18,7 @@ import 'package:harness/measurement/product_measurement.dart';
 import 'package:harness/shared/theme/app_icons.dart';
 import 'package:harness/shared/theme/app_theme.dart' as grid;
 import 'package:harness/state/app_state.dart';
+import 'package:harness/widgets/desktop_chrome.dart';
 import 'package:harness/widgets/web_pane_panel.dart';
 import 'package:harness/ws/ws_conn.dart';
 
@@ -577,6 +578,59 @@ void main() {
       find.widgetWithText(SelectableText, 'podman machine start harness'),
       findsOneWidget,
     );
+  });
+
+  // Pasted on the person's laptop, a Mac Studio's fix would stop the laptop's own Podman.
+  testWidgets('on another computer the commands say which computer they are '
+      'for', (tester) async {
+    const command =
+        'podman machine stop harness && podman machine set --memory 4096 '
+        'harness && podman machine start harness';
+    const memory = AgentBrowser(
+      state: 'failed',
+      error: 'podman_memory',
+      machine: 'harness',
+      platform: 'darwin',
+    );
+    await show(tester, memory, thisComputer: false);
+    final on = find.text('On Ken Mac');
+    expect(on, findsOneWidget);
+    expect(
+      tester.widget<Text>(on).style?.fontSize,
+      DesktopChrome.metadata().fontSize,
+    );
+    expect(
+      tester.widget<Text>(on).style?.color,
+      DesktopChrome.metadata().color,
+    );
+    final commandRect = tester.getRect(
+      find.widgetWithText(SelectableText, command),
+    );
+    expect(tester.getRect(on).bottom, lessThanOrEqualTo(commandRect.top));
+    expect(
+      tester
+          .getRect(
+            find.text(
+              'Podman needs 3 GB of memory, 4 GB advised. '
+              'Stopping its machine stops what runs in it.',
+            ),
+          )
+          .bottom,
+      lessThanOrEqualTo(tester.getRect(on).top),
+    );
+    // On its own computer, and with no command, nothing to say.
+    await show(tester, memory);
+    expect(on, findsNothing);
+    await show(
+      tester,
+      const AgentBrowser(
+        state: 'failed',
+        error: 'podman_memory',
+        platform: 'linux',
+      ),
+      thisComputer: false,
+    );
+    expect(on, findsNothing);
   });
 
   testWidgets('Linux podman_memory shows no command and no "or ask the '
