@@ -1,14 +1,14 @@
 /**
- * `harness browser <command>`'s arguments and help. Each command is one tool of browser-tools.json, named without
- * `browser_`, and builds that tool's arguments as its `inputSchema` names them. The help is the JSON's examples, so it
- * cannot name a command or an argument the tool does not take, and it needs no daemon and no browser.
+ * `harness browser <command>`'s arguments and help. Each command but `stop` is one tool of browser-tools.json, named
+ * without `browser_`, and builds that tool's arguments as its `inputSchema` names them. The help is the JSON's
+ * examples, so it cannot name a command or an argument the tool does not take, and it needs no daemon and no browser.
  */
 import { browserTools } from '../lib/browserToolsAsset.js'
 
 export type BrowserCall = { command: string; args: Record<string, unknown>; stdin?: 'text' }
 
-/** The agent asked to start or stop its browser: only its person does that, from the Browser button in its chat. */
-export const START_STOP_USAGE = 'Only your person starts and stops your browser: Browser in your chat.'
+/** The agent asked to start its browser: there is no start, since any command starts it. */
+export const START_USAGE = 'Any command starts your browser: harness browser --help'
 
 const ANY_USAGE = 'Usage: harness browser <command>. The commands: harness browser --help'
 
@@ -97,7 +97,8 @@ export function parseBrowserArgs(argv: readonly string[]): BrowserCall | { usage
   const [command, ...rest] = argv
   const options = argv.includes('--') ? argv.slice(0, argv.indexOf('--')) : argv
   if (command === undefined || options.includes('--help') || options.includes('-h')) return { help: true }
-  if (command === 'start' || command === 'stop') return { usage: START_STOP_USAGE }
+  if (command === 'start') return { usage: START_USAGE }
+  if (command === 'stop') return rest.length === 0 ? { command, args: {} } : { usage: 'Usage: harness browser stop' }
   const form = Object.hasOwn(FORMS, command) ? FORMS[command] : undefined
   if (!form || !browserTools().tools.some(tool => tool.name === `browser_${command}`)) return { usage: ANY_USAGE }
   const words = split(rest, form.flags)
@@ -105,11 +106,34 @@ export function parseBrowserArgs(argv: readonly string[]): BrowserCall | { usage
   return call ? { command, ...call } : { usage: `Usage: harness browser ${form.usage}` }
 }
 
-export function browserHelp(): string {
+/** What the first start needs, on the computer the CLI runs on: the browser's, so it names only that platform's fix. */
+function firstStart(platform: NodeJS.Platform): string[] {
+  const podman = platform === 'darwin'
+    ? [
+        '  Podman 4.6 or newer. Install it with `brew install podman` (or the installer from podman.io), then',
+        '  `podman machine init --memory 4096` and `podman machine start`.',
+        '  Its machine needs 3 GB of memory, 4 GB advised. To give it more, run `podman ps` first: if anything runs,',
+        '  ask your person, since stopping the machine stops it. Then',
+        '  `podman machine stop && podman machine set --memory 4096 && podman machine start`.',
+      ]
+    : [
+        '  Podman 4.6 or newer. Install it with your package manager (`sudo apt install podman`, `sudo dnf install podman`):',
+        '  ask your person for the password.',
+      ]
+  return [
+    'Your browser: a Chrome your person can also see and use. Any command starts it when it is off;',
+    'harness browser stop turns it off. If your person stopped it, ask them to start it.',
+    'Before the first start:',
+    ...podman,
+    "  The first start builds the browser's image: about 3 minutes.",
+  ]
+}
+
+export function browserHelp(platform: NodeJS.Platform = process.platform): string {
   const { tools } = browserTools()
   const width = Math.max(...tools.map(tool => tool.example.length))
   return [
-    'Your browser: a Chrome your person can also see and use. Your person starts and stops it.',
+    ...firstStart(platform),
     ...tools.map(tool => `  harness browser ${tool.note ? `${tool.example.padEnd(width)}   ${tool.note}` : tool.example}`),
     // Codex moves a shell command to the background after 10 s by default (Task 0's measurements); the CLI waits up
     // to 75 s for navigate (60 s tool, 10 s service, 5 s CLI), so the agent must give it that long.

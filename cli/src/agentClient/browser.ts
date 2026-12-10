@@ -1,9 +1,10 @@
 /**
- * `harness browser <command>`: an agent drives the browser its person started for it
- * (docs/superpowers/specs/2026-11-11-browser-from-chat-design.md). It proves the pane it runs in from its parent
- * processes, asks that pane's daemon `agent_browser_run` over the local socket, and prints the tool's words; a screenshot
- * and the whole of a long output go to files in the agent's `$TMPDIR` (browserOutput.ts). It names no agent: the daemon
- * finds the agent by the pane, so a command reaches only its own agent's browser. It never starts or stops one.
+ * `harness browser <command>`: an agent drives its own browser
+ * (docs/superpowers/specs/2026-11-11-browser-from-chat-design.md, docs/plans/2026-12-10-agent-browser-from-help-design.md).
+ * It proves the pane it runs in from its parent processes, asks that pane's daemon `agent_browser_run` over the local
+ * socket, and prints the tool's words; a screenshot and the whole of a long output go to files in the agent's `$TMPDIR`
+ * (browserOutput.ts). It names no agent: the daemon finds the agent by the pane, so a command reaches only its own
+ * agent's browser. It starts its own browser with any command and stops it with `stop`.
  */
 import type { Readable, Writable } from 'node:stream'
 import { runningPane, UNPROVEN, type PaneProbe } from '../lib/callerPane.js'
@@ -78,7 +79,7 @@ export async function browserCommand(argv: readonly string[], io: BrowserIo = pr
   // Before anything starts: the browser's container runs on macOS and Linux only (docs/windows-rules.md).
   if ((deps.platform ?? process.platform) === 'win32') return say(io.stderr, ON_WINDOWS, EXIT.refused)
   const parsed = parseBrowserArgs(argv)
-  if ('help' in parsed) return say(io.stdout, browserHelp(), EXIT.ok)
+  if ('help' in parsed) return say(io.stdout, browserHelp(deps.platform), EXIT.ok)
   if ('usage' in parsed) return say(io.stderr, parsed.usage, EXIT.usage)
   const env = deps.env ?? process.env
   // The pane from the command's parents: a TMUX_PANE that names another pane, or no pane at all (a person's terminal, a
@@ -106,6 +107,7 @@ export async function browserCommand(argv: readonly string[], io: BrowserIo = pr
     const [line, exit] = own(REFUSED, reply.error) ?? [UNAVAILABLE, EXIT.failed]
     return say(io.stderr, line, exit)
   }
+  if (command === 'stop') return say(io.stdout, 'Browser stopped.', EXIT.ok)
   const text = typeof reply.text === 'string' ? reply.text : ''
   if (reply.failed === true) return say(io.stderr, text, EXIT.failed)
   try {
