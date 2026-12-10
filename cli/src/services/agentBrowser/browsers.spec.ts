@@ -992,6 +992,26 @@ describe('Browsers, measured for each start', () => {
     await Promise.all([started, retried])
   })
 
+  // A command that waited for an older start, queued behind one that waits for its image, waited for the build.
+  it('a stop settles every start still waiting to measure', async () => {
+    const r = rig()
+    const image = deferred<string>()
+    r.image.mockReturnValueOnce(image.promise)
+    const building = r.browsers.start('a1')
+    await r.browsers.measured('a1')
+    const older = r.browsers.start('a1')
+    const olderMeasured = r.browsers.measured('a1')
+    const newer = r.browsers.start('a1')
+    const newerMeasured = r.browsers.measured('a1')
+    const stopped = r.browsers.stop('a1')
+    expect(await settledSoon(olderMeasured)).toBe(true)
+    expect(await settledSoon(newerMeasured)).toBe(true)
+    image.resolve(IMAGE)
+    await Promise.all([building, older, newer, stopped])
+    expect(shown(r, 'a1')).toBe('none')
+    expect(r.containers.start).not.toHaveBeenCalled()
+  })
+
   // Review Focus 5: the agent that fixed Podman after setup failed is told its next fix, not setup's stale line.
   it('a fresh measure replaces a setup failure', async () => {
     const r = rig()
