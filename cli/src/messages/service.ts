@@ -1944,8 +1944,10 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     // This machine's own harnesses press with `keys`, named by their pane: never as another machine's.
     if (request.from.machineId === self()) throw new MessageError('NOT_FROM_THERE', 'A key command from this machine is pressed here, not handed over.')
     const result = await pressKeys(request, asker.machine?.machineId ?? '')
-    if ('error' in result) throw new MessageError(result.error, keysRefusal(result.error, { name: request.to.name, computer: machineName(self()) }))
-    return { state: 'sent' }
+    if (!('error' in result)) return { state: 'sent' }
+    // Counted here, as `fromAsker` counts it for every other request: the asking computer learns only that it failed.
+    if (result.error === 'NOT_YOURS') core.count?.('agent_messages_refused_not_yours')
+    throw new MessageError(result.error, keysRefusal(result.error, { name: request.to.name, computer: machineName(self()) }))
   }
 
   // ── another machine's requests ───────────────────────────────────────────────────────────────────
