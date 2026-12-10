@@ -84,8 +84,9 @@
 
 // An agent's page (spec section 4).
 #define BACK_W 160         // the Back column, x 0..160
-#define BACK_ICON 28       // the app's 104 px icon, top-left at (28, 268)
+#define BACK_ICON 44       // v5's backCol(): the app's 72 px icon, top-left at (44, 268)
 #define BACK_ICON_Y 268
+#define BACK_ICON_SIZE 72
 #define PAGE_X 160         // the rail and the page's hit, x 160..1744
 #define PAGE_W 1584
 #define PAGE_PET_X 340
@@ -612,6 +613,20 @@ static void app_icon(ht_scene_t *s, int x, int y, const char *app_id)
     }
 }
 
+// Back's icon at 72 px, as app_icon draws the column's 104: the Harness tile for "", nothing for an app with no icon.
+static void back_icon(ht_scene_t *s, const char *app_id)
+{
+    if (app_id && !app_id[0]) {
+        harness_tile(s, BACK_ICON, BACK_ICON_Y, BACK_ICON_SIZE, &mx_bd_30);
+        return;
+    }
+    const max_app_icon_t *icon = max_app_icon_72(app_id);
+    if (icon) {
+        const ht_pro_bitmap_t b = {icon->rgb565, icon->alpha, icon->size, icon->size, 0, NULL};
+        ht_pro_image(s, BACK_ICON, BACK_ICON_Y, &b);
+    }
+}
+
 static void app_column(ht_scene_t *s, const max_screen_t *screen)
 {
     app_icon(s, APP_X, APP_ICON_Y, screen->app_id);
@@ -917,7 +932,7 @@ static uint32_t agent_page(ht_scene_t *s, const max_screen_t *screen, uint32_t n
     const pod_agent_t *a = screen->cell[0];
     const max_state_t st = screen->cell_state[0];
     stroke(s, &back_chevron);
-    app_icon(s, BACK_ICON, BACK_ICON_Y, screen->app_id);
+    back_icon(s, screen->app_id);
     ht_pro_rect(s, PAGE_X, 0, PAGE_W, RAIL_H, 0, ht_rgb(STATE_COLOUR[st]));
     uint32_t next = pet_at(s, a->engine, scene_of(a, st), PAGE_PET_X, PAGE_FEET, PAGE_PET_SIDE, PAGE_PET_ROOM,
                            PET_ZOOM8, now_ms);
