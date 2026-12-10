@@ -698,11 +698,18 @@ async function withMessagesDir<T>(dir: string, run: () => Promise<T>): Promise<T
 }
 
 // Codex runs a hook it recorded as reviewed without asking: a block of Harness's names only a script already written,
-// in every settings file and review record written.
-it.each(['claude', 'codex'] as const)('writes Agent Messages\' script before %s\'s settings or review records name it', async engine => {
+// in every settings file and review record written. One an earlier install wrote too, whose script has since gone or is
+// an earlier release's: at another port every stage writes again, the first with that block in it.
+it.each([['claude', 'none'], ['claude', 'missing'], ['claude', 'earlier'], ['codex', 'none'], ['codex', 'missing'], ['codex', 'earlier']] as const)(
+  'writes Agent Messages\' script before %s\'s settings or review records name it (an earlier install\'s script: %s)', async (engine, before) => {
   vi.spyOn(console, 'log').mockImplementation(() => {})
   const settings = engine === 'claude' ? claude.settings : codex.settings
   const home = join(root, engine), dir = join(root, 'messages'), script = join(dir, 'hook.mjs')
+  if (before !== 'none') {
+    expect(await withMessagesDir(dir, () => installHookSettings(engine, settings, 19473, home))).toBe(true)
+    if (before === 'missing') rmSync(script)
+    else writeFileSync(script, "// An earlier release's script.\n")
+  }
   const names = (path: string, next: string): boolean => path === join(home, settings.fileName)
     ? (JSON.parse(next).hooks?.[settings.inbox!.event] ?? []).some(isMessagesBlock)
     : next.includes(':post_tool_use:')
@@ -714,7 +721,7 @@ it.each(['claude', 'codex'] as const)('writes Agent Messages\' script before %s\
       return observed.replace(next, attempt, exclusive)
     } }
   })
-  expect(await withMessagesDir(dir, () => installHookSettings(engine, settings, 19473, home))).toBe(true)
+  expect(await withMessagesDir(dir, () => installHookSettings(engine, settings, 19474, home))).toBe(true)
   expect(new Set(found)).toEqual(new Set([MESSAGES_HOOK_SOURCE]))
 })
 
@@ -750,9 +757,9 @@ it.each([['claude', false], ['claude', true], ['codex', false], ['codex', true]]
   })
 
 // The block an earlier install wrote stays where neither its script nor the settings can be written: the log says that,
-// not that the allowance failed, which it did not.
+// not that the allowance failed, which it did not. No review record trusts it any longer: Codex asks before it runs it.
 it.skipIf(process.getuid?.() === 0).each(['claude', 'codex'] as const)(
-  'says Agent Messages\' block could not be taken out of %s\'s read-only settings while its script cannot be written', async engine => {
+  'says Agent Messages\' block could not be taken out of %s\'s read-only settings while its script cannot be written, and trusts it no longer', async engine => {
     vi.spyOn(console, 'log').mockImplementation(() => {})
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const settings = engine === 'claude' ? claude.settings : codex.settings
@@ -771,6 +778,11 @@ it.skipIf(process.getuid?.() === 0).each(['claude', 'codex'] as const)(
         [`[hooks] Agent Messages' hook not installed in ${name} (messages reach its agents once they are idle):`, 'EEXIST'],
         [`[hooks] could not take Agent Messages' hook out of ${name}:`, 'the settings file is read-only'],
       ])
+      if (engine === 'codex') {
+        const keys = Object.keys((parseToml(readFileSync(join(home, codex.settings.reviewed!.fileName), 'utf8')) as { hooks: { state: object } }).hooks.state)
+        expect(keys.filter(key => key.includes(':post_tool_use:'))).toEqual([])
+        expect(keys.some(key => key.includes(':stop:'))).toBe(true)
+      }
     } finally { chmodSync(file, 0o644) }
   })
 
