@@ -784,10 +784,12 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
         for (const a of agents) {
           if (typeof a.agentId !== 'string' || typeof a.name !== 'string' || !agentIds.includes(a.agentId)) continue
           const before = who.get(`${machineId}/${a.agentId}`)
-          // Another account's word only for where its harness works, cleaned: its name and engine are its roster's.
-          const project = tab ? cleanText(a.project, 200) || undefined : typeof a.project === 'string' ? a.project : undefined
-          const branch = tab ? cleanText(a.branch, 200) || undefined : typeof a.branch === 'string' ? a.branch : undefined
-          const next = { name: tab ? '' : a.name, engine: tab ? '' : typeof a.engine === 'string' ? a.engine : 'agent', ...(project ? { project } : {}),
+          // Another computer's word, cleaned as shown text (`cleanText`) and its engine an engine's id alone (`cleanEngine`):
+          // the note and `harness send` show them. Another account's only for where its harness works: its name and engine
+          // are its roster's.
+          const project = cleanText(a.project, 200) || undefined
+          const branch = cleanText(a.branch, 200) || undefined
+          const next = { name: tab ? '' : a.name, engine: tab ? '' : typeof a.engine === 'string' ? cleanEngine(a.engine) : 'agent', ...(project ? { project } : {}),
             ...(branch ? { branch } : {}), at: now() }
           // A branch alone is no reason to look at the notes again: it is left out of their signature (`rosterOf`).
           if (!before || before.name !== next.name || before.engine !== next.engine || before.project !== next.project) learned = true
