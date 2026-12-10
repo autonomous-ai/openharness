@@ -430,7 +430,7 @@ export class Browsers {
         if (this.setupRun) return this.needsSetup(agentId)
         await this.podmanUp(agentId, measure)
       }
-      const running = await this.deps.containers.running()
+      const running = await this.listRunning(agentId, measure)
       this.deps.podmanAnswered()
       const limit = browserLimit(await this.deps.podman.memoryBytes())
       // No await between the count and the claim.
@@ -500,6 +500,21 @@ export class Browsers {
     // for it.
     measure.measured()
     await this.deps.podman.startMachine()
+  }
+
+  /**
+   * What runs, for the browser limit. A listing that fails after a start that may have read Podman's kept answer (not
+   * `fresh`) may be Podman changed since: shown as Podman not answering, the agent was told to start a machine that had
+   * been removed (e2e, #5080). Measured again, once, the failure names the fix Podman needs now.
+   */
+  private async listRunning(agentId: string, measure: Measure | undefined): Promise<string[]> {
+    try {
+      return await this.deps.containers.running()
+    } catch (error) {
+      if (!measure || measure.fresh) throw error
+      await this.podmanUp(agentId, { ...measure, fresh: true })
+      return await this.deps.containers.running()
+    }
   }
 
   private needsSetup(agentId: string, cause?: SetupCause): void {
