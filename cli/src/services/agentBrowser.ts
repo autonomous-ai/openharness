@@ -665,8 +665,16 @@ export function startAgentBrowser(core: CoreApi, ports: Pick<CorePorts, 'agentBr
     const joined = pendingStarts.get(agentId)
     if (joined) await joined.done
     const started: Reply = joined ? { ok: true } : isHeld(agentId) ? HELD : await turnOn(agentId, 'agent')
-    const answer = started.ok === true ? await measuredAnswer(agentId, closed) : started
+    return said(agentId, started.ok === true ? await measuredAnswer(agentId, closed) : started)
+  }
+
+  /**
+   * The answer to the agent's start, said as its person's refusals are (#5080): a hold as `held`, any other refusal by
+   * its code. What Podman's measure found is no refusal: the browser shows it. Kinds and the agent's own id only.
+   */
+  const said = (agentId: string, answer: Reply): Reply => {
     if (answer.error === HELD.error) log(`agent browser ${agentId}: held`)
+    else if (answer.error !== 'NOT_READY') log(`agent browser ${agentId}: start refused ${String(answer.error)}`)
     return answer
   }
 
@@ -675,12 +683,12 @@ export function startAgentBrowser(core: CoreApi, ports: Pick<CorePorts, 'agentBr
    * measured anew, and the command answers what that found. Never setup's Retry (`browsers.retry`), which installs Podman
    * or makes a machine: that is the person's Install. A start already queued is joined, so commands at once try it once.
    */
-  const retryByAgent = (agentId: string, failure: string, closed?: AbortSignal): Promise<Reply> => {
+  const retryByAgent = async (agentId: string, failure: string, closed?: AbortSignal): Promise<Reply> => {
     if (!browsers.pending(agentId)) {
       log(`agent browser ${agentId}: retry by agent (${failure})`)
       void browsers.start(agentId, { fresh: true })
     }
-    return measuredAnswer(agentId, closed)
+    return said(agentId, await measuredAnswer(agentId, closed))
   }
 
   /**
