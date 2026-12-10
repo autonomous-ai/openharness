@@ -131,11 +131,19 @@ static void scroll_reset(max_feed_t *f) { f->recap_scroll = f->recap_from = 0; }
 // The agent's page is open.
 static bool on_page(const max_feed_t *f, const char *id) { return f->page_open && !strcmp(f->page_agent, id); }
 
-// The agent's page is what max_feed_screen draws now (its AGENT rule): nothing covers it, not the update screen, Talk
-// or a card that is not replying.
+// The agent is on the list max_feed_list walks: the last list named it and the model holds it.
+static bool listed(const max_feed_t *f, const char *id)
+{
+    for (int i = 0; i < f->order_n; i++)
+        if (!strcmp(f->order[i], id)) return held(f, id);
+    return false;
+}
+
+// The agent's page is what max_feed_screen draws now (its AGENT rule): its agent is still listed and nothing covers
+// it, not the update screen, Talk or a card that is not replying.
 static bool on_glass(const max_feed_t *f, const char *id)
 {
-    return f->model->linked && on_page(f, id) && !f->update.on && f->talk.phase == MAX_TALK_IDLE &&
+    return f->model->linked && on_page(f, id) && listed(f, id) && !f->update.on && f->talk.phase == MAX_TALK_IDLE &&
            (!f->card.up || f->card.replying);
 }
 
