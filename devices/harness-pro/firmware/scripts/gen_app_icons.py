@@ -12,9 +12,9 @@ near-black colour is lifted to the charcoal; then R, G and B are scaled down tog
 on the colour as RGB565 decodes it (what the panel shows). The bottom of the gradient is that top at half brightness.
 Writes main/pod/app_icons.{c,h}: per app and size an RGB565 array in native order (what ht_pro_image wants) and an
 alpha8 array, a table and pod_app_style(). --check writes nothing and fails when the committed files are stale.
---max writes the Harness Max's set instead: a 104 px and a 44 px icon per app, the same crop, resize and alpha rule,
-no card colours, into devices/harness-max/firmware/main/app/max_app_icons.{c,h} with max_app_icon() and
-max_app_icon_44().
+--max writes the Harness Max's set instead: a 104 px, a 44 px and a 72 px icon per app, the same crop, resize and
+alpha rule, no card colours, into devices/harness-max/firmware/main/app/max_app_icons.{c,h} with max_app_icon(),
+max_app_icon_44() and max_app_icon_72().
 Harness's own icon (INBOX_ONLY) is baked at the Inbox mode's sizes only: no 72 px icon (NULL), no card colours (0), and
 not in the Max's set.
 """
@@ -31,7 +31,7 @@ SIZES = (72, 44, 60, 26, 24)   # the Pets cards draw 72 and 44, the Inbox mode's
 # Harness's own icon shows only in the Inbox mode (D25): the Talk list's 60, the Tabs title's 44, the rows' 26 and 24.
 # Never at 72, so no Pets card changes; never on the Max (D13).
 INBOX_ONLY = {"harness": (44, 60, 26, 24)}
-MAX_SIZES = (104, 44)           # the Max's app column, then the Needs you card
+MAX_SIZES = (104, 44, 72)       # the Max's app column, the Needs you card, then the agent page's 72 px Back
 CHARCOAL = (0x3A, 0x3A, 0x3F)   # the mockup's dark gradient top
 PRO_DARK = (0x55, 0x55, 0x5C)   # PH_TINT_OTHER1, for an icon with no colour of its own
 NEAR_BLACK = 0.012              # relative luminance under which a card would read as a hole in the screen
@@ -96,9 +96,10 @@ def render(src: Path, max_: bool = False) -> tuple:
     unknown = sorted(p.name for p in src.glob("*.png") if p.stem not in APPS)
     if unknown:
         raise ValueError(f"{src}: not an app id in APPS: {', '.join(unknown)}")
-    # A row holds one field per lookup: the Max's two icon sizes, the Pro's one style.
+    # A row holds one field per lookup: the Max's three icon sizes, the Pro's one style.
     name, kind, lookups = (
-        ("max_app_icons", "max_app_icon_t", (("max_app_icon", "icon"), ("max_app_icon_44", "icon44"))) if max_ else
+        ("max_app_icons", "max_app_icon_t", (("max_app_icon", "icon"), ("max_app_icon_44", "icon44"),
+                                             ("max_app_icon_72", "icon72"))) if max_ else
         ("app_icons", "pod_app_style_t", (("pod_app_style", "style"),)))
     c = [HEADER, "// px is RGB565 in native order (what ht_pro_image wants), a is alpha; one pre-rendered pair per size.",
          "#include <string.h>", f'#include "{name}.h"', ""]
@@ -160,7 +161,7 @@ def render(src: Path, max_: bool = False) -> tuple:
 def main(argv: list, src: Path = SRC, dest: Path = None) -> int:
     # argparse refuses any other argument (exit 2, nothing written): an ignored one let `--max --check` check the Pro.
     parser = argparse.ArgumentParser(description="Bake the app icons into the firmware.")
-    parser.add_argument("--max", action="store_true", help="the Harness Max's 104 px and 44 px set")
+    parser.add_argument("--max", action="store_true", help="the Harness Max's 104 px, 44 px and 72 px set")
     parser.add_argument("--check", action="store_true", help="write nothing; fail when the committed files are stale")
     args = parser.parse_args(argv)
     name = "max_app_icons" if args.max else "app_icons"
