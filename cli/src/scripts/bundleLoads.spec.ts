@@ -156,6 +156,13 @@ describe('shippedAsWritten', () => {
     expect(message).not.toMatch(/node:fs/)
   })
 
+  it('fails a script that imports a file of its own: the file is not shipped beside it', async () => {
+    const dir = folder()
+    writeFileSync(join(dir, 'beside.mjs'), 'export const at = 1\n')
+    writeFileSync(join(dir, 'hook.mjs'), "import { at } from './beside.mjs'\nconsole.log(at)\n")
+    await expect(shippedAsWritten(join(dir, 'hook.mjs'))).rejects.toThrow(/hook\.mjs is shipped alone, so it imports no file: .*beside\.mjs/)
+  })
+
   it('passes the two hook scripts as they ship', async () => {
     const results = await Promise.all(['hook/notify.mjs', 'hook/statusline.mjs'].map((file) => shippedAsWritten(join(CLI_ROOT, file))))
     expect(() => checkBuild(...results)).not.toThrow()
