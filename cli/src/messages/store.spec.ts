@@ -104,6 +104,25 @@ describe('Agent Messages\' saved state', () => {
     expect(readdirSync(join(dir, 'state'))).toEqual(['state.json'])
   })
 
+  // #5112: a send saved the state about four times, one of them unchanged; on a disk other processes keep flushing, each
+  // rename took ~45 ms.
+  it('a save that changes nothing writes nothing; one that failed is written again', () => {
+    const store = new MessageStore(join(dir, 'state'))
+    store.record(message(1))
+    store.save()
+    disk.touched = []
+    store.save()
+    expect(disk.touched).toEqual([])
+    store.record(message(2))
+    disk.full = true
+    expect(() => store.save()).toThrow(/ENOSPC/)
+    disk.full = false
+    disk.touched = []
+    store.save()
+    expect(disk.touched.filter((t) => t.startsWith('rename '))).toEqual([`rename ${store.file}`])
+    expect(new MessageStore(join(dir, 'state')).state.history.map((e) => e.message.id)).toEqual(['m0000001', 'm0000002'])
+  })
+
   it('reads a pane already keyed by its backend as it is, and a stopped harness\'s empty pane as none', () => {
     const pty = 'ptyhost\u0000p1\u0000%3'
     mkdirSync(join(dir, 'state'))

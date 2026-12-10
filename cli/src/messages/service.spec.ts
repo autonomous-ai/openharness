@@ -826,6 +826,29 @@ describe('from the owner\'s other machines', () => {
     expect(await down.ask({ action: 'deliver', message: incoming() }, OWNER_REMOTE)).toMatchObject({ error: 'DIRECTORY_UNAVAILABLE' })
   })
 
+  // #5112: a send saved the whole state several times in one turn, each a rename that took ~45 ms on a disk other
+  // processes keep flushing; 30 sends ran past their test's 30 s.
+  it('saves its state at most once a turn, however many changes the turn makes, and what is left as it stops', async () => {
+    let turn = 0, counting = true
+    const count = () => { if (counting) { turn++; setImmediate(count) } }
+    setImmediate(count)
+    onTestFinished(() => { counting = false })
+    const turns: number[] = []
+    const save = MessageStore.prototype.save
+    const saves = vi.spyOn(MessageStore.prototype, 'save').mockImplementation(function (this: MessageStore) { turns.push(turn); return save.call(this) })
+    onTestFinished(() => saves.mockRestore())
+    const t = setup()
+    for (let i = 0; i < 3; i++) await t.ask({ action: 'send', pane: '%1', to: 'api', text: `n${i}` })
+    await new Promise((done) => setImmediate(done))
+    expect(turns.length).toBeGreaterThan(0)
+    expect(new Set(turns).size).toBe(turns.length)
+    // Stopped before its turn ends, the change is saved all the same.
+    expect(await t.ask({ action: 'send', pane: '%1', to: 'api', text: 'last' })).toMatchObject({ recipients: [{ name: 'api' }] })
+    t.service.stop()
+    const state = JSON.parse(readFileSync(join(root, 'state', 'state.json'), 'utf8')) as { history: Array<{ message: Message }> }
+    expect(state.history.map((e) => e.message.text)).toContain('last')
+  })
+
   it('refuses a hand-over once too many messages wait on this machine', async () => {
     // All but one already wait, for a teammate whose harness is stopped: reached by hand-overs alone, the limit took
     // 2,506 whole-file saves of a state.json growing to ~300 KB, 31.6 s on a loaded machine (#4961).
