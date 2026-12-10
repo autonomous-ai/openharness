@@ -640,6 +640,22 @@ class UploadCircle(unittest.TestCase):
         self.assert_stopped_build_restores(None, FAKE_BUILD_VERSION='0.0.94-habitat')
         self.assertIn('>> removed version.txt, which the run created (release did not complete)', self.out)
 
+    # cleanup() acts only on what the run set, never on its names exported in the shell that starts the release:
+    # VER_SAVED=absent removed version.txt on a stop in step 1, a temp file name deleted that file, and PUBLISHED=1
+    # kept a failed build's version.txt.
+    def test_cleanup_takes_nothing_from_the_environment(self):
+        with self.subTest('stop in step 1'):
+            other = self.tmp / 'not-the-runs'
+            other.write_text('kept\n')
+            names = {n: str(other) for n in ('VER_SNAP', 'SRC', 'DST', 'REMOTE_BIN', 'DESCRIBE_ERR', 'BUILD_LOG')}
+            self.assertNotEqual(self.run_upload(VER_SAVED='absent', **names), 0, self.out)   # no manifest
+            self.assertIn('curl failed', self.out)
+            self.assertTrue((self.fw / 'version.txt').exists(), self.out)
+            self.assertTrue(other.exists(), self.out)
+        with self.subTest('failed build'):
+            self.setUp()
+            self.assert_stopped_build_restores(b'1.2.2', FAKE_BUILD_VERSION='0.0.94-habitat', PUBLISHED='1')
+
     # A RELEASE ONLY GOES UP (#5075). A version that is not strictly higher than the published one stops in step 1,
     # built or --no-build: before version.txt is written, before the build and before any bucket call. A rollback
     # is the older code published under a higher version; no flag skips the check.
