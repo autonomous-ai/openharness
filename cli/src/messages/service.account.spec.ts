@@ -332,6 +332,14 @@ describe('who, and the names it learns', () => {
     expect(t.asked('who')).toEqual([['m2', ['builder', 'gone']], ['m2', ['builder', 'gone']]])
   })
 
+  it('asks a computer for every harness of the account on it, whoever needs one of them', async () => {
+    // lead's tabmate gone, stopped on m2, is asked for at each look at the notes: were that ask for gone alone, it would
+    // take m2's one ask of the minute, and builder, in another tab, would go unnamed meanwhile.
+    const t = setup({ tabs: [{ id: 'app', name: 'app', panes: [lead, gone] }, { id: 'web', name: 'web', panes: [builder, pm] }] })
+    expect(await t.ask({ action: 'send', pane: '%1', to: 'builder', text: 'x' })).toMatchObject({ recipients: [{ name: 'builder-buil', state: 'queued' }] })
+    expect(t.asked('who')).toEqual([['m2', ['gone', 'builder', 'pm']]])
+  })
+
   it('a send that waits for names joins the ask already under way', async () => {
     let answer!: () => void
     const answered = new Promise<void>((done) => { answer = done })
