@@ -293,9 +293,9 @@ The person's `agent_browser_started` and `agent_browser_stopped` stay as they ar
 - **Stored.** `held: Record<agentId, true>` in `agent-browser.json`, beside `on`.
   - Written by the person's Stop and Start and by a purge; read on an agent's command while its browser is off.
   - The person's Stop decides "here" from the state file itself (an id it already holds) or the agent running here,
-    never from a core answer: an id the file doesn't hold writes nothing, and no answer never drops a hold.
+    never from a core answer: any other id writes nothing, and no answer never drops a hold.
   - Bounded by the agents of this computer.
-  - It holds nothing but ids the file already holds.
+  - It holds nothing but ids the file already holds and agents running here.
 - **Concurrency.** The service's per-agent queue and the state file's update, as `on` today. An agent's start and the
   person's Stop at the same moment: whichever the queue takes last wins, and both read the same frame.
 - **Compatibility.** An older daemon ignores `held` (the file is parsed as `Partial`). A rolled-back daemon lets the
