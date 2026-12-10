@@ -294,6 +294,7 @@ engines/hooksCommand.spec.ts
 engines/identities.hermes.spec.ts
 engines/inProcess.spec.ts
 engines/kilo/reader.spec.ts
+engines/kit/allowRules.installed.spec.ts
 engines/kit/attribution.spec.ts
 engines/kit/continuation.spec.ts
 engines/kit/controlIdentity.spec.ts
