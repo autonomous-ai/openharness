@@ -236,7 +236,8 @@ case "$url" in file://*) exec cat "${url#file://}" ;; esac
 echo "fake curl: not a file:// URL: $url" >&2; exit 7
 SH
 # The fake idf.py: the app of the project its folder names (harness-pro/firmware -> harness_pro), stamped with
-# FAKE_BUILD_TIME when a case needs the bytes known beforehand, else with the clock.
+# FAKE_BUILD_TIME when a case needs the bytes known beforehand, else with the clock. FAKE_BUILD_VERSION, when set,
+# stamps that version instead of the one asked for, as a PROJECT_VER cached in the build folder would.
 cat > "$FAKES/idf.py" <<'SH'
 #!/bin/sh
 echo "$*" >> "$FAKE_IDF_LOG"
@@ -247,7 +248,7 @@ for a; do
     prev="$a"
 done
 proj="$(basename "$(dirname "$PWD")" | tr - _)"
-mkdir -p "$dir" && exec python3 -I "$MKAPP" "$dir/$proj.bin" "$proj" "$ver" "${FAKE_BUILD_TIME:-}"
+mkdir -p "$dir" && exec python3 -I "$MKAPP" "$dir/$proj.bin" "$proj" "${FAKE_BUILD_VERSION:-$ver}" "${FAKE_BUILD_TIME:-}"
 SH
 chmod +x "$FAKES"/*
 
@@ -438,6 +439,15 @@ for board in pro max; do
     need "check_image refuses" has "refused: project name is '$other_proj', want $PROJ"
     untouched "$mg"
     verdict "$board: --no-build still checks the image"
+
+    # 13j2. A build that stamps another version than the next one stops the same way, before any bucket write.
+    fresh; board_row "$board"; seed "$META" "$T/manifest.json"; mg="$(gen "$META")"
+    FAKE_BUILD_VERSION="$CUR" pub --board "$board"
+    need "exit 1" [ "$rc" -eq 1 ]
+    need "built" test -s "$W/idf.log"
+    need "names both versions" has "is version $CUR, not the next version $NEXT"
+    untouched "$mg"
+    verdict "$board: a build stamped with version $CUR stops"
 
     # 13k. --dry-run --no-build prints the plan for the existing image: no build, no gcloud, and the image goes up at
     # generation 0.
