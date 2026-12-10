@@ -180,7 +180,7 @@ function saveState(browsers: Record<string, BrowserSettings>, deleting: string[]
   writeFileSync(join(dataDir, 'agent-browser.json'), JSON.stringify({ browsers, deleting, setup: null }), { mode: 0o600 })
 }
 
-const savedState = () => JSON.parse(readFileSync(join(dataDir, 'agent-browser.json'), 'utf8')) as { browsers: Record<string, unknown>; deleting: string[]; told?: Record<string, true> }
+const savedState = () => JSON.parse(readFileSync(join(dataDir, 'agent-browser.json'), 'utf8')) as { browsers: Record<string, unknown>; deleting: string[]; told?: Record<string, true>; held?: Record<string, true> }
 
 /**
  * The service on a core whose agents it follows as every service does (core/agentLife.ts): [rows] are the agents that run
@@ -1153,6 +1153,53 @@ describe('the person\'s Start and Stop', () => {
     await eventually(() => expect(secretsRemoved('a1')).toBe(2))
   })
 
+  it('the person\'s Stop holds the browser; their Start lifts the hold', async () => {
+    const sw = startSwitching()
+    await sw.requests.agent_browser_start!({ agentId: 'a1' }, LOCAL)
+    expect(savedState().held).toBeUndefined()
+    await sw.requests.agent_browser_stop!({ agentId: 'a1' }, LOCAL)
+    expect(savedState().held).toEqual({ a1: true })
+    expect(turnedOn()).toEqual({})
+    await sw.requests.agent_browser_start!({ agentId: 'a1' }, LOCAL)
+    expect(savedState().held).toEqual({})
+    expect(turnedOn()).toEqual({ a1: true })
+    await ready(sw.port, 'a1')
+  })
+
+  it('a purge of an agent with no entry drops its hold', async () => {
+    const sw = startSwitching()
+    await sw.requests.agent_browser_stop!({ agentId: 'a1' }, LOCAL)
+    expect(savedState().held).toEqual({ a1: true })
+    sw.purge('a1')
+    expect(savedState().held).toEqual({})
+  })
+
+  it('the person\'s Start, Stop and refusals are logged by kind, with the id of a live agent only', async () => {
+    const followed = vi.fn(async () => true)
+    const sw = startSwitching([session('a1', { browser: undefined }), session('a2', { browser: undefined }), session('kim', { browser: undefined, guest: 'kim@acme.io' })], { options: { followed } })
+    const log = vi.spyOn(console, 'log')
+    await sw.requests.agent_browser_start!({ agentId: 'a1' }, LOCAL)
+    await sw.requests.agent_browser_stop!({ agentId: 'a1' }, LOCAL)
+    await sw.requests.agent_browser_start!({ agentId: 'x\ny' }, SHARE_GUEST)
+    await sw.requests.agent_browser_start!({ agentId: 'x\ny' }, LOCAL)
+    await sw.requests.agent_browser_stop!({ agentId: 'x\ny' }, LOCAL)
+    await sw.requests.agent_browser_start!({ agentId: 'kim' }, LOCAL)
+    // Its catch-up answer too: asked again, it is answered.
+    followed.mockResolvedValue(false)
+    await sw.requests.agent_browser_start!({ agentId: 'a2' }, LOCAL)
+    const lines = log.mock.calls.map(([line]) => String(line)).filter(line => /: (start by|stop by|start refused) /.test(line))
+    expect(lines).toEqual([
+      'agent browser a1: start by person',
+      'agent browser a1: stop by person',
+      'agent browser: start refused NOT_OWNER',
+      'agent browser: start refused NOT_RUNNING',
+      'agent browser: stop by person',
+      'agent browser kim: start refused NOT_ALLOWED',
+      'agent browser a2: start refused SERVICE_UNAVAILABLE',
+    ])
+    expect(log.mock.calls.flat().join('\n')).not.toContain('x\ny')
+  })
+
   it('the agent\'s own stop types nothing and keeps the mark; its resume types nothing', async () => {
     const sw = startSwitching()
     await sw.requests.agent_browser_start!({ agentId: 'a1' }, LOCAL)
@@ -1935,6 +1982,54 @@ describe('the browser moves with its pane', () => {
     expect(turnedOn()).toEqual({})
     expect(sw.port.published('b1')).toBeUndefined()
     expect(created()).toHaveLength(1)
+  })
+
+  /** a1's person stopped its browser, and that stop is still under way when b1 takes the pane: the move waits for it. */
+  async function heldWhileMoving() {
+    const sw = startSwitching([session('a1', { browser: undefined }), session('b1', { browser: undefined })])
+    await sw.requests.agent_browser_start!({ agentId: 'a1' }, LOCAL)
+    await ready(sw.port, 'a1')
+    let entered!: () => void, release!: () => void
+    const stopping = new Promise<void>(resolve => { entered = resolve })
+    const released = new Promise<void>(resolve => { release = resolve })
+    vi.spyOn(Containers.prototype, 'stop').mockImplementationOnce(async () => { entered(); await released })
+    const move = vi.spyOn(Browsers.prototype, 'move')
+    await sw.requests.agent_browser_stop!({ agentId: 'a1' }, LOCAL)
+    await stopping
+    sw.move('a1', 'b1')
+    return { sw, moved: async () => { release(); await move.mock.results[0]!.value } }
+  }
+
+  it('the person\'s Start of the new agent while the move waits lifts the hold the move brings', async () => {
+    const { sw, moved } = await heldWhileMoving()
+    expect(await sw.requests.agent_browser_start!({ agentId: 'b1' }, LOCAL)).toEqual({ ok: true })
+    await moved()
+    expect(savedState().browsers.b1).toMatchObject({ profile: 'a1' })
+    expect(savedState().held).toEqual({})
+    expect(turnedOn()).toEqual({ b1: true })
+    await ready(sw.port, 'b1')
+  })
+
+  it('the person\'s Stop after that Start, while the move still waits, holds the new agent', async () => {
+    const { sw, moved } = await heldWhileMoving()
+    await sw.requests.agent_browser_start!({ agentId: 'b1' }, LOCAL)
+    await sw.requests.agent_browser_stop!({ agentId: 'b1' }, LOCAL)
+    await moved()
+    expect(savedState().held).toEqual({ b1: true })
+    expect(turnedOn()).toEqual({})
+    expect(sw.port.published('b1')).toBeUndefined()
+  })
+
+  it('a moved hold the state file does not let the Start lift is said', async () => {
+    const { sw, moved } = await heldWhileMoving()
+    await sw.requests.agent_browser_start!({ agentId: 'b1' }, LOCAL)
+    const log = vi.spyOn(console, 'log').mockImplementation(line => {
+      // The move is written: the next write, the lift, is refused.
+      if (line === 'agent browser b1: took the browser of a1') disk.refuse = 'EACCES'
+    })
+    await moved()
+    expect(log).toHaveBeenCalledWith('agent browser b1: the hold that moved with its browser was not lifted · EACCES')
+    expect(savedState().held).toEqual({ b1: true })
   })
 
   // Its agent ran with its Browser on before the update, ended, and has not run since: its saved row still carries the
