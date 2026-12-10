@@ -1846,6 +1846,22 @@ describe('the agent\'s own start and stop', () => {
     expect(counted(count, 'agent_browser_stopped')).toBe(0)
   })
 
+  // While the first stop's removal was queued, each further stop queued another and said another stop: a loop of
+  // `harness browser stop` queued Podman work without bound (review, #5080).
+  it('a loop of the agent\'s stops queues one removal, and says one stop', async () => {
+    const c = await commands()
+    let release!: () => void
+    const released = new Promise<void>(resolve => { release = resolve })
+    vi.spyOn(Containers.prototype, 'stop').mockImplementationOnce(() => released)
+    const stops = vi.spyOn(Browsers.prototype, 'stop')
+    const log = vi.spyOn(console, 'log')
+    for (let n = 0; n < 25; n++) expect(await c.run('stop')).toEqual({ ok: true })
+    release()
+    expect(stops).toHaveBeenCalledTimes(1)
+    expect(log.mock.calls.filter(([line]) => line === 'agent browser a1: stop by agent')).toHaveLength(1)
+    expect(turnedOn()).toEqual({})
+  })
+
   it('a command while the agent\'s start is still queued answers starting and starts nothing more', async () => {
     const count = vi.fn()
     const c = await commands({ count })
@@ -2698,6 +2714,27 @@ describe('the browser moves with its pane', () => {
     await moved()
     expect(savedState().held).toEqual({ b1: true })
     expect(await fromB1(sw)).toEqual({ error: 'HELD' })
+    expect(turnedOn()).toEqual({})
+    expect(sw.port.published('b1')).toBeUndefined()
+    expect(created()).toHaveLength(1)
+  })
+
+  // The move brings a1's Browser being on: b1's own stop while it waits must keep it off once it arrives.
+  it('the new agent\'s own stop while the move waits keeps the browser it brings off', async () => {
+    const sw = startSwitching([session('a1', { browser: undefined }), session('b1', { browser: undefined })], b1Pane)
+    await sw.requests.agent_browser_start!({ agentId: 'a1' }, LOCAL)
+    await ready(sw.port, 'a1')
+    let release!: () => void
+    const released = new Promise<void>(resolve => { release = resolve })
+    vi.spyOn(Containers.prototype, 'stop').mockImplementationOnce(() => released)
+    // a1 ends with its Browser on, and its container still stops when b1 takes the pane.
+    sw.end('a1')
+    const move = vi.spyOn(Browsers.prototype, 'move')
+    sw.move('a1', 'b1')
+    expect(await sw.requests.agent_browser_run!({ pane: '%8', ancestors: ANCESTORS, command: 'stop', args: {} }, LOCAL)).toEqual({ ok: true })
+    release()
+    expect(await move.mock.results[0]!.value).toBe(true)
+    expect(savedState().browsers.b1).toMatchObject({ profile: 'a1' })
     expect(turnedOn()).toEqual({})
     expect(sw.port.published('b1')).toBeUndefined()
     expect(created()).toHaveLength(1)
