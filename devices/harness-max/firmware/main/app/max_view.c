@@ -831,28 +831,33 @@ static void page_working(ht_scene_t *s, const pod_agent_t *a, uint32_t now_ms)
     tabular_draw(s, clock_x, CLOCK_TOP, &mx_sb_112, INK, clock);
 }
 
-// The Done recap's rows (frame 07), its lines each starting a row, walked a row at a time so no buffer grows with the
-// recap. With s, rows first..first + 3 are drawn, and the last stored row (`total` is the rows, from a pass without s)
-// ends with dots when the model cut the recap; a row the box reaches by scrolling gets none. Returns the rows.
-static int recap_rows(ht_scene_t *s, const pod_agent_t *a, int first, int total)
+// The paragraph's rows, walked a row at a time: rows first..first + 3 are kept in `kept`. Returns the rows.
+static int recap_rows(const char *text, int first, char kept[TEXT_ROWS][POD_ROW_MAX])
 {
     char row[2][POD_ROW_MAX];
     int r = 0;
-    for (int i = 0; i < a->recap_lines; i++)
-        for (const char *p = a->recap + a->line_at[i]; next_row(&p, &mx_rg_36, WIDE_W, row); r++) {
-            if (!s || r < first || r >= first + TEXT_ROWS) continue;
-            if (r == total - 1 && a->recap_cut) ellipsis(row[0]);
-            ht_pro_text(s, TEXT_X, TEXT_TOP + (r - first) * TEXT_STEP, WIDE_W, &mx_rg_36, ht_rgb(WORDS), row[0]);
-        }
+    for (const char *p = text; next_row(&p, &mx_rg_36, WIDE_W, row); r++)
+        if (r >= first && r < first + TEXT_ROWS) memcpy(kept[r - first], row[0], POD_ROW_MAX);
     return r;
 }
 
-// The Done recap's box: four rows from the scroll, held so the box never runs past the recap's last row. Returns the
-// rows.
+// The Done recap's box (frame 07): the recap as one paragraph, its sentences joined with one space, four rows from the
+// scroll, held so the box never runs past the last row; that row ends with dots when the model cut the recap, and a
+// row the box reaches by scrolling gets none. The page redraws every pet frame, so the rows are counted and kept in
+// one walk; a scroll past the end (a stale one, after a shorter recap) walks again for the last four. Returns the rows.
 static int recap_box(ht_scene_t *s, const pod_agent_t *a, int scroll)
 {
-    const int total = recap_rows(NULL, a, 0, 0), end = total > TEXT_ROWS ? total - TEXT_ROWS : 0;
-    recap_rows(s, a, scroll < 0 ? 0 : scroll > end ? end : scroll, total);
+    // A 2 KB recap's paragraph is too big for the render task's stack; only the render task draws, so one buffer.
+    static char text[POD_RECAP_BYTES];
+    pod_model_recap_joined(a, text, sizeof text);
+    char kept[TEXT_ROWS][POD_ROW_MAX];
+    int first = scroll < 0 ? 0 : scroll;
+    const int total = recap_rows(text, first, kept), end = total > TEXT_ROWS ? total - TEXT_ROWS : 0;
+    if (first > end) recap_rows(text, first = end, kept);
+    const int n = total - first < TEXT_ROWS ? total - first : TEXT_ROWS;
+    if (n && first + n == total && a->recap_cut) ellipsis(kept[n - 1]);
+    for (int r = 0; r < n; r++)
+        ht_pro_text(s, TEXT_X, TEXT_TOP + r * TEXT_STEP, WIDE_W, &mx_rg_36, ht_rgb(WORDS), kept[r]);
     return total;
 }
 
