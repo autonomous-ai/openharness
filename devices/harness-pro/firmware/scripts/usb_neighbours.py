@@ -22,9 +22,11 @@ def digits(location):
     return f"{location:x}".rstrip("0")
 
 
-def parent(loc_digits):
-    """The parent hub told from location digits alone: the last one dropped (311 -> 31)."""
-    return loc_digits[:-1].rstrip("0")
+def locations(loc_digits):
+    """Every locationID a port name's digits can be. The name drops the controller byte's leading zeros, so 311 is
+    0x31100000, 0x03110000 or 0x00311000; a location with no port nibble (0x31000000) is a controller, not a board."""
+    n = int(loc_digits, 16)
+    return {n << s for s in range(0, 32, 4) if n << s <= 0xFFFFFFFF and n << s & 0xF00000}
 
 
 def hub(location):
@@ -73,17 +75,16 @@ def main():
     except (OSError, subprocess.SubprocessError, plistlib.InvalidFileException, ValueError) as e:
         fail(f"cannot read the USB device list: {e}")
     found = list(boards(tree)) if isinstance(tree, dict) else []
-    mine = {b["locationID"] for b in found if digits(b["locationID"]) == target}
-    if mine:
-        # The name drops the controller byte's leading zero (0x00110000 and 0x01100000 are both 11), so the hub is told
-        # from the listed board's locationID, not from the name. A root port's hub is its controller (no port nibbles),
-        # which is no shared hub: another port of the same controller is allowed (#5115).
-        hubs = {hub(location) for location in mine if hub(location) & 0xFFFFFF}
-        others = [b for b in found if b["locationID"] not in mine and hub(b["locationID"]) in hubs]
-    else:
+    names = locations(target)
+    mine = {b["locationID"] for b in found if b["locationID"] in names}
+    if not mine:
         print(f"usb_neighbours: {args.port} is not in the USB device list", file=sys.stderr)
-        others = [b for b in found if digits(b["locationID"]) != target
-                  and parent(digits(b["locationID"])) == parent(target)]
+    # The name drops the controller byte's leading zero (0x00110000 and 0x01100000 are both 11), so the hub is told
+    # from the listed board's locationID; a port missing from the list could be any location its name allows. A root
+    # port's hub is its controller (no port nibbles), which is no shared hub: another port of the same controller is
+    # allowed (#5115).
+    hubs = {hub(location) for location in (mine or names) if hub(location) & 0xFFFFFF}
+    others = [b for b in found if b["locationID"] not in mine and hub(b["locationID"]) in hubs]
     for b in others:
         print(f"/dev/cu.usbmodem{digits(b['locationID'])}01 (location 0x{b['locationID']:08x}, "
               f"serial {b.get('USB Serial Number', 'unknown')})")
