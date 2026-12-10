@@ -111,8 +111,8 @@ function runAt(url, home, ...args) {
   });
 }
 
-function listen(home, name) {
-  const child = spawn(process.execPath, [tool, 'listen', '--as', name], { env: env(home) });
+function listen(home, name, ...more) {
+  const child = spawn(process.execPath, [tool, 'listen', '--as', name, ...more], { env: env(home) });
   const l = { child, lines: [], stderr: '', exited: null };
   let buf = '';
   child.stdout.on('data', (c) => {
@@ -258,6 +258,27 @@ test('listen prints messages to me and to all, skips others and my own, cleans t
       '[pm → leader:3f9a2c] last',
     ]);
     assert.equal(l.stderr, '');
+  } finally { await l.stop(); }
+});
+
+test('listen --once exits after the first message to me; the next --once resumes after it, nothing lost', async () => {
+  const pm = await member();
+  const me = await member();
+  let l = listen(me, 'o1', '--once');
+  try {
+    await waitFor(() => subs(topic) >= 1, 'subscriber');
+    await run(pm, 'send', '--as', 'pm', '--to', 'leader:999', 'not mine');
+    await run(pm, 'send', '--as', 'pm', '--to', 'o1', 'first');
+    await run(pm, 'send', '--as', 'pm', '--to', 'all', 'second');
+    await waitFor(() => l.exited !== null, 'listener exits');
+    assert.equal(l.exited, 0);
+    assert.deepEqual(l.lines, ['[pm → o1] first']);
+  } finally { await l.stop(); }
+  l = listen(me, 'o1', '--once');
+  try {
+    await waitFor(() => l.exited !== null, 'second listener exits');
+    assert.equal(l.exited, 0);
+    assert.deepEqual(l.lines, ['[pm → all] second']);
   } finally { await l.stop(); }
 });
 

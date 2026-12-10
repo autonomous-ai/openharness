@@ -30,8 +30,7 @@ dispatches. Below, "the main session" is a builder's own session and "the main c
 - The leader: Claude Code's `CronCreate`, `CronDelete`, `CronList` and `TaskStop` tools; the PM: the first three. Each
   in its own clone of this repository; the PM keeps its clone clean: it merges from there.
 - For the PM and the leaders: [scripts/pmchat.mjs](../scripts/pmchat.mjs) (Node 22 or later), each machine joined
-  by the user (The bell between tabs), and Claude Code's Monitor tool. Below, `pmchat` means
-  `node <main checkout>/scripts/pmchat.mjs`.
+  by the user (The bell between tabs). Below, `pmchat` means `node <main checkout>/scripts/pmchat.mjs`.
 
 **No question popup.** No harness of the team ever uses AskUserQuestion or request_user_input: nobody may be watching
 that screen. The PM and the leader ask the user in a plain chat message; a builder asks the leader, and the leader
@@ -110,9 +109,11 @@ agent's tab, so the code stays out of every transcript; an agent never prints, c
 GitHub watch carries the work meanwhile. A ring can be lost, so the GitHub watch and the scheduled runs stay as the net,
 and no step waits on a ring. Names: `pm`, and `leader:<tab id>` (the id of its tab's
 `harness-tab:` marker).
-- **Listen** at start, Restarted and Back in a new process, when no listener runs: `pmchat listen --as <me>` under
-  Claude Code's Monitor tool, so each line (`[<from> → <to>] <text>`) wakes the agent. A new listener resumes where
-  the last stopped.
+- **Listen** for as long as the session lives: `pmchat listen --as <me> --once`, a background command (never the
+  Monitor tool, which ends every 30 minutes), ends at the first ring and prints it (`[<from> → <to>] <text>`), so it
+  wakes the agent only then. On its end, start it again first, then act on the ring; each listener resumes where the
+  last stopped, so nothing is lost or read twice. Start it at start, Restarted and Back in a new process, and on each
+  scheduled run when none runs.
 - **Ring** with `pmchat send --as <me> --to <name|all> "<text>"`, 300 characters at most: one line with the GitHub
   link of the signed comment, issue or PR it is about (a batch summary names its PRs as `#<n>`). It is a bell, not a
   record: the decision and the content are on GitHub first.
