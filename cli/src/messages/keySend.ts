@@ -32,9 +32,9 @@ export interface KeySendDeps {
   offText: string
   refresh(): Promise<Directory | null>
   /** The account's harnesses and the sender's shared-tab teammates, named by their machines and told apart, and the
-   *  sender's own name, which the teammate's history and its `⌨` mark show: from one map of names for the command
-   *  (service.ts `learnNames`, `namesOf`, `distinct`). */
-  mates(me: Member): Promise<{ mates: Mate[]; myName: string }>
+   *  sender's own name, which the teammate's history and its `⌨` mark show: from one map of names for the command,
+   *  whose machines are waited for only as `name` needs them (service.ts `namedFor`). */
+  mates(me: Member, name: string): Promise<{ mates: Mate[]; myName: string }>
   /** `harness send`'s name matching (accountNames.ts `matchNamed`). */
   match(name: string, mates: Mate[]): Mate[]
   /** The command's tab and the tabs it is logged under here (logTabs.ts `logTabsFor`); else why it has none: NOT_LEADER
@@ -114,7 +114,7 @@ export function createKeySend(deps: KeySendDeps): (payload: Record<string, unkno
     if (!name) throw refusal('USAGE', {})
     if (!await deps.refresh()) throw refusal('DIRECTORY_UNAVAILABLE', {})
     const me: Member = { machineId: deps.self(), agentId: session.agentId }
-    const { mates, myName } = await deps.mates(me)
+    const { mates, myName } = await deps.mates(me, name)
     const found = deps.match(name, mates)
     if (!found.length) throw refusal('UNKNOWN_RECIPIENT', { name })
     if (found.length > 1) throw new MessageError('AMBIGUOUS_RECIPIENT', ambiguousText(name, found))

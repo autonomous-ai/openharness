@@ -666,9 +666,10 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
    * harness of it in another tab would go unnamed. A caller that waits for names joins an ask of this account's machine
    * still under way. The notes are looked at again only when a name changed: looked at on every answer, a teammate no
    * machine can name asked again at once, without end. Over this account's relay, the answer also says whether that
-   * machine judges by the account's rules (`scopes`).
+   * machine judges by the account's rules (`scopes`). True when it asked a machine or joined an ask: a name may have
+   * changed, and a request that waited reads its names again.
    */
-  async function learnNames(members: Member[], wait: boolean): Promise<void> {
+  async function learnNames(members: Member[], wait: boolean): Promise<boolean> {
     const byMachine = new Map<string, { agentIds: string[]; tab: string | null }>()
     const joined = new Set<Promise<void>>()
     const due = (m: Member): boolean => { const known = who.get(key(m)); return !known || now() - known.at >= WHO_MS }
@@ -724,6 +725,27 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     const own = settled(false)
     void settled(true)
     if (wait) await Promise.all([own, ...joined])
+    return asks.length > 0 || joined.size > 0
+  }
+
+  /**
+   * Asks for the names a request that names harnesses (`wanted`) needs, matched over `mates`, the names known, and waits
+   * for them. A name that finds one harness by its whole `Name-xxxx`, or by the start of its agent id (6 characters or
+   * more, as `matchNamed` takes it), which the directory lists whether or not its computer told a name, waits only for
+   * that harness's computer, which also says whether it knows the account's rules (`scopes`). Any other name waits for
+   * every computer of `all`, as before: a bare name is one harness's only while no other has it, and the start of a name
+   * may be one not told yet. Waiting for all of them, one computer of the account that never answers made the first
+   * send of each minute to any other wait its 8 s (tester, 2026-12-10). True when names may have changed meanwhile.
+   */
+  function learnNamesFor(wanted: readonly string[], mates: ReadonlyArray<{ member: Member; name: string; bare?: string; account?: string }>, all: Member[]): Promise<boolean> {
+    const found: Member[] = []
+    for (const name of wanted) {
+      const lower = name.toLowerCase(), [one, ...more] = matchNamed(name, mates)
+      if (!one || more.length || (one.name.toLowerCase() !== lower && !(lower.length >= 6 && one.member.agentId.toLowerCase().startsWith(lower)))) return learnNames(all, true)
+      found.push(one.member)
+    }
+    const listed = new Set(all.map(key))
+    return learnNames(found.filter((m) => listed.has(key(m))), true)
   }
 
   /** What another of this account's machines said of the account's rules in its last answer to `who`: 'unknown' while it
@@ -1157,15 +1179,20 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   const unknownRecipient = (name: string): MessageError =>
     new MessageError('UNKNOWN_RECIPIENT', `No harness named "${shown(name)}" in your account. harness send lists them.`)
 
-  /** The pane's harness and every harness it reaches, their names asked of their machines, once Agent Messages are on
-   *  and the tabs read. */
+  /** The pane's harness and every harness it reaches, once Agent Messages are on and the tabs read. */
   async function caller(payload: Record<string, unknown>): Promise<{ session: RegisteredSession; me: Member; peers: Member[] }> {
     const session = paneHarness(payload)
     await freshDirectory()
     const me = { machineId: self(), agentId: session.agentId }
-    const peers = reach(me)
-    await learnNames(peers, true)
-    return { session, me, peers }
+    return { session, me, peers: reach(me) }
+  }
+
+  /** `peers`, the harnesses `me` reaches, named for a request that names `wanted` (`learnNamesFor`): one map of names for
+   *  the request, read again only when a name may have changed while it waited, and the teammates by it. */
+  async function namedFor(me: Member, peers: Member[], wanted: readonly string[]): Promise<{ names: Map<string, string>; mates: ReturnType<typeof distinct> }> {
+    const read = () => { const names = namesOf([me, ...peers]); return { names, mates: distinct(me, peers, names) } }
+    const known = read()
+    return await learnNamesFor(wanted, known.mates, peers) ? read() : known
   }
 
   /**
@@ -1176,8 +1203,6 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
    */
   async function address(payload: Record<string, unknown>, text?: string): Promise<{ session: RegisteredSession; me: Member; myName: string; recipients: Recipient[]; tab: DirectoryTab }> {
     const { session, me, peers } = await caller(payload)
-    const called = namesOf([me, ...peers])
-    const mates = distinct(me, peers, called)
     const names = recipientNames(payload)
     // Alone in the account's tabs, or in none: a name it gives can be no one's, and the person is the one who can change that.
     if (!peers.length) throw new MessageError('NO_TEAMMATES', `${NOBODY_TEXT} The person puts harnesses in tabs for them to message each other.`)
@@ -1186,6 +1211,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       if (!text.trim()) throw new MessageError('USAGE', 'Write the message: harness send <name> "text"')
       if (text.length > LIMITS.text) throw new MessageError('TOO_LONG', `A message holds at most ${LIMITS.text} characters.`)
     }
+    const { names: called, mates } = await namedFor(me, peers, names)
     const recipients: Recipient[] = []
     for (const name of names) {
       const found = matchNamed(name, mates)
@@ -1223,17 +1249,21 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     // A blank name begins every name: it would be refused as any harness of the directory.
     if (!wanted) throw new MessageError('USAGE', 'Name the harness to show.')
     await freshDirectory()
-    await learnNames(directory.account().members, true)
+    const read = () => {
+      const listed = new Map<string, Member>()
+      for (const m of [...directory.account().members, ...(directory.current()?.tabs ?? []).flatMap((t) => t.panes)]) if (!listed.has(key(m))) listed.set(key(m), m)
+      const names = namesOf([])
+      const here = new Map(live().map((s) => [s.agentId, s]))
+      return [...listed.values()].map((member) => ({ member, name: names.get(key(member))!,
+        bare: bareName(toldName(member, here.get(member.agentId))), ...(foreign(member) ? { account: member.accountId } : {}) }))
+    }
+    const known = read()
+    const learned = await learnNamesFor([wanted], known, directory.account().members)
     // Read once the names are in: the tabs may have changed while other computers were asked, and Agent Messages turned
     // off meanwhile leave no harness the account's, each of which would read as another account's.
     if (!directory.on()) throw new MessageError('MESSAGES_OFF', MESSAGES_OFF_TEXT)
     const scope = directory.account()
-    const listed = new Map<string, Member>()
-    for (const m of [...scope.members, ...(directory.current()?.tabs ?? []).flatMap((t) => t.panes)]) if (!listed.has(key(m))) listed.set(key(m), m)
-    const names = namesOf([])
-    const here = new Map(live().map((s) => [s.agentId, s]))
-    const found = matchNamed(wanted, [...listed.values()].map((member) => ({ member, name: names.get(key(member))!,
-      bare: bareName(toldName(member, here.get(member.agentId))), ...(foreign(member) ? { account: member.accountId } : {}) })))
+    const found = matchNamed(wanted, learned ? read() : known)
     if (!found.length) throw unknownRecipient(wanted)
     if (found.length > 1) throw new MessageError('AMBIGUOUS_RECIPIENT', ambiguousText(wanted, found))
     const [{ member, name }] = found
@@ -1250,8 +1280,12 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     // history in five commands.
     if (!names.length && !text) {
       const { session, me, peers } = await caller(payload)
+      // Every harness it reaches is asked for, but only its tabmates' computers, which its note names, are waited for, as
+      // before the account's reach: one computer of the account that never answers would hold the list its 8 s.
+      void learnNames(peers, false)
+      await learnNames(directory.peers(me), true)
       await branchesFor(me)
-      // One map of names for the note and the list, made once the computers they are on were asked.
+      // One map of names for the note and the list, made once its tabmates' computers were asked.
       const names = namesOf([me, ...peers])
       const list = listOf(me, peers, names)
       const roster = `${rosterOf(session.agentId, names)?.text ?? NOBODY_TEXT}${list ? `\n\n${list}` : ''}`
@@ -1906,11 +1940,9 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     refresh: () => directory.refresh(),
     // Every harness the leader reaches, as `harness send` names them, and the leader's own name, from one map of names
     // for the command (the plan's Global Constraints).
-    mates: async (me) => {
-      const peers = reach(me)
-      await learnNames(peers, true)
-      const names = namesOf([me, ...peers])
-      return { mates: distinct(me, peers, names), myName: names.get(key(me))! }
+    mates: async (me, name) => {
+      const { names, mates } = await namedFor(me, reach(me), [name])
+      return { mates, myName: names.get(key(me))! }
     },
     match: matchNamed,
     // The command's tab, as the target's computer finds it (directory.ts `keysTab`). None for a sender in no tab of the
