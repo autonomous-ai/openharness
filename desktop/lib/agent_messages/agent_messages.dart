@@ -568,7 +568,10 @@ class AgentMessagesController extends ChangeNotifier {
         final messages = await _historyFrom(machineId, tabId, limit: 20);
         if (_disposed || account != _account) return;
         if (messages == null) continue;
-        var moved = false, marked = false;
+        // A message logged under two tabs is new only in the first one read:
+        // it moves every tab it is under, as its frame would.
+        final moved = <String>{};
+        var marked = false;
         for (final message in messages) {
           final fresh = _remember(message.id);
           if (now().difference(message.at) >= remoteRecency) continue;
@@ -584,10 +587,14 @@ class AgentMessagesController extends ChangeNotifier {
           } else if (fresh) {
             _markPanes(message.from, message.to);
           }
-          moved |= fresh;
+          if (fresh) {
+            moved
+              ..add(tabId)
+              ..addAll((message.otherTabs?.tabIds ?? const []).map(deskTabOf));
+          }
         }
-        if (moved) _countTraffic(tabId);
-        if (moved || marked) _notify();
+        moved.forEach(_countTraffic);
+        if (moved.isNotEmpty || marked) _notify();
       }
     } finally {
       _polling.remove(machineId);
