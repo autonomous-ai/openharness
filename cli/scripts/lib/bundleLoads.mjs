@@ -1,0 +1,57 @@
+/**
+ * Every file the release ships loads only its own files and Node's built-ins. A module loaded by name is looked up in
+ * folders that are not part of the install (node_modules folders up the tree, NODE_PATH, Node's global folders), so
+ * what runs would depend on what those folders hold. build-bundle.mjs checks each of its builds with checkBuild.
+ */
+import { isBuiltin } from 'node:module'
+import { build } from 'esbuild'
+
+/** What checkBuild needs of a build: its metafile, and esbuild's messages for a require() or import() whose name it
+ *  cannot read raised to warnings. esbuild reports those at debug level otherwise; as warnings they reach
+ *  result.warnings at every logLevel, silent included. */
+export const bundleCheckOptions = {
+  metafile: true,
+  logOverride: { 'unsupported-require-call': 'warning', 'unsupported-dynamic-import': 'warning' },
+}
+
+const unreadableName = new Set(Object.keys(bundleCheckOptions.logOverride))
+
+/** Each output's imports a run loads by name: external, and neither relative (the build's own files and chunks) nor a
+ *  Node built-in. An absolute path counts as one: none is allowed yet. */
+export function byNameLoads(metafile) {
+  return Object.entries(metafile.outputs).flatMap(([output, { imports }]) => imports
+    .filter(({ path, external }) => external && !path.startsWith('./') && !path.startsWith('../') && !isBuiltin(path))
+    .map(({ path }) => ({ output, module: path })))
+}
+
+/** Throws one error listing every by-name load and every require() or import() the bundler cannot read, across all
+ *  [results], so one run names them all. The same source line in several builds is listed once. */
+export function checkBuild(...results) {
+  const lines = new Set()
+  for (const result of results) {
+    if (!result.metafile) throw new Error("checkBuild needs each build's metafile (metafile: true)")
+    for (const { output, module } of byNameLoads(result.metafile)) lines.add(`  ${output}: ${module}`)
+    for (const { id, location, text } of result.warnings) {
+      if (unreadableName.has(id)) lines.add(`  ${location.file}:${location.line}: ${text}`)
+    }
+  }
+  if (lines.size) throw new Error(['the bundle loads modules by name (cli/scripts/lib/bundleLoads.mjs):', ...lines].join('\n'))
+}
+
+/** One esbuild pass, for checkBuild, over a script the release ships as written (hook/notify.mjs, the status line
+ *  script). Every package it imports stays external, so the metafile names it under the script's own path (outfile).
+ *  Nothing is written. */
+export function shippedAsWritten(file) {
+  return build({
+    entryPoints: [file],
+    bundle: true,
+    platform: 'node',
+    format: 'esm',
+    packages: 'external',
+    write: false,
+    outfile: file,
+    allowOverwrite: true,
+    logLevel: 'silent',
+    ...bundleCheckOptions,
+  })
+}

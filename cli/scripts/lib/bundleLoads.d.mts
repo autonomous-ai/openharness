@@ -1,0 +1,18 @@
+import type { BuildResult, Metafile } from 'esbuild'
+
+/** bundleLoads.mjs: what checkBuild needs of a build: its metafile, and a require() or import() whose name the bundler
+ *  cannot read raised to a warning. */
+export const bundleCheckOptions: {
+  metafile: true
+  logOverride: { 'unsupported-require-call': 'warning', 'unsupported-dynamic-import': 'warning' }
+}
+
+/** bundleLoads.mjs: each output's imports a run loads by name: external, and neither relative nor a Node built-in. */
+export function byNameLoads(metafile: Metafile): { output: string, module: string }[]
+
+/** bundleLoads.mjs: throws one error listing every by-name load and every require() or import() the bundler cannot
+ *  read, across all [results]; returns when there is none. */
+export function checkBuild(...results: Pick<BuildResult, 'metafile' | 'warnings'>[]): void
+
+/** bundleLoads.mjs: one esbuild pass, for checkBuild, over a script the release ships as written. Writes nothing. */
+export function shippedAsWritten(file: string): Promise<BuildResult>
