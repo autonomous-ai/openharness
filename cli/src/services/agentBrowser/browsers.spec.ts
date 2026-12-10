@@ -37,9 +37,9 @@ afterEach(() => {
 /**
  * Everything Browsers drives, as fakes: a container "runs" from its start until it is stopped, removed or crashed.
  * `running` holds agents, as Podman's labels say; Containers is handed a profile for the name, the agent's id unless
- * its browser moved.
+ * its browser moved. Podman is made for [platform], and names no machine until a spec says it does.
  */
-function rig() {
+function rig(platform: NodeJS.Platform = 'darwin') {
   const running = new Set<string>()
   const named = new Map<string, string>()
   const agentNamed = (profile: string) => named.get(profile) ?? profile
@@ -47,7 +47,9 @@ function rig() {
   const availability: { value: Availability } = { value: { state: 'ready' } }
   const connection: { value: string | null } = { value: null }
   const podman = {
-    available: vi.fn(async () => availability.value),
+    platform,
+    available: vi.fn(async (_fresh?: 'always' | 'unlessReady') => availability.value),
+    machineName: vi.fn((): string | null => null),
     connection: () => connection.value,
     useConnection: vi.fn((name: string) => { connection.value = name }),
     startMachine: vi.fn(async () => {}),
@@ -112,7 +114,7 @@ const settle = async () => { for (let i = 0; i < 10; i++) await vi.advanceTimers
 describe('Browsers', () => {
   it('start with no podman and no setup running is failed needs_setup', async () => {
     const r = rig()
-    r.availability.value = { state: 'needs_setup' }
+    r.availability.value = { state: 'needs_setup', cause: 'no_podman' }
     await r.browsers.start('a1')
     expect(shown(r, 'a1')).toBe('failed/needs_setup')
     expect(r.containers.start).not.toHaveBeenCalled()
@@ -121,7 +123,7 @@ describe('Browsers', () => {
 
   it('setUp reports steps and then starts the waiting browsers', async () => {
     const r = rig()
-    r.availability.value = { state: 'needs_setup' }
+    r.availability.value = { state: 'needs_setup', cause: 'no_podman' }
     await r.browsers.start('a1')
     let recorded: unknown
     r.setup.run.mockImplementation(async () => {
@@ -142,7 +144,7 @@ describe('Browsers', () => {
 
   it('the connection name survives a restart through the state file', async () => {
     const r = rig()
-    r.availability.value = { state: 'needs_setup', ownMachine: true }
+    r.availability.value = { state: 'needs_setup', cause: 'wont_start', ownMachine: true }
     await r.browsers.start('a1')
     r.setup.run.mockImplementationOnce(async () => {
       r.connection.value = 'harness'
@@ -202,7 +204,7 @@ describe('Browsers', () => {
 
   it('setup that fails names it on every waiting browser, and Retry runs setup again', async () => {
     const r = rig()
-    r.availability.value = { state: 'needs_setup' }
+    r.availability.value = { state: 'needs_setup', cause: 'no_podman' }
     await r.browsers.start('a1')
     await r.browsers.start('a2')
     r.setup.run.mockRejectedValueOnce(new PodmanError('podman_install_failed', 'osascript exited 1: User canceled'))
@@ -222,7 +224,7 @@ describe('Browsers', () => {
 
   it('setup that fails with no Podman state of its own is Podman not running, logged by its kind', async () => {
     const r = rig()
-    r.availability.value = { state: 'needs_setup' }
+    r.availability.value = { state: 'needs_setup', cause: 'no_podman' }
     await r.browsers.start('a1')
     r.setup.run.mockRejectedValueOnce(new Error('spawn EACCES'))
     await r.browsers.setUp()
@@ -255,7 +257,7 @@ describe('Browsers', () => {
     const setup = { step: 'starting_podman' }
     writeFileSync(path, JSON.stringify({ browsers: {}, deleting: [], setup }), { mode: 0o600 })
     const r = rig()
-    r.availability.value = { state: 'needs_setup' }
+    r.availability.value = { state: 'needs_setup', cause: 'no_machine' }
     const run = deferred<void>()
     r.setup.run.mockReturnValueOnce(run.promise)
     await r.browsers.resume()
@@ -269,13 +271,16 @@ describe('Browsers', () => {
   it('resume with the step installing does not run the installer', async () => {
     writeFileSync(path, JSON.stringify({ browsers: {}, deleting: [], setup: { step: 'installing' } }), { mode: 0o600 })
     const r = rig()
-    r.availability.value = { state: 'needs_setup' }
+    r.availability.value = { state: 'needs_setup', cause: 'no_podman' }
     await r.browsers.resume()
     expect(r.setup.run).not.toHaveBeenCalled()
+    // A start shows what Podman needs now, as it measured it: its fix, not the install that was cut off (#5080).
     await r.browsers.start('a1')
-    expect(shown(r, 'a1')).toBe('failed/podman_install_failed')
-    // Only the person's Retry raises the password dialog, from the recorded step.
+    expect(r.browsers.state('a1')).toEqual({ state: 'failed', error: 'needs_setup', cause: 'no_podman', platform: 'darwin' })
     await r.browsers.retry('a1')
+    expect(r.setup.run).not.toHaveBeenCalled()
+    // Only the person's Install raises the password dialog, from the recorded step.
+    await r.browsers.setUp()
     expect(r.setup.run).toHaveBeenCalledWith({ step: 'installing' })
   })
 
@@ -812,6 +817,197 @@ describe('Browsers', () => {
     await r.browsers.reconcile()
     await r.browsers.reconcile()
     expect(r.logged).toHaveLength(2)
+  })
+})
+
+// #5080: an agent's command starts its own browser and answers what that start measured. A start measures Podman
+// again after a failure, the command waits for that measure alone, and a failure carries what its fix needs.
+describe('Browsers, measured for each start', () => {
+  /** Whether [promise] has settled once the work before it had its turns. */
+  const settledSoon = async (promise: Promise<unknown>) => {
+    let settled = false
+    void promise.then(() => { settled = true })
+    await settle()
+    return settled
+  }
+
+  it('a start measures unless the cached answer was ready; a fresh start always measures', async () => {
+    const r = rig()
+    await r.browsers.start('a1')
+    await r.browsers.start('a2', { fresh: true })
+    r.availability.value = { state: 'podman_old' }
+    await r.browsers.start('a3')
+    // The person's Retry of a failure that is not setup's.
+    await r.browsers.retry('a3')
+    expect(r.podman.available.mock.calls).toEqual([['unlessReady'], ['always'], ['unlessReady'], ['always']])
+  })
+
+  it("measured settles after the measure, never after the machine's start, the image or the container", async () => {
+    const r = rig()
+    const image = deferred<string>()
+    r.image.mockReturnValueOnce(image.promise)
+    const started = r.browsers.start('a1')
+    expect(await settledSoon(r.browsers.measured('a1'))).toBe(true)
+    expect(shown(r, 'a1')).toBe('starting')
+    expect(r.containers.start).not.toHaveBeenCalled()
+    image.resolve(IMAGE)
+    await started
+    // A stopped machine's start can take minutes: the browser shows starting all along.
+    r.availability.value = { state: 'stopped' }
+    const machine = deferred<void>()
+    r.podman.startMachine.mockReturnValueOnce(machine.promise)
+    const again = r.browsers.start('a2')
+    expect(await settledSoon(r.browsers.measured('a2'))).toBe(true)
+    expect(shown(r, 'a2')).toBe('starting')
+    expect(r.containers.start).toHaveBeenCalledOnce()
+    machine.resolve()
+    await again
+    expect(shown(r, 'a2')).toBe('ready')
+  })
+
+  it('measured settles with the failure shown, cause, machine and platform with it', async () => {
+    const r = rig()
+    // The person's machine would not start: Podman lists it as the default.
+    r.availability.value = { state: 'needs_setup', cause: 'wont_start', ownMachine: true }
+    r.podman.machineName.mockReturnValue('podman-machine-default')
+    const started = r.browsers.start('a1')
+    await r.browsers.measured('a1')
+    expect(r.browsers.state('a1')).toEqual({ state: 'failed', error: 'needs_setup', cause: 'wont_start', machine: 'podman-machine-default', platform: 'darwin' })
+    // The frame is told the failure once, with all of it.
+    expect(r.seen.get('a1')).toEqual(['starting', 'failed/needs_setup'])
+    await started
+  })
+
+  it('platform is linux on Linux, absent on another platform and on a state that is not failed', async () => {
+    for (const [platform, failure] of [
+      ['linux', { state: 'failed', error: 'podman_memory', platform: 'linux' }],
+      ['win32', { state: 'failed', error: 'podman_memory' }],
+    ] as const) {
+      const r = rig(platform)
+      r.availability.value = { state: 'podman_memory' }
+      await r.browsers.start('a1')
+      expect(r.browsers.state('a1')).toEqual(failure)
+    }
+    const r = rig()
+    const image = deferred<string>()
+    r.image.mockReturnValueOnce(image.promise)
+    const started = r.browsers.start('a1')
+    await r.browsers.measured('a1')
+    expect(r.browsers.state('a1')).toEqual({ state: 'starting' })
+    image.resolve(IMAGE)
+    await started
+    expect(r.browsers.state('a1')).toEqual({ state: 'ready' })
+  })
+
+  it('measured settles at once with nothing queued, and for a start a stop superseded', async () => {
+    const r = rig()
+    expect(await settledSoon(r.browsers.measured('a1'))).toBe(true)
+    const answer = deferred<Availability>()
+    r.podman.available.mockReturnValueOnce(answer.promise)
+    const started = r.browsers.start('a1')
+    const measured = r.browsers.measured('a1')
+    expect(await settledSoon(measured)).toBe(false)
+    const stopped = r.browsers.stop('a1')
+    expect(await settledSoon(measured)).toBe(true)
+    answer.resolve({ state: 'ready' })
+    await Promise.all([started, stopped])
+    expect(shown(r, 'a1')).toBe('none')
+    expect(r.containers.start).not.toHaveBeenCalled()
+  })
+
+  it('measured settles for a start that joins setup as it runs, which measures nothing', async () => {
+    const r = rig()
+    const run = deferred<void>()
+    r.setup.run.mockImplementation(async () => { r.browsers.setupStep('installing'); return await run.promise })
+    const setUp = r.browsers.setUp()
+    const started = r.browsers.start('a1')
+    expect(await settledSoon(r.browsers.measured('a1'))).toBe(true)
+    expect(shown(r, 'a1')).toBe('setup/installing')
+    expect(r.podman.available).not.toHaveBeenCalled()
+    run.resolve()
+    await Promise.all([setUp, started])
+    expect(shown(r, 'a1')).toBe('ready')
+  })
+
+  it('measured follows the newest start', async () => {
+    const r = rig()
+    const first = deferred<Availability>()
+    const image = deferred<string>()
+    r.podman.available.mockReturnValueOnce(first.promise)
+    r.image.mockReturnValueOnce(image.promise)
+    const started = r.browsers.start('a1')
+    // Another start, while the first still measures.
+    r.availability.value = { state: 'podman_old' }
+    const retried = r.browsers.start('a1', { fresh: true })
+    const newest = r.browsers.measured('a1')
+    first.resolve({ state: 'ready' })
+    // The first start measured and waits for its image: the newest has not measured yet.
+    expect(await settledSoon(newest)).toBe(false)
+    image.resolve(IMAGE)
+    await newest
+    expect(shown(r, 'a1')).toBe('failed/podman_old')
+    await Promise.all([started, retried])
+  })
+
+  // Review Focus 5: the agent that fixed Podman after setup failed is told its next fix, not setup's stale line.
+  it('a fresh measure replaces a setup failure', async () => {
+    const r = rig()
+    r.availability.value = { state: 'needs_setup', cause: 'no_podman' }
+    await r.browsers.start('a1')
+    r.setup.run.mockRejectedValueOnce(new PodmanError('podman_manual', 'No desktop session here to ask for the password'))
+    await r.browsers.setUp()
+    expect(shown(r, 'a1')).toBe('failed/podman_manual')
+    // The agent installed Podman itself: what it needs now is a machine.
+    r.availability.value = { state: 'needs_setup', cause: 'no_machine' }
+    await r.browsers.start('a1', { fresh: true })
+    const next = { state: 'failed', error: 'needs_setup', cause: 'no_machine', platform: 'darwin' }
+    expect(r.browsers.state('a1')).toEqual(next)
+    // Another agent's first start is told the same.
+    await r.browsers.start('a2')
+    expect(r.browsers.state('a2')).toEqual(next)
+    expect(r.setup.run).toHaveBeenCalledOnce()
+  })
+
+  // Left waiting, the person's Install started its running browser a second time, and a failed setup showed over it.
+  it('a start whose measure needs no setup waits for setup no more', async () => {
+    const r = rig()
+    r.availability.value = { state: 'needs_setup', cause: 'no_podman' }
+    await r.browsers.start('a1')
+    await r.browsers.start('a2')
+    // a1's agent installed Podman and made its machine.
+    r.availability.value = { state: 'ready' }
+    await r.browsers.start('a1', { fresh: true })
+    expect(shown(r, 'a1')).toBe('ready')
+    r.setup.run.mockRejectedValueOnce(new PodmanError('podman_manual', 'No desktop session here to ask for the password'))
+    await r.browsers.setUp()
+    expect(shown(r, 'a1')).toBe('ready')
+    expect(shown(r, 'a2')).toBe('failed/podman_manual')
+    await r.browsers.setUp()
+    expect(r.containers.start.mock.calls.map(call => call[0])).toEqual(['a1', 'a2'])
+  })
+
+  it("the person's Retry of a failure measured since setup measures again, and runs no setup", async () => {
+    const r = rig()
+    r.availability.value = { state: 'needs_setup', cause: 'no_podman' }
+    await r.browsers.start('a1')
+    // Installed since, on a machine with too little memory: setup cannot fix that.
+    r.availability.value = { state: 'podman_memory' }
+    await r.browsers.start('a1', { fresh: true })
+    expect(shown(r, 'a1')).toBe('failed/podman_memory')
+    await r.browsers.retry('a1')
+    expect(r.setup.run).not.toHaveBeenCalled()
+    expect(r.podman.available.mock.calls.at(-1)).toEqual(['always'])
+  })
+
+  it("setup whose machine won't start names that cause, and the frame is told the new fix", async () => {
+    const r = rig()
+    r.availability.value = { state: 'needs_setup', cause: 'no_podman' }
+    await r.browsers.start('a1')
+    // Setup installed Podman and made the person's default machine, which then would not start.
+    r.setup.run.mockRejectedValueOnce(new PodmanError('needs_setup', 'podman machine start failed: the VM did not boot', undefined, 'wont_start'))
+    await r.browsers.setUp()
+    expect(r.browsers.state('a1')).toEqual({ state: 'failed', error: 'needs_setup', cause: 'wont_start', platform: 'darwin' })
+    expect(r.seen.get('a1')).toEqual(['starting', 'failed/needs_setup', 'failed/needs_setup'])
   })
 })
 
