@@ -125,6 +125,7 @@ pod_out_t pod_ui_screen(pod_ui_t *u, pod_mode_t mode, uint32_t now_ms)
     else pod_nav_init(&u->nav);
     u->nav.card = card;
     u->nav.card.sent_check = false;          // the Reply's check was the other mode's screen
+    u->ban_on = false;                       // so was Pets' toast, ended as when the glass moves by itself; its entry stays unread
     u->hands_free = false;
     u->started = true;                       // Pets Home is the person's: the start never moves them off it
     u->landing[0] = u->landed[0] = 0;        // a pick's wait was for the other mode's screen
@@ -302,12 +303,12 @@ static const pod_frame_t *top(const pod_ui_t *u) { return u->nav.depth ? &u->nav
 static int iabs(int v) { return v < 0 ? -v : v; }
 
 // The notice toast shows only over a room (Agent or Recap) and never for the agent that room is: not over Home, Notices, Talk (recording or
-// sending), the update or the card screen, nor in the Inbox mode, over Talk's rooms (D22a), a toast Pets raised before the switch either.
+// sending), the update or the card screen. The Inbox mode has none (D22a): none is raised there, and the switch ends Pets' (pod_ui_screen).
 // The entry stays unread whatever happens to the toast.
 static bool toast_fits(const pod_ui_t *u)
 {
     const pod_frame_t *f = top(u);
-    return u->ban_on && !u->ota && !u->nav.card.up && !needs_mode(u) && f && (f->view == POD_V_AGENT || f->view == POD_V_RECAP) &&
+    return u->ban_on && !u->ota && !u->nav.card.up && f && (f->view == POD_V_AGENT || f->view == POD_V_RECAP) &&
            strcmp(f->agent, u->ban_agent);
 }
 
