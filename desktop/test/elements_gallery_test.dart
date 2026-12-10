@@ -224,7 +224,7 @@ Future<AgentMessagesController> _show(
     });
   tester.view.devicePixelRatio = 1;
   // Taller than the gallery needs: each section is its own image, so the page's height is in none of them.
-  tester.view.physicalSize = const Size(760, 6100);
+  tester.view.physicalSize = const Size(760, 6300);
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
     MaterialApp(
@@ -541,7 +541,7 @@ class _Gallery extends StatelessWidget {
                       key: ValueKey('gallery-browser-$agent'),
                       width: 340,
                       // Tall enough for the failed tile's whole fix, as a tile beside a terminal is.
-                      height: 310,
+                      height: 370,
                       // In the workspace, whose pane headers are compact.
                       child: BrowserPanel(
                         app: browserApp,

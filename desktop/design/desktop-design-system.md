@@ -370,9 +370,12 @@ is never in the saved layout or the desk.
   agent can fix shows its fix, for the browser's computer (macOS or Linux, as
   the computer says): the line, then, for a browser on another computer,
   `On Mac Studio` (its computer's name) in 12 grey, so no one runs the
-  commands on their own, then each command that does it in 13 monospace,
-  selectable, `or` in 12 grey between two, then `or ask the agent to do it`
-  in 12 grey, then the button; a tile too short for it scrolls.
+  commands on their own, then each command that does it in the app's
+  command row (`CommandRow`, `shared/widgets/command_row.dart`: 13 monospace
+  after `$`, selectable, the whole row a tap that copies it, its copy icon a
+  green check for 1.4 s), `or` in 12 grey between two, then `or ask the
+  agent to do it` in 12 grey, then the button; a tile too short for it
+  scrolls.
   The commands are the ones the agent's CLI prints, and name the Podman
   machine the browser runs on. On macOS: `Podman needs 3 GB of memory, 4 GB
   advised. Stopping its machine stops what runs in it.` with `podman machine

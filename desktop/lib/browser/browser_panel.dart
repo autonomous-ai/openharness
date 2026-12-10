@@ -11,6 +11,7 @@ import '../shared/theme/app_pane_icon.dart';
 import '../shared/theme/app_theme.dart' as grid;
 import '../shared/theme/workspace_bar_style.dart';
 import '../shared/widgets/app_icon_button.dart';
+import '../shared/widgets/command_row.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart' show AppColors;
 import '../widgets/agent_drag.dart'
@@ -266,6 +267,10 @@ class _BrowserPanelState extends State<BrowserPanel> {
   /// The last frame said the browser is on: a browser that comes on ends what a refused request said.
   bool _on = false;
 
+  /// The fix command just copied, whose row shows a check until [_copiedEnds].
+  String? _copied;
+  Timer? _copiedEnds;
+
   /// The screen area's size, in logical pixels, rounded; the last one Chrome's window was asked to take; and the wait
   /// for the size to hold still.
   (int, int)? _screen, _asked;
@@ -315,6 +320,7 @@ class _BrowserPanelState extends State<BrowserPanel> {
     _waitEnds?.cancel();
     _startEnds?.cancel();
     _stopEnds?.cancel();
+    _copiedEnds?.cancel();
     _end();
     super.dispose();
   }
@@ -580,6 +586,17 @@ class _BrowserPanelState extends State<BrowserPanel> {
     if (install) await _ask(() => _app.agentBrowserSetup(widget.machineId));
   }
 
+  /// Puts a fix's [command] on the clipboard, and marks its row copied for a moment.
+  Future<void> _copy(String command) async {
+    await Clipboard.setData(ClipboardData(text: command));
+    if (!mounted) return;
+    _copiedEnds?.cancel();
+    setState(() => _copied = command);
+    _copiedEnds = Timer(const Duration(milliseconds: 1400), () {
+      if (mounted) setState(() => _copied = null);
+    });
+  }
+
   Future<void> _paste() async {
     final text = (await Clipboard.getData(Clipboard.kTextPlain))?.text;
     if (text != null && text.isNotEmpty) _bridge?.paste(text);
@@ -814,10 +831,10 @@ class _BrowserPanelState extends State<BrowserPanel> {
             ),
           for (final (i, command) in commands.indexed) ...[
             if (i > 0) Text('or', style: DesktopChrome.metadata()),
-            SelectableText(
-              command,
-              textAlign: TextAlign.center,
-              style: grid.AppType.mono(color: DesktopChrome.foreground),
+            CommandRow(
+              command: command,
+              copied: _copied == command,
+              onCopy: () => unawaited(_copy(command)),
             ),
           ],
           if (commands.isNotEmpty)
