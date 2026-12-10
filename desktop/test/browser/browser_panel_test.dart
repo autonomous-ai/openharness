@@ -419,8 +419,9 @@ void main() {
       'podman_manual',
       null,
       'linux',
-      'Install Podman yourself with your package manager',
-      [],
+      'Install Podman yourself with your package manager. If it gives no 4.6 '
+          'or newer, get one from podman.io.',
+      ['sudo apt install podman', 'sudo dnf install podman'],
       'Retry',
     ),
     (
@@ -435,8 +436,9 @@ void main() {
       'podman_install_failed',
       null,
       'linux',
-      'Install Podman yourself with your package manager',
-      [],
+      'Install Podman yourself with your package manager. If it gives no 4.6 '
+          'or newer, get one from podman.io.',
+      ['sudo apt install podman', 'sudo dnf install podman'],
       'Retry',
     ),
     (
@@ -454,7 +456,7 @@ void main() {
       'linux',
       'Podman is older than 4.6. Update it with your package manager. If it '
           'gives no 4.6 or newer, get one from podman.io.',
-      [],
+      ['sudo apt install podman', 'sudo dnf install podman'],
       'Retry',
     ),
     (
