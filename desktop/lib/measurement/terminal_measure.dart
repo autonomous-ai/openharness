@@ -32,6 +32,7 @@ class TerminalMeasure {
     int Function()? monotonicMicros,
     int Function()? wallMicros,
     void Function(void Function(int frameNumber) built)? afterNextFrame,
+    int Function()? frameNumber,
     void Function(TerminalMeasure measure)? attach,
   }) : // A private field cannot be a named parameter.
        // ignore: prefer_initializing_formals
@@ -39,7 +40,9 @@ class TerminalMeasure {
        _log = log ?? _installedLog,
        _monotonic = monotonicMicros,
        _wall = wallMicros ?? _wallNow,
-       _afterNextFrame = afterNextFrame ?? _afterAppFrame,
+       _afterNextFrame =
+           afterNextFrame ??
+           ((built) => _afterAppFrame(frameNumber ?? _appFrameNumber, built)),
        _attach = attach ?? _attachToApp;
 
   /// A window closes at its first sample this long after it opened. No timer
@@ -51,6 +54,10 @@ class TerminalMeasure {
 
   /// A window closes once it holds this many scroll gestures.
   static const windowMostGestures = 100;
+
+  /// A scroll window closes once it holds this many frames: more than 30
+  /// seconds at 120 Hz, so a window of steady scrolling closes on time first.
+  static const windowMostFrames = 4096;
 
   /// How long a scroll gesture outlasts its last input or move.
   static const gestureQuiet = Duration(milliseconds: 250);
@@ -71,14 +78,26 @@ class TerminalMeasure {
 
   static int _wallNow() => DateTime.now().microsecondsSinceEpoch;
 
+  static int _appFrameNumber() =>
+      SchedulerBinding.instance.platformDispatcher.frameData.frameNumber;
+
   // The post-frame callback runs after the frame built following the write;
   // its number joins that frame's timing. It never schedules a frame: the
-  // write already asks for one.
-  static void _afterAppFrame(void Function(int frameNumber) built) {
-    final binding = SchedulerBinding.instance;
-    binding.addPostFrameCallback(
-      (_) => built(binding.platformDispatcher.frameData.frameNumber),
-    );
+  // write already asks for one. [built] throws nothing; the number's read is
+  // guarded too, so nothing reaches the framework's error handler.
+  static void _afterAppFrame(
+    int Function() frameNumber,
+    void Function(int frameNumber) built,
+  ) {
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      var number = -1;
+      try {
+        number = frameNumber();
+      } catch (_) {
+        // A frame with no number joins no timing: its keys are unmatched.
+      }
+      built(number);
+    });
   }
 
   static void _attachToApp(TerminalMeasure measure) {
@@ -169,8 +188,8 @@ class TerminalMeasure {
   /// Flutter's frame timings: each key waiting for a frame's raster gets it,
   /// and each scroll gesture the frames it owns.
   void frameTimings(List<ui.FrameTiming> timings) {
-    if (_unrastered.isEmpty && _gestures.isEmpty) return;
     try {
+      if (_unrastered.isEmpty && _gestures.isEmpty) return;
       final now = _now();
       for (final timing in timings) {
         _rastered(now, timing);
@@ -181,13 +200,14 @@ class TerminalMeasure {
     }
   }
 
-  /// Writes the open windows. Keys still waiting for a frame are unmatched:
-  /// a hidden app draws none. Gestures still waiting for frames end.
+  /// Writes the open windows. Every key still waiting for its echo or its
+  /// frame is unmatched, so a run's last line holds all its keys; a hidden
+  /// app draws no frames. Gestures still waiting for frames end.
   void flush() {
     try {
       final now = _now();
       for (final probe in _busy.toList()) {
-        probe._expire(now);
+        probe._giveUp(now);
       }
       _missed(now, _unbuilt.length + _unrastered.length);
       _unbuilt.clear();
@@ -253,6 +273,7 @@ class TerminalMeasure {
     _frameRasterUs.add(raster);
     if (build > _budget120Us || raster > _budget120Us) _over120++;
     if (build > _budget60Us || raster > _budget60Us) _over60++;
+    if (_frameUs.length >= windowMostFrames) _closeScroll();
   }
 
   void _gestureEnded(int now) {
@@ -503,13 +524,17 @@ class TypingProbe {
   void reset() {
     if (_keys.isEmpty) return;
     try {
-      final count = _keys.length;
-      _keys.clear();
-      _measure._busy.remove(this);
-      _measure._missed(_measure._now(), count);
+      _giveUp(_measure._now());
     } catch (_) {
       // Measurement never breaks what it measures.
     }
+  }
+
+  void _giveUp(int now) {
+    final count = _keys.length;
+    _keys.clear();
+    _measure._busy.remove(this);
+    _measure._missed(now, count);
   }
 
   void _expire(int now) {
