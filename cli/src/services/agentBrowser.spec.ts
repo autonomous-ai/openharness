@@ -2096,6 +2096,17 @@ describe('the agent\'s command and Podman\'s measure', () => {
     for (const asker of [LOCAL, SHARE_GUEST]) expect(await s.requests.agent_browser_available!({}, asker)).toEqual({ state: 'podman_memory' })
   })
 
+  // As before #5080, and nothing more (plan Task 9): why Podman needs setup is the person's frame's and their agent's.
+  it('available answers the state alone, with ownMachine where setup makes Harness\'s own machine', async () => {
+    // A Mac whose Podman has no machine.
+    fake.reply('info --format json', NO_INFO)
+    machines([])
+    const s = alone()
+    for (const asker of [LOCAL, SHARE_GUEST]) expect(await s.requests.agent_browser_available!({}, asker)).toEqual({ state: 'needs_setup' })
+    vi.spyOn(s.podman, 'available').mockResolvedValueOnce({ state: 'needs_setup', cause: 'wont_start', ownMachine: true })
+    expect(await s.requests.agent_browser_available!({}, LOCAL)).toEqual({ state: 'needs_setup', ownMachine: true })
+  })
+
   it('a measure past the wait answers checking_podman, and the next command reads its answer', async () => {
     // The service's own bound, on fake timers.
     const s = alone({ platform: 'linux', options: { measureWaitMs: undefined } })
