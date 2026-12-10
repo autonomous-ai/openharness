@@ -6,14 +6,21 @@ import 'package:flutter/widgets.dart' show AppLifecycleListener;
 
 import '../logging/app_log.dart';
 
-/// Where the terminal's typing lag is read (#5138): each key a person types,
-/// timed in stages from the key to its echo on screen. One summary line per
-/// window goes to the app log (category `terminal`), and the native benchmark
-/// reads the same lines (`tool/native_benchmark/interaction_results.py`).
+/// Where the terminal's typing and scrolling lag is read (#5138): each key a
+/// person types, timed in stages from the key to its echo on screen, and the
+/// frames each scroll gesture draws. One `typing` and one `scroll` summary
+/// line per window go to the app log (category `terminal`), and the native
+/// benchmark reads the same lines
+/// (`tool/native_benchmark/interaction_results.py`).
 ///
 /// A key is matched to its echo by the first output frame its session receives
 /// after the input frame carrying it was sent; the frame built after that
 /// output is written is the one that shows it.
+///
+/// A scroll gesture opens on a wheel or trackpad scroll over a pane, stays open
+/// while such input or its pane's scrolling comes within [gestureQuiet], and
+/// owns every frame finished from its start to [gestureQuiet] after its last
+/// activity.
 ///
 /// A line carries a fixed vocabulary of counts and microseconds — never
 /// terminal text, a name, an id or a path — and nothing here can throw into
@@ -41,6 +48,17 @@ class TerminalMeasure {
 
   /// A window closes once it holds this many echoed keys.
   static const windowMostKeys = 1000;
+
+  /// A window closes once it holds this many scroll gestures.
+  static const windowMostGestures = 100;
+
+  /// How long a scroll gesture outlasts its last input or move.
+  static const gestureQuiet = Duration(milliseconds: 250);
+
+  // A frame is over a display's budget when its build or its raster alone
+  // takes longer than one refresh (DevTools' rule): 120 Hz and 60 Hz.
+  static const _budget120Us = 8333;
+  static const _budget60Us = 16667;
 
   /// A key not written back this long after it was typed is unmatched.
   static const echoGiveUp = Duration(seconds: 1);
@@ -88,9 +106,12 @@ class TerminalMeasure {
   var _frameAsked = false;
   // Keys built into a frame, waiting for its timing, in frame order.
   final _unrastered = ListQueue<_Key>();
+  // Scroll gestures whose frames may still come, oldest first. Timings come
+  // in batches, so a gesture ends only when a frame past it arrives.
+  final _gestures = ListQueue<_Gesture>();
 
-  // The open window, in monotonic microseconds.
-  int? _opened;
+  // The open typing window, in monotonic microseconds.
+  int? _typingOpened;
   var _unmatched = 0;
   final _sendUs = <int>[];
   final _echoUs = <int>[];
@@ -98,37 +119,70 @@ class TerminalMeasure {
   final _rasterUs = <int>[];
   final _totalUs = <int>[];
 
+  // The open scroll window, in monotonic microseconds.
+  int? _scrollOpened;
+  var _gestureCount = 0;
+  var _over120 = 0;
+  var _over60 = 0;
+  final _frameUs = <int>[];
+  final _buildUs = <int>[];
+  final _frameRasterUs = <int>[];
+
   /// A probe for one terminal session's keys.
   TypingProbe typing() => TypingProbe._(this);
 
-  /// Flutter's frame timings: each key waiting for a frame's raster gets it.
+  /// A wheel or trackpad scroll reached a terminal pane.
+  void scrollInput() {
+    try {
+      _attachOnce();
+      final wall = _wall();
+      final open = _gestures.isEmpty ? null : _gestures.last;
+      if (open != null && wall - open.last < gestureQuiet.inMicroseconds) {
+        open.last = wall;
+        return;
+      }
+      // Without frame timings nothing but a flush ends a gesture.
+      if (_gestures.length >= pendingMost) {
+        _gestureEnded(_now());
+        _gestures.removeFirst();
+      }
+      _gestures.add(_Gesture(wall));
+    } catch (_) {
+      // Measurement never breaks what it measures.
+    }
+  }
+
+  /// A terminal pane's scroll offset moved. It keeps an open gesture open (a
+  /// fling goes on after the fingers leave) and opens none: output that keeps
+  /// a pane at its tail moves it too.
+  void scrollMoved() {
+    if (_gestures.isEmpty) return;
+    try {
+      final wall = _wall();
+      final open = _gestures.last;
+      if (wall - open.last < gestureQuiet.inMicroseconds) open.last = wall;
+    } catch (_) {
+      // Measurement never breaks what it measures.
+    }
+  }
+
+  /// Flutter's frame timings: each key waiting for a frame's raster gets it,
+  /// and each scroll gesture the frames it owns.
   void frameTimings(List<ui.FrameTiming> timings) {
-    if (_unrastered.isEmpty) return;
+    if (_unrastered.isEmpty && _gestures.isEmpty) return;
     try {
       final now = _now();
       for (final timing in timings) {
-        final number = timing.frameNumber;
-        final rastered = timing.timestampInMicroseconds(
-          ui.FramePhase.rasterFinishWallTime,
-        );
-        while (_unrastered.isNotEmpty && _unrastered.first.frame <= number) {
-          final key = _unrastered.removeFirst();
-          // A timing that skipped the key's frame, or a raster that finished
-          // before the write, cannot be its echo.
-          if (key.frame == number && rastered >= key.writtenWall) {
-            _sample(now, key, rastered - key.writtenWall);
-          } else {
-            _missed(now);
-          }
-        }
+        _rastered(now, timing);
+        _scrolled(now, timing);
       }
     } catch (_) {
       // Measurement never breaks what it measures.
     }
   }
 
-  /// Writes the open window. Keys still waiting for a frame are unmatched:
-  /// a hidden app draws none.
+  /// Writes the open windows. Keys still waiting for a frame are unmatched:
+  /// a hidden app draws none. Gestures still waiting for frames end.
   void flush() {
     try {
       final now = _now();
@@ -138,7 +192,11 @@ class TerminalMeasure {
       _missed(now, _unbuilt.length + _unrastered.length);
       _unbuilt.clear();
       _unrastered.clear();
-      _close();
+      _closeTyping();
+      for (; _gestures.isNotEmpty; _gestures.removeFirst()) {
+        _gestureEnded(now);
+      }
+      _closeScroll();
     } catch (_) {
       // Measurement never breaks what it measures.
     }
@@ -154,6 +212,54 @@ class TerminalMeasure {
     } catch (_) {
       // Without frame timings every key is unmatched; typing goes on.
     }
+  }
+
+  void _rastered(int now, ui.FrameTiming timing) {
+    if (_unrastered.isEmpty) return;
+    final number = timing.frameNumber;
+    final rastered = timing.timestampInMicroseconds(
+      ui.FramePhase.rasterFinishWallTime,
+    );
+    while (_unrastered.isNotEmpty && _unrastered.first.frame <= number) {
+      final key = _unrastered.removeFirst();
+      // A timing that skipped the key's frame, or a raster that finished
+      // before the write, cannot be its echo.
+      if (key.frame == number && rastered >= key.writtenWall) {
+        _sample(now, key, rastered - key.writtenWall);
+      } else {
+        _missed(now);
+      }
+    }
+  }
+
+  void _scrolled(int now, ui.FrameTiming timing) {
+    if (_gestures.isEmpty) return;
+    final finished = timing.timestampInMicroseconds(
+      ui.FramePhase.rasterFinishWallTime,
+    );
+    // Frames come in order: one finished past a gesture's quiet time ends it.
+    final quiet = gestureQuiet.inMicroseconds;
+    while (_gestures.isNotEmpty && finished > _gestures.first.last + quiet) {
+      _gestureEnded(now);
+      _gestures.removeFirst();
+    }
+    if (_gestures.isEmpty || finished < _gestures.first.start) return;
+    _rollScroll(now);
+    _scrollOpened ??= now;
+    final build = timing.buildDuration.inMicroseconds;
+    final raster = timing.rasterDuration.inMicroseconds;
+    _frameUs.add(timing.totalSpan.inMicroseconds);
+    _buildUs.add(build);
+    _frameRasterUs.add(raster);
+    if (build > _budget120Us || raster > _budget120Us) _over120++;
+    if (build > _budget60Us || raster > _budget60Us) _over60++;
+  }
+
+  void _gestureEnded(int now) {
+    _rollScroll(now);
+    _scrollOpened ??= now;
+    _gestureCount++;
+    if (_gestureCount >= windowMostGestures) _closeScroll();
   }
 
   void _wrote(List<_Key> keys, int now) {
@@ -194,30 +300,39 @@ class TerminalMeasure {
   }
 
   void _sample(int now, _Key key, int raster) {
-    _roll(now);
-    _opened ??= now;
+    _rollTyping(now);
+    _typingOpened ??= now;
     _sendUs.add(key.sent - key.typed);
     _echoUs.add(key.received - key.sent);
     _writeUs.add(key.written - key.received);
     _rasterUs.add(raster);
     _totalUs.add(key.written - key.typed + raster);
-    if (_sendUs.length >= windowMostKeys) _close();
+    if (_sendUs.length >= windowMostKeys) _closeTyping();
   }
 
   void _missed(int now, [int count = 1]) {
     if (count <= 0) return;
-    _roll(now);
-    _opened ??= now;
+    _rollTyping(now);
+    _typingOpened ??= now;
     _unmatched += count;
   }
 
-  void _roll(int now) {
-    final opened = _opened;
-    if (opened != null && now - opened >= window.inMicroseconds) _close();
+  void _rollTyping(int now) {
+    final opened = _typingOpened;
+    if (opened != null && now - opened >= window.inMicroseconds) {
+      _closeTyping();
+    }
   }
 
-  void _close() {
-    _opened = null;
+  void _rollScroll(int now) {
+    final opened = _scrollOpened;
+    if (opened != null && now - opened >= window.inMicroseconds) {
+      _closeScroll();
+    }
+  }
+
+  void _closeTyping() {
+    _typingOpened = null;
     if (_sendUs.isEmpty && _unmatched == 0) return;
     final line = StringBuffer(
       'typing keys=${_sendUs.length} unmatched=$_unmatched',
@@ -242,6 +357,35 @@ class TerminalMeasure {
       values.clear();
     }
     _unmatched = 0;
+    _write(line.toString());
+  }
+
+  void _closeScroll() {
+    _scrollOpened = null;
+    if (_gestureCount == 0 && _frameUs.isEmpty) return;
+    final line = StringBuffer(
+      'scroll gestures=$_gestureCount frames=${_frameUs.length}'
+      ' over_8ms=$_over120 over_16ms=$_over60',
+    );
+    if (_frameUs.isNotEmpty) {
+      _frameUs.sort();
+      _buildUs.sort();
+      _frameRasterUs.sort();
+      line.write(
+        ' frame_p50_us=${_rank(_frameUs, 50)}'
+        ' frame_p95_us=${_rank(_frameUs, 95)}'
+        ' frame_p99_us=${_rank(_frameUs, 99)}'
+        ' frame_max_us=${_frameUs.last}'
+        ' build_p95_us=${_rank(_buildUs, 95)}'
+        ' raster_p95_us=${_rank(_frameRasterUs, 95)}',
+      );
+    }
+    for (final values in [_frameUs, _buildUs, _frameRasterUs]) {
+      values.clear();
+    }
+    _gestureCount = 0;
+    _over120 = 0;
+    _over60 = 0;
     _write(line.toString());
   }
 
@@ -412,6 +556,14 @@ class _Key {
   var written = -1;
   var writtenWall = -1;
   var frame = -1;
+}
+
+/// One scroll gesture's times in wall microseconds, as frame timings are.
+class _Gesture {
+  _Gesture(this.start) : last = start;
+
+  final int start;
+  int last;
 }
 
 /// The app's one terminal measure.

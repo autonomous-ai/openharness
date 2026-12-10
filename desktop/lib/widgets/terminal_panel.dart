@@ -2343,9 +2343,18 @@ class _TerminalPanelState extends State<TerminalPanel>
   }
 
   void _onScrollChanged() {
+    widget.session.measure.scrollMoved();
     _rememberFollowTail();
     _scheduleLinkRefresh();
   }
+
+  // A wheel or a trackpad over the pane opens a scroll gesture in the measure
+  // (#5138), whose frames it then times.
+  void _onScrollSignal(PointerSignalEvent event) {
+    if (event is PointerScrollEvent) widget.session.measure.scrollInput();
+  }
+
+  void _onScrollPan(PointerEvent _) => widget.session.measure.scrollInput();
 
   CellOffset? _cellAtPointer(Offset globalPosition) {
     final view = _laidOutTerminalView();
@@ -2662,6 +2671,10 @@ class _TerminalPanelState extends State<TerminalPanel>
                                 onPointerDown: _onSelectPress,
                                 onPointerMove: _onSelectMove,
                                 onPointerUp: _onSelectRelease,
+                                // Only watches: the view scrolls as before.
+                                onPointerSignal: _onScrollSignal,
+                                onPointerPanZoomStart: _onScrollPan,
+                                onPointerPanZoomUpdate: _onScrollPan,
                                 child: TerminalView(
                                   session.terminal,
                                   key: _terminalViewKey,
