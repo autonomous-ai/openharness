@@ -57,6 +57,8 @@ function setup(over: Partial<KeyPressDeps> & { directory?: Directory | null } = 
     log: (line) => { logs.push(line) },
     now: () => 1_000,
     computer: () => 'studio',
+    // As this computer names the account's harnesses and computers: each by its agent id here.
+    named: (member) => ({ name: member.agentId, machine: directoryOf().machines.get(member.machineId)! }),
     ...deps,
   }
   const keyPress = createKeyPress(all)
@@ -122,6 +124,12 @@ describe('createKeyPress', () => {
     // The door takes the terminal's names: Esc is tmux's Escape.
     expect(await press(request({ id: 'm0abc124', keys: ['Esc', 'Tab'] }))).toEqual({ state: 'sent' })
     expect(deps.door).toHaveBeenLastCalledWith('builder', ['Escape', 'Tab'], expect.anything())
+  })
+
+  it('records the sender by this computer\'s names for it and its computer, never by the request\'s', async () => {
+    const { press, records } = setup()
+    expect(await press(request({ from: { ...fromLead, name: 'pm', machine: 'studio' } }))).toEqual({ state: 'sent' })
+    expect(records[0]!.entry.from).toEqual(fromLead)
   })
 
   it('records a command under a tab both are in, else the first tab the leader leads, else the sender\'s first', async () => {
