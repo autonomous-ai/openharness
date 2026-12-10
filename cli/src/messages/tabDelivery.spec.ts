@@ -39,6 +39,11 @@ describe('checkHandedOver: a message another account\'s machine hands over throu
     expect(checked).toEqual({ ok: true, message: expect.objectContaining({ id: 'm0000001', from: expect.objectContaining({ accountId: 'u-alice', account: 'alice' }) }) })
   })
 
+  it('names the sender\'s account by the start of its id where the roster gives it no name', () => {
+    const nameless = { ...roster, owner: { ...roster.owner, email: '\u0007' } }
+    expect(checkHandedOver(nameless, ctx, message(), bob)).toEqual({ ok: true, message: expect.objectContaining({ from: expect.objectContaining({ accountId: 'u-alice', account: 'u-alice' }) }) })
+  })
+
   it('refuses a sender on another machine than the one the relay stamped', () => {
     expect(checkHandedOver(roster, { ...ctx, from: { machineId: 'carol-pc', userId: 'u-alice' } }, message(), bob)).toEqual({ refused: expect.stringContaining('machine') })
   })

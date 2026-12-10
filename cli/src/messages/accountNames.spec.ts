@@ -34,6 +34,20 @@ describe('nameAll', () => {
     expect(named([entry('web', 'b0b0aaaa', 'bob'), entry('web', 'b0b0cccc')])).toEqual(['bob/web-b0b0', 'web-b0b0'])
   })
 
+  it("names another account's harness by its account whatever its label, never as one of the account's own", () => {
+    // Another account's label left nothing (an email of control characters alone): still another account's.
+    const theirs = { member: member('9f3c1234', 'mB'), name: 'api', account: '' }
+    expect(named([entry('api', '9f3c1234'), theirs])).toEqual(['api-9f3c', '?/api-9f3c'])
+  })
+
+  it("never lengthens an own harness's name for another account's, which carries more of its id instead", () => {
+    // An own harness titled as another account's would be named, and that account's harness with the same id.
+    const own = entry('bob/api', '9f3c1234')
+    const copied = { member: member('9f3c1234', 'mB'), name: 'api', account: 'bob' }
+    const near = { member: member('9f3c5678', 'mC'), name: 'api', account: 'bob' }
+    expect(named([own, copied, near])).toEqual(['bob/api-9f3c', 'bob/api-9f3c1234', 'bob/api-9f3c5'])
+  })
+
   it('names a harness its computer has not told harness-<id4>', () => {
     expect(named([entry('', '1a2b3c4d')])).toEqual(['harness-1a2b'])
   })

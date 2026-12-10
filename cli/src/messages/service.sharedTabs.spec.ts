@@ -762,12 +762,13 @@ describe('other accounts\' harnesses as teammates', () => {
   const THEIRS = 'c'.repeat(24)
   const key = b64e(newIdentity().pub)
   const at = '2026-10-15T00:00:00.000Z'
-  function member(harnesses: Array<[string, string, string, string]>) {
+  /** `bob`: how the roster names Bob's account. */
+  function member(harnesses: Array<[string, string, string, string]>, bob = { email: 'bob@y.io', name: 'Bob' }) {
     const stateDir = join(root, `member-${Math.random().toString(36).slice(2)}`), carol = newIdentity()
     const store = new RosterStore(join(stateDir, 'shared-tabs.json'))
     store.pin(THEIRS, b64e(carol.pub))
     store.offer(resign(carol, { sharedTabId: THEIRS, version: 3, name: 'theirs', leader: null, invites: [],
-      members: [{ accountId: 'u-alice', email: 'alice@x.io', name: 'Alice', acceptedAt: at }, { accountId: 'u-bob', email: 'bob@y.io', name: 'Bob', acceptedAt: at }],
+      members: [{ accountId: 'u-alice', email: 'alice@x.io', name: 'Alice', acceptedAt: at }, { accountId: 'u-bob', ...bob, acceptedAt: at }],
       owner: { accountId: 'u-carol', email: 'carol@z.io', machineId: 'mc', machinePublicKey: b64e(carol.pub) },
       harnesses: [{ accountId: 'u-alice', machineId: 'm1', machinePublicKey: key, agentId: 'lead', name: 'lead', engine: 'claude' },
         ...harnesses.map(([accountId, machineId, agentId, name]) => ({ accountId, machineId, machinePublicKey: key, agentId, name, engine: 'codex' }))] }))
@@ -783,6 +784,17 @@ describe('other accounts\' harnesses as teammates', () => {
     await t.settle()
     expect(String((await t.ask({ action: 'send', pane: '%1' })).roster)).toMatch(/^ {4}bob\/api-b0b0 {2}Codex · /m)
     expect(await sent(t, 'bob/api-b0b0')).toMatchObject({ tab: 'theirs', recipients: [{ name: 'bob/api-b0b0' }] })
+    t.service.stop()
+  })
+
+  it('another account\'s harness its roster names no account for is still that account\'s, by the start of its id', async () => {
+    // Bob's email and name leave nothing, and his harness has this computer's lead's name and agent id.
+    const t = setup({ stateDir: member([['u-bob', 'mb', 'lead', 'lead']], { email: '\u0007', name: '' }) })
+    t.service.start()
+    await t.settle()
+    expect(String((await t.ask({ action: 'send', pane: '%1' })).roster)).toMatch(/^ {4}u-bob\/lead-lead {2}Codex · u-bob's account · /m)
+    expect(await sent(t, 'u-bob/lead-lead')).toMatchObject({ tab: 'theirs', recipients: [{ name: 'u-bob/lead-lead' }] })
+    expect(await sent(t, 'lead-lead')).toMatchObject({ error: 'UNKNOWN_RECIPIENT' })
     t.service.stop()
   })
 
