@@ -15,7 +15,7 @@ import { deliveryKey, PUMP_MS } from './mailbox.js'
 import { type Message, MessageError } from './model.js'
 import { RefusedError, type MessagesLine, type Rpc, type RpcTarget } from './rpc.js'
 import { RosterStore } from './rosterStore.js'
-import { HELD_LEFT_REASON, HELD_OUTSIDE_MS, startAgentMessages, TICK_MS, WHO_MS } from './service.js'
+import { HELD_LEFT_REASON, HELD_OUTSIDE_MS, MESSAGES_OFF_TEXT, startAgentMessages, TICK_MS, WHO_MS } from './service.js'
 import { resign, shareIdOf } from './sharedTabsFixtures.js'
 
 /* Agent Messages across the whole account (docs/plans/2026-12-10-account-agent-messages-design.md, sections 3 and 7):
@@ -470,6 +470,59 @@ describe('who, and the names it learns', () => {
     t.deskChanged()
     await t.settle()
     expect(await t.ask({ action: 'send', pane: '%1', to: 'builder', text: 'x' })).toMatchObject({ recipients: [{ state: 'queued' }] })
+  })
+})
+
+describe('harness show by an account name (`resolve`, the spec\'s section 5)', () => {
+  it('resolve names one harness of the account and its computer', async () => {
+    const t = setup()
+    expect(await t.ask({ action: 'resolve', name: 'builder-buil' })).toEqual({ machineId: 'm2', agentId: 'builder', name: 'builder-buil', machine: 'laptop' })
+    // A bare name only one harness has, and one on this computer, in any tab of the account.
+    expect(await t.ask({ action: 'resolve', name: 'pm' })).toEqual({ machineId: 'm2', agentId: 'pm', name: 'pm-pm', machine: 'laptop' })
+    expect(await t.ask({ action: 'resolve', name: 'API-API' })).toEqual({ machineId: 'm1', agentId: 'api', name: 'api-api', machine: 'studio' })
+    // m2 was asked for the names of the account's harnesses on it, once.
+    expect(t.asked('who')).toEqual([['m2', ['builder', 'pm']]])
+  })
+
+  it('refuses another account\'s harness', async () => {
+    // Bob's `web` is in `app`, shared with him; `stray` is on a computer the account does not list.
+    const stray: Member = { machineId: 'm9', agentId: 'stray9a1' }
+    const t = setup({ bob: true, tabs: [{ id: 'app', name: 'app', panes: [lead, api] }, { id: 'web', name: 'web', panes: [builder, pm, stray] }] })
+    t.service.start()
+    await t.settle()
+    t.tick(FRESH_MS)
+    expect(await t.ask({ action: 'resolve', name: 'bob/web-b0b0' })).toEqual({ error: 'OTHER_ACCOUNT', detail: 'bob/web-b0b0 is another account\'s.' })
+    expect(await t.ask({ action: 'resolve', name: 'harness-stra' })).toEqual({ error: 'OTHER_ACCOUNT', detail: 'harness-stra is another account\'s.' })
+    // By the bare name only Bob's harness has, too.
+    expect(await t.ask({ action: 'resolve', name: 'web' })).toEqual({ error: 'OTHER_ACCOUNT', detail: 'bob/web-b0b0 is another account\'s.' })
+    // Logged by its code alone, never the name asked for.
+    expect(logged.filter((line) => line.startsWith('[agent-messages] refused'))).toEqual(Array(3).fill('[agent-messages] refused · OTHER_ACCOUNT'))
+    expect(logged.filter((line) => /b0b0|stra|web/.test(line))).toEqual([])
+    t.service.stop()
+  })
+
+  it('refuses a name no harness has, and a name two could be', async () => {
+    const t = setup({ tabs: [{ id: 'app', name: 'app', panes: [lead, api] }, { id: 'web', name: 'web', panes: [builder, pm, phone] }] })
+    expect(await t.ask({ action: 'resolve', name: 'nobody' })).toEqual({ error: 'UNKNOWN_RECIPIENT', detail: 'No harness named "nobody" in your account. harness send lists them.' })
+    expect(await t.ask({ action: 'resolve', name: 'p' })).toEqual({ error: 'AMBIGUOUS_RECIPIENT', detail: '"p" could be pm-pm or phone-phon.' })
+  })
+
+  it('off, it says Agent Messages are off', async () => {
+    setAgentSettingsForTest(root, { agentMessages: false })
+    const t = setup()
+    expect(await t.ask({ action: 'resolve', name: 'builder-buil' })).toEqual({ error: 'MESSAGES_OFF', detail: MESSAGES_OFF_TEXT })
+    expect(t.rpcCalls).toEqual([])
+  })
+
+  it('is asked on this computer only', async () => {
+    const t = setup()
+    expect(await t.ask({ action: 'resolve', name: 'builder-buil' }, LAPTOP)).toEqual({ error: 'LOCAL_ONLY', detail: 'That is asked on this machine only.' })
+  })
+
+  it('resolves a harness on a computer without the account mark', async () => {
+    // show by name is today's `--machine` read, which an older computer already answers (the spec's section 7).
+    const t = setup({ old: ['m2'] })
+    expect(await t.ask({ action: 'resolve', name: 'builder-buil' })).toEqual({ machineId: 'm2', agentId: 'builder', name: 'builder-buil', machine: 'laptop' })
   })
 })
 

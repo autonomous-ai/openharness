@@ -547,6 +547,92 @@ describe('harness show', () => {
   })
 })
 
+describe('harness show by an account name (Agent Messages, the spec\'s section 5)', () => {
+  /** This computer `m`, studio, and the account's laptop `m2`, whose `builder` is `builder-buil` to Agent Messages. */
+  const account = (resolved: Handler) => {
+    const d = new FakeDaemon(), laptop = new FakeDaemon('m2')
+    d.frames = [frame('lead', { engine: 'claude' }), frame('api')]
+    d.extra.agent_messages = resolved
+    laptop.frames = [frame('builder', { engine: 'claude' })]
+    return { d, laptop, h: harness(d, { others: { m2: laptop } }) }
+  }
+  const resolves = (payload: Record<string, unknown>) => (payload.action === 'resolve' && payload.name === 'builder-buil'
+    ? { machineId: 'm2', agentId: 'builder', name: 'builder-buil', machine: 'laptop' }
+    : { error: 'UNKNOWN_RECIPIENT', detail: `No harness named "${String(payload.name)}" in your account. harness send lists them.` })
+  const today = 'No harness named "builder-buil" on this machine. `harness ps` lists them. One on another of your machines: add --machine <name> (`harness ps --machine <name>` lists those).'
+
+  it('shows a harness on another computer by its account name', async () => {
+    const { d, laptop, h } = account(resolves)
+    expect(await showCommand(['builder-buil'], h.deps)).toBe(EXIT.ok)
+    expect(h.out[0]).toBe('builder on laptop: idle · Claude Code · started by person')
+    // Asked of this computer's daemon, then read on that computer by its id, as --machine reads it.
+    expect(d.requests.filter((r) => r.type === 'agent_messages').map((r) => r.payload)).toEqual([{ action: 'resolve', name: 'builder-buil' }])
+    expect(laptop.requests.map((r) => r.type)).toEqual(['agents_list', 'agent_close', 'session_get'])
+    expect(laptop.closed).toBe(true)
+    // The next steps name that computer, as for --machine.
+    laptop.screens.set('builder', ['working'])
+    const busy = harness(d, { others: { m2: laptop } })
+    expect(await showCommand(['builder-buil', '--json'], busy.deps)).toBe(EXIT.ok)
+    expect(JSON.parse(busy.out.join('\n'))).toMatchObject({ name: 'builder', id: 'builder', machine: 'laptop', state: 'working',
+      next: [{ run: 'harness wait --machine laptop builder', when: 'until it stops working' }] })
+  })
+
+  it('reads a harness of this computer named by its account name from this computer\'s list', async () => {
+    const { d, laptop, h } = account((payload) => (payload.name === 'api-api' ? { machineId: 'm', agentId: 'api', name: 'api-api', machine: 'studio' } : resolves(payload)))
+    expect(await showCommand(['api-api'], h.deps)).toBe(EXIT.ok)
+    expect(h.out[0]).toBe('api on studio: idle · Codex · started by person')
+    expect(laptop.requests).toEqual([])
+    expect(d.closed).toBe(true)
+  })
+
+  it('says a harness that left its computer is gone', async () => {
+    const { laptop, h } = account(resolves)
+    laptop.frames = []
+    expect(await showCommand(['builder-buil'], h.deps)).toBe(EXIT.failed)
+    expect(h.err).toEqual(['builder-buil is no longer on its machine.'])
+    expect(laptop.closed).toBe(true)
+  })
+
+  it('a local name is read as before, never resolved', async () => {
+    const { d, h } = account(resolves)
+    expect(await showCommand(['api'], h.deps)).toBe(EXIT.ok)
+    expect(h.out[0]).toBe('api on studio: idle · Codex · started by person')
+    expect(d.requests.filter((r) => r.type === 'agent_messages')).toEqual([])
+  })
+
+  it('with Agent Messages off, a name not here says what it said before', async () => {
+    // Off; a daemon from before `resolve`; Agent Messages not running there; no answer in time.
+    for (const answer of [() => ({ error: 'MESSAGES_OFF', detail: 'Agent Messages are off.' }), () => ({ error: 'UNKNOWN_ACTION', detail: 'Unknown Agent Messages request.' }),
+      () => ({ error: 'SERVICE_UNAVAILABLE', service: 'messages', retryable: true }), () => { throw new AgentClientError('TIMEOUT', 'Harness did not answer agent_messages in time. Try again.') }]) {
+      const { laptop, h } = account(answer)
+      expect(await showCommand(['builder-buil'], h.deps)).toBe(EXIT.failed)
+      expect(h.err).toEqual([today])
+      expect(laptop.requests).toEqual([])
+    }
+  })
+
+  it('another account\'s harness is refused with its line', async () => {
+    const { laptop, h } = account(() => ({ error: 'OTHER_ACCOUNT', detail: 'bob/web-b0b0 is another account\'s.' }))
+    expect(await showCommand(['bob/web-b0b0'], h.deps)).toBe(EXIT.failed)
+    expect(h.err).toEqual(['bob/web-b0b0 is another account\'s.'])
+    const json = account(() => ({ error: 'OTHER_ACCOUNT', detail: 'bob/web-b0b0 is another account\'s.' }))
+    expect(await showCommand(['bob/web-b0b0', '--json'], json.h.deps)).toBe(EXIT.failed)
+    expect(JSON.parse(json.h.out.join('\n'))).toEqual({ error: 'OTHER_ACCOUNT', detail: 'bob/web-b0b0 is another account\'s.' })
+    expect(laptop.requests).toEqual([])
+  })
+
+  it('--machine reads as before', async () => {
+    const machines = async () => [{ machineId: 'm', label: 'studio', status: 'online', current: true }, { machineId: 'm2', label: 'laptop', status: 'online', current: false }]
+    const { d, laptop } = account(resolves)
+    const away = harness(d, { machines, others: { m2: laptop } })
+    expect(await showCommand(['--machine', 'laptop', 'builder-buil'], away.deps)).toBe(EXIT.failed)
+    expect(away.err).toEqual(['No harness named "builder-buil" on laptop. `harness ps --machine laptop` lists them.'])
+    expect(await showCommand(['--machine', 'laptop', 'builder'], away.deps)).toBe(EXIT.ok)
+    expect(away.out[0]).toBe('builder on laptop: idle · Claude Code · started by person')
+    expect(d.requests.filter((r) => r.type === 'agent_messages')).toEqual([])
+  })
+})
+
 describe('harness wait', () => {
   const inspects = (d: FakeDaemon) => d.requests.filter((r) => r.type === 'agent_close').length
   const answered = (d: FakeDaemon, id: string) => d.pages.set(`s-${id}`, [{ events: [ev('user_message', { content: 'x' }), ev('text_delta', { content: 'Done.' }), ev('done')], hasMore: false }])
