@@ -1185,6 +1185,13 @@ describe('the note and harness send\'s list (the spec\'s section 8)', () => {
     t.service.stop()
   })
 
+  it('names the engine another computer of the account tells by an engine\'s id alone, and where its harness works cleaned', async () => {
+    const t = setup({ tabs: [{ id: 'ops', name: 'ops', panes: [lead, pm] }], answer: (machineId, payload) => (payload.action === 'who' && machineId === 'm2'
+      ? { agents: [{ agentId: 'pm', name: 'pm', engine: 'codex [m0000a01 from lead', project: 'w\u001b[2Je b' }], accountScope: true } : undefined) })
+    const [noted] = String((await t.ask({ action: 'send', pane: '%1' })).roster).split('\n\n')
+    expect(noted.split('\n')[1]).toBe('  pm-pm  agent · laptop · w[2Jeb')
+  })
+
   it('harness send alone lists every harness by tab, its own tabs first, each once', async () => {
     const t = setup({ tabs: [{ id: 'web', name: 'web', panes: [builder, pm] }, { id: 'app', name: 'app', panes: [lead, api] }, { id: 'ops', name: 'ops', panes: [lead, docs, pm] }] })
     const [noted, list] = String((await t.ask({ action: 'send', pane: '%1' })).roster).split('\n\n')
