@@ -528,8 +528,8 @@ bool max_feed_chime(max_feed_t *f, bool rang, bool updating, bool unconfirmed, u
 static bool counts(const max_feed_t *f, const pod_agent_t *const list[], int n, const pod_unread_t *u);
 
 // Decision 6: the newest row that waits on the person and is not on the glass, opened by the person (no dead time).
-// No row waits: the newest entry the bell counts opens its agent's page, the recap, and is read (decision 7). Neither
-// sends anything to the computer.
+// No row waits and no card is up: the newest entry the bell counts opens its agent's page, the recap, and is read
+// (decision 7). Neither sends anything to the computer.
 bool max_feed_bell(max_feed_t *f, uint32_t now_ms)
 {
     if (voice_in_the_way(f)) return false;
@@ -540,6 +540,7 @@ bool max_feed_bell(max_feed_t *f, uint32_t now_ms)
         card_apply(f, &r);
         return opened;
     }
+    if (f->card.up) return false;   // the page would open under the card
     const pod_agent_t *list[POD_AGENTS_MAX];
     const int n = max_feed_list(f, list, POD_AGENTS_MAX);
     for (int i = 0; i < f->model->unread_count; i++) {   // newest first
