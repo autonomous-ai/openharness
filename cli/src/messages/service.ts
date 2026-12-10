@@ -50,7 +50,7 @@ import { agentSettingsPath, askThePersonFirst, readAgentSettings } from '../lib/
 import type { AGENT_MESSAGES_REFUSALS } from '../lib/productUsageContract.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import { primaryRuntime, sessionForPaneId, terminalRouteKey } from '../lib/terminalRuntime.js'
-import { accountTabsOf, type Directory, type DirectoryTab, inAccount, keysTab, leads, MessageDirectory, type Member } from './directory.js'
+import { accountTabsOf, type Directory, type DirectoryTab, HACHI_TAB, inAccount, keysTab, leads, MessageDirectory, type Member, OUTSIDE_ANY_TAB } from './directory.js'
 import { PaneInbox } from './inbox.js'
 import { Mailbox, type MailboxAgent } from './mailbox.js'
 import { accountList, CHUNK_BYTES, chunkCount, cleanEngine, type DeliveryStatus, type FileHeader, fileLine, type FromTab, LIMITS, LONG_TEXT, longAdvice, type Message, MessageError, messageId, moreLine, NOT_FROM_ASKER, note, parseFileHeader, parseMessage, type Recipient, rendered, shown, tabLabel, type TabNote, type Teammate } from './model.js'
@@ -196,8 +196,6 @@ export const WHO_WAIT_MS = 4_000
 /** How long `harness send` alone waits for the tasks before it gives the roster without them. */
 export const TASKS_WAIT_MS = 4_000
 /** What `harness send` says while this computer has Agent Messages off: where the person turns them on again. */
-/** The tab id Hachi's wakes are kept under (`wake`). No desk tab has it: ids there are the backend's. */
-export const HACHI_TAB = 'hachi'
 /** Why a wake not typed yet is dropped. */
 export const HACHI_OFF_REASON = 'Hachi was turned off'
 export const MESSAGES_OFF_TEXT = `Agent Messages are off. ${askThePersonFirst('agent-messages', 'work on without messaging your teammates.')}`
@@ -226,9 +224,8 @@ const unknownAction = (): never => { throw new MessageError('UNKNOWN_ACTION', 'U
 const recipientNames = (payload: Record<string, unknown>): string[] =>
   (Array.isArray(payload.to) ? payload.to : typeof payload.to === 'string' ? payload.to.split(',') : []).map((n) => String(n).trim()).filter(Boolean)
 const isFile = (outgoing: Outgoing): outgoing is FileOutgoing => 'file' in outgoing
-/** A tab an older release logged a message under outside any tab: `started`, 0.3.75's log of starts; `relayed`, an older
- *  release's words for its person's harness, no longer written. */
-const outsideAnyTab = (tabId: string): boolean => tabId === 'started' || tabId === 'relayed'
+/** A tab an older release logged a message under outside any tab (directory.ts `OUTSIDE_ANY_TAB`). */
+const outsideAnyTab = (tabId: string): boolean => OUTSIDE_ANY_TAB.has(tabId)
 /** How much of a file of `total` chunks a machine says it holds: whole, or the highest chunk in order (-1 for none);
  *  null for anything else, which a push does not go on from. */
 const progressOf = (answer: Record<string, unknown>, total: number): FileProgress | null =>

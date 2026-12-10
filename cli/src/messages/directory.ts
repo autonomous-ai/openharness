@@ -13,6 +13,8 @@
  * The tabs shared across accounts are merged in (`extra`, sharedDirectory.ts): at every read, and whenever a roster
  * changes (`rebuild`), so another account's harness is in a tab here as soon as its roster is held.
  */
+import { REPLIED_TAB } from './replyLocal.js'
+import { TOLD_TAB } from './tell.js'
 
 /** A harness in a tab. One of another account's carries that account and the name and engine its roster gives it:
  *  this account's machines cannot be asked about it (service.ts `teammate`). */
@@ -36,9 +38,20 @@ export const RETRY_MS = 15_000
 /** A read this recent is fresh enough for a send. */
 export const FRESH_MS = 2_000
 
+/** The tab id Hachi's wakes are kept under (service.ts `wake`). */
+export const HACHI_TAB = 'hachi'
+/** The tabs an older release logged a message under outside any tab: `started`, 0.3.75's log of starts; `relayed`, an
+ *  older release's words for its person's harness, no longer written. */
+export const OUTSIDE_ANY_TAB: ReadonlySet<string> = new Set(['started', 'relayed'])
+/** The tab ids this computer keeps for messages no tab carries, each read by rules of its own (no header, no tab's check,
+ *  or never delivered): never a desk tab's, whatever the backend answers, or that tab's messages would be read by them
+ *  (security review, 2026-12-11). */
+const KEPT_TABS: ReadonlySet<string> = new Set([HACHI_TAB, TOLD_TAB, REPLIED_TAB, ...OUTSIDE_ANY_TAB])
+
 const str = (value: unknown, max: number): string | null => (typeof value === 'string' && value && value.length <= max ? value : null)
 
-/** The backend's answer, checked; null when it is not one. */
+/** The backend's answer, checked; null when it is not one. A tab under an id kept for messages no tab carries
+ *  (`KEPT_TABS`) is not taken. */
 export function parseDirectory(value: unknown): Directory | null {
   const v = value as Record<string, unknown> | null
   if (!v || typeof v !== 'object' || !Array.isArray(v.tabs)) return null
@@ -50,7 +63,7 @@ export function parseDirectory(value: unknown): Directory | null {
   const tabs: DirectoryTab[] = []
   for (const t of v.tabs as Record<string, unknown>[]) {
     const id = str(t?.id, 64), name = str(t?.name, 200)
-    if (!id || name === null || !Array.isArray(t.panes)) continue
+    if (!id || name === null || !Array.isArray(t.panes) || KEPT_TABS.has(id)) continue
     const panes = (t.panes as Record<string, unknown>[]).flatMap((p) => {
       const machineId = str(p?.machineId, 128), agentId = str(p?.agentId, 160)
       return machineId && agentId ? [{ machineId, agentId }] : []
