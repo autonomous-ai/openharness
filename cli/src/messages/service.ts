@@ -2766,8 +2766,9 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
         const fileRefused = asker.local && (payload.action === 'file_begin' || payload.action === 'file_chunk' || (payload.action === 'send' && payload.transfer !== undefined))
         if (fileRefused) console.log(fileLog({ kind: 'refused', code: answer.error }))
         // Never the name asked for or the computer named: what a person or an agent wrote stays out of the log. One line a
-        // refusal: a file's is its own line above.
-        const refused = ACCOUNT_REFUSALS.get(answer.error)
+        // refusal: a file's is its own line above. A `show` of a name no harness has is no refusal: the CLI shows by it
+        // as before (agentClient/commands.ts).
+        const refused = payload.action === 'resolve' && answer.error === 'UNKNOWN_RECIPIENT' ? undefined : ACCOUNT_REFUSALS.get(answer.error)
         if (refused && !fileRefused && payload.action !== 'keys' && payload.action !== 'press') console.log(`[agent-messages] refused · ${answer.error}`)
         // A `harness send` (a file's first request among them, refused for what its message would be) or `harness show`
         // refused for whom it names. NOT_YOURS is counted where it is found (`fromAsker`).
