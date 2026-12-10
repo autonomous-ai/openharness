@@ -165,6 +165,7 @@ describe('the sender\'s side', () => {
 
   it('shows another account\'s words cleaned and cut short, and takes only a code that looks like one', () => {
     expect(cleanText('re\u001b[2Jfused‮', 9)).toBe('re[2Jfuse')
+    expect(cleanText('re\u2028fu\u2029sed', 9)).toBe('refused')
     expect(cleanText(42, 9)).toBe('')
     expect(statusCode('NOT_IN_TAB')).toBe('NOT_IN_TAB')
     for (const bad of ['not_in_tab', 'X'.repeat(33), '\u001bA', 7, undefined]) expect(statusCode(bad)).toBeUndefined()

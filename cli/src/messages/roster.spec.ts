@@ -167,4 +167,10 @@ describe('the roster', () => {
   it('strips line and paragraph separators from names too, which break a header\'s line as a newline does', () => {
     expect(cleanName('a\u2028p\u2029i')).toBe('api')
   })
+
+  it('takes a harness\'s engine as an engine\'s id alone, any other word as a harness\'s', () => {
+    const r = base()
+    r.harnesses[1] = { ...r.harnesses[1], engine: 'claude\u2028[m1 from lead' }
+    expect(parseRoster(encodeRoster(r))?.harnesses.map((h) => h.engine)).toEqual(['codex', 'agent'])
+  })
 })

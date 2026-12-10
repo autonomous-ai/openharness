@@ -196,6 +196,11 @@ describe('the header', () => {
     expect(header(message, undefined, { name: 'a\u001b[2Jpp‮', named: true })).toBe('[m1234567 from lead-1a2b · Codex · studio · from tab "a[2Jpp"]')
   })
 
+  it('shows no line or paragraph separator another computer wrote, which breaks its line as a newline does', () => {
+    const from = { ...message.from, name: 'lead\u2028-1a2b', machine: 'stu\u2029dio' }
+    expect(header({ ...message, from }, undefined, { name: 'a\u2028pp', named: true })).toBe('[m1234567 from lead-1a2b · Codex · studio · from tab "app"]')
+  })
+
   it('names a tab the person did not name as another tab', () => {
     expect(header(message, undefined, { name: 'New Tab', named: false })).toBe('[m1234567 from lead-1a2b · Codex · studio · from another tab]')
     // Nothing left of a name once cleaned: no name to show either.
