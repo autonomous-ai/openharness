@@ -119,8 +119,10 @@ export async function readRelease(manifestUrl: string, key = CIRCLE_OTA_KEY): Pr
     const bust = manifestUrl.includes('?') ? '&' : '?'
     const res = await fetch(`${manifestUrl}${bust}t=${Date.now()}`)
     if (!res.ok) return null
-    const all = (await res.json()) as Record<string, Partial<FirmwareRelease>>
-    const entry = all?.[key]
+    const all: unknown = await res.json()
+    // A body that parses but is no manifest (null, an array, a string) is as bad as one that does not parse.
+    if (!all || typeof all !== 'object' || Array.isArray(all)) return null
+    const entry = (all as Record<string, Partial<FirmwareRelease> | undefined>)[key]
     if (!entry?.version || !entry.url || !entry.sha256 || !entry.size) return { release: null }
     return { release: { version: entry.version, url: entry.url, sha256: entry.sha256, size: entry.size } }
   } catch {
