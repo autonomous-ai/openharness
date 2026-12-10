@@ -19,7 +19,7 @@ import { join } from 'node:path'
 import { notificationReadToken, type UnreadNotification } from '../lib/notificationRead.js'
 
 import type { RegisteredSession } from '../lib/registry.js'
-import { fetchRelease, loadImage, shouldOffer, type FirmwareRelease } from './fwPush.js'
+import { loadImage, readRelease, shouldOffer, type FirmwareRelease } from './fwPush.js'
 import { routeVoiceTask, type RouterAgent, type RouterContinuity } from '../lib/voiceRouter.js'
 import { env } from '../config/env.js'
 import { codeOrLength, errorKind } from '../lib/log.js'
@@ -281,6 +281,12 @@ const LIBRARY_STATUS: Record<HostAgentState, PlayerStatus> = {
 /** How long a keepalive may be answered from the last manifest read — see firmwareFor. */
 const RELEASE_KEEP_MS = 30 * 60_000
 /**
+ * How long a keepalive may be answered from a manifest read that had no entry for the key — see firmwareFor.
+ * Bounded so a first image published for that key reaches a linked device within it, as RELEASE_KEEP_MS does
+ * for a newer one.
+ */
+const MISSING_KEEP_MS = 30 * 60_000
+/**
  * The wait before trying the plug-in's lane again, doubling to the cap: the same backoff as the lane's own reconnect
  * (deviceLink.ts reconnectLater). Diego, 11-01: a first open lost to a refresh that failed in a network blip was
  * never tried again, and the wheel had no other Mac until the dial was replugged.
@@ -331,8 +337,8 @@ export class DaemonCableHost implements CableHost {
   private laneRetry: NodeJS.Timeout | null = null
   private laneTries = 0
 
-  /** The last good manifest read per OTA key, for keepalives — see firmwareFor. */
-  private readonly releases = new Map<string, { release: FirmwareRelease; at: number }>()
+  /** The last good manifest read per OTA key, for keepalives; its release is null when it had no entry — see firmwareFor. */
+  private readonly releases = new Map<string, { release: FirmwareRelease | null; at: number }>()
 
   /**
    * `fleet` is a bare lane to the other machines for this host's own router — its tests give it one. A
@@ -1766,11 +1772,19 @@ export class DaemonCableHost implements CableHost {
     // an hour per device, with the pets' sync waiting behind each one (2026-10-29). A keepalive is answered
     // from the last good read for half an hour, so a new image reaches a dial already plugged in within that;
     // a new dial, image or connection reads at once. A failed read is not kept, so the next greeting retries.
+    // A read with no entry for the key is kept too, for MISSING_KEEP_MS: with no harness-max image published, a
+    // linked Max's greetings each read the manifest again and found nothing, 240 times an hour (#5116).
     const kept = this.releases.get(key)
-    let release = keepalive && kept && Date.now() - kept.at < RELEASE_KEEP_MS ? kept.release : null
-    if (!release) {
-      release = await fetchRelease(env.CABLE_FW_MANIFEST_URL, key)
-      if (release) this.releases.set(key, { release, at: Date.now() })
+    const keep = kept?.release ? RELEASE_KEEP_MS : MISSING_KEEP_MS
+    // A negative age is a wall clock set back since the read: kept, it would hold until the clock caught up.
+    const age = kept ? Date.now() - kept.at : -1
+    let release: FirmwareRelease | null
+    if (keepalive && kept && age >= 0 && age < keep) {
+      release = kept.release
+    } else {
+      const read = await readRelease(env.CABLE_FW_MANIFEST_URL, key)
+      release = read?.release ?? null
+      if (read) this.releases.set(key, { release, at: Date.now() })
       else this.releases.delete(key)
     }
     if (!release || !shouldOffer(runningVersion, release.version)) return null
