@@ -86,8 +86,11 @@ export const OUTPUT_LIMIT = 64 * MiB
 // (lib/tied.ts) reaches this shell too, and its trap ends podman.
 const STDIN_RELAY = `trap 'ended=1; kill $! 2>/dev/null' TERM; exec 3<&0; cat <&3 | "$0" "$@" 3<&- & [ -z "$ended" ] || kill $!; wait $!; s=$?; until wait; do :; done; exit $s`
 
-/** Where Podman's own installers put it, for a daemon whose login shell does not have it on PATH yet. */
-function installedPaths(platform: NodeJS.Platform): string[] {
+/**
+ * Where Podman's own installers put it, for a daemon whose login shell does not have it on PATH yet. Exported for the
+ * e2e, which refuses to run where a real Podman sits at one of them: its daemon would fall back to that Podman.
+ */
+export function installedPaths(platform: NodeJS.Platform): string[] {
   return platform === 'darwin' ? ['/opt/podman/bin/podman'] : []
 }
 
