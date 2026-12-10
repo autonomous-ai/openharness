@@ -614,9 +614,9 @@ describe('harness show by an account name (Agent Messages, the spec\'s section 5
   })
 
   it('with Agent Messages off, a name not here says what it said before', async () => {
-    // Off; a daemon from before `resolve`; Agent Messages not running there; no answer in time.
+    // Off; a daemon from before `resolve`; Agent Messages not running there.
     for (const answer of [() => ({ error: 'MESSAGES_OFF', detail: 'Agent Messages are off.' }), () => ({ error: 'UNKNOWN_ACTION', detail: 'Unknown Agent Messages request.' }),
-      () => ({ error: 'SERVICE_UNAVAILABLE', service: 'messages', retryable: true }), () => { throw new AgentClientError('TIMEOUT', 'Harness did not answer agent_messages in time. Try again.') }]) {
+      () => ({ error: 'SERVICE_UNAVAILABLE', service: 'messages', retryable: true })]) {
       const { laptop, h } = account(answer)
       expect(await showCommand(['builder-buil'], h.deps)).toBe(EXIT.failed)
       expect(h.err).toEqual([today])
@@ -632,6 +632,19 @@ describe('harness show by an account name (Agent Messages, the spec\'s section 5
     expect(await showCommand(['buildr', '--json'], json.h.deps)).toBe(EXIT.failed)
     expect(JSON.parse(json.h.out.join('\n'))).toMatchObject({ error: 'UNKNOWN_HARNESS' })
     expect(laptop.requests).toEqual([])
+  })
+
+  it('no answer from this computer\'s Harness is said as that, never as no harness by the name', async () => {
+    for (const error of [new AgentClientError('TIMEOUT', 'Harness did not answer agent_messages in time. Try again.'),
+      new AgentClientError('DISCONNECTED', 'The connection to Harness closed.')]) {
+      const { laptop, h } = account(() => { throw error })
+      expect(await showCommand(['builder-buil'], h.deps)).toBe(EXIT.failed)
+      expect(h.err).toEqual([error.message])
+      const json = account(() => { throw error })
+      expect(await showCommand(['builder-buil', '--json'], json.h.deps)).toBe(EXIT.failed)
+      expect(JSON.parse(json.h.out.join('\n'))).toMatchObject({ error: error.code })
+      expect(laptop.requests).toEqual([])
+    }
   })
 
   it('another account\'s harness is refused with its line', async () => {
