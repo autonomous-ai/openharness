@@ -1988,8 +1988,8 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
 
   /** `press_account`, and `press` from an older sender, judged by the same rules: a key command from a leader on another
    *  of the person's computers, over the paired relay, whose record of that computer (`asker`) the command must name
-   *  (keyPress.ts). A refusal is answered in its own code, which the
-   *  leader's computer says in its own words (keySend.ts): UNCONFIRMED stays UNCONFIRMED, as the keys may be in. */
+   *  (keyPress.ts). A refusal is answered in its own code, which the leader's computer says in its own words
+   *  (keySend.ts): UNCONFIRMED stays UNCONFIRMED, as the keys may be in. */
   async function press(payload: Record<string, unknown>, asker: Asker): Promise<Record<string, unknown>> {
     const request = parseKeyPress(payload)
     if (!request) {

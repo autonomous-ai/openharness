@@ -87,8 +87,8 @@ export function metricOf(code: KeysCode | string): ProductUsageMetric {
 
 /**
  * What another machine's answer means for the sender. Its refusal comes in its own code; a machine with no
- * `press_account` (UNKNOWN_ACTION), a daemon with no Agent Messages for it (UNSUPPORTED), or one that judges by its tab rule alone
- * (NOT_IN_TAB, from before the account's rules: the design's section 7), is too old. Only a request that never left
+ * `press_account` (UNKNOWN_ACTION), a daemon with no Agent Messages for it (UNSUPPORTED), or one that judges by its tab
+ * rule alone (NOT_IN_TAB, from before the account's rules: the design's section 7), is too old. Only a request that never left
  * this computer is offline: after it left, a line that closed or went quiet, or a fault of the other computer's own,
  * may have come after the keys went in (UNCONFIRMED).
  */

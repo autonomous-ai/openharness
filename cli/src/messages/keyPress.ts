@@ -137,7 +137,8 @@ export function createKeyPress(deps: KeyPressDeps): (request: KeyPressRequest, a
     // this computer started for a guest. A sender on a computer the directory does not list leads none of them, so it is
     // refused as no leader: its computer is the relay's record. The machines are this read's: one paired a moment ago is
     // in it, not in the one before.
-    const scope = accountScope(directory, (pane) => deps.ownMachine(pane.machineId) && !(pane.machineId === deps.self() && deps.guest(pane.agentId)))
+    const own = (pane: Member): boolean => deps.ownMachine(pane.machineId) && !(pane.machineId === deps.self() && deps.guest(pane.agentId))
+    const scope = accountScope(directory, own)
     const tabsOf = (member: Member): string[] => accountTabsOf(scope, member).map((tab) => tab.id)
     // A sender in no tab of the account leaves the command's tab unknown: refused, and kept out of every tab's history.
     const primary = keysTab(scope, from, to)
