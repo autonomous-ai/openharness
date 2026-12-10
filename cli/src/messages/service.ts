@@ -195,9 +195,9 @@ const SHARE_ACTIONS = ['shares', 'share_tab', 'share_invite', 'share_revoke', 's
 export const WHO_WAIT_MS = 4_000
 /** How long `harness send` alone waits for the tasks before it gives the roster without them. */
 export const TASKS_WAIT_MS = 4_000
-/** What `harness send` says while this computer has Agent Messages off: where the person turns them on again. */
 /** Why a wake not typed yet is dropped. */
 export const HACHI_OFF_REASON = 'Hachi was turned off'
+/** What `harness send` says while this computer has Agent Messages off: where the person turns them on again. */
 export const MESSAGES_OFF_TEXT = `Agent Messages are off. ${askThePersonFirst('agent-messages', 'work on without messaging your teammates.')}`
 
 /** How long the windows' `shared_tabs_changed` waits for more of the same change. */
