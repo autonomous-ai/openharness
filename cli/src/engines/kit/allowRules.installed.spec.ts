@@ -199,8 +199,13 @@ describe.each(['darwin', 'linux'] as const)('%s', (platform) => {
 
 describe('win32', () => {
   it('an install as install.ps1 writes it: no rule names a cli.js beside the version folders, nor any other file it did not write', async () => {
-    const { rules, named, install: done } = await written('win32', (home) => install('win32', home))
+    const { rules, named, lines, install: done } = await written('win32', (home) => install('win32', home))
     expect(notInstalled(named, done)).toEqual([])
+    // Nothing said of the bundle, which install.ps1 never writes there; of the launcher only where this host cannot hold it.
+    expect(leftOut(lines)).toEqual(WINDOWS_HOST ? [] : [
+      "[hooks] left out Harness's {launcher} allow rules in Claude Code's settings.json: not a file the install wrote",
+      "[hooks] left out Harness's {launcher} allow rules in Codex's rules/harness.rules: not a file the install wrote",
+    ])
     // install.ps1 writes no cli\cli.js, so Codex's `{node} {cli}` rule is not written; the launcher is named where this
     // host can hold its path.
     expect(named).toEqual(WINDOWS_HOST ? [done.launcher] : [])

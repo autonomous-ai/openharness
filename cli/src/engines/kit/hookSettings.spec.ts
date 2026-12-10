@@ -502,15 +502,16 @@ it('on Windows, allows Harness\'s agent commands in Claude Code by name, and wri
 })
 
 // An allow rule names only a file the install wrote: this host holds no harness.exe, and install.ps1 writes no cli\cli.js,
-// so the file holds no rule, and the log names the files that were not there by their placeholders.
-it('on Windows, writes no Codex rule naming a file install.ps1 did not write, and says which', async () => {
+// so the file holds no rule. The log names by its placeholder the file the install should have written, and not the
+// bundle, which install.ps1 never writes there: a correct install says nothing.
+it('on Windows, writes no Codex rule naming a file install.ps1 did not write, and says which it should have', async () => {
   const home = join(root, 'codex')
   vi.spyOn(console, 'log').mockImplementation(() => {})
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
   rmSync(join(env.HARNESS_AGENT_MESSAGES_DIR, 'hook.mjs'), { force: true })
   expect(await installHookSettings('codex', codex.settings, 19473, home, {}, 'win32')).toBe(true)
   expect(readFileSync(join(home, 'rules', 'harness.rules'), 'utf8').split('\n').filter((line) => line && !line.startsWith('#'))).toEqual([])
-  expect(warn.mock.calls).toEqual([["[hooks] left out Harness's {launcher}, {cli} allow rules in Codex's rules/harness.rules: not a file the install wrote"]])
+  expect(warn.mock.calls).toEqual([["[hooks] left out Harness's {launcher} allow rules in Codex's rules/harness.rules: not a file the install wrote"]])
   const { hooks } = JSON.parse(readFileSync(join(home, codex.settings.fileName), 'utf8'))
   expect(Object.values(hooks as Record<string, HookBlock[]>).flat().filter(isMessagesBlock)).toEqual([])
   expect(existsSync(join(env.HARNESS_AGENT_MESSAGES_DIR, 'hook.mjs'))).toBe(false)
