@@ -58,7 +58,7 @@ import { FileSpool } from './fileSpool.js'
 import { type FileFrom, type FileMessage, type FileProgress, ReceivedFiles, receivedRoot } from './fileReceive.js'
 import { ByteBudget, FILE_FRAME_WINDOW_MS, FILE_FRAMES, FILE_IN_FLIGHT, FILE_REASONS, fileLog, FilePacer, unsupportedReason } from './files.js'
 import { ambiguousText, matchNamed, nameAll, type NameEntry, UNKNOWN_NAME } from './accountNames.js'
-import { createKeyPress, ID_TAKEN, type KeyDoor, localDoor } from './keyPress.js'
+import { createKeyPress, type KeyDoor, localDoor } from './keyPress.js'
 import { createKeySend } from './keySend.js'
 import { checkKeys, KeyRate, keysLogLine, keysMessage, keysRefusal, parseKeyPress, type KeyPressRequest, type KeyPressResult, type KeysCode, type KeysEntry } from './keys.js'
 import { TOLD_TAB, tellRefusal, toldText } from './tell.js'
@@ -1809,7 +1809,9 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     return status?.state === 'failed' && status.code ? { error: status.code as KeysCode } : null
   }
 
-  const keyPress = createKeyPress({
+  /** A key command pressed here, from a leader on this computer (`keys`; `asker`, this computer) or on another of the
+   *  person's (`press`; `asker`, the relay's record of it). */
+  const pressKeys = createKeyPress({
     self,
     on: () => directory.on(),
     refresh: () => directory.refresh(),
@@ -1820,25 +1822,16 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     },
     // The machine id read at each press: it is the sign-in's, which can change while this service runs.
     door: options.pressKeys ?? ((agentId, keys, by) => localDoor(at(self()))(agentId, keys, by)),
+    // As `deliverFromTab` refuses a message under an id another sender's holds.
+    taken: (request) => {
+      const known = store.entry(request.id)?.message
+      return !!known && !(known.keys && key(known.from) === key(request.from))
+    },
     recorded: keysResult,
     record: recordKeys,
     log: (line) => console.log(line),
     now,
   })
-
-  /**
-   * A key command pressed here, from a leader on this computer (`keys`; `asker`, this computer) or on another of the
-   * person's (`press`; `asker`, the relay's record of it). An id this computer keeps for anything else, a message or
-   * another sender's command, is refused before anything is judged: answered as the same command again, it would tell
-   * what became of that one (as `deliverFromTab` refuses a message).
-   */
-  function pressKeys(request: KeyPressRequest, asker: string): Promise<KeyPressResult> {
-    const known = store.entry(request.id)?.message
-    if (known && !(known.keys && key(known.from) === key(request.from))) {
-      return Promise.reject(new MessageError('REFUSED', ID_TAKEN))
-    }
-    return keyPress(request, asker)
-  }
 
   const keySend = createKeySend({
     self,

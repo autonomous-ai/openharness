@@ -51,6 +51,7 @@ function setup(over: Partial<KeyPressDeps> & { directory?: Directory | null } = 
     ownMachine: (machineId) => ['m1', 'm2', 'm3'].includes(machineId),
     live: (agentId) => (['builder', 'pm', 'guest'].includes(agentId) ? { engine: 'claude' } : null),
     door: vi.fn(async (): Promise<Record<string, unknown>> => ({ ok: true })),
+    taken: () => false,
     recorded: (id) => records.find((r) => r.entry.id === id)?.result ?? null,
     record: (entry, result, reason) => { records.push({ entry, result, ...(reason !== undefined ? { reason } : {}) }) },
     log: (line) => { logs.push(line) },
@@ -100,6 +101,13 @@ describe('createKeyPress', () => {
     open()
     expect(await first).toEqual({ state: 'sent' })
     expect(door).toHaveBeenCalledTimes(1)
+
+    // Nor that its id is kept here for something else: only the computer it names hears that.
+    const taken = setup({ taken: () => true })
+    expect(await taken.press(request(), 'm3')).toEqual({ error: 'NOT_YOURS' })
+    await expect(taken.press(request())).rejects.toMatchObject({ code: 'REFUSED' })
+    expect(taken.deps.door).not.toHaveBeenCalled()
+    expect(taken.records).toEqual([])
   })
 
   it('a leader of one tab presses keys in a harness that leads no tab in another, and records it under both', async () => {

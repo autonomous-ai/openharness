@@ -38,6 +38,8 @@ export interface KeyPressDeps {
   live(agentId: string): { engine: string } | null
   /** `agent_keys`' answer. */
   door: KeyDoor
+  /** Whether the command's id is one this computer keeps for anything else: a message, or another sender's command. */
+  taken(request: KeyPressRequest): boolean
   /** What became of a command already pressed here, by its id. */
   recorded(id: string): KeyPressResult | null
   record(entry: KeysEntry, result: KeyPressResult, reason?: string): void
@@ -153,6 +155,8 @@ export function createKeyPress(deps: KeyPressDeps): (request: KeyPressRequest, a
       logged(asker, null, request.keys, result)
       return Promise.resolve(result)
     }
+    // Answered as the same command, an id kept for anything else would tell what became of that one.
+    if (deps.taken(request)) return Promise.reject(new MessageError('REFUSED', ID_TAKEN))
     const known = deps.recorded(request.id)
     if (known) return Promise.resolve(known)
     const before = pressing.get(request.id) ?? refused.get(request.id)
