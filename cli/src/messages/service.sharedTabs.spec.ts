@@ -34,6 +34,8 @@ afterEach(() => { rmSync(root, { recursive: true, force: true }); signedOutForTe
 
 const OWNER_LOCAL = { local: true, owner: true }
 const OWNER_REMOTE = { local: false, owner: true }
+/** This account's laptop, m2, over its own link: the relay's record names it, as the core hands it over. */
+const OWNER_LAPTOP = { local: false, owner: true, machine: { machineId: 'm2', label: 'laptop' } }
 const ACTIONS = ['shares', 'share_tab', 'share_invite', 'share_revoke', 'share_accept', 'share_add', 'share_remove', 'share_leader',
   'share_remove_member', 'share_leave', 'share_stop', 'share_retrust_check', 'share_retrust', 'share_move', 'share_tasks', 'share_who', 'share_notice_dismiss']
 /** Alice's share of her desk tab `app`, as the backend names it. */
@@ -1112,7 +1114,7 @@ describe('other accounts\' harnesses as teammates', () => {
     await ours.settle()
     // An account this machine's relay carries is this account's, whatever the message says: no account part.
     await ours.ask({ action: 'deliver', message: message('m00000a1', { machineId: 'm2', agentId: 'phone', name: 'phone', machine: 'laptop',
-      accountId: 'u-mallory', account: 'Mallory' }) }, OWNER_REMOTE)
+      accountId: 'u-mallory', account: 'Mallory' }) }, OWNER_LAPTOP)
     expect(ours.delivered).toEqual([['lead', expect.stringContaining('[m00000a1 from phone · Codex · laptop]\nhello')]])
     ours.service.stop()
   })
@@ -1659,9 +1661,11 @@ describe('messages across accounts, through a shared tab\'s relay', () => {
       // Then each harness by what its marker takes: this account's by its label, another account's by its own.
       'Assignees in this marker: alice/lead for you, alice/phone for phone-phon, alice/api for api-api, bob/api for bob/api-b0b0, carol/web for carol/web-c0c0.',
     ])
-    // Its own branch, for Bob's computer and this account's other machines alike: a harness in a shared tab.
+    // Its own branch, for Bob's computer and this account's other machines alike: a harness in a shared tab. Only this
+    // account's machines are told it judges by the account's rules (service.account.spec.ts), never Bob's.
     expect(await bob.ask({ action: 'who', agentIds: ['lead'] })).toEqual({ agents: [{ agentId: 'lead', name: 'lead', engine: 'claude', project: 'app', branch: 'main' }] })
-    expect(await t.ask({ action: 'who', agentIds: ['api'] }, OWNER_REMOTE)).toEqual({ agents: [{ agentId: 'api', name: 'api', engine: 'claude', project: 'api', branch: 'feat/x', state: 'unknown' }] })
+    expect(await t.ask({ action: 'who', agentIds: ['api'] }, OWNER_LAPTOP)).toEqual({ agents: [{ agentId: 'api', name: 'api', engine: 'claude', project: 'api', branch: 'feat/x', state: 'unknown' }],
+      accountScope: true })
     t.service.stop()
   })
 
@@ -2055,7 +2059,7 @@ describe('messages across accounts, through a shared tab\'s relay', () => {
     const roster = String((await t.ask({ action: 'send', pane: '%1' })).roster)
     expect(roster).toMatch(/^ {2}api-api {2}Claude Code · studio · api$/m)
     expect(roster).not.toContain('shared with other people')
-    expect(await t.ask({ action: 'who', agentIds: ['api'] }, OWNER_REMOTE)).toEqual({ agents: [{ agentId: 'api', name: 'api', engine: 'claude', project: 'api', state: 'unknown' }] })
+    expect(await t.ask({ action: 'who', agentIds: ['api'] }, OWNER_LAPTOP)).toEqual({ agents: [{ agentId: 'api', name: 'api', engine: 'claude', project: 'api', state: 'unknown' }], accountScope: true })
     expect(project).not.toHaveBeenCalled()
     t.service.stop()
   })
@@ -2620,8 +2624,8 @@ describe('messages across accounts, through a shared tab\'s relay', () => {
       const bytes = randomBytes(2 * CHUNK_BYTES)
       const own = { id: 'm00000a1', tabId: 'app', text: 'the build', at: Date.now(), from: { machineId: 'm2', agentId: 'phone', name: 'phone', engine: 'codex', machine: 'laptop' },
         to: [{ machineId: 'm1', agentId: 'lead', name: 'lead' }], file: { name: 'build.zip', size: bytes.length, sha256: sha(bytes) } }
-      const ownChunk = (index: number) => t.ask({ action: 'file_chunk', messageId: own.id, index, data: piece(bytes, index) }, OWNER_REMOTE)
-      expect(await t.ask({ action: 'file_begin', message: own }, OWNER_REMOTE)).toEqual({ have: -1 })
+      const ownChunk = (index: number) => t.ask({ action: 'file_chunk', messageId: own.id, index, data: piece(bytes, index) }, OWNER_LAPTOP)
+      expect(await t.ask({ action: 'file_begin', message: own }, OWNER_LAPTOP)).toEqual({ have: -1 })
       expect(await ownChunk(0)).toEqual({ have: 0 })
       // Bob begins 500 empty files, each whole at once, and sends none of their messages.
       const answers: Array<Record<string, unknown>> = []

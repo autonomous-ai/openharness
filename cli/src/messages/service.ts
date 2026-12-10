@@ -1,6 +1,8 @@
 /**
- * Agent Messages (docs/design/2026-10-10-agent-messages.md): harnesses in one tab message each other with `harness
- * send`, while the account has Agent Messages on (Settings ▸ Experimental, off by default). This is the whole service,
+ * Agent Messages (docs/design/2026-10-10-agent-messages.md): the account's harnesses in its tabs message each other with
+ * `harness send`, whatever tab each is in (docs/plans/2026-12-10-account-agent-messages-design.md), and another
+ * account's only in a tab shared with it, while the account has Agent Messages on (Settings ▸ Experimental, off by
+ * default). This is the whole service,
  * on the core's API, in the core's process or in its own (services/messages.ts, services/messagesProcess.ts):
  * - `send`: from `harness send` in an agent's pane, over this machine's socket. The pane names the sender.
  * - `keys`: from `harness keys` in the tab's leader's pane, the same way (keySend.ts); and `press`, its keys for a
@@ -8,7 +10,8 @@
  * - `file_begin`, `file_chunk`: a file sent with a message (docs/plans/2026-12-09-send-file-design.md), from
  *   `harness send --file` in a pane here before its `send`, and from another machine before its `deliver`: the
  *   owner's over the paired relay, another account's through a tab shared with this one (`answerTab`).
- * - `deliver`, `status`, `who`: from the owner's other machines, over the paired relay; and from another account's
+ * - `deliver`, `status`, `who`: from the owner's other machines, over the paired relay, a hand-over's sender on the
+ *   machine the relay's record names (`fromAsker`); and from another account's
  *   machine in a tab shared with this one, through the tab's relay (sharedTabs.ts `request`, answered by `answerTab`),
  *   each checked against the tab's roster this computer holds (tabDelivery.ts).
  * - `history`: the windows' log of a tab.
@@ -43,10 +46,10 @@ import { agentProject } from '../lib/agentProject.js'
 import { agentSettingsPath, askThePersonFirst, readAgentSettings } from '../lib/agentSettings.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import { primaryRuntime, sessionForPaneId, terminalRouteKey } from '../lib/terminalRuntime.js'
-import { type DirectoryTab, MessageDirectory, type Member } from './directory.js'
+import { accountTabsOf, type DirectoryTab, inAccount, MessageDirectory, type Member } from './directory.js'
 import { PaneInbox } from './inbox.js'
 import { Mailbox, type MailboxAgent } from './mailbox.js'
-import { CHUNK_BYTES, chunkCount, type DeliveryStatus, type FileHeader, fileLine, LIMITS, LONG_TEXT, longAdvice, type Message, MessageError, messageId, NOT_FROM_ASKER, note, parseFileHeader, parseMessage, type Recipient, rendered, type TabNote, type Teammate } from './model.js'
+import { CHUNK_BYTES, chunkCount, type DeliveryStatus, type FileHeader, fileLine, LIMITS, LONG_TEXT, longAdvice, type Message, MessageError, messageId, NOT_FROM_ASKER, note, parseFileHeader, parseMessage, type Recipient, rendered, shown, type TabNote, type Teammate } from './model.js'
 import { FileSpool } from './fileSpool.js'
 import { type FileFrom, type FileMessage, type FileProgress, ReceivedFiles, receivedRoot } from './fileReceive.js'
 import { ByteBudget, FILE_FRAME_WINDOW_MS, FILE_FRAMES, FILE_IN_FLIGHT, FILE_REASONS, fileLog, FilePacer, unsupportedReason } from './files.js'
@@ -138,8 +141,9 @@ const PUSH_FAILURES = 3
 const PUSH_BEGINS = 3
 /** The codes that end a machine's file for good: no try changes them. NOT_IN_TAB only as another account's machine's word
  *  that it never put its harness in the tab, as it fails a message for good (`deliverFromTab`): this computer's own, its
- *  roster no longer listing that machine, holds the file HELD_OUTSIDE_MS as it holds a message (`carriedNow`). */
-const FILE_FINAL = new Set(['FILE_UNSUPPORTED', 'FILE_CORRUPT', 'RECEIVED_FULL', 'DISK_FULL', 'FILE_BUDGET', 'FILE_TOO_LARGE', 'INVALID_FILE', 'FILE_LOST', 'NOT_IN_TAB'])
+ *  roster no longer listing that machine, holds the file HELD_OUTSIDE_MS as it holds a message (`carriedNow`). NOT_YOURS:
+ *  that machine's word that the relay names another computer than this one's, as it fails a message (`handOver`). */
+const FILE_FINAL = new Set(['FILE_UNSUPPORTED', 'FILE_CORRUPT', 'RECEIVED_FULL', 'DISK_FULL', 'FILE_BUDGET', 'FILE_TOO_LARGE', 'INVALID_FILE', 'FILE_LOST', 'NOT_IN_TAB', 'NOT_YOURS'])
 /** The most file frames that wait for their turn in one shared tab before another account's is refused (`answerFile`):
  *  those answered while their sender waits for them (FILE_REQUEST_MS). One more would come after its sender gave up on
  *  it, and a sender sending faster than it is answered would make the line grow for good. */
@@ -148,8 +152,13 @@ const ANSWERS_WAITING = FILE_FRAMES * Math.floor(FILE_REQUEST_MS / FILE_FRAME_WI
 export const MISSED_TAB_READ_MS = 15_000
 /** How often a message waiting on another machine is asked about. */
 export const REMOTE_STATUS_MS = 15_000
-/** How long another machine's names for its agents are kept. */
+/** How long another machine's names for its agents are kept, and how often each machine is asked for them at most. */
 export const WHO_MS = 60_000
+/** The most agents one `who` names, asked or answered. */
+const WHO_IDS = 64
+/** The refusals of a message across the account (the spec's section 10), each logged by its code alone. A key command's
+ *  are logged with its keys (keySend.ts, keyPress.ts). */
+const ACCOUNT_REFUSALS = new Set(['UNKNOWN_RECIPIENT', 'AMBIGUOUS_RECIPIENT', 'OTHER_ACCOUNT', 'NOT_YOURS', 'TOO_OLD'])
 /** How old an inbox file nothing here waits on must be before a start sweeps it away. */
 export const SWEEP_AFTER_MS = 10 * 60_000
 /** How long a delivery no tab carries (Agent Messages turned off, or the tab left) is held, given to no one, before
@@ -271,6 +280,11 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   const tasks = options.tasks ?? createTaskReader(undefined, now)
   /** When each other machine was last asked for names, answering or not. */
   const asked = new Map<string, number>()
+  /** Each ask for names under way to one of this account's machines: a caller that waits for names joins it. */
+  const asking = new Map<string, Promise<void>>()
+  /** What each of this account's other machines said of the account's rules in its last answer to `who` (`whoAre`): that
+   *  it judges by them, or nothing, as a release from before them does (the spec's section 7). */
+  const scopes = new Map<string, 'account' | 'old'>()
   /** When each sender sent, for the rate limit. */
   const sent = new Map<string, number[]>()
   /** The shared tabs' limits (the spec's "Limits"): what this computer sent into each tab, and what it took from each
@@ -367,7 +381,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       if (response.status !== 200 || response.body.success !== true) throw new Error('directory unavailable')
       return response.body.data
     },
-    changed: () => { mailbox.refuseAll(); notesPump(); followLeaders(); options.changed?.() },
+    changed: () => { forgetLeft(); mailbox.refuseAll(); notesPump(); followLeaders(); options.changed?.() },
     // The shared tabs this computer holds, once it knows its account: which rosters are its own depends on it, and which
     // machines are its own, this one always (as sharedTabs.ts `checkOwn` takes them). This machine's harnesses are in
     // another account's tab only as it asked (`consent`).
@@ -375,6 +389,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       ? sharedTabsFor(rosters.all(), { accountId: account.accountId, machineId: self(), machineIds: new Set([self(), ...machines.keys()]), consent: consent?.keys() ?? new Set() },
         (id) => shared?.deskTab(id) ?? null, desk)
       : desk),
+    self,
     now,
   })
 
@@ -437,8 +452,21 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   const outsideSince = new Map<string, number>()
 
   /**
+   * Whether a message from `from` reaches `to` (the spec's section 3), the one rule of every receiving path here: a tab
+   * the two share, as before (with `account`, one that lists `from` under that account: another account's harness, as
+   * its shared tab's roster says it, reaches only there); or both are harnesses of this account, in its own tabs, on its
+   * own machines, whichever tabs those are. None while Agent Messages are off here.
+   */
+  function carried(from: Member, to: Member, account?: string): boolean {
+    if (directory.shared(from, to, account)) return true
+    const scope = directory.account()
+    return account === undefined && inAccount(scope, from) && inAccount(scope, to)
+  }
+
+  /**
    * Whether a local delivery may be made: null; held, given to no one, while no tab carries it (Agent Messages are
-   * off here, or the two no longer share a tab), for HELD_OUTSIDE_MS; refused after that, or at once when it may never
+   * off here, or the recipient left every tab of the account, or another account's tab it shared with its sender:
+   * `carried`), for HELD_OUTSIDE_MS; refused after that, or at once when it may never
    * be made. Only what may never be made is refused before the directory is read. A tab's switch turned off by a slip
    * of the mouse and on again a minute later failed the message waiting in it (owner, 2026-10-12): held, it goes on
    * once it is carried again.
@@ -463,8 +491,9 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     if (!directory.current() && directory.on()) return null
     const key = `${delivery.messageId} ${delivery.agentId}`
     const recipient = { machineId: self(), agentId: delivery.agentId }
-    // Only a tab the two share carries a message, and none while Agent Messages are off here.
-    if (directory.shared(entry.message.from, recipient)) { outsideSince.delete(key); return null }
+    // The rule its hand-over was taken by (`carried`), at each look: one that moved to another tab of the account is
+    // still carried; none while Agent Messages are off here.
+    if (carried(entry.message.from, recipient)) { outsideSince.delete(key); return null }
     const off = !directory.on()
     const since = outsideSince.get(key) ?? now()
     if (now() - since < HELD_OUTSIDE_MS) {
@@ -588,30 +617,46 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   }
 
   /**
-   * Ask other machines for their agents' names, those not known or too old; a machine asked lately, answering or
-   * not, is not asked again yet. The notes are looked at again only when a name changed: looked at on every
-   * answer, a teammate no machine can name (a stopped harness here) asked again at once, without end.
+   * Ask other machines for their agents' names, those not known or too old: each machine at most once in WHO_MS,
+   * answering or not, however many requests need its names, for at most WHO_IDS of them. A harness no answer names (one
+   * stopped there) had its machine asked again at every send and key command that needed it (Review Focus 4). One of
+   * this account's machines is asked for every harness of the account on it, the ones asked for first: asked for some
+   * alone, the look at the notes asking for a stopped tabmate every tick would take its one ask of the minute, and a
+   * harness of it in another tab would go unnamed. A caller that waits for names joins an ask of this account's machine
+   * still under way. The notes are looked at again only when a name changed: looked at on every answer, a teammate no
+   * machine can name asked again at once, without end. Over this account's relay, the answer also says whether that
+   * machine judges by the account's rules (`scopes`).
    */
   async function learnNames(members: Member[], wait: boolean): Promise<void> {
     const byMachine = new Map<string, { agentIds: string[]; tab: string | null }>()
+    const joined = new Set<Promise<void>>()
+    const due = (m: Member): boolean => { const known = who.get(key(m)); return !known || now() - known.at >= WHO_MS }
     for (const m of members) {
-      if (m.machineId === self()) continue
-      const known = who.get(key(m))
-      if (known && now() - known.at < WHO_MS) continue
+      if (m.machineId === self() || !due(m)) continue
       // Another account's computer is never waited for: it may be away for hours, and its roster already names it.
       const theirs = foreign(m)
-      if (now() - (asked.get(m.machineId) ?? -Infinity) < WHO_MS && (!wait || theirs)) continue
+      if (now() - (asked.get(m.machineId) ?? -Infinity) < WHO_MS) {
+        const flying = wait && !theirs ? asking.get(m.machineId) : undefined
+        if (flying) joined.add(flying)
+        continue
+      }
       const tab = theirs ? tabOf(m.machineId) : null
       if (theirs && !tab) continue
-      byMachine.set(m.machineId, { agentIds: [...(byMachine.get(m.machineId)?.agentIds ?? []), m.agentId], tab })
+      const ask = byMachine.get(m.machineId) ?? { agentIds: [], tab }
+      if (ask.agentIds.length < WHO_IDS && !ask.agentIds.includes(m.agentId)) ask.agentIds.push(m.agentId)
+      byMachine.set(m.machineId, ask)
     }
-    if (!byMachine.size) return
+    for (const m of directory.account().members) {
+      const ask = byMachine.get(m.machineId)
+      if (ask && !ask.tab && ask.agentIds.length < WHO_IDS && due(m) && !ask.agentIds.includes(m.agentId)) ask.agentIds.push(m.agentId)
+    }
     let learned = false
-    const asks = [...byMachine].map(([machineId, { agentIds, tab }]) => ({ tab, asked: (async () => {
+    const asks = [...byMachine].map(([machineId, { agentIds, tab }]) => ({ machineId, tab, asked: (async () => {
       asked.set(machineId, now())
       try {
         const payload = { action: 'who', agentIds }
         const answer = tab ? await askTab(tab, machineId, payload, 8_000) : await rpc(at(machineId), payload, 8_000)
+        if (!tab) scopes.set(machineId, answer.accountScope === true ? 'account' : 'old')
         for (const a of Array.isArray(answer.agents) ? answer.agents as Record<string, unknown>[] : []) {
           if (typeof a.agentId !== 'string' || typeof a.name !== 'string' || (tab && !agentIds.includes(a.agentId))) continue
           const before = who.get(`${machineId}/${a.agentId}`)
@@ -626,11 +671,39 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
         }
       } catch { /* that machine is away: its agents keep the names they had */ }
     })() }))
+    for (const { machineId, tab, asked: ask } of asks) {
+      if (tab) continue
+      asking.set(machineId, ask)
+      void ask.then(() => { if (asking.get(machineId) === ask) asking.delete(machineId) })
+    }
     // The notes are looked at once this account's machines answered, and again once other accounts' did.
     const settled = (tab: boolean) => Promise.all(asks.filter((a) => !!a.tab === tab).map((a) => a.asked)).then(() => { if (learned) { learned = false; notesPump() } })
     const own = settled(false)
     void settled(true)
-    if (wait) await own
+    if (wait) await Promise.all([own, ...joined])
+  }
+
+  /** What another of this account's machines said of the account's rules in its last answer to `who`: 'unknown' while it
+   *  gave none since it was last in the directory or this service started (away, or never asked). */
+  function computerScope(machineId: string): 'account' | 'old' | 'unknown' {
+    return scopes.get(machineId) ?? 'unknown'
+  }
+
+  /** The spec's older-computer line (section 10), in the one copy `harness keys` says it in. */
+  function tooOld(machineId: string): string {
+    return keysRefusal('TOO_OLD', { computer: machineName(machineId) })
+  }
+
+  /** What left the directory is forgotten at each change (the spec's Design, 1): the names of the harnesses no tab lists
+   *  now, and the mark of a machine neither the account nor a tab lists, which may come back updated. */
+  function forgetLeft(): void {
+    const read = directory.current()
+    if (!read) return
+    const panes = read.tabs.flatMap((t) => t.panes)
+    const listed = new Set(panes.map(key))
+    for (const k of who.keys()) if (!listed.has(k)) who.delete(k)
+    const machines = new Set([...read.machines.keys(), ...panes.map((p) => p.machineId)])
+    for (const machineId of scopes.keys()) if (!machines.has(machineId)) scopes.delete(machineId)
   }
 
   /** The note a local agent should have read, or null when it shares no tab with a teammate, or Agent Messages are
@@ -972,31 +1045,50 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     return session
   }
 
-  /** The pane's harness and its teammates, their names asked of their machines, once Agent Messages are on and the tabs
-   *  read. */
+  /**
+   * Every harness `me` reaches (the spec's section 3), once each: the account's, when `me` is one of them, whatever tab
+   * each is in; and its teammates in any tab it is in, as before, another account's harness in a shared tab among them.
+   * One of this account's harnesses only in another account's tab reaches its teammates there alone.
+   */
+  function reach(me: Member): Member[] {
+    const scope = directory.account()
+    const out = inAccount(scope, me) ? scope.members.filter((m) => key(m) !== key(me)) : []
+    const reached = new Set(out.map(key))
+    for (const peer of directory.peers(me)) if (!reached.has(key(peer))) { reached.add(key(peer)); out.push(peer) }
+    return out
+  }
+
+  /** The tab a message from `me` to `to` is logged under (the plan's call 4): a tab the two share, else the first of the
+   *  account's tabs `me` is in; null when neither carries it. */
+  function messageTab(me: Member, to: Member): DirectoryTab | null {
+    return directory.shared(me, to) ?? (carried(me, to) ? accountTabsOf(directory.account(), me)[0] ?? null : null)
+  }
+
+  /** The pane's harness and every harness it reaches, their names asked of their machines, once Agent Messages are on
+   *  and the tabs read. */
   async function caller(payload: Record<string, unknown>): Promise<{ session: RegisteredSession; me: Member; peers: Member[] }> {
     const session = paneHarness(payload)
     // Off is the person's word, answered before the tabs are read: a backend that cannot be reached is not the reason.
     if (!directory.on()) throw new MessageError('MESSAGES_OFF', MESSAGES_OFF_TEXT)
     if (!await directory.refresh()) throw new MessageError('DIRECTORY_UNAVAILABLE', 'Harness could not read who is in which tab. Try again in a moment.')
     const me = { machineId: self(), agentId: session.agentId }
-    const peers = directory.peers(me)
+    const peers = reach(me)
     await learnNames(peers, true)
     return { session, me, peers }
   }
 
   /**
-   * Who a message from a pane here goes to: the teammates its names find, and the first one's tab, which names the
-   * message's log. Asked by `send`, and by a file's `file_begin` before it, so that a file is refused for what its
-   * message would be before any of it is spooled. `text`: `send`'s, checked where it always was, once the names are
-   * there; a file's first request has none yet.
+   * Who a message from a pane here goes to: the harnesses its names find over all it reaches (`reach`), and the tab the
+   * first one's message is logged under (`messageTab`). Asked by `send`, and by a file's `file_begin` before it, so that
+   * a file is refused for what its message would be before any of it is spooled. `text`: `send`'s, checked where it
+   * always was, once the names are there; a file's first request has none yet.
    */
   async function address(payload: Record<string, unknown>, text?: string): Promise<{ session: RegisteredSession; me: Member; myName: string; recipients: Recipient[]; tab: DirectoryTab }> {
     const { session, me, peers } = await caller(payload)
     const called = namesOf([me, ...peers])
     const mates = distinct(me, peers, called)
     const names = recipientNames(payload)
-    // Alone in its tab, or in none: a name it gives can be no one's, and the person is the one who can change that.
+    // Alone in the account's tabs, or in none: a name it gives can be no one's, and the person is the one who can change that.
     if (!peers.length) throw new MessageError('NO_TEAMMATES', 'No other harness is in this tab. The person puts harnesses in one tab for them to message each other.')
     if (!names.length) throw new MessageError('USAGE', 'Name who to message: harness send <name> "text"')
     if (text !== undefined) {
@@ -1006,8 +1098,8 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     const recipients: Recipient[] = []
     for (const name of names) {
       const found = matchNamed(name, mates)
-      const list = mates.map((m) => m.name).join(', ') || 'nobody yet'
-      if (!found.length) throw new MessageError('UNKNOWN_RECIPIENT', `No teammate named "${name}" in this tab. Teammates: ${list}.`)
+      // Not every name it could have meant: the account may hold 1,536 harnesses, and `harness send` alone lists them.
+      if (!found.length) throw new MessageError('UNKNOWN_RECIPIENT', `No harness named "${shown(name)}" in your account. harness send lists them.`)
       if (found.length > 1) throw new MessageError('AMBIGUOUS_RECIPIENT', ambiguousText(name, found))
       if (!recipients.some((r) => r.machineId === found[0].member.machineId && r.agentId === found[0].member.agentId)) {
         recipients.push({ ...found[0].member, name: found[0].name })
@@ -1017,9 +1109,14 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     // The first recipient's tab names the message's log. The directory and the setting can change while other
     // machines are asked for names: Agent Messages turned off, or the tab left, meanwhile leaves none, and nothing is
     // sent.
-    const tab = directory.shared(me, recipients[0])
+    const tab = messageTab(me, recipients[0])
     if (!tab && !directory.on()) throw new MessageError('MESSAGES_OFF', `${MESSAGES_OFF_TEXT} Nothing was sent.`)
     if (!tab) throw new MessageError('NOT_IN_TAB', `${recipients[0].name} is no longer in a tab with you. Nothing was sent.`)
+    // A machine whose last `who` said nothing of the account's rules judges by its tab rule alone, and would refuse it:
+    // the person is told to update it rather than see the message fail. In a tab the two share it goes, as before, and
+    // a machine not heard from yet is away, so it waits as before (the spec's section 7).
+    const older = recipients.find((r) => r.machineId !== self() && directory.ownMachine(r.machineId) && !directory.shared(me, r) && computerScope(r.machineId) === 'old')
+    if (older) throw new MessageError('TOO_OLD', `${tooOld(older.machineId)} Nothing was sent.`)
     return { session, me, myName: called.get(key(me))!, recipients, tab }
   }
 
@@ -1194,14 +1291,11 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
 
   // ── routes ───────────────────────────────────────────────────────────────────────────────────────
 
-  /** Whether a machine is this account's: this one, or one its directory lists (the backend lists all of the account's). */
-  const ownMachine = (machineId: string): boolean => machineId === self() || !!directory.current()?.machines.has(machineId)
-
   /** The held tabs that list a harness of another account's on a machine; none for a machine of this account's, which a
    *  roster of another account's may list under its own (sharedDirectory.ts takes it out the same way). */
   function tabsWith(machineId: string): Roster[] {
     const mine = account?.accountId
-    if (!mine || ownMachine(machineId)) return []
+    if (!mine || directory.ownMachine(machineId)) return []
     return (rosters?.all() ?? []).filter((r) => r.harnesses.some((h) => h.machineId === machineId && h.accountId !== mine))
   }
   const tabOf = (machineId: string): string | null => tabsWith(machineId)[0]?.sharedTabId ?? null
@@ -1219,7 +1313,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     if (!directory.current()) return null
     // One of this account's machines goes over its own relay, whatever route was kept: a roster of another account's
     // listing it cannot pin it to a tab.
-    if (ownMachine(machineId)) return 'relay'
+    if (directory.ownMachine(machineId)) return 'relay'
     if (stored) return { tab: stored }
     const held = rosters?.all() ?? []
     if (held.length && !account) return null
@@ -1383,10 +1477,14 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
         endHandOver(outgoing)
         applyRemote(outgoing.machineId, answer.statuses)
       } catch (error) {
-        // A frame no relay carries is never sent again: it fails, as `harness send` refuses one now.
-        if (error instanceof MessageError && error.code === 'TOO_LARGE') {
+        // No try changes these, so they fail at once in this computer's words: a frame no relay carries, as `harness
+        // send` refuses one now; and a machine's word that the relay names another computer than this one (the plan's
+        // call 9), as a pairing record with no machine id does, which was tried again as "away" for good.
+        const final = error instanceof MessageError && error.code === 'TOO_LARGE' ? TOO_LARGE_TEXT
+          : error instanceof RefusedError && error.code === 'NOT_YOURS' ? NOT_FROM_ASKER : null
+        if (final) {
           endHandOver(outgoing)
-          setStatuses(entry, outgoing.machineId, { state: 'failed', code: 'TOO_LARGE', reason: TOO_LARGE_TEXT })
+          setStatuses(entry, outgoing.machineId, { state: 'failed', code: (error as MessageError).code, reason: final })
           return
         }
         tryLater(outgoing, entry, way, error)
@@ -1538,7 +1636,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
         // This computer's words for each code it knows (call 10); a limit that machine has and this one does not, in its own.
         // Another account's machine by its owner, as `tabReason` names it: its name here would be the start of its id.
         const reason = code === 'FILE_UNSUPPORTED' ? (tab ? `${accountName(machineId)}'s computer's Harness cannot take files` : unsupportedReason(machineName(machineId)))
-          : FILE_REASONS[code as keyof typeof FILE_REASONS] ?? cleanText((error as Error).message, 300)
+          : code === 'NOT_YOURS' ? NOT_FROM_ASKER : FILE_REASONS[code as keyof typeof FILE_REASONS] ?? cleanText((error as Error).message, 300)
         setStatuses(entry, machineId, { state: 'failed', code, reason })
         endHandOver(outgoing)
         console.log(fileLog({ kind: 'handed over', bytes: file.size, way: by, ...measure, ms: now() - started, code }))
@@ -1558,8 +1656,17 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   function applyRemote(machineId: string, statuses: unknown): void {
     for (const s of Array.isArray(statuses) ? statuses as Record<string, unknown>[] : []) {
       if (typeof s.messageId !== 'string' || typeof s.agentId !== 'string' || !['queued', 'delivered', 'failed'].includes(String(s.state))) continue
-      if (!store.entry(s.messageId)?.message.to.some((r) => r.machineId === machineId && r.agentId === s.agentId)) continue
-      const reason = cleanText(s.reason, 300), code = statusCode(s.code)
+      const entry = store.entry(s.messageId)
+      if (!entry?.message.to.some((r) => r.machineId === machineId && r.agentId === s.agentId)) continue
+      let reason = cleanText(s.reason, 300), code = statusCode(s.code)
+      // A machine of this account that has not said it knows the account's rules, failing with no code a recipient that
+      // shares no tab with its sender, refused it by an older release's tab rule: the person is told what changes that
+      // (the spec's section 7), not that the two share no tab.
+      if (s.state === 'failed' && !code && directory.ownMachine(machineId) && computerScope(machineId) !== 'account'
+        && !directory.shared(entry.message.from, { machineId, agentId: s.agentId })) {
+        code = 'TOO_OLD'
+        reason = tooOld(machineId)
+      }
       const status: DeliveryStatus = { messageId: s.messageId, machineId, agentId: s.agentId, state: s.state as DeliveryStatus['state'],
         ...(s.via === 'hook' || s.via === 'prompt' || s.via === 'read' ? { via: s.via } : {}), ...(reason ? { reason } : {}), ...(code ? { code } : {}), at: now() }
       if (store.status(status)) tellWindows(status.messageId)
@@ -1634,7 +1741,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     self,
     on: () => directory.on(),
     refresh: () => directory.refresh(),
-    ownMachine,
+    ownMachine: (machineId) => directory.ownMachine(machineId),
     live: (agentId) => {
       const session = localAgent(agentId)
       return session?.active && core.agents.terminalAvailable(agentId) ? { engine: session.engine } : null
@@ -1676,7 +1783,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     // Never a tab another account owns: its leader is that account's to name.
     tabOf: (me, mate) => directory.tabsOf(me).find((t) => t.id !== t.sharedTabId && t.panes.some((p) => p.machineId === mate.machineId && p.agentId === mate.agentId)) ?? null,
     // A machine neither this one nor the account's is one shared with this account: its owner's, never the person's.
-    way: (member) => (foreign(member) ? 'foreign' : member.machineId === self() ? 'here' : ownMachine(member.machineId) ? 'relay' : 'shared'),
+    way: (member) => (foreign(member) ? 'foreign' : member.machineId === self() ? 'here' : directory.ownMachine(member.machineId) ? 'relay' : 'shared'),
     pressHere: pressKeys,
     ask: (machineId, payload, timeoutMs) => rpc(at(machineId), payload, timeoutMs),
     rate: new KeyRate(),
@@ -1705,8 +1812,9 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   // ── another machine's requests ───────────────────────────────────────────────────────────────────
 
   /** A message another of the owner's machines hands over (`deliver`, a file's `file_begin`), its sender checked to be a
-   *  harness of that machine. */
-  function handedOver(value: unknown): Message {
+   *  harness of the machine the relay names (`asker`): a computer of the account that names another as its sender would
+   *  pass its message for that computer's harness, whatever tab each is in. */
+  function handedOver(value: unknown, asker: Asker): Message {
     const parsed = parseMessage(value)
     if (!parsed) throw new MessageError('INVALID_MESSAGE', 'That is not a message.')
     // This machine's own harnesses send through `send`, which names them by their pane: never as another's.
@@ -1714,13 +1822,14 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     // Another account's harness speaks only through its shared tab, where the roster says whose it is: over this
     // account's relay it would pass for one of this account's, its header naming whatever account it wrote.
     if (tabsWith(parsed.from.machineId).length) throw new MessageError('NOT_FROM_THERE', 'A message from another account\'s harness comes through its shared tab.')
+    fromAsker(parsed.from.machineId, asker)
     const { accountId: _id, account: _name, ...from } = parsed.from
     return { ...parsed, from }
   }
 
   /** A hand-over from another of the owner's machines, over the paired relay; one with a file, once the file is here. */
-  async function deliver(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
-    const message = handedOver(payload.message)
+  async function deliver(payload: Record<string, unknown>, asker: Asker): Promise<Record<string, unknown>> {
+    const message = handedOver(payload.message, asker)
     // Off here, it fails below whatever the tabs say: they are not read for it.
     if (directory.on() && !await directory.refresh()) throw new MessageError('DIRECTORY_UNAVAILABLE', 'Harness could not read who is in which tab. It is handed over again later.')
     fileHere(message)
@@ -1767,11 +1876,11 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     if (!parseFileHeader(header)) throw new MessageError('INVALID_FILE', 'That is not a file\'s name, size and SHA-256.')
   }
 
-  /** A file another of the owner's machines sends with its message, over the paired relay: its sender checked to be that
-   *  machine's harness, and the message for a harness here, before it is begun (`beginFile`). */
-  function receiveFile(payload: Record<string, unknown>): FileProgress {
+  /** A file another of the owner's machines sends with its message, over the paired relay: its sender checked to be a
+   *  harness of the machine the relay names, and the message for a harness here, before it is begun (`beginFile`). */
+  function receiveFile(payload: Record<string, unknown>, asker: Asker): FileProgress {
     checkFileHeader(payload)
-    const message = handedOver(payload.message)
+    const message = handedOver(payload.message, asker)
     if (!message.to.some((r) => r.machineId === self())) throw new MessageError('REFUSED', 'That message is for no harness here.')
     return beginFile(message)
   }
@@ -1836,13 +1945,15 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   }
 
   /** The next chunk of a file another machine began here (`beginFile`), from that file's sender: written in order and
-   *  checked at the last against its header (fileReceive.ts). Answered as `file_begin` is. Through a shared tab, from
-   *  the machine the relay stamped (`stamped`): only the one that began it, so no other machine of the tab writes in it. */
-  function receiveChunk(payload: Record<string, unknown>, stamped?: string): FileProgress {
+   *  checked at the last against its header (fileReceive.ts). Answered as `file_begin` is. Only from the machine that
+   *  began it, as the relay names the machine that sends it, so no other machine writes in it: over this account's relay
+   *  its pairing's record (`asker`, refused as a hand-over is), through a shared tab the tab's stamp (`stamped`). */
+  function receiveChunk(payload: Record<string, unknown>, sender: { asker: Asker } | { stamped: string }): FileProgress {
     const id = typeof payload.messageId === 'string' ? payload.messageId : ''
     const begun = arriving.get(id)
     if (!begun) throw new MessageError('FILE_NOT_BEGUN', 'That file was not begun here.')
-    if (stamped !== undefined && stamped !== begun.from.machineId) throw new MessageError('REFUSED', 'That message\'s file comes from another machine.')
+    if ('asker' in sender) fromAsker(begun.from.machineId, sender.asker)
+    else if (sender.stamped !== begun.from.machineId) throw new MessageError('REFUSED', 'That message\'s file comes from another machine.')
     const whole = received.whole(id, begun.from)
     const data = Buffer.from(typeof payload.data === 'string' ? payload.data : '', 'base64')
     let answer: FileProgress
@@ -1861,8 +1972,9 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
 
   /**
    * A message another machine handed over, for this machine's agents, once its sender is known to be who it says
-   * (`deliver`, `deliverFromTab`): each recipient here gets it once, while a tab carries it from the sender (`account`:
-   * listed under that account, for another account's sender) and Agent Messages are on here; otherwise it fails at once.
+   * (`deliver`, `deliverFromTab`): each recipient here gets it once, while `carried` says it reaches it from the sender
+   * (`account`: listed under that account, for another account's sender) and Agent Messages are on here; otherwise it
+   * fails at once.
    * Taken again after a lost reply, it is the same delivery, never a second. Its file (`fileHere`) stays for its agents,
    * and nothing more of it is awaited.
    */
@@ -1877,7 +1989,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       if (!known && !store.state.local.some((d) => d.messageId === message.id && d.agentId === r.agentId)) {
         // Off here, a hand-over fails at once, as one to an agent outside the sender's tabs does: only what already
         // waits here is held through a switch turned off and on again.
-        if (!directory.shared(message.from, r, account)) {
+        if (!carried(message.from, r, account)) {
           store.status({ messageId: message.id, machineId: self(), agentId: r.agentId, state: 'failed', reason: directory.on() ? 'it is not in a tab with the sender' : 'Agent Messages are off on its computer', at: now() })
         } else {
           store.status({ messageId: message.id, machineId: self(), agentId: r.agentId, state: 'queued', at: now() })
@@ -1909,7 +2021,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       case 'deliver': return deliverFromTab(ctx, roster, me.accountId, payload)
       // A file with its message: its frames are no messages, never counted toward the tab's limits (call 6).
       case 'file_begin': return answerFile(ctx.sharedTabId, () => receiveTabFile(ctx, roster, me.accountId, payload))
-      case 'file_chunk': return answerFile(ctx.sharedTabId, () => receiveChunk(payload, ctx.from.machineId))
+      case 'file_chunk': return answerFile(ctx.sharedTabId, () => receiveChunk(payload, { stamped: ctx.from.machineId }))
       // Only what that machine sent: what became of anyone else's messages is not its to know.
       case 'status': return statusOf(payload, ctx.from.machineId)
       // Only this machine's harnesses the tab lists under this account, and in another account's tab only those this
@@ -2015,9 +2127,11 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
 
   /** This machine's agents' names, for the machine that asks (`ownMachine`: one of the account's own, which is also told each
    *  harness's state and summary; another account's never is, it has `activity` for what it may know): with `listed`, only those it may name. A harness in a
-   *  shared tab's branch too, for that tab's note on the asking machine; no Git runs for any other. */
+   *  shared tab's branch too, for that tab's note on the asking machine; no Git runs for any other. One of the account's own
+   *  is also told this machine judges by the account's rules (`accountScope`), for it to tell an older one apart (the
+   *  spec's section 7); another account's never learns which rules a machine of this account keeps. */
   async function whoAre(payload: Record<string, unknown>, listed: (agentId: string) => boolean = () => true, ownMachine = true): Promise<Record<string, unknown>> {
-    const ids = Array.isArray(payload.agentIds) ? payload.agentIds.filter((id): id is string => typeof id === 'string').slice(0, 64) : []
+    const ids = Array.isArray(payload.agentIds) ? payload.agentIds.filter((id): id is string => typeof id === 'string').slice(0, WHO_IDS) : []
     const sessions = ids.filter(listed).flatMap((agentId) => { const session = localAgent(agentId); return session ? [session] : [] })
     const shared = new Set(sessions.filter((s) => s.cwd && inSharedTab({ machineId: self(), agentId: s.agentId })).map((s) => s.cwd!))
     const [, now] = await Promise.all([readBranches([...shared]), ownMachine ? activityNow(sessions.map((s) => s.agentId), true) : Promise.resolve<Record<string, ActivityNow>>({})])
@@ -2025,7 +2139,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       const branch = session.cwd && shared.has(session.cwd) ? branches.get(session.cwd)?.branch : undefined
       return { agentId: session.agentId, name: core.agents.displayName(session) || session.agentId.slice(0, 8), engine: session.engine,
         ...(session.cwd ? { project: basename(session.cwd) } : {}), ...(branch ? { branch } : {}), ...(ownMachine ? now[session.agentId] ?? { state: 'unknown' } : {}) }
-    }) }
+    }), ...(ownMachine ? { accountScope: true } : {}) }
   }
 
   /** What this machine's harnesses are doing now, as its core says: their state and, unless it is to be kept back, one
@@ -2461,7 +2575,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
           // `harness keys` from the tab's leader's pane (keySend.ts); its keys for a teammate here, from another of the
           // owner's machines (keyPress.ts).
           case 'keys': return keySend(payload)
-          case 'deliver': return deliver(payload)
+          case 'deliver': return deliver(payload, asker)
           case 'press': return press(payload)
           case 'status': return statusOf(payload)
           case 'who': return whoAre(payload)
@@ -2471,8 +2585,8 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
           case 'tell': return tell(payload, asker)
           // A file sent with a message: from `harness send --file` in a pane here before its `send` (command.ts), or from
           // another of the owner's machines before its `deliver`, over the paired relay.
-          case 'file_begin': return asker.local ? fileBegin(payload) : receiveFile(payload)
-          case 'file_chunk': return asker.local ? fileChunk(payload) : receiveChunk(payload)
+          case 'file_begin': return asker.local ? fileBegin(payload) : receiveFile(payload, asker)
+          case 'file_chunk': return asker.local ? fileChunk(payload) : receiveChunk(payload, { asker })
           // A program acting for the person, here or on another of the owner's machines (replyLocal.ts).
           case 'reply_local': return replyLocal(payload)
           // The daemon's wake for Hachi (services/hachi.ts): a line built here from names and states.
@@ -2497,6 +2611,8 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
         if (asker.local && (payload.action === 'file_begin' || payload.action === 'file_chunk' || (payload.action === 'send' && payload.transfer !== undefined))) {
           console.log(fileLog({ kind: 'refused', code: answer.error }))
         }
+        // Never the name asked for or the computer named: what a person or an agent wrote stays out of the log.
+        if (ACCOUNT_REFUSALS.has(answer.error) && payload.action !== 'keys' && payload.action !== 'press') console.log(`[agent-messages] refused · ${answer.error}`)
         return answer
       }),
     },
