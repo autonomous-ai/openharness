@@ -584,31 +584,28 @@ class _MessageRow extends StatelessWidget {
                   Row(
                     children: [
                       Expanded(
-                        child: Row(
-                          children: [
-                            Flexible(
-                              child: Text(
-                                route,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: DesktopChrome.control(medium: true),
-                              ),
-                            ),
-                            if (otherTabs case final otherTabs?)
-                              // Several tabs can outgrow the line: cut, and
-                              // whole on hover.
-                              Flexible(
-                                child: Tooltip(
-                                  message: otherTabs,
-                                  child: Text(
-                                    ' · $otherTabs',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
+                        // One paragraph, so the route and the tab mark share
+                        // the line as they need it: cut only when both do not
+                        // fit, and whole on hover.
+                        child: Tooltip(
+                          message: otherTabs == null
+                              ? route
+                              : '$route · $otherTabs',
+                          child: Text.rich(
+                            TextSpan(
+                              text: route,
+                              style: DesktopChrome.control(medium: true),
+                              children: [
+                                if (otherTabs case final otherTabs?)
+                                  TextSpan(
+                                    text: ' · $otherTabs',
                                     style: DesktopChrome.metadata(),
                                   ),
-                                ),
-                              ),
-                          ],
+                              ],
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
                         ),
                       ),
                       const SizedBox(width: 12),

@@ -376,26 +376,24 @@ void main() {
       tabName: 'web',
     );
     expect(find.text('web · Agent Messages'), findsOneWidget);
-    final route = find.text('lead → builder');
-    final mark = find.text(' · from app');
+    // The mark follows the route in its line, in the metadata style.
+    final route = find.text('lead → builder · from app');
     expect(route, findsOneWidget);
-    expect(mark, findsOneWidget, reason: 'only the row between tabs');
-    expect(find.textContaining('from '), findsOneWidget);
+    expect(find.text('lead → api'), findsOneWidget);
     expect(
-      tester.getCenter(mark).dy,
-      moreOrLessEquals(tester.getCenter(route).dy, epsilon: 1),
-      reason: 'on the route\'s line',
+      find.textContaining('from '),
+      findsOneWidget,
+      reason: 'only the row between tabs',
     );
-    expect(
-      tester.getTopLeft(mark).dx,
-      greaterThanOrEqualTo(tester.getTopRight(route).dx - 1),
-      reason: 'after the route',
-    );
-    final text = tester.widget<Text>(mark);
+    final text = tester.widget<Text>(route);
     expect(text.maxLines, 1);
     expect(text.overflow, TextOverflow.ellipsis);
+    final line = text.textSpan! as TextSpan;
+    final mark = line.children!.single as TextSpan;
+    expect(mark.text, ' · from app');
+    expect(mark.style, isNot(line.style));
     expect(
-      find.byTooltip('from app'),
+      find.byTooltip('lead → builder · from app'),
       findsOneWidget,
       reason: 'whole on hover',
     );
