@@ -80,6 +80,8 @@ const INVALID_REQUEST = { error: 'INVALID_REQUEST' }
 const UNANSWERED = { error: 'SERVICE_UNAVAILABLE', service: 'agentBrowser', retryable: true }
 /** What the agent's command is answered while its person's Stop holds its browser off (#5080, decision 8). */
 const HELD = { error: 'HELD' }
+/** What the agent's other commands are answered once its own `harness browser stop` stopped them (#5080, decision 15). */
+const STOPPED_BY_AGENT = { error: 'STOPPED_BY_AGENT' }
 /**
  * The failures the agent fixes itself from the commands its reply names (#5080, decision 10): its next command tries
  * again, with Podman measured anew. Every other waits for its person's Retry or Start, so an image build never loops.
@@ -307,6 +309,9 @@ export function startAgentBrowser(core: CoreApi, ports: Pick<CorePorts, 'agentBr
    *  choice since was Start. The move brings the previous agent's hold, which is older than that Start: lifted once the
    *  move is done (`move`). The agent's own start is asked again until then (`turnOn`). */
   const moving = new Map<string, { started: boolean }>()
+  /** The agents whose own stop came after their last start, the person's or their own: a start of theirs it overtook is
+   *  answered so. Read only then, and taken back at the next start, the person's Stop or the agent's purge. */
+  const stoppedByAgent = new Set<string>()
   /** Whether the state file lists the agent; null when the file cannot be read. */
   const listed = (agentId: string): boolean | null => {
     try { return Object.hasOwn(state.read().browsers, agentId) } catch { return null }
@@ -449,6 +454,7 @@ export function startAgentBrowser(core: CoreApi, ports: Pick<CorePorts, 'agentBr
       if (attached.delete(event.agentId) || browsers.state(event.agentId)) void browsers.stop(event.agentId)
     } else if (event.kind === 'purged') {
       pendingStarts.delete(event.agentId)
+      stoppedByAgent.delete(event.agentId)
       live.delete(event.agentId)
       notices.ended(event.agentId)
       // One started and not yet in the file is deleted too, and so is one a file that cannot be read may hold: its delete
@@ -585,12 +591,17 @@ export function startAgentBrowser(core: CoreApi, ports: Pick<CorePorts, 'agentBr
     return { ok: true }
   }
 
+  /** What the agent's start that left its browser off is told: its person's Stop holds it, or its own stop came since
+   *  (decision 15); else, asked again, it is answered. */
+  const leftOff = (agentId: string): Reply => (isHeld(agentId) ? HELD : stoppedByAgent.has(agentId) ? STOPPED_BY_AGENT : UNANSWERED)
+
   /**
    * The person's Start, or the agent's own by a command (#5080): turned on here, where whose Browser is on is kept, and
    * started once its agent runs: at once for one that does. Only a live agent that is not a guest's: the machine's
    * Podman, memory and network are its owner's. The agent's is `HELD` while its person's Stop holds it.
    */
   const turnOn = async (agentId: string, by: 'person' | 'agent'): Promise<Reply> => {
+    stoppedByAgent.delete(agentId)
     // Not caught up with the core (it has not answered since this process connected) is not knowing whether the agent
     // runs: never read as an agent that does not.
     let answered!: () => void
@@ -599,8 +610,8 @@ export function startAgentBrowser(core: CoreApi, ports: Pick<CorePorts, 'agentBr
     try {
       const caughtUp = await followed()
       // Superseded by a later request or an end: this start has no effect, even if catch-up failed. The agent is told
-      // whether its person's Stop came meanwhile; if not, asked again, it starts.
-      if (pendingStarts.get(agentId) !== intent) return by === 'person' ? { ok: true } : isHeld(agentId) ? HELD : UNANSWERED
+      // whether a stop came meanwhile; if none did, asked again, it starts.
+      if (pendingStarts.get(agentId) !== intent) return by === 'person' ? { ok: true } : leftOff(agentId)
       if (!caughtUp) return UNANSWERED
       const session = live.get(agentId)
       if (!session) return { error: 'NOT_RUNNING' }
@@ -626,6 +637,7 @@ export function startAgentBrowser(core: CoreApi, ports: Pick<CorePorts, 'agentBr
   /** The person's Start: a failed browser is tried again, as Retry does. */
   const startByPerson = async (agentId: string, asker: Asker): Promise<Reply> => {
     if (!mayOpenBrowser(asker)) return { error: 'NOT_OWNER' }
+    stoppedByAgent.delete(agentId)
     const shown = browsers.state(agentId)
     if (shown) return shown.state === 'failed' ? retry(agentId, asker) : { ok: true }
     return turnOn(agentId, 'person')
@@ -635,11 +647,11 @@ export function startAgentBrowser(core: CoreApi, ports: Pick<CorePorts, 'agentBr
    * What the agent's command answers once its browser's start is on its way (#5080): what Podman's measure found, which
    * names the fix in this one call, waited for [measureWaitMs] at most. Never the machine's start, the image or the
    * container, which take minutes: the browser shows what it does then, and the next command reads it. A start that
-   * left the browser off was stopped, or never went on: its person's Stop holds it, or, asked again, it is answered.
+   * left the browser off was stopped, or never went on (`leftOff`).
    */
   const measuredAnswer = async (agentId: string, closed?: AbortSignal): Promise<Reply> => {
     if (!(await settlesWithin(browsers.measured(agentId), measureWaitMs, closed))) return CHECKING_PODMAN
-    if (!attached.has(agentId)) return isHeld(agentId) ? HELD : UNANSWERED
+    if (!attached.has(agentId)) return leftOff(agentId)
     return notReady(browsers.state(agentId))
   }
 
@@ -680,6 +692,7 @@ export function startAgentBrowser(core: CoreApi, ports: Pick<CorePorts, 'agentBr
   const stopByAgent = (agentId: string): Reply => {
     log(`agent browser ${agentId}: stop by agent`)
     pendingStarts.delete(agentId)
+    stoppedByAgent.add(agentId)
     toolServers.end(agentId, 'STOPPED_BY_AGENT')
     notices.stoppedByAgent(agentId)
     if (attached.delete(agentId) || browsers.state(agentId) || browsers.pending(agentId)) void browsers.stop(agentId)
@@ -739,6 +752,7 @@ export function startAgentBrowser(core: CoreApi, ports: Pick<CorePorts, 'agentBr
       const agentId = idOf(payload)
       log(`agent browser${loggedId(agentId)}: stop by person`)
       pendingStarts.delete(agentId)
+      stoppedByAgent.delete(agentId)
       // Every command running or waiting is answered the stop line: the agent has read it, and is typed nothing.
       if (attached.has(agentId)) notices.stopped(agentId, toolServers.end(agentId, 'STOPPED') > 0)
       // Off and held even when it was never on: a Stop of a browser that is off, or of an agent gone since, is done
