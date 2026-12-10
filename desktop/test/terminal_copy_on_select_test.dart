@@ -92,6 +92,11 @@ void main() {
     await tester.pump();
   }
 
+  Future<void> selectAll(WidgetTester tester) =>
+      defaultTargetPlatform == TargetPlatform.macOS
+      ? key(tester, LogicalKeyboardKey.keyA, cmd: true)
+      : key(tester, LogicalKeyboardKey.keyA, ctrl: true, shift: true);
+
   testWidgets(
     'a mouse drag copies what it selects, with Copied by the pointer for 1 s',
     (tester) async {
@@ -187,14 +192,31 @@ void main() {
   }, variant: desktops);
 
   testWidgets(
+    'a lone click copies nothing, whatever selects while it is down',
+    (tester) async {
+      await open(tester, 'hello world');
+      final press = await tester.startGesture(
+        cell(tester, 1, 0),
+        kind: PointerDeviceKind.mouse,
+      );
+      // Held past the moment xterm takes it as a tap.
+      await tester.pump(kPressTimeout);
+      await selectAll(tester);
+      await press.up();
+      await tester.pump();
+      expect(controller(tester).selection, isNotNull);
+      expect(clipboard, 'before');
+      expect(find.text('Copied'), findsNothing);
+      await tester.pump(kDoubleTapTimeout);
+    },
+    variant: desktops,
+  );
+
+  testWidgets(
     'select all, a selection from code, output and Find copy nothing',
     (tester) async {
       final session = await open(tester, 'hello world\r\n');
-      if (defaultTargetPlatform == TargetPlatform.macOS) {
-        await key(tester, LogicalKeyboardKey.keyA, cmd: true);
-      } else {
-        await key(tester, LogicalKeyboardKey.keyA, ctrl: true, shift: true);
-      }
+      await selectAll(tester);
       expect(controller(tester).selection, isNotNull);
       final buffer = session.terminal.buffer;
       controller(tester)
