@@ -37,7 +37,7 @@
 import { createHash } from 'node:crypto'
 import { hostname } from 'node:os'
 import { basename, join } from 'node:path'
-import { SHARED_ACTIVITY_WINDOW_FRAME, SHARED_TABS_WINDOW_FRAME, type CoreApi, type ServiceRequests, type TabFrame, type TurnDelivery } from '../core/api.js'
+import { type Asker, SHARED_ACTIVITY_WINDOW_FRAME, SHARED_TABS_WINDOW_FRAME, type CoreApi, type ServiceRequests, type TabFrame, type TurnDelivery } from '../core/api.js'
 import { env } from '../config/env.js'
 import { agentProject } from '../lib/agentProject.js'
 import { agentSettingsPath, askThePersonFirst, readAgentSettings } from '../lib/agentSettings.js'
@@ -46,7 +46,7 @@ import { primaryRuntime, sessionForPaneId, terminalRouteKey } from '../lib/termi
 import { type DirectoryTab, MessageDirectory, type Member } from './directory.js'
 import { PaneInbox } from './inbox.js'
 import { Mailbox, type MailboxAgent } from './mailbox.js'
-import { CHUNK_BYTES, chunkCount, type DeliveryStatus, type FileHeader, fileLine, LIMITS, LONG_TEXT, longAdvice, type Message, MessageError, messageId, note, parseFileHeader, parseMessage, type Recipient, rendered, type TabNote, type Teammate } from './model.js'
+import { CHUNK_BYTES, chunkCount, type DeliveryStatus, type FileHeader, fileLine, LIMITS, LONG_TEXT, longAdvice, type Message, MessageError, messageId, NOT_FROM_ASKER, note, parseFileHeader, parseMessage, type Recipient, rendered, type TabNote, type Teammate } from './model.js'
 import { FileSpool } from './fileSpool.js'
 import { type FileFrom, type FileMessage, type FileProgress, ReceivedFiles, receivedRoot } from './fileReceive.js'
 import { ByteBudget, FILE_FRAME_WINDOW_MS, FILE_FRAMES, FILE_IN_FLIGHT, FILE_REASONS, fileLog, FilePacer, unsupportedReason } from './files.js'
@@ -226,6 +226,14 @@ const MiB = 1024 * 1024
 const fileCost = (size: number): number => Math.max(size, CHUNK_BYTES)
 /** The answer to a request this daemon does not know: a daemon from before files gives it to a file's, too. */
 const unknownAction = (): never => { throw new MessageError('UNKNOWN_ACTION', 'Unknown Agent Messages request.') }
+/**
+ * Refuses a request from another computer whose named computer is not the one the relay names: the sending computer is
+ * the relay's record (`Asker.machine`, set by the core from the pairing record), never the request's word for itself.
+ * A pairing record that carries no machine names none, so it is refused the same way.
+ */
+function fromAsker(claimed: string, asker: Asker): void {
+  if (!asker.machine || asker.machine.machineId !== claimed) throw new MessageError('NOT_YOURS', NOT_FROM_ASKER)
+}
 /** The names a request from a pane gives its recipients: a list, or one string split at its commas. */
 const recipientNames = (payload: Record<string, unknown>): string[] =>
   (Array.isArray(payload.to) ? payload.to : typeof payload.to === 'string' ? payload.to.split(',') : []).map((n) => String(n).trim()).filter(Boolean)
@@ -745,11 +753,13 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
 
   /**
    * Another of the owner's machines started a harness here for one of its agents (`harness new --machine <this machine>`): kept
-   * in this machine's record too, so the new harness's depth and this machine's limits count it.
+   * in this machine's record too, so the new harness's depth and this machine's limits count it. Only that machine records
+   * its own starts: the starter's computer is the relay's record.
    */
-  function started(payload: Record<string, unknown>): Record<string, unknown> {
+  function started(payload: Record<string, unknown>, asker: Asker): Record<string, unknown> {
     const row = parseStarted(JSON.stringify(payload.row ?? null))
     if (!row || row.child.machineId !== self() || row.by.machineId === self()) throw new MessageError('INVALID_RECORD', 'That is not a harness another machine started here.')
+    fromAsker(row.by.machineId, asker)
     if (!core.agents.live().some((s) => s.agentId === row.child.agentId)) throw new MessageError('UNKNOWN_HARNESS', 'No such harness on this machine.')
     lineage.append(row)
     return { recorded: true }
@@ -2448,7 +2458,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
           case 'press': return press(payload)
           case 'status': return statusOf(payload)
           case 'who': return whoAre(payload)
-          case 'started': return started(payload)
+          case 'started': return started(payload, asker)
           case 'handed': return handed(payload)
           // From a pane here, or another of the owner's machines over the relay: `tell` tells them apart.
           case 'tell': return tell(payload, asker.local)

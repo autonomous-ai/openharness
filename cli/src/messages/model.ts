@@ -80,6 +80,10 @@ export class MessageError extends Error {
   constructor(readonly code: string, message: string) { super(message) }
 }
 
+/** The spec's not-yours line (docs/plans/2026-12-10-account-agent-messages-design.md, section 10): one copy for every
+ *  path that refuses a request whose named computer is not the one the relay names. */
+export const NOT_FROM_ASKER = 'That request did not come from the computer it names.'
+
 const MiB = 1024 * 1024
 const DAY = 24 * 60 * 60_000
 
