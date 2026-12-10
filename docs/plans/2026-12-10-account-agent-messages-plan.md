@@ -450,7 +450,7 @@ Approved by the PM (option (a), 2026-12-10). Only these three files change in th
   ```
 
 - [ ] **Step 1: Failing tests:**
-  - `names the target over the whole account` → a mate in another tab on m2 → `press` asked of m2 with `to.name` its `Name-xxxx`.
+  - `names the target over the whole account` → a mate in another tab on m2 → `press_account` asked of m2 with `to.name` its `Name-xxxx`.
   - `refuses a name no harness has` → `No harness named "nobody" in your account. harness send lists them.`, nothing asked.
   - `refuses a name two harnesses could be, naming at most six` → `AMBIGUOUS_RECIPIENT` with `ambiguousText`.
   - `refuses another account's harness and one on a computer shared with this one` → `OTHER_ACCOUNT` both.
