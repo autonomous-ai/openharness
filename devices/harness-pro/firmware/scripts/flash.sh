@@ -18,7 +18,6 @@ while [ $# -gt 0 ]; do
 done
 
 PORT=${FLASH_PORT:-/dev/cu.usbmodem21101}   # another unit: FLASH_PORT=/dev/cu.usbmodemXXXX scripts/flash.sh
-ESPTOOL="$HOME/.harness/flasher/esptool-v5.3.1-macos-amd64/esptool-macos-amd64/esptool"
 FLAG="$HOME/.harness/flasher/flashing"
 WANT_CHIP="ESP32-P4 (revision v3.2)"
 WANT_MACS="e8:f6:0a:ef:2f:ce"   # the V3 units; a new one is added here after its chip-id is read (an IP5306 unit never: this image breaks its mic and button)
@@ -32,6 +31,14 @@ for f in "$BUILD_DIR/bootloader/bootloader.bin" "$BUILD_DIR/partition_table/part
         exit 1
     fi
 done
+
+# The esptool Harness's flasher picks for this machine and pins (#5111): an Apple Silicon Mac gets the arm64 build, so
+# it runs without Rosetta. Resolved with the other things this script needs, before it looks at the boards and stops the
+# daemon, so a failed install leaves the daemon running and the port untouched.
+ESPTOOL=$(bash ../../../website/src/app/flash-circle.sh/flash-circle.sh --esptool-path) || {
+    echo "error: no esptool for this Mac ($(uname -s)-$(uname -m))" >&2   # the flasher's reason is the line above
+    exit 1
+}
 
 # Checked before anything stops or writes. The script names each board on stdout (exit 1) or says why it cannot read
 # the USB device list on stderr (exit 2). An uncaught error exits 1 too, naming no board: a failed check, not a refusal.

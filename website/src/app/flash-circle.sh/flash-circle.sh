@@ -20,6 +20,8 @@
 #   --erase-nvs       ALSO wipe pairing + saved WiFi. Off by default: a normal flash keeps them
 #   --no-verify       don't reopen the port afterwards to confirm the running version
 #   --version-info    print this tool's version and exit
+#   --esptool-path    print the path of this machine's pinned esptool (installed first if missing) and
+#                     exit; touches no board. The Harness Pro's flash and upload scripts take theirs here
 #
 # SCOPE — this UPDATES a board that already works. The published artifact is the app image only; it
 # carries no bootloader or partition table, so a virgin board still needs a one-time `idf.py flash`
@@ -32,7 +34,7 @@
 if [ -z "${BASH_VERSION:-}" ]; then exec bash "$0" "$@"; fi
 set -euo pipefail
 
-FLASHER_VERSION="1.2.0"
+FLASHER_VERSION="1.3.0"
 
 # --- Where things live (all overridable; names match scripts/upload-firmware.sh) ---
 GCS_BUCKET="${GCS_BUCKET:-s3-autonomous-upgrade-3}"
@@ -56,7 +58,7 @@ NVS_OFFSET="0x9000"            # pairing token + saved WiFi live here — never 
 NVS_SIZE="0x6000"
 FLASH_MODE="dio"; FLASH_FREQ="80m"; FLASH_SIZE="16MB"
 
-DETECT_ONLY=0; NO_FLASH=0; ASSUME_YES=0; ERASE_NVS=0; NO_VERIFY=0
+DETECT_ONLY=0; NO_FLASH=0; ASSUME_YES=0; ERASE_NVS=0; NO_VERIFY=0; ESPTOOL_PATH=0
 WANT_VERSION=""; PORT=""
 
 say()  { printf '%s\n' "$*"; }
@@ -73,6 +75,7 @@ while [ $# -gt 0 ]; do
     --erase-nvs)    ERASE_NVS=1 ;;
     --no-verify)    NO_VERIFY=1 ;;
     --version-info) say "flash-circle $FLASHER_VERSION"; exit 0 ;;
+    --esptool-path) ESPTOOL_PATH=1 ;;
     --version=*)    WANT_VERSION="${1#*=}" ;;
     --port=*)       PORT="${1#*=}" ;;
     --version)      shift; [ $# -gt 0 ] || die "--version needs X.Y.Z"; WANT_VERSION="$1" ;;
@@ -84,6 +87,8 @@ while [ $# -gt 0 ]; do
 done
 [ -z "$WANT_VERSION" ] || [[ "$WANT_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "--version must look like X.Y.Z"
 
+# Every curl here starts with -q (curl honours it only first): the user's ~/.curlrc is not read, as one
+# that says `include` or `output` would corrupt the download or the manifest (#5109).
 command -v curl >/dev/null 2>&1 || die "curl is required"
 command -v tar  >/dev/null 2>&1 || die "tar is required"
 mkdir -p "$CACHE_DIR"
@@ -161,7 +166,7 @@ esptool_pinned_sha() {
 esptool_install_from() {  # <url> <want-sha> <asset> <dir>
   local url="$1" want="$2" asset="$3" dir="$4" tgz got found
   tgz="$CACHE_DIR/$asset"
-  curl -fsL --retry 2 -o "$tgz" "$url" || { rm -f "$tgz"; return 1; }
+  curl -q -fsL --retry 2 -o "$tgz" "$url" || { rm -f "$tgz"; return 1; }
   if [ -n "$want" ]; then
     got="$(sha256_of "$tgz")"
     if [ "$got" != "$want" ]; then
@@ -171,7 +176,9 @@ esptool_install_from() {  # <url> <want-sha> <asset> <dir>
     fi
   fi
   mkdir -p "$dir"
-  tar -xzf "$tgz" -C "$dir" || { rm -f "$tgz"; return 1; }
+  # A failed unpack takes the folder with it: a truncated esptool keeps its exec bit, and the cache
+  # lookup would run it next time.
+  tar -xzf "$tgz" -C "$dir" || { rm -f "$tgz"; rm -rf "$dir"; return 1; }
   rm -f "$tgz"
   # A browser download tags files with com.apple.quarantine and Gatekeeper then refuses to run the
   # binary with a message operations cannot act on. curl does not set it; strip it anyway.
@@ -184,37 +191,47 @@ esptool_install_from() {  # <url> <want-sha> <asset> <dir>
 }
 
 ESPTOOL=""
-ensure_esptool() {
-  local asset dir url tgz want got found
-  asset="$(esptool_asset)"
+# The pinned esptool for <asset>: from the cache, else the mirror, else the vendor release, each
+# download checked against its sha256. Sets ESPTOOL and returns 0, or returns 1 when none can be had.
+pinned_esptool() {  # <asset>
+  local asset="$1" dir found
   dir="$CACHE_DIR/${asset%.tar.gz}"
   found="$(find "$dir" -maxdepth 2 -name esptool -type f -perm -u+x 2>/dev/null | head -1 || true)"
-  if [ -n "$found" ]; then ESPTOOL="$found"; return; fi
+  if [ -n "$found" ]; then ESPTOOL="$found"; return 0; fi
 
   local pinned mirror_url mirror_sha
   pinned="$(esptool_pinned_sha "$asset")"
   say ">> installing esptool $ESPTOOL_VERSION ($asset)"
 
-  # 1. Our mirror first: it is reachable from networks that block GitHub, and it serves its own
-  #    .sha256 so it stays verifiable even for a version this script has no pin for.
+  # 1. Our mirror first: it is reachable from networks that block GitHub. Its download is checked
+  #    against the pin, never against the mirror's word: FLASHER_BASE follows GCS_BUCKET, which any
+  #    shell can export. Only a version with no pin (circle flash only: --esptool-path refuses one)
+  #    falls back to the mirror's own .sha256.
   mirror_url="${FLASHER_BASE%/}/esptool/${ESPTOOL_VERSION}/${asset}"
-  mirror_sha="$(curl -fsL --retry 1 "${mirror_url}.sha256" 2>/dev/null | awk '{print $1}' || true)"
-  [ -z "$mirror_sha" ] && mirror_sha="$pinned"
+  mirror_sha="$pinned"
+  [ -n "$mirror_sha" ] || mirror_sha="$(curl -q -fsL --retry 1 "${mirror_url}.sha256" 2>/dev/null | awk '{print $1}' || true)"
   if [ -n "$mirror_sha" ] && esptool_install_from "$mirror_url" "$mirror_sha" "$asset" "$dir"; then
-    say "   installed from the mirror ✓"; return
+    say "   installed from the mirror ✓"; return 0
   fi
 
   # 2. Vendor release, checked against the pin above. This is what makes the tool self-sufficient
   #    before the mirror exists — no pip, no Python, no toolchain.
   if [ -n "$pinned" ]; then
     if esptool_install_from "${ESPTOOL_RELEASE_BASE}/v${ESPTOOL_VERSION}/${asset}" "$pinned" "$asset" "$dir"; then
-      say "   installed from the esptool release ✓ (sha256 pinned)"; return
+      say "   installed from the esptool release ✓ (sha256 pinned)"; return 0
     fi
   else
     warn "   (no pinned sha256 for esptool $ESPTOOL_VERSION — refusing to install an unverified binary)"
   fi
+  return 1
+}
 
-  warn "   (mirror unavailable at $url — falling back to a local esptool)"
+ensure_esptool() {
+  local asset
+  asset="$(esptool_asset)"   # here, not inside the && below, so an unsupported OS or CPU still stops the run
+  pinned_esptool "$asset" && return
+
+  warn "   (mirror unavailable at $FLASHER_BASE — falling back to a local esptool)"
   if command -v esptool.py >/dev/null 2>&1; then ESPTOOL="esptool.py"; return; fi
   if command -v esptool >/dev/null 2>&1; then ESPTOOL="esptool"; return; fi
   if command -v python3 >/dev/null 2>&1 && python3 -m esptool version >/dev/null 2>&1; then
@@ -237,6 +254,22 @@ ensure_esptool() {
   mirror and the vendor release were unreachable. Check the network, or install esptool
   manually (pip install esptool) and re-run."
 }
+
+# --esptool-path: the Harness Pro's scripts take their esptool from here, so the build for the machine
+# and its sha256 are picked in one place. Only a pinned version counts, installed against its pin; never
+# a local esptool, and never a version this script has no pin for. Progress goes to stderr: stdout
+# carries the absolute path alone.
+if [ "$ESPTOOL_PATH" -eq 1 ]; then
+  exec 3>&1 1>&2
+  asset="$(esptool_asset)"
+  [ -n "$(esptool_pinned_sha "$asset")" ] || die "esptool $ESPTOOL_VERSION has no pinned sha256 in this flasher
+  (${asset%.tar.gz}): the Harness Pro takes only a pinned esptool. Unset ESPTOOL_VERSION and re-run."
+  pinned_esptool "$asset" || die "no esptool for this machine (${asset%.tar.gz}): none from the mirror
+  ($FLASHER_BASE) or the esptool release matched its pinned sha256 (a mismatch is named above;
+  otherwise neither download came through). It installs into $CACHE_DIR on a run that gets one."
+  printf '%s/%s\n' "$(cd -P "$(dirname "$ESPTOOL")" >/dev/null && pwd)" "$(basename "$ESPTOOL")" >&3
+  exit 0
+fi
 
 esp() { $ESPTOOL "$@"; }   # keeps the invocation in ONE place if esptool renames its flags again
 
@@ -353,7 +386,7 @@ pick_port() {
 FW_VER=""; FW_URL=""; FW_SHA=""; FW_SIZE=""; FW_FILE=""
 resolve_release() {
   local meta; meta="$(mktemp)"
-  curl -fsSL --retry 2 "${GCS_PUBLIC_BASE_URL%/}/${METADATA_PATH#/}" -o "$meta" \
+  curl -q -fsSL --retry 2 "${GCS_PUBLIC_BASE_URL%/}/${METADATA_PATH#/}" -o "$meta" \
     || die "cannot read the release manifest (network? bucket?)"
   if [ -n "$WANT_VERSION" ]; then
     FW_VER="$WANT_VERSION"
@@ -381,7 +414,7 @@ fetch_firmware() {
     say ">> cached: $FW_FILE"
   else
     say ">> downloading…"
-    curl -fL --retry 2 --progress-bar -o "$FW_FILE.part" "$FW_URL" || { rm -f "$FW_FILE.part"; die "download failed"; }
+    curl -q -fL --retry 2 --progress-bar -o "$FW_FILE.part" "$FW_URL" || { rm -f "$FW_FILE.part"; die "download failed"; }
     mv -f "$FW_FILE.part" "$FW_FILE"
   fi
   if [ -n "$FW_SHA" ]; then

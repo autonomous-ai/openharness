@@ -33,14 +33,20 @@ PY
 app() { python3 -I "$T/mkapp.py" "$@"; }
 
 # The fake esptool, whatever the file: an ESP32-P4 image for revision v3.0, or the chip line's FAKE_CHIP and the
-# revision line's FAKE_REV when a case sets them.
-cat > "$T/esptool" <<'SH'
+# revision line's FAKE_REV when a case sets them. It is where Harness's flasher keeps the Apple Silicon build, in a temp
+# cache, and a fake uname makes this an Apple Silicon Mac: only the build the flasher picks for it is there (#5111).
+# The flasher's mirror and release are an unreachable local port, so a cache miss fails at once.
+ESPTOOL_DIR="$T/cache/esptool-v5.3.1-macos-arm64/esptool-macos-arm64"
+mkdir -p "$ESPTOOL_DIR" "$T/empty"
+cat > "$ESPTOOL_DIR/esptool" <<'SH'
 #!/bin/sh
 echo "Chip ID: ${FAKE_CHIP:-18 (ESP32-P4)}"
 echo "Minimal chip revision: ${FAKE_REV:-v3.0, (legacy min_rev = 3)}"
 SH
-chmod +x "$T/esptool"
-export UPLOAD_FW_ESPTOOL="$T/esptool"
+printf '#!/bin/sh\ncase "$*" in -s) echo Darwin ;; -m) echo arm64 ;; *) exec /usr/bin/uname "$@" ;; esac\n' > "$T/bin/uname"
+chmod +x "$ESPTOOL_DIR/esptool" "$T/bin/uname"
+unset ESPTOOL_VERSION   # a maintainer's shell may export it
+export HARNESS_FLASHER_CACHE="$T/cache" FLASHER_BASE=http://127.0.0.1:9 ESPTOOL_RELEASE_BASE=http://127.0.0.1:9
 
 # Fake python3s for the build's font bake (#5114): each answers the script's probe (-c) as a real python3 does, with
 # one tab-separated line: its sys.executable, its X.Y version and its Pillow version ("none" without Pillow). The
@@ -109,10 +115,16 @@ for board in pro max; do
         "minimum chip revision is not v3.0" --board "$board" --check-only "$T/$board.bin"
 done
 
-# 5c. Only the test-only UPLOAD_FW_ESPTOOL replaces the flasher's esptool: an ESPTOOL a shell happens to export never
-# reaches a release's chip check.
+# 5c. Only the flasher's esptool reads the image: an ESPTOOL a shell happens to export never reaches a release's chip
+# check.
 ESPTOOL="$T/bin/stub" expect "ESPTOOL from the environment is not used" 0 "ok: $T/pro.bin is harness_pro 0.1.0" \
     --check-only "$T/pro.bin"
+
+# 5d. No esptool for this Mac (an empty cache; the real curl, to an unreachable port): exit 1 with the reason, and no
+# second way (python3 -m esptool).
+mkdir "$T/real-curl"; ln -s "$REAL_CURL" "$T/real-curl/curl"
+HARNESS_FLASHER_CACHE="$T/empty" PATH="$T/real-curl:$PATH" expect "no esptool: refused with the reason" 1 \
+    "error: no esptool for this Mac (Darwin-arm64)" --check-only "$T/pro.bin"
 
 # 6. The merge sets only the board's key (--merge-test merges and verifies).
 echo '{"commander":{"version":"1.0.0"},"flasher":{"version":"2.0.0"},"harness-pro":{"version":"0.1.25"}}' > "$T/ok.json"
@@ -326,12 +338,14 @@ python3 -I -c 'import json,sys;d=json.load(open(sys.argv[1]));d["racer"]={"versi
     "$T/manifest.json" "$T/manifest-racer.json"
 
 n=0
-# fresh: a new tree with the script's copy and both boards' folders (the Max's hello flipped), an empty bucket and
-# empty logs.
+# fresh: a new tree with the script's and the flasher's copies and both boards' folders (the Max's hello flipped), an
+# empty bucket and empty logs.
 fresh() {
     n=$((n + 1)); W="$T/w$n"
-    mkdir -p "$W/devices/harness-pro/firmware/scripts" "$W/devices/harness-max/firmware/main" "$W/bucket" "$W/scratch"
+    mkdir -p "$W/devices/harness-pro/firmware/scripts" "$W/devices/harness-max/firmware/main" "$W/bucket" "$W/scratch" \
+        "$W/website/src/app/flash-circle.sh"
     cp "$S" "$W/devices/harness-pro/firmware/scripts/upload-firmware.sh"
+    cp ../../../website/src/app/flash-circle.sh/flash-circle.sh "$W/website/src/app/flash-circle.sh/"
     echo 'target_compile_definitions(${COMPONENT_LIB} PRIVATE CABLE_HELLO_OTA=1)' > "$W/devices/harness-max/firmware/main/CMakeLists.txt"
     echo '{"counter": 100, "gens": {}, "headers": {}}' > "$W/state.json"
     : > "$W/gcloud.log"; : > "$W/idf.log"
