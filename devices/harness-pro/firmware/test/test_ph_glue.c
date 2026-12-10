@@ -4574,6 +4574,36 @@ static void needs_back_button_on_talk_frames(void) {
     pod_model_random(NULL);
 }
 
+// No toast in the Inbox mode (D22a: its tap would open Notices, which the mode has not), over Talk's room either (#5127): an alert
+// there chimes alone, and a toast Pets raised just before the switch is not drawn there. The ‹ stays the last hit.
+static void needs_no_toast_over_talk_room(void) {
+    for (int carried = 0; carried < 2; carried++) {
+        if (carried) {   // Pets' toast over a1's room, then the switch to the Inbox mode
+            fresh();
+            to_agent(0, 0);
+            CHECK(pod_ui_notify(&U, "a3", POD_TIER_ALERT, true, 1000) && U.ban_on);
+            const pod_talked_t r[1] = {{"a2", "Beta", "codex", "", POD_TALKED_IDLE}};
+            pod_model_talked(&U.model, r, 1);
+            pod_ui_screen(&U, POD_MODE_NEEDS, 1100);
+        } else {
+            needs_mode_fresh();
+        }
+        act(POD_A_NEEDS_TALK, 0);
+        render(1200);
+        const pod_hit_t a2 = *hit_id(POD_A_TALK_TO, "a2");
+        CHECK(tap_hit(&a2, 2000).fx == POD_FX_VOICE_BEGIN);
+        render(2100);
+        CHECK(tap_(MID_X, 400, 2200).fx == POD_FX_VOICE_END);
+        pod_model_turn(&U.model, "a2", "started", NULL, 0, 3000);
+        render(3500);
+        CHECK(top()->view == POD_V_AGENT);
+        if (!carried) CHECK(pod_ui_notify(&U, "a3", POD_TIER_ALERT, true, 3600) && !U.ban_on);   // the chime alone
+        render(3700);
+        CHECK(!U.frame.banner && !find(POD_A_BANNER) && U.frame.hits[U.frame.hit_count - 1].action == POD_A_BACK);
+    }
+    pod_model_random(NULL);
+}
+
 // While Talk's frame sends, a tap on the band the list drew (its scene not drawn yet) is still the way back to the Inbox's page: the
 // voice it leaves is aborted, not left open with no screen.
 static void needs_band_tap_aborts_the_voice_it_leaves(void) {
@@ -4818,6 +4848,7 @@ int main(void) {
     needs_check_takes_no_touch();
     needs_listening_first_tap_sends();
     needs_back_button_on_talk_frames();
+    needs_no_toast_over_talk_room();
     needs_band_tap_aborts_the_voice_it_leaves();
     needs_offline_at_send_aborts();
     printf("test_ph_glue: %d checks ok\n", checks);
