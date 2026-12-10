@@ -58,7 +58,7 @@ import { type LogTab, logTabsFor } from './logTabs.js'
 import { FileSpool } from './fileSpool.js'
 import { type FileFrom, type FileMessage, type FileProgress, ReceivedFiles, receivedRoot } from './fileReceive.js'
 import { ByteBudget, FILE_FRAME_WINDOW_MS, FILE_FRAMES, FILE_IN_FLIGHT, FILE_REASONS, fileLog, FilePacer, unsupportedReason } from './files.js'
-import { ambiguousText, matchNamed, nameAll, type NameEntry, UNKNOWN_NAME } from './accountNames.js'
+import { ambiguousText, matchNamed, nameAll, type NameEntry, plainName, UNKNOWN_NAME } from './accountNames.js'
 import { createKeyPress, type KeyDoor, localDoor } from './keyPress.js'
 import { createKeySend } from './keySend.js'
 import { checkKeys, KeyRate, keysLogLine, keysMessage, keysRefusal, parseKeyPress, type KeyPressRequest, type KeyPressResult, type KeysCode, type KeysEntry } from './keys.js'
@@ -629,7 +629,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
 
   /** A harness's name told, as a bare name is matched (accountNames.ts `matchNamed`): in lower case, `harness` while none
    *  is told. */
-  const bareName = (told: string): string => (cleanName(told) || UNKNOWN_NAME).toLowerCase()
+  const bareName = (told: string): string => (plainName(told) || UNKNOWN_NAME).toLowerCase()
 
   /**
    * Teammates by their one name (`names`, from `namesOf`), with `bare`, the name told in lower case, which `harness send`

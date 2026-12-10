@@ -15,7 +15,9 @@ export interface NameEntry { member: Member; name: string; account?: string }
 /** A whole CSI sequence: `cleanName` takes out its ESC alone and would leave `[2J` in the name of a harness another
  *  account's roster names `\x1b[2Japi`. */
 const ESCAPE = /\u001b\[[0-?]*[ -/]*[@-~]/gu
-const clean = (value: string): string => cleanName(value.replace(ESCAPE, ''))
+/** A name told, as names are made and matched: with no escape sequence or other control character. One cleaner for both,
+ *  so a bare name is the start of the one name (service.ts `bareName`). */
+export const plainName = (value: string): string => cleanName(value.replace(ESCAPE, ''))
 const key = (m: Member): string => `${m.machineId}/${m.agentId}`
 
 /** `base` cut so `<base>-<id>` fits `NAME_MAX` with the whole id, the most a collision can add, so the id is never cut
@@ -43,10 +45,10 @@ const common = (a: string, b: string): number => {
 export function nameAll(entries: readonly NameEntry[]): Map<string, string> {
   const groups = new Map<string, Array<{ member: Member; base: string; id: string }>>()
   for (const e of entries) {
-    const name = clean(e.name) || UNKNOWN_NAME
-    const id = clean(e.member.agentId) || '?'
+    const name = plainName(e.name) || UNKNOWN_NAME
+    const id = plainName(e.member.agentId) || '?'
     // Cut before grouping: two long titles that differ only past the cut then share a group and differ by their ids.
-    const base = fit(e.account ? `${clean(e.account)}/${name}` : name, id)
+    const base = fit(e.account ? `${plainName(e.account)}/${name}` : name, id)
     const group = groups.get(base.toLowerCase()) ?? []
     group.push({ member: e.member, base, id })
     groups.set(base.toLowerCase(), group)
