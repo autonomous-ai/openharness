@@ -8,8 +8,8 @@
  * (set by scripts/upload-cli.sh) else package.json — so the running binary's version EXACTLY
  * equals the published manifest version (the self-updater compares them).
  *
- * `bufferutil`/`utf-8-validate` are ws's OPTIONAL native deps — mark external and provide a real
- * `require` via the banner so ws's try/catch fallback works without them.
+ * ws's optional native helpers resolve to a module that throws, so ws takes its JavaScript path; the banner's
+ * `require` loads Node's built-ins only; every build is checked (`scripts/lib/bundleLoads.mjs`).
  */
 import * as esbuild from 'esbuild'
 import { createHash } from 'node:crypto'
@@ -23,7 +23,7 @@ import { readDevWatchBundle, readProcessImageBundle } from './scripts/lib/proces
 import { leanBlock } from './scripts/lib/leanBlock.mjs'
 import { asciiOnly } from './scripts/lib/asciiOnly.mjs'
 import { copyPtyPayload } from './scripts/lib/ptyPayload.mjs'
-import { bundleCheckOptions, checkBuild, shippedAsWritten } from './scripts/lib/bundleLoads.mjs'
+import { bundleCheckOptions, bundleRuntime, checkBuild, shippedAsWritten } from './scripts/lib/bundleLoads.mjs'
 import { fileURLToPath } from 'node:url'
 import { basename } from 'node:path'
 const modelManagerBundle = JSON.stringify(readModelManagerBundle(fileURLToPath(new URL('../store/agents/autonomous-grid', import.meta.url))))
@@ -70,7 +70,7 @@ const options = {
   platform: 'node',
   format: 'esm',
   target: 'node20',
-  external: ['bufferutil', 'utf-8-validate'],
+  ...bundleRuntime,
   define: {
     __ADAPTER_VERSION__: JSON.stringify(version),
     __DSH_REGISTRY__: JSON.stringify(dshRegistry),
@@ -115,7 +115,7 @@ const options = {
   // `inbox.mjs`, nothing else). `legalComments: 'eof'` below appends the dependencies' own notices; this is ours.
   banner: {
     js: `/*! harness v${version} - Copyright (c) 2026 Autonomous, Inc. - MIT (https://github.com/autonomous-ai/openharness) */\n`
-      + 'import{createRequire as ___cr}from"module";const require=___cr(import.meta.url);',
+      + bundleRuntime.banner.js,
   },
   sourcemap: false,
   minify: true,

@@ -4,7 +4,23 @@
  * what runs would depend on what those folders hold. build-bundle.mjs checks each of its builds with checkBuild.
  */
 import { isBuiltin } from 'node:module'
+import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
+
+const absentModule = fileURLToPath(new URL('./absentModule.cjs', import.meta.url))
+
+/** What every build of the CLI takes so that it loads only its own files and Node's built-ins:
+ *  - alias: ws's optional native helpers, bufferutil and utf-8-validate, resolve to absentModule.cjs, which throws on
+ *    every require, so ws takes its JavaScript path, as it does on a machine without them. By its absolute path, so a
+ *    build in any working folder finds it.
+ *  - banner: the require the bundled CommonJS code calls. It loads Node's built-ins only and throws naming any other
+ *    name, which covers a require whose name the bundler cannot read. A build that adds banner lines appends them. */
+export const bundleRuntime = {
+  alias: { bufferutil: absentModule, 'utf-8-validate': absentModule },
+  banner: {
+    js: 'import{createRequire as ___cr,isBuiltin as ___ib}from"module";const ___rq=___cr(import.meta.url);const require=(name)=>{if(!___ib(name))throw new Error("harness loads no module by name: "+name);return ___rq(name)};',
+  },
+}
 
 /** What checkBuild needs of a build: its metafile, and esbuild's messages for a require() or import() whose name it
  *  cannot read raised to warnings. esbuild reports those at debug level otherwise; as warnings they reach

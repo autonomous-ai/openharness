@@ -1,5 +1,9 @@
 import type { BuildResult, Metafile } from 'esbuild'
 
+/** bundleLoads.mjs: what every build of the CLI takes: ws's optional native helpers aliased to a module that throws on
+ *  every require, and a banner whose require loads Node's built-ins only. */
+export const bundleRuntime: { alias: Record<string, string>, banner: { js: string } }
+
 /** bundleLoads.mjs: what checkBuild needs of a build: its metafile, and a require() or import() whose name the bundler
  *  cannot read raised to a warning. */
 export const bundleCheckOptions: {
