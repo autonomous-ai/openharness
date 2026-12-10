@@ -346,6 +346,20 @@ describe('harness send across the account', () => {
     expect((await t.ask({ action: 'deliver', message }, STUDIO)).statuses).toEqual([expect.objectContaining({ agentId: 'builder', state: 'queued' })])
   })
 
+  it('a hand-over that reaches no one here leaves the file another sender begins under its id', async () => {
+    const t = setup({ machineId: 'm2' })
+    const bytes = Buffer.from('the build')
+    const file = { name: 'build.txt', size: bytes.length, sha256: sha(bytes) }
+    const message = handed({ file })
+    expect(await t.ask({ action: 'file_begin', message }, STUDIO)).toEqual({ have: -1 })
+    // desk, in no tab, names the id of lead's message: it reaches no one, and lead's file is still there to go on with.
+    const desk = { machineId: 'm3', agentId: 'desk', name: 'desk', engine: 'claude', machine: 'desk' }
+    expect(await t.ask({ action: 'deliver', message: handed({ from: desk, file }) }, DESK))
+      .toEqual({ statuses: [expect.objectContaining({ agentId: 'builder', state: 'failed', reason: 'it is in no tab the sender reaches' })] })
+    expect(await t.ask({ action: 'file_chunk', messageId: message.id, index: 0, data: bytes.toString('base64') }, STUDIO)).toEqual({ whole: true })
+    expect((await t.ask({ action: 'deliver', message }, STUDIO)).statuses).toEqual([expect.objectContaining({ agentId: 'builder', state: 'queued' })])
+  })
+
   it('another account\'s harness is still reached only in its shared tab', async () => {
     // docs, on this computer, is in `web` with builder; Bob's harness is in `app`, shared with him, beside lead.
     const t = setup({ bob: true, tabs: [{ id: 'app', name: 'app', panes: [lead, api] }, { id: 'web', name: 'web', panes: [builder, docs] }] })
