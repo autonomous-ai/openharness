@@ -99,6 +99,8 @@ async function installMessagesBlock(engine: HookEngine, settings: HookSettings, 
   if (inbox) try { writeMessagesHook(root) } catch (err) { scripted = false; console.warn(notInstalled, errorKind(err)) }
   // A block left out for want of its script is not installed, which is said once, above.
   let blockChanged = inbox !== undefined && scripted
+  // An earlier block of ours taken out in this write, for want of its script.
+  let removed = false
   // The settings file only for what goes in it: on Windows Codex has no Messages block and its allowance is a file of
   // its own, so its hooks.json and review records stay as the hooks' own write left them.
   if (inbox || (allow && 'list' in allow)) try {
@@ -118,7 +120,7 @@ async function installMessagesBlock(engine: HookEngine, settings: HookSettings, 
       for (const group of groups) allowed = withRules(current, allow.list, group, allow.unless ?? [], platform) || allowed
     }
     // The settings with ours still in them, whose review record goes with a block taken out below.
-    let removed = false, pruned: Settings | undefined
+    let pruned: Settings | undefined
     if (inbox && !scripted) {
       pruned = { hooks: { ...current.hooks } }
       removed = withoutOwnHooks(current.hooks, isMessagesBlock, (event) => event === inbox.event) > 0
@@ -139,6 +141,8 @@ async function installMessagesBlock(engine: HookEngine, settings: HookSettings, 
   } catch (err) {
     const held = err instanceof HookPreparationHeld ? err.hold : errorKind(err)
     if (blockChanged) console.warn(notInstalled, held)
+    // The block an earlier install wrote stays without its script: said as that, not as an allowance that was refused.
+    else if (removed) console.warn(`[hooks] could not take Agent Messages' hook out of ${engineName(engine)}'s ${settings.fileName}:`, held)
     // The hook was already in place, or left out for want of its script, and the allowance was refused (a read-only
     // file): the log names what failed rather than calling the hook missing again.
     else console.warn(`[hooks] could not allow Harness's agent commands in ${engineName(engine)}'s ${settings.fileName} (the engine asks before each one):`, held)
