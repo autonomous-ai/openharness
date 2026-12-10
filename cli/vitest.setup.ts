@@ -35,15 +35,16 @@ for (const name of Object.keys(process.env)) if (name.startsWith('HARNESSD_')) d
 // ~/.codex/sessions (homes, sessionRepair), read ~/.codex/config.toml (dsh/runtime), ~/.harness/computer-id
 // (serviceProcess) and ~/.harness/runtime/current-node (hooks). CI's runner has an empty home, so nothing
 // there showed it. A spec that wants a home of its own still sets one.
-const home = process.env.HOME = mkdtempSync(join(tmpdir(), 'adapter-test-home-'))
+// Short on Windows, where the temporary folder goes inside it (below): store/tools' specs keep a temporary root of 60
+// bytes at most (store/tools/test-folders.mjs), and C:\Users\<name>\AppData\Local\Temp takes 36 already.
+const home = process.env.HOME = mkdtempSync(join(tmpdir(), process.platform === 'win32' ? 'h-' : 'adapter-test-home-'))
 // Windows' own name for it too: a run from source follows it there (src/lib/accountHome.ts FOLLOWS_ENV_HOME), and a
 // run whose home is not this throwaway one is refused before any spec can write the account's profile (#5070).
 process.env.USERPROFILE = home
 // And its temporary folder inside it, as a Windows profile holds its own (AppData\Local\Temp): state a spec makes in
 // tmpdir() is then inside the profile, the one place Windows state is trusted (lib/secureState.ts windowsStateRoots).
-// A short name: Windows' path limits count every folder above a spec's own.
 if (process.platform === 'win32') {
-  process.env.TEMP = process.env.TMP = join(home, 'Temp')
+  process.env.TEMP = process.env.TMP = join(home, 'T')
   mkdirSync(process.env.TEMP)
 }
 if ((await import('./src/lib/accountHome.js')).accountHome() !== home) {

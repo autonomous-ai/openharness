@@ -67,12 +67,14 @@ describe('findGitBash', () => {
   })
 
   it('never follows a relative PATH entry, which names a folder of whatever folder the daemon runs in', () => {
-    // Every file exists, so a relative entry followed anywhere would give a bash; `\tools` is relative to the drive.
-    const everywhere = (path: string) => /(?:git|bash)\.exe$/i.test(path)
+    // Every file exists, so a relative entry followed anywhere would give a bash; `\tools` is relative to the drive. All
+    // but the home's Scoop, which is looked in whatever PATH says (the Scoop test above).
+    const home = 'C:\\Users\\ana'
+    const everywhere = (path: string) => /(?:git|bash)\.exe$/i.test(path) && !path.startsWith(`${home}\\scoop\\`)
     for (const relative of ['tools\\Git\\cmd', '.\\cmd', '\\tools\\Git\\cmd', 'C:Git\\cmd']) {
-      expect(findGitBash({ env: { PATH: relative }, isFile: everywhere })).toBeNull()
+      expect(findGitBash({ env: { PATH: relative }, home, isFile: everywhere })).toBeNull()
     }
-    expect(findGitBash({ env: { PATH: 'cmd;D:\\Git\\cmd' }, isFile: everywhere })).toBe('D:\\Git\\bin\\bash.exe')
+    expect(findGitBash({ env: { PATH: 'cmd;D:\\Git\\cmd' }, home, isFile: everywhere })).toBe('D:\\Git\\bin\\bash.exe')
   })
 
   it('is null on a computer with no Git for Windows at all', () => {
