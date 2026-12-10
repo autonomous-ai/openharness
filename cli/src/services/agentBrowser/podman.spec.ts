@@ -266,6 +266,20 @@ describe('createPodman', () => {
     expect(podman.machineName()).toBeNull()
   })
 
+  // A later failure (a listing of what runs, a create) is told with this name: one an earlier check listed may no
+  // longer be the default, and its fix would start or change another machine (review, #5080).
+  it('a check that lists no machine names none, never the one an earlier check listed', async () => {
+    fake.reply('info', { code: 125 })
+    fake.reply('machine list', { stdout: JSON.stringify([{ Name: 'work', Running: false }]) })
+    const podman = found('darwin')
+    expect(await podman.available()).toEqual({ state: 'stopped' })
+    expect(podman.machineName()).toBe('work')
+    // The person made another machine the default and started it: Podman answers.
+    fake.reply('info', { stdout: info('5.8.9', 8 * GiB) })
+    expect(await podman.available('always')).toEqual({ state: 'ready' })
+    expect(podman.machineName()).toBeNull()
+  })
+
   // An agent may paste the commands into a shell: a name that is anything but a plain one never reaches them (#5080).
   it('a machine name that is not a plain name is never given', async () => {
     // Harness's connection and a listing's name go through one check; the connection's needs no Podman call, which
