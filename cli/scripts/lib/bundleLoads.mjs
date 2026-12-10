@@ -33,9 +33,9 @@ export const bundleCheckOptions = {
 
 const unreadableName = new Set(Object.keys(bundleCheckOptions.logOverride))
 
-/** A file as checkBuild names it. esbuild names each file from the build's working folder (process.cwd() unless
- *  absWorkingDir is set), so one outside it, such as a BUNDLE_OUT_DIR elsewhere, would read as a run of ../: its
- *  absolute path reads clearer. */
+/** A file as checkBuild names it. esbuild names each file from the build's working folder, so one outside it, such as
+ *  a BUNDLE_OUT_DIR elsewhere, would read as a run of ../: it is named by its absolute path instead, resolved from
+ *  process.cwd(), the working folder of a build that sets no absWorkingDir, as the release's builds do. */
 const shown = (file) => (file.startsWith('../') ? resolve(file) : file)
 
 /** Each output's imports a run loads by name: external, and neither relative (the build's own files and chunks) nor a
