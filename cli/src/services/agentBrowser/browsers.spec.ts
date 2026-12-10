@@ -1043,6 +1043,13 @@ describe('Browsers, measured for each start', () => {
     answer.resolve({ state: 'needs_setup', cause: 'no_podman' })
     await Promise.all([retried, setUp])
     expect(shown(r, 'a1')).toBe('ready')
+    // Started, it waits for setup no more: another agent's Install that fails shows nothing over it, and one that ends
+    // starts it no second time.
+    r.setup.run.mockRejectedValueOnce(new PodmanError('podman_manual', 'No desktop session here to ask for the password'))
+    await r.browsers.setUp()
+    expect(shown(r, 'a1')).toBe('ready')
+    await r.browsers.setUp()
+    expect(r.containers.start).toHaveBeenCalledOnce()
   })
 
   it("the person's Retry of a failure measured since setup measures again, and runs no setup", async () => {
