@@ -131,7 +131,7 @@ function firstStart(platform: NodeJS.Platform): string[] {
   ]
 }
 
-export function browserHelp(platform: NodeJS.Platform = process.platform): string {
+export function browserHelp(platform: NodeJS.Platform): string {
   const { tools } = browserTools()
   const width = Math.max(...tools.map(tool => tool.example.length))
   return [
