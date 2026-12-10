@@ -1174,8 +1174,8 @@ static void test_page_working(void)
     const int x0 = check_clock("3:42");
     check_tap_to_talk(true);
     check_back_chevron();
-    const ht_run_t *icon = find_rect(28, 268, 104, 104);
-    CHECK(icon != NULL && icon->bitmap.pixels == max_app_icon("orca")->rgb565);
+    const ht_run_t *icon = find_rect(44, 268, 72, 72);
+    CHECK(icon != NULL && icon->bitmap.pixels == max_app_icon_72("orca")->rgb565);
 
     // The next column: its line, rail, asking pet, name and chevron.
     const ht_run_t *line = find_rect(1744, 0, 2, 480), *next_rail = find_rect(1744, 0, 176, 8);
@@ -1284,6 +1284,8 @@ static void test_page_done(void)
     const ht_run_t *clock[1];
     CHECK(runs_of(&mx_sb_112, clock, 1) == 0);
     check_tap_to_talk(true);
+    const ht_run_t *icon = find_rect(44, 268, 72, 72);
+    CHECK(icon != NULL && icon->bitmap.pixels == max_app_icon_72("orca")->rgb565);
 
     // A recap the model cut (its source ended "…", or it ran out of room) ends with dots too, as the Pro's recap does,
     // also when its lines fit the four rows.
@@ -1431,6 +1433,8 @@ static void test_page_needs(void)
     const ht_run_t *why = text_at(&mx_sb_32, WAIT_WHY, 560, 384);
     CHECK(why != NULL && why->fg == ht_rgb(DIM));
     check_tap_to_talk(false);
+    const ht_run_t *icon = find_rect(44, 268, 72, 72);
+    CHECK(icon != NULL && icon->bitmap.pixels == max_app_icon_72("orca")->rgb565);
 }
 
 // A word longer than a row's bytes after the first (a long URL mid-question): the rows before it, then it cut with
@@ -1543,27 +1547,40 @@ static void test_page_one_agent(void)
         for (int x = 1746; x < 1920; x++) CHECK(at(x, y) == ht_rgb(0x000000));
 }
 
-static void test_page_back_tiles(void)
+// Back's icon is v5's backCol(): 72 px at (44, 268) on every agent page, the Harness tile when no app is shown, and
+// nothing for an app with no baked icon. The Back hit keeps its 160 px column.
+static void test_back_icon_72(void)
 {
     fresh();
     page(agent(0, "r", "claude", POD_IDLE), MAX_STATE_RESTING, NULL, MAX_STATE_RESTING);
+    draw_page_at(NOW);   // sc.app_id "orca"
+    const max_app_icon_t *orca = max_app_icon_72("orca");
+    CHECK(orca != NULL && orca->size == 72);
+    const ht_run_t *icon = find_rect(44, 268, 72, 72);
+    CHECK(icon != NULL && icon->bitmap.pixels == orca->rgb565 && icon->bitmap.alpha == orca->alpha);
+    CHECK(find_rect(28, 268, 104, 104) == NULL);
+    check_page_hit(0, MAX_HIT_BACK, 0, 160, "r");
+    check_back_chevron();
+
     sc.app_id = "";
     sc.app_name = "Harness";
     draw_page_at(NOW);
-    const ht_run_t *tile = find_rect(28, 268, 104, 104);
+    const ht_run_t *tile = find_rect(44, 268, 72, 72);
     CHECK(tile != NULL);
-    check_tile(index_of(tile), 28, 268, 104, 25, &mx_bd_44);
+    check_tile(index_of(tile), 44, 268, 72, 17, &mx_bd_30);
+    check_page_hit(0, MAX_HIT_BACK, 0, 160, "r");
     check_back_chevron();
 
-    sc.app_id = "zed";
-    sc.app_name = "Zed";
-    CHECK(max_app_icon("zed") == NULL);
+    sc.app_id = "nope";
+    sc.app_name = "Nope";
+    CHECK(max_app_icon_72("nope") == NULL);
     draw_page_at(NOW);
-    const ht_rect_t box = {28, 268, 104, 104};
+    const ht_rect_t box = {44, 268, 72, 72};
     for (int i = 0; i < s.count; i++) {
         const ht_rect_t r = ht_run_bounds(&s.runs[i]);
         CHECK(!(r.x < box.x + box.w && box.x < r.x + r.w && r.y < box.y + box.h && box.y < r.y + r.h));
     }
+    check_page_hit(0, MAX_HIT_BACK, 0, 160, "r");
     check_back_chevron();
 }
 
@@ -3880,6 +3897,7 @@ int main(void)
     test_long_first_word_shows();
     test_worst_page_fits_the_runs();
     test_hit();
+    test_back_icon_72();
     test_page_working();
     test_page_working_no_verb_no_steps();
     test_page_steps_fit();
@@ -3893,7 +3911,6 @@ int main(void)
     test_page_resting();
     test_hint_row();
     test_page_one_agent();
-    test_page_back_tiles();
     test_page_long_texts();
     test_page_run_budget();
     test_page_redraw();
