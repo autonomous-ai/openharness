@@ -31,8 +31,8 @@ pro: frames screen=<name> n=<n> s=<s.t> fps=<f.t> raster_avg_us=<us> raster_max_
   window.
 - `screen` is a fixed name, never content (`pod_ui_screen_name`; the names `test/golden.txt` uses). Pets: `tabs`, `apps`
   (Home's two levels), `agent`, `recap`, `talk`, `inbox`, `need` (the card). The Inbox mode: `needs:calm:standby`,
-  `needs:calm:ripple`, `needs:calm:orbit` (All clear in its style), `needs:page`, `needs:talk`, `needs:tabs`,
-  `needs:agents`, `needs:listen`, `needs:sent`. The update: `ota`. Else `other`.
+  `needs:calm:orbit` (the calm screen in its style), `needs:page`, `needs:talk`, `needs:tabs`, `needs:agents`,
+  `needs:listen`, `needs:sent`. The update: `ota`. Else `other`.
 - `s` is the window's length and `fps` is `n` over it, both to a tenth. `raster` is the scene's raster time and `frame`
   the whole present (raster and push); `px_avg` is the pixels pushed per frame. Averages round down.
 - `gap_max_ms` is the longest time between two frames of the window: the jank on an animated screen, idle time on a still

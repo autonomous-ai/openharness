@@ -8,6 +8,8 @@ enum { POD_KIND_BASE = 16, POD_CELL = 16, POD_ARC, POD_GRAD, POD_TRI, POD_VEIL, 
 // A dial pet frame at (x, y). zoom is in eighths (8 = 1x, 16 = an exact 2x nearest-neighbour scale, 9..15 and >16 clamp to 1x, 0 draws nothing); the frame pointer
 // and zoom live in the run so a new frame changes the picture's bytes.
 bool pod_cell(ht_scene_t *s, int x, int y, const ht_cell_frame_t *f, unsigned zoom8);
+// A cell frame's palette colour (panel byte order) in native RGB565, as ht_rgb() returns.
+static inline uint16_t pod_palette_rgb(uint16_t panel) { return __builtin_bswap16(panel); }
 // pod_cell for a frame whose ground is known: everything under it is the one colour `ground` (native RGB565) and stays so until it is drawn (what is
 // drawn after it may overlap). A zoom below 1x is then resampled once onto that colour and kept (pod_draw.c, "baked cells"); the pixels are those
 // the resampler would write, so the picture does not change, only how often it is worked out. From 1x on this is pod_cell.

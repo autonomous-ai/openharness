@@ -24,7 +24,7 @@ cc -std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Werror -O2 -falign-functions=64 -I"
    -o "$out/pod_render" "$here/pod_render.c" "$fw"/main/pod/*.c "$fw"/main/pod/home/*.c \
    "$disp/pro_canvas.c" "$disp/terminal.c" "$out/pro_fonts.c"
 
-screens=(tabs:working tabs:working:codex tabs tabs:2 tabs:notices agent:fw agent:cli recap:desk talk:fw talk:fw:send inbox agent:fw:toast@2500 recap:desk:toast@2500 agent:be talk:be talk:be:send apps apps:harness tabs:switch needs:calm:standby needs:calm:ripple needs:calm:orbit needs:page needs:page:long needs:talk needs:agents:tab needs:tabs)
+screens=(tabs:working tabs:working:codex tabs tabs:2 tabs:notices agent:fw agent:cli recap:desk talk:fw talk:fw:send inbox agent:fw:toast@2500 recap:desk:toast@2500 agent:be talk:be talk:be:send apps apps:harness tabs:switch needs:calm:standby needs:calm:orbit needs:calm:orbit:0 needs:page needs:page:long needs:talk needs:agents:tab needs:tabs)
 runs="${PH_PERF_RUNS:-7}"
 measure() {   # measure <screen>: the best strips24 time over $runs runs
     local best=999999999 i us

@@ -267,6 +267,12 @@ class ConsoleFontTests(unittest.TestCase):
             self.assertTrue(ink_cs(f, ord(c)), c)
         self.assertFalse(ink_cs(f, ord('z')))
 
+    def test_calm_z_faces_draw_z(self):
+        # Claude asleep in Orbit: its three z's in ph_sb_22, ph_sb_26 and ph_sb_34
+        text = self.out.read_text()
+        for name in ('ph_sb_22', 'ph_sb_26', 'ph_sb_34'):
+            self.assertTrue(ink_cs(parse_cs(text, name), ord('z')), name)
+
     def test_ph_num_96_is_regular_digits_without_stroke(self):
         # Orbit's count: the digits as Inter-Regular bakes them with no stroke; every other glyph is cut
         sys.path.insert(0, str(PRO / 'scripts'))

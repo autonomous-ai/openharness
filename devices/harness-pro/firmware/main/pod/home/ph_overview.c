@@ -18,8 +18,9 @@
 // App cards (the pages POD_HOME_APP0 + k, Home listing apps): the tab card's body, drawn from the same card description, filled from the app's
 // m->apps row: its own colours (pod_app_style) or the Pro's dark, its 72 px icon at the top right, no "All done" (a daemon without app cards sends
 // no `working`), marks only for the app shown's agents. One POD_A_PICK_APP hit over the card (arg = the row in m->apps, id = the app id).
-// The Harness card (POD_HOME_HARNESS, level 1): made from the tabs, since with a window the daemon's apps frame has no `harness` row. The Pro's
-// dark, no icon, "Harness", every tab agent counted once with their working and asking pills, no "All done", no marks; shown also with 0 agents.
+// The Harness card (POD_HOME_HARNESS, level 1): made from the tabs, whatever the daemon's apps frame sends: every tab agent of the window,
+// from every machine, counted once. The app cards beside it skip any `harness` row the apps frame may carry (pod_apps.c other_app). The
+// Pro's dark, no icon, "Harness", the agents with their working and asking pills, no "All done", no marks; shown also with 0 agents.
 // One POD_A_HOME_TABS hit over it (arg 0, id POD_APP_HARNESS): level 2.
 // Also here: the small helpers the other Pets screens share (the pet / logo art).
 #include <stdio.h>

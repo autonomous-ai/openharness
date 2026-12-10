@@ -1150,11 +1150,9 @@ void pod_model_talked(pod_model_t *m, const pod_talked_t *rows, int n) {
 }
 
 pod_calm_t pod_model_calm_pick(const pod_model_t *m) {
-    static const pod_calm_t with_clock[] = {POD_CALM_STANDBY, POD_CALM_RIPPLE, POD_CALM_ORBIT};
     // StandBy is the clock: without the wall clock (D8) it has nothing to show.
-    const pod_calm_t *from = m->wall.set ? with_clock : with_clock + 1;
-    uint32_t n = m->wall.set ? 3 : 2;
-    return from[pod_model_rand() % n];
+    if (!m->wall.set) return POD_CALM_ORBIT;
+    return pod_model_rand() % 2 ? POD_CALM_ORBIT : POD_CALM_STANDBY;
 }
 
 const char *pod_model_app_name(const pod_model_t *m, const char *app_id) {

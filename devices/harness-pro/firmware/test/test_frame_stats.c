@@ -56,15 +56,13 @@ static void needs_names(void)
 {
     fresh();
     (void)pod_ui_screen(&U, POD_MODE_NEEDS, 1000);
-    U.nav.calm = POD_CALM_RIPPLE;
-    NAME("needs:calm:ripple");
     U.nav.calm = POD_CALM_ORBIT;
     NAME("needs:calm:orbit");
     U.nav.calm = POD_CALM_STANDBY;
     NAME("needs:calm:standby");
     U.nav.calm = (pod_calm_t)9;
     NAME("other");
-    U.nav.calm = POD_CALM_RIPPLE;
+    U.nav.calm = POD_CALM_ORBIT;
     push(POD_V_TALK_LIST);
     NAME("needs:talk");
     push(POD_V_TABS_LIST);
@@ -121,15 +119,15 @@ static void heartbeat_close(void)
 {
     memset(&W, 0, sizeof W);
     CHECK(!frame_stats_close(&W, 500, &D));   // nothing painted yet: no line
-    for (uint32_t t = 1066; t <= 10000; t += 66) CHECK(!frame("needs:calm:ripple", t, 12000, 15, 230000, 0));
+    for (uint32_t t = 1066; t <= 10000; t += 66) CHECK(!frame("needs:calm:orbit", t, 12000, 15, 230000, 0));
     // The heartbeat at 10,000: the window (1,051 .. 10,000) is handed back and the screen's next window starts there.
     CHECK(frame_stats_close(&W, 10000, &D));
-    CHECK(!strcmp(D.screen, "needs:calm:ripple") && D.n == 136 && D.start_ms == 1051 && D.end_ms == 10000);
-    line_is(&D, "frames screen=needs:calm:ripple n=136 s=8.9 fps=15.2 raster_avg_us=12000 raster_max_us=12000 frame_avg_us=15000 "
+    CHECK(!strcmp(D.screen, "needs:calm:orbit") && D.n == 136 && D.start_ms == 1051 && D.end_ms == 10000);
+    line_is(&D, "frames screen=needs:calm:orbit n=136 s=8.9 fps=15.2 raster_avg_us=12000 raster_max_us=12000 frame_avg_us=15000 "
                 "frame_max_us=15000 px_avg=230000 gap_max_ms=66 touch_n=0 touch_avg_ms=0 touch_max_ms=0");
-    CHECK(!strcmp(W.screen, "needs:calm:ripple") && W.n == 0 && W.start_ms == 10000);
+    CHECK(!strcmp(W.screen, "needs:calm:orbit") && W.n == 0 && W.start_ms == 10000);
     // The first frame after it has no gap across the line, and the same screen opens no new line.
-    CHECK(!frame("needs:calm:ripple", 12000, 12000, 15, 230000, 0));
+    CHECK(!frame("needs:calm:orbit", 12000, 12000, 15, 230000, 0));
     CHECK(W.n == 1 && W.gap_max_ms == 0 && W.start_ms == 10000);
     // Asleep at 13,000: its window goes out; nothing is painted until the wake at 400,000, whose close only restarts it.
     CHECK(frame_stats_close(&W, 13000, &D) && D.n == 1 && D.end_ms == 13000);

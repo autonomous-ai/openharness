@@ -83,7 +83,6 @@ bool pod_cell16(ht_scene_t *s, int x, int y, const ht_cell_frame_t *f, unsigned 
     r->radius = (uint8_t)zoom16; r->text[1] = 1;
     return true;
 }
-static uint16_t swapped(uint16_t v) { return __builtin_bswap16(v); }
 
 // A few frame rows kept unpacked, by row index (a packed row is unpacked on a miss), so a pixel can look at the
 // cells around its own.
@@ -154,7 +153,7 @@ static void cell_raster_core(const ht_run_t *r, ht_rect_t clip, uint16_t *out)
             for (int c = c0; c <= c1; c++) {
                 const unsigned i = cur[c];
                 if (!i) continue;
-                const uint16_t v = swapped(f->palette[i]);
+                const uint16_t v = pod_palette_rgb(f->palette[i]);
                 const bool e = edge_row || c == 0 || c + 1 >= cols || !cur[c - 1] || !cur[c + 1] || !up[c] || !dn[c];
                 const int x = r->x + 2 * c, xa = x < left ? left : x, xb = x + 2 > right ? right : x + 2;
                 if (!e) {
@@ -180,7 +179,7 @@ static void cell_raster_core(const ht_run_t *r, ht_rect_t clip, uint16_t *out)
             for (int x = left; x < right;) {
                 int c = (x - r->x) / pc, end = imin(right, r->x + (c + 1) * pc), n = end - x;
                 if (row[c]) {
-                    uint16_t v = swapped(f->palette[row[c]]);
+                    uint16_t v = pod_palette_rgb(f->palette[row[c]]);
                     if (edge_cell(f, &rc, c, cy)) for (int k = 0; k < n; k++) dst[k] = soften(v, dst[k]);
                     else for (int k = 0; k < n; k++) dst[k] = v;
                 }
@@ -203,7 +202,7 @@ static void cell_raster_core(const ht_run_t *r, ht_rect_t clip, uint16_t *out)
             for (int x = left, c = left - r->x; x < right; x++, c++, dst++) {
                 unsigned i = cur[c];
                 if (!i) continue;
-                uint16_t v = swapped(f->palette[i]);
+                uint16_t v = pod_palette_rgb(f->palette[i]);
                 bool e = edge_row || c == 0 || c + 1 >= cols || !cur[c - 1] || !cur[c + 1] || !up[c] || !dn[c];
                 *dst = e ? soften(v, *dst) : v;
             }
@@ -218,7 +217,7 @@ static void cell_raster_core(const ht_run_t *r, ht_rect_t clip, uint16_t *out)
             for (int x = left; x < right;) {
                 int c = (x - r->x) / cell, end = imin(right, r->x + (c + 1) * cell), n = end - x;
                 if (row[c]) {
-                    uint16_t v = swapped(f->palette[row[c]]);
+                    uint16_t v = pod_palette_rgb(f->palette[row[c]]);
                     if (edge_cell(f, &rc, c, cy)) for (int k = 0; k < n; k++) dst[k] = soften(v, dst[k]);
                     else for (int k = 0; k < n; k++) dst[k] = v;
                 }
@@ -257,7 +256,7 @@ static void cell_raster_core(const ht_run_t *r, ht_rect_t clip, uint16_t *out)
                     unsigned i = cu[sx];
                     if (!i) continue;
                     unsigned w = (unsigned)(wy * (imin(u1, (sx + 1) * z) - imax(u0, sx * z)));
-                    uint16_t c = swapped(f->palette[i]);
+                    uint16_t c = pod_palette_rgb(f->palette[i]);
                     if (E[k][sx]) c = soften(c, *dst);
                     rr += (unsigned)(c >> 11) * w; gg += (unsigned)((c >> 5) & 63) * w; bb += (unsigned)(c & 31) * w;
                     cover += w;
@@ -283,7 +282,7 @@ static void cell_raster_core(const ht_run_t *r, ht_rect_t clip, uint16_t *out)
                     unsigned i = cache_row(f, &rc, sy / cell)[sx / cell];
                     if (!i) continue;
                     unsigned w = (unsigned)(wy * (imin(u1, (sx + 1) * z) - imax(u0, sx * z)));
-                    uint16_t c = swapped(f->palette[i]);
+                    uint16_t c = pod_palette_rgb(f->palette[i]);
                     if (edge_cell(f, &rc, sx / cell, sy / cell)) c = soften(c, *dst);
                     rr += (unsigned)(c >> 11) * w; gg += (unsigned)((c >> 5) & 63) * w; bb += (unsigned)(c & 31) * w;
                     cover += w;

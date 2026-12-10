@@ -393,10 +393,10 @@ static void views_test_need_black(void)
     CHECK(boxes == 1);
 }
 
-// ---- The Needs mode's calm screens (ph_needs_calm.c): StandBy, Ripple and Orbit, while nothing waits ----
+// ---- The Needs mode's calm screens (ph_needs_calm.c): StandBy and Orbit, while nothing waits ----
 static pod_model_t CM;
 static pod_nav_t CN;
-// Four agents working (Claude, Codex, Muse, Claude), one done, one asking; the wall at 10:42 on Wed 9 Dec (UTC, 24-hour).
+// Four agents working (Claude, Codex, Muse, Claude), one done, one asking; linked; the wall at 10:42 on Wed 9 Dec (UTC, 24-hour).
 static void calm_model(pod_calm_t calm)
 {
     pod_model_reset(&CM);
@@ -412,7 +412,15 @@ static void calm_model(pod_calm_t calm)
     pod_nav_init(&CN);
     CN.calm = calm;
 }
-static void calm_at(uint32_t now) { fresh(); ph_needs_calm(&F, &CN, &CM, now); }
+// Orbit with nobody working: Claude asleep.
+static void calm_asleep(void)
+{
+    calm_model(POD_CALM_ORBIT);
+    pod_model_question_close(&CM, "a1");
+    for (int i = 0; i < CM.agent_count; i++) pod_model_turn(&CM, CM.agents[i].id, "done", NULL, 0, 2000);
+}
+static void calm_on(ht_scene_t *s, uint32_t now) { memset(&F, 0, sizeof F); ht_scene_clear(s, ht_rgb(PH_GROUND)); F.scene = s; ph_needs_calm(&F, &CN, &CM, now); }
+static void calm_at(uint32_t now) { calm_on(&S, now); }
 static uint32_t scene_hash(void)
 {
     uint32_t h = 2166136261u;
@@ -473,7 +481,7 @@ static int rings_at(int cx, int cy, int *max_r)
     }
     return n;
 }
-// Orbit's dots: anti-aliased circles 16..22 px across in an engine's colour, their centres on the outer ring (r 199 +- 2 around (360, 300)).
+// Orbit's dots: anti-aliased circles 16..22 px across in an engine's colour, their centres on the outer ring (r 199 +- 2 around (360, 360)).
 static int orbit_dots(int *first_x)
 {
     int n = 0;
@@ -484,7 +492,7 @@ static int orbit_dots(int *first_x)
         bool engine = false;
         static const char *const engines[3] = {"claude", "codex", "muse"};
         for (int e = 0; e < 3; e++) { ph_engine_tint(engines[e], &c1, &c2); engine |= r->fg == ht_rgb(c1); }
-        const int dx = r->x + r->w / 2 - 360, dy = r->y + r->w / 2 - 300, d2 = dx * dx + dy * dy;
+        const int dx = r->x + r->w / 2 - 360, dy = r->y + r->w / 2 - 360, d2 = dx * dx + dy * dy;
         if (!engine || d2 < 196 * 196 || d2 > 202 * 202) continue;
         if (n++ == 0 && first_x) *first_x = r->x;
     }
@@ -495,24 +503,21 @@ static bool centred_text(const char *t, const ht_pro_font_t *f, unsigned rgb)
     const ht_run_t *r = text_run(t);
     return r && r->pro_font == f && r->fg == ht_rgb(rgb) && abs(r->x + ht_pro_width(f, t) / 2 - 360) <= 2;
 }
-// Ripple's core (a #2c2c2e disc 131..146 px across centred on (360, 320)) and its check's strokes (#d1d1d6 triangles).
-static int ripple_core(void)
-{
-    int n = 0;
-    for (int i = 0; i < S.count; i++) {
-        const ht_run_t *q = &S.runs[i];
-        n += q->pro_kind == K_RECT_AA && q->fg == ht_rgb(0x2C2C2E) && q->w == q->pro_height && q->w >= 131 && q->w <= 146 && abs(q->x + q->w / 2 - 360) <= 1 && abs(q->y + q->w / 2 - 320) <= 1;
-    }
-    return n;
-}
-static int ripple_check(void)
-{
-    int n = 0;
-    for (int i = 0; i < S.count; i++) n += S.runs[i].pro_kind == POD_TRI && S.runs[i].fg == ht_rgb(0xD1D1D6);
-    return n;
-}
 // A text run's cell centred on cy within 2 px of its lowercase band (ph_text's rule).
 static bool text_on(const char *t, int cy) { const ht_run_t *r = text_run(t); return r && abs(r->y + r->pro_font->height * 15 / 32 - cy) <= 2; }
+// The pet's run (its small pet's frame, one cell run), or NULL.
+static const ht_run_t *pet_run(void)
+{
+    for (int i = 0; i < S.count; i++) if (S.runs[i].pro_kind == POD_CELL) return &S.runs[i];
+    return NULL;
+}
+// The "z" drawn in face f, or NULL.
+static const ht_run_t *z_in(const ht_pro_font_t *f)
+{
+    for (int i = 0; i < S.count; i++) if (S.runs[i].pro_kind == K_TEXT && !strcmp(S.runs[i].text, "z") && S.runs[i].pro_font == f) return &S.runs[i];
+    return NULL;
+}
+static bool inside(ht_rect_t r, int x, int y, int w, int h) { return r.x >= x && r.y >= y && r.x + r.w <= x + w && r.y + r.h <= y + h; }
 
 static void views_test_needs_calm(void)
 {
@@ -582,88 +587,159 @@ static void views_test_needs_calm(void)
     calm_at(0);
     CHECK(text_run("1 working") && text_on("1 working", 516) && count_kind(K_RECT) == 4 && text_runs() == 5);
 
-    // ripple_and_orbit_say_all_clear: Ripple's rings (3 px, #8e8e93 mixed over black, at most 460 across, centred at y 320), the core and its
-    // check, "All clear" in ph_sb_48 at y 556..616; no count, no time
-    calm_model(POD_CALM_RIPPLE);
-    for (uint32_t t = 0; t < 4800; t += 400) {
-        calm_at(t);
-        int r = 0;
-        const int n = rings_at(360, 320, &r);
-        CHECK(n >= 2 && n <= 3 && r <= 230 && ph_runs(&F) <= HT_RUNS && S.background == ht_rgb(0x000000) && F.hit_count == 0);
-        CHECK(centred_text("All clear", &ph_sb_48, 0xFFFFFF) && text_on("All clear", 586) && text_runs() == 1);
-        CHECK(ripple_core() == 1 && ripple_check() == 4);
-    }
-    {   // each ring grows from 0.3 to 1.0 of 460 px over 4.8 s; its ink rises to 0.9 at 15 % of the cycle, then fades out
-        uint16_t grey90 = ht_rgb(ph_mix(0x8E8E93, 0x000000, 90));
-        bool seen90 = false;
-        for (uint32_t t = 0; t < 4800; t += 40) {
-            calm_at(t);
-            for (int i = 0; i < S.count; i++) seen90 |= S.runs[i].pro_kind == POD_ARC && S.runs[i].fg == grey90;
-        }
-        CHECK(seen90);
-        calm_at(720);   // ring 0 at 15 %: the brightest
-        int r = 0; rings_at(360, 320, &r);
-        CHECK(r > 69 && r < 230);
-    }
-    calm_moves_every_frame();   // the rings grow and fade, the core swells
-
-    // orbit_dots_count_working_agents: two rings (400 and 260 across, at y 300), one dot per working agent, the count over "working"
+    // orbit_dots_count_working_agents: two rings (400 and 260 across, centred on (360, 360)), a dot per working agent, the count over
+    // "working", the pair's ink (y 300..419) centred on the rings' y 360; no "All clear", nothing else
     calm_model(POD_CALM_ORBIT);
     calm_at(0);
     {
         int x0 = 0;
-        CHECK(rings_at(360, 300, NULL) == 2 && orbit_dots(&x0) == 4 && ph_runs(&F) <= HT_RUNS && F.hit_count == 0);
-        CHECK(centred_text("4", &ph_num_96, 0xFFFFFF) && centred_text("working", &ph_sb_26, 0x8E8E93) && text_run("4")->y < text_run("working")->y);
-        CHECK(centred_text("All clear", &ph_sb_48, 0xFFFFFF) && text_on("All clear", 586));
-        int arcs[2] = {0, 0};
+        CHECK(S.background == ht_rgb(0x000000) && F.hit_count == 0 && ph_runs(&F) <= HT_RUNS);
+        CHECK(rings_at(360, 360, NULL) == 2 && orbit_dots(&x0) == 4 && pet_run() == NULL);
+        CHECK(centred_text("4", &ph_num_96, 0xFFFFFF) && text_run("4")->y + ph_num_96.height * 8 / 11 == 370);   // the count's baseline
+        CHECK(centred_text("working", &ph_sb_26, 0x8E8E93) && text_on("working", 404) && text_runs() == 2);
+        CHECK(no_text_has("All clear") && no_text_has("z"));
+        int arcs[2] = {0, 0}, r = 0;
         for (int i = 0; i < S.count; i++) {
             if (S.runs[i].pro_kind != POD_ARC) continue;
             arcs[0] += S.runs[i].fg == ht_rgb(0x2C2C2E);
             arcs[1] += S.runs[i].fg == ht_rgb(0x1C1C1E);
         }
-        CHECK(arcs[0] == 1 && arcs[1] == 1);
+        CHECK(arcs[0] == 1 && arcs[1] == 1 && rings_at(360, 360, &r) == 2 && r == 199);
         int x1 = 0;
         calm_at(6000);   // a quarter of the 24 s round: the dots have moved on
         CHECK(orbit_dots(&x1) == 4 && x1 != x0);
         calm_moves_every_frame();   // the dots go round
     }
     pod_model_turn(&CM, "w4", "done", NULL, 0, 1000);   // three working: three dots, "3"
-    calm_at(0); CHECK(orbit_dots(NULL) == 3 && text_run("3") && !text_run("4"));
-    for (int i = 0; i < 3; i++) pod_model_turn(&CM, (const char *[]){"w1", "w2", "w3"}[i], "done", NULL, 0, 1000);
-    // orbit_at_zero_working_is_rings_and_all_clear (D28, as D24): no count, no "working"
-    calm_at(0);
-    CHECK(orbit_dots(NULL) == 0 && rings_at(360, 300, NULL) == 2 && centred_text("All clear", &ph_sb_48, 0xFFFFFF) && text_runs() == 1);
-    CHECK(!text_run("0") && no_text_has("working") && F.hit_count == 0);
+    calm_at(0); CHECK(orbit_dots(NULL) == 3 && text_run("3") && !text_run("4") && pet_run() == NULL);
 
-    // unlinked_never_says_all_clear: Ripple and Orbit draw the hint line in its place, or nothing there without a hint
-    for (int scene = 0; scene < 2; scene++)
+    // asleep_eyes_from_the_art: the eye boxes ph.h names are the frame's eyes, every cell of the face around them the body's colour,
+    // the right eye PH_CALM_EYE_GAP further on, each dark in its middle
+    {
+        const ht_pet_t *p = pod_pet_for("claude");
+        const ht_cell_frame_t *fr = &p->cells[p->loops[HT_PET_IDLE][0].frame];
+        CHECK(fr->cell == 1);   // a cell is a px at 1x
+        const int mid = PH_CALM_EYE_ROW + PH_CALM_EYE_H / 2;
+        const uint8_t body = ht_cell_at(fr, PH_CALM_EYE_COL - 1, mid);
+        for (int e = 0; e < 2; e++) {
+            const int col = PH_CALM_EYE_COL + e * PH_CALM_EYE_GAP;
+            int x0 = 999, y0 = 999, x1 = -1, y1 = -1;
+            for (int r = PH_CALM_EYE_ROW - 4; r < PH_CALM_EYE_ROW + PH_CALM_EYE_H + 4; r++)
+                for (int c = col - 4; c < col + PH_CALM_EYE_W + 4; c++)
+                    if (ht_cell_at(fr, c, r) != body) { x0 = c < x0 ? c : x0; y0 = r < y0 ? r : y0; x1 = c > x1 ? c : x1; y1 = r > y1 ? r : y1; }
+            CHECK(x0 == col && y0 == PH_CALM_EYE_ROW && x1 == col + PH_CALM_EYE_W - 1 && y1 == PH_CALM_EYE_ROW + PH_CALM_EYE_H - 1);
+            const uint16_t eye = pod_palette_rgb(fr->palette[ht_cell_at(fr, col + PH_CALM_EYE_W / 2, mid)]);
+            CHECK((eye >> 11) < 8 && ((eye >> 5) & 63) < 16 && (eye & 31) < 8);   // dark: under a quarter of each channel
+        }
+    }
+
+    // asleep_claude_breathes_with_eyes_shut (nobody working, linked): the rings, the pet at 1x with its ink centred on y 372 and column
+    // 359, each eye covered in the body's colour and shut with a 13 x 4 lid 10 rows down; 2 px higher from 2 s to 4 s; no dot, count or
+    // words but z's
+    calm_asleep();
+    CHECK(pod_home_working(&CM) == 0 && CM.linked);
+    {
+        const ht_pet_t *p = pod_pet_for("claude");
+        const ht_cell_frame_t *fr = &p->cells[p->loops[HT_PET_IDLE][0].frame];
+        const int mid = PH_CALM_EYE_ROW + PH_CALM_EYE_H / 2;
+        const uint16_t body = pod_palette_rgb(fr->palette[ht_cell_at(fr, PH_CALM_EYE_COL - 1, mid)]);
+        const uint16_t dark = pod_palette_rgb(fr->palette[ht_cell_at(fr, PH_CALM_EYE_COL + PH_CALM_EYE_W / 2, mid)]);
+        static const struct { uint32_t t; int y; } BREATH[6] = {{0, 322}, {1999, 322}, {2000, 320}, {3999, 320}, {4000, 322}, {6500, 320}};
+        for (int b = 0; b < 6; b++) {
+            calm_at(BREATH[b].t);
+            const ht_run_t *pet = pet_run();
+            CHECK(pet && pet->x == 287 && pet->y == BREATH[b].y && pet->w == fr->cols && pet->pro_height == fr->rows);
+            CHECK(S.background == ht_rgb(0x000000) && F.hit_count == 0 && ph_runs(&F) <= HT_RUNS && rings_at(360, 360, NULL) == 2);
+            CHECK(orbit_dots(NULL) == 0 && count_kind(K_RECT_AA) == 0 && no_text_has("working") && no_text_has("All clear"));
+            for (int i = 0; i < S.count; i++) CHECK(S.runs[i].pro_kind != K_TEXT || !strcmp(S.runs[i].text, "z"));
+            const int y = BREATH[b].y;
+            CHECK(rect_run(K_RECT, 324, y + 13, 11, 16, body) && rect_run(K_RECT, 323, y + 23, 13, 4, dark));   // the left eye, shut
+            CHECK(rect_run(K_RECT, 384, y + 13, 11, 16, body) && rect_run(K_RECT, 383, y + 23, 13, 4, dark));   // the right one
+            CHECK(count_kind(K_RECT) == 4);
+        }
+        calm_at(0);   // the pet's ink, rows 1..98 and all 145 columns of the frame, is centred on y 372 and column 359
+        CHECK(pet_run()->y + 1 + 98 / 2 == 372 && pet_run()->x + fr->cols / 2 == 359);
+    }
+    // asleep_three_zs_drift_and_fade: z k starts 2k s later, centre (430, 290) -> (464, 226) over 6 s, ink 0 -> 90 % at 1.2 s -> 0; its face
+    // ph_sb_22, ph_sb_26, ph_sb_34 by the third of its drift, so they always show small, middle and large from the bottom up
+    calm_at(1200);   // z0 at its peak, 1.2 s in (sb_22); z2 3.2 s in (sb_26); z1 5.2 s in (sb_34)
+    {
+        const ht_run_t *a = z_in(&ph_sb_22), *b = z_in(&ph_sb_26), *c = z_in(&ph_sb_34);
+        CHECK(a && b && c && text_runs() == 3);
+        CHECK(a->fg == ht_rgb(ph_mix(0x8E8E93, 0x000000, 90)));
+        CHECK(abs(a->x + ht_pro_width(&ph_sb_22, "z") / 2 - (430 + 34 * 1200 / 6000)) <= 1 && abs(a->y + a->pro_font->height * 15 / 32 - (290 - 12)) <= 2);
+        CHECK(b->fg == ht_rgb(ph_mix(0x8E8E93, 0x000000, 90 * 2800 / 4800)) && c->fg == ht_rgb(ph_mix(0x8E8E93, 0x000000, 90 * 800 / 4800)));
+        CHECK(a->y > b->y && b->y > c->y && a->x < b->x && b->x < c->x);   // rising and drifting right with age
+    }
+    calm_at(0);   // z0 starts at 0 ink: not drawn; the other two are mid-drift
+    CHECK(text_runs() == 2 && !z_in(&ph_sb_22) && z_in(&ph_sb_26) && z_in(&ph_sb_34));
+    calm_at(5999);   // drawn as its step, 5.8 s: z0 near its end, ink 90 * 200 / 4800: 3 %, still drawn
+    CHECK(text_runs() == 3 && z_in(&ph_sb_34)->fg == ht_rgb(ph_mix(0x8E8E93, 0x000000, 90 * 200 / 4800)));
+    // asleep_steps_every_200_ms: the next frame is the next 200 ms step, not the 33 ms frame (an asleep frame costs ~0.43 ms on the
+    // device); every frame within a step is the same pixels, and the next step moves the z's
+    {
+        static const uint32_t NOW[7] = {0, 10, 199, 200, 1234, 5999, UINT32_MAX};
+        for (int i = 0; i < 7; i++) CHECK(ph_needs_calm_next_ms(&CN, &CM, NOW[i]) == 200 - NOW[i] % 200);
+        CHECK(ph_needs_calm_next_ms(&CN, &CM, 200) == 200 && ph_needs_calm_next_ms(&CN, &CM, UINT32_MAX) == 105);
+        static uint16_t step[720 * 720], later[720 * 720];
+        static const uint32_t T[3] = {1200, 2400, 4600};   // three z's showing in each
+        for (int i = 0; i < 3; i++) {
+            calm_at(T[i]);
+            CHECK(text_runs() == 3);
+            ht_raster(&S, (ht_rect_t){0, 0, 720, 720}, step);
+            calm_at(T[i] + 199);
+            ht_raster(&S, (ht_rect_t){0, 0, 720, 720}, later);
+            CHECK(!memcmp(step, later, sizeof step));
+            calm_at(T[i] + 200);
+            ht_raster(&S, (ht_rect_t){0, 0, 720, 720}, later);
+            CHECK(memcmp(step, later, sizeof step) != 0);
+        }
+    }
+
+    // asleep_redraws_only_its_box: everything but the two rings (runs 0 and 1, the same on every frame) lies in the sleeping box (ph.h:
+    // 188 x 218 px at (286, 204)), and the damage between two asleep frames (each beat over 12 s, and frames a second apart) never leaves
+    // it: only that box is rasterised
+    {
+        enum { PH_CALM_SLEEP_X = 286, PH_CALM_SLEEP_Y = 204, PH_CALM_SLEEP_W = 188, PH_CALM_SLEEP_H = 218 };   // x, y, w, h on the glass
+        static ht_scene_t A;
+        for (uint32_t t = 0; t < 12000; t += 7) {
+            calm_at(t);
+            CHECK(S.runs[0].pro_kind == POD_ARC && S.runs[1].pro_kind == POD_ARC);
+            for (int i = 2; i < S.count; i++) CHECK(inside(ht_run_bounds(&S.runs[i]), PH_CALM_SLEEP_X, PH_CALM_SLEEP_Y, PH_CALM_SLEEP_W, PH_CALM_SLEEP_H));
+        }
+        uint32_t most = 0;
+        for (uint32_t t = 0; t < 12000; t += POD_PH_ANIM_MS) {
+            for (uint32_t gap = POD_PH_ANIM_MS; gap <= 1000; gap += 1000 - POD_PH_ANIM_MS) {
+                calm_on(&A, t);
+                calm_on(&S, t + gap);
+                ht_damage_t d;
+                ht_damage(&A, &S, &d);
+                for (int i = 0; i < d.count; i++) CHECK(inside(d.rect[i], PH_CALM_SLEEP_X, PH_CALM_SLEEP_Y, PH_CALM_SLEEP_W, PH_CALM_SLEEP_H));
+                if (gap == POD_PH_ANIM_MS && d.pixels > most) most = d.pixels;
+            }
+        }
+        CHECK(most > 0 && most <= PH_CALM_SLEEP_W * PH_CALM_SLEEP_H);
+    }
+
+    // unlinked_draws_rings_and_hint_only (D23): no dot, count or pet (asleep or not), the hint on y 640, or nothing there without one;
+    // still until a feed redraws it
+    for (int asleep = 0; asleep < 2; asleep++)
         for (int h = 0; h < 3; h++) {
-            calm_model(scene ? POD_CALM_ORBIT : POD_CALM_RIPPLE);
+            if (asleep) calm_asleep(); else calm_model(POD_CALM_ORBIT);
             pod_model_link(&CM, false);
             CM.hint = (pod_link_hint_t)h;
             calm_at(1234);
-            CHECK(!text_run("All clear") && no_text_has("All clear") && ph_runs(&F) <= HT_RUNS);
-            if (HINT[h]) CHECK(centred_text(HINT[h], &ph_rg_28, PH_MUTED) && text_on(HINT[h], 586) && text_runs() == 1);
-            else CHECK(text_runs() == 0);
-            CHECK(rings_at(360, scene ? 300 : 320, NULL) >= 2);   // the scene stays as picked
-            // unlinked_orbit_draws_no_dots_or_count (D23): its two rings only, no dot, no count, no "working"
-            if (scene) CHECK(rings_at(360, 300, NULL) == 2 && orbit_dots(NULL) == 0 && count_kind(K_RECT_AA) == 0 && !text_run("4") && no_text_has("working"));
-            // unlinked_ripple_draws_no_check (D26): its rings and core, no ✓ (it says "All clear" in a picture)
-            else CHECK(ripple_core() == 1 && ripple_check() == 0);
-            // linking_brings_all_clear_back: the next frame says it
+            CHECK(S.background == ht_rgb(0x000000) && F.hit_count == 0 && rings_at(360, 360, NULL) == 2 && S.count == 2 + (HINT[h] != NULL));
+            if (HINT[h]) CHECK(centred_text(HINT[h], &ph_rg_28, PH_MUTED) && text_on(HINT[h], 640) && text_runs() == 1);
+            CHECK(orbit_dots(NULL) == 0 && pet_run() == NULL && count_kind(K_RECT) == 0 && count_kind(K_RECT_AA) == 0 && no_text_has("working"));
+            CHECK(ph_needs_calm_next_ms(&CN, &CM, 10) == 60000);
+            // linking brings it back on the next frame
             pod_model_link(&CM, true);
             calm_at(1234);
-            CHECK(text_run("All clear") && no_text_has("Check") && no_text_has("Open"));
-            if (!scene) CHECK(ripple_core() == 1 && ripple_check() == 4);
-            if (scene) CHECK(orbit_dots(NULL) == 5 && text_run("5") && text_run("working"));   // a1's question closed with the drop: it works on
+            CHECK(no_text_has("Check") && no_text_has("Open") && ph_needs_calm_next_ms(&CN, &CM, 10) == (asleep ? 190 : POD_PET_STEP_MS - 10));
+            if (asleep) CHECK(pet_run() && orbit_dots(NULL) == 0);
+            else CHECK(orbit_dots(NULL) == 5 && text_run("5") && text_run("working") && pet_run() == NULL);   // a1's question closed with the drop: it works on
         }
-    // an Orbit with no dot holds still, unlinked or with nobody working: a feed redraws it, not a timer (Notices' minute edge)
-    calm_model(POD_CALM_ORBIT);
-    pod_model_link(&CM, false);
-    CHECK(ph_needs_calm_next_ms(&CN, &CM, 10) == 60000);
-    calm_model(POD_CALM_ORBIT);
-    for (int i = 0; i < CM.agent_count; i++) pod_model_turn(&CM, CM.agents[i].id, "done", NULL, 0, 2000);
-    CHECK(pod_home_working(&CM) == 0 && ph_needs_calm_next_ms(&CN, &CM, 10) == 60000);
 }
 
 // ---- The Needs mode's Talk, Tabs and agents lists (ph_needs_talk.c) ----
@@ -1025,14 +1101,22 @@ static void views_test_needs_render(void)
     pod_model_wall(&TM, 1796812920u, 0, true, 0);
     const pod_talked_t two[2] = {talked("far", "faraway", "codex", "vscode", POD_TALKED_WORKING), talked("w1", "worker", "codex", "vscode", POD_TALKED_IDLE)};
     pod_model_talked(&TM, two, 2);
-    // The calm screen: the scene nav->calm names, as ph_needs_calm draws it
-    for (int c = POD_CALM_STANDBY; c <= POD_CALM_ORBIT; c++) {
-        pod_nav_init_needs(&TN, &TM);
-        TN.calm = (pod_calm_t)c;
-        fresh(); ph_needs_calm(&F, &TN, &TM, 1234); keep_alone();
-        fresh(); ph_render(&F, &TN, &TM, 1234);
-        CHECK(as_alone() && S.count > 0);
+    // The calm screen: the scene nav->calm names, as ph_needs_calm draws it; then with nobody working (Orbit: Claude asleep)
+    for (int asleep = 0; asleep < 2; asleep++) {
+        if (asleep) for (int i = 0; i < TM.agent_count; i++) pod_model_turn(&TM, TM.agents[i].id, "done", NULL, 0, 1000);
+        CHECK(pod_home_working(&TM) == 0 || !asleep);
+        for (int c = POD_CALM_STANDBY; c <= POD_CALM_ORBIT; c++) {
+            pod_nav_init_needs(&TN, &TM);
+            TN.calm = (pod_calm_t)c;
+            fresh(); ph_needs_calm(&F, &TN, &TM, 1234); keep_alone();
+            fresh(); ph_render(&F, &TN, &TM, 1234);
+            CHECK(as_alone() && S.count > 0);
+        }
     }
+    talk_model();
+    pod_model_mode(&TM, POD_MODE_NEEDS);
+    pod_model_wall(&TM, 1796812920u, 0, true, 0);
+    pod_model_talked(&TM, two, 2);
     // Talk's lists, each as its view draws it
     static const struct { pod_view_t v; int tab; const char *id; } LISTS[] = {
         {POD_V_TALK_LIST, 0, ""}, {POD_V_TABS_LIST, 0, ""}, {POD_V_AGENTS_LIST, 0, "s0"}, {POD_V_AGENTS_LIST, POD_TAB_APP, "vscode"}};
@@ -1059,9 +1143,9 @@ static void views_test_needs_render(void)
     }
     // Not on the calm screen
     pod_nav_init_needs(&TN, &TM);
-    TN.calm = POD_CALM_RIPPLE;
+    TN.calm = POD_CALM_ORBIT;
     fresh(); ph_render(&F, &TN, &TM, 0);
-    CHECK(no_band() && ph_band_count(&TN, &TM, NULL) == 0 && text_run("All clear"));
+    CHECK(no_band() && ph_band_count(&TN, &TM, NULL) == 0 && text_run("working"));
     // The card up: the Inbox page, as ph_needs_page draws it, and no band
     talk_at(POD_V_TALK_LIST, 0, "", 0);
     CHECK(ht_needs_open(&TM.needs, "n1", false, 0));
@@ -1170,7 +1254,7 @@ static void views_test_needs_pacing(void)
     pod_nav_init_needs(&TN, &TM);
     for (int c = POD_CALM_STANDBY; c <= POD_CALM_ORBIT; c++) {
         TN.calm = (pod_calm_t)c;
-        CHECK(pod_view_next_ms(&TN, &TM, 1234) == ph_needs_calm_next_ms(&TN, &TM, 1234));
+        CHECK(pod_view_next_ms(&TN, &TM, 1234) == ph_needs_calm_next_ms(&TN, &TM, 1234) && pod_view_next_ms(&TN, &TM, 1234) <= POD_PH_ANIM_MS);
     }
     pod_model_link(&TM, false);
     CHECK(pod_view_next_ms(&TN, &TM, 1234) == 60000);
