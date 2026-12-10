@@ -169,9 +169,10 @@ export class Browsers {
   }
 
   /**
-   * [from]'s entry, its profile with it, becomes [to]'s (decision 19), and so does its Browser being on: [from]'s browser
-   * is stopped first, in both agents' queues. False, changing nothing, when [from] has no entry or is being deleted, or
-   * [to] has an entry of its own. Rejects when the state file cannot be written: both entries are as they were.
+   * [from]'s entry, its profile with it, becomes [to]'s (decision 19), and so do its Browser being on and its person's
+   * hold: [from]'s browser is stopped first, in both agents' queues. False, changing nothing, when [from] has no entry
+   * or is being deleted, or [to] has an entry of its own. Rejects when the state file cannot be written: both entries
+   * are as they were.
    */
   move(from: string, to: string, prepare?: () => Promise<void>): Promise<boolean> {
     const destinationGeneration = this.generation(to)
@@ -205,6 +206,12 @@ export class Browsers {
           // A later Stop of the destination keeps its choice while receiving the profile.
           if (this.generation(to) === destinationGeneration) s.on[to] = true
           delete s.on[from]
+        }
+        // The person stopped this profile: [to]'s first command must not start it again (#5080). A Stop of [to] during
+        // the move needs no generation check here: it holds [to] itself.
+        if (s.held?.[from]) {
+          s.held[to] = true
+          delete s.held[from]
         }
         // Both ends now have Browser's decision: [from] gave it away and [to] received it. A later row or consecutive
         // move must not replace it with a legacy flag. Delete on or after 2026-12-18, with `adopt`.
@@ -498,9 +505,10 @@ export class Browsers {
     if (profile !== null) await this.deps.containers.remove(profile)
     this.deps.state.update(s => {
       delete s.browsers[agentId]
-      // The agent is gone: nobody is left owing or owed its ready line (notices.ts), and nothing of it is on.
+      // The agent is gone: nobody is left owing or owed its ready line (notices.ts), and nothing of it is on or held.
       delete s.told?.[agentId]
       delete s.on?.[agentId]
+      delete s.held?.[agentId]
       delete s.adopted?.[agentId]
       s.deleting = s.deleting.filter(id => id !== agentId)
     })
