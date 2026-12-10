@@ -136,7 +136,8 @@ export class Browsers {
     podman: Podman
     containers: Containers
     setup: Setup
-    image: () => Promise<string>
+    /** [byPerson]: the person's Start or Retry, which alone builds again an image whose build failed (image.ts). */
+    image: (byPerson: boolean) => Promise<string>
     state: StateFile
     host: BrowserHost
     exitZone: (proxy: NonNullable<BrowserSettings['proxy']>) => Promise<string | null>
@@ -159,11 +160,15 @@ export class Browsers {
     if (connection) deps.podman.useConnection(connection)
   }
 
-  /** `fresh`: Podman is measured again whatever the answer it has, as after a failure the person or agent may have fixed. */
-  start(agentId: string, options: { fresh?: true } = {}): Promise<void> {
+  /**
+   * `fresh`: Podman is measured again whatever the answer it has, as after a failure the person or agent may have fixed.
+   * `byPerson`: the person's Start, which may build again an image whose build failed.
+   */
+  start(agentId: string, options: { fresh?: true; byPerson?: boolean } = {}): Promise<void> {
     const generation = this.generation(agentId)
     const settle = this.newestStart(agentId)
-    return this.queue(agentId, () => this.launch(agentId, generation, { fresh: options.fresh === true, measured: settle }).finally(settle))
+    const measure = { fresh: options.fresh === true, measured: settle }
+    return this.queue(agentId, () => this.launch(agentId, generation, options.byPerson === true, measure).finally(settle))
   }
 
   /**
@@ -289,13 +294,14 @@ export class Browsers {
     await this.queue(agentId, () => this.remove(agentId))
   }
 
+  /** The person's Retry: the agent's own retry is a fresh start, which builds no image whose build failed. */
   retry(agentId: string): Promise<void> {
     clearTimeout(this.restarts.get(agentId)?.timer)
     this.restarts.delete(agentId)
     // A failed install goes again from its step; only Install asks for a password the first time.
     if (this.waiting.has(agentId) && this.states.get(agentId)?.error !== 'needs_setup') return this.setUp()
     // Podman as it is now: its answer from before the failure may be the very thing fixed since.
-    return this.start(agentId, { fresh: true })
+    return this.start(agentId, { fresh: true, byPerson: true })
   }
 
   state(agentId: string): BrowserState | undefined {
@@ -423,16 +429,18 @@ export class Browsers {
       const generation = this.generation(agentId)
       return this.queue(agentId, () => {
         this.setupStarts.delete(agentId)
-        return this.launch(agentId, generation)
+        // Setup runs at the person's Install or Retry, or goes on with one a restart cut off: its starts are theirs.
+        return this.launch(agentId, generation, true)
       })
     }))
   }
 
   /**
-   * [measure]: how this start asks Podman. None after setup: setup has just put Podman here and started it, so its
-   * availability, cached from before, is not asked.
+   * [byPerson]: the person's Start or Retry, which alone builds again an image whose build failed. [measure]: how this
+   * start asks Podman. None after setup: setup has just put Podman here and started it, so its availability, cached from
+   * before, is not asked.
    */
-  private async launch(agentId: string, generation: number, measure?: Measure): Promise<void> {
+  private async launch(agentId: string, generation: number, byPerson: boolean, measure?: Measure): Promise<void> {
     const current = () => this.generation(agentId) === generation
     if (!current()) return
     if (this.states.get(agentId)?.state !== 'setup') this.set(agentId, STARTING)
@@ -468,7 +476,7 @@ export class Browsers {
       // start's end; a stopped machine's start was told before it began.
       measure?.measured()
       const slow = setTimeout(() => { if (current()) this.set(agentId, BUILDING) }, IMAGE_LOOKUP_MS)
-      const image = await this.deps.image().finally(() => clearTimeout(slow))
+      const image = await this.deps.image(byPerson).finally(() => clearTimeout(slow))
       if (!current()) return
       this.set(agentId, STARTING)
       const timeZone = await this.timeZone(agentId, settings)

@@ -285,7 +285,7 @@ export function startAgentBrowser(core: CoreApi, ports: Pick<CorePorts, 'agentBr
   browsers = new Browsers({
     podman, setup, state, log,
     containers,
-    image: () => ensureImage(podman, now(), log),
+    image: byPerson => ensureImage(podman, now(), log, byPerson),
     host: options.host ?? machineHost(),
     exitZone: proxy => exitZone(proxy, options.lookup),
     changed: (agentId) => {
@@ -385,14 +385,14 @@ export function startAgentBrowser(core: CoreApi, ports: Pick<CorePorts, 'agentBr
     }
   }
   /** Its browser, started: once each time it runs here, and not for a guest's (the machine's Podman, memory and network
-   *  are its owner's). */
-  const startFor = (session: RegisteredSession): void => {
+   *  are its owner's). [byPerson]: by its person's Start, which alone builds again an image whose build failed. */
+  const startFor = (session: RegisteredSession, byPerson = false): void => {
     if (session.guest || attached.has(session.agentId) || !isOn(session.agentId)) return
     begin()
     attached.add(session.agentId)
     // Once per agent: its settings are in the state file from its first start on.
     if (listed(session.agentId) === false) count('agent_browser_enabled')
-    void browsers.start(session.agentId)
+    void browsers.start(session.agentId, { byPerson })
   }
 
   /**
@@ -636,7 +636,7 @@ export function startAgentBrowser(core: CoreApi, ports: Pick<CorePorts, 'agentBr
       if (changed === 'held') return HELD
       if (changed === 'changed') count(by === 'person' ? 'agent_browser_started' : 'agent_browser_agent_started')
       log(`agent browser ${agentId}: start by ${by}`)
-      startFor(session)
+      startFor(session, by === 'person')
       return { ok: true }
     } finally {
       if (pendingStarts.get(agentId) === intent) pendingStarts.delete(agentId)

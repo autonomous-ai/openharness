@@ -139,7 +139,7 @@ describe('ensureImage', () => {
   it('a build that succeeds logs its start and how long it took, with no tag', async () => {
     fake.reply(LIST, { stdout: '[]' })
     const log = vi.fn()
-    await expect(ensureImage(podman, NOW, log, clock())).resolves.toBe(TAG)
+    await expect(ensureImage(podman, NOW, log, false, clock())).resolves.toBe(TAG)
     await settled()
     expect(logged(log)).toEqual(['agent browser: image build started', 'agent browser: image built in 42 s'])
   })
@@ -148,7 +148,7 @@ describe('ensureImage', () => {
     fake.reply(LIST, { stdout: images({ name: OLDER, created: 2 }) })
     fake.reply('rmi', { code: 1, stderr: 'image is in use' })
     const log = vi.fn(changed)
-    await expect(ensureImage(podman, NOW, log, clock())).resolves.toBe(OLDER)
+    await expect(ensureImage(podman, NOW, log, false, clock())).resolves.toBe(OLDER)
     await until(() => log.mock.calls.length === 3)
     expect(logged(log)).toEqual([
       'agent browser: image build started',
@@ -161,7 +161,7 @@ describe('ensureImage', () => {
     fake.reply(LIST, { stdout: images({ name: OLDER, created: 2 }) })
     fake.reply('build', { code: 1, stderr: 'no network' })
     const log = vi.fn(changed)
-    await expect(ensureImage(podman, NOW, log, clock())).resolves.toBe(OLDER)
+    await expect(ensureImage(podman, NOW, log, false, clock())).resolves.toBe(OLDER)
     await until(() => log.mock.calls.length === 2)
     await settled()
     expect(logged(log)).toEqual(['agent browser: image build started', 'agent browser: image build failed after 42 s · PodmanError IMAGE_FAILED'])
@@ -248,7 +248,7 @@ describe('ensureImage', () => {
     fake.reply(LIST, { stdout: '[]' })
     fake.reply('build', { code: 100, stdout: apt.join('\n'), stderr: step })
     const log = vi.fn()
-    const error = await ensureImage(podman, NOW, log, clock()).catch((e: unknown) => e)
+    const error = await ensureImage(podman, NOW, log, false, clock()).catch((e: unknown) => e)
     expect((error as PodmanError).state).toBe('image_failed')
     const lines = (error as PodmanError).message.split('\n')
     expect(lines).toHaveLength(50)

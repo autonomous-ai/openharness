@@ -55,19 +55,27 @@ async function build(podman: Podman, tag: string): Promise<void> {
 // One build at a time per Podman: a second browser starting while the image builds waits on the same build, and a
 // build for a newer tag waits for the one in flight.
 const inFlight = new WeakMap<Podman, { tag: string; done: Promise<void> }>()
+// The tag whose build failed last, and when, per Podman, until it builds: only the person's Start or Retry builds it
+// again (decision 10). Built again at every start, a tag that does not build took minutes of CPU at each of an agent's
+// stops and commands and at each restart, while its browser ran on the older image all along (review, #5080).
+const failed = new WeakMap<Podman, { tag: string; at: number }>()
 
 /** The build's log lines, logged once however many browsers wait on it. No tag: a log line carries kinds only. */
 async function timedBuild(podman: Podman, tag: string, log: (line: string) => void, clock: () => number): Promise<void> {
   log('agent browser: image build started')
   const start = clock()
-  const seconds = () => Math.round((clock() - start) / 1000)
+  const seconds = (end: number) => Math.round((end - start) / 1000)
   try {
     await build(podman, tag)
   } catch (error) {
-    log(`agent browser: image build failed after ${seconds()} s · ${errorKind(error)}`)
+    const at = clock()
+    failed.set(podman, { tag, at })
+    log(`agent browser: image build failed after ${seconds(at)} s · ${errorKind(error)}`)
     throw error
   }
-  log(`agent browser: image built in ${seconds()} s`)
+  // Built, it is no failure: once its image is gone (`podman system reset`), any start builds it again.
+  if (failed.get(podman)?.tag === tag) failed.delete(podman)
+  log(`agent browser: image built in ${seconds(clock())} s`)
 }
 
 function buildOnce(podman: Podman, tag: string, log: (line: string) => void, clock: () => number): Promise<void> {
@@ -91,18 +99,27 @@ function buildOnce(podman: Podman, tag: string, log: (line: string) => void, clo
 /**
  * The tag to run: the current one when it exists; else the newest older image at once, while the current one builds
  * in the background; else the current one once built. Throws `image_failed` only when there is no image at all.
+ * A tag whose build failed is built again only for [byPerson], the person's Start or Retry: any other start joins
+ * their build in flight, or else runs the older image, or with none fails `image_failed`, building nothing.
  */
-export async function ensureImage(podman: Podman, now: Date, log: (line: string) => void, clock: () => number = Date.now): Promise<string> {
+export async function ensureImage(podman: Podman, now: Date, log: (line: string) => void, byPerson = false, clock: () => number = Date.now): Promise<string> {
   const tag = imageTag(browserAssetsHash(), now)
   const images = await listImages(podman)
   if (images.some(image => image.name === tag)) return tag
   const older = images.sort((a, b) => b.created - a.created)[0]
+  const failure = failed.get(podman)
+  if (!byPerson && failure?.tag === tag && inFlight.get(podman)?.tag !== tag) {
+    const ago = `it failed ${Math.round((clock() - failure.at) / 1000)} s ago`
+    log(`agent browser: image build skipped · ${ago}; the person's Start or Retry builds it`)
+    if (!older) throw new PodmanError('image_failed', `the image was not built again: ${ago}`)
+    return older.name
+  }
   const built = buildOnce(podman, tag, log, clock)
   if (!older) {
     await built
     return tag
   }
-  // A failed background build never fails a browser: the older image serves until the next start tries again.
+  // A failed background build never fails a browser: the older image serves until the person's Start or Retry.
   built.catch(() => {})
   return older.name
 }
