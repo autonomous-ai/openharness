@@ -102,12 +102,11 @@ idf_component_register(
 target_compile_definitions(${COMPONENT_LIB} PRIVATE HT_WIDTH=1920 HT_HEIGHT=480 PRO_STRIP_LINES=12)
 # needs.c and the card view agree on the letter (needs.h)
 target_compile_definitions(${COMPONENT_LIB} PRIVATE HT_NEEDS_PITCH=48 HT_NEEDS_WINDOW=240 HT_NEEDS_WINDOW_LINE=192)
-# The Pro's hello says it is a Max and offers no update path yet. The update screen is in (max_app.c takes an offer
-# behind the voice gate), but the hello offers no update until the Max's first release: the PM's first-release PR flips
-# CABLE_HELLO_OTA with the first harness-max image, so no daemon polls the manifest for an image that does not exist.
+# The Pro's hello says it is a Max and offers updates (ota "v1"; max_app.c takes an offer behind the voice gate). The
+# daemon offers a Max the `harness-max` manifest key, and nothing while that key is absent from the manifest.
 # The Max has no Inbox mode: no `screen` setting, and no `clock` or `recents` asked for or read.
 # The Pro's build sets none of these.
-target_compile_definitions(${COMPONENT_LIB} PRIVATE "CABLE_BOARD=\"max\"" CABLE_HELLO_OTA=0 CABLE_SCREEN_MODES=0)
+target_compile_definitions(${COMPONENT_LIB} PRIVATE "CABLE_BOARD=\"max\"" CABLE_HELLO_OTA=1 CABLE_SCREEN_MODES=0)
 
 # As the Pro: snprintf() truncates safely, and -O2's format-truncation analysis errors on same-size copies.
 target_compile_options(${COMPONENT_LIB} PRIVATE -Wno-format-truncation)

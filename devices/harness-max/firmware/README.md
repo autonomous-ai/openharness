@@ -2,7 +2,7 @@
 
 M1, the hello and the Overview, for a Waveshare ESP32-P4-NANO-WIFI6-DB with the 8.8-DSI-TOUCH-A panel (480 x 1920,
 used landscape as a 1920 x 480 glass). It speaks the Pro's cable over the P4's USB-Serial-JTAG: the hello says
-`board:"max"` and offers no update until the Max's first release (see "Release over the cable"). The bar shows the
+`board:"max"` and offers updates (see "Release over the cable"). The bar shows the
 computer's agents for the shown app, three to a page, with their pets and states; a tap opens the agent on the
 computer and a sideways swipe moves a page. With no session it shows Not connected; with a session and no agents, No
 agents yet. The Wi-Fi coprocessor stays in reset.
@@ -68,9 +68,9 @@ shows `Updating to <version>`, `Writing the new firmware · keep the cable in` (
 cable in` at 100) and the percent, then `Restarting into <version>` and `Almost there`. A finger already on the glass
 when the screen comes up reaches nothing. A failed update puts the screen under it back and, while linked, shows
 `Update failed · trying again later` for 3 s. After a confirmed update, the first linked screen shows `Updated to
-<version>` once, for 3 s. The hello still offers no update (`CABLE_HELLO_OTA=0` in `main/CMakeLists.txt`, no `ota`):
-the PM's first-release PR flips it together with the first `harness-max` image. The Pro's upload and factory image
-scripts serve the Max with `--board max`.
+<version>` once, for 3 s. The hello offers updates (`CABLE_HELLO_OTA=1` in `main/CMakeLists.txt`, `ota: "v1"`): the
+daemon offers a Max the `harness-max` manifest key, and nothing while that key is absent. The Pro's upload and factory
+image scripts serve the Max with `--board max`.
 
 ## Layout
 
@@ -144,17 +144,14 @@ text while no daemon listens, framed during a session. The image must fit `ota_0
 The PM releases, uploads and flashes, each time on Diego's go. Needs ESP-IDF 5.5.4 at `~/esp/esp-idf-5.5.4` and an
 authenticated `gcloud`. From the repository root:
 
-1. The first release only: flip the hello first, in the same PR as the first image. `CABLE_HELLO_OTA=1` in
-   `main/CMakeLists.txt`, the `_Static_assert` in `main/app/max_app.c`, the Max's hello in
-   `devices/harness-pro/firmware/test/test_pro_hello.py`, the comment in `pro_cable.c`, and the fake Max in
-   `cli/e2e/dialMax.e2e.ts`. Until then the hello carries no `ota`, the daemon logs `not offering firmware` and no Max
-   is offered an image. The script enforces this step: `--dry-run` and the upload refuse while `main/CMakeLists.txt`
-   does not define `CABLE_HELLO_OTA=1` (the flip's PR also turns the last case of `test_upload_checks.sh` from
-   `hello_refused` to `past_hello`).
-2. Preview: `make upload-max ARGS=--dry-run`. It reads the `harness-max` key of the shared manifest
+The hello already offers updates (`CABLE_HELLO_OTA=1` in `main/CMakeLists.txt`). The script holds to it: `--dry-run`
+and the upload refuse while `main/CMakeLists.txt` does not define `CABLE_HELLO_OTA=1`, as an image published to Maxes
+whose hello carries no `ota` is never offered and needs a USB reflash.
+
+1. Preview: `make upload-max ARGS=--dry-run`. It reads the `harness-max` key of the shared manifest
    (`harness/esp32/ota/metadata.json`), picks its patch + 1 (`0.1.0` the first time, when the key is absent), builds
    into this folder's `build-release/` with a throwaway sdkconfig, checks the image, and prints the gcloud commands.
-3. Publish: `make upload-max`. It uploads `harness/esp32-max/bin/X.Y.Z.bin` (never over a published .bin), then
+2. Publish: `make upload-max`. It uploads `harness/esp32-max/bin/X.Y.Z.bin` (never over a published .bin), then
    merges only `data["harness-max"]` = `{version,url,sha256,size}` into the manifest; the Pro's and the round dial's
    keys are untouched. It aborts if the manifest cannot be read, is not an object, or any other key would change, and
    uploads with a generation precondition (a concurrent publish aborts). An existing .bin with the same size and
@@ -162,7 +159,7 @@ authenticated `gcloud`. From the repository root:
    image uploaded, re-run with `make upload-max ARGS=--no-build`: it publishes `build-release/`'s image as it is, once
    it is the next version. Build nothing in between: a plain `--dry-run` rebuilds `build-release/`, and that version
    stays stuck behind the uploaded image. Preview the re-run with `ARGS="--dry-run --no-build"`.
-4. Vet any image by hand: `make upload-max ARGS="--check-only BIN"`.
+3. Vet any image by hand: `make upload-max ARGS="--check-only BIN"`.
 
 An image is refused unless it is chip esp32p4, minimum revision v3.0, project `harness_max`, and a plain `X.Y.Z`
 version, so a Pro image never publishes as the Max's, nor the reverse. Test:

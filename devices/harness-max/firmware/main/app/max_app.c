@@ -58,7 +58,8 @@
 #ifndef CABLE_BOARD
 #error "CABLE_BOARD is not set: main/CMakeLists.txt names the Max in the hello"
 #endif
-_Static_assert(CABLE_HELLO_OTA == 0, "the Max's hello offers no update until its first release (main/CMakeLists.txt)");
+_Static_assert(CABLE_HELLO_OTA == 1,
+               "the Max's hello offers updates (main/CMakeLists.txt): without it no image reaches it over the cable");
 
 static const char *TAG = "max";
 

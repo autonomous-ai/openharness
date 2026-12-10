@@ -182,8 +182,8 @@ if [ "$BOARD" = max ]; then
     HELLO_CMAKELISTS="${UPLOAD_FW_HELLO_CMAKELISTS:-$(dirname "$0")/../../../harness-$BOARD/firmware/main/CMakeLists.txt}"
     hello_offers_ota "$HELLO_CMAKELISTS" || {
         echo "refused: the Max's hello offers no update: $HELLO_CMAKELISTS does not define CABLE_HELLO_OTA=1." >&2
-        echo "Flip it first, in the first release's PR (README, \"Release over the cable\", step 1). An image" \
-             "published before the flip is never offered an update and needs a USB reflash." >&2
+        echo "Set CABLE_HELLO_OTA=1 in the Max's main/CMakeLists.txt first. An image published while its hello" \
+             "offers no update is never offered one and needs a USB reflash." >&2
         exit 1
     }
 fi
