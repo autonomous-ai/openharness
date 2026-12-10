@@ -1,0 +1,1 @@
+typing keys=2 unmatched=1 send_p50_us=200 send_p95_us=1000 send_max_us=1000 echo_p50_us=4000 echo_p95_us=10000 echo_max_us=10000 write_p50_us=200 write_p95_us=500 write_max_us=500 raster_p50_us=6500 raster_p95_us=9600 raster_max_us=9600 total_p50_us=12000 total_p95_us=20000 total_max_us=20000
