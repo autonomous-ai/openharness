@@ -199,7 +199,14 @@ try {
   checkBuild(builtinAssets, lean, leanCore, cli, inbox,
     ...await Promise.all(['hook/notify.mjs', 'hook/statusline.mjs'].map((file) => shippedAsWritten(file))))
 } catch (error) {
-  rmSync(outDir, { recursive: true, force: true })
+  // On Windows a file just written can be held open a moment (an antivirus scan, the indexer), and its removal fails
+  // with EBUSY or EPERM: retried five times, 2 s in all on Node 24. A removal that still fails is logged, and the
+  // build's own error is the one thrown, so the reason the build failed is never hidden by it.
+  try {
+    rmSync(outDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+  } catch (removal) {
+    console.error(`build-bundle: the build failed and ${outDir} could not be removed, so it holds files the check has not passed: ${removal.message}`)
+  }
   throw error
 }
 
