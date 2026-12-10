@@ -698,8 +698,10 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
         const payload = { action: 'who', agentIds }
         const answer = tab ? await askTab(tab, machineId, payload, 8_000) : await rpc(at(machineId), payload, 8_000)
         if (!tab) scopes.set(machineId, answer.accountScope === true ? 'account' : 'old')
-        for (const a of Array.isArray(answer.agents) ? answer.agents as Record<string, unknown>[] : []) {
-          if (typeof a.agentId !== 'string' || typeof a.name !== 'string' || (tab && !agentIds.includes(a.agentId))) continue
+        // Only the harnesses asked for, of any computer: one of this account's answering for others would name them here
+        // before they are in a tab, and keep them named for the minute it is not asked again.
+        for (const a of Array.isArray(answer.agents) ? (answer.agents as Record<string, unknown>[]).slice(0, WHO_IDS) : []) {
+          if (typeof a.agentId !== 'string' || typeof a.name !== 'string' || !agentIds.includes(a.agentId)) continue
           const before = who.get(`${machineId}/${a.agentId}`)
           // Another account's word only for where its harness works, cleaned: its name and engine are its roster's.
           const project = tab ? cleanText(a.project, 200) || undefined : typeof a.project === 'string' ? a.project : undefined
