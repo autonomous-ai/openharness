@@ -87,7 +87,7 @@ scripts serve the Max with `--board max`.
 - `main/app/max_gesture.c`: one finger to a tap, a swipe or a drag.
 - `main/app/max_beat.c`: the heartbeat's 10 s window and its `alive` line.
 - `main/app/max_app_icons.c`, `max_fonts.h`: the 104 px, 72 px and 44 px app icons (committed), with v5's `>_` tile
-  for the daemon's `terminal` at 104 px only, drawn by the Pro's `scripts/gen_app_icons.py --max` in Inter Bold, and
+  for the daemon's `terminal` at all three sizes, drawn by the Pro's `scripts/gen_app_icons.py --max` in Inter Bold, and
   the Max's faces (baked at build).
 - `main/audio/max_audio.c`: the ES8311's ADC and DAC behind the Pro's `audio_capture.h`, the chip lock and the
   amplifier; `max_beep.c`: the chime's pure PCM loop over the Pro's `beep_tone.c`.
