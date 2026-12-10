@@ -61,22 +61,26 @@ src,dst,key=sys.argv[1:4]
 a,b=json.load(open(src)),json.load(open(dst))
 if not isinstance(b,dict) or any(k != key and (k not in b or b[k] != v) for k,v in a.items()):
     sys.exit("abort: merge changed or dropped a key other than %s" % key)'
-# NEXT_PY KEY < manifest: the version the release builds, the key's patch + 1, or 0.1.0 when the key is absent.
-NEXT_PY='import json, re, sys
+# READ_PY KEY < manifest, the start of NEXT_PY and KEY_PY: cur, the key's version, and m, its X.Y.Z parts; cur is None
+# when the key, or its version, is missing or null (#5109). Anything else stops with the reason: not JSON, not an
+# object, an entry that is not an object (a falsy one too: [] once gave 0.1.0), a version that is not an X.Y.Z string.
+READ_PY='import json, re, sys
 key = sys.argv[1]
-d = json.load(sys.stdin)
-if not isinstance(d, dict): sys.exit("manifest is not a JSON object")
-cur = (d.get(key) or {}).get("version")
-if cur is None: print("0.1.0")
-else:
-    m = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", cur)
-    if not m: sys.exit("manifest %s version %r is not X.Y.Z" % (key, cur))
-    print("%s.%s.%d" % (m[1], m[2], int(m[3]) + 1))'
-# KEY_PY KEY < manifest: the key's version, "" when the key is absent; fails unless the manifest is a JSON object.
-KEY_PY='import json, sys
-d = json.load(sys.stdin)
-if not isinstance(d, dict): sys.exit("manifest is not a JSON object")
-print((d.get(sys.argv[1]) or {}).get("version", ""))'
+try: d = json.load(sys.stdin)
+except ValueError as e: sys.exit("abort: manifest is not valid JSON: %s" % e)
+if not isinstance(d, dict): sys.exit("abort: manifest is not a JSON object")
+e = d.get(key)
+if e is not None and not isinstance(e, dict):
+    kind = {bool: "boolean", int: "number", float: "number", str: "string", list: "array"}[type(e)]
+    sys.exit("abort: manifest %s entry is %s %s, not an object" % (key, kind, repr(e)[:60]))
+cur = None if e is None else e.get("version")
+m = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", cur) if isinstance(cur, str) else None
+if cur is not None and not m: sys.exit("abort: manifest %s version %r is not X.Y.Z" % (key, cur))
+'
+# NEXT_PY KEY < manifest: the version the release builds, the key's patch + 1, or 0.1.0 when the key is absent.
+NEXT_PY="$READ_PY"'print("0.1.0" if cur is None else "%s.%s.%d" % (m[1], m[2], int(m[3]) + 1))'
+# KEY_PY KEY < manifest: the key's version, "" when the key is absent.
+KEY_PY="$READ_PY"'print(cur or "")'
 NOCACHE='--cache-control=no-cache, no-store, must-revalidate'
 
 # gcs_generation gs://obj -> prints the generation, or 0 when the object does not exist; any other failure aborts.
@@ -190,7 +194,9 @@ if [ "$BOARD" = max ]; then
 fi
 
 # --- next version from the live manifest: patch+1, 0.1.0 when this key is absent ---
-MANIFEST="$(curl -fsS -H 'Cache-Control: no-cache' "$BASE_URL/$METADATA_PATH")" \
+# -q, first (curl honours it nowhere else): the user's .curlrc is not read, as one that says `include` would put the
+# response headers into the manifest (#5109).
+MANIFEST="$(curl -q -fsS -H 'Cache-Control: no-cache' "$BASE_URL/$METADATA_PATH")" \
     || { echo "error: cannot read $BASE_URL/$METADATA_PATH" >&2; exit 1; }
 versions || exit 1
 
@@ -234,7 +240,8 @@ GEN="$(gcs_generation "$META_GS")" || exit 1
 if [ "$GEN" = 0 ]; then printf '{}' > "$SRC"
 else gcloud storage cp "$META_GS#$GEN" "$SRC" || { echo "abort: cannot fetch $META_GS#$GEN" >&2; exit 1; }
 fi
-GOT="$(key_version < "$SRC")" || { echo "abort: fetched manifest is not a JSON object" >&2; exit 1; }
+# key_version prints its own reason (an abort line) on stderr; this names the copy it was about.
+GOT="$(key_version < "$SRC")" || { echo "abort: cannot read the bucket's manifest $META_GS#$GEN (the reason is above)" >&2; exit 1; }
 [ "$GOT" = "$PREV" ] || { echo "abort: $OTA_KEY is '$GOT' in the bucket but '$PREV' publicly; someone published meanwhile" >&2; exit 1; }
 python3 -I -c "$MERGE_PY" "$SRC" "$DST" "$OTA_KEY" "$VER" "$URL" "$SHA" "$SIZE" || exit 1
 python3 -I -c "$CHECK_PY" "$SRC" "$DST" "$OTA_KEY" || exit 1

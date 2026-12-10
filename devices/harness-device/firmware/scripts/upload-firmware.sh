@@ -113,9 +113,10 @@ trap cleanup EXIT
 #
 # A FAILED READ STOPS THE UPLOAD (#5068, #5069), as a failed read of the manifest does in step 3 (#5051).
 # Falling back to version.txt let a stale one be bumped, or published as it is, below the version already
-# out. So a curl or HTTP error, invalid JSON, a manifest that is not an object, or an OTA_KEY entry whose
-# version is not X.Y.Z (as devices/harness-pro's script refuses it) stops here, before the build and any
-# bucket call, with version.txt untouched, whatever the arguments: an explicit version still needs the read.
+# out. So a curl or HTTP error, invalid JSON, a manifest that is not an object, an OTA_KEY entry that is not
+# an object (named with what it is, #5109), or one whose version is not X.Y.Z (as devices/harness-pro's script
+# refuses both) stops here, before the build and any bucket call, with version.txt untouched, whatever the
+# arguments: an explicit version still needs the read.
 # Only a readable manifest with no OTA_KEY entry (the first release of this key) starts from version.txt.
 # CUR_PY KEY URL < manifest: the entry's version, nothing when the key is absent; anything else exits non-zero.
 CUR_PY='import json,re,sys
@@ -124,16 +125,22 @@ try: d=json.load(sys.stdin)
 except ValueError as e: sys.exit("abort: cannot read %s: manifest is not valid JSON: %s" % (url, e))
 if not isinstance(d,dict): sys.exit("abort: cannot read %s: manifest is not a JSON object" % url)
 if d.get(key) is None: sys.exit(0)
-cur=d[key].get("version") if isinstance(d[key],dict) else None
+e=d[key]
+if not isinstance(e,dict):
+    kind={bool:"boolean",int:"number",float:"number",str:"string",list:"array"}[type(e)]
+    sys.exit("abort: cannot read %s: manifest %s entry is %s %s, not an object" % (url, key, kind, repr(e)[:60]))
+cur=e.get("version")
 if not isinstance(cur,str) or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+",cur):
     sys.exit("abort: cannot read %s: %s version %r is not X.Y.Z" % (url, key, cur))
 print(cur)'
-# curl's stderr stays apart: a read that succeeded can still print there (a .curlrc that says `verbose`), and
-# it is not part of the manifest. On a failure curl's own error is printed just above the abort.
+# -q, first (curl honours it nowhere else): the user's .curlrc is not read (#5109). One that says `include` put
+# the response headers into the manifest, and one that says `verbose` printed on stderr after a good read.
+# curl's stderr stays apart all the same: it is not part of the manifest, and on a failure curl's own error is
+# printed just above the abort.
 # Cache-Control: no-cache, as devices/harness-pro's script reads it: a cached copy names an older version, and
 # step 3's generation check guards only the manifest write, not the version bumped from here.
 META_URL="${GCS_PUBLIC_BASE_URL%/}/${METADATA_PATH#/}"
-MANIFEST="$(curl -fsSL -H 'Cache-Control: no-cache' "$META_URL")" \
+MANIFEST="$(curl -q -fsSL -H 'Cache-Control: no-cache' "$META_URL")" \
   || { echo "abort: cannot read $META_URL: curl failed (its error is above)" >&2; exit 1; }
 CUR="$(printf '%s' "$MANIFEST" | python3 -I -c "$CUR_PY" "$OTA_KEY" "$META_URL")" || exit 1
 PREV="$CUR"   # the published entry's version, empty when absent: step 3 checks the bucket still says it
