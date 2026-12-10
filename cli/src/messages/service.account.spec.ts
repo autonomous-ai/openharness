@@ -458,6 +458,38 @@ describe('who, and the names it learns', () => {
     expect(t.asked('who')).toEqual([['m2', ['builder', 'pm']]])
   })
 
+  it('a request waits only for the computers whose names it needs: one that never answers holds no send by a name known', async () => {
+    // desk, on m3 in tab `ops`, whose computer never answers who: an ask there is held, as one to a computer away is for
+    // its 8 s, until the test lets it fail. Waiting for every computer of the account, each send waited for it (tester,
+    // 2026-12-10: 8 s for the first send of each minute, against 1 ms before the account's reach).
+    let away!: (error: Error) => void
+    const silent = new Promise<never>((_, fail) => { away = fail })
+    const desk: Member = { machineId: 'm3', agentId: 'desk' }
+    const t = setup({ tabs: [{ id: 'app', name: 'app', panes: [lead, api], leader: lead }, { id: 'web', name: 'web', panes: [builder, pm], leader: pm },
+      { id: 'ops', name: 'ops', panes: [desk] }], answer: (machineId, payload) => (machineId === 'm3' && payload.action === 'who' ? silent : undefined) })
+    /** The reply once what is under way has settled; null while it still waits. */
+    const settled = async (reply: ReturnType<typeof t.ask>): Promise<Record<string, unknown> | null> => {
+      let got: Record<string, unknown> | null = null
+      void Promise.resolve(reply).then((r) => { got = r })
+      await t.settle()
+      return got
+    }
+    // By its agent id, which the directory lists, before any computer told a name: its computer alone is asked.
+    expect(await settled(t.ask({ action: 'send', pane: '%1', to: 'builder', text: 'one' }))).toMatchObject({ recipients: [{ name: 'builder-buil', state: 'queued' }] })
+    // A minute on, by its whole name: its computer is asked again, which says whether it knows the account's rules.
+    t.tick(WHO_MS)
+    expect(await settled(t.ask({ action: 'send', pane: '%1', to: 'BUILDER-buil', text: 'two' }))).toMatchObject({ recipients: [{ name: 'builder-buil', state: 'queued' }] })
+    expect(await settled(t.ask({ action: 'resolve', name: 'builder-buil' }))).toEqual({ machineId: 'm2', agentId: 'builder', name: 'builder-buil', machine: 'laptop' })
+    expect(t.asked('who')).toEqual([['m2', ['builder', 'pm']], ['m2', ['builder', 'pm']]])
+    // harness send alone waits for its tabmates' computers alone, as before the account's reach: here, none.
+    expect(await settled(t.ask({ action: 'send', pane: '%1' }))).toMatchObject({ roster: expect.stringContaining('api-api') })
+    // A bare name is one harness's only while no other has it: it waits for every computer, until m3 fails as away.
+    const bare = t.ask({ action: 'send', pane: '%1', to: 'pm', text: 'three' })
+    expect(await settled(bare)).toBeNull()
+    away(new MessageError('DISCONNECTED', 'away'))
+    expect(await bare).toMatchObject({ recipients: [{ name: 'pm-pm', state: 'queued' }] })
+  })
+
   it('keeps of a computer\'s answer only the harnesses it was asked for', async () => {
     // m2 answers with a harness it was not asked for, phone, in no tab yet, under a name of its own choosing.
     const t = setup({ answer: (machineId, payload) => (payload.action === 'who' && machineId === 'm2' ? { accountScope: true,

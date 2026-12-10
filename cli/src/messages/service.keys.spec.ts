@@ -326,6 +326,23 @@ describe('harness keys, on the leader\'s computer', () => {
     expect(t.count.mock.calls).toEqual([['agent_keys_refused_not_leader']])
     t.service.stop()
   })
+
+  it('keys by a name the names known find wait for the teammate\'s computer alone, never one that does not answer', async () => {
+    // desk, on m3 in tab `ops`, whose computer never answers who: waited for, every command would wait its 8 s.
+    const desk: Member = { machineId: 'm3', agentId: 'desk' }
+    const silent = new Promise<never>(() => {})
+    const t = setup({ tabs: [...ACROSS, { id: 'ops', name: 'ops', panes: [desk] }], rpc: async (target, payload) => {
+      if (payload.action === 'who' && target.machineId === 'm3') return silent
+      if (payload.action === 'who') return { agents: M2_AGENTS.map((s) => ({ agentId: s.agentId, name: s.agentId, engine: s.engine })), accountScope: true }
+      return { state: 'sent' }
+    } })
+    let reply: Record<string, unknown> | null = null
+    // By its agent id, which the directory lists, before any computer told a name.
+    void Promise.resolve(t.ask({ action: 'keys', pane: '%1', to: 'builder', keys: ['Enter'] })).then((r) => { reply = r })
+    for (let i = 0; i < 20; i++) await new Promise((done) => setImmediate(done))
+    expect(reply).toMatchObject({ state: 'sent' })
+    expect(t.rpcCalls.filter(([, p]) => p.action === 'who').map(([machineId]) => machineId)).toEqual(['m2'])
+  })
 })
 
 describe('harness keys, on the teammate\'s computer', () => {
