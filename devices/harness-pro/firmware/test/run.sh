@@ -194,6 +194,9 @@ python3 "$here/test_pro_hello.py"
 bash "$here/test_upload_checks.sh"
 # The factory image: flash_args checks and the merge at 0x0, offline on synthetic parts.
 python3 -I "$here/test_factory_image.py"
+# One board per USB hub while flashing (#5115): the hub check and flash.sh's refusal, offline on recorded device lists.
+python3 -I "$here/test_usb_neighbours.py"
+bash "$here/test_flash_checks.sh"
 
 python3 "$here/test_logos.py"
 python3 "$here/test_app_icons.py"

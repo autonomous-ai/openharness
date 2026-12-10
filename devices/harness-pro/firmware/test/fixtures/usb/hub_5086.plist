@@ -1,0 +1,129 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>IOObjectClass</key>
+	<string>IORegistryEntry</string>
+	<key>IORegistryEntryChildren</key>
+	<array>
+		<dict>
+			<key>IOObjectClass</key>
+			<string>AppleT6000USBXHCI</string>
+			<key>IORegistryEntryChildren</key>
+			<array/>
+			<key>IORegistryEntryName</key>
+			<string>AppleT6000USBXHCI</string>
+			<key>locationID</key>
+			<integer>0</integer>
+		</dict>
+		<dict>
+			<key>IOObjectClass</key>
+			<string>AppleT6000USBXHCI</string>
+			<key>IORegistryEntryChildren</key>
+			<array/>
+			<key>IORegistryEntryName</key>
+			<string>AppleT6000USBXHCI</string>
+			<key>locationID</key>
+			<integer>16777216</integer>
+		</dict>
+		<dict>
+			<key>IOObjectClass</key>
+			<string>AppleT6000USBXHCI</string>
+			<key>IORegistryEntryChildren</key>
+			<array/>
+			<key>IORegistryEntryName</key>
+			<string>AppleT6000USBXHCI</string>
+			<key>locationID</key>
+			<integer>33554432</integer>
+		</dict>
+		<dict>
+			<key>IOObjectClass</key>
+			<string>AppleT6000USBXHCI</string>
+			<key>IORegistryEntryChildren</key>
+			<array>
+				<dict>
+					<key>IOObjectClass</key>
+					<string>IOUSBHostDevice</string>
+					<key>IORegistryEntryChildren</key>
+					<array>
+						<dict>
+							<key>IOObjectClass</key>
+							<string>IOUSBHostDevice</string>
+							<key>IORegistryEntryName</key>
+							<string>USB JTAG_serial debug unit</string>
+							<key>USB Product Name</key>
+							<string>USB JTAG/serial debug unit</string>
+							<key>USB Serial Number</key>
+							<string>AA:BB:CC:00:00:01</string>
+							<key>idProduct</key>
+							<integer>4097</integer>
+							<key>idVendor</key>
+							<integer>12346</integer>
+							<key>locationID</key>
+							<integer>51445760</integer>
+						</dict>
+						<dict>
+							<key>IOObjectClass</key>
+							<string>IOUSBHostDevice</string>
+							<key>IORegistryEntryName</key>
+							<string>USB Keyboard</string>
+							<key>idProduct</key>
+							<integer>591</integer>
+							<key>idVendor</key>
+							<integer>1452</integer>
+							<key>locationID</key>
+							<integer>51511296</integer>
+						</dict>
+						<dict>
+							<key>IOObjectClass</key>
+							<string>IOUSBHostDevice</string>
+							<key>IORegistryEntryName</key>
+							<string>USB JTAG_serial debug unit</string>
+							<key>USB Product Name</key>
+							<string>USB JTAG/serial debug unit</string>
+							<key>USB Serial Number</key>
+							<string>AA:BB:CC:00:00:02</string>
+							<key>idProduct</key>
+							<integer>4097</integer>
+							<key>idVendor</key>
+							<integer>12346</integer>
+							<key>locationID</key>
+							<integer>51576832</integer>
+						</dict>
+						<dict>
+							<key>IOObjectClass</key>
+							<string>IOUSBHostDevice</string>
+							<key>IORegistryEntryName</key>
+							<string>USB JTAG_serial debug unit</string>
+							<key>USB Product Name</key>
+							<string>USB JTAG/serial debug unit</string>
+							<key>USB Serial Number</key>
+							<string>AA:BB:CC:00:00:03</string>
+							<key>idProduct</key>
+							<integer>4097</integer>
+							<key>idVendor</key>
+							<integer>12346</integer>
+							<key>locationID</key>
+							<integer>51642368</integer>
+						</dict>
+					</array>
+					<key>IORegistryEntryName</key>
+					<string>USB2.1 Hub</string>
+					<key>idProduct</key>
+					<integer>1552</integer>
+					<key>idVendor</key>
+					<integer>1507</integer>
+					<key>locationID</key>
+					<integer>51380224</integer>
+				</dict>
+			</array>
+			<key>IORegistryEntryName</key>
+			<string>AppleT6000USBXHCI</string>
+			<key>locationID</key>
+			<integer>50331648</integer>
+		</dict>
+	</array>
+	<key>IORegistryEntryName</key>
+	<string>Root</string>
+</dict>
+</plist>
