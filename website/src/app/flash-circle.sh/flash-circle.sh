@@ -199,11 +199,13 @@ pinned_esptool() {  # <asset>
   pinned="$(esptool_pinned_sha "$asset")"
   say ">> installing esptool $ESPTOOL_VERSION ($asset)"
 
-  # 1. Our mirror first: it is reachable from networks that block GitHub, and it serves its own
-  #    .sha256 so it stays verifiable even for a version this script has no pin for.
+  # 1. Our mirror first: it is reachable from networks that block GitHub. Its download is checked
+  #    against the pin, never against the mirror's word: FLASHER_BASE follows GCS_BUCKET, which any
+  #    shell can export. Only a version with no pin (circle flash only: --esptool-path refuses one)
+  #    falls back to the mirror's own .sha256.
   mirror_url="${FLASHER_BASE%/}/esptool/${ESPTOOL_VERSION}/${asset}"
-  mirror_sha="$(curl -fsL --retry 1 "${mirror_url}.sha256" 2>/dev/null | awk '{print $1}' || true)"
-  [ -z "$mirror_sha" ] && mirror_sha="$pinned"
+  mirror_sha="$pinned"
+  [ -n "$mirror_sha" ] || mirror_sha="$(curl -fsL --retry 1 "${mirror_url}.sha256" 2>/dev/null | awk '{print $1}' || true)"
   if [ -n "$mirror_sha" ] && esptool_install_from "$mirror_url" "$mirror_sha" "$asset" "$dir"; then
     say "   installed from the mirror ✓"; return 0
   fi
@@ -250,11 +252,14 @@ ensure_esptool() {
 }
 
 # --esptool-path: the Harness Pro's scripts take their esptool from here, so the build for the machine
-# and its sha256 are picked in one place. Only the pinned esptool counts, never a local one of another
-# version. Progress goes to stderr: stdout carries the absolute path alone.
+# and its sha256 are picked in one place. Only a pinned version counts, installed against its pin; never
+# a local esptool, and never a version this script has no pin for. Progress goes to stderr: stdout
+# carries the absolute path alone.
 if [ "$ESPTOOL_PATH" -eq 1 ]; then
   exec 3>&1 1>&2
   asset="$(esptool_asset)"
+  [ -n "$(esptool_pinned_sha "$asset")" ] || die "esptool $ESPTOOL_VERSION has no pinned sha256 in this flasher
+  (${asset%.tar.gz}): the Harness Pro takes only a pinned esptool. Unset ESPTOOL_VERSION and re-run."
   pinned_esptool "$asset" || die "no esptool for this machine (${asset%.tar.gz}): neither the mirror
   ($FLASHER_BASE) nor the esptool release could be reached. Connect to the network once and re-run:
   it is installed into $CACHE_DIR, checked against its sha256."
