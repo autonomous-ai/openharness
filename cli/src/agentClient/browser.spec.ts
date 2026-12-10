@@ -162,10 +162,7 @@ describe('harness browser', () => {
     const rows: Array<[string, Answer, number, 'out' | 'err', string]> = [
       ['ok', { ok: true, text: 'https://example.com · Example' }, 0, 'out', 'https://example.com · Example'],
       ['ok with failed', { ok: true, text: 'Element not found; take a new snapshot', failed: true }, 1, 'err', 'Element not found; take a new snapshot'],
-      ['NOT_READY starting', { error: 'NOT_READY', state: 'starting' }, 1, 'err', 'Browser is starting'],
-      ['NOT_READY setup', { error: 'NOT_READY', state: 'setup' }, 1, 'err', 'Browser is being set up'],
-      ['NOT_READY needs_setup', { error: 'NOT_READY', state: 'needs_setup' }, 1, 'err', "Browser isn't set up"],
-      ['NOT_READY podman_down', { error: 'NOT_READY', state: 'podman_down' }, 1, 'err', 'Podman is not running'],
+      ['NOT_READY needs_setup with no cause', { error: 'NOT_READY', state: 'needs_setup' }, 1, 'err', "Browser isn't set up"],
       ['NOT_READY of a state this CLI does not know', { error: 'NOT_READY', state: 'newer_state' }, 1, 'err', "Browser isn't available right now"],
       ['BUSY', { error: 'BUSY' }, 1, 'err', 'Browser is busy. Try again.'],
       ['TOOL_TIMEOUT', { error: 'TOOL_TIMEOUT' }, 1, 'err', 'snapshot timed out'],
@@ -189,6 +186,110 @@ describe('harness browser', () => {
         expect(stream === 'out' ? r.err : r.out).toBe('')
       })
     }
+  })
+
+  describe('each not-ready reply\'s line and fix', () => {
+    const MACHINE = 'podman-machine-default'
+    const AGAIN = 'Run this command again.'
+    const SAME = (line: string) => [() => line, line] as const
+    /** The reply's state and its step or cause; macOS's line (given the machine's ` <name>`, or nothing); Linux's. */
+    const rows: Array<readonly [name: string, reply: Record<string, unknown>, mac: (m: string) => string, linux: string]> = [
+      ['setup, starting Podman', { state: 'setup', step: 'starting_podman' }, ...SAME(`Starting Podman. ${AGAIN}`)],
+      ['setup, building', { state: 'setup', step: 'building' }, ...SAME(`Building the image (first time, about 3 min). ${AGAIN}`)],
+      ['setup, installing', { state: 'setup', step: 'installing' }, ...SAME(`Browser is being set up. ${AGAIN}`)],
+      ['setup with no step', { state: 'setup' }, ...SAME(`Browser is being set up. ${AGAIN}`)],
+      ['starting, checking Podman', { state: 'starting', step: 'checking_podman' }, ...SAME(`Checking Podman. ${AGAIN}`)],
+      ['starting', { state: 'starting' }, ...SAME(`Browser is starting. ${AGAIN}`)],
+      ['podman_memory', { state: 'podman_memory' },
+        (m) => 'Podman\'s machine has less than 3 GB of memory; the browser needs 3 GB (4 GB advised). Run `podman ps`: if '
+          + `anything runs, ask your person first. Then: \`podman machine stop${m} && podman machine set --memory 4096${m} && `
+          + `podman machine start${m}\`, and run this again.`,
+        "This computer has less than 3 GB for Podman; the browser can't run here. Ask your person."],
+      ['needs_setup, no Podman', { state: 'needs_setup', cause: 'no_podman' },
+        () => "Podman isn't installed. Run `brew install podman && podman machine init --memory 4096 && podman machine start`, then run this again.",
+        "Podman isn't installed. Install podman with your package manager (`sudo apt install podman` or `sudo dnf install podman`): "
+          + 'ask your person for the password. Then run this again.'],
+      ['needs_setup, no machine', { state: 'needs_setup', cause: 'no_machine' },
+        (m) => `Podman has no machine. Run \`podman machine init --memory 4096${m} && podman machine start${m}\`, then run this again.`,
+        "Browser isn't set up"],
+      ['needs_setup, a machine that won\'t start', { state: 'needs_setup', cause: 'wont_start' },
+        (m) => `Podman's machine won't start. Run \`podman machine start${m}\` and read its error; ask your person if it needs them.`,
+        "Browser isn't set up"],
+      ...(['podman_manual', 'podman_install_failed'] as const).map((state) => [state, { state },
+        () => 'Install Podman yourself: `brew install podman`. Then run this again.',
+        'Install Podman yourself with your package manager (ask your person for the password). Then run this again.'] as const),
+      ['podman_old', { state: 'podman_old' },
+        () => 'Podman is older than 4.6. Run `brew upgrade podman`, then run this again.',
+        'Podman is older than 4.6. Update it with your package manager (ask your person for the password), then run this again.'],
+      ['podman_down', { state: 'podman_down' },
+        (m) => `Podman isn't answering. Run \`podman machine start${m}\`, then run this again.`,
+        "Podman isn't answering. `podman info` shows why. Then run this again."],
+      ['browser_limit', { state: 'browser_limit' },
+        ...SAME('Too many browsers run on this computer for its memory. Ask your person to stop one, then run this again.')],
+      ['image_failed', { state: 'image_failed' }, ...SAME("The browser's image didn't build. Ask your person to press Retry in your Browser.")],
+      ...([
+        ['profile_unwritable', "Browser can't save its login"], ['proxy_failed', 'Proxy is not reachable'],
+        ['device_failed', "Device settings didn't apply"], ['browser_stopped', 'Browser stopped'],
+      ] as const).map(([state, line]) => [state, { state }, ...SAME(`${line}. Ask your person to press Retry in your Browser.`)] as const),
+      ['state_unreadable', { state: 'state_unreadable' }, ...SAME("Harness can't read its browser data. Ask your person.")],
+    ]
+    const cases = rows.flatMap(([name, reply, mac, linux]) => (['darwin', 'linux'] as const).flatMap((platform) =>
+      [undefined, MACHINE].map((machine) => ({
+        name: `${name} on ${platform}${machine ? ' with its machine' : ''}`,
+        platform, answer: { error: 'NOT_READY', ...reply, ...(machine ? { machine } : {}) },
+        line: platform === 'darwin' ? mac(machine ? ` ${machine}` : '') : linux,
+      }))))
+    it.each(cases)('$name', async ({ platform, answer, line }) => {
+      const r = await run(['snapshot'], { platform, answer })
+      expect(r.code).toBe(1)
+      expect(r.err).toBe(`${line}\n`)
+      expect(r.out).toBe('')
+    })
+
+    it('Linux podman_memory names no command', async () => {
+      const r = await run(['snapshot'], { platform: 'linux', answer: { error: 'NOT_READY', state: 'podman_memory', machine: MACHINE } })
+      expect(r.err).not.toContain('`')
+      expect(r.err).not.toContain(MACHINE)
+    })
+
+    it('a reply with an unknown cause prints today\'s line', async () => {
+      for (const platform of ['darwin', 'linux'] as const) {
+        const r = await run(['snapshot'], { platform, answer: { error: 'NOT_READY', state: 'needs_setup', cause: 'newer_cause' } })
+        expect(r.code).toBe(1)
+        expect(r.err).toBe("Browser isn't set up\n")
+      }
+    })
+  })
+
+  describe('the agent\'s own start and stop', () => {
+    it('HELD exits 4 with the line that names the person', async () => {
+      const r = await run(['snapshot'], { answer: { error: 'HELD' } })
+      expect(r.code).toBe(4)
+      expect(r.err).toBe('Your person stopped your browser. Ask them to start it: Browser in your chat.\n')
+      expect(r.out).toBe('')
+    })
+
+    it('SERVICE_UNAVAILABLE says try again', async () => {
+      const r = await run(['snapshot'], { answer: { error: 'SERVICE_UNAVAILABLE', service: 'agentBrowser', retryable: true } })
+      expect(r.code).toBe(1)
+      expect(r.err).toBe("Browser didn't answer. Try again.\n")
+    })
+
+    it('STOPPED_BY_AGENT prints Browser stopped. and exits 4', async () => {
+      const r = await run(['snapshot'], { answer: { error: 'STOPPED_BY_AGENT' } })
+      expect(r.code).toBe(4)
+      expect(r.err).toBe('Browser stopped.\n')
+      expect(r.out).toBe('')
+    })
+
+    it('STATE_UNREADABLE prints the state\'s line', async () => {
+      for (const argv of [['snapshot'], ['stop']]) {
+        const r = await run(argv, { answer: { error: 'STATE_UNREADABLE' } })
+        expect(r.code).toBe(1)
+        expect(r.err).toBe("Harness can't read its browser data. Ask your person.\n")
+        expect(r.out).toBe('')
+      }
+    })
   })
 
   it('navigate waits 75 s, wait 45 s, the rest 35 s, and says <command> timed out after', async () => {
