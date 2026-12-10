@@ -420,7 +420,8 @@ static uint32_t scene_hash(void)
         for (size_t k = 0; k < sizeof S.runs[i]; k++) h = (h ^ ((const unsigned char *)&S.runs[i])[k]) * 16777619u;
     return h;
 }
-// A moving calm scene (#5086): it wakes on the 33 ms frame (POD_PET_STEP_MS), never between.
+// A moving calm scene (#5086): it wakes on the 33 ms frame (POD_PET_STEP_MS), never between, and every frame draws something new (a
+// motion stepped coarser than the frame, as Orbit's dots once moved in whole degrees, every 67 ms, would gain nothing from it).
 // It is drawn from the clock alone, so the scene at a time is the same whatever frames came before it (33 ms apart or 66): the
 // faster frame makes it smoother, never faster.
 static void calm_moves_every_frame(void)
@@ -431,14 +432,18 @@ static void calm_moves_every_frame(void)
     }
     const uint32_t end = 99 * POD_PH_ANIM_MS;
     uint32_t prev = 0, at_end[2];
+    int same = 0;
     for (int cadence = 0; cadence < 2; cadence++) {
         const uint32_t step = cadence ? POD_PH_ANIM_MS : POD_PET_STEP_MS;
         for (uint32_t t = end - 30 * step; t <= end; t += step) {
             calm_at(t);
-            prev = scene_hash();
+            const uint32_t h = scene_hash();
+            if (!cadence && t > end - 30 * step) same += h == prev;
+            prev = h;
         }
         at_end[cadence] = prev;
     }
+    CHECK(same <= 1);   // (StandBy's colon alone may hold one frame as its fade turns)
     calm_at(end);
     CHECK(at_end[0] == at_end[1] && at_end[0] == scene_hash());
 }
