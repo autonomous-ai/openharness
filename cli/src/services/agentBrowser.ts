@@ -312,6 +312,13 @@ export function startAgentBrowser(core: CoreApi, ports: Pick<CorePorts, 'agentBr
   /** The agents whose own stop came after their last start, the person's or their own: a start of theirs it overtook is
    *  answered so. Read only then, and taken back at the next start, the person's Stop or the agent's purge. */
   const stoppedByAgent = new Set<string>()
+  /**
+   * The failure the agent's own stop turned off, when it is one the agent cannot fix: its next command answers it and
+   * starts nothing, so an image that does not build is built at most once per its person's Start or Retry (decision 10).
+   * Kept in memory until its person's Start, or its purge; a Retry needs a browser shown, and the agent's next stop of
+   * one decides again.
+   */
+  const stoppedFailures = new Map<string, BrowserState>()
   /** Whether the state file lists the agent; null when the file cannot be read. */
   const listed = (agentId: string): boolean | null => {
     try { return Object.hasOwn(state.read().browsers, agentId) } catch { return null }
@@ -455,6 +462,7 @@ export function startAgentBrowser(core: CoreApi, ports: Pick<CorePorts, 'agentBr
     } else if (event.kind === 'purged') {
       pendingStarts.delete(event.agentId)
       stoppedByAgent.delete(event.agentId)
+      stoppedFailures.delete(event.agentId)
       live.delete(event.agentId)
       notices.ended(event.agentId)
       // One started and not yet in the file is deleted too, and so is one a file that cannot be read may hold: its delete
@@ -638,6 +646,7 @@ export function startAgentBrowser(core: CoreApi, ports: Pick<CorePorts, 'agentBr
   const startByPerson = async (agentId: string, asker: Asker): Promise<Reply> => {
     if (!mayOpenBrowser(asker)) return { error: 'NOT_OWNER' }
     stoppedByAgent.delete(agentId)
+    stoppedFailures.delete(agentId)
     const shown = browsers.state(agentId)
     if (shown) return shown.state === 'failed' ? retry(agentId, asker) : { ok: true }
     return turnOn(agentId, 'person')
@@ -656,15 +665,16 @@ export function startAgentBrowser(core: CoreApi, ports: Pick<CorePorts, 'agentBr
   }
 
   /**
-   * A command of the agent's on its browser that is off starts it, unless its person's Stop holds it, and answers what
-   * Podman's measure found. A start already on its way, the person's or another command's, is joined and never
-   * superseded, so the person's Start is not lost to their agent's command: once it is past catch-up, this command
-   * waits for its measure too.
+   * A command of the agent's on its browser that is off starts it, unless its person's Stop holds it or its own stop
+   * turned off a failure it cannot fix (`stoppedFailures`, answered as it was), and answers what Podman's measure found.
+   * A start already on its way, the person's or another command's, is joined and never superseded, so the person's Start
+   * is not lost to their agent's command: once it is past catch-up, this command waits for its measure too.
    */
   const startByAgent = async (agentId: string, closed?: AbortSignal): Promise<Reply> => {
     const joined = pendingStarts.get(agentId)
     if (joined) await joined.done
-    const started: Reply = joined ? { ok: true } : isHeld(agentId) ? HELD : await turnOn(agentId, 'agent')
+    const failure = stoppedFailures.get(agentId)
+    const started: Reply = joined ? { ok: true } : isHeld(agentId) ? HELD : failure ? notReady(failure) : await turnOn(agentId, 'agent')
     return said(agentId, started.ok === true ? await measuredAnswer(agentId, closed) : started)
   }
 
@@ -699,9 +709,14 @@ export function startAgentBrowser(core: CoreApi, ports: Pick<CorePorts, 'agentBr
    */
   const stopByAgent = (agentId: string): Reply => {
     const superseded = pendingStarts.delete(agentId)
+    const shown = browsers.state(agentId)
+    // A failure the agent cannot fix stays its next command's answer: started again by a loop of stops and commands, an
+    // image that does not build was built at each one (review, #5080). Any other browser it stops leaves none.
+    if (shown?.state === 'failed' && !AGENT_FIXABLE.has(shown.error!)) stoppedFailures.set(agentId, shown)
+    else if (shown) stoppedFailures.delete(agentId)
     // Stopped when it runs, readies or has failed, or when a pane move queued to it would turn it on (its stop keeps that
     // off), never for a removal already queued: a loop of stops queued one each, without bound (review, #5080).
-    const running = attached.delete(agentId) || browsers.state(agentId) !== undefined || moving.has(agentId)
+    const running = attached.delete(agentId) || shown !== undefined || moving.has(agentId)
     // A stop that changes nothing is not said: such a loop would fill the log.
     if (superseded || running || isOn(agentId)) log(`agent browser ${agentId}: stop by agent`)
     stoppedByAgent.add(agentId)
