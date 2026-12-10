@@ -138,15 +138,18 @@ print(path)
 
 # The fake idf.py: `-C <dir> -B <build dir> ... build` writes <build dir>/interns_commander.bin stamped with
 # FAKE_BUILD_VERSION, or else the version.txt in <dir> (what a real build stamps); `fullclean` does nothing.
-# Every call is appended to FAKE_IDF_LOG.
+# Every call is appended to FAKE_IDF_LOG. FAKE_BUILD_SIGNAL=INT is a Ctrl-C mid-build: SIGINT to the whole process
+# group (the script, this build and its tee), as a terminal sends it; run_upload starts each run in its own group.
 FAKE_IDF = r"""
-import json, os, struct, sys
+import json, os, signal, struct, sys
 args = sys.argv[1:]
 with open(os.environ['FAKE_IDF_LOG'], 'a') as f:
     f.write(json.dumps(args) + '\n')
 src, build = args[args.index('-C') + 1], args[args.index('-B') + 1]
 if args[-1] != 'build':
     sys.exit(0)
+if os.environ.get('FAKE_BUILD_SIGNAL'):
+    os.killpg(os.getpgid(0), getattr(signal, 'SIG' + os.environ['FAKE_BUILD_SIGNAL']))
 version = os.environ.get('FAKE_BUILD_VERSION') or open(os.path.join(src, 'version.txt')).read().strip()
 desc = (struct.pack('<IIII', 0xABCD5432, 0, 0, 0) + version.encode().ljust(32, b'\0')
         + b'interns_commander'.ljust(32, b'\0'))
@@ -211,20 +214,22 @@ class UploadCircle(unittest.TestCase):
         return json.loads(self.state.read_text())['gens'].get(path)
 
     def run_upload(self, *args, default=('--no-build', VER), **hooks):
-        before = (self.fw / 'version.txt').read_text()
+        ver_file = self.fw / 'version.txt'
+        before = ver_file.read_bytes() if ver_file.exists() else None
+        # Its own process group, so a FAKE_BUILD_SIGNAL reaches the script and never this test runner.
         r = subprocess.run(['bash', str(self.fw / 'scripts/upload-firmware.sh'), *(args or default)],
-                           env={**self.env, **hooks}, capture_output=True, text=True, timeout=60)
+                           env={**self.env, **hooks}, capture_output=True, text=True, timeout=60,
+                           start_new_session=True)
         self.out = r.stdout + r.stderr
-        # version.txt keeps the new version only once the manifest is written; any stop puts back the
-        # version it was bumped from (cleanup()), and a run that never bumped leaves it as it was.
-        version_txt = (self.fw / 'version.txt').read_text()
+        # version.txt keeps the new version only once the manifest is written; any stop leaves it byte for byte
+        # as it was before the run (cleanup() puts back what it held, or removes one the run created).
+        after = ver_file.read_bytes() if ver_file.exists() else None
         if r.returncode == 0:
-            self.assertEqual(version_txt, f'{VER}\n', self.out)
-        elif '>> restored version.txt' in self.out:
-            self.assertIn(f'>> restored version.txt to {version_txt.strip()} (release did not complete)', self.out)
-            self.assertNotEqual(version_txt, f'{VER}\n', self.out)
+            self.assertEqual(after, f'{VER}\n'.encode(), self.out)
         else:
-            self.assertEqual(version_txt, before, self.out)
+            self.assertEqual(after, before, self.out)
+            if '>> restored version.txt' in self.out:
+                self.assertIn('>> restored version.txt as it was before the run (release did not complete)', self.out)
         self.assertEqual(list(self.scratch.iterdir()), [], self.out)
         return r.returncode
 
@@ -548,7 +553,7 @@ class UploadCircle(unittest.TestCase):
                 self.assertIn(f'{VER} is being published', self.out)
                 self.assertIn('fullclean', self.out)
                 self.assertIn('run again without --no-build', self.out)
-                self.assertIn('>> restored version.txt to 1.2.2', self.out)
+                self.assertIn('>> restored version.txt as it was before the run', self.out)
                 # Stopped before the bucket: no describe, no read, no write.
                 self.assertEqual(self.calls(), [['storage', '--help']])
                 self.assertEqual(((self.root / META).read_bytes(), self.gen(META)), (before, gen))
@@ -585,7 +590,7 @@ class UploadCircle(unittest.TestCase):
                 self.assertIn('PROJECT_VER in its CMake cache', self.out)
                 self.assertIn('fullclean', self.out)
                 self.assertNotIn('--no-build', self.out)
-                self.assertIn('>> restored version.txt to 1.2.2', self.out)
+                self.assertIn('>> restored version.txt as it was before the run', self.out)
                 # Stopped before the bucket: no describe, no read, no write.
                 self.assertEqual(self.calls(), [['storage', '--help']])
                 self.assertEqual(((self.root / META).read_bytes(), self.gen(META)), (before, gen))
@@ -598,6 +603,82 @@ class UploadCircle(unittest.TestCase):
         self.assertIn(f'fake idf.py: built {VER}', self.out)
         self.assert_commander(self.manifest())
         self.assertEqual((self.root / BIN_OBJ).read_bytes(), IMAGE)
+
+    # A run that stops after writing version.txt puts back the bytes it found (#5110), not the published version it
+    # bumped from: a stale 1.2.2 with 1.2.3 out came back as 1.2.3, and a missing newline or a CRLF changed too.
+    def assert_stopped_build_restores(self, before, **hooks):
+        (self.build / 'interns_commander.bin').unlink()
+        if before is None:
+            (self.fw / 'version.txt').unlink()
+        else:
+            (self.fw / 'version.txt').write_bytes(before)
+        self.seed(META, {'harness-pro': {'version': '0.1.25'}, 'commander': {'version': VER}})
+        meta, gen = (self.root / META).read_bytes(), self.gen(META)
+        self.assertNotEqual(self.run_upload(default=(), **hooks), 0, self.out)
+        self.assertIn(f'>> version: {VER} -> 1.2.4', self.out)
+        self.assertEqual(len(self.idf_log.read_text().splitlines()), 1, self.out)   # stopped in or after the build
+        if before is None:
+            self.assertFalse((self.fw / 'version.txt').exists(), self.out)
+        else:
+            self.assertEqual((self.fw / 'version.txt').read_bytes(), before, self.out)
+        self.assertEqual(self.calls(), [['storage', '--help']])
+        self.assertEqual(((self.root / META).read_bytes(), self.gen(META)), (meta, gen))
+
+    def test_failed_build_restores_version_txt_bytes(self):
+        for before in (b'1.2.2', b'1.2.2\r\n'):
+            with self.subTest(before=before):
+                self.setUp()
+                self.assert_stopped_build_restores(before, FAKE_BUILD_VERSION='0.0.94-habitat')
+                self.assertIn('>> restored version.txt as it was before the run (release did not complete)', self.out)
+
+    def test_interrupted_build_restores_version_txt_bytes(self):
+        self.assert_stopped_build_restores(b'1.2.2', FAKE_BUILD_SIGNAL='INT')
+        self.assertNotIn('fake idf.py: built', self.out)
+        self.assertIn('>> restored version.txt as it was before the run (release did not complete)', self.out)
+
+    def test_failed_build_removes_a_version_txt_it_created(self):
+        self.assert_stopped_build_restores(None, FAKE_BUILD_VERSION='0.0.94-habitat')
+        self.assertIn('>> removed version.txt, which the run created (release did not complete)', self.out)
+
+    # cleanup() acts only on what the run set, never on its names exported in the shell that starts the release:
+    # VER_SAVED=absent removed version.txt on a stop in step 1, a temp file name deleted that file, and PUBLISHED=1
+    # kept a failed build's version.txt.
+    def test_cleanup_takes_nothing_from_the_environment(self):
+        with self.subTest('stop in step 1'):
+            other = self.tmp / 'not-the-runs'
+            other.write_text('kept\n')
+            names = {n: str(other) for n in ('VER_SNAP', 'SRC', 'DST', 'REMOTE_BIN', 'DESCRIBE_ERR', 'BUILD_LOG')}
+            self.assertNotEqual(self.run_upload(VER_SAVED='absent', **names), 0, self.out)   # no manifest
+            self.assertIn('curl failed', self.out)
+            self.assertTrue((self.fw / 'version.txt').exists(), self.out)
+            self.assertTrue(other.exists(), self.out)
+        with self.subTest('failed build'):
+            self.setUp()
+            self.assert_stopped_build_restores(b'1.2.2', FAKE_BUILD_VERSION='0.0.94-habitat', PUBLISHED='1')
+
+    # A run that never changed version.txt does not write it, not even to put it back. A read-only one stopped the run
+    # at the bump, then the put-back failed too and, under set -e, ended cleanup() with its snapshot left behind; an
+    # absent one in a read-only folder was "removed, which the run created".
+    def test_version_txt_the_run_could_not_write_is_left_alone(self):
+        if os.geteuid() == 0:
+            self.skipTest('root writes read-only files')
+        for before in (b'1.2.2\n', None):
+            with self.subTest(before=before):
+                self.setUp()
+                ver_file = self.fw / 'version.txt'
+                if before is None:
+                    ver_file.unlink()
+                else:
+                    ver_file.write_bytes(before)
+                locked = self.fw if before is None else ver_file
+                locked.chmod(0o555)
+                self.addCleanup(locked.chmod, 0o755)
+                self.seed(META, {'harness-pro': {'version': '0.1.25'}, 'commander': {'version': '1.2.2'}})
+                self.assertNotEqual(self.run_upload(), 0, self.out)
+                self.assertIn('version.txt: Permission denied', self.out)
+                self.assertNotIn('restored version.txt', self.out)
+                self.assertNotIn('removed version.txt', self.out)
+                self.assertEqual(self.calls(), [['storage', '--help']])
 
     # A RELEASE ONLY GOES UP (#5075). A version that is not strictly higher than the published one stops in step 1,
     # built or --no-build: before version.txt is written, before the build and before any bucket call. A rollback
