@@ -1,6 +1,6 @@
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -442,9 +442,9 @@ describe('bounded.ps1', () => {
   })
 
   /** Runs bounded.ps1 as a step calls it, with `&` and its exit code passed on, under [shell]. */
-  const runBounded = (shell: string, seconds: number, args: string[], limitMs: number) => new Promise<{ code: number | null; stdout: string; ms: number }>((resolve) => {
-    const quote = (value: string) => `'${value.replace(/'/g, "''")}'`
-    const script = `& ${quote(boundedPs1)} -Seconds ${seconds} -Name 'bounded test' -FilePath ${quote(process.execPath)} -ArgumentList @(${args.map(quote).join(', ')})\nexit $LASTEXITCODE`
+  const quote = (value: string) => `'${value.replace(/'/g, "''")}'`
+  const runBounded = (shell: string, seconds: number, args: string[], limitMs: number, more = '') => new Promise<{ code: number | null; stdout: string; ms: number }>((resolve) => {
+    const script = `& ${quote(boundedPs1)} -Seconds ${seconds} -Name 'bounded test' -FilePath ${quote(process.execPath)} -ArgumentList @(${args.map(quote).join(', ')})${more}\nexit $LASTEXITCODE`
     const started = Date.now()
     const child = spawn(shell, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], { stdio: ['ignore', 'pipe', 'pipe'] })
     let stdout = '', code: number | null = null, exited = false, ms = Infinity
@@ -456,6 +456,29 @@ describe('bounded.ps1', () => {
     // The stdout's end, not the exit: what holds a step is a process holding a copy of the pipe, after the exit.
     child.stdout.on('end', () => { ms = Date.now() - started; done() })
   })
+
+  /** The machine's free commit in MB, what a process that allocates takes from: Win32_OperatingSystem's FreeVirtualMemory. */
+  const freeCommitMb = () => Number(execFileSync('powershell.exe', ['-NoProfile', '-Command', '(Get-CimInstance Win32_OperatingSystem).FreeVirtualMemory'], { encoding: 'utf8' }).trim()) / 1024
+
+  /**
+   * A command that never exits and starts [body] in a node.exe under its own folder, outside the command's tree (its
+   * parent exits at once), as the daemon starts OpenCode outside the step's. [body] writes its pid to the pid file.
+   */
+  const outsideTree = (scratch: string, body: string) => {
+    const folder = join(scratch, 'outside')
+    mkdirSync(folder)
+    const node = join(folder, 'node.exe')
+    copyFileSync(process.execPath, node)
+    const pidFile = join(scratch, 'outside.pid')
+    const started = `require('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); ${body}`
+    const intermediate = `require('node:child_process').spawn(${JSON.stringify(node)}, ['-e', ${JSON.stringify(started)}], { detached: true, stdio: 'ignore' }).unref()`
+    const command = join(scratch, 'command.cjs')
+    writeFileSync(command, `require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(intermediate)}], { stdio: 'inherit' })\nprocess.stdout.write('written before the bound\\n')\nsetInterval(() => {}, 1000)\n`)
+    const pid = () => Number(readFileSync(pidFile, 'utf8'))
+    const alive = () => { try { process.kill(pid(), 0); return true } catch { return false } }
+    const end = () => { if (existsSync(pidFile)) try { process.kill(pid()) } catch { /* already gone */ } }
+    return { folder, command, pid, alive, end }
+  }
 
   // Both: check-install.ps1 runs it under Windows PowerShell 5.1, the OpenCode steps under pwsh 7 (`shell: pwsh`), and
   // each PowerShell has its own Start-Process.
@@ -480,6 +503,46 @@ describe('bounded.ps1', () => {
         expect(() => process.kill(Number(readFileSync(pidFile, 'utf8')), 0)).not.toThrow()
       } finally {
         if (existsSync(pidFile)) try { process.kill(Number(readFileSync(pidFile, 'utf8'))) } catch { /* already gone */ }
+        rmSync(scratch, { recursive: true, force: true })
+      }
+    }, 120_000)
+
+    // Runs 48485187304 and 48490726042: the bind step hung to the job's limit and left no log, as a runner out of memory
+    // runs no timeout and uploads nothing; run 48467047107 shows it, its pwsh dying "Out of memory." 5 min into the
+    // bind. What grew is outside the step's tree (OpenCode, started by the daemon), so the memory floor ends what runs
+    // from the -AlsoEnd folders too, and names the processes holding the most memory first.
+    it.runIf(process.platform === 'win32')(`ends at the memory floor what grows outside the command's tree, naming the processes using the most, under ${shell}`, async () => {
+      const scratch = mkdtempSync(join(tmpdir(), 'bounded-'))
+      // 100 MB every 100 ms, each page written so it is committed, up to 2 GB.
+      const grower = outsideTree(scratch, 'const kept = []; setInterval(() => { if (kept.length < 20) kept.push(Buffer.alloc(100 * 2 ** 20, 1)) }, 100)')
+      // A floor 500 MB under what is free now: the grower reaches it without starving the runner.
+      const floor = Math.floor(freeCommitMb() - 500)
+      try {
+        const run = await runBounded(shell, 300, [grower.command], 90_000, ` -MinFreeMB ${floor} -AlsoEnd ${quote(grower.folder)}`)
+        expect(run.ms, run.stdout).toBeLessThan(90_000)
+        expect(run.code, run.stdout).toBe(125)
+        expect(run.stdout).toContain('written before the bound')
+        expect(run.stdout).toMatch(new RegExp(`^bounded test: ended with \\d+ MB of memory free, under ${floor} MB\\r?$`, 'm'))
+        expect(run.stdout).toMatch(new RegExp(`^bounded test: the most memory: .*\\bnode \\(pid ${grower.pid()}, parent [^)]*\\) \\d+ MB`, 'm'))
+        expect(run.stdout).toContain(`bounded test: ended under ${grower.folder}: node (pid ${grower.pid()})`)
+        expect(grower.alive(), run.stdout).toBe(false)
+      } finally {
+        grower.end()
+        rmSync(scratch, { recursive: true, force: true })
+      }
+    }, 120_000)
+
+    it.runIf(process.platform === 'win32')(`ends on its time bound what runs from the -AlsoEnd folders too, under ${shell}`, async () => {
+      const scratch = mkdtempSync(join(tmpdir(), 'bounded-'))
+      const sleeper = outsideTree(scratch, 'setTimeout(() => {}, 600000)')
+      try {
+        const run = await runBounded(shell, 10, [sleeper.command], 90_000, ` -AlsoEnd ${quote(sleeper.folder)}`)
+        expect(run.code, run.stdout).toBe(124)
+        expect(run.stdout).toContain('bounded test: killed after 10 s')
+        expect(run.stdout).toContain(`bounded test: ended under ${sleeper.folder}: node (pid ${sleeper.pid()})`)
+        expect(sleeper.alive(), run.stdout).toBe(false)
+      } finally {
+        sleeper.end()
         rmSync(scratch, { recursive: true, force: true })
       }
     }, 120_000)
@@ -532,6 +595,13 @@ describe('the install job', () => {
       expect(seconds, step).toBeLessThan(minutes * 60)
       expect(step).not.toMatch(/^ {10}node /m)
     }
+  })
+
+  // Run 48467047107: OpenCode, started by the daemon outside the step's tree, is what runs from the prefix the install
+  // step puts it in; the bind step ends it there on either bound.
+  it('ends what runs from the OpenCode prefix when the bind step\'s bound fires', () => {
+    const bind = windowsYml.match(/^ {6}- name: OpenCode binds[^\n]*\n(?: {8}[^\n]*\n)+/m)?.[0] ?? ''
+    expect(bind).toMatch(/^ {10}& \.\\scripts\\windows-ci\\bounded\.ps1 [^\n]* -AlsoEnd "\$env:RUNNER_TEMP\\opencode"\r?$/m)
   })
 
   // Every tree it keeps is under a dot folder (.harness, .local), which upload-artifact v4 takes for hidden and leaves
