@@ -82,7 +82,7 @@ export function whereFor(pane: string | undefined, owner: typeof paneOwner = pan
 /** The Unix socket on macOS/Linux, or the authenticated daemon pipe on Windows, its daemon proven by the installed
  *  host's table (lib/windows/installedHost.ts). Neither falls back to the port: its listener may belong to another OS
  *  user or outlive a stale daemon record (lib/localTransport.ts). */
-export async function connectSocket(where: Where, options: LocalDaemonOptions = {}): Promise<ClientSocket> {
+export async function connectSocket(where: Where, options: LocalDaemonOptions = {}): Promise<WebSocket> {
   if ((options.platform ?? process.platform) === 'win32') {
     const target = await (options.pipe ?? clientDaemonPipe)(where.dataDir, where.port)
     if (!target) throw new AgentClientError('DAEMON_UNREACHABLE', daemonUnreachableText(null, where.dataDir))

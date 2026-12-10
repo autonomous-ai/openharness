@@ -1,6 +1,5 @@
 library;
 
-
 import 'package:harness/shared/theme/app_icons.dart';
 import 'package:flutter/material.dart';
 
@@ -11,6 +10,7 @@ import '../shared/theme/app_type.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
 import 'engine_identity.dart';
+import 'terminal_panel.dart';
 
 /// The banners an agent's news appears in, stacked in the window's top-right.
 ///
@@ -33,7 +33,9 @@ class AgentAlertBanners extends StatelessWidget {
 
   /// Under the banners, in the same corner and on the same terms: what else
   /// the window offers without blocking the work — Add Phone's card
-  /// (`phone_offer_card.dart`).
+  /// (`phone_offer_card.dart`). Away while a pane's band is on screen
+  /// ([TerminalPanel.bandsOnScreen]): in this corner it covered a lone pane's
+  /// band, and a click on Take control landed on the card (#5035).
   final Widget? footer;
 
   /// How far below the corner the [footer] starts when no banner is above it:
@@ -51,30 +53,39 @@ class AgentAlertBanners extends StatelessWidget {
     return Positioned(
       top: 12,
       right: 12,
+      // One builder for each, not a `Listenable.merge`: a merge made in build
+      // is a new one every build, and its builder let go of both and
+      // listened again each time.
       child: ListenableBuilder(
         listenable: notifier.agentAlerts,
-        builder: (context, _) {
-          final alerts = notifier.agentAlerts.alerts;
-          if (alerts.isEmpty && footer == null) return const SizedBox.shrink();
-          return Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              for (final alert in alerts)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: _Banner(alert: alert, notifier: notifier),
-                ),
-              if (footer case final footer?)
-                Padding(
-                  padding: EdgeInsets.only(
-                    top: alerts.isEmpty ? footerDrop : 0,
+        builder: (context, _) => ValueListenableBuilder<int>(
+          valueListenable: TerminalPanel.bandsOnScreen,
+          builder: (context, bands, _) {
+            final alerts = notifier.agentAlerts.alerts;
+            final footer = bands > 0 ? null : this.footer;
+            if (alerts.isEmpty && footer == null) {
+              return const SizedBox.shrink();
+            }
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                for (final alert in alerts)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: _Banner(alert: alert, notifier: notifier),
                   ),
-                  child: footer,
-                ),
-            ],
-          );
-        },
+                if (footer case final footer?)
+                  Padding(
+                    padding: EdgeInsets.only(
+                      top: alerts.isEmpty ? footerDrop : 0,
+                    ),
+                    child: footer,
+                  ),
+              ],
+            );
+          },
+        ),
       ),
     );
   }

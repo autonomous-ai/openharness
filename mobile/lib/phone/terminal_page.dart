@@ -1186,8 +1186,8 @@ class _TerminalPageState extends State<TerminalPage>
       _questionWatcher?.view != null ? _statusBottom + 22 : _windowBottomInset;
 
   /// The line above the mic, highest first: a two-second message (`✓ 1 yes`, or an error in red),
-  /// what a take is doing, how to answer the question open, the sample's next step. Null when
-  /// there is nothing to say.
+  /// what a take is doing, the guest who controls a read-only pane, how to answer the question
+  /// open, the sample's next step. Null when there is nothing to say.
   ///
   /// ⚠️ **The two-second message outranks the take.** The take's line was first, and a take the
   /// question refused — `✗ no match — tap an answer` — never showed its reason: the refusal also
@@ -1213,6 +1213,14 @@ class _TerminalPageState extends State<TerminalPage>
         text: _keyboardRequested
             ? 'attaching… · keyboard opens when live'
             : 'attaching…',
+        color: tty.faint,
+      );
+    }
+    // A guest of a write-shared harness drives this read-only pane: who, so the owner knows why it
+    // does not type (#5035). A tap, a scroll or a send still takes it. Never the owner's own apps.
+    if (_facts?.session case final session? when session.heldByGuest) {
+      return _StatusLine(
+        text: '${_guestName(session)} controls this terminal',
         color: tty.faint,
       );
     }
@@ -1938,6 +1946,15 @@ class _TerminalPageState extends State<TerminalPage>
   static String _windowName(String name) {
     final characters = name.characters;
     return characters.length <= 12 ? name : characters.take(12).toString();
+  }
+
+  /// The guest holding [session]'s terminal ([TerminalSession.heldByGuest]) as the daemon names
+  /// them, cut after 24 characters as a person counts them, for the reason [_windowName] gives.
+  static String _guestName(TerminalSession session) {
+    final characters = (session.heldBy ?? session.takenOverBy)!.name.characters;
+    return characters.length <= 24
+        ? characters.toString()
+        : '${characters.take(24)}…';
   }
 
   /// Where the reader is while scrolled up in the history, or null at the end — what holds the
@@ -4177,9 +4194,13 @@ class _TerminalPageState extends State<TerminalPage>
   ///
   /// `selectAgent` works out which of the two it is from the stream as it stands, and declines
   /// quietly when the pane cannot be attached at all (its machine went offline meanwhile, the
-  /// agent was withdrawn).
-  Future<void> _takeControl() =>
-      widget.notifier.selectAgent(widget.machineId, widget.agentId);
+  /// agent was withdrawn). A person's own gesture, so it takes the terminal from a guest of a
+  /// write-shared harness too, as arriving on the page does not (#5035).
+  Future<void> _takeControl() => widget.notifier.selectAgent(
+    widget.machineId,
+    widget.agentId,
+    intent: AttachIntent.takeControl,
+  );
 
   /// The sheet's Interrupt: Esc, on a terminal taken back first when another client holds it.
   ///

@@ -14,8 +14,11 @@ import '../shortcuts/keymap_commands.dart';
 import '../shortcuts/keymap_keyboard.dart';
 import '../widgets/terminal_prompt.dart';
 import '../widgets/desktop_chrome.dart';
+import '../widgets/pane_menu.dart';
 import 'harness_comments.dart';
+import 'share_control_history.dart';
 import '../state/app_state.dart';
+import '../state/swarm_navigation.dart' show externalEngineName;
 import '../ws/ws_conn.dart';
 import '../community/publish.dart';
 import '../agent_messages/shared_tab_errors.dart' show sharedTabErrorText;
@@ -33,15 +36,41 @@ Future<void> showShareHarnessDialog(
   String machineId,
   String agentId,
   String name,
-) => showTerminalPrompt<void>(
-  context,
-  builder: (_) => ShareHarnessDialog(
-    name: name,
-    publish: () => publishHarness(app, machineId, agentId),
-    manage: (action, payload) =>
-        app.manageHarnessShares(machineId, agentId, action, payload),
-  ),
-);
+) {
+  final engine = app
+      .stateOf(machineId)
+      ?.agents
+      .where((agent) => agent.id == agentId)
+      .firstOrNull
+      ?.engine;
+  return showTerminalPrompt<void>(
+    context,
+    builder: (_) => ShareHarnessDialog(
+      name: name,
+      engine: engine == null ? null : externalEngineName(engine),
+      publish: () => publishHarness(app, machineId, agentId),
+      manage: (action, payload) =>
+          app.manageHarnessShares(machineId, agentId, action, payload),
+    ),
+  );
+}
+
+/// What Can control hands a guest: keystrokes into the owner's own sign-in.
+class SharePermissionNotice extends StatelessWidget {
+  const SharePermissionNotice({super.key, required this.engine});
+
+  /// The agent's display name (`Claude Code`); null when unknown.
+  final String? engine;
+
+  @override
+  Widget build(BuildContext context) {
+    grid.AppTheme.watch(context);
+    return Text(
+      'They type into your own ${engine ?? 'agent'} login.',
+      style: DesktopChrome.text(size: 13, color: grid.AppPalette.warn),
+    );
+  }
+}
 
 class ShareHarnessDialog extends StatefulWidget {
   const ShareHarnessDialog({
@@ -51,8 +80,12 @@ class ShareHarnessDialog extends StatefulWidget {
     this.publish,
     this.tabMode = false,
     this.errorMachine,
+    this.engine,
   });
   final String name;
+
+  /// The agent's display name, for what Can control means.
+  final String? engine;
 
   /// Inviting people to a shared tab: no link, Access or Comments, and at
   /// most [maxTabInvites] addresses at a time. `list` answers `shares`
@@ -70,7 +103,20 @@ class ShareHarnessDialog extends StatefulWidget {
   State<ShareHarnessDialog> createState() => _ShareHarnessDialogState();
 }
 
-enum _ShareRow { access, people, options, expiry, comments, stop, copy, retry }
+enum _ShareRow {
+  access,
+  people,
+  options,
+  expiry,
+  permission,
+  comments,
+  stop,
+  copy,
+  retry,
+}
+
+/// What a recipient's row in People offers, in the order it shows them.
+enum _Person { permission, history, remove }
 
 const maxTabInvites = 8;
 
@@ -93,6 +139,16 @@ class _ShareHarnessDialogState extends State<ShareHarnessDialog>
   bool _loading = true, _busy = false;
   String? _error, _notice;
   int _days = 30;
+
+  /// What a new invitation lets its people do: `read` or `write`.
+  String _permission = 'read';
+
+  /// The invitation whose Permission menu is open, and the menu's closer.
+  (String, VoidCallback)? _menu;
+
+  /// The invitation whose control history is open, and its spans.
+  String? _historyId;
+  List<Map<String, dynamic>> _spans = const [];
   Map<String, dynamic>? _link;
   bool _collaboration = false, _manualCopy = false;
   int _revision = 0;
@@ -131,10 +187,37 @@ class _ShareHarnessDialogState extends State<ShareHarnessDialog>
     super.dispose();
   }
 
-  /// The invitations that can be revoked (those with an id), in list order.
-  List<Map<String, dynamic>> get _removable => [
-    for (final s in _shares)
-      if (s['id'] is String) s,
+  /// A removed invitation is listed only while its control history is kept.
+  static bool _removed(Map<String, dynamic> share) => share['removed'] == true;
+
+  /// An expired invitation lets no one in, whatever it was for.
+  static bool _controls(Map<String, dynamic> share) =>
+      share['permission'] == 'write' &&
+      !_removed(share) &&
+      share['expired'] != true;
+
+  /// Whether a row's Permission can switch it. The switch invites its email
+  /// again with no days, so an expired row would come back for 30 days:
+  /// adding it again is what renews it. Only a daemon that knows Can control
+  /// answers a row's permission; an older one would reset the expiry and
+  /// change nothing.
+  static bool _switchable(Map<String, dynamic> share) =>
+      !_removed(share) &&
+      share['expired'] != true &&
+      share['permission'] is String;
+
+  /// The People pane's choices after the field and Add people, in order:
+  /// an invitation needs an id to be changed, and a removed one offers only
+  /// its History.
+  List<(String, _Person)> get _personChoices => [
+    for (final share in _shares)
+      if (share['id'] case final String id) ...[
+        if (!widget.tabMode && _switchable(share)) (id, _Person.permission),
+        if (!widget.tabMode &&
+            (_controls(share) || share['hasHistory'] == true))
+          (id, _Person.history),
+        if (!_removed(share)) (id, _Person.remove),
+      ],
   ];
 
   String _message(Object error) => error is SharedTabsFailure
@@ -144,13 +227,17 @@ class _ShareHarnessDialogState extends State<ShareHarnessDialog>
       : error is WsRequestFailure && error.detail != null
       ? error.detail!
       : 'Could not reach this harness. Check the connection and try again.';
-  void _accept(Map<String, dynamic> response) {
-    final removable = _removable;
-    final recipientId =
-        _row == _ShareRow.people &&
-            _choice >= 2 &&
-            _choice - 2 < removable.length
-        ? removable[_choice - 2]['id']
+
+  /// [request] is what was asked: only an answer to a request for the open
+  /// History carries its spans.
+  void _accept(
+    Map<String, dynamic> response, [
+    Map<String, dynamic> request = const {},
+  ]) {
+    final choices = _personChoices;
+    final kept =
+        _row == _ShareRow.people && _choice >= 2 && _choice - 2 < choices.length
+        ? choices[_choice - 2]
         : null;
     _collaboration = !widget.tabMode && response['collaboration'] == true;
     _link = response['link'] is Map
@@ -160,12 +247,27 @@ class _ShareHarnessDialogState extends State<ShareHarnessDialog>
       for (final row in response['shares'] as List? ?? const [])
         Map<String, dynamic>.from(row as Map),
     ];
-    if (recipientId != null) {
-      final index = _removable.indexWhere(
-        (share) => share['id'] == recipientId,
-      );
+    // A menu left open over a row that lost its Permission would keep no
+    // focus once the pane takes it back, and stop taking the arrows.
+    if (_menu case (final id, final close)
+        when !_personChoices.contains((id, _Person.permission))) {
+      close();
+    }
+    if (kept != null) {
+      final index = _personChoices.indexOf(kept);
       _choice = index < 0 ? 0 : index + 2;
       if (_picking && index < 0) _focusPane();
+    }
+    if (!_personChoices.contains((_historyId, _Person.history))) {
+      _historyId = null;
+      _spans = const [];
+    } else if (request['history'] == _historyId) {
+      final history = response['history'];
+      _spans = [
+        if (history is Map && history['id'] == _historyId)
+          for (final span in history['spans'] as List? ?? const [])
+            if (span is Map) Map<String, dynamic>.from(span),
+      ];
     }
   }
 
@@ -173,11 +275,14 @@ class _ShareHarnessDialogState extends State<ShareHarnessDialog>
     if (_refreshing || _busy) return;
     _refreshing = true;
     final revision = _revision;
+    final request = <String, dynamic>{
+      if (_historyId != null) 'history': _historyId,
+    };
     try {
-      final response = await widget.manage('list', const {});
+      final response = await widget.manage('list', request);
       if (mounted && revision == _revision) {
         setState(() {
-          _accept(response);
+          _accept(response, request);
           _loading = false;
           if (!quiet) _error = null;
         });
@@ -220,9 +325,11 @@ class _ShareHarnessDialogState extends State<ShareHarnessDialog>
       _notice = null;
     });
     try {
+      final control = !widget.tabMode && _permission == 'write';
       final response = await widget.manage('invite', {
         'emails': emails,
         'days': _days,
+        if (control) 'permission': 'write',
       });
       if (mounted) {
         final refused = [
@@ -252,11 +359,20 @@ class _ShareHarnessDialogState extends State<ShareHarnessDialog>
                 : '$sent people invited.';
             return;
           }
-          _notice = _shares.any((s) => s['error'] != null)
-              ? 'Some invitations could not be shared. Check the details below.'
-              : _shares.any((s) => s['pending'] == true)
-              ? 'Invitations saved. They will appear when the connection returns.'
-              : '${emails.length == 1 ? '1 person now has' : '${emails.length} people now have'} view-only access.';
+          // Counted from the answered rows: an owner daemon from before
+          // Can control invites read whatever was asked.
+          final controlling = emails
+              .where(
+                (email) => _shares.any(
+                  (s) => s['email'] == email && s['permission'] == 'write',
+                ),
+              )
+              .length;
+          _notice =
+              _answerNotice ??
+              (controlling > 0
+                  ? '${controlling == 1 ? '1 person' : '$controlling people'} can now control this harness.'
+                  : '${emails.length == 1 ? '1 person now has' : '${emails.length} people now have'} view-only access.');
         });
       }
     } catch (error) {
@@ -269,7 +385,21 @@ class _ShareHarnessDialogState extends State<ShareHarnessDialog>
     }
   }
 
-  Future<void> _remove(String id) async {
+  /// What an invitation's answer says first: a row that could not be shared,
+  /// or one saved until the connection returns.
+  String? get _answerNotice => _shares.any((s) => s['error'] != null)
+      ? 'Some invitations could not be shared. Check the details below.'
+      : _shares.any((s) => s['pending'] == true)
+      ? 'Invitations saved. They will appear when the connection returns.'
+      : null;
+
+  /// A change to one invitation; every action answers with the whole list.
+  /// [notice] reads the answer once it is taken in.
+  Future<void> _change(
+    String action,
+    Map<String, dynamic> payload, [
+    String? Function()? notice,
+  ]) async {
     if (_busy) return;
     setState(() {
       _revision++;
@@ -278,11 +408,11 @@ class _ShareHarnessDialogState extends State<ShareHarnessDialog>
       _notice = null;
     });
     try {
-      final response = await widget.manage('remove', {'id': id});
+      final response = await widget.manage(action, payload);
       if (mounted) {
         setState(() {
-          _accept(response);
-          _notice = widget.tabMode ? 'Invitation revoked.' : 'Access removed.';
+          _accept(response, payload);
+          _notice = notice?.call();
         });
       }
     } catch (error) {
@@ -293,6 +423,79 @@ class _ShareHarnessDialogState extends State<ShareHarnessDialog>
         if (_picking && _row == _ShareRow.people) _focusPane();
       }
     }
+  }
+
+  Future<void> _remove(String id) => _change('remove', {
+    'id': id,
+  }, () => widget.tabMode ? 'Invitation revoked.' : 'Access removed.');
+
+  /// Re-inviting one email with a permission switches it; with no days its
+  /// expiry stays as it is.
+  Future<void> _setPermission(String id, String permission) async {
+    final share = _shares.where((share) => share['id'] == id).firstOrNull;
+    // The list may have moved on while the menu was open.
+    if (share == null || !_switchable(share) || share['email'] is! String) {
+      return;
+    }
+    if (share['permission'] == permission) return;
+    await _change('invite', {
+      'emails': [share['email']],
+      'permission': permission,
+    }, () => _answerNotice ?? 'Access updated.');
+  }
+
+  Future<void> _toggleHistory(String id) async {
+    if (_busy) return;
+    if (_historyId == id) {
+      setState(() {
+        _historyId = null;
+        _spans = const [];
+      });
+      return;
+    }
+    setState(() {
+      _historyId = id;
+      _spans = const [];
+    });
+    await _change('list', {'history': id});
+  }
+
+  Future<void> _permissionMenu(
+    String id,
+    int index, {
+    bool byKey = false,
+  }) async {
+    final anchor =
+        _choiceKeys[index]?.currentContext?.findRenderObject() as RenderBox?;
+    final overlay =
+        Overlay.of(context).context.findRenderObject() as RenderBox?;
+    final share = _shares.where((share) => share['id'] == id).firstOrNull;
+    if (anchor == null || overlay == null || share == null) return;
+    final rect =
+        anchor.localToGlobal(Offset.zero, ancestor: overlay) & anchor.size;
+    final current = share['permission'] == 'write' ? 'write' : 'read';
+    final choice = await showPaneMenu<String>(
+      context: context,
+      position: RelativeRect.fromRect(
+        Rect.fromLTWH(rect.left, rect.bottom + 4, rect.width, 0),
+        Offset.zero & overlay.size,
+      ),
+      focusFirst: byKey,
+      minWidth: 200,
+      onOpen: (_, close) => _menu = (id, close),
+      onClose: () => _menu = null,
+      children: (close) => [
+        for (final (value, label) in const [
+          ('read', 'Can view'),
+          ('write', 'Can control'),
+        ])
+          paneMenuItem(
+            onTap: () => close(value),
+            child: PaneMenuRow(selected: value == current, title: label),
+          ),
+      ],
+    );
+    if (choice != null && mounted) await _setPermission(id, choice);
   }
 
   Future<void> _linkAction(String visibility, {bool copy = false}) async {
@@ -347,6 +550,7 @@ class _ShareHarnessDialogState extends State<ShareHarnessDialog>
       _row == _ShareRow.access ||
       _row == _ShareRow.people ||
       _row == _ShareRow.expiry ||
+      _row == _ShareRow.permission ||
       _row == _ShareRow.comments;
   List<_ShareRow> get _rows => [
     if (_collaboration) _ShareRow.access,
@@ -354,6 +558,7 @@ class _ShareHarnessDialogState extends State<ShareHarnessDialog>
     _ShareRow.options,
     if (_options) ...[
       if (!_isPublic) _ShareRow.expiry,
+      if (!_isPublic && !widget.tabMode) _ShareRow.permission,
       if (_collaboration) _ShareRow.comments,
       if (_linkActive) _ShareRow.stop,
     ],
@@ -366,6 +571,7 @@ class _ShareHarnessDialogState extends State<ShareHarnessDialog>
     _ShareRow.people => 'People',
     _ShareRow.options => 'Options',
     _ShareRow.expiry => 'Invite for',
+    _ShareRow.permission => 'Permission',
     _ShareRow.comments => 'Comments',
     _ShareRow.stop => 'Stop sharing',
     _ShareRow.copy => _busy ? 'Saving…' : 'Copy link',
@@ -373,12 +579,14 @@ class _ShareHarnessDialogState extends State<ShareHarnessDialog>
   };
   String? _value(_ShareRow row) => switch (row) {
     _ShareRow.access => _isPublic ? 'Public' : 'Private',
-    _ShareRow.people =>
-      _shares.isEmpty
-          ? 'Only you'
-          : '${_shares.length} ${_shares.length == 1 ? 'person' : 'people'}',
+    _ShareRow.people => switch (_shares.where((s) => !_removed(s)).length) {
+      0 => 'Only you',
+      1 => '1 person',
+      final count => '$count people',
+    },
     _ShareRow.options => _options ? 'Hide' : 'Show',
     _ShareRow.expiry => '$_days days',
+    _ShareRow.permission => _permissionLabel(_permission),
     _ShareRow.comments => 'Open discussion',
     _ => null,
   };
@@ -394,6 +602,7 @@ class _ShareHarnessDialogState extends State<ShareHarnessDialog>
       _choice = switch (row) {
         _ShareRow.access => _isPublic ? 1 : 0,
         _ShareRow.expiry => const [7, 30, 90].indexOf(_days),
+        _ShareRow.permission => _permission == 'write' ? 1 : 0,
         _ => 0,
       };
     });
@@ -453,8 +662,9 @@ class _ShareHarnessDialogState extends State<ShareHarnessDialog>
     if (_picking) {
       final count = switch (_row) {
         _ShareRow.access => 2,
+        _ShareRow.permission => 2,
         _ShareRow.expiry => 3,
-        _ShareRow.people => _removable.length + 2,
+        _ShareRow.people => _personChoices.length + 2,
         _ => 0,
       };
       if (count == 0) return;
@@ -501,16 +711,36 @@ class _ShareHarnessDialogState extends State<ShareHarnessDialog>
         case _ShareRow.expiry:
           setState(() => _days = const [7, 30, 90][_choice]);
           _backToForm(selectCopy: true);
+        case _ShareRow.permission:
+          _choosePermission(_choice == 1 ? 'write' : 'read');
         case _ShareRow.people:
+          final choices = _personChoices;
           if (_choice < 2) {
             if (_emails.text.trim().isNotEmpty) unawaited(_invite());
-          } else if (_choice - 2 < _removable.length) {
-            unawaited(_remove(_removable[_choice - 2]['id'] as String));
+          } else if (_choice - 2 < choices.length) {
+            _person(choices[_choice - 2], _choice, byKey: true);
           }
         default:
           break;
       }
     }
+  }
+
+  void _choosePermission(String permission) {
+    setState(() => _permission = permission);
+    _backToForm(selectCopy: true);
+  }
+
+  static String _permissionLabel(Object? permission) =>
+      permission == 'write' ? 'Can control' : 'Can view';
+
+  void _person((String, _Person) choice, int index, {bool byKey = false}) {
+    final (id, action) = choice;
+    unawaited(switch (action) {
+      _Person.permission => _permissionMenu(id, index, byKey: byKey),
+      _Person.history => _toggleHistory(id),
+      _Person.remove => _remove(id),
+    });
   }
 
   Future<void> _stopSharing() async {
@@ -811,6 +1041,7 @@ class _ShareHarnessDialogState extends State<ShareHarnessDialog>
       _ShareRow.access ||
       _ShareRow.people ||
       _ShareRow.expiry ||
+      _ShareRow.permission ||
       _ShareRow.comments => AppIcons.chevronRight,
       _ => null,
     },
@@ -852,6 +1083,11 @@ class _ShareHarnessDialogState extends State<ShareHarnessDialog>
                       if (row == _ShareRow.options) const SizedBox(height: 8),
                       _formRow(row),
                       const SizedBox(height: DesktopChrome.controlGap),
+                      if (row == _ShareRow.permission &&
+                          _permission == 'write') ...[
+                        SharePermissionNotice(engine: widget.engine),
+                        const SizedBox(height: DesktopChrome.controlGap),
+                      ],
                     ],
                   if (!_picking) ..._messageWidgets(),
                 ],
@@ -942,6 +1178,7 @@ class _ShareHarnessDialogState extends State<ShareHarnessDialog>
   ];
 
   Widget _sidePane({bool narrow = false}) {
+    final people = _personChoices;
     Widget choice(
       String label,
       int index,
@@ -951,6 +1188,7 @@ class _ShareHarnessDialogState extends State<ShareHarnessDialog>
       bool primary = false,
       bool destructive = false,
       bool? checked,
+      IconData? disclosure,
     }) => _plainRow(
       key: ValueKey('share-choice-$index'),
       rowKey: _choiceKeys.putIfAbsent(index, GlobalKey.new),
@@ -961,6 +1199,7 @@ class _ShareHarnessDialogState extends State<ShareHarnessDialog>
       primary: primary,
       destructive: destructive,
       checked: checked,
+      disclosure: disclosure,
       onTap: () {
         setState(() {
           _picking = true;
@@ -969,6 +1208,34 @@ class _ShareHarnessDialogState extends State<ShareHarnessDialog>
         activate();
       },
     );
+    Widget personChoice(Map<String, dynamic> share, String id, _Person action) {
+      final index = people.indexOf((id, action)) + 2;
+      void activate() => _person((id, action), index);
+      return switch (action) {
+        _Person.permission => choice(
+          'Permission',
+          index,
+          activate,
+          value: _permissionLabel(share['permission']),
+          disclosure: AppIcons.chevronDown,
+        ),
+        _Person.history => choice(
+          'History',
+          index,
+          activate,
+          disclosure: _historyId == id
+              ? AppIcons.chevronUp
+              : AppIcons.chevronDown,
+        ),
+        _Person.remove => choice(
+          '${widget.tabMode ? 'Revoke' : 'Remove'} ${plainSharedText('${share['email']}')}',
+          index,
+          activate,
+          destructive: true,
+        ),
+      };
+    }
+
     Widget note(String text, {Color? color}) => Text(
       text,
       style: DesktopChrome.text(size: 13, color: color ?? DesktopChrome.muted),
@@ -977,6 +1244,7 @@ class _ShareHarnessDialogState extends State<ShareHarnessDialog>
       _ShareRow.access => 'Link access',
       _ShareRow.people => 'People',
       _ShareRow.expiry => 'Invitation expiry',
+      _ShareRow.permission => 'Permission',
       _ShareRow.comments => 'Comments',
       _ => 'Sharing options',
     };
@@ -1066,6 +1334,24 @@ class _ShareHarnessDialogState extends State<ShareHarnessDialog>
                         'Applies to new invitations. Your link stays active until you stop sharing.',
                       ),
                     ],
+                    if (_row == _ShareRow.permission) ...[
+                      for (final (i, value) in const [
+                        (0, 'read'),
+                        (1, 'write'),
+                      ]) ...[
+                        choice(
+                          _permissionLabel(value),
+                          i,
+                          () => _choosePermission(value),
+                          checked: _permission == value,
+                        ),
+                        const SizedBox(height: DesktopChrome.controlGap),
+                      ],
+                      if (_permission == 'write') ...[
+                        const SizedBox(height: 8),
+                        SharePermissionNotice(engine: widget.engine),
+                      ],
+                    ],
                     if (_row == _ShareRow.people) ...[
                       Text(
                         'Email addresses',
@@ -1125,6 +1411,10 @@ class _ShareHarnessDialogState extends State<ShareHarnessDialog>
                             ? 'Invited for $_days days.'
                             : 'Invited for $_days days. Copy and send them the link.',
                       ),
+                      if (!widget.tabMode && _permission == 'write') ...[
+                        const SizedBox(height: 8),
+                        SharePermissionNotice(engine: widget.engine),
+                      ],
                       const SizedBox(height: DesktopChrome.groupGap),
                       if (_shares.isEmpty) note('No invited people yet.'),
                       for (final share in _shares) ...[
@@ -1137,7 +1427,11 @@ class _ShareHarnessDialogState extends State<ShareHarnessDialog>
                         const SizedBox(height: 4),
                         note(
                           _recipientStatus(share),
-                          color: share['error'] != null
+                          // A removed row is kept past its expiry for its
+                          // history, and says only Removed.
+                          color: _removed(share)
+                              ? DesktopChrome.muted
+                              : share['error'] != null
                               ? Theme.of(context).colorScheme.error
                               : share['pending'] == true ||
                                     share['expired'] == true
@@ -1145,16 +1439,24 @@ class _ShareHarnessDialogState extends State<ShareHarnessDialog>
                               : DesktopChrome.muted,
                         ),
                         const SizedBox(height: 8),
-                        if (share['id'] is String)
-                          choice(
-                            '${widget.tabMode ? 'Revoke' : 'Remove'} ${plainSharedText('${share['email']}')}',
-                            _removable.indexOf(share) + 2,
-                            () => unawaited(_remove(share['id'] as String)),
-                            destructive: true,
-                          ),
-                        const SizedBox(height: DesktopChrome.groupGap),
+                        for (final action in _Person.values)
+                          if (share['id'] case final String id
+                              when people.contains((id, action))) ...[
+                            personChoice(share, id, action),
+                            const SizedBox(height: DesktopChrome.controlGap),
+                            if (action == _Person.history &&
+                                _historyId == id &&
+                                _spans.isNotEmpty) ...[
+                              ShareControlHistoryList(
+                                spans: _spans,
+                                now: DateTime.now(),
+                              ),
+                              const SizedBox(height: DesktopChrome.controlGap),
+                            ],
+                          ],
+                        const SizedBox(height: 8),
                       ],
-                      if (!widget.tabMode)
+                      if (!widget.tabMode && !_shares.any(_controls))
                         note(
                           'Viewers can comment; they cannot control your agent.',
                         ),
@@ -1175,13 +1477,15 @@ class _ShareHarnessDialogState extends State<ShareHarnessDialog>
   String _recipientStatus(Map<String, dynamic> share) {
     final expires = DateTime.tryParse(share['expiresAt'] as String? ?? '')
         ?.toLocal();
+    if (_removed(share)) return 'Removed';
+    final permission = _permissionLabel(share['permission']);
     return share['error'] as String? ??
         (share['pending'] == true
             ? 'Waiting for connection'
             : share['expired'] == true
             ? 'Expired · add again to renew'
             : (share['watching'] as num? ?? 0) > 0
-            ? 'Watching now · Can view'
-            : '${widget.tabMode ? 'Invited' : 'Can view'}${expires == null ? '' : ' · Until ${expires.month}/${expires.day}/${expires.year}'}');
+            ? 'Watching now · $permission'
+            : '${widget.tabMode ? 'Invited' : permission}${expires == null ? '' : ' · Until ${expires.month}/${expires.day}/${expires.year}'}');
   }
 }

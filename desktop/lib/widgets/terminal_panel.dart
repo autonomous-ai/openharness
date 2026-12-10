@@ -143,6 +143,15 @@ TerminalNotice terminalNotice({
   dimsScreen: dimsScreen,
 );
 
+/// What a person is told of [what] over the [limit] bytes it goes up in,
+/// dropped on a pane (`PaneFileDrop`) or pasted into it alike.
+String tooLargeToSend(String what, int limit) =>
+    '$what is larger than ${(limit / (1024 * 1024)).toStringAsFixed(0)} MB';
+
+/// What a person is told of a paste no frame carries, or a relay refused: the
+/// owner's remote pane and a write guest's alike.
+const pasteTooLong = 'The paste is too long to send.';
+
 /// A browser on a phone or tablet, typing through its on-screen keyboard.
 /// Those keyboards send no Backspace key, so the terminal detects deletes in
 /// its input buffer instead ([TerminalView.deleteDetection]).
@@ -210,6 +219,14 @@ class TerminalPanel extends StatefulWidget {
   final String? firstTask;
   final VoidCallback? onFirstTaskSubmitted;
   final bool readOnly;
+
+  /// A guest's pane of a harness shared with write permission (#5035). It is
+  /// not one of this app's panes: Take control reopens this session alone,
+  /// and nothing takes control by itself. It pastes as the owner's remote
+  /// panes do, through its own daemon's relay; an image goes up as an upload,
+  /// never as a bare Ctrl-V, which has the owner's agent read the owner's
+  /// clipboard.
+  final bool sharedGuest;
   final TerminalNotice? notice;
 
   /// Flips [composerVisible]. Null where there is no composer to toggle.
@@ -249,6 +266,7 @@ class TerminalPanel extends StatefulWidget {
     this.firstTask,
     this.onFirstTaskSubmitted,
     this.readOnly = false,
+    this.sharedGuest = false,
     this.notice,
     this.onToggleComposer,
     this.onToggleBrowser,
@@ -266,6 +284,14 @@ class TerminalPanel extends StatefulWidget {
     this.linkOpener,
     this.mediaDownloader,
   });
+
+  /// How many panes' bands ([_ControlBanner]) that wait on a press are on
+  /// screen. The window's corner yields to them (`AgentAlertBanners`): Add
+  /// Phone's card stood over a lone pane's band, and a click on its Take
+  /// control landed on the card (#5035). A band waits on a press; the card
+  /// can wait for the band. One with nothing to press counts nowhere.
+  static ValueListenable<int> get bandsOnScreen => _bandsOnScreen;
+  static final _bandsOnScreen = ValueNotifier<int>(0);
 
   @override
   State<TerminalPanel> createState() => _TerminalPanelState();
@@ -373,6 +399,10 @@ class _TerminalPanelState extends State<TerminalPanel>
   /// The status the last frame was built for. The grid normally rebuilds this
   /// panel on every session change, but the banner must not depend on that.
   TerminalSessionStatus? _builtStatus;
+
+  /// Who held the watched terminal when the last frame was built, and whether
+  /// they left: the band names them, and both change with no status change.
+  (TerminalClientDescriptor?, bool)? _builtHolder;
   bool _wasBlocked = false;
 
   @override
@@ -391,6 +421,7 @@ class _TerminalPanelState extends State<TerminalPanel>
     widget.session.attachViewport(this);
     widget.session.addListener(_onSessionChanged);
     widget.session.remoteCursorVisibility.addListener(_syncCursorBlink);
+    widget.session.pastesTooLong.addListener(_onPasteTooLong);
     terminalFontStore.addListener(_onFontChanged);
     // Colours repaint the view in place — no relayout, no resize frame — but
     // they still need a rebuild to reach it, and this widget reads the store
@@ -480,10 +511,12 @@ class _TerminalPanelState extends State<TerminalPanel>
       oldWidget.session.setCursorBlinkPhase(true);
       oldWidget.session.removeListener(_onSessionChanged);
       oldWidget.session.remoteCursorVisibility.removeListener(_syncCursorBlink);
+      oldWidget.session.pastesTooLong.removeListener(_onPasteTooLong);
       oldWidget.session.detachViewport(this);
       widget.session.attachViewport(this);
       widget.session.addListener(_onSessionChanged);
       widget.session.remoteCursorVisibility.addListener(_syncCursorBlink);
+      widget.session.pastesTooLong.addListener(_onPasteTooLong);
       _composerFocusPending = false;
       _cancelDialInertia();
       _controller.clearSelection();
@@ -571,6 +604,7 @@ class _TerminalPanelState extends State<TerminalPanel>
     widget.session.setCursorBlinkPhase(true);
     widget.session.removeListener(_onSessionChanged);
     widget.session.remoteCursorVisibility.removeListener(_syncCursorBlink);
+    widget.session.pastesTooLong.removeListener(_onPasteTooLong);
     widget.session.detachViewport(this);
     terminalFontStore.removeListener(_onFontChanged);
     terminalThemeStore.removeListener(_onFontChanged);
@@ -609,6 +643,12 @@ class _TerminalPanelState extends State<TerminalPanel>
   /// [_onSessionChanged] the moment it starts accepting input.
   bool _composerFocusPending = false;
 
+  void _onPasteTooLong() {
+    if (!mounted) return;
+    ScaffoldMessenger.maybeOf(context)
+        ?.showSnackBar(const SnackBar(content: Text(pasteTooLong)));
+  }
+
   void _onSessionChanged() {
     if (!mounted) return;
     _syncCursorBlink();
@@ -620,7 +660,8 @@ class _TerminalPanelState extends State<TerminalPanel>
     if (_retakingControl &&
         widget.session.status != TerminalSessionStatus.opening) {
       setState(() => _retakingControl = false);
-    } else if (_builtStatus != widget.session.status) {
+    } else if (_builtStatus != widget.session.status ||
+        _builtHolder != (widget.session.heldBy, widget.session.holderLeft)) {
       setState(() {});
     }
     // The band promises ⏎, so the focused tile puts the keyboard in its
@@ -642,6 +683,7 @@ class _TerminalPanelState extends State<TerminalPanel>
     // as this tile's own ⏎ would, rather than dropping it a beat early.
     if (_wasBlocked &&
         !_retakingControl &&
+        !widget.session.rewatching &&
         widget.session.status == TerminalSessionStatus.opening) {
       setState(() => _retakingControl = true);
     }
@@ -888,8 +930,10 @@ class _TerminalPanelState extends State<TerminalPanel>
       !widget.session.readOnly &&
       // A watcher is the same situation seen from the other side: this window
       // has the output but another client has the terminal, and the band's
-      // button is how a person here asks for it.
+      // button is how a person here asks for it. Reopening to watch after a
+      // takeover is the same pane between two answers: the band stays up.
       (widget.session.watching ||
+          widget.session.rewatching ||
           widget.session.status == TerminalSessionStatus.takenOver);
 
   /// Retakes the stream, the same path as the header chip: `selectAgent` on a
@@ -898,14 +942,24 @@ class _TerminalPanelState extends State<TerminalPanel>
   ///
   /// Every caller is a person acting on this app (⏎, the band's button, the
   /// header chip, [_autoTakeControl]), so every other tile the same client
-  /// took comes back with this one — one gesture, the whole app.
+  /// took comes back with this one — one gesture, the whole app. A guest's
+  /// shared pane is not one of the app's tiles: it takes its own stream only.
   Future<void> _takeControl() async {
     final session = widget.session;
     if (_inputBlocked && !_retakingControl) {
       setState(() => _retakingControl = true);
     }
-    unawaited(widget.notifier.retakeTakenOverPanes());
-    await widget.notifier.selectAgent(session.machineId, session.agentId);
+    if (widget.sharedGuest) {
+      await session.reopen(force: true);
+    } else {
+      unawaited(widget.notifier.retakeTakenOverPanes());
+      // `takeControl`: the one way a pane a guest holds is taken back.
+      await widget.notifier.selectAgent(
+        session.machineId,
+        session.agentId,
+        takeControl: true,
+      );
+    }
     // `selectAgent` declines quietly when the pane cannot be attached (machine
     // gone offline meanwhile, agent withdrawn). No status change means no
     // listener call, so the flag is taken back here rather than left armed
@@ -931,8 +985,16 @@ class _TerminalPanelState extends State<TerminalPanel>
   /// pane pulls the keyboard into its terminal the moment it loses the stream
   /// (`_onSessionChanged`), and a retake on that would have two apps trading
   /// the one stream forever.
+  ///
+  /// Never for a guest's shared pane, nor a pane a guest holds or just took
+  /// (`rewatching`): a click there is reading what the other person types,
+  /// and only Take control takes it (#5035).
   void _autoTakeControl() {
     if (!mounted || !widget.visible) return;
+    final session = widget.session;
+    if (widget.sharedGuest || session.heldByGuest || session.rewatching) {
+      return;
+    }
     if (_inputBlocked) {
       unawaited(_takeControl());
     } else {
@@ -1849,10 +1911,15 @@ class _TerminalPanelState extends State<TerminalPanel>
     // changed agents, become read only, closed, or reconnected in that time.
     if (!stillOwnsPaste()) return;
     final text = data?.text;
+    final machine = widget.notifier.stateOf(target.machineId);
+    // A guest's shared machine is never dialled, so its state holds none of
+    // the paste features; the guest's daemon took this pane as write, and
+    // relays a paste and an upload as the owner's remote panes send them
+    // (#5035).
+    final guest = widget.sharedGuest;
     if (text != null && text.isNotEmpty) {
-      final machine = widget.notifier.stateOf(target.machineId);
       _controller.clearSelection();
-      if (machine != null && machine.terminalPasteRawAvailable) {
+      if (guest || (machine?.terminalPasteRawAvailable ?? false)) {
         await target.pasteText(text);
       } else {
         target.terminal.paste(text);
@@ -1861,8 +1928,9 @@ class _TerminalPanelState extends State<TerminalPanel>
     }
     // An empty clipboard has no input for a shell. Ctrl-V there means
     // quoted-insert, so the agent image-paste fallback would change its mode.
+    // Where Ctrl-V is a key and not paste, a guest still types it like any
+    // other key.
     if (isTerminalEngine(target.engineId)) return;
-    final machine = widget.notifier.stateOf(target.machineId);
     // A local engine reads its own clipboard on Ctrl-V — except under WSL,
     // where WSLg leaves a Windows screenshot there as BMP or not at all, and
     // Codex/Claude Code find no image (openharness#107). WSL and native Windows
@@ -1870,9 +1938,10 @@ class _TerminalPanelState extends State<TerminalPanel>
     // a clipboard writer there, the daemon pastes the saved image's file path,
     // avoiding assumptions about an engine's clipboard shortcut or OS session.
     final windows = !kIsWeb && defaultTargetPlatform == TargetPlatform.windows;
-    if (machine != null &&
-        (!machine.isLocalMachine || RuntimePlatform.isWsl || windows) &&
-        machine.terminalImagePasteAvailable) {
+    if (guest ||
+        (machine != null &&
+            (!machine.isLocalMachine || RuntimePlatform.isWsl || windows) &&
+            machine.terminalImagePasteAvailable)) {
       final imageBytes = await NativeClipboard.readImagePng();
       if (!stillOwnsPaste()) return;
       if (imageBytes != null &&
@@ -1892,7 +1961,25 @@ class _TerminalPanelState extends State<TerminalPanel>
         }
         return;
       }
+      // A guest's image has no other way to the owner's agent: say why this
+      // one did not go, as a drop does.
+      if (guest &&
+          mounted &&
+          imageBytes != null &&
+          imageBytes.length > terminalLocalImagePasteMaxPayloadBytes) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          SnackBar(
+            content: Text(
+              tooLargeToSend(
+                'The image',
+                terminalLocalImagePasteMaxPayloadBytes,
+              ),
+            ),
+          ),
+        );
+      }
     }
+    if (guest) return;
     target.terminal.keyInput(TerminalKey.keyV, ctrl: true);
   }
 
@@ -2262,6 +2349,7 @@ class _TerminalPanelState extends State<TerminalPanel>
     final session = widget.session;
     _syncTerminal(session.terminal);
     _builtStatus = session.status;
+    _builtHolder = (session.heldBy, session.holderLeft);
     _syncCursorLock(
       session.readOnly && WorkspaceChrome.of(context).labelsPaneStatus,
     );
@@ -2488,12 +2576,14 @@ class _TerminalPanelState extends State<TerminalPanel>
                           busy: !_inputBlocked,
                           nudged: _controlNudged,
                           nudge: _controlNudge,
-                          takerName: session.takenOverBy?.label(
-                            (id) => widget.notifier
-                                .stateOf(id)
-                                ?.machine
-                                .displayName,
-                          ),
+                          free: session.holderLeft,
+                          takerName: (session.takenOverBy ?? session.heldBy)
+                              ?.label(
+                                (id) => widget.notifier
+                                    .stateOf(id)
+                                    ?.machine
+                                    .displayName,
+                              ),
                           onTakeControl: _inputBlocked
                               ? () => unawaited(_takeControl())
                               : null,
@@ -3933,10 +4023,15 @@ class _ControlBanner extends StatelessWidget {
   final int nudge;
   final VoidCallback? onTakeControl;
 
-  /// Who has the terminal now, when the daemon said (`terminal_closed.takenBy`
-  /// — the fleet's current name for that machine when this app knows it);
-  /// null from an older daemon or a taker that did not introduce itself.
+  /// Who has the terminal now, when the daemon said (`terminal_closed.takenBy`,
+  /// or `terminal_ready.heldBy` for a watcher — the fleet's current name for
+  /// that machine when this app knows it); null from an older daemon or a
+  /// taker that did not introduce itself.
   final String? takerName;
+
+  /// The holder of the watched terminal let it go (`terminal_free`): nobody
+  /// has it, and the button still takes it.
+  final bool free;
 
   /// The pane-level notice this band is speaking for instead, when it is one a
   /// person can act on. Null for the takeover band above.
@@ -3952,6 +4047,7 @@ class _ControlBanner extends StatelessWidget {
     required this.nudge,
     required this.onTakeControl,
     this.takerName,
+    this.free = false,
     this.keyHints = true,
   }) : notice = null;
 
@@ -3964,12 +4060,15 @@ class _ControlBanner extends StatelessWidget {
       nudge = 0,
       onTakeControl = null,
       takerName = null,
+      free = false,
       keyHints = true;
 
   String get title => notice != null
       ? notice!.label
       : busy
       ? 'Taking control…'
+      : free
+      ? 'Nobody controls this terminal'
       : takerName == null
       ? 'Another app took control of this terminal'
       : '$takerName took control of this terminal';
@@ -3995,8 +4094,21 @@ class _ControlBanner extends StatelessWidget {
         : 'Typing is paused. Click here to take control.';
   }
 
+  /// Whether there is something to press on this band: Take control, or a
+  /// notice's button. "Taking control…" and a notice that only reports
+  /// (Starting, Connecting…) have none.
+  bool get _press => switch (notice) {
+    final notice? =>
+      (notice.actionLabel != null && notice.onAction != null) ||
+          (notice.secondaryLabel != null && notice.onSecondary != null),
+    null => onTakeControl != null,
+  };
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      _BandOnScreen(press: _press, child: _band(context));
+
+  Widget _band(BuildContext context) {
     grid.AppTheme.watch(context);
     // A notice that failed is red; everything else on this strip is the amber
     // of "paused, and you can do something about it".
@@ -4170,6 +4282,63 @@ class _ControlBanner extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Counts its band in [TerminalPanel.bandsOnScreen] while it has a press and
+/// is on screen: a tab behind, a pane zoomed past and a shared pane's output
+/// behind its Comments or viewer are kept mounted offstage with their tickers
+/// off, and a band there covers nothing. One scrolled out of the pane area
+/// still counts: telling would take a look at every band after every frame,
+/// and counting it only keeps the card waiting.
+class _BandOnScreen extends StatefulWidget {
+  const _BandOnScreen({required this.press, required this.child});
+
+  /// The band has something to press. One with nothing is never counted:
+  /// the card may stand over it.
+  final bool press;
+  final Widget child;
+
+  @override
+  State<_BandOnScreen> createState() => _BandOnScreenState();
+}
+
+class _BandOnScreenState extends State<_BandOnScreen> {
+  bool _counted = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _recount();
+  }
+
+  @override
+  void didUpdateWidget(_BandOnScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _recount();
+  }
+
+  void _recount() =>
+      _count(widget.press && TickerMode.valuesOf(context).enabled);
+
+  @override
+  void dispose() {
+    _count(false);
+    super.dispose();
+  }
+
+  /// After the frame, so the corner yields on the next one: the count's
+  /// listeners rebuild, which a build or an unmount may not cause.
+  void _count(bool onScreen) {
+    if (onScreen == _counted) return;
+    _counted = onScreen;
+    final change = onScreen ? 1 : -1;
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => TerminalPanel._bandsOnScreen.value += change,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }
 
 /// `Take control ⏎` — the action with its key drawn on it, in the button's own

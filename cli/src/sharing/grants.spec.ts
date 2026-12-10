@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { HarnessGrantStore, inviteSchema } from './grants.js'
+import { HarnessGrantStore, inviteSchema, writable } from './grants.js'
 
 // Pass-through, each call that could write a file recorded: what a save does to its target.
 const fsCalls = vi.hoisted(() => [] as Array<{ call: string; path: unknown; from?: unknown }>)
@@ -30,9 +30,41 @@ function fixture() {
 }
 describe('durable harness sharing permissions', () => {
   it('normalizes emails and constrains invitation batches and expiry', () => {
-    expect(inviteSchema.parse({ emails: ['  Ken@Example.Test '] })).toEqual({ emails: ['ken@example.test'], days: 30 })
+    expect(inviteSchema.parse({ emails: ['  Ken@Example.Test '] }).emails).toEqual(['ken@example.test'])
     for (const invalid of [{ emails: [] }, { emails: ['bad'] }, { emails: ['a@example.test'], days: 365 },
       { emails: Array(21).fill('a@example.test') }]) expect(inviteSchema.safeParse(invalid).success).toBe(false)
+  })
+  it('takes days and permission as optional', () => {
+    // No days: the owner keeps a live invitation's expiry (a permission switch), so no default may stand in for it.
+    expect(inviteSchema.parse({ emails: ['a@b.co'] })).toEqual({ emails: ['a@b.co'], permission: 'read' })
+    expect(inviteSchema.parse({ emails: ['a@b.co'], days: 90, permission: 'write' })).toEqual({ emails: ['a@b.co'], days: 90, permission: 'write' })
+    expect(inviteSchema.safeParse({ emails: ['a@b.co'], permission: 'admin' }).success).toBe(false)
+  })
+  it('keeps an invitation\'s permission', () => {
+    const f = fixture(), grant = f.store.invite({ ...f.input, permission: 'write' })
+    expect(f.store.active(grant.id, 'ken@example.test', 'machine')?.permission).toBe('write')
+    expect(new HarnessGrantStore(f.path).all()[0].permission).toBe('write')
+    // The row's switch is the same invitation given again: the same id, the new permission.
+    expect(f.store.invite({ ...f.input, permission: 'read' })).toMatchObject({ id: grant.id, permission: 'read' })
+    expect(f.store.invite({ ...f.input, recipientEmail: 'diego@example.test' }).permission).toBe('read')
+  })
+  it('reads a saved grant without permission as read', () => {
+    const f = fixture(), grant = f.store.invite({ ...f.input, permission: 'write' })
+    const { permission: _permission, ...old } = grant
+    writeFileSync(f.path, JSON.stringify([old]))
+    expect(new HarnessGrantStore(f.path).list('machine', 'agent')).toEqual([{ ...grant, permission: 'read' }])
+  })
+  // A later version may save a permission this one does not know: it reads as read, the safe side, and the file stays
+  // readable, or every invitation of this machine would be lost to it.
+  it('reads a saved grant whose permission it does not know as read', () => {
+    const f = fixture(), grant = f.store.invite({ ...f.input, permission: 'write' })
+    writeFileSync(f.path, JSON.stringify([{ ...grant, permission: 'admin' }]))
+    expect(new HarnessGrantStore(f.path).list('machine', 'agent')).toEqual([{ ...grant, permission: 'read' }])
+  })
+  it('writable', () => {
+    expect(writable({ tab: null, permission: 'write' })).toBe(true)
+    expect(writable({ tab: 't', permission: 'write' })).toBe(false)
+    expect(writable({ tab: null, permission: 'read' })).toBe(false)
   })
   it('persists private grants and admits only the matching recipient, machine and live grant', () => {
     const f = fixture(); expect(f.store.all()).toEqual([])
@@ -158,6 +190,16 @@ describe('observer grants derived from shared tabs', () => {
     // Once the person removes theirs, the tab may grant it again, under the same id.
     f.store.revoke(manual.id, 'machine', 'api')
     expect(f.store.derive('machine', [f.want('alice@example.com')], f.expiry(), 7 * DAY).invited).toEqual([expect.objectContaining({ id: manual.id, tab: TAB })])
+  })
+
+  it('derives read grants only', () => {
+    const f = derived()
+    const manual = f.store.invite({ machineId: 'machine', agentId: 'api', recipientEmail: 'alice@example.com', name: 'CAD',
+      engine: 'codex', ownerPublicKey: 'public', expiresAt: f.expiry(), permission: 'write' })
+    f.store.revoke(manual.id, 'machine', 'api')
+    const [taken] = f.store.derive('machine', [f.want('alice@example.com')], f.expiry(), 7 * DAY).invited
+    expect(taken).toMatchObject({ id: manual.id, tab: TAB, permission: 'read' })
+    expect(f.store.active(manual.id, 'alice@example.com', 'machine')?.permission).toBe('read')
   })
 
   it('refuses to remove a derived grant by hand, and grants one email once however many tabs list it', () => {

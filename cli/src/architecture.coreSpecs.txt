@@ -1002,6 +1002,8 @@ services/windowNamesProcess.spec.ts
 services/workspaces.frameBytes.spec.ts
 services/workspaces.frames.spec.ts
 services/workspaces.spec.ts
+sharing/guestStreams.spec.ts
+sharing/input.spec.ts
 sharing/owner.spec.ts
 sharing/relay.spec.ts
 shellLaunch.spec.ts

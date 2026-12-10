@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -9,7 +9,8 @@ import { RosterStore } from '../messages/rosterStore.js'
 import { ConsentStore } from '../messages/consentStore.js'
 import { setAgentSettingsForTest, signedOutForTest } from '../testing/agentSettings.js'
 import type { RegisteredSession } from '../lib/registry.js'
-import { observerContext, recipientHandshake } from '../sharing/crypto.js'
+import { observerContext, recipientHandshake, type ObserverCipher } from '../sharing/crypto.js'
+import type { ToolSocket } from '../sharing/toolLink.js'
 import { fakeCore } from '../testing/fakeCore.js'
 import { SHARE_REQUESTS, startSharing, viewerPage, watchStreams } from './sharing.js'
 import { HarnessGrantStore } from '../sharing/grants.js'
@@ -19,8 +20,26 @@ const agent = { agentId: 'agent', sessionId: 's', engine: 'codex', active: true 
 
 describe('Share, as a service', () => {
   let dataDir: string
-  beforeEach(() => { dataDir = mkdtempSync(join(tmpdir(), 'sharing-service-')) })
+  beforeEach(() => { dataDir = mkdtempSync(join(tmpdir(), 'sharing-service-')); connect.mockClear() })
   afterEach(() => { rmSync(dataDir, { recursive: true, force: true }); signedOutForTest() })
+
+  /** This daemon's side of Share's tool connection: it opens, takes Share's machine select and says connected. */
+  let daemon: { frames: Array<{ type: string; payload: Record<string, unknown> }>; hear(type: string, payload: Record<string, unknown>): void }
+  const connect = vi.fn(async () => {
+    const on: Record<string, (...args: any[]) => void> = {}
+    const frames: typeof daemon.frames = []
+    const hear = (type: string, payload: Record<string, unknown>) => on.message(Buffer.from(JSON.stringify({ type, payload })), false)
+    daemon = { frames, hear }
+    return {
+      send: (data: string | Uint8Array) => {
+        const frame = JSON.parse(String(data))
+        frames.push(frame)
+        if (frame.type === 'machine_select') hear('connected', {})
+      },
+      close: vi.fn(),
+      on: (event: string, listener: (...args: any[]) => void) => { on[event] = listener; if (event === 'open') queueMicrotask(listener) },
+    } as unknown as ToolSocket
+  })
 
   const start = (over: Parameters<typeof fakeCore>[0] = {}) => {
     const outputs: Array<(viewer: string, output: TerminalWatchOutput) => void> = []
@@ -46,9 +65,56 @@ describe('Share, as a service', () => {
       daemon: { command: 'harness', port: 1, machineId: () => 'machine', autonomousEnv: 'staging' },
     })
     const ports = emptyPorts()
-    const requests = startSharing(core, ports, { viewers })
+    const requests = startSharing(core, ports, { viewers, connect })
     return { core, ports, port: ports.sharing!, requests, watch, outputs, sent, viewers }
   }
+
+  /** Ken, invited with `permission`, opened as the relay opens a guest. */
+  async function guest(permission: 'read' | 'write') {
+    const shared = start()
+    await shared.requests.harness_share_invite({ agentId: 'agent', emails: ['ken@example.com'], permission }, { local: true, owner: true })
+    const shareId = new HarnessGrantStore(join(dataDir, 'harness-shares.json')).all()[0].id
+    const ephemeral = newEphemeral()
+    await shared.port.observer('observer:ken', 'observer_open', { shareId, email: 'ken@example.com', ephemeral: b64e(ephemeral.pub) })
+    const welcome = shared.sent.find((frame) => frame.type === 'observer_welcome')!
+    const cipher: ObserverCipher = recipientHandshake(ephemeral, 'machine', shareId, b64e(identity.pub), welcome.payload)
+    const input = (type: string, payload: Record<string, unknown>) => shared.port.observer('observer:ken', 'observer_input', cipher.seal({ type, payload }) as never)
+    return { ...shared, input }
+  }
+  const OPEN = { protocolVersion: 3, agentId: 'agent', cols: 80, rows: 24 }
+
+  it('opens write guests\' streams on this daemon\'s own socket', async () => {
+    const { port, input } = await guest('write')
+    await input('terminal_open', { ...OPEN, requestId: 'take', takeover: true })
+    expect(connect).toHaveBeenCalledWith({ port: 1, dataDir, machineId: 'machine' })
+    expect(daemon.frames.map((frame) => frame.type)).toEqual(['machine_select', 'terminal_open'])
+    await port.stop()
+  })
+
+  it('keeps the control history in the data folder', async () => {
+    const { port, input } = await guest('write')
+    await input('terminal_open', { ...OPEN, requestId: 'take', takeover: true })
+    const open = daemon.frames.find((frame) => frame.type === 'terminal_open')!
+    daemon.hear('terminal_ready', { requestId: open.payload.requestId, protocolVersion: 3, streamId: 's1', agentId: 'agent', readOnly: false })
+    const file = join(dataDir, 'harness-share-control.json')
+    expect(existsSync(file)).toBe(true)
+    expect(JSON.parse(readFileSync(file, 'utf8')).invitations).toEqual({ [new HarnessGrantStore(join(dataDir, 'harness-shares.json')).all()[0].id]:
+      { spans: [{ at: expect.any(Number), until: null, end: null }], endedAt: null } })
+    await port.stop()
+  })
+
+  // Measures are fixed words from Share's own process: no name, no id, no content (cli/src/lib/productUsageContract.ts is
+  // the core's, and untouched).
+  it('logs measures with no names or ids', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    try {
+      const { port, input } = await guest('read')
+      await input('terminal_resize', { streamId: 's1', cols: 100, rows: 30 })
+      expect(log.mock.calls).toEqual([['[share] input_refused_read']])
+      expect(connect).not.toHaveBeenCalled()
+      await port.stop()
+    } finally { log.mockRestore() }
+  })
 
   it('answers its requests, as the socket did, and says Share is unavailable when one fails outright', async () => {
     const { requests, core } = start()

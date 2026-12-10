@@ -14,13 +14,15 @@ class _HandshakenConn extends PagerConn {
   Future<void> waitUntilReady({required Duration timeout}) async {}
 }
 
-/// Arriving on an agent TAKES its terminal.
+/// Arriving on an agent TAKES its terminal. Here, a machine whose CLI predates `noTakeover`: every
+/// open there takes, so the arrival's open is the claim itself. A newer CLI is asked politely first
+/// and taken from once it answers, unless a guest holds it — see `phone_guest_hold_test.dart`.
 ///
 /// ⚠️ **Why this has a test of its own.** The phone asked politely for a while, and what that
 /// looked like was opening the app onto a read-only stream with a band over it — "Take control" to
 /// type — whenever a desktop had the agent open. A phone is picked up to type at an agent. So an
-/// open a person causes is a claim, and the one open that still asks politely is the tile the pager
-/// builds ahead of the thumb, which is a guess (see `AppNotifier.warmAgentPane`).
+/// open a person causes is a claim, and the tile the pager builds ahead of the thumb, which is a
+/// guess, asks politely (see `AppNotifier.warmAgentPane`).
 ///
 /// The wire says it by OMISSION: `takeover: false` is the polite key, and a claim leaves it out —
 /// see `TerminalSession.openTerminal`.
@@ -48,25 +50,28 @@ void main() {
     return conn.opens.single;
   }
 
-  testWidgets('opening an agent claims its terminal', (tester) async {
-    final conn = _HandshakenConn();
-    final app = pagerApp(conn);
-    addTearDown(app.dispose);
+  testWidgets(
+    'on an older CLI (no noTakeover), opening an agent claims its terminal',
+    (tester) async {
+      final conn = _HandshakenConn();
+      final app = pagerApp(conn);
+      addTearDown(app.dispose);
 
-    final open = await openedWith(
-      tester,
-      (app) => app.selectAgent('m', 'a'),
-      conn,
-      app,
-    );
+      final open = await openedWith(
+        tester,
+        (app) => app.selectAgent('m', 'a'),
+        conn,
+        app,
+      );
 
-    expect(open['agentId'], 'a');
-    expect(
-      open.containsKey('takeover'),
-      isFalse,
-      reason: 'no `takeover: false` — the open takes the terminal',
-    );
-  });
+      expect(open['agentId'], 'a');
+      expect(
+        open.containsKey('takeover'),
+        isFalse,
+        reason: 'no `takeover: false` — the open takes the terminal',
+      );
+    },
+  );
 
   testWidgets('a tile opened ahead of the thumb asks politely', (tester) async {
     final conn = _HandshakenConn();

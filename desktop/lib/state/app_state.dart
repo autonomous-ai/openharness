@@ -1027,6 +1027,13 @@ class AppNotifier extends ChangeNotifier {
   final void Function(int code) _exitApp;
   @visibleForTesting
   final WsConn Function(String machineId)? connectionForTest;
+
+  /// A loopback daemon fixture stands in for the Windows pipe under test
+  /// ([WsConn.allowLocalTcpFixture]) on the connection a guest's shared
+  /// pane opens itself, wherever the pane is drawn: alone or in the grid.
+  /// Read by that pane, so not `@visibleForTesting`; [WsConn] honours it
+  /// only under test.
+  bool allowLocalTcpFixtureForTest = false;
   final Map<String, Timer> _turnActivityWatchdogs = {};
 
   /// What each machine's daemon last said the account's grids serve — the one list the pane
@@ -3134,7 +3141,11 @@ class AppNotifier extends ChangeNotifier {
       // asking for its terminal, and the sweep above cannot do it — a watcher
       // is a live stream, so `_paneNeedsAttach` leaves it alone on purpose.
       for (final pane in panes) {
-        if (pane.session?.watching != true) continue;
+        final session = pane.session;
+        if (session == null || !session.watching) continue;
+        // A guest typing into a shared harness keeps it until a person here
+        // presses Take control on that pane (#5035).
+        if (session.heldByGuest) continue;
         if (!_canAttachPane(pane)) continue;
         unawaited(_reattachPane(pane, intent: AttachIntent.person));
       }
@@ -10006,6 +10017,15 @@ class AppNotifier extends ChangeNotifier {
       return;
     }
     await _rereadMachinesInBackground(pushed: false);
+  }
+
+  /// A shared pane's own daemon read its share again on the owner's word, and
+  /// it is Can control now (#5035): the shares are read at once, so the pane
+  /// reopens as write. The account's notice would come too, but this
+  /// computer's daemon spreads it over 10 s, and [machinesPushCollapse] after.
+  void sharedHarnessChanged() {
+    api.sharesChanged();
+    unawaited(_rereadMachinesInBackground(pushed: true));
   }
 
   /// Re-read the machine list because something other than the person asked:
@@ -18560,13 +18580,21 @@ class AppNotifier extends ChangeNotifier {
     }
   }
 
-  Future<void> selectAgent(String machineId, String agentId) async {
+  /// [takeControl]: the person pressed Take control on this pane. Only that
+  /// takes a terminal a guest of a shared harness holds; a click on the tile
+  /// focuses it and leaves the guest typing (#5035).
+  Future<void> selectAgent(
+    String machineId,
+    String agentId, {
+    bool takeControl = false,
+  }) async {
     final existing = paneOfAgent(machineId, agentId);
     if (existing != null) {
       selectedMachineId = machineId;
       machineStates[machineId]?.activeAgentId = agentId;
       focusPane(existing.id);
       final terminal = existing.session;
+      if (terminal != null && terminal.heldByGuest && !takeControl) return;
       if (terminal == null) {
         // The pane wanted this agent before `_attachSession` could actually attach it (the agent's
         // terminal wasn't verified yet, the machine was briefly offline, ...). Nothing else retries a
@@ -19323,6 +19351,10 @@ class AppNotifier extends ChangeNotifier {
       // needlessly; the forced-reconnect recovery still runs if it elapses.
       resyncTimeout: const Duration(seconds: 15),
     );
+    // A guest who takes a write-shared harness is watched, not lost: the pane
+    // follows what they type. Keyed on the taker alone, so the owner's app
+    // never asks who the harness is shared with (#5035).
+    terminal.keepWatchingAfterTakeover = (by) => by?.kind == 'guest';
     pane.session = terminal;
     terminal.addListener(_onSessionChanged);
     notifyListeners();
@@ -21297,6 +21329,9 @@ class AppNotifier extends ChangeNotifier {
           !session.watching) {
         continue;
       }
+      // A guest typing into a shared harness keeps it until a person here
+      // presses Take control on that pane (#5035).
+      if (session.heldByGuest) continue;
       if (!_canAttachPane(pane)) continue;
       // `force`: a person is asking, so this open may take the terminal. A
       // plain reopen would inherit the polite claim the session was opened

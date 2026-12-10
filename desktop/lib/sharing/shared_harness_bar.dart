@@ -40,8 +40,8 @@ enum SharedPaneStatus {
   };
 }
 
-/// The one bar above a shared harness: name, state and read-only label on the
-/// left, the reader's actions on the right. Actions wrap when the pane or text
+/// The one bar above a shared harness: name, state and, for a read share, the
+/// read-only label on the left, the reader's actions on the right. Actions wrap when the pane or text
 /// size needs more room, without changing how the output below is sized.
 class SharedHarnessBar extends StatelessWidget {
   const SharedHarnessBar({
@@ -57,6 +57,7 @@ class SharedHarnessBar extends StatelessWidget {
     this.onRetry,
     this.onRemove,
     this.leader = false,
+    this.viewOnly = true,
   });
 
   final String name;
@@ -76,6 +77,10 @@ class SharedHarnessBar extends StatelessWidget {
 
   /// This harness leads the shared tab.
   final bool leader;
+
+  /// The reader cannot type into it. False for a write share, whose band
+  /// and keyboard already say who controls it (#5035).
+  final bool viewOnly;
 
   /// Below this width the actions move to a second row instead of squeezing
   /// the name to nothing.
@@ -186,7 +191,7 @@ class SharedHarnessBar extends StatelessWidget {
               Text(status.label, style: DesktopChrome.metadata()),
             ],
           ),
-          Text('View only', style: DesktopChrome.metadata()),
+          if (viewOnly) Text('View only', style: DesktopChrome.metadata()),
           if (leader) Text('Leader', style: DesktopChrome.metadata()),
         ],
       ),

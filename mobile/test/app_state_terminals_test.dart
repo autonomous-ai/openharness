@@ -48,7 +48,9 @@ void main() {
       final session = await openAgent(rig, 'm', 'a');
 
       final open = opensFor(rig, 'a').single;
-      expect(open.containsKey('takeover'), isFalse, reason: 'absent is take');
+      // An arrival asks first, so a guest of a write-shared harness keeps it (#5035); answered
+      // free, the open holds the terminal, and one held by another app is taken on the answer.
+      expect(open['takeover'], isFalse);
       expect((open['client'] as Map)['kind'], 'phone');
       expect(open['cols'], 80);
       expect(session.status, TerminalSessionStatus.controlling);

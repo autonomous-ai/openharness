@@ -10,23 +10,30 @@
  *   Share holds no credential;
  * - its observers' terminals, read-only, by the core's stream manager (`core.terminals.watch`), what each is
  *   shown sealed here and sent on through the gateway (`core.clients.observer`);
+ * - for a guest invited with Can control, the core's local API as the owner's tool (sharing/toolLink.ts): one connection
+ *   to this daemon's own socket, which that guest's terminal streams ride (sharing/guestStreams.ts);
  * - its invitations and links published through the account (`core.account.backend`);
  * - the agents it shares, and their viewers, which it captures in headless Chrome itself (sharing/viewer.ts);
  * - the account signed in here (`core.account.identity`), and the shared tabs Agent Messages holds here, read only from
  *   its file (messages/rosterStore.ts `readRosters`, each roster checked against its pin), which the observers each tab
  *   wants are derived from (sharing/rosterGrants.ts): the messages process is that file's only writer.
- * The observers' frames reach it through its port, as the relay hands them over.
+ * The observers' frames reach it through its port, as the relay hands them over. Who held control under each invitation
+ * it keeps itself, in the data folder (sharing/controlHistory.ts); its measures are fixed-word log lines of its own
+ * process, with no name, id or content.
  */
 import { join } from 'node:path'
 import type { CoreApi, CorePorts, ServiceRequests, TerminalWatch } from '../core/api.js'
 import { SHARE_REQUESTS } from '../core/api.js'
 import { b64d, b64e } from '../lib/e2ee/core.js'
+import type { Where } from '../agentClient/daemon.js'
 import { HarnessCollaborationStore } from '../sharing/collaboration.js'
+import { ControlHistoryStore } from '../sharing/controlHistory.js'
 import { HarnessGrantStore } from '../sharing/grants.js'
 import { RosterStore } from '../messages/rosterStore.js'
 import { ConsentStore } from '../messages/consentStore.js'
 import { readAgentSettings } from '../lib/agentSettings.js'
 import { HarnessShareOwner, type ObserverStreams } from '../sharing/owner.js'
+import { ShareToolLink, type ToolSocket } from '../sharing/toolLink.js'
 import { SharedViewerPool } from '../sharing/viewer.js'
 
 /** The requests Share answers, declared in core/api.ts for the core to route. */
@@ -35,6 +42,8 @@ export { SHARE_REQUESTS } from '../core/api.js'
 export interface SharingOptions {
   /** The pool that captures a shared viewer; swapped in tests for one that starts no browser. */
   viewers?: Pick<SharedViewerPool, 'watch' | 'stop'>
+  /** Opens the socket of Share's tool connection; swapped in tests for one that reaches no daemon. */
+  connect?: (where: Where) => Promise<ToolSocket>
 }
 
 /** The core's read-only streams, as the owner's own stream manager was: frames in, what each observer is shown out. */
@@ -73,6 +82,12 @@ export function startSharing(core: CoreApi, ports: CorePorts, options: SharingOp
     publish: (method, path, body) => core.account.backend(method, path, body),
     watchViewer: (id, send) => viewers.watch(id, send),
     streams: (targets) => watchStreams(core.terminals.watch, targets),
+    // This daemon's own socket, as the agent verbs reach it. Read as each connection opens: in Share's own process the core
+    // says its port and machine once connected, after this starts.
+    toolLink: (handlers) => ShareToolLink.open({ port: core.daemon.port, dataDir: core.dataDir, machineId: core.daemon.machineId() },
+      handlers, options.connect),
+    history: new ControlHistoryStore(join(core.dataDir, 'harness-share-control.json')),
+    measure: (name) => console.log(`[share] ${name}`),
     // Read as the file stands each time, never through a store that writes: a file being written, or one that cannot be
     // read, is null, which revokes nothing (sharing/owner.ts `deriveRosters`).
     rosters: async () => {

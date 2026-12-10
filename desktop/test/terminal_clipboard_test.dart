@@ -791,6 +791,122 @@ void main() {
       app.dispose();
     },
   );
+
+  // The backend takes a frame of at most 512 KiB from a remote pane; over it,
+  // it answers `terminal_transport_error` and the owner's daemon relays that
+  // answer as it came. The stream is lost and the app reopens it (#5035).
+  onPlatform(
+    TargetPlatform.macOS,
+    'a remote pane says a paste its relay refused was not sent, and reopens',
+    (tester) async {
+      final app = createApp();
+      app.stateOf('m')!.terminalPasteRawAvailable = true;
+      final frames = <TerminalBinaryFrame>[];
+      final opens = <Map<String, dynamic>>[];
+      final session =
+          TerminalSession(
+              machineId: 'm',
+              agentId: 'a0',
+              agentName: 'a0',
+              engineId: 'terminal',
+              send: (type, payload) async {
+                if (type == 'terminal_open') opens.add(payload);
+                return true;
+              },
+              sendBinary: (frame) async {
+                frames.add(frame);
+                return true;
+              },
+            )
+            ..status = TerminalSessionStatus.controlling
+            ..streamId = 'stream-a0';
+      await mount(tester, app, session);
+      clipboard = 'x' * (600 * 1024);
+      await key(tester, LogicalKeyboardKey.keyV, cmd: true);
+      await tester.pump(const Duration(milliseconds: 20));
+      expect(frames.single.kind, TerminalBinaryKind.paste);
+      expect(find.text('The paste is too long to send.'), findsNothing);
+
+      await session.handleFrame('terminal_transport_error', {
+        'code': 'TERMINAL_BINARY_REJECTED',
+      });
+      await tester.pump();
+      expect(find.text('The paste is too long to send.'), findsOneWidget);
+
+      // Back as the app's reattach brings it, it pastes again.
+      await session.reopen();
+      await session.handleFrame('terminal_ready', {
+        'requestId': opens.single['requestId'],
+        'agentId': 'a0',
+        'protocolVersion': TerminalSession.protocolVersion,
+        'streamId': 'stream-a0-2',
+      });
+      await session.handleBinary(
+        TerminalBinaryFrame(
+          kind: TerminalBinaryKind.keyframe,
+          streamId: 'stream-a0-2',
+          seq: 0,
+          compressed: false,
+          cols: 80,
+          rows: 24,
+          bytes: utf8.encode('ready'),
+        ),
+      );
+      expect(session.acceptsInput, isTrue);
+      frames.clear();
+      clipboard = 'short';
+      await key(tester, LogicalKeyboardKey.keyV, cmd: true);
+      await tester.pump(const Duration(milliseconds: 20));
+      expect(utf8.decode(frames.single.bytes), 'short');
+      await tester.pumpWidget(const SizedBox());
+      session.dispose();
+      app.dispose();
+    },
+  );
+
+  // Over the 6 MiB a paste frame carries, nothing can send it: the pane says
+  // so, and the stream it never touched stays as it was.
+  onPlatform(
+    TargetPlatform.macOS,
+    'a paste too long for any frame is not sent, and the pane says so',
+    (tester) async {
+      final app = createApp();
+      app.stateOf('m')!.terminalPasteRawAvailable = true;
+      final frames = <TerminalBinaryFrame>[];
+      const stream = '00000000-0000-4000-8000-000000000001';
+      // As the app sends one: a frame that does not encode is not sent.
+      final session =
+          TerminalSession(
+              machineId: 'm',
+              agentId: 'a0',
+              agentName: 'a0',
+              engineId: 'terminal',
+              send: (_, _) async => true,
+              sendBinary: (frame) async {
+                if (encodeTerminalLocal(frame) == null) return false;
+                frames.add(frame);
+                return true;
+              },
+            )
+            ..status = TerminalSessionStatus.controlling
+            ..streamId = stream;
+      await mount(tester, app, session);
+      clipboard = 'x' * (terminalLocalPasteMaxPayloadBytes + 1);
+      await key(tester, LogicalKeyboardKey.keyV, cmd: true);
+      await tester.pump(const Duration(milliseconds: 20));
+      expect(frames, isEmpty);
+      expect(find.text('The paste is too long to send.'), findsOneWidget);
+      expect(session.status, TerminalSessionStatus.controlling);
+      expect(session.streamId, stream);
+      clipboard = 'short';
+      await key(tester, LogicalKeyboardKey.keyV, cmd: true);
+      await tester.pump(const Duration(milliseconds: 20));
+      expect(utf8.decode(frames.single.bytes), 'short');
+      await tester.pumpWidget(const SizedBox());
+      session.dispose();
+      app.dispose();
+    },
+  );
   onPlatform(
     TargetPlatform.linux,
     'Linux Alt chords preserve case and punctuation while AltGr composes',

@@ -233,7 +233,7 @@ class TerminalSession extends ChangeNotifier {
     this.onTransportSilent,
     this.resyncTimeout = const Duration(seconds: 4),
     this.uploadStallTimeout = const Duration(seconds: 30),
-    this.takeover = true,
+    this._takeover = true,
     this.scrollMemory,
   }) {
     terminal = _newTerminal();
@@ -247,24 +247,63 @@ class TerminalSession extends ChangeNotifier {
   /// for a terminal that is FREE, and is answered `CONTROL_LEASE_HELD` while anyone else holds it.
   ///
   /// Read by every open this session sends, its own recoveries included, so a polite session never
-  /// turns into a takeover behind a reconnect. What raises it is a person ARRIVING on the agent —
-  /// `AppNotifier.selectAgent`, whether that is the app opening, a swipe landing, a card in the
-  /// tabs panel or the "Take control" band — and a refusal that arrives after one asks again,
-  /// properly: see the `terminal_error` branch of [handleFrame].
+  /// turns into a takeover behind a reconnect. What raises it is a person's own take on the page (a
+  /// tap, a scroll, a send: `AttachIntent.takeControl`), an arrival on a pane another app is known
+  /// to hold and no guest does, and any arrival on a daemon without `noTakeover`. Any other
+  /// arrival does not raise it: it opens politely and takes only once answered ([armArrival]). A
+  /// polite open refused after it was raised asks again, properly: see the `terminal_error` branch
+  /// of [handleFrame].
   ///
-  /// ⚠️ **An arrival arms ONE open.** Lowered again as soon as an open it armed is answered (the
+  /// ⚠️ **A claim arms ONE open.** Lowered again as soon as an open it armed is answered (the
   /// `terminal_ready` branch of [handleFrame]), because by then the claim has become a lease this
-  /// session holds and later opens rest on holding it. Left standing it would outlive the arrival:
-  /// a phone in a pocket reconnecting hours later would take the terminal off whoever had it by
-  /// then, with nobody having picked the phone up at all.
+  /// session holds and later opens rest on holding it. Left standing it would outlive the person
+  /// who made it: a phone in a pocket reconnecting hours later would take the terminal off whoever
+  /// had it by then, with nobody having picked the phone up at all.
   ///
   /// ⚠️ Only meaningful against a daemon that advertises `noTakeover`: an older one ignores the key
   /// and takes over regardless. The caller checks — `MachineState.terminalNoTakeoverAvailable`.
-  bool takeover;
+  bool get takeover => _takeover;
+
+  /// ⚠️ **Setting the claim drops a pending arrival ([armArrival]).** An arrival on a live pane
+  /// sends no open, so nothing answers it and its flag stays up. The next write decides the claim
+  /// instead: a machine coming back lowers it (`AttachIntent.automatic`), as does the reopen after
+  /// this phone's own takeover, and a stale arrival then took a desktop's terminal off the polite
+  /// open they meant.
+  set takeover(bool value) {
+    _takeover = value;
+    _arrival = false;
+  }
+
+  bool _takeover;
 
   /// What the open now in flight asked for — [takeover] as it was when that `terminal_open` was
   /// built. The two differ when a person lands on the page while its polite open is still out.
   bool _openAskedTakeover = true;
+
+  /// A person arrived on this agent ([armArrival]) and the open that answers it has not been
+  /// answered yet.
+  bool _arrival = false;
+
+  /// A person arrives on this agent (opening the app, a swipe): the next open is polite, and the
+  /// session takes the terminal once that open is answered, unless a guest of a write-shared
+  /// harness holds it (#5035). A guest is only ever taken from by the owner's own Take control,
+  /// never by the owner's phone coming to the page.
+  ///
+  /// ⚠️ **Polite first, then a takeover: one more round trip, only when another app holds it.**
+  /// The phone cannot know the holder before it asks, and it never asks Share's process
+  /// (`harness_share_list`), which would start it on every daemon: the watcher's `heldBy` is what
+  /// it keys on. A free terminal is controlled by the polite open itself.
+  void armArrival() {
+    _takeover = false;
+    _arrival = true;
+  }
+
+  /// Whether a guest of a write-shared harness holds this terminal: it took this stream, or it
+  /// drives the terminal this session watches.
+  bool get heldByGuest =>
+      (status == TerminalSessionStatus.takenOver &&
+          takenOverBy?.kind == 'guest') ||
+      (watching && heldBy?.kind == 'guest');
 
   /// Whether the stream this session holds is a WATCHER: it renders the terminal, live, but does
   /// not hold it — another app does, and the daemon refuses anything this one tries to type (see
@@ -300,7 +339,7 @@ class TerminalSession extends ChangeNotifier {
   /// Who is driving this terminal while this session only [watching] it — the daemon's
   /// `terminal_ready.heldBy`, so the banner can say "MacBook Pro is using this terminal" as the
   /// desktop names a taker. Null when not watching, from an older daemon, or when the holder never
-  /// introduced itself — "another app", then.
+  /// introduced itself — "another app", then — and once the holder let go (`terminal_free`).
   TerminalClientDescriptor? heldBy;
   int cols = 80;
   int rows = 24;
@@ -919,6 +958,13 @@ class TerminalSession extends ChangeNotifier {
           (_) => unawaited(_sendHeartbeat()),
         );
         _armInitialKeyframeWatchdog();
+        if (_arrival) {
+          _arrival = false;
+          if (watching && heldBy?.kind != 'guest') {
+            takeover = true;
+            unawaited(reopen(force: true));
+          }
+        }
         return true;
       case 'terminal_keyframe':
       case 'terminal_output':
@@ -980,6 +1026,15 @@ class TerminalSession extends ChangeNotifier {
           notifyListeners();
         }
         return true;
+      case 'terminal_free':
+        // The holder of the terminal this session watches let it go — a guest closed their pane,
+        // or the owner moved them to Can view (#5035). Still read only, but nobody's: kept naming
+        // the guest, [heldByGuest] spared them every later arrival, and the free terminal stayed
+        // read only. The desktop's rule.
+        if (!_matchesStream(payload) || !watching) return true;
+        heldBy = null;
+        notifyListeners();
+        return true;
       case 'terminal_closed':
         if (!_matchesStream(payload)) return true;
         _generation++;
@@ -1003,7 +1058,15 @@ class TerminalSession extends ChangeNotifier {
         linkMode = null;
         _abortActiveUpload();
         notifyListeners();
-        if (takenOver && _takenBySelf(takenOverBy)) _reopenAfterOwnTakeover();
+        if (takenOver && takenOverBy?.kind == 'guest') {
+          // A guest of a write-shared harness took it: the owner keeps watching what the guest
+          // does rather than a blank pane (#5035). Polite, so it takes nothing and needs no
+          // cooldown; a person's Take control is what takes the terminal back.
+          takeover = false;
+          unawaited(reopen());
+        } else if (takenOver && _takenBySelf(takenOverBy)) {
+          _reopenAfterOwnTakeover();
+        }
         return true;
       case 'terminal_error':
         final errorStream = payload['streamId'];

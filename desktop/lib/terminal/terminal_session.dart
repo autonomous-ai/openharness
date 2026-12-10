@@ -4,6 +4,7 @@ import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:archive/archive.dart' show ZLibDecoder;
+import 'package:path/path.dart' as p;
 import 'package:xterm/xterm.dart';
 
 import '../core/crash_log.dart';
@@ -237,6 +238,41 @@ class TerminalSession extends ChangeNotifier {
   /// pane shows the band and its "Take control" button. Reset by every open.
   bool watching = false;
 
+  /// Who drives the terminal this session watches, as `terminal_ready.heldBy`
+  /// names them, or while reopening to watch after a takeover ([rewatching])
+  /// the taker `terminal_closed.takenBy` named; null while controlling, from
+  /// an older daemon, or once the holder left. Cleared by every open and close.
+  TerminalClientDescriptor? heldBy;
+
+  /// The holder of a watched terminal let it go (`terminal_free`), so nobody
+  /// controls it until someone takes it. Reset by every open, and when the
+  /// daemon closes the stream (`terminal_closed`): a taker is somebody.
+  bool holderLeft = false;
+
+  /// Asked when another client takes this terminal (`TERMINAL_TAKEN_OVER`):
+  /// true reopens at once as a watcher, so the pane keeps showing what the
+  /// taker does instead of freezing on the last screen. The owner keeps
+  /// watching a guest who took a write-shared harness (#5035).
+  bool Function(TerminalClientDescriptor? takenBy)? keepWatchingAfterTakeover;
+
+  /// The generation of the watcher open a takeover started, until its
+  /// `terminal_ready`; see [rewatching].
+  int? _rewatchGeneration;
+
+  /// Reopening as a watcher after a takeover ([keepWatchingAfterTakeover]),
+  /// until that open is answered.
+  bool get rewatching =>
+      _rewatchGeneration == _generation &&
+      status == TerminalSessionStatus.opening;
+
+  /// A guest of a shared harness drives this terminal: they took it from this
+  /// session, or this session watches them. Apps never take such a pane
+  /// without a person asking.
+  bool get heldByGuest =>
+      (status == TerminalSessionStatus.takenOver &&
+          takenOverBy?.kind == 'guest') ||
+      (watching && heldBy?.kind == 'guest');
+
   TerminalSession({
     required this.machineId,
     required this.agentId,
@@ -320,6 +356,16 @@ class TerminalSession extends ChangeNotifier {
   /// This is separate from session notifications: an escape sequence must not
   /// rebuild the workspace or change input ownership.
   ValueListenable<bool> get remoteCursorVisibility => _remoteCursorVisible;
+
+  /// Counts the pastes too long to send: one over the 6 MiB a paste frame
+  /// carries, or one a relay refused over its 512 KiB. A pane says so on each.
+  ValueListenable<int> get pastesTooLong => _pastesTooLong;
+  final _pastesTooLong = ValueNotifier(0);
+
+  /// The last frame this session sent up was a paste. A relay answers a frame
+  /// it refuses in order and names none (`TERMINAL_BINARY_REJECTED`), so a
+  /// refusal while this holds is that paste's.
+  bool _pasteSentLast = false;
 
   bool _cursorBlinkPhaseVisible = true;
   List<int> _utf8Tail = const [];
@@ -465,6 +511,8 @@ class TerminalSession extends ChangeNotifier {
     streamId = null;
     linkMode = null;
     watching = false;
+    heldBy = null;
+    holderLeft = false;
     errorCode = null;
     errorMessage = null;
     takenOverBy = null;
@@ -524,9 +572,11 @@ class TerminalSession extends ChangeNotifier {
       'compression': const ['zlib', 'none'],
       if (client != null) 'client': client!.toJson(),
       if (_watchOnly) 'watchOnly': true,
-      // Absent is the takeover an open has always been; `false` asks the daemon
-      // to leave whoever holds the terminal alone and hand this one a watcher.
-      if (!takeover) 'takeover': false,
+      // `false` asks the daemon to leave whoever holds the terminal alone and
+      // hand this one a watcher; `true` takes it. Said on every writable open,
+      // because a guest's relay sends only an explicit key to the write path
+      // (#5035); a read-only session says nothing and stays on the read path.
+      if (!_readOnly) 'takeover': takeover,
     };
     _openAskedTakeover = takeover;
     _openedWatchOnly = _watchOnly;
@@ -646,10 +696,16 @@ class TerminalSession extends ChangeNotifier {
         // Which kind of stream came back. A watcher renders the terminal and
         // may not type into it; the band says who has it and offers to ask.
         watching = payload['readOnly'] == true;
-        // The claim is spent here: from now on this session holds the lease,
-        // and every later open of its own rests on holding it rather than on a
-        // gesture nobody has made since. See [takeover].
-        if (!watching) takeover = false;
+        heldBy = watching
+            ? TerminalClientDescriptor.fromJson(payload['heldBy'])
+            : null;
+        _rewatchGeneration = null;
+        // The claim is spent here, whatever the answer: a controller holds the
+        // lease, and every later open of its own rests on holding it rather
+        // than on a gesture nobody has made since; a watcher took nothing, and
+        // a Take control pressed while this open was out is not carried into
+        // the next one. See [takeover].
+        takeover = false;
         _resyncTimer?.cancel();
         _resyncTimer = null;
         _heartbeatTick = 0;
@@ -718,19 +774,52 @@ class TerminalSession extends ChangeNotifier {
           notifyListeners();
         }
         return true;
+      case 'terminal_free':
+        if (!_matchesStream(payload) || !watching) return true;
+        heldBy = null;
+        holderLeft = true;
+        notifyListeners();
+        return true;
       case 'terminal_closed':
         if (!_matchesStream(payload)) return true;
         _generation++;
         _cancelTimers();
+        heldBy = null;
+        holderLeft = false;
         final code = payload['code']?.toString();
         final takenOver = code == 'TERMINAL_TAKEN_OVER';
+        final takenBy = takenOver
+            ? TerminalClientDescriptor.fromJson(payload['takenBy'])
+            : null;
+        if (takenOver && keepWatchingAfterTakeover?.call(takenBy) == true) {
+          streamId = null;
+          linkMode = null;
+          _abortActiveUpload();
+          // A watcher's open: the taker keeps the terminal, this pane shows it.
+          takeover = false;
+          // The generation `_open` takes first thing, so its own notice
+          // already reads as [rewatching].
+          _rewatchGeneration = _generation + 1;
+          unawaited(
+            _open(
+              initialCols: _measuredViewport?.cols ?? cols,
+              initialRows: _measuredViewport?.rows ?? rows,
+              waitForViewportSize: false,
+              resetRecovery: true,
+              preserveTerminal: true,
+            ),
+          );
+          // The band names the taker until the watcher's `terminal_ready`
+          // names whoever holds it by then.
+          heldBy = takenBy;
+          notifyListeners();
+          return true;
+        }
         status = takenOver
             ? TerminalSessionStatus.takenOver
             : TerminalSessionStatus.closed;
         errorCode = takenOver ? code : null;
-        takenOverBy = takenOver
-            ? TerminalClientDescriptor.fromJson(payload['takenBy'])
-            : null;
+        takenOverBy = takenBy;
         errorMessage = takenOver
             ? (takenOverBy == null
                   ? 'Another client connected to this terminal.'
@@ -831,9 +920,12 @@ class TerminalSession extends ChangeNotifier {
         _fail(errorCode, payload['message']?.toString());
         return true;
       case 'terminal_transport_error':
-        transportLost(
-          payload['code']?.toString() ?? 'Terminal relay rejected the frame',
-        );
+        final code = payload['code']?.toString();
+        if (code == 'TERMINAL_BINARY_REJECTED' && _pasteSentLast) {
+          _pastesTooLong.value++;
+        }
+        _pasteSentLast = false;
+        transportLost(code ?? 'Terminal relay rejected the frame');
         return true;
       default:
         return false;
@@ -1151,6 +1243,12 @@ class TerminalSession extends ChangeNotifier {
     if (text.isEmpty) return false;
     final currentStreamId = streamId;
     if (currentStreamId == null) return false;
+    final bytes = utf8.encode(text);
+    // No frame carries it: said here, and the stream, which never saw it, stays.
+    if (bytes.length > terminalLocalPasteMaxPayloadBytes) {
+      _pastesTooLong.value++;
+      return false;
+    }
     final generation = _generation;
     final frame = TerminalBinaryFrame(
       kind: TerminalBinaryKind.paste,
@@ -1159,9 +1257,10 @@ class TerminalSession extends ChangeNotifier {
       // stream `input`'s seq guards) — kept at 0 rather than threading a second counter for a field
       // nothing reads.
       seq: 0,
-      bytes: Uint8List.fromList(utf8.encode(text)),
+      bytes: bytes,
       compressed: false,
     );
+    _pasteSentLast = true;
     final sent = await sendBinary(frame);
     if (!sent && _isCurrent(generation)) {
       transportLost('Terminal paste was not sent');
@@ -1196,11 +1295,17 @@ class TerminalSession extends ChangeNotifier {
   /// The caller must check [MachineState.terminalPasteFileAvailable] first, same reason
   /// [pasteImage] checks `terminalImagePasteAvailable`: an older CLI does not know this binary kind
   /// at all, so sending it there would silently go nowhere.
+  ///
+  /// Only the name after the last `/` or `\` goes: where the file was on this
+  /// computer is the person's own, and a dropped file's name (`XFile.name`)
+  /// is split on this host's separator alone, so a path written the other
+  /// way would arrive whole.
   Future<bool> pasteFile(String filename, Uint8List content) async {
-    if (filename.isEmpty || content.isEmpty) return false;
+    final name = p.windows.basename(filename);
+    if (name.isEmpty || content.isEmpty) return false;
     return _uploadBytes(
       uploadKind: 'file',
-      filename: filename,
+      filename: name,
       bytes: content,
       binaryKind: TerminalBinaryKind.pasteFile,
     );
@@ -1323,6 +1428,7 @@ class TerminalSession extends ChangeNotifier {
         bytes: Uint8List.sublistView(bytes, offset, end),
         compressed: false,
       );
+      _pasteSentLast = false;
       final sentChunk = await sendBinary(frame);
       if (!current()) return false;
       if (!sentChunk) {
@@ -1465,6 +1571,7 @@ class TerminalSession extends ChangeNotifier {
         compressed: false,
       );
       final sendStartedAt = _now();
+      _pasteSentLast = false;
       final sent = await sendBinary(frame);
       final sendTook = _now().difference(sendStartedAt);
       if (sendTook >= _slowInputThreshold) {
@@ -1830,6 +1937,7 @@ class TerminalSession extends ChangeNotifier {
     _inputBytes.clear();
     _inputUnansweredSince = null;
     streamId = null;
+    heldBy = null;
     linkMode = null;
     status = TerminalSessionStatus.closed;
     _abortActiveUpload();
@@ -1933,6 +2041,7 @@ class TerminalSession extends ChangeNotifier {
     _generation++;
     _cancelTimers();
     _remoteCursorVisible.dispose();
+    _pastesTooLong.dispose();
     super.dispose();
   }
 }
