@@ -14,9 +14,10 @@ import { datetime, int, list, NO, nullable, object, text, andThen } from './shap
 export const ROSTER_LIMITS = { harnesses: 32, members: 8 } as const
 
 /** A harness's name is shown to people and handed to agents in a message's header: control and format characters (an
- *  escape sequence, a bidi override, a zero-width space) could redraw a terminal or pass one name for another. Taken
- *  out where a roster is built (sharedTabsRoster.ts `wireHarness`) and again where one is read, here. */
-export const cleanName = (name: string): string => name.replace(/[\p{Cc}\p{Cf}]/gu, '')
+ *  escape sequence, a bidi override, a zero-width space) could redraw a terminal or pass one name for another, and a
+ *  line or paragraph separator (U+2028, U+2029) breaks the header's line as a newline does. Taken out where a roster is
+ *  built (sharedTabsRoster.ts `wireHarness`) and again where one is read, here. */
+export const cleanName = (name: string): string => name.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, '')
 
 const id = text(160, 1)
 const pub = text(Infinity, 0, /^[A-Za-z0-9+/]{43}=$/)
