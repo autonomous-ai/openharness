@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, sep } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -54,5 +54,18 @@ describe('the managed Node', () => {
     runtime((at) => dirname(dirname(node(at))), node)
     expect(managedNodePath()).toBe(process.execPath)
     expect(installedNodePath()).toBeNull()
+  })
+
+  // Contained by real path, on both sides: a link inside the runtime folder that leads out of it is not the install's
+  // (a junction on Windows, which needs no privilege), and a runtime folder reached through a link still holds its own.
+  it('is judged by its real path', () => {
+    const at = runtime((at) => join(at, 'link', 'bin', 'node'), (at) => join(dirname(at), 'outside', 'bin', 'node'))
+    symlinkSync(join(dirname(at), 'outside'), join(at, 'link'), 'junction')
+    expect(installedNodePath()).toBeNull()
+    expect(managedNodePath()).toBe(process.execPath)
+    rmSync(root, { recursive: true, force: true })
+    const real = runtime(node, node)
+    symlinkSync(real, env.ADAPTER_RUNTIME_DIR = join(root, 'runtime-link'), 'junction')
+    expect(installedNodePath()).toBe(node(real))
   })
 })
