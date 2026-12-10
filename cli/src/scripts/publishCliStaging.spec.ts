@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { bundleRuntime } from '../../scripts/lib/bundleLoads.mjs'
 
 // The happy path needs a real bundle (the script runs upload-cli.sh's cli.js checks on it), so it is the staging
 // dry run's to show; these cover every refusal, and the inbox.mjs check with those cli.js checks passed by a stand-in.
@@ -103,13 +104,14 @@ describe.skipIf(process.platform === 'win32')('publish-cli-staging.sh', () => {
 
   // upload-cli.sh runs check-inbox-bundle.mjs on inbox.mjs before it uploads (Ken's review of #4681); staging repeats
   // upload-cli.sh's bundle checks, so it runs that one too. The two cli.js checks need a real bundle: a node on PATH
-  // passes them, and runs everything else, the inbox check among it, on this Node.
-  function bundle(root: string, inbox: string) {
+  // passes them, and runs everything else, the inbox check among it, on this Node. Its inbox.mjs is [inbox] after
+  // [require], which build-bundle.mjs puts first in every file it builds.
+  function bundle(root: string, inbox: string, require = bundleRuntime.banner.js) {
     const dist = join(root, 'dist')
     mkdirSync(dist)
     writeFileSync(join(dist, 'cli.js'), "#!/usr/bin/env node\nconsole.log(process.argv[2] === 'version' ? '0.4.18-dev.win1' : '')\n")
     writeFileSync(join(dist, 'notify.mjs'), '')
-    writeFileSync(join(dist, 'inbox.mjs'), inbox)
+    writeFileSync(join(dist, 'inbox.mjs'), `${require}\n${inbox}`)
     const node = join(root, 'node')
     mkdirSync(node)
     writeFileSync(join(node, 'node'), [
@@ -129,6 +131,16 @@ describe.skipIf(process.platform === 'win32')('publish-cli-staging.sh', () => {
     expect(result.stderr).toContain("the inbox follower's check (device claude inbox not-a-session-id) did not answer {\"off\":true}")
     expect(result.stderr + result.stdout).not.toContain('private words')
     expect(readFileSync(join(root, 'gcloud.log'), 'utf8')).not.toMatch(/ cp /)
+  })
+
+  it('refuses with --no-build a dist/ whose inbox.mjs an older checkout built, whose require loads any name', () => {
+    const root = scratch()
+    const old = 'import{createRequire as ___cr}from"module";const require=___cr(import.meta.url);'
+    const { dist, path } = bundle(root, "console.log('{\"off\":true}')\n", old)
+    const result = run(['0.4.18-dev.win1', '--no-build'], { PATH: path, CLI_DIST_DIR: dist, DRY_RUN: '1', DRY_RUN_OUT: join(root, 'out') })
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain(`${join(dist, 'inbox.mjs')}: does not start with this checkout's guarded require`)
+    expect(existsSync(join(root, 'out'))).toBe(false)
   })
 
   it('passes a bundle whose inbox.mjs answers a refused id {"off":true}, in a dry run', () => {

@@ -19,6 +19,7 @@ import { execFileSync } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, readdirSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { bundleRuntime } from '../lib/bundleLoads.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const cliRoot = resolve(here, '../..')
@@ -59,10 +60,10 @@ await esbuild.build({
   platform: 'node',
   format: 'esm',
   target: 'node20',
-  // ws's optional native helpers, as build-bundle.mjs leaves them out: ws falls back when `require` cannot find them.
-  external: ['bufferutil', 'utf-8-validate'],
+  // As every build of the CLI: it loads only its own files and Node's built-ins.
+  ...bundleRuntime,
   banner: {
-    js: 'import{createRequire as ___cr}from"node:module";import{fileURLToPath as ___fp}from"node:url";const require=___cr(import.meta.url);'
+    js: bundleRuntime.banner.js + 'import{fileURLToPath as ___fp}from"node:url";'
       // The daemon the desk starts runs the CLI built beside it.
       + 'process.env.E2E_BUNDLE_PATH=___fp(new URL("./cli.js",import.meta.url));',
   },

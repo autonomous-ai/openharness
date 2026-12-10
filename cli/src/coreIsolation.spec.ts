@@ -2,13 +2,14 @@ import { fileURLToPath } from 'node:url'
 import { readFileSync } from 'node:fs'
 import { build } from 'esbuild'
 import { expect, it } from 'vitest'
+import { bundleRuntime } from '../scripts/lib/bundleLoads.mjs'
 
 it('builds the ordinary CLI without either optional feature implementation', async () => {
   const result = await build({
     absWorkingDir: fileURLToPath(new URL('..', import.meta.url)),
     entryPoints: ['src/cli.ts'], bundle: true, write: false,
     platform: 'node', format: 'esm', metafile: true,
-    external: ['bufferutil', 'utf-8-validate'], logLevel: 'silent',
+    ...bundleRuntime, logLevel: 'silent',
   })
   expect(Object.keys(result.metafile!.inputs).filter(path =>
     /(?:^|\/)companions\/|src\/(?:pair|memory)\//.test(path))).toEqual([])

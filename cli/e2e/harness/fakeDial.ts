@@ -141,7 +141,8 @@ export class FakeDial {
       bridge.once('exit', (code) => { clearTimeout(timer); reject(new Error(`the pseudo-terminal bridge exited (${code}): ${said}`)) })
     })
     const dial = new FakeDial({
-      write: (bytes) => { bridge.stdin!.write(bytes) },
+      // A frame heard while close() lets the bridge go is still answered (a ping's pong); its ended input takes nothing.
+      write: (bytes) => { if (bridge.stdin!.writable) bridge.stdin!.write(bytes) },
       close: async () => {
         if (bridge.exitCode !== null) return
         const exited = new Promise<void>((done) => bridge.once('exit', () => done()))

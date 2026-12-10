@@ -8,8 +8,8 @@
  * (set by scripts/upload-cli.sh) else package.json — so the running binary's version EXACTLY
  * equals the published manifest version (the self-updater compares them).
  *
- * `bufferutil`/`utf-8-validate` are ws's OPTIONAL native deps — mark external and provide a real
- * `require` via the banner so ws's try/catch fallback works without them.
+ * ws's optional native helpers resolve to a module that throws, so ws takes its JavaScript path; the banner's
+ * `require` loads Node's built-ins only; every build is checked (`scripts/lib/bundleLoads.mjs`).
  */
 import * as esbuild from 'esbuild'
 import { createHash } from 'node:crypto'
@@ -23,6 +23,7 @@ import { readDevWatchBundle, readProcessImageBundle } from './scripts/lib/proces
 import { leanBlock } from './scripts/lib/leanBlock.mjs'
 import { asciiOnly } from './scripts/lib/asciiOnly.mjs'
 import { copyPtyPayload } from './scripts/lib/ptyPayload.mjs'
+import { bundleCheckOptions, bundleRuntime, checkBuild, shippedAsWritten } from './scripts/lib/bundleLoads.mjs'
 import { fileURLToPath } from 'node:url'
 import { basename } from 'node:path'
 const modelManagerBundle = JSON.stringify(readModelManagerBundle(fileURLToPath(new URL('../store/agents/autonomous-grid', import.meta.url))))
@@ -69,7 +70,7 @@ const options = {
   platform: 'node',
   format: 'esm',
   target: 'node20',
-  external: ['bufferutil', 'utf-8-validate'],
+  ...bundleRuntime,
   define: {
     __ADAPTER_VERSION__: JSON.stringify(version),
     __DSH_REGISTRY__: JSON.stringify(dshRegistry),
@@ -114,13 +115,14 @@ const options = {
   // `inbox.mjs`, nothing else). `legalComments: 'eof'` below appends the dependencies' own notices; this is ours.
   banner: {
     js: `/*! harness v${version} - Copyright (c) 2026 Autonomous, Inc. - MIT (https://github.com/autonomous-ai/openharness) */\n`
-      + 'import{createRequire as ___cr}from"module";const require=___cr(import.meta.url);',
+      + bundleRuntime.banner.js,
   },
   sourcemap: false,
   minify: true,
   keepNames: true,
   legalComments: 'eof',
   logLevel: 'info',
+  ...bundleCheckOptions,
 }
 
 // Both lean builds refer to one asset file. Moving Store setup out of the core must not duplicate the
@@ -174,21 +176,39 @@ for (const file of leanCore.outputFiles) {
   leanFiles[name] = asciiOnly(file.text)
 }
 
-await esbuild.build({
-  ...options,
-  // Still one file, which the self-updater downloads, verifies and swaps whole. Its entry decides what a
-  // process loads (src/entry.ts), and the master starts itself, the core and the services from the lean
-  // bundle.
-  entryPoints: ['src/entry.ts'],
-  outfile: `${outDir}/cli.js`,
-})
-writeFileSync(`${outDir}/cli.js`, asciiOnly(readFileSync(`${outDir}/cli.js`, 'utf8')))
-appendFileSync(`${outDir}/cli.js`, leanBlock(leanFiles))
+// Every file the release ships loads only its own files and Node's built-ins: each build, and the two scripts it ships
+// as written (notify.mjs, and the status line script cli.js carries). A failure from the first file written through
+// the check removes the folder, so no file the check has not passed is left in it; notify.mjs is copied after it.
+try {
+  const cli = await esbuild.build({
+    ...options,
+    // Still one file, which the self-updater downloads, verifies and swaps whole. Its entry decides what a
+    // process loads (src/entry.ts), and the master starts itself, the core and the services from the lean
+    // bundle.
+    entryPoints: ['src/entry.ts'],
+    outfile: `${outDir}/cli.js`,
+  })
+  writeFileSync(`${outDir}/cli.js`, asciiOnly(readFileSync(`${outDir}/cli.js`, 'utf8')))
+  appendFileSync(`${outDir}/cli.js`, leanBlock(leanFiles))
 
-// The Windows follower of a session's inbox, on its own (src/inboxEntry.ts): one runs per Claude Code session, and
-// Node compiles all of the file it starts on, so harness.exe starts it on this one instead of cli.js.
-await esbuild.build({ ...options, entryPoints: ['src/inboxEntry.ts'], outfile: `${outDir}/inbox.mjs` })
-writeFileSync(`${outDir}/inbox.mjs`, asciiOnly(readFileSync(`${outDir}/inbox.mjs`, 'utf8')))
+  // The Windows follower of a session's inbox, on its own (src/inboxEntry.ts): one runs per Claude Code session, and
+  // Node compiles all of the file it starts on, so harness.exe starts it on this one instead of cli.js.
+  const inbox = await esbuild.build({ ...options, entryPoints: ['src/inboxEntry.ts'], outfile: `${outDir}/inbox.mjs` })
+  writeFileSync(`${outDir}/inbox.mjs`, asciiOnly(readFileSync(`${outDir}/inbox.mjs`, 'utf8')))
+
+  checkBuild(builtinAssets, lean, leanCore, cli, inbox,
+    ...await Promise.all(['hook/notify.mjs', 'hook/statusline.mjs'].map((file) => shippedAsWritten(file))))
+} catch (error) {
+  // On Windows a file just written can be held open a moment (an antivirus scan, the indexer), and its removal fails
+  // with EBUSY or EPERM: retried five times, each wait longer than the last. A removal that still fails is logged,
+  // and the build's own error is the one thrown, so the reason the build failed is never hidden by it.
+  try {
+    rmSync(outDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+  } catch (removal) {
+    console.error(`build-bundle: the build failed and ${outDir} could not be removed, so it holds files the check has not passed: ${removal.message}`)
+  }
+  throw error
+}
 
 copyFileSync('hook/notify.mjs', `${outDir}/notify.mjs`)
 
