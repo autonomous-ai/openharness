@@ -179,7 +179,27 @@ describe('createKeySend', () => {
     ])
     expect(logTabs.mock.calls).toEqual([[lead, builder.member], [lead, builder.member]])
     expect(t.pressHere).not.toHaveBeenCalled()
-    expect(t.count.mock.calls).toEqual([['agent_keys_sent'], ['agent_keys_sent']])
+    expect(t.count.mock.calls).toEqual([['agent_keys_sent'], ['agent_keys_sent_across_tabs'], ['agent_keys_sent'], ['agent_keys_sent_across_tabs']])
+  })
+
+  it('counts a command into a harness that shares no tab with its leader as across tabs, once', async () => {
+    // On another computer: the leader's tab marked to the target's.
+    const there = setup({ mates: async () => named(builder), logTabs: () => across })
+    await expect(there.send({ pane: '%1', to: 'builder', keys: ['Up'] })).resolves.toMatchObject({ state: 'sent' })
+    expect(there.count.mock.calls).toEqual([['agent_keys_sent'], ['agent_keys_sent_across_tabs']])
+    // On this computer: the target's tab is marked from the leader's too.
+    const here = setup({ logTabs: () => ({ tabId: 'app', tabs: [{ tabId: 'app', other: { way: 'to', tabIds: ['web'] } }, { tabId: 'web', other: { way: 'from', tabIds: ['app'] } }] }) })
+    await expect(here.send({ pane: '%1', to: 'api', keys: ['Up'] })).resolves.toMatchObject({ state: 'sent' })
+    expect(here.count.mock.calls).toEqual([['agent_keys_sent'], ['agent_keys_sent_across_tabs']])
+    // In a tab both are in, the leader's other tab marked: sent alone.
+    const shared = setup({ logTabs: () => ({ tabId: 'app', tabs: [{ tabId: 'app' }, { tabId: 'ops', other: { way: 'to', tabIds: ['app'] } }] }) })
+    await expect(shared.send({ pane: '%1', to: 'api', keys: ['Up'] })).resolves.toMatchObject({ state: 'sent' })
+    expect(shared.count.mock.calls).toEqual([['agent_keys_sent']])
+    // Refused, its refusal alone.
+    const refused = setup({ mates: async () => named(builder), logTabs: () => across,
+      ask: vi.fn(() => Promise.reject(new RefusedError('LEADS_TAB', 'builder leads a tab: ask the person.'))) })
+    await expect(refused.send({ pane: '%1', to: 'builder', keys: ['Up'] })).rejects.toMatchObject({ code: 'LEADS_TAB' })
+    expect(refused.count.mock.calls).toEqual([['agent_keys_refused_leads_tab']])
   })
 
   it('records the command under the leader\'s tabs', async () => {

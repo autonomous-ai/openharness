@@ -133,8 +133,10 @@ function setup(over: Setup = {}) {
   const delivered: Array<[string, string, string]> = []
   const windows: Array<{ type: string; payload: Record<string, unknown> }> = []
   const notices = new Set<(notice: BackendNotice) => void>()
+  const count = vi.fn()
   const core = fakeCore({
     dataDir: root,
+    count,
     daemon: { machineId: () => machineId, port: 18473 },
     agents: { live: () => AGENTS[machineId], displayName: (s) => (s as unknown as { title: string }).title, terminalAvailable: () => true },
     turns: { deliver: (agentId, text, id) => { delivered.push([agentId, text, id]) }, onDelivery: () => () => {} },
@@ -150,6 +152,8 @@ function setup(over: Setup = {}) {
     .find((m) => m.id === messageId)?.statuses.find((s) => s.agentId === agentId)
   return {
     service, ask, status, delivered, rpcCalls, tabs, machines, old,
+    /** The measures this computer counted, in order. */
+    counted: () => count.mock.calls.map(([metric]) => metric as string),
     inbox: new PaneInbox(inboxRoot),
     /** One message's rows in the windows' log of a tab, or of every tab (null). */
     rows: async (tabId: string | null, messageId: string) => ((await ask({ action: 'history', ...(tabId ? { tabId } : {}) })).messages as Array<Record<string, unknown>>)
@@ -650,5 +654,65 @@ describe('refusals', () => {
     expect(await there.ask({ action: 'deliver', message: handed() }, DESK)).toMatchObject({ error: 'NOT_YOURS' })
     expect(logged.filter((line) => line.startsWith('[agent-messages] refused'))).toEqual(['[agent-messages] refused · UNKNOWN_RECIPIENT', '[agent-messages] refused · NOT_YOURS'])
     expect(logged.filter((line) => line.includes('nobody'))).toEqual([])
+  })
+})
+
+describe('the measures (counts only: no name, id or content)', () => {
+  it('counts a message to a harness that shares no tab with its sender, once, and nothing for one within a tab', async () => {
+    const t = setup()
+    expect(await t.ask({ action: 'send', pane: '%1', to: 'api', text: 'x' })).toMatchObject({ tab: 'app' })
+    expect(t.counted()).toEqual([])
+    // Once a message, however many of its recipients are in other tabs; one in the sender's tab beside them.
+    expect(await t.ask({ action: 'send', pane: '%1', to: 'builder,pm', text: 'x' })).toMatchObject({ tab: 'app' })
+    expect(await t.ask({ action: 'send', pane: '%1', to: 'api,builder', text: 'x' })).toMatchObject({ tab: 'app' })
+    expect(t.counted()).toEqual(['agent_messages_sent_across_tabs', 'agent_messages_sent_across_tabs'])
+  })
+
+  it('counts a show by name answered', async () => {
+    const t = setup()
+    expect(await t.ask({ action: 'resolve', name: 'builder-buil' })).toMatchObject({ machineId: 'm2' })
+    expect(t.counted()).toEqual(['agent_messages_show_by_name'])
+  })
+
+  it('counts a send or a show refused for its name, another account\'s harness or an older computer, by its reason', async () => {
+    // stray is on a computer the account does not list; m2 is from before the account's rules.
+    const stray: Member = { machineId: 'm9', agentId: 'stray9a1' }
+    const t = setup({ old: ['m2'], tabs: [{ id: 'app', name: 'app', panes: [lead, api], leader: lead }, { id: 'web', name: 'web', panes: [builder, pm, phone, stray] }] })
+    expect(await t.ask({ action: 'send', pane: '%1', to: 'nobody', text: 'x' })).toMatchObject({ error: 'UNKNOWN_RECIPIENT' })
+    expect(await t.ask({ action: 'send', pane: '%1', to: 'p', text: 'x' })).toMatchObject({ error: 'AMBIGUOUS_RECIPIENT' })
+    expect(await t.ask({ action: 'send', pane: '%1', to: 'builder', text: 'x' })).toMatchObject({ error: 'TOO_OLD' })
+    // `harness send --file`, refused at its file's first request for what its message would be.
+    const bytes = Buffer.from('the build')
+    expect(await t.ask({ action: 'file_begin', pane: '%1', to: 'builder', name: 'build.txt', size: bytes.length, sha256: sha(bytes) })).toMatchObject({ error: 'TOO_OLD' })
+    expect(await t.ask({ action: 'resolve', name: 'nobody' })).toMatchObject({ error: 'UNKNOWN_RECIPIENT' })
+    expect(await t.ask({ action: 'resolve', name: 'p' })).toMatchObject({ error: 'AMBIGUOUS_RECIPIENT' })
+    expect(await t.ask({ action: 'resolve', name: 'harness-stra' })).toMatchObject({ error: 'OTHER_ACCOUNT' })
+    expect(t.counted()).toEqual(['agent_messages_refused_unknown', 'agent_messages_refused_ambiguous', 'agent_messages_refused_too_old',
+      'agent_messages_refused_too_old', 'agent_messages_refused_unknown', 'agent_messages_refused_ambiguous', 'agent_messages_refused_other_account'])
+    // A refusal for another reason counts none of these; a key command counts its own measure alone (keySend.ts).
+    expect(await t.ask({ action: 'send', pane: '%1', to: 'api', text: '' })).toMatchObject({ error: 'USAGE' })
+    expect(await t.ask({ action: 'keys', pane: '%1', to: 'nobody', keys: ['Enter'] })).toMatchObject({ error: 'UNKNOWN_RECIPIENT' })
+    expect(t.counted().slice(7)).toEqual(['agent_keys_refused_not_in_tab'])
+  })
+
+  it('counts a request that did not come from the computer it names on the computer that refused it', async () => {
+    const t = setup({ machineId: 'm2' })
+    const bytes = Buffer.from('the build')
+    const message = handed({ file: { name: 'build.txt', size: bytes.length, sha256: sha(bytes) } })
+    const chunk = { action: 'file_chunk', messageId: message.id, index: 0, data: bytes.toString('base64') }
+    const started = { at: 5, depth: 2, by: { machineId: 'm1', agentId: 'lead', name: 'lead', engine: 'codex' }, child: { machineId: 'm2', agentId: 'builder', name: 'builder' } }
+    const handedRow = { at: 9, from: { machineId: 'm1', agentId: 'hachi' }, handed: { machineId: 'm2', agentId: 'builder' } }
+    expect(await t.ask({ action: 'deliver', message: handed() }, DESK)).toMatchObject({ error: 'NOT_YOURS' })
+    expect(await t.ask({ action: 'deliver', message: handed() }, NO_MACHINE)).toMatchObject({ error: 'NOT_YOURS' })
+    expect(await t.ask({ action: 'file_begin', message }, DESK)).toMatchObject({ error: 'NOT_YOURS' })
+    expect(await t.ask({ action: 'file_begin', message }, STUDIO)).toEqual({ have: -1 })
+    expect(await t.ask(chunk, DESK)).toMatchObject({ error: 'NOT_YOURS' })
+    expect(await t.ask({ action: 'tell', from: lead, agentId: 'builder', text: 'x' }, DESK)).toMatchObject({ error: 'NOT_YOURS' })
+    expect(await t.ask({ action: 'started', row: started }, DESK)).toMatchObject({ error: 'NOT_YOURS' })
+    expect(await t.ask({ action: 'handed', row: handedRow }, DESK)).toMatchObject({ error: 'NOT_YOURS' })
+    expect(t.counted()).toEqual(Array(7).fill('agent_messages_refused_not_yours'))
+    // From the computer it names, a Hachi that did not start the harness is refused for another cause: not counted.
+    expect(await t.ask({ action: 'handed', row: handedRow }, STUDIO)).toMatchObject({ error: 'NOT_YOURS' })
+    expect(t.counted()).toHaveLength(7)
   })
 })
