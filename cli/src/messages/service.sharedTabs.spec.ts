@@ -1057,13 +1057,13 @@ describe('other accounts\' harnesses as teammates', () => {
   const allApi: Rpc = async (_target, payload) => (payload.action === 'who'
     ? { agents: (payload.agentIds as string[]).map((agentId) => ({ agentId, name: 'api', engine: 'codex' })) } : {})
 
-  it('never takes another account\'s bare name over this account\'s harness of that name: a name both could be is ambiguous', async () => {
-    // This harness and its own teammate both titled `api`, beside Bob's `api`.
+  it('takes a bare name as this account\'s one harness of that name, never another account\'s: two of its own are ambiguous', async () => {
+    // This harness and its own teammate both titled `api`, beside Bob's `api`: the teammate is the account's one `api`.
     const same = setup({ title: 'api', rpc: allApi, stateDir: member([['u-bob', 'mb', 'b0b00001', 'api']]) })
     same.service.start()
     await same.settle()
     expect(String((await same.ask({ action: 'send', pane: '%1' })).roster)).toMatch(/^ {2}api-phon {6}/m)
-    expect(await sent(same, 'api')).toEqual({ error: 'AMBIGUOUS_RECIPIENT', detail: '"api" could be api-phon or bob/api-b0b0.' })
+    expect(await sent(same, 'api')).toMatchObject({ recipients: [{ name: 'api-phon' }] })
     expect(await sent(same, 'bob/api')).toMatchObject({ recipients: [{ name: 'bob/api-b0b0' }] })
     same.service.stop()
     // Two teammates of this account titled `api`, ambiguous before another account joined, are ambiguous still.
@@ -1071,13 +1071,12 @@ describe('other accounts\' harnesses as teammates', () => {
     two.service.start()
     await two.settle()
     expect(await sent(two, 'api')).toEqual({ error: 'AMBIGUOUS_RECIPIENT', detail: '"api" could be api-phon, api-tabl or bob/api-b0b0.' })
-    // One of this account's titled as another account's: the bare name is both, each reached by its full name.
+    // One of this account's titled as another account's: the bare name is the account's own; Bob's by its prefix.
     const own = setup({ rpc: async (target, payload) => (payload.action === 'who' ? { agents: [{ agentId: 'phone', name: 'api', engine: 'codex' }] } : {}),
       stateDir: member([['u-bob', 'mb', 'b0b00001', 'api']]) })
     own.service.start()
     await own.settle()
-    expect(await sent(own, 'api')).toEqual({ error: 'AMBIGUOUS_RECIPIENT', detail: '"api" could be api-phon or bob/api-b0b0.' })
-    expect(await sent(own, 'api-phon')).toMatchObject({ recipients: [{ name: 'api-phon' }] })
+    expect(await sent(own, 'api')).toMatchObject({ recipients: [{ name: 'api-phon' }] })
     expect(await sent(own, 'bob/api')).toMatchObject({ recipients: [{ name: 'bob/api-b0b0' }] })
     two.service.stop()
     own.service.stop()

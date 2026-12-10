@@ -63,18 +63,22 @@ export const cutShort = (name: string, wanted: string): boolean => {
 }
 
 /**
- * The harnesses `wanted` could be. The full name first, in any case; then a bare name only one harness has, so `web`
- * still reaches the one `web`; then the start of a name, full or bare (`bob/d`, a cut-short title); last, the start of
- * its id, 6 characters or more: a name is the session's title until someone names it, and a title can hold a comma,
- * which the recipient list splits on. `name` is the harness's full name (`api-1a2b`); `bare`, its display name in
- * lower case.
+ * The harnesses `wanted` could be. The full name first, in any case; then a bare name only one of the account's own
+ * harnesses has, so `web` still reaches the account's one `web` whatever another account in a shared tab calls its own
+ * (the leader's decisions 4 and 6: sharing works as before); with none of the account's, another account's harness only
+ * one has; then the start of a name, full or bare (`bob/d`, a cut-short title); last, the start of its id, 6 characters
+ * or more: a name is the session's title until someone names it, and a title can hold a comma, which the recipient
+ * list splits on. `name` is the harness's full name (`api-1a2b`); `bare`, its display name in lower case; `account`,
+ * set for another account's harness only.
  */
-export function matchNamed<M extends { member: Member; name: string; bare?: string }>(wanted: string, mates: readonly M[]): M[] {
+export function matchNamed<M extends { member: Member; name: string; bare?: string; account?: string }>(wanted: string, mates: readonly M[]): M[] {
   const lower = wanted.toLowerCase()
   const full = mates.filter((m) => m.name.toLowerCase() === lower)
   if (full.length) return full
-  const bare = mates.filter((m) => m.bare === lower)
-  if (bare.length === 1) return bare
+  const own = mates.filter((m) => m.bare === lower && m.account === undefined)
+  if (own.length === 1) return own
+  const theirs = own.length ? [] : mates.filter((m) => m.bare === lower)
+  if (theirs.length === 1) return theirs
   const starts = (n: string | undefined): boolean => n !== undefined && (n.startsWith(lower) || cutShort(n, lower))
   const prefix = mates.filter((m) => starts(m.name.toLowerCase()) || starts(m.bare))
   return prefix.length || lower.length < 6 ? prefix : mates.filter((m) => m.member.agentId.toLowerCase().startsWith(lower))

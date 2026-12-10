@@ -206,8 +206,8 @@ describe('harness keys, on the leader\'s computer', () => {
     const keys = (to: string) => t.ask({ action: 'keys', pane: '%1', to, keys: ['Enter'] })
     const send = (to: string) => t.ask({ action: 'send', pane: '%1', to, text: 'x' })
     const ambiguous = await keys('api')
-    expect(ambiguous).toEqual({ error: 'AMBIGUOUS_RECIPIENT', detail: '"api" could be api-a1a1 or api-b2b2. Use more of the name.' })
-    expect(await send('api')).toEqual({ error: 'AMBIGUOUS_RECIPIENT', detail: '"api" could be api-a1a1 or api-b2b2.' })
+    expect(ambiguous).toEqual({ error: 'AMBIGUOUS_RECIPIENT', detail: '"api" could be api-a1a1 or api-b2b2.' })
+    expect(ambiguous).toEqual(await send('api'))
     expect(t.pressKeys).not.toHaveBeenCalled()
     // The start of one name, the start of its id, the start of another name: that one, as send takes it.
     for (const [name, agentId] of [['API-B2', 'b2b2b2b2-y'], ['a1a1a1', 'a1a1a1a1-x'], ['we', 'web']]) {
