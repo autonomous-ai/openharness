@@ -43,7 +43,6 @@ apps:harness 178
 # Apps, the fade. Highest over four runs of this check (best of 7) on the Mac Studio: standby 63, ripple 250, orbit 134, page 198,
 # page:long 258, talk 213 host us; each number is 1.25 x that, so a 63 us screen is not failed by a few us of noise.
 needs:calm:standby 79
-needs:calm:ripple 313
 needs:calm:orbit 168
 needs:page 248
 needs:page:long 323
@@ -58,3 +57,8 @@ needs:tabs 186
 # (golden.sh, Pro and Max). Ripple measured 163..174 host us (was 247..266, at its 266 us limit under other builders' load: load
 # 7-15 of 24 cores), Orbit 89..96 (was 129..134), page 184..196 (was 189..198). Their baselines stay, as agent:be's and talk:be's
 # did when those got faster: 1.25 x Orbit's 91 would put its limit at 96, which a loaded run reaches.
+# 2026-12-10 #5094 Ripple goes; Orbit is re-centred on y 360 with no "All clear" (measured 89, was 93: its baseline stays). needs:calm:orbit:0 is
+# Orbit with nobody working: the rings, Claude asleep (the 145 x 99 pet at 1x, two eye covers, two lids) and the z's. Measured 99 host us
+# (load 11-15 of 24 cores); its baseline is Orbit's 168, so a full redraw asleep never costs more than Orbit's own limit allows. While
+# asleep only the 188 x 218 box round the pet and the z's is rasterised on a beat (ph.h PH_CALM_SLEEP_*).
+needs:calm:orbit:0 168

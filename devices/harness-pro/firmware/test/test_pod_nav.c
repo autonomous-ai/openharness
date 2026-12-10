@@ -2051,7 +2051,7 @@ static void nav_test_card_survives_follow(void) {
 // ---- the Needs mode (the Inbox mode): the stack is rooted at the calm screen and Talk's lists push on it; listening is an
 // overlay (N.listen), not a frame ----
 static uint32_t s_draws;
-static uint32_t draw_next(void) { return s_draws++; }   // the calm pick's seam: 0, 1, 2, ... is StandBy, Ripple, Orbit with the wall clock
+static uint32_t draw_next(void) { return s_draws++; }   // the calm pick's seam: 0, 1, 2, ... is StandBy, Orbit, StandBy with the wall clock
 static void talked_row(pod_talked_t *r, const char *id, const char *name, const char *engine, pod_talked_state_t st) {
     memset(r, 0, sizeof *r);
     snprintf(r->id, sizeof r->id, "%s", id);
@@ -2085,9 +2085,9 @@ static void nav_test_needs_init_is_calm(void) {
     pod_nav_init_needs(&N, &M);
     CHECK(N.depth == 1 && top()->view == POD_V_CALM && N.calm == POD_CALM_STANDBY && s_draws == 1);
     CHECK(!N.card.up && !N.listen.on);
-    pod_model_reset(&M);              // no wall clock: StandBy is never drawn (D8), the next draw is {Ripple, Orbit}[1]
+    pod_model_reset(&M);              // no wall clock: StandBy is never drawn (D8), Orbit with no draw
     pod_nav_init_needs(&N, &M);
-    CHECK(N.depth == 1 && top()->view == POD_V_CALM && N.calm == POD_CALM_ORBIT);
+    CHECK(N.depth == 1 && top()->view == POD_V_CALM && N.calm == POD_CALM_ORBIT && s_draws == 1);
     pod_model_random(NULL);
 }
 
@@ -2113,9 +2113,9 @@ static void nav_test_needs_home_picks_again(void) {
     act(POD_A_NEEDS_TALK, 0, 0);
     act(POD_A_TALK_APP, 1, 0);
     pod_out_t o = act(POD_A_NEEDS_HOME, 0, 0);
-    CHECK(o.fx == POD_FX_NONE && N.depth == 1 && top()->view == POD_V_CALM && N.calm == POD_CALM_RIPPLE);
+    CHECK(o.fx == POD_FX_NONE && N.depth == 1 && top()->view == POD_V_CALM && N.calm == POD_CALM_ORBIT);
     act(POD_A_NEEDS_HOME, 0, 0);
-    CHECK(N.depth == 1 && N.calm == POD_CALM_ORBIT);
+    CHECK(N.depth == 1 && N.calm == POD_CALM_STANDBY);
     fresh();                          // Pets: nothing
     to_agent(0, 0);
     CHECK(act(POD_A_NEEDS_HOME, 0, 0).fx == POD_FX_NONE && N.depth == 3 && top()->view == POD_V_AGENT);
@@ -2137,9 +2137,9 @@ static void nav_test_tab_then_agents_then_back_twice(void) {
     CHECK(act(POD_A_BACK, 0, 0).fx == POD_FX_NONE && N.depth == 3 && top()->view == POD_V_TABS_LIST);   // the ‹ (arg 0)
     CHECK(act(POD_A_BACK, 1, 0).fx == POD_FX_NONE && N.depth == 2 && top()->view == POD_V_TALK_LIST);   // the side button (arg 1)
     // Back from Talk's list is the Inbox, its scene drawn again; on the root Back does nothing
-    CHECK(act(POD_A_BACK, 1, 0).fx == POD_FX_NONE && N.depth == 1 && top()->view == POD_V_CALM && N.calm == POD_CALM_RIPPLE);
+    CHECK(act(POD_A_BACK, 1, 0).fx == POD_FX_NONE && N.depth == 1 && top()->view == POD_V_CALM && N.calm == POD_CALM_ORBIT);
     act(POD_A_BACK, 1, 0);
-    CHECK(N.depth == 1 && N.calm == POD_CALM_RIPPLE && s_draws == 2);
+    CHECK(N.depth == 1 && N.calm == POD_CALM_ORBIT && s_draws == 2);
     pod_model_random(NULL);
 }
 
@@ -2284,7 +2284,7 @@ static void nav_test_needs_listening_ends(void) {
     CHECK(o.fx == POD_FX_VOICE_ABORT && !strcmp(o.agent, "a2") && !N.listen.on && N.depth == 4 && top()->view == POD_V_AGENTS_LIST);
     act(POD_A_TALK_TO, 0, 1100);                                          // a1
     o = act(POD_A_NEEDS_HOME, 0, 1200);
-    CHECK(o.fx == POD_FX_VOICE_ABORT && !strcmp(o.agent, "a1") && !N.listen.on && N.depth == 1 && N.calm == POD_CALM_RIPPLE);
+    CHECK(o.fx == POD_FX_VOICE_ABORT && !strcmp(o.agent, "a1") && !N.listen.on && N.depth == 1 && N.calm == POD_CALM_ORBIT);
     // Its words sent (the check is up): nothing is left to abort
     act(POD_A_NEEDS_TALK, 0, 1300);
     act(POD_A_TALK_TO, 0, 1300);                                          // far

@@ -4000,7 +4000,7 @@ static void band_recap_bubble_talks(void) {
 
 // ---- the Inbox mode (the Needs mode): the glue over its nav and views ----
 static uint32_t s_draws;
-static uint32_t draw_next(void) { return s_draws++; }   // the calm pick's seam: 0, 1, 2, ... is StandBy, Ripple, Orbit with the wall clock
+static uint32_t draw_next(void) { return s_draws++; }   // the calm pick's seam: 0, 1, 2, ... is StandBy, Orbit, StandBy with the wall clock
 // needs_fresh()'s model and rows in the Inbox mode, with the wall clock; Recents: far (an agent the ring does not hold, working), then
 // a2. The nav at its root, the calm screen, its scene the first draw (StandBy), as B10's switch will set them.
 static void needs_mode_fresh(void) {
@@ -4049,7 +4049,7 @@ static void needs_clock_scenes_every_frame(void) {
     pod_model_random(NULL);
 }
 
-// A still list and a still Orbit wait for the minute edge, not a second: every feed that changes them is a model change the
+// A still list and an unlinked Orbit wait for the minute edge, not a second: every feed that changes them is a model change the
 // caller redraws on (pod_ui_take_changed, as pro_app's settle reads it), and one that makes something move brings the beat back
 // at once (pod_ui_clock_tick's sooner edge).
 static void needs_still_screens_wait_for_a_feed(void) {
@@ -4079,15 +4079,17 @@ static void needs_still_screens_wait_for_a_feed(void) {
     CHECK(pod_ui_take_changed(&U));
     (void)pod_ui_link(&U, true);
     CHECK(pod_ui_take_changed(&U));
-    // Orbit with nobody working holds still; a1's next turn puts its dot back on the beat
+    // Orbit with nobody working is Claude asleep, on the beat; unlinked it holds still, and the link brings the beat back
     needs_mode_fresh();
     U.nav.calm = POD_CALM_ORBIT;
     pod_model_turn(&U.model, "a1", "done", NULL, 0, 900);
     render(1000);
     (void)pod_ui_take_changed(&U);
-    CHECK(top()->view == POD_V_CALM && pod_home_working(&U.model) == 0 && pod_ui_wake_ms(&U, 1000) == 60000);
-    CHECK(pod_ui_clock_tick(&U, 1000) && !pod_ui_clock_tick(&U, 2000));
-    pod_model_turn(&U.model, "a1", "started", NULL, 0, 2100);
+    CHECK(top()->view == POD_V_CALM && pod_home_working(&U.model) == 0 && pod_ui_wake_ms(&U, 1000) <= POD_PH_ANIM_MS);
+    (void)pod_ui_link(&U, false);
+    CHECK(pod_ui_take_changed(&U) && pod_ui_wake_ms(&U, 1100) == 60000);
+    CHECK(pod_ui_clock_tick(&U, 1100) && !pod_ui_clock_tick(&U, 2000));
+    (void)pod_ui_link(&U, true);
     CHECK(pod_ui_take_changed(&U) && pod_ui_wake_ms(&U, 2100) <= POD_PH_ANIM_MS && pod_ui_clock_tick(&U, 2100));
     pod_model_random(NULL);
 }

@@ -1955,33 +1955,28 @@ static void pod_model_test_app_name_from_the_apps_list(void) {
 static uint32_t lcg_state;
 static uint32_t rnd_lcg(void) { lcg_state = lcg_state * 1664525u + 1013904223u; return lcg_state >> 8; }
 
-static void pod_model_test_calm_pick_without_wall_never_standby(void) {
+static void pod_model_test_calm_pick_without_wall_is_orbit(void) {
     pod_model_reset(&M);
-    pod_model_random(rnd_lcg);
-    lcg_state = 42;
-    int seen[3] = {0, 0, 0};
-    for (int i = 0; i < 100; i++) {
-        pod_calm_t c = pod_model_calm_pick(&M);
-        CHECK(c == POD_CALM_RIPPLE || c == POD_CALM_ORBIT);
-        seen[c]++;
-    }
-    CHECK(seen[POD_CALM_STANDBY] == 0 && seen[POD_CALM_RIPPLE] > 0 && seen[POD_CALM_ORBIT] > 0);
+    pod_model_random(rnd_count);
+    rnd_n = 0;
+    for (int i = 0; i < 100; i++) CHECK(pod_model_calm_pick(&M) == POD_CALM_ORBIT);
+    CHECK(rnd_n == 0);   // nothing to draw between
     pod_model_random(NULL);
 }
 
-static void pod_model_test_calm_pick_with_wall_reaches_all_three(void) {
+static void pod_model_test_calm_pick_with_wall_reaches_both(void) {
     pod_model_reset(&M);
     pod_model_wall(&M, 1796812920u, 0, true, 1000);
     CHECK(M.wall.set);
     pod_model_random(rnd_lcg);
     lcg_state = 42;
-    int seen[3] = {0, 0, 0};
+    int seen[2] = {0, 0};
     for (int i = 0; i < 100; i++) {
         pod_calm_t c = pod_model_calm_pick(&M);
-        CHECK(c == POD_CALM_STANDBY || c == POD_CALM_RIPPLE || c == POD_CALM_ORBIT);
+        CHECK(c == POD_CALM_STANDBY || c == POD_CALM_ORBIT);
         seen[c]++;
     }
-    CHECK(seen[POD_CALM_STANDBY] > 0 && seen[POD_CALM_RIPPLE] > 0 && seen[POD_CALM_ORBIT] > 0);
+    CHECK(seen[POD_CALM_STANDBY] > 0 && seen[POD_CALM_ORBIT] > 0);
     pod_model_random(NULL);
 }
 
@@ -2051,8 +2046,8 @@ int main(void) {
     pod_model_test_talked_unterminated_fields();
     pod_model_test_rand_uses_the_seam();
     pod_model_test_app_name_from_the_apps_list();
-    pod_model_test_calm_pick_without_wall_never_standby();
-    pod_model_test_calm_pick_with_wall_reaches_all_three();
+    pod_model_test_calm_pick_without_wall_is_orbit();
+    pod_model_test_calm_pick_with_wall_reaches_both();
     printf("Pod model: PASS (%d checks)\n", checks);
     return 0;
 }
