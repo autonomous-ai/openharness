@@ -67,7 +67,11 @@ GitHub, not in chat. Only the start lines (the leader naming itself, the check-i
 no item, the leader's reply) and the leader's `continue` after a usage limit go as plain `harness send` text. The PM is
 in another tab, which `harness send` does not reach: the PM and the leaders comment and set labels, and each reads the
 other's on its own scheduled runs (PM, Leader), or at once when `pmchat` rings. The repository is public: nothing secret
-or personal goes in a comment.
+or personal goes in a comment. A file a teammate needs that must not be public or that a comment cannot carry (a
+screenshot, a log, a build, a zip; at most 20 MB) goes with the ping: copy it to the temporary folder and send
+`harness send <name> "<ping>" --file <path>`; it arrives as a `File: <path> (<size>)` line. The comment says only that
+it was sent: the file's name and why, never its content. It reaches the same tab only; the PM gets nothing but GitHub.
+A secret never goes this way (Run without stopping).
 
 **Labels are the state.** Each role finds its work by listing issues and PRs by label, never by searching their text: a
 list costs no search (Limits), and only members can set a label, so an outside author cannot plant one. The comment
