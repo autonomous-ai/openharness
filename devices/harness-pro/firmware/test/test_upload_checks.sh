@@ -7,6 +7,8 @@ cd "$(dirname "$0")/.." || exit 1
 S=scripts/upload-firmware.sh
 fail=0
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
+# The real curl, before the stub shadows it: one publish case reads the manifest with it over file://.
+REAL_CURL="$(command -v curl)"
 
 mkdir "$T/bin"
 printf '#!/bin/sh\necho "test_upload_checks: $(basename "$0") must not run" >&2; exit 99\n' > "$T/bin/stub"
@@ -126,6 +128,47 @@ expect_only "pro's next version beside max's is 0.1.26" ">> next version: 0.1.26
 echo '{"harness-max":{"version":"0.1"}}' > "$T/short.json"
 expect "max version 0.1 aborts" 1 "not X.Y.Z" --board max --version-test "$T/short.json"
 
+# 8b. Only a missing key or null is absent (#5109), as in the round dial's script. An entry that is not an object,
+# falsy or not, stops both reads, naming the key and what it found; an object whose version is missing, null, not a
+# string or not ASCII X.Y.Z stops as not X.Y.Z: never a traceback, and never a first version ([] and {} once gave 0.1.0).
+# version_read NAME RC NEEDLE BOARD JSON: --version-test on a manifest of JSON exits RC, prints NEEDLE, no traceback.
+version_read() {
+    local name="$1" want="$2" needle="$3" out rc
+    printf '%s\n' "$5" > "$T/entry.json"
+    out="$(bash "$S" --board "$4" --version-test "$T/entry.json" 2>&1)"; rc=$?
+    if [ "$rc" -eq "$want" ] && printf '%s' "$out" | grep -qF -- "$needle" && ! printf '%s' "$out" | grep -qF Traceback
+    then pass "$name"
+    else flunk "$name" "rc=$rc, want $want and '$needle' and no traceback: $out"; fi
+}
+for board in pro max; do
+    key="harness-$board"
+    for pair in '[1,2]|array [1, 2]' "\"x\"|string 'x'" "\"\"|string ''" '0|number 0' '[]|array []' \
+        'false|boolean False'; do
+        version_read "$board: a $key entry ${pair%%|*} stops" 1 "abort: manifest $key entry is ${pair#*|}, not an object" \
+            "$board" "{\"commander\":{\"version\":\"1.0.0\"},\"$key\":${pair%%|*}}"
+    done
+    version_read "$board: a $key version 1 stops" 1 "abort: manifest $key version 1 is not X.Y.Z" \
+        "$board" "{\"$key\":{\"version\":1}}"
+    for entry in '{}' '{"version":null}'; do
+        version_read "$board: a $key entry $entry stops" 1 "abort: manifest $key version None is not X.Y.Z" \
+            "$board" "{\"commander\":{\"version\":\"1.0.0\"},\"$key\":$entry}"
+    done
+    # Arabic-Indic digits are digits to Python's \d, never to a device's X.Y.Z.
+    version_read "$board: a $key version in non-ASCII digits stops" 1 "is not X.Y.Z" \
+        "$board" "{\"$key\":{\"version\":\"\\u0661.\\u0662.\\u0663\"}}"
+    version_read "$board: a $key entry null is absent" 0 ">> next version: 0.1.0 (public manifest has: none)" \
+        "$board" "{\"commander\":{\"version\":\"1.0.0\"},\"$key\":null}"
+    # Only the board's own key is read: another board's entry, however malformed, is that board's release to fix and
+    # never stops this one (the merge keeps it as it is), as the round dial's script reads only its own key.
+    other="harness-max"; [ "$board" = max ] && other="harness-pro"
+    version_read "$board: malformed $other and commander entries do not stop the $key read" 0 \
+        ">> next version: 0.1.8 (public manifest has: 0.1.7)" \
+        "$board" "{\"commander\":[],\"$other\":{\"version\":null},\"$key\":{\"version\":\"0.1.7\"}}"
+    version_read "$board: a malformed $other entry beside no $key is a first release" 0 \
+        ">> next version: 0.1.0 (public manifest has: none)" "$board" "{\"$other\":\"x\"}"
+    version_read "$board: a manifest that is not JSON stops" 1 "abort: manifest is not valid JSON" "$board" 'not json'
+done
+
 # 9. The --dry-run plan names only the board's folder and key.
 out="$(bash "$S" --board max --plan-test 0.1.0 "$T/max.bin" 2>&1)"; rc=$?
 if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -qF 'harness/esp32-max/bin/0.1.0.bin' \
@@ -229,10 +272,13 @@ REAL_MKTEMP="$(command -v mktemp)"
 FAKES="$T/fakes"; mkdir "$FAKES"
 printf '#!/bin/sh\nexec python3 -I "%s" "$@"\n' "$PWD/test/fake_gcloud.py" > "$FAKES/gcloud"
 printf '#!/bin/sh\n[ $# -eq 0 ] || exit 98\nexec "%s" "$FAKE_SCRATCH/tmp.XXXXXX"\n' "$REAL_MKTEMP" > "$FAKES/mktemp"
+# FAKE_REAL_CURL, when a case sets it, is the real curl, run with the script's own arguments; FAKE_PUBLIC_MANIFEST is
+# the file the public read gets instead of the bucket's.
 cat > "$FAKES/curl" <<'SH'
 #!/bin/sh
+[ -z "${FAKE_REAL_CURL:-}" ] || exec "$FAKE_REAL_CURL" "$@"
 for a; do url="$a"; done
-case "$url" in file://*) exec cat "${url#file://}" ;; esac
+case "$url" in file://*) exec cat "${FAKE_PUBLIC_MANIFEST:-${url#file://}}" ;; esac
 echo "fake curl: not a file:// URL: $url" >&2; exit 7
 SH
 # The fake idf.py: the app of the project its folder names (harness-pro/firmware -> harness_pro), stamped with
@@ -475,6 +521,58 @@ for board in pro max; do
     need "accepted" has "accepted, nothing uploaded"
     need "only $KEY set beside the racer's key" manifest_is "$T/first.bin" "$T/manifest-racer.json"
     verdict "$board: the --no-build re-run after a lost race publishes"
+
+    # 13m. The user's .curlrc is never read (#5109). Read by the real curl over file://, one that says `include` put
+    # the response headers before the body, so the manifest was not JSON and a good release stopped.
+    fresh; board_row "$board"; seed "$META" "$T/manifest.json"
+    mkdir "$W/home"; echo include > "$W/home/.curlrc"
+    FAKE_REAL_CURL="$REAL_CURL" CURL_HOME="$W/home" HOME="$W/home" XDG_CONFIG_HOME="$W/home" pub --board "$board"
+    need "exit 0" [ "$rc" -eq 0 ]
+    need "published" has ">> published $KEY $NEXT"
+    need "only $KEY set" manifest_is "$BUILT"
+    verdict "$board: a .curlrc that says include does not reach the manifest read"
+
+    # 13n. The bucket's copy, read again before the write, stops on a $KEY entry that is not an object with that
+    # reason, never "not a JSON object", and nothing is written (#5109). The public copy, read first, is good.
+    fresh; board_row "$board"
+    python3 -I -c 'import json,sys;d=json.load(open(sys.argv[1]));d[sys.argv[3]]=[1,2];json.dump(d,open(sys.argv[2],"w"))' \
+        "$T/manifest.json" "$W/entry-array.json" "$KEY"
+    seed "$META" "$W/entry-array.json"; mg="$(gen "$META")"
+    FAKE_PUBLIC_MANIFEST="$T/manifest.json" pub --board "$board"
+    need "exit 1" [ "$rc" -eq 1 ]
+    need "the public read was good" has ">> next version: $NEXT (public manifest has: $CUR)"
+    need "the reason" has "abort: manifest $KEY entry is array [1, 2], not an object"
+    need "names the bucket's copy" has "abort: cannot read the bucket's manifest gs://test-bucket/$META#$mg"
+    need "no claim of a non-object manifest" not has "not a JSON object"
+    need "no traceback" not has "Traceback"
+    need "manifest unchanged" cmp -s "$W/bucket/$META" "$W/entry-array.json"
+    need "manifest generation unchanged" [ "$(gen "$META")" = "$mg" ]
+    need "no manifest write" not writes "$META"
+    need "no image write" not writes "$OBJ"
+    verdict "$board: a $KEY entry that is not an object in the bucket's copy stops, naming it"
+
+    # 13o. Every absent form reads the same in both copies (#5109): a $KEY null in the public copy and no manifest in
+    # the bucket (GEN=0, read as {}) is a first release at 0.1.0, created at generation 0, never "someone published
+    # meanwhile". A malformed entry of another key in the public copy does not stop it.
+    fresh; board_row "$board"; NEXT=0.1.0; OBJ="harness/esp32-$board/bin/0.1.0.bin"
+    echo "{\"$KEY\":null,\"commander\":[]}" > "$W/public-null.json"; echo '{}' > "$W/empty.json"
+    FAKE_PUBLIC_MANIFEST="$W/public-null.json" pub --board "$board"
+    need "exit 0" [ "$rc" -eq 0 ]
+    need "a first release" has ">> next version: 0.1.0 (public manifest has: none)"
+    need "published" has ">> published $KEY 0.1.0"
+    need "manifest created at generation 0" eval 'writes "$META" | grep -qF -- "--if-generation-match=0"'
+    need "only $KEY in the new manifest" manifest_is "$BUILT" "$W/empty.json"
+    need "no traceback" not has "Traceback"
+    verdict "$board: $KEY null publicly and no manifest in the bucket is a first release"
+    # The other way round: no $KEY publicly, null in the bucket's copy.
+    fresh; board_row "$board"; NEXT=0.1.0; OBJ="harness/esp32-$board/bin/0.1.0.bin"
+    echo '{"commander":{"version":"0.1.15"}}' > "$W/public-none.json"; echo "{\"$KEY\":null}" > "$W/bucket-null.json"
+    seed "$META" "$W/bucket-null.json"
+    FAKE_PUBLIC_MANIFEST="$W/public-none.json" pub --board "$board"
+    need "exit 0" [ "$rc" -eq 0 ]
+    need "published" has ">> published $KEY 0.1.0"
+    need "only $KEY set" manifest_is "$BUILT" "$W/bucket-null.json"
+    verdict "$board: no $KEY publicly and $KEY null in the bucket's copy is a first release"
 done
 
 exit $fail

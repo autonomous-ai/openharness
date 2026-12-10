@@ -342,8 +342,8 @@ class UploadCircle(unittest.TestCase):
     # before the build and the bucket, and leaves version.txt as it was.
     UNREAD_FORMS = (('--no-build',), ('--no-build', VER), (), (VER,))
 
-    def assert_unread_stops(self, manifest, *messages):
-        for args in self.UNREAD_FORMS:
+    def assert_unread_stops(self, manifest, *messages, forms=UNREAD_FORMS):
+        for args in forms:
             with self.subTest(args=args):
                 self.setUp()
                 (self.fw / 'version.txt').write_text('1.2.2\n')
@@ -377,9 +377,23 @@ class UploadCircle(unittest.TestCase):
     # A commander entry whose version is not X.Y.Z stops the upload, as in devices/harness-pro's script: it is
     # never bumped from, and an explicit version does not skip it.
     def test_commander_version_not_xyz_stops(self):
-        for entry in ({'version': '1.2'}, {'version': '1.2.3-beta'}, {'version': 7}, {}, '1.2.2'):
+        for entry in ({'version': '1.2'}, {'version': '1.2.3-beta'}, {'version': 7}, {}):
             with self.subTest(entry=entry):
                 self.assert_unread_stops(json.dumps({'commander': entry}).encode(), 'is not X.Y.Z')
+
+    # A commander entry that is not an object stops too, naming the key and what it found (#5109): falsy ones
+    # included, as only a missing key or null is absent. A long one is cut to 60 characters. The first runs every
+    # argument form; the others one each, as the entry is read the same way whatever the arguments (CI runs this
+    # file under a 120 s limit).
+    def test_non_object_commander_entry_stops(self):
+        long = list(range(100))
+        for i, (entry, found) in enumerate((
+                ([1, 2], 'array [1, 2]'), ('x', "string 'x'"), ('', "string ''"), (0, 'number 0'), ([], 'array []'),
+                (False, 'boolean False'), ('1.2.2', "string '1.2.2'"), (long, 'array ' + repr(long)[:60]))):
+            with self.subTest(entry=entry):
+                self.assert_unread_stops(json.dumps({'commander': entry}).encode(),
+                                         f'/{META}: manifest commander entry is {found}, not an object',
+                                         forms=self.UNREAD_FORMS if i == 0 else self.UNREAD_FORMS[:1])
 
     # A readable manifest with no commander key (the first release of this key) starts from version.txt.
     def test_manifest_without_commander_publishes_from_version_txt(self):
@@ -391,31 +405,39 @@ class UploadCircle(unittest.TestCase):
         self.assert_commander(self.manifest())
         self.assertEqual(self.manifest()['harness-pro'], {'version': '0.1.25'})
 
-    # What curl prints on stderr is not the manifest: a .curlrc that says `verbose` makes a read that succeeded
-    # print there, and read together with the body it broke the JSON and stopped a good release.
-    def test_curl_stderr_after_a_good_read_is_not_the_manifest(self):
-        curl_home = self.tmp / 'curl-home'
-        curl_home.mkdir()
-        (curl_home / '.curlrc').write_text('verbose\n')
+    # The user's .curlrc is never read (#5109): one that says `include` put the response headers before the body,
+    # so the manifest was not JSON and a good release stopped.
+    def test_user_curlrc_is_not_read(self):
+        home = self.tmp / 'home'
+        home.mkdir()
+        (home / '.curlrc').write_text('include\n')
         self.seed(META, {'harness-pro': {'version': '0.1.25'}, 'commander': {'version': '1.2.2'}})
-        self.assertEqual(self.run_upload('--no-build', CURL_HOME=str(curl_home)), 0, self.out)
+        self.assertEqual(self.run_upload('--no-build', CURL_HOME=str(home), HOME=str(home),
+                                         XDG_CONFIG_HOME=str(home)), 0, self.out)
         self.assertIn('>> current published version (from metadata.json): 1.2.2', self.out)
         self.assert_commander(self.manifest())
 
     # The read asks caches for a fresh copy, as devices/harness-pro's script does: a cached manifest names an
     # older version, and the merge's generation check covers only the write, never the version read here.
+    # What curl prints on stderr after a good read is not the manifest either: read together with the body (a
+    # .curlrc that said `verbose` did this before -q), it broke the JSON and stopped a good release.
     def test_published_version_is_read_past_caches(self):
         curl_log = self.tmp / 'curl.log'
-        curl = self.tmp / 'bin' / 'curl'   # first on PATH: logs its arguments, then runs the real curl
+        curl = self.tmp / 'bin' / 'curl'   # first on PATH: logs its arguments, prints on stderr, runs the real curl
         curl.write_text('#!' + sys.executable + ' -I\nimport json, os, sys\n'
                         f'open({str(curl_log)!r}, "a").write(json.dumps(sys.argv[1:]) + "\\n")\n'
+                        'sys.stderr.write("* Connected to storage.googleapis.com\\n"); sys.stderr.flush()\n'
                         f'os.execv({shutil.which("curl")!r}, ["curl"] + sys.argv[1:])\n')
         curl.chmod(0o755)
         self.seed(META, {'commander': {'version': '1.2.2'}})
         self.assertEqual(self.run_upload('--no-build'), 0, self.out)
+        self.assertIn('* Connected to storage.googleapis.com', self.out)
+        self.assertIn('>> current published version (from metadata.json): 1.2.2', self.out)
         calls = [json.loads(line) for line in curl_log.read_text().splitlines()]
         self.assertEqual(len(calls), 1, calls)
         self.assertIn(['-H', 'Cache-Control: no-cache'], [calls[0][i:i + 2] for i in range(len(calls[0]))])
+        # -q, which curl honours only as the first argument: no .curlrc is read (#5109).
+        self.assertEqual(calls[0][0], '-q', calls)
 
     # The merge reads the bucket's own copy again (#5051), and one that is not a JSON object stops there even when
     # the public copy read well in step 1 (a cached copy, or a write in between). Here the public copy is served
