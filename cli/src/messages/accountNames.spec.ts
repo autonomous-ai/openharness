@@ -72,6 +72,22 @@ describe('nameAll', () => {
     expect(one).toBe(`bob/${'w'.repeat(200 - 1 - uuid.length - 4)}-b0b0`)
   })
 
+  it("keeps another account's label whatever the lengths of its name and id: only the name is cut", () => {
+    // A roster's ids may be 160 characters, and an address's local part long: room kept for the whole id left none for
+    // the `<label>/`, and another account's harness read as one of the account's own.
+    const [one] = named([{ member: member('b'.repeat(160), 'mB'), name: 'api', account: 'l'.repeat(80) }])
+    expect(one).toBe(`${'l'.repeat(64)}/api-bbbb`)
+    expect(parseMessage(sent(one))).not.toBeNull()
+  })
+
+  it('carries at most a UUID\'s length of its id, so a name always fits the 200 characters a message keeps', () => {
+    // Ids alike past that only another account's roster can make: the two read as one name, which is refused as ambiguous.
+    const theirs = (id: string): NameEntry => ({ member: member(id, 'mB'), name: 'w'.repeat(200), account: 'bob' })
+    const names = named([theirs(`${'b'.repeat(100)}1`), theirs(`${'b'.repeat(100)}2`)])
+    expect(names).toEqual(Array(2).fill(`bob/${'w'.repeat(200 - 1 - 36 - 4)}-${'b'.repeat(36)}`))
+    for (const name of names) expect(parseMessage(sent(name))).not.toBeNull()
+  })
+
   it('never cuts a character in two', () => {
     const uuid = '1a2b3c4d-0000-4000-8000-000000000001'
     const [one] = named([entry(`${'t'.repeat(200 - 1 - uuid.length - 1)}😀`, uuid)])
