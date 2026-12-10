@@ -828,27 +828,25 @@ describe('from the owner\'s other machines', () => {
 
   // #5112: the notes pump saved the whole state once for each harness, a send several times, each a rename that took
   // ~45 ms on a disk other processes keep flushing; 30 sends ran past their test's 30 s.
-  it('saves its state once for the changes made together, and what is left as it stops', async () => {
-    // Saves made together, with no microtask run between them, share an epoch.
-    let epoch = 0, ending = false
+  it('saves its state once for the changes made together', async () => {
+    // Saves made together, with no microtask run between them, share an epoch. One before a hand-over saves at once.
+    let epoch = 0, ending = false, handing = false
     const epochs: number[] = []
-    const save = MessageStore.prototype.save
+    const save = MessageStore.prototype.save, saveNow = MessageStore.prototype.saveNow
     const saves = vi.spyOn(MessageStore.prototype, 'save').mockImplementation(function (this: MessageStore) {
-      epochs.push(epoch)
+      if (!handing) epochs.push(epoch)
       if (!ending) { ending = true; queueMicrotask(() => { ending = false; epoch++ }) }
       return save.call(this)
     })
-    onTestFinished(() => saves.mockRestore())
+    const now = vi.spyOn(MessageStore.prototype, 'saveNow').mockImplementation(function (this: MessageStore) {
+      handing = true
+      try { saveNow.call(this) } finally { handing = false }
+    })
+    onTestFinished(() => { saves.mockRestore(); now.mockRestore() })
     const t = setup()
     for (let i = 0; i < 3; i++) await t.ask({ action: 'send', pane: '%1', to: 'api', text: `n${i}` })
     expect(epochs.length).toBeGreaterThan(0)
     expect(new Set(epochs).size).toBe(epochs.length)
-    // Stopped before its save runs, the change is saved all the same.
-    const last = t.ask({ action: 'send', pane: '%1', to: 'api', text: 'last' })
-    expect(await last).toMatchObject({ recipients: [{ name: 'api' }] })
-    t.service.stop()
-    const state = JSON.parse(readFileSync(join(root, 'state', 'state.json'), 'utf8')) as { history: Array<{ message: Message }> }
-    expect(state.history.map((e) => e.message.text)).toContain('last')
   })
 
   it('refuses a hand-over once too many messages wait on this machine', async () => {

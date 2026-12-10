@@ -118,6 +118,8 @@ export class MessageStore {
   private readonly apart = new Map<string, string>()
   /** The state as last written (`save`): '' until this store has written it. */
   private written = ''
+  /** A save `saveSoon` queued that has not run yet. */
+  private due = false
   /** The keys of the deliveries `file-messages.json` holds: one whose message the history has let go (only a finished
    *  one's ever is) stays there, as the message's file can no longer say where it belongs. */
   private keptApart = new Set<string>()
@@ -196,22 +198,29 @@ export class MessageStore {
     })
   }
 
-  /** Saves once for the changes made together, and never one that fails: the notes pump changed the state once for each
-   *  harness and a send several times, each a whole-file save, which a disk other processes keep flushing made ~45 ms
-   *  (#5112). Queued as a microtask, through the event loop with no timer; `saveDue` saves at once what is left. */
+  /** Saves once for the changes made together: the notes pump changed the state once for each harness and a send
+   *  several times, each a whole-file save, which a disk other processes keep flushing made ~45 ms (#5112). Queued as a
+   *  microtask, through the event loop with no timer. A save that fails is kept in memory for the next. */
   saveSoon(): void {
     if (this.due) return
     this.due = true
     queueMicrotask(() => this.saveDue())
   }
 
-  /** Saves now what `saveSoon` left to save, if anything: as Agent Messages stop. */
+  /** Saves now what `saveSoon` left to save, if anything: as the mailbox stops. */
   saveDue(): void {
-    if (!this.due) return
+    if (this.due) this.saveQuietly()
+  }
+
+  /** Saves now, with what `saveSoon` left: before what was changed is handed on, so a stop never leaves it unsaved. */
+  saveNow(): void {
+    this.saveQuietly()
+  }
+
+  private saveQuietly(): void {
     this.due = false
     try { this.save() } catch { /* kept in memory; the next change saves again */ }
   }
-  private due = false
 
   save(): void {
     mkdirSync(this.dir, { recursive: true, mode: 0o700 })

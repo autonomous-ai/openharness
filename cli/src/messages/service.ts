@@ -2514,7 +2514,6 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       sharedDown()
       mailbox.stop()
       directory.stop()
-      store.saveDue()
     },
   }
 }
