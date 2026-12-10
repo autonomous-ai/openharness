@@ -12,7 +12,7 @@
 import { execFileSync, spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
 import { LocalClient } from './harness/client.js'
@@ -487,13 +487,18 @@ describe('Harness for agents, end to end', () => {
     const settings = join(d.env.HOME!, '.claude', 'settings.json'), rules = join(d.env.CODEX_HOME!, 'rules', 'harness.rules')
     mkdirSync(join(d.env.HOME!, '.claude'), { recursive: true })
     writeFileSync(settings, JSON.stringify({ permissions: { allow: ['Bash(npm test:*)'], deny: ['Bash(harness close:*)'] } }))
+    // The launcher where install.sh writes it: a rule names only a file the install wrote (kit/hookSettings.ts
+    // installedFiles). This daemon runs from the sources, with no cli.js in its CLI folder and no current-node.
+    const launcher = join(d.env.HOME!, '.local', 'bin', 'harness')
+    mkdirSync(dirname(launcher), { recursive: true })
+    writeFileSync(launcher, '#!/bin/sh\n', { mode: 0o755 })
     await d.start()
     await until('Harness to allow its commands in Claude Code and Codex', () => existsSync(rules)
       && readFileSync(settings, 'utf8').includes('mcp__plugin_harness_harness__harness_send'), 30_000)
     const tools: Record<string, string> = { whoami: 'harness_whoami', ps: 'harness_list', search: 'harness_search', machines: 'harness_machines', show: 'harness_read', wait: 'harness_wait', new: 'harness_start', close: 'harness_close', send: 'harness_send', tell: 'harness_tell' }
     // The shell-only verbs (`browser`, `keys`): their two `Bash` rules and no MCP tool. Read from the source, so a new
     // one does not leave this test behind (#4886 added `keys` and this list, hard-coded, failed).
-    const verbs = [...Object.keys(tools), ...HARNESS_SHELL_VERBS], launcher = join(d.env.HOME!, '.local', 'bin', 'harness')
+    const verbs = [...Object.keys(tools), ...HARNESS_SHELL_VERBS]
     // The person's deny of `harness close` is theirs: no allow for it in either spelling (Claude Code does not count the
     // launcher's path as the same command). Its MCP tool is another tool, and is allowed by name. `harness --help`,
     // which every harness reads as it starts, comes first: it names no verb (#1239, which left this list as it was,
@@ -506,14 +511,11 @@ describe('Harness for agents, end to end', () => {
       deny: ['Bash(harness close:*)'],
     })
     // Codex: each verb runs outside the sandbox on its first try, by name or by the launcher's path (which Codex reads
-    // as `harness` only for that path); a file Harness owns.
+    // as `harness` only for that path); a file Harness owns. No `{node} {cli}` rule: no install wrote either here.
     const list = JSON.stringify(verbs).replace(/,/g, ', ')
     const written = readFileSync(rules, 'utf8').split('\n').filter((line) => line && !line.startsWith('#'))
-    expect(written).toHaveLength(4)
-    expect(written[0]).toBe(`host_executable(name="harness", paths=[${JSON.stringify(launcher)}])`)
-    expect(written[1]).toBe(`prefix_rule(pattern=["harness", ${list}], decision="allow")`)
-    expect(written[2]).toMatch(new RegExp(`^prefix_rule\\(pattern=\\["[^"]+", "[^"]+/cli\\.js", ${list.replace(/[[\]]/g, '\\$&')}\\], decision="allow"\\)$`))
-    expect(written[3]).toBe('prefix_rule(pattern=["harness", "device", "notify"], decision="allow")')
+    expect(written).toEqual([`host_executable(name="harness", paths=[${JSON.stringify(launcher)}])`,
+      `prefix_rule(pattern=["harness", ${list}], decision="allow")`, 'prefix_rule(pattern=["harness", "device", "notify"], decision="allow")'])
     expect(statSync(rules).mode & 0o777).toBe(0o600)
   })
 

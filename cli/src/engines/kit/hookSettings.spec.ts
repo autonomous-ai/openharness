@@ -1,13 +1,13 @@
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
-import { join, win32 } from 'node:path'
+import { dirname, join, win32 } from 'node:path'
 import { parse as parseToml } from 'smol-toml'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import { env } from '../../config/env.js'
 import { harnessPath } from '../../config/harnessHome.js'
 import { hooks as claude } from '../claude/hookContract.js'
 import { hooks as codex } from '../codex/hookContract.js'
-import { defaultHookHome, harnessRules, installHookSettings } from './hookSettings.js'
+import { defaultHookHome, harnessRules, installedFiles, installHookSettings, writtenRuleFiles } from './hookSettings.js'
 import { command, HOOK_SCRIPT, type HookBlock } from './notifyHooks.js'
 import type { HookPreparationProof } from './nativeHookFiles.js'
 import { isMessagesBlock, messagesCommand } from './messagesHook.js'
@@ -39,6 +39,23 @@ vi.mock('node:fs', async original => {
   }
 })
 afterEach(() => { disk.watch = ''; disk.changes = [] })
+
+/** Harness as install.sh lays it down, at the folders this worker's daemon reads (vitest.setup.ts): the launcher, the
+ *  managed Node with current-node naming it, and the CLI's bundle. An allow rule names only these (installedFiles). */
+const POSIX = join(env.HARNESS_BIN_DIR, 'harness')
+const NODE = join(env.ADAPTER_RUNTIME_DIR, 'node-v24.11.0-darwin-arm64', 'bin', 'node')
+const CLI = join(env.ADAPTER_CLI_DIR, 'cli.js')
+const INSTALLED = { launcher: POSIX, node: NODE, cli: CLI }
+/** Windows' launcher (lib/windows/installLayout.ts), spelled with backslashes: a POSIX host cannot hold it, so no rule
+ *  of an install here names it. */
+const WIN = win32.join(harnessPath('bin', homedir(), 'win32'), 'harness.exe')
+beforeAll(() => {
+  for (const [file, mode] of [[POSIX, 0o755], [NODE, 0o755], [CLI, 0o644]] as const) {
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(file, '', { mode })
+  }
+  writeFileSync(join(env.ADAPTER_RUNTIME_DIR, 'current-node'), `${NODE}\n`)
+})
 
 // What every case writes and logs is engines/hookInstallers.golden.spec.ts; these are the kit's own edges.
 let root = ''
@@ -227,21 +244,20 @@ it('reports a held malformed file even when an engine declares no malformed-file
 const AGENT_VERBS: string[] = [...Object.keys(HARNESS_AGENT_TOOLS), ...HARNESS_SHELL_VERBS]
 const toolOf = (verb: string): string | undefined => (HARNESS_AGENT_TOOLS as Record<string, string>)[verb]
 
-/** The launcher as macOS and Linux have it, and as Windows does (lib/windows/installLayout.ts). */
-const POSIX = join(env.HARNESS_BIN_DIR, 'harness')
-const WIN = win32.join(harnessPath('bin', homedir(), 'win32'), 'harness.exe')
-
 /** Every rule Harness adds to Claude Code's allow list on this computer, in order: `harness --help`, then each verb's
  *  commands, then its tool where it has one, then `harness device notify` as exactly its three words. [launcher]: the
- *  platform's. */
-const claudeRules = (skip: { bash?: string[]; mcp?: string[]; help?: boolean; commands?: boolean } = {}, launcher = POSIX): string[] => [
-  ...(skip.help ? [] : ['Bash(harness --help)', 'Bash(harness -h)', `Bash(${launcher} --help)`]),
-  ...AGENT_VERBS.flatMap((verb) => [
-    ...(skip.bash?.includes(verb) ? [] : [`Bash(harness ${verb}:*)`, `Bash(${launcher} ${verb}:*)`]),
-    ...(skip.mcp?.includes(verb) || !toolOf(verb) ? [] : [`mcp__harness__${toolOf(verb)}`, `mcp__plugin_harness_harness__${toolOf(verb)}`]),
-  ]),
-  ...(skip.commands ? [] : ['Bash(harness device notify:*)', `Bash(${launcher} device notify:*)`]),
-]
+ *  platform's, where the install wrote it; null where it did not, and only the rules by name. */
+const claudeRules = (skip: { bash?: string[]; mcp?: string[]; help?: boolean; commands?: boolean } = {}, launcher: string | null = POSIX): string[] => {
+  const byPath = (command: string): string[] => launcher ? [`Bash(${launcher} ${command})`] : []
+  return [
+    ...(skip.help ? [] : ['Bash(harness --help)', 'Bash(harness -h)', ...byPath('--help')]),
+    ...AGENT_VERBS.flatMap((verb) => [
+      ...(skip.bash?.includes(verb) ? [] : [`Bash(harness ${verb}:*)`, ...byPath(`${verb}:*`)]),
+      ...(skip.mcp?.includes(verb) || !toolOf(verb) ? [] : [`mcp__harness__${toolOf(verb)}`, `mcp__plugin_harness_harness__${toolOf(verb)}`]),
+    ]),
+    ...(skip.commands ? [] : ['Bash(harness device notify:*)', ...byPath('device notify:*')]),
+  ]
+}
 
 it('allows Harness\'s agent commands and MCP tools in Claude Code beside the person\'s own rules, once', async () => {
   const home = join(root, 'claude'); mkdirSync(home)
@@ -330,7 +346,7 @@ it('a deny or an ask for harness browser keeps its allow out in both spellings',
 })
 
 it('harnessRules gives a verb with no tool its commands alone, and no empty group', () => {
-  const groups = harnessRules(claude.settings.allow && 'list' in claude.settings.allow ? claude.settings.allow.rules : [])
+  const groups = harnessRules(claude.settings.allow && 'list' in claude.settings.allow ? claude.settings.allow.rules : [], INSTALLED)
   expect(groups.every((group) => group.length > 0)).toBe(true)
   const launcher = join(env.HARNESS_BIN_DIR, 'harness')
   expect(groups.filter((group) => group.some((rule) => rule.includes('browser')))).toEqual([['Bash(harness browser:*)', `Bash(${launcher} browser:*)`]])
@@ -383,10 +399,10 @@ it('the rule is a prefix of three literal words in each engine', async () => {
 
 it('harnessRules gives a command a group of its own', () => {
   const rules = (settings: typeof claude.settings) => settings.allow ? settings.allow.rules : []
-  const groups = harnessRules(rules(claude.settings))
+  const groups = harnessRules(rules(claude.settings), INSTALLED)
   expect(groups.filter((group) => group.some((rule) => rule.includes('device'))))
     .toEqual([['Bash(harness device notify:*)', `Bash(${join(env.HARNESS_BIN_DIR, 'harness')} device notify:*)`]])
-  expect([...groups, ...harnessRules(rules(codex.settings))].flat().filter((rule) => /undefined|\{command\}|\{words\}/.test(rule))).toEqual([])
+  expect([...groups, ...harnessRules(rules(codex.settings), INSTALLED)].flat().filter((rule) => /undefined|\{command\}|\{words\}/.test(rule))).toEqual([])
 })
 
 /** Harness's Codex rules file on this computer, byte for byte. */
@@ -396,9 +412,9 @@ const codexRulesFile = (): string => {
     + "# need Harness's daemon, which Codex's sandbox cannot reach, so they run outside it without asking. What each\n"
     + '# may do is for Harness to decide: Settings > Experimental, and an agent gives work to and closes only what it started.\n'
     // Only the launcher's path counts as `harness` by its last part: not a `harness` an agent wrote elsewhere.
-    + `host_executable(name="harness", paths=[${JSON.stringify(join(env.HARNESS_BIN_DIR, 'harness'))}])\n`
+    + `host_executable(name="harness", paths=[${JSON.stringify(POSIX)}])\n`
     + `prefix_rule(pattern=["harness", ${verbs}], decision="allow")\n`
-    + `prefix_rule(pattern=[${JSON.stringify(managedNodePath())}, ${JSON.stringify(join(env.ADAPTER_CLI_DIR, 'cli.js'))}, ${verbs}], decision="allow")\n`
+    + `prefix_rule(pattern=[${JSON.stringify(NODE)}, ${JSON.stringify(CLI)}, ${verbs}], decision="allow")\n`
     + 'prefix_rule(pattern=["harness", "device", "notify"], decision="allow")\n'
 }
 
@@ -449,32 +465,31 @@ it('rewrites the Codex rules file an earlier release wrote for harness send alon
 
 // Windows: an agent there stopped on a permission question nobody at the dial sees, before `harness device notify`
 // too (docs/plans/2026-11-22-needs-you-notify-design.md). Agent Messages' block is a POSIX shell line: it stays off.
-it('on Windows, allows Harness\'s agent commands in Claude Code by name and by the Windows launcher, and writes no Messages block', async () => {
+it('on Windows, allows Harness\'s agent commands in Claude Code by name, and writes no Messages block', async () => {
   const home = join(root, 'claude'), file = join(home, claude.settings.fileName)
   vi.spyOn(console, 'log').mockImplementation(() => {})
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
   rmSync(join(env.HARNESS_AGENT_MESSAGES_DIR, 'hook.mjs'), { force: true })
   expect(await installHookSettings('claude', claude.settings, 19473, home, {}, 'win32')).toBe(true)
   const written = JSON.parse(readFileSync(file, 'utf8'))
   const allow: string[] = written.permissions.allow
-  expect(allow).toEqual(claudeRules({}, WIN))
-  expect(allow).toEqual(expect.arrayContaining(['Bash(harness device notify:*)', `Bash(${WIN} device notify:*)`, 'Bash(harness ps:*)', `Bash(${WIN} --help)`]))
-  expect(allow.filter((rule) => rule.includes(POSIX))).toEqual([])
+  expect(allow).toEqual(claudeRules({}, null))
+  expect(allow).toEqual(expect.arrayContaining(['Bash(harness device notify:*)', 'Bash(harness ps:*)', 'Bash(harness --help)']))
+  expect(allow.filter((rule) => rule.includes(POSIX) || rule.includes(WIN))).toEqual([])
   expect(Object.values(written.hooks as Record<string, HookBlock[]>).flat().filter(isMessagesBlock)).toEqual([])
   expect(existsSync(join(env.HARNESS_AGENT_MESSAGES_DIR, 'hook.mjs'))).toBe(false)
 })
 
-it('on Windows, writes the Codex rules file with the Windows launcher', async () => {
+// An allow rule names only a file the install wrote: this host holds no harness.exe, and install.ps1 writes no cli\cli.js,
+// so the file holds no rule, and the log names the files that were not there by their placeholders.
+it('on Windows, writes no Codex rule naming a file install.ps1 did not write, and says which', async () => {
   const home = join(root, 'codex')
   vi.spyOn(console, 'log').mockImplementation(() => {})
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
   rmSync(join(env.HARNESS_AGENT_MESSAGES_DIR, 'hook.mjs'), { force: true })
   expect(await installHookSettings('codex', codex.settings, 19473, home, {}, 'win32')).toBe(true)
-  const lines = readFileSync(join(home, 'rules', 'harness.rules'), 'utf8').split('\n')
-  // The path as a Starlark string's contents: each backslash written twice.
-  expect(lines).toContain(`host_executable(name="harness", paths=["${JSON.stringify(WIN).slice(1, -1)}"])`)
-  expect(lines).toContain('prefix_rule(pattern=["harness", "device", "notify"], decision="allow")')
-  expect(lines.filter((line) => line.includes(JSON.stringify(POSIX).slice(1, -1)))).toEqual([])
-  expect(warn).not.toHaveBeenCalled()
+  expect(readFileSync(join(home, 'rules', 'harness.rules'), 'utf8').split('\n').filter((line) => line && !line.startsWith('#'))).toEqual([])
+  expect(warn.mock.calls).toEqual([["[hooks] left out Harness's {launcher}, {cli} allow rules in Codex's rules/harness.rules: not a file the install wrote"]])
   const { hooks } = JSON.parse(readFileSync(join(home, codex.settings.fileName), 'utf8'))
   expect(Object.values(hooks as Record<string, HookBlock[]>).flat().filter(isMessagesBlock)).toEqual([])
   expect(existsSync(join(env.HARNESS_AGENT_MESSAGES_DIR, 'hook.mjs'))).toBe(false)
@@ -482,6 +497,7 @@ it('on Windows, writes the Codex rules file with the Windows launcher', async ()
 
 it('on Windows, a second install leaves Claude Code\'s settings.json and Codex\'s harness.rules as they were', async () => {
   vi.spyOn(console, 'log').mockImplementation(() => {})
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
   const claudeHome = join(root, 'claude'), codexHome = join(root, 'codex')
   const install = async () => {
     expect(await installHookSettings('claude', claude.settings, 19473, claudeHome, {}, 'win32')).toBe(true)
@@ -495,20 +511,22 @@ it('on Windows, a second install leaves Claude Code\'s settings.json and Codex\'
 // There Codex has no Agent Messages block and its allowance is a file of its own: nothing more goes in hooks.json.
 it('on Windows, records Codex\'s hooks as reviewed once, with its hooks', async () => {
   vi.spyOn(console, 'log').mockImplementation(() => {})
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
   const prepare = vi.spyOn(hookReview, 'prepareReviewed')
   expect(await installHookSettings('codex', codex.settings, 19473, join(root, 'codex'), {}, 'win32')).toBe(true)
   expect(prepare).toHaveBeenCalledTimes(1)
 })
 
-it('on Windows, a deny or an ask for harness device notify, or for all of harness device, keeps it out in both spellings and nothing else', async () => {
+it('on Windows, a deny or an ask for harness device notify, or for all of harness device, keeps it out and nothing else', async () => {
   vi.spyOn(console, 'log').mockImplementation(() => {})
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
   for (const permissions of [{ deny: ['Bash(harness device notify:*)'] }, { ask: [`Bash(${WIN} device notify --json:*)`] }, { deny: ['Bash(harness device:*)'] }]) {
     const home = mkdtempSync(join(root, 'claude-')), file = join(home, claude.settings.fileName)
     writeFileSync(file, JSON.stringify({ permissions }))
     expect(await installHookSettings('claude', claude.settings, 19473, home, {}, 'win32')).toBe(true)
     const allow: string[] = JSON.parse(readFileSync(file, 'utf8')).permissions.allow
-    expect(allow).toEqual(claudeRules({ commands: true }, WIN))
-    expect(allow).toContain(`Bash(${WIN} --help)`)
+    expect(allow).toEqual(claudeRules({ commands: true }, null))
+    expect(allow).toContain('Bash(harness --help)')
   }
 })
 
@@ -516,24 +534,26 @@ it('on Windows, a deny or an ask for harness device notify, or for all of harnes
 // those spellings is still a deny for Harness's.
 it('on Windows, a deny or an ask for harness device notify in another spelling of the program keeps it out', async () => {
   vi.spyOn(console, 'log').mockImplementation(() => {})
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
   for (const permissions of [{ deny: ['Bash(harness.exe device notify:*)'] }, { ask: ['Bash(Harness device notify:*)'] },
     { deny: ['Bash(/c/Users/u/.harness/bin/harness device notify:*)'] }, { deny: ['Bash(C:/Users/u/.harness/bin/HARNESS.EXE device notify:*)'] },
     { ask: ['Bash(C:\\Users\\u\\.harness\\bin\\harness.cmd device notify --json:*)'] }, { deny: ['Bash("C:\\Program Files\\Harness\\harness.exe" device notify:*)'] }]) {
     const home = mkdtempSync(join(root, 'claude-')), file = join(home, claude.settings.fileName)
     writeFileSync(file, JSON.stringify({ permissions }))
     expect(await installHookSettings('claude', claude.settings, 19473, home, {}, 'win32')).toBe(true)
-    expect(JSON.parse(readFileSync(file, 'utf8')).permissions.allow).toEqual(claudeRules({ commands: true }, WIN))
+    expect(JSON.parse(readFileSync(file, 'utf8')).permissions.allow).toEqual(claudeRules({ commands: true }, null))
   }
 })
 
 it('on Windows, a deny for every command of harness.exe adds no Bash rule', async () => {
   vi.spyOn(console, 'log').mockImplementation(() => {})
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
   const home = join(root, 'claude'), file = join(home, claude.settings.fileName)
   mkdirSync(home)
   writeFileSync(file, JSON.stringify({ permissions: { deny: ['Bash(harness.exe:*)'] } }))
   expect(await installHookSettings('claude', claude.settings, 19473, home, {}, 'win32')).toBe(true)
   const allow: string[] = JSON.parse(readFileSync(file, 'utf8')).permissions.allow
-  expect(allow).toEqual(claudeRules({ help: true, bash: AGENT_VERBS, commands: true }, WIN))
+  expect(allow).toEqual(claudeRules({ help: true, bash: AGENT_VERBS, commands: true }, null))
   expect(allow.filter((rule) => rule.startsWith('Bash'))).toEqual([])
 })
 
@@ -554,10 +574,11 @@ it('a deny or an ask that names the program by another path keeps its allow out'
 it.each([
   ['macOS and Linux', undefined, POSIX, [{ deny: ['Bash(harness device notify:*)'] }, { ask: [`Bash(${POSIX} device notify --json:*)`] },
     { deny: ['Bash(~/.local/bin/harness device notify:*)'] }]],
-  ['Windows', 'win32', WIN, [{ deny: ['Bash(harness.exe device notify:*)'] }, { deny: ['Bash(harness device notify:*)'] },
+  ['Windows', 'win32', null, [{ deny: ['Bash(harness.exe device notify:*)'] }, { deny: ['Bash(harness device notify:*)'] },
     { ask: ['Bash(C:/Users/u/.harness/bin/harness.exe device notify:*)'] }]],
 ] as const)('on %s, a deny or an ask added after Harness\'s allow takes its rules out at the next write, and leaves the rest', async (_, platform, launcher, added) => {
   vi.spyOn(console, 'log').mockImplementation(() => {})
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
   // The person's own allow for the same command is theirs: only the exact rules Harness writes go.
   const own = ['Bash(npm test:*)', 'Bash(harness device notify --json:*)']
   for (const permissions of added) {
@@ -578,11 +599,28 @@ it.each([
   }
 })
 
-it('harnessRules fills {launcher} for the platform it is given', () => {
-  const rules = ['Bash({launcher} --help)']
-  expect(harnessRules(rules, 'win32')).toEqual([[`Bash(${WIN} --help)`]])
-  expect(harnessRules(rules, 'darwin')).toEqual([[`Bash(${POSIX} --help)`]])
-  expect(harnessRules(rules, 'linux')).toEqual([[`Bash(${POSIX} --help)`]])
+it('names each file as its platform\'s installer puts it: in a rule only where it is a file, for uninstall always', () => {
+  expect(installedFiles('darwin')).toEqual(INSTALLED)
+  expect(installedFiles('linux')).toEqual(INSTALLED)
+  expect(installedFiles('win32')).toEqual({ node: NODE })
+  expect(writtenRuleFiles('win32').launcher).toBe(WIN)
+  expect(writtenRuleFiles('darwin').launcher).toBe(POSIX)
+  // A rule naming a file it is not given is left out, and the rest of its group kept; a group left empty is none.
+  expect(harnessRules(['Bash(harness --help)', 'Bash({launcher} --help)'], {})).toEqual([['Bash(harness --help)']])
+  expect(harnessRules(['Bash({launcher} --help)', 'Bash({launcher} {verb}:*)'], {})).toEqual([])
+})
+
+// install.ps1's paths have backslashes, and a folder may be named with a quote: each written once escaped.
+it('writes each path in the Codex rules file as a Starlark string\'s contents', async () => {
+  const bin = env.HARNESS_BIN_DIR
+  env.HARNESS_BIN_DIR = join(root, 'a\\b"c')
+  try {
+    mkdirSync(env.HARNESS_BIN_DIR)
+    writeFileSync(join(env.HARNESS_BIN_DIR, 'harness'), '', { mode: 0o755 })
+    expect(await installHookSettings('codex', codex.settings, 19473, join(root, 'codex'))).toBe(true)
+    expect(readFileSync(join(root, 'codex', 'rules', 'harness.rules'), 'utf8').split('\n'))
+      .toContain(`host_executable(name="harness", paths=["${root}/a\\\\b\\"c/harness"])`)
+  } finally { env.HARNESS_BIN_DIR = bin }
 })
 
 it('allows the agent commands where an engine has no inbox, and holds nothing when that fails', async () => {

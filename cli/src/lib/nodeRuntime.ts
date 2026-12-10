@@ -1,5 +1,5 @@
-import { accessSync, constants, readFileSync } from 'node:fs'
-import { join, sep } from 'node:path'
+import { accessSync, constants, readFileSync, statSync } from 'node:fs'
+import { join, resolve, sep } from 'node:path'
 
 import { env } from '../config/env.js'
 
@@ -34,6 +34,23 @@ export function managedNodePath(): string {
     // absent, unreadable, or not executable → fall through
   }
   return process.execPath
+}
+
+/**
+ * The managed Node `current-node` names, only where an install put it: an executable file inside the runtime folder,
+ * its path resolved before that is checked. Null otherwise, never [process.execPath]: an allow rule names only a file
+ * the install wrote (engines/kit/hookSettings.ts installedFiles).
+ */
+export function installedNodePath(): string | null {
+  const runtime = resolve(env.ADAPTER_RUNTIME_DIR)
+  try {
+    const node = resolve(runtime, readFileSync(join(runtime, 'current-node'), 'utf-8').trim())
+    if (!node.startsWith(runtime + sep) || !statSync(node).isFile()) return null
+    accessSync(node, constants.X_OK)
+    return node
+  } catch {
+    return null
+  }
 }
 
 /** The lowest Node major the CLI and daemon run on. OpenClaw's install recipe needs 24, run with the Node Harness ships. */

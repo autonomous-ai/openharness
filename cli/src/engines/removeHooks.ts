@@ -14,7 +14,7 @@ import { hookContracts } from './hooks.js'
 import { inspectHookFile } from './kit/nativeHookFiles.js'
 import { removeJsonHooks, removeOwnedFile, removeReviewedHooks } from './kit/hookRemoval.js'
 import type { HookFileRemoval } from './kit/hookRemovalOutcome.js'
-import { defaultHookHome, harnessRules, notifyHookEntry, RULES_OPENINGS } from './kit/hookSettings.js'
+import { defaultHookHome, harnessRules, notifyHookEntry, RULES_OPENINGS, writtenRuleFiles } from './kit/hookSettings.js'
 import { messagesCommand } from './kit/messagesHook.js'
 import { nativeHookHomes } from './kit/nativeHookHomes.js'
 import type { NativeHookSettings } from './kit/nativeHookSettings.js'
@@ -71,7 +71,8 @@ export function defaultHookTargets(dataDir: string = env.ADAPTER_DATA_DIR, adopt
   try { moved = adopted() } catch (error) { unread = error instanceof Error ? error.message : String(error) }
   const profiles = profileHomes(dataDir)
   const claude = hookContracts.claude.settings
-  const allowRules = claude.allow && 'list' in claude.allow ? harnessRules(claude.allow.rules, platform).flat() : []
+  // Every rule an install may have written, whether or not the file it names is there now.
+  const allowRules = claude.allow && 'list' in claude.allow ? harnessRules(claude.allow.rules, writtenRuleFiles(platform)).flat() : []
   return {
     claude: { homes: unique([defaultHookHome(claude), ...moved.claude]), allowRules },
     codex: { homes: unique([defaultHookHome(hookContracts.codex.settings), ...moved.codex, ...profiles.codex]) },
