@@ -943,6 +943,30 @@ describe('TerminalStreamManager', () => {
       })
     })
 
+    // A Mac whose daemon user has no GUI session takes the same fallback (#5085). The log says which way the paste
+    // went and why, by a fixed code: never the path, nor the reason's words, which can carry what osascript printed.
+    it('falls back to the path when a macOS write leaves no image, and logs it by code only', async () => {
+      const lines: { event: string; fields: Record<string, unknown> }[] = []
+      manager = newManager({ diagnostic: (event, fields) => lines.push({ event, fields }) })
+      const reason = 'the clipboard holds no image after the write (no GUI session for this user?)'
+      vi.mocked(writeImageToOsClipboard).mockResolvedValue(
+        { state: 'failed', reason, code: 'mac_clipboard_empty' } satisfies OsClipboardImageResult,
+      )
+      const streamId = await openStream()
+      await begin(streamId, { uploadKind: 'image', totalBytes: pngBytes.length })
+      await chunk(streamId, TerminalBinaryKind.imagePaste, 0, pngBytes)
+
+      expect(stream.writes).toHaveLength(0)
+      expect(stream.pastes).toEqual(['/fake/paste-images/fake.png'])
+      expect(sent.findLast((f) => f.type === 'terminal_paste_image_result')!.payload).toMatchObject({
+        streamId, outcome: 'fallback_path', reason,
+      })
+      const fallbacks = lines.filter((l) => l.event === 'paste_image_path_fallback')
+      expect(fallbacks).toHaveLength(1)
+      expect(fallbacks[0].fields).toMatchObject({ clipboard: 'failed', code: 'mac_clipboard_empty' })
+      expect(JSON.stringify(lines)).not.toMatch(/paste-images|fake\.png|GUI session/)
+    })
+
     it('reports a genuine file write failure as an error', async () => {
       vi.mocked(writePasteDropFile).mockRejectedValue(new Error('disk full'))
       const streamId = await openStream()
