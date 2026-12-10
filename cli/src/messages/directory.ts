@@ -129,9 +129,11 @@ export function inAccount(scope: AccountScope, member: Member): boolean {
 
 /** The `leader` of one of `scope.tabs`, listed in that tab as its own pane. Leadership comes from the account's own tab
  *  data alone, never from a request or another account's roster (the PM's condition, 2026-12-10): a leader may press
- *  keys in any harness of the account that leads none, so a leader another account could name would be a way in. */
-export function leads(scope: AccountScope, member: Member): boolean {
-  return scope.tabs.some((tab) => !!tab.leader && same(tab.leader, member) && tab.panes.some((p) => same(p, member)))
+ *  keys in any harness of the account that leads none, so a leader another account could name would be a way in. With
+ *  `target`, of a tab that lists it too. */
+export function leads(scope: AccountScope, member: Member, target?: Member): boolean {
+  return scope.tabs.some((tab) => !!tab.leader && same(tab.leader, member) && tab.panes.some((p) => same(p, member))
+    && (!target || tab.panes.some((p) => same(p, target))))
 }
 
 /** The tab a key command's entry belongs to (the plan's call 4), the same on the leader's computer and the target's: one

@@ -49,6 +49,9 @@ export interface KeyPressDeps {
    *  or while no answer of it named the harness (service.ts `heard`). Not the account's: no leader of the account presses
    *  keys in it, and it leads no tab of the account whatever a tab setting names. */
   outside(member: Member): boolean
+  /** Whether a computer judges by the account's rules: this one, or another whose last answer to `who` carried the
+   *  account mark (service.ts `scopes`). */
+  accountRules(machineId: string): boolean
   /** Asks the sender's computer for its harnesses' names and marks, as `harness send` asks, at most once a minute
    *  a computer (service.ts `learnNames`); nothing for one here. */
   learn(member: Member): Promise<unknown>
@@ -174,6 +177,10 @@ export function createKeyPress(deps: KeyPressDeps): (request: KeyPressRequest, a
       tabs = logTabsFor({ from, to: [to], here: (member) => member.machineId === deps.self(), primary: primary.id, tabsOf })
     }
     if (!leads(scope, from)) return judged('NOT_LEADER')
+    // A computer that has not said it judges by the account's rules (an older one) marks none of its harnesses as a
+    // guest's or as in another account's tab, so its leader may be either: it presses keys only in a tab it leads with
+    // the target in it, as by that computer's own rule (security review, 2026-12-11).
+    if (!deps.accountRules(from.machineId) && !leads(scope, from, to)) return judged('NOT_LEADER')
     // A stuck leader goes to the person: no leader presses keys in another, the PM, which leads its own tab, included.
     if (leads(scope, to)) return judged('LEADS_TAB')
     if (!inAccount(scope, to)) return judged('OTHER_ACCOUNT')

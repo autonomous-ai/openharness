@@ -462,6 +462,11 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
    *  the harness could be a guest's, and is not the account's beyond the tabs it is in: it leads none, and its message
    *  crosses no tab (security review, 2026-12-11). */
   const heard = (member: Member): boolean => member.machineId === self() || who.has(key(member)) || guestsThere.has(key(member))
+  /** Whether a harness's message may cross the account's tabs: heard from (`heard`), on this computer or one whose last
+   *  answer to `who` carried the account mark (`scopes`). An older computer marks none of its harnesses as a guest's or
+   *  as in another account's tab, so any of them could be one: its harnesses reach only the tabs they are in, as by its
+   *  own rule (security review, 2026-12-11). */
+  const crosses = (member: Member): boolean => heard(member) && (member.machineId === self() || computerScope(member.machineId) === 'account')
   const machineName = (machineId: string): string => directory.machineName(machineId) ?? (machineId === self() ? hostname().replace(/\.local$/, '') : idStart(machineId))
 
   const mailbox: Mailbox = new Mailbox({
@@ -523,8 +528,9 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   function carried(from: Member, to: Member, account?: string): boolean {
     if (directory.shared(from, to, account)) return true
     const scope = directory.account()
-    // A sender on another computer only once that computer said it is no guest's (`heard`); a recipient here is known.
-    return account === undefined && inAccount(scope, from) && inAccount(scope, to) && heard(from)
+    // A sender on another computer only once that computer said it is no guest's, by the account's rules (`crosses`); a
+    // recipient here is known.
+    return account === undefined && inAccount(scope, from) && inAccount(scope, to) && crosses(from)
   }
 
   /**
@@ -2005,6 +2011,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       return session?.active && core.agents.terminalAvailable(agentId) ? { engine: session.engine } : null
     },
     outside: (member) => guestOf(member) || theirTabsThere.has(key(member)) || !heard(member),
+    accountRules: (machineId) => machineId === self() || computerScope(machineId) === 'account',
     learn: (member) => learnNames([member], true),
     // The machine id read at each press: it is the sign-in's, which can change while this service runs.
     door: options.pressKeys ?? ((agentId, keys, by) => localDoor(at(self()))(agentId, keys, by)),
@@ -2143,7 +2150,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
    */
   function handedTab(message: Message): string | null {
     const here = message.to.filter((r) => r.machineId === self())
-    const reaching = [...(heard(message.from) ? accountTabsOf(directory.account(), message.from) : []),
+    const reaching = [...(crosses(message.from) ? accountTabsOf(directory.account(), message.from) : []),
       ...directory.tabsOf(message.from).filter((t) => here.some((r) => t.panes.some((p) => p.machineId === r.machineId && p.agentId === r.agentId)))]
     if (!reaching.length) return null
     if (outsideAnyTab(message.tabId)) return message.tabId
