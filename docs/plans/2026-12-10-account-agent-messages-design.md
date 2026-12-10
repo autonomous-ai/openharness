@@ -129,8 +129,11 @@ Who does what across tabs is guidance for later (`docs/joining.md`), not this it
 - The service's directory becomes every pane of every tab of the account, deduplicated by agent id.
 - **The account's directory** is the account's own tabs only: the `/api/agent-messages` read (decision 5).
   - Tabs another account shares in are merged in as today, but stay scoped to their tab (section 4).
-  - A harness of ours that another account's tab lists is not in the account's directory, wherever its pane sits, an
-    own tab included. It leads no tab, and is reached only inside its tabs, by `send`, as today (call).
+  - A harness of ours is outside the account's directory when it has a pane in a member desk tab of another account's
+    shared tab; when it runs on this computer and a held roster of another account's tab lists it with this computer's
+    consent; or when it runs on another computer whose `who` answer marks it as in another account's tab. A roster
+    alone never drops a harness on another computer. Outside, it leads no tab, and is reached only inside its tabs, by
+    `send`, as today (call).
 - A harness in no tab is not in it.
 - **Leadership:** a harness **leads** when it is the `leader` of any of the account's own tabs.
   - Another account's roster never makes a harness a leader (call: another account's data never decides leadership).
