@@ -150,7 +150,21 @@ it('names harness keys\' counters, a busy pane among its refusals, before any CL
   // refused by reason. The backend deploys first: an older one keeps a report without a counter it does not know.
   const keys = PRODUCT_USAGE_METRICS.filter(m => m.startsWith('agent_keys_'))
   expect(keys).toEqual(['agent_keys_sent', ...['usage', 'bad_key', 'digits', 'too_many', 'rate', 'not_leader', 'not_in_tab', 'not_yours',
-    'too_old', 'changed', 'offline', 'unconfirmed', 'not_running', 'not_taken', 'busy', 'off', 'other'].map(reason => `agent_keys_refused_${reason}`)])
+    'too_old', 'changed', 'offline', 'unconfirmed', 'not_running', 'not_taken', 'busy', 'off', 'other', 'leads_tab'].map(reason => `agent_keys_refused_${reason}`),
+    'agent_keys_sent_across_tabs'])
+})
+
+it('keeps a report naming Agent Messages across the account\'s counters, before any CLI sends one', async () => {
+  // docs/plans/2026-12-10-account-agent-messages-design.md: counts only, never a name, an id or content. The backend
+  // deploys first: an older one drops these from a report (health_cli_report_unknown_metric).
+  const messages = ['agent_messages_sent_across_tabs', 'agent_messages_show_by_name',
+    ...['unknown', 'ambiguous', 'other_account', 'not_yours', 'too_old'].map(reason => `agent_messages_refused_${reason}`)]
+  expect(PRODUCT_USAGE_METRICS.filter(m => m.startsWith('agent_messages_'))).toEqual(messages)
+  const counters = Object.fromEntries([...messages, 'agent_keys_sent_across_tabs', 'agent_keys_refused_leads_tab'].map(name => [name, 1]))
+  expect(await ingestProductUsage('private-account', { ...report, counters }, now)).toEqual({ accepted: true })
+  await flushRelayUsage()
+  expect(db.$runCommandRaw.mock.calls[0][0].updates.map((u: { q: { metric: string } }) => u.q.metric))
+    .toEqual(Object.keys(counters))
 })
 
 it('names the browser-from-chat counters', () => {
