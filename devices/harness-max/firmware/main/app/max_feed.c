@@ -1184,7 +1184,11 @@ void max_feed_library(max_feed_t *f, const pro_library_row_t *rows, int count, i
         const char *status = rows[i].status;
         if (a && a->state == POD_DONE && !(status && (!strcmp(status, "working") || !strcmp(status, "question"))))
             continue;
+        const bool was_live = a && (a->state == POD_WORKING || a->state == POD_ASKING);
         pod_model_library_status(f->model, rows[i].id, status, now_ms);
+        // A turn the page found live covers the recap, as a new turn.started does (max_feed_turn): its entry is read.
+        if (a && !was_live && (a->state == POD_WORKING || a->state == POD_ASKING))
+            pod_model_unread_read(f->model, a->id);
     }
     if (!f->sweep.active) return;   // a page nobody here asked for: statuses only
     // The daemon clamps an offset past the last full page, so the page's own offset + count is where it ended.
