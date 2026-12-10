@@ -31,9 +31,10 @@
  * the core proves the pane and names its agent, never an id the command sends, and the command runs on that agent's tool
  * server, which this service holds while the browser is ready (agentBrowser/toolServers.ts), one at a time. A command on
  * a browser that is off starts it, and one on a failure the agent can fix tries it again with Podman measured anew:
- * either waits for that measure, never for the machine's start, the image or the container, and answers what it found
- * with what its fix needs. One while it readies answers its state at once, and none reads the backend. The person's
- * panel sizes Chrome's window through the same tool server (`agent_browser_window`).
+ * either waits for that measure and, when Podman is ready, for the start's look at what runs, at the machine's memory and
+ * at the browser limit, `MEASURE_WAIT_MS` at most; never for the machine's start, the image or the container. It
+ * answers what it found with what its fix needs. One while it readies answers its state at once, and none reads the
+ * backend. The person's panel sizes Chrome's window through the same tool server (`agent_browser_window`).
  *
  * The settings are its person's before the first Start too: a proxy set then is the one the browser first connects
  * through, never the machine's own address.
@@ -88,9 +89,11 @@ const STOPPED_BY_AGENT = { error: 'STOPPED_BY_AGENT' }
  */
 const AGENT_FIXABLE: ReadonlySet<string> = new Set(['needs_setup', 'podman_manual', 'podman_install_failed', 'podman_old', 'podman_memory', 'podman_down', 'browser_limit'])
 /**
- * How long the agent's command waits for Podman's measure (#5080). It took 0.2-0.4 s on the Mac Studio (2026-12-10) and
- * runs about 35 s at worst (`podman info`'s 5 s, then `machine list`'s 30 s): past this the command says it checks
- * Podman, and the next reads what it found. Catch-up's 10 s and this fit in the 35 s `harness browser` waits.
+ * How long the agent's command waits for Podman's measure (#5080) and, when Podman is ready, for the start's look at what
+ * runs (`podman ps`), at the machine's memory (`podman info`) and at the browser limit (`Browsers.measured`). The measure
+ * took 0.2-0.4 s on the Mac Studio (2026-12-10) and runs about 35 s at worst (`podman info`'s 5 s, then `machine list`'s
+ * 30 s), and the look after it up to 35 s more (`podman ps`'s 30 s, `podman info`'s 5 s): past this the command says it
+ * checks Podman, and the next reads what it found. Catch-up's 10 s and this fit in the 35 s `harness browser` waits.
  */
 const MEASURE_WAIT_MS = 10_000
 /** A measure that outlasted the command's wait. */
@@ -338,9 +341,9 @@ export function startAgentBrowser(core: CoreApi, ports: Pick<CorePorts, 'agentBr
    * The person's Stop holds it off until their Start, so their agent's commands never start what they stopped (#5080,
    * decision 8): the agent's own start is `held` then, and writes nothing. The agent's own stop holds nothing, and one of
    * a browser that is off writes nothing: a state file wakes this service, and Podman, at every start of the core
-   * (`forget`). Rejects when the file cannot be read or written, with nothing changed.
+   * (`forget`). Throws when the file cannot be read or written, with nothing changed.
    */
-  const setOn =(agentId: string, on: boolean, by: 'person' | 'agent'): 'changed' | 'same' | 'held' => {
+  const setOn = (agentId: string, on: boolean, by: 'person' | 'agent'): 'changed' | 'same' | 'held' => {
     if (by === 'agent') {
       if (on && isHeld(agentId)) return 'held'
       // Read as the update reads it: a file that cannot be read is named to the agent, whose stop it did not keep.
@@ -653,10 +656,11 @@ export function startAgentBrowser(core: CoreApi, ports: Pick<CorePorts, 'agentBr
   }
 
   /**
-   * What the agent's command answers once its browser's start is on its way (#5080): what Podman's measure found, which
-   * names the fix in this one call, waited for [measureWaitMs] at most. Never the machine's start, the image or the
-   * container, which take minutes: the browser shows what it does then, and the next command reads it. A start that
-   * left the browser off was stopped, or never went on (`leftOff`).
+   * What the agent's command answers once its browser's start is on its way (#5080): what Podman's measure found, and
+   * with Podman ready the browser limit, which names the fix in this one call, waited for [measureWaitMs] at most
+   * (`MEASURE_WAIT_MS`). Never the machine's start, the image or the container, which take minutes: the browser shows
+   * what it does then, and the next command reads it. A start that left the browser off was stopped, or never went on
+   * (`leftOff`).
    */
   const measuredAnswer = async (agentId: string, closed?: AbortSignal): Promise<Reply> => {
     if (!(await settlesWithin(browsers.measured(agentId), measureWaitMs, closed))) return CHECKING_PODMAN
@@ -789,8 +793,8 @@ export function startAgentBrowser(core: CoreApi, ports: Pick<CorePorts, 'agentBr
       // already. Held only for an agent that runs here or that the state file already holds (spec § Data: the map is
       // bounded by this computer's agents), decided without the core: a Stop that waited for its answer held nothing when
       // none came, and a Start sent meanwhile was overtaken (review, #5080). Of an id the file does not hold, nothing is
-      // written. One the file does not take, or cannot be read for, still stops the browser, which starts again at its
-      // agent's next run: said here.
+      // written. A Stop the file does not take, or cannot be read for, still stops the browser, and is said here: one
+      // not taken starts again at its agent's next run.
       let changed = false
       if (live.has(agentId) || holds(agentId) !== false) {
         try { changed = setOn(agentId, false, 'person') === 'changed' } catch (error) {
