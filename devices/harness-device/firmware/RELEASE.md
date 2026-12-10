@@ -48,7 +48,7 @@ the **repo root**:
 ```bash
 make upload-circle                    # auto-bump the patch (0.1.2 -> 0.1.3), build, upload
 make upload-circle ARGS="0.2.0"       # release an explicit version; stops unless it is higher than the published one
-make upload-circle ARGS="--no-build"  # upload the existing build-prod/ image; stops unless its app version is the one published
+make upload-circle ARGS="--no-build"  # upload the existing build-prod/ image; stops unless its app version is the one being published
 make upload-circle ARGS="--no-commit" # deprecated no-op: a release never commits version.txt
 ```
 
@@ -104,13 +104,13 @@ The only requirements for a field device to update are:
 - **Automatic:** if a shipped build boots but can't confirm itself healthy, the bootloader rolls back
   to the previous slot on the next reboot (`CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE`). No action needed
   for a build that fails to run.
-- **Manual (a bad-but-runnable build):** re-publish a known-good build — rebuild from the good source
-  and run `scripts/upload-firmware.sh` so the manifest again advertises the good version. Devices that
-  haven't updated yet stay on the good version; devices that already took the bad build pick up the
-  good one on their next check.
-- Because the gate is an exact version-string compare, the "good" version you re-publish must
-  **differ** from the bad one the devices are now running (bump to e.g. `0.1.3` → `0.1.4`), or they'll
-  consider themselves up to date.
+- **Manual (a bad-but-runnable build):** publish the known-good code under a **higher** version — check
+  out the good source and run `make upload-circle`, which bumps past the bad version (bad `0.1.3`: the
+  good code goes out as `0.1.4`). Devices that took the bad build pick up the good code on their next
+  check; devices that haven't updated yet take the same good code.
+- Never publish the good code under its old version: the daemon offers a dial only a version strictly
+  higher than the one it runs (`cli/src/cable/fwPush.ts`), and the upload stops on any version that is not
+  higher than the published one.
 
 ## 5. Flashing a published build over USB (operations)
 
