@@ -907,6 +907,8 @@ describe('TerminalStreamManager', () => {
     })
 
     it('falls back to pasting the file path as text when no native clipboard is reachable', async () => {
+      const lines: { event: string; fields: Record<string, unknown> }[] = []
+      manager = newManager({ diagnostic: (event, fields) => lines.push({ event, fields }) })
       vi.mocked(writeImageToOsClipboard).mockResolvedValue(
         { state: 'unavailable', reason: 'no X11 or Wayland display on this machine' } satisfies OsClipboardImageResult,
       )
@@ -920,13 +922,19 @@ describe('TerminalStreamManager', () => {
       expect(result.payload).toMatchObject({
         streamId, outcome: 'fallback_path', reason: 'no X11 or Wayland display on this machine',
       })
+      const fallbacks = lines.filter((l) => l.event === 'paste_image_path_fallback').map((l) => l.fields)
+      expect(fallbacks).toEqual([expect.objectContaining({ clipboard: 'unavailable' })])
+      expect(fallbacks[0]).not.toHaveProperty('code')
     })
 
     // A clipboard tool that's ON PATH but can't actually reach a display (a stale $DISPLAY with no
     // X server behind it — exactly what a headless Docker rig hits) lands in 'failed', not
     // 'unavailable', even though the outcome is identical: no OS clipboard to write to. This used to
     // freeze the whole session; it must degrade to the same file-path fallback 'unavailable' gets.
+    // Its reason is what the tool printed, so the log keeps the state alone, with no code (#5085).
     it('falls back to pasting the file path when the clipboard tool is present but unreachable', async () => {
+      const lines: { event: string; fields: Record<string, unknown> }[] = []
+      manager = newManager({ diagnostic: (event, fields) => lines.push({ event, fields }) })
       vi.mocked(writeImageToOsClipboard).mockResolvedValue(
         { state: 'failed', reason: 'xclip exited with code 1' } satisfies OsClipboardImageResult,
       )
@@ -941,6 +949,10 @@ describe('TerminalStreamManager', () => {
       expect(result.payload).toMatchObject({
         streamId, outcome: 'fallback_path', reason: 'xclip exited with code 1',
       })
+      const fallbacks = lines.filter((l) => l.event === 'paste_image_path_fallback').map((l) => l.fields)
+      expect(fallbacks).toEqual([expect.objectContaining({ clipboard: 'failed' })])
+      expect(fallbacks[0]).not.toHaveProperty('code')
+      expect(JSON.stringify(lines)).not.toMatch(/xclip|paste-images|fake\.png/)
     })
 
     // A Mac whose daemon user has no GUI session takes the same fallback (#5085). The log says which way the paste
