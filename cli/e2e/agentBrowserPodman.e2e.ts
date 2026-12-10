@@ -1,10 +1,11 @@
 /**
  * The agent browser on real Podman (Task 20 of docs/superpowers/plans/2026-11-10-agent-browser.md, driven as Task 18 of
  * docs/superpowers/plans/2026-11-11-browser-from-chat.md has it): the image built from the CLI's own files, a plain agent's
- * browser started by its person (`agent_browser_start`), its Chrome driven by `harness browser` run in the agent's pane as
- * its engine's shell tool runs it, its screen streamed as the Desktop opens it, Chrome's window sized to the panel, a page
- * that asks for a person, a page that cannot reach the host, its login kept across the person's Stop and the agent's own
- * stop, its restart after a crash, Device, a proxy that fails closed, and a delete that leaves nothing behind.
+ * browser started by its person (`agent_browser_start`), held off by their Stop, stopped and started again by the agent,
+ * its Chrome driven by `harness browser` run in the agent's pane as its engine's shell tool runs it, its screen streamed
+ * as the Desktop opens it, Chrome's window sized to the panel, a page that asks for a person, a page that cannot reach
+ * the host, its login kept across the person's Stop and the agent's own stop, its restart after a crash, Device, a proxy
+ * that fails closed, and a delete that leaves nothing behind.
  * agentBrowser.e2e.ts runs the same daemon against a fake `podman`.
  *
  * `harness browser` proves its pane from its parent processes (lib/callerPane.ts), so it must run below the pane's own
@@ -66,9 +67,10 @@ const DEVICE = { gpuVendor: 'Harness E2E Vendor', gpuRenderer: 'Harness E2E Rend
 const PROXY_LOGIN = { username: 'harness-e2e', password: 'e2e-proxy-password' }
 const CHAT_LINE = 'This page asks for a person. Tell your person in chat what to do in Browser, wait for their answer, and do not act on the challenge yourself.'
 // What `harness browser` prints (the spec's copy).
-const OFF_LINE = 'Your browser is off. Ask your person to start it: Browser in your chat.'
+const HELD_LINE = 'Your person stopped your browser. Ask them to start it: Browser in your chat.'
 const STOP_LINE = 'Your person stopped your browser.'
-const START_STOP_LINE = 'Only your person starts and stops your browser: Browser in your chat.'
+const AGENT_STOP_LINE = 'Browser stopped.'
+const START_USAGE = 'Any command starts your browser: harness browser --help'
 // Text no page here shows: a `wait` for it runs its whole 30 s unless something ends it.
 const NEVER_SHOWN = 'Text no page here shows'
 // The tool server in the image, as the daemon starts it (services/agentBrowser.ts TOOL_SERVER).
@@ -690,19 +692,6 @@ describe('the agent browser on real Podman', () => {
     expect(ports.stdout.trim()).toBe('')
   })
 
-  step('harness browser start and stop exit 2, and the browser runs on as it was', 2 * CALL_MS, async () => {
-    const before = await container()
-    expect(before).not.toBeNull()
-    for (const word of ['start', 'stop']) {
-      const answered = await browser([word])
-      expect(answered.code, `${word}: ${answered.stderr}`).toBe(2)
-      expect(answered.stderr.trim()).toBe(START_STOP_LINE)
-      expect(answered.stdout).toBe('')
-    }
-    expect(await container()).toEqual(before)
-    expect((await row())?.browser).toEqual({ state: 'ready' })
-  })
-
   step('the person\'s Stop during a wait ends that command with the stop line', CALL_MS + 60_000, async () => {
     // No command reached this browser since its Start, so a tool server in its container is the wait's own.
     expect(await toolServerRuns()).toBe(false)
@@ -716,20 +705,40 @@ describe('the agent browser on real Podman', () => {
     await until('the frame to drop its browser', async () => (await row())?.browser === undefined || null, 30_000, 250)
   })
 
-  step('a command while off exits 4 with the off line, until the person\'s Start', START_MS + 2 * CALL_MS, async () => {
+  step('a command while the person\'s Stop holds it exits 4 with the held line, until the person\'s Start', START_MS + 2 * CALL_MS, async () => {
     // The Stop drops the browser from the frame at once; its container goes once Chrome has closed and written the
     // profile (entrypoint.sh, inside Podman's 10 s), seconds later on a Podman machine.
     await until('the stopped browser\'s container to go', async () => (await container()) === null || null, 60_000, 500)
     const off = await browser(['snapshot'])
     expect(off.code, off.stderr).toBe(4)
-    expect(off.stderr.trim()).toBe(OFF_LINE)
+    expect(off.stderr.trim()).toBe(HELD_LINE)
     expect(off.stdout).toBe('')
-    // A command never starts a browser.
+    // The agent starts its own browser, but never one its person's Stop holds: only their Start lifts the hold.
     expect(await container()).toBeNull()
     expect(await client!.request('agent_browser_start', { agentId: agent!.id }, 60_000)).toMatchObject({ ok: true })
     await settled('the browser to be ready after the Start', START_MS, () => true)
     const on = await browser(['snapshot'])
     expect(on.code, on.stderr).toBe(0)
+  })
+
+  // After the person's Stop and Start, not before: the command that starts it again starts its tool server, and the
+  // wait's case needs one no command started.
+  step('harness browser start is usage; stop turns it off, and the next command starts it again', START_MS + 3 * CALL_MS, async () => {
+    const start = await browser(['start'])
+    expect(start.code, start.stderr).toBe(2)
+    expect(start.stderr.trim()).toBe(START_USAGE)
+    expect(start.stdout).toBe('')
+    const stop = await browser(['stop'])
+    expect(stop.code, stop.stderr).toBe(0)
+    expect(stop.stdout.trim()).toBe(AGENT_STOP_LINE)
+    await until('the agent\'s stopped browser\'s container to go', async () => (await container()) === null || null, 60_000, 500)
+    // Its next command starts it: `Browser is starting` (exit 1) until it is ready.
+    const on = await until('the agent\'s snapshot to start its browser', async () => {
+      const ran = await browser(['snapshot'])
+      return ran.code === 1 ? null : ran
+    }, START_MS, 1000)
+    expect(on.code, on.stderr).toBe(0)
+    expect((await row())?.browser).toEqual({ state: 'ready' })
   })
 
   step('the agent\'s commands drive it: navigate, snapshot, click by ref, type, screenshot to a file', 6 * CALL_MS, async () => {
