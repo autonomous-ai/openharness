@@ -23,8 +23,9 @@ const merged = (s2: Partial<DirectoryTab> = {}) => (desk: DirectoryTab[]): Direc
   { id: 's2', sharedTabId: 's2', name: 'bob', named: true, panes: [GUEST, BOB2], ...s2 },
 ]
 
-function directoryOver(tabs: Array<Record<string, unknown>>, over: { on?: () => boolean; s2?: Partial<DirectoryTab>; read?: () => Promise<unknown> } = {}) {
-  return new MessageDirectory({ read: over.read ?? (async () => answer(tabs)), self: () => 'm1', on: over.on, extra: merged(over.s2), now: () => 0 })
+function directoryOver(tabs: Array<Record<string, unknown>>,
+  over: { on?: () => boolean; s2?: Partial<DirectoryTab>; read?: () => Promise<unknown>; outside?: () => ReadonlySet<string> } = {}) {
+  return new MessageDirectory({ read: over.read ?? (async () => answer(tabs)), self: () => 'm1', on: over.on, extra: merged(over.s2), outside: over.outside, now: () => 0 })
 }
 
 afterEach(() => { vi.restoreAllMocks() })
@@ -45,7 +46,7 @@ describe('the account in the directory', () => {
     expect(accountTabsOf(scope, GUEST)).toEqual([])
     // A pane a roster gave an account is that roster's entry, never the desk's word for one of this account's own,
     // whatever machine it names.
-    expect(accountScope({ revision: 1, machines: new Map(), tabs: [{ id: 'x', name: 'x', named: true, panes: [GUEST] }] }, () => true).members).toEqual([])
+    expect(accountScope({ revision: 1, machines: new Map(), tabs: [{ id: 'x', name: 'x', named: true, panes: [GUEST] }] }, () => true, 'm1').members).toEqual([])
     // One value a settle: every request until the next read or merge reads the same account.
     expect(directory.account()).toBe(scope)
   })
@@ -110,6 +111,47 @@ describe('the account in the directory', () => {
     // In its tabs it is a teammate as before.
     expect(directory.shared(guest, LEAD)?.id).toBe('app')
     expect(directory.shared(guest, BOB2)?.id).toBe('s2')
+  })
+
+  it('a harness with a pane in the desk tab its Desktop shows another account\'s tab in is not the account\'s, with no roster held', async () => {
+    // api@m2 works in Carol's tab, which the Desktop shows in `member`; its pane is also in the account's `app`, which
+    // names it to lead. No roster of Carol's tab is held here, and m2 has said nothing of it.
+    const directory = new MessageDirectory({ self: () => 'm1', now: () => 0,
+      read: async () => answer([{ id: 'app', name: 'app', panes: [LEAD, API], leader: API }, { id: 'member', name: 'carol', panes: [API] }]),
+      extra: (desk) => desk.map((t) => (t.id === 'member' ? { ...t, theirs: 'c'.repeat(24) } : t)) })
+    await directory.refresh()
+    const scope = directory.account()
+    expect(scope.members).toEqual([LEAD])
+    expect(inAccount(scope, API)).toBe(false)
+    expect(leads(scope, API)).toBe(false)
+    // In its tabs it is a teammate as before.
+    expect(directory.shared(API, LEAD)?.id).toBe('app')
+  })
+
+  it('another computer\'s harness that another account\'s tab lists is the account\'s until its own computer marks it so', async () => {
+    // web@m2 leads the account's `web`; Bob's tab lists it under this account, which only m2 may say it asked for.
+    let marked: ReadonlySet<string> = new Set()
+    const directory = directoryOver([{ id: 'web', name: 'web', panes: [WEB, API], leader: WEB }],
+      { s2: { panes: [GUEST, { ...WEB, accountId: 'u-me' }, BOB2] }, outside: () => marked })
+    await directory.refresh()
+    expect(inAccount(directory.account(), WEB)).toBe(true)
+    expect(leads(directory.account(), WEB)).toBe(true)
+    // m2's answer to who marks it: out of the account, in its tabs as before.
+    marked = new Set(['m2/web'])
+    expect(inAccount(directory.account(), WEB)).toBe(false)
+    expect(leads(directory.account(), WEB)).toBe(false)
+    expect(directory.shared(WEB, API)?.id).toBe('web')
+  })
+
+  it('tells which of this computer\'s harnesses work in another account\'s tab, for its answer to who', async () => {
+    // guest@m1 is in Bob's tab, asked for from here; ops@m1 has a pane in the desk tab the Desktop shows a tab in; web@m2
+    // is listed by Bob's tab, which m2 alone may say.
+    const directory = new MessageDirectory({ self: () => 'm1', now: () => 0,
+      read: async () => answer([{ id: 'app', name: 'app', panes: [LEAD, OPS] }, { id: 'member', name: 'carol', panes: [OPS] }]),
+      extra: (desk) => [...desk.map((t) => (t.id === 'member' ? { ...t, theirs: 'c'.repeat(24) } : t)),
+        { id: 's2', sharedTabId: 's2', name: 'bob', named: true, panes: [GUEST, { ...WEB, accountId: 'u-me' }, BOB2] }] })
+    await directory.refresh()
+    expect([LEAD, OPS, pane('m1', 'guest'), WEB].map((m) => directory.theirTab(m))).toEqual([false, true, true, false])
   })
 
   it('a key command\'s tab: one both are in, else the first the leader leads, else the leader\'s first', async () => {

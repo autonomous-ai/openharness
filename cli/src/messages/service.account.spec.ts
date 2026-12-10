@@ -98,6 +98,8 @@ interface Setup {
   /** The shares read lists Carol's tab, which this account joined, with no key of hers pinned here: no roster of it is
    *  held. */
   joined?: boolean
+  /** The harnesses their computers' answers to who mark as working in another account's tab. */
+  marked?: Member[]
   /** The account signed in here, as the core tells it, when it does. */
   identity?: () => Promise<{ accountId: string; email: string } | null>
   /** How many reads of the shares fail first. */
@@ -171,7 +173,9 @@ function setup(over: Setup = {}) {
       const ids = payload.agentIds as string[]
       // visit, as m2 answers for it: its mark and its state alone.
       const guests = over.guest && target.machineId === 'm2' && ids.includes('visit') ? [{ agentId: 'visit', guest: true, state: 'working' }] : []
-      return { agents: [...(AGENTS[target.machineId] ?? []).filter((s) => ids.includes(s.agentId)).map((s) => ({ agentId: s.agentId, name: s.agentId, engine: s.engine })), ...guests],
+      const marked = (agentId: string) => (over.marked ?? []).some((m) => m.machineId === target.machineId && m.agentId === agentId)
+      return { agents: [...(AGENTS[target.machineId] ?? []).filter((s) => ids.includes(s.agentId))
+        .map((s) => ({ agentId: s.agentId, name: s.agentId, engine: s.engine, ...(marked(s.agentId) ? { theirTab: true } : {}) })), ...guests],
         ...(old.has(target.machineId) ? {} : { accountScope: true }) }
     }
     if (payload.action === 'deliver' || payload.action === 'file_begin') {
@@ -463,8 +467,35 @@ describe('a harness of the account working in another account\'s tab is not the 
     t.service.stop()
   })
 
-  it('another computer of the account neither lists nor counts one in such a tab, and reaches it by no name, for messages or keys', async () => {
+  it('its computer answers who for it with the mark, to the account\'s computers', async () => {
+    const t = setup({ tabs: tabs(), theirs: [lead, api] })
+    t.service.start()
+    await t.settle()
+    t.tick(FRESH_MS)
+    // lead is in Carol's tab, asked for from here; api works there, in the desk tab the Desktop shows it in.
+    expect(await t.ask({ action: 'who', agentIds: ['lead', 'api', 'docs'] }, LAPTOP)).toEqual({ accountScope: true, agents: [
+      expect.objectContaining({ agentId: 'lead', name: 'lead', theirTab: true }), expect.objectContaining({ agentId: 'api', name: 'api', theirTab: true }),
+      expect.not.objectContaining({ theirTab: true })] })
+    t.service.stop()
+  })
+
+  it('another computer of the account keeps one Carol\'s roster lists in the account until its computer marks it; one in the desk tab of her tab, never', async () => {
+    // m1 has not marked lead: Carol's roster alone never takes a harness of the account out of it.
     const t = setup({ machineId: 'm2', tabs: tabs(), theirs: [lead, api] })
+    t.service.start()
+    await t.settle()
+    t.tick(FRESH_MS)
+    await t.ask({ action: 'send', pane: '%1' })
+    await t.settle()
+    const [, list] = String((await t.ask({ action: 'send', pane: '%1' })).roster).split('\n\n')
+    expect(list).toBe([LIST, '  "web" (yours): pm-pm', '  "app": lead-lead, docs-docs'].join('\n'))
+    expect(await t.ask({ action: 'send', pane: '%1', to: 'lead', text: 'x' })).toMatchObject({ tab: 'web', recipients: [{ name: 'lead-lead', state: 'queued' }] })
+    expect(await t.ask({ action: 'send', pane: '%1', to: 'api', text: 'x' })).toEqual(unknown('api'))
+    t.service.stop()
+  })
+
+  it('another computer of the account neither lists nor counts one its computer marks, and reaches it by no name, for messages or keys', async () => {
+    const t = setup({ machineId: 'm2', tabs: tabs(), theirs: [lead, api], marked: [lead, api] })
     t.service.start()
     await t.settle()
     t.tick(FRESH_MS)

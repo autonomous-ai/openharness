@@ -141,8 +141,8 @@ describe('createKeyPress', () => {
       // One tab holds both: the command is that tab's, logged there alone, as before.
       ['in one tab', directoryOf(app, { ...web, panes: [builder, pm, lead] }, s2), request(), { state: 'sent' }, { tabId: 'web' }],
       ['the tab it leads', directoryOf(ops, app, web, s2), request(), { state: 'sent' }, { tabId: 'app', tabs: FROM_APP }],
-      // other@m2 in no tab of another account's: one that lists it makes it no harness of the account's.
-      ['a non-leader\'s first', directoryOf(ops, app, web), request({ from: fromOther }), { error: 'NOT_LEADER' },
+      // other@m2, which s2 lists, is the account's: only m2 may say it works in another account's tab.
+      ['a non-leader\'s first', directoryOf(ops, app, web, s2), request({ from: fromOther }), { error: 'NOT_LEADER' },
         { tabId: 'ops', tabs: [{ tabId: 'web', other: { way: 'from', tabIds: ['ops'] } }] }],
     ]
     for (const [name, directory, given, result, logged] of cases) {
@@ -198,6 +198,19 @@ describe('createKeyPress', () => {
     const quiet = setup({ learn: async () => {}, guest: (member) => member.machineId !== 'm1' })
     expect(await quiet.press(request())).toEqual({ error: 'NOT_LEADER' })
     expect(quiet.deps.door).not.toHaveBeenCalled()
+  })
+
+  it('a leader on another computer that another account\'s tab lists leads until its computer marks it so; one in the desk tab of such a tab, never', async () => {
+    // s2 lists lead@m2 under this account, and leads `app` by the tab setting: m2 has not marked it.
+    const listed = directoryOf(app, web, { ...s2, panes: [...s2.panes, { ...lead, accountId: 'u-me' }] })
+    expect(await setup({ directory: listed }).press(request())).toEqual({ state: 'sent' })
+    // m2's answer to who marked it.
+    const marked = setup({ directory: listed, guest: (member) => member.machineId === 'm2' && member.agentId === 'lead' })
+    expect(await marked.press(request())).toEqual({ error: 'NOT_LEADER' })
+    // Its pane is also in the desk tab the Desktop shows another account's tab in: no roster or mark needed.
+    const desk = setup({ directory: directoryOf(app, web, { id: 'member', name: 'carol', named: true, panes: [lead], theirs: 'c'.repeat(24) }) })
+    expect(await desk.press(request())).toEqual({ error: 'NOT_LEADER' })
+    for (const s of [marked, desk]) expect(s.deps.door).not.toHaveBeenCalled()
   })
 
   it('refuses a target that is not the account\'s', async () => {
