@@ -200,8 +200,8 @@ try {
     ...await Promise.all(['hook/notify.mjs', 'hook/statusline.mjs'].map((file) => shippedAsWritten(file))))
 } catch (error) {
   // On Windows a file just written can be held open a moment (an antivirus scan, the indexer), and its removal fails
-  // with EBUSY or EPERM: retried five times, 2 s in all on Node 24. A removal that still fails is logged, and the
-  // build's own error is the one thrown, so the reason the build failed is never hidden by it.
+  // with EBUSY or EPERM: retried five times, each wait longer than the last. A removal that still fails is logged,
+  // and the build's own error is the one thrown, so the reason the build failed is never hidden by it.
   try {
     rmSync(outDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
   } catch (removal) {
