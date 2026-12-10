@@ -31,6 +31,8 @@ const until = async (ready: () => boolean) => {
   }
 }
 const started = (count: number) => until(() => fake.pids().length >= count)
+const infoCalls = () => fake.calls().filter(call => call.args.includes('info')).length
+const listCalls = () => fake.calls().filter(call => call.args[0] === 'machine' && call.args[1] === 'list').length
 
 let fake: FakePodman
 beforeEach(() => { fake = fakePodman() })
@@ -97,10 +99,28 @@ describe('createPodman', () => {
     expect(await createPodman().path()).toBe(fake.path)
   })
 
-  it('no podman is needs_setup', async () => {
+  // The fix an agent is given differs for each: install Podman, make a machine, or start the one there by hand (#5080).
+  // A machine that won't start is the spike's case, below.
+  it('needs_setup names its cause', async () => {
     for (const platform of ['darwin', 'linux'] as const) {
-      expect(await createPodman({ resolve: async () => null, exists: () => false, platform }).available()).toEqual({ state: 'needs_setup' })
+      expect(await createPodman({ resolve: async () => null, exists: () => false, platform }).available())
+        .toEqual({ state: 'needs_setup', cause: 'no_podman' })
     }
+    fake.reply('info', { code: 125 })
+    fake.reply('machine list', { stdout: '[]' })
+    expect(await found('darwin').available()).toEqual({ state: 'needs_setup', cause: 'no_machine' })
+    // Harness's own machine gone from the list: setup's machine steps make it again.
+    fake.reply('--connection harness info', { code: 125 })
+    fake.reply('machine list', { stdout: JSON.stringify([{ Name: 'podman-machine-default', Running: false }]) })
+    const own = found('darwin')
+    own.useConnection('harness')
+    expect(await own.available()).toEqual({ state: 'needs_setup', cause: 'no_machine' })
+  })
+
+  it('names the platform it was made for', () => {
+    expect(found('linux').platform).toBe('linux')
+    expect(found('darwin').platform).toBe('darwin')
+    expect(createPodman().platform).toBe(process.platform)
   })
 
   it('podman info ok is ready', async () => {
@@ -116,10 +136,8 @@ describe('createPodman', () => {
     expect(fake.calls().map(call => call.args)).toEqual([['info', '--format', 'json'], ['machine', 'list', '--format', 'json']])
   })
 
-  it('info failing with no machine is needs_setup, and with a running machine or on Linux is podman_down', async () => {
+  it('info failing with a running machine, or on Linux, is podman_down', async () => {
     fake.reply('info', { code: 125 })
-    fake.reply('machine list', { stdout: '[]' })
-    expect(await found('darwin').available()).toEqual({ state: 'needs_setup' })
     fake.reply('machine list', { stdout: JSON.stringify([{ Name: 'podman-machine-default', Running: true }]) })
     expect((await failure(found('darwin').available())).state).toBe('podman_down')
     expect((await failure(found('linux').available())).state).toBe('podman_down')
@@ -167,6 +185,107 @@ describe('createPodman', () => {
     expect(fake.calls()).toHaveLength(2)
   })
 
+  // After the agent gave Podman's machine more memory, the daemon answered podman_memory for up to 60 s more: the
+  // cached answer from before the fix (Mac Studio, 2026-12-10, #5080).
+  it('a fresh measure drops a settled answer, and two at once share one', async () => {
+    fake.reply('info', { stdout: info('5.8.9', 2 * GiB) })
+    const podman = found('linux')
+    expect(await podman.available()).toEqual({ state: 'podman_memory' })
+    fake.reply('info', { stdout: info('5.8.9', 8 * GiB), hangMs: 200 })
+    expect(await podman.available()).toEqual({ state: 'podman_memory' })
+    const [a, b] = await Promise.all([podman.available('always'), podman.available('always')])
+    expect([a, b]).toEqual([{ state: 'ready' }, { state: 'ready' }])
+    expect(infoCalls()).toBe(2)
+    // A cached ready too.
+    expect(await podman.available('always')).toEqual({ state: 'ready' })
+    expect(infoCalls()).toBe(3)
+  })
+
+  it('unlessReady keeps a cached ready and measures a cached failure again', async () => {
+    fake.reply('info', { stdout: info('5.8.9', 8 * GiB) })
+    const ready = found('linux')
+    expect(await ready.available()).toEqual({ state: 'ready' })
+    expect(await ready.available('unlessReady')).toEqual({ state: 'ready' })
+    expect(infoCalls()).toBe(1)
+
+    fake.reply('info', { stdout: info('4.5.1', 8 * GiB) })
+    const old = found('linux')
+    expect(await old.available()).toEqual({ state: 'podman_old' })
+    fake.reply('info', { stdout: info('5.8.9', 8 * GiB) })
+    expect(await old.available('unlessReady')).toEqual({ state: 'ready' })
+    expect(infoCalls()).toBe(3)
+
+    // A measure that threw is a failure too.
+    fake.reply('info', { code: 125 })
+    const down = found('linux')
+    expect((await failure(down.available())).state).toBe('podman_down')
+    fake.reply('info', { stdout: info('5.8.9', 8 * GiB) })
+    expect(await down.available('unlessReady')).toEqual({ state: 'ready' })
+    expect(infoCalls()).toBe(5)
+  })
+
+  // The fix for too little memory names the machine to change, so the agent never changes another one (#5080).
+  it('the machine on macOS is the connection, or the default listing\'s name; podman_memory lists once; Linux has none', async () => {
+    fake.reply('info', { stdout: info('5.8.9', 2 * GiB) })
+    fake.reply('machine list', { stdout: JSON.stringify([{ Name: 'other', Default: false }, { Name: 'podman-machine-default', Default: true }]) })
+    const mac = found('darwin')
+    expect(mac.machineName()).toBeNull()
+    expect(await mac.available()).toEqual({ state: 'podman_memory' })
+    expect(mac.machineName()).toBe('podman-machine-default')
+    expect(listCalls()).toBe(1)
+    // Harness runs its own machine: that is the one, with no listing.
+    mac.useConnection('harness')
+    fake.reply('--connection harness info', { stdout: info('5.8.9', 2 * GiB) })
+    expect(await mac.available()).toEqual({ state: 'podman_memory' })
+    expect(mac.machineName()).toBe('harness')
+    expect(listCalls()).toBe(1)
+    // Linux runs Podman with no machine.
+    const linux = found('linux')
+    expect(await linux.available()).toEqual({ state: 'podman_memory' })
+    expect(linux.machineName()).toBeNull()
+    expect(listCalls()).toBe(1)
+  })
+
+  it('the only listing names the machine, a stopped one\'s too, and a listing that fails or picks none names none', async () => {
+    fake.reply('info', { code: 125 })
+    fake.reply('machine list', { stdout: JSON.stringify([{ Name: 'work', Running: false }]) })
+    const podman = found('darwin')
+    expect(await podman.available()).toEqual({ state: 'stopped' })
+    expect(podman.machineName()).toBe('work')
+    // Two machines and none the default: which one Podman runs on is not known.
+    fake.reply('machine list', { stdout: JSON.stringify([{ Name: 'a', Running: false }, { Name: 'b', Running: false }]) })
+    expect(await podman.available('always')).toEqual({ state: 'stopped' })
+    expect(podman.machineName()).toBeNull()
+    fake.reply('machine list', { stdout: JSON.stringify([{ Name: 'work', Running: false }]) })
+    await podman.available('always')
+    expect(podman.machineName()).toBe('work')
+    // The machine started with too little memory, and the listing fails: the answer stands, and no machine is named.
+    fake.reply('info', { stdout: info('5.8.9', 2 * GiB) })
+    fake.reply('machine list', { code: 125, stderr: 'Error: cannot list machines' })
+    expect(await podman.available('always')).toEqual({ state: 'podman_memory' })
+    expect(podman.machineName()).toBeNull()
+  })
+
+  // An agent may paste the commands into a shell: a name that is anything but a plain one never reaches them (#5080).
+  it('a machine name that is not a plain name is never given', async () => {
+    // Harness's connection and a listing's name go through one check; the connection's needs no Podman call, which
+    // keeps this case fast on a loaded machine.
+    const own = found('darwin')
+    for (const name of ['a;rm -rf ~', '-x', 'é', 'a'.repeat(65), 'machine\n', '']) {
+      own.useConnection(name)
+      expect(own.machineName(), JSON.stringify(name)).toBeNull()
+    }
+    own.useConnection(`A1_.-${'a'.repeat(59)}`)
+    expect(own.machineName()).toBe(`A1_.-${'a'.repeat(59)}`)
+    fake.reply('info', { stdout: info('5.8.9', 2 * GiB) })
+    for (const name of ['a;rm -rf ~', 42]) {
+      fake.reply('machine list', { stdout: JSON.stringify([{ Name: name, Default: true }]) })
+      const listed = found('darwin')
+      expect(await listed.available()).toEqual({ state: 'podman_memory' })
+      expect(listed.machineName(), JSON.stringify(name)).toBeNull()
+    }
+  })
+
   it.each([
     ['info', 5_000, (podman: Podman) => podman.memoryBytes(), 'info', 'podman_failed'],
     ['a call with no limit of its own', 30_000, (podman: Podman) => podman.run(['ps']), 'ps', 'podman_failed'],
@@ -208,16 +327,16 @@ describe('createPodman', () => {
   })
 
   // The spike's Mac: the person's machine had lost its files to another app, and every start failed after 31 s.
-  it('a default machine whose start fails is needs_setup with ownMachine true', async () => {
+  it('a default machine whose start fails is needs_setup, cause wont_start, with ownMachine true', async () => {
     fake.reply('info', { code: 125, stderr: 'Error: unable to connect to Podman socket' })
     fake.reply('machine list', { stdout: JSON.stringify([{ Name: 'podman-machine-default', Running: false }]) })
     fake.reply('machine start', { code: 125, stderr: 'Error: unable to connect to "gvproxy" socket' })
     const podman = found()
     expect(await podman.available()).toEqual({ state: 'stopped' })
     const error = await failure(podman.startMachine())
-    expect(error.state).toBe('needs_setup')
+    expect([error.state, error.setupCause]).toEqual(['needs_setup', 'wont_start'])
     expect(error.message).toContain('gvproxy')
-    expect(await podman.available()).toEqual({ state: 'needs_setup', ownMachine: true })
+    expect(await podman.available()).toEqual({ state: 'needs_setup', cause: 'wont_start', ownMachine: true })
     expect(fake.calls().map(call => call.args).filter(args => args[0] === 'machine' && args[1] !== 'list')).toEqual([['machine', 'start']])
   })
 
@@ -252,14 +371,6 @@ describe('createPodman', () => {
     expect(await podman.available()).toEqual({ state: 'stopped' })
     await podman.startMachine()
     expect(fake.calls().at(-1)!.args).toEqual(['machine', 'start', 'harness'])
-  })
-
-  it('Harness\'s own machine gone from the list is needs_setup', async () => {
-    fake.reply('--connection harness info', { code: 125 })
-    fake.reply('machine list', { stdout: JSON.stringify([{ Name: 'podman-machine-default', Running: false }]) })
-    const podman = found()
-    podman.useConnection('harness')
-    expect(await podman.available()).toEqual({ state: 'needs_setup' })
   })
 
   it('memoryBytes reads machine inspect while the machine is stopped', async () => {
@@ -431,9 +542,10 @@ describe('createPodman', () => {
     expect([error.state, error.message]).toEqual(['podman_failed', 'podman ps failed: '])
   })
 
-  it('without podman, run and spawn are needs_setup', async () => {
+  it('a missing podman throws needs_setup with setupCause no_podman', async () => {
     const podman = createPodman({ resolve: async () => null, exists: () => false, platform: 'linux' })
-    expect((await failure(podman.run(['ps']))).state).toBe('needs_setup')
-    expect(() => podman.spawn(['events'])).toThrow(PodmanError)
+    const ran = await failure(podman.run(['ps']))
+    expect([ran.state, ran.setupCause]).toEqual(['needs_setup', 'no_podman'])
+    expect(() => podman.spawn(['events'])).toThrow(expect.objectContaining({ name: 'PodmanError', state: 'needs_setup', setupCause: 'no_podman' }))
   })
 })
