@@ -1238,16 +1238,7 @@ bool pod_ui_notify_text(pod_ui_t *u, const char *agent_id, pod_tier_t tier, cons
     const bool looking = awake && !u->nav.card.up && t && (t->view == POD_V_AGENT || t->view == POD_V_RECAP) && !strcmp(t->agent, a->id);
     char joined[POD_UNREAD_TEXT];
     if (!text) {
-        size_t pos = 0;
-        joined[0] = 0;
-        for (int i = 0; i < a->recap_lines && pos + 1 < sizeof joined; i++) {   // the recap's sentences, joined
-            const char *l = a->recap + a->line_at[i];
-            if (!*l) continue;
-            int n = snprintf(joined + pos, sizeof joined - pos, "%s%s", pos ? " " : "", l);
-            if (n < 0) break;
-            pos += (size_t)n < sizeof joined - pos ? (size_t)n : sizeof joined - pos - 1;
-        }
-        pod_utf8_trim(joined);
+        pod_model_recap_joined(a, joined, sizeof joined);
         text = joined;
     }
     if (question) pod_model_unread_ask(&u->model, a->id, a->name, text, now_ms);
