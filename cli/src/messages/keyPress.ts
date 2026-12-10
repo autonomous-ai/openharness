@@ -44,10 +44,14 @@ export interface KeyPressDeps {
   ownMachine(machineId: string): boolean
   /** The harness under that id here: registered, active, its terminal here. */
   live(agentId: string): { engine: string } | null
-  /** Whether its computer started a harness for a guest: this one by its session's `guest`, another of the account's as
-   *  its last answer to `who` said (service.ts `guestOf`). The guest's, never the account's: no leader of the account
-   *  presses keys in it, and it leads no tab of the account whatever a tab setting names. */
+  /** Whether a harness may be a guest's: this computer's by its session's `guest`, another of the account's as its last
+   *  answer to `who` said, or while no answer of it named the harness (service.ts `heard`). The guest's, never the
+   *  account's: no leader of the account presses keys in it, and it leads no tab of the account whatever a tab setting
+   *  names. */
   guest(member: Member): boolean
+  /** Asks the sender's computer for its harnesses' names and guest marks, as `harness send` asks, at most once a minute
+   *  a computer (service.ts `learnNames`); nothing for one here. */
+  learn(member: Member): Promise<unknown>
   /** `agent_keys`' answer. */
   door: KeyDoor
   /** Whether the command's id is one this computer keeps for anything else: a message, or another sender's command. */
@@ -150,14 +154,16 @@ export function createKeyPress(deps: KeyPressDeps): (request: KeyPressRequest, a
 
     if (to.machineId !== deps.self()) return refuse('NOT_YOURS')
     if (!deps.on()) return refuse('TEAMMATE_OFF')
-    const directory = await deps.refresh()
+    // Its computer is asked whether it started the sender for a guest beside the read of the tabs: nothing else here may
+    // have asked it, and a sender it has not answered for leads nothing (security review, 2026-12-11).
+    const [directory] = await Promise.all([deps.refresh(), deps.learn(from)])
     if (!directory || deps.now() - deps.lastRead() > DIRECTORY_STALE_MS) return refuse('DIRECTORY_UNAVAILABLE')
     // Only the account's own tabs, as just read, decide who leads and whose a harness is: another account's tab, or a
     // pane its roster lists in one of the account's, never makes a leader (the PM's condition, 2026-12-10), and a
     // harness of the account that is only in another account's tab is not the account's to press keys in, nor is one
-    // its computer started for a guest, this one or another that said so. A sender on a computer the directory does not
-    // list leads none of them, so it is refused as no leader: its computer is the relay's record. The machines are this
-    // read's: one paired a moment ago is in it, not in the one before.
+    // its computer started for a guest, this one or another that said so or has not said. A sender on a computer the
+    // directory does not list leads none of them, so it is refused as no leader: its computer is the relay's record. The
+    // machines are this read's: one paired a moment ago is in it, not in the one before.
     const own = (pane: Member): boolean => deps.ownMachine(pane.machineId) && !deps.guest(pane)
     const scope = accountScope(directory, own)
     const tabsOf = (member: Member): string[] => accountTabsOf(scope, member).map((tab) => tab.id)

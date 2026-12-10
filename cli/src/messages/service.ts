@@ -453,6 +453,11 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   /** Whether its computer started a harness for a guest: this one by its session's `guest`, another of the account's as
    *  its last answer to `who` said. */
   const guestOf = (member: Member): boolean => (member.machineId === self() ? guestHere(member.agentId) : guestsThere.has(key(member)))
+  /** Whether its computer said whether it started a harness for a guest: this one knows its own; another of the account's
+   *  says it in an answer to `who` that names the harness, by its name or its guest mark (`learnNames`). Until it has,
+   *  the harness could be a guest's, and is not the account's beyond the tabs it is in: it leads none, and its message
+   *  crosses no tab (security review, 2026-12-11). */
+  const heard = (member: Member): boolean => member.machineId === self() || who.has(key(member)) || guestsThere.has(key(member))
   const machineName = (machineId: string): string => directory.machineName(machineId) ?? (machineId === self() ? hostname().replace(/\.local$/, '') : idStart(machineId))
 
   const mailbox: Mailbox = new Mailbox({
@@ -514,7 +519,8 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   function carried(from: Member, to: Member, account?: string): boolean {
     if (directory.shared(from, to, account)) return true
     const scope = directory.account()
-    return account === undefined && inAccount(scope, from) && inAccount(scope, to)
+    // A sender on another computer only once that computer said it is no guest's (`heard`); a recipient here is known.
+    return account === undefined && inAccount(scope, from) && inAccount(scope, to) && heard(from)
   }
 
   /**
@@ -1985,7 +1991,8 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       const session = localAgent(agentId)
       return session?.active && core.agents.terminalAvailable(agentId) ? { engine: session.engine } : null
     },
-    guest: guestOf,
+    guest: (member) => guestOf(member) || !heard(member),
+    learn: (member) => learnNames([member], true),
     // The machine id read at each press: it is the sign-in's, which can change while this service runs.
     door: options.pressKeys ?? ((agentId, keys, by) => localDoor(at(self()))(agentId, keys, by)),
     // As `deliverFromTab` refuses a message under an id another sender's holds.
@@ -2102,10 +2109,11 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     const tabId = handedTab(handed)
     // A sender that reaches no tab here reaches no one here: its message fails, and is kept under no tab, as the only tab
     // it could be kept under is the one its computer chose (security review, 2026-12-11). One already kept is answered
-    // from what became of it. Before the account is known here, none but a tab it shares with a recipient: it is handed
-    // over again later, as it may be the account's.
+    // from what became of it. Before the account is known here, or its computer said the sender is no guest's (`heard`),
+    // none but a tab it shares with a recipient: it is handed over again later, as it may be the account's.
     if (tabId === null && !store.entry(handed.id)) {
-      if (directory.on() && !accountKnown()) throw new MessageError('DIRECTORY_UNAVAILABLE', 'Harness could not read who is in which tab. It is handed over again later.')
+      const unsure = !accountKnown() || (!heard(sender) && inAccount(directory.account(), sender))
+      if (directory.on() && unsure) throw new MessageError('DIRECTORY_UNAVAILABLE', 'Harness could not read who is in which tab. It is handed over again later.')
       return unreached(handed)
     }
     const message = { ...handed, tabId: tabId ?? handed.tabId, from: { ...handed.from, name: namesOf([sender]).get(key(sender))!, machine: machineName(sender.machineId) } }
@@ -2122,7 +2130,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
    */
   function handedTab(message: Message): string | null {
     const here = message.to.filter((r) => r.machineId === self())
-    const reaching = [...accountTabsOf(directory.account(), message.from),
+    const reaching = [...(heard(message.from) ? accountTabsOf(directory.account(), message.from) : []),
       ...directory.tabsOf(message.from).filter((t) => here.some((r) => t.panes.some((p) => p.machineId === r.machineId && p.agentId === r.agentId)))]
     if (!reaching.length) return null
     if (outsideAnyTab(message.tabId)) return message.tabId
