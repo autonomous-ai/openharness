@@ -56,14 +56,14 @@ export async function installHookSettings(engine: HookEngine, settings: HookSett
     // is a failed install with its reason, not a rejection (B4.1 review). So is a notify.mjs that is not there.
     requireHookScript(engine)
     const entry = notifyHookEntry(settings, hookArgv(port, engine, settings.commandNamesHome ? home : undefined, undefined, options.environment), platform)!
+    // Windows: Agent Messages' block is a POSIX shell line, so it is not installed there (Phase B4 notes). The
+    // allowance is: without it an agent there stops on a permission question nobody at the dial sees
+    // (docs/plans/2026-11-22-needs-you-notify-design.md).
+    const own = platform === 'win32' ? { ...settings, inbox: undefined } : settings
     return await runHookPreparation(files, async attempt => {
-      await installNotifyHooks(settings, port, home, entry, attempt, platform)
+      await installNotifyHooks(own, port, home, entry, attempt, platform)
       const required = files.map(file => inspectHookFile(file))
       const verifyRequired = () => { attempt.verify(); for (const file of required) file.verify() }
-      // Windows: Agent Messages' block is a POSIX shell line, so it is not installed there (Phase B4 notes). The
-      // allowance is: without it an agent there stops on a permission question nobody at the dial sees
-      // (docs/plans/2026-11-22-needs-you-notify-design.md).
-      const own = platform === 'win32' ? { ...settings, inbox: undefined } : settings
       if (own.inbox || own.allow) await installMessagesBlock(engine, own, home, attempt, verifyRequired, platform)
       return true
     }, { ...options, identity: JSON.stringify([engine, identitySettings(settings, platform), port, home, entry.args ? [entry.command, entry.args] : entry.command, env.HARNESS_AGENT_MESSAGES_DIR]) })
@@ -78,9 +78,11 @@ export async function installHookSettings(engine: HookEngine, settings: HookSett
 
 /**
  * Agent Messages' block (kit/messagesHook.ts) in the engine's settings: exactly one, in its event, running the
- * current command, every other block as it was; its script beside the inboxes, written first; and for Codex, the
- * block recorded as reviewed like Harness's others. Without its script no block of ours stays in the event, and the
- * review record of one an earlier install wrote goes in the same write. Harness's allowance goes in the same write
+ * current command, every other block as it was; its script beside the inboxes, written before any write that names
+ * the block (installNotifyHooks writes it before its own); and for Codex, the block recorded as reviewed like
+ * Harness's others while its script is written (hookReview.ts prepareReviewed). Without its script no block of ours
+ * stays in the event, and the review record of one an earlier install wrote goes, in installNotifyHooks' review write
+ * already, so also where the block cannot be taken out. Harness's allowance goes in the same write
  * where it is a list in the same file, or in its own rules file. It shares their reservation and deadline. An optional
  * failure is harmless only while the required hooks remain exactly as confirmed; an uncertain partial write holds
  * launch. A message can still reach an idle agent, typed, and a command not allowed asks, as before.
@@ -94,7 +96,8 @@ async function installMessagesBlock(engine: HookEngine, settings: HookSettings, 
   // The file by its fixed name and its engine's, never its path, which names the person's home.
   const notInstalled = `[hooks] Agent Messages' hook not installed in ${engineName(engine)}'s ${settings.fileName} (messages reach its agents once they are idle):`
   // The script before any settings or review record that names its block: Codex runs a hook it recorded as reviewed
-  // without asking, so a trusted hook names only a script already written.
+  // without asking, so a trusted hook names only a script already written. installNotifyHooks wrote it where it could;
+  // here it is found written, or why it cannot be is said.
   let scripted = true
   if (inbox) try { writeMessagesHook(root) } catch (err) { scripted = false; console.warn(notInstalled, errorKind(err)) }
   // A block left out for want of its script is not installed, which is said once, above.
@@ -375,6 +378,11 @@ async function installNotifyHooks(settings: HookSettings, port: number, home: st
   const next = changed ? JSON.stringify(current, null, 2) + '\n' : observed.content!
   const reviewed = settings.reviewed ? prepareReviewed(settings.reviewed, home, file, JSON.parse(next) as Settings, platform, pruned) : null
   reviewed?.verify()
+  // Agent Messages' script before this stage's first write, which keeps the block an earlier install wrote: only once
+  // every check above has passed, so an install they hold writes nothing. Its failure is said where the block is
+  // installed (installMessagesBlock), which tries again; until it is written no review record trusts the block.
+  observed.prepare(next)
+  if (settings.inbox) try { writeMessagesHook(env.HARNESS_AGENT_MESSAGES_DIR) } catch { /* said by installMessagesBlock */ }
   if (!changed) {
     const published = await observed.replace(next, attempt)
     console.log(say(messages.current))

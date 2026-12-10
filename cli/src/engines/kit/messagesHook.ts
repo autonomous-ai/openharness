@@ -109,16 +109,21 @@ export function messagesCommand(root: string, node: string = managedNodePath()):
     + `${shellQuote(node)} ${shellQuote(script)} --root ${shellQuote(root)}; exit 0 # ${MESSAGES_HOOK_MARK}`
 }
 
+/** The folder whose script [value] runs, where it is the complete literal command we publish; null for any other. */
+export function messagesRoot(value: unknown): string | null {
+  if (typeof value !== 'string' || value.length > 64 * 1024 || value.includes('\0')) return null
+  const words = value.match(/'(?:[^']|'\\'')*'/g)
+  if (words?.length !== 4) return null
+  const [inbox, node, script, root] = words.map(word => word.slice(1, -1).replace(/'\\''/g, "'"))
+  if (![inbox, node, script, root].every(isAbsolute) || !/^(?:node|nodejs)(?:\.exe)?$/.test(basename(node))
+    || inbox !== join(root, 'inbox') || script !== join(root, 'hook.mjs')) return null
+  return value === messagesCommand(root, node) ? root : null
+}
+
 /** Only the complete literal command we publish is ours to replace or approve.
  * A marker in somebody else's script, or a shell suffix, grants no ownership. */
 export function isMessagesCommand(value: unknown): boolean {
-  if (typeof value !== 'string' || value.length > 64 * 1024 || value.includes('\0')) return false
-  const words = value.match(/'(?:[^']|'\\'')*'/g)
-  if (words?.length !== 4) return false
-  const [inbox, node, script, root] = words.map(word => word.slice(1, -1).replace(/'\\''/g, "'"))
-  if (![inbox, node, script, root].every(isAbsolute) || !/^(?:node|nodejs)(?:\.exe)?$/.test(basename(node))
-    || inbox !== join(root, 'inbox') || script !== join(root, 'hook.mjs')) return false
-  return value === messagesCommand(root, node)
+  return messagesRoot(value) !== null
 }
 
 /** Whether a block is Agent Messages' own. */
@@ -126,10 +131,14 @@ export function isMessagesBlock(block: HookBlock): boolean {
   return Array.isArray(block?.hooks) && block.hooks.some(hook => hook?.type === 'command' && isMessagesCommand(hook.command))
 }
 
+/** Whether the script at [root] is this release's, as writeMessagesHook writes it. */
+export function messagesHookWritten(root: string): boolean {
+  try { return readFileSync(join(root, 'hook.mjs'), 'utf8') === MESSAGES_HOOK_SOURCE } catch { return false }
+}
+
 /** Write the script where the command runs it, when it is not already there as it should be. */
 export function writeMessagesHook(root: string): void {
-  const file = join(root, 'hook.mjs')
-  try { if (readFileSync(file, 'utf8') === MESSAGES_HOOK_SOURCE) return } catch { /* not written yet */ }
+  if (messagesHookWritten(root)) return
   mkdirSync(root, { recursive: true, mode: 0o700 })
-  atomicWriteFile(file, MESSAGES_HOOK_SOURCE, 'cache', { mode: 0o700 })
+  atomicWriteFile(join(root, 'hook.mjs'), MESSAGES_HOOK_SOURCE, 'cache', { mode: 0o700 })
 }
