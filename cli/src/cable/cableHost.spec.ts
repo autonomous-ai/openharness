@@ -115,6 +115,16 @@ describe('firmwareFor with no entry for the key', () => {
     expect(fetched).toHaveBeenCalledTimes(2)
   })
 
+  it('reads again at a keepalive when the clock went back past the read', async () => {
+    // A kept answer stamped ahead of the clock would hold until the clock caught up: a day back, a day kept.
+    const fetched = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => noMax())
+    const host = new DaemonCableHost(wiring())
+    await host.firmwareFor('0.1.0', 'harness-max', true)
+    vi.setSystemTime(Date.now() - 24 * 60 * 60_000)
+    await host.firmwareFor('0.1.0', 'harness-max', true)
+    expect(fetched).toHaveBeenCalledTimes(2)
+  })
+
   it('keeps no unreachable read, so the next keepalive reads again', async () => {
     const fetched = vi.spyOn(globalThis, 'fetch')
       .mockRejectedValueOnce(new Error('offline'))
