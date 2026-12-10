@@ -920,6 +920,28 @@ describe('harness show by an account name (`resolve`, the spec\'s section 5)', (
     t.service.stop()
   })
 
+  it('a bare name only another account\'s harness has is ambiguous while a computer of the account has not told its names', async () => {
+    // m2 does not answer who: builder or pm could be called `web` there.
+    let quiet = true
+    const t = setup({ bob: true, answer: (machineId, payload) => {
+      if (quiet && machineId === 'm2' && payload.action === 'who') throw new MessageError('DISCONNECTED', 'away')
+      return undefined
+    } })
+    t.service.start()
+    await t.settle()
+    t.tick(FRESH_MS)
+    const ambiguous = { error: 'AMBIGUOUS_RECIPIENT', detail: '"web" could be bob/web-b0b0, harness-buil or harness-pm.' }
+    expect(await t.ask({ action: 'send', pane: '%1', to: 'web', text: 'x' })).toEqual(ambiguous)
+    expect(await t.ask({ action: 'resolve', name: 'web' })).toEqual(ambiguous)
+    // Its whole name is Bob's harness alone.
+    expect(await t.ask({ action: 'send', pane: '%1', to: 'bob/web-b0b0', text: 'x' })).toMatchObject({ recipients: [{ name: 'bob/web-b0b0' }] })
+    // Once m2 has told its names, the bare name is Bob's harness's, as before.
+    quiet = false
+    t.tick(WHO_MS)
+    expect(await t.ask({ action: 'send', pane: '%1', to: 'web', text: 'x' })).toMatchObject({ recipients: [{ name: 'bob/web-b0b0' }] })
+    t.service.stop()
+  })
+
   it('refuses a name no harness has, and a name two could be', async () => {
     const t = setup({ tabs: [{ id: 'app', name: 'app', panes: [lead, api] }, { id: 'web', name: 'web', panes: [builder, pm, phone] }] })
     expect(await t.ask({ action: 'resolve', name: 'nobody' })).toEqual({ error: 'UNKNOWN_RECIPIENT', detail: 'No harness named "nobody" in your account. harness send lists them.' })

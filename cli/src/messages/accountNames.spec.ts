@@ -167,6 +167,17 @@ describe('matchNamed', () => {
     expect(found('bob/api-1a2b-x-b0b0', [mates[2]!, bobs('api-1a2b-x', 'b0b0aaaa')])).toEqual(['bob/api-1a2b-x-b0b0'])
   })
 
+  it('a bare name only another account\'s harness has is also each own harness whose computer has not told its name', () => {
+    // On a computer of the account that has not answered yet: it may be called `db` too.
+    const quiet = { member: member('c0de0000', 'm2'), name: 'harness-c0de', bare: 'harness', unheard: true }
+    expect(found('db', [...mates, quiet])).toEqual(['bob/db-b0b0', 'harness-c0de'])
+    expect(found('d', [...mates, quiet])).toEqual(['bob/db-b0b0', 'harness-c0de'])
+    // By its full name, or the start of it, it is Bob's alone; an own harness's bare name is that one, as before.
+    expect(found('bob/db-b0b0', [...mates, quiet])).toEqual(['bob/db-b0b0'])
+    expect(found('bob/d', [...mates, quiet])).toEqual(['bob/db-b0b0'])
+    expect(found('web', [...mates, quiet])).toEqual(['web-77aa'])
+  })
+
   it('never takes another account\'s harness by the start of its id', () => {
     expect(found('b0b0aa')).toEqual([])
   })
