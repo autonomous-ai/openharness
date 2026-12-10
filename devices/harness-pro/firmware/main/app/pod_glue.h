@@ -208,8 +208,8 @@ bool pod_ui_updating(const pod_ui_t *);
 
 // ---- notifications ----
 // A live summary ended a turn: file an unread entry for the agent (its recap, name, elapsed; one per agent, the newest) and, for an
-// alert, show the toast for POD_TOAST_MS over a room (a newer one replaces it; none while TALK is on top; a tap opens Notices, a
-// swipe up dismisses). Nothing is filed when the agent is not on the roster.
+// alert, show the toast for POD_TOAST_MS over a room (a newer one replaces it; none while TALK is on top, nor in the Inbox mode, D22a;
+// a tap opens Notices, a swipe up dismisses). Nothing is filed when the agent is not on the roster.
 #define POD_BANNER_SWIPE_PX 40
 // `awake`: the glass is lit. A dark one is not looking, even when it rests on that agent's screen.
 // When the current toast started (it shows for POD_TOAST_MS); the toast draw reads it for its timer line.

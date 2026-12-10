@@ -302,11 +302,12 @@ static const pod_frame_t *top(const pod_ui_t *u) { return u->nav.depth ? &u->nav
 static int iabs(int v) { return v < 0 ? -v : v; }
 
 // The notice toast shows only over a room (Agent or Recap) and never for the agent that room is: not over Home, Notices, Talk (recording or
-// sending), the update or the card screen. The entry stays unread whatever happens to the toast.
+// sending), the update or the card screen, nor in the Inbox mode, over Talk's rooms (D22a), a toast Pets raised before the switch either.
+// The entry stays unread whatever happens to the toast.
 static bool toast_fits(const pod_ui_t *u)
 {
     const pod_frame_t *f = top(u);
-    return u->ban_on && !u->ota && !u->nav.card.up && f && (f->view == POD_V_AGENT || f->view == POD_V_RECAP) &&
+    return u->ban_on && !u->ota && !u->nav.card.up && !needs_mode(u) && f && (f->view == POD_V_AGENT || f->view == POD_V_RECAP) &&
            strcmp(f->agent, u->ban_agent);
 }
 
@@ -1312,8 +1313,9 @@ bool pod_ui_notify_text(pod_ui_t *u, const char *agent_id, pod_tier_t tier, cons
         return false;
     }
     // The toast (alert only): none over the update, nor over the bubble that says the same. It shows only over a room, never for
-    // the agent it is, and not over Home, Notices or Talk; a toast raised for the next notice replaces this one.
-    if (tier == POD_TIER_ALERT && !pod_ui_talking(u) && !u->ota) {
+    // the agent it is, and not over Home, Notices or Talk; a toast raised for the next notice replaces this one. None in the Inbox mode,
+    // over Talk's room too: its tap would open Notices, which the mode has not (D22a); the chime alone.
+    if (tier == POD_TIER_ALERT && !needs_mode(u) && !pod_ui_talking(u) && !u->ota) {
         const bool room = t && (t->view == POD_V_AGENT || t->view == POD_V_RECAP);
         if (room && strcmp(t->agent, a->id)) {
             pod_copy_str(u->ban_agent, sizeof u->ban_agent, a->id);
