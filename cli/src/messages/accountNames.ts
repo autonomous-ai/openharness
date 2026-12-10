@@ -91,6 +91,17 @@ export const cutShort = (name: string, wanted: string): boolean => {
   return stem !== name && stem.length >= 3 && wanted.startsWith(stem)
 }
 
+/** Whether `wanted` starts `name`, `<base>-<the start of agentId>`, past its `<base>`: into the part that tells it apart
+ *  by its id. Both in lower case. */
+function intoId(name: string, agentId: string, wanted: string): boolean {
+  if (!name.startsWith(wanted)) return false
+  const id = (plainName(agentId) || '?').toLowerCase()
+  for (let shown = Math.min(id.length, name.length - 1); shown > 0; shown--) {
+    if (name.endsWith(`-${id.slice(0, shown)}`)) return wanted.length > name.length - shown - 1
+  }
+  return false
+}
+
 /**
  * The harnesses `wanted` could be. The full name first, in any case; then a bare name only one of the account's own
  * harnesses has, so `web` still reaches the account's one `web` whatever another account in a shared tab calls its own
@@ -99,15 +110,22 @@ export const cutShort = (name: string, wanted: string): boolean => {
  * or more: a name is the session's title until someone names it, and a title can hold a comma, which the recipient
  * list splits on. `name` is the harness's full name (`api-1a2b`); `bare`, its display name in lower case; `account`,
  * set for another account's harness only.
+ *
+ * A bare name is that one harness only where it is no start of another's: of another harness's full name into its id
+ * (`api-9f3c`, the name one `api` had before a second whose id also starts 9f3c named both `api-9f3c1` and `api-9f3c2`),
+ * or, at 6 characters or more, of one of the account's own ids. Otherwise it is each of them: a harness titled so,
+ * another account's above all, would take what was meant for the one that name or id is.
  */
 export function matchNamed<M extends { member: Member; name: string; bare?: string; account?: string }>(wanted: string, mates: readonly M[]): M[] {
   const lower = wanted.toLowerCase()
   const full = mates.filter((m) => m.name.toLowerCase() === lower)
   if (full.length) return full
+  const bare = (found: M[]): M[] => [...found, ...mates.filter((m) => !found.includes(m) && (intoId(m.name.toLowerCase(), m.member.agentId, lower)
+    || (lower.length >= 6 && m.account === undefined && m.member.agentId.toLowerCase().startsWith(lower))))]
   const own = mates.filter((m) => m.bare === lower && m.account === undefined)
-  if (own.length === 1) return own
+  if (own.length === 1) return bare(own)
   const theirs = own.length ? [] : mates.filter((m) => m.bare === lower)
-  if (theirs.length === 1) return theirs
+  if (theirs.length === 1) return bare(theirs)
   const starts = (n: string | undefined): boolean => n !== undefined && (n.startsWith(lower) || cutShort(n, lower))
   const prefix = mates.filter((m) => starts(m.name.toLowerCase()) || starts(m.bare))
   return prefix.length || lower.length < 6 ? prefix : mates.filter((m) => m.member.agentId.toLowerCase().startsWith(lower))
