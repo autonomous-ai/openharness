@@ -13,7 +13,7 @@ import type { RegisteredSession } from '../lib/registry.js'
 import { ambiguousText } from './accountNames.js'
 import type { Directory, Member } from './directory.js'
 import {
-  checkKeys, KEYS_TIMES, keysLogLine, keysRefusal, type KeyPressRequest, type KeyPressResult, type KeyRate, type KeysCode, type KeysEntry,
+  checkKeys, KEYS_TIMES, keysLogLine, keysRefusal, type KeyPressRequest, type KeyPressResult, KeyRate, type KeysCode, type KeysEntry,
   type RefusalSaid,
 } from './keys.js'
 import type { LogTab } from './logTabs.js'
@@ -102,6 +102,10 @@ function relayCode(error: unknown): KeysCode {
 const refusal = <C extends KeysCode>(code: C, said: RefusalSaid<C>): MessageError => new MessageError(code, keysRefusal(code, said))
 
 export function createKeySend(deps: KeySendDeps): (payload: Record<string, unknown>) => Promise<{ id: string; state: 'sent' }> {
+  /** Each sender's keys of the commands refused here and kept in this computer's log, in the last minute: as many as it
+   *  may press, apart from them, so a refusal takes nothing of a leader's keys and a sender that leads no tab, looping,
+   *  fills the log no faster than a leader presses keys (security review, 2026-12-11). */
+  const refusals = new KeyRate()
   /** The command, refused in the order the sender can act on: its own pane and setting, the keys, then the teammate.
    *  `seen.across`, whether the teammate shares no tab with the sender, for the measure. */
   async function keys(payload: Record<string, unknown>, checked: ReturnType<typeof checkKeys>, seen: { across: boolean }): Promise<string> {
@@ -158,9 +162,13 @@ export function createKeySend(deps: KeySendDeps): (payload: Record<string, unkno
     const entry: KeysEntry = { id: request.id, tabId: placed.tabId, from: request.from, to: request.to, keys: checked.keys, at, tabs: placed.tabs }
     // The leader rule, judged here too from this computer's own tabs, before the rate is taken: the target's computer is
     // never the only judge, as one rolled back since it last answered who judges by an older rule. Kept in this
-    // computer's log as the target computer's refusal would be.
+    // computer's log as the target computer's refusal would be, within the sender's refusals of the minute; past them,
+    // refused as over the rate and kept nowhere.
     const judged = !deps.leads(me) ? 'NOT_LEADER' : deps.leads(mate.member) ? 'LEADS_TAB' : null
     if (judged) {
+      const wait = refusals.wait(session.agentId, checked.keys.length, at)
+      if (wait > 0) throw refusal('RATE_LIMITED', { retryIn: wait })
+      refusals.take(session.agentId, checked.keys.length, at)
       const text = keysRefusal(judged, { name: mate.name })
       deps.record(entry, { error: judged }, text)
       throw new MessageError(judged, text)

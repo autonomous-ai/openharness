@@ -18,8 +18,8 @@ import { KEYS_TIMES, KeyRate, keysLogLine, keysRefusal, terminalKey, type KeyPre
  *  `engine`, pressed only if the door is reached by `deadlineMs` (epoch ms). */
 export type KeyDoor = (agentId: string, keys: string[], by: { engine: string; deadlineMs: number }) => Promise<Record<string, unknown>>
 
-/** How many refusals judged before a command's tab is known (so never in the history) are kept, for the same command
- *  arriving again: a relay's late copy comes within seconds, so the last ones are enough. */
+/** How many refusals kept out of the history (judged before a command's tab is known, or over its sender's rate) are
+ *  kept, for the same command arriving again: a relay's late copy comes within seconds, so the last ones are enough. */
 export const REFUSALS_KEPT = 200
 
 /** How old the last good read of the tabs may be for a key command to be judged on it. A failed read keeps the last
@@ -88,7 +88,8 @@ function doorResult(answer: Record<string, unknown>): KeyPressResult {
 export function createKeyPress(deps: KeyPressDeps): (request: KeyPressRequest, asker: string) => Promise<KeyPressResult> {
   /** Commands being judged or pressed, by id, with their sender: the same command arriving again meanwhile (a relay ask
    *  retried after a lost answer) waits for the first. Each leaves as it settles; what it became is then the history's
-   *  (`recorded`), or for one refused before its tab was known, `refused`'s, the last REFUSALS_KEPT of them. */
+   *  (`recorded`), or for one refused before its tab was known or over its sender's rate, `refused`'s, the last
+   *  REFUSALS_KEPT of them. */
   const pressing = new Map<string, { sender: string; result: Promise<KeyPressResult> }>()
   const refused = new Map<string, { sender: string; result: KeyPressResult }>()
   /** Each sender's keys pressed here in the last minute: the sending computer keeps it to 60, and so does this one, so a
@@ -96,6 +97,11 @@ export function createKeyPress(deps: KeyPressDeps): (request: KeyPressRequest, a
    *  review, 2026-12-11). Taken only for a leader of the account's tabs, which the backend caps at 24, and pruned to the
    *  last minute at each use: no sender that went quiet stays. */
   const rate = new KeyRate()
+  /** Each sender's keys of the commands refused here and kept in the history, in the last minute, as many as it may
+   *  press and apart from them: a sender that leads no tab, or a leader into another, fills the history no faster than
+   *  a leader presses keys (security review, 2026-12-11). Past them, or past its rate, a command is refused as over the
+   *  rate and kept only with the refusals judged before a tab was known. */
+  const refusals = new KeyRate()
   const senderOf = (request: KeyPressRequest): string => `${request.from.machineId}/${request.from.agentId}`
   /** Logged here for a command from another computer: this computer's own leader's is logged once, where it was sent
    *  (keySend.ts). */
@@ -116,22 +122,31 @@ export function createKeyPress(deps: KeyPressDeps): (request: KeyPressRequest, a
     const deadlineMs = at + KEYS_TIMES.press
     let tabId: string | null = null
     let tabs: LogTab[] = []
-    // Recorded in the history once its tab is known.
-    const done = (result: KeyPressResult): KeyPressResult => {
+    const sender = senderOf(request)
+    // Recorded in the history once its tab is known, but for a command over its sender's rate (`kept`).
+    const done = (result: KeyPressResult, kept = true): KeyPressResult => {
       logged(asker, keys, result)
-      if (tabId) {
-        const sender = { ...from, ...deps.named(from), engine: request.from.engine }
+      if (tabId && kept) {
+        const named = { ...from, ...deps.named(from), engine: request.from.engine }
         const target = { ...to, name: deps.named(to).name }
-        const entry: KeysEntry = { id, tabId, from: sender, to: target, keys, at, ...(tabs.length ? { tabs } : {}) }
+        const entry: KeysEntry = { id, tabId, from: named, to: target, keys, at, ...(tabs.length ? { tabs } : {}) }
         if ('state' in result) deps.record(entry, result)
         else deps.record(entry, result, keysRefusal(result.error, { name: target.name, computer: deps.computer() }))
       } else {
-        refused.set(id, { sender: senderOf(request), result })
+        refused.set(id, { sender, result })
         if (refused.size > REFUSALS_KEPT) refused.delete(refused.keys().next().value!)
       }
       return result
     }
     const refuse = (error: KeysCode): KeyPressResult => done({ error })
+    const overRate = (): KeyPressResult => done({ error: 'RATE_LIMITED' }, false)
+    /** A refusal for the history takes the sender's refusals of the minute first. */
+    const judged = (error: KeysCode): KeyPressResult => {
+      if (!tabId) return refuse(error)
+      if (refusals.wait(sender, keys.length, at) > 0) return overRate()
+      refusals.take(sender, keys.length, at)
+      return refuse(error)
+    }
 
     if (to.machineId !== deps.self()) return refuse('NOT_YOURS')
     if (!deps.on()) return refuse('TEAMMATE_OFF')
@@ -152,19 +167,19 @@ export function createKeyPress(deps: KeyPressDeps): (request: KeyPressRequest, a
       tabId = primary.id
       tabs = logTabsFor({ from, to: [to], here: (member) => member.machineId === deps.self(), primary: primary.id, tabsOf })
     }
-    if (!leads(scope, from)) return refuse('NOT_LEADER')
+    if (!leads(scope, from)) return judged('NOT_LEADER')
     // A stuck leader goes to the person: no leader presses keys in another, the PM, which leads its own tab, included.
-    if (leads(scope, to)) return refuse('LEADS_TAB')
-    if (!inAccount(scope, to)) return refuse('OTHER_ACCOUNT')
+    if (leads(scope, to)) return judged('LEADS_TAB')
+    if (!inAccount(scope, to)) return judged('OTHER_ACCOUNT')
     const harness = deps.live(to.agentId)
-    if (!harness) return refuse('NOT_RUNNING')
+    if (!harness) return judged('NOT_RUNNING')
     // The same harness is the same agent id running the same engine: a "Change agent" to another engine is another
     // harness, which the leader never saw; a restart of the same one is not.
-    if (request.engine !== undefined && request.engine !== harness.engine) return refuse('CHANGED')
+    if (request.engine !== undefined && request.engine !== harness.engine) return judged('CHANGED')
     // Nothing pressed, and said as what made it late: the read of the tabs.
-    if (deps.now() >= deadlineMs) return refuse('DIRECTORY_UNAVAILABLE')
-    if (rate.wait(senderOf(request), keys.length, at) > 0) return refuse('RATE_LIMITED')
-    rate.take(senderOf(request), keys.length, at)
+    if (deps.now() >= deadlineMs) return judged('DIRECTORY_UNAVAILABLE')
+    if (rate.wait(sender, keys.length, at) > 0) return overRate()
+    rate.take(sender, keys.length, at)
     let answer: Record<string, unknown>
     try {
       // The door checks the engine again, and the deadline, once the pane is its own.
