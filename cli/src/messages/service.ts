@@ -2060,7 +2060,12 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     if (directory.on() && !await directory.refresh()) throw new MessageError('DIRECTORY_UNAVAILABLE', 'Harness could not read who is in which tab. It is handed over again later.')
     const sender = { machineId: handed.from.machineId, agentId: handed.from.agentId }
     await learnNames([sender], true)
-    const message = { ...handed, tabId: handedTab(handed), from: { ...handed.from, name: namesOf([sender]).get(key(sender))!, machine: machineName(sender.machineId) } }
+    const tabId = handedTab(handed)
+    // A sender that reaches no tab here reaches no one here: its message fails, and is kept under no tab, as the only tab
+    // it could be kept under is the one its computer chose (security review, 2026-12-11). One already kept is answered
+    // from what became of it.
+    if (tabId === null && !store.entry(handed.id)) return unreached(handed)
+    const message = { ...handed, tabId: tabId ?? handed.tabId, from: { ...handed.from, name: namesOf([sender]).get(key(sender))!, machine: machineName(sender.machineId) } }
     fileHere(message)
     return acceptHandedOver(message)
   }
@@ -2069,15 +2074,31 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
    * The tab a hand-over from another of the account's computers is logged and headed under: the one it names only where
    * that is one of its sender's own tabs or a tab its sender shares with a recipient here; else the first of those, its
    * sender's own first. The tab is the sender's word: it never names a tab its sender is not in, nor one this computer
-   * keeps for its own words (`hachi`, `replied`, `told`). A sender in none of those tabs reaches no one here, and one an
-   * older release sent outside any tab never does: each fails under the tab it named.
+   * keeps for its own words (`hachi`, `replied`, `told`). Null for a sender in none of those tabs, which reaches no one
+   * here; and one an older release sent outside any tab never does, which fails under the tab it named.
    */
-  function handedTab(message: Message): string {
-    if (outsideAnyTab(message.tabId)) return message.tabId
+  function handedTab(message: Message): string | null {
     const here = message.to.filter((r) => r.machineId === self())
     const reaching = [...accountTabsOf(directory.account(), message.from),
       ...directory.tabsOf(message.from).filter((t) => here.some((r) => t.panes.some((p) => p.machineId === r.machineId && p.agentId === r.agentId)))]
-    return reaching.some((t) => t.id === message.tabId) ? message.tabId : reaching[0]?.id ?? message.tabId
+    if (!reaching.length) return null
+    if (outsideAnyTab(message.tabId)) return message.tabId
+    return reaching.some((t) => t.id === message.tabId) ? message.tabId : reaching[0].id
+  }
+
+  /** Why a hand-over's recipient here is not carried to it: Agent Messages off here, or no tab its sender reaches. */
+  const unreachedReason = (): string => (directory.on() ? 'it is in no tab the sender reaches' : 'Agent Messages are off on its computer')
+
+  /** A hand-over that reaches no one here, answered as failed for each of its recipients here and kept nowhere; its file,
+   *  begun or whole, is ended as a message taken ends it, and the sweep takes what stays. */
+  function unreached(message: Message): Record<string, unknown> {
+    if (message.file) {
+      received.forget(message.id)
+      arriving.delete(message.id)
+    }
+    const at = now()
+    return { statuses: message.to.filter((r) => r.machineId === self())
+      .map((r): DeliveryStatus => ({ messageId: message.id, machineId: self(), agentId: r.agentId, state: 'failed', reason: unreachedReason(), at })) }
   }
 
   /**
@@ -2237,7 +2258,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
         // Off here, a hand-over fails at once, as one to an agent outside the sender's tabs does: only what already
         // waits here is held through a switch turned off and on again.
         if (!carried(message.from, r, account)) {
-          store.status({ messageId: message.id, machineId: self(), agentId: r.agentId, state: 'failed', reason: directory.on() ? 'it is in no tab the sender reaches' : 'Agent Messages are off on its computer', at: now() })
+          store.status({ messageId: message.id, machineId: self(), agentId: r.agentId, state: 'failed', reason: unreachedReason(), at: now() })
         } else {
           store.status({ messageId: message.id, machineId: self(), agentId: r.agentId, state: 'queued', at: now() })
           mailbox.accept(message, r.agentId)
