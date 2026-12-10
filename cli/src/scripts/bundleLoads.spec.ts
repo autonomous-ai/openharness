@@ -115,6 +115,16 @@ describe('checkBuild', () => {
     ])
   })
 
+  it('names a file outside the working folder by its absolute path', async () => {
+    // As the release build with a BUNDLE_OUT_DIR elsewhere: esbuild names each file from the build's working folder,
+    // which here is a run of ../ to the temp folder.
+    const { result, dir } = await bundle({ 'entry.mjs': "import 'left-pad'\nawait import(process.argv[2])\n" },
+      { external: ['left-pad'], absWorkingDir: process.cwd() })
+    const [, load, unread] = failure(result).split('\n')
+    expect(load).toBe(`  ${join(dir, 'out', 'entry.mjs')}: left-pad`)
+    expect(unread.startsWith(`  ${join(dir, 'entry.mjs')}:2: `)).toBe(true)
+  })
+
   it('refuses a build without a metafile', () => {
     expect(() => checkBuild({ warnings: [] } as never)).toThrow('metafile: true')
   })
