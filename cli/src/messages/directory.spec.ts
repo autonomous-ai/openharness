@@ -64,12 +64,15 @@ describe('the account in the directory', () => {
     expect(new MessageDirectory({ read: async () => null, self: () => '' }).ownMachine('')).toBe(false)
   })
 
-  it('each harness once, by agent id', async () => {
-    const directory = directoryOver([{ id: 'app', name: 'app', panes: [LEAD, API] }, { id: 'ops', name: 'ops', panes: [OPS, LEAD] }])
+  it('each harness once, by its computer and agent id', async () => {
+    // A harness on m2 with the same agent id as lead on m1 is another harness, as inAccount reads it.
+    const twin = pane('m2', 'lead')
+    const directory = directoryOver([{ id: 'app', name: 'app', panes: [LEAD, API] }, { id: 'ops', name: 'ops', panes: [OPS, LEAD, twin] }])
     await directory.refresh()
     const scope = directory.account()
-    expect(scope.members).toEqual([LEAD, API, OPS])
+    expect(scope.members).toEqual([LEAD, API, OPS, twin])
     expect(accountTabsOf(scope, LEAD).map((t) => t.id)).toEqual(['app', 'ops'])
+    expect(inAccount(scope, twin)).toBe(true)
   })
 
   it('leads: the leader of an own tab, listed there as its own', async () => {
