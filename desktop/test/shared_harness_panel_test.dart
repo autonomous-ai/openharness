@@ -1116,6 +1116,8 @@ void main() {
       tester,
     ) async {
       await startDaemon(tester, (_) => false);
+      // A link as slow as the Windows runner's.
+      daemon.latency = const Duration(milliseconds: 30);
       grant = grantOf('write');
       await draw(tester);
       await liveOn(tester, 0);
@@ -1226,6 +1228,8 @@ void main() {
       tester,
     ) async {
       await startDaemon(tester, (_) => false);
+      // A link as slow as the Windows runner's.
+      daemon.latency = const Duration(milliseconds: 30);
       grant = grantOf('write');
       await drawInGrid(tester);
       await liveOn(tester, 0);
