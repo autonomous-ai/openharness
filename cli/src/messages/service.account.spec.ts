@@ -54,6 +54,9 @@ const pm: Member = { machineId: 'm2', agentId: 'pm' }
 const phone: Member = { machineId: 'm2', agentId: 'phone' }
 /** Stopped on m2: in a tab, but no answer of its computer names it. */
 const gone: Member = { machineId: 'm2', agentId: 'gone' }
+/** On m2, started there for a guest of that computer (its session's `guest`): never the account's harness. */
+const visit: Member = { machineId: 'm2', agentId: 'visit' }
+const VISIT = { ...session('visit', '%4'), guest: 'bob@y.io' } as RegisteredSession
 
 /** Each computer's harnesses that run, on panes %1, %2, %3. */
 const AGENTS: Record<string, RegisteredSession[]> = {
@@ -78,6 +81,8 @@ interface Setup {
   old?: string[]
   /** This account shares tab `app` from m2, and the roster lists Bob's `web` on his machine beside `lead` and `api`. */
   bob?: boolean
+  /** m2 also runs `visit`, started there for a guest. */
+  guest?: boolean
 }
 
 function setup(over: Setup = {}) {
@@ -87,6 +92,7 @@ function setup(over: Setup = {}) {
   const machines = [{ machineId: 'm1', name: 'studio' }, { machineId: 'm2', name: 'laptop' }, { machineId: 'm3', name: 'desk' }]
   const directory = { revision: 4, machines, tabs }
   const old = new Set(over.old ?? [])
+  const agents = [...AGENTS[machineId] ?? [], ...(over.guest && machineId === 'm2' ? [VISIT] : [])]
   const stateDir = join(root, `state-${machineId}`)
   const shares: unknown[] = []
   let shared = {}
@@ -138,7 +144,7 @@ function setup(over: Setup = {}) {
     dataDir: root,
     count,
     daemon: { machineId: () => machineId, port: 18473 },
-    agents: { live: () => AGENTS[machineId], displayName: (s) => (s as unknown as { title: string }).title, terminalAvailable: () => true },
+    agents: { live: () => agents, displayName: (s) => (s as unknown as { title: string }).title, terminalAvailable: () => true },
     turns: { deliver: (agentId, text, id) => { delivered.push([agentId, text, id]) }, onDelivery: () => () => {} },
     clients: { windows: (frame) => { windows.push(frame as { type: string; payload: Record<string, unknown> }) } },
     account: { backend, onNotice: (listener) => { notices.add(listener); return () => notices.delete(listener) }, ...shared },
@@ -297,6 +303,40 @@ describe('harness send across the account', () => {
     expect(await t.status(news.id, 'builder')).toMatchObject({ state: 'queued' })
     expect(t.inbox.waiting('%1', deliveryKey(news.id, 'builder'))).toBe(true)
     t.service.stop()
+  })
+})
+
+describe('a harness started for a guest is not the account\'s', () => {
+  // visit is in `app` beside lead and api, the account's tab; builder and pm in `web`; docs alone in `ops`.
+  const tabs = (): Tab[] => [{ id: 'app', name: 'app', panes: [lead, api, visit], leader: lead }, { id: 'web', name: 'web', panes: [builder, pm], leader: pm },
+    { id: 'ops', name: 'ops', panes: [docs] }]
+  const toVisit = { ...visit, name: 'visit-visi' }
+
+  it('its computer refuses a hand-over to it from a harness in another tab, and takes one from a tab both share', async () => {
+    const t = setup({ machineId: 'm2', tabs: tabs(), guest: true })
+    const across = handed({ id: 'm0000a02', tabId: 'ops', from: { ...docs, name: 'docs-docs', engine: 'claude', machine: 'studio' },
+      to: [toVisit, { ...builder, name: 'builder-buil' }] })
+    expect(await t.ask({ action: 'deliver', message: across }, STUDIO)).toEqual({ statuses: [
+      expect.objectContaining({ agentId: 'visit', state: 'failed', reason: 'it is in no tab the sender reaches' }),
+      expect.objectContaining({ agentId: 'builder', state: 'queued' })] })
+    // Sharing a tab works as before.
+    expect(await t.ask({ action: 'deliver', message: handed({ to: [toVisit] }) }, STUDIO))
+      .toEqual({ statuses: [expect.objectContaining({ agentId: 'visit', state: 'queued' })] })
+    expect(t.delivered.map(([agentId]) => agentId)).toEqual(['builder', 'visit'])
+  })
+
+  it('a harness of the account on its computer reaches it only in a tab both share', async () => {
+    const t = setup({ machineId: 'm2', tabs: tabs(), guest: true })
+    expect(await t.ask({ action: 'send', pane: '%1', to: 'visit', text: 'x' }))
+      .toEqual({ error: 'UNKNOWN_RECIPIENT', detail: 'No harness named "visit" in your account. harness send lists them.' })
+    // Nor is it listed among the account's harnesses.
+    expect((await t.ask({ action: 'send', pane: '%1' })).roster).not.toContain('visit')
+  })
+
+  it('its computer leaves it out of its answer to who', async () => {
+    const t = setup({ machineId: 'm2', tabs: tabs(), guest: true })
+    expect(await t.ask({ action: 'who', agentIds: ['builder', 'visit'] }, STUDIO))
+      .toEqual({ agents: [expect.objectContaining({ agentId: 'builder' })], accountScope: true })
   })
 })
 

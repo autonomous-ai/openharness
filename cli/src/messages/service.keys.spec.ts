@@ -448,6 +448,21 @@ describe('harness keys, on the teammate\'s computer', () => {
   })
 })
 
+describe('a harness started for a guest', () => {
+  it('takes no keys, from a leader on another computer or on its own: it is not the account\'s', async () => {
+    // visit runs on m2 for a guest of that computer (its session's `guest`), in `app` beside lead, which leads it, and in
+    // `web` beside pm, which leads that one here.
+    const visit: Member = { machineId: 'm2', agentId: 'visit' }
+    const agents = [...M2_AGENTS, { ...session('visit', '%4'), guest: 'bob@y.io' } as RegisteredSession]
+    const t = setup({ machineId: 'm2', agents, tabs: [{ id: 'app', name: 'app', panes: [lead, api, visit], leader: lead },
+      { id: 'web', name: 'web', panes: [builder, pm, visit], leader: pm }] })
+    const line = 'visit-visi is another account\'s.'
+    expect(await t.ask(pressOf({ from: fromLead, to: { ...visit, name: 'visit-visi' } }), STUDIO)).toEqual({ error: 'OTHER_ACCOUNT', detail: line })
+    expect(await t.ask({ action: 'keys', pane: '%2', to: 'visit', keys: ['Enter'] })).toEqual({ error: 'OTHER_ACCOUNT', detail: line })
+    expect(t.pressKeys).not.toHaveBeenCalled()
+  })
+})
+
 describe('harness keys across the account', () => {
   it('a leader in one tab presses keys in a harness that leads no tab in another, on another computer', async () => {
     const { m1, m2 } = pair({ tabs: ACROSS })
