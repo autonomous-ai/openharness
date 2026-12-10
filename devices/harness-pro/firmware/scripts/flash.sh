@@ -34,9 +34,9 @@ for f in "$BUILD_DIR/bootloader/bootloader.bin" "$BUILD_DIR/partition_table/part
 done
 
 # Checked before anything stops or writes. The script names each board on stdout (exit 1) or says why it cannot read
-# the USB device list on stderr (exit 2).
+# the USB device list on stderr (exit 2). An uncaught error exits 1 too, naming no board: a failed check, not a refusal.
 neighbours=$(python3 -I scripts/usb_neighbours.py --port "$PORT"); rc=$?
-if [ "$rc" -eq 1 ]; then
+if [ "$rc" -eq 1 ] && [ -n "$neighbours" ]; then
     echo "refusing to flash: another Harness board shares this USB hub: ${neighbours//$'\n'/; }. Unplug it first: one board per hub while flashing." >&2
     exit 3
 elif [ "$rc" -ne 0 ]; then
