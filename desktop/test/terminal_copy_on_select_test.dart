@@ -191,6 +191,28 @@ void main() {
     expect(find.text('Copied'), findsNothing);
   }, variant: desktops);
 
+  testWidgets('a slipped click leaves the clicks around it as xterm does', (
+    tester,
+  ) async {
+    await open(tester, 'hello world');
+    final at = cell(tester, 7, 0);
+    final slip = at + const Offset(3, 0);
+    // xterm's double-click timer runs on through a drag: the clicks either
+    // side of it make xterm's double, its word.
+    await clicks(tester, at, 1);
+    await drag(tester, at, slip);
+    await clicks(tester, at, 1);
+    expect(clipboard, 'world');
+    expect(find.text('Copied'), findsOneWidget);
+    // A double ends xterm's run, so the click after a slip is a click of its
+    // own, which clears the word: no line.
+    await drag(tester, at, slip);
+    await clicks(tester, at, 1);
+    expect(controller(tester).selection, isNull);
+    expect(clipboard, 'world');
+    await tester.pump(const Duration(seconds: 1));
+  }, variant: desktops);
+
   testWidgets(
     'a lone click copies nothing, whatever selects while it is down',
     (tester) async {
