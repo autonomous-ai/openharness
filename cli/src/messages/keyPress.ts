@@ -44,6 +44,9 @@ export interface KeyPressDeps {
   ownMachine(machineId: string): boolean
   /** The harness under that id here: registered, active, its terminal here. */
   live(agentId: string): { engine: string } | null
+  /** Whether this computer started the harness under that id for a guest (its session's `guest`): the guest's, never the
+   *  account's, so no leader of the account presses keys in it. */
+  guest(agentId: string): boolean
   /** `agent_keys`' answer. */
   door: KeyDoor
   /** Whether the command's id is one this computer keeps for anything else: a message, or another sender's command. */
@@ -128,10 +131,11 @@ export function createKeyPress(deps: KeyPressDeps): (request: KeyPressRequest, a
     if (!directory || deps.now() - deps.lastRead() > DIRECTORY_STALE_MS) return refuse('DIRECTORY_UNAVAILABLE')
     // Only the account's own tabs, as just read, decide who leads and whose a harness is: another account's tab, or a
     // pane its roster lists in one of the account's, never makes a leader (the PM's condition, 2026-12-10), and a
-    // harness of the account that is only in another account's tab is not the account's to press keys in. A sender on
-    // a computer the directory does not list leads none of them, so it is refused as no leader: its computer is the
-    // relay's record. The machines are this read's: one paired a moment ago is in it, not in the one before.
-    const scope = accountScope(directory, (machineId) => deps.ownMachine(machineId))
+    // harness of the account that is only in another account's tab is not the account's to press keys in, nor is one
+    // this computer started for a guest. A sender on a computer the directory does not list leads none of them, so it is
+    // refused as no leader: its computer is the relay's record. The machines are this read's: one paired a moment ago is
+    // in it, not in the one before.
+    const scope = accountScope(directory, (pane) => deps.ownMachine(pane.machineId) && !(pane.machineId === deps.self() && deps.guest(pane.agentId)))
     const tabsOf = (member: Member): string[] => accountTabsOf(scope, member).map((tab) => tab.id)
     // A sender in no tab of the account leaves the command's tab unknown: refused, and kept out of every tab's history.
     const primary = keysTab(scope, from, to)

@@ -79,15 +79,16 @@ export interface AccountScope {
 const NO_ACCOUNT: AccountScope = { tabs: [], members: [] }
 
 /** A pane with an `accountId` is a roster's entry (sharedDirectory.ts), never the desk's word for one of the account's
- *  own: this account's own harness in another account's tab is reached only inside that tab. A desk pane on a machine
- *  the account does not list is another account's, which the desk carries only to show it. */
-export function accountScope(directory: Directory, own: (machineId: string) => boolean): AccountScope {
+ *  own: this account's own harness in another account's tab is reached only inside that tab. `own` says whether a desk
+ *  pane is the account's harness: one on a machine the account does not list is another account's, which the desk
+ *  carries only to show it, and so is one its computer started for a guest. */
+export function accountScope(directory: Directory, own: (pane: Member) => boolean): AccountScope {
   const tabs: DirectoryTab[] = []
   const members: Member[] = []
   const seen = new Set<string>()
   for (const tab of directory.tabs) {
     if (tab.id === tab.sharedTabId) continue
-    const panes = tab.panes.filter((p) => p.accountId === undefined && own(p.machineId))
+    const panes = tab.panes.filter((p) => p.accountId === undefined && own(p))
     tabs.push({ ...tab, panes })
     for (const p of panes) {
       const key = `${p.machineId}/${p.agentId}`
@@ -134,6 +135,9 @@ export interface DirectoryDeps {
   extra?(desk: DirectoryTab[], machines: ReadonlyMap<string, string | null>): DirectoryTab[]
   /** This computer's machine id, read at each use: it is the sign-in's, which can change while the service runs. */
   self?(): string
+  /** The harnesses here its computer started for a guest (their sessions' `guest`), by agent id: asked at each use, as
+   *  one may start after the tabs were read. */
+  guests?(): ReadonlySet<string>
   now?(): number
 }
 
@@ -192,7 +196,7 @@ export class MessageDirectory {
     // shared tabs merged in: a member's harness added to a tab is a change like a pane added on the desk.
     const before = JSON.stringify(this.value ? [this.value.revision, this.value.tabs, this.wasOn] : null)
     this.value = next
-    this.scope = accountScope(next, (machineId) => this.ownMachine(machineId))
+    this.scope = accountScope(next, (pane) => this.ownMachine(pane.machineId))
     this.wasOn = this.on()
     if (JSON.stringify([next.revision, next.tabs, this.wasOn]) !== before) this.deps.changed?.()
   }
@@ -247,8 +251,14 @@ export class MessageDirectory {
     return machineId !== '' && (machineId === this.deps.self?.() || !!this.value?.machines.has(machineId))
   }
 
-  /** The account's own tabs and harnesses, while Agent Messages are on; none while they are off or nothing was read. */
+  /** The account's own tabs and harnesses, while Agent Messages are on; none while they are off or nothing was read. A
+   *  harness here started for a guest is the guest's, never the account's, whatever tab of the account it is in: a tab
+   *  both share still carries its messages (`shared`), as sharing works as before. */
   account(): AccountScope {
-    return this.on() ? this.scope : NO_ACCOUNT
+    if (!this.on()) return NO_ACCOUNT
+    const guests = this.deps.guests?.()
+    if (!guests?.size || !this.value) return this.scope
+    const self = this.deps.self?.()
+    return accountScope(this.value, (pane) => this.ownMachine(pane.machineId) && !(pane.machineId === self && guests.has(pane.agentId)))
   }
 }

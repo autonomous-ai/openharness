@@ -404,6 +404,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
         (id) => shared?.deskTab(id) ?? null, desk)
       : desk),
     self,
+    guests: () => new Set(live().flatMap((s) => (s.guest ? [s.agentId] : []))),
     now,
   })
 
@@ -412,6 +413,9 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
    *  one. None while it has no pane. */
   const inboxPane = (session: RegisteredSession): string => session.runtimes.length ? terminalRouteKey(primaryRuntime(session)) : ''
   const localAgent = (agentId: string): RegisteredSession | undefined => live().find((s) => s.agentId === agentId)
+  /** Whether this computer started the harness under that id for a guest (its session's `guest`): the guest's harness,
+   *  never the account's, whatever tab of the account it is in; a tab both share carries its messages as before. */
+  const guestHere = (agentId: string): boolean => !!localAgent(agentId)?.guest
   const machineName = (machineId: string): string => directory.machineName(machineId) ?? (machineId === self() ? hostname().replace(/\.local$/, '') : idStart(machineId))
 
   const mailbox: Mailbox = new Mailbox({
@@ -1916,6 +1920,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       const session = localAgent(agentId)
       return session?.active && core.agents.terminalAvailable(agentId) ? { engine: session.engine } : null
     },
+    guest: guestHere,
     // The machine id read at each press: it is the sign-in's, which can change while this service runs.
     door: options.pressKeys ?? ((agentId, keys, by) => localDoor(at(self()))(agentId, keys, by)),
     // As `deliverFromTab` refuses a message under an id another sender's holds.
@@ -1957,8 +1962,10 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     },
     scope: computerScope,
     computer: machineName,
-    // A machine neither this one nor the account's is one shared with this account: its owner's, never the person's.
-    way: (member) => (foreign(member) ? 'foreign' : member.machineId === self() ? 'here' : directory.ownMachine(member.machineId) ? 'relay' : 'shared'),
+    // A machine neither this one nor the account's is one shared with this account: its owner's, never the person's. A
+    // harness this computer started for a guest is the guest's, as another account's is.
+    way: (member) => (foreign(member) || (member.machineId === self() && guestHere(member.agentId)) ? 'foreign'
+      : member.machineId === self() ? 'here' : directory.ownMachine(member.machineId) ? 'relay' : 'shared'),
     pressHere: pressKeys,
     ask: (machineId, payload, timeoutMs) => rpc(at(machineId), payload, timeoutMs),
     rate: new KeyRate(),
@@ -2780,7 +2787,8 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
           case 'deliver': return deliver(payload, asker)
           case 'press': return press(payload, asker)
           case 'status': return statusOf(payload)
-          case 'who': return whoAre(payload)
+          // A harness this computer started for a guest is the guest's: never named to the account's other computers.
+          case 'who': return whoAre(payload, (agentId) => !guestHere(agentId))
           case 'started': return started(payload, asker)
           case 'handed': return handed(payload, asker)
           // From a pane here, or another of the owner's machines over the relay: `tell` tells them apart.

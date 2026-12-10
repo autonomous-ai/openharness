@@ -51,6 +51,7 @@ function setup(over: Partial<KeyPressDeps> & { directory?: Directory | null } = 
     lastRead: () => 1_000,
     ownMachine: (machineId) => ['m1', 'm2', 'm3'].includes(machineId),
     live: (agentId) => (['builder', 'pm', 'guest'].includes(agentId) ? { engine: 'claude' } : null),
+    guest: () => false,
     door: vi.fn(async (): Promise<Record<string, unknown>> => ({ ok: true })),
     taken: () => false,
     recorded: (id) => records.find((r) => r.entry.id === id)?.result ?? null,
