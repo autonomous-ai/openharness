@@ -2161,9 +2161,11 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   const unreachedReason = (): string => (directory.on() ? 'it is in no tab the sender reaches' : 'Agent Messages are off on its computer')
 
   /** A hand-over that reaches no one here, answered as failed for each of its recipients here and kept nowhere; its file,
-   *  begun or whole, is ended as a message taken ends it, and the sweep takes what stays. */
+   *  begun or whole, is ended as a message taken ends it, and the sweep takes what stays. Only its own sender's: a file
+   *  another harness begins under that id is that one's to go on with (security review, 2026-12-11). */
   function unreached(message: Message): Record<string, unknown> {
-    if (message.file) {
+    const begun = arriving.get(message.id)
+    if (message.file && begun && key(begun.from) === key(message.from)) {
       received.forget(message.id)
       arriving.delete(message.id)
     }
