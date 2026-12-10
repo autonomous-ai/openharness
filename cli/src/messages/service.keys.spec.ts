@@ -39,9 +39,9 @@ const session = (agentId: string, pane: string, engine = 'claude', title = agent
 const lead: Member = { machineId: 'm1', agentId: 'lead' }
 const api: Member = { machineId: 'm1', agentId: 'api' }
 const phone: Member = { machineId: 'm2', agentId: 'phone' }
-const fromLead = { ...lead, name: 'lead', engine: 'codex', machine: 'studio' }
-const fromPhone = { ...phone, name: 'phone', engine: 'claude', machine: 'laptop' }
-const toApi = { ...api, name: 'api' }
+const fromLead = { ...lead, name: 'lead-lead', engine: 'codex', machine: 'studio' }
+const fromPhone = { ...phone, name: 'phone-phon', engine: 'claude', machine: 'laptop' }
+const toApi = { ...api, name: 'api-api' }
 const ID = /^m[0-9a-z]{7}$/
 const SHARE_A = shareIdOf('u-alice', 'app')
 const at = '2026-10-15T00:00:00.000Z'
@@ -164,7 +164,7 @@ describe('harness keys, on the leader\'s computer', () => {
     const t = setup()
     const reply = await t.ask({ action: 'keys', pane: '%1', to: 'phone', keys: ['Esc'] })
     expect(reply).toEqual({ id: expect.stringMatching(ID), state: 'sent' })
-    const to = { ...phone, name: 'phone' }
+    const to = { ...phone, name: 'phone-phon' }
     expect(t.rpcCalls.filter(([, p]) => p.action === 'press')).toEqual([['m2', { action: 'press', id: reply.id, from: fromLead, to, keys: ['Esc'], engine: 'claude' }]])
     // Longer than the teammate's computer takes to answer, door included.
     expect(t.pressTimes).toEqual([KEYS_TIMES.ask])
@@ -177,7 +177,7 @@ describe('harness keys, on the leader\'s computer', () => {
       if (payload.action === 'press') throw new RefusedError('UNKNOWN_ACTION', 'Unknown Agent Messages request.')
       return { agents: [{ agentId: 'phone', name: 'phone', engine: 'claude' }] }
     } })
-    expect(await old.ask({ action: 'keys', pane: '%1', to: 'phone', keys: ['Esc'] })).toEqual({ error: 'TOO_OLD', detail: 'phone\'s Harness is too old for keys' })
+    expect(await old.ask({ action: 'keys', pane: '%1', to: 'phone', keys: ['Esc'] })).toEqual({ error: 'TOO_OLD', detail: 'phone-phon\'s Harness is too old for keys' })
     expect(old.count.mock.calls).toEqual([['agent_keys_refused_too_old']])
   })
 
@@ -185,14 +185,14 @@ describe('harness keys, on the leader\'s computer', () => {
     let engine = 'claude'
     const t = setup({ rpc: async (_target, payload) => {
       if (payload.action === 'who') return { agents: [{ agentId: 'phone', name: 'phone', engine, project: 'app' }] }
-      if (payload.action === 'press' && payload.engine !== engine) throw new RefusedError('CHANGED', 'phone changed, ask again')
+      if (payload.action === 'press' && payload.engine !== engine) throw new RefusedError('CHANGED', 'phone-phon changed, ask again')
       return { state: 'sent' }
     } })
     const esc = () => t.ask({ action: 'keys', pane: '%1', to: 'phone', keys: ['Esc'] })
     expect(await esc()).toMatchObject({ state: 'sent' })
     // A "Change agent" there: the engine this computer knew is no longer the pane's.
     engine = 'codex'
-    expect(await esc()).toEqual({ error: 'CHANGED', detail: 'phone changed, ask again' })
+    expect(await esc()).toEqual({ error: 'CHANGED', detail: 'phone-phon changed, ask again' })
     // Asked again at once, inside the minute a name is kept: the new engine, and pressed.
     expect(await esc()).toMatchObject({ state: 'sent' })
     expect(t.rpcCalls.filter(([, p]) => p.action === 'press').map(([, p]) => p.engine)).toEqual(['claude', 'claude', 'codex'])
@@ -206,14 +206,14 @@ describe('harness keys, on the leader\'s computer', () => {
     const keys = (to: string) => t.ask({ action: 'keys', pane: '%1', to, keys: ['Enter'] })
     const send = (to: string) => t.ask({ action: 'send', pane: '%1', to, text: 'x' })
     const ambiguous = await keys('api')
-    expect(ambiguous).toEqual({ error: 'AMBIGUOUS_RECIPIENT', detail: '"api" could be api (a1a1a1a1) or api (b2b2b2b2). Use more of the name.' })
-    expect(ambiguous).toEqual(await send('api'))
+    expect(ambiguous).toEqual({ error: 'AMBIGUOUS_RECIPIENT', detail: '"api" could be api-a1a1 or api-b2b2. Use more of the name.' })
+    expect(await send('api')).toEqual({ error: 'AMBIGUOUS_RECIPIENT', detail: '"api" could be api-a1a1 or api-b2b2.' })
     expect(t.pressKeys).not.toHaveBeenCalled()
     // The start of one name, the start of its id, the start of another name: that one, as send takes it.
-    for (const [name, agentId] of [['API (b2', 'b2b2b2b2-y'], ['a1a1a1', 'a1a1a1a1-x'], ['we', 'web']]) {
+    for (const [name, agentId] of [['API-B2', 'b2b2b2b2-y'], ['a1a1a1', 'a1a1a1a1-x'], ['we', 'web']]) {
       expect(await keys(name)).toMatchObject({ state: 'sent' })
       expect(t.pressKeys).toHaveBeenLastCalledWith(agentId, ['Enter'], by())
-      expect((await send(name)).recipients).toEqual([expect.objectContaining({ name: agentId === 'web' ? 'web' : `api (${agentId.slice(0, 8)})` })])
+      expect((await send(name)).recipients).toEqual([expect.objectContaining({ name: agentId === 'web' ? 'web-web' : `api-${agentId.slice(0, 4)}` })])
     }
     // No one of that name: the spec's words, where send says its own.
     expect(await keys('zed')).toEqual({ error: 'NOT_IN_TAB', detail: 'zed is not in this tab' })
@@ -240,7 +240,7 @@ describe('harness keys, on the leader\'s computer', () => {
     t.tick(FRESH_MS)
     expect(await t.ask({ action: 'keys', pane: '%1', to: 'api', keys: ['Enter'] })).toMatchObject({ state: 'sent' })
     expect(t.pressKeys.mock.calls).toEqual([['api', ['Enter'], by()]])
-    expect(await t.ask({ action: 'keys', pane: '%1', to: 'bob', keys: ['Enter'] })).toEqual({ error: 'FOREIGN_TAB', detail: 'bob is on another account\'s computer, not yours' })
+    expect(await t.ask({ action: 'keys', pane: '%1', to: 'bob', keys: ['Enter'] })).toEqual({ error: 'FOREIGN_TAB', detail: 'bob/bob-bob is on another account\'s computer, not yours' })
     expect(t.rpcCalls.filter(([, p]) => p.action === 'press')).toEqual([])
     expect(t.pressKeys).toHaveBeenCalledTimes(1)
     expect(t.count.mock.calls).toEqual([['agent_keys_sent'], ['agent_keys_refused_not_yours']])
@@ -312,13 +312,13 @@ describe('harness keys, on the teammate\'s computer', () => {
     // Enter went in, Esc did not: the leader is not told to press them again.
     m2.pressKeys.mockResolvedValueOnce({ ok: false, code: 'KEY_NOT_TAKEN', pressed: 1, key: 'Escape' })
     expect(await m1.ask({ action: 'keys', pane: '%1', to: 'phone', keys: ['Enter', 'Esc'] })).toEqual({ error: 'UNCONFIRMED',
-      detail: 'phone may have taken the keys: read it with harness show before pressing again' })
+      detail: 'phone-phon may have taken the keys: read it with harness show before pressing again' })
     // The door's line went quiet after the request may have reached it: the keys may be in.
     m2.pressKeys.mockResolvedValueOnce({ ok: false, code: 'TIMEOUT', pressed: 0, possibly: true })
     expect(await m1.ask({ action: 'keys', pane: '%1', to: 'phone', keys: ['Enter'] })).toMatchObject({ error: 'UNCONFIRMED' })
     // A pane held by another write: nothing pressed, and the leader may try again.
     m2.pressKeys.mockResolvedValueOnce({ ok: false, code: 'PANE_BUSY', pressed: 0 })
-    expect(await m1.ask({ action: 'keys', pane: '%1', to: 'phone', keys: ['Enter'] })).toEqual({ error: 'PANE_BUSY', detail: 'phone\'s pane is busy: try again' })
+    expect(await m1.ask({ action: 'keys', pane: '%1', to: 'phone', keys: ['Enter'] })).toEqual({ error: 'PANE_BUSY', detail: 'phone-phon\'s pane is busy: try again' })
     expect(m1.count.mock.calls).toEqual([['agent_keys_sent'], ['agent_keys_refused_unconfirmed'], ['agent_keys_refused_unconfirmed'], ['agent_keys_refused_busy']])
     expect(m2.count).not.toHaveBeenCalled()
   })

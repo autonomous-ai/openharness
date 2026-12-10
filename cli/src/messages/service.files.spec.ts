@@ -161,12 +161,12 @@ describe('a file sent with a message', () => {
     const t = setup()
     const bytes = randomBytes(MiB)
     const reply = await sendFile(t, '%1', 'api', bytes)
-    expect(reply).toMatchObject({ tab: 'app', recipients: [{ name: 'api', state: 'queued' }] })
+    expect(reply).toMatchObject({ tab: 'app', recipients: [{ name: 'api-api', state: 'queued' }] })
     const id = reply.id as string
     const path = join(t.receivedDir, id, 'build.zip')
     expect(t.delivered).toHaveLength(1)
     expect(t.delivered[0][0]).toBe('api')
-    expect(t.delivered[0][1]).toMatch(new RegExp(`\\[${id} from lead · Codex · studio\\]\\nthe build\\nFile: .+$`))
+    expect(t.delivered[0][1]).toMatch(new RegExp(`\\[${id} from lead-lead · Codex · studio\\]\\nthe build\\nFile: .+$`))
     expect(t.delivered[0][1].endsWith(`\nFile: ${path} (1.0 MB)`)).toBe(true)
     expect(readFileSync(path).equals(bytes)).toBe(true)
     // No other machine gets it: the spool's copy is gone.
@@ -187,10 +187,10 @@ describe('a file sent with a message', () => {
     const id = reply.id as string
     t.deliveryEvent({ deliveryId: t.delivered[0][2], sessionId: 'api', state: 'rejected', reason: 'team_waiting_idle' })
     const recent = (await t.ask({ action: 'send', pane: '%2' })).recent as Array<Record<string, unknown>>
-    expect(recent).toEqual([expect.objectContaining({ id, from: 'lead', unread: true, text: `the build\nFile: ${join(t.receivedDir, id, 'build.zip')} (1.0 MB)` })])
+    expect(recent).toEqual([expect.objectContaining({ id, from: 'lead-lead', unread: true, text: `the build\nFile: ${join(t.receivedDir, id, 'build.zip')} (1.0 MB)` })])
     // Its sender reads its own words, with no path of this machine's received folder.
     const sent = (await t.ask({ action: 'send', pane: '%1' })).recent as Array<Record<string, unknown>>
-    expect(sent).toEqual([expect.objectContaining({ id, to: ['api'], text: 'the build' })])
+    expect(sent).toEqual([expect.objectContaining({ id, to: ['api-api'], text: 'the build' })])
   })
 
   it('leaves a release without files nothing of a file message still waiting here, and delivers it with its file once upgraded', async () => {
@@ -235,12 +235,12 @@ describe('a file sent with a message', () => {
     const first = await sendFile(t, '%1', remote.map((r) => r.agentId).join(','), big)
     expect(first.recipients).toHaveLength(8)
     expect(logged).toContain(`[agent-files] spooled · ${LIMITS.fileBytes} bytes · 8 machines`)
-    for (let i = 0; i < 3; i++) expect((await sendFile(t, '%1', 'r2', big)).recipients).toMatchObject([{ name: 'r2', state: 'queued' }])
+    for (let i = 0; i < 3; i++) expect((await sendFile(t, '%1', 'r2', big)).recipients).toMatchObject([{ name: 'r2-r2', state: 'queued' }])
     // Two at once both fit when they begin; only one fits when they are sent: the budget is looked at again.
     const a = await t.begin('%1', 'r2', big), b = await t.begin('%1', 'r2', big)
     expect(await t.chunks('%1', a.transfer, big)).toEqual({ ok: true })
     expect(await t.chunks('%1', b.transfer, big)).toEqual({ ok: true })
-    expect((await t.ask({ action: 'send', pane: '%1', to: 'r2', text: 'a', transfer: a.transfer })).recipients).toMatchObject([{ name: 'r2', state: 'queued' }])
+    expect((await t.ask({ action: 'send', pane: '%1', to: 'r2', text: 'a', transfer: a.transfer })).recipients).toMatchObject([{ name: 'r2-r2', state: 'queued' }])
     const late = await t.ask({ action: 'send', pane: '%1', to: 'r2', text: 'b', transfer: b.transfer })
     const refusal = `This harness sent 100 MB of files into this tab in 10 minutes. This file fits again at ${clock(start + LIMITS.window)} (in 10 min).`
     expect(late).toEqual({ error: 'FILE_BUDGET', detail: refusal })
@@ -259,7 +259,7 @@ describe('a file sent with a message', () => {
     // The final review's finding: this computer counted a file's bytes, another account's computer at least a chunk, so
     // small files this computer let go were refused there FILE_BUDGET, each its own failed delivery.
     const t = setup([{ machineId: 'm2', agentId: 'r2' }])
-    const queued = [{ name: 'r2', state: 'queued' }]
+    const queued = [{ name: 'r2-r2', state: 'queued' }]
     for (let i = 0; i < 4; i++) expect((await sendFile(t, '%1', 'r2', Buffer.alloc(LIMITS.fileBytes)))).toMatchObject({ recipients: queued })
     // 100 MB but two chunks: two small files take them, and a third fits no more.
     expect(await sendFile(t, '%1', 'r2', Buffer.alloc(LIMITS.fileBytes - 2 * CHUNK_BYTES))).toMatchObject({ recipients: queued })
@@ -292,7 +292,7 @@ describe('a file sent with a message', () => {
     expect((await t.ask({ action: 'send', pane: '%2', to: 'lead', text: 'mine now', transfer: begun.transfer })).error).toBe('FILE_CHUNK')
     // Not the asker's, so left as it was: its own pane sends it.
     const reply = await t.ask({ action: 'send', pane: '%1', to: 'api', text: 'the build', transfer: begun.transfer })
-    expect(reply.recipients).toEqual([{ name: 'api', state: 'queued' }])
+    expect(reply.recipients).toEqual([{ name: 'api-api', state: 'queued' }])
     expect(readFileSync(join(t.receivedDir, reply.id as string, 'build.zip')).equals(bytes)).toBe(true)
     // A send naming a transfer that is not one never goes as text alone.
     expect((await t.ask({ action: 'send', pane: '%1', to: 'api', text: 'no file', transfer: 42 })).error).toBe('FILE_CHUNK')
@@ -316,7 +316,7 @@ describe('a file sent with a message', () => {
     expect(store.state.fileOutbox).toEqual([expect.objectContaining({ messageId: id, machineId: 'm2', file: { name: 'build.zip', size: MiB, sha256: sha(bytes) } })])
     // Its push only begins the file there, which this machine never answers as begun: neither `deliver` nor `status`.
     expect(new Set(t.rpcCalls.filter(([, payload]) => JSON.stringify(payload).includes(id)).map(([, payload]) => payload.action))).toEqual(new Set(['file_begin']))
-    expect(reply.recipients).toMatchObject([{ name: 'api', state: 'queued' }, { name: 'phone', state: 'queued' }])
+    expect(reply.recipients).toMatchObject([{ name: 'api-api', state: 'queued' }, { name: 'phone-phon', state: 'queued' }])
     t.service.stop()
   })
 
@@ -331,7 +331,7 @@ describe('a file sent with a message', () => {
       truncateSync(join(dir, 'old.bin'), LIMITS.fileBytes)
     }
     const reply = await sendFile(t, '%1', 'api', randomBytes(10))
-    expect(reply.recipients).toEqual([{ name: 'api', state: 'failed', reason: FILE_REASONS.RECEIVED_FULL, code: 'RECEIVED_FULL' }])
+    expect(reply.recipients).toEqual([{ name: 'api-api', state: 'failed', reason: FILE_REASONS.RECEIVED_FULL, code: 'RECEIVED_FULL' }])
     expect(t.delivered).toEqual([])
     expect(existsSync(join(t.receivedDir, reply.id as string))).toBe(false)
     expect(t.outgoing()).toEqual([])
@@ -662,7 +662,7 @@ describe('the files\' sweep', () => {
     await vi.advanceTimersByTimeAsync(20_000)
     open()
     const reply = await sending
-    expect(reply.recipients).toMatchObject([{ name: 'phone', state: 'queued' }])
+    expect(reply.recipients).toMatchObject([{ name: 'phone-phon', state: 'queued' }])
     expect(t.outgoing()).toEqual([reply.id])
     expect(sweptLines()).toEqual([])
     t.service.stop()
@@ -848,7 +848,7 @@ describe('a file pushed to another machine of this account', () => {
       return call()
     }
     const reply = await sendFile(p.m1, '%1', 'phone', bytes)
-    expect(reply.recipients).toEqual([{ name: 'phone', state: 'queued' }])
+    expect(reply.recipients).toEqual([{ name: 'phone-phon', state: 'queued' }])
     await settle()
     expect(seen.map((s) => s.action)).toEqual(['file_begin', ...Array(16).fill('file_chunk'), 'deliver'])
     expect(seen.slice(0, -1).filter((s) => s.delivered || s.whole)).toEqual([])
@@ -1185,7 +1185,8 @@ describe('a file pushed to another machine of this account', () => {
     const p = pair()
     p.m1.service.start()
     p.around = () => Promise.reject(new MessageError('DISCONNECTED', 'The daemon connection closed.'))
-    const reply = await sendFile(p.m1, '%1', 'phone', randomBytes(MiB))
+    // Its machine never answered who it is: it is named as one whose computer has not told its name.
+    const reply = await sendFile(p.m1, '%1', 'harness-phon', randomBytes(MiB))
     await settle()
     expect(await phoneStatus(p, reply.id)).toMatchObject({ state: 'queued', reason: 'that machine is away: it is handed over once it is back' })
     expect(fileOutbox(p)).toEqual([expect.objectContaining({ messageId: reply.id, tries: 1 })])

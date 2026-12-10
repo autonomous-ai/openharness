@@ -50,6 +50,7 @@ import { CHUNK_BYTES, chunkCount, type DeliveryStatus, type FileHeader, fileLine
 import { FileSpool } from './fileSpool.js'
 import { type FileFrom, type FileMessage, type FileProgress, ReceivedFiles, receivedRoot } from './fileReceive.js'
 import { ByteBudget, FILE_FRAME_WINDOW_MS, FILE_FRAMES, FILE_IN_FLIGHT, FILE_REASONS, fileLog, FilePacer, unsupportedReason } from './files.js'
+import { ambiguousText, matchNamed, nameAll, type NameEntry, UNKNOWN_NAME } from './accountNames.js'
 import { createKeyPress, ID_TAKEN, type KeyDoor, localDoor } from './keyPress.js'
 import { createKeySend } from './keySend.js'
 import { KeyRate, keysMessage, keysRefusal, parseKeyPress, type KeyPressRequest, type KeyPressResult, type KeysCode, type KeysEntry } from './keys.js'
@@ -189,31 +190,6 @@ export const SHARES_COALESCE_MS = 250
 const PANE = new RegExp(`^(?:${PTY_HOST_INSTANCE_SOURCE}:)?%\\d{1,9}$`)
 /** The most messages `harness send` alone gives an agent at once, unread ones first. */
 const UNREAD_MAX = 20
-/** Whether `wanted` is the whole of a name the engine cut short: Codex titles its terminal with the folder cut to fit
- *  ("claude-code-2026-10-1..."), and an agent that wrote the folder out in full was told no teammate had that name
- *  (a fresh Mac, 2026-10-12). Both arguments in lower case. */
-const cutShort = (name: string, wanted: string): boolean => {
-  const stem = name.replace(/\s*(?:\.{3}|…)$/u, '')
-  return stem !== name && stem.length >= 3 && wanted.startsWith(stem)
-}
-/**
- * The teammates a name `harness send` or `harness keys` is given could be, among those `distinct` lists. The name as
- * listed first; then another account's harness by its name with its account's prefix (`bob/web` for a `web` no one else
- * has); then the start of a name as listed or of another account's harness's own name, together: a bare `api` taken
- * whole before the start of the others picked Bob's `api` over this account's `api (abcd1234)`, where the sender meant
- * either (review of B1), so a name both could be is AMBIGUOUS. Last, the start of a name with its account's prefix
- * (`carol/w`); or the start of its id: a name is the session's title until someone names it, and a title can hold a
- * comma, which the recipient list splits on.
- */
-function matchMates<M extends { member: Member; name: string; qualified?: string; bare?: string }>(name: string, mates: readonly M[]): M[] {
-  const wanted = name.toLowerCase()
-  const starts = (n: string | undefined): boolean => n !== undefined && (n.startsWith(wanted) || cutShort(n, wanted))
-  const exact = mates.filter((m) => m.name.toLowerCase() === wanted)
-  const qualified = exact.length ? exact : mates.filter((m) => m.qualified === wanted)
-  const listed = qualified.length ? qualified : mates.filter((m) => starts(m.name.toLowerCase()) || starts(m.bare))
-  const prefix = listed.length ? listed : mates.filter((m) => starts(m.qualified))
-  return prefix.length || wanted.length < 6 ? prefix : mates.filter((m) => m.member.agentId.toLowerCase().startsWith(wanted))
-}
 const key = (m: Member): string => `${m.machineId}/${m.agentId}`
 /** The start of an id, as a name or a suffix shows it. A shared tab's roster is another account's word, and its ids may
  *  hold any character: `\x1b[2J\x1b[H` fits in eight and would clear the terminal it is shown in (review of B1). */
@@ -531,63 +507,84 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
    *  over this account's relay, which reaches only this account's machines. */
   const foreign = (member: Member): boolean => !!member.accountId && member.accountId !== account?.accountId
 
+  /** A harness's name as its computer told it, '' while none has: this machine's registry (`session`, its harness
+   *  here), another machine's word (`learnNames`), or for another account's harness, its tab's roster. */
+  const toldName = (member: Member, session: RegisteredSession | undefined): string => (member.machineId === self()
+    ? (session ? core.agents.displayName(session) : '') : foreign(member) ? member.name ?? '' : who.get(key(member))?.name ?? '')
+
   /** A teammate as the note and the roster show them: from this machine's registry, another machine's word, or for
-   *  another account's harness, its tab's roster (sharedDirectory.ts, which takes out what could redraw a terminal). */
-  function teammate(member: Member): Teammate & { member: Member; known: boolean } {
+   *  another account's harness, its tab's roster (sharedDirectory.ts, which takes out what could redraw a terminal).
+   *  `name` is the name told, or the start of its id while none is; `told`, the name told alone. */
+  function teammate(member: Member): Teammate & { member: Member; known: boolean; told: string } {
     if (member.machineId === self()) {
       const session = localAgent(member.agentId)
+      const told = toldName(member, session)
       const branch = session?.cwd ? branches.get(session.cwd)?.branch : undefined
-      return { member, known: !!session, name: session ? core.agents.displayName(session) || idStart(member.agentId) : idStart(member.agentId),
+      return { member, known: !!session, told, name: told || idStart(member.agentId),
         engine: session?.engine ?? 'agent', machine: machineName(member.machineId), ...(session?.cwd ? { where: basename(session.cwd) } : {}), ...(branch ? { branch } : {}) }
     }
+    const told = toldName(member, undefined)
     if (foreign(member)) {
       // Named by its tab's roster; where it works, by its machine's answer (`learnNames`), which names nothing.
       const { project, branch } = who.get(key(member)) ?? {}
-      return { member, known: true, name: member.name || idStart(member.agentId), engine: member.engine || 'agent', machine: machineName(member.machineId),
+      return { member, known: true, told, name: told || idStart(member.agentId), engine: member.engine || 'agent', machine: machineName(member.machineId),
         ...(project ? { where: project } : {}), ...(branch ? { branch } : {}) }
     }
     const known = who.get(key(member))
-    return { member, known: !!known, name: known?.name || idStart(member.agentId), engine: known?.engine ?? 'agent', machine: machineName(member.machineId),
+    return { member, known: !!known, told, name: told || idStart(member.agentId), engine: known?.engine ?? 'agent', machine: machineName(member.machineId),
       ...(known?.project ? { where: known.project } : {}), ...(known?.branch ? { branch: known.branch } : {}) }
   }
 
   /**
-   * Teammates each with a name it can be told apart by, from `me`'s side. A name is a session's title, and two can
-   * share one: two Codex agents in a tab both titled themselves after the task one gave the other, so the roster
-   * named the teammate as the agent itself (a fresh Mac, 2026-10-12). In a tab shared across accounts, a name another
-   * account's harness shares with a harness of any other account, this one's included, takes its account's prefix
-   * (`bob/api`, the spec's "Messages across accounts"); a name still shared with anyone here, the sender included,
-   * gets the start of its id, which `harness send` takes on its own. `qualified` and `bare`: another account's harness
-   * by its name with its account's prefix and without, for a sender that writes one or the other. `harness`: the name
-   * without the account's prefix, and `marker`: its account's label in a task marker, which `tabNote` names it by.
+   * Every harness's one name, `Name-xxxx` (accountNames.ts `nameAll`), by `${machineId}/${agentId}`. Made over the whole
+   * directory as it is now, so that a harness reads the same in every command, list and error whoever asks, and over
+   * `extra`, harnesses read for this request that the directory may have dropped since. Made once a request and once a
+   * note pass, never once a teammate: the directory holds up to 24 tabs of 64 panes.
    */
-  function distinct(me: Member, members: Member[]): Array<ReturnType<typeof teammate> & { qualified?: string; bare?: string; harness: string; marker?: string }> {
-    const mates = members.map((m) => { const mate = teammate(m); return { ...mate, harness: mate.name } })
+  function namesOf(extra: readonly Member[]): Map<string, string> {
+    const here = new Map(live().map((s) => [s.agentId, s]))
+    const accounts = accountsIn(rosters?.all() ?? [])
+    const entries = new Map<string, NameEntry>()
+    for (const m of [...(directory.current()?.tabs ?? []).flatMap((t) => t.panes), ...extra]) {
+      if (entries.has(key(m))) continue
+      entries.set(key(m), { member: m, name: toldName(m, here.get(m.agentId)),
+        ...(foreign(m) ? { account: accounts.get(m.accountId!)?.label ?? idStart(m.accountId!) } : {}) })
+    }
+    return nameAll([...entries.values()])
+  }
+
+  /**
+   * Teammates by their one name (`names`, from `namesOf`), with `bare`, the name told in lower case, which `harness send`
+   * also takes while only one harness has it (accountNames.ts `matchNamed`). `harness` and `marker` name a teammate in a
+   * task marker (`tabNote`) as before `Name-xxxx`: markers already in GitHub issues name harnesses so, and the desktop
+   * maps them back by the same rule. There a session's title is the name, and two can share one: another account's
+   * harness takes its account's label where its title is also another account's, and a title still shared gets the start
+   * of its id (`api (1a2b3c4d)`).
+   */
+  function distinct(me: Member, members: Member[], names: ReadonlyMap<string, string>): Array<ReturnType<typeof teammate> & { bare: string; harness: string; marker?: string }> {
+    const mates = members.map(teammate)
     const accounts = accountsIn(rosters?.all() ?? [])
     const accountOf = (m: Member): string => (foreign(m) ? m.accountId! : '')
     const holders = new Map<string, Set<string>>()
     for (const [name, holder] of [[teammate(me).name, ''], ...mates.map((m) => [m.name, accountOf(m.member)])]) {
       holders.set(name.toLowerCase(), (holders.get(name.toLowerCase()) ?? new Set<string>()).add(holder))
     }
-    const prefixed = mates.map((m) => {
-      if (!foreign(m.member)) return m
-      const named = accounts.get(m.member.accountId!)
-      const qualified = `${named?.label ?? idStart(m.member.accountId!)}/${m.name}`
-      // A shared tab's note names its account (`Bob's account`), as a message's header does.
-      return { ...m, name: holders.get(m.name.toLowerCase())!.size > 1 ? qualified : m.name, qualified: qualified.toLowerCase(), bare: m.name.toLowerCase(),
-        account: named?.name ?? idStart(m.member.accountId!), marker: named?.marker ?? markerLabel(idStart(m.member.accountId!)) }
-    })
+    const label = (m: Member): string => accounts.get(m.accountId!)?.label ?? idStart(m.accountId!)
+    const said = mates.map((m) => (foreign(m.member) && holders.get(m.name.toLowerCase())!.size > 1 ? `${label(m.member)}/${m.name}` : m.name))
     const counts = new Map<string, number>()
-    for (const name of [teammate(me).name, ...prefixed.map((m) => m.name)]) counts.set(name.toLowerCase(), (counts.get(name.toLowerCase()) ?? 0) + 1)
-    return prefixed.map((m) => (counts.get(m.name.toLowerCase()) ?? 0) > 1
-      ? { ...m, name: `${m.name} (${idStart(m.member.agentId)})`, harness: `${m.harness} (${idStart(m.member.agentId)})` } : m)
+    for (const name of [teammate(me).name, ...said]) counts.set(name.toLowerCase(), (counts.get(name.toLowerCase()) ?? 0) + 1)
+    return mates.map((m, i) => {
+      const named = foreign(m.member) ? accounts.get(m.member.accountId!) : undefined
+      return { ...m, name: names.get(key(m.member))!, bare: (cleanName(m.told) || UNKNOWN_NAME).toLowerCase(),
+        harness: (counts.get(said[i].toLowerCase()) ?? 0) > 1 ? `${m.name} (${idStart(m.member.agentId)})` : m.name,
+        // A shared tab's note names its account (`Bob's account`), as a message's header does.
+        ...(foreign(m.member) ? { account: named?.name ?? idStart(m.member.accountId!), marker: named?.marker ?? markerLabel(idStart(m.member.accountId!)) } : {}) }
+    })
   }
 
-  /** This harness's own name as its teammates see it: with the start of its id when one of them shares it. Another
-   *  account's harness of the same name is told apart by its account's prefix instead (`distinct`). */
-  function ownName(me: Member, members: Member[]): string {
-    const name = teammate(me).name
-    return members.some((m) => !foreign(m) && teammate(m).name.toLowerCase() === name.toLowerCase()) ? `${name} (${idStart(me.agentId)})` : name
+  /** This harness's one name, as its teammates see it and its messages and key commands carry it. */
+  function ownName(me: Member, members: readonly Member[]): string {
+    return namesOf([me, ...members]).get(key(me))!
   }
 
   /**
@@ -638,11 +635,11 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
 
   /** The note a local agent should have read, or null when it shares no tab with a teammate, or Agent Messages are
    *  off here. */
-  function rosterOf(agentId: string): { text: string; signature: string } | null {
+  function rosterOf(agentId: string, names?: ReadonlyMap<string, string>): { text: string; signature: string } | null {
     const me = { machineId: self(), agentId }
     const peers = directory.peers(me)
     if (!peers.length) return null
-    const mates = distinct(me, peers)
+    const mates = distinct(me, peers, names ?? namesOf([me]))
     const tabs = directory.tabsOf(me)
     const about = tabNote(me, tabs, mates)
     const text = note(tabs, mates, about)
@@ -675,8 +672,11 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     // Each harness by what the marker takes (final review I2): its name as said, made marker-safe, under its account's label.
     // Two harnesses of one account whose marker names are the same (titles that differ only in what a marker drops, or
     // that have no letter) would be one assignee, and the desktop would give the task to the first: each gets the start
-    // of its id, where the marker name collides in the tab, not only where the display names do.
-    const entries = label ? [{ account: label, display: ownName(me, mates.map((m) => m.member)), agentId: me.agentId, name: '', you: true },
+    // of its id, where the marker name collides in the tab, not only where the display names do. This harness's own, as
+    // before `Name-xxxx` (`distinct`): its title, with the start of its id where a teammate of its account has that title.
+    const mine = teammate(me).name
+    const yours = mates.some((m) => !foreign(m.member) && (m.told || idStart(m.member.agentId)).toLowerCase() === mine.toLowerCase()) ? `${mine} (${idStart(me.agentId)})` : mine
+    const entries = label ? [{ account: label, display: yours, agentId: me.agentId, name: '', you: true },
       ...mates.map((m) => ({ account: m.marker ?? label, display: m.harness, agentId: m.member.agentId, name: m.name, you: false }))] : []
     const taken = new Map<string, number>()
     for (const e of entries) taken.set(`${e.account}/${markerName(e.display)}`, (taken.get(`${e.account}/${markerName(e.display)}`) ?? 0) + 1)
@@ -930,6 +930,8 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     const alive = new Set(live().map((s) => s.agentId))
     // A note for a harness that is gone or stopped is withdrawn: its pane number may be another's next.
     for (const agentId of Object.keys(store.state.notes)) if (!alive.has(agentId)) withdrawNote(agentId)
+    // Every harness with a note is in the directory this pass reads: one map names them all.
+    const names = namesOf([])
     for (const session of live()) {
       const pending = store.state.notes[session.agentId]
       if (pending && inbox.claimed(pending.pane, pending.key)) {
@@ -937,7 +939,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
         delete store.state.notes[session.agentId]
         saveQuietly()
       }
-      const roster = rosterOf(session.agentId)
+      const roster = rosterOf(session.agentId, names)
       if (!roster) { withdrawNote(session.agentId); continue }
       // Read for the next look and for `harness send` alone: a branch never changes the note's signature.
       void branchesFor({ machineId: self(), agentId: session.agentId })
@@ -989,9 +991,10 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
    * message would be before any of it is spooled. `text`: `send`'s, checked where it always was, once the names are
    * there; a file's first request has none yet.
    */
-  async function address(payload: Record<string, unknown>, text?: string): Promise<{ session: RegisteredSession; me: Member; peers: Member[]; recipients: Recipient[]; tab: DirectoryTab }> {
+  async function address(payload: Record<string, unknown>, text?: string): Promise<{ session: RegisteredSession; me: Member; myName: string; recipients: Recipient[]; tab: DirectoryTab }> {
     const { session, me, peers } = await caller(payload)
-    const mates = distinct(me, peers)
+    const called = namesOf([me, ...peers])
+    const mates = distinct(me, peers, called)
     const names = recipientNames(payload)
     // Alone in its tab, or in none: a name it gives can be no one's, and the person is the one who can change that.
     if (!peers.length) throw new MessageError('NO_TEAMMATES', 'No other harness is in this tab. The person puts harnesses in one tab for them to message each other.')
@@ -1002,10 +1005,10 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     }
     const recipients: Recipient[] = []
     for (const name of names) {
-      const found = matchMates(name, mates)
+      const found = matchNamed(name, mates)
       const list = mates.map((m) => m.name).join(', ') || 'nobody yet'
       if (!found.length) throw new MessageError('UNKNOWN_RECIPIENT', `No teammate named "${name}" in this tab. Teammates: ${list}.`)
-      if (found.length > 1) throw new MessageError('AMBIGUOUS_RECIPIENT', `"${name}" could be ${found.map((m) => m.name).join(' or ')}. Use more of the name.`)
+      if (found.length > 1) throw new MessageError('AMBIGUOUS_RECIPIENT', ambiguousText(name, found))
       if (!recipients.some((r) => r.machineId === found[0].member.machineId && r.agentId === found[0].member.agentId)) {
         recipients.push({ ...found[0].member, name: found[0].name })
       }
@@ -1017,7 +1020,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     const tab = directory.shared(me, recipients[0])
     if (!tab && !directory.on()) throw new MessageError('MESSAGES_OFF', `${MESSAGES_OFF_TEXT} Nothing was sent.`)
     if (!tab) throw new MessageError('NOT_IN_TAB', `${recipients[0].name} is no longer in a tab with you. Nothing was sent.`)
-    return { session, me, peers, recipients, tab }
+    return { session, me, myName: called.get(key(me))!, recipients, tab }
   }
 
   async function send(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
@@ -1053,7 +1056,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   /** A message from a pane here, with its file when it has one (the spool's copy `id`): checked, recorded, delivered to
    *  this machine's recipients and handed to the others' machines. */
   async function sendMessage(id: string, payload: Record<string, unknown>, text: string, file?: FileHeader): Promise<Record<string, unknown>> {
-    const { session, me, peers, recipients, tab } = await address(payload, text)
+    const { session, me, myName, recipients, tab } = await address(payload, text)
     const times = (sent.get(session.agentId) ?? []).filter((t) => now() - t < LIMITS.window)
     if (times.length >= LIMITS.perSender) {
       core.clients.windows({ type: 'messages_changed', payload: { limited: { machineId: self(), agentId: session.agentId } } })
@@ -1064,7 +1067,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     }
     const message: Message = {
       id, tabId: tab.id, to: recipients, text, at: now(), ...(payload.fyi === true ? { fyi: true as const } : {}),
-      from: { ...me, name: ownName(me, peers), engine: session.engine, machine: machineName(self()) }, ...(file ? { file } : {}),
+      from: { ...me, name: myName, engine: session.engine, machine: machineName(self()) }, ...(file ? { file } : {}),
     }
     // How each other machine is reached, decided now and kept with its hand-over: another account's machine only
     // through a shared tab whose roster carries the message, in one frame, within the tab's limit.
@@ -1666,10 +1669,10 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     mates: async (me) => {
       const peers = directory.peers(me)
       await learnNames(peers, true)
-      return distinct(me, peers)
+      return distinct(me, peers, namesOf([me, ...peers]))
     },
     ownName,
-    match: matchMates,
+    match: matchNamed,
     // Never a tab another account owns: its leader is that account's to name.
     tabOf: (me, mate) => directory.tabsOf(me).find((t) => t.id !== t.sharedTabId && t.panes.some((p) => p.machineId === mate.machineId && p.agentId === mate.agentId)) ?? null,
     // A machine neither this one nor the account's is one shared with this account: its owner's, never the person's.

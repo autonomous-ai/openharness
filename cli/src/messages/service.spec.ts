@@ -112,7 +112,7 @@ describe('harness send', () => {
   it('sends from the pane\'s harness to a teammate on this machine, typed into it when idle, with the roster note first', async () => {
     const t = setup()
     const reply = await t.ask({ action: 'send', pane: '%1', to: ['api'], text: 'Is the cleanup fix in?' })
-    expect(reply).toMatchObject({ tab: 'app', recipients: [{ name: 'api', state: 'queued' }] })
+    expect(reply).toMatchObject({ tab: 'app', recipients: [{ name: 'api-api', state: 'queued' }] })
     const id = reply.id as string
     expect(id).toMatch(/^m[0-9a-z]{7}$/)
     expect(t.delivered).toHaveLength(1)
@@ -122,7 +122,7 @@ describe('harness send', () => {
     expect(text).toContain('[Harness] Agent Messages are on in tab "app". Teammates:')
     expect(text).toContain('lead')
     expect(text).toContain('phone')
-    expect(text).toContain(`[${id} from lead · Codex · studio]\nIs the cleanup fix in?`)
+    expect(text).toContain(`[${id} from lead-lead · Codex · studio]\nIs the cleanup fix in?`)
     expect(t.service.canWrite(deliveryId)).toBe(true)
     // The core typed it: delivered, and the windows hear of it.
     t.deliveryEvent({ deliveryId, sessionId: 'api', state: 'started' })
@@ -133,15 +133,15 @@ describe('harness send', () => {
     expect(t.windows.at(-1)).toMatchObject({ type: 'messages_changed', payload: { tabId: 'app', messageId: id, to: [{ agentId: 'api', state: 'delivered' }] } })
     // The note rode with the message: the next one comes without it.
     const second = await t.ask({ action: 'send', pane: '%1', to: 'api', text: 'thanks' })
-    expect(t.delivered.at(-1)![1]).toBe(`[${second.id} from lead · Codex · studio]\nthanks`)
+    expect(t.delivered.at(-1)![1]).toBe(`[${second.id} from lead-lead · Codex · studio]\nthanks`)
   })
 
   it('hands a teammate on another machine to that machine, and asks later what became of it', async () => {
     const t = setup()
     const reply = await t.ask({ action: 'send', pane: '%1', to: ['phone'], text: 'ping' })
-    expect(reply.recipients).toEqual([{ name: 'phone', state: 'queued' }])
+    expect(reply.recipients).toEqual([{ name: 'phone-phon', state: 'queued' }])
     expect(t.rpcCalls.map(([machine, p]) => [machine, p.action])).toEqual([['m2', 'who'], ['m2', 'deliver']])
-    expect(t.rpcCalls[1][1].message).toMatchObject({ id: reply.id, from: { agentId: 'lead', machine: 'studio' }, to: [{ machineId: 'm2', agentId: 'phone', name: 'phone' }] })
+    expect(t.rpcCalls[1][1].message).toMatchObject({ id: reply.id, from: { agentId: 'lead', machine: 'studio' }, to: [{ machineId: 'm2', agentId: 'phone', name: 'phone-phon' }] })
     t.tick(REMOTE_STATUS_MS)
   })
 
@@ -149,10 +149,10 @@ describe('harness send', () => {
     const t = setup()
     const roster = await t.ask({ action: 'send', pane: '%1' })
     expect(roster.roster).toContain('Teammates:')
-    expect(roster.roster).toMatch(/api\s+Claude Code · studio · api/)
-    expect(roster.roster).toMatch(/phone\s+Claude Code · laptop · app/)
+    expect(roster.roster).toMatch(/api-api\s+Claude Code · studio · api/)
+    expect(roster.roster).toMatch(/phone-phon\s+Claude Code · laptop · app/)
     // A tab no other account shares: the note as it was before shared tabs, to the byte (no account, branch or GitHub lines).
-    expect(roster.roster).toBe(['[Harness] Agent Messages are on in tab "app". Teammates:', '  api    Claude Code · studio · api', '  phone  Claude Code · laptop · app', RULES].join('\n'))
+    expect(roster.roster).toBe(['[Harness] Agent Messages are on in tab "app". Teammates:', '  api-api     Claude Code · studio · api', '  phone-phon  Claude Code · laptop · app', RULES].join('\n'))
     const fail = async (payload: Record<string, unknown>, asker = OWNER_LOCAL) => (await t.ask(payload, asker)).error
     expect(await fail({ action: 'send', pane: 'nope', to: 'api', text: 'x' })).toBe('NOT_A_HARNESS')
     expect(await fail({ action: 'send', pane: '%99', to: 'api', text: 'x' })).toBe('NOT_A_HARNESS')
@@ -161,7 +161,7 @@ describe('harness send', () => {
     expect(await fail({ action: 'send', pane: '%1', to: 'api', text: 'x'.repeat(LIMITS.text + 1) })).toBe('TOO_LONG')
     expect(await fail({ action: 'send', pane: '%1', to: 'nobody', text: 'x' })).toBe('UNKNOWN_RECIPIENT')
     // A unique start of a name is enough.
-    expect((await t.ask({ action: 'send', pane: '%1', to: 'ph', text: 'x' })).recipients).toEqual([{ name: 'phone', state: 'queued' }])
+    expect((await t.ask({ action: 'send', pane: '%1', to: 'ph', text: 'x' })).recipients).toEqual([{ name: 'phone-phon', state: 'queued' }])
     expect(await fail({ action: 'send', pane: '%1', to: 'api', text: 'x' }, OWNER_REMOTE)).toBe('LOCAL_ONLY')
     expect(await fail({ action: 'send', pane: '%1', to: 'api', text: 'x' }, { local: true, owner: false })).toBe('OWNER_REQUIRED')
     expect(await fail({ action: 'nonsense' })).toBe('UNKNOWN_ACTION')
@@ -170,9 +170,9 @@ describe('harness send', () => {
     expect(twice.recipients).toHaveLength(1)
     // Its last messages come back with the roster, as the sender and as the recipient see them.
     const lead = await t.ask({ action: 'send', pane: '%1' })
-    expect((lead.recent as Array<Record<string, unknown>>).at(-1)).toMatchObject({ id: twice.id, to: ['api'], text: 'once', state: 'queued' })
+    expect((lead.recent as Array<Record<string, unknown>>).at(-1)).toMatchObject({ id: twice.id, to: ['api-api'], text: 'once', state: 'queued' })
     const api = await t.ask({ action: 'send', pane: '%2' })
-    expect((api.recent as Array<Record<string, unknown>>).at(-1)).toMatchObject({ id: twice.id, from: 'lead', state: 'queued' })
+    expect((api.recent as Array<Record<string, unknown>>).at(-1)).toMatchObject({ id: twice.id, from: 'lead-lead', state: 'queued' })
   })
 
   it('gives an agent that reads its messages itself every one still waiting, whole and once, then its last few', async () => {
@@ -204,7 +204,7 @@ describe('harness send', () => {
   it('sends news that never starts a turn of an idle teammate, marked as news where it is read', async () => {
     const t = setup()
     const sent = await t.ask({ action: 'send', pane: '%1', to: 'api', text: 'quiet window 04:19–04:22Z', fyi: true })
-    expect(sent.recipients).toEqual([{ name: 'api', state: 'queued', reason: FYI_REASON }])
+    expect(sent.recipients).toEqual([{ name: 'api-api', state: 'queued', reason: FYI_REASON }])
     expect(t.delivered).toEqual([])
     const read = (await t.ask({ action: 'send', pane: '%2' })).recent as Array<Record<string, unknown>>
     expect(read.find((m) => m.id === sent.id)).toMatchObject({ unread: true, state: 'delivered', text: 'quiet window 04:19–04:22Z' })
@@ -231,7 +231,7 @@ describe('harness send', () => {
       tabs: [{ id: 'app', name: 'app', panes: ['lead', 'api-a', 'api-b'].map((agentId) => ({ machineId: 'm1', agentId })) }],
     })
     expect((await t.ask({ action: 'send', pane: '%1', to: 'api', text: 'x' })).error).toBe('AMBIGUOUS_RECIPIENT')
-    expect((await t.ask({ action: 'send', pane: '%1', to: 'api-b', text: 'x' })).recipients).toEqual([{ name: 'api-b', state: 'queued' }])
+    expect((await t.ask({ action: 'send', pane: '%1', to: 'api-b', text: 'x' })).recipients).toEqual([{ name: 'api-b-api-', state: 'queued' }])
   })
 
   it('tells apart teammates that share a title, the sender included, by the start of their ids', async () => {
@@ -243,19 +243,19 @@ describe('harness send', () => {
       tabs: [{ id: 'app', name: 'app', panes: ['efedc3c7-lead', '07934321-one', '11112222-two'].map((agentId) => ({ machineId: 'm1', agentId })) }],
     })
     const roster = String((await t.ask({ action: 'send', pane: '%1' })).roster)
-    expect(roster).toContain('Ask teammate to create notes (07934321)')
-    expect(roster).toContain('Ask teammate to create notes (11112222)')
+    expect(roster).toContain('Ask teammate to create notes-0793')
+    expect(roster).toContain('Ask teammate to create notes-1111')
     expect((await t.ask({ action: 'send', pane: '%1', to: 'Ask teammate to create notes', text: 'x' })).error).toBe('AMBIGUOUS_RECIPIENT')
-    expect((await t.ask({ action: 'send', pane: '%1', to: 'Ask teammate to create notes (07934321)', text: 'x' })).recipients)
-      .toEqual([{ name: 'Ask teammate to create notes (07934321)', state: 'queued' }])
+    expect((await t.ask({ action: 'send', pane: '%1', to: 'Ask teammate to create notes-0793', text: 'x' })).recipients)
+      .toEqual([{ name: 'Ask teammate to create notes-0793', state: 'queued' }])
     expect((await t.ask({ action: 'send', pane: '%1', to: '11112222', text: 'x' })).recipients)
-      .toEqual([{ name: 'Ask teammate to create notes (11112222)', state: 'queued' }])
+      .toEqual([{ name: 'Ask teammate to create notes-1111', state: 'queued' }])
     // Its header names the sender as its teammates' roster does, so a reply finds it.
     const history = await t.ask({ action: 'history' }) as { messages: Array<{ from: { name: string } }> }
-    expect(history.messages.map((m) => m.from.name)).toEqual(['Ask teammate to create notes (efedc3c7)', 'Ask teammate to create notes (efedc3c7)'])
+    expect(history.messages.map((m) => m.from.name)).toEqual(['Ask teammate to create notes-efed', 'Ask teammate to create notes-efed'])
     // A title no one else has stays as it is.
     const plain = setup()
-    expect(String((await plain.ask({ action: 'send', pane: '%1' })).roster)).toMatch(/^ {2}api {2}/m)
+    expect(String((await plain.ask({ action: 'send', pane: '%1' })).roster)).toMatch(/^ {2}api-api {2}/m)
   })
 
   describe('one name per harness, Name-xxxx', () => {
@@ -300,9 +300,9 @@ describe('harness send', () => {
       tabs: [{ id: 'app', name: 'app', panes: ['lead', 'cx', 'dots'].map((agentId) => ({ machineId: 'm1', agentId })) }],
     })
     expect((await t.ask({ action: 'send', pane: '%1', to: 'claude-code-2026-10-12-02-15', text: 'x' })).recipients)
-      .toEqual([{ name: 'claude-code-2026-10-1...', state: 'queued' }])
+      .toEqual([{ name: 'claude-code-2026-10-1...-cx', state: 'queued' }])
     expect((await t.ask({ action: 'send', pane: '%1', to: 'claude-code-2026-10-1…', text: 'x' })).recipients)
-      .toEqual([{ name: 'claude-code-2026-10-1...', state: 'queued' }])
+      .toEqual([{ name: 'claude-code-2026-10-1...-cx', state: 'queued' }])
     // A title that is nothing but an ellipsis is no stem for every name.
     expect((await t.ask({ action: 'send', pane: '%1', to: 'zzz', text: 'x' })).error).toBe('UNKNOWN_RECIPIENT')
   })
@@ -348,7 +348,7 @@ describe('harness send', () => {
     expect(await offAndDown.ask({ action: 'send', pane: '%1', to: 'api', text: 'x' })).toEqual(refused)
     // On again: it sends at the next look.
     off.setting(true)
-    expect((await off.ask({ action: 'send', pane: '%1', to: 'api', text: 'x' })).recipients).toEqual([{ name: 'api', state: 'queued' }])
+    expect((await off.ask({ action: 'send', pane: '%1', to: 'api', text: 'x' })).recipients).toEqual([{ name: 'api-api', state: 'queued' }])
     const down = setup({ backendStatus: 500 })
     expect(await down.ask({ action: 'send', pane: '%1', to: 'api', text: 'x' })).toMatchObject({ error: 'DIRECTORY_UNAVAILABLE' })
   })
@@ -396,7 +396,7 @@ describe('harness send', () => {
       t.notice({ type: 'desk_changed', revision: 5 })
       await new Promise((settle) => setTimeout(settle, 0))
     })
-    expect(await t.ask({ action: 'send', pane: '%1', to: 'api', text: 'x' })).toEqual({ error: 'NOT_IN_TAB', detail: 'api is no longer in a tab with you. Nothing was sent.' })
+    expect(await t.ask({ action: 'send', pane: '%1', to: 'api', text: 'x' })).toEqual({ error: 'NOT_IN_TAB', detail: 'api-api is no longer in a tab with you. Nothing was sent.' })
     expect(t.delivered).toEqual([])
     expect((await t.ask({ action: 'history' })).messages).toEqual([])
   })
@@ -423,7 +423,7 @@ describe('harness send', () => {
     } })
     t.service.start()
     const reply = await t.ask({ action: 'send', pane: '%1', to: 'phone', text: 'when you are back' })
-    expect(reply.recipients).toEqual([{ name: 'phone', state: 'queued', reason: 'that machine is away: it is handed over once it is back' }])
+    expect(reply.recipients).toEqual([{ name: 'phone-phon', state: 'queued', reason: 'that machine is away: it is handed over once it is back' }])
     away = false
     t.tick(60_000)
     await vi.advanceTimersByTimeAsync(TICK_MS)
@@ -485,7 +485,7 @@ describe('a harness and the harnesses it started', () => {
     start('lead', 'web')
     start('lead', 'api')
     const refused = await t.ask({ action: 'send', pane: '%1', to: 'web', text: 'x' })
-    expect(refused).toEqual({ error: 'UNKNOWN_RECIPIENT', detail: 'No teammate named "web" in this tab. Teammates: api, phone.' })
+    expect(refused).toEqual({ error: 'UNKNOWN_RECIPIENT', detail: 'No teammate named "web" in this tab. Teammates: api-api, phone-phon.' })
     expect(await t.ask({ action: 'send', pane: '%3', to: 'lead', text: 'x' })).toMatchObject({ error: 'NO_TEAMMATES' })
     const roster = await t.ask({ action: 'send', pane: '%1' })
     expect(roster.roster).toContain('Teammates:')
@@ -493,7 +493,7 @@ describe('a harness and the harnesses it started', () => {
     expect(roster.roster).not.toContain('started you')
     // A child in the tab is a teammate like any other: reached through the tab, and logged there.
     const both = await t.ask({ action: 'send', pane: '%1', to: 'api', text: 'sync' })
-    expect(both).toMatchObject({ tab: 'app', recipients: [{ name: 'api', state: 'queued' }] })
+    expect(both).toMatchObject({ tab: 'app', recipients: [{ name: 'api-api', state: 'queued' }] })
     expect(t.delivered.map(([agentId]) => agentId)).toEqual(['api'])
   })
 
@@ -542,7 +542,7 @@ describe('a harness and the harnesses it started', () => {
     const titled = { ...session('abcdef99-1', '%3'), title: 'so we have built it, then' } as unknown as RegisteredSession
     const t = setup({ agents: [session('lead', '%1', 'codex'), titled],
       tabs: [{ id: 'app', name: 'app', panes: [{ machineId: 'm1', agentId: 'lead' }, { machineId: 'm1', agentId: 'abcdef99-1' }] }] })
-    expect((await t.ask({ action: 'send', pane: '%1', to: 'abcdef', text: 'x' })).recipients).toEqual([{ name: 'so we have built it, then', state: 'queued' }])
+    expect((await t.ask({ action: 'send', pane: '%1', to: 'abcdef', text: 'x' })).recipients).toEqual([{ name: 'so we have built it, then-abcd', state: 'queued' }])
     // Too short to be an id's start.
     expect((await t.ask({ action: 'send', pane: '%1', to: 'abcde', text: 'x' })).error).toBe('UNKNOWN_RECIPIENT')
   })
@@ -1014,10 +1014,10 @@ describe('the roster note and the directory', () => {
     const t = setup({ tabs })
     const roster = async (pane: string) => String((await t.ask({ action: 'send', pane })).roster)
     // The leader is told it leads; its teammates, on this machine, by the name they reach it by. No shared tab's lines.
-    expect(await roster('%1')).toBe(['[Harness] Agent Messages are on in tab "app". Teammates:', '  api    Claude Code · studio · api',
-      '  phone  Claude Code · laptop · app', RULES, LEADER_ROLE].join('\n'))
-    expect(await roster('%2')).toBe(['[Harness] Agent Messages are on in tab "app". Teammates:', '  lead   Codex · studio · lead',
-      '  phone  Claude Code · laptop · app', RULES, WORKER_ROLE('lead')].join('\n'))
+    expect(await roster('%1')).toBe(['[Harness] Agent Messages are on in tab "app". Teammates:', '  api-api     Claude Code · studio · api',
+      '  phone-phon  Claude Code · laptop · app', RULES, LEADER_ROLE].join('\n'))
+    expect(await roster('%2')).toBe(['[Harness] Agent Messages are on in tab "app". Teammates:', '  lead-lead   Codex · studio · lead',
+      '  phone-phon  Claude Code · laptop · app', RULES, WORKER_ROLE('lead-lead')].join('\n'))
     // The notes in each agent's inbox say it too.
     t.service.start()
     await vi.advanceTimersByTimeAsync(0)
@@ -1128,7 +1128,7 @@ describe('the roster note and the directory', () => {
     expect(notes('ptyhost\u0000p1\u0000%3')).toHaveLength(1)
     // `harness send` from tmux's `%3` is lead's, never the pty host pane's of the same id.
     const sent = await t.ask({ action: 'send', pane: '%3', to: 'api', text: 'over to you' })
-    expect(sent.recipients).toEqual([{ name: 'api', state: 'queued' }])
+    expect(sent.recipients).toEqual([{ name: 'api-api', state: 'queued' }])
     await vi.advanceTimersByTimeAsync(TICK_MS)
     const delivery = (JSON.parse(fs.readFileSync(join(root, 'state', 'state.json'), 'utf8')).local as Array<{ agentId: string; pane: string }>).find((d) => d.agentId === 'api')!
     expect(delivery.pane).toBe('ptyhost\u0000p1\u0000%3')
@@ -1139,15 +1139,15 @@ describe('the roster note and the directory', () => {
     const tabs = [{ id: 'app', name: 'app', panes: [{ machineId: 'm1', agentId: 'a' }, { machineId: 'm1', agentId: 'b' }] }]
     const t = setup({ tabs, agents: [ptySession('a', '%5'), session('b', '%6')] })
     expect((await t.ask({ action: 'send', pane: '%5', to: 'b', text: 'hi' })).error).toBe('NOT_A_HARNESS')
-    expect((await t.ask({ action: 'send', pane: 'p1:%5', to: 'b', text: 'hi' })).recipients).toEqual([{ name: 'b', state: 'queued' }])
+    expect((await t.ask({ action: 'send', pane: 'p1:%5', to: 'b', text: 'hi' })).recipients).toEqual([{ name: 'b-b', state: 'queued' }])
     expect((await t.ask({ action: 'send', pane: 'p2:%5', to: 'b', text: 'hi' })).error).toBe('NOT_A_HARNESS')
   })
 
   it('names a versioned pty host\'s pane by its own instance: p2-0.4.21-dev.win1:%7 and p2-h0123456789ab:%7', async () => {
     const tabs = [{ id: 'app', name: 'app', panes: ['a', 'b', 'c'].map((agentId) => ({ machineId: 'm1', agentId })) }]
     const t = setup({ tabs, agents: [ptySession('a', '%7', 'claude', 'p2-0.4.21-dev.win1'), ptySession('b', '%7', 'claude', 'p2-h0123456789ab'), session('c', '%6')] })
-    expect((await t.ask({ action: 'send', pane: 'p2-0.4.21-dev.win1:%7', to: 'c', text: 'hi' })).recipients).toEqual([{ name: 'c', state: 'queued' }])
-    expect((await t.ask({ action: 'send', pane: 'p2-h0123456789ab:%7', to: 'c', text: 'hi' })).recipients).toEqual([{ name: 'c', state: 'queued' }])
+    expect((await t.ask({ action: 'send', pane: 'p2-0.4.21-dev.win1:%7', to: 'c', text: 'hi' })).recipients).toEqual([{ name: 'c-c', state: 'queued' }])
+    expect((await t.ask({ action: 'send', pane: 'p2-h0123456789ab:%7', to: 'c', text: 'hi' })).recipients).toEqual([{ name: 'c-c', state: 'queued' }])
     expect((await t.ask({ action: 'send', pane: 'p2-0.4.22:%7', to: 'c', text: 'hi' })).error).toBe('NOT_A_HARNESS')
   })
 
