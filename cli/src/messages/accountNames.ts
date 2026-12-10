@@ -75,7 +75,8 @@ function idLengths<G extends { id: string }>(group: readonly G[]): Map<G, number
  * that label is, `?/` where nothing is left of it: unprefixed, it would read as one of the account's own. One of the
  * account's own is told apart from the account's others alone, so another account's harness never lengthens its name,
  * whatever that harness is called or its id; another account's is told apart from every harness of its name, the
- * account's own included, so it carries more of its id rather than read as one of them.
+ * account's own included, so it carries more of its id rather than read as one of them, and is marked where all of its
+ * id is not enough.
  */
 export function nameAll(entries: readonly NameEntry[]): Map<string, string> {
   const groups = new Map<string, Array<{ member: Member; base: string; id: string; theirs: boolean }>>()
@@ -90,11 +91,27 @@ export function nameAll(entries: readonly NameEntry[]): Map<string, string> {
     groups.set(base.toLowerCase(), group)
   }
   const names = new Map<string, string>()
+  const others: Member[] = []
   for (const group of groups.values()) {
     const own = idLengths(group.filter((g) => !g.theirs)), all = idLengths(group)
-    for (const g of group) names.set(key(g.member), `${g.base}-${g.id.slice(0, (g.theirs ? all : own).get(g)!)}`)
+    for (const g of group) {
+      names.set(key(g.member), `${g.base}-${g.id.slice(0, (g.theirs ? all : own).get(g)!)}`)
+      if (g.theirs) others.push(g.member)
+    }
   }
+  // Another account's harness never has a name one of the account's own has, which would leave that one reachable by
+  // its name no more: told apart by all of its id and still the same (its whole id the start of the own one's), or
+  // named as an own title shaped as a name reads, it is marked `~` (security review, 2026-12-11).
+  const owns = new Set(entries.filter((e) => e.account === undefined).map((e) => names.get(key(e.member))!.toLowerCase()))
+  for (const m of others) names.set(key(m), unlike(names.get(key(m))!, owns))
   return names
+}
+
+/** `name`, marked with `~` as many times as it takes, within NAME_MAX, to be none of `taken` (names in lower case). */
+function unlike(name: string, taken: ReadonlySet<string>): string {
+  let marked = name
+  for (let n = 1; n <= NAME_MAX && taken.has(marked.toLowerCase()); n++) marked = `${cutTo(name, NAME_MAX - n)}${'~'.repeat(n)}`
+  return marked
 }
 
 /** Whether `wanted` is the whole of a name the engine cut short: Codex titles its terminal with the folder cut to fit
