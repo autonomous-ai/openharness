@@ -91,6 +91,23 @@ describe('checkBuild', () => {
     expect(() => checkBuild(result)).not.toThrow()
   })
 
+  it("fails an import of Node's module built-in by either name and of every kind: it loads any module by name", async () => {
+    // Each line loads left-pad through it, and the metafile names only the built-in.
+    const { result } = await bundle({
+      'entry.mjs': [
+        "import { createRequire } from 'node:module'",
+        "try { createRequire(import.meta.url)('left-pad') } catch {}",
+        "try { require('module')._load('left-pad') } catch {}",
+        "try { (await import('node:module')).createRequire(import.meta.url)('left-pad') } catch {}",
+        '',
+      ].join('\n'),
+    })
+    const imports = Object.values(result.metafile!.outputs).flatMap((output) => output.imports)
+    expect(imports.map(({ kind, path }) => `${kind} ${path}`).sort()).toEqual(['dynamic-import node:module', 'import-statement node:module', 'require-call module'])
+    expect(byNameLoads(result.metafile!).map(({ module }) => module).sort()).toEqual(['module', 'node:module', 'node:module'])
+    expect(failure(result).split('\n').slice(1).sort()).toEqual(['  out/entry.mjs: module', '  out/entry.mjs: node:module'])
+  })
+
   it('fails require() and import() with a name the bundler cannot read, at log level silent', async () => {
     const { result } = await bundle({
       'entry.mjs': 'const name = process.argv[2]\ntry { require(name) } catch {}\nawait import(name)\n',
@@ -173,6 +190,9 @@ describe('bundleRuntime', () => {
     expect(run('node:fs')).toBe('object')
     expect(run('fs')).toBe('object')
     expect(run('left-pad')).toBe('harness loads no module by name: left-pad')
+    // A built-in, but one that loads any module by name.
+    expect(run('module')).toBe('harness loads no module by name: module')
+    expect(run('node:module')).toBe('harness loads no module by name: node:module')
   })
 
   it('keeps ws working: 64 KiB of bytes and a UTF-8 text each way over a local socket', async () => {
