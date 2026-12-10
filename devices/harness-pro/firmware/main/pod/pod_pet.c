@@ -298,7 +298,7 @@ static uint32_t next_step_ms(const char *engine, pod_scene_t scene, uint32_t clo
     bool hold = false;   // SEND holds its last step instead of wrapping
     ht_pet_state_t state = HT_PET_IDLE;
     if (e) {
-        if (e->bars || e->waves) return beat ? POD_PH_ANIM_MS - clock_ms % POD_PH_ANIM_MS : POD_PET_STEP_MS;   // drawn from the clock: every frame the beat allows
+        if (e->bars || e->waves) return beat ? POD_PET_STEP_MS - clock_ms % POD_PET_STEP_MS : POD_PET_STEP_MS;   // drawn from the clock: every 33 ms frame (#5086), on it
         step_ms = beat_step_ms(e->step_ms, beat);
         if (scene == POD_SCENE_SEND) {
             hold = true;

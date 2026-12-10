@@ -214,7 +214,7 @@ void ph_needs_sent(pod_out_frame_t *);
 // "All clear" (nothing there without a hint), Ripple its rings and core with no check, Orbit only its two rings; StandBy keeps the time
 // and date and draws the hint on y 516 in place of the equaliser and "N working". The next frame after the link is back draws them all again.
 void ph_needs_calm(pod_out_frame_t *, const pod_nav_t *, pod_model_t *, uint32_t now_ms);
-// Ms to the scene's next change: the 66 ms beat (POD_PH_ANIM_MS) while something moves, 60000 for an Orbit with no dot (unlinked, or nobody
+// Ms to the scene's next change: the 33 ms frame (POD_PET_STEP_MS) while something moves, 60000 for an Orbit with no dot (unlinked, or nobody
 // working), which holds still until a feed changes it.
 uint32_t ph_needs_calm_next_ms(const pod_nav_t *, const pod_model_t *, uint32_t now_ms);
 // v7's check (checkSvg: M5 12.5 l4.5 4.5 L19 7.5 in a 24-unit box, a 2.8-unit stroke, round caps and join), `size` px across, centred on

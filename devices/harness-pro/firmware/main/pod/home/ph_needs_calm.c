@@ -171,5 +171,7 @@ void ph_needs_calm(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uin
 uint32_t ph_needs_calm_next_ms(const pod_nav_t *nav, const pod_model_t *m, uint32_t now_ms)
 {
     const bool still = nav->calm == POD_CALM_ORBIT && (!m->linked || pod_home_working(m) == 0);
-    return still ? 60000 : POD_PH_ANIM_MS - now_ms % POD_PH_ANIM_MS;   // still: a feed (the link, a turn) redraws it (Notices' edge)
+    // Moving: every 33 ms frame (#5086: drawn from the clock alone, at most ~10 ms a frame on the device). Still: a feed (the link, a
+    // turn) redraws it (Notices' edge).
+    return still ? 60000 : POD_PET_STEP_MS - now_ms % POD_PET_STEP_MS;
 }
