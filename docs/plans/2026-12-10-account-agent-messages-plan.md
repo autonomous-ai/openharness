@@ -647,8 +647,10 @@ Commits: `Agent Messages: started takes the starter's computer from the relay's 
 **Interfaces:**
 - Consumes: Tasks 6, 7 and 11.
 - Produces: `press(payload, asker)` passes `asker.machine?.machineId ?? ''`; `keys` from a pane presses here with
-  `self()`. `keySend`'s deps: `mates` over `reach(me)` with `learnNames`, `match: matchNamed`, `logTabs` by call 4 and
-  `logTabsFor`, `scope: computerScope`, `computer: machineName`. `recordKeys` records `entry.tabs`. A `press` whose keys
+  `self()`. `keySend`'s deps: `mates(me, name)` over `reach(me)` with `learnNamesFor` (it waits only for the computer of
+  the one known harness `name` finds by its whole `Name-xxxx` or a 6+ agent-id prefix; any other name, bare or a name
+  prefix, waits for every computer), `match: matchNamed`, `logTabs` by call 4 and `logTabsFor`, `scope: computerScope`,
+  `computer: machineName`. `recordKeys` records `entry.tabs`. A `press` whose keys
   hold a key outside `KEY_NAMES` is answered `BAD_KEY`, not `INVALID_REQUEST`.
 
 - [ ] **Step 1: Failing tests** (relayed askers with `machine`):
@@ -674,8 +676,10 @@ Commits: `Agent Messages: started takes the starter's computer from the relay's 
 **Interfaces:**
 - Produces:
   - `agent_messages` `{ action: 'resolve', name }`, local only (with `send`, `keys`, `wake` in the local list): on,
-    fresh read, `learnNames` over the account, `matchNamed` over the account's harnesses and the directory's other
-    accounts' harnesses. Answers `{ machineId, agentId, name, machine }`; refuses `MESSAGES_OFF`,
+    fresh read, `learnNamesFor` over the account (only the computer of the one known harness the name finds by its
+    whole `Name-xxxx` or a 6+ agent-id prefix; any other name waits for every computer), `matchNamed` over the
+    account's harnesses and the directory's other accounts' harnesses. Answers `{ machineId, agentId, name, machine }`;
+    refuses `MESSAGES_OFF`,
     `DIRECTORY_UNAVAILABLE`, `UNKNOWN_RECIPIENT`, `AMBIGUOUS_RECIPIENT`, `OTHER_ACCOUNT` (another account's harness, or
     one on a computer the account does not list).
   - `showCommand`: when `target()` throws `UNKNOWN_HARNESS` with no `--machine` and no program token, ask `resolve` of

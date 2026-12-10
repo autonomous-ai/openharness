@@ -290,6 +290,9 @@ Reviewed revision: ______  Reviewer: ______
      reads younger than 2 s reused. It already returns every tab of the account, at most 24 × 64 panes, about 100 KB.
    - `who` asks go to each computer of the account at most once a minute. That is bounded by the account's computers,
      not its harnesses.
+   - A request waits only for the computers it needs: a name that finds one known harness (its whole `Name-xxxx` or
+     6+ characters of its agent id) waits for that harness's computer; any other name, bare or a name prefix, waits
+     for every computer; `harness send` alone waits for its tabmates' computers.
    - The teammate note's size stays bounded by the harness's own tabs plus one line.
    - A test asserts the note's bound and the 200-harness list bound.
    - Removals reach readers: a tab or pane gone from the read leaves the directory at the next push.
