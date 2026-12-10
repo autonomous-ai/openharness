@@ -401,7 +401,13 @@ export class Browsers {
     await Promise.all(waiting.map(agentId => {
       this.set(agentId, BUILDING)
       const generation = this.generation(agentId)
-      return this.queue(agentId, () => this.launch(agentId, generation))
+      return this.queue(agentId, () => {
+        // A start queued before this one, whose measure began before setup ended, may have put the agent back in the
+        // wait. Left there, it was ready and still waiting: a later failed setup showed over its running browser, and a
+        // later setup started it a second time (review, #5080).
+        this.waiting.delete(agentId)
+        return this.launch(agentId, generation)
+      })
     }))
   }
 
