@@ -8,7 +8,7 @@
  * write lock and the control lease.
  */
 import { AgentClientError, type Daemon, openDaemon, type Where } from '../agentClient/daemon.js'
-import { accountScope, accountTabsOf, type Directory, inAccount, leads, type Member } from './directory.js'
+import { accountScope, accountTabsOf, type Directory, inAccount, keysTab, leads, type Member } from './directory.js'
 import { type LogTab, logTabsFor } from './logTabs.js'
 import { MessageError } from './model.js'
 import { KEYS_TIMES, keysLogLine, keysRefusal, terminalKey, type KeyPressRequest, type KeyPressResult, type KeysCode,
@@ -44,8 +44,6 @@ export interface KeyPressDeps {
   log(line: string): void
   now(): number
 }
-
-const same = (a: Member, b: Member): boolean => a.machineId === b.machineId && a.agentId === b.agentId
 
 /**
  * The door's answer (core/input.ts `agent_keys`: `{ ok: true, pressed }`, or `{ ok: false, code, pressed, key?,
@@ -119,11 +117,8 @@ export function createKeyPress(deps: KeyPressDeps): (request: KeyPressRequest, a
     // harness of the account that is only in another account's tab is not the account's to press keys in.
     const scope = accountScope(directory, (machineId) => deps.ownMachine(machineId))
     const tabsOf = (member: Member): string[] => accountTabsOf(scope, member).map((tab) => tab.id)
-    const fromTabs = accountTabsOf(scope, from), toTabs = tabsOf(to)
-    // The command's tab (the plan's call 4): one both are in, else the first the sender leads, else the sender's first.
-    // A sender in no tab of the account leaves it unknown: refused, and kept out of every tab's history.
-    const primary = fromTabs.find((tab) => toTabs.includes(tab.id))
-      ?? fromTabs.find((tab) => !!tab.leader && same(tab.leader, from)) ?? fromTabs[0]
+    // A sender in no tab of the account leaves the command's tab unknown: refused, and kept out of every tab's history.
+    const primary = keysTab(scope, from, to)
     if (primary) {
       tabId = primary.id
       tabs = logTabsFor({ from, to: [to], here: (member) => member.machineId === deps.self(), primary: primary.id, tabsOf })

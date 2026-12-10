@@ -49,7 +49,7 @@ import { agentProject } from '../lib/agentProject.js'
 import { agentSettingsPath, askThePersonFirst, readAgentSettings } from '../lib/agentSettings.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import { primaryRuntime, sessionForPaneId, terminalRouteKey } from '../lib/terminalRuntime.js'
-import { accountTabsOf, type DirectoryTab, inAccount, MessageDirectory, type Member } from './directory.js'
+import { accountTabsOf, type DirectoryTab, inAccount, keysTab, MessageDirectory, type Member } from './directory.js'
 import { PaneInbox } from './inbox.js'
 import { Mailbox, type MailboxAgent } from './mailbox.js'
 import { CHUNK_BYTES, chunkCount, type DeliveryStatus, type FileHeader, fileLine, type FromTab, LIMITS, LONG_TEXT, longAdvice, type Message, MessageError, messageId, NOT_FROM_ASKER, note, parseFileHeader, parseMessage, type Recipient, rendered, shown, type TabNote, type Teammate } from './model.js'
@@ -1855,14 +1855,12 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       return { mates: distinct(me, peers, names), myName: names.get(key(me))! }
     },
     match: matchNamed,
-    // The command's tab by the plan's call 4, as the target's computer finds it (keyPress.ts): one of the account's own
-    // tabs both are in, else the first the leader leads, else the leader's first. None for a target in no tab of the
+    // The command's tab, as the target's computer finds it (directory.ts `keysTab`). None for a target in no tab of the
     // account: an own harness only in another account's tab, whose leader is that account's to name.
     logTabs: (me, mate) => {
       const scope = directory.account()
       if (!inAccount(scope, mate)) return null
-      const mine = accountTabsOf(scope, me)
-      const tab = mine.find((t) => t.panes.some((p) => key(p) === key(mate))) ?? mine.find((t) => !!t.leader && key(t.leader) === key(me)) ?? mine[0]
+      const tab = keysTab(scope, me, mate)
       return tab ? { tabId: tab.id, tabs: logTabsFor({ from: me, to: [mate], here: (m) => m.machineId === self(), primary: tab.id, tabsOf: ownTabIds }) } : null
     },
     scope: computerScope,

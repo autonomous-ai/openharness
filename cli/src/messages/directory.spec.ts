@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { accountScope, accountTabsOf, type DirectoryTab, inAccount, leads, type Member, MessageDirectory } from './directory.js'
+import { accountScope, accountTabsOf, type DirectoryTab, inAccount, keysTab, leads, type Member, MessageDirectory } from './directory.js'
 
 /* The account's own part of the directory (docs/plans/2026-12-10-account-agent-messages-design.md, section 1): its own
  * tabs and harnesses, and who leads, from the account's own tab data only. This computer is m1, the account's other
@@ -91,6 +91,22 @@ describe('the account in the directory', () => {
     expect(leads(scope, BOB)).toBe(false)
     // Another account's tab never makes a leader, even of this account's own harness.
     expect(leads(scope, pane('m1', 'guest'))).toBe(false)
+  })
+
+  it('a key command\'s tab: one both are in, else the first the leader leads, else the leader\'s first', async () => {
+    const directory = directoryOver([
+      { id: 'docs', name: 'docs', panes: [LEAD] },
+      { id: 'app', name: 'app', panes: [LEAD, API], leader: LEAD },
+      { id: 'web', name: 'web', panes: [LEAD, WEB] },
+    ])
+    await directory.refresh()
+    const scope = directory.account()
+    expect(keysTab(scope, LEAD, WEB)?.id).toBe('web')
+    expect(keysTab(scope, LEAD, OPS)?.id).toBe('app')
+    // `app` is not api's to lead, and the first of its tabs.
+    expect(keysTab(scope, API, OPS)?.id).toBe('app')
+    // A leader in no tab of the account: its own harness in Bob's tab included.
+    expect(keysTab(scope, GUEST, WEB)).toBeUndefined()
   })
 
   it('off, there is no account', async () => {

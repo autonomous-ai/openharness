@@ -111,6 +111,15 @@ export function leads(scope: AccountScope, member: Member): boolean {
   return scope.tabs.some((tab) => !!tab.leader && same(tab.leader, member) && tab.panes.some((p) => same(p, member)))
 }
 
+/** The tab a key command's entry belongs to (the plan's call 4), the same on the leader's computer and the target's: one
+ *  of the account's own tabs both are in, else the first the leader leads, else the leader's first. None for a leader in
+ *  no tab of the account. */
+export function keysTab(scope: AccountScope, leader: Member, target: Member): DirectoryTab | undefined {
+  const mine = accountTabsOf(scope, leader)
+  return mine.find((tab) => tab.panes.some((p) => same(p, target)))
+    ?? mine.find((tab) => !!tab.leader && same(tab.leader, leader)) ?? mine[0]
+}
+
 export interface DirectoryDeps {
   read(): Promise<unknown>
   /** The directory changed: deliveries and notes may need another look. */
