@@ -377,9 +377,19 @@ class UploadCircle(unittest.TestCase):
     # A commander entry whose version is not X.Y.Z stops the upload, as in devices/harness-pro's script: it is
     # never bumped from, and an explicit version does not skip it.
     def test_commander_version_not_xyz_stops(self):
-        for entry in ({'version': '1.2'}, {'version': '1.2.3-beta'}, {'version': 7}, {}, '1.2.2'):
+        for entry in ({'version': '1.2'}, {'version': '1.2.3-beta'}, {'version': 7}, {}):
             with self.subTest(entry=entry):
                 self.assert_unread_stops(json.dumps({'commander': entry}).encode(), 'is not X.Y.Z')
+
+    # A commander entry that is not an object stops too, naming the key and what it found (#5109): falsy ones
+    # included, as only a missing key or null is absent. A long one is cut to 60 characters.
+    def test_non_object_commander_entry_stops(self):
+        long = list(range(100))
+        for entry, found in (([1, 2], 'array [1, 2]'), ('x', "string 'x'"), (0, 'number 0'), ([], 'array []'),
+                             (False, 'boolean False'), ('1.2.2', "string '1.2.2'"), (long, 'array ' + repr(long)[:60])):
+            with self.subTest(entry=entry):
+                self.assert_unread_stops(json.dumps({'commander': entry}).encode(),
+                                         f'/{META}: manifest commander entry is {found}, not an object')
 
     # A readable manifest with no commander key (the first release of this key) starts from version.txt.
     def test_manifest_without_commander_publishes_from_version_txt(self):
@@ -402,6 +412,18 @@ class UploadCircle(unittest.TestCase):
         self.assertIn('>> current published version (from metadata.json): 1.2.2', self.out)
         self.assert_commander(self.manifest())
 
+    # The user's .curlrc is never read (#5109): one that says `include` put the response headers before the body,
+    # so the manifest was not JSON and a good release stopped.
+    def test_user_curlrc_is_not_read(self):
+        home = self.tmp / 'home'
+        home.mkdir()
+        (home / '.curlrc').write_text('include\n')
+        self.seed(META, {'harness-pro': {'version': '0.1.25'}, 'commander': {'version': '1.2.2'}})
+        self.assertEqual(self.run_upload('--no-build', CURL_HOME=str(home), HOME=str(home),
+                                         XDG_CONFIG_HOME=str(home)), 0, self.out)
+        self.assertIn('>> current published version (from metadata.json): 1.2.2', self.out)
+        self.assert_commander(self.manifest())
+
     # The read asks caches for a fresh copy, as devices/harness-pro's script does: a cached manifest names an
     # older version, and the merge's generation check covers only the write, never the version read here.
     def test_published_version_is_read_past_caches(self):
@@ -416,6 +438,8 @@ class UploadCircle(unittest.TestCase):
         calls = [json.loads(line) for line in curl_log.read_text().splitlines()]
         self.assertEqual(len(calls), 1, calls)
         self.assertIn(['-H', 'Cache-Control: no-cache'], [calls[0][i:i + 2] for i in range(len(calls[0]))])
+        # -q, which curl honours only as the first argument: no .curlrc is read (#5109).
+        self.assertEqual(calls[0][0], '-q', calls)
 
     # The merge reads the bucket's own copy again (#5051), and one that is not a JSON object stops there even when
     # the public copy read well in step 1 (a cached copy, or a write in between). Here the public copy is served
