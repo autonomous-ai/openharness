@@ -721,11 +721,11 @@ static void pet_wakes_at_next_step(void) {
     pod_ui_turn(&U, "m1", "started", "", 0, now);                // working: the equaliser and the spinner step at 66 ms
     for (uint32_t t = now + 1; t < now + 800; t += 5) CHECK(pod_ui_wake_ms(&U, t) >= 1 && pod_ui_wake_ms(&U, t) <= 217);   // the pet's own step, and the seconds
     pod_ui_turn(&U, "m1", "done", "", 0, now + 900);
-    pod_ui_focus(&U, "c1", now + 1000);                          // Codex listening: on the beat
+    pod_ui_focus(&U, "c1", now + 1000);                          // Codex listening: every 33 ms frame, on it (its waves are drawn from the clock)
     expect(pod_nav_act(&U.nav, &U.model, POD_A_TALK, 0, now + 1000), POD_FX_VOICE_BEGIN, "c1");
     CHECK(top() == POD_V_TALK);
-    CHECK(pod_ui_wake_ms(&U, now + 1234) <= POD_PH_ANIM_MS);
-    for (uint32_t t = now + 1100; t < now + 1400; t += 3) CHECK(pod_ui_wake_ms(&U, t) <= POD_PH_ANIM_MS);
+    CHECK(pod_ui_wake_ms(&U, now + 1234) <= POD_PET_STEP_MS);
+    for (uint32_t t = now + 1100; t < now + 1400; t += 3) CHECK(pod_ui_wake_ms(&U, t) <= POD_PET_STEP_MS && (t + pod_ui_wake_ms(&U, t)) % POD_PET_STEP_MS == 0);
     pod_ui_talk_over(&U, now);
     pod_ui_focus(&U, "x1", now + 3000);                          // an engine with no pet, idle: a still logo, the second beat
     CHECK(pod_ui_wake_ms(&U, now + 3001) == 1000);   // idle, no timer: pod_pet_next_step_ms's 1 s for a still logo, not phased to the clock

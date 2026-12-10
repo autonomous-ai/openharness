@@ -413,6 +413,35 @@ static void calm_model(pod_calm_t calm)
     CN.calm = calm;
 }
 static void calm_at(uint32_t now) { fresh(); ph_needs_calm(&F, &CN, &CM, now); }
+static uint32_t scene_hash(void)
+{
+    uint32_t h = 2166136261u;
+    for (int i = 0; i < S.count; i++)
+        for (size_t k = 0; k < sizeof S.runs[i]; k++) h = (h ^ ((const unsigned char *)&S.runs[i])[k]) * 16777619u;
+    return h;
+}
+// A moving calm scene (#5086): it wakes on the 33 ms frame (POD_PET_STEP_MS), never between.
+// It is drawn from the clock alone, so the scene at a time is the same whatever frames came before it (33 ms apart or 66): the
+// faster frame makes it smoother, never faster.
+static void calm_moves_every_frame(void)
+{
+    for (uint32_t t = 1000; t < 1400; t += 7) {
+        const uint32_t ms = ph_needs_calm_next_ms(&CN, &CM, t);
+        CHECK(ms >= 1 && ms <= POD_PET_STEP_MS && (t + ms) % POD_PET_STEP_MS == 0);
+    }
+    const uint32_t end = 99 * POD_PH_ANIM_MS;
+    uint32_t prev = 0, at_end[2];
+    for (int cadence = 0; cadence < 2; cadence++) {
+        const uint32_t step = cadence ? POD_PH_ANIM_MS : POD_PET_STEP_MS;
+        for (uint32_t t = end - 30 * step; t <= end; t += step) {
+            calm_at(t);
+            prev = scene_hash();
+        }
+        at_end[cadence] = prev;
+    }
+    calm_at(end);
+    CHECK(at_end[0] == at_end[1] && at_end[0] == scene_hash());
+}
 // The text runs drawn in one face, joined in drawing order ("10" ":" "42" reads "10:42").
 static const char *face_text(const ht_pro_font_t *f)
 {
@@ -516,7 +545,7 @@ static void views_test_needs_calm(void)
     calm_at(1000); CHECK(text_run(":")->fg == ht_rgb(ph_mix(0xFFFFFF, 0x000000, 25)) && text_run("10")->fg == ht_rgb(0xFFFFFF));
     calm_at(500);  { const uint16_t mid = text_run(":")->fg; CHECK(mid != ht_rgb(0xFFFFFF) && mid != ht_rgb(ph_mix(0xFFFFFF, 0x000000, 25))); }
     calm_at(2000); CHECK(text_run(":")->fg == ht_rgb(0xFFFFFF));
-    CHECK(ph_needs_calm_next_ms(&CN, &CM, 0) <= POD_PH_ANIM_MS);
+    calm_moves_every_frame();   // the colon breathes, the equaliser beats
     // the clock runs on: 61 s later it reads 10:43; 12-hour time with the offset of Vietnam reads 5:42, no AM or PM
     calm_at(61000); CHECK(!strcmp(face_text(&ph_num_230), "10:43"));
     pod_model_wall(&CM, 1796812920u, 420, false, 0);
@@ -542,7 +571,7 @@ static void views_test_needs_calm(void)
     calm_at(0);
     CHECK(pod_home_working(&CM) == 0 && CM.linked && !strcmp(face_text(&ph_num_230), "10:42") && text_run("Wed 9 Dec"));
     CHECK(text_runs() == 4 && count_kind(K_RECT) == 0 && no_text_has("working") && F.hit_count == 0 && S.background == ht_rgb(0x000000));
-    CHECK(ph_needs_calm_next_ms(&CN, &CM, 0) <= POD_PH_ANIM_MS);   // the colon still breathes
+    calm_moves_every_frame();   // the colon still breathes
     // the first working agent brings the line and the equaliser back
     pod_model_turn(&CM, "w2", "started", NULL, 0, 2000);
     calm_at(0);
@@ -571,7 +600,7 @@ static void views_test_needs_calm(void)
         int r = 0; rings_at(360, 320, &r);
         CHECK(r > 69 && r < 230);
     }
-    CHECK(ph_needs_calm_next_ms(&CN, &CM, 10) <= POD_PH_ANIM_MS);
+    calm_moves_every_frame();   // the rings grow and fade, the core swells
 
     // orbit_dots_count_working_agents: two rings (400 and 260 across, at y 300), one dot per working agent, the count over "working"
     calm_model(POD_CALM_ORBIT);
@@ -591,7 +620,7 @@ static void views_test_needs_calm(void)
         int x1 = 0;
         calm_at(6000);   // a quarter of the 24 s round: the dots have moved on
         CHECK(orbit_dots(&x1) == 4 && x1 != x0);
-        CHECK(ph_needs_calm_next_ms(&CN, &CM, 10) <= POD_PH_ANIM_MS);
+        calm_moves_every_frame();   // the dots go round
     }
     pod_model_turn(&CM, "w4", "done", NULL, 0, 1000);   // three working: three dots, "3"
     calm_at(0); CHECK(orbit_dots(NULL) == 3 && text_run("3") && !text_run("4"));
@@ -2163,8 +2192,8 @@ int main(void) {
                 N.sending = false;
             }
         }
-        // the clock follows the pet's own animation: the Pets 66 ms beat (a listening 2x pet and its waves cost most of a
-        // frame; 30 fps was the device's slowest screen), and always ON the beat so the pet's steps are drawn in turn
+        // the clock follows the pet's own animation: listening's waves and bars are drawn from the clock, so every 33 ms frame
+        // (#5086: the scene costs about 3 ms on the device), and always ON that frame so the pet's 66 ms steps are drawn in turn
         N.sending = false;
         {
             const char *ids[] = {"w", "b"};
@@ -2179,7 +2208,7 @@ int main(void) {
                     for (uint32_t t = now; t < now + 400; t += 7) {
                         const uint32_t ms = pod_view_next_ms(&N, &M, t);
                         CHECK(ms == ph_talk_next_ms(&N, &M, t) && ms >= 1 && (!sending || ms <= 1000));
-                        if (!sending) CHECK(ms <= POD_PH_ANIM_MS && (t + ms) % POD_PH_ANIM_MS == 0);   // listening: every beat, never between
+                        if (!sending) CHECK(ms <= POD_PET_STEP_MS && (t + ms) % POD_PET_STEP_MS == 0);   // listening: every frame, never between
                     }
                 }
                 N.sending = false;

@@ -4028,6 +4028,27 @@ static void needs_wakes_for_what_it_draws(void) {
     pod_model_random(NULL);
 }
 
+// The glass's wake lands on the 33 ms frame (POD_PET_STEP_MS), never between, on what is drawn from the clock alone (#5086): All clear
+// in each style while something moves, and listening's waves. The Talk list's equaliser keeps the 66 ms beat.
+static bool on_frame(uint32_t t) { const uint32_t w = pod_ui_wake_ms(&U, t); return w >= 1 && w <= POD_PET_STEP_MS && (t + w) % POD_PET_STEP_MS == 0; }
+static void needs_clock_scenes_every_frame(void) {
+    for (int c = POD_CALM_STANDBY; c <= POD_CALM_ORBIT; c++) {
+        needs_mode_fresh();
+        U.nav.calm = (pod_calm_t)c;
+        render(1000);
+        CHECK(top()->view == POD_V_CALM && pod_home_working(&U.model) > 0);
+        for (uint32_t t = 1000; t < 1400; t += 7) CHECK(on_frame(t));
+    }
+    act(POD_A_NEEDS_TALK, 0);   // far works: its equaliser beats
+    render(1000);
+    CHECK(top()->view == POD_V_TALK_LIST);
+    for (uint32_t t = 1000; t < 1400; t += 7) CHECK(pod_ui_wake_ms(&U, t) == POD_PH_ANIM_MS);
+    act(POD_A_TALK_TO, 1);   // a2: the listening scene
+    CHECK(U.nav.listen.on && !U.nav.listen.sending);
+    for (uint32_t t = 1000; t < 1400; t += 7) CHECK(on_frame(t));
+    pod_model_random(NULL);
+}
+
 // A still list and a still Orbit wait for the minute edge, not a second: every feed that changes them is a model change the
 // caller redraws on (pod_ui_take_changed, as pro_app's settle reads it), and one that makes something move brings the beat back
 // at once (pod_ui_clock_tick's sooner edge).
@@ -4699,6 +4720,7 @@ int main(void) {
     band_on_long_recap();
     band_recap_bubble_talks();
     needs_wakes_for_what_it_draws();
+    needs_clock_scenes_every_frame();
     needs_still_screens_wait_for_a_feed();
     needs_lists_scroll();
     needs_list_follows_the_finger();
