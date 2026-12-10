@@ -1,7 +1,7 @@
 /**
  * The agent browser on the real daemon (services/agentBrowser.ts), with a fake `podman` first on the fixture's PATH and
- * in its login shell, checked to be the one the daemon finds before it starts: the real Podman is never run here,
- * another process may be using it.
+ * in its login shell, checked to be the one the daemon finds before it starts, and run only where no Podman sits at an
+ * installer's path, the daemon's fallback: the real Podman is never run here, another process may be using it.
  *
  * The person starts and stops an agent's browser from its chat (`agent_browser_start`, `_stop`), and the agent drives it
  * with `harness browser <command>` from its own pane (docs/superpowers/specs/2026-11-11-browser-from-chat-design.md).
@@ -27,6 +27,7 @@ import { notReadyLine } from '../src/agentClient/browser.js'
 import { browserAssetsHash } from '../src/services/agentBrowser/assets.js'
 import { imageTag } from '../src/services/agentBrowser/image.js'
 import { READY_LINE } from '../src/services/agentBrowser/notices.js'
+import { installedPaths } from '../src/services/agentBrowser/podman.js'
 import { alive } from '../src/testing/spawnedRuns.js'
 import { TerminalBinaryKind } from '../src/lib/terminalBinary.js'
 import { LocalClient } from './harness/client.js'
@@ -166,6 +167,10 @@ else if (args[0] === 'build') {
   rmSync(join(daemon.root, 'tools', 'podman'), { force: true })
   const found = execFileSync(daemon.env.SHELL!, ['-lic', 'command -v podman'], { env: daemon.env, encoding: 'utf8' })
   expect(found.trim().split('\n').at(-1), 'the podman the daemon finds').toBe(join(bin, 'podman'))
+  // The daemon's own ask gives up after 5 s (lib/tmuxOnPath.ts), as it may under load, and then runs the Podman at an
+  // installer's path: here, the person's own. Refused rather than skipped, so a run that proves nothing is never green.
+  const installed = installedPaths(process.platform).filter((path) => existsSync(path))
+  expect(installed, 'a real Podman the daemon falls back to when its login shell is slow: this e2e does not run beside one').toEqual([])
   appendFileSync(calls, '')
   return calls
 }
