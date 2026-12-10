@@ -3144,7 +3144,8 @@ class AppNotifier extends ChangeNotifier {
         final session = pane.session;
         if (session == null || !session.watching) continue;
         // A guest typing into a shared harness keeps it until a person here
-        // presses Take control on that pane (#5035).
+        // takes that pane itself, by Take control or a click in it (#5082):
+        // arriving at the tab is not aimed at it.
         if (session.heldByGuest) continue;
         if (!_canAttachPane(pane)) continue;
         unawaited(_reattachPane(pane, intent: AttachIntent.person));
@@ -18580,9 +18581,11 @@ class AppNotifier extends ChangeNotifier {
     }
   }
 
-  /// [takeControl]: the person pressed Take control on this pane. Only that
-  /// takes a terminal a guest of a shared harness holds; a click on the tile
-  /// focuses it and leaves the guest typing (#5035).
+  /// [takeControl]: a person asked for this pane's terminal, by Take control
+  /// or a click in the pane (#5082). Only that takes a terminal a guest of a
+  /// shared harness holds; selecting the agent any other way (the rail, a
+  /// session brought forward) focuses its tile and leaves the guest typing
+  /// (#5035).
   Future<void> selectAgent(
     String machineId,
     String agentId, {
@@ -21330,7 +21333,8 @@ class AppNotifier extends ChangeNotifier {
         continue;
       }
       // A guest typing into a shared harness keeps it until a person here
-      // presses Take control on that pane (#5035).
+      // takes that pane itself, by Take control or a click in it (#5082): a
+      // gesture on another pane is not aimed at it.
       if (session.heldByGuest) continue;
       if (!_canAttachPane(pane)) continue;
       // `force`: a person is asking, so this open may take the terminal. A

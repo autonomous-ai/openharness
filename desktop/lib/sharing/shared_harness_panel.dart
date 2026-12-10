@@ -140,7 +140,8 @@ class _SharedHarnessPanelState extends State<SharedHarnessPanel>
       engineId: widget.grant.engine,
       readOnly: !write,
       // A shared pane never takes the owner's terminal by itself: it watches
-      // whoever holds it until the person here presses Take control.
+      // whoever holds it until the person here presses Take control or clicks
+      // in it (#5082).
       takeover: false,
       send: (type, payload) => _connection.sendTerminalFrame(type, payload),
       sendBinary: write
