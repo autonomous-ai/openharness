@@ -172,6 +172,9 @@ export const SWEEP_AFTER_MS = 10 * 60_000
 export const HELD_OUTSIDE_MS = 5 * 60_000
 export const HELD_OFF_REASON = 'Agent Messages are off on its computer: it waits 5 minutes for them to be on again, then fails'
 export const HELD_LEFT_REASON = 'it is in no tab the sender reaches: it waits 5 minutes for that to change, then fails'
+/** The words the release before the account's rules refuses a delivery with by its tab rule, with no code: frozen, as
+ *  that release no longer changes (`applyRemote`). */
+const OLD_TAB_REFUSALS = new Set(['it is not in a tab with the sender', 'it is no longer in a tab with the sender'])
 /** Why a message for another account's harness failed once it had waited HELD_OUTSIDE_MS outside every shared tab. */
 export const LEFT_TAB_REASON = 'it is no longer in a shared tab with the sender'
 /** Why a message already handed over to another account's harness failed once that harness had been outside every
@@ -1781,10 +1784,11 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       const entry = store.entry(s.messageId)
       if (!entry?.message.to.some((r) => r.machineId === machineId && r.agentId === s.agentId)) continue
       let reason = cleanText(s.reason, 300), code = statusCode(s.code)
-      // A machine of this account that has not said it knows the account's rules, failing with no code a recipient that
-      // shares no tab with its sender, refused it by an older release's tab rule: the person is told what changes that
-      // (the spec's section 7), not that the two share no tab.
-      if (s.state === 'failed' && !code && directory.ownMachine(machineId) && computerScope(machineId) !== 'account'
+      // A machine of this account that has not said it knows the account's rules, failing a recipient that shares no tab
+      // with its sender in the older release's own words, refused it by that release's tab rule: the person is told what
+      // changes that (the spec's section 7), not that the two share no tab. Any other refusal, an updated computer's
+      // that was not asked yet among them, is its own.
+      if (s.state === 'failed' && !code && OLD_TAB_REFUSALS.has(reason) && directory.ownMachine(machineId) && computerScope(machineId) !== 'account'
         && !directory.shared(entry.message.from, { machineId, agentId: s.agentId })) {
         code = 'TOO_OLD'
         reason = tooOld(machineId)
