@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Publish the Harness Pro or Harness Max firmware OTA. MAINTAINER ONLY (needs gcloud auth + ESP-IDF 5.5.4).
+# Publish the Harness Pro or Harness Max firmware OTA. MAINTAINER ONLY (needs gcloud auth, ESP-IDF 5.5.4 and, to
+# build, a python3 with Pillow 12.1.1).
 #
 #   scripts/upload-firmware.sh [--board pro|max] --check-only BIN   image checks only; exit 0 ok / 1 refused
 #   scripts/upload-firmware.sh [--board pro|max] --dry-run          next version + build + checks; PRINT the gcloud commands
@@ -47,6 +48,48 @@ case "$BOARD" in
     max) OTA_KEY="harness-max"; PROJECT="harness_max"; GCS_DIR="harness/esp32-max/bin" ;;
     *) usage ;;
 esac
+
+# The build's font bake needs Pillow at CI's pin (#5114). A run that builds picks the first python3 that has it, from
+# CMake's list minus the IDF venv (no Pillow by default), with the python3 on PATH resolved before the IDF export
+# changes PATH, and passes the checked interpreter, its sys.executable, to idf.py as -DPRO_PYTHON. With none it stops
+# here, before the manifest read and the IDF export, not halfway through the build. A run that builds nothing never
+# asks. UPLOAD_FW_PYTHONS is for test_upload_checks.sh's fakes only.
+PILLOW=12.1.1
+# PROBE_PY: one line, "sys.executable<TAB>X.Y<TAB>Pillow's version or none". Only the last line is read: a
+# sitecustomize may print before it.
+PROBE_PY='import sys
+try:
+    import PIL; pil = PIL.__version__
+except Exception: pil = "none"
+print("%s\t%d.%d\t%s" % (sys.executable, sys.version_info[0], sys.version_info[1], pil))'
+# PROBE_RE: that line, split on its tabs alone, so an empty sys.executable is still a field.
+PROBE_RE=$'^(.*)\t([0-9]+)\\.([0-9]+)\t([^\t]+)$'
+BAKE_PY=""
+if [ "$NO_BUILD" -eq 0 ] && [ -z "$CHECK_ONLY$MERGE_TEST$VERIFY_TEST$VERSION_TEST$PLAN_TEST" ]; then
+    if [ -n "${UPLOAD_FW_PYTHONS:-}" ]; then read -ra CANDIDATES <<<"$UPLOAD_FW_PYTHONS"
+    else CANDIDATES=(/usr/local/bin/python3 /opt/homebrew/bin/python3 /usr/bin/python3 "$(command -v python3 || true)"); fi
+    # tried: what each candidate has. fix_py: the first that is Python 3.10 or later, the oldest Pillow 12.1.1 takes.
+    tried=""; fix_py=""; seen="|"
+    for py in "${CANDIDATES[@]}"; do
+        [ -x "$py" ] || continue
+        case "$seen" in *"|$py|"*) continue ;; esac
+        seen="$seen$py|"
+        probe="$("$py" -c "$PROBE_PY" 2>/dev/null)" || probe=""
+        [[ "${probe##*$'\n'}" =~ $PROBE_RE ]] || { tried="${tried:+$tried; }$py: no answer"; continue; }
+        major="${BASH_REMATCH[2]}"; minor="${BASH_REMATCH[3]}"; pil="${BASH_REMATCH[4]}"
+        # An empty sys.executable (some embedded builds) leaves the candidate's own path.
+        [ "$pil" = "$PILLOW" ] && { BAKE_PY="${BASH_REMATCH[1]:-$py}"; break; }
+        tried="${tried:+$tried; }$py: Python $major.$minor, $([ "$pil" = none ] && echo "no Pillow" || echo "Pillow $pil")"
+        if [ -z "$fix_py" ] && { [ "$major" -gt 3 ] || { [ "$major" -eq 3 ] && [ "$minor" -ge 10 ]; }; }; then fix_py="$py"; fi
+    done
+    [ -n "$BAKE_PY" ] || {
+        install="-m pip install --user --break-system-packages pillow==$PILLOW"
+        if [ -n "$fix_py" ]; then fix="$fix_py $install"; else fix="install Python 3.10 or later, then python3 $install"; fi
+        echo "refused: the font bake needs Pillow $PILLOW (CI's pin); no python3 here has it" \
+             "(tried: ${tried:-no python3 found}). Fix: $fix" >&2
+        exit 1
+    }
+fi
 
 # MERGE_PY: SRC -> DST with only data[key] set. CHECK_PY: every other key of SRC must be unchanged in DST.
 MERGE_PY='import json,sys
@@ -210,7 +253,7 @@ if [ "$NO_BUILD" -eq 0 ]; then
     [ -f "$IDF_DIR/export.sh" ] && . "$IDF_DIR/export.sh" >/dev/null
     rm -rf "$BUILD_DIR"
     # throwaway sdkconfig: only sdkconfig.defaults applies, never the local project-root sdkconfig
-    idf.py -B "$BUILD_DIR" -DSDKCONFIG="$BUILD_DIR/sdkconfig.release" -DPROJECT_VER="$VER" build
+    idf.py -B "$BUILD_DIR" -DSDKCONFIG="$BUILD_DIR/sdkconfig.release" -DPROJECT_VER="$VER" -DPRO_PYTHON="$BAKE_PY" build
 fi
 BIN="$FW_DIR/$BUILD_DIR/$PROJECT.bin"
 check_image "$BIN" || exit 1
