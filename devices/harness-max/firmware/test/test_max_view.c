@@ -1948,6 +1948,14 @@ static void test_talk_listening(void)
     CHECK(draw_page_at(NOW + 60) == 40);
     // Late past a sample's time: 1 ms, at least.
     CHECK(draw_page_at(NOW + 340) == 1);
+    // The pet's waves keep the 66 ms Pets beat, on it (the Pro's listening alone redraws every 33 ms, #5086: a Max frame costs
+    // up to ~50 ms): the wake is that beat or the wave's next sample (the pet-less draw's), whichever comes first.
+    for (uint32_t t = NOW; t < NOW + 400; t += 7) {
+        pod_copy_str(talk.engine, sizeof talk.engine, "cursor");
+        const uint32_t wave = draw_page_at(t), beat = POD_PH_ANIM_MS - t % POD_PH_ANIM_MS;
+        pod_copy_str(talk.engine, sizeof talk.engine, "claude");
+        CHECK(draw_page_at(t) == (beat < wave ? beat : wave));
+    }
 }
 
 static void test_talk_sending(void)
