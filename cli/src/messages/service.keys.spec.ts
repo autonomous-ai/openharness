@@ -635,6 +635,19 @@ describe('harness keys across the account', () => {
     expect(t.pressKeys).toHaveBeenCalledTimes(1)
   })
 
+  it('a leader on a computer without the account mark presses keys only in a tab it leads with the target', async () => {
+    // studio answers who without the account mark: it marks none of its harnesses as a guest's, so lead could be one.
+    const t = setup({ machineId: 'm2', agents: M2_AGENTS, tabs: [{ id: 'app', name: 'app', panes: [lead, api, phone], leader: lead }, ACROSS[1]!],
+      rpc: async (_target, payload) => (payload.action === 'who' ? { agents: M1_AGENTS.filter((s) => (payload.agentIds as string[]).includes(s.agentId))
+        .map((s) => ({ agentId: s.agentId, name: s.agentId, engine: s.engine })) } : {}) })
+    const command = { from: fromLead, to: toBuilder, keys: ['Enter'], engine: 'claude' }
+    expect(await t.ask({ action: 'press_account', ...command, id: 'm0000001' }, STUDIO)).toEqual({ error: 'NOT_LEADER', detail: NOT_LEADER })
+    expect(await t.ask({ action: 'press', ...command, id: 'm0000002' }, STUDIO)).toEqual({ error: 'NOT_LEADER', detail: NOT_LEADER })
+    // Into phone, in the tab it leads, as before.
+    expect(await t.ask({ action: 'press', ...command, id: 'm0000003', to: { ...phone, name: 'phone-phon' } }, STUDIO)).toEqual({ state: 'sent' })
+    expect(t.pressKeys.mock.calls).toEqual([['phone', ['Enter'], by()]])
+  })
+
   it('a non-leader that claims to lead is refused as not yours', async () => {
     // A computer of the account that names pm, the leader on m2, as the sender of its keys: the relay's record is not m2.
     const t = setup({ tabs: ACROSS })

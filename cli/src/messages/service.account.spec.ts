@@ -759,6 +759,16 @@ describe('an older computer', () => {
     expect(t.asked('deliver')).toEqual([['m2']])
   })
 
+  it('its hand-over crosses no tab: one to a harness in another tab fails, one in a tab both share is taken', async () => {
+    // studio answers who without the account mark: it marks none of its harnesses as a guest's, so lead could be one.
+    const t = setup({ machineId: 'm2', old: ['m1'], tabs: [{ id: 'app', name: 'app', panes: [lead, api, phone] }, { id: 'web', name: 'web', panes: [builder, pm] }] })
+    expect(await t.ask({ action: 'deliver', message: handed() }, STUDIO))
+      .toEqual({ statuses: [expect.objectContaining({ agentId: 'builder', state: 'failed', reason: 'it is in no tab the sender reaches' })] })
+    expect(await t.ask({ action: 'deliver', message: handed({ id: 'm0000a02', to: [{ ...phone, name: 'phone-phon' }] }) }, STUDIO))
+      .toEqual({ statuses: [expect.objectContaining({ agentId: 'phone', state: 'queued' })] })
+    expect(t.delivered.map(([agentId]) => agentId)).toEqual(['phone'])
+  })
+
   it('an older computer\'s tab refusal reads Update Harness on <computer>', async () => {
     // Its `who` was not answered as the message was sent, so nothing said it is older: it takes the hand-over, and
     // refuses it by its tab rule, with no code.
