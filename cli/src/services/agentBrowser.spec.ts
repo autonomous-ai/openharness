@@ -2014,6 +2014,12 @@ describe('the agent\'s command and Podman\'s measure', () => {
     await eventually(() => expect(s.port.published('a1')).toEqual({ state: 'failed', error: state, platform: 'darwin' }))
   }
 
+  /** Another browser of this daemon runs, on a machine with room for one. */
+  function overLimit(): void {
+    fake.reply('info --format json', info({ memTotal: 3 * GiB }))
+    fake.reply('ps', { stdout: JSON.stringify([{ Names: ['harness-browser-other'], Labels: { 'harness.agent': 'other', 'harness.daemon': daemonIdOf(dataDir) }, State: 'running' }]) })
+  }
+
   /** Podman's event stream, which the case writes: a1's container exited with [code]. */
   function exits(s: Alone): (code: number) => void {
     const stream = new PassThrough()
@@ -2094,12 +2100,7 @@ describe('the agent\'s command and Podman\'s measure', () => {
     ['podman_old', s => { fake.reply('info --format json', info({ version: '4.3.0' })); return s.run() }, () => fake.reply('info --format json', info())],
     ['podman_memory', s => { fake.reply('info --format json', info({ memTotal: 2 * GiB })); return s.run() }, () => fake.reply('info --format json', info())],
     ['podman_down', s => { fake.reply('info --format json', NO_INFO); machines([DEFAULT_MACHINE]); return s.run() }, () => fake.reply('info --format json', info())],
-    // Another browser of this daemon runs, on a machine with room for one.
-    ['browser_limit', (s) => {
-      fake.reply('info --format json', info({ memTotal: 3 * GiB }))
-      fake.reply('ps', { stdout: JSON.stringify([{ Names: ['harness-browser-other'], Labels: { 'harness.agent': 'other', 'harness.daemon': daemonIdOf(dataDir) }, State: 'running' }]) })
-      return s.run()
-    }, () => fake.reply('ps', { stdout: '[]' })],
+    ['browser_limit', (s) => { overLimit(); return s.run() }, () => fake.reply('ps', { stdout: '[]' })],
   ]
   it.each(FIXABLE)('%s: the agent\'s next command tries again with Podman measured anew', async (state, reach, fix) => {
     const s = alone()
@@ -2114,6 +2115,26 @@ describe('the agent\'s command and Podman\'s measure', () => {
     expect(available).toHaveBeenCalledWith('always')
     expect(asked().slice(before)).toContain('info --format json')
     expect(log).toHaveBeenCalledWith(`agent browser a1: retry by agent (${state})`)
+    await ready(s.port, 'a1')
+  })
+
+  // The limit was looked at after the command had its answer: it read `starting`, and each retry `starting` again, never
+  // the fix (e2e, #5080).
+  it('a start over the browser limit answers it in one call, and each retry while still over it answers it again', async () => {
+    overLimit()
+    const s = alone()
+    const LIMIT = { error: 'NOT_READY', state: 'browser_limit' }
+    expect(await s.run()).toEqual(LIMIT)
+    const log = vi.spyOn(console, 'log')
+    for (let n = 0; n < 2; n++) {
+      await settled()
+      expect(await s.run()).toEqual(LIMIT)
+    }
+    expect(log.mock.calls.filter(([line]) => line === 'agent browser a1: retry by agent (browser_limit)')).toHaveLength(2)
+    // Its person stopped the other: the next command starts it.
+    fake.reply('ps', { stdout: '[]' })
+    await settled()
+    expect(await s.run()).toEqual({ error: 'NOT_READY', state: 'starting' })
     await ready(s.port, 'a1')
   })
 

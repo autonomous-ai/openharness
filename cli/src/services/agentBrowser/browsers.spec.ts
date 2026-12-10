@@ -865,6 +865,31 @@ describe('Browsers, measured for each start', () => {
     expect(shown(r, 'a2')).toBe('ready')
   })
 
+  // Settled before them, the agent's command answered `starting` over the limit, and its every retry `starting` again,
+  // never the fix (e2e, #5080).
+  it('measured settles once what runs and the browser limit were looked at, with what they found shown', async () => {
+    const cases: Array<[listed: (listing: ReturnType<typeof deferred<string[]>>) => void, failure: string]> = [
+      // A 4 GB Podman machine, with room for one browser, runs another agent's.
+      [listing => listing.resolve(['other']), 'failed/browser_limit'],
+      // Podman answered its measure, then not the listing of what runs.
+      [listing => listing.reject(new PodmanError('podman_failed', 'podman ps failed: machine is not running')), 'failed/podman_down'],
+    ]
+    for (const [listed, failure] of cases) {
+      const r = rig()
+      r.podman.memoryBytes.mockResolvedValue(4 * GiB)
+      const listing = deferred<string[]>()
+      r.containers.running.mockReturnValueOnce(listing.promise)
+      const started = r.browsers.start('a1')
+      const measured = r.browsers.measured('a1')
+      expect(await settledSoon(measured), failure).toBe(false)
+      expect(shown(r, 'a1')).toBe('starting')
+      listed(listing)
+      await measured
+      expect(shown(r, 'a1')).toBe(failure)
+      await started
+    }
+  })
+
   it('measured settles with the failure shown, cause, machine and platform with it', async () => {
     const r = rig()
     // The person's machine would not start: Podman lists it as the default.
