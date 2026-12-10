@@ -89,7 +89,7 @@ export function keysRefusal<C extends KeysCode>(code: C, said: RefusalSaid<C>): 
     case 'UNKNOWN_RECIPIENT': return `No harness named "${name}" in your account. harness send lists them.`
     // Another account's harness, or one on a computer another account owns or shares with this one.
     case 'OTHER_ACCOUNT': return `${name} is another account's.`
-    // The person's own harness, listed with the leader only in a tab another account owns.
+    // The person's own harness, which a tab another account owns lists.
     case 'THEIR_TAB': return `${name} is in another account's tab, not yours.`
     // The relay's record of the asking computer is not the one the request names: `tell`, `started` and `handed` say it too.
     case 'NOT_YOURS': return NOT_FROM_ASKER

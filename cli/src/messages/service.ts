@@ -1226,7 +1226,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   /**
    * Every harness `me` reaches (the spec's section 3), once each: the account's, when `me` is one of them, whatever tab
    * each is in; and its teammates in any tab it is in, as before, another account's harness in a shared tab among them.
-   * One of this account's harnesses only in another account's tab reaches its teammates there alone.
+   * One of this account's harnesses that another account's tab lists reaches its teammates alone, in every tab it is in.
    */
   function reach(me: Member): Member[] {
     const scope = directory.account()
@@ -1315,7 +1315,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
    * `harness show <Name-xxxx>` (agentClient/commands.ts `showCommand`), asked on this computer only: the harness of the
    * account a name is, and its computer, which the CLI then reads as `--machine` reads it, through that computer's own
    * owner check (the spec's section 5). Matched over every harness the directory lists, so that another account's, or one
-   * on a computer the account does not list (an own harness only in another account's tab among them, the plan's call
+   * on a computer the account does not list (an own harness another account's tab lists among them, the plan's call
    * 8), is refused as another account's rather than not found: `show` never leaves the account. A computer without the
    * account mark is named all the same: that read is today's `--machine`, which it already answers (section 7).
    */
@@ -2024,7 +2024,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     match: matchNamed,
     // The command's tab, as the target's computer finds it (directory.ts `keysTab`). None for a sender in no tab of the
     // account, which leads none of them (judged first, as the target's computer judges it), and none for a target in no
-    // tab of it: an own harness only in another account's tab, whose leader is that account's to name.
+    // tab of it: an own harness another account's tab lists, whose leader is that account's to name.
     logTabs: (me, mate) => {
       const scope = directory.account()
       const tab = keysTab(scope, me, mate)

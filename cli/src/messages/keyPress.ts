@@ -160,7 +160,7 @@ export function createKeyPress(deps: KeyPressDeps): (request: KeyPressRequest, a
     if (!directory || deps.now() - deps.lastRead() > DIRECTORY_STALE_MS) return refuse('DIRECTORY_UNAVAILABLE')
     // Only the account's own tabs, as just read, decide who leads and whose a harness is: another account's tab, or a
     // pane its roster lists in one of the account's, never makes a leader (the PM's condition, 2026-12-10), and a
-    // harness of the account that is only in another account's tab is not the account's to press keys in, nor is one
+    // harness of the account that another account's tab lists is not the account's to press keys in, nor is one
     // its computer started for a guest, this one or another that said so or has not said. A sender on a computer the
     // directory does not list leads none of them, so it is refused as no leader: its computer is the relay's record. The
     // machines are this read's: one paired a moment ago is in it, not in the one before.

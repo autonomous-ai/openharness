@@ -38,8 +38,8 @@ export interface KeySendDeps {
   /** `harness send`'s name matching (accountNames.ts `matchNamed`). */
   match(name: string, mates: Mate[]): Mate[]
   /** The command's tab and the tabs it is logged under here (logTabs.ts `logTabsFor`); else why it has none: NOT_LEADER
-   *  for a sender in none of the account's tabs, which leads none of them, THEIR_TAB for an own harness only in another
-   *  account's tab, whose leader is that account's to name. */
+   *  for a sender in none of the account's tabs, which leads none of them, THEIR_TAB for an own harness another account's
+   *  tab lists, whose leader is that account's to name. */
   logTabs(me: Member, mate: Member): { tabId: string; tabs: LogTab[] } | 'NOT_LEADER' | 'THEIR_TAB'
   /** What the target computer's last `who` answer said: the account mark, none, or no answer. */
   scope(machineId: string): 'account' | 'old' | 'unknown'

@@ -81,16 +81,19 @@ export interface AccountScope {
 const NO_ACCOUNT: AccountScope = { tabs: [], members: [] }
 
 /** A pane with an `accountId` is a roster's entry (sharedDirectory.ts), never the desk's word for one of the account's
- *  own: this account's own harness in another account's tab is reached only inside that tab. `own` says whether a desk
- *  pane is the account's harness: one on a machine the account does not list is another account's, which the desk
- *  carries only to show it, and so is one its computer started for a guest. */
+ *  own: this account's own harness in another account's tab is reached only inside its tabs, wherever its desk pane
+ *  sits, an own tab included, which may name it to lead: it takes that account's messages, and as the account's it
+ *  would carry them to every tab and press keys across the account (the leader, 2026-12-11, #5104). `own` says whether
+ *  a desk pane is the account's harness: one on a machine the account does not list is another account's, which the
+ *  desk carries only to show it, and so is one its computer started for a guest. */
 export function accountScope(directory: Directory, own: (pane: Member) => boolean): AccountScope {
   const tabs: DirectoryTab[] = []
   const members: Member[] = []
   const seen = new Set<string>()
+  const theirs = new Set(directory.tabs.filter((tab) => tab.id === tab.sharedTabId).flatMap((tab) => tab.panes.map((p) => `${p.machineId}/${p.agentId}`)))
   for (const tab of directory.tabs) {
     if (tab.id === tab.sharedTabId || tab.theirs !== undefined) continue
-    const panes = tab.panes.filter((p) => p.accountId === undefined && own(p))
+    const panes = tab.panes.filter((p) => p.accountId === undefined && own(p) && !theirs.has(`${p.machineId}/${p.agentId}`))
     tabs.push({ ...tab, panes })
     for (const p of panes) {
       const key = `${p.machineId}/${p.agentId}`
