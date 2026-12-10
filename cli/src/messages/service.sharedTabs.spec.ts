@@ -1345,6 +1345,17 @@ describe('messages across accounts, through a shared tab\'s relay', () => {
     t.service.stop()
   })
 
+  it('names a hand-over\'s recipients in its log as this computer names them, never as the message does', async () => {
+    const t = memberOfTheirs()
+    t.service.start()
+    await t.settle()
+    const bob = await bobConnects(t)
+    expect(await bob.ask(fromBob('m00000b3', {}, [{ machineId: 'm1', agentId: 'lead', name: 'phone-phon' }])))
+      .toEqual({ statuses: [expect.objectContaining({ messageId: 'm00000b3', agentId: 'lead' })] })
+    expect((await t.ask({ action: 'history' })).messages).toEqual([expect.objectContaining({ id: 'm00000b3', to: [{ machineId: 'm1', agentId: 'lead', name: 'lead-lead' }] })])
+    t.service.stop()
+  })
+
   it('keeps a message whose sender\'s name runs past what a kept message holds, its name cut', async () => {
     // A roster's name may be 200 characters, and `bob/` and `-b0b0` go around it: whole, the message kept here would not
     // read back at the next start, and its delivery would go with it. The title part is cut, never the id: room is left

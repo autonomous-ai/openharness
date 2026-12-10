@@ -208,6 +208,13 @@ describe('harness send across the account', () => {
     expect((await t.rows(null, message.id))[0]).toMatchObject({ from: { ...lead, name: 'lead-lead', machine: 'studio' } })
   })
 
+  it('names a hand-over\'s recipients in its log as the receiving computer names them, never as the request does', async () => {
+    const t = setup({ machineId: 'm2' })
+    const message = handed({ to: [{ ...builder, name: 'pm-pm' }] })
+    expect((await t.ask({ action: 'deliver', message }, STUDIO)).statuses).toEqual([expect.objectContaining({ agentId: 'builder', state: 'queued' })])
+    expect((await t.rows(null, message.id))[0]).toMatchObject({ to: [{ ...builder, name: 'builder-buil' }] })
+  })
+
   it('refuses a hand-over whose sender\'s computer is not the one the relay names', async () => {
     const t = setup({ machineId: 'm2' })
     expect(await t.ask({ action: 'deliver', message: handed() }, DESK)).toEqual({ error: 'NOT_YOURS', detail: NOT_FROM_ASKER })
