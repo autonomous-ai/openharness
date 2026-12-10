@@ -231,13 +231,16 @@ export const AGENT_BROWSER_FAILED_STATES = ['needs_setup', 'podman_install_faile
   'device_failed'] as const
 export const AGENT_BROWSER_CLOSE_REASONS = ['closed', 'agent', 'rate', 'backlog', 'route'] as const
 /** The agent browser's outcomes, each a counter of its own (`browser_open` already counts a pane opening an address):
- * from the daemon's service and core, and `agent_browser_opened` from the Desktop. Never an id, URL, host or reason. */
+ * from the daemon's service and core, and `agent_browser_opened` from the Desktop; `agent_browser_agent_started` and
+ * `agent_browser_agent_stopped` the agent's own start and stop (`harness browser`, #5080). Never an id, URL, host or
+ * reason. */
 export const PRODUCT_USAGE_AGENT_BROWSER_METRICS = ['agent_browser_enabled', 'agent_browser_setup_ok', 'agent_browser_setup_failed',
   'agent_browser_start_ok', 'agent_browser_start_failed', ...AGENT_BROWSER_FAILED_STATES.map(state => `agent_browser_failed_${state}` as const),
   'agent_browser_limit_dropped', 'agent_browser_proxy_set', 'agent_browser_proxy_removed',
   'agent_browser_proxy_test_ok', 'agent_browser_proxy_test_failed', 'agent_browser_stream_opened',
   ...AGENT_BROWSER_CLOSE_REASONS.map(reason => `agent_browser_stream_closed_${reason}` as const), 'agent_browser_opened',
-  'agent_browser_started', 'agent_browser_stopped', 'agent_browser_command_ok', 'agent_browser_command_failed',
+  'agent_browser_started', 'agent_browser_stopped', 'agent_browser_agent_started', 'agent_browser_agent_stopped',
+  'agent_browser_command_ok', 'agent_browser_command_failed',
   'agent_browser_notice_failed'] as const
 /** `harness keys`' commands (docs/plans/2026-12-08-leader-sends-keys-design.md, section 6): one counter per command that
  * reaches the sending computer's Agent Messages, sent or refused by reason (a command line with no teammate or key is
