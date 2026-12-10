@@ -217,14 +217,16 @@ void ph_needs_sent(pod_out_frame_t *);
 // the body's colour, then a lid in the eye's dark 13 x 4 px, 1 px wider each side, 10 rows down (y 345..348). Three lowercase "z" in
 // #8e8e93 mixed over black, each drifting over 6 s from centre (430, 290) to (464, 226), started 2 s apart: its ink 0 -> 90 % over the
 // first 20 %, then back to 0 (a z at 0 is not drawn); in ph_sb_22 for its first 2 s, ph_sb_26 for the next, ph_sb_34 for the last.
-// Only the pet and the z's move, all inside the 188 x 218 px box at (286, 204): no frame while asleep redraws more of the glass.
+// Only the pet and the z's move, all inside the 188 x 218 px box at (286, 204): no frame while asleep redraws more of the glass. The
+// scene steps every 200 ms, not on the 33 ms frame (an asleep frame costs ~0.43 ms on the device): the z's are drawn at the time rounded
+// down to a whole step, so frames within one step are the same pixels; the breath switches on 2 s edges, whole steps.
 // Orbit unlinked (D22c, D23), nothing that may be untrue: the two rings and ph_link_hint_line in ph_rg_28 PH_MUTED on y 640 (nothing
 // there without a hint); no dot, count or pet. The next frame after the link is back draws them all again.
 // The eye's box in the pet's frame, in cells (1 px at 1x): the left eye's top-left, the right one PH_CALM_EYE_GAP further right.
 enum { PH_CALM_EYE_COL = 37, PH_CALM_EYE_ROW = 13, PH_CALM_EYE_W = 11, PH_CALM_EYE_H = 16, PH_CALM_EYE_GAP = 60 };
 void ph_needs_calm(pod_out_frame_t *, const pod_nav_t *, pod_model_t *, uint32_t now_ms);
-// Ms to the scene's next change: the 33 ms frame (POD_PET_STEP_MS) while something moves (StandBy's colon; Orbit's dots, or Claude's
-// breath and z's), 60000 for an unlinked Orbit, which holds still until a feed changes it.
+// Ms to the scene's next change: the 33 ms frame (POD_PET_STEP_MS) while something moves (StandBy's colon; Orbit's dots), the next
+// 200 ms step while Claude sleeps (1..200), 60000 for an unlinked Orbit, which holds still until a feed changes it.
 uint32_t ph_needs_calm_next_ms(const pod_nav_t *, const pod_model_t *, uint32_t now_ms);
 
 // ---- The Needs mode's Talk lists (ph_needs_talk.c): Talk, Harness's Tabs, and a tab's or an app's agents ----

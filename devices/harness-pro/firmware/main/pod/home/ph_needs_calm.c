@@ -25,6 +25,10 @@ enum {
     PET_SIDE = 168, PET_X = CX - PET_SIDE / 2, PET_Y = 372 - PET_SIDE / 2, BREATH_MS = 4000, BREATH_UP = 2,
     LID_DOWN = 10, LID_H = 4,   // the lid's rows from the eye's top: low in the eye, 2 rows above its foot
     Z_MS = 6000, Z_STAGGER = 2000, Z_X = 430, Z_Y = 290, Z_DX = 34, Z_DY = 64, Z_IN_PCT = 20, Z_INK = 90,
+    // The asleep scene steps every 200 ms, not on the 33 ms frame: an asleep frame costs ~0.43 ms on the device (Orbit with dots ~0.2), so
+    // 5 steps a second keep it under Orbit's cost a second; a z drifts ~2 px a step, which still reads smooth. The breath switches every
+    // 2 s, a whole number of steps, so it stays exact.
+    SLEEP_STEP_MS = 200,
 };
 
 static int tri(uint32_t t, uint32_t period)   // 0..100..0
@@ -116,6 +120,7 @@ static void shut_eyes(ht_scene_t *s, const ht_run_t *pet)
 // Claude asleep. The pet first and the z's last, so a z that comes or goes shifts no other run: only the box they share redraws.
 static void asleep(ht_scene_t *s, uint32_t now_ms)
 {
+    now_ms -= now_ms % SLEEP_STEP_MS;   // a whole step: frames within one draw the same pixels
     const int breath = now_ms % BREATH_MS < BREATH_MS / 2 ? 0 : -BREATH_UP, first = s->count;
     // A fixed clock: the rest loop's first step, eyes open (the lids shut them), so the pet changes only with its breath.
     pod_pet_draw_black(s, PET_X, PET_Y + breath, PET_SIDE, "claude", POD_SCENE_REST, 0, 0, 8);
@@ -169,8 +174,8 @@ void ph_needs_calm(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uin
 
 uint32_t ph_needs_calm_next_ms(const pod_nav_t *nav, const pod_model_t *m, uint32_t now_ms)
 {
-    const bool still = nav->calm == POD_CALM_ORBIT && !m->linked;
-    // Moving: every 33 ms frame (#5086: drawn from the clock alone; StandBy's, the dearest, costs ~1 ms a frame on the device). Still: a
-    // feed (the link) redraws it (Notices' edge).
-    return still ? 60000 : POD_PET_STEP_MS - now_ms % POD_PET_STEP_MS;
+    if (nav->calm == POD_CALM_ORBIT && !m->linked) return 60000;   // still: a feed (the link) redraws it (Notices' edge)
+    if (nav->calm == POD_CALM_ORBIT && !pod_home_working(m)) return SLEEP_STEP_MS - now_ms % SLEEP_STEP_MS;
+    // Moving: every 33 ms frame (#5086: drawn from the clock alone; StandBy's, the dearest, costs ~1 ms a frame on the device).
+    return POD_PET_STEP_MS - now_ms % POD_PET_STEP_MS;
 }
