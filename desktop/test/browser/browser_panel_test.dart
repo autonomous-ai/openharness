@@ -955,6 +955,32 @@ void main() {
     }
   });
 
+  testWidgets('NOT_RUNNING names the agent as the app shows it', (
+    tester,
+  ) async {
+    app.startRefused = const WsRequestFailure(
+      responseType: 'agent_browser_start_result',
+      code: 'NOT_RUNNING',
+    );
+    for (final (title, line) in [
+      ('Fix login', 'Fix login isn\'t running'),
+      (null, 'Agent isn\'t running'),
+    ]) {
+      await show(tester, null);
+      app.stateOf('m')!.agents = [
+        Agent(id: 'a1', name: 'harness-3', title: title, engine: 'claude'),
+      ];
+      app.notifyListeners();
+      await tester.pump();
+      await tester.tap(key('swarm-browser-start'));
+      await tester.pump();
+      await tester.pump();
+      expect(find.text(line), findsOneWidget, reason: title);
+      expect(find.text('harness-3 isn\'t running'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    }
+  });
+
   // The agent starts its own browser with `harness browser` after the person's Start was refused.
   testWidgets('a refused Start\'s line goes when the browser comes on', (
     tester,
