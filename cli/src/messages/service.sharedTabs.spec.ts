@@ -1246,6 +1246,40 @@ describe('messages across accounts, through a shared tab\'s relay', () => {
     t.service.stop()
   })
 
+  /** Dave's tab, which this computer is a member of beside Carol's: its lead and Dave's `ops` on his machine `md`. */
+  const DAVES = 'd'.repeat(24)
+  const daveKey = newIdentity()
+  function andDaves(t: ReturnType<typeof memberOfTheirs>): void {
+    const store = new RosterStore(join(t.stateDir, 'shared-tabs.json'))
+    store.pin(DAVES, b64e(daveKey.pub))
+    store.offer(resign(daveKey, { sharedTabId: DAVES, version: 2, name: 'daves', leader: null, invites: [],
+      members: [{ accountId: 'u-alice', email: 'alice@x.io', name: 'Alice', acceptedAt: at }],
+      owner: { accountId: 'u-dave', email: 'dave@w.io', machineId: 'md', machinePublicKey: b64e(daveKey.pub) },
+      harnesses: [{ accountId: 'u-alice', machineId: 'm1', machinePublicKey: b64e(t.identity.pub), agentId: 'lead', name: 'lead', engine: 'claude' },
+        { accountId: 'u-dave', machineId: 'md', machinePublicKey: b64e(daveKey.pub), agentId: 'd0d00001', name: 'ops', engine: 'claude' }] }))
+    new ConsentStore(join(t.stateDir, 'shared-tabs-consent.json')).grant(DAVES, 'm1', 'lead', true)
+  }
+
+  it('a shared tab\'s hand-over names only that tab\'s harnesses: none of the account\'s others, none of another tab\'s', async () => {
+    const t = memberOfTheirs()
+    andDaves(t)
+    t.service.start()
+    await t.settle()
+    const bob = await bobConnects(t), dave = await bobConnects(t, DAVES, 'md', 'u-dave', daveKey)
+    const took = (r: Record<string, unknown>, agentId: string) => ({ statuses: [{ messageId: (r.message as { id: string }).id, agentId, state: 'delivered', via: 'hook' }] })
+    // Bob's api in Carol's tab, this account's phone in `app`, and Dave's ops in his own tab.
+    const sending = t.ask({ action: 'send', pane: '%1', to: 'api,phone,ops', text: 'the build is green' })
+    const toBob = await bob.answer('deliver', (r) => took(r, 'b0b00001'))
+    const toDave = await dave.answer('deliver', (r) => took(r, 'd0d00001'))
+    expect(await sending).toMatchObject({ recipients: [{ name: 'bob/api-b0b0' }, { name: 'phone-phon' }, { name: 'dave/ops-d0d0' }] })
+    const wire = (request: Record<string, unknown>) => { const { tabId, to } = request.message as { tabId: string; to: unknown[] }; return { tabId, to } }
+    expect(wire(toBob)).toEqual({ tabId: THEIRS, to: [{ machineId: 'mb', agentId: 'b0b00001', name: 'bob/api-b0b0' }] })
+    expect(wire(toDave)).toEqual({ tabId: DAVES, to: [{ machineId: 'md', agentId: 'd0d00001', name: 'dave/ops-d0d0' }] })
+    // The account's own computer takes it over the account's own relay, as before.
+    expect(t.rpcCalls).toContainEqual(['m2', 'deliver'])
+    t.service.stop()
+  })
+
   it('waits while the other account\'s computer is away, saying so, and hands it over once, as soon as a session opens', async () => {
     const t = memberOfTheirs()
     t.service.start()
@@ -2411,6 +2445,20 @@ describe('messages across accounts, through a shared tab\'s relay', () => {
       expect(readdirSync(join(t.stateDir, 'outgoing'))).toEqual([])
       expect(logged.filter((line) => line.startsWith('[agent-files] handed over')))
         .toEqual([expect.stringMatching(new RegExp(`^\\[agent-files\\] handed over · ${MiB} bytes · tab · 16 chunks · 0 resent · \\d+\\.\\d s · ok$`))])
+      t.service.stop()
+    })
+
+    it('a file\'s frames through a shared tab name only that tab\'s harnesses', async () => {
+      const t = memberOfTheirs()
+      t.service.start()
+      await t.settle()
+      const bob = await bobConnects(t)
+      const takes = bobTakes(bob)
+      await sendFile(t, 'api,phone', randomBytes(10))
+      await until(t, async () => { await takes.look(); return takes.frames.some((f) => f.action === 'deliver') })
+      const sent = bob.frames.filter((f) => f.kind === 'agent_messages' && (f.action === 'file_begin' || f.action === 'deliver'))
+      expect(sent.map((f) => f.action)).toEqual(['file_begin', 'deliver'])
+      for (const f of sent) expect((f.message as { to: unknown[] }).to).toEqual([{ machineId: 'mb', agentId: 'b0b00001', name: 'bob/api-b0b0' }])
       t.service.stop()
     })
 
