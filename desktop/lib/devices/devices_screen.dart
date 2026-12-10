@@ -579,7 +579,7 @@ class _DevicesScreenState extends State<DevicesScreen>
                                       if (i > 0) const SizedBox(width: 16),
                                       SizedBox(
                                         width: cardWidth * math.min(scale, 1.4),
-                                        child: _DeviceCard(
+                                        child: DeviceCard(
                                           device: devices[i],
                                           selected:
                                               devices[i].key == selected.key,
@@ -734,8 +734,10 @@ class _DevicesScreenState extends State<DevicesScreen>
   }
 }
 
-class _DeviceCard extends StatelessWidget {
-  const _DeviceCard({
+/// A device's card on the Devices page; public for the elements gallery.
+class DeviceCard extends StatelessWidget {
+  const DeviceCard({
+    super.key,
     required this.device,
     required this.selected,
     required this.onPressed,
@@ -772,6 +774,7 @@ class _DeviceCard extends StatelessWidget {
                 child: DeviceArtwork(
                   closeUp: true,
                   square: device.hasSquareDisplay,
+                  bar: device.hasBarDisplay,
                 ),
               ),
               Padding(
@@ -846,6 +849,7 @@ class _DeviceShowcase extends StatelessWidget {
             side: true,
             closeUp: true,
             square: device.hasSquareDisplay,
+            bar: device.hasBarDisplay,
           ),
         ),
       ),

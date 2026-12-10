@@ -293,8 +293,11 @@ void main() {
     final [max, pro, round] = controller.devices;
     expect(max.model, HarnessDeviceModel.max);
     expect(max.model.label, 'Harness Max');
-    // Decision E: a Max reports a square screen, so it shows the Pro's picture.
-    expect(max.hasSquareDisplay, isTrue);
+    // A Max has its own bar picture (#5091): the board picks it, and it wins
+    // over the square one its `round: false` would otherwise choose.
+    expect(max.hasBarDisplay, isTrue);
+    expect(pro.hasBarDisplay, isFalse);
+    expect(round.hasBarDisplay, isFalse);
     expect(pro.model.label, 'Harness Pro');
     expect(round.model.label, 'Harness');
     // Someone set this one up as a Harness: its next greeting as a Max does not change that.
