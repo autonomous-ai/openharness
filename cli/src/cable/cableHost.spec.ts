@@ -2841,6 +2841,53 @@ describe('the dial that shows one app at a time', () => {
     expect(appSwitched).not.toHaveBeenCalled()
   })
 
+  it('with a window, a dial that lists Harness among its apps (the Pro, #5087) gets its row too, first', async () => {
+    const host = setup(five(), { sessions })
+    onTab(host, ['h2'])
+    const tab = (await host.listAgentSnapshot({ apps: true, withHarness: true })).apps
+    expect(tab).toStrictEqual({ shown: 'harness', apps: [
+      { id: 'harness', name: 'Harness', count: 1, waiting: 0, working: 0 },
+      { id: 'ghostty', name: 'Ghostty', count: 3, waiting: 0, working: 0 },
+      { id: 'vscode', name: 'VS Code', count: 2, waiting: 0, working: 0 },
+    ] })
+    // The round dial's list is unchanged: its firmware draws every row, and on the tab it is in Harness already.
+    expect((await host.listAgentSnapshot({ apps: true })).apps?.apps.map((a) => a.id)).toEqual(['ghostty', 'vscode'])
+  })
+
+  it('on the tab, Harness\'s row counts the window\'s agents: every tab\'s, once each, another machine\'s too, by their cards', async () => {
+    const host = setup(five(), { sessions })
+    const remote: CableAgent = { id: 'r1', name: 'r1', engine: 'claude', machineId: 'other', machine: 'Studio' }
+    vi.spyOn(host, 'listAgentsFlat').mockResolvedValue([...await host.listAgentsFlat(), remote])
+    const harness = async () => (await host.listAgentSnapshot({ apps: true, withHarness: true })).apps?.apps.find((a) => a.id === 'harness')
+    // A window of another machine's agent alone: the row is there, for Tabs, which it opens, lists it.
+    onTab(host, ['r1'])
+    expect(await harness()).toStrictEqual({ id: 'harness', name: 'Harness', count: 1, waiting: 0, working: 0 })
+    // Two tabs sharing an agent, and a tile no machine lists: each listed agent once, as the Pets card counts them.
+    host.setSwarms({ active: 't1', swarms: [
+      { id: 't1', name: 'A', agentIds: ['h2', 'r1'], panes: 2 },
+      { id: 't2', name: 'B', agentIds: ['r1', 'gone'], panes: 2 },
+    ], tiles: [] })
+    host.harness.noteCard('r1', 'question')
+    host.harness.noteCard('h2', 'processing')
+    expect(await harness()).toStrictEqual({ id: 'harness', name: 'Harness', count: 2, waiting: 1, working: 1 })
+  })
+
+  it('on the tab, a window that lists no agent gives the Pro no Harness row, as no app with none is listed', async () => {
+    const host = setup(five(), { sessions })
+    const ids = async () => (await host.listAgentSnapshot({ apps: true, withHarness: true })).apps?.apps.map((a) => a.id)
+    onTab(host, [])
+    expect(await ids()).toEqual(['ghostty', 'vscode'])
+    onTab(host, ['gone'])
+    expect(await ids()).toEqual(['ghostty', 'vscode'])
+  })
+
+  it('eighteen other apps and a window agent: the Pro\'s tab apps are Harness and the first fifteen', async () => {
+    const others = APP_IDS.filter((app) => app !== 'harness')
+    const host = setup(others.map((app) => agent(`a-${app}`, app)), { sessions })
+    onTab(host, ['h1'])
+    expect((await host.listAgentSnapshot({ apps: true, withHarness: true })).apps?.apps.map((a) => a.id)).toEqual(['harness', ...others.slice(0, 15)])
+  })
+
   it('on the tab the list of apps switches no filter', async () => {
     const agents = five()
     const appSwitched = vi.fn()

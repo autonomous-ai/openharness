@@ -35,7 +35,7 @@ tap), the text now follows v7.
 | D14 | Recents counts a Harness agent only when a dial or the Pro spoke to it (the devices process cannot tell who started a Harness agent's turn; only the core knows, and no core change is made); the library's last activity fills the rest. | Leader (#4962 comment 7546611420) |
 | D15 | The header's app: the daemon adds `app` to the Needs you items for the Pro; the Pro shows the app's icon and name and leaves `where` out when it repeats the app's name; with no app known, the line is "place · age" with no icon. | Leader (#4962 comment 7546611420) |
 | D16 | Faces: StandBy keeps `ph_num_230` with ":" added; new cut faces only: a Regular digits-only face for Orbit's count, Bold 36 for list titles, SemiBold 30 for the date (cut to its characters); names and "All clear" use the existing SemiBold faces; all within the 900 KB cap. | Leader (#4962 comment 7546611420) |
-| D17 | Recents after a daemon restart: agents in the log first, newest first, then the rest by last activity, up to 10. | Leader (#4962 comment 7546611420) |
+| D17 | Recents after a daemon restart: agents in the log first, newest first, then the rest by last activity, up to 5 (D31). | Leader (#4962 comment 7546611420) |
 | D18 | The sent check shows 900 ms after a Reply and after a Talk send; a Reply then goes to the next page or the empty screen, a Talk send back to the Inbox (not the list it began in). | Leader (#4962 comment 7546611420) |
 | D19 | A mode switch redraws at once, with no fade (the Pro has no screen fade to reuse). | Leader (#4962 comment 7546611420) |
 | D20 | The clock: 24-hour "09:05", 12-hour "9:05", no AM/PM. | Leader (#4962 comment 7546611420) |
@@ -49,6 +49,7 @@ tap), the text now follows v7.
 | D28 | Orbit at 0 working draws its rings and "All clear" only: no count, no "working" (as D24). | Leader, Diego's word for tonight (#4962, 14:11Z) |
 | D29 | An offline agent in Recents: name dimmed, no status line, a tap does nothing (as D22b). | Leader, Diego's word for tonight (#4962, 14:11Z) |
 | D30 | Unlinked, a swipe up on the empty screen does nothing (as on Pets' Home unlinked). | Leader, Diego's word for tonight (#4962, 14:11Z) |
+| D31 | Recents shows at most 5 agents, newest first: the daemon's `recents` frame carries at most 5 items. The Pro's receive bound stays 10 (`POD_TALKED_MAX`), with no firmware change. | Diego, 2026-12-10 (#5088) |
 
 **Menu copy (leader, 2026-12-09 08:57Z, on the recommendation; Diego's later word wins):** **Screen ▸ Pets / Inbox**
 in the Harness Device menu, plus the `docs/naming-system.md` entry "**Inbox** (Harness Pro mode): the Pro shows only the
@@ -102,7 +103,7 @@ ring scope's agents). Motion runs at the existing frame pacing; each screen stay
 
 ### Talk (swipe up from the bottom)
 
-- **Talk list:** the title "Talk" (36 px, bold, at y 24); "Recents" first: up to 10 rows, newest first, in a list card
+- **Talk list:** the title "Talk" (36 px, bold, at y 24); "Recents" first: up to 5 rows (D31), newest first, in a list card
   (x 32, 656 wide, 34 px corners, rows 100 px tall), each a 64 px pet, the name (32 px), and under it "Needs you · app"
   (orange dot), "Working · app" (the equaliser) or the app alone, with the app's icon; a grey mic at the right. One tap
   opens listening for that agent. Then "Apps": the apps the daemon lists (`apps` frame), each with its 60 px icon, name,
@@ -165,9 +166,9 @@ Three parts, each its own PR, so (a) and (c) can go to other builders.
    - not a Harness agent's typed prompt: the devices process cannot tell who started a Harness agent's turn, so such an
      agent enters the log only through the device's own voice sends (D14); no core change.
    The log holds at most 64 agents (oldest dropped) and drops an agent when it is forgotten or leaves the registry. A
-   `recents` frame `{t:'recents', items:[{id, name, engine, host, state, ageS}]}` (at most 10, newest first; `state`
+   `recents` frame `{t:'recents', items:[{id, name, engine, host, state, ageS}]}` (at most 5, D31, newest first; `state`
    one of `needs`, `working`, `done`, `idle`) goes to a device that declares the `recents` feature: on session up, and
-   when the top 10's order, membership or a state changes, at most once a second. Names are clipped as the ring clips
+   when the top 5's order, membership or a state changes, at most once a second. Names are clipped as the ring clips
    them (`NAME_MAX`); the frame stays under the Pro's 512-token JSON guard.
 4. **Voice to a recent agent.** Talk on a Recents row sends `voice.begin` with that agent's id even when it is not in
    the current ring; the daemon accepts an id that is in the registry and running, and refuses as today otherwise.
@@ -211,7 +212,7 @@ Reviewed revision: this draft. Reviewer: the leader. Each line: answered / N/A b
    - `screen`: one NVS key per Pro; overwritten by each set; erased with NVS (factory reset). Nothing else stores it.
    - `TalkedLog`: in memory in the devices process. Create: a person's prompt or a dial's voice send. Update: a later one.
      Finish/lost: the agent forgotten or gone from the registry deletes its entry. Cap: 64, oldest dropped. Daemon
-     restart: empty; Recents lists the logged agents first, then the rest by the library's last activity, up to 10 (D17). Purge/recreate: an
+     restart: empty; Recents lists the logged agents first, then the rest by the library's last activity, up to 5 (D17, D31). Purge/recreate: an
      agent recreated under the same id starts with no entry.
    - `recents` and `clock` on the Pro: in RAM, replaced by each frame; a link loss keeps the last values; a reboot clears
      them.
@@ -219,10 +220,10 @@ Reviewed revision: this draft. Reviewer: the leader. Each line: answered / N/A b
    there is no lock; the frame is computed from one read of the log and the registry. On the Pro, `recents`, `clock`
    and `screen` are written by the cable task under `pro_app`'s lock, as every model write is; the held switch is read
    and cleared under the same lock where the voice ends.
-3. **Read cost.** `recents`: at most 10 items × about 120 B ≈ 1.2 KB, sent on change at most once a second, nothing
-   loaded from disk. `clock`: about 60 B every 10 minutes. A removal (an agent leaving the top 10) is a new frame without
-   it, so the Pro learns of it. A test asserts the frame's size and token count at 10 items with maximum-length names.
-4. **Scale.** At 10× (hundreds of agents), the log stays at 64 and the frame at 10; the sort is over 64 entries. The
+3. **Read cost.** `recents`: at most 5 items × about 120 B ≈ 0.6 KB, sent on change at most once a second, nothing
+   loaded from disk. `clock`: about 60 B every 10 minutes. A removal (an agent leaving the top 5) is a new frame without
+   it, so the Pro learns of it. A test asserts the frame's size and token count at `RECENTS_MAX` items with maximum-length names.
+4. **Scale.** At 10× (hundreds of agents), the log stays at 64 and the frame at 5; the sort is over 64 entries. The
    metric that warns first is the frame's token count against the Pro's 512-token guard, asserted in the test above.
 5. **Compatibility.**
    - Old Pro firmware: reports no `screen`, so the daemon refuses the write and the menu hides the item; it declares

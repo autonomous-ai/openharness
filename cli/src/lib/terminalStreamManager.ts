@@ -1064,7 +1064,12 @@ export class TerminalStreamManager {
     // 'unavailable', even though the outcome — no OS clipboard to write to — is identical), the user
     // still needs the image. Hard-failing here used to freeze the whole session over what is, from
     // the engine's perspective, just a degraded paste. Fall back to the file's path as ordinary
-    // text, and keep the file: it has to keep resolving after this call returns.
+    // text, and keep the file: it has to keep resolving after this call returns. The log names the
+    // way it went by state and code: a reason's words can carry what the clipboard tool printed.
+    this.diagnostic(state, 'paste_image_path_fallback', {
+      clipboard: clipboard.state,
+      ...('code' in clipboard ? { code: clipboard.code } : {}),
+    })
     const result = await this.pasteRawTo(state, path, held)
     if (state.closing) return
     if (result.state !== 'succeeded') {

@@ -11224,8 +11224,9 @@ describe('the app filter', () => {
     } finally { await session.stop(); vi.useRealTimers() }
   })
 
-  // The Pro reads the scope as the round dial does (O19, #4862): its pick and every list it is sent ask as the round's.
-  it.each(['switched', 'same', 'tabs', 'ignored'] as const)("a Harness Pro's pick and its lists ask as a round dial's: %s", async (answer) => {
+  // The Pro reads the scope as the round dial does (O19, #4862): its pick and every list it is sent ask as the round's,
+  // its lists with Harness kept among the tab's apps too (#5087).
+  it.each(['switched', 'same', 'tabs', 'ignored'] as const)("a Harness Pro's pick and its lists ask as a round dial's, its lists keeping Harness: %s", async (answer) => {
     const appFocus = vi.fn()
     const { host, pickApp, asked } = appHost({ appFocus })
     const { session, port } = await connect(host)
@@ -11233,12 +11234,12 @@ describe('the app filter', () => {
       port.say({ t: 'hello', product: 'harness', mac: 'aa:bb', ...PRO })
       await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
       await session.syncAgents()
-      expect(asked.at(-1)).toEqual({ apps: true })
+      expect(asked.at(-1)).toEqual({ apps: true, withHarness: true })
       pickApp.mockReturnValueOnce(answer)
       port.say({ t: 'app.pick', app: 'vscode' })
       await vi.waitFor(() => expect(pickApp.mock.calls).toEqual([['vscode']]))
       await session.syncAgents()
-      for (const opts of asked) expect(opts).toEqual({ apps: true })
+      for (const opts of asked) expect(opts).toEqual({ apps: true, withHarness: true })
       appFocus.mockClear()
       await session.viewChanged()
       expect(appFocus.mock.calls).toEqual([[{ apps: true }]])
@@ -12511,6 +12512,17 @@ describe('the app filter', () => {
         expect(apps).toEqual({ t: 'apps', shown: 'harness', apps: cards().apps })
         expect(apps?.apps).toContainEqual(expect.objectContaining({ id: 'vscode', working: 1 }))
       } finally { await session.stop() }
+    })
+
+    it('an appCards dial (the Pro) asks for Harness among the tab\'s apps; a dial without appCards does not (#5087)', async () => {
+      for (const [fields, withHarness] of [[{ appCards: 'v1' }, true], [{}, undefined]] as const) {
+        const { host, asked } = appHost()
+        const { session } = await greet(host, fields)
+        try {
+          expect(asked.length).toBeGreaterThan(0)
+          for (const opts of asked) expect(opts).toEqual({ apps: true, ...(withHarness ? { withHarness } : {}) })
+        } finally { await session.stop() }
+      }
     })
 
     it('a Pro and a round dial on one host: a working change alone pushes apps to the Pro only, held to the 1 s gap', async () => {

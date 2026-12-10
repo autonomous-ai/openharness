@@ -55,16 +55,15 @@ describe('TalkedLog', () => {
 })
 
 describe('recentItems', () => {
-  it('the items list logged agents newest first, then the rest by lastActivityAt, at most 10', () => {
+  it('the items list logged agents newest first, then the rest by lastActivityAt, at most 5 (#5088)', () => {
     const agents = Array.from({ length: 14 }, (_, i) => agent(`a${i}`, { lastActivityAt: NOW - 1000 + i }))
     const log = new TalkedLog()
     log.stamp('a2', NOW - 50)
     log.stamp('a0', NOW - 40)
-    expect(RECENTS_MAX).toBe(10)
-    expect(ids(recentItems(log, agents, NOW))).toEqual(['a0', 'a2', 'a13', 'a12', 'a11', 'a10', 'a9', 'a8', 'a7', 'a6'])
-    // After a restart the log is empty: the 10 most recently active.
-    expect(ids(recentItems(new TalkedLog(), agents, NOW)))
-      .toEqual(['a13', 'a12', 'a11', 'a10', 'a9', 'a8', 'a7', 'a6', 'a5', 'a4'])
+    expect(RECENTS_MAX).toBe(5)
+    expect(ids(recentItems(log, agents, NOW))).toEqual(['a0', 'a2', 'a13', 'a12', 'a11'])
+    // After a restart the log is empty: the 5 most recently active.
+    expect(ids(recentItems(new TalkedLog(), agents, NOW))).toEqual(['a13', 'a12', 'a11', 'a10', 'a9'])
   })
 
   it('an agent no longer listed, or ended, is left out', () => {
@@ -125,7 +124,7 @@ describe('recentsKey', () => {
 })
 
 describe('the recents frame', () => {
-  it('10 items with 47-byte ids, 39-byte names, 11-byte engines and 15-byte hosts: the frame is at most 2,048 B and at most 480 tokens', () => {
+  it('RECENTS_MAX items with 47-byte ids, 39-byte names, 11-byte engines and 15-byte hosts: the frame is at most 2,048 B and at most 480 tokens', () => {
     const items: RecentItem[] = Array.from({ length: RECENTS_MAX }, (_, i) => ({
       id: String(i).padStart(47, 'x'), name: 'n'.repeat(39), engine: 'e'.repeat(11), host: 'h'.repeat(15),
       state: 'working', ageS: 86400,
