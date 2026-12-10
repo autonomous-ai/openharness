@@ -2471,8 +2471,14 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
    *  machine started for a guest is told to one of the account's own by its mark and its state alone: that one keeps it
    *  out of the account as this one does (directory.ts `account`), and its windows still show what it does. So is one
    *  working in another account's tab marked (`theirTab`, directory.ts `theirTab`): only this machine knows which tabs it
-   *  asked for, and that one would otherwise take another account's roster's word. */
+   *  asked for, and that one would otherwise take another account's roster's word. One of the account's own is refused
+   *  until this machine knows its account and has read its tabs (`accountKnown`): before, it can mark nothing, and the
+   *  asker would keep its harnesses as the account's for the minute it does not ask again (security review,
+   *  2026-12-11); refused, it counts this machine as not heard from (`unheard`, `heard`). */
   async function whoAre(payload: Record<string, unknown>, listed: (agentId: string) => boolean = () => true, ownMachine = true): Promise<Record<string, unknown>> {
+    if (ownMachine && !((directory.current() ?? await directory.refresh()) && accountKnown())) {
+      throw new MessageError('DIRECTORY_UNAVAILABLE', 'Harness could not read who is in which tab. Try again in a moment.')
+    }
     const ids = Array.isArray(payload.agentIds) ? payload.agentIds.filter((id): id is string => typeof id === 'string').slice(0, WHO_IDS) : []
     const sessions = ids.filter(listed).flatMap((agentId) => { const session = localAgent(agentId); return session ? [session] : [] })
     const guest = (session: RegisteredSession): boolean => ownMachine && !!session.guest
