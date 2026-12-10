@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { chunkCount, chunkLength, fileSizeText, LEADER_ROLE, note, parseMessage, rendered, RULES, WORKER_ROLE, type Teammate } from './model.js'
+import { chunkCount, chunkLength, fileSizeText, header, LEADER_ROLE, note, parseMessage, rendered, RULES, WORKER_ROLE, type Teammate } from './model.js'
 
 /* The note an agent reads (docs/design/2026-10-10-agent-messages.md, "The agent's side"), and the section a tab shared
  * with other accounts adds (docs/superpowers/specs/2026-10-15-agent-messages-across-accounts-design.md, "The tab's note"). */
@@ -108,6 +108,33 @@ describe('the note', () => {
       { name: 'c', engine: 'claude', machine: 'm' },
     ], { sharedTabId: SHARE, youLead: false })
     expect(text).toContain('\n  a  Claude Code · B]0;ob\'s account · m · (x[2Jy)\n  b  Claude Code · m · shop\n  c  Claude Code · m\n')
+  })
+})
+
+/* The line above a message (docs/plans/2026-12-10-account-agent-messages-design.md, section 3): a message from another
+ * tab of the account names the tab it came from. */
+describe('the header', () => {
+  const message = parseMessage({ id: 'm1234567', tabId: 'app', text: 'hi', at: 1,
+    from: { machineId: 'm1', agentId: 'lead', name: 'lead-1a2b', engine: 'codex', machine: 'studio' }, to: [{ machineId: 'm2', agentId: 'b', name: 'builder-9f3c' }] })!
+  const app = { name: 'app', named: true }
+
+  it('names no tab for a recipient in the message\'s tab', () => {
+    expect(header(message)).toBe('[m1234567 from lead-1a2b · Codex · studio]')
+    expect(rendered(message)).toBe('[m1234567 from lead-1a2b · Codex · studio]\nhi')
+  })
+
+  it('names the tab it came from, before FYI', () => {
+    expect(header(message, undefined, app)).toBe('[m1234567 from lead-1a2b · Codex · studio · from tab "app"]')
+    expect(header({ ...message, fyi: true }, undefined, app)).toBe('[m1234567 from lead-1a2b · Codex · studio · from tab "app" · FYI]')
+    expect(rendered(message, undefined, undefined, app)).toBe('[m1234567 from lead-1a2b · Codex · studio · from tab "app"]\nhi')
+    // A tab's name is shown without what could redraw the recipient's terminal.
+    expect(header(message, undefined, { name: 'a\u001b[2Jpp‮', named: true })).toBe('[m1234567 from lead-1a2b · Codex · studio · from tab "a[2Jpp"]')
+  })
+
+  it('names a tab the person did not name as another tab', () => {
+    expect(header(message, undefined, { name: 'New Tab', named: false })).toBe('[m1234567 from lead-1a2b · Codex · studio · from another tab]')
+    // Nothing left of a name once cleaned: no name to show either.
+    expect(header(message, undefined, { name: '‮', named: true })).toBe('[m1234567 from lead-1a2b · Codex · studio · from another tab]')
   })
 })
 

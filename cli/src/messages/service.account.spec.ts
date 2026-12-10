@@ -131,12 +131,14 @@ function setup(over: Setup = {}) {
   // A file's push asks its machine over a line of its own, here each request through `rpc`.
   const openLine = async (target: RpcTarget): Promise<MessagesLine> => ({ request: (payload, timeoutMs) => rpc(target, payload, timeoutMs), close: () => {} })
   const delivered: Array<[string, string, string]> = []
+  const windows: Array<{ type: string; payload: Record<string, unknown> }> = []
   const notices = new Set<(notice: BackendNotice) => void>()
   const core = fakeCore({
     dataDir: root,
     daemon: { machineId: () => machineId, port: 18473 },
     agents: { live: () => AGENTS[machineId], displayName: (s) => (s as unknown as { title: string }).title, terminalAvailable: () => true },
     turns: { deliver: (agentId, text, id) => { delivered.push([agentId, text, id]) }, onDelivery: () => () => {} },
+    clients: { windows: (frame) => { windows.push(frame as { type: string; payload: Record<string, unknown> }) } },
     account: { backend, onNotice: (listener) => { notices.add(listener); return () => notices.delete(listener) }, ...shared },
   })
   const inboxRoot = join(root, `inbox-${machineId}`)
@@ -149,6 +151,11 @@ function setup(over: Setup = {}) {
   return {
     service, ask, status, delivered, rpcCalls, tabs, machines, old,
     inbox: new PaneInbox(inboxRoot),
+    /** One message's rows in the windows' log of a tab, or of every tab (null). */
+    rows: async (tabId: string | null, messageId: string) => ((await ask({ action: 'history', ...(tabId ? { tabId } : {}) })).messages as Array<Record<string, unknown>>)
+      .filter((m) => m.id === messageId),
+    /** What the windows were told of one message (`messages_changed`), in order. */
+    changed: (messageId: string) => windows.filter((f) => f.type === 'messages_changed' && f.payload.messageId === messageId).map((f) => f.payload),
     /** The requests of one kind this computer made of others, by computer. */
     asked: (action: string) => rpcCalls.filter(([, p]) => p.action === action).map(([to, p]) => [to, ...(action === 'who' ? [p.agentIds] : [])]),
     tick: (ms: number) => { clock += ms },
@@ -180,7 +187,7 @@ describe('harness send across the account', () => {
     const t = setup({ machineId: 'm2' })
     expect(await t.ask({ action: 'deliver', message: handed() }, STUDIO)).toEqual({ statuses: [expect.objectContaining({ machineId: 'm2', agentId: 'builder', state: 'queued' })] })
     expect(t.delivered.map(([agentId]) => agentId)).toEqual(['builder'])
-    expect(t.delivered[0][1]).toContain('[m0000a01 from lead-lead · Codex · studio]\nIs the build green?')
+    expect(t.delivered[0][1]).toContain('[m0000a01 from lead-lead · Codex · studio · from tab "app"]\nIs the build green?')
   })
 
   it('refuses a hand-over whose sender\'s computer is not the one the relay names', async () => {
@@ -278,6 +285,80 @@ describe('harness send across the account', () => {
     expect(await t.status(news.id, 'builder')).toMatchObject({ state: 'queued' })
     expect(t.inbox.waiting('%1', deliveryKey(news.id, 'builder'))).toBe(true)
     t.service.stop()
+  })
+})
+
+/** A log's rows as the windows mark them: the tab each is under, and the other end's tabs where it is not in that one. */
+const marks = (rows: Array<Record<string, unknown>>) => rows.map((r) => ({ tabId: r.tabId, ...(r.otherTabs ? { otherTabs: r.otherTabs } : {}) }))
+
+describe('the log under both ends\' tabs (the spec\'s section 3, "The log")', () => {
+  it('logs a message under both ends\' tabs, marked', async () => {
+    const m1 = setup(), m2 = setup({ machineId: 'm2' })
+    const sent = await m1.ask({ action: 'send', pane: '%1', to: 'builder', text: 'Is the build green?' })
+    const [[, { message }]] = m1.rpcCalls.filter(([, p]) => p.action === 'deliver') as Array<[string, { message: Message }]>
+    expect((await m2.ask({ action: 'deliver', message }, STUDIO)).statuses).toEqual([expect.objectContaining({ agentId: 'builder', state: 'queued' })])
+    expect(marks(await m1.rows('app', sent.id as string))).toEqual([{ tabId: 'app', otherTabs: { way: 'to', tabIds: ['web'] } }])
+    expect(await m1.rows('web', sent.id as string)).toEqual([])
+    expect(marks(await m2.rows('web', sent.id as string))).toEqual([{ tabId: 'web', otherTabs: { way: 'from', tabIds: ['app'] } }])
+    expect(await m2.rows('app', sent.id as string)).toEqual([])
+    // Each row is the message as it was sent, under the tab the row is in.
+    expect((await m2.rows(null, sent.id as string))[0]).toMatchObject({ text: 'Is the build green?', from: { ...lead, name: 'lead-lead' }, to: [{ ...builder, name: 'builder-buil' }] })
+  })
+
+  it('a harness in two tabs gets the entry once in each, never twice in one', async () => {
+    // builder is in web and ops, pm in web beside it: web once, though both recipients are in it.
+    const t = setup({ machineId: 'm2', tabs: [{ id: 'app', name: 'app', panes: [lead, api] }, { id: 'web', name: 'web', panes: [builder, pm] }, { id: 'ops', name: 'ops', panes: [builder] }] })
+    await t.ask({ action: 'deliver', message: handed({ to: [{ ...builder, name: 'builder-buil' }, { ...pm, name: 'pm-pm' }] }) }, STUDIO)
+    expect(marks(await t.rows(null, 'm0000a01'))).toEqual([
+      { tabId: 'web', otherTabs: { way: 'from', tabIds: ['app'] } }, { tabId: 'ops', otherTabs: { way: 'from', tabIds: ['app'] } }])
+  })
+
+  it('a message across tabs on one computer is in both tabs\' logs, once each', async () => {
+    const t = setup({ tabs: [{ id: 'app', name: 'app', panes: [lead, api] }, { id: 'web', name: 'web', panes: [docs] }] })
+    const sent = await t.ask({ action: 'send', pane: '%1', to: 'docs', text: 'x' })
+    expect(sent).toMatchObject({ tab: 'app', recipients: [{ name: 'docs-docs' }] })
+    expect(marks(await t.rows(null, sent.id as string))).toEqual([
+      { tabId: 'app', otherTabs: { way: 'to', tabIds: ['web'] } }, { tabId: 'web', otherTabs: { way: 'from', tabIds: ['app'] } }])
+    expect(t.delivered.find(([agentId]) => agentId === 'docs')![1]).toContain(`[${sent.id} from lead-lead · Codex · studio · from tab "app"]\nx`)
+  })
+
+  it('a message within one tab is logged as before', async () => {
+    const t = setup()
+    const sent = await t.ask({ action: 'send', pane: '%1', to: 'api', text: 'x' })
+    expect(marks(await t.rows(null, sent.id as string))).toEqual([{ tabId: 'app' }])
+    expect(t.changed(sent.id as string).length).toBeGreaterThan(0)
+    expect(t.changed(sent.id as string).filter((frame) => 'tabIds' in frame)).toEqual([])
+    expect(t.delivered.find(([agentId]) => agentId === 'api')![1]).toContain(`[${sent.id} from lead-lead · Codex · studio]\nx`)
+  })
+
+  it('a message to another account\'s harness in a tab shared from here is logged there as before, and marked in the sender\'s other tab', async () => {
+    // Bob's harness is in `app` by the roster, never in `ops`: lead's copy there says where the message went.
+    const t = setup({ bob: true, tabs: [{ id: 'app', name: 'app', panes: [lead, api] }, { id: 'ops', name: 'ops', panes: [lead, docs] }] })
+    t.service.start()
+    await t.settle()
+    t.tick(FRESH_MS)
+    const sent = await t.ask({ action: 'send', pane: '%1', to: 'bob/web-b0b0', text: 'x' })
+    expect(sent).toMatchObject({ tab: 'app', recipients: [{ name: 'bob/web-b0b0' }] })
+    expect(marks(await t.rows(null, sent.id as string))).toEqual([{ tabId: 'app' }, { tabId: 'ops', otherTabs: { way: 'to', tabIds: ['app'] } }])
+    t.service.stop()
+  })
+
+  it('tells the windows every tab the entry is under', async () => {
+    const t = setup({ machineId: 'm2' })
+    await t.ask({ action: 'deliver', message: handed() }, STUDIO)
+    expect(t.changed('m0000a01').at(-1)).toMatchObject({ tabId: 'app', tabIds: ['web'] })
+  })
+
+  it('the arriving message names the tab it came from', async () => {
+    const t = setup({ machineId: 'm2' })
+    await t.ask({ action: 'deliver', message: handed() }, STUDIO)
+    expect(t.delivered[0][1]).toContain('[m0000a01 from lead-lead · Codex · studio · from tab "app"]\nIs the build green?')
+  })
+
+  it('the arriving message from a tab the person did not name says another tab', async () => {
+    const t = setup({ machineId: 'm2', tabs: [{ id: 'app', name: 'New Tab', panes: [lead, api] }, { id: 'web', name: 'web', panes: [builder, pm] }] })
+    await t.ask({ action: 'deliver', message: handed() }, STUDIO)
+    expect(t.delivered[0][1]).toContain('[m0000a01 from lead-lead · Codex · studio · from another tab]\nIs the build green?')
   })
 })
 
