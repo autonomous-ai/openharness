@@ -97,6 +97,15 @@ describe('readRelease', () => {
     vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('offline'))
     expect(await readRelease(url, MAX_OTA_KEY)).toBeNull()
   })
+
+  it('says unreachable for an answer that is not a manifest object', async () => {
+    // A body that parses but is no manifest is as bad as one that does not parse: the host must not keep it as
+    // "no entry" for half an hour.
+    for (const body of ['null', '[]', '"maintenance"', '42']) {
+      vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response(body))
+      expect(await readRelease(url, MAX_OTA_KEY), body).toBeNull()
+    }
+  })
 })
 
 describe('FirmwareTransfer', () => {
