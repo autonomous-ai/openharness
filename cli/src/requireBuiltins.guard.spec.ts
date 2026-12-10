@@ -29,8 +29,9 @@ const LOADER = /(?<![\w$])(?:createRequire|_load)(?![\w$])/g
 const REQUIRE = /(?<![\w$])require(?![\w$])/g
 /** `import(`, not a method of that name. */
 const IMPORT = /(?<![\w$.])import(?=\s*\()/g
-/** A static import or re-export and the name it loads: `import x from 'y'`, `import 'y'`, `export * from 'y'`. */
-const STATIC = /(?<![\w$.])(?:import|export)\s+(?!type\s)(?:[\w$*{][^;'"`]*?(?<![\w$])from\s*)?\\?(['"])([^'"\\\s]*)\\?\1/g
+/** A static import or re-export and the name it loads: `import x from 'y'`, `import 'y'`, `export * from 'y'`, with or
+ *  without spaces (`import{x}from"y"`). */
+const STATIC = /(?<![\w$.])(?:import|export)(?![\w$])\s*(?!type\s)(?:[\w$*{][^;'"`]*?(?<![\w$])from\s*)?\\?(['"])([^'"\\\s]*)\\?\1/g
 /** A paren, as a call opens. */
 const CALL = /\s*\(/y
 /** A word after a space on the same line, as in prose. */
