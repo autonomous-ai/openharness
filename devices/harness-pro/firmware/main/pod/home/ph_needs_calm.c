@@ -17,9 +17,9 @@ enum {
     // StandBy. The digits are Inter's cap height (0.727 em, 167 px at 230), centred in v7's slot y 140..400. Inter's colon sits on the
     // x-height, low beside the digits: v7 lifts it 14 px at 250 px, 13 at 230.
     SB_MID = 270, SB_DIGITS = 167, SB_COLON_UP = 13, SB_COLON_MS = 2000, SB_COLON_LOW = 25, SB_DATE_CY = 442, SB_WORK_CY = 516,
-    // Orbit: the count's baseline puts v7's 96 px digit (line-height 100) and "working" in its 400 x 120 box centred on the rings, as flex
-    // centres them.
-    OR_CY = 360, OR_D1 = 400, OR_D2 = 260, OR_BAND = 2, OR_MS = 24000, OR_NUM_BASE = 356, OR_LABEL_CY = 390, OR_HINT_CY = 640,
+    // Orbit: the count's baseline and "working"'s centre put the pair's ink, from the digits' top (y 300) to the g's foot (y 419), centred
+    // on the rings' y 360.
+    OR_CY = 360, OR_D1 = 400, OR_D2 = 260, OR_BAND = 2, OR_MS = 24000, OR_NUM_BASE = 370, OR_LABEL_CY = 404, OR_HINT_CY = 640,
     // Claude asleep in Orbit. A 168 px square draws the small pet at exactly 1x (pod_pet's rest zoom): its 145 x 99 frame at (287, 322),
     // its ink centred on y 372 and on column 359, half a px left of the glass's middle (an odd width has a middle column, not an edge).
     PET_SIDE = 168, PET_X = CX - PET_SIDE / 2, PET_Y = 372 - PET_SIDE / 2, BREATH_MS = 4000, BREATH_UP = 2,

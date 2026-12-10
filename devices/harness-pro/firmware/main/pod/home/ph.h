@@ -208,8 +208,8 @@ void ph_needs_sent(pod_out_frame_t *);
 //   y 516 in place of the equaliser and "N working" (D23).
 // - Orbit: 2 px rings 400 (#2c2c2e) and 260 (#1c1c1e) across, centred on (360, 360). Linked, with N working: a dot per working agent
 //   (model order) in its engine's colour (ph_engine_tint's first), 22, 18, 20, 16 px across in turn, evenly spaced on the outer ring and
-//   going round clockwise once in 24 s from 12 o'clock; the count in ph_num_96 white (baseline y 356) over "working" in ph_sb_26 #8e8e93
-//   (y 390).
+//   going round clockwise once in 24 s from 12 o'clock; the count in ph_num_96 white (baseline y 370) over "working" in ph_sb_26 #8e8e93
+//   (y 404), the pair's ink (y 300..419) centred on the rings' y 360.
 // Orbit linked, nobody working: Claude asleep in the middle. Its small pet, still (the rest loop's first step), at 1x: the 145 x 99 frame at
 // (287, 322), its ink (x 287..431, y 323..420) centred on y 372 and, an odd 145 px wide, half a px left of the glass's middle (its middle
 // column is x 359); 2 px higher for the second half of every 4 s (0..2 s level, 2..4 s up).
