@@ -73,7 +73,7 @@ describe('harness keys across two of the person\'s computers, end to end', () =>
       // Thrown, so a timeout says what the roster named instead.
       throw new Error(JSON.stringify(answer))
     }, 60_000, 1_000)
-    expect(roster.roster).toContain('Agent Messages are on in tab "app"')
+    expect(roster.roster).toContain('Agent Messages are on in your account. Teammates in tab "app":')
   }, 300_000)
   afterAll(async () => {
     onA?.close(); onB?.close()

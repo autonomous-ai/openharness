@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -537,6 +537,108 @@ describe('harness show by an account name (`resolve`, the spec\'s section 5)', (
     // show by name is today's `--machine` read, which an older computer already answers (the spec's section 7).
     const t = setup({ old: ['m2'] })
     expect(await t.ask({ action: 'resolve', name: 'builder-buil' })).toEqual({ machineId: 'm2', agentId: 'builder', name: 'builder-buil', machine: 'laptop' })
+  })
+})
+
+describe('the note and harness send\'s list (the spec\'s section 8)', () => {
+  const LIST = 'Every harness of your account, by tab (yours first):'
+  /** The notes waiting in a pane's inbox for its hook, as text. */
+  const notes = (t: ReturnType<typeof setup>, pane: string): string[] => {
+    const dir = t.inbox.paneDir(pane)!
+    let names: string[] = []
+    try { names = readdirSync(dir).filter((n) => n.startsWith('0note-')) } catch { /* none put yet */ }
+    return names.map((n) => JSON.parse(readFileSync(join(dir, n), 'utf8')).text as string)
+  }
+  /** The hook takes a pane's notes: its agent read them. */
+  const claim = (t: ReturnType<typeof setup>, pane: string): void => {
+    const dir = t.inbox.paneDir(pane)!
+    mkdirSync(join(t.inbox.root, 'claimed'), { recursive: true })
+    for (const n of readdirSync(dir).filter((name) => name.startsWith('0note-'))) {
+      renameSync(join(dir, n), join(t.inbox.root, 'claimed', `${t.inbox.claimName(pane, n.slice(0, -'.json'.length))}.json`))
+    }
+  }
+  /** The service's next look at the notes, after the tabs were read again. */
+  const look = async (t: ReturnType<typeof setup>) => {
+    t.deskChanged()
+    await vi.advanceTimersByTimeAsync(0)
+    await vi.advanceTimersByTimeAsync(TICK_MS)
+  }
+
+  it('a harness alone in its tab, with others in the account, gets a note with only the count line', async () => {
+    vi.useFakeTimers()
+    const t = setup({ tabs: [{ id: 'app', name: 'app', panes: [lead] }, { id: 'web', name: 'web', panes: [builder, pm] }] })
+    t.service.start()
+    await look(t)
+    const line = '[Harness] 2 more in other tabs: `harness send` lists them.'
+    expect(notes(t, '%1')).toEqual([line])
+    // `harness send` alone says it too, then lists them.
+    expect((await t.ask({ action: 'send', pane: '%1' })).roster).toBe(`${line}\n\n${LIST}\n  "web": builder-buil, pm-pm`)
+    t.service.stop()
+  })
+
+  it('a harness alone in an account with no other harness gets no note', async () => {
+    vi.useFakeTimers()
+    const t = setup({ tabs: [{ id: 'app', name: 'app', panes: [lead] }] })
+    t.service.start()
+    await look(t)
+    expect(notes(t, '%1')).toEqual([])
+    expect((await t.ask({ action: 'send', pane: '%1' })).roster).toBe('No other harness is in a tab you reach.')
+    t.service.stop()
+  })
+
+  it('the note\'s signature leaves out the count', async () => {
+    vi.useFakeTimers()
+    // lead has a tabmate; docs is alone in its tab.
+    const t = setup({ tabs: [{ id: 'app', name: 'app', panes: [lead, api] }, { id: 'web', name: 'web', panes: [builder] }, { id: 'ops', name: 'ops', panes: [docs] }] })
+    t.service.start()
+    await look(t)
+    expect(notes(t, '%1')).toEqual([expect.stringContaining('\n2 more in other tabs: `harness send` lists them.\n')])
+    expect(notes(t, '%3')).toEqual(['[Harness] 3 more in other tabs: `harness send` lists them.'])
+    claim(t, '%1')
+    claim(t, '%3')
+    await look(t)
+    // A harness added to another tab: no new note, alone or not.
+    t.tabs[1].panes.push(pm)
+    await look(t)
+    expect(notes(t, '%1')).toEqual([])
+    expect(notes(t, '%3')).toEqual([])
+    // A tabmate added: a new note, with the count as it is now.
+    t.tabs[0].panes.push(phone)
+    t.tabs[2].panes.push(pm)
+    await look(t)
+    expect(notes(t, '%1')).toEqual([expect.stringContaining('\n3 more in other tabs: `harness send` lists them.\n')])
+    expect(notes(t, '%1')[0]).toContain('phone-phon')
+    expect(notes(t, '%3')).toEqual([expect.stringContaining('\n4 more in other tabs: `harness send` lists them.\n')])
+    expect(notes(t, '%3')[0]).toContain('pm-pm')
+    t.service.stop()
+  })
+
+  it('harness send alone lists every harness by tab, its own tabs first, each once', async () => {
+    const t = setup({ tabs: [{ id: 'web', name: 'web', panes: [builder, pm] }, { id: 'app', name: 'app', panes: [lead, api] }, { id: 'ops', name: 'ops', panes: [lead, docs, pm] }] })
+    const [noted, list] = String((await t.ask({ action: 'send', pane: '%1' })).roster).split('\n\n')
+    // In two tabs: its tabmates grouped by tab, pm under `ops` alone; then the one harness of the account it shares no tab with.
+    expect(noted.split('\n').slice(0, 7)).toEqual([
+      '[Harness] Agent Messages are on in your account. Teammates in tabs "app", "ops":',
+      '  "app":',
+      '    api-api    Claude Code · studio · api',
+      '  "ops":',
+      '    docs-docs  Claude Code · studio · docs',
+      '    pm-pm      Claude Code · laptop',
+      '1 more in other tabs: `harness send` lists them.',
+    ])
+    expect(list).toBe([LIST, '  "app" (yours): api-api', '  "ops" (yours): docs-docs, pm-pm', '  "web": builder-buil'].join('\n'))
+  })
+
+  it('another account\'s harness is listed only in a tab the sender is in', async () => {
+    // Bob's harness is in `app`, shared with him, beside lead and api; docs, on this computer, is in `web` with builder.
+    const t = setup({ bob: true, tabs: [{ id: 'app', name: 'app', panes: [lead, api] }, { id: 'web', name: 'web', panes: [builder, docs] }] })
+    t.service.start()
+    await t.settle()
+    t.tick(FRESH_MS)
+    const list = async (pane: string) => String((await t.ask({ action: 'send', pane })).roster).split('\n\n')[1]
+    expect(await list('%1')).toBe([LIST, '  "app" (yours): api-api, bob/web-b0b0', '  "web": builder-buil, docs-docs'].join('\n'))
+    expect(await list('%3')).toBe([LIST, '  "web" (yours): builder-buil', '  "app": lead-lead, api-api'].join('\n'))
+    t.service.stop()
   })
 })
 

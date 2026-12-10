@@ -170,7 +170,7 @@ describe('Harness for agents, end to end', () => {
     // Nor does `harness send` alone name the other.
     const listed = await harness(d, String(kid.tmuxPane), ['send'])
     expect(listed.code, listed.err).toBe(0)
-    expect(listed.out.trim()).toBe('No teammates in this tab yet.')
+    expect(listed.out.trim()).toBe('No other harness is in a tab you reach.')
 
     // It closes what it started, and only that; the harness it started may not close it.
     const own = await run('close', 'lead')

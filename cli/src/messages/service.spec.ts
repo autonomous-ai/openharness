@@ -119,7 +119,7 @@ describe('harness send', () => {
     const [agentId, text, deliveryId] = t.delivered[0]
     expect(agentId).toBe('api')
     expect(deliveryId).toBe(`team:msg:${deliveryKey(id, 'api')}:1`)
-    expect(text).toContain('[Harness] Agent Messages are on in tab "app". Teammates:')
+    expect(text).toContain('[Harness] Agent Messages are on in your account. Teammates in tab "app":')
     expect(text).toContain('lead')
     expect(text).toContain('phone')
     expect(text).toContain(`[${id} from lead-lead · Codex · studio]\nIs the cleanup fix in?`)
@@ -148,11 +148,11 @@ describe('harness send', () => {
   it('without a recipient lists who is here; and says plainly what is wrong with a send', async () => {
     const t = setup()
     const roster = await t.ask({ action: 'send', pane: '%1' })
-    expect(roster.roster).toContain('Teammates:')
+    expect(roster.roster).toContain('Teammates in tab "app":')
     expect(roster.roster).toMatch(/api-api\s+Claude Code · studio · api/)
     expect(roster.roster).toMatch(/phone-phon\s+Claude Code · laptop · app/)
     // A tab no other account shares: the note as it was before shared tabs, to the byte (no account, branch or GitHub lines).
-    expect(roster.roster).toBe(['[Harness] Agent Messages are on in tab "app". Teammates:', '  api-api     Claude Code · studio · api', '  phone-phon  Claude Code · laptop · app', RULES].join('\n'))
+    expect(roster.roster).toBe(['[Harness] Agent Messages are on in your account. Teammates in tab "app":', '  api-api     Claude Code · studio · api', '  phone-phon  Claude Code · laptop · app', RULES].join('\n'))
     const fail = async (payload: Record<string, unknown>, asker = OWNER_LOCAL) => (await t.ask(payload, asker)).error
     expect(await fail({ action: 'send', pane: 'nope', to: 'api', text: 'x' })).toBe('NOT_A_HARNESS')
     expect(await fail({ action: 'send', pane: '%99', to: 'api', text: 'x' })).toBe('NOT_A_HARNESS')
@@ -313,15 +313,15 @@ describe('harness send', () => {
     const roster = async (tabs: Array<Record<string, unknown>>) =>
       String((await setup({ tabs: tabs as unknown as Setup['tabs'] }).ask({ action: 'send', pane: '%1' })).roster).split('\n')[0]
     expect(await roster([{ id: 'a', name: 'claude-code-2026-10-12-02-15', named: false, panes: pair }]))
-      .toBe('[Harness] Agent Messages are on in this tab. Teammates:')
-    expect(await roster([{ id: 'a', name: 'app', named: true, panes: pair }])).toBe('[Harness] Agent Messages are on in tab "app". Teammates:')
+      .toBe('[Harness] Agent Messages are on in your account. Teammates in this tab:')
+    expect(await roster([{ id: 'a', name: 'app', named: true, panes: pair }])).toBe('[Harness] Agent Messages are on in your account. Teammates in tab "app":')
     expect(await roster([{ id: 'a', name: 'app', named: true, panes: pair }, { id: 'b', name: 'web', named: true, panes: pair }]))
-      .toBe('[Harness] Agent Messages are on in tabs "app", "web". Teammates:')
+      .toBe('[Harness] Agent Messages are on in your account. Teammates in tabs "app", "web":')
     expect(await roster([{ id: 'a', name: 'app', named: true, panes: pair }, { id: 'b', name: 'New Tab', named: false, panes: pair }]))
-      .toBe('[Harness] Agent Messages are on in tab "app" and this one. Teammates:')
+      .toBe('[Harness] Agent Messages are on in your account. Teammates in tab "app" and this one:')
     // A backend from before `named`: only the window's own default name is no name.
-    expect(await roster([{ id: 'a', name: 'New Tab', panes: pair }])).toBe('[Harness] Agent Messages are on in this tab. Teammates:')
-    expect(await roster([{ id: 'a', name: 'app', panes: pair }])).toBe('[Harness] Agent Messages are on in tab "app". Teammates:')
+    expect(await roster([{ id: 'a', name: 'New Tab', panes: pair }])).toBe('[Harness] Agent Messages are on in your account. Teammates in this tab:')
+    expect(await roster([{ id: 'a', name: 'app', panes: pair }])).toBe('[Harness] Agent Messages are on in your account. Teammates in tab "app":')
   })
 
   it('refuses while Agent Messages are off on this computer, saying where to turn them on, and when the directory cannot be read', async () => {
@@ -361,8 +361,8 @@ describe('harness send', () => {
     expect(await alone.ask({ action: 'send', pane: '%1', text: 'x' })).toEqual(none)
     // web is in no tab at all.
     expect(await alone.ask({ action: 'send', pane: '%3', to: 'lead', text: 'x' })).toEqual(none)
-    expect(await alone.ask({ action: 'send', pane: '%1' })).toEqual({ roster: 'No teammates in this tab yet.', recent: [] })
-    expect(await alone.ask({ action: 'send', pane: '%3' })).toEqual({ roster: 'No teammates in this tab yet.', recent: [] })
+    expect(await alone.ask({ action: 'send', pane: '%1' })).toEqual({ roster: 'No other harness is in a tab you reach.', recent: [] })
+    expect(await alone.ask({ action: 'send', pane: '%3' })).toEqual({ roster: 'No other harness is in a tab you reach.', recent: [] })
     expect(alone.delivered).toEqual([])
   })
 
@@ -489,7 +489,7 @@ describe('a harness and the harnesses it started', () => {
     expect(refused).toEqual({ error: 'UNKNOWN_RECIPIENT', detail: 'No harness named "web" in your account. harness send lists them.' })
     expect(await t.ask({ action: 'send', pane: '%3', to: 'lead', text: 'x' })).toMatchObject({ error: 'NO_TEAMMATES' })
     const roster = await t.ask({ action: 'send', pane: '%1' })
-    expect(roster.roster).toContain('Teammates:')
+    expect(roster.roster).toContain('Teammates in tab "app":')
     expect(roster.roster).not.toMatch(/\bweb\b/)
     expect(roster.roster).not.toContain('started you')
     // A child in the tab is a teammate like any other: reached through the tab, and logged there.
@@ -1016,9 +1016,9 @@ describe('the roster note and the directory', () => {
     const t = setup({ tabs })
     const roster = async (pane: string) => String((await t.ask({ action: 'send', pane })).roster)
     // The leader is told it leads; its teammates, on this machine, by the name they reach it by. No shared tab's lines.
-    expect(await roster('%1')).toBe(['[Harness] Agent Messages are on in tab "app". Teammates:', '  api-api     Claude Code · studio · api',
+    expect(await roster('%1')).toBe(['[Harness] Agent Messages are on in your account. Teammates in tab "app":', '  api-api     Claude Code · studio · api',
       '  phone-phon  Claude Code · laptop · app', RULES, LEADER_ROLE].join('\n'))
-    expect(await roster('%2')).toBe(['[Harness] Agent Messages are on in tab "app". Teammates:', '  lead-lead   Codex · studio · lead',
+    expect(await roster('%2')).toBe(['[Harness] Agent Messages are on in your account. Teammates in tab "app":', '  lead-lead   Codex · studio · lead',
       '  phone-phon  Claude Code · laptop · app', RULES, WORKER_ROLE('lead-lead')].join('\n'))
     // The notes in each agent's inbox say it too.
     t.service.start()
@@ -1037,7 +1037,7 @@ describe('the roster note and the directory', () => {
     t.notice({ type: 'desk_changed', revision: 5 })
     await vi.advanceTimersByTimeAsync(0)
     await vi.advanceTimersByTimeAsync(TICK_MS)
-    expect(notes('%1')).toEqual([expect.stringMatching(/Teammates:/)])
+    expect(notes('%1')).toEqual([expect.stringMatching(/Teammates in tab "app":/)])
     expect(notes('%1')[0].endsWith(RULES)).toBe(true)
     expect(notes('%2')[0].endsWith(RULES)).toBe(true)
     t.service.stop()
