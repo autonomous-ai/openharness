@@ -192,21 +192,22 @@ appendFileSync(`${outDir}/cli.js`, leanBlock(leanFiles))
 const inbox = await esbuild.build({ ...options, entryPoints: ['src/inboxEntry.ts'], outfile: `${outDir}/inbox.mjs` })
 writeFileSync(`${outDir}/inbox.mjs`, asciiOnly(readFileSync(`${outDir}/inbox.mjs`, 'utf8')))
 
+// Every file the release ships loads only its own files and Node's built-ins: each build above, and the two scripts
+// it ships as written (notify.mjs, and the status line script cli.js carries). Checked before notify.mjs is copied,
+// and a check that fails or cannot read a script removes the folder: upload-cli.sh --no-build ships no folder without
+// notify.mjs, so no unchecked cli.js is left for it.
+try {
+  checkBuild(builtinAssets, lean, leanCore, cli, inbox,
+    ...await Promise.all(['hook/notify.mjs', 'hook/statusline.mjs'].map((file) => shippedAsWritten(file))))
+} catch (error) {
+  rmSync(outDir, { recursive: true, force: true })
+  throw error
+}
+
 copyFileSync('hook/notify.mjs', `${outDir}/notify.mjs`)
 
 // Windows: the pty host and its ConPTY payload in dist/pty/, when they were built (scripts/lib/ptyPayload.mjs).
 const ptyFiles = copyPtyPayload({ ptyDir: fileURLToPath(new URL('../pty', import.meta.url)), outDir })
 if (ptyFiles.length) console.log(`✓ Copied ${ptyFiles.join(', ')} into ${outDir}/pty`)
-
-// Every file the release ships loads only its own files and Node's built-ins: each build above, and the two scripts
-// it ships as written (notify.mjs, and the status line script cli.js carries).
-const hookScripts = await Promise.all(['hook/notify.mjs', 'hook/statusline.mjs'].map((file) => shippedAsWritten(file)))
-try {
-  checkBuild(builtinAssets, lean, leanCore, cli, inbox, ...hookScripts)
-} catch (error) {
-  // No file is left that `upload-cli.sh --no-build` could ship.
-  rmSync(outDir, { recursive: true, force: true })
-  throw error
-}
 
 console.log(`✓ Bundled ${outDir}/cli.js (v${version}) + ${outDir}/notify.mjs + ${outDir}/inbox.mjs`)
