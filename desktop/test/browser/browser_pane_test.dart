@@ -275,7 +275,7 @@ void main() {
     await tester.pump();
     expect(_tile, findsOneWidget);
     // Setup runs only on the computer it sets up: no Install here.
-    expect(find.text('Browser isn\'t set up'), findsOneWidget);
+    expect(find.text('Set up Browser on Test host first'), findsOneWidget);
     expect(find.text('Install'), findsNothing);
     expect(_button(chat), findsOneWidget);
     await _end(tester);

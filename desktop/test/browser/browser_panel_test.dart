@@ -319,6 +319,34 @@ void main() {
     expect(find.text('Set up Browser on Ken Mac first'), findsNothing);
   });
 
+  // An older daemon says no platform, or no cause: from another computer, the panel says where to set it up.
+  testWidgets('needs_setup with no fix on another computer says to set up '
+      'Browser there', (tester) async {
+    for (final browser in const [
+      AgentBrowser(state: 'failed', error: 'needs_setup'),
+      AgentBrowser(state: 'failed', error: 'needs_setup', cause: 'no_podman'),
+      AgentBrowser(state: 'failed', error: 'needs_setup', platform: 'darwin'),
+    ]) {
+      final reason = '${browser.cause} ${browser.platform}';
+      await show(tester, browser, thisComputer: false);
+      expect(
+        find.text('Set up Browser on Ken Mac first'),
+        findsOneWidget,
+        reason: reason,
+      );
+      expect(find.text('Browser isn\'t set up'), findsNothing, reason: reason);
+      expect(find.byType(FilledButton), findsNothing, reason: reason);
+      // On its own computer, Install sets it up.
+      await show(tester, browser);
+      expect(
+        find.text('Browser isn\'t set up'),
+        findsOneWidget,
+        reason: reason,
+      );
+      expect(find.text('Install'), findsOneWidget, reason: reason);
+    }
+  });
+
   /// Each failed state with a fix, on each platform: its line, its commands and its button, as the agent's CLI
   /// gives the same fix.
   const fixes = <(String, String?, String, String, List<String>, String)>[
