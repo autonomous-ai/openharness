@@ -13,7 +13,8 @@ otherwise, on every OS. It fails first on today's bundle, then passes.
     `absentModule.cjs`, which throws on every require; and a banner whose `require` loads built-ins only.
   - The check: `byNameLoads`, `checkBuild`, `shippedAsWritten` and the options they need (`bundleCheckOptions`).
 - **The release build.** `build-bundle.mjs` collects every build's result, adds one esbuild pass per hook script, and
-  checks them all at its end. A failure lists every file and module in one error and removes the output folder.
+  checks them all before it copies `notify.mjs`. A failure lists every file and module in one error and removes the
+  output folder.
 - **The rest.** The five test builds take `bundleRuntime`. `cursor/subagent.ts` loads `node:sqlite` through
   `builtinSqlite()`. A guard spec holds every `require(` in `cli/src` code strings to a quoted built-in.
 
@@ -186,10 +187,11 @@ This task's one commit leaves the release build failing on purpose: that failure
   - Keep each build's result: `builtinAssets`, `lean`, `leanCore`, and the `cli.js` and `inbox.mjs` builds (today
     their results are dropped).
   - Run `shippedAsWritten('hook/notify.mjs')` and `shippedAsWritten('hook/statusline.mjs')`.
-  - After the last build and the pty copy, before the final `✓ Bundled` line, call `checkBuild` once on all seven
-    results.
-  - If it throws, `rmSync(outDir, { recursive: true, force: true })` (the same call as the build's start), then
-    rethrow. The comment says why: no file is left that `upload-cli.sh --no-build` could ship.
+  - After the last build (`inbox.mjs`), before `notify.mjs` and the pty payload are copied, call `checkBuild` once on
+    all seven results.
+  - The `cli.js` and `inbox.mjs` builds, both hook-script passes and the check run in one `try`. If anything in it
+    throws, `rmSync(outDir, { recursive: true, force: true })` (the same call as the build's start), then rethrow. The
+    comment says why: no file the check has not passed is left in the folder.
   - Leave `external` and the banner as they are.
 - [ ] **Step 2: Record today's loads.** On this Mac, with a scratch folder `$S` from the session's scratchpad, run:
   `cd cli && BUNDLE_OUT_DIR="$S/red" node build-bundle.mjs > "$S/red.log" 2>&1; echo "exit $?"; test -e "$S/red" &&
