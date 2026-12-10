@@ -1254,6 +1254,40 @@ static void views_test_needs_talk_frames(void)
     CHECK(alone_then_back(false, 24) && no_band() && ph_band_count(&TN, &TM, NULL) == 0);
 }
 
+// A long name on Talk's frame keeps to the lists' title box, x 110..610, clear of the ‹ (x 28..88), cut with an ellipsis: listening and
+// sending (for a Recents agent the model does not hold too), the room and the recap. Pets' own screens still cut it at 640 px.
+static void views_test_needs_talk_frame_long_name(void)
+{
+    static const char LONG[] = "WORKSHOP MARKETING WEBSITE MIGRATION QA";   // 39 bytes: as long as the cable keeps a name
+    CHECK(sizeof LONG <= CABLE_NAME_MAX && ht_pro_width(&ph_sb_26, LONG) > 2 * (360 - 88));   // whole, it would reach under the ‹
+    talk_model();
+    pod_model_mode(&TM, POD_MODE_NEEDS);
+    pod_model_recap(&TM, "d1", "Shipped it. Tests pass.", false);
+    for (int i = 0; i < TM.agent_count; i++)
+        if (!strcmp(TM.agents[i].id, "w1") || !strcmp(TM.agents[i].id, "d1")) snprintf(TM.agents[i].name, sizeof TM.agents[i].name, "%s", LONG);
+    const pod_talked_t row[1] = {talked("zz", LONG, "codex", "", POD_TALKED_IDLE)};
+    pod_model_talked(&TM, row, 1);
+    static const struct { pod_view_t view; const char *id; bool sending; } at[] = {
+        {POD_V_TALK, "w1", false}, {POD_V_TALK, "w1", true}, {POD_V_TALK, "zz", false}, {POD_V_TALK, "zz", true},
+        {POD_V_AGENT, "w1", false}, {POD_V_RECAP, "d1", false},
+    };
+    for (size_t k = 0; k < sizeof at / sizeof at[0]; k++) {
+        talk_frame(at[k].view, at[k].id, at[k].sending);
+        fresh(); ph_render(&F, &TN, &TM, 1000);
+        const ht_run_t *t = text_prefix("WORKSHOP");
+        CHECK(t && t->x >= 110 && t->x + ht_pro_width(&ph_sb_26, t->text) <= 610 && strstr(t->text, "\xe2\x80\xa6"));
+    }
+    pod_model_mode(&TM, POD_MODE_PETS);
+    talk_frame(POD_V_AGENT, "w1", false);
+    fresh(); ph_view_agent(&F, &TN, &TM, 1000);
+    const ht_run_t *t = text_prefix("WORKSHOP");
+    CHECK(t && t->x < 110 && ht_pro_width(&ph_sb_26, t->text) > 2 * (360 - 88));
+    talk_frame(POD_V_TALK, "w1", false);
+    fresh(); ph_view_talk(&F, &TN, &TM, 1000);
+    t = text_prefix("WORKSHOP");
+    CHECK(t && t->x < 110 && ht_pro_width(&ph_sb_26, t->text) > 2 * (360 - 88));
+}
+
 // ---- The Needs mode's pacing (pod_view_next_ms): when what ph_render draws there next changes ----
 static void views_test_needs_pacing(void)
 {
@@ -1331,6 +1365,7 @@ int main(void) {
     views_test_needs_talk();
     views_test_needs_render();
     views_test_needs_talk_frames();
+    views_test_needs_talk_frame_long_name();
     views_test_needs_pacing();
     views_test_black_screens_twin();
     views_test_recap_notices_bake();
