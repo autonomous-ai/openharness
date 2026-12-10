@@ -293,13 +293,13 @@ void main() {
     const over = 44;
 
     // Keys typed while nothing is sent: the newest past the bound give up at
-    // once; the rest are still in flight at the flush.
+    // once; the rest are still in flight at the flush, and give up there.
     final quiet = rig.measure.typing();
     for (var i = 0; i < most + over; i++) {
       rig.at(i, quiet.key);
     }
     rig.at(most + over, rig.measure.flush);
-    expect(rig.lines, ['typing keys=0 unmatched=$over']);
+    expect(rig.lines, ['typing keys=0 unmatched=${most + over}']);
 
     // Keys written while their frame is not built yet: one request for all.
     final held = <void Function(int frameNumber)>[];
@@ -331,6 +331,65 @@ void main() {
     unrastered.at(5100, unrastered.measure.flush);
     expect(_fields(unrastered.lines.single)['keys'], most);
     expect(_fields(unrastered.lines.single)['unmatched'], over);
+  });
+
+  test('a flush counts a key still waiting for its echo as unmatched', () {
+    final probe = rig.measure.typing();
+    rig.at(0, probe.key);
+    rig.at(100, () => probe.framed()!.sent());
+    // Sent 100 ms before the flush, under the one second it may wait: the
+    // run's last line still counts it.
+    rig.at(100100, rig.measure.flush);
+    expect(rig.lines, ['typing keys=0 unmatched=1']);
+
+    // Its echo after the flush counts in no later window.
+    rig.at(150000, probe.received);
+    rig.at(150100, probe.written);
+    rig.at(160000, () => rig.raster(1, 160000));
+    rig.at(2000000, rig.measure.flush);
+    expect(rig.lines, hasLength(1));
+  });
+
+  testWidgets('a frame number that cannot be read reaches no error handler; '
+      'its key is unmatched', (tester) async {
+    final lines = <String>[];
+    var now = 0;
+    var reads = 0;
+    final measure = TerminalMeasure(
+      sink: lines.add,
+      monotonicMicros: () => now,
+      wallMicros: () => now + _wall,
+      frameNumber: () => ++reads == 1 ? throw StateError('no frame') : 5,
+      attach: (_) {},
+    );
+    final probe = measure.typing();
+
+    void echo(int start) {
+      now = start;
+      probe.key();
+      now = start + 100;
+      probe.framed()!.sent();
+      now = start + 1000;
+      probe.received();
+      probe.written();
+      // In the app the terminal's write asks for the frame.
+      tester.binding.scheduleFrame();
+    }
+
+    echo(0);
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+
+    // The next write asks for a frame again, and its number joins it.
+    echo(10000);
+    await tester.pump();
+    now = 13000;
+    measure.frameTimings([_frame(5, rasterWall: _wall + 13000)]);
+    measure.flush();
+    expect(reads, 2);
+    expect(lines, hasLength(1));
+    expect(_fields(lines.single)['keys'], 1);
+    expect(_fields(lines.single)['unmatched'], 1);
   });
 
   test('attach runs once, on the first key', () {
@@ -417,6 +476,27 @@ void main() {
     ]);
     rig.measure.flush();
     expect(rig.lines, hasLength(1));
+  });
+
+  test('a scroll window closes at windowMostFrames frames', () {
+    const most = TerminalMeasure.windowMostFrames;
+    // At least 30 seconds of frames at 120 Hz.
+    expect(most, greaterThanOrEqualTo(30 * 120));
+    rig.at(0, rig.measure.scrollInput);
+    rig.measure.frameTimings([
+      for (var i = 0; i < most + 10; i++) _drawn(_wall + 1000),
+    ]);
+    expect(rig.lines, hasLength(1));
+    expect(_fields(rig.lines.single)['frames'], most);
+    expect(_fields(rig.lines.single)['gestures'], 0);
+
+    rig.at(400000, rig.measure.flush);
+    expect(rig.lines, hasLength(2));
+    expect(_fields(rig.lines.last)['frames'], 10);
+    expect(_fields(rig.lines.last)['gestures'], 1);
+    for (final line in rig.lines) {
+      expect(line, matches(RegExp(r'^scroll( [a-z0-9_]+=\d+)+$')));
+    }
   });
 
   testWidgets('hiding the app flushes both windows', (tester) async {
