@@ -220,14 +220,14 @@ describe.skipIf(WINDOWS_HOST).each(PLATFORMS)('tier A on %s', (platform) => {
     expect(run.simFaults).toEqual([])
     expect(uncaughtProbes(run)).toEqual([])
   }
-  it.for(scenariosFor('a', platform))('$id', async (scenario) => {
-    graded(await runScenario(new TierADriver({ startDevices }), scenario, platform))
+  it.for(scenariosFor('a', platform))('$id', async (scenario, { signal }) => {
+    graded(await runScenario(new TierADriver({ startDevices, signal }), scenario, platform))
   })
   // Without a sim, each of the Pro's scenarios is a gap that says why it did not build.
-  it.for(scenariosFor('a', platform, 'pro'))('$id on the Pro', async (scenario) => {
+  it.for(scenariosFor('a', platform, 'pro'))('$id on the Pro', async (scenario, { signal }) => {
     const gap = process.env.PRO_SIM_GAP
     graded(gap === undefined
-      ? await runScenario(new TierADriver({ startDevices, device: 'pro', proSimBin: process.env.PRO_SIM_BIN }), scenario, platform)
+      ? await runScenario(new TierADriver({ startDevices, device: 'pro', proSimBin: process.env.PRO_SIM_BIN, signal }), scenario, platform)
       : gapRun(scenario, platform, 'pro', gap))
   })
 })
@@ -236,6 +236,25 @@ describe.skipIf(WINDOWS_HOST)('tier A', () => {
   it('reaches no network: a fetch to example.invalid fails and the guard names it', async () => {
     await expect(fetch('http://example.invalid/')).rejects.toThrow()
     expect(guard.taken().map(describeAttempt)).toEqual(['node net example.invalid:80'])
+  })
+
+  // The fake clock and the machine are the process's: X7 still running after its test timed out put the real timers
+  // back under X8, which failed (#5099). A run started while another runs waits for it to stop.
+  it('two runs started together run one after the other, each on its own clock', async () => {
+    // X8 ends well before O12, whose minute of polls runs on.
+    const [x8, o12] = ['X8', 'O12'].map((id) => scenariosFor('a', 'linux').find((s) => s.id === id)!)
+    const run = (s: Scenario): Promise<ScenarioRun> => runScenario(new TierADriver({ startDevices }), s, 'linux')
+    const [short, long] = await Promise.all([run(x8!), run(o12!)])
+    expect([short!.error, long!.error]).toEqual([undefined, undefined])
+    expect(long!.results).toEqual((await run(o12!)).results)
+  })
+
+  it("a run whose test timed out ends at its next step or settle, saying so", async () => {
+    const x8 = scenariosFor('a', 'linux').find((s) => s.id === 'X8')!
+    const timedOut = new AbortController()
+    timedOut.abort(new Error('the test timed out'))
+    const run = await runScenario(new TierADriver({ startDevices, signal: timedOut.signal }), x8, 'linux')
+    expect(run.error).toBe('start threw: the test timed out')
   })
 
   it('a voice step whose target the face never shows leaves its scenario ungraded, and says so', async () => {

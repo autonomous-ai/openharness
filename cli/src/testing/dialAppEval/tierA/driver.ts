@@ -63,6 +63,10 @@ const STEPS: { [K in Exclude<StepKind, 'wait' | 'devices.restart' | 'devices.sto
 }
 /** Virtual time for the dial to be found and welcomed: the fleet looks every 2 s, the dial greets every 2 s. */
 const START_WITHIN_MS = 30_000
+/** The stop of the run started last. The fake clock and the machine are this process's, so a run starts once the one
+ *  before it has stopped: a run still going after its test timed out would otherwise put the real timers back under the
+ *  next one (#5099). */
+let lastStop: Promise<void> = Promise.resolve()
 
 export class TierADriver implements EvalDriver {
   readonly tier = 'a' as const
@@ -71,13 +75,18 @@ export class TierADriver implements EvalDriver {
   private steps: Seen['steps'] = []
   /** The index in the scenario of the next step after the last one run. */
   private next = 0
+  private stopped = (): void => {}
 
-  /** `proSimBin`: the built Pro sim (proSim.ts buildProSim), which the Pro's worlds run. */
-  constructor(private readonly deps: { startDevices: typeof startDevices; device?: Device; proSimBin?: string }) {
+  /** `proSimBin`: the built Pro sim (proSim.ts buildProSim), which the Pro's worlds run. `signal`: the test's, aborted as
+   *  it times out, which ends the run at its next step or settle. */
+  constructor(private readonly deps: { startDevices: typeof startDevices; device?: Device; proSimBin?: string; signal?: AbortSignal }) {
     this.device = deps.device ?? 'round'
   }
 
   async start(scenario: Scenario, platform: Platform): Promise<void> {
+    const before = lastStop
+    lastStop = new Promise((resolve) => { this.stopped = resolve })
+    await before
     installClock()
     machine.reset()
     this.steps = []
@@ -104,6 +113,7 @@ export class TierADriver implements EvalDriver {
   }
 
   async step(step: Run): Promise<void> {
+    this.deps.signal?.throwIfAborted()
     const world = this.need()
     const index = world.scenario.steps.indexOf(step, this.next)
     if (index < 0) throw new Error(`${world.scenario.id}: a ${step.kind} step that is not its next`)
@@ -134,8 +144,10 @@ export class TierADriver implements EvalDriver {
     this.doing(world, `after ${named}`)
   }
 
-  settle(ms: number, until?: () => boolean): Promise<void> {
-    return settle(ms, until, this.need().inFlight)
+  async settle(ms: number, until?: () => boolean): Promise<void> {
+    const signal = this.deps.signal
+    await settle(ms, () => signal?.aborted === true || (until?.() ?? false), this.need().inFlight)
+    signal?.throwIfAborted()
   }
 
   seen(): Seen {
@@ -158,7 +170,11 @@ export class TierADriver implements EvalDriver {
     } finally {
       vi.useRealTimers()
       vi.unstubAllEnvs()
-      world?.remove()
+      try {
+        world?.remove()
+      } finally {
+        this.stopped()
+      }
     }
     // A loss that never happened tested nothing: the checks after it passed on a link that lost no frame, as when the
     // daemon stops sending the frame the step names.

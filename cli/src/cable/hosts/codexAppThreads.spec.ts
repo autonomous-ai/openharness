@@ -335,8 +335,7 @@ describe('names', () => {
       thread(4, 20, { cwd: '/' }),
       thread(5, 10, { cwd: '/work/beta/' }),
     ])
-    fx.name(uuid(1), 'Fix the build')
-    fx.name(uuid(2), 'n'.repeat(100))
+    fx.names([[uuid(1), 'Fix the build'], [uuid(2), 'n'.repeat(100)]])
     const result = await ok(new CodexAppThreads(fx.home))
     expect(result.listed.map((t) => t.name)).toEqual(['Fix the build', 'n'.repeat(64), 'alpha', 'codex', 'beta'])
     expect(JSON.stringify(result)).not.toContain(NEVER_READ)
@@ -345,11 +344,10 @@ describe('names', () => {
   it('a name Codex gives after a read, and a thread new to the list, are named at the next read', async () => {
     const fx = fixture()
     fx.threads([thread(1, 20), thread(2, 10)])
-    fx.name(uuid(1), 'Alpha')
-    fx.name(uuid(3), 'Charlie')
+    fx.names([[uuid(1), 'Alpha'], [uuid(3), 'Charlie']])
     const reader = new CodexAppThreads(fx.home)
     expect((await ok(reader)).listed.map((t) => t.name)).toEqual(['Alpha', 't2'])
-    fx.name(uuid(2), 'Bravo')
+    fx.names([[uuid(2), 'Bravo']])
     expect((await ok(reader)).listed.map((t) => t.name)).toEqual(['Alpha', 'Bravo'])
     // The index held still since: the new thread's name is still read.
     fx.threads([thread(3, 30)])
@@ -359,7 +357,7 @@ describe('names', () => {
   it('forget() keeps no name: the next read reads Codex\'s index afresh', async () => {
     const fx = fixture()
     fx.threads([thread(1, 10)])
-    fx.name(uuid(1), 'Alpha')
+    fx.names([[uuid(1), 'Alpha']])
     const when = 1_700_000_000
     utimesSync(indexOf(fx), when, when)
     const reader = new CodexAppThreads(fx.home)
@@ -397,8 +395,7 @@ describe('names(ids)', () => {
   it('Codex\'s own name of each id, trimmed and whole; an id with no name is absent, its folder never a name', async () => {
     const fx = fixture()
     fx.threads([thread(1, 30), thread(2, 20), thread(3, 10)])
-    fx.name(uuid(1), 'n'.repeat(100))
-    fx.name(uuid(2), '  Spaced  ')
+    fx.names([[uuid(1), 'n'.repeat(100)], [uuid(2), '  Spaced  ']])
     const reader = new CodexAppThreads(fx.home)
     await ok(reader)
     expect(reader.names([uuid(1), uuid(2), uuid(3)])).toEqual(new Map([[uuid(1), 'n'.repeat(100)], [uuid(2), 'Spaced']]))
@@ -434,25 +431,25 @@ describe('names(ids)', () => {
   it('a name Codex gives after the last read is matched', async () => {
     const fx = fixture()
     fx.threads([thread(1, 10)])
-    fx.name(uuid(1), 'Old')
+    fx.names([[uuid(1), 'Old']])
     const reader = new CodexAppThreads(fx.home)
     await ok(reader)
     expect(reader.names([uuid(1)]).get(uuid(1))).toBe('Old')
-    fx.name(uuid(1), 'New')
+    fx.names([[uuid(1), 'New']])
     expect(reader.names([uuid(1)]).get(uuid(1))).toBe('New')
   })
 
   it('an index that held still is not asked again; one appended to is', () => {
     const fx = fixture()
     fx.threads([thread(1, 20), thread(2, 10)])
-    fx.name(uuid(1), 'Alpha')
+    fx.names([[uuid(1), 'Alpha']])
     const reader = new CodexAppThreads(fx.home)
     const asked = vi.mocked(codexThreadName)
     expect(reader.names([uuid(1), uuid(2)])).toEqual(new Map([[uuid(1), 'Alpha']]))
     asked.mockClear()
     expect(reader.names([uuid(1), uuid(2)])).toEqual(new Map([[uuid(1), 'Alpha']]))
     expect(asked).not.toHaveBeenCalled()
-    fx.name(uuid(2), 'Bravo')
+    fx.names([[uuid(2), 'Bravo']])
     expect(reader.names([uuid(1), uuid(2)])).toEqual(new Map([[uuid(1), 'Alpha'], [uuid(2), 'Bravo']]))
     expect(asked).toHaveBeenCalledTimes(2)
   })
@@ -460,7 +457,7 @@ describe('names(ids)', () => {
   it('forget() keeps none: the next call reads Codex\'s index afresh', () => {
     const fx = fixture()
     fx.threads([thread(1, 10)])
-    fx.name(uuid(1), 'Alpha')
+    fx.names([[uuid(1), 'Alpha']])
     const when = 1_700_000_000
     utimesSync(indexOf(fx), when, when)
     const reader = new CodexAppThreads(fx.home)
