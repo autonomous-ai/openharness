@@ -322,6 +322,8 @@ describe('createKeySend', () => {
       // A computer that gave the account mark, then answered as one without `press`: named as the person knows it.
       [() => Promise.reject(new RefusedError('UNKNOWN_ACTION', 'Unknown Agent Messages request.')), 'TOO_OLD', 'Update Harness on Phone.', 'too_old'],
       [() => Promise.reject(new RefusedError('UNSUPPORTED', 'UNSUPPORTED')), 'TOO_OLD', 'Update Harness on Phone.', 'too_old'],
+      // One from before the account's rules judges by its tab rule alone: a teammate outside the leader's tab is refused.
+      [() => Promise.reject(new RefusedError('NOT_IN_TAB', 'pixel is not in this tab')), 'TOO_OLD', 'Update Harness on Phone.', 'too_old'],
       // Only a request that never left this computer proves no key was pressed.
       [() => Promise.reject(new NotSentError('NO_PEER_LINK', 'That machine is not paired with this one.')), 'OFFLINE', 'phone\'s computer is offline', 'offline'],
       [() => Promise.reject(new NotSentError('MACHINE_UNAVAILABLE', 'That machine is unavailable.')), 'OFFLINE', 'phone\'s computer is offline', 'offline'],
