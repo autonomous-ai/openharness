@@ -11,8 +11,8 @@ export const bundleCheckOptions: {
   logOverride: { 'unsupported-require-call': 'warning', 'unsupported-dynamic-import': 'warning' }
 }
 
-/** bundleLoads.mjs: each output's imports a run loads by name: external, and neither relative nor a Node built-in other
- *  than the module built-in. */
+/** bundleLoads.mjs: each output's imports a run loads by name: external, and neither a file of the output's own folder
+ *  (./, with no ..) nor a Node built-in other than the module built-in. */
 export function byNameLoads(metafile: Metafile): { output: string, module: string }[]
 
 /** bundleLoads.mjs: throws one error listing every by-name load and every require() or import() the bundler cannot

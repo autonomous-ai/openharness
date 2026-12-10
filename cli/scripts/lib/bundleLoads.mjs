@@ -44,13 +44,17 @@ const unreadableName = new Set(Object.keys(bundleCheckOptions.logOverride))
  *  process.cwd(), the working folder of a build that sets no absWorkingDir, as the release's builds do. */
 const shown = (file) => (file.startsWith('../') ? resolve(file) : file)
 
-/** Each output's imports a run loads by name: external, and neither relative (the build's own files and chunks) nor a
- *  Node built-in other than the module built-in, of any kind (import, require(), import()). An absolute path counts as
+/** A path to a file in the output's own folder, where the build writes its own files and chunks and the release puts
+ *  ./harness-builtin-assets.mjs. A `..` segment leaves that folder, by either slash: Node reads a backslash in an
+ *  import's path as a slash. */
+const ownFolder = (path) => path.startsWith('./') && !path.split(/[\\/]/).includes('..')
+
+/** Each output's imports a run loads by name: external, and neither a file of the output's own folder nor a Node
+ *  built-in other than the module built-in, of any kind (import, require(), import()). An absolute path counts as
  *  one: none is allowed yet. */
 export function byNameLoads(metafile) {
   return Object.entries(metafile.outputs).flatMap(([output, { imports }]) => imports
-    .filter(({ path, external }) => external && !path.startsWith('./') && !path.startsWith('../')
-      && (!isBuiltin(path) || loaderBuiltin.test(path)))
+    .filter(({ path, external }) => external && !ownFolder(path) && (!isBuiltin(path) || loaderBuiltin.test(path)))
     .map(({ path }) => ({ output, module: path })))
 }
 
