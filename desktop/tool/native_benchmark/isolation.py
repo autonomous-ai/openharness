@@ -26,6 +26,44 @@ def benchmark_configuration(source):
     return source
 
 
+def benchmark_info(source):
+    """Drop the URL schemes from the copied Info.plist, so harness:// links keep opening the installed app.
+
+    Text, not plistlib: the product's plist holds a comment that only Xcode's reader accepts."""
+    key = re.search(r'^[ \t]*<key>CFBundleURLTypes</key>\s*(?=<array>)', source, re.MULTILINE)
+    if key is None:
+        if 'CFBundleURLTypes' in source:
+            raise ValueError('Expected an array after CFBundleURLTypes in the copied Info.plist')
+        return source
+    depth = 0
+    for tag in re.finditer(r'<(/?)array>', source[key.end():]):
+        depth += -1 if tag.group(1) else 1
+        if depth == 0:
+            end = key.end() + tag.end()
+            break
+    else:
+        raise ValueError('Expected a closed array after CFBundleURLTypes in the copied Info.plist')
+    if source.startswith('\n', end):
+        end += 1
+    return source[:key.start()] + source[end:]
+
+
+def native_host_code(window_code, connected, tool):
+    """The copied MainFlutterWindow.swift with the benchmark host installed and appended."""
+    marker = '    super.awakeFromNib()'
+    engine = '    let flutterViewController = FlutterViewController()'
+    if window_code.count(marker) != 1 or window_code.count(engine) != 1:
+        raise RuntimeError('Native benchmark insertion point changed')
+    host = 'ConnectedResourceHost' if connected else 'NativeBenchmark'
+    code = window_code.replace(
+        marker, f'    {host}.install(window: self, messenger: flutterViewController.engine.binaryMessenger)\n' + marker)
+    sources = [f'{host}.swift']
+    if connected:
+        code = code.replace(engine, '    ConnectedResourceHost.validateEnvironment()\n' + engine)
+        sources.append('ConnectedInput.swift')
+    return code + ''.join('\n' + (tool / name).read_text() for name in sources)
+
+
 def bundle_info(app):
     with (app / 'Contents/Info.plist').open('rb') as source:
         return plistlib.load(source)
@@ -37,6 +75,8 @@ def validate_benchmark_bundle(app):
             or info.get('CFBundleIdentifier') != BENCHMARK_ID
             or info.get('CFBundleExecutable') != BENCHMARK_NAME):
         raise ValueError('Expected the isolated Harness Benchmark product and identity')
+    if 'CFBundleURLTypes' in info:
+        raise ValueError('The isolated Harness Benchmark must register no URL scheme')
 
 
 def conflicting_previews(executable_paths):
