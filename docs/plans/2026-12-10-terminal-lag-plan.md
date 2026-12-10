@@ -66,7 +66,10 @@ stdlib (runner, results, Claude Code PTY driver), Node (deterministic workers, p
    against 9) and 2 (workers idle against printing) already show what the unfocused panes cost.
 3. **The on-screen ScreenCaptureKit probe** stays out of PR 1, as the leader answered. The yardstick is Terminal.app,
    with Claude Code's raw-PTY time plus one frame.
-4. **"About 15,000 transcript lines"** means rendered lines, so xterm's 10,000-line scrollback is full.
+4. **"About 15,000 transcript lines"** means rendered lines.
+   - Claude Code 2.1.341 draws them in the alternate screen (Task 7), so xterm's scrollback stays empty for pane 1.
+   - Scrolling pane 1 sends wheel reports that Claude Code answers with a redraw. The scroll scenario also records
+     those redraw bytes.
 5. **The replay fixture** is recorded on the Mac Studio. Its `claude` 2.1.341 is the same version as on Builder34's
    MacBook.
 6. **Flutter tests (Tasks 1-3 and 8)** cannot run on the Mac Studio, which has no Flutter and gets none. Each task's red

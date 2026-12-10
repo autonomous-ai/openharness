@@ -37,9 +37,11 @@ around.
   Unfocused panes in a tab of 3 or more redraw at most every 80 ms (`lib/widgets/pane_grid.dart:2153`). Hidden panes
   do not render at all.
 - **Scrolling.** In the normal buffer, a wheel scroll moves xterm's local scrollback of up to 10,000 lines. Nothing is
-  sent to the machine. Claude Code draws in the normal buffer by default, so scrolling its long session is entirely
-  Harness's work. In the alternate buffer, a wheel becomes a mouse report or arrow keys for the agent
+  sent to the machine. In the alternate buffer, a wheel becomes a mouse report or arrow keys for the agent
   (`terminal_panel.dart:1829`).
+  - Claude Code 2.1.341 draws in the alternate buffer and tracks every mouse move (Task 7, #5138
+    issuecomment-7591894282). So scrolling its long session is a wheel report that Claude Code answers with a redraw,
+    as it does in Terminal.app.
 
 **Daemon side** (macOS uses tmux)
 - **Input.** A key frame reaches `TerminalStreamManager.input`, which runs `send-keys -H` on the pane's `tmux -C`
@@ -147,8 +149,9 @@ measurements, not built ahead of them:
 
 - **Desktop rendering of panes not being looked at.** Each output still runs a parse and a layout on the UI isolate. 8
   printing panes may crowd the focused pane's frame.
-- **Normal-buffer scrolling over 10,000 lines.** This is the cost of layout and paint per scroll frame in xterm's
-  renderer and its line picture cache.
+- **Scrolling a Claude Code pane.** This is the cost of each wheel report's round trip, and of parsing and painting
+  Claude Code's full-screen redraw. For an agent in the normal buffer, it is layout and paint over the 10,000-line
+  scrollback.
 - **Keyframes in the daemon.** A keyframe holds its pane's echo. There are also redundant keyframes on same-size
   resizes.
 - **Hidden panes streaming at full rate**, which adds event-loop and UI-isolate work.
