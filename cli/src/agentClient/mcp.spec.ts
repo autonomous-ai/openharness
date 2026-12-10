@@ -66,7 +66,7 @@ describe('harness mcp', () => {
     // nothing else: not a harness the agent started (owner, 2026-10-11: Agent Messages off means off).
     const send = (await names(true)).find((t) => t.name === 'harness_send') as unknown as { description: string }
     expect(send.description).toMatch(/teammate: a harness in the same tab as you, while Agent Messages are on \(Settings ▸ Experimental, off by default\)\. Refused anywhere else, even to a harness you started/)
-    expect(INSTRUCTIONS).toContain('More work for a harness you started goes by harness_tell, once you have read its answer, while the person allows it; a message to a teammate in your tab by harness_send, while Agent Messages are on')
+    expect(INSTRUCTIONS).toContain('More work for a harness you started goes by harness_tell, once you have read its answer, while the person allows it; a message to a harness of your account by harness_send, while Agent Messages are on')
     expect(INSTRUCTIONS).not.toContain('Send follow-ups for the same work to the harness you started')
     // When to start one at all, and to close it, as every harness is told as it starts (lib/agentAttribution.ts).
     expect(INSTRUCTIONS).toContain('Every harness spends the person\'s tokens. Start one (harness_start) only for work that can run in parallel')

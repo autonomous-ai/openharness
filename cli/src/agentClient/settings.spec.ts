@@ -34,7 +34,7 @@ describe('harness settings', () => {
       'agents-start-agents         off  agents may start, wait for and close harnesses of their own',
       'agents-tell-agents          off  an agent may give more work to a harness it started',
       'pull-request-line           off  a harness another agent starts says so in the pull requests it opens',
-      'agent-messages              off  agents in the same tab may message each other',
+      'agent-messages              off  agents in your account message each other',
       'agent-messages-hide-summary off  the one-line summary of what a harness does is kept from a shared tab\'s other accounts',
       'programs-reply              off  a program acting for you may give more work to an idle harness of yours',
     ].join('\n')])
