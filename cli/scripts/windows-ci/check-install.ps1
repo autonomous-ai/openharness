@@ -1,6 +1,7 @@
 # Run as the user who installed Harness with install.ps1 (the Windows workflow's install job; the VM end to end,
 # docs/testing/windows-cli-e2e.md scenario 1). Checks what the install promises: the version, the inbox follower, the
-# scheduled task, the user PATH entry, a running daemon, and a PowerShell harness on the terminal host. Prints each check; exits 1 on the first that fails.
+# scheduled task, the user PATH entry, a running daemon, a PowerShell harness on the terminal host, and engine allow
+# rules that name only files that exist. Prints each check; exits 1 on the first that fails.
 param([Parameter(Mandatory)][string]$Version, [string]$Project = (Join-Path $env:TEMP 'harness-check-proj'))
 $ErrorActionPreference = 'Stop'
 $root = Join-Path $env:USERPROFILE '.harness'
@@ -139,6 +140,59 @@ if (-not @($mine | Where-Object { $_.ProcessName -eq 'node' }).Count) { Fail "no
 $slow = @($mine | Where-Object { "$($_.PriorityClass)" -ne 'Normal' })
 if ($slow.Count) { Fail "not at normal priority: $(($slow | ForEach-Object { "$($_.ProcessName) $($_.Id) $($_.PriorityClass)" }) -join ', ')" }
 Write-Host "ok   priority Normal for $($mine.Count) process(es): $(($mine | ForEach-Object { "$($_.ProcessName) $($_.Id)" }) -join ', ')"
+# The engine allow rules Harness wrote as the daemon started (engines/kit/hookSettings.ts harnessRules): an engine allow
+# rule names only files the install wrote, so each absolute path in one must be a file that is there (#5072). The daemon
+# writes Codex's rules file and Claude Code's permissions.allow whether or not either engine is installed
+# (core/engines/hooks.ts installEngineHooks), so here both are always read, and one not written is a failure. Codex's
+# file is Harness's whole; Claude Code's list is shared with the person's own rules, so this expects a profile with none
+# of its own (the runner's, a fresh user's), as check-uninstall.ps1 does. The paths are each rule's placeholders
+# (codex/hookContract.ts, claude/hookContract.ts): host_executable's {launcher}, a prefix_rule's {node} then {cli}, as
+# Starlark strings (`\\` for `\`), and Claude Code's Bash({launcher} ...). The daemon writes them after it is ready:
+# waited for 30 s at most, and no file read past 1 MiB.
+$codexHome = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $env:USERPROFILE '.codex' }
+$codexRules = Join-Path $codexHome 'rules\harness.rules'
+$claudeSettings = Join-Path $env:USERPROFILE '.claude\settings.json'
+function Read-Rules([string]$file) {
+  $item = Get-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue
+  if (-not $item) { return $null }
+  if ($item.Length -gt 1MB) { Fail "$file is $($item.Length) bytes, more than Harness writes there" }
+  [IO.File]::ReadAllText($file)
+}
+$deadline = (Get-Date).AddSeconds(30)
+do {
+  $codexText = Read-Rules $codexRules
+  $claudeText = Read-Rules $claudeSettings
+  $allow = @()
+  # A settings file caught between two writes does not parse: read again.
+  if ($claudeText) { try { $allow = @(($claudeText | ConvertFrom-Json).permissions.allow | Where-Object { $_ }) } catch { $allow = @() } }
+  if ($codexText -and $allow.Count) { break }
+  Start-Sleep 1
+} while ((Get-Date) -lt $deadline)
+if (-not $codexText) { Fail "Harness wrote no $codexRules within 30 s of the daemon's start" }
+if (-not $allow.Count) { Fail "Harness wrote no permissions.allow in $claudeSettings within 30 s of the daemon's start" }
+$paths = @()
+foreach ($line in ($codexText -split '\r?\n')) {
+  $rule = [regex]::Match($line, '^\s*(host_executable|prefix_rule)\(')
+  if (-not $rule.Success) { continue }
+  # @( ): one kind alone would come back a string, and $kinds[0] its first character.
+  $kinds = @(if ($rule.Groups[1].Value -eq 'host_executable') { '{launcher}' } else { '{node}', '{cli}' })
+  $at = 0
+  foreach ($string in [regex]::Matches($line, '"((?:[^"\\]|\\.)*)"')) {
+    $value = [regex]::Replace($string.Groups[1].Value, '\\(.)', '$1')
+    if ($value -notmatch '^(?:[A-Za-z]:\\|\\\\)') { continue }
+    $paths += [pscustomobject]@{ File = "Codex's harness.rules"; Kind = $(if ($at -lt $kinds.Count) { $kinds[$at] } else { 'a path' }); Path = $value }
+    $at++
+  }
+}
+$codexCount = $paths.Count
+foreach ($rule in $allow) {
+  # The path runs to its last backslash's name: a folder may hold a space, the words after it none.
+  $found = [regex]::Match([string]$rule, '^Bash\(((?:[A-Za-z]:\\|\\\\)[^)]*\\[^\\ :)]*)')
+  if ($found.Success) { $paths += [pscustomobject]@{ File = "Claude Code's settings.json"; Kind = '{launcher}'; Path = $found.Groups[1].Value } }
+}
+$missing = @($paths | Where-Object { -not (Test-Path -LiteralPath $_.Path -PathType Leaf) } | ForEach-Object { "$($_.Kind) $($_.Path) in $($_.File)" } | Select-Object -Unique)
+if ($missing.Count) { Fail "an engine allow rule names a path that is not a file: $($missing -join '; ')" }
+Write-Host "ok   the engine allow rules name only files that exist: $codexCount path(s) in Codex's harness.rules, $($paths.Count - $codexCount) in Claude Code's settings.json"
 # The Store packages against this daemon (task #2161, audit W1): each reaches it over its named pipe with the pipe auth, and
 # never its TCP port, which the Team account's daemon can hold from boot. From a checkout, which has them beside this script.
 $storePipe = Join-Path $PSScriptRoot '..\..\..\store\tools\windows-ci\store-pipe.mjs'
