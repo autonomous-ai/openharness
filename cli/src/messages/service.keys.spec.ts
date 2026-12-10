@@ -438,6 +438,17 @@ describe('harness keys, on the teammate\'s computer', () => {
     expect(t.pressKeys).not.toHaveBeenCalled()
   })
 
+  it('a message or a file under a command\'s id is refused, never answered from that command', async () => {
+    const t = setup({ leader: phone })
+    expect(await t.ask(pressOf(), LAPTOP)).toEqual({ state: 'sent' })
+    const message = { id: 'm0000001', tabId: 'app', text: 'hi', at: 5, from: fromPhone, to: [toApi] }
+    const refused = { error: 'REFUSED', detail: 'that message id is another message\'s' }
+    expect(await t.ask({ action: 'deliver', message }, LAPTOP)).toEqual(refused)
+    const file = { name: 'build.txt', size: 2, sha256: 'a'.repeat(64) }
+    expect(await t.ask({ action: 'file_begin', message: { ...message, file } }, LAPTOP)).toEqual(refused)
+    expect(t.pressKeys).toHaveBeenCalledTimes(1)
+  })
+
   it('a command that names another computer is refused as not yours before anything is said of its id', async () => {
     const t = setup({ leader: phone })
     expect(await t.ask(pressOf(), LAPTOP)).toEqual({ state: 'sent' })

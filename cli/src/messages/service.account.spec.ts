@@ -289,6 +289,14 @@ describe('harness send across the account', () => {
     expect((await t.ask({ action: 'history' })).messages).toEqual([])
   })
 
+  it('refuses a hand-over under an id another sender\'s message holds here, telling nothing of that message', async () => {
+    const t = setup({ machineId: 'm2' })
+    expect(await t.ask({ action: 'deliver', message: handed() }, STUDIO)).toEqual({ statuses: [expect.objectContaining({ agentId: 'builder', state: 'queued' })] })
+    const desk = { machineId: 'm3', agentId: 'desk', name: 'desk', engine: 'claude', machine: 'desk' }
+    expect(await t.ask({ action: 'deliver', message: handed({ from: desk }) }, DESK)).toEqual({ error: 'REFUSED', detail: 'that message id is another message\'s' })
+    expect(t.delivered.map(([agentId]) => agentId)).toEqual(['builder'])
+  })
+
   it('refuses a hand-over whose asker carries no machine', async () => {
     // A pairing record with no machine id names no computer: the request's word for its own is never taken (Review Focus 1).
     const t = setup({ machineId: 'm2' })
