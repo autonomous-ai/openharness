@@ -220,14 +220,14 @@ describe.skipIf(WINDOWS_HOST).each(PLATFORMS)('tier A on %s', (platform) => {
     expect(run.simFaults).toEqual([])
     expect(uncaughtProbes(run)).toEqual([])
   }
-  it.for(scenariosFor('a', platform))('$id', async (scenario) => {
-    graded(await runScenario(new TierADriver({ startDevices }), scenario, platform))
+  it.for(scenariosFor('a', platform))('$id', async (scenario, { signal }) => {
+    graded(await runScenario(new TierADriver({ startDevices, signal }), scenario, platform))
   })
   // Without a sim, each of the Pro's scenarios is a gap that says why it did not build.
-  it.for(scenariosFor('a', platform, 'pro'))('$id on the Pro', async (scenario) => {
+  it.for(scenariosFor('a', platform, 'pro'))('$id on the Pro', async (scenario, { signal }) => {
     const gap = process.env.PRO_SIM_GAP
     graded(gap === undefined
-      ? await runScenario(new TierADriver({ startDevices, device: 'pro', proSimBin: process.env.PRO_SIM_BIN }), scenario, platform)
+      ? await runScenario(new TierADriver({ startDevices, device: 'pro', proSimBin: process.env.PRO_SIM_BIN, signal }), scenario, platform)
       : gapRun(scenario, platform, 'pro', gap))
   })
 })
@@ -249,7 +249,7 @@ describe.skipIf(WINDOWS_HOST)('tier A', () => {
     expect(long!.results).toEqual((await run(o12!)).results)
   })
 
-  it("a run whose test timed out ends at its next step, saying so", async () => {
+  it("a run whose test timed out ends at its next step or settle, saying so", async () => {
     const x8 = scenariosFor('a', 'linux').find((s) => s.id === 'X8')!
     const timedOut = new AbortController()
     timedOut.abort(new Error('the test timed out'))
