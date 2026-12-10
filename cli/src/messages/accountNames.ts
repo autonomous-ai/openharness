@@ -1,5 +1,5 @@
 import type { Member } from './directory.js'
-import { shown } from './model.js'
+import { NAME_MAX, shown } from './model.js'
 import { cleanName } from './roster.js'
 
 /** How much of its agent id a harness's name carries (`api-1a2b`), more only where two would read the same. */
@@ -8,9 +8,6 @@ export const NAME_ID_CHARS = 4
 export const UNKNOWN_NAME = 'harness'
 /** How many harnesses an ambiguous name's refusal names; one line an agent reads, not the whole account. */
 export const AMBIGUOUS_SHOWN = 6
-/** The longest name a message's sender and recipient hold (model.ts `parseMessage`): a longer one is refused by the
- *  receiving computer and leaves the sender's own kept copy unread at its next start. */
-export const NAME_MAX = 200
 
 /** `name`: the display name, '' when not known; `account`: another account's label (`bob`). */
 export interface NameEntry { member: Member; name: string; account?: string }

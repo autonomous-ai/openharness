@@ -158,9 +158,13 @@ export const isMessageId = (value: unknown): value is string => typeof value ===
 const text = (value: unknown, max: number): string | null =>
   typeof value === 'string' && value.length > 0 && value.length <= max ? value : null
 
+/** The longest name a message's sender and recipient hold: a longer one is refused by the receiving computer and
+ *  leaves the sender's own kept copy unread at its next start. accountNames.ts makes every name fit it. */
+export const NAME_MAX = 200
+
 function person(value: unknown): Recipient | null {
   const v = value as Record<string, unknown> | null
-  const machineId = text(v?.machineId, 128), agentId = text(v?.agentId, 160), name = text(v?.name, 200)
+  const machineId = text(v?.machineId, 128), agentId = text(v?.agentId, 160), name = text(v?.name, NAME_MAX)
   return machineId && agentId && name !== null ? { machineId, agentId, name } : null
 }
 

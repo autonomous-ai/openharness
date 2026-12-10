@@ -1299,14 +1299,15 @@ describe('messages across accounts, through a shared tab\'s relay', () => {
 
   it('keeps a message whose sender\'s name runs past what a kept message holds, its name cut', async () => {
     // A roster's name may be 200 characters, and `bob/` and `-b0b0` go around it: whole, the message kept here would not
-    // read back at the next start, and its delivery would go with it.
+    // read back at the next start, and its delivery would go with it. The title part is cut, never the id: room is left
+    // for the whole agent id (`b0b00001`), the most a clash of names can add, so the whole name is at most 200.
     const t = memberOfTheirs({ harnesses: [{ ...bobs(1)[0], name: 'a'.repeat(200) }] })
     t.service.start()
     await t.settle()
     const bob = await bobConnects(t)
     expect(await bob.ask(fromBob('m00000b9'))).toEqual({ statuses: [expect.objectContaining({ messageId: 'm00000b9', agentId: 'lead', state: 'queued' })] })
     const saved = JSON.parse(readFileSync(join(t.stateDir, 'state.json'), 'utf8')) as { history: Array<{ message: { id: string } }> }
-    expect(parseMessage(saved.history.find((e) => e.message.id === 'm00000b9')?.message)?.from.name).toBe(`bob/${'a'.repeat(196)}`)
+    expect(parseMessage(saved.history.find((e) => e.message.id === 'm00000b9')?.message)?.from.name).toBe(`bob/${'a'.repeat(200 - 1 - 8 - 4)}-b0b0`)
     t.service.stop()
   })
 

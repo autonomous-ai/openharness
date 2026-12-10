@@ -2173,10 +2173,9 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     }
     // The name its header and log give the sender is the one `harness send` lists here (`namesOf`, `<account>/<name>-<id4>`),
     // made from the roster's entry and the agent id alone, never a name the sender wrote (the leader's decision 4: one
-    // name in every place). Cut to the 200 characters a kept message's name holds (model.ts `parseMessage`): a longer
-    // one would be dropped from the history when it is read again, and its delivery with it.
+    // name in every place).
     const from = checked.message.from
-    let message: Message = { ...checked.message, from: { ...from, name: namesOf([from]).get(key(from))!.slice(0, 200) } }
+    let message: Message = { ...checked.message, from: { ...from, name: namesOf([from]).get(key(from))! } }
     if (roster.owner.accountId === accountId) {
       const desk = shared?.deskTab(ctx.sharedTabId)
       if (!desk) throw new MessageError('DIRECTORY_UNAVAILABLE', 'Harness has not read which tab this is shared from yet. It is handed over again later.')
