@@ -1573,8 +1573,8 @@ static void test_page_one_agent(void)
         for (int x = 1746; x < 1920; x++) CHECK(at(x, y) == ht_rgb(0x000000));
 }
 
-// Back's icon is v5's backCol(): 72 px at (44, 268) on every agent page, the Harness tile when no app is shown, and
-// nothing for an app with no baked icon. The Back hit keeps its 160 px column.
+// Back's icon is v5's backCol(): 72 px at (44, 268) on every agent page, the Harness tile when no app is shown, the
+// drawn `>_` tile for the daemon's `terminal`, and nothing for an app with no baked icon. The Back hit keeps its 160 px column.
 static void test_back_icon_72(void)
 {
     fresh();
@@ -1594,6 +1594,16 @@ static void test_back_icon_72(void)
     const ht_run_t *tile = find_rect(44, 268, 72, 72);
     CHECK(tile != NULL);
     check_tile(index_of(tile), 44, 268, 72, 17, &mx_bd_30);
+    check_page_hit(0, MAX_HIT_BACK, 0, 160, "r");
+    check_back_chevron();
+
+    sc.app_id = "terminal";
+    sc.app_name = "Terminal";
+    draw_page_at(NOW);
+    const max_app_icon_t *term = max_app_icon_72("terminal");
+    const ht_run_t *term_run = find_rect(44, 268, 72, 72);
+    CHECK(term != NULL && term_run != NULL && term_run->bitmap.pixels == term->rgb565
+          && term_run->bitmap.alpha == term->alpha);
     check_page_hit(0, MAX_HIT_BACK, 0, 160, "r");
     check_back_chevron();
 
@@ -2782,6 +2792,17 @@ static void test_card_who_icon_app(void)
     // The app's name alone (decision 8: no age).
     const ht_run_t *thirty[4];
     CHECK(runs_of(&mx_rg_30, thirty, 4) == 1);
+
+    // A terminal-host agent (the daemon's `terminal`) draws the drawn `>_` tile where other apps' icons go.
+    pod_copy_str(a->host, sizeof a->host, "terminal");
+    card_screen(1, 1, 0);
+    draw_card(NOW);
+    const max_app_icon_t *term = max_app_icon_44("terminal");
+    const ht_run_t *term_img = find_rect(340, 104, 44, 44);
+    CHECK(term != NULL && term_img != NULL && term_img->bitmap.pixels == term->rgb565
+          && term_img->bitmap.alpha == term->alpha);
+    CHECK(text_at(&mx_rg_30, "Terminal", 398, 108) != NULL);
+    pod_copy_str(a->host, sizeof a->host, "orca");
 
     // The host names the app beside its icon, whatever the row's `where` says: the daemon's "the app" for a card that
     // names who asks (cli/src/cable/needs.ts), or another app.
