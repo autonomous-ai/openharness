@@ -3482,19 +3482,93 @@ static void needs_talk_send_goes_to_the_room(void) {
     CHECK(LOCK_DEPTH == 0 && top() == POD_V_AGENTS_LIST && U.nav.depth == 4);
 }
 
-// The 600 s cap stops and sends Talk's recording as in Pets: its frame goes back to the list it came from, nothing more sent or
-// aborted, and no sent check follows its result.
-static void needs_cap_goes_back_to_its_list(void) {
+// The 600 s cap in the Inbox mode works as a tap (#5127): pro_voice_tick already stopped and sent the recording, its one end on the
+// wire, so Talk's frame shows sending with nothing more sent or aborted; a tap there sends nothing again, and the agent's real turn
+// shows its room, as after a tap.
+static void needs_cap_sends_like_a_tap(void) {
     inbox_setup();
     to_backend();
     expect(tap(POD_A_TALK_TO, 1), POD_FX_VOICE_BEGIN, "a2");
     V.waiting = true;   // pro_voice_tick's cap: stopped and sent
     memset(&R, 0, sizeof R);
+    now += 16;
+    const uint32_t capped = now;
     pro_app_tick();
-    CHECK(LOCK_DEPTH == 0 && top() == POD_V_AGENTS_LIST && U.nav.depth == 4 && !pod_ui_talking(&U));
-    CHECK(R.end_send == 0 && R.end_abort == 0 && V.open);
+    render();
+    CHECK(LOCK_DEPTH == 0 && top() == POD_V_TALK && U.nav.sending && U.nav.depth == 5 && pod_ui_talking(&U));
+    CHECK(!strcmp(U.nav.sent_agent, "a2") && U.nav.send_started_ms == capped && !U.hands_free);
+    CHECK(R.end_send == 0 && R.end_abort == 0 && V.open && V.waiting);
+    tap_at(POD_W / 2, POD_W / 2);   // the sending screen: a tap sends nothing again
+    CHECK(LOCK_DEPTH == 0 && R.end_send == 0 && R.end_abort == 0 && top() == POD_V_TALK && U.nav.sending);
     pro_app_voice_result(PRO_VOICE_OK, "a2");
-    CHECK(LOCK_DEPTH == 0 && top() == POD_V_AGENTS_LIST && U.nav.depth == 4 && !pod_ui_talking(&U));
+    pro_app_tick();
+    render();
+    CHECK(LOCK_DEPTH == 0 && top() == POD_V_TALK && U.nav.sending);
+    pro_app_turn("a2", "started", "Reading your message", 0);
+    render();
+    CHECK(LOCK_DEPTH == 0 && top() == POD_V_AGENT && !U.nav.sending && U.nav.depth == 5 && hit(POD_A_BACK, 0));
+}
+
+// The side button while the cap's send is out does what it does after a tap's: the voice ends (as any send that is out) and Talk's
+// frame goes back to the list it came from.
+static void needs_cap_side_button_as_after_a_tap(void) {
+    for (int cap = 0; cap < 2; cap++) {
+        inbox_setup();
+        to_backend();
+        expect(tap(POD_A_TALK_TO, 1), POD_FX_VOICE_BEGIN, "a2");
+        render();
+        if (cap) {
+            V.waiting = true;   // pro_voice_tick's cap: stopped and sent
+            pro_app_tick();
+        } else {
+            tap(POD_A_TALK, 0);
+            CHECK(R.end_send == 1);
+        }
+        render();
+        CHECK(LOCK_DEPTH == 0 && top() == POD_V_TALK && U.nav.sending && V.waiting && !U.hands_free);
+        memset(&R, 0, sizeof R);
+        pro_app_button_press();
+        CHECK(LOCK_DEPTH == 0 && R.end_abort == 1 && R.end_send == 0 && !V.open && !pod_ui_talking(&U));
+        CHECK(top() == POD_V_AGENTS_LIST && U.nav.depth == 4 && !U.nav.sending);
+    }
+}
+
+// A Recents agent the model does not hold has no room to show (#5127): its sending screen, drawn with the Recents row's name, stays
+// until the voice's result or its error, then Talk's list; with neither, POD_SENT_WAIT_MS ends it. The side button meanwhile ends the
+// voice as it does while any send is out.
+static void needs_unheld_send_holds_until_its_result(void) {
+    for (int way = 0; way < 4; way++) {   // the result, an error, the timeout, the side button
+        inbox_setup();
+        swipe_up_to_talk();
+        expect(tap(POD_A_TALK_TO, 0), POD_FX_VOICE_BEGIN, "far");
+        render();
+        tap(POD_A_TALK, 0);
+        const uint32_t sent = now;
+        CHECK(LOCK_DEPTH == 0 && R.end_send == 1 && V.waiting);
+        pro_app_tick();
+        render();
+        CHECK(LOCK_DEPTH == 0 && top() == POD_V_TALK && U.nav.sending && U.nav.depth == 3 && !strcmp(U.nav.sent_agent, "far"));
+        CHECK(drawn("Faraway") && hit(POD_A_BACK, 0) && !hit(POD_A_TALK, 0));
+        memset(&R, 0, sizeof R);
+        if (way == 0) {
+            pro_app_voice_result(PRO_VOICE_OK, "far");
+        } else if (way == 1) {
+            pro_app_voice_result(PRO_VOICE_ERROR, "Voice failed");
+        } else if (way == 2) {
+            now = sent + POD_SENT_WAIT_MS - 1;
+            pro_app_tick();
+            render();
+            CHECK(LOCK_DEPTH == 0 && top() == POD_V_TALK && U.nav.sending);
+            now = sent + POD_SENT_WAIT_MS;
+        } else {
+            pro_app_button_press();
+            CHECK(LOCK_DEPTH == 0 && R.end_abort == 1 && !V.open);
+        }
+        pro_app_tick();
+        render();
+        CHECK(LOCK_DEPTH == 0 && top() == POD_V_TALK_LIST && U.nav.depth == 2 && !U.nav.sending && !pod_ui_talking(&U));
+        CHECK(R.end_send == 0);
+    }
 }
 
 // A Clarify on a page: Sending on its pill, then, reached, the next page; no agent's screen, which the Inbox mode has not.
@@ -3801,7 +3875,9 @@ int main(int argc, char **argv) {
         {"needs_app_pick_lists_agents", needs_app_pick_lists_agents}, {"needs_side_button_backs_one_level", needs_side_button_backs_one_level},
         {"needs_row_takes_screen_from_talk", needs_row_takes_screen_from_talk}, {"pets_gestures_unchanged", pets_gestures_unchanged},
         {"needs_reply_on_a_page", needs_reply_on_a_page}, {"needs_talk_send_goes_to_the_room", needs_talk_send_goes_to_the_room},
-        {"needs_cap_goes_back_to_its_list", needs_cap_goes_back_to_its_list},
+        {"needs_cap_sends_like_a_tap", needs_cap_sends_like_a_tap},
+        {"needs_cap_side_button_as_after_a_tap", needs_cap_side_button_as_after_a_tap},
+        {"needs_unheld_send_holds_until_its_result", needs_unheld_send_holds_until_its_result},
         {"needs_clarify_on_a_page", needs_clarify_on_a_page},
         {"screen_switch_applies_at_once", screen_switch_applies_at_once},
         {"screen_switch_waits_for_talk_voice", screen_switch_waits_for_talk_voice},

@@ -2294,7 +2294,8 @@ static void nav_test_needs_back_from_talk_frames(void) {
 
 // A recording that ends without the person (talk_over: a refused start, the link, the cap) or a send that never started (unsend)
 // leaves TALK for the screen it came from, as in Pets: the list under it. Talked to again from the room, its talk over is the room.
-// A Recents agent the model does not hold has no room: once its send is released it goes back to the list.
+// A Recents agent the model does not hold has no room and no turn to wait for: its send stays sending until the voice ends it (its
+// result or error: talk_over) or POD_SENT_WAIT_MS, then it goes back to the list.
 static void nav_test_needs_talk_over_and_unsend(void) {
     needs_fresh();
     act(POD_A_NEEDS_TALK, 0, 0);
@@ -2318,7 +2319,19 @@ static void nav_test_needs_talk_over_and_unsend(void) {
     pod_nav_flip_recaps(&N, &M);
     CHECK(N.depth == 3 && top()->view == POD_V_TALK && !strcmp(top()->agent, "far"));
     CHECK(act(POD_A_TALK, 0, 1900).fx == POD_FX_VOICE_END && N.sending);
-    pod_nav_flip_recaps(&N, &M);                                          // no agent to wait for: released, and no room to show
+    pod_nav_flip_recaps(&N, &M);                                          // no turn to wait for: sending holds for the voice's end
+    CHECK(N.depth == 3 && top()->view == POD_V_TALK && N.sending && !strcmp(N.sent_agent, "far"));
+    pod_model_clock(&M, 1900 + POD_SENT_WAIT_MS - 1);
+    pod_nav_flip_recaps(&N, &M);
+    CHECK(N.depth == 3 && top()->view == POD_V_TALK && N.sending);
+    pod_model_clock(&M, 1900 + POD_SENT_WAIT_MS);                         // none came: released, and no room to show
+    pod_nav_flip_recaps(&N, &M);
+    CHECK(N.depth == 2 && top()->view == POD_V_TALK_LIST && !N.sending);
+    act(POD_A_TALK_TO, 0, 40000);                                         // the voice's result or error ends it at once (pod_nav_talk_over)
+    act(POD_A_TALK, 0, 40100);
+    pod_nav_flip_recaps(&N, &M);
+    CHECK(N.depth == 3 && top()->view == POD_V_TALK && N.sending);
+    pod_nav_talk_over(&N);
     CHECK(N.depth == 2 && top()->view == POD_V_TALK_LIST && !N.sending);
     pod_model_random(NULL);
 }
