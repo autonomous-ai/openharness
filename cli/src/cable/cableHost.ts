@@ -1127,13 +1127,14 @@ export class DaemonCableHost implements CableHost {
    *   - a window with an empty tab         → `[]`; the dial shows "Nothing on this tab".
    *   - a window with panes                → those agents, in tile order; a tile whose machine dropped out
    *                                          is held from the router's `knownAgents` (see listAgentsFlat).
-   * A dial that says `appFilter` is also sent, on the tab, the other apps it can switch to (see tabApps).
+   * A dial that says `appFilter` is also sent, on the tab, the other apps it can switch to (see tabApps); with
+   * `withHarness` (a Pro, whose Talk lists Harness among its apps), Harness's row too.
    */
   async listAgents(): Promise<CableAgent[]> {
     return (await this.listAgentSnapshot()).agents
   }
 
-  async listAgentSnapshot(opts: { apps?: boolean } = {}): Promise<{ agents: CableAgent[]; tab: string; total: number; view?: 'machine'; apps?: AppList }> {
+  async listAgentSnapshot(opts: { apps?: boolean; withHarness?: boolean } = {}): Promise<{ agents: CableAgent[]; tab: string; total: number; view?: 'machine'; apps?: AppList }> {
     // One registry read serves a tab read: the view's rule and the tab's list of apps.
     const listed = opts.apps && this.view === 'tabs' ? this.agentsNow() : undefined
     if (listed) this.viewOnTab(listed)
@@ -1164,7 +1165,7 @@ export class DaemonCableHost implements CableHost {
     }
     const total = this.viaFleet((r) => r.agentTotal())
     // A read that turned the view from a ring to the tab reads the registry once more.
-    if (opts.apps && this.view === 'tabs') return { agents: out, tab, total, apps: this.tabApps(listed ?? this.agentsNow()) }
+    if (opts.apps && this.view === 'tabs') return { agents: out, tab, total, apps: this.tabApps(this.harnessNow(listed ?? this.agentsNow(), flat), opts.withHarness === true) }
     return { agents: out, tab, total }
   }
 
@@ -1266,11 +1267,12 @@ export class DaemonCableHost implements CableHost {
   }
 
   /** The apps the window's tab can switch to: every app with agents but Harness, which the tab already is, in the order
-   *  they appeared, as the machine view's list. It never asks `filter.shown()`, which can switch the filter and push
-   *  every dial from a read that shows no app. */
-  private tabApps(agents: HostAgent[]): AppList {
+   *  they appeared, as the machine view's list. `withHarness` keeps Harness's row in its place: the Pro's Talk lists it
+   *  and opens its Tabs from it, where the round dial draws every row it is sent (#5087). It never asks
+   *  `filter.shown()`, which can switch the filter and push every dial from a read that shows no app. */
+  private tabApps(agents: HostAgent[], withHarness: boolean): AppList {
     this.rings.update(agents, this.ranks)
-    const rows = this.rings.apps().filter((a) => a.id !== 'harness').slice(0, APP_LIMIT)
+    const rows = this.rings.apps().filter((a) => withHarness || a.id !== 'harness').slice(0, APP_LIMIT)
     return { shown: 'harness', apps: rows.map((a) => this.appRow(a, agents)) }
   }
 
@@ -1339,12 +1341,23 @@ export class DaemonCableHost implements CableHost {
    * at most on a Pro, rather than shown a day old.
    */
   harnessAgents(): HostAgent[] {
+    return this.harnessRows(this.library.agents)
+  }
+
+  /** This computer's Harness agents in `agents`, the fleet's list, as the registry's Harness source lists them. */
+  private harnessRows(agents: readonly CableAgent[]): HostAgent[] {
     const local = this.localId()
-    const { agents, times } = this.library
+    const { times } = this.library
     return agents.filter((a) => a.machineId === local && a.engine !== 'terminal').map((a) => ({
       id: a.id, name: a.name, engine: a.engine ?? '', host: 'harness', app: 'harness',
       state: this.harness.stateOf(a.id) ?? 'idle', lastActivityAt: times.get(a.id) ?? 0, unseenDone: false,
     }))
+  }
+
+  /** The registry's agents with its Harness agents as the fleet's list `flat` has them now: the registry's are the last
+   *  machine list's (hosts/harness.ts), and on the tab, where Harness's agents start, they would be missing or stale. */
+  private harnessNow(agents: readonly HostAgent[], flat: readonly CableAgent[]): HostAgent[] {
+    return [...this.harnessRows(flat), ...agents.filter((a) => a.host !== 'harness')]
   }
 
   /** A card arrived from a machine for an agent — see the router's noteAgent. */
