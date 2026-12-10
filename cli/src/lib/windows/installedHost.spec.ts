@@ -2,9 +2,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { harnessPath } from '../../config/harnessHome.js'
 import { writeExecutable } from '../../testing/executableFixture.js'
-import { installedPtyHost } from './installedHost.js'
+import { accountRuntime, installedPtyHost } from './installedHost.js'
 
 // The host's file name on this OS, as launch.ts looks for it in a version folder.
 const BINARY = process.platform === 'win32' ? 'harness-pty.exe' : 'harness-pty'
@@ -42,7 +41,7 @@ describe('installedPtyHost', () => {
 
   it('is the account\'s, never one ADAPTER_RUNTIME_DIR, HOME or USERPROFILE names', async () => {
     const home = folder()
-    const runtimes = [runtimeWith(), runtimeWith(harnessPath('runtime', home))]
+    const runtimes = [runtimeWith(), runtimeWith(accountRuntime(home))]
     const hosts = runtimes.map((runtime) => join(runtime, 'pty', '0.0.1', BINARY))
     // Each is a host the lookup takes in its own runtime folder.
     expect(runtimes.map((runtime) => installedPtyHost(runtime))).toEqual(hosts)

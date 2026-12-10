@@ -17,7 +17,10 @@ import { windowsProcessRows } from './processTable.js'
  * chooses it: the home is the user database's, not `HOME`, and `HARNESS_PTY_BIN` is not read, since a host the command
  * chose could answer with any bytes it likes. On Linux the XDG variables still place the runtime folder.
  */
-export function installedPtyHost(runtimeDir: string = harnessPath('runtime', userInfo().homedir)): string | null {
+/** The account's runtime folder: the home the user database gives, never `HOME` or `USERPROFILE`. */
+export const accountRuntime = (home: string = userInfo().homedir): string => harnessPath('runtime', home)
+
+export function installedPtyHost(runtimeDir: string = accountRuntime()): string | null {
   return ptyHostBinary({ env: {}, runtimeDir })
 }
 
