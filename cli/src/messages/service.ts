@@ -47,6 +47,7 @@ import { type Asker, SHARED_ACTIVITY_WINDOW_FRAME, SHARED_TABS_WINDOW_FRAME, typ
 import { env } from '../config/env.js'
 import { agentProject } from '../lib/agentProject.js'
 import { agentSettingsPath, askThePersonFirst, readAgentSettings } from '../lib/agentSettings.js'
+import type { AGENT_MESSAGES_REFUSALS } from '../lib/productUsageContract.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import { primaryRuntime, sessionForPaneId, terminalRouteKey } from '../lib/terminalRuntime.js'
 import { accountTabsOf, type DirectoryTab, inAccount, keysTab, MessageDirectory, type Member } from './directory.js'
@@ -160,9 +161,10 @@ export const REMOTE_STATUS_MS = 15_000
 export const WHO_MS = 60_000
 /** The most agents one `who` names, asked or answered. */
 const WHO_IDS = 64
-/** The refusals of a message across the account (the spec's section 10), each logged by its code alone. A key command's
- *  are logged with its keys (keySend.ts, keyPress.ts). */
-const ACCOUNT_REFUSALS = new Set(['UNKNOWN_RECIPIENT', 'AMBIGUOUS_RECIPIENT', 'OTHER_ACCOUNT', 'NOT_YOURS', 'TOO_OLD'])
+/** The refusals of a message across the account (the spec's section 10), each logged by its code alone and counted by
+ *  its reason. A key command's are logged and counted with its keys (keySend.ts, keyPress.ts). */
+const ACCOUNT_REFUSALS = new Map<string, typeof AGENT_MESSAGES_REFUSALS[number]>([['UNKNOWN_RECIPIENT', 'unknown'],
+  ['AMBIGUOUS_RECIPIENT', 'ambiguous'], ['OTHER_ACCOUNT', 'other_account'], ['NOT_YOURS', 'not_yours'], ['TOO_OLD', 'too_old']])
 /** How old an inbox file nothing here waits on must be before a start sweeps it away. */
 export const SWEEP_AFTER_MS = 10 * 60_000
 /** How long a delivery no tab carries (Agent Messages turned off, or the tab left) is held, given to no one, before
@@ -220,14 +222,6 @@ const MiB = 1024 * 1024
 const fileCost = (size: number): number => Math.max(size, CHUNK_BYTES)
 /** The answer to a request this daemon does not know: a daemon from before files gives it to a file's, too. */
 const unknownAction = (): never => { throw new MessageError('UNKNOWN_ACTION', 'Unknown Agent Messages request.') }
-/**
- * Refuses a request from another computer whose named computer is not the one the relay names: the sending computer is
- * the relay's record (`Asker.machine`, set by the core from the pairing record), never the request's word for itself.
- * A pairing record that carries no machine names none, so it is refused the same way.
- */
-function fromAsker(claimed: string, asker: Asker): void {
-  if (!asker.machine || asker.machine.machineId !== claimed) throw new MessageError('NOT_YOURS', NOT_FROM_ASKER)
-}
 /** The names a request from a pane gives its recipients: a list, or one string split at its commas. */
 const recipientNames = (payload: Record<string, unknown>): string[] =>
   (Array.isArray(payload.to) ? payload.to : typeof payload.to === 'string' ? payload.to.split(',') : []).map((n) => String(n).trim()).filter(Boolean)
@@ -243,6 +237,17 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   const rpc = options.rpc ?? messagesRpc
   const openLine = options.openLine ?? openMessagesLine
   const self = (): string => core.daemon.machineId()
+  /**
+   * Refuses a request from another computer whose named computer is not the one the relay names: the sending computer is
+   * the relay's record (`Asker.machine`, set by the core from the pairing record), never the request's word for itself.
+   * A pairing record that carries no machine names none, so it is refused the same way. Counted here, on the computer
+   * that refused it: the asking one learns only that it failed.
+   */
+  function fromAsker(claimed: string, asker: Asker): void {
+    if (asker.machine && asker.machine.machineId === claimed) return
+    core.count?.('agent_messages_refused_not_yours')
+    throw new MessageError('NOT_YOURS', NOT_FROM_ASKER)
+  }
   const at = (machineId: string) => ({ port: core.daemon.port, machineId, dataDir: options.dataDir ?? core.dataDir })
   const stateDir = options.stateDir ?? join(core.dataDir, 'agent-messages')
   const store = new MessageStore(stateDir)
@@ -1228,6 +1233,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     if (found.length > 1) throw new MessageError('AMBIGUOUS_RECIPIENT', ambiguousText(wanted, found))
     const [{ member, name }] = found
     if (!inAccount(scope, member)) throw new MessageError('OTHER_ACCOUNT', keysRefusal('OTHER_ACCOUNT', { name }))
+    core.count?.('agent_messages_show_by_name')
     return { machineId: member.machineId, agentId: member.agentId, name, machine: machineName(member.machineId) }
   }
 
@@ -1318,6 +1324,8 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     for (const sharedTabId of tabs) tabSent.take(sharedTabId, LIMITS.perTab, LIMITS.window, now())
     if (file) fileBudget.take(budget, fileCost(file.size), LIMITS.fileBudget, LIMITS.window, now())
     store.record(message, logTabs(message))
+    // Once a message, whatever else it does: a recipient in no tab with its sender is what the account's reach added.
+    if (recipients.some((r) => !directory.shared(me, r))) core.count?.('agent_messages_sent_across_tabs')
     for (const r of recipients) store.status({ messageId: id, machineId: r.machineId, agentId: r.agentId, state: 'queued', at: now() })
     for (const r of here) {
       if (full) store.status({ messageId: id, machineId: r.machineId, agentId: r.agentId, state: 'failed', code: 'RECEIVED_FULL', reason: FILE_REASONS.RECEIVED_FULL, at: now() })
@@ -2750,7 +2758,13 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
           console.log(fileLog({ kind: 'refused', code: answer.error }))
         }
         // Never the name asked for or the computer named: what a person or an agent wrote stays out of the log.
-        if (ACCOUNT_REFUSALS.has(answer.error) && payload.action !== 'keys' && payload.action !== 'press') console.log(`[agent-messages] refused · ${answer.error}`)
+        const refused = ACCOUNT_REFUSALS.get(answer.error)
+        if (refused && payload.action !== 'keys' && payload.action !== 'press') console.log(`[agent-messages] refused · ${answer.error}`)
+        // A `harness send` (a file's first request among them, refused for what its message would be) or `harness show`
+        // refused for whom it names. NOT_YOURS is counted where it is found (`fromAsker`).
+        if (refused && asker.local && (payload.action === 'send' || payload.action === 'file_begin' || payload.action === 'resolve')) {
+          core.count?.(`agent_messages_refused_${refused}`)
+        }
         return answer
       }),
     },

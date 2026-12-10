@@ -99,8 +99,9 @@ const refusal = (code: KeysCode, said: Parameters<typeof keysRefusal>[1] = {}): 
 
 export function createKeySend(deps: KeySendDeps): (payload: Record<string, unknown>) => Promise<{ id: string; state: 'sent' }> {
   /** The command, refused in the order the sender can act on: its own pane and setting, the keys, then the teammate.
-   *  `seen.tab` is the tab once one is known, for the log. */
-  async function keys(payload: Record<string, unknown>, checked: ReturnType<typeof checkKeys>, seen: { tab: string }): Promise<string> {
+   *  `seen.tab` is the tab once one is known, for the log; `seen.across`, whether the teammate shares no tab with the
+   *  sender, for the measure. */
+  async function keys(payload: Record<string, unknown>, checked: ReturnType<typeof checkKeys>, seen: { tab: string; across: boolean }): Promise<string> {
     const started = deps.now()
     const pane = typeof payload.pane === 'string' ? payload.pane : ''
     const session = pane ? deps.sender(pane) : null
@@ -127,6 +128,9 @@ export function createKeySend(deps: KeySendDeps): (payload: Record<string, unkno
     if (!placed && !deps.on()) throw new MessageError('MESSAGES_OFF', deps.offText)
     if (!placed) throw refusal('THEIR_TAB', { name: mate.name })
     seen.tab = placed.tabId
+    // The sender is here, so each of its tabs is listed, marked `to` where the teammate is not in it (logTabs.ts); none
+    // listed is the one tab both are in.
+    seen.across = placed.tabs.length > 0 && placed.tabs.every((tab) => tab.other !== undefined)
     if (way === 'relay') {
       // Only a computer that knows the account's rules may judge keys: an older one judges by its tab rule alone, so
       // a leader's keys would reach another leader there, and C-c too (the spec's section 7). Refused in a tab too,
@@ -175,10 +179,11 @@ export function createKeySend(deps: KeySendDeps): (payload: Record<string, unkno
     // that are not all listed are logged as none, as what was typed may be anything.
     const checked = checkKeys(payload.keys)
     const logged = 'keys' in checked ? checked.keys : []
-    const seen = { tab: '-' }
+    const seen = { tab: '-', across: false }
     try {
       const id = await keys(payload, checked, seen)
       deps.count(metricOf('sent'))
+      if (seen.across) deps.count('agent_keys_sent_across_tabs')
       deps.log(keysLogLine('sent', seen.tab, logged, 'ok'))
       return { id, state: 'sent' }
     } catch (error) {
