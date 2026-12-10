@@ -1863,6 +1863,61 @@ describe('the pin reaches the member\'s other computers', () => {
     expect(pins(laptop)).toHaveLength(3)
   })
 
+  // #5100: a member's new computer reads the shares once as it wakes and asks the others for the pin, often before the
+  // one holding it knows it; nothing else may read the shares for a long time, so it asks again on its own.
+  it('a pin no computer could give yet is asked for again on its own, 2 s later, and taken', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const w = world()
+      const { id, laptop } = await invited(w)
+      laptop.online = false
+      await accept(w)
+      laptop.online = true
+      w.bob.online = false
+      await laptop.shared.refresh()
+      await w.net.settle()
+      expect(pins(laptop)).toHaveLength(1)
+      expect(laptop.store.pinned(id)).toBeNull()
+      // The mini knows the laptop now; nothing reads the shares again.
+      w.bob.online = true
+      w.tick(1_999)
+      await vi.advanceTimersByTimeAsync(1_999)
+      expect(pins(laptop)).toHaveLength(1)
+      w.tick(1)
+      await vi.advanceTimersByTimeAsync(1)
+      await w.net.settle()
+      expect(pins(laptop)).toHaveLength(2)
+      expect(laptop.store.pinned(id)).toBe(w.alice.pub)
+      expect(laptop.relay.open).toHaveBeenCalledWith(id)
+    } finally { vi.useRealTimers() }
+  })
+
+  it('a pin no computer gives is asked for 2, 4, 8, 16 and 32 s apart, then only as the shares are read, once a minute', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const w = world()
+      const { id, laptop } = await invited(w)
+      laptop.online = false
+      await accept(w)
+      laptop.online = true
+      w.bob.online = false
+      await laptop.shared.refresh()
+      await w.net.settle()
+      const at = async (ms: number) => { w.tick(ms); await vi.advanceTimersByTimeAsync(ms); await w.net.settle(); return pins(laptop).length }
+      expect([await at(2_000), await at(4_000), await at(8_000), await at(16_000), await at(32_000)]).toEqual([2, 3, 4, 5, 6])
+      // Bounded: no timer asks past these.
+      expect(await at(10 * PULL_RETRY_MS)).toBe(6)
+      // A read of the shares still asks, at most once a minute.
+      await laptop.shared.refresh()
+      await w.net.settle()
+      expect(pins(laptop)).toHaveLength(7)
+      await laptop.shared.refresh()
+      await w.net.settle()
+      expect(pins(laptop)).toHaveLength(7)
+      expect(laptop.store.pinned(id)).toBeNull()
+    } finally { vi.useRealTimers() }
+  })
+
   it('tells every other computer of the account once it accepts, without waiting for any; a directory it cannot read tells none', async () => {
     const w = world()
     const id = await share(w)
