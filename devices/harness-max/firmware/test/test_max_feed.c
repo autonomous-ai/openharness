@@ -2579,6 +2579,17 @@ static void test_bell_rows_before_entries(void)
     CHECK(pod_model_unread_find(&s_model, "a1"));
 }
 
+// The card up on its own opened row, no other row waiting: the bell opens no entry's page under it, and the entry
+// waits.
+static void test_bell_entry_under_card(void)
+{
+    card_short();
+    done_entry("a1", T_TAKE + 100);
+    CHECK(!ht_needs_waiting(&s_model.needs, NULL));
+    CHECK(!max_feed_bell(&s_feed, T_TAKE + 200));
+    CHECK(pod_model_unread_find(&s_model, "a1") && card_up() && !s_feed.page_open);
+}
+
 // Under Talk the bell opens nothing, and the entry waits.
 static void test_bell_entry_under_talk(void)
 {
@@ -2958,6 +2969,7 @@ int main(void)
     test_bell_counts_done_entries();
     test_bell_opens_a_done_entry();
     test_bell_rows_before_entries();
+    test_bell_entry_under_card();
     test_bell_entry_under_talk();
     test_page_reads_its_entry();
     test_summary_tier_silent();
