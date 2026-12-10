@@ -60,5 +60,6 @@ needs:tabs 186
 # 2026-12-10 #5094 Ripple goes; Orbit is re-centred on y 360 with no "All clear" (measured 89, was 93: its baseline stays). needs:calm:orbit:0 is
 # Orbit with nobody working: the rings, Claude asleep (the 145 x 99 pet at 1x, two eye covers, two lids) and the z's. Measured 99 host us
 # (load 11-15 of 24 cores); its baseline is Orbit's 168, so a full redraw asleep never costs more than Orbit's own limit allows. While
-# asleep only the 188 x 218 box round the pet and the z's is rasterised on a beat (ph.h PH_CALM_SLEEP_*).
+# asleep only the 188 x 218 box at (286, 204) round the pet and the z's is rasterised, on each 200 ms step (test_ph_views.c,
+# views_test_needs_calm's asleep_redraws_only_its_box).
 needs:calm:orbit:0 168
