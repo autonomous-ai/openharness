@@ -1944,7 +1944,11 @@ class _TerminalPanelState extends State<TerminalPanel>
       if (!mounted) return;
       if (click && _clicks == 3) {
         _selectLine(event.position);
-      } else if (!_selectionChanged) {
+      } else if (!_selectionChanged ||
+          // A drag that ends in the cell it began in selects just that cell:
+          // a click that slipped, not a selection.
+          (!click &&
+              _gestureCell(press.position) == _gestureCell(event.position))) {
         return;
       }
       // The listener fills the pane's stack, so its local point is the stack's.
@@ -1952,14 +1956,21 @@ class _TerminalPanelState extends State<TerminalPanel>
     });
   }
 
+  /// The cell xterm's own gestures take for [global]: off the cells, the
+  /// nearest one.
+  CellOffset? _gestureCell(Offset global) {
+    final render = _laidOutTerminalView()?.renderTerminal;
+    return render?.getCellOffset(render.globalToLocal(global));
+  }
+
   /// Selects the logical line at [global]: a wrapped row continues the one
   /// above it, so the line is every row it wrapped onto.
   void _selectLine(Offset global) {
-    final render = _laidOutTerminalView()?.renderTerminal;
-    if (render == null) return;
+    final row = _gestureCell(global)?.y;
+    if (row == null) return;
     final buffer = widget.session.terminal.buffer;
-    var first = render.getCellOffset(render.globalToLocal(global)).y;
-    var last = first;
+    var first = row;
+    var last = row;
     while (first > 0 && buffer.lines[first].isWrapped) {
       first--;
     }
