@@ -402,7 +402,8 @@ is never in the saved layout or the desk.
   from an older Harness, `Browser doesn't run on Windows yet`, `Only its owner
   can open this browser`, `Faye isn't running` (the agent's name), `Browser
   didn't answer. Try again.`, `Browser isn't available for this agent`, any
-  other `Browser isn't available on Mac Studio right now`. The gallery draws
+  other `Browser isn't available on Mac Studio right now`; it goes at the
+  next request or when the browser comes on. The gallery draws
   the button plain, open and running, and the tile off, starting, refused
   (`Faye isn't running` under Start), running, failed with its fix (too little
   memory on a Mac's `podman-machine-default`) and stopping.

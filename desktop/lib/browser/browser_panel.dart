@@ -263,6 +263,9 @@ class _BrowserPanelState extends State<BrowserPanel> {
   /// A request the machine did not take, in one line.
   String? _refused;
 
+  /// The last frame said the browser is on: a browser that comes on ends what a refused request said.
+  bool _on = false;
+
   /// The screen area's size, in logical pixels, rounded; the last one Chrome's window was asked to take; and the wait
   /// for the size to hold still.
   (int, int)? _screen, _asked;
@@ -324,7 +327,10 @@ class _BrowserPanelState extends State<BrowserPanel> {
       // The machine said the browser is on: from here the panel shows what it says.
       _starting = false;
       _startEnds?.cancel();
+      // A refused Start's line is stale once the browser is on, whoever started it (the agent, with harness browser).
+      if (!_on) _refused = null;
     }
+    _on = browser != null;
     if (_waiting != null && browser != _waiting) _waiting = null;
     if (_waiting == null) _waitEnds?.cancel();
     final wanted =
