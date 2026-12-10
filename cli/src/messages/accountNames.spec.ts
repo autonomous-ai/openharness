@@ -45,7 +45,7 @@ describe('matchNamed', () => {
     { member: member('1a2b3c4d'), name: 'api-1a2b', bare: 'api' },
     { member: member('9f3c0011'), name: 'api-9f3c', bare: 'api' },
     { member: member('77aa0000'), name: 'web-77aa', bare: 'web' },
-    { member: member('b0b0aaaa', 'mB'), name: 'bob/db-b0b0', bare: 'db' },
+    { member: { ...member('b0b0aaaa', 'mB'), accountId: 'u-bob' }, name: 'bob/db-b0b0', bare: 'db', account: 'Bob' },
   ]
   const found = (wanted: string, list = mates): string[] => matchNamed(wanted, list).map((m) => m.name)
 
@@ -59,6 +59,16 @@ describe('matchNamed', () => {
 
   it('a bare name two harnesses have is both', () => {
     expect(found('api')).toEqual(['api-1a2b', 'api-9f3c'])
+  })
+
+  it('a bare name one of the account\'s own harnesses has is that one, whatever another account\'s harness is called', () => {
+    const bobs = (name: string, agentId: string) => ({ member: { ...member(agentId, 'mB'), accountId: 'u-bob' }, name: `bob/${name}-${agentId.slice(0, 4)}`, bare: name, account: 'Bob' })
+    expect(found('web', [...mates, bobs('web', 'b0b0cccc')])).toEqual(['web-77aa'])
+    // No own harness has it: another account's, only while one has it.
+    expect(found('db', [...mates, bobs('ops', 'b0b0dddd')])).toEqual(['bob/db-b0b0'])
+    expect(found('ops', [...mates, bobs('ops', 'b0b0dddd'), bobs('ops', 'b0b0eeee')])).toEqual(['bob/ops-b0b0', 'bob/ops-b0b0'])
+    // Two own harnesses have it: all who could be meant, Bob's included.
+    expect(found('api', [...mates, bobs('api', 'b0b0ffff')])).toEqual(['api-1a2b', 'api-9f3c', 'bob/api-b0b0'])
   })
 
   it('takes the start of a name', () => {
