@@ -814,10 +814,10 @@ A note is gone the moment the daemon stops sending it.
 a terminal pane (a drag, a double-click word, a triple-click line with its
 wrapped rows) goes to the clipboard as the button comes up, and stays selected.
 A chip, 16-point `AppIcons.check` and `Copied` on the tooltip's surface, shows
-8 points above the pointer, kept inside the pane, for 1 second; no motion. A
-selection the app makes (Find, select all, a restored selection) and touch copy
-nothing; a failed copy shows no chip. ⌘C and the platform's copy keys work as
-before.
+8 points above the pointer, kept inside the pane, for 1 second; no motion. One
+click, even one that slips inside a letter, a selection the app makes (Find,
+select all, a restored selection) and touch copy nothing; a failed copy shows
+no chip. ⌘C and the platform's copy keys work as before.
 
 **Show Agent Messages rows** (`AgentMessagesView`) — one row per message,
 newest last: the time (`14:02` today, `Oct 9 14:02` before) in an 88-point
