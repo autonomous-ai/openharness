@@ -176,27 +176,26 @@ for (const file of leanCore.outputFiles) {
   leanFiles[name] = asciiOnly(file.text)
 }
 
-const cli = await esbuild.build({
-  ...options,
-  // Still one file, which the self-updater downloads, verifies and swaps whole. Its entry decides what a
-  // process loads (src/entry.ts), and the master starts itself, the core and the services from the lean
-  // bundle.
-  entryPoints: ['src/entry.ts'],
-  outfile: `${outDir}/cli.js`,
-})
-writeFileSync(`${outDir}/cli.js`, asciiOnly(readFileSync(`${outDir}/cli.js`, 'utf8')))
-appendFileSync(`${outDir}/cli.js`, leanBlock(leanFiles))
-
-// The Windows follower of a session's inbox, on its own (src/inboxEntry.ts): one runs per Claude Code session, and
-// Node compiles all of the file it starts on, so harness.exe starts it on this one instead of cli.js.
-const inbox = await esbuild.build({ ...options, entryPoints: ['src/inboxEntry.ts'], outfile: `${outDir}/inbox.mjs` })
-writeFileSync(`${outDir}/inbox.mjs`, asciiOnly(readFileSync(`${outDir}/inbox.mjs`, 'utf8')))
-
-// Every file the release ships loads only its own files and Node's built-ins: each build above, and the two scripts
-// it ships as written (notify.mjs, and the status line script cli.js carries). Checked before notify.mjs is copied,
-// and a check that fails or cannot read a script removes the folder: upload-cli.sh --no-build ships no folder without
-// notify.mjs, so no unchecked cli.js is left for it.
+// Every file the release ships loads only its own files and Node's built-ins: each build, and the two scripts it ships
+// as written (notify.mjs, and the status line script cli.js carries). A failure from the first file written through
+// the check removes the folder, so no file the check has not passed is left in it; notify.mjs is copied after it.
 try {
+  const cli = await esbuild.build({
+    ...options,
+    // Still one file, which the self-updater downloads, verifies and swaps whole. Its entry decides what a
+    // process loads (src/entry.ts), and the master starts itself, the core and the services from the lean
+    // bundle.
+    entryPoints: ['src/entry.ts'],
+    outfile: `${outDir}/cli.js`,
+  })
+  writeFileSync(`${outDir}/cli.js`, asciiOnly(readFileSync(`${outDir}/cli.js`, 'utf8')))
+  appendFileSync(`${outDir}/cli.js`, leanBlock(leanFiles))
+
+  // The Windows follower of a session's inbox, on its own (src/inboxEntry.ts): one runs per Claude Code session, and
+  // Node compiles all of the file it starts on, so harness.exe starts it on this one instead of cli.js.
+  const inbox = await esbuild.build({ ...options, entryPoints: ['src/inboxEntry.ts'], outfile: `${outDir}/inbox.mjs` })
+  writeFileSync(`${outDir}/inbox.mjs`, asciiOnly(readFileSync(`${outDir}/inbox.mjs`, 'utf8')))
+
   checkBuild(builtinAssets, lean, leanCore, cli, inbox,
     ...await Promise.all(['hook/notify.mjs', 'hook/statusline.mjs'].map((file) => shippedAsWritten(file))))
 } catch (error) {
