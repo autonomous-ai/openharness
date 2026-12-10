@@ -59,7 +59,7 @@ import { FileSpool } from './fileSpool.js'
 import { type FileFrom, type FileMessage, type FileProgress, ReceivedFiles, receivedRoot } from './fileReceive.js'
 import { ByteBudget, FILE_FRAME_WINDOW_MS, FILE_FRAMES, FILE_IN_FLIGHT, FILE_REASONS, fileLog, FilePacer, unsupportedReason } from './files.js'
 import { ambiguousText, idStart, matchNamed, nameAll, type NameEntry, plainName, UNKNOWN_NAME } from './accountNames.js'
-import { createKeyPress, type KeyDoor, localDoor } from './keyPress.js'
+import { createKeyPress, ID_TAKEN, type KeyDoor, localDoor } from './keyPress.js'
 import { createKeySend } from './keySend.js'
 import { checkKeys, KeyRate, keysLogLine, keysMessage, keysRefusal, parseKeyPress, type KeyPressResult, type KeysCode, type KeysEntry } from './keys.js'
 import { TOLD_TAB, tellRefusal, toldText } from './tell.js'
@@ -2234,8 +2234,8 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
    * A file another machine sends with its message (`file_begin`, before its chunks and its `deliver`), its sender
    * checked (`receiveFile`, `receiveTabFile`). Answers how much of the file is here, which its sender goes on from: the
    * highest chunk held in order (`{ have }`), or `{ whole: true }`, as for a message from that sender already here.
-   * Refused before anything is written: an id another sender's message or file holds, a header other than the one its
-   * file was begun with; a file new here past the files arriving (`arriving`, RATE_LIMITED), or over its sender's budget,
+   * Refused before anything is written: an id another sender's message or file, or a key command, holds, a header other
+   * than the one its file was begun with; a file new here past the files arriving (`arriving`, RATE_LIMITED), or over its sender's budget,
    * for another account's harness (`budget`, its key: call 7); then by the received folder's room (`RECEIVED_FULL`,
    * fileReceive.ts).
    */
@@ -2243,11 +2243,8 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     const file = message.file!
     const way = budget === undefined ? 'relay' : 'tab'
     const from: FileFrom = { machineId: message.from.machineId, agentId: message.from.agentId }
-    const known = store.entry(message.id)
-    if (known) {
-      if (key(known.message.from) === key(from)) return { whole: true }
-      throw new MessageError('REFUSED', 'that message id is another message\'s')
-    }
+    if (keptForAnother(message.id, from)) throw new MessageError('REFUSED', ID_TAKEN)
+    if (store.entry(message.id)) return { whole: true }
     const begun = arriving.get(message.id)
     if (begun && key(begun.from) !== key(from)) throw new MessageError('REFUSED', 'That message\'s file comes from another harness.')
     if (begun && !sameFile(begun.file, file)) throw new MessageError('REFUSED', 'That message\'s file was begun as another file.')
@@ -2299,6 +2296,13 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     return answer
   }
 
+  /** Whether an id is kept here for another message than one `from` sends: another sender's, or a key command's, which
+   *  shares the history's ids (`recordKeys`). */
+  function keptForAnother(id: string, from: Member): boolean {
+    const known = store.entry(id)?.message
+    return !!known && (!!known.keys || key(known.from) !== key(from))
+  }
+
   /**
    * A message another machine handed over, for this machine's agents, once its sender is known to be who it says
    * (`deliver`, `deliverFromTab`): each recipient here gets it once, while `carried` says it reaches it from the sender
@@ -2308,6 +2312,9 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
    * and nothing more of it is awaited.
    */
   function acceptHandedOver(handed: Message, account?: string): Record<string, unknown> {
+    // An id kept here for another sender's message, or a key command's, is not this one's: answering would tell what
+    // became of that one. Asked after the last wait, so that no entry kept meanwhile is answered either.
+    if (keptForAnother(handed.id, handed.from)) throw new MessageError('REFUSED', ID_TAKEN)
     if (store.state.local.filter((d) => d.state === 'queued').length >= LIMITS.waiting) {
       throw new MessageError('MAILBOX_FULL', 'Too many messages are waiting on that machine. It is handed over again later.')
     }
@@ -2416,11 +2423,6 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       const desk = shared?.deskTab(ctx.sharedTabId)
       if (!desk) throw new MessageError('DIRECTORY_UNAVAILABLE', 'Harness has not read which tab this is shared from yet. It is handed over again later.')
       message = { ...message, tabId: desk }
-    }
-    const known = store.entry(message.id)
-    // An id another sender's message holds here is not this one's: answering would tell what became of that message.
-    if (known && (known.message.from.machineId !== message.from.machineId || known.message.from.agentId !== message.from.agentId)) {
-      throw new MessageError('REFUSED', 'that message id is another message\'s')
     }
     if (directory.on() && !await directory.refresh()) throw new MessageError('DIRECTORY_UNAVAILABLE', 'Harness could not read who is in which tab. It is handed over again later.')
     // Before the limits: a hand-over refused until its file is here is tried again, and is not another message.
