@@ -82,6 +82,12 @@ async function settled() {
   await Promise.allSettled(runs)
   await new Promise(done => setImmediate(done))
 }
+/** A clock that reads 0 when the build starts and 42 s once it ends. */
+function clock(): () => number {
+  const reads = [0, 42_000]
+  return () => reads.shift() ?? 42_000
+}
+const logged = (log: ReturnType<typeof vi.fn>) => log.mock.calls.map(call => call[0] as string)
 
 describe('imageTag', () => {
   it('tag carries the hash and the ISO week', () => {
@@ -127,19 +133,41 @@ describe('ensureImage', () => {
     await until(() => ended('rmi') === 1)
     await settled()
     expect(removals()).toEqual([['rmi', 'harness-browser:aaaaaaaaaaaa-2026w44']])
-    expect(log).not.toHaveBeenCalled()
+    expect(logged(log).filter(line => line.includes('prune'))).toEqual([])
+  })
+
+  it('a build that succeeds logs its start and how long it took, with no tag', async () => {
+    fake.reply(LIST, { stdout: '[]' })
+    const log = vi.fn()
+    await expect(ensureImage(podman, NOW, log, clock())).resolves.toBe(TAG)
+    await settled()
+    expect(logged(log)).toEqual(['agent browser: image build started', 'agent browser: image built in 42 s'])
+  })
+
+  it('a prune that fails is logged by its kind, with no tag', async () => {
+    fake.reply(LIST, { stdout: images({ name: OLDER, created: 2 }) })
+    fake.reply('rmi', { code: 1, stderr: 'image is in use' })
+    const log = vi.fn(changed)
+    await expect(ensureImage(podman, NOW, log, clock())).resolves.toBe(OLDER)
+    await until(() => log.mock.calls.length === 3)
+    expect(logged(log)).toEqual([
+      'agent browser: image build started',
+      'agent browser: image built in 42 s',
+      'agent browser: image prune failed · PodmanError PODMAN_FAILED',
+    ])
   })
 
   it('a failed background build is logged and the next call still returns the older image', async () => {
     fake.reply(LIST, { stdout: images({ name: OLDER, created: 2 }) })
     fake.reply('build', { code: 1, stderr: 'no network' })
     const log = vi.fn(changed)
-    await expect(ensureImage(podman, NOW, log)).resolves.toBe(OLDER)
-    await until(() => log.mock.calls.length === 1)
-    expect(log).toHaveBeenCalledWith(`agent browser: image ${TAG}: its build or prune failed · PodmanError IMAGE_FAILED`)
-    await expect(ensureImage(podman, NOW, log)).resolves.toBe(OLDER)
+    await expect(ensureImage(podman, NOW, log, clock())).resolves.toBe(OLDER)
     await until(() => log.mock.calls.length === 2)
+    expect(logged(log)).toEqual(['agent browser: image build started', 'agent browser: image build failed after 42 s · PodmanError IMAGE_FAILED'])
+    await expect(ensureImage(podman, NOW, log, clock())).resolves.toBe(OLDER)
+    await until(() => log.mock.calls.length === 4)
     expect(removals()).toEqual([])
+    expect(logged(log).filter(line => line.includes('harness-browser:'))).toEqual([])
   })
 
   it('with no image at all, a failed build throws image_failed with the last 50 lines', async () => {
@@ -158,13 +186,13 @@ describe('ensureImage', () => {
     fake.reply(LIST, { stdout: '[]' })
     fake.reply('build', { code: 100, stdout: apt.join('\n'), stderr: step })
     const log = vi.fn()
-    const error = await ensureImage(podman, NOW, log).catch((e: unknown) => e)
+    const error = await ensureImage(podman, NOW, log, clock()).catch((e: unknown) => e)
     expect((error as PodmanError).state).toBe('image_failed')
     const lines = (error as PodmanError).message.split('\n')
     expect(lines).toHaveLength(50)
     expect(lines.slice(-2)).toEqual(['E: Unable to locate package chromium', step])
     await settled()
-    expect(log).toHaveBeenCalledWith(`agent browser: image ${TAG}: its build or prune failed · PodmanError IMAGE_FAILED`)
+    expect(logged(log)).toEqual(['agent browser: image build started', 'agent browser: image build failed after 42 s · PodmanError IMAGE_FAILED'])
   })
 
   it('a build that times out throws image_failed naming the timeout, as it printed no output of its own', async () => {
