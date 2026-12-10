@@ -500,6 +500,14 @@ describe('harness show by an account name (`resolve`, the spec\'s section 5)', (
     expect(t.asked('who')).toEqual([['m2', ['builder', 'pm']]])
   })
 
+  it('matches a bare name as its one name reads, with no escape sequence in it', async () => {
+    // Named `\x1b[2Jshop` on its computer, builder is shop-buil: `shop` is its bare name, which shopfront does not have.
+    const t = setup({ answer: (machineId, payload) => (payload.action === 'who' && machineId === 'm2' ? { accountScope: true,
+      agents: [{ agentId: 'builder', name: '\x1b[2Jshop', engine: 'claude' }, { agentId: 'pm', name: 'shopfront', engine: 'claude' }] } : undefined) })
+    expect(await t.ask({ action: 'resolve', name: 'shop' })).toEqual({ machineId: 'm2', agentId: 'builder', name: 'shop-buil', machine: 'laptop' })
+    expect(await t.ask({ action: 'send', pane: '%1', to: 'shop', text: 'x' })).toMatchObject({ recipients: [{ name: 'shop-buil', state: 'queued' }] })
+  })
+
   it('refuses another account\'s harness', async () => {
     // Bob's `web` is in `app`, shared with him; `stray` is on a computer the account does not list.
     const stray: Member = { machineId: 'm9', agentId: 'stray9a1' }
