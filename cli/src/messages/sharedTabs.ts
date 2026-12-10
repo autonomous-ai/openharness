@@ -55,9 +55,10 @@ export const RETRY_MS = 30_000
 /** How long a hello or a knock with no answer is left before another: a hello sent again on every try would replace
  *  the one whose welcome is on its way. */
 export const HELLO_RETRY_MS = 10_000
-/** How long a member's computer that could not take a tab's pin from another of its account's waits before asking
- *  again: every `desk_changed`, and every 30 s retry, reads the shares, and a computer whose others are asleep would
- *  otherwise ask them all each time. The one that accepts says when to ask at once (`pinChanged`). */
+/** How long a member's computer that could not take a tab's pin from another of its account's, past its own asks again
+ *  (PULL_BACKOFF_MS), waits before asking as the shares are read: every `desk_changed`, and every 30 s retry, reads
+ *  them, and a computer whose others are asleep would otherwise ask them all each time. The one that accepts says when
+ *  to ask at once (`pinChanged`). */
 export const PULL_RETRY_MS = 60_000
 /** The waits after an ask for a tab's pin that no computer of the account answered, before it is asked again on its own
  *  (#5100): a computer that just woke asks as it reads the shares, often before the one holding the pin knows it, and
@@ -85,6 +86,7 @@ export const REQUEST_WINDOW_MS = 10 * 60_000
 type Wire = Record<string, unknown>
 type Me = { machineId: string; accountId: string; email: string }
 type Pane = { machineId: string; agentId: string; name: string; engine: string }
+type Pull = { at: number; failed: number; asking: boolean; timer: ReturnType<typeof setTimeout> | null }
 
 export interface SharedTabsDeps {
   key: TabKey
@@ -184,11 +186,10 @@ export class SharedTabs {
   private readonly noticed: NoticeStore
   /** The machines `checkOwn` looked at, for the version of each tab it last looked at: a roster is checked once. */
   private readonly checked = new Map<string, { version: number; machines: Set<string> }>()
-  /** Each tab whose pin this computer could not take yet from another of its account's (`pull`): when it last asked, or
-   *  last failed, how many asks failed, and whether one is on its way. */
-  private readonly pulled = new Map<string, { at: number; failed: number; asking: boolean }>()
-  /** The ask again of a pin a failed ask left for each tab, PULL_BACKOFF_MS on (`pullFrom`). */
-  private readonly pullTimers = new Map<string, ReturnType<typeof setTimeout>>()
+  /** Each tab whose pin this computer could not take yet from another of its account's (`pull`): when its last ask
+   *  began or failed, how many failed, whether one is on its way, and the ask again a failed one left. An ask finding
+   *  another in its place (`pinChanged`, `drop`) was overtaken, and leaves nothing behind. */
+  private readonly pulled = new Map<string, Pull>()
   /** When this computer last asked for the key of the computer its account's tab moved to (`follow`). */
   private readonly followed = new Map<string, number>()
   /** Each tab's relay taken over (4409): when, within the last RELAY_TAKEOVER_WINDOW_MS; the wait to open it again; and
@@ -1016,38 +1017,40 @@ export class SharedTabs {
    */
   private pull(id: string): void {
     const last = this.pulled.get(id)
-    if (last && (last.asking || this.now() - last.at < (PULL_BACKOFF_MS[last.failed - 1] ?? PULL_RETRY_MS))) return
-    const failed = last?.failed ?? 0
-    this.pulled.set(id, { at: this.now(), failed, asking: true })
-    void this.pullFrom(id, failed)
+    if (last && (last.asking || last.timer || this.now() - last.at < PULL_RETRY_MS)) return
+    this.ask(id, last?.failed ?? 0)
   }
 
-  /** One ask of every other computer of the account; `failed`, how many failed before it. */
-  private async pullFrom(id: string, failed: number): Promise<void> {
-    let taken: boolean[] = []
+  /** One ask of every other computer of the account, `failed` having failed before it. Its ask again goes by its own
+   *  timer, not by `now`: a timer a moment early by the clock would otherwise be refused, and end the asking. */
+  private ask(id: string, failed: number): void {
+    const mine: Pull = { at: this.now(), failed, asking: true, timer: null }
+    this.pulled.set(id, mine)
+    void this.pullFrom(id, mine)
+  }
+
+  private async pullFrom(id: string, mine: Pull): Promise<void> {
     try {
       const me = await this.self()
       const others = (await this.deps.ownMachines() ?? []).filter((m) => m !== me.machineId)
-      taken = await Promise.all(others.map(async (machineId) => {
+      await Promise.all(others.map(async (machineId) => {
         const answer = await this.deps.askMachine(machineId, { action: 'tab_pin', sharedTabId: id })
-        return !!answer && this.serial(() => this.takePin(id, answer))
+        if (answer) await this.serial(() => this.takePin(id, answer))
       }))
-    } catch { /* no computer to ask: failed, as one that did not answer */ }
-    if (taken.includes(true)) { this.unpull(id); return }
-    this.pulled.set(id, { at: this.now(), failed: failed + 1, asking: false })
-    const wait = PULL_BACKOFF_MS[failed]
-    if (wait === undefined || this.closed) return
-    // Closing clears it (`close`); a pin taken another way meanwhile makes its ask a quick one (`takePin`).
-    const timer = setTimeout(() => { this.pullTimers.delete(id); this.pull(id) }, wait)
-    timer.unref()
-    this.pullTimers.set(id, timer)
+    } catch { /* no computer to ask, or a pin that could not be kept: as an ask none answered */ }
+    if (this.pulled.get(id) !== mine || this.closed) return
+    if (this.deps.store.pinned(id)) { this.unpull(id); return }
+    Object.assign(mine, { at: this.now(), failed: mine.failed + 1, asking: false })
+    const wait = PULL_BACKOFF_MS[mine.failed - 1]
+    if (wait === undefined) return
+    mine.timer = setTimeout(() => { mine.timer = null; this.ask(id, mine.failed) }, wait)
+    mine.timer.unref()
   }
 
-  /** The tab's pin was taken, or is to be asked for at once: no wait or ask again is left. */
+  /** The tab's pin was taken, is to be asked for at once, or is no longer wanted: no ask again is left. */
   private unpull(id: string): void {
+    clearTimeout(this.pulled.get(id)?.timer ?? undefined)
     this.pulled.delete(id)
-    clearTimeout(this.pullTimers.get(id))
-    this.pullTimers.delete(id)
   }
 
   /** One computer's answer: kept only when its roster is this tab's and verifies against the key it names. One that
@@ -1131,7 +1134,7 @@ export class SharedTabs {
     this.closed = true
     if (this.timer) clearInterval(this.timer)
     this.timer = null
-    for (const id of [...this.pullTimers.keys()]) this.unpull(id)
+    for (const id of [...this.pulled.keys()]) this.unpull(id)
     for (const id of [...this.takeovers.keys()]) this.untake(id)
     for (const roster of this.deps.store.all()) this.deps.relay.close(roster.sharedTabId)
     for (const [k, link] of this.links) this.forget(k, link)
@@ -1147,6 +1150,7 @@ export class SharedTabs {
     else this.deps.store.forget(id)
     this.deps.relay.close(id)
     this.untake(id)
+    this.unpull(id)
     this.owned.delete(id)
     this.desks.delete(id)
     this.checked.delete(id)

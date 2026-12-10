@@ -12,7 +12,7 @@ import { ConsentStore } from './consentStore.js'
 import { rosterGrants } from '../sharing/rosterGrants.js'
 import { RosterStore } from './rosterStore.js'
 import { NoticeStore } from './noticeStore.js'
-import { HELLO_RETRY_MS, PULL_BACKOFF_MS, PULL_RETRY_MS, RELAY_TAKEOVER_MS, RELAY_TAKEOVER_WINDOW_MS, RETRY_MS, SharedTabs, type SharedNotice, type SharedTabsDeps } from './sharedTabs.js'
+import { HELLO_RETRY_MS, PULL_BACKOFF_MS, PULL_RETRY_MS, RELAY_TAKEOVER_MS, RELAY_TAKEOVER_WINDOW_MS, RETRY_MS, SharedTabs as Service, type SharedNotice, type SharedTabsDeps } from './sharedTabs.js'
 import { FakeBackend, ok, resign, shareIdOf, type Pane } from './sharedTabsFixtures.js'
 
 /*
@@ -64,9 +64,20 @@ class Net {
   }
 }
 
+/** Every service a test makes is closed after it, as the daemon closes its own: one left running asks for a pin on its
+ *  own timer (`pull`), which would go on in the next test. */
+const made: Service[] = []
+class SharedTabs extends Service {
+  constructor(deps: SharedTabsDeps) { super(deps); made.push(this) }
+}
+
 let root: string
 beforeEach(() => { root = mkdtempSync(join(tmpdir(), 'shared-tabs-')) })
-afterEach(() => { vi.useRealTimers(); rmSync(root, { recursive: true, force: true }) })
+afterEach(() => {
+  for (const service of made.splice(0)) service.close()
+  vi.useRealTimers()
+  rmSync(root, { recursive: true, force: true })
+})
 
 /** What another machine of the account answers over the paired relay (service.ts, its `agent_messages` handler). */
 async function remote(target: Machine, payload: Record<string, unknown>): Promise<Record<string, unknown>> {
