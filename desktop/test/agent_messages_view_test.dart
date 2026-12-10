@@ -55,8 +55,7 @@ void main() {
       read: () async => {'tabs': const []},
       request: (_, _) async => {},
       nameOf: (_, agentId) => agentId,
-      tabNameOf: (deskTabId) =>
-          const {'t-app': 'app', 't-web': 'web'}[deskTabId],
+      tabNames: () => const {'t-app': 'app', 't-web': 'web'},
     );
   });
   tearDown(() => controller.dispose());

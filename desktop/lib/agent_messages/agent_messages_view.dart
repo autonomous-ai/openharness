@@ -284,6 +284,8 @@ class _AgentMessagesViewState extends State<AgentMessagesView> {
         ),
       );
     } else {
+      // Every tab's name at once, for all the rows.
+      final tabNames = controller.tabNames();
       // Reversed, so the newest sits at the bottom and the list opens there.
       body = LaidOutListView.builder(
         reverse: true,
@@ -296,7 +298,7 @@ class _AgentMessagesViewState extends State<AgentMessagesView> {
             message: message,
             focusNode: index == 0 ? _newest : null,
             nameOf: controller.nameOfParty,
-            otherTabs: controller.otherTabsLabel(message),
+            otherTabs: controller.otherTabsLabel(message, tabNames),
             onOpen: () => widget.onOpen(message.to.first),
           );
         },

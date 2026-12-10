@@ -1819,7 +1819,7 @@ class AppNotifier extends ChangeNotifier {
     logTabsOf: (deskTabId) => sharedTabs.agentMessagesTabIds(deskTabId),
     deskTabOf: deskTabIdForMessages,
     // A message between tabs names the other end's tab as the tab strip does.
-    tabNameOf: (deskTabId) => workspaceTabNames(this)[deskTabId],
+    tabNames: () => workspaceTabNames(this),
   );
 
   /// Tabs shared with other accounts, as this computer's daemon holds them

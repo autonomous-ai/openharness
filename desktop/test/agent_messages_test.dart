@@ -700,16 +700,16 @@ void main() {
         request: (_, _) async => throw StateError('offline'),
         nameOf: (_, agentId) => names[agentId],
         deskTabOf: (tabId) => tabId == 'shared' ? 't-ops' : tabId,
-        tabNameOf: (deskTabId) => const {
+        tabNames: () => const {
           't-app': 'app',
           't-web': 'web',
           't-ops': 'ops',
           't-blank': ' ',
-        }[deskTabId],
+        },
       );
       addTearDown(messages.dispose);
       String? label(Object? otherTabs) =>
-          messages.otherTabsLabel(read(otherTabs)!);
+          messages.otherTabsLabel(read(otherTabs)!, messages.tabNames());
       expect(
         label({
           'way': 'from',
@@ -750,6 +750,7 @@ void main() {
             'way': 'from',
             'tabIds': ['t-app'],
           })!,
+          unnamed.tabNames(),
         ),
         'from another tab',
       );

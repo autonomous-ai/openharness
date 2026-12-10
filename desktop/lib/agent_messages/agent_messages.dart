@@ -359,15 +359,15 @@ class AgentMessagesController extends ChangeNotifier {
     this.markLife = const Duration(seconds: 5),
     List<String> Function(String deskTabId)? logTabsOf,
     String Function(String logTabId)? deskTabOf,
-    String? Function(String deskTabId)? tabNameOf,
+    Map<String, String> Function()? tabNames,
   }) : now = now ?? DateTime.now,
-       tabNameOf = tabNameOf ?? _unnamed,
+       tabNames = tabNames ?? _unnamed,
        logTabsOf = logTabsOf ?? _one,
        deskTabOf = deskTabOf ?? _same;
 
   static List<String> _one(String id) => [id];
   static String _same(String id) => id;
-  static String? _unnamed(String id) => null;
+  static Map<String, String> _unnamed() => const {};
 
   /// The tab ids the daemons file a desk tab's log under, and the desk tab a
   /// daemon's tab id names. Everything here speaks of desk tabs; only what is
@@ -377,9 +377,10 @@ class AgentMessagesController extends ChangeNotifier {
   final List<String> Function(String deskTabId) logTabsOf;
   final String Function(String logTabId) deskTabOf;
 
-  /// The name the tab strip shows for a desk tab; null for one this window
-  /// has no tab for.
-  final String? Function(String deskTabId) tabNameOf;
+  /// The names the tab strip shows, by desk tab; a tab this window has none
+  /// for is not in it. Every tab's name is worked out at once, so a log
+  /// asks once per build and hands the map to [otherTabsLabel].
+  final Map<String, String> Function() tabNames;
 
   /// The account's desk tabs as the daemon proxies them from the backend
   /// (`GET /api/agent-messages`). Only whether it answers is used: each tab's
@@ -679,13 +680,14 @@ class AgentMessagesController extends ChangeNotifier {
 
   /// `from app`, `to web, ops`: the other end's tabs by the tab strip's names,
   /// `another tab` for one this window cannot name. Null for an entry whose
-  /// ends share its tab.
-  String? otherTabsLabel(AgentMessage message) {
+  /// ends share its tab. [tabNames] is the field's answer, read once per
+  /// build.
+  String? otherTabsLabel(AgentMessage message, Map<String, String> tabNames) {
     final other = message.otherTabs;
     if (other == null) return null;
     final names = {
       for (final tabId in other.tabIds)
-        switch (tabNameOf(deskTabOf(tabId))?.trim()) {
+        switch (tabNames[deskTabOf(tabId)]?.trim()) {
           final name? when name.isNotEmpty => name,
           _ => 'another tab',
         },

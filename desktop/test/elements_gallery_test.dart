@@ -201,7 +201,7 @@ Future<AgentMessagesController> _show(
     request: (_, _) async => const {},
     nameOf: (_, agentId) => agentId,
     // The tab strip names tab app: the message between tabs comes from it.
-    tabNameOf: (tabId) => tabId == 'app' ? 'app' : null,
+    tabNames: () => const {'app': 'app'},
     markLife: const Duration(days: 1),
   );
   paneMarks
