@@ -71,10 +71,16 @@ static void needs_names(void)
     NAME("needs:agents");
     U.nav.card.up = true;
     NAME("needs:page");
-    U.nav.listen.on = true;
-    NAME("needs:listen");   // the voice owns the glass, over the page too
-    U.nav.listen.checked = true;
-    NAME("needs:sent");
+    U.nav.card.up = false;
+    U.nav.depth = 3;
+    push(POD_V_TALK);       // a row's Talk: Pets' own screens over the list (#5127), named as Pets names them
+    NAME("talk");
+    top()->view = POD_V_AGENT;
+    NAME("agent");
+    top()->view = POD_V_RECAP;
+    NAME("recap");
+    U.nav.card.sent_check = true;
+    NAME("needs:sent");     // the sent check after a Reply owns the glass
     pod_ui_ota(&U, "0.1.0", "0.1.1", 0, true);
     NAME("ota");
 }
@@ -103,7 +109,7 @@ static void window_by_screen(void)
     CHECK(!frame("needs:talk", 10140, 20000, 30, 100000, 10050));
     CHECK(!frame("needs:talk", 10440, 10000, 20, 50000, 0));
     // The screen changes at 10,480 (the next frame's start): the window just left is handed back, 480 ms long.
-    CHECK(frame("needs:listen", 10500, 5000, 20, 1000, 10470));
+    CHECK(frame("talk", 10500, 5000, 20, 1000, 10470));   // a row's Talk: Pets' screen
     CHECK(!strcmp(D.screen, "needs:talk") && D.n == 3 && D.start_ms == 10000 && D.end_ms == 10480);
     CHECK(D.raster_max_us == 30000 && D.raster_sum_us == 60000 && D.frame_max_us == 40000 && D.frame_sum_us == 90000);
     CHECK(D.px_sum == 668400 && D.gap_max_ms == 300);   // 10,140 -> 10,440
@@ -111,7 +117,7 @@ static void window_by_screen(void)
     line_is(&D, "frames screen=needs:talk n=3 s=0.5 fps=6.3 raster_avg_us=20000 raster_max_us=30000 frame_avg_us=30000 "
                 "frame_max_us=40000 px_avg=222800 gap_max_ms=300 touch_n=1 touch_avg_ms=90 touch_max_ms=90");
     // The new window began at that frame's start and holds it, its touch too.
-    CHECK(!strcmp(W.screen, "needs:listen") && W.n == 1 && W.start_ms == 10480 && W.touch_n == 1 && W.touch_max_ms == 30);
+    CHECK(!strcmp(W.screen, "talk") && W.n == 1 && W.start_ms == 10480 && W.touch_n == 1 && W.touch_max_ms == 30);
     CHECK(W.gap_max_ms == 0);   // one frame: no gap
 }
 

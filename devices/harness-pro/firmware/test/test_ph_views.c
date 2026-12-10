@@ -1153,31 +1153,142 @@ static void views_test_needs_render(void)
     fresh(); ph_needs_page(&F, &TN, &TM, 0); keep_alone();
     fresh(); ph_render(&F, &TN, &TM, 0);
     CHECK(as_alone() && S.count > 0 && no_band());
-    // Listening, over the card and over a list alike: today's listening scene for its agent (one POD_A_TALK hit), then its sending,
-    // then the sent check; never the band
+    // The Reply's sent check, over the card and over a list alike; never the band (Talk's frame: views_test_needs_talk_frames)
     for (int card = 1; card >= 0; card--) {
         TN.card.up = card;
-        memset(&TN.listen, 0, sizeof TN.listen);
-        TN.listen.on = true;
-        snprintf(TN.listen.agent, sizeof TN.listen.agent, "far");
-        snprintf(TN.listen.name, sizeof TN.listen.name, "faraway");
-        snprintf(TN.listen.engine, sizeof TN.listen.engine, "codex");
-        TN.listen.started_ms = 500;
-        fresh(); ph_talk_scene(&F, "codex", "faraway", false, 500, 900); keep_alone();
-        fresh(); ph_render(&F, &TN, &TM, 900);
-        CHECK(as_alone() && hits_of(POD_A_TALK) == 1 && no_band() && ph_band_count(&TN, &TM, NULL) == 0);
-        TN.listen.sending = true;
-        TN.listen.started_ms = 950;
-        fresh(); ph_talk_scene(&F, "codex", "faraway", true, 950, 1000); keep_alone();
-        fresh(); ph_render(&F, &TN, &TM, 1000);
-        CHECK(as_alone() && hits_of(POD_A_TALK) == 0 && no_band());
-        TN.listen.checked = true;
-        TN.listen.checked_ms = 1200;
+        TN.card.sent_check = true;
+        TN.card.sent_ms = 1200;
         fresh(); ph_needs_sent(&F); keep_alone();
         fresh(); ph_render(&F, &TN, &TM, 1300);
-        CHECK(as_alone() && S.count > 0 && no_band());
+        CHECK(as_alone() && S.count > 0 && no_band() && ph_band_count(&TN, &TM, NULL) == 0);
     }
-    memset(&TN.listen, 0, sizeof TN.listen);
+    TN.card.sent_check = false;
+}
+
+// ---- The Needs mode's Talk frame (#5127): a row's Talk opens Pets' own screens over the list, with the lists' ‹ ----
+// The stack Talk leaves: the calm root, Talk's list, then Pets' `view` for `agent` (listening since 500, sending since 950).
+static void talk_frame(pod_view_t view, const char *agent, bool sending)
+{
+    pod_nav_init_needs(&TN, &TM);
+    memset(&TN.stack[1], 0, sizeof TN.stack[1] * 2);
+    TN.stack[1].view = POD_V_TALK_LIST;
+    TN.stack[2].view = view;
+    TN.stack[2].tab = POD_TAB_RECENT;
+    snprintf(TN.stack[2].agent, sizeof TN.stack[2].agent, "%s", agent);
+    TN.depth = 3;
+    TN.talk_prev = POD_V_TALK_LIST;   // as talk_to opens it
+    TN.talk_started_ms = 500;
+    TN.sending = sending;
+    TN.send_started_ms = 950;
+}
+// ph_render drew what Pets' view drew alone (keep_alone) first, its hits in the same order, then (the band's hit, when `band`) the
+// lists' ‹: its own runs, and one POD_A_BACK hit last, the 60 px button at (28, back_y).
+static bool alone_then_back(bool band, int back_y)
+{
+    static ht_scene_t head;
+    memcpy(&head, &S, sizeof S);
+    if (S.count <= S_ALONE.count) return false;
+    head.count = S_ALONE.count;
+    ht_damage_t d;
+    ht_damage(&S_ALONE, &head, &d);
+    const int extra = band ? 2 : 1;
+    const pod_hit_t *b = F.hit_count ? &F.hits[F.hit_count - 1] : NULL;
+    return d.count == 0 && F.hit_count == F_ALONE.hit_count + extra && !memcmp(F.hits, F_ALONE.hits, sizeof F.hits[0] * F_ALONE.hit_count) &&
+           (!band || F.hits[F.hit_count - 2].action == POD_A_NEED_BAND) && b->action == POD_A_BACK && b->x == 28 && b->y == back_y &&
+           b->w == 60 && b->h == 60 && ph_runs(&F) <= HT_RUNS;
+}
+static void views_test_needs_talk_frames(void)
+{
+    talk_model();
+    pod_model_mode(&TM, POD_MODE_NEEDS);
+    pod_model_wall(&TM, 1796812920u, 0, true, 0);
+    pod_model_recap(&TM, "d1", "Shipped it. Tests pass.", false);
+    const pod_talked_t three[3] = {talked("far", "faraway", "codex", "vscode", POD_TALKED_WORKING), talked("w1", "worker", "codex", "vscode", POD_TALKED_IDLE),
+                                   talked("zz", "zeta", "codex", "", POD_TALKED_IDLE)};
+    pod_model_talked(&TM, three, 3);
+    CHECK(!pod_model_find(&TM, "zz"));
+    // Listening and sending: Pets' Talk screen (its full-screen send hit while listening), then the ‹ over it; never the band
+    for (int sending = 0; sending < 2; sending++) {
+        talk_frame(POD_V_TALK, "w1", sending);
+        fresh(); ph_view_talk(&F, &TN, &TM, 1000); keep_alone();
+        fresh(); ph_render(&F, &TN, &TM, 1000);
+        CHECK(alone_then_back(false, 24) && hits_of(POD_A_TALK) == !sending && no_band());
+        CHECK(pod_view_next_ms(&TN, &TM, 1000) == ph_talk_next_ms(&TN, &TM, 1000));
+        // A Recents agent the model does not hold: the same screen for the name and engine its row keeps
+        talk_frame(POD_V_TALK, "zz", sending);
+        fresh(); ph_talk_scene(&F, "codex", "zeta", sending, sending ? 950 : 500, 1000); keep_alone();
+        fresh(); ph_render(&F, &TN, &TM, 1000);
+        CHECK(alone_then_back(false, 24) && text_run("zeta") && hits_of(POD_A_TALK) == !sending);
+        CHECK(pod_view_next_ms(&TN, &TM, 1000) == ph_talk_scene_next_ms("codex", "zeta", sending, sending ? 950 : 500, 1000));
+    }
+    // The room while it works, and a recap: Pets' screens, the ‹ over them
+    talk_frame(POD_V_AGENT, "w1", false);
+    fresh(); ph_view_agent(&F, &TN, &TM, 1000); keep_alone();
+    fresh(); ph_render(&F, &TN, &TM, 1000);
+    CHECK(alone_then_back(false, 24) && pod_view_next_ms(&TN, &TM, 1000) == ph_room_next_ms(&TN, &TM, 1000));
+    talk_frame(POD_V_RECAP, "d1", false);
+    fresh(); ph_view_recap(&F, &TN, &TM, 1000); keep_alone();
+    fresh(); ph_render(&F, &TN, &TM, 1000);
+    CHECK(alone_then_back(false, 24) && pod_view_next_ms(&TN, &TM, 1000) == ph_room_next_ms(&TN, &TM, 1000));
+    // While a Needs you row waits: the band over the room and the recap, and the ‹ 20 px lower with the lists' content; not on Talk
+    ht_need_t row;
+    memset(&row, 0, sizeof row);
+    snprintf(row.id, sizeof row.id, "n1");
+    snprintf(row.agent, sizeof row.agent, "a1");
+    snprintf(row.text, sizeof row.text, "Ship it?");
+    row.act = HT_NEED_VOICE;
+    pod_model_needs_on(&TM, true, false);
+    pod_model_needs(&TM, &row, 1, 1, 0);
+    static const pod_view_t ROOM[2] = {POD_V_AGENT, POD_V_RECAP};
+    for (int i = 0; i < 2; i++) {
+        talk_frame(ROOM[i], i ? "d1" : "w1", false);
+        fresh();
+        if (i) ph_view_recap(&F, &TN, &TM, 1000); else ph_view_agent(&F, &TN, &TM, 1000);
+        keep_alone();
+        fresh(); ph_render(&F, &TN, &TM, 1000);
+        CHECK(alone_then_back(true, 44) && ph_band_count(&TN, &TM, NULL) == 1);
+    }
+    talk_frame(POD_V_TALK, "w1", false);
+    fresh(); ph_view_talk(&F, &TN, &TM, 1000); keep_alone();
+    fresh(); ph_render(&F, &TN, &TM, 1000);
+    CHECK(alone_then_back(false, 24) && no_band() && ph_band_count(&TN, &TM, NULL) == 0);
+}
+
+// A long name on Talk's frame keeps to the lists' title box, x 110..610, clear of the ‹ (x 28..88), cut with an ellipsis: listening and
+// sending (for a Recents agent the model does not hold too) and the room. The recap's name sits in its row beside the pet (x 160..660,
+// ph_sb_34), clear of it already. Pets' own screens still cut the top name at 640 px.
+static void views_test_needs_talk_frame_long_name(void)
+{
+    static const char LONG[] = "WORKSHOP MARKETING WEBSITE MIGRATION QA";   // 39 bytes: as long as the cable keeps a name
+    CHECK(sizeof LONG <= CABLE_NAME_MAX && ht_pro_width(&ph_sb_26, LONG) > 2 * (360 - 88));   // whole, it would reach under the ‹
+    talk_model();
+    pod_model_mode(&TM, POD_MODE_NEEDS);
+    pod_model_recap(&TM, "d1", "Shipped it. Tests pass.", false);
+    for (int i = 0; i < TM.agent_count; i++)
+        if (!strcmp(TM.agents[i].id, "w1") || !strcmp(TM.agents[i].id, "d1")) snprintf(TM.agents[i].name, sizeof TM.agents[i].name, "%s", LONG);
+    const pod_talked_t row[1] = {talked("zz", LONG, "codex", "", POD_TALKED_IDLE)};
+    pod_model_talked(&TM, row, 1);
+    static const struct { pod_view_t view; const char *id; bool sending; } at[] = {
+        {POD_V_TALK, "w1", false}, {POD_V_TALK, "w1", true}, {POD_V_TALK, "zz", false}, {POD_V_TALK, "zz", true},
+        {POD_V_AGENT, "w1", false}, {POD_V_RECAP, "d1", false},
+    };
+    for (size_t k = 0; k < sizeof at / sizeof at[0]; k++) {
+        talk_frame(at[k].view, at[k].id, at[k].sending);
+        fresh(); ph_render(&F, &TN, &TM, 1000);
+        const ht_run_t *t = text_prefix("WORKSHOP");
+        CHECK(t && strstr(t->text, "\xe2\x80\xa6"));
+        if (at[k].view == POD_V_RECAP) CHECK(t->pro_font == &ph_sb_34 && t->x == 160 && ht_pro_width(t->pro_font, t->text) <= 500);
+        else CHECK(t->pro_font == &ph_sb_26 && t->x >= 110 && t->x + ht_pro_width(t->pro_font, t->text) <= 610);
+    }
+    pod_model_mode(&TM, POD_MODE_PETS);
+    talk_frame(POD_V_AGENT, "w1", false);
+    fresh(); ph_view_agent(&F, &TN, &TM, 1000);
+    const ht_run_t *t = text_prefix("WORKSHOP");
+    CHECK(t && t->pro_font == &ph_sb_26 && t->x < 110 && ht_pro_width(t->pro_font, t->text) > 2 * (360 - 88));
+    talk_frame(POD_V_TALK, "w1", false);
+    fresh(); ph_view_talk(&F, &TN, &TM, 1000);
+    t = text_prefix("WORKSHOP");
+    CHECK(t && t->pro_font == &ph_sb_26 && t->x < 110 && ht_pro_width(t->pro_font, t->text) > 2 * (360 - 88));
 }
 
 // ---- The Needs mode's pacing (pod_view_next_ms): when what ph_render draws there next changes ----
@@ -1212,19 +1323,11 @@ static void views_test_needs_pacing(void)
     pod_model_turn(&TM, "w1", "done", NULL, 0, 2000);
     talk_at(POD_V_AGENTS_LIST, 0, "s0", 0);
     CHECK(pod_view_next_ms(&TN, &TM, 0) == 60000);
-    // Listening over the list: the listening (sending) scene's own pace; the sent check holds still
-    TN.listen.on = true;
-    snprintf(TN.listen.agent, sizeof TN.listen.agent, "far");
-    snprintf(TN.listen.name, sizeof TN.listen.name, "faraway");
-    snprintf(TN.listen.engine, sizeof TN.listen.engine, "codex");
-    TN.listen.started_ms = 500;
-    CHECK(pod_view_next_ms(&TN, &TM, 900) == ph_talk_scene_next_ms("codex", "faraway", false, 500, 900));
-    TN.listen.sending = true;
-    CHECK(pod_view_next_ms(&TN, &TM, 900) == ph_talk_scene_next_ms("codex", "faraway", true, 500, 900));
-    TN.listen.checked = true;
-    TN.listen.checked_ms = 1000;
+    // The Reply's sent check holds still (Talk's frame: views_test_needs_talk_frames)
+    TN.card.sent_check = true;
+    TN.card.sent_ms = 1000;
     CHECK(pod_view_next_ms(&TN, &TM, 1100) == 1000);
-    memset(&TN.listen, 0, sizeof TN.listen);
+    TN.card.sent_check = false;
     // The Inbox page: its pet's beat (ph_needs_page_next_ms) or the header's age's next minute, whichever comes first. No pet: 125 s
     // old when it came at 1000, so 128.5 s at 4500, "2m" until 180 s.
     ht_need_t row;
@@ -1264,6 +1367,8 @@ int main(void) {
     views_test_needs_calm();
     views_test_needs_talk();
     views_test_needs_render();
+    views_test_needs_talk_frames();
+    views_test_needs_talk_frame_long_name();
     views_test_needs_pacing();
     views_test_black_screens_twin();
     views_test_recap_notices_bake();

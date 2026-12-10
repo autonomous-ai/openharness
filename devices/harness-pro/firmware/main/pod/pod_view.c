@@ -9,12 +9,11 @@ void pod_render(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uint32
     ph_render(f, nav, m, now_ms);
 }
 
-// The Needs mode's, for what ph_render draws there, in its order: listening, the card's Inbox page, then the calm scene or a Talk list.
+// The Needs mode's, for what ph_render draws there, in its order: the Reply's sent check, the card's Inbox page, then Talk's frame
+// (Pets' own screens), the calm scene or a Talk list.
 static uint32_t needs_next_ms(const pod_nav_t *nav, const pod_model_t *m, uint32_t now_ms)
 {
-    const pod_listen_t *v = &nav->listen;
-    if (v->on && v->checked) return 1000;   // the sent check holds still
-    if (v->on) return ph_talk_scene_next_ms(v->engine, v->name, v->sending, v->started_ms, now_ms);
+    if (nav->card.sent_check) return 1000;   // the sent check holds still
     if (nav->card.up) {
         const uint32_t next = ph_needs_page_next_ms(nav, m, now_ms);
         const ht_need_t *row = ht_needs_page(&m->needs);
@@ -25,6 +24,7 @@ static uint32_t needs_next_ms(const pod_nav_t *nav, const pod_model_t *m, uint32
         return minute < next ? minute : next;
     }
     const pod_view_t top = nav->depth ? nav->stack[nav->depth - 1].view : POD_V_CALM;
+    if (top == POD_V_TALK || top == POD_V_AGENT || top == POD_V_RECAP) return ph_needs_talk_frame_next_ms(nav, m, now_ms);
     if (top == POD_V_TALK_LIST || top == POD_V_TABS_LIST || top == POD_V_AGENTS_LIST) return ph_needs_list_next_ms(nav, m, now_ms);
     return ph_needs_calm_next_ms(nav, m, now_ms);
 }

@@ -4013,7 +4013,7 @@ static void needs_mode_fresh(void) {
     pod_model_mode(&U.model, POD_MODE_NEEDS);
     pod_nav_init_needs(&U.nav, &U.model);
 }
-// The glass wakes for what the screen draws (pod_view_next_ms), on the calm screen, a Talk list and listening as on a page.
+// The glass wakes for what the screen draws (pod_view_next_ms), on the calm screen, a Talk list and Talk's frame as on a page.
 static void needs_wakes_for_what_it_draws(void) {
     needs_mode_fresh();
     CHECK(top()->view == POD_V_CALM && U.nav.calm == POD_CALM_STANDBY);
@@ -4022,8 +4022,8 @@ static void needs_wakes_for_what_it_draws(void) {
     render(1000);
     CHECK(top()->view == POD_V_TALK_LIST);
     for (uint32_t t = 1000; t < 1400; t += 37) CHECK(pod_ui_wake_ms(&U, t) == pod_view_next_ms(&U.nav, &U.model, t));
-    act(POD_A_TALK_TO, 1);   // a2: the listening scene
-    CHECK(U.nav.listen.on);
+    act(POD_A_TALK_TO, 1);   // a2: Pets' listening screen
+    CHECK(top()->view == POD_V_TALK);
     for (uint32_t t = 1000; t < 1400; t += 37) CHECK(pod_ui_wake_ms(&U, t) == pod_view_next_ms(&U.nav, &U.model, t));
     pod_model_random(NULL);
 }
@@ -4043,8 +4043,8 @@ static void needs_clock_scenes_every_frame(void) {
     render(1000);
     CHECK(top()->view == POD_V_TALK_LIST);
     for (uint32_t t = 1000; t < 1400; t += 7) CHECK(pod_ui_wake_ms(&U, t) == POD_PH_ANIM_MS);
-    act(POD_A_TALK_TO, 1);   // a2: the listening scene
-    CHECK(U.nav.listen.on && !U.nav.listen.sending);
+    act(POD_A_TALK_TO, 1);   // a2: Pets' listening screen
+    CHECK(top()->view == POD_V_TALK && !U.nav.sending);
     for (uint32_t t = 1000; t < 1400; t += 7) CHECK(on_frame(t));
     pod_model_random(NULL);
 }
@@ -4126,13 +4126,13 @@ static void needs_lists_scroll(void) {
     const int last = pod_scroll_max(&U.nav, &U.model);
     CHECK(last > 3 && !find(POD_A_SCROLL));
     list_drag(600, 300, 2000);   // 300 px: three rows
-    CHECK(top()->scroll == 3 && !U.nav.listen.on);
+    CHECK(top()->scroll == 3 && top()->view == POD_V_TALK_LIST);
     for (int i = 0; i < 4; i++) list_drag(650, 150, 3000 + 1000 * i);
     CHECK(top()->scroll == last);
     list_drag(200, 350, 8000);   // back 150 px from the end (846): 696, nearest row 7
     CHECK(top()->scroll == last - 2);
     render(9000);
-    // A tap on a Recents row on the glass: listening for that agent, the list's order changed since the draw or not
+    // A tap on a Recents row on the glass: Talk's frame for that agent, the list's order changed since the draw or not
     const pod_hit_t *h = hit_id(POD_A_TALK_TO, "r8");
     CHECK(h && h->arg == 8);
     const pod_hit_t row = *h;
@@ -4141,12 +4141,12 @@ static void needs_lists_scroll(void) {
     r[0] = r8;
     pod_model_talked(&U.model, r, POD_TALKED_MAX);
     pod_out_t o = tap_hit(&row, 10000);
-    CHECK(o.fx == POD_FX_VOICE_BEGIN && !strcmp(o.agent, "r8") && U.nav.listen.on && !strcmp(U.nav.listen.agent, "r8"));
-    CHECK(top()->view == POD_V_TALK_LIST && top()->scroll == last - 2);
+    CHECK(o.fx == POD_FX_VOICE_BEGIN && !strcmp(o.agent, "r8") && top()->view == POD_V_TALK && !strcmp(top()->agent, "r8"));
+    CHECK(U.nav.depth == 3 && U.nav.stack[1].view == POD_V_TALK_LIST && U.nav.stack[1].scroll == last - 2);
     // Listening: a drag scrolls nothing under it
     render(10100);
     list_drag(600, 300, 11000);
-    CHECK(top()->scroll == last - 2 && U.nav.listen.on);
+    CHECK(U.nav.stack[1].scroll == last - 2 && top()->view == POD_V_TALK);
     pod_model_random(NULL);
 
     // Harness's Tabs: rows of 100. A tab's agents: rows of 112, so 160 px is one row (it would be two of 100).
@@ -4174,7 +4174,7 @@ static void needs_lists_scroll(void) {
     CHECK(top()->scroll == 1);
     render(2500);
     h = hit_id(POD_A_TALK_TO, "b3");
-    CHECK(h && tap_hit(h, 3000).fx == POD_FX_VOICE_BEGIN && !strcmp(U.nav.listen.agent, "b3"));
+    CHECK(h && tap_hit(h, 3000).fx == POD_FX_VOICE_BEGIN && top()->view == POD_V_TALK && !strcmp(top()->agent, "b3"));
     pod_model_random(NULL);
 }
 
@@ -4238,7 +4238,7 @@ static void needs_list_follows_the_finger(void) {
     t_(true, MID_X, 600, 11000);
     CHECK(move_(640, 11016));
     t_(false, MID_X, 640, 11032);
-    CHECK(!U.nav.listen.on);
+    CHECK(top()->view == POD_V_TALK_LIST);
     pod_model_random(NULL);
 }
 
@@ -4325,7 +4325,7 @@ static void pets_list_steps_rows(void) {
     CHECK(!lift_(510, 2216) && top()->scroll == 1);
 }
 
-// The edges (plan B9): the top edge's swipe down goes back to the Inbox from Talk (a list or listening) and is never armed on the
+// The edges (plan B9): the top edge's swipe down goes back to the Inbox from Talk (a list or Talk's frame) and is never armed on the
 // calm screen or a page (Notices are not reached, D12); the bottom zone's swipe up (from y 620, 80 px, vertical) opens Talk from the
 // calm screen and a page alone.
 static void needs_edge_zones(void) {
@@ -4365,7 +4365,7 @@ static void needs_edge_zones(void) {
     t_(true, MID_X, 20, 8000);
     CHECK(U.bar && !U.edge);
     pod_out_t o = t_(false, MID_X, 130, 8100);
-    CHECK(o.fx == POD_FX_VOICE_ABORT && !strcmp(o.agent, "a2") && !U.nav.listen.on && U.nav.depth == 1);
+    CHECK(o.fx == POD_FX_VOICE_ABORT && !strcmp(o.agent, "a2") && U.nav.depth == 1 && top()->view == POD_V_CALM);
     // A page: no top edge; the bottom zone's swipe up sets it aside for Talk's list
     feed(1, (ht_need_t[]){C2}, 9000);
     CHECK(!pod_ui_needs_take(&U, 9000) && pod_ui_card_up(&U));
@@ -4432,7 +4432,7 @@ static void needs_root_shows_pages(void) {
     act(POD_A_NEEDS_TALK, 0);
     act(POD_A_TALK_TO, 1);
     feed(1, (ht_need_t[]){C1}, 1000);
-    CHECK(!pod_ui_needs_take(&U, 9000) && !pod_ui_card_up(&U) && U.nav.listen.on && U.nav.depth == 2);
+    CHECK(!pod_ui_needs_take(&U, 9000) && !pod_ui_card_up(&U) && top()->view == POD_V_TALK && U.nav.depth == 3);
     pod_model_random(NULL);
 }
 
@@ -4469,7 +4469,7 @@ static void needs_host_moves_nothing(void) {
     act(POD_A_NEEDS_TALK, 0);
     act(POD_A_TALK_TO, 1);
     pod_ui_link(&U, false);
-    CHECK(U.nav.depth == 1 && !U.nav.listen.on);
+    CHECK(U.nav.depth == 1 && top()->view == POD_V_CALM);
     pod_model_random(NULL);
 }
 
@@ -4486,21 +4486,21 @@ static void needs_sent_check(void) {
     render(2100);
     CHECK(tap_(360, 360, 2200).fx == POD_FX_VOICE_END);
     CHECK(pod_ui_reply_reached(&U, "a2", 3000));
-    CHECK(U.nav.listen.on && U.nav.listen.checked && pod_ui_card_up(&U) && !strcmp(page_id(), "c2") && U.nav.depth == 1);
+    CHECK(U.nav.card.sent_check && pod_ui_card_up(&U) && !strcmp(page_id(), "c2") && U.nav.depth == 1);
     CHECK(pod_ui_talking(&U) && pod_ui_wake_ms(&U, 3000) <= PH_NEEDS_SENT_MS && pod_ui_wake_ms(&U, 3500) <= 400);
     (void)pod_ui_clock_tick(&U, 3899);
-    CHECK(U.nav.listen.checked);
-    CHECK(pod_ui_clock_tick(&U, 3900) && !U.nav.listen.on && pod_ui_card_up(&U) && !strcmp(page_id(), "c2"));
+    CHECK(U.nav.card.sent_check);
+    CHECK(pod_ui_clock_tick(&U, 3900) && !U.nav.card.sent_check && pod_ui_card_up(&U) && !strcmp(page_id(), "c2"));
     // c1 went. The last page's: nothing takes the screen under the check; then the next row that waits, not the answered one
     feed(1, (ht_need_t[]){C2}, 4000);
     render(5000);
     tap_on(POD_A_NEED_REPLY, 5000);
     render(5100);
     tap_(360, 360, 5200);
-    CHECK(pod_ui_reply_reached(&U, "a3", 7300) && U.nav.listen.checked && !pod_ui_card_up(&U));
+    CHECK(pod_ui_reply_reached(&U, "a3", 7300) && U.nav.card.sent_check && !pod_ui_card_up(&U));
     feed(2, (ht_need_t[]){C2, C3}, 7400);
     CHECK(!pod_ui_needs_take(&U, 7500) && !pod_ui_card_up(&U));
-    CHECK(pod_ui_clock_tick(&U, 8200) && !U.nav.listen.on && pod_ui_card_up(&U) && !strcmp(page_id(), "c3"));
+    CHECK(pod_ui_clock_tick(&U, 8200) && !U.nav.card.sent_check && pod_ui_card_up(&U) && !strcmp(page_id(), "c3"));
     // The calm screen, the answered row lingering; once it went, a row by that id is a new one
     needs_mode_fresh();
     feed(1, (ht_need_t[]){C2}, 1000);
@@ -4509,8 +4509,8 @@ static void needs_sent_check(void) {
     tap_on(POD_A_NEED_REPLY, 2000);
     render(2100);
     tap_(360, 360, 2200);
-    CHECK(pod_ui_reply_reached(&U, "a3", 3000) && U.nav.listen.checked && !pod_ui_card_up(&U));
-    CHECK(pod_ui_clock_tick(&U, 3900) && !U.nav.listen.on && !pod_ui_card_up(&U) && top()->view == POD_V_CALM);
+    CHECK(pod_ui_reply_reached(&U, "a3", 3000) && U.nav.card.sent_check && !pod_ui_card_up(&U));
+    CHECK(pod_ui_clock_tick(&U, 3900) && !U.nav.card.sent_check && !pod_ui_card_up(&U) && top()->view == POD_V_CALM);
     CHECK(!pod_ui_needs_take(&U, 4000) && !pod_ui_card_up(&U));
     feed(0, NULL, 4100);
     feed(1, (ht_need_t[]){C2}, 4200);
@@ -4518,17 +4518,17 @@ static void needs_sent_check(void) {
     pod_model_random(NULL);
 }
 
-// Listening's first contact can come before its scene is drawn, the glass's hits still the list's: it is the whole screen's send
-// tap, not a row's pick (which listening ignores) nor the band's way back, and the top edge's swipe down still ends it.
+// Talk's frame's first contact can come before its scene is drawn, the glass's hits still the list's: after the row's tap the next is
+// the whole screen's send tap (hands free), not a row's pick nor the band's way back, and the top edge's swipe down still ends it.
 static void needs_listening_first_tap_sends(void) {
     needs_mode_fresh();
     act(POD_A_NEEDS_TALK, 0);
     render(1000);
     CHECK(hit_id(POD_A_TALK_TO, "a2") && hit_id(POD_A_TALK_TO, "far"));
     const pod_hit_t a2 = *hit_id(POD_A_TALK_TO, "a2"), far = *hit_id(POD_A_TALK_TO, "far");
-    CHECK(tap_hit(&a2, 2000).fx == POD_FX_VOICE_BEGIN && U.nav.listen.on);
+    CHECK(tap_hit(&a2, 2000).fx == POD_FX_VOICE_BEGIN && top()->view == POD_V_TALK && U.hands_free);
     pod_out_t o = tap_hit(&far, 2200);
-    CHECK(o.fx == POD_FX_VOICE_END && !strcmp(o.agent, "a2") && U.nav.listen.sending);
+    CHECK(o.fx == POD_FX_VOICE_END && !strcmp(o.agent, "a2") && U.nav.sending && top()->view == POD_V_TALK && !strcmp(top()->agent, "a2"));
     // The band drawn over the list
     needs_mode_fresh();
     feed(1, (ht_need_t[]){C2}, 500);
@@ -4536,21 +4536,92 @@ static void needs_listening_first_tap_sends(void) {
     render(1000);
     CHECK(find(POD_A_NEED_BAND) && hit_id(POD_A_TALK_TO, "a2"));
     const pod_hit_t band = *find(POD_A_NEED_BAND), row = *hit_id(POD_A_TALK_TO, "a2");
-    CHECK(tap_hit(&row, 2000).fx == POD_FX_VOICE_BEGIN && U.nav.listen.on);
+    CHECK(tap_hit(&row, 2000).fx == POD_FX_VOICE_BEGIN && top()->view == POD_V_TALK);
     o = tap_hit(&band, 2200);
-    CHECK(o.fx == POD_FX_VOICE_END && U.nav.listen.sending && U.nav.depth == 2 && !pod_ui_card_up(&U));
+    CHECK(o.fx == POD_FX_VOICE_END && U.nav.sending && U.nav.depth == 3 && !pod_ui_card_up(&U));
     // The top edge's swipe down
     needs_mode_fresh();
     act(POD_A_NEEDS_TALK, 0);
     render(1000);
-    CHECK(tap_hit(&a2, 2000).fx == POD_FX_VOICE_BEGIN && U.nav.listen.on);
+    CHECK(tap_hit(&a2, 2000).fx == POD_FX_VOICE_BEGIN && top()->view == POD_V_TALK);
     t_(true, 100, 20, 2200);
     o = t_(false, 100, 130, 2300);
-    CHECK(o.fx == POD_FX_VOICE_ABORT && !strcmp(o.agent, "a2") && !U.nav.listen.on && U.nav.depth == 1);
+    CHECK(o.fx == POD_FX_VOICE_ABORT && !strcmp(o.agent, "a2") && U.nav.depth == 1 && top()->view == POD_V_CALM);
     pod_model_random(NULL);
 }
 
-// While listening sends, a tap on the band the list drew (its scene not drawn yet) is still the way back to the Inbox's page: the
+// The ‹ on every screen Talk opened (#5127): drawn last, so its hit wins over listening's full-screen send tap, it pops to the list
+// the row was on, aborting the voice while it records or sends; from the room and the recap it only pops. A row's tap, then Pets'
+// own flow: the send, the room while the agent works, its recap once done.
+static void needs_back_button_on_talk_frames(void) {
+    for (int from = 0; from < 4; from++) {   // listening, sending, the room, the recap
+        needs_mode_fresh();
+        act(POD_A_NEEDS_TALK, 0);
+        render(1000);
+        const pod_hit_t a2 = *hit_id(POD_A_TALK_TO, "a2");
+        CHECK(tap_hit(&a2, 2000).fx == POD_FX_VOICE_BEGIN && top()->view == POD_V_TALK && U.nav.depth == 3);
+        if (from >= 1) { render(2100); CHECK(tap_(MID_X, 400, 2200).fx == POD_FX_VOICE_END && U.nav.sending); }
+        if (from >= 2) { pod_model_turn(&U.model, "a2", "started", NULL, 0, 3000); render(3500); }   // its turn: the room
+        if (from == 3) { pod_model_turn(&U.model, "a2", "done", NULL, 0, 4000); pod_model_recap(&U.model, "a2", "Done. Tests pass.", false); }
+        render(5000);
+        static const pod_view_t want[4] = {POD_V_TALK, POD_V_TALK, POD_V_AGENT, POD_V_RECAP};
+        const pod_hit_t *back = &U.frame.hits[U.frame.hit_count - 1];
+        CHECK(top()->view == want[from] && back->action == POD_A_BACK && back->x == 28 && back->y == 24 && back->w == 60 && back->h == 60);
+        pod_out_t o = tap_(58, 54, 6000);
+        CHECK(o.fx == (from < 2 ? POD_FX_VOICE_ABORT : POD_FX_NONE) && (from >= 2 || !strcmp(o.agent, "a2")));
+        CHECK(U.nav.depth == 2 && top()->view == POD_V_TALK_LIST && !U.nav.sending && !pod_ui_talking(&U));
+    }
+    pod_model_random(NULL);
+}
+
+// No toast in the Inbox mode (D22a: its tap would open Notices, which the mode has not), over Talk's room either (#5127): an alert
+// there chimes alone, and a toast Pets raised just before the switch is not drawn there. The ‹ stays the last hit.
+static void needs_no_toast_over_talk_room(void) {
+    for (int carried = 0; carried < 2; carried++) {
+        if (carried) {   // Pets' toast over a1's room, then the switch to the Inbox mode
+            fresh();
+            to_agent(0, 0);
+            CHECK(pod_ui_notify(&U, "a3", POD_TIER_ALERT, true, 1000) && U.ban_on);
+            const pod_talked_t r[1] = {{"a2", "Beta", "codex", "", POD_TALKED_IDLE}};
+            pod_model_talked(&U.model, r, 1);
+            pod_ui_screen(&U, POD_MODE_NEEDS, 1100);
+        } else {
+            needs_mode_fresh();
+        }
+        act(POD_A_NEEDS_TALK, 0);
+        render(1200);
+        const pod_hit_t a2 = *hit_id(POD_A_TALK_TO, "a2");
+        CHECK(tap_hit(&a2, 2000).fx == POD_FX_VOICE_BEGIN);
+        render(2100);
+        CHECK(tap_(MID_X, 400, 2200).fx == POD_FX_VOICE_END);
+        pod_model_turn(&U.model, "a2", "started", NULL, 0, 3000);
+        render(3500);
+        CHECK(top()->view == POD_V_AGENT);
+        if (!carried) CHECK(pod_ui_notify(&U, "a3", POD_TIER_ALERT, true, 3600) && !U.ban_on);   // the chime alone
+        render(3700);
+        CHECK(!U.frame.banner && !find(POD_A_BANNER) && U.frame.hits[U.frame.hit_count - 1].action == POD_A_BACK);
+    }
+    pod_model_random(NULL);
+}
+
+// A mode switch ends Pets' toast, as the glass moving by itself does (the entry stays unread): the Inbox mode keeps no hidden toast,
+// and back in Pets within its time no room shows it again.
+static void mode_switch_ends_the_toast(void) {
+    fresh();
+    to_agent(0, 0);
+    CHECK(pod_ui_notify(&U, "a3", POD_TIER_ALERT, true, 1000) && U.ban_on);
+    render(1050);
+    CHECK(U.frame.banner && find(POD_A_BANNER));
+    pod_ui_screen(&U, POD_MODE_NEEDS, 1100);
+    render(1150);
+    CHECK(!U.ban_on && !U.frame.banner);
+    pod_ui_screen(&U, POD_MODE_PETS, 1300);
+    to_agent(0, 0);
+    render(1400);
+    CHECK(!U.frame.banner && !find(POD_A_BANNER) && pod_model_unread_find(&U.model, "a3"));
+}
+
+// While Talk's frame sends, a tap on the band the list drew (its scene not drawn yet) is still the way back to the Inbox's page: the
 // voice it leaves is aborted, not left open with no screen.
 static void needs_band_tap_aborts_the_voice_it_leaves(void) {
     needs_mode_fresh();
@@ -4560,19 +4631,19 @@ static void needs_band_tap_aborts_the_voice_it_leaves(void) {
     CHECK(find(POD_A_NEED_BAND) && hit_id(POD_A_TALK_TO, "a2"));
     const pod_hit_t band = *find(POD_A_NEED_BAND), row = *hit_id(POD_A_TALK_TO, "a2");
     CHECK(tap_hit(&row, 2000).fx == POD_FX_VOICE_BEGIN);
-    CHECK(tap_(MID_X, 400, 2200).fx == POD_FX_VOICE_END && U.nav.listen.sending);
+    CHECK(tap_(MID_X, 400, 2200).fx == POD_FX_VOICE_END && U.nav.sending);
     pod_out_t o = tap_hit(&band, 2400);
-    CHECK(o.fx == POD_FX_VOICE_ABORT && !strcmp(o.agent, "a2") && !U.nav.listen.on && U.nav.depth == 1);
+    CHECK(o.fx == POD_FX_VOICE_ABORT && !strcmp(o.agent, "a2") && U.nav.depth == 1 && !pod_ui_talking(&U));
     CHECK(pod_ui_card_up(&U) && !strcmp(page_id(), "c2"));
     pod_model_random(NULL);
 }
 
-// The machine of the agent listening records for went offline before the send: as in Pets, the voice is aborted (nothing sent),
-// the notice says why, and listening ends on its list.
+// The machine of the agent Talk records for went offline before the send: as in Pets, the voice is aborted (nothing sent), the
+// notice says why, and Talk's frame goes back to the list it came from.
 static void needs_offline_at_send_aborts(void) {
     needs_mode_fresh();
     act(POD_A_NEEDS_TALK, 0);
-    CHECK(act(POD_A_TALK_TO, 0).fx == POD_FX_VOICE_BEGIN && !strcmp(U.nav.listen.agent, "far"));   // a Recents agent the ring does not hold
+    CHECK(act(POD_A_TALK_TO, 0).fx == POD_FX_VOICE_BEGIN && top()->view == POD_V_TALK && !strcmp(top()->agent, "far"));   // a Recents agent the ring does not hold
     static cable_swarm_members_t mem;
     memset(&mem, 0, sizeof mem);
     const cable_swarm_t sw[1] = {{"s1", "Build", 4, 4}};
@@ -4580,10 +4651,10 @@ static void needs_offline_at_send_aborts(void) {
     strcpy(mem.id[0][0], "a1"); strcpy(mem.id[0][1], "a2"); strcpy(mem.id[0][2], "a3"); strcpy(mem.id[0][3], "far");
     mem.meta[0][3] = (cable_swarm_member_meta_t){"Faraway", "codex", "Far Mac", true, false};
     pod_ui_swarms(&U, sw, 1, &mem, "s1", NULL, 0);   // far, a member on an offline machine
-    CHECK(pod_model_find(&U.model, "far") && pod_model_find(&U.model, "far")->state == POD_OFFLINE && U.nav.listen.on);
+    CHECK(pod_model_find(&U.model, "far") && pod_model_find(&U.model, "far")->state == POD_OFFLINE && top()->view == POD_V_TALK);
     render(1000);
     pod_out_t o = tap_(MID_X, 400, 2000);
-    CHECK(o.fx == POD_FX_VOICE_ABORT && !strcmp(o.agent, "far") && !U.nav.listen.on && U.nav.depth == 2);
+    CHECK(o.fx == POD_FX_VOICE_ABORT && !strcmp(o.agent, "far") && !pod_ui_talking(&U) && U.nav.depth == 2 && top()->view == POD_V_TALK_LIST);
     CHECK(U.notice_on && !strcmp(U.notice, "That machine is offline"));
     pod_model_random(NULL);
 }
@@ -4598,15 +4669,15 @@ static void needs_check_takes_no_touch(void) {
     tap_on(POD_A_NEED_REPLY, 2000);
     render(2100);
     CHECK(tap_(360, 360, 2200).fx == POD_FX_VOICE_END);
-    CHECK(pod_ui_reply_reached(&U, "a2", 3000) && U.nav.listen.checked && pod_ui_card_up(&U) && !strcmp(page_id(), "c2"));
+    CHECK(pod_ui_reply_reached(&U, "a2", 3000) && U.nav.card.sent_check && pod_ui_card_up(&U) && !strcmp(page_id(), "c2"));
     render(3000);
     t_(true, MID_X, 650, 3100);   // the bottom zone's swipe up
-    CHECK(t_(false, MID_X, 560, 3150).fx == POD_FX_NONE && U.nav.listen.checked);
+    CHECK(t_(false, MID_X, 560, 3150).fx == POD_FX_NONE && U.nav.card.sent_check);
     CHECK(pod_ui_card_up(&U) && !strcmp(page_id(), "c2") && U.nav.depth == 1);
     t_(true, 500, 300, 3700);     // past the page's 700 ms: a sideways swipe
     t_(true, 400, 302, 3720);
-    CHECK(t_(false, 300, 305, 3740).fx == POD_FX_NONE && U.nav.listen.checked && !strcmp(page_id(), "c2"));
-    CHECK(pod_ui_clock_tick(&U, 3900) && !U.nav.listen.on && pod_ui_card_up(&U) && !strcmp(page_id(), "c2"));
+    CHECK(t_(false, 300, 305, 3740).fx == POD_FX_NONE && U.nav.card.sent_check && !strcmp(page_id(), "c2"));
+    CHECK(pod_ui_clock_tick(&U, 3900) && !U.nav.card.sent_check && pod_ui_card_up(&U) && !strcmp(page_id(), "c2"));
     render(4000);
     t_(true, 500, 300, 4000);
     t_(true, 400, 302, 4020);
@@ -4793,6 +4864,9 @@ int main(void) {
     needs_sent_check();
     needs_check_takes_no_touch();
     needs_listening_first_tap_sends();
+    needs_back_button_on_talk_frames();
+    needs_no_toast_over_talk_room();
+    mode_switch_ends_the_toast();
     needs_band_tap_aborts_the_voice_it_leaves();
     needs_offline_at_send_aborts();
     printf("test_ph_glue: %d checks ok\n", checks);

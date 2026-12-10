@@ -3,9 +3,9 @@
 #include "pod/needs.h"
 #include "pod/pod_view.h"
 
-// The card while nav->card.up, else the top frame's view, then the Needs you band over it (ph_band). In the Needs mode: listening
-// (ph_talk_scene for nav->listen, or ph_needs_sent once checked), else the card's Inbox page (ph_needs_page), else the top frame's
-// calm scene or Talk list, then the band.
+// The card while nav->card.up, else the top frame's view, then the Needs you band over it (ph_band). In the Needs mode: the Reply's
+// sent check (ph_needs_sent while card.sent_check), else the card's Inbox page (ph_needs_page), else the top frame's calm scene or
+// Talk list, then the band; or Talk's frame, Pets' own screen (ph_needs_talk_frame), with the band and the lists' ‹ over it.
 void ph_render(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uint32_t now_ms);
 
 // ---- chrome (ph_chrome.c): the Update screen's bar and the equaliser ------------------------------------
@@ -45,10 +45,12 @@ enum { PH_NAME_CY = 46, PH_NAME_CY_BAND = 66, PH_BAND_X = 235, PH_BAND_W = 250, 
 // The bottom of the Agent and Recap header (#4844) while the band shows: the glue's POD_BAR_H (72) moved down with the name, by
 // PH_NAME_CY_BAND - PH_NAME_CY (pod_glue's head_y, which asserts this sum). Taps above it open the app, so the recap starts below.
 enum { PH_HEAD_END_BAND = 92 };
-// A title centred on x 360 and on y cy (ph_sb_26, PH_ROOM_INK), control characters as spaces, cut with an ellipsis at 640 px: the room's name.
-void ph_title(ht_scene_t *, const char *, int cy);
+// A title centred on x 360 and on y cy (ph_sb_26, PH_ROOM_INK), control characters as spaces, cut with an ellipsis at max_w px: the room's
+// name, PH_TITLE_W wide; PH_NEEDS_TITLE_W under the Inbox mode's ‹ (ph_needs_back), the lists' own title box x 110..610, clear of it.
+enum { PH_TITLE_W = 640, PH_NEEDS_TITLE_W = 500 };
+void ph_title(ht_scene_t *, const char *, int cy, int max_w);
 // N, the Needs you rows that wait (ht_needs_waiting), when the band shows on this frame, else 0; `first` (may be NULL) the first such row,
-// -1 when none. It shows with needs on, the card down, nobody listening, and the top frame Home (none, TABS or TAB), AGENT or RECAP (#4933;
+// -1 when none. It shows with needs on, the card down, no sent check up, and the top frame Home (none, TABS or TAB), AGENT or RECAP (#4933;
 // an AGENT frame may draw the recap until the nav flips it), or one of the Needs mode's Talk lists. Talk, Notices and the calm screen have none.
 int ph_band_count(const pod_nav_t *, const pod_model_t *, int *first);
 // The band, when ph_band_count > 0: PH_LETTER_BADGE, its bottom corners rounded 22 px and its top ones square, `Needs you · N` in ph_sb_22 and
@@ -125,6 +127,8 @@ uint32_t ph_talk_next_ms(const pod_nav_t *, const pod_model_t *, uint32_t now_ms
 // Today's listening (sending) screen for that name and engine, for a voice reply to any agent; started_ms is the recording's (the send's) start. Adds the
 // full-screen POD_A_TALK hit while not sending, last. name NULL or "": the black ground (PH_AGENT_BG) alone. ph_view_talk and ph_talk_next_ms call these with the frame's agent.
 void ph_talk_scene(pod_out_frame_t *, const char *engine, const char *name, bool sending, uint32_t started_ms, uint32_t now_ms);
+// The same, its name cut at name_w px (ph_title): Talk's frame in the Inbox mode keeps it to PH_NEEDS_TITLE_W, under the lists' ‹.
+void ph_talk_scene_w(pod_out_frame_t *, const char *engine, const char *name, int name_w, bool sending, uint32_t started_ms, uint32_t now_ms);
 uint32_t ph_talk_scene_next_ms(const char *engine, const char *name, bool sending, uint32_t started_ms, uint32_t now_ms);
 // Notices: "Notices" at the left with "N new" after it, then rows from y 120, 170 px apart, three visible, scrolled by rows: the asking agents
 // (model order, their question; POD_A_FOLLOW), then the unread entries newest first (the first sentence; POD_A_OPEN_NOTIF). With needs on, the
@@ -183,7 +187,7 @@ void ph_fit(char *out, size_t cap, const char *t, const ht_pro_font_t *f, int w)
 enum { PH_NEEDS_GREY = 0x8E8E93, PH_NEEDS_SURF = 0x1C1C1E, PH_NEEDS_SURF2 = 0x2C2C2E };
 
 // ---- The Needs mode's Inbox page (ph_needs_page.c): something waits ----
-enum { PH_NEEDS_SENT_MS = 900 };   // how long the sent check holds after a Reply or a Talk send (D18)
+enum { PH_NEEDS_SENT_MS = 900 };   // how long the sent check holds after a Reply (D18)
 // The page's row on black (PH_AGENT_BG), spec "The Inbox pages", mockup v7's head: its pet's asking loop (from the clock, at 1x) on a
 // 72 px #2c2c2e circle at (28, 20) with a 3 px PH_LETTER_BADGE rim (no pet: its 44 px logo, else ">_"); its name (pod_model_need_who) in ph_sb_32 white
 // from x 118 centred on y 38, cut with an ellipsis before x 692; on y 60..92 the app's 26 px icon (pod_app_style) at x 118, then
@@ -198,6 +202,14 @@ uint32_t ph_needs_page_next_ms(const pod_nav_t *, const pod_model_t *, uint32_t 
 // middle (checkSvg: M5 12.5 l4.5 4.5 L19 7.5 in a 24-unit box, a 2.8-unit stroke, round caps and join; four triangles and three dots,
 // 7 runs). No hits.
 void ph_needs_sent(pod_out_frame_t *);
+// Talk's frame in the Needs mode (#5127): a Talk row's tap opens Pets' own screens over the list, not a copy of them. TALK is
+// ph_talk_scene_w for the frame's agent, or for a Recents agent the model does not hold the name and engine its row keeps (none: the
+// black ground); AGENT ph_view_agent, RECAP ph_view_recap; the name cut to PH_NEEDS_TITLE_W on all of them, clear of the ‹ (ph_title,
+// ph_room_chrome). ph_render then draws the band where Pets would and ph_needs_back over it all,
+// moved down with the band, so the ‹'s hit is the last and wins over listening's full-screen send. Its next change: Pets' own
+// (ph_talk_next_ms, ph_room_next_ms), the row's scene's for an agent not held.
+void ph_needs_talk_frame(pod_out_frame_t *, const pod_nav_t *, pod_model_t *, uint32_t now_ms);
+uint32_t ph_needs_talk_frame_next_ms(const pod_nav_t *, const pod_model_t *, uint32_t now_ms);
 
 // ---- The Needs mode's calm screen (ph_needs_calm.c): nothing waits ----
 // The scene nav->calm names, on black (PH_AGENT_BG), no hits (spec "Nothing waits", mockup v7):
@@ -233,7 +245,7 @@ uint32_t ph_needs_calm_next_ms(const pod_nav_t *, const pod_model_t *, uint32_t 
 // On black, spec "Talk" with mockup v7's talkHome, tabs and agents. While a Needs you row waits (needs on, the card down) the content sits
 // 20 px lower, clear of the band (ph_render's to draw). Shared:
 // - The title in ph_bd_36 white centred on x 360 and y 54, cut to the 500 px box x 110..610, after a 44 px lead and 14 px where it has one;
-//   ‹ under the root: a 60 px #2c2c2e round button at (28, 24), a 4 px white chevron in it, one POD_A_BACK hit over it.
+//   ‹ under the root: ph_needs_back.
 // - List cards #1c1c1e at x 32, 656 wide, 34 px corners, a 2 px #38383a rule between rows from x 140; section labels in ph_sb_22 #8e8e93
 //   at x 48, 35 px tall and 14 px over their card. Row names ph_sb_32 white, second lines ph_rg_24 #8e8e93, counts ph_rg_28 #8e8e93, the ›
 //   in ph_rg_36 #636366 30 px in from the card's right, a grey mic (#636366, 22 x 29) there on agent rows.
@@ -260,6 +272,9 @@ void ph_needs_tabs_list(pod_out_frame_t *, const pod_nav_t *, pod_model_t *, uin
 // the row, id the agent. An offline member (D22b) keeps its place, its pet and name mixed 40 % over the card, with no second line, no
 // mic and no hit.
 void ph_needs_agents_list(pod_out_frame_t *, const pod_nav_t *, pod_model_t *, uint32_t now_ms);
+// The lists' ‹, `off` px lower (the band's 20 while it shows): a 60 px #2c2c2e round button at (28, 24), a 4 px white chevron in it, one
+// POD_A_BACK hit over it. The lists draw it in their header; Talk's frame over Pets' screens (ph_needs_talk_frame).
+void ph_needs_back(pod_out_frame_t *, int off);
 // The top list's scroll geometry, for pod_scroll_pitch and pod_scroll_max: the px of one of its rows (100; 112 on an agents list; 0 for
 // any other view), and its last row, from the same window the list draws in (the band's 20 px included).
 int ph_needs_list_pitch(pod_view_t);
@@ -318,7 +333,8 @@ pod_scene_t ph_work_scene(const pod_agent_t *);
 // The agent's pet in `scene`, 2x, its feet on `foot`, centred on cx (an engine with no pet: its 72 px logo or the ">_" outline). Returns the top of what is drawn.
 int ph_room_pet(ht_scene_t *, const pod_model_t *, const pod_agent_t *, pod_scene_t scene, int cx, int foot, uint32_t now_ms, uint32_t started_ms);
 // The room's frame: the scene ground (PH_AGENT_BG), no glow (a flat block bands and shows its edge), the agent's name centred on x 360 (ph_title:
-// ph_sb_26, cut with an ellipsis at 640 px) on y PH_NAME_CY, PH_NAME_CY_BAND while the band shows (ph_band_count). No dots.
+// ph_sb_26, cut with an ellipsis at PH_TITLE_W; PH_NEEDS_TITLE_W in the Inbox mode, whose rooms are Talk's frame under the lists' ‹) on y
+// PH_NAME_CY, PH_NAME_CY_BAND while the band shows (ph_band_count). No dots.
 void ph_room_chrome(pod_out_frame_t *, const pod_nav_t *, const pod_model_t *, const pod_agent_t *);
 // The room itself (the Agent screen): chrome, the pet (2x, feet on y = foot) and the state's bubble and line.
 void ph_room(pod_out_frame_t *, const pod_nav_t *, pod_model_t *, uint32_t now_ms);

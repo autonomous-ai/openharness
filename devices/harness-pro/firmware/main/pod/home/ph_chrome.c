@@ -61,21 +61,19 @@ pod_scene_t ph_room_scene(const pod_model_t *m, const pod_agent_t *a)
     return ph_has_recap(a) || (u && u->kind == POD_UNREAD_FINISHED) ? POD_SCENE_RELAX : POD_SCENE_REST;
 }
 
-enum { NAME_MAX_W = 640 };
-
-// A title centred on x = 360 and on y = cy (the room's name), cut with an ellipsis at NAME_MAX_W.
-void ph_title(ht_scene_t *s, const char *t, int cy)
+// A title centred on x = 360 and on y = cy (the room's name), cut with an ellipsis at max_w.
+void ph_title(ht_scene_t *s, const char *t, int cy, int max_w)
 {
     char buf[sizeof((pod_agent_t *)0)->name + 4];
     snprintf(buf, sizeof buf, "%s", t);
     for (char *c = buf; *c; c++) if (*c == '\n' || *c == '\r' || *c == '\t') *c = ' ';
     const ht_pro_font_t *f = &ph_sb_26;
-    if (ht_pro_width(f, buf) > NAME_MAX_W) {
+    if (ht_pro_width(f, buf) > max_w) {
         size_t len = strlen(buf);
         do {
             do len--; while (len > 0 && ((unsigned char)buf[len] & 0xC0) == 0x80);
             snprintf(buf + len, sizeof buf - len, "\xe2\x80\xa6");
-        } while (len > 0 && ht_pro_width(f, buf) > NAME_MAX_W);
+        } while (len > 0 && ht_pro_width(f, buf) > max_w);
     }
     int w = ht_pro_width(f, buf);
     ph_text(s, (POD_W - w) / 2, cy, w + 2, f, PH_ROOM_INK, buf);
@@ -84,7 +82,9 @@ void ph_title(ht_scene_t *s, const char *t, int cy)
 void ph_room_chrome(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t *m, const pod_agent_t *a)
 {
     f->scene->background = C(PH_AGENT_BG);
-    ph_title(f->scene, a->name, ph_band_count(nav, m, NULL) > 0 ? PH_NAME_CY_BAND : PH_NAME_CY);
+    // In the Inbox mode a room or a recap is Talk's frame, the lists' ‹ over its top left: the name keeps to their title box
+    const int w = m->mode == POD_MODE_NEEDS ? PH_NEEDS_TITLE_W : PH_TITLE_W;
+    ph_title(f->scene, a->name, ph_band_count(nav, m, NULL) > 0 ? PH_NAME_CY_BAND : PH_NAME_CY, w);
 }
 
 // ---- The Needs you band ------------------------------------------------------------------------------------------------------
@@ -92,7 +92,7 @@ void ph_room_chrome(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t 
 int ph_band_count(const pod_nav_t *nav, const pod_model_t *m, int *first)
 {
     if (first) *first = -1;
-    if (!m->needs_on || nav->card.up || nav->listen.on) return 0;
+    if (!m->needs_on || nav->card.up || nav->card.sent_check) return 0;   // listening is a TALK frame: none, below
     const pod_frame_t *top = nav->depth ? &nav->stack[nav->depth - 1] : NULL;
     const bool home = !top || top->view == POD_V_TABS || top->view == POD_V_TAB;
     // The agent's own screens: the room and its recap (#4933), so also an AGENT frame that draws the recap before the nav flips it.
