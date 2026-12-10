@@ -263,10 +263,10 @@ describe('createKeyPress', () => {
   it('refuses a target not running, or now another engine than the one named', async () => {
     const gone = setup({ live: () => null })
     expect(await gone.press(request())).toEqual({ error: 'NOT_RUNNING' })
-    expect(gone.records[0]).toMatchObject({ result: { error: 'NOT_RUNNING' }, reason: 'builder is not running' })
+    expect(gone.records[0]).toMatchObject({ result: { error: 'NOT_RUNNING' }, reason: 'builder is not running.' })
     const changed = setup({ live: () => ({ engine: 'codex' }) })
     expect(await changed.press(request({ engine: 'claude' }))).toEqual({ error: 'CHANGED' })
-    expect(changed.records[0]).toMatchObject({ result: { error: 'CHANGED' }, reason: 'builder changed, ask again' })
+    expect(changed.records[0]).toMatchObject({ result: { error: 'CHANGED' }, reason: 'builder changed, ask again.' })
     for (const s of [gone, changed]) expect(s.deps.door).not.toHaveBeenCalled()
   })
 
@@ -391,8 +391,8 @@ describe('createKeyPress', () => {
 
   it('maps the door\'s answers', async () => {
     const said = (answer: Record<string, unknown>) => async (): Promise<Record<string, unknown>> => answer
-    const NOT_TAKEN = 'builder\'s terminal did not take the keys'
-    const MAYBE = 'builder may have taken the keys: read it with harness show before pressing again'
+    const NOT_TAKEN = 'builder\'s terminal did not take the keys.'
+    const MAYBE = 'builder may have taken the keys: read it with harness show before pressing again.'
     const cases: Array<[string, KeyPressDeps['door'], KeyPressResult, string | undefined]> = [
       ['ok', said({ requestId: 'r1', ok: true, pressed: 2 }), { state: 'sent' }, undefined],
       // Nothing went in: one copy, here or on another computer, and no key named.
@@ -402,9 +402,9 @@ describe('createKeyPress', () => {
       ['KEY_NOT_TAKEN, the first may be in', said({ ok: false, code: 'KEY_NOT_TAKEN', pressed: 0, key: 'Enter', possibly: true }), { error: 'UNCONFIRMED' }, MAYBE],
       ['KEY_NOT_TAKEN after two, the third may be in', said({ ok: false, code: 'KEY_NOT_TAKEN', pressed: 2, key: 'Escape', possibly: true }), { error: 'UNCONFIRMED' }, MAYBE],
       ['AGENT_CHANGED after one', said({ ok: false, code: 'AGENT_CHANGED', pressed: 1 }), { error: 'UNCONFIRMED' }, MAYBE],
-      ['PANE_BUSY', said({ ok: false, code: 'PANE_BUSY', pressed: 0 }), { error: 'PANE_BUSY' }, 'builder\'s pane is busy: try again'],
-      ['AGENT_CHANGED', said({ ok: false, code: 'AGENT_CHANGED', pressed: 0 }), { error: 'CHANGED' }, 'builder changed, ask again'],
-      ['AGENT_NOT_FOUND', said({ ok: false, code: 'AGENT_NOT_FOUND', pressed: 0 }), { error: 'NOT_RUNNING' }, 'builder is not running'],
+      ['PANE_BUSY', said({ ok: false, code: 'PANE_BUSY', pressed: 0 }), { error: 'PANE_BUSY' }, 'builder\'s pane is busy: try again.'],
+      ['AGENT_CHANGED', said({ ok: false, code: 'AGENT_CHANGED', pressed: 0 }), { error: 'CHANGED' }, 'builder changed, ask again.'],
+      ['AGENT_NOT_FOUND', said({ ok: false, code: 'AGENT_NOT_FOUND', pressed: 0 }), { error: 'NOT_RUNNING' }, 'builder is not running.'],
       // This computer's own daemon has no key door: named as the person knows this computer.
       ['UNSUPPORTED', said({ ok: false, code: 'UNSUPPORTED', pressed: 0 }), { error: 'TOO_OLD' }, 'Update Harness on studio.'],
       ['INVALID_REQUEST', said({ ok: false, code: 'INVALID_REQUEST', pressed: 0 }), { error: 'KEY_NOT_TAKEN' }, NOT_TAKEN],

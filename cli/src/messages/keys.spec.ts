@@ -20,14 +20,14 @@ describe('checkKeys', () => {
 
   it('refuses a key not listed, naming it', () => {
     expect(checkKeys(['Enter', 'Space'])).toEqual({ code: 'BAD_KEY', key: 'Space' })
-    expect(keysRefusal('BAD_KEY', { key: 'Space' })).toBe(`Space is not a key harness keys sends: ${LIST}`)
+    expect(keysRefusal('BAD_KEY', { key: 'Space' })).toBe(`Space is not a key harness keys sends: ${LIST}.`)
   })
 
   it('C-c is no key harness keys sends', () => {
     expect(checkKeys(['C-c'])).toEqual({ code: 'BAD_KEY', key: 'C-c' })
     expect(checkKeys(['Esc', 'c-C'])).toEqual({ code: 'BAD_KEY', key: 'c-C' })
     expect(KEY_NAMES).not.toContain('C-c')
-    expect(keysRefusal('BAD_KEY', { key: 'C-c' })).toBe('C-c is not a key harness keys sends: Enter, Esc, Up, Down, Left, Right, Tab, 0-9')
+    expect(keysRefusal('BAD_KEY', { key: 'C-c' })).toBe('C-c is not a key harness keys sends: Enter, Esc, Up, Down, Left, Right, Tab, 0-9.')
   })
 
   it('one digit, at most 16, at least one', () => {
@@ -51,27 +51,27 @@ describe('keysRefusal', () => {
   it('the spec\'s words, and the new ones', () => {
     const name = 'api'
     const words: Array<[KeysCode, { key?: string; retryIn?: number; computer?: string }, string]> = [
-      ['USAGE', {}, 'harness keys <teammate> <key> [<key>...]'],
-      ['BAD_KEY', { key: 'Space' }, `Space is not a key harness keys sends: ${LIST}`],
-      ['ONE_DIGIT', {}, 'one digit per command'],
-      ['TOO_MANY_KEYS', {}, 'at most 16 keys'],
-      ['RATE_LIMITED', { retryIn: 50 }, '60 keys a minute: try again in 50 s'],
+      ['USAGE', {}, 'harness keys <name> <key> [<key>...]'],
+      ['BAD_KEY', { key: 'Space' }, `Space is not a key harness keys sends: ${LIST}.`],
+      ['ONE_DIGIT', {}, 'One digit per command.'],
+      ['TOO_MANY_KEYS', {}, 'At most 16 keys.'],
+      ['RATE_LIMITED', { retryIn: 50 }, '60 keys a minute: try again in 50 s.'],
       ['NOT_LEADER', {}, 'Only a harness that leads a tab presses keys.'],
       ['LEADS_TAB', {}, 'api leads a tab: ask the person.'],
       ['UNKNOWN_RECIPIENT', {}, 'No harness named "api" in your account. harness send lists them.'],
       ['OTHER_ACCOUNT', {}, 'api is another account\'s.'],
-      ['THEIR_TAB', {}, 'api is in another account\'s tab, not yours'],
+      ['THEIR_TAB', {}, 'api is in another account\'s tab, not yours.'],
       ['NOT_YOURS', {}, 'That request did not come from the computer it names.'],
       ['TOO_OLD', { computer: 'laptop' }, 'Update Harness on laptop.'],
-      ['CHANGED', {}, 'api changed, ask again'],
-      ['OFFLINE', {}, 'api\'s computer is offline'],
-      ['UNCONFIRMED', {}, 'api may have taken the keys: read it with harness show before pressing again'],
-      ['NOT_RUNNING', {}, 'api is not running'],
+      ['CHANGED', {}, 'api changed, ask again.'],
+      ['OFFLINE', {}, 'api\'s computer is offline.'],
+      ['UNCONFIRMED', {}, 'api may have taken the keys: read it with harness show before pressing again.'],
+      ['NOT_RUNNING', {}, 'api is not running.'],
       // One copy, here or on another computer: a key named after others went in would invite pressing them again.
-      ['KEY_NOT_TAKEN', { key: 'Up' }, 'api\'s terminal did not take the keys'],
-      ['KEY_NOT_TAKEN', {}, 'api\'s terminal did not take the keys'],
-      ['PANE_BUSY', {}, 'api\'s pane is busy: try again'],
-      ['TEAMMATE_OFF', {}, 'Agent Messages are off on api\'s computer'],
+      ['KEY_NOT_TAKEN', { key: 'Up' }, 'api\'s terminal did not take the keys.'],
+      ['KEY_NOT_TAKEN', {}, 'api\'s terminal did not take the keys.'],
+      ['PANE_BUSY', {}, 'api\'s pane is busy: try again.'],
+      ['TEAMMATE_OFF', {}, 'Agent Messages are off on api\'s computer.'],
       ['DIRECTORY_UNAVAILABLE', {}, 'Harness could not read who is in which tab. Try again in a moment.'],
     ]
     for (const [code, said, text] of words) expect(keysRefusal(code, { name, computer: 'laptop', ...said }), code).toBe(text)

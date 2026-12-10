@@ -73,15 +73,16 @@ export function terminalKey(key: KeyName): string {
 export type RefusalSaid<C extends KeysCode> = { name?: string; key?: string; retryIn?: number; computer?: string }
   & ('TOO_OLD' extends C ? { computer: string } : unknown)
 
-/** One line the sender can act on, naming the harness by this computer's name for it, and the computer by its name. */
+/** One line the sender can act on, naming the harness by this computer's name for it, and the computer by its name:
+ *  a sentence each, but the usage, which is a command to type. */
 export function keysRefusal<C extends KeysCode>(code: C, said: RefusalSaid<C>): string {
   const name = said.name ?? 'the teammate'
   switch (code) {
-    case 'USAGE': return 'harness keys <teammate> <key> [<key>...]'
-    case 'BAD_KEY': return `${said.key ?? 'that'} is not a key harness keys sends: ${KEYS_LIST}`
-    case 'ONE_DIGIT': return 'one digit per command'
-    case 'TOO_MANY_KEYS': return `at most ${KEYS_LIMITS.perCommand} keys`
-    case 'RATE_LIMITED': return `${KEYS_LIMITS.perMinute} keys a minute: try again in ${said.retryIn ?? 60} s`
+    case 'USAGE': return 'harness keys <name> <key> [<key>...]'
+    case 'BAD_KEY': return `${said.key ?? 'That'} is not a key harness keys sends: ${KEYS_LIST}.`
+    case 'ONE_DIGIT': return 'One digit per command.'
+    case 'TOO_MANY_KEYS': return `At most ${KEYS_LIMITS.perCommand} keys.`
+    case 'RATE_LIMITED': return `${KEYS_LIMITS.perMinute} keys a minute: try again in ${said.retryIn ?? 60} s.`
     case 'NOT_LEADER': return 'Only a harness that leads a tab presses keys.'
     // A stuck leader goes to the person: no leader presses keys in another, the PM included.
     case 'LEADS_TAB': return `${name} leads a tab: ask the person.`
@@ -89,19 +90,19 @@ export function keysRefusal<C extends KeysCode>(code: C, said: RefusalSaid<C>): 
     // Another account's harness, or one on a computer another account owns or shares with this one.
     case 'OTHER_ACCOUNT': return `${name} is another account's.`
     // The person's own harness, listed with the leader only in a tab another account owns.
-    case 'THEIR_TAB': return `${name} is in another account's tab, not yours`
+    case 'THEIR_TAB': return `${name} is in another account's tab, not yours.`
     // The relay's record of the asking computer is not the one the request names: `tell`, `started` and `handed` say it too.
     case 'NOT_YOURS': return NOT_FROM_ASKER
     case 'TOO_OLD': return `Update Harness on ${said.computer}.`
-    case 'CHANGED': return `${name} changed, ask again`
-    case 'OFFLINE': return `${name}'s computer is offline`
+    case 'CHANGED': return `${name} changed, ask again.`
+    case 'OFFLINE': return `${name}'s computer is offline.`
     // The keys may have gone in before the answer was lost: pressing again could answer the next dialog too.
-    case 'UNCONFIRMED': return `${name} may have taken the keys: read it with harness show before pressing again`
-    case 'NOT_RUNNING': return `${name} is not running`
+    case 'UNCONFIRMED': return `${name} may have taken the keys: read it with harness show before pressing again.`
+    case 'NOT_RUNNING': return `${name} is not running.`
     // Never a key's name: one named after others went in would invite pressing those again.
-    case 'KEY_NOT_TAKEN': return `${name}'s terminal did not take the keys`
-    case 'PANE_BUSY': return `${name}'s pane is busy: try again`
-    case 'TEAMMATE_OFF': return `Agent Messages are off on ${name}'s computer`
+    case 'KEY_NOT_TAKEN': return `${name}'s terminal did not take the keys.`
+    case 'PANE_BUSY': return `${name}'s pane is busy: try again.`
+    case 'TEAMMATE_OFF': return `Agent Messages are off on ${name}'s computer.`
     case 'DIRECTORY_UNAVAILABLE': return 'Harness could not read who is in which tab. Try again in a moment.'
   }
 }

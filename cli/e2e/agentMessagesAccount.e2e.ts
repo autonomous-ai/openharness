@@ -171,6 +171,6 @@ describe('Agent Messages across two computers and two tabs of one account, end t
     await refused(other, [builderName, '1'], 'Only a harness that leads a tab presses keys.')
     // No leader presses keys in another: a stuck PM goes to the person.
     await refused(lead, [pmName, '1'], `${pmName} leads a tab: ask the person.`)
-    await refused(lead, [builderName, 'C-c'], 'C-c is not a key harness keys sends: Enter, Esc, Up, Down, Left, Right, Tab, 0-9')
+    await refused(lead, [builderName, 'C-c'], 'C-c is not a key harness keys sends: Enter, Esc, Up, Down, Left, Right, Tab, 0-9.')
   })
 })

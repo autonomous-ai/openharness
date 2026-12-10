@@ -10,7 +10,7 @@ import { MessageError } from './model.js'
 
 export const KEYS_USAGE = `harness keys — press keys in a harness's pane, as a tab's leader
 
-  harness keys <teammate> <key> [<key>...]   press them in order
+  harness keys <name> <key> [<key>...]   press them in order
 
 Keys: ${KEYS_LIST}, in any case; at most ${KEYS_LIMITS.perCommand}, one digit.
 Only a harness that leads a tab, into one that leads none, on your own computers. Words go with harness send.

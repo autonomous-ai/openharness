@@ -14,7 +14,7 @@ import { NotSentError, RefusedError } from './rpc.js'
  * account as `harness send` does, and hands it to the target's computer, here or over the relay. */
 
 const LIST = 'Enter, Esc, Up, Down, Left, Right, Tab, 0-9'
-const UNCONFIRMED_TEXT = 'phone may have taken the keys: read it with harness show before pressing again'
+const UNCONFIRMED_TEXT = 'phone may have taken the keys: read it with harness show before pressing again.'
 const T0 = 1_000_000
 
 const lead: Member = { machineId: 'm1', agentId: 'lead' }
@@ -77,12 +77,12 @@ describe('createKeySend', () => {
   it('says what this computer\'s pane refused, as another computer\'s refusal reads', async () => {
     const t = setup()
     t.pressHere.mockResolvedValueOnce({ error: 'KEY_NOT_TAKEN' })
-    await expect(t.send({ pane: '%1', to: 'api', keys: ['2', 'Enter'] })).rejects.toMatchObject({ code: 'KEY_NOT_TAKEN', message: 'api\'s terminal did not take the keys' })
+    await expect(t.send({ pane: '%1', to: 'api', keys: ['2', 'Enter'] })).rejects.toMatchObject({ code: 'KEY_NOT_TAKEN', message: 'api\'s terminal did not take the keys.' })
     expect(t.record).not.toHaveBeenCalled()
     expect(t.count.mock.calls).toEqual([['agent_keys_refused_not_taken']])
     // A pane held by another write: nothing pressed, counted as its own reason.
     t.pressHere.mockResolvedValueOnce({ error: 'PANE_BUSY' })
-    await expect(t.send({ pane: '%1', to: 'api', keys: ['Enter'] })).rejects.toMatchObject({ code: 'PANE_BUSY', message: 'api\'s pane is busy: try again' })
+    await expect(t.send({ pane: '%1', to: 'api', keys: ['Enter'] })).rejects.toMatchObject({ code: 'PANE_BUSY', message: 'api\'s pane is busy: try again.' })
     expect(t.count.mock.calls.at(-1)).toEqual(['agent_keys_refused_busy'])
     // This computer's own daemon without the key door: named as the person knows this computer.
     t.pressHere.mockResolvedValueOnce({ error: 'TOO_OLD' })
@@ -111,9 +111,9 @@ describe('createKeySend', () => {
 
   it('refuses before anything is sent', async () => {
     const cases: Array<[unknown, Record<string, unknown>, string, string]> = [
-      [['Enter', 'Space'], { code: 'BAD_KEY', message: `Space is not a key harness keys sends: ${LIST}` }, 'agent_keys_refused_bad_key', 'BAD_KEY'],
-      [['1', '2'], { code: 'ONE_DIGIT', message: 'one digit per command' }, 'agent_keys_refused_digits', 'ONE_DIGIT'],
-      [Array(17).fill('Down'), { code: 'TOO_MANY_KEYS', message: 'at most 16 keys' }, 'agent_keys_refused_too_many', 'TOO_MANY_KEYS'],
+      [['Enter', 'Space'], { code: 'BAD_KEY', message: `Space is not a key harness keys sends: ${LIST}.` }, 'agent_keys_refused_bad_key', 'BAD_KEY'],
+      [['1', '2'], { code: 'ONE_DIGIT', message: 'One digit per command.' }, 'agent_keys_refused_digits', 'ONE_DIGIT'],
+      [Array(17).fill('Down'), { code: 'TOO_MANY_KEYS', message: 'At most 16 keys.' }, 'agent_keys_refused_too_many', 'TOO_MANY_KEYS'],
       [[], { code: 'USAGE' }, 'agent_keys_refused_usage', 'USAGE'],
     ]
     for (const [keys, refusal, metric, code] of cases) {
@@ -245,7 +245,7 @@ describe('createKeySend', () => {
     // `web` is listed with the leader only in a tab another account owns: its leader is that account's to name.
     const web: Mate = { member: { machineId: 'm1', agentId: '0e0e1111' }, name: 'web-0e0e', bare: 'web', engine: 'codex', known: true }
     const t = setup({ mates: async () => named(api, web), logTabs: (_me, mate) => (mate.agentId === web.member.agentId ? 'THEIR_TAB' : { tabId: 'app', tabs: [] }) })
-    await expect(t.send({ pane: '%1', to: 'web', keys: ['Enter'] })).rejects.toMatchObject({ code: 'THEIR_TAB', message: 'web-0e0e is in another account\'s tab, not yours' })
+    await expect(t.send({ pane: '%1', to: 'web', keys: ['Enter'] })).rejects.toMatchObject({ code: 'THEIR_TAB', message: 'web-0e0e is in another account\'s tab, not yours.' })
     for (const spy of [t.pressHere, t.ask, t.record, t.take]) expect(spy).not.toHaveBeenCalled()
     expect(t.count.mock.calls).toEqual([['agent_keys_refused_not_yours']])
     expect(t.log.mock.calls).toEqual([[keysLogLine('sent', '-', ['Enter'], 'THEIR_TAB')]])
@@ -278,7 +278,7 @@ describe('createKeySend', () => {
   it('refuses as offline a computer that answered no who', async () => {
     const t = setup()
     t.scope.mockReturnValue('unknown')
-    await expect(t.send({ pane: '%1', to: 'phone', keys: ['Esc'] })).rejects.toMatchObject({ code: 'OFFLINE', message: 'phone\'s computer is offline' })
+    await expect(t.send({ pane: '%1', to: 'phone', keys: ['Esc'] })).rejects.toMatchObject({ code: 'OFFLINE', message: 'phone\'s computer is offline.' })
     expect(t.scope.mock.calls).toEqual([['m2']])
     for (const spy of [t.pressHere, t.ask, t.record, t.take]) expect(spy).not.toHaveBeenCalled()
     expect(t.count.mock.calls).toEqual([['agent_keys_refused_offline']])
@@ -318,7 +318,7 @@ describe('createKeySend', () => {
     const t = setup()
     const sixteen = Array(16).fill('Down')
     for (let i = 0; i < 3; i++) await expect(t.send({ pane: '%1', to: 'api', keys: sixteen })).resolves.toMatchObject({ state: 'sent' })
-    await expect(t.send({ pane: '%1', to: 'api', keys: sixteen })).rejects.toMatchObject({ code: 'RATE_LIMITED', message: '60 keys a minute: try again in 60 s' })
+    await expect(t.send({ pane: '%1', to: 'api', keys: sixteen })).rejects.toMatchObject({ code: 'RATE_LIMITED', message: '60 keys a minute: try again in 60 s.' })
     expect(t.pressHere).toHaveBeenCalledTimes(3)
     expect(t.take).toHaveBeenCalledTimes(3)
     expect(t.count.mock.calls.at(-1)).toEqual(['agent_keys_refused_rate'])
@@ -331,19 +331,19 @@ describe('createKeySend', () => {
       [() => Promise.reject(new RefusedError('NOT_LEADER', 'not the tab\'s leader')), 'NOT_LEADER', 'Only a harness that leads a tab presses keys.', 'not_leader'],
       [() => Promise.reject(new RefusedError('LEADS_TAB', 'pixel leads a tab: ask the person.')), 'LEADS_TAB', 'phone leads a tab: ask the person.', 'leads_tab'],
       // That machine names the teammate by its own name for it; this one says it by the name the leader typed.
-      [() => Promise.reject(new RefusedError('CHANGED', 'pixel changed, ask again')), 'CHANGED', 'phone changed, ask again', 'changed'],
-      [() => Promise.reject(new RefusedError('KEY_NOT_TAKEN', 'pixel\'s terminal did not take Esc')), 'KEY_NOT_TAKEN', 'phone\'s terminal did not take the keys', 'not_taken'],
+      [() => Promise.reject(new RefusedError('CHANGED', 'pixel changed, ask again.')), 'CHANGED', 'phone changed, ask again.', 'changed'],
+      [() => Promise.reject(new RefusedError('KEY_NOT_TAKEN', 'pixel\'s terminal did not take Esc')), 'KEY_NOT_TAKEN', 'phone\'s terminal did not take the keys.', 'not_taken'],
       // A computer that gave the account mark, then answered as one without `press`: named as the person knows it.
       [() => Promise.reject(new RefusedError('UNKNOWN_ACTION', 'Unknown Agent Messages request.')), 'TOO_OLD', 'Update Harness on Phone.', 'too_old'],
       [() => Promise.reject(new RefusedError('UNSUPPORTED', 'UNSUPPORTED')), 'TOO_OLD', 'Update Harness on Phone.', 'too_old'],
       // One from before the account's rules judges by its tab rule alone: a teammate outside the leader's tab is refused.
       [() => Promise.reject(new RefusedError('NOT_IN_TAB', 'pixel is not in this tab')), 'TOO_OLD', 'Update Harness on Phone.', 'too_old'],
       // Only a request that never left this computer proves no key was pressed.
-      [() => Promise.reject(new NotSentError('NO_PEER_LINK', 'That machine is not paired with this one.')), 'OFFLINE', 'phone\'s computer is offline', 'offline'],
-      [() => Promise.reject(new NotSentError('MACHINE_UNAVAILABLE', 'That machine is unavailable.')), 'OFFLINE', 'phone\'s computer is offline', 'offline'],
-      [() => Promise.reject(new NotSentError('NOT_PAIRED', 'That machine is unavailable.')), 'OFFLINE', 'phone\'s computer is offline', 'offline'],
-      [() => Promise.reject(new NotSentError('DAEMON_UNREACHABLE', 'Harness is not running.')), 'OFFLINE', 'phone\'s computer is offline', 'offline'],
-      [() => Promise.reject(new NotSentError('DISCONNECTED', 'The daemon connection closed.')), 'OFFLINE', 'phone\'s computer is offline', 'offline'],
+      [() => Promise.reject(new NotSentError('NO_PEER_LINK', 'That machine is not paired with this one.')), 'OFFLINE', 'phone\'s computer is offline.', 'offline'],
+      [() => Promise.reject(new NotSentError('MACHINE_UNAVAILABLE', 'That machine is unavailable.')), 'OFFLINE', 'phone\'s computer is offline.', 'offline'],
+      [() => Promise.reject(new NotSentError('NOT_PAIRED', 'That machine is unavailable.')), 'OFFLINE', 'phone\'s computer is offline.', 'offline'],
+      [() => Promise.reject(new NotSentError('DAEMON_UNREACHABLE', 'Harness is not running.')), 'OFFLINE', 'phone\'s computer is offline.', 'offline'],
+      [() => Promise.reject(new NotSentError('DISCONNECTED', 'The daemon connection closed.')), 'OFFLINE', 'phone\'s computer is offline.', 'offline'],
       // The line closed after the request left, or the other computer failed on its own: the keys may be in.
       [() => Promise.reject(new MessageError('DISCONNECTED', 'The daemon connection closed.')), 'UNCONFIRMED', UNCONFIRMED_TEXT, 'unconfirmed'],
       [() => Promise.reject(new MessageError('DAEMON_UNREACHABLE', 'Harness is not running.')), 'UNCONFIRMED', UNCONFIRMED_TEXT, 'unconfirmed'],
@@ -365,7 +365,7 @@ describe('createKeySend', () => {
   })
 
   it('forgets the teammate\'s engine once its computer said it changed', async () => {
-    const t = setup({ ask: vi.fn(() => Promise.reject(new RefusedError('CHANGED', 'pixel changed, ask again'))) })
+    const t = setup({ ask: vi.fn(() => Promise.reject(new RefusedError('CHANGED', 'pixel changed, ask again.'))) })
     await expect(t.send({ pane: '%1', to: 'phone', keys: ['Esc'] })).rejects.toMatchObject({ code: 'CHANGED' })
     expect(t.forget.mock.calls).toEqual([[phone.member]])
     const other = setup({ ask: vi.fn(() => Promise.reject(new RefusedError('NOT_LEADER', 'not the tab\'s leader'))) })

@@ -252,14 +252,14 @@ describe('harness keys, on the leader\'s computer', () => {
     let engine = 'claude'
     const t = setup({ rpc: async (_target, payload) => {
       if (payload.action === 'who') return { agents: [{ agentId: 'phone', name: 'phone', engine, project: 'app' }], accountScope: true }
-      if (payload.action === 'press' && payload.engine !== engine) throw new RefusedError('CHANGED', 'phone-phon changed, ask again')
+      if (payload.action === 'press' && payload.engine !== engine) throw new RefusedError('CHANGED', 'phone-phon changed, ask again.')
       return { state: 'sent' }
     } })
     const esc = () => t.ask({ action: 'keys', pane: '%1', to: 'phone', keys: ['Esc'] })
     expect(await esc()).toMatchObject({ state: 'sent' })
     // A "Change agent" there: the engine this computer knew is no longer the pane's.
     engine = 'codex'
-    expect(await esc()).toEqual({ error: 'CHANGED', detail: 'phone-phon changed, ask again' })
+    expect(await esc()).toEqual({ error: 'CHANGED', detail: 'phone-phon changed, ask again.' })
     // Asked again at once, inside the minute a name is kept and a computer is asked once: the new engine, and pressed.
     expect(await esc()).toMatchObject({ state: 'sent' })
     expect(t.rpcCalls.filter(([, p]) => p.action === 'press').map(([, p]) => p.engine)).toEqual(['claude', 'claude', 'codex'])
@@ -419,13 +419,13 @@ describe('harness keys, on the teammate\'s computer', () => {
     // Enter went in, Esc did not: the leader is not told to press them again.
     m2.pressKeys.mockResolvedValueOnce({ ok: false, code: 'KEY_NOT_TAKEN', pressed: 1, key: 'Escape' })
     expect(await m1.ask({ action: 'keys', pane: '%1', to: 'phone', keys: ['Enter', 'Esc'] })).toEqual({ error: 'UNCONFIRMED',
-      detail: 'phone-phon may have taken the keys: read it with harness show before pressing again' })
+      detail: 'phone-phon may have taken the keys: read it with harness show before pressing again.' })
     // The door's line went quiet after the request may have reached it: the keys may be in.
     m2.pressKeys.mockResolvedValueOnce({ ok: false, code: 'TIMEOUT', pressed: 0, possibly: true })
     expect(await m1.ask({ action: 'keys', pane: '%1', to: 'phone', keys: ['Enter'] })).toMatchObject({ error: 'UNCONFIRMED' })
     // A pane held by another write: nothing pressed, and the leader may try again.
     m2.pressKeys.mockResolvedValueOnce({ ok: false, code: 'PANE_BUSY', pressed: 0 })
-    expect(await m1.ask({ action: 'keys', pane: '%1', to: 'phone', keys: ['Enter'] })).toEqual({ error: 'PANE_BUSY', detail: 'phone-phon\'s pane is busy: try again' })
+    expect(await m1.ask({ action: 'keys', pane: '%1', to: 'phone', keys: ['Enter'] })).toEqual({ error: 'PANE_BUSY', detail: 'phone-phon\'s pane is busy: try again.' })
     expect(m1.count.mock.calls).toEqual([['agent_keys_sent'], ['agent_keys_refused_unconfirmed'], ['agent_keys_refused_unconfirmed'], ['agent_keys_refused_busy']])
     expect(m2.count).not.toHaveBeenCalled()
   })
@@ -471,7 +471,7 @@ describe('harness keys across the account', () => {
     // pm's computer is from before the account's rules: it still sends C-c, and into another tab's leader (Review Focus 5).
     const t = setup({ tabs: ACROSS })
     expect(await t.ask(pressOf({ from: fromPm, keys: ['C-c'] }), LAPTOP))
-      .toEqual({ error: 'BAD_KEY', detail: 'that is not a key harness keys sends: Enter, Esc, Up, Down, Left, Right, Tab, 0-9' })
+      .toEqual({ error: 'BAD_KEY', detail: 'That is not a key harness keys sends: Enter, Esc, Up, Down, Left, Right, Tab, 0-9.' })
     expect(await t.ask(pressOf({ from: fromPm, to: { ...lead, name: 'lead-lead' }, keys: ['Enter'] }), LAPTOP))
       .toEqual({ error: 'LEADS_TAB', detail: 'lead-lead leads a tab: ask the person.' })
     expect(t.pressKeys).not.toHaveBeenCalled()

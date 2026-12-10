@@ -150,13 +150,13 @@ describe('harness keys across two of the person\'s computers, end to end', () =>
       expect(await composer()).toMatch(empty)
     }
     await refused(other, ['1'], /^Only a harness that leads a tab presses keys\.$/, 'NOT_LEADER')
-    await refused(lead, ['1', '2'], /^one digit per command$/)
-    await refused(lead, ['Space'], /^Space is not a key harness keys sends: Enter, Esc, Up, Down, Left, Right, Tab, 0-9$/)
+    await refused(lead, ['1', '2'], /^One digit per command\.$/)
+    await refused(lead, ['Space'], /^Space is not a key harness keys sends: Enter, Esc, Up, Down, Left, Right, Tab, 0-9\.$/)
     // A leader stops no one's turn: the person does.
-    await refused(lead, ['C-c'], /^C-c is not a key harness keys sends: Enter, Esc, Up, Down, Left, Right, Tab, 0-9$/)
+    await refused(lead, ['C-c'], /^C-c is not a key harness keys sends: Enter, Esc, Up, Down, Left, Right, Tab, 0-9\.$/)
     // 60 keys a minute: three commands of 16 go in, the fourth is refused.
     const sixteen = Array.from({ length: 16 }, () => 'Down')
     for (let i = 0; i < 3; i++) expect(await keys(lead, 'builder', ...sixteen)).toMatchObject({ code: 0, out: 'sent\n' })
-    await refused(lead, sixteen, /^60 keys a minute: try again in \d+ s$/)
+    await refused(lead, sixteen, /^60 keys a minute: try again in \d+ s\.$/)
   })
 })

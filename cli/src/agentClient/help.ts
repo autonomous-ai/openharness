@@ -28,7 +28,7 @@ export function agentsHelp(): string {
     `        ${synopsis(CLOSE_USAGE)}`,
     `        ${synopsis(TELL_USAGE)}   more work for one you started, while the person allows it`,
     `        ${usageLine(SEND_USAGE, 'harness send <name>[,<name>]')}`,
-    `        ${usageLine(KEYS_USAGE, 'harness keys <teammate>')}`,
+    `        ${usageLine(KEYS_USAGE, 'harness keys <name>')}`,
     '        harness browser --help   your browser, when your person has started it',
     '',
     'A whole job:',
