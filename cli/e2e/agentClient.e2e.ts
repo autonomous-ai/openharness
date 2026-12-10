@@ -154,7 +154,7 @@ describe('Harness for agents, end to end', () => {
     // They share no tab: neither messages the other, either way, as for any two harnesses, though the account has Agent
     // Messages on. Since #1180 the two messaged each other with no tab, and the owner found agents talking before
     // turning Agent Messages on.
-    const off = 'No other harness is in this tab. The person puts harnesses in one tab for them to message each other.'
+    const off = 'No other harness is in a tab you reach. The person puts harnesses in tabs for them to message each other.'
     const sent = await run('send', 'kid', 'Also check the footer.')
     expect(sent.code, sent.out + sent.err).toBe(1)
     expect(sent.err).toContain(off)

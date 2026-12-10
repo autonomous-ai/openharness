@@ -724,7 +724,7 @@ async function listing(s: Side): Promise<Array<{ id: string; agentId: string }>>
 async function holdThenNotInTab(A: Side, id: string, removed: number, label: string): Promise<void> {
   const held = await until(`${label}: ${id} held as not in a tab`, async () => {
     const s = await statusOf(A, id)
-    return s?.state === 'queued' && /not in a tab with the sender/.test(String(s.reason)) ? s : null
+    return s?.state === 'queued' && /in no tab the sender reaches/.test(String(s.reason)) ? s : null
   }, 30_000, 500)
   times.push(`${label} held after ${Date.now() - removed}ms: ${held.reason}`)
   const failed = await until(`${label}: ${id} to fail NOT_IN_TAB`, async () => {
