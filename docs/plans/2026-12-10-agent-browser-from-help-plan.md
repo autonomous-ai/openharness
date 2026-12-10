@@ -493,8 +493,9 @@ Before the first start:
   The first start builds the browser's image: about 3 minutes.
 ```
 
-  Linux: the same first three lines, then `  Podman 4.6 or newer. Install it with your package manager
-  (`sudo apt install podman`, `sudo dnf install podman`):` / `  ask your person for the password.` / the image line.
+  Linux: the same first three lines, then `  Podman 4.6 or newer. This needs an admin password: ask your person to run
+  `sudo apt install podman`` / `  (or `sudo dnf install podman`) in their own terminal. Never ask for their password.` /
+  `  If it gives no 4.6 or newer, ask your person.` / the image line.
   Then every tool, as today, and the 75 s line last.
 - `browserCommand`: `browserHelp(deps.platform)`; a `stop` answered `{ ok: true }` prints `Browser stopped.` to
   stdout, exit 0. The file's header: "It starts its own browser with any command and stops it with `stop`".
@@ -531,12 +532,12 @@ Before the first start:
 | `starting` + `checking_podman` | `Checking Podman. Run this command again.` | same |
 | `starting` | `Browser is starting. Run this command again.` | same |
 | `podman_memory` | ``Podman's machine has less than 3 GB of memory; the browser needs 3 GB (4 GB advised). Run `podman ps`: if anything runs, ask your person first. Then: `podman machine stop<m> && podman machine set --memory 4096<m> && podman machine start<m>`, and run this again.`` | `This computer has less than 3 GB for Podman; the browser can't run here. Ask your person.` (no command) |
-| `needs_setup` + `no_podman` | ``Podman isn't installed. Run `brew install podman && podman machine init --memory 4096 && podman machine start`, then run this again.`` | ``Podman isn't installed. Install podman with your package manager (`sudo apt install podman` or `sudo dnf install podman`): ask your person for the password. Then run this again.`` |
+| `needs_setup` + `no_podman` | ``Podman isn't installed. Run `brew install podman && podman machine init --memory 4096 && podman machine start`, then run this again.`` | ``Podman isn't installed. This needs an admin password: ask your person to run `sudo apt install podman` (or `sudo dnf install podman`) in their own terminal. Never ask for their password. If it gives no 4.6 or newer, ask your person. Then run this again.`` |
 | `needs_setup` + `no_machine` | ``Podman has no machine. Run `podman machine init --memory 4096<m> && podman machine start<m>`, then run this again.`` | — |
 | `needs_setup` + `wont_start` | ``Podman's machine won't start. Run `podman machine start<m>` and read its error; ask your person if it needs them.`` | — |
-| `podman_manual`, `podman_install_failed` | ``Install Podman yourself: `brew install podman`. Then run this again.`` | `Install Podman yourself with your package manager (ask your person for the password). Then run this again.` |
-| `podman_old` | ``Podman is older than 4.6. Run `brew upgrade podman`, then run this again.`` | `Podman is older than 4.6. Update it with your package manager (ask your person for the password), then run this again.` |
-| `podman_down` | ``Podman isn't answering. Run `podman machine start<m>`, then run this again.`` | ``Podman isn't answering. `podman info` shows why. Then run this again.`` |
+| `podman_manual`, `podman_install_failed` | ``Install Podman yourself: `brew install podman`. Then run this again.`` | ``Podman needs installing. This needs an admin password: ask your person to run `sudo apt install podman` (or `sudo dnf install podman`) in their own terminal. Never ask for their password. If it gives no 4.6 or newer, ask your person. Then run this again.`` |
+| `podman_old` | ``Podman is older than 4.6. If Homebrew installed it: `brew upgrade podman`; otherwise ask your person to install the newer one from podman.io. Then run this again.`` | ``Podman is older than 4.6. This needs an admin password: ask your person to run `sudo apt install podman` (or `sudo dnf install podman`) in their own terminal. Never ask for their password. If it gives no 4.6 or newer, ask your person. Then run this again.`` |
+| `podman_down` | ``Podman's machine runs but isn't answering. Restarting it stops what runs on it: run `podman ps`; if anything runs, ask your person first. Then: `podman machine stop<m> && podman machine start<m>`, and run this again.`` | ``Podman isn't answering. `podman info` shows why. Then run this again.`` |
 | `browser_limit` | `Too many browsers run on this computer for its memory. Ask your person to stop one, then run this again.` | same |
 | `image_failed` | `The browser's image didn't build. Ask your person to press Retry or Start in your Browser.` | same |
 | `profile_unwritable`, `proxy_failed`, `device_failed`, `browser_stopped` | today's line, then `. Ask your person to press Retry or Start in your Browser.` | same |
@@ -699,24 +700,25 @@ Run `cd desktop && flutter test --no-pub test/browser/browser_panel_test.dart`: 
 
 **Interfaces:**
 - Consumes: Task 14's `cause`, `machine`, `platform`.
-- Produces: per failed state, the person's line, its commands (each a `SelectableText` in `AppType.mono`, "or" between
-  two), then `or ask the agent to do it` (metadata) when there is a command, then the button. The commands are Task
+- Produces: per failed state, the person's line, `On <computer>` (metadata) when the browser is on another computer,
+  its commands (each a `CommandRow`, "or" between two), then `or ask the agent to do it` (metadata) when there is a
+  command and none needs `sudo`, then the button. The commands are Task
   11's, machine included, for the frame's `platform` (spec decision 15). A failed frame with no `platform` (an older
   daemon) shows today's line and no command. `<computer>` is the machine's name, as the panel's lines say today.
 
 | Failed state | Line | Commands, `darwin` | Commands, `linux` | Button |
 |---|---|---|---|---|
 | `podman_memory` | macOS: `Podman needs 3 GB of memory, 4 GB advised. Stopping its machine stops what runs in it.` Linux: `<computer> has less than 3 GB for Podman; the browser can't run on it.` | `podman machine stop<m> && podman machine set --memory 4096<m> && podman machine start<m>` | — | Retry |
-| `needs_setup` + `no_podman` | macOS: `Podman isn't installed`. Linux: `Podman isn't installed. Install it with your package manager.` | `brew install podman && podman machine init --memory 4096 && podman machine start` | `sudo apt install podman`, `sudo dnf install podman` | Install (that computer) |
-| `needs_setup` + `no_machine` | `Podman has no machine` | `podman machine init --memory 4096<m> && podman machine start<m>` | — | Install (that computer) |
-| `needs_setup` + `wont_start` | `Podman's machine won't start` | `podman machine start<m>` | — | Install (that computer) |
-| `podman_manual`, `podman_install_failed` | macOS: `Install Podman yourself`. Linux: `Install Podman yourself with your package manager` | `brew install podman` | — | as today (`podman_install_failed`'s Retry runs the install on that computer) |
-| `podman_old` | macOS: `Podman is older than 4.6`. Linux: `Podman is older than 4.6. Update it with your package manager.` | `brew upgrade podman` | — | Retry |
-| `podman_down` | `Podman isn't answering` | `podman machine start<m>` | `podman info` | Retry |
+| `needs_setup` + `no_podman` | macOS: `Podman isn't installed`. Linux: `Podman isn't installed. Install it with your package manager. If it gives no 4.6 or newer, get one from podman.io.` | `brew install podman && podman machine init --memory 4096 && podman machine start` | `sudo apt install podman`, `sudo dnf install podman` | Install (that computer) |
+| `needs_setup` + `no_machine` (macOS) | `Podman has no machine` | `podman machine init --memory 4096<m> && podman machine start<m>` | — | Install (that computer) |
+| `needs_setup` + `wont_start` (macOS) | `Podman's machine won't start` | `podman machine start<m>` | — | Install (that computer) |
+| `podman_manual`, `podman_install_failed` | macOS: `Install Podman yourself`. Linux: `Install Podman yourself with your package manager. If it gives no 4.6 or newer, get one from podman.io.` | `brew install podman` | `sudo apt install podman`, `sudo dnf install podman` | as today (`podman_install_failed`'s Retry runs the install on that computer) |
+| `podman_old` | macOS: `Podman is older than 4.6. Upgrade it with Homebrew, or if Homebrew didn't install it, install the newer one from podman.io.` Linux: `Podman is older than 4.6. Update it with your package manager. If it gives no 4.6 or newer, get one from podman.io.` | `brew upgrade podman` | `sudo apt install podman`, `sudo dnf install podman` | Retry |
+| `podman_down` | macOS: `Podman's machine runs but isn't answering. Restarting it stops what runs on it.` Linux: `Podman isn't answering` | `podman machine stop<m> && podman machine start<m>` | `podman info` | Retry |
 | `browser_limit` | `Too many browsers on <computer>. Stop one, then retry.` | — | — | Retry |
 
-  Others, `state_unreadable` included, stay as today. `needs_setup` from another computer: the line, the commands, no
-  Install (today's `Set up Browser on <machine> first` goes).
+  Others, `state_unreadable` included, stay as today. `needs_setup` from another computer: the line, `On <computer>`,
+  the commands, no Install; with no fix to show (an older daemon), `Set up Browser on <computer> first`.
 
 - [ ] **Step 1: Red tests:** "each failure shows its fix: line, selectable commands, 'or ask the agent to do it',
   button" (table-driven over the rows for `darwin` and for `linux`, `find.widgetWithText(SelectableText, command)`,
