@@ -102,11 +102,15 @@ gcloud storage --help >/dev/null 2>&1 || { echo "error: this gcloud is too old f
 VER_SAVED=""; VER_SNAP=""; PUBLISHED=0; SRC=""; DST=""; REMOTE_BIN=""; DESCRIBE_ERR=""; BUILD_LOG=""
 cleanup() {
   local rc=$?
+  # Only a change is undone: a stop before the bump's write, or a write refused (a read-only version.txt, whose
+  # put-back would fail too and end cleanup() under set -e), leaves version.txt unwritten.
   if [ -n "${VER_SAVED:-}" ] && [ "${PUBLISHED:-0}" -ne 1 ]; then
     if [ "$VER_SAVED" = absent ]; then
-      rm -f "$VER_FILE"
-      echo ">> removed version.txt, which the run created (release did not complete)" >&2
-    else
+      if [ -e "$VER_FILE" ]; then
+        rm -f "$VER_FILE"
+        echo ">> removed version.txt, which the run created (release did not complete)" >&2
+      fi
+    elif ! cmp -s "$VER_SAVED" "$VER_FILE"; then
       cat "$VER_SAVED" > "$VER_FILE"
       echo ">> restored version.txt as it was before the run (release did not complete)" >&2
     fi
