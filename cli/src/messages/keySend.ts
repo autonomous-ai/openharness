@@ -17,7 +17,7 @@ import {
   type RefusalSaid,
 } from './keys.js'
 import type { LogTab } from './logTabs.js'
-import { MessageError } from './model.js'
+import { MessageError, shown } from './model.js'
 import { NotSentError, RefusedError } from './rpc.js'
 
 /** A harness as `harness send` names it: `name` its one name (`api-1a2b`), `bare` its display name in lower case, which
@@ -111,14 +111,15 @@ export function createKeySend(deps: KeySendDeps): (payload: Record<string, unkno
     if (!session) throw new MessageError('NOT_A_HARNESS', 'This pane is not a harness Harness knows. Run harness keys from an agent\'s pane.')
     // Off is the person's word, answered before the tabs are read, as `harness send` answers it.
     if (!deps.on()) throw new MessageError('MESSAGES_OFF', deps.offText)
-    if (!('keys' in checked)) throw refusal(checked.code, { key: checked.key })
+    // What was typed is said back without what could redraw the agent's terminal, as `harness send` says a name.
+    if (!('keys' in checked)) throw refusal(checked.code, { key: checked.key && shown(checked.key) })
     const name = typeof payload.to === 'string' ? payload.to.trim() : ''
     if (!name) throw refusal('USAGE', {})
     if (!await deps.refresh()) throw refusal('DIRECTORY_UNAVAILABLE', {})
     const me: Member = { machineId: deps.self(), agentId: session.agentId }
     const { mates, myName } = await deps.mates(me, name)
     const found = deps.match(name, mates)
-    if (!found.length) throw refusal('UNKNOWN_RECIPIENT', { name })
+    if (!found.length) throw refusal('UNKNOWN_RECIPIENT', { name: shown(name) })
     if (found.length > 1) throw new MessageError('AMBIGUOUS_RECIPIENT', ambiguousText(name, found))
     const mate = found[0]!
     const way = deps.way(mate.member)

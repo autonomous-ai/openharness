@@ -79,7 +79,7 @@ export function keysRefusal<C extends KeysCode>(code: C, said: RefusalSaid<C>): 
   const name = said.name ?? 'the teammate'
   switch (code) {
     case 'USAGE': return 'harness keys <name> <key> [<key>...]'
-    case 'BAD_KEY': return `${said.key ?? 'That'} is not a key harness keys sends: ${KEYS_LIST}.`
+    case 'BAD_KEY': return `${said.key || 'That'} is not a key harness keys sends: ${KEYS_LIST}.`
     case 'ONE_DIGIT': return 'One digit per command.'
     case 'TOO_MANY_KEYS': return `At most ${KEYS_LIMITS.perCommand} keys.`
     case 'RATE_LIMITED': return `${KEYS_LIMITS.perMinute} keys a minute: try again in ${said.retryIn ?? 60} s.`

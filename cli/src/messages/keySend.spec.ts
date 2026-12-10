@@ -113,6 +113,9 @@ describe('createKeySend', () => {
   it('refuses before anything is sent', async () => {
     const cases: Array<[unknown, Record<string, unknown>, string, string]> = [
       [['Enter', 'Space'], { code: 'BAD_KEY', message: `Space is not a key harness keys sends: ${LIST}.` }, 'agent_keys_refused_bad_key', 'BAD_KEY'],
+      // Said back without what could redraw the agent's terminal.
+      [['\u001b[2JSpace'], { code: 'BAD_KEY', message: `[2JSpace is not a key harness keys sends: ${LIST}.` }, 'agent_keys_refused_bad_key', 'BAD_KEY'],
+      [['\u0007'], { code: 'BAD_KEY', message: `That is not a key harness keys sends: ${LIST}.` }, 'agent_keys_refused_bad_key', 'BAD_KEY'],
       [['1', '2'], { code: 'ONE_DIGIT', message: 'One digit per command.' }, 'agent_keys_refused_digits', 'ONE_DIGIT'],
       [Array(17).fill('Down'), { code: 'TOO_MANY_KEYS', message: 'At most 16 keys.' }, 'agent_keys_refused_too_many', 'TOO_MANY_KEYS'],
       [[], { code: 'USAGE' }, 'agent_keys_refused_usage', 'USAGE'],
@@ -300,6 +303,9 @@ describe('createKeySend', () => {
     for (const spy of [t.pressHere, t.ask, t.record, t.take]) expect(spy).not.toHaveBeenCalled()
     expect(t.count.mock.calls).toEqual([['agent_keys_refused_not_in_tab']])
     expect(t.log.mock.calls).toEqual([[keysLogLine('sent', ['Enter'], 'UNKNOWN_RECIPIENT')]])
+    // Said back without what could redraw the agent's terminal.
+    await expect(t.send({ pane: '%1', to: '\u001b[2Jnobody', keys: ['Enter'] })).rejects.toMatchObject({ code: 'UNKNOWN_RECIPIENT',
+      message: 'No harness named "[2Jnobody" in your account. harness send lists them.' })
   })
 
   it('refuses a name two harnesses could be, naming at most six', async () => {
