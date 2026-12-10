@@ -4604,6 +4604,23 @@ static void needs_no_toast_over_talk_room(void) {
     pod_model_random(NULL);
 }
 
+// A mode switch ends Pets' toast, as the glass moving by itself does (the entry stays unread): the Inbox mode keeps no hidden toast,
+// and back in Pets within its time no room shows it again.
+static void mode_switch_ends_the_toast(void) {
+    fresh();
+    to_agent(0, 0);
+    CHECK(pod_ui_notify(&U, "a3", POD_TIER_ALERT, true, 1000) && U.ban_on);
+    render(1050);
+    CHECK(U.frame.banner && find(POD_A_BANNER));
+    pod_ui_screen(&U, POD_MODE_NEEDS, 1100);
+    render(1150);
+    CHECK(!U.ban_on && !U.frame.banner);
+    pod_ui_screen(&U, POD_MODE_PETS, 1300);
+    to_agent(0, 0);
+    render(1400);
+    CHECK(!U.frame.banner && !find(POD_A_BANNER) && pod_model_unread_find(&U.model, "a3"));
+}
+
 // While Talk's frame sends, a tap on the band the list drew (its scene not drawn yet) is still the way back to the Inbox's page: the
 // voice it leaves is aborted, not left open with no screen.
 static void needs_band_tap_aborts_the_voice_it_leaves(void) {
@@ -4849,6 +4866,7 @@ int main(void) {
     needs_listening_first_tap_sends();
     needs_back_button_on_talk_frames();
     needs_no_toast_over_talk_room();
+    mode_switch_ends_the_toast();
     needs_band_tap_aborts_the_voice_it_leaves();
     needs_offline_at_send_aborts();
     printf("test_ph_glue: %d checks ok\n", checks);
