@@ -103,7 +103,10 @@ export class Browsers {
   private readonly generations = new Map<string, number>()
   /** Agents whose browser waits for Podman to be set up. */
   private readonly waiting = new Set<string>()
-  /** Agents setup took from the wait, until the start it queued for each begins. */
+  /**
+   * Agents setup took from the wait, until the start it queued for each begins, or until their own start ahead of it
+   * finds Podman here, which makes setup's do nothing.
+   */
   private readonly setupStarts = new Set<string>()
   /** Agents an exit was heard for, checked against Podman before anything acts on it. */
   private readonly died = new Set<string>()
@@ -427,8 +430,9 @@ export class Browsers {
       this.set(agentId, BUILDING)
       this.setupStarts.add(agentId)
       const generation = this.generation(agentId)
-      return this.queue(agentId, () => {
-        this.setupStarts.delete(agentId)
+      return this.queue(agentId, async () => {
+        // Its own start, ahead of this one, found Podman here: that one was its start (launch).
+        if (!this.setupStarts.delete(agentId)) return
         // Setup runs at the person's Install or Retry, or goes on with one a restart cut off: its starts are theirs.
         return this.launch(agentId, generation, true)
       })
@@ -460,6 +464,10 @@ export class Browsers {
       if (measure) {
         if (this.setupRunning) return this.needsSetup(agentId)
         await this.podmanUp(agentId, measure)
+        // Podman is here, so this start is the browser's: the one setup queued, if it took the browser from the wait
+        // before this measure ended, does nothing. Both ran, and the second took the browser the first had just started
+        // down and started it again (review, #5080).
+        this.setupStarts.delete(agentId)
       }
       const running = await this.listRunning(agentId, measure)
       this.deps.podmanAnswered()
