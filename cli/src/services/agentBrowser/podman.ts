@@ -172,9 +172,8 @@ export function createPodman(deps: {
     return { version: String(info.version?.Version ?? ''), memTotal: Number(info.host?.memTotal ?? 0) }
   }
 
-  /** Every listing a measure reads names the default machine, and one that fails names none: never a stale one. */
+  /** Podman's machines; the default one, or the only one, is the name `machineName` gives. */
   async function listMachines(): Promise<Listing[]> {
-    listedName = null
     const { stdout } = await run(['machine', 'list', '--format', 'json'])
     const listed = parsed<Listing[]>(stdout, 'machine list')
     const named = listed.find(listing => listing.Default === true) ?? (listed.length === 1 ? listed[0] : undefined)
@@ -183,6 +182,10 @@ export function createPodman(deps: {
   }
 
   async function measure(): Promise<Availability> {
+    // Each measure names the machine its own listing found, or none: never one an earlier measure listed. Kept from a
+    // measure Podman answered ready, the name went with a later failed listing or create, and its fix named a machine
+    // that may no longer be the default (review, #5080).
+    listedName = null
     if (!(await path())) return { state: 'needs_setup', cause: 'no_podman' }
     const info = await readInfo().catch(() => null)
     if (info) {
