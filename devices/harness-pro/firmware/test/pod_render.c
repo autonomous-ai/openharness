@@ -12,7 +12,7 @@
 //   mode's empty screen: needs:calm:standby|standby:h12|standby:0|orbit|orbit:0|orbit:openapp|orbit:nocable (calm_screen), its Inbox page:
 //   needs:page[:3|long|said|sending|off|noapp] (page_screen), its sent check: needs:sent, and its Talk lists: needs:talk[:scrolled|
 //   norecents|band|offline], needs:tabs, needs:agents:tab|offline|app (talk_screen), and Talk's frame over its list, Pets' own screens
-//   with the lists' ‹: needs:pets:<id>:talk|send|w|r[:band] (pets_screen). The demo is the
+//   with the lists' ‹: needs:pets:<id>:talk|send|w|r|r:long|ask[:band] (pets_screen). The demo is the
 //   HTML mockup's: the same agents, tabs and times. `--skin pets` is accepted and ignored (Pets is the only interface).
 #include <stdio.h>
 #include <stdlib.h>
@@ -475,8 +475,11 @@ static bool talk_screen(const char *screen)
 
 // needs:pets:<id>:<state>[:band]: Talk's frame (#5127), opened by <id>'s Recents row on Talk's list (talk_screen's ten), Pets' own
 // screen with the lists' ‹ over it: talk listening since T0, send sending since T0 + 1000; w its send went and the room shows the
-// turn it began (its question closed, "Reading your message"), r that turn done with a short recap. band: the Needs you rows wait,
-// the band over the room and the ‹ 20 px lower.
+// turn it began (its question closed, "Reading your message"), r that turn done with a short recap (r:long: an 8-row one, the most
+// the bubble shows with no scroll), ask that turn asking a question in the room. band: the Needs you rows wait, the band over the room
+// and the ‹ 20 px lower.
+#define RECAP_8_ROWS "Read your message and fixed the checkout test. The retry queue now drains before the nightly backup, the " \
+                     "fixtures are tidied and two helpers renamed. Everything is green on the host and on the device. Two commits are pushed."
 static bool pets_screen(const char *screen)
 {
     char id[16] = "", state[8] = "";
@@ -484,7 +487,8 @@ static bool pets_screen(const char *screen)
     int row = -1;
     for (int i = 0; i < M.talked_count; i++)
         if (!strcmp(M.talked[i].id, id)) row = i;
-    const bool listen = !strcmp(state, "talk"), send = !strcmp(state, "send"), w = !strcmp(state, "w"), r = !strcmp(state, "r");
+    const bool listen = !strcmp(state, "talk"), send = !strcmp(state, "send"), ask = !strcmp(state, "ask");
+    const bool w = !strcmp(state, "w") || ask, r = !strcmp(state, "r");
     if (row < 0 || !(listen || send || w || r)) return false;
     const uint32_t at = listen || send ? T0 : T0 - 2000;   // the room's: its words sent before the turn at T0
     if (pod_nav_act(&N, &M, POD_A_TALK_TO, row, at).fx != POD_FX_VOICE_BEGIN) return false;
@@ -494,8 +498,9 @@ static bool pets_screen(const char *screen)
         pod_model_turn(&M, id, "activity", "Reading your message", 3, T0);
         if (r) {
             pod_model_turn(&M, id, "done", NULL, 0, T0);
-            pod_model_recap(&M, id, "Read your message and fixed the checkout test. Everything is green.", false);
+            pod_model_recap(&M, id, strstr(screen, ":long") ? RECAP_8_ROWS : "Read your message and fixed the checkout test. Everything is green.", false);
         }
+        if (ask) pod_model_question(&M, id, "Run the migration on the dev database now?");
         N.sending = false;   // released by its turn, as pod_nav_flip_recaps does
         N.stack[N.depth - 1].view = r ? POD_V_RECAP : POD_V_AGENT;
     }
