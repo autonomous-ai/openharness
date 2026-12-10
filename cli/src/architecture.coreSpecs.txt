@@ -1018,11 +1018,13 @@ sharing/owner.spec.ts
 sharing/relay.spec.ts
 shellLaunch.spec.ts
 team/bootGuard.spec.ts
+testing/codexAppFixture.spec.ts
 testing/dialAppEval/dialAppEval.spec.ts
 testing/dialAppEval/tierA/steps/codexStore.spec.ts
 testing/dialAppEval/tierA/steps/tmux.spec.ts
 testing/dialAppEval/tierA/world.spec.ts
 testing/fakeEngineHelpProbe.spec.ts
+testing/fixtureStore.spec.ts
 testing/hookInstallOutcome.spec.ts
 testing/isolatedTmux.spec.ts
 testing/localDaemon.spec.ts
