@@ -46,8 +46,20 @@ take turns, and a recording stops a chime within 20 ms. The speaker amplifier (G
 enabled only while a chime plays.
 
 M3 leaves out choices (tap to answer), the `Needs you · N` band, Allow and Deny on the bar, the card's edge light, the
-speaker beyond the chime, Apps and the recap card's own frame (M4), OTA and the factory image (M5), the automatic
-microphone, held questions, screen sleep, following the computer's focus, Wi-Fi and Ethernet.
+speaker beyond the chime, OTA and the factory image (M5), the automatic microphone, held questions, screen sleep,
+following the computer's focus, Wi-Fi and Ethernet.
+
+M4 adds Apps and the Done page's own frame. A tap on the app column, on the Overview's first page or on No agents yet,
+opens Apps: the Harness card first, then the other apps in the daemon's order, an app with no agents left out, six
+cards to a page, and a sideways swipe turns the page. Each card shows the app's 104 px icon, its name, its agent count
+and dots, and `Shown` on the app the Overview shows. A tap on a card brings that app forward on the computer and shows
+the Overview's first page, which the app's agents then fill. Back returns to the Overview as it was; a link drop, an
+agent's page or a Needs you card taking the glass closes Apps too. On the agent page, Back is the app's 72 px icon.
+A done agent's page carries its own chip, `Done · now` for the first minute and then `Done · <age> ago`, and its recap
+in a box of four rows; a longer recap scrolls a row at a time with a vertical drag on the box, and a tap still opens
+Talk. A turn that asked to be told files a bell entry: it counts on the bell, with no toast and no chime, and is read
+at once when its page is on the glass. With no question waiting, a tap on the bell opens the newest such entry's page,
+its recap, and the count drops.
 
 M5 adds the update over the cable, with the Pro's `fw_update.c`. An offer is taken only behind the voice gate: while
 Talk or a Reply is open it is declined, and the daemon offers it again at the next hello. While the image is written,
@@ -65,16 +77,17 @@ scripts serve the Max with `--board max`.
 - `main/app/max_app.c`: the cable's callbacks, the render and touch tasks, brightness, Talk's and Reply's voice calls,
   the Clarify and `needs.text` sends, the chime and the log lines.
 - `main/app/max_feed.c`: the cable's callbacks into the Pod model, the order by need, the pages, the library sweep,
-  the agent page (its frozen order, next, Back and who can talk), and the Needs you card over the Pro's `pod_card.c`:
-  the take, the toast, the bell, the chime's coalescing, Reply and Clarify.
+  the agent page (its frozen order, next, Back, who can talk and the recap's scroll), Apps over the Pro's
+  `pod_apps.c` (open, pages, pick, Back), and the Needs you card over the Pro's `pod_card.c`: the take, the toast, the
+  bell and its done entries, the chime's coalescing, Reply and Clarify.
 - `main/app/max_talk.c`: Talk's rules: start, a card's Reply, the mic opening, silence, send, cancel, the reply and
   orphans.
-- `main/app/max_view.c`: Not connected, No agents yet, the Overview, the agent page, Talk, the card, the toast and the
-  bell column, and where each tap zone was drawn.
+- `main/app/max_view.c`: Not connected, No agents yet, the Overview, the agent page (with the Done chip and recap
+  box), Apps, Talk, the card, the toast and the bell column, and where each tap zone was drawn.
 - `main/app/max_gesture.c`: one finger to a tap, a swipe or a drag.
 - `main/app/max_beat.c`: the heartbeat's 10 s window and its `alive` line.
-- `main/app/max_app_icons.c`, `max_fonts.h`: the 104 px and 44 px app icons (committed) and the Max's faces (baked at
-  build).
+- `main/app/max_app_icons.c`, `max_fonts.h`: the 104 px, 72 px and 44 px app icons (committed) and the Max's faces
+  (baked at build).
 - `main/audio/max_audio.c`: the ES8311's ADC and DAC behind the Pro's `audio_capture.h`, the chip lock and the
   amplifier; `max_beep.c`: the chime's pure PCM loop over the Pro's `beep_tone.c`.
 - `main/board/`: pins, the coprocessor and amplifier holds, the board lines, and the I2C bus.
@@ -86,9 +99,9 @@ scripts serve the Max with `--board max`.
   keeps each core's last PC for the next boot's crash record. The Pro's `c5_hold` stays out.
 - `test/`: host tests and the 1920 x 480 goldens.
 
-The Pro's cable, compositor, Pod model, pets, Needs you card (`pod_card.c`), settings and update (`fw_update.c`), and
-its voice (`pro_voice.c`, `pro_recorder.c`, `voice_buffer.c`), are compiled where they are, unchanged
-(`main/CMakeLists.txt`). `max_feed.c` holds the update's gate, screen and notices; `max_view.c` draws them;
+The Pro's cable, compositor, Pod model, pets, Needs you card (`pod_card.c`), app list (`pod_apps.c`), settings and
+update (`fw_update.c`), and its voice (`pro_voice.c`, `pro_recorder.c`, `voice_buffer.c`), are compiled where they
+are, unchanged (`main/CMakeLists.txt`). `max_feed.c` holds the update's gate, screen and notices; `max_view.c` draws them;
 `max_app.c` forwards `fw_update.c`'s hooks to the feed.
 
 ## Host tests
@@ -103,13 +116,14 @@ bash test/golden.sh --check
 `run.sh` prints eleven `checks passed` lines, `test_fw_update: ok` and two Python `OK`s. Two of them are Talk's:
 `test_max_talk` checks its rules alone, and `test_max_talk_voice` replays them, and the update's gate, over the Pro's
 real `pro_voice.c`, with the recorder, the cable and the clock as host fakes. `test_max_feed` runs the Needs you card,
-the toast, the bell, the chime's coalescing, Reply and Clarify, and the update's hold, screen and notices, as
-`max_app.c` drives them. `test_fw_update` is the Pro's update test built with the Max's flags; its rows include the Max
-refusing a Pro image and the Pro a Max one. `golden.sh --check` prints `golden: 23 screens match`: unlinked, empty,
-page1 and page2 (the Overview), page-working, page-done and page-needs (the agent page), talk-listening and
-talk-sending, card, card-reply-alone, card-answer-in, card-kn, card-sending, card-again, card-not-sent and
-card-reply-talk (the card), toast, bell, and update-0, update-42, update-restarting and update-failed (the update).
-`--record` rewrites `test/golden.txt`.
+the toast, the bell and its done entries, the chime's coalescing, Reply and Clarify, the update's hold, screen and
+notices, Apps and the recap's scroll, as `max_app.c` drives them. `test_fw_update` is the Pro's update test built with
+the Max's flags; its rows include the Max refusing a Pro image and the Pro a Max one. `golden.sh --check` prints
+`golden: 29 screens match`: unlinked, empty, page1 and page2 (the Overview), page-working, page-done and page-needs
+(the agent page), recap and recap-scrolled (the Done recap), talk-listening and talk-sending, card, card-reply-alone,
+card-answer-in, card-kn, card-sending, card-again, card-not-sent and card-reply-talk (the card), toast, bell,
+update-0, update-42, update-restarting and update-failed (the update), apps, apps-page2 and apps-none (Apps), and
+overview-bell-done (the bell counting a done entry). `--record` rewrites `test/golden.txt`.
 
 ## Build and flash
 
@@ -218,6 +232,9 @@ max: swipe sent
 max: swipe not sent (link busy)
 max: stack touch=<B> render=<B>
 max: page <p>/<n>
+max: apps page <p>/<n>
+max: app pick sent
+max: app pick not sent (link busy)
 max_audio: mic stream open (16000 Hz mono)
 max_audio: beep stack_free=<B>
 max_audio: spk open failed
@@ -259,7 +276,8 @@ fw: no first frame: rolling back
   `close`) in the next boot's last words; `beep.done` once it closed.
 - `stack` comes once, after the first talk or Reply begins: the bytes the touch and render tasks' stacks have never
   used, to size `STACK_TOUCH` and `RENDER_STACK` in `max_app.c` from.
-- `page <p>/<n>` follows a swipe that moved the Overview's page.
+- `page <p>/<n>` follows a swipe that moved the Overview's page; `apps page <p>/<n>` one that moved Apps' page.
+- `app pick sent` or `app pick not sent (link busy)` follows a tap on an Apps card. No app id is logged.
 - `mic stream open` comes as each talk opens the mic.
 - The `pro_rec` line comes once per clip, as it ends. `rx_overruns` counts I2S overruns in that clip; `heard` is 1 when
   a voice was heard.
@@ -362,3 +380,17 @@ cancelled or closed by silence.
 The spoken message is checked later, on Diego's daily daemon, once M1 and M2 are in one CLI release and with his OK
 then: a few words reach a test agent and the next `alive` shows `sent=1`, and a swipe onto another app's agent leaves
 that app where it is on the Mac. Until then the words' path is covered by `test_max_talk_voice`.
+
+## Bench M4
+
+Not run yet. Each item: not measured yet. The PM runs it with Diego on his board at the final firmware head, with a dev
+daemon and test agents, never Diego's daily daemon.
+
+- Build: size and % of `ota_0`.
+- Apps: a tap on the app column opens Apps with the Harness card first; a pick logs `max: app pick sent`, the app comes
+  forward on the Mac, and the Overview shows its agents; with more than 6 apps, a swipe turns the page and logs
+  `max: apps page 2/<n>`; Back returns to the Overview.
+- Recap: a done agent's page shows `Done · now`, then `Done · 1m ago`; Back is the 72 px icon; a long recap scrolls
+  with a vertical drag; a tap on the page still opens Talk.
+- Tier: a turn that asked to be told adds 1 to the bell, with no toast and no chime; a bell tap opens its page, and the
+  count drops.
