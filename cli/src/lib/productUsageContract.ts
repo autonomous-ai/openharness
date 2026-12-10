@@ -246,9 +246,16 @@ export const PRODUCT_USAGE_AGENT_BROWSER_METRICS = ['agent_browser_enabled', 'ag
  * reaches the sending computer's Agent Messages, sent or refused by reason (a command line with no teammate or key is
  * refused before it). Never a key, a name, a tab or an id. */
 export const AGENT_KEYS_REFUSALS = ['usage', 'bad_key', 'digits', 'too_many', 'rate', 'not_leader', 'not_in_tab',
-  'not_yours', 'too_old', 'changed', 'offline', 'unconfirmed', 'not_running', 'not_taken', 'busy', 'off', 'other'] as const
+  'not_yours', 'too_old', 'changed', 'offline', 'unconfirmed', 'not_running', 'not_taken', 'busy', 'off', 'other',
+  'leads_tab'] as const
 export const PRODUCT_USAGE_AGENT_KEYS_METRICS = ['agent_keys_sent',
   ...AGENT_KEYS_REFUSALS.map(reason => `agent_keys_refused_${reason}` as const)] as const
+/** Agent Messages across the whole account (docs/plans/2026-12-10-account-agent-messages-design.md), counted on the
+ * computer that asked, once each: a message or a key command to a harness that shares no tab with its sender, a `show`
+ * by name, and a refusal by its code (`not_yours` on the computer that refused it). Never a name, a tab or an id. */
+export const AGENT_MESSAGES_REFUSALS = ['unknown', 'ambiguous', 'other_account', 'not_yours', 'too_old'] as const
+export const PRODUCT_USAGE_AGENT_MESSAGES_METRICS = ['agent_messages_sent_across_tabs', 'agent_messages_show_by_name',
+  'agent_keys_sent_across_tabs', ...AGENT_MESSAGES_REFUSALS.map(reason => `agent_messages_refused_${reason}` as const)] as const
 /** Hachi's counters (docs/design/2026-11-12-hachi.md, Measures), named here before the App and the daemon send them.
  * Counts only, no goal text, harness, machine, project or id. A Hachi launch is a twin of the launch counters, by the
  * started harness's engine, so Hachi's share of all launches reads off them as the `launch_agent_*` twins' does. How soon a
@@ -305,6 +312,7 @@ export const PRODUCT_USAGE_METRICS = [
   'ui_phone_first_open',
   ...PRODUCT_USAGE_AGENT_BROWSER_METRICS,
   ...PRODUCT_USAGE_AGENT_KEYS_METRICS,
+  ...PRODUCT_USAGE_AGENT_MESSAGES_METRICS,
   ...PRODUCT_USAGE_HACHI_METRICS,
   // Written by the backend itself: a report that named counters this backend does not know yet, which
   // it kept without them (routes/productUsage.ts). One per report, never the names.
