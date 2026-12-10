@@ -11226,7 +11226,7 @@ describe('the app filter', () => {
 
   // The Pro reads the scope as the round dial does (O19, #4862): its pick and every list it is sent ask as the round's,
   // its lists with Harness kept among the tab's apps too (#5087).
-  it.each(['switched', 'same', 'tabs', 'ignored'] as const)("a Harness Pro's pick and its lists ask as a round dial's: %s", async (answer) => {
+  it.each(['switched', 'same', 'tabs', 'ignored'] as const)("a Harness Pro's pick and its lists ask as a round dial's, its lists keeping Harness: %s", async (answer) => {
     const appFocus = vi.fn()
     const { host, pickApp, asked } = appHost({ appFocus })
     const { session, port } = await connect(host)

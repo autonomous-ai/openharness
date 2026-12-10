@@ -2854,6 +2854,21 @@ describe('the dial that shows one app at a time', () => {
     expect((await host.listAgentSnapshot({ apps: true })).apps?.apps.map((a) => a.id)).toEqual(['ghostty', 'vscode'])
   })
 
+  it('on the tab, Harness\'s row counts this computer\'s Harness agents as listed now: once each, one started there too', async () => {
+    const ids = ['h1', 'h2']
+    const live = () => ids.map((agentId, n) => ({ agentId, registeredAt: n, active: true, terminalAvailable: true, engine: 'claude', sessionId: `s-${agentId}` })) as unknown as RegisteredSession[]
+    const host = setup(five(), { sessions: live })
+    // The machine list feeds the registry's Harness source; the tab's read counts its agents once, not twice.
+    await host.listAgentSnapshot({ apps: true })
+    onTab(host, ['h2'])
+    const harness = async () => (await host.listAgentSnapshot({ apps: true, withHarness: true })).apps?.apps.find((a) => a.id === 'harness')
+    expect(await harness()).toStrictEqual({ id: 'harness', name: 'Harness', count: 2, waiting: 0, working: 0 })
+    // An agent started on the tab, mid-turn: the source the last machine list fed does not have it.
+    ids.push('h3')
+    host.harness.noteCard('h3', 'processing')
+    expect(await harness()).toStrictEqual({ id: 'harness', name: 'Harness', count: 3, waiting: 0, working: 1 })
+  })
+
   it('on the tab the list of apps switches no filter', async () => {
     const agents = five()
     const appSwitched = vi.fn()
