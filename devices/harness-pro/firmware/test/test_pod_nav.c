@@ -2336,6 +2336,31 @@ static void nav_test_needs_talk_over_and_unsend(void) {
     pod_model_random(NULL);
 }
 
+// An agent the model held when its voice's result marked it (pod_model_sent: sent_seen) and that then leaves the model (Orca swaps
+// a chat's id when Claude Code starts in it): the result that ends an unheld agent's hold already came, so its send goes back to the
+// list at once, as it did before the hold, not after POD_SENT_WAIT_MS. One that leaves before its result holds for that result.
+static void nav_test_needs_sent_agent_leaves_after_its_result(void) {
+    for (int marked = 0; marked < 2; marked++) {
+        needs_fresh();
+        act(POD_A_NEEDS_TALK, 0, 0);
+        act(POD_A_TALK_TO, 1, 1000);                                      // a2, which the ring holds
+        CHECK(act(POD_A_TALK, 0, 1100).fx == POD_FX_VOICE_END && N.sending);
+        if (marked) pod_model_sent(&M, "a2", 1200);                       // its result: Working until its turn speaks
+        pod_nav_sync(&N, &M);
+        CHECK(N.depth == 3 && top()->view == POD_V_TALK && N.sending && N.sent_seen == (marked == 1));
+        pod_model_agents_begin(&M);                                       // a2 leaves the model
+        pod_model_agent(&M, "a1", "Alpha", "claude", "mac");
+        pod_model_agent(&M, "a3", "Gamma", "gemini", "box");
+        pod_model_agent(&M, "a4", "Delta", "claude", "box");
+        pod_model_agents_end(&M);
+        pod_model_clock(&M, 1300);
+        pod_nav_sync(&N, &M);
+        if (marked) CHECK(N.depth == 2 && top()->view == POD_V_TALK_LIST && !N.sending);
+        else CHECK(N.depth == 3 && top()->view == POD_V_TALK && N.sending);   // its result, still to come, ends it (talk_over)
+    }
+    pod_model_random(NULL);
+}
+
 // The Reply's sent check (D18), kept in the card: nothing under it moves, and BACK or NEEDS_HOME end it at the root.
 static void nav_test_needs_sent_check(void) {
     for (int way = 0; way < 2; way++) {
@@ -2533,6 +2558,7 @@ int main(void) {
     nav_test_needs_talk_send_room_recap();
     nav_test_needs_back_from_talk_frames();
     nav_test_needs_talk_over_and_unsend();
+    nav_test_needs_sent_agent_leaves_after_its_result();
     nav_test_needs_talk_frame_survives_sync();
     nav_test_needs_sent_check();
     nav_test_gone_tab_pops_to_talk_list();
