@@ -58,6 +58,12 @@ class _App extends AppNotifier {
 
   final asked = <String>[];
 
+  /// What the machine answers the next Start with, when it does not take it.
+  Object? startRefused;
+
+  /// Holds the Start's answer until it completes.
+  Completer<void>? startHeld;
+
   /// What the machine answers the next Stop with, when it does not take it.
   Object? stopRefused;
 
@@ -112,8 +118,11 @@ class _App extends AppNotifier {
       asked.add('retry $agentId');
 
   @override
-  Future<void> agentBrowserStart(String machineId, String agentId) async =>
-      asked.add('start $agentId');
+  Future<void> agentBrowserStart(String machineId, String agentId) async {
+    asked.add('start $agentId');
+    if (startHeld case final held?) await held.future;
+    if (startRefused case final refused?) throw refused;
+  }
 
   @override
   Future<void> agentBrowserStop(String machineId, String agentId) async {
@@ -478,6 +487,83 @@ void main() {
     app.answer();
     await tester.pump();
     expect(key('browser-screen'), findsOneWidget);
+  });
+
+  testWidgets('Start shows "Starting browser…" at once, then each step, then '
+      'the screen', (tester) async {
+    app.startHeld = Completer<void>();
+    await show(tester, null);
+    await tester.tap(key('swarm-browser-start'));
+    await tester.pump();
+    expect(app.asked, ['start a1']);
+    expect(find.text('Starting browser…'), findsOneWidget);
+    expect(key('swarm-browser-start'), findsNothing);
+    app.browser(const AgentBrowser(state: 'setup', step: 'building'));
+    await tester.pump();
+    expect(find.text('Building browser'), findsOneWidget);
+    app.browser(const AgentBrowser(state: 'starting'));
+    await tester.pump();
+    expect(find.text('Starting browser…'), findsOneWidget);
+    // The machine answers the Start after its frame: the browser stays as it says.
+    app.startHeld!.complete();
+    await tester.pump();
+    app.browser(ready);
+    await tester.pump();
+    app.answer();
+    await tester.pump();
+    await tester.pump();
+    expect(key('browser-screen'), findsOneWidget);
+  });
+
+  testWidgets('a Start the machine refuses says why, in its own line', (
+    tester,
+  ) async {
+    for (final (code, line) in [
+      ('NOT_RUNNING', 'Faye isn\'t running'),
+      ('SERVICE_UNAVAILABLE', 'Browser didn\'t answer. Try again.'),
+      ('NOT_ALLOWED', 'Browser isn\'t available for this agent'),
+      ('UNSUPPORTED', 'Update Harness on Ken Mac first'),
+      ('SOMETHING_NEW', 'Browser isn\'t available on Ken Mac right now'),
+    ]) {
+      app.startRefused = WsRequestFailure(
+        responseType: 'agent_browser_start_result',
+        code: code,
+      );
+      await show(tester, null);
+      await tester.tap(key('swarm-browser-start'));
+      await tester.pump();
+      await tester.pump();
+      expect(find.text(line), findsOneWidget, reason: code);
+      expect(find.text('Starting browser…'), findsNothing, reason: code);
+      expect(key('swarm-browser-start'), findsOneWidget, reason: code);
+      await tester.pumpWidget(const SizedBox());
+    }
+  });
+
+  testWidgets('a Start taken with no frame after it goes back to off, and '
+      'says so in the log', (tester) async {
+    final previousLog = appLog;
+    final stream = LogStream();
+    appLog = StreamAppLog(stream);
+    addTearDown(() => appLog = previousLog);
+    await show(tester, null);
+    await tester.tap(key('swarm-browser-start'));
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('Starting browser…'), findsOneWidget);
+    await tester.pump(BrowserStream.openTimeout);
+    await tester.pump();
+    expect(find.text('Starting browser…'), findsNothing);
+    expect(find.text('A sandboxed Chrome the agent drives'), findsOneWidget);
+    expect(key('swarm-browser-start'), findsOneWidget);
+    expect(
+      stream.entries.where(
+        (e) =>
+            e.category == 'browser' &&
+            e.message == 'browser on m did not start',
+      ),
+      hasLength(1),
+    );
   });
 
   // anh Dee, 2026-11-12: Stop showed "Starting browser…" while the browser was being stopped.
