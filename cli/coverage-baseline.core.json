@@ -16,7 +16,7 @@
   "engines/kit/homeCatalog.ts": {"statements": 3, "branches": 2, "functions": 0, "lines": 1},
   "engines/kit/hookRemovalOutcome.ts": {"statements": 1, "branches": 2, "functions": 0, "lines": 0},
   "engines/kit/hookReview.ts": {"statements": 11, "branches": 8, "functions": 0, "lines": 5},
-  "engines/kit/hookSettings.ts": {"statements": 4, "branches": 11, "functions": 1, "lines": 1},
+  "engines/kit/hookSettings.ts": {"statements": 4, "branches": 10, "functions": 1, "lines": 1},
   "engines/kit/identityScan.ts": {"statements": 10, "branches": 8, "functions": 2, "lines": 5},
   "engines/kit/launchArgs.ts": {"statements": 0, "branches": 1, "functions": 0, "lines": 0},
   "engines/kit/launchExecutable.ts": {"statements": 12, "branches": 11, "functions": 0, "lines": 3},
