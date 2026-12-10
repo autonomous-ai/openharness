@@ -566,6 +566,24 @@ describe('who, and the names it learns', () => {
     expect(list).not.toContain('evil')
   })
 
+  it('a harness whose computer has not told its name is listed as harness-<id>, and that name reaches it before and after its name is told', async () => {
+    // phone joins `web` within the minute m2 was asked: nothing names it here yet. A request that asks m2 learns its name
+    // before it matches, and the name listed must still reach it (tester, 2026-12-10: an older computer's harnesses were
+    // listed so, and send, keys and show refused that very name).
+    const t = setup({ answer: (_machineId, payload) => (payload.action === 'press_account' ? { state: 'sent' } : undefined) })
+    await t.ask({ action: 'send', pane: '%1' })
+    t.tabs[1].panes = [builder, pm, phone]
+    t.tick(FRESH_MS)
+    expect(String((await t.ask({ action: 'send', pane: '%1' })).roster)).toContain('  "web": builder-buil, pm-pm, harness-phon')
+    const byListed = async () => [await t.ask({ action: 'send', pane: '%1', to: 'harness-phon', text: 'x' }),
+      await t.ask({ action: 'keys', pane: '%1', to: 'harness-phon', keys: ['Esc'] }), await t.ask({ action: 'resolve', name: 'harness-phon' })]
+    expect(await byListed()).toEqual([expect.objectContaining({ recipients: [{ name: 'harness-phon', state: 'queued' }] }),
+      { id: expect.any(String), state: 'sent' }, { machineId: 'm2', agentId: 'phone', name: 'harness-phon', machine: 'laptop' }])
+    t.tick(WHO_MS)
+    expect(await byListed()).toEqual([expect.objectContaining({ recipients: [{ name: 'phone-phon', state: 'queued' }] }),
+      { id: expect.any(String), state: 'sent' }, { machineId: 'm2', agentId: 'phone', name: 'phone-phon', machine: 'laptop' }])
+  })
+
   it('forgets the names of harnesses that left the directory', async () => {
     let away = false
     const t = setup({ answer: (_machineId, payload) => {
