@@ -22,8 +22,16 @@ def digits(location):
 
 
 def parent(loc_digits):
-    """The parent hub: the location with its last non-zero nibble dropped (311 -> 31)."""
+    """The parent hub told from location digits alone: the last one dropped (311 -> 31)."""
     return loc_digits[:-1].rstrip("0")
+
+
+def hub(location):
+    """The locationID of the hub a board hangs off: its last port nibble cleared (0x03110000 -> 0x03100000)."""
+    for shift in range(0, 24, 4):
+        if location >> shift & 0xF:
+            return location & ~(0xF << shift)
+    return location
 
 
 def fail(message):
@@ -64,10 +72,16 @@ def main():
     except (OSError, subprocess.SubprocessError, plistlib.InvalidFileException, ValueError) as e:
         fail(f"cannot read the USB device list: {e}")
     found = list(boards(tree)) if isinstance(tree, dict) else []
-    if target not in {digits(b["locationID"]) for b in found}:
+    mine = {b["locationID"] for b in found if digits(b["locationID"]) == target}
+    if mine:
+        # The name drops the controller byte's leading zero (0x00110000 and 0x01100000 are both 11), so the hub is told
+        # from the listed board's locationID, not from the name.
+        hubs = {hub(location) for location in mine}
+        others = [b for b in found if b["locationID"] not in mine and hub(b["locationID"]) in hubs]
+    else:
         print(f"usb_neighbours: {args.port} is not in the USB device list", file=sys.stderr)
-    others = [b for b in found if digits(b["locationID"]) != target
-              and parent(digits(b["locationID"])) == parent(target)]
+        others = [b for b in found if digits(b["locationID"]) != target
+                  and parent(digits(b["locationID"])) == parent(target)]
     for b in others:
         print(f"/dev/cu.usbmodem{digits(b['locationID'])}01 (location 0x{b['locationID']:08x}, "
               f"serial {b.get('USB Serial Number', 'unknown')})")
