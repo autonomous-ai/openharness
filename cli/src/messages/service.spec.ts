@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
-import type { BackendNotice, TurnDelivery } from '../core/api.js'
+import type { Asker, BackendNotice, TurnDelivery } from '../core/api.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import { HACHI_ID } from '../dsh/builtinIds.js'
 import { fakeCore } from '../testing/fakeCore.js'
@@ -27,6 +27,10 @@ afterEach(() => { vi.useRealTimers(); rmSync(root, { recursive: true, force: tru
 
 const OWNER_LOCAL = { local: true, owner: true }
 const OWNER_REMOTE = { local: false, owner: true }
+/** Another of the owner's computers, m2, over its own link: the relay's record names it, as the core hands it over. */
+const OWNER_LAPTOP: Asker = { local: false, owner: true, machine: { machineId: 'm2', label: 'laptop' } }
+/** The spec's not-yours line (section 10), copied here to check the words the person reads. */
+const NOT_FROM_ASKER = { error: 'NOT_YOURS', detail: 'That request did not come from the computer it names.' }
 const session = (agentId: string, pane: string, engine = 'claude', cwd = `/work/${agentId}`) =>
   ({ agentId, sessionId: `s-${agentId}`, engine, cwd, tmuxPane: pane, runtimes: [{ backend: 'tmux', paneId: pane }], active: true, title: agentId }) as unknown as RegisteredSession
 /** A harness in a pty host pane: its `tmuxPane` is that pane's id, which a tmux pane may also have. */
@@ -87,7 +91,7 @@ function setup(over: Setup = {}) {
   })
   const service = startAgentMessages(core, { stateDir: join(root, 'state'), inboxRoot: join(root, 'inbox-root'), rpc: over.rpc ? over.rpc : rpc, now: () => clock, changed,
     watchSetting: (_path, heard) => { watchers.add(heard); return () => { watchers.delete(heard) } } })
-  const ask = (payload: Record<string, unknown>, asker = OWNER_LOCAL) => service.requests.agent_messages!(payload, asker)
+  const ask = (payload: Record<string, unknown>, asker: Asker = OWNER_LOCAL) => service.requests.agent_messages!(payload, asker)
   return {
     service, ask, delivered, quiet, windows, backend, rpcCalls, agents, tabs, directory, changed, watchers,
     inbox: new PaneInbox(join(root, 'inbox-root')),
@@ -496,7 +500,7 @@ describe('a harness and the harnesses it started', () => {
   it('a hand-over an older machine logged under `started` is failed even between two in one tab', async () => {
     const t = setup()
     const answer = await t.ask({ action: 'deliver', message: { id: 'm00000cc', tabId: 'started', text: 'hi', at: 5,
-      from: { machineId: 'm2', agentId: 'phone', name: 'phone', engine: 'claude', machine: 'laptop' }, to: [{ machineId: 'm1', agentId: 'api', name: 'api' }] } }, OWNER_REMOTE)
+      from: { machineId: 'm2', agentId: 'phone', name: 'phone', engine: 'claude', machine: 'laptop' }, to: [{ machineId: 'm1', agentId: 'api', name: 'api' }] } }, OWNER_LAPTOP)
     expect(answer.statuses).toEqual([expect.objectContaining({ agentId: 'api', state: 'failed', reason: 'it was sent outside any tab' })])
     expect(t.delivered).toEqual([])
   })
@@ -517,33 +521,43 @@ describe('a harness and the harnesses it started', () => {
     ledger.append({ at: 5, depth: 1, by: { machineId: 'm2', agentId: 'lead', name: 'lead', engine: 'claude' }, child: { machineId: 'm1', agentId: 'api', name: 'api' } })
     const row = { at: 9, from: { machineId: 'm2', agentId: 'hachi' }, handed: { machineId: 'm1', agentId: 'web' } }
     expect((await t.ask({ action: 'handed', row }, OWNER_LOCAL)).error).toBe('REMOTE_ONLY')
-    expect((await t.ask({ action: 'handed' }, OWNER_REMOTE)).error).toBe('INVALID_RECORD')
-    expect((await t.ask({ action: 'handed', row: { ...row, handed: { machineId: 'm3', agentId: 'web' } } }, OWNER_REMOTE)).error).toBe('INVALID_RECORD')
+    expect((await t.ask({ action: 'handed' }, OWNER_LAPTOP)).error).toBe('INVALID_RECORD')
+    expect((await t.ask({ action: 'handed', row: { ...row, handed: { machineId: 'm3', agentId: 'web' } } }, OWNER_LAPTOP)).error).toBe('INVALID_RECORD')
     // Only what Hachi started, as this machine records it, and only by that Hachi.
-    expect((await t.ask({ action: 'handed', row: { ...row, from: { machineId: 'm2', agentId: 'lead' }, handed: { machineId: 'm1', agentId: 'api' } } }, OWNER_REMOTE)).error).toBe('NOT_YOURS')
-    expect((await t.ask({ action: 'handed', row: { ...row, from: { machineId: 'm2', agentId: 'other' } } }, OWNER_REMOTE)).error).toBe('NOT_YOURS')
-    expect(await t.ask({ action: 'handed', row }, OWNER_REMOTE)).toEqual({ handed: true })
+    expect((await t.ask({ action: 'handed', row: { ...row, from: { machineId: 'm2', agentId: 'lead' }, handed: { machineId: 'm1', agentId: 'api' } } }, OWNER_LAPTOP)).error).toBe('NOT_YOURS')
+    expect((await t.ask({ action: 'handed', row: { ...row, from: { machineId: 'm2', agentId: 'other' } } }, OWNER_LAPTOP)).error).toBe('NOT_YOURS')
+    expect(await t.ask({ action: 'handed', row }, OWNER_LAPTOP)).toEqual({ handed: true })
     expect(ledger.parentOf({ machineId: 'm1', agentId: 'web' })).toBeNull()
     // Asked again (its answer was lost): done once.
-    expect(await t.ask({ action: 'handed', row }, OWNER_REMOTE)).toEqual({ handed: true })
+    expect(await t.ask({ action: 'handed', row }, OWNER_LAPTOP)).toEqual({ handed: true })
     expect(readFileSync(ledgerPath(root), 'utf8').split('\n').filter((line) => line.includes('"handed"'))).toHaveLength(1)
   })
 
   it('keep the record of a harness another machine started here, from that machine only', async () => {
     const t = setup()
     const row = { at: 5, depth: 2, by: { machineId: 'm2', agentId: 'phone', name: 'phone', engine: 'claude' }, child: { machineId: 'm1', agentId: 'web', name: 'web' } }
-    expect(await t.ask({ action: 'started', row }, OWNER_REMOTE)).toEqual({ recorded: true })
+    expect(await t.ask({ action: 'started', row }, OWNER_LAPTOP)).toEqual({ recorded: true })
     expect(new Ledger(ledgerPath(root)).parentOf({ machineId: 'm1', agentId: 'web' })).toMatchObject({ depth: 2, by: { machineId: 'm2' } })
     expect((await t.ask({ action: 'started', row }, OWNER_LOCAL)).error).toBe('REMOTE_ONLY')
-    expect((await t.ask({ action: 'started', row: { ...row, child: { ...row.child, machineId: 'm3' } } }, OWNER_REMOTE)).error).toBe('INVALID_RECORD')
-    expect((await t.ask({ action: 'started', row: { ...row, by: { ...row.by, machineId: 'm1' } } }, OWNER_REMOTE)).error).toBe('INVALID_RECORD')
-    expect((await t.ask({ action: 'started' }, OWNER_REMOTE)).error).toBe('INVALID_RECORD')
-    expect((await t.ask({ action: 'started', row: { ...row, child: { ...row.child, agentId: 'nobody' } } }, OWNER_REMOTE)).error).toBe('UNKNOWN_HARNESS')
+    expect((await t.ask({ action: 'started', row: { ...row, child: { ...row.child, machineId: 'm3' } } }, OWNER_LAPTOP)).error).toBe('INVALID_RECORD')
+    expect((await t.ask({ action: 'started', row: { ...row, by: { ...row.by, machineId: 'm1' } } }, OWNER_LAPTOP)).error).toBe('INVALID_RECORD')
+    expect((await t.ask({ action: 'started' }, OWNER_LAPTOP)).error).toBe('INVALID_RECORD')
+    expect((await t.ask({ action: 'started', row: { ...row, child: { ...row.child, agentId: 'nobody' } } }, OWNER_LAPTOP)).error).toBe('UNKNOWN_HARNESS')
     // The record lets neither message the other: phone is no teammate of web's.
     const delivered = await t.ask({ action: 'deliver', message: { id: 'm00000bb', tabId: 'started', text: 'hi', at: 5,
-      from: { machineId: 'm2', agentId: 'phone', name: 'phone', engine: 'claude', machine: 'laptop' }, to: [{ machineId: 'm1', agentId: 'web', name: 'web' }] } }, OWNER_REMOTE)
+      from: { machineId: 'm2', agentId: 'phone', name: 'phone', engine: 'claude', machine: 'laptop' }, to: [{ machineId: 'm1', agentId: 'web', name: 'web' }] } }, OWNER_LAPTOP)
     expect(delivered.statuses).toEqual([expect.objectContaining({ agentId: 'web', state: 'failed' })])
     expect(t.delivered).toEqual([])
+  })
+
+  // The sending computer is the relay's record (`Asker.machine`), never the record's word for itself.
+  it('started: refuses a record whose starter\'s computer is not the one the relay names', async () => {
+    const t = setup()
+    const row = { at: 5, depth: 2, by: { machineId: 'm2', agentId: 'phone', name: 'phone', engine: 'claude' }, child: { machineId: 'm1', agentId: 'web', name: 'web' } }
+    expect(await t.ask({ action: 'started', row }, { local: false, owner: true, machine: { machineId: 'm3', label: 'desk' } })).toEqual(NOT_FROM_ASKER)
+    // A pairing record that names no computer names none of them.
+    expect(await t.ask({ action: 'started', row }, OWNER_REMOTE)).toEqual(NOT_FROM_ASKER)
+    expect(new Ledger(ledgerPath(root)).parentOf({ machineId: 'm1', agentId: 'web' })).toBeNull()
   })
 
   it('stay apart across machines: another machine checks against its own tabs', async () => {
