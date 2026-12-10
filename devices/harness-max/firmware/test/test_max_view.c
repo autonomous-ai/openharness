@@ -1268,19 +1268,22 @@ static void test_page_done(void)
     // Frame 07's chip: the Done ink on #06231a.
     check_chip_at(name->x + name->w + 28, 40 + (mx_sb_52.height - 60) / 2, DONE, 0x06231A, "Done " MID " 2m ago");
 
+    // Frame 07 draws the recap as one paragraph: its sentences joined with a space, wrapped on words, so the five
+    // short ones run on in the long one's second row (and a third) rather than each starting a row.
     const ht_run_t *rows[5];
-    CHECK(runs_of(&mx_rg_36, rows, 5) == 4);
-    for (int k = 0; k < 4; k++) {
+    const int n = runs_of(&mx_rg_36, rows, 5);
+    CHECK(n == 3 && hits.recap_rows == 3);
+    char drawn[512] = "", joined[512];
+    for (int k = 0; k < n; k++) {
         CHECK(rows[k]->x == 560 && rows[k]->y == 140 + 48 * k && rows[k]->fg == ht_rgb(WORDS));
         CHECK(rows[k]->x + rows[k]->w <= 1710);
+        if (k) strcat(drawn, " ");
+        strcat(drawn, rows[k]->text);
     }
-    char joined[256];
-    snprintf(joined, sizeof joined, "%s %s", rows[0]->text, rows[1]->text);
-    CHECK(!strcmp(joined, lines[0]));   // a long line wraps on a word
-    CHECK(!strcmp(rows[2]->text, "Second line."));
-    // Three more lines follow the fourth row, and it gets no dots: the recap scrolls to them.
-    CHECK(!strcmp(rows[3]->text, "Third line."));
-    CHECK(hits.recap_rows == 7);
+    snprintf(joined, sizeof joined, "%s %s %s %s %s %s", lines[0], lines[1], lines[2], lines[3], lines[4], lines[5]);
+    CHECK(!strcmp(drawn, joined));
+    const char *second = strstr(rows[1]->text, "Second line.");
+    CHECK(second != NULL && second > rows[1]->text);   // after the long sentence's end, in the same row
     const ht_run_t *clock[1];
     CHECK(runs_of(&mx_sb_112, clock, 1) == 0);
     check_tap_to_talk(true);
@@ -1288,13 +1291,12 @@ static void test_page_done(void)
     CHECK(icon != NULL && icon->bitmap.pixels == max_app_icon_72("orca")->rgb565);
 
     // A recap the model cut (its source ended "…", or it ran out of room) ends with dots too, as the Pro's recap does,
-    // also when its lines fit the four rows.
+    // also when its sentences fit the four rows.
     recap(d, "Fixed the flaky login test.", "Second line.");
     d->recap_cut = true;
     draw_page_at(NOW);
-    CHECK(runs_of(&mx_rg_36, rows, 5) == 2);
-    CHECK(!strcmp(rows[0]->text, "Fixed the flaky login test."));
-    CHECK(!strncmp(rows[1]->text, "Second line.", 12) && ends_with_dots(rows[1]->text));
+    CHECK(runs_of(&mx_rg_36, rows, 5) == 1 && hits.recap_rows == 1);
+    CHECK(!strncmp(rows[0]->text, "Fixed the flaky login test. Second line.", 40) && ends_with_dots(rows[0]->text));
 }
 
 static void page_chip_is(uint32_t secs, const char *want)
@@ -1330,33 +1332,56 @@ static void test_page_chip_texts(void)
     page_chip_is(30, "Failed");
 }
 
-// A Done agent with the recap "Line 1." to "Line 10.", one row each, its page open.
-static pod_agent_t *ten_lines(void)
+// Sentence i (from 1) of ten_rows' recap: one word, "Line<i>-xx...x.", at least 420 px wide, so two share a row and a
+// third does not fit beside them.
+static void row_word(char out[64], int i)
+{
+    int len = snprintf(out, 64, "Line%d-", i);
+    while (ht_pro_width(&mx_rg_36, out) < 420 && len < 60) {
+        out[len++] = 'x';
+        out[len] = 0;
+    }
+    strcat(out, ".");
+    const int w = ht_pro_width(&mx_rg_36, out), space = ht_pro_width(&mx_rg_36, " ");
+    CHECK(2 * w + space <= 1150 && 3 * w + 2 * space > 1150);
+}
+
+// Row r (from 1) of ten_rows' recap: its two sentences, one space apart.
+static void row_text(char out[128], int r)
+{
+    char a[64], b[64];
+    row_word(a, 2 * r - 1);
+    row_word(b, 2 * r);
+    snprintf(out, 128, "%s %s", a, b);
+}
+
+// A Done agent with a recap of twenty one-word sentences, two to a row: ten rows, its page open.
+static pod_agent_t *ten_rows(void)
 {
     fresh();
     pod_agent_t *d = agent(0, "flaky-e2e", "claude", POD_DONE);
     d->has_act = true;
     d->act_ms = NOW - 120000;
-    char text[10][16];
-    const char *lines[10];
-    for (int i = 0; i < 10; i++) {
-        snprintf(text[i], sizeof text[i], "Line %d.", i + 1);
+    char text[20][64];
+    const char *lines[20];
+    for (int i = 0; i < 20; i++) {
+        row_word(text[i], i + 1);
         lines[i] = text[i];
     }
-    recap_n(d, 10, lines);
+    recap_n(d, 20, lines);
     page(d, MAX_STATE_DONE, NULL, MAX_STATE_RESTING);
     return d;
 }
 
-// The four rows drawn are "Line <first>." on, at x 560 and 48 px apart from y 140; none ends in dots but the fourth
-// when `dots_last` is set.
+// The four rows drawn are ten_rows' rows from `first` on, at x 560 and 48 px apart from y 140; none ends in dots but
+// the fourth when `dots_last` is set.
 static void check_recap_rows(int first, bool dots_last)
 {
     const ht_run_t *rows[5];
     CHECK(runs_of(&mx_rg_36, rows, 5) == 4);
     for (int k = 0; k < 4; k++) {
-        char want[16];
-        snprintf(want, sizeof want, "Line %d.", first + k);
+        char want[128];
+        row_text(want, first + k);
         CHECK(rows[k]->x == 560 && rows[k]->y == 140 + 48 * k);
         if (k == 3 && dots_last) CHECK(!strncmp(rows[k]->text, want, strlen(want)) && ends_with_dots(rows[k]->text));
         else CHECK(!strcmp(rows[k]->text, want));
@@ -1367,7 +1392,7 @@ static void check_recap_rows(int first, bool dots_last)
 // is drawn.
 static void test_recap_scrolls(void)
 {
-    pod_agent_t *d = ten_lines();
+    pod_agent_t *d = ten_rows();
     sc.recap_scroll = 3;
     draw_page_at(NOW);
     check_recap_rows(4, false);
@@ -1385,7 +1410,7 @@ static void test_recap_scrolls(void)
 // A scroll past the end (a stale one, after a shorter recap) shows the last four rows, never blank ones.
 static void test_recap_scroll_clamps(void)
 {
-    ten_lines();
+    ten_rows();
     sc.recap_scroll = 99;
     draw_page_at(NOW);
     check_recap_rows(7, false);
@@ -1394,21 +1419,22 @@ static void test_recap_scroll_clamps(void)
 // A vertical drag scrolls the text box of a recap longer than four rows, and nothing else.
 static void test_recap_touch(void)
 {
-    ten_lines();
+    ten_rows();
     draw_page_at(NOW);
     const max_touch_t t = max_view_touch(&hits, 600, 200);
     CHECK(t.hit != NULL && t.hit->kind == MAX_HIT_PAGE && t.drag_ok);
     CHECK(!max_view_touch(&hits, 600, 400).drag_ok);    // the hint row
     CHECK(!max_view_touch(&hits, 1720, 200).drag_ok);   // right of the box, still the page
 
+    // Three short sentences share one row: nothing to scroll.
     recap_n(&m.agents[0], 3, (const char *const[]){"Line 1.", "Line 2.", "Line 3."});
     draw_page_at(NOW);
-    CHECK(hits.recap_rows == 3);
+    CHECK(hits.recap_rows == 1);
     for (int y = 0; y < 480; y += 40)
         for (int x = 0; x < 1920; x += 40) CHECK(!max_view_touch(&hits, x, y).drag_ok);
 
     // A page that is not Done holds no recap rows, though the last frame did.
-    ten_lines();
+    ten_rows();
     draw_page_at(NOW);
     CHECK(hits.recap_rows == 10);
     sc.cell_state[0] = MAX_STATE_RESTING;
