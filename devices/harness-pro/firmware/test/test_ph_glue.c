@@ -4028,8 +4028,8 @@ static void needs_wakes_for_what_it_draws(void) {
     pod_model_random(NULL);
 }
 
-// The glass's wake lands on the 33 ms frame (POD_PET_STEP_MS), never between, on what is drawn from the clock alone (#5086): All clear
-// in each style while something moves, and listening's waves. The Talk list's equaliser keeps the 66 ms beat.
+// The glass's wake lands on the 33 ms frame (POD_PET_STEP_MS), never between, on what is drawn from the clock alone (#5086): the calm
+// screen in each style while something moves, and listening's waves. The Talk list's equaliser keeps the 66 ms beat.
 static bool on_frame(uint32_t t) { const uint32_t w = pod_ui_wake_ms(&U, t); return w >= 1 && w <= POD_PET_STEP_MS && (t + w) % POD_PET_STEP_MS == 0; }
 static void needs_clock_scenes_every_frame(void) {
     for (int c = POD_CALM_STANDBY; c <= POD_CALM_ORBIT; c++) {

@@ -52,9 +52,9 @@ void pod_pet_draw_on(ht_scene_t *s, int x, int y, int side, const char *engine, 
 // How many times a scene's extent has been measured (a test hook): each (scene, level) the player asks for is measured once.
 unsigned pod_pet_extent_scans(void);
 int pod_pet_ink_h(const char *engine, pod_scene_t scene, int side, unsigned zoom8);
-// 1000 / 30: the frame rate of anything drawn in code from the clock. The Pro's All clear and listening's waves and bars redraw on
-// it (#5086): on the Pro their frames cost 1 to 10 ms (StandBy ~1, listening ~3, Ripple ~10), well inside 33. The Max, whose frames
-// cost up to ~50 ms, keeps its listening on the 66 ms beat (pod_pet_next_beat_ms).
+// 1000 / 30: the frame rate of anything drawn in code from the clock. The Pro's calm screen and listening's waves and bars redraw on
+// it (#5086): on the Pro their frames cost ~3 ms at most (StandBy ~1, listening ~3), well inside 33. The Max, whose frames cost up to
+// ~50 ms, keeps its listening on the 66 ms beat (pod_pet_next_beat_ms).
 #define POD_PET_STEP_MS 33
 #define POD_PH_ANIM_MS 66    // Pets: the equaliser, the spinner and the working mark (about 15 fps; a new height every 66 ms)
 // Milliseconds (>= 1) from clock_ms until what pod_pet_draw draws next changes, from the same step clock it draws by.

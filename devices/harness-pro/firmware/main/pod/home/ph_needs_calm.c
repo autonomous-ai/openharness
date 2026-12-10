@@ -1,4 +1,4 @@
-// The Needs mode's empty screen (spec "Nothing waits", mockup v7's `empty`): StandBy, Ripple or Orbit, the one nav->calm names. B8 picks it
+// The Needs mode's empty screen (spec "Nothing waits", mockup v7's `empty`): StandBy or Orbit, the one nav->calm names. B8 picks it
 // with pod_model_calm_pick each time the screen begins and keeps it while it shows (D3). Pure black (D1); the Pro draws no alpha, so every
 // fade is a colour mixed over black first. No hits. ph.h has the pixels; v7 the timing.
 #include <stdio.h>
@@ -14,14 +14,16 @@
 enum {
     BG = PH_AGENT_BG, INK = 0xFFFFFF, GREY = PH_NEEDS_GREY, LIGHT = 0xD1D1D6, SURF2 = PH_NEEDS_SURF2, SURF = PH_NEEDS_SURF,
     CX = POD_W / 2,
-    LINE_CY = 586,   // "All clear", and the hint in its place: v7's 60 px box at y 556
     // StandBy. The digits are Inter's cap height (0.727 em, 167 px at 230), centred in v7's slot y 140..400. Inter's colon sits on the
     // x-height, low beside the digits: v7 lifts it 14 px at 250 px, 13 at 230.
     SB_MID = 270, SB_DIGITS = 167, SB_COLON_UP = 13, SB_COLON_MS = 2000, SB_COLON_LOW = 25, SB_DATE_CY = 442, SB_WORK_CY = 516,
-    // Ripple
-    RP_CY = 320, RP_D = 460, RP_BAND = 3, RP_MS = 4800, RP_STAGGER = 1600, RP_PEAK_PCT = 15, RP_INK = 90, CORE_D = 140, CHECK_D = 70,
-    // Orbit: the count's baseline puts v7's 96 px digit (line-height 100) and "working" in its 400 x 120 box at y 220, as flex centres them.
-    OR_CY = 300, OR_D1 = 400, OR_D2 = 260, OR_BAND = 2, OR_MS = 24000, OR_NUM_BASE = 296, OR_LABEL_CY = 330,
+    // Orbit: the count's baseline puts v7's 96 px digit (line-height 100) and "working" in its 400 x 120 box centred on the rings, as flex
+    // centres them.
+    OR_CY = 360, OR_D1 = 400, OR_D2 = 260, OR_BAND = 2, OR_MS = 24000, OR_NUM_BASE = 356, OR_LABEL_CY = 390, OR_HINT_CY = 640,
+    // Claude asleep in Orbit. A 168 px square draws the small pet at exactly 1x (pod_pet's rest zoom), its ink centred on (360, 372).
+    PET_SIDE = 168, PET_X = CX - PET_SIDE / 2, PET_Y = 372 - PET_SIDE / 2, BREATH_MS = 4000, BREATH_UP = 2,
+    LID_DOWN = 10, LID_H = 4,   // the lid's rows from the eye's top: low in the eye, 2 rows above its foot
+    Z_MS = 6000, Z_STAGGER = 2000, Z_X = 430, Z_Y = 290, Z_DX = 34, Z_DY = 64, Z_IN_PCT = 20, Z_INK = 90,
 };
 
 static int tri(uint32_t t, uint32_t period)   // 0..100..0
@@ -44,7 +46,7 @@ static int on_baseline(ht_scene_t *s, int x, int base, const ht_pro_font_t *f, u
     return w;
 }
 
-// The line where "All clear" or "N working" would be while the link is down: the hint, or nothing.
+// The line where "N working" would be while the link is down: the hint, or nothing.
 static void hint(ht_scene_t *s, const pod_model_t *m, int cy)
 {
     const char *line = ph_link_hint_line(m->hint);
@@ -55,28 +57,6 @@ static void hint(ht_scene_t *s, const pod_model_t *m, int cy)
 static void ring(ht_scene_t *s, int cy, int d, int band, unsigned rgb)
 {
     pod_arc(s, CX * 16, cy * 16, d * 8 - band * 8, band * 16, 90, 180, C(rgb));
-}
-
-void ph_check(ht_scene_t *s, int cx, int cy, int size, unsigned rgb)
-{
-    const uint16_t ink = C(rgb);
-    // The path's points in 16ths of a px, from tenths of the box's 24 units.
-    const int x0 = cx * 16 - size * 8, y0 = cy * 16 - size * 8;
-#define U(t) ((t) * size * 16 / 240)
-    const int ax = x0 + U(50), ay = y0 + U(125), bx = x0 + U(95), by = y0 + U(170), qx = x0 + U(190), qy = y0 + U(75);
-#undef U
-    // Both strokes run at 45 degrees, so half the 2.8-unit stroke is 1.4 / sqrt 2 = 0.99 units along each axis.
-    const int o = size * 16 * 99 / 2400;
-    // A -> B runs down and right: its sides lie (+o, -o) and (-o, +o) off it. Two triangles share the diagonal, marked inner.
-    pod_tri_inner(s, ax + o, ay - o, bx + o, by - o, bx - o, by + o, ink, 1u << 2);
-    pod_tri_inner(s, ax + o, ay - o, bx - o, by + o, ax - o, ay + o, ink, 1u << 0);
-    // B -> C runs up and right: its sides lie (+o, +o) and (-o, -o) off it.
-    pod_tri_inner(s, bx - o, by - o, qx - o, qy - o, qx + o, qy + o, ink, 1u << 2);
-    pod_tri_inner(s, bx - o, by - o, qx + o, qy + o, bx + o, by + o, ink, 1u << 0);
-    // The round caps and join: a dot the stroke's width across on each point.
-    const int d = size * 28 / 240;
-    const int pts[3][2] = {{ax, ay}, {bx, by}, {qx, qy}};
-    for (int i = 0; i < 3; i++) ht_pro_rect_aa(s, (pts[i][0] - d * 8 + 8) >> 4, (pts[i][1] - d * 8 + 8) >> 4, d, d, d / 2, ink);
 }
 
 static void standby(ht_scene_t *s, const pod_model_t *m, uint32_t now_ms)
@@ -107,24 +87,6 @@ static void standby(ht_scene_t *s, const pod_model_t *m, uint32_t now_ms)
     ph_text(s, x + PH_EQ_W + PH_EQ_GAP, SB_WORK_CY, tw + 2, &ph_rg_28, LIGHT, line);
 }
 
-static void ripple(ht_scene_t *s, const pod_model_t *m, uint32_t now_ms)
-{
-    const uint32_t peak = RP_MS * RP_PEAK_PCT / 100;
-    for (uint32_t k = 0; k < 3; k++) {
-        const uint32_t p = (now_ms % RP_MS + RP_MS - k * RP_STAGGER) % RP_MS, left = RP_MS - p;   // ms into ring k's cycle, and to its end
-        const unsigned ink = p < peak ? RP_INK * p / peak : RP_INK * left / (RP_MS - peak);
-        if (!ink) continue;
-        // 0.3 -> 1.0 of the size, eased out: 1 - (1 - p)^2 of the way.
-        const int d = RP_D * 30 / 100 + (int)((uint64_t)RP_D * 70 * ((uint64_t)RP_MS * RP_MS - (uint64_t)left * left) / (100ull * RP_MS * RP_MS));
-        ring(s, RP_CY, d, RP_BAND, ph_mix(GREY, BG, ink));
-    }
-    const int core = CORE_D * (94 + 10 * tri(now_ms, RP_MS) / 100) / 100;   // 0.94 -> 1.04 -> 0.94
-    ht_pro_rect_aa(s, CX - core / 2, RP_CY - core / 2, core, core, core / 2, C(SURF2));
-    if (!m->linked) { hint(s, m, LINE_CY); return; }   // D26: the check says "All clear" in a picture, which may be untrue
-    ph_check(s, CX, RP_CY, CHECK_D, LIGHT);
-    centred(s, LINE_CY, &ph_sb_48, INK, "All clear");
-}
-
 // sin of tenths of a degree in thousandths (Bhaskara I's rational form, within 0.0017: a third of a px on Orbit's 199 px radius); no
 // floats. Tenths, as whole degrees would move the dots only every 67 ms (24 s / 360), coarser than the 33 ms frame (#5086).
 static int sin_milli(int deg10)
@@ -134,13 +96,54 @@ static int sin_milli(int deg10)
     return deg10 < 1800 ? v : -v;
 }
 
+static uint16_t native(uint16_t panel) { return (uint16_t)(panel >> 8 | panel << 8); }   // a cell palette's panel order -> ht_rgb's
+
+// The pet's two eyes shut: each covered in the body's colour, then a lid in the eye's own dark across it. The colours are the art's:
+// the body beside the eye, the eye's middle.
+static void shut_eyes(ht_scene_t *s, const ht_run_t *pet)
+{
+    const ht_pet_t *p = pod_pet_for("claude");
+    const ht_cell_frame_t *fr = &p->cells[p->loops[HT_PET_IDLE][0].frame];
+    const int mid = PH_CALM_EYE_ROW + PH_CALM_EYE_H / 2;
+    const uint16_t body = native(fr->palette[ht_cell_at(fr, PH_CALM_EYE_COL - 1, mid)]);
+    const uint16_t dark = native(fr->palette[ht_cell_at(fr, PH_CALM_EYE_COL + PH_CALM_EYE_W / 2, mid)]);
+    for (int e = 0; e < 2; e++) {
+        const int x = pet->x + PH_CALM_EYE_COL + e * PH_CALM_EYE_GAP, y = pet->y + PH_CALM_EYE_ROW;
+        ht_pro_rect(s, x, y, PH_CALM_EYE_W, PH_CALM_EYE_H, 0, body);
+        ht_pro_rect(s, x - 1, y + LID_DOWN, PH_CALM_EYE_W + 2, LID_H, 0, dark);
+    }
+}
+
+// Claude asleep. The pet first and the z's last, so a z that comes or goes shifts no other run: only the box they share redraws.
+static void asleep(ht_scene_t *s, uint32_t now_ms)
+{
+    const int breath = now_ms % BREATH_MS < BREATH_MS / 2 ? 0 : -BREATH_UP, first = s->count;
+    // A fixed clock: the rest loop's first step, eyes open (the lids shut them), so the pet changes only with its breath.
+    pod_pet_draw_black(s, PET_X, PET_Y + breath, PET_SIDE, "claude", POD_SCENE_REST, 0, 0, 8);
+    if (s->count > first) shut_eyes(s, &s->runs[first]);
+    // The faces grow with the height: each z is in the lowest third of its drift for its first 2 s, so the three always show small,
+    // middle and large from the bottom up.
+    static const ht_pro_font_t *const face[3] = {&ph_sb_22, &ph_sb_26, &ph_sb_34};
+    const uint32_t in = Z_MS * Z_IN_PCT / 100;
+    for (uint32_t k = 0; k < 3; k++) {
+        const uint32_t p = (now_ms % Z_MS + Z_MS - k * Z_STAGGER) % Z_MS;   // ms into z k's drift
+        const unsigned ink = p < in ? Z_INK * p / in : Z_INK * (Z_MS - p) / (Z_MS - in);
+        if (!ink) continue;
+        const ht_pro_font_t *f = face[p / Z_STAGGER];
+        const int w = ht_pro_width(f, "z"), x = Z_X + (int)(Z_DX * p / Z_MS), cy = Z_Y - (int)(Z_DY * p / Z_MS);
+        ph_text(s, x - w / 2, cy, w + 2, f, ph_mix(GREY, BG, ink), "z");
+    }
+}
+
 static void orbit(ht_scene_t *s, const pod_model_t *m, uint32_t now_ms)
 {
     ring(s, OR_CY, OR_D1, OR_BAND, SURF2);
     ring(s, OR_CY, OR_D2, OR_BAND, SURF);
-    if (!m->linked) { hint(s, m, LINE_CY); return; }   // D23: the dots and the count may be untrue while the link is down
+    if (!m->linked) { hint(s, m, OR_HINT_CY); return; }   // D23: the dots, the count and the pet may be untrue while the link is down
+    const int n = pod_home_working(m);
+    if (!n) { asleep(s, now_ms); return; }
     static const uint8_t size[4] = {22, 18, 20, 16};
-    const int n = pod_home_working(m), turn = (int)(now_ms % OR_MS * 3600 / OR_MS), r = OR_D1 / 2 - OR_BAND / 2;
+    const int turn = (int)(now_ms % OR_MS * 3600 / OR_MS), r = OR_D1 / 2 - OR_BAND / 2;
     for (int i = 0, k = 0; i < m->agent_count && k < n; i++) {
         const pod_agent_t *a = &m->agents[i];
         if (pod_model_eff(m, a) != POD_WORKING) continue;
@@ -151,13 +154,10 @@ static void orbit(ht_scene_t *s, const pod_model_t *m, uint32_t now_ms)
         ht_pro_rect_aa(s, x - z / 2, y - z / 2, z, z, z / 2, C(c1));
         k++;
     }
-    if (n) {   // D28, as D24: nobody working shows no count
-        char count[8];
-        snprintf(count, sizeof count, "%d", n);
-        on_baseline(s, CX - ht_pro_width(&ph_num_96, count) / 2, OR_NUM_BASE, &ph_num_96, INK, count);
-        centred(s, OR_LABEL_CY, &ph_sb_26, GREY, "working");
-    }
-    centred(s, LINE_CY, &ph_sb_48, INK, "All clear");
+    char count[8];
+    snprintf(count, sizeof count, "%d", n);
+    on_baseline(s, CX - ht_pro_width(&ph_num_96, count) / 2, OR_NUM_BASE, &ph_num_96, INK, count);
+    centred(s, OR_LABEL_CY, &ph_sb_26, GREY, "working");
 }
 
 void ph_needs_calm(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uint32_t now_ms)
@@ -165,14 +165,13 @@ void ph_needs_calm(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uin
     ht_scene_t *s = f->scene;
     s->background = C(BG);
     if (nav->calm == POD_CALM_STANDBY) standby(s, m, now_ms);
-    else if (nav->calm == POD_CALM_ORBIT) orbit(s, m, now_ms);
-    else ripple(s, m, now_ms);
+    else orbit(s, m, now_ms);
 }
 
 uint32_t ph_needs_calm_next_ms(const pod_nav_t *nav, const pod_model_t *m, uint32_t now_ms)
 {
-    const bool still = nav->calm == POD_CALM_ORBIT && (!m->linked || pod_home_working(m) == 0);
-    // Moving: every 33 ms frame (#5086: drawn from the clock alone, at most ~10 ms a frame on the device). Still: a feed (the link, a
-    // turn) redraws it (Notices' edge).
+    const bool still = nav->calm == POD_CALM_ORBIT && !m->linked;
+    // Moving: every 33 ms frame (#5086: drawn from the clock alone; StandBy's, the dearest, costs ~1 ms a frame on the device). Still: a
+    // feed (the link) redraws it (Notices' edge).
     return still ? 60000 : POD_PET_STEP_MS - now_ms % POD_PET_STEP_MS;
 }

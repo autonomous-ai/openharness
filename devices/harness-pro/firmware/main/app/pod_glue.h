@@ -287,7 +287,7 @@ void pod_ui_talk_over(pod_ui_t *, uint32_t now_ms);
 // "Not sent" for a moment. The frame is already back on the Agent screen.
 void pod_ui_unsend(pod_ui_t *, uint32_t now_ms);
 // The screen on the glass by name, for the `frames` log line: what pod_ui_render draws, named as test/golden.txt names it
-// (Pets: tabs, apps, agent, recap, talk, inbox, need; the Inbox mode: needs:calm:standby|ripple|orbit, needs:page,
+// (Pets: tabs, apps, agent, recap, talk, inbox, need; the Inbox mode: needs:calm:standby|orbit, needs:page,
 // needs:talk, needs:tabs, needs:agents, needs:listen, needs:sent; ota), else "other". A fixed string: never an agent's
 // name or any content.
 const char *pod_ui_screen_name(const pod_ui_t *);

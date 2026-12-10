@@ -1000,7 +1000,6 @@ const char *pod_ui_screen_name(const pod_ui_t *u)
         }
         switch (u->nav.calm) {
         case POD_CALM_STANDBY: return "needs:calm:standby";
-        case POD_CALM_RIPPLE: return "needs:calm:ripple";
         case POD_CALM_ORBIT: return "needs:calm:orbit";
         default: return "other";
         }

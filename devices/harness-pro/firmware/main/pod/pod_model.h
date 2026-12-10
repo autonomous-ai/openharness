@@ -137,7 +137,7 @@ typedef struct {
 
 // The Needs mode's screen while nothing waits, drawn by pod_model_calm_pick. Here and not in pod_nav.h, which includes
 // this header, so the model can return it; pod_nav_t.calm holds it.
-typedef enum { POD_CALM_STANDBY, POD_CALM_RIPPLE, POD_CALM_ORBIT } pod_calm_t;
+typedef enum { POD_CALM_STANDBY, POD_CALM_ORBIT } pod_calm_t;
 
 typedef struct {
     pod_agent_t agents[POD_AGENTS_MAX];
@@ -326,8 +326,8 @@ void pod_model_wall(pod_model_t *, uint32_t epoch_s, int offset_min, bool h24, u
 // A `recents` frame: the whole list, replaced; n clamped to 0..POD_TALKED_MAX (NULL rows: none). A field with no NUL
 // within its size: a name or an engine is cut on a whole character, an app reads "", and an id drops its row.
 void pod_model_talked(pod_model_t *, const pod_talked_t *rows, int n);
-// A calm screen drawn at random (pod_model_rand) from StandBy, Ripple and Orbit; never StandBy, the clock, while the
-// wall clock is unset.
+// A calm screen drawn at random (pod_model_rand): StandBy or Orbit; always Orbit while the wall clock is unset (StandBy
+// is the clock), with no draw then.
 pod_calm_t pod_model_calm_pick(const pod_model_t *);
 // The name the last `apps` frame gives app_id; NULL for NULL, "" or an id it does not list.
 const char *pod_model_app_name(const pod_model_t *, const char *app_id);
