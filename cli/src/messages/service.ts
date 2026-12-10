@@ -1303,7 +1303,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
         throw new MessageError('NOT_IN_TAB', `${recipients.find((r) => r.machineId === machineId)!.name} is no longer in a tab you reach. Nothing was sent.`)
       }
       // A file's message goes in its `file_begin` too, the larger of its two frames.
-      if (!fitsRequest({ action: file ? 'file_begin' : 'deliver', message: wireMessage(message, roster.sharedTabId) })) {
+      if (!fitsRequest({ action: file ? 'file_begin' : 'deliver', message: wireMessage(message, roster) })) {
         throw new MessageError('TOO_LARGE', `${TOO_LARGE_TEXT} Nothing was sent.`)
       }
       ways.set(machineId, roster.sharedTabId)
@@ -1518,28 +1518,29 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   }
 
   /**
-   * Whether a hand-over to another account's machine may go now: the shared tab's roster, as this computer holds it,
-   * still carries it. One it no longer carries waits HELD_OUTSIDE_MS, as a delivery here does when its tab stops
-   * carrying it (`verdict`), and then fails NOT_IN_TAB, never lingering: a member removed while a message to them waited
-   * (the plan's Review Focus 2). False while this computer's account is not known: nothing is decided then.
+   * The shared tab's roster, as this computer holds it, when it still carries a hand-over to another account's machine,
+   * which may then go now: its frame names only that roster's harnesses (`wireMessage`). One it no longer carries waits
+   * HELD_OUTSIDE_MS, as a delivery here does when its tab stops carrying it (`verdict`), and then fails NOT_IN_TAB, never
+   * lingering: a member removed while a message to them waited (the plan's Review Focus 2). Null while this computer's
+   * account is not known: nothing is decided then.
    */
-  function carriedNow(outgoing: Outgoing, entry: Entry, sharedTabId: string | null): boolean {
-    if (sharedTabId && !account) return false
+  function carriedNow(outgoing: Outgoing, entry: Entry, sharedTabId: string | null): Roster | null {
+    if (sharedTabId && !account) return null
     const k = `${outgoing.messageId} ${outgoing.machineId}`
     const roster = sharedTabId ? rosters?.current(sharedTabId)?.roster : undefined
-    if (roster && carries(roster, entry.message, outgoing.machineId, account!.accountId)) { outboxOutside.delete(k); return true }
+    if (roster && carries(roster, entry.message, outgoing.machineId, account!.accountId)) { outboxOutside.delete(k); return roster }
     const since = outboxOutside.get(k) ?? now()
     if (now() - since < HELD_OUTSIDE_MS) {
       outboxOutside.set(k, since)
       outgoing.reason = HELD_LEFT_REASON
       setStatuses(entry, outgoing.machineId, { state: 'queued', reason: HELD_LEFT_REASON })
-      return false
+      return null
     }
     outboxOutside.delete(k)
     endHandOver(outgoing)
     setStatuses(entry, outgoing.machineId, { state: 'failed', code: 'NOT_IN_TAB', reason: LEFT_TAB_REASON })
     saveQuietly()
-    return false
+    return null
   }
 
   /** Ends a hand-over, handed over or failed: out of its list, and once no other machine waits for its message's file,
@@ -1584,24 +1585,26 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       }
       const way = route(outgoing.machineId, entry.message, outgoing.sharedTabId)
       if (!way) return
+      let roster: Roster | null = null
       if (way !== 'relay') {
         if (way.tab && outgoing.sharedTabId !== way.tab) { outgoing.sharedTabId = way.tab; changed = true }
-        if (!carriedNow(outgoing, entry, way.tab)) return
+        roster = carriedNow(outgoing, entry, way.tab)
+        if (!roster) return
       }
       if (!forced && now() < outgoing.nextTryAt) return
       if (isFile(outgoing)) {
         handing.add(outgoing)
         // Only the spool's folder can fail it, unreadable as its copy is deleted: what the push set stands, and the
         // spool's sweep takes a copy left behind.
-        void push(outgoing, entry, way).catch(() => {}).finally(() => handing.delete(outgoing))
+        void push(outgoing, entry, way, roster).catch(() => {}).finally(() => handing.delete(outgoing))
         return
       }
       changed = true
       handing.add(outgoing)
       try {
-        const answer = way === 'relay'
-          ? await rpc(at(outgoing.machineId), { action: 'deliver', message: entry.message }, 10_000)
-          : await askTab(way.tab!, outgoing.machineId, { action: 'deliver', message: wireMessage(entry.message, way.tab!) }, 10_000)
+        const answer = roster
+          ? await askTab(roster.sharedTabId, outgoing.machineId, { action: 'deliver', message: wireMessage(entry.message, roster) }, 10_000)
+          : await rpc(at(outgoing.machineId), { action: 'deliver', message: entry.message }, 10_000)
         endHandOver(outgoing)
         applyRemote(outgoing.machineId, answer.statuses)
       } catch (error) {
@@ -1623,8 +1626,9 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
 
   /**
    * Pushes a message's file to another machine, then hands the message over (send-file design, calls 2-4, 6, 8 and 10):
-   * one of this account's over the paired relay, another account's through the shared tab (`way`), with the tab's
-   * sealed requests, and this computer's answers to files sent to it, at most half of its relay socket (`tabFrames`).
+   * one of this account's over the paired relay, another account's through the shared tab (`way`) whose roster carries
+   * it (`roster`, whose harnesses alone its frames name), with the tab's sealed requests, and this computer's answers to
+   * files sent to it, at most half of its relay socket (`tabFrames`).
    * `file_begin` goes first: a daemon from before files does not know it (FILE_UNSUPPORTED, and nothing else goes, so
    * the text never arrives without its file), and one that does answers how much of the file it holds, whatever an
    * earlier push, or an earlier run of either daemon, got through. Then the chunks above that (`chunks`), and last
@@ -1632,11 +1636,11 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
    * failed for good on a code no try changes, or left for a later try; a stop ends it with nothing changed, and the next
    * start goes on from what the machine holds.
    */
-  async function push(outgoing: FileOutgoing, entry: Entry, way: 'relay' | { tab: string | null }): Promise<void> {
+  async function push(outgoing: FileOutgoing, entry: Entry, way: 'relay' | { tab: string | null }, roster: Roster | null): Promise<void> {
     const { machineId, messageId, file } = outgoing
     const { signal } = stopping
-    const tab = way === 'relay' ? null : way.tab!
-    const message = tab ? wireMessage(entry.message, tab) : entry.message
+    const tab = roster?.sharedTabId ?? null
+    const message = roster ? wireMessage(entry.message, roster) : entry.message
     const by = tab ? 'tab' : 'relay'
     const total = chunkCount(file.size)
     const started = now()

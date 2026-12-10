@@ -97,13 +97,17 @@ export function carries(roster: Roster, message: Message, machineId: string, acc
     && message.to.filter((r) => r.machineId === machineId).every((r) => roster.harnesses.some((h) => h.accountId !== accountId && same(h, r)))
 }
 
-/** A message as it goes through a shared tab: under the tab's id (the owner logs it under its desk tab), with no account
- *  of the sender's (the receiver takes it from its roster), and names cleaned and cut to fit the frame. */
-export function wireMessage(message: Message, sharedTabId: string): Message {
+/** A message as it goes through a shared tab (`roster`, as the sending machine holds it): under the tab's id (the owner
+ *  logs it under its desk tab), with no account of the sender's (the receiver takes it from its roster), and names
+ *  cleaned and cut to fit the frame. Its recipients are only the tab's harnesses, by computer, agent id and name: one
+ *  message can also go to the account's harnesses in other tabs and to other accounts' in theirs, and the tab's other
+ *  accounts are told none of those. */
+export function wireMessage(message: Message, roster: Roster): Message {
   const { accountId: _id, account: _name, ...from } = message.from
-  return { ...message, tabId: sharedTabId,
+  return { ...message, tabId: roster.sharedTabId,
     from: { ...from, name: shown(from.name, SENDER_MAX), engine: shown(from.engine, ENGINE_MAX), machine: shown(from.machine, SENDER_MAX) },
-    to: message.to.map((r) => ({ ...r, name: shown(r.name, WIRE_NAME_MAX) })) }
+    to: message.to.filter((r) => roster.harnesses.some((h) => same(h, r)))
+      .map((r) => ({ machineId: r.machineId, agentId: r.agentId, name: shown(r.name, WIRE_NAME_MAX) })) }
 }
 
 /** Whether a request fits one relay frame once sealed (sharedTabs.ts `request`): one that does not is refused, never
