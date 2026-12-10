@@ -387,7 +387,7 @@ describe('harness keys across the account', () => {
     // Named by its one name, and asked of its computer, to which the relay names m1.
     expect(m1.rpcCalls.filter(([, p]) => p.action === 'press')).toEqual([['m2', { action: 'press', id: reply.id, from: fromLead, to: toBuilder, keys: ['2', 'Enter'], engine: 'claude' }]])
     expect(m2.pressKeys.mock.calls).toEqual([['builder', ['2', 'Enter'], by()]])
-    expect(m1.count.mock.calls).toEqual([['agent_keys_sent']])
+    expect(m1.count.mock.calls).toEqual([['agent_keys_sent'], ['agent_keys_sent_across_tabs']])
   })
 
   it('the PM\'s case: a leader into another tab\'s leader is refused, pressed nowhere', async () => {
