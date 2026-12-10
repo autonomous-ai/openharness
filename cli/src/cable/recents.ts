@@ -4,9 +4,9 @@ import type { HostAgent } from './hosts/types.js'
 
 /** The agents the log remembers: past them the one talked to longest ago goes. */
 export const TALKED_MAX = 64
-/** The items a `recents` frame carries: the user's pick (#5088). The Pro takes up to 10; with the wire's bounds on
- *  each item the frame stays under its JSON guard. */
-export const RECENTS_MAX = 5
+/** The items a `recents` frame carries: the Pro's `POD_TALKED_MAX` (#5122 reverses #5088's 5). With the wire's
+ *  bounds on each item, 10 items keep the frame under the Pro's JSON guard. */
+export const RECENTS_MAX = 10
 
 const ID_MAX = 47
 const NAME_MAX = 39
