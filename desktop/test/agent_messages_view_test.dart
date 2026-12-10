@@ -412,6 +412,54 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('a route and its tab mark that fit the line are not cut', (
+    tester,
+  ) async {
+    await open(
+      tester,
+      () async => (
+        reached: true,
+        complete: true,
+        messages: [
+          _message(
+            'm0000001',
+            today,
+            tabId: 't-web',
+            from: 'pm',
+            otherTabs: (to: false, tabIds: ['t-app']),
+          ),
+        ],
+      ),
+      tabId: 't-web',
+      tabName: 'web',
+    );
+    final route = find.textContaining('pm → api', findRichText: true).first;
+    final paragraphs = {
+      for (final part in [
+        route,
+        find.textContaining('from app', findRichText: true).first,
+      ])
+        tester.renderObject<RenderParagraph>(part),
+    };
+    final line = paragraphs
+        .map((p) => p.getMaxIntrinsicWidth(double.infinity))
+        .fold<double>(0, (sum, width) => sum + width);
+    final room = tester
+        .getSize(
+          find.ancestor(of: route, matching: find.byType(Expanded)).first,
+        )
+        .width;
+    expect(line, lessThan(room), reason: 'route and mark fit the line');
+    for (final paragraph in paragraphs) {
+      expect(
+        paragraph.didExceedMaxLines,
+        isFalse,
+        reason: '"${paragraph.text.toPlainText()}" is whole',
+      );
+    }
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('Esc closes', (tester) async {
     final opened = await open(
       tester,
