@@ -5,7 +5,7 @@ import { PassThrough } from 'node:stream'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { browserHelp, START_USAGE } from './browserArgs.js'
 import { OUTPUT_CAP_CHARS } from './browserOutput.js'
-import { browserCommand } from './browser.js'
+import { browserCommand, notReadyLine } from './browser.js'
 import { AgentClientError, type Where } from './daemon.js'
 import type { PaneProbe } from '../lib/callerPane.js'
 
@@ -263,6 +263,20 @@ describe('harness browser', () => {
         expect(r.code).toBe(1)
         expect(r.err).toBe("Browser isn't set up\n")
       }
+    })
+
+    // The same file the Desktop's browser_panel_test.dart reads: the agent's line and the person's Browser tile give
+    // the same commands. `podman ps` is the agent's own check before it stops a machine, which the tile says in words.
+    const vectors = JSON.parse(readFileSync(join(__dirname, '__fixtures__', 'browser-fix-vectors.json'), 'utf8')) as {
+      fixes: Array<{ state: string; cause?: string; platform: NodeJS.Platform; machine?: string; commands: string[] }>
+    }
+    it.each(vectors.fixes.map(({ platform, commands, ...reply }) => ({
+      name: `${Object.values(reply).join(' ')} on ${platform}`, platform, reply, commands,
+    })))('the shared fix vectors: $name', ({ platform, reply, commands }) => {
+      const line = notReadyLine(reply, platform)
+      for (const command of commands) expect(line).toContain(`\`${command}\``)
+      const named = [...line.matchAll(/`([^`]+)`/g)].map(([, command]) => command).filter((command) => command !== 'podman ps')
+      expect(named).toEqual(commands)
     })
   })
 

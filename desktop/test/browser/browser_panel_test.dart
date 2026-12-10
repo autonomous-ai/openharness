@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -560,6 +562,41 @@ void main() {
           error == 'podman_install_failed' ? 'setup' : 'retry a1',
         ], reason: reason);
       }
+      await tester.pumpWidget(const SizedBox());
+    }
+  });
+
+  // The CLI's vectors (cli/src/agentClient/__fixtures__/browser-fix-vectors.json): the person's Browser tile and the
+  // agent's line give the same commands for the same failure.
+  testWidgets('each failure shows the shared fix vectors\' commands', (
+    tester,
+  ) async {
+    final vectors = jsonDecode(
+      File('../cli/src/agentClient/__fixtures__/browser-fix-vectors.json')
+          .readAsStringSync(),
+    ) as Map<String, dynamic>;
+    for (final vector in (vectors['fixes'] as List).cast<Map>()) {
+      final reason = '$vector';
+      await show(
+        tester,
+        AgentBrowser.fromJson({
+          'state': 'failed',
+          'error': vector['state'],
+          'cause': ?vector['cause'],
+          'machine': ?vector['machine'],
+          'platform': vector['platform'],
+        })!,
+      );
+      expect(
+        [
+          for (final row in tester.widgetList<CommandRow>(
+            find.byType(CommandRow),
+          ))
+            row.command,
+        ],
+        vector['commands'],
+        reason: reason,
+      );
       await tester.pumpWidget(const SizedBox());
     }
   });

@@ -1,0 +1,253 @@
+{
+  "about": "The commands that fix each not-ready browser, by its state, needs_setup's cause, the browser's computer (platform) and the Podman machine it runs on: what the person or the agent runs, never the agent's own `podman ps` check before it stops a machine. Held to by both cli/src/agentClient/browser.spec.ts (the agent's line names these and no other) and desktop/test/browser/browser_panel_test.dart (the Browser tile shows exactly these), so the panel and the CLI give the same fix. Hand-written: change it deliberately, then both implementations.",
+  "fixes": [
+    {
+      "state": "podman_memory",
+      "platform": "darwin",
+      "commands": [
+        "podman machine stop && podman machine set --memory 4096 && podman machine start"
+      ]
+    },
+    {
+      "state": "podman_memory",
+      "platform": "darwin",
+      "machine": "harness",
+      "commands": [
+        "podman machine stop harness && podman machine set --memory 4096 harness && podman machine start harness"
+      ]
+    },
+    {
+      "state": "podman_memory",
+      "platform": "linux",
+      "commands": []
+    },
+    {
+      "state": "podman_memory",
+      "platform": "linux",
+      "machine": "harness",
+      "commands": []
+    },
+    {
+      "state": "needs_setup",
+      "cause": "no_podman",
+      "platform": "darwin",
+      "commands": [
+        "brew install podman && podman machine init --memory 4096 && podman machine start"
+      ]
+    },
+    {
+      "state": "needs_setup",
+      "cause": "no_podman",
+      "platform": "darwin",
+      "machine": "harness",
+      "commands": [
+        "brew install podman && podman machine init --memory 4096 && podman machine start"
+      ]
+    },
+    {
+      "state": "needs_setup",
+      "cause": "no_podman",
+      "platform": "linux",
+      "commands": [
+        "sudo apt install podman",
+        "sudo dnf install podman"
+      ]
+    },
+    {
+      "state": "needs_setup",
+      "cause": "no_podman",
+      "platform": "linux",
+      "machine": "harness",
+      "commands": [
+        "sudo apt install podman",
+        "sudo dnf install podman"
+      ]
+    },
+    {
+      "state": "needs_setup",
+      "cause": "no_machine",
+      "platform": "darwin",
+      "commands": [
+        "podman machine init --memory 4096 && podman machine start"
+      ]
+    },
+    {
+      "state": "needs_setup",
+      "cause": "no_machine",
+      "platform": "darwin",
+      "machine": "harness",
+      "commands": [
+        "podman machine init --memory 4096 harness && podman machine start harness"
+      ]
+    },
+    {
+      "state": "needs_setup",
+      "cause": "no_machine",
+      "platform": "linux",
+      "commands": []
+    },
+    {
+      "state": "needs_setup",
+      "cause": "no_machine",
+      "platform": "linux",
+      "machine": "harness",
+      "commands": []
+    },
+    {
+      "state": "needs_setup",
+      "cause": "wont_start",
+      "platform": "darwin",
+      "commands": [
+        "podman machine start"
+      ]
+    },
+    {
+      "state": "needs_setup",
+      "cause": "wont_start",
+      "platform": "darwin",
+      "machine": "harness",
+      "commands": [
+        "podman machine start harness"
+      ]
+    },
+    {
+      "state": "needs_setup",
+      "cause": "wont_start",
+      "platform": "linux",
+      "commands": []
+    },
+    {
+      "state": "needs_setup",
+      "cause": "wont_start",
+      "platform": "linux",
+      "machine": "harness",
+      "commands": []
+    },
+    {
+      "state": "podman_manual",
+      "platform": "darwin",
+      "commands": [
+        "brew install podman"
+      ]
+    },
+    {
+      "state": "podman_manual",
+      "platform": "darwin",
+      "machine": "harness",
+      "commands": [
+        "brew install podman"
+      ]
+    },
+    {
+      "state": "podman_manual",
+      "platform": "linux",
+      "commands": [
+        "sudo apt install podman",
+        "sudo dnf install podman"
+      ]
+    },
+    {
+      "state": "podman_manual",
+      "platform": "linux",
+      "machine": "harness",
+      "commands": [
+        "sudo apt install podman",
+        "sudo dnf install podman"
+      ]
+    },
+    {
+      "state": "podman_install_failed",
+      "platform": "darwin",
+      "commands": [
+        "brew install podman"
+      ]
+    },
+    {
+      "state": "podman_install_failed",
+      "platform": "darwin",
+      "machine": "harness",
+      "commands": [
+        "brew install podman"
+      ]
+    },
+    {
+      "state": "podman_install_failed",
+      "platform": "linux",
+      "commands": [
+        "sudo apt install podman",
+        "sudo dnf install podman"
+      ]
+    },
+    {
+      "state": "podman_install_failed",
+      "platform": "linux",
+      "machine": "harness",
+      "commands": [
+        "sudo apt install podman",
+        "sudo dnf install podman"
+      ]
+    },
+    {
+      "state": "podman_old",
+      "platform": "darwin",
+      "commands": [
+        "brew upgrade podman"
+      ]
+    },
+    {
+      "state": "podman_old",
+      "platform": "darwin",
+      "machine": "harness",
+      "commands": [
+        "brew upgrade podman"
+      ]
+    },
+    {
+      "state": "podman_old",
+      "platform": "linux",
+      "commands": [
+        "sudo apt install podman",
+        "sudo dnf install podman"
+      ]
+    },
+    {
+      "state": "podman_old",
+      "platform": "linux",
+      "machine": "harness",
+      "commands": [
+        "sudo apt install podman",
+        "sudo dnf install podman"
+      ]
+    },
+    {
+      "state": "podman_down",
+      "platform": "darwin",
+      "commands": [
+        "podman machine stop && podman machine start"
+      ]
+    },
+    {
+      "state": "podman_down",
+      "platform": "darwin",
+      "machine": "harness",
+      "commands": [
+        "podman machine stop harness && podman machine start harness"
+      ]
+    },
+    {
+      "state": "podman_down",
+      "platform": "linux",
+      "commands": [
+        "podman info"
+      ]
+    },
+    {
+      "state": "podman_down",
+      "platform": "linux",
+      "machine": "harness",
+      "commands": [
+        "podman info"
+      ]
+    }
+  ]
+}
