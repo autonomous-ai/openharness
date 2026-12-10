@@ -8,9 +8,18 @@
  * engine and an owner's address are not cleaned where a roster is read (roster.ts cleans only harness names), and each
  * ends up in a note or a message's header an agent reads.
  */
+import { createHash } from 'node:crypto'
 import { consentKey } from './consentStore.js'
 import type { DirectoryTab, Member } from './directory.js'
 import { cleanName, type Roster, type RosterHarness } from './roster.js'
+
+/** The desk tab a member's Desktop shows another account's shared tab in: the first 32 hex characters of
+ *  sha256('harness-member-tab' + sharedTabId). The Desktop derives it and stores it nowhere, so every computer of the
+ *  member names it the same; this is the daemon's copy of its rule (shared_tabs_model.dart `memberDeskTabId`), and the
+ *  two must not drift apart. */
+export function memberDeskTabId(sharedTabId: string): string {
+  return createHash('sha256').update(`harness-member-tab${sharedTabId}`).digest('hex').slice(0, 32)
+}
 
 /** An account as its address names it: the part before the @, for prefixes (`bob/api`). The whole address when that
  *  part is empty, so a label is never blank. */
@@ -91,6 +100,11 @@ const add = (panes: Member[], next: Member): void => {
  * the owner's computer was away, or list it again (final review of 1b). Left out, it has no shared tab's note or
  * teammates there, sends nothing into it, and what waits for it is held and then fails (service.ts `verdict`). Another
  * machine of this account answers for its own harnesses the same way, on that machine.
+ *
+ * The desk tab this account's Desktop shows such a tab in (`memberDeskTabId`) is marked as that tab's (`theirs`): its
+ * panes are this account's harnesses working in another account's tab, which are not the account's to reach across its
+ * tabs or press keys in (the plan's call 8). Unmarked, it read as one of the account's own tabs (security review,
+ * 2026-12-11).
  */
 export function sharedTabsFor(rosters: readonly Roster[], self: { accountId: string; machineId: string; machineIds: ReadonlySet<string>; consent: ReadonlySet<string> },
   deskTab: (id: string) => string | null, desk: readonly DirectoryTab[]): DirectoryTab[] {
@@ -106,6 +120,8 @@ export function sharedTabsFor(rosters: readonly Roster[], self: { accountId: str
       for (const h of roster.harnesses) if (foreign(h)) add(tab.panes, pane(h))
       continue
     }
+    const shown = tabs.find((t) => t.id === memberDeskTabId(roster.sharedTabId))
+    if (shown) shown.theirs = roster.sharedTabId
     const panes: Member[] = []
     const asked = (h: RosterHarness): boolean => h.machineId !== self.machineId || self.consent.has(consentKey(roster.sharedTabId, h.machineId, h.agentId))
     for (const h of roster.harnesses) if ((h.accountId === self.accountId && asked(h)) || foreign(h)) add(panes, pane(h))

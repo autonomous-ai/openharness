@@ -21,8 +21,10 @@ export interface Member { machineId: string; agentId: string; accountId?: string
  *  `sharedTabId`: the tab is shared across accounts, under that id. `leader`: the harness the account's tab setting
  *  names to lead it; null for none, or for one that may lead it no more: its pane left the tab, or a member's
  *  harness left the shared tab's roster (the backend derives that, and nothing clears it). Absent where no setting is listed: a backend from before tab leaders, and a tab another account
- *  shares with this one, whose leader is its roster's. */
-export interface DirectoryTab { id: string; name: string; named: boolean; panes: Member[]; sharedTabId?: string; leader?: { machineId: string; agentId: string } | null }
+ *  shares with this one, whose leader is its roster's. `theirs`: the desk tab this account's Desktop shows another
+ *  account's shared tab in, under that tab's id (sharedDirectory.ts `memberDeskTabId`). */
+export interface DirectoryTab { id: string; name: string; named: boolean; panes: Member[]; sharedTabId?: string; leader?: { machineId: string; agentId: string } | null
+  theirs?: string }
 export interface Directory { revision: number; machines: ReadonlyMap<string, string | null>; tabs: DirectoryTab[] }
 
 /** The read with no push: a missed one. It was every 15 s, a backend read from every signed-in daemon that almost always
@@ -69,8 +71,8 @@ const same = (a: Member, b: Member): boolean => a.machineId === b.machineId && a
 /** The account's own part of the directory (docs/plans/2026-12-10-account-agent-messages-design.md, section 1): what
  *  `send` and `show` reach across tabs, and what decides who may press keys. */
 export interface AccountScope {
-  /** The account's own tabs (never one another account shares here: `id === sharedTabId`), each with only its own
-   *  panes: no `accountId`, on one of the account's machines. */
+  /** The account's own tabs (never one another account shares here: `id === sharedTabId`, nor the desk tab the Desktop
+   *  shows one in: `theirs`), each with only its own panes: no `accountId`, on one of the account's machines. */
   tabs: DirectoryTab[]
   /** Every harness of those tabs, once by computer and agent id, as `inAccount` compares them, in directory order. */
   members: Member[]
@@ -87,7 +89,7 @@ export function accountScope(directory: Directory, own: (pane: Member) => boolea
   const members: Member[] = []
   const seen = new Set<string>()
   for (const tab of directory.tabs) {
-    if (tab.id === tab.sharedTabId) continue
+    if (tab.id === tab.sharedTabId || tab.theirs !== undefined) continue
     const panes = tab.panes.filter((p) => p.accountId === undefined && own(p))
     tabs.push({ ...tab, panes })
     for (const p of panes) {
