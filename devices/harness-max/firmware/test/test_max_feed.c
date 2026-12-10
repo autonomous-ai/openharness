@@ -2676,6 +2676,20 @@ static void test_summary_on_glass_reads_at_once(void)
     CHECK(!pod_model_unread_find(&s_model, "a"));
 }
 
+// The page of an agent no longer listed is not on the glass (max_feed_screen closes it): a summary for it leaves the
+// entry unread. The list's order is cut by hand while the model still holds the agent, the one state where the
+// summary reaches an agent the list does not name.
+static void test_summary_off_the_list_keeps_the_entry(void)
+{
+    fresh();
+    CHECK(max_feed_open(&s_feed, "a"));
+    strcpy(s_feed.order[0], "c");
+    s_feed.order_n = 2;   // b, c
+    CHECK(agent("a") != NULL);
+    told(POD_TIER_LIST, false);
+    CHECK(pod_model_unread_find(&s_model, "a"));
+}
+
 // The bell opens the told turn's page, its recap, and reads the entry.
 static void test_bell_after_tier(void)
 {
@@ -2977,6 +2991,7 @@ int main(void)
     test_summary_tier_alert_is_quiet();
     test_summary_restore_files_nothing();
     test_summary_on_glass_reads_at_once();
+    test_summary_off_the_list_keeps_the_entry();
     test_bell_after_tier();
     test_new_turn_reads_the_entry();
     test_apps_open_and_close();
