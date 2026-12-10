@@ -851,6 +851,37 @@ void main() {
       expect(messages.markFor('studio', 'lead'), isNull);
     });
 
+    test('a message under two tabs is traffic in both', () async {
+      // Logged under each end's tab: `app`'s copy names `web`, and the other
+      // way round. Whichever tab a round reads first, both logs read again.
+      Map<String, dynamic> copy(String tabId, String way, String other) => {
+        ...recent('m0000004', ago: const Duration(seconds: 5)),
+        'tabId': tabId,
+        'otherTabs': {
+          'way': way,
+          'tabIds': [other],
+        },
+      };
+      final messages = AgentMessagesController(
+        read: backend.read,
+        request: (_, payload) async => {
+          'messages': [
+            if (payload['tabId'] == 'app') copy('app', 'to', 'web'),
+            if (payload['tabId'] == 'web') copy('web', 'from', 'app'),
+          ],
+        },
+        nameOf: (_, _) => null,
+        now: () => now,
+      );
+      addTearDown(messages.dispose);
+      await messages.pollRemote([
+        (tabId: 'app', machineIds: ['laptop']),
+        (tabId: 'web', machineIds: ['laptop']),
+      ]);
+      expect(messages.trafficFor('app'), 1);
+      expect(messages.trafficFor('web'), 1);
+    });
+
     test('older messages are remembered, not announced', () async {
       final messages = AgentMessagesController(
         read: backend.read,
@@ -1165,6 +1196,52 @@ void main() {
       app.machineStates['laptop']!.connectionStatus =
           ConnectionStatus.disconnected;
       expect(app.agentMessagesRemoteTabs().single.machineIds, ['studio']);
+    });
+
+    test('a harness alone in its tab is polled once the account has another '
+        'in a tab', () async {
+      const laptop = Machine(
+        machineId: 'laptop',
+        authMode: MachineAuthMode.remote,
+        name: 'Laptop',
+      );
+      app.machineStates['laptop'] = MachineState(laptop)
+        ..nodeOnline = true
+        ..connectionStatus = ConnectionStatus.connected
+        ..agentLoadStatus = AgentLoadStatus.loaded
+        ..agents = [
+          const Agent(id: 'web', name: 'Web', terminalAvailable: true),
+        ];
+      await joinAgentMessagesDesk(app);
+      void adopt(String machineId, String agentId) => app.adoptSessionForTest(
+        TerminalSession(
+          machineId: machineId,
+          agentId: agentId,
+          agentName: agentId,
+          engineId: 'codex',
+          send: (_, _) async => true,
+          sendBinary: (_) async => true,
+        ),
+      );
+      final app1 = app.activeSwarmId;
+      adopt('studio', 'lead');
+      expect(
+        app.agentMessagesRemoteTabs(),
+        isEmpty,
+        reason: 'the account\'s one harness has nobody to message',
+      );
+      app.newSwarm();
+      final web = app.activeSwarmId;
+      expect(web, isNot(app1));
+      adopt('laptop', 'web');
+      // Each alone in its tab, yet each may hear from the other.
+      expect(
+        [
+          for (final tab in app.agentMessagesRemoteTabs())
+            (tab.tabId, tab.machineIds.join(' ')),
+        ],
+        [(app1, 'studio'), (web, 'laptop')],
+      );
     });
 
     test('a tab asks this computer and its connected machines', () {
