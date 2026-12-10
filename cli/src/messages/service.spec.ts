@@ -258,6 +258,39 @@ describe('harness send', () => {
     expect(String((await plain.ask({ action: 'send', pane: '%1' })).roster)).toMatch(/^ {2}api {2}/m)
   })
 
+  describe('one name per harness, Name-xxxx', () => {
+    // Two harnesses titled `api`, one here and one on m2, beside this computer's `lead` and `web`.
+    const titled = (agentId: string, pane: string, title: string, engine = 'claude') => ({ ...session(agentId, pane, engine), title }) as unknown as RegisteredSession
+    const twoApis = () => setup({
+      agents: [titled('c0de0001', '%1', 'lead', 'codex'), titled('1a2b3c4d', '%2', 'api'), titled('77aa0000', '%3', 'web')],
+      tabs: [{ id: 'app', name: 'app', panes: [...['c0de0001', '1a2b3c4d', '77aa0000'].map((agentId) => ({ machineId: 'm1', agentId })), { machineId: 'm2', agentId: '9f3c0000' }] }],
+      rpc: async (_target, payload) => {
+        if (payload.action === 'who') return { agents: [{ agentId: '9f3c0000', name: 'api', engine: 'claude', project: 'app' }] }
+        if (payload.action === 'deliver') return { statuses: [{ messageId: (payload.message as { id: string }).id, agentId: '9f3c0000', state: 'queued' }] }
+        return { statuses: [] }
+      },
+    })
+
+    it('names each teammate Name-xxxx in the note, the sender line and the answer', async () => {
+      const t = twoApis()
+      const roster = String((await t.ask({ action: 'send', pane: '%1' })).roster)
+      for (const name of ['api-1a2b', 'api-9f3c', 'web-77aa']) expect(roster).toMatch(new RegExp(`^ {2}${name} {2}`, 'm'))
+      const reply = await t.ask({ action: 'send', pane: '%1', to: 'api-1a2b', text: 'Is the cleanup fix in?' })
+      expect(reply.recipients).toEqual([{ name: 'api-1a2b', state: 'queued' }])
+      expect(t.delivered.at(-1)![1]).toContain(`[${reply.id as string} from lead-c0de · Codex · studio]\nIs the cleanup fix in?`)
+    })
+
+    it('refuses a name two teammates have', async () => {
+      const t = twoApis()
+      expect(await t.ask({ action: 'send', pane: '%1', to: 'api', text: 'x' })).toEqual({ error: 'AMBIGUOUS_RECIPIENT', detail: '"api" could be api-1a2b or api-9f3c.' })
+    })
+
+    it('a bare name one teammate has still works', async () => {
+      const t = twoApis()
+      expect((await t.ask({ action: 'send', pane: '%1', to: 'web', text: 'x' })).recipients).toEqual([{ name: 'web-77aa', state: 'queued' }])
+    })
+  })
+
   it('takes the whole name of a teammate whose engine cut its title short', async () => {
     // Codex titles its terminal with the folder cut to fit; an agent wrote the folder out and was told no one had
     // that name (a fresh Mac, 2026-10-12).

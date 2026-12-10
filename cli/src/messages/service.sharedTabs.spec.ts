@@ -775,6 +775,15 @@ describe('other accounts\' harnesses as teammates', () => {
   }
   const sent = (t: ReturnType<typeof setup>, to: string) => t.ask({ action: 'send', pane: '%1', to, text: 'x' })
 
+  it('another account\'s harness is <account>/<name>-<id4>', async () => {
+    const t = setup({ stateDir: member([['u-bob', 'mb', 'b0b00001', 'api']]) })
+    t.service.start()
+    await t.settle()
+    expect(String((await t.ask({ action: 'send', pane: '%1' })).roster)).toMatch(/^ {2}bob\/api-b0b0 {2}Codex · /m)
+    expect(await sent(t, 'bob/api-b0b0')).toMatchObject({ tab: 'theirs', recipients: [{ name: 'bob/api-b0b0' }] })
+    t.service.stop()
+  })
+
   it('lists two harnesses of one name in two accounts by their accounts, reaches each, and a unique start still works', async () => {
     const t = setup({ stateDir: member([['u-bob', 'mb', 'b0b00001', 'api'], ['u-carol', 'mc', 'c0c00001', 'api'], ['u-carol', 'mc', 'c0c00002', 'web']]) })
     t.service.start()
@@ -892,6 +901,18 @@ describe('other accounts\' harnesses as teammates', () => {
     const roster = String((await t.ask({ action: 'send', pane: '%1' })).roster)
     expect(roster).toContain('  Fix login test (phone)  Codex · laptop')
     expect(roster.endsWith('\nAssignees in this marker: alice/fix-login-test-lead for you, alice/fix-login-test-phone for Fix login test (phone).')).toBe(true)
+    t.service.stop()
+  })
+
+  it('task markers keep their names, each for its Name-xxxx', async () => {
+    // This harness and the other machine's both titled `api`: the markers are as before Name-xxxx, the names are new.
+    const t = setup({ title: 'api', rpc: async (_target, payload) => (payload.action === 'who' ? { agents: [{ agentId: 'phone', name: 'api', engine: 'codex' }] } : {}) })
+    t.service.start()
+    await t.settle()
+    await t.ask({ action: 'send', pane: '%1' })
+    const roster = String((await t.ask({ action: 'send', pane: '%1' })).roster)
+    expect(roster).toContain('  api-phon  Codex · laptop')
+    expect(roster.endsWith('\nAssignees in this marker: alice/api-lead for you, alice/api-phone for api-phon.')).toBe(true)
     t.service.stop()
   })
 
