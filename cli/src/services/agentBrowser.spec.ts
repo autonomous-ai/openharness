@@ -18,10 +18,11 @@ import { browserAssetsHash } from './agentBrowser/assets.js'
 import { fakePodman, type FakePodman } from './agentBrowser/fakePodman.js'
 import { imageTag } from './agentBrowser/image.js'
 import { READY_LINE, STOPPED_LINE } from './agentBrowser/notices.js'
-import { createPodman } from './agentBrowser/podman.js'
+import { createPodman, type Availability } from './agentBrowser/podman.js'
 import { runAgentBrowserService } from './agentBrowserProcess.js'
 import type { ServiceProcessOptions } from './process.js'
 import { defaultSettings, settingsHash, type BrowserSettings } from './agentBrowser/settings.js'
+import { Setup } from './agentBrowser/setup.js'
 import { StateFile } from './agentBrowser/stateFile.js'
 import { ToolServers } from './agentBrowser/toolServers.js'
 import { resetAgentTmpSweep } from '../lib/agentTmp.js'
@@ -114,6 +115,9 @@ function start(core: CoreApi = fakeCore({ dataDir }), options: AgentBrowserOptio
     now: () => NOW,
     // Which agents are here, unless the spec says: no answer, which deletes no browser.
     everyAgent: async () => null,
+    // A measure is real fake calls, which a loaded machine slows past the service's 10 s: no case's answer rests on that
+    // bound but the one that checks it, on fake timers.
+    measureWaitMs: 60_000,
     ...options,
   }) as ServiceRequests
   const port: Port = { ...ports.agentBrowser!, published: id => published.get(id), running: hub.running, ended: id => { published.delete(id); hub.ended(id) }, purged: id => { published.delete(id); hub.purged(id, []) }, taken: hub.taken }
@@ -1540,7 +1544,7 @@ describe('the agent\'s commands', () => {
     expect(c.tools).toEqual([])
   })
 
-  it('starting, setting up and each failed state answer by name, and start nothing', async () => {
+  it('starting, setting up and each failed state answer by name, with the step or what the fix needs, and run no tool', async () => {
     const c = await commands()
     await c.requests.agent_browser_start!({ agentId: 'a2' }, LOCAL)
     await eventually(() => expect(c.port.published('a2')).toEqual({ state: 'starting' }))
@@ -1558,10 +1562,10 @@ describe('the agent\'s commands', () => {
     const runThere = (requests: ServiceRequests) => requests.agent_browser_run!({ pane: '%7', ancestors: ANCESTORS, command: 'snapshot', args: {} }, LOCAL)
     unset.port.running(session('a1'))
     await eventually(() => expect(unset.port.published('a1')).toEqual({ state: 'failed', error: 'needs_setup', cause: 'no_podman', platform: 'linux' }))
-    expect(await runThere(unset.requests)).toEqual({ error: 'NOT_READY', state: 'needs_setup' })
+    expect(await runThere(unset.requests)).toEqual({ error: 'NOT_READY', state: 'needs_setup', cause: 'no_podman' })
     await unset.requests.agent_browser_setup!({}, LOCAL)
     await eventually(() => expect(unset.port.published('a1')).toEqual({ state: 'setup', step: 'installing' }))
-    expect(await runThere(unset.requests)).toEqual({ error: 'NOT_READY', state: 'setup' })
+    expect(await runThere(unset.requests)).toEqual({ error: 'NOT_READY', state: 'setup', step: 'installing' })
     expect(spawn.mock.calls.filter(([args]) => args[0] === 'exec')).toEqual([])
 
     // A Podman too old.
@@ -1812,9 +1816,14 @@ describe('the agent\'s own start and stop', () => {
     vi.spyOn(Containers.prototype, 'stop').mockImplementationOnce(() => released)
     expect(await c.run('stop')).toEqual({ ok: true })
     const log = vi.spyOn(console, 'log')
+    const startedBy = () => log.mock.calls.filter(([line]) => line === 'agent browser a1: start by agent')
+    // The command that starts it waits for its measure, which waits behind the stop; the others answer at once.
+    const first = c.run('snapshot')
+    await until(() => startedBy().length === 1)
     for (let n = 0; n < 2; n++) expect(await c.run('snapshot')).toEqual({ error: 'NOT_READY', state: 'starting' })
-    expect(log.mock.calls.filter(([line]) => line === 'agent browser a1: start by agent')).toHaveLength(1)
+    expect(startedBy()).toHaveLength(1)
     release()
+    expect(await first).toEqual({ error: 'NOT_READY', state: 'starting' })
     await ready(c.port, 'a1')
     expect(counted(count, 'agent_browser_agent_started')).toBe(1)
     expect(asked().filter(call => call.startsWith('create '))).toHaveLength(2)
@@ -1959,6 +1968,310 @@ describe('the agent\'s own start and stop', () => {
       'agent browser a1: stop by person',
       'agent browser a1: held',
     ])
+  })
+})
+
+/**
+ * The agent's command waits for what Podman's measure finds, never for the machine's start, the image or the container,
+ * and a failure the agent can fix from its reply is tried again with Podman measured anew (#5080, decisions 6 and 10).
+ * The reply carries what the fix needs: the setup's cause and the machine, never the platform.
+ */
+describe('the agent\'s command and Podman\'s measure', () => {
+  const info = (over: { version?: string; memTotal?: number } = {}) =>
+    ({ stdout: JSON.stringify({ version: { Version: over.version ?? '5.8.1' }, host: { memTotal: over.memTotal ?? 8 * GiB } }) })
+  /** `podman info` with nothing answering: on macOS the machines are listed next. */
+  const NO_INFO = { code: 125, stderr: 'Error: unable to connect to Podman socket' }
+  const machines = (listing: Array<Record<string, unknown>>) => fake.reply('machine list --format json', { stdout: JSON.stringify(listing) })
+  const DEFAULT_MACHINE = { Name: 'podman-machine-default', Default: true, Running: true }
+  const CHECKING_PODMAN = { error: 'NOT_READY', state: 'starting', step: 'checking_podman' }
+  const UNANSWERED = { error: 'SERVICE_UNAVAILABLE', service: 'agentBrowser', retryable: true }
+  /** Every chain of promises not waiting on a call has run: a failed start's queue has let go of it. */
+  const settled = () => new Promise(done => setImmediate(done))
+
+  /**
+   * a1 alone in pane %7, its browser off, on a Mac's Podman unless [platform] says: its own command is its first start.
+   * `where.found`: whether Podman is on this computer yet, never looked for in its real folders. Setup asks for the
+   * password when `where.interactive`, and its installer never downloads.
+   */
+  function alone(over: { platform?: NodeJS.Platform; options?: AgentBrowserOptions } = {}) {
+    const where = { found: true, interactive: false }
+    const platform = over.platform ?? 'darwin'
+    const podman = createPodman({ resolve: async () => (where.found ? fake.path : null), exists: () => false, platform })
+    const download = vi.fn(async () => { throw new Error('offline') })
+    const setup = { download, sha256: async () => '', run: async () => ({ code: 1, stdout: '', stderr: '' }), which: async () => null, interactive: () => where.interactive }
+    const sw = startSwitching(undefined, { agents: { ofPane: async () => ({ agentId: 'a1', guest: false }) }, options: { podman, platform, setup, ...over.options } })
+    const run = async (closed?: AbortSignal) => sw.requests.agent_browser_run!({ pane: '%7', ancestors: ANCESTORS, command: 'snapshot', args: {} }, LOCAL, closed)
+    return { ...sw, podman, where, download, run }
+  }
+  type Alone = ReturnType<typeof alone>
+
+  /** Podman is not here: a1's command says so, and its person's Install fails with [state]. */
+  async function setupFails(s: Alone, state: 'podman_manual' | 'podman_install_failed') {
+    s.where.found = false
+    s.where.interactive = state === 'podman_install_failed'
+    expect(await s.run()).toEqual({ error: 'NOT_READY', state: 'needs_setup', cause: 'no_podman' })
+    expect(await s.requests.agent_browser_setup!({}, LOCAL)).toEqual({ ok: true })
+    await eventually(() => expect(s.port.published('a1')).toEqual({ state: 'failed', error: state, platform: 'darwin' }))
+  }
+
+  /** Podman's event stream, which the case writes: a1's container exited with [code]. */
+  function exits(s: Alone): (code: number) => void {
+    const stream = new PassThrough()
+    vi.spyOn(s.podman, 'spawn').mockImplementation(() => Object.assign(new EventEmitter(), { stdout: stream, stderr: null, kill: vi.fn() }) as unknown as ChildProcess)
+    return code => {
+      const labels = { 'harness.agent': 'a1', 'harness.daemon': daemonIdOf(dataDir) }
+      fake.reply('ps -a --filter label=harness.agent=a1', { stdout: JSON.stringify([{ Names: ['harness-browser-a1'], Image: 'x', State: 'exited', ExitCode: code, Labels: labels }]) })
+      stream.write(`${JSON.stringify({ Status: 'died', Type: 'container', Attributes: labels })}\n`)
+    }
+  }
+
+  it('a start answers the measure\'s failure with its cause and machine in one call', async () => {
+    // Podman is installed, with no machine.
+    fake.reply('info --format json', NO_INFO)
+    machines([])
+    const s = alone()
+    expect(await s.run()).toEqual({ error: 'NOT_READY', state: 'needs_setup', cause: 'no_machine' })
+    // The agent made one, at Podman's default memory: the fix names it.
+    fake.reply('info --format json', info({ memTotal: 2 * GiB }))
+    machines([{ Name: 'other', Default: false, Running: false }, DEFAULT_MACHINE])
+    await settled()
+    expect(await s.run()).toEqual({ error: 'NOT_READY', state: 'podman_memory', machine: 'podman-machine-default' })
+  })
+
+  // The machine's name is the person's own: their Desktops read it in the frame and their agent in its reply, never any
+  // asker of whether Podman is here.
+  it('available carries no machine and no platform', async () => {
+    fake.reply('info --format json', info({ memTotal: 2 * GiB }))
+    machines([DEFAULT_MACHINE])
+    const s = alone()
+    expect(await s.run()).toEqual({ error: 'NOT_READY', state: 'podman_memory', machine: 'podman-machine-default' })
+    expect(s.port.published('a1')).toEqual({ state: 'failed', error: 'podman_memory', machine: 'podman-machine-default', platform: 'darwin' })
+    for (const asker of [LOCAL, SHARE_GUEST]) expect(await s.requests.agent_browser_available!({}, asker)).toEqual({ state: 'podman_memory' })
+  })
+
+  it('a measure past the wait answers checking_podman, and the next command reads its answer', async () => {
+    // The service's own bound, on fake timers.
+    const s = alone({ platform: 'linux', options: { measureWaitMs: undefined } })
+    let measured!: (answer: Availability) => void
+    const available = vi.spyOn(s.podman, 'available').mockImplementationOnce(() => new Promise(resolve => { measured = resolve }))
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    let answered = false
+    const answer = s.run().finally(() => { answered = true })
+    await until(() => available.mock.calls.length === 1)
+    await settled()
+    await vi.advanceTimersByTimeAsync(9_999)
+    expect(answered).toBe(false)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(await answer).toEqual(CHECKING_PODMAN)
+    vi.useRealTimers()
+    // The measure goes on, and finds the machine short of memory: the next command answers it.
+    fake.reply('info --format json', info({ memTotal: 2 * GiB }))
+    measured({ state: 'podman_memory' })
+    await eventually(() => expect(s.port.published('a1')).toEqual({ state: 'failed', error: 'podman_memory', platform: 'linux' }))
+    await settled()
+    expect(await s.run()).toEqual({ error: 'NOT_READY', state: 'podman_memory' })
+  })
+
+  it('a command never waits on the image build, and answers its step', async () => {
+    fake.reply('images --format json --filter reference=localhost/harness-browser', { stdout: '[]' })
+    const s = alone({ platform: 'linux' })
+    // The image's first build takes minutes: held until the case ends.
+    const run = s.podman.run
+    let built: ((error: Error) => void) | undefined
+    vi.spyOn(s.podman, 'run').mockImplementation((args, opts) => (args[0] === 'build' ? new Promise<never>((_, reject) => { built = reject }) : run(args, opts)))
+    expect(await s.run()).toEqual({ error: 'NOT_READY', state: 'starting' })
+    await eventually(() => expect(s.port.published('a1')).toEqual({ state: 'setup', step: 'building' }))
+    expect(await s.run()).toEqual({ error: 'NOT_READY', state: 'setup', step: 'building' })
+    built!(new Error('the case ended'))
+    await eventually(() => expect(s.port.published('a1')).toMatchObject({ state: 'failed', error: 'image_failed' }))
+  })
+
+  // Each is reached as the agent meets it, then fixed in the fake as the agent's commands, or its person, would.
+  const FIXABLE: Array<[state: string, reach: (s: Alone) => Promise<unknown>, fix: (s: Alone) => void]> = [
+    ['needs_setup', s => { fake.reply('info --format json', NO_INFO); machines([]); return s.run() }, () => fake.reply('info --format json', info())],
+    ['podman_manual', s => setupFails(s, 'podman_manual'), s => { s.where.found = true }],
+    ['podman_install_failed', s => setupFails(s, 'podman_install_failed'), s => { s.where.found = true }],
+    ['podman_old', s => { fake.reply('info --format json', info({ version: '4.3.0' })); return s.run() }, () => fake.reply('info --format json', info())],
+    ['podman_memory', s => { fake.reply('info --format json', info({ memTotal: 2 * GiB })); return s.run() }, () => fake.reply('info --format json', info())],
+    ['podman_down', s => { fake.reply('info --format json', NO_INFO); machines([DEFAULT_MACHINE]); return s.run() }, () => fake.reply('info --format json', info())],
+    // Another browser of this daemon runs, on a machine with room for one.
+    ['browser_limit', (s) => {
+      fake.reply('info --format json', info({ memTotal: 3 * GiB }))
+      fake.reply('ps', { stdout: JSON.stringify([{ Names: ['harness-browser-other'], Labels: { 'harness.agent': 'other', 'harness.daemon': daemonIdOf(dataDir) }, State: 'running' }]) })
+      return s.run()
+    }, () => fake.reply('ps', { stdout: '[]' })],
+  ]
+  it.each(FIXABLE)('%s: the agent\'s next command tries again with Podman measured anew', async (state, reach, fix) => {
+    const s = alone()
+    await reach(s)
+    await eventually(() => expect(s.port.published('a1')).toMatchObject({ state: 'failed', error: state }))
+    await settled()
+    fix(s)
+    const available = vi.spyOn(s.podman, 'available')
+    const log = vi.spyOn(console, 'log')
+    const before = asked().length
+    expect(await s.run()).toEqual({ error: 'NOT_READY', state: 'starting' })
+    expect(available).toHaveBeenCalledWith('always')
+    expect(asked().slice(before)).toContain('info --format json')
+    expect(log).toHaveBeenCalledWith(`agent browser a1: retry by agent (${state})`)
+    await ready(s.port, 'a1')
+  })
+
+  // The agent has no command for these: a retry would build the image, or start the browser, again and again.
+  const OTHERS: Array<[state: string, reach: (s: Alone) => Promise<void>]> = [
+    ['image_failed', async (s) => {
+      fake.reply('images --format json --filter reference=localhost/harness-browser', { stdout: '[]' })
+      fake.reply('build', { code: 1, stdout: 'E: Unable to locate package chromium' })
+      await s.run()
+    }],
+    // The browser's entrypoint could not write its profile.
+    ['profile_unwritable', async (s) => {
+      const exit = exits(s)
+      await s.run()
+      await ready(s.port, 'a1')
+      exit(3)
+    }],
+    // The browser exited, and its restart finds the state file broken.
+    ['state_unreadable', async (s) => {
+      const exit = exits(s)
+      await s.run()
+      await ready(s.port, 'a1')
+      writeFileSync(join(dataDir, 'agent-browser.json'), '{ not json')
+      exit(1)
+    }],
+  ]
+  it.each(OTHERS)('%s: the agent\'s command answers it and asks Podman nothing: its person\'s Retry tries again', async (state, reach) => {
+    const s = alone({ platform: 'linux' })
+    await reach(s)
+    await eventually(() => expect(s.port.published('a1')).toMatchObject({ state: 'failed', error: state }))
+    await settled()
+    const before = asked()
+    const log = vi.spyOn(console, 'log')
+    for (let n = 0; n < 2; n++) expect(await s.run()).toEqual({ error: 'NOT_READY', state })
+    expect(asked()).toEqual(before)
+    expect(log.mock.calls.flat().join('\n')).not.toContain('retry by agent')
+  })
+
+  // Setup's Retry installs Podman, or makes a machine: that is the person's Install, on their computer (Review Focus 1).
+  it.each(['podman_manual', 'podman_install_failed'] as const)('an agent\'s retry of %s runs no setup: it installs nothing and makes no machine', async (state) => {
+    const s = alone()
+    await setupFails(s, state)
+    await settled()
+    const setupRun = vi.spyOn(Setup.prototype, 'run')
+    // The agent installed Podman since, which has no machine yet.
+    s.where.found = true
+    fake.reply('info --format json', NO_INFO)
+    machines([])
+    const log = vi.spyOn(console, 'log')
+    expect(await s.run()).toEqual({ error: 'NOT_READY', state: 'needs_setup', cause: 'no_machine' })
+    expect(log).toHaveBeenCalledWith(`agent browser a1: retry by agent (${state})`)
+    expect(setupRun).not.toHaveBeenCalled()
+    // The person's Install fetched the installer once; the agent's retry fetched nothing.
+    expect(s.download).toHaveBeenCalledTimes(state === 'podman_install_failed' ? 1 : 0)
+    expect(asked().filter(call => call.startsWith('machine ') && !call.startsWith('machine list '))).toEqual([])
+    expect(s.port.published('a1')).toEqual({ state: 'failed', error: 'needs_setup', cause: 'no_machine', platform: 'darwin' })
+  })
+
+  it('two commands at once on a failure try it again once', async () => {
+    fake.reply('info --format json', info({ memTotal: 2 * GiB }))
+    const s = alone({ platform: 'linux' })
+    const MEMORY = { error: 'NOT_READY', state: 'podman_memory' }
+    expect(await s.run()).toEqual(MEMORY)
+    await settled()
+    const infos = () => asked().filter(call => call === 'info --format json').length
+    const before = infos()
+    const log = vi.spyOn(console, 'log')
+    expect(await Promise.all([s.run(), s.run()])).toEqual([MEMORY, MEMORY])
+    expect(infos()).toBe(before + 1)
+    expect(log.mock.calls.filter(([line]) => String(line).startsWith('agent browser a1: retry by agent'))).toHaveLength(1)
+  })
+
+  it('a command that joins a start waiting for catch-up waits for its measure too', async () => {
+    let caughtUp: ((ready: boolean) => void) | undefined
+    const followed = vi.fn(async () => true)
+    followed.mockImplementationOnce(() => new Promise(resolve => { caughtUp = resolve }))
+    fake.reply('info --format json', info({ memTotal: 2 * GiB }))
+    const s = alone({ platform: 'linux', options: { followed } })
+    const started = s.requests.agent_browser_start!({ agentId: 'a1' }, LOCAL)
+    await until(() => caughtUp !== undefined)
+    let answered = false
+    const answer = s.run().finally(() => { answered = true })
+    for (let turn = 0; turn < 5; turn++) await settled()
+    expect(answered).toBe(false)
+    caughtUp!(true)
+    expect(await started).toEqual({ ok: true })
+    expect(await answer).toEqual({ error: 'NOT_READY', state: 'podman_memory' })
+  })
+
+  it('a command whose start leaves the browser off says why: HELD after the person\'s Stop, else asked again', async () => {
+    let caughtUp: ((ready: boolean) => void) | undefined
+    const followed = vi.fn(async () => true)
+    const s = alone({ platform: 'linux', options: { followed } })
+    /** The person's Start waits for catch-up, and the agent's command joins it. */
+    const joining = async () => {
+      caughtUp = undefined
+      followed.mockImplementationOnce(() => new Promise(resolve => { caughtUp = resolve }))
+      const started = s.requests.agent_browser_start!({ agentId: 'a1' }, LOCAL)
+      await until(() => caughtUp !== undefined)
+      const joined = s.run()
+      for (let turn = 0; turn < 5; turn++) await settled()
+      return { started, joined }
+    }
+    // Catch-up fails: neither knows whether the agent runs, and each is asked again.
+    const failed = await joining()
+    caughtUp!(false)
+    expect(await failed.started).toEqual(UNANSWERED)
+    expect(await failed.joined).toEqual(UNANSWERED)
+    // The person's Stop comes meanwhile: their hold.
+    const stopped = await joining()
+    expect(await s.requests.agent_browser_stop!({ agentId: 'a1' }, LOCAL)).toEqual({ ok: true })
+    caughtUp!(true)
+    expect(await stopped.started).toEqual({ ok: true })
+    expect(await stopped.joined).toEqual({ error: 'HELD' })
+    expect(s.port.published('a1')).toBeUndefined()
+    expect(asked()).toEqual([])
+  })
+
+  it('the person\'s Stop while the agent\'s command waits for the measure answers HELD, and nothing starts', async () => {
+    const s = alone({ platform: 'linux' })
+    let measured!: (answer: Availability) => void
+    const available = vi.spyOn(s.podman, 'available').mockImplementationOnce(() => new Promise(resolve => { measured = resolve }))
+    const answer = s.run()
+    await until(() => available.mock.calls.length === 1)
+    expect(await s.requests.agent_browser_stop!({ agentId: 'a1' }, LOCAL)).toEqual({ ok: true })
+    expect(await answer).toEqual({ error: 'HELD' })
+    // The measure ends after the Stop: its start is over, and the Stop removes what is left.
+    measured({ state: 'podman_memory' })
+    await eventually(() => expect(asked()).toContain('rm --force --time 10 harness-browser-a1'))
+    expect(asked().filter(call => call.startsWith('create '))).toEqual([])
+    expect(s.port.published('a1')).toBeUndefined()
+  })
+
+  it('a command whose asker went waits for no measure', async () => {
+    const s = alone({ platform: 'linux' })
+    const held: Array<(answer: Availability) => void> = []
+    vi.spyOn(s.podman, 'available').mockImplementation(() => new Promise(resolve => { held.push(resolve) }))
+    // Gone before it was answered: its browser starts, and it waits for nothing.
+    let answered = false
+    const first = s.run(AbortSignal.abort()).finally(() => { answered = true })
+    await until(() => answered)
+    expect(await first).toEqual(CHECKING_PODMAN)
+    await until(() => held.length === 1)
+    held[0]!({ state: 'podman_memory' })
+    await eventually(() => expect(s.port.published('a1')).toMatchObject({ state: 'failed', error: 'podman_memory' }))
+    await settled()
+    // Gone while it waits: its retry measures on.
+    answered = false
+    const gone = new AbortController()
+    const second = s.run(gone.signal).finally(() => { answered = true })
+    await until(() => held.length === 2)
+    await settled()
+    expect(answered).toBe(false)
+    gone.abort()
+    await until(() => answered)
+    expect(await second).toEqual(CHECKING_PODMAN)
+    held[1]!({ state: 'ready' })
+    await ready(s.port, 'a1')
   })
 })
 
