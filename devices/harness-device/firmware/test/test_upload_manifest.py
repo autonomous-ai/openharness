@@ -656,6 +656,30 @@ class UploadCircle(unittest.TestCase):
             self.setUp()
             self.assert_stopped_build_restores(b'1.2.2', FAKE_BUILD_VERSION='0.0.94-habitat', PUBLISHED='1')
 
+    # A run that never changed version.txt does not write it, not even to put it back. A read-only one stopped the run
+    # at the bump, then the put-back failed too and, under set -e, ended cleanup() with its snapshot left behind; an
+    # absent one in a read-only folder was "removed, which the run created".
+    def test_version_txt_the_run_could_not_write_is_left_alone(self):
+        if os.geteuid() == 0:
+            self.skipTest('root writes read-only files')
+        for before in (b'1.2.2\n', None):
+            with self.subTest(before=before):
+                self.setUp()
+                ver_file = self.fw / 'version.txt'
+                if before is None:
+                    ver_file.unlink()
+                else:
+                    ver_file.write_bytes(before)
+                locked = self.fw if before is None else ver_file
+                locked.chmod(0o555)
+                self.addCleanup(locked.chmod, 0o755)
+                self.seed(META, {'harness-pro': {'version': '0.1.25'}, 'commander': {'version': '1.2.2'}})
+                self.assertNotEqual(self.run_upload(), 0, self.out)
+                self.assertIn('version.txt: Permission denied', self.out)
+                self.assertNotIn('restored version.txt', self.out)
+                self.assertNotIn('removed version.txt', self.out)
+                self.assertEqual(self.calls(), [['storage', '--help']])
+
     # A RELEASE ONLY GOES UP (#5075). A version that is not strictly higher than the published one stops in step 1,
     # built or --no-build: before version.txt is written, before the build and before any bucket call. A rollback
     # is the older code published under a higher version; no flag skips the check.
