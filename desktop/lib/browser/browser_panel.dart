@@ -743,6 +743,8 @@ class _BrowserPanelState extends State<BrowserPanel> {
       // A failure this build has no words for reads as the browser stopping, which Retry answers too.
       fix?.line ?? _failed[error] ?? _failed['browser_stopped']!,
       commands: fix?.commands ?? const [],
+      // Pasted on the wrong computer, a fix changes that one's Podman: commands for another say whose they are.
+      commandsFor: widget.thisComputer ? null : _machineName,
       action: switch (error) {
         // Setup runs only on the computer it sets up.
         'needs_setup' => widget.thisComputer ? ('Install', _install) : null,
@@ -775,11 +777,12 @@ class _BrowserPanelState extends State<BrowserPanel> {
     ),
   );
 
-  /// One centred line, with the [commands] that fix what it says and an action under it. A tile too short for them
-  /// scrolls.
+  /// One centred line, with the [commands] that fix what it says (under `On <computer>` when they are for
+  /// [commandsFor], another computer) and an action under it. A tile too short for them scrolls.
   Widget _line(
     String line, {
     List<String> commands = const [],
+    String? commandsFor,
     (String, VoidCallback)? action,
     Key? actionKey,
   }) => Center(
@@ -794,6 +797,12 @@ class _BrowserPanelState extends State<BrowserPanel> {
             textAlign: TextAlign.center,
             style: DesktopChrome.control(),
           ),
+          if (commands.isNotEmpty && commandsFor != null)
+            Text(
+              'On $commandsFor',
+              textAlign: TextAlign.center,
+              style: DesktopChrome.metadata(),
+            ),
           for (final (i, command) in commands.indexed) ...[
             if (i > 0) Text('or', style: DesktopChrome.metadata()),
             SelectableText(

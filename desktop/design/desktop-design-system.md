@@ -368,9 +368,11 @@ is never in the saved layout or the desk.
   shows. Otherwise one centred line in
   13 with at most one blue button under it. A failed state the person or the
   agent can fix shows its fix, for the browser's computer (macOS or Linux, as
-  the computer says): the line, then each command that does it in 13
-  monospace, selectable, `or` in 12 grey between two, then `or ask the agent
-  to do it` in 12 grey, then the button; a tile too short for it scrolls.
+  the computer says): the line, then, for a browser on another computer,
+  `On Mac Studio` (its computer's name) in 12 grey, so no one runs the
+  commands on their own, then each command that does it in 13 monospace,
+  selectable, `or` in 12 grey between two, then `or ask the agent to do it`
+  in 12 grey, then the button; a tile too short for it scrolls.
   The commands are the ones the agent's CLI prints, and name the Podman
   machine the browser runs on. On macOS: `Podman needs 3 GB of memory, 4 GB
   advised. Stopping its machine stops what runs in it.` with `podman machine
@@ -406,7 +408,8 @@ is never in the saved layout or the desk.
   next request or when the browser comes on. The gallery draws
   the button plain, open and running, and the tile off, starting, refused
   (`Faye isn't running` under Start), running, failed with its fix (too little
-  memory on a Mac's `podman-machine-default`) and stopping.
+  memory on a Mac's `podman-machine-default`, seen from another computer) and
+  stopping.
 - **Browser settings** (`BrowserSettingsPage`, `browser/browser_settings_page.dart`).
   Inside the agent's Browser tile, read from and saved to the agent's
   computer only. `‹ Browser settings` (a compact quiet `DesktopPill` with a

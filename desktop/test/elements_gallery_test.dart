@@ -513,7 +513,7 @@ class _Gallery extends StatelessWidget {
           ),
           section(
             'browser-pane',
-            'Browser in a terminal pane\'s header, plain, open and running; its tile off, starting, refused, running, failed with its fix and stopping',
+            'Browser in a terminal pane\'s header, plain, open and running; its tile off, starting, refused, running, failed with its fix on another computer and stopping',
             [
               Row(
                 children: [
@@ -547,7 +547,8 @@ class _Gallery extends StatelessWidget {
                         app: browserApp,
                         machineId: 'm',
                         agentId: agent,
-                        thisComputer: true,
+                        // The failed one's fix is for another computer, which it names.
+                        thisComputer: agent != 'faye-failed',
                         compactHeader: true,
                         onClose: () {},
                         newView: _Screen.new,
