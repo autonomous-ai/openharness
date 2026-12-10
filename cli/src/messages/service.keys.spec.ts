@@ -8,6 +8,7 @@ import { b64e, newIdentity } from '../lib/e2ee/core.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import { setAgentSettingsForTest, signedOutForTest } from '../testing/agentSettings.js'
 import { fakeCore } from '../testing/fakeCore.js'
+import { ConsentStore } from './consentStore.js'
 import type { Member } from './directory.js'
 import { KEYS_TIMES, keysLogLine } from './keys.js'
 import { MessageError } from './model.js'
@@ -57,6 +58,8 @@ const toApi = { ...api, name: 'api-api' }
 const toBuilder = { ...builder, name: 'builder-buil' }
 const ID = /^m[0-9a-z]{7}$/
 const SHARE_A = shareIdOf('u-alice', 'app')
+/** Carol's tab, which this account joined. */
+const THEIRS = 'c'.repeat(24)
 const at = '2026-10-15T00:00:00.000Z'
 /** m2's harnesses that run, as its `who` answers them. */
 const M2_AGENTS = [session('builder', '%1'), session('pm', '%2'), session('phone', '%3')]
@@ -76,6 +79,9 @@ interface Setup {
   rpc?: Rpc
   /** This account shares tab `app` from its other computer, m2, and the roster lists Bob's `bob` on his machine. */
   bob?: boolean
+  /** This account is in Carol's tab: its roster lists this computer's `lead` and `api`, each added from here, and
+   *  Carol's `web`. */
+  theirs?: boolean
 }
 
 function setup(over: Setup = {}) {
@@ -102,6 +108,22 @@ function setup(over: Setup = {}) {
     shares.push({ sharedTabId: SHARE_A, owner: true, ownerEmail: 'alice@x.io', ownerMachineId: 'm2', version: 3, roster: signed, tabId: 'app',
       members: [{ userId: 'u-bob', email: 'bob@y.io', acceptedAt: at }], invites: [] })
     const identity = newIdentity()
+    shared = { identity: async () => ({ accountId: 'u-alice', email: 'alice@x.io' }), tabKey: new TabSessions(() => identity, () => machineId),
+      tabRelay: { open: vi.fn(async () => {}), send: vi.fn(async () => true), close: vi.fn() } }
+  }
+  if (over.theirs) {
+    const identity = newIdentity(), carol = newIdentity()
+    const own = (m: Member) => ({ accountId: 'u-alice', machineId: m.machineId, machinePublicKey: b64e(identity.pub), agentId: m.agentId, name: m.agentId, engine: 'claude' })
+    const signed = resign(carol, { sharedTabId: THEIRS, version: 3, name: 'theirs', leader: null, invites: [],
+      members: [{ accountId: 'u-alice', email: 'alice@x.io', name: 'Alice', acceptedAt: at }],
+      owner: { accountId: 'u-carol', email: 'carol@z.io', machineId: 'mc', machinePublicKey: b64e(carol.pub) },
+      harnesses: [own(lead), own(api), { accountId: 'u-carol', machineId: 'mc', machinePublicKey: b64e(carol.pub), agentId: 'c0c00001', name: 'web', engine: 'codex' }] })
+    const store = new RosterStore(join(stateDir, 'shared-tabs.json'))
+    store.pin(THEIRS, b64e(carol.pub))
+    store.offer(signed)
+    const consent = new ConsentStore(join(stateDir, 'shared-tabs-consent.json'))
+    for (const m of [lead, api]) consent.grant(THEIRS, m.machineId, m.agentId, true)
+    shares.push({ sharedTabId: THEIRS, owner: false, ownerEmail: 'carol@z.io', ownerMachineId: 'mc', version: 3, roster: signed })
     shared = { identity: async () => ({ accountId: 'u-alice', email: 'alice@x.io' }), tabKey: new TabSessions(() => identity, () => machineId),
       tabRelay: { open: vi.fn(async () => {}), send: vi.fn(async () => true), close: vi.fn() } }
   }
@@ -290,6 +312,18 @@ describe('harness keys, on the leader\'s computer', () => {
     expect(t.rpcCalls.filter(([, p]) => p.action === 'press')).toEqual([])
     expect(t.pressKeys).toHaveBeenCalledTimes(1)
     expect(t.count.mock.calls).toEqual([['agent_keys_sent'], ['agent_keys_refused_not_yours']])
+    t.service.stop()
+  })
+
+  it('a harness of the account in none of its tabs leads none: refused as no leader, never blamed on its teammate', async () => {
+    // lead is only in Carol's tab, beside api, which is in the account's `app` too.
+    const t = setup({ theirs: true, tabs: [{ id: 'app', name: 'app', panes: [api, phone], leader: phone }] })
+    t.service.start()
+    for (let i = 0; i < 20; i++) await new Promise((done) => setImmediate(done))
+    t.tick(FRESH_MS)
+    expect(await t.ask({ action: 'keys', pane: '%1', to: 'api', keys: ['Enter'] })).toEqual({ error: 'NOT_LEADER', detail: NOT_LEADER })
+    expect(t.pressKeys).not.toHaveBeenCalled()
+    expect(t.count.mock.calls).toEqual([['agent_keys_refused_not_leader']])
     t.service.stop()
   })
 })
