@@ -749,6 +749,31 @@ it.each([['claude', false], ['claude', true], ['codex', false], ['codex', true]]
     expect(installed).toBe(true)
   })
 
+// The block an earlier install wrote stays where neither its script nor the settings can be written: the log says that,
+// not that the allowance failed, which it did not.
+it.skipIf(process.getuid?.() === 0).each(['claude', 'codex'] as const)(
+  'says Agent Messages\' block could not be taken out of %s\'s read-only settings while its script cannot be written', async engine => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const settings = engine === 'claude' ? claude.settings : codex.settings
+    const home = join(root, engine), file = join(home, settings.fileName), dir = join(root, 'messages')
+    const name = engine === 'claude' ? "Claude Code's settings.json" : "Codex's hooks.json"
+    expect(await withMessagesDir(dir, () => installHookSettings(engine, settings, 19473, home))).toBe(true)
+    const before = readFileSync(file, 'utf8')
+    rmSync(dir, { recursive: true })
+    writeFileSync(dir, 'a file where the folder goes')
+    chmodSync(file, 0o444)
+    warn.mockClear()
+    try {
+      expect(await withMessagesDir(dir, () => installHookSettings(engine, settings, 19473, home))).toBe(true)
+      expect(readFileSync(file, 'utf8')).toBe(before)
+      expect(warn.mock.calls).toEqual([
+        [`[hooks] Agent Messages' hook not installed in ${name} (messages reach its agents once they are idle):`, 'EEXIST'],
+        [`[hooks] could not take Agent Messages' hook out of ${name}:`, 'the settings file is read-only'],
+      ])
+    } finally { chmodSync(file, 0o644) }
+  })
+
 /** Claude Code's contract as a release that declares only [events]: no Agent Messages, no allowance. */
 const declaring = (events: typeof claude.settings.events) => ({ ...claude.settings, events, inbox: undefined, allow: undefined })
 const oursAt = (port: number) => ({ hooks: [{ type: 'command', command: command(port, 'claude'), timeout: 5 }] })
