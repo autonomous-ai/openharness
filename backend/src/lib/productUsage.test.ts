@@ -160,6 +160,11 @@ it('names the browser-from-chat counters', () => {
     'agent_browser_notice_failed']) expect(metrics.has(m), m).toBe(true)
 })
 
+it('names the agent\'s own browser start and stop (#5080)', () => {
+  const metrics = new Set<string>(PRODUCT_USAGE_METRICS)
+  for (const m of ['agent_browser_agent_started', 'agent_browser_agent_stopped']) expect(metrics.has(m), m).toBe(true)
+})
+
 it('names every launch code in each of its families, once, as a fixed word that can carry no message', () => {
   const metrics = new Set<string>(PRODUCT_USAGE_METRICS)
   expect(metrics.size).toBe(PRODUCT_USAGE_METRICS.length)
