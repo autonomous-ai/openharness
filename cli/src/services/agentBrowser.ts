@@ -309,9 +309,10 @@ export function startAgentBrowser(core: CoreApi, ports: Pick<CorePorts, 'agentBr
    *  answer arrives. `done` once it is answered, for the agent's commands that joined it. */
   const pendingStarts = new Map<string, { done: Promise<void> }>()
   /** The pane moves still queued, by the agent each goes to (an agent takes one pane), with whether its person's last
-   *  choice since was Start. The move brings the previous agent's hold, which is older than that Start: lifted once the
-   *  move is done (`move`). The agent's own start is asked again until then (`turnOn`). */
-  const moving = new Map<string, { started: boolean }>()
+   *  choice since was Start, and whether the agent's own stop already keeps off what it brings (`stopByAgent`). The move
+   *  brings the previous agent's hold, which is older than that Start: lifted once the move is done (`move`). The agent's
+   *  own start is asked again until then (`turnOn`). */
+  const moving = new Map<string, { started: boolean; stopped: boolean }>()
   /** The agents whose own stop came after their last start, the person's or their own: a start of theirs it overtook is
    *  answered so. Read only then, and taken back at the next start, the person's Stop or the agent's purge. */
   const stoppedByAgent = new Set<string>()
@@ -401,7 +402,7 @@ export function startAgentBrowser(core: CoreApi, ports: Pick<CorePorts, 'agentBr
    * was on: at once when it already does.
    */
   const move = async (from: string, to: string, legacyOn?: boolean): Promise<boolean> => {
-    const queued = { started: false }
+    const queued = { started: false, stopped: false }
     moving.set(to, queued)
     // A stopped agent whose browser has an entry may still carry the flag from before on its saved row, never taken in
     // since it did not run under this build: taken in first, so its Browser being on goes with the pane. Delete on or
@@ -718,9 +719,12 @@ export function startAgentBrowser(core: CoreApi, ports: Pick<CorePorts, 'agentBr
     // image that does not build was built at each one (review, #5080). Any other browser it stops leaves none.
     if (shown?.state === 'failed' && !AGENT_FIXABLE.has(shown.error!)) stoppedFailures.set(agentId, shown)
     else if (shown) stoppedFailures.delete(agentId)
-    // Stopped when it runs, readies or has failed, or when a pane move queued to it would turn it on (its stop keeps that
-    // off), never for a removal already queued: a loop of stops queued one each, without bound (review, #5080).
-    const running = attached.delete(agentId) || shown !== undefined || moving.has(agentId)
+    // Stopped when it runs, readies or has failed, or when a pane move queued to it would turn it on (its first stop
+    // keeps that off), never for a removal already queued: a loop of stops queued one each, without bound, behind a move
+    // too (review, #5080).
+    const queuedMove = moving.get(agentId)
+    const running = attached.delete(agentId) || shown !== undefined || queuedMove?.stopped === false
+    if (queuedMove) queuedMove.stopped = true
     // A stop that changes nothing is not said: such a loop would fill the log.
     if (superseded || running || isOn(agentId)) log(`agent browser ${agentId}: stop by agent`)
     stoppedByAgent.add(agentId)
