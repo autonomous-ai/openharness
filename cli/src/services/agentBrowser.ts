@@ -706,7 +706,10 @@ export function startAgentBrowser(core: CoreApi, ports: Pick<CorePorts, 'agentBr
     agent_browser_available: async () => {
       begin()
       try {
-        return await podman.available()
+        const answer = await podman.available()
+        // Any asker reads it: the state, and whether setup makes Harness's own machine, as before #5080. Why Podman needs
+        // setup, and its machine, are the person's frame's and their agent's (plan Task 9).
+        return { state: answer.state, ...(answer.state === 'needs_setup' && answer.ownMachine ? { ownMachine: true } : {}) }
       } catch (error) {
         // Installed and not answering: the form goes on, and the browser's panel names it.
         if (error instanceof PodmanError) return { state: error.state }
