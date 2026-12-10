@@ -1874,6 +1874,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     self,
     on: () => directory.on(),
     refresh: () => directory.refresh(),
+    lastRead: () => directory.lastRead(),
     ownMachine: (machineId) => directory.ownMachine(machineId),
     live: (agentId) => {
       const session = localAgent(agentId)

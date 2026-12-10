@@ -22,6 +22,11 @@ export type KeyDoor = (agentId: string, keys: string[], by: { engine: string; de
  *  arriving again: a relay's late copy comes within seconds, so the last ones are enough. */
 export const REFUSALS_KEPT = 200
 
+/** How old the last good read of the tabs may be for a key command to be judged on it. A failed read keeps the last
+ *  answer, which could name a leader the tab setting has since changed by any length of time (security review,
+ *  2026-12-10); a minute is the most a press trusts. */
+export const DIRECTORY_STALE_MS = 60_000
+
 /** Said for a command under an id this computer keeps for another: answered as the same command, it would tell another
  *  sender what became of that one. */
 export const ID_TAKEN = 'that message id is another message\'s'
@@ -30,8 +35,11 @@ export interface KeyPressDeps {
   self(): string
   /** Agent Messages are on here. */
   on(): boolean
-  /** The directory, fresh within 2 s (`MessageDirectory.refresh`); null when it cannot be read. */
+  /** The directory, fresh within 2 s (`MessageDirectory.refresh`); a read that failed keeps the last one, null when
+   *  none was ever read. */
   refresh(): Promise<Directory | null>
+  /** When that directory was last read well (`MessageDirectory.lastRead`). */
+  lastRead(): number
   /** One of this account's machines, as the directory just read lists them. */
   ownMachine(machineId: string): boolean
   /** The harness under that id here: registered, active, its terminal here. */
@@ -117,7 +125,7 @@ export function createKeyPress(deps: KeyPressDeps): (request: KeyPressRequest, a
     if (to.machineId !== deps.self()) return refuse('NOT_YOURS')
     if (!deps.on()) return refuse('TEAMMATE_OFF')
     const directory = await deps.refresh()
-    if (!directory) return refuse('DIRECTORY_UNAVAILABLE')
+    if (!directory || deps.now() - deps.lastRead() > DIRECTORY_STALE_MS) return refuse('DIRECTORY_UNAVAILABLE')
     // Only the account's own tabs, as just read, decide who leads and whose a harness is: another account's tab, or a
     // pane its roster lists in one of the account's, never makes a leader (the PM's condition, 2026-12-10), and a
     // harness of the account that is only in another account's tab is not the account's to press keys in. A sender on

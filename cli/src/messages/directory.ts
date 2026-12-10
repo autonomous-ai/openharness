@@ -155,6 +155,10 @@ export class MessageDirectory {
 
   current(): Directory | null { return this.value }
 
+  /** When the backend's answer was last read well (`now`'s ms), -Infinity before any: a failed read keeps that answer,
+   *  and a key command judged on it asks how old it is (keyPress.ts). */
+  lastRead(): number { return this.readAt }
+
   /** Whether this computer has Agent Messages on: off, no tab carries a message. */
   on(): boolean { return this.deps.on?.() ?? true }
 
