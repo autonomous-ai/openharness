@@ -468,6 +468,13 @@ static void arc_raster(const ht_run_t *r, ht_rect_t clip, uint16_t *out)
     const int hi = rad + half + 8, lo = rad - half - 8;
     const bool bounded = hi < 32768;   // so every square below fits an int
     const int hi2 = bounded ? hi * hi : 0, hole2 = bounded && lo >= 0 ? (lo + 1) * (lo + 1) : 0;   // d <= lo  <=>  dd < (lo + 1)^2
+    // The band's solid core, |d - rad| <= half - 8, covers 16 whatever d is: dd in [core_lo, core_hi) needs no square root
+    // (d >= a <=> dd >= a^2, d <= b <=> dd < (b + 1)^2). Empty for a band under a pixel wide.
+    const int ca = rad - half + 8, cb = rad + half - 8;
+    const bool solid = bounded && cb >= ca;
+    const int core_lo = solid ? (ca > 0 ? ca * ca : 0) : 1, core_hi = solid ? (cb + 1) * (cb + 1) : 0;
+    // A whole ring is inside its slice at every pixel: with |u| <= -cosh, dot^2 <= |v|^2 |u|^2 <= |v|^2 cosh^2 (Cauchy-Schwarz).
+    const bool whole = p.cosh < 0 && (int64_t)p.ux * p.ux + (int64_t)p.uy * p.uy <= (int64_t)p.cosh * p.cosh;
     for (int y = y1; y < y2; y++) {
         uint16_t *row = out + (y - clip.y) * clip.w - clip.x;
         int vy = p.cy16 - (y * 16 + 8);
@@ -488,15 +495,21 @@ static void arc_raster(const ht_run_t *r, ht_rect_t clip, uint16_t *out)
         for (int x = xa; x < xb; x++) {
             if (x == ha && hb > ha) { x = hb - 1; continue; }
             int vx = x * 16 + 8 - p.cx16;
-            int d = (int)isqrt((uint32_t)(vx * vx + vy * vy));
-            int cov = half - (d > rad ? d - rad : rad - d) + 8;   // 16 inside the band, 0 a pixel out
-            if (cov <= 0) continue;
-            // Inside the slice when cos(angle from mid) >= cos(half); (ux, uy) is unit to 1e-5, hence the
-            // 1/4096 of slack at the two ends.
-            int64_t dot = (int64_t)vx * p.ux + (int64_t)vy * p.uy;
-            int64_t lhs = dot * dot, rhs = (int64_t)(vx * vx + vy * vy) * p.cosh * p.cosh;
-            bool in = p.cosh >= 0 ? dot >= 0 && lhs + (lhs >> 12) >= rhs : dot >= 0 || lhs <= rhs + (rhs >> 12);
-            if (!in) continue;
+            const int dd = vx * vx + vy * vy;
+            int cov = 16;
+            if (dd < core_lo || dd >= core_hi) {
+                int d = (int)isqrt((uint32_t)dd);
+                cov = half - (d > rad ? d - rad : rad - d) + 8;   // 16 inside the band, 0 a pixel out
+                if (cov <= 0) continue;
+            }
+            if (!whole) {
+                // Inside the slice when cos(angle from mid) >= cos(half); (ux, uy) is unit to 1e-5, hence the
+                // 1/4096 of slack at the two ends.
+                int64_t dot = (int64_t)vx * p.ux + (int64_t)vy * p.uy;
+                int64_t lhs = dot * dot, rhs = (int64_t)dd * p.cosh * p.cosh;
+                bool in = p.cosh >= 0 ? dot >= 0 && lhs + (lhs >> 12) >= rhs : dot >= 0 || lhs <= rhs + (rhs >> 12);
+                if (!in) continue;
+            }
             row[x] = cov >= 16 ? r->fg : mix565(r->fg, row[x], (unsigned)cov, 16);
         }
     }

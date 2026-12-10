@@ -1738,6 +1738,139 @@ static void pod_model_test_tab_names(void) {
     CHECK(!pod_model_tab_names(&M, -1, "a1") && !pod_model_tab_names(&M, 2, "a1") && !pod_model_tab_names(&M, POD_TABS_MAX, "a1"));
 }
 
+// ── the Inbox mode: mode, talked rows, the random seam, app names, the calm pick ─────────────────────
+
+static void pod_model_test_mode_change_bumps_revision(void) {
+    pod_model_reset(&M);
+    CHECK(M.mode == POD_MODE_PETS);
+    uint32_t r = M.revision;
+    CHECK(!pod_model_mode(&M, POD_MODE_PETS) && M.revision == r);
+    CHECK(pod_model_mode(&M, POD_MODE_NEEDS) && M.mode == POD_MODE_NEEDS && M.revision != r);
+    r = M.revision;
+    CHECK(!pod_model_mode(&M, POD_MODE_NEEDS) && M.revision == r);
+    CHECK(pod_model_mode(&M, POD_MODE_PETS) && M.mode == POD_MODE_PETS && M.revision != r);
+}
+
+static pod_talked_t talked_row(int i) {
+    pod_talked_t t;
+    memset(&t, 0, sizeof t);
+    snprintf(t.id, sizeof t.id, "id%d", i);
+    snprintf(t.name, sizeof t.name, "Agent %d", i);
+    snprintf(t.engine, sizeof t.engine, "claude");
+    snprintf(t.app, sizeof t.app, "codex");
+    t.state = (pod_talked_state_t)(i % 4);
+    return t;
+}
+
+static void pod_model_test_talked_replaces_and_counts(void) {
+    pod_model_reset(&M);
+    CHECK(!M.talked_known && M.talked_count == 0);
+    pod_talked_t rows[12];
+    for (int i = 0; i < 12; i++) rows[i] = talked_row(i);
+    uint32_t r = M.revision;
+    pod_model_talked(&M, rows, 3);
+    CHECK(M.talked_known && M.talked_count == 3 && M.revision != r);
+    CHECK(!strcmp(M.talked[0].id, "id0") && !strcmp(M.talked[2].name, "Agent 2") && M.talked[1].state == POD_TALKED_WORKING);
+    r = M.revision;
+    pod_model_talked(&M, rows, 3);                 // the same rows again: nothing a reader sees changed
+    CHECK(M.revision == r);
+    pod_model_talked(&M, rows + 1, 2);             // replaced, not merged
+    CHECK(M.talked_count == 2 && !strcmp(M.talked[0].id, "id1") && M.talked[2].id[0] == 0 && M.revision != r);
+    pod_model_talked(&M, rows, 12);                // more than POD_TALKED_MAX: cut at 10
+    CHECK(M.talked_count == POD_TALKED_MAX && !strcmp(M.talked[9].id, "id9"));
+    r = M.revision;
+    pod_model_talked(&M, rows, 0);                 // an empty frame: known, and empty
+    CHECK(M.talked_known && M.talked_count == 0 && M.revision != r);
+    pod_model_talked(&M, NULL, 5);
+    CHECK(M.talked_count == 0);
+    // A field with no NUL is cut, never read past.
+    pod_talked_t bad = talked_row(0);
+    memset(bad.name, 'x', sizeof bad.name);
+    pod_model_talked(&M, &bad, 1);
+    CHECK(M.talked_count == 1 && strlen(M.talked[0].name) == sizeof bad.name - 1);
+}
+
+// A field that fills its size with no NUL: a name or an engine is cut on a whole character (é split at the end goes
+// whole), an app is "" (a cut app id names another app), and an id drops its row (a cut id names another agent).
+static void pod_model_test_talked_unterminated_fields(void) {
+    pod_model_reset(&M);
+    pod_talked_t rows[3] = {talked_row(0), talked_row(1), talked_row(2)};
+    memset(rows[0].name, 'x', sizeof rows[0].name);
+    memcpy(rows[0].name + sizeof rows[0].name - 2, "\xC3\xA9", 2);   // é in the last two bytes: forcing a NUL splits it
+    memset(rows[0].engine, 'e', sizeof rows[0].engine);
+    memcpy(rows[0].engine + sizeof rows[0].engine - 2, "\xC3\xA9", 2);
+    memset(rows[0].app, 'p', sizeof rows[0].app);
+    memset(rows[1].id, 'i', sizeof rows[1].id);
+    pod_model_talked(&M, rows, 3);
+    CHECK(M.talked_count == 2 && !strcmp(M.talked[0].id, "id0") && !strcmp(M.talked[1].id, "id2"));
+    CHECK(strlen(M.talked[0].name) == sizeof rows[0].name - 2 && M.talked[0].name[0] == 'x');
+    CHECK(strlen(M.talked[0].engine) == sizeof rows[0].engine - 2 && M.talked[0].app[0] == 0);
+    CHECK(M.talked[2].id[0] == 0);
+}
+
+static uint32_t rnd_fixed(void) { return 0xC0FFEEu; }
+
+static void pod_model_test_rand_uses_the_seam(void) {
+    pod_model_random(rnd_fixed);
+    CHECK(pod_model_rand() == 0xC0FFEEu);
+    pod_model_random(rnd_count);
+    rnd_n = 7;
+    CHECK(pod_model_rand() == 7 && pod_model_rand() == 8);
+    pod_model_random(NULL);
+    CHECK(pod_model_rand() == 0);
+}
+
+static void pod_model_test_app_name_from_the_apps_list(void) {
+    pod_model_reset(&M);
+    pod_app_t apps[2];
+    memset(apps, 0, sizeof apps);
+    snprintf(apps[0].id, sizeof apps[0].id, "codex");
+    snprintf(apps[0].name, sizeof apps[0].name, "ChatGPT");
+    snprintf(apps[1].id, sizeof apps[1].id, "harness");
+    snprintf(apps[1].name, sizeof apps[1].name, "Harness");
+    pod_model_apps(&M, apps, 2, "harness");
+    const char *n = pod_model_app_name(&M, "codex");
+    CHECK(n && !strcmp(n, "ChatGPT"));
+    n = pod_model_app_name(&M, "harness");
+    CHECK(n && !strcmp(n, "Harness"));
+    CHECK(pod_model_app_name(&M, "") == NULL);
+    CHECK(pod_model_app_name(&M, NULL) == NULL);
+    CHECK(pod_model_app_name(&M, "vscode") == NULL);
+}
+
+static uint32_t lcg_state;
+static uint32_t rnd_lcg(void) { lcg_state = lcg_state * 1664525u + 1013904223u; return lcg_state >> 8; }
+
+static void pod_model_test_calm_pick_without_wall_never_standby(void) {
+    pod_model_reset(&M);
+    pod_model_random(rnd_lcg);
+    lcg_state = 42;
+    int seen[3] = {0, 0, 0};
+    for (int i = 0; i < 100; i++) {
+        pod_calm_t c = pod_model_calm_pick(&M);
+        CHECK(c == POD_CALM_RIPPLE || c == POD_CALM_ORBIT);
+        seen[c]++;
+    }
+    CHECK(seen[POD_CALM_STANDBY] == 0 && seen[POD_CALM_RIPPLE] > 0 && seen[POD_CALM_ORBIT] > 0);
+    pod_model_random(NULL);
+}
+
+static void pod_model_test_calm_pick_with_wall_reaches_all_three(void) {
+    pod_model_reset(&M);
+    pod_model_wall(&M, 1796812920u, 0, true, 1000);
+    CHECK(M.wall.set);
+    pod_model_random(rnd_lcg);
+    lcg_state = 42;
+    int seen[3] = {0, 0, 0};
+    for (int i = 0; i < 100; i++) {
+        pod_calm_t c = pod_model_calm_pick(&M);
+        CHECK(c == POD_CALM_STANDBY || c == POD_CALM_RIPPLE || c == POD_CALM_ORBIT);
+        seen[c]++;
+    }
+    CHECK(seen[POD_CALM_STANDBY] > 0 && seen[POD_CALM_RIPPLE] > 0 && seen[POD_CALM_ORBIT] > 0);
+    pod_model_random(NULL);
+}
+
 int main(void) {
     pod_model_test_work_alt();
     pod_model_test_states();
@@ -1798,6 +1931,13 @@ int main(void) {
     pod_model_test_needs_off_forgets();
     pod_model_test_needs_revision();
     pod_model_test_tab_names();
+    pod_model_test_mode_change_bumps_revision();
+    pod_model_test_talked_replaces_and_counts();
+    pod_model_test_talked_unterminated_fields();
+    pod_model_test_rand_uses_the_seam();
+    pod_model_test_app_name_from_the_apps_list();
+    pod_model_test_calm_pick_without_wall_never_standby();
+    pod_model_test_calm_pick_with_wall_reaches_all_three();
     printf("Pod model: PASS (%d checks)\n", checks);
     return 0;
 }

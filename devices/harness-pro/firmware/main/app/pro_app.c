@@ -84,6 +84,10 @@ static bool s_begin_pending;
 // voice closes without the lock (pro_voice.h), so a tick in that gap would see a Reply or Talk with no voice behind it;
 // its R11 leaves them to the result. Set and cleared only inside pro_app_voice_result, on the cable_link task alone.
 static bool s_result_arriving;
+// Under the lock: a mode switch that waits for the open voice to end (D11), -1 none, else 1 the Inbox mode, 0 Pets. One at
+// most: a later switch replaces it. leave() applies it once no voice is open, so every path a voice ends by applies it.
+static int8_t s_held_screen = -1;
+static int8_t s_screen_applied = -1;   // under the lock: the mode a switch just applied, logged by leave() after the release
 static bool s_beepq;   // an alert landed and the last beep is old enough: beep once after the lock is released
 static bool s_wakeq;   // an alert landed: light a dark glass after the lock is released
 static bool s_beep_set;
@@ -141,6 +145,7 @@ static void settle(pod_out_t o)
 
 static void voice_begin_effect(const char *agent, const char *row);
 static void voice_end_effect(void);
+static void voice_abort(void);
 static void clarify_effect(const char *agent, const char *row);
 static void send_library(uint32_t request, int offset);
 
@@ -166,16 +171,35 @@ static void perform(const pod_out_t *o)
         break;
     case POD_FX_VOICE_BEGIN: voice_begin_effect(o->agent, o->row); break;
     case POD_FX_VOICE_END: voice_end_effect(); break;
-    case POD_FX_VOICE_ABORT: pro_voice_end(false); break;
+    case POD_FX_VOICE_ABORT: voice_abort(); break;
     case POD_FX_APP_PICK: pro_cable_send_app_pick(o->agent); break;
     case POD_FX_CLARIFY: clarify_effect(o->agent, o->row); break;
     case POD_FX_NONE: break;
     }
 }
 
+// A voice is open (D11): its start is queued, it records or sends, its result is on its way, or a card's Reply is up.
+static bool voice_on_locked(void)
+{
+    return s_begin_pending || s_result_arriving || pro_voice_open() || pod_ui_replying(&s_pod);
+}
+
+// The switch, now: the mode's first screen, redrawn at once with no fade (D19). The mode it is in moves nothing.
+static void screen_apply_locked(bool inbox)
+{
+    s_held_screen = -1;
+    if (s_pod.model.mode == (inbox ? POD_MODE_NEEDS : POD_MODE_PETS)) return;
+    settle(pod_ui_screen(&s_pod, inbox ? POD_MODE_NEEDS : POD_MODE_PETS, ms()));
+    change();
+    s_screen_applied = inbox;
+}
+
 // Release the lock, then do what the feeds asked for. Every entry that took the lock ends here.
 static void leave(void)
 {
+    if (s_held_screen >= 0 && !voice_on_locked()) screen_apply_locked(s_held_screen);   // the voice it waited for ended
+    const int8_t applied = s_screen_applied;
+    s_screen_applied = -1;
     pod_out_t q[FX_MAX];
     const int n = s_fxn;
     memcpy(q, s_fxq, (size_t)n * sizeof q[0]);
@@ -192,6 +216,7 @@ static void leave(void)
     char asks[2][16];
     const int ask_n = pod_ui_take_text_asks(&s_pod, ms(), asks);
     pro_app_unlock();
+    if (applied >= 0) ESP_LOGI(TAG, "screen %s applied", applied ? "inbox" : "pets");   // the log goes out on the cable
     for (int i = 0; i < n; i++) perform(&q[i]);
     for (int i = 0; i < read_n; i++) pro_cable_send_notif_read(reads[i].agent, reads[i].token);
     for (int i = 0; i < ask_n; i++) pro_cable_needs_text(asks[i]);
@@ -738,6 +763,38 @@ void pro_app_clarify_result(const char *id, const char *request, bool ok, const 
     leave();
 }
 
+// ---- the Inbox mode: the screen setting, the wall clock, Recents ------------------------------------------
+
+// settings.set's screen, saved: at once, or, while a voice is open, held until it ends (D11).
+void pro_app_screen(bool inbox)
+{
+    pro_app_lock();
+    const bool voice = voice_on_locked();
+    const bool replaced = voice && s_held_screen >= 0 && s_held_screen != inbox;   // the held value again replaces nothing
+    const bool wait = replaced || (voice && s_pod.model.mode != (inbox ? POD_MODE_NEEDS : POD_MODE_PETS));
+    if (wait) s_held_screen = inbox;
+    else if (!voice) screen_apply_locked(inbox);
+    leave();
+    if (replaced) ESP_LOGI(TAG, "screen held replaced");
+    else if (wait) ESP_LOGI(TAG, "screen %s held for voice", inbox ? "inbox" : "pets");
+}
+
+void pro_app_wall(uint32_t epoch_s, int offset_min, bool h24)
+{
+    pro_app_lock();
+    pod_model_wall(&s_pod.model, epoch_s, offset_min, h24, ms());
+    settle((pod_out_t){0});
+    leave();
+}
+
+void pro_app_talked(const pod_talked_t *rows, int n)
+{
+    pro_app_lock();
+    pod_model_talked(&s_pod.model, rows, n);
+    settle((pod_out_t){0});
+    leave();
+}
+
 // ---- voice ----------------------------------------------------------------------------------------------
 
 void pro_app_notice(const char *text)
@@ -810,9 +867,12 @@ void pro_app_voice_result(int kind, const char *text)
     // A card's Reply ends on the card: reached, its agent's screen (no Working of Talk's); else back on its page.
     if (reply && kind == PRO_VOICE_OK) (void)pod_ui_reply_reached(&s_pod, text ? text : "", now);
     else if (reply) pod_ui_reply_over(&s_pod, text, now);
-    // An error leaves the voice screen; a sent clip stays on it, sending, until its turn speaks.
+    // An error leaves the voice screen; a sent clip stays on it, sending, until its turn speaks. The Inbox mode's: the check.
     else if (kind != PRO_VOICE_OK) pod_ui_talk_over(&s_pod, now);
-    else if (text && text[0] && held(text)) settle(pod_ui_sent(&s_pod, text, now));   // Working until its turn speaks
+    else {
+        pod_ui_listen_sent(&s_pod, now);
+        if (text && text[0] && held(text)) settle(pod_ui_sent(&s_pod, text, now));   // Working until its turn speaks
+    }
     // owner decision 2: the daemon's message, as Pod's notice. A Reply's page says "Didn't catch that" as Again instead.
     if (kind == PRO_VOICE_ERROR && !(reply && text && !strcmp(text, "Didn't catch that")))
         pod_ui_notice(&s_pod, text && text[0] ? text : "Voice failed", now);
@@ -846,7 +906,16 @@ static void voice_begin_effect(const char *agent, const char *row)
         }
         change();
     }
-    pro_app_unlock();
+    leave();   // a refused start ends the voice: a switch held for it applies now
+}
+
+// Discard the voice, no lock held (it may notify pro_app and send on the cable). The leave() that queued the abort judged the
+// voice still open, so a switch held for it applies here (D11), not at the next tick.
+static void voice_abort(void)
+{
+    pro_voice_end(false);
+    pro_app_lock();
+    leave();
 }
 
 // R12: stopped before the recorder even started means nothing was recorded: cancel the start, say "Not sent".
@@ -857,7 +926,7 @@ static void voice_end_effect(void)
         pro_app_lock();
         pod_ui_unsend(&s_pod, ms());
         change();
-        pro_app_unlock();
+        leave();   // nothing went: a switch held for it applies now
     } else {
         pro_voice_end(true);
     }
@@ -977,7 +1046,10 @@ void pro_app_button_press(void)
     }
     pro_app_lock();
     pod_out_t out = {0};
-    if (pod_ui_card_up(&s_pod)) {
+    if (s_pod.model.mode == POD_MODE_NEEDS) {   // the Inbox mode: a list goes back one level; a page and the calm screen only wake
+        if (s_pod.nav.depth > 1) out = pod_nav_act(&s_pod.nav, &s_pod.model, POD_A_BACK, 0, ms());
+        (void)pod_ui_needs_take(&s_pod, ms());   // back at the root: the page that waited shows there
+    } else if (pod_ui_card_up(&s_pod)) {
         (void)pod_ui_card_aside(&s_pod, ms());   // not within 0.7 s of a page that came by itself: the press was for what was there
     } else {
         if (pod_ui_talking(&s_pod)) out = pod_nav_act(&s_pod.nav, &s_pod.model, POD_A_TABS, 0, ms());
@@ -1005,6 +1077,9 @@ void pro_app_tick(void)
     const uint32_t now = ms();
     pro_voice_tick(now);
     pro_app_lock();
+    // The model's clock moves on while the glass sleeps too, and the wall clock's base with it (pod_model_clock): with no draw
+    // and no feed for 49.7 days the wall's ms difference would wrap. Read under the lock, as the wall's own stamp is.
+    pod_model_clock(&s_pod.model, ms());
     // Read under the lock, once: s_begin_pending is read with it, and both checks below judge the same voice.
     const bool voice_open = pro_voice_open(), voice_waiting = pro_voice_waiting();
     if (voice_open || atomic_load(&s_updating)) pro_app_bump_activity();
@@ -1013,9 +1088,17 @@ void pro_app_tick(void)
     // A tapped stop is not that: the voice screen stays up, sending, until the agent's turn begins (pod_nav.c).
     // A card's Reply is drawn by the card, not as Talk: it ends here only with no voice behind it at all, since its
     // send, the cap's too, stays up until its result. Neither ends while its begin is still to open the voice, nor while
-    // a result that closed the voice is still to take the lock (its result ends them).
+    // a result that closed the voice is still to take the lock (its result ends them). The Inbox mode's listening is Talk,
+    // but for its send, up until its result as a Reply's, and its sent check, which ends on its own clock.
+    const pod_listen_t *listen = &s_pod.nav.listen;
+    // The cap stopped and sent listening's voice: it shows sending, as its tap would (the effect, a second send, is dropped), so
+    // the result brings the check and the Inbox (D18).
+    if (!s_begin_pending && listen->on && !listen->sending && voice_waiting) {
+        (void)pod_nav_act(&s_pod.nav, &s_pod.model, POD_A_TALK, 0, now);
+        change();
+    }
     if (!s_begin_pending && !s_result_arriving &&
-        ((pod_ui_talking(&s_pod) && !s_pod.nav.sending && (!voice_open || voice_waiting)) ||
+        ((pod_ui_talking(&s_pod) && !s_pod.nav.sending && !listen->checked && (!voice_open || (voice_waiting && !listen->sending))) ||
          (pod_ui_replying(&s_pod) && !voice_open))) {
         pod_ui_talk_over(&s_pod, now);
         change();
@@ -1047,7 +1130,7 @@ void pro_app_tick(void)
         }
     }
     leave();
-    if (orphan) pro_voice_end(false);   // no lock held: it may notify pro_app and send on the cable
+    if (orphan) voice_abort();
 }
 
 uint32_t pro_app_next_wake_ms(void)
@@ -1169,6 +1252,7 @@ void pro_app_start(void)
     s_lock = xSemaphoreCreateRecursiveMutex();
     assert(s_lock);
     pod_ui_init(&s_pod);
+    if (config_load_screen()) (void)pod_ui_screen(&s_pod, POD_MODE_NEEDS, ms());   // the stored mode; no key is Pets
     s_dirty = true;
     pro_frame_init();
     pro_display_set_brightness(config_load_brightness());
@@ -1288,6 +1372,7 @@ void pro_app_test_reset(void)
     s_dirty = true;
     s_fxn = 0;
     s_begin_pending = false;
+    s_held_screen = s_screen_applied = -1;
     s_beepq = s_wakeq = s_beep_set = false;
     s_sqn = 0;
     s_libq.on = false;
