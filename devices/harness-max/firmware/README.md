@@ -133,12 +133,12 @@ Only the PM builds and flashes. ESP-IDF 5.5.4:
 ```
 . ~/esp/esp-idf-5.5.4/export.sh
 idf.py -B build -DPROJECT_VER=0.0.99-dev build
-python3 -I ../../harness-pro/firmware/scripts/usb_neighbours.py --port <USB-Serial-JTAG port>
-idf.py -B build -p <USB-Serial-JTAG port> flash monitor
+python3 -I ../../harness-pro/firmware/scripts/usb_neighbours.py --port <USB-Serial-JTAG port> &&
+    idf.py -B build -p <USB-Serial-JTAG port> flash monitor
 ```
 
-Flash with one board per USB hub or port group: another Harness board on the same hub drops the write mid-flash
-(#5086). The check above names any Pro, Max or round dial sharing the port's hub and exits 1; unplug it first.
+Flash with one board per USB hub: another Harness board on the same hub drops the write mid-flash (#5086). The check
+above names any Pro, Max or round dial sharing the port's hub and exits 1, so the flash does not start; unplug it first.
 
 The console (boot log, panic, heartbeat) is on the USB-Serial-JTAG, the port the cable speaks on, as on the Pro: plain
 text while no daemon listens, framed during a session. The image must fit `ota_0` (0x7E0000).
