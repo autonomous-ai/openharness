@@ -1935,9 +1935,21 @@ class _TerminalPanelState extends State<TerminalPanel>
     // xterm's drag starts once a mouse has moved past its pan slop; short of
     // that, the press is a click.
     final click = _selectTravel <= kPrecisePointerPanSlop;
-    _clickTimer?.cancel();
-    _lastClick = click ? event.position : null;
-    if (click) _clickTimer = Timer(kDoubleTapTimeout, () => _lastClick = null);
+    if (click) {
+      _clickTimer?.cancel();
+      _lastClick = event.position;
+      _clickTimer = Timer(kDoubleTapTimeout, () => _lastClick = null);
+    } else {
+      // A drag is no click: the press takes back its count. xterm's
+      // double-click timer runs on through a drag, so after an odd count
+      // (xterm's single) the run goes on; an even count is xterm's double,
+      // which ends xterm's run, so the pane's ends too.
+      _clicks--;
+      if (_clicks.isEven) {
+        _clickTimer?.cancel();
+        _lastClick = null;
+      }
+    }
     // xterm's tap and drag recognizers settle in the gesture arena, after this
     // listener has seen the release: read the selection once they have.
     scheduleMicrotask(() {
