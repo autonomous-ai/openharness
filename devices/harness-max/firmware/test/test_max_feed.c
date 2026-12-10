@@ -2523,6 +2523,92 @@ static void test_talk_backed_out(void)
     CHECK(line && !strcmp(line, "Updating"));
 }
 
+// ---- M4: the bell's done entries (decisions 7 and 8) ------------------------------------------------------
+
+static void done_entry(const char *id, uint32_t at) { pod_model_unread_add(&s_model, id, id, "Fixed it.", 12, at); }
+
+// Review Focus 5: the bell counts the waiting rows and the entries of listed agents that hold no row and do not need you.
+static void test_bell_counts_done_entries(void)
+{
+    fresh();
+    done_entry("a", 2000);
+    CHECK(screen().waiting == 1);
+    done_entry("zz", 2100);   // not listed
+    CHECK(screen().waiting == 1);
+    max_feed_needs_on(&s_feed, true, true);
+    feed(1, (ht_need_t[]){need_("w1", "b", HT_NEED_CARD, HT_NEED_VOICE, false)}, 2200);
+    done_entry("b", 2300);   // its row lists it
+    CHECK(screen().waiting == 2);
+    max_feed_needs_on(&s_feed, false, false);   // the row went: b's entry counts
+    CHECK(screen().waiting == 2);
+    max_feed_question(&s_feed, "c", "r1", "Which?");
+    done_entry("c", 2400);   // c needs you: its cell opens what it asks
+    CHECK(state("c") == MAX_STATE_NEEDS && screen().waiting == 2);
+    max_feed_link(&s_feed, false);
+    max_feed_link(&s_feed, true);
+    static const char *const ids[] = {"a", "b", "c"};
+    listed(ids, 3, 3000);
+    CHECK(screen().waiting == 0);
+}
+
+// No row waits: the bell opens the newest entry's page and reads it, and sends nothing (no card).
+static void test_bell_opens_a_done_entry(void)
+{
+    fresh();
+    done_entry("a", 2000);
+    done_entry("b", 2100);
+    CHECK(max_feed_bell(&s_feed, 3000));
+    CHECK(!pod_model_unread_find(&s_model, "b") && pod_model_unread_find(&s_model, "a"));
+    CHECK(agent_page("b"));
+    max_feed_back(&s_feed);
+    CHECK(screen().waiting == 1);
+    CHECK(max_feed_bell(&s_feed, 3100));
+    CHECK(agent_page("a") && !pod_model_unread_find(&s_model, "a"));
+    max_feed_back(&s_feed);
+    CHECK(!max_feed_bell(&s_feed, 3200) && screen().waiting == 0);
+}
+
+// Decision 7: rows first, as M3's bell; a newer entry waits for the next tap.
+static void test_bell_rows_before_entries(void)
+{
+    needs_fresh();
+    feed(1, (ht_need_t[]){C1}, 1000);
+    done_entry("a1", 1100);
+    CHECK(screen().waiting == 2);
+    CHECK(max_feed_bell(&s_feed, 2000) && card_up() && !strcmp(page_id(), "c1"));
+    CHECK(pod_model_unread_find(&s_model, "a1"));
+}
+
+// Under Talk the bell opens nothing, and the entry waits.
+static void test_bell_entry_under_talk(void)
+{
+    fresh();
+    done_entry("b", 900);
+    listening("a", 1000);
+    CHECK(!max_feed_bell(&s_feed, 2000));
+    CHECK(pod_model_unread_find(&s_model, "b") && screen().kind == MAX_SCREEN_TALK);
+}
+
+// Decision 8: an agent's page on the glass reads its entry, however it opened; under the card it is not on the glass.
+static void test_page_reads_its_entry(void)
+{
+    fresh();
+    done_entry("a", 2000);
+    CHECK(max_feed_open(&s_feed, "a"));
+    const uint32_t rev = s_model.revision;
+    CHECK(screen().kind == MAX_SCREEN_AGENT && !pod_model_unread_find(&s_model, "a"));
+    CHECK(s_model.revision != rev);   // the render task draws once more
+    const uint32_t read = s_model.revision;
+    CHECK(agent_page("a") && s_model.revision == read);   // once
+    max_feed_needs_on(&s_feed, true, true);
+    feed(1, (ht_need_t[]){need_("c1", "b", HT_NEED_CARD, HT_NEED_VOICE, true)}, T_TAKE);
+    CHECK(tick(T_TAKE) && card_up());
+    done_entry("a", T_TAKE + 100);
+    CHECK(screen().kind == MAX_SCREEN_CARD && pod_model_unread_find(&s_model, "a"));
+    CHECK(act(POD_A_NEED_ASIDE, "c1", T_TAKE + 700));
+    CHECK(agent_page("a") && !pod_model_unread_find(&s_model, "a"));
+}
+
 int main(void)
 {
     test_agents();
@@ -2641,6 +2727,11 @@ int main(void)
     test_updated_notice_once();
     test_updated_notice_not_over_the_update();
     test_talk_backed_out();
+    test_bell_counts_done_entries();
+    test_bell_opens_a_done_entry();
+    test_bell_rows_before_entries();
+    test_bell_entry_under_talk();
+    test_page_reads_its_entry();
     printf("test_max_feed: %d checks passed\n", checks);
     return 0;
 }
