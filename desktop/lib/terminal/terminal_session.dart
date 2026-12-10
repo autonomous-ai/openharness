@@ -4,6 +4,7 @@ import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:archive/archive.dart' show ZLibDecoder;
+import 'package:path/path.dart' as p;
 import 'package:xterm/xterm.dart';
 
 import '../core/crash_log.dart';
@@ -1294,11 +1295,17 @@ class TerminalSession extends ChangeNotifier {
   /// The caller must check [MachineState.terminalPasteFileAvailable] first, same reason
   /// [pasteImage] checks `terminalImagePasteAvailable`: an older CLI does not know this binary kind
   /// at all, so sending it there would silently go nowhere.
+  ///
+  /// Only the name after the last `/` or `\` goes: where the file was on this
+  /// computer is the person's own, and a dropped file's name (`XFile.name`)
+  /// is split on this host's separator alone, so a path written the other
+  /// way would arrive whole.
   Future<bool> pasteFile(String filename, Uint8List content) async {
-    if (filename.isEmpty || content.isEmpty) return false;
+    final name = p.windows.basename(filename);
+    if (name.isEmpty || content.isEmpty) return false;
     return _uploadBytes(
       uploadKind: 'file',
-      filename: filename,
+      filename: name,
       bytes: content,
       binaryKind: TerminalBinaryKind.pasteFile,
     );
