@@ -311,6 +311,14 @@ export function startAgentBrowser(core: CoreApi, ports: Pick<CorePorts, 'agentBr
   const listed = (agentId: string): boolean | null => {
     try { return Object.hasOwn(state.read().browsers, agentId) } catch { return null }
   }
+  /** Whether the state file holds the agent at all: its entry, its Browser on, or its flag taken in; null when the file
+   *  cannot be read. */
+  const holds = (agentId: string): boolean | null => {
+    try {
+      const saved = state.read()
+      return Object.hasOwn(saved.browsers, agentId) || saved.on?.[agentId] === true || saved.adopted?.[agentId] === true
+    } catch { return null }
+  }
   /** The agent a request names, as a log line says it: only one live here, never an id a client made up. */
   const loggedId = (agentId: string): string => (live.has(agentId) ? ` ${agentId}` : '')
   /**
@@ -318,10 +326,9 @@ export function startAgentBrowser(core: CoreApi, ports: Pick<CorePorts, 'agentBr
    * The person's Stop holds it off until their Start, so their agent's commands never start what they stopped (#5080,
    * decision 8): the agent's own start is `held` then, and writes nothing. The agent's own stop holds nothing, and one of
    * a browser that is off writes nothing: a state file wakes this service, and Podman, at every start of the core
-   * (`forget`). The person's Stop holds only an agent of this computer ([here]): the map is bounded by its agents (spec
-   * § Data). Rejects when the file cannot be read or written, with nothing changed.
+   * (`forget`). Rejects when the file cannot be read or written, with nothing changed.
    */
-  const setOn =(agentId: string, on: boolean, by: 'person' | 'agent', here = true): 'changed' | 'same' | 'held' => {
+  const setOn =(agentId: string, on: boolean, by: 'person' | 'agent'): 'changed' | 'same' | 'held' => {
     if (by === 'agent') {
       if (on && isHeld(agentId)) return 'held'
       // Read as the update reads it: a file that cannot be read is named to the agent, whose stop it did not keep.
@@ -335,7 +342,7 @@ export function startAgentBrowser(core: CoreApi, ports: Pick<CorePorts, 'agentBr
         delete s.held?.[agentId]
       } else {
         delete s.on?.[agentId]
-        if (by === 'person' && here) s.held = { ...s.held, [agentId]: true }
+        if (by === 'person') s.held = { ...s.held, [agentId]: true }
       }
       // The person's choice, or the agent's, is newer than a legacy row that catch-up may not have delivered yet.
       s.adopted = { ...s.adopted, [agentId]: true }
@@ -727,21 +734,24 @@ export function startAgentBrowser(core: CoreApi, ports: Pick<CorePorts, 'agentBr
       return answer
     },
     // The volume and the settings stay: the login is there at the next Start.
-    agent_browser_stop: async (payload, asker) => {
+    agent_browser_stop: (payload, asker) => {
       if (!mayOpenBrowser(asker)) return { error: 'NOT_OWNER' }
       const agentId = idOf(payload)
-      // Held only for an agent of this computer (spec § Data: the map is bounded by its agents): one that runs here is,
-      // and of any other the core is asked. One it does not answer for is held by nothing, and still stopped.
-      const here = live.has(agentId) || (await isHere(agentId)) === true
       log(`agent browser${loggedId(agentId)}: stop by person`)
       pendingStarts.delete(agentId)
       // Every command running or waiting is answered the stop line: the agent has read it, and is typed nothing.
       if (attached.has(agentId)) notices.stopped(agentId, toolServers.end(agentId, 'STOPPED') > 0)
-      // Off even when it was never on: a Stop of a browser that is off, or of an agent gone since, is done already. One the
-      // state file does not take still stops the browser, and starts it again at its agent's next run: said here.
+      // Off and held even when it was never on: a Stop of a browser that is off, or of an agent gone since, is done
+      // already. Held only for an agent that runs here or that the state file already holds (spec § Data: the map is
+      // bounded by this computer's agents), decided without the core: a Stop that waited for its answer held nothing when
+      // none came, and a Start sent meanwhile was overtaken (review, #5080). Of an id the file does not hold, nothing is
+      // written. One the file does not take, or cannot be read for, still stops the browser, which starts again at its
+      // agent's next run: said here.
       let changed = false
-      try { changed = setOn(agentId, false, 'person', here) === 'changed' } catch (error) {
-        log(`agent browser${loggedId(agentId)}: its Stop was not kept · ${errorKind(error)}`)
+      if (live.has(agentId) || holds(agentId) !== false) {
+        try { changed = setOn(agentId, false, 'person') === 'changed' } catch (error) {
+          log(`agent browser${loggedId(agentId)}: its Stop was not kept · ${errorKind(error)}`)
+        }
       }
       if (attached.delete(agentId) || browsers.state(agentId) || browsers.pending(agentId)) void browsers.stop(agentId)
       if (changed) count('agent_browser_stopped')
