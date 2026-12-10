@@ -372,10 +372,14 @@ class _TerminalPanelState extends State<TerminalPanel>
   // makes itself (Find, a restored selection, select all) never comes through
   // a press, so it never writes the clipboard.
   PointerDownEvent? _selectPress;
+  // How far the press has moved: past a mouse's pan slop, xterm drags.
+  double _selectTravel = 0;
   bool _selectionChanged = false;
   // xterm has no triple-click (its third click clears the word), so the pane
-  // counts clicks in a row by the same timeout and slop as xterm's double.
-  PointerUpEvent? _lastClick;
+  // counts clicks in a row as xterm counts its double: a press within the
+  // slop of the last click, before its timer runs out.
+  Offset? _lastClick;
+  Timer? _clickTimer;
   int _clicks = 0;
   Offset? _copiedAt;
   Timer? _copiedTimer;
@@ -629,6 +633,7 @@ class _TerminalPanelState extends State<TerminalPanel>
     _cancelDialInertia();
     _cursorBlinkTimer?.cancel();
     _controlNudgeTimer?.cancel();
+    _clickTimer?.cancel();
     _copiedTimer?.cancel();
     _focusNode.removeListener(_handleFocusChange);
     _composerFocus.removeListener(_handleComposerFocusChange);
@@ -1910,19 +1915,28 @@ class _TerminalPanelState extends State<TerminalPanel>
     }
     final last = _lastClick;
     final again =
-        last != null &&
-        event.timeStamp - last.timeStamp <= kDoubleTapTimeout &&
-        (event.position - last.position).distance <= kDoubleTapSlop;
+        last != null && (event.position - last).distance <= kDoubleTapSlop;
     _clicks = again ? _clicks + 1 : 1;
     _selectPress = event;
+    _selectTravel = 0;
     _selectionChanged = false;
+  }
+
+  void _onSelectMove(PointerMoveEvent event) {
+    if (_selectPress?.pointer == event.pointer) {
+      _selectTravel += event.delta.distance;
+    }
   }
 
   void _onSelectRelease(PointerUpEvent event) {
     final press = _selectPress;
     if (press == null || press.pointer != event.pointer) return;
-    final click = (event.position - press.position).distance <= kDoubleTapSlop;
-    _lastClick = click ? event : null;
+    // xterm's drag starts once a mouse has moved past its pan slop; short of
+    // that, the press is a click.
+    final click = _selectTravel <= kPrecisePointerPanSlop;
+    _clickTimer?.cancel();
+    _lastClick = click ? event.position : null;
+    if (click) _clickTimer = Timer(kDoubleTapTimeout, () => _lastClick = null);
     // xterm's tap and drag recognizers settle in the gesture arena, after this
     // listener has seen the release: read the selection once they have.
     scheduleMicrotask(() {
@@ -2620,6 +2634,7 @@ class _TerminalPanelState extends State<TerminalPanel>
                               paste: _paste,
                               child: Listener(
                                 onPointerDown: _onSelectPress,
+                                onPointerMove: _onSelectMove,
                                 onPointerUp: _onSelectRelease,
                                 child: TerminalView(
                                   session.terminal,
