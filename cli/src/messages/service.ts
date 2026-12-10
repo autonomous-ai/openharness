@@ -15,6 +15,8 @@
  *   machine the relay's record names (`fromAsker`); and from another account's
  *   machine in a tab shared with this one, through the tab's relay (sharedTabs.ts `request`, answered by `answerTab`),
  *   each checked against the tab's roster this computer holds (tabDelivery.ts).
+ * - `resolve`: from `harness show <Name-xxxx>` on this machine (agentClient/commands.ts `showCommand`), which harness of the
+ *   account a name is and on which computer, for the CLI to read it there as `--machine` does.
  * - `history`: the windows' log of a tab.
  * - `started`: another machine's record of a harness it started here, for the agent client's limits and depth
  *   (agentClient/ledger.ts). It lets no one message anyone: only sharing a tab does.
@@ -612,6 +614,10 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     return nameAll([...entries.values()])
   }
 
+  /** A harness's name told, as a bare name is matched (accountNames.ts `matchNamed`): in lower case, `harness` while none
+   *  is told. */
+  const bareName = (told: string): string => (cleanName(told) || UNKNOWN_NAME).toLowerCase()
+
   /**
    * Teammates by their one name (`names`, from `namesOf`), with `bare`, the name told in lower case, which `harness send`
    * also takes while only one harness has it (accountNames.ts `matchNamed`). `harness` and `marker` name a teammate in a
@@ -634,7 +640,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     for (const name of [teammate(me).name, ...said]) counts.set(name.toLowerCase(), (counts.get(name.toLowerCase()) ?? 0) + 1)
     return mates.map((m, i) => {
       const named = foreign(m.member) ? accounts.get(m.member.accountId!) : undefined
-      return { ...m, name: names.get(key(m.member))!, bare: (cleanName(m.told) || UNKNOWN_NAME).toLowerCase(),
+      return { ...m, name: names.get(key(m.member))!, bare: bareName(m.told),
         harness: (counts.get(said[i].toLowerCase()) ?? 0) > 1 ? `${m.name} (${idStart(m.member.agentId)})` : m.name,
         // A shared tab's note names its account (`Bob's account`), as a message's header does.
         ...(foreign(m.member) ? { account: named?.name ?? idStart(m.member.accountId!), marker: named?.marker ?? markerLabel(idStart(m.member.accountId!)) } : {}) }
@@ -1089,13 +1095,23 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     return directory.shared(me, to) ?? (carried(me, to) ? accountTabsOf(directory.account(), me)[0] ?? null : null)
   }
 
+  /** The tabs read fresh for a request from this computer, once Agent Messages are on. */
+  async function freshDirectory(): Promise<void> {
+    // Off is the person's word, answered before the tabs are read: a backend that cannot be reached is not the reason.
+    if (!directory.on()) throw new MessageError('MESSAGES_OFF', MESSAGES_OFF_TEXT)
+    if (!await directory.refresh()) throw new MessageError('DIRECTORY_UNAVAILABLE', 'Harness could not read who is in which tab. Try again in a moment.')
+  }
+
+  /** The spec's line for a name no harness has (section 10). Not every name it could have meant: the account may hold
+   *  1,536 harnesses, and `harness send` alone lists them. */
+  const unknownRecipient = (name: string): MessageError =>
+    new MessageError('UNKNOWN_RECIPIENT', `No harness named "${shown(name)}" in your account. harness send lists them.`)
+
   /** The pane's harness and every harness it reaches, their names asked of their machines, once Agent Messages are on
    *  and the tabs read. */
   async function caller(payload: Record<string, unknown>): Promise<{ session: RegisteredSession; me: Member; peers: Member[] }> {
     const session = paneHarness(payload)
-    // Off is the person's word, answered before the tabs are read: a backend that cannot be reached is not the reason.
-    if (!directory.on()) throw new MessageError('MESSAGES_OFF', MESSAGES_OFF_TEXT)
-    if (!await directory.refresh()) throw new MessageError('DIRECTORY_UNAVAILABLE', 'Harness could not read who is in which tab. Try again in a moment.')
+    await freshDirectory()
     const me = { machineId: self(), agentId: session.agentId }
     const peers = reach(me)
     await learnNames(peers, true)
@@ -1123,8 +1139,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     const recipients: Recipient[] = []
     for (const name of names) {
       const found = matchNamed(name, mates)
-      // Not every name it could have meant: the account may hold 1,536 harnesses, and `harness send` alone lists them.
-      if (!found.length) throw new MessageError('UNKNOWN_RECIPIENT', `No harness named "${shown(name)}" in your account. harness send lists them.`)
+      if (!found.length) throw unknownRecipient(name)
       if (found.length > 1) throw new MessageError('AMBIGUOUS_RECIPIENT', ambiguousText(name, found))
       if (!recipients.some((r) => r.machineId === found[0].member.machineId && r.agentId === found[0].member.agentId)) {
         recipients.push({ ...found[0].member, name: found[0].name })
@@ -1143,6 +1158,33 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     const older = recipients.find((r) => r.machineId !== self() && directory.ownMachine(r.machineId) && !directory.shared(me, r) && computerScope(r.machineId) === 'old')
     if (older) throw new MessageError('TOO_OLD', `${tooOld(older.machineId)} Nothing was sent.`)
     return { session, me, myName: called.get(key(me))!, recipients, tab }
+  }
+
+  /**
+   * `harness show <Name-xxxx>` (agentClient/commands.ts `showCommand`), asked on this computer only: the harness of the
+   * account a name is, and its computer, which the CLI then reads as `--machine` reads it, through that computer's own
+   * owner check (the spec's section 5). Matched over every harness the directory lists, so that another account's, or one
+   * on a computer the account does not list (an own harness only in another account's tab among them, the plan's call
+   * 8), is refused as another account's rather than not found: `show` never leaves the account. A computer without the
+   * account mark is named all the same: that read is today's `--machine`, which it already answers (section 7).
+   */
+  async function resolve(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const wanted = typeof payload.name === 'string' ? payload.name.trim() : ''
+    await freshDirectory()
+    await learnNames(directory.account().members, true)
+    // Read once the names are in: the tabs may have changed while other computers were asked.
+    const scope = directory.account()
+    const listed = new Map<string, Member>()
+    for (const m of [...scope.members, ...(directory.current()?.tabs ?? []).flatMap((t) => t.panes)]) if (!listed.has(key(m))) listed.set(key(m), m)
+    const names = namesOf([])
+    const here = new Map(live().map((s) => [s.agentId, s]))
+    const found = matchNamed(wanted, [...listed.values()].map((member) => ({ member, name: names.get(key(member))!,
+      bare: bareName(toldName(member, here.get(member.agentId))), ...(foreign(member) ? { account: member.accountId } : {}) })))
+    if (!found.length) throw unknownRecipient(wanted)
+    if (found.length > 1) throw new MessageError('AMBIGUOUS_RECIPIENT', ambiguousText(wanted, found))
+    const [{ member, name }] = found
+    if (!inAccount(scope, member)) throw new MessageError('OTHER_ACCOUNT', keysRefusal('OTHER_ACCOUNT', { name }))
+    return { machineId: member.machineId, agentId: member.agentId, name, machine: machineName(member.machineId) }
   }
 
   async function send(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
@@ -2617,10 +2659,10 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     requests: {
       agent_messages: (payload, asker) => Promise.resolve().then(async () => {
         if (!asker.owner) throw new MessageError('OWNER_REQUIRED', 'Agent Messages answer only the owner.')
-        // A pane is only this machine's to name; a hand-over, its status and its names are another machine's
-        // daemon's to ask, over the relay, never a process here's.
-        const fromHere = ['send', 'keys', 'wake'].includes(String(payload.action))
-        if (['send', 'keys', 'wake', 'deliver', 'press', 'status', 'who', 'started', 'handed', 'tab_pub', 'tab_pin', 'tab_pin_changed', 'tab_keychange'].includes(String(payload.action)) && asker.local !== fromHere) {
+        // A pane is only this machine's to name, and `show`'s name only this machine's CLI to resolve; a hand-over, its
+        // status and its names are another machine's daemon's to ask, over the relay, never a process here's.
+        const fromHere = ['send', 'keys', 'wake', 'resolve'].includes(String(payload.action))
+        if (['send', 'keys', 'wake', 'resolve', 'deliver', 'press', 'status', 'who', 'started', 'handed', 'tab_pub', 'tab_pin', 'tab_pin_changed', 'tab_keychange'].includes(String(payload.action)) && asker.local !== fromHere) {
           throw new MessageError(fromHere ? 'LOCAL_ONLY' : 'REMOTE_ONLY', fromHere ? 'That is asked on this machine only.' : 'Only another of your machines hands messages over.')
         }
         // The person's own windows, here or over the relay, manage shared tabs; another of the owner's machines asks
@@ -2632,6 +2674,8 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
           // `harness keys` from the pane of a harness that leads a tab (keySend.ts); its keys for a harness here, from
           // another of the owner's machines (keyPress.ts).
           case 'keys': return keySend(payload)
+          // `harness show <Name-xxxx>`: which harness of the account that is, and on which computer.
+          case 'resolve': return resolve(payload)
           case 'deliver': return deliver(payload, asker)
           case 'press': return press(payload, asker)
           case 'status': return statusOf(payload)
