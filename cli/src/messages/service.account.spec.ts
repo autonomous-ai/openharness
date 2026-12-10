@@ -412,6 +412,22 @@ describe('the log under both ends\' tabs (the spec\'s section 3, "The log")', ()
     await t.ask({ action: 'deliver', message: handed() }, STUDIO)
     expect(t.delivered[0][1]).toContain('[m0000a01 from lead-lead · Codex · studio · from another tab]\nIs the build green?')
   })
+
+  it('a hand-over keeps the tab it names only where its sender is: else it is its sender\'s first tab', async () => {
+    // lead is in `app` alone; its computer names builder's own tab `web`, and then `ops`, which neither is in.
+    const t = setup({ machineId: 'm2', tabs: [{ id: 'app', name: 'app', panes: [lead, api] }, { id: 'web', name: 'web', panes: [builder, pm] }, { id: 'ops', name: 'ops', panes: [phone] }] })
+    for (const [id, tabId] of [['m0000a02', 'web'], ['m0000a03', 'ops']]) {
+      expect((await t.ask({ action: 'deliver', message: handed({ id, tabId }) }, STUDIO)).statuses).toEqual([expect.objectContaining({ agentId: 'builder', state: 'queued' })])
+      expect(t.delivered.at(-1)![1]).toContain(`[${id} from lead-lead · Codex · studio · from tab "app"]\nIs the build green?`)
+      expect(marks(await t.rows(null, id))).toEqual([{ tabId: 'web', otherTabs: { way: 'from', tabIds: ['app'] } }])
+    }
+    // Nor one of the tabs this computer keeps for its own words, which carry no header: a program's reply for the person.
+    setAgentSettingsForTest(root, { agentMessages: true, programsReply: true })
+    t.tick(SETTING_FRESH_MS)
+    expect((await t.ask({ action: 'deliver', message: handed({ id: 'm0000a04', tabId: 'replied' }) }, STUDIO)).statuses)
+      .toEqual([expect.objectContaining({ agentId: 'builder', state: 'queued' })])
+    expect(t.delivered.at(-1)![1]).toContain('[m0000a04 from lead-lead · Codex · studio · from tab "app"]\nIs the build green?')
+  })
 })
 
 describe('an older computer', () => {
