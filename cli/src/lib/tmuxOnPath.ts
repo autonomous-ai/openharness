@@ -19,7 +19,7 @@ import { env as appEnv } from '../config/env.js'
 import { homePath } from '../config/envFields.js'
 import { binaryOnPath } from './binaryOnPath.js'
 import { interactiveEngineShell } from './engineLaunch.js'
-import { accountHome } from '../config/harnessHome.js'
+import { accountHome } from './accountHome.js'
 
 // `$0` is a label, `$1` the command being resolved — the same positional shape the engine
 // availability probe uses, so a command name can never be interpolated into shell source.

@@ -28,7 +28,7 @@ import { moveHeldLine } from '../../lib/hostMove/moveAgent.js'
 import { guardHold, legacyNativeHold } from '../../lib/restoreAgents.js'
 import type { LaunchOverridesDeps } from '../../lib/launchOverrides.js'
 import { GUEST_HARNESS_REFUSAL } from '../guestPolicy.js'
-import { accountHome } from '../../config/harnessHome.js'
+import { accountHome } from '../../lib/accountHome.js'
 
 type LaunchHelpers = ReturnType<typeof createLaunchHelpers>
 

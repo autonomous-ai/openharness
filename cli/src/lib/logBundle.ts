@@ -2,7 +2,7 @@ import { readdirSync, lstatSync, statSync, openSync, fstatSync, readSync, closeS
 import { basename, join } from 'node:path'
 import { REMOVALS_FILE } from './signOut.js'
 import { writeZip, type ZipEntry } from './zipWriter.js'
-import { accountHome } from '../config/harnessHome.js'
+import { accountHome } from './accountHome.js'
 
 /**
  * The file a person sends when the dial got stuck: the last week of every log this product writes, in
@@ -37,7 +37,7 @@ export interface LogBundleOptions {
   notes?: string[]
   /** Runs over every text file but the README before it is written, then `blankPersonal`. */
   redact: (text: string) => string
-  /** The person's home folder (`os.accountHome()`): written `~` in every text file of the bundle, the README too. */
+  /** The person's home folder (`accountHome()`): written `~` in every text file of the bundle, the README too. */
   home: string
   /** The menu-bar app's log folder. Only its `app-YYYYMMDD.log` files in the window are read. */
   deviceAppLogsDir?: string

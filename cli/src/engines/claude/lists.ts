@@ -29,7 +29,7 @@ import { sessionClaudeHome } from '../../lib/engineHomes.js'
 import { startEngine, type EngineProcess } from '../../lib/engineProcess.js'
 import { oneShotParentEnv } from '../../lib/loginShellEnv.js'
 import { awakeTimeout, type AwakeTimeout } from '../../lib/sleepAware.js'
-import { accountHome } from '../../config/harnessHome.js'
+import { accountHome } from '../../lib/accountHome.js'
 
 export interface ClaudeListedModel {
   /** What `/model` takes: an alias (`opus`, `default`) or a model id (`claude-fable-5-1`). */

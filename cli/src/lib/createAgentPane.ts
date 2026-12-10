@@ -26,7 +26,7 @@ import type { WindowsPaneLaunch } from './windows/engineStart.js'
 import type { StartedBy } from './agentAttribution.js'
 import type { LaunchModel } from './launchModel.js'
 import { errorKind } from './log.js'
-import { accountHome } from '../config/harnessHome.js'
+import { accountHome } from './accountHome.js'
 
 const DEFAULT_MAX_ATTEMPTS = 3
 

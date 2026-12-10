@@ -9,7 +9,7 @@
 import { createHmac, randomBytes } from 'node:crypto'
 import { closeSync, existsSync, openSync, readSync, renameSync, statSync, writeFileSync, writeSync } from 'node:fs'
 import { isAbsolute, relative, sep } from 'node:path'
-import { accountHome } from '../config/harnessHome.js'
+import { accountHome } from './accountHome.js'
 
 function pad(n: number, width = 2): string {
   return String(n).padStart(width, '0')
@@ -167,10 +167,10 @@ export function hashOf(text: string): string {
 export const OUTSIDE_HOME = '(outside the home)'
 
 /**
- * ` (outside the home)` when [path] is not under the home as this process sees it (os.accountHome(): HOME, or USERPROFILE
- * on Windows), else nothing. A tag is made with a key of this process's own, so only these fixed words tell a reader of
- * the log where a file is: the end-to-end harness fails a daemon whose hook line says them (e2e/harness/daemon.ts
- * `hooksOutside`).
+ * ` (outside the home)` when [path] is not under the home as this process sees it (lib/accountHome.ts: HOME, or on
+ * Windows the account's profile), else nothing. A tag is made with a key of this process's own, so only these fixed
+ * words tell a reader of the log where a file is: the end-to-end harness fails a daemon whose hook line says them
+ * (e2e/harness/daemon.ts `hooksOutside`).
  */
 export function outsideHome(path: string): string {
   const rel = relative(accountHome(), path)

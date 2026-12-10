@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process'
 import { readdir, readFile, stat } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join } from 'node:path'
 import { isGitHubHost, MAX_CLONE_ALIASES, safeSshAlias } from './githubRepository.js'
-import { accountHome } from '../config/harnessHome.js'
+import { accountHome } from './accountHome.js'
 import { programPath } from './binaryOnPath.js'
 
 /** Runs `ssh` with [args] and gives its standard output. */

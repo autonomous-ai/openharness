@@ -22,7 +22,7 @@ import { parseMajor, type NativeExecutableSnapshot } from './kit/nativeVersion.j
 import { OPENCLAW_LAUNCH, OPENCLAW_RUNTIME_PROBE, openclawRuntimeState } from './openclaw/contract.js'
 import { OPENCODE_VERSION } from './opencode/contract.js'
 import { type AgentEngine, isTerminalEngine } from './types.js'
-import { accountHome } from '../config/harnessHome.js'
+import { accountHome } from '../lib/accountHome.js'
 
 export interface NativeLaunchSource extends PermissionLaunchChoice {
   codexHome?: string | null

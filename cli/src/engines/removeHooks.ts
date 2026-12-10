@@ -34,7 +34,7 @@ import { HERMES_HOOK_SETTINGS } from './hermes/contract.js'
 import { KILO_PLUGIN } from './kilo/contract.js'
 import { OPENCODE_LEGACY_PLUGIN, OPENCODE_TUI_PLUGIN } from './opencode/contract.js'
 import { PI_EXTENSION } from './pi/contract.js'
-import { accountHome } from '../config/harnessHome.js'
+import { accountHome } from '../lib/accountHome.js'
 
 export interface HookTargets {
   claude: { homes: string[]; allowRules: string[] }

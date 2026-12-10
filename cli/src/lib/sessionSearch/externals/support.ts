@@ -18,7 +18,7 @@ import { WINDOWS_FILES_MAX_PIDS, windowsOpenFiles, type WindowsFilesRead, type W
 import { windowsStartTime } from '../../windows/treeKill.js'
 import { type ProcessView, type RunningProcess, type ScanContext, UNSETTLED } from './types.js'
 import { externalReadFailed } from '../evidence.js'
-import { accountHome } from '../../../config/harnessHome.js'
+import { accountHome } from '../../accountHome.js'
 
 /** A folder's entries, or none when it is missing or unreadable. */
 export async function entries(dir: string): Promise<Dirent[]> {

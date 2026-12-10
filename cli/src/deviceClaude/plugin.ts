@@ -5,7 +5,7 @@
  */
 import { join } from 'node:path'
 import { claudePluginState } from '../devices/dialSkill.js'
-import { accountHome } from '../config/harnessHome.js'
+import { accountHome } from '../lib/accountHome.js'
 
 /** Claude Code's user settings: in CLAUDE_CONFIG_DIR, which a Claude Code session hands its hooks, else in ~/.claude. */
 export function claudeSettingsPath(): string {

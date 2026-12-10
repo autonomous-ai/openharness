@@ -170,7 +170,7 @@ WINDOWS_ENGINE_PATHS = ("cli/src/lib/engineProcess.ts", "cli/src/lib/engineLines
 # but types, and what it loads by new URL) that no other rule selects: the spec, whatever its name and wherever else it
 # runs, proves it on Windows there. test_ci_plan walks the specs.
 WINDOWS_SPEC_FOLDER_IMPORTS = (
-    "cli/src/agentClient/ensure.ts", "cli/src/cloud/bridge.ts", "cli/src/config/harnessHome.ts",
+    "cli/src/agentClient/ensure.ts", "cli/src/cloud/bridge.ts",
     "cli/src/config/localPath.ts", "cli/src/core/agents/create.ts", "cli/src/core/agents/heldLaunches.ts",
     "cli/src/dsh/preparation.ts", "cli/src/dsh/shell.ts", "cli/src/harnessd/platform.ts", "cli/src/localWsServer.ts",
     "cli/src/testing/fakePid.ts", "cli/src/testing/sourceFiles.ts",
@@ -511,7 +511,8 @@ PR_READS = {
                 "cli/src/config/env.ts", "cli/src/config/envFields.ts", "cli/src/config/harnessHome.ts",
                 "cli/src/config/loadEnv.ts", "cli/src/config/localPath.ts", "cli/src/config/terminalConfig.ts",
                 "cli/src/config/testIsolation.ts",
-                "cli/src/engines/kit/pane.ts", "cli/src/engines/openclaw/contract.ts", "cli/src/lib/authSession.ts",
+                "cli/src/engines/kit/pane.ts", "cli/src/engines/openclaw/contract.ts", "cli/src/lib/accountHome.ts",
+                "cli/src/lib/authSession.ts",
                 "cli/src/lib/computerIdentity.ts", "cli/src/lib/daemonRecord.ts", "cli/src/lib/daemonState.ts",
                 "cli/src/lib/deleteSecretFile.ts", "cli/src/lib/hookAuth.ts", "cli/src/lib/localCredential.ts",
                 "cli/src/lib/localSocket.ts", "cli/src/lib/localTransport.ts", "cli/src/lib/log.ts",

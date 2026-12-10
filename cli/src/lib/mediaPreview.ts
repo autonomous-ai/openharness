@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { agentTmpRoot } from './agentTmp.js'
 import { checkFolder, checkFolderAgain } from './folderCheck.js'
 import { within, withinRoots } from './pathContainment.js'
-import { accountHome } from '../config/harnessHome.js'
+import { accountHome } from './accountHome.js'
 
 // Base64 inside an E2EE JSON envelope stays below 256 KiB per reply. The client
 // requests bounded chunks, so neither machine holds an entire video in memory.

@@ -112,7 +112,8 @@ import { readOrcaConnected, readRemoved, readSetup, SETUP_COUNTS } from '../devi
 import { createOrcaHomesCache, orcaBinary, orcaHomesDeps, readOrcaHomes, type OrcaHomesCache } from '../devices/orcaHomes.js'
 import { orcaPluginRun, type OrcaPluginRun } from '../devices/orcaPlugin.js'
 import { createOrcaPluginSetup, orcaPluginParts } from '../cable/orcaPluginSetup.js'
-import { harnessPath, accountHome } from '../config/harnessHome.js'
+import { harnessPath } from '../config/harnessHome.js'
+import { accountHome } from '../lib/accountHome.js'
 import { cursorFolderCli, editorCli, vscodeExtensionDeps, type VscodeExtensionDeps } from '../devices/vscodeExtension.js'
 import { WindowForm } from '../cable/windowForm.js'
 import { createWindowRouter } from '../cable/windowRoute.js'
@@ -944,7 +945,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       const orca = orcaHomes.get()
       return { claude: [...moved.claude, ...orca.claude], codex: [...moved.codex, ...orca.codex] }
     },
-    // Once a process start. os.accountHome() honours HOME, so a daemon under test with a home in a temporary folder has no
+    // Once a process start. os.homedir() honours HOME, so a daemon under test with a home in a temporary folder has no
     // root that holds it.
     temporary: temporaryRoots({ platform: apps.platform, tmpdir: tmpdir(), home: accountHome(), realpath: realpathSync }),
     removed: () => readRemoved(core.dataDir),

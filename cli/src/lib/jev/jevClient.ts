@@ -15,7 +15,7 @@
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { resolveOpenRouterKey } from '../openrouter.js'
-import { accountHome } from '../../config/harnessHome.js'
+import { accountHome } from '../accountHome.js'
 
 const ENDPOINT = 'https://openrouter.ai/api/alpha/decisions'
 const MODEL = 'typesafe/jev-1.13'

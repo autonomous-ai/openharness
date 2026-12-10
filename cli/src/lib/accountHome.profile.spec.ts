@@ -8,7 +8,7 @@ vi.mock('node:os', async (original) => ({
 
 describe('the account\'s home with no profile', () => {
   it('is a NoAccountProfile, which a start says in one line (config/loadEnv.ts)', async () => {
-    const { accountHome, NoAccountProfile } = await import('./harnessHome.js')
+    const { accountHome, NoAccountProfile } = await import('./accountHome.js')
     expect(() => accountHome('win32', false)).toThrow(NoAccountProfile)
     expect(() => accountHome('win32', false)).toThrow('Windows has no profile for this account.')
   })

@@ -96,7 +96,7 @@ function argPort() {
 }
 
 /** The account's home: on Windows the profile Windows keeps for it (userInfo, the process's token), not USERPROFILE,
- *  which whatever starts the hook may set (src/config/harnessHome.ts accountHome). Windows is told by the path module,
+ *  which whatever starts the hook may set (src/lib/accountHome.ts accountHome). Windows is told by the path module,
  *  as homePath does: a test that names its platform win32 elsewhere keeps its own home. */
 function accountHome() {
   return sep === '\\' ? userInfo().homedir : homedir()

@@ -2,7 +2,7 @@ import { readdir, realpath, stat } from 'node:fs/promises'
 import { isAbsolute, resolve } from 'path'
 import { checkFolder, checkFolderAgain } from './folderCheck.js'
 import { withinRoots } from './pathContainment.js'
-import { accountHome } from '../config/harnessHome.js'
+import { accountHome } from './accountHome.js'
 
 export interface DirEntry { name: string; isDir: true }
 export interface ListDirResult { path: string; entries: DirEntry[]; truncated: boolean }

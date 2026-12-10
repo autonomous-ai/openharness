@@ -26,7 +26,7 @@ import { isPipePath } from '../windows/pipeAuth.js'
 import type { PipeTarget } from '../windows/pipeClient.js'
 import { BRIDGE_PIPE_FILE } from './bridge.js'
 import { pathEntries } from '../../config/localPath.js'
-import { envHome } from '../../config/harnessHome.js'
+import { envHome } from '../accountHome.js'
 
 const validPort = (port: unknown): port is number => typeof port === 'number' && Number.isInteger(port) && port >= 0 && port < 65536
 

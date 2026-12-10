@@ -14,7 +14,7 @@ import { engineRunner, notOver } from '../engineCommand.js'
 import { loginShellEnvironment } from '../loginShellEnv.js'
 import { errorKind } from '../log.js'
 import { ConnectorError } from './store.js'
-import { accountHome } from '../../config/harnessHome.js'
+import { accountHome } from '../accountHome.js'
 
 export type Via = 'claude' | 'codex'
 

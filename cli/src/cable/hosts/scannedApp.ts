@@ -12,7 +12,7 @@ import type { RunningProcess } from '../../lib/sessionSearch/externals/types.js'
 import { windowsStartTime } from '../../lib/windows/treeKill.js'
 import { frontAppId } from './frontApp.js'
 import { APP_IDS, UNKNOWN_APP } from './hostDetect.js'
-import { accountHome } from '../../config/harnessHome.js'
+import { accountHome } from '../../lib/accountHome.js'
 
 /** All the walk reads of a process: no command line to hand on. */
 export type ProcessName = Pick<RunningProcess, 'pid' | 'ppid' | 'executable'>

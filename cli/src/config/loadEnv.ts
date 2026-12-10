@@ -1,7 +1,7 @@
 import { config } from 'dotenv'
 import { envFilePath } from './envFields.js'
 import { assertHarnessSettings, LocalPathRefused } from './localPath.js'
-import { accountHome, NoAccountProfile } from './harnessHome.js'
+import { accountHome, NoAccountProfile } from '../lib/accountHome.js'
 
 // Harness is started from users' projects. Their .env belongs to the project, not to the daemon:
 // reading it can move this machine to a different backend, account store or encryption identity.

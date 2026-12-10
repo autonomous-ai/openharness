@@ -5,7 +5,7 @@
 import { socketPathIn } from '../lib/localSocket.js'
 import type { PipeTarget } from '../lib/windows/pipeClient.js'
 import { devicesPipe, type DevicesProof } from './listenerPipe.js'
-import { accountHome } from '../config/harnessHome.js'
+import { accountHome } from '../lib/accountHome.js'
 
 export const DEVICES_SOCKET = 'devices.sock'
 

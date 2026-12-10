@@ -8,7 +8,7 @@ import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node
 import { tmpdir, userInfo } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
-import { accountHome } from '../../config/harnessHome.js'
+import { accountHome } from '../accountHome.js'
 import { LocalPathRefused } from '../../config/localPath.js'
 import { openclawProgram } from '../../agentClient/ensure.js'
 import { resolveBinaryOnPath } from '../binaryOnPath.js'

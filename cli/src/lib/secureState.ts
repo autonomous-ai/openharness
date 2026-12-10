@@ -24,7 +24,7 @@ import { basename, dirname, win32, type PlatformPath } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { homePath } from '../config/envFields.js'
 import { errorKind } from './log.js'
-import { accountHome } from '../config/harnessHome.js'
+import { accountHome } from './accountHome.js'
 
 const PRIVATE_DIRECTORY_MODE = 0o700
 const PRIVATE_FILE_MODE = 0o600
@@ -42,7 +42,7 @@ function isMissing(error: unknown): boolean {
 /**
  * Windows: the folders state may live in. POSIX mode bits mean nothing on NTFS (Node reports every directory as
  * 0o666 or 0o777, so the checks below refused them all, and the registry could not be saved). What protects a
- * folder there is its ACL, and the user's profile (`os.accountHome()`) is one only its owner, SYSTEM and the
+ * folder there is its ACL, and the user's profile (lib/accountHome.ts) is one only its owner, SYSTEM and the
  * administrators can write; new folders and files in it inherit that. So state must be in the profile, or in the
  * data folder the person configured themselves (`ADAPTER_DATA_DIR`), whose ACL is then theirs to choose. Node
  * cannot set an ACL: state is created with the same modes as on Unix, which Windows ignores but for read-only.

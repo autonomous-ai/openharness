@@ -22,7 +22,7 @@ import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, type St
 import { request as httpRequest, type ClientRequest, type IncomingMessage } from 'node:http'
 import { isAbsolute, join } from 'node:path'
 import { CONTROL, MAX_TEXT, RUN_TIMEOUT_MS } from './orca.js'
-import { accountHome } from '../../config/harnessHome.js'
+import { accountHome } from '../../lib/accountHome.js'
 
 /** opencode's session and permission ids, `ses_…` and `per_…`. A session id goes into a path, so no `/`, `?` or `.`. */
 export const OPENCODE_SESSION = /^ses[A-Za-z0-9_-]{1,96}$/

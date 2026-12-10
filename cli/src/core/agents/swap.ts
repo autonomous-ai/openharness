@@ -24,7 +24,7 @@ import type { StopAgentServiceDeps } from '../../lib/stopAgentService.js'
 import { paneReadIdentity } from '../transcripts/readIdentity.js'
 import { transcriptSize, type RelaunchMarks } from '../transcripts/relaunch.js'
 import { isOtherEngine, keepsStore } from '../../engines/otherEngines.js'
-import { accountHome } from '../../config/harnessHome.js'
+import { accountHome } from '../../lib/accountHome.js'
 
 export interface PaneSwapDeps {
   restartJobs?: AgentRestartCoordinator

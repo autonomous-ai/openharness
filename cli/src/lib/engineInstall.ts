@@ -8,7 +8,7 @@
 
 import { join, win32 } from 'node:path'
 import { isTerminalEngine, type AgentEngine, type ProcessEngine } from '../engines/types.js'
-import { accountHome } from '../config/harnessHome.js'
+import { accountHome } from './accountHome.js'
 
 /** How to find the executable after the installer returns. */
 export interface EngineInstallExecutable {

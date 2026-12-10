@@ -12,7 +12,7 @@ import { LINKED_FILE, linkedPathsToChange, listClaudeProfiles, MAX_LINKED, profi
 import { defaultCodexHome, listCodexProfiles } from './codexProfiles.js'
 import { removeQuietly } from './removePath.js'
 import { hardenPrivateStateFileIfPresent, secureStateDirectory } from './secureState.js'
-import { accountHome } from '../config/harnessHome.js'
+import { accountHome } from './accountHome.js'
 
 function writeLinkedPaths(paths: Set<string>): void {
   secureStateDirectory(env.ADAPTER_DATA_DIR)

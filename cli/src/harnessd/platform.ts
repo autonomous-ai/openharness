@@ -430,7 +430,7 @@ function windowsProgram(command: string): string {
  * commands are Windows' own (schtasks, whoami), run from System32: Node looks for a bare name in the current folder
  * before PATH.
  */
-/** [options.home] is the account's (config/harnessHome.ts accountHome), given by the caller: the master imports no config. */
+/** [options.home] is the account's (lib/accountHome.ts accountHome), given by the caller: the master imports no config. */
 export function defaultPlatformDeps(options: { env?: NodeJS.ProcessEnv; uid?: number; home: string; dataDir?: string }): PlatformDeps {
   const env = options.env ?? process.env
   const configHome = env.XDG_CONFIG_HOME

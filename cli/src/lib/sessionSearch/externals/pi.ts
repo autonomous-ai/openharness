@@ -27,7 +27,7 @@ import { engineProcessMatch, resumeSessionId } from '../../processTable.js'
 import { forEachLine } from '../../transcriptLines.js'
 import { entries, fileStamp, parseLine, readHead, readJson, readTail, record, text } from './support.js'
 import { type ExternalProvider, type ExternalSession, type OwnerClaim, type ProcessView, type ScanContext, UNSETTLED } from './types.js'
-import { accountHome } from '../../../config/harnessHome.js'
+import { accountHome } from '../../accountHome.js'
 
 /** Enough of a header to see its version, which a migration rewrites. */
 const LEAD_BYTES = 256

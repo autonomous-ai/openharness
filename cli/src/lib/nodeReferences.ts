@@ -17,7 +17,7 @@ import { PlatformService, defaultPlatformDeps, platformFor } from '../harnessd/p
 import { DAEMON_LOG_FILE } from './daemonState.js'
 import { ensureLauncher } from './launchers.js'
 import { codeOrLength } from './log.js'
-import { accountHome } from '../config/harnessHome.js'
+import { accountHome } from './accountHome.js'
 
 /** Which reference was rewritten. */
 export interface NodeReferences { launcher: boolean; service: boolean }

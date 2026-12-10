@@ -21,7 +21,7 @@ import { OPENCLAW_KEY, openclawAgentDb } from '../engines/openclaw/contract.js'
 import { errorKind } from './log.js'
 import { nativeOpenFiles } from './nativeConversation.js'
 import { sqliteReadAll } from './sqliteRead.js'
-import { accountHome } from '../config/harnessHome.js'
+import { accountHome } from './accountHome.js'
 
 /** A TUI keeps its state folder for its whole life; a pid read again after this long may be another process. */
 const CACHE_MS = 60_000

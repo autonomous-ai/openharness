@@ -29,7 +29,7 @@ import { withoutHarnessdEnv } from './harnessdEnv.js'
 import { managedNodePath } from './nodeRuntime.js'
 import { currentCli, harnessLaunchPath } from './windows/installLayout.js'
 import { launchDetached, type LaunchOutcome } from './windows/launcher.js'
-import { accountHome } from '../config/harnessHome.js'
+import { accountHome } from './accountHome.js'
 
 /**
  * The CLI's own settings that decide which daemon this is, carried into the definition when they are

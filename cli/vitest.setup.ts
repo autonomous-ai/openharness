@@ -12,7 +12,7 @@
  * fake the spec put on PATH. `src/config/envIsolation.spec.ts` pins both.
  */
 import { afterAll, vi } from 'vitest'
-import { mkdtempSync } from 'node:fs'
+import { mkdirSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { removeRoot, removeRootSync } from './src/testing/removeRoot.js'
@@ -36,10 +36,17 @@ for (const name of Object.keys(process.env)) if (name.startsWith('HARNESSD_')) d
 // (serviceProcess) and ~/.harness/runtime/current-node (hooks). CI's runner has an empty home, so nothing
 // there showed it. A spec that wants a home of its own still sets one.
 const home = process.env.HOME = mkdtempSync(join(tmpdir(), 'adapter-test-home-'))
-// Windows' own name for it too: a run from source follows it there (src/config/harnessHome.ts FOLLOWS_ENV_HOME), and a
+// Windows' own name for it too: a run from source follows it there (src/lib/accountHome.ts FOLLOWS_ENV_HOME), and a
 // run whose home is not this throwaway one is refused before any spec can write the account's profile (#5070).
 process.env.USERPROFILE = home
-if ((await import('./src/config/harnessHome.js')).accountHome() !== home) {
+// And its temporary folder inside it, as a Windows profile holds its own (AppData\Local\Temp): state a spec makes in
+// tmpdir() is then inside the profile, the one place Windows state is trusted (lib/secureState.ts windowsStateRoots).
+// A short name: Windows' path limits count every folder above a spec's own.
+if (process.platform === 'win32') {
+  process.env.TEMP = process.env.TMP = join(home, 'Temp')
+  mkdirSync(process.env.TEMP)
+}
+if ((await import('./src/lib/accountHome.js')).accountHome() !== home) {
   throw new Error('vitest.setup: the home is not the throwaway one, so no spec runs')
 }
 // Loaded again by each spec that needs it, under that spec's own mocks of node:os.

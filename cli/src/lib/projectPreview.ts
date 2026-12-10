@@ -7,7 +7,7 @@ import { checkFolder, checkFolderAgain } from './folderCheck.js'
 import { insideGitCheckout } from './gitProject.js'
 import { gitPath } from './gitOnPath.js'
 import { withinRoots } from './pathContainment.js'
-import { accountHome } from '../config/harnessHome.js'
+import { accountHome } from './accountHome.js'
 
 const exec = promisify(execFile)
 

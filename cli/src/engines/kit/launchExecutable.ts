@@ -16,7 +16,7 @@ import { NativeEvidenceBudget } from './nativeEvidence.js'
 import { NativePaths } from './nativePaths.js'
 import { executableSnapshot, nativeVersionProbe, type NativeExecutableSnapshot } from './nativeVersion.js'
 import { pathEntries } from '../../config/localPath.js'
-import { accountHome } from '../../config/harnessHome.js'
+import { accountHome } from '../../lib/accountHome.js'
 
 export type LaunchExecutableResult =
   | { state: 'ready'; executable: NativeExecutableSnapshot; environment: NodeJS.ProcessEnv }
@@ -31,7 +31,7 @@ const pickLocations = (environment: NodeJS.ProcessEnv): NodeJS.ProcessEnv => Obj
 /**
  * Windows sets no HOME of its own. OpenSSH for Windows does, so the first VM runs (all over SSH) had one; a daemon
  * started any other way (WMI, a scheduled task, the desktop app) held every native launch at "Waiting to read the
- * engine's launch environment" (the Windows VM E2E, 2026-10-15). The profile is the home there, as os.accountHome() says.
+ * engine's launch environment" (the Windows VM E2E, 2026-10-15). The profile is the home there, as os.homedir() says.
  */
 function withWindowsHome(environment: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return process.platform === 'win32' && !environment.HOME ? { ...environment, HOME: accountHome() } : environment

@@ -2,7 +2,8 @@
 import { constants, closeSync, fstatSync, lstatSync, openSync, renameSync, writeFileSync, writeSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
-import { harnessPath, accountHome } from '../config/harnessHome.js'
+import { harnessPath } from '../config/harnessHome.js'
+import { accountHome } from './accountHome.js'
 import { removeQuietly } from './removePath.js'
 
 export function shellContextReply(payload: Record<string, unknown>, home = accountHome()): boolean {

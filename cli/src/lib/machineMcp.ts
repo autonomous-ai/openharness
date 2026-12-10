@@ -23,7 +23,7 @@ import { env } from '../config/env.js'
 import { ENGINES } from '../engines/types.js'
 import { codeOrLength } from './log.js'
 import { atomicWriteFile } from './secureState.js'
-import { accountHome } from '../config/harnessHome.js'
+import { accountHome } from './accountHome.js'
 
 export const MACHINE_MCP_FILE = 'mcp-servers.json'
 /** Engines with a launch path for a machine server in this Harness, read off each binary (below). Another engine in a

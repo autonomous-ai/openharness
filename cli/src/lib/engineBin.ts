@@ -18,7 +18,7 @@ import { resolveBinaryOnPath, windowsLaunchCandidates, windowsLaunchCommand } fr
 import { hermesBootFile, hermesRoot } from './windows/hermesLaunch.js'
 import { errorKind } from './log.js'
 import { pathEntries as localEntries } from '../config/localPath.js'
-import { accountHome } from '../config/harnessHome.js'
+import { accountHome } from './accountHome.js'
 
 // Keep this historical import surface for callers, but never duplicate the
 // catalog here. `engines/types.ts` is the one iterable source of truth.

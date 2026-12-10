@@ -17,7 +17,7 @@ import { systemProgram } from '../lib/windows/powershell.js'
 import { WHOAMI_USER_ARGS, windowsUserSid } from '../lib/windows/whoami.js'
 import { readTeamConfig, teamConfigFile } from './config.js'
 import { REMOVE_REFUSED, buildLinuxRemoveScript, buildRemoveScript, type RemoveScriptInput } from './removeScript.js'
-import { accountHome } from '../config/harnessHome.js'
+import { accountHome } from '../lib/accountHome.js'
 
 export type TeamRemoval =
   /** [removed] false: there was no Team account here. [left]: what the removal could not take now (Windows' profile

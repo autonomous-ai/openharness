@@ -105,7 +105,7 @@ describe('Harness environment loading', () => {
 
   it('says in one line, and exits 1, when Windows keeps no profile for the account', async () => {
     const { loadEnvAtStart } = await import('./loadEnv.js')
-    const { NoAccountProfile } = await import('./harnessHome.js')
+    const { NoAccountProfile } = await import('../lib/accountHome.js')
     const lines: string[] = [], codes: number[] = []
     loadEnvAtStart({}, 'win32', (line: string) => lines.push(line), (code: number) => codes.push(code), () => { throw new NoAccountProfile() })
     expect(lines).toEqual(['harness: Windows has no profile for this account.\n'])

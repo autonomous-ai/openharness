@@ -11,7 +11,7 @@
 import * as platformPath from 'node:path'
 import { LocalPathRefused, refusedPath } from './localPath.js'
 import type { PlatformPath } from 'node:path'
-import { accountHome } from './harnessHome.js'
+import { accountHome } from '../lib/accountHome.js'
 
 /** Why a variable's value cannot be used; collected per variable, as zod's `fieldErrors` were. */
 export class EnvIssue extends Error {}

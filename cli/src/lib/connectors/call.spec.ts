@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { envHome } from '../../config/harnessHome.js'
+import { envHome } from '../accountHome.js'
 import { execFileSync } from 'node:child_process'
 import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir, userInfo } from 'node:os'
@@ -209,7 +209,7 @@ describe('forbiddenDirs', () => {
   // The connections folder by the path module given, as every other fenced folder: on both Windows runners a posix
   // '/tmp/c' was fenced as 'C:\tmp\c' (windows.yml run 44827687986).
   it('fences a relative connections folder under the account\'s home, by Windows\' paths on Windows', () => {
-    // HOME is no Windows setting: the connections folder is in the account's profile (config/harnessHome.ts envHome).
+    // HOME is no Windows setting: the connections folder is in the account's profile (lib/accountHome.ts envHome).
     expect(forbiddenDirs({ HOME: 'C:\\Users\\a', HARNESS_CONNECTIONS_DIR: 'conn' }, [], win32, 'win32')[0]).toBe(win32.join(envHome({}, 'win32'), 'conn'))
   })
 

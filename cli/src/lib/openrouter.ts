@@ -15,7 +15,7 @@
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { errorKind } from './log.js'
-import { accountHome } from '../config/harnessHome.js'
+import { accountHome } from './accountHome.js'
 
 const ENDPOINT = 'https://openrouter.ai/api/v1/chat/completions'
 /**

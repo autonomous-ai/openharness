@@ -11,7 +11,7 @@ import { ownProcessGroup } from './windows/noWindow.js'
 import { systemProgram } from './windows/powershell.js'
 import { errorKind } from './log.js'
 import { gitPath } from './gitOnPath.js'
-import { accountHome } from '../config/harnessHome.js'
+import { accountHome } from './accountHome.js'
 
 const exec = promisify(execFile)
 

@@ -27,7 +27,7 @@ import { mkdirSync, readFileSync, writeFileSync, existsSync, renameSync, realpat
 import { execFileSync } from 'node:child_process'
 import { randomInt } from 'node:crypto'
 import { join } from 'node:path'
-import { accountHome } from '../config/harnessHome.js'
+import { accountHome } from '../lib/accountHome.js'
 import type { LogKind } from './smokeChecks.js'
 
 // Written from this string, not copied from beside this file: the published CLI is ONE bundled

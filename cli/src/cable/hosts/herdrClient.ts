@@ -24,7 +24,7 @@ import { windowsProcessRows } from '../../lib/windows/processTable.js'
 import { windowsStartTime } from '../../lib/windows/treeKill.js'
 import { CONTROL, MAX_TEXT, RUN_TIMEOUT_MS } from './orca.js'
 import { connectLines, markerStampOf, socketStampOf, type SocketFault } from './unixSocket.js'
-import { accountHome } from '../../config/harnessHome.js'
+import { accountHome } from '../../lib/accountHome.js'
 
 /** herdr's pane id, `w2:pE`: its workspace and pane numbers in herdr's own base 32 over
  *  `123456789ABCDEFGHJKMNPQRSTVWXYZ0` (src/workspace.rs `encode_public_number`, 0.8.0 to 0.9.5), so a workspace's tenth

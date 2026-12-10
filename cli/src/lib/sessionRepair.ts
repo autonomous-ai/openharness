@@ -41,7 +41,7 @@ import type { ProcessIdentity } from './terminalTypes.js'
 import { NativeEvidenceBudget } from '../engines/kit/nativeEvidence.js'
 import { verifyProcessRecord } from '../engines/kit/processRecordEvidence.js'
 import { NativePaths } from '../engines/kit/nativePaths.js'
-import { accountHome } from '../config/harnessHome.js'
+import { accountHome } from './accountHome.js'
 
 /**
  * Clock granularity only. `ps` reports start time to the second, so a file created in the same second

@@ -294,6 +294,7 @@ harnessd/coreLink.ts
 harnessd/protocol.ts
 harnessd/services.ts
 hookServer.ts
+lib/accountHome.ts
 lib/activitySummary.ts
 lib/agentAttribution.ts
 lib/agentCreateDiagnosis.ts

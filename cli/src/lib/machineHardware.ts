@@ -3,7 +3,7 @@ import { readFile, statfs } from 'node:fs/promises'
 import { cpus, freemem, totalmem } from 'node:os'
 import { parse } from 'node:path'
 import { promisify } from 'node:util'
-import { accountHome } from '../config/harnessHome.js'
+import { accountHome } from './accountHome.js'
 import { programPath } from './binaryOnPath.js'
 
 const exec = promisify(execFile)

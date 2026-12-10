@@ -9,7 +9,7 @@ import { join } from 'node:path'
 import { plausibleBranchName, projectFolderName, projectFolderSlug } from './agentNames.js'
 import { validProjectPath } from './projectPath.js'
 import { parseGitHubRepository } from './githubRepository.js'
-import { accountHome } from '../config/harnessHome.js'
+import { accountHome } from './accountHome.js'
 
 export type ProjectFolder = NewProjectFolder | GitProjectFolder
 /** `name` on a new project is what the person called it; without one the folder is named after the

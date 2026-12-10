@@ -13,7 +13,7 @@
 import { statSync } from 'node:fs'
 import { win32 } from 'node:path'
 import { pathEntries } from '../../config/localPath.js'
-import { accountHome } from '../../config/harnessHome.js'
+import { accountHome } from '../accountHome.js'
 
 export interface GitBashSearch {
   env?: NodeJS.ProcessEnv

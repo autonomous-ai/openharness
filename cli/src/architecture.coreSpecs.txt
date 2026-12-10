@@ -60,7 +60,6 @@ config/envFields.win32.spec.ts
 config/envIsolation.spec.ts
 config/harnessHome.defaults.spec.ts
 config/harnessHome.guard.spec.ts
-config/harnessHome.profile.spec.ts
 config/harnessHome.spec.ts
 config/loadEnv.spec.ts
 config/localPath.guard.spec.ts
@@ -453,6 +452,8 @@ hookServer.hermes.spec.ts
 hookServer.spec.ts
 hookServer.wait.spec.ts
 leanEntry.spec.ts
+lib/accountHome.profile.spec.ts
+lib/accountHome.spec.ts
 lib/activitySummary.spec.ts
 lib/agentAttribution.spec.ts
 lib/agentCreateDiagnosis.spec.ts

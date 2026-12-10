@@ -1,7 +1,7 @@
 /**
  * A test run never writes the real profile of the account that runs it (#5070). Each run gives its CLIs and daemons a
  * throwaway home through USERPROFILE, which a run from source or a bundle built for tests follows
- * (config/harnessHome.ts FOLLOWS_ENV_HOME); a release build would take the account's profile instead. This global setup
+ * (lib/accountHome.ts FOLLOWS_ENV_HOME); a release build would take the account's profile instead. This global setup
  * lists the profile's Harness and engine folders as the run starts and fails the run if they differ as it ends: the
  * unit suite (source starts) and the Windows end-to-end suite (the run's bundle) both have it.
  *

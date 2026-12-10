@@ -129,7 +129,9 @@ it('a relative entry that cannot be resolved is skipped under its kind', async (
  const good = folder('good', 'codex'); onPath('rel', good)
  vi.spyOn(process, 'cwd').mockImplementation(() => { throw Object.assign(new Error('ENOENT: process.cwd failed'), { code: 'ENOENT' }) })
  expect(await found()).toEqual([join(good, 'codex')])
- expect(warn.mock.calls).toEqual([['[engine] PATH: 1 folder skipped (ENOENT)']])
+ // On Windows a relative entry is no folder of this computer's lookups at all (config/localPath.ts pathEntries): never
+ // resolved, so nothing to say.
+ expect(warn.mock.calls).toEqual(process.platform === 'win32' ? [] : [['[engine] PATH: 1 folder skipped (ENOENT)']])
 })
 it('says the line once, again when it changes, and when everything is read again', async () => {
  const { bad, good } = badThenGood(), bad2 = folder('bad2', 'codex')

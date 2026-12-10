@@ -78,7 +78,7 @@ describe('every path setting Harness reads', () => {
 
 /** Files that may ask os.homedir() themselves, and why. */
 const HOMEDIR_ALLOWED: Record<string, string> = {
-  'cli/src/config/harnessHome.ts': 'accountHome itself',
+  'cli/src/lib/accountHome.ts': 'accountHome itself',
   'cli/src/lib/connectors/call.ts': 'fences an upload out of both homes, the environment\'s and the account\'s',
   'cli/src/agentClient/computerUse.ts': 'computer use, no longer maintained',
   'cli/src/dsh/manifest.ts': 'dsh, no longer maintained', 'cli/src/dsh/runtime.ts': 'dsh, no longer maintained',

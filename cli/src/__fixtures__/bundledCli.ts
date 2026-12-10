@@ -33,7 +33,7 @@ export function useBundledCli(options: { stubs?: Record<string, string> } = {}):
       format: 'esm',
       target: 'node20',
       external: ['bufferutil', 'utf-8-validate'],
-      // A bundle for tests: its home follows USERPROFILE on Windows (config/harnessHome.ts FOLLOWS_ENV_HOME).
+      // A bundle for tests: its home follows USERPROFILE on Windows (lib/accountHome.ts FOLLOWS_ENV_HOME).
       define: { __ADAPTER_VERSION__: JSON.stringify(version), 'globalThis.__HARNESS_TEST_HOME__': 'true' },
       banner: { js: 'import { createRequire as ___cr } from "node:module"; const require = ___cr(import.meta.url);' },
       minify: true,

@@ -17,7 +17,7 @@ import { nativeFileKey } from './kit/nativePaths.js'
 import { nativeUnavailable } from './kit/nativeEvidence.js'
 import { sessionStoreOf } from './sessionStoreContracts.js'
 import type { AgentEngine } from './types.js'
-import { accountHome } from '../config/harnessHome.js'
+import { accountHome } from '../lib/accountHome.js'
 
 /** Null means the engine stores conversations in a database, or is only a shell. */
 export const transcriptRoot: Readonly<Record<AgentEngine, (() => string) | 'store' | null>> = {

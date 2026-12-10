@@ -38,7 +38,7 @@ import { loginShellEnvironment, oneShotParentEnv, warmLoginShellEnvironment } fr
 import { awakeTimeout } from '../../lib/sleepAware.js'
 import { storePackageLook, type StorePackageLook } from '../../lib/windows/storePackage.js'
 import { MAX_TEXT } from './orca.js'
-import { accountHome } from '../../config/harnessHome.js'
+import { accountHome } from '../../lib/accountHome.js'
 
 // `--thread` also takes a session's name: only a thread id may reach it.
 export const CODEX_THREAD = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/

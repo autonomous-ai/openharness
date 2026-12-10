@@ -15,7 +15,7 @@ import { listed as asListed, type EngineName } from '../lib/engineLines.js'
 import type { RunningCommand } from '../lib/engineRuns.js'
 import { DIAL_PLUGIN_ID, readClaudePlugin } from './dialSkill.js'
 import { ensurePluginFolder } from './pluginFolder.js'
-import { accountHome } from '../config/harnessHome.js'
+import { accountHome } from '../lib/accountHome.js'
 
 declare const __CLAUDE_PLUGIN__: string | undefined
 

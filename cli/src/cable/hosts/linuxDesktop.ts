@@ -9,7 +9,7 @@
 import { lstatSync, readdirSync, statSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import { RUN_TIMEOUT_MS, type OrcaDeps } from './orca.js'
-import { accountHome } from '../../config/harnessHome.js'
+import { accountHome } from '../../lib/accountHome.js'
 
 export type LinuxDesktop =
   | { kind: 'sway'; socket: string }

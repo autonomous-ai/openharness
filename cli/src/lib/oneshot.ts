@@ -27,7 +27,7 @@ import { scrubTerminalContext } from './terminalEnvironment.js'
 import { spawnTied } from './tied.js'
 import { ownProcessGroup } from './windows/noWindow.js'
 import { type Program, windowsProgram } from './windows/program.js'
-import { accountHome } from '../config/harnessHome.js'
+import { accountHome } from './accountHome.js'
 
 /**
  * What a one-shot worker of [engine] starts. On Windows `spawn` with no shell finds neither an npm `.cmd` nor a

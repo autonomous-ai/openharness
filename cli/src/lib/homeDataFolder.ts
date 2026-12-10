@@ -1,7 +1,8 @@
 import { existsSync, realpathSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { homePath } from '../config/envFields.js'
-import { harnessRoots, legacyHarnessHome, accountHome } from '../config/harnessHome.js'
+import { harnessRoots, legacyHarnessHome } from '../config/harnessHome.js'
+import { accountHome } from './accountHome.js'
 
 /** `path` with symlinks resolved as far as it exists; the part that does not exist yet is kept as written. */
 function realOrResolved(path: string): string {

@@ -17,7 +17,7 @@ import { windowsProgram, type Program } from '../lib/windows/program.js'
 import { removeQuietly } from '../lib/removePath.js'
 import { writeZip } from '../lib/zipWriter.js'
 import { pathEntries } from '../config/localPath.js'
-import { accountHome } from '../config/harnessHome.js'
+import { accountHome } from '../lib/accountHome.js'
 
 declare const __VSCODE_EXTENSION__: string | undefined
 

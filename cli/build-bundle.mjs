@@ -58,7 +58,7 @@ const devWatch = readDevWatchBundle({
 // `BUNDLE_OUT_DIR`: somewhere other than dist/ (the end-to-end update test builds real releases).
 const outDir = process.env.BUNDLE_OUT_DIR || 'dist'
 // `--test-home`: a bundle for tests, whose home on Windows follows USERPROFILE as a run from source does, so each run
-// keeps the throwaway home it is given (src/config/harnessHome.ts FOLLOWS_ENV_HOME). Never a release's.
+// keeps the throwaway home it is given (src/lib/accountHome.ts FOLLOWS_ENV_HOME). Never a release's.
 const testHome = process.argv.includes('--test-home')
 
 // Start clean so no stale per-file `dist/*.js` / sourcemaps leak into the release artifact.

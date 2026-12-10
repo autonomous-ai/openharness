@@ -10,7 +10,8 @@ import { closeSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readFi
 import { join, type PlatformPath } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { homePath } from '../../config/envFields.js'
-import { harnessPath, envHome } from '../../config/harnessHome.js'
+import { harnessPath } from '../../config/harnessHome.js'
+import { envHome } from '../accountHome.js'
 import { removeQuietly } from '../removePath.js'
 import { cleanRestEntry, transport, type RestEntry, type Transport } from './rest.js'
 

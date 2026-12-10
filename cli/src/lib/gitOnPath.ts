@@ -13,7 +13,7 @@ import { resolveBinaryOnPath } from './binaryOnPath.js'
 import { warmLoginShellEnvironment } from './loginShellEnv.js'
 import { fileExists, fixedFolder, gitForWindowsRoots, programFilesRoots, scoopRoots } from './windows/gitBash.js'
 import { pathEntries } from '../config/localPath.js'
-import { accountHome } from '../config/harnessHome.js'
+import { accountHome } from './accountHome.js'
 
 export type Program = 'git' | 'gh'
 

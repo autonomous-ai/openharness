@@ -36,7 +36,7 @@ import { createWindowsGuestAccounts } from '../lib/windows/windowsGuestAccounts.
 import { failed, type PortFailure, type ShareMember, type SharedMachinesPort, type SharePolicy,
   type SharedTrustPeer } from '../lib/sharedMachinesPort.js'
 import { createGuestLaunches, type GuestLaunches } from './guestLaunches.js'
-import { accountHome } from '../config/harnessHome.js'
+import { accountHome } from '../lib/accountHome.js'
 
 /** The request shared machines answers for the apps, declared in core/api.ts for the core to route. */
 export { SHARED_MACHINES_REQUESTS } from '../core/api.js'

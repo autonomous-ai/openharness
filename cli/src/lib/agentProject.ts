@@ -8,7 +8,7 @@ import { isGitHubHost, safeSshAlias } from './githubRepository.js'
 import { insideGitCheckout } from './gitProject.js'
 import { gitPath } from './gitOnPath.js'
 import { resolveHost } from './sshHosts.js'
-import { accountHome } from '../config/harnessHome.js'
+import { accountHome } from './accountHome.js'
 
 const exec = promisify(execFile)
 export type AgentProject = {

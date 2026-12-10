@@ -2870,7 +2870,7 @@ import { settingsCommand } from './agentClient/settings.js'
 import { mcpServersCommand } from './agentClient/mcpServers.js'
 import { computerUseCommand } from './agentClient/computerUse.js'
 import { browserCommand } from './agentClient/browser.js'
-import { accountHome } from './config/harnessHome.js'
+import { accountHome } from './lib/accountHome.js'
 
 // ── arg parse ──────────────────────────────────────────────────────────────────────────────────
 // `hn` is the terminal client's short name (like tmux, fzf): the same CLI, entered at `tui`. A call
