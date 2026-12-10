@@ -2690,6 +2690,20 @@ static void test_summary_off_the_list_keeps_the_entry(void)
     CHECK(pod_model_unread_find(&s_model, "a"));
 }
 
+// Under the update screen the page is not on the glass: a summary for its agent leaves the entry unread until the page
+// shows again, after the update fails.
+static void test_summary_under_the_update(void)
+{
+    fresh();
+    CHECK(max_feed_open(&s_feed, "a"));
+    max_feed_update_begin(&s_feed, "0.1.4");
+    told(POD_TIER_LIST, false);
+    CHECK(pod_model_unread_find(&s_model, "a"));
+    CHECK(screen().kind == MAX_SCREEN_UPDATE && pod_model_unread_find(&s_model, "a"));
+    max_feed_update_failed(&s_feed, 4000);
+    CHECK(agent_page("a") && !pod_model_unread_find(&s_model, "a"));
+}
+
 // The bell opens the told turn's page, its recap, and reads the entry.
 static void test_bell_after_tier(void)
 {
@@ -2862,6 +2876,28 @@ static void test_apps_list_changes_under_the_page(void)
     CHECK(sc.app_shown_card == 2 && !strcmp(sc.app_card[2]->id, "vscode"));
 }
 
+// The update screen owns the glass: Apps does not open under it, and nothing changes.
+static void test_apps_refused_under_the_update(void)
+{
+    fresh();
+    max_feed_update_begin(&s_feed, "0.1.4");
+    CHECK(!max_feed_apps_open(&s_feed) && !s_feed.apps_open && screen().kind == MAX_SCREEN_UPDATE);
+}
+
+// Apps open under an update that fails comes back, the failure notice over it.
+static void test_apps_back_after_a_failed_update(void)
+{
+    fresh();
+    apps_of_one(9, "");
+    CHECK(max_feed_apps_open(&s_feed) && max_feed_apps_turn(&s_feed, +1));
+    max_feed_update_begin(&s_feed, "0.1.4");
+    CHECK(screen().kind == MAX_SCREEN_UPDATE);
+    max_feed_update_failed(&s_feed, 2000);
+    const max_screen_t sc = screen();
+    CHECK(sc.kind == MAX_SCREEN_APPS && s_feed.apps_page == 1 && sc.app_cards == 3);
+    CHECK(notice_shows(MAX_UPDATE_FAILED) && sc.notice_bad);
+}
+
 int main(void)
 {
     test_agents();
@@ -2992,6 +3028,7 @@ int main(void)
     test_summary_restore_files_nothing();
     test_summary_on_glass_reads_at_once();
     test_summary_off_the_list_keeps_the_entry();
+    test_summary_under_the_update();
     test_bell_after_tier();
     test_new_turn_reads_the_entry();
     test_apps_open_and_close();
@@ -2999,6 +3036,8 @@ int main(void)
     test_apps_pages();
     test_apps_pick();
     test_apps_list_changes_under_the_page();
+    test_apps_refused_under_the_update();
+    test_apps_back_after_a_failed_update();
     printf("test_max_feed: %d checks passed\n", checks);
     return 0;
 }

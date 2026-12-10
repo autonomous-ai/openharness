@@ -3575,6 +3575,8 @@ static void test_updated_notice_over_the_overview(void)
     CHECK(text_run(&mx_sb_32, "Updated to 0.1.4")->fg != ht_rgb(FAIL));
 }
 
+static void six_apps(void);   // the Apps page's fixture, below
+
 static void test_notice_over_each_linked_screen(void)
 {
     // No agents yet.
@@ -3618,6 +3620,14 @@ static void test_notice_over_each_linked_screen(void)
     sc.notice = MAX_UPDATE_FAILED;
     sc.notice_bad = true;
     draw_card(NOW);
+    check_notice(MAX_UPDATE_FAILED, true);
+
+    // Apps.
+    six_apps();
+    sc.notice = MAX_UPDATE_FAILED;
+    sc.notice_bad = true;
+    draw_overview();
+    CHECK(hits.kind == MAX_SCREEN_APPS);
     check_notice(MAX_UPDATE_FAILED, true);
 }
 
