@@ -386,7 +386,8 @@ void main() {
       'needs_setup',
       'no_podman',
       'linux',
-      'Podman isn\'t installed. Install it with your package manager.',
+      'Podman isn\'t installed. Install it with your package manager. If it '
+          'gives no 4.6 or newer, get one from podman.io.',
       ['sudo apt install podman', 'sudo dnf install podman'],
       'Install',
     ),
@@ -400,26 +401,10 @@ void main() {
     ),
     (
       'needs_setup',
-      'no_machine',
-      'linux',
-      'Podman has no machine',
-      [],
-      'Install',
-    ),
-    (
-      'needs_setup',
       'wont_start',
       'darwin',
       'Podman\'s machine won\'t start',
       ['podman machine start'],
-      'Install',
-    ),
-    (
-      'needs_setup',
-      'wont_start',
-      'linux',
-      'Podman\'s machine won\'t start',
-      [],
       'Install',
     ),
     (
@@ -458,7 +443,8 @@ void main() {
       'podman_old',
       null,
       'darwin',
-      'Podman is older than 4.6',
+      'Podman is older than 4.6. Upgrade it with Homebrew, or if Homebrew '
+          'didn\'t install it, install the newer one from podman.io.',
       ['brew upgrade podman'],
       'Retry',
     ),
@@ -466,7 +452,8 @@ void main() {
       'podman_old',
       null,
       'linux',
-      'Podman is older than 4.6. Update it with your package manager.',
+      'Podman is older than 4.6. Update it with your package manager. If it '
+          'gives no 4.6 or newer, get one from podman.io.',
       [],
       'Retry',
     ),
@@ -474,8 +461,9 @@ void main() {
       'podman_down',
       null,
       'darwin',
-      'Podman isn\'t answering',
-      ['podman machine start'],
+      'Podman\'s machine runs but isn\'t answering. Restarting it stops what '
+          'runs on it.',
+      ['podman machine stop && podman machine start'],
       'Retry',
     ),
     (
@@ -604,7 +592,10 @@ void main() {
       ),
     );
     expect(
-      find.widgetWithText(SelectableText, 'podman machine start harness'),
+      find.widgetWithText(
+        SelectableText,
+        'podman machine stop harness && podman machine start harness',
+      ),
       findsOneWidget,
     );
   });
