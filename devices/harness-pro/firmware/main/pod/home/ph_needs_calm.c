@@ -125,12 +125,13 @@ static void ripple(ht_scene_t *s, const pod_model_t *m, uint32_t now_ms)
     centred(s, LINE_CY, &ph_sb_48, INK, "All clear");
 }
 
-// sin of whole degrees in thousandths (Bhaskara I's rational form, within 0.0017: a third of a px on Orbit's 199 px radius); no floats.
-static int sin_milli(int deg)
+// sin of tenths of a degree in thousandths (Bhaskara I's rational form, within 0.0017: a third of a px on Orbit's 199 px radius); no
+// floats. Tenths, as whole degrees would move the dots only every 67 ms (24 s / 360), coarser than the 33 ms frame (#5086).
+static int sin_milli(int deg10)
 {
-    deg = (deg % 360 + 360) % 360;
-    const int d = deg % 180, v = 4000 * d * (180 - d) / (40500 - d * (180 - d));
-    return deg < 180 ? v : -v;
+    deg10 = (deg10 % 3600 + 3600) % 3600;
+    const int d = deg10 % 1800, p = d * (1800 - d), v = (int)(4000LL * p / (4050000 - p));
+    return deg10 < 1800 ? v : -v;
 }
 
 static void orbit(ht_scene_t *s, const pod_model_t *m, uint32_t now_ms)
@@ -139,12 +140,12 @@ static void orbit(ht_scene_t *s, const pod_model_t *m, uint32_t now_ms)
     ring(s, OR_CY, OR_D2, OR_BAND, SURF);
     if (!m->linked) { hint(s, m, LINE_CY); return; }   // D23: the dots and the count may be untrue while the link is down
     static const uint8_t size[4] = {22, 18, 20, 16};
-    const int n = pod_home_working(m), turn = (int)(now_ms % OR_MS * 360 / OR_MS), r = OR_D1 / 2 - OR_BAND / 2;
+    const int n = pod_home_working(m), turn = (int)(now_ms % OR_MS * 3600 / OR_MS), r = OR_D1 / 2 - OR_BAND / 2;
     for (int i = 0, k = 0; i < m->agent_count && k < n; i++) {
         const pod_agent_t *a = &m->agents[i];
         if (pod_model_eff(m, a) != POD_WORKING) continue;
-        const int deg = turn + 360 * k / n, z = size[k % 4];   // clockwise from 12 o'clock
-        const int x = CX + r * sin_milli(deg) / 1000, y = OR_CY - r * sin_milli(deg + 90) / 1000;
+        const int deg10 = turn + 10 * (360 * k / n), z = size[k % 4];   // clockwise from 12 o'clock
+        const int x = CX + r * sin_milli(deg10) / 1000, y = OR_CY - r * sin_milli(deg10 + 900) / 1000;
         unsigned c1, c2;
         ph_engine_tint(a->engine, &c1, &c2);
         ht_pro_rect_aa(s, x - z / 2, y - z / 2, z, z, z / 2, C(c1));
