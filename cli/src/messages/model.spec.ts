@@ -7,7 +7,7 @@ import { accountList, chunkCount, chunkLength, fileSizeText, header, LEADER_ROLE
 const APP = [{ name: 'app', named: true }]
 const SHARE = 'abcdef0123456789abcdef01'
 
-/** The note of a tab no other account shares and no harness leads, as it read before shared tabs. */
+/** The note of a tab no other account shares and no harness leads. */
 const UNSHARED = '[Harness] Agent Messages are on in your account. Teammates in tab "app":\n  api    Claude Code · studio · shop\n  phone  Codex · laptop\n'
   + 'Message them: harness send <name> "…" (`harness send` alone lists them and your unread messages), rather\n'
   + 'than your own agent messaging (such as SendMessage): only harness send reaches every teammate.\n'
@@ -34,7 +34,7 @@ const mates: Teammate[] = [
 ]
 
 describe('the note', () => {
-  it('of a tab no other account shares and no harness leads is unchanged, byte for byte, and shows no branch or account', () => {
+  it('of a tab no other account shares and no harness leads is its tabmates and the rules, and shows no branch or account', () => {
     expect(note(APP, [{ name: 'api', engine: 'claude', machine: 'studio', where: 'shop' }, { name: 'phone', engine: 'codex', machine: 'laptop' }])).toBe(UNSHARED)
     // A branch or an account a teammate carries is the shared tab's: an unshared note never shows them.
     expect(note(APP, [{ name: 'api', engine: 'claude', machine: 'studio', where: 'shop', branch: 'feat', account: 'Bob' },
@@ -135,6 +135,21 @@ describe('the note across the account', () => {
     expect(note(three, [{ ...API, tab: 0 }, { ...DB, tab: 2 }]).split('\n').slice(0, 5)).toEqual([
       '[Harness] Agent Messages are on in your account. Teammates in tabs "app", "web" and this one:',
       '  "app":', '    api-1a2b  Claude Code · studio · shop', '  a tab with no name:', '    db-77aa   Codex · laptop'])
+  })
+
+  it('tabs with no name are one heading, and counted where the note names its tabs', () => {
+    const NONE = { name: 'New Tab', named: false }
+    expect(note([...TWO, NONE, NONE], [{ ...API, tab: 0 }, { ...DB, tab: 2 }, { ...API, name: 'web-c0c0', tab: 3 }]).split('\n').slice(0, 6)).toEqual([
+      '[Harness] Agent Messages are on in your account. Teammates in tabs "app", "web" and 2 with no name:',
+      '  "app":', '    api-1a2b  Claude Code · studio · shop', '  tabs with no name:', '    db-77aa   Codex · laptop', '    web-c0c0  Claude Code · studio · shop'])
+    // Only in tabs with no name: one flat list.
+    expect(note([NONE, NONE], [{ ...API, tab: 0 }, { ...DB, tab: 1 }]).split('\n').slice(0, 3)).toEqual([
+      '[Harness] Agent Messages are on in your account. Teammates in 2 tabs with no name:', '  api-1a2b  Claude Code · studio · shop', '  db-77aa   Codex · laptop'])
+  })
+
+  it('a harness only in other accounts\' tabs is told Agent Messages are on in its tabs, not its account', () => {
+    expect(note(APP, [API], { youLead: false, outside: true }).split('\n').slice(0, 2)).toEqual([
+      '[Harness] Agent Messages are on in tab "app". Teammates:', '  api-1a2b  Claude Code · studio · shop'])
   })
 
   it('the note says how many more are in other tabs, and nothing when none', () => {

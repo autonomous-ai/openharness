@@ -211,7 +211,7 @@ const UNREAD_MAX = 20
 /** What `harness send` says to a harness that reaches no other: alone, and NO_TEAMMATES's first sentence. */
 const NOBODY_TEXT = 'No other harness is in a tab you reach.'
 /** The signature of the note of a harness alone in its tabs (the plan's call 13), which is its count line alone: fixed,
- *  as the count is left out of every note's signature, so it is given once, and again only with a tabmate. */
+ *  as the count's number is left out of every note's signature, so it is given once, and again only with a tabmate. */
 const ALONE_SIGNATURE = createHash('sha256').update('[Harness] more in other tabs').digest('hex').slice(0, 12)
 const key = (m: Member): string => `${m.machineId}/${m.agentId}`
 /** The start of an id, as a name or a suffix shows it. A shared tab's roster is another account's word, and its ids may
@@ -835,7 +835,9 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     for (const e of entries) taken.set(`${e.account}/${markerName(e.display)}`, (taken.get(`${e.account}/${markerName(e.display)}`) ?? 0) + 1)
     const assignees = entries.map((e) => ({ name: e.name, marker: `${e.account}/${(taken.get(`${e.account}/${markerName(e.display)}`) ?? 0) > 1
       ? markerNameWithId(e.display, e.agentId) : markerName(e.display)}`, ...(e.you ? { you: true } : {}) }))
-    return { ...(sharedTabId ? { sharedTabId } : tabKey ? { tabKey } : {}), ...(label ? { account: label, assignees } : {}), youLead, ...(leader ? { leader } : {}) }
+    // One only in other accounts' tabs reaches its tabs alone (the plan's call 14): its note says so.
+    return { ...(sharedTabId ? { sharedTabId } : tabKey ? { tabKey } : {}), ...(label ? { account: label, assignees } : {}), youLead, ...(leader ? { leader } : {}),
+      ...(inAccount(directory.account(), me) ? {} : { outside: true }) }
   }
 
   /** A tab's tasks for a request or a note, only for a roster this computer holds: `gh` is never run for any other id. */

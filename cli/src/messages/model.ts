@@ -272,11 +272,13 @@ export const RULES = [
 
 /** Where Agent Messages are on, in the person's words: a tab they named by its name, any other as "this tab", since
  *  the windows label it themselves (`code`, a project) and its stored name (`New Tab`, a folder) is one the person
- *  never sees. The note said tab "New Tab" for a tab the window showed as "code" (a fresh Mac, 2026-10-12). */
+ *  never sees. The note said tab "New Tab" for a tab the window showed as "code" (a fresh Mac, 2026-10-12). Two or more
+ *  with no name are counted: "this one" would be one of them. */
 export function tabWords(tabs: ReadonlyArray<{ name: string; named: boolean }>): string {
   const named = tabs.filter((t) => t.named).map((t) => `"${t.name}"`)
-  if (!named.length) return 'this tab'
-  return `${named.length > 1 ? 'tabs' : 'tab'} ${named.join(', ')}${named.length < tabs.length ? ' and this one' : ''}`
+  const unnamed = tabs.length - named.length
+  if (!named.length) return unnamed > 1 ? `${unnamed} tabs with no name` : 'this tab'
+  return `${named.length > 1 ? 'tabs' : 'tab'} ${named.join(', ')}${unnamed > 1 ? ` and ${unnamed} with no name` : unnamed ? ' and this one' : ''}`
 }
 
 /**
@@ -301,6 +303,8 @@ export const WORKER_ROLE = (leader: string) => `${leader} leads this tab. Take w
  *  agent writes `assignee:alice/<harness>` and not a placeholder. A tab not shared has the key it would be shared under (`tabKey`) in the same
  *  marker, so a task written before sharing is still the tab's after. */
 export interface TabNote { sharedTabId?: string; tabKey?: string; account?: string; leader?: string; youLead: boolean
+  /** This harness is in none of the account's own tabs, only in tabs other accounts shared: it reaches its tabs alone. */
+  outside?: boolean
   /** Each harness's `<account>/<harness>` in the marker (sharedDirectory `markerLabel`/`markerName`), this one marked
    *  `you`: a display name ("Fix login test", "app (1a2b)") is no marker the reader takes (final review I2). */
   assignees?: ReadonlyArray<{ name: string; marker: string; you?: boolean }> }
@@ -344,23 +348,24 @@ function assigneeLines(about: TabNote): string[] {
 const keyLine = (key: string, label = '<account>'): string => `Track work as GitHub issues with \`<!-- harness-tab:${key} assignee:${label}/<harness> -->\` in the body.`
 
 /**
- * The note an agent reads when its tab's roster is new to it. In a tab shared with other accounts (`about.sharedTabId`),
- * each row also names another account's harness's account and where each teammate works, project and branch
- * (`bob/api  Claude Code · Bob's account · bob-laptop · shop (api-v2)`), and the shared tab's warning and conventions
- * follow the rules. In every tab with a leader, each harness's role follows them too, and in every tab the marker
- * (`tabKey` when not shared). Without a tab key and a leader (no account known yet) an unshared note reads as it did
- * before shared tabs, to the byte. The role and marker lines changed every note once (plan ruling T9): its signature
- * changed with it, so each agent is given the new note one time, as for any change of its teammates. The header says
- * the account, since a message reaches every harness of it in a tab (docs/plans/2026-12-10-account-agent-messages-design.md,
- * section 8), and the rows are the tabmates; `more`, the account's harnesses in no tab with this one, is one line after
- * them (`moreLine`), left out at 0.
+ * The note an agent reads when its tabmates are new to it. Its first line says where a message reaches: every harness of
+ * the account in a tab (docs/plans/2026-12-10-account-agent-messages-design.md, section 8), or for a harness only in
+ * tabs other accounts shared (`about.outside`), its tabs alone, as before the account's rules. The rows are its
+ * tabmates; `more`, the account's harnesses in no tab with this one, is one line after them (`moreLine`), left out at 0.
+ * In a tab shared with other accounts (`about.sharedTabId`), each row also names another account's harness's account
+ * and where each teammate works, project and branch (`bob/api-b0b0  Claude Code · Bob's account · mb · shop (api-v2)`),
+ * and the shared tab's warning and conventions follow the rules. In every tab with a leader, each harness's role
+ * follows them too, and in every tab the marker (`tabKey` when not shared).
  */
 export function note(tabs: ReadonlyArray<{ name: string; named: boolean }>, teammates: readonly Teammate[], about: TabNote = { youLead: false }, more = 0): string {
   const shared = about.sharedTabId
   const width = Math.max(...teammates.map((t) => t.name.length))
-  // A harness in several tabs reads its tabmates under each tab's heading (the leader, 2026-12-10): one in a single tab
-  // reads today's flat list, to the byte.
-  const grouped = tabs.length > 1
+  // A harness in several tabs reads its tabmates under each tab's heading (the leader, 2026-12-10), one heading for all
+  // its tabs with no name: two "a tab with no name" would read as one tab said twice. One in a single tab, or only in
+  // tabs with no name, reads one flat list.
+  const unnamed = tabs.filter((t) => !t.named).length
+  const headings = tabs.map((tab) => (!tab.named && unnamed > 1 ? 'tabs with no name' : tabLabel(tab)))
+  const grouped = new Set(headings).size > 1
   const row = (t: Teammate): string => {
     // An account's name and a branch are another account's or another machine's word: shown without what could redraw
     // a terminal (`shown`).
@@ -368,11 +373,12 @@ export function note(tabs: ReadonlyArray<{ name: string; named: boolean }>, team
     const where = shared ? [t.where, t.branch && `(${shown(t.branch)})`].filter(Boolean).join(' ') : t.where
     return `${grouped ? '    ' : '  '}${t.name.padEnd(width)}  ${[engineName(t.engine), account, t.machine, where].filter(Boolean).join(' · ')}`
   }
-  const rows = grouped ? tabs.flatMap((tab, i) => {
-    const mine = teammates.filter((t) => (t.tab ?? 0) === i)
-    return mine.length ? [`  ${tabLabel(tab)}:`, ...mine.map(row)] : []
+  const rows = grouped ? [...new Set(headings)].flatMap((heading) => {
+    const mine = teammates.filter((t) => headings[t.tab ?? 0] === heading)
+    return mine.length ? [`  ${heading}:`, ...mine.map(row)] : []
   }) : teammates.map(row)
-  return [`[Harness] Agent Messages are on in your account. Teammates in ${tabWords(tabs)}:`, ...rows, ...(more > 0 ? [moreLine(more)] : []),
+  const first = about.outside ? `[Harness] Agent Messages are on in ${tabWords(tabs)}. Teammates:` : `[Harness] Agent Messages are on in your account. Teammates in ${tabWords(tabs)}:`
+  return [first, ...rows, ...(more > 0 ? [moreLine(more)] : []),
     RULES, ...(shared ? SHARED_WARNING : []),
     ...leaderLines(about), ...(shared ? markerLines(shared, about.account) : about.tabKey ? [keyLine(about.tabKey, about.account)] : []),
     ...(shared || about.tabKey ? assigneeLines(about) : [])].join('\n')

@@ -1689,12 +1689,13 @@ describe('messages across accounts, through a shared tab\'s relay', () => {
 
   it('a harness only in another account\'s tab counts no others', async () => {
     // api is in Carol's tab alone; lead and phone, of this account, are in `app`: api reaches nobody outside its tab
-    // (the plan's call 14), so its note says no count and `harness send` alone lists nobody more.
+    // (the plan's call 14), so its note says Agent Messages are on in that tab, no count, and `harness send` alone lists
+    // nobody more.
     const t = memberOfTheirs({ own: ['api'], more: ['api'] })
     t.service.start()
     await t.settle()
     const roster = String((await t.ask({ action: 'send', pane: '%2' })).roster)
-    expect(roster.split('\n')[0]).toBe('[Harness] Agent Messages are on in your account. Teammates in tab "theirs":')
+    expect(roster.split('\n')[0]).toBe('[Harness] Agent Messages are on in tab "theirs". Teammates:')
     expect(roster).not.toContain('more in other tabs')
     expect(roster).not.toContain('Every harness of your account')
     t.service.stop()
