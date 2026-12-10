@@ -587,8 +587,11 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   // ── names and the roster note ────────────────────────────────────────────────────────────────────
 
   /** Whether a harness is another account's, in a tab shared with it: named by the tab's roster, and never asked about
-   *  over this account's relay, which reaches only this account's machines. */
-  const foreign = (member: Member): boolean => !!member.accountId && member.accountId !== account?.accountId
+   *  over this account's relay, which reaches only this account's machines. So is a roster's entry under this account on
+   *  a machine the account does not list: only the roster says it is the account's, and as the account's it would take
+   *  an unprefixed name among its own, matched as one of them (security review, 2026-12-11). */
+  const foreign = (member: Member): boolean => member.accountId !== undefined
+    && (member.accountId !== account?.accountId || !directory.ownMachine(member.machineId))
 
   /** A harness's name as its computer told it, '' while none has: this machine's registry (`session`, its harness
    *  here), another machine's word (`learnNames`), or for another account's harness, its tab's roster. */
@@ -2435,14 +2438,14 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
    */
   async function tabActivity(tabId: string): Promise<Record<string, unknown>> {
     if (!messagingOn()) throw new MessageError('MESSAGES_OFF', MESSAGES_OFF_TEXT)
-    const me = await signedInAs()
+    // The account, which tells another account's harness from its own (`foreign`).
+    await signedInAs()
     const onDesk = (): DirectoryTab | undefined => directory.current()?.tabs.find((t) => t.id === tabId)
     // A tab it does not know may be new: the desk is read again for it, but not more than once in MISSED_TAB_READ_MS, so ids a window
     // makes up cannot drive reads of the backend.
     if (!onDesk() && now() - missedTabAt >= MISSED_TAB_READ_MS) { missedTabAt = now(); await directory.refresh() }
     const tab = onDesk()
     if (!tab) throw new MessageError('NOT_A_TAB', 'That tab is not on your desk.')
-    const foreign = (m: Member): boolean => !!m.accountId && m.accountId !== me.accountId
     const byMachine = new Map<string, string[]>()
     for (const m of tab.panes.filter((p) => !foreign(p))) byMachine.set(m.machineId, [...(byMachine.get(m.machineId) ?? []), m.agentId])
     const known = new Map<string, ActivityNow & { away?: true }>()
