@@ -2634,7 +2634,7 @@ static void test_summary_tier_list(void)
     char joined[POD_UNREAD_TEXT];
     pod_model_recap_joined(agent("a"), joined, sizeof joined);
     CHECK(u && joined[0] && !strcmp(u->text, joined));
-    CHECK(u->elapsed_s == agent("a")->elapsed_s);
+    CHECK(u->elapsed_s == (int32_t)agent("a")->elapsed_s);
     CHECK(screen().toast == NULL && screen().waiting == 1);
 }
 

@@ -131,6 +131,14 @@ static void scroll_reset(max_feed_t *f) { f->recap_scroll = f->recap_from = 0; }
 // The agent's page is open.
 static bool on_page(const max_feed_t *f, const char *id) { return f->page_open && !strcmp(f->page_agent, id); }
 
+// The agent's page is what max_feed_screen draws now (its AGENT rule): nothing covers it, not the update screen, Talk
+// or a card that is not replying.
+static bool on_glass(const max_feed_t *f, const char *id)
+{
+    return f->model->linked && on_page(f, id) && !f->update.on && f->talk.phase == MAX_TALK_IDLE &&
+           (!f->card.up || f->card.replying);
+}
+
 // The page's order goes with it.
 static void close_page(max_feed_t *f)
 {
@@ -337,8 +345,10 @@ void max_feed_turn_stats(max_feed_t *f, const char *id, int passed, int failed, 
     if (id_ok(id)) pod_model_turn_stats(f->model, id, passed, failed, commits, tokens_in, tokens_out);
 }
 
-// pro_app.c pro_app_summary. The tier is the Pro's beep and toast, which the Max has none of in M1.
-void max_feed_summary(max_feed_t *f, const char *id, const char *text, const char *recap, const char *full, bool restore, uint32_t now_ms)
+// pro_app.c pro_app_summary. A tier that is not silent files the Pro's unread entry (pod_ui_notify_text's join), which
+// the bell counts; the Pro's toast, wake and beep are not the Max's (frame 08).
+void max_feed_summary(max_feed_t *f, const char *id, const char *text, const char *recap, const char *full, bool restore,
+                      pod_tier_t tier, uint32_t now_ms)
 {
     if (!id_ok(id) || !held(f, id)) return;
     pod_model_t *m = f->model;
@@ -350,6 +360,13 @@ void max_feed_summary(max_feed_t *f, const char *id, const char *text, const cha
     if ((recap && recap[0]) || has_text) pod_model_recap(m, id, recap && recap[0] ? recap : text, restore);
     if (full && full[0]) pod_model_recap(m, id, full, restore);   // the long recap wins last (R6)
     if (on_page(f, id)) scroll_reset(f);
+    if (restore || tier == POD_TIER_SILENT) return;   // a restore is history, never news
+    const pod_agent_t *a = pod_model_find(m, id);
+    char joined[POD_UNREAD_TEXT];
+    pod_model_recap_joined(a, joined, sizeof joined);
+    pod_model_unread_add(m, id, a->name, joined, (int32_t)a->elapsed_s, now_ms);
+    // Shown in place: read at once. A page under a card or Talk reads it when it is on the glass again (decision 8).
+    if (on_glass(f, id)) pod_model_unread_read(m, id);
 }
 
 // ---- questions (pro_app.c pro_app_question, pro_app_question_close) -------------------------------------

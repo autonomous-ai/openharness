@@ -10,7 +10,8 @@
 //     card-not-sent, card-reply-talk, toast, bell;
 //     the update over page 1 (updating()): update-0, update-42, update-restarting, update-failed;
 //     the Apps page from page 1 (apps_page()): apps, frame 09's six cards; apps-page2, the second page of nine apps;
-//     apps-none, no app with agents
+//     apps-none, no app with agents;
+//     overview-bell-done: page1 with flaky-e2e's turn filed POD_TIER_LIST, the bell counting its entry
 #include <stdio.h>
 #include <string.h>
 
@@ -37,8 +38,9 @@ static void apps(void)
     max_feed_apps(&f, &row, 1, "orca");
 }
 
-// Six agents of Orca, fed in the daemon's order: two asking, one working, one done, one failed, one resting.
-static void agents(void)
+// Six agents of Orca, fed in the daemon's order: two asking, one working, one done, one failed, one resting. flaky-e2e's
+// turn ends with `done_tier`.
+static void agents(pod_tier_t done_tier)
 {
     static const pro_agent_row_t rows[] = {
         {.id = "fix-login", .name = "fix-login", .engine = "claude", .host = "orca"},
@@ -55,9 +57,9 @@ static void agents(void)
     max_feed_turn(&f, "auth-refactor", "verb", "Editing", -1, NOW - 222000);
     max_feed_turn(&f, "auth-refactor", "activity", "session.ts", -1, NOW - 222000);
     max_feed_turn(&f, "flaky-e2e", "started", "", 0, NOW - 120000);
-    max_feed_summary(&f, "flaky-e2e", "", "Fixed the flaky login test.", "", false, NOW - 120000);
+    max_feed_summary(&f, "flaky-e2e", "", "Fixed the flaky login test.", "", false, done_tier, NOW - 120000);
     max_feed_turn(&f, "migrate-db", "started", "", 0, NOW - 300000);
-    max_feed_summary(&f, "migrate-db", "", "Migration stopped at step 3.", "", true, NOW - 300000);
+    max_feed_summary(&f, "migrate-db", "", "Migration stopped at step 3.", "", true, POD_TIER_SILENT, NOW - 300000);
     max_feed_turn(&f, "migrate-db", "error", "", 0, NOW - 300000);
 }
 
@@ -219,7 +221,7 @@ int main(int argc, char **argv)
         {"card-sending", NULL}, {"card-again", NULL}, {"card-not-sent", NULL}, {"card-reply-talk", NULL},
         {"toast", NULL}, {"bell", NULL},
         {"update-0", NULL}, {"update-42", NULL}, {"update-restarting", NULL}, {"update-failed", NULL},
-        {"apps", NULL}, {"apps-page2", NULL}, {"apps-none", NULL},
+        {"apps", NULL}, {"apps-page2", NULL}, {"apps-none", NULL}, {"overview-bell-done", NULL},
     };
     if (argc != 3) {
         fprintf(stderr, "usage: max_render <screen> <out.ppm>\n");
@@ -239,7 +241,7 @@ int main(int argc, char **argv)
         max_feed_link(&f, true);
         apps();
         if (empty) max_feed_agents(&f, NULL, 0, true, true, NOW);
-        else agents();
+        else agents(!strcmp(name, "overview-bell-done") ? POD_TIER_LIST : POD_TIER_SILENT);
     }
     if (!strcmp(name, "page-working")) {
         max_feed_turn(&f, "auth-refactor", "step", "Read session.ts", -1, NOW - 222000);
@@ -253,7 +255,7 @@ int main(int argc, char **argv)
         if (!strcmp(name, "recap-scrolled"))
             strcat(recap, "\nThe other two flaky tests shared the same wait, so they pass now too.\nI left a note in "
                           "the test plan.\nNothing else changed in checkout.\nThe CI run on main is green.");
-        max_feed_summary(&f, "flaky-e2e", "", recap, "", false, NOW - 120000);
+        max_feed_summary(&f, "flaky-e2e", "", recap, "", false, POD_TIER_SILENT, NOW - 120000);
     }
     if (!strcmp(name, "page2") && !max_feed_turn_page(&f, +1)) {
         fprintf(stderr, "max_render: no second page\n");
@@ -293,6 +295,10 @@ int main(int argc, char **argv)
     max_feed_screen(&f, &screen);
     if (page && screen.kind != (talking ? MAX_SCREEN_TALK : MAX_SCREEN_AGENT)) {
         fprintf(stderr, "max_render: %s is not on the glass\n", name);
+        return 1;
+    }
+    if (!strcmp(name, "overview-bell-done") && (screen.kind != MAX_SCREEN_OVERVIEW || screen.waiting != 1)) {
+        fprintf(stderr, "max_render: the bell does not count flaky-e2e's entry\n");
         return 1;
     }
     max_view(&s, &screen, NOW, &hits);

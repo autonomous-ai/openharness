@@ -127,7 +127,10 @@ void max_feed_apps(max_feed_t *f, const cable_app_t *rows, int n, const char *sh
 void max_feed_apps_switch(max_feed_t *f, bool on);
 void max_feed_turn(max_feed_t *f, const char *id, const char *kind, const char *text, int elapsed_s, uint32_t now_ms);
 void max_feed_turn_stats(max_feed_t *f, const char *id, int passed, int failed, int commits, int tokens_in, int tokens_out);
-void max_feed_summary(max_feed_t *f, const char *id, const char *text, const char *recap, const char *full, bool restore, uint32_t now_ms);
+// A live turn whose tier is not silent files an unread entry (the bell's), read at once when its page is on the glass;
+// never a toast or a chime on the Max (frame 08). A restore files nothing.
+void max_feed_summary(max_feed_t *f, const char *id, const char *text, const char *recap, const char *full, bool restore,
+                      pod_tier_t tier, uint32_t now_ms);
 void max_feed_question(max_feed_t *f, const char *id, const char *request, const char *text);
 void max_feed_question_close(max_feed_t *f, const char *id, const char *request);
 void max_feed_needs_on(max_feed_t *f, bool needs, bool text);   // off: the card closes with the rows

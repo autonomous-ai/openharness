@@ -171,9 +171,9 @@ void pro_app_turn_stats(const char *id, int tests_passed, int tests_failed, int 
 
 void pro_app_summary(const char *id, const char *text, const char *recap, const char *full, bool restore, pod_tier_t tier)
 {
-    (void)tier;   // a finished turn gets no chime and no toast on the Max (M3 decision 13)
+    // The tier files the bell's entry; a finished turn still gets no chime and no toast on the Max (frame 08).
     const uint32_t revision = lock_feed();
-    max_feed_summary(&s_feed, id, text, recap, full, restore, now_ms());
+    max_feed_summary(&s_feed, id, text, recap, full, restore, tier, now_ms());
     unlock_redraw(revision);
 }
 
