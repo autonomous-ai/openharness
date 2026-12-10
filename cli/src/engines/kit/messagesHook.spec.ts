@@ -1,8 +1,8 @@
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { lstatSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
-import { isMessagesBlock, isMessagesCommand, messagesCommand, MESSAGES_HOOK_SOURCE, writeMessagesHook } from './messagesHook.js'
+import { isMessagesBlock, isMessagesCommand, messagesCommand, messagesHookWritten, MESSAGES_HOOK_SOURCE, writeMessagesHook } from './messagesHook.js'
 
 // How the watched path is changed: opened for writing in place, or a file renamed onto it.
 const disk = vi.hoisted(() => ({ watch: '', changes: [] as string[] }))
@@ -48,6 +48,19 @@ it('a file at the old temporary name is left alone', () => {
   writeMessagesHook(root)
   expect(readFileSync(planted, 'utf8')).toBe('planted')
   expect(readFileSync(join(root, 'hook.mjs'), 'utf8')).toBe(MESSAGES_HOOK_SOURCE)
+})
+
+// The script the hook runs is a file of Harness's own: a link runs whatever it comes to lead to, so one, even to the same
+// text, is neither the script written nor kept, and what it led to is left as it was. Windows has no Messages hook.
+it.skipIf(process.platform === 'win32')('replaces a link at the script with a file of its own, even a link to the same text', () => {
+  const root = scratch(), file = join(root, 'hook.mjs'), elsewhere = join(root, 'elsewhere.mjs')
+  writeFileSync(elsewhere, MESSAGES_HOOK_SOURCE)
+  symlinkSync(elsewhere, file)
+  expect(messagesHookWritten(root)).toBe(false)
+  writeMessagesHook(root)
+  expect(lstatSync(file).isFile()).toBe(true)
+  expect(messagesHookWritten(root)).toBe(true)
+  expect(readFileSync(elsewhere, 'utf8')).toBe(MESSAGES_HOOK_SOURCE)
 })
 
 it.each(['/fixture/messages', "/fixture/space and ' quote"])('recognizes the complete literal Messages protocol at %s', root => {
