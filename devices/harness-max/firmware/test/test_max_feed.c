@@ -2608,9 +2608,9 @@ static void test_page_reads_its_entry(void)
     CHECK(max_feed_open(&s_feed, "a"));
     const uint32_t rev = s_model.revision;
     CHECK(screen().kind == MAX_SCREEN_AGENT && !pod_model_unread_find(&s_model, "a"));
-    CHECK(s_model.revision != rev);   // the render task draws once more
+    CHECK(s_model.revision != rev);   // the read's own (pod_model_unread_read drops the entry)
     const uint32_t read = s_model.revision;
-    CHECK(agent_page("a") && s_model.revision == read);   // once
+    CHECK(agent_page("a") && s_model.revision == read);   // once: nothing is left to read
     max_feed_needs_on(&s_feed, true, true);
     feed(1, (ht_need_t[]){need_("c1", "b", HT_NEED_CARD, HT_NEED_VOICE, true)}, T_TAKE);
     CHECK(tick(T_TAKE) && card_up());

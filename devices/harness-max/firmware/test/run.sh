@@ -62,8 +62,8 @@ cc "${cflags[@]}" -I"$fw/main" -I"$pro/main" -o "$out/test_max_beep" "$here/test
    "$pro/main/audio/beep_tone.c"
 "$out/test_max_beep"
 
-# The Pro's Needs you card and Apps view, each compiled alone under the Pro's cable-task cap of 1 KB: both run on
-# the Max's cable_link task too.
+# The Pro's Needs you card and app list, each compiled alone under the Pro's 1 KB frame cap: the card runs on the
+# Max's cable_link task too, and the app list on its render task (max_feed_screen) and touch task (apps_turn).
 cc "${cflags[@]}" -Wframe-larger-than=1024 -I"$pro/main" -I"$pro/main/pod" -c -o "$out/pod_card.o" \
    "$pro/main/pod/pod_card.c"
 cc "${cflags[@]}" -Wframe-larger-than=1024 -I"$pro/main" -I"$pro/main/pod" -c -o "$out/pod_apps.o" \
@@ -112,7 +112,7 @@ cc "${cflags[@]}" -I"$fw/main/app" -I"$pro/main/display" -I"$pro/main" -I"$pro/m
    "$pro/main/pod/pod_model.c" "$pro/main/pod/needs.c"
 "$out/test_max_view"
 
-# The Max's faces from the Pro's baker, and its committed 104 and 44 px app icons (gen_app_icons.py --max --check).
+# The Max's faces from the Pro's baker, and its committed 104, 44 and 72 px app icons (gen_app_icons.py --max --check).
 python3 "$here/test_max_fonts.py"
 python3 "$here/test_max_icons.py"
 

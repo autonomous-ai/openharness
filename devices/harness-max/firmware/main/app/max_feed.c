@@ -988,9 +988,8 @@ void max_feed_screen(max_feed_t *f, max_screen_t *out)
             }
             out->cells = w > 1 ? 2 : 1;
             out->recap_scroll = f->recap_scroll;
-            // Decision 8: the page on the glass reads its agent's entry, however it opened. The read moves no revision
-            // of its own, so this does, once: the render task draws once more.
-            if (pod_model_unread_read(f->model, walk[i]->id)) f->model->revision++;
+            // Decision 8: the page on the glass reads its agent's entry, however it opened.
+            pod_model_unread_read(f->model, walk[i]->id);
             return;
         }
         close_page(f);   // its agent left the list: the Overview, at the page it was on
