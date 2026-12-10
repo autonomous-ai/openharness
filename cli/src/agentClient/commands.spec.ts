@@ -585,6 +585,19 @@ describe('harness show by an account name (Agent Messages, the spec\'s section 5
     expect(d.closed).toBe(true)
   })
 
+  it('names a computer with no name by its whole id in the next steps', async () => {
+    const id = 'f00dcafe-1234-4abc-9def-0123456789ab'
+    const d = new FakeDaemon(), laptop = new FakeDaemon(id)
+    d.frames = [frame('lead', { engine: 'claude' })]
+    d.extra.agent_messages = () => ({ machineId: id, agentId: 'builder', name: 'builder-buil' })
+    laptop.frames = [frame('builder', { engine: 'claude' })]
+    laptop.screens.set('builder', ['working'])
+    const h = harness(d, { others: { [id]: laptop } })
+    expect(await showCommand(['builder-buil', '--json'], h.deps)).toBe(EXIT.ok)
+    expect(JSON.parse(h.out.join('\n'))).toMatchObject({ name: 'builder', machine: 'f00dcafe',
+      next: [{ run: `harness wait --machine ${id} builder`, when: 'until it stops working' }] })
+  })
+
   it('says a harness that left its computer is gone', async () => {
     const { laptop, h } = account(resolves)
     laptop.frames = []
