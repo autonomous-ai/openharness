@@ -414,7 +414,7 @@ describe('bounded.ps1', () => {
     const script = text()
     expect(script).toMatch(/^ *\[int\]\$MinFreeMB = 2048,?\r?$/m)
     expect(script).toMatch(/\$p\.WaitForExit\(\[int\]\[Math\]::Max\(0, \[Math\]::Min\(2000, /)
-    expect(script).toMatch(/try \{ \$free = .*\(Get-CimInstance Win32_OperatingSystem -ErrorAction Stop\)\.FreeVirtualMemory \/ 1024\) \} catch \{ \}/)
+    expect(script).toMatch(/try \{ \$free = .*\(Get-CimInstance Win32_OperatingSystem -OperationTimeoutSec 5 -ErrorAction Stop\)\.FreeVirtualMemory \/ 1024\) \} catch \{ \}/)
   })
 
   // The memory lines go to the live log: they name processes by name and pid only, as a command line or a path can carry
@@ -432,6 +432,17 @@ describe('bounded.ps1', () => {
   // Over SSH a standard user is refused taskkill (docs/windows-rules.md: "Access denied", nothing ended): the command
   // runs on, so "killed" is said only once it has ended, and otherwise the line says so with taskkill's own words.
   // taskkill /T can end the command and be refused a child (it then exits non-zero): the "killed" line says that too.
+  // A short runner's WMI can stall: no read waits on it past 5 s, or neither bound would fire. On the memory bound what
+  // grows is outside the tree, so the -AlsoEnd folders are ended first, while the margin lasts.
+  it('waits on WMI 5 s at most, and ends the -AlsoEnd folders before the command\'s tree', () => {
+    const script = text()
+    const reads = script.match(/Get-CimInstance [^\n]*/g) ?? []
+    expect(reads.length).toBeGreaterThan(0)
+    for (const read of reads) expect(read).toContain('-OperationTimeoutSec 5')
+    expect(script.indexOf('foreach ($folder in $AlsoEnd)')).toBeGreaterThan(script.indexOf('if ($bound) {'))
+    expect(script.indexOf('foreach ($folder in $AlsoEnd)')).toBeLessThan(script.indexOf('taskkill.exe'))
+  })
+
   it('says the command was killed only when it ended, and otherwise what taskkill said', () => {
     const lines = text().split('\n')
     const at = lines.findIndex((line) => line.includes('taskkill.exe'))
@@ -540,10 +551,11 @@ describe('bounded.ps1', () => {
     // from the -AlsoEnd folders too, and names the processes holding the most memory first.
     it.runIf(process.platform === 'win32')(`ends at the memory floor what grows outside the command's tree, naming the processes using the most, under ${shell}`, async () => {
       const scratch = mkdtempSync(join(tmpdir(), 'bounded-'))
-      // 100 MB every 100 ms, each page written so it is committed, up to 2 GB.
-      const grower = outsideTree(scratch, 'const kept = []; setInterval(() => { if (kept.length < 20) kept.push(Buffer.alloc(100 * 2 ** 20, 1)) }, 100)')
-      // A floor 500 MB under what is free now: the grower reaches it without starving the runner.
-      const floor = Math.floor(freeCommitMb() - 500)
+      // 100 MB every 100 ms, each page written so it is committed, up to 3 GB.
+      const grower = outsideTree(scratch, 'const kept = []; setInterval(() => { if (kept.length < 30) kept.push(Buffer.alloc(100 * 2 ** 20, 1)) }, 100)')
+      // A floor 1 GB under what is free now: the shells and nodes this starts take about 300 MB of it, and the grower
+      // reaches it without starving the runner.
+      const floor = Math.floor(freeCommitMb() - 1024)
       try {
         const run = await runBounded(shell, 300, [grower.command], 90_000, ` -MinFreeMB ${floor} -AlsoEnd ${quote(grower.folder)}`)
         expect(run.ms, run.stdout).toBeLessThan(90_000)
@@ -555,7 +567,8 @@ describe('bounded.ps1', () => {
         expect(grower.alive(), run.stdout).toBe(false)
       } finally {
         grower.end()
-        rmSync(scratch, { recursive: true, force: true })
+        // The copied node.exe may still be closing.
+        rmSync(scratch, { recursive: true, force: true, maxRetries: 10 })
       }
     }, 120_000)
 
@@ -570,7 +583,8 @@ describe('bounded.ps1', () => {
         expect(sleeper.alive(), run.stdout).toBe(false)
       } finally {
         sleeper.end()
-        rmSync(scratch, { recursive: true, force: true })
+        // The copied node.exe may still be closing.
+        rmSync(scratch, { recursive: true, force: true, maxRetries: 10 })
       }
     }, 120_000)
 

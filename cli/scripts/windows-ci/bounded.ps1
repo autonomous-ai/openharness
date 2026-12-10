@@ -64,7 +64,7 @@ if ($p) {
     if ($clock.ElapsedMilliseconds -ge $Seconds * 1000) { $code = 124; $bound = "after $Seconds s"; break }
     # A read that fails ends nothing: the command waits on under its time bound.
     $free = $null
-    try { $free = [int64]((Get-CimInstance Win32_OperatingSystem -ErrorAction Stop).FreeVirtualMemory / 1024) } catch { }
+    try { $free = [int64]((Get-CimInstance Win32_OperatingSystem -OperationTimeoutSec 5 -ErrorAction Stop).FreeVirtualMemory / 1024) } catch { }
     if ($null -ne $free -and $free -lt $MinFreeMB) {
       $code = 125; $bound = "under $MinFreeMB MB of memory free"
       # Printed at once, ahead of the command's output: a runner this short of memory may not live to print the rest.
@@ -72,7 +72,7 @@ if ($p) {
       # Names and pids only: a command line or a path can carry a token. The parent is named only if it started no
       # later than the child, so a pid Windows gave again is not taken for it.
       $byId = @{}
-      try { Get-CimInstance Win32_Process -ErrorAction Stop | ForEach-Object { $byId[[int]$_.ProcessId] = $_ } } catch { }
+      try { Get-CimInstance Win32_Process -OperationTimeoutSec 5 -ErrorAction Stop | ForEach-Object { $byId[[int]$_.ProcessId] = $_ } } catch { }
       $most = @(Get-Process | Sort-Object PrivateMemorySize64 -Descending | Select-Object -First 5 | ForEach-Object {
         $self = $byId[[int]$_.Id]
         $ppid = if ($self) { [int]$self.ParentProcessId } else { $null }
@@ -85,33 +85,12 @@ if ($p) {
     }
   }
   if ($bound) {
-    # Listed before the kill, which leaves nothing to list: the tree by ParentProcessId, as taskkill /T walks it. A
-    # child starts no earlier than its parent, so a pid Windows gave again to an unrelated process is not taken in.
-    $tree = @()
-    try {
-      $all = @(Get-CimInstance Win32_Process -ErrorAction Stop)
-      $tree = @($all | Where-Object { $_.ProcessId -eq $p.Id })
-      for ($i = 0; $i -lt $tree.Count; $i++) {
-        $parent = $tree[$i]
-        $tree += @($all | Where-Object { $_.ParentProcessId -eq $parent.ProcessId -and $_.CreationDate -ge $parent.CreationDate -and $tree.ProcessId -notcontains $_.ProcessId })
-      }
-    } catch { $verdict += "${Name}: its processes could not be listed: $($_.Exception.Message)" }
-    # Over SSH a standard user is refused taskkill (docs/windows-rules.md) and the command runs on: say so, in its
-    # words. taskkill exits non-zero too when it ends the command but is refused a child, which runs on.
-    $said = (& taskkill.exe /PID $p.Id /T /F 2>&1 | ForEach-Object { "$_" }) -join ' '
-    $refused = $LASTEXITCODE
-    if ($p.WaitForExit(5000)) { $verdict += "${Name}: killed $bound$(if ($refused) { ", not its whole tree: $said" })" }
-    else { $verdict += "${Name}: could not be ended ${bound}: $said" }
-    $left = @($tree | Where-Object {
-      $alive = Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue
-      $alive -and $alive.ProcessName -eq [IO.Path]::GetFileNameWithoutExtension($_.Name)
-    })
-    if ($left.Count) { $verdict += "${Name}: still running after taskkill: $(($left | ForEach-Object { "$($_.Name) (pid $($_.ProcessId))" }) -join ', ')" }
     # What runs from an -AlsoEnd folder may be outside the command's tree: OpenCode is started by the Harness daemon.
+    # First, before the command's own tree: on the memory bound it is what grows, and the margin left is small.
     # Never this shell or its parents, wherever they run from: the step would lose its report.
     if ($AlsoEnd.Count) {
       $all = @()
-      try { $all = @(Get-CimInstance Win32_Process -ErrorAction Stop) } catch { $verdict += "${Name}: what runs under $($AlsoEnd -join ', ') could not be listed: $($_.Exception.Message)" }
+      try { $all = @(Get-CimInstance Win32_Process -OperationTimeoutSec 5 -ErrorAction Stop) } catch { $verdict += "${Name}: what runs under $($AlsoEnd -join ', ') could not be listed: $($_.Exception.Message)" }
       $mine = @()
       $id = $PID
       while ($id -and $mine -notcontains $id) { $mine += $id; $id = @($all | Where-Object { $_.ProcessId -eq $id })[0].ParentProcessId }
@@ -137,6 +116,28 @@ if ($p) {
         if ($kept.Count) { $verdict += "${Name}: could not end under ${folder}: $($kept -join ', ')" }
       }
     }
+    # Listed before the kill, which leaves nothing to list: the tree by ParentProcessId, as taskkill /T walks it. A
+    # child starts no earlier than its parent, so a pid Windows gave again to an unrelated process is not taken in.
+    $tree = @()
+    try {
+      $all = @(Get-CimInstance Win32_Process -OperationTimeoutSec 5 -ErrorAction Stop)
+      $tree = @($all | Where-Object { $_.ProcessId -eq $p.Id })
+      for ($i = 0; $i -lt $tree.Count; $i++) {
+        $parent = $tree[$i]
+        $tree += @($all | Where-Object { $_.ParentProcessId -eq $parent.ProcessId -and $_.CreationDate -ge $parent.CreationDate -and $tree.ProcessId -notcontains $_.ProcessId })
+      }
+    } catch { $verdict += "${Name}: its processes could not be listed: $($_.Exception.Message)" }
+    # Over SSH a standard user is refused taskkill (docs/windows-rules.md) and the command runs on: say so, in its
+    # words. taskkill exits non-zero too when it ends the command but is refused a child, which runs on.
+    $said = (& taskkill.exe /PID $p.Id /T /F 2>&1 | ForEach-Object { "$_" }) -join ' '
+    $refused = $LASTEXITCODE
+    if ($p.WaitForExit(5000)) { $verdict += "${Name}: killed $bound$(if ($refused) { ", not its whole tree: $said" })" }
+    else { $verdict += "${Name}: could not be ended ${bound}: $said" }
+    $left = @($tree | Where-Object {
+      $alive = Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue
+      $alive -and $alive.ProcessName -eq [IO.Path]::GetFileNameWithoutExtension($_.Name)
+    })
+    if ($left.Count) { $verdict += "${Name}: still running after taskkill: $(($left | ForEach-Object { "$($_.Name) (pid $($_.ProcessId))" }) -join ', ')" }
   }
 }
 
