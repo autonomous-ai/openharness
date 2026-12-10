@@ -146,6 +146,34 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
   }, variant: desktops);
 
+  testWidgets('a drag on the third press copies what it drags, not the line', (
+    tester,
+  ) async {
+    await open(tester, 'hello world');
+    final at = cell(tester, 7, 0);
+    await clicks(tester, at, 2);
+    expect(clipboard, 'world');
+    // xterm takes a press that moves as a drag, however soon it comes.
+    await drag(tester, at, cell(tester, 9, 0));
+    expect(clipboard, 'orl');
+    await tester.pump(const Duration(seconds: 1));
+  }, variant: desktops);
+
+  testWidgets('a third click after the double-click time selects no line', (
+    tester,
+  ) async {
+    await open(tester, 'hello world');
+    final at = cell(tester, 7, 0);
+    await clicks(tester, at, 2);
+    expect(clipboard, 'world');
+    await tester.pump(kDoubleTapTimeout);
+    await clicks(tester, at, 1);
+    // A click of its own, which clears the word as xterm's own click does.
+    expect(controller(tester).selection, isNull);
+    expect(clipboard, 'world');
+    await tester.pump(const Duration(seconds: 1));
+  }, variant: desktops);
+
   testWidgets(
     'select all, a selection from code, output and Find copy nothing',
     (tester) async {
