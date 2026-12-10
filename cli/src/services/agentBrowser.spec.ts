@@ -18,10 +18,11 @@ import { browserAssetsHash } from './agentBrowser/assets.js'
 import { fakePodman, type FakePodman } from './agentBrowser/fakePodman.js'
 import { imageTag } from './agentBrowser/image.js'
 import { READY_LINE, STOPPED_LINE } from './agentBrowser/notices.js'
-import { createPodman } from './agentBrowser/podman.js'
+import { createPodman, type Availability } from './agentBrowser/podman.js'
 import { runAgentBrowserService } from './agentBrowserProcess.js'
 import type { ServiceProcessOptions } from './process.js'
 import { defaultSettings, settingsHash, type BrowserSettings } from './agentBrowser/settings.js'
+import { Setup } from './agentBrowser/setup.js'
 import { StateFile } from './agentBrowser/stateFile.js'
 import { ToolServers } from './agentBrowser/toolServers.js'
 import { resetAgentTmpSweep } from '../lib/agentTmp.js'
@@ -114,6 +115,9 @@ function start(core: CoreApi = fakeCore({ dataDir }), options: AgentBrowserOptio
     now: () => NOW,
     // Which agents are here, unless the spec says: no answer, which deletes no browser.
     everyAgent: async () => null,
+    // A measure is real fake calls, which a loaded machine slows past the service's 10 s: no case's answer rests on that
+    // bound but the one that checks it, on fake timers.
+    measureWaitMs: 60_000,
     ...options,
   }) as ServiceRequests
   const port: Port = { ...ports.agentBrowser!, published: id => published.get(id), running: hub.running, ended: id => { published.delete(id); hub.ended(id) }, purged: id => { published.delete(id); hub.purged(id, []) }, taken: hub.taken }
@@ -180,7 +184,7 @@ function saveState(browsers: Record<string, BrowserSettings>, deleting: string[]
   writeFileSync(join(dataDir, 'agent-browser.json'), JSON.stringify({ browsers, deleting, setup: null }), { mode: 0o600 })
 }
 
-const savedState = () => JSON.parse(readFileSync(join(dataDir, 'agent-browser.json'), 'utf8')) as { browsers: Record<string, unknown>; deleting: string[]; told?: Record<string, true> }
+const savedState = () => JSON.parse(readFileSync(join(dataDir, 'agent-browser.json'), 'utf8')) as { browsers: Record<string, unknown>; deleting: string[]; told?: Record<string, true>; held?: Record<string, true> }
 
 /**
  * The service on a core whose agents it follows as every service does (core/agentLife.ts): [rows] are the agents that run
@@ -372,7 +376,7 @@ describe('the agent browser service', () => {
     fake.reply('info --format json', { stdout: JSON.stringify({ version: { Version: '4.3.0' }, host: { memTotal: 8 * GiB } }) })
     const old = start(fakeCore({ dataDir: mkdtempSync(join(dataDir, 'old-')), clients: v.core.clients }))
     old.port.running(session('a2'))
-    await eventually(() => expect(old.port.published('a2')).toEqual({ state: 'failed', error: 'podman_old' }))
+    await eventually(() => expect(old.port.published('a2')).toEqual({ state: 'failed', error: 'podman_old', platform: 'linux' }))
     expect(v.open(old.port, 'a2')).toBe('NOT_READY')
   })
 
@@ -485,9 +489,9 @@ describe('the agent browser service', () => {
         podman: missing, setup: { which, run, interactive: () => interactive },
       })
       port.running(session('a1'))
-      await eventually(() => expect(port.published('a1')).toEqual({ state: 'failed', error: 'needs_setup' }))
+      await eventually(() => expect(port.published('a1')).toEqual({ state: 'failed', error: 'needs_setup', cause: 'no_podman', platform: 'linux' }))
       expect(await requests.agent_browser_setup!({}, LOCAL)).toEqual({ ok: true })
-      await eventually(() => expect(port.published('a1')).toEqual({ state: 'failed', error }))
+      await eventually(() => expect(port.published('a1')).toEqual({ state: 'failed', error, platform: 'linux' }))
       const installs = run.mock.calls.length
       // Start of a failed browser is its Retry, with the same rule.
       for (const type of ['agent_browser_retry', 'agent_browser_start']) {
@@ -496,7 +500,7 @@ describe('the agent browser service', () => {
         }
       }
       // The refusal is decided before anything runs: setup was not asked again.
-      expect(port.published('a1')).toEqual({ state: 'failed', error })
+      expect(port.published('a1')).toEqual({ state: 'failed', error, platform: 'linux' })
       expect(run).toHaveBeenCalledTimes(installs)
       expect(await requests.agent_browser_retry!({ agentId: 'a1' }, LOCAL)).toEqual({ ok: true })
       if (interactive) await eventually(() => expect(run).toHaveBeenCalledTimes(installs + 1))
@@ -716,7 +720,7 @@ describe('the agent browser service', () => {
     fake.reply('info --format json', { stdout: JSON.stringify({ version: { Version: '4.3.0' }, host: { memTotal: 8 * GiB } }) })
     const { port, requests } = start(fakeCore({ dataDir, agents: { ofPane: async () => ({ agentId: 'a1', guest: false }) } }))
     port.running(session('a1'))
-    await eventually(() => expect(port.published('a1')).toEqual({ state: 'failed', error: 'podman_old' }))
+    await eventually(() => expect(port.published('a1')).toEqual({ state: 'failed', error: 'podman_old', platform: 'linux' }))
     expect(await requests.agent_browser_state!({ pane: '%7' }, LOCAL)).toMatchObject({ agentId: 'a1', state: 'failed', error: 'podman_old' })
   })
 
@@ -824,7 +828,7 @@ describe('the agent browser service', () => {
     const { port, requests } = start(fakeCore({ dataDir, agents: { ofPane: async () => ({ agentId: 'a1', guest: false }) } }), { podman: broken })
     await expect(requests.agent_browser_available!({}, LOCAL)).rejects.toThrow('a bug')
     port.running(session('a1'))
-    await eventually(() => expect(port.published('a1')).toEqual({ state: 'failed', error: 'podman_down' }))
+    await eventually(() => expect(port.published('a1')).toEqual({ state: 'failed', error: 'podman_down', platform: 'linux' }))
     await expect(requests.agent_browser_state!({ pane: '%7' }, LOCAL)).rejects.toThrow('a bug')
   })
 
@@ -869,7 +873,7 @@ describe('the agent browser service', () => {
     const missing = createPodman({ resolve: async () => null, exists: () => false, platform: 'linux' })
     const { port, requests } = start(fakeCore({ dataDir, agents: { ofPane: async () => ({ agentId: 'a1', guest: false }) } }), { podman: missing })
     port.running(session('a1'))
-    await eventually(() => expect(port.published('a1')).toEqual({ state: 'failed', error: 'needs_setup' }))
+    await eventually(() => expect(port.published('a1')).toEqual({ state: 'failed', error: 'needs_setup', cause: 'no_podman', platform: 'linux' }))
     expect(await requests.agent_browser_state!({ pane: '%7' }, LOCAL)).toEqual({ agentId: 'a1', state: 'failed', error: 'needs_setup', podman: '', human: 'normal' })
   })
 
@@ -960,7 +964,9 @@ describe('the person\'s Start and Stop', () => {
     expect(asked().some(call => call.startsWith('create '))).toBe(false)
   })
 
+  // Its browser has an entry from before the update: the state file holds it, so its person's Stop is kept.
   it('a Stop before the legacy row arrives is not undone by its Browser flag', async () => {
+    saveState({ a1: defaultSettings(HOST) })
     const sw = startSwitching([])
     await sw.requests.agent_browser_stop!({ agentId: 'a1' }, LOCAL)
     sw.rows.set('a1', session('a1'))
@@ -1000,7 +1006,7 @@ describe('the person\'s Start and Stop', () => {
     fake.reply('ps', { stdout: JSON.stringify([{ Names: ['harness-browser-other'], Labels: { 'harness.agent': 'other', 'harness.daemon': daemonIdOf(dataDir) }, State: 'running' }]) })
     const sw = startSwitching()
     await sw.requests.agent_browser_start!({ agentId: 'a1' }, LOCAL)
-    await eventually(() => expect(sw.port.published('a1')).toEqual({ state: 'failed', error: 'browser_limit' }))
+    await eventually(() => expect(sw.port.published('a1')).toEqual({ state: 'failed', error: 'browser_limit', platform: 'linux' }))
     fake.reply('ps', { stdout: '[]' })
     expect(await sw.requests.agent_browser_start!({ agentId: 'a1' }, OTHER_DESKTOP)).toEqual({ ok: true })
     await ready(sw.port, 'a1')
@@ -1151,6 +1157,118 @@ describe('the person\'s Start and Stop', () => {
     expect(sw.port.published('a1')).toBeUndefined()
     expect(log).toHaveBeenCalledWith('agent browser a1: its Stop was not kept · EACCES')
     await eventually(() => expect(secretsRemoved('a1')).toBe(2))
+    // An agent that does not run here is not named, and an id of none is never logged.
+    sw.end('a1')
+    await sw.requests.agent_browser_stop!({ agentId: 'a1' }, LOCAL)
+    expect(log).toHaveBeenCalledWith('agent browser: its Stop was not kept · EACCES')
+    await sw.requests.agent_browser_stop!({ agentId: 'x\ny' }, LOCAL)
+    expect(log.mock.calls.flat().join('\n')).not.toContain('x\ny')
+  })
+
+  // The map is bounded by the agents of this computer (spec § Data): it holds an agent that runs here, or an id the state
+  // file already holds, and is decided without the core. Waiting for the core's answer, a Stop that had none held
+  // nothing, and the agent's next command started the browser its person had stopped (review, #5080).
+  it('the person\'s Stop holds an agent not running here that the state file holds, with no answer from the core', async () => {
+    const hasAgent = vi.fn(async () => null)
+    const sw = startSwitching(undefined, { agents: { ofPane: async () => ({ agentId: 'a1', guest: false }) }, options: { hasAgent } })
+    await sw.requests.agent_browser_start!({ agentId: 'a1' }, LOCAL)
+    await ready(sw.port, 'a1')
+    sw.end('a1')
+    expect(await sw.requests.agent_browser_stop!({ agentId: 'a1' }, LOCAL)).toEqual({ ok: true })
+    expect(savedState().held).toEqual({ a1: true })
+    expect(turnedOn()).toEqual({})
+    sw.attach('a1')
+    expect(sw.port.published('a1')).toBeUndefined()
+    expect(await sw.requests.agent_browser_run!({ pane: '%7', ancestors: ANCESTORS, command: 'snapshot', args: {} }, LOCAL)).toEqual({ error: 'HELD' })
+    expect(hasAgent).not.toHaveBeenCalled()
+  })
+
+  // Its work waited for the core's answer: a Start sent after it was overtaken, and the browser ended off and held.
+  it('the person\'s Stop then Start of an agent not running here end on, in the order they were sent', async () => {
+    let answer: ((here: boolean | null) => void) | undefined
+    const sw = startSwitching(undefined, { options: { hasAgent: () => new Promise(resolve => { answer = resolve }) } })
+    await sw.requests.agent_browser_start!({ agentId: 'a1' }, LOCAL)
+    await ready(sw.port, 'a1')
+    sw.end('a1')
+    const stopping = sw.requests.agent_browser_stop!({ agentId: 'a1' }, LOCAL)
+    sw.attach('a1')
+    const starting = sw.requests.agent_browser_start!({ agentId: 'a1' }, LOCAL)
+    answer?.(true)
+    expect(await stopping).toEqual({ ok: true })
+    expect(await starting).toEqual({ ok: true })
+    expect(turnedOn()).toEqual({ a1: true })
+    expect(savedState().held ?? {}).toEqual({})
+    await ready(sw.port, 'a1')
+  })
+
+  // A state file wakes this service, and Podman, at every start of the core (core/agentBrowserLink.ts
+  // `wakeAgentBrowser`); and an id a request makes up is never kept, even one the core would vouch for.
+  it('a Stop of an id the state file does not hold writes nothing, and makes no state file', async () => {
+    const sw = startSwitching(undefined, { options: { hasAgent: async () => true } })
+    expect(await sw.requests.agent_browser_stop!({ agentId: 'nobody' }, LOCAL)).toEqual({ ok: true })
+    expect(existsSync(join(dataDir, 'agent-browser.json'))).toBe(false)
+    await sw.requests.agent_browser_start!({ agentId: 'a1' }, LOCAL)
+    await ready(sw.port, 'a1')
+    const before = readFileSync(join(dataDir, 'agent-browser.json'), 'utf8')
+    for (const agentId of ['nobody', 'x\ny']) expect(await sw.requests.agent_browser_stop!({ agentId }, LOCAL)).toEqual({ ok: true })
+    expect(readFileSync(join(dataDir, 'agent-browser.json'), 'utf8')).toBe(before)
+    expect(sw.port.published('a1')).toEqual({ state: 'ready' })
+  })
+
+  // It may hold the agent: its Stop is tried, and that it was not kept is said, never taken for an id it does not hold.
+  it('a Stop of an agent not running here, on a state file that cannot be read, says it was not kept', async () => {
+    writeFileSync(join(dataDir, 'agent-browser.json'), '{ not json')
+    const sw = startSwitching([])
+    const log = vi.spyOn(console, 'log')
+    expect(await sw.requests.agent_browser_stop!({ agentId: 'a1' }, LOCAL)).toEqual({ ok: true })
+    expect(log).toHaveBeenCalledWith('agent browser: its Stop was not kept · PodmanError STATE_UNREADABLE')
+  })
+
+  it('the person\'s Stop holds the browser; their Start lifts the hold', async () => {
+    const sw = startSwitching()
+    await sw.requests.agent_browser_start!({ agentId: 'a1' }, LOCAL)
+    expect(savedState().held).toBeUndefined()
+    await sw.requests.agent_browser_stop!({ agentId: 'a1' }, LOCAL)
+    expect(savedState().held).toEqual({ a1: true })
+    expect(turnedOn()).toEqual({})
+    await sw.requests.agent_browser_start!({ agentId: 'a1' }, LOCAL)
+    expect(savedState().held).toEqual({})
+    expect(turnedOn()).toEqual({ a1: true })
+    await ready(sw.port, 'a1')
+  })
+
+  it('a purge of an agent with no entry drops its hold', async () => {
+    const sw = startSwitching()
+    await sw.requests.agent_browser_stop!({ agentId: 'a1' }, LOCAL)
+    expect(savedState().held).toEqual({ a1: true })
+    sw.purge('a1')
+    expect(savedState().held).toEqual({})
+  })
+
+  it('the person\'s Start, Stop and refusals are logged by kind, with the id of a live agent only', async () => {
+    const followed = vi.fn(async () => true)
+    const sw = startSwitching([session('a1', { browser: undefined }), session('a2', { browser: undefined }), session('kim', { browser: undefined, guest: 'kim@acme.io' })], { options: { followed } })
+    const log = vi.spyOn(console, 'log')
+    await sw.requests.agent_browser_start!({ agentId: 'a1' }, LOCAL)
+    await sw.requests.agent_browser_stop!({ agentId: 'a1' }, LOCAL)
+    await sw.requests.agent_browser_start!({ agentId: 'x\ny' }, SHARE_GUEST)
+    await sw.requests.agent_browser_start!({ agentId: 'x\ny' }, LOCAL)
+    await sw.requests.agent_browser_stop!({ agentId: 'x\ny' }, LOCAL)
+    await sw.requests.agent_browser_start!({ agentId: 'kim' }, LOCAL)
+    // Its catch-up answer too: asked again, it is answered.
+    followed.mockResolvedValue(false)
+    await sw.requests.agent_browser_start!({ agentId: 'a2' }, LOCAL)
+    const lines = log.mock.calls.map(([line]) => String(line)).filter(line => /: (start by|stop by|start refused) /.test(line))
+    expect(lines).toEqual([
+      'agent browser a1: start by person',
+      'agent browser a1: stop by person',
+      'agent browser: start refused NOT_OWNER',
+      'agent browser: start refused NOT_RUNNING',
+      'agent browser: stop by person',
+      'agent browser kim: start refused NOT_ALLOWED',
+      'agent browser a2: start refused SERVICE_UNAVAILABLE',
+    ])
+    expect(log.mock.calls.flat().join('\n')).not.toContain('x\ny')
   })
 
   it('the agent\'s own stop types nothing and keeps the mark; its resume types nothing', async () => {
@@ -1394,11 +1512,11 @@ async function until(check: () => boolean) {
  * The person's agent a1 in pane %7, whose browser its person started and is ready; a2 in %8, whose browser is off; and
  * a guest's agent, kim, in %9. `run` is `harness browser <command>` from a pane.
  */
-async function commands(over: { count?: (name: string) => void; core?: Parameters<typeof fakeCore>[0] } = {}) {
+async function commands(over: { count?: (name: string) => void; core?: Parameters<typeof fakeCore>[0]; options?: AgentBrowserOptions } = {}) {
   const tools = podmanWithTools()
   const ofPane = vi.fn(async (pane: string, _ancestors?: number[]) => PANES[pane] ?? null)
   const sw = startSwitching([session('a1', { browser: undefined }), session('a2', { browser: undefined }), session('kim', { browser: undefined, guest: 'kim@acme.io' })],
-    { ...over, agents: { ofPane }, options: { podman: tools.podman } })
+    { ...over, agents: { ofPane }, options: { ...over.options, podman: tools.podman } })
   await sw.requests.agent_browser_start!({ agentId: 'a1' }, LOCAL)
   await ready(sw.port, 'a1')
   const run = (command: string, args: Record<string, unknown> = {}, more: { pane?: string; asker?: Asker; closed?: AbortSignal } = {}) =>
@@ -1428,8 +1546,8 @@ describe('the agent\'s commands', () => {
     expect(heard).toEqual({ jsonrpc: '2.0', id: heard.id, method: 'tools/call', params: { name: 'browser_snapshot', arguments: {}, _harness: { human: 'normal' } } })
     c.tools[0]!.answer(page('https://example.com · Example Domain'))
     expect(await answer).toEqual({ ok: true, text: 'https://example.com · Example Domain' })
-    // Another pane is another agent: a2's browser is off.
-    expect(await c.run('snapshot', {}, { pane: '%8' })).toEqual({ error: 'OFF' })
+    // Another pane is another agent: a2's command starts a2's own browser.
+    expect(await c.run('snapshot', {}, { pane: '%8' })).toEqual({ error: 'NOT_READY', state: 'starting' })
     // A pane of no agent, no pane, no parents, and a core that cannot say.
     expect(await c.run('snapshot', {}, { pane: '%5' })).toEqual({ error: 'NO_AGENT' })
     for (const payload of [{ ancestors: ANCESTORS }, { pane: '%7' }, { pane: '%7', ancestors: '4242' }]) {
@@ -1440,14 +1558,20 @@ describe('the agent\'s commands', () => {
     const bare = start(fakeCore({ dataDir: mkdtempSync(join(dataDir, 'bare-')) }))
     expect(await bare.requests.agent_browser_run!({ pane: '%7', ancestors: ANCESTORS, command: 'snapshot', args: {} }, LOCAL)).toEqual({ error: 'NO_AGENT' })
     // Parents that are not pids are not held up as any.
-    await c.requests.agent_browser_run!({ pane: '%8', ancestors: [4242, 'x', null], command: 'snapshot', args: {} }, LOCAL)
-    expect(c.ofPane).toHaveBeenLastCalledWith('%8', [4242])
+    await c.requests.agent_browser_run!({ pane: '%5', ancestors: [4242, 'x', null], command: 'snapshot', args: {} }, LOCAL)
+    expect(c.ofPane).toHaveBeenLastCalledWith('%5', [4242])
     expect(c.tools).toHaveLength(1)
   })
 
-  it('a guest\'s agent is NOT_ALLOWED', async () => {
+  it('a guest\'s agent is refused before anything starts', async () => {
     const c = await commands()
-    expect(await c.run('navigate', { url: 'https://example.com' }, { pane: '%9' })).toEqual({ error: 'NOT_ALLOWED' })
+    const before = asked().length
+    for (const [command, args] of [['navigate', { url: 'https://example.com' }], ['snapshot', {}], ['stop', {}]] as const) {
+      expect(await c.run(command, args, { pane: '%9' }), command).toEqual({ error: 'NOT_ALLOWED' })
+    }
+    expect(turnedOn()).toEqual({ a1: true })
+    expect(c.port.published('kim')).toBeUndefined()
+    expect(asked()).toHaveLength(before)
     expect(c.tools).toEqual([])
   })
 
@@ -1462,16 +1586,15 @@ describe('the agent\'s commands', () => {
 
   it('an unknown command, or arguments that are no object, are INVALID_REQUEST', async () => {
     const c = await commands()
-    for (const [command, args] of [['start', {}], ['stop', {}], ['', {}], ['toString', {}], ['snapshot', null], ['snapshot', ['e1']], ['snapshot', 'e1']] as const) {
+    for (const [command, args] of [['start', {}], ['stop', null], ['', {}], ['toString', {}], ['snapshot', null], ['snapshot', ['e1']], ['snapshot', 'e1']] as const) {
       expect(await c.requests.agent_browser_run!({ pane: '%7', ancestors: ANCESTORS, command, args }, LOCAL), `${command} ${JSON.stringify(args)}`).toEqual({ error: 'INVALID_REQUEST' })
     }
     expect(await c.requests.agent_browser_run!({ pane: '%7', ancestors: ANCESTORS, args: {} }, LOCAL)).toEqual({ error: 'INVALID_REQUEST' })
     expect(c.tools).toEqual([])
   })
 
-  it('off, starting, setting up and each failed state answer by name, and start nothing', async () => {
+  it('starting, setting up and each failed state answer by name, with the step or what the fix needs, and run no tool', async () => {
     const c = await commands()
-    expect(await c.run('snapshot', {}, { pane: '%8' })).toEqual({ error: 'OFF' })
     await c.requests.agent_browser_start!({ agentId: 'a2' }, LOCAL)
     await eventually(() => expect(c.port.published('a2')).toEqual({ state: 'starting' }))
     expect(await c.run('snapshot', {}, { pane: '%8' })).toEqual({ error: 'NOT_READY', state: 'starting' })
@@ -1487,11 +1610,11 @@ describe('the agent\'s commands', () => {
     })
     const runThere = (requests: ServiceRequests) => requests.agent_browser_run!({ pane: '%7', ancestors: ANCESTORS, command: 'snapshot', args: {} }, LOCAL)
     unset.port.running(session('a1'))
-    await eventually(() => expect(unset.port.published('a1')).toEqual({ state: 'failed', error: 'needs_setup' }))
-    expect(await runThere(unset.requests)).toEqual({ error: 'NOT_READY', state: 'needs_setup' })
+    await eventually(() => expect(unset.port.published('a1')).toEqual({ state: 'failed', error: 'needs_setup', cause: 'no_podman', platform: 'linux' }))
+    expect(await runThere(unset.requests)).toEqual({ error: 'NOT_READY', state: 'needs_setup', cause: 'no_podman' })
     await unset.requests.agent_browser_setup!({}, LOCAL)
     await eventually(() => expect(unset.port.published('a1')).toEqual({ state: 'setup', step: 'installing' }))
-    expect(await runThere(unset.requests)).toEqual({ error: 'NOT_READY', state: 'setup' })
+    expect(await runThere(unset.requests)).toEqual({ error: 'NOT_READY', state: 'setup', step: 'installing' })
     expect(spawn.mock.calls.filter(([args]) => args[0] === 'exec')).toEqual([])
 
     // A Podman too old.
@@ -1499,7 +1622,7 @@ describe('the agent\'s commands', () => {
     const old = podmanWithTools()
     const failed = start(fakeCore({ dataDir: mkdtempSync(join(dataDir, 'old-')), agents: { ofPane } }), { podman: old.podman })
     failed.port.running(session('a1'))
-    await eventually(() => expect(failed.port.published('a1')).toEqual({ state: 'failed', error: 'podman_old' }))
+    await eventually(() => expect(failed.port.published('a1')).toEqual({ state: 'failed', error: 'podman_old', platform: 'linux' }))
     expect(await runThere(failed.requests)).toEqual({ error: 'NOT_READY', state: 'podman_old' })
     expect(old.tools).toEqual([])
     expect(asked().filter(call => call.includes('browser-tools.mjs'))).toEqual([])
@@ -1563,8 +1686,8 @@ describe('the agent\'s commands', () => {
     expect(await stopping).toEqual({ ok: true })
     expect(c.tools[0]!.stdin.writableEnded).toBe(true)
     expect(c.typed).toEqual([lineTo('a1', READY_LINE, 'ready')])
-    // Off now: the next command asks for its person.
-    expect(await c.run('snapshot')).toEqual({ error: 'OFF' })
+    // Held now: the next command asks for its person.
+    expect(await c.run('snapshot')).toEqual({ error: 'HELD' })
   })
 
   it('a Stop with no command running types the stop line', async () => {
@@ -1686,6 +1809,699 @@ describe('the agent\'s commands', () => {
     const lines = log.mock.calls.map((call) => call.map(String).join(' ')).join('\n')
     expect(lines).not.toContain('sentinel')
     expect(lines).toContain('agent browser a1: snapshot text(27)')
+  })
+})
+
+/** The agent starts and stops its own browser (#5080): "The agent does it all, with no switch to turn on first: it may
+ *  start and stop **its own** browser." (Ken.) Its person's Stop holds it until their Start. */
+describe('the agent\'s own start and stop', () => {
+  const counted = (count: ReturnType<typeof vi.fn>, name: string) => count.mock.calls.filter(([metric]) => metric === name).length
+
+  it('a command on an off browser starts the agent\'s own, counts it once, and answers starting', async () => {
+    const count = vi.fn()
+    const c = await commands({ count })
+    const [x, y] = await Promise.all([c.run('snapshot', {}, { pane: '%8' }), c.run('snapshot', {}, { pane: '%8' })])
+    expect(x).toEqual({ error: 'NOT_READY', state: 'starting' })
+    expect(y).toEqual(x)
+    expect(turnedOn()).toEqual({ a1: true, a2: true })
+    await ready(c.port, 'a2')
+    expect(asked().filter(call => call.startsWith('create ') && call.includes('--name harness-browser-a2 '))).toHaveLength(1)
+    expect(counted(count, 'agent_browser_agent_started')).toBe(1)
+    // The person's Start of a1 only.
+    expect(counted(count, 'agent_browser_started')).toBe(1)
+    expect(c.tools).toEqual([])
+  })
+
+  it('stop turns off the agent\'s own browser only, keeps its profile and holds nothing', async () => {
+    const count = vi.fn()
+    const c = await commands({ count })
+    await c.run('snapshot', {}, { pane: '%8' })
+    await ready(c.port, 'a2')
+    expect(await c.run('stop', {}, { pane: '%8' })).toEqual({ ok: true })
+    expect(c.port.published('a2')).toBeUndefined()
+    expect(turnedOn()).toEqual({ a1: true })
+    expect(savedState().held).toBeUndefined()
+    await eventually(() => expect(secretsRemoved('a2')).toBe(2))
+    expect(asked()).toContain('rm --force --time 10 harness-browser-a2')
+    expect(asked()).not.toContain('rm --force --time 10 harness-browser-a1')
+    expect(asked().filter(call => call.startsWith('volume rm'))).toEqual([])
+    expect(Object.keys(savedState().browsers).sort()).toEqual(['a1', 'a2'])
+    expect(c.port.published('a1')).toEqual({ state: 'ready' })
+    // Off already: done, and nothing more is asked or counted.
+    const before = asked().length
+    expect(await c.run('stop', {}, { pane: '%8' })).toEqual({ ok: true })
+    expect(asked()).toHaveLength(before)
+    expect(counted(count, 'agent_browser_agent_stopped')).toBe(1)
+    expect(counted(count, 'agent_browser_stopped')).toBe(0)
+  })
+
+  // While the first stop's removal was queued, each further stop queued another and said another stop: a loop of
+  // `harness browser stop` queued Podman work without bound (review, #5080).
+  it('a loop of the agent\'s stops queues one removal, and says one stop', async () => {
+    const c = await commands()
+    let release!: () => void
+    const released = new Promise<void>(resolve => { release = resolve })
+    vi.spyOn(Containers.prototype, 'stop').mockImplementationOnce(() => released)
+    const stops = vi.spyOn(Browsers.prototype, 'stop')
+    const log = vi.spyOn(console, 'log')
+    for (let n = 0; n < 25; n++) expect(await c.run('stop')).toEqual({ ok: true })
+    release()
+    expect(stops).toHaveBeenCalledTimes(1)
+    expect(log.mock.calls.filter(([line]) => line === 'agent browser a1: stop by agent')).toHaveLength(1)
+    expect(turnedOn()).toEqual({})
+  })
+
+  it('a command while the agent\'s start is still queued answers starting and starts nothing more', async () => {
+    const count = vi.fn()
+    const c = await commands({ count })
+    // The stop's removal holds the agent's queue: the start the next command makes waits behind it.
+    let release!: () => void
+    const released = new Promise<void>(resolve => { release = resolve })
+    vi.spyOn(Containers.prototype, 'stop').mockImplementationOnce(() => released)
+    expect(await c.run('stop')).toEqual({ ok: true })
+    const log = vi.spyOn(console, 'log')
+    const startedBy = () => log.mock.calls.filter(([line]) => line === 'agent browser a1: start by agent')
+    // The command that starts it waits for its measure, which waits behind the stop; the others answer at once.
+    const first = c.run('snapshot')
+    await until(() => startedBy().length === 1)
+    for (let n = 0; n < 2; n++) expect(await c.run('snapshot')).toEqual({ error: 'NOT_READY', state: 'starting' })
+    expect(startedBy()).toHaveLength(1)
+    release()
+    expect(await first).toEqual({ error: 'NOT_READY', state: 'starting' })
+    await ready(c.port, 'a1')
+    expect(counted(count, 'agent_browser_agent_started')).toBe(1)
+    expect(asked().filter(call => call.startsWith('create '))).toHaveLength(2)
+  })
+
+  // An agent's stop must not make the state file: it would start this service's process, and Podman, at every start of
+  // the core on a computer whose browser never ran (core/agentBrowserLink.ts `wakeAgentBrowser`).
+  it('a stop on a computer whose browser never started writes nothing and asks Podman nothing', async () => {
+    const sw = startSwitching(undefined, { agents: { ofPane: async () => ({ agentId: 'a1', guest: false }) } })
+    expect(await sw.requests.agent_browser_run!({ pane: '%7', ancestors: ANCESTORS, command: 'stop', args: {} }, LOCAL)).toEqual({ ok: true })
+    expect(existsSync(join(dataDir, 'agent-browser.json'))).toBe(false)
+    expect(fake.calls()).toEqual([])
+  })
+
+  it('an agentId in the payload is ignored: an agent cannot start or stop another agent\'s browser', async () => {
+    const c = await commands()
+    const fromA2 = (command: string) => c.requests.agent_browser_run!({ pane: '%8', ancestors: ANCESTORS, command, args: { agentId: 'a1' }, agentId: 'a1' }, LOCAL)
+    expect(await fromA2('stop')).toEqual({ ok: true })
+    expect(c.port.published('a1')).toEqual({ state: 'ready' })
+    expect(turnedOn()).toEqual({ a1: true })
+    expect(await fromA2('snapshot')).toEqual({ error: 'NOT_READY', state: 'starting' })
+    expect(turnedOn()).toEqual({ a1: true, a2: true })
+    await ready(c.port, 'a2')
+    expect(asked()).not.toContain('rm --force --time 10 harness-browser-a1')
+    expect(c.port.published('a1')).toEqual({ state: 'ready' })
+    expect(c.tools).toEqual([])
+  })
+
+  it('after the person\'s Stop the agent\'s commands answer HELD until the person\'s Start', async () => {
+    const c = await commands()
+    await c.requests.agent_browser_stop!({ agentId: 'a1' }, LOCAL)
+    await eventually(() => expect(secretsRemoved('a1')).toBe(2))
+    expect(await c.run('snapshot')).toEqual({ error: 'HELD' })
+    // The agent's own stop leaves its person's hold as it is.
+    expect(await c.run('stop')).toEqual({ ok: true })
+    expect(savedState().held).toEqual({ a1: true })
+    expect(await c.run('snapshot')).toEqual({ error: 'HELD' })
+    expect(turnedOn()).toEqual({})
+    expect(asked().filter(call => call.startsWith('create '))).toHaveLength(1)
+    await c.requests.agent_browser_start!({ agentId: 'a1' }, LOCAL)
+    await ready(c.port, 'a1')
+    const answer = c.run('snapshot')
+    await c.line(1)
+    c.tools[0]!.answer(page('Example Domain'))
+    expect(await answer).toEqual({ ok: true, text: 'Example Domain' })
+  })
+
+  it('the agent\'s own stop types no stop line, and its next start types the ready line again', async () => {
+    const c = await commands()
+    c.hear(c.typed[0]!.deliveryId, 'delivered')
+    expect(savedState().told).toEqual({ a1: true })
+    expect(await c.run('stop')).toEqual({ ok: true })
+    expect(savedState().told).toEqual({})
+    expect(c.typed).toEqual([lineTo('a1', READY_LINE, 'ready')])
+    await eventually(() => expect(secretsRemoved('a1')).toBe(2))
+    expect(await c.run('snapshot')).toEqual({ error: 'NOT_READY', state: 'starting' })
+    await ready(c.port, 'a1')
+    expect(c.typed).toEqual([lineTo('a1', READY_LINE, 'ready'), lineTo('a1', READY_LINE, 'ready')])
+  })
+
+  it('the agent\'s own stop answers its other running and waiting commands STOPPED_BY_AGENT', async () => {
+    const c = await commands()
+    c.hear(c.typed[0]!.deliveryId, 'delivered')
+    const running = c.run('wait', { text: 'Inbox' })
+    await c.line(1)
+    const waiting = c.run('snapshot')
+    // It is past its pane's proof and waits for the tool server.
+    for (let turn = 0; turn < 5; turn++) await new Promise(done => setImmediate(done))
+    expect(await c.run('stop')).toEqual({ ok: true })
+    expect(await running).toEqual({ error: 'STOPPED_BY_AGENT' })
+    expect(await waiting).toEqual({ error: 'STOPPED_BY_AGENT' })
+    expect(c.tools[0]!.stdin.writableEnded).toBe(true)
+    expect(c.typed).toEqual([lineTo('a1', READY_LINE, 'ready')])
+  })
+
+  it('the person\'s Stop during the agent\'s catch-up wins', async () => {
+    let caughtUp: ((ready: boolean) => void) | undefined
+    const followed = vi.fn(async () => true)
+    const count = vi.fn()
+    const c = await commands({ count, options: { followed } })
+    followed.mockImplementationOnce(() => new Promise(resolve => { caughtUp = resolve }))
+    const answer = c.run('snapshot', {}, { pane: '%8' })
+    await until(() => caughtUp !== undefined)
+    expect(await c.requests.agent_browser_stop!({ agentId: 'a2' }, LOCAL)).toEqual({ ok: true })
+    caughtUp!(true)
+    expect(await answer).toEqual({ error: 'HELD' })
+    expect(turnedOn()).toEqual({ a1: true })
+    expect(savedState().held).toEqual({ a2: true })
+    expect(counted(count, 'agent_browser_agent_started')).toBe(0)
+    expect(c.port.published('a2')).toBeUndefined()
+  })
+
+  // Decision 15: its other commands are told it stopped it, the one whose start waits for catch-up too. Told "Browser
+  // didn't answer. Try again.", the agent started again the browser it had just stopped (review, #5080).
+  it('the agent\'s own stop during its start\'s catch-up leaves it off, and answers the start STOPPED_BY_AGENT', async () => {
+    let caughtUp: ((ready: boolean) => void) | undefined
+    const followed = vi.fn(async () => true)
+    const count = vi.fn()
+    const c = await commands({ count, options: { followed } })
+    followed.mockImplementationOnce(() => new Promise(resolve => { caughtUp = resolve }))
+    const answer = c.run('snapshot', {}, { pane: '%8' })
+    await until(() => caughtUp !== undefined)
+    expect(await c.run('stop', {}, { pane: '%8' })).toEqual({ ok: true })
+    caughtUp!(true)
+    expect(await answer).toEqual({ error: 'STOPPED_BY_AGENT' })
+    expect(turnedOn()).toEqual({ a1: true })
+    expect(counted(count, 'agent_browser_agent_started')).toBe(0)
+    expect(c.port.published('a2')).toBeUndefined()
+  })
+
+  // As the person's Start: the service's own failure, which counts against it. Its stop still stops the browser.
+  it('the agent\'s start and stop whose state file cannot be written fail: the start starts nothing, the stop still stops', async () => {
+    const c = await commands()
+    disk.refuse = 'EACCES'
+    await expect(c.run('snapshot', {}, { pane: '%8' })).rejects.toThrow('EACCES')
+    expect(c.port.published('a2')).toBeUndefined()
+    await expect(c.run('stop')).rejects.toThrow('EACCES')
+    expect(c.port.published('a1')).toBeUndefined()
+    await eventually(() => expect(secretsRemoved('a1')).toBe(2))
+    expect(asked().filter(call => call.startsWith('create '))).toHaveLength(1)
+  })
+
+  it('the agent\'s start and stop on a state file that cannot be read answer its name, and start nothing', async () => {
+    writeFileSync(join(dataDir, 'agent-browser.json'), '{ not json')
+    const sw = startSwitching(undefined, { agents: { ofPane: async () => ({ agentId: 'a1', guest: false }) } })
+    const run = (command: string) => sw.requests.agent_browser_run!({ pane: '%7', ancestors: ANCESTORS, command, args: {} }, LOCAL)
+    expect(await run('snapshot')).toEqual({ error: 'STATE_UNREADABLE' })
+    expect(sw.port.published('a1')).toBeUndefined()
+    expect(await run('stop')).toEqual({ error: 'STATE_UNREADABLE' })
+    expect(asked().filter(call => call.startsWith('create '))).toEqual([])
+  })
+
+  it('the agent\'s start and stop are logged by kind', async () => {
+    const c = await commands()
+    const log = vi.spyOn(console, 'log')
+    await c.run('snapshot', {}, { pane: '%8' })
+    await c.run('stop', {}, { pane: '%8' })
+    await c.requests.agent_browser_stop!({ agentId: 'a1' }, LOCAL)
+    await c.run('snapshot')
+    const lines = log.mock.calls.map(([line]) => String(line)).filter(line => /^agent browser \S+: (start by \w+|stop by \w+|held)$/.test(line))
+    expect(lines).toEqual([
+      'agent browser a2: start by agent',
+      'agent browser a2: stop by agent',
+      'agent browser a1: stop by person',
+      'agent browser a1: held',
+    ])
+  })
+})
+
+/**
+ * The agent's command waits for what Podman's measure finds, never for the machine's start, the image or the container,
+ * and a failure the agent can fix from its reply is tried again with Podman measured anew (#5080, decisions 6 and 10).
+ * The reply carries what the fix needs: the setup's cause and the machine, never the platform.
+ */
+describe('the agent\'s command and Podman\'s measure', () => {
+  const info = (over: { version?: string; memTotal?: number } = {}) =>
+    ({ stdout: JSON.stringify({ version: { Version: over.version ?? '5.8.1' }, host: { memTotal: over.memTotal ?? 8 * GiB } }) })
+  /** `podman info` with nothing answering: on macOS the machines are listed next. */
+  const NO_INFO = { code: 125, stderr: 'Error: unable to connect to Podman socket' }
+  const machines = (listing: Array<Record<string, unknown>>) => fake.reply('machine list --format json', { stdout: JSON.stringify(listing) })
+  const DEFAULT_MACHINE = { Name: 'podman-machine-default', Default: true, Running: true }
+  const CHECKING_PODMAN = { error: 'NOT_READY', state: 'starting', step: 'checking_podman' }
+  const UNANSWERED = { error: 'SERVICE_UNAVAILABLE', service: 'agentBrowser', retryable: true }
+  /** Every chain of promises not waiting on a call has run: a failed start's queue has let go of it. */
+  const settled = () => new Promise(done => setImmediate(done))
+
+  /**
+   * a1 alone in pane %7, its browser off, on a Mac's Podman unless [platform] says: its own command is its first start.
+   * `where.found`: whether Podman is on this computer yet, never looked for in its real folders. Setup asks for the
+   * password when `where.interactive`, and its installer never downloads.
+   */
+  function alone(over: { platform?: NodeJS.Platform; options?: AgentBrowserOptions } = {}) {
+    const where = { found: true, interactive: false }
+    const platform = over.platform ?? 'darwin'
+    const podman = createPodman({ resolve: async () => (where.found ? fake.path : null), exists: () => false, platform })
+    const download = vi.fn(async () => { throw new Error('offline') })
+    const setup = { download, sha256: async () => '', run: async () => ({ code: 1, stdout: '', stderr: '' }), which: async () => null, interactive: () => where.interactive }
+    const sw = startSwitching(undefined, { agents: { ofPane: async () => ({ agentId: 'a1', guest: false }) }, options: { podman, platform, setup, ...over.options } })
+    const run = async (closed?: AbortSignal) => sw.requests.agent_browser_run!({ pane: '%7', ancestors: ANCESTORS, command: 'snapshot', args: {} }, LOCAL, closed)
+    return { ...sw, podman, where, download, run }
+  }
+  type Alone = ReturnType<typeof alone>
+
+  /** Podman is not here: a1's command says so, and its person's Install fails with [state]. */
+  async function setupFails(s: Alone, state: 'podman_manual' | 'podman_install_failed') {
+    s.where.found = false
+    s.where.interactive = state === 'podman_install_failed'
+    expect(await s.run()).toEqual({ error: 'NOT_READY', state: 'needs_setup', cause: 'no_podman' })
+    expect(await s.requests.agent_browser_setup!({}, LOCAL)).toEqual({ ok: true })
+    await eventually(() => expect(s.port.published('a1')).toEqual({ state: 'failed', error: state, platform: 'darwin' }))
+  }
+
+  /** Another browser of this daemon runs, on a machine with room for one. */
+  function overLimit(): void {
+    fake.reply('info --format json', info({ memTotal: 3 * GiB }))
+    fake.reply('ps', { stdout: JSON.stringify([{ Names: ['harness-browser-other'], Labels: { 'harness.agent': 'other', 'harness.daemon': daemonIdOf(dataDir) }, State: 'running' }]) })
+  }
+
+  /** Podman's event stream, which the case writes: a1's container exited with [code]. */
+  function exits(s: Alone): (code: number) => void {
+    const stream = new PassThrough()
+    vi.spyOn(s.podman, 'spawn').mockImplementation(() => Object.assign(new EventEmitter(), { stdout: stream, stderr: null, kill: vi.fn() }) as unknown as ChildProcess)
+    return code => {
+      const labels = { 'harness.agent': 'a1', 'harness.daemon': daemonIdOf(dataDir) }
+      fake.reply('ps -a --filter label=harness.agent=a1', { stdout: JSON.stringify([{ Names: ['harness-browser-a1'], Image: 'x', State: 'exited', ExitCode: code, Labels: labels }]) })
+      stream.write(`${JSON.stringify({ Status: 'died', Type: 'container', Attributes: labels })}\n`)
+    }
+  }
+
+  it('a start answers the measure\'s failure with its cause and machine in one call', async () => {
+    // Podman is installed, with no machine.
+    fake.reply('info --format json', NO_INFO)
+    machines([])
+    const s = alone()
+    expect(await s.run()).toEqual({ error: 'NOT_READY', state: 'needs_setup', cause: 'no_machine' })
+    // The agent made one, at Podman's default memory: the fix names it.
+    fake.reply('info --format json', info({ memTotal: 2 * GiB }))
+    machines([{ Name: 'other', Default: false, Running: false }, DEFAULT_MACHINE])
+    await settled()
+    expect(await s.run()).toEqual({ error: 'NOT_READY', state: 'podman_memory', machine: 'podman-machine-default' })
+  })
+
+  // The machine's name is the person's own: their Desktops read it in the frame and their agent in its reply, never any
+  // asker of whether Podman is here.
+  it('available carries no machine and no platform', async () => {
+    fake.reply('info --format json', info({ memTotal: 2 * GiB }))
+    machines([DEFAULT_MACHINE])
+    const s = alone()
+    expect(await s.run()).toEqual({ error: 'NOT_READY', state: 'podman_memory', machine: 'podman-machine-default' })
+    expect(s.port.published('a1')).toEqual({ state: 'failed', error: 'podman_memory', machine: 'podman-machine-default', platform: 'darwin' })
+    for (const asker of [LOCAL, SHARE_GUEST]) expect(await s.requests.agent_browser_available!({}, asker)).toEqual({ state: 'podman_memory' })
+  })
+
+  // As before #5080, and nothing more (plan Task 9): why Podman needs setup is the person's frame's and their agent's.
+  it('available answers the state alone, with ownMachine where setup makes Harness\'s own machine', async () => {
+    // A Mac whose Podman has no machine.
+    fake.reply('info --format json', NO_INFO)
+    machines([])
+    const s = alone()
+    for (const asker of [LOCAL, SHARE_GUEST]) expect(await s.requests.agent_browser_available!({}, asker)).toEqual({ state: 'needs_setup' })
+    vi.spyOn(s.podman, 'available').mockResolvedValueOnce({ state: 'needs_setup', cause: 'wont_start', ownMachine: true })
+    expect(await s.requests.agent_browser_available!({}, LOCAL)).toEqual({ state: 'needs_setup', ownMachine: true })
+  })
+
+  it('a measure past the wait answers checking_podman, and the next command reads its answer', async () => {
+    // The service's own bound, on fake timers.
+    const s = alone({ platform: 'linux', options: { measureWaitMs: undefined } })
+    let measured!: (answer: Availability) => void
+    const available = vi.spyOn(s.podman, 'available').mockImplementationOnce(() => new Promise(resolve => { measured = resolve }))
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    let answered = false
+    const answer = s.run().finally(() => { answered = true })
+    await until(() => available.mock.calls.length === 1)
+    await settled()
+    await vi.advanceTimersByTimeAsync(9_999)
+    expect(answered).toBe(false)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(await answer).toEqual(CHECKING_PODMAN)
+    vi.useRealTimers()
+    // The measure goes on, and finds the machine short of memory: the next command answers it.
+    fake.reply('info --format json', info({ memTotal: 2 * GiB }))
+    measured({ state: 'podman_memory' })
+    await eventually(() => expect(s.port.published('a1')).toEqual({ state: 'failed', error: 'podman_memory', platform: 'linux' }))
+    await settled()
+    expect(await s.run()).toEqual({ error: 'NOT_READY', state: 'podman_memory' })
+  })
+
+  it('a command never waits on the image build, and answers its step', async () => {
+    fake.reply('images --format json --filter reference=localhost/harness-browser', { stdout: '[]' })
+    const s = alone({ platform: 'linux' })
+    // The image's first build takes minutes: held until the case ends.
+    const run = s.podman.run
+    let built: ((error: Error) => void) | undefined
+    vi.spyOn(s.podman, 'run').mockImplementation((args, opts) => (args[0] === 'build' ? new Promise<never>((_, reject) => { built = reject }) : run(args, opts)))
+    expect(await s.run()).toEqual({ error: 'NOT_READY', state: 'starting' })
+    await eventually(() => expect(s.port.published('a1')).toEqual({ state: 'setup', step: 'building' }))
+    expect(await s.run()).toEqual({ error: 'NOT_READY', state: 'setup', step: 'building' })
+    built!(new Error('the case ended'))
+    await eventually(() => expect(s.port.published('a1')).toMatchObject({ state: 'failed', error: 'image_failed' }))
+  })
+
+  // Each is reached as the agent meets it, then fixed in the fake as the agent's commands, or its person, would.
+  const FIXABLE: Array<[state: string, reach: (s: Alone) => Promise<unknown>, fix: (s: Alone) => void]> = [
+    ['needs_setup', s => { fake.reply('info --format json', NO_INFO); machines([]); return s.run() }, () => fake.reply('info --format json', info())],
+    ['podman_manual', s => setupFails(s, 'podman_manual'), s => { s.where.found = true }],
+    ['podman_install_failed', s => setupFails(s, 'podman_install_failed'), s => { s.where.found = true }],
+    ['podman_old', s => { fake.reply('info --format json', info({ version: '4.3.0' })); return s.run() }, () => fake.reply('info --format json', info())],
+    ['podman_memory', s => { fake.reply('info --format json', info({ memTotal: 2 * GiB })); return s.run() }, () => fake.reply('info --format json', info())],
+    ['podman_down', s => { fake.reply('info --format json', NO_INFO); machines([DEFAULT_MACHINE]); return s.run() }, () => fake.reply('info --format json', info())],
+    ['browser_limit', (s) => { overLimit(); return s.run() }, () => fake.reply('ps', { stdout: '[]' })],
+  ]
+  it.each(FIXABLE)('%s: the agent\'s next command tries again with Podman measured anew', async (state, reach, fix) => {
+    const s = alone()
+    await reach(s)
+    await eventually(() => expect(s.port.published('a1')).toMatchObject({ state: 'failed', error: state }))
+    await settled()
+    fix(s)
+    const available = vi.spyOn(s.podman, 'available')
+    const log = vi.spyOn(console, 'log')
+    const before = asked().length
+    expect(await s.run()).toEqual({ error: 'NOT_READY', state: 'starting' })
+    expect(available).toHaveBeenCalledWith('always')
+    expect(asked().slice(before)).toContain('info --format json')
+    expect(log).toHaveBeenCalledWith(`agent browser a1: retry by agent (${state})`)
+    await ready(s.port, 'a1')
+  })
+
+  // The limit was looked at after the command had its answer: it read `starting`, and each retry `starting` again, never
+  // the fix (e2e, #5080).
+  it('a start over the browser limit answers it in one call, and each retry while still over it answers it again', async () => {
+    overLimit()
+    const s = alone()
+    const LIMIT = { error: 'NOT_READY', state: 'browser_limit' }
+    expect(await s.run()).toEqual(LIMIT)
+    const log = vi.spyOn(console, 'log')
+    for (let n = 0; n < 2; n++) {
+      await settled()
+      expect(await s.run()).toEqual(LIMIT)
+    }
+    expect(log.mock.calls.filter(([line]) => line === 'agent browser a1: retry by agent (browser_limit)')).toHaveLength(2)
+    // Its person stopped the other: the next command starts it.
+    fake.reply('ps', { stdout: '[]' })
+    await settled()
+    expect(await s.run()).toEqual({ error: 'NOT_READY', state: 'starting' })
+    await ready(s.port, 'a1')
+  })
+
+  // The agent has no command for these: a retry would build the image, or start the browser, again and again.
+  const OTHERS: Array<[state: string, reach: (s: Alone) => Promise<void>]> = [
+    ['image_failed', async (s) => {
+      fake.reply('images --format json --filter reference=localhost/harness-browser', { stdout: '[]' })
+      fake.reply('build', { code: 1, stdout: 'E: Unable to locate package chromium' })
+      await s.run()
+    }],
+    // The browser's entrypoint could not write its profile.
+    ['profile_unwritable', async (s) => {
+      const exit = exits(s)
+      await s.run()
+      await ready(s.port, 'a1')
+      exit(3)
+    }],
+    // The browser exited, and its restart finds the state file broken.
+    ['state_unreadable', async (s) => {
+      const exit = exits(s)
+      await s.run()
+      await ready(s.port, 'a1')
+      writeFileSync(join(dataDir, 'agent-browser.json'), '{ not json')
+      exit(1)
+    }],
+  ]
+  it.each(OTHERS)('%s: the agent\'s command answers it and asks Podman nothing: its person\'s Retry tries again', async (state, reach) => {
+    const s = alone({ platform: 'linux' })
+    await reach(s)
+    await eventually(() => expect(s.port.published('a1')).toMatchObject({ state: 'failed', error: state }))
+    await settled()
+    const before = asked()
+    const log = vi.spyOn(console, 'log')
+    for (let n = 0; n < 2; n++) expect(await s.run()).toEqual({ error: 'NOT_READY', state })
+    expect(asked()).toEqual(before)
+    expect(log.mock.calls.flat().join('\n')).not.toContain('retry by agent')
+  })
+
+  // Decision 10: an image builds at most once per its person's Start or Retry. Stopped by the agent, the failure was off,
+  // and its next command started the browser and built the image again, at each stop (review, #5080).
+  it('the agent\'s stop of a failure it cannot fix keeps it: its next commands answer it and build nothing until its person\'s Start', async () => {
+    fake.reply('images --format json --filter reference=localhost/harness-browser', { stdout: '[]' })
+    fake.reply('build', { code: 1, stdout: 'E: Unable to locate package chromium' })
+    const s = alone({ platform: 'linux' })
+    const builds = () => asked().filter(call => call.startsWith('build ')).length
+    const stop = () => s.requests.agent_browser_run!({ pane: '%7', ancestors: ANCESTORS, command: 'stop', args: {} }, LOCAL)
+    const FAILED = { error: 'NOT_READY', state: 'image_failed' }
+    await s.run()
+    await eventually(() => expect(s.port.published('a1')).toMatchObject({ state: 'failed', error: 'image_failed' }))
+    await settled()
+    for (let n = 0; n < 4; n++) {
+      expect(await stop()).toEqual({ ok: true })
+      expect(await s.run()).toEqual(FAILED)
+    }
+    expect(builds()).toBe(1)
+    expect(s.port.published('a1')).toBeUndefined()
+    expect(turnedOn()).toEqual({})
+    // Its person's Start tries again, once.
+    expect(await s.requests.agent_browser_start!({ agentId: 'a1' }, LOCAL)).toEqual({ ok: true })
+    await eventually(() => expect(s.port.published('a1')).toMatchObject({ state: 'failed', error: 'image_failed' }))
+    await settled()
+    expect(builds()).toBe(2)
+    expect(await stop()).toEqual({ ok: true })
+    expect(await s.run()).toEqual(FAILED)
+    expect(builds()).toBe(2)
+    // Its person's Start again, and the image builds now: the agent's stop of a ready browser keeps no failure.
+    fake.reply('build', {})
+    expect(await s.requests.agent_browser_start!({ agentId: 'a1' }, LOCAL)).toEqual({ ok: true })
+    await ready(s.port, 'a1')
+    expect(await stop()).toEqual({ ok: true })
+    expect(await s.run()).toEqual({ error: 'NOT_READY', state: 'starting' })
+  })
+
+  // Decision 10, as above, for the image's background build: it failed, the browser ran ready on the older image, and
+  // each of the agent's stops and commands after it built the same image again, minutes of CPU each (review, #5080).
+  it('a background build that failed is not built again by the agent\'s stops and commands: its person\'s Start builds it once', async () => {
+    const OLDER = 'harness-browser:0123456789ab-2026w45'
+    fake.reply('images --format json --filter reference=localhost/harness-browser', { stdout: JSON.stringify([{ Names: [`localhost/${OLDER}`], Created: 1, Containers: 0 }]) })
+    fake.reply('build', { code: 1, stdout: 'E: Unable to locate package chromium' })
+    const s = alone({ platform: 'linux' })
+    // Each build this service ran, settled once it ended: a spec before this one may still log its own.
+    const builds: Array<Promise<unknown>> = []
+    const run = s.podman.run
+    vi.spyOn(s.podman, 'run').mockImplementation((args, opts) => {
+      const call = run(args, opts)
+      if (args[0] === 'build') builds.push(call.catch(() => {}))
+      return call
+    })
+    const built = async (count: number) => {
+      await until(() => builds.length === count)
+      await Promise.all(builds)
+      await settled()
+    }
+    const stop = () => s.requests.agent_browser_run!({ pane: '%7', ancestors: ANCESTORS, command: 'stop', args: {} }, LOCAL)
+    const STARTING = { error: 'NOT_READY', state: 'starting' }
+    expect(await s.run()).toEqual(STARTING)
+    await ready(s.port, 'a1')
+    await built(1)
+    for (let n = 0; n < 2; n++) {
+      expect(await stop()).toEqual({ ok: true })
+      expect(await s.run()).toEqual(STARTING)
+      await ready(s.port, 'a1')
+    }
+    await settled()
+    expect(builds).toHaveLength(1)
+    // Its person's Start, once the agent's stop turned it off, builds it again: once.
+    expect(await stop()).toEqual({ ok: true })
+    expect(await s.requests.agent_browser_start!({ agentId: 'a1' }, LOCAL)).toEqual({ ok: true })
+    await ready(s.port, 'a1')
+    await built(2)
+    expect(await stop()).toEqual({ ok: true })
+    expect(await s.run()).toEqual(STARTING)
+    await ready(s.port, 'a1')
+    await settled()
+    expect(builds).toHaveLength(2)
+  })
+
+  // Setup's Retry installs Podman, or makes a machine: that is the person's Install, on their computer (Review Focus 1).
+  it.each(['podman_manual', 'podman_install_failed'] as const)('an agent\'s retry of %s runs no setup: it installs nothing and makes no machine', async (state) => {
+    const s = alone()
+    await setupFails(s, state)
+    await settled()
+    const setupRun = vi.spyOn(Setup.prototype, 'run')
+    // The agent installed Podman since, which has no machine yet.
+    s.where.found = true
+    fake.reply('info --format json', NO_INFO)
+    machines([])
+    const log = vi.spyOn(console, 'log')
+    expect(await s.run()).toEqual({ error: 'NOT_READY', state: 'needs_setup', cause: 'no_machine' })
+    expect(log).toHaveBeenCalledWith(`agent browser a1: retry by agent (${state})`)
+    expect(setupRun).not.toHaveBeenCalled()
+    // The person's Install fetched the installer once; the agent's retry fetched nothing.
+    expect(s.download).toHaveBeenCalledTimes(state === 'podman_install_failed' ? 1 : 0)
+    expect(asked().filter(call => call.startsWith('machine ') && !call.startsWith('machine list '))).toEqual([])
+    expect(s.port.published('a1')).toEqual({ state: 'failed', error: 'needs_setup', cause: 'no_machine', platform: 'darwin' })
+  })
+
+  it('two commands at once on a failure try it again once', async () => {
+    fake.reply('info --format json', info({ memTotal: 2 * GiB }))
+    const s = alone({ platform: 'linux' })
+    const MEMORY = { error: 'NOT_READY', state: 'podman_memory' }
+    expect(await s.run()).toEqual(MEMORY)
+    await settled()
+    const infos = () => asked().filter(call => call === 'info --format json').length
+    const before = infos()
+    const log = vi.spyOn(console, 'log')
+    expect(await Promise.all([s.run(), s.run()])).toEqual([MEMORY, MEMORY])
+    expect(infos()).toBe(before + 1)
+    expect(log.mock.calls.filter(([line]) => String(line).startsWith('agent browser a1: retry by agent'))).toHaveLength(1)
+  })
+
+  it('a command that joins a start waiting for catch-up waits for its measure too', async () => {
+    let caughtUp: ((ready: boolean) => void) | undefined
+    const followed = vi.fn(async () => true)
+    followed.mockImplementationOnce(() => new Promise(resolve => { caughtUp = resolve }))
+    fake.reply('info --format json', info({ memTotal: 2 * GiB }))
+    const s = alone({ platform: 'linux', options: { followed } })
+    const started = s.requests.agent_browser_start!({ agentId: 'a1' }, LOCAL)
+    await until(() => caughtUp !== undefined)
+    let answered = false
+    const answer = s.run().finally(() => { answered = true })
+    for (let turn = 0; turn < 5; turn++) await settled()
+    expect(answered).toBe(false)
+    caughtUp!(true)
+    expect(await started).toEqual({ ok: true })
+    expect(await answer).toEqual({ error: 'NOT_READY', state: 'podman_memory' })
+  })
+
+  it('a command whose start leaves the browser off says why: HELD after the person\'s Stop, else asked again', async () => {
+    let caughtUp: ((ready: boolean) => void) | undefined
+    const followed = vi.fn(async () => true)
+    const s = alone({ platform: 'linux', options: { followed } })
+    /** The person's Start waits for catch-up, and the agent's command joins it. */
+    const joining = async () => {
+      caughtUp = undefined
+      followed.mockImplementationOnce(() => new Promise(resolve => { caughtUp = resolve }))
+      const started = s.requests.agent_browser_start!({ agentId: 'a1' }, LOCAL)
+      await until(() => caughtUp !== undefined)
+      const joined = s.run()
+      for (let turn = 0; turn < 5; turn++) await settled()
+      return { started, joined }
+    }
+    // After the agent's own stop, its person's Start is newer: the command that joins it is not told it stopped it.
+    expect(await s.requests.agent_browser_run!({ pane: '%7', ancestors: ANCESTORS, command: 'stop', args: {} }, LOCAL)).toEqual({ ok: true })
+    // Catch-up fails: neither knows whether the agent runs, and each is asked again.
+    const failed = await joining()
+    caughtUp!(false)
+    expect(await failed.started).toEqual(UNANSWERED)
+    expect(await failed.joined).toEqual(UNANSWERED)
+    // The person's Stop comes meanwhile: their hold.
+    const stopped = await joining()
+    expect(await s.requests.agent_browser_stop!({ agentId: 'a1' }, LOCAL)).toEqual({ ok: true })
+    caughtUp!(true)
+    expect(await stopped.started).toEqual({ ok: true })
+    expect(await stopped.joined).toEqual({ error: 'HELD' })
+    expect(s.port.published('a1')).toBeUndefined()
+    expect(asked()).toEqual([])
+  })
+
+  it('the person\'s Stop while the agent\'s command waits for the measure answers HELD, and nothing starts', async () => {
+    const s = alone({ platform: 'linux' })
+    let measured!: (answer: Availability) => void
+    const available = vi.spyOn(s.podman, 'available').mockImplementationOnce(() => new Promise(resolve => { measured = resolve }))
+    const answer = s.run()
+    await until(() => available.mock.calls.length === 1)
+    expect(await s.requests.agent_browser_stop!({ agentId: 'a1' }, LOCAL)).toEqual({ ok: true })
+    expect(await answer).toEqual({ error: 'HELD' })
+    // The measure ends after the Stop: its start is over, and the Stop removes what is left.
+    measured({ state: 'podman_memory' })
+    await eventually(() => expect(asked()).toContain('rm --force --time 10 harness-browser-a1'))
+    expect(asked().filter(call => call.startsWith('create '))).toEqual([])
+    expect(s.port.published('a1')).toBeUndefined()
+  })
+
+  it('the agent\'s own stop while its command waits for the measure answers it STOPPED_BY_AGENT, and nothing starts', async () => {
+    const s = alone({ platform: 'linux' })
+    let measured!: (answer: Availability) => void
+    const available = vi.spyOn(s.podman, 'available').mockImplementationOnce(() => new Promise(resolve => { measured = resolve }))
+    const answer = s.run()
+    await until(() => available.mock.calls.length === 1)
+    expect(await s.requests.agent_browser_run!({ pane: '%7', ancestors: ANCESTORS, command: 'stop', args: {} }, LOCAL)).toEqual({ ok: true })
+    expect(await answer).toEqual({ error: 'STOPPED_BY_AGENT' })
+    measured({ state: 'ready' })
+    await eventually(() => expect(asked()).toContain('rm --force --time 10 harness-browser-a1'))
+    expect(asked().filter(call => call.startsWith('create '))).toEqual([])
+    expect(s.port.published('a1')).toBeUndefined()
+    expect(turnedOn()).toEqual({})
+  })
+
+  // As its person's are: a command whose start was refused left no line to say why, and a hold its retry met none.
+  it('each refusal of the agent\'s start is logged by its code, and a hold as held on both paths', async () => {
+    const followed = vi.fn(async () => true)
+    fake.reply('info --format json', info({ memTotal: 2 * GiB }))
+    const s = alone({ platform: 'linux', options: { followed } })
+    const log = vi.spyOn(console, 'log')
+    // Its pane is proven before this service hears it run again.
+    s.end('a1')
+    expect(await s.run()).toEqual({ error: 'NOT_RUNNING' })
+    s.attach('a1')
+    followed.mockResolvedValueOnce(false)
+    expect(await s.run()).toEqual(UNANSWERED)
+    // What the measure found is no refusal.
+    expect(await s.run()).toEqual({ error: 'NOT_READY', state: 'podman_memory' })
+    await settled()
+    // Its retry, which the person's Stop overtakes while it measures.
+    let measured!: (answer: Availability) => void
+    const available = vi.spyOn(s.podman, 'available').mockImplementationOnce(() => new Promise(resolve => { measured = resolve }))
+    const retried = s.run()
+    await until(() => available.mock.calls.length === 1)
+    await s.requests.agent_browser_stop!({ agentId: 'a1' }, LOCAL)
+    expect(await retried).toEqual({ error: 'HELD' })
+    measured({ state: 'podman_memory' })
+    await eventually(() => expect(asked()).toContain('secret rm harness-proxy-a1'))
+    expect(await s.run()).toEqual({ error: 'HELD' })
+    writeFileSync(join(dataDir, 'agent-browser.json'), '{ not json')
+    expect(await s.run()).toEqual({ error: 'STATE_UNREADABLE' })
+    expect(log.mock.calls.map(([line]) => String(line)).filter(line => /: (start refused \w+|held)$/.test(line))).toEqual([
+      'agent browser a1: start refused NOT_RUNNING',
+      'agent browser a1: start refused SERVICE_UNAVAILABLE',
+      'agent browser a1: held',
+      'agent browser a1: held',
+      'agent browser a1: start refused STATE_UNREADABLE',
+    ])
+  })
+
+  it('a command whose asker went waits for no measure', async () => {
+    const s = alone({ platform: 'linux' })
+    const held: Array<(answer: Availability) => void> = []
+    vi.spyOn(s.podman, 'available').mockImplementation(() => new Promise(resolve => { held.push(resolve) }))
+    // Gone before it was answered: its browser starts, and it waits for nothing.
+    let answered = false
+    const first = s.run(AbortSignal.abort()).finally(() => { answered = true })
+    await until(() => answered)
+    expect(await first).toEqual(CHECKING_PODMAN)
+    await until(() => held.length === 1)
+    held[0]!({ state: 'podman_memory' })
+    await eventually(() => expect(s.port.published('a1')).toMatchObject({ state: 'failed', error: 'podman_memory' }))
+    await settled()
+    // Gone while it waits: its retry measures on.
+    answered = false
+    const gone = new AbortController()
+    const second = s.run(gone.signal).finally(() => { answered = true })
+    await until(() => held.length === 2)
+    await settled()
+    expect(answered).toBe(false)
+    gone.abort()
+    await until(() => answered)
+    expect(await second).toEqual(CHECKING_PODMAN)
+    held[1]!({ state: 'ready' })
+    await ready(s.port, 'a1')
   })
 })
 
@@ -1937,6 +2753,140 @@ describe('the browser moves with its pane', () => {
     expect(created()).toHaveLength(1)
   })
 
+  /** a1's person stopped its browser, and that stop is still under way when b1 takes the pane: the move waits for it. */
+  async function heldWhileMoving(over: Parameters<typeof startSwitching>[1] = {}) {
+    const sw = startSwitching([session('a1', { browser: undefined }), session('b1', { browser: undefined })], over)
+    await sw.requests.agent_browser_start!({ agentId: 'a1' }, LOCAL)
+    await ready(sw.port, 'a1')
+    let entered!: () => void, release!: () => void
+    const stopping = new Promise<void>(resolve => { entered = resolve })
+    const released = new Promise<void>(resolve => { release = resolve })
+    vi.spyOn(Containers.prototype, 'stop').mockImplementationOnce(async () => { entered(); await released })
+    const move = vi.spyOn(Browsers.prototype, 'move')
+    await sw.requests.agent_browser_stop!({ agentId: 'a1' }, LOCAL)
+    await stopping
+    sw.move('a1', 'b1')
+    return { sw, moved: async () => { release(); await move.mock.results[0]!.value } }
+  }
+
+  it('the person\'s Start of the new agent while the move waits lifts the hold the move brings', async () => {
+    const { sw, moved } = await heldWhileMoving()
+    expect(await sw.requests.agent_browser_start!({ agentId: 'b1' }, LOCAL)).toEqual({ ok: true })
+    await moved()
+    expect(savedState().browsers.b1).toMatchObject({ profile: 'a1' })
+    expect(savedState().held).toEqual({})
+    expect(turnedOn()).toEqual({ b1: true })
+    await ready(sw.port, 'b1')
+  })
+
+  it('the person\'s Stop after that Start, while the move still waits, holds the new agent', async () => {
+    const { sw, moved } = await heldWhileMoving()
+    await sw.requests.agent_browser_start!({ agentId: 'b1' }, LOCAL)
+    await sw.requests.agent_browser_stop!({ agentId: 'b1' }, LOCAL)
+    await moved()
+    expect(savedState().held).toEqual({ b1: true })
+    expect(turnedOn()).toEqual({})
+    expect(sw.port.published('b1')).toBeUndefined()
+  })
+
+  /** `harness browser snapshot` from b1's pane. */
+  const fromB1 = (sw: ReturnType<typeof startSwitching>) =>
+    sw.requests.agent_browser_run!({ pane: '%8', ancestors: ANCESTORS, command: 'snapshot', args: {} }, LOCAL)
+  const b1Pane = { agents: { ofPane: async () => ({ agentId: 'b1', guest: false }) } }
+
+  // Its first command can come while the previous agent's container still stops: no hold is b1's yet.
+  it('the new agent\'s command while the move waits starts nothing, and the hold the move brings answers the next', async () => {
+    const { sw, moved } = await heldWhileMoving(b1Pane)
+    expect(await fromB1(sw)).toEqual({ error: 'SERVICE_UNAVAILABLE', service: 'agentBrowser', retryable: true })
+    expect(turnedOn()).toEqual({})
+    await moved()
+    expect(savedState().held).toEqual({ b1: true })
+    expect(await fromB1(sw)).toEqual({ error: 'HELD' })
+    expect(turnedOn()).toEqual({})
+    expect(sw.port.published('b1')).toBeUndefined()
+    expect(created()).toHaveLength(1)
+  })
+
+  // The move brings a1's Browser being on: b1's own stop while it waits must keep it off once it arrives.
+  it('the new agent\'s own stop while the move waits keeps the browser it brings off', async () => {
+    const sw = startSwitching([session('a1', { browser: undefined }), session('b1', { browser: undefined })], b1Pane)
+    await sw.requests.agent_browser_start!({ agentId: 'a1' }, LOCAL)
+    await ready(sw.port, 'a1')
+    let release!: () => void
+    const released = new Promise<void>(resolve => { release = resolve })
+    vi.spyOn(Containers.prototype, 'stop').mockImplementationOnce(() => released)
+    // a1 ends with its Browser on, and its container still stops when b1 takes the pane.
+    sw.end('a1')
+    const move = vi.spyOn(Browsers.prototype, 'move')
+    sw.move('a1', 'b1')
+    expect(await sw.requests.agent_browser_run!({ pane: '%8', ancestors: ANCESTORS, command: 'stop', args: {} }, LOCAL)).toEqual({ ok: true })
+    release()
+    expect(await move.mock.results[0]!.value).toBe(true)
+    expect(savedState().browsers.b1).toMatchObject({ profile: 'a1' })
+    expect(turnedOn()).toEqual({})
+    expect(sw.port.published('b1')).toBeUndefined()
+    expect(created()).toHaveLength(1)
+  })
+
+  // The first stop keeps the browser the move brings off; each further one queued another stop behind the move, which
+  // may wait minutes for the previous agent's queue: a loop of `harness browser stop` queued Podman work without bound.
+  it('a loop of the new agent\'s own stops while the move waits queues one stop, and says one', async () => {
+    const sw = startSwitching([session('a1', { browser: undefined }), session('b1', { browser: undefined })], b1Pane)
+    await sw.requests.agent_browser_start!({ agentId: 'a1' }, LOCAL)
+    await ready(sw.port, 'a1')
+    let release!: () => void
+    const released = new Promise<void>(resolve => { release = resolve })
+    vi.spyOn(Containers.prototype, 'stop').mockImplementationOnce(() => released)
+    sw.end('a1')
+    const move = vi.spyOn(Browsers.prototype, 'move')
+    const stops = vi.spyOn(Browsers.prototype, 'stop')
+    const log = vi.spyOn(console, 'log')
+    sw.move('a1', 'b1')
+    for (let n = 0; n < 25; n++) {
+      expect(await sw.requests.agent_browser_run!({ pane: '%8', ancestors: ANCESTORS, command: 'stop', args: {} }, LOCAL)).toEqual({ ok: true })
+    }
+    release()
+    expect(await move.mock.results[0]!.value).toBe(true)
+    expect(stops.mock.calls.filter(([agentId]) => agentId === 'b1')).toHaveLength(1)
+    expect(log.mock.calls.filter(([line]) => line === 'agent browser b1: stop by agent')).toHaveLength(1)
+    expect(turnedOn()).toEqual({})
+    expect(sw.port.published('b1')).toBeUndefined()
+  })
+
+  it('a hold the move brings while the new agent\'s start waits for catch-up holds it', async () => {
+    let caughtUp: ((ready: boolean) => void) | undefined
+    const followed = vi.fn(async () => true)
+    const sw = startSwitching([session('a1', { browser: undefined }), session('b1', { browser: undefined })], { ...b1Pane, options: { followed } })
+    await sw.requests.agent_browser_start!({ agentId: 'a1' }, LOCAL)
+    await ready(sw.port, 'a1')
+    await sw.requests.agent_browser_stop!({ agentId: 'a1' }, LOCAL)
+    await eventually(() => expect(secretsRemoved('a1')).toBe(2))
+    followed.mockImplementationOnce(() => new Promise(resolve => { caughtUp = resolve }))
+    const answer = fromB1(sw)
+    await until(() => caughtUp !== undefined)
+    const move = vi.spyOn(Browsers.prototype, 'move')
+    sw.move('a1', 'b1')
+    expect(await move.mock.results[0]!.value).toBe(true)
+    expect(savedState().held).toEqual({ b1: true })
+    caughtUp!(true)
+    expect(await answer).toEqual({ error: 'HELD' })
+    expect(turnedOn()).toEqual({})
+    expect(sw.port.published('b1')).toBeUndefined()
+    expect(created()).toHaveLength(1)
+  })
+
+  it('a moved hold the state file does not let the Start lift is said', async () => {
+    const { sw, moved } = await heldWhileMoving()
+    await sw.requests.agent_browser_start!({ agentId: 'b1' }, LOCAL)
+    const log = vi.spyOn(console, 'log').mockImplementation(line => {
+      // The move is written: the next write, the lift, is refused.
+      if (line === 'agent browser b1: took the browser of a1') disk.refuse = 'EACCES'
+    })
+    await moved()
+    expect(log).toHaveBeenCalledWith('agent browser b1: the hold that moved with its browser was not lifted · EACCES')
+    expect(savedState().held).toEqual({ b1: true })
+  })
+
   // Its agent ran with its Browser on before the update, ended, and has not run since: its saved row still carries the
   // flag the core kept. Delete on or after 2026-12-18, with `adopt`.
   it('a destination Stop while a move reads its legacy flag remains off after the profile arrives', async () => {
@@ -2081,7 +3031,8 @@ describe('the browser moves with its pane', () => {
     let entered!: () => void
     const waiting = new Promise<void>(resolve => { entered = resolve })
     const everyAgent = async () => { entered(); return new Promise<RegisteredSession[] | null>(resolve => { answer = resolve }) }
-    const sw = startSwitching([session('b1', { browser: undefined })], { options: { everyAgent } })
+    // a1 is a stopped agent of this computer, as the core says when the Stop asks (agentBrowserProcess.ts `hasAgent`).
+    const sw = startSwitching([session('b1', { browser: undefined })], { options: { everyAgent, hasAgent: async () => true } })
     const move = vi.spyOn(Browsers.prototype, 'move')
     sw.move('a1', 'b1')
     await waiting

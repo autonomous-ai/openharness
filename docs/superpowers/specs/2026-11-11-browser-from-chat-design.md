@@ -30,7 +30,8 @@ in an agent that already runs, in every engine, with nothing added to its launch
   there and stops it there.
 - **One way to drive it.** `harness browser <command>`, a shell CLI on the existing tool server. No MCP.
 - **No restart.** A browser started for a running agent is usable in that agent's next command.
-- **Only the person starts and stops it.** The agent uses its browser while its person has it on.
+- **Only the person starts and stops it.** The agent uses its browser while its person has it on. (Replaced on
+  2026-12-10 by decision 1 of [the #5080 design](../../plans/2026-12-10-agent-browser-from-help-design.md): the agent may start and stop its own browser too.)
 - **The agent is told.** One line when its person starts it and it is ready, one when its person stops it. That is how
   the agent learns the CLI.
 - **Plain agents.** No launch argument, no MCP server, no checkbox, and no other line in its messages.
@@ -105,7 +106,8 @@ in an agent that already runs, in every engine, with nothing added to its launch
    uses the browser is `harness browser <command>`. Agents that had a browser move to the CLI at their next run.
 4. **(Ken)** Only the person starts and stops the browser. The agent has neither command: it uses its browser while
    its person has it on, and when it needs one that is off, it asks its person. (This replaces Ken's earlier answer,
-   that the agent may start it.)
+   that the agent may start it.) **Replaced on 2026-12-10** by decision 1 of
+   [the #5080 design](../../plans/2026-12-10-agent-browser-from-help-design.md). Ken: "The agent does it all, with no switch to turn on first: it may start and stop **its own** browser." (issue #5080, "Decided with Ken (2026-12-10)").
 5. **(Ken)** The person's Start triggers the agent's context: when the browser is ready, Harness tells the agent one
    line that names the CLI. The person's Stop triggers one line too. These two lines are the only way the agent learns
    about its browser: no line is added to its messages, its own 1:1 chat stays plain (anh Dee's `plainChat` rule,
@@ -250,10 +252,13 @@ and the help.
 | `--help` | — | every command, one line each, with an example |
 
 - There is no `start` and no `stop`. `harness browser start` and `harness browser stop` are wrong commands (exit 2),
-  whose usage line says that only the agent's person starts and stops its browser.
+  whose usage line says that only the agent's person starts and stops its browser. (Replaced on 2026-12-10 by
+  decision 1 of [the #5080 design](../../plans/2026-12-10-agent-browser-from-help-design.md): the agent's next command starts its own
+  browser, and `harness browser stop` stops it.)
 - **(Ken) `--help`** lists every command with a one-line example each, and needs no daemon and no browser. Each tool's
   entry in `browser-tools.json` gains its example, so the help cannot name a command or an argument the tool does not
-  take. The builder may reword it; this is its shape:
+  take. The builder may reword it; this is its shape (replaced on 2026-12-10 by decision 1 of
+  [the #5080 design](../../plans/2026-12-10-agent-browser-from-help-design.md): the help says the agent starts and stops its own browser):
 
 ```
 Your browser: a Chrome your person can also see and use. Your person starts and stops it.
@@ -316,7 +321,9 @@ which opens Set up Browser as today, and the browser starts when setup ends. Fro
 set it up.
 
 **The agent needs one that is off.** Its command exits 4 and says to ask its person. The agent asks in its chat; the
-person presses Start.
+person presses Start. (Replaced on 2026-12-10 by decision 1 of
+[the #5080 design](../../plans/2026-12-10-agent-browser-from-help-design.md): the agent's command starts its own browser,
+unless its person's Stop holds it.)
 
 **The person stops it.**
 
@@ -678,4 +685,5 @@ both engines run without asking.
 
 ## Open for Ken
 
-Closed: how an agent finds the command (decision 5), and that only the person starts it (decision 4).
+Closed: how an agent finds the command (decision 5), and that only the person starts it (decision 4). Decision 4 is
+replaced on 2026-12-10 by decision 1 of [the #5080 design](../../plans/2026-12-10-agent-browser-from-help-design.md). Ken: "The agent does it all, with no switch to turn on first: it may start and stop **its own** browser." (issue #5080, "Decided with Ken (2026-12-10)").

@@ -580,6 +580,8 @@ PR_READS = {
     # agents, branding and hands-on list) and docs/images/ (the Store's example images store_discover_test.dart opens);
     # the scan skips a path outside every component. Its tools also import the web release scripts.
     "desktop": ("backend/src/lib/communityContract.ts", "backend/src/lib/hubMetricsContract.ts", "cli/src/engines/",
+                # The agent browser's fix commands, shared with the CLI (#5080).
+                "cli/src/agentClient/__fixtures__/browser-fix-vectors.json",
                 "cli/src/lib/__fixtures__/github-repository-vectors.json", "cli/src/lib/e2ee/applicationFrames.ts",
                 "cli/src/lib/e2ee/core.ts", "cli/src/lib/engineInstall.ts", "cli/src/lib/engineLaunch.ts",
                 "cli/src/lib/relayFrames.ts", "cli/src/lib/shellProtocol.ts", "cli/src/lib/viewerFrames.ts",

@@ -44,6 +44,128 @@ void main() {
     );
   });
 
+  test('keeps cause, machine and platform on a failed browser', () {
+    expect(
+      agent({
+        'state': 'failed',
+        'error': 'needs_setup',
+        'cause': 'no_machine',
+        'machine': 'podman-machine-default',
+        'platform': 'darwin',
+      }).browser,
+      const AgentBrowser(
+        state: 'failed',
+        error: 'needs_setup',
+        cause: 'no_machine',
+        machine: 'podman-machine-default',
+        platform: 'darwin',
+      ),
+    );
+    expect(
+      agent({
+        'state': 'failed',
+        'error': 'podman_down',
+        'machine': 'harness',
+        'platform': 'linux',
+      }).browser,
+      const AgentBrowser(
+        state: 'failed',
+        error: 'podman_down',
+        machine: 'harness',
+        platform: 'linux',
+      ),
+    );
+  });
+
+  test('drops a cause or platform it does not know, and a cause, machine or '
+      'platform on a browser that is not failed', () {
+    expect(
+      agent({
+        'state': 'failed',
+        'error': 'needs_setup',
+        'cause': 'no_luck',
+        'platform': 'win32',
+      }).browser,
+      const AgentBrowser(state: 'failed', error: 'needs_setup'),
+    );
+    // A cause belongs to needs_setup only.
+    expect(
+      agent({'state': 'failed', 'error': 'podman_down', 'cause': 'wont_start'})
+          .browser,
+      const AgentBrowser(state: 'failed', error: 'podman_down'),
+    );
+    for (final state in ['setup', 'starting', 'ready']) {
+      expect(
+        agent({
+          'state': state,
+          'cause': 'no_podman',
+          'machine': 'harness',
+          'platform': 'darwin',
+        }).browser,
+        AgentBrowser(state: state),
+      );
+    }
+  });
+
+  test('a machine that is not a plain name is dropped', () {
+    for (final machine in ['a;b', '-x', 'a' * 65, '', 'a b', 7]) {
+      expect(
+        agent({
+          'state': 'failed',
+          'error': 'podman_memory',
+          'machine': machine,
+          'platform': 'darwin',
+        }).browser,
+        const AgentBrowser(
+          state: 'failed',
+          error: 'podman_memory',
+          platform: 'darwin',
+        ),
+        reason: '$machine',
+      );
+    }
+    expect(
+      agent({'state': 'failed', 'error': 'podman_memory', 'machine': 'a' * 64})
+          .browser!
+          .machine,
+      'a' * 64,
+    );
+  });
+
+  test('a cause, machine or platform change is a browser change', () {
+    Agent failed(Map<String, Object> extra) =>
+        agent({'state': 'failed', 'error': 'needs_setup', ...extra});
+    final base = failed({
+      'cause': 'no_machine',
+      'machine': 'harness',
+      'platform': 'darwin',
+    });
+    expect(
+      AppNotifier.agentsEqual(
+        [base],
+        [
+          failed({
+            'cause': 'no_machine',
+            'machine': 'harness',
+            'platform': 'darwin',
+          }),
+        ],
+      ),
+      isTrue,
+    );
+    for (final changed in [
+      {'cause': 'wont_start', 'machine': 'harness', 'platform': 'darwin'},
+      {'cause': 'no_machine', 'machine': 'other', 'platform': 'darwin'},
+      {'cause': 'no_machine', 'machine': 'harness', 'platform': 'linux'},
+    ]) {
+      expect(
+        AppNotifier.agentsEqual([base], [failed(changed)]),
+        isFalse,
+        reason: '$changed',
+      );
+    }
+  });
+
   test('agentsEqual sees a browser state change', () {
     final starting = agent({'state': 'starting'});
     expect(

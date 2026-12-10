@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { browserHelp, parseBrowserArgs, START_STOP_USAGE, type BrowserCall } from './browserArgs.js'
+import { browserHelp, parseBrowserArgs, START_USAGE, type BrowserCall } from './browserArgs.js'
 import { browserTools } from '../lib/browserToolsAsset.js'
 
 /** Splits a line as a shell would, for the examples' own quoting: spaces part words, quotes join them. */
@@ -37,6 +37,32 @@ function fits(value: unknown, schema: Schema): boolean {
 
 const call = (line: string): BrowserCall | { usage: string } | { help: true } => parseBrowserArgs(shellWords(line))
 
+const OPENING = [
+  'Your browser: a Chrome your person can also see and use. Any command starts it when it is off;',
+  'harness browser stop turns it off. If your person stopped it, ask them to start it.',
+  'Before the first start:',
+]
+const IMAGE = "  The first start builds the browser's image: about 3 minutes."
+/** What the help says before its tools, by the platform it runs on. */
+const PREAMBLE: Record<'darwin' | 'linux', string[]> = {
+  darwin: [
+    ...OPENING,
+    '  Podman 4.6 or newer. Install it with `brew install podman` (or the installer from podman.io), then',
+    '  `podman machine init --memory 4096` and `podman machine start`.',
+    '  Its machine needs 3 GB of memory, 4 GB advised. To give it more, run `podman ps` first: if anything runs,',
+    '  ask your person, since stopping the machine stops it. Then',
+    '  `podman machine stop && podman machine set --memory 4096 && podman machine start`.',
+    IMAGE,
+  ],
+  linux: [
+    ...OPENING,
+    '  Podman 4.6 or newer. This needs an admin password: ask your person to run `sudo apt install podman`',
+    '  (or `sudo dnf install podman`) in their own terminal. Never ask for their password.',
+    '  If it gives no 4.6 or newer, ask your person.',
+    IMAGE,
+  ],
+}
+
 describe('harness browser arguments', () => {
   afterEach(() => { vi.unstubAllGlobals() })
 
@@ -57,25 +83,44 @@ describe('harness browser arguments', () => {
     }
   })
 
-  it('the help lists every tool once, in order, and needs nothing but the JSON', () => {
-    const lines = browserHelp().split('\n')
-    expect(lines[0]).toBe('Your browser: a Chrome your person can also see and use. Your person starts and stops it.')
+  it.each(['darwin', 'linux'] as const)('the help on %s lists every tool once, in order, and needs nothing but the JSON', platform => {
+    const lines = browserHelp(platform).split('\n')
+    const from = PREAMBLE[platform].length
     const { tools } = browserTools()
-    expect(lines.slice(1, 1 + tools.length)).toEqual(tools.map(tool => expect.stringMatching(
+    expect(lines.slice(from, from + tools.length)).toEqual(tools.map(tool => expect.stringMatching(
       new RegExp(`^  harness browser ${tool.example.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(\\s{3,}${tool.note ?? ''})?$`))))
-    for (const [i, tool] of tools.entries()) if (tool.note) expect(lines[1 + i].endsWith(`   ${tool.note}`), tool.name).toBe(true)
+    for (const [i, tool] of tools.entries()) if (tool.note) expect(lines[from + i].endsWith(`   ${tool.note}`), tool.name).toBe(true)
     expect(lines.at(-1)).toBe('navigate and wait can take up to 75 s: give the command that long.')
-    expect(lines).toHaveLength(tools.length + 2)
+    expect(lines).toHaveLength(from + tools.length + 1)
 
     vi.stubGlobal('__BROWSER_TOOLS_JSON__', JSON.stringify({ tools: [
       { name: 'browser_back', description: 'd', example: 'back', inputSchema: { type: 'object' } },
       { name: 'browser_click', description: 'd', example: 'click e1', note: 'a click', inputSchema: { type: 'object' } },
     ] }))
-    expect(browserHelp().split('\n').slice(1, 3)).toEqual(['  harness browser back', '  harness browser click e1   a click'])
+    expect(browserHelp(platform).split('\n').slice(from, -1)).toEqual(['  harness browser back', '  harness browser click e1   a click'])
+  })
+
+  it('the help says what the first start needs, for this platform', () => {
+    const { tools } = browserTools()
+    for (const platform of ['darwin', 'linux'] as const) {
+      const help = browserHelp(platform)
+      expect(help.split('\n').slice(0, PREAMBLE[platform].length), platform).toEqual(PREAMBLE[platform])
+      expect(help, platform).toContain('about 3 minutes')
+      for (const tool of tools) {
+        expect(help.split('\n').filter(line => line.startsWith(`  harness browser ${tool.example}`)), `${platform} ${tool.name}`).toHaveLength(1)
+      }
+    }
+    const mac = browserHelp('darwin'), linux = browserHelp('linux')
+    expect(mac).toContain('brew install podman')
+    expect(mac).toContain('podman machine set --memory 4096')
+    expect(mac).not.toContain('sudo apt')
+    expect(linux).toContain('sudo apt install podman')
+    expect(linux).not.toContain('brew install podman')
+    expect(linux).not.toContain('podman machine set --memory 4096')
   })
 
   it('the notes line up, as the spec shows them', () => {
-    const lines = browserHelp().split('\n')
+    const lines = browserHelp('darwin').split('\n')
     expect(lines).toContain('  harness browser navigate https://example.com   open a page in the current tab')
     expect(lines).toContain('  harness browser type e7 "hello" --submit       replaces what the field holds; --submit presses Enter')
     expect(lines).toContain('  harness browser click e12')
@@ -113,10 +158,14 @@ describe('harness browser arguments', () => {
     expect(call(line)).toEqual({ help: true })
   })
 
-  it('start and stop are the usage line that names the person', () => {
-    expect(START_STOP_USAGE).toBe('Only your person starts and stops your browser: Browser in your chat.')
-    expect(call('start')).toEqual({ usage: START_STOP_USAGE })
-    expect(call('stop')).toEqual({ usage: START_STOP_USAGE })
+  it('start is the usage line that says any command starts it', () => {
+    expect(START_USAGE).toBe('Any command starts your browser: harness browser --help')
+    expect(call('start')).toEqual({ usage: START_USAGE })
+  })
+
+  it('stop is a call', () => {
+    expect(call('stop')).toEqual({ command: 'stop', args: {} })
+    expect(call('stop now')).toEqual({ usage: 'Usage: harness browser stop' })
   })
 
   it.each([

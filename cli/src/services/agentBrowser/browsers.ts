@@ -7,12 +7,24 @@
 import { randomUUID } from 'node:crypto'
 import { errorKind } from '../../lib/log.js'
 import { browserLimit, type Containers } from './containers.js'
-import { PodmanError, type Podman } from './podman.js'
+import { PodmanError, type Podman, type SetupCause } from './podman.js'
 import { defaultSettings, settingsHash, type BrowserHost, type BrowserSettings } from './settings.js'
 import type { Setup, SetupStep } from './setup.js'
 import type { BrowserStateData, SavedBrowser, StateFile } from './stateFile.js'
 
-export type BrowserState = { state: 'setup' | 'starting' | 'ready' | 'failed'; step?: SetupStep | 'building'; error?: string }
+/**
+ * What a browser is doing, as the frame carries it. A failure carries what its fix needs (#5080, decision 15): `cause`,
+ * why Podman needs setup, with `needs_setup` only; `machine`, the Podman machine its commands name, when Podman names a
+ * plain one; and `platform`, which picks those commands, on macOS and Linux.
+ */
+export type BrowserState = {
+  state: 'setup' | 'starting' | 'ready' | 'failed'
+  step?: SetupStep | 'building'
+  error?: string
+  cause?: SetupCause
+  machine?: string
+  platform?: 'darwin' | 'linux'
+}
 
 /** Every failed state the panel has copy for. */
 const FAILED_STATES = new Set([
@@ -35,12 +47,23 @@ const EXIT_DEVICE_FAILED = 5
 
 const STARTING: BrowserState = { state: 'starting' }
 const BUILDING: BrowserState = { state: 'setup', step: 'building' }
-const failed = (error: string): BrowserState => ({ state: 'failed', error })
 
 /** A failed or timed-out podman call (`podman_failed`), or anything unnamed, is Podman not running. */
 function failedState(state: string): string {
   return FAILED_STATES.has(state) ? state : 'podman_down'
 }
+
+/** Every field alike: the same failure with another cause or machine is another fix, which the frame is told. */
+function sameState(a: BrowserState, b: BrowserState): boolean {
+  return (Object.keys({ ...a, ...b }) as Array<keyof BrowserState>).every(key => a[key] === b[key])
+}
+
+/**
+ * How a start asks Podman: measured again unless the answer it has was ready, or whatever it was (`fresh`). `measured`
+ * is told once the outcome shows: with Podman running, once the browser limit has room; with its machine stopped, before
+ * the machine's start. Never after the image or the container.
+ */
+interface Measure { fresh: boolean; measured: () => void }
 
 const sleep = (ms: number) => new Promise<void>(done => setTimeout(done, ms))
 
@@ -80,6 +103,11 @@ export class Browsers {
   private readonly generations = new Map<string, number>()
   /** Agents whose browser waits for Podman to be set up. */
   private readonly waiting = new Set<string>()
+  /**
+   * Agents setup took from the wait, until the start it queued for each begins, or until their own start ahead of it
+   * finds Podman here, which makes setup's do nothing.
+   */
+  private readonly setupStarts = new Set<string>()
   /** Agents an exit was heard for, checked against Podman before anything acts on it. */
   private readonly died = new Set<string>()
   private readonly restarts = new Map<string, { count: number; readyAt: number | null; timer?: NodeJS.Timeout }>()
@@ -89,18 +117,30 @@ export class Browsers {
    * machine with room for one (review, 2026-11-10).
    */
   private readonly starting = new Set<string>()
+  /** Each agent's starts that have not measured Podman yet, in the order asked: `measured` reads the newest. */
+  private readonly measures = new Map<string, Set<{ done: Promise<void>; settle: () => void }>>()
   /** Whether the last look at what runs failed, so a Podman that stays down is logged once. */
   private listingFailed = false
-  /** What a browser waiting on setup shows: its current step, or how it failed. */
+  /**
+   * What a browser waiting on setup shows while setup runs: its current step. How setup failed is shown on the browsers
+   * that waited for it alone: a start after it measures what Podman needs then (#5080).
+   */
   private setupShown: BrowserState | null = null
-  private setupRun: Promise<void> | null = null
+  /**
+   * Whether setup's steps run: a start meanwhile waits for them, and an Install joins their run (`setupRun`). False from
+   * the turn setup takes the browsers that waited, or fails them. Kept until those had started, it held a browser asked
+   * for during their first image build in a wait setup had already taken: it showed `starting` until a Retry (#5080).
+   */
+  private setupRunning = false
+  private setupRun = Promise.resolve()
   private readonly now: () => number
 
   constructor(private readonly deps: {
     podman: Podman
     containers: Containers
     setup: Setup
-    image: () => Promise<string>
+    /** [byPerson]: the person's Start or Retry, which alone builds again an image whose build failed (image.ts). */
+    image: (byPerson: boolean) => Promise<string>
     state: StateFile
     host: BrowserHost
     exitZone: (proxy: NonNullable<BrowserSettings['proxy']>) => Promise<string | null>
@@ -123,9 +163,26 @@ export class Browsers {
     if (connection) deps.podman.useConnection(connection)
   }
 
-  start(agentId: string): Promise<void> {
+  /**
+   * `fresh`: Podman is measured again whatever the answer it has, as after a failure the person or agent may have fixed.
+   * `byPerson`: the person's Start, which may build again an image whose build failed.
+   */
+  start(agentId: string, options: { fresh?: true; byPerson?: boolean } = {}): Promise<void> {
     const generation = this.generation(agentId)
-    return this.queue(agentId, () => this.launch(agentId, generation))
+    const settle = this.newestStart(agentId)
+    const measure = { fresh: options.fresh === true, measured: settle }
+    return this.queue(agentId, () => this.launch(agentId, generation, options.byPerson === true, measure).finally(settle))
+  }
+
+  /**
+   * Settles once the agent's newest start has measured Podman and shows what follows (`starting`, or the failure): with
+   * Podman running, once the browser limit has room; with its machine stopped, before the machine's start. Or once that
+   * start has ended without measuring (stopped, or joined setup); at once when no start waits. An agent's command waits
+   * for this, never for the machine's start, the image or the container.
+   */
+  measured(agentId: string): Promise<void> {
+    const starts = this.measures.get(agentId)
+    return starts ? [...starts].at(-1)!.done : Promise.resolve()
   }
 
   /** A new core lease must recheck the live browser; work from the old lease cannot publish into it. */
@@ -134,9 +191,13 @@ export class Browsers {
     return this.start(agentId)
   }
 
-  /** Runs setup from its recorded step, then starts every browser waiting on it. One run at a time. */
+  /**
+   * Runs setup from its recorded step, then starts every browser waiting on it. One run of its steps at a time: an
+   * Install once they ended runs setup again, for the browsers that wait now.
+   */
   setUp(): Promise<void> {
-    return this.setupRun ??= this.runSetup().finally(() => { this.setupRun = null })
+    if (!this.setupRunning) this.setupRun = this.runSetup()
+    return this.setupRun
   }
 
   /** Setup's `step`: recorded first, so a daemon restart resumes where it stopped. */
@@ -169,9 +230,10 @@ export class Browsers {
   }
 
   /**
-   * [from]'s entry, its profile with it, becomes [to]'s (decision 19), and so does its Browser being on: [from]'s browser
-   * is stopped first, in both agents' queues. False, changing nothing, when [from] has no entry or is being deleted, or
-   * [to] has an entry of its own. Rejects when the state file cannot be written: both entries are as they were.
+   * [from]'s entry, its profile with it, becomes [to]'s (decision 19), and so do its Browser being on and its person's
+   * hold: [from]'s browser is stopped first, in both agents' queues. False, changing nothing, when [from] has no entry
+   * or is being deleted, or [to] has an entry of its own. Rejects when the state file cannot be written: both entries
+   * are as they were.
    */
   move(from: string, to: string, prepare?: () => Promise<void>): Promise<boolean> {
     const destinationGeneration = this.generation(to)
@@ -206,6 +268,12 @@ export class Browsers {
           if (this.generation(to) === destinationGeneration) s.on[to] = true
           delete s.on[from]
         }
+        // The person stopped this profile: [to]'s first command must not start it again (#5080). A Stop of [to] during
+        // the move needs no generation check here: it holds [to] itself.
+        if (s.held?.[from]) {
+          s.held[to] = true
+          delete s.held[from]
+        }
         // Both ends now have Browser's decision: [from] gave it away and [to] received it. A later row or consecutive
         // move must not replace it with a legacy flag. Delete on or after 2026-12-18, with `adopt`.
         s.adopted = { ...s.adopted, [from]: true, [to]: true }
@@ -229,12 +297,14 @@ export class Browsers {
     await this.queue(agentId, () => this.remove(agentId))
   }
 
+  /** The person's Retry: the agent's own retry is a fresh start, which builds no image whose build failed. */
   retry(agentId: string): Promise<void> {
     clearTimeout(this.restarts.get(agentId)?.timer)
     this.restarts.delete(agentId)
     // A failed install goes again from its step; only Install asks for a password the first time.
     if (this.waiting.has(agentId) && this.states.get(agentId)?.error !== 'needs_setup') return this.setUp()
-    return this.start(agentId)
+    // Podman as it is now: its answer from before the failure may be the very thing fixed since.
+    return this.start(agentId, { fresh: true, byPerson: true })
   }
 
   state(agentId: string): BrowserState | undefined {
@@ -325,25 +395,31 @@ export class Browsers {
     } catch (error) {
       this.deps.log(`agent browser: could not sweep containers · ${errorKind(error)}`)
     }
-    // An install cut off is never run again by itself: it would raise the password dialog nobody asked for.
-    if (saved.setup?.step === 'installing') {
-      this.setupShown = failed('podman_install_failed')
-    } else if (saved.setup) {
+    // An install cut off is never run again by itself: it would raise the password dialog nobody asked for. A start
+    // shows what Podman needs then, and the person's Install goes on from the recorded step.
+    if (saved.setup && saved.setup.step !== 'installing') {
       this.setupShown = { state: 'setup', step: saved.setup.step }
       void this.setUp()
     }
   }
 
   private async runSetup(): Promise<void> {
+    this.setupRunning = true
     try {
       await this.deps.setup.run(this.deps.state.read().setup ?? { step: null })
     } catch (error) {
-      const state = failedState(error instanceof PodmanError ? error.state : '')
+      const failure = error instanceof PodmanError ? error : undefined
+      const state = failedState(failure?.state ?? '')
       this.deps.measure('agent_browser_setup_failed')
       this.deps.log(`agent browser: setup failed · ${errorKind(error)}`)
-      this.setupShown = failed(state)
-      for (const agentId of this.waiting) this.fail(agentId, state)
+      // Kept, it showed over a later start's own measure: the agent that fixed Podman since was told setup's stale
+      // line, not its next fix (#5080).
+      this.setupShown = null
+      for (const agentId of this.waiting) this.fail(agentId, state, undefined, failure?.setupCause)
       return
+    } finally {
+      // Ended in the turn that fails the browsers that waited, or takes them below: a start after is its own.
+      this.setupRunning = false
     }
     this.deps.measure('agent_browser_setup_ok')
     this.deps.state.update(s => { s.connection = this.deps.podman.connection() })
@@ -352,13 +428,23 @@ export class Browsers {
     this.waiting.clear()
     await Promise.all(waiting.map(agentId => {
       this.set(agentId, BUILDING)
+      this.setupStarts.add(agentId)
       const generation = this.generation(agentId)
-      return this.queue(agentId, () => this.launch(agentId, generation, true))
+      return this.queue(agentId, async () => {
+        // Its own start, ahead of this one, found Podman here: that one was its start (launch).
+        if (!this.setupStarts.delete(agentId)) return
+        // Setup runs at the person's Install or Retry, or goes on with one a restart cut off: its starts are theirs.
+        return this.launch(agentId, generation, true)
+      })
     }))
   }
 
-  /** `afterSetup`: setup has just put Podman here and started it, so its availability, cached from before, is not asked. */
-  private async launch(agentId: string, generation: number, afterSetup = false): Promise<void> {
+  /**
+   * [byPerson]: the person's Start or Retry, which alone builds again an image whose build failed. [measure]: how this
+   * start asks Podman. None after setup: setup has just put Podman here and started it, so its availability, cached from
+   * before, is not asked.
+   */
+  private async launch(agentId: string, generation: number, byPerson: boolean, measure?: Measure): Promise<void> {
     const current = () => this.generation(agentId) === generation
     if (!current()) return
     if (this.states.get(agentId)?.state !== 'setup') this.set(agentId, STARTING)
@@ -375,11 +461,15 @@ export class Browsers {
         profile = saved.profile ?? agentId
         settings = settingsOf(saved)
       })
-      if (!afterSetup) {
-        if (this.setupRun) return this.needsSetup(agentId)
-        await this.podmanUp()
+      if (measure) {
+        if (this.setupRunning) return this.needsSetup(agentId)
+        await this.podmanUp(agentId, measure)
+        // Podman is here, so this start is the browser's: the one setup queued, if it took the browser from the wait
+        // before this measure ended, does nothing. Both ran, and the second took the browser the first had just started
+        // down and started it again (review, #5080).
+        this.setupStarts.delete(agentId)
       }
-      const running = await this.deps.containers.running()
+      const running = await this.listRunning(agentId, measure)
       this.deps.podmanAnswered()
       const limit = browserLimit(await this.deps.podman.memoryBytes())
       // No await between the count and the claim.
@@ -389,8 +479,12 @@ export class Browsers {
       }
       this.starting.add(agentId)
       claimed = true
+      // Told once the limit has room, not at the measure: told there, the agent's command answered `starting` over the
+      // limit, and each of its retries `starting` again, never the fix (e2e, #5080). A failure before here is told by the
+      // start's end; a stopped machine's start was told before it began.
+      measure?.measured()
       const slow = setTimeout(() => { if (current()) this.set(agentId, BUILDING) }, IMAGE_LOOKUP_MS)
-      const image = await this.deps.image().finally(() => clearTimeout(slow))
+      const image = await this.deps.image(byPerson).finally(() => clearTimeout(slow))
       if (!current()) return
       this.set(agentId, STARTING)
       const timeZone = await this.timeZone(agentId, settings)
@@ -419,7 +513,8 @@ export class Browsers {
       if (!current()) return
       this.deps.measure('agent_browser_start_failed')
       const state = failedState(error instanceof PodmanError ? error.state : '')
-      if (state === 'needs_setup') return this.needsSetup(agentId)
+      // Only a PodmanError names needs_setup.
+      if (state === 'needs_setup') return this.needsSetup(agentId, (error as PodmanError).setupCause)
       this.fail(agentId, state, errorKind(error))
     } finally {
       // Ready, it runs and Podman lists it; anything else, it holds no slot.
@@ -427,16 +522,48 @@ export class Browsers {
     }
   }
 
-  private async podmanUp(): Promise<void> {
-    const availability = await this.deps.podman.available()
-    if (availability.state === 'stopped') await this.deps.podman.startMachine()
-    else if (availability.state !== 'ready') throw new PodmanError(availability.state, `Podman is ${availability.state}`)
+  /**
+   * A failure is thrown. A stopped machine is started after [measure] is told; with one that runs, `launch` tells it once
+   * the browser limit has room.
+   */
+  private async podmanUp(agentId: string, measure: Measure): Promise<void> {
+    // Once measured, it waits for setup only if Podman still needs it (needsSetup). Left waiting, the person's Install
+    // started its running browser a second time, a failed setup showed over it, and Retry of a failure setup cannot fix
+    // ran setup. Not before: a setup that ends during the measure still starts it.
+    const availability = await this.deps.podman.available(measure.fresh ? 'always' : 'unlessReady')
+      .finally(() => this.waiting.delete(agentId))
+    if (availability.state === 'needs_setup') throw new PodmanError('needs_setup', 'Podman needs setup', undefined, availability.cause)
+    if (availability.state !== 'ready' && availability.state !== 'stopped') throw new PodmanError(availability.state, `Podman is ${availability.state}`)
+    if (availability.state === 'ready') return
+    // The browser shows starting from here on: a machine's start can take minutes, and an agent's command never waits
+    // for it.
+    measure.measured()
+    await this.deps.podman.startMachine()
   }
 
-  private needsSetup(agentId: string): void {
+  /**
+   * What runs, for the browser limit. A listing that fails after a start that may have read Podman's kept answer (not
+   * `fresh`) may be Podman changed since: shown as Podman not answering, the agent was told to start a machine that had
+   * been removed (e2e, #5080). Measured again, once, the failure names the fix Podman needs now.
+   */
+  private async listRunning(agentId: string, measure: Measure | undefined): Promise<string[]> {
+    try {
+      return await this.deps.containers.running()
+    } catch (error) {
+      if (!measure || measure.fresh) throw error
+      await this.podmanUp(agentId, { ...measure, fresh: true })
+      return await this.deps.containers.running()
+    }
+  }
+
+  private needsSetup(agentId: string, cause?: SetupCause): void {
+    // Setup took it, and the start it queued comes next: what a start ahead of that one found (a measure begun before
+    // setup ended, say) is not shown. Put back in the wait, it was ready and still waiting: a later failed setup showed
+    // over its running browser, and a later setup started it a second time (review, #5080).
+    if (this.setupStarts.has(agentId)) return
     this.waiting.add(agentId)
     if (this.setupShown) this.set(agentId, this.setupShown)
-    else if (!this.setupRun) this.fail(agentId, 'needs_setup')
+    else if (!this.setupRunning) this.fail(agentId, 'needs_setup', undefined, cause)
   }
 
   private showSetup(shown: BrowserState): void {
@@ -498,9 +625,10 @@ export class Browsers {
     if (profile !== null) await this.deps.containers.remove(profile)
     this.deps.state.update(s => {
       delete s.browsers[agentId]
-      // The agent is gone: nobody is left owing or owed its ready line (notices.ts), and nothing of it is on.
+      // The agent is gone: nobody is left owing or owed its ready line (notices.ts), and nothing of it is on or held.
       delete s.told?.[agentId]
       delete s.on?.[agentId]
+      delete s.held?.[agentId]
       delete s.adopted?.[agentId]
       s.deleting = s.deleting.filter(id => id !== agentId)
     })
@@ -512,6 +640,10 @@ export class Browsers {
     this.restarts.delete(agentId)
     this.waiting.delete(agentId)
     this.died.delete(agentId)
+    // Its starts end without measuring: what waits for any of them reads the browser off now, not once the queue reaches
+    // it. When only the newest settled, a command that waited for an older one, queued behind an image build, waited for
+    // the build (review, #5080).
+    for (const start of this.measures.get(agentId) ?? []) start.settle()
     if (this.states.delete(agentId)) this.deps.changed(agentId)
   }
 
@@ -519,16 +651,44 @@ export class Browsers {
     return this.generations.get(agentId) ?? 0
   }
 
-  /** `kind`, a caught error's, is said in place of the state: a PodmanError's kind already names its state. */
-  private fail(agentId: string, error: string, kind?: string): void {
-    this.set(agentId, failed(error))
+  /** The newest start's own settle: `measured` reads it from now on, and a start before it settles its own. */
+  private newestStart(agentId: string): () => void {
+    let resolve!: () => void
+    const done = new Promise<void>(settled => { resolve = settled })
+    const start = {
+      done,
+      settle: () => {
+        resolve()
+        const starts = this.measures.get(agentId)
+        if (starts?.delete(start) && starts.size === 0) this.measures.delete(agentId)
+      },
+    }
+    const starts = this.measures.get(agentId) ?? new Set()
+    this.measures.set(agentId, starts.add(start))
+    return start.settle
+  }
+
+  /**
+   * `kind`, a caught error's, is said in place of the state: a PodmanError's kind already names its state. `cause`, with
+   * `needs_setup`: why Podman needs it.
+   */
+  private fail(agentId: string, error: string, kind?: string, cause?: SetupCause): void {
+    const { platform } = this.deps.podman
+    const machine = this.deps.podman.machineName()
+    this.set(agentId, {
+      state: 'failed',
+      error,
+      ...(cause ? { cause } : {}),
+      ...(machine === null ? {} : { machine }),
+      ...(platform === 'darwin' || platform === 'linux' ? { platform } : {}),
+    })
     this.deps.measure(`agent_browser_failed_${error}`)
     this.deps.log(`agent browser ${agentId}: failed ${kind ? `· ${kind}` : `(${error})`}`)
   }
 
   private set(agentId: string, next: BrowserState): void {
     const shown = this.states.get(agentId)
-    if (shown?.state === next.state && shown.step === next.step && shown.error === next.error) return
+    if (shown && sameState(shown, next)) return
     this.states.set(agentId, next)
     this.deps.changed(agentId)
   }

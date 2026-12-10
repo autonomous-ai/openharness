@@ -347,7 +347,10 @@ is never in the saved layout or the desk.
   sends the clipboard's text, only while the screen shows) and the pane's ×
   (`Close Browser`). × only hides the tile: the browser runs on. Off, one
   centred line in 13, `A sandboxed Chrome the agent drives`, and the blue
-  `Start` under it. Ready, the screen fills the panel:
+  `Start` under it. From the person's Start until the computer says the
+  browser is on, the spinner over `Starting browser…`; a Start the computer
+  did not take, or took and still shows off 20 s later, goes back to off.
+  Ready, the screen fills the panel:
   the bundled noVNC page in the native webview, which the person uses as the
   agent does. It shows Chrome's window at 1:1, and the window follows the
   panel: the panel asks the computer for its size when the screen opens and
@@ -363,19 +366,63 @@ is never in the saved layout or the desk.
   `Stopping browser…`, never the starting line; a Stop the computer did not
   take, or took and still shows on 20 s later, goes back to what the browser
   shows. Otherwise one centred line in
-  13 with at most one blue button under it: the failed states' words (`Podman
-  is not running` and Retry, `Browser isn't set up` and Install on that
-  computer, `Set up Browser on Ken Mac first` from another, `Browser data
-  can't be read` alone) and the panel's own: `Browser is slow here` and Retry,
+  13 with at most one blue button under it. A failed state the person or the
+  agent can fix shows its fix, for the browser's computer (macOS or Linux, as
+  the computer says): the line, then, for a browser on another computer,
+  `On Mac Studio` (its computer's name) in 12 grey, so no one runs the
+  commands on their own, then each command that does it in the app's
+  command row (`CommandRow`, `shared/widgets/command_row.dart`: 13 monospace
+  after `$`, selectable, the whole row a tap that copies it, its copy icon a
+  green check for 1.4 s), `or` in 12 grey between two, then `or ask the
+  agent to do it` in 12 grey, then the button; a tile too short for it
+  scrolls.
+  The commands are the ones the agent's CLI prints, and name the Podman
+  machine the browser runs on. On macOS: `Podman needs 3 GB of memory, 4 GB
+  advised. Stopping its machine stops what runs in it.` with `podman machine
+  stop && podman machine set --memory 4096 && podman machine start` and
+  Retry; `Podman isn't installed` with `brew install podman && podman machine
+  init --memory 4096 && podman machine start`, `Podman has no machine` with
+  `podman machine init --memory 4096 && podman machine start` and `Podman's
+  machine won't start` with `podman machine start`, each with Install on
+  that computer and none from another; `Install Podman yourself` with `brew
+  install podman`; `Podman is older than 4.6. Upgrade it with Homebrew, or
+  if Homebrew didn't install it, install the newer one from podman.io.` with
+  `brew upgrade podman`; `Podman's machine runs but isn't answering.
+  Restarting it stops what runs on it.` with `podman machine stop && podman
+  machine start`; each with Retry. On Linux, where Podman has no machine:
+  `Ken Mac has less than 3 GB for Podman; the browser can't run on it.`
+  alone with Retry; `Podman isn't installed. Install it with your package
+  manager. If it gives no 4.6 or newer, get one from podman.io.` with `sudo
+  apt install podman` or `sudo dnf install podman`, which the person runs
+  in their own terminal (nothing in the panel asks for a password), and
+  Install; `Install Podman yourself with your package manager. If it gives
+  no 4.6 or newer, get one from podman.io.` and `Podman is older than 4.6.
+  Update it with your package manager. If it gives no 4.6 or newer, get one
+  from podman.io.` with the same two commands and Retry; `Podman isn't
+  answering` with `podman info` and Retry. On both,
+  `Too many browsers on Ken Mac. Stop one, then retry.` alone with Retry. A
+  line with no command has no `or ask the agent to do it`, nor does one whose
+  command needs an admin password (`sudo`), which an agent can't give. A computer with an
+  older Harness, which does not say which it is, gets the failed states'
+  words alone (`Podman is not running` and Retry, `Browser isn't set up` and
+  Install on that computer, `Set up Browser on Mac Studio first` alone from
+  another, `Browser data can't be read` alone), as do the states no command
+  fixes (a setup with no cause too). Then the panel's own: `Browser is slow here` and Retry,
   `Browser lost its connection` and Retry (after the panel's one silent
   reconnect), `Browser is open in too many places`, `Only its owner can open
   this browser`, `Reconnect this machine to open its browser`, `This computer
   can't show the browser`. A request the computer did not take adds one 12
   grey line under what the panel shows: `Update Harness on Mac Studio first`
   from an older Harness, `Browser doesn't run on Windows yet`, `Only its owner
-  can open this browser`, any other `Browser isn't available on Mac Studio
-  right now`. The gallery draws the button plain, open and running, and the
-  tile off, running, failed and stopping.
+  can open this browser`, `Faye isn't running` (the agent's name as its pane
+  shows it, `Agent` with none), `Browser didn't answer. Try again.`, `Browser
+  isn't available for this agent`, any
+  other `Browser isn't available on Mac Studio right now`; it goes at the
+  next request or when the browser comes on. The gallery draws
+  the button plain, open and running, and the tile off, starting, refused
+  (`Faye isn't running` under Start), running, failed with its fix (too little
+  memory on a Mac's `podman-machine-default`, seen from another computer) and
+  stopping.
 - **Browser settings** (`BrowserSettingsPage`, `browser/browser_settings_page.dart`).
   Inside the agent's Browser tile, read from and saved to the agent's
   computer only. `‹ Browser settings` (a compact quiet `DesktopPill` with a

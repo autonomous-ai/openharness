@@ -64,6 +64,15 @@ describe('StateFile', () => {
     expect(file.read()).toEqual({ browsers: { a1: settings }, deleting: ['a2'], setup: null, told: { a1: true } })
   })
 
+  it('a file with no held reads as nobody held, and update keeps a held it does not know', () => {
+    writeFileSync(path, JSON.stringify({ browsers: { a1: settings }, deleting: [], setup: null }), { mode: 0o600 })
+    const file = new StateFile(path)
+    expect(file.read().held).toBeUndefined()
+    file.update(s => { s.held = { a1: true } })
+    file.update(s => { s.deleting.push('a2') })
+    expect(file.read()).toEqual({ browsers: { a1: settings }, deleting: ['a2'], setup: null, held: { a1: true } })
+  })
+
   it("an entry's profile is read back as written, and an entry without one is read as before", () => {
     // a2 took a1's browser with its pane; a3's never moved, and its entry is what an older CLI writes and reads.
     writeFileSync(path, JSON.stringify({ browsers: { a3: settings }, deleting: [], setup: null }), { mode: 0o600 })
