@@ -137,7 +137,7 @@ describe("tier A's fake apps", () => {
 
   it("the app shows what a link opens: the Claude app's mod says its attach, the ChatGPT app's window its Codex name", async () => {
     const w = fakeWorld('darwin', { front: 'chatgpt' })
-    w.codexHome.name(t2.id, 'Eval Renamed')
+    w.codexHome.names([[t2.id, 'Eval Renamed']])
     // b runs: its Claude Code's mod says the attach.
     await startSession(w.world, 'b')
     w.ran(opener('darwin', claudeLink(b.localId!), CLAUDE_APP))
