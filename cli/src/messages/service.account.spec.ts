@@ -523,6 +523,13 @@ describe('harness show by an account name (`resolve`, the spec\'s section 5)', (
     expect(await t.ask({ action: 'resolve', name: 'p' })).toEqual({ error: 'AMBIGUOUS_RECIPIENT', detail: '"p" could be pm-pm or phone-phon.' })
   })
 
+  it('a name no harness has is no refusal: the CLI shows by it as before, so it is neither logged nor counted', async () => {
+    const t = setup()
+    expect(await t.ask({ action: 'resolve', name: 'nobody' })).toMatchObject({ error: 'UNKNOWN_RECIPIENT' })
+    expect(logged.filter((line) => line.includes(' refused · '))).toEqual([])
+    expect(t.counted()).toEqual([])
+  })
+
   it('off, it says Agent Messages are off', async () => {
     setAgentSettingsForTest(root, { agentMessages: false })
     const t = setup()
@@ -696,15 +703,16 @@ describe('the measures (counts only: no name, id or content)', () => {
     // `harness send --file`, refused at its file's first request for what its message would be.
     const bytes = Buffer.from('the build')
     expect(await t.ask({ action: 'file_begin', pane: '%1', to: 'builder', name: 'build.txt', size: bytes.length, sha256: sha(bytes) })).toMatchObject({ error: 'TOO_OLD' })
+    // A show of a name no harness has is today's show, no refusal.
     expect(await t.ask({ action: 'resolve', name: 'nobody' })).toMatchObject({ error: 'UNKNOWN_RECIPIENT' })
     expect(await t.ask({ action: 'resolve', name: 'p' })).toMatchObject({ error: 'AMBIGUOUS_RECIPIENT' })
     expect(await t.ask({ action: 'resolve', name: 'harness-stra' })).toMatchObject({ error: 'OTHER_ACCOUNT' })
     expect(t.counted()).toEqual(['agent_messages_refused_unknown', 'agent_messages_refused_ambiguous', 'agent_messages_refused_too_old',
-      'agent_messages_refused_too_old', 'agent_messages_refused_unknown', 'agent_messages_refused_ambiguous', 'agent_messages_refused_other_account'])
+      'agent_messages_refused_too_old', 'agent_messages_refused_ambiguous', 'agent_messages_refused_other_account'])
     // A refusal for another reason counts none of these; a key command counts its own measure alone (keySend.ts).
     expect(await t.ask({ action: 'send', pane: '%1', to: 'api', text: '' })).toMatchObject({ error: 'USAGE' })
     expect(await t.ask({ action: 'keys', pane: '%1', to: 'nobody', keys: ['Enter'] })).toMatchObject({ error: 'UNKNOWN_RECIPIENT' })
-    expect(t.counted().slice(7)).toEqual(['agent_keys_refused_not_in_tab'])
+    expect(t.counted().slice(6)).toEqual(['agent_keys_refused_not_in_tab'])
   })
 
   it('counts a request that did not come from the computer it names on the computer that refused it', async () => {
