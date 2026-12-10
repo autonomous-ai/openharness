@@ -964,7 +964,9 @@ describe('the person\'s Start and Stop', () => {
     expect(asked().some(call => call.startsWith('create '))).toBe(false)
   })
 
+  // Its browser has an entry from before the update: the state file holds it, so its person's Stop is kept.
   it('a Stop before the legacy row arrives is not undone by its Browser flag', async () => {
+    saveState({ a1: defaultSettings(HOST) })
     const sw = startSwitching([])
     await sw.requests.agent_browser_stop!({ agentId: 'a1' }, LOCAL)
     sw.rows.set('a1', session('a1'))
@@ -1155,24 +1157,62 @@ describe('the person\'s Start and Stop', () => {
     expect(sw.port.published('a1')).toBeUndefined()
     expect(log).toHaveBeenCalledWith('agent browser a1: its Stop was not kept · EACCES')
     await eventually(() => expect(secretsRemoved('a1')).toBe(2))
-    // An id of no agent that runs here is not logged.
-    await sw.requests.agent_browser_stop!({ agentId: 'x\ny' }, LOCAL)
+    // An agent that does not run here is not named, and an id of none is never logged.
+    sw.end('a1')
+    await sw.requests.agent_browser_stop!({ agentId: 'a1' }, LOCAL)
     expect(log).toHaveBeenCalledWith('agent browser: its Stop was not kept · EACCES')
+    await sw.requests.agent_browser_stop!({ agentId: 'x\ny' }, LOCAL)
     expect(log.mock.calls.flat().join('\n')).not.toContain('x\ny')
   })
 
-  // The map is bounded by the agents of this computer (spec § Data): an id a request makes up is never held.
-  it('the person\'s Stop holds only an agent of this computer; one the core does not answer for is still stopped', async () => {
-    const known: Record<string, boolean | null> = { a1: null, b1: true, nobody: false }
-    const sw = startSwitching(undefined, { options: { hasAgent: async agentId => known[agentId] ?? null } })
+  // The map is bounded by the agents of this computer (spec § Data): it holds an agent that runs here, or an id the state
+  // file already holds, and is decided without the core. Waiting for the core's answer, a Stop that had none held
+  // nothing, and the agent's next command started the browser its person had stopped (review, #5080).
+  it('the person\'s Stop holds an agent not running here that the state file holds, with no answer from the core', async () => {
+    const hasAgent = vi.fn(async () => null)
+    const sw = startSwitching(undefined, { agents: { ofPane: async () => ({ agentId: 'a1', guest: false }) }, options: { hasAgent } })
     await sw.requests.agent_browser_start!({ agentId: 'a1' }, LOCAL)
     await ready(sw.port, 'a1')
     sw.end('a1')
-    for (const agentId of ['a1', 'b1', 'nobody']) expect(await sw.requests.agent_browser_stop!({ agentId }, LOCAL)).toEqual({ ok: true })
-    expect(savedState().held).toEqual({ b1: true })
+    expect(await sw.requests.agent_browser_stop!({ agentId: 'a1' }, LOCAL)).toEqual({ ok: true })
+    expect(savedState().held).toEqual({ a1: true })
     expect(turnedOn()).toEqual({})
     sw.attach('a1')
     expect(sw.port.published('a1')).toBeUndefined()
+    expect(await sw.requests.agent_browser_run!({ pane: '%7', ancestors: ANCESTORS, command: 'snapshot', args: {} }, LOCAL)).toEqual({ error: 'HELD' })
+    expect(hasAgent).not.toHaveBeenCalled()
+  })
+
+  // Its work waited for the core's answer: a Start sent after it was overtaken, and the browser ended off and held.
+  it('the person\'s Stop then Start of an agent not running here end on, in the order they were sent', async () => {
+    let answer: ((here: boolean | null) => void) | undefined
+    const sw = startSwitching(undefined, { options: { hasAgent: () => new Promise(resolve => { answer = resolve }) } })
+    await sw.requests.agent_browser_start!({ agentId: 'a1' }, LOCAL)
+    await ready(sw.port, 'a1')
+    sw.end('a1')
+    const stopping = sw.requests.agent_browser_stop!({ agentId: 'a1' }, LOCAL)
+    sw.attach('a1')
+    const starting = sw.requests.agent_browser_start!({ agentId: 'a1' }, LOCAL)
+    answer?.(true)
+    expect(await stopping).toEqual({ ok: true })
+    expect(await starting).toEqual({ ok: true })
+    expect(turnedOn()).toEqual({ a1: true })
+    expect(savedState().held ?? {}).toEqual({})
+    await ready(sw.port, 'a1')
+  })
+
+  // A state file wakes this service, and Podman, at every start of the core (core/agentBrowserLink.ts
+  // `wakeAgentBrowser`); and an id a request makes up is never kept, even one the core would vouch for.
+  it('a Stop of an id the state file does not hold writes nothing, and makes no state file', async () => {
+    const sw = startSwitching(undefined, { options: { hasAgent: async () => true } })
+    expect(await sw.requests.agent_browser_stop!({ agentId: 'nobody' }, LOCAL)).toEqual({ ok: true })
+    expect(existsSync(join(dataDir, 'agent-browser.json'))).toBe(false)
+    await sw.requests.agent_browser_start!({ agentId: 'a1' }, LOCAL)
+    await ready(sw.port, 'a1')
+    const before = readFileSync(join(dataDir, 'agent-browser.json'), 'utf8')
+    for (const agentId of ['nobody', 'x\ny']) expect(await sw.requests.agent_browser_stop!({ agentId }, LOCAL)).toEqual({ ok: true })
+    expect(readFileSync(join(dataDir, 'agent-browser.json'), 'utf8')).toBe(before)
+    expect(sw.port.published('a1')).toEqual({ state: 'ready' })
   })
 
   it('the person\'s Stop holds the browser; their Start lifts the hold', async () => {
