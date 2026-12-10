@@ -883,6 +883,68 @@ void main() {
       expect(messages.trafficFor('web'), 1);
     });
 
+    test('a message from a harness in two tabs is traffic in each of them, '
+        'once', () async {
+      // The sender is in `app` and `ops`, each copy naming the recipient's
+      // `web` alone: neither names the sender's other tab.
+      Map<String, dynamic> copy(String tabId, String way, String other) => {
+        ...recent('m0000005', ago: const Duration(seconds: 5)),
+        'tabId': tabId,
+        'otherTabs': {
+          'way': way,
+          'tabIds': [other],
+        },
+      };
+      final messages = AgentMessagesController(
+        read: backend.read,
+        request: (_, payload) async => {
+          'messages': [
+            if (payload['tabId'] == 'app') copy('app', 'to', 'web'),
+            if (payload['tabId'] == 'ops') copy('ops', 'to', 'web'),
+            if (payload['tabId'] == 'web') copy('web', 'from', 'app'),
+          ],
+        },
+        nameOf: (_, _) => null,
+        now: () => now,
+      );
+      addTearDown(messages.dispose);
+      final tabs = <AgentMessagesRemoteTab>[
+        (tabId: 'app', machineIds: ['laptop']),
+        (tabId: 'ops', machineIds: ['laptop']),
+        (tabId: 'web', machineIds: ['laptop']),
+      ];
+      await messages.pollRemote(tabs);
+      await messages.pollRemote(tabs);
+      expect(
+        [for (final tab in ['app', 'ops', 'web']) messages.trafficFor(tab)],
+        [1, 1, 1],
+      );
+    });
+
+    test('a message whose frame came here is no traffic again when its tab is '
+        'read from another computer', () async {
+      final messages = AgentMessagesController(
+        read: backend.read,
+        request: (_, _) async => {
+          'messages': [
+            {
+              ...recent('m0000002', ago: const Duration(seconds: 5)),
+              'tabId': 'tab',
+            },
+          ],
+        },
+        nameOf: (_, _) => null,
+        now: () => now,
+      );
+      addTearDown(messages.dispose);
+      messages.handleEvent(_sent(id: 'm0000002', state: 'delivered'));
+      final framed = messages.trafficFor('tab');
+      await messages.pollRemote([
+        (tabId: 'tab', machineIds: ['laptop']),
+      ]);
+      expect(messages.trafficFor('tab'), framed);
+    });
+
     test('older messages are remembered, not announced', () async {
       final messages = AgentMessagesController(
         read: backend.read,
