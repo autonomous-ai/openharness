@@ -72,7 +72,7 @@ export interface AccountScope {
   /** The account's own tabs (never one another account shares here: `id === sharedTabId`), each with only its own
    *  panes: no `accountId`, on one of the account's machines. */
   tabs: DirectoryTab[]
-  /** Every harness of those tabs, once by agent id, in directory order. */
+  /** Every harness of those tabs, once by computer and agent id, as `inAccount` compares them, in directory order. */
   members: Member[]
 }
 
@@ -89,7 +89,10 @@ export function accountScope(directory: Directory, own: (machineId: string) => b
     if (tab.id === tab.sharedTabId) continue
     const panes = tab.panes.filter((p) => p.accountId === undefined && own(p.machineId))
     tabs.push({ ...tab, panes })
-    for (const p of panes) if (!seen.has(p.agentId)) { seen.add(p.agentId); members.push(p) }
+    for (const p of panes) {
+      const key = `${p.machineId}/${p.agentId}`
+      if (!seen.has(key)) { seen.add(key); members.push(p) }
+    }
   }
   return { tabs, members }
 }
