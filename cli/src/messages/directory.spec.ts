@@ -144,4 +144,19 @@ describe('the account in the directory', () => {
     await directory.refresh(true)
     expect(logged).toEqual(['[agent-messages] directory · 4 panes · 3 tabs', '[agent-messages] directory · 4 panes · 3 tabs'])
   })
+
+  it('says when it was last read well: a failed read keeps the last answer, and its time', async () => {
+    let clock = 1_000, down = false
+    const directory = new MessageDirectory({ read: async () => { if (down) throw new Error('down'); return answer([]) }, self: () => 'm1', now: () => clock })
+    expect(directory.lastRead()).toBe(-Infinity)
+    await directory.refresh()
+    expect(directory.lastRead()).toBe(1_000)
+    clock = 90_000
+    down = true
+    expect(await directory.refresh()).not.toBeNull()
+    expect(directory.lastRead()).toBe(1_000)
+    down = false
+    await directory.refresh()
+    expect(directory.lastRead()).toBe(90_000)
+  })
 })

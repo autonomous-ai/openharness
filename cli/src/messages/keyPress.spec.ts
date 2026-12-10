@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { AgentClientError, type Daemon, type Where } from '../agentClient/daemon.js'
 import type { Directory, DirectoryTab, Member } from './directory.js'
 import { KEYS_TIMES, keysLogLine, type KeyPressRequest, type KeyPressResult, type KeysCode, type KeysEntry } from './keys.js'
-import { createKeyPress, localDoor, REFUSALS_KEPT, type KeyPressDeps } from './keyPress.js'
+import { createKeyPress, DIRECTORY_STALE_MS, localDoor, REFUSALS_KEPT, type KeyPressDeps } from './keyPress.js'
 import type { LogTab } from './logTabs.js'
 
 /* The target's computer: it judges a key command from its own directory, read fresh, and from the relay's record of the
@@ -48,6 +48,7 @@ function setup(over: Partial<KeyPressDeps> & { directory?: Directory | null } = 
     self: () => 'm1',
     on: () => true,
     refresh: vi.fn(async () => directory),
+    lastRead: () => 1_000,
     ownMachine: (machineId) => ['m1', 'm2', 'm3'].includes(machineId),
     live: (agentId) => (['builder', 'pm', 'guest'].includes(agentId) ? { engine: 'claude' } : null),
     door: vi.fn(async (): Promise<Record<string, unknown>> => ({ ok: true })),
@@ -306,6 +307,16 @@ describe('createKeyPress', () => {
     release(directoryOf(app, web))
     expect(await pressing).toEqual({ state: 'sent' })
     expect(waiting.deps.door).toHaveBeenCalledTimes(1)
+  })
+
+  it('judges a command only from tabs read in the last minute: a failed read keeps an answer that may be older', async () => {
+    // The read failed, and the directory kept its last good answer: as old as a minute, it is judged on as today.
+    const recent = setup({ lastRead: () => 1_000 - DIRECTORY_STALE_MS })
+    expect(await recent.press(request())).toEqual({ state: 'sent' })
+    // Older, it may name a leader the tab setting has changed since: nothing is pressed.
+    const stale = setup({ lastRead: () => 1_000 - DIRECTORY_STALE_MS - 1 })
+    expect(await stale.press(request())).toEqual({ error: 'DIRECTORY_UNAVAILABLE' })
+    expect(stale.deps.door).not.toHaveBeenCalled()
   })
 
   it('presses nothing once its time to reach the door has passed', async () => {
