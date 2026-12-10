@@ -45,6 +45,8 @@ export interface KeyPressDeps {
   record(entry: KeysEntry, result: KeyPressResult, reason?: string): void
   log(line: string): void
   now(): number
+  /** This computer's name as the person knows it: the one to update when its daemon has no key door. */
+  computer(): string
 }
 
 /**
@@ -99,7 +101,7 @@ export function createKeyPress(deps: KeyPressDeps): (request: KeyPressRequest, a
       if (tabId) {
         const entry: KeysEntry = { id, tabId, from, to, keys, at, ...(tabs.length ? { tabs } : {}) }
         if ('state' in result) deps.record(entry, result)
-        else deps.record(entry, result, keysRefusal(result.error, { name: to.name }))
+        else deps.record(entry, result, keysRefusal(result.error, { name: to.name, computer: deps.computer() }))
       } else {
         refused.set(id, { sender: senderOf(request), result })
         if (refused.size > REFUSALS_KEPT) refused.delete(refused.keys().next().value!)

@@ -63,8 +63,6 @@ describe('keysRefusal', () => {
       ['THEIR_TAB', {}, 'api is in another account\'s tab, not yours'],
       ['NOT_YOURS', {}, 'That request did not come from the computer it names.'],
       ['TOO_OLD', { computer: 'laptop' }, 'Update Harness on laptop.'],
-      // A computer this one has no name for is named by its harness.
-      ['TOO_OLD', {}, 'Update Harness on api\'s computer.'],
       ['CHANGED', {}, 'api changed, ask again'],
       ['OFFLINE', {}, 'api\'s computer is offline'],
       ['UNCONFIRMED', {}, 'api may have taken the keys: read it with harness show before pressing again'],

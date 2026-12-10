@@ -67,7 +67,8 @@ export function terminalKey(key: KeyName): string {
   return key === 'Esc' ? 'Escape' : key
 }
 
-/** One line the sender can act on, naming the harness by this computer's name for it, and the computer by its name. */
+/** One line the sender can act on, naming the harness by this computer's name for it, and the computer by its name.
+ *  Every caller whose code may be TOO_OLD gives `computer`: the person updates a computer, never a harness. */
 export function keysRefusal(code: KeysCode, said: { name?: string; key?: string; retryIn?: number; computer?: string }): string {
   const name = said.name ?? 'the teammate'
   switch (code) {
@@ -86,7 +87,7 @@ export function keysRefusal(code: KeysCode, said: { name?: string; key?: string;
     case 'THEIR_TAB': return `${name} is in another account's tab, not yours`
     // The relay's record of the asking computer is not the one the request names: `tell`, `started` and `handed` say it too.
     case 'NOT_YOURS': return NOT_FROM_ASKER
-    case 'TOO_OLD': return `Update Harness on ${said.computer ?? `${name}'s computer`}.`
+    case 'TOO_OLD': return `Update Harness on ${said.computer}.`
     case 'CHANGED': return `${name} changed, ask again`
     case 'OFFLINE': return `${name}'s computer is offline`
     // The keys may have gone in before the answer was lost: pressing again could answer the next dialog too.

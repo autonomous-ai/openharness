@@ -1882,6 +1882,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     record: recordKeys,
     log: (line) => console.log(line),
     now,
+    computer: () => machineName(self()),
   })
 
   const keySend = createKeySend({
@@ -1943,7 +1944,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     // This machine's own harnesses press with `keys`, named by their pane: never as another machine's.
     if (request.from.machineId === self()) throw new MessageError('NOT_FROM_THERE', 'A key command from this machine is pressed here, not handed over.')
     const result = await pressKeys(request, asker.machine?.machineId ?? '')
-    if ('error' in result) throw new MessageError(result.error, keysRefusal(result.error, { name: request.to.name }))
+    if ('error' in result) throw new MessageError(result.error, keysRefusal(result.error, { name: request.to.name, computer: machineName(self()) }))
     return { state: 'sent' }
   }
 

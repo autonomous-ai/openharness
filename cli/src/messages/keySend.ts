@@ -156,7 +156,7 @@ export function createKeySend(deps: KeySendDeps): (payload: Record<string, unkno
     }
     if (way === 'here') {
       const result = await deps.pressHere(request, me.machineId)
-      if ('error' in result) throw refusal(result.error, { name: mate.name })
+      if ('error' in result) throw refusal(result.error, { name: mate.name, computer: deps.computer(mate.member.machineId) })
       return request.id
     }
     const entry: KeysEntry = { id: request.id, tabId: placed.tabId, from: request.from, to: request.to, keys: checked.keys, at, tabs: placed.tabs }
