@@ -368,9 +368,10 @@ class _TerminalPanelState extends State<TerminalPanel>
   // selection or modifiers change. A new down always starts a fresh gesture.
   final _clipboardKeys = <PhysicalKeyboardKey>{};
 
-  // Copy on select (#5118). Only a person's mouse copies: a selection the app
-  // makes itself (Find, a restored selection, select all) never comes through
-  // a press, so it never writes the clipboard.
+  // Copy on select (#5118). Only a person's mouse copies: a drag, or a second
+  // or third click. A selection the app makes itself (Find, a restored
+  // selection, select all) comes through no such press, so it never writes
+  // the clipboard.
   PointerDownEvent? _selectPress;
   // How far the press has moved: past a mouse's pan slop, xterm drags.
   double _selectTravel = 0;
@@ -1945,10 +1946,12 @@ class _TerminalPanelState extends State<TerminalPanel>
       if (click && _clicks == 3) {
         _selectLine(event.position);
       } else if (!_selectionChanged ||
-          // A drag that ends in the cell it began in selects just that cell:
-          // a click that slipped, not a selection.
-          (!click &&
-              _gestureCell(press.position) == _gestureCell(event.position))) {
+          // One click selects nothing in xterm, so what changed was not the
+          // person's; a drag that ends in the cell it began in selects just
+          // that cell: a click that slipped, not a selection.
+          (click
+              ? _clicks == 1
+              : _gestureCell(press.position) == _gestureCell(event.position))) {
         return;
       }
       // The listener fills the pane's stack, so its local point is the stack's.
