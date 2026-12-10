@@ -62,16 +62,18 @@ cc "${cflags[@]}" -I"$fw/main" -I"$pro/main" -o "$out/test_max_beep" "$here/test
    "$pro/main/audio/beep_tone.c"
 "$out/test_max_beep"
 
-# The Pro's Needs you card, compiled alone under the Pro's cable-task cap of 1 KB: the card runs on the Max's
-# cable_link task too.
+# The Pro's Needs you card and Apps view, each compiled alone under the Pro's cable-task cap of 1 KB: both run on
+# the Max's cable_link task too.
 cc "${cflags[@]}" -Wframe-larger-than=1024 -I"$pro/main" -I"$pro/main/pod" -c -o "$out/pod_card.o" \
    "$pro/main/pod/pod_card.c"
+cc "${cflags[@]}" -Wframe-larger-than=1024 -I"$pro/main" -I"$pro/main/pod" -c -o "$out/pod_apps.o" \
+   "$pro/main/pod/pod_apps.c"
 
 # The cable's callbacks into the Pod model, the order by need, the pages and the library sweep. pod_card.o is linked
 # with the Pod model and needs.c alone, all it may use; M3's card drives it.
 cc "${cflags[@]}" -I"$fw/main/app" -I"$pro/main/display" -I"$pro/main" -I"$pro/main/pod" -o "$out/test_max_feed" \
-   "$here/test_max_feed.c" "$out/max_feed.o" "$out/max_talk.o" "$out/pod_card.o" "$pro/main/pod/pod_model.c" \
-   "$pro/main/pod/needs.c"
+   "$here/test_max_feed.c" "$out/max_feed.o" "$out/max_talk.o" "$out/pod_card.o" "$out/pod_apps.o" \
+   "$pro/main/pod/pod_model.c" "$pro/main/pod/needs.c"
 "$out/test_max_feed"
 
 # Talk's rules alone: start, the mic opening, silence, send, cancel, the reply and orphans.
@@ -86,8 +88,8 @@ voice_inc=(-I"$fw/main/app" -I"$pro/main" -I"$pro/main/app" -I"$pro/main/display
 cc "${cflags[@]}" -DPRO_VOICE_TEST_HOOK -Wframe-larger-than=1024 "${voice_inc[@]}" -c -o "$out/pro_voice.o" \
    "$pro/main/audio/pro_voice.c"
 cc "${cflags[@]}" -DPRO_VOICE_TEST_HOOK "${voice_inc[@]}" -o "$out/test_max_talk_voice" "$here/test_max_talk_voice.c" \
-   "$out/max_talk.o" "$out/max_feed.o" "$out/pro_voice.o" "$out/pod_card.o" "$pro/main/pod/pod_model.c" \
-   "$pro/main/pod/needs.c" -lpthread
+   "$out/max_talk.o" "$out/max_feed.o" "$out/pro_voice.o" "$out/pod_card.o" "$out/pod_apps.o" \
+   "$pro/main/pod/pod_model.c" "$pro/main/pod/needs.c" -lpthread
 "$out/test_max_talk_voice"
 
 # The update over the cable: the Pro's fw_update.c and its host test, where they are, built with the Max's flags. Its

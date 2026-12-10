@@ -38,7 +38,7 @@ cc -std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Werror -O1 -g -DHT_WIDTH=1920 -DHT_
    -DHT_NEEDS_PITCH=48 -DHT_NEEDS_WINDOW=240 -DHT_NEEDS_WINDOW_LINE=192 \
    -I"$fw/main/app" -I"$pro/main/display" -I"$pro/main" -I"$pro/main/pod" -o "$out/max_render" "$here/max_render.c" \
    "$fw/main/app/max_feed.c" "$fw/main/app/max_talk.c" "$fw/main/app/max_view.c" "$fw/main/app/max_app_icons.c" \
-   "$pro/main/pod/pod_card.c" \
+   "$pro/main/pod/pod_card.c" "$pro/main/pod/pod_apps.c" \
    "$out/max_fonts.c" "$out/pro_fonts.c" "$pro/main/display/terminal.c" "$pro/main/display/pro_canvas.c" \
    "$pro/main/pod/pod_draw.c" "$pro/main/pod/pod_pet.c" "$pro/main/pod/pets.c" "$pro/main/pod/pets_ask.c" \
    "$pro/main/pod/pets_codex.c" "$pro/main/pod/engine_logos.c" "$pro/main/pod/pod_shared.c" \
