@@ -22,22 +22,31 @@ import { env } from '../config/env.js'
  * than one naming the interpreter we are demonstrably running on.
  */
 export function managedNodePath(): string {
-  return installedNodePath() ?? process.execPath
+  return currentNode(false) ?? process.execPath
 }
 
 /**
- * The managed Node `current-node` names, only where an install put it: an executable file whose real path is inside the
- * runtime folder's, so a link or junction on the way that leads out of it is no install. Both sides real paths, as
+ * The managed Node `current-node` names, only where an install put it: its real path is inside the runtime folder's
+ * too, so a link or junction on the way that leads out of it is no install. Both sides real paths, as
  * lib/windows/installLayout.ts currentCli compares them: the runtime folder may itself be reached through a link (a
- * home, or macOS's /var). The path as named, which hook commands keep. Null otherwise, and where either cannot be
- * resolved; never [process.execPath]: an allow rule names only a file the install wrote
- * (engines/kit/hookSettings.ts installedFiles).
+ * home, or macOS's /var). The path as named. Null otherwise, and where either cannot be resolved; never
+ * [process.execPath]: an allow rule names only a file the install wrote (engines/kit/hookSettings.ts installedFiles).
  */
 export function installedNodePath(): string | null {
+  return currentNode(true)
+}
+
+/**
+ * The one reader of `current-node`: the executable file it names in the runtime folder, its path resolved before that
+ * is checked, and with [real] its real path in the folder's too. Without it a Node reached through a link there is the
+ * one that runs, as named: what the daemon, its service and its hooks have always run (e2e/cli.e2e.ts).
+ */
+function currentNode(real: boolean): string | null {
   const runtime = resolve(env.ADAPTER_RUNTIME_DIR)
   try {
     const node = resolve(runtime, readFileSync(join(runtime, 'current-node'), 'utf-8').trim())
-    if (!realpathSync(node).startsWith(realpathSync(runtime) + sep) || !statSync(node).isFile()) return null
+    if (!node.startsWith(runtime + sep) || !statSync(node).isFile()) return null
+    if (real && !realpathSync(node).startsWith(realpathSync(runtime) + sep)) return null
     accessSync(node, constants.X_OK)
     return node
   } catch {
