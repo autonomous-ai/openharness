@@ -1,14 +1,13 @@
 /**
- * The target's computer: a key command from a harness that leads a tab of the account, into one here that leads none
- * (docs/plans/2026-12-10-account-agent-messages-design.md, section 6; docs/plans/2026-12-08-leader-sends-keys-design.md,
- * "The leader check, on the receiving computer"). Everything is judged here, on the computer that holds the target's
- * pane, from its own Agent Messages directory read fresh and the relay's record of the computer that asked: the request's
- * word (the computer it names, an account, a leader it says it is) decides nothing. Then the keys go through this
- * computer's own local API as its owner's tool (`agent_keys`, core/input.ts), which presses them in the pane under its
- * write lock and the control lease.
+ * The target's computer: a key command from any harness of the account, into another here
+ * (docs/plans/2026-12-10-account-agent-messages-design.md, section 6; docs/plans/2026-12-11-remove-tab-leader-design.md,
+ * section 1). Everything is judged here, on the computer that holds the target's pane, from its own Agent Messages
+ * directory read fresh and the relay's record of the computer that asked: the request's word (the computer it names, an
+ * account) decides nothing. Then the keys go through this computer's own local API as its owner's tool (`agent_keys`,
+ * core/input.ts), which presses them in the pane under its write lock and the control lease.
  */
 import { AgentClientError, type Daemon, openDaemon, type Where } from '../agentClient/daemon.js'
-import { accountScope, accountTabsOf, type Directory, inAccount, keysTab, leads, type Member } from './directory.js'
+import { accountScope, accountTabsOf, type Directory, inAccount, keysTab, type Member } from './directory.js'
 import { type LogTab, logTabsFor } from './logTabs.js'
 import { MessageError } from './model.js'
 import { KEYS_TIMES, KeyRate, keysLogLine, keysRefusal, terminalKey, type KeyPressRequest, type KeyPressResult,
@@ -23,8 +22,8 @@ export type KeyDoor = (agentId: string, keys: string[], by: { engine: string; de
 export const REFUSALS_KEPT = 200
 
 /** How old the last good read of the tabs may be for a key command to be judged on it. A failed read keeps the last
- *  answer, which could name a leader the tab setting has since changed by any length of time (security review,
- *  2026-12-10); a minute is the most a press trusts. */
+ *  answer, which could list a harness in a tab it has since left by any length of time (security review, 2026-12-10); a
+ *  minute is the most a press trusts. */
 export const DIRECTORY_STALE_MS = 60_000
 
 /** Said for a command under an id this computer keeps for another: answered as the same command, it would tell another
@@ -46,11 +45,12 @@ export interface KeyPressDeps {
   live(agentId: string): { engine: string } | null
   /** Whether a harness's computer keeps it out of the account, or may: this computer's by its session's `guest`; another
    *  of the account's as its last answer to `who` marked it (started for a guest, or working in another account's tab),
-   *  or while no answer of it named the harness (service.ts `heard`). Not the account's: no leader of the account presses
-   *  keys in it, and it leads no tab of the account whatever a tab setting names. */
+   *  or while no answer of it named the harness (service.ts `heard`). Not the account's: it presses no keys, and none are
+   *  pressed in it. */
   outside(member: Member): boolean
   /** Whether a computer judges by the account's rules: this one, or another whose last answer to `who` carried the
-   *  account mark (service.ts `scopes`). */
+   *  account mark (service.ts `scopes`). Any other marks none of its harnesses as a guest's or as in another account's
+   *  tab, so any of them could be either: none is the account's here. */
   accountRules(machineId: string): boolean
   /** Asks the sender's computer for its harnesses' names and marks, as `harness send` asks, at most once a minute
    *  a computer (service.ts `learnNames`); nothing for one here. */
@@ -74,7 +74,7 @@ export interface KeyPressDeps {
 /**
  * The door's answer (core/input.ts `agent_keys`: `{ ok: true, pressed }`, or `{ ok: false, code, pressed, key?,
  * possibly? }`) as the sender reads it. A key that went in, or may have (`possibly`), makes any failure unconfirmed:
- * told the keys were not taken, the leader would press them again, and they could answer the dialog that came next.
+ * told the keys were not taken, the sender would press them again, and they could answer the dialog that came next.
  */
 function doorResult(answer: Record<string, unknown>): KeyPressResult {
   if (answer.ok === true) return { state: 'sent' }
@@ -101,16 +101,16 @@ export function createKeyPress(deps: KeyPressDeps): (request: KeyPressRequest, a
   const refused = new Map<string, { sender: string; result: KeyPressResult }>()
   /** Each sender's keys pressed here in the last minute: the sending computer keeps it to 60, and so does this one, so a
    *  computer of the account that does not (one changed, or from before its rate) presses no more here (security
-   *  review, 2026-12-11). Taken only for a leader of the account's tabs, which the backend caps at 24, and pruned to the
-   *  last minute at each use: no sender that went quiet stays. */
+   *  review, 2026-12-11). The senders are any harness of the account's tabs, which the desk caps at 24 tabs of 64 panes,
+   *  and the map is pruned to the last minute at each use: no sender that went quiet stays. */
   const rate = new KeyRate()
   /** Each sender's keys of the commands refused here and kept in the history, in the last minute, as many as it may
-   *  press and apart from them: a sender that leads no tab, or a leader into another, fills the history no faster than
-   *  a leader presses keys (security review, 2026-12-11). Past them, or past its rate, a command is refused as over the
-   *  rate and kept only with the refusals judged before a tab was known. */
+   *  press and apart from them: a sender refused again and again fills the history no faster than it presses keys
+   *  (security review, 2026-12-11). Past them, or past its rate, a command is refused as over the rate and kept only
+   *  with the refusals judged before a tab was known. */
   const refusals = new KeyRate()
   const senderOf = (request: KeyPressRequest): string => `${request.from.machineId}/${request.from.agentId}`
-  /** Logged here for a command from another computer: this computer's own leader's is logged once, where it was sent
+  /** Logged here for a command from another computer: a sender's on this computer is logged once, where it was sent
    *  (keySend.ts). */
   const logged = (asker: string, keys: KeyPressRequest['keys'], result: KeyPressResult): void => {
     if (asker !== deps.self()) deps.log(keysLogLine('pressed', keys, 'state' in result ? 'ok' : result.error))
@@ -124,7 +124,7 @@ export function createKeyPress(deps: KeyPressDeps): (request: KeyPressRequest, a
     const from: Member = { machineId: request.from.machineId, agentId: request.from.agentId }
     const to: Member = { machineId: request.to.machineId, agentId: request.to.agentId }
     const at = deps.now()
-    // One deadline from arrival: the leader's computer waits for this answer `KEYS_TIMES.ask`, and the tabs read from
+    // One deadline from arrival: the sender's computer waits for this answer `KEYS_TIMES.ask`, and the tabs read from
     // the backend can take longer than that.
     const deadlineMs = at + KEYS_TIMES.press
     let tabId: string | null = null
@@ -158,36 +158,35 @@ export function createKeyPress(deps: KeyPressDeps): (request: KeyPressRequest, a
     if (to.machineId !== deps.self()) return refuse('NOT_YOURS')
     if (!deps.on()) return refuse('TEAMMATE_OFF')
     // Its computer is asked whether it keeps the sender out of the account beside the read of the tabs: nothing else here
-    // may have asked it, and a sender it has not answered for leads nothing (security review, 2026-12-11).
+    // may have asked it, and a sender it has not answered for is not the account's (security review, 2026-12-11).
     const [directory] = await Promise.all([deps.refresh(), deps.learn(from)])
     if (!directory || deps.now() - deps.lastRead() > DIRECTORY_STALE_MS) return refuse('DIRECTORY_UNAVAILABLE')
-    // Only the account's own tabs, as just read, decide who leads and whose a harness is: another account's tab, or a
-    // pane its roster lists in one of the account's, never makes a leader (the PM's condition, 2026-12-10), and a
-    // harness of the account working in another account's tab is not the account's to press keys in, nor is one its
-    // computer started for a guest, this one or another that said so or has not said. A sender on a computer the
-    // directory does not list leads none of them, so it is refused as no leader: its computer is the relay's record. The
-    // machines are this read's: one paired a moment ago is in it, not in the one before.
-    const own = (pane: Member): boolean => deps.ownMachine(pane.machineId) && !deps.outside(pane)
+    // Only the account's own tabs, as just read, decide whose a harness is: another account's tab, or a pane its roster
+    // lists in one of the account's, never makes a harness the account's (the PM's condition, 2026-12-10), and a harness
+    // of the account working in another account's tab is not the account's to press keys from or in, nor is one its
+    // computer started for a guest, this one or another that said so or has not said, nor any on a computer that has not
+    // said it judges by the account's rules (security review, 2026-12-11). A sender on a computer the directory does not
+    // list is in none of the account's tabs: its computer is the relay's record. The machines are this read's: one paired
+    // a moment ago is in it, not in the one before.
+    const own = (pane: Member): boolean => deps.ownMachine(pane.machineId) && !deps.outside(pane) && deps.accountRules(pane.machineId)
     const scope = accountScope(directory, own, deps.self())
     const tabsOf = (member: Member): string[] => accountTabsOf(scope, member).map((tab) => tab.id)
-    // A sender in no tab of the account leaves the command's tab unknown: refused, and kept out of every tab's history.
     const primary = keysTab(scope, from, to)
     if (primary) {
       tabId = primary.id
       tabs = logTabsFor({ from, to: [to], here: (member) => member.machineId === deps.self(), primary: primary.id, tabsOf })
     }
-    if (!leads(scope, from)) return judged('NOT_LEADER')
-    // A computer that has not said it judges by the account's rules (an older one) marks none of its harnesses as a
-    // guest's or as in another account's tab, so its leader may be either: it presses keys only in a tab it leads with
-    // the target in it, as by that computer's own rule (security review, 2026-12-11).
-    if (!deps.accountRules(from.machineId) && !leads(scope, from, to)) return judged('NOT_LEADER')
-    // A stuck leader goes to the person: no leader presses keys in another, the PM, which leads its own tab, included.
-    if (leads(scope, to)) return judged('LEADS_TAB')
+    // A sender in no tab of the account leaves the command's tab unknown: refused, and kept out of every tab's history.
+    if (!inAccount(scope, from)) return refuse('NOT_IN_ACCOUNT')
+    // Never into itself: keys in its own pane would answer its own permission dialog, which is the person's. Defence in
+    // depth: no path reaches this today, as its own computer never names it (service.ts `reach` leaves the sender out)
+    // and a command handed over from this computer is refused NOT_FROM_THERE before it gets here.
+    if (from.machineId === to.machineId && from.agentId === to.agentId) return judged('UNKNOWN_RECIPIENT')
     if (!inAccount(scope, to)) return judged('OTHER_ACCOUNT')
     const harness = deps.live(to.agentId)
     if (!harness) return judged('NOT_RUNNING')
     // The same harness is the same agent id running the same engine: a "Change agent" to another engine is another
-    // harness, which the leader never saw; a restart of the same one is not.
+    // harness, which the sender never saw; a restart of the same one is not.
     if (request.engine !== undefined && request.engine !== harness.engine) return judged('CHANGED')
     // Nothing pressed, and said as what made it late: the read of the tabs.
     if (deps.now() >= deadlineMs) return judged('DIRECTORY_UNAVAILABLE')

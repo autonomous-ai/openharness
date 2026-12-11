@@ -220,8 +220,8 @@ Machine:
                                every harness, live or stopped (--limit=N, --json)
   harness send <name> "text"   from an agent's pane: message a harness of your account (Agent Messages,
                                Settings ▸ Experimental); \`harness send\` alone lists them
-  harness keys <name> <key>... from a harness that leads a tab: press Enter, Esc, an arrow, Tab or a digit
-                               in a harness of your account that leads none; \`harness keys --help\` lists them
+  harness keys <name> <key>... press Enter, Esc, an arrow, Tab or a digit in another harness of your
+                               account; \`harness keys --help\` lists them
   harness whoami               who you are to Harness: which agent, which machine, whether you may start harnesses
   harness ps [--all]           the harnesses here: state, who started each, what each is about
   harness show <name>          a harness's state and last turn: what it was asked and what it answered;

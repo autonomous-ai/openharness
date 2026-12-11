@@ -4,8 +4,8 @@ import '../shared/theme/app_theme.dart' as grid;
 import '../shared/theme/workspace_bar_style.dart';
 import 'agent_messages.dart';
 
-/// A message's mark in a pane header, right after the activity mark: `→ api`
-/// on the sender's pane and `← lead` on each recipient's, for a few seconds
+/// A message's mark in a pane header, right after the activity mark: `→ web`
+/// on the sender's pane and `← api` on each recipient's, for a few seconds
 /// or until the pane is focused. It listens to [controller] itself, as
 /// `HarnessActivityMark` listens to activity, so the cached header never
 /// rebuilds for traffic.

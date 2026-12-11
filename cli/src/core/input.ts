@@ -428,7 +428,7 @@ const refused = (code: KeyCode): KeyAnswer => ({ ok: false, code, pressed: 0 })
  * A request may name the engine its sender saw (`engine`): the same harness is the same agent id running the same engine,
  * and another is `AGENT_CHANGED`, as is an agent gone while the request waited.
  *
- * In the core, though Agent Messages (a tab's leader unsticking a teammate, #4886) is its first and only client: a key is
+ * In the core, though Agent Messages (a harness unsticking another of the account's, #4886) is its first and only client: a key is
  * input, the core's own work, and only the core presses one with its guards, the control lease and the pane's write
  * lock. So it is one door for every client, never a list of components: the exception to the core audit's rule 5, for
  * input (docs/design/2026-11-12-core-audit.md section 5; the repo owner, 2026-12-08). Who may press which keys in whose

@@ -971,9 +971,6 @@ model AgentMessageTab {
   userId    String
   tabId     String
   enabled   Boolean  @default(false)
-  /// The tab's leader: a pane of the tab on one of the owner's machines. Written as explicit nulls at create.
-  leaderMachineId String?
-  leaderAgentId   String?
   revision  Int      @default(0)
   updatedAt DateTime @updatedAt
 

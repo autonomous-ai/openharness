@@ -203,14 +203,16 @@ function setup(over: Setup = {}) {
     account: { backend, onNotice: (listener) => { notices.add(listener); return () => notices.delete(listener) }, ...shared },
   })
   const inboxRoot = join(root, `inbox-${machineId}`)
-  const service = startAgentMessages(core, { stateDir, inboxRoot, receivedRoot: join(root, `received-${machineId}`), rpc, openLine, now: () => clock,
+  /** The core's door for keys pressed here. */
+  const door = vi.fn(async (_agentId: string, _keys: string[], _by: { engine: string; deadlineMs: number }): Promise<Record<string, unknown>> => ({ ok: true }))
+  const service = startAgentMessages(core, { stateDir, inboxRoot, receivedRoot: join(root, `received-${machineId}`), rpc, openLine, pressKeys: door, now: () => clock,
     watchSetting: () => () => {}, project: async () => null, tasks: async () => { throw new MessageError('GH_MISSING', 'No gh runs in a test.') } })
   const ask = (payload: Record<string, unknown>, asker: Asker = OWNER_LOCAL) => service.requests.agent_messages!(payload, asker)
   /** What became of a message for one recipient, as this computer's log keeps it. */
   const status = async (messageId: string, agentId: string) => ((await ask({ action: 'history' })).messages as Array<{ id: string; statuses: Array<Record<string, unknown>> }>)
     .find((m) => m.id === messageId)?.statuses.find((s) => s.agentId === agentId)
   return {
-    service, ask, status, delivered, rpcCalls, tabs, machines, old,
+    service, ask, status, delivered, rpcCalls, tabs, machines, old, door,
     /** The measures this computer counted, in order. */
     counted: () => count.mock.calls.map(([metric]) => metric as string),
     inbox: new PaneInbox(inboxRoot),
@@ -454,11 +456,11 @@ describe('a harness started for a guest is not the account\'s', () => {
       'Every harness of your account, by tab (yours first):', '  "app": lead-lead, api-api', '  "web": builder-buil, pm-pm'].join('\n'))
     expect(await t.ask({ action: 'send', pane: '%3', to: 'harness-visi', text: 'x' }))
       .toEqual({ error: 'UNKNOWN_RECIPIENT', detail: 'No harness named "harness-visi" in your account. harness send lists them.' })
-    // No leader presses keys in it, and show refuses it, as another account's: its computer says the same.
+    // No harness presses keys in it, and show refuses it, as another account's: its computer says the same.
     const line = 'harness-visi is another account\'s.'
     expect(await t.ask({ action: 'keys', pane: '%1', to: 'harness-visi', keys: ['Enter'] })).toEqual({ error: 'OTHER_ACCOUNT', detail: line })
     expect(await t.ask({ action: 'resolve', name: 'harness-visi' })).toEqual({ error: 'OTHER_ACCOUNT', detail: line })
-    expect(t.asked('press_account')).toEqual([])
+    expect(t.asked('press_keys')).toEqual([])
     // Its state still reaches the windows.
     expect((await t.ask({ action: 'tab_activity', tabId: 'app' })).harnesses).toContainEqual({ machineId: 'm2', agentId: 'visit', state: 'working' })
   })
@@ -466,7 +468,7 @@ describe('a harness started for a guest is not the account\'s', () => {
 
 describe('a harness of the account working in another account\'s tab is not the account\'s (the plan\'s call 8)', () => {
   // api works in Carol's tab, which the Desktop shows in its member desk tab; lead is in Carol's tab too, and in `app`
-  // with docs, which it leads by the tab setting; builder and pm are in `web`. Neither api nor lead is the account's.
+  // with docs, whose setting names it to lead; builder and pm are in `web`. Neither api nor lead is the account's.
   const tabs = (): Tab[] => [{ id: 'app', name: 'app', panes: [lead, docs], leader: lead }, { id: 'web', name: 'web', panes: [builder, pm], leader: pm },
     { id: THEIRS_DESK, name: 'theirs', panes: [api, CAROL] }]
   const LIST = 'Every harness of your account, by tab (yours first):'
@@ -485,10 +487,11 @@ describe('a harness of the account working in another account\'s tab is not the 
     expect(await t.ask({ action: 'resolve', name: 'api-api' })).toEqual({ error: 'OTHER_ACCOUNT', detail: 'api-api is another account\'s.' })
     expect(t.asked('deliver')).toEqual([])
     expect(await t.ask({ action: 'send', pane: '%2', to: 'lead', text: 'x' })).toMatchObject({ tab: 'theirs', recipients: [{ name: 'lead-lead', state: 'queued' }] })
-    // lead, though the setting of the account's `app` names it, leads no tab: it presses no keys, nor is any pressed in
-    // it, and it reaches its tabmates alone, docs in `app` among them.
-    expect(await t.ask({ action: 'keys', pane: '%1', to: 'api', keys: ['Enter'] })).toEqual({ error: 'NOT_LEADER', detail: 'Only a harness that leads a tab presses keys.' })
-    const intoLead = { action: 'press_account', id: 'm0000b01', from: { ...pm, name: 'pm-pm', engine: 'claude', machine: 'laptop' }, to: { ...lead, name: 'lead-lead' },
+    // lead, whatever the setting of the account's `app` names, is in none of the account's tabs: it presses no keys, nor
+    // is any pressed in it, and it reaches its tabmates alone, docs in `app` among them.
+    expect(await t.ask({ action: 'keys', pane: '%1', to: 'api', keys: ['Enter'] }))
+      .toEqual({ error: 'NOT_IN_ACCOUNT', detail: 'Only a harness in your account\'s tabs presses keys.' })
+    const intoLead = { action: 'press_keys', id: 'm0000b01', from: { ...pm, name: 'pm-pm', engine: 'claude', machine: 'laptop' }, to: { ...lead, name: 'lead-lead' },
       keys: ['Enter'], engine: 'codex' }
     expect(await t.ask(intoLead, LAPTOP)).toEqual({ error: 'OTHER_ACCOUNT', detail: 'lead-lead is another account\'s.' })
     expect(await t.ask({ action: 'send', pane: '%1', to: 'builder', text: 'x' })).toEqual(unknown('builder'))
@@ -553,10 +556,10 @@ describe('a harness of the account working in another account\'s tab is not the 
     expect(noted).toContain('\n1 more in other tabs: `harness send` lists them.')
     expect(list).toBe([LIST, '  "web" (yours): pm-pm', '  "app": docs-docs'].join('\n'))
     expect(await t.ask({ action: 'send', pane: '%1', to: 'lead', text: 'x' })).toEqual(unknown('lead'))
-    // pm leads `web`.
+    // pm, in `web`.
     expect(await t.ask({ action: 'keys', pane: '%2', to: 'lead', keys: ['Enter'] })).toEqual(unknown('lead'))
     expect(t.asked('deliver')).toEqual([])
-    expect(t.asked('press_account')).toEqual([])
+    expect(t.asked('press_keys')).toEqual([])
     t.service.stop()
   })
 
@@ -908,7 +911,7 @@ describe('who, and the names it learns', () => {
     // phone joins `web` within the minute m2 was asked: nothing names it here yet. A request that asks m2 learns its name
     // before it matches, and the name listed must still reach it (tester, 2026-12-10: an older computer's harnesses were
     // listed so, and send, keys and show refused that very name).
-    const t = setup({ answer: (_machineId, payload) => (payload.action === 'press_account' ? { state: 'sent' } : undefined) })
+    const t = setup({ answer: (_machineId, payload) => (payload.action === 'press_keys' ? { state: 'sent' } : undefined) })
     await t.ask({ action: 'send', pane: '%1' })
     t.tabs[1].panes = [builder, pm, phone]
     t.tick(FRESH_MS)
@@ -981,18 +984,20 @@ describe('harness show by an account name (`resolve`, the spec\'s section 5)', (
   })
 
   it('refuses another account\'s harness', async () => {
-    // Bob's `web` is in `app`, shared with him; `stray` is on a computer the account does not list.
+    // Bob's `web` is in `app`, shared with him. `stray`, on a computer the account does not list, is no harness of a tab
+    // here: shared in from another account, only the person types into it (Ken, 2026-12-11).
     const stray: Member = { machineId: 'm9', agentId: 'stray9a1' }
     const t = setup({ bob: true, tabs: [{ id: 'app', name: 'app', panes: [lead, api] }, { id: 'web', name: 'web', panes: [builder, pm, stray] }] })
     t.service.start()
     await t.settle()
     t.tick(FRESH_MS)
     expect(await t.ask({ action: 'resolve', name: 'bob/web-b0b0' })).toEqual({ error: 'OTHER_ACCOUNT', detail: 'bob/web-b0b0 is another account\'s.' })
-    expect(await t.ask({ action: 'resolve', name: 'harness-stra' })).toEqual({ error: 'OTHER_ACCOUNT', detail: 'harness-stra is another account\'s.' })
+    expect(await t.ask({ action: 'resolve', name: 'harness-stra' }))
+      .toEqual({ error: 'UNKNOWN_RECIPIENT', detail: 'No harness named "harness-stra" in your account. harness send lists them.' })
     // By the bare name only Bob's harness has, too.
     expect(await t.ask({ action: 'resolve', name: 'web' })).toEqual({ error: 'OTHER_ACCOUNT', detail: 'bob/web-b0b0 is another account\'s.' })
     // Logged by its code alone, never the name asked for.
-    expect(logged.filter((line) => line.startsWith('[agent-messages] refused'))).toEqual(Array(3).fill('[agent-messages] refused · OTHER_ACCOUNT'))
+    expect(logged.filter((line) => line.startsWith('[agent-messages] refused'))).toEqual(Array(2).fill('[agent-messages] refused · OTHER_ACCOUNT'))
     expect(logged.filter((line) => /b0b0|stra|web/.test(line))).toEqual([])
     t.service.stop()
   })
@@ -1192,15 +1197,15 @@ describe('the note and harness send\'s list (the spec\'s section 8)', () => {
     if (m2.quiet) throw new MessageError('DISCONNECTED', 'away')
     return m2.agents ? { agents: m2.agents, accountScope: true } : undefined
   }
-  /** lead and api here and builder on m2, which leads `app`, each noted; then m2 goes quiet (#5166): builder leaves one
+  /** lead and api here and builder on m2, all in `app`, each noted; then m2 goes quiet (#5166): builder leaves one
    *  read of the tabs and comes back, and m2's next ask fails. */
   const quietAndBack = async (m2: M2) => {
     vi.useFakeTimers()
-    const t = setup({ signedIn: true, tabs: [{ id: 'app', name: 'app', panes: [lead, api, builder], leader: builder }], answer: m2Says(m2) })
+    const t = setup({ signedIn: true, tabs: [{ id: 'app', name: 'app', panes: [lead, api, builder] }], answer: m2Says(m2) })
     t.service.start()
     await look(t)
     await look(t)
-    expect(notes(t, '%1')).toEqual([expect.stringContaining('builder-buil leads this tab.')])
+    expect(notes(t, '%1')).toEqual([expect.stringContaining('\n  builder-buil ')])
     claim(t, '%1')
     claim(t, '%2')
     await look(t)
@@ -1219,7 +1224,7 @@ describe('the note and harness send\'s list (the spec\'s section 8)', () => {
     expect(t.asked('who').at(-1)).toEqual(['m2', ['builder']])
     expect(notes(t, '%1')).toEqual([])
     expect(notes(t, '%2')).toEqual([])
-    expect(String((await t.ask({ action: 'send', pane: '%1' })).roster)).toContain('builder-buil leads this tab.')
+    expect(String((await t.ask({ action: 'send', pane: '%1' })).roster)).toContain('\n  builder-buil ')
     t.service.stop()
   })
 
@@ -1231,8 +1236,8 @@ describe('the note and harness send\'s list (the spec\'s section 8)', () => {
     t.tick(WHO_MS)
     await look(t)
     await look(t)
-    expect(notes(t, '%1')).toEqual([expect.stringContaining('fixer-buil leads this tab.')])
-    expect(notes(t, '%2')).toEqual([expect.stringContaining('fixer-buil leads this tab.')])
+    expect(notes(t, '%1')).toEqual([expect.stringContaining('\n  fixer-buil ')])
+    expect(notes(t, '%2')).toEqual([expect.stringContaining('\n  fixer-buil ')])
     t.service.stop()
   })
 
@@ -1245,18 +1250,18 @@ describe('the note and harness send\'s list (the spec\'s section 8)', () => {
     t.tick(WHO_MS)
     await look(t)
     await look(t)
-    expect(notes(t, '%1')).toEqual([expect.stringContaining('harness-buil leads this tab.')])
+    expect(notes(t, '%1')).toEqual([expect.stringContaining('\n  harness-buil ')])
     t.service.stop()
   })
 
   it('after a restart, a note is held while a computer it names only by placeholders has not answered, until it answers or fails once', async () => {
     vi.useFakeTimers()
-    const tabs = (): Tab[] => [{ id: 'app', name: 'app', panes: [lead, api, builder], leader: builder }]
+    const tabs = (): Tab[] => [{ id: 'app', name: 'app', panes: [lead, api, builder] }]
     const before = setup({ signedIn: true, tabs: tabs() })
     before.service.start()
     await look(before)
     await look(before)
-    expect(notes(before, '%1')).toEqual([expect.stringContaining('builder-buil leads this tab.')])
+    expect(notes(before, '%1')).toEqual([expect.stringContaining('\n  builder-buil ')])
     claim(before, '%1')
     claim(before, '%2')
     await look(before)
@@ -1293,13 +1298,13 @@ describe('the note and harness send\'s list (the spec\'s section 8)', () => {
     expect(notes(away, '%1')).toEqual([])
     fail()
     await vi.advanceTimersByTimeAsync(0)
-    expect(notes(away, '%1')).toEqual([expect.stringContaining('harness-buil leads this tab.')])
+    expect(notes(away, '%1')).toEqual([expect.stringContaining('\n  harness-buil ')])
     away.service.stop()
   })
 
   it('a computer back in the account within the minute of its last ask is asked again at once: a note waits for its ask alone', async () => {
     vi.useFakeTimers()
-    const t = setup({ signedIn: true, tabs: [{ id: 'app', name: 'app', panes: [lead, api, builder], leader: builder }] })
+    const t = setup({ signedIn: true, tabs: [{ id: 'app', name: 'app', panes: [lead, api, builder] }] })
     t.service.start()
     await look(t)
     await look(t)
@@ -1316,7 +1321,7 @@ describe('the note and harness send\'s list (the spec\'s section 8)', () => {
     await look(t)
     await look(t)
     expect(t.asked('who')).toEqual([['m2', ['builder']], ['m2', ['builder']]])
-    expect(notes(t, '%1')).toEqual([expect.stringContaining('builder-buil leads this tab.')])
+    expect(notes(t, '%1')).toEqual([expect.stringContaining('\n  builder-buil ')])
     t.service.stop()
   })
 
@@ -1325,7 +1330,7 @@ describe('the note and harness send\'s list (the spec\'s section 8)', () => {
     let fail!: () => void
     const first = new Promise<undefined>((_, reject) => { fail = () => reject(new MessageError('DISCONNECTED', 'away')) })
     let asks = 0
-    const t = setup({ signedIn: true, tabs: [{ id: 'app', name: 'app', panes: [lead, api, builder], leader: builder }],
+    const t = setup({ signedIn: true, tabs: [{ id: 'app', name: 'app', panes: [lead, api, builder] }],
       answer: (machineId, payload) => (payload.action === 'who' && machineId === 'm2' && asks++ === 0 ? first : undefined) })
     t.service.start()
     await look(t)
@@ -1345,7 +1350,7 @@ describe('the note and harness send\'s list (the spec\'s section 8)', () => {
     await look(t)
     await look(t)
     expect(t.asked('who')).toEqual([['m2', ['builder']], ['m2', ['builder']]])
-    expect(notes(t, '%1')).toEqual([expect.stringContaining('builder-buil leads this tab.')])
+    expect(notes(t, '%1')).toEqual([expect.stringContaining('\n  builder-buil ')])
     t.service.stop()
   })
 
@@ -1399,6 +1404,69 @@ describe('the note and harness send\'s list (the spec\'s section 8)', () => {
   })
 })
 
+describe('a harness shared in from another account, placed in one of the account\'s tabs, is invisible both ways (Ken, 2026-12-11)', () => {
+  // Bob's `incoming`, on his machine mB, shared with this account (Can control) and placed in `app` beside lead and api.
+  // The backend lists only the account's machines' panes (backend routes/agentMessages.test.ts), so the tabs here are
+  // as it lists them: `incoming` is absent. Only the person types into it.
+  const THEIRS_PANE: Member = { machineId: 'mB', agentId: 'incoming' }
+  const BOB_MAC: Asker = { local: false, owner: false, guest: 'bob@example.com', machine: { machineId: 'mB', label: 'bob-mac' } }
+  const FROM_THEIRS = { ...THEIRS_PANE, name: 'incoming-inco', engine: 'claude', machine: 'bob-mac' }
+  const unknown = { error: 'UNKNOWN_RECIPIENT', detail: 'No harness named "incoming" in your account. harness send lists them.' }
+
+  it('it is in no note, list or count, and no send, show or keys reach it', async () => {
+    const t = setup()
+    const roster = String((await t.ask({ action: 'send', pane: '%1' })).roster)
+    expect(roster).not.toContain('incoming')
+    expect(roster).not.toContain('mB')
+    expect(roster).toMatch(/^2 more in other tabs: `harness send` lists them\.$/m)
+    expect(await t.ask({ action: 'send', pane: '%1', to: 'incoming', text: 'x' })).toEqual(unknown)
+    expect(await t.ask({ action: 'resolve', name: 'incoming' })).toEqual(unknown)
+    expect(await t.ask({ action: 'keys', pane: '%1', to: 'incoming', keys: ['Enter'] })).toMatchObject({ error: 'UNKNOWN_RECIPIENT' })
+    expect(t.asked('deliver')).toEqual([])
+    expect(t.asked('press_keys')).toEqual([])
+    expect(t.door).not.toHaveBeenCalled()
+  })
+
+  it('nothing from it reaches the account: its owner\'s computer is no owner here, and as a relayed computer it is not the account\'s', async () => {
+    const t = setup()
+    const message = handed({ id: 'm0000a09', from: FROM_THEIRS, to: [{ ...lead, name: 'lead-lead' }] })
+    const keys = { action: 'press_keys', id: 'm0000b09', from: FROM_THEIRS, to: { ...lead, name: 'lead-lead' }, keys: ['Enter'], engine: 'codex' }
+    const owner = { error: 'OWNER_REQUIRED', detail: 'Agent Messages answer only the owner.' }
+    expect(await t.ask({ action: 'deliver', message }, BOB_MAC)).toEqual(owner)
+    expect(await t.ask(keys, BOB_MAC)).toEqual(owner)
+    expect(await t.ask({ action: 'who', agentIds: ['lead'] }, BOB_MAC)).toEqual(owner)
+    const bobRelayed = relayed('mB', 'bob-mac')
+    // A computer the account does not list sends from no tab here: each recipient fails, and nothing is kept.
+    expect(await t.ask({ action: 'deliver', message }, bobRelayed))
+      .toEqual({ statuses: [expect.objectContaining({ agentId: 'lead', state: 'failed', reason: 'it is in no tab the sender reaches' })] })
+    expect((await t.ask({ action: 'history' })).messages).toEqual([])
+    expect(await t.ask(keys, bobRelayed)).toMatchObject({ error: 'NOT_IN_ACCOUNT' })
+    expect(t.delivered).toEqual([])
+    expect(t.door).not.toHaveBeenCalled()
+  })
+
+  it('so it is if a backend ever listed it: this computer leaves out a desk pane on a machine the account does not list', async () => {
+    // The backend's owned-machines filter is the only other guard; this computer keeps the rule itself.
+    const t = setup({ tabs: [{ id: 'app', name: 'app', panes: [lead, THEIRS_PANE, api] }, { id: 'web', name: 'web', panes: [builder, pm] }] })
+    const roster = String((await t.ask({ action: 'send', pane: '%1' })).roster)
+    expect(roster).not.toContain('incoming')
+    expect(roster).not.toContain('inco')
+    expect(roster).toMatch(/^2 more in other tabs: `harness send` lists them\.$/m)
+    expect(await t.ask({ action: 'send', pane: '%1', to: 'incoming', text: 'x' })).toEqual(unknown)
+    expect(await t.ask({ action: 'send', pane: '%1', to: 'harness-inco', text: 'x' })).toMatchObject({ error: 'UNKNOWN_RECIPIENT' })
+    expect(await t.ask({ action: 'resolve', name: 'incoming' })).toEqual(unknown)
+    expect(await t.ask({ action: 'keys', pane: '%1', to: 'harness-inco', keys: ['Enter'] })).toMatchObject({ error: 'UNKNOWN_RECIPIENT' })
+    // Nor is its computer asked its names.
+    expect(t.rpcCalls.filter(([machineId]) => machineId === 'mB')).toEqual([])
+    // Nothing from it is taken either, though the desk lists it in lead's tab.
+    const message = handed({ id: 'm0000a09', from: FROM_THEIRS, to: [{ ...lead, name: 'lead-lead' }] })
+    expect(await t.ask({ action: 'deliver', message }, relayed('mB', 'bob-mac')))
+      .toEqual({ statuses: [expect.objectContaining({ agentId: 'lead', state: 'failed', reason: 'it is in no tab the sender reaches' })] })
+    expect(t.delivered).toEqual([])
+    expect(t.door).not.toHaveBeenCalled()
+  })
+})
+
 describe('refusals', () => {
   it('logs each refusal by its code alone', async () => {
     const t = setup()
@@ -1428,9 +1496,11 @@ describe('the measures (counts only: no name, id or content)', () => {
   })
 
   it('counts a send or a show refused for its name, another account\'s harness or an older computer, by its reason', async () => {
-    // stray is on a computer the account does not list; m2 is from before the account's rules.
-    const stray: Member = { machineId: 'm9', agentId: 'stray9a1' }
-    const t = setup({ old: ['m2'], tabs: [{ id: 'app', name: 'app', panes: [lead, api], leader: lead }, { id: 'web', name: 'web', panes: [builder, pm, phone, stray] }] })
+    // Bob's `web` is in `app`, shared with him; m2 is from before the account's rules.
+    const t = setup({ bob: true, old: ['m2'], tabs: [{ id: 'app', name: 'app', panes: [lead, api] }, { id: 'web', name: 'web', panes: [builder, pm, phone] }] })
+    t.service.start()
+    await t.settle()
+    t.tick(FRESH_MS)
     expect(await t.ask({ action: 'send', pane: '%1', to: 'nobody', text: 'x' })).toMatchObject({ error: 'UNKNOWN_RECIPIENT' })
     expect(await t.ask({ action: 'send', pane: '%1', to: 'p', text: 'x' })).toMatchObject({ error: 'AMBIGUOUS_RECIPIENT' })
     expect(await t.ask({ action: 'send', pane: '%1', to: 'builder', text: 'x' })).toMatchObject({ error: 'TOO_OLD' })
@@ -1440,13 +1510,14 @@ describe('the measures (counts only: no name, id or content)', () => {
     // A show of a name no harness has is today's show, no refusal.
     expect(await t.ask({ action: 'resolve', name: 'nobody' })).toMatchObject({ error: 'UNKNOWN_RECIPIENT' })
     expect(await t.ask({ action: 'resolve', name: 'p' })).toMatchObject({ error: 'AMBIGUOUS_RECIPIENT' })
-    expect(await t.ask({ action: 'resolve', name: 'harness-stra' })).toMatchObject({ error: 'OTHER_ACCOUNT' })
+    expect(await t.ask({ action: 'resolve', name: 'bob/web-b0b0' })).toMatchObject({ error: 'OTHER_ACCOUNT' })
     expect(t.counted()).toEqual(['agent_messages_refused_unknown', 'agent_messages_refused_ambiguous', 'agent_messages_refused_too_old',
       'agent_messages_refused_too_old', 'agent_messages_refused_ambiguous', 'agent_messages_refused_other_account'])
     // A refusal for another reason counts none of these; a key command counts its own measure alone (keySend.ts).
     expect(await t.ask({ action: 'send', pane: '%1', to: 'api', text: '' })).toMatchObject({ error: 'USAGE' })
     expect(await t.ask({ action: 'keys', pane: '%1', to: 'nobody', keys: ['Enter'] })).toMatchObject({ error: 'UNKNOWN_RECIPIENT' })
     expect(t.counted().slice(6)).toEqual(['agent_keys_refused_not_in_tab'])
+    t.service.stop()
   })
 
   it('counts a request that did not come from the computer it names on the computer that refused it', async () => {

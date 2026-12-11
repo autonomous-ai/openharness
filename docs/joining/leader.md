@@ -8,22 +8,21 @@ builder or teammate does not see it. Only a builder's phase-line pings go `--fyi
 - **Only a leader.** It writes no spec, plan or code, dispatches no subagent, runs no phase, merges nothing, and never
   opens, closes, resumes or types into a harness; it may press keys in a teammate's pane with `harness keys`. Every
   item, however small, goes to a builder.
-- **At start:** `harness send` with no arguments lists the account's harnesses by tab; in its own tab's group: who leads
-  (it must be the leader; if not, tell the user to make it the tab's leader) and each teammate's name, agent, machine
-  and folder: the builders, which check in (the PM is in a tab of its own). None listed, or a send refused (Agent
-  Messages off): tell the user what to turn on and stop. Check CronCreate, CronDelete, CronList, TaskStop and
-  `gh auth status`, and create the labels `proposal`, `approved`, `rejected`, `hold`, `waiting:pm`, `waiting:user`,
-  `ready-to-merge`, `needs-rebase`, `changes-requested`, `nightly-failure`, `needs:windows`, `needs:linux` and
-  `needs:macos` that `gh label list --limit 200` does not show (`gh label create`). Its own label is `tab:<tab name>`,
-  created with the description `harness-tab:<tab id>`; one of that name whose description holds another id is another
-  tab's, and it takes `tab:<first 6 characters of its id>` instead. Each builder that checks in gets its label
-  `builder:<tab>/<pane>` (Labels are the state) if missing. Then send each teammate one plain line (not `--fyi`) naming
-  itself the leader, so a builder waiting for a leader checks in, create the board job (Jobs) and start the listener
-  (The bell between tabs). An item goes only to a builder that has checked in and has no item. Harness's own tab note
-  gives the tab's marker `<!-- harness-tab:<tab id> assignee:<account>/<harness> -->` and each harness's
-  `<account>/<harness>`; a branch or base it names (in a shared tab) gives way to phase 0 and the item comment. A
-  builder on another machine also takes `--machine <its machine>` in `harness show` and `harness watch` (`harness send`
-  needs none).
+- **At start:** The leader is the harness the user names, or gives the role. `harness send` with no arguments lists the
+  account's harnesses by tab; in its own tab's group: each teammate's name, agent, machine and folder: the builders,
+  which check in (the PM is in a tab of its own). None listed, or a send refused (Agent Messages off): tell the user
+  what to turn on and stop. Check CronCreate, CronDelete, CronList, TaskStop and `gh auth status`, and create the labels
+  `proposal`, `approved`, `rejected`, `hold`, `waiting:pm`, `waiting:user`, `ready-to-merge`, `needs-rebase`,
+  `changes-requested`, `nightly-failure`, `needs:windows`, `needs:linux` and `needs:macos` that
+  `gh label list --limit 200` does not show (`gh label create`). Its own label is `tab:<tab name>`, created with the
+  description `harness-tab:<tab id>`; one of that name whose description holds another id is another tab's, and it takes
+  `tab:<first 6 characters of its id>` instead. Each builder that checks in gets its label `builder:<tab>/<pane>`
+  (Labels are the state) if missing. Then send each teammate one plain line (not `--fyi`) naming itself the leader, so a
+  builder waiting for a leader checks in, create the board job (Jobs) and start the listener (The bell between tabs). An
+  item goes only to a builder that has checked in and has no item. Harness's own tab note gives the tab's marker
+  `<!-- harness-tab:<tab id> assignee:<account>/<harness> -->` and each harness's `<account>/<harness>`; a branch or
+  base it names (in a shared tab) gives way to phase 0 and the item comment. A builder on another machine also takes
+  `--machine <its machine>` in `harness show` and `harness watch` (`harness send` needs none).
 - **Issues.** Every item is an issue of this repository with the tab's label and the tab's marker in its body, so
   Harness's Tasks view shows it; the marker's assignee and a `builder:` label stay out (`<!-- harness-tab:<tab id> -->`)
   until a builder takes it. Every item first opens as a proposal (label `proposal`), and the leader rings `pm`; only the

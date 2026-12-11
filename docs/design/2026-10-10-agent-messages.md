@@ -4,9 +4,9 @@ October 10, 2026.
 
 Every harness of the account that is in a tab can message every other, in any tab and on any of the account's
 computers, with one command, `harness send`. Harness delivers each message safely, says who sent it, and shows the
-traffic. Nothing else is built in: no roles, no inbox, no question ledger. The one addition is keys from a harness that
-leads a tab (below). Agents choose their own conventions on top. Until December 10, 2026 a message went only between
-harnesses of one tab ([design](../plans/2026-12-10-account-agent-messages-design.md), #5104).
+traffic. Nothing else is built in: no roles, no inbox, no question ledger. The one addition is keys: any harness of the
+account presses keys in another (below). Agents choose their own conventions on top. Until December 10, 2026 a message
+went only between harnesses of one tab ([design](../plans/2026-12-10-account-agent-messages-design.md), #5104).
 
 ## Why
 
@@ -53,8 +53,7 @@ How they work together comes from how they are prompted:
   Agents left without a task start when the lead's message arrives.
 
 Any harness can message any other. A lead owns the shared parts (integration branch, devices, interfaces);
-it is not a switchboard. Harness has no roles; shared tabs add one optional label, a leader
-(below, delivery plan step 6).
+it is not a switchboard. Harness has no roles.
 
 ### The tab
 
@@ -284,7 +283,7 @@ sender; outside one the sender refuses first with `Update Harness on <computer>.
 
 Measures, counts only, on the computer that asked, once each, with no name, tab or id: `agent_messages_sent_across_tabs`
 (a message to a harness that shares no tab with its sender), `agent_messages_show_by_name` (a `show` by its account
-name), `agent_keys_sent_across_tabs` (a key command into a harness that shares no tab with its leader), and
+name), `agent_keys_sent_across_tabs` (a key command into a harness that shares no tab with its sender), and
 `agent_messages_refused_<reason>`, by its code: `unknown`, `ambiguous`, `other_account`, `not_yours` (counted on the
 computer that refused it) and `too_old`.
 
@@ -415,32 +414,38 @@ another account's through a shared tab.
 - **Logs and measures.** Named log lines only (`[agent-files] spooled`, `handed over`, `received`, `refused`,
   `swept`, `sweep failed`): bytes, counts, seconds and failure codes, never a file's content, name, path or an id.
 
-### Keys from a leader
+### Keys between the account's harnesses
 
 December 8, 2026 ([design](../plans/2026-12-08-leader-sends-keys-design.md), #4886); across the account since
-December 10 ([design](../plans/2026-12-10-account-agent-messages-design.md), #5104). A harness that leads a tab
-unsticks another with the keys the person would press: a held message's Enter, a popup's Esc, a dialog's option.
+December 10 ([design](../plans/2026-12-10-account-agent-messages-design.md), #5104); from any harness of the account,
+with no leader, since December 11 ([design](../plans/2026-12-11-remove-tab-leader-design.md), #5165). Any harness of
+the account unsticks another with the keys the person would press: a held message's Enter, a popup's Esc, a dialog's
+option.
 
 ```
 harness keys <name> <key> [<key>...]
 ```
 
 - **Keys.** `Enter`, `Esc`, `Up`, `Down`, `Left`, `Right`, `Tab`, `0`-`9`, read in any case (`enter`, `ESC`). No
-  `C-c`: an older leader's is refused as any key not listed.
+  `C-c`: an older sender's is refused as any key not listed.
   At most 16 in one command and one digit (a digit picks an option; two would type a code), pressed in order. No key
   types a letter, a word or a paste: `harness send` carries words. Anything else is refused before any key is pressed,
   and a command is checked whole before its first key. It prints `sent`, or the refusal in one line.
 - **No question.** It runs without a permission question, as `harness send` does.
-- **Who may.** A harness that leads a tab (the `leader` of one of the account's own tabs; another account's roster
-  never makes one), into any harness of the account that leads none: a leader never presses keys in another leader,
-  the PM included, and a stuck leader goes to the person. The computer that holds the target's pane checks it, from
-  its own fresh directory: the asking computer is the relay's record (`That request did not come from the computer it
-  names.`), the sender leads a tab (`Only a harness that leads a tab presses keys.`), the target leads none (`<name>
-  leads a tab: ask the person.`), the target is the account's (`<name> is another account's.`), and it is still the
-  same harness there (the same agent id running the same engine), else `<name> changed, ask again.` Any dialog may be
-  answered, a permission dialog included: the code limits the keys, never the dialog, and reads no screen first. When
-  a leader should answer one is guidance (docs/joining.md). "Only a leader" guards against mistakes, not a
-  hostile agent: every agent on the computer runs as the person.
+- **Who may.** Any harness of the account, into any other of it, on the account's own computers. The sender and the
+  target are the account's own by `inAccount` and `outside` (no guest's harness, none in another account's tab, no
+  computer the account does not list), and a sender is never its own target. The computer that holds the target's
+  pane checks it, from its own fresh directory: the asking computer is the relay's record (`That request did not come
+  from the computer it names.`), the sender is in the account's own tabs and its computer's `who` answer carries the
+  account mark (`Only a harness in your account's tabs presses keys.`, code `NOT_IN_ACCOUNT`, counted as `not_yours`),
+  the target is the account's (`<name> is another account's.`), the target is not the sender (`UNKNOWN_RECIPIENT`,
+  counted as `not_in_tab`), and it is still the same harness there (the same agent id running the same engine), else
+  `<name> changed, ask again.` Any dialog may be answered, a permission dialog included: the code limits the keys,
+  never the dialog, and reads no screen first. When a harness should answer one is guidance (docs/joining.md). The
+  product does not protect the PM's tab: docs/joining.md does ("No harness presses keys in the PM's tab."). The rules
+  guard against mistakes, not a hostile agent: every agent on the computer runs as the person.
+- **The relay action** is `press_keys`. The older `press` and `press_account` answer `UNKNOWN_ACTION`, which the
+  sender shows as `Update Harness on <computer>.`; nothing is pressed.
 - **Which computers.** This one and the person's own other computers, by `harness send`'s path (the paired E2EE
   relay). Another account's harness, or one on a computer another account owns or shares with this one, is refused
   (`OTHER_ACCOUNT`), and so is the person's own harness listed only in a tab another account owns (`THEIR_TAB`:
@@ -448,13 +453,13 @@ harness keys <name> <key> [<key>...]
   refused before any key, inside a tab too, so the rules hold wherever keys are pressed: `Update Harness on
   <computer>.`
 - **Busy, offline or unconfirmed.** `OFFLINE` (`<name>'s computer is offline.`) only when the request never
-  left the leader's computer. `UNCONFIRMED` (`<name> may have taken the keys: read it with harness show before
+  left the sender's computer. `UNCONFIRMED` (`<name> may have taken the keys: read it with harness show before
   pressing again.`) whenever the keys may have gone in: some were pressed before one was not taken, or the answer was
   lost after the request left (a line that closed or went quiet, a fault of the target's computer). `PANE_BUSY`
   (`<name>'s pane is busy: try again.`, counted as `busy`): a question's answer or the model picker holds the pane,
   eight commands already wait for it, or it was not free in time; nothing was pressed. Each side has its deadline:
   the target's computer reaches its key door within 10 s of the command's arrival or presses nothing, the door
-  waits for the pane 8 s at most, the leader's computer answers within 28 s (inside the daemon's 30 s wait for Agent
+  waits for the pane 8 s at most, the sender's computer answers within 28 s (inside the daemon's 30 s wait for Agent
   Messages) and the command line waits 40 s.
 - **The core's door.** The receiving computer's Agent Messages presses the keys through `agent_keys`, a door the core
   offers every owner client of its local API (core/input.ts): up to 16 `LEGACY_KEYS` keys in one pane, under the
@@ -464,8 +469,8 @@ harness keys <name> <key> [<key>...]
   A command that arrives twice is pressed once.
 - **What the person sees.** Each command is an entry of its own kind in the history of each end's tabs (within each
   one's 2,000): time, from → to, `keys: Enter` or `keys: 2 Enter`, and a short state, with a refusal's reason on a line under it,
-  in Show Agent Messages. The target's pane header shows `⌨ <leader>` for about 5 seconds, from the same
-  `messages_changed` frame as `← <sender>`; an older Desktop shows `← <leader>` there, as if a message.
+  in Show Agent Messages. The target's pane header shows `⌨ <sender>` for about 5 seconds, from the same
+  `messages_changed` frame as a message's `← <sender>`; an older Desktop shows `← <sender>` there, as if a message.
 - **Limits.** 60 keys a minute per sender, then `60 keys a minute: try again in <n> s.`
 - **Logs and measures.** One log line per command on the sending computer, and one on the target's when it is
   another, with the tab, the count of keys and their kinds (a digit as `digit`), and the result; no content, no ids of
@@ -516,7 +521,7 @@ Experimental, its conversation views on desktop and mobile, and the backend's `t
   of its own; working Claude Code and Codex agents get the hook's context at the next tool call with nothing typed;
   turned off for the account, it refuses; a hand-over from a process on this machine is refused.
 - Across the account on real daemons (`e2e/agentMessagesAccount.e2e.ts`): two computers of one account over the fake
-  relay, two tabs each with its leader, the PM's among them; `send`, `show` and `keys` by `Name-xxxx` across a computer
+  relay, two tabs, the PM's among them; `send`, `show` and `keys` by `Name-xxxx` across a computer
   and a tab, and a refused key command pressing nothing.
 - A core and a master of different builds (`e2e/messagesSkew.e2e.ts`, opt-in with a build from before): each message
   typed once, under either.

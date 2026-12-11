@@ -34,6 +34,14 @@ describe('the roster', () => {
     expect(result).toEqual({ roster: base(), ownerPub: b64e(owner.pub) })
   })
 
+  it('an older owner\'s roster that names a leader still verifies and parses, as one that names none (#5165)', () => {
+    // `base()` names one, as an owner's computer from before #5165 signed it; this release's owner writes null.
+    const older = base(), now = { ...base(), leader: null }
+    expect(older.leader).toEqual({ machineId: 'alice-mac', agentId: 'lead' })
+    expect(verifyRoster(signed(older), b64e(owner.pub))).toEqual({ roster: older, ownerPub: b64e(owner.pub) })
+    expect(verifyRoster(signed(now), b64e(owner.pub))).toEqual({ roster: now, ownerPub: b64e(owner.pub) })
+  })
+
   it('refuses a roster signed by another key, or altered after signing', () => {
     expect(verifyRoster(signed(base(), stranger), b64e(owner.pub))).toEqual({ error: 'bad_signature' })
     const s = signed(base())

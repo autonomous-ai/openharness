@@ -20,13 +20,10 @@ import { TOLD_TAB } from './tell.js'
  *  this account's machines cannot be asked about it (service.ts `teammate`). */
 export interface Member { machineId: string; agentId: string; accountId?: string; name?: string; engine?: string }
 /** `named`: the person named the tab; any other is labelled by the windows themselves (backend lib/agentMessages.ts).
- *  `sharedTabId`: the tab is shared across accounts, under that id. `leader`: the harness the account's tab setting
- *  names to lead it; null for none, or for one that may lead it no more: its pane left the tab, or a member's
- *  harness left the shared tab's roster (the backend derives that, and nothing clears it). Absent where no setting is listed: a backend from before tab leaders, and a tab another account
- *  shares with this one, whose leader is its roster's. `theirs`: the desk tab this account's Desktop shows another
- *  account's shared tab in, under that tab's id (sharedDirectory.ts `memberDeskTabId`). */
-export interface DirectoryTab { id: string; name: string; named: boolean; panes: Member[]; sharedTabId?: string; leader?: { machineId: string; agentId: string } | null
-  theirs?: string }
+ *  `sharedTabId`: the tab is shared across accounts, under that id. `theirs`: the desk tab this account's Desktop shows
+ *  another account's shared tab in, under that tab's id (sharedDirectory.ts `memberDeskTabId`). No tab has a leader
+ *  (#5165): one a backend from before it still lists is not read. */
+export interface DirectoryTab { id: string; name: string; named: boolean; panes: Member[]; sharedTabId?: string; theirs?: string }
 export interface Directory { revision: number; machines: ReadonlyMap<string, string | null>; tabs: DirectoryTab[] }
 
 /** The read with no push: a missed one. It was every 15 s, a backend read from every signed-in daemon that almost always
@@ -68,13 +65,8 @@ export function parseDirectory(value: unknown): Directory | null {
       const machineId = str(p?.machineId, 128), agentId = str(p?.agentId, 160)
       return machineId && agentId ? [{ machineId, agentId }] : []
     })
-    // A leader that is not one (a malformed answer) is taken as one not listed, as from a backend before tab leaders: a
-    // shared tab's roster then keeps its own (sharedTabs.ts `ownLeader`), rather than lose it to a bad read.
-    const lead = t.leader as Record<string, unknown> | null | undefined
-    const machineId = str(lead?.machineId, 128), agentId = str(lead?.agentId, 160)
-    const leader = lead === null ? null : machineId && agentId ? { machineId, agentId } : undefined
     // A backend from before `named` says nothing: then only the window's own default name is no name.
-    tabs.push({ id, name, named: typeof t.named === 'boolean' ? t.named : name !== 'New Tab', panes, ...(leader !== undefined ? { leader } : {}) })
+    tabs.push({ id, name, named: typeof t.named === 'boolean' ? t.named : name !== 'New Tab', panes })
   }
   return { revision: typeof v.revision === 'number' ? v.revision : 0, machines, tabs }
 }
@@ -108,8 +100,8 @@ function inTheirTabs(directory: Directory, here: string): Set<string> {
 
 /** A pane with an `accountId` is a roster's entry (sharedDirectory.ts), never the desk's word for one of the account's
  *  own: this account's own harness in another account's tab (`inTheirTabs`) is reached only inside its tabs, wherever its
- *  desk pane sits, an own tab included, which may name it to lead: it takes that account's messages, and as the account's
- *  it would carry them to every tab and press keys across the account (the leader, 2026-12-11, #5104). `own` says whether
+ *  desk pane sits, an own tab included: it takes that account's messages, and as the account's it would carry them to
+ *  every tab and press keys across the account (the leader, 2026-12-11, #5104). `own` says whether
  *  a desk pane is the account's harness: one on a machine the account does not list is another account's, which the desk
  *  carries only to show it, and so is one its computer keeps out of the account (a guest's, or one it marks as in
  *  another account's tab). `here`: this computer's machine id. */
@@ -140,22 +132,11 @@ export function inAccount(scope: AccountScope, member: Member): boolean {
   return scope.members.some((p) => same(p, member))
 }
 
-/** The `leader` of one of `scope.tabs`, listed in that tab as its own pane. Leadership comes from the account's own tab
- *  data alone, never from a request or another account's roster (the PM's condition, 2026-12-10): a leader may press
- *  keys in any harness of the account that leads none, so a leader another account could name would be a way in. With
- *  `target`, of a tab that lists it too. */
-export function leads(scope: AccountScope, member: Member, target?: Member): boolean {
-  return scope.tabs.some((tab) => !!tab.leader && same(tab.leader, member) && tab.panes.some((p) => same(p, member))
-    && (!target || tab.panes.some((p) => same(p, target))))
-}
-
-/** The tab a key command's entry belongs to (the plan's call 4), the same on the leader's computer and the target's: one
- *  of the account's own tabs both are in, else the first the leader leads, else the leader's first. None for a leader in
- *  no tab of the account. */
-export function keysTab(scope: AccountScope, leader: Member, target: Member): DirectoryTab | undefined {
-  const mine = accountTabsOf(scope, leader)
-  return mine.find((tab) => tab.panes.some((p) => same(p, target)))
-    ?? mine.find((tab) => !!tab.leader && same(tab.leader, leader)) ?? mine[0]
+/** The tab a key command's entry belongs to, the same on the sender's computer and the target's: one of the account's
+ *  own tabs both are in, else the sender's first. None for a sender in no tab of the account. */
+export function keysTab(scope: AccountScope, sender: Member, target: Member): DirectoryTab | undefined {
+  const mine = accountTabsOf(scope, sender)
+  return mine.find((tab) => tab.panes.some((p) => same(p, target))) ?? mine[0]
 }
 
 export interface DirectoryDeps {
@@ -229,12 +210,18 @@ export class MessageDirectory {
   }
 
   private settle(read: Directory): void {
-    const next = { ...read, tabs: this.deps.extra?.(read.tabs, read.machines) ?? read.tabs }
+    // A desk pane on a machine the account does not list is another account's harness, shared in and placed in one of
+    // its tabs to be typed into by the person alone: in no note, list or count, and no message or key to or from it
+    // (Ken, 2026-12-11). The backend lists none; this computer keeps the rule too, rather than trust that filter alone.
+    // Another account's harness is a teammate only as a roster's entry, merged in below (sharedDirectory.ts).
+    const here = this.deps.self?.() ?? ''
+    const desk = read.tabs.map((tab) => ({ ...tab, panes: tab.panes.filter((p) => p.machineId === here || read.machines.has(p.machineId)) }))
+    const next = { ...read, tabs: this.deps.extra?.(desk, read.machines) ?? desk }
     // The setting counts as part of what was read: turned on or off, deliveries and notes get another look. So do the
     // shared tabs merged in: a member's harness added to a tab is a change like a pane added on the desk.
     const before = JSON.stringify(this.value ? [this.value.revision, this.value.tabs, this.wasOn] : null)
     this.value = next
-    this.scope = accountScope(next, (pane) => this.ownMachine(pane.machineId), this.deps.self?.() ?? '')
+    this.scope = accountScope(next, (pane) => this.ownMachine(pane.machineId), here)
     this.wasOn = this.on()
     if (JSON.stringify([next.revision, next.tabs, this.wasOn]) !== before) this.deps.changed?.()
   }

@@ -6,9 +6,11 @@ describe('SERVICE_METRICS', () => {
     // core.count counts no name outside this set, and Agent Messages counts these on the computer that asked
     // (docs/plans/2026-12-10-account-agent-messages-plan.md, Task 15).
     for (const name of ['agent_messages_sent_across_tabs', 'agent_messages_show_by_name', 'agent_keys_sent_across_tabs',
-      'agent_keys_refused_leads_tab',
+      'agent_keys_refused_busy',
       ...['unknown', 'ambiguous', 'other_account', 'not_yours', 'too_old'].map(reason => `agent_messages_refused_${reason}`)]) {
       expect(SERVICE_METRICS.has(name), name).toBe(true)
     }
+    // Gone with the tab leader (#5165): the contract names them no more, so no service counts them.
+    for (const name of ['agent_keys_refused_not_leader', 'agent_keys_refused_leads_tab']) expect(SERVICE_METRICS.has(name), name).toBe(false)
   })
 })

@@ -852,7 +852,7 @@ export const CLOUD_REQUESTS = ['cloud_transcript', 'cloud_send', 'cloud_agents']
  * answers it, and checks each): the agents as the apps are shown them (`shown`) and how an agent's shell reaches
  * this daemon (`daemon`), which its roster and its `harness send` read; the account signed in here (`account`, its id
  * and email, which the core reads: `accountIdentity`); the account's backend, only the routes of
- * `MESSAGES_BACKEND_ROUTES` (`backend`): its tabs and their leaders, and shared tabs' shares, rosters, invitations, members and moves; its
+ * `MESSAGES_BACKEND_ROUTES` (`backend`): its tabs, and shared tabs' shares, rosters, invitations, members and moves; its
  * log's change notice for the windows (`windows`, only `MESSAGES_WINDOW_FRAME`); which of its typed deliveries may be
  * written (`writable`); and shared tabs' keys, which the gateway holds (`tab_key`, one `TabKey` method a call,
  * lib/tabKeyWire.ts), and their relay, whose sockets the gateway holds too (`tab_relay`, one `TabRelay` method a call,
@@ -894,9 +894,6 @@ export const MESSAGES_BACKEND_ROUTES: readonly BackendRoute[] = [
   route('DELETE', `/shares/${SHARED_TAB}/members/${USER}`),
   route('DELETE', `/shares/${SHARED_TAB}`),
   route('POST', `/shares/${SHARED_TAB}/move`),
-  // A desk tab's setting: its leader, which the person chooses for a shared tab from any computer of the account
-  // (sharedTabs.ts `setLeader`). The computer that shares the tab signs the roster that follows it.
-  route('PATCH', `/tabs/${DESK_TAB}`),
 ]
 /** Whether Agent Messages in its process may make this backend call (`MESSAGES_BACKEND_ROUTES`). */
 export const messagesBackendAllowed = (method: unknown, path: unknown): boolean => routeAllowed(MESSAGES_BACKEND_ROUTES, method, path)

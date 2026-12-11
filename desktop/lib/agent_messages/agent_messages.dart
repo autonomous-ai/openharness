@@ -6,7 +6,6 @@ import 'package:flutter/widgets.dart' show IconData;
 
 import '../shared/theme/app_icons.dart';
 import '../widgets/update_notice.dart' show formatDownloadSize;
-import 'tab_settings.dart';
 
 /// Agent Messages (docs/design/2026-10-10-agent-messages.md) as this window
 /// sees them: the account's harnesses in tabs message each other with
@@ -101,7 +100,7 @@ class AgentMessageStatus {
   /// queued one, and between two of the same kind the later one does.
   ///
   /// For a key command ([keys]) the recipient's computer pressed the keys and
-  /// knows whether they went in: its word wins. The leader's may be a timeout
+  /// knows whether they went in: its word wins. The sender's may be a timeout
   /// (UNCONFIRMED) recorded seconds after the keys went in.
   bool supersedes(AgentMessageStatus other, {bool keys = false}) {
     if (keys && saidByRecipientComputer != other.saidByRecipientComputer) {
@@ -187,8 +186,8 @@ AgentMessageOtherTabs? _otherTabsFromJson(Object? json) {
 }
 
 /// One message in a tab's log, as a daemon's `history` answers it, or a key
-/// command: a tab's leader pressed [keys] in the pane of a harness that leads
-/// no tab.
+/// command: another harness of the account pressed [keys] in a harness's
+/// pane.
 @immutable
 class AgentMessage {
   const AgentMessage({
@@ -316,9 +315,9 @@ typedef AgentMessageLog = ({
 /// its traffic.
 typedef AgentMessagesRemoteTab = ({String tabId, List<String> machineIds});
 
-/// The short note a message leaves in a pane's header: `→ api` on the
-/// sender's, `← lead` on each recipient's, a keyboard and `lead` on a pane
-/// a tab's leader pressed keys in.
+/// The short note a message leaves in a pane's header: `→ web` on the
+/// sender's, `← api` on each recipient's, a keyboard and `api` on a pane
+/// another harness of the account pressed keys in.
 @immutable
 class PaneMessageMark {
   const PaneMessageMark({
@@ -425,26 +424,6 @@ class AgentMessagesController extends ChangeNotifier {
   bool get loaded => _loaded;
   bool _loaded = false;
 
-  /// What the backend keeps per desk tab, as the last read told it.
-  Map<String, AgentMessageTabSetting> _settings = const {};
-
-  /// The leader chosen for [deskTabId], or null. A member's shared tab shows the
-  /// roster's instead (`AppNotifier.tabLeader`).
-  AgentMessageLeader? leaderOf(String deskTabId) =>
-      _settings[deskTabId]?.leader;
-
-  /// A change the backend just confirmed for one tab, before the next read.
-  void applyTabSetting(String deskTabId, AgentMessageLeader? leader) {
-    // A read begun before this change would answer with the old leader.
-    _reads++;
-    _settings = {
-      ..._settings,
-      deskTabId: (_settings[deskTabId] ?? const AgentMessageTabSetting())
-          .withLeader(leader),
-    };
-    _notify();
-  }
-
   /// Counts the `messages_changed` frames for [tabId], so an open log knows
   /// when to read again.
   int trafficFor(String tabId) => _traffic[tabId] ?? 0;
@@ -470,10 +449,8 @@ class AgentMessagesController extends ChangeNotifier {
     }
     if (_disposed || account != _account || read != _reads) return;
     final loaded = answer != null;
-    final settings = parseTabSettings(answer);
-    if (loaded == _loaded && mapEquals(settings, _settings)) return;
+    if (loaded == _loaded) return;
     _loaded = loaded;
-    _settings = settings;
     _notify();
   }
 
@@ -594,7 +571,7 @@ class AgentMessagesController extends ChangeNotifier {
           final fresh = _remember(message.id);
           if (now().difference(message.at) >= remoteRecency) continue;
           if (message.isKeys) {
-            // Seen before, as the leader's refusal or wait, the teammate's
+            // Seen before, as the sender's refusal or wait, the teammate's
             // computer may only now say its keys went in.
             marked |= _markKeys(
               message.id,
@@ -650,10 +627,10 @@ class AgentMessagesController extends ChangeNotifier {
     }
   }
 
-  /// A key command marks only the panes its keys went into: the leader's own
+  /// A key command marks only the panes its keys went into: the sender's own
   /// pane sent no message, and a refused command pressed nothing. It marks
   /// them once, on the first word that they went in, which may follow the
-  /// leader's computer saying they did not (a timeout after the keys were
+  /// sender's computer saying they did not (a timeout after the keys were
   /// pressed). Whether it marked.
   bool _markKeys(
     String id,
@@ -668,14 +645,14 @@ class AgentMessagesController extends ChangeNotifier {
     // Remembered apart from the id itself, which a first frame or poll
     // remembers whatever it says.
     if (pressed.isEmpty || !_remember('$id\u0000keys')) return false;
-    final leader = _name(from);
+    final sender = _name(from);
     for (final status in pressed) {
       _mark(
         status.key,
         PaneMessageMark(
-          label: leader,
+          label: sender,
           icon: AppIcons.keyboard,
-          tooltip: 'Keys from $leader: ${keys.join(' ')}',
+          tooltip: 'Keys from $sender: ${keys.join(' ')}',
         ),
       );
     }
@@ -812,7 +789,6 @@ class AgentMessagesController extends ChangeNotifier {
     _polling.clear();
     _stopTimers();
     _loaded = false;
-    _settings = const {};
     _notify();
   }
 

@@ -157,9 +157,10 @@ it('names the Layout palette\'s counters before any Desktop sends one', () => {
 it('names harness keys\' counters, a busy pane among its refusals, before any CLI sends one', () => {
   // docs/plans/2026-12-08-leader-sends-keys-design.md, section 6: one counter a command on the sending computer, sent or
   // refused by reason. The backend deploys first: an older one keeps a report without a counter it does not know.
+  // `not_leader` and `leads_tab` went with the tab leader (#5165): an older CLI's are dropped as unknown names.
   const keys = PRODUCT_USAGE_METRICS.filter(m => m.startsWith('agent_keys_'))
-  expect(keys).toEqual(['agent_keys_sent', ...['usage', 'bad_key', 'digits', 'too_many', 'rate', 'not_leader', 'not_in_tab', 'not_yours',
-    'too_old', 'changed', 'offline', 'unconfirmed', 'not_running', 'not_taken', 'busy', 'off', 'other', 'leads_tab'].map(reason => `agent_keys_refused_${reason}`),
+  expect(keys).toEqual(['agent_keys_sent', ...['usage', 'bad_key', 'digits', 'too_many', 'rate', 'not_in_tab', 'not_yours',
+    'too_old', 'changed', 'offline', 'unconfirmed', 'not_running', 'not_taken', 'busy', 'off', 'other'].map(reason => `agent_keys_refused_${reason}`),
     'agent_keys_sent_across_tabs'])
 })
 
@@ -169,7 +170,7 @@ it('keeps a report naming Agent Messages across the account\'s counters, before 
   const messages = ['agent_messages_sent_across_tabs', 'agent_messages_show_by_name',
     ...['unknown', 'ambiguous', 'other_account', 'not_yours', 'too_old'].map(reason => `agent_messages_refused_${reason}`)]
   expect(PRODUCT_USAGE_METRICS.filter(m => m.startsWith('agent_messages_'))).toEqual(messages)
-  const counters = Object.fromEntries([...messages, 'agent_keys_sent_across_tabs', 'agent_keys_refused_leads_tab'].map(name => [name, 1]))
+  const counters = Object.fromEntries([...messages, 'agent_keys_sent_across_tabs', 'agent_keys_refused_busy'].map(name => [name, 1]))
   expect(await ingestProductUsage('private-account', { ...report, counters }, now)).toEqual({ accepted: true })
   await flushRelayUsage()
   expect(db.$runCommandRaw.mock.calls[0][0].updates.map((u: { q: { metric: string } }) => u.q.metric))

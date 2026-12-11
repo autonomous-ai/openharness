@@ -17,7 +17,6 @@ import '../terminal/terminal_session.dart';
 import '../widgets/terminal_panel.dart';
 import '../ws/ws_conn.dart';
 import '../viewer/observer_relay_codec.dart';
-import '../agent_messages/pane_shared_chips.dart';
 import '../agent_messages/shared_tab_placement.dart' show plainSharedText;
 import 'harness_comments.dart';
 import 'shared_harness_bar.dart';
@@ -458,11 +457,6 @@ class _SharedHarnessPanelState extends State<SharedHarnessPanel>
               onRetry: _ended && widget.hasAccess ? _retry : null,
               onRemove: _ended && !widget.hasAccess ? widget.onClose : null,
               viewOnly: !_writing,
-              leader: sharedPaneChipState(
-                widget.notifier,
-                widget.pane.machineId,
-                widget.grant.agentId,
-              ).leader,
             ),
             if (notice != null) SharedHarnessNotice(notice),
             Expanded(

@@ -62,7 +62,7 @@ The core stays small and secure, in the code and at run time: read
   worker through a revocable grant (`engines/questionControls.ts`). A client's keys have the pane alone: after every
   other write in it, before any that comes while they press, refused while a caller holds the pane (a question's answer,
   the model picker), and waiting until their sender's deadline or 8 s at most. Desktop's raw terminal stream takes no
-  lock, so a leader's Enter can submit a person's half-typed draft in that pane (no screen is read before a key).
+  lock, so a sender's Enter can submit a person's half-typed draft in that pane (no screen is read before a key).
   `deviceInput.ts`: the pane writer lock every write takes, the pane alone for a client's keys (`exclusiveWrite`), and a
   device's queued turns behind it.
   `cardText.ts`: an engine's error, rewritten for a device's card.
@@ -93,7 +93,7 @@ The core stays small and secure, in the code and at run time: read
   harnesses work (`activity`, with a one-line summary of what each does when asked), that a
   roster changed, and a product counter, as any service counts one (`count`, core/agentQueries.ts)), the desk's changes and changes to its switch (the account's, as the core keeps it), and the ask
   for it as the core starts. Its backend ask is held to `MESSAGES_BACKEND_ROUTES`, an allowlist of method and
-  whole path (the tab listing and a tab's leader, and shared tabs' shares, rosters, invitations, members and moves): the process holds
+  whole path (the tab listing, and shared tabs' shares, rosters, invitations, members and moves): the process holds
   no credential, so every route listed there is a route that process could call as the account. `tab_key` and
   `tab_relay` pass one `TabKey` or `TabRelay` method a call to the gateway, which signs and seals and holds the
   sockets; `observers` hands a changed roster to Share (`harness_share_rosters`).

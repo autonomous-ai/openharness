@@ -6,6 +6,7 @@ import type { Asker } from '../core/api.js'
 import { TabSessions } from '../gateway/tabKey.js'
 import { b64e, newIdentity } from '../lib/e2ee/core.js'
 import type { RegisteredSession } from '../lib/registry.js'
+import { HarnessGrantStore, writable } from '../sharing/grants.js'
 import { setAgentSettingsForTest, signedOutForTest } from '../testing/agentSettings.js'
 import { fakeCore } from '../testing/fakeCore.js'
 import { ConsentStore } from './consentStore.js'
@@ -19,10 +20,10 @@ import { startAgentMessages, WHO_MS } from './service.js'
 import { MessageStore } from './store.js'
 import { resign, shareIdOf } from './sharedTabsFixtures.js'
 
-/* `harness keys` through Agent Messages (docs/plans/2026-12-08-leader-sends-keys-design.md,
- * docs/plans/2026-12-10-account-agent-messages-design.md section 6): the leader's computer takes the command from its pane
- * (`keys`), the target's computer presses it (`press`, from another of the person's computers, which the relay's record
- * names), and each end's tabs' history and the windows' frame carry the keys. */
+/* `harness keys` through Agent Messages (docs/plans/2026-12-10-account-agent-messages-design.md section 6,
+ * docs/plans/2026-12-11-remove-tab-leader-design.md): the sender's computer takes the command from its pane (`keys`), the
+ * target's computer presses it (`press_keys`, from another of the person's computers, which the relay's record names), and
+ * each end's tabs' history and the windows' frame carry the keys. */
 
 let root: string
 let logged: string[]
@@ -42,7 +43,7 @@ const STUDIO = relayed('m1', 'studio'), LAPTOP = relayed('m2', 'laptop'), DESK =
 const NO_MACHINE: Asker = { local: false, owner: true }
 /** The spec's lines (section 10), copied here to check the words the person reads. */
 const NOT_FROM_ASKER = 'That request did not come from the computer it names.'
-const NOT_LEADER = 'Only a harness that leads a tab presses keys.'
+const NOT_IN_ACCOUNT = 'Only a harness in your account\'s tabs presses keys.'
 const session = (agentId: string, pane: string, engine = 'claude', title = agentId) =>
   ({ agentId, sessionId: `s-${agentId}`, engine, cwd: `/work/${agentId}`, tmuxPane: pane, runtimes: [{ backend: 'tmux', paneId: pane }], active: true, title }) as unknown as RegisteredSession
 
@@ -52,6 +53,7 @@ const phone: Member = { machineId: 'm2', agentId: 'phone' }
 const builder: Member = { machineId: 'm2', agentId: 'builder' }
 const pm: Member = { machineId: 'm2', agentId: 'pm' }
 const fromLead = { ...lead, name: 'lead-lead', engine: 'codex', machine: 'studio' }
+const fromApi = { ...api, name: 'api-api', engine: 'claude', machine: 'studio' }
 const fromPhone = { ...phone, name: 'phone-phon', engine: 'claude', machine: 'laptop' }
 const fromPm = { ...pm, name: 'pm-pm', engine: 'claude', machine: 'laptop' }
 const toApi = { ...api, name: 'api-api' }
@@ -69,8 +71,9 @@ const M2_AGENTS = [session('builder', '%1'), session('pm', '%2'), session('phone
 const M1_AGENTS = [session('lead', '%1', 'codex'), session('api', '%2'), session('web', '%3')]
 const AGENTS_OF: Record<string, RegisteredSession[]> = { m1: M1_AGENTS, m2: M2_AGENTS }
 
+/** `leader`: the harness a backend from before #5165 still names to lead the tab; nothing decides by it. */
 interface Tab { id: string; name: string; panes: Member[]; leader?: Member | null }
-/** Two tabs of the account: `app` on m1, which lead leads, and `web` on m2, which pm leads. */
+/** Two tabs of the account: `app` on m1, whose setting names lead to lead it, and `web` on m2, whose setting names pm. */
 const ACROSS: Tab[] = [{ id: 'app', name: 'app', panes: [lead, api], leader: lead }, { id: 'web', name: 'web', panes: [builder, pm], leader: pm }]
 
 interface Setup {
@@ -78,7 +81,6 @@ interface Setup {
   machineId?: string
   agents?: RegisteredSession[]
   panes?: Member[]
-  leader?: Member | null
   /** The account's tabs, in place of `app` alone. */
   tabs?: Tab[]
   rpc?: Rpc
@@ -98,7 +100,7 @@ function setup(over: Setup = {}) {
   let clock = 1_000_000
   const machineId = over.machineId ?? 'm1'
   const agents = over.agents ?? M1_AGENTS
-  const tabs: Tab[] = over.tabs ?? [{ id: 'app', name: 'app', panes: over.panes ?? [lead, api, phone], leader: over.leader === undefined ? lead : over.leader }]
+  const tabs: Tab[] = over.tabs ?? [{ id: 'app', name: 'app', panes: over.panes ?? [lead, api, phone] }]
   const machines = [{ machineId: 'm1', name: 'studio' }, { machineId: 'm2', name: 'laptop' }, { machineId: 'm3', name: 'desk' }]
   const directory = { revision: 4, machines, tabs }
   const stateDir = join(root, `state-${machineId}`)
@@ -152,7 +154,7 @@ function setup(over: Setup = {}) {
   const pressTimes: Array<number | undefined> = []
   const rpc: Rpc = async (target, payload, timeoutMs) => {
     rpcCalls.push([target.machineId, payload])
-    if (payload.action === 'press_account') pressTimes.push(timeoutMs)
+    if (payload.action === 'press_keys') pressTimes.push(timeoutMs)
     if (over.rpc) return over.rpc(target, payload)
     // An updated computer: its answer carries the account mark.
     if (payload.action === 'who') {
@@ -160,7 +162,7 @@ function setup(over: Setup = {}) {
       return { agents: (AGENTS_OF[target.machineId] ?? []).filter((s) => ids.includes(s.agentId)).map((s) => ({ agentId: s.agentId, name: s.agentId, engine: s.engine })),
         accountScope: true }
     }
-    if (payload.action === 'press_account') return { state: 'sent' }
+    if (payload.action === 'press_keys') return { state: 'sent' }
     return {}
   }
   /** This computer's key door (`agent_keys`), as keyPress.ts `localDoor` answers it. */
@@ -199,10 +201,10 @@ function pair(over: Setup = {}) {
 const by = (engine = 'claude') => ({ engine, deadlineMs: expect.any(Number) })
 
 /** A press another of the person's computers hands over: `phone@m2` to `api` here. */
-const pressOf = (over: Record<string, unknown> = {}) => ({ action: 'press', id: 'm0000001', from: fromPhone, to: toApi, keys: ['2', 'Enter'], engine: 'claude', ...over })
+const pressOf = (over: Record<string, unknown> = {}) => ({ action: 'press_keys', id: 'm0000001', from: fromPhone, to: toApi, keys: ['2', 'Enter'], engine: 'claude', ...over })
 
-describe('harness keys, on the leader\'s computer', () => {
-  it('the leader presses keys in a teammate\'s pane here', async () => {
+describe('harness keys, on the sender\'s computer', () => {
+  it('a harness presses keys in a teammate\'s pane here', async () => {
     const t = setup()
     const reply = await t.ask({ action: 'keys', pane: '%1', to: 'api', keys: ['2', 'enter'] })
     expect(reply).toEqual({ id: expect.stringMatching(ID), state: 'sent' })
@@ -227,15 +229,32 @@ describe('harness keys, on the leader\'s computer', () => {
     expect(t.pressKeys).toHaveBeenLastCalledWith('api', ['Escape'], by())
   })
 
-  it('a teammate that is not the leader is refused, nothing pressed', async () => {
+  it('a harness that leads no tab presses keys in another here, and never in itself', async () => {
     const t = setup()
-    expect(await t.ask({ action: 'keys', pane: '%2', to: 'lead', keys: ['Enter'] })).toEqual({ error: 'NOT_LEADER', detail: NOT_LEADER })
-    expect(t.pressKeys).not.toHaveBeenCalled()
-    expect(t.count.mock.calls).toEqual([['agent_keys_refused_not_leader']])
-    // Kept as refused: the log row says why, and the frame marks no pane.
-    expect(await t.history()).toEqual([expect.objectContaining({ keys: ['Enter'],
-      statuses: [expect.objectContaining({ agentId: 'lead', state: 'failed', code: 'NOT_LEADER', reason: NOT_LEADER })] })])
-    expect(t.frames().at(-1)).toMatchObject({ to: [{ agentId: 'lead', state: 'failed' }], keys: ['Enter'] })
+    expect(await t.ask({ action: 'keys', pane: '%2', to: 'lead', keys: ['Enter'] })).toMatchObject({ state: 'sent' })
+    expect(t.pressKeys.mock.calls).toEqual([['lead', ['Enter'], by('codex')]])
+    expect(await t.history()).toEqual([expect.objectContaining({ from: fromApi, keys: ['Enter'],
+      statuses: [expect.objectContaining({ agentId: 'lead', state: 'delivered' })] })])
+    // Its own name is no teammate's (`reach` leaves it out): nothing pressed, counted as a name no harness has.
+    expect(await t.ask({ action: 'keys', pane: '%2', to: 'api', keys: ['Enter'] }))
+      .toEqual({ error: 'UNKNOWN_RECIPIENT', detail: 'No harness named "api" in your account. harness send lists them.' })
+    expect(t.pressKeys).toHaveBeenCalledTimes(1)
+    expect(t.count.mock.calls).toEqual([['agent_keys_sent'], ['agent_keys_refused_not_in_tab']])
+  })
+
+  it('a harness shared out to a guest under Can control stays the account\'s: it presses keys and takes them', async () => {
+    // lead is shared to Bob under Can control, as the Share dialog records it in this computer's sharing file
+    // (services/sharing.ts): a harness we share out stays fully ours (docs/plans/2026-12-11-remove-tab-leader-design.md).
+    const grants = new HarnessGrantStore(join(root, 'harness-shares.json'))
+    const grant = grants.invite({ machineId: 'm1', agentId: 'lead', recipientEmail: 'bob@y.io', name: 'lead', engine: 'codex',
+      ownerPublicKey: b64e(newIdentity().pub), expiresAt: '2099-01-01T00:00:00.000Z', permission: 'write' })
+    grants.synced(grant.id)
+    expect(writable(grants.list('m1', 'lead')[0]!)).toBe(true)
+    const t = setup()
+    expect(await t.ask({ action: 'keys', pane: '%1', to: 'api', keys: ['Enter'] })).toMatchObject({ state: 'sent' })
+    expect(await t.ask({ action: 'keys', pane: '%2', to: 'lead', keys: ['Enter'] })).toMatchObject({ state: 'sent' })
+    expect(await t.ask(pressOf({ to: { ...lead, name: 'lead-lead' }, engine: 'codex' }), LAPTOP)).toEqual({ state: 'sent' })
+    expect(t.pressKeys.mock.calls).toEqual([['api', ['Enter'], by()], ['lead', ['Enter'], by('codex')], ['lead', ['2', 'Enter'], by('codex')]])
   })
 
   it('a teammate on another of the person\'s machines is asked over the relay', async () => {
@@ -243,7 +262,7 @@ describe('harness keys, on the leader\'s computer', () => {
     const reply = await t.ask({ action: 'keys', pane: '%1', to: 'phone', keys: ['Esc'] })
     expect(reply).toEqual({ id: expect.stringMatching(ID), state: 'sent' })
     const to = { ...phone, name: 'phone-phon' }
-    expect(t.rpcCalls.filter(([, p]) => p.action === 'press_account')).toEqual([['m2', { action: 'press_account', id: reply.id, from: fromLead, to, keys: ['Esc'], engine: 'claude' }]])
+    expect(t.rpcCalls.filter(([, p]) => p.action === 'press_keys')).toEqual([['m2', { action: 'press_keys', id: reply.id, from: fromLead, to, keys: ['Esc'], engine: 'claude' }]])
     // Longer than the teammate's computer takes to answer, door included.
     expect(t.pressTimes).toEqual([KEYS_TIMES.ask])
     expect(t.pressKeys).not.toHaveBeenCalled()
@@ -254,15 +273,15 @@ describe('harness keys, on the leader\'s computer', () => {
 
   it('keys to a computer without the account mark: Update Harness on <computer>, in a tab too', async () => {
     // m2's Harness is from before the account's rules: its `who` answer carries no mark, and it would judge keys by its tab
-    // rule alone, a leader and C-c included. phone shares the leader's tab; builder is in `web`.
-    const t = setup({ tabs: [{ id: 'app', name: 'app', panes: [lead, api, phone], leader: lead }, ACROSS[1]!], rpc: async (_target, payload) => {
-      if (payload.action === 'press_account') throw new RefusedError('UNKNOWN_ACTION', 'Unknown Agent Messages request.')
+    // rule alone, C-c included. phone shares the sender's tab; builder is in `web`.
+    const t = setup({ tabs: [{ id: 'app', name: 'app', panes: [lead, api, phone] }, ACROSS[1]!], rpc: async (_target, payload) => {
+      if (payload.action === 'press_keys') throw new RefusedError('UNKNOWN_ACTION', 'Unknown Agent Messages request.')
       return { agents: M2_AGENTS.map((s) => ({ agentId: s.agentId, name: s.agentId, engine: s.engine })) }
     } })
     for (const to of ['phone', 'builder']) {
       expect(await t.ask({ action: 'keys', pane: '%1', to, keys: ['Esc'] })).toEqual({ error: 'TOO_OLD', detail: 'Update Harness on laptop.' })
     }
-    expect(t.rpcCalls.filter(([, p]) => p.action === 'press_account')).toEqual([])
+    expect(t.rpcCalls.filter(([, p]) => p.action === 'press_keys')).toEqual([])
     expect(t.count.mock.calls).toEqual([['agent_keys_refused_too_old'], ['agent_keys_refused_too_old']])
   })
 
@@ -270,7 +289,7 @@ describe('harness keys, on the leader\'s computer', () => {
     let engine = 'claude'
     const t = setup({ rpc: async (_target, payload) => {
       if (payload.action === 'who') return { agents: [{ agentId: 'phone', name: 'phone', engine, project: 'app' }], accountScope: true }
-      if (payload.action === 'press_account' && payload.engine !== engine) throw new RefusedError('CHANGED', 'phone-phon changed, ask again.')
+      if (payload.action === 'press_keys' && payload.engine !== engine) throw new RefusedError('CHANGED', 'phone-phon changed, ask again.')
       return { state: 'sent' }
     } })
     const esc = () => t.ask({ action: 'keys', pane: '%1', to: 'phone', keys: ['Esc'] })
@@ -280,7 +299,7 @@ describe('harness keys, on the leader\'s computer', () => {
     expect(await esc()).toEqual({ error: 'CHANGED', detail: 'phone-phon changed, ask again.' })
     // Asked again at once, inside the minute a name is kept and a computer is asked once: the new engine, and pressed.
     expect(await esc()).toMatchObject({ state: 'sent' })
-    expect(t.rpcCalls.filter(([, p]) => p.action === 'press_account').map(([, p]) => p.engine)).toEqual(['claude', 'claude', 'codex'])
+    expect(t.rpcCalls.filter(([, p]) => p.action === 'press_keys').map(([, p]) => p.engine)).toEqual(['claude', 'claude', 'codex'])
   })
 
   it('names a teammate as harness send does', async () => {
@@ -327,29 +346,30 @@ describe('harness keys, on the leader\'s computer', () => {
     expect(await t.ask({ action: 'keys', pane: '%1', to: 'api', keys: ['Enter'] })).toMatchObject({ state: 'sent' })
     expect(t.pressKeys.mock.calls).toEqual([['api', ['Enter'], by()]])
     expect(await t.ask({ action: 'keys', pane: '%1', to: 'bob', keys: ['Enter'] })).toEqual({ error: 'OTHER_ACCOUNT', detail: 'bob/bob-bob is another account\'s.' })
-    expect(t.rpcCalls.filter(([, p]) => p.action === 'press_account')).toEqual([])
+    expect(t.rpcCalls.filter(([, p]) => p.action === 'press_keys')).toEqual([])
     expect(t.pressKeys).toHaveBeenCalledTimes(1)
     expect(t.count.mock.calls).toEqual([['agent_keys_sent'], ['agent_keys_refused_not_yours']])
     t.service.stop()
   })
 
-  it('a harness of the account in none of its tabs leads none: refused as no leader, never blamed on its teammate', async () => {
+  it('a harness of the account in none of its tabs: refused NOT_IN_ACCOUNT, never blamed on its teammate', async () => {
     // lead is only in Carol's tab, beside api, which is in the account's `app` too.
-    const t = setup({ theirs: true, tabs: [{ id: 'app', name: 'app', panes: [api, phone], leader: phone }] })
+    const t = setup({ theirs: true, tabs: [{ id: 'app', name: 'app', panes: [api, phone] }] })
     t.service.start()
     for (let i = 0; i < 20; i++) await new Promise((done) => setImmediate(done))
     t.tick(FRESH_MS)
-    expect(await t.ask({ action: 'keys', pane: '%1', to: 'api', keys: ['Enter'] })).toEqual({ error: 'NOT_LEADER', detail: NOT_LEADER })
+    expect(await t.ask({ action: 'keys', pane: '%1', to: 'api', keys: ['Enter'] })).toEqual({ error: 'NOT_IN_ACCOUNT', detail: NOT_IN_ACCOUNT })
     expect(t.pressKeys).not.toHaveBeenCalled()
-    expect(t.count.mock.calls).toEqual([['agent_keys_refused_not_leader']])
+    expect(t.rpcCalls.filter(([, p]) => p.action === 'press_keys')).toEqual([])
+    expect(t.count.mock.calls).toEqual([['agent_keys_refused_not_yours']])
     t.service.stop()
   })
 
   it('a harness of the account working in another account\'s tab, in the desk tab its Desktop shows that tab in, takes no keys', async () => {
-    // web leads `app`; api works only in Carol's tab, in the desk tab the Desktop shows it in: no name of the account's
+    // web is in `app`; api works only in Carol's tab, in the desk tab the Desktop shows it in: no name of the account's
     // reaches it.
     const web: Member = { machineId: 'm1', agentId: 'web' }
-    const t = setup({ theirs: true, tabs: [{ id: 'app', name: 'app', panes: [web, phone], leader: web },
+    const t = setup({ theirs: true, tabs: [{ id: 'app', name: 'app', panes: [web, phone] },
       { id: THEIRS_DESK, name: 'theirs', panes: [api, { machineId: 'mc', agentId: 'c0c00001' }] }] })
     t.service.start()
     for (let i = 0; i < 20; i++) await new Promise((done) => setImmediate(done))
@@ -379,8 +399,8 @@ describe('harness keys, on the leader\'s computer', () => {
 })
 
 describe('harness keys, on the teammate\'s computer', () => {
-  it('press comes only from another of the owner\'s machines; keys only from this one', async () => {
-    const t = setup({ leader: phone })
+  it('press_keys comes only from another of the owner\'s machines; keys only from this one', async () => {
+    const t = setup()
     expect(await t.ask(pressOf(), OWNER_LOCAL)).toMatchObject({ error: 'REMOTE_ONLY' })
     expect(await t.ask({ action: 'keys', pane: '%1', to: 'api', keys: ['Enter'] }, LAPTOP)).toMatchObject({ error: 'LOCAL_ONLY' })
     for (const asker of [{ local: true, owner: false }, { local: false, owner: false }]) {
@@ -396,11 +416,23 @@ describe('harness keys, on the teammate\'s computer', () => {
     expect(t.count).not.toHaveBeenCalled()
   })
 
-  it('press from the relay presses for the leader on another machine, once for a command that arrives twice', async () => {
-    const t = setup({ leader: phone })
+  it('press and press_account from another computer are UNKNOWN_ACTION, nothing pressed', async () => {
+    // An older sender's, which judged keys by a tab's leader: no request here, whatever it would have pressed.
+    const t = setup()
+    for (const action of ['press', 'press_account']) {
+      expect(await t.ask(pressOf({ action }), LAPTOP)).toEqual({ error: 'UNKNOWN_ACTION', detail: 'Unknown Agent Messages request.' })
+    }
+    expect(t.pressKeys).not.toHaveBeenCalled()
+    expect(await t.history()).toEqual([])
+    expect(t.count).not.toHaveBeenCalled()
+  })
+
+  it('press_keys from the relay presses for a harness on another machine, a tab\'s named leader included, once for a command that arrives twice', async () => {
+    // phone, which no tab setting names, into api, which a backend from before #5165 names to lead `app`.
+    const t = setup({ tabs: [{ id: 'app', name: 'app', panes: [lead, api, phone], leader: api }] })
     expect(await t.ask(pressOf(), LAPTOP)).toEqual({ state: 'sent' })
     expect(t.pressKeys.mock.calls).toEqual([['api', ['2', 'Enter'], by()]])
-    // The teammate's computer logs a command from another once; the leader's logs it where it was sent.
+    // The teammate's computer logs a command from another once; the sender's logs it where it was sent.
     expect(logged.filter((line) => line.startsWith('[agent-keys]'))).toEqual([keysLogLine('pressed', ['2', 'Enter'], 'ok')])
     expect(await t.history()).toEqual([{ id: 'm0000001', tabId: 'app', at: expect.any(Number), from: fromPhone, to: [toApi], keys: ['2', 'Enter'],
       statuses: [expect.objectContaining({ machineId: 'm1', agentId: 'api', state: 'delivered' })] }])
@@ -412,7 +444,7 @@ describe('harness keys, on the teammate\'s computer', () => {
   })
 
   it('names the target in its log as this computer names it, never as the command does', async () => {
-    const t = setup({ leader: phone })
+    const t = setup()
     expect(await t.ask(pressOf({ to: { ...api, name: 'lead-lead' } }), LAPTOP)).toEqual({ state: 'sent' })
     // A refusal's line too: the pane now runs another engine than the command says.
     await t.ask(pressOf({ id: 'm0000002', to: { ...api, name: 'lead-lead' }, engine: 'codex' }), LAPTOP)
@@ -421,13 +453,14 @@ describe('harness keys, on the teammate\'s computer', () => {
   })
 
   it('answers a command again from what became of it, and never under an id another sender or a message holds', async () => {
-    const t = setup()
-    // phone does not lead `app`: refused, and kept as refused.
-    expect(await t.ask(pressOf(), LAPTOP)).toEqual({ error: 'NOT_LEADER', detail: NOT_LEADER })
-    // Asked again once phone leads: the first answer stands, nothing is pressed.
-    t.tabs[0]!.leader = phone
+    // api is in no tab of the account: refused, and kept as refused.
+    const t = setup({ panes: [lead, phone] })
+    const outside = { error: 'OTHER_ACCOUNT', detail: 'api-api is another account\'s.' }
+    expect(await t.ask(pressOf(), LAPTOP)).toEqual(outside)
+    // Asked again once api is in the tab: the first answer stands, nothing is pressed.
+    t.tabs[0]!.panes.push(api)
     t.tick(FRESH_MS)
-    expect(await t.ask(pressOf(), LAPTOP)).toEqual({ error: 'NOT_LEADER', detail: NOT_LEADER })
+    expect(await t.ask(pressOf(), LAPTOP)).toEqual(outside)
     expect(t.pressKeys).not.toHaveBeenCalled()
     // Another sender's command under that id is not told what became of phone's, and is not pressed.
     const other = { ...fromPhone, agentId: 'tablet', name: 'tablet' }
@@ -439,7 +472,7 @@ describe('harness keys, on the teammate\'s computer', () => {
   })
 
   it('a message or a file under a command\'s id is refused, never answered from that command', async () => {
-    const t = setup({ leader: phone })
+    const t = setup()
     expect(await t.ask(pressOf(), LAPTOP)).toEqual({ state: 'sent' })
     const message = { id: 'm0000001', tabId: 'app', text: 'hi', at: 5, from: fromPhone, to: [toApi] }
     const refused = { error: 'REFUSED', detail: 'that message id is another message\'s' }
@@ -450,7 +483,7 @@ describe('harness keys, on the teammate\'s computer', () => {
   })
 
   it('a command that names another computer is refused as not yours before anything is said of its id', async () => {
-    const t = setup({ leader: phone })
+    const t = setup()
     expect(await t.ask(pressOf(), LAPTOP)).toEqual({ state: 'sent' })
     const message = await t.ask({ action: 'send', pane: '%1', to: 'api', text: 'hi' })
     // desk names another of laptop's harnesses, under the id of phone's command and under a message's: told neither is
@@ -470,9 +503,9 @@ describe('harness keys, on the teammate\'s computer', () => {
     expect(t.count.mock.calls).toEqual(Array(5).fill(['agent_messages_refused_not_yours']))
   })
 
-  it('a daemon here without the key door names this computer to update, for a leader here and on another', async () => {
-    // lead leads `app` here; phone, on laptop, leads `ops`.
-    const t = setup({ tabs: [{ id: 'app', name: 'app', panes: [lead, api, phone], leader: lead }, { id: 'ops', name: 'ops', panes: [phone], leader: phone }] })
+  it('a daemon here without the key door names this computer to update, for a sender here and on another', async () => {
+    // lead is here; phone, on laptop.
+    const t = setup()
     t.pressKeys.mockResolvedValue({ ok: false, code: 'UNSUPPORTED', pressed: 0 })
     const UPDATE = 'Update Harness on studio.'
     expect(await t.ask({ action: 'keys', pane: '%1', to: 'api', keys: ['Enter'] })).toEqual({ error: 'TOO_OLD', detail: UPDATE })
@@ -482,18 +515,18 @@ describe('harness keys, on the teammate\'s computer', () => {
     expect(await t.history()).toEqual([failed, failed])
   })
 
-  it('carries a door that may have pressed the keys to the leader as unconfirmed', async () => {
+  it('carries a door that may have pressed the keys to the sender as unconfirmed', async () => {
     const { m1, m2 } = pair()
     expect(await m1.ask({ action: 'keys', pane: '%1', to: 'phone', keys: ['2', 'Enter'] })).toMatchObject({ state: 'sent' })
     expect(m2.pressKeys.mock.calls).toEqual([['phone', ['2', 'Enter'], by()]])
-    // Enter went in, Esc did not: the leader is not told to press them again.
+    // Enter went in, Esc did not: the sender is not told to press them again.
     m2.pressKeys.mockResolvedValueOnce({ ok: false, code: 'KEY_NOT_TAKEN', pressed: 1, key: 'Escape' })
     expect(await m1.ask({ action: 'keys', pane: '%1', to: 'phone', keys: ['Enter', 'Esc'] })).toEqual({ error: 'UNCONFIRMED',
       detail: 'phone-phon may have taken the keys: read it with harness show before pressing again.' })
     // The door's line went quiet after the request may have reached it: the keys may be in.
     m2.pressKeys.mockResolvedValueOnce({ ok: false, code: 'TIMEOUT', pressed: 0, possibly: true })
     expect(await m1.ask({ action: 'keys', pane: '%1', to: 'phone', keys: ['Enter'] })).toMatchObject({ error: 'UNCONFIRMED' })
-    // A pane held by another write: nothing pressed, and the leader may try again.
+    // A pane held by another write: nothing pressed, and the sender may try again.
     m2.pressKeys.mockResolvedValueOnce({ ok: false, code: 'PANE_BUSY', pressed: 0 })
     expect(await m1.ask({ action: 'keys', pane: '%1', to: 'phone', keys: ['Enter'] })).toEqual({ error: 'PANE_BUSY', detail: 'phone-phon\'s pane is busy: try again.' })
     expect(m1.count.mock.calls).toEqual([['agent_keys_sent'], ['agent_keys_refused_unconfirmed'], ['agent_keys_refused_unconfirmed'], ['agent_keys_refused_busy']])
@@ -502,9 +535,9 @@ describe('harness keys, on the teammate\'s computer', () => {
 })
 
 describe('a harness started for a guest', () => {
-  it('takes no keys, from a leader on another computer or on its own: it is not the account\'s', async () => {
-    // visit runs on m2 for a guest of that computer (its session's `guest`), in `app` beside lead, which leads it, and in
-    // `web` beside pm, which leads that one here.
+  it('takes no keys, from a harness on another computer or on its own: it is not the account\'s', async () => {
+    // visit runs on m2 for a guest of that computer (its session's `guest`), in `app` beside lead, whose setting names
+    // lead to lead it, and in `web` beside pm, here.
     const visit: Member = { machineId: 'm2', agentId: 'visit' }
     const agents = [...M2_AGENTS, { ...session('visit', '%4'), guest: 'bob@y.io' } as RegisteredSession]
     const t = setup({ machineId: 'm2', agents, tabs: [{ id: 'app', name: 'app', panes: [lead, api, visit], leader: lead },
@@ -516,30 +549,32 @@ describe('a harness started for a guest', () => {
   })
 
   it('presses no keys from one on another computer that its computer marked in its answer to who, though a tab setting names it to lead', async () => {
-    // visit runs on m2 for a guest of that computer, and leads `web` by the tab setting: m2's answer to who says whose it is.
+    // visit runs on m2 for a guest of that computer, and a backend from before #5165 names it to lead `web`: m2's answer
+    // to who says whose it is.
     const visit: Member = { machineId: 'm2', agentId: 'visit' }
     const t = setup({ tabs: [{ id: 'app', name: 'app', panes: [lead, api], leader: lead }, { id: 'web', name: 'web', panes: [builder, pm, visit], leader: visit }],
       rpc: async (_target, payload) => (payload.action === 'who' ? { accountScope: true,
         agents: [...M2_AGENTS.map((s) => ({ agentId: s.agentId, name: s.agentId, engine: s.engine })), { agentId: 'visit', guest: true, state: 'working' }] }
         : { statuses: [] }) })
     // Its computer is asked before the command is judged, as nothing here asked it before.
-    expect(await t.ask(pressOf({ from: { ...visit, name: 'visit', engine: 'claude', machine: 'laptop' } }), LAPTOP)).toEqual({ error: 'NOT_LEADER', detail: NOT_LEADER })
+    expect(await t.ask(pressOf({ from: { ...visit, name: 'visit', engine: 'claude', machine: 'laptop' } }), LAPTOP))
+      .toEqual({ error: 'NOT_IN_ACCOUNT', detail: NOT_IN_ACCOUNT })
     expect(t.rpcCalls.filter(([, p]) => p.action === 'who').map(([machineId]) => machineId)).toEqual(['m2'])
     expect(t.pressKeys).not.toHaveBeenCalled()
   })
 
-  it('a harness on another computer leads nothing here until its computer said whether it started it for a guest', async () => {
-    // pm leads `web` by the tab setting; m2 does not answer who, then does.
+  it('a harness on another computer is not the account\'s here until its computer said whether it started it for a guest', async () => {
+    // pm is in `web`; m2 does not answer who, then does.
     let away = true
     const t = setup({ tabs: ACROSS, rpc: async (_target, payload) => {
       if (payload.action !== 'who') return { statuses: [] }
       if (away) throw new Error('away')
       return { agents: M2_AGENTS.map((s) => ({ agentId: s.agentId, name: s.agentId, engine: s.engine })), accountScope: true }
     } })
-    expect(await t.ask(pressOf({ from: fromPm }), LAPTOP)).toEqual({ error: 'NOT_LEADER', detail: NOT_LEADER })
+    expect(await t.ask(pressOf({ from: fromPm }), LAPTOP)).toEqual({ error: 'NOT_IN_ACCOUNT', detail: NOT_IN_ACCOUNT })
     // Asked at most once a minute: the next command within it is judged on what is known.
     away = false
-    expect(await t.ask(pressOf({ id: 'm0000002', from: fromPm }), LAPTOP)).toEqual({ error: 'NOT_LEADER', detail: NOT_LEADER })
+    expect(await t.ask(pressOf({ id: 'm0000002', from: fromPm }), LAPTOP)).toEqual({ error: 'NOT_IN_ACCOUNT', detail: NOT_IN_ACCOUNT })
     expect(t.rpcCalls.filter(([, p]) => p.action === 'who')).toHaveLength(1)
     expect(t.pressKeys).not.toHaveBeenCalled()
     t.tick(WHO_MS)
@@ -549,7 +584,7 @@ describe('a harness started for a guest', () => {
 })
 
 describe('harness keys before this computer knows its account', () => {
-  it('presses nothing, from a leader here or on another computer, until it knows the account and the tabs of other accounts it is in', async () => {
+  it('presses nothing, from a harness here or on another computer, until it knows the account and the tabs of other accounts it is in', async () => {
     // The account is in Carol's tab: which desk tab is hers is told by the account, not known yet.
     let signIn!: () => void
     const known = new Promise<{ accountId: string; email: string }>((resolve) => { signIn = () => resolve({ accountId: 'u-alice', email: 'alice@x.io' }) })
@@ -572,84 +607,69 @@ describe('harness keys before this computer knows its account', () => {
 })
 
 describe('harness keys across the account', () => {
-  it('a leader in one tab presses keys in a harness that leads no tab in another, on another computer', async () => {
+  it('a harness that leads no tab presses keys in a harness of another tab, on another computer', async () => {
     const { m1, m2 } = pair({ tabs: ACROSS })
-    const reply = await m1.ask({ action: 'keys', pane: '%1', to: 'builder', keys: ['2', 'Enter'] })
+    const reply = await m1.ask({ action: 'keys', pane: '%2', to: 'builder', keys: ['2', 'Enter'] })
     expect(reply).toEqual({ id: expect.stringMatching(ID), state: 'sent' })
     // Named by its one name, and asked of its computer, to which the relay names m1.
-    expect(m1.rpcCalls.filter(([, p]) => p.action === 'press_account')).toEqual([['m2', { action: 'press_account', id: reply.id, from: fromLead, to: toBuilder, keys: ['2', 'Enter'], engine: 'claude' }]])
+    expect(m1.rpcCalls.filter(([, p]) => p.action === 'press_keys')).toEqual([['m2', { action: 'press_keys', id: reply.id, from: fromApi, to: toBuilder, keys: ['2', 'Enter'], engine: 'claude' }]])
     expect(m2.pressKeys.mock.calls).toEqual([['builder', ['2', 'Enter'], by()]])
     expect(m1.count.mock.calls).toEqual([['agent_keys_sent'], ['agent_keys_sent_across_tabs']])
   })
 
-  it('the PM\'s case: a leader into another tab\'s leader is refused, pressed nowhere', async () => {
+  it('the PM\'s case: keys into a harness a tab setting names to lead are pressed', async () => {
+    // joining.md keeps harnesses out of the PM's tab, not the product (#5165).
     const { m1, m2 } = pair({ tabs: ACROSS })
-    const line = 'pm-pm leads a tab: ask the person.'
-    expect(await m1.ask({ action: 'keys', pane: '%1', to: 'pm', keys: ['Enter'] })).toEqual({ error: 'LEADS_TAB', detail: line })
-    expect(m2.pressKeys).not.toHaveBeenCalled()
-    expect(m1.count.mock.calls).toEqual([['agent_keys_refused_leads_tab']])
-    // Judged on the leader's computer from its own tabs: pm's computer is never asked, and the leader's log keeps it
-    // as refused, with the line.
-    expect(m1.rpcCalls.filter(([, p]) => p.action === 'press_account')).toEqual([])
-    expect(await m1.history('app')).toEqual([expect.objectContaining({ keys: ['Enter'],
-      statuses: [expect.objectContaining({ agentId: 'pm', state: 'failed', code: 'LEADS_TAB', reason: line })] })])
-    expect(await m2.history('web')).toEqual([])
+    const reply = await m1.ask({ action: 'keys', pane: '%1', to: 'pm', keys: ['Enter'] })
+    expect(reply).toEqual({ id: expect.stringMatching(ID), state: 'sent' })
+    expect(m1.rpcCalls.filter(([, p]) => p.action === 'press_keys')).toHaveLength(1)
+    expect(m2.pressKeys.mock.calls).toEqual([['pm', ['Enter'], by()]])
+    expect(m1.count.mock.calls).toEqual([['agent_keys_sent'], ['agent_keys_sent_across_tabs']])
+    const pressed = expect.objectContaining({ id: reply.id, keys: ['Enter'], statuses: [expect.objectContaining({ agentId: 'pm', state: 'delivered' })] })
+    expect(await m1.history('app')).toEqual([pressed])
+    expect(await m2.history('web')).toEqual([pressed])
   })
 
-  it('the leader\'s computer judges the leader rule itself, before it takes the rate or asks the target\'s computer', async () => {
-    // pm's computer would press whatever it is asked, as one that judges by an older rule does (rolled back since it last
-    // answered who with the account mark).
-    const t = setup({ tabs: [{ id: 'app', name: 'app', panes: [lead, api], leader: lead }, { id: 'web', name: 'web', panes: [builder, pm, phone], leader: pm }] })
-    // lead into pm, which leads `web`: 48 keys of refusals take nothing of lead's 60 a minute. Its refusals have 60 a
-    // minute of their own, past which one is refused as over the rate.
-    const intoPm = () => t.ask({ action: 'keys', pane: '%1', to: 'pm', keys: Array(16).fill('Enter') })
-    for (let i = 0; i < 3; i++) expect(await intoPm()).toEqual({ error: 'LEADS_TAB', detail: 'pm-pm leads a tab: ask the person.' })
-    expect(await intoPm()).toEqual({ error: 'RATE_LIMITED', detail: '60 keys a minute: try again in 60 s.' })
-    // api leads no tab.
-    expect(await t.ask({ action: 'keys', pane: '%2', to: 'builder', keys: ['Enter'] })).toEqual({ error: 'NOT_LEADER', detail: NOT_LEADER })
-    expect(t.rpcCalls.filter(([, p]) => p.action === 'press' || p.action === 'press_account')).toEqual([])
-    expect(await t.ask({ action: 'keys', pane: '%1', to: 'builder', keys: ['Enter'] })).toMatchObject({ state: 'sent' })
-  })
-
-  it('a computer rolled back to a Harness without the account\'s key command is too old: never asked to press by an older rule', async () => {
-    // laptop answered who with the account mark, then went back to a release whose `press` judges by its tab rule alone.
+  it('a computer rolled back to a Harness without press_keys is too old: never asked to press by an older rule', async () => {
+    // laptop answered who with the account mark, then went back to a release whose `press_account` judges by a tab's leader.
     const t = setup({ tabs: ACROSS, rpc: async (_target, payload) => {
       if (payload.action === 'who') return { agents: M2_AGENTS.map((s) => ({ agentId: s.agentId, name: s.agentId, engine: s.engine })), accountScope: true }
-      if (payload.action === 'press') return { state: 'sent' }
+      if (payload.action === 'press' || payload.action === 'press_account') return { state: 'sent' }
       throw new RefusedError('UNKNOWN_ACTION', 'Unknown Agent Messages request.')
     } })
     expect(await t.ask({ action: 'keys', pane: '%1', to: 'builder', keys: ['Enter'] })).toEqual({ error: 'TOO_OLD', detail: 'Update Harness on laptop.' })
-    expect(t.rpcCalls.filter(([, p]) => p.action === 'press')).toEqual([])
+    expect(t.rpcCalls.filter(([, p]) => p.action === 'press' || p.action === 'press_account')).toEqual([])
+    expect(t.rpcCalls.filter(([, p]) => p.action === 'press_keys')).toHaveLength(1)
   })
 
-  it('takes the account\'s key command, and an older sender\'s press by the same rules', async () => {
-    const t = setup({ machineId: 'm2', agents: M2_AGENTS, tabs: ACROSS })
-    const command = { id: 'm0000001', from: fromLead, to: toBuilder, keys: ['Enter'], engine: 'claude' }
-    expect(await t.ask({ action: 'press_account', ...command }, STUDIO)).toEqual({ state: 'sent' })
-    expect(t.pressKeys.mock.calls).toEqual([['builder', ['Enter'], by()]])
-    // An older sender's, into another tab's leader: refused as the account's rules refuse it.
-    expect(await t.ask({ action: 'press', ...command, id: 'm0000002', to: { ...pm, name: 'pm-pm' } }, STUDIO))
-      .toEqual({ error: 'LEADS_TAB', detail: 'pm-pm leads a tab: ask the person.' })
-    // Asked from another computer only.
-    expect(await t.ask({ action: 'press_account', ...command, id: 'm0000003' }, OWNER_LOCAL)).toMatchObject({ error: 'REMOTE_ONLY' })
-    expect(t.pressKeys).toHaveBeenCalledTimes(1)
+  it('press_keys from another computer presses for any harness of the account, a tab\'s named leader included', async () => {
+    // api, which no tab setting names, into builder; lead, which `app`'s setting names, into pm, which `web`'s names.
+    for (const [id, from, to] of [['m0000001', fromApi, toBuilder], ['m0000002', fromLead, { ...pm, name: 'pm-pm' }]] as const) {
+      const t = setup({ machineId: 'm2', agents: M2_AGENTS, tabs: ACROSS })
+      const command = { action: 'press_keys', id, from, to, keys: ['Enter'], engine: 'claude' }
+      expect(await t.ask(command, STUDIO), from.agentId).toEqual({ state: 'sent' })
+      expect(t.pressKeys.mock.calls).toEqual([[to.agentId, ['Enter'], by()]])
+      // Asked from another computer only.
+      expect(await t.ask({ ...command, id: 'm0000003' }, OWNER_LOCAL)).toMatchObject({ error: 'REMOTE_ONLY' })
+      expect(t.pressKeys).toHaveBeenCalledTimes(1)
+    }
   })
 
-  it('a leader on a computer without the account mark presses keys only in a tab it leads with the target', async () => {
+  it('a harness on a computer without the account mark presses no keys, in a tab with the target or not', async () => {
     // studio answers who without the account mark: it marks none of its harnesses as a guest's, so lead could be one.
-    const t = setup({ machineId: 'm2', agents: M2_AGENTS, tabs: [{ id: 'app', name: 'app', panes: [lead, api, phone], leader: lead }, ACROSS[1]!],
+    const t = setup({ machineId: 'm2', agents: M2_AGENTS, tabs: [{ id: 'app', name: 'app', panes: [lead, api, phone] }, ACROSS[1]!],
       rpc: async (_target, payload) => (payload.action === 'who' ? { agents: M1_AGENTS.filter((s) => (payload.agentIds as string[]).includes(s.agentId))
         .map((s) => ({ agentId: s.agentId, name: s.agentId, engine: s.engine })) } : {}) })
-    const command = { from: fromLead, to: toBuilder, keys: ['Enter'], engine: 'claude' }
-    expect(await t.ask({ action: 'press_account', ...command, id: 'm0000001' }, STUDIO)).toEqual({ error: 'NOT_LEADER', detail: NOT_LEADER })
-    expect(await t.ask({ action: 'press', ...command, id: 'm0000002' }, STUDIO)).toEqual({ error: 'NOT_LEADER', detail: NOT_LEADER })
-    // Into phone, in the tab it leads, as before.
-    expect(await t.ask({ action: 'press', ...command, id: 'm0000003', to: { ...phone, name: 'phone-phon' } }, STUDIO)).toEqual({ state: 'sent' })
-    expect(t.pressKeys.mock.calls).toEqual([['phone', ['Enter'], by()]])
+    const command = { action: 'press_keys', from: fromLead, to: toBuilder, keys: ['Enter'], engine: 'claude' }
+    const refused = { error: 'NOT_IN_ACCOUNT', detail: NOT_IN_ACCOUNT }
+    expect(await t.ask({ ...command, id: 'm0000001' }, STUDIO)).toEqual(refused)
+    // Into phone, in a tab with it.
+    expect(await t.ask({ ...command, id: 'm0000002', to: { ...phone, name: 'phone-phon' } }, STUDIO)).toEqual(refused)
+    expect(t.pressKeys).not.toHaveBeenCalled()
   })
 
-  it('a non-leader that claims to lead is refused as not yours', async () => {
-    // A computer of the account that names pm, the leader on m2, as the sender of its keys: the relay's record is not m2.
+  it('a request naming a sender on another computer is refused as not yours', async () => {
+    // A computer of the account that names pm, on m2, as the sender of its keys: the relay's record is not m2.
     const t = setup({ tabs: ACROSS })
     const claim = pressOf({ from: fromPm })
     for (const asker of [DESK, NO_MACHINE]) expect(await t.ask(claim, asker)).toEqual({ error: 'NOT_YOURS', detail: NOT_FROM_ASKER })
@@ -660,17 +680,17 @@ describe('harness keys across the account', () => {
     expect(t.pressKeys.mock.calls).toEqual([['api', ['2', 'Enter'], by()]])
   })
 
-  it('an older leader\'s C-c is refused BAD_KEY, pressed nowhere', async () => {
-    // pm's computer is from before the account's rules: it still sends C-c, and into another tab's leader (Review Focus 5).
+  it('C-c is refused BAD_KEY on either computer, pressed nowhere', async () => {
     const t = setup({ tabs: ACROSS })
-    expect(await t.ask(pressOf({ from: fromPm, keys: ['C-c'] }), LAPTOP))
-      .toEqual({ error: 'BAD_KEY', detail: 'That is not a key harness keys sends: Enter, Esc, Up, Down, Left, Right, Tab, 0-9.' })
-    expect(await t.ask(pressOf({ from: fromPm, to: { ...lead, name: 'lead-lead' }, keys: ['Enter'] }), LAPTOP))
-      .toEqual({ error: 'LEADS_TAB', detail: 'lead-lead leads a tab: ask the person.' })
+    const badKey = { error: 'BAD_KEY', detail: 'That is not a key harness keys sends: Enter, Esc, Up, Down, Left, Right, Tab, 0-9.' }
+    // An updated computer never sends it (keySend.ts checks the keys first): a command that carries it was made elsewhere.
+    expect(await t.ask(pressOf({ from: fromPm, keys: ['C-c'] }), LAPTOP)).toEqual(badKey)
+    expect(await t.ask({ action: 'keys', pane: '%1', to: 'api', keys: ['C-c'] })).toMatchObject({ error: 'BAD_KEY' })
     expect(t.pressKeys).not.toHaveBeenCalled()
+    expect(t.rpcCalls.filter(([, p]) => p.action === 'press_keys')).toEqual([])
     // One line each, by its code; no key for a command whose keys are not all listed, as what was sent may be anything.
     expect(logged.filter((line) => line.startsWith('[agent-keys]')))
-      .toEqual([keysLogLine('pressed', [], 'BAD_KEY'), keysLogLine('pressed', ['Enter'], 'LEADS_TAB')])
+      .toEqual([keysLogLine('pressed', [], 'BAD_KEY'), keysLogLine('sent', [], 'BAD_KEY')])
   })
 
   it('the key entry is in both ends\' tabs\' logs', async () => {
@@ -678,9 +698,9 @@ describe('harness keys across the account', () => {
     const reply = await m1.ask({ action: 'keys', pane: '%1', to: 'builder', keys: ['Esc'] })
     const row = { id: reply.id, at: expect.any(Number), from: fromLead, to: [toBuilder], keys: ['Esc'],
       statuses: [expect.objectContaining({ agentId: 'builder', state: 'delivered' })] }
-    // Under the leader's tab on its computer, marked to the target's; under the target's on its own, marked from the leader's.
+    // Under the sender's tab on its computer, marked to the target's; under the target's on its own, marked from the sender's.
     expect(await m1.history('app')).toEqual([{ ...row, tabId: 'app', otherTabs: { way: 'to', tabIds: ['web'] } }])
-    // The target's computer names the leader as the leader's computer told it, asked before the command was judged.
+    // The target's computer names the sender as the sender's computer told it, asked before the command was judged.
     expect(await m2.history('web')).toEqual([{ ...row, tabId: 'web', otherTabs: { way: 'from', tabIds: ['app'] } }])
     expect(await m2.history('app')).toEqual([])
     // The target's windows count it in its tab.

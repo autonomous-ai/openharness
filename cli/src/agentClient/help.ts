@@ -48,7 +48,7 @@ export function agentsHelp(): string {
     '(Claude Code: AskUserQuestion; Codex: request_user_input) or in your reply, and only after their yes run',
     `harness settings <name> on ${PERSON_SAID_YES}. Never answer it for them.`,
     'Close what you started once you have its answer. Never close one you did not start.',
-    'When a harness needs the person, tell the person, or answer it with harness keys if you lead a tab and it leads none.',
+    'When a harness needs the person, tell the person, or answer it with harness keys.',
     'Never ask a harness to publish, deploy, delete or push.',
     '',
     'More: https://harness.autonomous.ai/agents',

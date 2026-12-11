@@ -122,7 +122,7 @@ Each verb's text ends with:
 | `new` | `<name> on <machine>: starting. <agent>, in <folder>. The person sees it in Harness, beside you.` | `Next: harness wait --machine <machine> <name>` (then read it with `harness show`) |
 | `new`, held for an install | `<name> on <machine>: installing <agent> (about <time>).` | `Next: harness wait --machine <machine> <name>. Do not start it again.` |
 | `ps` | the block, then rows: yours first, then working or waiting, then the rest (part 4) | none open: `Next: harness new …`; one idle: `Next: harness show <name>, then harness close <name>` |
-| `show` | `<name> on <machine>: idle · asked … · answer …` | yours and idle: `Next: harness close --machine <machine> <name>`; working: `Next: harness wait …`; needs the person: `Next: tell the person (it waits on a question or a permission), or answer it with harness keys if you lead a tab and it leads none.` |
+| `show` | `<name> on <machine>: idle · asked … · answer …` | yours and idle: `Next: harness close --machine <machine> <name>`; working: `Next: harness wait …`; needs the person: `Next: tell the person (it waits on a question or a permission), or answer it with harness keys.` |
 | `wait` | one line per harness (today's lines) | adds a Next to `gone`: `Next: harness ps --all --machine <machine>, to see if it was closed` |
 | `close` | `<name> on <machine>: closed. Its conversation is kept; the person can resume it.` | `Next: nothing; you have <open> open of <max>.` |
 | `send` | `sent to <name> (read <time>)` | `Next: harness wait <name>` |
@@ -146,7 +146,7 @@ One set of states, the same words in `ps`, `show`, `wait`, `--json` and MCP:
 | `installing` | Harness is installing the agent on that machine | 124 when the wait ends | wait again |
 | `starting` | the agent is opening | 124 | wait again |
 | `working` | busy | 124 | wait again |
-| `needs-person` | a question or a permission: the person answers it, or in a team tab its leader with `harness keys` | 3 | tell the person |
+| `needs-person` | a question or a permission: the person answers it, or any harness of the account with `harness keys` | 3 | tell the person |
 | `signed-out` (new) | the agent on that machine is not signed in to its provider | 3 | tell the person: `<agent's login command>` on `<machine>` |
 | `idle` | finished its turn | 0 | `show`, then `close` |
 | `closed` | the caller closed it | 0 | none |

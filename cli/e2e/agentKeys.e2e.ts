@@ -1,12 +1,12 @@
 /**
  * `harness keys` across two of the person's computers (docs/plans/2026-12-08-leader-sends-keys-design.md), on real
- * daemons: two machines of one account linked over the fake relay (harness/fleet.ts), Agent Messages on, one tab whose
- * leader the tab setting names. The leader on A presses keys in a builder's pane on B, through B's own Agent Messages,
- * which checks the leader from its own directory, then B's key door (`agent_keys`); A judges the leader rule from its
- * own tabs first, so a sender that leads no tab is refused on A and nothing reaches B. The fake engines draw the dialogs the
- * CLIs draw and take digits and Esc as they do (harness/fakeEngine.mjs). Refused commands press nothing: none reaches
- * the builder's key door, and its composer stays empty; C-c is one of them (docs/plans/2026-12-10-account-agent-messages-design.md).
- * Across tabs and the leader-into-leader refusal: agentMessagesAccount.e2e.ts.
+ * daemons: two machines of one account linked over the fake relay (harness/fleet.ts), Agent Messages on, one tab of
+ * the account's own. Any harness of the account presses keys in a builder's pane on B, through B's own Agent Messages,
+ * which checks the sender is the account's from its own directory, then B's key door (`agent_keys`); no tab has a
+ * leader (docs/plans/2026-12-11-remove-tab-leader-design.md). The fake engines draw the dialogs the CLIs draw and take
+ * digits and Esc as they do (harness/fakeEngine.mjs). Refused commands press nothing: none reaches the builder's key
+ * door, and its composer stays empty; C-c is one of them (docs/plans/2026-12-10-account-agent-messages-design.md).
+ * Across tabs: agentMessagesAccount.e2e.ts.
  */
 import { spawn } from 'node:child_process'
 import { mkdirSync, readFileSync } from 'node:fs'
@@ -65,11 +65,11 @@ describe('harness keys across two of the person\'s computers, end to end', () =>
     lead = await create(a.daemon, onA, 'lead')
     other = await create(a.daemon, onA, 'other')
     builder = await create(b.daemon, onB, 'builder')
-    // One tab of the person's own: the leader on A, by the tab setting; a second teammate beside it; the builder on B.
+    // One tab of the person's own, with no leader: two harnesses on A, the builder on B.
     backend.agentMessages = { revision: 1, machines: [{ machineId: a.machineId, name: a.name }, { machineId: b.machineId, name: b.name }],
-      tabs: [{ id: 'app', name: 'app', leader: { machineId: a.machineId, agentId: lead.id },
+      tabs: [{ id: 'app', name: 'app',
         panes: [{ machineId: a.machineId, agentId: lead.id }, { machineId: a.machineId, agentId: other.id }, { machineId: b.machineId, agentId: builder.id }] }] }
-    const roster = await until('the leader\'s roster to name the builder', async () => {
+    const roster = await until('lead\'s roster to name the builder', async () => {
       const answer = await onA.request('agent_messages', { action: 'send', pane: lead.tmuxPane }, 40_000)
       if (/^\s*builder\b/m.test(String(answer.roster ?? ''))) return answer
       // Thrown, so a timeout says what the roster named instead.
@@ -90,7 +90,7 @@ describe('harness keys across two of the person\'s computers, end to end', () =>
   const keys = (from: Record<string, any>, ...args: string[]) => harness(fleet.a.daemon, String(from.tmuxPane), ['keys', ...args])
   const asked = () => onB.next((frame) => frame.type === 'commander_question' && frame.agentId === builder.id, 30_000, 'the builder\'s dialog')
 
-  it('the leader on one machine answers a builder\'s permission dialog on the other with a digit', async () => {
+  it('a harness on one machine answers a builder\'s permission dialog on the other with a digit', async () => {
     const dialog = asked()
     onB.send('message', { agentId: builder.id, content: '!permit echo keyed' })
     await dialog
@@ -106,6 +106,24 @@ describe('harness keys across two of the person\'s computers, end to end', () =>
       const entries = (await history(client)).filter((m) => m.keys)
       expect(entries, machine).toEqual([expect.objectContaining({ tabId: 'app', keys: ['1'],
         statuses: [expect.objectContaining({ agentId: builder.id, state: 'delivered' })] })])
+    }
+  })
+
+  it('any harness of the account presses keys: a second one on A answers the builder\'s next dialog', async () => {
+    const before = new Set([...(await history(onA)), ...(await history(onB))].map((m) => m.id))
+    const dialog = asked()
+    onB.send('message', { agentId: builder.id, content: '!permit echo by another' })
+    await dialog
+    const ended = onB.next(isTurn('turn_ended', builder.id), 45_000, 'the builder\'s turn to end')
+    // No tab leader: where `other` once got NOT_LEADER, its digit goes in.
+    const sent = await keys(other, 'builder', '1')
+    expect(sent, JSON.stringify(sent)).toMatchObject({ code: 0, out: 'sent\n' })
+    await ended
+    expect(await fleet.b.daemon.capture(builder.tmuxPane)).toContain('ran echo by another')
+    for (const [machine, client] of [['A', onA], ['B', onB]] as const) {
+      const entries = (await history(client)).filter((m) => m.keys && !before.has(m.id))
+      expect(entries, machine).toEqual([expect.objectContaining({ tabId: 'app', keys: ['1'],
+        from: expect.objectContaining({ agentId: other.id }), statuses: [expect.objectContaining({ agentId: builder.id, state: 'delivered' })] })])
     }
   })
 
@@ -139,23 +157,19 @@ describe('harness keys across two of the person\'s computers, end to end', () =>
     await until('the builder\'s composer to be empty', async () => empty.test(await composer()) || null, 15_000, 250)
     const commands = async (client: LocalClient) => (await history(client)).filter((m) => m.keys)
     const known = async (client: LocalClient) => new Set((await commands(client)).map((m) => m.id))
-    /** [judged]: the code the sender's computer refused it with from its own tabs, kept in its log; none, refused before. */
-    const refused = async (from: Record<string, any>, args: string[], line: string | RegExp, judged?: string) => {
+    const refused = async (from: Record<string, any>, args: string[], line: string | RegExp) => {
       const [onSender, onBuilder] = await Promise.all([known(onA), known(onB)])
       const answer = await keys(from, 'builder', ...args)
       expect(answer.code, JSON.stringify(answer)).toBe(1)
       expect(answer.err.trim()).toMatch(line)
-      // Recorded on the sender's computer before it answered: what it judged, and nothing more.
-      expect((await commands(onA)).filter((m) => !onSender.has(m.id))).toEqual(judged ? [expect.objectContaining({ keys: args,
-        statuses: [expect.objectContaining({ agentId: builder.id, state: 'failed', code: judged })] })] : [])
-      // Every refusal is made on the sender's computer: nothing reaches the builder's.
+      // Every refusal is made on the sender's computer before any command: nothing is logged on either end.
+      expect((await commands(onA)).filter((m) => !onSender.has(m.id))).toEqual([])
       expect((await commands(onB)).filter((m) => !onBuilder.has(m.id))).toEqual([])
       expect(await composer()).toMatch(empty)
     }
-    await refused(other, ['1'], /^Only a harness that leads a tab presses keys\.$/, 'NOT_LEADER')
     await refused(lead, ['1', '2'], /^One digit per command\.$/)
     await refused(lead, ['Space'], /^Space is not a key harness keys sends: Enter, Esc, Up, Down, Left, Right, Tab, 0-9\.$/)
-    // A leader stops no one's turn: the person does.
+    // No harness stops another's turn: the person does.
     await refused(lead, ['C-c'], /^C-c is not a key harness keys sends: Enter, Esc, Up, Down, Left, Right, Tab, 0-9\.$/)
     // 60 keys a minute: three commands of 16 go in, the fourth is refused.
     const sixteen = Array.from({ length: 16 }, () => 'Down')

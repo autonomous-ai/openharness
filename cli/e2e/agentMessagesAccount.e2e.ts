@@ -1,12 +1,13 @@
 /**
  * Agent Messages across the whole account (docs/plans/2026-12-10-account-agent-messages-design.md), on real daemons: two
  * machines of one account linked over the fake relay (harness/fleet.ts), Agent Messages on, and two tabs of the
- * account's own, each with its leader by the tab setting: `app` on A (`lead`, its leader, and `other`) and `web` on B
- * (`builder`, and `pm`, its leader: the PM's case). No harness shares a tab with one on the other computer, so each
+ * account's own, with no leader (docs/plans/2026-12-11-remove-tab-leader-design.md): `app` on A (`lead` and `other`)
+ * and `web` on B (`builder`, and `pm`: the PM's case). No harness shares a tab with one on the other computer, so each
  * thing here crosses both a computer and a tab. Every harness is named `Name-xxxx` (its title and the first 4 characters
  * of its id) in `harness send`, `show` and `keys`, and in a message's header. The fake engines draw the dialogs the CLIs
- * draw and take digits as they do (harness/fakeEngine.mjs). A refused key command presses nothing: the target's
- * composer stays empty.
+ * draw and take digits as they do (harness/fakeEngine.mjs). Any harness of the account presses keys in any other, a PM
+ * too: joining.md's rule, not the product, keeps harnesses out of the PM's tab. A refused key command presses nothing:
+ * the target's composer stays empty.
  */
 import { spawn } from 'node:child_process'
 import { mkdirSync, readFileSync } from 'node:fs'
@@ -73,8 +74,8 @@ describe('Agent Messages across two computers and two tabs of one account, end t
     const pane = (machineId: string, agent: Record<string, any>) => ({ machineId, agentId: agent.id })
     backend.agentMessages = { revision: 1, machines: [{ machineId: a.machineId, name: a.name }, { machineId: b.machineId, name: b.name }],
       tabs: [
-        { id: 'app', name: 'app', leader: pane(a.machineId, lead), panes: [pane(a.machineId, lead), pane(a.machineId, other)] },
-        { id: 'web', name: 'web', leader: pane(b.machineId, pm), panes: [pane(b.machineId, builder), pane(b.machineId, pm)] },
+        { id: 'app', name: 'app', panes: [pane(a.machineId, lead), pane(a.machineId, other)] },
+        { id: 'web', name: 'web', panes: [pane(b.machineId, builder), pane(b.machineId, pm)] },
       ] }
     // Each computer has learned the other's names: B's harnesses by their names on A, A's on B.
     for (const [client, me, want] of [[onA, lead, builderName], [onB, pm, leadName]] as const) {
@@ -144,15 +145,20 @@ describe('Agent Messages across two computers and two tabs of one account, end t
     expect(shown.out).toMatch(new RegExp(`^builder on ${fleet.b.name}: `))
   })
 
-  it('a leader presses a digit into a harness that leads no tab in another tab', async () => {
-    const asked = onB.next((frame) => frame.type === 'commander_question' && frame.agentId === builder.id, 30_000, 'the builder\'s dialog')
-    onB.send('message', { agentId: builder.id, content: '!permit echo keyed' })
+  it.each([
+    ['other into builder', () => ({ from: other, to: builder, toName: builderName, command: 'echo keyed by other' })],
+    // The product no longer refuses the PM's tab: joining.md's rule keeps harnesses out of it.
+    ['lead into pm', () => ({ from: lead, to: pm, toName: pmName, command: 'echo keyed by lead' })],
+  ])('any harness presses a digit into one in another tab on another computer: %s', async (_way, ends) => {
+    const { from, to, toName, command } = ends()
+    const asked = onB.next((frame) => frame.type === 'commander_question' && frame.agentId === to.id, 30_000, 'the dialog')
+    onB.send('message', { agentId: to.id, content: `!permit ${command}` })
     await asked
-    const ended = onB.next(isTurn('turn_ended', builder.id), 45_000, 'the builder\'s turn to end')
-    const sent = await run(lead, 'keys', builderName, '1')
+    const ended = onB.next(isTurn('turn_ended', to.id), 45_000, 'the turn to end')
+    const sent = await run(from, 'keys', toName, '1')
     expect(sent, JSON.stringify(sent)).toMatchObject({ code: 0, out: 'sent\n' })
     await ended
-    expect(await fleet.b.daemon.capture(builder.tmuxPane)).toContain('ran echo keyed')
+    expect(await fleet.b.daemon.capture(to.tmuxPane)).toContain(`ran ${command}`)
   })
 
   it('refusals press nothing', async () => {
@@ -168,9 +174,6 @@ describe('Agent Messages across two computers and two tabs of one account, end t
       expect(answer.err.trim()).toBe(line)
       for (const agent of [builder, pm]) expect(await composer(agent)).toMatch(empty)
     }
-    await refused(other, [builderName, '1'], 'Only a harness that leads a tab presses keys.')
-    // No leader presses keys in another: a stuck PM goes to the person.
-    await refused(lead, [pmName, '1'], `${pmName} leads a tab: ask the person.`)
     await refused(lead, [builderName, 'C-c'], 'C-c is not a key harness keys sends: Enter, Esc, Up, Down, Left, Right, Tab, 0-9.')
   })
 })

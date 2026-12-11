@@ -587,23 +587,8 @@ final harnessCommands = <HarnessCommand>[
       'hide',
       'harnesses',
       'tasks',
-      'leader',
       'summary',
     ],
-  ),
-  // The focused harness leads its tab, or stops: its native row is File's
-  // Make Leader / Remove Leader, which swaps its title.
-  const HarnessCommand(
-    'agent_messages.make_leader',
-    'Make Leader',
-    ShortcutGroup.actions,
-    keywords: ['lead', 'leader', 'agent messages', 'tasks'],
-  ),
-  const HarnessCommand(
-    'agent_messages.remove_leader',
-    'Remove Leader',
-    ShortcutGroup.actions,
-    keywords: ['lead', 'leader', 'agent messages', 'tasks'],
   ),
   // Shared tabs (1c): the active tab, by role, as its tab menu and File offer
   // them; each is here so none needs a menu. Move Tab Here only in a native

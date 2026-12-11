@@ -21,6 +21,10 @@ import 'support/agent_messages_api.dart';
 class _Backend {
   /// Each tab's old flag, which a backend still answers and nothing reads.
   Map<String, bool> tabs = {};
+
+  /// The leader an older backend still names for every tab, which nothing
+  /// reads (#5165).
+  Map<String, String>? leader;
   int reads = 0;
   Object? readError;
   bool readNull = false;
@@ -34,7 +38,13 @@ class _Backend {
       'machines': const [],
       'tabs': [
         for (final MapEntry(:key, :value) in tabs.entries)
-          {'id': key, 'name': key, 'enabled': value, 'panes': const []},
+          {
+            'id': key,
+            'name': key,
+            'enabled': value,
+            'panes': const [],
+            'leader': ?leader,
+          },
       ],
     };
   }
@@ -78,7 +88,7 @@ Map<String, dynamic> _row(
   'statuses': statuses,
 };
 
-/// A key command's frame (`harness keys`): the leader pressed keys in one
+/// A key command's frame (`harness keys`): a harness pressed keys in one
 /// teammate's pane, and the daemon recorded whether they went in.
 Map<String, dynamic> _keys({
   String id = 'm0000101',
@@ -156,6 +166,21 @@ void main() {
       expect(notified, 1);
       await messages.refresh();
       expect(notified, 1, reason: 'the same answer again changes nothing');
+    });
+
+    test('a listing that names a leader notifies no one', () async {
+      backend.tabs = {'tab': false};
+      final messages = controller();
+      addTearDown(messages.dispose);
+      await messages.refresh();
+      var notified = 0;
+      messages.addListener(() => notified++);
+      // An older backend, mid-rollout, still serves a tab's leader.
+      backend.leader = {'machineId': 'studio', 'agentId': 'lead'};
+      await messages.refresh();
+      backend.leader = {'machineId': 'studio', 'agentId': 'api'};
+      await messages.refresh();
+      expect(notified, 0);
     });
 
     test('an older daemon or backend (404) offers nothing, for good', () async {
@@ -481,7 +506,7 @@ void main() {
     });
 
     test('the teammate\'s computer has the last word on its keys: its '
-        'delivered beats the leader\'s later timeout', () async {
+        'delivered beats the sender\'s later timeout', () async {
       for (final order in [
         ['studio', 'laptop'],
         ['laptop', 'studio'],
@@ -1008,7 +1033,7 @@ void main() {
       );
     });
 
-    test('the leader\'s timeout first, then the teammate\'s delivered: the '
+    test('the sender\'s timeout first, then the teammate\'s delivered: the '
         'pane shows the keys', () async {
       final commandAt = now
           .subtract(const Duration(seconds: 16))
@@ -1024,7 +1049,7 @@ void main() {
         now: () => now,
       );
       addTearDown(messages.dispose);
-      // This computer's daemon (the leader's) gave up waiting for an answer.
+      // This computer's daemon (the sender's) gave up waiting for an answer.
       messages.handleEvent({
         ..._keys(state: 'failed'),
         'to': [
@@ -1185,15 +1210,19 @@ void main() {
       final api = await joinAgentMessagesDesk(app);
       expect(api.reads, 1);
       expect(app.agentMessages.loaded, isTrue);
-      // desk_changed may have moved a tab's leader: the settings are read again.
+      app.expireSessionForTest('Signed out');
+      expect(app.agentMessages.loaded, isFalse);
+    });
+
+    test('desk_changed reads the Agent Messages listing no more', () async {
+      final api = await joinAgentMessagesDesk(app);
+      expect(api.reads, 1);
       await app.handleEventForTest('studio', {
         'type': 'desk_changed',
         'payload': {'revision': 0},
       });
       await pumpEventQueue();
-      expect(api.reads, 2);
-      app.expireSessionForTest('Signed out');
-      expect(app.agentMessages.loaded, isFalse);
+      expect(api.reads, 1);
     });
 
     test('only desk tabs, once answered, have Agent Messages', () async {

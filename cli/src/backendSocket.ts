@@ -1422,7 +1422,7 @@ export class BackendSocket {
           return
 
         // Keys pressed in an agent's pane (core/input.ts, bound by core/main.ts): the owner's alone, as a process here
-        // (Agent Messages, for a tab's leader) or the owner's own paired app. A guest was refused above.
+        // (Agent Messages, for `harness keys`) or the owner's own paired app. A guest was refused above.
         case 'agent_keys':
           if (!owner) { answer({ error: 'OWNER_REQUIRED' }); return }
           if (this.keysProvider) this.keysProvider(payload, answer)

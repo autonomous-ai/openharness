@@ -174,7 +174,12 @@ void main() {
               today,
               text: 'keys: Esc',
               keys: ['Esc'],
-              states: {'api': ('failed', 'not the tab\'s leader')},
+              states: {
+                'api': (
+                  'failed',
+                  'Only a harness in your account\'s tabs presses keys.',
+                ),
+              },
             ),
           ],
         ),
@@ -196,7 +201,9 @@ void main() {
         const ValueKey('agent-message-state'),
       );
       expect(tester.widget<Text>(state).style?.color, error);
-      final refused = find.text('not the tab\'s leader');
+      final refused = find.text(
+        'Only a harness in your account\'s tabs presses keys.',
+      );
       expect(refused, findsOneWidget);
       expect(tester.widget<Text>(refused).style?.color, error);
       expect(
@@ -209,7 +216,7 @@ void main() {
       );
       expect(
         find.bySemanticsLabel(
-          '14:02, lead → api, keys: Esc, not sent, not the tab\'s leader',
+          '14:02, lead → api, keys: Esc, not sent, Only a harness in your account\'s tabs presses keys.',
         ),
         findsOneWidget,
       );

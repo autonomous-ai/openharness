@@ -313,7 +313,7 @@ paste and its Enter, a retry's keys, another request's), and every write that co
 refused (`PANE_BUSY`, nothing pressed) while a caller holds the pane (a question being answered, the model picker) or the
 agent changes host (a move begun between two keys ends the request as a key not taken), and
 no caller takes the pane while it presses. It waits until its sender's deadline or 8 s, whichever is sooner, then is
-refused, nothing pressed. Desktop's raw terminal stream (a person typing in the pane) takes no lock, so a leader's Enter
+refused, nothing pressed. Desktop's raw terminal stream (a person typing in the pane) takes no lock, so a sender's Enter
 can submit a person's half-typed draft in that pane: no screen is read before a key (decided, PM, 2026-12-08). Why: a
 key is input, the core's own work. Unlike `core/terminals/panes.ts`, the door answers every client of the local API, not
 a list of services; Agent Messages is its first and only client today. Part of the same exception (PM, 2026-12-08):
