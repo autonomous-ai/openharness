@@ -27,6 +27,10 @@ type OpenEyePort = (port: DialPort, onData: (chunk: Buffer) => void, onClosed: (
 
 export interface EyeLink {
   seen(ports: DialPort[], open: OpenEyePort): void
+  /** Found not to be an Eye, by this run's memory or the store: the fleet then watches for a flash on its port. */
+  judged(port: DialPort): boolean
+  /** A program held the port and let go, a flash: this run's verdict ends, so the next scan opens the board again. */
+  forget(port: DialPort): void
   /** False, and nothing written, unless greeted on the open port. */
   send(message: EyeHostMessage): boolean
   stop(): Promise<void>
@@ -306,6 +310,10 @@ export function createEyeLink(deps: EyeLinkDeps): EyeLink {
         openFailuresSaid.clear()
       }
       if (!retry || Date.now() >= retry.at) start(next, open)
+    },
+    judged,
+    forget(port) {
+      notEye.delete(port.path)
     },
     send(message) {
       const o = current

@@ -1844,7 +1844,11 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     faults: deps.faults,
     ...testDialDiscovery(deps.testDialPort),
     // The fleet tells the dock on every scan, so one after a late listener opens the Eye.
-    eye: eye && { seen: (ports, open) => { if (listenerOpen) eye.dock.seen(ports, open) } },
+    eye: eye && {
+      seen: (ports, open) => { if (listenerOpen) eye.dock.seen(ports, open) },
+      judged: (port) => eye.dock.judged(port),
+      forget: (port) => eye.dock.forget(port),
+    },
     ...deps.cable,
   })
 

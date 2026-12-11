@@ -47,7 +47,7 @@ export interface EyeDeps {
 
 export interface Eye {
   /** Handed to the fleet as its EyeDock. */
-  dock: Pick<EyeLink, 'seen'>
+  dock: Pick<EyeLink, 'seen' | 'judged' | 'forget'>
   handlers: { eyeAsk: ListenerStreamHandler; eyeShow: ListenerHandler }
   /** Undefined until an Eye greets since the module started. Never an ask, a path, a show's text or a byte of data. */
   status(): EyeStatus | undefined
@@ -298,6 +298,8 @@ export function createEye(deps: EyeDeps): Eye {
         files.sweep()
         link.seen(ports, open)
       },
+      judged: (port) => link.judged(port),
+      forget: (port) => link.forget(port),
     },
     handlers: { eyeAsk, eyeShow },
     status,

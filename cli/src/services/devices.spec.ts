@@ -28392,7 +28392,12 @@ describe('the Eye (docs/plans/2026-12-11-eye-host-design.md)', () => {
     expect(existsSync(join(dataDir, 'eye'))).toBe(false)
     // With one, the eye module docks and makes its folder.
     start({ listen: fakeListener().listen })
-    expect((seen.cable.args[4] as CableFleetOptions).eye).toEqual({ seen: expect.any(Function) })
+    const dock = (seen.cable.args[4] as CableFleetOptions).eye!
+    expect(dock).toEqual({ seen: expect.any(Function), judged: expect.any(Function), forget: expect.any(Function) })
+    // The link's verdicts pass through as they are, so the fleet watches a board the link judged for a flash.
+    expect(dock.judged(PORT)).toBe(false)
+    dock.forget(PORT)
+    expect(dock.judged(PORT)).toBe(false)
     expect(existsSync(join(dataDir, 'eye'))).toBe(true)
   })
 

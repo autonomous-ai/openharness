@@ -1748,7 +1748,7 @@ describe('the Eye', () => {
   const eye: DialPort = { path: '/dev/eye2', vendorId: 0x1a86, productId: 0x55d2, serialNumber: 'EYE01', iface: 2 }
   const sibling: DialPort = { path: '/dev/eye0', vendorId: 0x1a86, productId: 0x55d2, serialNumber: 'EYE01', iface: 0 }
   const scan = (fleet: SourceFleet) => (fleet as unknown as { scan(): Promise<void> }).scan()
-  const dock = () => ({ seen: vi.fn<EyeDock['seen']>() })
+  const dock = () => ({ seen: vi.fn<EyeDock['seen']>(), judged: vi.fn<EyeDock['judged']>(() => false), forget: vi.fn<EyeDock['forget']>() })
 
   // A dev firmware that missed its hello was stored as not an Eye; flashed again on the same attachment, it stayed
   // unopened for 6 h, across restarts.
