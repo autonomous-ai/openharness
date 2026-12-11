@@ -592,8 +592,11 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
   /// Cache retained terminal presentation, including read-only output.
   /// Never-attached connection/setup views still read their complete state.
   /// Theme/font dependencies continue updating retained descendants directly.
-  Object? _presentation(TerminalPane pane, bool visible) {
-    if (!visible) return null;
+  /// A hidden pane presents only whether it is laid out at its shown size
+  /// ([TerminalPanel.hiddenAtShownSize]), so its layer rebuilds when that
+  /// changes and on nothing else.
+  Object? _presentation(TerminalPane pane, bool visible, bool atShownSize) {
+    if (!visible) return atShownSize;
     final app = widget.notifier;
     final machine = app.stateOf(pane.machineId);
     final agent = machine?.agents
@@ -670,11 +673,17 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
         final Map<int, Rect> rectangles;
         final Size canvas;
         Widget? dividers;
+        // List's other rows, laid out at the size they are shown at.
+        var hiddenAtShownSize = const <int>{};
         if (inList) {
           // List records no grid arrangement and has no divider to drag.
           final list = _ListGeometry(app.panes, constraints.biggest, minimum);
           rectangles = {
             for (final pane in visible) pane.id: list.rectangles[pane.id]!,
+          };
+          hiddenAtShownSize = {
+            for (final id in list.rectangles.keys)
+              if (!rectangles.containsKey(id)) id,
           };
           canvas = list.size;
           // Every pane of the tab keeps the size it is shown at, hidden here
@@ -830,6 +839,7 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
                                       presentation: _presentation(
                                         pane,
                                         rectangles.containsKey(pane.id),
+                                        hiddenAtShownSize.contains(pane.id),
                                       ),
                                       child: _PaneCell(
                                         key: pane.cellKey,
@@ -839,6 +849,8 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
                                         visible: rectangles.containsKey(
                                           pane.id,
                                         ),
+                                        hiddenAtShownSize: hiddenAtShownSize
+                                            .contains(pane.id),
                                         swarmMode: true,
                                         onOpenModels: widget.onOpenModels,
                                         onSplitPane: widget.onSplitPane,
@@ -1734,6 +1746,7 @@ class _PaneCell extends StatelessWidget {
     required this.pane,
     required this.dragging,
     this.visible = true,
+    this.hiddenAtShownSize = false,
     this.swarmMode = false,
     this.onOpenModels,
     this.onSplitPane,
@@ -1748,6 +1761,9 @@ class _PaneCell extends StatelessWidget {
   final TerminalPane pane;
   final AgentDragRef? dragging;
   final bool visible;
+
+  /// See [TerminalPanel.hiddenAtShownSize].
+  final bool hiddenAtShownSize;
   final bool swarmMode;
   final void Function(int paneId, String machineId, String agentId)?
   onOpenModels;
@@ -1992,6 +2008,7 @@ class _PaneCell extends StatelessWidget {
                             pane: pane,
                             single: _single,
                             visible: visible,
+                            hiddenAtShownSize: hiddenAtShownSize,
                             swarmMode: swarmMode,
                             onOpenModels: onOpenModels,
                             onSplitPane: onSplitPane,
@@ -2061,6 +2078,7 @@ class _PaneContent extends StatelessWidget {
     required this.pane,
     required this.single,
     required this.visible,
+    required this.hiddenAtShownSize,
     required this.swarmMode,
     this.onOpenModels,
     this.onSplitPane,
@@ -2070,6 +2088,9 @@ class _PaneContent extends StatelessWidget {
   final TerminalPane pane;
   final bool single;
   final bool visible;
+
+  /// See [TerminalPanel.hiddenAtShownSize].
+  final bool hiddenAtShownSize;
   final bool swarmMode;
   final void Function(int paneId, String machineId, String agentId)?
   onOpenModels;
@@ -2105,6 +2126,7 @@ class _PaneContent extends StatelessWidget {
         pane: pane,
         grant: grant,
         visible: visible,
+        hiddenAtShownSize: hiddenAtShownSize,
         onClose: close,
         hasAccess:
             machine?.machine.sharedHarnesses.any((s) => s.id == grant.id) ==
@@ -2449,6 +2471,7 @@ class _PaneContent extends StatelessWidget {
               : 0,
           focusByUser: notifier.paneFocusByUser,
           visible: visible,
+          hiddenAtShownSize: hiddenAtShownSize,
           compactHeader: swarmMode,
           composerVisible: pane.composerVisible,
           firstTask: pane.firstTask,

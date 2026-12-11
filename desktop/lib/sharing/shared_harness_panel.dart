@@ -33,6 +33,7 @@ class SharedHarnessPanel extends StatefulWidget {
     required this.hasAccess,
     required this.visible,
     required this.onClose,
+    this.hiddenAtShownSize = false,
     this.link = false,
     this.linkEnvironment,
     this.onSignIn,
@@ -43,6 +44,9 @@ class SharedHarnessPanel extends StatefulWidget {
   final TerminalPane pane;
   final SharedHarness grant;
   final bool hasAccess, visible;
+
+  /// The terminal's [TerminalPanel.hiddenAtShownSize].
+  final bool hiddenAtShownSize;
   final VoidCallback? onClose;
   final bool link;
   final String? linkEnvironment;
@@ -512,6 +516,7 @@ class _SharedHarnessPanelState extends State<SharedHarnessPanel>
         session: _terminal,
         focused: widget.notifier.isPaneFocused(widget.pane.id),
         visible: widget.visible,
+        hiddenAtShownSize: widget.hiddenAtShownSize,
         showHeader: false,
         readOnly: !_writing,
         sharedGuest: _writing,
