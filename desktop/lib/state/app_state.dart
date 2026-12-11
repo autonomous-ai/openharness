@@ -19484,7 +19484,11 @@ class AppNotifier extends ChangeNotifier {
     int targetPaneId,
     PaneSide side,
   ) {
-    if (paneId == targetPaneId || zoomedPaneId != null) return null;
+    // Zoom and List draw no grid, so a drop there would save a shape nobody
+    // sees (#5144).
+    if (paneId == targetPaneId || zoomedPaneId != null || paneListShown) {
+      return null;
+    }
     if (activeSwarm.isUtility || activeSwarm.isOrchestrator) return null;
     final shape = activeTileShape;
     final from = panes.indexWhere((pane) => pane.id == paneId);
