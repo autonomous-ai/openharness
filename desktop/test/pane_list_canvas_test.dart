@@ -593,6 +593,43 @@ void main() {
     await _unmount(tester, app);
   });
 
+  testWidgets(
+    'in a window narrower than a tile the column scrolls to its row, the area stays',
+    (tester) async {
+      final app = _listApp(20);
+      app.focusPane(app.panes[0].id);
+      await _mount(tester, app, size: const Size(500, 300));
+      final area = tester.widget<SingleChildScrollView>(
+        find.ancestor(
+          of: find.byKey(const ValueKey('pane-list')),
+          matching: find.byWidgetPredicate(
+            (w) =>
+                w is SingleChildScrollView &&
+                w.scrollDirection == Axis.horizontal,
+          ),
+        ),
+      );
+      final sideways = area.controller!;
+      expect(sideways.position.maxScrollExtent, greaterThan(0));
+      // Scrolled right to read the shown pane, the column out of view.
+      sideways.jumpTo(sideways.position.maxScrollExtent);
+      await tester.pump();
+
+      for (var i = 1; i < 20; i++) {
+        app.focusPaneVertically(1);
+        await tester.pump();
+        await tester.pump();
+        // The pane's start, as a focus shows it; never back to the column.
+        expect(
+          sideways.offset,
+          greaterThanOrEqualTo(kPaneListWidth),
+          reason: 'next to row $i',
+        );
+      }
+      await _unmount(tester, app);
+    },
+  );
+
   testWidgets('after a switch the keys go to the shown terminal', (
     tester,
   ) async {
