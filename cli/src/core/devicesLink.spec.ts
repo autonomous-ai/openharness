@@ -3,6 +3,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { RegisteredSession } from '../lib/registry.js'
 import { fakeCore } from '../testing/fakeCore.js'
+import { answerAgentQuery } from './agentQueries.js'
 import { createDevicesLink, DEVICES_WAIT_MS, INBOX_CALL_MS, ROUTE_TASK_WAIT_MS, type DevicesState } from './devicesLink.js'
 import { createServiceLinks } from './serviceLinks.js'
 
@@ -216,6 +217,26 @@ describe('what the devices ask of the core', () => {
     expect(await devices.answer('machines', {})).toEqual({ status: 200, body: { success: true, data: { machines: [] } } })
     expect(await devices.answer('nothing', {})).toEqual({ error: 'UNKNOWN_QUERY' })
     expect(await devices.answer('constructor', {})).toEqual({ error: 'UNKNOWN_QUERY' })
+  })
+
+  it('answers a pane\'s agent as the shared query does: whose, a guest\'s, none, and a malformed ask refused', async () => {
+    const ofPane = vi.fn(async (pane: string) => (pane === '%7' ? { agentId: 'a1', guest: false } : pane === '%8' ? { agentId: 'kim', guest: true } : null))
+    const core = fakeCore({ agents: { ofPane } })
+    const devices = createDevicesLink({ core, notify: () => true, call: vi.fn(), state: () => STATE })
+    const asks: Array<[Record<string, unknown>, Record<string, unknown>]> = [
+      [{ pane: '%7', ancestors: [4242, 1] }, { agentId: 'a1', guest: false }],
+      [{ pane: '%8', ancestors: [4343] }, { agentId: 'kim', guest: true }],
+      [{ pane: '%9', ancestors: [4242] }, { agentId: null }],
+      [{ pane: 7 }, { error: 'INVALID_REQUEST' }],
+    ]
+    for (const [payload, answer] of asks) {
+      expect(await devices.answer('agent_of_pane', payload)).toEqual(answer)
+      expect(await answerAgentQuery(core, 'agent_of_pane', payload)).toEqual(answer)
+    }
+    // Held to the parents the command sent: the link passes them on as they came.
+    expect(ofPane.mock.calls).toContainEqual(['%7', [4242, 1]])
+    expect(ofPane.mock.calls).toContainEqual(['%8', [4343]])
+    expect(ofPane.mock.calls).toContainEqual(['%9', [4242]])
   })
 })
 
