@@ -621,14 +621,45 @@ class SelectionTests(unittest.TestCase):
             root = Path(tmp)
             self.eye_tree(root, {})
             self.assertNotIn("devices/harness-pro/firmware/main/app/pro_app.c", eye_build_reads(root))
-        for name, content in {"main/core/max.c": "// Draws as harness-max does.\n",
-                              "main/core/max.h": Path("../../../../harness-max/firmware/main/max.h")}.items():
+        # A symlink fails by where it resolves, whatever its target's text names: the file the scan parses or runs too,
+        # and one that reaches another device through a Pro symlink.
+        max_h = {"devices/harness-max/firmware/main/max.h": ""}
+        for name, content, files, reached in [
+                ("main/core/max.c", "// Draws as harness-max does.\n", max_h, "harness-max"),
+                ("main/core/max.h", Path("../../../../harness-max/firmware/main/max.h"), max_h, "harness-max"),
+                ("main/CMakeLists.txt", Path("../../../../tools/CMakeLists.txt"), {"tools/CMakeLists.txt": ""},
+                 "tools/CMakeLists.txt"),
+                ("test/run.sh", Path("../../../harness-pro/firmware/test/max_run.sh"),
+                 {"devices/harness-pro/firmware/test/max_run.sh": Path("../../../harness-max/firmware/test/run.sh"),
+                  "devices/harness-max/firmware/test/run.sh": ""}, "harness-max/firmware/test/run.sh")]:
             with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
-                self.eye_tree(root, {f"devices/harness-eye/firmware/{name}": content,
-                                     "devices/harness-max/firmware/main/max.h": ""})
-                with self.assertRaisesRegex(ValueError, r"harness-max.*DEPENDS.*PR_READS"):
+                self.eye_tree(root, {f"devices/harness-eye/firmware/{name}": content, **files})
+                with self.assertRaisesRegex(ValueError, rf"{re.escape(reached)}.*DEPENDS.*PR_READS"):
                     eye_build_reads(root)
+
+    def test_a_file_the_scans_parse_or_run_is_read_where_it_points(self):
+        # A CMakeLists.txt or test script that is a symlink is built from the file it names: that file is read.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            eye_cmake = "devices/harness-pro/firmware/eye/CMakeLists.txt"
+            self.eye_tree(root, {
+                "devices/harness-eye/firmware/main/CMakeLists.txt": Path("../../../harness-pro/firmware/eye/CMakeLists.txt"),
+                eye_cmake: 'idf_component_register(SRCS "${PRO_FW}/main/display/frame.c")\n',
+                "devices/harness-eye/firmware/test/run.sh": Path("../../../harness-pro/firmware/test/eye_run.sh"),
+                "devices/harness-pro/firmware/test/eye_run.sh": "",
+                **{f"devices/harness-max/firmware/{path}": "" for path in ("main/CMakeLists.txt", "test/run.sh",
+                                                                            "test/golden.sh")},
+                "devices/harness-max/firmware/bootloader_components/hook/CMakeLists.txt":
+                    Path("../../../../harness-pro/firmware/bootloader_components/hook/CMakeLists.txt"),
+                "devices/harness-pro/firmware/bootloader_components/hook/CMakeLists.txt": "",
+                "devices/harness-pro/firmware/test/pro_sim.sh": Path("../../../harness-device/firmware/test/sim.sh"),
+                "devices/harness-device/firmware/test/sim.sh": ""})
+            for scan, path in [(eye_build_reads, eye_cmake), (eye_build_reads, "devices/harness-pro/firmware/test/eye_run.sh"),
+                               (max_build_reads, "devices/harness-pro/firmware/bootloader_components/hook/CMakeLists.txt"),
+                               (pro_sim_reads, "devices/harness-device/firmware/test/sim.sh")]:
+                with self.subTest(scan=scan.__name__, path=path):
+                    self.assertIn(path, scan(root))
 
     def test_the_pro_sim_scan_reads_a_symlinked_file_where_it_points(self):
         # A file the sim's script reaches by a glob, as a named folder's first file or as a Python input beside it is read
