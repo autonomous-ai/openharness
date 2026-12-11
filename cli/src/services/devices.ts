@@ -2277,7 +2277,10 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     countOutsideWaits(entries, new Set(waits.map(({ agent }) => agent.id).filter((agentId) => !quiet.has(agentId))))
     const covered = heldOnTab()
     // By the hook, as they are counted: a row keeps its id while a tab covers it. A prompt that names nothing says so.
-    needs.waits(new Map(waits.map(({ agent }) => [agent.id, observed!.waitingOn(agent.id) || 'Waiting for you'])), !covered, !cable.wantsNeeds(), quiet)
+    // Its hook's count of prompts tells a cleared row's next prompt, with the same words too (needs.ignore).
+    needs.waits(new Map(waits.map(({ agent }) => [agent.id, {
+      text: observed!.waitingOn(agent.id) || 'Waiting for you', prompt: observed!.promptsAsked(agent.id),
+    }])), !covered, !cable.wantsNeeds(), quiet)
     needsChanged()
     const want = new Map(covered ? [] : waits.map((entry) => [entry.agent.id, entry]))
     const closed: string[] = []

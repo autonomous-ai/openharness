@@ -67,10 +67,13 @@ export function cardAct(card: NeedCard, deps: Pick<NeedsDeps, 'voice' | 'clarify
 /** What each agent's source said of its route, kept ROUTE_KEEP_MS. */
 type Routes = Map<string, { at: number; takes: boolean }>
 
-/** [hidden]: the person cleared its row from a dial (needs.ignore). The mark lives on the entry and goes with it, so it
- *  is gone once the prompt is over: another prompt is another entry. */
-interface Wait { id: string; text: string; at: number; newAt?: number; hidden?: true }
-interface Pane extends Wait { request: string }
+/** [hidden]: the person cleared its row from a dial (needs.ignore), until its prompt is over. */
+interface Asked { id: string; text: string; at: number; newAt?: number; hidden?: true }
+/** [prompt]: how many prompts its hook asked. The entry lives while its agent waits, through prompts with the same words
+ *  too, so this tells the next prompt, which ends the mark. */
+interface Wait extends Asked { prompt: number }
+/** The mark goes with the entry: another request is another entry. */
+interface Pane extends Asked { request: string }
 
 export class Needs {
   /** What each outside agent's hook says it waits on, its row kept through a window's tab that covers it. */
@@ -88,12 +91,16 @@ export class Needs {
   /** Every agent whose hook says it waits, with what its prompt asks, and whether they have a row now: one keeps its id
    *  until it is over, and is new when it is first shown, or was with no dial to show it to ([unheard]): the one that is
    *  plugged in later uncovers it, and it neither rings nor opens there (P8). One in [quiet], whose prompt came in Clarify's
-   *  turn, is not new: one that leaves it and still waits is another prompt in its place, and is new then. */
-  waits(open: ReadonlyMap<string, string>, shown: boolean, unheard: boolean, quiet: ReadonlySet<string>): void {
+   *  turn, is not new: one that leaves it and still waits is another prompt in its place, and is new then. A row the
+   *  person cleared comes back with its agent's next prompt ([prompt], the count of its hook's), as it was: neither
+   *  ringing nor opening, as any new prompt of a wait still open. */
+  waits(open: ReadonlyMap<string, { text: string; prompt: number }>, shown: boolean, unheard: boolean, quiet: ReadonlySet<string>): void {
     for (const agentId of this.open.keys()) if (!open.has(agentId)) this.open.delete(agentId)
-    for (const [agentId, text] of open) {
-      const wait = this.open.get(agentId) ?? { id: `w${this.deps.uuid().slice(0, 8)}`, text, at: this.deps.clock() }
+    for (const [agentId, { text, prompt }] of open) {
+      const wait = this.open.get(agentId) ?? { id: `w${this.deps.uuid().slice(0, 8)}`, text, prompt, at: this.deps.clock() }
+      if (wait.prompt !== prompt) delete wait.hidden
       wait.text = text
+      wait.prompt = prompt
       if (!quiet.has(agentId) && (shown || unheard)) wait.newAt ??= this.deps.now()
       this.open.set(agentId, wait)
     }
@@ -173,7 +180,7 @@ export class Needs {
   }
 
   /** A row with no button: it is answered where it is asked (P19). */
-  private prompt(kind: 'wait' | 'pane', agentId: string, host: string, { id, text, at, newAt }: Wait): NeedRow {
+  private prompt(kind: 'wait' | 'pane', agentId: string, host: string, { id, text, at, newAt }: Asked): NeedRow {
     return {
       id, agentId, engine: this.deps.engineOf(agentId), text: noticeSummary(text), at, kind, act: '',
       where: this.where(agentId, host), newAt, takes: !this.deps.present(agentId),
