@@ -149,7 +149,7 @@ static void copy_per_screen(void)
         {EYE_SCR_LOOKING, {"Builder08 \xc2\xb7 Anthropic is looking", "Claude Code"}},
         {EYE_SCR_SENT, {"Sent to Builder08", "Whole frame"}},
         {EYE_SCR_LISTENING, {"Builder08 \xc2\xb7 Anthropic is listening", "Claude Code"}},
-        {EYE_SCR_DARK, {"Too dark", "Turn on the bench light"}},
+        {EYE_SCR_DARK, {"Too dark", "Turn on a light"}},
         {EYE_SCR_COVERED, {"Lens covered", "Uncover the lens"}},
         {EYE_SCR_UNPLUGGED, {"Unplugged", "Plug into your Mac"}},
         {EYE_SCR_OFF, {"Eye off", "Agents are told it's off", "Hold to turn on"}},
@@ -190,7 +190,7 @@ static void too_dark_like_other_errors(void)
     static const struct { eye_screen_t screen; const char *head, *second; } errors[] = {
         {EYE_SCR_COVERED, "Lens covered", "Uncover the lens"},
         {EYE_SCR_UNPLUGGED, "Unplugged", "Plug into your Mac"},
-        {EYE_SCR_DARK, "Too dark", "Turn on the bench light"},
+        {EYE_SCR_DARK, "Too dark", "Turn on a light"},
     };
     ht_run_t head[3], second[3], face;
     for (int i = 0; i < 3; i++) {
