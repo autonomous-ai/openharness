@@ -99,9 +99,9 @@ it.skipIf(!hasPty).each(['gone', 'early', 'raced'])('opens a port whose far end 
   }
 }, 15_000)
 
-// The Eye's link runs at 460800 8N1, set on open. A pty takes any rate, so the rate is read back from the kernel with
+// The Eye's link runs at 921600 8N1, set on open. A pty takes any rate, so the rate is read back from the kernel with
 // stty: bytes alone would cross a pty at any rate and prove nothing about it.
-it.skipIf(!hasPty)('a pty opened at 460800 carries bytes both ways', async () => {
+it.skipIf(!hasPty)('a pty opened at 921600 carries bytes both ways', async () => {
   const scratch = await mkdtemp(join(tmpdir(), 'serial-baud-'))
   const python = spawn('python3', ['-u', '-c',
     'import os, pty, sys\nmaster, slave = pty.openpty()\nprint(os.ttyname(slave), flush=True)\nheard = b""\n' +
@@ -121,7 +121,7 @@ it.skipIf(!hasPty)('a pty opened at 460800 carries bytes both ways', async () =>
           let heard = ''
           let done
           const pong = new Promise((resolve) => { done = resolve })
-          const link = await SerialLink.open(path, (chunk) => { heard += chunk.toString(); if (heard.includes('pong')) done() }, () => {}, { baud: 460800 })
+          const link = await SerialLink.open(path, (chunk) => { heard += chunk.toString(); if (heard.includes('pong')) done() }, () => {}, { baud: 921600 })
           await link.write(Buffer.from('ping'))
           await pong
           const { stdout } = await promisify(execFile)('stty', [process.platform === 'darwin' ? '-f' : '-F', path])
@@ -132,7 +132,7 @@ it.skipIf(!hasPty)('a pty opened at 460800 carries bytes both ways', async () =>
       outfile: worker, bundle: true, platform: 'node', format: 'esm', target: 'node20',
     })
     const { stdout } = await promisify(execFile)(process.execPath, [worker, path], { timeout: 10_000 })
-    expect(JSON.parse(stdout)).toEqual({ heard: 'pong', speed: '460800' })
+    expect(JSON.parse(stdout)).toEqual({ heard: 'pong', speed: '921600' })
   } finally {
     lines.close()
     python.kill()

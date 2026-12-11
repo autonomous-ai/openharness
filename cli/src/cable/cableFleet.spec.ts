@@ -1788,7 +1788,7 @@ describe('the Eye', () => {
     } finally { await f.fleet.stop() }
   })
 
-  it('the dock\'s opener opens at 460800, and gives null once stopped, while USB is another account\'s or while another program holds the port', async () => {
+  it('the dock\'s opener opens at 921600, and gives null once stopped, while USB is another account\'s or while another program holds the port', async () => {
     const eyeDock = dock()
     const f = fixture({ eye: eyeDock })
     f.setPorts([eye])
@@ -1798,7 +1798,7 @@ describe('the Eye', () => {
       const open = eyeDock.seen.mock.calls[0]![1]
       const onData = vi.fn(), onClosed = vi.fn()
       const opened = await open(eye, onData, onClosed)
-      expect(f.options.open).toHaveBeenCalledWith('/dev/eye2', onData, onClosed, { baud: 460_800 })
+      expect(f.options.open).toHaveBeenCalledWith('/dev/eye2', onData, onClosed, { baud: 921_600 })
       expect(opened).toBe(f.ports[0])
 
       f.options.open.mockClear()

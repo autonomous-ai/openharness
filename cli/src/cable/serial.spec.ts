@@ -122,13 +122,13 @@ describe('event-driven serial link', () => {
     const flag = process.platform === 'darwin' ? '-f' : '-F'
     const [plain, fast] = io.configure.mock.calls.filter(([cmd]) => cmd === 'stty').map(([, args]) => args as string[])
     expect(plain).toEqual([flag, '/dev/fake', 'raw', 'clocal', '-echo', '-echoe', '-echok', '-echoctl', '-echoke', 'min', '1', 'time', '0'])
-    expect(fast).toEqual([flag, '/dev/fake', '460800', 'cs8', '-parenb', '-cstopb', ...plain!.slice(2)])
+    expect(fast).toEqual([flag, '/dev/fake', '921600', 'cs8', '-parenb', '-cstopb', ...plain!.slice(2)])
   })
 
-  it('on Windows, open with a baud runs harness-serial open COMn 460800', async () => {
+  it('on Windows, open with a baud runs harness-serial open COMn 921600', async () => {
     const command = vi.fn(() => null)
     await expect(SerialLink.openWindows('COM7', vi.fn(), vi.fn(), command, { baud: EYE_BAUD })).rejects.toMatchObject({ code: 'ENOENT' })
-    expect(command).toHaveBeenCalledExactlyOnceWith(['open', 'COM7', '460800'])
+    expect(command).toHaveBeenCalledExactlyOnceWith(['open', 'COM7', '921600'])
   })
 
   it('refuses a port the account may not open before claiming it or running stty', async () => {
