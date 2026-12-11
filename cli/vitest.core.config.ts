@@ -1,10 +1,15 @@
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vitest/config'
 import { coreGate } from './src/testing/coreGate.js'
 import { CoreGateReporter } from './src/testing/coreGateReporter.js'
+import { assertCoreSpecsCurrent } from './src/testing/coreSpecs.js'
 import base from './vitest.config.js'
 
 const cliDir = fileURLToPath(new URL('.', import.meta.url))
+// Here, as the config loads: a stale spec list stops the gate before vitest starts, with only the fix's message. A
+// global setup's throw came last, after vitest's coverage of no specs, some 3,200 lines (#5200).
+assertCoreSpecsCurrent(join(cliDir, 'src'))
 const { specs, files, thresholds, baseline } = coreGate(cliDir)
 
 /** Every file the daemon core's process loads (src/architecture.coreFiles.txt), with the specs that guard them
@@ -15,8 +20,6 @@ const { specs, files, thresholds, baseline } = coreGate(cliDir)
 export default defineConfig({
   test: {
     ...base.test,
-    // First, so a stale spec list fails the run before the others set anything up.
-    globalSetup: ['./src/testing/coreSpecsCurrent.ts', ...[base.test?.globalSetup ?? []].flat()],
     include: ['src/core/**/*.spec.ts', 'src/services/**/*.spec.ts', ...specs],
     // `default` stays: its summary is the passed count a receipt reads. The gate's reporter writes only in onCoverage,
     // which vitest calls before that summary, whatever the order here.

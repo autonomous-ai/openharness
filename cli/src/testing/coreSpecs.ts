@@ -3,7 +3,7 @@
  * it measures what it guards. A spec guards a listed file when it sits beside it or imports it directly for its code;
  * the set is generated into src/architecture.coreSpecs.txt (scripts/gen-core-specs.ts), which local-checks.py also
  * reads to know that a change to one of these specs needs the gate's receipt. The gate checks the file is current
- * before it runs a spec (coreSpecsCurrent.ts), and so does coreSpecs.spec.ts, which PR CI runs.
+ * as its config loads (vitest.core.config.ts), and so does coreSpecs.spec.ts, which PR CI runs.
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join, relative, resolve, sep } from 'node:path'
