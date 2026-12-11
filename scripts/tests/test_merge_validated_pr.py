@@ -863,10 +863,26 @@ class MakeTargetTests(unittest.TestCase):
             shutil.copytree(root / "scripts", copy / "scripts", ignore=shutil.ignore_patterns("tests", "__pycache__"))
             shutil.copy(root / "Makefile", copy)
             plant(copy / "scripts")
+            # A folder's mtime changes when an entry is made or removed in it: the bytecode folder was made here.
+            os.utime(temporary, (1_000_000_000, 1_000_000_000))
             done = subprocess.run(["make", "--no-print-directory", "merge-pr", f"ARGS={args}"], cwd=copy, timeout=60,
                                   env=dict(os.environ, TMPDIR=str(temporary)), capture_output=True, text=True)
+            self.assertNotEqual(temporary.stat().st_mtime, 1_000_000_000)
             self.assertEqual(list(temporary.iterdir()), [])  # the bytecode folder is removed, pass or fail
         return done
+
+    def test_a_newer_makefile_source_never_remakes_the_makefile(self):
+        # make never remakes the Makefile: its built-in rules would, from a newer Makefile.sh (or an SCCS or RCS
+        # file where get or co exists), and then run the planted recipe.
+        def plant(scripts):
+            planted = scripts.parent / "Makefile.sh"
+            planted.write_text("merge-pr:\n\t@echo planted recipe ran\n")
+            os.utime(scripts.parent / "Makefile", (1_000_000_000, 1_000_000_000))
+            os.utime(planted, (1_100_000_000, 1_100_000_000))
+        done = self.merge_pr(plant)
+        self.assertNotIn("planted recipe ran", done.stdout)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("usage: merge-validated-pr.py", done.stdout)
 
     def test_a_module_beside_the_helper_never_shadows_a_standard_one(self):
         def plant(scripts):
