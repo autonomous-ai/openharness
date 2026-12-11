@@ -636,6 +636,12 @@ class LocalProcessTests(unittest.TestCase):
             with self.subTest(i=i):
                 self.assertNoReceipt(*self.run_check("Opened without a receipt", live=live, shown=shown), SHOWN_AS)
 
+    # The page's end closes every element still open, as a browser does: a block left open there is still shown.
+    def test_a_block_open_at_the_end_of_the_page_counts(self):
+        live, shown = fenced(SHOWN)
+        self.assertNoReceipt(*self.run_check("Opened without a receipt", live=live,
+                                             shown=shown + "\n<pre><code>" + FAILED + "\n"), SHOWN_AS)
+
     def test_page_cases_are_refused(self):
         for case, (live, shown, reason) in PAGE_CASES.items():
             with self.subTest(case=case):
