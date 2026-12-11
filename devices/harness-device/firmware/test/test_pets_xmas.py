@@ -131,6 +131,27 @@ def uses(frame, colour):
     return colour in frame[3]
 
 
+def blobs(cols, rows, px, colour):
+    """The 4-connected pieces of one colour in a frame's cells, each a list of cell indices."""
+    seen, out = set(), []
+    for i, p in enumerate(px):
+        if p != colour or i in seen:
+            continue
+        seen.add(i)
+        todo, blob = [i], []
+        while todo:
+            j = todo.pop()
+            blob.append(j)
+            x, y = j % cols, j // cols
+            for nx, ny in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
+                k = ny * cols + nx
+                if 0 <= nx < cols and 0 <= ny < rows and k not in seen and px[k] == colour:
+                    seen.add(k)
+                    todo.append(k)
+        out.append(blob)
+    return out
+
+
 class ChristmasPets(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -281,6 +302,27 @@ class ChristmasPets(unittest.TestCase):
                 self.assertTrue(reds, f'{slot} {k}')
                 outside = [i for i in reds if i // cols < top or not x0 - 2 <= i % cols <= x1 + 2]
                 self.assertFalse(outside, f'{slot} {k}: red outside the hat at {[(i % cols, i // cols) for i in outside[:5]]}')
+
+    def test_no_white_shape_is_cut_by_the_frame_edge(self):
+        """A pompom, brim or band is whole: a frame is cut to its ink, so one may touch the edge at a point of its
+        round, never lie along it. A white blob bigger than a snowflake (flakes are cut by the edge and may be: at most
+        12 cells of 2 px) whose edge row or column runs over two thirds of its span there was cut off."""
+        self.need_xmas()
+        cut = []
+        for where, _, xf in self.all_frames():
+            cols, rows, _, px = xf
+            for blob in blobs(cols, rows, px, WHITE):
+                if len(blob) <= 48:
+                    continue
+                xs, ys = [i % cols for i in blob], [i // cols for i in blob]
+                for edge, on, span in (('top', [y == 0 for y in ys], max(xs) - min(xs) + 1),
+                                       ('bottom', [y == rows - 1 for y in ys], max(xs) - min(xs) + 1),
+                                       ('left', [x == 0 for x in xs], max(ys) - min(ys) + 1),
+                                       ('right', [x == cols - 1 for x in xs], max(ys) - min(ys) + 1)):
+                    if 3 * sum(on) > 2 * span:
+                        cut.append(f'{where}: ({min(xs)},{min(ys)})-({max(xs)},{max(ys)}) by the {edge} edge, '
+                                   f'{sum(on)} of {span} px along it')
+        self.assertFalse(cut, 'white shapes cut by the frame edge:\n' + '\n'.join(cut))
 
     def test_only_the_relaxing_scene_holds_the_gift(self):
         self.need_xmas()
