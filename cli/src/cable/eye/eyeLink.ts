@@ -31,7 +31,10 @@ export interface EyeLink {
 /** A hello must come this soon after the open, and once greeted no byte may be missing this long. */
 const SILENCE_MS = 20_000
 const PING_MS = 5_000
+/** The wait after a failed open, doubling to the most while opens keep failing, as the fleet waits on a dropped dial
+ *  (`DROP_BACKOFF_MS`, cableFleet.ts): an account Linux keeps off the port was tried and logged every 5 s forever. */
 const RETRY_MS = 5_000
+const RETRY_MAX_MS = 60_000
 /** One ESP_LOG line, its line end taken off: printable ASCII alone, so a device's bytes cannot shape the log's lines. */
 const FW_LINE = /^[\x20-\x7e]{1,200}$/
 const FW_LINE_END = /\r?\n$/
@@ -74,6 +77,10 @@ export function createEyeLink(deps: EyeLinkDeps): EyeLink {
   let opening: Promise<void> | null = null
   let lastOpen: OpenEyePort | null = null
   let retryAt = 0
+  /** The last wait after a failed open; 0 once an open succeeds. */
+  let retryMs = 0
+  /** The error kinds said since an open last succeeded: a failure that repeats is said once. */
+  const openFailuresSaid = new Set<string>()
   let stopped = false
   let aloneSaid = false
   let fwMinuteAt = -Infinity
@@ -98,7 +105,9 @@ export function createEyeLink(deps: EyeLinkDeps): EyeLink {
       try {
         cable = await open(port, (chunk) => onData(o, chunk), () => onClosed(o))
       } catch (error) {
-        deps.log(`[eye] link · open failed (${errorKind(error)})`)
+        const kind = errorKind(error)
+        if (!openFailuresSaid.has(kind)) deps.log(`[eye] link · open failed (${kind})`)
+        openFailuresSaid.add(kind)
       }
       if (o.ended) {
         await cable?.close('eye gone').catch(() => {})
@@ -107,9 +116,12 @@ export function createEyeLink(deps: EyeLinkDeps): EyeLink {
       if (!cable) {
         // Null is the fleet's answer (stopped, USB not this account's, the port held): no timer, the next scan asks.
         current = null
-        retryAt = Date.now() + RETRY_MS
+        retryMs = Math.min(retryMs * 2 || RETRY_MS, RETRY_MAX_MS)
+        retryAt = Date.now() + retryMs
         return
       }
+      retryMs = 0
+      openFailuresSaid.clear()
       o.cable = cable
       o.openedAt = o.lastByte = Date.now()
       arm(o, o.openedAt + SILENCE_MS)
