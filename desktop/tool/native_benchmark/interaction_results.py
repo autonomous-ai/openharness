@@ -7,8 +7,8 @@ Frame records are `[buildUs, rasterUs, totalUs, frameNumber, rasterFinishWallUs]
 `(wallUs, frameNumberBefore)`: the change is drawn by the first frame numbered after it.
 
 A run, as `pool` reads it, is the scenario's run.json: `label`, `variant`, `success` (`error` when
-false), and the outputs of this module: `terminalLines` (`parse_terminal_lines`), `typingTrace`
-(`parse_typing_trace`), `nativeUs` (`native_stage`, absent in a flutter drive), `keyToRaster`
+false), `displays`, and the outputs of this module: `terminalLines` (`parse_terminal_lines`),
+`typingTrace` (`parse_typing_trace`), `nativeUs` (`native_stage`, absent in a flutter drive), `keyToRaster`
 (`key_to_raster`), `scrollFrames` (`scroll_frames`), and per drive (`typing`, `scroll`) `corePerf`
 (`core_phase`) and `forwardedBytes` (`forwarded_bytes`), absent in runs made before them.
 """
@@ -74,7 +74,8 @@ def _by_number(frames):
 
 
 def key_to_raster(key_wall_us, pane_changes, frames):
-    """Per key: the raster of the first frame after the typed pane's first change after the key."""
+    """Per key: the raster of the frame after the typed pane's first change after the key. With no timing
+    for that frame the key is unmatched: a later frame is not its raster."""
     changes = sorted(pane_changes)
     change_walls = [wall for wall, _ in changes]
     numbers, frames = _by_number(frames)
@@ -82,7 +83,7 @@ def key_to_raster(key_wall_us, pane_changes, frames):
     for key in key_wall_us:
         change = bisect.bisect_right(change_walls, key)
         drawn = bisect.bisect_right(numbers, changes[change][1]) if change < len(changes) else len(frames)
-        if drawn < len(frames):
+        if drawn < len(frames) and numbers[drawn] == changes[change][1] + 1:
             values.append(frames[drawn][4] - key)
         else:
             unmatched += 1
@@ -156,14 +157,28 @@ def _daemon(done):
     return pooled
 
 
+def main_display_hz(run):
+    """The refresh rate of the display the run's window opened on, from its `displays`; None unknown."""
+    displays = run.get('displays')
+    main = [display for display in displays if display.get('main')] if isinstance(displays, list) else []
+    rate = re.search(r'@ ([\d.]+) ?Hz', main[0].get('resolution') or '') if len(main) == 1 else None
+    return float(rate[1]) if rate else None
+
+
 def pool(runs):
     """Every run, failed ones included, ordered by label; and per variant the observations of its
-    successful runs pooled (never their percentiles)."""
+    successful runs pooled (never their percentiles). Runs on main displays of different rates are
+    refused: the frame sets stage e and the scroll budgets."""
     ordered = sorted(runs, key=lambda run: run['label'])
     variants = {}
     for name in sorted({run['variant'] for run in ordered}):
         mine = [run for run in ordered if run['variant'] == name]
         done = [run for run in mine if run.get('success')]
+        rates = {main_display_hz(run) for run in done}
+        if len(rates) > 1:
+            shown = ', '.join('unknown' if rate is None else f'{rate:g}' for rate in
+                              sorted(rates, key=lambda rate: (rate is None, rate or 0)))
+            raise ValueError(f'{name} pools runs on main displays at {shown} Hz: pool them apart')
 
         def joined(get):
             return [value for run in done for value in get(run)]
@@ -218,7 +233,7 @@ def _desktop(run, phase):
 
 def _daemon_rows(pooled):
     out = ['| Run | Variant | Drive | Daemon CPU % | Loop delay p50 / p95 / p99 / max | Loop busy | '
-           'Forwarded kB/s (visible / hidden) | Desktop UI thread p50 / p95 / max |',
+           'PTY output kB/s (visible / hidden) | Desktop UI thread p50 / p95 / max |',
            '|---|---|---|---|---|---|---|---|']
     for run in pooled['runs']:
         if not run.get('success'):

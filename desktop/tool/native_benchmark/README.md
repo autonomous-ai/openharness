@@ -153,8 +153,9 @@ the resource scenario above.
 - **Pane 1** is the installed Claude Code (`--pane1 claude`, the default), resuming a synthetic, seeded
   session of `--session-lines` rendered lines (15,000) from `claude_session.py`. It runs with
   `claude_pty.py`'s whole environment: HOME, CLAUDE_CONFIG_DIR and TMPDIR inside the run, a fake API key,
-  and nothing else of the person's. The stack's sandbox, which every pane runs under, allows loopback only,
-  refuses the person's own `~/.claude` and `~/.claude.json` and the Keychain tool. Enter is never typed.
+  and nothing else of the person's. The stack's sandbox, which every pane runs under, allows loopback only
+  but not the installed daemon's port 18473, and refuses the person's own `~/.harness`, `~/.claude` and
+  `~/.claude.json` and the Keychain tool. Enter is never typed.
   Claude Code 2.1.341 draws in the alternate screen and tracks every mouse move, so xterm's scrollback stays
   empty for pane 1, and a scroll over it is a wheel report that Claude Code answers with a redraw.
   `--pane1 replay` is the control: `claude_replay_worker.mjs` holds the session in the normal scrollback
@@ -163,9 +164,12 @@ the resource scenario above.
   agent mid-turn (spinner and status at 10 Hz, 200 lines every 5 s); the rest of the visible tab and every
   pane in a hidden tab sit at a prompt.
 - **The run.** 20 warmup keys, then the app is hidden and shown (so the measure writes the warmups' window
-  alone), pane 1 must fall silent and then stay silent for 2 s, 300 keys at 30 a second
-  (lowercase letters and spaces, the same seeded stream as `claude_pty.py`), then 10 trackpad flings of
-  2 s (up, then down) and 10 mouse-wheel runs of 40 notches (up, then down) over pane 1's centre.
+  alone), pane 1 must fall silent and then stay silent for 2 s, 300 keys at 27 a second (`--rate`; 30 is
+  exactly 2 frames at 60 Hz, which puts every key at one point of the frame), lowercase letters and spaces,
+  the same seeded stream as `claude_pty.py`, then 10 trackpad flings of 2 s (up, then down) and 10
+  mouse-wheel runs of 40 notches (up, then down) over pane 1's centre. After the warmups and each drive the
+  rig waits for pane 1's answer to the last input and the timing of the frame that drew it: release builds
+  report frame timings up to 1 s late, and the measure counts a key only once its frame's timing came.
   The app is hidden again, and the rig reads the measure's lines from the app log
   (`home/.harness/logs/app-*.log`) and the daemon's `TYPING_TRACE` lines from `daemon.log`.
 
@@ -180,15 +184,15 @@ What each number is:
 | … raster (e) | measure | written → raster end of the first frame built after the write (`FrameTiming`) |
 | … total | measure | b + c + d + e, per key |
 | `typingTrace` | daemon | stage c inside the daemon: `laneWaitMs` (queued in the stream's lane before tmux) and `firstOutputMs` (written to tmux → first output out) |
-| `keyToRaster` | rig | the key's post → raster end of the first frame after pane 1's first change after the key (a to e, the rig's own join) |
+| `keyToRaster` | rig | the key's post → raster end of the frame after pane 1's first change after the key (a to e, the rig's own join); with no timing for that frame the key is unmatched |
 | `terminalLines.scroll` | measure | per gesture window: frames, over 8.3 / 16.7 ms (build or raster over budget), p50/p95/p99/max frame time |
 | `scrollFrames` | rig | every frame that finished during a scroll (its posts plus 250 ms): the same counts, and per pane the frames over 8.3 ms that drew a change of it (`slowFramePanes`, pane 1 = `"1"`) |
 | `scrollRedrawBytes` | rig | bytes pane 1 printed per fling and per wheel run (from the scroll's start to the next one's), counted by its tmux server (`pipe-pane`); `perWheelStep` divides a run by its 40 notches |
 | `typingUsage`, `scrollUsage` | rig | `process_forest_usage` over the app, daemon and tmux trees during each drive, and `appCpuPercent`, the app process alone |
 | `corePerf.typing`, `corePerf.scroll` | daemon core | from the drive's first input to its last: the core process's own CPU (`cpuPercent`, 100% = one core), its event loop's delay (`loopP50Ms`…`loopMaxMs`, sampled every 10 ms, so ~10 ms is an idle loop) and utilization (`loopUtilization`, the share of the time the one Node thread was busy), and `rssMaxBytes` |
-| `forwardedBytes.typing`, `forwardedBytes.scroll` | tmux | over the same drive, every pane's output (visible and hidden tabs), counted by the run's tmux server (`pipe-pane`): `bytes`, `bytesPerSecond`, and the visible tab's share against the hidden tabs' |
+| `forwardedBytes.typing`, `forwardedBytes.scroll` | tmux | over the same drive, every pane's PTY output as tmux read it (visible and hidden tabs), counted by the run's tmux server (`pipe-pane`): `bytes`, `bytesPerSecond`, and the visible tab's share against the hidden tabs' |
 | `pane1` | tmux | pane 1's columns and rows (for `claude_pty.py measure`), `alternateOn`, `mouseAny` |
-| `displays` | `system_profiler` | each display's name, resolution and rate, whether it is built in and whether it is the main one |
+| `displays` | `system_profiler` | each display's resolution and rate, whether it is built in and whether it is the main one; never its name, which a Sidecar or AirPlay display takes from its device |
 
 The two drives:
 
@@ -230,11 +234,12 @@ sent on a session is answered by the first output frame received on that session
 The run fails by name, its reason in `run.json` and the last printed line, when:
 - a pane is not ready in 90 s;
 - pane 1 prints before typing;
-- a drive drew no frames;
+- a drive drew no frames, or pane 1's answer to its last input or the frame that drew it did not come in 5 s;
 - fewer than 95% of the typed keys reached a raster;
 - a scroll moved neither pane 1's scrollback nor got a redraw from Claude Code;
-- the fixture dropped watch entries;
-- the measure wrote no typing or no scroll line (or wrote lines in a `--baseline-without-measure` run);
+- the fixture dropped watch entries or frame timings;
+- the measure wrote no typing or no scroll line, or none in 5 s (or wrote lines in a
+  `--baseline-without-measure` run);
 - the daemon core probe did not start or answer, or a pane's pipe did not finish;
 - a pane disconnected.
 
@@ -316,10 +321,11 @@ Post `$OUT` on #5138: every `*.json` (failed runs included, their `NAME.prefligh
 was in use. Nothing in these files is terminal text. Then remove the main worktree with
 `git -C "$WT" worktree remove /private/tmp/harness-5138-main`.
 
-The pooled tables come from `interaction_results.pool` and `markdown` over the scenario runs. The
+The pooled tables come from `interaction_results.pool` and `markdown` over the scenario runs. A variant
+names its key rate, and `pool` refuses a variant whose runs' main displays differ in rate. The
 measure's cost is the off runs' `keyToRaster`, `scrollFrames` and `typingUsage`/`scrollUsage`
-`appCpuPercent` against the baseline's. The Terminal.app yardstick is the raw PTY's `firstByte` plus one
-8.3 ms frame.
+`appCpuPercent` against the baseline's. The Terminal.app yardstick is the raw PTY's `firstByteUs` plus one
+frame of the main display.
 
 ## Core experiences and process resources
 

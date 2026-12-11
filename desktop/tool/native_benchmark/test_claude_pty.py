@@ -179,7 +179,7 @@ class IsolationPolicyTests(unittest.TestCase):
         policy.write_text(claude_pty.isolation_policy(self.root, daemon_port=daemon))
         for host in ('127.0.0.1', '::1', 'localhost'):
             with self.subTest(host=host):
-                refused = sandboxed(policy, '/usr/bin/nc', '-z', '-G', '2', host, str(daemon))
+                refused = sandboxed(policy, '/usr/bin/nc', '-v', '-z', '-G', '2', host, str(daemon))
                 self.assertNotEqual(refused.returncode, 0)
                 self.assertIn(b'Operation not permitted', refused.stderr)
         # The run's own daemon and probe listen on other loopback ports.

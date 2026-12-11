@@ -64,10 +64,13 @@ const policy = join(root, 'isolation.sb')
 // discovery needs this fixed, read-only program; grant it the same narrow exec
 // exception used by Apple's sandbox profiles for system inspection tools.
 // A pane may run the person's own Claude Code (connected_interaction.py), and macOS applies no
-// sandbox inside this one, so these rules are claude_pty.py's: the person's ~/.claude stays out of
-// reach whatever HOME says (the home is the user database's), and so does the Keychain tool.
-const realHome = userInfo().homedir
-await writeFile(policy, `(version 1)\n(allow default)\n(deny file-write*)\n(allow file-write* (subpath ${JSON.stringify(root)}) (literal "/dev/null") (regex #"^/dev/(ptmx|ttys[0-9]+|tty|fd/[0-9]+)$"))\n(deny network-outbound)\n(allow network-outbound (remote ip "localhost:*") (remote unix-socket (subpath ${JSON.stringify(root)})))\n(allow process-exec (with no-sandbox) (literal "/bin/ps"))\n(deny file-read* file-write* (subpath ${JSON.stringify(join(realHome, '.claude'))}) (literal ${JSON.stringify(join(realHome, '.claude.json'))}))\n(deny process-exec (literal "/usr/bin/security"))\n`, { mode: 0o600 })
+// sandbox inside this one, so this is claude_pty.py's isolation_policy: whatever HOME says (the home
+// is the user database's), never the person's ~/.harness (the installed daemon's credentials and
+// socket) or ~/.claude, the installed daemon's port 18473 or the Keychain tool. The sandbox matches a
+// rule against the path a lookup resolves to, so each path is resolved.
+const realHome = await realpath(userInfo().homedir)
+const personal = async name => JSON.stringify(await realpath(join(realHome, name)).catch(() => join(realHome, name)))
+await writeFile(policy, `(version 1)\n(allow default)\n(deny file-write*)\n(allow file-write* (subpath ${JSON.stringify(root)}) (literal "/dev/null") (regex #"^/dev/(ptmx|ttys[0-9]+|tty|fd/[0-9]+)$"))\n(deny network-outbound)\n(allow network-outbound (remote ip "localhost:*") (remote unix-socket (subpath ${JSON.stringify(root)})))\n(deny network-outbound (remote ip "localhost:18473"))\n(allow process-exec (with no-sandbox) (literal "/bin/ps"))\n(deny file-read* file-write* (subpath ${await personal('.claude')}) (literal ${await personal('.claude.json')}) (subpath ${await personal('.harness')}))\n(deny process-exec (literal "/usr/bin/security"))\n`, { mode: 0o600 })
 const listener = createServer()
 await new Promise((done, reject) => listener.once('error', reject).listen(0, '127.0.0.1', done))
 const port = listener.address().port

@@ -23,6 +23,7 @@ class ReadJsonWhenWrittenTest(unittest.TestCase):
             writer.start()
             self.addCleanup(writer.cancel)
             process = subprocess.Popen(['/bin/sleep', '30'])
+            self.addCleanup(process.wait)
             self.addCleanup(process.kill)
             self.assertEqual(read_json_when_written(path, process, seconds=5), {'pid': 7})
 
@@ -31,6 +32,7 @@ class ReadJsonWhenWrittenTest(unittest.TestCase):
             path = Path(folder) / 'app-ready.json'
             path.write_text('{"pid":')
             process = subprocess.Popen(['/bin/sleep', '30'])
+            self.addCleanup(process.wait)
             self.addCleanup(process.kill)
             with self.assertRaisesRegex(RuntimeError, 'Timed out waiting for app-ready.json'):
                 read_json_when_written(path, process, seconds=0.5)

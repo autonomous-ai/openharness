@@ -98,8 +98,9 @@ around.
 
 ### Typing (keystroke to echo)
 
-Keys are native key events posted to the app window: 300 keys at 30 per second (fast typing and key repeat), after 20
-warmups. Each key is time-stamped at these stages:
+Keys are native key events posted to the app window: 300 keys at 27 per second (fast typing and key repeat), after 20
+warmups. Not 30: that is exactly 2 frames at 60 Hz, so every key lands at one point of the frame and a run measures
+that phase alone (the baseline's `desk-rate27-1b`). Each key is time-stamped at these stages:
 
 | Stage | What is timed |
 |---|---|

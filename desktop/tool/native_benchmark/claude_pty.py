@@ -27,17 +27,21 @@ import termios
 import time
 
 import claude_session
-from summarize_results import nearest_rank
+from interaction_results import distribution
 
 PREFIX = 'harness-claude-pty-'
 QUIET_NS = 25_000_000
 LAST_KEY_CAP_NS = 2_000_000_000
 WARMUP_KEYS = 20
 MEASURED_KEYS = 300
+# Keys a second. No frame here to lock to, so the raw PTY keeps its 30 (the rig types at 27).
+KEY_RATE = 30
 RECORDED_KEYS = 40
 RECORD_GEOMETRY = (80, 24)
 RECORD_SESSION_LINES = 300
 SEED = 5138
+# The installed daemon's loopback port (the CLI's default; the Desktop's AppConfig.localCliBaseUrl).
+INSTALLED_DAEMON_PORT = 18473
 ANSI = re.compile(rb'\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]|[\x00-\x08\x0b-\x1f\x7f]')
 # A screen the preset should have skipped, by the words it shows (whitespace removed, lowercase).
 SCREENS = (
@@ -52,19 +56,24 @@ def real_home():
     return Path(pwd.getpwuid(os.getuid()).pw_dir)
 
 
-def isolation_policy(root):
-    """connected_stack.mjs's isolation.sb rules, then Claude Code's own: the person's ~/.claude stays out of
-    reach whatever HOME says, and so does /usr/bin/security, through which Claude Code reads a sign-in from the
-    Keychain."""
-    root, home = json.dumps(str(root)), real_home()
+def isolation_policy(root, home=None, daemon_port=INSTALLED_DAEMON_PORT):
+    """connected_stack.mjs's isolation.sb, whose panes may run Claude Code: writes inside the root, loopback only
+    but never the installed daemon's port, and whatever HOME says, never the person's ~/.harness (the daemon's
+    credentials and socket) or ~/.claude, nor /usr/bin/security, through which Claude Code reads a sign-in from the
+    Keychain. `home` is the user database's; a test passes a stand-in home and port."""
+    def private(name):
+        # The sandbox matches a rule against the path a lookup resolves to: a symlink in the rule matches nothing.
+        return json.dumps(str((Path(home or real_home()) / name).resolve()))
+    root = json.dumps(str(root))
     return (
         '(version 1)\n(allow default)\n(deny file-write*)\n'
         f'(allow file-write* (subpath {root}) (literal "/dev/null") (regex #"^/dev/(ptmx|ttys[0-9]+|tty|fd/[0-9]+)$"))\n'
         '(deny network-outbound)\n'
         f'(allow network-outbound (remote ip "localhost:*") (remote unix-socket (subpath {root})))\n'
+        f'(deny network-outbound (remote ip "localhost:{daemon_port}"))\n'
         '(allow process-exec (with no-sandbox) (literal "/bin/ps"))\n'
-        f'(deny file-read* file-write* (subpath {json.dumps(str(home / ".claude"))}) '
-        f'(literal {json.dumps(str(home / ".claude.json"))}))\n'
+        f'(deny file-read* file-write* (subpath {private(".claude")}) (literal {private(".claude.json")}) '
+        f'(subpath {private(".harness")}))\n'
         '(deny process-exec (literal "/usr/bin/security"))\n'
     )
 
@@ -159,7 +168,7 @@ class ClaudePty:
             if last is not None or marker in read[2]:
                 last = read[0]
 
-    def type_keys(self, text, rate=30, record=False):
+    def type_keys(self, text, rate=KEY_RATE, record=False):
         """One key every 1/rate s; per key its first byte and redraw end in microseconds from the send."""
         if not re.fullmatch(r'[a-z ]*', text):
             raise ValueError('Only lowercase letters and spaces are typed; never Enter')
@@ -222,7 +231,8 @@ class ClaudePty:
             pass
         deadline = time.monotonic_ns() + 5_000_000_000
         try:
-            while self._read(deadline) is not None:
+            # Output that never pauses must not hold the kill past the deadline.
+            while time.monotonic_ns() < deadline and self._read(deadline) is not None:
                 pass
             os.kill(self.pid, signal.SIGKILL)
         except (RuntimeError, ProcessLookupError):
@@ -252,29 +262,23 @@ def recorded_chunks(chunks, clean):
     return [base64.b64encode(chunk).decode() for chunk in (chunks if cleaned == joined else [cleaned])]
 
 
-def distribution(values):
-    values = sorted(values)
-    if not values:
-        return {'samples': 0}
-    return {'samples': len(values), **{f'p{p}Us': nearest_rank(values, p) for p in (50, 95, 99)},
-            'maxUs': values[-1]}
-
-
 def measure(args):
     session = ClaudePty.start(args.claude, args.root, cols=args.cols, rows=args.rows,
                               session_lines=args.session_lines, seed=SEED)
     try:
         session.wait_ready()
-        keys = session.type_keys(claude_session.key_stream(WARMUP_KEYS + MEASURED_KEYS, SEED))[WARMUP_KEYS:]
+        keys = session.type_keys(claude_session.key_stream(WARMUP_KEYS + MEASURED_KEYS, SEED),
+                                 rate=KEY_RATE)[WARMUP_KEYS:]
     finally:
         session.close()
     answered = [key for key in keys if key['firstByteUs'] is not None]
     return {
         'schema': 1, 'kind': 'claude_code_raw_pty', 'claudeVersion': session.version,
-        'cols': args.cols, 'rows': args.rows, 'sessionLines': args.session_lines, 'keys': len(keys), 'rate': 30,
-        'unanswered': len(keys) - len(answered), 'truncated': sum(key['truncated'] for key in answered),
-        'firstByte': distribution([key['firstByteUs'] for key in answered]),
-        'redrawEnd': distribution([key['redrawEndUs'] for key in answered]),
+        'cols': args.cols, 'rows': args.rows, 'sessionLines': args.session_lines, 'keys': len(keys),
+        'rate': KEY_RATE, 'unanswered': len(keys) - len(answered),
+        'truncated': sum(key['truncated'] for key in answered),
+        'firstByteUs': distribution([key['firstByteUs'] for key in answered]),
+        'redrawEndUs': distribution([key['redrawEndUs'] for key in answered]),
     }
 
 

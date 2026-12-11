@@ -90,7 +90,8 @@ def parse_interaction_args(argv):
     parser.add_argument('--drive', choices=['native', 'flutter'], default='native')
     parser.add_argument('--keys', type=int, choices=range(1, 4001), default=300, metavar='1-4000')
     parser.add_argument('--warmups', type=int, choices=range(0, 101), default=20, metavar='0-100')
-    parser.add_argument('--rate', type=int, choices=range(1, 101), default=30, metavar='1-100')
+    # Keys a second. 30 is exactly 2 frames at 60 Hz: every key lands at one point of the frame.
+    parser.add_argument('--rate', type=int, choices=range(1, 101), default=27, metavar='1-100')
     parser.add_argument('--flings', type=int, choices=range(0, 51), default=10, metavar='0-50')
     parser.add_argument('--wheel-runs', type=int, choices=range(0, 51), default=10, metavar='0-50')
     parser.add_argument('--baseline-without-measure', action='store_true',
@@ -111,7 +112,7 @@ def parse_interaction_args(argv):
 
 def variant_name(args):
     tabs = '+'.join(str(size) for size in args.tabs) + 'panes' + (f'-{args.layout}' if args.layout else '')
-    name = f'{args.pane1}-{tabs}-{args.printing}printing-{args.session_lines}lines-{args.drive}'
+    name = f'{args.pane1}-{tabs}-{args.printing}printing-{args.session_lines}lines-{args.drive}-{args.rate}ps'
     return name + ('-measure-off' if args.baseline_without_measure else '')
 
 
@@ -146,10 +147,10 @@ def check_scrolled(reply, redraw_bytes, what):
 
 
 def measure_lines(log_dir):
-    """Every line of the app's day logs, oldest day first."""
+    """Every whole line of the app's day logs, oldest day first: the app may be writing the last one."""
     if not log_dir.is_dir():
         return []
-    return [line for path in sorted(log_dir.glob('app-*.log')) for line in path.read_text().splitlines()]
+    return [line for path in sorted(log_dir.glob('app-*.log')) for line in path.read_text().split('\n')[:-1]]
 
 
 def app_cpu_percent(usage, pid):
@@ -167,12 +168,12 @@ def app_cpu_percent(usage, pid):
 
 
 def display_summary(report):
-    """Each display's name, rate and place, from `system_profiler SPDisplaysDataType -json`; never its
-    serial number or ids."""
+    """Each display's resolution, rate and place, from `system_profiler SPDisplaysDataType -json`; never its
+    name (a Sidecar or AirPlay display's is its device's, which can be the person's), serial number or ids."""
     displays = []
     for gpu in report.get('SPDisplaysDataType', []):
         for display in gpu.get('spdisplays_ndrvs', []):
-            entry = {'name': display.get('_name'), 'main': display.get('spdisplays_main') == 'spdisplays_yes',
+            entry = {'main': display.get('spdisplays_main') == 'spdisplays_yes',
                      'builtIn': display.get('spdisplays_connection_type') == 'spdisplays_internal',
                      'resolution': display.get('_spdisplays_resolution')}
             if '_spdisplays_pixels' in display:
@@ -242,7 +243,6 @@ class PanePipes:
     def __init__(self, tmux, socket_path, folder, panes, pane1_output, visible):
         self.server = [str(tmux), '-S', str(socket_path)]
         self.folder, self.panes, self.pane1_output, self.visible = Path(folder), panes, Path(pane1_output), visible
-        self.started = None
 
     def _tmux(self, commands):
         # One client for every pane, so the panes start and stop together. Pane 1 alone: nothing to pipe.
@@ -266,7 +266,6 @@ class PanePipes:
         """Closes the pipes and returns the drive's `forwarded_bytes`."""
         seconds = time.monotonic() - self.started
         pane1 = self.pane1_output.stat().st_size - self.pane1_start
-        self.started = None
         self._tmux([['pipe-pane', '-t', pane] for pane in self.panes])
         deadline = time.monotonic() + LOG_DEADLINE_S
         files = {index: self.folder / f'{index}.bin' for index in self.panes.values()}
@@ -275,22 +274,22 @@ class PanePipes:
                 raise RuntimeError("a pane's output pipe did not finish after it was closed")
             time.sleep(0.05)
         sizes = {0: pane1, **{index: path.stat().st_size for index, path in files.items()}}
-        self.remove()
+        shutil.rmtree(self.folder)
         return results.forwarded_bytes(sizes, self.visible, seconds)
 
-    def close(self):
-        """After a failed drive: the pipes closed and their files gone."""
-        if self.started is not None:
-            self.started = None
-            try:
-                self._tmux([['pipe-pane', '-t', pane] for pane in self.panes])
-            except (OSError, subprocess.SubprocessError):
-                pass  # The stack's cleanup ends the server, and its pipes with it.
-        self.remove()
 
-    def remove(self):
-        if self.folder.is_dir():
-            shutil.rmtree(self.folder)
+def remove_terminal_text(root):
+    """Pane 1's output and the pipes' folder, after a run, failed or not. Called once the stack's cleanup
+    ended the run's tmux server, and every pipe with it; a pipe's `cat > N.part && mv` may still be
+    finishing, so the folder is moved aside first: a late mv finds nothing to rename, and nothing
+    lands in the folder being deleted."""
+    (root / PANE1_OUTPUT).unlink(missing_ok=True)
+    removed = root / (PANE_PIPES + '.removed')
+    try:
+        (root / PANE_PIPES).rename(removed)
+    except FileNotFoundError:
+        return
+    shutil.rmtree(removed, ignore_errors=True)
 
 
 def _pane1_prelude(root):
@@ -337,7 +336,6 @@ class _Scenario:
         self.agents = [agent['id'] for agent in fixture.manifest['agents']]
         self.frames = []
         self.samplers = []
-        self.pipes = None
 
     def status(self, **extra):
         return rpc(self.control, {'operation': 'status', **extra})
@@ -350,8 +348,43 @@ class _Scenario:
 
     def take_frames(self):
         reply = self.status(frames=True)
+        # Past its bound the fixture keeps the newest timings and counts the rest; an older one counts none.
+        dropped = reply.get('framesDropped', 0)
+        if dropped:
+            raise RuntimeError(f'the fixture dropped {dropped} frame timings: the rig took them too late')
         self.frames += take_frames(reply)
         return reply
+
+    def take_watch(self, watched):
+        """Adds the watch's entries since the last take to `watched`."""
+        taken = self.take()
+        watched['keysHandledWallUs'] += taken['keysHandledWallUs']
+        for pane, changes in taken['paneChanges'].items():
+            watched['paneChanges'].setdefault(pane, []).extend(changes)
+
+    def wait_drawn(self, watched, since_us, answered, what):
+        """After a drive: takes the watch's entries into `watched`, and frame timings, until pane 1 answered
+        the last input (a change after `since_us`, when `answered`) and a frame numbered past every change
+        then taken came with its timing. Release builds deliver timings in batches up to 1 s late, and the
+        measure counts a key once its frame's timing came."""
+        deadline = time.monotonic() + LOG_DEADLINE_S
+        last = None
+        while True:
+            self.take_watch(watched)
+            self.take_frames()
+            changes = watched['paneChanges']
+            if last is None and (not answered or any(wall > since_us for wall, _ in changes.get('0', []))):
+                befores = [before for entries in changes.values() for _, before in entries]
+                if not befores:
+                    return
+                last = max(befores)
+            if last is not None and any(record[3] > last for record in self.frames):
+                return
+            if time.monotonic() > deadline:
+                raise RuntimeError(f'{what}: pane 1 did not answer the last input in {LOG_DEADLINE_S} s'
+                                   if last is None else
+                                   f'{what}: no frame timing came past the last pane change in {LOG_DEADLINE_S} s')
+            time.sleep(0.05)
 
     def type(self, text):
         return rpc(self.control, {'operation': 'type', 'drive': self.args.drive, 'text': text,
@@ -431,12 +464,17 @@ class _Scenario:
         return 'RESOURCE 0 READY' in tail and (pane.get('rows') or 0) >= min(self.args.session_lines, SCROLLBACK_LINES)
 
     def measure_lines(self, seen, wait):
-        """The measure's lines after the first `seen` of each kind; `wait` until both kinds came."""
+        """The measure's lines after the first `seen` of each kind, once `wait` holds. A measure-off
+        baseline (`wait` None) writes none: its lines are those written by the deadline."""
         deadline = time.monotonic() + LOG_DEADLINE_S
         while True:
             parsed = results.parse_terminal_lines(measure_lines(self.root / 'home/.harness/logs'))
             new = {kind: parsed[kind][seen[kind]:] for kind in parsed}
-            if time.monotonic() > deadline or (wait and wait(new)):
+            if wait and wait(new):
+                return new
+            if time.monotonic() > deadline:
+                if wait:
+                    raise RuntimeError(f'the measure lines did not come in {LOG_DEADLINE_S} s')
                 return new
             time.sleep(0.2)
 
@@ -495,8 +533,11 @@ class _Scenario:
         warmups, measured = keys[:args.warmups], keys[args.warmups:]
         log_seen = {'typing': 0, 'scroll': 0}
         if warmups:
-            self.type(warmups)
-            # Hidden, the measure writes the warmups' window, so the drive's lines hold the drive alone.
+            warm_posted = self.type(warmups)
+            # Hidden, the measure writes the warmups' window, so the drive's lines hold the drive alone. A
+            # key still waiting for its frame's timing would carry into the drive's: wait for it first.
+            self.wait_drawn({'keysHandledWallUs': [], 'paneChanges': {}}, warm_posted[-1], answered=True,
+                            what='warmups')
             rpc(self.control, {'operation': 'hide'})
             warm = self.measure_lines(log_seen, None if args.baseline_without_measure else
                                       lambda new: sum(line['keys'] for line in new['typing']))
@@ -512,9 +553,8 @@ class _Scenario:
         sampling = self.sampler('typing', max(5, math.ceil(args.keys / args.rate)))
         posted = self.drive('typing', lambda: self.type(measured))
         result['typingUsage'] = self.usage(sampling)
-        # Flutter reports frame timings in batches up to ~1 s late, and the last echo lands.
-        time.sleep(1)
-        typed = self.take()
+        typed = {'keysHandledWallUs': [], 'paneChanges': {}}
+        self.wait_drawn(typed, posted[-1], answered=True, what='typing')
         after_typing = self.take_frames()
         check_drew(before, after_typing, 'typing')
         trace = daemon_log.read_bytes()[trace_from:].decode('utf-8', 'replace').splitlines()
@@ -527,7 +567,7 @@ class _Scenario:
         pipe = root / PANE1_OUTPUT
         plan = ([('trackpad', up) for _ in range(args.flings) for up in (True, False)]
                 + [('wheel', up) for _ in range(args.wheel_runs) for up in (True, False)])
-        scrolls, changes = [], {str(index + 1): [] for index in range(args.tabs[0])}
+        scrolls, watched = [], {'keysHandledWallUs': [], 'paneChanges': {}}
         sampling = self.sampler('scrolling', min(1800, max(5, 2 * len(plan))))
 
         def scroll():
@@ -537,14 +577,14 @@ class _Scenario:
                                            'agentId': self.agents[0]}, timeout=30)
                 scrolls.append((kind, up, reply, size))
                 # Taken after each scroll, so no list in the fixture outgrows its bound.
-                for pane, entries in self.take()['paneChanges'].items():
-                    changes[str(int(pane) + 1)] += entries
+                self.take_watch(watched)
                 self.take_frames()
         self.drive('scroll', scroll)
         result['scrollUsage'] = self.usage(sampling)
-        time.sleep(1)
-        for pane, entries in self.take()['paneChanges'].items():
-            changes[str(int(pane) + 1)] += entries
+        # Claude Code answers a scroll after its last event, with redraw bytes counted up to now.
+        last = scrolls[-1][2]
+        self.wait_drawn(watched, last['windowWallUs'][-1], answered=not last['offsetMoved'], what='scrolling')
+        changes = {str(int(pane) + 1): entries for pane, entries in watched['paneChanges'].items()}
         after_scroll = self.take_frames()
         check_drew(after_typing, after_scroll, 'scrolling')
         # A scroll's redraw bytes run to the next scroll's start: Claude Code answers after the last event.
@@ -587,19 +627,28 @@ def run_interaction(args):
             tooling / 'interaction_results.py', REPLAY_FIXTURE, args.sampler.resolve()]},
         'machine': platform.machine(), 'macos': platform.mac_ver()[0], 'loadBefore': os.getloadavg(),
     }
-    with owned_fixture(args, result, tooling, locked_error=LOCKED if args.drive == 'native' else None,
-                       typing_trace=True, core_perf=True, finish=content_free) as fixture:
-        scenario = _Scenario(args, fixture, result)
-        try:
-            result['displays'] = _displays()
-            scenario.run()
-        finally:
-            for sampler in scenario.samplers:
-                if sampler.poll() is None:
-                    sampler.terminate(); sampler.communicate(timeout=5)
-            result['loadAfter'] = os.getloadavg()
-            if scenario.pipes:
-                scenario.pipes.close()
-            (fixture.root / PANE1_OUTPUT).unlink(missing_ok=True)
+    root = None
+    try:
+        with owned_fixture(args, result, tooling, locked_error=LOCKED if args.drive == 'native' else None,
+                           typing_trace=True, core_perf=True, finish=content_free) as fixture:
+            root = fixture.root
+            scenario = _Scenario(args, fixture, result)
+            try:
+                result['displays'] = _displays()
+                scenario.run()
+            finally:
+                # Nothing here may raise over the drive's own error.
+                for sampler in scenario.samplers:
+                    if sampler.poll() is None:
+                        sampler.terminate()
+                        try:
+                            sampler.communicate(timeout=5)
+                        except subprocess.TimeoutExpired:
+                            sampler.kill()
+                            sampler.communicate()
+                result['loadAfter'] = os.getloadavg()
+    finally:
+        if root:
+            remove_terminal_text(root)
     if not result['success']:
         raise RuntimeError('Connected interaction run did not pass; see its run.json')

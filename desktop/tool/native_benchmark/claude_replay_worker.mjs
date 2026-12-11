@@ -29,8 +29,13 @@ function word() {
 }
 process.stdin.setRawMode(true)
 process.stdin.resume()
-// Key 0 is the box shown at start; the n-th key typed replays recorded key n (mod K).
-process.stdin.on('data', () => write(redraws[++keys % redraws.length]))
+// Key 0 is the box shown at start; the n-th key typed replays recorded key n (mod K). The rig types
+// letters and spaces, and two of them can arrive in one read: one redraw per key.
+process.stdin.on('data', data => {
+  for (const byte of data) {
+    if (byte === 0x20 || (byte >= 0x61 && byte <= 0x7a)) write(redraws[++keys % redraws.length])
+  }
+})
 for (let start = 0; start < sessionLines; start += 1000) {
   write(Array.from({ length: Math.min(1000, sessionLines - start) }, (_, row) =>
     `${start + row}  ${Array.from({ length: 8 }, word).join(' ')}\r\n`).join(''))
