@@ -32,6 +32,38 @@ const sameCursor = (a: LiveCursor | null, b: LiveCursor | null): boolean => JSON
 const binding = (s: LiveSession): string => JSON.stringify([s.agentId, s.sessionId, s.engine, s.transcriptPath, s.codexHome])
 function changed(): never { throw new Error('ENGINE_TRANSCRIPT_CHANGED') }
 
+/**
+ * The bodies no reader in the core takes: Claude's tool results (the block's and `toolUseResult`), tool inputs, thinking
+ * and image or document data; Codex's call arguments and outputs, reasoning and images. The core reads a record's chain,
+ * ids, types, stop reason and text (the Device's result evidence, lib/autonomous-device/resultEvidence.ts), and the
+ * runtime profile's, which comes from `runtime`. A key is emptied wherever it is, and `content` only in the types named.
+ */
+const BODIES = new Set(['toolUseResult', 'input', 'thinking', 'signature', 'data', 'arguments', 'output', 'encrypted_content',
+  'image_url', 'aggregated_output', 'formatted_output', 'stdout', 'stderr', 'replacement_history'])
+const BODY_CONTENT = new Set(['tool_result', 'reasoning'])
+const empty = (value: unknown): unknown => typeof value === 'string' ? '' : Array.isArray(value) ? [] : value && typeof value === 'object' ? {} : value
+function emptyBodies(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(emptyBodies)
+  if (!value || typeof value !== 'object') return value
+  const row = value as Record<string, unknown>
+  const typed = typeof row.type === 'string' && BODY_CONTENT.has(row.type)
+  return Object.fromEntries(Object.entries(row).map(([key, item]) =>
+    [key, BODIES.has(key) || typed && (key === 'content' || key === 'summary') ? empty(item) : emptyBodies(item)]))
+}
+
+/**
+ * A record over a page, as the core gets it: the same record with its bodies emptied, or whole when it is still over a page.
+ * The core hashed and parsed a 20 MB record on its own loop, 25-28 ms on an M2 Ultra, every keystroke behind it (#5138);
+ * its events, turn and runtime evidence are made here, of the whole record.
+ */
+export function slimRecord(raw: string): string {
+  if (Buffer.byteLength(raw) <= LIVE_PAGE_BYTES) return raw
+  let value: unknown
+  try { value = JSON.parse(raw) } catch { return raw }
+  const slim = JSON.stringify(emptyBodies(value))
+  return Buffer.byteLength(slim) <= LIVE_PAGE_BYTES ? slim : raw
+}
+
 export class LiveStreams {
   private readonly streams = new Map<string, Stream>()
   /**
@@ -45,8 +77,9 @@ export class LiveStreams {
   constructor(private readonly adapter: EngineLive, private readonly fields: (session: LiveSession, raw: string) => readonly RuntimeField[],
     private readonly runtime?: (raw: string) => RuntimeRecord | null) {}
 
+  /** The runtime evidence is read of the whole record, before it goes slim. */
   private frame(frame: LiveFrame): LiveFrame {
-    return this.runtime ? { ...frame, runtime: this.runtime(frame.raw) } : frame
+    return { ...frame, ...this.runtime ? { runtime: this.runtime(frame.raw) } : {}, raw: slimRecord(frame.raw) }
   }
 
   forget(token: string, release = false): void {
@@ -215,9 +248,9 @@ export class LiveStreams {
     let bytes = 0
     let records = 0
     if (preparing && stream.head && stream.span.head !== null) {
-      const raw = stream.span.head
-      frames.push(this.frame({ raw, profile: true, observe: false, events: [], replay: false, turn: { ...stream.turn } }))
-      bytes += Buffer.byteLength(raw)
+      const head = this.frame({ raw: stream.span.head, profile: true, observe: false, events: [], replay: false, turn: { ...stream.turn } })
+      frames.push(head)
+      bytes += Buffer.byteLength(head.raw)
     }
     stream.head = false
     let stopped = false
@@ -231,9 +264,9 @@ export class LiveStreams {
         ...(!preparing && result.failure !== undefined ? { failure: result.failure } : {}),
         ...(result.at === undefined ? {} : { at: result.at }), ...(!preparing && result.over ? { over: true as const } : {}) })
       frames.push(frame)
-      // Account for normalized output as well as raw input. A large record occupies its own page;
+      // Account for normalized output as well as the record as sent. A large record occupies its own page;
       // the reply transport fragments it and enforces the independent hard result bound.
-      bytes += Buffer.byteLength(raw) + Buffer.byteLength(JSON.stringify(events)) + Buffer.byteLength(JSON.stringify(frame.runtime ?? null))
+      bytes += Buffer.byteLength(frame.raw) + Buffer.byteLength(JSON.stringify(events)) + Buffer.byteLength(JSON.stringify(frame.runtime ?? null))
       return stopped = bytes >= LIVE_PAGE_BYTES
     }, preparing || ask.cursor?.completeUntil != null ? isWholeRecord : () => false, undefined, closeFileIdentity(ask.closes)) : { next: start, partial: false, records: 0 }
     if (!read) changed()
