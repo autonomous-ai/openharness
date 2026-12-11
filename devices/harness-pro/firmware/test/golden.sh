@@ -37,7 +37,7 @@ screens=(tabs tabs:bell tabs:mock tabs:0+2 tabs:2+2 tabs:long tabs:9 tabs:linkdo
  talk:fw talk:fw:quiet talk:fw:send talk:cur talk:cur:send talk:be talk:be:send
  inbox inbox:viet inbox:quiet inbox:failed ota:0 ota:62 ota:100 ota:restart
  tabs:switch tabs:notices:switch apps apps:harness apps:noicon apps:nowindow agent:chatgpt:seeit
- need:short need:long need:long:mid need:long:end need:one need:answerin need:pane need:proceed need:line need:offline need:again need:sending need:reply
+ need:short need:long need:long:mid need:long:end need:one need:answerin need:pane need:proceed need:line need:offline need:again need:sending need:reply need:ignored need:ignored:last
  inbox:needs agent:fw:need agent:be:needs tabs:needs tabs:notices:needs
  recap:desk:short:need recap:desk:long:need recap:desk:long:mid:need
  needs:calm:standby needs:calm:standby:h12 needs:calm:standby:0 needs:calm:orbit needs:calm:orbit:0 needs:calm:orbit:openapp needs:calm:orbit:nocable
