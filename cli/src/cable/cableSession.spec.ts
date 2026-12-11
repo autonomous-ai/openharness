@@ -6807,6 +6807,220 @@ describe('hello capabilities', () => {
       }
     })
 
+    // A Pro that says its boot hello twice: the second is a keepalive while the first still greets, and the asks of the
+    // first welcome's session_up come after it. Before the greeting's push starts, those asks are that push's to answer.
+    it('a Pro\'s second boot hello while its greeting\'s attach reads are held sends each list once', async () => {
+      let readsDone!: () => void
+      const reads = new Promise<void>((resolve) => { readsDone = resolve })
+      const { session, port } = await connect(richHost({ onDialAttached: () => reads }))
+      try {
+        port.say(PRO_HELLO)
+        port.say(PRO_HELLO)
+        await vi.waitFor(() => expect(ofType(port, 'welcome')).toHaveLength(2))
+        // The Pro's session_up runs on the welcome, so its asks come once that write is done.
+        await settle()
+        port.say({ t: 'machines.list' })
+        await settle()
+        port.say({ t: 'agents.list' })
+        for (let i = 0; i < 5; i++) await settle()
+        readsDone()
+        await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+        for (let i = 0; i < 5; i++) await settle()
+        expect(['machines.end', 'swarms', 'agents.end', 'player.library', 'notif.replace'].map((t) => ofType(port, t).length))
+          .toEqual([1, 1, 1, 1, 1])
+      } finally {
+        readsDone()
+        await session.stop()
+      }
+    })
+
+    // A Pro rebooted with its port open, nothing in flight: its machines.list sends the machines, and its agents.list's push
+    // must not send them again.
+    it('a rebooted Pro\'s machines.list then agents.list, nothing in flight, sends the machines once', async () => {
+      const { session, port } = await connect(richHost())
+      try {
+        port.say(PRO_HELLO)
+        await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+        await settle()
+        port.say(PRO_HELLO)
+        await vi.waitFor(() => expect(ofType(port, 'welcome')).toHaveLength(2))
+        await settle()
+        port.say({ t: 'machines.list' })
+        await settle()
+        port.say({ t: 'agents.list' })
+        await vi.waitFor(() => expect(ofType(port, 'notif.replace')).toHaveLength(2))
+        for (let i = 0; i < 5; i++) await settle()
+        const welcome = port.sent.findLastIndex((m) => m.t === 'welcome')
+        expect(port.sent.slice(welcome).filter((m) => m.t === 'machines.end')).toHaveLength(1)
+      } finally { await session.stop() }
+    })
+
+    // A greeting anew whose push cannot read sends nothing after its welcome. The keys kept would name the lists sent before
+    // the dial rebooted, and the tick's unforced syncs would send nothing while it holds none.
+    it('a greeting anew whose push cannot read leaves every list to the next sync', async () => {
+      let failing = false
+      const { session, port } = await connect(richHost({
+        listMachines: async () => {
+          if (failing) { failing = false; throw new Error('backend unreachable') }
+          return { machines: [LOCAL_ROW], source: 'backend' as const }
+        },
+      }))
+      try {
+        port.say({ ...PRO_HELLO, fw: '0.1.25' })
+        await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+        await settle()
+        failing = true
+        port.say({ ...PRO_HELLO, fw: '0.1.26' })
+        await vi.waitFor(() => expect(ofType(port, 'welcome')).toHaveLength(2))
+        await vi.waitFor(() => expect(failing).toBe(false))
+        for (let i = 0; i < 5; i++) await settle()
+        const welcome = port.sent.findLastIndex((m) => m.t === 'welcome')
+        // The tick's syncs are unforced.
+        await session.syncMachines()
+        await session.syncSwarms()
+        await session.syncAgents()
+        const after = (t: string) => port.sent.slice(welcome).filter((m) => m.t === t).length
+        expect(['machines.end', 'swarms', 'agents.end'].map(after)).toEqual([1, 1, 1])
+      } finally { await session.stop() }
+    })
+
+    // The rest the tick sends by what it last sent: the apps of a dial that says appFilter, its Recents, its time. Kept, the
+    // apps' key named the list before the reboot, and the time waited out its ten minutes.
+    it('a greeting anew whose push cannot read leaves the apps, the Recents and the time to the tick', async () => {
+      let failing = false
+      const apps = { shown: 'harness', apps: [{ id: 'harness', name: 'Harness', count: 2, waiting: 0, working: 0 }] }
+      const { session, port } = await connect(richHost({
+        listMachines: async () => {
+          if (failing) { failing = false; throw new Error('backend unreachable') }
+          return { machines: [LOCAL_ROW], source: 'backend' as const }
+        },
+        listAgentSnapshot: async () => ({ agents: AGENTS, tab: 't1', total: AGENTS.length, apps }),
+        recents: () => [{ id: 'a1', name: 'Fix login screen', engine: 'claude', host: 'iterm', state: 'working', ageS: 5 }],
+        localClock: () => ({ offsetMin: 60, h24: true }),
+      }))
+      try {
+        const hello = { ...PRO_HELLO, appFilter: 'v1', recents: 'v1', clock: 'v1' }
+        port.say({ ...hello, fw: '0.1.25' })
+        await vi.waitFor(() => expect(port.types()).toEqual(expect.arrayContaining(['apps', 'recents', 'clock'])))
+        await settle()
+        failing = true
+        port.say({ ...hello, fw: '0.1.26' })
+        await vi.waitFor(() => expect(ofType(port, 'welcome')).toHaveLength(2))
+        await vi.waitFor(() => expect(failing).toBe(false))
+        for (let i = 0; i < 5; i++) await settle()
+        const welcome = port.sent.findLastIndex((m) => m.t === 'welcome')
+        const after = (t: string) => port.sent.slice(welcome).filter((m) => m.t === t).length
+        // The tick's syncs are unforced; the Recents go at most once a second.
+        await vi.waitFor(async () => {
+          await session.syncAgents()
+          await session.syncRecents()
+          await session['syncClock']()
+          expect(['apps', 'recents', 'clock'].map(after)).toEqual([1, 1, 1])
+        }, NEXT_TICKS)
+      } finally { await session.stop() }
+    })
+
+    // A rebooted Pro's agents.list asks because it holds none, as a greeting does: a push of it that cannot read leaves the
+    // lists to the tick too.
+    it('a rebooted Pro\'s agents.list whose push cannot read leaves the agents to the next sync', async () => {
+      let failing = false
+      const { session, port } = await connect(richHost({
+        listAgents: async () => {
+          if (failing) { failing = false; throw new Error('registry unreadable') }
+          return AGENTS
+        },
+      }))
+      try {
+        port.say(PRO_HELLO)
+        await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+        await settle()
+        port.say(PRO_HELLO)
+        await vi.waitFor(() => expect(ofType(port, 'welcome')).toHaveLength(2))
+        await settle()
+        port.say({ t: 'machines.list' })
+        await settle()
+        failing = true
+        port.say({ t: 'agents.list' })
+        await vi.waitFor(() => expect(failing).toBe(false))
+        for (let i = 0; i < 5; i++) await settle()
+        const welcome = port.sent.findLastIndex((m) => m.t === 'welcome')
+        // The tick's sync is an unforced one.
+        await session.syncAgents()
+        expect(port.sent.slice(welcome).filter((m) => m.t === 'agents.end')).toHaveLength(1)
+      } finally { await session.stop() }
+    })
+
+    // A machines.list whose own send cannot read sent nothing: the agents.list behind it sends the machines, as the key kept
+    // names the list before the reboot and the poll would send nothing while the Pro holds none.
+    it('a rebooted Pro\'s machines.list that cannot read leaves the machines to its agents.list', async () => {
+      let failing = false
+      const { session, port } = await connect(richHost({
+        listMachines: async () => {
+          if (failing) { failing = false; throw new Error('backend unreachable') }
+          return { machines: [LOCAL_ROW], source: 'backend' as const }
+        },
+      }))
+      try {
+        port.say(PRO_HELLO)
+        await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+        await settle()
+        port.say(PRO_HELLO)
+        await vi.waitFor(() => expect(ofType(port, 'welcome')).toHaveLength(2))
+        await settle()
+        failing = true
+        port.say({ t: 'machines.list' })
+        await vi.waitFor(() => expect(failing).toBe(false))
+        await settle()
+        port.say({ t: 'agents.list' })
+        await vi.waitFor(() => expect(ofType(port, 'notif.replace')).toHaveLength(2))
+        for (let i = 0; i < 5; i++) await settle()
+        const welcome = port.sent.findLastIndex((m) => m.t === 'welcome')
+        const sent = () => port.sent.slice(welcome).filter((m) => m.t === 'machines.end')
+        // In the agents.list's push, not 15 s later at the poll; and the poll, an unforced sync, sends them not again.
+        expect(sent()).toHaveLength(1)
+        await session.syncMachines()
+        expect(sent()).toHaveLength(1)
+      } finally { await session.stop() }
+    })
+
+    // One whose read fails while the agents.list behind it already pushes without them: the poll sends them.
+    it('a rebooted Pro\'s machines.list that cannot read while its agents.list pushes leaves the machines to the poll', async () => {
+      let gate: Promise<void> | undefined
+      let fail!: () => void
+      const { session, port } = await connect(richHost({
+        listMachines: async () => {
+          if (gate) {
+            const held = gate
+            gate = undefined
+            await held
+            throw new Error('backend unreachable')
+          }
+          return { machines: [LOCAL_ROW], source: 'backend' as const }
+        },
+      }))
+      try {
+        port.say(PRO_HELLO)
+        await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+        await settle()
+        port.say(PRO_HELLO)
+        await vi.waitFor(() => expect(ofType(port, 'welcome')).toHaveLength(2))
+        await settle()
+        gate = new Promise<void>((resolve) => { fail = resolve })
+        port.say({ t: 'machines.list' })
+        // Its send has started, and reads.
+        await vi.waitFor(() => expect(gate).toBeUndefined())
+        port.say({ t: 'agents.list' })
+        await settle()
+        fail()
+        await vi.waitFor(() => expect(ofType(port, 'notif.replace')).toHaveLength(2))
+        for (let i = 0; i < 5; i++) await settle()
+        const welcome = port.sent.findLastIndex((m) => m.t === 'welcome')
+        // The tick's poll is an unforced sync.
+        await session.syncMachines()
+        expect(port.sent.slice(welcome).filter((m) => m.t === 'machines.end')).toHaveLength(1)
+      } finally { await session.stop() }
+    })
+
     it('a port that closes before its welcome sends none of the lists it held, and the next port only its own', async () => {
       vi.useFakeTimers()
       onTestFinished(() => { vi.useRealTimers() })
