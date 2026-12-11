@@ -243,7 +243,9 @@ def check(plan, event, read_body):
         return []
     body = read_body()
     # Anything but one fence of JSON in a bounded body is no receipt: validate_receipts names what is missing.
-    blocks = FENCE.findall(body) if isinstance(body, str) and len(body) <= 65536 else []
+    bounded = isinstance(body, str) and len(body) <= 65536
+    # GitHub keeps a body edited on the web with CRLF line ends, which FENCE does not match.
+    blocks = FENCE.findall(body.replace("\r\n", "\n")) if bounded else []
     try:
         receipts = json.loads(blocks[0]) if len(blocks) == 1 else None
     except (ValueError, RecursionError):
