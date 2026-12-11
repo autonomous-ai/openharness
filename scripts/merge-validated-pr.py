@@ -28,6 +28,7 @@ def git(root, *args):
 
 
 def preflight(client, root, number, head, base, ready=False):
+    """The reviewed source, and live main's sha: when main moved, finish compares it with the PR."""
     pr = client.api(f"pulls/{number}")
     if (pr.get("number") != number or pr.get("state") != "open" or pr.get("draft") is not False
             or pr.get("merged") is not False or pr.get("head", {}).get("sha") != head
@@ -36,16 +37,46 @@ def preflight(client, root, number, head, base, ready=False):
         raise ValueError("PR is not the open, reviewed head targeting this repository's main")
     # PR base.sha can lag a new main commit. Read the actual ref, not its snapshot.
     ref = client.api("git/ref/heads/main")
-    if (ref.get("ref") != "refs/heads/main" or ref.get("object", {}).get("type") != "commit"
-            or ref["object"].get("sha") != base):
-        raise ValueError("main moved since review; inspect the new source before merging")
+    if ref.get("ref") != "refs/heads/main" or ref.get("object", {}).get("type") != "commit":
+        raise ValueError("main could not be read from GitHub; no direct path. Run the helper again.")
     if git(root, "rev-parse", "HEAD") != head or git(root, "status", "--porcelain", "--untracked-files=normal"):
         raise ValueError("the local checkout must remain clean at the reviewed head")
     git(root, "merge-base", "--is-ancestor", base, head)
     if ready and (pr.get("mergeable") is not True or pr.get("mergeable_state") != "clean"):
         raise ValueError("GitHub does not report this PR ready to merge; no rules are bypassed")
     return {"head": head, "base": base, "tree": git(root, "rev-parse", f"{head}^{{tree}}"),
-            "url": pr["html_url"]}
+            "url": pr["html_url"]}, ref["object"].get("sha")
+
+
+SHOWN_PATHS = 5
+
+
+def compare_with_main(root, head, base, main):
+    """The files main's new commits and the PR both changed, each side from the newest main the head contains.
+
+    Returns counts for the receipt (never a path) and the sorted overlapping paths.
+    """
+    merge_base = git(root, "merge-base", head, main)
+    main_files = queue.planner.changed_paths(root, merge_base, main)
+    pr_files = queue.planner.changed_paths(root, merge_base, head)
+    overlap = sorted(set(main_files) & set(pr_files))
+    components = 0
+    if overlap:
+        try:
+            # main's planner, from the reviewed base as for reuse: no code from the PR runs.
+            components = len(set().union(*map(queue.planner.main_planner(root, base).owners, overlap)))
+        except ValueError:
+            components = None
+    return dict(overlap=bool(overlap), main_files=len(main_files), pr_files=len(pr_files),
+                overlapping_files=len(overlap), overlapping_components=components), overlap
+
+
+def overlap_refusal(paths):
+    names = ", ".join(map(queue.planner.shown, paths[:SHOWN_PATHS]))
+    if len(paths) > SHOWN_PATHS:
+        names += f" and {len(paths) - SHOWN_PATHS} more"
+    return (f"main moved since review and changed {len(paths)} file{'s' if len(paths) > 1 else ''} this PR changed: "
+            f"{names}. Update branch, then CI reruns the affected checks.")
 
 
 HARNESS_NAME, HARNESS_EMAIL = "Harness by Autonomous", "noreply@autonomous.ai"
@@ -160,9 +191,20 @@ def finish(client, root, number, run_id, scope, head, base, output, *, merge=Fal
             detail.update(finished_at=ci.utc_now(), duration_seconds=round(time.monotonic() - started, 3))
             save()
 
+    def checked(ready):
+        source, main = preflight(client, root, number, head, base, ready=ready)
+        if main != base:
+            record["main_moved"] = {"overlap": None, "clear": False}
+            counts, paths = compare_with_main(root, head, base, main)
+            record["main_moved"].update(counts)
+            if paths:
+                raise ValueError(overlap_refusal(paths))
+        return source, main
+
     try:
         client.deadline = time.monotonic() + timeout
-        record["reviewed_source"] = phase("preflight", lambda: preflight(client, root, number, head, base))
+        # An overlap with a moved main refuses here, before any CI wait.
+        record["reviewed_source"], _ = phase("preflight", lambda: checked(False))
         if automatic:
             run = phase("find_automatic_ci", lambda: queue.pr_run(client, head))
             record["run_id"] = run_id = run["id"]
@@ -189,8 +231,11 @@ def finish(client, root, number, run_id, scope, head, base, output, *, merge=Fal
             if evidence["status"] != "passed":
                 raise ValueError("CI evidence requires source review; no merge requested")
             tested_tree = evidence["source"]["tested_tree"]
-        if phase("final_source_check", lambda: preflight(client, root, number, head, base, ready=True)) != record["reviewed_source"]:
+        source, main = phase("final_source_check", lambda: checked(True))
+        if source != record["reviewed_source"]:
             raise ValueError("reviewed source changed before merge")
+        if main != base:
+            raise ValueError("main moved since review; inspect the new source before merging")
         record["status"] = "ready"
         save()
         if merge:
