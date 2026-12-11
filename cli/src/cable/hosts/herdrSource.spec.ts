@@ -513,7 +513,8 @@ describe.skipIf(process.platform === 'win32')('the herdr source (docs/specs/2026
     expect(w1()).toEqual({ state: 'done', unseenDone: true })
     expect(await hear('idle')).toBe(1)
     expect(w1()).toEqual({ state: 'idle', unseenDone: false })
-    expect(await hear('unknown', 'idle')).toBe(0)
+    // Each one changes whether words are taken, though the row shows idle at both (#5177).
+    expect(await hear('unknown', 'idle')).toBe(2)
     expect(w1()).toEqual({ state: 'idle', unseenDone: false })
     expect(await hear('working', 'unknown')).toBe(2)
     expect(w1()).toEqual({ state: 'idle', unseenDone: false })
@@ -540,6 +541,38 @@ describe.skipIf(process.platform === 'win32')('the herdr source (docs/specs/2026
     await listRead(4)
     expect(row(s, 'w1:p1')).toMatchObject({ state: 'done', unseenDone: false })
     expect(s.changes).toBe(changes)
+  })
+
+  // Words are refused as busy at unknown, yet the row shows idle there as at idle: a change between the two is told all the
+  // same, so words held for its prompt go once herdr says it is there (#5177).
+  it('a status that changes whether words are taken tells a change, though the row shows the same', async () => {
+    server.agents = [agent('w1:p1', 'unknown'), agent('w2:p1')]
+    const s = setup()
+    await live(s)
+    const busy = { ok: false, reason: 'api is busy. Say it when it is done.', busy: true }
+    expect(await s.source.send(row(s, 'w1:p1')!, 'yes')).toEqual(busy)
+    for (const [status, told] of [['idle', 1], ['unknown', 1], ['unknown', 0], ['done', 1]] as const) {
+      const changes = s.changes
+      server.send(`${statusLine('w1:p1', status)}\n`)
+      // w2:p1's own change is the last.
+      await heard(s, 'w2:p1')
+      expect(s.changes - changes - 1, status).toBe(told)
+    }
+    server.send(`${statusLine('w1:p1', 'unknown')}\n`)
+    await heard(s, 'w2:p1')
+    expect(row(s, 'w1:p1')!.state).toBe('idle')
+    expect(await s.source.send(row(s, 'w1:p1')!, 'yes')).toEqual(busy)
+
+    // The same from a list: a reconnect's list that says idle where unknown was.
+    server.agents[0].agent_status = 'idle'
+    const changes = s.changes
+    server.drop()
+    await s.until(() => s.log.at(-1) === '[herdr] retry · 1')
+    s.advance(1000)
+    await listRead(3)
+    expect(row(s, 'w1:p1')!.state).toBe('idle')
+    expect(s.changes).toBe(changes + 1)
+    expect(await s.source.send(row(s, 'w1:p1')!, 'yes')).toEqual({ ok: true })
   })
 
   it('a status event sets the state, and tells once', async () => {
@@ -1622,9 +1655,10 @@ describe.skipIf(process.platform === 'win32')('the herdr source (docs/specs/2026
       expect(await s.source.send(s.api, 'yes')).toEqual({ ok: true })
     })
 
-    it('keep the sentences of a busy and a waiting agent', async () => {
+    // The busy refusal alone is held outside a pane (#5177): a prompt open in the terminal would take Enter as its answer.
+    it('keep the sentences of a busy and a waiting agent, and say busy as data', async () => {
       const s = await started({ agent_status: 'working' })
-      expect(await s.source.send(s.api, 'yes', 'card')).toEqual({ ok: false, reason: 'api is busy. Say it when it is done.' })
+      expect(await s.source.send(s.api, 'yes', 'card')).toEqual({ ok: false, reason: 'api is busy. Say it when it is done.', busy: true })
       server.event('pane.agent_status_changed', { agent: 'claude', agent_status: 'blocked', pane_id: 'w1:p1' })
       await s.until(() => row(s, 'w1:p1')!.state === 'needs-you')
       expect(await s.source.send(s.api, 'yes', 'card')).toEqual({ ok: false, reason: 'api is waiting for your answer in herdr.' })
@@ -1659,12 +1693,12 @@ describe.skipIf(process.platform === 'win32')('the herdr source (docs/specs/2026
       expect(await s.source.send(api(), text)).toEqual({ ok: true })
       expect(s.prompt.mock.calls.slice(calls)).toEqual([['w1:p1', 'claude', text]])
     }
+    const BUSY = 'api is busy. Say it when it is done.'
     const refused = async (reason: string, text = 'run the tests', of: HostAgent = api()) => {
       const calls = s.prompt.mock.calls.length
-      expect(await s.source.send(of, text)).toEqual({ ok: false, reason })
+      expect(await s.source.send(of, text)).toEqual(reason === BUSY ? { ok: false, reason, busy: true } : { ok: false, reason })
       return s.prompt.mock.calls.length - calls
     }
-    const BUSY = 'api is busy. Say it when it is done.'
 
     // Idle, done, and a turn that ended idle; ten minutes of fast speech and a passage reach it whole.
     await sent()

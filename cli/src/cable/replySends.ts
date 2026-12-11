@@ -5,6 +5,7 @@ import type { SendKind } from './hosts/types.js'
 import { clarifyText, replyText } from './noticeReply.js'
 import { clarifies, type NoticeRules } from './noticeRules.js'
 import type { Notices, ReplyPin } from './notices.js'
+import type { DeviceTell } from './outsideHolds.js'
 
 export interface ReplySendsDeps {
   notices: Pick<Notices, 'claim' | 'card' | 'pin'> & {
@@ -20,8 +21,8 @@ export interface ReplySendsDeps {
   refusal(agentId: string): string | undefined
   /** The wait for a route that may still come to an agent `refusal` refuses (`HostSource.routeSoon`), or none. */
   routeSoon(agentId: string): Promise<unknown> | undefined
-  /** The agent's own route, never the window's selection. */
-  send(agentId: string, text: string, what: SendKind): SendOutcome | Promise<SendOutcome>
+  /** The agent's own route, never the window's selection. [tell] is the dial told later of words held for a busy agent. */
+  send(agentId: string, text: string, what: SendKind, tell?: DeviceTell): SendOutcome | Promise<SendOutcome>
   clock(): number                  // wall-clock ms
   rules: NoticeRules
   /** A press of Clarify is use of the dial; a Voice's is counted by its own end. */
@@ -36,11 +37,11 @@ export class ReplySends {
 
   /** The person's [words] to the agent that rang the card [pin] names, with its line quoted. The card goes when the route
    *  says they reached it, and on nothing less: a throw may have sent them, so it keeps the card and is the caller's. */
-  async voice(pin: ReplyPin, words: string): Promise<SendOutcome> {
+  async voice(pin: ReplyPin, words: string, tell?: DeviceTell): Promise<SendOutcome> {
     // The quote alone would be a turn the person said nothing in.
     if (!words.trim()) return refused("Didn't catch that")
     return this.claimed(pin.id, async () => {
-      const outcome = await this.route(pin, replyText(words, pin, this.deps.clock()), 'card')
+      const outcome = await this.route(pin, replyText(words, pin, this.deps.clock()), 'card', tell)
       if (outcome.ok) this.deps.notices.replied(pin.id)
       return outcome
     })
@@ -51,7 +52,7 @@ export class ReplySends {
    *  rests, so a wait for its rest refused it every time. One whose turn could not be told has no button, and is sent no
    *  words a press from an old list asks for. The card goes as a Voice's does, and no answer with it. One that reached names
    *  its agent, whose app comes forward. Off, it is as if it had not been pressed. */
-  async clarify(id: string): Promise<ClarifyOutcome> {
+  async clarify(id: string, tell?: DeviceTell): Promise<ClarifyOutcome> {
     const { notices, rules } = this.deps
     if (!rules.clarify) return refused(NOT_SENT)
     this.deps.used()
@@ -62,7 +63,7 @@ export class ReplySends {
       // Claude Code's and Codex's alone (clarifies).
       if (!pinned?.ok || !clarifies(pinned.pin.engine)) return refused('Answered elsewhere.')
       const { pin } = pinned
-      const outcome = await this.route(pin, clarifyText(pin, this.deps.clock()), 'clarify')
+      const outcome = await this.route(pin, clarifyText(pin, this.deps.clock()), 'clarify', tell)
       if (!outcome.ok) return outcome
       notices.clarified(id)
       return { ok: true, agentId: pin.agentId }
@@ -83,7 +84,7 @@ export class ReplySends {
   /** [text] to the session that rang, or to none. Nothing is awaited from this check to the route: another session may
    *  stand behind the agent's id by the next tick. A wait for a route that may still come is before it, and every check
    *  is made again after it. */
-  private async route(pin: ReplyPin, text: string, what: SendKind, waited = false): Promise<SendOutcome> {
+  private async route(pin: ReplyPin, text: string, what: SendKind, tell?: DeviceTell, waited = false): Promise<SendOutcome> {
     const agent = this.deps.listed(pin.agentId)
     if (!agent?.live || agent.session !== pin.session) return refused('Not sent. Its session changed.')
     // A route that would not take the words is told before Clarify's turn, whose refusal would hide what to do.
@@ -94,9 +95,9 @@ export class ReplySends {
       const soon = waited ? undefined : this.deps.routeSoon(pin.agentId)
       if (!soon) return refused(sentence)
       await soon
-      return this.route(pin, text, what, true)
+      return this.route(pin, text, what, tell, true)
     }
     if (what === 'clarify' && !this.deps.takesClarify(pin.agentId)) return refused(NOT_SENT)
-    return this.deps.send(pin.agentId, text, what)
+    return this.deps.send(pin.agentId, text, what, tell)
   }
 }

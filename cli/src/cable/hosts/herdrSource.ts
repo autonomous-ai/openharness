@@ -54,6 +54,8 @@ const FOCUSED = 'pane_focused'
 type HerdrStatus = 'idle' | 'working' | 'blocked' | 'done' | 'unknown'
 const STATES: Record<HerdrStatus, HostAgentState> = { idle: 'idle', working: 'working', blocked: 'needs-you', done: 'done', unknown: 'idle' }
 const isStatus = (value: unknown): value is HerdrStatus => typeof value === 'string' && Object.hasOwn(STATES, value)
+/** The statuses whose words `send` refuses as busy: unknown among them, though the dial shows it idle. */
+const busyAt = (status: HerdrStatus | undefined): boolean => status === 'working' || status === 'unknown'
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -222,14 +224,15 @@ export class HerdrSource implements HostSource {
     const name = (row?.agent ?? agent).name
     const refuse = (what: 'busy' | 'waiting' | 'too-long' | 'no-answer', reason: string): SendResult => {
       this.deps.count(what)
-      return { ok: false, reason }
+      // Busy alone may wait for its prompt (#5177).
+      return what === 'busy' ? { ok: false, reason, busy: true } : { ok: false, reason }
     }
     const busy = `${name} is busy. Say it when it is done.`
     if (text.length > MAX_TEXT) return refuse('too-long', 'Too long. Say it shorter.')
     if (!row) return refuse('no-answer', `${name} did not answer.`)
     if (row.agent.state === 'needs-you') return refuse('waiting', `${name} is waiting for your answer in herdr.`)
     // herdr's own status, not the dial's: a turn that ended idle shows done, and is at its prompt.
-    if (row.status === 'working' || row.status === 'unknown') return refuse('busy', busy)
+    if (busyAt(row.status)) return refuse('busy', busy)
     const { engine, sessionId } = row.agent
     const session = this.pinned(row.agent)
     if (what !== 'plain' && session === undefined) return refuse('no-answer', `${name} did not answer.`)
@@ -454,6 +457,7 @@ export class HerdrSource implements HostSource {
   private read(entries: unknown[], heard: Heard | undefined): void {
     const before = JSON.stringify(this.list())
     const rows = new Map<string, Row>()
+    let told = false
     let over = 0
     let outOfForm = 0
     for (const entry of entries) {
@@ -482,7 +486,7 @@ export class HerdrSource implements HostSource {
       // herdr's title is what the agent's terminal says it does, not a name.
       row.agent.name = shown(entry.name) || shown(cwd && basename(cwd)) || kind
       row.agent.sessionId = herdrSessionOf(entry.agent_session, kind)
-      this.status(row, heard?.statuses.get(`${pane}/${kind}`) ?? status)
+      if (this.status(row, heard?.statuses.get(`${pane}/${kind}`) ?? status)) told = true
       rows.set(pane, row)
       // Listed, it is named as a row: an ask kept would outlive a pane that closes unheard, and take one of the 64.
       this.asked.delete(`${pane}/${kind}`)
@@ -508,10 +512,11 @@ export class HerdrSource implements HostSource {
       this.deps.log(`[herdr] skipped · ${outOfForm} pane-id`)
     }
     if (over) this.deps.log(`[herdr] over · ${over} left out`)
-    if (JSON.stringify(this.list()) !== before) this.emit()
+    if (told || JSON.stringify(this.list()) !== before) this.emit()
   }
 
-  /** Sets a row's state from herdr's status and the one before it; true when what the row shows changed. */
+  /** Sets a row's state from herdr's status and the one before it; true when what the row shows changed, or whether
+   *  words are taken did: unknown and idle both show idle, and words held behind unknown wait for that change (#5177). */
   private status(row: Row, next: HerdrStatus): boolean {
     const before = row.status
     const { state: was, unseenDone: unseen } = row.agent
@@ -521,6 +526,6 @@ export class HerdrSource implements HostSource {
     row.agent.state = state
     row.agent.unseenDone = next === 'done' && (before !== 'done' || unseen)
     if (state !== was) row.agent.lastActivityAt = this.deps.now()
-    return state !== was || row.agent.unseenDone !== unseen
+    return state !== was || row.agent.unseenDone !== unseen || busyAt(before) !== busyAt(next)
   }
 }

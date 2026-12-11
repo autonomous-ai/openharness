@@ -885,7 +885,8 @@ export class ObservedSource implements HostSource {
     const actions = this.deps.actions
     const refuse = (what: 'waiting' | 'busy' | 'pending' | 'too-long' | 'no-answer', reason: string): SendResult => {
       actions?.count(what)
-      return { ok: false, reason }
+      // Busy alone may wait for its prompt (#5177); `pending` may not, as words before them still wait in the queue or mod.
+      return what === 'busy' ? { ok: false, reason, busy: true } : { ok: false, reason }
     }
     if (text.length > MAX_TEXT) return refuse('too-long', 'Too long. Say it shorter.')
     const name = (e?.agent ?? agent).name

@@ -1824,8 +1824,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       notices.prompted({ agentId, keys: entry ? noticeKeys(entry.agent) : [] }, 'dial')
     }),
     replyPin: (id, agentId) => notices.pin(id, agentId),
-    sendReply: (pin, words) => replySends.voice(pin, words),
-    clarify: (id) => replySends.clarify(id),
+    sendReply: (pin, words, tell) => replySends.voice(pin, words, tell),
+    clarify: (id, tell) => replySends.clarify(id, tell),
     openEnded: (agentId, end) => count((usage) => usage.opened(agentId, end)),
     // With a window open, the tab or the shown app's ring: a measure as `switched` is, a view and a cause, never an app.
     // After the list read that can turn it, as a switch: every dial gets its tabs and list at once, the outside agents'
@@ -2533,7 +2533,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       const on = outside(agentId)
       return on?.source.routeSoon?.(on.agent)
     },
-    send: (agentId, text, what) => cableHost.sendTurn(agentId, text, what),
+    send: (agentId, text, what, tell) => cableHost.sendTurn(agentId, text, what, tell),
     clock: Date.now,
   })
   /** That agent left: its proceeding card goes, which opened no wait. Its waiting and plain cards leave the dial and keep

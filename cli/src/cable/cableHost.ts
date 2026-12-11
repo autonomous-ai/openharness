@@ -51,6 +51,7 @@ import { AppFilter, type AppCounts } from './hosts/appFilter.js'
 import { agentPlaceName, appDisplayName, hostDisplayName } from './hosts/hostDetect.js'
 import { observedAgentId } from './hosts/observed.js'
 import type { HostEntry, HostRegistry } from './hosts/registry.js'
+import { OutsideHolds, type DeviceTell } from './outsideHolds.js'
 import { APP_LIMIT, AppRings, DialRing, pagesOf, type RingRank } from './hosts/select.js'
 import { FRONT_NONE } from './hosts/frontApp.js'
 import { deriveAnswerCard } from '../lib/deviceRecap.js'
@@ -184,9 +185,9 @@ export interface CableHostWiring {
   /** Pins the card a voice answers (cable/notices.ts `pin`). Absent, no card is. */
   replyPin?: (id: string, agentId: string) => PinAnswer
   /** Sends the words that answer a pinned card (cable/replySends.ts). */
-  sendReply?: (pin: ReplyPin, words: string) => Promise<SendOutcome>
+  sendReply?: (pin: ReplyPin, words: string, tell?: DeviceTell) => Promise<SendOutcome>
   /** Asks the agent that rang that card to say it again (cable/replySends.ts). */
-  clarify?: (id: string) => Promise<ClarifyOutcome>
+  clarify?: (id: string, tell?: DeviceTell) => Promise<ClarifyOutcome>
   /** How a person's tap ended, once a tap, for the same counts. A question screen that came up by itself is no tap, nor
    *  is a Pro's swipe, however its open ends. */
   openEnded?: (agentId: string, end: DialOpenEnd) => void
@@ -242,9 +243,9 @@ export interface CableHostWiring {
   appDialFront?: () => void
   /** The view was set, and why: told on each change and on each window opening, never an app. */
   appView?: (view: DialView, cause: ViewCause) => void
-  /** Runs `run` once after `ms` and returns its cancel: the settle of the app in front, and the end of a waiting open
-   *  (HARNESS_OPEN_WAIT_MS). The devices always give theirs, which their stop cancels; absent (a test's host), an
-   *  unref'd setTimeout. */
+  /** Runs `run` once after `ms` and returns its cancel: the settle of the app in front, the end of a waiting open
+   *  (HARNESS_OPEN_WAIT_MS), and the earliest end of words held for a busy agent outside a pane (outsideHolds.ts). The
+   *  devices always give theirs, which their stop cancels; absent (a test's host), an unref'd setTimeout. */
   appTimer?: (ms: number, run: () => void) => () => void
   /** In [0, 1): the draw between apps tied for the most agents. Absent, Math.random. */
   appRandom?: () => number
@@ -373,6 +374,8 @@ export class DaemonCableHost implements CableHost {
    */
   constructor(private readonly wiring: CableHostWiring, fleet?: MachineFleet) {
     this.harness = new HarnessSource(Date.now, wiring.launchDesktop !== undefined)
+    this.holds = new OutsideHolds({ now: Date.now, after: wiring.appTimer ?? unrefAfter, log: (line) => wiring.log(line),
+      sending: (entry, what) => this.wordsOut(entry, what) })
     this.rings = new AppRings(wiring.scanLearnsApps)
     this.local = new FleetRouter({
       ...wiring,
@@ -841,6 +844,8 @@ export class DaemonCableHost implements CableHost {
    *  ring back as it was. In memory only, as the ranks. */
   private readonly scopes = new Map<string, { scope: RingScope; ring: DialRing }>()
   private readonly filter: AppFilter
+  /** Words for a busy agent outside a pane, held until its prompt shows (#5177). In memory only. */
+  private readonly holds: OutsideHolds
 
   /** Its changes reach the dial on the session's next tick, which reads the list every second. */
   setRegistry(registry: HostRegistry | null): void {
@@ -1548,18 +1553,23 @@ export class DaemonCableHost implements CableHost {
    * Deliver a turn, and SAY whether it could be — through the router, on the agent's own machine, with
    * the refusal for a machine whose last request did not come back. See the router's sendTurn. A Harness agent's words go
    * first to `paneSend`, the core's delivery, when it takes them. [what] the words are goes with them to another app's
-   * source and to `paneSend`, never to the router.
+   * source and to `paneSend`, never to the router. Words its source refused only as busy are held for its prompt and
+   * answered queued (outsideHolds.ts); [tell] is the device told later what came of them.
    */
-  sendTurn(agentId: string, text: string, what?: SendKind): SendOutcome | Promise<SendOutcome> {
+  sendTurn(agentId: string, text: string, what?: SendKind, tell?: DeviceTell): SendOutcome | Promise<SendOutcome> {
     // A Promise only when another app's source or the pane's delivery takes the words, which answer once they are typed,
     // reached or refused.
     // Whatever the view when they are delivered: words spoken on an app's ring still reach their agent after Harness
     // settles in front, as a tap (focus) and a swipe (swipeEnded) do.
     const on = this.outsideEntry(agentId)
     if (on?.source.send) {
+      // Words held for it already are joined or replaced: these never go ahead of them. A prompt open in the terminal is
+      // its source's to refuse, as with none held: Enter there would answer it, and it is never held.
+      if (this.holds.has(agentId) && on.agent.state !== 'needs-you') return this.holds.hold(on, text, what, tell)
       const answered = this.wordsOut(on, what)
       return on.source.send(on.agent, text, what)
-        .then((sent) => sent.ok ? sent : { ok: false, machine: '', reason: sent.reason, message: sent.reason })
+        .then((sent) => sent.ok ? sent : sent.busy ? this.holds.hold(on, text, what, tell)
+          : { ok: false, machine: '', reason: sent.reason, message: sent.reason })
         .finally(answered)
     }
     if (this.outside(agentId)) return { ok: false, machine: this.wiring.machineName(), reason: 'it runs outside Harness' }
@@ -1585,12 +1595,12 @@ export class DaemonCableHost implements CableHost {
     return { ok: false, message: answer?.why === 'sending' ? 'Still sending.' : 'Answered elsewhere.' }
   }
 
-  sendReply(pin: ReplyPin, words: string): Promise<SendOutcome> {
-    return this.wiring.sendReply?.(pin, words) ?? Promise.resolve({ ok: false })
+  sendReply(pin: ReplyPin, words: string, tell?: DeviceTell): Promise<SendOutcome> {
+    return this.wiring.sendReply?.(pin, words, tell) ?? Promise.resolve({ ok: false })
   }
 
-  clarify(id: string): Promise<ClarifyOutcome> {
-    return this.wiring.clarify?.(id) ?? Promise.resolve({ ok: false })
+  clarify(id: string, tell?: DeviceTell): Promise<ClarifyOutcome> {
+    return this.wiring.clarify?.(id, tell) ?? Promise.resolve({ ok: false })
   }
 
   /** The open a tap runs and nothing else of a tap (O15): Clarify answers no card, and nobody turned a dial. On `brings`,

@@ -4568,7 +4568,7 @@ describe('the dial reaches the fleet through the core\'s port', () => {
           const { host, w, observed, fleet } = setup()
           w.sendReply = vi.fn(async () => outcome)
           expect(await host.sendReply(PIN, 'ship it')).toEqual(outcome)
-          expect(w.sendReply).toHaveBeenCalledExactlyOnceWith(PIN, 'ship it')
+          expect(w.sendReply).toHaveBeenCalledExactlyOnceWith(PIN, 'ship it', undefined)
           expect(observed.send).not.toHaveBeenCalled()
           for (const call of Object.values(fleet)) expect(call).not.toHaveBeenCalled()
         })
@@ -4581,7 +4581,7 @@ describe('the dial reaches the fleet through the core\'s port', () => {
           const { host, w, observed, fleet } = setup()
           w.clarify = vi.fn(async () => outcome)
           expect(await host.clarify('0a1b2c3d')).toEqual(outcome)
-          expect(w.clarify).toHaveBeenCalledExactlyOnceWith('0a1b2c3d')
+          expect(w.clarify).toHaveBeenCalledExactlyOnceWith('0a1b2c3d', undefined)
           expect(observed.send).not.toHaveBeenCalled()
           for (const call of Object.values(fleet)) expect(call).not.toHaveBeenCalled()
         })
@@ -5523,5 +5523,200 @@ describe('the recents of a Pro', () => {
 describe('the local clock', () => {
   it("is this computer's offset and hour cycle", () => {
     expect(new DaemonCableHost(wiring()).localClock()).toEqual({ offsetMin: localOffsetMin(Date.now()), h24: hour24() })
+  })
+})
+
+// Words to a busy agent outside a Harness pane are held and typed once at its prompt (#5177), for each family of sources
+// that refuses a busy one: pushed by the source's own change, never polled.
+describe('sendTurn to a busy agent outside Harness', () => {
+  const FAMILIES = ['observed', 'herdr-app', 'herdr', 'cmux', 'opencode'] as const
+  const BUSY = 'api is busy. Say it when it is done.'
+
+  function setup(family: string) {
+    const listeners = new Set<() => void>()
+    let agent: HostAgent | undefined = { id: 'o1', engine: 'claude', sessionId: 's-o1', name: 'api', host: family, app: family,
+      state: 'working', lastActivityAt: 0, unseenDone: false }
+    const typed: string[] = []
+    let gate: Promise<void> | undefined
+    const send = vi.fn(async (to: HostAgent, text: string, _what?: SendKind): Promise<SendResult> => {
+      if (gate) await gate
+      if (!agent || agent.sessionId !== to.sessionId) return { ok: false, reason: 'api did not answer.' }
+      if (agent.state === 'needs-you') return { ok: false, reason: `api is waiting for your answer in ${family}.` }
+      if (agent.state === 'working') return { ok: false, reason: BUSY, busy: true }
+      typed.push(text)
+      return { ok: true }
+    })
+    const source: HostSource = { id: family, list: () => agent ? [{ ...agent }] : [],
+      capabilities: () => ({ status: true, voice: true, focus: false, answer: false }), send,
+      onChange: (listener) => { listeners.add(listener); return () => { listeners.delete(listener) } } }
+    const timers: Array<{ ms: number; run: () => void; cancelled: boolean }> = []
+    const w = wiring({ appTimer: (ms, run) => {
+      const timer = { ms, run: () => { timer.cancelled = true; run() }, cancelled: false }
+      timers.push(timer)
+      return () => { timer.cancelled = true }
+    } })
+    const host = new DaemonCableHost(w, fleetOf([]))
+    host.setRegistry(new HostRegistry([host.harness, source]))
+    const said: string[] = []
+    const tell = { device: 'dial-1', say: (text: string) => { said.push(text) } }
+    const change = (over: Partial<HostAgent> | null) => {
+      agent = over === null ? undefined : agent && { ...agent, ...over }
+      for (const listener of [...listeners]) listener()
+    }
+    const hold = () => {
+      let open!: () => void
+      gate = new Promise((resolve) => { open = resolve })
+      return () => { gate = undefined; open() }
+    }
+    return { host, w, send, typed, said, tell, change, hold, listeners, live: () => timers.filter((t) => !t.cancelled) }
+  }
+  const settle = () => new Promise((resolve) => setImmediate(resolve))
+
+  describe.each(FAMILIES)('%s', (family) => {
+    it('is queued at once, types nothing while it works, and sends once when its prompt shows', async () => {
+      const s = setup(family)
+      expect(await s.host.sendTurn('o1', 'run the tests', undefined, s.tell)).toEqual({ ok: true, queued: true })
+      expect(s.said).toEqual(['Queued. Sent when api is done.'])
+      s.change({ lastActivityAt: 3 })
+      await settle()
+      expect(s.send).toHaveBeenCalledTimes(1)
+      s.change({ state: 'idle' })
+      await settle()
+      expect(s.typed).toEqual(['run the tests'])
+      expect(s.said.at(-1)).toBe('Sent to api.')
+      s.change({ state: 'done' })
+      await settle()
+      expect(s.send).toHaveBeenCalledTimes(2)
+      expect(s.listeners.size).toBe(0)
+    })
+
+    it('a second change while the held send is under way sends nothing more', async () => {
+      const s = setup(family)
+      await s.host.sendTurn('o1', 'run the tests', undefined, s.tell)
+      const open = s.hold()
+      s.change({ state: 'idle' })
+      s.change({ lastActivityAt: 9 })
+      open()
+      await settle()
+      expect(s.typed).toEqual(['run the tests'])
+      expect(s.send).toHaveBeenCalledTimes(2)
+    })
+
+    it('another session in its place, or none: dropped, the device told, nothing typed', async () => {
+      const s = setup(family)
+      await s.host.sendTurn('o1', 'run the tests', undefined, s.tell)
+      s.change({ sessionId: 's-other', state: 'idle' })
+      await settle()
+      expect(s.send).toHaveBeenCalledTimes(1)
+      expect(s.said.at(-1)).toBe('Not sent: api is no longer there.')
+      const t = setup(family)
+      await t.host.sendTurn('o1', 'run the tests', undefined, t.tell)
+      t.change(null)
+      await settle()
+      expect(t.said.at(-1)).toBe('Not sent: api is no longer there.')
+      expect([s.typed, t.typed]).toEqual([[], []])
+    })
+
+    it('expires by the injected timer', async () => {
+      const s = setup(family)
+      await s.host.sendTurn('o1', 'run the tests', undefined, s.tell)
+      expect(s.live()).toHaveLength(1)
+      s.live()[0].run()
+      expect(s.said.at(-1)).toBe('Not sent: api stayed busy 10 minutes.')
+      s.change({ state: 'idle' })
+      await settle()
+      expect(s.typed).toEqual([])
+    })
+
+    it('newer words replace the held ones, without asking the source again', async () => {
+      const s = setup(family)
+      await s.host.sendTurn('o1', 'run the tests', undefined, s.tell)
+      expect(await s.host.sendTurn('o1', 'run the linter', undefined, s.tell)).toEqual({ ok: true, queued: true })
+      expect(s.send).toHaveBeenCalledTimes(1)
+      expect(s.said).toContain('Replaced by your newer words to api.')
+      s.change({ state: 'idle' })
+      await settle()
+      expect(s.typed).toEqual(['run the linter'])
+    })
+
+    it('a retry of the same words is sent once', async () => {
+      const s = setup(family)
+      await s.host.sendTurn('o1', 'run the tests', 'card', s.tell)
+      expect(await s.host.sendTurn('o1', 'run the tests', 'card', s.tell)).toEqual({ ok: true, queued: true })
+      s.change({ state: 'idle' })
+      await settle()
+      expect(s.typed).toEqual(['run the tests'])
+      expect(s.send.mock.calls.map(([, , what]) => what)).toEqual(['card', 'card'])
+    })
+
+    it('a waiting prompt is refused as before, and nothing is held', async () => {
+      const s = setup(family)
+      s.change({ state: 'needs-you' })
+      expect(await s.host.sendTurn('o1', 'yes', undefined, s.tell)).toEqual({ ok: false, machine: '',
+        reason: `api is waiting for your answer in ${family}.`, message: `api is waiting for your answer in ${family}.` })
+      expect(s.listeners.size).toBe(0)
+    })
+
+    // Words wait for its prompt, and a prompt opens in the terminal: newer words are refused as they were with none
+    // waiting, never held in place of them, and the held go once at its prompt.
+    it('a prompt that opens while words wait refuses newer words as before, and the held go once at its prompt', async () => {
+      const s = setup(family)
+      await s.host.sendTurn('o1', 'run the tests', undefined, s.tell)
+      s.change({ state: 'needs-you' })
+      const waiting = `api is waiting for your answer in ${family}.`
+      expect(await s.host.sendTurn('o1', 'yes', undefined, s.tell)).toEqual({ ok: false, machine: '', reason: waiting, message: waiting })
+      expect(s.said).toEqual(['Queued. Sent when api is done.'])
+      s.change({ state: 'idle' })
+      await settle()
+      expect(s.typed).toEqual(['run the tests'])
+      expect(s.said.at(-1)).toBe('Sent to api.')
+    })
+  })
+
+  it('a device holding its share is refused', async () => {
+    const s = setup('herdr')
+    const tell = { device: 'dial-1', say: () => {} }
+    const sources: HostSource[] = [1, 2, 3, 4].map((n) => ({ id: 'herdr', capabilities: () => ({ status: true, voice: true, focus: false, answer: false }),
+      list: () => [{ id: `x${n}`, engine: 'claude', sessionId: `s-x${n}`, name: `x${n}`, host: 'herdr', app: 'herdr', state: 'working' as const,
+        lastActivityAt: 0, unseenDone: false }],
+      send: async () => ({ ok: false as const, reason: BUSY, busy: true as const }), onChange: () => () => {} }))
+    s.host.setRegistry(new HostRegistry([s.host.harness, ...sources]))
+    for (const n of [1, 2, 3]) expect(await s.host.sendTurn(`x${n}`, 'go', undefined, tell)).toEqual({ ok: true, queued: true })
+    expect(await s.host.sendTurn('x4', 'go', undefined, tell))
+      .toEqual({ ok: false, machine: '', reason: '3 answers are waiting already.', message: '3 answers are waiting already.' })
+  })
+
+  it('a held send is marked on its way, as the first was', async () => {
+    const s = setup('herdr')
+    const told: unknown[] = []
+    s.w.wordsOut = (agentId, what) => {
+      told.push(['out', agentId, what])
+      return (refused) => { told.push(['answered', refused]) }
+    }
+    await s.host.sendTurn('o1', 'run the tests', undefined, s.tell)
+    s.change({ state: 'idle' })
+    await settle()
+    const OUT = observedAgentId('claude', 's-o1')
+    expect(told).toEqual([['out', OUT, 'plain'], ['answered', false], ['out', OUT, 'plain'], ['answered', false]])
+  })
+
+  it('the log gives the id, the length and the outcome, never the words', async () => {
+    const s = setup('cmux')
+    await s.host.sendTurn('o1', 'the secret plan', undefined, s.tell)
+    s.change({ state: 'idle' })
+    await settle()
+    const lines = vi.mocked(s.w.log).mock.calls.map(([line]) => line)
+    expect(lines).toEqual(['cable: outside hold · held o1 · 15 chars · queued', 'cable: outside hold · sent o1 · 15 chars · ok'])
+  })
+
+  it('a reply and a Clarify carry the device\'s tell to the desk', async () => {
+    const s = setup('herdr')
+    const pin = { id: '0a1b2c3d', agentId: 'o1', session: 's-o1', engine: 'claude' } as unknown as ReplyPin
+    s.w.sendReply = vi.fn(async () => ({ ok: true as const, queued: true as const }))
+    s.w.clarify = vi.fn(async () => ({ ok: true as const, agentId: 'o1' }))
+    expect(await s.host.sendReply(pin, 'ship it', s.tell)).toEqual({ ok: true, queued: true })
+    expect(await s.host.clarify('0a1b2c3d', s.tell)).toEqual({ ok: true, agentId: 'o1' })
+    expect(s.w.sendReply).toHaveBeenCalledExactlyOnceWith(pin, 'ship it', s.tell)
+    expect(s.w.clarify).toHaveBeenCalledExactlyOnceWith('0a1b2c3d', s.tell)
   })
 })
