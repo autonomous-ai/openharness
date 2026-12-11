@@ -269,6 +269,8 @@ export function createEyeQueue(deps: EyeQueueDeps): EyeQueue {
           // A late fail for an ask the host already ended, or for one the Eye was never asked, ends nothing.
           const ask = capturingAsk()
           if (!ask || message.ask !== ask.id) return
+          // The Eye's own word that it is off, whether or not its eye.state came first: no eye.look goes out after it.
+          if (message.why === 'off') on = false
           if (message.why === 'busy') end(ask, 'busy', { done: 6, why: EYE_WHY.busy })
           // The Eye ended it itself: no eye.close.
           else if (message.why === 'frame') noFrame(ask)

@@ -408,6 +408,8 @@ describe('the Eye line', () => {
       fail(askId(n), why as EyeFailWhy)
       expect(one.c.dones).toEqual([{ done: 4, why: words }])
     }
+    // eye.fail off, the last, marked the Eye off: a person turns it on again.
+    queue.heard(state(true))
     const busy = ask(++n)
     fail(askId(n), 'busy')
     expect(busy.c.dones).toEqual([{ done: 6, why: 'The Eye is busy. Ask again.' }])
