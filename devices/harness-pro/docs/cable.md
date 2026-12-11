@@ -79,8 +79,8 @@ daemon to dial. It is the whole list, replaced on arrival: sent at attach after 
 sends none. The rows that words took (the one a Voice answered, all of that agent's for plain words) are gone before that
 voice's `voice.transcript`, or that draft's `draft.state`. A press of a card that is refused (no card to pin, a `clarify`
 the daemon looked at) is answered after the list, in case the frame that took the card was lost. The dial takes the frame
-only once its welcome lists `needs`. A Pro that says it gets at most 13 names in all (`needsText` among them),
-depending on the host, under the 16 its firmware reads.
+only once its welcome lists `needs`. A Pro that says it gets at most 14 names in all (`needsText` and `needsIgnore`
+among them), depending on the host, under the 16 its firmware reads.
 
 | Field | Type | Limit | Meaning |
 |---|---|---|---|
@@ -127,7 +127,7 @@ to it is on its way) or `Not sent. Try again.` (malformed). At the send, another
 changed.`; the card stays, as at every refused send.
 
 **`needs.text`: a card's whole text** (docs/plans/2026-12-02-notice-long-design.md). `welcome.features` lists
-`needsText` only beside `needs` (at most 13 names in all to a Pro, depending on the host). The dial then asks, by
+`needsText` only beside `needs` (at most 14 names in all to a Pro, depending on the host). The dial then asks, by
 row id, for the whole text of the page on the glass and of the next page, and draws the row's `text` until it lands.
 
 | Message | Field | Type | Limit | Meaning |
@@ -141,6 +141,24 @@ that is no card of that frame gets nothing, and the log says `cable: needs.text 
 session, an unknown id counting; a faster one is dropped, with `cable: needs.text · fast`. Each of those log lines comes
 at most once a second and carries no id or text. An ask is not use of the dial. A dial whose welcome has no `needsText`
 asks nothing and draws the line.
+
+**`needs.ignore`: the Pro's ✕ clears a row everywhere** (docs/plans/2026-12-11-pro-needs-ignore-design.md, #5179).
+The person knows, and wants the row gone without sending the agent anything.
+
+| | |
+|---|---|
+| Feature | `needsIgnore` in `welcome.features`, beside `needs` and `needsText` (14 names at most to a Pro) |
+| Message | `needs.ignore` (dial to daemon): `{t:"needs.ignore", id}`, `id` 1..15 B, a row of the last `needs` frame sent to that dial |
+| Answer | that dial's `needs` list, at once, whether the press was taken or refused (as a refused `clarify` is answered), so a lost frame or a refused press never leaves the Pro without the row |
+
+A card ends `ignored`, as a `--done` ends it: it leaves the store and every dial, and the agent's `--list` no longer
+has it. A wait or a pane question is hidden from every dial's `needs` until its prompt is over; a new prompt shows
+again, even with the same text. The prompt stays live in its app or pane, and its `question` frame on a round dial or
+a Max stays. Nothing reaches the agent: no input, no keys, no turn, no message. Once only: an id already gone or
+hidden changes nothing and counts nothing. The daemon takes it only from a dial that said `needs`. At most 4 a second
+a session; a faster one is dropped. The log says `cable: needs.ignore · card`, `wait`, `pane`, `unknown` or `fast`,
+each at most once a second, with no id. Every press is answered with the list. An older daemon names no
+`needsIgnore`, and the Pro's ✕ sets aside, as before.
 
 **`clarify` and `clarify.result`: on, for Claude Code.** Clarify asks a card's agent to ask its question again, in full,
 in its own app. One constant in the daemon's code turns it on (`cli/src/cable/noticeRules.ts`), so a release can turn it
@@ -238,7 +256,7 @@ still does. So `agents.end` can say `tab: ""` while the last `swarms` still hold
 when the last `agents.end` has a non-empty `tab`, or the last `swarms` holds a tab. A device without `members-v1` (the
 round dial) gets an empty `swarms` on an app's ring, as before.
 
-**Welcome size.** With `appFilter`, `questionTier` and `needs`, the welcome to a Pro lists at most 13 names in `features`
+**Welcome size.** With `appFilter`, `questionTier` and `needs`, the welcome to a Pro lists at most 14 names in `features`
 (past 16 the firmware reads none of them, `cable_features.c`).
 
 Order of arrival the firmware tolerates: any. Every field above is optional on the device side; a missing one
@@ -311,7 +329,7 @@ separately), every `speech.*` and the speech PCM frame (`0x05`), `models`, `noti
 The Pro does use: `welcome`, `ping`, `agents.*`, `agent.updated`, `machines.*`, `swarms`, `apps` (item B), `focus`,
 `turn.started/activity/done/error`, `summary`, `question`, `question.close`, `player.library`, `voice.transcript`,
 `voice.error`, `needs`, `needs.text`, `clarify.result`; and sends `hello`, `machines.list`, `agents.list`,
-`player.library.get`, `agent.open` (with a row `id` on a tap, `reason: "swipe"` on a swipe), `scroll`, `app.pick` (item B), `needs.text`, `clarify`,
+`player.library.get`, `agent.open` (with a row `id` on a tap, `reason: "swipe"` on a swipe), `scroll`, `app.pick` (item B), `needs.text`, `needs.ignore`, `clarify`,
 `pong`, the voice stream (`replyId` on a Reply's) and `voice.abort` (why "discarded").
 
 ## 6. Open points
