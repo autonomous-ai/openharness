@@ -7,8 +7,9 @@ import { createEyeFiles, EYE_FILE_LIFE_MS, EYE_FILES_MAX, EYE_FILES_MAX_BYTES, t
 import { EYE_ID } from './eyeWire.js'
 
 // A disk that fills partway through a write: `writesLeft` writes go, the next throws ENOSPC. A folder in `held` is one
-// another program holds open, as Windows does: deleting it throws EBUSY.
-const disk = vi.hoisted(() => ({ writesLeft: Infinity, held: new Set<string>() }))
+// another program holds open, as Windows does: deleting it throws EBUSY. `renameRefused` and `deletesRefused` are
+// antivirus holding a new file: every rename throws EPERM, and that many next deletes throw EBUSY.
+const disk = vi.hoisted(() => ({ writesLeft: Infinity, held: new Set<string>(), renameRefused: false, deletesRefused: 0 }))
 vi.mock('node:fs', async (importOriginal) => {
   const real = await importOriginal<typeof import('node:fs')>()
   const writeSync = ((...args: unknown[]) => {
@@ -16,10 +17,14 @@ vi.mock('node:fs', async (importOriginal) => {
     return (real.writeSync as (...args: unknown[]) => number)(...args)
   }) as typeof real.writeSync
   const rmSync = ((path: string, options?: object) => {
-    if (disk.held.has(path)) throw Object.assign(new Error('busy'), { code: 'EBUSY' })
+    if (disk.held.has(path) || disk.deletesRefused-- > 0) throw Object.assign(new Error('busy'), { code: 'EBUSY' })
     real.rmSync(path, options)
   }) as typeof real.rmSync
-  return { ...real, writeSync, rmSync, default: { ...real, writeSync, rmSync } }
+  const renameSync = ((from: string, to: string) => {
+    if (disk.renameRefused) throw Object.assign(new Error('not permitted'), { code: 'EPERM' })
+    real.renameSync(from, to)
+  }) as typeof real.renameSync
+  return { ...real, writeSync, rmSync, renameSync, default: { ...real, writeSync, rmSync, renameSync } }
 })
 
 const MINUTE = 60_000
@@ -54,6 +59,8 @@ afterEach(() => {
   files = undefined
   disk.writesLeft = Infinity
   disk.held.clear()
+  disk.renameRefused = false
+  disk.deletesRefused = 0
   vi.useRealTimers()
   rmSync(root, { recursive: true, force: true })
 })
@@ -225,6 +232,16 @@ describe('eye files', () => {
     expect(readdirSync(dir)).toEqual([])
     expect(vi.getTimerCount()).toBe(0)
     expect(lines).toEqual(['[eye] files · write failed · ENOSPC'])
+  })
+
+  it('a file is written under another name and renamed whole: a refused rename leaves no look.jpg', () => {
+    const eye = make()
+    disk.renameRefused = true
+    disk.deletesRefused = 1
+    expect(look(eye)).toBeNull()
+    // The folder its cleanup could not delete holds the half-made name only, never the name an agent reads.
+    const [folder] = readdirSync(dir)
+    expect(readdirSync(join(dir, folder))).toEqual(['look.jpg.part'])
   })
 
   it('a held file is retried at each 10 min tick until it goes, and the timer stops then', () => {
