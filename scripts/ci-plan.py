@@ -39,11 +39,12 @@ EXTRA = {"website", "os", "provider", "firmware", "mobile", "daemons", "pty", "d
 # End to end on Windows and Linux, each selected by its own path list (below).
 E2E = {"windows-e2e", "linux-e2e", "dial-hosts", "device-app-e2e", "device-app-update", "device-app-desktop",
        "device-app-install"}
-SUITES = CORE | EXTRA | {"pro", "max", "cross-read-scan"} | E2E
+SUITES = CORE | EXTRA | {"pro", "max", "eye", "cross-read-scan"} | E2E
 JOBS = {
     "cli": {"cli-typecheck", "cli-tests"},
     "pro": {"pro-firmware-build", "pro-golden"},
     "max": {"max-host-checks", "max-firmware-build", "max-golden"},
+    "eye": {"eye-host-checks", "eye-firmware-build", "eye-golden"},
     "desktop": {"desktop-tests"},
     # backend-integration: the Super Tab integration suite (backend/integration) in four shards (task #2459).
     "tui": {"tui-test"}, "backend": {"backend-desk", "backend-integration"}, "companions": {"companion-subsystems"},
@@ -103,8 +104,8 @@ ALSO.update({f"store/tools/{name}": "store" for name in (
 ALSO.update({path: "cross-read-scan" for path in ("scripts/ci-plan.py", "scripts/tests/test_ci_plan.py",
                                                   "scripts/record-ci-validation.py", "cli/e2e/harness/dialHosts.ts",
                                                   "cli/vitest.e2e.ci.config.ts")})
-# Narrower directories that add a suite on top of their component's (the ESP32-P4 builds and golden screens).
-SUBCOMPONENTS = {"devices/harness-pro/": "pro", "devices/harness-max/": "max"}
+# Narrower directories that add a suite on top of their component's (the ESP32 builds and golden screens).
+SUBCOMPONENTS = {"devices/harness-pro/": "pro", "devices/harness-max/": "max", "devices/harness-eye/": "eye"}
 
 # The end-to-end suites' own paths: what each one's jobs build, run or install. Narrow on purpose, and no PR_READS: each
 # costs many times a unit suite (windows-e2e about 43 runner-minutes, the Device suites about 200 together), so only a
@@ -418,6 +419,9 @@ DEPENDS = {
     # Harness Max still builds Pro sources: a Pro change on main reruns a Max PR's Max jobs rather than reusing them.
     # A Pro-only PR runs them only when it changes a file the Max compiles (PR_READS).
     "max": ("devices/harness-pro/",),
+    # Harness Eye builds the Pro's compositor and the dial's cable: a Pro or dial firmware change on main reruns an Eye
+    # PR's jobs. A PR that changes only those runs them when it changes a file the Eye reads (PR_READS).
+    "eye": ("devices/harness-device/firmware/", "devices/harness-pro/"),
     # Its tools also import the web release scripts; its tests see only the sparse inputs.
     "desktop": ci.SOURCE_INPUTS["desktop"] + ("website/scripts/harness-web-assets.mjs", "website/scripts/precompress.mjs"),
     # Its release tests read both release workflows (test_release_workflow.py) and the signing action's inputs
@@ -580,6 +584,23 @@ PR_READS = {
         "test/host_esp/esp_partition.h", "test/host_esp/esp_random.h", "test/host_esp/esp_system.h",
         "test/host_esp/esp_timer.h", "test/host_esp/freertos/FreeRTOS.h", "test/host_esp/freertos/task.h",
         "test/host_esp/hal/efuse_hal.h", "test/host_esp/mbedtls/sha256.h", "test/test_fw_update.c")),
+    # The Pro and dial files the Eye's builds compile, include or bake fonts with (main/CMakeLists.txt, test/run.sh,
+    # test/golden.sh and test/eye_render.sh, over every source under its main/ and test/: they compile them by a glob).
+    # On the host they build over the Pro's host_esp stubs, and run.sh checks the dial's cable vectors and frame test.
+    # test_ci_plan's test_every_shared_file_the_eye_builds_read_selects_eye fails on one missing here.
+    "eye": tuple(f"devices/harness-device/firmware/{path}" for path in (
+        "main/cable_frame.c", "main/cable_frame.h", "main/cable_json_guard.c", "main/cable_json_guard.h",
+        "main/hello_pace.c", "main/hello_pace.h", "scripts/gen_cable_vectors.py", "test/test_cable_frame.c",
+        "test/vectors/cable_frame.txt")) + tuple(f"devices/harness-pro/firmware/{path}" for path in (
+        "fonts/Inter-Bold.ttf", "fonts/Inter-Regular.ttf", "fonts/Inter-SemiBold.ttf", "fonts/JetBrainsMono-Medium.ttf",
+        "fonts/LiberationSans-Regular.ttf", "main/display/display_fallbacks.inc", "main/display/pro_canvas.c",
+        "main/display/pro_canvas.h", "main/display/pro_display.h", "main/display/pro_font_type.h",
+        "main/display/pro_frame.c", "main/display/pro_frame.h", "main/display/terminal.c", "main/display/terminal.h",
+        "main/pod/engine_logos.h", "main/pod/pod_draw.c", "main/pod/pod_draw.h", "main/pod/pod_mem.h",
+        "main/pod/pod_types.h", "scripts/gen_fonts.py", "test/host_esp/driver/gpio.h", "test/host_esp/driver/i2s_std.h",
+        "test/host_esp/esp_attr.h", "test/host_esp/esp_err.h", "test/host_esp/esp_heap_caps.h", "test/host_esp/esp_log.h",
+        "test/host_esp/esp_timer.h", "test/host_esp/freertos/FreeRTOS.h", "test/host_esp/freertos/semphr.h",
+        "test/host_esp/freertos/task.h", "test/host_esp/mbedtls/sha256.h", "test/host_esp/sdkconfig.h")),
     # Its tests run in a sparse checkout (ci.SOURCE_INPUTS["desktop"]) and read these from it. By hand: the phone's P2P and
     # E2EE files test/p2p/mobile_parity_test.dart compares (its paths are built), the phone's lockfile, store/ (its
     # agents, branding and hands-on list) and docs/images/ (the Store's example images store_discover_test.dart opens);
