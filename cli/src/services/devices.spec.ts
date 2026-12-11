@@ -28654,6 +28654,22 @@ describe('the Eye (docs/plans/2026-12-11-eye-host-design.md)', () => {
     expect(looks()).toEqual([])
   })
 
+  // The eye module counts on ofPane never failing (EyeDeps): a core whose answer fails names no one, as one with none.
+  it('a core whose ofPane fails is no agent', async () => {
+    const ofPane = vi.fn(async () => { throw new Error('the pane host went away') })
+    const core = fakeCore({ dataDir, agents: { advertised: vi.fn(() => [BUILDER08]), displayName: vi.fn(() => 'Builder08'), ofPane } })
+    const { fake, plug, ask, show, looks } = await withEye({ core })
+    await plug()
+    fake.hello()
+    await settle()
+    const look = ask(KEY_A, BUILDER08)
+    await settle()
+    expect(look.done()).toEqual({ done: 5, why: 'Run it in a Harness agent.' })
+    expect(await show(BUILDER08, 'hi')).toEqual({ done: 5, why: 'Run it in a Harness agent.' })
+    expect(ofPane).toHaveBeenCalledTimes(2)
+    expect(looks()).toEqual([])
+  })
+
   it('stopping ends every ask with exit 5 and empties <data>/eye before the listener closes', async () => {
     const { port, listener, fake, plug, ask, looks } = await withEye()
     await plug()
