@@ -568,6 +568,91 @@ class MergeTests(unittest.TestCase):
                 self.assertNotIn("clear", result["error"])
                 self.assertEqual(self.client.writes, [])
 
+    def test_a_planner_from_the_reviewed_base_that_cannot_count_components_leaves_them_unknown(self):
+        # An older reviewed base may predate owners(); the count is a measure, never the decision.
+        def broken(path):
+            raise KeyError(path)
+        for name, planner in [("no owners", types.SimpleNamespace()), ("owners fails", types.SimpleNamespace(owners=broken))]:
+            with self.subTest(name):
+                self.patch(merger.queue.planner, "main_planner", return_value=planner)
+                self.client = FakeClient(self)
+                self.client.actual_base = self.main_commit({"source.txt": "main\n"})
+                self.output = self.output.with_name("components-" + name.replace(" ", "-"))
+                result = self.finish(automatic=True)
+                self.assertEqual(result["status"], "not_merged")
+                self.assertIn("source.txt", result["error"])
+                self.assertIs(result["main_moved"]["overlap"], True)
+                self.assertIsNone(result["main_moved"]["overlapping_components"])
+                self.assertEqual(self.client.writes, [])
+
+    def assert_undecided(self, result, error):
+        self.assertEqual(result["status"], "not_merged")
+        self.assertIn(error, result["error"])
+        self.assertNotIn("clear", result["error"])
+        self.assertEqual((self.client.run_reads, self.client.run_list_reads, self.client.writes), (0, 0, []))
+
+    def test_a_malformed_main_ref_is_refused_before_git_reads_it(self):
+        cases = [("option", "--upload-pack=touch pwned", "commit"), ("upper", "A" * 40, "commit"),
+                 ("short", "abc", "commit"), ("not-text", None, "commit"), ("tag", "d" * 40, "tag")]
+        for name, sha, kind in cases:
+            with self.subTest(name):
+                self.client = FakeClient(self)
+                self.client.actual_base, self.client.main_type = sha, kind
+                self.output = self.output.with_name("ref-" + name)
+                result = self.finish(automatic=True)
+                self.assert_undecided(result, "could not be read")
+                self.assertNotIn("main_moved", result)
+        self.assertFalse((self.root / "pwned").exists())
+
+    def test_main_missing_locally_is_fetched_from_origin_by_sha(self):
+        # The PM fetched origin/main, then main moved again: its commit is not in this clone yet.
+        origin = Path(self.tmp.name) / "origin.git"
+        subprocess.run(["git", "clone", "--bare", "-q", str(self.root), str(origin)], check=True, capture_output=True)
+        main = self.main_commit({"source.txt": "main\n"}, repo=origin)
+        subprocess.run(["git", "update-ref", "refs/heads/main", main], cwd=origin, check=True, capture_output=True)
+        self.git("remote", "add", "origin", str(origin))
+        self.client.actual_base = main
+
+        def here():
+            return subprocess.run(["git", "cat-file", "-e", f"{main}^{{commit}}"], cwd=self.root,
+                                  capture_output=True).returncode == 0
+        self.assertFalse(here())
+        result = self.finish(automatic=True)
+        self.assertTrue(here())
+        self.assertEqual(result["status"], "not_merged")
+        self.assertIn("source.txt", result["error"])
+        self.assertIs(result["main_moved"]["overlap"], True)
+
+    def test_main_the_helper_cannot_read_or_that_was_rewritten_is_refused_without_clear(self):
+        cases = [("unreadable", lambda: "d" * 40, "could not be read; no direct path. Run the helper again."),
+                 ("rewritten", lambda: self.git("commit-tree", self.tree, "-m", "rewritten"), "no longer contains"),
+                 # A path git holds as bytes that are not UTF-8.
+                 ("uncomparable", lambda: self.main_commit({"docs/\udcff.md": "x\n"}), "could not be compared")]
+        for name, main, error in cases:
+            with self.subTest(name):
+                self.client = FakeClient(self)
+                self.client.actual_base = main()
+                self.output = self.output.with_name("undecided-" + name)
+                result = self.finish(automatic=True)
+                self.assert_undecided(result, error)
+                self.assertTrue(result["error"].startswith("main moved since review"))
+                self.assertEqual(result["main_moved"], {"overlap": None, "clear": False})
+
+    def test_a_file_list_over_the_bound_is_refused_without_clear(self):
+        self.patch(merger, "FILES_MAX", new=1)
+        cases = [("main", {}, {"docs/a.md": "a\n", "docs/b.md": "b\n"}), ("pr", {"docs/a.md": "a\n"}, {"docs/c.md": "c\n"})]
+        for name, pr, main in cases:
+            with self.subTest(name):
+                if pr:
+                    self.pr_commit(pr)
+                self.client = FakeClient(self)
+                self.client.actual_base = self.main_commit(main)
+                self.output = self.output.with_name("bound-" + name)
+                result = self.finish(automatic=True)
+                self.assert_undecided(result, "over 1 files")
+                self.assertTrue(result["error"].startswith("main moved since review"))
+                self.assertEqual(result["main_moved"], {"overlap": None, "clear": False})
+
     def test_untracked_work_or_different_local_head_cannot_merge(self):
         (self.root / "unreviewed.txt").write_text("change\n")
         with self.assertRaisesRegex(ValueError, "local checkout"):
@@ -672,7 +757,7 @@ class FakeClient:
     repository = "owner/repo"
 
     def __init__(self, fixture):
-        self.fixture, self.actual_base = fixture, fixture.base
+        self.fixture, self.actual_base, self.main_type = fixture, fixture.base, "commit"
         self.deadline, self.run_reads = 0, 0
         self.writes, self.behavior = [], "success"
         self.merged_sha, self.merged_tree = "c" * 40, fixture.tree
@@ -706,7 +791,7 @@ class FakeClient:
         if path == "pulls/5":
             return copy.deepcopy(self.pr)
         if path == "git/ref/heads/main":
-            return dict(ref="refs/heads/main", object=dict(type="commit", sha=self.actual_base))
+            return dict(ref="refs/heads/main", object=dict(type=self.main_type, sha=self.actual_base))
         if path == "actions/runs/123":
             self.run_reads += 1
             return copy.deepcopy(self.run)
