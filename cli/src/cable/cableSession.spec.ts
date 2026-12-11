@@ -7037,6 +7037,68 @@ describe('hello capabilities', () => {
     })
   })
 
+  // #5173: the Pro's USB link drops frames (26 seq gaps and 23 corrupt frames on the Mac Studio's Pro in a day). A lost
+  // voice answer left it on "Sending" for 65 s and then "No response yet", though the words had reached the agent.
+  describe("a resync after a voice's answer", () => {
+    const PIN: ReplyPin = { id: '0a1b2c3d', agentId: 'a1', engine: 'claude', session: 'claude:s-1', line: 'Merge it?', at: 1_700_000_000_000 }
+
+    /** A Pro that said one voice and was answered, on a clock that moves only when the test moves it: that answer, and a
+     *  full resync (past the 2 s window) that hands back the frames it brought for that voice. */
+    async function answered(over: Partial<CableHost> = {}, begin: Record<string, unknown> = { agentId: 'a1' }) {
+      vi.useFakeTimers({ toFake: ['Date', 'performance'] })
+      onTestFinished(() => { vi.useRealTimers() })
+      const lines: string[] = []
+      const { session, port } = await connect(richHost({ log: (line) => lines.push(line), ...over }))
+      onTestFinished(() => session.stop())
+      port.say({ ...PRO_HELLO })
+      await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+      port.say({ t: 'voice.begin', uploadId: 'v1', ...begin })
+      for (const frame of heardClip()) port.pcm(frame)
+      port.say({ t: 'voice.end', uploadId: 'v1' })
+      await vi.waitFor(() => expect(port.sent.some((m) => m.uploadId === 'v1')).toBe(true))
+      const answer = port.sent.find((m) => m.uploadId === 'v1')!
+      await settle()
+      const resync = async () => {
+        vi.advanceTimersByTime(2_001)
+        port.sent.length = 0
+        port.say({ t: 'resync' })
+        await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+        await settle()
+        return port.sent.filter((m) => m.uploadId === 'v1')
+      }
+      return { port, answer, resync, lines }
+    }
+
+    it('sends it again, once', async () => {
+      const { answer, resync, lines } = await answered()
+      expect(answer).toMatchObject({ t: 'voice.transcript', agentId: 'a1' })
+      expect(await resync()).toEqual([answer])
+      expect(lines.filter((l) => l === 'cable: voice result replayed')).toHaveLength(1)
+      expect(await resync()).toEqual([])
+    })
+
+    it('does not send it once a newer voice began', async () => {
+      const { port, resync } = await answered()
+      port.say({ t: 'voice.begin', uploadId: 'v2', agentId: 'a1' })
+      expect(await resync()).toEqual([])
+    })
+
+    it('does not send it 65 s on', async () => {
+      const { resync } = await answered()
+      vi.advanceTimersByTime(65_000)
+      expect(await resync()).toEqual([])
+    })
+
+    // The card's Again, after "Didn't catch that", is drawn only once that error arrives.
+    it('sends a Reply\'s "Didn\'t catch that" again', async () => {
+      const { answer, resync } = await answered(
+        { transcribe: async () => '', replyPin: () => ({ ok: true, pin: PIN, name: 'Fix login screen' }) },
+        { agentId: 'a1', replyId: PIN.id })
+      expect(answer).toEqual({ t: 'voice.error', message: "Didn't catch that", uploadId: 'v1' })
+      expect(await resync()).toEqual([answer])
+    })
+  })
+
   it('a held question is read when its row is opened, and never asked: not as it is held, at a greeting, a drawer replace or a resync', async () => {
     const { session, port } = await connect(richHost())
     const notice = [{ key: 'notice', q: 'Tests pass.', options: ['In Terminal'] }]
