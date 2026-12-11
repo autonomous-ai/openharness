@@ -13,7 +13,7 @@ vi.mock('./portAccess.js', () => ({ portAccessProblem: io.access }))
 vi.mock('node:child_process', () => ({ execFile: io.configure }))
 
 import {
-  EYE_BAUD, SerialLink, SerialToolTimeoutError, createDarwinDialFinder, findDialPorts, findLinuxPorts, isEyePort, parseDarwinDialPorts,
+  EYE_BAUD, SerialLink, SerialToolTimeoutError, createDarwinDialFinder, findDialPort, findDialPorts, findLinuxPorts, isEyePort, parseDarwinDialPorts,
   spawnBundledDevWatch, watchDialArrivals,
 } from './serial.js'
 
@@ -318,6 +318,24 @@ describe('the Eye\'s port', () => {
     expect(ports).toEqual([eye])
     expect(ports.map(({ path }) => path)).not.toContain('/dev/cu.usbmodemA1B2C3D0101')
     expect(isEyePort(ports[0]!)).toBe(true)
+  })
+
+  // CableSession's own opener takes the first port findDialPort answers; on a desk with the Eye found first, that was the Eye.
+  it('findDialPort never answers with the Eye, even when the Eye is found first', async () => {
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
+    Object.defineProperty(process, 'platform', { value: 'darwin' })
+    try {
+      io.readdir.mockReturnValue(['cu.usbmodemA1B2C3D0103', 'cu.usbmodem21101'])
+      io.lstat.mockReturnValue({ ino: 990, rdev: 9 })
+      io.configure.mockImplementation((_c, _a, _o, cb) => cb(null, { stdout: ch342 + dial, stderr: '' }))
+      expect(await findDialPort()).toMatchObject({ path: '/dev/cu.usbmodem21101', vendorId: 0x303a })
+      io.lstat.mockReturnValue({ ino: 991, rdev: 9 })
+      io.configure.mockImplementation((_c, _a, _o, cb) => cb(null, { stdout: ch342, stderr: '' }))
+      expect(await findDialPort()).toBeNull()
+    } finally {
+      Object.defineProperty(process, 'platform', platform)
+      vi.resetAllMocks()
+    }
   })
 
   it('macOS: a dial beside the Eye is returned as today, and a CH342 callout with no interface read is skipped', () => {
