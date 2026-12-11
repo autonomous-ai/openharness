@@ -2397,11 +2397,11 @@ class GitPlanTests(unittest.TestCase):
                 self.assertEqual((set(plan["suites"]), plan["reasons"]), planner.select([path]))
 
     def test_what_ci_runs_of_the_scripts_selects_the_jobs_that_run_it(self):
-        # windows-e2e loads ci-plan.py, and with it the other two, for its spec list (x64: none is Windows-only code);
-        # desktop-tests checks its checkout against record-ci-validation.py's source inputs and runs the Desktop
-        # runner's tests.
+        # windows-e2e loads ci-plan.py, and with it the other two, for its spec list (x64: none is Windows-only code),
+        # and the CLI's unit suite reads its WINDOWS_SPECS; desktop-tests checks its checkout against
+        # record-ci-validation.py's source inputs and runs the Desktop runner's tests.
         self.ci_files_base()
-        for path, suites in (("scripts/ci-plan.py", ["cross-read-scan", "windows-e2e"]),
+        for path, suites in (("scripts/ci-plan.py", ["cli", "cross-read-scan", "windows-e2e"]),
                              ("scripts/local-checks.py", ["cross-read-scan", "windows-e2e"]),
                              ("scripts/record-ci-validation.py", ["cross-read-scan", "desktop", "windows-e2e"]),
                              ("scripts/tests/test_desktop_tests.py", ["cross-read-scan", "desktop"]),
@@ -2416,8 +2416,9 @@ class GitPlanTests(unittest.TestCase):
 
     def test_what_runs_every_suite(self):
         # The planner compares paths exactly elsewhere: a case variant of the folders, the make files or the exceptions
-        # runs every suite.
-        for path, expected in {
+        # runs every suite, by simple upper case too, where a dotless i matches an i.
+        dotless = "scr\u0131pts/x", ".g\u0131thub/workflows/x.yml", "makef\u0131le"
+        for path, expected in {**dict.fromkeys(dotless, True),
                 "scripts/x": True, "scripts/e2e/ci-plan.py": True, "scripts/tests-old/x": True, "scripts/Tests/x": True,
                 "scripts/testsX/x": True, "scripts/tests": True, "Scripts/x": True, "Scripts/tests/x": True,
                 "scripts/CI-plan.py": True, "scripts/tests/x": False, "scripts/ci-plan.py": False,
