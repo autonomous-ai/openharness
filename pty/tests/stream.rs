@@ -78,9 +78,10 @@ fn read_until(s: &mut impl Read, until: impl Fn(&str) -> bool) -> (Vec<(Kind, Ve
     (frames, text)
 }
 
-/// Reads output until it holds `line`.
+/// Reads output until it holds `line` with its line end: a pty can send the end in a later write.
 fn read_through_line(s: &mut impl Read, line: &str) -> (Vec<(Kind, Vec<u8>)>, String) {
-    read_until(s, |t| t.contains(line))
+    let whole = format!("{line}\r");
+    read_until(s, |t| t.contains(&whole))
 }
 
 /// PowerShell has no SIGWINCH: it prints the console's size each time it changes, as the Unix
@@ -580,11 +581,13 @@ fn same_size_subscribe_and_resize_change_nothing_and_say_so() {
 fn pause_holds_output_until_resume() {
     let (_h, disc) = start();
     let (mut w, mut r) = connect(&disc);
+    // `end` after `out-50`: ConPTY may hold the last line's end until it next draws, and while the
+    // script sleeps it draws nothing.
     let pane = create_with(
         &mut w,
         &mut r,
-        "stty -echo; echo ready; read x; i=1; while [ $i -le 50 ]; do echo out-$i; i=$((i+1)); done; sleep 30",
-        r#"echo ready; $x = Read-Host; 1..50 | % { "out-$_" }; Start-Sleep 30"#,
+        "stty -echo; echo ready; read x; i=1; while [ $i -le 50 ]; do echo out-$i; i=$((i+1)); done; echo end; sleep 30",
+        r#"echo ready; $x = Read-Host; 1..50 | % { "out-$_" }; "end"; Start-Sleep 30"#,
         false,
     );
     let mut s = stream(&disc);
@@ -630,18 +633,11 @@ fn a_line_split_from_its_line_end_is_read_whole() {
     assert_out_lines_in_order(&text);
 }
 
-/// `out-1` to `out-50` are all in `text`, in order.
+/// `out-1` to `out-50` are all in `text`, each with its line end, in order.
 fn assert_out_lines_in_order(text: &str) {
-    // The bundled ConPTY (OpenConsole) holds the last line's line end
-    // back until it next draws (here, never: the script sleeps), so `out-50` may come without it.
     let positions: Vec<usize> = (1..=50)
         .map(|i| {
-            let line = if i == 50 && common::bundled_conpty() {
-                format!("out-{i}")
-            } else {
-                format!("out-{i}\r")
-            };
-            text.find(&line)
+            text.find(&format!("out-{i}\r"))
                 .unwrap_or_else(|| panic!("out-{i}: {text}"))
         })
         .collect();
