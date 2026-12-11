@@ -4,8 +4,7 @@
  * agent's own pane: the pane says who is sending.
  *
  *   harness send                       every harness it can reach, by tab, and the rules; in a tab shared with
- *                                      other accounts, their accounts, branches and leader, and the GitHub
- *                                      conventions
+ *                                      other accounts, their accounts, branches and the GitHub conventions
  *   harness send <name>[,<name>] text  message them (or --text-file PATH, in the temporary folder)
  *   harness send <name> text --file PATH  with a file from the temporary folder
  *
@@ -31,7 +30,7 @@ export const SEND_USAGE = `harness send — message the harnesses of your accoun
 
   harness send                          every harness of your account, by tab, and how to work together;
                                         in a tab shared with other accounts, their accounts, machines,
-                                        projects and branches, the leader and how tasks go through GitHub
+                                        projects and branches, and how tasks go through GitHub
   harness send <name>[,<name>] "text"   message one or more harnesses, by name (api-1a2b)
   harness send <name> --text-file PATH  a longer message, from a file in the temporary folder
   harness send <name> "text" --file PATH  a file (up to 20 MB) with the message, from the temporary folder

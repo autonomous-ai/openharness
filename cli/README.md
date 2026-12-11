@@ -42,7 +42,7 @@ harness send api,web --text-file /tmp/note.md   # a longer message; a bare name 
 harness send api "The build" --file /tmp/build.zip   # a file (up to 20 MB) with it, from the temporary folder
 harness send web --fyi "Staging is free until 15:00"   # news: it starts no turn of theirs
 harness show api-1a2b                 # its state and last turn, on whichever computer it runs
-harness keys api-1a2b 2 Enter         # from a harness that leads a tab: press 2, then Enter, in api's pane
+harness keys api-1a2b 2 Enter         # press 2, then Enter, in api's pane
 ```
 
 A harness is named `Name-xxxx`, its name and the first 4 characters of its id, in every command, list and error. The
@@ -52,7 +52,7 @@ that is in a tab, on this machine or another of the owner's paired machines, whi
 tab only. A working agent reads a message at its next tool call, through Harness's PostToolUse hook, with nothing
 typed into its pane; an idle agent gets it as a prompt, typed only into an empty composer. Each message arrives under
 one header line naming its sender, never as the person's words, and waits until it is delivered. `harness keys` goes
-from a harness that leads a tab into one that leads none, on the account's own computers, and never presses `C-c`;
+from any harness of the account into another, on the account's own computers, and never presses `C-c`;
 the computer of the pane checks it. See the [design](../docs/design/2026-10-10-agent-messages.md).
 
 ## Remote media previews

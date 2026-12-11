@@ -57,7 +57,7 @@ describe('harness send arguments', () => {
   it('says in its usage what `harness send` alone lists in a tab shared with other accounts, and how their harnesses are named', () => {
     expect(SEND_USAGE).toContain('  harness send                          every harness of your account, by tab, and how to work together;\n'
       + '                                        in a tab shared with other accounts, their accounts, machines,\n'
-      + '                                        projects and branches, the leader and how tasks go through GitHub')
+      + '                                        projects and branches, and how tasks go through GitHub')
     expect(SEND_USAGE).toContain('In a tab shared with other people\'s accounts it reaches their harnesses too, in that tab only, each under\nits account\'s prefix (harness send bob/api-9f3c "text").')
   })
 
