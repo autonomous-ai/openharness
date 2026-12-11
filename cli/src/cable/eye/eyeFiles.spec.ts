@@ -155,6 +155,36 @@ describe('eye files', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
+  it('sweep drops a file past its wall-clock due time at once, and says by how much it outlived it', () => {
+    const eye = make()
+    const path = look(eye)!
+    // Asleep for 10 min 5 s: the wall clock moves, the timer and performance.now() do not (macOS, Linux).
+    vi.setSystemTime(Date.now() + EYE_FILE_LIFE_MS + 5_000)
+    expect(existsSync(path)).toBe(true)
+    eye.sweep()
+    expect(existsSync(dirname(path))).toBe(false)
+    // Whole seconds only: no path, no name.
+    expect(lines).toEqual(['[eye] files · outlived wallDue by 5 s'])
+    expect(vi.getTimerCount()).toBe(0)
+    // One not yet due stays, and its timer with it; nothing more is said.
+    const next = look(eye)!
+    eye.sweep()
+    expect(existsSync(next)).toBe(true)
+    expect(vi.getTimerCount()).toBe(1)
+    expect(lines).toHaveLength(1)
+  })
+
+  it('sweep with no file reads no clock and arms no timer: it rides the fleet scan every 2 s', () => {
+    const eye = make()
+    eye.remove(look(eye)!)
+    const wall = vi.spyOn(Date, 'now')
+    const monotonic = vi.spyOn(performance, 'now')
+    eye.sweep()
+    expect(wall).not.toHaveBeenCalled()
+    expect(monotonic).not.toHaveBeenCalled()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
   it('past 20 files the oldest goes first', () => {
     const eye = make()
     const paths = Array.from({ length: EYE_FILES_MAX + 1 }, () => look(eye)!)
