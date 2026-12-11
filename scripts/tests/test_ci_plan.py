@@ -3302,9 +3302,10 @@ class CrossReadTests(unittest.TestCase):
 
 
 def ci_node_pin(workflow):
-    """ci.yml's CLI_NODE_VERSION, x.y.z, or None."""
-    pin = re.search(r"(?m)^  CLI_NODE_VERSION: '?(\d+\.\d+\.\d+)'?$", workflow)
-    return pin and pin[1]
+    """ci.yml's top-level CLI_NODE_VERSION, x.y.z, or None: read as the planner reads it (ENV_READS)."""
+    env = planner.yaml_entries(planner.yaml_entries(workflow).get("env", ""))
+    pin = re.fullmatch(r"""(['"]?)(\d+\.\d+\.\d+)\1""", env.get("CLI_NODE_VERSION", "").strip())
+    return pin and pin[2]
 
 
 class CliNodeRangeTests(unittest.TestCase):
