@@ -28,6 +28,7 @@ import type { RegisteredSession } from '../lib/registry.js'
 import { createFramePublisher } from './framePublisher.js'
 import { startAgentBrowser } from './agentBrowser.js'
 import { followLink, type FollowLink } from './followLink.js'
+import { askPaneAgent } from './paneAgent.js'
 import { runServiceProcess, type CoreConnection, type ServiceProcess } from './process.js'
 import { agentsIn, isSession, processCoreApi } from './processCoreApi.js'
 import { turnsLink } from './turnsLink.js'
@@ -37,9 +38,6 @@ type Ask = (query: string, payload: Payload) => Promise<Payload>
 
 // A legacy row lookup and the old core's move handshake are bounded; neither is authority to delete a profile.
 const AGENTS_TIMEOUT_MS = 10_000
-// The core reads the pane's process from tmux within 2 s. An agent's command waits on this answer: a core that does not
-// give it in time names no agent, and the command is refused rather than left hanging.
-const PANE_TIMEOUT_MS = 10_000
 // A person's Start waits this long at most for what it follows of the agents to be caught up, as the process connects:
 // the core answers `follow_agents` as it is asked, so one that has not in this is not there to answer.
 const FOLLOWED_WAIT_MS = 10_000
@@ -95,11 +93,7 @@ export function agentBrowserCoreApi(dataDir: string, ask: Ask, deliveries: Retur
     agents: {
       ...api.agents,
       ...(follow ? { follow: follow.follow } : {}),
-      ofPane: async (pane, ancestors) => {
-        const answer = await within(PANE_TIMEOUT_MS, ask('agent_of_pane', { pane, ...(ancestors ? { ancestors } : {}) })).catch(() => null)
-        // An answer that does not say whose the agent is names none: a command is never run for a guest's on a guess.
-        return typeof answer?.agentId === 'string' && typeof answer.guest === 'boolean' ? { agentId: answer.agentId, guest: answer.guest } : null
-      },
+      ofPane: (pane, ancestors) => askPaneAgent(ask, pane, ancestors),
     },
     // A count the core cannot take now is lost: counters are measures, never state.
     count: (metric: ProductUsageMetric) => { void ask('count', { metric }).catch(() => {}) },
