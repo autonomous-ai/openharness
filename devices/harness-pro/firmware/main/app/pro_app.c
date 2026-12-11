@@ -181,7 +181,8 @@ static void perform(const pod_out_t *o)
     case POD_FX_VOICE_ABORT: voice_abort(); break;
     case POD_FX_APP_PICK: pro_cable_send_app_pick(o->agent); break;
     case POD_FX_CLARIFY: clarify_effect(o->agent, o->row); break;
-    case POD_FX_NEEDS_IGNORE:   // none yet: nothing sets card.ignore, so ✕ sets aside (#5179)
+    // One that does not go changes nothing more: the row stays gone on this Pro until the next frame.
+    case POD_FX_NEEDS_IGNORE: pro_cable_needs_ignore(o->row); break;
     case POD_FX_NONE: break;
     }
 }
@@ -715,7 +716,7 @@ void pro_app_focus(const char *id)
 void pro_app_needs_on(bool needs, bool text)
 {
     pro_app_lock();
-    pod_ui_needs_on(&s_pod, needs, text, ms());
+    pod_ui_needs_on(&s_pod, needs, text, pro_cable_needs_ignore_supported(), ms());
     settle((pod_out_t){0});
     leave();
 }

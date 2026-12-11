@@ -234,7 +234,9 @@ int pod_ui_take_reads(pod_ui_t *, pod_read_out_t out[], int max);
 // tab, an app's ring and the start change only what is under it, and no toast draws. The card's rules are in
 // pod/pod_card.h; these apply them to the Pro's glass, contact and nav. ----
 bool pod_ui_needs(pod_ui_t *, const ht_need_t *rows, int count, int total, uint32_t now_ms);   // true: a row rings
-void pod_ui_needs_on(pod_ui_t *, bool needs, bool text, uint32_t now_ms);   // off: the screen closes, rows and texts go; text off: slots go
+// Off: the screen closes, rows and texts go; text off: slots go. ignore: the daemon takes needs.ignore, so the card's ✕
+// clears its row (with needs only); else the ✕ sets aside.
+void pod_ui_needs_on(pod_ui_t *, bool needs, bool text, bool ignore, uint32_t now_ms);
 void pod_ui_needs_text(pod_ui_t *, const char *id, const char *text);   // text cleaned by the caller
 // A row that may take the screen opens its page once nothing stands in its way (the link, the update, Talk, a finger,
 // a touch under 2 s old, the card itself). In the Inbox mode the pages are its root: a take leaves Talk's lists for it, and
