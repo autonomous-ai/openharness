@@ -129,17 +129,15 @@ export class Needs {
   }
 
   /** The person cleared that wait's or pane question's row from a dial: it is hidden from every dial until its prompt
-   *  is over, and its prompt stays live where it is asked. Its kind, or none when no such entry is open or it is hidden
-   *  already: once only. */
-  ignore(id: string): 'wait' | 'pane' | undefined {
-    for (const [kind, entries] of [['wait', this.open], ['pane', this.panes]] as const) {
-      for (const entry of entries.values()) {
-        if (entry.id !== id || entry.hidden) continue
-        entry.hidden = true
-        return kind
-      }
+   *  is over, and its prompt stays live where it is asked. Looked for among [kind]'s alone, the kind of the row the dial
+   *  was sent. Whether it was hidden now: not when no such entry is open or it is hidden already, so once only. */
+  ignore(id: string, kind: 'wait' | 'pane'): boolean {
+    for (const entry of (kind === 'wait' ? this.open : this.panes).values()) {
+      if (entry.id !== id || entry.hidden) continue
+      entry.hidden = true
+      return true
     }
-    return undefined
+    return false
   }
 
   /** Every row, oldest first. */

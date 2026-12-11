@@ -1662,7 +1662,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     needsIgnore: (id, kind) => {
       let cleared = false
       if (kind === 'card') part.call('notices', () => { cleared = notices.ignored(id) })
-      else if (needs.ignore(id) === kind) {
+      else if (needs.ignore(id, kind)) {
         cleared = true
         needsChanged()
       }
