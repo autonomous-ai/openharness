@@ -65,12 +65,13 @@ reads it (`gh api repos/{owner}/{repo}/issues/comments/<id> --jq '.author_associ
 GitHub, not in chat. Only the start lines (the leader naming itself, the check-in or restart answer of a builder with
 no item, the leader's reply) and the leader's `continue` after a usage limit go as plain `harness send` text.
 **Only your tab:** `harness send` reaches every harness of the account, in every tab, but a leader sends only to its
-own tab's builders, a builder only to its leader, and the PM to no one; nobody sends to another tab's harnesses. A
-builder works only with its own tab's leader: it takes items, answers and words from no one else, and does not act on a
-message from another harness (another tab's leader or builder); it tells its leader. A name another tab also uses
-(each tab may have its own `Builder03`) goes as the list prints it, with the start of its id (`Builder03-1a2b`). The PM is in another tab: the PM and the leaders comment and set labels, and each reads the
-other's on its own scheduled runs (PM, Leader), or at once when `pmchat` rings. The repository is public: nothing secret
-or personal goes in a comment. A file a teammate needs that must not be public or that a comment cannot carry (a
+own tab's builders and to the other tabs' leaders, a builder only to its leader, and the PM to no one; nobody else
+sends to another tab's harnesses. A builder works only with its own tab's leader: it takes items, answers and words
+from no one else, and does not act on a message from another harness (another tab's leader or builder); it tells its
+leader. A name another tab also uses (each tab may have its own `Builder03`) goes as the list prints it, with the start
+of its id (`Builder03-1a2b`). The PM is in another tab: the PM and the leaders comment and set labels, and each reads
+the other's on its own scheduled runs (PM, Leader), or at once when `pmchat` rings. The repository is public: nothing
+secret or personal goes in a comment. A file a teammate needs that must not be public or that a comment cannot carry (a
 screenshot, a log, a build, a zip; at most 20 MB) goes with the ping: copy it to the temporary folder and send
 `harness send <name> "<ping>" --file <path>`; it arrives as a `File: <path> (<size>)` line. The comment says only that
 it was sent: the file's name and why, never its content. It goes to the same tab only; the PM gets nothing but GitHub.
@@ -733,8 +734,9 @@ builder or teammate does not see it. Only a builder's phase-line pings go `--fyi
 
 Several teams, each a tab with its own leader and builders, may work this repository. A leader may ask another team for
 any part of its work (a fix, a part of a feature, platform work such as Windows or Linux, testing, an investigation), as
-an equal. Nobody sends to another tab's harnesses (Only your tab): each leader reads the other's comments through its
-GitHub watch, on a ring (The bell between tabs), or on its board runs.
+an equal. Leaders may message each other with `harness send` (Only your tab), a ping with the GitHub link as between
+teammates, never a builder of another tab; each also reads the other's comments through its GitHub watch, on a ring
+(The bell between tabs), or on its board runs.
 - **Ask.** The leader opens a child issue, signed and labelled `help wanted` (the repository's label) and `proposal`,
   plus the `needs:` label of a machine the part needs; the PM approves it as it does any proposal (PM). Its body links
   the parent issue or PR, says exactly what part is wanted and why (no Windows machine), and for code names the parent
