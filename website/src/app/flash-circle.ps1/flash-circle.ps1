@@ -169,8 +169,17 @@ function Test-EsptoolUnpacked([string]$Zip, [string]$Dir) {
   if (-not (Test-Path -LiteralPath $Dir)) { return $false }
   # A junction or link, $Dir itself or one in it, is a difference: any program running as this user can make one
   # without admin, and esptool would then run from a folder the zip never wrote, which can change after this check.
-  $items = @(Get-Item -LiteralPath $Dir -Force) + @(Get-ChildItem -LiteralPath $Dir -Recurse -Force)
-  if (@($items | Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint }).Count) { return $false }
+  # Walked by hand, never into a link: PowerShell 5.1's Get-ChildItem -Recurse follows junctions, so one pointing back
+  # up would loop and one pointing at a drive would list all of it.
+  $items = @()
+  $folders = New-Object System.Collections.Stack
+  $folders.Push((Get-Item -LiteralPath $Dir -Force))
+  while ($folders.Count) {
+    $item = $folders.Pop()
+    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $false }
+    $items += $item
+    if ($item.PSIsContainer) { foreach ($child in @(Get-ChildItem -LiteralPath $item.FullName -Force)) { $folders.Push($child) } }
+  }
   $archive = [System.IO.Compression.ZipFile]::OpenRead($Zip)
   try {
     $entries = @($archive.Entries | Where-Object { $_.Name })
@@ -190,7 +199,10 @@ function Test-EsptoolUnpacked([string]$Zip, [string]$Dir) {
 # one in it, goes as a link: .NET Framework's Directory.Delete removes a nested one without entering it.
 function Remove-EsptoolFolder([string]$Dir) {
   if (-not (Test-Path -LiteralPath $Dir)) { return }
-  if ((Get-Item -LiteralPath $Dir -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { [IO.Directory]::Delete($Dir) }
+  $item = Get-Item -LiteralPath $Dir -Force
+  # A file in the folder's place goes as a file: Directory.Delete refuses one.
+  if (-not $item.PSIsContainer) { [IO.File]::Delete($Dir) }
+  elseif ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { [IO.Directory]::Delete($Dir) }
   else { [IO.Directory]::Delete($Dir, $true) }
 }
 
