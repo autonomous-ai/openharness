@@ -450,7 +450,7 @@ class SelectionTests(unittest.TestCase):
         self.assertIn("path: /tmp/harness-super-tab-mongodb-binaries", saver)
 
     def test_docs_workflows_scripts_and_unknown_paths_need_only_process_checks(self):
-        for path in ["docs/guide.md", "README.md", "scripts/local-checks.py", ".github/workflows/ci.yml", "Makefile",
+        for path in ["docs/guide.md", "README.md", "scripts/whatever.py", ".github/workflows/ci.yml", "Makefile",
                      "surprise.py"]:
             with self.subTest(path=path):
                 self.assertEqual(planner.select([path])[0], set())
@@ -1392,12 +1392,20 @@ class SelectionTests(unittest.TestCase):
                      ".github/workflows/windows.yml", "serial/src/main.rs"):
             with self.subTest(path=path):
                 self.assertIn("cross-read-scan", planner.select([path])[0])
-        for path in ("scripts/local-checks.py", "scripts/tests/test_pr_e2e_jobs.py", ".github/workflows/ci.yml",
+        # The scan's CliNodeRangeTests hold local-checks.py's Node guard to ci.yml's CLI_NODE_VERSION: a change to the
+        # guard alone runs them.
+        self.assertEqual(planner.select(["scripts/local-checks.py"])[0], {"cross-read-scan"})
+        for path in ("scripts/whatever.py", "scripts/tests/test_pr_e2e_jobs.py", ".github/workflows/ci.yml",
                      "docs/guide.md"):
             with self.subTest(path=path):
                 self.assertNotIn("cross-read-scan", planner.select([path])[0])
         self.assertEqual(planner.JOBS["cross-read-scan"], {"cross-read-scan"})
         self.assertEqual(planner.MANUAL["cross-read-scan"], {"cross-read-scan"})
+
+    def test_every_variable_a_suite_reads_from_ci_yml_is_a_top_level_one_the_planner_reads(self):
+        # A renamed variable, or an env block the planner cannot parse, would match no change and run the suite never.
+        workflow = planner.yaml_entries((REPOSITORY / ".github/workflows/ci.yml").read_text())
+        self.assertLessEqual(set(planner.ENV_READS), set(planner.yaml_entries(workflow["env"])))
 
     def test_the_cross_read_scan_reads_every_file_it_scans(self):
         # Its result depends on every component's files, so any of them changed on main reruns it after Update branch;
@@ -2320,6 +2328,31 @@ class GitPlanTests(unittest.TestCase):
         self.write(".github/workflows/ci.yml", workflow(indent="    ").replace("# The runtime.", "# The Node runtime."))
         self.commit()
         self.assertEqual(self.plan()["suites"], [])
+
+    def test_a_ci_yml_variable_a_suite_reads_from_the_file_itself_runs_that_suite(self):
+        # The cross-read scan's CliNodeRangeTests read CLI_NODE_VERSION from ci.yml, though no job names it: a change to
+        # its value runs the scan. Another variable no job names, or a comment, still runs nothing. When a job names it
+        # too, as the real ci.yml's do, the change runs that job's suite as well.
+        def workflow(node="22.23.5", other="x", note="# The runtime.", step="echo cli"):
+            return (f"name: CI\non:\n  pull_request:\n{note}\nenv:\n  CLI_NODE_VERSION: '{node}'\n  OTHER: {other}\n"
+                    f"jobs:\n  cli-tests:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: {step}\n")
+
+        start = self.base
+        named = dict(step="node-${{ env.CLI_NODE_VERSION }}")
+        for base, head, suites in (({}, dict(node="22.24.0"), {"cross-read-scan"}), ({}, dict(other="y"), set()),
+                                   ({}, dict(note="# The Node runtime."), set()),
+                                   (named, dict(named, node="22.24.0"), {"cli", "cross-read-scan"})):
+            with self.subTest(base=base, head=head):
+                self.git("checkout", "-q", "--detach", start)
+                self.write(".github/workflows/ci.yml", workflow(**base))
+                self.base = self.commit()
+                self.write(".github/workflows/ci.yml", workflow(**head))
+                self.commit()
+                plan = self.plan()
+                self.assertEqual(set(plan["suites"]), suites)
+                if suites:
+                    self.assertEqual(plan["reasons"][".github/workflows/ci.yml"], sorted(suites))
+        self.assertLessEqual(set().union(*planner.ENV_READS.values()), planner.SUITES)
 
     def test_a_pr_that_only_deletes_an_e2e_file_runs_no_linux_e2e(self):
         self.write("cli/e2e/c.e2e.ts")
@@ -3268,9 +3301,26 @@ class CrossReadTests(unittest.TestCase):
                     self.assertEqual(planner.undeclared_reads(repository, suite, inputs=planner.PR_READS), [])
 
 
+def ci_node_pin(workflow):
+    """ci.yml's top-level CLI_NODE_VERSION, x.y.z, or None: read as the planner reads it (ENV_READS)."""
+    env = planner.yaml_entries(planner.yaml_entries(workflow).get("env", ""))
+    pin = re.fullmatch(r"""(['"]?)(\d+\.\d+\.\d+)\1""", env.get("CLI_NODE_VERSION", "").strip())
+    return pin and pin[2]
+
+
 class CliNodeRangeTests(unittest.TestCase):
     """local-checks.py --run's Node guard and the real cli/package.json, which process-checks' sparse checkout does not
     hold (#5198): test_local_checks runs the guard on a fixture range there, and these tie it to the file."""
+
+    # The pin is the top-level env block's, the one the planner reads (ENV_READS): a CLI_NODE_VERSION line indented
+    # under another key is not it.
+    def test_the_pin_is_ci_ymls_top_level_cli_node_version(self):
+        for value in ("26.0.0", "'26.0.0'"):
+            with self.subTest(value=value):
+                workflow = ("name: CI\nrun-name: >-\n  CLI_NODE_VERSION: 24.22.2\non:\n  pull_request:\n"
+                            f"env:\n  CLI_NODE_VERSION: {value}\n  OTHER: x\njobs:\n  cli-tests:\n"
+                            "    runs-on: ubuntu-24.04\n")
+                self.assertEqual(ci_node_pin(workflow), "26.0.0")
 
     # One range, from one place: the guard reads cli/package.json's engines.node.
     def test_the_guard_reads_the_cli_engines_range(self):
@@ -3284,10 +3334,10 @@ class CliNodeRangeTests(unittest.TestCase):
     def test_the_node_ci_runs_the_cli_on_is_one_run_accepts(self):
         full_checkout(self, "cli/package.json")
         workflow = (REPOSITORY / ".github/workflows/ci.yml").read_text(encoding="utf-8")
-        pin = re.search(r"(?m)^  CLI_NODE_VERSION: '?(\d+\.\d+\.\d+)'?$", workflow)
+        pin = ci_node_pin(workflow)
         self.assertIsNotNone(pin, "ci.yml's CLI_NODE_VERSION")
         engines = json.loads((REPOSITORY / "cli/package.json").read_text(encoding="utf-8"))["engines"]["node"]
-        self.assertTrue(planner.local_checks.node_in_range(f"v{pin[1]}", engines), pin[1])
+        self.assertTrue(planner.local_checks.node_in_range(f"v{pin}", engines), pin)
 
 
 class FullCheckoutTests(unittest.TestCase):
