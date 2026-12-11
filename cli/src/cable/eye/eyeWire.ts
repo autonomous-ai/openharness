@@ -40,8 +40,10 @@ export type EyeMessage =
   | { t: 'hello'; product: string; fw: string; proto: number; boot: number } // boot: 0 to 2^32-1
   | { t: 'pong' }
   | { t: 'eye.frame.begin'; ask: string; bytes: number; sha256: string; w: number; h: number; mime: 'image/jpeg' }
-  | { t: 'eye.sound.begin'; ask: string; bytes: number; sha256: string; rate: 16000; bits: 16; ch: 1 }
-  | { t: 'eye.frame.end' | 'eye.sound.end'; ask: string }
+  // The Eye streams sound as it records, so its sha256 exists only at the end.
+  | { t: 'eye.sound.begin'; ask: string; bytes: number; rate: 16000; bits: 16; ch: 1 }
+  | { t: 'eye.frame.end'; ask: string }
+  | { t: 'eye.sound.end'; ask: string; sha256: string }
   | { t: 'eye.fail'; ask: string; why: EyeFailWhy }
   | { t: 'eye.state'; lens: 'clear' | 'covered' | 'unknown'; aimed: boolean; on: boolean }
 
@@ -147,12 +149,13 @@ export function readEyeMessage(payload: Uint8Array): EyeMessage | null {
     case 'eye.sound.begin':
       // Whole 16-bit samples only: an odd count cannot be the sound the format says.
       return isAsk(m.ask) && inRange(m.bytes, 2, EYE_LISTEN_S.max * EYE_PCM_BYTES_PER_S) && m.bytes % 2 === 0
-        && isSha256(m.sha256) && m.rate === 16000 && m.bits === 16 && m.ch === 1
-        ? { t: 'eye.sound.begin', ask: m.ask, bytes: m.bytes, sha256: m.sha256.toLowerCase(), rate: 16000, bits: 16, ch: 1 }
+        && m.rate === 16000 && m.bits === 16 && m.ch === 1
+        ? { t: 'eye.sound.begin', ask: m.ask, bytes: m.bytes, rate: 16000, bits: 16, ch: 1 }
         : null
     case 'eye.frame.end':
-    case 'eye.sound.end':
       return isAsk(m.ask) ? { t: m.t, ask: m.ask } : null
+    case 'eye.sound.end':
+      return isAsk(m.ask) && isSha256(m.sha256) ? { t: m.t, ask: m.ask, sha256: m.sha256.toLowerCase() } : null
     case 'eye.fail':
       return isAsk(m.ask) && isOneOf(m.why, FAIL_WHYS) ? { t: 'eye.fail', ask: m.ask, why: m.why } : null
     case 'eye.state':

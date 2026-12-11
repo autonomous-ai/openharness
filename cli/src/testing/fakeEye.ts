@@ -79,9 +79,9 @@ export class FakeEye {
   }
 
   sound(ask: string, pcm: Buffer, options: { sha256?: string } = {}): void {
-    this.json({ t: 'eye.sound.begin', ask, bytes: pcm.length, sha256: options.sha256 ?? sha256(pcm), rate: 16000, bits: 16, ch: 1 })
+    this.json({ t: 'eye.sound.begin', ask, bytes: pcm.length, rate: 16000, bits: 16, ch: 1 })
     this.slices(CableType.Pcm, pcm)
-    this.json({ t: 'eye.sound.end', ask })
+    this.json({ t: 'eye.sound.end', ask, sha256: options.sha256 ?? sha256(pcm) })
     this.ended(ask)
   }
 
