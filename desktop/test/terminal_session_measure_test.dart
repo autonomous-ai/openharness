@@ -248,12 +248,16 @@ void main() {
       ready(async, session);
       // A full-screen program without mouse mode (less, vim) gets each wheel
       // line as an arrow key, in either cursor key mode.
+      session.handleBinary(
+        _binary(TerminalBinaryKind.output, 1, '\x1b[?1049h'),
+      );
+      async.flushMicrotasks();
       now = 1000;
       measure.scrollInput();
       now = 200000;
       session.terminal.keyInput(TerminalKey.arrowDown);
       session.handleBinary(
-        _binary(TerminalBinaryKind.output, 1, '\x1b[?1h\x1b='),
+        _binary(TerminalBinaryKind.output, 2, '\x1b[?1h\x1b='),
       );
       async.flushMicrotasks();
       now = 400000;
@@ -277,7 +281,7 @@ void main() {
       session.terminal.keyInput(TerminalKey.arrowUp);
       async.elapse(const Duration(milliseconds: 5));
       now = 2005000;
-      session.handleBinary(_binary(TerminalBinaryKind.output, 2, 'x'));
+      session.handleBinary(_binary(TerminalBinaryKind.output, 3, 'x'));
       async.flushMicrotasks();
       measure.frameTimings([_frame(1, rasterWall: 2006000 + _wall)]);
       now = 3000000;
@@ -314,10 +318,7 @@ void main() {
       session.handleBinary(_binary(TerminalBinaryKind.output, 3, 'M'));
       async.flushMicrotasks();
       measure.frameTimings([_frame(1, rasterWall: 206000 + _wall)]);
-      expect(
-        inputs.map((frame) => utf8.decode(frame.bytes)).join(),
-        '\x1b[AM',
-      );
+      expect(inputs.map((frame) => utf8.decode(frame.bytes)).join(), '\x1b[AM');
       now = 3000000;
       measure.flush();
 

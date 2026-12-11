@@ -1543,10 +1543,13 @@ class TerminalSession extends ChangeNotifier {
     // Timed as a key once the bytes before it are framed, so it rides the
     // frame that carries it. A paste or the terminal's own reply while it
     // draws is not a key. A mouse report, or an arrow while the pane scrolls
-    // (a program without mouse mode gets each wheel line as one), moves an
-    // open scroll gesture on: a fling's wheel reports outlast the fingers.
+    // (a program in the alternate screen without mouse mode gets each wheel
+    // line as one; the main screen scrolls its own history), moves an open
+    // scroll gesture on: a fling's wheel reports outlast the fingers.
     if (_isMouseReport(data) ||
-        (_scrollArrows.contains(data) && measure.scrolling)) {
+        (_scrollArrows.contains(data) &&
+            terminal.isUsingAltBuffer &&
+            measure.scrolling)) {
       measure.scrollMoved();
     } else if (!_drawing && !pasted) {
       _typing.key();
