@@ -1591,8 +1591,13 @@ class SelectionTests(unittest.TestCase):
                  *(f"{source}/{name}" for source in sources
                    for name in (".cursor-plugin/plugin.json", ".claude-plugin/plugin.json", ".codex-plugin/plugin.json",
                                 "mcp.json", ".mcp.json", posixpath.normpath(logo), "skills/harness/SKILL.md"))]
+        # listings.spec.ts also holds the bundle's tools to the CLI's MCP server and Glama's image to its Dockerfile;
+        # agents-site.spec.ts reads the CLI's verbs, and checks the repository pages its agents page links to exist.
+        paths += ["cli/src/agentClient/mcp.ts", "cli/docker/harness-mcp/Dockerfile", "cli/src/cli.ts", "README.md",
+                  "cli/README.md", "docs/design/2026-10-11-agent-client.md"]
         for path in paths:
             with self.subTest(path=path):
+                self.assertTrue((REPOSITORY / path).is_file())
                 self.assertIn("website", planner.select([path])[0])
                 self.assertTrue(planner.reads("website", path))
         # The plugin's other files stay the CLI's.
@@ -2411,7 +2416,7 @@ class GitPlanTests(unittest.TestCase):
         # Every job's checkout reads the root's Git files (line endings, what is ignored, the submodules); a nested one
         # selects its folder's suites as any of its files does.
         self.ci_files_base()
-        for path in (".gitattributes", ".gitmodules"):
+        for path in (".gitattributes", ".gitignore", ".gitmodules"):
             with self.subTest(path=path):
                 self.assertEverySuite(self.ci_file_plan(path), path)
         plan = self.ci_file_plan("cli/.gitignore")
