@@ -18,6 +18,7 @@ import 'package:harness/state/terminal_pane.dart';
 import 'package:harness/terminal/terminal_theme.dart';
 import 'package:harness/terminal/terminal_theme_store.dart';
 import 'package:harness/widgets/harness_activity_mark.dart';
+import 'package:harness/widgets/pane_grid.dart';
 import 'package:harness/widgets/pane_list.dart';
 
 import 'swarm_screen_test.dart' show terminal;
@@ -196,9 +197,10 @@ void main() {
       paneListName(app, TerminalPane(id: 900, machineId: 'm', agentId: 'a5')),
       'Agent 5',
     );
+    // Its agent gone from a ready machine: the header names the agent's id.
     expect(
       paneListName(app, TerminalPane(id: 901, machineId: 'm', agentId: 'zz')),
-      kUntitledPane,
+      'zz',
     );
     expect(
       paneListName(
@@ -251,6 +253,59 @@ void main() {
       ),
       'Devices',
     );
+  });
+
+  testWidgets('a pane without its agent has its header name in its row', (
+    tester,
+  ) async {
+    final (app, _) = _listApp(1);
+    const laptop = Machine(
+      machineId: 'off',
+      authMode: MachineAuthMode.remote,
+      name: 'Laptop',
+    );
+    app.machines = [_studio, laptop];
+    app.machineStates['off'] = MachineState(laptop)..nodeOnline = false;
+    // Its agent gone from a ready machine, on an offline machine, on a
+    // machine this account no longer has, and a machine's own pane.
+    final cases = {
+      TerminalPane(id: 900, machineId: 'm', agentId: 'zz'): 'zz',
+      TerminalPane(id: 901, machineId: 'off', agentId: 'a1'): 'Laptop',
+      TerminalPane(id: 902, machineId: 'gone', agentId: 'a1'): kUntitledPane,
+      TerminalPane(id: 903, machineId: 'm'): 'Studio',
+    };
+    app.panes.addAll(cases.keys);
+    app.setPreset(app.panes.length, PanePreset.list);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1600, 1000);
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: grid.buildAppTheme(brightness: Brightness.dark),
+        home: Material(child: PaneGrid(notifier: app, swarmMode: true)),
+      ),
+    );
+    for (final MapEntry(key: pane, value: name) in cases.entries) {
+      await tester.tap(_row(pane));
+      await tester.pump();
+      final header = find.byKey(ValueKey('pane-frame:${pane.id}'));
+      expect(
+        find.descendant(of: header, matching: find.text(name)),
+        findsOneWidget,
+        reason: 'header of ${pane.id}',
+      );
+      expect(
+        tester
+            .widgetList<Text>(
+              find.descendant(of: _row(pane), matching: find.byType(Text)),
+            )
+            .first
+            .data,
+        name,
+        reason: 'row of ${pane.id}',
+      );
+    }
+    await tester.pumpWidget(const SizedBox());
   });
 
   testWidgets('a row reads its name, its mark, and state · age · computer', (
