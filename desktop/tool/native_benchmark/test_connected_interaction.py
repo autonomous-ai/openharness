@@ -1,4 +1,4 @@
-"""The 9-pane typing and scrolling scenario: its options, its checks and what its result may hold."""
+"""The typing and scrolling scenario: its options, its checks and what its result may hold."""
 import contextlib
 import io
 import json
@@ -17,7 +17,7 @@ import claude_session
 import connected_interaction
 from connected_interaction import (app_cpu_percent, check_drew, check_measure_lines, check_quiet, check_scrolled,
                                    claude_command, content_free, display_summary, measure_lines,
-                                   parse_interaction_args, variant_name)
+                                   parse_interaction_args, variant_name, worker_modes)
 import connected_run
 from interaction_results import parse_terminal_lines
 
@@ -40,7 +40,7 @@ def parse_quietly(argv):
 class OptionsTest(unittest.TestCase):
     def test_defaults_are_the_spec_tab(self):
         args = parse_interaction_args(REQUIRED + CLAUDE)
-        self.assertEqual((args.terminals, args.per_tab, args.printing), (9, 9, 4))
+        self.assertEqual((args.tabs, args.terminals, args.layout, args.printing), ([9], 9, None, 4))
         self.assertEqual((args.pane1, args.session_lines, args.drive), ('claude', 15000, 'native'))
         self.assertEqual((args.keys, args.rate, args.warmups), (300, 30, 20))
         self.assertEqual((args.flings, args.wheel_runs), (10, 10))
@@ -51,14 +51,54 @@ class OptionsTest(unittest.TestCase):
         args = parse_interaction_args(REQUIRED + ['--pane1', 'replay', '--baseline-without-measure'])
         self.assertEqual(variant_name(args), 'replay-9panes-4printing-15000lines-native-measure-off')
 
-    def test_the_tab_is_one_visible_tab_with_room_for_its_printing_panes(self):
-        one = parse_interaction_args(REQUIRED + CLAUDE + ['--terminals', '1', '--per-tab', '1', '--printing', '0'])
+    def test_the_desk_shape_is_seven_tabs_of_twenty_four_panes(self):
+        args = parse_interaction_args(REQUIRED + CLAUDE + ['--tabs', '12,3,2,2,1,3,1', '--layout', 'mainAndGrid'])
+        self.assertEqual((args.tabs, args.terminals, args.layout), ([12, 3, 2, 2, 1, 3, 1], 24, 'mainAndGrid'))
+        self.assertEqual(variant_name(args), 'claude-12+3+2+2+1+3+1panes-mainAndGrid-4printing-15000lines-native')
+
+    def test_tabs_hold_1_to_48_panes_and_48_in_all_with_room_for_the_printing_panes(self):
+        one = parse_interaction_args(REQUIRED + CLAUDE + ['--tabs', '1', '--printing', '0'])
         self.assertEqual(variant_name(one), 'claude-1panes-0printing-15000lines-native')
-        for wrong in (['--terminals', '9', '--per-tab', '4'],  # panes outside the visible tab
-                      ['--terminals', '1', '--per-tab', '1'],  # 4 printing panes beside pane 1 in a 1-pane tab
-                      ['--printing', '9']):
+        self.assertEqual(parse_interaction_args(REQUIRED + CLAUDE + ['--tabs', '48', '--printing', '47']).terminals, 48)
+        for wrong in (['--tabs', '0'], ['--tabs', '49'], ['--tabs', '24,25'], ['--tabs', '9,x'], ['--tabs', ''],
+                      ['--tabs', '1'],  # 4 printing panes beside pane 1 in a 1-pane tab
+                      ['--tabs', '3,9', '--printing', '3'],  # printing panes stay in the visible tab
+                      ['--printing', '9'], ['--layout', 'main and grid'],
+                      ['--terminals', '9'], ['--per-tab', '9']):  # the tab sizes replace both
             with self.subTest(wrong=wrong), self.assertRaises(SystemExit):
                 parse_quietly(REQUIRED + CLAUDE + wrong)
+
+    def test_printing_panes_close_the_visible_tab_and_hidden_tabs_sit_at_a_prompt(self):
+        modes = worker_modes([12, 3, 2, 2, 1, 3, 1], 4)
+        self.assertEqual(len(modes), 23)  # every pane but pane 1
+        self.assertEqual(modes[:7], ['prompt'] * 7)  # panes 2-8
+        self.assertEqual(modes[7:11], ['agent'] * 4)  # panes 9-12
+        self.assertEqual(modes[11:], ['prompt'] * 12)  # the hidden tabs
+        self.assertEqual(worker_modes([9], 4), ['prompt'] * 4 + ['agent'] * 4)
+        self.assertEqual(worker_modes([1], 0), [])
+
+    def test_the_app_reads_the_tab_sizes_and_layout_or_the_resource_scenarios_panes_per_tab(self):
+        desk = parse_interaction_args(REQUIRED + CLAUDE + ['--tabs', '12,3,2,2,1,3,1', '--layout', 'mainAndGrid'])
+        self.assertEqual(connected_run.fixture_env(desk),
+                         {'HARNESS_CONNECTED_TABS': '12,3,2,2,1,3,1', 'HARNESS_CONNECTED_LAYOUT': 'mainAndGrid'})
+        self.assertEqual(connected_run.fixture_env(parse_interaction_args(REQUIRED + CLAUDE)),
+                         {'HARNESS_CONNECTED_TABS': '9'})
+        self.assertEqual(connected_run.fixture_env(connected_run.parse_args(REQUIRED)),
+                         {'HARNESS_CONNECTED_PER_TAB': '4'})
+
+    def test_an_app_without_the_runs_tabs_or_layout_fails_by_name(self):
+        desk = parse_interaction_args(REQUIRED + CLAUDE + ['--tabs', '12,3,2,2,1,3,1', '--layout', 'mainAndGrid'])
+        connected_run.check_app_shape({'tabs': [12, 3, 2, 2, 1, 3, 1], 'layout': 'mainAndGrid'}, desk)
+        with self.assertRaisesRegex(RuntimeError, 'Rebuild the connected fixture with tab sizes'):
+            connected_run.check_app_shape({'perTab': 4}, desk)
+        with self.assertRaisesRegex(RuntimeError, 'The visible tab shows auto, not the mainAndGrid layout'):
+            connected_run.check_app_shape({'tabs': [12, 3, 2, 2, 1, 3, 1], 'layout': 'auto'}, desk)
+        # No --layout: whatever the tab shows by default.
+        connected_run.check_app_shape({'tabs': [9], 'layout': 'auto'}, parse_interaction_args(REQUIRED + CLAUDE))
+        resources = connected_run.parse_args(REQUIRED)
+        connected_run.check_app_shape({'perTab': 4, 'tabs': [4, 4, 2]}, resources)
+        with self.assertRaisesRegex(RuntimeError, 'Rebuild the connected fixture with panes per tab'):
+            connected_run.check_app_shape({}, resources)
 
     def test_real_claude_code_needs_its_absolute_path(self):
         for wrong in ([], ['--claude', 'claude']):
@@ -71,7 +111,7 @@ class OptionsTest(unittest.TestCase):
                 patch.object(connected_run, 'run') as resources:
             connected_run.main(['--scenario', 'interaction'] + REQUIRED + CLAUDE)
             connected_run.main(REQUIRED)
-        self.assertEqual(interaction.call_args.args[0].per_tab, 9)
+        self.assertEqual(interaction.call_args.args[0].tabs, [9])
         self.assertEqual(resources.call_args.args[0].per_tab, 4)
 
 
