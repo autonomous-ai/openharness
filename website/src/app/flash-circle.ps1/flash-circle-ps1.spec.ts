@@ -511,6 +511,22 @@ exit $script:ExitCode
     expect(result.stderr).toContain("wait for it to finish, then run this again");
   }, 25_000);
 
+  // A run ended mid-download with no finally (taskkill /F, a power cut) leaves its .part file: a day on, no download is
+  // still writing it. A fresh one may be another run's, and a file of another name is not the flasher's.
+  windowsIt("deletes a download a run left over a day ago, and keeps a fresh one another run may be writing", () => {
+    expectFixture(`${mirrorFixture}
+Copy-Item -LiteralPath $pinnedZip -Destination $cacheZip
+$old = "$cacheZip.part.old123"; $fresh = "$cacheZip.part.new123"; $other = Join-Path $CACHE_DIR 'other.zip.part.old123'
+foreach ($file in @($old, $fresh, $other)) { Set-Content -LiteralPath $file -Value 'part of a download' -Encoding ascii }
+foreach ($file in @($old, $other)) { (Get-Item -LiteralPath $file).LastWriteTimeUtc = [DateTime]::UtcNow.AddDays(-2) }
+Invoke-Install
+Assert-PinnedInstalled
+if (Test-Path -LiteralPath $old) { throw 'a download left two days ago was kept' }
+if (-not (Test-Path -LiteralPath $fresh)) { throw 'a fresh download was deleted' }
+if (-not (Test-Path -LiteralPath $other)) { throw 'a file of another name was deleted' }
+`, mirrorEnvironment);
+  }, 25_000);
+
   windowsIt("quotes Unicode, spaces, punctuation, quotes and trailing backslashes as individual child arguments", () => {
     expectFixture(`
 $script:ESPTOOL = (Get-Process -Id $PID).Path
