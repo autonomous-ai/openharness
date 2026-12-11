@@ -1413,6 +1413,28 @@ class SelectionTests(unittest.TestCase):
         self.assertLessEqual(set(planner.JOB_READS), set(jobs))
         self.assertLessEqual(set().union(*planner.JOB_READS.values(), *planner.ENV_READS.values()), planner.SUITES)
 
+    def test_every_ci_yml_job_the_full_checkout_tests_read_is_in_job_reads(self):
+        # The cross-read scan runs these tests: one that reads a ci.yml job or top-level variable JOB_READS or ENV_READS
+        # leaves out would pass on main while an edit to it ran no scan. Read from their source, and the module-level
+        # helpers they call, so it holds in a sparse checkout too.
+        module = sys.modules[__name__]
+        helpers = {name: value for name, value in vars(module).items() if inspect.isfunction(value)}
+        sources = []
+        for name in FullCheckoutTests.NAMES:
+            case, test = name.split(".")
+            source = inspect.getsource(getattr(getattr(module, case), test))
+            sources += [source, *(inspect.getsource(helpers[call]) for call in set(re.findall(r"\b(\w+)\(", source))
+                                  if call in helpers)]
+        text = "\n".join(sources)
+        jobs = {job for _, job in re.findall(r"""\bci_jobs\(.*\)\s*\[\s*(['"])([\w-]+)\1\s*\]""", text)}
+        workflow = planner.yaml_entries((REPOSITORY / ".github/workflows/ci.yml").read_text())
+        variables = {name for name in planner.yaml_entries(workflow["env"]) if re.search(rf"\b{name}\b", text)}
+        # Found at all: a lookup the pattern stopped matching would pass with nothing read.
+        self.assertLessEqual({"firmware-checks", "store-checks"}, jobs)
+        self.assertLessEqual(jobs, set(planner.JOB_READS))
+        self.assertIn("CLI_NODE_VERSION", variables)
+        self.assertLessEqual(variables, set(planner.ENV_READS))
+
     def test_the_cross_read_scan_reads_every_file_it_scans(self):
         # Its result depends on every component's files, so any of them changed on main reruns it after Update branch;
         # the planner's own files are under scripts/, a shared input, which reruns every suite.
@@ -2358,7 +2380,6 @@ class GitPlanTests(unittest.TestCase):
                 self.assertEqual(set(plan["suites"]), suites)
                 if suites:
                     self.assertEqual(plan["reasons"][".github/workflows/ci.yml"], sorted(suites))
-        self.assertLessEqual(set().union(*planner.ENV_READS.values()), planner.SUITES)
 
     def test_an_edit_to_a_ci_yml_job_the_scans_tests_read_runs_the_scan(self):
         # The cross-read scan's tests read the firmware-checks and store-checks blocks from ci.yml (JOB_READS): an edit
