@@ -24,7 +24,7 @@ const POSIX = process.platform !== 'win32'
 const sha = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex')
 const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 0xff, 0xd9])
 // One second of sound with a marker pattern, so its place in the file can be checked.
-const pcm = Buffer.alloc(32_000).map((_, index) => index % 251)
+const pcm = Buffer.from(Array.from({ length: 32_000 }, (_, index) => index % 251))
 
 let root: string
 let dir: string
