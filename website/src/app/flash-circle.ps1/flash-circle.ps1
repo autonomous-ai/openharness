@@ -218,14 +218,13 @@ function Remove-EsptoolFolder([string]$Dir) {
   if (Test-Path -LiteralPath $Dir) { Remove-EsptoolItem (Get-Item -LiteralPath $Dir -Force) }
 }
 
-# Check the zip against the pinned sha256 and hand back the esptool.exe in $Dir, as unpacked from it, for the cache and
-# a download alike. The pin is the zip's sha256, not the binary's: the zip stays in the cache, and the esptool.exe that
-# runs is byte for byte one in a zip checked on this run, never one something else could have changed since. $From
-# names the zip and $Then what follows a mismatch, in its warning.
-function Expand-PinnedEsptool([string]$Zip, [string]$Want, [string]$Dir, [string]$From, [string]$Then) {
+# Check the cached zip against the pinned sha256 and hand back the esptool.exe in $Dir, as unpacked from it. The pin is
+# the zip's sha256, not the binary's: the zip stays in the cache, and the esptool.exe that runs is byte for byte one in a
+# zip checked on this run, never one something else could have changed since. Under the lock only.
+function Expand-PinnedEsptool([string]$Zip, [string]$Want, [string]$Dir) {
   $got = Get-Sha256 $Zip
   if ($got -ne $Want) {
-    Warn "   sha256 mismatch for $ESPTOOL_ASSET $From (pinned $($Want.Substring(0, 12)), got $($got.Substring(0, 12))) $Dash $Then"
+    Warn "   sha256 mismatch for $ESPTOOL_ASSET in the cache (pinned $($Want.Substring(0, 12)), got $($got.Substring(0, 12))) $Dash fetching again"
     Remove-Item -LiteralPath $Zip -Force -ErrorAction SilentlyContinue
     Remove-EsptoolFolder $Dir
     return $false
@@ -247,28 +246,61 @@ function Expand-PinnedEsptool([string]$Zip, [string]$Want, [string]$Dir, [string
   return $true
 }
 
-function Install-EsptoolFrom([string]$Url, [string]$Want, [string]$Dir) {
+# One run at a time checks, moves into place and unpacks the cached zip: $Dir.lock, opened with no sharing. A second
+# flash waits here, polling for about 120 s, then finds the finished folder unchanged. Windows lets the lock go when
+# its process ends, however it ends, so a dead holder needs no takeover.
+function Open-EsptoolLock([string]$Dir) {
+  New-Item -ItemType Directory -Force -Path (Split-Path -Parent $Dir) | Out-Null
+  for ($poll = 0; $poll -lt 600; $poll++) {
+    Test-Cancel
+    try { return [IO.File]::Open("$Dir.lock", [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None) }
+    catch [IO.IOException] { Start-Sleep -Milliseconds 200 }
+  }
+  Die "another flash is unpacking esptool $Dash wait for it to finish, then run this again"
+}
+
+# The pinned esptool.exe in $Dir, from the cached zip, or from $Part, a download checked against the pin, moved onto it.
+# Under the lock: that move, the zip's pin check, the compare and any unpack or delete.
+function Use-CachedEsptool([string]$Dir, [string]$Want, [string]$Part) {
   $zip = Join-Path $CACHE_DIR $ESPTOOL_ASSET
-  if (-not (Save-Url $Url $zip)) { Remove-Item -LiteralPath $zip -Force -ErrorAction SilentlyContinue; return $false }
-  Expand-PinnedEsptool $zip $Want $Dir "from $Url" 'not installing'
+  $lock = Open-EsptoolLock $Dir
+  try {
+    if ($Part) {
+      if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force }
+      [IO.File]::Move($Part, $zip)
+    }
+    if (Test-Path -LiteralPath $zip) { return (Expand-PinnedEsptool $zip $Want $Dir) }
+    if (Test-Path -LiteralPath $Dir) {
+      # Every cache a flasher before #5167 left: the folder alone, with nothing to check it against.
+      Remove-EsptoolFolder $Dir
+      Warn "   cached esptool $Dir has no archive to check $Dash fetching again"
+    }
+    return $false
+  } finally { $lock.Dispose() }
+}
+
+# The download lands under a name of this run's own beside the cache's zip and is checked there: one cut short is
+# never read as the cache's zip, and the finally removes it however the run ends.
+function Install-EsptoolFrom([string]$Url, [string]$Want, [string]$Dir) {
+  $part = (Join-Path $CACHE_DIR $ESPTOOL_ASSET) + '.part.' + [Guid]::NewGuid().ToString('N')
+  try {
+    if (-not (Save-Url $Url $part)) { return $false }
+    $got = Get-Sha256 $part
+    if ($got -ne $Want) {
+      Warn "   sha256 mismatch for $ESPTOOL_ASSET from $Url (pinned $($Want.Substring(0, 12)), got $($got.Substring(0, 12))) $Dash not installing"
+      return $false
+    }
+    Use-CachedEsptool $Dir $Want $part
+  } finally { Remove-Item -LiteralPath $part -Force -ErrorAction SilentlyContinue }
 }
 
 function Install-Esptool {
   $dir = Join-Path $CACHE_DIR "esptool\$ESPTOOL_VERSION"
-  $zip = Join-Path $CACHE_DIR $ESPTOOL_ASSET
   $pinned = Get-PinnedEsptoolSha $ESPTOOL_ASSET
   # Only the pin vouches for an esptool, never the mirror's own .sha256: whoever can write the bucket, or set
   # GCS_BUCKET or FLASHER_BASE, could vouch for their own. With no pin, nothing is downloaded and nothing cached
   # runs: an older flasher installed one on the mirror's word.
-  if ($pinned) {
-    if (Test-Path -LiteralPath $zip) {
-      if (Expand-PinnedEsptool $zip $pinned $dir 'in the cache' 'fetching again') { return }
-    } elseif (Test-Path -LiteralPath $dir) {
-      # Every cache a flasher before #5167 left: the folder alone, with nothing to check it against.
-      Remove-EsptoolFolder $dir
-      Warn "   cached esptool $dir has no archive to check $Dash fetching again"
-    }
-  }
+  if ($pinned -and (Use-CachedEsptool $dir $pinned '')) { return }
   New-Item -ItemType Directory -Force -Path $CACHE_DIR | Out-Null
   Say ">> installing esptool $ESPTOOL_VERSION ($ESPTOOL_ASSET)"
   if ($pinned) {

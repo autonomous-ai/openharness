@@ -463,10 +463,10 @@ describe("/flash-circle.sh unpacks one run at a time, from a checked download", 
     if (archive) writeFileSync(join(cacheDir, asset), readFileSync(vendor));
 
     // A run leads its own process group, as a terminal's foreground job does, so a signal to the group reaches all of
-    // it. Each ends on its own 30 s timeout first, with what it printed.
-    function run() {
+    // it. Each ends on its own timeout before the test's, with what it printed.
+    function run(timeout = 30_000) {
       const child = spawn("bash", [script, "--esptool-path"], {
-        timeout: 30_000,
+        timeout,
         detached: true,
         env: {
           PATH: `${bin}:/usr/bin:/bin`, HOME: join(root, "home"), HARNESS_FLASHER_CACHE: cacheDir,
@@ -606,11 +606,12 @@ kill -KILL 0`,
   });
 
   // The wait is counted in polls of 0.2 s, so a sleep that returns at once and logs each poll shows the bound in full.
-  it("waits about 120 s for a lock a running process holds, then stops with what to do", async () => {
+  // 600 polls take about 10 s on a Mac, each starting three programs: the run gets 80 s.
+  it("waits about 120 s for a lock a running process holds, then stops with what to do", { timeout: 90_000 }, async () => {
     const fixture = cache({ archive: true, sleep: ({ root }) => `printf '%s\\n' "$1" >> '${root}/slept'` });
     symlinkSync(`${process.pid}:alive`, fixture.lock);
     try {
-      const result = await fixture.run().done;
+      const result = await fixture.run(80_000).done;
       expect(result.stderr).toContain(busy);
       expect(result.status).toBe(1);
       expect(result.printed).toBe("");
