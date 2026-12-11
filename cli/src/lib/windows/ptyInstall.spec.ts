@@ -632,6 +632,19 @@ describe('retireBinFiles', () => {
     expect(left).toEqual([{ name: 'hn.exe', error: expect.objectContaining({ code: 'EBUSY' }) }])
   })
 
+  // Gone between the refused delete and the rename (it exited and something else removed it): what the retire wanted.
+  it('returns nothing when the hn.exe it was moving aside is gone meanwhile', () => {
+    writeFileSync(join(bin, 'hn.exe'), 'old harness.exe')
+    const { fs } = heldHn(1)
+    const rename = fs.rename
+    fs.rename = (a, b) => {
+      if (basename(a) === 'hn.exe') rmSync(a, { force: true })
+      rename(a, b)
+    }
+    expect(retireBinFiles(root, fs)).toEqual([])
+    expect(hnFiles()).toEqual([])
+  })
+
   it('returns nothing when there is no hn.exe', () => {
     expect(retireBinFiles(root)).toEqual([])
   })
