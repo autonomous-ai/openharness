@@ -4108,13 +4108,19 @@ class AppNotifier extends ChangeNotifier {
   int _paneResizeRequest = 0;
   int get paneResizeRequest => _paneResizeRequest;
   void beginPaneResize() {
-    if (panes.length < 2 || zoomedPaneId != null) return;
+    // List draws one pane on the right: no divider to drag (#5144).
+    if (panes.length < 2 || zoomedPaneId != null || paneListShown) return;
     _paneResizeRequest++;
     notifyListeners();
   }
 
   PaneSplitRequest? preparePaneSplit(PaneResizeAxis axis, {int? paneId}) {
-    if (zoomedPaneId != null || harnessRoom(activeSwarm) == 0) return null;
+    // Two terminals side by side is not List's (#5144), as it is not zoom's.
+    if (zoomedPaneId != null ||
+        paneListShown ||
+        harnessRoom(activeSwarm) == 0) {
+      return null;
+    }
     final targetId = paneId ?? focusedPaneId;
     final before = activeSwarm.arranged;
     final minimum = activeSwarm.arrangedMinimum;
@@ -5206,6 +5212,13 @@ class AppNotifier extends ChangeNotifier {
     }
     final tab = activeSwarm;
     if (tab.isStore || tab.isOrchestrator) return const [];
+    // List shows the selected row alone; the rest are offstage (#5144).
+    final row = tab.zoomedPaneId == null && paneListShownIn(tab)
+        ? paneListSelectedIn(tab)
+        : null;
+    if (row != null) {
+      return [if (row.machineId == machineId) ?row.agentId];
+    }
     return [
       for (final pane in tab.panes)
         if (pane.machineId == machineId &&
@@ -19612,6 +19625,14 @@ class AppNotifier extends ChangeNotifier {
   /// not as a step.
   void focusPaneVertically(int delta) {
     if (_enterGridFromTabStrip()) return;
+    // In List the arrows walk the rows in order and come round (#5144): the
+    // rows are one column, so the next one is the one the arrow points at.
+    if (paneListShown) {
+      final rows = paneListRows(panes);
+      final at = rows.indexOf(paneListSelected!);
+      focusPane(rows[(at + delta) % rows.length].id, reveal: true);
+      return;
+    }
     final to = _neighbour(dx: 0, dy: delta) ?? _wrapVertically(delta);
     if (to != null) focusPane(panes[to].id, reveal: true);
   }
@@ -19672,6 +19693,12 @@ class AppNotifier extends ChangeNotifier {
     // one end would make the same key mean "go left" in the middle of the grid
     // and "do nothing" at its edge, which is a key people stop trusting.
     if (_enterGridFromTabStrip()) return;
+    // In List the ring is the shown row's group and the rail: the side
+    // arrows never switch rows, which is ⌘↑/⌘↓'s job (#5144).
+    if (paneListShown) {
+      _focusInListGroup(delta);
+      return;
+    }
     if (railFocused) {
       if (panes.isEmpty) return;
       unfocusRail();
@@ -19703,9 +19730,38 @@ class AppNotifier extends ChangeNotifier {
   void movePaneDirection({required int dx, required int dy}) {
     final id = focusedPaneId;
     if (id == null) return;
+    // In List ⇧⌘↑/⇧⌘↓ move the shown row one place, a move and not a swap,
+    // stopping at the ends; a row has nothing beside it (#5144).
+    if (paneListShown) {
+      if (dy == 0) return;
+      final row = paneListSelected!;
+      final to = paneListRows(panes).indexOf(row) + dy.sign;
+      if (to >= 0) movePaneRow(row.id, to);
+      return;
+    }
     final to = _neighbour(dx: dx, dy: dy);
     if (to == null) return;
     reorderPane(id, panes[to].id, reveal: true);
+  }
+
+  /// ⌘← / ⌘→ in List: through the shown row's group as drawn (its viewers,
+  /// then the pane), then the rail, and back into the same group.
+  void _focusInListGroup(int delta) {
+    final group = paneListGroup(panes, paneListSelected!);
+    final edge = delta < 0 ? group.last : group.first;
+    if (railFocused) {
+      unfocusRail();
+      focusPane(edge.id, reveal: true);
+      return;
+    }
+    final to = group.indexWhere((pane) => pane.id == focusedPaneId) + delta;
+    if (to >= 0 && to < group.length) {
+      focusPane(group[to].id, reveal: true);
+      return;
+    }
+    if (hasNavigationRail) focusRail();
+    // An empty rail is no seat, as in the grid: come round the group.
+    if (!railFocused) focusPane(edge.id, reveal: true);
   }
 
   /// The index of the tile in the given direction, or null at the edge.
