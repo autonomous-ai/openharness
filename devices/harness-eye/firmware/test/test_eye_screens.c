@@ -183,6 +183,40 @@ static void copy_per_screen(void)
     CHECK(image(&eye_icon_sun)->w == 32 && image(&eye_icon_sun)->pro_height == 32);
 }
 
+// Too dark is an error like Lens covered and Unplugged: the same heading in the same face and place, the same second
+// line, and its 32 x 32 amber sun in place of their face, centred, its foot where the face's box ends.
+static void too_dark_like_other_errors(void)
+{
+    static const struct { eye_screen_t screen; const char *head, *second; } errors[] = {
+        {EYE_SCR_COVERED, "Lens covered", "Uncover the lens"},
+        {EYE_SCR_UNPLUGGED, "Unplugged", "Plug into your Mac"},
+        {EYE_SCR_DARK, "Too dark", "Turn on the bench light"},
+    };
+    ht_run_t head[3], second[3], face;
+    for (int i = 0; i < 3; i++) {
+        view(errors[i].screen);
+        build(0);
+        CHECK(text(errors[i].head) && text(errors[i].second));
+        head[i] = *text(errors[i].head);
+        second[i] = *text(errors[i].second);
+        if (i == 0) {
+            CHECK(image(&eye_face_sleep));
+            face = *image(&eye_face_sleep);
+        }
+    }
+    for (int i = 1; i < 3; i++) {
+        CHECK(head[i].pro_font == head[0].pro_font && head[i].y == head[0].y && head[i].fg == head[0].fg);
+        CHECK(second[i].pro_font == second[0].pro_font && second[i].y == second[0].y && second[i].fg == second[0].fg);
+    }
+    view(EYE_SCR_DARK);
+    build(0);
+    const ht_run_t *sun = image(&eye_icon_sun);
+    CHECK(sun && !image(&eye_face_sleep) && sun->y + sun->pro_height == face.y + face.pro_height);
+    view(EYE_SCR_OFF);
+    build(0);
+    CHECK(text("Eye off") && text("Eye off")->pro_font == head[2].pro_font);
+}
+
 // The Verdict: the agent, the text in at most two lines in the ring's colour, the ring by the leading mark.
 static void verdict(void)
 {
@@ -436,6 +470,7 @@ int main(void)
     looking_names_asker_and_lab();
     signal_drawn_only_while_capturing();
     copy_per_screen();
+    too_dark_like_other_errors();
     verdict();
     long_names_stay_on_glass();
     frame_drawn_whole();
