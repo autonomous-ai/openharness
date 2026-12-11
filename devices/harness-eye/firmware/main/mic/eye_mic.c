@@ -13,6 +13,7 @@
 
 #include <stdatomic.h>
 #include <stdbool.h>
+#include <stdlib.h>
 
 #include "board/eye_pins.h"
 #include "driver/i2c.h"
@@ -43,7 +44,7 @@ static i2s_chan_handle_t s_rx;
 static SemaphoreHandle_t s_go, s_idle;   // a listen for the task; the task has stopped writing and posting
 static atomic_bool s_run;
 static volatile uint32_t s_lost;   // DMA buffers the driver dropped because the task fell behind (counted in its ISR)
-// The listen's, set by eye_mic_start before s_go. s_buf stays set until an eye_mic_stop finds the task stopped.
+// The listen's, set by eye_mic_start before s_go; s_buf is cleared by the eye_mic_stop that frees it.
 static uint32_t s_gen, s_bytes;
 static uint8_t *s_buf;
 
@@ -187,14 +188,6 @@ void eye_mic_start(uint32_t gen, uint8_t *buf, uint32_t bytes)
         post_fail(gen);
         return;
     }
-    if (s_buf) {
-        // The last listen's task never stopped (its stop logged `eye mic stuck`) and may still write into its buffer.
-        // This listen fails rather than share the task; its buffer was never the task's, so it goes now.
-        ESP_LOGE(TAG, "eye mic fail busy");
-        heap_caps_free(buf);
-        post_fail(gen);
-        return;
-    }
     s_gen = gen;
     s_buf = buf;
     s_bytes = bytes;
@@ -207,10 +200,11 @@ void eye_mic_stop(void)
     if (!s_buf) return;   // no listen started, or its start failed
     atomic_store(&s_run, false);
     if (xSemaphoreTake(s_idle, pdMS_TO_TICKS(EYE_MIC_STOP_MS)) != pdTRUE) {
-        // Freed now, the buffer could take the task's late writes into someone else's memory. Kept, the next stop
-        // frees it once the task is seen stopped.
+        // The task may still run I2S0 and write into the buffer. Returning would let the machine turn the LED and the
+        // dot off while the mic may record, as the camera's halt would: the reboot stops I2S0 instead, and a hold's
+        // off was saved before this stop.
         ESP_LOGE(TAG, "eye mic stuck");
-        return;
+        abort();
     }
     heap_caps_free(s_buf);
     s_buf = NULL;

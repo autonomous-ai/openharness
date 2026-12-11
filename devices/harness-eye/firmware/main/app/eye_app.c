@@ -34,6 +34,11 @@ static const char *TAG = "eye";
 
 enum {
     QUEUE_LEN = 16,
+    // Slots host frames never take. The machine waits on the camera and the mic at a stop, and their posts wait for
+    // room, so a host flooding frames must never hold the last slot one of them needs. Host frames hold at most the
+    // other 8; the tick (at most one), the wheel and VBUS (a person's pace) and the capture tasks (the camera at most
+    // one event in flight past a stop, the mic one 128 ms chunk) share these.
+    HOST_RESERVE = 8,
     // The machine task draws too, and the deepest draw takes about 5.7 KB (the Pro's ht_pro_width measures in a 4 KB
     // buffer), beside a step's frames (each under run.sh's 2 KB cap) and a log line's vsnprintf.
     MACHINE_STACK = 12288,
@@ -42,7 +47,6 @@ enum {
     POLL_STACK = 4096,
     POLL_PRIO = 4,
     POLL_MS = 20,
-    HOST_WAIT_MS = 100,
     FULL_LOG_MS = 10000,   // `eye queue full` at most this often, so a flood costs the log budget one line per 10 s
     LED_LEVEL = 64,
 };
@@ -53,8 +57,8 @@ static QueueHandle_t s_queue;
 static uint32_t s_init_ms;   // the machine's init time: every event is stamped after it
 static bool s_off, s_host;   // what the machine starts with; the poll starts from the same VBUS
 
-// A tick carries only the time, so a second one queued behind the first says nothing new. At most one waits, and the
-// queue keeps its room for the host's frames and for the camera's and the mic's buffers, whose posts wait for room.
+// A tick carries only the time, so a second one queued behind the first says nothing new. At most one waits, so ticks
+// never crowd out the events that carry a buffer or a press.
 static atomic_bool s_tick_queued;
 
 // The machine task's own.
@@ -209,7 +213,9 @@ void eye_app_init(void)
 void eye_app_post_host(const eye_event_t *ev)
 {
     static uint32_t dropped, logged_at;   // the reader task's own
-    if (xQueueSend(s_queue, ev, pdMS_TO_TICKS(HOST_WAIT_MS)) == pdTRUE) return;
+    // Never waits. Only this task posts host frames, and only while fewer than QUEUE_LEN - HOST_RESERVE slots are
+    // taken, so host frames never hold more than that many, whatever the other tasks post meanwhile.
+    if (uxQueueSpacesAvailable(s_queue) > HOST_RESERVE && xQueueSend(s_queue, ev, 0) == pdTRUE) return;
     const uint32_t now = now_ms();
     if (dropped++ == 0 || now - logged_at >= FULL_LOG_MS) {
         logged_at = now;

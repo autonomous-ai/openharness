@@ -14,6 +14,6 @@ void eye_mic_init(eye_post_fn post);
 // Records `bytes` into buf, posting an EV_PCM of `gen` per 4096 B as they fill (the last one shorter), or EV_MIC_FAIL.
 // The mic owns buf from here: eye_mic_stop frees it. A NULL buf (its allocation failed) posts EV_MIC_FAIL.
 void eye_mic_start(uint32_t gen, uint8_t *buf, uint32_t bytes);
-// Returns when the mic's task writes and posts no more, then frees the buffer. Bounded at 500 ms: past it the task
-// may still write there, so it logs `eye mic stuck` and keeps the buffer.
+// Returns when the mic's task writes and posts no more, then frees the buffer. Bounded at 500 ms: past it the mic may
+// still be recording, so it logs `eye mic stuck` and aborts, and the reboot stops I2S0.
 void eye_mic_stop(void);
