@@ -1,0 +1,232 @@
+// One Eye's link: which of the fleet's Eye ports to open, the greeting, the rhythm, and the bytes in and out.
+//
+// The Eye greets every 2 s with no session and every 15 s with one, mid-ask too, each hello carrying a `boot` drawn
+// once per boot (#5153). A `welcome` clears any ask on the Eye's screen, so only a hello with a new `boot` gets one:
+// that hello is the Eye restarted, which ends whatever was asked of it before.
+import { errorKind } from '../../lib/log.js'
+import { CableDecoder, CableType } from '../cableFrame.js'
+import type { CablePort } from '../cableSession.js'
+import { EYE_INTERFACE, type DialPort } from '../serial.js'
+import { EYE_PRODUCT, encodeEyeMessage, readEyeMessage, type EyeHostMessage, type EyeMessage } from './eyeWire.js'
+
+export interface EyeLinkDeps {
+  log(line: string): void
+  /** After welcome; never hello or pong. */
+  heard(message: EyeMessage): void
+  /** Img and Pcm frames, after welcome. */
+  data(kind: 'img' | 'pcm', bytes: Uint8Array): void
+  /** `eye:<SERIAL>:2` once greeted; undefined when it goes or restarts. */
+  up(id: string | undefined): void
+}
+
+type OpenEyePort = (port: DialPort, onData: (chunk: Buffer) => void, onClosed: (why: string) => void) => Promise<CablePort | null>
+
+export interface EyeLink {
+  seen(ports: DialPort[], open: OpenEyePort): void
+  /** False, and nothing written, unless greeted on the open port. */
+  send(message: EyeHostMessage): boolean
+  stop(): Promise<void>
+}
+
+/** A hello must come this soon after the open, and once greeted no byte may be missing this long. */
+const SILENCE_MS = 20_000
+const PING_MS = 5_000
+const RETRY_MS = 5_000
+
+/** Half an emoji in any string: JSON writes it as an escape the Eye's parser refuses whole, so it goes as `?`, as the
+ *  dial's sender writes it (`dialJson`, cableSession.ts). A name cut at 64 characters can end in one. */
+const LONE_SURROGATE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g
+
+function eyeReads<T>(value: T): T {
+  if (typeof value === 'string') return value.replace(LONE_SURROGATE, '?') as T
+  if (Array.isArray(value)) return value.map(eyeReads) as T
+  if (typeof value === 'object' && value !== null) {
+    return Object.fromEntries(Object.entries(value).map(([key, field]) => [key, eyeReads(field)])) as T
+  }
+  return value
+}
+
+interface Open {
+  port: DialPort
+  cable: CablePort | null
+  decoder: CableDecoder
+  /** The greeted boot; undefined until the first eye hello of this open is welcomed. */
+  boot: number | undefined
+  openedAt: number
+  lastByte: number
+  watchdog: ReturnType<typeof setTimeout> | null
+  pinger: ReturnType<typeof setInterval> | null
+  ended: boolean
+}
+
+const samePort = (a: DialPort, b: DialPort) => a.path === b.path && a.session === b.session
+const eyeId = (port: DialPort) => `eye:${port.serialNumber?.toUpperCase() ?? port.path}:${EYE_INTERFACE}`
+
+export function createEyeLink(deps: EyeLinkDeps): EyeLink {
+  let current: Open | null = null
+  let opening: Promise<void> | null = null
+  let lastOpen: OpenEyePort | null = null
+  let retryAt = 0
+  let stopped = false
+  let aloneSaid = false
+  /** Ports that did not greet as an Eye, by path, each with the attachment it was judged on. */
+  const notEye = new Map<string, string | undefined>()
+
+  const judged = (port: DialPort) => notEye.has(port.path) && notEye.get(port.path) === port.session
+
+  function start(port: DialPort, open: OpenEyePort): void {
+    const o: Open = {
+      port, cable: null, decoder: new CableDecoder(), boot: undefined, openedAt: 0, lastByte: 0,
+      watchdog: null, pinger: null, ended: false,
+    }
+    current = o
+    const run = (async () => {
+      let cable: CablePort | null = null
+      try {
+        cable = await open(port, (chunk) => onData(o, chunk), () => onClosed(o))
+      } catch (error) {
+        deps.log(`[eye] link · open failed (${errorKind(error)})`)
+      }
+      if (o.ended) {
+        await cable?.close('eye gone').catch(() => {})
+        return
+      }
+      if (!cable) {
+        // Null is the fleet's answer (stopped, USB not this account's, the port held): no timer, the next scan asks.
+        current = null
+        retryAt = Date.now() + RETRY_MS
+        return
+      }
+      o.cable = cable
+      o.openedAt = o.lastByte = Date.now()
+      arm(o, o.openedAt + SILENCE_MS)
+    })()
+    opening = run
+    void run.finally(() => { if (opening === run) opening = null })
+  }
+
+  /** One timer for both 20 s rules, moved on lazily rather than reset at every byte of a photo. */
+  function arm(o: Open, at: number): void {
+    o.watchdog = setTimeout(() => watch(o), Math.max(0, at - Date.now()))
+  }
+
+  function watch(o: Open): void {
+    o.watchdog = null
+    if (o.boot === undefined) {
+      notAnEye(o)
+      return
+    }
+    const due = o.lastByte + SILENCE_MS
+    if (Date.now() < due) {
+      arm(o, due)
+      return
+    }
+    deps.log('[eye] link · silent 20 s')
+    void drop(o)
+    // An open reboots the Eye, so the reopened port greets with a new boot.
+    if (lastOpen && !stopped) start(o.port, lastOpen)
+  }
+
+  function notAnEye(o: Open): void {
+    deps.log('[eye] link · not an eye')
+    notEye.set(o.port.path, o.port.session)
+    void drop(o)
+  }
+
+  /** Detach `o` and close its port. Its own onClosed then finds it is no longer current and says nothing. */
+  function drop(o: Open): Promise<void> {
+    if (current === o) current = null
+    if (o.ended) return Promise.resolve()
+    o.ended = true
+    if (o.watchdog) clearTimeout(o.watchdog)
+    if (o.pinger) clearInterval(o.pinger)
+    o.watchdog = o.pinger = null
+    if (o.boot !== undefined) deps.up(undefined)
+    return o.cable?.close('eye link closed').catch(() => {}) ?? Promise.resolve()
+  }
+
+  function onClosed(o: Open): void {
+    if (current !== o) return
+    deps.log('[eye] link · closed')
+    void drop(o)
+  }
+
+  function onData(o: Open, chunk: Buffer): void {
+    if (o.ended) return
+    o.lastByte = Date.now()
+    o.decoder.feed(chunk, (frame) => {
+      if (o.ended) return
+      if (frame.type === CableType.Json) {
+        const message = readEyeMessage(frame.payload)
+        if (message?.t === 'hello') hello(o, message)
+        else if (message && message.t !== 'pong' && o.boot !== undefined) deps.heard(message)
+      } else if (o.boot !== undefined) {
+        if (frame.type === CableType.Img) deps.data('img', frame.payload)
+        else if (frame.type === CableType.Pcm) deps.data('pcm', frame.payload)
+      }
+    })
+  }
+
+  function hello(o: Open, message: Extract<EyeMessage, { t: 'hello' }>): void {
+    // Before the open resolves there is nothing to answer on; the next hello comes in 2 s.
+    if (!o.cable) return
+    if (message.product !== EYE_PRODUCT) {
+      notAnEye(o)
+      return
+    }
+    if (message.boot === o.boot) return
+    if (o.boot !== undefined) {
+      deps.log('[eye] link · restarted')
+      deps.up(undefined)
+    }
+    o.boot = message.boot
+    write(o, { t: 'welcome', proto: 1 })
+    o.pinger ??= setInterval(() => write(o, { t: 'ping' }), PING_MS)
+    deps.up(eyeId(o.port))
+  }
+
+  function write(o: Open, message: EyeHostMessage): boolean {
+    let frame: Uint8Array
+    try {
+      frame = encodeEyeMessage(eyeReads(message))
+    } catch (error) {
+      deps.log(`[eye] link · dropped a frame (${errorKind(error)})`)
+      return false
+    }
+    o.cable!.write(frame).catch((error: unknown) => {
+      if (current !== o) return
+      deps.log(`[eye] link · write failed (${errorKind(error)})`)
+      void drop(o)
+    })
+    return true
+  }
+
+  return {
+    seen(ports, open) {
+      if (stopped) return
+      lastOpen = open
+      // A verdict lasts while its port is listed: unplugged, it is forgotten.
+      for (const path of [...notEye.keys()]) if (!ports.some((port) => port.path === path)) notEye.delete(path)
+      const candidates = ports.filter((port) => !judged(port))
+      if (current && !candidates.some((port) => samePort(port, current!.port))) void drop(current)
+      const inUse = current?.port ?? candidates[0]
+      if (candidates.some((port) => !samePort(port, inUse))) {
+        if (!aloneSaid) deps.log('[eye] link · second eye left alone')
+        aloneSaid = true
+      } else {
+        aloneSaid = false
+      }
+      if (!current && candidates[0] && Date.now() >= retryAt) start(candidates[0], open)
+    },
+    send(message) {
+      const o = current
+      if (!o || o.ended || o.boot === undefined || !o.cable) return false
+      return write(o, message)
+    },
+    async stop() {
+      stopped = true
+      if (current) await drop(current)
+      await opening
+    },
+  }
+}
