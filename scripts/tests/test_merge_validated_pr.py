@@ -232,6 +232,16 @@ class MergeTests(unittest.TestCase):
         self.assertEqual(result["pr_evidence"]["reused"], {"mobile": record})
         self.assertIn("reused mobile from https://github.com/owner/repo/actions/runs/99", (self.output / "merge.md").read_text())
 
+    def test_on_a_moved_main_reuse_is_rederived_by_live_mains_planner_against_the_reviewed_base(self):
+        # A reviewed base may be a commit main merged from a branch, never main's own tip: its planner is not main's.
+        record = self.reused_receipt()
+        loader, calls = self.main_planner(lambda receipt: receipt["reused"])
+        main = self.client.actual_base = self.main_commit({"docs/other.md": "x\n"})
+        result = self.finish(automatic=True)
+        self.assertEqual(result["status"], "clear", result.get("error"))
+        loader.assert_called_once_with(self.root, main)
+        self.assertEqual(calls, [(self.root, {"mobile": record}, self.base, ("main's reader", self.client))])
+
     def test_reuse_that_mains_planner_refuses_or_cannot_check_blocks_the_merge(self):
         self.reused_receipt()
 
@@ -404,7 +414,7 @@ class MergeTests(unittest.TestCase):
         self.assertEqual(result["main_moved"], dict(overlap=True, main_files=1, pr_files=2, overlapping_files=1,
                                                     overlapping_components=1, clear=False))
         self.assertNotIn("cableSession", json.dumps(result["main_moved"]))
-        loader.assert_called_once_with(self.root, self.base)
+        loader.assert_called_once_with(self.root, main)  # main's live commit, which contains the reviewed base
 
     def test_components_are_unknown_when_mains_planner_cannot_load_and_the_overlap_still_refuses(self):
         self.owners_planner(error=ValueError("main's planner cannot verify reused results (X)"))
