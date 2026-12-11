@@ -1,19 +1,19 @@
 /**
- * The leader's computer for `harness keys` (docs/plans/2026-12-08-leader-sends-keys-design.md,
- * docs/plans/2026-12-10-account-agent-messages-design.md section 6): it checks a key command whole, names the target over
- * the whole account as `harness send` does, keeps the sender to 60 keys a minute, and hands the command to the target's
- * computer, this one or another of the person's own over the paired relay. The target's computer judges the leader
- * (keyPress.ts); this one refuses early what it can tell itself, so a command is never pressed in part, a key outside
- * the list never leaves it, and a computer too old to judge it is never asked. Every command that reaches it, sent or
- * refused, is counted and logged once here: the receiving computer counts nothing, and the command line refuses a line
- * with no teammate or key before it.
+ * The sender's computer for `harness keys` (docs/plans/2026-12-10-account-agent-messages-design.md section 6,
+ * docs/plans/2026-12-11-remove-tab-leader-design.md): it checks a key command whole, names the target over the whole
+ * account as `harness send` does, keeps the sender to 60 keys a minute, and hands the command to the target's computer,
+ * this one or another of the person's own over the paired relay. The target's computer judges the sender (keyPress.ts);
+ * this one refuses early what it can tell itself, so a command is never pressed in part, a key outside the list never
+ * leaves it, and a computer too old to judge it is never asked. Every command that reaches it, sent or refused, is
+ * counted and logged once here: the receiving computer counts nothing, and the command line refuses a line with no
+ * teammate or key before it.
  */
 import type { AGENT_KEYS_REFUSALS, ProductUsageMetric } from '../lib/productUsageContract.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import { ambiguousText } from './accountNames.js'
 import type { Directory, Member } from './directory.js'
 import {
-  checkKeys, KEYS_TIMES, keysLogLine, keysRefusal, type KeyPressRequest, type KeyPressResult, KeyRate, type KeysCode, type KeysEntry,
+  checkKeys, KEYS_TIMES, keysLogLine, keysRefusal, type KeyPressRequest, type KeyPressResult, type KeyRate, type KeysCode, type KeysEntry,
   type RefusalSaid,
 } from './keys.js'
 import type { LogTab } from './logTabs.js'
@@ -38,14 +38,12 @@ export interface KeySendDeps {
   mates(me: Member, name: string): Promise<{ mates: Mate[]; myName: string }>
   /** `harness send`'s name matching (accountNames.ts `matchNamed`). */
   match(name: string, mates: Mate[]): Mate[]
-  /** The command's tab and the tabs it is logged under here (logTabs.ts `logTabsFor`); else why it has none: NOT_LEADER
-   *  for a sender in none of the account's tabs, which leads none of them, THEIR_TAB for an own harness working in another
-   *  account's tab, whose leader is that account's to name. */
-  logTabs(me: Member, mate: Member): { tabId: string; tabs: LogTab[] } | 'NOT_LEADER' | 'THEIR_TAB'
+  /** The command's tab and the tabs it is logged under here (logTabs.ts `logTabsFor`); else why it has none:
+   *  NOT_IN_ACCOUNT for a sender in none of the account's tabs, THEIR_TAB for an own harness working in another account's
+   *  tab. */
+  logTabs(me: Member, mate: Member): { tabId: string; tabs: LogTab[] } | 'NOT_IN_ACCOUNT' | 'THEIR_TAB'
   /** What the target computer's last `who` answer said: the account mark, none, or no answer. */
   scope(machineId: string): 'account' | 'old' | 'unknown'
-  /** Whether a harness leads one of the account's tabs, as the tabs read for this command say (directory.ts `leads`). */
-  leads(member: Member): boolean
   /** A computer's name as the person knows it: this one's in the history of where the keys came from, the target's in
    *  "Update Harness on <computer>." */
   computer(machineId: string): string
@@ -69,11 +67,12 @@ export interface KeySendDeps {
 }
 
 /** Each refusal's measure, keyed by every code: a code added to keys.ts cannot go uncounted. Another account's harness
- *  or tab counts with a request from a computer that is not the one it names, as each is a harness or a computer that
- *  is not the person's own. A name no harness of the account has keeps the measure it had when only tabmates were named. */
+ *  or tab, and a sender in none of the account's tabs, count with a request from a computer that is not the one it
+ *  names, as each is a harness or a computer that is not the person's own. A name no harness of the account has keeps
+ *  the measure it had when only tabmates were named. */
 const REASONS: Record<KeysCode, typeof AGENT_KEYS_REFUSALS[number]> = {
   USAGE: 'usage', BAD_KEY: 'bad_key', ONE_DIGIT: 'digits', TOO_MANY_KEYS: 'too_many', RATE_LIMITED: 'rate',
-  NOT_LEADER: 'not_leader', LEADS_TAB: 'leads_tab', UNKNOWN_RECIPIENT: 'not_in_tab', OTHER_ACCOUNT: 'not_yours',
+  NOT_IN_ACCOUNT: 'not_yours', UNKNOWN_RECIPIENT: 'not_in_tab', OTHER_ACCOUNT: 'not_yours',
   THEIR_TAB: 'not_yours', NOT_YOURS: 'not_yours', TOO_OLD: 'too_old', CHANGED: 'changed', OFFLINE: 'offline', UNCONFIRMED: 'unconfirmed', NOT_RUNNING: 'not_running',
   KEY_NOT_TAKEN: 'not_taken', PANE_BUSY: 'busy', TEAMMATE_OFF: 'off', DIRECTORY_UNAVAILABLE: 'other',
 }
@@ -87,9 +86,9 @@ export function metricOf(code: KeysCode | string): ProductUsageMetric {
 }
 
 /**
- * What another machine's answer means for the sender. Its refusal comes in its own code; a machine with no
- * `press_account` (UNKNOWN_ACTION), a daemon with no Agent Messages for it (UNSUPPORTED), or one that judges by its tab
- * rule alone (NOT_IN_TAB, from before the account's rules: the design's section 7), is too old. Only a request that never left
+ * What another machine's answer means for the sender. Its refusal comes in its own code; a machine with no `press_keys`
+ * (UNKNOWN_ACTION), a daemon with no Agent Messages for it (UNSUPPORTED), or one that judges by its tab rule alone
+ * (NOT_IN_TAB, from before the account's rules: the design's section 7), is too old. Only a request that never left
  * this computer is offline: after it left, a line that closed or went quiet, or a fault of the other computer's own,
  * may have come after the keys went in (UNCONFIRMED).
  */
@@ -103,10 +102,6 @@ function relayCode(error: unknown): KeysCode {
 const refusal = <C extends KeysCode>(code: C, said: RefusalSaid<C>): MessageError => new MessageError(code, keysRefusal(code, said))
 
 export function createKeySend(deps: KeySendDeps): (payload: Record<string, unknown>) => Promise<{ id: string; state: 'sent' }> {
-  /** Each sender's keys of the commands refused here and kept in this computer's log, in the last minute: as many as it
-   *  may press, apart from them, so a refusal takes nothing of a leader's keys and a sender that leads no tab, looping,
-   *  fills the log no faster than a leader presses keys (security review, 2026-12-11). */
-  const refusals = new KeyRate()
   /** The command, refused in the order the sender can act on: its own pane and setting, the keys, then the teammate.
    *  `seen.across`, whether the teammate shares no tab with the sender, for the measure. */
   async function keys(payload: Record<string, unknown>, checked: ReturnType<typeof checkKeys>, seen: { across: boolean }): Promise<string> {
@@ -134,7 +129,7 @@ export function createKeySend(deps: KeySendDeps): (payload: Record<string, unkno
     const placed = deps.logTabs(me, mate.member)
     if (typeof placed === 'string') {
       // Agent Messages turned off while the teammates' machines were asked for names leaves no tab either: said as
-      // `harness send` says it, not as no leader or another account's tab.
+      // `harness send` says it, not as a sender outside the account or another account's tab.
       if (!deps.on()) throw new MessageError('MESSAGES_OFF', deps.offText)
       throw refusal(placed, { name: mate.name })
     }
@@ -142,9 +137,9 @@ export function createKeySend(deps: KeySendDeps): (payload: Record<string, unkno
     // listed is the one tab both are in.
     seen.across = placed.tabs.length > 0 && placed.tabs.every((tab) => tab.other !== undefined)
     if (way === 'relay') {
-      // Only a computer that knows the account's rules may judge keys: an older one judges by its tab rule alone, so
-      // a leader's keys would reach another leader there, and C-c too (the spec's section 7). Refused in a tab too,
-      // before the rate is taken: nothing is sent. One that answered no `who` is offline, never asked.
+      // Only a computer that knows the account's rules may judge keys: an older one judges by its tab rule alone, C-c
+      // included (the spec's section 7). Refused in a tab too, before the rate is taken: nothing is sent. One that
+      // answered no `who` is offline, never asked.
       const scope = deps.scope(mate.member.machineId)
       if (scope === 'old') throw refusal('TOO_OLD', { name: mate.name, computer: deps.computer(mate.member.machineId) })
       if (scope === 'unknown') throw refusal('OFFLINE', { name: mate.name })
@@ -160,20 +155,6 @@ export function createKeySend(deps: KeySendDeps): (payload: Record<string, unkno
       // The engine as this computer knows it, for the teammate's computer to tell the pane now holds another harness.
       ...(mate.known ? { engine: mate.engine } : {}),
     }
-    const entry: KeysEntry = { id: request.id, tabId: placed.tabId, from: request.from, to: request.to, keys: checked.keys, at, tabs: placed.tabs }
-    // The leader rule, judged here too from this computer's own tabs, before the rate is taken: the target's computer is
-    // never the only judge, as one rolled back since it last answered who judges by an older rule. Kept in this
-    // computer's log as the target computer's refusal would be, within the sender's refusals of the minute; past them,
-    // refused as over the rate and kept nowhere.
-    const judged = !deps.leads(me) ? 'NOT_LEADER' : deps.leads(mate.member) ? 'LEADS_TAB' : null
-    if (judged) {
-      const wait = refusals.wait(session.agentId, checked.keys.length, at)
-      if (wait > 0) throw refusal('RATE_LIMITED', { retryIn: wait })
-      refusals.take(session.agentId, checked.keys.length, at)
-      const text = keysRefusal(judged, { name: mate.name })
-      deps.record(entry, { error: judged }, text)
-      throw new MessageError(judged, text)
-    }
     const retryIn = deps.rate.wait(session.agentId, checked.keys.length, at)
     if (retryIn > 0) throw refusal('RATE_LIMITED', { retryIn })
     deps.rate.take(session.agentId, checked.keys.length, at)
@@ -182,9 +163,11 @@ export function createKeySend(deps: KeySendDeps): (payload: Record<string, unkno
       if ('error' in result) throw refusal(result.error, { name: mate.name, computer: deps.computer(mate.member.machineId) })
       return request.id
     }
-    // Under an action of its own: a computer from before the account's rules has none, answers UNKNOWN_ACTION, and is
-    // too old (`relayCode`), where its `press` would judge the command by its tab rule alone.
-    const result = await deps.ask(mate.member.machineId, { action: 'press_account', ...request }, KEYS_TIMES.ask).then(
+    const entry: KeysEntry = { id: request.id, tabId: placed.tabId, from: request.from, to: request.to, keys: checked.keys, at, tabs: placed.tabs }
+    // Under an action of its own: a computer from before #5165 has none, answers UNKNOWN_ACTION, and is too old
+    // (`relayCode`), where its `press_account` would judge the command by a tab's leader, which no backend serves now,
+    // and its `press`, from before the account's rules, by its tab rule alone.
+    const result = await deps.ask(mate.member.machineId, { action: 'press_keys', ...request }, KEYS_TIMES.ask).then(
       // An answer that is not `sent` says nothing of the keys: they may have gone in.
       (answer): KeyPressResult => (answer.state === 'sent' ? { state: 'sent' } : { error: 'UNCONFIRMED' }),
       (error: unknown): KeyPressResult => ({ error: relayCode(error) }))

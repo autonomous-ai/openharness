@@ -244,10 +244,10 @@ export const PRODUCT_USAGE_AGENT_BROWSER_METRICS = ['agent_browser_enabled', 'ag
   'agent_browser_notice_failed'] as const
 /** `harness keys`' commands (docs/plans/2026-12-08-leader-sends-keys-design.md, section 6): one counter per command that
  * reaches the sending computer's Agent Messages, sent or refused by reason (a command line with no teammate or key is
- * refused before it). Never a key, a name, a tab or an id. */
-export const AGENT_KEYS_REFUSALS = ['usage', 'bad_key', 'digits', 'too_many', 'rate', 'not_leader', 'not_in_tab',
-  'not_yours', 'too_old', 'changed', 'offline', 'unconfirmed', 'not_running', 'not_taken', 'busy', 'off', 'other',
-  'leads_tab'] as const
+ * refused before it). Never a key, a name, a tab or an id. `not_leader` and `leads_tab` went with the tab leader
+ * (docs/plans/2026-12-11-remove-tab-leader-design.md): an older CLI's report naming them keeps its other counters. */
+export const AGENT_KEYS_REFUSALS = ['usage', 'bad_key', 'digits', 'too_many', 'rate', 'not_in_tab', 'not_yours',
+  'too_old', 'changed', 'offline', 'unconfirmed', 'not_running', 'not_taken', 'busy', 'off', 'other'] as const
 export const PRODUCT_USAGE_AGENT_KEYS_METRICS = ['agent_keys_sent',
   ...AGENT_KEYS_REFUSALS.map(reason => `agent_keys_refused_${reason}` as const)] as const
 /** Agent Messages across the whole account (docs/plans/2026-12-10-account-agent-messages-design.md), counted on the

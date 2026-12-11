@@ -1,6 +1,6 @@
 /**
- * The keys a harness that leads a tab presses with `harness keys` in a harness of the account that leads none
- * (docs/plans/2026-12-08-leader-sends-keys-design.md, docs/plans/2026-12-10-account-agent-messages-design.md): which keys,
+ * The keys any harness of the account presses with `harness keys` in another harness of the account
+ * (docs/plans/2026-12-10-account-agent-messages-design.md, docs/plans/2026-12-11-remove-tab-leader-design.md): which keys,
  * how many, how often, and the words each refusal says. Keys only, never text: Enter for a held message, Esc for a popup,
  * one digit for a dialog's option, an arrow, Tab. No I/O here: the sending and the receiving computer both judge a
  * command by these rules.
@@ -8,8 +8,7 @@
 import type { LogTab } from './logTabs.js'
 import { isMessageId, NOT_FROM_ASKER, parseMessage, type Message, type Recipient, type Sender } from './model.js'
 
-/** No `C-c`, for an in-tab leader too (Ken, 2026-12-10, #5104): an older leader's `C-c` is refused here as any key not
- *  listed. */
+/** No `C-c`, from any harness (Ken, 2026-12-10, #5104): an older sender's `C-c` is refused here as any key not listed. */
 export const KEY_NAMES = ['Enter', 'Esc', 'Up', 'Down', 'Left', 'Right', 'Tab',
   '0', '1', '2', '3', '4', '5', '6', '7', '8', '9'] as const
 export type KeyName = typeof KEY_NAMES[number]
@@ -23,13 +22,13 @@ export const KEYS_LIMITS = { perCommand: 16, digits: 1, perMinute: 60, windowMs:
 
 /** How long each side of a command may take, from when the command reached it, so no side gives up while a press may
  *  still happen: the teammate's computer reaches its key door by `press`, which then answers within `door`; the
- *  leader's computer asks it, waiting `ask` (both of those, and the relay there and back), only while `ask` is left of
+ *  sender's computer asks it, waiting `ask` (both of those, and the relay there and back), only while `ask` is left of
  *  its own `send`; the command line waits `wait`, past `send`. `send` stays inside the daemon's wait for Agent Messages'
  *  answer (30 s, core/serviceLinks.ts), past which the command line hears SERVICE_UNAVAILABLE, a retry, while a press
  *  may still happen. */
 export const KEYS_TIMES = { press: 10_000, door: 5_000, ask: 20_000, send: 28_000, wait: 40_000 } as const
 
-export type KeysCode = 'USAGE' | 'BAD_KEY' | 'ONE_DIGIT' | 'TOO_MANY_KEYS' | 'RATE_LIMITED' | 'NOT_LEADER' | 'LEADS_TAB'
+export type KeysCode = 'USAGE' | 'BAD_KEY' | 'ONE_DIGIT' | 'TOO_MANY_KEYS' | 'RATE_LIMITED' | 'NOT_IN_ACCOUNT'
   | 'UNKNOWN_RECIPIENT' | 'OTHER_ACCOUNT' | 'THEIR_TAB' | 'NOT_YOURS' | 'TOO_OLD' | 'CHANGED' | 'OFFLINE'
   | 'UNCONFIRMED' | 'NOT_RUNNING' | 'KEY_NOT_TAKEN' | 'PANE_BUSY' | 'TEAMMATE_OFF' | 'DIRECTORY_UNAVAILABLE'
 
@@ -83,9 +82,9 @@ export function keysRefusal<C extends KeysCode>(code: C, said: RefusalSaid<C>): 
     case 'ONE_DIGIT': return 'One digit per command.'
     case 'TOO_MANY_KEYS': return `At most ${KEYS_LIMITS.perCommand} keys.`
     case 'RATE_LIMITED': return `${KEYS_LIMITS.perMinute} keys a minute: try again in ${said.retryIn ?? 60} s.`
-    case 'NOT_LEADER': return 'Only a harness that leads a tab presses keys.'
-    // A stuck leader goes to the person: no leader presses keys in another, the PM included.
-    case 'LEADS_TAB': return `${name} leads a tab: ask the person.`
+    // A sender in none of the account's own tabs, one its computer keeps out of the account (a guest's, or one working in
+    // another account's tab), or one on a computer that has not said it judges by the account's rules.
+    case 'NOT_IN_ACCOUNT': return 'Only a harness in your account\'s tabs presses keys.'
     case 'UNKNOWN_RECIPIENT': return `No harness named "${name}" in your account. harness send lists them.`
     // Another account's harness, or one on a computer another account owns or shares with this one.
     case 'OTHER_ACCOUNT': return `${name} is another account's.`

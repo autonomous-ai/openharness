@@ -108,8 +108,8 @@ function inTheirTabs(directory: Directory, here: string): Set<string> {
 
 /** A pane with an `accountId` is a roster's entry (sharedDirectory.ts), never the desk's word for one of the account's
  *  own: this account's own harness in another account's tab (`inTheirTabs`) is reached only inside its tabs, wherever its
- *  desk pane sits, an own tab included, which may name it to lead: it takes that account's messages, and as the account's
- *  it would carry them to every tab and press keys across the account (the leader, 2026-12-11, #5104). `own` says whether
+ *  desk pane sits, an own tab included: it takes that account's messages, and as the account's it would carry them to
+ *  every tab and press keys across the account (the leader, 2026-12-11, #5104). `own` says whether
  *  a desk pane is the account's harness: one on a machine the account does not list is another account's, which the desk
  *  carries only to show it, and so is one its computer keeps out of the account (a guest's, or one it marks as in
  *  another account's tab). `here`: this computer's machine id. */
@@ -140,22 +140,12 @@ export function inAccount(scope: AccountScope, member: Member): boolean {
   return scope.members.some((p) => same(p, member))
 }
 
-/** The `leader` of one of `scope.tabs`, listed in that tab as its own pane. Leadership comes from the account's own tab
- *  data alone, never from a request or another account's roster (the PM's condition, 2026-12-10): a leader may press
- *  keys in any harness of the account that leads none, so a leader another account could name would be a way in. With
- *  `target`, of a tab that lists it too. */
-export function leads(scope: AccountScope, member: Member, target?: Member): boolean {
-  return scope.tabs.some((tab) => !!tab.leader && same(tab.leader, member) && tab.panes.some((p) => same(p, member))
-    && (!target || tab.panes.some((p) => same(p, target))))
-}
-
-/** The tab a key command's entry belongs to (the plan's call 4), the same on the leader's computer and the target's: one
- *  of the account's own tabs both are in, else the first the leader leads, else the leader's first. None for a leader in
- *  no tab of the account. */
-export function keysTab(scope: AccountScope, leader: Member, target: Member): DirectoryTab | undefined {
-  const mine = accountTabsOf(scope, leader)
-  return mine.find((tab) => tab.panes.some((p) => same(p, target)))
-    ?? mine.find((tab) => !!tab.leader && same(tab.leader, leader)) ?? mine[0]
+/** The tab a key command's entry belongs to, the same on the sender's computer and the target's: one of the account's
+ *  own tabs both are in, else the sender's first. None for a sender in no tab of the account. A tab's leader setting
+ *  decides nothing (#5165). */
+export function keysTab(scope: AccountScope, sender: Member, target: Member): DirectoryTab | undefined {
+  const mine = accountTabsOf(scope, sender)
+  return mine.find((tab) => tab.panes.some((p) => same(p, target))) ?? mine[0]
 }
 
 export interface DirectoryDeps {
