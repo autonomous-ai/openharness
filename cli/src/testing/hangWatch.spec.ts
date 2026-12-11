@@ -175,6 +175,12 @@ describe('hangKillSet', () => {
     expect(hangKillSet(shared, 100)).toEqual([43, 101])
   })
 
+  // A container whose first process is npm: init is the run's parent and in its group.
+  it('never holds init', () => {
+    const container = [{ pid: 1, ppid: 0, pgid: 1 }, { pid: 100, ppid: 1, pgid: 1 }, { pid: 101, ppid: 100, pgid: 1 }]
+    expect(hangKillSet(container, 100)).toEqual([101])
+  })
+
   it('is empty when the table does not hold this process', () => {
     expect(hangKillSet(TABLE, 999)).toEqual([])
   })
