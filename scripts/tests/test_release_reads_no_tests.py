@@ -2,6 +2,9 @@
 
 Only ci.yml runs the tests there, and only while it holds no secret and no write permission. What a release job needs
 lives under scripts/, outside scripts/tests/.
+
+The checks of every tracked file, and of the allowed lines in files outside process-checks' sparse checkout, are
+test_ci_plan's ReleaseReadsNoTestsTreeTests: ci.yml's cross-read-scan job runs them on a full checkout.
 """
 import os
 from pathlib import Path
@@ -85,27 +88,27 @@ def tracked(*paths):
     return sorted(path for path in out.split("\0") if path and not binary(path))
 
 
-def naming_tests():
+def naming_tests(root=ROOT):
     """The tracked files git grep finds naming scripts/tests/, read as text whatever their attributes say (the whole
     tree takes seconds), and every tracked link, which git grep does not read."""
-    grep = subprocess.run(["git", "grep", "-z", "-l", "-a", "-i", "-E", "-e", NAMES_TESTS.pattern], cwd=ROOT,
+    grep = subprocess.run(["git", "grep", "-z", "-l", "-a", "-i", "-E", "-e", NAMES_TESTS.pattern], cwd=root,
                           capture_output=True, text=True)
     if grep.returncode > 1:
         raise RuntimeError(grep.stderr)
-    links = subprocess.check_output(["git", "ls-files", "-z", "-s"], cwd=ROOT, text=True).split("\0")
+    links = subprocess.check_output(["git", "ls-files", "-z", "-s"], cwd=root, text=True).split("\0")
     return sorted({*grep.stdout.split("\0"), *(entry.split("\t", 1)[1] for entry in links if entry.startswith("120000 "))}
                   - {""})
 
 
-def text(path):
+def text(path, root=ROOT):
     """A file's text; a link's is the path it points to, so a link into scripts/tests/ names it, and so does a link to
     scripts/ or a folder above it, which reaches scripts/tests/ too."""
-    file = ROOT / path
+    file = root / path
     if file.is_symlink():
         target = Path(os.path.realpath(file))
-        if (ROOT / "scripts" / "tests").is_relative_to(target):
-            return f"{os.path.relpath(target, ROOT)} (holds scripts/tests)"
-        return os.path.relpath(target, ROOT)
+        if (root / "scripts" / "tests").is_relative_to(target):
+            return f"{os.path.relpath(target, root)} (holds scripts/tests)"
+        return os.path.relpath(target, root)
     return file.read_text(encoding="utf-8", errors="replace") if file.is_file() else ""
 
 
@@ -114,9 +117,9 @@ def comment_marks(path):
     return ("#", "//") if path.endswith((".js", ".mjs", ".cjs", ".ts")) else ("#",)
 
 
-def offending_lines(path, patterns, skip_comments=False):
+def offending_lines(path, patterns, skip_comments=False, root=ROOT):
     found = []
-    for number, line in enumerate(text(path).splitlines(), 1):
+    for number, line in enumerate(text(path, root).splitlines(), 1):
         if (path, line.strip()) in NOT_A_READ or skip_comments and line.lstrip().startswith(comment_marks(path)):
             continue
         if any(pattern.search(line) for pattern in patterns):
@@ -248,13 +251,6 @@ LINES = (
 
 
 class ReleaseReadsNoTestsTests(unittest.TestCase):
-    def test_no_file_but_the_tests_their_runner_and_prose_names_scripts_tests(self):
-        files = [path for path in naming_tests() if not path.startswith("scripts/tests/") and path != TEST_RUNNER
-                 and not path.lower().endswith(".md") and path not in PATH_TABLES]
-        self.assertIn("device-app/scripts/test_release_workflow.py", files)
-        found = [line for path in files for line in offending_lines(path, [NAMES_TESTS])]
-        self.assertEqual(found, [], "only scripts/tests/ and ci.yml may name scripts/tests/; move what these need")
-
     def test_no_workflow_or_local_action_but_ci_reaches_scripts_tests(self):
         files = [path for path in tracked(".github") if path != TEST_RUNNER]
         self.assertIn(".github/workflows/release-desktop.yml", files)
@@ -297,15 +293,6 @@ class ReleaseReadsNoTestsTests(unittest.TestCase):
     def test_names_tests_gives_up_fast_on_a_long_near_miss(self):
         # Its separators and the quotes and spaces around them never overlap, so a near miss takes linear time.
         self.assertIsNone(NAMES_TESTS.search("scripts" + ", " * 40 + "x"))
-
-    def test_each_allowed_line_is_in_its_file_once(self):
-        # An entry whose line is gone or repeated would allow a line it was never meant for.
-        for (path, line), why in NOT_A_READ.items():
-            with self.subTest(path=path, why=why):
-                lines = [each.strip() for each in (ROOT / path).read_text(encoding="utf-8").splitlines()]
-                self.assertEqual(lines.count(line), 1, "an allowed line was changed, removed from its file, or "
-                                                       "repeated: update its NOT_A_READ entry to the new line, or "
-                                                       "remove it")
 
 
 if __name__ == "__main__":
