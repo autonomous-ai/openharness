@@ -204,6 +204,47 @@ void main() {
     }
   });
 
+  test('a tab in List keeps its panes in the desk\'s order', () async {
+    // The Desktop's List stores `list` for every count 2..20; the phone reads
+    // no layout, so it shows the tab's panes in the desk's order and writes
+    // nothing back.
+    var revision = 0;
+    var order = ['a3', 'a1', 'a0', 'a2'];
+    Map<String, dynamic> doc() => {
+      'revision': revision,
+      'tabs': [
+        {
+          ..._tab('list', 'Team', order).toJson(),
+          'layout': {
+            'presets': {for (var n = 2; n <= 20; n++) '$n': 'list'},
+          },
+        },
+      ],
+    };
+    final writes = <List<Map<String, dynamic>>>[];
+    final listed = PhoneDesk(
+      read: () async => doc(),
+      write: (ops) async {
+        writes.add(ops);
+        return doc();
+      },
+      onChanged: () {},
+    );
+    addTearDown(listed.dispose);
+
+    listed.ensure();
+    await pumpEventQueue();
+    expect(_agentsOf(listed, 'list'), ['a3', 'a1', 'a0', 'a2']);
+
+    // A row moved in List on a computer is a pane.move: the phone follows it.
+    order = ['a0', 'a3', 'a1', 'a2'];
+    revision = 1;
+    listed.noticeRevision(1);
+    await pumpEventQueue();
+    expect(_agentsOf(listed, 'list'), ['a0', 'a3', 'a1', 'a2']);
+    expect(writes, isEmpty);
+  });
+
   test(
     'a read that fails leaves the phone without tabs, and it can join later',
     () async {
