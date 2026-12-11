@@ -287,7 +287,7 @@ describe('Agent Messages in its own process', () => {
       const options = vi.mocked(runServiceProcess).mock.calls.at(-1)![0]
       options.onConnected!({ query: async (query, payload) => old(query, payload ?? {}) })
       await flush()
-      const ACTIONS = ['shares', 'share_tab', 'share_invite', 'share_revoke', 'share_accept', 'share_add', 'share_remove', 'share_leader',
+      const ACTIONS = ['shares', 'share_tab', 'share_invite', 'share_revoke', 'share_accept', 'share_add', 'share_remove',
         'share_remove_member', 'share_leave', 'share_stop', 'share_retrust_check', 'share_retrust', 'share_move', 'share_tasks']
       for (const action of ACTIONS) {
         expect(await options.requests.agent_messages!({ action, tabId: 'app', sharedTabId: 'a1b2c3d4e5f6a1b2c3d4e5f6' }, OWNER), action)

@@ -35,6 +35,12 @@ describe('the desk\'s tabs as read', () => {
     const tabs = ['hachi', 'replied', 'told', 'started', 'relayed', 'app'].map((id) => ({ id, name: id, panes: [LEAD] }))
     expect(parseDirectory(answer(tabs))?.tabs.map((t) => t.id)).toEqual(['app'])
   })
+
+  it('a listing\'s leader is not read: a backend from before #5165 still lists one', () => {
+    const [tab] = parseDirectory(answer([{ id: 'app', name: 'app', panes: [LEAD], leader: { machineId: 'm1', agentId: 'lead' } }]))!.tabs
+    expect(tab).not.toHaveProperty('leader')
+    expect(tab).toEqual({ id: 'app', name: 'app', named: true, panes: [LEAD] })
+  })
 })
 
 describe('the account in the directory', () => {
