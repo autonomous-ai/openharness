@@ -310,6 +310,22 @@ class GitFixture:
         return self.git("rev-parse", "HEAD")
 
 
+class FakeNode:
+    """The CLI's checks refuse a Node CI does not run, so a run gets a fake node of CI's version, not the machine's."""
+    def put_node_first(self, folder):
+        self.node_bin = folder
+        self.node("v24.22.2")
+        path = mock.patch.dict(os.environ, PATH=f"{folder}{os.pathsep}{os.environ['PATH']}")
+        path.start()
+        self.addCleanup(path.stop)
+
+    def node(self, version):
+        """Makes the fake node on PATH report version."""
+        self.node_bin.mkdir(exist_ok=True)
+        (self.node_bin / "node").write_text(f"#!{sys.executable}\nprint({version!r})\n")
+        (self.node_bin / "node").chmod(0o755)
+
+
 class LocalMappingTests(GitFixture, unittest.TestCase):
     def select(self, ref="pip/1"):
         head = self.git("rev-parse", "HEAD")
@@ -470,7 +486,7 @@ class LocalRunRuleTests(unittest.TestCase):
             self.assertEqual(checks.passed_count("desktop-macos", f"passed: {path}\n"), 0)
 
 
-class LocalRunTests(GitFixture, unittest.TestCase):
+class LocalRunTests(GitFixture, FakeNode, unittest.TestCase):
     def setUp(self):
         super().setUp()
         self.write("cli/fake.py", FAKE)
@@ -478,18 +494,7 @@ class LocalRunTests(GitFixture, unittest.TestCase):
         outside = tempfile.TemporaryDirectory()
         self.addCleanup(outside.cleanup)
         self.marker = Path(outside.name) / "marker"
-        # The CLI's checks refuse a Node CI does not run, so each run gets a fake node of CI's version, not the machine's.
-        self.node_bin = Path(outside.name) / "node-bin"
-        self.node("v24.22.2")
-        path = mock.patch.dict(os.environ, PATH=f"{self.node_bin}{os.pathsep}{os.environ['PATH']}")
-        path.start()
-        self.addCleanup(path.stop)
-
-    def node(self, version):
-        """Makes the fake node on PATH report version."""
-        self.node_bin.mkdir(exist_ok=True)
-        (self.node_bin / "node").write_text(f"#!{sys.executable}\nprint({version!r})\n")
-        (self.node_bin / "node").chmod(0o755)
+        self.put_node_first(Path(outside.name) / "node-bin")
 
     def change(self, *areas):
         for area in areas:
@@ -807,7 +812,7 @@ def baseline(entries):
 
 
 # The baseline holds uncovered counts and only shrinks: --run compares HEAD's with the base's before any check runs.
-class BaselineGrowthTests(GitFixture, unittest.TestCase):
+class BaselineGrowthTests(GitFixture, FakeNode, unittest.TestCase):
     def setUp(self):
         super().setUp()
         self.write("cli/fake.py", FAKE)
@@ -816,7 +821,8 @@ class BaselineGrowthTests(GitFixture, unittest.TestCase):
         outside = tempfile.TemporaryDirectory()
         self.addCleanup(outside.cleanup)
         self.marker = Path(outside.name) / "marker"
-        self.table = {"cli-core": dict(fake(f'mark "{self.marker}"'), paths=(BASELINE,))}
+        self.put_node_first(Path(outside.name) / "node-bin")
+        self.table ={"cli-core": dict(fake(f'mark "{self.marker}"'), paths=(BASELINE,))}
 
     def run_with(self, entries=None, text=None, base=None):
         self.write(BASELINE, text if text is not None else baseline(entries))
