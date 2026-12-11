@@ -295,6 +295,7 @@ typedef _RowView = ({
   String name,
   HarnessActivity? activity,
   Color? markColor,
+  String? line,
   bool needsPerson,
   bool selected,
 });
@@ -325,6 +326,7 @@ class _PaneListRow extends StatelessWidget {
         app.agentUnread,
         terminalThemeStore,
         appearancePrefsStore,
+        clock,
       ],
       select: () {
         final status = paneListStatus(app, pane, clock.now());
@@ -332,17 +334,22 @@ class _PaneListRow extends StatelessWidget {
           name: paneListName(app, pane),
           activity: status.activity,
           markColor: _markColor(status.activity),
+          line: status.line,
           needsPerson: status.needsPerson,
           selected: app.paneListSelected?.id == pane.id,
         );
       },
+      // One node a screen reader reads once: the name, then the line. The
+      // list's move actions stay on the node around it.
       builder: (context, row) => Semantics(
         key: boxKey,
         container: true,
         button: true,
         selected: row.selected,
         label: row.name,
+        value: row.line,
         onTap: _select,
+        excludeSemantics: true,
         child: Padding(
           padding: const EdgeInsets.symmetric(
             horizontal: 6,
@@ -387,8 +394,17 @@ class _PaneListRow extends StatelessWidget {
                             overflow: TextOverflow.ellipsis,
                             style: DesktopChrome.control(medium: true),
                           ),
-                          if (!pane.isViewer)
-                            _PaneListLine(app: app, pane: pane, clock: clock),
+                          if (row.line case final line?)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 2),
+                              child: Text(
+                                line,
+                                key: ValueKey('pane-list-line:${pane.id}'),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: DesktopChrome.metadata(),
+                              ),
+                            ),
                         ],
                       ),
                     ),
@@ -400,7 +416,6 @@ class _PaneListRow extends StatelessWidget {
                           key: ValueKey('pane-list-alert:${pane.id}'),
                           size: AppIcons.inlineSize,
                           color: row.markColor,
-                          semanticLabel: HarnessActivity.needsInput.label,
                         ),
                       ),
                   ],
@@ -433,36 +448,6 @@ class _PaneListRow extends StatelessWidget {
           ),
           color: appearancePrefsStore.value.prompt.color,
         );
-}
-
-/// A row's second line: the one part of a row the minute clock moves.
-class _PaneListLine extends StatelessWidget {
-  const _PaneListLine({
-    required this.app,
-    required this.pane,
-    required this.clock,
-  });
-  final AppNotifier app;
-  final TerminalPane pane;
-  final MinuteClock clock;
-
-  @override
-  Widget build(BuildContext context) => _Watch<String?>(
-    listenables: [app, app.agentUnread, clock],
-    select: () => paneListStatus(app, pane, clock.now()).line,
-    builder: (context, line) => line == null
-        ? const SizedBox.shrink()
-        : Padding(
-            padding: const EdgeInsets.only(top: 2),
-            child: Text(
-              line,
-              key: ValueKey('pane-list-line:${pane.id}'),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: DesktopChrome.metadata(),
-            ),
-          ),
-  );
 }
 
 /// Builds from [select] and rebuilds only when its value changes, however

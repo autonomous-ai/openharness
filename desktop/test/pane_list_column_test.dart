@@ -284,7 +284,6 @@ void main() {
     final alert = tester.widget<Icon>(_alert(p[1]));
     expect(alert.icon, AppIcons.circleAlert);
     expect(alert.color, mark(p[1]).color);
-    expect(alert.semanticLabel, HarnessActivity.needsInput.label);
     expect(
       find.descendant(of: _row(p[1]), matching: _alert(p[1])),
       findsOneWidget,
