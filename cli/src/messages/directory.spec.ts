@@ -78,6 +78,21 @@ describe('the account in the directory', () => {
     expect(new MessageDirectory({ read: async () => null, self: () => '' }).ownMachine('')).toBe(false)
   })
 
+  it('a desk pane on a computer the account does not list is in no tab, while a roster\'s entry for another account\'s harness is', async () => {
+    // A harness shared in from another account and placed in one of its tabs (Ken, 2026-12-11): the backend lists only
+    // the account's machines' panes, and this computer keeps the rule too, should one ever list another's.
+    const STRAY = pane('m9', 'stray')
+    const directory = directoryOver([{ id: 'app', name: 'app', panes: [LEAD, STRAY, API] }, { id: 'ops', name: 'ops', panes: [OPS, pane('mB', 'bob')] }])
+    await directory.refresh()
+    expect(directory.current()!.tabs.flatMap((t) => t.panes)).not.toContainEqual(STRAY)
+    expect(directory.tabsOf(STRAY)).toEqual([])
+    expect(directory.peers(LEAD)).toEqual([API])
+    expect(directory.shared(LEAD, STRAY)).toBeNull()
+    // Bob's harness in `ops`, shared with him, is his roster's entry: a teammate as before, never the desk's bare pane.
+    expect(directory.peers(OPS)).toEqual([BOB])
+    expect(directory.peers(GUEST)).toEqual([BOB2])
+  })
+
   it('each harness once, by its computer and agent id', async () => {
     // A harness on m2 with the same agent id as lead on m1 is another harness, as inAccount reads it.
     const twin = pane('m2', 'lead')

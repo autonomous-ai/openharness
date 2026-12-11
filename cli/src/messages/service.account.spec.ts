@@ -1442,6 +1442,27 @@ describe('a harness shared in from another account, placed in one of the account
     expect(t.delivered).toEqual([])
     expect(t.door).not.toHaveBeenCalled()
   })
+
+  it('so it is if a backend ever listed it: this computer leaves out a desk pane on a machine the account does not list', async () => {
+    // The backend's owned-machines filter is the only other guard; this computer keeps the rule itself.
+    const t = setup({ tabs: [{ id: 'app', name: 'app', panes: [lead, THEIRS_PANE, api] }, { id: 'web', name: 'web', panes: [builder, pm] }] })
+    const roster = String((await t.ask({ action: 'send', pane: '%1' })).roster)
+    expect(roster).not.toContain('incoming')
+    expect(roster).not.toContain('inco')
+    expect(roster).toMatch(/^2 more in other tabs: `harness send` lists them\.$/m)
+    expect(await t.ask({ action: 'send', pane: '%1', to: 'incoming', text: 'x' })).toEqual(unknown)
+    expect(await t.ask({ action: 'send', pane: '%1', to: 'harness-inco', text: 'x' })).toMatchObject({ error: 'UNKNOWN_RECIPIENT' })
+    expect(await t.ask({ action: 'resolve', name: 'incoming' })).toEqual(unknown)
+    expect(await t.ask({ action: 'keys', pane: '%1', to: 'harness-inco', keys: ['Enter'] })).toMatchObject({ error: 'UNKNOWN_RECIPIENT' })
+    // Nor is its computer asked its names.
+    expect(t.rpcCalls.filter(([machineId]) => machineId === 'mB')).toEqual([])
+    // Nothing from it is taken either, though the desk lists it in lead's tab.
+    const message = handed({ id: 'm0000a09', from: FROM_THEIRS, to: [{ ...lead, name: 'lead-lead' }] })
+    expect(await t.ask({ action: 'deliver', message }, relayed('mB', 'bob-mac')))
+      .toEqual({ statuses: [expect.objectContaining({ agentId: 'lead', state: 'failed', reason: 'it is in no tab the sender reaches' })] })
+    expect(t.delivered).toEqual([])
+    expect(t.door).not.toHaveBeenCalled()
+  })
 })
 
 describe('refusals', () => {
