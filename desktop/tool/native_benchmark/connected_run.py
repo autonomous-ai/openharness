@@ -79,6 +79,21 @@ def wait_for(path, process, seconds=45):
         time.sleep(0.1)
 
 
+def read_json_when_written(path, process, seconds=45):
+    """The JSON a process writes: the file can exist before its writer finished, so read until it parses."""
+    deadline = time.monotonic() + seconds
+    wait_for(path, process, seconds)
+    while True:
+        try:
+            return json.loads(path.read_text())
+        except json.JSONDecodeError:
+            if process.poll() is not None:
+                raise RuntimeError(f'Owned process exited: {process.returncode}; waiting for {path.name}')
+            if time.monotonic() > deadline:
+                raise RuntimeError(f'Timed out waiting for {path.name}') from None
+            time.sleep(0.05)
+
+
 def validate_visibility(snapshot, visibility, *, previous=None):
     """Reject native-only visibility evidence before accepting resource data."""
     native = snapshot['native']
@@ -199,8 +214,7 @@ def owned_fixture(args, result, tooling, *, locked_error='Unlock the desktop bef
     helper = subprocess.Popen(helper_args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE, text=True)
     try:
-        wait_for(root / 'stack.json', helper)
-        manifest = json.loads((root / 'stack.json').read_text())
+        manifest = read_json_when_written(root / 'stack.json', helper)
         result['daemonMetadata'] = {key: manifest[key] for key in
                                     ['bundleSha256', 'sourceRevision', 'sourceDiffSha256', 'boundary']}
         identity = app.parents[6] / 'build-identity.json'
@@ -214,8 +228,7 @@ def owned_fixture(args, result, tooling, *, locked_error='Unlock the desktop bef
                                    str(app / 'Contents/MacOS/Harness Benchmark')],
                                   env=env, cwd=root, stdin=subprocess.DEVNULL,
                                   stdout=native_log, stderr=subprocess.STDOUT)
-        wait_for(root / 'app-ready.json', native)
-        app_ready = json.loads((root / 'app-ready.json').read_text())
+        app_ready = read_json_when_written(root / 'app-ready.json', native)
         if app_ready['pid'] != native.pid or app_ready['testMode'] is not False:
             raise RuntimeError('Native fixture identity/test-mode mismatch')
         check_app_shape(app_ready, args)
