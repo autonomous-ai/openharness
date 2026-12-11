@@ -487,6 +487,7 @@ lib/attachTranscript.spec.ts
 lib/authSession.spec.ts
 lib/autonomous-device/addonCommand.spec.ts
 lib/autonomous-device/command.spec.ts
+lib/autonomous-device/results.spec.ts
 lib/autonomous-device/store.spec.ts
 lib/autonomous-device/storeRuntime.spec.ts
 lib/backgroundCommands.spec.ts
