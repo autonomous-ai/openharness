@@ -422,6 +422,7 @@ engines/worker/resumeRepairRequests.spec.ts
 engines/worker/runtimeRequests.spec.ts
 engines/worker/screenRequests.spec.ts
 engines/worker/submissionRequests.spec.ts
+eye/command.windows.real.spec.ts
 gateway/accountHttp.spec.ts
 gateway/gateway.spec.ts
 gateway/gatewayProcess.spec.ts
