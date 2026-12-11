@@ -1512,6 +1512,15 @@ class SelectionTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(leg_of(text), expected)
 
+    def test_every_plan_output_is_written_by_the_planner_and_read_by_a_job(self):
+        jobs = ci_jobs((REPOSITORY / planner.CI_WORKFLOW).read_text(encoding="utf-8"))
+        listed = set(yaml_entries(yaml_entries(jobs["plan"])["outputs"]))
+        written = set(planner.outputs(dict(draft=False, suites=[], reused={}, e2e=planner.e2e_plan([], set()))))
+        read = set(re.findall(r"needs\.plan\.outputs\.([\w-]+)", "".join(job for name, job in jobs.items()
+                                                                           if name != "plan")))
+        self.assertEqual(listed, written)
+        self.assertEqual(listed - read, set())
+
     def test_the_cli_ptyhost_backend_and_the_vendored_terminal_also_belong_to_the_pty_suite(self):
         for path, expected in {
             "cli/src/lib/ptyHost/stream.ts": {"cli", "pty"}, "cli/src/lib/ptyHostBackend.ts": {"cli", "pty"},
@@ -2284,9 +2293,9 @@ class GitPlanTests(unittest.TestCase):
         self.commit()
         return self.plan()
 
-    def assertEverySuite(self, plan):
+    def assertEverySuite(self, plan, path=".github/workflows/ci.yml"):
         self.assertEqual(set(plan["suites"]), planner.SUITES)
-        self.assertEqual(plan["reasons"][".github/workflows/ci.yml"], sorted(planner.SUITES))
+        self.assertEqual(plan["reasons"][path], sorted(planner.SUITES))
         self.assertEqual(set(plan["required_jobs"]), {"process-checks"} | set().union(*planner.JOBS.values()))
         # linux-e2e runs its canary, the Device suites build all four packages, windows-e2e runs x64 alone.
         self.assertEqual(plan["e2e"]["linux_files"], [planner.LINUX_E2E_CANARY.removeprefix("cli/")])
@@ -2313,16 +2322,69 @@ class GitPlanTests(unittest.TestCase):
                 self.assertEverySuite(plan)
 
     def test_a_pr_that_leaves_ci_yml_alone_runs_what_its_paths_select(self):
-        # Another workflow is no ci.yml: it and a CLI file run what select() picks for them, nothing more.
+        # A component's file runs what select() picks for it, nothing more.
         self.write(".github/workflows/ci.yml", self.CI_YML.format(note="# The jobs.", step="base"))
         self.base = self.commit()
-        changed = [".github/workflows/backend-cache.yml", "cli/src/a.ts"]
+        changed = ["cli/src/a.ts"]
         for path in changed:
             self.write(path)
         self.commit()
         plan = self.plan()
         self.assertEqual(set(plan["suites"]), {"cli", "companions", "cross-read-scan", "pty"})
         self.assertEqual(plan["reasons"], planner.select(changed)[1])
+
+    # What a head changes, one file at a time: files under .github/ or scripts/, the Makefile, the planner's own scripts,
+    # a test of the scripts and a component's file.
+    CI_FILES = (".github/actions/x/action.yml", ".github/workflows/other.yml", "scripts/some-tool.sh", "scripts/e2e/x.sh",
+                "Makefile", "scripts/ci-plan.py", "scripts/local-checks.py", "scripts/record-ci-validation.py",
+                "scripts/tests/test_x.py", "cli/x.ts")
+
+    def ci_files_base(self):
+        """A base with ci.yml, what a run of every suite reads, and each of CI_FILES."""
+        self.write(".github/workflows/ci.yml", self.CI_YML.format(note="# The jobs.", step="base"))
+        self.write(planner.LINUX_E2E_CANARY)
+        self.hints({})
+        for path in self.CI_FILES:
+            self.write(path)
+        self.base = self.commit()
+
+    def ci_file_plan(self, path):
+        """The plan of a head whose one change is an edit to path, from ci_files_base."""
+        self.git("checkout", "-q", "--detach", self.base)
+        self.write(path, "changed")
+        self.commit()
+        return self.plan()
+
+    def test_a_change_under_github_or_scripts_or_to_the_makefile_runs_every_suite(self):
+        self.ci_files_base()
+        for path in (".github/actions/x/action.yml", ".github/workflows/other.yml", "scripts/some-tool.sh",
+                     "scripts/e2e/x.sh", "Makefile"):
+            with self.subTest(path=path):
+                self.assertEverySuite(self.ci_file_plan(path), path)
+
+    def test_deleting_or_renaming_a_file_under_scripts_runs_every_suite(self):
+        # Its path is among the PR's paths but not its present ones; a rename into scripts/ counts by its new path.
+        self.ci_files_base()
+        for change, path in ((("rm", "-q", "scripts/some-tool.sh"), "scripts/some-tool.sh"),
+                             (("mv", "scripts/some-tool.sh", "tools/some-tool.sh"), "scripts/some-tool.sh"),
+                             (("mv", "README.md", "scripts/README.md"), "scripts/README.md")):
+            with self.subTest(change=change):
+                self.git("checkout", "-q", "--detach", self.base)
+                if change[0] == "mv":
+                    (self.root / change[2]).parent.mkdir(parents=True, exist_ok=True)
+                self.git(*change)
+                self.commit()
+                self.assertEverySuite(self.plan(), path)
+
+    def test_the_planners_own_scripts_a_scripts_test_and_a_component_file_plan_what_select_gives_them(self):
+        self.ci_files_base()
+        for path in ("scripts/ci-plan.py", "scripts/local-checks.py", "scripts/record-ci-validation.py",
+                     "scripts/tests/test_x.py", "cli/x.ts"):
+            with self.subTest(path=path):
+                plan = self.ci_file_plan(path)
+                self.assertEqual((set(plan["suites"]), plan["reasons"]), planner.select([path]))
+                if path.startswith("scripts/") and not path.startswith("scripts/tests/"):
+                    self.assertEqual(plan["suites"], ["cross-read-scan"])
 
     def test_the_planner_reads_no_ci_yml_job_by_job(self):
         # Any change to ci.yml runs every suite: none of the job-by-job reading is left to select fewer.
