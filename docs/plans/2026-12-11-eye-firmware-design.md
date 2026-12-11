@@ -291,7 +291,7 @@ It fails, even if it works, when:
 | Sent | after `eye.frame.end` | The frame; "Sent to <agent>" / "Whole frame", for 2 s |
 | Listening | a listen | Red ring and dot; "<agent> · <lab> is listening"; a level wave; the seconds left |
 | Verdict | after `eye.show` | "<agent>"; the text (two lines); the ring as above |
-| Too dark | `fail dark` | "Too dark" / "Turn on the bench light" |
+| Too dark | `fail dark` | "Too dark" / "Turn on a light" |
 | Lens covered | `fail covered` | "Lens covered" / "Uncover the lens" |
 | Unplugged | VBUS gone | "Unplugged" / "Plug into your Mac" |
 | Eye off | off | "Eye off" / "Agents are told it's off" / "Hold to turn on" |

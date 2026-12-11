@@ -333,7 +333,7 @@ void eye_screens_build(ht_scene_t *s, const eye_view_t *v, uint32_t now_ms)
     case EYE_SCR_DARK:
         art(s, SUN_Y, &eye_icon_sun);   // an error like Lens covered and Unplugged: their heading and second line
         line(s, BIG_Y, big, ink, BIG_W, "Too dark");
-        line(s, SECOND_Y, second, mid, MID_W, "Turn on the bench light");
+        line(s, SECOND_Y, second, mid, MID_W, "Turn on a light");
         break;
     case EYE_SCR_COVERED:
         art(s, FACE_Y, &eye_face_sleep);

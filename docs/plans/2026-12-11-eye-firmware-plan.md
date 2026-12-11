@@ -103,7 +103,7 @@ generators, Clang for host tests, GitHub Actions.
   capture alone. LED: red while capturing; green 3 s after a ✓ show (unless capturing); otherwise off.
 - Copy, as the spec's screen table: "Ready"; "Aim at the device" / "Fit it inside the guide" / "Done"; "Aimed" /
   "Ready to look"; "<agent> · <lab> is looking" (engine below); "Sent to <agent>" / "Whole frame";
-  "<agent> · <lab> is listening"; "Too dark" / "Turn on the bench light"; "Lens covered" / "Uncover the lens";
+  "<agent> · <lab> is listening"; "Too dark" / "Turn on a light"; "Lens covered" / "Uncover the lens";
   "Unplugged" / "Plug into your Mac"; "Eye off" / "Agents are told it's off" / "Hold to turn on"; the pill
   "<agent> next".
 - Goldens and the contact sheet use a synthetic test pattern, never a photo.
