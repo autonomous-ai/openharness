@@ -77,6 +77,29 @@ class TrackedFileTests(unittest.TestCase):
         self.assertEqual(compiled(listed), listed[:7])
         self.assertEqual(compiled(tracked()), [])
 
+    def runner_on(self, paths):
+        """The runner's help, run in a folder that holds these paths of scripts/tests/."""
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp)
+            for path in paths:
+                if path.startswith("scripts/tests/") and path != RUNNER:
+                    entry = folder / path[len("scripts/tests/"):]
+                    entry.parent.mkdir(parents=True, exist_ok=True)
+                    entry.write_text("")
+            shutil.copy(SCRIPTS.parent / RUNNER, folder)
+            return subprocess.run([sys.executable, "-I", str(folder / "run_tests.py"), "-h"], cwd=folder,
+                                  capture_output=True, text=True, timeout=60)
+
+    def test_the_tests_folder_tracks_only_its_own_named_modules(self):
+        run = self.runner_on(["scripts/tests/test_x.py", "scripts/tests/desktop_vm_fixture.py", RUNNER,
+                              "scripts/tests/pmchat.test.mjs", "scripts/tests/json.py", "scripts/tests/x.so",
+                              "scripts/tests/test_y/__init__.py", "scripts/tests/fixtures/data.json", "scripts/x.py"])
+        self.assertEqual(run.returncode, 1, run.stdout)
+        self.assertIn("fixtures, json.py, test_y, x.so", run.stderr)
+        run = self.runner_on(tracked())
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn("usage:", run.stdout)
+
 
 def steps(workflow):
     """Each step of a workflow's jobs that runs a script: (job, its working folder from the repository's root, the
@@ -222,8 +245,7 @@ class RunnerTests(unittest.TestCase):
         self.tests.mkdir(parents=True)
         shutil.copy(runner, self.tests)
         shutil.copy(SCRIPTS / "verify-cli-test-shards.py", self.root / "scripts")
-        for folder in (self.root / "scripts", self.tests):
-            (folder / "json.py").write_text("open(__file__ + '.imported', 'w').close()\n")
+        (self.root / "scripts/json.py").write_text("open(__file__ + '.imported', 'w').close()\n")
         (self.tests / "test_x.py").write_text(textwrap.dedent("""\
             import sys
             import unittest
@@ -270,6 +292,32 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(run.returncode, 1, run.stderr)
         self.assertIn("test_renamed", run.stderr)
         self.assertIn("FAILED (errors=1)", run.stderr)
+
+    def test_the_runner_runs_only_beside_its_tests_and_named_fixtures(self):
+        (self.tests / "__pycache__").mkdir()
+        (self.tests / "notes.mjs").write_text("")
+        (self.tests / "desktop_vm_fixture.py").write_text("")
+        run = self.python("-I", "run_tests.py", "-v", "test_x.Tests.test_reads", cwd=self.tests)
+        self.assertEqual(run.returncode, 0, run.stderr)
+
+        def package(path):
+            path.mkdir()
+            (path / "__init__.py").write_text("")
+
+        for name, make in (("test_x", package), ("desktop_vm_fixture", Path.mkdir),
+                           ("test_x.cpython-312-x86_64-linux-gnu.so", Path.touch), ("test_x.pyd", Path.touch),
+                           ("test_x.pyc", Path.touch), ("json.py", Path.touch), ("helper.py", Path.touch)):
+            with self.subTest(name=name):
+                make(self.tests / name)
+                run = self.python("-I", "run_tests.py", "-v", "test_x.Tests.test_reads", cwd=self.tests)
+                self.assertEqual(run.returncode, 1, run.stderr)
+                self.assertIn("import only the standard library and their own named modules", run.stderr)
+                self.assertIn(f"holds {name}\n", run.stderr)
+                self.assertNotIn("Ran ", run.stderr)
+                if make is Path.touch:
+                    (self.tests / name).unlink()
+                else:
+                    shutil.rmtree(self.tests / name)
 
 
 class CompiledFileTests(unittest.TestCase):
