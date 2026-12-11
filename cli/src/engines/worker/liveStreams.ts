@@ -248,9 +248,9 @@ export class LiveStreams {
     let bytes = 0
     let records = 0
     if (preparing && stream.head && stream.span.head !== null) {
-      const head = this.frame({ raw: stream.span.head, profile: true, observe: false, events: [], replay: false, turn: { ...stream.turn } })
-      frames.push(head)
-      bytes += Buffer.byteLength(head.raw)
+      const raw = stream.span.head
+      frames.push(this.frame({ raw, profile: true, observe: false, events: [], replay: false, turn: { ...stream.turn } }))
+      bytes += Buffer.byteLength(raw)
     }
     stream.head = false
     let stopped = false
@@ -264,9 +264,10 @@ export class LiveStreams {
         ...(!preparing && result.failure !== undefined ? { failure: result.failure } : {}),
         ...(result.at === undefined ? {} : { at: result.at }), ...(!preparing && result.over ? { over: true as const } : {}) })
       frames.push(frame)
-      // Account for normalized output as well as the record as sent. A large record occupies its own page;
-      // the reply transport fragments it and enforces the independent hard result bound.
-      bytes += Buffer.byteLength(frame.raw) + Buffer.byteLength(JSON.stringify(events)) + Buffer.byteLength(JSON.stringify(frame.runtime ?? null))
+      // Account for normalized output as well as the record as read. A large record ends its page, slim or not: one read
+      // takes at most a page and one record off the disk within LIVE_WAIT_MS, whose miss ends the worker (#5138). A whole
+      // one is fragmented by the reply transport, which enforces the independent hard result bound.
+      bytes += Buffer.byteLength(raw) + Buffer.byteLength(JSON.stringify(events)) + Buffer.byteLength(JSON.stringify(frame.runtime ?? null))
       return stopped = bytes >= LIVE_PAGE_BYTES
     }, preparing || ask.cursor?.completeUntil != null ? isWholeRecord : () => false, undefined, closeFileIdentity(ask.closes)) : { next: start, partial: false, records: 0 }
     if (!read) changed()
