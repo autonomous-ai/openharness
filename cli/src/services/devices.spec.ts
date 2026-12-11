@@ -9742,6 +9742,8 @@ describe('the Notifications setting (docs/plans/2026-11-16-dial-agent-notify-des
   })
   const sentLocal = (core: CoreApi) => vi.mocked(core.clients.sendLocal).mock.calls.map(([frame]) => frame)
   const statuses = (core: CoreApi) => sentLocal(core).filter((frame) => frame.type === 'dial_status')
+  /** What a devices process says as its listener opens, before any dial: the core's copy from an older one goes. */
+  const opened = (notify: string) => ({ type: 'dial_status', payload: { attached: false, notify } })
   const summary = (port: DevicesPort, agentId: string, payload: Record<string, unknown>) =>
     port.card({ type: 'commander_event', agentId, payload: { kind: 'summary', text: 'done', ...payload } })
   /** Devices whose listener has opened: the cable starts once it has. */
@@ -9762,7 +9764,7 @@ describe('the Notifications setting (docs/plans/2026-11-16-dial-agent-notify-des
   it('every dial status the windows and the watch hear says the mode, and the owner\'s other machines hear none', async () => {
     const { core, requests } = await listening()
     seen.dial.onDialStatus({ attached: true, id: 'usb-1' })
-    expect(statuses(core)).toEqual([{ type: 'dial_status', payload: { attached: true, id: 'usb-1', notify: 'full' } }])
+    expect(statuses(core)).toEqual([opened('full'), { type: 'dial_status', payload: { attached: true, id: 'usb-1', notify: 'full' } }])
     expect(vi.mocked(core.clients.devicesChanged).mock.calls).toEqual([[{ status: { attached: true, id: 'usb-1' }, revision: 1 }]])
     expect(await requests.harness_devices_list({}, { local: true, owner: true })).toMatchObject({ status: { attached: true, id: 'usb-1' } })
     expect(await requests.harness_devices_list({}, { local: true, owner: true })).not.toHaveProperty('status.notify')
@@ -9774,7 +9776,7 @@ describe('the Notifications setting (docs/plans/2026-11-16-dial-agent-notify-des
     rmSync(join(dataDir, 'dial-notify.json'))
     const { core, port } = await listening({ decideTier: null })
     seen.dial.onDialStatus({ attached: true, id: 'usb-1' })
-    expect(statuses(core)).toEqual([{ type: 'dial_status', payload: { attached: true, id: 'usb-1', notify: 'you' } }])
+    expect(statuses(core)).toEqual([opened('you'), { type: 'dial_status', payload: { attached: true, id: 'usb-1', notify: 'you' } }])
     summary(port, 'a1', { recap: 'The requested build is ready.' })
     await eventually(() => expect(calls('summary')).toEqual([['a1', 'The requested build is ready.', 'done', 'silent', undefined, false]]))
     expect(existsSync(join(dataDir, 'dial-notify.json'))).toBe(false)
@@ -9793,7 +9795,7 @@ describe('the Notifications setting (docs/plans/2026-11-16-dial-agent-notify-des
 
     const again = await listening()
     seen.dial.onDialStatus({ attached: true, id: 'usb-1' })
-    expect(statuses(again.core)).toEqual([{ type: 'dial_status', payload: { attached: true, id: 'usb-1', notify: 'you' } }])
+    expect(statuses(again.core)).toEqual([opened('you'), { type: 'dial_status', payload: { attached: true, id: 'usb-1', notify: 'you' } }])
   })
 
   // The menu offers Notifications when the status says a mode: where no listener of the devices opened (services inside
@@ -9820,10 +9822,10 @@ describe('the Notifications setting (docs/plans/2026-11-16-dial-agent-notify-des
       { type: 'dial_status', payload: { attached: true, id: 'usb-1' } },
       { type: 'dial_status', payload: { attached: true, id: 'usb-1', notify: 'full' } },
     ]))
-    // A status is said only once a dial has said one.
+    // With no dial yet, the open says the status all the same: the core's copy from an older process goes.
     const quiet = start({ listen: async () => ({ close: async () => {} }) })
     await eventually(() => expect(calls('start')).toHaveLength(1))
-    expect(statuses(quiet.core)).toEqual([])
+    expect(statuses(quiet.core)).toEqual([opened('full')])
   })
 
   it('a mode that cannot be saved answers WRITE_FAILED and changes nothing', async () => {
@@ -28244,6 +28246,14 @@ describe('the Eye (docs/plans/2026-12-11-eye-host-design.md)', () => {
     return { ...started, listener, handlers, fake, plug, ask, show, looks }
   }
 
+  // The core keeps the last dial_status and tells it to every window that connects: a process that said nothing would
+  // leave the last one's Eye plugged, and its Activity, there.
+  it('a fresh devices process with no dial and no Eye says one status without eye once its listener opens', async () => {
+    const { core } = await withEye()
+    await settle()
+    expect(statuses(core)).toEqual([{ type: 'dial_status', payload: { attached: false, notify: expect.any(String) } }])
+  })
+
   it('dial_status carries eye once an Eye greets, and never an ask, path, image, sound or show text', async () => {
     const { core, requests, fake, plug, ask, show, looks } = await withEye()
     seen.dial.onDialStatus({ attached: true, id: 'usb-1' })
@@ -28270,7 +28280,8 @@ describe('the Eye (docs/plans/2026-12-11-eye-host-design.md)', () => {
       expect.objectContaining({ agent: 'Builder08', engine: 'Claude Code', lab: 'Anthropic', kind: 'listen', secs: 1 }),
     ])
     const frames = statuses(core)
-    expect(before).toBe(2)
+    // The listener's open, then the dial's two.
+    expect(before).toBe(3)
     expect(frames.slice(0, before).filter(({ payload }) => 'eye' in payload)).toEqual([])
     expect(frames.length).toBeGreaterThan(before + 1)
     for (const { payload } of frames.slice(before)) expect(payload.eye).toEqual({ id: EYE, state: expect.any(Object), activity: expect.any(Array) })
@@ -28302,7 +28313,9 @@ describe('the Eye (docs/plans/2026-12-11-eye-host-design.md)', () => {
     fake.state({ on: true, lens: 'covered', aimed: false })
     await vi.advanceTimersByTimeAsync(250)
 
-    const frames = statuses(core)
+    // The first is the listener's open, before the Eye was plugged.
+    const [first, ...frames] = statuses(core)
+    expect(first!.payload).toEqual({ attached: false, notify: 'full' })
     expect(frames).not.toEqual([])
     for (const { payload: { eye, ...today } } of frames) {
       expect(eye).toMatchObject({ id: EYE })
