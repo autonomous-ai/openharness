@@ -1,9 +1,11 @@
 /**
- * `harness send`: an agent messages its teammates, the harnesses in its tab, while Agent Messages are on
- * (Settings ▸ Experimental, off by default; docs/design/2026-10-10-agent-messages.md). Run in the agent's own pane: the pane says who is sending.
+ * `harness send`: an agent messages any other harness of its account that is in a tab, on any computer, while Agent
+ * Messages are on (Settings ▸ Experimental, off by default; docs/design/2026-10-10-agent-messages.md). Run in the
+ * agent's own pane: the pane says who is sending.
  *
- *   harness send                       who is in this tab, and the rules; in a tab shared with other accounts,
- *                                      their accounts, branches and leader, and the GitHub conventions
+ *   harness send                       every harness it can reach, by tab, and the rules; in a tab shared with
+ *                                      other accounts, their accounts, branches and leader, and the GitHub
+ *                                      conventions
  *   harness send <name>[,<name>] text  message them (or --text-file PATH, in the temporary folder)
  *   harness send <name> text --file PATH  with a file from the temporary folder
  *
@@ -25,21 +27,22 @@ import { messagesRpc, openMessagesLine, type MessagesLine, type Rpc, type RpcTar
 import { PTY_HOST_PANE } from '../lib/ptyHost/instance.js'
 import { refusedFlag } from '../config/localPath.js'
 
-export const SEND_USAGE = `harness send — message your teammates in this tab
+export const SEND_USAGE = `harness send — message the harnesses of your account
 
-  harness send                          who is here, and how to work together; in a tab shared
-                                        with other accounts, their accounts, machines, projects and
-                                        branches, the leader and how tasks go through GitHub
-  harness send <name>[,<name>] "text"   message one or more teammates
+  harness send                          every harness of your account, by tab, and how to work together;
+                                        in a tab shared with other accounts, their accounts, machines,
+                                        projects and branches, the leader and how tasks go through GitHub
+  harness send <name>[,<name>] "text"   message one or more harnesses, by name (api-1a2b)
   harness send <name> --text-file PATH  a longer message, from a file in the temporary folder
   harness send <name> "text" --file PATH  a file (up to 20 MB) with the message, from the temporary folder
   harness send <name> --fyi "text"      news no one must act on now: it arrives at their next tool call
                                         and never starts a turn of theirs
 
-Run it in your own harness pane. It reaches the harnesses in your tab while Agent Messages are on
-(off by default: the person turns them on in Settings ▸ Experimental); a harness you started only if it is in your tab.
-In a tab shared with other people's accounts it reaches their harnesses too: a name two accounts
-share takes its account's prefix (harness send bob/api "text").
+Run it in your own harness pane. It reaches every harness of your account that is in a tab, on any of
+your computers, while Agent Messages are on (off by default: the person turns them on in Settings ▸ Experimental).
+A name is the harness's name and the start of its id; the bare name works when only one harness has it.
+In a tab shared with other people's accounts it reaches their harnesses too, in that tab only, each under
+its account's prefix (harness send bob/api-9f3c "text").
 Use --json for structured output.`
 
 export interface SendArgs { names: string[]; text: string; json: boolean; fyi?: boolean; file?: string }

@@ -158,6 +158,33 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('Agent Messages is a switch in Experimental, off, that a click '
+      'turns on and off for the account', (tester) async {
+    const messages = ExperimentalFeature.agentMessages;
+    final server = AccountSettings('a');
+    final store = await open(server);
+    await tester.pumpWidget(
+      MaterialApp(home: Scaffold(body: ExperimentalSection(store: store))),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Agent Messages'), findsOneWidget);
+    expect(
+      find.text('Agents in your account message each other.'),
+      findsOneWidget,
+    );
+    final toggle = find.byKey(const ValueKey('experimental-agent_messages'));
+    expect(tester.widget<Switch>(toggle).value, isFalse);
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    expect(server.writes.last, ('a', messages, true));
+    expect(tester.widget<Switch>(toggle).value, isTrue);
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    expect(server.writes.last, ('a', messages, false));
+    expect(tester.widget<Switch>(toggle).value, isFalse);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   test('a pending save is not presented as saved, and a failed save can be retried', () async {
     final server = AccountSettings('a');
     final store = await open(server);

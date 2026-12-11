@@ -284,6 +284,8 @@ class _AgentMessagesViewState extends State<AgentMessagesView> {
         ),
       );
     } else {
+      // Every tab's name at once, for all the rows.
+      final tabNames = controller.tabNames();
       // Reversed, so the newest sits at the bottom and the list opens there.
       body = LaidOutListView.builder(
         reverse: true,
@@ -296,6 +298,7 @@ class _AgentMessagesViewState extends State<AgentMessagesView> {
             message: message,
             focusNode: index == 0 ? _newest : null,
             nameOf: controller.nameOfParty,
+            otherTabs: controller.otherTabsLabel(message, tabNames),
             onOpen: () => widget.onOpen(message.to.first),
           );
         },
@@ -499,11 +502,15 @@ class _MessageRow extends StatelessWidget {
     required this.message,
     required this.nameOf,
     required this.onOpen,
+    this.otherTabs,
     this.focusNode,
   });
 
   final AgentMessage message;
   final String Function(AgentMessageParty) nameOf;
+
+  /// `from app`: where a message between tabs came from or went to.
+  final String? otherTabs;
   final VoidCallback onOpen;
   final FocusNode? focusNode;
 
@@ -518,7 +525,8 @@ class _MessageRow extends StatelessWidget {
     final file = message.file;
     return Semantics(
       label:
-          '$time, $route, ${message.firstLine}, '
+          '$time, $route, ${otherTabs == null ? '' : '$otherTabs, '}'
+          '${message.firstLine}, '
           '${file == null ? '' : '${agentMessageFileText(file)}, '}'
           '${state.text}'
           '${state.reasons == null ? '' : ', ${state.reasons}'}',
@@ -578,11 +586,28 @@ class _MessageRow extends StatelessWidget {
                   Row(
                     children: [
                       Expanded(
-                        child: Text(
-                          route,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: DesktopChrome.control(medium: true),
+                        // One paragraph, so the route and the tab mark share
+                        // the line as they need it: cut only when both do not
+                        // fit, and whole on hover.
+                        child: Tooltip(
+                          message: otherTabs == null
+                              ? route
+                              : '$route · $otherTabs',
+                          child: Text.rich(
+                            TextSpan(
+                              text: route,
+                              style: DesktopChrome.control(medium: true),
+                              children: [
+                                if (otherTabs case final otherTabs?)
+                                  TextSpan(
+                                    text: ' · $otherTabs',
+                                    style: DesktopChrome.metadata(),
+                                  ),
+                              ],
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
                         ),
                       ),
                       const SizedBox(width: 12),

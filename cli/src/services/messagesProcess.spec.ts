@@ -301,7 +301,8 @@ describe('Agent Messages in its own process', () => {
       expect(backend.mock.calls.map(([, path]) => path)).not.toContain('/api/agent-messages/shares')
       // Agent Messages within the account's own tab work as they did.
       const sent = await options.requests.agent_messages!({ action: 'send', pane: '%1', to: ['api'], text: 'Which port?' }, OWNER)
-      expect(sent).toMatchObject({ tab: 'app', recipients: [{ name: 'api' }] })
+      // A harness's name is `<name>-<id4>`: this one's name and id are both `api`.
+      expect(sent).toMatchObject({ tab: 'app', recipients: [{ name: 'api-api' }] })
       expect(sent).not.toHaveProperty('error')
       expect(asked).toContain('deliver')
       process.stop()

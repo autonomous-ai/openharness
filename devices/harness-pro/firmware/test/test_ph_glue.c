@@ -4574,6 +4574,181 @@ static void needs_back_button_on_talk_frames(void) {
     pod_model_random(NULL);
 }
 
+// #5143: in the Inbox mode a right swipe on a screen that draws the lists' ‹ is a tap on that ‹: the same nav and the same out, from
+// Tabs' list, a tab's or an app's agents and every Talk frame (listening hands free and sending abort the voice). Each screen is set up
+// once, saved, and given a right swipe, then restored and given a tap on its ‹ that lifts at the same time, then restored again and
+// given the same swipe from the ‹ itself (in the top edge), which goes back once, not as the swipe and the ‹'s tap both.
+static pod_ui_t U0;
+static uint32_t s_draws0;
+static void save_ui(void) { memcpy(&U0, &U, sizeof U); s_draws0 = s_draws; }
+static void restore_ui(void) { memcpy(&U, &U0, sizeof U); s_draws = s_draws0; }
+enum { BK_TABS_LIST, BK_TAB_AGENTS, BK_APP_AGENTS, BK_LISTENING, BK_SENDING, BK_ROOM, BK_RECAP, BK_SCREENS };
+static void back_screen(int k) {
+    if (k <= BK_APP_AGENTS) {
+        pod_talked_t r[POD_TALKED_MAX];
+        talk_list_full(r);
+        act(POD_A_SCROLL, 3);   // Talk's list rests three rows down: Tabs' way back lands there
+        if (k == BK_APP_AGENTS) act(POD_A_TALK_APP, 1);
+        else act(POD_A_TABS_LIST, 0);
+        if (k == BK_TAB_AGENTS) act(POD_A_TAB_AGENTS, 0);
+        render(5000);
+        CHECK(top()->view == (k == BK_TABS_LIST ? POD_V_TABS_LIST : POD_V_AGENTS_LIST));
+    } else {
+        needs_mode_fresh();
+        act(POD_A_NEEDS_TALK, 0);
+        render(1000);
+        const pod_hit_t a2 = *hit_id(POD_A_TALK_TO, "a2");
+        CHECK(tap_hit(&a2, 2000).fx == POD_FX_VOICE_BEGIN && top()->view == POD_V_TALK && U.hands_free);
+        if (k >= BK_SENDING) { render(2100); CHECK(tap_(MID_X, 400, 2200).fx == POD_FX_VOICE_END && U.nav.sending); }
+        if (k >= BK_ROOM) { pod_model_turn(&U.model, "a2", "started", NULL, 0, 3000); render(3500); }
+        if (k == BK_RECAP) { pod_model_turn(&U.model, "a2", "done", NULL, 0, 4000); pod_model_recap(&U.model, "a2", "Done. Tests pass.", false); }
+        render(5000);
+        static const pod_view_t want[4] = {POD_V_TALK, POD_V_TALK, POD_V_AGENT, POD_V_RECAP};
+        CHECK(top()->view == want[k - BK_LISTENING] && pod_ui_talking(&U) == (k <= BK_SENDING));
+    }
+    CHECK(find(POD_A_BACK));
+}
+static void needs_swipe_right_is_back(void) {
+    static pod_nav_t swiped_nav, tapped_nav;
+    for (int k = 0; k < BK_SCREENS; k++) {
+        back_screen(k);
+        save_ui();
+        const uint8_t depth = U.nav.depth;
+        t_(true, 200, 400, 6000);
+        t_(true, 350, 402, 6040);
+        const pod_out_t s = t_(false, 500, 405, 6080);
+        memcpy(&swiped_nav, &U.nav, sizeof swiped_nav);
+        const bool s_talking = pod_ui_talking(&U), s_hands = U.hands_free;
+        restore_ui();
+        const pod_hit_t back = *find(POD_A_BACK);
+        t_(true, back.x + back.w / 2, back.y + back.h / 2, 6000);
+        const pod_out_t b = t_(false, back.x + back.w / 2, back.y + back.h / 2, 6080);
+        CHECK(U.nav.depth < depth && !pod_ui_talking(&U));   // the ‹ went back
+        CHECK(b.fx == (k == BK_LISTENING || k == BK_SENDING ? POD_FX_VOICE_ABORT : POD_FX_NONE));
+        CHECK(swiped_nav.depth < depth);   // so did the swipe
+        CHECK(s.fx == b.fx && !strcmp(s.agent, b.agent) && !strcmp(s.row, b.row) && s.swipe == b.swipe);
+        CHECK(!memcmp(&swiped_nav, &U.nav, sizeof swiped_nav) && s_talking == pod_ui_talking(&U) && s_hands == U.hands_free);
+        memcpy(&tapped_nav, &U.nav, sizeof tapped_nav);
+        restore_ui();
+        const int bx = back.x + back.w / 2, by = back.y + back.h / 2;
+        CHECK(by < POD_BAR_H);
+        t_(true, bx, by, 6000);
+        t_(true, bx + 150, by + 2, 6040);
+        const pod_out_t o = t_(false, bx + 300, by + 5, 6080);
+        CHECK(o.fx == b.fx && !strcmp(o.agent, b.agent) && !memcmp(&tapped_nav, &U.nav, sizeof tapped_nav));
+    }
+    pod_model_random(NULL);
+}
+
+// A tab's agents in the Inbox mode: Crew's eight builders, rows of 112, so the list scrolls (pod_scroll_max 3).
+static void crew_agents(void) {
+    needs_mode_fresh();
+    for (int i = 0; i < 8; i++) {
+        char id[8], name[16];
+        snprintf(id, sizeof id, "b%d", i);
+        snprintf(name, sizeof name, "Builder %d", i);
+        pod_model_agent(&U.model, id, name, "claude", "mac");
+    }
+    pod_model_agents_end(&U.model);
+    static const char *b[] = {"b0", "b1", "b2", "b3", "b4", "b5", "b6", "b7"};
+    const char *const *ids[1] = {b};
+    uint8_t cnt[1] = {8};
+    cable_swarm_t it[1] = {{"s9", "Crew", 8, 8}};
+    pod_model_swarms(&U.model, it, ids, cnt, 1, "s9", NULL, 0);
+    act(POD_A_NEEDS_TALK, 0);
+    act(POD_A_TABS_LIST, 0);
+    act(POD_A_TAB_AGENTS, 0);
+    CHECK(top()->view == POD_V_AGENTS_LIST && pod_scroll_pitch(&U.nav) == 112 && pod_scroll_max(&U.nav, &U.model) == 3);
+}
+// What stays as it was (#5143): a left swipe on a ‹ screen, a slow sideways drag (no back, and while listening no send either); on a
+// list with the ‹, a vertical drag follows the finger and lands on a row, with some sideways drift or a sideways end, and a row's tap
+// talks. Talk's list, the Inbox's calm root and a Needs you page draw no ‹: a right swipe there is what it was (nothing, nothing, the
+// previous page), as is one that begins on the Needs you band over a ‹ screen (nothing), and on a Pets room the previous agent.
+static void needs_swipe_right_leaves_the_rest(void) {
+    static pod_nav_t n0;
+    for (int k = 0; k < BK_SCREENS; k++) {
+        back_screen(k);
+        memcpy(&n0, &U.nav, sizeof n0);
+        CHECK(t_(true, 500, 400, 6000).fx == POD_FX_NONE);
+        t_(true, 350, 402, 6040);
+        CHECK(t_(false, 200, 405, 6080).fx == POD_FX_NONE && !memcmp(&n0, &U.nav, sizeof n0));   // left: nothing
+        t_(true, 150, 400, 7000);
+        for (int i = 1; i <= 15; i++) t_(true, 150 + 20 * i, 400, 7000 + 100 * (uint32_t)i);
+        CHECK(t_(false, 450, 400, 8600).fx == POD_FX_NONE && !memcmp(&n0, &U.nav, sizeof n0));   // slow: nothing
+        CHECK(pod_ui_talking(&U) == (k == BK_LISTENING || k == BK_SENDING));
+    }
+    // A tab's agents: a vertical drag follows the finger, with some drift, and lands on a row; one that ends sideways is still a drag
+    crew_agents();
+    render(1000);
+    const int y0 = row_y("b2");
+    t_(true, MID_X, 600, 2000);
+    CHECK(move_(570, 2016));
+    render(2017);
+    CHECK(row_y("b2") == y0 - 30);
+    pod_ui_touch(&U, true, MID_X + 30, 520, 2032, NULL);
+    pod_ui_touch(&U, true, MID_X + 40, 470, 2048, NULL);
+    render(2049);
+    CHECK(row_y("b2") == y0 - 130);
+    t_(false, MID_X + 40, 470, 2064);
+    CHECK(U.nav.depth == 4 && top()->view == POD_V_AGENTS_LIST && top()->scroll == 1);
+    t_(true, 200, 600, 3000);
+    t_(true, 205, 560, 3016);   // the drag begins
+    t_(true, 520, 560, 3040);
+    CHECK(t_(false, 520, 560, 3060).fx == POD_FX_NONE && U.nav.depth == 4 && top()->view == POD_V_AGENTS_LIST && top()->scroll == 1);
+    render(3100);
+    const pod_hit_t *h = hit_id(POD_A_TALK_TO, "b3");
+    CHECK(h && tap_hit(h, 4000).fx == POD_FX_VOICE_BEGIN && top()->view == POD_V_TALK && !strcmp(top()->agent, "b3"));
+    pod_model_random(NULL);
+    // Talk's list: a right swipe, nothing
+    pod_talked_t r[POD_TALKED_MAX];
+    talk_list_full(r);
+    render(1000);
+    CHECK(!find(POD_A_BACK));
+    memcpy(&n0, &U.nav, sizeof n0);
+    swipe(200, 400, 500, 405, 2000);
+    CHECK(top()->view == POD_V_TALK_LIST && !memcmp(&n0, &U.nav, sizeof n0));
+    pod_model_random(NULL);
+    // The calm root: nothing
+    needs_mode_fresh();
+    render(1000);
+    memcpy(&n0, &U.nav, sizeof n0);
+    swipe(200, 400, 500, 405, 2000);
+    CHECK(top()->view == POD_V_CALM && !memcmp(&n0, &U.nav, sizeof n0));
+    pod_model_random(NULL);
+    // The Needs you band over Tabs' list: a right swipe that begins on it is the band's, which a sideways swipe does nothing; its tap
+    // still opens the page
+    needs_mode_fresh();
+    feed(1, (ht_need_t[]){C2}, 500);
+    act(POD_A_NEEDS_TALK, 0);
+    act(POD_A_TABS_LIST, 0);
+    render(1000);
+    CHECK(find(POD_A_NEED_BAND) && find(POD_A_BACK) && !pod_ui_card_up(&U));
+    memcpy(&n0, &U.nav, sizeof n0);
+    swipe(300, 20, 500, 25, 2000);
+    CHECK(top()->view == POD_V_TABS_LIST && !memcmp(&n0, &U.nav, sizeof n0) && !pod_ui_card_up(&U));
+    tap_(BAND_TAP, 3000);
+    CHECK(pod_ui_card_up(&U) && !strcmp(page_id(), "c2"));
+    pod_model_random(NULL);
+    // A Needs you page: a right swipe turns back a page
+    needs_mode_fresh();
+    feed(3, (ht_need_t[]){C1, C2, C3}, 1000);
+    CHECK(pod_ui_needs_take(&U, 1000) && !strcmp(page_id(), "c1"));
+    render(3000);
+    swipe(500, 300, 200, 305, 3000);
+    CHECK(pod_ui_card_up(&U) && !strcmp(page_id(), "c2"));
+    render(3500);
+    swipe(200, 300, 500, 305, 4000);
+    CHECK(pod_ui_card_up(&U) && !strcmp(page_id(), "c1") && U.nav.depth == 1);
+    pod_model_random(NULL);
+    // Pets: a right swipe on a room is the previous agent
+    fresh();
+    to_agent(0, 1);
+    render(1000);
+    CHECK(!strcmp(top()->agent, "a2"));
+    swipe(200, 300, 560, 310, 2000);
+    CHECK(U.nav.depth == 3 && top()->view == POD_V_AGENT && !strcmp(top()->agent, "a1"));
+}
+
 // No toast in the Inbox mode (D22a: its tap would open Notices, which the mode has not), over Talk's room either (#5127): an alert
 // there chimes alone, and a toast Pets raised just before the switch is not drawn there. The ‹ stays the last hit.
 static void needs_no_toast_over_talk_room(void) {
@@ -4865,6 +5040,8 @@ int main(void) {
     needs_check_takes_no_touch();
     needs_listening_first_tap_sends();
     needs_back_button_on_talk_frames();
+    needs_swipe_right_leaves_the_rest();
+    needs_swipe_right_is_back();
     needs_no_toast_over_talk_room();
     mode_switch_ends_the_toast();
     needs_band_tap_aborts_the_voice_it_leaves();

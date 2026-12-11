@@ -16,7 +16,7 @@
  */
 import type { Ledger, LedgerMember } from '../agentClient/ledger.js'
 import { askThePersonFirst } from '../lib/agentSettings.js'
-import { engineName, shown, type Message } from './model.js'
+import { cleanEngine, engineName, shown, type Message } from './model.js'
 
 /** The tab id a told message is kept under. No desk tab has it: ids there are the backend's. */
 export const TOLD_TAB = 'told'
@@ -65,6 +65,7 @@ export function tellRefusal(check: TellCheck, from: LedgerMember, agentId: strin
  */
 export function toldText(message: Message): string {
   const from = message.from
-  // Names another machine recorded: no control or format character reaches the pane (model.ts `header`).
-  return `[from ${shown(from.name)} · ${engineName(shown(from.engine))} · ${shown(from.machine)}, the harness that started you: more work. It reads your answer itself.]\n\n${message.text}`
+  // Names another machine recorded: no control or format character reaches the pane (model.ts `header`), and its
+  // engine is an engine's id alone (`cleanEngine`).
+  return `[from ${shown(from.name)} · ${engineName(cleanEngine(from.engine))} · ${shown(from.machine)}, the harness that started you: more work. It reads your answer itself.]\n\n${message.text}`
 }

@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { keysMessage } from './keys.js'
-import { LIMITS, type Message } from './model.js'
+import type { LogTab } from './logTabs.js'
+import { LIMITS, parseMessage, type Message } from './model.js'
 import { MessageStore } from './store.js'
 
 // Pass-through, noting each open, write and rename by path, until a test fills the disk: a write then stops part way,
@@ -157,6 +158,91 @@ describe('Agent Messages\' saved state', () => {
     expect(app).toHaveLength(LIMITS.history + 1)
     expect(app[0].message.id).toBe('m0000001')
     expect(store.record(message(1))).toBe(app[0])
+  })
+
+  it('an entry is under each of its tabs, once', () => {
+    const store = new MessageStore(join(dir, 'state'))
+    // Both ends on this computer, the sender in T1, the recipient in T3.
+    const across: LogTab[] = [{ tabId: 'T1', other: { way: 'to', tabIds: ['T3'] } }, { tabId: 'T3', other: { way: 'from', tabIds: ['T1'] } }]
+    const entry = store.record(message(1, 'T1'), across)
+    const plain = store.record(message(2, 'T2'))
+    expect(store.tabsOf(entry)).toEqual(['T1', 'T3'])
+    expect(store.tabsOf(plain)).toEqual(['T2'])
+    expect(store.rows('T1')).toStrictEqual([{ entry, tabId: 'T1', other: { way: 'to', tabIds: ['T3'] } }])
+    expect(store.rows('T3')).toStrictEqual([{ entry, tabId: 'T3', other: { way: 'from', tabIds: ['T1'] } }])
+    expect(store.rows('T2')).toStrictEqual([{ entry: plain, tabId: 'T2' }])
+    expect(store.rows('T4')).toEqual([])
+    expect(store.rows(null).map((r) => [r.entry.message.id, r.tabId])).toEqual([['m0000001', 'T1'], ['m0000001', 'T3'], ['m0000002', 'T2']])
+    // A retry is the same entry: it changes nothing.
+    expect(store.record(message(1, 'T1'), [{ tabId: 'T4' }])).toBe(entry)
+    expect(store.tabsOf(entry)).toEqual(['T1', 'T3'])
+  })
+
+  it('keeps each tab\'s newest 2,000, counting an entry in each tab it is under', () => {
+    const store = new MessageStore(join(dir, 'state'))
+    // The oldest is in T1 and marked in T2; the next waits here; the third came here from T9 into T1 alone.
+    store.record(message(1, 'T1'), [{ tabId: 'T1' }, { tabId: 'T2', other: { way: 'to', tabIds: ['T1'] } }])
+    store.record(message(2, 'T1'))
+    store.state.local.push({ key: 'k', messageId: 'm0000002', agentId: 'b', pane: '%1', state: 'queued', tries: 0, nextTryAt: 0, at: 0 })
+    store.record(message(3, 'T9'), [{ tabId: 'T1', other: { way: 'from', tabIds: ['T9'] } }])
+    for (let n = 4; n <= LIMITS.history; n++) store.record(message(n, 'T1'))
+    expect(store.rows('T1')).toHaveLength(LIMITS.history)
+    // One more, in T1 and T3: the oldest leaves T1, and is still under T2.
+    const across = store.record(message(LIMITS.history + 1, 'T1'),
+      [{ tabId: 'T1', other: { way: 'to', tabIds: ['T3'] } }, { tabId: 'T3', other: { way: 'from', tabIds: ['T1'] } }])
+    expect(store.tabsOf(store.entry('m0000001')!)).toEqual(['T2'])
+    expect(store.rows('T2').map((r) => r.entry.message.id)).toEqual(['m0000001'])
+    expect(store.rows('T3')).toStrictEqual([{ entry: across, tabId: 'T3', other: { way: 'from', tabIds: ['T1'] } }])
+    // Two more in T1: the waiting one is kept, and the one whose last tab is T1 goes.
+    store.record(message(LIMITS.history + 2, 'T1'))
+    store.record(message(LIMITS.history + 3, 'T1'))
+    expect(store.entry('m0000002')).toBeDefined()
+    expect(store.entry('m0000003')).toBeUndefined()
+    expect(store.state.history.some((e) => e.message.id === 'm0000003')).toBe(false)
+    expect(store.rows('T1')).toHaveLength(LIMITS.history + 1)
+    expect(store.rows('T1')[0].entry.message.id).toBe('m0000002')
+  })
+
+  it('an entry from before log tabs is under its message\'s tab', () => {
+    mkdirSync(join(dir, 'state'))
+    writeFileSync(join(dir, 'state', 'state.json'), JSON.stringify({ history: [{ message: message(1, 'T1'), statuses: [] }] }))
+    const store = new MessageStore(join(dir, 'state'))
+    const entry = store.entry('m0000001')!
+    expect(entry).toStrictEqual({ message: message(1, 'T1'), statuses: [] })
+    expect(store.tabsOf(entry)).toEqual(['T1'])
+    expect(store.rows('T1')).toStrictEqual([{ entry, tabId: 'T1' }])
+  })
+
+  it('reads back the tabs it saved; a bad tabs field is dropped and the entry kept under its message\'s tab', () => {
+    const store = new MessageStore(join(dir, 'state'))
+    const received: LogTab[] = [{ tabId: 'T3', other: { way: 'from', tabIds: ['T1'] } }, { tabId: 'T4', other: { way: 'from', tabIds: ['T1'] } }]
+    store.record(message(1, 'T1'), received)
+    // A message with a file is kept in its own file, with its tabs.
+    store.record({ ...fileMessage(2), tabId: 'T1' }, [{ tabId: 'T1', other: { way: 'to', tabIds: ['T3'] } }])
+    store.save()
+    const again = new MessageStore(join(dir, 'state'))
+    expect(again.entry('m0000001')!.tabs).toEqual(received)
+    expect(again.rows('T4').map((r) => r.entry.message.id)).toEqual(['m0000001'])
+    expect(again.entry('m0000002')!.tabs).toEqual([{ tabId: 'T1', other: { way: 'to', tabIds: ['T3'] } }])
+    writeFileSync(store.file, JSON.stringify({ history: [
+      { message: message(3, 'T1'), statuses: [], tabs: [{ tabId: 'T3', other: { way: 'sideways', tabIds: ['T1'] } }] },
+      { message: message(4, 'T1'), statuses: [], tabs: 'T3' },
+    ] }))
+    const partial = new MessageStore(join(dir, 'state'))
+    expect(partial.state.history.filter((e) => !e.message.file)).toStrictEqual([{ message: message(3, 'T1'), statuses: [] }, { message: message(4, 'T1'), statuses: [] }])
+    expect(partial.rows('T1').map((r) => r.entry.message.id)).toEqual(['m0000002', 'm0000003', 'm0000004'])
+    expect(partial.rows('T3')).toEqual([])
+  })
+
+  it('what a release without log tabs reads', () => {
+    const store = new MessageStore(join(dir, 'state'))
+    // Received from T1 into the recipient's T3: the tab it came from is the message's own.
+    store.record(message(1, 'T1'), [{ tabId: 'T3', other: { way: 'from', tabIds: ['T1'] } }])
+    store.save()
+    const saved = JSON.parse(readFileSync(store.file, 'utf8')) as { history: Array<{ message: unknown }> }
+    const read = parseMessage(saved.history[0].message)
+    expect(read).toEqual(message(1, 'T1'))
+    expect(read!.tabId).toBe('T1')
   })
 
   it('keeps a file message\'s hand-overs apart from the outbox a release without files reads', () => {

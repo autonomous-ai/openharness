@@ -118,7 +118,7 @@ describe('harness send --file on one account, end to end', () => {
     const file = tmpFile()
     const sent = await send([name, 'the build', '--file', file.path])
     expect(sent, JSON.stringify(sent)).toMatchObject({ code: 0 })
-    const id = new RegExp(`^(\\S+) → ${name}: `, 'm').exec(sent.out)?.[1]
+    const id = new RegExp(`^(\\S+) → ${name}-\\S{4,}: `, 'm').exec(sent.out)?.[1]
     expect(id, sent.out).toBeTruthy()
 
     const line = await until(`${name}'s hook to give the model the message`, () =>

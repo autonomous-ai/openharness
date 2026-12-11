@@ -595,6 +595,213 @@ void main() {
     });
   });
 
+  group('between tabs', () {
+    // An entry between two tabs is logged under each end's tabs, and each copy
+    // names the other end's tabs (`otherTabs`); a frame names every tab the
+    // entry is under here (`tabIds`).
+    AgentMessage? read(Object? otherTabs) => AgentMessage.fromJson({
+      ..._row('m0000001', at: 1),
+      'otherTabs': otherTabs,
+    });
+
+    test('reads a row\'s other tabs, and keeps a row whose other tabs do not '
+        'read', () {
+      final from = read({
+        'way': 'from',
+        'tabIds': ['t-app'],
+      })!.otherTabs!;
+      expect(from.to, isFalse);
+      expect(from.tabIds, ['t-app']);
+      final to = read({
+        'way': 'to',
+        'tabIds': ['t-web', 't-ops'],
+      })!.otherTabs!;
+      expect(to.to, isTrue);
+      expect(to.tabIds, ['t-web', 't-ops']);
+      expect(AgentMessage.fromJson(_row('m0000001', at: 1))!.otherTabs, isNull);
+      for (final bad in <Object?>[
+        null,
+        'from app',
+        <String, Object?>{
+          'way': 'up',
+          'tabIds': ['t-app'],
+        },
+        <String, Object?>{'way': 'to'},
+        <String, Object?>{'way': 'to', 'tabIds': <String>[]},
+        <String, Object?>{'way': 'to', 'tabIds': 't-app'},
+        <String, Object?>{
+          'way': 'to',
+          'tabIds': ['t-app', 3],
+        },
+        <String, Object?>{
+          'way': 'to',
+          'tabIds': [''],
+        },
+        // A log entry marks at most 8 tabs.
+        <String, Object?>{
+          'way': 'to',
+          'tabIds': [for (var i = 0; i < 9; i++) 't-$i'],
+        },
+      ]) {
+        final message = read(bad);
+        expect(message, isNotNull, reason: 'otherTabs $bad');
+        expect(message!.otherTabs, isNull, reason: 'otherTabs $bad');
+      }
+    });
+
+    test('merge keeps the other tabs', () {
+      final marked = read({
+        'way': 'from',
+        'tabIds': ['t-app'],
+      })!;
+      final plain = AgentMessage.fromJson(_row('m0000001', at: 1))!;
+      expect(plain.merge(marked).otherTabs?.tabIds, ['t-app']);
+      expect(marked.merge(plain).otherTabs?.tabIds, ['t-app']);
+      expect(marked.merge(plain).otherTabs?.to, isFalse);
+    });
+
+    test('a frame with tabIds counts traffic in each tab', () {
+      fakeAsync((async) {
+        final messages = AgentMessagesController(
+          read: backend.read,
+          request: (_, _) async => throw StateError('offline'),
+          nameOf: (_, agentId) => names[agentId],
+          deskTabOf: (tabId) => tabId == 'shared' ? 'desk-shared' : tabId,
+        );
+        messages.handleEvent({
+          ..._sent(tabId: 't-web'),
+          'tabIds': ['t-web', 't-app', 'shared'],
+        });
+        expect(messages.trafficFor('t-web'), 1, reason: 'counted once');
+        expect(messages.trafficFor('t-app'), 1);
+        expect(messages.trafficFor('desk-shared'), 1);
+        expect(messages.trafficFor('shared'), 0);
+        // A frame whose tabIds do not read counts its tab alone.
+        messages.handleEvent({
+          ..._sent(tabId: 't-web', state: 'delivered'),
+          'tabIds': 't-app',
+        });
+        expect(messages.trafficFor('t-web'), 2);
+        expect(messages.trafficFor('t-app'), 1);
+        messages.handleEvent({
+          ..._sent(tabId: 't-web', state: 'delivered'),
+          'tabIds': ['t-app', 7, ''],
+        });
+        expect(messages.trafficFor('t-web'), 3);
+        expect(messages.trafficFor('t-app'), 2);
+        messages.dispose();
+        expect(async.pendingTimers, isEmpty);
+      });
+    });
+
+    test('names the other tab by the tab strip\'s label', () {
+      final messages = AgentMessagesController(
+        read: backend.read,
+        request: (_, _) async => throw StateError('offline'),
+        nameOf: (_, agentId) => names[agentId],
+        deskTabOf: (tabId) => tabId == 'shared' ? 't-ops' : tabId,
+        tabNames: () => const {
+          't-app': 'app',
+          't-web': 'web',
+          't-ops': 'ops',
+          't-blank': ' ',
+        },
+      );
+      addTearDown(messages.dispose);
+      String? label(Object? otherTabs) =>
+          messages.otherTabsLabel(read(otherTabs)!, messages.tabNames());
+      expect(
+        label({
+          'way': 'from',
+          'tabIds': ['t-app'],
+        }),
+        'from app',
+      );
+      expect(
+        label({
+          'way': 'to',
+          'tabIds': ['t-web', 'shared'],
+        }),
+        'to web, ops',
+        reason: 'a shared tab is named by its desk tab',
+      );
+      expect(
+        label({
+          'way': 'to',
+          'tabIds': ['t-gone'],
+        }),
+        'to another tab',
+      );
+      expect(
+        label({
+          'way': 'from',
+          'tabIds': ['t-blank', 't-gone'],
+        }),
+        'from another tab',
+        reason: 'tabs this window cannot name are said once',
+      );
+      expect(label(null), isNull);
+      // A controller told no names names every tab so.
+      final unnamed = controller();
+      addTearDown(unnamed.dispose);
+      expect(
+        unnamed.otherTabsLabel(
+          read({
+            'way': 'from',
+            'tabIds': ['t-app'],
+          })!,
+          unnamed.tabNames(),
+        ),
+        'from another tab',
+      );
+    });
+
+    // The leader (2026-12-10): Desktop keeps the app's own names; the
+    // service's `Name-xxxx` is for agents.
+    test('names a party the app lists by the app\'s name, not the message\'s '
+        'Name-xxxx', () {
+      final messages = controller(
+        nameOf: (_, agentId) => agentId == 'lead' ? 'lead' : null,
+      );
+      addTearDown(messages.dispose);
+      final message = AgentMessage.fromJson({
+        ..._row('m0000001', at: 1),
+        'from': {'machineId': 'studio', 'agentId': 'lead', 'name': 'lead-1a2b'},
+        'to': [
+          {'machineId': 'laptop', 'agentId': 'api', 'name': 'api-9f3c'},
+        ],
+      })!;
+      expect(messages.nameOfParty(message.from), 'lead');
+      expect(
+        messages.nameOfParty(message.to.single),
+        'api-9f3c',
+        reason: 'a harness the app does not list keeps the daemon\'s name',
+      );
+    });
+
+    test('marks the pane keys went into with the app\'s name', () {
+      fakeAsync((async) {
+        final messages = controller(
+          nameOf: (_, agentId) => agentId == 'lead' ? 'lead' : null,
+        );
+        messages.handleEvent({
+          ..._keys(),
+          'from': {
+            'machineId': 'studio',
+            'agentId': 'lead',
+            'name': 'lead-1a2b',
+          },
+        });
+        final mark = messages.markFor('laptop', 'api')!;
+        expect(mark.label, 'lead');
+        expect(mark.icon, isNotNull, reason: 'the keyboard');
+        expect(mark.tooltip, 'Keys from lead: 2 Enter');
+        messages.dispose();
+        expect(async.pendingTimers, isEmpty);
+      });
+    });
+  });
+
   group('other machines', () {
     // A daemon tells `messages_changed` only to its own computer's windows:
     // traffic between harnesses elsewhere is read from their logs.
@@ -643,6 +850,101 @@ void main() {
       expect(messages.markFor('studio', 'lead'), isNull);
       messages.handleEvent(_sent(id: 'm0000002', state: 'delivered'));
       expect(messages.markFor('studio', 'lead'), isNull);
+    });
+
+    test('a message under two tabs is traffic in both', () async {
+      // Logged under each end's tab: `app`'s copy names `web`, and the other
+      // way round. Whichever tab a round reads first, both logs read again.
+      Map<String, dynamic> copy(String tabId, String way, String other) => {
+        ...recent('m0000004', ago: const Duration(seconds: 5)),
+        'tabId': tabId,
+        'otherTabs': {
+          'way': way,
+          'tabIds': [other],
+        },
+      };
+      final messages = AgentMessagesController(
+        read: backend.read,
+        request: (_, payload) async => {
+          'messages': [
+            if (payload['tabId'] == 'app') copy('app', 'to', 'web'),
+            if (payload['tabId'] == 'web') copy('web', 'from', 'app'),
+          ],
+        },
+        nameOf: (_, _) => null,
+        now: () => now,
+      );
+      addTearDown(messages.dispose);
+      await messages.pollRemote([
+        (tabId: 'app', machineIds: ['laptop']),
+        (tabId: 'web', machineIds: ['laptop']),
+      ]);
+      expect(messages.trafficFor('app'), 1);
+      expect(messages.trafficFor('web'), 1);
+    });
+
+    test('a message from a harness in two tabs is traffic in each of them, '
+        'once', () async {
+      // The sender is in `app` and `ops`, each copy naming the recipient's
+      // `web` alone: neither names the sender's other tab.
+      Map<String, dynamic> copy(String tabId, String way, String other) => {
+        ...recent('m0000005', ago: const Duration(seconds: 5)),
+        'tabId': tabId,
+        'otherTabs': {
+          'way': way,
+          'tabIds': [other],
+        },
+      };
+      final messages = AgentMessagesController(
+        read: backend.read,
+        request: (_, payload) async => {
+          'messages': [
+            if (payload['tabId'] == 'app') copy('app', 'to', 'web'),
+            if (payload['tabId'] == 'ops') copy('ops', 'to', 'web'),
+            if (payload['tabId'] == 'web') copy('web', 'from', 'app'),
+          ],
+        },
+        nameOf: (_, _) => null,
+        now: () => now,
+      );
+      addTearDown(messages.dispose);
+      final tabs = <AgentMessagesRemoteTab>[
+        (tabId: 'app', machineIds: ['laptop']),
+        (tabId: 'ops', machineIds: ['laptop']),
+        (tabId: 'web', machineIds: ['laptop']),
+      ];
+      await messages.pollRemote(tabs);
+      await messages.pollRemote(tabs);
+      expect(
+        [
+          for (final tab in ['app', 'ops', 'web']) messages.trafficFor(tab),
+        ],
+        [1, 1, 1],
+      );
+    });
+
+    test('a message whose frame came here is no traffic again when its tab is '
+        'read from another computer', () async {
+      final messages = AgentMessagesController(
+        read: backend.read,
+        request: (_, _) async => {
+          'messages': [
+            {
+              ...recent('m0000002', ago: const Duration(seconds: 5)),
+              'tabId': 'tab',
+            },
+          ],
+        },
+        nameOf: (_, _) => null,
+        now: () => now,
+      );
+      addTearDown(messages.dispose);
+      messages.handleEvent(_sent(id: 'm0000002', state: 'delivered'));
+      final framed = messages.trafficFor('tab');
+      await messages.pollRemote([
+        (tabId: 'tab', machineIds: ['laptop']),
+      ]);
+      expect(messages.trafficFor('tab'), framed);
     });
 
     test('older messages are remembered, not announced', () async {
@@ -959,6 +1261,52 @@ void main() {
       app.machineStates['laptop']!.connectionStatus =
           ConnectionStatus.disconnected;
       expect(app.agentMessagesRemoteTabs().single.machineIds, ['studio']);
+    });
+
+    test('a harness alone in its tab is polled once the account has another '
+        'in a tab', () async {
+      const laptop = Machine(
+        machineId: 'laptop',
+        authMode: MachineAuthMode.remote,
+        name: 'Laptop',
+      );
+      app.machineStates['laptop'] = MachineState(laptop)
+        ..nodeOnline = true
+        ..connectionStatus = ConnectionStatus.connected
+        ..agentLoadStatus = AgentLoadStatus.loaded
+        ..agents = [
+          const Agent(id: 'web', name: 'Web', terminalAvailable: true),
+        ];
+      await joinAgentMessagesDesk(app);
+      void adopt(String machineId, String agentId) => app.adoptSessionForTest(
+        TerminalSession(
+          machineId: machineId,
+          agentId: agentId,
+          agentName: agentId,
+          engineId: 'codex',
+          send: (_, _) async => true,
+          sendBinary: (_) async => true,
+        ),
+      );
+      final app1 = app.activeSwarmId;
+      adopt('studio', 'lead');
+      expect(
+        app.agentMessagesRemoteTabs(),
+        isEmpty,
+        reason: 'the account\'s one harness has nobody to message',
+      );
+      app.newSwarm();
+      final web = app.activeSwarmId;
+      expect(web, isNot(app1));
+      adopt('laptop', 'web');
+      // Each alone in its tab, yet each may hear from the other.
+      expect(
+        [
+          for (final tab in app.agentMessagesRemoteTabs())
+            (tab.tabId, tab.machineIds.join(' ')),
+        ],
+        [(app1, 'studio'), (web, 'laptop')],
+      );
     });
 
     test('a tab asks this computer and its connected machines', () {

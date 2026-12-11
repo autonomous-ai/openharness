@@ -2,9 +2,11 @@
  * `harness keys` across two of the person's computers (docs/plans/2026-12-08-leader-sends-keys-design.md), on real
  * daemons: two machines of one account linked over the fake relay (harness/fleet.ts), Agent Messages on, one tab whose
  * leader the tab setting names. The leader on A presses keys in a builder's pane on B, through B's own Agent Messages,
- * which checks the leader from its own directory, then B's key door (`agent_keys`). The fake engines draw the dialogs the
- * CLIs draw and take digits, Esc and Ctrl-C as they do (harness/fakeEngine.mjs). Refused commands press nothing: none
- * reaches the builder's key door, and its composer stays empty.
+ * which checks the leader from its own directory, then B's key door (`agent_keys`); A judges the leader rule from its
+ * own tabs first, so a sender that leads no tab is refused on A and nothing reaches B. The fake engines draw the dialogs the
+ * CLIs draw and take digits and Esc as they do (harness/fakeEngine.mjs). Refused commands press nothing: none reaches
+ * the builder's key door, and its composer stays empty; C-c is one of them (docs/plans/2026-12-10-account-agent-messages-design.md).
+ * Across tabs and the leader-into-leader refusal: agentMessagesAccount.e2e.ts.
  */
 import { spawn } from 'node:child_process'
 import { mkdirSync, readFileSync } from 'node:fs'
@@ -73,7 +75,7 @@ describe('harness keys across two of the person\'s computers, end to end', () =>
       // Thrown, so a timeout says what the roster named instead.
       throw new Error(JSON.stringify(answer))
     }, 60_000, 1_000)
-    expect(roster.roster).toContain('Agent Messages are on in tab "app"')
+    expect(roster.roster).toContain('Agent Messages are on in your account. Teammates in tab "app":')
   }, 300_000)
   afterAll(async () => {
     onA?.close(); onB?.close()
@@ -118,7 +120,7 @@ describe('harness keys across two of the person\'s computers, end to end', () =>
     await ended
   })
 
-  it('Esc closes a dialog; C-c interrupts a turn', async () => {
+  it('Esc closes a dialog', async () => {
     const dialog = asked()
     onB.send('message', { agentId: builder.id, content: '!permit echo declined' })
     await dialog
@@ -126,14 +128,6 @@ describe('harness keys across two of the person\'s computers, end to end', () =>
     expect(await keys(lead, 'builder', 'Esc')).toMatchObject({ code: 0, out: 'sent\n' })
     await declined
     expect(await fleet.b.daemon.capture(builder.tmuxPane)).toContain('did not run echo declined')
-
-    const working = onB.next(isTurn('turn_started', builder.id), 45_000, 'the builder at work')
-    // `!hold`, not `!work`: the fake's `!work` goes on writing its steps after an interrupt, which no CLI does.
-    onB.send('message', { agentId: builder.id, content: '!hold' })
-    await working
-    const stopped = onB.next(isTurn('turn_ended', builder.id), 45_000, 'the turn to end at C-c')
-    expect(await keys(lead, 'builder', 'C-c')).toMatchObject({ code: 0, out: 'sent\n' })
-    expect((await stopped).payload?.aborted).toBe(true)
   })
 
   it('refusals press nothing', async () => {
@@ -143,25 +137,29 @@ describe('harness keys across two of the person\'s computers, end to end', () =>
     // Its dim example, after a no-break space as Claude Code draws it.
     const empty = /❯\sTry "/
     await until('the builder\'s composer to be empty', async () => empty.test(await composer()) || null, 15_000, 250)
-    const commands = async () => (await history(onB)).filter((m) => m.keys)
-    /** [judged]: the code the builder's computer refused it with, before its key door; none, refused on the leader's. */
+    const commands = async (client: LocalClient) => (await history(client)).filter((m) => m.keys)
+    const known = async (client: LocalClient) => new Set((await commands(client)).map((m) => m.id))
+    /** [judged]: the code the sender's computer refused it with from its own tabs, kept in its log; none, refused before. */
     const refused = async (from: Record<string, any>, args: string[], line: string | RegExp, judged?: string) => {
-      const known = new Set((await commands()).map((m) => m.id))
+      const [onSender, onBuilder] = await Promise.all([known(onA), known(onB)])
       const answer = await keys(from, 'builder', ...args)
       expect(answer.code, JSON.stringify(answer)).toBe(1)
       expect(answer.err.trim()).toMatch(line)
-      // Recorded on the builder's computer before it answered: what it judged, and nothing more.
-      const arrived = (await commands()).filter((m) => !known.has(m.id))
-      expect(arrived).toEqual(judged ? [expect.objectContaining({ keys: args,
+      // Recorded on the sender's computer before it answered: what it judged, and nothing more.
+      expect((await commands(onA)).filter((m) => !onSender.has(m.id))).toEqual(judged ? [expect.objectContaining({ keys: args,
         statuses: [expect.objectContaining({ agentId: builder.id, state: 'failed', code: judged })] })] : [])
+      // Every refusal is made on the sender's computer: nothing reaches the builder's.
+      expect((await commands(onB)).filter((m) => !onBuilder.has(m.id))).toEqual([])
       expect(await composer()).toMatch(empty)
     }
-    await refused(other, ['1'], /^not the tab's leader$/, 'NOT_LEADER')
-    await refused(lead, ['1', '2'], /^one digit per command$/)
-    await refused(lead, ['Space'], /^Space is not a key harness keys sends: Enter, Esc, Up, Down, Left, Right, Tab, 0-9, C-c$/)
+    await refused(other, ['1'], /^Only a harness that leads a tab presses keys\.$/, 'NOT_LEADER')
+    await refused(lead, ['1', '2'], /^One digit per command\.$/)
+    await refused(lead, ['Space'], /^Space is not a key harness keys sends: Enter, Esc, Up, Down, Left, Right, Tab, 0-9\.$/)
+    // A leader stops no one's turn: the person does.
+    await refused(lead, ['C-c'], /^C-c is not a key harness keys sends: Enter, Esc, Up, Down, Left, Right, Tab, 0-9\.$/)
     // 60 keys a minute: three commands of 16 go in, the fourth is refused.
     const sixteen = Array.from({ length: 16 }, () => 'Down')
     for (let i = 0; i < 3; i++) expect(await keys(lead, 'builder', ...sixteen)).toMatchObject({ code: 0, out: 'sent\n' })
-    await refused(lead, sixteen, /^60 keys a minute: try again in \d+ s$/)
+    await refused(lead, sixteen, /^60 keys a minute: try again in \d+ s\.$/)
   })
 })

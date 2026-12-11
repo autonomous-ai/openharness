@@ -6,8 +6,9 @@
  */
 import { randomBytes } from 'node:crypto'
 import { engineLabel } from '../lib/agentNames.js'
+import { shownText } from '../lib/cleanText.js'
 import { cleanFileName } from './fileName.js'
-import type { KeyName } from './keys.js'
+import type { LoggedKey } from './keys.js'
 
 /** Who sent a message, as its header names them. */
 export interface Sender {
@@ -45,7 +46,7 @@ export interface Message {
   fyi?: true
   /** A key command's entry (`harness keys`), kept in the tab's history beside its messages and counted in its 2,000:
    *  the keys the leader pressed in its one teammate's pane. Its `text` is `''`, so it is never a message to deliver. */
-  keys?: readonly KeyName[]
+  keys?: readonly LoggedKey[]
   /** The one file sent with the message (`harness send --file`): delivered only once its copy here is whole and checked. */
   file?: FileHeader
 }
@@ -79,6 +80,10 @@ export interface DeliveryStatus {
 export class MessageError extends Error {
   constructor(readonly code: string, message: string) { super(message) }
 }
+
+/** The spec's not-yours line (docs/plans/2026-12-10-account-agent-messages-design.md, section 10): one copy for every
+ *  path that refuses a request whose named computer is not the one the relay names. */
+export const NOT_FROM_ASKER = 'That request did not come from the computer it names.'
 
 const MiB = 1024 * 1024
 const DAY = 24 * 60 * 60_000
@@ -154,9 +159,13 @@ export const isMessageId = (value: unknown): value is string => typeof value ===
 const text = (value: unknown, max: number): string | null =>
   typeof value === 'string' && value.length > 0 && value.length <= max ? value : null
 
+/** The longest name a message's sender and recipient hold: a longer one is refused by the receiving computer and
+ *  leaves the sender's own kept copy unread at its next start. accountNames.ts makes every name fit it. */
+export const NAME_MAX = 200
+
 function person(value: unknown): Recipient | null {
   const v = value as Record<string, unknown> | null
-  const machineId = text(v?.machineId, 128), agentId = text(v?.agentId, 160), name = text(v?.name, 200)
+  const machineId = text(v?.machineId, 128), agentId = text(v?.agentId, 160), name = text(v?.name, NAME_MAX)
   return machineId && agentId && name !== null ? { machineId, agentId, name } : null
 }
 
@@ -181,9 +190,15 @@ export function parseMessage(value: unknown): Message | null {
 
 /** What a header or a pane's line shows of a field another machine or account wrote: no control or format character
  *  (an escape sequence, a bidi override, a zero-width space), which could redraw a terminal or pass one name for
- *  another. The roster cleans harness names where it is read (roster.ts `cleanName`); an engine, a machine, an account's
- *  name and a name another machine of this account sends are cleaned here. */
-export const shown = (value: string): string => value.replace(/[\p{Cc}\p{Cf}]/gu, '')
+ *  another, and no line or paragraph separator, which breaks the line (lib/cleanText.ts `shownText`, the one cleaner).
+ *  The roster cleans harness names where it is read (roster.ts `cleanName`); an engine, a machine, an account's name and
+ *  a name another machine of this account sends are cleaned here. */
+export const shown = shownText
+
+/** An engine as another computer or account names it: an engine's id (lower case, digits and hyphens, as Harness names
+ *  every engine), else `agent`. A header names it as a word of its own (`engineName`), and any other word would be the
+ *  sender's to write there (security review, 2026-12-11). */
+export const cleanEngine = (value: string): string => (/^[a-z0-9-]{1,40}$/.test(value) ? value : 'agent')
 
 /**
  * The engine's name as a person reads it: the app's own word for each (lib/agentNames.ts), Claude Code by its whole
@@ -195,21 +210,29 @@ export function engineName(engine: string): string {
   return ({ claude: 'Claude Code', pi: 'pi' } as Record<string, string>)[engine] ?? engineLabel(engine)
 }
 
+/** The tab a message came from, as its header names it for a recipient not in it: by its name when the person named
+ *  it, else as another tab (the plan's call 10), as `tabWords` speaks of tabs. */
+export interface FromTab { name: string; named: boolean }
+
 /**
  * The one line above a message: who sent it, so a teammate's words never pass as the person's. A message from another
  * account's harness in a shared tab names that account (`· Bob's account ·`) for a recipient of any other account
- * (`ownAccountId`): in a shared tab a teammate may be someone else's agent.
+ * (`ownAccountId`): in a shared tab a teammate may be someone else's agent. One from another tab of the account names
+ * that tab (`fromTab`, docs/plans/2026-12-10-account-agent-messages-design.md, section 3): its sender is no tabmate of
+ * the recipient, and the recipient's note does not list it.
  */
-export function header(message: Message, ownAccountId?: string): string {
+export function header(message: Message, ownAccountId?: string, fromTab?: FromTab): string {
   const from = message.from
   const account = from.account && from.accountId !== ownAccountId ? shown(from.account) : ''
-  return `[${message.id} from ${shown(from.name)}${account ? ` · ${account}'s account` : ''} · ${engineName(shown(from.engine))} · ${shown(from.machine)}${message.fyi ? ' · FYI' : ''}]`
+  const tabName = fromTab?.named ? shown(fromTab.name) : ''
+  const tab = fromTab ? (tabName ? ` · from tab "${tabName}"` : ' · from another tab') : ''
+  return `[${message.id} from ${shown(from.name)}${account ? ` · ${account}'s account` : ''} · ${engineName(shown(from.engine))} · ${shown(from.machine)}${tab}${message.fyi ? ' · FYI' : ''}]`
 }
 
 /** A message as its recipient reads it, ending with where its file is here (`filePath`) when it has one. */
-export function rendered(message: Message, ownAccountId?: string, filePath?: string): string {
+export function rendered(message: Message, ownAccountId?: string, filePath?: string, fromTab?: FromTab): string {
   const file = message.file && filePath ? `\n${fileLine(filePath, message.file.size)}` : ''
-  return `${header(message, ownAccountId)}\n${message.text}${file}`
+  return `${header(message, ownAccountId, fromTab)}\n${message.text}${file}`
 }
 
 /** How long the pane's line for a message is: its sender and the start of its first line. */
@@ -225,8 +248,9 @@ export function paneNotice(message: Message): string {
 }
 
 /** One teammate in the note. `account` (its name, `Bob`) and `branch` are shown only in a shared tab's note: an
- *  account only for another account's harness, a branch where its harness works. */
-export interface Teammate { name: string; engine: string; machine: string; where?: string; account?: string; branch?: string }
+ *  account only for another account's harness, a branch where its harness works. `tab`: the index, in the note's tabs,
+ *  of the first of them it is in (0 when not said), under whose heading a harness in several tabs reads it. */
+export interface Teammate { name: string; engine: string; machine: string; where?: string; account?: string; branch?: string; tab?: number }
 
 /**
  * The rules, said once in the note and never in a message (the design's "The agent's side"). "Say what and where" and
@@ -255,11 +279,13 @@ export const RULES = [
 
 /** Where Agent Messages are on, in the person's words: a tab they named by its name, any other as "this tab", since
  *  the windows label it themselves (`code`, a project) and its stored name (`New Tab`, a folder) is one the person
- *  never sees. The note said tab "New Tab" for a tab the window showed as "code" (a fresh Mac, 2026-10-12). */
+ *  never sees. The note said tab "New Tab" for a tab the window showed as "code" (a fresh Mac, 2026-10-12). Two or more
+ *  with no name are counted: "this one" would be one of them. */
 export function tabWords(tabs: ReadonlyArray<{ name: string; named: boolean }>): string {
   const named = tabs.filter((t) => t.named).map((t) => `"${t.name}"`)
-  if (!named.length) return 'this tab'
-  return `${named.length > 1 ? 'tabs' : 'tab'} ${named.join(', ')}${named.length < tabs.length ? ' and this one' : ''}`
+  const unnamed = tabs.length - named.length
+  if (!named.length) return unnamed > 1 ? `${unnamed} tabs with no name` : 'this tab'
+  return `${named.length > 1 ? 'tabs' : 'tab'} ${named.join(', ')}${unnamed > 1 ? ` and ${unnamed} with no name` : unnamed ? ' and this one' : ''}`
 }
 
 /**
@@ -284,6 +310,8 @@ export const WORKER_ROLE = (leader: string) => `${leader} leads this tab. Take w
  *  agent writes `assignee:alice/<harness>` and not a placeholder. A tab not shared has the key it would be shared under (`tabKey`) in the same
  *  marker, so a task written before sharing is still the tab's after. */
 export interface TabNote { sharedTabId?: string; tabKey?: string; account?: string; leader?: string; youLead: boolean
+  /** This harness is in none of the account's own tabs, only in tabs other accounts shared: it reaches its tabs alone. */
+  outside?: boolean
   /** Each harness's `<account>/<harness>` in the marker (sharedDirectory `markerLabel`/`markerName`), this one marked
    *  `you`: a display name ("Fix login test", "app (1a2b)") is no marker the reader takes (final review I2). */
   assignees?: ReadonlyArray<{ name: string; marker: string; you?: boolean }> }
@@ -327,25 +355,72 @@ function assigneeLines(about: TabNote): string[] {
 const keyLine = (key: string, label = '<account>'): string => `Track work as GitHub issues with \`<!-- harness-tab:${key} assignee:${label}/<harness> -->\` in the body.`
 
 /**
- * The note an agent reads when its tab's roster is new to it. In a tab shared with other accounts (`about.sharedTabId`),
- * each row also names another account's harness's account and where each teammate works, project and branch
- * (`bob/api  Claude Code · Bob's account · bob-laptop · shop (api-v2)`), and the shared tab's warning and conventions
- * follow the rules. In every tab with a leader, each harness's role follows them too, and in every tab the marker
- * (`tabKey` when not shared). Without a tab key and a leader (no account known yet) an unshared note reads as it did
- * before shared tabs, to the byte. The role and marker lines changed every note once (plan ruling T9): its signature
- * changed with it, so each agent is given the new note one time, as for any change of its teammates.
+ * The note an agent reads when its tabmates are new to it. Its first line says where a message reaches: every harness of
+ * the account in a tab (docs/plans/2026-12-10-account-agent-messages-design.md, section 8), or for a harness only in
+ * tabs other accounts shared (`about.outside`), its tabs alone, as before the account's rules. The rows are its
+ * tabmates; `more`, the account's harnesses in no tab with this one, is one line after them (`moreLine`), left out at 0.
+ * In a tab shared with other accounts (`about.sharedTabId`), each row also names another account's harness's account
+ * and where each teammate works, project and branch (`bob/api-b0b0  Claude Code · Bob's account · mb · shop (api-v2)`),
+ * and the shared tab's warning and conventions follow the rules. In every tab with a leader, each harness's role
+ * follows them too, and in every tab the marker (`tabKey` when not shared).
  */
-export function note(tabs: ReadonlyArray<{ name: string; named: boolean }>, teammates: readonly Teammate[], about: TabNote = { youLead: false }): string {
+export function note(tabs: ReadonlyArray<{ name: string; named: boolean }>, teammates: readonly Teammate[], about: TabNote = { youLead: false }, more = 0): string {
   const shared = about.sharedTabId
   const width = Math.max(...teammates.map((t) => t.name.length))
-  const rows = teammates.map((t) => {
+  // A harness in several tabs reads its tabmates under each tab's heading (the leader, 2026-12-10), one heading for all
+  // its tabs with no name: two "a tab with no name" would read as one tab said twice. One in a single tab, or only in
+  // tabs with no name, reads one flat list.
+  const unnamed = tabs.filter((t) => !t.named).length
+  const headings = tabs.map((tab) => (!tab.named && unnamed > 1 ? 'tabs with no name' : tabLabel(tab)))
+  const grouped = new Set(headings).size > 1
+  const row = (t: Teammate): string => {
     // An account's name and a branch are another account's or another machine's word: shown without what could redraw
     // a terminal (`shown`).
     const account = shared && t.account ? `${shown(t.account)}'s account` : ''
     const where = shared ? [t.where, t.branch && `(${shown(t.branch)})`].filter(Boolean).join(' ') : t.where
-    return `  ${t.name.padEnd(width)}  ${[engineName(t.engine), account, t.machine, where].filter(Boolean).join(' · ')}`
-  })
-  return [`[Harness] Agent Messages are on in ${tabWords(tabs)}. Teammates:`, ...rows, RULES, ...(shared ? SHARED_WARNING : []),
+    return `${grouped ? '    ' : '  '}${t.name.padEnd(width)}  ${[engineName(t.engine), account, t.machine, where].filter(Boolean).join(' · ')}`
+  }
+  const rows = grouped ? [...new Set(headings)].flatMap((heading) => {
+    const mine = teammates.filter((t) => headings[t.tab ?? 0] === heading)
+    return mine.length ? [`  ${heading}:`, ...mine.map(row)] : []
+  }) : teammates.map(row)
+  const first = about.outside ? `[Harness] Agent Messages are on in ${tabWords(tabs)}. Teammates:` : `[Harness] Agent Messages are on in your account. Teammates in ${tabWords(tabs)}:`
+  return [first, ...rows, ...(more > 0 ? [moreLine(more)] : []),
+    RULES, ...(shared ? SHARED_WARNING : []),
     ...leaderLines(about), ...(shared ? markerLines(shared, about.account) : about.tabKey ? [keyLine(about.tabKey, about.account)] : []),
     ...(shared || about.tabKey ? assigneeLines(about) : [])].join('\n')
+}
+
+/** A tab as the note's headings and `harness send`'s list name it: by its name when the person named it (the plan's call
+ *  15), shown without what could redraw a terminal, as a message's header names it. */
+export function tabLabel(tab: { name: string; named: boolean }): string {
+  const name = tab.named ? shown(tab.name) : ''
+  return name ? `"${name}"` : 'a tab with no name'
+}
+
+/** The note's one line for the account's harnesses in no tab with this one (the spec's section 8): their names are in
+ *  `harness send`'s list, so the note stays its tabmates' size however large the account. */
+export const moreLine = (more: number): string => `${more} more in other tabs: \`harness send\` lists them.`
+
+/** The most harnesses `harness send` alone names (the spec's section 8): the desk holds 24 tabs of 64 panes, and every
+ *  name is in the agent's context from then on. */
+export const LIST_MAX = 200
+
+/**
+ * `harness send` alone's list of every harness the sender reaches, by tab, its own tabs first (`mine`), each harness once:
+ * at most LIST_MAX names, then how many more and the directory's size, for the agent to see what it does not.
+ */
+export function accountList(groups: ReadonlyArray<{ tab: string; mine: boolean; names: readonly string[] }>, size: { panes: number; tabs: number }): string {
+  const lines = ['Every harness of your account, by tab (yours first):']
+  let left = LIST_MAX
+  for (const group of groups) {
+    if (left <= 0) break
+    const names = group.names.slice(0, left)
+    left -= names.length
+    lines.push(`  ${group.tab}${group.mine ? ' (yours)' : ''}: ${names.join(', ')}`)
+  }
+  const more = groups.reduce((n, g) => n + g.names.length, 0) - LIST_MAX
+  const count = (n: number): string => n.toLocaleString('en-US')
+  if (more > 0) lines.push(`…and ${count(more)} more (${count(size.panes)} panes in ${count(size.tabs)} tabs).`)
+  return lines.join('\n')
 }

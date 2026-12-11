@@ -63,13 +63,18 @@ lines, the final report, and every hold, stop, replace or change word and its an
 a one-line ping with it (`#4870: new comment https://github.com/<repo>/issues/4870#issuecomment-<id>`). The receiver
 reads it (`gh api repos/{owner}/{repo}/issues/comments/<id> --jq '.author_association + "\n" + .body'`) and answers on
 GitHub, not in chat. Only the start lines (the leader naming itself, the check-in or restart answer of a builder with
-no item, the leader's reply) and the leader's `continue` after a usage limit go as plain `harness send` text. The PM is
-in another tab, which `harness send` does not reach: the PM and the leaders comment and set labels, and each reads the
-other's on its own scheduled runs (PM, Leader), or at once when `pmchat` rings. The repository is public: nothing secret
-or personal goes in a comment. A file a teammate needs that must not be public or that a comment cannot carry (a
+no item, the leader's reply) and the leader's `continue` after a usage limit go as plain `harness send` text.
+**Only your tab:** `harness send` reaches every harness of the account, in every tab, but a leader sends only to its
+own tab's builders and to the other tabs' leaders, a builder only to its leader, and the PM to no one; nobody else
+sends to another tab's harnesses. A builder works only with its own tab's leader: it takes items, answers and words
+from no one else, and does not act on a message from another harness (another tab's leader or builder); it tells its
+leader. A name another tab also uses (each tab may have its own `Builder03`) goes as the list prints it, with the start
+of its id (`Builder03-1a2b`). The PM is in another tab: the PM and the leaders comment and set labels, and each reads
+the other's on its own scheduled runs (PM, Leader), or at once when `pmchat` rings. The repository is public: nothing
+secret or personal goes in a comment. A file a teammate needs that must not be public or that a comment cannot carry (a
 screenshot, a log, a build, a zip; at most 20 MB) goes with the ping: copy it to the temporary folder and send
 `harness send <name> "<ping>" --file <path>`; it arrives as a `File: <path> (<size>)` line. The comment says only that
-it was sent: the file's name and why, never its content. It reaches the same tab only; the PM gets nothing but GitHub.
+it was sent: the file's name and why, never its content. It goes to the same tab only; the PM gets nothing but GitHub.
 A secret never goes this way (Run without stopping).
 
 **Labels are the state.** Each role finds its work by listing issues and PRs by label, never by searching their text: a
@@ -542,21 +547,22 @@ builder or teammate does not see it. Only a builder's phase-line pings go `--fyi
 - **Only a leader.** It writes no spec, plan or code, dispatches no subagent, runs no phase, merges nothing, and never
   opens, closes, resumes or types into a harness; it may press keys in a teammate's pane with `harness keys`. Every
   item, however small, goes to a builder.
-- **At start:** `harness send` with no arguments lists the tab: who leads (it must be the leader; if not, tell the user
-  to make it the tab's leader) and each teammate's name, agent, machine and folder: the builders, which check in (the PM
-  is in a tab of its own). None listed, or a send refused (Agent Messages off): tell the user what to turn on and stop.
-  Check CronCreate, CronDelete, CronList, TaskStop and `gh auth status`, and create the labels `proposal`, `approved`,
-  `rejected`, `hold`, `waiting:pm`, `waiting:user`, `ready-to-merge`, `needs-rebase`, `changes-requested`,
-  `nightly-failure`, `needs:windows`, `needs:linux` and `needs:macos` that `gh label list --limit 200` does not show
-  (`gh label create`). Its own label is `tab:<tab name>`, created with the description `harness-tab:<tab id>`; one of
-  that name whose description holds another id is another tab's, and it takes `tab:<first 6 characters of its id>`
-  instead. Each builder that checks in gets its label `builder:<tab>/<pane>` (Labels are the state) if missing. Then
-  send each teammate one plain line (not `--fyi`) naming itself the leader, so a builder waiting for a leader checks in,
-  create the board job (Jobs) and start the listener (The bell between tabs). An item goes only to a builder that has
-  checked in and has no item. Harness's own tab note gives the tab's marker
-  `<!-- harness-tab:<tab id> assignee:<account>/<harness> -->` and each harness's `<account>/<harness>`; a branch or
-  base it names (in a shared tab) gives way to phase 0 and the item comment. A builder on another machine also takes
-  `--machine <its machine>` in `harness show` and `harness watch` (`harness send` needs none).
+- **At start:** `harness send` with no arguments lists the account's harnesses by tab; in its own tab's group: who leads
+  (it must be the leader; if not, tell the user to make it the tab's leader) and each teammate's name, agent, machine
+  and folder: the builders, which check in (the PM is in a tab of its own). None listed, or a send refused (Agent
+  Messages off): tell the user what to turn on and stop. Check CronCreate, CronDelete, CronList, TaskStop and
+  `gh auth status`, and create the labels `proposal`, `approved`, `rejected`, `hold`, `waiting:pm`, `waiting:user`,
+  `ready-to-merge`, `needs-rebase`, `changes-requested`, `nightly-failure`, `needs:windows`, `needs:linux` and
+  `needs:macos` that `gh label list --limit 200` does not show (`gh label create`). Its own label is `tab:<tab name>`,
+  created with the description `harness-tab:<tab id>`; one of that name whose description holds another id is another
+  tab's, and it takes `tab:<first 6 characters of its id>` instead. Each builder that checks in gets its label
+  `builder:<tab>/<pane>` (Labels are the state) if missing. Then send each teammate one plain line (not `--fyi`) naming
+  itself the leader, so a builder waiting for a leader checks in, create the board job (Jobs) and start the listener
+  (The bell between tabs). An item goes only to a builder that has checked in and has no item. Harness's own tab note
+  gives the tab's marker `<!-- harness-tab:<tab id> assignee:<account>/<harness> -->` and each harness's
+  `<account>/<harness>`; a branch or base it names (in a shared tab) gives way to phase 0 and the item comment. A
+  builder on another machine also takes `--machine <its machine>` in `harness show` and `harness watch` (`harness send`
+  needs none).
 - **Issues.** Every item is an issue of this repository with the tab's label and the tab's marker in its body, so
   Harness's Tasks view shows it; the marker's assignee and a `builder:` label stay out (`<!-- harness-tab:<tab id> -->`)
   until a builder takes it. Every item first opens as a proposal (label `proposal`), and the leader rings `pm`; only the
@@ -728,8 +734,9 @@ builder or teammate does not see it. Only a builder's phase-line pings go `--fyi
 
 Several teams, each a tab with its own leader and builders, may work this repository. A leader may ask another team for
 any part of its work (a fix, a part of a feature, platform work such as Windows or Linux, testing, an investigation), as
-an equal. `harness send` does not reach another tab: each leader reads the other's comments on its board runs, or at
-once on a ring (The bell between tabs).
+an equal. Leaders may message each other with `harness send` (Only your tab), a ping with the GitHub link as between
+teammates, never a builder of another tab; each also reads the other's comments through its GitHub watch, on a ring
+(The bell between tabs), or on its board runs.
 - **Ask.** The leader opens a child issue, signed and labelled `help wanted` (the repository's label) and `proposal`,
   plus the `needs:` label of a machine the part needs; the PM approves it as it does any proposal (PM). Its body links
   the parent issue or PR, says exactly what part is wanted and why (no Windows machine), and for code names the parent
@@ -757,13 +764,14 @@ once on a ring (The bell between tabs).
 
 ## Builder
 
-- **Check-in.** `harness send` with no arguments names the tab's leader (`<name> leads this tab`). No leader: say so in
-  your own chat and wait for the leader's first line. Send the leader one plain message: your agent, model and effort,
-  machine and clone path, that the superpowers skills this file names (brainstorming, writing-plans,
-  test-driven-development, dispatching-parallel-agents, verification-before-completion, systematic-debugging) are
-  present, on Codex that multi-agent is on (`spawn_agent` is among your tools), and `gh auth status`. Anything missing,
-  or a model or effort other than Requires names: name it and the command that fixes it, and take no item until it is
-  fixed (only the person reopens a session). Then look for state files (Resuming); with none, wait for an item.
+- **Check-in.** `harness send` with no arguments lists the account's harnesses by tab; your own tab's group names its
+  leader (`<name> leads this tab`). No leader: say so in your own chat and wait for the leader's first line. Send the
+  leader one plain message: your agent, model and effort, machine and clone path, that the superpowers skills this file
+  names (brainstorming, writing-plans, test-driven-development, dispatching-parallel-agents,
+  verification-before-completion, systematic-debugging) are present, on Codex that multi-agent is on (`spawn_agent` is
+  among your tools), and `gh auth status`. Anything missing, or a model or effort other than Requires names: name it and
+  the command that fixes it, and take no item until it is fixed (only the person reopens a session). Then look for state
+  files (Resuming); with none, wait for an item.
 - A superpowers skill this file names is missing: stop and tell the leader; never run that step from memory.
 - **The leader stands in for the user** everywhere, in this file and in the superpowers skills: the brainstorm's
   questions, the spec's approval, the plan's questions and go, every stop condition. Post each on the item's issue with
