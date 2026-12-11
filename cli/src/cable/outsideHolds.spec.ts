@@ -297,6 +297,39 @@ it('expiry while a send is under way waits for its answer', async () => {
   expect(r.said.get('d1')?.at(-1)).toBe('Sent to api.')
 })
 
+// A source tells its listeners unguarded (observed.ts emit), and a held send's answer is awaited by no one: a throw out of
+// either would stop the source's other listeners, or end the devices process as an unhandled rejection (lib/log.ts
+// exitOnFatal).
+describe('a throw', () => {
+  it('while a change is told stops in the holds: the source\'s other listeners hear it, and the log names its kind', () => {
+    const r = rig()
+    const s = fakeSource('observed')
+    r.holds.hold({ agent: s.agent(), source: s.source }, 'run the tests', undefined, r.tell('d1'))
+    const after = vi.fn()
+    s.listeners.add(after)
+    const list = s.source.list
+    s.source.list = () => { throw new Error('the list') }
+    expect(() => s.set({ state: 'idle' })).not.toThrow()
+    expect(after).toHaveBeenCalledOnce()
+    expect(r.lines.at(-1)).toBe('cable: outside hold · failed · Error')
+    // The hold waits for the next change.
+    s.source.list = list
+    expect(r.holds.has('a1')).toBe(true)
+  })
+
+  it('from a device told what came of its words leaves nothing behind', async () => {
+    const r = rig()
+    const s = fakeSource('cmux')
+    const tell: DeviceTell = { device: 'd1', say: (text) => { if (text === 'Sent to api.') throw new Error('the port') } }
+    r.holds.hold({ agent: s.agent(), source: s.source }, 'run the tests', undefined, tell)
+    s.set({ state: 'idle' })
+    await settle()
+    expect(s.typed).toEqual([['run the tests', undefined]])
+    expect([r.holds.has('a1'), s.listeners.size, r.live()]).toEqual([false, 0, []])
+    expect(r.lines.at(-1)).toBe('cable: outside hold · failed · Error')
+  })
+})
+
 it('the log gives ids, lengths and outcomes, never the words', async () => {
   const r = rig()
   const s = fakeSource('opencode')
