@@ -183,9 +183,11 @@ class TerminalMeasure {
     }
   }
 
-  /// A terminal pane's scroll offset moved. It keeps an open gesture open (a
-  /// fling goes on after the fingers leave) and opens none: output that keeps
-  /// a pane at its tail moves it too.
+  /// A terminal pane's scroll offset moved, or a scroll reached the program
+  /// (a wheel report, an alternate-screen arrow). It keeps an open gesture open
+  /// (a fling goes on after the fingers leave) and opens none: only input does.
+  /// Output that keeps a pane at its tail never calls it (xterm corrects the
+  /// offset without notifying its listeners).
   void scrollMoved() {
     if (_gestures.isEmpty) return;
     try {
