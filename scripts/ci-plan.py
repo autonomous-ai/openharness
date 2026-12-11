@@ -56,6 +56,9 @@ JOBS = {
     **{name: {name} for name in ("dial-hosts", "device-app-update", "device-app-desktop", "device-app-install",
                                  "cross-read-scan")},
 }
+# ci.yml's env variables a suite reads from the file itself, not through a job that names it: test_ci_plan's
+# CliNodeRangeTests (the cross-read scan) read CLI_NODE_VERSION from ci.yml, so a change to its value runs them.
+ENV_READS = {"CLI_NODE_VERSION": {"cross-read-scan"}}
 # all: every component's suite and the cross-read scan. The end-to-end suites cost far more runner time; each runs by
 # its own scope.
 MANUAL = {"full": CORE, "all": SUITES - E2E, "process": set(), **{name: {name} for name in SUITES}}
@@ -96,14 +99,15 @@ ALSO.update({f"store/tools/{name}": "store" for name in (
     "test-folders.test.mjs", "test_runtimes.py")})
 # test_ci_plan's repository-wide scan and its other full-checkout tests skip in process-checks' sparse checkout, where
 # two undeclared reads slipped in: their own job runs them on a full checkout. They run for a change to the planner, its
-# test, the tables it reads (DEPENDS takes the desktop's from record-ci-validation.py) and the CLI's lists its tables
+# test, the files it loads beside it (DEPENDS takes the desktop's tables from record-ci-validation.py; CliNodeRangeTests
+# hold local-checks.py's Node guard to ci.yml's CLI_NODE_VERSION and cli/package.json) and the CLI's lists its tables
 # copy (dialHosts.ts's DIAL_HOST_FILES, the CI config's exclude), and select() adds them for any change to a file a
 # component or an end-to-end suite runs as its own: an undeclared read an ordinary component pull request added was
 # found only by the next planner pull request or make merge-pr's reuse check, and the scan costs about 0.5
 # runner-minutes (measured in #4526).
 ALSO.update({path: "cross-read-scan" for path in ("scripts/ci-plan.py", "scripts/tests/test_ci_plan.py",
-                                                  "scripts/record-ci-validation.py", "cli/e2e/harness/dialHosts.ts",
-                                                  "cli/vitest.e2e.ci.config.ts")})
+                                                  "scripts/record-ci-validation.py", "scripts/local-checks.py",
+                                                  "cli/e2e/harness/dialHosts.ts", "cli/vitest.e2e.ci.config.ts")})
 # Narrower directories that add a suite on top of their component's (the ESP32 builds and golden screens).
 SUBCOMPONENTS = {"devices/harness-pro/": "pro", "devices/harness-max/": "max", "devices/harness-eye/": "eye"}
 
@@ -916,7 +920,7 @@ def edited_job_suites(root, base, head):
     """The suites whose ci.yml jobs head edits, adds or removes: a job's definition is part of what its suite tests, with
     what it takes from the rest of the file (the env variables it names, the permissions, defaults and concurrency, the
     anchors it names). device-app-build's are the Device suites that install its packages; the plan, process and gate
-    jobs run none."""
+    jobs run none. An env variable whose value head changes also runs the suites that read it from the file (ENV_READS)."""
     def top(commit):
         try:
             return yaml_entries(git(root, "show", f"{commit}:{CI_WORKFLOW}") + "\n")
@@ -930,8 +934,8 @@ def edited_job_suites(root, base, head):
     if any(old_top.get(key) != new_top.get(key) for key in ("permissions", "defaults", "concurrency")):
         edited |= jobs
     old_env, new_env = yaml_entries(old_top.get("env", "")), yaml_entries(new_top.get("env", ""))
-    variables = [re.escape(name) for name in old_env.keys() | new_env.keys() if old_env.get(name) != new_env.get(name)]
-    named = re.compile(rf"\b(?:{'|'.join(variables)})\b") if variables else None
+    variables = {name for name in old_env.keys() | new_env.keys() if old_env.get(name) != new_env.get(name)}
+    named = re.compile(rf"\b(?:{'|'.join(map(re.escape, variables))})\b") if variables else None
     edited |= {job for job in jobs if named and named.search(old.get(job, "") + new.get(job, ""))}
     # An edited anchor reaches each job that names it, and through it what that job anchors.
     sections = {key for key in old_top.keys() | new_top.keys() if key != "jobs" and old_top.get(key) != new_top.get(key)}
@@ -944,7 +948,8 @@ def edited_job_suites(root, base, head):
             break
         edited |= reached
     return ({suite for suite, names in JOBS.items() if names & edited}
-            | (set(DEVICE_APP_BUILDS) if "device-app-build" in edited else set()))
+            | (set(DEVICE_APP_BUILDS) if "device-app-build" in edited else set())
+            | {suite for name in variables for suite in ENV_READS.get(name, ())})
 
 
 def covers(entry, path):
