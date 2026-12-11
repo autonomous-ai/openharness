@@ -13,8 +13,9 @@ validate:
 
 ## merge-pr: wait for required CI and verify an already-reviewed PR; add --merge to squash it.
 ## See docs/validation-and-release.md for reviewed source arguments and non-CI checks.
+## -I: a PR's scripts/json.py cannot shadow a standard module; a fresh bytecode folder: a committed .pyc never runs.
 merge-pr:
-	python3 scripts/merge-validated-pr.py $(ARGS)
+	cache=$$(mktemp -d) && { python3 -I -X pycache_prefix="$$cache" scripts/merge-validated-pr.py $(ARGS); status=$$?; rm -rf "$$cache"; exit $$status; }
 
 ## desktop-test: bounded VM tests, host-sized workers and recorded startup recovery.
 ## ARGS="test/affected_test.dart --workers 2"; omit paths for the full VM suite.
