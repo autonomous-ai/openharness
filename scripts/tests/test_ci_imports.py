@@ -466,6 +466,8 @@ def place(word, folder, action):
 
 
 def within(path, folder):
+    # In any letter case: a runner's file system may not tell them apart.
+    path = path and path.lower()
     return path is not None and (path == folder or path.startswith(folder + "/"))
 
 
@@ -481,7 +483,7 @@ def reaches(text, folder, action, moved):
         return True
     for word in PATH.findall(unquoted(text)):
         path = place(word, None if moved else folder, action)
-        word = word.replace("\\", "/")
+        word = word.replace("\\", "/").lower()
         parts = word.split("/")
         if guarded(path) or re.match(r"scripts(?:[./]|$)", word) or (
                 path is None and ("scripts" in parts or ".github" in parts)):
