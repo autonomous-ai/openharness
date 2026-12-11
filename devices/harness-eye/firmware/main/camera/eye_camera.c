@@ -83,11 +83,18 @@ static uint32_t now_ms(void) { return (uint32_t)(esp_timer_get_time() / 1000); }
 
 static bool stopping(void) { return xEventGroupGetBits(s_bits) & BIT_STOP; }
 
-static void post_fail(uint32_t gen, const char *step)
+static void post_fail_event(uint32_t gen)
 {
-    ESP_LOGE(TAG, "eye cam fail %s", step);
     s_post(&(eye_event_t){.kind = EYE_EV_CAM_FAIL, .now_ms = now_ms(), .gen = gen});
 }
+
+// A macro, so the step is a literal inside the format: the line is fixed words a check can see in the source, with no
+// %s (the log line rule, test/test_log_words.py).
+#define post_fail(gen, step)                    \
+    do {                                        \
+        ESP_LOGE(TAG, "eye cam fail " step);    \
+        post_fail_event(gen);                   \
+    } while (0)
 
 // The client's monitor task. The image's base64 is decoded straight from the reply into PSRAM, with no copy of the
 // text; the camera task does the rest.
@@ -144,7 +151,8 @@ static uint8_t *sample(uint32_t gen, size_t *len)
         free(raw);
         return NULL;
     }
-    if (!raw) post_fail(gen, nomem ? "nomem" : "sample");
+    if (!raw && nomem) post_fail(gen, "nomem");
+    else if (!raw) post_fail(gen, "sample");
     return raw;
 }
 
@@ -228,17 +236,17 @@ static uint8_t *turned_jpeg(uint32_t gen, uint8_t *raw, size_t len, uint32_t *ou
         .out_scale = JPEG_IMAGE_SCALE_0,
     };
     esp_jpeg_image_output_t info;
-    const char *step = NULL;
-    if (esp_jpeg_decode(&cfg, &info) != ESP_OK) {
-        step = "decode";
-    } else {
+    const bool decoded = esp_jpeg_decode(&cfg, &info) == ESP_OK;
+    bool encoded = false;
+    if (decoded) {
         eye_turn_180(rgb, CAM_W, CAM_H, 3);
-        if (!encode(rgb, rgb_len, jpeg, out_len)) step = "encode";
+        encoded = encode(rgb, rgb_len, jpeg, out_len);
     }
     heap_caps_free(rgb);
-    if (step) {
+    if (!encoded) {
         free(jpeg);
-        post_fail(gen, step);
+        if (!decoded) post_fail(gen, "decode");
+        else post_fail(gen, "encode");
         return NULL;
     }
     return jpeg;
