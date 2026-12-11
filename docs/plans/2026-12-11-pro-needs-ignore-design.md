@@ -105,7 +105,8 @@ No existing message closes a row from a dial: `notif.read` marks Notices drawer 
   `drop`/`remove` path as `done`: the store, every dial's `needs` frame, `question.close` and the log
   `[device] notice · ignored`. It does not call `reminder.closed()`, which counts an agent's own `--done`: the card
   leaves the reminder's view with the store, and the ignore counters count it. `ignored` is a new `NoticeReason`, not in `ANSWERED`: the agent got no answer.
-- **A wait or a pane question:** the host calls `Needs.ignore(id)`. It sets `hidden` on that `Wait` or `Pane` entry,
+- **A wait or a pane question:** the host calls `Needs.ignore(id, kind)`, which looks only among that kind's entries,
+  the kind of the row the dial was sent. It sets `hidden` on that `Wait` or `Pane` entry,
   and `waitRows()`/`paneRows()` skip hidden entries. The mark lives on the entry and goes when the entry goes: the
   prompt ends, the agent leaves, or a new request takes its place. The maps are already bounded per agent, so this adds
   nothing that grows. Then `needsChanged` sends every dial its new frame.
