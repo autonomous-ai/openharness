@@ -109,14 +109,70 @@ DIFFERENT = [
      "<p>Prose</p>\n" + PRE + SHOWN + f'\n<a target="_blank" rel="noopener noreferrer nofollow" href="{CAMO}">'
      f'<img src="{CAMO}" data-canonical-src="https://example.com/x.png" style="max-width: 100%;"></a></code></pre>\n'),
 ]
-# Repeated keys: the page shows the first, and json.loads keeps the last.
-REPEATED = ('[{"check": "cli-core", "command": "npm run test:core", "cwd": "cli", "head": "' + "a" * 40
-            + '", "status": "failed", "passed": 0, "platform": "macos",' + " " * 3000
-            + '"status": "passed", "passed": 12}]')
-REPEATED_KEYS = ("Prose\n```harness-local-checks\n" + REPEATED + "\n```\n", "<p>Prose</p>\n" + PRE + REPEATED + "\n</code></pre>")
-NON_ASCII = [("Prose\n```harness-local-checks\n" + text + "\n```\n", "<p>Prose</p>\n" + PRE + text + "\n</code></pre>")
-             for text in (SHOWN.replace('"command"', '"note": "‮", "command"'),
-                          SHOWN[:-2] + ', "he​ad": "' + "d" * 40 + '"}]')]
+NOT_SHOWN_REASON = "The receipt does not match the one the PR page shows"
+SHOWN_AS = NOT_SHOWN_REASON + "."
+TOP_LEVEL = NOT_SHOWN_REASON + ": put the receipt at the top level of the PR body."
+DETAILS = NOT_SHOWN_REASON + ": put the receipt at the top level, not inside <details>."
+
+
+def fenced(text):
+    """A body of prose and one receipt fence holding text, and the HTML GitHub renders for it."""
+    return "Prose\n```harness-local-checks\n" + text + "\n```\n", "<p>Prose</p>\n" + PRE + text + "\n</code></pre>"
+
+
+# The page must show the receipt CI reads, plainly and once, as --run prints it. Each case's body, the HTML GitHub
+# renders for it, and how its refusal ends: validate_receipts' copy alone (None), or that copy and this reason.
+FIELDS = '[{"check": "cli-core", "command": "npm run test:core", "cwd": "cli", "head": "' + "a" * 40 + '",'
+PAGE_CASES = {
+    1: (*fenced(FIELDS + ' "status": "failed", "passed": 0, "platform": "macos",' + " " * 3000
+                + '"status": "passed", "passed": 12}]'), None),
+    2: (*fenced(SHOWN.replace('"command"', '"note": "‮", "command"')), None),
+    3: (*fenced(SHOWN[:-2] + ', "he​ad": "' + "d" * 40 + '"}]'), None),
+    4: (*fenced(FIELDS + ' "status ": "failed", "passed ": 0, "platform": "macos",' + " " * 3000
+                + '"status": "passed", "passed": 12}]'), None),
+    5: (*fenced(FIELDS + ' "Status": "failed", "status": "passed", "passed": 12, "platform": "macos"}]'), None),
+    6: (*fenced(FIELDS + ' "result": {"status": "failed", "passed": 0}, "status": "passed", "passed": 12, '
+                '"platform": "macos"}]'), None),
+    7: (*fenced(json.dumps([dict(receipt(), result="failed")])), None),
+    8: ("Prose\n```Harness-local-checks\n" + OTHER_HEAD + "\n```\n\n" + FENCED,
+        "<p>Prose</p>\n" + PRE.replace('"harness', '"Harness') + OTHER_HEAD + "\n</code></pre>\n" + PRE + SHOWN
+        + "\n</code></pre>", SHOWN_AS),
+    9: ("Prose\n```json\n" + FAILED + "\n```\n\n" + FENCED,
+        '<p>Prose</p>\n<div class="highlight highlight-source-json"><pre class="notranslate">[{<span class="pl-ent">'
+        '"check"</span>: <span class="pl-s"><span class="pl-pds">"</span>cli-core<span class="pl-pds">"</span></span>, '
+        '<span class="pl-ent">"command"</span>: <span class="pl-s"><span class="pl-pds">"</span>npm run test:core'
+        '<span class="pl-pds">"</span></span>, <span class="pl-ent">"cwd"</span>: <span class="pl-s">'
+        '<span class="pl-pds">"</span>cli<span class="pl-pds">"</span></span>, <span class="pl-ent">"head"</span>: '
+        '<span class="pl-s"><span class="pl-pds">"</span>' + "a" * 40 + '<span class="pl-pds">"</span></span>, '
+        '<span class="pl-ent">"passed"</span>: <span class="pl-c1">0</span>, <span class="pl-ent">"status"</span>: '
+        '<span class="pl-s"><span class="pl-pds">"</span>failed<span class="pl-pds">"</span></span>, '
+        '<span class="pl-ent">"platform"</span>: <span class="pl-s"><span class="pl-pds">"</span>macos'
+        '<span class="pl-pds">"</span></span>}]</pre></div>\n' + PRE + SHOWN + "\n</code></pre>", SHOWN_AS),
+    10: ("Prose\n```\n" + FAILED + "\n```\n\n" + FENCED,
+         '<p>Prose</p>\n<pre class="notranslate"><code class="notranslate">' + FAILED + "\n</code></pre>\n" + PRE + SHOWN
+         + "\n</code></pre>", SHOWN_AS),
+    11: ("Prose\n```harness-local-checks{.x}\n" + OTHER_HEAD + "\n```\n\n" + FENCED,
+         "<p>Prose</p>\n" + PRE.replace('checks"', 'checks{.x}"') + OTHER_HEAD + "\n</code></pre>\n" + PRE + SHOWN
+         + "\n</code></pre>", SHOWN_AS),
+    12: ("Prose\n```harness-local-checks\xa0\n" + FAILED + "\n```\n\n" + FENCED,
+         "<p>Prose</p>\n" + PRE.replace('checks"', 'checks\xa0"') + FAILED + "\n</code></pre>\n" + PRE + SHOWN
+         + "\n</code></pre>", SHOWN_AS),
+    13: ("Prose\n\n<del>\n\n" + FENCED + "\n</del>\n", "<p>Prose</p>\n<del>\n" + PRE + SHOWN + "\n</code></pre>\n</del>",
+         TOP_LEVEL),
+    14: ("Prose\n\n<details>\n\n" + FENCED + "\n</details>\n",
+         "<p>Prose</p>\n<details><summary>Details</summary>\n" + PRE + SHOWN + "\n</code></pre>\n</details>", DETAILS),
+    15: ("Prose\n\n<sub>\n\n<sub>\n\n" + FENCED + "\n</sub>\n\n</sub>\n",
+         "<p>Prose</p>\n<sub>\n<sub>\n" + PRE + SHOWN + "\n</code></pre>\n</sub>\n</sub>", TOP_LEVEL),
+    16: (*fenced(SHOWN.replace("a" * 40, "\\u0061" * 40)), None),
+    17: (*fenced(SHOWN.replace('"status": "passed"', '"status": "p\\u0061ssed"')), None),
+    18: (*fenced(" " * 4000 + SHOWN), None),
+    19: (*fenced("\n" * 300 + SHOWN), None),
+    20: (*fenced(FIELDS + " " * 3000 + '"status": "passed", "passed": 12, "platform": "macos"}]'), None),
+    21: ("Prose\n\n  ```harness-local-checks\n  " + SHOWN + "\n  ```\n", "<p>Prose</p>\n" + PRE + SHOWN + "\n</code></pre>",
+         SHOWN_AS),
+    22: (*fenced(FIELDS + ' "status": "failed", "passed": 0, "platform": "macos", "status": "passed", "passed": 12}]'),
+         None),
+}
 # What --run prints, pasted, with "\n", "\r\n" or "\r" line ends: GitHub renders all three alike.
 RUN = "What changed\n\n```harness-local-checks\n" + json.dumps([receipt()], indent=2) + "\n```\n"
 RUN_PAGE = "<p>What changed</p>\n" + PRE + json.dumps([receipt()], indent=2) + "\n</code></pre>"
@@ -126,7 +182,11 @@ HARNESSD = receipt("cli-harnessd", command="npm run test:harnessd", passed=7, pl
 MERGED = "[\n" + SHOWN[1:-1] + ",\n\t" + json.dumps(HARNESSD, indent="\t").replace("\n", "\n\t") + "\n]"
 MERGED_RUNS = ("What changed\n\n```harness-local-checks\n" + MERGED + "\n```\n",
                "<p>What changed</p>\n" + PRE + MERGED + "\n</code></pre>")
-NOT_SHOWN_REASON = "The receipt does not match the one the PR page shows."
+# What --run prints for the checks whose commands hold quotes, and the page GitHub renders for it.
+QUOTED = [receipt("cli-pty", command=checks.CHECKS["cli-pty"]["command"]),
+          receipt("desktop-macos", command=checks.run_command("desktop-macos"), cwd=".")]
+QUOTED_RUN = "What changed\n\n```harness-local-checks\n" + json.dumps(QUOTED, indent=2) + "\n```\n"
+QUOTED_PAGE = "<p>What changed</p>\n" + PRE + json.dumps(QUOTED, indent=2).replace("&", "&amp;") + "\n</code></pre>"
 
 
 def needs(receipts=None):
@@ -556,31 +616,40 @@ class LocalProcessTests(unittest.TestCase):
                 self.assertEqual(result.stderr, "local check live PR body unreadable: the answer has no rendered body\n")
 
     def assertNoReceipt(self, result, output, reason):
-        """Refused with validate_receipts' copy, which goes on to name the page when reason is set."""
+        """Refused with validate_receipts' copy, and then reason when it is set."""
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertTrue(result.stderr.startswith("Missing or invalid local check receipts: cli-core"), result.stderr)
-        self.assertEqual(NOT_SHOWN_REASON in result.stderr, reason, result.stderr)
+        if reason:
+            self.assertTrue(result.stderr.endswith(f" {reason}\n"), result.stderr)
+        else:
+            self.assertNotIn(NOT_SHOWN_REASON, result.stderr)
         self.assertEqual(output, "")
 
     # #5226: a person reads the page GitHub renders from the body, so the receipt must match the one that page shows.
     def test_a_receipt_the_page_does_not_show_is_none(self):
         for i, (live, shown) in enumerate(UNSHOWN):
             with self.subTest(i=i):
-                self.assertNoReceipt(*self.run_check("Opened without a receipt", live=live, shown=shown), True)
+                self.assertNoReceipt(*self.run_check("Opened without a receipt", live=live, shown=shown), SHOWN_AS)
 
     def test_a_receipt_the_page_shows_differently_or_beside_another_is_none(self):
         for i, (live, shown) in enumerate(DIFFERENT):
             with self.subTest(i=i):
-                self.assertNoReceipt(*self.run_check("Opened without a receipt", live=live, shown=shown), True)
+                self.assertNoReceipt(*self.run_check("Opened without a receipt", live=live, shown=shown), SHOWN_AS)
 
-    def test_a_receipt_with_repeated_keys_is_none(self):
-        live, shown = REPEATED_KEYS
-        self.assertNoReceipt(*self.run_check("Opened without a receipt", live=live, shown=shown), False)
+    def test_page_cases_are_refused(self):
+        for case, (live, shown, reason) in PAGE_CASES.items():
+            with self.subTest(case=case):
+                self.assertNoReceipt(*self.run_check("Opened without a receipt", live=live, shown=shown), reason)
 
-    def test_a_non_ascii_receipt_is_none(self):
-        for i, (live, shown) in enumerate(NON_ASCII):
-            with self.subTest(i=i):
-                self.assertNoReceipt(*self.run_check("Opened without a receipt", live=live, shown=shown), False)
+    # GitHub's pulls API puts each block in its snippet div (page); /markdown does not.
+    def test_a_run_receipt_with_quoted_commands_passes_with_or_without_the_snippet_div(self):
+        p = plan(["pty/src/main.rs", "desktop/macos/Runner/MainFlutterWindow.swift"],
+                 local_checks=["cli-pty", "desktop-macos"])
+        for snippet, shown in ((False, QUOTED_PAGE), (True, page(QUOTED_RUN))):
+            with self.subTest(snippet=snippet):
+                result, output = self.run_check("Opened without a receipt", p, live=QUOTED_RUN, shown=shown)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(json.loads(output.removeprefix("local_receipts=")), QUOTED)
 
     def test_a_run_receipt_passes_with_the_page_github_renders_for_each_line_end(self):
         for i, (live, shown) in enumerate(RUNS):
