@@ -244,7 +244,7 @@ class LinuxE2ETests(unittest.TestCase):
                      "E2E_FILES: ${{ needs.plan.outputs.linux-e2e-files }}\n",
                      "E2E_FULL: ${{ needs.plan.outputs.linux-e2e-full }}\n",
                      "E2E_TEST_RESULT: ${{ needs.linux-e2e.result }}\n",
-                     "python3 scripts/verify-cli-test-shards.py",
+                     "python3 -I scripts/verify-cli-test-shards.py",
                      "--suite e2e",
                      '--root "$GITHUB_WORKSPACE/cli"',
                      '--shards "$(jq length <<<"$SHARDS")"',
@@ -298,10 +298,7 @@ class LinuxE2ETests(unittest.TestCase):
 
 # The planner tests that need every file of the repository, so only the scan's full checkout runs them: the names are
 # test_ci_plan.FullCheckoutTests.NAMES, whose own tests keep them complete and prove each fails, not skips, there.
-SCAN = """        run: >-
-          python3 -c 'import unittest, test_ci_plan;
-          unittest.main(module="test_ci_plan", argv=["cross-read-scan", "-v", *test_ci_plan.FullCheckoutTests.NAMES])'
-"""
+SCAN = "        run: python3 -I run_tests.py -v test_ci_plan.full_checkout_suite\n"
 
 
 class CrossReadScanTests(unittest.TestCase):

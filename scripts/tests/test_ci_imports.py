@@ -1,0 +1,257 @@
+"""The planner, the CI gate scripts and their tests import only the standard library and their own named modules: no
+module under scripts/ takes a standard library name, CI runs scripts/ only as `python3 -I <file>`, and runs these tests
+through scripts/tests/run_tests.py, which puts this folder after the standard library."""
+import json
+import os
+from pathlib import Path
+import pkgutil
+import posixpath
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import sysconfig
+import tempfile
+import textwrap
+import unittest
+
+from test_cli_e2e_workflow import jobs
+
+SCRIPTS = Path(__file__).resolve().parents[1]
+CI = SCRIPTS.parent / ".github/workflows/ci.yml"
+RUNNER = "scripts/tests/run_tests.py"
+
+
+def standard_module_names():
+    """The standard library's top-level module names. Python before 3.10 has no such list: there they are the modules
+    in the running interpreter's own library folders and its built-in ones, the ones that interpreter imports."""
+    if hasattr(sys, "stdlib_module_names"):
+        return frozenset(sys.stdlib_module_names)
+    library = sysconfig.get_paths()["stdlib"]
+    found = pkgutil.iter_modules([library, os.path.join(library, "lib-dynload")])
+    return frozenset({module.name for module in found} | set(sys.builtin_module_names))
+
+
+# What a folder on sys.path offers as a module: a source, a compiled file or an extension module (and a folder).
+IMPORTABLE = (".py", ".pyc", ".pyw", ".so", ".pyd")
+
+
+class ModuleNameTests(unittest.TestCase):
+    def test_no_module_under_scripts_takes_a_standard_library_name(self):
+        names = standard_module_names()
+        self.assertLessEqual({"json", "math", "os", "unittest"}, names, "the standard library's names were not read")
+        taken = [os.path.relpath(os.path.join(folder, entry), SCRIPTS.parent)
+                 for folder, folders, files in os.walk(SCRIPTS)
+                 for entry in folders + [name for name in files if name.endswith(IMPORTABLE)]
+                 if entry.split(".")[0] in names]
+        self.assertEqual(taken, [])
+
+
+def steps(workflow):
+    """Each step of a workflow's jobs that runs a script: (job, its working folder from the repository's root, the
+    script)."""
+    for job, text in jobs(workflow).items():
+        listed = re.search(r"(?m)^    steps:\n", text)
+        if not listed:
+            continue
+        default = re.search(r"(?m)^    defaults:\n      run:\n(?:        .*\n)*?"
+                            r"        working-directory: (.+)\n", text)
+        for step in re.split(r"(?m)^      - ", text[listed.end():])[1:]:
+            step = "        " + step
+            run = re.search(r"(?m)^        run: *(.*)\n((?:(?: {10,}.*)?\n)*)", step)
+            if not run:
+                continue
+            folder = re.search(r"(?m)^        working-directory: (.+)$", step) or default
+            style, block = run.group(1).strip(), textwrap.dedent(run.group(2))
+            # A folded block (>) is one line, a literal one (|) keeps its lines, and a plain value is the line itself.
+            script = {">": block.replace("\n", " "), "|": block}.get(style[:1], style)
+            yield job, posixpath.normpath(folder.group(1) if folder else "."), script.replace("\\\n", " ")
+
+
+PYTHON = re.compile(r"(?<![\w.-])python3?(?=[ \t])")
+WORKSPACE = re.compile(r"^\$(?:GITHUB_WORKSPACE|\{GITHUB_WORKSPACE\})/")
+
+
+def arguments(rest):
+    """The words of a command line up to its first shell operator."""
+    lexer = shlex.shlex(rest, posix=True, punctuation_chars=True)
+    lexer.whitespace_split = True
+    try:
+        words = list(lexer)
+    except ValueError:  # A quote the line does not close: its words, unquoted.
+        words = rest.split()
+    return words[:next((i for i, word in enumerate(words) if set(word) <= set("();<>|&")), len(words))]
+
+
+def interpreter(words):
+    """python3's one-letter options, and the file it runs: None for -c, -m or standard input."""
+    options, words = "", iter(words)
+    for word in words:
+        if word == "-" or not word.startswith("-"):
+            return options, None if word == "-" else word
+        for index, letter in enumerate(word[1:] if not word.startswith("--") else ""):
+            if letter in "cm":
+                return options, None
+            if letter in "WX":
+                if index == len(word) - 2:
+                    next(words, None)
+                break
+            options += letter
+    return options, None
+
+
+def python_runs(workflow):
+    """Each python3 run of a workflow: (job, the command, its one-letter options, the file it runs from the repository's
+    root or None, and the places it reaches there: its working folder and the paths it names)."""
+    for job, folder, script in steps(workflow):
+        for line in script.splitlines():
+            for match in PYTHON.finditer(line):
+                words = arguments(line[match.end():])
+                options, file = interpreter(words)
+                places = [folder] + [place(folder, word) for word in words if not word.startswith("-")]
+                yield job, line[match.start():].strip(), options, file and place(folder, file), places
+
+
+def place(folder, word):
+    """A path a command names, from the repository's root."""
+    rooted = WORKSPACE.sub("", word)
+    return posixpath.normpath(rooted if rooted != word else posixpath.join(folder, word))
+
+
+def within(places, folder):
+    return any(path == folder or path.startswith(folder + "/") for path in places)
+
+
+def unisolated(workflow):
+    """The python3 runs that reach scripts/ but not as `python3 -I <file>`, or reach scripts/tests/ through a file other
+    than its runner: (job, command)."""
+    return [(job, command) for job, command, options, file, places in python_runs(workflow)
+            if within(places, "scripts")
+            and ("I" not in options or file is None or (within(places, "scripts/tests") and file != RUNNER))]
+
+
+class WorkflowTests(unittest.TestCase):
+    def test_ci_runs_scripts_isolated_and_their_tests_through_the_runner(self):
+        workflow = CI.read_text()
+        reaching = {job for job, _, _, _, places in python_runs(workflow) if within(places, "scripts")}
+        self.assertLessEqual({"plan", "process-checks", "required", "cross-read-scan", "desktop-tests"}, reaching)
+        self.assertEqual(unisolated(workflow), [])
+
+    def test_a_step_that_runs_scripts_any_other_way_is_found(self):
+        workflow = textwrap.dedent("""\
+            jobs:
+              gate:
+                runs-on: ubuntu-latest
+                steps:
+                  - name: Isolated
+                    run: python3 -I scripts/ci-plan.py --output "$RUNNER_TEMP/plan.json"
+                  - name: A new gate script
+                    run: python3 scripts/gate.py
+                  - run: python3 -m unittest discover -s scripts/tests -p 'test_*.py' -v
+                  - name: A program
+                    working-directory: scripts/tests
+                    run: >-
+                      python3 -I -c 'import unittest;
+                      unittest.main(module="test_ci_plan")'
+                  - name: A test file
+                    run: python3 -I scripts/tests/test_ci_plan.py
+                  - name: Through the runner, and another component's tests
+                    run: |
+                      python3 -I scripts/tests/run_tests.py discover -s scripts/tests -p 'test_*.py' -v
+                      python3 -m unittest discover -s device-app/scripts -p 'test_*.py' -v
+              tools:
+                defaults:
+                  run:
+                    working-directory: scripts
+                steps:
+                  - run: python3 gate.py
+                  - run: python3 -I "$GITHUB_WORKSPACE/scripts/gate.py" && python3 "$GITHUB_WORKSPACE/scripts/gate.py"
+            """)
+        self.assertEqual(unisolated(workflow), [
+            ("gate", "python3 scripts/gate.py"),
+            ("gate", "python3 -m unittest discover -s scripts/tests -p 'test_*.py' -v"),
+            ("gate", "python3 -I -c 'import unittest; unittest.main(module=\"test_ci_plan\")'"),
+            ("gate", "python3 -I scripts/tests/test_ci_plan.py"),
+            ("tools", "python3 gate.py"),
+            ("tools", 'python3 "$GITHUB_WORKSPACE/scripts/gate.py"'),
+        ])
+
+
+class RunnerTests(unittest.TestCase):
+    """CI's commands, in a copy of scripts/ whose folders hold a module with a standard library name: the scripts and
+    the tests import the standard one, and the tests still run."""
+
+    def setUp(self):
+        runner = SCRIPTS.parent / RUNNER
+        self.assertTrue(runner.is_file(), f"no {RUNNER}")
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.tests = self.root / "scripts/tests"
+        self.tests.mkdir(parents=True)
+        shutil.copy(runner, self.tests)
+        shutil.copy(SCRIPTS / "verify-cli-test-shards.py", self.root / "scripts")
+        for folder in (self.root / "scripts", self.tests):
+            (folder / "json.py").write_text("open(__file__ + '.imported', 'w').close()\n")
+        (self.tests / "test_x.py").write_text(textwrap.dedent("""\
+            import sys
+            import unittest
+
+            LOADED = "json" in sys.modules
+            import json
+
+
+            class Tests(unittest.TestCase):
+                def test_reads(self):
+                    self.assertFalse(LOADED)
+                    self.assertEqual(json.loads("[1]"), [1])
+            """))
+
+    def python(self, *args, cwd):
+        return subprocess.run([sys.executable, *args], cwd=cwd, capture_output=True, text=True, timeout=60)
+
+    def test_ci_commands_import_the_standard_library_first(self):
+        # process-checks' discover from the root, and the named tests desktop-tests and cross-read-scan run from here.
+        discover = self.python("-I", RUNNER, "discover", "-s", "scripts/tests", "-p", "test_*.py", "-v", cwd=self.root)
+        for run in (discover, self.python("-I", "run_tests.py", "-v", "test_x.Tests.test_reads", cwd=self.tests)):
+            self.assertEqual(run.returncode, 0, run.stderr)
+            self.assertIn("Ran 1 test", run.stderr)
+        gate = self.python("-I", "scripts/verify-cli-test-shards.py", "--help", cwd=self.root)
+        self.assertEqual(gate.returncode, 0, gate.stderr)
+        self.assertIn("usage:", gate.stdout)
+        self.assertEqual(list(self.root.rglob("*.imported")), [])
+
+    def test_the_runner_exits_with_unittests_status(self):
+        (self.tests / "test_y.py").write_text(textwrap.dedent("""\
+            import unittest
+
+
+            class Tests(unittest.TestCase):
+                def test_fails(self):
+                    self.fail("failed")
+            """))
+        run = self.python("-I", "run_tests.py", "test_y", cwd=self.tests)
+        self.assertEqual(run.returncode, 1, run.stderr)
+        self.assertIn("FAILED (failures=1)", run.stderr)
+
+    def test_a_name_that_is_no_test_fails(self):
+        run = self.python("-I", "run_tests.py", "-v", "test_x.Tests.test_renamed", cwd=self.tests)
+        self.assertEqual(run.returncode, 1, run.stderr)
+        self.assertIn("test_renamed", run.stderr)
+        self.assertIn("FAILED (errors=1)", run.stderr)
+
+
+class IsolatedModeTests(unittest.TestCase):
+    def test_isolated_mode_leaves_the_scripts_folder_off_the_import_path(self):
+        with tempfile.TemporaryDirectory() as folder:
+            script = Path(folder) / "paths.py"
+            script.write_text("import json, os, sys\nprint(json.dumps([os.path.realpath(p) for p in sys.path]))\n")
+            run = subprocess.run([sys.executable, "-I", str(script)], cwd=folder, capture_output=True, text=True,
+                                 timeout=60)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            self.assertNotIn(os.path.realpath(folder), json.loads(run.stdout))
+
+
+if __name__ == "__main__":
+    unittest.main()

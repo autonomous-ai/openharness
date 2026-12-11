@@ -3701,7 +3701,14 @@ class FullCheckoutTests(unittest.TestCase):
     def test_the_scan_job_runs_them_from_this_list(self):
         # A second list in ci.yml fell behind this one (#4529 added a fifth name, the job ran four): it reads this one.
         job = ci_jobs((REPOSITORY / ".github/workflows/ci.yml").read_text())["cross-read-scan"]
-        self.assertIn("FullCheckoutTests.NAMES", job)
+        self.assertIn(" test_ci_plan.full_checkout_suite\n", job)
+        self.assertEqual([test.id() for suite in full_checkout_suite() for test in suite],
+                         [f"{__name__}.{name}" for name in self.NAMES])
+        # A name that is no test fails to load: a renamed one fails the job instead of leaving it out.
+        with mock.patch.object(FullCheckoutTests, "NAMES", ("SelectionTests.test_renamed",)):
+            result = unittest.TestResult()
+            full_checkout_suite().run(result)
+        self.assertEqual((result.testsRun, len(result.errors)), (1, 1))
         for name in self.NAMES:
             with self.subTest(name=name):
                 self.assertNotIn(name.rsplit(".", 1)[1], job)

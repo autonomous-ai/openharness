@@ -138,7 +138,7 @@ class CiGuardStepTests(unittest.TestCase):
         step = re.search(r"Every Desktop shard keeps a quarter.*?run: (.+)", self.workflow, re.S)
         self.assertIsNotNone(step, "ci.yml lost the headroom guard step")
         command = step.group(1).splitlines()[0]
-        named = re.search(r"python3 -m unittest -v (test_desktop_tests\.DurationSplitTests\.\w+)$", command)
+        named = re.search(r"python3 -I run_tests\.py -v (test_desktop_tests\.DurationSplitTests\.\w+)$", command)
         self.assertIsNotNone(named, f"the guard step runs a filter, not one named test: {command}")
         test = named.group(1).split(".")[-1]
         self.assertTrue(hasattr(DurationSplitTests, test), f"{test} does not exist")
