@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/agent_messages/shared_tabs.dart';
-import 'package:harness/agent_messages/tab_settings.dart';
 import 'package:harness/agent_messages/shared_tabs_model.dart' show memberDeskTabId;
 import 'package:harness/auth/auth_session.dart';
 import 'package:harness/core/config.dart';
@@ -19,16 +18,6 @@ import 'package:harness/ws/ws_conn.dart';
 
 import 'support/agent_messages_api.dart';
 import 'swarm_screen_test.dart' show mount;
-
-class _LeaderApi extends AgentMessagesApi {
-  @override
-  Future<Map<String, dynamic>> setAgentMessageTab(
-    String tabId, {
-    bool? enabled,
-    AgentMessageLeader? leader,
-    bool clearLeader = false,
-  }) async => {'tabId': tabId, 'leader': leader?.toJson()};
-}
 
 class _App extends AppNotifier {
   _App({WsConn? daemon})
@@ -442,7 +431,7 @@ void main() {
     // and View's row are not offered; turned on, they are.
     final app = _App();
     addTearDown(app.dispose);
-    await joinAgentMessagesDesk(app, _LeaderApi());
+    await joinAgentMessagesDesk(app);
     await agentMessagesSwitch(app, false);
     await mount(tester, app, nativeTabs: true);
     await tester.pump(const Duration(milliseconds: 50));

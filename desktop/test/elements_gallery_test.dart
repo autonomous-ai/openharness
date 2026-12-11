@@ -199,7 +199,7 @@ Future<Future<void> Function()> _show(
     '4:manual',
     PaneArrangement(PanePreset.quad.tilesFor(4)),
   );
-  // A message from lead to api, the leader's keys in web's pane, and ops
+  // A message from lead to api, a harness's keys in web's pane, and ops
   // stopped by the rate limit, each as its daemon's frame tells it. The marks
   // last longer than the test.
   final paneMarks = AgentMessagesController(
@@ -903,7 +903,7 @@ class _Gallery extends StatelessWidget {
           ),
           section(
             'pane-marks',
-            'Pane marks: a message out, a message in, the leader\'s keys, '
+            'Pane marks: a message out, a message in, a harness\'s keys, '
                 'the rate limit',
             [
               for (final agent in ['lead', 'api', 'web', 'ops'])

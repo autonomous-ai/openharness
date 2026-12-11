@@ -88,7 +88,7 @@ Map<String, dynamic> _row(
   'statuses': statuses,
 };
 
-/// A key command's frame (`harness keys`): the leader pressed keys in one
+/// A key command's frame (`harness keys`): a harness pressed keys in one
 /// teammate's pane, and the daemon recorded whether they went in.
 Map<String, dynamic> _keys({
   String id = 'm0000101',
@@ -506,7 +506,7 @@ void main() {
     });
 
     test('the teammate\'s computer has the last word on its keys: its '
-        'delivered beats the leader\'s later timeout', () async {
+        'delivered beats the sender\'s later timeout', () async {
       for (final order in [
         ['studio', 'laptop'],
         ['laptop', 'studio'],
@@ -1033,7 +1033,7 @@ void main() {
       );
     });
 
-    test('the leader\'s timeout first, then the teammate\'s delivered: the '
+    test('the sender\'s timeout first, then the teammate\'s delivered: the '
         'pane shows the keys', () async {
       final commandAt = now
           .subtract(const Duration(seconds: 16))
@@ -1049,7 +1049,7 @@ void main() {
         now: () => now,
       );
       addTearDown(messages.dispose);
-      // This computer's daemon (the leader's) gave up waiting for an answer.
+      // This computer's daemon (the sender's) gave up waiting for an answer.
       messages.handleEvent({
         ..._keys(state: 'failed'),
         'to': [

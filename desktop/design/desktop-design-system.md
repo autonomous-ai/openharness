@@ -914,9 +914,10 @@ retains readable identity. Never shrink the close target.
 
 Agent Messages marks (`PaneMessageMarkView`; gallery `pane-marks`) follow the
 title and its activity mark, for about 5 seconds or until the pane is focused:
-`→ <names>` on a sender's pane, `← <sender>` on each recipient's, `<leader>`
-after the 14-point `AppIcons.keyboard` on a pane the tab's leader pressed keys
-in (an icon, never the ⌨ character, which Windows draws as a colour emoji), and
+`→ <names>` on a sender's pane, `← <sender>` on each recipient's, `<sender>`
+after the 14-point `AppIcons.keyboard` on a pane another harness of the account
+pressed keys in (an icon, never the ⌨ character, which Windows draws as a colour
+emoji), and
 `→ rate limited` in the warning colour. A mark is a quieter line of the title's
 type at 70%, its icon in the same ink, one line, truncated with an ellipsis,
 its full text on hover.

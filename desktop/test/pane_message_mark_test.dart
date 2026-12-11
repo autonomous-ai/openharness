@@ -103,13 +103,13 @@ void main() {
   }
 
   for (final brightness in Brightness.values) {
-    testWidgets('the leader\'s keys mark the teammate\'s header '
+    testWidgets('a harness\'s keys mark the teammate\'s header '
         '(${brightness.name})', (tester) async {
       final app = createApp(connected: true);
-      final leader = terminal('a0', []), teammate = terminal('a1', []);
+      final sender = terminal('a0', []), teammate = terminal('a1', []);
       final teammatePane = app.adoptSessionForTest(teammate);
-      final leaderPane = app.adoptSessionForTest(leader);
-      expect(app.focusedPaneId, leaderPane.id);
+      final senderPane = app.adoptSessionForTest(sender);
+      expect(app.focusedPaneId, senderPane.id);
       await tester.pumpWidget(
         MaterialApp(
           theme: grid.buildAppTheme(brightness: brightness),
@@ -117,7 +117,7 @@ void main() {
             body: Column(
               children: [
                 for (final (session, pane) in [
-                  (leader, leaderPane),
+                  (sender, senderPane),
                   (teammate, teammatePane),
                 ])
                   Expanded(
@@ -155,7 +155,7 @@ void main() {
 
       await app.handleEventForTest('m', keys('m0000101'));
       await tester.pump();
-      expect(mark, findsOneWidget, reason: 'nothing on the leader\'s pane');
+      expect(mark, findsOneWidget, reason: 'nothing on the sender\'s pane');
       final teammateHeader = find.byKey(const ValueKey('a1'));
       final label = find.descendant(
         of: teammateHeader,
@@ -178,7 +178,7 @@ void main() {
       expect(
         tester.getRect(keyboard).right,
         lessThan(tester.getRect(label).left),
-        reason: 'before the leader\'s name',
+        reason: 'before the sender\'s name',
       );
       final title = find.descendant(
         of: teammateHeader,
