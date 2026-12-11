@@ -101,6 +101,12 @@ cc "${cflags[@]}" "${wide[@]}" -Wframe-larger-than=2048 -c -o "$out/pro_frame_wi
 cc "${cflags[@]}" "${wide[@]}" -o "$out/test_pro_frame_wide" "$fw/test/test_pro_frame.c" "$out/pro_frame_wide.o" \
    "$disp/terminal.c" "$disp/pro_canvas.c" "$pod/pod_draw.c"
 "$out/test_pro_frame_wide"
+# ... and at Harness Eye's 412 x 412 round glass, whose SPD2010 takes writes 4 columns aligned.
+eye=(-DHT_WIDTH=412 -DHT_HEIGHT=412 -DPRO_X_ALIGN=4 -I"$fw/test/host_esp")
+cc "${cflags[@]}" "${eye[@]}" -Wframe-larger-than=2048 -c -o "$out/pro_frame_eye.o" "$disp/pro_frame.c"
+cc "${cflags[@]}" "${eye[@]}" -o "$out/test_pro_frame_eye" "$fw/test/test_pro_frame.c" "$out/pro_frame_eye.o" \
+   "$disp/terminal.c" "$disp/pro_canvas.c" "$pod/pod_draw.c"
+"$out/test_pro_frame_eye"
 
 # pro_cable: the daemon's JSON in, pro_app_* out. Real cJSON from the ESP-IDF checkout (CI has the sparse one at
 # $IDF_PATH), a recording stub of pro_app_api.h and a stub cable_link (test_pro_cable.c). HOST_ESP_LOG_HOOK hands the
