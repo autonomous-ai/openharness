@@ -89,7 +89,9 @@ CHECKS = {
 }
 CLI_SHARED = ("cli/package.json", "cli/package-lock.json", "cli/vitest.config.ts", "cli/vitest.setup.ts",
               "cli/vitest.tmpdir.ts", "cli/src/__fixtures__/vitestRun.ts", "cli/tsconfig*.json", "cli/.node-version", "cli/.nvmrc")
-FENCE = re.compile(r"^```harness-local-checks\s*\n(.*?)^```[ \t]*$", re.MULTILINE | re.DOTALL)
+# CommonMark trims only spaces and tabs after the info string; "\s*" there would take other spaces GitHub does not, and
+# backtrack quadratically over a run of line ends.
+FENCE = re.compile(r"^```harness-local-checks[ \t]*\n(.*?)^```[ \t]*$", re.MULTILINE | re.DOTALL)
 # --run gives each check 65 minutes: the Desktop suite's own hour (run_command), which starts later, and five minutes
 # to stop Flutter and write its receipt naming what it never reached. A check it stops gets STOP_SECONDS to end after
 # its Ctrl+C before it is killed. Vitest prints its coverage table after its summary (about 30 KB for test:core), so
