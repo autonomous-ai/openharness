@@ -1,6 +1,7 @@
 import { createHash } from "crypto";
 import {
-  chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync,
+  chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync,
+  statSync,
   symlinkSync, utimesSync, writeFileSync,
 } from "fs";
 import { tmpdir } from "os";
@@ -396,5 +397,232 @@ describe("/flash-circle.sh checks a cached esptool against its pin", { timeout: 
     expect(runs).toBe("vendor");
     expect(requests).toContain(`/mirror/esptool/5.3.1/${asset}`);
     expect(archiveKept).toBe(true);
+  });
+});
+
+
+// One unpack at a time, from a download checked under a name of its own (#5237). Offline, as above: --esptool-path on a
+// fake Apple Silicon Mac with a temp cache, the vendor's archive on a file:// mirror, and shasum reporting the pin for
+// it. A tar wrapper logs `start`/`end` around each real tar, and a sleep wrapper logs `wait` for each poll for the lock.
+// The lock is a link beside the folder whose target names its holder, `<pid>:<token>`.
+describe("/flash-circle.sh unpacks one run at a time, from a checked download", { timeout: 60_000 }, () => {
+  const asset = "esptool-v5.3.1-macos-arm64.tar.gz";
+  const pin = /esptool-v5\.3\.1-macos-arm64\.tar\.gz\)\s+echo ([0-9a-f]{64})/.exec(readFileSync(script, "utf8"))![1];
+  const which = (tool: string) => spawnSync("bash", ["-c", `command -v ${tool}`], { encoding: "utf8" }).stdout.trim();
+  const realCurl = which("curl");
+  const realShasum = which("shasum");
+  const realTar = which("tar");
+  const busy = "error: another flash is unpacking esptool — wait for it to finish, then run this again";
+  const present = (path: string) => lstatSync(path, { throwIfNoEntry: false }) !== undefined;
+  const target = (path: string) => (present(path) ? readlinkSync(path) : "");
+
+  // Polls every 20 ms, for up to 20 s: the test waits on a file a run writes, never on a clock.
+  async function until(done: () => boolean, what: string) {
+    for (let waited = 0; !done(); waited += 20) {
+      if (waited > 20_000) throw new Error(`timed out waiting for ${what}`);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+  }
+
+  type Paths = { root: string; log: string; lock: string };
+  type Wrap = (paths: Paths) => string;
+
+  // <tar> runs inside the tar wrapper before the real tar; <curl> and <sleep> replace those wrappers' bodies.
+  function cache({ archive = false, mirror = false, tar, curl, sleep }: {
+    archive?: boolean; mirror?: boolean; tar?: Wrap; curl?: Wrap; sleep?: Wrap;
+  } = {}) {
+    const root = mkdtempSync(join(tmpdir(), "harness-flash-lock-"));
+    const bin = join(root, "bin");
+    const cacheDir = join(root, "cache");
+    const dir = join(cacheDir, asset.replace(/\.tar\.gz$/, ""));
+    const paths = { root, log: join(root, "log"), lock: `${dir}.lock` };
+    for (const path of [bin, cacheDir, join(root, "home"), join(root, "src", "esptool-macos-arm64")]) {
+      mkdirSync(path, { recursive: true });
+    }
+    writeFileSync(paths.log, "");
+    const tool = (name: string, body: string) => {
+      writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`);
+      chmodSync(join(bin, name), 0o755);
+    };
+    writeFileSync(join(root, "src", "esptool-macos-arm64", "esptool"), "#!/bin/sh\necho vendor\n", { mode: 0o755 });
+    const vendor = join(root, "vendor.tar.gz");
+    expect(spawnSync("tar", ["-czf", vendor, "-C", join(root, "src"), "esptool-macos-arm64"]).status).toBe(0);
+    const vendorSha = createHash("sha256").update(readFileSync(vendor)).digest("hex");
+    tool("uname", 'case "$1" in -s) echo Darwin ;; -m) echo arm64 ;; *) exit 1 ;; esac');
+    tool("shasum", `'${realShasum}' "$@" | sed 's/^${vendorSha} /${pin} /'`);
+    tool("curl", curl ? curl(paths) : `exec '${realCurl}' "$@"`);
+    tool("tar", [
+      `printf 'start %s\\n' "$$" >> '${paths.log}'`, tar ? tar(paths) : "",
+      `'${realTar}' "$@"; rc=$?`, `printf 'end %s\\n' "$$" >> '${paths.log}'`, "exit $rc",
+    ].join("\n"));
+    tool("sleep", sleep ? sleep(paths) : `printf 'wait %s\\n' "$*" >> '${paths.log}'\nexec /bin/sleep "$@"`);
+    if (mirror) {
+      mkdirSync(join(root, "mirror", "esptool", "5.3.1"), { recursive: true });
+      writeFileSync(join(root, "mirror", "esptool", "5.3.1", asset), readFileSync(vendor));
+    }
+    if (archive) writeFileSync(join(cacheDir, asset), readFileSync(vendor));
+
+    // A run leads its own process group, as a terminal's foreground job does, so a signal to the group reaches all of
+    // it. Each ends on its own 30 s timeout first, with what it printed.
+    function run() {
+      const child = spawn("bash", [script, "--esptool-path"], {
+        timeout: 30_000,
+        detached: true,
+        env: {
+          PATH: `${bin}:/usr/bin:/bin`, HOME: join(root, "home"), HARNESS_FLASHER_CACHE: cacheDir,
+          FLASHER_BASE: `file://${root}/mirror`, ESPTOOL_RELEASE_BASE: `file://${root}/release`,
+          NODE_ENV: process.env.NODE_ENV ?? "test",
+        },
+      });
+      let stdout = "";
+      let stderr = "";
+      child.stdout.setEncoding("utf8").on("data", (chunk: string) => { stdout += chunk; });
+      child.stderr.setEncoding("utf8").on("data", (chunk: string) => { stderr += chunk; });
+      const done = (async () => {
+        const [status, signal] = await once(child, "close") as [number | null, NodeJS.Signals | null];
+        const printed = stdout.trim();
+        const runs = printed ? spawnSync(printed, [], { encoding: "utf8" }).stdout.trim() : "";
+        return { status, signal, stdout, stderr, printed, runs };
+      })();
+      return { child, done };
+    }
+    const lines = () => readFileSync(paths.log, "utf8").split("\n").filter(Boolean);
+    // Whether two tars ever ran at once.
+    const overlapped = () => {
+      let open = 0;
+      for (const line of lines()) {
+        open += line.startsWith("start ") ? 1 : line.startsWith("end ") ? -1 : 0;
+        if (open > 1) return true;
+      }
+      return false;
+    };
+    const read = (name: string) => (existsSync(join(root, name)) ? readFileSync(join(root, name), "utf8").trim() : "");
+    return {
+      ...paths, cacheDir, dir, run, lines, overlapped, read,
+      cleanup: () => rmSync(root, { recursive: true, force: true }),
+    };
+  }
+
+  // A tar that holds its unpack until the other run is unpacking too (two at once) or polling for the lock (one at a
+  // time), so the two overlap whenever nothing keeps them apart.
+  const holdForTheOther: Wrap = ({ log }) =>
+    `i=0; while [ "$(grep -c '^start' '${log}')" -lt 2 ] && ! grep -q '^wait' '${log}' && [ $i -lt 400 ]; do /bin/sleep 0.05; i=$((i + 1)); done`;
+
+  it("leaves a download killed midway where no later run reads it as the cache", async () => {
+    // The first download writes half the archive, then the whole run is killed, so no trap of its own runs.
+    const fixture = cache({
+      mirror: true,
+      curl: ({ root }) => `if [ -f '${root}/killed' ]; then exec '${realCurl}' "$@"; fi
+out=""; src=""
+while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift ;; file://*) src="\${1#file://}" ;; esac; shift; done
+head -c "$(( $(wc -c < "$src") / 2 ))" "$src" > "$out"
+: > '${root}/killed'
+kill -KILL 0`,
+    });
+    try {
+      const killed = await fixture.run().done;
+      expect(killed.signal, killed.stderr).toBe("SIGKILL");
+      const archiveLeft = present(join(fixture.cacheDir, asset));
+
+      const next = await fixture.run().done;
+      expect(next.stderr).not.toContain("sha256 mismatch");
+      expect(next.status, next.stderr).toBe(0);
+      expect(next.runs).toBe("vendor");
+      // The killed run left no file at the cache's archive name.
+      expect(archiveLeft).toBe(false);
+    } finally {
+      fixture.cleanup();
+    }
+  });
+
+  it("unpacks in one run at a time when two start together on an empty cache, and both use the pinned esptool", async () => {
+    const fixture = cache({ mirror: true, tar: holdForTheOther });
+    try {
+      const runs = await Promise.all([fixture.run().done, fixture.run().done]);
+      expect(fixture.overlapped(), fixture.lines().join("\n")).toBe(false);
+      for (const result of runs) {
+        expect(result.status, result.stderr).toBe(0);
+        expect(result.printed).toMatch(/\/esptool-v5\.3\.1-macos-arm64\/esptool-macos-arm64\/esptool$/);
+        expect(result.runs).toBe("vendor");
+      }
+      expect(present(fixture.lock)).toBe(false);
+    } finally {
+      fixture.cleanup();
+    }
+  });
+
+  it("takes over a dead run's lock in one waiter at a time, and leaves no lock behind", async () => {
+    const fixture = cache({ archive: true, tar: holdForTheOther });
+    // A process that has ended, and been reaped.
+    const dead = spawnSync(process.execPath, ["-e", ""]).pid;
+    symlinkSync(`${dead}:planted`, fixture.lock);
+    try {
+      const runs = await Promise.all([fixture.run().done, fixture.run().done]);
+      expect(present(fixture.lock), target(fixture.lock)).toBe(false);
+      expect(present(`${fixture.lock}.break`)).toBe(false);
+      expect(fixture.overlapped(), fixture.lines().join("\n")).toBe(false);
+      for (const result of runs) {
+        expect(result.status, result.stderr).toBe(0);
+        expect(result.runs).toBe("vendor");
+      }
+    } finally {
+      fixture.cleanup();
+    }
+  });
+
+  it.each(["SIGINT", "SIGTERM"] as const)("lets go of its own lock when %s ends it while it unpacks", async (signal) => {
+    const fixture = cache({
+      archive: true,
+      tar: ({ root, lock }) =>
+        `readlink '${lock}' > '${root}/held'; : > '${root}/inside'\ni=0; while [ $i -lt 400 ]; do /bin/sleep 0.05; i=$((i + 1)); done`,
+    });
+    try {
+      const { child, done } = fixture.run();
+      await until(() => existsSync(join(fixture.root, "inside")), "the unpack to start");
+      process.kill(-child.pid!, signal);
+      const result = await done;
+      expect(result.signal, result.stderr).toBe(signal);
+      // It held the lock while it unpacked, and let it go on the way out.
+      expect(fixture.read("held")).toMatch(/^\d+:\S+$/);
+      expect(present(fixture.lock), target(fixture.lock)).toBe(false);
+    } finally {
+      fixture.cleanup();
+    }
+  });
+
+  it("leaves a lock that names another run as it is when it ends", async () => {
+    const fixture = cache({
+      archive: true,
+      tar: ({ root, lock }) => `readlink '${lock}' > '${root}/held'; rm -f '${lock}'; ln -s other:run '${lock}'`,
+    });
+    try {
+      const result = await fixture.run().done;
+      expect(result.status, result.stderr).toBe(0);
+      expect(fixture.read("held")).toMatch(/^\d+:\S+$/);
+      expect(target(fixture.lock)).toBe("other:run");
+    } finally {
+      fixture.cleanup();
+    }
+  });
+
+  // The wait is counted in polls of 0.2 s, so a sleep that returns at once and logs each poll shows the bound in full.
+  it("waits about 120 s for a lock a running process holds, then stops with what to do", async () => {
+    const fixture = cache({ archive: true, sleep: ({ root }) => `printf '%s\\n' "$1" >> '${root}/slept'` });
+    symlinkSync(`${process.pid}:alive`, fixture.lock);
+    try {
+      const result = await fixture.run().done;
+      expect(result.stderr).toContain(busy);
+      expect(result.status).toBe(1);
+      expect(result.printed).toBe("");
+      const slept = fixture.read("slept").split("\n").filter(Boolean).map(Number).reduce((sum, each) => sum + each, 0);
+      expect(slept).toBeGreaterThanOrEqual(119.8);
+      expect(slept).toBeLessThanOrEqual(120.2);
+      // Nothing is tried without the lock: no unpack, no download, and no other error.
+      expect(fixture.lines()).toEqual([]);
+      expect(result.stderr).not.toContain("installing esptool");
+      expect(target(fixture.lock)).toBe(`${process.pid}:alive`);
+    } finally {
+      fixture.cleanup();
+    }
   });
 });
