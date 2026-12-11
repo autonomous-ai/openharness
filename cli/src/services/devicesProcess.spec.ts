@@ -409,6 +409,36 @@ describe('the core\'s doors, across the link', () => {
     f.connect()
     expect(f.notices).toEqual([['dialWatching', { watching: true }], ['sendLocal', { frame: attached }]])
   })
+
+  // `harness eye` names its caller by its pane: the core holds the pane's own process to the command's parents.
+  it('ask the core whose agent a pane is, with its parents, and an answer that does not say whose is none', async () => {
+    const f = setup()
+    f.connect()
+    const api = f.api()
+    f.answer('agent_of_pane', { agentId: 'a1', guest: false })
+    expect(await api.agents.ofPane!('%7', [4242, 1])).toEqual({ agentId: 'a1', guest: false })
+    expect(f.queries.at(-1)).toEqual(['agent_of_pane', { pane: '%7', ancestors: [4242, 1] }])
+    f.answer('agent_of_pane', { agentId: 'kim', guest: true })
+    expect(await api.agents.ofPane!('%8', [4343])).toEqual({ agentId: 'kim', guest: true })
+    for (const shape of [{ agentId: null }, { agentId: 'a1' }, { error: 'UNKNOWN_QUERY' }, new Error('the core went away')]) {
+      f.answer('agent_of_pane', shape)
+      expect(await api.agents.ofPane!('%7', [4242]), String(shape instanceof Error ? shape.message : JSON.stringify(shape))).toBeNull()
+    }
+  })
+
+  // A command waits on this: a core that does not answer is no agent, never a command left hanging.
+  it('a core that never answers a pane\'s agent is no agent after 10 s', async () => {
+    vi.useFakeTimers()
+    try {
+      const f = setup()
+      f.options().onConnected!({ query: () => new Promise(() => {}) } as CoreConnection)
+      const asked = f.api().agents.ofPane!('%7', [4242])
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(await asked).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })
 
 // A Needs you card's words to a Harness pane go by delivery, so the dial hears whether they reached it (#4829).
