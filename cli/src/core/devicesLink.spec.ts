@@ -19,6 +19,20 @@ function link(answer: Record<string, unknown> = {}) {
   return { core, sent, call, log, devices, port: devices.port }
 }
 
+/** The devices' connections as the core's service links take them (core/serviceLinks.ts), each one told to [devices]. */
+function devicesConnections(devices: ReturnType<typeof link>['devices']) {
+  const token = 'a'.repeat(48)
+  const services = createServiceLinks({
+    token, owned: { devices: [] }, answer: () => ({}), log: vi.fn(),
+    notice: (_service, payload) => devices.notice(payload),
+    connected: () => devices.connected(),
+    disconnected: () => devices.disconnected(),
+  })
+  return () => services.accept('devices', token, { sendFrame: vi.fn(() => true) }, vi.fn())!
+}
+/** A connection's `dial_status` for the windows, as the devices' process tells it. */
+const saidStatus = (attached: boolean) => ({ type: 'service_notice', payload: { kind: 'sendLocal', frame: { type: 'dial_status', payload: { attached } } } })
+
 describe('what the core tells the devices', () => {
   it('carries a paneless agent\'s hook event as a notice of kind observed', () => {
     const { sent, port } = link()
@@ -270,20 +284,30 @@ describe('what the devices tell the core', () => {
 
   it('takes back no dial status when a restarted process replaces the one that sent it', () => {
     const { core, devices } = link()
-    const token = 'a'.repeat(48)
-    const services = createServiceLinks({
-      token, owned: { devices: [] }, answer: () => ({}), log: vi.fn(),
-      notice: (_service, payload) => devices.notice(payload),
-      connected: () => devices.connected(),
-      disconnected: () => devices.disconnected(),
-    })
-    const sinkOf = () => ({ sendFrame: vi.fn(() => true) })
-    const first = services.accept('devices', token, sinkOf(), vi.fn())!
-    first.receive({ type: 'service_notice', payload: { kind: 'sendLocal', frame: { type: 'dial_status', payload: { attached: true } } } })
-    const second = services.accept('devices', token, sinkOf(), vi.fn())!
+    const connect = devicesConnections(devices)
+    const first = connect()
+    first.receive(saidStatus(true))
+    const second = connect()
     first.closed()
     second.closed()
     expect(vi.mocked(core.clients.sendLocal).mock.calls).toEqual([[{ type: 'dial_status', payload: { attached: true } }]])
+  })
+
+  it('keeps the status a restarted process said through the end of the one it replaced, and takes back its own', () => {
+    const { core, devices } = link()
+    const connect = devicesConnections(devices)
+    const statuses = () => vi.mocked(core.clients.sendLocal).mock.calls.map(([frame]) => frame.payload)
+    const first = connect()
+    first.receive(saidStatus(true))
+    // The restart overlaps: the new process connects and says its status before the old one's socket has closed.
+    const second = connect()
+    second.receive(saidStatus(true))
+    // The old one's last words are not heard, and its end takes back nothing of the new one's.
+    first.receive(saidStatus(false))
+    first.closed()
+    expect(statuses()).toEqual([{ attached: true }, { attached: true }])
+    second.closed()
+    expect(statuses()).toEqual([{ attached: true }, { attached: true }, { attached: false }])
   })
 
   it('logs what it does not hear, by kind, and to the console by default', () => {
