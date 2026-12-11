@@ -350,6 +350,12 @@ class ShownReceipts(html.parser.HTMLParser):
         if self.pres:
             self.pres[-1]["chunks"].append(data)
 
+    def close(self):
+        # The page's end closes every element still open, as a browser closes it.
+        super().close()
+        while self.open:
+            self.handle_endtag(self.open[-1][0])
+
 
 def shown_receipts(page):
     parser = ShownReceipts()
