@@ -154,11 +154,23 @@ describe("opencode's sessions on the dial, from a fake opencode service", () => 
       .toEqual({ text: 'run the spoken tests', id: expect.stringMatching(OPENCODE_MESSAGE), delivery: 'queue' })
     await said(d, '[device] voice · opencode')
 
-    // 4. A running session takes none, and opencode is asked nothing.
-    expect(await speak(dial, relay, web.id, 'not now', 'spoken-2')).toMatchObject({ t: 'voice.error' })
+    // 4. A running session takes none at once, and opencode is asked nothing: the words are held and answered as sent,
+    // and posted once when its turn ends (#5177).
+    const posts = () => opencode.requests.filter((request) => request.method === 'POST').map((request) => request.path)
+    const spoke = dial.messages.length
+    const toasts = () => dial.messages.slice(spoke).filter((m) => m.t === 'toast').map((m) => m.text)
+    expect(await speak(dial, relay, web.id, 'not now', 'spoken-2')).toMatchObject({ t: 'voice.transcript', text: 'not now', agentId: web.id })
     await said(d, '[device] voice · busy')
-    expect(opencode.requests.filter((request) => request.method === 'POST').map((request) => request.path))
-      .toEqual(['/api/session/ses_api/prompt'])
+    await said(d, `cable: outside hold · held ${String(web.id)} · 7 chars · queued`)
+    await until('the queued toast', () => toasts().includes('Queued. Sent when web is done.'), 30_000, 50)
+    expect(posts()).toEqual(['/api/session/ses_api/prompt'])
+    opencode.end('ses_web', 'succeeded')
+    expect((await opencode.got('POST /api/session/ses_web/prompt')).body)
+      .toEqual({ text: 'not now', id: expect.stringMatching(OPENCODE_MESSAGE), delivery: 'queue' })
+    await said(d, `cable: outside hold · sent ${String(web.id)} · 7 chars · ok`)
+    await until('the sent toast', () => toasts().includes('Sent to web.'), 30_000, 50)
+    expect(posts()).toEqual(['/api/session/ses_api/prompt', '/api/session/ses_web/prompt'])
+    expect(toasts()).toEqual(['Queued. Sent when web is done.', 'Sent to web.'])
 
     // 5. No session id, folder, url, password or words in the log.
     const log = d.log()
