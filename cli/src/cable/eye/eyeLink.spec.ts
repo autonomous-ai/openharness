@@ -387,6 +387,25 @@ describe('eyeLink', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
+  it('a write the port refuses closes the link and says up(undefined)', async () => {
+    const { eye, link, up, logs } = make()
+    let refuse = false
+    const open: Parameters<EyeLink['seen']>[1] = async (port, onData, onClosed) => {
+      const cable = await eye.open(port, onData, onClosed)
+      return { ...cable, write: (bytes) => refuse ? Promise.reject(Object.assign(new Error('gone'), { code: 'EIO' })) : cable.write(bytes) }
+    }
+    link.seen([eyePort()], open)
+    await settle()
+    eye.hello()
+    await settle()
+    refuse = true
+    expect(link.send(LOOK)).toBe(true)
+    await settle()
+    expect(logs).toContain('[eye] link · write failed (EIO)')
+    expect(up).toEqual(['eye:5A7B:2', undefined])
+    expect(link.send(LOOK)).toBe(false)
+  })
+
   it('the Eye unplugged says up(undefined), and the next scan opens it again', async () => {
     const { eye, link, open, up } = make()
     link.seen([eyePort()], open)
