@@ -202,10 +202,10 @@ run by hand) are listed with a reason in `NOT_READS`; a path built from parts mu
 declared by hand. It refuses to merge on any mismatch, or when main's copy cannot verify reuse.
 To run everything again, push a commit to the PR.
 
-`make merge-pr` itself runs from the PR checkout. Any change to the merge helper or the
-planner (`scripts/merge-validated-pr.py`, `scripts/queue-validated-pr.py`,
-`scripts/ci-plan.py`, `scripts/record-ci-validation.py`, `scripts/local-checks.py`) needs two independent
-security reviews before it merges.
+`make merge-pr` itself runs from the PR checkout, and its `clear` answer authorizes the
+`--admin` merge. Any change to a file it runs (`Makefile`, `scripts/merge-validated-pr.py`,
+`scripts/queue-validated-pr.py`, `scripts/ci-plan.py`, `scripts/record-ci-validation.py`,
+`scripts/local-checks.py`) needs two independent security reviews before it merges.
 
 The `plan` and `ci/required` jobs run `scripts/ci-plan.py` from the PR head. A branch
 created before #991 still carries the old planner, which expects removed jobs and
