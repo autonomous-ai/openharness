@@ -675,6 +675,22 @@ class MergeTests(unittest.TestCase):
                 self.assertTrue(result["error"].startswith("main moved since review"))
                 self.assertEqual(result["main_moved"], {"overlap": None, "clear": False})
 
+    def test_a_criss_cross_history_with_two_merge_bases_is_refused_without_clear(self):
+        # The PR merged main's a1 while main merged the PR's b1: no single newest main the head contains.
+        self.pr_commit({"docs/b.md": "b\n"})
+        b1 = self.head
+        a1 = self.main_commit({"docs/a.md": "a\n"})
+        self.git("merge", "--no-edit", "-q", a1)
+        self.head = self.git("rev-parse", "HEAD")
+        self.tree = self.git("rev-parse", "HEAD^{tree}")
+        self.client = FakeClient(self)
+        self.client.actual_base = self.git("commit-tree", self.tree, "-p", a1, "-p", b1, "-m", "main merges the PR")
+        self.assertEqual(len(self.git("merge-base", "--all", self.head, self.client.actual_base).split()), 2)
+        result = self.finish(automatic=True)
+        self.assert_undecided(result, "more than one merge base")
+        self.assertTrue(result["error"].startswith("main moved since review"))
+        self.assertEqual(result["main_moved"], {"overlap": None, "clear": False})
+
     def test_a_file_list_over_the_bound_is_refused_without_clear(self):
         self.patch(merger, "FILES_MAX", new=1)
         cases = [("main", {}, {"docs/a.md": "a\n", "docs/b.md": "b\n"}), ("pr", {"docs/a.md": "a\n"}, {"docs/c.md": "c\n"})]
