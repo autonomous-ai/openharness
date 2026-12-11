@@ -347,10 +347,17 @@ class LocalProcessTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(output.removeprefix("local_receipts=")), [receipt()])
 
-    def test_a_forged_receipt_with_mixed_line_ends_is_refused(self):
-        forged = json.dumps([receipt(head="d" * 40)])
-        live = "Unrelated PR prose\r\n```harness-local-checks\r" + forged + "\n```\r\n"
-        result, output = self.run_check("Opened without a receipt", live=live)
+    def test_a_receipt_with_mixed_line_ends_is_read_and_a_forged_one_refused(self):
+        def mixed(receipts):
+            # The fences and the JSON between them break at "\r\n", a lone "\r" and "\n" in turn.
+            lines = json.dumps(receipts, indent=2).split("\n")
+            text = "".join(line + ("\r\n", "\r", "\n")[i % 3] for i, line in enumerate(lines))
+            return "Unrelated PR prose\r\n```harness-local-checks\r" + text + "\r```\r\n"
+
+        result, output = self.run_check("Opened without a receipt", live=mixed([receipt()]))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(output.removeprefix("local_receipts=")), [receipt()])
+        result, output = self.run_check("Opened without a receipt", live=mixed([receipt(head="d" * 40)]))
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertTrue(result.stderr.startswith("Missing or invalid local check receipts: cli-core"), result.stderr)
         self.assertEqual(output, "")
@@ -363,7 +370,7 @@ class LocalProcessTests(unittest.TestCase):
         self.assertEqual(output, "")
 
     def test_line_ends_github_does_not_break_on_hold_no_receipt(self):
-        for end in (" ", "\x85", "\f"):
+        for end in ("\u2028", "\x85", "\f", "\v", "\x1c", "\x1d", "\x1e", "\u2029"):
             with self.subTest(end=end):
                 result, output = self.run_check("Opened without a receipt", live=self.body([receipt()]).replace("\n", end))
                 self.assertEqual(result.returncode, 1, result.stderr)
