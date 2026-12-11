@@ -64,7 +64,8 @@ The skill describes commands agents run as written, so change it with the CLI (`
 `cli/src/lib/newCommand.ts`) and with the pages that say the same: `website/public/agents/index.html` and
 `website/public/llms.txt`. Check the plugin with `claude plugin validate .` from the repository root;
 `website/scripts/agents-site.spec.ts` and `website/scripts/listings.spec.ts` check the rest, including that the two
-MCP files agree. Where Harness is listed, and what each directory reads, is in
+MCP files agree. The `eye` skill changes with `cli/src/eye/`: `cli/src/eye/skill.spec.ts` fails when the two
+differ. Where Harness is listed, and what each directory reads, is in
 [docs/research/2026-10-11-listing-submissions.md](../../docs/research/2026-10-11-listing-submissions.md).
 
 The plugin here has no `version`, so an install from GitHub tracks the commit it came from and `claude plugin update`
