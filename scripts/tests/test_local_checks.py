@@ -340,6 +340,12 @@ class LocalProcessTests(unittest.TestCase):
         self.assertLessEqual(len(long.replace("\r\n", "\n")), 65536)
         result, output = self.run_check("Opened without a receipt", live=long)
         self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertTrue(result.stderr.startswith("Missing or invalid local check receipts: cli-core"), result.stderr)
+        self.assertEqual(output, "")
+        # Only "\r\n" becomes "\n": a lone "\r" ends no line for FENCE, so a body with "\r" line ends holds no receipt.
+        result, output = self.run_check("Opened without a receipt", live=self.body([receipt()]).replace("\n", "\r"))
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertTrue(result.stderr.startswith("Missing or invalid local check receipts: cli-core"), result.stderr)
         self.assertEqual(output, "")
 
     def test_an_unreadable_live_body_fails_closed_without_the_event_s(self):
