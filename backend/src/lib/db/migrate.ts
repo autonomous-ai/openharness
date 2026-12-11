@@ -414,8 +414,9 @@ export async function unsetAgentMessageTabLeaders(): Promise<void> {
         multi: true,
       }],
     } as never)) as { n?: number; nModified?: number }
-    await markMigrationApplied(AGENT_MESSAGE_TAB_LEADERS_UNSET_ID)
+    // Logged before the marker: a marker write that fails still leaves the counts of the unset that ran.
     logger.info('agent_message_tabs leader fields unset', { matched: res.n ?? 0, modified: res.nModified ?? 0 })
+    await markMigrationApplied(AGENT_MESSAGE_TAB_LEADERS_UNSET_ID)
   } catch (err) {
     logger.error('agent_message_tabs leader unset failed — continuing (stored leaders are never read; retried next boot)', err)
   }
