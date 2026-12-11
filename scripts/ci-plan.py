@@ -8,8 +8,8 @@ A change under scripts/, .github/workflows/ or .github/actions/, or to the root'
 any letter case, runs every suite (linux-e2e: its canary; windows-e2e: at least x64, arm64 too for Windows-only code
 such as windows.yml): 14 of the last 100 merges to main up to fa58fc81d7 (5 before). The planner's own scripts
 (PLANNER_FILES) and scripts/tests/, exactly so named, keep their own selection: the planner's scripts also run the jobs
-that run them (windows-e2e; desktop for record-ci-validation.py), and scripts/tests/ runs in process checks, a file of
-it another job runs selecting that job's suite (ALSO).
+that run them (windows-e2e; the CLI suite for ci-plan.py; desktop for record-ci-validation.py), and scripts/tests/ runs
+in process checks, a file of it another job runs selecting that job's suite (ALSO).
 A change to a component, to a file an end-to-end suite runs as its own, to this planner, its test, the tables it reads,
 scripts/local-checks.py or the CLI lists they copy runs the repository-wide cross-read scan and the planner's other
 full-checkout tests on a full checkout. A file under scripts/tests/ that only process checks run runs neither.
@@ -112,9 +112,9 @@ ALSO.update({f"store/tools/{name}": "store" for name in (
 ALSO.update({path: "cross-read-scan" for path in ("scripts/ci-plan.py", "scripts/tests/test_ci_plan.py",
                                                   "scripts/record-ci-validation.py", "scripts/local-checks.py",
                                                   "cli/e2e/harness/dialHosts.ts", "cli/vitest.e2e.ci.config.ts")})
-# The planner itself keeps its own selection (ALSO: the cross-read scan; PR_READS: windows-e2e, and desktop for
-# record-ci-validation.py; plus select()) rather than every suite's: how main's planner judges every PR is handled
-# apart, and a change to these files already needs two reviews.
+# The planner itself keeps its own selection (ALSO: the cross-read scan; PR_READS: windows-e2e, the CLI suite for
+# ci-plan.py and desktop for record-ci-validation.py; plus select()) rather than every suite's: how main's planner
+# judges every PR is handled apart, and a change to these files already needs two reviews.
 PLANNER_FILES = frozenset({"scripts/ci-plan.py", "scripts/local-checks.py", "scripts/record-ci-validation.py"})
 # Narrower directories that add a suite on top of their component's (the ESP32 builds and golden screens).
 SUBCOMPONENTS = {"devices/harness-pro/": "pro", "devices/harness-max/": "max", "devices/harness-eye/": "eye"}
