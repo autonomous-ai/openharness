@@ -974,8 +974,11 @@ export class CableSession {
   /** When the host was last asked for one, by performance.now(). Never, at first. */
   private clarifiedAt = -Infinity
   /** This dial, told by its toast what came of its words held for a busy agent outside a pane, keyed by a number of its own
-   *  for its share of them (outsideHolds.ts). */
-  private readonly tell: DeviceTell = { device: `dial-${++sessions}`, say: (text) => { void this.toast(text) } }
+   *  for its share of them (outsideHolds.ts). Awaited by no one: a toast that fails is said, never an unhandled rejection. */
+  private readonly tell: DeviceTell = {
+    device: `dial-${++sessions}`,
+    say: (text) => { void this.toast(text).catch((error) => this.log(`cable: toast → failed · ${errorKind(error)}`)) },
+  }
   private playerOffset = 0
   private playerRequest = 0
   private playerLibraryKey = ''
