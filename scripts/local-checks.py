@@ -486,7 +486,7 @@ def main():
                           for name in required_checks(args.list)}, indent=2))
         return
     if args.run:
-        # A Windows text stdout writes "\n" as "\r\n", and CI's FENCE takes no "\r" before the closing line.
+        # A Windows text stdout writes "\n" as "\r\n": the fence keeps "\n", the line end FENCE reads, everywhere.
         sys.stdout.reconfigure(newline="\n")
         # A SIGTERM, or a closed terminal's SIGHUP, ends --run as an exit, as Ctrl+C does as KeyboardInterrupt, so the
         # check under way is stopped with it (attempt) instead of running on alone.

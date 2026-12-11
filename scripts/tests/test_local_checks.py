@@ -926,8 +926,8 @@ class LocalRunTests(GitFixture, FakeNode, unittest.TestCase):
             checks.run(self.root, self.base, out, io.StringIO())
         self.assertEqual(out.getvalue(), "")
 
-    # Windows writes "\n" on a text stdout as "\r\n", and CI's FENCE takes no "\r" before the closing line, so main()
-    # sets the line end itself. This stream does on every platform what a Windows stdout does.
+    # Windows writes "\n" on a text stdout as "\r\n", so main() sets the line end itself: the fence ends its lines in
+    # "\n", as FENCE reads them, on every platform. This stream does on every platform what a Windows stdout does.
     def test_the_fence_on_stdout_ends_its_lines_as_ci_reads_them(self):
         self.change("a")
         raw = io.BytesIO()
