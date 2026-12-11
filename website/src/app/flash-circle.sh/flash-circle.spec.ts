@@ -1,6 +1,7 @@
 import { createHash } from "crypto";
 import {
-  chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync,
+  chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync,
+  symlinkSync, utimesSync, writeFileSync,
 } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
@@ -216,14 +217,19 @@ describe("/flash-circle.sh checks a cached esptool against its pin", () => {
   const which = (tool: string) => spawnSync("bash", ["-c", `command -v ${tool}`], { encoding: "utf8" }).stdout.trim();
   const realCurl = which("curl");
   const realShasum = which("shasum");
+  const realTar = which("tar");
 
   // The cached folder: "changed" holds an esptool that is not the vendor's, "unpacked" is the vendor's archive unpacked
-  // as the flasher leaves it, its esptool dated 2001 to show whether a run wrote it again, and "stray" is that plus a
-  // file the archive does not hold.
-  type Plant = { folder?: "changed" | "unpacked" | "stray"; archive?: "vendor" | "wrong"; mirror?: boolean };
+  // as the flasher leaves it, its esptool dated 2001 to show whether a run wrote it again, "stray" is that plus a file
+  // the archive does not hold, and "linked" is that with its esptool a link to the same bytes outside the folder.
+  // "interrupted" is a Ctrl-C to the run while it unpacks the archive into a temp folder to compare.
+  type Plant = {
+    folder?: "changed" | "unpacked" | "stray" | "linked"; archive?: "vendor" | "wrong"; mirror?: boolean;
+    interrupted?: boolean;
+  };
   const planted = new Date("2001-01-01T00:00:00Z");
 
-  function esptoolPath({ folder, archive, mirror = false }: Plant) {
+  function esptoolPath({ folder, archive, mirror = false, interrupted = false }: Plant) {
     const root = mkdtempSync(join(tmpdir(), "harness-flash-cache-"));
     const bin = join(root, "bin");
     const cache = join(root, "cache");
@@ -247,6 +253,12 @@ describe("/flash-circle.sh checks a cached esptool against its pin", () => {
     tool("uname", 'case "$1" in -s) echo Darwin ;; -m) echo arm64 ;; *) exit 1 ;; esac');
     tool("curl", `printf '%s\\n' "$*" >> '${root}/curl.log'\nexec '${realCurl}' "$@"`);
     tool("shasum", `'${realShasum}' "$@" | sed 's/^${vendorSha} /${pin} /'`);
+    // The temp folder is the system's: a tar that unpacks anywhere but the cache names it, then presses Ctrl-C. The run
+    // leads its own process group, as a terminal's foreground job does, so that reaches all of it and no more.
+    const scratch = join(root, "scratch");
+    if (interrupted) {
+      tool("tar", `case "$4" in '${cache}/'*) ;; *) printf '%s' "$4" > '${scratch}'; kill -INT 0 ;; esac\nexec '${realTar}' "$@"`);
+    }
     if (mirror) {
       mkdirSync(join(root, "mirror", "esptool", "5.3.1"), { recursive: true });
       writeFileSync(join(root, "mirror", "esptool", "5.3.1", asset), readFileSync(vendor));
@@ -263,11 +275,16 @@ describe("/flash-circle.sh checks a cached esptool against its pin", () => {
       expect(spawnSync("tar", ["-xzf", vendor, "-C", dir]).status).toBe(0);
       utimesSync(binary, planted, planted);
       if (folder === "stray") writeFileSync(stray, "not in the archive\n");
+      if (folder === "linked") {
+        renameSync(binary, join(root, "outside"));
+        symlinkSync(join(root, "outside"), binary);
+      }
     }
     try {
       const result = spawnSync("bash", [script, "--esptool-path"], {
         encoding: "utf8",
         timeout: 30_000,
+        detached: true,
         env: {
           PATH: `${bin}:/usr/bin:/bin`, HOME: join(root, "home"), HARNESS_FLASHER_CACHE: cache,
           FLASHER_BASE: `file://${root}/mirror`, ESPTOOL_RELEASE_BASE: `file://${root}/release`,
@@ -283,8 +300,11 @@ describe("/flash-circle.sh checks a cached esptool against its pin", () => {
         result, printed, runs, requests, wrongSha, dir,
         archiveKept: existsSync(join(cache, asset)), folderKept: existsSync(dir), strayKept: existsSync(stray),
         untouched: statSync(binary, { throwIfNoEntry: false })?.mtimeMs === planted.getTime(),
+        linked: lstatSync(binary, { throwIfNoEntry: false })?.isSymbolicLink() ?? false,
+        scratchLeft: existsSync(scratch) && existsSync(readFileSync(scratch, "utf8")),
       };
     } finally {
+      if (existsSync(scratch) && readFileSync(scratch, "utf8")) rmSync(readFileSync(scratch, "utf8"), { recursive: true, force: true });
       rmSync(root, { recursive: true, force: true });
     }
   }
@@ -342,6 +362,23 @@ describe("/flash-circle.sh checks a cached esptool against its pin", () => {
     expect(requests).toBe("");
     expect(strayKept).toBe(false);
     expect(untouched).toBe(false);
+  });
+
+  // A link is compared by the bytes it points at, but is no esptool the flasher will run: kept, it failed every source.
+  it("unpacks a cached archive that matches its pin afresh over a folder holding a link, and downloads nothing", () => {
+    const { result, runs, requests, linked } = esptoolPath({ folder: "linked", archive: "vendor" });
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(runs).toBe("vendor");
+    expect(requests).toBe("");
+    expect(linked).toBe(false);
+  });
+
+  it("leaves nothing in the temp folder when a run is interrupted while it compares the cached folder", () => {
+    const { result, scratchLeft } = esptoolPath({ folder: "unpacked", archive: "vendor", interrupted: true });
+
+    expect(result.signal, result.stderr).toBe("SIGINT");
+    expect(scratchLeft).toBe(false);
   });
 
   it("keeps a download that matches its pin in the cache, for the next run to check", () => {
