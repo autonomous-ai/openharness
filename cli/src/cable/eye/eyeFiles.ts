@@ -85,7 +85,8 @@ export function createEyeFiles(options: { dir: string; log(line: string): void }
       if (file.due > now && file.wallDue > wall) continue
       tried = true
       const over = Math.floor((wall - file.wallDue) / 1000)
-      // A held file is not gone: it waits for its retry, and is counted when a sweep deletes it.
+      // A held file is not gone and is not counted: its retry starts a new due, so a later deletion measures only the
+      // lateness past that retry.
       if (drop(file)) outlived = Math.max(outlived, over)
     }
     // How long a deleted file stayed past its 10 min on the wall clock, the number alone: a sleep, or a clock set
