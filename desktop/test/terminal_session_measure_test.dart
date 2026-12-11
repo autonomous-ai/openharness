@@ -289,6 +289,42 @@ void main() {
     });
   });
 
+  test("while a pane scrolls, a person's arrow in the main screen and an M "
+      'in mouse mode are keys', () {
+    fakeAsync((async) {
+      ready(async, session);
+      // The main screen scrolls its own history: the wheel sends no arrows.
+      session.handleBinary(
+        _binary(TerminalBinaryKind.output, 1, '\x1b[?1000h\x1b[?1015h'),
+      );
+      async.flushMicrotasks();
+      now = 1000;
+      measure.scrollInput();
+      now = 100000;
+      session.terminal.keyInput(TerminalKey.arrowUp);
+      async.elapse(const Duration(milliseconds: 5));
+      now = 105000;
+      session.handleBinary(_binary(TerminalBinaryKind.output, 2, 'x'));
+      async.flushMicrotasks();
+      measure.frameTimings([_frame(1, rasterWall: 106000 + _wall)]);
+      now = 200000;
+      session.terminal.textInput('M');
+      async.elapse(const Duration(milliseconds: 5));
+      now = 205000;
+      session.handleBinary(_binary(TerminalBinaryKind.output, 3, 'M'));
+      async.flushMicrotasks();
+      measure.frameTimings([_frame(1, rasterWall: 206000 + _wall)]);
+      expect(
+        inputs.map((frame) => utf8.decode(frame.bytes)).join(),
+        '\x1b[AM',
+      );
+      now = 3000000;
+      measure.flush();
+
+      expect(lines.first, startsWith('typing keys=2 unmatched=0 '));
+    });
+  });
+
   test('a wheel report and a tmux scroll keep an open gesture open', () {
     fakeAsync((async) {
       // Grok's pane scrolls through tmux copy mode.
