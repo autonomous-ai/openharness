@@ -111,7 +111,8 @@ void pro_app_focus(const char *id);
 
 // ---- Needs you (`needs: "v1"`, cable.md section 2) ----
 // Whether the welcome listed `needs` and, with it, `needsText`. Called on every welcome, a keepalive one too, and before the
-// link callback of a first one: off forgets the rows, the texts and the screen.
+// link callback of a first one: off forgets the rows, the texts and the screen. The Pro's also reads `needsIgnore` from the
+// cable here, so a later welcome without it turns the card's ✕ back to a set-aside.
 void pro_app_needs_on(bool needs, bool text);
 // The whole list of a `needs` frame, newest first, replacing the last one: 0..HT_NEEDS_MAX rows, each whole (a row with a
 // field missing or too long is not delivered), state and scroll 0. total is 0..999. A frame whose list is not an array is

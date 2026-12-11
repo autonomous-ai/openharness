@@ -77,7 +77,7 @@ easier to read.
 | 10 | Clarify not sent | the daemon's line above the letter (`Not sent. Try again.` or its own words), the letter one row lower |
 | 11 | No answer in 80 s | `No answer. Check your computer.` in the same place |
 | 12 | Set aside (swipe up from the bottom edge, side button) | back to what is under it, as today |
-| 12a | ✕ | with a daemon that names `needsIgnore`: the row goes from every dial; the next row opens as after a Reply that reached the agent, even one that waited in Notices alone, `k/N` one less, else back to what is under it; with an older daemon, as row 12 (#5179, Diego's pick B) |
+| 12a | ✕ | with a daemon that names `needsIgnore`: the row goes from every dial, `k/N` one less; the next row that does not proceed, after it first, then before it, opens by itself, even one that waited in Notices alone; with none, back to what is under it, never the agent's screen; with an older daemon, as row 12 (#5179, Diego's pick B) |
 | 13 | Pull down from the top | today's Notices; each card, wait and pane question is one `asks` row, newest first |
 | 14 | A tap on an `asks` row | that row's page |
 | 15 | The link is lost | the letter greys, both buttons dim; nothing takes the screen |

@@ -225,8 +225,9 @@ static pod_out_t out_of(pod_effect_t fx, const char *agent, const char *row)
     return o;
 }
 
-// The page's row leaves the list at once, as one whose Reply reached its agent: the page that follows came by itself,
-// else the screen closes. The daemon answers the send with its list, which brings the row back if it refused.
+// The page's row leaves the list at once. The next row that does not proceed, after it first, then before it, opens by
+// itself; with none, the screen closes to what is under it, never the agent's screen. The daemon answers the send with
+// its list, which brings the row back if it refused.
 static void card_ignore(pod_model_t *m, pod_card_t *c, const ht_need_t *page, uint32_t now_ms, pod_card_res_t *res)
 {
     res->out = out_of(POD_FX_NEEDS_IGNORE, page->agent, page->id);   // before the drop moves the rows under `page`
