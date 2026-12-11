@@ -293,9 +293,14 @@ const MISSING_KEEP_MS = 30 * 60_000
  */
 const IMAGE_RETRY_HOLD_MS = 15 * 60_000
 
-/** Whether a held failure is this very release of this key (its sha256 is the hold's own key). */
-function isRelease(hold: { key: string; version: string; url: string; size: number }, key: string, release: FirmwareRelease): boolean {
-  return hold.key === key && hold.version === release.version && hold.url === release.url && hold.size === release.size
+/** A failed image's hold, per key as well as sha256: two keys naming one image would otherwise end each other's hold. */
+type ImageHold = { key: string; sha256: string; at: number; version: string; url: string; size: number }
+const holdId = (key: string, sha256: string) => `${key} ${sha256}`
+
+/** Whether a held failure is this very release of this key. */
+function isRelease(hold: ImageHold, key: string, release: FirmwareRelease): boolean {
+  return hold.key === key && hold.sha256 === release.sha256 && hold.version === release.version && hold.url === release.url
+    && hold.size === release.size
 }
 
 /**
@@ -356,8 +361,8 @@ export class DaemonCableHost implements CableHost {
   private readonly releaseApplied = new Map<string, number>()
   /** Per OTA key, the refused entry last logged (its JSON), so each bad entry is logged once — see firmwareFor. */
   private readonly refusedLogged = new Map<string, string>()
-  /** Releases whose image could not be used, by sha256, not downloaded again for IMAGE_RETRY_HOLD_MS — see firmwareFor. */
-  private readonly failedImages = new Map<string, { key: string; at: number; version: string; url: string; size: number }>()
+  /** Releases whose image could not be used, by key and sha256, not downloaded again for IMAGE_RETRY_HOLD_MS — see firmwareFor. */
+  private readonly failedImages = new Map<string, ImageHold>()
 
   /**
    * `fleet` is a bare lane to the other machines for this host's own router — its tests give it one. A
@@ -1814,17 +1819,18 @@ export class DaemonCableHost implements CableHost {
     }
     if (!release || !shouldOffer(runningVersion, release.version)) return null
     // An image that could not be used is not downloaded again at the next greeting, 15 s later (#5171).
-    const hold = this.failedImages.get(release.sha256)
+    const id = holdId(key, release.sha256)
+    const hold = this.failedImages.get(id)
     if (hold) {
       const since = Date.now() - hold.at
       // A negative age is a clock set back since the failure, as for the kept read above: tried again.
       if (isRelease(hold, key, release) && since >= 0 && since < IMAGE_RETRY_HOLD_MS) return null
-      this.failedImages.delete(release.sha256)
+      this.failedImages.delete(id)
     }
     const loaded = await loadImage(release, join(env.ADAPTER_DATA_DIR, 'firmware'), key)
     if (!loaded.image) {
-      const { version, url, size } = release
-      this.failedImages.set(release.sha256, { key, at: Date.now(), version, url, size })
+      const { sha256, version, url, size } = release
+      this.failedImages.set(id, { key, sha256, at: Date.now(), version, url, size })
       // No URL: its query can be a signature.
       this.wiring.log(`cable: firmware ${key} ${version} image unusable (${loaded.reason}); next try in ${IMAGE_RETRY_HOLD_MS / 60_000} min`)
       return null
@@ -1837,8 +1843,8 @@ export class DaemonCableHost implements CableHost {
     const { release } = read
     this.releases.set(key, { release, at: Date.now() })
     // A manifest that moved off a failed release ends its hold, so going back to it later tries it at once.
-    for (const [sha256, hold] of this.failedImages) {
-      if (hold.key === key && !(release?.sha256 === sha256 && isRelease(hold, key, release))) this.failedImages.delete(sha256)
+    for (const [id, hold] of this.failedImages) {
+      if (hold.key === key && !(release && isRelease(hold, key, release))) this.failedImages.delete(id)
     }
     // Once per distinct entry: the same bad entry is read again every half hour and at every new connection.
     if (!read.refused) {
