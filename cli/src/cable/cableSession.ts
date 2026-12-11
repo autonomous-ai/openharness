@@ -1022,7 +1022,8 @@ export class CableSession {
   private attachReading = 0
   /** The one rule for that wait: no list, drawer or clock goes, as the greeting's push sends each whole after it. A tick
    *  or a host's sync inside it sent the machines, swarms, library, Recents and drawer, and the push sent each again
-   *  (#5238). */
+   *  (#5238). Checked as a send starts and again after any read it awaits: one under way as a dial greets anew on its
+   *  port ends inside the wait. */
   private listsWait(): boolean { return this.attachReading > 0 }
 
   /** For the greeting's log line: which capabilities this hello named, or nothing. */
@@ -3564,7 +3565,7 @@ export class CableSession {
         return live ? { ...row, status: live } : row
       })
       // The device has asked for another page while this one was being read; its reply is the one that counts.
-      if (request !== this.playerRequest) return
+      if (request !== this.playerRequest || this.listsWait()) return
       const page = playerPage(sessions, offset)
       const machines = new Set(sessions.map((row) => row.machineId)).size
       // The age advances on the device, so an unchanged page is refreshed at most every 10 s.
@@ -4084,6 +4085,7 @@ export class CableSession {
     // (PM, 2026-11-20).
     const { selected, swarms, tiles } = this.host.listSwarms(this.swarmMembers ? {} : this.asItself)
     const meta = await this.memberMeta(swarms)
+    if (this.listsWait()) return
     // `panes` belongs in the key as much as `agents` does. Opening a terminal on a tab that holds no
     // agent moves only the tile count, and a key blind to it would swallow that push and leave the
     // dial showing a tab it still believes is empty — the very row this field exists to keep.
@@ -4215,6 +4217,7 @@ export class CableSession {
 
   private async syncMachinesNow(force: boolean): Promise<void> {
     const { machines, source } = await this.host.listMachines()
+    if (this.listsWait()) return
     const selected = this.host.selectedMachine()
     const key = CableSession.machinesKey(machines, source, selected)
     if (!force && key === this.lastMachinesKey) return
@@ -4533,7 +4536,7 @@ export class CableSession {
     }))
     if (this.notificationReplay !== replay) return
     this.notificationReplay = undefined
-    if (this.link !== link || this.stopped) return
+    if (this.link !== link || this.stopped || this.listsWait()) return
     // The round dial is rung a failed turn once, as turn.error, and its drawer goes with its RAM: one that failed while it
     // was unplugged never showed on it. Its drawer carries them, `failed` on the row (ui_notif_replace, which neither
     // rings nor wakes it). A Pro or Max is told nothing of it, nor a dial that has not said hello yet, which may be one.
