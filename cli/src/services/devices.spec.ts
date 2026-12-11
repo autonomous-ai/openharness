@@ -3,11 +3,14 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { homedir, tmpdir } from 'node:os'
-import { delimiter, dirname, join, parse, posix, sep, win32 } from 'node:path'
+import { basename, delimiter, dirname, join, parse, posix, sep, win32 } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import type { CableFleetOptions } from '../cable/cableFleet.js'
 import { CableDecoder, CableType, encodeCableFrame } from '../cable/cableFrame.js'
 import type { CableHostWiring, DaemonCableHost } from '../cable/cableHost.js'
+import { EYE_ASK_STREAMS } from '../cable/eye/eyeWire.js'
+import { EYE_INTERFACE, EYE_PRODUCT_ID, EYE_VENDOR_ID, type DialPort } from '../cable/serial.js'
 import { heardClip } from '../cable/__fixtures__/heardClip.js'
 import { CableSession } from '../cable/cableSession.js'
 import { DialLog } from '../cable/dialLog.js'
@@ -80,6 +83,7 @@ import { claudeAppFixture } from '../testing/claudeAppFixture.js'
 import { codexAppFixture } from '../testing/codexAppFixture.js'
 import { cmuxEventLine, fakeCmux, fakeCmuxLog, touchStore } from '../testing/fakeCmux.js'
 import { fakeCore } from '../testing/fakeCore.js'
+import { FakeEye } from '../testing/fakeEye.js'
 import { fakePid } from '../testing/fakePid.js'
 import { herdrAppStatus } from '../testing/herdrAppStatus.js'
 import { RECORDED_KITTY } from '../testing/recordedKitty.js'
@@ -1100,12 +1104,16 @@ describe('the devices, as the core starts them', () => {
 })
 
 describe('the devices\' own listener (services/devicesListener.ts)', () => {
-  it('the devices open their listener once, with front, attach, the tab handler, the ChatGPT thread, the tabs stream and what was written on it, the dial stream, the worktree on Orca\'s screen, the Notifications setting, an agent\'s list and close of its cards, the notice, the Stop hook\'s report and VS Code\'s windows', () => {
+  it('the devices open their listener once, with front, attach, the tab handler, the ChatGPT thread, the tabs stream and what was written on it, the dial stream, the worktree on Orca\'s screen, the Notifications setting, an agent\'s list and close of its cards, the notice, the Stop hook\'s report, `harness eye` and VS Code\'s windows', () => {
     const listener = fakeListener()
     start({ listen: listener.listen })
     expect(listener.listen).toHaveBeenCalledTimes(1)
     const [{ handlers, log }] = listener.given
-    expect(Object.keys(handlers)).toEqual(['front', 'attach', 'tab', 'thread', 'tabs', 'wrote', 'dial', 'orcaFront', 'notify', 'noticeList', 'noticeDone', 'notice', 'nudge', 'vscode', 'vscode-state'])
+    expect(Object.keys(handlers)).toEqual(['front', 'attach', 'tab', 'thread', 'tabs', 'wrote', 'dial', 'orcaFront', 'notify', 'noticeList', 'noticeDone', 'notice', 'nudge', 'eyeAsk', 'eyeShow', 'vscode', 'vscode-state'])
+    // The eye module's own (cable/eye/eye.ts): one stream more than its line holds, so the module refuses the 6th itself.
+    expect(handlers.eyeAsk).toMatchObject({ maxBytes: 512, perSecond: 2, keyed: { limit: EYE_ASK_STREAMS } })
+    expect(EYE_ASK_STREAMS).toBe(6)
+    expect(handlers.eyeShow).toMatchObject({ maxBytes: 512, perSecond: 2 })
     expect(handlers.orcaFront).toMatchObject({ maxBytes: 8192, perSecond: 10 })
     expect(handlers.noticeList).toMatchObject({ maxBytes: NOTICE_CARDS_MAX_BYTES, perSecond: NOTICE_CARDS_PER_SECOND })
     expect(handlers.noticeDone).toMatchObject({ maxBytes: NOTICE_CARDS_MAX_BYTES, perSecond: NOTICE_CARDS_PER_SECOND })
@@ -28164,5 +28172,247 @@ describe('tmux inside an Orca tab (docs/plans/2026-11-27-orca-tmux-follow-focus-
       const secrets = [H(1), H(2), c, d, a, 'sess-', 'ttys', '%3', '%4']
       expect(logs.filter((said) => secrets.some((secret) => said.includes(secret)))).toEqual([])
     })
+  })
+})
+
+describe('the Eye (docs/plans/2026-12-11-eye-host-design.md)', () => {
+  const EYE = 'eye:5A7B:2'
+  const PORT: DialPort = { path: '/dev/cu.usbmodem5A7B0103', vendorId: EYE_VENDOR_ID, productId: EYE_PRODUCT_ID, serialNumber: '5a7b', session: '1', iface: EYE_INTERFACE }
+  const JPEG = Buffer.from([0xff, 0xd8, ...Buffer.from('MARK-JPEG-EYE'), 0xff, 0xd9])
+  /** One second of sound, the shortest listen. */
+  const PCM = Buffer.concat([Buffer.from('MARK-PCM-EYE'), Buffer.alloc(32_000 - 12)])
+  const SHOW_TEXT = 'MARK-SHOW flashed'
+  const OFF = 'The Eye is off. Ask a person to turn it on.'
+  const NO_EYE = 'No Eye on this computer.'
+  const KEY_A = 'a'.repeat(32)
+  const KEY_B = 'b'.repeat(32)
+  const KEY_C = 'c'.repeat(32)
+  const BUILDER08 = { agentId: 'agent-08', sessionId: 'session-08', engine: 'claude', registeredAt: 1 } as RegisteredSession
+  const BUILDER06 = { agentId: 'agent-06', sessionId: 'session-06', engine: 'codex', registeredAt: 1 } as RegisteredSession
+  const NAMES: Record<string, string> = { 'agent-08': 'Builder08', 'agent-06': 'Builder06' }
+  const statuses = (core: CoreApi) => vi.mocked(core.clients.sendLocal).mock.calls.map(([frame]) => frame)
+    .filter((frame) => frame.type === 'dial_status') as Array<{ type: string; payload: Record<string, unknown> }>
+  /** The open, the refresh and the fake Eye's answers land. */
+  const settle = () => vi.advanceTimersByTimeAsync(0)
+  const doneLine = (lines: unknown[]): unknown => lines.find((line) => typeof line === 'object' && line !== null && 'done' in line)
+
+  /** Devices whose listener opened, on the fake clock, with Builder08 (Claude Code) and Builder06 (Codex) in Harness panes,
+   *  and a fake Eye the fleet has not seen yet. */
+  async function withEye(over: Parameters<typeof start>[0] = {}) {
+    vi.useFakeTimers()
+    const listener = fakeListener()
+    const core = fakeCore({ dataDir, agents: {
+      advertised: vi.fn(() => [BUILDER08, BUILDER06]),
+      displayName: vi.fn((agent: RegisteredSession) => NAMES[agent.agentId]),
+    } })
+    const started = start({ core, ...over, listen: listener.listen })
+    await eventually(() => expect(calls('start')).toHaveLength(1))
+    const fake = new FakeEye()
+    const handlers = listener.given[0].handlers
+    /** The fleet's scan finds the Eye's port and opens it; its bytes reach the host a microtask later, as off a wire. */
+    const plug = async (): Promise<void> => {
+      const dock = (seen.cable.args[4] as CableFleetOptions).eye
+      expect(dock, 'the fleet is handed the Eye\'s dock').toBeDefined()
+      dock!.seen([PORT], (port, onData, onClosed) => fake.open(port, (chunk) => queueMicrotask(() => onData(chunk)), onClosed))
+      await settle()
+    }
+    /** `harness eye look` or `listen` from [who], on a stream as the listener serves one to a client that reads every line. */
+    const ask = (key: string, who: RegisteredSession, request: Record<string, unknown> = { kind: 'look' }) => {
+      const lines: unknown[] = []
+      const ended = new AbortController()
+      let finished = false
+      expect((handlers.eyeAsk as ListenerStreamHandler).open({ type: 'eyeAsk', key, ...request, session: who.sessionId, engine: who.engine }, {
+        write: (line) => {
+          if (finished || ended.signal.aborted) return false
+          lines.push(line)
+          return true
+        },
+        finish: (line) => {
+          if (finished || ended.signal.aborted) return
+          finished = true
+          lines.push(line)
+          queueMicrotask(() => ended.abort('finished'))
+        },
+        onWritable: () => {},
+        ended: ended.signal,
+      })).toBeUndefined()
+      return { lines, done: () => doneLine(lines) }
+    }
+    const show = (who: RegisteredSession, text: string): Promise<unknown> => Promise.resolve((handlers.eyeShow as ListenerHandler)
+      .handle({ type: 'eyeShow', text, session: who.sessionId, engine: who.engine }, never))
+    const looks = () => fake.received.filter(({ t }) => t === 'eye.look')
+    return { ...started, listener, handlers, fake, plug, ask, show, looks }
+  }
+
+  it('dial_status carries eye once an Eye greets, and never an ask, path, image, sound or show text', async () => {
+    const { core, requests, fake, plug, ask, show, looks } = await withEye()
+    seen.dial.onDialStatus({ attached: true, id: 'usb-1' })
+    await plug()
+    seen.dial.onDialStatus({ attached: true, id: 'usb-1' })
+    const before = statuses(core).length
+    fake.hello()
+    await settle()
+    const look = ask(KEY_A, BUILDER08)
+    await settle()
+    fake.image(fake.lastAsk()!, JPEG)
+    await settle()
+    const listen = ask(KEY_B, BUILDER08, { kind: 'listen', secs: 1 })
+    await settle()
+    fake.sound(fake.lastAsk()!, PCM)
+    await settle()
+    expect(await show(BUILDER08, SHOW_TEXT)).toEqual({ done: 0 })
+    seen.dial.onDialStatus({ attached: true, id: 'usb-1' })
+    await vi.advanceTimersByTimeAsync(250)
+
+    // The Eye names the daemon's name for the agent, its engine and its lab.
+    expect(looks()).toEqual([
+      expect.objectContaining({ agent: 'Builder08', engine: 'Claude Code', lab: 'Anthropic', kind: 'look' }),
+      expect.objectContaining({ agent: 'Builder08', engine: 'Claude Code', lab: 'Anthropic', kind: 'listen', secs: 1 }),
+    ])
+    const frames = statuses(core)
+    expect(before).toBe(2)
+    expect(frames.slice(0, before).filter(({ payload }) => 'eye' in payload)).toEqual([])
+    expect(frames.length).toBeGreaterThan(before + 1)
+    for (const { payload } of frames.slice(before)) expect(payload.eye).toEqual({ id: EYE, state: expect.any(Object), activity: expect.any(Array) })
+    expect(frames.at(-1)!.payload).toMatchObject({ attached: true, id: 'usb-1', notify: 'full' })
+    expect(frames.at(-1)!.payload.eye).toEqual({
+      id: EYE,
+      state: { plugged: true, on: true, lens: 'clear', aimed: true },
+      activity: [
+        { at: expect.any(Number), agent: 'Builder08', lab: 'Anthropic', kind: 'look', outcome: 'sent' },
+        { at: expect.any(Number), agent: 'Builder08', lab: 'Anthropic', kind: 'listen', secs: 1, outcome: 'sent' },
+      ],
+    })
+    const paths = [look.done(), listen.done()].map((done) => (done as { done: number; path: string }).path)
+    expect(paths.map((path) => basename(path))).toEqual(['look.jpg', 'listen.wav'])
+    const secrets = [
+      ...looks().map(({ ask: id }) => id as string), ...paths.map((path) => basename(dirname(path))), 'look.jpg', 'listen.wav', SHOW_TEXT,
+      'MARK-JPEG', 'MARK-PCM', JPEG.toString('base64'), PCM.subarray(0, 12).toString('base64'),
+    ]
+    const said = JSON.stringify([vi.mocked(core.clients.sendLocal).mock.calls, vi.mocked(core.clients.devicesChanged).mock.calls,
+      await requests.harness_devices_list({}, WINDOW), logs])
+    expect(secrets.filter((secret) => said.includes(secret))).toEqual([])
+  })
+
+  it('an Eye change with no dial sends today\'s no-dial status plus eye, with no revision and nothing for other computers', async () => {
+    const { core, requests, fake, plug } = await withEye()
+    await plug()
+    fake.hello()
+    await settle()
+    fake.state({ on: true, lens: 'covered', aimed: false })
+    await vi.advanceTimersByTimeAsync(250)
+
+    const frames = statuses(core)
+    expect(frames).not.toEqual([])
+    for (const { payload: { eye, ...today } } of frames) {
+      expect(eye).toMatchObject({ id: EYE })
+      expect(today).toEqual({ ...(seen.dial as unknown as DaemonCableHost).currentDialStatus(), notify: 'full' })
+    }
+    expect(frames.at(-1)!.payload.eye).toMatchObject({ state: { plugged: true, on: true, lens: 'covered', aimed: false } })
+    expect(core.clients.devicesChanged).not.toHaveBeenCalled()
+    expect(await requests.harness_devices_list({}, WINDOW)).toEqual({ protocol: 1, revision: 0, status: { attached: false } })
+  })
+
+  it('harness_devices_list and devicesChanged never carry the Eye', async () => {
+    const { core, requests, fake, plug, ask } = await withEye()
+    await plug()
+    fake.hello()
+    await settle()
+    ask(KEY_A, BUILDER08)
+    await settle()
+    fake.image(fake.lastAsk()!, JPEG)
+    await settle()
+    const dial = { attached: true, id: 'usb-1', devices: [{ attached: true, id: 'usb-1' }] }
+    seen.dial.onDialStatus(dial)
+    await vi.advanceTimersByTimeAsync(250)
+
+    // The windows here have it; the owner's other computers and the phone do not.
+    expect(statuses(core).at(-1)!.payload).toHaveProperty('eye.id', EYE)
+    expect(vi.mocked(core.clients.devicesChanged).mock.calls).toEqual([[{ status: dial, revision: 1 }]])
+    const listed = await requests.harness_devices_list({}, WINDOW)
+    expect(listed).toEqual({ protocol: 1, revision: 1, status: dial })
+    const away = JSON.stringify([vi.mocked(core.clients.devicesChanged).mock.calls, listed])
+    for (const word of ['"eye"', EYE, '5A7B', 'Builder08', 'Anthropic']) expect(away).not.toContain(word)
+  })
+
+  // Spec test 2, the service's half: off is the device's alone.
+  it('no listener type, devices request or settings patch turns the Eye on', async () => {
+    const { core, port, requests, handlers, fake, plug, ask, looks } = await withEye()
+    fake.state({ on: false, lens: 'clear', aimed: true })
+    await plug()
+    fake.hello()
+    await settle()
+    for (const [type, handler] of Object.entries(handlers)) {
+      if (type === 'eyeAsk') continue
+      const message = { type, on: true }
+      if ('open' in handler) handler.open(message, { write: () => true, finish: () => {}, onWritable: () => {}, ended: never })
+      else await handler.handle(message, never)
+    }
+    for (const type of DEVICES_REQUESTS) await requests[type]({ on: true }, WINDOW)
+    await requests.harness_device_settings({ id: EYE, patch: { on: true } }, WINDOW)
+    port.settings(EYE, { on: true })
+    await vi.advanceTimersByTimeAsync(250)
+
+    expect(fake.received.map(({ t }) => t).filter((t) => t !== 'ping')).toEqual(['welcome'])
+    expect(statuses(core).at(-1)!.payload.eye).toMatchObject({ state: { on: false } })
+    const look = ask(KEY_A, BUILDER08)
+    await settle()
+    expect(look.done()).toEqual({ done: 4, why: OFF })
+    expect(looks()).toEqual([])
+  })
+
+  it('without a listener the fleet is handed no Eye dock, so the Eye\'s port is never opened', () => {
+    start()
+    expect((seen.cable.args[4] as CableFleetOptions).eye).toBeUndefined()
+    expect(existsSync(join(dataDir, 'eye'))).toBe(false)
+    // With one, the eye module docks and makes its folder.
+    start({ listen: fakeListener().listen })
+    expect((seen.cable.args[4] as CableFleetOptions).eye).toEqual({ seen: expect.any(Function) })
+    expect(existsSync(join(dataDir, 'eye'))).toBe(true)
+  })
+
+  // Review focus 2: the devices' copy of the view lags an agent started a moment ago.
+  it('an agent the devices\' copy does not list yet is read again before it is looked for', async () => {
+    let asked = false
+    let listed = false
+    const refresh = vi.fn(async () => { if (asked) listed = true })
+    const core = fakeCore({ dataDir, agents: { advertised: vi.fn(() => (listed ? [BUILDER08] : [])), displayName: vi.fn(() => 'Builder08') } })
+    const { fake, plug, ask, looks } = await withEye({ core, refresh })
+    await plug()
+    fake.hello()
+    await settle()
+    asked = true
+    const look = ask(KEY_A, BUILDER08)
+    await settle()
+    expect(looks()).toEqual([expect.objectContaining({ agent: 'Builder08', kind: 'look' })])
+    expect(look.done()).toBeUndefined()
+  })
+
+  it('stopping ends every ask with exit 5 and empties <data>/eye before the listener closes', async () => {
+    const { port, listener, fake, plug, ask, looks } = await withEye()
+    await plug()
+    fake.hello()
+    await settle()
+    const first = ask(KEY_A, BUILDER08)
+    await settle()
+    fake.image(fake.lastAsk()!, JPEG)
+    await settle()
+    expect(first.done()).toMatchObject({ done: 0 })
+    expect(readdirSync(join(dataDir, 'eye'))).toHaveLength(1)
+    const capturing = ask(KEY_B, BUILDER08)
+    await settle()
+    const waiting = ask(KEY_C, BUILDER06)
+    await settle()
+    expect(looks()).toHaveLength(2)
+    const running = fake.lastAsk()
+    let atClose: unknown
+    listener.close.mockImplementation(async () => {
+      atClose = { capturing: capturing.done(), waiting: waiting.done(), files: readdirSync(join(dataDir, 'eye')) }
+    })
+    await port.stop()
+
+    expect(atClose).toEqual({ capturing: { done: 5, why: NO_EYE }, waiting: { done: 5, why: NO_EYE }, files: [] })
+    // The Eye stops the look no one will take, and its red dot goes off with it.
+    expect(fake.received.filter(({ t }) => t === 'eye.close')).toEqual([{ t: 'eye.close', ask: running, why: 'cancelled' }])
   })
 })
