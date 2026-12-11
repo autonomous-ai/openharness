@@ -1,8 +1,10 @@
 // The Eye's words: the cable messages between the host and Harness Eye (agreed on #5153), the listener's lines
 // (posted on #5157), and the bounds and copy the eye module and `harness eye` share.
 //
-// Consent is the Eye's alone: only a touch on the Eye allows (decision A). So the host's vocabulary has no allow, and
-// the encoder writes only the fields each host message names, whatever a caller casts past the compiler.
+// There is no consent step (the user's word on #5157): an ask's turn comes, the host sends `eye.look`, and the Eye
+// captures with its red dot and LED lit. Off is the device's alone, so the host's vocabulary has no message that turns
+// the Eye on, and the encoder writes only the fields each host message names, whatever a caller casts past the
+// compiler.
 //
 // Everything the Eye sends is a device's bytes, so it is read field by field, each checked for its type and bound,
 // and handed on as a new object of those fields alone.
@@ -22,21 +24,21 @@ export const EYE_ASK_STREAMS = 6
 export type EyeKind = 'look' | 'listen'
 const FAIL_WHYS = ['dark', 'empty', 'blurry', 'covered', 'off', 'busy'] as const
 export type EyeFailWhy = (typeof FAIL_WHYS)[number]
-export type EyeOutcome = 'allowed' | 'denied-eye' | 'denied-mac' | 'timeout' | 'cancelled' | 'busy'
+export type EyeOutcome = 'sent' | 'timeout' | 'cancelled' | 'busy'
   | `fail-${Exclude<EyeFailWhy, 'busy'>}` | 'fail-frame' | 'unplugged' // eye.fail busy is `busy`
 
 export type EyeHostMessage =
   | { t: 'welcome'; proto: 1 }
   | { t: 'ping' }
-  | { t: 'eye.ask'; ask: string; agent: string; engine: string; lab: string; kind: EyeKind; secs?: number }
-  | { t: 'eye.close'; ask: string; why: 'denied' | 'timeout' | 'cancelled' }
+  // The agreed field order: the Eye shows `agent · lab`, with `engine` below.
+  | { t: 'eye.look'; ask: string; agent: string; lab: string; engine: string; kind: EyeKind; secs?: number }
+  | { t: 'eye.close'; ask: string; why: 'cancelled' | 'timeout' }
   | { t: 'eye.queue'; next: Array<{ agent: string; lab: string }> }
   | { t: 'eye.show'; agent: string; text: string }
 
 export type EyeMessage =
   | { t: 'hello'; product: string; fw: string; proto: number; boot: number } // boot: 0 to 2^32-1
   | { t: 'pong' }
-  | { t: 'eye.answer'; ask: string; allow: boolean }
   | { t: 'eye.frame.begin'; ask: string; bytes: number; sha256: string; w: number; h: number; mime: 'image/jpeg' }
   | { t: 'eye.sound.begin'; ask: string; bytes: number; sha256: string; rate: 16000; bits: 16; ch: 1 }
   | { t: 'eye.frame.end' | 'eye.sound.end'; ask: string }
@@ -44,26 +46,17 @@ export type EyeMessage =
   | { t: 'eye.state'; lens: 'clear' | 'covered'; aimed: boolean; on: boolean }
 
 // The listener's lines, as posted on #5157.
-export type EyeAskLine = { line: 'queued'; ahead: number; current: string } | { line: 'waiting' } | { line: 'allowed' }
-export type EyeDone = { done: 0; path: string } | { done: 3 | 4 | 5 | 6; why: string }
-export interface EyeShownAsk {
-  ask: string
-  agent: string
-  engine: string
-  lab: string
-  kind: EyeKind
-  secs?: number
-  since: number
-}
-export interface EyeActivity { at: number; agent: string; lab: string; kind: EyeKind; outcome: EyeOutcome }
+export type EyeAskLine =
+  // current: the agent whose turn it is; kind: its look or listen.
+  | { line: 'queued'; ahead: number; current: string; kind: EyeKind }
+  // This ask's eye.look went out.
+  | { line: 'capturing' }
+export type EyeDone = { done: 0; path: string } | { done: 4 | 5 | 6; why: string }
+/** secs: a listen's, for "listened 5 s". */
+export interface EyeActivity { at: number; agent: string; lab: string; kind: EyeKind; secs?: number; outcome: EyeOutcome }
 
 /** Every `why` the module or the command says, in one place. Each of `eye.fail`'s reasons is a key of its own. */
 export const EYE_WHY = {
-  // exit 3
-  deniedEye: 'denied on the Eye',
-  deniedMac: 'denied on the Mac',
-  noAnswer: 'no answer in 60 s',
-  noTurn: 'no turn in 5 min',
   // exit 4, the approved mockup's words
   dark: 'Too dark. Turn on the bench light.',
   empty: 'Nothing in view. Ask a person to aim the Eye.',
@@ -81,7 +74,7 @@ export const EYE_WHY = {
   asked: 'You already asked.',
   busy: 'The Eye is busy. Ask again.',
   showGap: 'One line every 2 s.',
-  showingAsk: 'The Eye is showing an ask.',
+  noTurn: 'No turn in 5 min. Ask again.',
   // stderr on success
   deleted: 'deleted in 10 min',
 } as const
@@ -97,9 +90,9 @@ function hostFields(m: EyeHostMessage): EyeHostMessage {
       return { t: m.t, proto: m.proto }
     case 'ping':
       return { t: m.t }
-    case 'eye.ask': {
-      const { ask, agent, engine, lab, kind, secs } = m
-      return secs === undefined ? { t: m.t, ask, agent, engine, lab, kind } : { t: m.t, ask, agent, engine, lab, kind, secs }
+    case 'eye.look': {
+      const { ask, agent, lab, engine, kind, secs } = m
+      return secs === undefined ? { t: m.t, ask, agent, lab, engine, kind } : { t: m.t, ask, agent, lab, engine, kind, secs }
     }
     case 'eye.close':
       return { t: m.t, ask: m.ask, why: m.why }
@@ -146,8 +139,6 @@ export function readEyeMessage(payload: Uint8Array): EyeMessage | null {
         : null
     case 'pong':
       return { t: 'pong' }
-    case 'eye.answer':
-      return isAsk(m.ask) && typeof m.allow === 'boolean' ? { t: 'eye.answer', ask: m.ask, allow: m.allow } : null
     case 'eye.frame.begin':
       return isAsk(m.ask) && inRange(m.bytes, 1, EYE_IMAGE_MAX_BYTES) && isSha256(m.sha256)
         && inRange(m.w, 1, JPEG_SIDE_MAX) && inRange(m.h, 1, JPEG_SIDE_MAX) && m.mime === 'image/jpeg'
