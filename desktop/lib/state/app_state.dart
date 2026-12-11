@@ -5195,10 +5195,27 @@ class AppNotifier extends ChangeNotifier {
   /// on screen is sent once and a repeat is not. Forgotten on (re)connect: a new daemon has no list.
   final Map<String, String> _announcedVisible = {};
 
+  /// The panes of [tab] drawn when it is in front: the zoomed one alone, List's selected row with
+  /// the viewers it owns (#5144), else every pane. A pane left out is offstage, so the daemon's
+  /// `visibleAgents` and this window's alerts both treat it as on a background tab.
+  List<TerminalPane> _panesOnScreen(Swarm tab) {
+    final zoom = tab.zoomedPaneId;
+    if (zoom != null) {
+      return [
+        for (final pane in tab.panes)
+          if (pane.id == zoom) pane,
+      ];
+    }
+    if (paneListShownIn(tab)) {
+      return paneListGroup(tab.panes, paneListSelectedIn(tab)!);
+    }
+    return tab.panes;
+  }
+
   /// The agents on [machineId] whose tiles a person can see in this window right now: the active
-  /// tab's mounted, non-`Offstage` tiles (the zoomed one alone while zoomed), and none while the
-  /// window is minimized or hidden to the tray. A window that is merely behind another app still
-  /// shows its tiles, so it still lists them; only hidden/paused/detached empty the list.
+  /// tab's mounted, non-`Offstage` tiles ([_panesOnScreen]), and none while the window is
+  /// minimized or hidden to the tray. A window that is merely behind another app still shows its
+  /// tiles, so it still lists them; only hidden/paused/detached empty the list.
   List<String> visibleAgentIds(String machineId) {
     switch (lifecycle()) {
       case AppLifecycleState.hidden:
@@ -5212,18 +5229,9 @@ class AppNotifier extends ChangeNotifier {
     }
     final tab = activeSwarm;
     if (tab.isStore || tab.isOrchestrator) return const [];
-    // List shows the selected row alone; the rest are offstage (#5144).
-    final row = tab.zoomedPaneId == null && paneListShownIn(tab)
-        ? paneListSelectedIn(tab)
-        : null;
-    if (row != null) {
-      return [if (row.machineId == machineId) ?row.agentId];
-    }
     return [
-      for (final pane in tab.panes)
-        if (pane.machineId == machineId &&
-            (tab.zoomedPaneId == null || pane.id == tab.zoomedPaneId))
-          ?pane.agentId,
+      for (final pane in _panesOnScreen(tab))
+        if (pane.machineId == machineId) ?pane.agentId,
     ];
   }
 
@@ -13911,7 +13919,8 @@ class AppNotifier extends ChangeNotifier {
   /// on screen at once, and the one holding the cursor is not the only one being
   /// watched — a turn finishing in the pane beside it is visible the moment it
   /// happens. The harnesses on other tabs are the ones nobody can see, and those
-  /// are what a notification is for.
+  /// are what a notification is for. So are the panes a zoom or List hides on
+  /// this tab ([_panesOnScreen]): they are drawn nowhere either.
   ///
   /// The window has to be in front as well. Every pane keeps its place on the
   /// tab while the app sits behind a browser, and treating that as "being
@@ -13934,10 +13943,9 @@ class AppNotifier extends ChangeNotifier {
       return const [];
     }
     return [
-      for (final pane in activeSwarm.panes)
-        if (zoomedPaneId == null || pane.id == zoomedPaneId)
-          if (pane.agentId case final agentId?)
-            (machineId: pane.machineId, agentId: agentId),
+      for (final pane in _panesOnScreen(activeSwarm))
+        if (pane.agentId case final agentId?)
+          (machineId: pane.machineId, agentId: agentId),
     ];
   }
 
