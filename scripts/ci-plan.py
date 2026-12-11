@@ -4,10 +4,15 @@
 A PR runs the unit suite of each component it changes and of each suite that reads a changed file (PR_READS), and each
 end-to-end suite (E2E: windows-e2e, linux-e2e, dial-hosts, device-app-e2e, device-app-update, device-app-desktop,
 device-app-install) whose own path list names a changed file; linux-e2e runs the CLI e2e files the PR adds or modifies.
-A change to .github/workflows/ci.yml runs every suite (linux-e2e: its canary; windows-e2e: x64).
+A change under scripts/, .github/workflows/ or .github/actions/, or to the root's Makefile, makefile or GNUmakefile, in
+any letter case, runs every suite (linux-e2e: its canary; windows-e2e: at least x64, arm64 too for Windows-only code
+such as windows.yml): 14 of the last 100 merges to main up to fa58fc81d7 (5 before). The planner's own scripts
+(PLANNER_FILES: ci-plan.py and local-checks.py) and scripts/tests/, exactly so named, keep their own selection: the
+planner's scripts also run the jobs that run them (windows-e2e; the CLI suite for ci-plan.py), and scripts/tests/ runs
+in process checks, a file of it another job runs selecting that job's suite (ALSO).
 A change to a component, to a file an end-to-end suite runs as its own, to this planner, its test, the tables it reads,
 scripts/local-checks.py or the CLI lists they copy runs the repository-wide cross-read scan and the planner's other
-full-checkout tests on a full checkout. Another script alone runs neither.
+full-checkout tests on a full checkout. A file under scripts/tests/ that only process checks run runs neither.
 Merge groups run only the plan and process checks: the PR run already covered the code.
 After GitHub merges main into a PR head whose ci/required passed, a component whose
 inputs main's new commits left untouched reuses that run's result instead of running
@@ -76,8 +81,9 @@ COMPONENTS = {"cli": "cli", "tests": "cli", "desktop": "desktop", "tui": "tui", 
 ALSO = {"cli/src/lib/ptyHost/": "pty", "cli/src/lib/ptyHostBackend": "pty",
         "cli/src/lib/terminalBackend.contract.ts": "pty", "tui/vendor/": "pty", "term/": "tui"}
 # The Desktop VM runner and the measured file times it splits the shards by (task #3458): a change to either runs those
-# shards, so a split that runs short cannot merge on process checks alone.
-ALSO.update({"scripts/test-desktop.py": "desktop", "scripts/desktop-test-durations.json": "desktop"})
+# shards, so a split that runs short cannot merge on process checks alone. desktop-tests runs the runner's tests too.
+ALSO.update({"scripts/test-desktop.py": "desktop", "scripts/desktop-test-durations.json": "desktop",
+             "scripts/tests/test_desktop_tests.py": "desktop", "scripts/tests/desktop_vm_fixture.py": "desktop"})
 # The desktop test helper the phone's tests import (session_work_page_test.dart).
 ALSO.update({"desktop/test/support/real_fonts.dart": "mobile"})
 # The VS Code extension: the CLI's build inlines the folder and the CLI's vitest runs its tests.
@@ -106,10 +112,15 @@ ALSO.update({f"store/tools/{name}": "store" for name in (
 ALSO.update({path: "cross-read-scan" for path in ("scripts/ci-plan.py", "scripts/tests/test_ci_plan.py",
                                                   "scripts/record-ci-validation.py", "scripts/local-checks.py",
                                                   "cli/e2e/harness/dialHosts.ts", "cli/vitest.e2e.ci.config.ts")})
+# The planner itself keeps its own selection (ALSO: the cross-read scan; PR_READS: windows-e2e, and the CLI suite for
+# ci-plan.py; plus select()) rather than every suite's: how main's planner judges every PR is handled apart, and a
+# change to these files already needs two reviews.
+PLANNER_FILES = frozenset({"scripts/ci-plan.py", "scripts/local-checks.py"})
 # Narrower directories that add a suite on top of their component's (the ESP32 builds and golden screens).
 SUBCOMPONENTS = {"devices/harness-pro/": "pro", "devices/harness-max/": "max", "devices/harness-eye/": "eye"}
 
-# The end-to-end suites' own paths: what each one's jobs build, run or install. Narrow on purpose, and no PR_READS: each
+# The end-to-end suites' own paths: what each one's jobs build, run or install. Narrow on purpose, and no PR_READS but
+# the planner's scripts windows.yml loads: each
 # costs many times a unit suite (windows-e2e about 43 runner-minutes, the Device suites about 200 together), so only a
 # change to code its jobs exercise runs one, and a typical CLI pull request runs none. A file their tests merely read
 # runs its component's unit suite; reuse after Update branch still counts it (DEPENDS).
@@ -499,6 +510,7 @@ PR_READS = {
     # version.txt: the e2e fake dial greets with the round firmware's version (fakeDial.spec.ts).
     # devices/harness-pro/firmware/: proSim.ts hands the whole folder to pro_sim.sh, and a Pro or Max change that breaks
     # the Pro sim must run the dial app eval's tier A in cli-tests.
+    # scripts/ci-plan.py: cli/src/testing/windowsRunnerSpecs.ts reads its WINDOWS_SPECS, which CLI specs check.
     "cli": ("backend/src/lib/deviceAck.vectors.json", "backend/src/lib/deviceAckCore.ts",
             "cli/e2e/harness/", "desktop/assets/connector-icons/",
             "desktop/lib/connectors/connector_icons.dart", "desktop/lib/measurement/product_health_contract.dart",
@@ -509,7 +521,7 @@ PR_READS = {
             "devices/harness-pro/firmware/", "docs/contracts/", "mobile/assets/connector-icons/",
             "mobile/lib/phone/connector_icons.dart", "mobile/test/viewer/deviceAck.vectors.json",
             "mobile/test/viewer/deviceHistory.vectors.json",
-            "pty/", "store/", "tui/"),
+            "pty/", "scripts/ci-plan.py", "store/", "tui/"),
     "companions": ("cli/", "docs/research/2026-09-30-memory-batch-extraction-cases.json",
                    "docs/research/2026-09-30-memory-extraction-cases.json"),
     # Its generators write (and its checks may compare) these outputs.
@@ -665,6 +677,8 @@ PR_READS = {
                 "cli/src/messages/command.ts", "desktop/lib/core/phone_app_links.dart",
                 "desktop/macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_512.png",
                 "tests/fixtures/app-list-entry-vectors.json"),
+    # windows.yml loads ci-plan.py, and with it local-checks.py, for its spec list: x64 alone, neither is Windows-only.
+    "windows-e2e": tuple(sorted(PLANNER_FILES)),
 }
 # Folders inside a suite's own component that its PR jobs never read: the CLI's typecheck and unit
 # tests cover src/ (end to end runs elsewhere). backend/integration is read: backend-integration runs it.
@@ -893,6 +907,21 @@ def select(paths, present=None):
 
 
 CI_WORKFLOW = ".github/workflows/ci.yml"
+# What runs every suite, compared case-folded, and upper-cased then folded too: elsewhere the planner compares paths
+# exactly, and a runner's file system may not, some by simple upper case (a dotless i uppercases to I).
+EVERY_SUITE_FILES = frozenset({"makefile", "gnumakefile"})
+EVERY_SUITE_FOLDERS = ("scripts/", ".github/workflows/", ".github/actions/")
+
+
+def runs_every_suite(path):
+    """Whether a change to the path runs every suite: anything under scripts/, .github/workflows/ or .github/actions/,
+    and the root's make files, in any letter case, but the planner's own scripts and scripts/tests/, exactly so named,
+    which keep their own selection (scripts/tests/ runs in process checks; ALSO selects the job that runs one of its
+    files)."""
+    if path in PLANNER_FILES or path.startswith("scripts/tests/"):
+        return False
+    return any(folded in EVERY_SUITE_FILES or folded.startswith(EVERY_SUITE_FOLDERS)
+               for folded in (path.casefold(), path.upper().casefold()))
 
 
 def covers(entry, path):
@@ -1418,9 +1447,10 @@ def make_plan(root, event_name, event, scope="full", source=None, evidence=None,
         paths = changed_paths(root, base, head)
         present = set(changed_paths(root, base, head, present_only=True))
         suites, reasons = select(paths, present)
-        if CI_WORKFLOW in paths:
+        every = [path for path in paths if runs_every_suite(path)]
+        if every:
             suites = set(SUITES)
-            reasons[CI_WORKFLOW] = sorted(SUITES)
+            reasons.update({path: sorted(SUITES) for path in every})
         if event_name == "merge_group":
             suites = set()  # The PR run tested these changes; releases test the rest.
     else:
@@ -1455,8 +1485,8 @@ def e2e_plan(paths, running, root=None, head=None, present=None, files=None):
     Windows-only path, or a run by hand, which names none), the Device packages to build, and linux-e2e's files
     (cli/-relative; a run by hand's files, else the present paths', the Orca files, hookWait's, the dial app eval's, the
     dial's cards', their Needs you rows', their counts', the Stop look's and the hardware watch's for what they cover,
-    and the canary for what it runs for, or when a change to ci.yml runs it with none of its own files) and rows, or the
-    full suite above LINUX_E2E_FILES_MAX files."""
+    and the canary for what it runs for, or when a change that runs every suite runs it with none of its own files) and
+    rows, or the full suite above LINUX_E2E_FILES_MAX files."""
     arm64 = "windows-e2e" in running and (not paths or any(windows_only(path) for path in paths))
     builds = [dict(bundle=bundle, arch=arch) for bundle, arch in DEVICE_APP_PACKAGES
               if any((bundle, arch) in DEVICE_APP_BUILDS.get(suite, ()) for suite in running)]

@@ -1391,9 +1391,10 @@ class SelectionTests(unittest.TestCase):
 
     def test_the_planner_its_tables_and_every_suites_own_files_run_the_cross_read_scan(self):
         # process-checks' checkout is sparse, where the repository-wide scan skips: two undeclared reads slipped in so.
+        # The jobs that run the planner's scripts outside planning run too (GitPlanTests).
         for path in ("scripts/ci-plan.py", "scripts/tests/test_ci_plan.py", "scripts/record-ci-validation.py"):
             with self.subTest(path=path):
-                self.assertEqual(planner.select([path])[0], {"cross-read-scan"})
+                self.assertIn("cross-read-scan", planner.select([path])[0])
         # The CLI's lists the planner's tables mirror (DIAL_HOST_FILES, the CI config's exclude): the job's full-checkout
         # tests hold the two sides together, so a change to either side runs them.
         for path in ("cli/e2e/harness/dialHosts.ts", "cli/vitest.e2e.ci.config.ts"):
@@ -1412,7 +1413,7 @@ class SelectionTests(unittest.TestCase):
                 self.assertIn("cross-read-scan", planner.select([path])[0])
         # The scan's CliNodeRangeTests hold local-checks.py's Node guard to ci.yml's CLI_NODE_VERSION: a change to the
         # guard alone runs them.
-        self.assertEqual(planner.select(["scripts/local-checks.py"])[0], {"cross-read-scan"})
+        self.assertIn("cross-read-scan", planner.select(["scripts/local-checks.py"])[0])
         for path in ("scripts/whatever.py", "scripts/tests/test_pr_e2e_jobs.py", ".github/workflows/ci.yml",
                      "docs/guide.md"):
             with self.subTest(path=path):
@@ -1511,6 +1512,15 @@ class SelectionTests(unittest.TestCase):
                                ("run: cargo test --locked --lib --manifest-path", "Windows")):
             with self.subTest(text=text):
                 self.assertEqual(leg_of(text), expected)
+
+    def test_every_plan_output_is_written_by_the_planner_and_read_by_a_job(self):
+        jobs = ci_jobs((REPOSITORY / planner.CI_WORKFLOW).read_text(encoding="utf-8"))
+        listed = set(yaml_entries(yaml_entries(jobs["plan"])["outputs"]))
+        written = set(planner.outputs(dict(draft=False, suites=[], reused={}, e2e=planner.e2e_plan([], set()))))
+        read = set(re.findall(r"needs\.plan\.outputs\.([\w-]+)", "".join(job for name, job in jobs.items()
+                                                                           if name != "plan")))
+        self.assertEqual(listed, written)
+        self.assertEqual(listed - read, set())
 
     def test_the_cli_ptyhost_backend_and_the_vendored_terminal_also_belong_to_the_pty_suite(self):
         for path, expected in {
@@ -1922,12 +1932,12 @@ class GitPlanTests(unittest.TestCase):
     def test_sparse_checkout_keeps_complete_component_selection(self):
         self.write("cli/src/changed.ts")
         self.write("desktop/lib/changed.dart")
-        self.write("scripts/planner.py")
+        self.write("scripts/tests/planner.py")
         self.commit()
         self.git("sparse-checkout", "set", ".github", "scripts")
         self.assertFalse((self.root / "cli/src/changed.ts").exists())
         plan = self.plan()
-        self.assertEqual(plan["paths"], ["cli/src/changed.ts", "desktop/lib/changed.dart", "scripts/planner.py"])
+        self.assertEqual(plan["paths"], ["cli/src/changed.ts", "desktop/lib/changed.dart", "scripts/tests/planner.py"])
         self.assertEqual(plan["suites"], ["cli", "companions", "cross-read-scan", "desktop", "pty"])
 
     def test_rename_selects_old_and_new_components(self):
@@ -2284,9 +2294,9 @@ class GitPlanTests(unittest.TestCase):
         self.commit()
         return self.plan()
 
-    def assertEverySuite(self, plan):
+    def assertEverySuite(self, plan, path=".github/workflows/ci.yml"):
         self.assertEqual(set(plan["suites"]), planner.SUITES)
-        self.assertEqual(plan["reasons"][".github/workflows/ci.yml"], sorted(planner.SUITES))
+        self.assertEqual(plan["reasons"][path], sorted(planner.SUITES))
         self.assertEqual(set(plan["required_jobs"]), {"process-checks"} | set().union(*planner.JOBS.values()))
         # linux-e2e runs its canary, the Device suites build all four packages, windows-e2e runs x64 alone.
         self.assertEqual(plan["e2e"]["linux_files"], [planner.LINUX_E2E_CANARY.removeprefix("cli/")])
@@ -2313,16 +2323,112 @@ class GitPlanTests(unittest.TestCase):
                 self.assertEverySuite(plan)
 
     def test_a_pr_that_leaves_ci_yml_alone_runs_what_its_paths_select(self):
-        # Another workflow is no ci.yml: it and a CLI file run what select() picks for them, nothing more.
+        # A component's file runs what select() picks for it, nothing more.
         self.write(".github/workflows/ci.yml", self.CI_YML.format(note="# The jobs.", step="base"))
         self.base = self.commit()
-        changed = [".github/workflows/backend-cache.yml", "cli/src/a.ts"]
+        changed = ["cli/src/a.ts"]
         for path in changed:
             self.write(path)
         self.commit()
         plan = self.plan()
         self.assertEqual(set(plan["suites"]), {"cli", "companions", "cross-read-scan", "pty"})
         self.assertEqual(plan["reasons"], planner.select(changed)[1])
+
+    # What a head changes, one file at a time: files under .github/workflows/, .github/actions/ or scripts/ (the
+    # Desktop release jobs' record-ci-validation.py among them), the make files, other files under .github/, the
+    # planner's own scripts, tests of the scripts and a component's file.
+    CI_FILES = (".github/actions/x/action.yml", ".github/workflows/other.yml", "scripts/some-tool.sh", "scripts/e2e/x.sh",
+                "Makefile", "GNUmakefile", ".github/pull_request_template.md", ".github/assets/apps/x.png",
+                "scripts/ci-plan.py", "scripts/local-checks.py", "scripts/record-ci-validation.py",
+                "scripts/tests/test_x.py", "scripts/tests/test_desktop_tests.py", "scripts/tests/desktop_vm_fixture.py",
+                "cli/x.ts")
+
+    def ci_files_base(self):
+        """A base with ci.yml, what a run of every suite reads, and each of CI_FILES."""
+        self.write(".github/workflows/ci.yml", self.CI_YML.format(note="# The jobs.", step="base"))
+        self.write(planner.LINUX_E2E_CANARY)
+        self.hints({})
+        for path in self.CI_FILES:
+            self.write(path)
+        self.base = self.commit()
+
+    def ci_file_plan(self, path):
+        """The plan of a head whose one change is an edit to path, from ci_files_base."""
+        self.git("checkout", "-q", "--detach", self.base)
+        self.write(path, "changed")
+        self.commit()
+        return self.plan()
+
+    def test_a_change_under_github_or_scripts_or_to_the_makefile_runs_every_suite(self):
+        self.ci_files_base()
+        for path in (".github/actions/x/action.yml", ".github/workflows/other.yml", "scripts/some-tool.sh",
+                     "scripts/e2e/x.sh", "Makefile", "GNUmakefile", "scripts/record-ci-validation.py"):
+            with self.subTest(path=path):
+                self.assertEverySuite(self.ci_file_plan(path), path)
+
+    def test_a_mode_change_under_scripts_runs_every_suite(self):
+        self.ci_files_base()
+        (self.root / "scripts/some-tool.sh").chmod(0o755)
+        self.commit()
+        self.assertEverySuite(self.plan(), "scripts/some-tool.sh")
+
+    def test_deleting_or_renaming_a_file_under_scripts_runs_every_suite(self):
+        # Its path is among the PR's paths but not its present ones; a rename into scripts/ counts by its new path.
+        self.ci_files_base()
+        for change, path in ((("rm", "-q", "scripts/some-tool.sh"), "scripts/some-tool.sh"),
+                             (("rm", "-q", ".github/workflows/other.yml"), ".github/workflows/other.yml"),
+                             (("mv", "scripts/some-tool.sh", "tools/some-tool.sh"), "scripts/some-tool.sh"),
+                             (("mv", "README.md", "scripts/README.md"), "scripts/README.md")):
+            with self.subTest(change=change):
+                self.git("checkout", "-q", "--detach", self.base)
+                if change[0] == "mv":
+                    (self.root / change[2]).parent.mkdir(parents=True, exist_ok=True)
+                self.git(*change)
+                self.commit()
+                self.assertEverySuite(self.plan(), path)
+
+    def test_the_planners_own_scripts_a_scripts_test_and_a_component_file_plan_what_select_gives_them(self):
+        self.ci_files_base()
+        for path in ("scripts/ci-plan.py", "scripts/local-checks.py",
+                     "scripts/tests/test_x.py", "scripts/tests/test_desktop_tests.py",
+                     "scripts/tests/desktop_vm_fixture.py", ".github/pull_request_template.md",
+                     ".github/assets/apps/x.png", "cli/x.ts"):
+            with self.subTest(path=path):
+                plan = self.ci_file_plan(path)
+                self.assertEqual((set(plan["suites"]), plan["reasons"]), planner.select([path]))
+
+    def test_what_ci_runs_of_the_scripts_selects_the_jobs_that_run_it(self):
+        # windows-e2e loads ci-plan.py, and with it local-checks.py, for its spec list (x64: neither is Windows-only
+        # code), and the CLI's unit suite reads its WINDOWS_SPECS; desktop-tests runs the Desktop runner's tests.
+        self.ci_files_base()
+        for path, suites in (("scripts/ci-plan.py", ["cli", "cross-read-scan", "windows-e2e"]),
+                             ("scripts/local-checks.py", ["cross-read-scan", "windows-e2e"]),
+                             ("scripts/tests/test_desktop_tests.py", ["cross-read-scan", "desktop"]),
+                             ("scripts/tests/desktop_vm_fixture.py", ["cross-read-scan", "desktop"]),
+                             ("scripts/tests/test_x.py", []),
+                             (".github/pull_request_template.md", []),
+                             (".github/assets/apps/x.png", ["firmware", "max"])):
+            with self.subTest(path=path):
+                plan = self.ci_file_plan(path)
+                self.assertEqual(plan["suites"], suites)
+                self.assertFalse(plan["e2e"]["windows_arm64"])
+
+    def test_what_runs_every_suite(self):
+        # The planner compares paths exactly elsewhere: a case variant of the folders, the make files or the exceptions
+        # runs every suite, by simple upper case too, where a dotless i matches an i.
+        dotless = "scr\u0131pts/x", ".g\u0131thub/workflows/x.yml", "makef\u0131le"
+        for path, expected in {**dict.fromkeys(dotless, True),
+                "scripts/x": True, "scripts/e2e/ci-plan.py": True, "scripts/tests-old/x": True, "scripts/Tests/x": True,
+                "scripts/testsX/x": True, "scripts/tests": True, "Scripts/x": True, "Scripts/tests/x": True,
+                "scripts/CI-plan.py": True, "scripts/tests/x": False, "scripts/ci-plan.py": False,
+                "scripts/local-checks.py": False, "scripts/record-ci-validation.py": True,
+                "scripts/Record-ci-validation.py": True, "cli/scripts/x": False,
+                "Makefile": True, "makefile": True, "MAKEFILE": True, "GNUmakefile": True, "os/Makefile": False,
+                ".github/workflows/x.yml": True, ".github/actions/a/action.yml": True,
+                ".GitHub/workflows/x.yml": True, ".github/Actions/a/action.yml": True, ".github-x/y": False,
+                ".github/pull_request_template.md": False, ".github/assets/x.png": False}.items():
+            with self.subTest(path=path):
+                self.assertEqual(planner.runs_every_suite(path), expected)
 
     def test_the_planner_reads_no_ci_yml_job_by_job(self):
         # Any change to ci.yml runs every suite: none of the job-by-job reading is left to select fewer.
@@ -2580,7 +2686,8 @@ class ReuseTests(ReuseFixture):
                 (["mobile/lib/app.dart", "backend/src/app.ts"], [f"backend/src/{odd}"],
                  lambda plan: plan["reuse"]["rerun"]["backend"]),
                 (["mobile/lib/app.dart"], [f".github/{odd}"], lambda plan: plan["reuse"]["reason"]),
-                (["mobile/lib/app.dart", f".github/{odd}"], ["backend/src/app.ts"], lambda plan: plan["reuse"]["reason"])):
+                (["mobile/lib/app.dart", f"scripts/tests/{odd}"], ["backend/src/app.ts"],
+                 lambda plan: plan["reuse"]["reason"])):
             with self.subTest(pr=pr_paths, main=main_paths):
                 _, main, head = self.scenario(pr_paths, main_paths)
                 text = reason(self.plan(head, main))
