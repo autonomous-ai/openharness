@@ -16,7 +16,7 @@ export interface EyeTicket {
    *  for it is removed. */
   cancel(): void
   /** The same stream key came again: later lines and the done line go to `caller` (a command that arrives twice does
-   *  its work once), and a done line already given is given again. */
+   *  its work once), and a done line already given is given again, else the last line, so it is told its place now. */
   rebind(caller: EyeCaller): void
 }
 export interface EyeQueueDeps {
@@ -74,6 +74,8 @@ interface Ask {
   lookAt: number | undefined
   /** The last `ahead` its caller was told. */
   ahead: number
+  /** The last line its caller was told, for a caller that comes again. */
+  said: EyeAskLine | undefined
   timer: NodeJS.Timeout | undefined
   transfer: Transfer | undefined
   ended: boolean
@@ -124,6 +126,11 @@ export function createEyeQueue(deps: EyeQueueDeps): EyeQueue {
     end(ask, 'fail-frame', { done: 4, why: ask.kind === 'look' ? EYE_WHY.noPhoto : EYE_WHY.noSound }, close)
   }
 
+  function say(ask: Ask, line: EyeAskLine): void {
+    ask.said = line
+    ask.caller.line(line)
+  }
+
   function unasked(): void {
     const now = performance.now()
     if (now - unaskedAt < UNASKED_LOG_MS) return
@@ -152,13 +159,13 @@ export function createEyeQueue(deps: EyeQueueDeps): EyeQueue {
         settle()
       }, secs === undefined ? LOOK_MS : secs * 1_000 + LISTEN_MORE_MS)
       ask.timer.unref()
-      ask.caller.line({ line: 'capturing' })
+      say(ask, { line: 'capturing' })
     }
     // An ask only moves up: those ahead of it leave, and a new one joins behind.
     live.forEach((ask, ahead) => {
       if (ahead === 0 || ask.ahead === ahead) return
       ask.ahead = ahead
-      ask.caller.line({ line: 'queued', ahead, current: live[0].asker.agent, kind: live[0].kind })
+      say(ask, { line: 'queued', ahead, current: live[0].asker.agent, kind: live[0].kind })
     })
     const next = live.filter((ask) => ask.lookAt === undefined).slice(0, QUEUE_SHOWN)
     if (next.length !== shown.length || next.some((ask, index) => ask !== shown[index])) {
@@ -222,7 +229,7 @@ export function createEyeQueue(deps: EyeQueueDeps): EyeQueue {
       }
       const ask: Ask = {
         id: randomBytes(16).toString('hex'), asker, kind: request.kind, secs, caller, line: live.length + 1,
-        askedAt: performance.now(), turnAt: undefined, lookAt: undefined, ahead: 0, timer: undefined,
+        askedAt: performance.now(), turnAt: undefined, lookAt: undefined, ahead: 0, said: undefined, timer: undefined,
         transfer: undefined, ended: false, done: undefined,
       }
       live.push(ask)
@@ -246,6 +253,7 @@ export function createEyeQueue(deps: EyeQueueDeps): EyeQueue {
         rebind(next) {
           ask.caller = next
           if (ask.done) next.done(ask.done)
+          else if (ask.said) next.line(ask.said)
         },
       }
     },

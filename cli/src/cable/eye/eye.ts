@@ -124,8 +124,11 @@ function outOf(stream: ListenerStream): Out {
   return out
 }
 
-/** One ask by its stream key: the stream it answers on now, and its ticket once its caller was found. */
-interface Entry { out: Out; ticket: EyeTicket | null }
+/** One ask by its stream key: what it asked, the stream it answers on now, and its ticket once its caller was found. */
+interface Entry { request: Request; out: Out; ticket: EyeTicket | null }
+
+const sameRequest = (one: Request, other: Request): boolean => one.session === other.session
+  && one.engine === other.engine && one.kind === other.kind && one.secs === other.secs
 
 export function createEye(deps: EyeDeps): Eye {
   const files = createEyeFiles({ dir: join(deps.dataDir, 'eye'), log: deps.log })
@@ -235,9 +238,11 @@ export function createEye(deps: EyeDeps): Eye {
     open(message, stream) {
       const request = requestOf(message)
       if (!request) return REFUSED
-      const out = outOf(stream)
       const known = asks.get(request.key)
-      const entry: Entry = known ?? { out, ticket: null }
+      // A key is the command's own: another caller or request with it takes nothing, and leaves its stream as it is.
+      if (known && !sameRequest(known.request, request)) return REFUSED
+      const out = outOf(stream)
+      const entry: Entry = known ?? { request, out, ticket: null }
       if (known) {
         // The same command again (its connection broke, it asked once more): its ask answers here, done once.
         const before = known.out
