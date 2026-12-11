@@ -55,7 +55,8 @@ const QUEUE_SHOWN = 4
 const UNASKED_LOG_MS = 1_000
 const STEP_BYTES = 64 * 1024
 
-interface Transfer { bytes: number; sha256: string; chunks: Buffer[]; got: number }
+/** sha256: an image's, from its begin; a sound's comes in its end, as the Eye hashes it while it records. */
+interface Transfer { bytes: number; sha256: string | undefined; chunks: Buffer[]; got: number }
 
 interface Ask {
   id: string
@@ -117,9 +118,10 @@ export function createEyeQueue(deps: EyeQueueDeps): EyeQueue {
     }
   }
 
-  /** No whole frame or sound came, or the host refused the one that did: the Eye is told to drop it. */
-  function noFrame(ask: Ask): void {
-    end(ask, 'fail-frame', { done: 4, why: ask.kind === 'look' ? EYE_WHY.noPhoto : EYE_WHY.noSound }, 'timeout')
+  /** No whole frame or sound came, or the host refused the one that did: the Eye is told to drop it (close). Or the Eye
+   *  said eye.fail frame: it ended the ask itself. */
+  function noFrame(ask: Ask, close?: 'timeout'): void {
+    end(ask, 'fail-frame', { done: 4, why: ask.kind === 'look' ? EYE_WHY.noPhoto : EYE_WHY.noSound }, close)
   }
 
   function unasked(): void {
@@ -146,7 +148,7 @@ export function createEyeQueue(deps: EyeQueueDeps): EyeQueue {
         : { t: 'eye.look', ask: id, agent, lab, engine, kind, secs })
       ask.timer = setTimeout(() => {
         if (ask.ended) return
-        noFrame(ask)
+        noFrame(ask, 'timeout')
         settle()
       }, secs === undefined ? LOOK_MS : secs * 1_000 + LISTEN_MORE_MS)
       ask.timer.unref()
@@ -173,10 +175,10 @@ export function createEyeQueue(deps: EyeQueueDeps): EyeQueue {
       : ask.kind === 'listen' && message.bytes % 2 === 0 && message.bytes >= EYE_PCM_BYTES_PER_S
         && message.bytes <= (ask.secs ?? 0) * EYE_PCM_BYTES_PER_S
     if (!fits) {
-      noFrame(ask)
+      noFrame(ask, 'timeout')
       return settle()
     }
-    ask.transfer = { bytes: message.bytes, sha256: message.sha256, chunks: [], got: 0 }
+    ask.transfer = { bytes: message.bytes, sha256: message.t === 'eye.frame.begin' ? message.sha256 : undefined, chunks: [], got: 0 }
   }
 
   function finish(message: Extract<EyeMessage, { t: 'eye.frame.end' | 'eye.sound.end' }>): void {
@@ -186,11 +188,12 @@ export function createEyeQueue(deps: EyeQueueDeps): EyeQueue {
       return unasked()
     }
     // Fewer bytes than its begin said is no frame: eyeFiles' sha256 check would refuse it too, but this needs no hash.
+    const sha256 = message.t === 'eye.sound.end' ? message.sha256 : transfer.sha256!
     const path = transfer.got === transfer.bytes
-      ? deps.files.write(ask.kind, Buffer.concat(transfer.chunks, transfer.got), transfer.sha256)
+      ? deps.files.write(ask.kind, Buffer.concat(transfer.chunks, transfer.got), sha256)
       : null
     if (path === null) {
-      noFrame(ask)
+      noFrame(ask, 'timeout')
       return settle()
     }
     const steps = Math.ceil(transfer.bytes / STEP_BYTES)
@@ -263,6 +266,8 @@ export function createEyeQueue(deps: EyeQueueDeps): EyeQueue {
           const ask = capturingAsk()
           if (!ask || message.ask !== ask.id) return
           if (message.why === 'busy') end(ask, 'busy', { done: 6, why: EYE_WHY.busy })
+          // The Eye ended it itself: no eye.close.
+          else if (message.why === 'frame') noFrame(ask)
           else end(ask, `fail-${message.why}`, { done: 4, why: EYE_WHY[message.why] })
           return settle()
         }
@@ -276,7 +281,7 @@ export function createEyeQueue(deps: EyeQueueDeps): EyeQueue {
       const transfer = ask?.transfer
       if (!ask || !transfer || (kind === 'img') !== (ask.kind === 'look')) return unasked()
       if (transfer.got + bytes.length > transfer.bytes) {
-        noFrame(ask)
+        noFrame(ask, 'timeout')
         return settle()
       }
       // A copy: the link's decoder may reuse the bytes it hands on.
