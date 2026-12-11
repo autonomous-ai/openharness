@@ -78,6 +78,11 @@ fn read_until(s: &mut impl Read, until: impl Fn(&str) -> bool) -> (Vec<(Kind, Ve
     (frames, text)
 }
 
+/// Reads output until it holds `line`.
+fn read_through_line(s: &mut impl Read, line: &str) -> (Vec<(Kind, Vec<u8>)>, String) {
+    read_until(s, |t| t.contains(line))
+}
+
 /// PowerShell has no SIGWINCH: it prints the console's size each time it changes, as the Unix
 /// scripts' WINCH trap does.
 const WATCH_SIZE: &str = r#"$s = $Host.UI.RawUI.WindowSize; echo ready; while ($true) { $n = $Host.UI.RawUI.WindowSize; if ($n.Width -ne $s.Width -or $n.Height -ne $s.Height) { $s = $n; echo "size-$($n.Height)x$($n.Width)" }; Start-Sleep -Milliseconds 100 }"#;
@@ -600,14 +605,34 @@ fn pause_holds_output_until_resume() {
     assert!(held.is_err(), "paused, yet got {held:?}");
     s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
     write_frame(&mut s, Kind::Resume, b"").unwrap();
-    let (frames, text) = read_until(&mut s, |t| t.contains("out-50"));
+    let (frames, text) = read_through_line(&mut s, "out-50");
     let seqs: Vec<u64> = frames
         .iter()
         .filter(|(k, _)| *k == Kind::Output)
         .map(|(_, p)| seq_of(p))
         .collect();
     assert!(seqs.windows(2).all(|p| p[1] == p[0] + 1), "{seqs:?}");
-    // Every line is there, in order. The bundled ConPTY (OpenConsole) holds the last line's line end
+    assert_out_lines_in_order(&text);
+}
+
+/// Both windows-pty x64 failures (#5272) got `out-50`'s line end in a later Output frame.
+#[test]
+fn a_line_split_from_its_line_end_is_read_whole() {
+    let lines: Vec<String> = (1..=50).map(|i| format!("out-{i}")).collect();
+    let first = format!("go\r\n{}", lines.join("\r\n"));
+    let mut wire = Vec::new();
+    for (seq, bytes) in [(7u64, first.as_bytes()), (8, b"\r\n".as_slice())] {
+        let mut payload = seq.to_be_bytes().to_vec();
+        payload.extend_from_slice(bytes);
+        write_frame(&mut wire, Kind::Output, &payload).unwrap();
+    }
+    let (_, text) = read_through_line(&mut Cursor::new(wire), "out-50");
+    assert_out_lines_in_order(&text);
+}
+
+/// `out-1` to `out-50` are all in `text`, in order.
+fn assert_out_lines_in_order(text: &str) {
+    // The bundled ConPTY (OpenConsole) holds the last line's line end
     // back until it next draws (here, never: the script sleeps), so `out-50` may come without it.
     let positions: Vec<usize> = (1..=50)
         .map(|i| {
