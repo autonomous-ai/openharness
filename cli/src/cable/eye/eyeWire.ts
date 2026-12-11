@@ -22,10 +22,11 @@ export const EYE_PCM_BYTES_PER_S = 32_000
 export const EYE_ASK_STREAMS = 6
 
 export type EyeKind = 'look' | 'listen'
-const FAIL_WHYS = ['dark', 'empty', 'blurry', 'covered', 'off', 'busy'] as const
+// frame: a Himax that will not start, or an image over the bound.
+const FAIL_WHYS = ['dark', 'empty', 'blurry', 'covered', 'off', 'busy', 'frame'] as const
 export type EyeFailWhy = (typeof FAIL_WHYS)[number]
 export type EyeOutcome = 'sent' | 'timeout' | 'cancelled' | 'busy'
-  | `fail-${Exclude<EyeFailWhy, 'busy'>}` | 'fail-frame' | 'unplugged' // eye.fail busy is `busy`
+  | `fail-${Exclude<EyeFailWhy, 'busy'>}` | 'unplugged' // eye.fail busy is `busy`
 
 export type EyeHostMessage =
   | { t: 'welcome'; proto: 1 }
@@ -57,7 +58,8 @@ export type EyeDone = { done: 0; path: string } | { done: 4 | 5 | 6; why: string
 /** secs: a listen's, for "listened 5 s". */
 export interface EyeActivity { at: number; agent: string; lab: string; kind: EyeKind; secs?: number; outcome: EyeOutcome }
 
-/** Every `why` the module or the command says, in one place. Each of `eye.fail`'s reasons is a key of its own. */
+/** Every `why` the module or the command says, in one place. Each of `eye.fail`'s reasons is a key of its own, but
+ *  frame, which says noPhoto or noSound. */
 export const EYE_WHY = {
   // exit 4, the approved mockup's words
   dark: 'Too dark. Turn on the bench light.',
