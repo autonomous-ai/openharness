@@ -81,6 +81,8 @@ int main(void)
     now_us += 400 * 1000;
     reader_step(b, (int)lb);
     CHECK(got == 3 && s_decoder.corrupt_frames == 2 && s_decoder.len == 0);
+    // Both drops are counted as expiries; this one came as a read brought bytes, so it is the late kind (#5191).
+    CHECK(cable_link_stats().expired == 2 && cable_link_stats().expired_late == 1);
 
     // A whole frame sitting behind the lost tail is salvaged by the resync instead of being thrown away with it.
     uint8_t mix[1024];
@@ -124,6 +126,7 @@ int main(void)
     cable_link_stats_t st = cable_link_stats();
     CHECK(st.isr_rx == 7 && st.ring_drop == 2 && st.frames_ok == 7);
     CHECK(st.corrupt_frames == 3 && st.rx_bytes > 0);
+    CHECK(st.expired == 3 && st.expired_late == 1);   // a lone magic byte is no expiry
 
     printf("test_cable_link: %d checks passed\n", checks);
     return 0;
