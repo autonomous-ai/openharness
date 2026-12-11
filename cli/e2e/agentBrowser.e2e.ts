@@ -17,7 +17,6 @@
  * window is told when that process dies.
  */
 import { execFile, execFileSync } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
@@ -31,7 +30,8 @@ import { installedPaths } from '../src/services/agentBrowser/podman.js'
 import { alive } from '../src/testing/spawnedRuns.js'
 import { TerminalBinaryKind } from '../src/lib/terminalBinary.js'
 import { LocalClient } from './harness/client.js'
-import { CLI_ROOT, fakeEngineShim, IsolatedDaemon, until } from './harness/daemon.js'
+import { fakeEngineShim, IsolatedDaemon, until } from './harness/daemon.js'
+import { inPane, withPaneRunner } from './harness/paneRunner.js'
 
 const GiB = 1024 ** 3
 
@@ -248,71 +248,6 @@ async function runFixes(d: IsolatedDaemon, chains: string[][]): Promise<void> {
   }
 }
 
-/** Where the engine in [pane] takes the commands it runs (`writePaneRunner`). */
-const commandsOf = (d: IsolatedDaemon, pane: string) => join(d.root, 'pane-commands', pane.replace(/\W/g, ''))
-
-/**
- * The fake Claude Code, which also runs shell commands as an agent's shell tool does: a child of the engine, in its pane.
- * An agent's pane runs its engine, not a prompt, so a command is handed over as a file (`<id>.cmd`) in its pane's
- * folder, and its exit code and output come back as `<id>.json`. Only an engine in a pane takes them: the daemon's
- * probes of `claude` run in none.
- */
-function writePaneRunner(d: IsolatedDaemon): void {
-  const engine = fakeEngineShim('claude', { ...d.engineConfig })
-  const runner = `
-{
-  const fs = require('node:fs')
-  const { join } = require('node:path')
-  const { spawn } = require('node:child_process')
-  const pane = process.env.TMUX_PANE
-  if (pane && process.stdin.isTTY) {
-    const folder = join(${JSON.stringify(join(d.root, 'pane-commands'))}, pane.replace(/\\W/g, ''))
-    fs.mkdirSync(folder, { recursive: true })
-    const run = (id) => {
-      const taken = join(folder, id + '.taken')
-      const child = spawn('/bin/sh', ['-c', fs.readFileSync(taken, 'utf8')], { stdio: ['ignore', 'pipe', 'pipe'] })
-      let out = '', err = ''
-      child.stdout.on('data', (chunk) => { out += chunk })
-      child.stderr.on('data', (chunk) => { err += chunk })
-      child.on('close', (code) => {
-        fs.writeFileSync(join(folder, id + '.part'), JSON.stringify({ code, out, err }))
-        fs.renameSync(join(folder, id + '.part'), join(folder, id + '.json'))
-      })
-    }
-    setInterval(() => {
-      for (const name of fs.readdirSync(folder)) {
-        if (!name.endsWith('.cmd')) continue
-        const id = name.slice(0, -4)
-        // Taken once: an engine that restarts in the same pane never runs a command twice.
-        try { fs.renameSync(join(folder, name), join(folder, id + '.taken')) } catch { continue }
-        run(id)
-      }
-    }, 100).unref()
-  }
-}
-`
-  const [shebang, ...rest] = engine.split('\n')
-  writeFileSync(join(d.root, 'bin', 'claude'), [shebang, runner, ...rest].join('\n'), { mode: 0o755 })
-}
-
-const quote = (word: string) => `'${word.replaceAll("'", `'\\''`)}'`
-
-/** `harness <args>` run by the agent in its own pane, from the run's bundle or the sources: its exit code and output. */
-async function inPane(d: IsolatedDaemon, client: LocalClient, agentId: string, args: string[]): Promise<{ code: number; out: string; err: string }> {
-  const pane = String((await row(client, agentId))?.tmuxPane ?? '')
-  expect(pane, 'the agent\'s pane').toMatch(/^%\d+$/)
-  const folder = commandsOf(d, pane)
-  mkdirSync(folder, { recursive: true })
-  const bundle = process.env.E2E_BUNDLE_PATH
-  const harness = [process.execPath, ...(bundle ? [bundle] : ['--import', 'tsx', 'src/cli.ts']), ...args]
-  const id = randomUUID()
-  writeFileSync(join(folder, `${id}.part`), `cd ${quote(CLI_ROOT)} && exec ${harness.map(quote).join(' ')}`)
-  renameSync(join(folder, `${id}.part`), join(folder, `${id}.cmd`))
-  return until(`harness ${args.join(' ')} to end in the agent's pane`, () => {
-    try { return JSON.parse(readFileSync(join(folder, `${id}.json`), 'utf8')) as { code: number; out: string; err: string } } catch { return null }
-  }, 120_000, 100)
-}
-
 const row = async (client: LocalClient, agentId: string) =>
   ((await client.request<{ agents: Array<Record<string, any>> }>('agents_list', { includeStopped: true })).agents)
     .find((agent) => agent.id === agentId)
@@ -344,7 +279,8 @@ async function started(onDaemon: (d: IsolatedDaemon) => void, options: Parameter
     try { log() } catch { /* its root is gone: the last read */ }
     console.log(`---- daemon log\n${d.log().split('\n').slice(-150).join('\n')}\n---- podman calls\n${read}`)
   })
-  writePaneRunner(d)
+  // Its `claude` runs the commands handed to its pane, as an agent's shell tool runs them.
+  writeFileSync(join(d.root, 'bin', 'claude'), withPaneRunner(d, fakeEngineShim('claude', { ...d.engineConfig })), { mode: 0o755 })
   await d.start()
   const client = await LocalClient.connect(d)
   return { d, client, log }
