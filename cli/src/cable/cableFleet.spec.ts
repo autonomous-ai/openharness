@@ -1801,10 +1801,14 @@ describe('the Eye', () => {
       expect(f.options.open).toHaveBeenCalledWith('/dev/eye2', onData, onClosed, { baud: 921_600 })
       expect(opened).toBe(f.ports[0])
 
+      // A held Eye is logged in fixed words: its macOS callout name carries its USB serial number.
       f.options.open.mockClear()
+      const held: DialPort = { ...eye, path: '/dev/cu.usbmodemEYE010103' }
       f.options.inUse.mockResolvedValueOnce(true)
-      expect(await open(eye, vi.fn(), vi.fn())).toBeNull()
-      expect(f.host.log).toHaveBeenCalledWith('cable: /dev/eye2 is in use by another program — leaving it alone')
+      expect(await open(held, vi.fn(), vi.fn())).toBeNull()
+      expect(f.host.log).toHaveBeenCalledWith('[eye] link · port held by another program')
+      const lines = vi.mocked(f.host.log).mock.calls.map(([line]) => line)
+      expect(lines.filter((line) => line.includes(held.path) || line.includes('EYE01'))).toEqual([])
       f.options.canUseUsb.mockReturnValue(false)
       expect(await open(eye, vi.fn(), vi.fn())).toBeNull()
       expect(f.options.open).not.toHaveBeenCalled()
