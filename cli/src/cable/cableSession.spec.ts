@@ -6921,6 +6921,56 @@ describe('hello capabilities', () => {
       }
     })
 
+    // A send whose read was under way as a Pro greeted anew on its port (back on a new image) went when that read ended,
+    // inside the greeting's attach wait, and the push sent it again: the wait is checked as a send starts, and the agents'
+    // after their read too (#4580). The library's key is cleared by the greeting, so even the tick's went (#5238).
+    it.each(['machines.end', 'swarms', 'player.library', 'notif.replace'] as const)('a read under way as a Pro greets anew sends no %s while its attach reads are held, then one', async (frame) => {
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+      let hold = false
+      let release: (() => void) | undefined
+      const read = async (kinds: string[]) => {
+        if (!hold || !kinds.includes(frame)) return
+        hold = false
+        await new Promise<void>((resolve) => { release = resolve })
+      }
+      let reads = Promise.resolve()
+      let readsDone = () => {}
+      const { session, port } = await connect(richHost({
+        onDialAttached: () => reads,
+        // The swarms of a dial that says members-v1 read the machines for their members' liveness.
+        listMachines: async () => { await read(['machines.end', 'swarms']); return { machines: [LOCAL_ROW], source: 'backend' as const } },
+        playerLibrary: async () => { await read(['player.library']); return library },
+        listUnread: () => [{ agentId: 'a1', machineId: 'mac-local', question: false, text: 'Done' }],
+        recentSummaries: async () => { await read(['notif.replace']); return [{ recap: 'r', text: 'b', fullText: answer }] },
+      }))
+      try {
+        port.say({ ...PRO_HELLO, fw: '0.1.25' })
+        await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+        for (let i = 0; i < 5; i++) await settle()
+        hold = true
+        const sync = frame === 'machines.end' ? session.syncMachines(true) : frame === 'swarms' ? session.syncSwarms(true)
+          : frame === 'player.library' ? session.syncPlayerLibrary(true) : session.replaceNotifications()
+        await vi.waitFor(() => expect(release).toBeDefined())
+        reads = new Promise<void>((resolve) => { readsDone = resolve })
+        port.say({ ...PRO_HELLO, fw: '0.1.26' })
+        await vi.waitFor(() => expect(ofType(port, 'welcome')).toHaveLength(2))
+        const welcome = port.sent.findLastIndex((m) => m.t === 'welcome')
+        const since = (t: string) => port.sent.slice(welcome).filter((m) => m.t === t).length
+        release!()
+        await sync
+        for (let i = 0; i < 5; i++) await settle()
+        expect(since(frame)).toBe(0)
+        readsDone()
+        await vi.waitFor(() => expect(since('notif.replace')).toBe(1))
+        for (let i = 0; i < 5; i++) await settle()
+        expect(since(frame)).toBe(1)
+      } finally {
+        readsDone()
+        vi.useRealTimers()
+        await session.stop()
+      }
+    })
+
     // A Pro rebooted with its port open, nothing in flight: its machines.list sends the machines, and its agents.list's push
     // must not send them again.
     it('a rebooted Pro\'s machines.list then agents.list, nothing in flight, sends the machines once', async () => {
