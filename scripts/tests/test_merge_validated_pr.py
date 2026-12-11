@@ -3,6 +3,7 @@ import hashlib
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -26,6 +27,8 @@ class MergeTests(unittest.TestCase):
         self.git("config", "user.name", "Fixture")
         self.git("config", "user.email", "fixture@example.test")
         (self.root / "source.txt").write_text("base\n")
+        (self.root / "cli/src/cable").mkdir(parents=True)
+        (self.root / "cli/src/cable/cableSession.ts").write_text("".join(f"line {n}\n" for n in range(1, 6)))
         self.git("add", ".")
         self.git("commit", "-qm", "base")
         self.base = self.git("rev-parse", "HEAD")
@@ -46,6 +49,45 @@ class MergeTests(unittest.TestCase):
         value = patcher.start()
         self.addCleanup(patcher.stop)
         return value
+
+    def main_commit(self, files, parent=None, repo=None):
+        """A commit on main beside the PR, made without touching the checkout, which stays clean at the head."""
+        repo = repo or self.root
+        index = Path(self.tmp.name) / "main-index"
+        env = dict(os.environ, GIT_INDEX_FILE=str(index))
+
+        def git(*args, stdin=None):
+            return subprocess.run(["git", *args], cwd=repo, env=env, input=stdin, check=True, capture_output=True,
+                                  text=True).stdout.strip()
+        parent = parent or self.base
+        git("read-tree", parent)
+        for path, text in files.items():
+            if text is None:
+                git("update-index", "--force-remove", "--", path)
+            else:
+                git("update-index", "--add", "--cacheinfo", "100644", git("hash-object", "-w", "--stdin", stdin=text), path)
+        commit = git("commit-tree", git("write-tree"), "-p", parent, "-m", "main")
+        index.unlink()
+        return commit
+
+    def pr_commit(self, files):
+        for path, text in files.items():
+            if text is None:
+                (self.root / path).unlink()
+            else:
+                (self.root / path).parent.mkdir(parents=True, exist_ok=True)
+                (self.root / path).write_text(text)
+        self.git("add", "-A")
+        self.git("commit", "-qm", "pr")
+        self.head = self.git("rev-parse", "HEAD")
+        self.tree = self.git("rev-parse", "HEAD^{tree}")
+        self.client = FakeClient(self)
+
+    def owners_planner(self, error=None):
+        main = types.SimpleNamespace(owners=lambda path: {"cli"} if path.startswith("cli/") else set())
+        if error:
+            return self.patch(merger.queue.planner, "main_planner", side_effect=error)
+        return self.patch(merger.queue.planner, "main_planner", return_value=main)
 
     def finish(self, merge=True, automatic=False):
         self.client.required_gate = automatic
@@ -344,6 +386,85 @@ class MergeTests(unittest.TestCase):
         self.assertEqual(result["status"], "not_merged")
         self.assertIn("main moved", result["error"])
         self.assertEqual(self.client.writes, [])
+
+    def test_main_that_changed_a_file_the_pr_changed_is_refused_before_ci_naming_it(self):
+        # #5199/#5202: both changed cableSession.ts on different lines; GitHub saw no conflict.
+        loader = self.owners_planner()
+        self.pr_commit({"cli/src/cable/cableSession.ts": "line 1\nline 2\nline 3\nline 4\nline 5 (PR)\n"})
+        main = self.client.actual_base = self.main_commit(
+            {"cli/src/cable/cableSession.ts": "line 1 (main)\nline 2\nline 3\nline 4\nline 5\n"})
+        subprocess.run(["git", "merge-tree", "--write-tree", self.head, main], cwd=self.root, check=True, capture_output=True)
+        result = self.finish(automatic=True)
+        self.assertEqual(result["status"], "not_merged")
+        self.assertIn("cli/src/cable/cableSession.ts", result["error"])
+        self.assertIn("Update branch", result["error"])
+        self.assertNotIn("clear", result["error"])
+        self.assertEqual((self.client.run_reads, self.client.run_list_reads, self.client.writes), (0, 0, []))
+        self.assertEqual(result["main_moved"], dict(overlap=True, main_files=1, pr_files=2, overlapping_files=1,
+                                                    overlapping_components=1, clear=False))
+        self.assertNotIn("cableSession", json.dumps(result["main_moved"]))
+        loader.assert_called_once_with(self.root, self.base)
+
+    def test_components_are_unknown_when_mains_planner_cannot_load_and_the_overlap_still_refuses(self):
+        self.owners_planner(error=ValueError("main's planner cannot verify reused results (X)"))
+        self.client.actual_base = self.main_commit({"source.txt": "main\n"})
+        result = self.finish(automatic=True)
+        self.assertEqual(result["status"], "not_merged")
+        self.assertIn("source.txt", result["error"])
+        self.assertIs(result["main_moved"]["overlap"], True)
+        self.assertIsNone(result["main_moved"]["overlapping_components"])
+        self.assertEqual(self.client.writes, [])
+
+    def test_a_file_deleted_or_renamed_on_one_side_and_changed_on_the_other_overlaps(self):
+        self.owners_planner()
+        edited = "line 1\nline 2 (edited)\nline 3\nline 4\nline 5\n"
+        cases = [("main renames", {"cli/src/cable/cableSession.ts": edited},
+                  {"cli/src/cable/cableSession.ts": None, "cli/src/cable/session.ts": "line 1\n"}),
+                 ("PR deletes", {"cli/src/cable/cableSession.ts": None}, {"cli/src/cable/cableSession.ts": edited})]
+        for name, pr, main in cases:
+            with self.subTest(name):
+                self.pr_commit(pr)
+                self.client.actual_base = self.main_commit(main)
+                self.output = self.output.with_name(name.replace(" ", "-"))
+                result = self.finish(automatic=True)
+                self.assertEqual(result["status"], "not_merged")
+                self.assertIn("cableSession.ts", result["error"])
+                self.assertIs(result["main_moved"]["overlap"], True)
+                self.assertEqual(self.client.run_list_reads, 0)
+                self.assertEqual(self.client.writes, [])
+
+    def test_paths_of_other_characters_are_compared_exactly_and_named_safely(self):
+        self.owners_planner()
+        self.pr_commit({"docs/we`ird name.md": "PR\n"})
+        self.client.actual_base = self.main_commit({"docs/we`ird name.md": "main\n"})
+        result = self.finish(automatic=True)
+        self.assertEqual(result["main_moved"]["overlapping_files"], 1)
+        self.assertIn("a path of other characters", result["error"])
+        self.assertNotIn("we`ird", result["error"])
+        self.assertNotIn("we`ird", (self.output / "merge.md").read_text())
+
+    def test_more_than_five_overlapping_files_are_named_with_a_count(self):
+        self.owners_planner()
+        self.pr_commit({f"docs/f{n}.md": "PR\n" for n in range(7)})
+        self.client.actual_base = self.main_commit({f"docs/f{n}.md": "main\n" for n in range(7)})
+        result = self.finish(automatic=True)
+        for n in range(5):
+            self.assertIn(f"docs/f{n}.md", result["error"])
+        self.assertIn("and 2 more", result["error"])
+        self.assertNotIn("docs/f5.md", result["error"])
+        self.assertEqual(result["main_moved"]["overlapping_files"], 7)
+
+    def test_main_is_compared_from_the_newest_main_the_head_contains(self):
+        # The PR took an earlier main with Update branch; its review named the older base.
+        m1 = self.main_commit({"docs/m1.md": "1\n"})
+        self.git("merge", "--no-edit", "-q", m1)
+        self.head = self.git("rev-parse", "HEAD")
+        self.tree = self.git("rev-parse", "HEAD^{tree}")
+        self.client = FakeClient(self)
+        self.client.actual_base = self.main_commit({"docs/m2.md": "2\n"}, parent=m1)
+        result = self.finish(automatic=True)
+        self.assertIs(result["main_moved"]["overlap"], False)
+        self.assertEqual((result["main_moved"]["main_files"], result["main_moved"]["pr_files"]), (1, 1))
 
     def test_untracked_work_or_different_local_head_cannot_merge(self):
         (self.root / "unreviewed.txt").write_text("change\n")
