@@ -182,6 +182,17 @@ describe('the Eye line', () => {
     expect(sent.filter((message) => message.t === 'eye.close')).toEqual([])
   })
 
+  it("an eye.fail off with no eye.state yet marks the Eye off: the next ask gets no eye.look", () => {
+    ready()
+    const a = ask(1)
+    const b = ask(2)
+    fail(askId(1), 'off')
+    expect(a.c.dones).toEqual([{ done: 4, why: EYE_WHY.off }])
+    expect(b.c.dones).toEqual([{ done: 4, why: EYE_WHY.off }])
+    expect(looks()).toHaveLength(1)
+    expect(outcomes()).toEqual(['fail-off', 'fail-off'])
+  })
+
   it("an ask waits for the Eye's first eye.state and is never failed as off by a default", () => {
     make()
     queue.up(true)
