@@ -19,13 +19,16 @@ const JPEG_B = Buffer.from([0xff, 0xd8, ...Buffer.from('MARK-JPEG-B'), 0xff, 0xd
 /** One second of 16 kHz 16-bit mono, the shortest sound the Eye sends. */
 const PCM = Buffer.alloc(EYE_PCM_BYTES_PER_S, 'MARK-PCM-A')
 
-interface Who { agentId: string; session: string; engine: 'claude' | 'codex'; name: string }
-const BUILDER08: Who = { agentId: 'agent-08', session: 'session-08', engine: 'claude', name: 'Builder08' }
-const BUILDER06: Who = { agentId: 'agent-06', session: 'session-06', engine: 'codex', name: 'Builder06' }
-const BUILDER03: Who = { agentId: 'agent-03', session: 'session-03', engine: 'claude', name: 'Builder03' }
+/** An agent in its pane: the command sends its pane and parents (nearest first), and the view gives its engine. */
+interface Who { agentId: string; pane: string; ancestors: number[]; engine: string; name: string }
+const BUILDER08: Who = { agentId: 'agent-08', pane: '%8', ancestors: [9001, 4208, 1], engine: 'claude', name: 'Builder08' }
+const BUILDER06: Who = { agentId: 'agent-06', pane: '%6', ancestors: [9001, 4206, 1], engine: 'codex', name: 'Builder06' }
+const BUILDER03: Who = { agentId: 'agent-03', pane: '%3', ancestors: [9001, 4203, 1], engine: 'claude', name: 'Builder03' }
+/** A pane the core names no agent on. */
+const NOBODY = '%99'
 
-/** What the core's `view` gives the devices of an agent: the module reads its id, session and engine. */
-const viewOf = ({ agentId, session, engine }: Who): AgentView => ({ agentId, sessionId: session, engine }) as AgentView
+/** What the core's `view` gives the devices of an agent: the module reads its id and engine. */
+const viewOf = ({ agentId, engine }: Who): AgentView => ({ agentId, engine }) as AgentView
 
 function eyePort(): DialPort {
   return { path: '/dev/cu.usbmodem5A7B0103', vendorId: EYE_VENDOR_ID, productId: EYE_PRODUCT_ID, serialNumber: '5a7b', session: '1', iface: EYE_INTERFACE }
@@ -97,6 +100,9 @@ let fake: FakeEye
 let logs: string[]
 let view: AgentView[]
 let names: Map<string, string>
+/** The core's answer of whose agent each pane is. */
+let panes: Map<string, { agentId: string; guest: boolean }>
+let ofPane: ReturnType<typeof vi.fn<EyeDeps['ofPane']>>
 let changes: Array<{ at: number; status: string }>
 /** The Eye's bytes held back from the host while set. */
 let held: Buffer[] | null
@@ -107,6 +113,7 @@ function make(over: Partial<EyeDeps> = {}): Eye {
     dataDir: data,
     agents: () => view,
     displayName: (agent) => names.get(agent.agentId) ?? 'Agent',
+    ofPane,
     log: (line) => void logs.push(line),
     changed: () => void changes.push({ at: performance.now(), status: JSON.stringify(eye.status()) }),
     ...over,
@@ -143,13 +150,13 @@ async function release(): Promise<void> {
 }
 
 function ask(key: string, who: Who, request: { kind: 'look' } | { kind: 'listen'; secs: number } = { kind: 'look' }, replaces?: Stream): Stream {
-  const stream = serve(eye.handlers.eyeAsk, { type: 'eyeAsk', ...request, key, session: who.session, engine: who.engine }, replaces)
+  const stream = serve(eye.handlers.eyeAsk, { type: 'eyeAsk', ...request, key, pane: who.pane, ancestors: who.ancestors }, replaces)
   if (stream === REFUSED) throw new Error('the ask was refused')
   return stream
 }
 
 const show = (who: Who, text: string): Promise<unknown> =>
-  Promise.resolve(eye.handlers.eyeShow.handle({ type: 'eyeShow', text, session: who.session, engine: who.engine }, new AbortController().signal))
+  Promise.resolve(eye.handlers.eyeShow.handle({ type: 'eyeShow', text, pane: who.pane, ancestors: who.ancestors }, new AbortController().signal))
 
 const sent = (t: string) => fake.received.filter((message) => message.t === t)
 
@@ -161,6 +168,8 @@ describe('the eye module', () => {
     logs = []
     view = [viewOf(BUILDER08), viewOf(BUILDER06)]
     names = new Map([[BUILDER08.agentId, BUILDER08.name], [BUILDER06.agentId, BUILDER06.name], [BUILDER03.agentId, BUILDER03.name]])
+    panes = new Map([BUILDER08, BUILDER06, BUILDER03].map(({ pane, agentId }) => [pane, { agentId, guest: false }]))
+    ofPane = vi.fn<EyeDeps['ofPane']>(async (pane) => panes.get(pane) ?? null)
     changes = []
     held = null
   })
@@ -170,7 +179,7 @@ describe('the eye module', () => {
     rmSync(data, { recursive: true, force: true })
   })
 
-  it('a session the view does not list gets exit 5, after a refresh', async () => {
+  it('a pane whose agent the view does not list gets exit 5, after a refresh', async () => {
     // Builder03 started a moment ago: the devices' copy of the view lists it only once it is read again.
     let refreshes = 0
     const late = viewOf(BUILDER03)
@@ -182,16 +191,91 @@ describe('the eye module', () => {
     expect(refreshes).toBe(1)
     expect(sent('eye.look')).toEqual([expect.objectContaining({ agent: 'Builder03', kind: 'look' })])
 
-    const stranger = ask(KEY_B, { ...BUILDER03, agentId: 'agent-x', session: 'session-x' })
+    // The core names an agent on the pane that the view, read again, still does not list.
+    panes.set('%42', { agentId: 'agent-x', guest: false })
+    const stranger = ask(KEY_B, { ...BUILDER03, pane: '%42' })
     await settle()
     expect(refreshes).toBe(2)
     expect(doneOf(stranger)).toEqual({ done: 5, why: 'Run it in a Harness agent.' })
-    // An engine the view lists for another session is not the caller's either.
-    const wrongEngine = ask(KEY_C, { ...BUILDER08, engine: 'codex' })
-    await settle()
-    expect(doneOf(wrongEngine)).toEqual({ done: 5, why: 'Run it in a Harness agent.' })
     expect(sent('eye.look')).toHaveLength(1)
     expect(doneOf(fresh)).toBeUndefined()
+  })
+
+  it("a pane with no agent is exit 5 'Run it in a Harness agent.'", async () => {
+    let refreshes = 0
+    make({ refresh: async () => { refreshes++ } })
+    await plug()
+
+    const stream = ask(KEY_A, { ...BUILDER08, pane: NOBODY })
+    await settle()
+    expect(doneOf(stream)).toEqual({ done: 5, why: 'Run it in a Harness agent.' })
+    expect(await show({ ...BUILDER08, pane: NOBODY }, 'who')).toEqual({ done: 5, why: 'Run it in a Harness agent.' })
+    // No agent on the pane: the view is not read for one.
+    expect(refreshes).toBe(0)
+    expect(sent('eye.look')).toEqual([])
+    expect(sent('eye.show')).toEqual([])
+  })
+
+  it("a guest's agent is refused with its words", async () => {
+    panes.set(BUILDER08.pane, { agentId: BUILDER08.agentId, guest: true })
+    make()
+    await plug()
+
+    const stream = ask(KEY_A, BUILDER08)
+    await settle()
+    expect(doneOf(stream)).toEqual({ done: 5, why: EYE_WHY.guest })
+    expect(await show(BUILDER08, 'hello')).toEqual({ done: 5, why: EYE_WHY.guest })
+    expect(sent('eye.look')).toEqual([])
+    expect(sent('eye.show')).toEqual([])
+  })
+
+  it('terminal and an engine the list lacks are refused with theirs', async () => {
+    const odd = ['terminal', 'newcomer', 'constructor'].map((engine, index): Who =>
+      ({ agentId: `agent-odd-${index}`, pane: `%2${index}`, ancestors: [9001, 4220 + index, 1], engine, name: `Odd${index}` }))
+    for (const who of odd) panes.set(who.pane, { agentId: who.agentId, guest: false })
+    view = [...view, ...odd.map(viewOf)]
+    make()
+    await plug()
+
+    for (const [index, who] of odd.entries()) {
+      const stream = ask(['d', 'e', 'f'][index]!.repeat(32), who)
+      await settle()
+      expect(doneOf(stream), who.engine).toEqual({ done: 5, why: EYE_WHY.unnamed })
+      expect(await show(who, 'hello'), who.engine).toEqual({ done: 5, why: EYE_WHY.unnamed })
+    }
+    expect(sent('eye.look')).toEqual([])
+    expect(sent('eye.show')).toEqual([])
+  })
+
+  it('an agent of any engine is named by the list, on the Eye and in Activity', async () => {
+    const builder11: Who = { agentId: 'agent-11', pane: '%11', ancestors: [9001, 4211, 1], engine: 'grok', name: 'Builder11' }
+    panes.set(builder11.pane, { agentId: builder11.agentId, guest: false })
+    names.set(builder11.agentId, builder11.name)
+    view = [...view, viewOf(builder11)]
+    make()
+    await plug()
+
+    const stream = ask(KEY_A, builder11)
+    await settle()
+    expect(sent('eye.look')).toEqual([
+      { t: 'eye.look', ask: fake.lastAsk(), agent: 'Builder11', lab: 'xAI', engine: 'Grok', kind: 'look' },
+    ])
+    fake.image(fake.lastAsk()!, JPEG_A)
+    await settle()
+    expect(doneOf(stream)).toEqual({ done: 0, path: expect.any(String) })
+    expect(eye.status()?.activity).toEqual([
+      { at: expect.any(Number), agent: 'Builder11', lab: 'xAI', kind: 'look', outcome: 'sent' },
+    ])
+  })
+
+  it('ofPane is asked with the pane and parents the command sent', async () => {
+    make()
+    await plug()
+
+    expect(await show(BUILDER06, 'hello')).toEqual({ done: 0 })
+    ask(KEY_A, BUILDER08)
+    await settle()
+    expect(ofPane.mock.calls).toEqual([['%6', [9001, 4206, 1]], ['%8', [9001, 4208, 1]]])
   })
 
   it('a refresh that does not answer is waited on for 1 s, then the view as it is', async () => {
@@ -441,7 +525,7 @@ describe('the eye module', () => {
     expect(eye.status()?.activity.map(({ outcome }) => outcome)).toEqual(['sent', 'sent'])
 
     // An ask answered at once, again before its answer was taken: the same answer.
-    const stranger = { ...BUILDER03, session: 'session-x' }
+    const stranger = { ...BUILDER03, pane: NOBODY }
     const fifth = ask(KEY_C, stranger)
     fifth.stall()
     await settle()
@@ -460,11 +544,12 @@ describe('the eye module', () => {
     const queued = { line: 'queued', ahead: 1, current: 'Builder08', kind: 'look' }
     expect(second.lines).toEqual([queued])
 
-    // Another session, another engine, another kind or other seconds: not the command that asked, so it takes nothing.
+    // Another pane, other parents, another kind or other seconds: not the command that asked, so it takes nothing.
     for (const other of [
-      { kind: 'look', session: BUILDER08.session, engine: BUILDER08.engine },
-      { kind: 'look', session: BUILDER06.session, engine: 'claude' },
-      { kind: 'listen', secs: 5, session: BUILDER06.session, engine: BUILDER06.engine },
+      { kind: 'look', pane: BUILDER08.pane, ancestors: BUILDER06.ancestors },
+      { kind: 'look', pane: BUILDER06.pane, ancestors: [9002, 4206, 1] },
+      { kind: 'look', pane: BUILDER06.pane, ancestors: [9001, 4206] },
+      { kind: 'listen', secs: 5, pane: BUILDER06.pane, ancestors: BUILDER06.ancestors },
     ]) {
       expect(serve(eye.handlers.eyeAsk, { type: 'eyeAsk', key: KEY_B, ...other })).toBe(REFUSED)
     }
@@ -493,7 +578,7 @@ describe('the eye module', () => {
     expect(await show(BUILDER06, 'mine')).toEqual({ done: 0 })
     await vi.advanceTimersByTimeAsync(2_000)
     expect(await show(BUILDER08, 'again')).toEqual({ done: 0 })
-    expect(await show({ ...BUILDER08, session: 'session-x' }, 'who')).toEqual({ done: 5, why: 'Run it in a Harness agent.' })
+    expect(await show({ ...BUILDER08, pane: NOBODY }, 'who')).toEqual({ done: 5, why: 'Run it in a Harness agent.' })
 
     await vi.advanceTimersByTimeAsync(2_000)
     ask(KEY_A, BUILDER06)
@@ -508,7 +593,23 @@ describe('the eye module', () => {
   it('bodies the command would not send are refused', async () => {
     make()
     await plug()
-    const body = { type: 'eyeAsk', kind: 'look', key: KEY_A, session: BUILDER08.session, engine: 'claude' }
+    const body = { type: 'eyeAsk', kind: 'look', key: KEY_A, pane: BUILDER08.pane, ancestors: BUILDER08.ancestors }
+    const { pane: _pane, ancestors: _ancestors, ...bare } = body
+    // The caller's fields as the command would not send them; the first is what it sent before its pane.
+    const callers = [
+      { ...bare, session: 'session-08', engine: 'claude' },
+      { ...body, pane: 7 },
+      { ...body, pane: '%x' },
+      { ...body, pane: '%1234567890' },
+      { ...body, pane: 'p'.repeat(65) },
+      { ...bare, pane: BUILDER08.pane },
+      { ...body, ancestors: [] },
+      { ...body, ancestors: Array.from({ length: 33 }, (_, index) => 9000 + index) },
+      { ...body, ancestors: [0] },
+      { ...body, ancestors: [-1] },
+      { ...body, ancestors: [1.5] },
+      { ...body, ancestors: ['1'] },
+    ]
     expect(eye.handlers.eyeAsk.keyed?.key(body)).toBe(KEY_A)
     for (const bad of [
       { ...body, key: 'A'.repeat(32) },
@@ -520,31 +621,45 @@ describe('the eye module', () => {
       { ...body, kind: 'listen', secs: 1.5 },
       { ...body, kind: 'listen', secs: '5' },
       { ...body, kind: 'watch' },
-      { ...body, engine: 'cursor' },
-      { ...body, engine: 'toString' },
-      { ...body, session: 's'.repeat(129) },
-      { ...body, session: 'a b' },
+      ...callers,
       { ...body, on: true },
     ]) {
       expect(serve(eye.handlers.eyeAsk, bad), JSON.stringify(bad)).toBe(REFUSED)
     }
     expect(eye.handlers.eyeAsk.keyed?.key({ ...body, key: 'z'.repeat(32) })).toBe(REFUSED)
 
-    const said = { type: 'eyeShow', text: 'ok ✓', session: BUILDER08.session, engine: 'claude' }
+    const said = { type: 'eyeShow', text: 'ok ✓', pane: BUILDER08.pane, ancestors: BUILDER08.ancestors }
     for (const bad of [
       { ...said, text: 'x'.repeat(61) },
       { ...said, text: 'café' },
       { ...said, text: '' },
       { ...said, text: 5 },
-      { ...said, engine: 'cursor' },
-      { ...said, session: 's'.repeat(129) },
+      ...callers.map(({ type: _type, kind: _kind, key: _key, ...caller }) => ({ ...caller, type: 'eyeShow', text: 'ok ✓' })),
       { ...said, on: true },
     ]) {
       expect(await eye.handlers.eyeShow.handle(bad, new AbortController().signal), JSON.stringify(bad)).toBe(REFUSED)
     }
     await settle()
     expect(fake.received.filter((message) => message.t !== 'welcome' && message.t !== 'ping')).toEqual([])
+    expect(ofPane).not.toHaveBeenCalled()
     expect(await eye.handlers.eyeShow.handle(said, new AbortController().signal)).toEqual({ done: 0 })
+  })
+
+  it('the longest body the command sends fits', async () => {
+    // A pty host's pane at its longest (p<4 digits>-<32 characters>:%<9 digits>), and 32 parents of 10 digits each.
+    const pane = `p1234-${'v'.repeat(32)}:%123456789`
+    const ancestors = Array.from({ length: 32 }, () => 4294967295)
+    panes.set(pane, { agentId: BUILDER08.agentId, guest: false })
+    make()
+    await plug()
+
+    const said = { type: 'eyeShow', text: '✓'.repeat(60), pane, ancestors }
+    const asked = { type: 'eyeAsk', key: KEY_A, kind: 'listen', secs: 30, pane, ancestors }
+    expect(eye.handlers.eyeAsk.maxBytes).toBe(1024)
+    expect(eye.handlers.eyeShow.maxBytes).toBe(1024)
+    for (const body of [said, asked]) expect(Buffer.byteLength(JSON.stringify(body))).toBeLessThanOrEqual(1024)
+    expect(await eye.handlers.eyeShow.handle(said, new AbortController().signal)).toEqual({ done: 0 })
+    expect(serve(eye.handlers.eyeAsk, asked)).not.toBe(REFUSED)
   })
 
   it('status is undefined until an Eye greets, then holds no ask, path, image, sound or show text', async () => {
