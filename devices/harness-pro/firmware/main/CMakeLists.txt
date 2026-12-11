@@ -104,6 +104,8 @@ idf_component_register(
 # snprintf() is bounded (it truncates, never overflows), but -O2 enables a noisy format-truncation
 # analysis that errors on safe same-size copies. Keep it as a warning, not error.
 target_compile_options(${COMPONENT_LIB} PRIVATE -Wno-format-truncation)
+# IDF's two panic entry points pass through last_words.c first, which records the panic's start in RTC memory (#4851).
+target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=panicHandler" "-Wl,--wrap=xt_unhandled_exception")
 
 # Text atlases are baked at build time (never committed). The font is chosen HERE, once, exactly as scripts/gen_fonts.py
 # would (-DPRO_FONT=/path/font.ttf, else macOS Helvetica when present, else the bundled Liberation Sans), then named in

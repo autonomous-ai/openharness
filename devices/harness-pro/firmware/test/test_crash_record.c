@@ -37,6 +37,27 @@ int main(void)
     r.panicked = 1; r.npc = 2; r.pc[0] = 0x4ff00123u; r.pc[1] = 0x40001000u;
     cr_format(&r, out, sizeof out);
     assert(strstr(out, "panic backtrace (addr2line against this build's ELF): 0x4ff00123 0x40001000\n"));
+
+    // The panic's start, written by the panic hook before IDF arms the LP watchdog or prints (#4851): each core's trap
+    // and PC, and the other core's PC at that moment. A panic that never reached its backtrace says so.
+    crash_record_t p;
+    cr_init(&p);
+    p.began[1] = 1; p.cause[1] = CR_CAUSE_IRQ | 0x1018u; p.at[1] = 0x4ff0abcdu; p.seen[1] = 0x48012345u;
+    p.began[0] = 1; p.cause[0] = CR_CAUSE_IRQ | 0x1018u; p.at[0] = 0x4ff20aaau;   // took it too, then waited; no live PC
+    cr_format(&p, out, sizeof out);
+    assert(strstr(out, "crumbs: core 0 panic began (addr2line against this build's ELF): the interrupt watchdog for core 1 at pc 0x4ff20aaa; core 1: no PC record\n"
+                       "crumbs: core 1 panic began (addr2line against this build's ELF): the interrupt watchdog for core 1 at pc 0x4ff0abcd; core 0 at pc 0x48012345\n"
+                       "crumbs: the panic stopped before its backtrace\n"));
+    cr_init(&p);
+    p.began[0] = 1; p.cause[0] = 2; p.at[0] = 0x48000100u; p.seen[0] = 0x4ff00200u;
+    p.panicked = 1; p.npc = 1; p.pc[0] = 0x48000100u;
+    cr_format(&p, out, sizeof out);
+    assert(strstr(out, "crumbs: core 0 panic began (addr2line against this build's ELF): an illegal instruction at pc 0x48000100; core 1 at pc 0x4ff00200\n"));
+    assert(!strstr(out, "stopped") && strstr(out, "panic backtrace"));
+    p.cause[0] = 13; cr_format(&p, out, sizeof out);
+    assert(strstr(out, ": exception 13 at pc"));
+    p.cause[0] = CR_CAUSE_IRQ | 30u; cr_format(&p, out, sizeof out);
+    assert(strstr(out, ": interrupt 30 at pc"));
     r.npc = CR_PCS + 1;
     assert(!cr_valid(&r));
 
@@ -67,6 +88,11 @@ int main(void)
     cr_format_hw(&hw, out, sizeof out);
     assert(!strcmp(out, "crumbs: hardware reset: core 0 by the HP watchdog (core reset, 0x07), core 1 by the HP watchdog (CPU reset, 0x0b)\n"
                         "crumbs: hardware record (addr2line against this build's ELF): core 0 pc 0x4ff0abcd sp 0x4ff7f000, core 1 pc 0x40001234 sp 0x4ff6e000\n"));
+    // A sealed record of zeros is a recorder that was off, not an address: said so, never "pc 0x00000000" (#4851).
+    cr_hw_t off = { .cause = { 0x10, 0x10 }, .have_pc = true };
+    cr_format_hw(&off, out, sizeof out);
+    assert(!strcmp(out, "crumbs: hardware reset: core 0 by the LP watchdog (system reset, 0x10), core 1 by the LP watchdog (system reset, 0x10)\n"
+                        "crumbs: no PC record\n"));
     hw.have_pc = false; hw.cause[0] = 0x12; hw.cause[1] = 0x55;   // an old bootloader: the cause alone; an unknown code by number
     cr_format_hw(&hw, out, sizeof out);
     assert(!strcmp(out, "crumbs: hardware reset: core 0 by the super watchdog (0x12), core 1 by reset code 0x55\n"));
