@@ -217,7 +217,18 @@ static void too_dark_like_other_errors(void)
     CHECK(text("Eye off") && text("Eye off")->pro_font == head[2].pro_font);
 }
 
-// The Verdict: the agent, the text in at most two lines in the ring's colour, the ring by the leading mark.
+// The Verdict's text lines (the runs in the ring's colour, top first), at most 3; how many.
+static int verdict_lines(uint16_t tone, const ht_run_t *lines[3])
+{
+    int n = 0;
+    for (int i = 0; i < S.count; i++)
+        if (S.runs[i].pro_kind == K_TEXT && S.runs[i].fg == tone && n < 3) lines[n++] = &S.runs[i];
+    return n;
+}
+
+// The Verdict: the agent, the text in at most two lines in the ring's colour, the ring by the leading mark. Each text
+// takes the largest Eye face (ey_30, ey_24, ey_17, ey_14) in which it fits in two lines inside the ring, one face for
+// the whole text; only a text even ey_14 cannot hold is cut, with …, on its second line.
 static void verdict(void)
 {
     static const struct { eye_ring_t ring; unsigned rgb; const char *text; } rings[] = {
@@ -233,29 +244,45 @@ static void verdict(void)
         CHECK(text("Builder08"));
         CHECK(kind_in(POD_ARC, ht_rgb(rings[i].rgb)));
         const ht_run_t *t = text(rings[i].text);
-        CHECK(t && t->fg == ht_rgb(rings[i].rgb) && t->pro_font == &ey_17);
+        CHECK(t && t->fg == ht_rgb(rings[i].rgb) && t->pro_font == &ey_30);
     }
-    // Two lines, broken at a space: the lines joined by a space are the text.
-    view(EYE_SCR_VERDICT);
-    strcpy(V.text, "Hat cut off at the left edge of the frame, fixing the crop");
-    build(0);
-    const ht_run_t *lines[3] = {0};
-    int n = 0;
-    for (int i = 0; i < S.count; i++)
-        if (S.runs[i].pro_kind == K_TEXT && S.runs[i].pro_font == &ey_17 && n < 3) lines[n++] = &S.runs[i];
-    CHECK(n == 2 && lines[1]->y > lines[0]->y);
-    char joined[2 * HT_TEXT_BYTES];
-    snprintf(joined, sizeof joined, "%s %s", lines[0]->text, lines[1]->text);
-    CHECK(!strcmp(joined, V.text));
-    // A text that needs a third line: the second is cut with ….
-    view(EYE_SCR_VERDICT);
-    memset(V.text, 'M', EYE_TEXT_MAX);
-    V.text[EYE_TEXT_MAX] = 0;
-    build(0);
-    n = 0;
-    for (int i = 0; i < S.count; i++)
-        if (S.runs[i].pro_kind == K_TEXT && S.runs[i].pro_font == &ey_17 && n < 3) lines[n++] = &S.runs[i];
-    CHECK(n == 2 && ends_with(lines[1]->text, "\xe2\x80\xa6") && !ends_with(lines[0]->text, "\xe2\x80\xa6"));
+    // Longer texts, the ✓ ring: two lines broken at a space, joined by it the text, in the face that holds them; sixty
+    // wide letters fit no face, so ey_14 cuts them with ….
+    char wide[EYE_TEXT_MAX + 1];
+    memset(wide, 'W', EYE_TEXT_MAX);
+    wide[EYE_TEXT_MAX] = 0;
+    const struct { const char *text; const ht_pro_font_t *face; bool cut; } longer[] = {
+        {"\xe2\x9c\x93 The new face is on the dial and each label reads clear now", &ey_24, false},   // verdict:long
+        {"Hat cut off at the left edge of the frame, fixing the crop", &ey_30, false},
+        {wide, &ey_14, true},
+    };
+    for (size_t i = 0; i < sizeof longer / sizeof longer[0]; i++) {
+        view(EYE_SCR_VERDICT);
+        V.ring = EYE_RING_PASS;
+        strcpy(V.text, longer[i].text);
+        build(0);
+        const ht_run_t *lines[3];
+        int n = verdict_lines(ht_rgb(0x34c759), lines);
+        CHECK(n == 2 && lines[1]->y > lines[0]->y);
+        for (int k = 0; k < n; k++) {
+            if (lines[k]->pro_font != longer[i].face)
+                fprintf(stderr, "verdict \"%s\": line %d \"%s\" in a face %d px high\n", longer[i].text, k,
+                        lines[k]->text, lines[k]->pro_font->height);
+            CHECK(lines[k]->pro_font == longer[i].face);
+            ht_rect_t b = ht_run_bounds(lines[k]);
+            for (int c = 0; c < 4; c++) {   // inside the ring's inner edge, 197 px from the centre
+                int x = b.x + (c & 1) * b.w - MID, y = b.y + (c >> 1) * b.h - MID;
+                CHECK(x * x + y * y < 197 * 197);
+            }
+        }
+        CHECK(!ends_with(lines[0]->text, "\xe2\x80\xa6"));
+        CHECK(ends_with(lines[1]->text, "\xe2\x80\xa6") == longer[i].cut);
+        if (!longer[i].cut) {
+            char joined[2 * HT_TEXT_BYTES];
+            snprintf(joined, sizeof joined, "%s %s", lines[0]->text, lines[1]->text);
+            CHECK(!strcmp(joined, V.text));
+        }
+    }
 }
 
 // Review Focus 3: a 63-byte agent and lab (ASCII, Vietnamese, emoji, a sequence cut short) stay inside the round glass
