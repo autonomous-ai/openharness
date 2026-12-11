@@ -4073,7 +4073,8 @@ export class CableSession {
     this.log(`cable: machines → ${machines.length} (${source})${force ? ' [push]' : ''}`)
 
     const epoch = this.epoch
-    const again = () => this.syncMachines(true)
+    // The key cleared too, as the agents' cut does: a re-send that cannot read leaves the list to the tick's poll.
+    const again = () => { this.lastMachinesKey = ''; return this.syncMachines(true) }
     await this.send({ t: 'machines.begin' })
     for (const m of machines) {
       if (this.cut(epoch, again)) return
