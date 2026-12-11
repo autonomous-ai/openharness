@@ -7,9 +7,11 @@ import { liveFor } from '../live.js'
 import { openTranscript } from '../kit/transcriptOpen.js'
 import { inChild } from '../../testing/inChild.js'
 import type { ServiceRequests } from '../../core/api.js'
-import type { LivePage, LiveSession } from './liveProtocol.js'
-import { LIVE_CAPABILITIES, LIVE_CLOSE, LIVE_FORGET, LIVE_PART, LIVE_PREPARE, LIVE_READ, LIVE_VERSION, LIVE_WAIT_MS } from './liveProtocol.js'
+import { createLiveTransport } from '../../core/engines/liveTransport.js'
+import type { LivePage, LivePull, LiveSession } from './liveProtocol.js'
+import { LIVE_CAPABILITIES, LIVE_CLOSE, LIVE_FORGET, LIVE_PAGE_BYTES, LIVE_PART, LIVE_PREPARE, LIVE_READ, LIVE_VERSION, LIVE_WAIT_MS } from './liveProtocol.js'
 import { engineLiveRequests, type LiveRequestDeps } from './liveRequests.js'
+import { READER_SERVICES } from './protocol.js'
 
 // Watched, and as it is: what is refused by name is not opened.
 vi.mock('../kit/transcriptOpen.js', async (original) => {
@@ -468,5 +470,114 @@ describe('engine live checkpoints', () => {
     expect(await requests[LIVE_CAPABILITIES]({ version: 1 }, who)).toMatchObject({ error: 'ENGINE_INVALID_REQUEST' })
     expect(await requests[LIVE_PREPARE]({ ...t.payload, version: 1 }, who)).toMatchObject({ error: 'ENGINE_INVALID_REQUEST' })
     expect(load).not.toHaveBeenCalled()
+  })
+})
+
+// A record over a page went to core whole, and core hashed and parsed it on its loop: 25-28 ms a 20 MB record, every
+// keystroke behind it (#5138). It goes slim: what core's readers take of it, its bodies emptied.
+describe('a record over a page goes to core slim', () => {
+  const MIB = 1024 * 1024
+  const at = (n: number) => `2026-12-12T00:00:0${n}.000Z`
+  const line = (row: unknown) => JSON.stringify(row) + '\n'
+  const base = { isSidechain: false, isMeta: false, sessionId: 'session', version: '2.1.209', cwd: '/work' }
+  const claudePrompt = { ...base, type: 'user', uuid: 'u1', parentUuid: null, timestamp: at(1), message: { role: 'user', content: 'Read the log.' } }
+  // A 5 MB tool_use input, a file of lines, beside the thinking and text of the same reply.
+  const claudeCall = { ...base, type: 'assistant', uuid: 'u2', parentUuid: 'u1', timestamp: at(2), message: { id: 'msg_1', role: 'assistant',
+    model: 'claude-opus-5', stop_reason: 'tool_use', content: [{ type: 'thinking', thinking: 't'.repeat(2000), signature: 'sig' }, { type: 'text', text: 'Writing it.' },
+      { type: 'tool_use', id: 'toolu_1', name: 'Write', input: { file_path: '/work/a', content: `${'w'.repeat(63)}\n`.repeat(5 * MIB / 64) } }] } }
+  // A 20 MB tool_result: Claude Code writes its body twice, in the block and in `toolUseResult`.
+  const claudeResult = { ...base, type: 'user', uuid: 'u3', parentUuid: 'u2', timestamp: at(3), toolUseResult: { stdout: 'r'.repeat(10 * MIB), stderr: '' },
+    message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_1', content: [{ type: 'text', text: 'r'.repeat(10 * MIB) }], is_error: false }] } }
+  const claudeFinal = { ...base, type: 'assistant', uuid: 'u4', parentUuid: 'u3', timestamp: at(4), message: { id: 'msg_2', role: 'assistant',
+    model: 'claude-opus-5', stop_reason: 'end_turn', content: [{ type: 'text', text: 'Done.' }] } }
+  // Codex: a prompt with a 3 MB image beside its text, a 5 MB call and its 20 MB output.
+  const codexRow = (ordinal: number, type: string, payload: Record<string, unknown>) => ({ timestamp: at(ordinal), ordinal, type, payload })
+  const codexPrompt = codexRow(1, 'response_item', { type: 'message', id: 'input-1', role: 'user',
+    content: [{ type: 'input_text', text: 'Read the log.' }, { type: 'input_image', image_url: `data:image/png;base64,${'i'.repeat(3 * MIB)}` }],
+    internal_chat_message_metadata_passthrough: { turn_id: 'turn-1', content_item_kinds: ['user.text', 'user.image'] } })
+  const codexCall = codexRow(2, 'response_item', { type: 'function_call', call_id: 'call-1', name: 'exec_command', arguments: JSON.stringify({ cmd: 'w'.repeat(5 * MIB) }) })
+  const codexOutput = codexRow(3, 'response_item', { type: 'function_call_output', call_id: 'call-1', output: 'r'.repeat(20 * MIB) })
+  const codexDone = codexRow(4, 'event_msg', { type: 'task_complete', turn_id: 'turn-1', last_agent_message: 'Done.' })
+  const slim = {
+    claude: new Map<unknown, unknown>([
+      [claudeCall, { ...claudeCall, message: { ...claudeCall.message, content: [{ type: 'thinking', thinking: '', signature: '' },
+        { type: 'text', text: 'Writing it.' }, { type: 'tool_use', id: 'toolu_1', name: 'Write', input: {} }] } }],
+      [claudeResult, { ...claudeResult, toolUseResult: {},
+        message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_1', content: [], is_error: false }] } }]]),
+    codex: new Map<unknown, unknown>([
+      [codexPrompt, { ...codexPrompt, payload: { ...codexPrompt.payload,
+        content: [{ type: 'input_text', text: 'Read the log.' }, { type: 'input_image', image_url: '' }] } }],
+      [codexCall, { ...codexCall, payload: { ...codexCall.payload, arguments: '' } }],
+      [codexOutput, { ...codexOutput, payload: { ...codexOutput.payload, output: '' } }]]),
+  }
+  const turns = { claude: [claudePrompt, claudeCall, claudeResult, claudeFinal], codex: [codexPrompt, codexCall, codexOutput, codexDone] }
+  /** The core's own transport to a worker: the frames it receives, and each reply's size as it arrives. */
+  const core = (engine: 'claude' | 'codex', session: LiveSession) => {
+    const worker = engineLiveRequests(engine)
+    const received: number[] = []
+    const transport = createLiveTransport({ call: async (_service, method, payload) => {
+      const reply = await worker[method](payload, who) as Record<string, unknown>
+      received.push(typeof reply.bytes === 'number' ? reply.bytes : Buffer.byteLength(JSON.stringify(reply)))
+      return reply
+    } })
+    transport.connected(READER_SERVICES[engine])
+    const ask: LivePull = { token: 'binding', session, cursor: null, fromStart: false, replay: true }
+    /** The attach, to its end; then what was appended since. */
+    const read = async (): Promise<LivePage['frames']> => {
+      const frames: LivePage['frames'] = []
+      for (const attaching = !ask.cursor; ;) {
+        const page = await transport.pull(ask)
+        frames.push(...page.frames)
+        ask.cursor = page.cursor
+        if (attaching ? page.prepared : !page.more) return frames
+      }
+    }
+    return { read, received }
+  }
+
+  it.each(['claude', 'codex'] as const)('%s: a frame over a page keeps what core reads, and its events, turn and runtime are the whole record\'s', async engine => {
+    const t = await setup(engine, '')
+    const c = core(engine, t.session)
+    await c.read()
+    await appendFile(t.file, turns[engine].map(line).join(''))
+    const read = await c.read()
+    expect(read).toHaveLength(4)
+    // What the same parser and runtime profile make of the whole records.
+    const parser = liveFor(engine)!.create(t.session)
+    parser.windowStart(0)
+    const { runtime } = engine === 'claude' ? await import('../claude/runtimeProfile.js') : await import('../codex/runtimeProfile.js')
+    for (const [i, row] of turns[engine].entries()) {
+      const whole = JSON.stringify(row)
+      const { events } = parser.ingest(whole)
+      const { identity: _identity, ...turn } = parser.snapshot()
+      const { identity: _frameIdentity, ...frameTurn } = read[i].turn
+      expect(read[i].events).toEqual(events)
+      expect(frameTurn).toEqual(turn)
+      expect(read[i].runtime).toEqual(runtime.decode(row))
+      expect(Buffer.byteLength(read[i].raw)).toBeLessThanOrEqual(LIVE_PAGE_BYTES)
+      // A record under a page goes as it is; one over it goes slim.
+      if (slim[engine].has(row)) expect(JSON.parse(read[i].raw)).toEqual(slim[engine].get(row))
+      else expect(read[i].raw).toBe(whole)
+    }
+  })
+
+  it('a record still over a page once slim goes whole', async () => {
+    const big = { ...claudeCall, message: { ...claudeCall.message, content: [{ type: 'text', text: 'x'.repeat(2 * MIB) },
+      { type: 'tool_use', id: 'toolu_1', name: 'Write', input: { content: 'w'.repeat(MIB) } }] } }
+    const t = await setup('claude', '')
+    const c = core('claude', t.session)
+    await c.read()
+    await appendFile(t.file, line(claudePrompt) + line(big))
+    expect((await c.read()).map(frame => frame.raw)).toEqual([JSON.stringify(claudePrompt), JSON.stringify(big)])
+  })
+
+  it('what core receives for such a turn stays within a page, at a re-attach and live', async () => {
+    const t = await setup('claude', turns.claude.map(line).join(''))
+    const c = core('claude', t.session)
+    const observed = (await c.read()).filter(frame => frame.observe)
+    await appendFile(t.file, turns.claude.map(line).join(''))
+    observed.push(...(await c.read()).filter(frame => frame.observe))
+    expect(observed.map(frame => JSON.parse(frame.raw).uuid)).toEqual(['u1', 'u2', 'u3', 'u4', 'u1', 'u2', 'u3', 'u4'])
+    expect(Math.max(...c.received)).toBeLessThanOrEqual(LIVE_PAGE_BYTES)
   })
 })
