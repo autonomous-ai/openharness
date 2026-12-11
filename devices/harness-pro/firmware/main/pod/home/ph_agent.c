@@ -119,10 +119,12 @@ void ph_view_agent(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uin
     else ph_room(f, nav, m, now_ms);
 }
 
+static bool on_recap(const pod_nav_t *nav) { return nav->depth && nav->stack[nav->depth - 1].view == POD_V_RECAP; }
+
 // The scene the open screen plays: the recap's (RELAX, REST when failed) on a RECAP frame, else the room's.
 static pod_scene_t ph_room_scene_of(const pod_nav_t *nav, const pod_model_t *m, const pod_agent_t *a)
 {
-    if (nav->depth && nav->stack[nav->depth - 1].view == POD_V_RECAP) {
+    if (on_recap(nav)) {
         const pod_unread_t *u = pod_model_unread_find(m, a->id);
         return a->failed || (u && u->kind == POD_UNREAD_FAILED) ? POD_SCENE_REST : POD_SCENE_RELAX;
     }
@@ -134,8 +136,7 @@ uint32_t ph_room_next_ms(const pod_nav_t *nav, const pod_model_t *m, uint32_t no
     const pod_agent_t *a = pod_view_agent_of(nav, m);
     if (!a) return POD_PET_STEP_MS;
     uint32_t ms = pod_pet_next_beat_ms(a->engine, ph_room_scene_of(nav, m, a), now_ms, 0);
-    const bool recap = nav->depth && nav->stack[nav->depth - 1].view == POD_V_RECAP;
-    if (!recap) { uint32_t snow = pod_pet_snow_next_ms(a->engine, now_ms); if (ms > snow) ms = snow; }   // the room's snow, in season
+    if (!on_recap(nav)) { uint32_t snow = pod_pet_snow_next_ms(a->engine, now_ms); if (ms > snow) ms = snow; }   // the room's snow, in season
     if (ms < POD_PH_ANIM_MS) ms = POD_PH_ANIM_MS - now_ms % POD_PH_ANIM_MS;   // a 2x pet redraws a lot: no faster than the Pets beat
     if (pod_model_eff(m, a) == POD_WORKING) { uint32_t t = pod_agent_timer_ms(a, now_ms); if (ms > t) ms = t; }   // the status line's clock, when its text next changes
     return ms;
