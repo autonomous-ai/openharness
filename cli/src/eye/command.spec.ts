@@ -100,7 +100,7 @@ describe('harness eye', () => {
 
   it('any other word or flag is usage (2) and sends nothing', async () => {
     for (const words of [['allow'], ['on'], ['look', '--allow'], ['look', '--on'], ['look', 'allow'], ['show'], [], ['look', '-y'],
-      ['listen'], ['listen', '5', '5'], ['show', 'a', 'b'], ['show', '-5 V'], ['show', '--', 'a', 'b'], ['--', 'look'],
+      ['listen'], ['listen', '5', '5'], ['show', 'a', 'b'], ['show', '-5 V'], ['show', '--', 'a', 'b'],
       ['show', '-x', '--', 'a']]) {
       const run = await eye(words)
       expect(run.code, words.join(' ')).toBe(2)

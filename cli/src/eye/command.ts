@@ -1,19 +1,21 @@
 /**
  * `harness eye look | listen <s> | show "<text>"`: an agent in a Harness pane asks the Eye on this computer to see or
- * hear the device under test, once a person allows it by a touch on the Eye, or shows a line on it
- * (docs/plans/2026-12-11-eye-host-design.md). The devices' eye module answers: `look` and `listen` as a keyed stream of
- * the devices' listener (status lines, then one done line), `show` as one message.
+ * hear the device under test, or shows a line on it (docs/plans/2026-12-11-eye-host-design.md). The devices' eye module
+ * answers: `look` and `listen` as a keyed stream of the devices' listener (status lines, then one done line), `show` as
+ * one message.
  *
- * Nothing here allows: the command has no word for it, and the devices have no message for it (decision A). Status lines
- * go to stderr; the last stdout line is the answer, a bare path on success, so an agent reads it whole.
+ * There is no consent step (the user's word on #5157): an ask takes its turn in line, and the Eye shows who looks and
+ * lights its red dot while it captures. Off is the device's alone: an ask while the Eye is off is exit 4, and the
+ * command has no word that turns it on. Status lines go to stderr; the last stdout line is the answer, a bare path on
+ * success, so an agent reads it whole.
  */
 import { randomBytes } from 'node:crypto'
 import { isAbsolute } from 'node:path'
-import { EYE_WHY, eyeText, listenSeconds, type EyeAskLine, type EyeDone } from '../cable/eye/eyeWire.js'
+import { EYE_WHY, eyeText, listenSeconds, type EyeAskLine, type EyeDone, type EyeKind } from '../cable/eye/eyeWire.js'
 import { askDevices, streamDevices, type StreamRefusal } from '../devices/listenerClient.js'
 import { noticeCaller } from '../devices/notice.js'
 
-export const EYE_USAGE = 'harness eye look | harness eye listen <1-30>[s] | harness eye show "<text>"  for an agent in a Harness pane: see or hear the device under test once a person allows it on the Eye, or show a line on it'
+export const EYE_USAGE = 'harness eye look | harness eye listen <1-30>[s] | harness eye show "<text>"  for an agent in a Harness pane: see or hear the device under test on the Eye, or show a line on it'
 
 export interface EyeCommandDeps {
   dataDir: string
@@ -27,8 +29,8 @@ export interface EyeCommandDeps {
   key?: () => string
 }
 
-/** The longest an ask can take: 5 min in line, 60 s for the Allow, a 30 s listen's 40 s, and 80 s of margin. */
-const EYE_COMMAND_MS = 480_000
+/** The longest an ask can take: 5 min in line, a 30 s listen's 40 s, and 80 s of margin. */
+const EYE_COMMAND_MS = 420_000
 /** The module's lines are at most 300 bytes; a longer one is not the module speaking. */
 const LINE_MAX = 4096
 const AGENT_NAME_MAX = 64
@@ -46,12 +48,12 @@ function ordinal(n: number): string {
 // Another process's lines: only what is exactly one of the module's is read, and only its own fields printed.
 
 function statusLine(value: Record<string, unknown>): EyeAskLine | null {
-  if (value.line === 'waiting' || value.line === 'allowed') return { line: value.line }
+  if (value.line === 'capturing') return { line: 'capturing' }
   if (value.line !== 'queued') return null
-  const { ahead, current } = value
+  const { ahead, current, kind } = value
   return Number.isInteger(ahead) && (ahead as number) >= 0 && typeof current === 'string' && current.length > 0
-    && current.length <= AGENT_NAME_MAX && !CONTROL.test(current)
-    ? { line: 'queued', ahead: ahead as number, current }
+    && current.length <= AGENT_NAME_MAX && !CONTROL.test(current) && (kind === 'look' || kind === 'listen')
+    ? { line: 'queued', ahead: ahead as number, current, kind }
     : null
 }
 
@@ -60,7 +62,7 @@ function doneLine(value: Record<string, unknown>): EyeDone | null {
   if (done === 0) {
     return typeof path === 'string' && path.length <= PATH_MAX && isAbsolute(path) && !CONTROL.test(path) ? { done, path } : null
   }
-  return (done === 3 || done === 4 || done === 5 || done === 6) && typeof why === 'string' && WHYS.has(why) ? { done, why } : null
+  return (done === 4 || done === 5 || done === 6) && typeof why === 'string' && WHYS.has(why) ? { done, why } : null
 }
 
 function parse(text: string): Record<string, unknown> | null {
@@ -72,9 +74,10 @@ function parse(text: string): Record<string, unknown> | null {
   }
 }
 
-function statusText(line: EyeAskLine): string {
-  if (line.line === 'queued') return `${ordinal(line.ahead + 1)} in line · ${line.current} has the Eye`
-  return line.line === 'waiting' ? 'waiting for Allow on the Eye…' : 'allowed'
+/** [kind]: this command's own, for its turn. */
+function statusText(line: EyeAskLine, kind: EyeKind): string {
+  if (line.line === 'queued') return `${ordinal(line.ahead + 1)} in line · ${line.current} is ${line.kind === 'listen' ? 'listening' : 'looking'}`
+  return kind === 'listen' ? 'listening…' : 'looking…'
 }
 
 function answer(done: EyeDone, deps: EyeCommandDeps): number {
@@ -85,9 +88,12 @@ function answer(done: EyeDone, deps: EyeCommandDeps): number {
   return done.done
 }
 
-/** [words]: what follows `eye`. 0 done, 2 usage, 3 no Allow, 4 the Eye could not, 5 no Eye, 6 busy. */
-export async function runEye(words: string[], deps: EyeCommandDeps): Promise<number> {
-  if (words.includes('--help') || words.includes('-h')) {
+/** [words]: what follows `eye`. 0 done, 2 usage, 4 the Eye could not, 5 no Eye, 6 busy. */
+export async function runEye(args: string[], deps: EyeCommandDeps): Promise<number> {
+  // `--` ends the flags, so `show -- "-5 V"` can show a line that starts with a dash.
+  const end = args.indexOf('--')
+  const flags = end < 0 ? args : args.slice(0, end)
+  if (flags.includes('--help') || flags.includes('-h')) {
     deps.out(EYE_USAGE)
     return 0
   }
@@ -95,8 +101,9 @@ export async function runEye(words: string[], deps: EyeCommandDeps): Promise<num
     deps.err(EYE_USAGE)
     return 2
   }
-  // Any other flag is a usage error, `--allow` among them: nothing on this computer allows.
-  if (words.some((word) => word.startsWith('-'))) return usage()
+  // Any other flag is a usage error: the command has no option, and no word that turns the Eye on.
+  if (flags.some((word) => word.startsWith('-'))) return usage()
+  const words = end < 0 ? args : [...flags, ...args.slice(end + 1)]
   const [verb, ...more] = words
   let message: { type: string } & Record<string, unknown>
   if (verb === 'look' && more.length === 0) message = { type: 'eyeAsk', kind: 'look' }
@@ -154,7 +161,7 @@ export async function runEye(words: string[], deps: EyeCommandDeps): Promise<num
       return
     }
     const status = statusLine(value)
-    if (status) deps.err(statusText(status))
+    if (status) deps.err(statusText(status, message.kind as EyeKind))
   }
   try {
     // The stream is left to end on its own after the done line: the module counts a file delivered only once its done
