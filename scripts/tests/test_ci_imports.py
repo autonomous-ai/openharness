@@ -96,6 +96,16 @@ class TrackedFileTests(unittest.TestCase):
         self.assertEqual(compiled(listed), listed[:7])
         self.assertEqual(compiled(tracked()), [])
 
+    def test_the_tracked_scripts_are_utf_8_text_with_no_nul_byte(self):
+        files = [("scripts/x.py", b"x = 1\n"), ("scripts/tests/test_x.py", "x = 'é'\n".encode()),
+                 ("scripts/y.py", "x = 'é'\n".encode("latin-1")), ("scripts/z.pyw", b"x = 1\0\n"),
+                 (".github/actions/a/b.py", bytes(range(256)))]
+        self.assertEqual(not_source(files), ["scripts/y.py", "scripts/z.pyw", ".github/actions/a/b.py"])
+        scripts = dict(tracked_scripts())
+        self.assertIn("scripts/ci-plan.py", scripts)
+        self.assertIn("scripts/tests/run_tests.py", scripts)
+        self.assertEqual(not_source(scripts.items()), [])
+
     def runner_on(self, paths):
         """The runner's help, run in a folder that holds these paths of scripts/tests/."""
         with tempfile.TemporaryDirectory() as temp:
