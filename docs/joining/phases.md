@@ -128,11 +128,12 @@ no check required, so `gh pr checks --required` finds none). A tester's run fail
 runs after the push and the PR shows a conflict: rebase. On a failure: read the log; one implementer fixes every failure
 of that run (a behavior fix red then green), then one push; a tester fix and a CI fix that land together go in one push.
 A fix in the area of a passed check: that group's tester reruns it once. Never rerun a job to get it green, apart from a
-recorded flaky test. A failure that is not this branch's (the same job fails the same way on other pull requests that do
-not touch its area; `ci.yml` never runs on `main`): a small one whose cause is clear is fixed on this branch (red then
-green) and named in the PR body; otherwise fix nothing and give the leader the run links. The merge waits for its fix on
-`main` and a rebase onto it; the leader tells the user at once (Findings in leader.md) and tells the builder once that
-fix merges.
+recorded flaky test, or the failed `process-checks` job after the PR body gains the missing receipts: that rerun reads
+the new body and runs no test again. A failure that is not this branch's (the same job fails the same way on other
+pull requests that do not touch its area; `ci.yml` never runs on `main`): a small one whose cause is clear is fixed on
+this branch (red then green) and named in the PR body; otherwise fix nothing and give the leader the run links. The
+merge waits for its fix on `main` and a rebase onto it; the leader tells the user at once (Findings in leader.md) and
+tells the builder once that fix merges.
 
 **6. Ready to merge.** When `ci/required` passes on the head, every tester group has passed (a check the user dropped
 aside), every check held for the user has passed, the user has not held the merge, GitHub shows the PR mergeable with

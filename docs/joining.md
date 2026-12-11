@@ -176,7 +176,8 @@ Every session and subagent follows these. They are linked, not repeated here.
 - Heavy workflows (OS images, VM tests, the full CLI end to end) run by hand, once, when the change needs them, at most
   one at a time: the account runs 20 jobs at once, 5 on macOS.
 - Never an extra CI run, and never a push to retrigger one. Rerun only a
-  [recorded flaky test](validation-and-release.md#recorded-flaky-tests), or `process-checks` after fixing its receipts.
+  [recorded flaky test](validation-and-release.md#recorded-flaky-tests), or the failed `process-checks` job after the
+  PR body gains the missing receipts: that rerun reads the new body and runs no test again.
 
 ## Limits
 

@@ -20,8 +20,8 @@ The rules AGENTS.md carried until 2026-11-11; the sections below have the detail
   one required check is `ci/required`. Push work in progress as a draft; mark it ready, then keep the head stable while
   CI and review run. Review independently of implementation. Base the branch on current `main`.
 - Never start extra runs: no manual CI run beside the automatic one, no pushes to retrigger. Read the failure, fix it,
-  push once. Rerun only a [recorded flaky test](#recorded-flaky-tests), or `process-checks` after adding its receipts
-  (below).
+  push once. Rerun only a [recorded flaky test](#recorded-flaky-tests), or the failed `process-checks` job after the PR
+  body gains the missing receipts (below): that rerun reads the new body and runs no test again.
 - Checks PR CI does not run are yours when you touch their area: the CLI coverage gates (`npm run test:core`,
   `test:harnessd`, `test:resume`, `test:orchestrator`, `test:sharing`, `test:remote-viewers`, `test:portability`,
   `test:local-models`), serial and PTY specs, and Desktop tests on macOS for macOS code. Run them with
