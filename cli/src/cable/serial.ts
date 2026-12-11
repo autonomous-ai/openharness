@@ -106,7 +106,7 @@ export function isEyePort(port: DialPort): boolean {
  * pairs a vendor id with whatever path happens to come next in the dump, which is a different device.
  */
 export async function findDialPort(): Promise<DialPort | null> {
-  return (await findDialPorts())[0] ?? null
+  return (await findDialPorts()).find(port => !isEyePort(port)) ?? null
 }
 
 /** Every matching USB device; each gets its own protocol session. */
