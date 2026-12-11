@@ -28406,7 +28406,8 @@ describe('the Eye (docs/plans/2026-12-11-eye-host-design.md)', () => {
     expect(looks()).toHaveLength(2)
     const running = fake.lastAsk()
     let atClose: unknown
-    listener.close.mockImplementation(async () => {
+    // Once: the spec's own stop at its end closes it again, after the data folder is gone.
+    listener.close.mockImplementationOnce(async () => {
       atClose = { capturing: capturing.done(), waiting: waiting.done(), files: readdirSync(join(dataDir, 'eye')) }
     })
     await port.stop()

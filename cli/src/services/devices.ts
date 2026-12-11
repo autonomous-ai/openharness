@@ -25,6 +25,7 @@ import { cursorDataDir } from '../engines/cursor/contract.js'
 import { nativeFileKey } from '../engines/kit/nativePaths.js'
 import { DEVICES_FALLBACKS, DEVICES_REQUESTS, type AgentView, type CoreApi, type CorePorts, type DeviceHookPort, type DevicesPort, type RouteAnswer, type SendResult, type ServiceRequests, type WindowFocus } from '../core/api.js'
 import { CableFleet, testDialDiscovery, type CableFleetOptions } from '../cable/cableFleet.js'
+import { createEye } from '../cable/eye/eye.js'
 import { isLocalOnly } from '../lib/cardUpdate.js'
 import { TurnStats, type TurnStatsFields } from '../cable/turnStats.js'
 import { cableEventFor, cableStepFor, cableQuestionCloseFor, cableQuestionFor, DaemonCableHost, type CableHostWiring } from '../cable/cableHost.js'
@@ -449,8 +450,23 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   // off Windows, or a listener that failed to open) the menu must not offer a setting no click can change.
   const notifyMode = new NotifyModeStore(join(core.dataDir, NOTIFY_MODE_FILE))
   let listenerOpen = false
-  const sayStatus = (status: DialStatus): void => core.clients.sendLocal({ type: 'dial_status',
-    payload: { ...status, ...(listenerOpen ? { notify: notifyMode.get() } : {}) } })
+  // The Eye (cable/eye/, docs/plans/2026-12-11-eye-host-design.md) is asked only on the devices' own listener: with none
+  // nothing could ask, so there is no module and its port is never opened. Its state and Activity (who asked, their lab,
+  // when) go to the windows on this computer alone, in the dial's status: never into the device list or a revision of it,
+  // which the owner's other computers and the phone read.
+  const eye = deps.listen ? createEye({
+    dataDir: core.dataDir,
+    agents: () => core.agents.advertised(),
+    displayName: (agent) => core.agents.displayName(agent),
+    refresh: deps.refresh,
+    log,
+    changed: () => sayStatus(cableHost.currentDialStatus()),
+  }) : undefined
+  const sayStatus = (status: DialStatus): void => {
+    const eyeNow = eye?.status()
+    core.clients.sendLocal({ type: 'dial_status',
+      payload: { ...status, ...(listenerOpen ? { notify: notifyMode.get() } : {}), ...(eyeNow ? { eye: eyeNow } : {}) } })
+  }
   // The agents whose last turn failed: in Needs you, the only finished turns the dial's list keeps (newsKept). In memory
   // alone, so a turn that failed before the devices restarted is not kept; the oldest goes first past FAILED_KEPT. Each
   // with the words it failed in, cut as a drawer row holds them, for the round dial's drawer (failedRows), which leaves
@@ -1823,6 +1839,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     verdicts: new DialVerdicts(dialPorts),
     faults: deps.faults,
     ...testDialDiscovery(deps.testDialPort),
+    eye: eye?.dock,
     ...deps.cable,
   })
 
@@ -3885,6 +3902,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       part.call('notices', () => { answer = nudged(ask) })
       return answer
     }),
+    // `harness eye`'s `eyeAsk` and `eyeShow`: the Eye's module is made whenever there is a listener to give them to.
+    ...eye?.handlers,
     ...vscode.handlers,
   }, log)
     .then((listener) => {
@@ -4457,8 +4476,11 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       heldWaiting.length = 0
       part.call('dialUsage', () => usageFile.close())
       herdrApp.stop()
-      // The listener before anything, once it has opened: no front reaches a stopped cable or sets a timer after the
-      // timers below are cleared.
+      // Every ask told exit 5 while its stream is still open, and the Eye's files deleted: the listener's close would end
+      // the streams with no answer.
+      await eye?.stop()
+      // Then the listener, before anything else, once it has opened: no front reaches a stopped cable or sets a timer after
+      // the timers below are cleared.
       await (await listening)?.close()
       for (const agentId of [...replies.keys()]) endReplies(agentId, false)   // no timer may fire into a stopped cable
       // A press waiting on the core's delivery is told its agent did not answer, and no delivery is heard from here.

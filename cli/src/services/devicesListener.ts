@@ -4,8 +4,11 @@
  * tab (`tab`), the thread the ChatGPT app shows (`thread`), the Notifications setting (`notify`) and whether Harness
  * Device wrote a person's words to a tab (`wrote`), the harness-device mod the session the Claude app shows (`attach`),
  * `harness device notify` an agent's one line for the dial (`notice`), its open cards (`noticeList`) and the close of
- * one or all of them (`noticeDone`), and an agent's Stop hook whether its answer asks the person something (`nudge`),
- * answered with whether it gets a second look and the open cards to remind it of;
+ * one or all of them (`noticeDone`), an agent's Stop hook whether its answer asks the person something (`nudge`),
+ * answered with whether it gets a second look and the open cards to remind it of, and `harness eye` an agent's look or
+ * listen, a stream keyed by the command's own id that waits its turn in the Eye's line and ends with its answer, the
+ * file's path or why there is none (`eyeAsk`), and its line on the Eye's screen (`eyeShow`), both answered by the Eye's
+ * module (cable/eye/eye.ts);
  * later device routes register a handler of their own beside these, each with its own body and rate limit.
  *
  * Who may connect is the core's own answer (lib/localSocket.ts): a 0600 socket in a folder that is this account's
@@ -21,12 +24,12 @@
  * and an empty body, and counted: what a sender wrote is never echoed or logged, since a front names the app a person
  * has in front of them.
  *
- * A stream type (`tabs`, `dial`) is answered with NDJSON lines that stay open: the way the devices process says something
- * to a watch without the watch asking each time. One of a type is open at once, across every connection, or, for a keyed
- * type, one per key up to its limit, a new key past it answered 409: a newer one ends the older with a last line,
- * `{"replaced":true}`, and one asked with `"standby":true` opens only while none is. A `tabs` stream carries a person's
- * words only when its watch said `"writes":true`, as it does once Harness Device has told it so: Harness Device 0.1.x
- * never does, and drops them.
+ * A stream type (`tabs`, `dial`, `eyeAsk`) is answered with NDJSON lines that stay open: the way the devices process says
+ * something to a watch without the watch asking each time. One of a type is open at once, across every connection, or,
+ * for a keyed type, one per key up to its limit, a new key past it answered 409: a newer one ends the older with a last
+ * line, `{"replaced":true}`, and one asked with `"standby":true` opens only while none is. A `tabs` stream carries a
+ * person's words only when its watch said `"writes":true`, as it does once Harness Device has told it so: Harness Device
+ * 0.1.x never does, and drops them.
  */
 import { randomBytes } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
