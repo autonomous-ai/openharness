@@ -20780,9 +20780,13 @@ class AppNotifier extends ChangeNotifier {
         final inOrder = [for (final k in wantedOrder) byKey[k]!];
         if (slots.length == inOrder.length) {
           final pinnedAt = <TerminalPane, int>{};
+          // Where each pane was before this loop: it overwrites slots as it
+          // goes, so a pane bound for a later slot is no longer found in the
+          // list once its old slot has been filled, and its pin was lost.
+          final oldOrder = swarm.panes.toList();
           for (var j = 0; j < slots.length; j++) {
             final pane = inOrder[j];
-            final was = swarm.panes.indexOf(pane);
+            final was = oldOrder.indexOf(pane);
             final slot = swarm.pinnedSlots[pane.id] ?? pane.pinnedSlot;
             if (slot != null && slot == was) pinnedAt[pane] = slots[j];
             swarm.panes[slots[j]] = pane;
