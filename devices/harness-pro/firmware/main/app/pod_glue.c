@@ -330,7 +330,9 @@ static bool host_scrolls(const pod_ui_t *u)
 }
 // A horizontal swipe on the Agent, Recap and Talking screens steps panes, as on the round dial (swipe left = next, right =
 // previous): travel >= POD_SW_MIN_PX, |dx| > 1.5 |dy|, released within POD_SW_MS or leaving at POD_SW_FLICK px/s.
-// It is never also a tap or a Recap scroll.
+// It is never also a tap or a Recap scroll. The Inbox mode's screens with the lists' ‹ (needs_back) swipe too, listening
+// hands free included: right is a tap on the ‹, left nothing (#5143). A list there follows only a drag whose first move past
+// the slop is not wide (sw_on), so a vertical drag is never a swipe and a sideways one never moves the list.
 #define POD_SW_MIN_PX 60
 #define POD_SW_MS 700
 #define POD_SW_FLICK 600
@@ -344,6 +346,14 @@ static bool swipes(const pod_ui_t *u)
 // you band on the glass moves from PH_NAME_CY to PH_NAME_CY_BAND. The header still starts at y 0. ph_recap keeps the
 // recap's bubble under that moved bottom, which it knows as PH_HEAD_END_BAND.
 _Static_assert(POD_BAR_H + PH_NAME_CY_BAND - PH_NAME_CY == PH_HEAD_END_BAND, "PH_HEAD_END_BAND is the header's bottom with the band");
+// The ‹ the Inbox mode draws over Tabs' list, the agents lists and Talk's frame (ph_needs_back): its hit on the glass, or NULL.
+static const pod_hit_t *needs_back(const pod_ui_t *u)
+{
+    if (!needs_mode(u)) return NULL;
+    for (int i = 0; i < u->frame.hit_count; i++)
+        if (u->frame.hits[i].action == POD_A_BACK) return &u->frame.hits[i];
+    return NULL;
+}
 static int head_y(const pod_ui_t *u)
 {
     for (int i = 0; i < u->frame.hit_count; i++)
@@ -690,8 +700,8 @@ static pod_out_t touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bo
         u->anchor_y = y;
         u->scroll_px = 0;
         // There is no transport line: a contact from anywhere may swipe sideways, or up (Home),
-        // decided on the lift by which direction dominates.
-        u->sw_ok = !u->hands_free && swipes(u);
+        // decided on the lift by which direction dominates. Listening hands free, only the Inbox mode's ‹ swipe (needs_back).
+        u->sw_ok = (!u->hands_free && swipes(u)) || needs_back(u);
         // Unlinked, the calm screen is the first screen alone, as Pets' Home: Talk's way back, the top edge, waits for the link
         const pod_view_t tv = top(u)->view;
         u->edge = !u->hands_free && (tv == POD_V_AGENT || tv == POD_V_RECAP || (tv == POD_V_CALM && u->model.linked)) &&
@@ -718,7 +728,8 @@ static pod_out_t touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bo
             return none;
         }
         // The send tap is the whole screen's, even before the voice's screen is drawn (u->frame is the old screen's): Talk after a
-        // tap on a room or a Talk row. Not the ‹ drawn over the Inbox mode's (its way back), nor its top edge (u->bar), which ends it.
+        // tap on a room or a Talk row. Not the ‹ drawn over the Inbox mode's (its way back), nor its top edge (u->bar), which ends it,
+        // nor its right swipe (the ‹ too): a contact that goes past the slop sends nothing.
         if (u->hands_free && pod_ui_talking(u) && !(u->hit_valid && u->hit.action == POD_A_BACK)) {
             memset(&u->hit, 0, sizeof u->hit);
             u->hit.w = POD_W;
@@ -845,7 +856,13 @@ static pod_out_t touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bo
             return pod_nav_act(&u->nav, &u->model, POD_A_BACK, 1, now_ms);
         }
     }
-    if (was && swiped(u, x, y, now_ms)) {
+    // The Inbox mode's ‹ screens (#5143): a right swipe is a tap on the ‹, through the tap's own dispatch below; a left one nothing.
+    const pod_hit_t *back = was && swiped(u, x, y, now_ms) ? needs_back(u) : NULL;
+    if (back && x < u->start_x) return none;
+    if (back) {
+        u->hit = *back;
+        u->hit_valid = true;
+    } else if (was && swiped(u, x, y, now_ms)) {
         const int dx = x - u->start_x;
         u->sw_ok = u->sw_on = false;
         *changed = true;
@@ -875,7 +892,7 @@ static pod_out_t touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bo
         *changed = true;
         return talk_fire(u, now_ms);
     }
-    if (!was || u->dragging || !u->hit_valid || !inside(&u->hit, x, y)) return none;
+    if (!back && (!was || u->dragging || !u->hit_valid || !inside(&u->hit, x, y))) return none;
     if (u->hit.action == POD_A_NEED) {
         *changed = true;
         card_open(u, u->hit.id, now_ms);
