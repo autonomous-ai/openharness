@@ -161,22 +161,35 @@ esptool_pinned_sha() {
   esac
 }
 
-# Check the archive <tgz> against the pinned <want-sha> and unpack it afresh into <dir>, for the cache and a download
-# alike. The pin is the archive's sha256, not the binary's: the archive stays in the cache, and the esptool that runs
-# always comes out of an archive checked on this run, never from a folder something else could have changed since.
-# <from> names the archive and <then> what follows a mismatch, in its warning. Returns 1 on any miss.
+# Whether <dir> holds the files of the archive <tgz> and nothing else, byte for byte.
+esptool_unpacked() {  # <tgz> <dir>
+  local fresh same=1
+  [ -d "$2" ] || return 1
+  fresh="$(mktemp -d)" || return 1
+  tar -xzf "$1" -C "$fresh" && diff -r -q "$fresh" "$2" >/dev/null 2>&1 && same=0
+  rm -rf "$fresh"
+  return "$same"
+}
+
+# Check the archive <tgz> against the pinned <want-sha> and hand back the esptool in <dir>, as unpacked from it, for the
+# cache and a download alike. The pin is the archive's sha256, not the binary's: the archive stays in the cache, and the
+# esptool that runs is byte for byte one in an archive checked on this run, never one something else could have changed
+# since. <from> names the archive and <then> what follows a mismatch, in its warning. Returns 1 on any miss.
 esptool_unpack_checked() {  # <tgz> <want-sha> <asset> <dir> <from> <then>
   local tgz="$1" want="$2" asset="$3" dir="$4" got found
-  rm -rf "$dir"
   got="$(sha256_of "$tgz")"
   if [ "$got" != "$want" ]; then
-    rm -f "$tgz"
+    rm -f "$tgz"; rm -rf "$dir"
     warn "   sha256 mismatch for $asset $5 (pinned ${want:0:12}, got ${got:0:12}) — $6"
     return 1
   fi
-  mkdir -p "$dir"
-  # A failed unpack takes the folder and the archive with it: a truncated esptool keeps its exec bit.
-  tar -xzf "$tgz" -C "$dir" || { rm -f "$tgz"; rm -rf "$dir"; return 1; }
+  # Unpacked afresh only when <dir> differs from the archive: another run may be running the esptool in it (a second
+  # flash, or a Harness Pro script with the path --esptool-path printed), and a binary rewritten under it ends that run.
+  if ! esptool_unpacked "$tgz" "$dir"; then
+    rm -rf "$dir"; mkdir -p "$dir"
+    # A failed unpack takes the folder and the archive with it: the next run fetches both again.
+    tar -xzf "$tgz" -C "$dir" || { rm -f "$tgz"; rm -rf "$dir"; return 1; }
+  fi
   # A browser download tags files with com.apple.quarantine and Gatekeeper then refuses to run the
   # binary with a message operations cannot act on. curl does not set it; strip it anyway.
   [ "$(uname -s)" = Darwin ] && xattr -dr com.apple.quarantine "$dir" 2>/dev/null || true

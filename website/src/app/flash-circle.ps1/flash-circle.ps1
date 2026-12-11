@@ -164,23 +164,46 @@ function Find-Esptool([string]$Dir) {
 # Windows PowerShell 5.1 does not load the zip classes on its own.
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
-# Check the zip against the pinned sha256 and unpack it afresh into $Dir, for the cache and a download alike. The pin is
-# the zip's sha256, not the binary's: the zip stays in the cache, and the esptool.exe that runs always comes out of a zip
-# checked on this run, never from a folder something else could have changed since. $From names the zip and $Then what
-# follows a mismatch, in its warning.
+# Whether $Dir holds the files of the zip and nothing else, byte for byte.
+function Test-EsptoolUnpacked([string]$Zip, [string]$Dir) {
+  if (-not (Test-Path -LiteralPath $Dir)) { return $false }
+  $archive = [System.IO.Compression.ZipFile]::OpenRead($Zip)
+  try {
+    $entries = @($archive.Entries | Where-Object { $_.Name })
+    if (@(Get-ChildItem -LiteralPath $Dir -Recurse -Force -File).Count -ne $entries.Count) { return $false }
+    foreach ($entry in $entries) {
+      $file = Join-Path $Dir $entry.FullName
+      if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { return $false }
+      $stream = $entry.Open()
+      try { $hash = (Get-FileHash -InputStream $stream -Algorithm SHA256).Hash } finally { $stream.Dispose() }
+      if ($hash.ToLowerInvariant() -ne (Get-Sha256 $file)) { return $false }
+    }
+    return $true
+  } finally { $archive.Dispose() }
+}
+
+# Check the zip against the pinned sha256 and hand back the esptool.exe in $Dir, as unpacked from it, for the cache and
+# a download alike. The pin is the zip's sha256, not the binary's: the zip stays in the cache, and the esptool.exe that
+# runs is byte for byte one in a zip checked on this run, never one something else could have changed since. $From
+# names the zip and $Then what follows a mismatch, in its warning.
 function Expand-PinnedEsptool([string]$Zip, [string]$Want, [string]$Dir, [string]$From, [string]$Then) {
-  if (Test-Path -LiteralPath $Dir) { Remove-Item -LiteralPath $Dir -Recurse -Force }
   $got = Get-Sha256 $Zip
   if ($got -ne $Want) {
     Warn "   sha256 mismatch for $ESPTOOL_ASSET $From (pinned $($Want.Substring(0, 12)), got $($got.Substring(0, 12))) $Dash $Then"
     Remove-Item -LiteralPath $Zip -Force -ErrorAction SilentlyContinue
-    return $false
-  }
-  # A failed unpack takes the folder and the zip with it: a half-written esptool.exe would run next time.
-  try { [System.IO.Compression.ZipFile]::ExtractToDirectory($Zip, $Dir) } catch {
-    Remove-Item -LiteralPath $Zip -Force -ErrorAction SilentlyContinue
     if (Test-Path -LiteralPath $Dir) { Remove-Item -LiteralPath $Dir -Recurse -Force }
     return $false
+  }
+  # Unpacked afresh only when $Dir differs from the zip: another flash may be running the esptool.exe in it, and Windows
+  # refuses to delete a running program.
+  if (-not (Test-EsptoolUnpacked $Zip $Dir)) {
+    if (Test-Path -LiteralPath $Dir) { Remove-Item -LiteralPath $Dir -Recurse -Force }
+    # A failed unpack takes the folder and the zip with it: the next run fetches both again.
+    try { [System.IO.Compression.ZipFile]::ExtractToDirectory($Zip, $Dir) } catch {
+      Remove-Item -LiteralPath $Zip -Force -ErrorAction SilentlyContinue
+      if (Test-Path -LiteralPath $Dir) { Remove-Item -LiteralPath $Dir -Recurse -Force }
+      return $false
+    }
   }
   $found = Find-Esptool $Dir
   if (-not $found) { return $false }

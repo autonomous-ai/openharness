@@ -327,7 +327,7 @@ if ($script:Requests.Count) { throw ('downloaded with no pin: ' + ($script:Reque
   }, 25_000);
 
   // The cached esptool is checked on every run (#5167): the pin is the zip's sha256, so the zip stays in the cache and
-  // the esptool.exe that runs is unpacked from it, fresh, after the check.
+  // the folder that runs is unpacked from it afresh whenever it differs.
   windowsIt("runs no cached esptool that has no zip to check, and fetches the pinned one again", () => {
     // Every cache a flasher before #5167 left: the folder alone.
     const result = expectFixture(`${mirrorFixture}

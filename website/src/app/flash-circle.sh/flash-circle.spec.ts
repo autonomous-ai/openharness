@@ -206,10 +206,10 @@ describe("/flash-circle.sh esptool install for a circle flash", () => {
 });
 
 // The cached esptool is checked on every run (#5167): the pin is the archive's sha256, so the archive stays in the cache
-// and the binary that runs is unpacked from it, fresh, after the check. Offline, --esptool-path on a fake Apple Silicon
-// Mac with a temp cache, the vendor release unreachable and a curl wrapper recording every URL. The pin is the vendor's
-// digest, which no archive made here can have: a shasum wrapper reports the pin for the one archive this test calls the
-// vendor's, and every other file's real sha256, so a wrong archive is still refused on its own hash.
+// and the folder that runs is unpacked from it afresh whenever it differs. Offline, --esptool-path on a fake Apple
+// Silicon Mac with a temp cache, the vendor release unreachable and a curl wrapper recording every URL. The pin is the
+// vendor's digest, which no archive made here can have: a shasum wrapper reports the pin for the one archive this test
+// calls the vendor's, and every other file's real sha256, so a wrong archive is still refused on its own hash.
 describe("/flash-circle.sh checks a cached esptool against its pin", () => {
   const asset = "esptool-v5.3.1-macos-arm64.tar.gz";
   const pin = /esptool-v5\.3\.1-macos-arm64\.tar\.gz\)\s+echo ([0-9a-f]{64})/.exec(readFileSync(script, "utf8"))![1];

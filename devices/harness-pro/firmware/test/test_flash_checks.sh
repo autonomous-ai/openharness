@@ -23,8 +23,8 @@ printf '#!/bin/sh\ncase "$*" in -s) echo "$FAKE_OS" ;; -m) echo "$FAKE_ARCH" ;; 
     > "$T/bin/uname"
 # One fake esptool per build the flasher can pick, each logging which it is. It reads a unit that is not one of
 # flash.sh's: the run ends at exit 2 before any write. Each is cached as the flasher keeps it, as the vendor's archive,
-# which the flasher checks against its pin and unpacks afresh on every run (#5167). No archive made here has the
-# vendor's sha256, so the shasum on PATH reports each build's pin for its own archive, and every other file's real one.
+# which the flasher checks against its pin on every run (#5167). No archive made here has the vendor's sha256, so the
+# shasum on PATH reports each build's pin for its own archive, and every other file's real one.
 REAL_SHASUM="$(command -v shasum)"
 for build in macos-arm64 macos-amd64 linux-aarch64; do
     mkdir -p "$T/tarsrc-$build/esptool-$build" "$T/cache"

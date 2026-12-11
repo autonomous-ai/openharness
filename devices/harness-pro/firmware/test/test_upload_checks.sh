@@ -36,9 +36,9 @@ app() { python3 -I "$T/mkapp.py" "$@"; }
 # revision line's FAKE_REV when a case sets them. It is where Harness's flasher keeps the Apple Silicon build, in a temp
 # cache, and a fake uname makes this an Apple Silicon Mac: only the build the flasher picks for it is there (#5111).
 # The flasher's mirror and release are an unreachable local port, so a cache miss fails at once. It is cached as the
-# flasher keeps it, as the vendor's archive, which the flasher checks against its pin and unpacks afresh on every run
-# (#5167). No archive made here has the vendor's sha256, so the shasum on PATH reports the pin for this archive, and
-# every other file's real one.
+# flasher keeps it, as the vendor's archive, which the flasher checks against its pin on every run (#5167). No archive
+# made here has the vendor's sha256, so the shasum on PATH reports the pin for this archive, and every other file's
+# real one.
 FLASHER=../../../website/src/app/flash-circle.sh/flash-circle.sh
 ESPTOOL_SRC="$T/tarsrc/esptool-macos-arm64"
 mkdir -p "$ESPTOOL_SRC" "$T/cache" "$T/empty"
