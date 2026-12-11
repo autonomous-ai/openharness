@@ -1,7 +1,8 @@
 // A Harness Eye for the specs: the firmware's side of the cable (#5153), driven by the test. It answers what the
 // firmware answers on its own (a `ping` with `pong`, a `welcome` with `eye.state`) and says everything else only when
 // told, so a spec decides every hello, touch and frame. As the firmware, it fails an `eye.look` while off or while
-// another look runs, and off mid-look fails the running one (#5153); the image, sound or other fail is the spec's. Its answers come a microtask later, as bytes off a real wire
+// another look runs, off mid-look fails the running one, and an `eye.close` for the running ask ends it with no answer
+// (#5153); the image, sound or other fail is the spec's. Its answers come a microtask later, as bytes off a real wire
 // would, so the host is never re-entered from inside its own write.
 import { createHash, randomInt } from 'node:crypto'
 import { CABLE_MAX_PAYLOAD, CableDecoder, CableType, encodeCableFrame } from '../cable/cableFrame.js'
@@ -74,20 +75,20 @@ export class FakeEye {
   image(ask: string, jpeg: Buffer, options: { sha256?: string; bytes?: number } = {}): void {
     this.json({ t: 'eye.frame.begin', ask, bytes: options.bytes ?? jpeg.length, sha256: options.sha256 ?? sha256(jpeg), w: 640, h: 480, mime: 'image/jpeg' })
     this.slices(CableType.Img, jpeg)
-    this.json({ t: 'eye.frame.end', ask })
     this.ended(ask)
+    this.json({ t: 'eye.frame.end', ask })
   }
 
   sound(ask: string, pcm: Buffer, options: { sha256?: string } = {}): void {
     this.json({ t: 'eye.sound.begin', ask, bytes: pcm.length, rate: 16000, bits: 16, ch: 1 })
     this.slices(CableType.Pcm, pcm)
-    this.json({ t: 'eye.sound.end', ask, sha256: options.sha256 ?? sha256(pcm) })
     this.ended(ask)
+    this.json({ t: 'eye.sound.end', ask, sha256: options.sha256 ?? sha256(pcm) })
   }
 
   fail(ask: string, why: EyeFailWhy): void {
-    this.json({ t: 'eye.fail', ask, why })
     this.ended(ask)
+    this.json({ t: 'eye.fail', ask, why })
   }
 
   state(state: EyeState): void {
@@ -135,6 +136,7 @@ export class FakeEye {
         queueMicrotask(() => this.json({ t: 'eye.state', ...this.eyeState }))
       }
       if (message.t === 'eye.look' && typeof message.ask === 'string') this.look(message.ask)
+      if (message.t === 'eye.close' && typeof message.ask === 'string') this.ended(message.ask)
     })
   }
 
@@ -144,6 +146,7 @@ export class FakeEye {
     else this.running = ask
   }
 
+  /** Before the end goes out: a host that answers it at once with the next look is not told busy. */
   private ended(ask: string): void {
     if (this.running === ask) this.running = undefined
   }
