@@ -238,6 +238,8 @@ export function createEye(deps: EyeDeps): Eye {
       limit: EYE_ASK_STREAMS,
     },
     open(message, stream) {
+      // The timer that deletes files stops while the computer sleeps: a request is a moment it is awake.
+      files.sweep()
       const request = requestOf(message)
       if (!request) return REFUSED
       const known = asks.get(request.key)
@@ -267,6 +269,7 @@ export function createEye(deps: EyeDeps): Eye {
     maxBytes: BODY_MAX_BYTES,
     perSecond: PER_SECOND,
     async handle(message) {
+      files.sweep()
       const caller = callerOf(message, SHOW_FIELDS)
       const { text } = message
       if (!caller || typeof text !== 'string' || eyeText(text) !== text) return REFUSED
@@ -289,7 +292,13 @@ export function createEye(deps: EyeDeps): Eye {
   }
 
   return {
-    dock: { seen: (ports, open) => link.seen(ports, open) },
+    dock: {
+      seen(ports, open) {
+        // The fleet's scan, every 2 s while awake: a file past its time after a sleep goes at the first.
+        files.sweep()
+        link.seen(ports, open)
+      },
+    },
     handlers: { eyeAsk, eyeShow },
     status,
     async stop() {

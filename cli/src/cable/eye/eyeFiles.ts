@@ -19,6 +19,9 @@ export interface EyeFiles {
   write(kind: 'look' | 'listen', bytes: Buffer, sha256: string): string | null
   /** Delete that file and its folder now (the caller quit before its path reached it). */
   remove(path: string): void
+  /** Delete every file whose time has passed on either clock. With no file it returns at once, reading no clock: it
+   *  runs at each fleet scan and each request. */
+  sweep(): void
   /** Clear the timer and empty the folder. */
   stop(): void
 }
@@ -55,22 +58,30 @@ export function createEyeFiles(options: { dir: string; log(line: string): void }
   }
 
   // One timer, to the next file due, and none while no file exists. On performance.now(), as a wall clock set back an
-  // hour would keep a file an hour longer; but that clock and the timers stop while macOS or Linux sleeps, so when the
-  // timer fires a file whose time has passed on the wall clock goes too: after a sleep, every file written before it
-  // goes with the first one due. That first one still waits out what was left of its 10 min when the computer slept.
+  // hour would keep a file an hour longer; but that clock and the timers stop while macOS or Linux sleeps, so a sweep
+  // also takes each file whose time has passed on the wall clock. The timer sweeps, and so do the fleet's scan every
+  // 2 s and each request (eye.ts): after a sleep, a file goes at the first of them, not when the stopped timer fires.
   const schedule = (): void => {
     if (timer) clearTimeout(timer)
     timer = undefined
     if (written.length === 0) return
     const next = Math.min(...written.map((file) => file.due))
-    timer = setTimeout(expire, Math.max(0, next - performance.now()))
+    timer = setTimeout(sweep, Math.max(0, next - performance.now()))
     timer.unref()
   }
 
-  const expire = (): void => {
+  const sweep = (): void => {
+    if (written.length === 0) return
     const now = performance.now()
     const wall = Date.now()
-    for (const file of [...written]) if (file.due <= now || file.wallDue <= wall) drop(file)
+    let outlived = 0
+    for (const file of [...written]) {
+      if (file.due > now && file.wallDue > wall) continue
+      outlived = Math.max(outlived, Math.floor((wall - file.wallDue) / 1000))
+      drop(file)
+    }
+    // How long a sleep kept a file past its 10 min: the number alone.
+    if (outlived >= 1) log(`[eye] files · outlived wallDue by ${outlived} s`)
     schedule()
   }
 
@@ -140,6 +151,7 @@ export function createEyeFiles(options: { dir: string; log(line: string): void }
       drop(file)
       schedule()
     },
+    sweep,
     stop() {
       if (timer) clearTimeout(timer)
       timer = undefined
