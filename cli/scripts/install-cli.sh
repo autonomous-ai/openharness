@@ -112,14 +112,15 @@ fi
 [ -n "$NODE_BIN" ] || { echo "error: node not found — the CLI is plain JS run by a Node in cli/package.json's engines.node range" >&2; exit 1; }
 # The Node must be inside cli/package.json's engines.node, the one place the CLI's range is declared, read from this
 # checkout. Only the plain ">=A.B.C <N" form is read; any other refuses rather than guessing. The version judged is the
-# one the Node reports (-v), which the message names.
+# one the Node reports (-v), which the message names. It runs on the Node it judges, so it stays in syntax an old Node
+# parses (install.spec.ts holds it to Node 12's): that Node gets this refusal, not a SyntaxError.
 "$NODE_BIN" -e '
 const [pkg, found, bin] = process.argv.slice(1)
 let range
 try { range = JSON.parse(require("fs").readFileSync(pkg, "utf8")).engines.node } catch {}
 const bounds = typeof range === "string" && /^>=(\d+)\.(\d+)\.(\d+) <(\d+)$/.exec(range)
 if (!bounds || Number(bounds[4]) <= Number(bounds[1])) {
-  console.error(`error: cli/package.json engines.node ${JSON.stringify(range ?? null)} is not of the form ">=A.B.C <N"`)
+  console.error(`error: cli/package.json engines.node ${JSON.stringify(range === undefined ? null : range)} is not of the form ">=A.B.C <N"`)
   process.exit(1)
 }
 const [low, below] = [bounds.slice(1, 4).map(Number), Number(bounds[4])]

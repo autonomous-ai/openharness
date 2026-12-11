@@ -642,16 +642,16 @@ node_is_usable() {
 # judges only a Node taken from PATH: the managed runtime is the pinned one.
 NODE_ENGINES='>=22.15.0 <27'
 
-# Prints $1's own version (`-v`, without its v), or nothing when it cannot be run.
+# Prints what $1 prints for `-v`, or nothing when it cannot be run.
 node_version() {
-  _v="$("$1" -v </dev/null 2>/dev/null || true)"
-  printf '%s' "${_v#v}"
+  "$1" -v </dev/null 2>/dev/null || true
 }
 
-# Whether the Node at $1 is inside NODE_ENGINES (">=A.B.C <N"): a plain A.B.C release, nothing else.
+# Whether the Node at $1 is inside NODE_ENGINES (">=A.B.C <N"): a plain vA.B.C release, nothing else.
 node_in_range() {
   [ -n "${1:-}" ] && [ -x "$1" ] || return 1
   _v="$(node_version "$1")"
+  case "$_v" in v*) _v="${_v#v}" ;; *) return 1 ;; esac
   case "$_v" in ''|*[!0-9.]*|.*|*.|*..*) return 1 ;; esac
   _a="${_v%%.*}"; _rest="${_v#*.}"; _b="${_rest%%.*}"; _c="${_rest#*.}"
   case "$_rest" in *.*.*) return 1 ;; *.*) ;; *) return 1 ;; esac
@@ -719,7 +719,7 @@ if [ -z "$NODE_BIN" ]; then
       path_found="no node on PATH"
       if [ -n "$path_node" ]; then
         path_version="$(node_version "$path_node")"
-        path_found="v${path_version:-?} at $path_node"
+        path_found="${path_version:-a node with no version} at $path_node"
       fi
       echo "✗ No managed Node runtime is published for $(uname -s)/$(uname -m), and the Node on PATH is not one Harness runs on." >&2
       echo "  Harness runs on Node $NODE_ENGINES; found $path_found." >&2
