@@ -55,10 +55,13 @@ static const char *TAG = "cable";
 // anything arrives. It only bounds how long the task sleeps with nothing to do.
 #define READ_WAIT_MS 100
 
-// The host writes a frame in one go, so a frame whose bytes stop for this long has lost its tail (the USB path drops
-// whole 64-byte packets) or the host stopped mid-write. Waiting for the rest would swallow the next frame instead:
-// a legal-length header holds the decoder until its payload length is met. Only an idle gap counts, not the total
-// duration of a slowly fragmented frame, and the clock starts after the callbacks (a flash erase blocks this task).
+// The host writes a frame in one go, so a frame whose bytes stop for this long has lost its tail or the host stopped
+// mid-write. Waiting for the rest would swallow the next frame instead: a legal-length header holds the decoder until
+// its payload length is met. Only an idle gap counts, not the total duration of a slowly fragmented frame, and the clock
+// starts after the callbacks (a flash erase blocks this task). The gap may be the reader's own, though (its tick,
+// another task): bytes then wait in the ring, and the next read continues the stream exactly where the partial
+// stopped. So a late read that starts a new frame ends the partial, and one that starts mid-frame is its tail, kept:
+// dropping it lost whole frames on the Mac Studio (#5191).
 #define FRAME_IDLE_US INT64_C(300000)
 
 // How long a write waits for the host to make room. Finite, and that is the point: an unplugged cable or
@@ -94,8 +97,8 @@ static cable_tick_cb   s_tick;
 static void           *s_ctx;
 static atomic_bool     s_running;
 static atomic_uint     s_rx_bytes, s_frames_ok;   // written on the reader, read by the heartbeat
-// Partial frames dropped by the idle timeout, and of those the ones dropped as a read brought bytes (#5191): the
-// reader had been away for the timeout while the tail may have waited in the ring, so that frame was whole.
+// Partial frames dropped by the idle timeout, and of those the ones dropped as a read brought bytes (#5191): a read
+// that starts a new frame after the reader was away, so the partial's tail never came.
 static atomic_uint     s_expired, s_expired_late;
 
 // Serialises the shared encode buffer AND the write, so two tasks sending at once cannot interleave
@@ -186,9 +189,10 @@ static int64_t s_last_rx_us;   // reader only
 // One read's worth: expire a stale partial frame, then feed. Split from the loop for the host test.
 static void reader_step(const uint8_t *chunk, int n)
 {
-    // This task owns the decoder. Expire before feeding a newly arrived read too: scheduling need not provide an
-    // intervening empty read.
-    if (s_decoder.len && esp_timer_get_time() - s_last_rx_us >= FRAME_IDLE_US) {
+    // This task owns the decoder. Expire on an empty read, or before a late read that starts a new frame; a late read
+    // that starts mid-frame is the partial's tail (FRAME_IDLE_US).
+    const bool starts_frame = n >= 2 && chunk[0] == CABLE_MAGIC_0 && chunk[1] == CABLE_MAGIC_1;
+    if ((n <= 0 || starts_frame) && s_decoder.len && esp_timer_get_time() - s_last_rx_us >= FRAME_IDLE_US) {
         const uint32_t corrupt = s_decoder.corrupt_frames;
         cable_decoder_expire(&s_decoder, count_frame, s_ctx);
         if (s_decoder.corrupt_frames != corrupt) {

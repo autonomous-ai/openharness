@@ -96,13 +96,25 @@ int main(void) {
         add(frame+cut,(size_t)(frame_n-cut),&at,14999999);
         run(); checks++;
     }
+    // The reader was away past the timeout while the rest of a frame waited in the driver: the late read continues
+    // mid-frame, so it is the tail and the frame decodes (#5191). A tail that happens to start with the magic is read
+    // as a new frame, as before.
+    for (int cut=1; cut<frame_n; cut++) {
+        if (frame[cut] == CABLE_MAGIC_0 && cut + 1 < frame_n && frame[cut+1] == CABLE_MAGIC_1) continue;
+        reset(); int64_t at=0;
+        expected=payload; expected_size=sizeof(payload);
+        add(frame,(size_t)cut,&at,1000);
+        at += 15000000;
+        add(frame+cut,(size_t)(frame_n-cut),&at,1000);
+        run(); checks++;
+    }
     // Idle before the first welcome and repeated empty reads are ordinary.
     reset(); int64_t at=90000000;
     reads[read_count++]=(read_t){NULL,0,0};
     reads[read_count++]=(read_t){NULL,0,at};
     expected=greeting; expected_size=sizeof(greeting)-1;
     add(hello,(size_t)hello_n,&at,1000);run();checks++;
-    printf("cable idle: PASS (%u production-reader traces; every interrupted-frame cut, idle/read-gap recovery, slow valid fragments, 64-bit clock and retained counters)\n",checks);
+    printf("cable idle: PASS (%u production-reader traces; every interrupted-frame cut, idle/read-gap recovery, slow valid fragments, late tails, 64-bit clock and retained counters)\n",checks);
 }
 '''
 with tempfile.TemporaryDirectory(prefix='harness-cable-idle-') as d:

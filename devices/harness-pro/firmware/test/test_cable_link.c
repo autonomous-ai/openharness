@@ -76,7 +76,8 @@ int main(void)
     reader_step(b, (int)lb);
     CHECK(got == 2);
 
-    // The same loss, but bytes of the next frame arrive after the gap in the same read: the stale partial goes first.
+    // The same loss, but the next frame arrives after the gap in the same read: it starts a frame, so the stale partial
+    // goes first.
     reader_step(a, 64);
     now_us += 400 * 1000;
     reader_step(b, (int)lb);
@@ -127,6 +128,14 @@ int main(void)
     CHECK(st.isr_rx == 7 && st.ring_drop == 2 && st.frames_ok == 7);
     CHECK(st.corrupt_frames == 3 && st.rx_bytes > 0);
     CHECK(st.expired == 3 && st.expired_late == 1);   // a lone magic byte is no expiry
+
+    // The reader was away (its tick, another task) for 400 ms while the frame's tail waited in the driver's ring: the
+    // next read brings that tail, so the frame arrived whole and is delivered, not expired as a lost one (#5191).
+    reader_step(a, 64);
+    now_us += 400 * 1000;
+    reader_step(a + 64, (int)(la - 64));
+    CHECK(got == 8 && s_decoder.len == 0 && s_decoder.corrupt_frames == 3);
+    CHECK(cable_link_stats().expired == 3 && cable_link_stats().expired_late == 1);
 
     printf("test_cable_link: %d checks passed\n", checks);
     return 0;

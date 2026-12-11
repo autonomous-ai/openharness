@@ -40,6 +40,8 @@ code = r'''
 #define USJ_TX_BUF 2048
 #define USJ_RX_BUF 32768
 #define CABLE_FRAME_VERSION 1
+#define CABLE_MAGIC_0 0xA5
+#define CABLE_MAGIC_1 0x48
 #define CABLE_MAX_FRAME 8204
 #define CABLE_MAX_AGENTS 4
 #define CABLE_PROTO_VERSION 3

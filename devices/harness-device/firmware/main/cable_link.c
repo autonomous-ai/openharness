@@ -55,6 +55,9 @@ static const char *TAG = "cable";
 // A stopped host can leave a legal-length header followed by only half its
 // payload. Magic inside the next welcome cannot escape that pending payload.
 // Expire only an idle gap, not the total duration of a slowly fragmented frame.
+// The gap may be this task's own, with the bytes waiting in the driver: the next
+// read continues where the partial stopped, so one that starts a new frame ends
+// it, and one that starts mid-frame is its tail and is kept (#5191).
 #define FRAME_IDLE_US INT64_C(15000000)
 
 // How long a write waits for the host to make room. Finite, and that is the point: an unplugged cable or
@@ -174,9 +177,10 @@ static void reader_task(void *arg)
     while (1) {
         int n = usb_serial_jtag_read_bytes(chunk, sizeof(chunk), pdMS_TO_TICKS(READ_WAIT_MS));
         const int64_t now = esp_timer_get_time();
-        // This task owns the decoder. Reset before feeding a newly arrived
-        // read too: scheduling need not provide an intervening empty read.
-        if (s_decoder.len && now - last_rx_us >= FRAME_IDLE_US)
+        // This task owns the decoder. Reset on an empty read, or before a late
+        // read that starts a new frame; one that starts mid-frame is the tail.
+        const bool starts_frame = n >= 2 && chunk[0] == CABLE_MAGIC_0 && chunk[1] == CABLE_MAGIC_1;
+        if ((n <= 0 || starts_frame) && s_decoder.len && now - last_rx_us >= FRAME_IDLE_US)
             cable_decoder_reset(&s_decoder);
         // Never fails and never rejects: everything arriving here is untrusted, starts mid-stream after
         // every boot, and the only useful response to a byte that makes no sense is to step over it.

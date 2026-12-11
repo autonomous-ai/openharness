@@ -106,7 +106,7 @@ typedef struct {
     uint32_t discarded_bytes;   // bytes stepped over between frames
     uint32_t dropped_logs;      // logs skipped because the transport was busy or stalled
     uint32_t expired;           // partial frames dropped after 300 ms with no read (counted in corrupt_frames too)
-    uint32_t expired_late;      // of those, dropped as a read brought bytes: the reader was away, not the host
+    uint32_t expired_late;      // of those, dropped as a read brought a new frame after the reader was away
 } cable_link_stats_t;
 cable_link_stats_t cable_link_stats(void);
 void cable_link_counters(uint32_t *corrupt_frames, uint32_t *discarded_bytes);
