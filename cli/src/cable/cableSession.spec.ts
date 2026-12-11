@@ -2823,6 +2823,102 @@ describe('cable session', () => {
       expect(handed[0]!.equals(pcm)).toBe(false)   // the first went up raised
       expect(handed[1]!.equals(pcm)).toBe(true)
     })
+
+    /** Recordings to a1 whose transcripts the test answers by hand, call by call: the signal each was handed. */
+    async function byHand() {
+      const lines: string[] = []
+      const calls: Array<{ signal?: AbortSignal; answer(text: string): void }> = []
+      const transcribe = vi.fn((_audio: Buffer, _rate: number, _lang: string, signal?: AbortSignal) =>
+        new Promise<string>((resolve) => { calls.push({ signal, answer: resolve }) }))
+      const host = makeHost({ log: (line) => lines.push(line), transcribe })
+      const { session, port } = await connect(host)
+      onTestFinished(() => session.stop())
+      port.say({ t: 'hello', product: 'harness', mac: 'aa:bb' })
+      await settle()
+      const record = (uploadId: string) => {
+        const pcm = quietVoice()
+        port.say({ t: 'voice.begin', agentId: 'a1', lang: 'vi', sr: 16000, uploadId })
+        for (let at = 0; at < pcm.length; at += 8_000) port.pcm(pcm.subarray(at, at + 8_000))
+        port.say({ t: 'voice.end', uploadId })
+      }
+      /** Runs on until `done`, by setImmediate: a test that fakes setTimeout cannot wait on it. */
+      const until = async (done: () => boolean) => {
+        for (let i = 0; i < 100 && !done(); i++) await new Promise((r) => setImmediate(r))
+        expect(done()).toBe(true)
+      }
+      const told = (uploadId: string) => port.sent.filter((m) => m.uploadId === uploadId)
+      return { host, port, lines, calls, record, until, told }
+    }
+
+    // The dial waits 65 s from Done for the answer: the second has until 55 s, so the words it finds still have time to
+    // reach their agent and the dial to hear it.
+    it('is not sent again once 55 s have gone by since Done', async () => {
+      const { host, lines, calls, record, until, told } = await byHand()
+      vi.useFakeTimers({ toFake: ['performance'] })
+      onTestFinished(() => { vi.useRealTimers() })
+      record('reply')
+      await until(() => calls.length === 1)
+      vi.advanceTimersByTime(55_000)
+      calls[0]!.answer('')
+      await until(() => told('reply').length === 1)
+      expect(told('reply')).toEqual([{ t: 'voice.error', message: "Didn't catch that", uploadId: 'reply' }])
+      expect(calls).toHaveLength(1)
+      expect(lines.filter((l) => l.startsWith('cable: voice retry'))).toEqual([])
+      expect(host.sendTurn).not.toHaveBeenCalled()
+    })
+
+    it('is cut at 55 s since Done: no words, and the log says it timed out', async () => {
+      const { host, lines, calls, record, until, told } = await byHand()
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+      onTestFinished(() => { vi.useRealTimers() })
+      record('reply')
+      await until(() => calls.length === 1)
+      await vi.advanceTimersByTimeAsync(50_000)
+      calls[0]!.answer('')
+      await until(() => calls.length === 2)
+      await vi.advanceTimersByTimeAsync(4_999)
+      expect(calls[1]!.signal?.aborted).toBe(false)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(calls[1]!.signal?.aborted).toBe(true)
+      await until(() => told('reply').length === 1)
+      expect(told('reply')).toEqual([{ t: 'voice.error', message: "Didn't catch that", uploadId: 'reply' }])
+      expect(lines).toContain('cable: voice retry · timed out')
+      calls[1]!.answer('xin chào')
+      await until(() => true)
+      expect(host.sendTurn).not.toHaveBeenCalled()
+    })
+
+    it('an abort during the second sends its words nowhere, and the log says it was aborted', async () => {
+      const { host, port, lines, calls, record, until, told } = await byHand()
+      record('reply')
+      await until(() => calls.length === 1)
+      calls[0]!.answer('')
+      await until(() => calls.length === 2)
+      port.say({ t: 'voice.abort', uploadId: 'reply' })
+      await until(() => calls[1]!.signal?.aborted === true)
+      calls[1]!.answer('xin chào')
+      for (let i = 0; i < 5; i++) await settle()
+      expect(host.sendTurn).not.toHaveBeenCalled()
+      expect(told('reply')).toEqual([])
+      expect(lines).toContain('cable: voice retry · aborted')
+    })
+
+    it('a newer voice during the second takes over: its words go nowhere, and the newer one is answered', async () => {
+      const { host, port, calls, record, until, told } = await byHand()
+      record('reply')
+      await until(() => calls.length === 1)
+      calls[0]!.answer('')
+      await until(() => calls.length === 2)
+      record('next')
+      await until(() => calls.length === 3)
+      expect(calls[1]!.signal?.aborted).toBe(true)
+      calls[1]!.answer('xin chào')
+      calls[2]!.answer('run the tests')
+      await until(() => told('next').length === 1)
+      expect(told('next')).toEqual([expect.objectContaining({ t: 'voice.transcript', text: 'run the tests', agentId: 'a1' })])
+      expect(told('reply')).toEqual([])
+      expect(vi.mocked(host.sendTurn).mock.calls).toEqual([['a1', 'run the tests']])
+    })
   })
 
   it('logs a routed voice turn by the pick and its confidence, never the words or the router\'s reason', async () => {
