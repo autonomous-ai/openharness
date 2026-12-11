@@ -528,7 +528,7 @@ describe('the start sweep', () => {
     const lines: string[] = []
     sweepPtyLeftovers(root, (line) => lines.push(line), held)
     expect(readdirSync(bin).filter((name) => name.startsWith('hn.exe'))).toEqual(['hn.exe'])
-    expect(lines).toEqual(['[update] bin\\hn.exe could not be moved aside (EBUSY): it stays on PATH until a later start moves it; end any running hn.exe'])
+    expect(lines).toEqual(['[update] bin\\hn.exe could not be moved aside (EBUSY) — it stays on PATH until a later start moves it, and is safe to delete by hand'])
   })
 
   it('puts a missing bin file back from its newest aside file, and sweeps nothing while one stays missing', () => {

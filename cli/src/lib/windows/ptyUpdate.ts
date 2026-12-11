@@ -350,7 +350,7 @@ export function sweepPtyLeftovers(rootDir: string, log: (line: string) => void, 
   }
   if (put.failed.length === 0) sweepAsideFiles(rootDir, all)
   for (const { name, error } of retireBinFiles(rootDir, all)) {
-    log(`[update] bin\\${name} could not be moved aside (${errorKind(error)}): it stays on PATH until a later start moves it; end any running ${name}`)
+    log(`[update] bin\\${name} could not be moved aside (${errorKind(error)}) — it stays on PATH until a later start moves it, and is safe to delete by hand`)
   }
 }
 
