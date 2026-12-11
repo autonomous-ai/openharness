@@ -6,6 +6,7 @@
 import { errorKind } from '../../lib/log.js'
 import { CableDecoder, CableType } from '../cableFrame.js'
 import type { CablePort } from '../cableSession.js'
+import type { DialVerdicts } from '../dialPortVerdicts.js'
 import { EYE_INTERFACE, type DialPort } from '../serial.js'
 import { EYE_PRODUCT, encodeEyeMessage, readEyeMessage, type EyeHostMessage, type EyeMessage } from './eyeWire.js'
 
@@ -17,12 +18,19 @@ export interface EyeLinkDeps {
   data(kind: 'img' | 'pcm', bytes: Uint8Array): void
   /** `eye:<SERIAL>:2` once greeted; undefined when it goes or restarts. */
   up(id: string | undefined): void
+  /** The fleet's store (dial-ports.json), where a board that is not an Eye is kept across restarts: each open resets
+   *  the board. None keeps the verdicts in memory only. */
+  verdicts?: Pick<DialVerdicts, 'markNotEye' | 'isNotEye' | 'markEye'>
 }
 
 type OpenEyePort = (port: DialPort, onData: (chunk: Buffer) => void, onClosed: (why: string) => void) => Promise<CablePort | null>
 
 export interface EyeLink {
   seen(ports: DialPort[], open: OpenEyePort): void
+  /** Found not to be an Eye, by this run's memory or the store: the fleet then watches for a flash on its port. */
+  judged(port: DialPort): boolean
+  /** A program held the port and let go, a flash: this run's verdict ends, so the next scan opens the board again. */
+  forget(port: DialPort): void
   /** False, and nothing written, unless greeted on the open port. */
   send(message: EyeHostMessage): boolean
   stop(): Promise<void>
@@ -102,10 +110,12 @@ export function createEyeLink(deps: EyeLinkDeps): EyeLink {
    *  any rolls over. */
   let fwDropped = 0
   let fwDroppedTimer: ReturnType<typeof setTimeout> | null = null
-  /** Ports that did not greet as an Eye, by path, each with the attachment it was judged on. */
+  /** Ports that did not greet as an Eye this run and that the store does not hold (a bad hello, no store, a port with
+   *  no attachment id, or a board that once greeted as an Eye), by path, each with the attachment it was judged on. */
   const notEye = new Map<string, string | undefined>()
 
-  const judged = (port: DialPort) => notEye.has(port.path) && notEye.get(port.path) === port.session
+  const judged = (port: DialPort) =>
+    (notEye.has(port.path) && notEye.get(port.path) === port.session) || deps.verdicts?.isNotEye(port) === true
 
   function start(port: DialPort, open: OpenEyePort): void {
     const o: Open = {
@@ -174,7 +184,11 @@ export function createEyeLink(deps: EyeLinkDeps): EyeLink {
    *  fault, not another device. */
   function notAnEye(o: Open, verdict: 'not an eye' | 'bad hello' = 'not an eye'): void {
     deps.log(`[eye] link · ${verdict}`)
-    notEye.set(o.port.path, o.port.session)
+    // Another device is kept across restarts; a bad hello is not: a fixed firmware greets on the next start. What the
+    // store holds it alone judges, so the fleet's clear after a flash (workedOn) opens the board this run too.
+    // What it does not store (a port with no attachment id, a board marked as an Eye or a dial) this run's memory
+    // judges, until the port is unplugged.
+    if (!(verdict === 'not an eye' && deps.verdicts?.markNotEye(o.port) === true)) notEye.set(o.port.path, o.port.session)
     void drop(o)
   }
 
@@ -247,6 +261,8 @@ export function createEyeLink(deps: EyeLinkDeps): EyeLink {
       deps.log('[eye] link · restarted')
       deps.up(undefined)
     }
+    // Its first welcome: a silent reopen later (a boot loop, download mode, a stall) is not stored as another device.
+    if (o.boot === undefined) deps.verdicts?.markEye(o.port)
     o.boot = message.boot
     write(o, { t: 'welcome', proto: 1 })
     o.pinger ??= setInterval(() => write(o, { t: 'ping' }), PING_MS)
@@ -273,7 +289,8 @@ export function createEyeLink(deps: EyeLinkDeps): EyeLink {
     seen(ports, open) {
       if (stopped) return
       lastOpen = open
-      // A verdict lasts while its port is listed: unplugged, it is forgotten.
+      // This run's verdict lasts while its port is listed: unplugged, it is forgotten. The stored one ends with the
+      // attachment, or when the fleet sees it flashed (DialVerdicts).
       for (const path of [...notEye.keys()]) if (!ports.some((port) => port.path === path)) notEye.delete(path)
       const candidates = ports.filter((port) => !judged(port))
       if (current && !candidates.some((port) => samePort(port, current!.port))) void drop(current)
@@ -293,6 +310,10 @@ export function createEyeLink(deps: EyeLinkDeps): EyeLink {
         openFailuresSaid.clear()
       }
       if (!retry || Date.now() >= retry.at) start(next, open)
+    },
+    judged,
+    forget(port) {
+      notEye.delete(port.path)
     },
     send(message) {
       const o = current

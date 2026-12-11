@@ -24,6 +24,10 @@ export interface EyeDock {
    *  the fleet stops. `open` opens one at EYE_BAUD, or null: the fleet stopped, USB is not this account's, or another
    *  program holds the port (portInUse). */
   seen(ports: DialPort[], open: OpenEyePort): void
+  /** The link found this port not to be an Eye, by its memory or the store. */
+  judged(port: DialPort): boolean
+  /** Ends the link's own verdict on this port: a program held it and let go, a flash. */
+  forget(port: DialPort): void
 }
 /** A known Harness Pro or Max that has been silent since its port opened: being reset, reset and looked at again, or the
  *  person told. `board` is what it last greeted as, for its row. */
@@ -259,7 +263,8 @@ export class CableFleet {
    * When the port goes from held to free the verdict is forgotten and the board is looked at once more.
    * Checked every few seconds, not every scan: `lsof` is a process, and the answer changes slowly.
    */
-  private async workedOn(port: DialPort): Promise<boolean> {
+  private async workedOn(port: DialPort,
+                         said = `cable: ${serialPortName(port.path)} was in use and is free again — looking at it once more`): Promise<boolean> {
     const key = (port.serialNumber ?? port.path).toUpperCase()
     const watch = this.watched.get(key) ?? { at: 0, wasBusy: false }
     this.watched.set(key, watch)
@@ -269,7 +274,7 @@ export class CableFleet {
     if (!watch.wasBusy) return false
     watch.wasBusy = false
     this.verdicts.clear(port)
-    this.host.log(`cable: ${serialPortName(port.path)} was in use and is free again — looking at it once more`)
+    this.host.log(said)
     return true
   }
 
@@ -293,6 +298,16 @@ export class CableFleet {
     const ports = found.filter(port => port.vendorId !== EYE_VENDOR_ID || port.productId !== EYE_PRODUCT_ID)
     // An Eye counts: on Linux, whose screen it is is read only while something is on USB, and the dock must hear [] then.
     this.dialSeen = ports.length + eyes.length > 0
+    // A board the Eye's link found not to be an Eye is looked at again once flashed, as a board not a dial is. Not on
+    // Windows, as in openEye: there the probe opens the port, which resets the board. The link's memory too, not the
+    // store alone: a marked Eye that stalls, or a bad hello, is judged there, and was never opened again until unplugged.
+    if (process.platform !== 'win32') {
+      for (const port of eyes) {
+        if (!this.verdicts.isNotEye(port) && !this.options.eye?.judged(port)) continue
+        // Fixed words: the Eye's macOS callout name carries its USB serial number. workedOn clears the stored verdict.
+        if (await this.workedOn(port, '[eye] link · port was in use and is free again')) this.options.eye?.forget(port)
+      }
+    }
     const present = new Map<string, DialPort>()
     for (const port of ports) {
       const serial = port.serialNumber?.toUpperCase()

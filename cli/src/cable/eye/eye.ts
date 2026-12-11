@@ -10,7 +10,7 @@ import { NOTICE_SESSION } from '../../lib/dialNotice.js'
 import { errorKind } from '../../lib/log.js'
 import { REFUSED, type ListenerHandler, type ListenerStream, type ListenerStreamHandler } from '../../services/devicesListener.js'
 import { createEyeFiles } from './eyeFiles.js'
-import { createEyeLink, type EyeLink } from './eyeLink.js'
+import { createEyeLink, type EyeLink, type EyeLinkDeps } from './eyeLink.js'
 import { createEyeQueue, type EyeAsker, type EyeCaller, type EyeTicket } from './eyeQueue.js'
 import { EYE_ASK_STREAMS, EYE_ID, EYE_LISTEN_S, EYE_WHY, eyeText, type EyeActivity, type EyeAskLine, type EyeDone,
   type EyeKind, type EyeMessage } from './eyeWire.js'
@@ -41,11 +41,13 @@ export interface EyeDeps {
   log(line: string): void
   /** status() changed: at most once per 250 ms, and only when it did. */
   changed(): void
+  /** The fleet's own store, so one writer keeps dial-ports.json. */
+  verdicts?: EyeLinkDeps['verdicts']
 }
 
 export interface Eye {
   /** Handed to the fleet as its EyeDock. */
-  dock: Pick<EyeLink, 'seen'>
+  dock: Pick<EyeLink, 'seen' | 'judged' | 'forget'>
   handlers: { eyeAsk: ListenerStreamHandler; eyeShow: ListenerHandler }
   /** Undefined until an Eye greets since the module started. Never an ask, a path, a show's text or a byte of data. */
   status(): EyeStatus | undefined
@@ -180,6 +182,7 @@ export function createEye(deps: EyeDeps): Eye {
 
   const link = createEyeLink({
     log: deps.log,
+    verdicts: deps.verdicts,
     heard(message) {
       if (message.t === 'eye.state') state = { on: message.on, lens: message.lens, aimed: message.aimed }
       queue.heard(message)
@@ -235,6 +238,8 @@ export function createEye(deps: EyeDeps): Eye {
       limit: EYE_ASK_STREAMS,
     },
     open(message, stream) {
+      // The timer that deletes files stops while the computer sleeps: a request is a moment it is awake.
+      files.sweep()
       const request = requestOf(message)
       if (!request) return REFUSED
       const known = asks.get(request.key)
@@ -264,6 +269,7 @@ export function createEye(deps: EyeDeps): Eye {
     maxBytes: BODY_MAX_BYTES,
     perSecond: PER_SECOND,
     async handle(message) {
+      files.sweep()
       const caller = callerOf(message, SHOW_FIELDS)
       const { text } = message
       if (!caller || typeof text !== 'string' || eyeText(text) !== text) return REFUSED
@@ -286,7 +292,15 @@ export function createEye(deps: EyeDeps): Eye {
   }
 
   return {
-    dock: { seen: (ports, open) => link.seen(ports, open) },
+    dock: {
+      seen(ports, open) {
+        // The fleet's scan, every 2 s while awake: a file past its time after a sleep goes at the first.
+        files.sweep()
+        link.seen(ports, open)
+      },
+      judged: (port) => link.judged(port),
+      forget: (port) => link.forget(port),
+    },
     handlers: { eyeAsk, eyeShow },
     status,
     async stop() {

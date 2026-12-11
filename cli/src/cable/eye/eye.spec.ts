@@ -297,6 +297,42 @@ describe('the eye module', () => {
     expect(existsSync(pathA) && existsSync(pathB)).toBe(true)
   })
 
+  it("a file past its wall-clock due time goes at the fleet's next scan, the next ask or the next show", async () => {
+    make()
+    await plug()
+    // Each step: a look delivered, then asleep 10 min 1 s (the wall clock moves, the timers and performance.now() do not).
+    const delivered = async (key: string): Promise<string> => {
+      const stream = ask(key, BUILDER08)
+      await settle()
+      fake.image(fake.lastAsk()!, JPEG_A)
+      await settle()
+      vi.setSystemTime(Date.now() + 10 * 60_000 + 1_000)
+      const path = pathOf(stream)
+      expect(existsSync(path)).toBe(true)
+      return path
+    }
+    const outlived = () => logs.filter((line) => line.startsWith('[eye] files · outlived'))
+
+    const scanned = await delivered(KEY_A)
+    await open()
+    expect(existsSync(scanned)).toBe(false)
+    expect(outlived()).toEqual(['[eye] files · outlived wallDue by 1 s'])
+
+    const asked = await delivered(KEY_B)
+    ask(KEY_C, BUILDER06)
+    expect(existsSync(asked)).toBe(false)
+    expect(outlived()).toHaveLength(2)
+    await settle()
+    fake.fail(fake.lastAsk()!, 'dark')
+    await settle()
+
+    await vi.advanceTimersByTimeAsync(2_000)
+    const shown = await delivered('d'.repeat(32))
+    await show(BUILDER06, 'done')
+    expect(existsSync(shown)).toBe(false)
+    expect(outlived()).toHaveLength(3)
+  })
+
   it('an ask before the first eye.state waits for it', async () => {
     make()
     // The Eye's eye.state after its welcome is held back: the ask comes between the two.

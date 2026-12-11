@@ -156,6 +156,78 @@ describe('verdicts on USB boards', () => {
     expect(verdicts.isP4(board('1', 'BB:02'))).toBeUndefined()
   })
 
+  it("remembers a board that is not an Eye across restarts, apart from the dial verdicts", () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'verdicts-')), 'dial-ports.json')
+    const verdicts = new DialVerdicts(file)
+    expect(verdicts.isNotEye(board('1', 'EE:01'))).toBe(false)
+    verdicts.markNotEye(board('1', 'EE:01'))
+    expect(verdicts.isNotEye(board('1', 'EE:01'))).toBe(true)
+    const next = new DialVerdicts(file)
+    expect(next.isNotEye(board('1', 'EE:01'))).toBe(true)
+    // Plugged again: the board may be an Eye now.
+    expect(next.isNotEye(board('2', 'EE:01'))).toBe(false)
+    expect(next.isNotEye(board('1', 'BB:02'))).toBe(false)
+    // Not a verdict about dials: not foreign, not a dial, not a P4 board.
+    expect(next.isForeign(board('1', 'EE:01'))).toBe(false)
+    expect(next.isP4(board('1', 'EE:01'))).toBeUndefined()
+    expect(greetedAsDial(file)).toBe(false)
+    // A board that greeted as a dial keeps that mark.
+    next.markDial(board('1', 'DD:01'), 'pro')
+    next.markNotEye(board('1', 'DD:01'))
+    expect(new DialVerdicts(file).isP4(board('1', 'DD:01'))).toBe('pro')
+    expect(greetedAsDial(file)).toBe(true)
+  })
+
+  it('a board that greeted as an Eye is never stored as not one, across restarts and flashes', () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'verdicts-')), 'dial-ports.json')
+    const verdicts = new DialVerdicts(file)
+    expect(verdicts.markNotEye(board('1', 'EE:01'))).toBe(true)
+    verdicts.markEye(board('1', 'EE:01'))
+    expect(verdicts.isNotEye(board('1', 'EE:01'))).toBe(false)
+    const next = new DialVerdicts(file)
+    expect(next.markNotEye(board('1', 'EE:01'))).toBe(false)
+    next.clear(board('1', 'EE:01'))
+    expect(new DialVerdicts(file).markNotEye(board('2', 'EE:01'))).toBe(false)
+    expect(new DialVerdicts(file).isNotEye(board('2', 'EE:01'))).toBe(false)
+    // Not a verdict about dials: not foreign, not a dial, not a P4 board.
+    expect(next.isForeign(board('1', 'EE:01'))).toBe(false)
+    expect(next.isP4(board('1', 'EE:01'))).toBeUndefined()
+    expect(greetedAsDial(file)).toBe(false)
+    // A dial's mark refuses the verdict too.
+    next.markDial(board('1', 'DD:01'))
+    expect(next.markNotEye(board('1', 'DD:01'))).toBe(false)
+  })
+
+  it('a board not an Eye is looked at again once cleared, and marked again it holds from then', () => {
+    let now = 1_000_000
+    const verdicts = new DialVerdicts(undefined, () => now)
+    verdicts.markNotEye(board('1', 'EE:01'))
+    verdicts.clear(board('1', 'EE:01'))
+    expect(verdicts.isNotEye(board('1', 'EE:01'))).toBe(false)
+    verdicts.markNotEye(board('1', 'EE:01'))
+    now += 5 * 60 * 60_000
+    verdicts.markNotEye(board('1', 'EE:01'))
+    now += 2 * 60 * 60_000
+    expect(verdicts.isNotEye(board('1', 'EE:01'))).toBe(true)
+  })
+
+  it('a board not an Eye holds 6 h on its attachment, and is not stored when nothing identifies the attachment', () => {
+    let now = 1_000_000
+    const verdicts = new DialVerdicts(undefined, () => now)
+    verdicts.markNotEye(board('1', 'EE:01'))
+    // Nothing says when that board changed: the Eye's link judges it once per plug-in, in memory.
+    expect(verdicts.markNotEye(board(undefined, 'EE:02'))).toBe(false)
+    expect(verdicts.isNotEye(board(undefined, 'EE:02'))).toBe(false)
+    now += 9 * 60_000
+    // A verdict with an attachment, asked about a port listed without one, is only a pause.
+    expect(verdicts.isNotEye(board(undefined, 'EE:01'))).toBe(true)
+    now += 2 * 60_000
+    expect(verdicts.isNotEye(board(undefined, 'EE:01'))).toBe(false)
+    expect(verdicts.isNotEye(board('1', 'EE:01'))).toBe(true)
+    now += 6 * 60 * 60_000
+    expect(verdicts.isNotEye(board('1', 'EE:01'))).toBe(false)
+  })
+
   it('tells whether any board ever greeted here as a dial', () => {
     const file = join(mkdtempSync(join(tmpdir(), 'verdicts-')), 'dial-ports.json')
     expect(greetedAsDial(file)).toBe(false)

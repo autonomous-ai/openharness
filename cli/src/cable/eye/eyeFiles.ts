@@ -19,6 +19,9 @@ export interface EyeFiles {
   write(kind: 'look' | 'listen', bytes: Buffer, sha256: string): string | null
   /** Delete that file and its folder now (the caller quit before its path reached it). */
   remove(path: string): void
+  /** Delete every file whose time has passed on either clock. With no file it returns at once, reading no clock: it
+   *  runs at each fleet scan and each request. */
+  sweep(): void
   /** Clear the timer and empty the folder. */
   stop(): void
 }
@@ -43,35 +46,54 @@ export function createEyeFiles(options: { dir: string; log(line: string): void }
   if (usable) empty(dir, log)
 
   /** Deletes [file]'s folder and takes it off the list. A folder another program holds stays on the list, still counted
-   *  toward the cap, and is tried again in 10 min: forgotten, it would stay on disk until the next start or stop. */
-  const drop = (file: Written): void => {
+   *  toward the cap, and is tried again in 10 min: forgotten, it would stay on disk until the next start or stop.
+   *  Whether it deleted it. */
+  const drop = (file: Written): boolean => {
     try { removePath(file.folder) } catch (error) {
       Object.assign(file, dueIn(EYE_FILE_LIFE_MS))
       log(`[eye] file held · ${errorKind(error)}`)
-      return
+      return false
     }
     written.splice(written.indexOf(file), 1)
     total -= file.bytes
+    return true
   }
 
   // One timer, to the next file due, and none while no file exists. On performance.now(), as a wall clock set back an
-  // hour would keep a file an hour longer; but that clock and the timers stop while macOS or Linux sleeps, so when the
-  // timer fires a file whose time has passed on the wall clock goes too: after a sleep, every file written before it
-  // goes with the first one due. That first one still waits out what was left of its 10 min when the computer slept.
+  // hour would keep a file an hour longer; but that clock and the timers stop while macOS or Linux sleeps, so a sweep
+  // also takes each file whose time has passed on the wall clock. The timer sweeps, and so do the fleet's scan every
+  // 2 s and each request (eye.ts): after a sleep, a file goes at the first of them, not when the stopped timer fires.
   const schedule = (): void => {
     if (timer) clearTimeout(timer)
     timer = undefined
     if (written.length === 0) return
     const next = Math.min(...written.map((file) => file.due))
-    timer = setTimeout(expire, Math.max(0, next - performance.now()))
+    timer = setTimeout(() => {
+      timer = undefined
+      sweep()
+    }, Math.max(0, next - performance.now()))
     timer.unref()
   }
 
-  const expire = (): void => {
+  const sweep = (): void => {
+    if (written.length === 0) return
     const now = performance.now()
     const wall = Date.now()
-    for (const file of [...written]) if (file.due <= now || file.wallDue <= wall) drop(file)
-    schedule()
+    let outlived = 0
+    let tried = false
+    for (const file of [...written]) {
+      if (file.due > now && file.wallDue > wall) continue
+      tried = true
+      const over = Math.floor((wall - file.wallDue) / 1000)
+      // A held file is not gone and is not counted: its retry starts a new due, so a later deletion measures only the
+      // lateness past that retry.
+      if (drop(file)) outlived = Math.max(outlived, over)
+    }
+    // How long a deleted file stayed past its 10 min on the wall clock, the number alone: a sleep, or a clock set
+    // forward, which this cannot tell apart.
+    if (outlived >= 1) log(`[eye] files · outlived wallDue by ${outlived} s`)
+    // A scan that finds nothing due leaves the armed timer alone: no new timer every 2 s.
+    if (tried || !timer) schedule()
   }
 
   const fits = (size: number): boolean =>
@@ -140,6 +162,7 @@ export function createEyeFiles(options: { dir: string; log(line: string): void }
       drop(file)
       schedule()
     },
+    sweep,
     stop() {
       if (timer) clearTimeout(timer)
       timer = undefined

@@ -454,8 +454,13 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   // nothing could ask, so there is no module, and its port is opened only once the listener has opened. Its state and
   // Activity (who asked, their lab, when) go to the windows on this computer alone, in the dial's status: never into the
   // device list or a revision of it, which the owner's other computers and the phone read.
+  // What this computer learned about its USB boards (dial-ports.json): one store for the fleet and the Eye, so two
+  // writers never race on the file.
+  const dialPorts = join(core.dataDir, 'dial-ports.json')
+  const verdicts = new DialVerdicts(dialPorts)
   const eye = deps.listen ? createEye({
     dataDir: core.dataDir,
+    verdicts,
     agents: () => core.agents.advertised(),
     displayName: (agent) => core.agents.displayName(agent),
     refresh: deps.refresh,
@@ -585,7 +590,6 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   // The dial's usage counts (docs/plans/2026-11-23-dial-usage-counts-design.md): fixed names in a file of the devices'
   // own, which the gateway reads, so no count goes through the core. Signed-in computers only.
   const wallClock = (): number => Date.now()
-  const dialPorts = join(core.dataDir, 'dial-ports.json')
   const usageFile = new DialUsageFile({
     file: join(core.dataDir, DIAL_USAGE_FILE),
     now: wallClock,
@@ -1849,11 +1853,15 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   }
   const cable = new CableFleet(deps.Session ?? CableSession, cableHost, deps.logsDir, DialLog, {
     serials: deps.dialSerials,
-    verdicts: new DialVerdicts(dialPorts),
+    verdicts,
     faults: deps.faults,
     ...testDialDiscovery(deps.testDialPort),
     // The fleet tells the dock on every scan, so one after a late listener opens the Eye.
-    eye: eye && { seen: (ports, open) => { if (listenerOpen) eye.dock.seen(ports, open) } },
+    eye: eye && {
+      seen: (ports, open) => { if (listenerOpen) eye.dock.seen(ports, open) },
+      judged: (port) => eye.dock.judged(port),
+      forget: (port) => eye.dock.forget(port),
+    },
     ...deps.cable,
   })
 

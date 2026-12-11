@@ -10,6 +10,7 @@ import { CableSession, SHOWN_ONLY_PREFIX, type CableHost, type CablePort } from 
 import { CableDecoder, CableType, encodeCableFrame } from './cableFrame.js'
 import { DialLog } from './dialLog.js'
 import { DialVerdicts } from './dialPortVerdicts.js'
+import { createEyeLink } from './eye/eyeLink.js'
 import type { NeedRow } from './needs.js'
 import type { RecentItem } from './recents.js'
 import { completeFlash } from '../lib/flashRecovery.js'
@@ -1747,7 +1748,74 @@ describe('the Eye', () => {
   const eye: DialPort = { path: '/dev/eye2', vendorId: 0x1a86, productId: 0x55d2, serialNumber: 'EYE01', iface: 2 }
   const sibling: DialPort = { path: '/dev/eye0', vendorId: 0x1a86, productId: 0x55d2, serialNumber: 'EYE01', iface: 0 }
   const scan = (fleet: SourceFleet) => (fleet as unknown as { scan(): Promise<void> }).scan()
-  const dock = () => ({ seen: vi.fn<EyeDock['seen']>() })
+  const dock = () => ({ seen: vi.fn<EyeDock['seen']>(), judged: vi.fn<EyeDock['judged']>(() => false), forget: vi.fn<EyeDock['forget']>() })
+
+  // A dev firmware that missed its hello was stored as not an Eye; flashed again on the same attachment, it stayed
+  // unopened for 6 h, across restarts.
+  it.skipIf(process.platform === 'win32')('a board stored as not an Eye goes to the Eye again once a program held its port and let go: a flash', async () => {
+    const board: DialPort = { ...eye, session: '7' }
+    const verdicts = new DialVerdicts()
+    verdicts.markNotEye(board)
+    const link = createEyeLink({ log: vi.fn(), heard: vi.fn(), data: vi.fn(), up: vi.fn(), verdicts })
+    let busy = false
+    const f = fixture({ eye: link, verdicts, watchEveryMs: 0, inUse: vi.fn(async (path: string) => path === board.path && busy) })
+    f.setPorts([board])
+    const opened = () => f.options.open.mock.calls.filter(([path]) => path === board.path)
+    try {
+      f.fleet.start()
+      await scan(f.fleet)
+      await scan(f.fleet)
+      expect(opened()).toEqual([])
+      busy = true
+      await scan(f.fleet)
+      expect(opened()).toEqual([])
+      busy = false
+      await scan(f.fleet)
+      await vi.waitFor(() => expect(opened()).toHaveLength(1))
+      expect(verdicts.isNotEye(board)).toBe(false)
+      // Fixed words: the Eye's macOS callout name carries its USB serial number.
+      expect(vi.mocked(f.host.log).mock.calls.flat().join('\n')).not.toContain(board.path)
+    } finally {
+      await link.stop()
+      await f.fleet.stop()
+    }
+  })
+
+  // A marked Eye that stalls (download mode, a dev firmware hung before its hello) or a bad hello is judged in the link's
+  // memory alone: flashed fixed firmware, it stayed unopened until it was unplugged.
+  it.skipIf(process.platform === 'win32').each([
+    ['a board marked as an Eye that does not greet as one', { t: 'hello', product: 'harness', fw: 'fixture', proto: 3, boot: 1 }, true],
+    ['a bad hello', { t: 'hello', product: 'eye', fw: '0'.repeat(33), proto: 1, boot: 7 }, false],
+  ] as const)('%s, judged in memory, goes to the Eye again once a program held its port and let go: a flash', async (_, hello, marked) => {
+    const board: DialPort = { ...eye, session: '7' }
+    const verdicts = new DialVerdicts()
+    if (marked) verdicts.markEye(board)
+    const logs: string[] = []
+    const link = createEyeLink({ log: (line) => logs.push(line), heard: vi.fn(), data: vi.fn(), up: vi.fn(), verdicts })
+    let busy = false
+    const f = fixture({ eye: link, verdicts, watchEveryMs: 0, inUse: vi.fn(async (path: string) => path === board.path && busy) })
+    f.setPorts([board])
+    const opened = () => f.options.open.mock.calls.filter(([path]) => path === board.path)
+    try {
+      f.fleet.start()
+      await vi.waitFor(() => expect(f.ports.filter((p) => p.path === board.path && p.isOpen)).toHaveLength(1))
+      f.ports.find((p) => p.path === board.path)!.say(hello)
+      await vi.waitFor(() => expect(logs).toContain(marked ? '[eye] link · not an eye' : '[eye] link · bad hello'))
+      expect(verdicts.isNotEye(board)).toBe(false)
+      await scan(f.fleet)
+      await scan(f.fleet)
+      expect(opened()).toHaveLength(1)
+      busy = true
+      await scan(f.fleet)
+      expect(opened()).toHaveLength(1)
+      busy = false
+      await scan(f.fleet)
+      await vi.waitFor(() => expect(opened()).toHaveLength(2))
+    } finally {
+      await link.stop()
+      await f.fleet.stop()
+    }
+  })
 
   it('a 1a86:55d2 MI_02 port goes to the eye dock and never becomes a dial', async () => {
     const made: CableSession[] = []

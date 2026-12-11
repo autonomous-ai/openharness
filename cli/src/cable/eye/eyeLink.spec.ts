@@ -1,5 +1,9 @@
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CableType, encodeCableFrame } from '../cableFrame.js'
+import { DialVerdicts } from '../dialPortVerdicts.js'
 import type { DialPort } from '../serial.js'
 import { EYE_INTERFACE, EYE_PRODUCT_ID, EYE_VENDOR_ID } from '../serial.js'
 import { FakeEye } from '../../testing/fakeEye.js'
@@ -14,7 +18,7 @@ function eyePort(path = '/dev/cu.usbmodem5A7B0103', serialNumber = '5a7b', sessi
 }
 
 /** `onHeard` runs as each message is handed on, as a host that answers at once does. */
-function fixture(onHeard: (message: EyeMessage, link: EyeLink) => void = () => {}) {
+function fixture(onHeard: (message: EyeMessage, link: EyeLink) => void = () => {}, verdicts?: DialVerdicts) {
   const eye = new FakeEye()
   const logs: string[] = []
   const heard: EyeMessage[] = []
@@ -34,6 +38,7 @@ function fixture(onHeard: (message: EyeMessage, link: EyeLink) => void = () => {
     heard: (message) => { heard.push(message); onHeard(message, link) },
     data: (kind, bytes) => data.push({ kind, bytes }),
     up: (id) => up.push(id),
+    verdicts,
   })
   return { eye, link, logs, heard, data, up, opens, open, raw: (bytes: Uint8Array) => wire(Buffer.from(bytes)) }
 }
@@ -44,8 +49,8 @@ const welcomes = (eye: FakeEye) => eye.received.filter((m) => m.t === 'welcome')
 
 describe('eyeLink', () => {
   let links: EyeLink[] = []
-  const make = (onHeard?: (message: EyeMessage, link: EyeLink) => void) => {
-    const f = fixture(onHeard)
+  const make = (onHeard?: (message: EyeMessage, link: EyeLink) => void, verdicts?: DialVerdicts) => {
+    const f = fixture(onHeard, verdicts)
     links.push(f.link)
     return f
   }
@@ -250,6 +255,110 @@ describe('eyeLink', () => {
     eye.hello()
     await settle()
     expect(up).toEqual(['eye:9C9C:2'])
+  })
+
+  it('a board judged not an Eye is not opened again after a restart, until it is plugged in again', async () => {
+    // Every open resets the board: a CH342 board of someone else's was reset at each daemon start.
+    const file = join(mkdtempSync(join(tmpdir(), 'eye-verdicts-')), 'dial-ports.json')
+    const first = make(undefined, new DialVerdicts(file))
+    first.link.seen([eyePort()], first.open)
+    await settle()
+    first.eye.hello('harness')
+    await settle()
+    expect(first.logs).toEqual(['[eye] link · not an eye'])
+    await first.link.stop()
+
+    // The daemon restarted: a new link, and the store read again from its file.
+    const next = make(undefined, new DialVerdicts(file))
+    next.link.seen([eyePort()], next.open)
+    await settle()
+    expect(next.opens).toEqual([])
+    // Plugged in again: a new attachment is opened.
+    next.link.seen([eyePort(undefined, undefined, '2')], next.open)
+    await settle()
+    expect(next.opens).toHaveLength(1)
+  })
+
+  it('an Eye that once greeted is opened again after a restart, though a reopen of it never greeted', async () => {
+    // A reopen that lands in a boot loop, download mode or a stall is silent: a real Eye must not be stranded 6 h by it.
+    const file = join(mkdtempSync(join(tmpdir(), 'eye-verdicts-')), 'dial-ports.json')
+    const first = make(undefined, new DialVerdicts(file))
+    first.link.seen([eyePort()], first.open)
+    await settle()
+    first.eye.hello()
+    await settle()
+    first.eye.silent = true
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(first.opens).toHaveLength(2)
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(first.logs).toEqual(['[eye] link · silent 20 s', '[eye] link · not an eye'])
+    // This run leaves it alone: it is not opened at every scan.
+    first.link.seen([eyePort()], first.open)
+    await settle()
+    expect(first.opens).toHaveLength(2)
+    await first.link.stop()
+
+    const next = make(undefined, new DialVerdicts(file))
+    next.link.seen([eyePort()], next.open)
+    await settle()
+    expect(next.opens).toHaveLength(1)
+  })
+
+  it("with a store, the store alone judges: the fleet's clear after a flash opens the board again this run", async () => {
+    const verdicts = new DialVerdicts()
+    const { eye, link, open, opens } = make(undefined, verdicts)
+    link.seen([eyePort()], open)
+    await settle()
+    eye.hello('harness')
+    await settle()
+    // While the stored verdict holds, the board is left alone.
+    link.seen([eyePort()], open)
+    await settle()
+    expect(opens).toHaveLength(1)
+    // Flashed (cableFleet's workedOn): the same attachment is opened again.
+    verdicts.clear(eyePort())
+    link.seen([eyePort()], open)
+    await settle()
+    expect(opens).toHaveLength(2)
+  })
+
+  it('a port with no attachment id is opened once per plug-in, with a store too: nothing says when its board changed', async () => {
+    let now = 1_000_000
+    const { eye, link, open, opens } = make(undefined, new DialVerdicts(undefined, () => now))
+    const port: DialPort = { ...eyePort(), session: undefined }
+    link.seen([port], open)
+    await settle()
+    eye.hello('harness')
+    await settle()
+    // Unplugged and listed again a minute later: opened once more.
+    link.seen([], open)
+    now += 60_000
+    link.seen([port], open)
+    await settle()
+    expect(opens).toHaveLength(2)
+    eye.hello('harness')
+    await settle()
+    // Listed on, past any pause: left alone while it stays plugged in.
+    now += 11 * 60_000
+    link.seen([port], open)
+    await settle()
+    expect(opens).toHaveLength(2)
+  })
+
+  it('a bad hello is not kept across a restart: it names the Eye, a firmware fault', async () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'eye-verdicts-')), 'dial-ports.json')
+    const first = make(undefined, new DialVerdicts(file))
+    first.link.seen([eyePort()], first.open)
+    await settle()
+    first.raw(encodeCableFrame(CableType.Json, Buffer.from(JSON.stringify({ t: 'hello', product: 'eye', fw: '0'.repeat(33), proto: 1, boot: 7 }))))
+    await settle()
+    expect(first.logs).toEqual(['[eye] link · bad hello'])
+    await first.link.stop()
+
+    const next = make(undefined, new DialVerdicts(file))
+    next.link.seen([eyePort()], next.open)
+    await settle()
+    expect(next.opens).toHaveLength(1)
   })
 
   it("a hello naming the Eye that fails its checks is said as a bad hello, not another device's", async () => {
