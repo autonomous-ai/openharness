@@ -42,10 +42,11 @@ The rules AGENTS.md carried until 2026-11-11; the sections below have the detail
   run link. The account runs at most 20 jobs at once, 5 on macOS: never several heavy workflows together.
 - Merge by hand with `make merge-pr ARGS="N --reviewed-head SHA --reviewed-base SHA --merge"`. No `--queue`, no
   `--run/--scope`. Never replay an uncertain merge; inspect the PR. If `make merge-pr` refuses only because `main`
-  moved, and the required checks are green on the head and GitHub shows the PR mergeable with no conflict and
-  no unresolved review conversation, merge with `gh pr merge <PR> --squash --admin --match-head-commit <head>`.
-  On a conflict, integrate `main`, review the combined change, rerun only the affected checks, and finish the
-  authorized merge without asking again.
+  moved and says the direct path is clear for main's current commit, and the required checks are green on the head
+  and GitHub shows the PR mergeable with no conflict and no unresolved review conversation, merge with
+  `gh pr merge <PR> --squash --admin --match-head-commit <head>`. If it names files `main` changed too, **Update
+  branch**: CI reruns the affected checks. On a conflict, integrate `main`, review the combined change, rerun only the
+  affected checks, and finish the authorized merge without asking again.
 - Once required checks pass, do the authorized merge or release without another validation cycle, then verify the
   published versions and checksums. A release failure is a code failure: fix it and cut the next version; never move a
   published tag.
@@ -719,11 +720,20 @@ actually enforces a queue, the helper detects its rule and uses it, verifying th
 merged tree against successful candidate CI. Explicit `--queue` is only for an
 intentionally configured queue, such as a disposable integration trial.
 
-If the helper refuses only because `main` moved ("main moved since review; inspect
-the new source before merging"), and the required checks are green on the head and
-GitHub shows the PR mergeable with no conflict and
-no unresolved review conversation, merge with
-`gh pr merge <PR> --squash --admin --match-head-commit <head>`. On a conflict,
+If `main` moved since the reviewed base, the helper compares the files main's new
+commits changed with the files the PR changed, both from the newest `main` the head
+contains (their merge base). A file changed on both sides, a deletion on one
+counting, refuses at once, before the CI wait: the helper names the files, and the
+way on is **Update branch**, whose CI reruns the affected checks and reuses the rest
+([Reuse after Update branch](#reuse-after-update-branch)). With none, it still waits
+for and verifies CI, reads `main` again and only then answers `clear` (status
+`clear`, exit code 4) for the `main` commit it names; it makes no merge itself. Then,
+if the required checks are green on the head and GitHub shows the PR mergeable with
+no conflict and no unresolved review conversation, merge with
+`gh pr merge <PR> --squash --admin --match-head-commit <head>`. The answer holds only
+while `main` is at that commit: if it moves first, run the helper again. A rewritten
+`main`, a `main` commit it cannot read, or a file list over the bound gets no
+`clear`. Only files are compared, not what imports them. On a conflict,
 integrate `main`, review the combined change, then supply the updated reviewed
 head/base. Reuse validation only for unchanged inputs; rerun only the checks the
 integration affects. This is routine handling of concurrent merges: continue the
