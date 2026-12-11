@@ -22,14 +22,29 @@ CI = SCRIPTS.parent / ".github/workflows/ci.yml"
 RUNNER = "scripts/tests/run_tests.py"
 
 
+# The standard library's names the running interpreter may not list: added in 3.10 to 3.14, Windows' own, and removed
+# since 3.9.
+OTHER_VERSIONS = frozenset({
+    "_android_support", "_apple_support", "_ast_unparse", "_colorize", "_frozen_importlib",
+    "_frozen_importlib_external", "_gdbm", "_hmac", "_interpchannels", "_interpqueues", "_interpreters",
+    "_ios_support", "_opcode_metadata", "_overlapped", "_py_warnings", "_pydatetime", "_pylong", "_pyrepl",
+    "_remote_debugging", "_sha2", "_suggestions", "_sysconfig", "_tokenize", "_types", "_typing", "_winapi", "_wmi",
+    "_zstd", "annotationlib", "compression", "idlelib", "msvcrt", "nt", "tomllib", "winreg", "winsound",
+    "_bootlocale", "_bootsubprocess", "_compression", "_crypt", "_msi", "_peg_parser", "_sha256", "_sha512",
+    "_xxsubinterpreters", "aifc", "asynchat", "asyncore", "audioop", "binhex", "cgi", "cgitb", "chunk", "crypt",
+    "distutils", "formatter", "imghdr", "imp", "lib2to3", "mailcap", "msilib", "nis", "nntplib", "ossaudiodev",
+    "parser", "pipes", "smtpd", "sndhdr", "spwd", "sunau", "symbol", "telnetlib", "uu", "xdrlib",
+})
+
+
 def standard_module_names():
-    """The standard library's top-level module names. Python before 3.10 has no such list: there they are the modules
-    in the running interpreter's own library folders and its built-in ones, the ones that interpreter imports."""
+    """The standard library's top-level module names, in any version. Python before 3.10 has no list of its own: there
+    they are the modules in the running interpreter's own library folders and its built-in ones."""
     if hasattr(sys, "stdlib_module_names"):
-        return frozenset(sys.stdlib_module_names)
+        return frozenset(sys.stdlib_module_names) | OTHER_VERSIONS
     library = sysconfig.get_paths()["stdlib"]
     found = pkgutil.iter_modules([library, os.path.join(library, "lib-dynload")])
-    return frozenset({module.name for module in found} | set(sys.builtin_module_names))
+    return frozenset({module.name for module in found} | set(sys.builtin_module_names)) | OTHER_VERSIONS
 
 
 # The files Python imports a module from.
