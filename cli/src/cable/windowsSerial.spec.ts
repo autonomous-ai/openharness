@@ -238,6 +238,20 @@ describe('the daemon\'s watch', () => {
     expect(command).toHaveBeenCalledTimes(2)
   })
 
+  it('says once, however often the watch starts, that a harness-serial of protocol 1 cannot list the Eye', async () => {
+    let clock = 0
+    const said = 'cable: this harness-serial (protocol 1) cannot list the Eye — update Harness'
+    const ended = (text: unknown) => String(text).startsWith('cable: harness-serial watch ended')
+    const { watch, log } = watchWith([line({ console: true, ports: [] })],
+      { FAKE_SERIAL_VERSION: '{"version":"0.4.21","protocol":1}', FAKE_SERIAL_EXIT: '2' }, { now: () => clock })
+    await watch.ports()
+    await until(() => log.mock.calls.some(([text]) => text === said) && log.mock.calls.some(([text]) => ended(text)))
+    clock = 5_000
+    await watch.ports()
+    await until(() => log.mock.calls.filter(([text]) => ended(text)).length === 2)
+    expect(log.mock.calls.filter(([text]) => text === said)).toHaveLength(1)
+  })
+
   it('says once that harness-serial is not installed, and finds no dial', async () => {
     let clock = 0
     const log = vi.fn()
