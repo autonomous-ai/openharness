@@ -745,6 +745,7 @@ class WorkflowTests(unittest.TestCase):
                   - working-directory: Scripts
                     run: python3 gate.py
                   - run: python3 -m Scripts.gate
+                  - run: scripts/GATE.PY --verify
             """)
         self.assertEqual(unisolated(workflow), [
             ("gate", "python3 scripts/gate.py"),
@@ -784,6 +785,7 @@ class WorkflowTests(unittest.TestCase):
             ("letters", "python3 SCRIPTS\\gate.py"),
             ("letters", "python3 gate.py"),
             ("letters", "python3 -m Scripts.gate"),
+            ("letters", "scripts/GATE.PY --verify"),
         ])
 
     def test_the_workflows_default_folder_counts(self):
