@@ -42,7 +42,7 @@ typedef struct {
     uint32_t sent_ms;                          // since then, for PH_NEEDS_SENT_MS
     char text_ask[2][16];                      // the whole texts to ask of the daemon (pod_card_take_text_asks)
     uint8_t text_asks;
-    bool ignore;                               // the daemon takes needs.ignore: the owner sets it at each welcome; a
+    bool ignore_on;                            // the daemon takes needs.ignore: the owner sets it at each welcome; a
                                                // zeroed card (the Max's) has it false
 } pod_card_t;
 

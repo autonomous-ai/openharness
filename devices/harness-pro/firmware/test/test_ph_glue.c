@@ -2672,13 +2672,13 @@ static void needs_off(void) {
 // The ✕ clears its row while the last welcome, the keepalive's too, named needs and needsIgnore.
 static void ignore_follows_welcome(void) {
     needs_ignoring();
-    CHECK(U.nav.card.ignore);
+    CHECK(U.nav.card.ignore_on);
     pod_ui_needs_on(&U, true, true, false, 1000);
-    CHECK(!U.nav.card.ignore);
+    CHECK(!U.nav.card.ignore_on);
     pod_ui_needs_on(&U, false, false, true, 2000);
-    CHECK(!U.nav.card.ignore);
+    CHECK(!U.nav.card.ignore_on);
     pod_ui_needs_on(&U, true, true, true, 3000);
-    CHECK(U.nav.card.ignore);
+    CHECK(U.nav.card.ignore_on);
 }
 
 static void text_asks(void) {
@@ -2895,7 +2895,7 @@ static void x_aside_older_daemon(void) {
 static pod_out_t x_on_c1(int n, const ht_need_t *rows) {
     to_agent(0, 0);
     feed(n, rows, 1000);
-    CHECK(U.nav.card.ignore && pod_ui_needs_take(&U, 1000) && !strcmp(page_id(), "c1"));
+    CHECK(U.nav.card.ignore_on && pod_ui_needs_take(&U, 1000) && !strcmp(page_id(), "c1"));
     render(2000);
     return tap_(X_TAP, 2000);
 }

@@ -1425,7 +1425,7 @@ void pod_ui_needs_on(pod_ui_t *u, bool needs, bool text, bool ignore, uint32_t n
 {
     pod_card_res_t r;
     pod_card_needs_on(&u->model, &u->nav.card, needs, text, now_ms, &r);
-    u->nav.card.ignore = needs && ignore;
+    u->nav.card.ignore_on = needs && ignore;
     card_apply(u, &r);
 }
 

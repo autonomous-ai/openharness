@@ -369,7 +369,7 @@ static void card_act_aside(void) {
 // comes by the after-send rule; to an older one it sets the page aside, as the Max's ✕ does.
 static void card_act_ignore(void) {
     card_two();
-    C.ignore = true;
+    C.ignore_on = true;
     const uint32_t rev = M.revision;
     CHECK(act(POD_A_NEED_IGNORE, "c1", 2000) && out_is(POD_FX_NEEDS_IGNORE, "a2", "c1"));
     CHECK(C.up && R.drop && R.redraw && !strcmp(page_id(), "c3") && M.needs.row[M.needs.index].state == HT_NEED_OPENED);
@@ -381,7 +381,7 @@ static void card_act_ignore(void) {
     CHECK(!C.up && R.drop && R.redraw && M.needs.count == 0 && M.needs.total == 0);
     // A stale hit, drawn for another page than the one up now: nothing clears.
     card_two();
-    C.ignore = true;
+    C.ignore_on = true;
     CHECK(act(POD_A_NEED_IGNORE, "c9", 2000) && R.out.fx == POD_FX_NONE && C.up && !R.drop && !R.redraw);
     CHECK(pod_card_turn(&M, &C, 1, 2100, &R) && !strcmp(page_id(), "c3"));
     CHECK(act(POD_A_NEED_IGNORE, "c1", 2200) && R.out.fx == POD_FX_NONE && C.up && !R.drop && !R.redraw);
@@ -392,11 +392,11 @@ static void card_act_ignore(void) {
     CHECK(M.needs.count == 2 && M.needs.row[0].state == HT_NEED_ASIDE);
     // No page at all: the screen closes.
     needs_fresh();
-    C.up = C.ignore = true;
+    C.up = C.ignore_on = true;
     CHECK(act(POD_A_NEED_IGNORE, "", 2000) && R.out.fx == POD_FX_NONE && !C.up && R.drop);
     // A hit drawn before the Reply's scene does nothing.
     card_short();
-    C.ignore = true;
+    C.ignore_on = true;
     reply_up();
     CHECK(!act(POD_A_NEED_IGNORE, "c1", 2100) && C.up && C.replying && R.out.fx == POD_FX_NONE && M.needs.count == 1);
 }

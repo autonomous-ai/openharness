@@ -328,7 +328,7 @@ static bool need_screen(const char *screen)
     N.card.up = true;
     if (!strncmp(page, "ignored", 7)) {   // its ✕, to a daemon that takes needs.ignore
         pod_card_res_t r;
-        N.card.ignore = true;
+        N.card.ignore_on = true;
         pod_card_act(&M, &N.card, POD_A_NEED_IGNORE, id, T0, &r);
         return true;
     }

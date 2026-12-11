@@ -49,9 +49,9 @@ const ht_need_t *pod_card_hit_page(const pod_model_t *, const char *hit_id); // 
 
 // The card's own action at a lift (after the owner's geometry: the hit under the finger, no drag). False: a hit drawn
 // before or after the Reply's scene (POD_A_TALK while none records, or another action while one does), nothing done.
-// True: the glass may change. NEED_ASIDE closes. NEED_IGNORE with c->ignore: the page's row leaves the list
+// True: the glass may change. NEED_ASIDE closes. NEED_IGNORE with c->ignore_on: the page's row leaves the list
 // (ht_needs_drop) and res->out is NEEDS_IGNORE(page agent, row id); the page that follows came by itself, else the
-// screen closes; a hit drawn for another page clears nothing. Without c->ignore, or with no page, it closes as
+// screen closes; a hit drawn for another page clears nothing. Without c->ignore_on, or with no page, it closes as
 // NEED_ASIDE does. NEED_OPEN: a pane row of an agent the model holds closes, res->face names it (the owner opens its
 // screen with its effect) and res->out is AGENT_OPEN(agent, "") for when that open emits none; any other page:
 // res->out = AGENT_OPEN(page agent, row id). NEED_REPLY: VOICE_BEGIN(agent, row) and the Reply records. NEED_CLARIFY:

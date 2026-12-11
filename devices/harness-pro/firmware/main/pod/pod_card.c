@@ -261,7 +261,7 @@ bool pod_card_act(pod_model_t *m, pod_card_t *c, pod_action_t action, const char
         card_close(m, c, now_ms, res);
         return true;
     case POD_A_NEED_IGNORE:
-        if (!c->ignore || !ht_needs_page(n)) card_close(m, c, now_ms, res);   // an older daemon: the row stays, set aside
+        if (!c->ignore_on || !ht_needs_page(n)) card_close(m, c, now_ms, res);   // an older daemon: the row stays, set aside
         else if (page) card_ignore(m, c, page, now_ms, res);                  // else drawn for another page: nothing
         return true;
     case POD_A_NEED_OPEN: {
