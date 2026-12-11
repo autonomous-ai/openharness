@@ -805,7 +805,9 @@ class WorkflowTests(unittest.TestCase):
                          "jobs:\n  gate:\n    steps: [{run: python3 scripts/gate.py}]\n",
                          "on:\n  workflow_dispatch:\n    inputs:\n      run:\n        type: string\n"
                          "jobs:\n  gate:\n    steps:\n      - run: echo\n",
-                         "jobs:\n  gate:\n    steps: &steps\n      - run: python3 scripts/gate.py\n"):
+                         "jobs:\n  gate:\n    steps: &steps\n      - run: python3 scripts/gate.py\n",
+                         *(f"jobs:\n  gate:\n    steps:\n      - run: echo{line_break}      - run: python3 scripts/gate.py\n"
+                           for line_break in ("\x85", " ", " "))):
             with self.subTest(workflow=workflow):
                 with self.assertRaises(ValueError):
                     unisolated(workflow)
