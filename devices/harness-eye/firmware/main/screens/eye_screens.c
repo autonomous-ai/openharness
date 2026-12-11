@@ -15,6 +15,7 @@ _Static_assert(HT_WIDTH == 412 && HT_HEIGHT == 412, "the Eye's glass is 412 x 41
 enum {
     MID = HT_WIDTH / 2,          // the glass's centre, both ways
     TEXT_R = 194,                // text stays inside the capture ring's band (197..200 from the centre)
+    VERDICT_R = 181,             // the Verdict's text, 16 px inside the ring's inner edge: it never crowds the ring
     BIG_W = 308, MID_W = 284,    // the mockup's .big and .mid boxes (52 and 64 px from each side)
     KICK_Y = 58,                 // the mockup's one-line header (.kick)
     ASKER_Y = 44, ENGINE_Y = 64, // the asker line and the engine under it, both above the frame
@@ -39,11 +40,12 @@ static int iabs(int a) { return a < 0 ? -a : a; }
 
 // The widest centred line whose box (rows y..y+h) stays inside the text circle: its chord at the box's row farthest
 // from the centre.
-static int chord(int y, int h)
+static int chord_in(int r, int y, int h)
 {
     int dy = imax(iabs(y - MID), iabs(y + h - MID));
-    return dy >= TEXT_R ? 0 : 2 * (int)ht_pro_isqrt((unsigned)(TEXT_R * TEXT_R - dy * dy));
+    return dy >= r ? 0 : 2 * (int)ht_pro_isqrt((unsigned)(r * r - dy * dy));
 }
+static int chord(int y, int h) { return chord_in(TEXT_R, y, h); }
 
 // text as face f draws it into out (HT_TEXT_BYTES), cut at a character and ended with … when it is wider than width px
 // or longer than a run holds. ht_pro_text's own cut ends with "...": the Eye's faces carry … (gen_fonts.py --eye).
@@ -206,28 +208,56 @@ static const char *split(const char *shown, const ht_pro_font_t *f, int width, c
     return shown + end;
 }
 
-// The Verdict's text, centred on the glass, in the largest Eye face that holds it in at most two lines inside the
-// ring: a short "✓ Pass" reads from across the bench, a long text still fits. One face for the whole text, as a show
-// is one text. Sixty wide letters fit no face: ey_14 then cuts what a third line would hold with … on the second.
+// shown in two lines of at most width px: broken at the word that makes the longer line shortest, so neither line is
+// left with a word alone; with no word break that fits, the longest start that fits and the rest, for the caller to
+// cut. Whether both lines fit.
+static bool two_lines(const char *shown, const ht_pro_font_t *f, int width, char first[HT_TEXT_BYTES],
+                      const char **rest)
+{
+    size_t at = 0;
+    int best = width + 1;
+    for (size_t k = 1; shown[k] && k < HT_TEXT_BYTES; k++) {
+        if (shown[k] != ' ' || shown[k - 1] == ' ') continue;
+        memcpy(first, shown, k);
+        first[k] = 0;
+        const char *r = shown + k;
+        while (*r == ' ') r++;
+        int w = imax(ht_pro_width(f, first), ht_pro_width(f, r));
+        if (w < best) best = w, at = k;
+    }
+    if (!at) {
+        *rest = split(shown, f, width, first);
+        return ht_pro_width(f, *rest) <= width;
+    }
+    memcpy(first, shown, at);
+    first[at] = 0;
+    for (*rest = shown + at; **rest == ' ';) (*rest)++;
+    return true;
+}
+
+// The Verdict's text, centred on the glass, in the largest Eye face that holds it in at most two lines 16 px inside
+// the ring: a short "✓ Pass" reads from across the bench, a long text still fits. One face for the whole text, as a
+// show is one text. Sixty wide letters fit no face: ey_14 then cuts what a third line would hold with … on the second.
 static void verdict_text(ht_scene_t *s, const char *text, uint16_t ink)
 {
     static const ht_pro_font_t *const faces[] = {&ey_30, &ey_24, &ey_17, &ey_14};
     char shown[EYE_TEXT_BYTES + 8], first[HT_TEXT_BYTES];
     const ht_pro_font_t *f = NULL;
     const char *rest = "";
+    int width = 0;
     for (size_t i = 0; i < sizeof faces / sizeof faces[0]; i++) {
         f = faces[i];
-        int h = f->height;
+        int h = f->height, one = chord_in(VERDICT_R, MID - h / 2, h);
         ht_display_text_ex(shown, sizeof shown, text, f);
-        if (ht_pro_width(f, shown) <= chord(MID - h / 2, h)) {
-            line(s, MID - h / 2, f, ink, HT_WIDTH, shown);
+        if (ht_pro_width(f, shown) <= one) {
+            line(s, MID - h / 2, f, ink, one, shown);
             return;
         }
-        rest = split(shown, f, chord(MID - h, h), first);
-        if (ht_pro_width(f, rest) <= chord(MID, h)) break;
+        width = chord_in(VERDICT_R, MID - h, h);   // both lines' rows reach h from the centre
+        if (two_lines(shown, f, width, first, &rest)) break;
     }
-    line(s, MID - f->height, f, ink, HT_WIDTH, first);
-    line(s, MID, f, ink, HT_WIDTH, rest);
+    line(s, MID - f->height, f, ink, width, first);
+    line(s, MID, f, ink, width, rest);
 }
 
 void eye_screens_build(ht_scene_t *s, const eye_view_t *v, uint32_t now_ms)
