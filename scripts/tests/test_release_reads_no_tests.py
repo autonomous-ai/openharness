@@ -14,8 +14,8 @@ ROOT = Path(__file__).resolve().parents[2]
 # The one workflow that runs the scripts/tests suite.
 TEST_RUNNER = ".github/workflows/ci.yml"
 
-# No tracked file but the tests themselves, their runner and prose names this path, as a path or a package name in
-# these spellings: scripts/tests, scripts\tests, scripts\\tests, scripts.tests, "scripts", "tests",
+# No tracked file but the tests themselves, their runner, prose and PATH_TABLES names this path, as a path or a
+# package name in these spellings: scripts/tests, scripts\tests, scripts\\tests, scripts.tests, "scripts", "tests",
 # "scripts" + "/tests", scripts/./tests. Plain groups only: git grep -E reads the same pattern. Each repeat takes one
 # separator and the quotes and spaces before it, which never overlap, so a near miss fails in linear time.
 NAMES_TESTS = re.compile(r"""scripts([ '"]*[,/\\+.])+[ '"]*tests""", re.IGNORECASE)
@@ -55,8 +55,6 @@ TOP_LEVEL_PERMISSIONS = re.compile(r"^permissions:\s*(\{\}\s*$|\n  \S)", re.MULT
 # A line that names scripts/tests/ or "tests" without reading it: (file, the whole line, stripped) -> why. Only a line
 # equal to that text is exempt, and the text is in its file once.
 NOT_A_READ = {
-    ("scripts/ci-plan.py", 'ALSO.update({path: "cross-read-scan" for path in ("scripts/ci-plan.py", '
-                           '"scripts/tests/test_ci_plan.py",'): "a path the CI planner matches changes against",
     ("scripts/ci-plan.py", 'COMPONENTS = {"cli": "cli", "tests": "cli", "desktop": "desktop", "tui": "tui", '
                            '"backend": "backend",'): "the planner's table of top-level folders and their components",
     ("scripts/record-ci-validation.py", "# The CLI's and the backend's release commands are here for "
@@ -67,6 +65,11 @@ NOT_A_READ = {
     ("docs/performance/2026-10-03-desktop-vm-runner.json", '"command": "PYTHONPATH=scripts/tests python3 -m unittest '
                                                            'test_desktop_tests test_validate_change -v",'):
         "a recorded command in a measurement report",
+}
+# A file whose tables, comments and matches name scripts/tests/ as a path, loading nothing from it: path -> why. It is
+# exempt from NAMES_TESTS alone; every READS_TESTS pattern still applies to it.
+PATH_TABLES = {
+    "scripts/ci-plan.py": "the CI planner names the paths it selects checks on; it loads nothing from them",
 }
 
 
@@ -119,6 +122,12 @@ def offending_lines(path, patterns, skip_comments=False):
         if any(pattern.search(line) for pattern in patterns):
             found.append(f"{path}:{number}: {line.strip()}")
     return found
+
+
+def script_checks(path):
+    """What a script outside scripts/tests/ is checked with: every load form, and NAMES_TESTS unless it is a path
+    table."""
+    return (*(() if path in PATH_TABLES else (NAMES_TESTS,)), *READS_TESTS)
 
 
 def permission_values(source):
@@ -241,7 +250,7 @@ LINES = (
 class ReleaseReadsNoTestsTests(unittest.TestCase):
     def test_no_file_but_the_tests_their_runner_and_prose_names_scripts_tests(self):
         files = [path for path in naming_tests() if not path.startswith("scripts/tests/") and path != TEST_RUNNER
-                 and not path.lower().endswith(".md")]
+                 and not path.lower().endswith(".md") and path not in PATH_TABLES]
         self.assertIn("device-app/scripts/test_release_workflow.py", files)
         found = [line for path in files for line in offending_lines(path, [NAMES_TESTS])]
         self.assertEqual(found, [], "only scripts/tests/ and ci.yml may name scripts/tests/; move what these need")
@@ -256,9 +265,17 @@ class ReleaseReadsNoTestsTests(unittest.TestCase):
         files = [path for path in tracked("scripts") if not path.startswith("scripts/tests/")]
         self.assertIn("scripts/check-desktop-publication-gcs.py", files)
         # A full-line comment loads nothing; a trailing one is still checked with its line.
-        found = [line for path in files for line in offending_lines(path, (NAMES_TESTS, *READS_TESTS),
-                                                                    skip_comments=True)]
+        found = [line for path in files for line in offending_lines(path, script_checks(path), skip_comments=True)]
         self.assertEqual(found, [], "scripts outside scripts/tests/ may not read from it; move the file under scripts/")
+
+    def test_a_path_table_is_still_checked_for_loads(self):
+        # PATH_TABLES lifts NAMES_TESTS alone: a path still passes there, a load from tests/ still fails.
+        checks = script_checks("scripts/ci-plan.py")
+        self.assertFalse(any(check.search('if path.startswith("scripts/tests/"):') for check in checks))
+        for line in ('sys.path.insert(0, str(Path(__file__).with_name("tests")))', 'HERE / "tests"',
+                     "from tests import helper"):
+            with self.subTest(line=line):
+                self.assertTrue(any(check.search(line) for check in checks))
 
     def test_ci_runs_the_tests_with_no_secret_and_no_write_permission(self):
         # ci.yml may run scripts/tests/ only while that run is read-only: its own top-level permissions, each read or
