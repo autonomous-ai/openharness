@@ -8,6 +8,7 @@
 //
 // Everything the Eye sends is a device's bytes, so it is read field by field, each checked for its type and bound,
 // and handed on as a new object of those fields alone.
+import { PTY_HOST_PANE } from '../../lib/ptyHost/instance.js'
 import { CABLE_MAX_PAYLOAD, CableType, encodeCableFrame } from '../cableFrame.js'
 
 export const EYE_PRODUCT = 'eye'
@@ -23,6 +24,19 @@ export const EYE_ASK_STREAMS = 6
 /** The command's parents it sends, nearest first: the pane's own process is among the first few, so the cut keeps
  *  the proof, and a wrapper chain deeper than this (npx, a sandbox launcher) still fits one body. */
 export const EYE_ANCESTORS_MAX = 32
+/** A tmux pane; a pty host's (Windows) is PTY_HOST_PANE. */
+const TMUX_PANE = /^%\d{1,9}$/
+const isPid = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) > 0
+
+/** Who asks, as the command sends it and the module takes it: a tmux or pty host pane and 1 to EYE_ANCESTORS_MAX parents'
+ *  pids; null for anything else. The command checks it too: a pane the module would refuse (a HARNESS_PANE set by hand
+ *  on Windows) is no agent, not an Eye that did not answer. */
+export function eyeCaller(pane: unknown, ancestors: unknown): { pane: string; ancestors: number[] } | null {
+  return typeof pane === 'string' && (TMUX_PANE.test(pane) || PTY_HOST_PANE.test(pane))
+    && Array.isArray(ancestors) && ancestors.length >= 1 && ancestors.length <= EYE_ANCESTORS_MAX && ancestors.every(isPid)
+    ? { pane, ancestors }
+    : null
+}
 
 export type EyeKind = 'look' | 'listen'
 // frame: a Himax that will not start, or an image over the bound.

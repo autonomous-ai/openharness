@@ -2,8 +2,8 @@
  * `harness eye look | listen <s> | show "<text>"`: an agent of any engine, in its own Harness pane, asks the Eye on this
  * computer to see or hear the device under test, or shows a line on it (docs/plans/2026-12-11-eye-host-design.md,
  * docs/plans/2026-12-11-eye-every-engine-design.md). The command sends its pane, proven by its parents, and the module
- * asks the core whose agent that pane is. The devices' eye module answers: `look` and `listen` as a keyed stream of the devices' listener (status lines, then one done line), `show` as
- * one message.
+ * asks the core whose agent that pane is. The devices' eye module answers: `look` and `listen` as a keyed stream of the
+ * devices' listener (status lines, then one done line), `show` as one message.
  *
  * There is no consent step (the user's word on #5157): an ask takes its turn in line, and the Eye shows who looks and
  * lights its red dot while it captures. Off is the device's alone: an ask while the Eye is off is exit 4, and the
@@ -12,7 +12,7 @@
  */
 import { randomBytes } from 'node:crypto'
 import { isAbsolute } from 'node:path'
-import { EYE_ANCESTORS_MAX, EYE_WHY, eyeText, listenSeconds, type EyeAskLine, type EyeDone, type EyeKind } from '../cable/eye/eyeWire.js'
+import { EYE_ANCESTORS_MAX, EYE_WHY, eyeCaller, eyeText, listenSeconds, type EyeAskLine, type EyeDone, type EyeKind } from '../cable/eye/eyeWire.js'
 import { askDevices, streamDevices, type StreamRefusal } from '../devices/listenerClient.js'
 import { runningPane, windowsRunningPane } from '../lib/callerPane.js'
 
@@ -131,12 +131,13 @@ export async function runEye(args: string[], deps: EyeCommandDeps): Promise<numb
     deps.out(proven.refused)
     return 5
   }
-  if (!proven.pane || !proven.ancestors) {
+  // Nearest first: the pane's own process is among the first few, so the cut keeps the proof. No pane, or one the
+  // module would refuse, is no agent.
+  const caller = eyeCaller(proven.pane, proven.ancestors?.slice(0, EYE_ANCESTORS_MAX))
+  if (!caller) {
     deps.out(EYE_WHY.notAgent)
     return 5
   }
-  // Nearest first: the pane's own process is among the first few, so the cut keeps the proof.
-  const caller = { pane: proven.pane, ancestors: proven.ancestors.slice(0, EYE_ANCESTORS_MAX) }
 
   if (message.type === 'eyeShow') {
     const ask = deps.ask ?? askDevices

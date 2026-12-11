@@ -11,12 +11,11 @@ import type { AgentView } from '../../core/api.js'
 import { engineName } from '../../lib/agentNames.js'
 import { engineLab } from '../../lib/engineLabs.js'
 import { errorKind } from '../../lib/log.js'
-import { PTY_HOST_PANE } from '../../lib/ptyHost/instance.js'
 import { REFUSED, type ListenerHandler, type ListenerStream, type ListenerStreamHandler } from '../../services/devicesListener.js'
 import { createEyeFiles } from './eyeFiles.js'
 import { createEyeLink, type EyeLink } from './eyeLink.js'
 import { createEyeQueue, type EyeAsker, type EyeCaller, type EyeTicket } from './eyeQueue.js'
-import { EYE_ANCESTORS_MAX, EYE_ASK_STREAMS, EYE_ID, EYE_LISTEN_S, EYE_WHY, eyeText, type EyeActivity, type EyeAskLine,
+import { EYE_ASK_STREAMS, EYE_ID, EYE_LISTEN_S, EYE_WHY, eyeCaller, eyeText, type EyeActivity, type EyeAskLine,
   type EyeDone, type EyeKind, type EyeMessage } from './eyeWire.js'
 
 type EyeState = Omit<Extract<EyeMessage, { t: 'eye.state' }>, 't'>
@@ -64,24 +63,15 @@ const NAME_MAX = 64
 const CONTROL = /[\u0000-\u001f\u007f-\u009f]/g
 const ASK_FIELDS = new Set(['type', 'key', 'kind', 'secs', 'pane', 'ancestors'])
 const SHOW_FIELDS = new Set(['type', 'text', 'pane', 'ancestors'])
-/** A tmux pane; a pty host's (Windows) is PTY_HOST_PANE. */
-const TMUX_PANE = /^%\d{1,9}$/
 /** What the Eye has said of itself since it greeted: nothing yet. */
 const UNSAID: EyeState = { on: false, lens: 'unknown', aimed: false }
 
 interface Caller { pane: string; ancestors: number[] }
 interface Request extends Caller { key: string; kind: EyeKind; secs?: number }
 
-const isPid = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) > 0
-
 /** Only the fields the command sends, each as it sends it: anything else is not `harness eye`. */
 function callerOf(message: Record<string, unknown>, fields: ReadonlySet<string>): Caller | null {
-  const { pane, ancestors } = message
-  return Object.keys(message).every((field) => fields.has(field))
-    && typeof pane === 'string' && (TMUX_PANE.test(pane) || PTY_HOST_PANE.test(pane))
-    && Array.isArray(ancestors) && ancestors.length >= 1 && ancestors.length <= EYE_ANCESTORS_MAX && ancestors.every(isPid)
-    ? { pane, ancestors }
-    : null
+  return Object.keys(message).every((field) => fields.has(field)) ? eyeCaller(message.pane, message.ancestors) : null
 }
 
 function requestOf(message: Record<string, unknown>): Request | null {
