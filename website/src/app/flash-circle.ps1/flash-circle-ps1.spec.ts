@@ -393,6 +393,39 @@ if ($script:Requests.Count) { throw ('downloaded with a pinned zip in the cache:
 `, mirrorEnvironment);
   }, 25_000);
 
+  // A junction needs no admin, so any program running as the same user can make one: the esptool that runs would come
+  // from a folder the zip never wrote, which can change after the check.
+  windowsIt("unpacks a cached zip afresh over an esptool folder that is a junction, and leaves the junction's target as it was", () => {
+    expectFixture(`${mirrorFixture}
+$target = Join-Path $CACHE_DIR 'elsewhere'
+[System.IO.Compression.ZipFile]::ExtractToDirectory($pinnedZip, $target)
+New-Item -ItemType Directory -Force -Path (Split-Path -Parent $installDir) | Out-Null
+New-Item -ItemType Junction -Path $installDir -Target $target | Out-Null
+Copy-Item -LiteralPath $pinnedZip -Destination $cacheZip
+Invoke-Install
+if ((Get-Item -LiteralPath $installDir -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'the junction was kept as the esptool folder' }
+Assert-PinnedInstalled
+if ($script:Requests.Count) { throw ('downloaded with a pinned zip in the cache: ' + ($script:Requests -join ' ')) }
+if ((Get-Content -LiteralPath (Join-Path $target 'esptool.exe')) -ne 'the pinned esptool') { throw 'the junction target was changed' }
+`, mirrorEnvironment);
+  }, 25_000);
+
+  windowsIt("unpacks a cached zip afresh over an esptool folder holding a junction, and deletes the junction as a link", () => {
+    expectFixture(`${mirrorFixture}
+$outside = Join-Path $CACHE_DIR 'outside'
+New-Item -ItemType Directory -Force -Path $outside | Out-Null
+Set-Content -LiteralPath (Join-Path $outside 'keep.txt') -Value 'keep' -Encoding ascii
+[System.IO.Compression.ZipFile]::ExtractToDirectory($pinnedZip, $installDir)
+New-Item -ItemType Junction -Path (Join-Path $installDir 'link') -Target $outside | Out-Null
+Copy-Item -LiteralPath $pinnedZip -Destination $cacheZip
+try { Invoke-Install } catch { throw ('the install failed on the junction: ' + $_.Exception.Message) }
+if (-not (Test-Path -LiteralPath (Join-Path $outside 'keep.txt'))) { throw 'the folder was deleted through the junction' }
+if (@(Get-ChildItem -LiteralPath $installDir -Recurse -Force | Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint }).Count) { throw 'the junction was kept in the esptool folder' }
+Assert-PinnedInstalled
+if ($script:Requests.Count) { throw ('downloaded with a pinned zip in the cache: ' + ($script:Requests -join ' ')) }
+`, mirrorEnvironment);
+  }, 25_000);
+
   windowsIt("keeps a download that matches its pin in the cache, for the next run to check", () => {
     expectFixture(`${mirrorFixture}
 $script:Files[$mirror] = $pinnedZip
