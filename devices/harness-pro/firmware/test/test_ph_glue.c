@@ -4690,9 +4690,10 @@ static void needs_check_takes_no_touch(void) {
 // The holiday look (#5141): the glue switches it by the device's local date alone, on every render: the hat (the one crisp run) and
 // the room's snow from 1 to 25 December, today's look outside it and while the wall clock is unset.
 static int crisp_runs(void) { int n = 0; for (int i = 0; i < S.count; i++) n += S.runs[i].pro_kind == POD_CELL && S.runs[i].text[2]; return n; }
+static bool flakes_run(const ht_run_t *r) { return r->pro_kind < POD_KIND_BASE && r->fg == ht_rgb(0xF6F3EE) && (r->w == 2 || r->w == 4); }
 static int flakes(void) {
     int n = 0;
-    for (int i = 0; i < S.count; i++) n += S.runs[i].pro_kind < POD_KIND_BASE && S.runs[i].fg == ht_rgb(0xF6F3EE) && (S.runs[i].w == 2 || S.runs[i].w == 4);
+    for (int i = 0; i < S.count; i++) n += flakes_run(&S.runs[i]);
     return n;
 }
 static void xmas_by_the_wall(void) {
@@ -4729,8 +4730,45 @@ static void xmas_by_the_wall(void) {
     CHECK(crisp_runs() == 0);
 }
 
+// In season a working Codex's thought never lands on its hat: a two-line thought that would clamp to the top of the glass onto the hat is
+// one row, cut with the ellipsis, so the bubble and its dots stay clear of the hat's ink at every step of the loop (#5141 review).
+static bool hat_ink(int *x0, int *y0, int *x1, int *y1) {
+    static ht_scene_t h;
+    static uint16_t px[720 * 720];
+    ht_scene_clear(&h, 0);
+    for (int i = 0; i < S.count; i++) if (S.runs[i].pro_kind == POD_CELL && S.runs[i].text[2]) h.runs[h.count++] = S.runs[i];
+    if (h.count != 1) return false;
+    ht_raster(&h, (ht_rect_t){0, 0, 720, 720}, px);
+    *x0 = *y0 = 720; *x1 = *y1 = -1;
+    for (int y = 0; y < 720; y++)
+        for (int x = 0; x < 720; x++)
+            if (px[y * 720 + x]) { if (x < *x0) *x0 = x; if (y < *y0) *y0 = y; if (x > *x1) *x1 = x; if (y > *y1) *y1 = y; }
+    return *x1 >= 0;
+}
+static void xmas_thought_clears_the_hat(void) {
+    fresh();
+    pod_model_turn(&U.model, "a2", "started", NULL, 0, 10);
+    pod_model_turn(&U.model, "a2", "activity", "Fixed the cable resync. Tests pass on the host and the device, and the frame is back.", 20, 10);
+    to_agent(0, 1);
+    pod_model_wall(&U.model, 1797163200u, 0, true, 2000);   // 13 Dec
+    for (uint32_t t = 2000; t < 6000; t += 100) {
+        render(t);
+        int x0, y0, x1, y1;
+        CHECK(hat_ink(&x0, &y0, &x1, &y1));
+        for (int i = 0; i < S.count; i++) {
+            const ht_run_t *r = &S.runs[i];
+            if (r->pro_kind == POD_CELL || flakes_run(r) || r->y + r->pro_height <= 96) continue;   // the pet, its hat, the snow, the name
+            const bool clear = r->x > x1 || r->x + r->w <= x0 || r->y > y1 || r->y + r->pro_height <= y0;
+            if (!clear) fprintf(stderr, "t %u run %d (%d,%d %dx%d) over the hat (%d,%d)-(%d,%d)\n", t, i, r->x, r->y, r->w, r->pro_height, x0, y0, x1, y1);
+            CHECK(clear);
+        }
+    }
+    pod_model_reset(&U.model);
+}
+
 int main(void) {
     xmas_by_the_wall();
+    xmas_thought_clears_the_hat();
     notify_while_looking();
     overview_pages();
     bottom_up_goes_back();

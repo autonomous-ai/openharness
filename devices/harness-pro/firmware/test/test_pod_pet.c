@@ -786,13 +786,14 @@ static void pet_test_xmas_sprite(void)
     pod_pet_season(false);
 }
 // The sprite sits where the generator measured it: at the room's 2x the hat's brim is on Claude's head, not beside it. Each scene's
-// art is drawn at least once in a loop (no scene stands bare), and the room's rise (its bubbles' clearance) is its own reach.
+// art is drawn at least once in a loop (no scene stands bare), and the room's reach (its bubbles' clearance: how far the art rises over the
+// ink block and reaches left of the centre) is its own.
 static void pet_test_xmas_place(void)
 {
     pod_pet_season(true);
     for (unsigned e = 0; e < 2; e++)
         for (unsigned k = 0; k < NSCENES; k++) {
-            int reach = 0, h = pod_pet_ink_h(engines[e], scenes[k], scenes[k] == POD_SCENE_WORK_ALT ? 280 : 260, 16);
+            int reach = 0, left = 0, h = pod_pet_ink_h(engines[e], scenes[k], scenes[k] == POD_SCENE_WORK_ALT ? 280 : 260, 16);
             bool inked = false;
             for (uint32_t t = 0; t <= 6000; t += 33) {
                 static ht_scene_t s;
@@ -806,12 +807,15 @@ static void pet_test_xmas_place(void)
                 inked = true;
                 const int ink_top = -side / 2 + (2 * side - h) / 2;   // the 2x square is (-side / 2, -side / 2, 2 * side)
                 if (ink_top - hat->y > reach) reach = ink_top - hat->y;
+                if (side / 2 - hat->x > left) left = side / 2 - hat->x;   // the square's centre column is side / 2
             }
             CHECK(inked);
-            CHECK(pod_pet_xmas_rise(engines[e], scenes[k]) == reach);
+            const pod_xmas_reach_t r = pod_pet_xmas_reach(engines[e], scenes[k]);
+            CHECK(r.rise == reach && r.left == left && left > 0);
         }
     pod_pet_season(false);
-    CHECK(pod_pet_xmas_rise("claude", POD_SCENE_REST) == 0);
+    const pod_xmas_reach_t none = pod_pet_xmas_reach("claude", POD_SCENE_REST);
+    CHECK(none.rise == 0 && none.left == 0);
 }
 // The "?" bubble beside the asking pet is where it is today: the hat does not push it.
 static void pet_test_xmas_ask_bubble(void)
