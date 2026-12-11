@@ -1,4 +1,5 @@
-// The lens check (core/eye_lens.h) on synthetic 320 x 240 frames: dark, covered, clear, and the strict dark bound.
+// The lens check (core/eye_lens.h) on synthetic 320 x 240 frames: dark, covered, clear, a dim room, and the strict
+// dark bound.
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -20,6 +21,40 @@ static uint16_t rgb(unsigned r8, unsigned g8, unsigned b8)
 
 // A grey of level v; its luma is exactly v when v is a multiple of 8 (the header's rule).
 static uint16_t grey(unsigned v) { return rgb(v, v, v); }
+
+// The header's measure of one pixel.
+static unsigned luma_of(uint16_t px)
+{
+    const unsigned r = (px >> 11) << 3, g = ((px >> 5) & 0x3f) << 2, b = (px & 0x1f) << 3;
+    return (77 * r + 150 * g + 29 * b) >> 8;
+}
+
+// The greyest pixel whose luma is exactly l (0..255), so a frame can sit at any level, not only multiples of 8.
+static uint16_t at_luma(unsigned l)
+{
+    uint16_t best = 0;
+    unsigned best_tint = ~0u;
+    for (unsigned px = 0; px <= 0xffff; px++) {
+        if (luma_of((uint16_t)px) != l) continue;
+        const int r = (int)((px >> 11) << 3), g = (int)(((px >> 5) & 0x3f) << 2), b = (int)((px & 0x1f) << 3);
+        const unsigned tint = (unsigned)(abs(r - g) + abs(g - b));
+        if (tint < best_tint) {
+            best_tint = tint;
+            best = (uint16_t)px;
+        }
+    }
+    CHECK(best_tint != ~0u && luma_of(best) == l);
+    return best;
+}
+
+// 4 x 4 squares at luma l - 8 and l + 8, so the samples (every 4th pixel of every 4th row) see both in equal number:
+// mean luma exactly l, and a spread of 8, the texture of a real scene rather than a covered lens.
+static void textured(unsigned l)
+{
+    const uint16_t lo = at_luma(l - 8), hi = at_luma(l + 8);
+    for (unsigned y = 0; y < H; y++)
+        for (unsigned x = 0; x < W; x++) frame[y * W + x] = ((x / 4 + y / 4) & 1) ? hi : lo;
+}
 
 static void fill(uint16_t px)
 {
@@ -43,13 +78,18 @@ static void black_with_noise(void)
     CHECK(eye_lens_judge(frame, W, H) == EYE_SEEN_COVERED);
 }
 
-// A checkerboard of luma 8 and 64 (mean 36): dark, but with texture, so not covered. The squares are 4 x 4 so the
-// samples (every 4th pixel of every 4th row) see both levels.
+// Lights off: mean luma 8 with a scene's texture is dark, not covered.
 static void dark_textured(void)
 {
-    for (unsigned y = 0; y < H; y++)
-        for (unsigned x = 0; x < W; x++) frame[y * W + x] = ((x / 4 + y / 4) & 1) ? grey(64) : grey(8);
+    textured(8);
     CHECK(eye_lens_judge(frame, W, H) == EYE_SEEN_DARK);
+}
+
+// A normal dim room: the bench measured mean luma 25 on a usable photo. It is sent.
+static void dim_room(void)
+{
+    textured(25);
+    CHECK(eye_lens_judge(frame, W, H) == EYE_SEEN_CLEAR);
 }
 
 // Colour bars over the top two thirds, a grey ramp below.
@@ -75,10 +115,9 @@ static void mid_grey(void)
 // The dark bound is strict: a mean luma of exactly EYE_DARK_LUMA is clear, one level under is not.
 static void dark_bound(void)
 {
-    _Static_assert(EYE_DARK_LUMA % 8 == 0, "the test's grey needs an exact luma");
-    fill(grey(EYE_DARK_LUMA));
+    fill(at_luma(EYE_DARK_LUMA));
     CHECK(eye_lens_judge(frame, W, H) == EYE_SEEN_CLEAR);
-    fill(grey(EYE_DARK_LUMA - 8));
+    fill(at_luma(EYE_DARK_LUMA - 1));
     CHECK(eye_lens_judge(frame, W, H) != EYE_SEEN_CLEAR);
 }
 
@@ -87,6 +126,7 @@ int main(void)
     black();
     black_with_noise();
     dark_textured();
+    dim_room();
     test_pattern();
     mid_grey();
     dark_bound();
