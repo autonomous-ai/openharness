@@ -7,7 +7,7 @@ import { createEyeLink, type EyeLink } from './eyeLink.js'
 import type { EyeHostMessage, EyeMessage } from './eyeWire.js'
 
 const ASK = '0123456789abcdef0123456789abcdef'
-const ASK_MESSAGE: EyeHostMessage = { t: 'eye.ask', ask: ASK, agent: 'Builder08', engine: 'Claude Code', lab: 'Anthropic', kind: 'look' }
+const LOOK: EyeHostMessage = { t: 'eye.look', ask: ASK, agent: 'Builder08', engine: 'Claude Code', lab: 'Anthropic', kind: 'look' }
 
 function eyePort(path = '/dev/cu.usbmodem5A7B0103', serialNumber = '5a7b', session = '1'): DialPort {
   return { path, vendorId: EYE_VENDOR_ID, productId: EYE_PRODUCT_ID, serialNumber, session, iface: EYE_INTERFACE }
@@ -64,7 +64,7 @@ describe('eyeLink', () => {
     await settle()
     expect(eye.opened).toBe(1)
 
-    expect(link.send(ASK_MESSAGE)).toBe(false)
+    expect(link.send(LOOK)).toBe(false)
     expect(eye.received).toEqual([])
 
     eye.hello()
@@ -74,9 +74,64 @@ describe('eyeLink', () => {
     // The firmware's eye.state right after welcome reaches heard; hello and pong never do.
     expect(heard).toEqual([{ t: 'eye.state', lens: 'clear', aimed: true, on: true }])
 
-    expect(link.send(ASK_MESSAGE)).toBe(true)
-    expect(eye.received.slice(1)).toEqual([ASK_MESSAGE])
+    expect(link.send(LOOK)).toBe(true)
+    expect(eye.received.slice(1)).toEqual([LOOK])
     expect(eye.lastAsk()).toBe(ASK)
+  })
+
+  it('an Eye that is off answers each eye.look with eye.fail off', async () => {
+    const { eye, link, open, heard } = make()
+    link.seen([eyePort()], open)
+    await settle()
+    eye.hello()
+    await settle()
+    eye.state({ lens: 'clear', aimed: true, on: false })
+    await settle()
+    heard.length = 0
+
+    expect(link.send(LOOK)).toBe(true)
+    await settle()
+    expect(heard).toEqual([{ t: 'eye.fail', ask: ASK, why: 'off' }])
+
+    eye.state({ lens: 'clear', aimed: true, on: true })
+    await settle()
+    heard.length = 0
+    const second = 'fedcba9876543210fedcba9876543210'
+    expect(link.send({ ...LOOK, ask: second })).toBe(true)
+    await settle()
+    expect(heard).toEqual([])
+    expect(eye.lastAsk()).toBe(second)
+
+    // Off mid-look stops the capture.
+    eye.state({ lens: 'clear', aimed: true, on: false })
+    await settle()
+    expect(heard).toEqual([
+      { t: 'eye.state', lens: 'clear', aimed: true, on: false },
+      { t: 'eye.fail', ask: second, why: 'off' },
+    ])
+  })
+
+  it('an eye.look while another runs gets eye.fail busy', async () => {
+    const { eye, link, open, heard } = make()
+    link.seen([eyePort()], open)
+    await settle()
+    eye.hello()
+    await settle()
+    heard.length = 0
+    const second = 'fedcba9876543210fedcba9876543210'
+
+    expect(link.send(LOOK)).toBe(true)
+    expect(link.send({ ...LOOK, ask: second })).toBe(true)
+    await settle()
+    expect(heard).toEqual([{ t: 'eye.fail', ask: second, why: 'busy' }])
+
+    // Once the first has its answer, the next look runs.
+    eye.fail(ASK, 'dark')
+    await settle()
+    heard.length = 0
+    expect(link.send({ ...LOOK, ask: second })).toBe(true)
+    await settle()
+    expect(heard).toEqual([])
   })
 
   it('names an Eye with no serial number by its port', async () => {
@@ -98,7 +153,7 @@ describe('eyeLink', () => {
     await vi.advanceTimersByTimeAsync(2_000)
     eye.hello()
     await settle()
-    expect(link.send(ASK_MESSAGE)).toBe(true)
+    expect(link.send(LOOK)).toBe(true)
     await vi.advanceTimersByTimeAsync(15_000)
     eye.hello() // mid-ask
     await settle()
@@ -173,7 +228,7 @@ describe('eyeLink', () => {
     expect(up).toEqual(['eye:5A7B:2', undefined])
     expect(logs).toContain('[eye] link · silent 20 s')
     expect(eye.opened).toBe(2)
-    expect(link.send(ASK_MESSAGE)).toBe(false)
+    expect(link.send(LOOK)).toBe(false)
   })
 
   it('each open is a new boot: the reopened port is welcomed again', async () => {
@@ -190,7 +245,7 @@ describe('eyeLink', () => {
     await settle()
     expect(welcomes(eye)).toBe(2)
     expect(up).toEqual(['eye:5A7B:2', undefined, 'eye:5A7B:2'])
-    expect(link.send(ASK_MESSAGE)).toBe(true)
+    expect(link.send(LOOK)).toBe(true)
   })
 
   it('Img and Pcm frames go to data, Json messages to heard, and a frame of another type is dropped', async () => {
@@ -199,7 +254,7 @@ describe('eyeLink', () => {
     await settle()
     // Before the welcome, nothing is handed on.
     raw(encodeCableFrame(CableType.Img, Buffer.from([1])))
-    eye.answer(ASK, true)
+    eye.fail(ASK, 'dark')
     eye.hello()
     await settle()
     heard.length = 0
@@ -227,11 +282,11 @@ describe('eyeLink', () => {
     eye.hello()
     await settle()
     const half = '😀'.slice(0, 1)
-    expect(link.send({ ...ASK_MESSAGE, agent: `Ada${half}` })).toBe(true)
+    expect(link.send({ ...LOOK, agent: `Ada${half}` })).toBe(true)
     expect(link.send({ t: 'eye.queue', next: [{ agent: `${'😀'.slice(1)}Bo`, lab: 'OpenAI' }] })).toBe(true)
     expect(link.send({ t: 'eye.show', agent: 'Ada 😀', text: 'ok' })).toBe(true)
     expect(eye.received.slice(-3)).toEqual([
-      { ...ASK_MESSAGE, agent: 'Ada?' },
+      { ...LOOK, agent: 'Ada?' },
       { t: 'eye.queue', next: [{ agent: '?Bo', lab: 'OpenAI' }] },
       { t: 'eye.show', agent: 'Ada 😀', text: 'ok' },
     ])
@@ -258,7 +313,7 @@ describe('eyeLink', () => {
     link.seen([], open)
     await settle()
     expect(up).toEqual(['eye:5A7B:2', undefined])
-    expect(link.send(ASK_MESSAGE)).toBe(false)
+    expect(link.send(LOOK)).toBe(false)
     expect(vi.getTimerCount()).toBe(0)
   })
 
