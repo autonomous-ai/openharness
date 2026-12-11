@@ -14,37 +14,43 @@ ROOT = Path(__file__).resolve().parents[2]
 # The one workflow that runs the scripts/tests suite.
 TEST_RUNNER = ".github/workflows/ci.yml"
 
-# No tracked file but the tests themselves, their runner and prose names this path, as a path or a package name in any
-# spelling ("scripts.tests", "scripts", "tests", "scripts" + "/tests", scripts/./tests). Plain groups only: git grep -E
-# reads the same pattern.
-NAMES_TESTS = re.compile(r"""scripts(['"]?\s*[,/\\+.]\s*['"]?)+tests""", re.IGNORECASE)
+# No tracked file but the tests themselves, their runner and prose names this path, as a path or a package name in
+# these spellings: scripts/tests, scripts\tests, scripts\\tests, scripts.tests, "scripts", "tests",
+# "scripts" + "/tests", scripts/./tests. Plain groups only: git grep -E reads the same pattern. Each repeat takes one
+# separator and the quotes and spaces before it, which never overlap, so a near miss fails in linear time.
+NAMES_TESTS = re.compile(r"""scripts([ '"]*[,/\\+.])+[ '"]*tests""", re.IGNORECASE)
 # The ways a workflow or a script reaches the tests/ folder beside it: by name, as a path part, through a variable, or
 # as a package or module name.
 READS_TESTS = tuple(re.compile(pattern, re.IGNORECASE | re.MULTILINE) for pattern in (
     r"""with_name\(\s*['"]tests\b""",
     # A path built or resolved from parts, one of them tests.
-    r"""(joinpath|path\.join|resolve|URL|sibling)\(.*['"]\.{0,2}[/\\]?tests\b""",
+    r"""(joinpath|path\.join|resolve|URL|sibling)\(.*['"]\.{0,2}[/\\]*tests\b""",
     r"""/\s*['"]tests\b""",
-    # A relative path, or one under a variable or an expression, with either separator.
-    r"""['"]\.{0,2}[/\\]tests\b""",
-    r"""(\$\w+|[)}])[/\\]tests\b""",
+    # A relative path, or one under a variable or an expression, with either separator, a backslash escaped or not.
+    r"""['"]\.{0,2}[/\\]+tests\b""",
+    r"""(\$\w+|[)}])[/\\]+tests\b""",
     r"""['"]tests['"]""",
-    # An import at a line's start or inside a command (python3 -c "import tests.x"), dotted or relative.
-    r"""(^|[\s;"'(])(from|import)\s+\.*([\w.]+\s*,\s*)*([\w.]*\.)?tests\b""",
+    # An import at a line's start or inside a command (python3 -c "import tests.x", x; import tests), dotted or
+    # relative; after a plain space it is prose.
+    r"""(^\s*|[;"'(]\s*)(from|import)\s+\.*([\w.]+\s*,\s*)*([\w.]*\.)?tests\b""",
     r"""(^|[\s;"'(])from\s+[\w.]+\s+import\s+\(?\s*(\w+(\s+as\s+\w+)?\s*,\s*)*tests\b""",
     r"""(import_module|__import__|run_module)\(\s*['"]\.*tests\b""",
     r"""(^|\s)-m\s*['"]?tests\b""",
 ))
-# The root scripts/ folder written alone, bare or after ./, ${{ ... }}/, $VAR/, ${VAR}/ or $(...)/.
+# A scripts/ folder written bare or after ./, ${{ ... }}/, $VAR/, ${VAR}/ or $(...)/: the root's, or one under whatever
+# folder the variable or expression holds.
 SCRIPTS_DIR = r"""((\.|\$\{\{[^}]*\}\}|\$\{?\w+\}?|\$\([^)]*\))['"]?[/\\])?scripts"""
 # A workflow step that starts in scripts/, where tests/ is a relative path, or that puts scripts/ on PYTHONPATH, where
-# tests is a package.
+# tests is a package: alone, or before or after other entries, ${{ ... }} or ${PYTHONPATH:+...} ones included.
 IN_SCRIPTS = re.compile(rf"""(working-directory:\s*|\b(cd|pushd)\s+)['"]?{SCRIPTS_DIR}([/\\'"\s;&|)]|$)"""
-                        rf"""|PYTHONPATH['"]?\s*[=:]\s*['"]?([^\s'"]*[:;])?{SCRIPTS_DIR}[/\\]?([:;'"\s]|$)""",
+                        rf"""|PYTHONPATH['"]?\s*[=:]\s*['"]?(([^\s'"]*|\$\{{\{{[^}}]*\}}\}})[:;]\}}?)?{SCRIPTS_DIR}"""
+                        r"""[/\\]?([:;'"\s$]|$)""",
                         re.IGNORECASE | re.MULTILINE)
 # What would make ci.yml's run of the tests more than a read-only check: a secret, a write or token permission, or a
 # trigger that runs it with the base repository's rights.
 PRIVILEGED = re.compile(r"""\bsecrets\b|id-token|:\s*['"]?write\b|pull_request_target|workflow_run""", re.IGNORECASE)
+# A workflow's own top-level permissions: block, empty or with keys under it.
+TOP_LEVEL_PERMISSIONS = re.compile(r"^permissions:\s*(\{\}\s*$|\n  \S)", re.MULTILINE)
 
 # A line that names scripts/tests/ or "tests" without reading it: (file, the whole line, stripped) -> why. Only a line
 # equal to that text is exempt, and the text is in its file once.
@@ -115,9 +121,9 @@ def offending_lines(path, patterns, skip_comments=False):
     return found
 
 
-def permission_values(path):
+def permission_values(source):
     """Each value a workflow's permissions: keys set, inline or in the block under the key; comments left out."""
-    lines = [line for line in text(path).splitlines() if line.strip() and not line.lstrip().startswith("#")]
+    lines = [line for line in source.splitlines() if line.strip() and not line.lstrip().startswith("#")]
     values = []
     for index, line in enumerate(lines):
         key = re.match(r"(\s*)permissions:\s*(.*)", line)
@@ -131,6 +137,105 @@ def permission_values(path):
                 break
             values.append(below.partition(":")[2])
     return [re.sub(r"\s+#.*", "", value).strip().strip("'\"") for value in values]
+
+
+def write_permissions(source):
+    """The permissions a workflow sets to anything but read or none."""
+    return [value for value in permission_values(source) if value not in ("read", "none", "{}")]
+
+
+def checks():
+    """Each pattern and check above by its name, as a function of a line or a workflow's text; READS_TESTS alone is
+    any of its patterns."""
+    named = {"NAMES_TESTS": NAMES_TESTS.search, "READS_TESTS": lambda line: any(p.search(line) for p in READS_TESTS),
+             "IN_SCRIPTS": IN_SCRIPTS.search, "PRIVILEGED": PRIVILEGED.search,
+             "TOP_LEVEL_PERMISSIONS": TOP_LEVEL_PERMISSIONS.search, "write_permissions": write_permissions}
+    named.update({f"READS_TESTS[{index}]": pattern.search for index, pattern in enumerate(READS_TESTS)})
+    return named
+
+
+# Lines each check must catch, and lines it must leave alone: (check, line, whether it matches).
+LINES = (
+    ("NAMES_TESTS", "scripts/tests/test_ci_plan.py", True),
+    ("NAMES_TESTS", r"scripts\tests", True),
+    ("NAMES_TESTS", r'"scripts\\tests"', True),
+    ("NAMES_TESTS", "import scripts.tests.helper", True),
+    ("NAMES_TESTS", '"scripts", "tests"', True),
+    ("NAMES_TESTS", '"scripts" + "/tests"', True),
+    ("NAMES_TESTS", "scripts/./tests", True),
+    ("NAMES_TESTS", "Scripts/TESTS", True),
+    ("NAMES_TESTS", "scripts/build.sh runs the tests", False),
+    ("READS_TESTS[0]", 'sys.path.insert(0, str(Path(__file__).with_name("tests")))', True),
+    ("READS_TESTS[0]", 'Path(__file__).with_name("tests_old")', False),
+    ("READS_TESTS[1]", 'HERE.joinpath("x", "tests")', True),
+    ("READS_TESTS[1]", 'path.join(__dirname, "../tests")', True),
+    ("READS_TESTS[1]", r'os.path.join(here, "..\\tests")', True),
+    ("READS_TESTS[1]", 'path.resolve(here, "./tests")', True),
+    ("READS_TESTS[1]", 'new URL("./tests/", import.meta.url)', True),
+    ("READS_TESTS[1]", 'here.sibling("tests")', True),
+    ("READS_TESTS[2]", 'HERE / "tests"', True),
+    ("READS_TESTS[2]", "ROOT / 'tests' / 'x.py'", True),
+    ("READS_TESTS[3]", 'sys.path.insert(0, "./tests")', True),
+    ("READS_TESTS[3]", '"../tests/helper.py"', True),
+    ("READS_TESTS[3]", r'"..\tests"', True),
+    ("READS_TESTS[3]", r'"..\\tests"', True),
+    ("READS_TESTS[3]", r'".\\tests"', True),
+    ("READS_TESTS[4]", '"$HERE/tests"', True),
+    ("READS_TESTS[4]", r'"$HERE\\tests"', True),
+    ("READS_TESTS[4]", "${SCRIPT_DIR}/tests", True),
+    ("READS_TESTS[4]", '$(dirname "$0")/tests', True),
+    ("READS_TESTS[5]", 'COMPONENTS = {"tests": "cli"}', True),
+    ("READS_TESTS[6]", "from tests import helper", True),
+    ("READS_TESTS[6]", "from .tests import helper", True),
+    ("READS_TESTS[6]", "import scripts.tests.helper", True),
+    ("READS_TESTS[6]", "import os, tests", True),
+    ("READS_TESTS[6]", 'python3 -c "import tests.helper"', True),
+    ("READS_TESTS[6]", "cd x; import tests", True),
+    ("READS_TESTS[7]", "from scripts import tests", True),
+    ("READS_TESTS[7]", "from x import (a, tests)", True),
+    ("READS_TESTS[7]", "from . import tests", True),
+    ("READS_TESTS[8]", 'importlib.import_module("tests.helper")', True),
+    ("READS_TESTS[8]", '__import__("tests")', True),
+    ("READS_TESTS[8]", 'runpy.run_module("tests.helper")', True),
+    ("READS_TESTS[9]", "python3 -m tests.helper", True),
+    ("READS_TESTS[9]", "python3 -m unittest discover", False),
+    # A path relative to the working directory, and prose, read nothing from beside the script.
+    ("READS_TESTS", 'open("tests/x.py")', False),
+    ("READS_TESTS", "- name: Collect results from tests", False),
+    ("READS_TESTS", "  # Import tests results for the summary", False),
+    ("IN_SCRIPTS", "working-directory: scripts", True),
+    ("IN_SCRIPTS", "working-directory: ${{ github.workspace }}/scripts", True),
+    ("IN_SCRIPTS", "cd ./scripts", True),
+    ("IN_SCRIPTS", "pushd scripts", True),
+    ("IN_SCRIPTS", 'cd "$GITHUB_WORKSPACE/scripts" && python3 -m unittest', True),
+    ("IN_SCRIPTS", "PYTHONPATH=scripts", True),
+    ("IN_SCRIPTS", "PYTHONPATH=scripts python3 -m unittest", True),
+    ("IN_SCRIPTS", "PYTHONPATH: scripts", True),
+    ("IN_SCRIPTS", 'PYTHONPATH="scripts${PYTHONPATH:+:$PYTHONPATH}"', True),
+    ("IN_SCRIPTS", 'PYTHONPATH="${PYTHONPATH:+$PYTHONPATH:}scripts"', True),
+    ("IN_SCRIPTS", "PYTHONPATH=${{ env.X }}:scripts", True),
+    ("IN_SCRIPTS", "working-directory: desktop/scripts", False),
+    ("IN_SCRIPTS", "cd desktop/scripts", False),
+    ("IN_SCRIPTS", "PYTHONPATH=desktop/scripts", False),
+    ("IN_SCRIPTS", "PYTHONPATH=os/tests", False),
+    ("PRIVILEGED", "      token: ${{ secrets.X }}", True),
+    ("PRIVILEGED", "    secrets: inherit", True),
+    ("PRIVILEGED", "  id-token: write", True),
+    ("PRIVILEGED", "  contents: write", True),
+    ("PRIVILEGED", "  pull_request_target:", True),
+    ("PRIVILEGED", "  workflow_run:", True),
+    ("PRIVILEGED", "          overwrite: true", False),
+    ("PRIVILEGED", "    # A read-only run. No write scope.", False),
+    ("PRIVILEGED", "  contents: read", False),
+    ("TOP_LEVEL_PERMISSIONS", "permissions: {}", True),
+    ("TOP_LEVEL_PERMISSIONS", "permissions:\n  contents: read", True),
+    ("TOP_LEVEL_PERMISSIONS", "jobs:\n  a:\n    permissions: {}", False),
+    ("write_permissions", "permissions:\n  contents: write", True),
+    ("write_permissions", "permissions: write-all", True),
+    ("write_permissions", "jobs:\n  a:\n    permissions:\n      id-token: write", True),
+    ("write_permissions", "permissions:\n  contents: read  # write later\n  # id-token: write", False),
+    ("write_permissions", "permissions: {}", False),
+)
 
 
 class ReleaseReadsNoTestsTests(unittest.TestCase):
@@ -159,19 +264,31 @@ class ReleaseReadsNoTestsTests(unittest.TestCase):
         # ci.yml may run scripts/tests/ only while that run is read-only: its own top-level permissions, each read or
         # none, so no job inherits the repository's defaults.
         code = "\n".join(line for line in text(TEST_RUNNER).splitlines() if not line.lstrip().startswith("#"))
-        self.assertIsNotNone(re.search(r"(?m)^permissions:\s*(\{\}\s*$|\n  \S)", code),
-                             f"{TEST_RUNNER} sets no top-level permissions: block")
-        self.assertEqual([value for value in permission_values(TEST_RUNNER) if value not in ("read", "none", "{}")],
-                         [])
-        self.assertEqual(offending_lines(TEST_RUNNER, [PRIVILEGED], skip_comments=True), [])
+        self.assertIsNotNone(TOP_LEVEL_PERMISSIONS.search(code), f"{TEST_RUNNER} sets no top-level permissions: block")
+        self.assertEqual(write_permissions(text(TEST_RUNNER)), [])
+        # Every line, comments included: a privileged key commented out today is one edit from active.
+        self.assertEqual(offending_lines(TEST_RUNNER, [PRIVILEGED]), [])
+
+    def test_each_check_matches_its_lines_and_no_other(self):
+        named = checks()
+        for name, line, matches in LINES:
+            with self.subTest(check=name, line=line):
+                self.assertEqual(bool(named[name](line)), matches)
+        caught = {name for name, _, matches in LINES if matches}
+        self.assertEqual(set(named) - caught, {"READS_TESTS"}, "every check needs a line it must catch")
+
+    def test_names_tests_gives_up_fast_on_a_long_near_miss(self):
+        # Its separators and the quotes and spaces around them never overlap, so a near miss takes linear time.
+        self.assertIsNone(NAMES_TESTS.search("scripts" + ", " * 40 + "x"))
 
     def test_each_allowed_line_is_in_its_file_once(self):
         # An entry whose line is gone or repeated would allow a line it was never meant for.
         for (path, line), why in NOT_A_READ.items():
             with self.subTest(path=path, why=why):
                 lines = [each.strip() for each in (ROOT / path).read_text(encoding="utf-8").splitlines()]
-                self.assertEqual(lines.count(line), 1, "an allowed line was edited, moved or repeated: update its "
-                                                       "NOT_A_READ entry to the new line, or remove it")
+                self.assertEqual(lines.count(line), 1, "an allowed line was changed, removed from its file, or "
+                                                       "repeated: update its NOT_A_READ entry to the new line, or "
+                                                       "remove it")
 
 
 if __name__ == "__main__":
