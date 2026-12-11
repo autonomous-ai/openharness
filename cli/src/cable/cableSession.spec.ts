@@ -15724,6 +15724,36 @@ describe('the clock frame (docs/plans/2026-12-09-pro-inbox-mode-plan.md, Task A3
     expect(lines).toContain('cable: clock · resync')
   })
 
+  // A greeting anew on its port (back on a new image) keeps the time last sent, unlike a first one: a tick inside its attach
+  // wait, the period up, sent the time ahead of the greeting's own (#5238).
+  it('a greeting anew sends no time while its attach reads are held, then the greeting\'s once', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'performance', 'setInterval', 'clearInterval'], now: 1_700_000_000_000 })
+    onTestFinished(() => { vi.useRealTimers() })
+    let reads = Promise.resolve()
+    let readsDone = () => {}
+    const lines: string[] = []
+    const { session, port } = await connect(makeHost({
+      localClock: () => ({ offsetMin: 60, h24: true }),
+      onDialAttached: () => reads,
+      log: (line) => lines.push(line),
+    }))
+    onTestFinished(() => { readsDone(); return session.stop() })
+    port.say(HELLO)
+    await settled()
+    expect(frames(port)).toHaveLength(1)
+    reads = new Promise<void>((resolve) => { readsDone = resolve })
+    later(port, 600_000)
+    port.say({ ...HELLO, fw: '0.1.17' })
+    await vi.waitFor(() => expect(port.sent.filter((m) => m.t === 'welcome')).toHaveLength(2))
+    await tick()
+    expect(frames(port)).toHaveLength(1)
+    readsDone()
+    await vi.waitFor(() => expect(frames(port)).toHaveLength(2))
+    await tick()
+    expect(frames(port)).toHaveLength(2)
+    expect(lines.filter((line) => line.startsWith('cable: clock'))).toEqual(['cable: clock · session', 'cable: clock · session'])
+  })
+
   // The round dial asks for the computer's date too (#5142, its Christmas look). Its hello is send_hello in
   // devices/harness-device/firmware/main/cable_client.c: no `board`, and `settings` as ui_settings_read gives them.
   const ROUND_HELLO = {
