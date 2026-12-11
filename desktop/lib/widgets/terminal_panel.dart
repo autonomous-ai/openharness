@@ -1432,7 +1432,12 @@ class _TerminalPanelState extends State<TerminalPanel>
   @override
   void scroll(int phase, int dy, int velocity) {
     if (phase == 0) _cancelDialInertia();
-    if (dy != 0) _applyDialDelta(-dy * _dialScale);
+    if (dy != 0) {
+      // The dial scrolls the pane as a wheel does; its inertia moves the
+      // gesture on.
+      widget.session.measure.scrollInput();
+      _applyDialDelta(-dy * _dialScale);
+    }
     if (phase == 2) _startDialInertia(velocity.toDouble());
   }
 

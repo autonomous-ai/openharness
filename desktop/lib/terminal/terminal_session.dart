@@ -1521,6 +1521,18 @@ class TerminalSession extends ChangeNotifier {
     notifyListeners();
   }
 
+  // Up and down in normal and application cursor key mode.
+  static const _scrollArrows = {'\x1b[A', '\x1b[B', '\x1bOA', '\x1bOB'};
+
+  // SGR and X10 reports, and urxvt's (`\x1b[32;5;5M`), which only a terminal
+  // reporting the mouse sends.
+  bool _isMouseReport(String data) =>
+      data.startsWith('\x1b[<') ||
+      data.startsWith('\x1b[M') ||
+      (terminal.mouseMode != MouseMode.none &&
+          data.startsWith('\x1b[') &&
+          data.endsWith('M'));
+
   void _onTerminalOutput(String data) {
     if (!acceptsInput || data.isEmpty) return;
     final bytes = utf8.encode(data);
@@ -1529,12 +1541,14 @@ class TerminalSession extends ChangeNotifier {
         data.contains('\r') || pasted || data.contains('\x1b[201~');
     if (isBoundary) unawaited(_flushInput());
     // Timed as a key once the bytes before it are framed, so it rides the
-    // frame that carries it. A paste, a mouse report or the terminal's own
-    // reply while it draws is not a key.
-    if (!_drawing &&
-        !pasted &&
-        !data.startsWith('\x1b[<') &&
-        !data.startsWith('\x1b[M')) {
+    // frame that carries it. A paste or the terminal's own reply while it
+    // draws is not a key. A mouse report, or an arrow while the pane scrolls
+    // (a program without mouse mode gets each wheel line as one), moves an
+    // open scroll gesture on: a fling's wheel reports outlast the fingers.
+    if (_isMouseReport(data) ||
+        (_scrollArrows.contains(data) && measure.scrolling)) {
+      measure.scrollMoved();
+    } else if (!_drawing && !pasted) {
       _typing.key();
     }
     var offset = 0;
@@ -1779,6 +1793,8 @@ class TerminalSession extends ChangeNotifier {
   /// unlike resize, it never calls `transportLost`.
   void sendScrollCommand(bool up, int lines) {
     if (!scrollViaTmuxCopyMode || lines <= 0) return;
+    // A fling goes on as scroll commands after the fingers lift.
+    measure.scrollMoved();
     if (_pendingScrollUp != null && _pendingScrollUp != up) {
       // Direction reversed mid-burst — flush what's accumulated before starting the new direction,
       // rather than let it cancel out into a smaller net scroll the user never asked for.

@@ -17,10 +17,11 @@ import '../logging/app_log.dart';
 /// after the input frame carrying it was sent; the frame built after that
 /// output is written is the one that shows it.
 ///
-/// A scroll gesture opens on a wheel or trackpad scroll over a pane, stays open
-/// while such input or its pane's scrolling comes within [gestureQuiet], and
-/// owns every frame finished from its start to [gestureQuiet] after its last
-/// activity.
+/// A scroll gesture opens on a wheel, trackpad or Device dial scroll over a
+/// pane, stays open while such input or its pane's scrolling (its offset, or
+/// the wheel reports and arrows a program gets) comes within [gestureQuiet],
+/// and owns every frame finished from its start to [gestureQuiet] after its
+/// last activity.
 ///
 /// A line carries a fixed vocabulary of counts and microseconds — never
 /// terminal text, a name, an id or a path — and nothing here can throw into
@@ -150,7 +151,7 @@ class TerminalMeasure {
   /// A probe for one terminal session's keys.
   TypingProbe typing() => TypingProbe._(this);
 
-  /// A wheel or trackpad scroll reached a terminal pane.
+  /// A wheel, trackpad or Device dial scroll reached a terminal pane.
   void scrollInput() {
     try {
       _attachOnce();
@@ -168,6 +169,17 @@ class TerminalMeasure {
       _gestures.add(_Gesture(wall));
     } catch (_) {
       // Measurement never breaks what it measures.
+    }
+  }
+
+  /// A scroll gesture is open: its last input or move came within
+  /// [gestureQuiet].
+  bool get scrolling {
+    if (_gestures.isEmpty) return false;
+    try {
+      return _wall() - _gestures.last.last < gestureQuiet.inMicroseconds;
+    } catch (_) {
+      return false;
     }
   }
 
@@ -201,17 +213,17 @@ class TerminalMeasure {
   }
 
   /// Writes the open windows. Every key still waiting for its echo or its
-  /// frame is unmatched, so a run's last line holds all its keys; a hidden
-  /// app draws no frames. Gestures still waiting for frames end.
+  /// frame is unmatched; a hidden app draws no frames. A key already drawn
+  /// waits on: its timing comes in a later batch (up to a second apart).
+  /// Gestures still waiting for frames end.
   void flush() {
     try {
       final now = _now();
       for (final probe in _busy.toList()) {
         probe._giveUp(now);
       }
-      _missed(now, _unbuilt.length + _unrastered.length);
+      _missed(now, _unbuilt.length);
       _unbuilt.clear();
-      _unrastered.clear();
       _closeTyping();
       for (; _gestures.isNotEmpty; _gestures.removeFirst()) {
         _gestureEnded(now);
