@@ -37,7 +37,7 @@ Full key list, in the order the Pro sends it:
 | `mac` | `aa:bb:...` | existing |
 | `settings` | object | existing: brightness, character, face, voiceLang, muted, quiet, straightTitle, focusFace, scrollReversed, round; and `screen` on a Pro (below) |
 | `needs` | `"v1"` | capability |
-| `clock` | `"v1"` | capability: the Pro alone (the Inbox mode, #4962) |
+| `clock` | `"v1"` | capability: the Pro (the Inbox mode, #4962), and the round dial since #5142, which takes only the date, for its seasonal look |
 | `recents` | `"v1"` | capability: the Pro alone (the Inbox mode, #4962) |
 
 Dropped from the branch's hello: `speech` (`pcm16-v1`). The Pro does not take speech output.

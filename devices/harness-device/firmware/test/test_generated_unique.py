@@ -23,6 +23,7 @@ def unique_arrays(path):
 
 
 unique_arrays(habitat / 'pets.c')
+unique_arrays(habitat / 'pets_xmas.c')
 unique_arrays(habitat / 'focus_marks.c')
 unique_arrays(habitat / 'focus_faces.c')
 

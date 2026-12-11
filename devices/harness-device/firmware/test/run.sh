@@ -21,20 +21,23 @@ python3 "$here/../scripts/gen_needs_bubble.py" --check
 python3 "$here/test_needs_bubble.py"
 python3 "$here/test_needs_glow.py"
 python3 "$here/test_ring_raster.py"
+python3 "$here/test_pets_season.py"
+python3 "$here/test_pets_layout.py"
+python3 "$here/test_pets_golden.py"
 
 cc -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize="${SANITIZERS:-undefined,bounds}" \
-   -I "$here/../main" -o "$out/test_character" "$here/test_character.c" "$here/../main/pet_store.c" "$here/../main/elapsed.c" \
+   -I "$here/../main" -o "$out/test_character" "$here/test_character.c" "$here/../main/pet_store.c" "$here/../main/elapsed.c" "$here/../main/dial_clock.c" \
    "$here/../main/ui/habitat/character.c" "$here/../main/ui/habitat/character_motion.c" \
    "$here/../main/ui/habitat/character_layout.c" \
-   "$here/../main/ui/habitat/focus.c" "$here/../main/ui/habitat/lvgl_fonts.c" "$here/../main/ui/habitat/lvgl_icons.c" "$here/../main/ui/habitat/focus_marks.c" "$here/../main/ui/habitat/focus_faces.c" "$here/../main/ui/habitat/pets.c" \
+   "$here/../main/ui/habitat/focus.c" "$here/../main/ui/habitat/lvgl_fonts.c" "$here/../main/ui/habitat/lvgl_icons.c" "$here/../main/ui/habitat/focus_marks.c" "$here/../main/ui/habitat/focus_faces.c" "$here/../main/ui/habitat/pets.c" "$here/../main/ui/habitat/pets_xmas.c" \
    "$here/../main/ui/habitat/terminal.c" "$here/../main/ui/habitat/fonts.c"
 "$out/test_character" "$here/vectors/pet_min.hpet"
 # The same source again, only the custom-pet cases, under the address sanitizer: a pack read after it is freed.
 cc -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize="${PET_SANITIZERS:-address,undefined}" \
-   -I "$here/../main" -o "$out/test_character_asan" "$here/test_character.c" "$here/../main/pet_store.c" "$here/../main/elapsed.c" \
+   -I "$here/../main" -o "$out/test_character_asan" "$here/test_character.c" "$here/../main/pet_store.c" "$here/../main/elapsed.c" "$here/../main/dial_clock.c" \
    "$here/../main/ui/habitat/character.c" "$here/../main/ui/habitat/character_motion.c" \
    "$here/../main/ui/habitat/character_layout.c" \
-   "$here/../main/ui/habitat/focus.c" "$here/../main/ui/habitat/lvgl_fonts.c" "$here/../main/ui/habitat/lvgl_icons.c" "$here/../main/ui/habitat/focus_marks.c" "$here/../main/ui/habitat/focus_faces.c" "$here/../main/ui/habitat/pets.c" \
+   "$here/../main/ui/habitat/focus.c" "$here/../main/ui/habitat/lvgl_fonts.c" "$here/../main/ui/habitat/lvgl_icons.c" "$here/../main/ui/habitat/focus_marks.c" "$here/../main/ui/habitat/focus_faces.c" "$here/../main/ui/habitat/pets.c" "$here/../main/ui/habitat/pets_xmas.c" \
    "$here/../main/ui/habitat/terminal.c" "$here/../main/ui/habitat/fonts.c" -lm
 "$out/test_character_asan" "$here/vectors/pet_min.hpet" --custom-only
 python3 "$here/test_character_preferences.py"
@@ -148,10 +151,10 @@ cc -std=c11 -Wall -Wextra -Werror -O1 -g -DDEVICE_LAYOUT_BENCH=1 -fsanitize="${S
 
 # Real Focus faces (several recaps, moods, engines, pet frames): ht_damage()'s rectangles alone rebuild the next frame.
 cc -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize="${SANITIZERS:-undefined,bounds}" \
-   -I "$here/../main" -o "$out/test_damage_focus" "$here/test_damage_focus.c" "$here/../main/pet_store.c" "$here/../main/elapsed.c" \
+   -I "$here/../main" -o "$out/test_damage_focus" "$here/test_damage_focus.c" "$here/../main/pet_store.c" "$here/../main/elapsed.c" "$here/../main/dial_clock.c" \
    "$here/../main/ui/habitat/character.c" "$here/../main/ui/habitat/character_motion.c" \
    "$here/../main/ui/habitat/character_layout.c" \
-   "$here/../main/ui/habitat/focus.c" "$here/../main/ui/habitat/lvgl_fonts.c" "$here/../main/ui/habitat/lvgl_icons.c" "$here/../main/ui/habitat/focus_marks.c" "$here/../main/ui/habitat/focus_faces.c" "$here/../main/ui/habitat/pets.c" \
+   "$here/../main/ui/habitat/focus.c" "$here/../main/ui/habitat/lvgl_fonts.c" "$here/../main/ui/habitat/lvgl_icons.c" "$here/../main/ui/habitat/focus_marks.c" "$here/../main/ui/habitat/focus_faces.c" "$here/../main/ui/habitat/pets.c" "$here/../main/ui/habitat/pets_xmas.c" \
    "$here/../main/ui/habitat/terminal.c" "$here/../main/ui/habitat/fonts.c" -lm
 "$out/test_damage_focus"
 
@@ -233,5 +236,6 @@ if [[ -n "${IDF_PATH:-}" ]]; then
     python3 "$here/test_cable_models.py"
     python3 "$here/test_cable_outbound.py"
     python3 "$here/test_cable_needs.py"
+    python3 "$here/test_dial_clock.py"
 fi
 

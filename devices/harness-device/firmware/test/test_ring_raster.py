@@ -367,8 +367,8 @@ int main(void)
 }
 '''
 
-sources = ['focus.c', 'focus_faces.c', 'focus_marks.c', 'lvgl_fonts.c', 'lvgl_icons.c', 'pets.c', 'character_motion.c',
-           'character_layout.c', 'fonts.c', 'needs_glow.c', 'needs_bubble.c', '../../pet_store.c', '../../elapsed.c']
+sources = ['focus.c', 'focus_faces.c', 'focus_marks.c', 'lvgl_fonts.c', 'lvgl_icons.c', 'pets.c', 'pets_xmas.c', 'character_motion.c',
+           'character_layout.c', 'fonts.c', 'needs_glow.c', 'needs_bubble.c', '../../pet_store.c', '../../elapsed.c', '../../dial_clock.c']
 terminal = (native / 'terminal.c').read_text()
 assert terminal.count(ISQRT) == 1, 'terminal.c: one isqrt(uint32_t v) definition to count'
 with tempfile.TemporaryDirectory(prefix='harness-ring-raster-') as directory:

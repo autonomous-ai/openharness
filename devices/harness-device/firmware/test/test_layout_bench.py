@@ -95,7 +95,7 @@ int main(void) {
 }
 #endif
 '''
-natives=['focus.c','focus_faces.c','focus_marks.c','lvgl_fonts.c','lvgl_icons.c','pets.c','character_motion.c','character_layout.c','terminal.c','fonts.c','needs_glow.c','needs_bubble.c','../../pet_store.c','../../elapsed.c']
+natives=['focus.c','focus_faces.c','focus_marks.c','lvgl_fonts.c','lvgl_icons.c','pets.c','pets_xmas.c','character_motion.c','character_layout.c','terminal.c','fonts.c','needs_glow.c','needs_bubble.c','../../pet_store.c','../../elapsed.c','../../dial_clock.c']
 with tempfile.TemporaryDirectory(prefix='harness-layout-bench-') as d:
     out=Path(d);(out/'bench.c').write_text(code)
     for baseline in [48,79,82]:

@@ -1,4 +1,5 @@
-/** The Pro's wall clock: the computer's time, its offset from UTC and its hour cycle, for a dial that says `clock`. */
+/** The dial's wall clock: the computer's time, its offset from UTC and its hour cycle, for a dial that says `clock`: the
+ *  Pro, which shows the time, and the round dial, which takes the date alone for its seasonal look (#5142). */
 // A type, not an interface: only a type is a frame the session's send takes, with its index signature.
 export type ClockFrame = { t: 'clock'; epochS: number; offsetMin: number; h24: boolean }
 
