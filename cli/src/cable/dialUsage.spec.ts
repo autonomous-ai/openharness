@@ -1787,6 +1787,19 @@ describe('the dial skill\'s use', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
+  // docs/plans/2026-12-11-pro-needs-ignore-design.md, "Measures": a count by row kind, with no id, agent, line or app.
+  it('counts each Needs you row a dial cleared by its kind alone, with no dial attached', () => {
+    const { usage, added } = rig()
+    usage.needsIgnored('wait')
+    usage.needsIgnored('wait')
+    expect(added).toEqual(['dial_needs_ignored_wait', 'dial_needs_ignored_wait'])
+    usage.needsIgnored('card')
+    usage.needsIgnored('pane')
+    expect(added).toEqual(['dial_needs_ignored_wait', 'dial_needs_ignored_wait', 'dial_needs_ignored_card',
+      'dial_needs_ignored_pane'])
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
   // A pass can settle after the devices stopped: a `claude` run it waited on was still going.
   it('nothing is armed after stop', () => {
     const { usage, prefixed, installed } = rig()

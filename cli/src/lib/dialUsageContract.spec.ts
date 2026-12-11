@@ -2,10 +2,11 @@ import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { APP_IDS, UNKNOWN_APP } from '../cable/hosts/hostDetect.js'
+import type { NeedRow } from '../cable/needs.js'
 import { ENGINES } from '../engines/types.js'
 import { composeNotice, isNoticeResult, noticeKind } from './dialNotice.js'
 import {
-  DIAL_DERIVED_METRICS, DIAL_DEVICE_METRICS, DIAL_FILE_METRICS, DIAL_FLAG_METRICS, DIAL_NOTICE_KINDS,
+  DIAL_DERIVED_METRICS, DIAL_DEVICE_METRICS, DIAL_FILE_METRICS, DIAL_FLAG_METRICS, DIAL_NEEDS_ROW_KINDS, DIAL_NOTICE_KINDS,
   DIAL_NOTICE_RESULTS, DIAL_RETIRED_METRICS, DIAL_USAGE_ENGINES, DIAL_USAGE_HOSTS, DIAL_USAGE_MARGIN_METRICS, DIAL_USAGE_MAX_COUNT, DIAL_USAGE_METRICS, DIAL_VOICE_SURFACE,
   DIAL_VOICE_SURFACE_HEADER, DIAL_WAIT_RAW_METRICS,
 } from './dialUsageContract.js'
@@ -156,6 +157,25 @@ describe('the dial usage vocabulary', () => {
       expect(usage.has(name), name).toBe(true)
       expect(flags.has(name), name).toBe(true)
     }
+  })
+
+  // docs/plans/2026-12-11-pro-needs-ignore-design.md, "Measures": written out from it, not from the contract's lists.
+  it('names the Needs you rows a dial cleared: three counts by kind, no flag', () => {
+    const three = ['dial_needs_ignored_card', 'dial_needs_ignored_wait', 'dial_needs_ignored_pane']
+    expect(DIAL_DEVICE_METRICS.filter((m) => /^dial_needs_/.test(m)).sort()).toEqual([...three].sort())
+    const usage = new Set<string>(DIAL_USAGE_METRICS), flags = new Set<string>(DIAL_FLAG_METRICS)
+    for (const name of three) {
+      expect(usage.has(name), name).toBe(true)
+      expect(flags.has(name), name).toBe(false)
+      expect(name.length, name).toBeLessThanOrEqual(64)
+      expect(name, name).toMatch(/^dial_[a-z0-9_]+$/)
+    }
+  })
+
+  // The contract imports nothing, so this pins its row kinds to the devices' own (NeedRow of cable/needs.ts).
+  it('names a Needs you row\'s kinds as cable/needs.ts does', () => {
+    const kinds: Record<NeedRow['kind'], true> = { card: true, wait: true, pane: true }
+    expect([...DIAL_NEEDS_ROW_KINDS].sort()).toEqual(Object.keys(kinds).sort())
   })
 
   // The contract imports nothing, so this pins its words to the devices' own.
