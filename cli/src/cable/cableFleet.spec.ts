@@ -1837,6 +1837,33 @@ describe('the Eye', () => {
     } finally { await f.fleet.stop() }
   })
 
+  it('on Windows the dock\'s opener opens once, with no probe, and a port another program holds gives null', async () => {
+    // harness-serial's probe is an open of its own, and each open reboots the Eye's ESP32.
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
+    Object.defineProperty(process, 'platform', { value: 'win32' })
+    const eyeDock = dock()
+    const f = fixture({ eye: eyeDock })
+    f.setPorts([eye])
+    try {
+      f.fleet.start()
+      await vi.waitFor(() => expect(eyeDock.seen).toHaveBeenCalledWith([eye], expect.any(Function)))
+      const open = eyeDock.seen.mock.calls[0]![1]
+      expect(await open(eye, vi.fn(), vi.fn())).toBe(f.ports[0])
+
+      const busy = Object.assign(new Error('busy: another program has the port'), { code: 'EBUSY' })
+      f.options.open.mockRejectedValueOnce(busy).mockRejectedValueOnce(busy)
+      expect(await open(eye, vi.fn(), vi.fn())).toBeNull()
+      expect(await open(eye, vi.fn(), vi.fn())).toBeNull()
+      const held = vi.mocked(f.host.log).mock.calls.filter(([line]) => line === '[eye] link · port held by another program')
+      expect(held).toHaveLength(1)
+      expect(f.options.open).toHaveBeenCalledTimes(3)
+      expect(f.options.inUse).not.toHaveBeenCalledWith(eye.path)
+    } finally {
+      await f.fleet.stop()
+      Object.defineProperty(process, 'platform', platform)
+    }
+  })
+
   it('the dock hears [] when USB passes to another account and when the fleet stops', async () => {
     const eyeDock = dock()
     const f = fixture({ eye: eyeDock })
