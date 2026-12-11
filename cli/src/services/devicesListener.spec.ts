@@ -1794,6 +1794,7 @@ describe('tabs', () => {
           return true
         },
         onWritable: (listener) => { run = listener },
+        finish: () => {},
         ended: ended.signal,
       }
       const drain = (): void => {
@@ -2076,6 +2077,7 @@ describe('tabs', () => {
           return true
         },
         onWritable: () => {},
+        finish: () => {},
         ended: new AbortController().signal,
       })
       expect(tabs.select(ITERM, false)).toBe(true)
@@ -2197,6 +2199,7 @@ describe('the dial stream', () => {
     const stream: ListenerStream = {
       write: (line) => { lines.push(line); return true },
       onWritable: (listener) => { run = listener },
+      finish: () => {},
       ended: ended.signal,
     }
     return { stream, lines, writable: () => run(), end: (reason: StreamEnd) => ended.abort(reason) }

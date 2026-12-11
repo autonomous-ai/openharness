@@ -77,14 +77,18 @@ export interface ListenerHandler {
 }
 
 /** Why a stream ended: its client went (it closed, its socket errored, or it sent a second message), a line did not
- *  drain in 2 s, a newer stream of its type opened, or `closed`: the listener closed, the handler's `onWritable` run
- *  threw, or its open was refused or threw. */
-export type StreamEnd = 'gone' | 'stalled' | 'replaced' | 'closed'
+ *  drain in 2 s, a newer stream of its type opened, `closed`: the listener closed, the handler's `onWritable` run
+ *  threw, or its open was refused or threw, or `finished`: its connection took the last line `finish` wrote. */
+export type StreamEnd = 'gone' | 'stalled' | 'replaced' | 'closed' | 'finished'
 
 export interface ListenerStream {
-  /** One NDJSON line. False, with nothing written, inside `open`, once the stream has ended or while an earlier line has
-   *  not drained. */
+  /** One NDJSON line. False, with nothing written, inside `open`, once the stream has ended or finished, or while an
+   *  earlier line has not drained. */
   write(line: unknown): boolean
+  /** Write [line] as the stream's last, once an earlier line has drained, and end it: `ended` aborts with 'finished'
+   *  once its connection took the line, or 'gone'/'stalled' when the client goes first or does not read it in 2 s.
+   *  Nothing after the first call; `write` is false from then on. */
+  finish(line: unknown): void
   /** `run` is called each time the stream can take a line: once it has opened, and each time a written line has drained.
    *  Never once it has ended. A later call replaces the listener. */
   onWritable(run: () => void): void
@@ -272,6 +276,8 @@ export async function openDevicesListener(
     let writable = false
     let stall: NodeJS.Timeout | undefined
     let whenWritable: (() => void) | undefined
+    // The last line, once `finish` named it: sent in place of the next `ready`, so nothing is written after it.
+    let last: string | undefined
     // The first reason stays: the close that follows any end reads as the client gone.
     const end = (reason: StreamEnd): void => {
       if (ended.signal.aborted) return
@@ -289,6 +295,16 @@ export async function openDevicesListener(
     // The handler's code, run from the socket's write callback too: a throw there would end the devices process, so it
     // ends only this stream.
     const ready = (): void => {
+      if (last !== undefined) {
+        stall = setTimeout(() => end('stalled'), LISTENER_TIMEOUT_MS).unref()
+        // A write's callback says whether the socket took the line; `end`'s is its 'finish', which Node emits for a client
+        // gone mid-write too. The end of the body then goes before the connection.
+        res.write(last, (error) => {
+          if (error) return end('gone')
+          res.end(() => end('finished'))
+        })
+        return
+      }
       writable = true
       try {
         whenWritable?.()
@@ -302,6 +318,14 @@ export async function openDevicesListener(
       answer = handler.open(message, {
         ended: ended.signal,
         onWritable: (run) => { whenWritable = run },
+        finish: (line) => {
+          if (last !== undefined || ended.signal.aborted) return
+          last = `${JSON.stringify(line)}\n`
+          // Writable: no line is draining and the stream is open, so nothing else will call `ready`.
+          if (!writable) return
+          writable = false
+          ready()
+        },
         write: (line) => {
           if (!writable) return false
           writable = false
