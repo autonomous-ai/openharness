@@ -270,6 +270,7 @@ static void long_names_stay_on_glass(void)
 }
 
 // The frame, upright from the camera task, drawn whole and centred: 320 x 240 at (46, 86), its revision for damage.
+// Looking past its shutter: the shutter draws a faded copy (shutter_fade_keeps_ramp_smooth).
 static void frame_drawn_whole(void)
 {
     static const eye_screen_t with_frame[] = {EYE_SCR_AIM, EYE_SCR_LOOKING, EYE_SCR_SENT};
@@ -277,7 +278,7 @@ static void frame_drawn_whole(void)
         view(with_frame[i]);
         V.frame = frame;
         V.frame_rev = 7;
-        build(0);
+        build(300);
         const ht_pro_bitmap_t b = {frame, NULL, EYE_FRAME_W, EYE_FRAME_H, 0, NULL};
         const ht_run_t *r = image(&b);
         CHECK(r && r->x == 46 && r->y == 86 && r->w == EYE_FRAME_W && r->pro_height == EYE_FRAME_H);
@@ -300,6 +301,73 @@ static void shutter(void)
     }
     CHECK(glow[0] > glow[1] && glow[1] > 0 && glow[2] == 0);
     CHECK(glow[0] < luma(ht_rgb(0xffffff)));   // soft: never a full white
+}
+
+// The shutter fades the frame without banding it: a grey ramp, black to white across the frame, stays a ramp through
+// the flash. Faded to a sixth of its contrast, the ramp spans five RGB565 levels; rounded per pixel, each becomes a
+// band 60 px wide, and R and B step at other columns than G, so the bands alternate green and magenta. So in each
+// 4 x 4 block of the frame the mean of each channel never falls left to right, and never rises from one block to the
+// next by more than the source's own rise there, faded by as much as the whole ramp was, and a quarter of a level (a
+// dithered block that straddles a source step is off by up to that; rounded per pixel, a step is a whole level): no
+// step bigger than the source's. The frame's corners reach the ring, drawn over them: blocks are read 190 px from
+// the centre.
+static void shutter_fade_keeps_ramp_smooth(void)
+{
+    enum { BX = EYE_FRAME_W / 4, R2 = 190 * 190 };
+    for (int y = 0; y < EYE_FRAME_H; y++)
+        for (int x = 0; x < EYE_FRAME_W; x++) {
+            unsigned g = (unsigned)(x * 255 / (EYE_FRAME_W - 1));
+            frame[y * EYE_FRAME_W + x] = ht_rgb(g << 16 | g << 8 | g);
+        }
+    static const uint32_t after[] = {0, 60, 120, 200, 280};
+    static const struct { int shift; unsigned mask; } ch[3] = {{11, 31}, {5, 63}, {0, 31}};
+    uint32_t revision[sizeof after / sizeof after[0]];
+    for (size_t i = 0; i < sizeof after / sizeof after[0]; i++) {
+        view(EYE_SCR_LOOKING);
+        V.frame = frame;
+        V.frame_rev = 7;
+        V.shot_ms = 1000;
+        build(1000 + after[i]);
+        // The faded frame where the frame goes, whole, with a revision of its own each tick: damage repaints it.
+        const ht_run_t *img = NULL;
+        for (int r = 0; r < S.count && !img; r++)
+            if (S.runs[r].pro_kind == K_IMAGE) img = &S.runs[r];
+        CHECK(img && img->x == 46 && img->y == 86 && img->w == EYE_FRAME_W && img->pro_height == EYE_FRAME_H);
+        revision[i] = img->bitmap.revision;
+        for (size_t k = 0; k < i; k++) CHECK(revision[k] != revision[i]);
+        raster();
+        for (int by = 0; by < EYE_FRAME_H; by += 4)
+            for (int c = 0; c < 3; c++) {
+                // Sixteen pixels' levels a block, the mean in sixteenths of a level; the row's blocks clear of the ring.
+                int out[BX], src[BX], first = -1, last = -1;
+                for (int b = 0; b < BX; b++) {
+                    int x0 = 46 + 4 * b - MID, x1 = x0 + 3, y0 = 86 + by - MID, y1 = y0 + 3;
+                    if (x0 * x0 + y0 * y0 > R2 || x1 * x1 + y0 * y0 > R2 || x0 * x0 + y1 * y1 > R2 || x1 * x1 + y1 * y1 > R2)
+                        continue;
+                    if (first < 0) first = b;
+                    last = b;
+                    out[b] = src[b] = 0;
+                    for (int k = 0; k < 16; k++) {
+                        int x = 4 * b + k % 4, y = by + k / 4;
+                        out[b] += (at(46 + x, 86 + y) >> ch[c].shift) & ch[c].mask;
+                        src[b] += (frame[y * EYE_FRAME_W + x] >> ch[c].shift) & ch[c].mask;
+                    }
+                }
+                if (first < 0) continue;
+                // The fade: the out ramp's rise over the source's, across the row.
+                int span_out = out[last] - out[first], span_src = src[last] - src[first];
+                CHECK(span_src > 0 && span_out > 0);
+                for (int b = first + 1; b <= last; b++) {
+                    int rise = out[b] - out[b - 1];
+                    bool smooth = rise >= 0 && rise * span_src <= (src[b] - src[b - 1]) * span_out + 4 * span_src;
+                    if (!smooth)
+                        fprintf(stderr, "shutter@%u channel %d block (%d, %d): %d after %d; the source rose %d, "
+                                "the ramp %d of %d\n", (unsigned)after[i], c, 4 * b, by, out[b], out[b - 1],
+                                src[b] - src[b - 1], span_out, span_src);
+                    CHECK(smooth);
+                }
+            }
+    }
 }
 
 // The PM's term: the screen names the asker and lab for the whole capture, the shutter included. In every shutter
@@ -372,6 +440,7 @@ int main(void)
     frame_drawn_whole();
     shutter();
     shutter_keeps_header_readable();
+    shutter_fade_keeps_ramp_smooth();
     listening_wave_and_count();
     printf("test_eye_screens: %d checks passed\n", checks);
     return 0;
