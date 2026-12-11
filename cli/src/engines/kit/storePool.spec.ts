@@ -17,6 +17,7 @@ const control = vi.hoisted(() => ({
   result: undefined as undefined | import('../../lib/sqliteRead.js').SqliteReadResult,
   now: undefined as number | undefined,
   queries: [] as Array<{ path: string; options: import('../../lib/sqliteRead.js').SqliteReadOptions }>,
+  closeSqlite: undefined as undefined | (() => void),
   processes: [] as import('../../lib/processTable.js').ProcessRow[],
 }))
 vi.mock('../../lib/processTable.js', async original => ({ ...await original<object>(), processRows: async () => control.processes }))
@@ -77,6 +78,8 @@ vi.mock('node:fs', async original => {
 })
 vi.mock('../../lib/sqliteRead.js', async original => {
   const sqlite = await original<typeof import('../../lib/sqliteRead.js')>()
+  // resetModules does not recreate this mock's cached original. Close its handles, not a new module's.
+  control.closeSqlite = (await import('../../lib/sqliteBuiltin.js')).closeSqliteHandles
   return { ...sqlite, sqliteReadAll: async (...args: Parameters<typeof sqlite.sqliteReadAll>) => {
     if (args[1].includes('sqlite_schema') || args[1].includes('pragma_table_xinfo')) return sqlite.sqliteReadAll(...args)
     control.queries.push({ path: args[0], options: args[3] ?? {} })
@@ -140,7 +143,7 @@ beforeEach(async () => {
 })
 afterEach(async () => {
   await fixtureRegistry?.flush({ exiting: true })
-  ;(await import('../../lib/sqliteBuiltin.js')).closeSqliteHandles()
+  control.closeSqlite?.()
   control.failures.clear(); control.afterQuery = undefined; control.afterStat = undefined; control.frozen.clear()
   control.ids.clear()
   control.result = undefined; control.now = undefined; control.queries = []
@@ -389,17 +392,74 @@ it('holds a failed final inspection even after a successful SQL query', async ()
   await held(find())
 })
 
+it('finds a small session table in a large history store without reading the whole history', async () => {
+  const path = store(home)
+  // The session index stays small; unrelated conversation history makes the real store large.
+  update(path, 'CREATE TABLE history (body BLOB); INSERT INTO history VALUES (zeroblob(65 * 1024 * 1024))')
+  expect(await find()).toEqual({ sessionId: id, hermesHome: home })
+})
+
+it.each(['default', 'profile', 'known'])('admits a large %s store through its indexed session key', async kind => {
+  const target = kind === 'default' ? home : kind === 'profile' ? join(home, 'profiles', 'work') : join(root, 'custom')
+  const path = store(target)
+  update(path, 'CREATE TABLE history (body BLOB); INSERT INTO history VALUES (zeroblob(65 * 1024 * 1024))')
+  const { HERMES_SOURCE } = await import('../hermes/contract.js')
+  const rows = await pool(declared, home, { sql: HERMES_SOURCE.query, params: [id], maxRows: 1, maxBuffer: 4096,
+    columns: ['id', 'source'], pointKey: 'id', knownHome: kind === 'known' ? target : undefined })
+  expect(rows).toMatchObject([{ home: target, row: { source: 'cli' } }])
+  expect(control.queries.every(item => item.options.isolate === true)).toBe(true)
+})
+
+it('keeps large-default lookup inside its deadline with several small competing profiles', async () => {
+  const path = store(home)
+  update(path, 'CREATE TABLE history (body BLOB); INSERT INTO history VALUES (zeroblob(65 * 1024 * 1024))')
+  for (const name of ['a', 'b', 'c']) store(join(home, 'profiles', name), [other])
+  const rows = await pool(declared, home, { sql: 'SELECT id FROM sessions WHERE id = ? LIMIT 2', params: [id],
+    pointKey: 'id', maxRows: 1, maxBuffer: 4096, columns: ['id'] })
+  expect(rows).toMatchObject([{ home, row: { id } }])
+  expect(control.queries.map(item => !!item.options.isolate)).toEqual([true, false, false, false])
+})
+
+it('keeps duplicate and unreadable competitors authoritative in a large pool', async () => {
+  const path = store(home)
+  update(path, 'CREATE TABLE history (body BLOB); INSERT INTO history VALUES (zeroblob(65 * 1024 * 1024))')
+  const competitor = store(join(home, 'profiles', 'competitor'))
+  expect(await find()).toBeNull()
+  writeFileSync(competitor, 'not sqlite')
+  await held(find())
+})
+
+it('accepts a large main store with a small live WAL', async () => {
+  const path = store(home)
+  update(path, 'CREATE TABLE history (body BLOB); INSERT INTO history VALUES (zeroblob(65 * 1024 * 1024))')
+  const writer = new Database(path)
+  try {
+    writer.exec('PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; INSERT INTO history VALUES (zeroblob(1024))')
+    expect(await find()).toEqual({ sessionId: id, hermesHome: home })
+  } finally { writer.close() }
+})
+
+it('holds aggregate journals above the sidecar budget even when each is below it', async () => {
+  const path = store(home)
+  for (const suffix of ['wal', 'journal']) {
+    writeFileSync(`${path}-${suffix}`, '')
+    truncateSync(`${path}-${suffix}`, 33 * 1024 * 1024)
+  }
+  await expect(find()).rejects.toThrow('journals exceed the 64 MiB')
+  expect(control.queries).toEqual([])
+})
+
 it.each(['main', 'wal', 'journal', 'aggregate'])('bounds %s database bytes before SQLite executes a query', async kind => {
   const path = store(home)
   if (kind === 'aggregate') {
-    truncateSync(path, 33 * 1024 * 1024)
-    truncateSync(store(join(home, 'profiles', 'second'), []), 33 * 1024 * 1024)
+    truncateSync(path, 257 * 1024 * 1024)
+    truncateSync(store(join(home, 'profiles', 'second'), []), 257 * 1024 * 1024)
   } else {
     const target = kind === 'main' ? path : `${path}-${kind}`
     if (target !== path) writeFileSync(target, '')
-    truncateSync(target, 65 * 1024 * 1024)
+    truncateSync(target, (kind === 'main' ? 513 : 65) * 1024 * 1024)
   }
-  await expect(find()).rejects.toThrow('64 MiB read limit')
+  await expect(find()).rejects.toThrow(kind === 'wal' || kind === 'journal' ? '64 MiB read limit' : '512 MiB read limit')
   expect(control.queries).toEqual([])
 })
 

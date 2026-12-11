@@ -12,9 +12,12 @@ interface Evidence {
   path: string; stamp: string | null; file: boolean
   listing?: { names: readonly string[]; mtimeMs: number | null; stampedAt: number }
 }
-interface Store { home: string; aliases: string[]; path: string; files: Evidence[] }
+interface Store { home: string; aliases: string[]; path: string; files: Evidence[]; bytes: number }
 export interface StorePoolRow { home: string; aliases: readonly string[]; row: SqliteRow }
-const MAX_POOL_BYTES = 64 * 1024 * 1024
+const MAX_INLINE_POOL_BYTES = 64 * 1024 * 1024
+// A finite admission budget remains even for killable reads; this is not unlimited input.
+const MAX_POOL_BYTES = 512 * 1024 * 1024
+const MAX_SIDECAR_BYTES = 64 * 1024 * 1024
 const MAX_POOL_ROWS = 8192
 
 // Bigint stats: NTFS gives file ids above 2^53, which a Number stat rounds, so two stores read as one (#5007).
@@ -108,6 +111,7 @@ export async function readStorePool(
   const stores: Store[] = []
   const seen = new Map<string, Store>()
   let bytes = 0
+  let sidecarBytes = 0
   for (const home of homes) {
     const path = declared.store(home)
     const start = evidence.length
@@ -122,19 +126,28 @@ export async function readStorePool(
     const alias = seen.get(identity)
     if (alias) { alias.aliases.push(home); continue }
     bytes += Number(main.size + (wal?.size ?? 0n) + (journal?.size ?? 0n))
-    if (bytes > MAX_POOL_BYTES) unavailable('the native store pool exceeds the 64 MiB read limit')
-    const store = { home, aliases: [home], path, files: evidence.slice(start) }
+    sidecarBytes += Number((wal?.size ?? 0n) + (journal?.size ?? 0n))
+    if (sidecarBytes > MAX_SIDECAR_BYTES) unavailable('the native store journals exceed the 64 MiB read limit')
+    if (bytes > MAX_POOL_BYTES) unavailable('the native store pool exceeds the 512 MiB read limit')
+    const store = { home, aliases: [home], path, files: evidence.slice(start),
+      bytes: Number(main.size + (wal?.size ?? 0n) + (journal?.size ?? 0n)) }
     seen.set(identity, store)
     stores.push(store)
   }
   verify(evidence)
+  let inlineBytes = 0
   const found: StorePoolRow[] = []
   for (const store of stores) {
-    const read = async (sql: string, params: SqliteParam[], maxBuffer: number): Promise<SqliteRow[]> => {
+    // Keep the original aggregate input budget for inline work. Small unrelated profiles need not
+    // each start three processes just because another profile keeps a large conversation history.
+    const isolate = inlineBytes + store.bytes > MAX_INLINE_POOL_BYTES
+    if (!isolate) inlineBytes += store.bytes
+    const read = async (sql: string, params: SqliteParam[], maxBuffer: number, maxRows: number): Promise<SqliteRow[]> => {
       const budget = remaining()
       verify(store.files)
       const result = await sqliteReadAll(store.path, sql, params, {
         busyTimeoutMs: Math.min(250, budget), timeoutMs: budget, maxBuffer,
+        ...(isolate ? { isolate: true, maxRows } : {}),
       })
       if (!result.ok) unavailable('a native store query is unavailable')
       verify(store.files)
@@ -142,18 +155,18 @@ export async function readStorePool(
     }
     // A view, virtual table or generated control column can execute unrelated, unbounded work.
     // Repair scans a bounded prefix of this ordinary table, with no full-table sort. Point reads
-    // require the declared key to lead the primary index. The shared file cap bounds page input.
-    const schema = await read('SELECT type, substr(sql, 1, 16385) AS sql FROM sqlite_schema WHERE name = ? LIMIT 2', ['sessions'], 20_000)
+    // require the declared key to lead the primary index. Large pools run even schema probes in killable children.
+    const schema = await read('SELECT type, substr(sql, 1, 16385) AS sql FROM sqlite_schema WHERE name = ? LIMIT 2', ['sessions'], 20_000, 2)
     if (schema.length !== 1 || schema[0].type !== 'table' || typeof schema[0].sql !== 'string'
       || schema[0].sql.length > 16384 || !/^CREATE\s+TABLE\s/i.test(schema[0].sql)) unavailable('the native session table schema is unavailable')
-    const columns = await read('SELECT name, hidden, pk FROM pragma_table_xinfo(?) LIMIT 257', ['sessions'], 32_768)
+    const columns = await read('SELECT name, hidden, pk FROM pragma_table_xinfo(?) LIMIT 257', ['sessions'], 32_768, 257)
     if (columns.length > 256 || query.columns.some(name => !columns.some(column => column.name === name && column.hidden === 0))
       || (query.pointKey && !columns.some(column => column.name === query.pointKey && column.pk === 1))) {
       unavailable('the native session table has unsupported control columns')
     }
     const sql = typeof query.sql === 'string' ? query.sql
       : query.sql(new Set(columns.filter(column => column.hidden === 0).map(column => String(column.name))))
-    const result = { rows: await read(sql, query.params, query.maxBuffer) }
+    const result = { rows: await read(sql, query.params, query.maxBuffer, query.maxRows) }
     if (result.rows.length > query.maxRows) unavailable('a native store query exceeded its row limit')
     if (found.length + result.rows.length > MAX_POOL_ROWS) unavailable('the native store pool exceeded its row limit')
     for (const row of result.rows) found.push({ home: store.home, aliases: store.aliases, row })

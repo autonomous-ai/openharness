@@ -21,9 +21,9 @@
  * engine's writer and is rarely blocked by it; `busy_timeout` only covers the checkpoint window.
  */
 
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { promisify } from 'node:util'
-import { builtinSqlite, idleWalStore, readBuiltin } from './sqliteBuiltin.js'
+import { builtinSqlite, idleWalStore, NATIVE_READER, readBuiltin } from './sqliteBuiltin.js'
 import { offThreadSqliteActive, readOffThread } from './sqliteThread.js'
 
 export { idleWalStore }
@@ -40,6 +40,10 @@ export interface SqliteReadOptions {
   timeoutMs?: number
   /** Cap on the rows a read off the caller's thread returns: the CLI's stdout, or the read thread's reply. */
   maxBuffer?: number
+  /** Native identity reads above the inline input budget must be killable, with no synchronous fallback. */
+  isolate?: boolean
+  /** Maximum rows an isolated reader may materialize. */
+  maxRows?: number
 }
 
 export type SqliteReadResult =
@@ -53,6 +57,114 @@ export { STORE_ENGINES as SQLITE_BACKED_ENGINES } from '../engines/otherEngines.
 const DEFAULT_BUSY_TIMEOUT_MS = 250
 const DEFAULT_TIMEOUT_MS = 5_000
 const DEFAULT_MAX_BUFFER = 32 * 1024 * 1024
+
+// Large identity stores do not fit the synchronous reader's input budget. A read thread's deadline
+// only stops waiting: it cannot interrupt native SQLite. These children can actually be killed.
+// No waiting queue: a busy caller retries on its next poll. Identical reads share the same child.
+const MAX_ISOLATED_READS = 2
+const MAX_ISOLATED_REQUEST = 64 * 1024
+const isolated = new Map<string, { answer: Promise<SqliteReadResult>; shorten(deadline: number): void }>()
+const ISOLATED_READER = String.raw`
+const fs = require('node:fs')
+const url = require('node:url')
+let size = 0
+const chunks = []
+process.stdin.on('data', chunk => {
+  size += chunk.length
+  if (size > 65536) process.exit(1)
+  chunks.push(chunk)
+})
+process.stdin.on('end', () => {
+  let db
+  try {
+    const { path, sql, params, busyTimeoutMs, maxBuffer, maxRows } = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+    const Database = process.getBuiltinModule('node:sqlite').DatabaseSync
+    // Share the ordinary reader's WAL rules: an idle read must create no engine files.
+    const reader = (function(fs, url, Database) {${NATIVE_READER}})(fs, url, Database)
+    if (!fs.statSync(path).isFile()) throw new Error('not a regular store')
+    const location = url.pathToFileURL(path)
+    location.search = 'immutable=1'
+    db = new Database(reader.idleWalStore(path) ? location : path, { readOnly: true })
+    db.exec('PRAGMA query_only=ON; PRAGMA trusted_schema=OFF; PRAGMA mmap_size=0; PRAGMA cache_size=-2048; PRAGMA busy_timeout=' + busyTimeoutMs)
+    let rows = 0, bytes = 2
+    const statement = db.prepare(sql)
+    // One content-free byte distinguishes reaching native iteration from timing out during startup.
+    fs.writeSync(2, 'R')
+    fs.writeSync(1, '[')
+    for (const row of statement.iterate(...params)) {
+      if (++rows > maxRows) throw new Error('row limit')
+      const text = JSON.stringify(row)
+      bytes += Buffer.byteLength(text) + (rows > 1 ? 1 : 0)
+      if (bytes > maxBuffer) throw new Error('reply limit')
+      fs.writeSync(1, (rows > 1 ? ',' : '') + text)
+    }
+    fs.writeSync(1, ']')
+  } catch { process.exitCode = 1 }
+  finally { if (db) db.close() }
+})
+`
+
+function readIsolated(dbPath: string, sql: string, params: SqliteParam[], options: SqliteReadOptions): Promise<SqliteReadResult> {
+  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
+  const maxBuffer = options.maxBuffer ?? DEFAULT_MAX_BUFFER
+  const maxRows = options.maxRows ?? 8193
+  const busyTimeoutMs = Math.min(Math.max(0, Math.trunc(options.busyTimeoutMs ?? DEFAULT_BUSY_TIMEOUT_MS)), timeoutMs)
+  const unavailable = (): SqliteReadResult => ({ ok: false, reason: 'transient' })
+  if (![timeoutMs, maxBuffer, maxRows, busyTimeoutMs].every(Number.isSafeInteger)
+    || timeoutMs <= 0 || timeoutMs > 5000 || maxBuffer < 2 || maxBuffer > 40 * 1024 * 1024
+    || maxRows <= 0 || maxRows > 8193) return Promise.resolve(unavailable())
+  const request = JSON.stringify({ path: dbPath, sql, params, busyTimeoutMs, maxBuffer, maxRows })
+  if (Buffer.byteLength(request) > MAX_ISOLATED_REQUEST) return Promise.resolve(unavailable())
+  const key = request
+  const deadline = performance.now() + timeoutMs
+  const pending = isolated.get(key)
+  if (pending) { pending.shorten(deadline); return pending.answer }
+  if (isolated.size >= MAX_ISOLATED_READS) return Promise.resolve(unavailable())
+  let shorten = (_deadline: number): void => {}
+  const answer = new Promise<SqliteReadResult>(resolve => {
+    const chunks: Buffer[] = []
+    let bytes = 0, failed = false, until = deadline
+    let child: ReturnType<typeof spawn>
+    try {
+      child = spawn(process.execPath, ['--no-warnings', '--input-type=commonjs', '-e', ISOLATED_READER],
+        { shell: false, windowsHide: true, env: {}, stdio: ['pipe', 'pipe', 'pipe'] })
+    } catch { resolve(unavailable()); return }
+    const stop = (): void => { failed = true; child.kill('SIGKILL') }
+    let timer = setTimeout(stop, Math.max(0, until - performance.now()))
+    shorten = next => {
+      if (next >= until) return
+      until = next
+      clearTimeout(timer)
+      timer = setTimeout(stop, Math.max(0, until - performance.now()))
+    }
+    child.stdout!.on('data', (chunk: Buffer) => {
+      bytes += chunk.length
+      if (bytes > maxBuffer) stop()
+      else if (!failed) chunks.push(chunk)
+    })
+    let readinessBytes = 0
+    child.stderr!.on('data', (chunk: Buffer) => {
+      readinessBytes += chunk.length
+      if (readinessBytes > 1 || chunk.toString() !== 'R') stop()
+    })
+    child.on('error', () => { failed = true })
+    child.stdin!.on('error', stop)
+    // Keep the slot charged until close: killing is asynchronous, and partial/late output is never authority.
+    child.once('close', code => {
+      clearTimeout(timer)
+      if (failed || code !== 0 || readinessBytes !== 1 || performance.now() >= until) { resolve(unavailable()); return }
+      try {
+        const rows: unknown = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+        resolve(Array.isArray(rows) && rows.length <= maxRows
+          ? { ok: true, rows: rows as SqliteRow[], via: 'builtin' } : unavailable())
+      } catch { resolve(unavailable()) }
+    })
+    child.stdin!.end(request)
+  })
+  isolated.set(key, { answer, shorten: next => shorten(next) })
+  void answer.then(() => { isolated.delete(key) })
+  return answer
+}
 
 // ---- CLI fallback -------------------------------------------------------------------------------
 
@@ -135,6 +247,7 @@ export async function sqliteReadAll(
   params: SqliteParam[] = [],
   options: SqliteReadOptions = {},
 ): Promise<SqliteReadResult> {
+  if (options.isolate) return readIsolated(dbPath, sql, params, options)
   const Database = builtinSqlite()
   const busyTimeoutMs = options.busyTimeoutMs ?? DEFAULT_BUSY_TIMEOUT_MS
   // The core reads on its read threads (#1906): a whole Devin session on a 36 GB store held its thread past the
