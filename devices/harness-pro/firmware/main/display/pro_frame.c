@@ -15,6 +15,14 @@
 #define PRO_ONE_TRANSFER_PX 2048
 _Static_assert(PRO_STRIP_PX >= PRO_ONE_TRANSFER_PX, "a one-transfer edit fits a strip buffer");
 
+// A panel that takes columns only in groups (Harness Eye's SPD2010: 4, as Seeed's bsp_lvgl_rounder_cb rounds) gets
+// each damage rectangle widened to whole groups. 1, the Pro's and the Max's, leaves every rectangle as it is.
+#ifndef PRO_X_ALIGN
+#define PRO_X_ALIGN 1
+#endif
+// So a rectangle widened up to the glass's right edge ends there: the widening needs no clamp.
+_Static_assert(HT_WIDTH % PRO_X_ALIGN == 0, "the glass is whole column groups");
+
 void pro_frame_init(void) {}   // the strip buffers belong to the panel (pro_display_init)
 
 uint32_t pro_frame_present(const ht_scene_t *prev, const ht_scene_t *next, uint32_t *pushed_px)
@@ -25,9 +33,16 @@ uint32_t pro_frame_present(const ht_scene_t *prev, const ht_scene_t *next, uint3
     int buffer = 0;
     uint32_t raster_us = 0;
     for (int n = 0; n < damage.count; n++) {
-        const ht_rect_t rect = damage.rect[n];
+        ht_rect_t rect = damage.rect[n];
         assert(rect.x >= 0 && rect.y >= 0 && rect.w > 0 && rect.h > 0 && rect.x + rect.w <= HT_WIDTH &&
                rect.y + rect.h <= HT_HEIGHT);
+#if PRO_X_ALIGN > 1
+        // The added columns are rasterised from `next` like the rest: they repaint what the glass already shows.
+        const int x0 = rect.x / PRO_X_ALIGN * PRO_X_ALIGN;
+        const int x1 = (rect.x + rect.w + PRO_X_ALIGN - 1) / PRO_X_ALIGN * PRO_X_ALIGN;
+        rect.x = (int16_t)x0;
+        rect.w = (int16_t)(x1 - x0);
+#endif
         // A small edit fits in one transfer even when taller than a strip; larger regions stay pipelined.
         const int step = rect.w * rect.h <= PRO_ONE_TRANSFER_PX ? rect.h : PRO_STRIP_LINES;
         for (int y = rect.y; y < rect.y + rect.h; y += step) {
