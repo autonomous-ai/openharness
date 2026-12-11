@@ -580,4 +580,19 @@ describe('a record over a page goes to core slim', () => {
     expect(observed.map(frame => JSON.parse(frame.raw).uuid)).toEqual(['u1', 'u2', 'u3', 'u4', 'u1', 'u2', 'u3', 'u4'])
     expect(Math.max(...c.received)).toBeLessThanOrEqual(LIVE_PAGE_BYTES)
   })
+
+  // A page counted only the slim record, so one read took every record over a page in a row off the disk, each parsed
+  // three times, with no bound but the worker's LIVE_WAIT_MS, whose miss ends the worker. A record over a page ends its page.
+  it('a record over a page still ends its page, slim or not', async () => {
+    const result = (uuid: string) => ({ ...claudeResult, uuid, toolUseResult: { stdout: 'r'.repeat(1.5 * MIB), stderr: '' },
+      message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_1', content: 'ok', is_error: false }] } })
+    const t = await setup('claude', '')
+    const c = core('claude', t.session)
+    await c.read()
+    await appendFile(t.file, ['r1', 'r2', 'r3'].map(uuid => line(result(uuid))).join(''))
+    c.received.length = 0
+    const read = await c.read()
+    expect(read.map(frame => JSON.parse(frame.raw).uuid)).toEqual(['r1', 'r2', 'r3'])
+    expect(c.received).toHaveLength(3)
+  })
 })
