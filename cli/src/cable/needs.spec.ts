@@ -553,6 +553,67 @@ describe("a pane question's row", () => {
   })
 })
 
+// The person cleared it from a dial (needs.ignore): its prompt stays live where it is asked, and only its row goes.
+describe('an ignored row', () => {
+  const id = (request: string) => `q${createHash('sha256').update(request).digest('hex').slice(0, 8)}`
+
+  it("of a wait is hidden once, and stays hidden while its prompt is open, the same words told again", () => {
+    const { needs, wait, row } = desk()
+    wait('Run it?')
+    expect(needs.ignore(row().id)).toBe('wait')
+    expect(needs.rows()).toEqual([])
+    expect(needs.ignore('weeeeeee1')).toBeUndefined()
+    wait('Run it?')
+    expect(needs.rows()).toEqual([])
+  })
+
+  it('of a wait is back, under another id, once its prompt was over and another came', () => {
+    const { needs, wait, row } = desk()
+    wait('Run it?')
+    needs.ignore(row().id)
+    needs.waits(new Map(), true, false, LOUD)
+    wait('Run it?')
+    expect(row()).toMatchObject({ id: 'weeeeeee2', kind: 'wait', text: 'Run it?' })
+  })
+
+  it("of a pane's question is hidden once, and stays hidden while its request is asked again", () => {
+    const { needs } = desk()
+    needs.pane('a1', 'req-1', 'Which scope?')
+    expect(needs.ignore(id('req-1'))).toBe('pane')
+    expect(needs.rows()).toEqual([])
+    expect(needs.ignore(id('req-1'))).toBeUndefined()
+    needs.pane('a1', 'req-1', 'Which scope?')
+    expect(needs.rows()).toEqual([])
+  })
+
+  it("of a pane's question is back with its agent's next request", () => {
+    const { needs, row } = desk()
+    needs.pane('a1', 'req-1', 'Which scope?')
+    needs.ignore(id('req-1'))
+    needs.pane('a1', 'req-2', 'Which file?')
+    expect(row()).toMatchObject({ id: id('req-2'), kind: 'pane', text: 'Which file?' })
+  })
+
+  it("of a pane's question is back once its request closed and was asked again", () => {
+    const { needs, row } = desk()
+    needs.pane('a1', 'req-1', 'Which scope?')
+    needs.ignore(id('req-1'))
+    needs.paneClosed('a1', 'req-1')
+    needs.pane('a1', 'req-1', 'Which scope?')
+    expect(row()).toMatchObject({ id: id('req-1'), kind: 'pane' })
+  })
+
+  it("leaves the other rows, and is none of a card's or of an id no row has", () => {
+    const { needs, wait } = desk([card()])
+    wait('Run it?')
+    needs.pane('a2', 'req-1', 'Which scope?')
+    expect(needs.ignore('0a1b2c3d')).toBeUndefined()
+    expect(needs.ignore('ffffffff')).toBeUndefined()
+    expect(needs.ignore(id('req-1'))).toBe('pane')
+    expect(needs.rows().map(({ kind }) => kind)).toEqual(['card', 'wait'])
+  })
+})
+
 it("a wait's and a pane's rows carry none", () => {
   const { needs, wait } = desk()
   wait('Run it?')
@@ -731,6 +792,32 @@ describe("the texts of a dial's cards", () => {
     frame([row({ full: WHOLE })])
     greeted(70_000)
     expect(of.text(row().id)).toBeUndefined()
+  })
+})
+
+describe("the kinds of a dial's rows", () => {
+  it("are each row's of the last frame sent, and none of a row it did not hold", () => {
+    const { of, frame } = dial()
+    const nine = Array.from({ length: 9 }, (_, n) => nth(n))
+    nine[3] = nth(3, { kind: 'wait', act: '', text: 'Run it?' })
+    nine[4] = nth(4, { kind: 'pane', act: '', text: 'Which scope?' })
+    frame(nine)
+    expect([nth(2), nth(3), nth(4), nth(0)].map(({ id }) => of.kind(id))).toEqual(['card', 'wait', 'pane', undefined])
+    expect(of.kind('ffffffff')).toBeUndefined()
+  })
+
+  it('are the next frame sent', () => {
+    const { of, frame } = dial()
+    frame([nth(1), nth(2, { kind: 'wait', act: '' })])
+    frame([nth(1)], 62_000)
+    expect([of.kind(nth(1).id), of.kind(nth(2).id)]).toEqual(['card', undefined])
+  })
+
+  it('a greeting empties them', () => {
+    const { of, frame, greeted } = dial()
+    frame([row({ kind: 'wait', act: '' })])
+    greeted(70_000)
+    expect(of.kind(row().id)).toBeUndefined()
   })
 })
 
