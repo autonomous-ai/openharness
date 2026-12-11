@@ -32,6 +32,11 @@ export interface EyeLink {
 const SILENCE_MS = 20_000
 const PING_MS = 5_000
 const RETRY_MS = 5_000
+/** One ESP_LOG line, its line end taken off: printable ASCII alone, so a device's bytes cannot shape the log's lines. */
+const FW_LINE = /^[\x20-\x7e]{1,200}$/
+const FW_LINE_END = /\r?\n$/
+/** A firmware that sends bad lines in a loop is said once a minute, with the total. */
+const FW_DROPPED_LOG_MS = 60_000
 
 /** Half an emoji in any string: JSON writes it as an escape the Eye's parser refuses whole, so it goes as `?`, as the
  *  dial's sender writes it (`dialJson`, cableSession.ts). A name cut at 64 characters can end in one. */
@@ -69,6 +74,8 @@ export function createEyeLink(deps: EyeLinkDeps): EyeLink {
   let retryAt = 0
   let stopped = false
   let aloneSaid = false
+  let fwDropped = 0
+  let fwDroppedSaidAt = -Infinity
   /** Ports that did not greet as an Eye, by path, each with the attachment it was judged on. */
   const notEye = new Map<string, string | undefined>()
 
@@ -160,11 +167,22 @@ export function createEyeLink(deps: EyeLinkDeps): EyeLink {
         const message = readEyeMessage(frame.payload)
         if (message?.t === 'hello') hello(o, message)
         else if (message && message.t !== 'pong' && o.boot !== undefined) deps.heard(message)
+      } else if (frame.type === CableType.Log) {
+        // Before the hello too, as the dial's: a boot's first lines say why it restarted.
+        fwLine(Buffer.from(frame.payload).toString('utf8').replace(FW_LINE_END, ''))
       } else if (o.boot !== undefined) {
         if (frame.type === CableType.Img) deps.data('img', frame.payload)
         else if (frame.type === CableType.Pcm) deps.data('pcm', frame.payload)
       }
     })
+  }
+
+  function fwLine(line: string): void {
+    if (FW_LINE.test(line)) return deps.log(`[eye] fw · ${line}`)
+    fwDropped++
+    if (Date.now() - fwDroppedSaidAt < FW_DROPPED_LOG_MS) return
+    fwDroppedSaidAt = Date.now()
+    deps.log(`[eye] fw · dropped ${fwDropped}`)
   }
 
   function hello(o: Open, message: Extract<EyeMessage, { t: 'hello' }>): void {
