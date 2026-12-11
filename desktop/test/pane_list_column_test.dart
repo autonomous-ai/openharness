@@ -355,7 +355,7 @@ void main() {
     await _mount(tester, app, clock: MinuteClock(now: DateTime.now));
     expect(
       tester.getSemantics(_row(p[0])),
-      containsSemantics(isSelected: true, isButton: true),
+      isSemantics(isSelected: true, isButton: true),
     );
 
     await tester.tap(
@@ -364,14 +364,8 @@ void main() {
     await tester.pump();
     expect(app.focusedPaneId, p[2].id);
     expect(app.paneListSelected, p[2]);
-    expect(
-      tester.getSemantics(_row(p[2])),
-      containsSemantics(isSelected: true),
-    );
-    expect(
-      tester.getSemantics(_row(p[0])),
-      containsSemantics(isSelected: false),
-    );
+    expect(tester.getSemantics(_row(p[2])), isSemantics(isSelected: true));
+    expect(tester.getSemantics(_row(p[0])), isSemantics(isSelected: false));
 
     // A drag that starts on a name moves nothing.
     final step =
