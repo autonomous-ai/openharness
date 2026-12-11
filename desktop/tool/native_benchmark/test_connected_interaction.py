@@ -338,6 +338,7 @@ class FailedRunTest(unittest.TestCase):
         self.assertIn('the drive failed', json.loads((root / 'run.json').read_text())['error'])
         self.assertFalse((root / 'pane1-output.bin').exists())
         self.assertFalse((root / 'pane-pipes').exists())
+        self.assertFalse((root / 'pane-pipes.removed').exists())
         self.assertIsNotNone(samplers[0].poll())
 
 
