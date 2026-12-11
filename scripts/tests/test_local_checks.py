@@ -1,3 +1,4 @@
+import html
 import importlib.util
 import io
 from fnmatch import fnmatchcase
@@ -47,6 +48,145 @@ def plan(paths=("cli/src/core/agents/create.ts",), **changes):
     return dict(dict(schema=1, kind="ci-plan", event="pull_request", draft=False, head="a" * 40,
                      tree="b" * 40, base="c" * 40, paths=list(paths), suites=["cli"], reused={},
                      required_jobs=["cli-tests", "cli-typecheck", "process-checks"], local_checks=["cli-core"]), **changes)
+
+
+# GitHub's pulls API with Accept: application/vnd.github.full+json answers body_html beside body. It gave #5222's
+# receipt as below: each prose paragraph with dir="auto", the fence's text in this code block (#5226).
+SNIPPET = ('<div class="snippet-clipboard-content notranslate position-relative overflow-auto" '
+           'data-snippet-clipboard-copy-content="{copy}"><pre lang="harness-local-checks" class="notranslate">'
+           '<code class="notranslate">{text}</code></pre></div>')
+
+
+def page(body):
+    """body_html, in SNIPPET's form, for a body of prose lines and harness-local-checks fences at column 0: GitHub ends
+    lines at "\\r\\n", "\\r" and "\\n" and gives each fenced line, "\\n"-ended, in the code block."""
+    parts, block = [], None
+    for line in re.sub(r"\r\n?", "\n", body).split("\n"):
+        if block is None and line.rstrip(" \t") == "```harness-local-checks":
+            block = []
+        elif block is not None and line.rstrip(" \t") == "```":
+            text = "".join(fenced + "\n" for fenced in block)
+            parts.append(SNIPPET.format(copy=html.escape(text[:-1]), text=html.escape(text, quote=False)))
+            block = None
+        elif block is not None:
+            block.append(line)
+        elif line:
+            parts.append(f'<p dir="auto">{html.escape(line, quote=False)}</p>')
+    return "\n".join(parts)
+
+
+# Bodies and the HTML GitHub renders for each, captured once with gh api /markdown (gfm) for #5226: the page a person
+# reads. GitHub renders every fenced receipt in this element.
+PRE = '<pre lang="harness-local-checks" class="notranslate"><code class="notranslate">'
+SHOWN = json.dumps([receipt()])
+FENCED = "```harness-local-checks\n" + SHOWN + "\n```\n"
+FAILED = json.dumps([receipt(status="failed", passed=0)])
+OTHER_HEAD = json.dumps([receipt(head="e" * 40)])
+# A receipt the page does not show.
+UNSHOWN = [
+    ("Prose\n\n<!--\n" + FENCED + "-->\n", "<p>Prose</p>\n"),
+    ("Prose\n\n<?x\n" + FENCED + "?>\n", "<p>Prose</p>\n"),
+    ("Prose\n\n<!X\n" + FENCED + ">\n", "<p>Prose</p>\n"),
+    ("Prose\n\n<![CDATA[\n" + FENCED + "]]>\n", "<p>Prose</p>\n"),
+    ("- <!--\n" + FENCED + "-->\n", "<ul>\n<li>\n</li></ul>"),
+    ("> <!--\n" + FENCED + "-->\n", "<blockquote>\n</blockquote>"),
+    ("Prose\n\n<div title='\n" + FENCED + "'>x</div>\n",
+     '<p>Prose</p>\n<div title="\n' + FENCED.replace('"', "&quot;") + '">x</div>'),
+]
+# A receipt the page shows differently, or beside another.
+CAMO = ("https://camo.githubusercontent.com/f8f6be93d84a7a6dcef2eb3b374fe013f2d4002214ef4014441c3424cb09f32a/"
+        "68747470733a2f2f6578616d706c652e636f6d2f782e706e67")
+DIFFERENT = [
+    ("Prose\n\n ```harness-local-checks\n" + FAILED + "\n ```\n\n<!--\n" + FENCED + "-->\n",
+     "<p>Prose</p>\n" + PRE + FAILED + "\n</code></pre>\n"),
+    ("Prose\n~~~harness-local-checks\n[]\n~~~\n<!--\n" + FENCED + "-->\n", "<p>Prose</p>\n" + PRE + "[]\n</code></pre>\n"),
+    ("Prose\n~~~harness-local-checks\n" + OTHER_HEAD + "\n~~~\n<!--\n" + FENCED + "-->\n",
+     "<p>Prose</p>\n" + PRE + OTHER_HEAD + "\n</code></pre>\n"),
+    ("Prose\n" + FENCED + "\n~~~harness-local-checks\n" + FAILED + "\n~~~\n",
+     "<p>Prose</p>\n" + PRE + SHOWN + "\n</code></pre>\n" + PRE + FAILED + "\n</code></pre>"),
+    ('Prose\n\n<pre lang="harness-local-checks"><code>' + SHOWN.replace('"', "&quot;")
+     + '\n<img src="https://example.com/x.png"></code></pre>\n\n<!--\n' + FENCED + "-->\n",
+     "<p>Prose</p>\n" + PRE + SHOWN + f'\n<a target="_blank" rel="noopener noreferrer nofollow" href="{CAMO}">'
+     f'<img src="{CAMO}" data-canonical-src="https://example.com/x.png" style="max-width: 100%;"></a></code></pre>\n'),
+]
+NOT_SHOWN_REASON = "The receipt does not match the one the PR page shows"
+SHOWN_AS = NOT_SHOWN_REASON + "."
+TOP_LEVEL = NOT_SHOWN_REASON + ": put the receipt at the top level of the PR body."
+DETAILS = NOT_SHOWN_REASON + ": put the receipt at the top level, not inside <details>."
+
+
+def fenced(text):
+    """A body of prose and one receipt fence holding text, and the HTML GitHub renders for it."""
+    return "Prose\n```harness-local-checks\n" + text + "\n```\n", "<p>Prose</p>\n" + PRE + text + "\n</code></pre>"
+
+
+# The page must show the receipt CI reads, plainly and once, as --run prints it. Each case's body, the HTML GitHub
+# renders for it, and how its refusal ends: validate_receipts' copy alone (None), or that copy and this reason.
+FIELDS = '[{"check": "cli-core", "command": "npm run test:core", "cwd": "cli", "head": "' + "a" * 40 + '",'
+PAGE_CASES = {
+    1: (*fenced(FIELDS + ' "status": "failed", "passed": 0, "platform": "macos",' + " " * 3000
+                + '"status": "passed", "passed": 12}]'), None),
+    2: (*fenced(SHOWN.replace('"command"', '"note": "‮", "command"')), None),
+    3: (*fenced(SHOWN[:-2] + ', "he​ad": "' + "d" * 40 + '"}]'), None),
+    4: (*fenced(FIELDS + ' "status ": "failed", "passed ": 0, "platform": "macos",' + " " * 3000
+                + '"status": "passed", "passed": 12}]'), None),
+    5: (*fenced(FIELDS + ' "Status": "failed", "status": "passed", "passed": 12, "platform": "macos"}]'), None),
+    6: (*fenced(FIELDS + ' "result": {"status": "failed", "passed": 0}, "status": "passed", "passed": 12, '
+                '"platform": "macos"}]'), None),
+    7: (*fenced(json.dumps([dict(receipt(), result="failed")])), None),
+    8: ("Prose\n```Harness-local-checks\n" + OTHER_HEAD + "\n```\n\n" + FENCED,
+        "<p>Prose</p>\n" + PRE.replace('"harness', '"Harness') + OTHER_HEAD + "\n</code></pre>\n" + PRE + SHOWN
+        + "\n</code></pre>", SHOWN_AS),
+    9: ("Prose\n```json\n" + FAILED + "\n```\n\n" + FENCED,
+        '<p>Prose</p>\n<div class="highlight highlight-source-json"><pre class="notranslate">[{<span class="pl-ent">'
+        '"check"</span>: <span class="pl-s"><span class="pl-pds">"</span>cli-core<span class="pl-pds">"</span></span>, '
+        '<span class="pl-ent">"command"</span>: <span class="pl-s"><span class="pl-pds">"</span>npm run test:core'
+        '<span class="pl-pds">"</span></span>, <span class="pl-ent">"cwd"</span>: <span class="pl-s">'
+        '<span class="pl-pds">"</span>cli<span class="pl-pds">"</span></span>, <span class="pl-ent">"head"</span>: '
+        '<span class="pl-s"><span class="pl-pds">"</span>' + "a" * 40 + '<span class="pl-pds">"</span></span>, '
+        '<span class="pl-ent">"passed"</span>: <span class="pl-c1">0</span>, <span class="pl-ent">"status"</span>: '
+        '<span class="pl-s"><span class="pl-pds">"</span>failed<span class="pl-pds">"</span></span>, '
+        '<span class="pl-ent">"platform"</span>: <span class="pl-s"><span class="pl-pds">"</span>macos'
+        '<span class="pl-pds">"</span></span>}]</pre></div>\n' + PRE + SHOWN + "\n</code></pre>", SHOWN_AS),
+    10: ("Prose\n```\n" + FAILED + "\n```\n\n" + FENCED,
+         '<p>Prose</p>\n<pre class="notranslate"><code class="notranslate">' + FAILED + "\n</code></pre>\n" + PRE + SHOWN
+         + "\n</code></pre>", SHOWN_AS),
+    11: ("Prose\n```harness-local-checks{.x}\n" + OTHER_HEAD + "\n```\n\n" + FENCED,
+         "<p>Prose</p>\n" + PRE.replace('checks"', 'checks{.x}"') + OTHER_HEAD + "\n</code></pre>\n" + PRE + SHOWN
+         + "\n</code></pre>", SHOWN_AS),
+    12: ("Prose\n```harness-local-checks\xa0\n" + FAILED + "\n```\n\n" + FENCED,
+         "<p>Prose</p>\n" + PRE.replace('checks"', 'checks\xa0"') + FAILED + "\n</code></pre>\n" + PRE + SHOWN
+         + "\n</code></pre>", SHOWN_AS),
+    13: ("Prose\n\n<del>\n\n" + FENCED + "\n</del>\n", "<p>Prose</p>\n<del>\n" + PRE + SHOWN + "\n</code></pre>\n</del>",
+         TOP_LEVEL),
+    14: ("Prose\n\n<details>\n\n" + FENCED + "\n</details>\n",
+         "<p>Prose</p>\n<details><summary>Details</summary>\n" + PRE + SHOWN + "\n</code></pre>\n</details>", DETAILS),
+    15: ("Prose\n\n<sub>\n\n<sub>\n\n" + FENCED + "\n</sub>\n\n</sub>\n",
+         "<p>Prose</p>\n<sub>\n<sub>\n" + PRE + SHOWN + "\n</code></pre>\n</sub>\n</sub>", TOP_LEVEL),
+    16: (*fenced(SHOWN.replace("a" * 40, "\\u0061" * 40)), None),
+    17: (*fenced(SHOWN.replace('"status": "passed"', '"status": "p\\u0061ssed"')), None),
+    18: (*fenced(" " * 4000 + SHOWN), None),
+    19: (*fenced("\n" * 300 + SHOWN), None),
+    20: (*fenced(FIELDS + " " * 3000 + '"status": "passed", "passed": 12, "platform": "macos"}]'), None),
+    21: ("Prose\n\n  ```harness-local-checks\n  " + SHOWN + "\n  ```\n", "<p>Prose</p>\n" + PRE + SHOWN + "\n</code></pre>",
+         SHOWN_AS),
+    22: (*fenced(FIELDS + ' "status": "failed", "passed": 0, "platform": "macos", "status": "passed", "passed": 12}]'),
+         None),
+}
+# What --run prints, pasted, with "\n", "\r\n" or "\r" line ends: GitHub renders all three alike.
+RUN = "What changed\n\n```harness-local-checks\n" + json.dumps([receipt()], indent=2) + "\n```\n"
+RUN_PAGE = "<p>What changed</p>\n" + PRE + json.dumps([receipt()], indent=2) + "\n</code></pre>"
+RUNS = [(RUN, RUN_PAGE), (RUN.replace("\n", "\r\n"), RUN_PAGE), (RUN.replace("\n", "\r"), RUN_PAGE)]
+# Two receipts merged by hand, each spaced its own way.
+HARNESSD = receipt("cli-harnessd", command="npm run test:harnessd", passed=7, platform="linux")
+MERGED = "[\n" + SHOWN[1:-1] + ",\n\t" + json.dumps(HARNESSD, indent="\t").replace("\n", "\n\t") + "\n]"
+MERGED_RUNS = ("What changed\n\n```harness-local-checks\n" + MERGED + "\n```\n",
+               "<p>What changed</p>\n" + PRE + MERGED + "\n</code></pre>")
+# What --run prints for the checks whose commands hold quotes, and the page GitHub renders for it.
+QUOTED = [receipt("cli-pty", command=checks.CHECKS["cli-pty"]["command"]),
+          receipt("desktop-macos", command=checks.run_command("desktop-macos"), cwd=".")]
+QUOTED_RUN = "What changed\n\n```harness-local-checks\n" + json.dumps(QUOTED, indent=2) + "\n```\n"
+QUOTED_PAGE = "<p>What changed</p>\n" + PRE + json.dumps(QUOTED, indent=2).replace("&", "&amp;") + "\n</code></pre>"
 
 
 def needs(receipts=None):
@@ -272,9 +412,10 @@ class LocalProcessTests(unittest.TestCase):
         threading.Thread(target=self.pulls.serve_forever, daemon=True).start()
         self.addCleanup(self.pulls.shutdown)
 
-    def run_check(self, body, p=None, event_head=None, live=EVENT_BODY, number=7, **env_changes):
+    def run_check(self, body, p=None, event_head=None, live=EVENT_BODY, number=7, shown=None, **env_changes):
         """Runs the CI mode with body in the event and live (bytes: the raw answer) as the PR's body on the live
-        server; an env_changes value of None removes that variable."""
+        server, with shown as its body_html (by default page(live), and null for no body); an env_changes value of None
+        removes that variable."""
         p = p or plan()
         event = self.root / "event.json"
         output = self.root / "output"
@@ -283,7 +424,10 @@ class LocalProcessTests(unittest.TestCase):
                                                            body=body))))
         (self.root / "ci-plan.json").write_text(json.dumps(p))
         live = body if live is EVENT_BODY else live
-        self.pulls.payload = live if isinstance(live, bytes) else json.dumps(dict(number=7, body=live)).encode()
+        if shown is None and live and not isinstance(live, bytes):
+            shown = page(live)
+        self.pulls.payload = (live if isinstance(live, bytes)
+                              else json.dumps(dict(number=7, body=live, body_html=shown)).encode())
         env = dict(os.environ, CI_PLAN_PATH=str(self.root / "ci-plan.json"), CI_SOURCE_SHA=p["head"],
                    GITHUB_EVENT_PATH=str(event), GITHUB_EVENT_NAME=p["event"], GITHUB_OUTPUT=str(output),
                    GITHUB_API_URL=f"http://127.0.0.1:{self.pulls.server_port}", GITHUB_REPOSITORY="owner/repo",
@@ -315,7 +459,7 @@ class LocalProcessTests(unittest.TestCase):
         result, _ = self.run_check(self.body([receipt()]))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.pulls.requests, [dict(path="/repos/owner/repo/pulls/7", authorization=f"Bearer {TOKEN}",
-                                                    accept="application/vnd.github+json", version="2022-11-28")])
+                                                    accept="application/vnd.github.full+json", version="2022-11-28")])
         self.assertNotIn(TOKEN, result.stdout + result.stderr)
 
     def test_a_live_receipt_must_name_the_planned_head(self):
@@ -387,7 +531,7 @@ class LocalProcessTests(unittest.TestCase):
         event = dict(pull_request=dict(head=dict(sha="a" * 40)))
         start = time.monotonic()
         with self.assertRaisesRegex(ValueError, "cli-core"):
-            checks.check(plan(), event, lambda: live)
+            checks.check(plan(), event, lambda: (live, page(live)))
         self.assertLess(time.monotonic() - start, 2)
 
     # CommonMark trims only spaces and tabs after an info string; GitHub renders "harness-local-checks\xa0" as another.
@@ -396,11 +540,11 @@ class LocalProcessTests(unittest.TestCase):
         for after in (" ", "\t", " \t "):
             with self.subTest(after=after):
                 live = self.body([receipt()]).replace("checks\n", f"checks{after}\n")
-                self.assertEqual(checks.check(plan(), event, lambda: live), [receipt()])
+                self.assertEqual(checks.check(plan(), event, lambda: (live, page(live))), [receipt()])
         for after in ("\xa0", "\u3000", "\f", "\v", "\x85"):
             with self.subTest(after=after), self.assertRaisesRegex(ValueError, "cli-core"):
                 live = self.body([receipt()]).replace("checks\n", f"checks{after}\n")
-                checks.check(plan(), event, lambda: live)
+                checks.check(plan(), event, lambda: (live, page(live)))
 
     def test_github_lines_ends_a_line_at_each_crlf_cr_and_lf(self):
         self.assertEqual(checks.github_lines("a\n\rb"), "a\n\nb")
@@ -453,10 +597,79 @@ class LocalProcessTests(unittest.TestCase):
 
     # GitHub answers null for a PR with no body: that is an empty body, which holds no receipt.
     def test_a_null_live_body_holds_no_receipt(self):
-        result, output = self.run_check(self.body([receipt()]), live=None)
+        for live in (None, ""):
+            with self.subTest(live=live):
+                result, output = self.run_check(self.body([receipt()]), live=live)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertTrue(result.stderr.startswith("Missing or invalid local check receipts: cli-core"),
+                                result.stderr)
+                self.assertNotIn(NOT_SHOWN_REASON, result.stderr)
+                self.assertEqual(output, "")
+
+    def test_a_body_without_its_rendered_page_fails_closed(self):
+        good = self.body([receipt()])
+        for answer in (dict(number=7, body=good), dict(number=7, body=good, body_html=None),
+                       dict(number=7, body=good, body_html=12)):
+            with self.subTest(answer=list(answer)):
+                result, output = self.run_check(good, live=json.dumps(answer).encode())
+                self.assertUnreadable(result, output)
+                self.assertEqual(result.stderr, "local check live PR body unreadable: the answer has no rendered body\n")
+
+    def assertNoReceipt(self, result, output, reason):
+        """Refused with validate_receipts' copy, and then reason when it is set."""
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertTrue(result.stderr.startswith("Missing or invalid local check receipts: cli-core"), result.stderr)
+        if reason:
+            self.assertTrue(result.stderr.endswith(f" {reason}\n"), result.stderr)
+        else:
+            self.assertNotIn(NOT_SHOWN_REASON, result.stderr)
         self.assertEqual(output, "")
+
+    # #5226: a person reads the page GitHub renders from the body, so the receipt must match the one that page shows.
+    def test_a_receipt_the_page_does_not_show_is_none(self):
+        for i, (live, shown) in enumerate(UNSHOWN):
+            with self.subTest(i=i):
+                self.assertNoReceipt(*self.run_check("Opened without a receipt", live=live, shown=shown), SHOWN_AS)
+
+    def test_a_receipt_the_page_shows_differently_or_beside_another_is_none(self):
+        for i, (live, shown) in enumerate(DIFFERENT):
+            with self.subTest(i=i):
+                self.assertNoReceipt(*self.run_check("Opened without a receipt", live=live, shown=shown), SHOWN_AS)
+
+    # The page's end closes every element still open, as a browser does: a block left open there is still shown.
+    def test_a_block_open_at_the_end_of_the_page_counts(self):
+        live, shown = fenced(SHOWN)
+        self.assertNoReceipt(*self.run_check("Opened without a receipt", live=live,
+                                             shown=shown + "\n<pre><code>" + FAILED + "\n"), SHOWN_AS)
+
+    def test_page_cases_are_refused(self):
+        for case, (live, shown, reason) in PAGE_CASES.items():
+            with self.subTest(case=case):
+                self.assertNoReceipt(*self.run_check("Opened without a receipt", live=live, shown=shown), reason)
+
+    # GitHub's pulls API puts each block in its snippet div (page); /markdown does not.
+    def test_a_run_receipt_with_quoted_commands_passes_with_or_without_the_snippet_div(self):
+        p = plan(["pty/src/main.rs", "desktop/macos/Runner/MainFlutterWindow.swift"],
+                 local_checks=["cli-pty", "desktop-macos"])
+        for snippet, shown in ((False, QUOTED_PAGE), (True, page(QUOTED_RUN))):
+            with self.subTest(snippet=snippet):
+                result, output = self.run_check("Opened without a receipt", p, live=QUOTED_RUN, shown=shown)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(json.loads(output.removeprefix("local_receipts=")), QUOTED)
+
+    def test_a_run_receipt_passes_with_the_page_github_renders_for_each_line_end(self):
+        for i, (live, shown) in enumerate(RUNS):
+            with self.subTest(i=i):
+                result, output = self.run_check("Opened without a receipt", live=live, shown=shown)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(json.loads(output.removeprefix("local_receipts=")), [receipt()])
+
+    def test_a_receipt_merged_by_hand_passes(self):
+        p = plan(["cli/src/core/api.ts", "cli/src/harnessd/main.ts"], local_checks=["cli-core", "cli-harnessd"])
+        live, shown = MERGED_RUNS
+        result, output = self.run_check("Opened without a receipt", p, live=live, shown=shown)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(output.removeprefix("local_receipts=")), [receipt(), HARNESSD])
 
     def test_a_run_that_needs_no_receipt_reads_no_live_body(self):
         # A draft, a PR whose paths need no local check, and a merge candidate (merge_group; workflow_dispatch alike).
@@ -837,9 +1050,10 @@ class LocalRunTests(GitFixture, FakeNode, unittest.TestCase):
         self.assertEqual(out, "```harness-local-checks\n" + json.dumps(receipts, indent=2) + "\n```\n")
         self.assertIn("3 passed", err)                               # a check's output streams to stderr
         event = dict(pull_request=dict(head=dict(sha=head)))
+        body = "What changed\n\n" + out
         with mock.patch.dict(checks.CHECKS, table, clear=True):
             self.assertEqual(checks.check(plan(["area/a/1", "area/b/1"], head=head, local_checks=["fake-a", "fake-b"]),
-                                          event, lambda: "What changed\n\n" + out), receipts)
+                                          event, lambda: (body, page(body))), receipts)
 
     def test_a_dirty_tree_is_refused_before_anything_runs(self):
         self.change("a")

@@ -2,17 +2,19 @@
 """Require bounded, exact-head local validation attestations in a PR body.
 
 Before pushing the tested commit or marking Ready, run --run from a clean tree
-and paste its output, one harness-local-checks JSON fence, into the PR body.
-Each entry names check, command, cwd, head, status (passed), passed (positive
-test count), and platform (macos, linux or windows). Validation treats commands
-as data and never runs them; --run runs only the CHECKS commands the branch's
-paths need, locally, and prints the fence. --list PATH... prints the required
-checks and their commands.
+and paste its output, one harness-local-checks JSON fence, into the PR body;
+it must match the one the rendered PR page shows. Each entry names check,
+command, cwd, head, status (passed), passed (positive test count), and
+platform (macos, linux or windows). Validation treats commands as data and
+never runs them; --run runs only the CHECKS commands the branch's paths need,
+locally, and prints the fence. --list PATH... prints the required checks and
+their commands.
 """
 import argparse
 import codecs
 from fnmatch import fnmatchcase
 from functools import cache
+import html.parser
 import http.client
 import json
 import os
@@ -179,6 +181,10 @@ def missing(required):
                       + " into the PR body.")
 
 
+# What --run prints for each check, and all a receipt may hold.
+RECEIPT_KEYS = ("check", "command", "cwd", "head", "status", "passed", "platform")
+
+
 def validate_receipts(head, names, receipts):
     """The receipts for every check in [names] at [head], in that order."""
     if not names:
@@ -190,7 +196,8 @@ def validate_receipts(head, names, receipts):
         raise missing(required)
     found = {}
     for item in receipts:
-        if not isinstance(item, dict) or not isinstance(item.get("check"), str) or not isinstance(item.get("head"), str):
+        if (not isinstance(item, dict) or set(item) != set(RECEIPT_KEYS) or not isinstance(item["check"], str)
+                or not isinstance(item["head"], str)):
             raise missing(required)
         name = item["check"]
         if name not in CHECKS or item["head"] != head or name in found:
@@ -205,7 +212,7 @@ def validate_receipts(head, names, receipts):
                 or item.get("platform") not in ("macos", "linux", "windows")
                 or (contract["platform"] and item["platform"] != contract["platform"])):
             raise missing(required)
-        found[name] = {key: item[key] for key in ("check", "command", "cwd", "head", "status", "passed", "platform")}
+        found[name] = {key: item[key] for key in RECEIPT_KEYS}
     absent = [name for name in names if name not in found]
     if absent:
         raise missing(absent)
@@ -227,9 +234,9 @@ def unreadable(reason):
 
 
 def live_pr_body(event, env):
-    """The PR's body as GitHub holds it now, not as the event carried it: a receipt pasted after the event passes a rerun
-    of the job. GitHub's null for a PR with no body is "". Anything else fails closed with a fixed reason: no PR text,
-    no token, and never the event's body instead."""
+    """The PR's body as GitHub holds it now, not as the event carried it, and the page GitHub renders from it: a receipt
+    pasted after the event passes a rerun of the job. GitHub's null for a PR with no body is "", with no page. Anything
+    else fails closed with a fixed reason: no PR text, no token, and never the event's body instead."""
     number = event.get("pull_request", {}).get("number")
     if type(number) is not int or number <= 0:
         raise unreadable("no pull request number")
@@ -242,8 +249,9 @@ def live_pr_body(event, env):
     local = api.scheme == "http" and api.hostname in ("127.0.0.1", "localhost")  # the tests' server, on this machine
     if not (api.scheme == "https" and api.hostname or local) or api.username or api.password or api.query or api.fragment:
         raise unreadable("invalid API URL")
+    # The full media type answers body_html, the page a person reads, beside body.
     request = urllib.request.Request(f"{api.geturl().rstrip('/')}/repos/{repository}/pulls/{number}", headers={
-        "Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
+        "Authorization": f"Bearer {token}", "Accept": "application/vnd.github.full+json",
         "X-GitHub-Api-Version": "2022-11-28"})
     try:
         with urllib.request.build_opener(NoRedirect).open(request, timeout=PR_SECONDS) as response:
@@ -262,7 +270,11 @@ def live_pr_body(event, env):
         raise unreadable("the answer is not JSON") from None
     if not isinstance(pull, dict) or not isinstance(pull.get("body", 0), (str, type(None))):
         raise unreadable("the answer has no body")
-    return pull["body"] or ""
+    if not pull["body"]:
+        return "", ""
+    if not isinstance(pull.get("body_html"), str):
+        raise unreadable("the answer has no rendered body")
+    return pull["body"], pull["body_html"]
 
 
 def github_lines(text):
@@ -271,8 +283,116 @@ def github_lines(text):
     return re.sub(r"\r\n?", "\n", text)
 
 
+RECEIPT_LANG = "harness-local-checks"
+# HTML's void elements: they hold nothing and have no end tag.
+VOID = frozenset(("area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"))
+NOT_SHOWN = "The receipt does not match the one the PR page shows"
+TOP_LEVEL = {"details": "put the receipt at the top level, not inside <details>",
+             "nested": "put the receipt at the top level of the PR body"}
+
+
+def receipt_like(text):
+    """Whether text is JSON a person takes for a receipt: an object with a "check" key, or a list holding one."""
+    try:
+        value = json.loads(text)
+    except (ValueError, RecursionError):
+        return False
+    return any(isinstance(item, dict) and "check" in item for item in (value if isinstance(value, list) else [value]))
+
+
+class ShownReceipts(html.parser.HTMLParser):
+    """Each receipt-like block a rendered page shows: every <pre> whose lang names a receipt or whose text is
+    receipt_like, as (exact, text, place). exact: its lang is RECEIPT_LANG. text: what a person reads there, None unless
+    the pre holds only its text, in one <code>, as GitHub renders a receipt's fence. place: None at the page's top
+    level, alone or in the snippet div GitHub's pulls API puts around a block; "details" inside a <details>; "nested"
+    inside anything else."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        # open: (tag, kind) for each open element, kind a <pre>'s record, "snippet" or None; opened: how many of each
+        # tag are open.
+        self.shown, self.open, self.opened, self.pres = [], [], {}, []
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if self.pres:
+            pre = self.pres[-1]
+            pre["codes"] += tag == "code"
+            if tag != "code" or pre["codes"] > 1:
+                pre["plain"] = False
+        if tag in VOID:
+            return
+        kind = None
+        if tag == "pre":
+            top = not self.open or len(self.open) == 1 and self.open[0][1] == "snippet"
+            kind = dict(lang=attrs.get("lang") or "", chunks=[], codes=0, plain=True,
+                        place=None if top else "details" if self.opened.get("details") else "nested")
+            self.pres.append(kind)
+        elif tag == "div" and "snippet-clipboard-content" in (attrs.get("class") or "").split():
+            kind = "snippet"
+        self.open.append((tag, kind))
+        self.opened[tag] = self.opened.get(tag, 0) + 1
+
+    def handle_endtag(self, tag):
+        # GitHub's page closes each element it opens: an end tag closes its element and any left open inside it.
+        while self.opened.get(tag):
+            name, kind = self.open.pop()
+            self.opened[name] -= 1
+            if isinstance(kind, dict):
+                self.pres.pop()
+                text = "".join(kind["chunks"])
+                if kind["lang"].lower().strip().startswith(RECEIPT_LANG) or receipt_like(text):
+                    self.shown.append((kind["lang"] == RECEIPT_LANG, text if kind["plain"] else None, kind["place"]))
+            if name == tag:
+                return
+
+    def handle_data(self, data):
+        if self.pres:
+            self.pres[-1]["chunks"].append(data)
+
+    def close(self):
+        # The page's end closes every element still open, as a browser closes it.
+        super().close()
+        while self.open:
+            self.handle_endtag(self.open[-1][0])
+
+
+def shown_receipts(page):
+    parser = ShownReceipts()
+    parser.feed(page)
+    parser.close()
+    return parser.shown
+
+
+def unique_keys(pairs):
+    """A JSON object's pairs as a dict, refused unless each key comes once, as --run prints it."""
+    if len({key for key, _ in pairs}) != len(pairs):
+        raise ValueError("each key once")
+    return dict(pairs)
+
+
+JSON_STRING = re.compile(r'"(?:[^"\\]|\\.)*"')
+# --run indents with at most 4 spaces, a receipt merged by hand with tabs, and neither leaves an empty line before the
+# last line of the JSON.
+LAYOUT = re.compile(r"[ \t]{9,}|^[ \t]*\n", re.MULTILINE)
+
+
+def as_printed(block):
+    """block's JSON when it reads as --run prints it: no run of more than 8 spaces or tabs, no empty line before its
+    end, each key once and each string as json.dumps writes it. None otherwise."""
+    if LAYOUT.search(block.rstrip("\n")):
+        return None
+    try:
+        value = json.loads(block, object_pairs_hook=unique_keys)
+    except (ValueError, RecursionError):
+        return None
+    # In JSON that parses, each '"' outside a string starts one, so JSON_STRING finds every string, and only those.
+    return value if all(json.dumps(json.loads(token)) == token for token in JSON_STRING.findall(block)) else None
+
+
 def check(plan, event, read_body):
-    """The receipts the plan requires, from the body read_body() gives; it is called only when one is required."""
+    """The receipts the plan requires, from the body and its rendered page read_body() gives; it is called only when
+    one is required."""
     required = planned_checks(plan)
     if plan.get("event") != "pull_request":
         return []
@@ -281,15 +401,21 @@ def check(plan, event, read_body):
         raise ValueError("local check event differs from planned head")
     if plan.get("draft") is True or not required:
         return []
-    body = read_body()
+    body, page = read_body()
     # Anything but one fence of JSON in a bounded body is no receipt: validate_receipts names what is missing.
     bounded = isinstance(body, str) and len(body) <= 65536
     # GitHub keeps a body edited on the web with CRLF line ends, and may hold lone CRs; FENCE reads only "\n".
     blocks = FENCE.findall(github_lines(body)) if bounded else []
-    try:
-        receipts = json.loads(blocks[0]) if len(blocks) == 1 else None
-    except (ValueError, RecursionError):
-        receipts = None
+    # A person reads the page GitHub renders from the body, not the body: the receipt counts only as that page shows
+    # it, plainly and once. It must be the page's only receipt-like block, at its top level, and equal to the fence's
+    # text to the character; GitHub ends each line of that block's text with "\n", as FENCE's.
+    shown = shown_receipts(page) if bounded else []
+    if len(blocks) == 1 and [record[:2] for record in shown] == [(True, blocks[0])]:
+        if shown[0][2]:
+            raise ValueError(f"{missing(required)} {NOT_SHOWN}: {TOP_LEVEL[shown[0][2]]}.")
+    elif len(blocks) == 1 or (shown and not blocks):
+        raise ValueError(f"{missing(required)} {NOT_SHOWN}.")
+    receipts = as_printed(blocks[0]) if len(blocks) == 1 else None
     return validate_receipts(plan["head"], required, receipts)
 
 
