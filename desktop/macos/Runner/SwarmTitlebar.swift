@@ -1278,6 +1278,8 @@ private final class SwarmAccountButton: SwarmIconButton {
 private final class SwarmShareButton: SwarmIconButton {
   var background = NSColor.clear { didSet { needsDisplay = true } }
   var foreground = NSColor.white { didSet { needsDisplay = true } }
+  /// While sharing, the leading dot's color (WorkspaceShareButton.dot).
+  var dot: NSColor? { didSet { needsDisplay = true } }
   var preferredWidth: CGFloat {
     let regularFont = font ?? NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
     let cell = ("m" as NSString).size(withAttributes: [.font: regularFont]).width
@@ -1286,13 +1288,17 @@ private final class SwarmShareButton: SwarmIconButton {
 
   override func draw(_ dirtyRect: NSRect) {
     background.setFill()
-    bounds.fill()
+    // Over, not copy: while sharing the clear background shows the bar's surface.
+    bounds.fill(using: .sourceOver)
     let regularFont = font ?? NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
     let emphasized = isEnabled && (hovered || hasKeyboardFocus || isHighlighted)
-    let line = NSAttributedString(string: title, attributes: [
+    let line = NSMutableAttributedString(string: title, attributes: [
       .font: emphasized ? workspaceBarEmphasisFont(regularFont) : regularFont,
       .foregroundColor: foreground,
     ])
+    if let dot, title.hasPrefix("●") {
+      line.addAttribute(.foregroundColor, value: dot, range: NSRange(location: 0, length: 1))
+    }
     let size = line.size()
     line.draw(in: NSRect(x: (bounds.width - size.width) / 2,
       y: (bounds.height - size.height) / 2, width: size.width, height: size.height))
@@ -2560,6 +2566,7 @@ private final class SwarmTabStrip: NSView {
     shareButton.isEnabled = actionsEnabled && shareTarget?["enabled"] as? Bool == true
     shareButton.background = statusColor(shareTarget?["background"], fallback: .clear)
     shareButton.foreground = statusColor(shareTarget?["foreground"], fallback: terminalForeground)
+    shareButton.dot = shareTarget?["dot"] == nil ? nil : statusColor(shareTarget?["dot"], fallback: .clear)
     shareButton.toolTip = shareTarget?["tooltip"] as? String
     shareButton.setAccessibilityLabel(shareTarget?["label"] as? String ?? "Share")
     shareButton.setAccessibilityHelp(shareButton.toolTip)

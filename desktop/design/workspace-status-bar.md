@@ -308,8 +308,15 @@ Clicking Share or pressing Cmd-Shift-S (Alt-Shift-S on web) opens the existing
 public/private link dialog for the focused agent. The tooltip and accessibility
 label name that agent; the shortcut hint follows remaps. A dependent viewer
 shares its owner. Empty tabs and view-only shared agents keep a disabled button.
-Opening Share alone does not create a link or change access. Native macOS and
-Flutter use the same command, labels, resolved colors, and availability.
+Opening Share alone does not create a link or change access. While the focused
+harness is shared, the button reads `● Sharing · N`, N the people invited, or
+`● Sharing` for a public link or a private one with nobody invited yet. It is a
+status then, not the bar's filled action: the bar's own surface and text color,
+with the dot in the accent. The count comes from the share state the pane marks
+read (`HarnessShareStatus`), asked once per harness the owner focuses; the
+label and tooltip add how it is shared. A click still opens Share. Native macOS
+and Flutter use the same command, text, labels, resolved colors, and
+availability. [Both states](../test/goldens/elements/share-button-dark.png).
 
 ![The Share action at the right edge, rendered with synthetic data](images/workspace-share-button.png)
 

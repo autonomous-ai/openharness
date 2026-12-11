@@ -298,7 +298,7 @@ and dark, each section against its own images,
 `test/goldens/elements/<section>-{light,dark}.png`, so a pull request that
 changes one element changes only its section's images: `browser-setup`,
 `browser-settings`, `browser-pane`, `hachi-tab`, `desk-sync`, `device-app`, `device-max`, `harness-eye`, `pane-area`, `pane-list`, `pane-marks`, `share`,
-`agent-messages` and `copied-chip`. Words are left out of the
+`agent-messages`, `copied-chip` and `share-button`. Words are left out of the
 comparison, since macOS and Linux smooth their edges differently; outside them
 at most 38 pixels of a section's image may differ, so a lost element fails. A
 floating element is drawn without its shadow, which a test draws as a black

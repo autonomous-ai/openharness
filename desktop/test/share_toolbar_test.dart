@@ -105,6 +105,11 @@ void main() {
     connection = _SharingConnection();
     app = createApp(connectionForTest: (_) => connection);
     app.stateOf('m')!.nodeOnline = true;
+    // Known unshared, so the footer asks nothing and [connection.shares]
+    // holds only what Share itself asked.
+    for (final id in ['a0', 'a1']) {
+      app.shareStatus.record('m', id, const {});
+    }
     keymap = MemoryKeymap();
     preferences = MemoryStore();
     experiments = MemoryExperimentalFeaturesStore(storage: preferences);
@@ -505,6 +510,7 @@ void main() {
       });
       addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
       connection.invited['a0'] = ['ken@example.com', 'diego@example.com'];
+      app.shareStatus.clear(); // Not yet known: the footer asks.
       app.adoptSessionForTest(terminal('a0', input));
       await mount(tester, native: true);
       final action = updates.last['shareAction'] as Map;
