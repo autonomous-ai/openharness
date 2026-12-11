@@ -1111,9 +1111,9 @@ describe('the devices\' own listener (services/devicesListener.ts)', () => {
     const [{ handlers, log }] = listener.given
     expect(Object.keys(handlers)).toEqual(['front', 'attach', 'tab', 'thread', 'tabs', 'wrote', 'dial', 'orcaFront', 'notify', 'noticeList', 'noticeDone', 'notice', 'nudge', 'eyeAsk', 'eyeShow', 'vscode', 'vscode-state'])
     // The eye module's own (cable/eye/eye.ts): one stream more than its line holds, so the module refuses the 6th itself.
-    expect(handlers.eyeAsk).toMatchObject({ maxBytes: 512, perSecond: 2, keyed: { limit: EYE_ASK_STREAMS } })
+    expect(handlers.eyeAsk).toMatchObject({ maxBytes: 1024, perSecond: 2, keyed: { limit: EYE_ASK_STREAMS } })
     expect(EYE_ASK_STREAMS).toBe(6)
-    expect(handlers.eyeShow).toMatchObject({ maxBytes: 512, perSecond: 2 })
+    expect(handlers.eyeShow).toMatchObject({ maxBytes: 1024, perSecond: 2 })
     expect(handlers.orcaFront).toMatchObject({ maxBytes: 8192, perSecond: 10 })
     expect(handlers.noticeList).toMatchObject({ maxBytes: NOTICE_CARDS_MAX_BYTES, perSecond: NOTICE_CARDS_PER_SECOND })
     expect(handlers.noticeDone).toMatchObject({ maxBytes: NOTICE_CARDS_MAX_BYTES, perSecond: NOTICE_CARDS_PER_SECOND })
@@ -28398,6 +28398,16 @@ describe('the Eye (docs/plans/2026-12-11-eye-host-design.md)', () => {
   const BUILDER08 = { agentId: 'agent-08', sessionId: 'session-08', engine: 'claude', registeredAt: 1 } as RegisteredSession
   const BUILDER06 = { agentId: 'agent-06', sessionId: 'session-06', engine: 'codex', registeredAt: 1 } as RegisteredSession
   const NAMES: Record<string, string> = { 'agent-08': 'Builder08', 'agent-06': 'Builder06' }
+  /** Each agent's Harness pane, and the parents a command run in it has (its shell's pid, then launchd). */
+  const PANES = new Map<RegisteredSession, { pane: string; ancestors: number[] }>([
+    [BUILDER08, { pane: '%8', ancestors: [9001, 4242, 1] }],
+    [BUILDER06, { pane: '%6', ancestors: [9002, 4343, 1] }],
+  ])
+  /** core.agents.ofPane: the agent on each pane, a host's own. */
+  const ofPane = () => vi.fn(async (pane: string, _ancestors?: number[]) => {
+    const agent = [...PANES].find(([, sent]) => sent.pane === pane)?.[0]
+    return agent ? { agentId: agent.agentId, guest: false } : null
+  })
   const statuses = (core: CoreApi) => vi.mocked(core.clients.sendLocal).mock.calls.map(([frame]) => frame)
     .filter((frame) => frame.type === 'dial_status') as Array<{ type: string; payload: Record<string, unknown> }>
   /** The open, the refresh and the fake Eye's answers land. */
@@ -28412,6 +28422,7 @@ describe('the Eye (docs/plans/2026-12-11-eye-host-design.md)', () => {
     const core = fakeCore({ dataDir, agents: {
       advertised: vi.fn(() => [BUILDER08, BUILDER06]),
       displayName: vi.fn((agent: RegisteredSession) => NAMES[agent.agentId]),
+      ofPane: ofPane(),
     } })
     const started = start({ core, ...over, listen: listener.listen })
     await eventually(() => expect(calls('start')).toHaveLength(1))
@@ -28429,7 +28440,7 @@ describe('the Eye (docs/plans/2026-12-11-eye-host-design.md)', () => {
       const lines: unknown[] = []
       const ended = new AbortController()
       let finished = false
-      expect((handlers.eyeAsk as ListenerStreamHandler).open({ type: 'eyeAsk', key, ...request, session: who.sessionId, engine: who.engine }, {
+      expect((handlers.eyeAsk as ListenerStreamHandler).open({ type: 'eyeAsk', key, ...request, ...PANES.get(who) }, {
         write: (line) => {
           if (finished || ended.signal.aborted) return false
           lines.push(line)
@@ -28447,7 +28458,7 @@ describe('the Eye (docs/plans/2026-12-11-eye-host-design.md)', () => {
       return { lines, done: () => doneLine(lines) }
     }
     const show = (who: RegisteredSession, text: string): Promise<unknown> => Promise.resolve((handlers.eyeShow as ListenerHandler)
-      .handle({ type: 'eyeShow', text, session: who.sessionId, engine: who.engine }, never))
+      .handle({ type: 'eyeShow', text, ...PANES.get(who) }, never))
     const looks = () => fake.received.filter(({ t }) => t === 'eye.look')
     return { ...started, listener, handlers, fake, plug, ask, show, looks }
   }
@@ -28607,7 +28618,7 @@ describe('the Eye (docs/plans/2026-12-11-eye-host-design.md)', () => {
     let asked = false
     let listed = false
     const refresh = vi.fn(async () => { if (asked) listed = true })
-    const core = fakeCore({ dataDir, agents: { advertised: vi.fn(() => (listed ? [BUILDER08] : [])), displayName: vi.fn(() => 'Builder08') } })
+    const core = fakeCore({ dataDir, agents: { advertised: vi.fn(() => (listed ? [BUILDER08] : [])), displayName: vi.fn(() => 'Builder08'), ofPane: ofPane() } })
     const { fake, plug, ask, looks } = await withEye({ core, refresh })
     await plug()
     fake.hello()
@@ -28617,6 +28628,30 @@ describe('the Eye (docs/plans/2026-12-11-eye-host-design.md)', () => {
     await settle()
     expect(looks()).toEqual([expect.objectContaining({ agent: 'Builder08', kind: 'look' })])
     expect(look.done()).toBeUndefined()
+  })
+
+  it('the Eye asks the core whose agent is on the asker\'s pane, with its parents', async () => {
+    const { core, fake, plug, ask, looks } = await withEye()
+    await plug()
+    fake.hello()
+    await settle()
+    ask(KEY_A, BUILDER08)
+    await settle()
+    expect(vi.mocked(core.agents.ofPane!).mock.calls).toEqual([['%8', [9001, 4242, 1]]])
+    expect(looks()).toEqual([expect.objectContaining({ agent: 'Builder08', engine: 'Claude Code', lab: 'Anthropic', kind: 'look' })])
+  })
+
+  // An older core's devices API, or a test's, that cannot say whose a pane is: the Eye names no one.
+  it('a core with no ofPane is no agent', async () => {
+    const core = fakeCore({ dataDir, agents: { advertised: vi.fn(() => [BUILDER08]), displayName: vi.fn(() => 'Builder08') } })
+    const { fake, plug, ask, looks } = await withEye({ core })
+    await plug()
+    fake.hello()
+    await settle()
+    const look = ask(KEY_A, BUILDER08)
+    await settle()
+    expect(look.done()).toEqual({ done: 5, why: 'Run it in a Harness agent.' })
+    expect(looks()).toEqual([])
   })
 
   it('stopping ends every ask with exit 5 and empties <data>/eye before the listener closes', async () => {
