@@ -10,7 +10,7 @@ import { AgentCreationReceiptError } from './agentCreationReceipt.js'
 import { IdentityReadUnavailable } from '../engines/kit/identityScan.js'
 import { SessionCheckpointStore } from './sessionCheckpoint.js'
 import { PurgeAgentService, inspectNativeHistory, eraseNativeHistory, sessionDataBytes, type PurgeDeps, type PurgeRequest } from './purgeAgentService.js'
-import { builtinSqlite, closeSqliteHandles } from './sqliteBuiltin.js'
+import { builtinSqlite, closeSqliteHandles, type DatabaseLike } from './sqliteBuiltin.js'
 import type { StopAgentOptions } from './stopAgentService.js'
 import * as worktrees from './worktreeDeletion.js'
 import { WORKSPACES_OFF } from '../core/api.js'
@@ -474,20 +474,32 @@ it('binds worktree deletion to the reviewed path and dirty consent, blocking con
 })
 
 describe('shared native databases', () => {
+  /** Write transactions committed to a store so far: SQLite's file change counter, the header's 4 big-endian bytes at
+   * offset 24. Every commit flushes the disk, which one stalled Windows runner paid 29 times in one fixture (#5244).
+   * The counter rises once per commit only in rollback-journal mode (WAL leaves it to checkpoints); these stores run
+   * SQLite's default, `delete`, as checked here. */
+  const commits = (db: DatabaseLike, path: string) => {
+    expect(db.prepare('PRAGMA journal_mode').all()).toEqual([{ journal_mode: 'delete' }])
+    return readFileSync(path).readUInt32BE(24)
+  }
   const dbFixture = () => {
     const home = join(root, 'hermes'); mkdirSync(home)
     const Database = builtinSqlite()!
     const db = new Database(join(home, 'state.db'), { readOnly: false })
-    db.exec("CREATE TABLE sessions(id TEXT PRIMARY KEY, parent_session_id TEXT); CREATE TABLE messages(id INTEGER PRIMARY KEY, session_id TEXT REFERENCES sessions(id), content TEXT); INSERT INTO sessions VALUES ('selected-session', NULL), ('keep', NULL); INSERT INTO messages VALUES (1, 'selected-session', 'remove'), (2, 'keep', 'retained');")
+    // One commit: each one flushes the disk (#5244).
+    db.exec("BEGIN; CREATE TABLE sessions(id TEXT PRIMARY KEY, parent_session_id TEXT); CREATE TABLE messages(id INTEGER PRIMARY KEY, session_id TEXT REFERENCES sessions(id), content TEXT); INSERT INTO sessions VALUES ('selected-session', NULL), ('keep', NULL); INSERT INTO messages VALUES (1, 'selected-session', 'remove'), (2, 'keep', 'retained'); COMMIT;")
     Object.assign(session, { engine: 'hermes', hermesHome: home, transcriptPath: null })
     return db
   }
   it('deletes only one conversation atomically, retaining the shared database and other sessions', async () => {
     const db = dbFixture()
     try {
+      const path = join(session.hermesHome!, 'state.db')
+      expect(commits(db, path)).toBe(1)
       const history = await inspectNativeHistory(session)
       expect(history.bytes).toBeGreaterThan(0)
       await eraseNativeHistory(history)
+      expect(commits(db, path)).toBe(2)
       expect(db.prepare('SELECT id FROM sessions').all()).toEqual([{ id: 'keep' }])
       expect(db.prepare('SELECT content FROM messages').all()).toEqual([{ content: 'retained' }])
       expect(existsSync(join(session.hermesHome!, 'state.db'))).toBe(true)
@@ -539,7 +551,8 @@ describe('shared native databases', () => {
     const Database = builtinSqlite()!
     const db = new Database(join(data, 'opencode.db'), { readOnly: false })
     const cascade = "REFERENCES session_v2(id) ON DELETE CASCADE"
-    db.exec(`CREATE TABLE project(id TEXT PRIMARY KEY);
+    // One commit, not 29: each one flushes the disk, and a stalled Windows runner took 47 s over them (#5244).
+    db.exec(`BEGIN; CREATE TABLE project(id TEXT PRIMARY KEY);
       CREATE TABLE session(id TEXT PRIMARY KEY);
       CREATE TABLE session_v2(id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES project(id) ON DELETE CASCADE, parent_id TEXT, fork_session_id TEXT);
       CREATE TABLE session_message(id TEXT PRIMARY KEY, session_id TEXT NOT NULL ${cascade}, data TEXT);
@@ -557,6 +570,7 @@ describe('shared native databases', () => {
       INSERT INTO blob_ref VALUES ('${id}', '${id}-m', 'h');
       INSERT INTO instruction_entry VALUES ('${id}', 'k'); INSERT INTO instruction_state VALUES ('${id}');
       INSERT INTO session_inbox VALUES ('${id}-i', '${id}'); INSERT INTO schedule VALUES ('${id}-s', '${id}');`)
+    db.exec('COMMIT')
     Object.assign(session, { engine: 'opencode', transcriptPath: null })
     return { db, restore: () => { db.close(); (env as { OPENCODE_DATA_DIR: string }).OPENCODE_DATA_DIR = was } }
   }
@@ -565,7 +579,11 @@ describe('shared native databases', () => {
   it('deletes an OpenCode 2 conversation with everything that names it, keeping the others and the shared blobs', async () => {
     const { db, restore } = opencode2Fixture()
     try {
+      // The fixture is one commit, and the erase is one more: one transaction, whatever it deletes.
+      const path = join(env.OPENCODE_DATA_DIR, 'opencode.db')
+      expect(commits(db, path)).toBe(1)
       await eraseNativeHistory(await inspectNativeHistory(session))
+      expect(commits(db, path)).toBe(2)
       for (const table of opencode2Tables) {
         const column = table === 'session_v2' ? 'id' : 'session_id'
         expect(db.prepare(`SELECT ${column} AS id FROM ${table}`).all(), table).toEqual([{ id: 'keep' }])
