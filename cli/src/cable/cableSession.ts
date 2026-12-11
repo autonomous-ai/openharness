@@ -1129,8 +1129,8 @@ export class CableSession {
 
   /** This port's welcome: true once it went out, false when the port closed first. Made at each open (tryOpen). */
   private welcomed = { done: Promise.resolve(false), settle: (_open: boolean) => {} }
-  /** Bumped at a welcome that can start the device's session over (the hello says which): a list stream that sees it
-   *  move between rows stops (cut). */
+  /** Bumped where the device's session starts over (a greeting anew, a rebooted Pro's machines.list): a list stream that
+   *  sees it move between rows stops (cut). */
   private epoch = 0
   /** The send of each list kind waiting for its turn, not yet started. */
   private listSlots = new Map<string, { force: boolean; promise: Promise<void> }>()
@@ -1162,10 +1162,13 @@ export class CableSession {
     return slot.promise
   }
 
-  /** Whether a welcome went out since a stream began at `epoch`: it stops, and `again` sends it whole after that welcome. */
-  private cut(epoch: number, again: () => Promise<void>): boolean {
+  /** Whether the device's session started over since a stream began at `epoch`: it stops, and `forget` clears its last-sent
+   *  key. No re-send of its own: every such start brings a push of that list (the greeting's, or the Pro's machines.list
+   *  and agents.list), and a re-send started before that push asked could not join it, so the list went whole twice
+   *  (#5215). That push failing, the cleared key lets the tick send it. */
+  private cut(epoch: number, forget: () => void): boolean {
     if (epoch === this.epoch) return false
-    void again().catch((error: unknown) => this.fault(error))
+    forget()
     return true
   }
 
@@ -1760,10 +1763,11 @@ export class CableSession {
         this.seq = 0
         this.summarySeqs.clear()
         const mac = str('mac') ?? ''
-        // A welcome that can start the device's session over cuts a list in flight: any P4 board's, as a Pro rebooted with
-        // its port open greets as a keepalive and its session_up drops the list it was building, and any greeting anew. A
-        // round dial's keepalive keeps the list it builds (cable_client.c session_up), so one in flight there goes on.
-        if (this.seqOn || mac !== this.greetedMac || (str('fw') ?? '?') !== this.greetedFw) this.epoch++
+        // A greeting anew cuts a list in flight: the device rebooted and drops rows that come without a begin. A keepalive
+        // keeps the list it builds, the round dial's (cable_client.c session_up) and the Pro's alike, whose session_up returns
+        // before it drops anything (pro_cable.c): its welcome every 15 s cut a Pro's list and sent it again (#5215). A Pro
+        // rebooted with its port open greets as a keepalive too: its machines.list, below, is what cuts.
+        if (mac !== this.greetedMac || (str('fw') ?? '?') !== this.greetedFw) this.epoch++
         // Rule 1: every greeting is answered, but only an unfamiliar dial gets the full state.
         await this.send({
           t: 'welcome',
@@ -1885,11 +1889,11 @@ export class CableSession {
         this.splitAt = null
         // Nor does it hold a row, its Recents or the time. One that rebooted with its port open greets as a keepalive, so
         // this is what says them. Not while it greets: that push is yet to say them, and what came since the greeting must
-        // ring there. Its Recents and the time not after a new greeting either, which has said them.
-        if (this.greeting) {
-          await this.pushAgents()
-          return
-        }
+        // ring there. Its Recents and the time not after a new greeting either, which has said them. Nor its lists while it
+        // greets: the greeting's push sends them all after the welcome this ask answers. A Pro asks as it greets (pro_cable.c
+        // session_up), and with the attach reads held, this push's lists went ahead of the greeting's, which could not join
+        // them: machines, swarms, agents and the library went twice (#5215).
+        if (this.greeting) return
         this.needsDial.greeted(performance.now())
         await this.pushAgents()
         if (!this.keptAlive) return
@@ -1901,6 +1905,13 @@ export class CableSession {
         await this.syncAgents(true)
         return
       case 'machines.list':
+        // A Pro or Max asks for it only at a new session (pro_cable.c session_up), which drops the list it was building:
+        // after a keepalive-looking hello, this is its reboot, and a list in flight stops. Not after a greeting anew, whose
+        // epoch moved at its welcome and whose own push must go on. Rows written between that welcome and this ask land
+        // without a begin: the one torn list the Pro then resyncs.
+        if (this.seqOn && this.keptAlive) this.epoch++
+        // While a dial greets, its push sends the list after the welcome this ask answers, as agents.list's does.
+        else if (this.greeting) return
         await this.syncMachines(true)
         return
       case 'machine.select':
@@ -3601,11 +3612,11 @@ export class CableSession {
     this.log(`cable: agents → ${agents.length} of ${total}${force ? ' (requested)' : ''}`)
 
     const epoch = this.epoch
-    // The key cleared too: a hold (holdsStep2) that keeps the forced re-send back leaves it to the tick, which sends a new key.
-    const again = () => { this.lastAgentsKey = ''; return this.syncAgents(true) }
+    // The key cleared: a hold (holdsStep2) that keeps the push's list back leaves it to the tick, which sends a new key.
+    const forget = () => { this.lastAgentsKey = '' }
     await this.send({ t: 'agents.begin' })
     for (const a of agents) {
-      if (this.cut(epoch, again)) return
+      if (this.cut(epoch, forget)) return
       await this.send({
         t: 'agent',
         id: a.id,
@@ -3629,7 +3640,7 @@ export class CableSession {
     // with no window, rows that are this computer's agents rather than nothing.
     // A port that closed under the push holds no ring: kept, it would show the host an agent after the close said none,
     // and the re-assert and the restores below would read it.
-    if (this.cut(epoch, again) || !await this.send({ t: 'agents.end', total, tab, ...(view ? { view } : {}) })) return
+    if (this.cut(epoch, forget) || !await this.send({ t: 'agents.end', total, tab, ...(view ? { view } : {}) })) return
     if (split) this.splitAt = performance.now()
     // Read before the ring takes this push's agents: whether the dial held none until this list.
     const heldNone = this.lastRing.length === 0
@@ -4136,14 +4147,14 @@ export class CableSession {
     this.log(`cable: machines → ${machines.length} (${source})${force ? ' [push]' : ''}`)
 
     const epoch = this.epoch
-    // The key cleared too, as the agents' cut does: a re-send that cannot read leaves the list to the tick's poll.
-    const again = () => { this.lastMachinesKey = ''; return this.syncMachines(true) }
+    // The key cleared, as the agents' cut does: a push that cannot read leaves the list to the tick's poll.
+    const forget = () => { this.lastMachinesKey = '' }
     await this.send({ t: 'machines.begin' })
     for (const m of machines) {
-      if (this.cut(epoch, again)) return
+      if (this.cut(epoch, forget)) return
       await this.send({ t: 'machine', id: m.id, name: m.name, state: m.state, local: m.local })
     }
-    if (this.cut(epoch, again)) return
+    if (this.cut(epoch, forget)) return
     await this.send({ t: 'machines.end', selected, source })
   }
 
