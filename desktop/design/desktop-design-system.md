@@ -297,7 +297,7 @@ The gallery (`test/elements_gallery_test.dart`) draws these elements in light
 and dark, each section against its own images,
 `test/goldens/elements/<section>-{light,dark}.png`, so a pull request that
 changes one element changes only its section's images: `browser-setup`,
-`browser-settings`, `browser-pane`, `hachi-tab`, `desk-sync`, `device-app`, `device-max`, `pane-area`, `pane-list`, `pane-marks`, `share`,
+`browser-settings`, `browser-pane`, `hachi-tab`, `desk-sync`, `device-app`, `device-max`, `harness-eye`, `pane-area`, `pane-list`, `pane-marks`, `share`,
 `agent-messages` and `copied-chip`. Words are left out of the
 comparison, since macOS and Linux smooth their edges differently; outside them
 at most 38 pixels of a section's image may differ, so a lost element fails. A
@@ -732,6 +732,23 @@ near-black 4:1 bar (its 8.8" panel), a thin rim and a dark glass screen,
 centred on `DesktopChrome.field` with a soft shadow beneath. The board picks
 it (`HarnessDevice.hasBarDisplay`), never the model label, and it wins over the
 square photograph. Add a device keeps its side photograph.
+
+**Harness Eye** (`devices/eye_page.dart`; gallery `harness-eye`) — the Eye
+plugged into this computer, read from `dial_status.eye` and shown only in this
+computer's windows. It sits beside the dials' cards, after them, while plugged
+in. Its card is a device card's frame, with the eye mark on
+`DesktopChrome.field`, since no photograph ships. The card reads
+`Harness Eye` · `SenseCAP Watcher` · the computer's name · `USB`. Selected, the
+page below the cards holds two raised panels:
+- **State:** `Lens` `Clear`/`Covered`/`Not checked`, `Aimed` `Yes`/`No` and
+  `Eye` `On`/`Off`.
+- **Activity:** newest first, at most 20 rows. Each row is the time in
+  tabular figures, `Builder08 looked` or `Builder08 listened 5 s`, the lab
+  muted, then the outcome in words: `Sent`, `Cancelled`, `Busy`, `No turn`,
+  `Too dark`, `Nothing in view`, `Blurry`, `Lens covered`, `Eye off`,
+  `No frame` or `Unplugged`. With no entries there is no Activity panel.
+
+The page only reads: no button, no picture and no live view.
 
 **Intern 3** (`lib/harness_os/`) — a Harness OS box with no screen, set up and
 managed from the Machines picker as the phone does it. Every dialog is one
