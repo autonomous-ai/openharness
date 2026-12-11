@@ -6898,6 +6898,36 @@ describe('hello capabilities', () => {
       }
     })
 
+    // A drawer asked for inside that wait sends nothing, so it reads nothing either: the window's unread list is read once,
+    // by the push.
+    it('a drawer asked for while a greeting anew\'s attach reads are held reads no unread list', async () => {
+      const listUnread = vi.fn(() => [{ agentId: 'a1', machineId: 'mac-local', question: false, text: 'Done' }])
+      let reads = Promise.resolve()
+      let readsDone = () => {}
+      const { session, port } = await connect(richHost({ onDialAttached: () => reads, listUnread }))
+      try {
+        port.say({ ...PRO_HELLO, fw: '0.1.25' })
+        await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+        await settle()
+        reads = new Promise<void>((resolve) => { readsDone = resolve })
+        port.say({ ...PRO_HELLO, fw: '0.1.26' })
+        await vi.waitFor(() => expect(ofType(port, 'welcome')).toHaveLength(2))
+        await settle()
+        listUnread.mockClear()
+        await session.replaceNotifications()
+        expect(listUnread).toHaveBeenCalledTimes(0)
+        readsDone()
+        const welcome = port.sent.findLastIndex((m) => m.t === 'welcome')
+        await vi.waitFor(() => expect(port.sent.slice(welcome).filter((m) => m.t === 'notif.replace')).toHaveLength(1))
+        for (let i = 0; i < 5; i++) await settle()
+        expect(listUnread).toHaveBeenCalledTimes(1)
+        expect(port.sent.slice(welcome).filter((m) => m.t === 'notif.replace')).toHaveLength(1)
+      } finally {
+        readsDone()
+        await session.stop()
+      }
+    })
+
     // A page of the library the Pro asks for inside that wait: the greeting's push reads the page asked for, so its one
     // library frame answers that ask.
     it('a library page a Pro asks for while its greeting\'s attach reads are held is answered once, by the push', async () => {
@@ -7087,6 +7117,67 @@ describe('hello capabilities', () => {
       } finally { await session.stop() }
     })
 
+    // The drawer is such a push's last send, and the tick sends none: one that failed before it left the dial with no rows.
+    it('a greeting anew whose push cannot read still sends the drawer, once', async () => {
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+      let failing = false
+      const { session, port } = await connect(richHost({
+        listMachines: async () => {
+          if (failing) { failing = false; throw new Error('backend unreachable') }
+          return { machines: [LOCAL_ROW], source: 'backend' as const }
+        },
+        listUnread: () => [{ agentId: 'a1', machineId: 'mac-local', question: false, text: 'Done' }],
+      }))
+      try {
+        port.say({ ...PRO_HELLO, fw: '0.1.25' })
+        await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+        await settle()
+        failing = true
+        port.say({ ...PRO_HELLO, fw: '0.1.26' })
+        await vi.waitFor(() => expect(ofType(port, 'welcome')).toHaveLength(2))
+        await vi.waitFor(() => expect(failing).toBe(false))
+        for (let i = 0; i < 3; i++) await vi.advanceTimersByTimeAsync(1_000)
+        for (let i = 0; i < 5; i++) await settle()
+        const welcome = port.sent.findLastIndex((m) => m.t === 'welcome')
+        expect(port.sent.slice(welcome).filter((m) => m.t === 'notif.replace')).toHaveLength(1)
+      } finally {
+        vi.useRealTimers()
+        await session.stop()
+      }
+    })
+
+    it('a rebooted Pro\'s agents.list whose push cannot read still sends the drawer, once', async () => {
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+      let failing = false
+      const { session, port } = await connect(richHost({
+        listAgents: async () => {
+          if (failing) { failing = false; throw new Error('registry unreadable') }
+          return AGENTS
+        },
+        listUnread: () => [{ agentId: 'a1', machineId: 'mac-local', question: false, text: 'Done' }],
+      }))
+      try {
+        port.say(PRO_HELLO)
+        await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+        await settle()
+        port.say(PRO_HELLO)
+        await vi.waitFor(() => expect(ofType(port, 'welcome')).toHaveLength(2))
+        await settle()
+        port.say({ t: 'machines.list' })
+        await settle()
+        failing = true
+        port.say({ t: 'agents.list' })
+        await vi.waitFor(() => expect(failing).toBe(false))
+        for (let i = 0; i < 3; i++) await vi.advanceTimersByTimeAsync(1_000)
+        for (let i = 0; i < 5; i++) await settle()
+        const welcome = port.sent.findLastIndex((m) => m.t === 'welcome')
+        expect(port.sent.slice(welcome).filter((m) => m.t === 'notif.replace')).toHaveLength(1)
+      } finally {
+        vi.useRealTimers()
+        await session.stop()
+      }
+    })
+
     // A machines.list whose own send cannot read sent nothing: the agents.list behind it sends the machines, as the key kept
     // names the list before the reboot and the poll would send nothing while the Pro holds none.
     it('a rebooted Pro\'s machines.list that cannot read leaves the machines to its agents.list', async () => {
@@ -7270,6 +7361,44 @@ describe('hello capabilities', () => {
       host.onDialAttached = () => { void session.question('a2', 'q2', ask) }
       port.say({ t: 'hello', product: 'harness', mac: 'aa:bb', fw: '1.0.0' })
       await vi.waitFor(() => expect(ofType(port, 'question')).toMatchObject([{ agentId: 'a2', id: 'q2' }]))
+    } finally { await session.stop() }
+  })
+
+  // A dial back on new firmware greets again inside its first greeting's wait. That greeting's end is not the last push:
+  // the questions it asked went ahead of the drawer that clears them, and one asked meanwhile rang at once.
+  it('a greeting inside another\'s wait asks each open question once, after the last push\'s drawer', async () => {
+    const lands: Array<() => void> = []
+    let holding = false
+    const { session, port } = await connect(richHost({
+      onDialAttached: () => holding ? new Promise<void>((resolve) => { lands.push(resolve) }) : undefined,
+    }))
+    const ask = [{ key: 'k', q: 'Ship it?', options: ['yes', 'no'] }]
+    try {
+      port.say({ ...PRO_HELLO, fw: '0.1.25' })
+      await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+      await session.question('a1', 'q1', ask)
+      holding = true
+      port.say({ ...PRO_HELLO, fw: '0.1.26' })
+      await vi.waitFor(() => expect(lands).toHaveLength(1))
+      port.say({ ...PRO_HELLO, fw: '0.1.27' })
+      await vi.waitFor(() => expect(lands).toHaveLength(2))
+      const welcome = port.sent.findLastIndex((m) => m.t === 'welcome')
+      const since = () => port.sent.slice(welcome)
+      lands[0]()
+      for (let i = 0; i < 5; i++) await settle()
+      // Asked while the second greeting still waits for its reads.
+      await session.question('a2', 'q2', ask)
+      for (let i = 0; i < 5; i++) await settle()
+      expect(since().filter((m) => m.t === 'question')).toEqual([])
+      lands[1]()
+      await vi.waitFor(() => expect(since().filter((m) => m.t === 'question')).toHaveLength(2))
+      for (let i = 0; i < 5; i++) await settle()
+      const asked = since().filter((m) => m.t === 'question')
+      expect(asked.filter((m) => m.id === 'q1')).toHaveLength(1)
+      expect(asked.filter((m) => m.id === 'q2')).toHaveLength(1)
+      const drawer = since().findIndex((m) => m.t === 'notif.replace')
+      expect(drawer).toBeGreaterThanOrEqual(0)
+      expect(since().findIndex((m) => m.t === 'question')).toBeGreaterThan(drawer)
     } finally { await session.stop() }
   })
 

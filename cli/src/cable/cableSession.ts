@@ -1003,7 +1003,8 @@ export class CableSession {
    *  those agents' history (resync). Restarted with `seq`. */
   private readonly summarySeqs = new Map<number, string>()
   /** From a dial's greeting to its push's walk of the open questions: a question asked meanwhile waits for that walk,
-   *  which asks it after the drawer that would clear it. */
+   *  which asks it after the drawer that would clear it. A dial that greets again inside the attach wait leaves the walk
+   *  to the last greeting's push (#5257). */
   private greeting = false
   /** The last hello was a keepalive. A Pro that rebooted with its port open greets so, and its ask for the list that
    *  follows is what sends its Recents and the time; after a new greeting, the greeting has sent them. */
@@ -1891,9 +1892,10 @@ export class CableSession {
             this.forgetSent()
             throw error
           } finally {
-            // The push's drawer left its questions to here, after it; or the push failed before the drawer, and every
-            // open question is asked now.
-            if (this.greeting) await this.resendQuestions()
+            // The push's drawer, sent even by a push that failed (pushAgents), left its questions to here, after it; or
+            // the push never ran, and every open question is asked now. Not inside a later greeting's wait: its push's
+            // drawer is yet to go, and its own end asks them, each once (#5257).
+            if (this.greeting && !this.listsWait()) await this.resendQuestions()
           }
           // It held its Recents in RAM, which went with what it drew.
           await this.syncRecents(true)
@@ -3881,16 +3883,24 @@ export class CableSession {
     // one from the other end and leave the caller awaiting a restore that has nothing left to send.
     this.restoring = true
     try {
-      if (machines) await this.syncMachines(true)
-      await this.syncSwarms(true)
-      await this.syncAgents(true)
-      await this.syncPlayerLibrary(true)
-    } finally {
-      this.restoring = false
-      // The walk below covers the ring those pushes sent.
-      this.restoreAgain = false
+      try {
+        if (machines) await this.syncMachines(true)
+        await this.syncSwarms(true)
+        await this.syncAgents(true)
+        await this.syncPlayerLibrary(true)
+      } finally {
+        this.restoring = false
+        // The walk below covers the ring those pushes sent.
+        this.restoreAgain = false
+      }
+      await this.pushRestores()
+    } catch (error) {
+      // The drawer below is the one send no tick repeats: a read failed ahead of it left the dial with no rows (#5257).
+      // Here, not at the caller: one that failed after it (the Needs you rows) sent it once already. Inside another
+      // greeting's wait it sends nothing, and that greeting's push sends it.
+      await this.replaceNotifications().catch(() => {})
+      throw error
     }
-    await this.pushRestores()
     // …and the drawer, which is the one thing a dial that has just greeted us is KNOWN to have lost:
     // its rows live in RAM. Last, because it names agents the pushes above put on the carousel. Its questions with it:
     // see replaceNotifications.
@@ -4511,10 +4521,10 @@ export class CableSession {
    *
    * With no list given the dial asks for its own: one that says `needs` is told fewer rows than the dial beside it.
    */
-  async replaceNotifications(
-    items: UnreadNotification[] = this.host.listUnread({ needs: this.needs }),
-  ): Promise<void> {
+  async replaceNotifications(items?: UnreadNotification[]): Promise<void> {
+    // Before the read: a drawer that waits out a greeting's attach reads read the window's unread list for nothing (#5257).
     if (this.listsWait()) return
+    items ??= this.host.listUnread({ needs: this.needs })
     const replay = { seen: new Set<string>() }
     this.notificationReplay = replay
     const link = this.link
