@@ -223,6 +223,85 @@ if (($script:Steps -join ',') -ne 'stop,write,verify,start') { throw 'callback f
     expect(result.stderr).toContain("could not refresh the flashed board");
   }, 25_000);
 
+  // The esptool install against a fake mirror (#5155): Save-Url and Get-UrlText serve local files and text by URL and
+  // record every request; the vendor release serves nothing. The pin is the hash of a zip made here, so the real
+  // install code checks, unpacks and finds it with no network. PATH has no esptool.exe: a refusal ends in Die.
+  const mirrorUrl = "https://mirror.invalid/flasher/esptool/5.3.1/esptool-v5.3.1-windows-amd64.zip";
+  const mirrorEnvironment = {
+    FLASHER_BASE: "https://mirror.invalid/flasher", ESPTOOL_VERSION: "5.3.1",
+    ESPTOOL_RELEASE_BASE: "https://vendor.invalid/download",
+  };
+  const mirrorFixture = `
+$script:Requests = New-Object 'Collections.Generic.List[string]'
+$script:Files = @{}; $script:Texts = @{}
+function Save-Url([string]$Url, [string]$OutFile) {
+  $script:Requests.Add($Url)
+  if (-not $script:Files.ContainsKey($Url)) { return $false }
+  Copy-Item -LiteralPath $script:Files[$Url] -Destination $OutFile -Force
+  return $true
+}
+function Get-UrlText([string]$Url) {
+  $script:Requests.Add($Url)
+  if ($script:Texts.ContainsKey($Url)) { $script:Texts[$Url] } else { $null }
+}
+function New-FakeZip([string]$Name, [string]$Text) {
+  $folder = Join-Path $CACHE_DIR "served\\$Name"
+  New-Item -ItemType Directory -Force -Path $folder | Out-Null
+  Set-Content -LiteralPath (Join-Path $folder 'esptool.exe') -Value $Text -Encoding ascii
+  $zip = Join-Path $CACHE_DIR "served\\$Name.zip"
+  Compress-Archive -LiteralPath (Join-Path $folder 'esptool.exe') -DestinationPath $zip
+  $zip
+}
+$pinnedZip = New-FakeZip 'pinned' 'the pinned esptool'
+$otherZip = New-FakeZip 'other' 'not the pinned esptool'
+$script:Pin = Get-Sha256 $pinnedZip
+function Get-PinnedEsptoolSha([string]$Asset) { $script:Pin }
+$mirror = '${mirrorUrl}'
+$installDir = Join-Path $CACHE_DIR 'esptool\\5.3.1'
+function Invoke-Install {
+  try { Install-Esptool } catch { if ($_.Exception.Message -ne $StopMarker) { throw } }
+  if (@($script:Requests | Where-Object { $_ -like '*.sha256' }).Count) { throw ('read the mirror''s sha256: ' + ($script:Requests -join ' ')) }
+}
+`;
+
+  windowsIt("installs the pinned zip from the mirror even when the mirror's own sha256 is wrong", () => {
+    expectFixture(`${mirrorFixture}
+$script:Files[$mirror] = $pinnedZip
+$script:Texts["$mirror.sha256"] = '0' * 64
+Invoke-Install
+if (-not $script:ESPTOOL -or (Get-Content -LiteralPath $script:ESPTOOL) -ne 'the pinned esptool') { throw 'the pinned zip from the mirror was not installed' }
+if (($script:Requests -join ' ') -ne $mirror) { throw ('unexpected requests: ' + ($script:Requests -join ' ')) }
+`, mirrorEnvironment);
+  }, 25_000);
+
+  windowsIt("refuses a mirror zip that its own sha256 vouches for, naming both hashes", () => {
+    const result = expectFixture(`${mirrorFixture}
+$script:Files[$mirror] = $otherZip
+$script:Texts["$mirror.sha256"] = Get-Sha256 $otherZip
+Say ('hashes ' + $script:Pin + ' ' + (Get-Sha256 $otherZip))
+Invoke-Install
+if ($script:ESPTOOL -or (Find-Esptool $installDir)) { throw 'installed a zip that is not the pinned one' }
+`, mirrorEnvironment);
+    const hashes = /hashes ([0-9a-f]{64}) ([0-9a-f]{64})/.exec(result.stdout);
+    expect(hashes, result.stdout).not.toBeNull();
+    const [, pin, got] = hashes!;
+    expect(result.stderr).toContain(
+      `sha256 mismatch for esptool-v5.3.1-windows-amd64.zip from ${mirrorUrl} (pinned ${pin.slice(0, 12)}, got ${got.slice(0, 12)})`,
+    );
+    expect(result.stderr).toContain("not installing");
+  }, 25_000);
+
+  windowsIt("downloads nothing for a version with no pin, though the mirror vouches for its zip", () => {
+    expectFixture(`${mirrorFixture}
+$script:Pin = ''
+$script:Files[$mirror] = $pinnedZip
+$script:Texts["$mirror.sha256"] = Get-Sha256 $pinnedZip
+Invoke-Install
+if ($script:ESPTOOL -or (Find-Esptool $installDir)) { throw 'installed an esptool with no pin' }
+if ($script:Requests.Count) { throw ('downloaded with no pin: ' + ($script:Requests -join ' ')) }
+`, mirrorEnvironment);
+  }, 25_000);
+
   windowsIt("quotes Unicode, spaces, punctuation, quotes and trailing backslashes as individual child arguments", () => {
     expectFixture(`
 $script:ESPTOOL = (Get-Process -Id $PID).Path
