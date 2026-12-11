@@ -77,7 +77,7 @@ TMUX_METADATA_URL="${HARNESS_TMUX_METADATA_URL:-https://storage.googleapis.com/s
 # own manifest for the reason tmux has one. This installer lays the first one down (step 3b); the
 # daemon follows the pin on every start after that (ensureManagedGrid, cli/src/lib/runtimeInstall.ts).
 GRID_METADATA_URL="${HARNESS_GRID_METADATA_URL:-https://storage.googleapis.com/s3-autonomous-upgrade-3/harness/runtime/grid/metadata.json}"
-# Published by release-tui.yml: hn, the native terminal client, one static binary per platform.
+# hn, the native terminal client: one static binary per platform, from its published manifest.
 TUI_METADATA_URL="${HARNESS_TUI_MANIFEST_URL:-https://storage.googleapis.com/s3-autonomous-upgrade-3/harness/tui/metadata.json}"
 HARNESS_KEY="${HARNESS_KEY:-cli}"
 # The two folders Harness keeps its files in, by the rule every Harness program follows
@@ -303,7 +303,7 @@ esac
 # it cannot write to is what makes that fail loudly instead of overwriting the pin. Never linked into
 # ~/.local/bin — see the call site.
 # hn — Harness in a terminal: tmux's keys and ~/.tmux.conf, every harness on every machine. Its
-# binary from release-tui.yml's manifest, checksum-verified and run once before it replaces anything,
+# binary from its published manifest, checksum-verified and run once before it replaces anything,
 # where `harness tui` finds it. Optional like the grid: `hn` fetches the binary itself on its first
 # run (`harness tui --install`), so a failure here says so and the install goes on.
 install_hn() {

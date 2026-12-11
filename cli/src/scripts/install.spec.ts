@@ -290,7 +290,7 @@ const hnFixture = (scratch: string, { tamper = false, runs = true, drain = false
   writeFileSync(binary, ["#!/bin/sh", ...drained(drain, [runs ? "echo 'hn 0.1.0 (tmux 3.5a)'" : "exit 1"]), ""].join("\n"));
   chmodSync(binary, 0o755);
   const sha = spawnSync("shasum", ["-a", "256", binary], { encoding: "utf8" }).stdout.split(" ")[0];
-  // As release-tui.yml writes it: jq's pretty print, one build per platform.
+  // As hn's published manifest has it: jq's pretty print, one build per platform.
   writeFileSync(join(scratch, "manifest.json"), JSON.stringify({
     version: "0.1.0",
     builds: {
@@ -1476,7 +1476,7 @@ describe("scripts/install.sh: hn", () => {
     expect(source.slice(hn, path)).toMatch(/install_hn \|\|/);
     const fn = source.slice(source.indexOf("install_hn() {"), source.indexOf("install_managed_grid() {"));
     expect(fn).not.toContain("exit ");
-    // release-tui.yml's manifest. Where the binary goes is the layout's test, below.
+    // hn's published manifest. Where the binary goes is the layout's test, below.
     expect(source).toContain("harness/tui/metadata.json");
   });
 
