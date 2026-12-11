@@ -1,0 +1,338 @@
+// The Eye's screens (screens/eye_screens.h) as scene queries, as the Pro's view tests do: the spec's copy, the asker
+// and lab named while capturing (spec test 6), red only while capturing, long or odd names inside the round glass, the
+// frame drawn whole, the shutter, the wave and the Verdict. argv[1] (the wire's vectors) is not used here.
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "pod/pod_draw.h"
+#include "pro_canvas.h"
+#include "screens/eye_art.h"
+#include "screens/eye_fonts.h"
+#include "screens/eye_screens.h"
+
+static int checks;
+#define CHECK(c) do { if (!(c)) { fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #c); abort(); } checks++; } while (0)
+
+enum { K_TEXT = 1, K_RECT, K_IMAGE, K_RECT_AA };   // pro_canvas.c's private run kinds, as the Pro's tests name them
+enum { GLASS = 412, MID = GLASS / 2 };
+
+static ht_scene_t S;
+static eye_view_t V;
+static uint16_t px[GLASS * GLASS];
+static uint16_t frame[EYE_FRAME_W * EYE_FRAME_H];
+
+static uint16_t red(void) { return ht_rgb(0xff453a); }
+
+static void view(eye_screen_t screen)
+{
+    memset(&V, 0, sizeof V);
+    V.screen = screen;
+    strcpy(V.agent, "Builder08");
+    strcpy(V.lab, "Anthropic");
+    strcpy(V.engine, "Claude Code");
+}
+static void build(uint32_t now_ms) { eye_screens_build(&S, &V, now_ms); }
+static void raster(void) { ht_raster(&S, (ht_rect_t){0, 0, GLASS, GLASS}, px); }
+static uint16_t at(int x, int y) { return px[y * GLASS + x]; }
+static unsigned luma(uint16_t c) { return (c >> 11) * 2 + ((c >> 5) & 63) + (c & 31) * 2; }
+
+static const ht_run_t *text(const char *t)
+{
+    for (int i = 0; i < S.count; i++)
+        if (S.runs[i].pro_kind == K_TEXT && !strcmp(S.runs[i].text, t)) return &S.runs[i];
+    return NULL;
+}
+static const ht_run_t *text_with(const char *part)
+{
+    for (int i = 0; i < S.count; i++)
+        if (S.runs[i].pro_kind == K_TEXT && strstr(S.runs[i].text, part)) return &S.runs[i];
+    return NULL;
+}
+static const ht_run_t *image(const ht_pro_bitmap_t *b)
+{
+    for (int i = 0; i < S.count; i++)
+        if (S.runs[i].pro_kind == K_IMAGE && S.runs[i].bitmap.pixels == b->pixels) return &S.runs[i];
+    return NULL;
+}
+static const ht_run_t *kind_in(int kind, uint16_t fg)
+{
+    for (int i = 0; i < S.count; i++)
+        if (S.runs[i].pro_kind == kind && S.runs[i].fg == fg) return &S.runs[i];
+    return NULL;
+}
+static bool any_red_run(void)
+{
+    for (int i = 0; i < S.count; i++)
+        if (S.runs[i].fg == red()) return true;
+    return false;
+}
+static bool ends_with(const char *s, const char *tail)
+{
+    size_t n = strlen(s), k = strlen(tail);
+    return n >= k && !memcmp(s + n - k, tail, k);
+}
+static bool valid_utf8(const char *s)
+{
+    for (const unsigned char *p = (const unsigned char *)s; *p;) {
+        int n = *p < 0x80 ? 0 : *p >= 0xc2 && *p < 0xe0 ? 1 : *p >= 0xe0 && *p < 0xf0 ? 2 : *p >= 0xf0 && *p < 0xf5 ? 3 : -1;
+        if (n < 0) return false;
+        p++;
+        for (int i = 0; i < n; i++, p++)
+            if ((*p & 0xc0) != 0x80) return false;
+    }
+    return true;
+}
+static bool inside_glass(int x, int y)
+{
+    return (x - MID) * (x - MID) + (y - MID) * (y - MID) <= MID * MID;
+}
+
+static const eye_screen_t ALL[] = {EYE_SCR_READY,   EYE_SCR_AIM,       EYE_SCR_AIMED,   EYE_SCR_LOOKING,
+                                   EYE_SCR_SENT,    EYE_SCR_LISTENING, EYE_SCR_VERDICT, EYE_SCR_DARK,
+                                   EYE_SCR_COVERED, EYE_SCR_UNPLUGGED, EYE_SCR_OFF};
+enum { N_ALL = sizeof ALL / sizeof ALL[0] };
+
+// Spec test 6: the Looking and Listening scenes name the agent and lab eye.look sent, the engine below them.
+static void looking_names_asker_and_lab(void)
+{
+    view(EYE_SCR_LOOKING);
+    build(0);
+    const ht_run_t *who = text("Builder08 · Anthropic is looking"), *engine = text("Claude Code");
+    CHECK(who && engine && engine->y > who->y);
+    view(EYE_SCR_LISTENING);
+    build(0);
+    who = text("Builder08 · Anthropic is listening");
+    engine = text("Claude Code");
+    CHECK(who && engine && engine->y > who->y);
+}
+
+// The PM's first term on the glass: the red dot (9 px at top centre, y 22) and the red ring (radius 200, a 3 px band)
+// on Aim, Looking and Listening, and no red anywhere on any other screen.
+static void signal_drawn_only_while_capturing(void)
+{
+    for (int i = 0; i < EYE_FRAME_W * EYE_FRAME_H; i++) frame[i] = ht_rgb(0x808080);   // no red in the picture
+    for (int i = 0; i < N_ALL; i++) {
+        view(ALL[i]);
+        V.frame = frame;
+        strcpy(V.next, "Builder02");
+        strcpy(V.text, "\xe2\x9c\x97 Hat cut off");
+        V.ring = EYE_RING_FAIL;
+        V.secs_left = 3;
+        build(5000);
+        raster();
+        if (eye_view_signal(&V)) {
+            const ht_run_t *dot = kind_in(K_RECT_AA, red());
+            CHECK(dot && dot->y == 22 && dot->w == 9 && dot->pro_height == 9);
+            CHECK(dot->x + dot->w / 2 >= MID - 1 && dot->x + dot->w / 2 <= MID);
+            CHECK(kind_in(POD_ARC, red()));
+            // The band 197..200 from the centre: rows 6..8 at the top, columns 6..8 at the left, and the mirror sides.
+            CHECK(at(MID, 7) == red() && at(7, MID) == red() && at(GLASS - 8, MID) == red() && at(MID, GLASS - 8) == red());
+            CHECK(at(MID, 3) != red() && at(MID, 12) != red() && at(12, MID) != red());
+            CHECK(at(MID, 26) == red());
+        } else {
+            CHECK(!any_red_run());
+            for (int p = 0; p < GLASS * GLASS; p++) CHECK(px[p] != red());
+        }
+    }
+}
+
+// The spec's copy on each screen, word for word, and the "next" pill on Ready and Looking only while one waits.
+static void copy_per_screen(void)
+{
+    static const struct { eye_screen_t screen; const char *copy[3]; } want[] = {
+        {EYE_SCR_READY, {"Ready"}},
+        {EYE_SCR_AIM, {"Aim at the device", "Fit it inside the guide \xc2\xb7 about 30 cm", "Done"}},
+        {EYE_SCR_AIMED, {"Aimed", "Ready to look"}},
+        {EYE_SCR_LOOKING, {"Builder08 \xc2\xb7 Anthropic is looking", "Claude Code"}},
+        {EYE_SCR_SENT, {"Sent to Builder08", "Whole frame"}},
+        {EYE_SCR_LISTENING, {"Builder08 \xc2\xb7 Anthropic is listening", "Claude Code"}},
+        {EYE_SCR_DARK, {"Too dark", "Turn on the bench light"}},
+        {EYE_SCR_COVERED, {"Lens covered", "Uncover the lens"}},
+        {EYE_SCR_UNPLUGGED, {"Unplugged", "Plug into your Mac"}},
+        {EYE_SCR_OFF, {"Eye off", "Agents are told it's off", "Hold to turn on"}},
+    };
+    for (size_t i = 0; i < sizeof want / sizeof want[0]; i++) {
+        view(want[i].screen);
+        build(0);
+        for (int k = 0; k < 3 && want[i].copy[k]; k++) {
+            if (!text(want[i].copy[k])) fprintf(stderr, "screen %d lacks \"%s\"\n", want[i].screen, want[i].copy[k]);
+            CHECK(text(want[i].copy[k]));
+        }
+        CHECK(!text_with(" next"));
+        strcpy(V.next, "Builder02");
+        build(0);
+        bool pill = want[i].screen == EYE_SCR_READY || want[i].screen == EYE_SCR_LOOKING;
+        CHECK(pill == (text("Builder02 next") != NULL));
+    }
+    // The faces and icons the plan names, the sun at the mockup's 32 x 32.
+    static const struct { eye_screen_t screen; const ht_pro_bitmap_t *art; } faces[] = {
+        {EYE_SCR_READY, &eye_face},          {EYE_SCR_AIMED, &eye_face_happy},  {EYE_SCR_UNPLUGGED, &eye_face_sleep},
+        {EYE_SCR_COVERED, &eye_face_sleep},  {EYE_SCR_DARK, &eye_icon_sun},     {EYE_SCR_OFF, &eye_icon_eyeoff},
+    };
+    for (size_t i = 0; i < sizeof faces / sizeof faces[0]; i++) {
+        view(faces[i].screen);
+        build(0);
+        const ht_run_t *r = image(faces[i].art);
+        CHECK(r && r->w == faces[i].art->width && r->x + r->w / 2 == MID);
+    }
+    view(EYE_SCR_DARK);
+    build(0);
+    CHECK(image(&eye_icon_sun)->w == 32 && image(&eye_icon_sun)->pro_height == 32);
+}
+
+// The Verdict: the agent, the text in at most two lines in the ring's colour, the ring by the leading mark.
+static void verdict(void)
+{
+    static const struct { eye_ring_t ring; unsigned rgb; const char *text; } rings[] = {
+        {EYE_RING_PASS, 0x34c759, "\xe2\x9c\x93 Pass"},
+        {EYE_RING_FAIL, 0xffb340, "\xe2\x9c\x97 Hat cut off"},
+        {EYE_RING_PLAIN, 0xf5f5f7, "Matches its golden"},
+    };
+    for (size_t i = 0; i < sizeof rings / sizeof rings[0]; i++) {
+        view(EYE_SCR_VERDICT);
+        V.ring = rings[i].ring;
+        strcpy(V.text, rings[i].text);
+        build(0);
+        CHECK(text("Builder08"));
+        CHECK(kind_in(POD_ARC, ht_rgb(rings[i].rgb)));
+        const ht_run_t *t = text(rings[i].text);
+        CHECK(t && t->fg == ht_rgb(rings[i].rgb) && t->pro_font == &ey_17);
+    }
+    // Two lines, broken at a space: the lines joined by a space are the text.
+    view(EYE_SCR_VERDICT);
+    strcpy(V.text, "Hat cut off at the left edge of the frame, fixing the crop");
+    build(0);
+    const ht_run_t *lines[3] = {0};
+    int n = 0;
+    for (int i = 0; i < S.count; i++)
+        if (S.runs[i].pro_kind == K_TEXT && S.runs[i].pro_font == &ey_17 && n < 3) lines[n++] = &S.runs[i];
+    CHECK(n == 2 && lines[1]->y > lines[0]->y);
+    char joined[2 * HT_TEXT_BYTES];
+    snprintf(joined, sizeof joined, "%s %s", lines[0]->text, lines[1]->text);
+    CHECK(!strcmp(joined, V.text));
+    // A text that needs a third line: the second is cut with ….
+    view(EYE_SCR_VERDICT);
+    memset(V.text, 'M', EYE_TEXT_MAX);
+    V.text[EYE_TEXT_MAX] = 0;
+    build(0);
+    n = 0;
+    for (int i = 0; i < S.count; i++)
+        if (S.runs[i].pro_kind == K_TEXT && S.runs[i].pro_font == &ey_17 && n < 3) lines[n++] = &S.runs[i];
+    CHECK(n == 2 && ends_with(lines[1]->text, "\xe2\x80\xa6") && !ends_with(lines[0]->text, "\xe2\x80\xa6"));
+}
+
+// Review Focus 3: a 63-byte agent and lab (ASCII, Vietnamese, emoji, a sequence cut short) stay inside the round glass
+// on every screen, as whole UTF-8, cut with …, and the capture line still says who looks and from which lab.
+static void long_names_stay_on_glass(void)
+{
+    char names[4][EYE_NAME_MAX];
+    memset(names[0], 'W', EYE_NAME_MAX - 1);
+    names[0][EYE_NAME_MAX - 1] = 0;
+    const char *viet = "Nguy\xe1\xbb\x85n Th\xe1\xbb\x8b Minh Khai \xc4\x90\xe1\xbb\xa9" "c Tr\xe1\xbb\x8dng ";
+    names[1][0] = 0;
+    while (strlen(names[1]) + strlen(viet) < EYE_NAME_MAX) strcat(names[1], viet);
+    names[2][0] = 0;
+    while (strlen(names[2]) + 8 < EYE_NAME_MAX) strcat(names[2], "Bot \xf0\x9f\x98\x80 ");
+    memset(names[3], 'A', EYE_NAME_MAX - 3);
+    names[3][EYE_NAME_MAX - 3] = '\xe1';   // the first two bytes of a three-byte letter
+    names[3][EYE_NAME_MAX - 2] = '\xbb';
+    names[3][EYE_NAME_MAX - 1] = 0;
+    for (int k = 0; k < 4; k++) {
+        for (int i = 0; i < N_ALL; i++) {
+            view(ALL[i]);
+            strcpy(V.agent, names[k]);
+            strcpy(V.lab, names[k]);
+            strcpy(V.engine, names[k]);
+            strcpy(V.next, names[k]);
+            strcpy(V.text, "\xe2\x9c\x93 Pass");
+            V.secs_left = 30;
+            build(0);
+            for (int r = 0; r < S.count; r++) {
+                if (S.runs[r].pro_kind != K_TEXT) continue;
+                ht_rect_t b = ht_run_bounds(&S.runs[r]);
+                bool in = inside_glass(b.x, b.y) && inside_glass(b.x + b.w, b.y) && inside_glass(b.x, b.y + b.h) &&
+                          inside_glass(b.x + b.w, b.y + b.h);
+                if (!in) fprintf(stderr, "name %d screen %d: \"%s\" leaves the glass\n", k, ALL[i], S.runs[r].text);
+                CHECK(in);
+                CHECK(valid_utf8(S.runs[r].text));
+            }
+            if (ALL[i] == EYE_SCR_LOOKING || ALL[i] == EYE_SCR_LISTENING) {
+                const char *doing = ALL[i] == EYE_SCR_LOOKING ? " is looking" : " is listening";
+                const ht_run_t *who = text_with(doing);
+                CHECK(who && ends_with(who->text, doing) && strstr(who->text, "\xe2\x80\xa6 \xc2\xb7 "));
+            }
+            if (ALL[i] == EYE_SCR_SENT) CHECK(text_with("Sent to ") && text_with("\xe2\x80\xa6"));
+        }
+    }
+}
+
+// The frame, upright from the camera task, drawn whole and centred: 320 x 240 at (46, 86), its revision for damage.
+static void frame_drawn_whole(void)
+{
+    static const eye_screen_t with_frame[] = {EYE_SCR_AIM, EYE_SCR_LOOKING, EYE_SCR_SENT};
+    for (size_t i = 0; i < sizeof with_frame / sizeof with_frame[0]; i++) {
+        view(with_frame[i]);
+        V.frame = frame;
+        V.frame_rev = 7;
+        build(0);
+        const ht_pro_bitmap_t b = {frame, NULL, EYE_FRAME_W, EYE_FRAME_H, 0, NULL};
+        const ht_run_t *r = image(&b);
+        CHECK(r && r->x == 46 && r->y == 86 && r->w == EYE_FRAME_W && r->pro_height == EYE_FRAME_H);
+        CHECK(r->bitmap.revision == 7);
+    }
+}
+
+// One soft white flash over Looking from shot_ms: brightest at once, fainter at 120 ms, gone at 300 ms.
+static void shutter(void)
+{
+    unsigned glow[3];
+    static const uint32_t after[3] = {0, 120, 300};
+    for (int i = 0; i < 3; i++) {
+        view(EYE_SCR_LOOKING);
+        V.frame = frame;
+        V.shot_ms = 1000;
+        build(1000 + after[i]);
+        raster();
+        glow[i] = luma(at(MID, 380));   // black glass below the frame, clear of the ring and the pill
+    }
+    CHECK(glow[0] > glow[1] && glow[1] > 0 && glow[2] == 0);
+    CHECK(glow[0] < luma(ht_rgb(0xffffff)));   // soft: never a full white
+}
+
+// The level wave (10 bars of 7 px in the accent, 96 px at most, in the box from y 132) and the seconds left in ey_30.
+static void listening_wave_and_count(void)
+{
+    view(EYE_SCR_LISTENING);
+    for (int i = 0; i < EYE_WAVE_BARS; i++) V.level[i] = (uint8_t)(i * 28);
+    V.level[EYE_WAVE_BARS - 1] = 255;
+    V.secs_left = 3;
+    build(0);
+    const ht_run_t *count = text("3 s");
+    CHECK(count && count->pro_font == &ey_30);
+    int bars = 0, last_h = -1;
+    for (int i = 0; i < S.count; i++) {
+        const ht_run_t *r = &S.runs[i];
+        if (r->pro_kind != K_RECT_AA || r->fg != ht_rgb(0x7d9bff)) continue;
+        CHECK(r->w == 7 && r->pro_height >= last_h && r->y >= 132 && r->y + r->pro_height <= 132 + 96);
+        last_h = r->pro_height;
+        bars++;
+    }
+    CHECK(bars == EYE_WAVE_BARS && last_h == 96);
+}
+
+int main(void)
+{
+    looking_names_asker_and_lab();
+    signal_drawn_only_while_capturing();
+    copy_per_screen();
+    verdict();
+    long_names_stay_on_glass();
+    frame_drawn_whole();
+    shutter();
+    listening_wave_and_count();
+    printf("test_eye_screens: %d checks passed\n", checks);
+    return 0;
+}

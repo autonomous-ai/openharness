@@ -14,12 +14,12 @@ EYE = Path(__file__).resolve().parents[1]
 PRO_DISPLAY = EYE.parents[1] / "harness-pro" / "firmware" / "main" / "display"
 HEADER = EYE / "main" / "screens" / "eye_art.h"
 SOURCE = EYE / "main" / "screens" / "eye_art.c"
-SIZES = {   # the mockup's sizes: a face's viewBox is 160 x 140, an icon is drawn at 56 x 56
+SIZES = {   # the mockup's sizes: a face's viewBox is 160 x 140, Eye off's icon 56 x 56, Too dark's sun 32 x 32
     "eye_face": (160, 140), "eye_face_happy": (160, 140), "eye_face_sleep": (160, 140),
-    "eye_icon_eyeoff": (56, 56), "eye_icon_sun": (56, 56),
+    "eye_icon_eyeoff": (56, 56), "eye_icon_sun": (32, 32),
 }
 BODY = {"eye_face": 0xE8E8ED, "eye_face_happy": 0xE8E8ED, "eye_face_sleep": 0xC7C7CC}
-ICON_INK = 0x8E8E93
+ICON_INK = {"eye_icon_eyeoff": 0x8E8E93, "eye_icon_sun": 0xFFB340}   # the mockup's muted grey; its warn amber
 
 
 def rgb565(rgb: int) -> int:
@@ -75,9 +75,9 @@ class EyeArtTests(unittest.TestCase):
         for n in SIZES:
             self.assertEqual(self.art[n][4:8], [0, 0, 0, 0], n)
 
-    def test_icons_in_muted_ink(self):
-        for n in ("eye_icon_eyeoff", "eye_icon_sun"):
-            self.assertEqual(self.art[n][8], rgb565(ICON_INK), n)
+    def test_icons_in_their_ink(self):
+        for n, ink in ICON_INK.items():
+            self.assertEqual(self.art[n][8], rgb565(ink), n)
 
 
 if __name__ == "__main__":
