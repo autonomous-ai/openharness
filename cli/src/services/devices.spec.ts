@@ -28246,6 +28246,18 @@ describe('the Eye (docs/plans/2026-12-11-eye-host-design.md)', () => {
     return { ...started, listener, handlers, fake, plug, ask, show, looks }
   }
 
+  // Nothing could ask an Eye with no listener: opening its port would only reboot it and show it plugged.
+  it('with a listener that did not open, a scan never opens the Eye\'s port', async () => {
+    vi.useFakeTimers()
+    start({ listen: async () => null })
+    await eventually(() => expect(calls('start')).toHaveLength(1))
+    const dock = (seen.cable.args[4] as CableFleetOptions).eye
+    const open = vi.fn(async () => null)
+    dock?.seen([PORT], open)
+    await settle()
+    expect(open).not.toHaveBeenCalled()
+  })
+
   // The core keeps the last dial_status and tells it to every window that connects: a process that said nothing would
   // leave the last one's Eye plugged, and its Activity, there.
   it('a fresh devices process with no dial and no Eye says one status without eye once its listener opens', async () => {
