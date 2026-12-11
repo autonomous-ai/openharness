@@ -23,8 +23,9 @@ export interface EyeFiles {
   stop(): void
 }
 
-// `retryAt`: when a file whose delete failed is tried again.
-interface Written { folder: string; path: string; bytes: number; at: number; retryAt?: number }
+// When it goes (or, its delete failed, is tried again), on both clocks: `due` on performance.now(), `wallDue` on
+// Date.now().
+interface Written { folder: string; path: string; bytes: number; due: number; wallDue: number }
 
 // The devices' event loop writes synchronously, so no one call takes more than 1 MB: the longest sound, 960 KB, is one.
 const PIECE_BYTES = 1_000_000
@@ -45,7 +46,7 @@ export function createEyeFiles(options: { dir: string; log(line: string): void }
    *  toward the cap, and is tried again in 10 min: forgotten, it would stay on disk until the next start or stop. */
   const drop = (file: Written): void => {
     try { removePath(file.folder) } catch (error) {
-      file.retryAt = performance.now() + EYE_FILE_LIFE_MS
+      Object.assign(file, dueIn(EYE_FILE_LIFE_MS))
       log(`[eye] file held · ${errorKind(error)}`)
       return
     }
@@ -53,22 +54,23 @@ export function createEyeFiles(options: { dir: string; log(line: string): void }
     total -= file.bytes
   }
 
-  const due = (file: Written): number => file.retryAt ?? file.at + EYE_FILE_LIFE_MS
-
-  // One timer, to the next file due, and none while no file exists. performance.now(), as a wall clock set back an
-  // hour would keep a file an hour longer.
+  // One timer, to the next file due, and none while no file exists. On performance.now(), as a wall clock set back an
+  // hour would keep a file an hour longer; but that clock and the timers stop while macOS or Linux sleeps, so when the
+  // timer fires a file whose time has passed on the wall clock goes too: one written before a sleep does not outlive
+  // it.
   const schedule = (): void => {
     if (timer) clearTimeout(timer)
     timer = undefined
     if (written.length === 0) return
-    const next = Math.min(...written.map(due))
+    const next = Math.min(...written.map((file) => file.due))
     timer = setTimeout(expire, Math.max(0, next - performance.now()))
     timer.unref()
   }
 
   const expire = (): void => {
     const now = performance.now()
-    for (const file of [...written]) if (due(file) <= now) drop(file)
+    const wall = Date.now()
+    for (const file of [...written]) if (file.due <= now || file.wallDue <= wall) drop(file)
     schedule()
   }
 
@@ -112,13 +114,12 @@ export function createEyeFiles(options: { dir: string; log(line: string): void }
         renameSync(part, path)
       } catch (error) {
         log(`[eye] files · write failed · ${errorKind(error)}`)
-        // Only a folder this write made: a name it collided with is not its own. One its cleanup cannot delete (Windows'
-        // antivirus holding the `.part` refuses the rename, then the delete) is listed as a held file, due at once, so
-        // the retry and the cap delete it: unlisted, it stayed on disk until the next start.
+        // Only a folder this write made: a name it collided with is not its own. One its cleanup cannot delete
+        // (Windows' antivirus holding the `.part` refuses the rename, then the delete) is listed as a held file, due at
+        // once, so the retry and the cap delete it: unlisted, it stayed on disk until the next start.
         if (made) {
           try { removePath(folder) } catch (cleanupError) {
-            const now = performance.now()
-            written.push({ folder, path, bytes: size, at: now, retryAt: now })
+            written.push({ folder, path, bytes: size, ...dueIn(0) })
             total += size
             log(`[eye] file held · ${errorKind(cleanupError)}`)
           }
@@ -126,7 +127,7 @@ export function createEyeFiles(options: { dir: string; log(line: string): void }
         schedule()
         return null
       }
-      written.push({ folder, path, bytes: size, at: performance.now() })
+      written.push({ folder, path, bytes: size, ...dueIn(EYE_FILE_LIFE_MS) })
       total += size
       schedule()
       return path
@@ -149,6 +150,10 @@ export function createEyeFiles(options: { dir: string; log(line: string): void }
       usable = false
     },
   }
+}
+
+function dueIn(ms: number): Pick<Written, 'due' | 'wallDue'> {
+  return { due: performance.now() + ms, wallDue: Date.now() + ms }
 }
 
 /** [dir] made 0700, and refused when it is a link or another account's or others could write it. */
