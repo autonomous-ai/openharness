@@ -333,6 +333,31 @@ it('keeps the manifest read that started last when two finish in reverse order',
   expect((await h.firmwareFor('0.1.0', CIRCLE_OTA_KEY, true))?.version).toBe('7.4.2')
 })
 
+it('keeps the newer read when an older one fails after it', async () => {
+  const image = Buffer.alloc(48, 9)
+  const entry = { version: '7.4.3', url: 'https://img.test/kept.bin', sha256: createHash('sha256').update(image).digest('hex'), size: image.length }
+  const answer: Array<(ok: boolean) => void> = []
+  const fetched = vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+    if (String(input).startsWith('https://img.test/')) return Promise.resolve(new Response(image))
+    if (answer.length >= 2) return Promise.resolve(new Response(JSON.stringify({ [CIRCLE_OTA_KEY]: entry })))
+    return new Promise((resolve, reject) => answer.push((ok) => ok
+      ? resolve(new Response(JSON.stringify({ [CIRCLE_OTA_KEY]: entry })))
+      : reject(new Error('offline'))))
+  })
+  onTestFinished(() => fetched.mockRestore())
+  const h = new DaemonCableHost(wiring())
+  const first = h.firmwareFor('0.1.0', CIRCLE_OTA_KEY)
+  const second = h.firmwareFor('0.1.0', CIRCLE_OTA_KEY)
+  await vi.waitFor(() => expect(answer).toHaveLength(2))
+  answer[1](true)
+  expect((await second)?.version).toBe('7.4.3')
+  answer[0](false)
+  expect(await first).toBeNull()
+  // The older read's failure drops nothing: a keepalive answers from the newer read, with no read of its own.
+  expect((await h.firmwareFor('0.1.0', CIRCLE_OTA_KEY, true))?.version).toBe('7.4.3')
+  expect(fetched.mock.calls.filter(([u]) => !String(u).startsWith('https://img.test/'))).toHaveLength(2)
+})
+
 // #5171: an entry whose `version` was no string made shouldOffer throw, and the session offered nothing, silently.
 it('refuses a bad manifest entry with no throw, and logs it once per distinct entry', async () => {
   const lines: string[] = []
