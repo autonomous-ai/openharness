@@ -732,8 +732,8 @@ if the required checks are green on the head and GitHub shows the PR mergeable w
 no conflict and no unresolved review conversation, merge with
 `gh pr merge <PR> --squash --admin --match-head-commit <head>`. The answer holds only
 while `main` is at that commit: if it moves first, run the helper again. A rewritten
-`main`, a `main` commit it cannot read, or a file list over the bound gets no
-`clear`. Only files are compared, not what imports them. On a conflict,
+`main`, a `main` commit it cannot read or compare, or over 5,000 changed files on
+either side gets no `clear`. Only files are compared, not what imports them. On a conflict,
 integrate `main`, review the combined change, then supply the updated reviewed
 head/base. Reuse validation only for unchanged inputs; rerun only the checks the
 integration affects. This is routine handling of concurrent merges: continue the
