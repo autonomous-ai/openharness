@@ -72,6 +72,11 @@ bool ht_need_proceeds(const ht_need_t *);
 // (the person left again, a quiet row's turn ended) is ahead again, but for one whose page was on the glass. True: some
 // row rings.
 bool ht_needs_replace(ht_needs_t *, const ht_need_t *rows, int count, int total, uint32_t now);
+// The ✕ cleared the row of `id` (#5179): it leaves the list at once, `count` and `total` one less, and its send, `Again`
+// and line with it. An open page goes to the next row that does not proceed, after it first, then before it, whatever its
+// state; that one is open now and came by itself. With none no page is open: the caller closes the screen to what is under
+// it, never the agent's screen. False: no row has that id, and nothing changes.
+bool ht_needs_drop(ht_needs_t *, const char *id, uint32_t now);
 // The row to open by itself now, or NULL.
 const ht_need_t *ht_needs_due(const ht_needs_t *, const ht_needs_guard_t *, bool showing, uint32_t now);
 bool ht_needs_open(ht_needs_t *, const char *id, bool by_itself, uint32_t now);

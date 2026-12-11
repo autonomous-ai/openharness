@@ -337,6 +337,13 @@ static const pod_hit_t *hit_of(pod_action_t a)
     return NULL;
 }
 static bool hit_is(const pod_hit_t *h, int x, int y, int w, int hh) { return h && h->x == x && h->y == y && h->w == w && h->h == hh; }
+// ✕ is its own action (#5179), drawn for the page's row: never the Max's set-aside.
+static bool x_is(const char *id, int index)
+{
+    const pod_hit_t *x = hit_of(POD_A_NEED_IGNORE);
+    return hit_is(x, 612, 24, 84, 56) && !strcmp(x->id, id) && x->arg == index && !hit_of(POD_A_NEED_ASIDE);
+}
+static bool no_x(void) { return !hit_of(POD_A_NEED_IGNORE) && !hit_of(POD_A_NEED_ASIDE); }
 // A text run in `font` and `rgb`, centred on x 360 and, by its middle, in the band y0..y1.
 static bool centred(const ht_run_t *r, const ht_pro_font_t *font, unsigned rgb, int y0, int y1)
 {
@@ -368,10 +375,10 @@ static void page_two_buttons(void)
     // the hits, in this order: the letter and the name row, Reply, Clarify, then ✕ (scanned last to first: ✕ wins)
     CHECK(F.hit_count == 5);
     CHECK(F.hits[0].action == POD_A_NEED_OPEN && F.hits[1].action == POD_A_NEED_OPEN);
-    CHECK(F.hits[2].action == POD_A_NEED_REPLY && F.hits[3].action == POD_A_NEED_CLARIFY && F.hits[4].action == POD_A_NEED_ASIDE);
-    for (int i = 0; i < 4; i++) CHECK(!strcmp(F.hits[i].id, "n1") && F.hits[i].arg == 0);
+    CHECK(F.hits[2].action == POD_A_NEED_REPLY && F.hits[3].action == POD_A_NEED_CLARIFY && F.hits[4].action == POD_A_NEED_IGNORE);
+    for (int i = 0; i < 5; i++) CHECK(!strcmp(F.hits[i].id, "n1") && F.hits[i].arg == 0);
     CHECK(hit_is(hit_of(POD_A_NEED_REPLY), 60, 604, 290, 84) && hit_is(hit_of(POD_A_NEED_CLARIFY), 370, 604, 290, 84));
-    CHECK(hit_is(hit_of(POD_A_NEED_ASIDE), 612, 24, 84, 56));
+    CHECK(x_is("n1", 0));
     CHECK(hit_is(&F.hits[0], 40, 100, 640, 1 * 46 + 56) || hit_is(&F.hits[1], 40, 100, 640, 1 * 46 + 56));   // the letter, one line
     CHECK(hit_is(&F.hits[0], 130, 24, 460, 56) || hit_is(&F.hits[1], 130, 24, 460, 56));                     // the name row
     // the buttons: Reply's 3 px green rim over #1D3320, Clarify's 2 px #47413C rim over #2C2826
@@ -451,7 +458,7 @@ static void page_answer_in(void)
     draw_page();
     CHECK(centred(text_run("Answer in Ghostty"), &ph_sb_32, 0x8F8790, 604, 688));   // Q3
     CHECK(no_buttons() && !text_run("Tap to open"));
-    CHECK(F.hit_count == 3 && F.hits[2].action == POD_A_NEED_ASIDE);
+    CHECK(F.hit_count == 3 && F.hits[2].action == POD_A_NEED_IGNORE && x_is("n3", 2));
 }
 
 static void page_tap_to_open(void)
@@ -473,7 +480,7 @@ static void page_proceeding(void)
     draw_page();
     CHECK(no_buttons() && !text_run("Tap to open"));
     for (int i = 0; i < S.count; i++) CHECK(S.runs[i].pro_kind != K_TEXT || strncmp(S.runs[i].text, "Answer in", 9));   // A2
-    CHECK(F.hit_count == 3 && hit_of(POD_A_NEED_ASIDE) && hit_of(POD_A_NEED_OPEN));
+    CHECK(F.hit_count == 3 && x_is("n5", 2) && hit_of(POD_A_NEED_OPEN));
 }
 
 static void page_one_row(void)
@@ -574,7 +581,7 @@ static void page_offline(void)
     CHECK(rect_at(K_RECT_AA, 372, 606, 286, 80, ph_mix(0x2C2826, PH_AGENT_BG, 40)));
     CHECK(text_run("Reply")->fg == ht_rgb(ph_mix(0x3EE05B, PH_AGENT_BG, 40)));
     CHECK(text_run("Clarify")->fg == ht_rgb(ph_mix(0xEFE7DE, PH_AGENT_BG, 40)));
-    CHECK(!hit_of(POD_A_NEED_REPLY) && !hit_of(POD_A_NEED_CLARIFY) && hit_of(POD_A_NEED_ASIDE) && hit_of(POD_A_NEED_OPEN));
+    CHECK(!hit_of(POD_A_NEED_REPLY) && !hit_of(POD_A_NEED_CLARIFY) && x_is("n1", 0) && hit_of(POD_A_NEED_OPEN));
     // a send out on another page dims them too
     pod_model_link(&M, true);
     CHECK(ht_needs_send(&M.needs, "n2", HT_NEED_VOICE, NULL, 2000));
@@ -656,13 +663,17 @@ static void page_reply_scene(void)
         CHECK(S.count > 0 && S.count == S2.count && S.background == S2.background);
         CHECK(!memcmp(S.runs, S2.runs, sizeof S.runs[0] * S.count));
         CHECK(F.hit_count == F2.hit_count && hits_same(F.hits, F2.hits, F.hit_count));
-        CHECK(!hit_of(POD_A_NEED_ASIDE) && (sending ? F.hit_count == 0 : F.hit_count == 1 && F.hits[0].action == POD_A_TALK && F.hits[0].w == POD_W));
+        CHECK(no_x() && (sending ? F.hit_count == 0 : F.hit_count == 1 && F.hits[0].action == POD_A_TALK && F.hits[0].w == POD_W));
     }
     // the row gone meanwhile: the scene stays
     pod_model_needs(&M, R, 0, 0, 6000);
     N.card.reply_sending = false;
     draw_page();
-    CHECK(hit_of(POD_A_TALK) && !hit_of(POD_A_NEED_ASIDE) && text_run("billing-migrate"));
+    CHECK(hit_of(POD_A_TALK) && no_x() && text_run("billing-migrate"));
+    // the scene over with no row left: ✕ for no row
+    N.card.replying = false;
+    draw_page();
+    CHECK(x_is("", 0) && F.hit_count == 1);
 }
 
 static void card_over_stack(void)
@@ -688,14 +699,15 @@ static void card_over_stack(void)
         draw_page();                    // the card page alone
         CHECK(S2.count == S.count && S2.background == S.background && !memcmp(S2.runs, S.runs, sizeof S.runs[0] * S.count));
         CHECK(F2.hit_count == F.hit_count && hits_same(F2.hits, F.hits, F.hit_count));
+        CHECK(x_is("n1", 0));
         N.card.up = false;   // set aside: what is under it
         memset(&F2, 0, sizeof F2);
         ht_scene_clear(&S2, ht_rgb(PH_GROUND));
         F2.scene = &S2;
         ph_render(&F2, &N, &M, 5000);
-        bool aside = false;
-        for (int i = 0; i < F2.hit_count; i++) aside |= F2.hits[i].action == POD_A_NEED_ASIDE;
-        CHECK(!aside);
+        bool x = false;
+        for (int i = 0; i < F2.hit_count; i++) x |= F2.hits[i].action == POD_A_NEED_ASIDE || F2.hits[i].action == POD_A_NEED_IGNORE;
+        CHECK(!x);
     }
 }
 
@@ -802,7 +814,7 @@ static void needs_page_header(void)
         CHECK(b.x >= 28 && b.y >= 20 && b.x + b.w <= 100 && b.y + b.h <= 92);
     }
     // no ✕ (its hit, its pill), no Pets name row (its 44 px logo)
-    CHECK(!hit_of(POD_A_NEED_ASIDE) && !rect_at(K_RECT_AA, 612, 24, 84, 56, 0x47413C) && !logo_run());
+    CHECK(no_x() && !rect_at(K_RECT_AA, 612, 24, 84, 56, 0x47413C) && !logo_run());
     // the card's body: Reply and Clarify at y 604, k/N
     CHECK(hit_is(hit_of(POD_A_NEED_REPLY), 60, 604, 290, 84) && hit_is(hit_of(POD_A_NEED_CLARIFY), 370, 604, 290, 84));
     CHECK(!strcmp(hit_of(POD_A_NEED_REPLY)->id, "n1") && text_run("Reply") && text_run("Clarify"));

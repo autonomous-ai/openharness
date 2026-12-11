@@ -2398,16 +2398,25 @@ static ht_need_t need_(const char *id, const char *agent, uint8_t kind, uint8_t 
     r.take = take;
     return r;
 }
-// C1 and C3 may take the screen; C2 waits in Notices.
+// C1 and C3 may take the screen; C2 waits in Notices. The daemon does not take needs.ignore: the ✕ sets aside.
 static ht_need_t C1, C2, C3;
 static void needs_fresh(void) {
     fresh();
-    pod_ui_needs_on(&U, true, true, 0);
+    pod_ui_needs_on(&U, true, true, false, 0);
     C1 = need_("c1", "a2", HT_NEED_CARD, HT_NEED_VOICE | HT_NEED_CLARIFY, true);
     C2 = need_("c2", "a3", HT_NEED_CARD, HT_NEED_VOICE, false);
     C3 = need_("c3", "a4", HT_NEED_CARD, HT_NEED_VOICE, true);
 }
+// The same with a daemon that takes needs.ignore: the ✕ clears its row.
+static void needs_ignoring(void) {
+    needs_fresh();
+    pod_ui_needs_on(&U, true, true, true, 0);
+}
 static bool feed(int n, const ht_need_t *rows, uint32_t t) { return pod_ui_needs(&U, rows, n, n, t); }
+static bool holds(const char *id) {
+    for (int i = 0; i < U.model.needs.count; i++) if (!strcmp(U.model.needs.row[i].id, id)) return true;
+    return false;
+}
 static const char *page_id(void) { const ht_need_t *p = ht_needs_page(&U.model.needs); return p ? p->id : ""; }
 static char asked[2][16];
 static int asks(uint32_t t) { return pod_ui_take_text_asks(&U, t, asked); }
@@ -2539,7 +2548,7 @@ static void front_app_guards(void) {
         if (g == 1) pod_ui_ota(&U, "0.1.1", "0.1.2", 10, false);
         if (g == 2) act(POD_A_TALK, 0);
         if (g == 3) {
-            pod_ui_needs_on(&U, true, true, 200);
+            pod_ui_needs_on(&U, true, true, false, 200);
             feed(1, (ht_need_t[]){need_("c1", "a2", HT_NEED_CARD, HT_NEED_VOICE, true)}, 200);
             CHECK(pod_ui_needs_take(&U, 200) && pod_ui_card_up(&U));
         }
@@ -2591,7 +2600,7 @@ static void card_over_stack(void) {
     // The start.
     feed_pets();
     pod_ui_link(&U, true);
-    pod_ui_needs_on(&U, true, true, 1000);
+    pod_ui_needs_on(&U, true, true, false, 1000);
     feed_roster();
     ht_need_t r = need_("c9", "b", HT_NEED_CARD, HT_NEED_VOICE, true);
     pod_ui_needs(&U, &r, 1, 1, 1000);
@@ -2649,15 +2658,27 @@ static void needs_off(void) {
     CHECK(pod_ui_needs_take(&U, 1000) && asks(1000) == 2);
     pod_ui_needs_text(&U, "c1", "The whole text.");
     CHECK(held_text("c1"));
-    pod_ui_needs_on(&U, false, false, 1500);
+    pod_ui_needs_on(&U, false, false, false, 1500);
     CHECK(!pod_ui_card_up(&U) && U.model.needs.count == 0 && no_slots());
-    pod_ui_needs_on(&U, true, true, 1500);
+    pod_ui_needs_on(&U, true, true, false, 1500);
     feed(2, (ht_need_t[]){C1, C2}, 2000);
     CHECK(pod_ui_needs_take(&U, 2000));   // its asks wait for the next take
-    pod_ui_needs_on(&U, true, false, 2000);
+    pod_ui_needs_on(&U, true, false, false, 2000);
     CHECK(pod_ui_card_up(&U) && no_slots() && asks(2000) == 0 && asks(5000) == 0);
     feed(2, (ht_need_t[]){C1, C2}, 6000);
     CHECK(no_slots() && asks(6000) == 0);
+}
+
+// The ✕ clears its row while the last welcome, the keepalive's too, named needs and needsIgnore.
+static void ignore_follows_welcome(void) {
+    needs_ignoring();
+    CHECK(U.nav.card.ignore_on);
+    pod_ui_needs_on(&U, true, true, false, 1000);
+    CHECK(!U.nav.card.ignore_on);
+    pod_ui_needs_on(&U, false, false, true, 2000);
+    CHECK(!U.nav.card.ignore_on);
+    pod_ui_needs_on(&U, true, true, true, 3000);
+    CHECK(U.nav.card.ignore_on);
 }
 
 static void text_asks(void) {
@@ -2862,10 +2883,93 @@ static void bottom_edge_aside(void) {
     CHECK(U.nav.depth == 3 && top()->view == POD_V_AGENT && !strcmp(top()->agent, "a1"));
 }
 
-static void x_aside(void) {
+// A daemon that does not take needs.ignore: the ✕ sets the card aside, its row kept.
+static void x_aside_older_daemon(void) {
     card_short();
-    CHECK(tap_(X_TAP, 2000).fx == POD_FX_NONE && !pod_ui_card_up(&U));
+    CHECK(tap_(X_TAP, 2000).fx == POD_FX_NONE && !pod_ui_card_up(&U) && holds("c1"));
     CHECK(U.nav.depth == 3 && top()->view == POD_V_AGENT && !strcmp(top()->agent, "a1") && !pod_ui_talking(&U));
+}
+
+// To a daemon that takes needs.ignore, from a1's room under c1's page of these rows, which came by itself at 1000:
+// the ✕, lifted at 2050.
+static pod_out_t x_on_c1(int n, const ht_need_t *rows) {
+    to_agent(0, 0);
+    feed(n, rows, 1000);
+    CHECK(U.nav.card.ignore_on && pod_ui_needs_take(&U, 1000) && !strcmp(page_id(), "c1"));
+    render(2000);
+    return tap_(X_TAP, 2000);
+}
+
+// The ✕ clears c1: needs.ignore for it, and the next page comes by itself, k/N one less, over the same room.
+static void x_ignore_next(void) {
+    needs_ignoring();
+    const pod_out_t o = x_on_c1(3, (ht_need_t[]){C1, C3, C2});
+    CHECK(o.fx == POD_FX_NEEDS_IGNORE && !strcmp(o.row, "c1") && !o.agent[0]);
+    CHECK(pod_ui_card_up(&U) && !strcmp(page_id(), "c3") && U.model.needs.by_itself && !holds("c1"));
+    CHECK(U.model.needs.count == 2 && U.model.needs.total == 2);
+    CHECK(U.nav.depth == 3 && top()->view == POD_V_AGENT && !strcmp(top()->agent, "a1") && !pod_ui_talking(&U));
+}
+
+// The after-send rule: a row that waited in Notices alone follows too, and nothing takes the screen after it.
+static void x_ignore_notices_row(void) {
+    needs_ignoring();
+    CHECK(x_on_c1(2, (ht_need_t[]){C1, C2}).fx == POD_FX_NEEDS_IGNORE);
+    CHECK(pod_ui_card_up(&U) && !strcmp(page_id(), "c2") && U.model.needs.by_itself);
+    CHECK(!pod_ui_needs_take(&U, 2100) && !strcmp(page_id(), "c2"));
+}
+
+// The last row: the screen closes to the room under it, not to the agent's.
+static void x_ignore_last(void) {
+    needs_ignoring();
+    CHECK(x_on_c1(1, (ht_need_t[]){C1}).fx == POD_FX_NEEDS_IGNORE);
+    CHECK(!pod_ui_card_up(&U) && U.model.needs.count == 0 && U.model.needs.total == 0);
+    CHECK(U.nav.depth == 3 && top()->view == POD_V_AGENT && !strcmp(top()->agent, "a1") && !pod_ui_talking(&U));
+}
+
+// Review Focus 1: a second tap on the ✕ lands on c3, which came by itself at the first one's lift (2050). Its dead time
+// holds it, so c3 stays; a tap 700 ms after it came clears c3.
+static void x_ignore_double_tap(void) {
+    x_ignore_next();
+    render(2100);
+    CHECK(tap_(X_TAP, 2600).fx == POD_FX_NONE && pod_ui_card_up(&U) && !strcmp(page_id(), "c3") && holds("c3"));
+    const pod_out_t o = tap_(X_TAP, 2750);
+    CHECK(o.fx == POD_FX_NEEDS_IGNORE && !strcmp(o.row, "c3") && !o.agent[0] && !holds("c3"));
+}
+
+// The glass as the ✕ on c1 left it: c3's page, or after the last row none.
+static bool as_left(bool last) { return last ? !pod_ui_card_up(&U) : pod_ui_card_up(&U) && !strcmp(page_id(), "c3"); }
+// Review Focus 3: a frame sent before the daemon took the ✕ brings c1 back for a moment (taking, as any frame after its
+// first, with no ring). It moves nothing on the glass and takes no screen; the answer's list takes it away.
+static void x_ignore_frame_in_flight(void) {
+    for (int last = 0; last < 2; last++) {
+        needs_ignoring();
+        const ht_need_t old[2] = {C1, C3};
+        const int n = last ? 1 : 2;
+        CHECK(x_on_c1(n, old).fx == POD_FX_NEEDS_IGNORE && as_left(last));
+        CHECK(!feed(n, old, 2100) && holds("c1") && as_left(last));
+        CHECK(!pod_ui_needs_take(&U, 2110) && as_left(last));
+        feed(n - 1, old + 1, 2150);
+        CHECK(!holds("c1") && as_left(last));
+    }
+}
+
+// The side button and the swipe up from the bottom edge set aside, to a daemon that takes needs.ignore too: the row stays.
+static void aside_with_ignore(void) {
+    for (int edge = 0; edge < 2; edge++) {
+        needs_ignoring();
+        to_agent(0, 0);
+        feed(1, (ht_need_t[]){C1}, 1000);
+        CHECK(pod_ui_needs_take(&U, 1000));
+        render(2000);
+        if (edge) {
+            t_(true, 205, 650, 2000);
+            t_(true, 205, 585, 2040);
+            CHECK(t_(false, 205, 520, 2080).fx == POD_FX_NONE);
+        } else {
+            CHECK(pod_ui_card_aside(&U, 2000));
+        }
+        CHECK(!pod_ui_card_up(&U) && holds("c1") && U.model.needs.total == 1);
+    }
 }
 
 static void pull_down_nothing(void) {
@@ -3045,7 +3149,7 @@ static void relink_resent_rows_wait(void) {
     CHECK(feed(1, &r, 1000) && pod_ui_needs_take(&U, 1000));
     pod_ui_link(&U, false);
     pod_ui_link(&U, true);
-    pod_ui_needs_on(&U, true, true, 2000);   // the welcome
+    pod_ui_needs_on(&U, true, true, false, 2000);   // the welcome
     act(POD_A_INBOX, 0);
     U.touched = true;
     U.last_touch_ms = 8500;
@@ -3186,7 +3290,7 @@ static void row_gone_under_reply(void) {
     CHECK(pod_ui_card_up(&U) && pod_ui_replying(&U));
     render(2600);
     const pod_hit_t *h = find(POD_A_TALK);
-    CHECK(h && h->w == POD_W && !find(POD_A_NEED_ASIDE));   // the scene, recording
+    CHECK(h && h->w == POD_W && !find(POD_A_NEED_IGNORE));   // the scene, recording
     CHECK(tap_(MID_X, MID_Y, 3000).fx == POD_FX_VOICE_END);
     feed(0, NULL, 3500);
     CHECK(pod_ui_card_up(&U) && pod_ui_replying(&U) && U.nav.card.reply_sending);
@@ -3350,7 +3454,7 @@ static void link_down_ends_the_clarify(void) {
     clarify_out(2000, REQ);
     pod_ui_link(&U, false);
     pod_ui_link(&U, true);
-    pod_ui_needs_on(&U, true, true, 30000);
+    pod_ui_needs_on(&U, true, true, false, 30000);
     pod_ui_clarify_result(&U, "c1", REQ, true, NULL, 30000);
     CHECK(U.nav.depth == 1 && top()->view == POD_V_TABS && !pod_ui_card_up(&U));
 }
@@ -3445,7 +3549,7 @@ static void clarify_focus_moves_nothing(void) {
     // The start, on the next link.
     feed_pets();
     pod_ui_link(&U, true);
-    pod_ui_needs_on(&U, true, true, 1000);
+    pod_ui_needs_on(&U, true, true, false, 1000);
     feed_roster();
     ht_need_t r = need_("c9", "b", HT_NEED_CARD, HT_NEED_VOICE | HT_NEED_CLARIFY, true);
     pod_ui_needs(&U, &r, 1, 1, 1000);
@@ -3532,7 +3636,7 @@ static void clarify_button_or_gone_moves_nothing(void) {
     // The room under the closed card went: its tab lists nobody now, and the stack gives way to Home.
     feed_pets();
     pod_ui_link(&U, true);
-    pod_ui_needs_on(&U, true, true, 1000);
+    pod_ui_needs_on(&U, true, true, false, 1000);
     feed_roster();
     feed_swarms(2);
     CHECK(pod_ui_start(&U, 1000) && on_agent("a"));
@@ -3560,7 +3664,7 @@ static void clarify_button_or_gone_moves_nothing(void) {
 // (pod_nav_sync): another screen by itself, at the same depth. Its answer moves nothing from it.
 static void clarify_room_moved_moves_nothing(void) {
     in_codex_room();   // ChatGPT's room on a5
-    pod_ui_needs_on(&U, true, true, 0);
+    pod_ui_needs_on(&U, true, true, false, 0);
     C1 = need_("c1", "a2", HT_NEED_CARD, HT_NEED_VOICE | HT_NEED_CLARIFY, true);
     feed(1, (ht_need_t[]){C1}, 1000);
     CHECK(pod_ui_needs_take(&U, 1000));
@@ -5105,6 +5209,7 @@ int main(void) {
     row_gone_closes();
     row_replaced_cancels_contact();
     needs_off();
+    ignore_follows_welcome();
     text_asks();
     link_down_forgets_rows();
     no_toast_over_card();
@@ -5114,7 +5219,13 @@ int main(void) {
     drag_from_button_presses_nothing();
     swipe_turns();
     bottom_edge_aside();
-    x_aside();
+    x_aside_older_daemon();
+    x_ignore_next();
+    x_ignore_notices_row();
+    x_ignore_last();
+    x_ignore_double_tap();
+    x_ignore_frame_in_flight();
+    aside_with_ignore();
     pull_down_nothing();
     tap_letter_opens();
     card_band_tap_opens_no_room();

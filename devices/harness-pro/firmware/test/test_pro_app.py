@@ -158,6 +158,15 @@ bool pro_cable_needs_text(const char *id) {
     NT.n++;
     return true;
 }
+// needs.ignore: whether the welcome named it, and the sends in order.
+static struct { bool supported; int n; char id[8][16]; } IG;
+bool pro_cable_needs_ignore_supported(void) { return IG.supported; }
+bool pro_cable_needs_ignore(const char *id) {
+    CHECK(LOCK_DEPTH == 0);
+    if (IG.n < 8) snprintf(IG.id[IG.n], sizeof IG.id[0], "%s", id);
+    IG.n++;
+    return true;
+}
 // The clarify sends; `fail`: the next does not go; `answer`: the daemon's ok lands before the send returns (the cable_link
 // task against the touch task).
 static struct { int n; bool fail, answer; char id[16], request[24]; } CL;
@@ -312,6 +321,7 @@ static void setup(void) {
     memset(&TCH, 0, sizeof TCH);
     memset(&R, 0, sizeof R);
     memset(&SC, 0, sizeof SC);
+    memset(&IG, 0, sizeof IG);
     LIB.n = 0; LIB.ok = true; LIB.supported = true;
     pod_roster_row_t rows[] = {{"a1", "Alpha", "claude", "mac", NULL, 0}, {"a2", "Bravo", "codex", "mac", NULL, 0}, {"a3", "Charlie", "claude", "mac", NULL, 0}};
     pod_ui_roster(&U, rows, 3);
@@ -3137,6 +3147,28 @@ static void button_starts_quiet(void) {
     CHECK(LOCK_DEPTH == 0 && pod_ui_card_up(&U) && !strcmp(ht_needs_page(&U.model.needs)->id, "c3"));
 }
 
+// To a welcome that names needsIgnore, the ✕ sends needs.ignore once for the page's row, after the unlock, and the next
+// page follows with no beep. A keepalive welcome without it: the next ✕ sets aside and sends nothing.
+static void x_sends_ignore(void) {
+    card_c1();
+    IG.supported = true;
+    pro_app_needs_on(true, true);
+    ht_need_t c1 = need_row("c1", "a2", HT_NEED_CARD, HT_NEED_VOICE | HT_NEED_CLARIFY, true, false);
+    ht_need_t c3 = need_row("c3", "a3", HT_NEED_CARD, HT_NEED_VOICE, true, false);
+    pro_app_needs((ht_need_t[]){c1, c3}, 2, 2);
+    now += HT_NEEDS_DEAD_MS;
+    render();
+    tap(POD_A_NEED_IGNORE, 0);
+    CHECK(LOCK_DEPTH == 0 && IG.n == 1 && !strcmp(IG.id[0], "c1") && BEEPS == 0);
+    CHECK(pod_ui_card_up(&U) && !strcmp(ht_needs_page(&U.model.needs)->id, "c3") && U.model.needs.count == 1);
+    IG.supported = false;
+    pro_app_needs_on(true, true);
+    now += HT_NEEDS_DEAD_MS;
+    render();
+    tap(POD_A_NEED_IGNORE, 0);
+    CHECK(LOCK_DEPTH == 0 && IG.n == 1 && !pod_ui_card_up(&U) && U.model.needs.count == 1 && !strcmp(cur(), "a1"));
+}
+
 // Clarify: one clarify a press, each with a fresh 18 B "c-" request, then Sending; a send that does not go marks nothing.
 static void clarify_perform(void) {
     card_c1();
@@ -3865,7 +3897,7 @@ int main(int argc, char **argv) {
         {"text_cleaned", text_cleaned}, {"pane_question_quiet", pane_question_quiet}, {"close_by_request", close_by_request}, {"needs_turn_forgets_the_request", needs_turn_forgets_the_request}, {"gate_reads_rows", gate_reads_rows},
         {"welcome_without_needs", welcome_without_needs}, {"button_sets_aside", button_sets_aside},
         {"clarify_perform", clarify_perform}, {"clarify_result_face", clarify_result_face},
-        {"button_starts_quiet", button_starts_quiet}, {"clarify_fast_answer", clarify_fast_answer},
+        {"button_starts_quiet", button_starts_quiet}, {"clarify_fast_answer", clarify_fast_answer}, {"x_sends_ignore", x_sends_ignore},
         {"reply_reached_over_a_gap_tick", reply_reached_over_a_gap_tick},
         {"reply_unheard_over_a_gap_tick", reply_unheard_over_a_gap_tick},
         {"reply_error_over_a_gap_tick", reply_error_over_a_gap_tick},

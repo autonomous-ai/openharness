@@ -16,6 +16,8 @@ const OFF: NoticeRules = { clarify: false }
 const ON: NoticeRules = { clarify: true }
 /** No agent whose prompt came in Clarify's turn. */
 const LOUD: ReadonlySet<string> = new Set()
+/** What each agent's hook says it waits on, each its first prompt. */
+const asks = (...open: [string, string][]) => new Map(open.map(([agentId, text]) => [agentId, { text, prompt: 1 }]))
 
 function desk(cards: NeedCard[] = [], rules = OFF) {
   const state = {
@@ -51,9 +53,10 @@ function desk(cards: NeedCard[] = [], rules = OFF) {
   return {
     needs, state, row: () => needs.rows()[0],
     advance: (ms: number) => { state.now += ms; state.clock += ms },
-    wait: (text: string, shown = true) => { needs.waits(new Map([['a1', text]]), shown, false, LOUD) },
+    /** [prompt]: the count of prompts its hook asked, one more for each new prompt. */
+    wait: (text: string, shown = true, prompt = 1) => { needs.waits(new Map([['a1', { text, prompt }]]), shown, false, LOUD) },
     /** A wait that came in Clarify's turn. */
-    quiet: (text: string, shown = true, unheard = false) => { needs.waits(new Map([['a1', text]]), shown, unheard, new Set(['a1'])) },
+    quiet: (text: string, shown = true, unheard = false) => { needs.waits(asks(['a1', text]), shown, unheard, new Set(['a1'])) },
   }
 }
 
@@ -320,6 +323,16 @@ describe("a wait's row", () => {
     expect(row()).toEqual({ ...first, text: 'Run something else?' })
   })
 
+  // Its hook's next prompt while it still waits: the row stays as it was, so it neither rings nor opens again.
+  it('keeps its id, time and ring through a new prompt', () => {
+    const { wait, row, advance } = desk()
+    wait('Run it?')
+    const first = row()
+    advance(5_000)
+    wait('Run it?', true, 2)
+    expect(row()).toEqual(first)
+  })
+
   it("has no row while a window's tab covers it, and comes back as it was", () => {
     const { wait, needs, row, advance } = desk()
     wait('Run it?')
@@ -343,7 +356,7 @@ describe("a wait's row", () => {
   // Covered by a window's tab till a dial that shows apps came, it would be new in that dial's own greeting (P8).
   it('is never new to a dial that came after it was first heard, though it is first shown then', () => {
     const { needs, row, advance } = desk()
-    const open = new Map([['a1', 'Run it?']])
+    const open = asks(['a1', 'Run it?'])
     needs.waits(open, false, true, LOUD)
     advance(5_000)
     needs.waits(open, true, false, LOUD)
@@ -352,7 +365,7 @@ describe("a wait's row", () => {
 
   it('nor to one that comes after the last went with it covered', () => {
     const { needs, row, advance } = desk()
-    const open = new Map([['a1', 'Run it?']])
+    const open = asks(['a1', 'Run it?'])
     needs.waits(open, false, false, LOUD)
     advance(5_000)
     needs.waits(open, false, true, LOUD)
@@ -454,7 +467,7 @@ describe("a wait's row in Clarify's turn", () => {
 
   it("leaves another agent's wait new", () => {
     const { needs } = desk()
-    needs.waits(new Map([['a1', 'Run it?'], ['a2', 'Push it?']]), true, false, new Set(['a1']))
+    needs.waits(asks(['a1', 'Run it?'], ['a2', 'Push it?']), true, false, new Set(['a1']))
     expect(needs.rows().map(({ agentId, newAt }) => [agentId, newAt])).toEqual([['a1', undefined], ['a2', 1_000]])
   })
 })
@@ -550,6 +563,92 @@ describe("a pane question's row", () => {
     state.present.add('a1')
     needs.pane('a1', 'req-1', 'Which scope?')
     expect(row()).toMatchObject({ takes: false, newAt: 1_000 })
+  })
+})
+
+// The person cleared it from a dial (needs.ignore): its prompt stays live where it is asked, and only its row goes.
+describe('an ignored row', () => {
+  const id = (request: string) => `q${createHash('sha256').update(request).digest('hex').slice(0, 8)}`
+
+  it("of a wait is hidden once, and stays hidden while its prompt is open, the same words told again", () => {
+    const { needs, wait, row } = desk()
+    wait('Run it?')
+    expect(needs.ignore(row().id, 'wait')).toBe(true)
+    expect(needs.rows()).toEqual([])
+    expect(needs.ignore('weeeeeee1', 'wait')).toBe(false)
+    wait('Run it?')
+    expect(needs.rows()).toEqual([])
+  })
+
+  it('of a wait is back, under another id, once its prompt was over and another came', () => {
+    const { needs, wait, row } = desk()
+    wait('Run it?')
+    needs.ignore(row().id, 'wait')
+    needs.waits(new Map(), true, false, LOUD)
+    wait('Run it?')
+    expect(row()).toMatchObject({ id: 'weeeeeee2', kind: 'wait', text: 'Run it?' })
+  })
+
+  // A wait's entry lives while its agent waits, through prompts: the count of its hook's prompts tells the next one.
+  it('of a wait stays hidden through its prompt, and is back as it was with the next one, though the words are the same', () => {
+    const { needs, wait, row, advance } = desk()
+    wait('Run it?')
+    const first = row()
+    needs.ignore(first.id, 'wait')
+    advance(5_000)
+    wait('Run it?', true, 1)
+    expect(needs.rows()).toEqual([])
+    wait('Run it?', true, 2)
+    expect(row()).toEqual(first)
+    expect(needs.ignore(first.id, 'wait')).toBe(true)
+  })
+
+  it("of a pane's question is hidden once, and stays hidden while its request is asked again", () => {
+    const { needs } = desk()
+    needs.pane('a1', 'req-1', 'Which scope?')
+    expect(needs.ignore(id('req-1'), 'pane')).toBe(true)
+    expect(needs.rows()).toEqual([])
+    expect(needs.ignore(id('req-1'), 'pane')).toBe(false)
+    needs.pane('a1', 'req-1', 'Which scope?')
+    expect(needs.rows()).toEqual([])
+  })
+
+  it("of a pane's question is back with its agent's next request", () => {
+    const { needs, row } = desk()
+    needs.pane('a1', 'req-1', 'Which scope?')
+    needs.ignore(id('req-1'), 'pane')
+    needs.pane('a1', 'req-2', 'Which file?')
+    expect(row()).toMatchObject({ id: id('req-2'), kind: 'pane', text: 'Which file?' })
+  })
+
+  it("of a pane's question is back once its request closed and was asked again", () => {
+    const { needs, row } = desk()
+    needs.pane('a1', 'req-1', 'Which scope?')
+    needs.ignore(id('req-1'), 'pane')
+    needs.paneClosed('a1', 'req-1')
+    needs.pane('a1', 'req-1', 'Which scope?')
+    expect(row()).toMatchObject({ id: id('req-1'), kind: 'pane' })
+  })
+
+  it("leaves the other rows, and is none of a card's or of an id no row has", () => {
+    const { needs, wait } = desk([card()])
+    wait('Run it?')
+    needs.pane('a2', 'req-1', 'Which scope?')
+    for (const kind of ['wait', 'pane'] as const) {
+      expect(needs.ignore('0a1b2c3d', kind)).toBe(false)
+      expect(needs.ignore('ffffffff', kind)).toBe(false)
+    }
+    expect(needs.ignore(id('req-1'), 'pane')).toBe(true)
+    expect(needs.rows().map(({ kind }) => kind)).toEqual(['card', 'wait'])
+  })
+
+  it("looks only among its kind's: a wait's id named a pane's, or a pane's named a wait's, hides nothing", () => {
+    const { needs, wait, row } = desk()
+    wait('Run it?')
+    needs.pane('a2', 'req-1', 'Which scope?')
+    expect(needs.ignore(row().id, 'pane')).toBe(false)
+    expect(needs.ignore(id('req-1'), 'wait')).toBe(false)
+    expect(needs.rows().map(({ kind }) => kind)).toEqual(['wait', 'pane'])
   })
 })
 
@@ -734,6 +833,32 @@ describe("the texts of a dial's cards", () => {
   })
 })
 
+describe("the kinds of a dial's rows", () => {
+  it("are each row's of the last frame sent, and none of a row it did not hold", () => {
+    const { of, frame } = dial()
+    const nine = Array.from({ length: 9 }, (_, n) => nth(n))
+    nine[3] = nth(3, { kind: 'wait', act: '', text: 'Run it?' })
+    nine[4] = nth(4, { kind: 'pane', act: '', text: 'Which scope?' })
+    frame(nine)
+    expect([nth(2), nth(3), nth(4), nth(0)].map(({ id }) => of.kind(id))).toEqual(['card', 'wait', 'pane', undefined])
+    expect(of.kind('ffffffff')).toBeUndefined()
+  })
+
+  it('are the next frame sent', () => {
+    const { of, frame } = dial()
+    frame([nth(1), nth(2, { kind: 'wait', act: '' })])
+    frame([nth(1)], 62_000)
+    expect([of.kind(nth(1).id), of.kind(nth(2).id)]).toEqual(['card', undefined])
+  })
+
+  it('a greeting empties them', () => {
+    const { of, frame, greeted } = dial()
+    frame([row({ kind: 'wait', act: '' })])
+    greeted(70_000)
+    expect(of.kind(row().id)).toBeUndefined()
+  })
+})
+
 describe('what rings and may take the screen on a dial', () => {
   it('rings a row once each time it became new', () => {
     const { marks } = dial()
@@ -869,7 +994,7 @@ describe('what rings and may take the screen on a dial', () => {
   it('nor with a wait the person was with, once a tab covered it', () => {
     const { needs, state, advance } = desk()
     const { marks } = dial()
-    const open = new Map([['a1', 'Run it?']])
+    const open = asks(['a1', 'Run it?'])
     needs.waits(open, false, false, LOUD)
     expect(marks(needs.rows())).toEqual([])
     state.present.add('a1')

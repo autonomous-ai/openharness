@@ -541,8 +541,8 @@ static const char *const ACTION[] = {
     [POD_A_OPEN_NOTIF] = "open_notif", [POD_A_FOLLOW] = "follow", [POD_A_SCROLL] = "scroll",
     [POD_A_ENTER_TAB] = "enter_tab", [POD_A_HOME_TABS] = "home_tabs", [POD_A_HOME_APPS] = "home_apps",
     [POD_A_PICK_APP] = "pick_app", [POD_A_NEED] = "need", [POD_A_NEED_ASIDE] = "need_aside",
-    [POD_A_NEED_REPLY] = "need_reply", [POD_A_NEED_CLARIFY] = "need_clarify", [POD_A_NEED_OPEN] = "need_open",
-    [POD_A_RECAP_TEXT] = "recap_text", [POD_A_NEED_BAND] = "need_band",
+    [POD_A_NEED_IGNORE] = "need_ignore", [POD_A_NEED_REPLY] = "need_reply", [POD_A_NEED_CLARIFY] = "need_clarify",
+    [POD_A_NEED_OPEN] = "need_open", [POD_A_RECAP_TEXT] = "recap_text", [POD_A_NEED_BAND] = "need_band",
 };
 static const char *const NEED_KIND[] = {[HT_NEED_CARD] = "card", [HT_NEED_WAIT] = "wait", [HT_NEED_PANE] = "pane"};
 static const char *const NEED_STATE[] = {

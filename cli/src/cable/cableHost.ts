@@ -158,6 +158,8 @@ export interface CableHostWiring {
   noticeRows?: () => UnreadNotification[]
   /** The Needs you rows of the dials that say `needs`, oldest first. */
   needRows?: () => NeedRow[]
+  /** ✕ on a Needs you row (CableHost.needsIgnore). */
+  needsIgnore?: (id: string, kind: NeedRow['kind']) => boolean
   /** The Recents of the dials that say `recents`, newest first. */
   recents?: () => RecentItem[]
   /** Whether a window's finished-turn row of that agent stays in the drawer: Needs you keeps a failed turn's alone.
@@ -1088,6 +1090,10 @@ export class DaemonCableHost implements CableHost {
 
   needRows(): NeedRow[] {
     return this.wiring.needRows?.() ?? []
+  }
+
+  needsIgnore(id: string, kind: NeedRow['kind']): boolean {
+    return this.wiring.needsIgnore?.(id, kind) ?? false
   }
 
   recents(): RecentItem[] {

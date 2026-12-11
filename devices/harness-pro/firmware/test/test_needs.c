@@ -470,6 +470,89 @@ static void page_gone(void)
     frame("c", 22000);
     assert(page_is("c") && n.index == 0);
 }
+// The ✕ clears a row (#5179): it leaves the list at once, and the page follows as after a Reply that reached the agent.
+static void drop_hands_on(void)
+{
+    start("aB");
+    ht_needs_open(&n, "a", false, 20000);
+    assert(ht_needs_drop(&n, "a", 21000));
+    assert(page_is("b") && state("b") == HT_NEED_OPENED && n.count == 1 && n.total == 1);
+    assert(n.by_itself && n.opened_ms == 21000);
+    start("a");
+    ht_needs_open(&n, "a", false, 20000);
+    assert(ht_needs_drop(&n, "a", 21000));
+    assert(closed() && !ht_needs_page(&n) && n.count == 0 && n.total == 0);
+    // The rows the Pro does not hold stay counted.
+    ht_need_t held[2] = {row("a", "a", false), row("b", "b", false)};
+    ht_needs_forget(&n);
+    ht_needs_replace(&n, held, 2, 5, 10000);
+    ht_needs_open(&n, "a", false, 20000);
+    assert(ht_needs_drop(&n, "a", 21000) && n.total == 4 && n.count == 1);
+    // A row that is not the page: the page stays where it is.
+    start("aBc");
+    ht_needs_open(&n, "c", false, 20000);
+    assert(ht_needs_drop(&n, "a", 21000));
+    assert(page_is("c") && n.index == 1 && state("c") == HT_NEED_OPENED && n.count == 2);
+
+    // Once only: an id that is not there changes nothing.
+    start("ab");
+    ht_needs_open(&n, "a", false, 20000);
+    static ht_needs_t was;
+    was = n;
+    assert(!ht_needs_drop(&n, "c", 21000) && !ht_needs_drop(&n, "", 21000) && !ht_needs_drop(&n, NULL, 21000));
+    assert(!memcmp(&was, &n, sizeof n));
+    assert(ht_needs_drop(&n, "a", 21000));
+    was = n;
+    assert(!ht_needs_drop(&n, "a", 22000) && !memcmp(&was, &n, sizeof n));
+
+    // Its send, its `Again` and its line go with it.
+    start("ab");
+    ht_needs_open(&n, "a", false, 20000);
+    assert(ht_needs_send(&n, "a", HT_NEED_CLARIFY, "r1", 20000));
+    snprintf(n.again, sizeof n.again, "a");
+    snprintf(n.line_id, sizeof n.line_id, "a");
+    assert(ht_needs_drop(&n, "a", 21000));
+    assert(!n.sending[0] && !n.again[0] && !n.line_id[0]);
+    // Another row's are its own.
+    start("ab");
+    ht_needs_open(&n, "a", false, 20000);
+    assert(ht_needs_send(&n, "b", HT_NEED_CLARIFY, "r1", 20000));
+    snprintf(n.line_id, sizeof n.line_id, "b");
+    assert(ht_needs_drop(&n, "a", 21000));
+    assert(!strcmp(n.sending, "b") && !strcmp(n.line_id, "b"));
+
+    // The after-send rule (the leader, 2026-12-11): a row that waits in Notices alone, or was set aside, follows too;
+    // the row after first, else the one before. It is on the glass at once, also after a Voice.
+    for (int aside = 0; aside < 2; aside++) {
+        start("ab");
+        if (aside) n.row[1].state = HT_NEED_ASIDE;
+        ht_needs_open(&n, "a", false, 20000);
+        assert(ht_needs_drop(&n, "a", 21000));
+        assert(page_is("b") && state("b") == HT_NEED_OPENED && n.by_itself && n.opened_ms == 21000);
+    }
+    start("ba");
+    ht_needs_open(&n, "a", false, 20000);
+    assert(ht_needs_drop(&n, "a", 21000) && page_is("b") && state("b") == HT_NEED_OPENED);
+    start("ab");
+    ht_needs_open(&n, "a", false, 20000);
+    assert(ht_needs_send(&n, "a", HT_NEED_VOICE, "", 20000));
+    assert(ht_needs_drop(&n, "a", 21000) && page_is("b") && state("b") == HT_NEED_OPENED);
+    // Never to one that proceeds, also one that was turned to: with those alone left, none is open.
+    static const struct { const char *rows, *page; } sent[] = {{"apb", "b"}, {"apq", NULL}, {"pa", NULL},
+        {"bpaq", "b"}, {"bpaqc", "c"}, {"pbaq", "b"}};
+    for (unsigned k = 0; k < sizeof sent / sizeof sent[0]; k++) for (int seen = 0; seen < 2; seen++) {
+        start_read(sent[k].rows, "a");
+        for (int i = 0; i < n.count; i++) if (!seen && n.row[i].id[0] != 'a') n.row[i].state = HT_NEED_BEHIND;
+        assert(ht_needs_drop(&n, "a", 21000) && state("a") < 0);
+        if (sent[k].page) assert(page_is(sent[k].page) && state(sent[k].page) == HT_NEED_OPENED && n.by_itself);
+        else assert(closed() && state("p") == (seen ? HT_NEED_ASIDE : HT_NEED_BEHIND) && ht_needs_page(&n));
+    }
+    // With the screen closed nothing opens: the page's row goes, and no other takes the glass.
+    start("ab");
+    ht_needs_open(&n, "a", false, 20000);
+    ht_needs_aside(&n);
+    assert(ht_needs_drop(&n, "a", 21000) && closed() && state("b") == HT_NEED_BEHIND && page_is("b"));
+}
 static void sends(void)
 {
     start("ab");
@@ -948,6 +1031,7 @@ int main(void)
     page_by_itself();
     order_and_pages();
     page_gone();
+    drop_hands_on();
     sends();
     no_answer();
     sent_row_gone();

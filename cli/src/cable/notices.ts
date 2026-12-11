@@ -112,9 +112,10 @@ export function listedAgent(agentId: string, agent: KeyedAgent): ListedAgent {
   return { agentId, session: sessionKey(agent), panes: agent.paneKeys ?? [] }
 }
 
-/** Why a card went. `crowded`: it waited for its agent, and a new card took its place at the forty (notify). */
+/** Why a card went. `crowded`: it waited for its agent, and a new card took its place at the forty (notify). `ignored`:
+ *  the person cleared it from a dial (needs.ignore). */
 export type NoticeEnd = 'done' | 'prompted' | 'said' | 'turned' | 'replied' | 'clarified' | 'replaced' | 'tapped'
-  | 'gone' | 'cleared' | 'expired' | 'crowded'
+  | 'gone' | 'cleared' | 'expired' | 'crowded' | 'ignored'
 
 /** A notice's answer and, when shown, its card: `id` the agent closes it by. A card shown rings as it comes unless the
  *  limits made it `quiet`, so its answer is no ring answered (dialUsage.ts). `same`: an open card of the caller had the
@@ -124,14 +125,15 @@ export interface NoticeOutcome { result: NoticeResult; card?: { id: string; kind
 
 /** Every close keeps its reason (Diego, 2026-11-30): what is logged and counted of it, in fixed words, never a line, an
  *  id or a session. */
-export type NoticeReason = 'done' | 'typed' | 'voice' | 'clarify' | 'turn' | 'gone' | 'expired' | 'dropped'
+export type NoticeReason = 'done' | 'typed' | 'voice' | 'clarify' | 'turn' | 'gone' | 'expired' | 'dropped' | 'ignored'
 export const NOTICE_REASON: Readonly<Record<NoticeEnd, NoticeReason>> = {
   done: 'done', prompted: 'typed', said: 'voice', replied: 'voice', clarified: 'clarify', turned: 'turn',
   gone: 'gone', tapped: 'gone', cleared: 'gone', expired: 'expired', replaced: 'dropped', crowded: 'dropped',
+  ignored: 'ignored',
 }
 
 const noCloses = (): Record<NoticeReason, number> =>
-  ({ done: 0, typed: 0, voice: 0, clarify: 0, turn: 0, gone: 0, expired: 0, dropped: 0 })
+  ({ done: 0, typed: 0, voice: 0, clarify: 0, turn: 0, gone: 0, expired: 0, dropped: 0, ignored: 0 })
 
 /** How a prompt's close says who wrote it: the person, or the dial's words; a pane's turn start does not say. */
 const PROMPT_END = { person: 'prompted', dial: 'said', turn: 'turned' } as const satisfies Record<string, NoticeEnd>
@@ -407,6 +409,12 @@ export class Notices {
   /** Clarify on that card reached its agent: that card goes, and no other. Whether it was still there. */
   clarified(id: string): boolean {
     return this.dropOne(id, 'clarified')
+  }
+
+  /** The person cleared that card from a dial (needs.ignore): it goes as a `--done` one goes, and its agent is told
+   *  nothing. Whether it was there. */
+  ignored(id: string): boolean {
+    return this.dropOne(id, 'ignored')
   }
 
   /** Its agent left, by an exit or a crash, which answers none of its asks (Ken, 2026-12-07): its proceeding card goes,

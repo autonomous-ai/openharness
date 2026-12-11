@@ -67,8 +67,13 @@ export function cardAct(card: NeedCard, deps: Pick<NeedsDeps, 'voice' | 'clarify
 /** What each agent's source said of its route, kept ROUTE_KEEP_MS. */
 type Routes = Map<string, { at: number; takes: boolean }>
 
-interface Wait { id: string; text: string; at: number; newAt?: number }
-interface Pane extends Wait { request: string }
+/** [hidden]: the person cleared its row from a dial (needs.ignore), until its prompt is over. */
+interface Asked { id: string; text: string; at: number; newAt?: number; hidden?: true }
+/** [prompt]: how many prompts its hook asked. The entry lives while its agent waits, through prompts with the same words
+ *  too, so this tells the next prompt, which ends the mark. */
+interface Wait extends Asked { prompt: number }
+/** The mark goes with the entry: another request is another entry. */
+interface Pane extends Asked { request: string }
 
 export class Needs {
   /** What each outside agent's hook says it waits on, its row kept through a window's tab that covers it. */
@@ -86,12 +91,16 @@ export class Needs {
   /** Every agent whose hook says it waits, with what its prompt asks, and whether they have a row now: one keeps its id
    *  until it is over, and is new when it is first shown, or was with no dial to show it to ([unheard]): the one that is
    *  plugged in later uncovers it, and it neither rings nor opens there (P8). One in [quiet], whose prompt came in Clarify's
-   *  turn, is not new: one that leaves it and still waits is another prompt in its place, and is new then. */
-  waits(open: ReadonlyMap<string, string>, shown: boolean, unheard: boolean, quiet: ReadonlySet<string>): void {
+   *  turn, is not new: one that leaves it and still waits is another prompt in its place, and is new then. A row the
+   *  person cleared comes back with its agent's next prompt ([prompt], the count of its hook's), as it was: neither
+   *  ringing nor opening, as any new prompt of a wait still open. */
+  waits(open: ReadonlyMap<string, { text: string; prompt: number }>, shown: boolean, unheard: boolean, quiet: ReadonlySet<string>): void {
     for (const agentId of this.open.keys()) if (!open.has(agentId)) this.open.delete(agentId)
-    for (const [agentId, text] of open) {
-      const wait = this.open.get(agentId) ?? { id: `w${this.deps.uuid().slice(0, 8)}`, text, at: this.deps.clock() }
+    for (const [agentId, { text, prompt }] of open) {
+      const wait = this.open.get(agentId) ?? { id: `w${this.deps.uuid().slice(0, 8)}`, text, prompt, at: this.deps.clock() }
+      if (wait.prompt !== prompt) delete wait.hidden
       wait.text = text
+      wait.prompt = prompt
       if (!quiet.has(agentId) && (shown || unheard)) wait.newAt ??= this.deps.now()
       this.open.set(agentId, wait)
     }
@@ -117,6 +126,18 @@ export class Needs {
   /** That request closed, or with none, whatever its agent asks: the close of an older one leaves the newer one's row. */
   paneClosed(agentId: string, requestId?: string): void {
     if (requestId === undefined || this.panes.get(agentId)?.request === requestId) this.panes.delete(agentId)
+  }
+
+  /** The person cleared that wait's or pane question's row from a dial: it is hidden from every dial until its prompt
+   *  is over, and its prompt stays live where it is asked. Looked for among [kind]'s alone, the kind of the row the dial
+   *  was sent. Whether it was hidden now: not when no such entry is open or it is hidden already, so once only. */
+  ignore(id: string, kind: 'wait' | 'pane'): boolean {
+    for (const entry of (kind === 'wait' ? this.open : this.panes).values()) {
+      if (entry.id !== id || entry.hidden) continue
+      entry.hidden = true
+      return true
+    }
+    return false
   }
 
   /** Every row, oldest first. */
@@ -148,16 +169,16 @@ export class Needs {
 
   private waitRows(): NeedRow[] {
     if (!this.shown) return []
-    return [...this.open].map(([agentId, wait]) =>
+    return [...this.open].filter(([, { hidden }]) => !hidden).map(([agentId, wait]) =>
       this.prompt('wait', agentId, '', { ...wait, text: roundDrawable(wait.text) }))
   }
 
   private paneRows(): NeedRow[] {
-    return [...this.panes].map(([agentId, pane]) => this.prompt('pane', agentId, 'harness', pane))
+    return [...this.panes].filter(([, { hidden }]) => !hidden).map(([agentId, pane]) => this.prompt('pane', agentId, 'harness', pane))
   }
 
   /** A row with no button: it is answered where it is asked (P19). */
-  private prompt(kind: 'wait' | 'pane', agentId: string, host: string, { id, text, at, newAt }: Wait): NeedRow {
+  private prompt(kind: 'wait' | 'pane', agentId: string, host: string, { id, text, at, newAt }: Asked): NeedRow {
     return {
       id, agentId, engine: this.deps.engineOf(agentId), text: noticeSummary(text), at, kind, act: '',
       where: this.where(agentId, host), newAt, takes: !this.deps.present(agentId),
@@ -200,6 +221,8 @@ export class NeedsDial {
   private last?: string
   /** The texts of the last frame's cards, by id: a dial asks only for a card it was shown. */
   private texts = new Map<string, string>()
+  /** The kinds of the last frame's rows, by id: a dial clears only a row it was shown. */
+  private kinds = new Map<string, NeedRow['kind']>()
   /** By row: the `newAt` it was last told with, which it rang for, and that one again once it left the list.
    *  The dial forgets a row as it goes, with whether it opened it or the person set it aside: one that came back with a
    *  take would open by itself (Diego, 2026-11-30: never). New again, as the same dialog asked again in a pane is under
@@ -211,12 +234,18 @@ export class NeedsDial {
     this.greetedAt = now
     this.last = undefined
     this.texts = new Map()
+    this.kinds = new Map()
     this.leave(new Set())
   }
 
   /** The answer to `needs.text`: a card of the last frame sent, its whole text else its line. */
   text(id: string): string | undefined {
     return this.texts.get(id)
+  }
+
+  /** The kind of a row of the last frame sent, for `needs.ignore`. */
+  kind(id: string): NeedRow['kind'] | undefined {
+    return this.kinds.get(id)
   }
 
   /** The whole list as this dial shows it, the eight it holds (`hold`), newest first: the bell opens the first
@@ -245,6 +274,7 @@ export class NeedsDial {
     this.last = list
     this.texts = new Map(shown.filter(({ kind }) => kind === 'card')
       .map((row) => [row.id, row.full === undefined ? row.text : dialText(row.full, NOTICE_FULL_MAX_BYTES)]))
+    this.kinds = new Map(shown.map(({ id, kind }) => [id, kind]))
     this.leave(new Set(shown.map(({ id }) => id)))
     for (const row of shown) this.tell(row)
     return { t: 'needs', total, items }

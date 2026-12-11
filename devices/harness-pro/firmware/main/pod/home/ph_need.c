@@ -43,7 +43,7 @@ static void stroke(ht_scene_t *s, int ax, int ay, int bx, int by, uint16_t ink)
     pod_tri_inner(s, a1x, a1y, b2x, b2y, a2x, a2y, ink, 1);
 }
 // The ✕ pill: raised, a 2 px rim, the cross of the mockup's svg (4..18 in a 22 px box) centred in it.
-static void aside_mark(ht_scene_t *s)
+static void x_mark(ht_scene_t *s)
 {
     ht_pro_rect_aa(s, X_X, NAME_Y, X_W, X_H, X_H / 2, C(PH_BORDER));
     ht_pro_rect_aa(s, X_X + X_RIM, NAME_Y + X_RIM, X_W - 2 * X_RIM, X_H - 2 * X_RIM, X_H / 2 - X_RIM, C(PH_RAISED));
@@ -133,7 +133,7 @@ void ph_view_need(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uint
     s->background = C(PH_AGENT_BG);   // black, as the agent room (#4949); the letter's covers paint this beyond its edges
     const ht_needs_t *n = &m->needs;
     const ht_need_t *row = ht_needs_page(n);
-    aside_mark(s);
+    x_mark(s);
     if (row) {
         char name[64];
         const char *who, *engine;
@@ -145,7 +145,10 @@ void ph_view_need(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uint
         pod_hit_add_id(f, NAME_X, NAME_Y, NAME_W, NAME_H, POD_A_NEED_OPEN, n->index, row->id);
     }
     ph_need_body(f, m, false);
-    pod_hit_add(f, X_X, NAME_Y, X_W, X_H, POD_A_NEED_ASIDE, 0);   // last: hits are scanned last to first, so ✕ always wins
+    // Last: hits are scanned last to first, so ✕ always wins. Drawn for the page's row: a frame that moved the page
+    // before the lift makes it stale, and it clears nothing.
+    if (row) pod_hit_add_id(f, X_X, NAME_Y, X_W, X_H, POD_A_NEED_IGNORE, n->index, row->id);
+    else pod_hit_add(f, X_X, NAME_Y, X_W, X_H, POD_A_NEED_IGNORE, 0);
 }
 
 uint32_t ph_need_next_ms(const pod_nav_t *nav, const pod_model_t *m, uint32_t now_ms)

@@ -431,6 +431,9 @@ interface Entry {
   begun: number
   /** What was heard of it, counted: each hook, each prompt it asked and each yes to a stop of it. */
   heard: number
+  /** The prompts its hook asked (asked), the same one again too: a new one brings back a wait the dial's ✕ hid. Not
+   *  heard, which also counts Claude Code's Notification about 6 s after each prompt and would bring it back at once. */
+  prompts: number
   /** When a stop of it was last heard, or its state last told; 0 before both. */
   movedAt: number
   /** The prompt it waits on was asked in Clarify's turn. */
@@ -1812,6 +1815,11 @@ export class ObservedSource implements HostSource {
     return this.entries.get(agentId)?.asked
   }
 
+  /** How many prompts the agent's hook asked; 0 for an agent it does not list. */
+  promptsAsked(agentId: string): number {
+    return this.entries.get(agentId)?.prompts ?? 0
+  }
+
   /** The transcript path the agent's latest hook or the scan gave, as given; none when neither gave one. Its user
    *  settings' home for the page guard (claudeRenderer.ts judges the path). */
   transcriptOf(agentId: string): string | undefined {
@@ -2215,6 +2223,7 @@ export class ObservedSource implements HostSource {
     if (this.codexAskedBefore(entry, e)) return
     const now = this.deps.now()
     entry.heard++
+    entry.prompts++
     // It waited on another, which may be answered (its Notification alone is another's: Claude Code says it 6 s after its
     // prompt opened, the plugin's hook of that one over), or its turn goes on past its stop: what came between is work.
     const quiet = this.clarifyTurn(entry.agent.id)
@@ -2302,6 +2311,7 @@ export class ObservedSource implements HostSource {
       panes: [],
       begun: 0,
       heard: 0,
+      prompts: 0,
       movedAt: 0,
       dialPrompts: [],
       subagents: 0,

@@ -63,9 +63,13 @@ export const DIAL_CODEX_VERSIONS = ['below_min', 'known', 'newer', 'unknown'] as
 /** Why an ask the devices answered no got no nudge: the first that held, in the answer's own order (services/devices.ts
  *  nudged). */
 export const DIAL_NO_NUDGE_REASONS = ['no_dial', 'rang', 'present', 'clarify', 'cooldown'] as const
+/** The rows of a dial's Needs you list (NeedRow of cable/needs.ts): `card` an agent's notice, `wait` an outside agent's
+ *  prompt waiting on the person, `pane` a question in a Harness pane (docs/plans/2026-12-11-pro-needs-ignore-design.md). */
+export const DIAL_NEEDS_ROW_KINDS = ['card', 'wait', 'pane'] as const
 export type DialCodexPluginState = typeof DIAL_CODEX_PLUGIN_STATES[number]
 export type DialCodexVersion = typeof DIAL_CODEX_VERSIONS[number]
 export type DialNoNudge = typeof DIAL_NO_NUDGE_REASONS[number]
+export type DialNeedsRowKind = typeof DIAL_NEEDS_ROW_KINDS[number]
 
 export const DIAL_USAGE_FILE = 'dial-usage.json'
 export const DIAL_USAGE_FILE_VERSION = 1
@@ -134,6 +138,8 @@ export const DIAL_DEVICE_METRICS = [
     `dial_notice_waiting_${a}_none`] as const),
   ...DIAL_WAITING_UNHEARD.map(a => `dial_notice_waiting_${a}_unknown` as const),
   ...DIAL_WAITING_CLARIFIED.map(a => `dial_notice_waiting_${a}_clarified` as const),
+  // Each Needs you row a dial's ✕ cleared, by its kind alone (docs/plans/2026-12-11-pro-needs-ignore-design.md, "Measures").
+  ...DIAL_NEEDS_ROW_KINDS.map(k => `dial_needs_ignored_${k}` as const),
   // The second look (docs/plans/2026-11-26-needs-you-right-design.md, Part 5): `dial_nudge_<e>` a stop the devices said
   // yes to, `dial_nudge_<e>_rang` a notice of that agent rung while that stop was held after the yes, at most once a yes.
   ...DIAL_SKILL_ENGINES.flatMap(e => [`dial_nudge_${e}`, `dial_nudge_${e}_rang`] as const),

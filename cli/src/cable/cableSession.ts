@@ -248,6 +248,10 @@ const CLARIFIES_MAX = 16
 /** A dial's asks for a card's whole text, answered a second: each answer is a frame of up to 2.1 KB, and the dial asks
  *  for two pages at a time. An ask for an unknown id counts too, so a loop of them costs no more (Q5). */
 const NEEDS_TEXT_PER_SECOND = 4
+/** A dial's presses of ✕ on its rows, taken a second: each is answered at once with that dial's rows, and one that
+ *  clears a row sends every dial theirs. A press of an unknown id counts too. The presses refused past them are answered
+ *  once, as their second ends (needsIgnore), so a dial that loops is sent at most five needs frames a second for them. */
+const NEEDS_IGNORE_PER_SECOND = 4
 
 /** What the Pro's firmware holds of a swarms frame: 24 tabs, 24 ids each, and 512 JSON tokens (480 here). */
 const SWARMS_MAX = 24
@@ -658,6 +662,10 @@ export interface CableHost {
   failedRows?(): Array<{ agentId: string; text: string }>
   /** The Needs you rows, oldest first, read for a dial that says `needs` alone. Absent: no dial is sent any. */
   needRows?(): NeedRow[]
+  /** The person cleared that row from a dial (docs/plans/2026-12-11-pro-needs-ignore-design.md): a card goes as
+   *  `ignored`, and a wait or a pane question is hidden from every dial until its prompt is over. Nothing reaches its
+   *  agent. True when this press cleared it, false when it was gone or cleared already. Absent: no dial is offered it. */
+  needsIgnore?(id: string, kind: NeedRow['kind']): boolean
   /** The Recents list, newest first, read for a dial that says `recents` alone. Absent: no dial is sent one. */
   recents?(): RecentItem[]
   /** This computer's offset from UTC in minutes east, and whether it writes 24-hour time, read for a dial that says
@@ -946,8 +954,13 @@ export class CableSession {
   private readonly needsDial = new NeedsDial()
   /** When the `needs.text` asks not dropped were taken, by performance.now(), oldest first: the last four. */
   private readonly needsTextAsks: number[] = []
-  /** When each `needs.text` log word was last written, by performance.now(): a dial that loops writes a line a second. */
-  private readonly needsTextLogged = new Map<'fast' | 'unknown', number>()
+  /** The same for the `needs.ignore` presses. */
+  private readonly needsIgnoreAsks: number[] = []
+  /** The answer owed to the `needs.ignore` presses refused as too fast: the dial's rows, once, as their second ends. */
+  private ignoresOwed: ReturnType<typeof setTimeout> | undefined
+  /** When each log line of those asks was last written, by performance.now(): a dial that loops writes a line a second.
+   *  Their words are fixed, so it holds a few lines at most. */
+  private readonly asksLogged = new Map<string, number>()
   /** Each press of Clarify's answer and the agent it reached, by its request, oldest first: one sent again gets the answer
    *  and presses nothing. Kept past the port, as an answer lost with it is why a dial would ask again. */
   private readonly clarifies = new Map<string, Promise<{ frame: Message; agentId?: string }>>()
@@ -1245,6 +1258,7 @@ export class CableSession {
     this.timer = null
     // Now, not when the link says it closed: the serial link says so only once its stream has.
     this.endRest()
+    this.endIgnores()
     await this.link?.close('daemon stopping')
     this.link = null
   }
@@ -1509,6 +1523,7 @@ export class CableSession {
     this.expectedAppFocusEcho = ''
     this.expectedAppFocusEchoUntil = 0
     this.endRest()
+    this.endIgnores()
     this.lastAgentsKey = ''
     this.lastRing = []
     this.splitAt = null
@@ -1729,8 +1744,10 @@ export class CableSession {
             // mutes a ring: such a frame stays an alert.
             ...(this.questionTier ? ['question.tier'] : []),
             // The dial takes the rows, and leaves its own screens for them, only when told. It asks a card's whole text
-            // only when told this daemon answers it.
+            // only when told this daemon answers it, and clears a row with ✕ only when told this host clears it: else
+            // its ✕ sets the row aside.
             ...(this.needs ? ['needs', 'needsText'] : []),
+            ...(this.needs && this.host.needsIgnore ? ['needsIgnore'] : []),
             // The desktop will carry this device's preferences. A device that does not see this keeps
             // its own settings screens and never reports.
             'settings',
@@ -2208,6 +2225,9 @@ export class CableSession {
         return
       case 'needs.text':
         await this.needsText(msg.id)
+        return
+      case 'needs.ignore':
+        await this.needsIgnore(msg.id)
         return
       case 'voice.begin': {
         this.voiceAnswer = undefined
@@ -2828,24 +2848,67 @@ export class CableSession {
   private async needsText(id: unknown): Promise<void> {
     if (!this.needs) return
     const now = performance.now()
-    if (this.needsTextAsks.length === NEEDS_TEXT_PER_SECOND && now - this.needsTextAsks[0] < 1_000) {
-      this.logNeedsText('fast', now)
+    if (!this.paced(this.needsTextAsks, NEEDS_TEXT_PER_SECOND, now)) {
+      this.logAsk('cable: needs.text · fast', now)
       return
     }
-    this.needsTextAsks.push(now)
-    if (this.needsTextAsks.length > NEEDS_TEXT_PER_SECOND) this.needsTextAsks.shift()
     const text = typeof id === 'string' ? this.needsDial.text(id) : undefined
     if (text === undefined) {
-      this.logNeedsText('unknown', now)
+      this.logAsk('cable: needs.text · unknown', now)
       return
     }
     await this.send({ t: 'needs.text', id, text })
   }
 
-  private logNeedsText(word: 'fast' | 'unknown', now: number): void {
-    if (now - (this.needsTextLogged.get(word) ?? -Infinity) < 1_000) return
-    this.needsTextLogged.set(word, now)
-    this.log(`cable: needs.text · ${word}`)
+  /** ✕ on a Needs you row (docs/plans/2026-12-11-pro-needs-ignore-design.md): a row of the last frame this dial was sent,
+   *  cleared by the host from every dial. Nothing reaches its agent. Taken or refused as unknown, the dial is told its rows
+   *  at once, as a refused Clarify is: a refused press or a lost frame never leaves it without a row that is still there.
+   *  Refused as too fast, as its second ends (oweIgnores). The log says fixed words, never the id. */
+  private async needsIgnore(id: unknown): Promise<void> {
+    const now = performance.now()
+    if (!this.paced(this.needsIgnoreAsks, NEEDS_IGNORE_PER_SECOND, now)) {
+      this.logAsk('cable: needs.ignore · fast', now)
+      this.oweIgnores(now)
+      return
+    }
+    const kind = this.needs && typeof id === 'string' ? this.needsDial.kind(id) : undefined
+    const cleared = typeof id === 'string' && kind !== undefined && this.host.needsIgnore?.(id, kind) === true
+    this.logAsk(`cable: needs.ignore · ${cleared ? kind : 'unknown'}`, now)
+    await this.rowsFirst()
+  }
+
+  /** The presses refused as too fast at [now] are answered once, with the dial's rows, when their second ends and a press
+   *  is taken again: each answered at once let a dial that loops have the daemon build and queue a frame of up to 7,936 B
+   *  for every press, some 2,000 a second (review of #5179). One timer at most, and none while no press is refused. */
+  private oweIgnores(now: number): void {
+    if (this.ignoresOwed) return
+    this.ignoresOwed = setTimeout(() => {
+      this.ignoresOwed = undefined
+      void this.rowsFirst()
+    }, this.needsIgnoreAsks[0] + 1_000 - now)
+    this.ignoresOwed.unref?.()
+  }
+
+  /** The answer owed to presses refused as too fast goes with the dial, or the session. */
+  private endIgnores(): void {
+    clearTimeout(this.ignoresOwed)
+    this.ignoresOwed = undefined
+  }
+
+  /** Whether a dial's ask at [now] is taken: at most [perSecond] of [asks] a second. One refused is not kept, so a dial
+   *  that loops is taken again a second after its last taken. */
+  private paced(asks: number[], perSecond: number, now: number): boolean {
+    if (asks.length === perSecond && now - asks[0] < 1_000) return false
+    asks.push(now)
+    if (asks.length > perSecond) asks.shift()
+    return true
+  }
+
+  /** A line about a dial's asks, at most once a second each: a dial that loops writes no more. */
+  private logAsk(line: string, now: number): void {
+    if (now - (this.asksLogged.get(line) ?? -Infinity) < 1_000) return
+    this.asksLogged.set(line, now)
+    this.log(line)
   }
 
   /** What came of it is the log's alone: Clarify was sent. */

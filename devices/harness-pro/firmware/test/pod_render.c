@@ -7,6 +7,7 @@
 //   <room>:toast[@<ms after it showed>] (the notice toast), ":bell" / ":banner" on a screen (unread entries; banner adds the toast), and the other
 //   apps' screens: tabs:switch, tabs:notices:switch, apps, apps:harness, apps:noicon, apps:nowindow, agent:chatgpt:seeit (apps_fixture), and the Needs you
 //   rows (needs_fixture): need:short|long|long:mid|long:end|one|answerin|pane|proceed|line|offline|again|sending|reply (the card over fw),
+//   need:ignored|ignored:last (need:short's ✕: the next row's page, k/N one less, or after the last row fw's screen, the card closed),
 //   inbox:needs, agent:fw:need, agent:be:needs (another room, the band), tabs:needs (Home on tab 0, the band), tabs:notices:needs, and a recap screen
 //   with the rows and the band: recap:<id>[:<suffix>]:need (recap:desk:short:need, recap:desk:long:need, recap:desk:long:mid:need), and the Needs
 //   mode's empty screen: needs:calm:standby|standby:h12|standby:0|orbit|orbit:0|orbit:openapp|orbit:nocable (calm_screen), its Inbox page:
@@ -24,6 +25,7 @@
 #include <time.h>
 
 #include "pod/home/ph.h"
+#include "pod/pod_card.h"
 #include "pod/pod_view.h"
 #include "pro_canvas.h"
 
@@ -312,12 +314,24 @@ static bool need_screen(const char *screen)
     static const struct { const char *page, *row; } PAGES[] = {
         {"short", "n1"}, {"long", "n1"}, {"long:mid", "n1"}, {"long:end", "n1"}, {"one", "n2"}, {"answerin", "n3"}, {"pane", "n5"},
         {"proceed", "n6"}, {"line", "n1"}, {"offline", "n1"}, {"again", "n1"}, {"sending", "n1"}, {"reply", "n1"},
+        {"ignored", "n1"}, {"ignored:last", "n1"},
     };
     const char *page = screen + 5, *id = NULL;
     for (size_t i = 0; i < sizeof PAGES / sizeof PAGES[0]; i++)
         if (!strcmp(page, PAGES[i].page)) id = PAGES[i].row;
-    if (!id || !open_agent("fw") || !ht_needs_open(&M.needs, id, false, T0)) return false;
+    if (!id || !open_agent("fw")) return false;
+    if (!strcmp(page, "ignored:last")) {   // a frame with billing-migrate alone (needs_fixture's first row)
+        const ht_need_t one = M.needs.row[0];
+        pod_model_needs(&M, &one, 1, 1, T0);
+    }
+    if (!ht_needs_open(&M.needs, id, false, T0)) return false;
     N.card.up = true;
+    if (!strncmp(page, "ignored", 7)) {   // its ✕, to a daemon that takes needs.ignore
+        pod_card_res_t r;
+        N.card.ignore_on = true;
+        pod_card_act(&M, &N.card, POD_A_NEED_IGNORE, id, T0, &r);
+        return true;
+    }
     if (!strcmp(id, "n1") && strcmp(page, "short")) {   // the whole text has landed (short: the row's line, before it does)
         char ask[2][16];
         ht_need_texts_sync(&M.texts, &M.needs, true, T0, ask);
@@ -579,7 +593,8 @@ static void write_spec(const char *path, const char *screen)
         fputc('}', f);
     }
     static const char *const act[] = {"NONE", "BACK", "BANNER", "OPEN_TAB", "OPEN_AGENT", "PREV", "NEXT", "TALK", "RECAP", "PANES", "TABS", "INBOX", "OPEN_NOTIF", "FOLLOW", "SCROLL", "ENTER_TAB",
-                                       "HOME_TABS", "HOME_APPS", "PICK_APP", "NEED", "NEED_ASIDE", "NEED_REPLY", "NEED_CLARIFY", "NEED_OPEN"};
+                                       "HOME_TABS", "HOME_APPS", "PICK_APP", "NEED", "NEED_ASIDE", "NEED_IGNORE", "NEED_REPLY",
+                                       "NEED_CLARIFY", "NEED_OPEN"};
     fprintf(f, "],\"hits\":[");
     for (int i = 0; i < F.hit_count; i++) {
         const pod_hit_t *h = &F.hits[i];

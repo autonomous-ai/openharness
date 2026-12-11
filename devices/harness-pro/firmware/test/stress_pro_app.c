@@ -85,6 +85,9 @@ bool pro_cable_clarify(const char *id, const char *request) {
     g_clarifies++;
     return rnd() % 8 != 0;   // now and then the send does not go
 }
+bool pro_cable_needs_ignore_supported(void) { return rnd() % 4 != 0; }   // now and then a welcome without needsIgnore
+static int g_ignores;   // the ✕'s needs.ignore sends, printed so the run shows that path ran
+bool pro_cable_needs_ignore(const char *id) { CHECK(LOCK_DEPTH == 0 && id && id[0]); g_ignores++; return rnd() % 8 != 0; }
 uint32_t esp_random(void) { static uint32_t n; return n++; }
 cable_link_stats_t cable_link_stats(void) { return (cable_link_stats_t){0}; }
 uint32_t pro_cable_seq_gaps(void) { return 0; }
@@ -398,7 +401,8 @@ int main(int argc, char **argv)
     printf("stress_pro_app: %ld steps, no hang; min wake %u ms, zero wakes %u, picks %d\n", iters, (unsigned)g_wake_min, (unsigned)g_zero_wakes, g_picks);
     printf("frames per view:");
     for (int v = 0; v < 16; v++) if (g_views[v]) printf(" v%d=%ld", v, g_views[v]);
-    printf("; most tabs %ld; card frames %ld, Clarify presses %d\n", g_maxtabs, g_card_frames, g_clarifies);
+    printf("; most tabs %ld; card frames %ld, Clarify presses %d, needs.ignore sends %d\n", g_maxtabs, g_card_frames,
+           g_clarifies, g_ignores);
     printf("Inbox mode: %ld switches, %ld frames, %ld Talk frames, %ld voice results\n", g_switches, g_inbox_frames,
            g_talk_frames, g_results);
     return 0;

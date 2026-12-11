@@ -1672,6 +1672,19 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
         ...[...shown].map(([agentId, { line }]) => ({ agentId, machineId, question: true, text: line }))]
     },
     needRows: () => needRows(),
+    // ✕ on a dial (docs/plans/2026-12-11-pro-needs-ignore-design.md): the desk and the rows alone, nothing to the agent.
+    // No reminder.closed: that is the agent's own `--done`, its look at its list (the leader, 2026-12-11). Counted only
+    // when this press cleared it, so a second press, or another dial's, counts nothing.
+    needsIgnore: (id, kind) => {
+      let cleared = false
+      if (kind === 'card') part.call('notices', () => { cleared = notices.ignored(id) })
+      else if (needs.ignore(id, kind)) {
+        cleared = true
+        needsChanged()
+      }
+      if (cleared) count((usage) => usage.needsIgnored(kind))
+      return cleared
+    },
     // A source that lists agents runs only beside the observed one.
     wordsOut: (agentId, what) => observed!.wordsOut(agentId, what),
     notificationRead: (machineId, agentId, readToken) =>
@@ -2295,7 +2308,10 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     countOutsideWaits(entries, new Set(waits.map(({ agent }) => agent.id).filter((agentId) => !quiet.has(agentId))))
     const covered = heldOnTab()
     // By the hook, as they are counted: a row keeps its id while a tab covers it. A prompt that names nothing says so.
-    needs.waits(new Map(waits.map(({ agent }) => [agent.id, observed!.waitingOn(agent.id) || 'Waiting for you'])), !covered, !cable.wantsNeeds(), quiet)
+    // Its hook's count of prompts tells a cleared row's next prompt, with the same words too (needs.ignore).
+    needs.waits(new Map(waits.map(({ agent }) => [agent.id, {
+      text: observed!.waitingOn(agent.id) || 'Waiting for you', prompt: observed!.promptsAsked(agent.id),
+    }])), !covered, !cable.wantsNeeds(), quiet)
     needsChanged()
     const want = new Map(covered ? [] : waits.map((entry) => [entry.agent.id, entry]))
     const closed: string[] = []

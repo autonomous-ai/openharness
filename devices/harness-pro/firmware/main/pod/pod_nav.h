@@ -42,6 +42,8 @@ typedef struct {
     uint32_t sent_ms;                          // since then, for PH_NEEDS_SENT_MS
     char text_ask[2][16];                      // the whole texts to ask of the daemon (pod_card_take_text_asks)
     uint8_t text_asks;
+    bool ignore_on;                            // the daemon takes needs.ignore: the owner sets it at each welcome; a
+                                               // zeroed card (the Max's) has it false
 } pod_card_t;
 
 enum { POD_NAV_DEPTH = 5 };   // Pets' screens push at most 4; the Inbox mode's Talk frame over its deepest list is the fifth
@@ -91,7 +93,8 @@ typedef enum {
                         // it sets level 2 (its tabs show when the window opens)
     // The card screen's hits: the glue handles them, pod_nav_act ignores them.
     POD_A_NEED,         // a Notices row: arg its index, the hit's id the row id
-    POD_A_NEED_ASIDE,   // the card's ✕
+    POD_A_NEED_ASIDE,   // the Max's card's ✕: sets the page aside
+    POD_A_NEED_IGNORE,  // the Pro's card's ✕: clears the page's row where the daemon takes needs.ignore (#5179)
     POD_A_NEED_REPLY, POD_A_NEED_CLARIFY,
     POD_A_NEED_OPEN,    // the letter or the name
     POD_A_RECAP_TEXT,   // hit only: the Recap bubble when its text has more than 8 rows; arg the scroll end in px. The glue
@@ -105,9 +108,10 @@ typedef enum {
 
 typedef enum { POD_FX_NONE, POD_FX_VOICE_BEGIN, POD_FX_VOICE_END, POD_FX_VOICE_ABORT, POD_FX_AGENT_OPEN,
                POD_FX_APP_PICK,  // app.pick: agent holds the app id
-               POD_FX_CLARIFY    // clarify: agent and row name the card
+               POD_FX_CLARIFY,   // clarify: agent and row name the card
+               POD_FX_NEEDS_IGNORE   // needs.ignore: row names the row; agent is empty, the send names none
 } pod_effect_t;
-// row: AGENT_OPEN's row id, VOICE_BEGIN's replyId, CLARIFY's row; empty for every other effect.
+// row: AGENT_OPEN's row id, VOICE_BEGIN's replyId, CLARIFY's and NEEDS_IGNORE's row; empty for every other effect.
 // swipe: the AGENT_OPEN a sideways swipe emits, so the cable can tell it from a tap; false for every other effect.
 typedef struct { pod_effect_t fx; char agent[ID_MAX]; char row[16]; bool swipe; } pod_out_t;
 

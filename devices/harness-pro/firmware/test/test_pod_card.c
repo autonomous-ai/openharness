@@ -365,6 +365,42 @@ static void card_act_aside(void) {
     CHECK(act(POD_A_NEED_ASIDE, "c1", 2000) && !C.up && R.drop && R.redraw && R.out.fx == POD_FX_NONE);
 }
 
+// The Pro's ✕ (#5179). To a daemon that takes needs.ignore the page's row leaves the list at once, and the next page
+// comes by the after-send rule; to an older one it sets the page aside, as the Max's ✕ does.
+static void card_act_ignore(void) {
+    card_two();
+    C.ignore_on = true;
+    const uint32_t rev = M.revision;
+    CHECK(act(POD_A_NEED_IGNORE, "c1", 2000) && out_is(POD_FX_NEEDS_IGNORE, "", "c1"));
+    CHECK(C.up && R.drop && R.redraw && !strcmp(page_id(), "c3") && M.needs.row[M.needs.index].state == HT_NEED_OPENED);
+    CHECK(M.needs.count == 1 && M.needs.total == 1 && M.revision != rev);
+    CHECK(M.needs.by_itself && M.needs.opened_ms == 2000);   // it came by itself: the dead time holds a second tap
+    CHECK(slot_holds("c3") && !slot_holds("c1"));
+    // The last row: the screen closes to what is under it.
+    CHECK(act(POD_A_NEED_IGNORE, "c3", 3000) && out_is(POD_FX_NEEDS_IGNORE, "", "c3"));
+    CHECK(!C.up && R.drop && R.redraw && M.needs.count == 0 && M.needs.total == 0);
+    // A stale hit, drawn for another page than the one up now: nothing clears.
+    card_two();
+    C.ignore_on = true;
+    CHECK(act(POD_A_NEED_IGNORE, "c9", 2000) && R.out.fx == POD_FX_NONE && C.up && !R.drop && !R.redraw);
+    CHECK(pod_card_turn(&M, &C, 1, 2100, &R) && !strcmp(page_id(), "c3"));
+    CHECK(act(POD_A_NEED_IGNORE, "c1", 2200) && R.out.fx == POD_FX_NONE && C.up && !R.drop && !R.redraw);
+    CHECK(M.needs.count == 2 && M.needs.total == 2 && !strcmp(page_id(), "c3"));
+    // An older daemon: the page is set aside and its row stays.
+    card_two();
+    CHECK(act(POD_A_NEED_IGNORE, "c1", 2000) && R.out.fx == POD_FX_NONE && !C.up && R.drop && R.redraw);
+    CHECK(M.needs.count == 2 && M.needs.row[0].state == HT_NEED_ASIDE);
+    // No page at all: the screen closes.
+    needs_fresh();
+    C.up = C.ignore_on = true;
+    CHECK(act(POD_A_NEED_IGNORE, "", 2000) && R.out.fx == POD_FX_NONE && !C.up && R.drop);
+    // A hit drawn before the Reply's scene does nothing.
+    card_short();
+    C.ignore_on = true;
+    reply_up();
+    CHECK(!act(POD_A_NEED_IGNORE, "c1", 2100) && C.up && C.replying && R.out.fx == POD_FX_NONE && M.needs.count == 1);
+}
+
 static void card_reply_reached(void) {
     // Held: its agent's screen, and the card closes over it.
     card_short();
@@ -543,6 +579,7 @@ int main(void) {
     card_act_clarify();
     card_act_open();
     card_act_aside();
+    card_act_ignore();
     card_reply_reached();
     card_reply_over();
     card_clarify();

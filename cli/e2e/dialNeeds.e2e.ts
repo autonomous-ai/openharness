@@ -30,7 +30,10 @@
  *   the dial says it is busy, and the draft and the card stay;
  * - a card whose session ended leaves the rows with no close and comes back, with no ring, once the same session is
  *   listed again;
- * - Claude Code with Harness's plugin off offers Voice on its card, which answers how to turn the plugin on and keeps it.
+ * - Claude Code with Harness's plugin off offers Voice on its card, which answers how to turn the plugin on and keeps it;
+ * - ✕ on a row (docs/plans/2026-12-11-pro-needs-ignore-design.md): a card goes from every dial as `ignored` and nothing
+ *   reaches its agent, a second press elsewhere changes nothing more, and a permission prompt's row is hidden until a new
+ *   prompt, past the Notification hook that follows it.
  * No line of the daemon's log holds a card's line, its id, the words or an outside session's id.
  */
 import { spawn, type ChildProcess } from 'node:child_process'
@@ -398,6 +401,105 @@ describe('the Needs you rows of a round dial', () => {
     expect(await listAgain(dial)).toEqual([])
     expect(questions(dial, claude.id)).toEqual([])
     expect(drawers(dial, claude.id)).toEqual([])
+    logHolds(d, wait.id, claude.sessionId)
+  })
+
+  // The Pro's ✕ (docs/plans/2026-12-11-pro-needs-ignore-design.md): the row goes from every dial, and its agent is told
+  // nothing. The Pro that sends it says `needs`, as its firmware with the Needs you screen does.
+  /** A Pro whose firmware has the Needs you screen. */
+  const PRO_NEEDS = { ...PRO, needs: 'v1' }
+  /** The daemon's log says it, by its words alone and the dial's name after them (cableSession.ts logs each word at
+   *  most once a second). */
+  const logged = (d: IsolatedDaemon, line: string) =>
+    until(`"${line}" in the daemon's log`, () => d.log().split('\n').some((each) => each.includes(`${line} [usb `)), 30_000, 50)
+  /** The dial is told its rows after its press, taken or refused: the first needs frame since [since]. */
+  const answered = (dial: FakeDial, since: number): Promise<DialMessage> =>
+    dial.next((m) => m.t === 'needs', SEEN_MS, 'the rows after the press', since)
+
+  it('✕ on a card clears it on every dial, ends it as ignored, and nothing reaches its agent', async () => {
+    const { d, desk } = await fresh()
+    const pro = await plugged(desk, PRO_NEEDS, 'E2E-P', 'e2:e0:00:00:00:0c')
+    const dial = await plugged(desk, ROUND, 'E2E-B', 'e2:e0:00:00:00:0b')
+    for (const each of [pro, dial]) expect(each.messages.find((m) => m.t === 'welcome')?.features).toContain('needsIgnore')
+    const { engine, caller, cwd } = await startOutside(d, pro)
+    await listed(dial, engine.id)
+    const listening = mod(d, engine.sessionId)
+
+    const id = await rung(d, caller, cwd)
+    for (const each of [pro, dial]) expect(await row(each, (r) => r.id === id, 'the row')).toMatchObject({ kind: 'card', ring: true })
+    const onPro = pro.messages.length
+    const onDial = dial.messages.length
+    pro.send({ t: 'needs.ignore', id })
+    await rowGone(pro, id, onPro)
+    await rowGone(dial, id, onDial)
+    expect(await open(d, caller, cwd)).toEqual([])
+    await closed(d, 'ignored')
+    await logged(d, 'cable: needs.ignore · card')
+
+    // The lists asked for now are the barrier: nothing went to its mod, no prompt reached it, and the row stayed gone.
+    for (const each of [pro, dial]) expect(await listAgain(each)).toEqual([])
+    expect(listening.taken).toEqual([])
+    expect(engine.ran(d, 'UserPromptSubmit')).toBe(false)
+
+    // Pressed on the other dial too, by a hand already on its way: told its rows, and nothing more is cleared or counted.
+    const again = dial.messages.length
+    dial.send({ t: 'needs.ignore', id })
+    expect(rowsOf(await answered(dial, again))).toEqual([])
+    await logged(d, 'cable: needs.ignore · unknown')
+    expect(await listAgain(dial)).toEqual([])
+    expect(went(d, 'ignored')).toBe(1)
+    expect(listening.taken).toEqual([])
+    expect(said(pro, id, 'ring')).toHaveLength(1)
+    expect(said(dial, id, 'ring')).toHaveLength(1)
+    expect(questions(dial, engine.id)).toEqual([])
+    // Nothing came forward.
+    expect(d.opens()).toEqual([])
+    logHolds(d, id, engine.sessionId)
+  })
+
+  it('✕ on an outside permission prompt hides its row until a new prompt, and the prompt stays live', async () => {
+    const { d, desk } = await fresh()
+    const pro = await plugged(desk, PRO_NEEDS, 'E2E-P', 'e2:e0:00:00:00:0c')
+    const dial = await plugged(desk, ROUND, 'E2E-B', 'e2:e0:00:00:00:0b')
+    const claude = new InOrca(d, 'in-orca', children)
+    await claude.hook('SessionStart', { source: 'startup' })
+    for (const each of [pro, dial]) await listed(each, claude.id)
+    await claude.hook('UserPromptSubmit', { prompt: 'say hi' })
+    await dial.next((m) => m.t === 'turn.started' && m.agentId === claude.id, SEEN_MS, 'its turn started')
+    const since = dial.messages.length
+    expect(await claude.asked('printf hi')).toMatchObject({ stdout: '', stderr: '', code: 0 })
+    const wait = await row(dial, (each) => each.agentId === claude.id, 'the row', since)
+    expect(wait).toMatchObject({ kind: 'wait', text: 'printf hi', ring: true })
+    await row(pro, (each) => each.id === wait.id, 'the row on the Pro')
+
+    const onPro = pro.messages.length
+    const onDial = dial.messages.length
+    pro.send({ t: 'needs.ignore', id: wait.id })
+    await rowGone(pro, wait.id, onPro)
+    await rowGone(dial, wait.id, onDial)
+    await logged(d, 'cable: needs.ignore · wait')
+
+    // Its Notification, about 6 s later, is of the same prompt: the row stays gone. The lists are the barrier.
+    await claude.hook('Notification', { message: 'Claude needs your permission', notification_type: 'permission_prompt', permission_mode: 'default' })
+    for (const each of [pro, dial]) expect(await listAgain(each)).toEqual([])
+
+    // A new prompt, with the same words: its row is back under its id, with no ring and no screen.
+    const asksAgain = dial.messages.length
+    expect(await claude.asked('printf hi')).toMatchObject({ stdout: '', stderr: '', code: 0 })
+    expect(await row(dial, (each) => each.id === wait.id, 'the row back', asksAgain)).toMatchObject({ agentId: claude.id, kind: 'wait', text: 'printf hi' })
+    expect(await listAgain(pro)).toMatchObject([{ id: wait.id, kind: 'wait' }])
+    for (const [each, from] of [[pro, onPro], [dial, onDial]] as const) for (const what of ['ring', 'take'] as const) expect(said(each, wait.id, what, from)).toEqual([])
+    expect(said(dial, wait.id, 'ring')).toHaveLength(1)
+
+    // Answered in Orca, the turn goes to its end: the session's Stop.
+    const ended = dial.messages.length
+    await claude.hook('Stop', { stop_hook_active: false })
+    await rowGone(dial, wait.id, ended)
+    for (const each of [pro, dial]) expect(await listAgain(each)).toEqual([])
+    // Nothing was asked of it or typed into it, and nothing came forward.
+    expect(questions(dial, claude.id)).toEqual([])
+    expect(d.opens()).toEqual([])
+    expect(closes(d)).toEqual([])
     logHolds(d, wait.id, claude.sessionId)
   })
 
