@@ -2,6 +2,7 @@
 // "someone is looking at this agent" from "it is mounted somewhere nobody sees".
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:harness/notify/alert_sounds.dart';
 import 'package:harness/state/app_state.dart';
 import 'package:harness/state/pane_preset.dart';
 import 'package:harness/state/terminal_pane.dart';
@@ -95,6 +96,30 @@ void main() {
     app.focusPaneVertically(1);
     expect(app.zoomedPaneId, 1, reason: 'the zoom follows the row');
     expect(lastList(), ['a1']);
+  });
+
+  test('a hidden List row is watched as a background tab\'s pane', () async {
+    app.setPreset(2, PanePreset.list);
+    expect(app.visibleOnTabForTest().map((w) => w.agentId), ['a1']);
+
+    // a2's turn ends while a1's row is shown: news, kept for later.
+    await app.handleEventForTest('m', {
+      'type': 'turn_summary',
+      'agentId': 'a2',
+      'payload': {
+        'notification': {'id': 'result-a2', 'kind': 'done'},
+      },
+    });
+    expect(app.agentUnread.kindFor('m', 'a2'), AlertKind.done);
+    app.seeWatchedAgents();
+    expect(app.agentUnread.kindFor('m', 'a2'), AlertKind.done);
+
+    app.focusPane(2);
+    expect(
+      app.agentUnread.kindFor('m', 'a2'),
+      isNull,
+      reason: 'seen once its row is shown',
+    );
   });
 
   test('minimizing sends an empty list, restoring sends the tiles back', () {
