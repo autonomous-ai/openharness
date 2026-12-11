@@ -472,12 +472,41 @@ describe('eyeLink', () => {
     await settle()
     expect(tries).toBe(2)
 
+    // The fleet's null (the port held, USB not this account's) is no failed open: it is asked again every 5 s.
+    for (let n = 3; n <= 6; n++) {
+      await vi.advanceTimersByTimeAsync(5_000)
+      link.seen([eyePort()], refused)
+      await settle()
+      expect(tries).toBe(n)
+    }
+
     const thrown = async () => { tries++; throw Object.assign(new Error('busy'), { code: 'EBUSY' }) }
-    await vi.advanceTimersByTimeAsync(10_000)
+    await vi.advanceTimersByTimeAsync(5_000)
     link.seen([eyePort()], thrown)
     await settle()
-    expect(tries).toBe(3)
+    expect(tries).toBe(7)
     expect(logs).toContain('[eye] link · open failed (EBUSY)')
+  })
+
+  it('an Eye plugged in again after failed opens is tried at once, and its failure said again', async () => {
+    const { link, logs } = make()
+    let tries = 0
+    const refused = async () => { tries++; throw Object.assign(new Error('denied'), { code: 'EACCES' }) }
+    for (let second = 0; second < 120; second++) {
+      link.seen([eyePort()], refused)
+      await vi.advanceTimersByTimeAsync(1_000)
+    }
+    const before = tries
+    // The person fixed the port's group and plugged it in again: a new attachment waits for no backoff of the last one.
+    link.seen([eyePort(undefined, undefined, '2')], refused)
+    await settle()
+    expect(tries).toBe(before + 1)
+    expect(logs.filter((l) => l === '[eye] link · open failed (EACCES)')).toHaveLength(2)
+    // And its own failures wait 5 s first.
+    await vi.advanceTimersByTimeAsync(5_000)
+    link.seen([eyePort(undefined, undefined, '2')], refused)
+    await settle()
+    expect(tries).toBe(before + 2)
   })
 
   it('an open that keeps failing is tried less and less often and said once, until one succeeds', async () => {
