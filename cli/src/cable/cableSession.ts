@@ -449,7 +449,7 @@ export type OpenReason = 'question'
  *  they focused, or a WezTerm pane or kitty window they focused. The outcome's log line is the cause's own. */
 export type FollowCause = 'prompt' | 'tab' | 'attach' | 'focus' | 'thread' | 'vscode' | 'pane'
 /** What a send answers. `message` is a sentence for the dial, shown in place of the generic one. */
-export type SendOutcome = { ok: true } | { ok: false; machine?: string; reason?: string; message?: string }
+export type SendOutcome = { ok: true; queued?: true } | { ok: false; machine?: string; reason?: string; message?: string }
 /** What a Clarify answers: the agent it reached, whose app then comes forward. */
 export type ClarifyOutcome = SendOutcome & { agentId?: string }
 
