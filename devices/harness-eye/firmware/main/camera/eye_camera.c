@@ -45,8 +45,8 @@ enum {
     CAM_OPT_640x480 = 3,    // its size options 0-3; 4-6 are refused (#5153)
     PREV_W = CAM_W / 2,
     PREV_H = CAM_H / 2,
-    // Power-on to the Himax answering: up to 2.2 s measured (#5153), 0.55 s on the bench's Watcher. The slowest sets
-    // it; the reset pulse's 300 ms is inside it.
+    // Power-on to the Himax answering: up to 2.2 s measured (#5153), 0.55 s on the bench's Watcher. The bound for a
+    // Himax that does not send INIT@STAT; the reset pulse's 300 ms is inside it.
     CAM_BOOT_MS = 2500,
     CAM_ID_MS = 1500,       // the one ask for the booted Himax's id, which it answers in ms; a stop waits at most this
     CAM_HALT_MS = 5000,     // longer than any one step (an sscma command's 2 s, the decode and encode)
@@ -58,6 +58,7 @@ enum {
 #define BIT_IMAGE BIT0   // the callback is done with a sample's image (raw JPEG, or none)
 #define BIT_TAKEN BIT1   // the machine took the last live frame
 #define BIT_STOP BIT2    // end the running job; cleared when the stop's own command runs
+#define BIT_BOOTED BIT3  // the Himax sent INIT@STAT since the last power-on
 
 typedef enum { CMD_ON, CMD_OFF, CMD_LOOK, CMD_LIVE, CMD_SYNC } cmd_kind_t;
 typedef struct {
@@ -102,6 +103,15 @@ static void post_fail_event(uint32_t gen)
 
 // The client's monitor task. The image's base64 is decoded straight from the reply into PSRAM, with no copy of the
 // text; the camera task does the rest.
+// The client's process task, on the Himax's INIT@STAT: only the bit, so that task does no other work.
+static void on_connect(sscma_client_handle_t client, const sscma_client_reply_t *reply, void *ctx)
+{
+    (void)client;
+    (void)reply;
+    (void)ctx;
+    xEventGroupSetBits(s_bits, BIT_BOOTED);
+}
+
 static void on_event(sscma_client_handle_t client, const sscma_client_reply_t *reply, void *ctx)
 {
     (void)client;
@@ -276,6 +286,7 @@ static void power_on(uint32_t gen)
         post_fail(gen, "ready");
         return;
     }
+    xEventGroupClearBits(s_bits, BIT_BOOTED);
     const int64_t t0 = esp_timer_get_time();
     eye_board_himax_power(true);
     s_powered = true;
@@ -284,12 +295,13 @@ static void power_on(uint32_t gen)
     // without freeing them, which would leak on each look.
     sscma_client_reset(s_client);
     s_client->inited = true;
-    // The Himax signals no readiness the client offers, and nothing is asked while it boots: the vendored client's
-    // request list has no lock, and a request that times out frees the queue its reply may still be sent to. So the
-    // wait is the Himax's boot time, on the stop bit so a stop ends it at once, then one ask for its id with a wait
-    // long enough that a booted Himax never misses it.
+    // Nothing is asked while the Himax boots: the vendored client's request list has no lock, and a request that times
+    // out frees the queue its reply may still be sent to. The Himax sends INIT@STAT once booted (438 ms after power-on
+    // on the bench's Watcher, every time, its id answering at once), so the wait ends on that, or on a stop, or at
+    // CAM_BOOT_MS for a Himax that does not send it. Then one ask for its id with a wait long enough that a booted
+    // Himax never misses it.
     const int64_t left_ms = CAM_BOOT_MS - (esp_timer_get_time() - t0) / 1000;
-    if (left_ms > 0) xEventGroupWaitBits(s_bits, BIT_STOP, pdFALSE, pdFALSE, pdMS_TO_TICKS(left_ms));
+    if (left_ms > 0) xEventGroupWaitBits(s_bits, BIT_BOOTED | BIT_STOP, pdFALSE, pdFALSE, pdMS_TO_TICKS(left_ms));
     if (stopping()) return;
     sscma_client_reply_t reply;
     const bool up = sscma_client_request(s_client, CMD_PREFIX CMD_AT_ID CMD_QUERY CMD_SUFFIX, &reply, true,
@@ -421,7 +433,7 @@ static void setup(void)
         ESP_LOGE(TAG, "eye cam fail nomem");
         return;
     }
-    sscma_client_register_callback(s_client, &(sscma_client_callback_t){.on_event = on_event}, NULL);
+    sscma_client_register_callback(s_client, &(sscma_client_callback_t){.on_event = on_event, .on_connect = on_connect}, NULL);
 }
 
 static void camera_task(void *arg)
