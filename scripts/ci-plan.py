@@ -4,9 +4,10 @@
 A PR runs the unit suite of each component it changes and of each suite that reads a changed file (PR_READS), and each
 end-to-end suite (E2E: windows-e2e, linux-e2e, dial-hosts, device-app-e2e, device-app-update, device-app-desktop,
 device-app-install) whose own path list names a changed file; linux-e2e runs the CLI e2e files the PR adds or modifies.
-A change under scripts/, .github/workflows/ or .github/actions/, or to the root's Makefile, makefile or GNUmakefile, in
-any letter case, runs every suite (linux-e2e: its canary; windows-e2e: at least x64, arm64 too for Windows-only code
-such as windows.yml): 14 of the last 100 merges to main up to fa58fc81d7 (5 before). The planner's own scripts
+A change under scripts/, .github/workflows/ or .github/actions/, or to the root's make files (Makefile, makefile,
+GNUmakefile) or Git files (.gitattributes, .gitignore, .gitmodules), in any letter case, runs every suite (linux-e2e:
+its canary; windows-e2e: at least x64, arm64 too for Windows-only code such as windows.yml): 14 of the last 100 merges
+to main up to fa58fc81d7 (5 before). The planner's own scripts
 (PLANNER_FILES: ci-plan.py and local-checks.py) and scripts/tests/, exactly so named, keep their own selection: the
 planner's scripts also run the jobs that run them (windows-e2e; the CLI suite for ci-plan.py), and scripts/tests/ runs
 in process checks, a file of it another job runs selecting that job's suite (ALSO).
@@ -16,7 +17,8 @@ full-checkout tests on a full checkout. A file under scripts/tests/ that only pr
 Merge groups run only the plan and process checks: the PR run already covered the code.
 After GitHub merges main into a PR head whose ci/required passed, a component whose
 inputs main's new commits left untouched reuses that run's result instead of running
-again (docs/validation-and-release.md#reuse-after-update-branch).
+again (docs/validation-and-release.md#reuse-after-update-branch). A shared input (shared(): what runs every suite, and
+the rest of .github/ and scripts/, in any letter case), whether main or the PR changed it, leaves nothing to reuse.
 Checks outside PR CI are listed in docs/validation-and-release.md#what-pr-ci-does-not-run.
 """
 import argparse
@@ -399,6 +401,19 @@ LINUX_E2E_FILES_MAX = 40
 LINUX_E2E_RUNNER_MS = 600_000
 LINUX_E2E_FULL_SHARDS = 10
 
+# website/scripts/listings.spec.ts checks the files directories list Harness from: the root's server.json (the Official
+# MCP Registry; agents-site.spec.ts reads its npm name too), glama.json and the two marketplaces, and from the plugin
+# both name (their `source`) its Cursor, Claude Code and Codex manifests, its two MCP server files, the logo Cursor's
+# manifest names and its skill; it also holds the bundle's tools to the CLI's MCP server and Glama's image to its
+# Dockerfile. agents-site.spec.ts reads the CLI's verbs and checks that the repository pages the agents page links to
+# exist. A root file's name has no folder and the rest are joined from parts: the scan sees none.
+LISTING_FILES = ("server.json", "glama.json", ".claude-plugin/marketplace.json", ".cursor-plugin/marketplace.json",
+                 *(f"plugins/harness/{name}" for name in (".claude-plugin/plugin.json", ".codex-plugin/plugin.json",
+                                                          ".cursor-plugin/plugin.json", ".mcp.json", "mcp.json",
+                                                          "assets/logo.svg", "skills/harness/SKILL.md")),
+                 "cli/src/agentClient/mcp.ts", "cli/docker/harness-mcp/Dockerfile", "cli/src/cli.ts", "README.md",
+                 "cli/README.md", "docs/design/2026-10-11-agent-client.md")
+
 # Reuse after Update branch. Reusing an earlier result needs every file a suite may read outside its own directory,
 # because main's commits were never tested together with this PR: these sets are broad on purpose, as the scan misses a
 # path joined from parts, and a miss here would reuse a stale result. "dir/" is a prefix, else a file.
@@ -459,11 +474,11 @@ DEPENDS = {
     # THIRD_PARTY_NOTICES.md: tui/src/main.rs includes ../THIRD_PARTY_NOTICES.md, which names a root file too.
     "tui": ("THIRD_PARTY_NOTICES.md", "cli/package.json", "os/network.py", "os/onboarding.py", "os/root/usr/bin/hn",
             "tests/fixtures/shared-pane-layouts.json"),
-    # device-install.spec.ts holds the one-line installer's app-list entry to the vectors.
+    # device-install.spec.ts holds the one-line installer's app-list entry to the vectors. LISTING_FILES: above.
     "website": ("backend/src/", "cli/packages/harness-mcp/", "cli/src/agentClient/commands.ts", "cli/src/agentClient/readUsage.ts", "cli/src/lib/newCommand.ts",
                 "cli/src/messages/command.ts", "desktop/lib/core/phone_app_links.dart",
                 "desktop/macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_512.png",
-                "tests/fixtures/app-list-entry-vectors.json"),
+                "tests/fixtures/app-list-entry-vectors.json", *LISTING_FILES),
 }
 # An end-to-end suite reads what the unit suites of the code it runs read, and all of that code: windows.yml builds the
 # PTY host (with the terminal vendored in tui/vendor/) and the serial bridge, and runs the CLI's specs, the dial
@@ -673,10 +688,11 @@ PR_READS = {
             "tests/fixtures/shared-pane-layouts.json"),
     # device-install.spec.ts holds the one-line installer's app-list entry to the vectors.
     # backend/src/lib/: its Hub contract specs import the backend's contract modules, named without an extension.
+    # LISTING_FILES: what listings.spec.ts and agents-site.spec.ts read or check from outside website/ (above).
     "website": ("backend/src/lib/", "cli/packages/harness-mcp/", "cli/src/agentClient/commands.ts", "cli/src/agentClient/readUsage.ts", "cli/src/lib/newCommand.ts",
                 "cli/src/messages/command.ts", "desktop/lib/core/phone_app_links.dart",
                 "desktop/macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_512.png",
-                "tests/fixtures/app-list-entry-vectors.json"),
+                "tests/fixtures/app-list-entry-vectors.json", *LISTING_FILES),
     # windows.yml loads ci-plan.py, and with it local-checks.py, for its spec list: x64 alone, neither is Windows-only.
     "windows-e2e": tuple(sorted(PLANNER_FILES)),
 }
@@ -723,10 +739,10 @@ NOT_READS = {
     "website/src/app/download/page.spec.tsx": ("test data: text the page must not show", {"desktop/"}),
     "website/src/app/hub/publish/page.spec.tsx": ("test data: a file in an upload", {"docs/"}),
 }
-# Inputs every suite shares: a change here reruns everything, and a PR that changes them
-# never reuses (PR CI runs the PR's own planner and workflow; the merge helper is in scripts/).
+# Inputs every suite shares (shared()): what runs every suite, and the rest of these folders, which keep their own
+# selection: the planner's scripts, scripts/tests/ and GitHub's other settings. A change on main reruns everything after
+# Update branch, and a PR that changes one never reuses (PR CI runs the PR's own planner and workflows).
 SHARED_PREFIXES = (".github/", "scripts/")
-SHARED_FILES = {"Makefile", ".gitattributes", ".gitignore", ".gitmodules"}
 LOCKS_AND_TOOLCHAINS = {
     "package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "pnpm-workspace.yaml", "bun.lockb",
     "bun.lock", "Cargo.lock", "pubspec.lock", "go.sum", "go.mod", "go.work", "go.work.sum", "uv.lock", "poetry.lock",
@@ -909,19 +925,34 @@ def select(paths, present=None):
 CI_WORKFLOW = ".github/workflows/ci.yml"
 # What runs every suite, compared case-folded, and upper-cased then folded too: elsewhere the planner compares paths
 # exactly, and a runner's file system may not, some by simple upper case (a dotless i uppercases to I).
-EVERY_SUITE_FILES = frozenset({"makefile", "gnumakefile"})
+# The root's Git files: they change what every job's checkout holds (line endings, submodules) or counts as untracked.
+EVERY_SUITE_FILES = frozenset({"makefile", "gnumakefile", ".gitattributes", ".gitignore", ".gitmodules"})
 EVERY_SUITE_FOLDERS = ("scripts/", ".github/workflows/", ".github/actions/")
+
+
+def folded(path):
+    """The path case-folded, and upper-cased then folded."""
+    return path.casefold(), path.upper().casefold()
 
 
 def runs_every_suite(path):
     """Whether a change to the path runs every suite: anything under scripts/, .github/workflows/ or .github/actions/,
-    and the root's make files, in any letter case, but the planner's own scripts and scripts/tests/, exactly so named,
-    which keep their own selection (scripts/tests/ runs in process checks; ALSO selects the job that runs one of its
-    files)."""
+    and the root's make and Git files, in any letter case, but the planner's own scripts and scripts/tests/, exactly so
+    named, which keep their own selection (scripts/tests/ runs in process checks; ALSO selects the job that runs one of
+    its files)."""
     if path in PLANNER_FILES or path.startswith("scripts/tests/"):
         return False
-    return any(folded in EVERY_SUITE_FILES or folded.startswith(EVERY_SUITE_FOLDERS)
-               for folded in (path.casefold(), path.upper().casefold()))
+    return any(name in EVERY_SUITE_FILES or name.startswith(EVERY_SUITE_FOLDERS) for name in folded(path))
+
+
+def shared(path):
+    """Why the path is an input every suite shares, or None: a change that runs every suite, or the rest of .github/
+    and scripts/, in any letter case."""
+    if runs_every_suite(path):
+        return "a change that runs every suite"
+    if any(name.startswith(SHARED_PREFIXES) for name in folded(path)):
+        return "the planner, a script's test or a GitHub setting"
+    return None
 
 
 def covers(entry, path):
@@ -936,8 +967,9 @@ def inert(path):
 
 def shared_input(path):
     """Why a changed path invalidates every suite, or None."""
-    if path.startswith(SHARED_PREFIXES) or path in SHARED_FILES:
-        return "workflow, CI script, merge tool or repository setting"
+    reason = shared(path)
+    if reason:
+        return reason
     if PurePosixPath(path).name in LOCKS_AND_TOOLCHAINS:
         return "lockfile or toolchain pin"
     if not owners(path) and not inert(path):
@@ -978,7 +1010,7 @@ def update_parents(root, head, base):
 def own_shared_change(root, head, base):
     """A shared input this PR itself changes (its own CI runs its own planner), or None."""
     own = changed_paths(root, git(root, "merge-base", base, head), head)
-    return next((path for path in own if path.startswith(SHARED_PREFIXES) or path in SHARED_FILES), None)
+    return next((path for path in own if shared(path)), None)
 
 
 # A changed path the job summary's Markdown may name.
