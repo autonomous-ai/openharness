@@ -80,6 +80,7 @@ import { apiCommand, apiUsage } from './lib/apiCommand.js'
 import { connectionsCommand, connectionsUsage } from './lib/connectors/command.js'
 // Static, not import(): --help prints DEVICE_USAGE, so the module loads at start anyway, and the core and services never load cli.ts.
 import { DEVICE_USAGE, runDeviceCommand } from './deviceClaude/command.js'
+import { EYE_USAGE, runEye } from './eye/command.js'
 import { writeStdoutLine } from './deviceClaude/inboxCommand.js'
 import { vscodeExtensionDeps } from './devices/vscodeExtension.js'
 import { carriedClaudePlugin, claudeRun, claudeRunIn } from './devices/claudePlugin.js'
@@ -273,6 +274,9 @@ ${apiUsage}
 ${connectionsUsage}
 
 ${DEVICE_USAGE}
+
+Harness Eye:
+  ${EYE_USAGE}
 
 Browser end-to-end encryption:
   harness autonomous-device <command>     pair/status/list/revoke an Autonomous device; addon state/propose/proposal
@@ -3231,6 +3235,16 @@ switch (cmd) {
       env: process.env,
       cwd: process.cwd(),
       write: writeStdoutLine,
+      out: (line) => console.log(line),
+      err: (line) => console.error(line),
+    }).then((code) => { process.exitCode = code }).catch(onError)
+    break
+  case 'eye':
+    // An agent in a Harness pane asks the Eye to see or hear the device under test (eye/command.ts).
+    runEye(rest, {
+      dataDir: env.ADAPTER_DATA_DIR,
+      env: process.env,
+      cwd: process.cwd(),
       out: (line) => console.log(line),
       err: (line) => console.error(line),
     }).then((code) => { process.exitCode = code }).catch(onError)
