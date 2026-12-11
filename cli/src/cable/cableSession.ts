@@ -1012,7 +1012,8 @@ export class CableSession {
    *  its boot hello twice greeted the second time as a keepalive, and the first welcome's asks, after it, sent machines
    *  three times and swarms, the library and the drawer twice (#5236). */
   private greetWaits = false
-  /** This session's machines.list sent the machines: the agents.list behind it leaves them out of its push (#5236). */
+  /** This session's machines.list sent the machines: the agents.list behind it leaves them out of its push (#5236). Not
+   *  when its send failed: that push sends them. */
   private machinesAnswered = false
   /** The greetings waiting for the reads their attach started (awaitAttachReads): while any does, no list goes, as the
    *  last one's own push follows. A tick's list inside that wait lacked their rows and, with the agent the dial was on
@@ -1880,10 +1881,8 @@ export class CableSession {
             // which is the whole reason the branch exists.
             await this.pushAgents(true)
           } catch (error) {
-            // The dial holds none of the lists, and the keys still name those sent before it greeted: cleared, the tick's
-            // unforced syncs send them. Only here: cleared as the greeting starts, a tick inside the attach wait sent
-            // swarms twice.
-            this.lastMachinesKey = this.lastSwarmsKey = this.lastAgentsKey = this.lastRecentsKey = ''
+            // Only here, not as the greeting starts: cleared then, a tick inside the attach wait sent swarms twice.
+            this.forgetSent()
             throw error
           } finally {
             // The push's drawer left its questions to here, after it; or the push failed before the drawer, and every
@@ -1925,12 +1924,18 @@ export class CableSession {
         // twice, #5236), unless that send still waits for its turn: the push joins it, which keeps them ahead of its lists.
         const machines = !this.machinesAnswered || this.listSlots.has('machines')
         this.machinesAnswered = false
-        if (this.greeting) {
-          if (this.keptAlive && !this.greetWaits) await this.pushAgents(false, machines)
-          return
+        try {
+          if (this.greeting) {
+            if (this.keptAlive && !this.greetWaits) await this.pushAgents(false, machines)
+            return
+          }
+          this.needsDial.greeted(performance.now())
+          await this.pushAgents(false, machines)
+        } catch (error) {
+          // The dial asked because it holds none: as a greeting's, what this push failed to say is the tick's (#5236).
+          this.forgetSent()
+          throw error
         }
-        this.needsDial.greeted(performance.now())
-        await this.pushAgents(false, machines)
         if (!this.keptAlive) return
         await this.syncRecents(true)
         await this.syncClock('session')
@@ -1952,7 +1957,15 @@ export class CableSession {
         // A keepalive while the first greeting's push has yet to start: that push sends the machines (#5236).
         if (this.greeting && this.greetWaits) return
         this.machinesAnswered = true
-        await this.syncMachines(true)
+        try {
+          await this.syncMachines(true)
+        } catch (error) {
+          // It sent nothing, and the key still names the list before the reboot: the agents.list behind it sends them, or,
+          // already pushing without them, the poll (#5236).
+          this.machinesAnswered = false
+          this.lastMachinesKey = ''
+          throw error
+        }
         return
       case 'machine.select':
         await this.selectMachine(str('machineId') ?? '')
@@ -3836,6 +3849,18 @@ export class CableSession {
       this.attachReading--
       clearTimeout(timer)
     }
+  }
+
+  /**
+   * A push to a dial that holds none of what it says (a greeting's, an agents.list's) failed. The keys still name what was
+   * sent before, and the tick sends only what differs from them: cleared, it sends the lists, the apps and the Recents, and
+   * the time, which it would hold for its period or, first sent by the greeting, never send (#5236). Only on a failure: more
+   * bytes on purpose. Not the library, which goes again every ten seconds, nor the Needs you rows, which start over as the
+   * dial greets or asks (needsDial.greeted).
+   */
+  private forgetSent(): void {
+    this.lastMachinesKey = this.lastSwarmsKey = this.lastAgentsKey = this.lastAppsKey = this.lastRecentsKey = ''
+    this.clockAt = 0
   }
 
   /** Attach: tell the dial everything, whether or not any of it looks unchanged from here. `greets`: the push a greeting
