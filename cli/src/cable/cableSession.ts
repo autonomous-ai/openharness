@@ -1020,6 +1020,10 @@ export class CableSession {
    *  before a replug not in it, landed the first agent over that record. A count, not a flag: a dial back on new firmware
    *  greets again inside the first wait, and that wait's end let the first greeting's list go before the new reads. */
   private attachReading = 0
+  /** The one rule for that wait: no list, drawer or clock goes, as the greeting's push sends each whole after it. A tick
+   *  or a host's sync inside it sent the machines, swarms, library, Recents and drawer, and the push sent each again
+   *  (#5238). */
+  private listsWait(): boolean { return this.attachReading > 0 }
 
   /** For the greeting's log line: which capabilities this hello named, or nothing. */
   private capabilitiesNamed(): string {
@@ -1174,6 +1178,7 @@ export class CableSession {
       if (!open) return started()
       return this.queued(async () => {
         started()
+        if (this.listsWait()) return
         // Queued on a port that has closed since: the next port's welcome starts its own sends.
         if (welcomed === this.welcomed) await body(slot.force)
       })
@@ -3601,10 +3606,10 @@ export class CableSession {
   /** `ring` false: only the app list, which a pick the host ignored is answered with. */
   private async syncAgentsNow(force: boolean, ring = true): Promise<void> {
     // Not even read: on a dial that says appFilter, a read without the app's rows turns the shown app away from it.
-    if (this.attachReading) return
+    if (this.listsWait()) return
     const { agents: full, tab, total, view, apps } = await this.agentSnapshot()
     // A read under way as the dial greeted lacks the rows the greeting waits for.
-    if (this.attachReading) return
+    if (this.listsWait()) return
     // A ring that, with the tiles the dial holds, is more than RING_PLACES goes in two steps. The firmware adds a list's
     // agents before it removes the tiles the list no longer names, and refuses one past RING_PLACES (app_main.c
     // refresh_projects, ui_habitat.c ensure): such a list lost every agent the dial did not hold. Diego, 2026-11-20
@@ -4050,7 +4055,8 @@ export class CableSession {
   private async syncClock(forced?: 'session' | 'resync'): Promise<void> {
     if (!this.clockOn) return
     await this.queued(async () => {
-      if (!this.clockOn || (!forced && this.clockAt === -Infinity)) return
+      // A greeting anew in this session has a clockAt: its tick inside the wait would go ahead of the push's.
+      if (!this.clockOn || this.listsWait() || (!forced && this.clockAt === -Infinity)) return
       const { offsetMin, h24 } = this.host.localClock!()
       const now = Date.now()
       const why = forced
@@ -4505,6 +4511,7 @@ export class CableSession {
   async replaceNotifications(
     items: UnreadNotification[] = this.host.listUnread({ needs: this.needs }),
   ): Promise<void> {
+    if (this.listsWait()) return
     const replay = { seen: new Set<string>() }
     this.notificationReplay = replay
     const link = this.link

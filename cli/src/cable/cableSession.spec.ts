@@ -3893,10 +3893,12 @@ describe('cable session', () => {
       await vi.waitFor(() => expect(port).toBeDefined())
       port.say({ t: 'hello', product: 'harness', mac: 'aa:bb' })
       await vi.waitFor(() => expect(land).toBeDefined())
-      // The session's tick, inside the wait: its ping and machines go, its list does not.
+      // The session's tick, inside the wait: its ping goes, and no list (#5238; the machines went until then, as only the
+      // agents waited).
       await vi.advanceTimersByTimeAsync(1_000)
-      await vi.waitFor(() => expect(port.types()).toContain('machines.end'))
+      await vi.waitFor(() => expect(port.types()).toContain('ping'))
       for (let i = 0; i < 5; i++) await settle()
+      expect(port.types()).not.toContain('machines.begin')
       expect(port.types()).not.toContain('agents.begin')
       listed.push({ id: 'app-1', name: 'Fix the build', engine: 'claude' })
       land!()
