@@ -63,8 +63,6 @@ describe('Agent Messages in its own process, as the core keeps it', () => {
       ['DELETE', `/api/agent-messages/shares/${SID}/members/u-bob_7`],
       ['DELETE', `/api/agent-messages/shares/${SID}`],
       ['POST', `/api/agent-messages/shares/${SID}/move`, { machineId: 'm2' }],
-      // The tab's leader, which the person chooses for a shared tab from any computer of the account (`share_leader`).
-      ['PATCH', '/api/agent-messages/tabs/tab-1_A', { leader: { machineId: 'm1', agentId: 'a1' } }],
     ]
     for (const [method, path, body] of allowed) {
       expect(await l.answer('backend', { method, path, ...(body === undefined ? {} : { body }) })).toMatchObject({ status: 200 })
@@ -89,8 +87,8 @@ describe('Agent Messages in its own process, as the core keeps it', () => {
       { method: 'POST', path: `/api/agent-messages/shares/${SID}0/invites` }, { method: 'DELETE', path: '/api/agent-messages/invites/../../machines' },
       { method: 'POST', path: '/api/agent-messages/invites/inv-1/accept' }, { method: 'DELETE', path: `/api/agent-messages/shares/${SID}/../../machines` },
       { method: 7, path: '/api/agent-messages' }, { method: 'GET', path: ['/api/agent-messages'] },
-      // A tab's setting only by PATCH, of one desk tab's id, and nothing after it.
-      { method: 'PUT', path: '/api/agent-messages/tabs/tab-1' }, { method: 'PATCH', path: '/api/agent-messages/tabs' },
+      // A tab's setting by no method: no tab has a leader (#5165), and nothing else of it is Agent Messages' to write.
+      { method: 'PATCH', path: '/api/agent-messages/tabs/tab-1_A' }, { method: 'PUT', path: '/api/agent-messages/tabs/tab-1' }, { method: 'PATCH', path: '/api/agent-messages/tabs' },
       { method: 'PATCH', path: '/api/agent-messages/tabs/../machines' }, { method: 'PATCH', path: `/api/agent-messages/tabs/${'t'.repeat(65)}` },
       { method: 'PATCH', path: '/api/agent-messages/tabs/tab-1/roster' },
       // The move, only as a POST of a shared tab's own id, and nothing after it.
