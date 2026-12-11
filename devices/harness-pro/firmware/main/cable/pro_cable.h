@@ -22,6 +22,9 @@ bool pro_cable_send_open(const char *agent_id, const char *row_id, bool swipe);
 bool pro_cable_clarify(const char *id, const char *request);
 // needs.text {id}: only to a daemon that answers it (welcome.features names needs and needsText), id 1..15 B.
 bool pro_cable_needs_text(const char *id);
+// needs.ignore {id}: the card's ✕ clears its row on every dial. Only to a daemon that takes it (welcome.features names
+// needs and needsIgnore), id 1..15 B; otherwise false, sending nothing.
+bool pro_cable_needs_ignore(const char *id);
 // app.pick: the person chose an app's ring. False, sending nothing, for an id that could not have arrived whole
 // (NULL, "" or CABLE_APP_ID_MAX bytes or more): a cut id would name another app.
 bool pro_cable_send_app_pick(const char *app);
@@ -48,6 +51,7 @@ bool pro_cable_voice_cancel(const char *upload_id);                   // voice.a
 // ---- state ----
 bool pro_cable_connected(void);          // a welcome arrived, the host is still there and the daemon has not gone quiet
 bool pro_cable_library_supported(void);  // welcome.features names player.library
+bool pro_cable_needs_ignore_supported(void);   // welcome.features names needs and needsIgnore
 
 const char *pro_cable_fw_version(void);
 

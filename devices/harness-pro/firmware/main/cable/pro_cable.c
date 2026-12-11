@@ -360,6 +360,16 @@ bool pro_cable_needs_text(const char *id)
     return send_json(root);
 }
 
+bool pro_cable_needs_ignore_supported(void) { return supports(CABLE_FEATURE_NEEDS | CABLE_FEATURE_NEEDS_IGNORE); }
+
+bool pro_cable_needs_ignore(const char *id)
+{
+    if (!pro_cable_needs_ignore_supported() || !id || !id[0] || !row_fits(id)) return false;
+    cJSON *root = msg("needs.ignore");
+    msg_string(&root, "id", id);
+    return send_json(root);
+}
+
 bool pro_cable_send_app_pick(const char *app)
 {
     if (!app || !app[0] || strlen(app) >= CABLE_APP_ID_MAX) return false;
