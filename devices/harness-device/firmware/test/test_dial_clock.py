@@ -88,6 +88,9 @@ static const char *cable_fw_version(void) { return "0.0.99"; }
 static bool device_mac_str(char *out, size_t n) { snprintf(out, n, "aa:bb"); return true; }
 static void msg_settings(cJSON **root) { (void)root; }
 static size_t pet_store_held(char ids[][17], size_t max) { (void)ids; (void)max; return 0; }
+// What handle_clock asks of the screen (ui_screens.h): a redraw of the pets, counted.
+static unsigned redraws;
+void ui_pets_changed(void) { redraws++; }
 '''
 code += defines('CABLE_PRODUCT', 'CABLE_PROTO_VERSION')
 code += defines('PET_STORE_MAX_PACKS', source=(MAIN / 'pet_store.h').read_text())
@@ -169,11 +172,13 @@ static void clock_frames(void) {
         frame(json);
         CHECK(!dial_clock_local(5000, &l), "bad frame %u set the clock: %s", i, json);
     }
+    CHECK(redraws == 0, "a dropped frame redrew the pets %u times", redraws);
     // A whole frame sets it: 1 Dec 00:00 UTC at -60 is 30 Nov 23:00 here.
     snprintf(json, sizeof json, "{\"t\":\"clock\",\"epochS\":%lld,\"offsetMin\":-60,\"h24\":false}", dec1);
     frame(json);
     CHECK(reads(5000, 2026, 11, 30, 23, 0), "the frame did not set 30 Nov 23:00");
     CHECK(!dial_clock_xmas_season(5000), "30 Nov is the season");
+    CHECK(redraws == 0, "a frame out of season, as before any frame, redrew the pets %u times", redraws);
     // An hour later on the dial's clock it is 1 Dec.
     CHECK(reads(5000 + 3600000, 2026, 12, 1, 0, 0) && dial_clock_xmas_season(5000 + 3600000), "an hour on is not 1 Dec");
     // An offset out of range keeps the clock it had, as the Pro does.
@@ -181,17 +186,45 @@ static void clock_frames(void) {
     snprintf(json, sizeof json, "{\"t\":\"clock\",\"epochS\":%lld,\"offsetMin\":900,\"h24\":true}", dec1 + 86400 * 30);
     frame(json);
     CHECK(reads(5000, 2026, 11, 30, 23, 0), "a dropped frame changed the clock");
+    CHECK(redraws == 0, "a dropped frame redrew the pets %u times", redraws);
     // The range's own ends are taken, and the frame's time is the dial's clock when it came.
     snprintf(json, sizeof json, "{\"t\":\"clock\",\"epochS\":%lld,\"offsetMin\":840,\"h24\":true}", dec1);
     frame(json);
     CHECK(reads(9000, 2026, 12, 1, 14, 0), "offsetMin 840 not taken");
+    CHECK(redraws == 1, "the first frame in season redrew the pets %u times, not once", redraws);
     snprintf(json, sizeof json, "{\"t\":\"clock\",\"epochS\":%lld,\"offsetMin\":-720,\"h24\":true}", dec1);
     frame(json);
     CHECK(reads(9000, 2026, 11, 30, 12, 0) && reads(9000 + 60000, 2026, 11, 30, 12, 1), "offsetMin -720 not taken");
+    CHECK(redraws == 2, "the frame out of season again redrew the pets %u times in all, not twice", redraws);
     // A payload under `p` has no `t` of its own (handle_message passes `p` when there is one): taken the same.
     snprintf(json, sizeof json, "{\"epochS\":%lld,\"offsetMin\":0,\"h24\":true}", dec1);
     frame(json);
     CHECK(reads(9000, 2026, 12, 1, 0, 0), "the payload not taken");
+    CHECK(redraws == 3, "the payload in season redrew the pets %u times in all, not three", redraws);
+}
+
+// A face that never animates (quiet, nap, offline) is drawn again only when asked. The season ends at 26 Dec 00:00
+// between two frames ten minutes apart: the frame after midnight must ask, though the clock it replaces already reads
+// 26 Dec too.
+static void season_redraws(void) {
+    char json[160];
+    const long long dec25 = rows[5].epoch;   // 2026-12-25 23:59 UTC
+    dial_clock_test_now(20000);
+    snprintf(json, sizeof json, "{\"t\":\"clock\",\"epochS\":%lld,\"offsetMin\":0,\"h24\":true}", dec25 - 240);
+    frame(json);
+    redraws = 0;
+    snprintf(json, sizeof json, "{\"t\":\"clock\",\"epochS\":%lld,\"offsetMin\":0,\"h24\":true}", dec25 - 60);
+    frame(json);
+    CHECK(redraws == 0, "a frame still in season redrew the pets %u times", redraws);
+    dial_clock_test_now(20000 + 600000);   // ten minutes on: 26 Dec 00:08
+    CHECK(!dial_clock_xmas_season(20000 + 600000), "26 Dec 00:08 is the season");
+    snprintf(json, sizeof json, "{\"t\":\"clock\",\"epochS\":%lld,\"offsetMin\":0,\"h24\":true}", dec25 + 540);
+    frame(json);
+    CHECK(redraws == 1, "the first frame after the season redrew the pets %u times, not once", redraws);
+    dial_clock_test_now(20000 + 1200000);
+    snprintf(json, sizeof json, "{\"t\":\"clock\",\"epochS\":%lld,\"offsetMin\":0,\"h24\":true}", dec25 + 1140);
+    frame(json);
+    CHECK(redraws == 1, "a second frame after the season redrew the pets again");
 }
 
 static void hello_says_clock(void) {
@@ -208,6 +241,7 @@ static void hello_says_clock(void) {
 int main(void) {
     no_frame_no_date();
     clock_frames();
+    season_redraws();
     local_dates();
     newer_frame_wins();
     hello_says_clock();
