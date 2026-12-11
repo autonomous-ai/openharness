@@ -183,42 +183,65 @@ class _PaneListColumnState extends State<PaneListColumn> {
   /// Each built row's box, to bring the selected one into view.
   final _rowKeys = <int, GlobalKey>{};
 
+  /// The rows last seen, to end a drag when they change.
+  List<TerminalPane> _rows = const [];
+
   /// The selected row and its place, revealed again when either changes.
   (int, int)? _shown;
 
   @override
   void initState() {
     super.initState();
-    widget.app.addListener(_selectionChanged);
-    _selectionChanged();
+    widget.app.addListener(_appChanged);
+    _appChanged();
   }
 
   @override
   void didUpdateWidget(PaneListColumn oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.app != widget.app) {
-      oldWidget.app.removeListener(_selectionChanged);
-      widget.app.addListener(_selectionChanged);
-      _selectionChanged();
+      oldWidget.app.removeListener(_appChanged);
+      widget.app.addListener(_appChanged);
+      _appChanged();
     }
   }
 
   @override
   void dispose() {
-    widget.app.removeListener(_selectionChanged);
+    widget.app.removeListener(_appChanged);
     _scroll.dispose();
     super.dispose();
   }
 
-  void _selectionChanged() {
+  void _appChanged() {
+    final rows = paneListRows(widget.app.panes);
+    if (!listEquals(rows, _rows)) {
+      _rows = rows;
+      _endDrag();
+    }
     final selected = widget.app.paneListSelected;
     final shown = selected == null
         ? null
-        : (selected.id, paneListRows(widget.app.panes).indexOf(selected));
+        : (selected.id, rows.indexOf(selected));
     if (shown == _shown) return;
     _shown = shown;
     if (shown != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _reveal(shown));
+    }
+  }
+
+  /// A drag holds the places it started with, so a row added or closed
+  /// elsewhere ends it before the list changes, as Flutter asks: else the
+  /// wrong row drops, or the dragged one is drawn twice.
+  void _endDrag() {
+    for (final key in _rowKeys.values) {
+      final row = key.currentContext;
+      // The dragged row is drawn above the list, where no list is found.
+      final list = row == null ? null : SliverReorderableList.maybeOf(row);
+      if (list != null) {
+        list.cancelReorder();
+        return;
+      }
     }
   }
 
