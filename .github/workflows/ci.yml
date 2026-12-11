@@ -148,6 +148,10 @@ jobs:
       group: ci-${{ github.event_name }}-${{ github.event.action || 'run' }}-${{ github.event.pull_request.number || github.run_id }}-process-checks
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     needs: plan
+    # pull-requests: read for the PR's live body, where the local receipts are (scripts/local-checks.py).
+    permissions:
+      contents: read
+      pull-requests: read
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
@@ -179,6 +183,7 @@ jobs:
         id: local
         env:
           CI_PLAN_PATH: ${{ runner.temp }}/ci-plan/ci-plan.json
+          GITHUB_TOKEN: ${{ github.token }}
         run: python3 scripts/local-checks.py
       - name: Validation deadlines, cleanup, receipts and release version guards
         # The fixtures commit in temporary repositories. Each commit starts a detached
