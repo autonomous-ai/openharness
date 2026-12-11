@@ -3,6 +3,7 @@
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/state/app_state.dart';
+import 'package:harness/state/pane_preset.dart';
 import 'package:harness/state/terminal_pane.dart';
 import 'package:harness/ws/ws_conn.dart';
 
@@ -73,6 +74,26 @@ void main() {
   test('a zoomed tile is the only one on screen', () {
     app.focusPane(1);
     app.toggleZoomPane();
+    expect(lastList(), ['a1']);
+  });
+
+  test('a List tab names only the selected pane', () {
+    app.setPreset(2, PanePreset.list);
+    expect(lastList(), ['a1'], reason: 'the first row, with nothing focused');
+    app.focusPane(2);
+    expect(lastList(), ['a2']);
+    app.focusPaneVertically(1);
+    expect(lastList(), ['a1']);
+  });
+
+  test('zoom in List names the zoomed pane', () {
+    app.setPreset(2, PanePreset.list);
+    app.focusPane(2);
+    app.toggleZoomPane();
+    expect(app.zoomedPaneId, 2);
+    expect(lastList(), ['a2']);
+    app.focusPaneVertically(1);
+    expect(app.zoomedPaneId, 1, reason: 'the zoom follows the row');
     expect(lastList(), ['a1']);
   });
 
