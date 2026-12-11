@@ -1972,10 +1972,11 @@ const DEVICE_LINK_DOWN = deviceDown(503, 'UNAVAILABLE', 'The Wi-Fi device link i
  * phone offers, offer skip reasons and Add Phone pairing sources. 7: Import an agent running on this Mac
  * (`ui_desktop_agent_import_*`, task #2379). 8: How a Team account's removal from the computer ended
  * (`ui_desktop_team_account_removal_*`, 2026-11-10). 9: an agent's Browser panel opened (`agent_browser_opened`).
- * 10: Hachi's window counters (docs/design/2026-11-12-hachi.md, Measures). Raise it with each name the Desktop gates on
- * it (`ProductHealthMeasure.vocabulary`, `ProductFlow.vocabulary`), in the pull request that lets the gateway take it.
+ * 10: Hachi's window counters (docs/design/2026-11-12-hachi.md, Measures). 11: the Layout palette's choice
+ * (`ui_desktop_layout_chosen_*`, #5144). Raise it with each name the Desktop gates on it (`ProductHealthMeasure.vocabulary`,
+ * `ProductFlow.vocabulary`), in the pull request that lets the gateway take it.
  */
-export const APP_USAGE_VOCABULARY = 10
+export const APP_USAGE_VOCABULARY = 11
 export const APP_USAGE_VOCABULARY_HEADER = 'x-harness-usage-vocabulary'
 
 /** What a route of the account answers while the gateway is down or does not answer in time, as it did in the core. */

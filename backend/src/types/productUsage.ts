@@ -272,6 +272,9 @@ export const PRODUCT_USAGE_HACHI_METRICS = [
   ...(['under_1m', '1m_to_15m', 'over_15m'] as const).map(bucket => `hachi_needs_person_answer_${bucket}` as const),
   'hachi_open_failed_home_asleep', 'hachi_open_failed_create_failed', 'hachi_mailbox_failed',
 ] as const
+/** The Layout palette's choice (docs/plans/2026-12-11-desktop-list-layout-design.md, Design): one count per choice
+ * applied, List or a grid shape. Names only: never a pane count, a tab or a shape. */
+export const PRODUCT_USAGE_LAYOUT_METRICS = ['ui_desktop_layout_chosen_list', 'ui_desktop_layout_chosen_grid'] as const
 export const PRODUCT_USAGE_METRICS = [
   ...PRODUCT_HEALTH_METRICS,
   'active_installation_days', 'working_installation_days', 'first_work_installations',
@@ -314,6 +317,7 @@ export const PRODUCT_USAGE_METRICS = [
   ...PRODUCT_USAGE_AGENT_KEYS_METRICS,
   ...PRODUCT_USAGE_AGENT_MESSAGES_METRICS,
   ...PRODUCT_USAGE_HACHI_METRICS,
+  ...PRODUCT_USAGE_LAYOUT_METRICS,
   // Written by the backend itself: a report that named counters this backend does not know yet, which
   // it kept without them (routes/productUsage.ts). One per report, never the names.
   'health_cli_report_unknown_metric', 'health_desktop_report_unknown_metric', 'health_phone_report_unknown_metric',
