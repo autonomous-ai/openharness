@@ -8176,16 +8176,21 @@ describe('the Needs you rows (docs/plans/2026-11-30-notice-reply-design.md, "The
   const marks = (port: LoopbackPort) => ofType(port, 'needs').map((m) =>
     (m.items as Array<{ id: string; ring?: true; take?: true }>).map(({ id, ring, take }) => `${id}${ring ? ' r' : ''}${take ? ' t' : ''}`))
   const clear = (port: LoopbackPort) => { port.sent.length = 0 }
-  // The session's clock stands still but for a tick, so everything a message sets off has gone after a few turns.
-  const settled = async () => { for (let i = 0; i < 5; i++) await settle() }
+  // The session's clock stands still but for a tick, so everything a message sets off has gone after a few turns. Turns of
+  // setImmediate, which no clock here holds: a desk's may hold the session's timeouts.
+  const settled = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r)) }
   const tick = async () => {
     vi.advanceTimersByTime(1_000)
     await settled()
   }
 
-  /** What the devices hold: the rows, the drawer rows of the cards and the waits, and the window's news. */
-  function desk(over: Partial<CableHost> = {}) {
-    vi.useFakeTimers({ toFake: ['Date', 'performance', 'setInterval', 'clearInterval'], now: 1_700_000_000_000 })
+  /** What the devices hold: the rows, the drawer rows of the cards and the waits, and the window's news. [timeouts]: the
+   *  session's timeouts are on the test's clock too. */
+  function desk(over: Partial<CableHost> = {}, timeouts = false) {
+    vi.useFakeTimers({
+      toFake: ['Date', 'performance', 'setInterval', 'clearInterval', ...(timeouts ? ['setTimeout', 'clearTimeout'] as const : [])],
+      now: 1_700_000_000_000,
+    })
     onTestFinished(() => { vi.useRealTimers() })
     const state = { rows: [] as NeedRow[], asked: [] as UnreadNotification[], news: [] as UnreadNotification[] }
     const listUnread = vi.fn((opts?: { needs?: boolean }) => {
@@ -8476,7 +8481,8 @@ describe('the Needs you rows (docs/plans/2026-11-30-notice-reply-design.md, "The
     const ids = (port: LoopbackPort) => ofType(port, 'needs').map((m) => (m.items as Array<{ id: string }>).map(({ id }) => id))
 
     /** A dial greeted with a card, a wait and a pane question, on a desk whose clear takes the row from its list and says
-     *  whether it held it; every log line kept. The desk tells no dial of the change: what the dial is sent is its own. */
+     *  whether it held it; every log line kept. The desk tells no dial of the change: what the dial is sent is its own. Its
+     *  clock holds the session's timeouts: the answer owed to presses refused as too fast waits on one. */
     async function shown(over: Partial<CableHost> = {}, says: Record<string, unknown> = NEEDS) {
       const lines: string[] = []
       const needsIgnore = vi.fn((id: string, _kind: NeedRow['kind']) => {
@@ -8484,7 +8490,7 @@ describe('the Needs you rows (docs/plans/2026-11-30-notice-reply-design.md, "The
         d.state.rows = d.state.rows.filter((row) => row.id !== id)
         return held
       })
-      const d = desk({ log: (line) => { lines.push(line) }, needsIgnore, ...over })
+      const d = desk({ log: (line) => { lines.push(line) }, needsIgnore, ...over }, true)
       d.state.rows = [needRow(), waitRow(), paneRow()]
       const c = await greeted(d.host, says)
       clear(c.port)
@@ -8560,19 +8566,86 @@ describe('the Needs you rows (docs/plans/2026-11-30-notice-reply-design.md, "The
       expect(port.sent).toEqual([])
     })
 
-    it('takes four a second, and a fifth is logged fast, asks the host nothing and is told its rows', async () => {
+    it('takes four a second, and a fifth is logged fast, asks the host nothing and is told its rows as its second ends', async () => {
       const { port, needsIgnore, lines } = await shown()
       needsIgnore.mockReturnValue(false)
       for (let i = 0; i < 5; i++) press(port, CARD_ID)
       await settled()
       expect(needsIgnore).toHaveBeenCalledTimes(4)
       expect(said(lines)).toEqual(['cable: needs.ignore · unknown', 'cable: needs.ignore · fast'])
+      expect(ids(port)).toEqual(Array(4).fill([PANE_ID, WAIT_ID, CARD_ID]))
+      vi.advanceTimersByTime(999)
+      await settled()
+      expect(ids(port)).toHaveLength(4)
+      vi.advanceTimersByTime(1)
+      await settled()
       expect(ids(port)).toEqual(Array(5).fill([PANE_ID, WAIT_ID, CARD_ID]))
-      vi.advanceTimersByTime(1_000)
       press(port, CARD_ID)
       await settled()
       expect(needsIgnore).toHaveBeenCalledTimes(5)
+      expect(ids(port)).toHaveLength(6)
     })
+
+    // A dial that loops: each press answered at once had the daemon build and queue a frame of up to 7,936 B for each,
+    // some 2,000 a second (review of #5179). The presses refused in a second get one answer, as it ends.
+    it('a dial that loops is told its rows at most five times a second: each press taken, and once as the second ends', async () => {
+      const { port, needsIgnore, needRows } = await shown()
+      needRows.mockClear()
+      const start = performance.now()
+      // Four of an id it no longer holds, answered at once; then a row the Pro dropped as it sent each press, refused.
+      for (let i = 0; i < 100; i++) {
+        press(port, i < 4 ? 'nope' : CARD_ID)
+        vi.advanceTimersByTime(5)
+      }
+      await settled()
+      expect(needsIgnore).not.toHaveBeenCalled()
+      expect(ids(port)).toHaveLength(4)
+      // The rows are read for each frame alone: none for a press refused. (The session's own tick reads them each second.)
+      expect(needRows).toHaveBeenCalledTimes(4)
+      vi.advanceTimersByTime(start + 999 - performance.now())
+      await settled()
+      expect(ids(port)).toHaveLength(4)
+      vi.advanceTimersByTime(1)
+      await settled()
+      // The row its refused presses dropped is back.
+      expect(ids(port)).toEqual(Array(5).fill([PANE_ID, WAIT_ID, CARD_ID]))
+      await tick()
+      expect(ids(port)).toHaveLength(5)
+    })
+
+    it('a dial that keeps looping is told its rows at most five times in each second', async () => {
+      const { port } = await shown()
+      const told: number[] = []
+      for (let second = 0; second < 5; second++) {
+        const before = ids(port).length
+        for (let i = 0; i < 100; i++) {
+          press(port, 'nope')
+          vi.advanceTimersByTime(10)
+          await settled()
+        }
+        told.push(ids(port).length - before)
+      }
+      expect(told).toEqual(Array(5).fill(5))
+    })
+
+    it.each(['unplugged', 'stopped'] as const)(
+      'one timer holds the answer owed, none while no press was refused, and none once the dial is %s', async (how) => {
+        const { session, port } = await shown()
+        const timers = vi.getTimerCount()
+        for (let i = 0; i < 4; i++) press(port, 'nope')
+        await settled()
+        expect(vi.getTimerCount()).toBe(timers)
+        for (let i = 0; i < 96; i++) press(port, 'nope')
+        await settled()
+        expect(vi.getTimerCount()).toBe(timers + 1)
+        const sent = ids(port).length
+        if (how === 'stopped') await session.stop()
+        else await port.close('unplugged')
+        // The session's own tick goes with a stop.
+        expect(vi.getTimerCount()).toBe(how === 'stopped' ? timers - 1 : timers)
+        await tick()
+        expect(ids(port)).toHaveLength(sent)
+      })
 
     it('a press of an unknown id counts toward the four', async () => {
       const { port, needsIgnore, lines } = await shown()
