@@ -69,11 +69,16 @@ List<TerminalPane> paneListMoved(
     for (final other in rows)
       if (other != row) other,
   ];
-  // In front of the row it lands before, viewers and all; last past the end.
-  final before = to < others.length
-      ? paneListGroup(rest, others[to]).toSet()
-      : const <TerminalPane>{};
-  final at = before.isEmpty ? rest.length : rest.indexWhere(before.contains);
+  // In front of the row it lands before, and of that row's viewers sitting
+  // right in front of it; last past the end. A viewer elsewhere in the order
+  // (a reorder from another computer moves agent panes only) is not where
+  // its row is, so it places nothing.
+  if (to >= others.length) return rest..addAll(moved);
+  final next = others[to];
+  var at = rest.indexOf(next);
+  while (at > 0 && rest[at - 1].viewsAgent(next.machineId, next.agentId)) {
+    at--;
+  }
   return rest..insertAll(at, moved);
 }
 
