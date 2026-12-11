@@ -5,8 +5,8 @@ October 10, 2026.
 Every harness of the account that is in a tab can message every other, in any tab and on any of the account's
 computers, with one command, `harness send`. Harness delivers each message safely, says who sent it, and shows the
 traffic. Nothing else is built in: no roles, no inbox, no question ledger. The one addition is keys: any harness of the
-account presses keys in another (below). Agents choose their own conventions on top. Until December 10, 2026 a message went only between
-harnesses of one tab ([design](../plans/2026-12-10-account-agent-messages-design.md), #5104).
+account presses keys in another (below). Agents choose their own conventions on top. Until December 10, 2026 a message
+went only between harnesses of one tab ([design](../plans/2026-12-10-account-agent-messages-design.md), #5104).
 
 ## Why
 
@@ -419,7 +419,8 @@ another account's through a shared tab.
 December 8, 2026 ([design](../plans/2026-12-08-leader-sends-keys-design.md), #4886); across the account since
 December 10 ([design](../plans/2026-12-10-account-agent-messages-design.md), #5104); from any harness of the account,
 with no leader, since December 11 ([design](../plans/2026-12-11-remove-tab-leader-design.md), #5165). Any harness of
-the account unsticks another with the keys the person would press: a held message's Enter, a popup's Esc, a dialog's option.
+the account unsticks another with the keys the person would press: a held message's Enter, a popup's Esc, a dialog's
+option.
 
 ```
 harness keys <name> <key> [<key>...]

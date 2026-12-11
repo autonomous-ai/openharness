@@ -1,7 +1,7 @@
 # Builder
 
-- **Check-in.** `harness send` with no arguments lists the account's harnesses by tab. No leader line yet: say so in
-  your own chat and wait for the leader's first line. Send the leader one plain message: your agent, model and effort,
+- **Check-in.** `harness send` with no arguments lists the account's harnesses by tab. No line from the leader yet: say
+  so in your own chat and wait for it. Send the leader one plain message: your agent, model and effort,
   machine and clone path, that the superpowers skills these files name (brainstorming, writing-plans,
   test-driven-development, dispatching-parallel-agents, verification-before-completion, systematic-debugging) are
   present, on Codex that multi-agent is on (`spawn_agent` is among your tools), and `gh auth status`. Anything missing,

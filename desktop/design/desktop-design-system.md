@@ -917,10 +917,9 @@ title and its activity mark, for about 5 seconds or until the pane is focused:
 `→ <names>` on a sender's pane, `← <sender>` on each recipient's, `<sender>`
 after the 14-point `AppIcons.keyboard` on a pane another harness of the account
 pressed keys in (an icon, never the ⌨ character, which Windows draws as a colour
-emoji), and
-`→ rate limited` in the warning colour. A mark is a quieter line of the title's
-type at 70%, its icon in the same ink, one line, truncated with an ellipsis,
-its full text on hover.
+emoji), and `→ rate limited` in the warning colour. A mark is a quieter line of
+the title's type at 70%, its icon in the same ink, one line, truncated with an
+ellipsis, its full text on hover.
 
 Hovering within 44 points of the right or bottom edge reveals one 32-point
 target, inset 8 points and centered along that edge. Use the rounded
