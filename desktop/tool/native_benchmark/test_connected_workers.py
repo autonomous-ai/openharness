@@ -185,8 +185,13 @@ class ClaudeReplayWorkerTest(unittest.TestCase):
             want = tty(b''.join(expected))
             self.assertEqual(worker.read_until(lambda out: len(out) >= len(want)), want)
             worker.take()
+        # Two keys in one read are two keys: one redraw each.
+        worker.type('y z')
+        want = tty(b''.join(key0 + key1 + key0))
+        self.assertEqual(worker.read_until(lambda out: len(out) >= len(want)), want)
+        worker.take()
         state = worker.rpc({})
-        self.assertEqual({k: state[k] for k in ['index', 'keys']}, {'index': 5, 'keys': 3})
+        self.assertEqual({k: state[k] for k in ['index', 'keys']}, {'index': 5, 'keys': 6})
         self.assertEqual(state['pid'], worker.process.pid)
         self.assertGreater(state['bytes'], len(transcript))
 

@@ -83,6 +83,11 @@ class JoinsTest(unittest.TestCase):
         self.assertEqual(key_to_raster([1000], [(1500, 7)], [frame(1, 1, 1, 7, 1200)]),
                          {'values': [], 'unmatched': 1})
 
+    def test_a_change_whose_frame_is_missing_is_unmatched_not_given_a_later_frame(self):
+        # The change after frame 3 began is drawn by frame 4; with no timing for 4, frame 5 is not its raster.
+        self.assertEqual(key_to_raster([1000], [(1500, 3)], [frame(1, 1, 1, 5, 2600)]),
+                         {'values': [], 'unmatched': 1})
+
     def test_typing_with_too_few_rasters_is_rejected(self):
         check_typing({'values': [1] * 95, 'unmatched': 5}, 100)
         with self.assertRaisesRegex(RuntimeError, 'too few keys reached a raster'):
@@ -201,6 +206,16 @@ class PoolTest(unittest.TestCase):
                       'raster (e) 6.5 / 9.6 / 9.6 |', text)
         self.assertIn('| replay-1 | replay | scroll | 40.0 | 10.1 / 11.0 / 15.0 / 50.0 | 0.40 | 5.1 (5.0 / 0.1) | '
                       'frame 12.0 / 22.0 / 22.0 |', text)
+
+    def test_runs_on_main_displays_of_different_rates_are_not_pooled(self):
+        def on(hz, label, success=True):
+            return {**run(label, 'claude', success=success), 'displays': [
+                {'main': False, 'builtIn': True, 'resolution': '1728 x 1117 @ 120.00Hz'},
+                {'main': True, 'builtIn': False, 'resolution': f'3840 x 2160 @ {hz}Hz'}]}
+        pooled = pool([on('60.00', 'claude-1'), on('60.00', 'claude-2'), on('120.00', 'claude-3', success=False)])
+        self.assertEqual(pooled['variants']['claude']['runs'], 3)
+        with self.assertRaisesRegex(ValueError, 'claude pools runs on main displays at 60, 120 Hz'):
+            pool([on('60.00', 'claude-1'), on('120.00', 'claude-2')])
 
     def test_a_run_before_the_daemon_numbers_shows_none(self):
         old = run('replay-1', 'replay')

@@ -7,7 +7,6 @@ Failed and successful run receipts are retained in /private/tmp.
 import http.client
 import json
 import os
-import pwd
 from pathlib import Path
 import shutil
 import socket
@@ -20,6 +19,7 @@ import unittest
 from unittest.mock import patch
 import uuid
 
+import claude_pty
 import connected_run
 
 
@@ -246,15 +246,13 @@ class ConnectedStackTests(unittest.TestCase):
         probed.stdin.close()
         self.assert_stopped(probed, had_daemon=True)
 
-    def test_the_policy_keeps_claude_code_off_the_persons_own_claude_and_keychain(self):
+    def test_the_policy_is_claude_ptys_which_keeps_the_persons_own_folders_daemon_and_keychain_away(self):
         # A pane runs Claude Code under this policy, and a sandbox cannot be nested inside it, so the
-        # stack's own carries claude_pty.py's rules. Checked without reading the person's ~/.claude.
+        # stack's own is claude_pty.py's, whose denials test_claude_pty.py proves on a stand-in home and
+        # port: never the person's ~/.claude or ~/.harness, nor the installed daemon's port.
         child = self.start()
         self.wait_for('stack.json', child)
-        policy = (self.root / 'isolation.sb').read_text()
-        home = pwd.getpwuid(os.getuid()).pw_dir
-        self.assertIn(f'(deny file-read* file-write* (subpath {json.dumps(home + "/.claude")}) '
-                      f'(literal {json.dumps(home + "/.claude.json")}))', policy)
+        self.assertEqual((self.root / 'isolation.sb').read_text(), claude_pty.isolation_policy(self.root))
         refused = subprocess.run(['/usr/bin/sandbox-exec', '-f', str(self.root / 'isolation.sb'),
                                   '/usr/bin/security', 'help'], capture_output=True, text=True, timeout=10)
         self.assertNotEqual(refused.returncode, 0)

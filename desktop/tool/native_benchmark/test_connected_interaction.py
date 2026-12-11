@@ -13,6 +13,7 @@ import subprocess
 import tempfile
 import threading
 import time
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 import uuid
@@ -46,23 +47,29 @@ class OptionsTest(unittest.TestCase):
         args = parse_interaction_args(REQUIRED + CLAUDE)
         self.assertEqual((args.tabs, args.terminals, args.layout, args.printing), ([9], 9, None, 4))
         self.assertEqual((args.pane1, args.session_lines, args.drive), ('claude', 15000, 'native'))
-        self.assertEqual((args.keys, args.rate, args.warmups), (300, 30, 20))
+        # 27 a second: 30 is exactly 2 frames at 60 Hz, which locks every key to one point of the frame.
+        self.assertEqual((args.keys, args.rate, args.warmups), (300, 27, 20))
         self.assertEqual((args.flings, args.wheel_runs), (10, 10))
         self.assertFalse(args.baseline_without_measure)
-        self.assertEqual(variant_name(args), 'claude-9panes-4printing-15000lines-native')
+        self.assertEqual(variant_name(args), 'claude-9panes-4printing-15000lines-native-27ps')
+
+    def test_each_key_rate_is_its_own_variant(self):
+        self.assertEqual(variant_name(parse_interaction_args(REQUIRED + CLAUDE + ['--rate', '30'])),
+                         'claude-9panes-4printing-15000lines-native-30ps')
 
     def test_the_measure_off_run_is_its_own_variant(self):
         args = parse_interaction_args(REQUIRED + ['--pane1', 'replay', '--baseline-without-measure'])
-        self.assertEqual(variant_name(args), 'replay-9panes-4printing-15000lines-native-measure-off')
+        self.assertEqual(variant_name(args), 'replay-9panes-4printing-15000lines-native-27ps-measure-off')
 
     def test_the_desk_shape_is_seven_tabs_of_twenty_four_panes(self):
         args = parse_interaction_args(REQUIRED + CLAUDE + ['--tabs', '12,3,2,2,1,3,1', '--layout', 'mainAndGrid'])
         self.assertEqual((args.tabs, args.terminals, args.layout), ([12, 3, 2, 2, 1, 3, 1], 24, 'mainAndGrid'))
-        self.assertEqual(variant_name(args), 'claude-12+3+2+2+1+3+1panes-mainAndGrid-4printing-15000lines-native')
+        self.assertEqual(variant_name(args),
+                         'claude-12+3+2+2+1+3+1panes-mainAndGrid-4printing-15000lines-native-27ps')
 
     def test_tabs_hold_1_to_48_panes_and_48_in_all_with_room_for_the_printing_panes(self):
         one = parse_interaction_args(REQUIRED + CLAUDE + ['--tabs', '1', '--printing', '0'])
-        self.assertEqual(variant_name(one), 'claude-1panes-0printing-15000lines-native')
+        self.assertEqual(variant_name(one), 'claude-1panes-0printing-15000lines-native-27ps')
         self.assertEqual(parse_interaction_args(REQUIRED + CLAUDE + ['--tabs', '48', '--printing', '47']).terminals, 48)
         for wrong in (['--tabs', '0'], ['--tabs', '49'], ['--tabs', '24,25'], ['--tabs', '9,x'], ['--tabs', ''],
                       ['--tabs', '1'],  # 4 printing panes beside pane 1 in a 1-pane tab
@@ -152,7 +159,8 @@ class ChecksTest(unittest.TestCase):
         folder = Path(tempfile.mkdtemp(prefix='harness-connected-logs-', dir='/private/tmp'))
         self.addCleanup(lambda: [path.unlink() for path in folder.iterdir()] and folder.rmdir())
         lines = golden_lines()
-        (folder / 'app-20261211.log').write_text(lines[1])
+        # The app is still writing its newest line: only lines ending in a newline are read.
+        (folder / 'app-20261211.log').write_text(lines[1] + lines[0][:40])
         (folder / 'app-20261210.log').write_text(lines[0])
         (folder / 'cli-20261210.log').write_text(f'{STAMP}DEBUG terminal typing keys=9 unmatched=0\n')
         self.assertEqual(measure_lines(folder), [line.rstrip('\n') for line in lines])
@@ -175,7 +183,7 @@ class ChecksTest(unittest.TestCase):
         # 48,000,000 ticks x 125/3 ns = 2 s of CPU in 2 s.
         self.assertEqual(app_cpu_percent(usage, 10), 100.0)
 
-    def test_displays_keep_only_what_places_the_window(self):
+    def test_displays_keep_only_what_places_the_window_and_no_names(self):
         report = {'SPDisplaysDataType': [{'_name': 'Apple M2 Max', 'spdisplays_ndrvs': [
             {'_name': 'Color LCD', '_spdisplays_resolution': '1728 x 1117 @ 120.00Hz',
              'spdisplays_main': 'spdisplays_yes', 'spdisplays_connection_type': 'spdisplays_internal',
@@ -183,11 +191,154 @@ class ChecksTest(unittest.TestCase):
             {'_name': 'LG HDR 4K', '_spdisplays_pixels': '3840 x 2160', '_spdisplays_resolution': '1920 x 1080 @ 60.00Hz',
              '_spdisplays_display-serial-number': 'def456', 'spdisplays_display_id': '42'},
         ]}]}
+        # A Sidecar or AirPlay display carries its device's name, which can be the person's: run.json is posted.
         self.assertEqual(display_summary(report), [
-            {'name': 'Color LCD', 'main': True, 'builtIn': True, 'resolution': '1728 x 1117 @ 120.00Hz'},
-            {'name': 'LG HDR 4K', 'main': False, 'builtIn': False, 'resolution': '1920 x 1080 @ 60.00Hz',
-             'pixels': '3840 x 2160'},
+            {'main': True, 'builtIn': True, 'resolution': '1728 x 1117 @ 120.00Hz'},
+            {'main': False, 'builtIn': False, 'resolution': '1920 x 1080 @ 60.00Hz', 'pixels': '3840 x 2160'},
         ])
+
+
+def stand_in_scenario(root, replies):
+    """A scenario over a stand-in control socket: `replies` answers each rpc."""
+    fixture = SimpleNamespace(root=root, control=root / 'app-control.sock', native=None,
+                              manifest={'agents': [{'id': 'pane-1'}]})
+    asked = []
+
+    def rpc(path, command, timeout=5):
+        asked.append(command['operation'])
+        return replies(command)
+    patcher = patch.object(connected_interaction, 'rpc', side_effect=rpc)
+    return connected_interaction._Scenario(SimpleNamespace(), fixture, {}), patcher, asked
+
+
+def frame(number):
+    return [1000, 1000, 2000, number, 0]
+
+
+class ScenarioStepsTest(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp(prefix='harness-connected-steps-', dir='/private/tmp'))
+        self.addCleanup(shutil.rmtree, self.root)
+
+    def scripted(self, takes, frames):
+        """Replies handing out `takes` (pane changes by pane) and `frames` one poll at a time, then nothing."""
+        takes, frames = list(takes), list(frames)
+
+        def replies(command):
+            if command['operation'] == 'take':
+                return {'keysHandledWallUs': [], 'paneChanges': takes.pop(0) if takes else {}, 'dropped': 0}
+            return {'frames': frames.pop(0) if frames else [], 'framework': {'drawnFrames': 1}, 'panes': []}
+        scenario, patcher, asked = stand_in_scenario(self.root, replies)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return scenario, asked
+
+    def test_after_a_drive_the_rig_waits_for_the_frame_that_drew_pane_1s_answer(self):
+        # Release builds deliver frame timings in batches up to 1 s late: the rig waits for them, not a fixed time.
+        scenario, asked = self.scripted(
+            takes=[{'0': [[900, 5]]}, {'0': [[1200, 7]], '3': [[1300, 8]]}],
+            frames=[[frame(4)], [frame(6), frame(7)], [], [frame(9)]])
+        watched = {'keysHandledWallUs': [], 'paneChanges': {}}
+        scenario.wait_drawn(watched, 1000, answered=True, what='typing')
+        self.assertEqual(watched['paneChanges'], {'0': [[900, 5], [1200, 7]], '3': [[1300, 8]]})
+        self.assertEqual([record[3] for record in scenario.frames], [4, 6, 7, 9])
+        self.assertEqual(asked.count('take'), 4)
+
+    def test_a_drive_whose_answer_is_never_drawn_fails_by_name(self):
+        with patch.object(connected_interaction, 'LOG_DEADLINE_S', 0.3):
+            scenario, _ = self.scripted(takes=[{'0': [[1200, 7]]}], frames=[[frame(7)]])
+            with self.assertRaisesRegex(RuntimeError, 'typing: no frame timing came past the last pane change'):
+                scenario.wait_drawn({'keysHandledWallUs': [], 'paneChanges': {}}, 1000, answered=True,
+                                    what='typing')
+            scenario, _ = self.scripted(takes=[{'0': [[900, 7]]}], frames=[[frame(8)]])
+            with self.assertRaisesRegex(RuntimeError, 'scrolling: pane 1 did not answer the last input'):
+                scenario.wait_drawn({'keysHandledWallUs': [], 'paneChanges': {}}, 1000, answered=True,
+                                    what='scrolling')
+
+    def test_a_scroll_that_moved_the_scrollback_waits_only_for_the_changes_drawn(self):
+        scenario, asked = self.scripted(takes=[{'2': [[900, 3]]}], frames=[[frame(4)]])
+        scenario.wait_drawn({'keysHandledWallUs': [], 'paneChanges': {}}, 1000, answered=False, what='scrolling')
+        self.assertEqual(asked.count('take'), 1)
+
+    def test_dropped_frame_timings_fail_the_run_by_name(self):
+        def replies(dropped):
+            def reply(command):
+                answer = {'frames': [frame(4)], 'framework': {'drawnFrames': 1}, 'panes': []}
+                return answer if dropped is None else {**answer, 'framesDropped': dropped}
+            return reply
+        for dropped in (None, 0):  # An older fixture does not count them.
+            scenario, patcher, _ = stand_in_scenario(self.root, replies(dropped))
+            with patcher:
+                scenario.take_frames()
+            self.assertEqual(len(scenario.frames), 1)
+        scenario, patcher, _ = stand_in_scenario(self.root, replies(3))
+        with patcher, self.assertRaisesRegex(RuntimeError, 'the fixture dropped 3 frame timings'):
+            scenario.take_frames()
+
+    def test_a_measure_line_that_never_comes_fails_by_name(self):
+        logs = self.root / 'home/.harness/logs'
+        logs.mkdir(parents=True)
+        scenario, _, _ = stand_in_scenario(self.root, None)
+        with patch.object(connected_interaction, 'LOG_DEADLINE_S', 0.3):
+            with self.assertRaisesRegex(RuntimeError, 'the measure lines did not come in 0.3 s'):
+                scenario.measure_lines({'typing': 0, 'scroll': 0}, lambda new: new['typing'])
+            # A measure-off baseline waits for no line: it writes none.
+            self.assertEqual(scenario.measure_lines({'typing': 0, 'scroll': 0}, None), {'typing': [], 'scroll': []})
+        (logs / 'app-20261210.log').write_text(''.join(golden_lines()))
+        new = scenario.measure_lines({'typing': 0, 'scroll': 0}, lambda new: new['typing'])
+        self.assertEqual((len(new['typing']), len(new['scroll'])), (1, 1))
+
+
+@contextlib.contextmanager
+def stand_in_fixture(args, result, tooling, *, finish, **_):
+    """connected_run.owned_fixture's contract without a stack or an app: the run's root, its error
+    recorded, run.json written by `finish`, the error raised on."""
+    root = args.root
+    root.mkdir(mode=0o700)
+    try:
+        yield SimpleNamespace(root=root, control=root / 'app-control.sock', native=None,
+                              manifest={'agents': [{'id': 'pane-1'}]})
+        result['success'] = True
+    except BaseException as error:
+        result['error'] = repr(error)
+        raise
+    finally:
+        with (root / 'run.json').open('x') as output:
+            json.dump(finish(result), output)
+
+
+class FailedRunTest(unittest.TestCase):
+    def test_a_failed_drive_leaves_no_terminal_text_and_keeps_its_own_error(self):
+        root = Path('/private/tmp') / ('harness-connected-failed-' + uuid.uuid4().hex)
+        self.addCleanup(lambda: shutil.rmtree(root) if str(root).startswith('/private/tmp/harness-connected-failed-')
+                        and root.exists() else None)
+        args = parse_interaction_args(['--app', '/a', '--root', str(root), '--node', '/n', '--tmux', '/t',
+                                       '--sampler', str(HERE / 'connected_run.py'), '--label', 'failed',
+                                       '--pane1', 'replay'])
+        samplers = []
+
+        def failing_drive(scenario):
+            (scenario.root / 'pane1-output.bin').write_bytes(b'terminal text')
+            (scenario.root / 'pane-pipes').mkdir()
+            (scenario.root / 'pane-pipes' / '2.part').write_bytes(b'terminal text')
+            # A sampler that ignores SIGTERM, as one stuck in a sample may.
+            sampler = subprocess.Popen(['/bin/sh', '-c', 'trap "" TERM; echo ready; exec /bin/sleep 60'],
+                                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            samplers.append(sampler)
+            sampler.stdout.readline()
+            scenario.samplers.append(sampler)
+            raise RuntimeError('the drive failed')
+        self.addCleanup(lambda: [(sampler.kill(), sampler.communicate()) for sampler in samplers])
+        with patch.object(connected_interaction, 'owned_fixture', stand_in_fixture), \
+                patch.object(connected_interaction, '_displays', return_value=[]), \
+                patch.object(connected_interaction._Scenario, 'run', failing_drive):
+            with self.assertRaises(Exception) as raised:
+                connected_interaction.run_interaction(args)
+        self.assertIn('the drive failed', str(raised.exception))
+        self.assertIn('the drive failed', json.loads((root / 'run.json').read_text())['error'])
+        self.assertFalse((root / 'pane1-output.bin').exists())
+        self.assertFalse((root / 'pane-pipes').exists())
+        self.assertIsNotNone(samplers[0].poll())
 
 
 class PrivacyTest(unittest.TestCase):

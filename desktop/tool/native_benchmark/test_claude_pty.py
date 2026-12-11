@@ -8,12 +8,18 @@ the API key is fake and Enter is never pressed.
 import base64
 import getpass
 import json
+import os
 from pathlib import Path
+import pty
 import re
 import shutil
+import signal
+import socket
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 import uuid
 
@@ -103,6 +109,10 @@ class SyntheticSessionTests(unittest.TestCase):
         self.assertNotEqual(stream, claude_session.key_stream(320, seed=6))
 
 
+def sandboxed(policy, *command):
+    return subprocess.run(['/usr/bin/sandbox-exec', '-f', str(policy), *command], capture_output=True, timeout=30)
+
+
 @unittest.skipUnless(sys.platform == 'darwin', 'macOS sandbox')
 class IsolationPolicyTests(unittest.TestCase):
     def setUp(self):
@@ -113,8 +123,28 @@ class IsolationPolicyTests(unittest.TestCase):
         self.policy.write_text(claude_pty.isolation_policy(self.root))
 
     def sandboxed(self, *command):
-        return subprocess.run(['/usr/bin/sandbox-exec', '-f', str(self.policy), *command],
-                              capture_output=True, timeout=30)
+        return sandboxed(self.policy, *command)
+
+    def stand_in_home(self):
+        """A home of the test's own with a .claude, a .claude.json and a .harness, named by its /tmp path:
+        /tmp is a symlink to /private/tmp, and the sandbox matches a rule against the path resolved."""
+        home = Path(tempfile.mkdtemp(prefix='harness-policy-home-', dir='/private/tmp'))
+        self.addCleanup(shutil.rmtree, home)
+        for folder in ('.claude', '.harness'):
+            (home / folder).mkdir()
+            (home / folder / 'credentials').write_text('stand-in')
+        (home / '.claude.json').write_text('{}')
+        return Path('/tmp') / home.name
+
+    def listener(self):
+        """A stand-in loopback listener on a free port: never the installed daemon's."""
+        server = socket.socket()
+        self.addCleanup(server.close)
+        server.bind(('127.0.0.1', 0))
+        server.listen(8)
+        port = server.getsockname()[1]
+        self.assertNotEqual(port, 18473)
+        return port
 
     def test_the_policy_refuses_writes_outside_the_root_and_non_loopback_network(self):
         outside = Path('/private/tmp') / f'outside-{uuid.uuid4().hex}'
@@ -126,13 +156,64 @@ class IsolationPolicyTests(unittest.TestCase):
         self.assertNotEqual(network.returncode, 0)
         self.assertEqual(network.stdout, b'')
 
-    def test_the_policy_keeps_the_real_claude_config_and_keychain_out_of_reach(self):
-        home = claude_pty.real_home()
-        policy = self.policy.read_text()
-        self.assertIn(f'(deny file-read* file-write* (subpath {json.dumps(str(home / ".claude"))})', policy)
-        self.assertIn(f'(literal {json.dumps(str(home / ".claude.json"))})', policy)
-        self.assertIn('(deny process-exec (literal "/usr/bin/security"))', policy)
+    def test_the_policy_keeps_the_persons_claude_and_harness_folders_out_of_reach(self):
+        # ~/.harness holds the installed daemon's credentials and socket; ~/.claude Claude Code's sign-in.
+        home = self.stand_in_home()
+        policy = self.root / 'stand-in-home.sb'
+        policy.write_text(claude_pty.isolation_policy(self.root, home=home))
+        resolved = Path('/private/tmp') / home.name
+        for path in (home / '.harness/credentials', resolved / '.harness/credentials',
+                     Path('/System/Volumes/Data') / resolved.relative_to('/') / '.harness/credentials',
+                     resolved / '.claude/credentials', resolved / '.claude.json'):
+            with self.subTest(path=path):
+                refused = sandboxed(policy, '/bin/cat', str(path))
+                self.assertNotEqual(refused.returncode, 0)
+                self.assertIn(b'Operation not permitted', refused.stderr)
+        self.assertIn(b'Operation not permitted', sandboxed(policy, '/bin/ls', str(home / '.harness')).stderr)
+        # Refused for the rules, not for being missing: a policy for another home reads them.
+        self.assertEqual(self.sandboxed('/bin/cat', str(resolved / '.harness/credentials')).stdout, b'stand-in')
+
+    def test_the_policy_refuses_the_installed_daemons_port_and_keeps_the_rest_of_loopback(self):
+        daemon, other = self.listener(), self.listener()
+        policy = self.root / 'stand-in-port.sb'
+        policy.write_text(claude_pty.isolation_policy(self.root, daemon_port=daemon))
+        for host in ('127.0.0.1', '::1', 'localhost'):
+            with self.subTest(host=host):
+                refused = sandboxed(policy, '/usr/bin/nc', '-z', '-G', '2', host, str(daemon))
+                self.assertNotEqual(refused.returncode, 0)
+                self.assertIn(b'Operation not permitted', refused.stderr)
+        # The run's own daemon and probe listen on other loopback ports.
+        self.assertEqual(sandboxed(policy, '/usr/bin/nc', '-z', '-G', '2', '127.0.0.1', str(other)).returncode, 0)
+
+    def test_the_policy_keeps_the_keychain_tool_out_of_reach(self):
+        self.assertIn('(deny process-exec (literal "/usr/bin/security"))', self.policy.read_text())
         self.assertNotEqual(self.sandboxed('/usr/bin/security', 'help').returncode, 0)
+
+
+class CloseTests(unittest.TestCase):
+    def test_close_stops_reading_at_its_deadline_while_output_keeps_coming(self):
+        # A process that ignores SIGTERM, and output that never pauses: close() kills it after 5 s.
+        master, slave = pty.openpty()
+        process = subprocess.Popen(['/bin/sh', '-c', 'trap "" TERM; echo ready; exec /bin/sleep 60'],
+                                   stdin=slave, stdout=slave, stderr=slave)
+        os.close(slave)
+        self.addCleanup(process.wait, 10)
+        self.addCleanup(lambda: process.poll() is None and os.kill(process.pid, signal.SIGKILL))
+        while b'ready' not in os.read(master, 65536):
+            pass
+        stop = threading.Event()
+        self.addCleanup(stop.set)
+
+        class Flooded(claude_pty.ClaudePty):
+            def _read(self, deadline_ns):
+                return None if stop.is_set() else (time.monotonic_ns(), b'y', 'y')
+        closing = threading.Thread(target=Flooded(process.pid, master, None, None, None, None).close, daemon=True)
+        closing.start()
+        closing.join(15)
+        still_reading = closing.is_alive()
+        stop.set()
+        closing.join(10)
+        self.assertFalse(still_reading, 'close() kept reading past its 5 s deadline')
 
 
 class RootTests(unittest.TestCase):
