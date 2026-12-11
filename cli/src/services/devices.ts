@@ -1656,6 +1656,19 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
         ...[...shown].map(([agentId, { line }]) => ({ agentId, machineId, question: true, text: line }))]
     },
     needRows: () => needRows(),
+    // ✕ on a dial (docs/plans/2026-12-11-pro-needs-ignore-design.md): the desk and the rows alone, nothing to the agent.
+    // No reminder.closed: that is the agent's own `--done`, its look at its list (the leader, 2026-12-11). Counted only
+    // when this press cleared it, so a second press, or another dial's, counts nothing.
+    needsIgnore: (id, kind) => {
+      let cleared = false
+      if (kind === 'card') part.call('notices', () => { cleared = notices.ignored(id) })
+      else if (needs.ignore(id) === kind) {
+        cleared = true
+        needsChanged()
+      }
+      if (cleared) count((usage) => usage.needsIgnored(kind))
+      return cleared
+    },
     // A source that lists agents runs only beside the observed one.
     wordsOut: (agentId, what) => observed!.wordsOut(agentId, what),
     notificationRead: (machineId, agentId, readToken) =>
