@@ -64,11 +64,16 @@ ESP32-S3 decodes it in PSRAM and sends the bytes over the cable. The Himax's mod
     the Pro's width at 0.5 m, 45 px: 0.5 m × 45/175.)
   - **0.5 m:** the Pro is about 45 px across and its lit screen blows out to white: nothing is readable. The lens is
     wide, about 107° across (f ≈ 237 px for a Pro about 95 mm wide).
-  - **The working distance is 0.3 m or closer** (the Pro about 75 px across at 0.3 m, computed from the two shots): large digits and icons read,
-    small text needs about 0.15 m.
+  - **0.3 m, the working distance** (Diego agrees; 0.5 and 1 m are too far): the Pro is about 90 px across (its
+    screen about 70 px, so one camera pixel covers about 10 of its 720). Its outline and its two buttons read; its lit
+    screen blew out to white in the dim room. With exposure right, its state, layout, colours and large digits read;
+    text needs about 0.15 m. Sharpness 566-575 over the Pro (the variance of the Laplacian follows contrast, so it
+    compares shots at one distance only).
   - **A crop does not help at 0.5 m:** 640 × 480 is the largest frame the Himax's SSCMA firmware gives (options 4-6
     are refused), so a centre crop of it adds no detail; a crop at the sensor's full size needs Himax firmware, which
-    stays untouched. M1 meters exposure on the frame's centre, since a lit screen in a dim room blows out.
+    stays untouched.
+- **Exposure meters on the screen.** A lit screen in a dim room blew out at 0.3 and 0.5 m: at every distance this lost
+  more than resolution did. M1 meters on the frame's centre, where the person aims the device.
 - **Orientation:** with the Watcher upright, the frame comes out upside down: the sensor is mounted turned 180°.
   M1 turns every frame 180° before it is sent and before the screen shows it in Aim. (The first shot was taken with
   the Watcher on its side.)
