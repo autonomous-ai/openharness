@@ -319,12 +319,8 @@ Future<void> _openPeople(WidgetTester tester, String tab) async {
   await tester.pump();
   await tester.pump(const Duration(milliseconds: 300));
   await tester.tap(find.byKey(const ValueKey('agent-messages-tab:people')));
-  for (var i = 0; i < 6; i++) {
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 10)),
-    );
-    await tester.pump(const Duration(milliseconds: 50));
-  }
+  await tester.pump();
+  await tester.pump();
 }
 
 void _expectNoLeaderText() {
