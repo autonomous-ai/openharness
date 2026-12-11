@@ -9,8 +9,8 @@ import type { SendOutcome } from './cableSession.js'
 import { PANE_QUEUED_MS, PANE_WAIT_MS, PaneDelivery, paneAgent } from './paneDelivery.js'
 
 const REACHED: SendOutcome = { ok: true }
-/** Held by the core, which types it once it can: ok, so the card goes. */
-const QUEUED: SendOutcome = { ok: true }
+/** Held by the core, which types it once it can: ok, so the card goes, and said queued. */
+const QUEUED: SendOutcome = { ok: true, queued: true }
 const NOT_SENT: SendOutcome = { ok: false, message: 'Not sent. Try again.' }
 const NO_ANSWER: SendOutcome = { ok: false, message: 'docs did not answer.' }
 const PENDING = 'pending'

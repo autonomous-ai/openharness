@@ -13334,7 +13334,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           // Past the 20 s at which #4859 took it back.
           await vi.advanceTimersByTimeAsync(30_000)
           expect(core.turns.cancelDelivery).not.toHaveBeenCalled()
-          expect(await sent).toEqual({ ok: true })
+          expect(await sent).toStrictEqual({ ok: true, queued: true })
           expect(core.turns.deliver).toHaveBeenCalledOnce()
           expect(left(listener, 's-h1', engine)).toEqual([])
           expect(logs).toContain('[device] pane words · queued')
