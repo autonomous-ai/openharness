@@ -971,20 +971,13 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   }
 
   /**
-   * What a harness's note says of its tab: who leads it, by the name the harness reaches it by, and for a tab shared with
-   * other accounts its id. A harness in a shared tab is told of the first one, as before tab leaders; any other of its
-   * first tab. The leader is the account's tab setting, as the directory lists it, for every tab of this account's desk,
-   * the one it shares included: that setting is the one source, and the roster only follows it. In a tab another account
-   * shares, which lists no setting, it is the roster's. A leader the tab does not list (an owner's roster may name any
-   * harness) is no one to defer to, and is not named.
+   * What a harness's note says of its tab: for a tab shared with other accounts its id, and its tasks' marker. A harness
+   * in a shared tab is told of the first one; any other of its first tab. It names no leader, though an older backend or
+   * roster may list one (#5165).
    */
   function tabNote(me: Member, tabs: DirectoryTab[], mates: ReturnType<typeof distinct>): TabNote {
     const tab = tabs.find((t) => t.sharedTabId) ?? tabs[0]
     const sharedTabId = tab.sharedTabId
-    // A backend from before tab leaders lists no setting for this account's tabs either: a shared one's roster names it.
-    const lead = tab.leader !== undefined ? tab.leader : sharedTabId ? rosters?.current(sharedTabId)?.roster.leader ?? null : null
-    const youLead = !!lead && lead.machineId === me.machineId && lead.agentId === me.agentId
-    const leader = lead && mates.find((m) => m.member.machineId === lead.machineId && m.member.agentId === lead.agentId)?.name
     // An unshared tab's tasks carry the id it would get if shared (`tabKey`), so a task made before sharing stays the tab's.
     // Unknown until the account is (`signedInAs`), and the note then changes once.
     const tabKey = !sharedTabId && account ? sharedTabIdOf(account.accountId, tab.id) : undefined
@@ -1003,7 +996,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     const assignees = entries.map((e) => ({ name: e.name, marker: `${e.account}/${(taken.get(`${e.account}/${markerName(e.display)}`) ?? 0) > 1
       ? markerNameWithId(e.display, e.agentId) : markerName(e.display)}`, ...(e.you ? { you: true } : {}) }))
     // One only in other accounts' tabs reaches its tabs alone (the plan's call 14): its note says so.
-    return { ...(sharedTabId ? { sharedTabId } : tabKey ? { tabKey } : {}), ...(label ? { account: label, assignees } : {}), youLead, ...(leader ? { leader } : {}),
+    return { ...(sharedTabId ? { sharedTabId } : tabKey ? { tabKey } : {}), ...(label ? { account: label, assignees } : {}),
       ...(inAccount(directory.account(), me) ? {} : { outside: true }) }
   }
 
