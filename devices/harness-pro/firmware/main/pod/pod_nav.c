@@ -541,6 +541,7 @@ static pod_out_t nav_act(pod_nav_t *n, pod_model_t *m, pod_action_t a, int arg, 
     case POD_A_BANNER:
     case POD_A_NEED:
     case POD_A_NEED_ASIDE:
+    case POD_A_NEED_IGNORE:
     case POD_A_NEED_REPLY:
     case POD_A_NEED_CLARIFY:
     case POD_A_NEED_OPEN:

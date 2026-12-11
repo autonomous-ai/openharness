@@ -181,6 +181,7 @@ static void perform(const pod_out_t *o)
     case POD_FX_VOICE_ABORT: voice_abort(); break;
     case POD_FX_APP_PICK: pro_cable_send_app_pick(o->agent); break;
     case POD_FX_CLARIFY: clarify_effect(o->agent, o->row); break;
+    case POD_FX_NEEDS_IGNORE:   // none yet: nothing sets card.ignore, so ✕ sets aside (#5179)
     case POD_FX_NONE: break;
     }
 }

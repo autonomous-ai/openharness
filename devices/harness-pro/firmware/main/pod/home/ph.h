@@ -171,8 +171,8 @@ int ph_need_letter(ht_scene_t *, int top, int window, const char *text, const ht
 // `Tap to open` (ph_sb_32, muted, y 604..688), a proceeding card nothing (A2). Reply reads `Again` while needs.again is the
 // row's, Clarify `Sending` while its Clarify is on its way; while any send is out or the link is down both are mixed 40 %
 // over the ground and add no hit. Hits, in this order (arg the page's index, id the row id): the letter and the name row
-// (POD_A_NEED_OPEN), the buttons, ✕ (POD_A_NEED_ASIDE, no id). Writes m->needs_lines. While card.replying:
-// ph_talk_scene for the kept engine and name alone.
+// (POD_A_NEED_OPEN), the buttons, ✕ (POD_A_NEED_IGNORE; no row: arg 0, no id). Writes m->needs_lines. While
+// card.replying: ph_talk_scene for the kept engine and name alone.
 void ph_view_need(pod_out_frame_t *, const pod_nav_t *, pod_model_t *, uint32_t now_ms);
 uint32_t ph_need_next_ms(const pod_nav_t *, const pod_model_t *, uint32_t now_ms);   // the scene's while replying, else 60000
 // The card's body for the page's row, all of the above from the daemon's line down (none: nothing, needs_lines 0); `full`: the letter

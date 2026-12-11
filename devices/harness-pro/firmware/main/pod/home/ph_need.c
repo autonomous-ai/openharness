@@ -145,7 +145,10 @@ void ph_view_need(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uint
         pod_hit_add_id(f, NAME_X, NAME_Y, NAME_W, NAME_H, POD_A_NEED_OPEN, n->index, row->id);
     }
     ph_need_body(f, m, false);
-    pod_hit_add(f, X_X, NAME_Y, X_W, X_H, POD_A_NEED_ASIDE, 0);   // last: hits are scanned last to first, so ✕ always wins
+    // Last: hits are scanned last to first, so ✕ always wins. Drawn for the page's row: a frame that moved the page
+    // before the lift makes it stale, and it clears nothing.
+    if (row) pod_hit_add_id(f, X_X, NAME_Y, X_W, X_H, POD_A_NEED_IGNORE, n->index, row->id);
+    else pod_hit_add(f, X_X, NAME_Y, X_W, X_H, POD_A_NEED_IGNORE, 0);
 }
 
 uint32_t ph_need_next_ms(const pod_nav_t *nav, const pod_model_t *m, uint32_t now_ms)

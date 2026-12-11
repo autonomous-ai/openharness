@@ -675,12 +675,14 @@ static void card_act(pod_action_t action, const char *row)
     switch (out.fx) {
     case POD_FX_AGENT_OPEN: send_open(out.agent, out.row[0] ? out.row : NULL); break;   // a tap: never a swipe
     case POD_FX_CLARIFY: clarify(out.agent, out.row); break;
-    // ✕ has none; Reply's voice is max_feed_reply's and its send Talk's; the card picks no app.
+    // ✕ has none (it sets aside: NEEDS_IGNORE is the Pro's ✕); Reply's voice is max_feed_reply's and its send Talk's;
+    // the card picks no app.
     case POD_FX_NONE:
     case POD_FX_VOICE_BEGIN:
     case POD_FX_VOICE_END:
     case POD_FX_VOICE_ABORT:
-    case POD_FX_APP_PICK: break;
+    case POD_FX_APP_PICK:
+    case POD_FX_NEEDS_IGNORE: break;
     }
 }
 

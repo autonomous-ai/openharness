@@ -225,6 +225,23 @@ static pod_out_t out_of(pod_effect_t fx, const char *agent, const char *row)
     return o;
 }
 
+// The page's row leaves the list at once, as one whose Reply reached its agent: the page that follows came by itself,
+// else the screen closes. The daemon answers the send with its list, which brings the row back if it refused.
+static void card_ignore(pod_model_t *m, pod_card_t *c, const ht_need_t *page, uint32_t now_ms, pod_card_res_t *res)
+{
+    res->out = out_of(POD_FX_NEEDS_IGNORE, page->agent, page->id);   // before the drop moves the rows under `page`
+    ht_needs_drop(&m->needs, res->out.row, now_ms);
+    m->revision++;
+    page = ht_needs_page(&m->needs);
+    if (!page || page->state != HT_NEED_OPENED) {
+        card_close(m, c, now_ms, res);
+        return;
+    }
+    res->drop = true;   // another row's page: the finger on the ✕ is not for it
+    texts_sync(m, c, now_ms);
+    res->redraw = true;
+}
+
 bool pod_card_act(pod_model_t *m, pod_card_t *c, pod_action_t action, const char *hit_id, uint32_t now_ms,
                   pod_card_res_t *res)
 {
@@ -241,6 +258,10 @@ bool pod_card_act(pod_model_t *m, pod_card_t *c, pod_action_t action, const char
         return true;
     case POD_A_NEED_ASIDE:
         card_close(m, c, now_ms, res);
+        return true;
+    case POD_A_NEED_IGNORE:
+        if (!c->ignore || !ht_needs_page(n)) card_close(m, c, now_ms, res);   // an older daemon: the row stays, set aside
+        else if (page) card_ignore(m, c, page, now_ms, res);                  // else drawn for another page: nothing
         return true;
     case POD_A_NEED_OPEN: {
         if (!page) return true;
