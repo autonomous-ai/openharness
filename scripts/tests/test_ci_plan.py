@@ -3301,9 +3301,25 @@ class CrossReadTests(unittest.TestCase):
                     self.assertEqual(planner.undeclared_reads(repository, suite, inputs=planner.PR_READS), [])
 
 
+def ci_node_pin(workflow):
+    """ci.yml's CLI_NODE_VERSION, x.y.z, or None."""
+    pin = re.search(r"(?m)^  CLI_NODE_VERSION: '?(\d+\.\d+\.\d+)'?$", workflow)
+    return pin and pin[1]
+
+
 class CliNodeRangeTests(unittest.TestCase):
     """local-checks.py --run's Node guard and the real cli/package.json, which process-checks' sparse checkout does not
     hold (#5198): test_local_checks runs the guard on a fixture range there, and these tie it to the file."""
+
+    # The pin is the top-level env block's, the one the planner reads (ENV_READS): a CLI_NODE_VERSION line indented
+    # under another key is not it.
+    def test_the_pin_is_ci_ymls_top_level_cli_node_version(self):
+        for value in ("26.0.0", "'26.0.0'"):
+            with self.subTest(value=value):
+                workflow = ("name: CI\nrun-name: >-\n  CLI_NODE_VERSION: 24.22.2\non:\n  pull_request:\n"
+                            f"env:\n  CLI_NODE_VERSION: {value}\n  OTHER: x\njobs:\n  cli-tests:\n"
+                            "    runs-on: ubuntu-24.04\n")
+                self.assertEqual(ci_node_pin(workflow), "26.0.0")
 
     # One range, from one place: the guard reads cli/package.json's engines.node.
     def test_the_guard_reads_the_cli_engines_range(self):
@@ -3317,10 +3333,10 @@ class CliNodeRangeTests(unittest.TestCase):
     def test_the_node_ci_runs_the_cli_on_is_one_run_accepts(self):
         full_checkout(self, "cli/package.json")
         workflow = (REPOSITORY / ".github/workflows/ci.yml").read_text(encoding="utf-8")
-        pin = re.search(r"(?m)^  CLI_NODE_VERSION: '?(\d+\.\d+\.\d+)'?$", workflow)
+        pin = ci_node_pin(workflow)
         self.assertIsNotNone(pin, "ci.yml's CLI_NODE_VERSION")
         engines = json.loads((REPOSITORY / "cli/package.json").read_text(encoding="utf-8"))["engines"]["node"]
-        self.assertTrue(planner.local_checks.node_in_range(f"v{pin[1]}", engines), pin[1])
+        self.assertTrue(planner.local_checks.node_in_range(f"v{pin}", engines), pin)
 
 
 class FullCheckoutTests(unittest.TestCase):
