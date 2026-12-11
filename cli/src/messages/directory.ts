@@ -222,7 +222,7 @@ export class MessageDirectory {
     // shared tabs merged in: a member's harness added to a tab is a change like a pane added on the desk.
     const before = JSON.stringify(this.value ? [this.value.revision, this.value.tabs, this.wasOn] : null)
     this.value = next
-    this.scope = accountScope(next, (pane) => this.ownMachine(pane.machineId), this.deps.self?.() ?? '')
+    this.scope = accountScope(next, (pane) => this.ownMachine(pane.machineId), here)
     this.wasOn = this.on()
     if (JSON.stringify([next.revision, next.tabs, this.wasOn]) !== before) this.deps.changed?.()
   }
