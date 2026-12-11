@@ -439,6 +439,38 @@ describe('the eye module', () => {
     expect(dones(sixth)).toEqual([{ done: 5, why: EYE_WHY.notAgent }])
   })
 
+  it('the same key with another caller or request is refused; the same ask again is told where it is', async () => {
+    make()
+    await plug()
+
+    const first = ask(KEY_A, BUILDER08)
+    const second = ask(KEY_B, BUILDER06)
+    await settle()
+    const queued = { line: 'queued', ahead: 1, current: 'Builder08', kind: 'look' }
+    expect(second.lines).toEqual([queued])
+
+    // Another session, another engine, another kind or other seconds: not the command that asked, so it takes nothing.
+    for (const other of [
+      { kind: 'look', session: BUILDER08.session, engine: BUILDER08.engine },
+      { kind: 'look', session: BUILDER06.session, engine: 'claude' },
+      { kind: 'listen', secs: 5, session: BUILDER06.session, engine: BUILDER06.engine },
+    ]) {
+      expect(serve(eye.handlers.eyeAsk, { type: 'eyeAsk', key: KEY_B, ...other })).toBe(REFUSED)
+    }
+
+    // The same command again is told its place at once, and the capturing one that it captures.
+    const secondAgain = ask(KEY_B, BUILDER06, { kind: 'look' }, second)
+    const firstAgain = ask(KEY_A, BUILDER08, { kind: 'look' }, first)
+    await settle()
+    expect(secondAgain.lines).toEqual([queued])
+    expect(firstAgain.lines).toEqual([{ line: 'capturing' }])
+    fake.image(fake.lastAsk()!, JPEG_A)
+    await settle()
+    expect(readFileSync(pathOf(firstAgain))).toEqual(JPEG_A)
+    expect(secondAgain.lines.at(-1)).toEqual({ line: 'capturing' })
+    expect(sent('eye.look')).toHaveLength(2)
+  })
+
   it('show: one line per agent every 2 s, none while a look runs, and none with no Eye', async () => {
     make()
     expect(await show(BUILDER08, 'flashing')).toEqual({ done: 5, why: EYE_WHY.noEye })

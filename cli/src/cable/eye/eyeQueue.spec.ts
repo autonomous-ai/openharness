@@ -499,8 +499,10 @@ describe('the Eye line', () => {
     const b = ask(2)
     const again = caller()
     b.ticket!.rebind(again)
+    // Its place at once, as the last line said it: the next comes only when it moves.
+    expect(again.lines).toEqual([{ line: 'queued', ahead: 1, current: 'Builder1', kind: 'look' }])
     frame(askId(1))
-    expect(again.lines).toEqual([{ line: 'capturing' }])
+    expect(again.lines.at(-1)).toEqual({ line: 'capturing' })
     frame(askId(2))
     expect(again.dones).toEqual([{ done: 0, path: written[1] }])
     expect(b.c.lines).toEqual([{ line: 'queued', ahead: 1, current: 'Builder1', kind: 'look' }])
