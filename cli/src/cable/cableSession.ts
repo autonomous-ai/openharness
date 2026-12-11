@@ -3035,8 +3035,10 @@ export class CableSession {
     // (#5173: Diego's 6 s Vietnamese Reply, heard=1 gain=4 transcript=0). Lengths only in the log.
     const retry = !transcript && level.heard ? segments.again(VOICE_RETRY_BY_MS - (performance.now() - arrived)) : undefined
     if (retry) {
-      transcript = await retry
-      this.log(`cable: voice retry · transcript=${transcript.length}`)
+      const again = await retry
+      transcript = again.text
+      // How it ended: a cut at the deadline or an abort is not the transcriber's miss.
+      this.log(`cable: voice retry · ${again.end === 'answered' ? `transcript=${transcript.length}` : again.end}`)
       if (!current()) return
     }
     if (!transcript) {

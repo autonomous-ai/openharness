@@ -19,6 +19,9 @@ export const realTimer: SegmentTimer = {
 
 export interface SegmentCounts { segments: number; early: number; retries: number }
 
+/** How again() ended: the transcriber answered (words or none), failed, ran out of time or was aborted. */
+export type AgainEnd = 'answered' | 'failed' | 'timed out' | 'aborted'
+
 interface Segment { pcm: Buffer; retry: boolean }
 interface Attempt { controller: AbortController; timeout: unknown }
 
@@ -111,22 +114,25 @@ export class VoiceSegments {
 
   /**
    * Once, after finish() gave no words: the recording sent again as the dial sent it, with no gain, so a raise that hurt
-   * cannot miss twice (#5173). Its words, or '' when it has none, fails, is aborted or takes over `ms`. Undefined, and
-   * nothing sent, for a recording of several segments, a second call, or no time left.
+   * cannot miss twice (#5173). Its words, '' when it has none, fails, is aborted or takes over `ms`, and how it ended, so
+   * the log tells a cut from a miss. Undefined, and nothing sent, for a recording of several segments, a second call, or
+   * no time left.
    */
-  again(ms: number): Promise<string> | undefined {
+  again(ms: number): Promise<{ text: string; end: AgainEnd }> | undefined {
     const pcm = this.asSent
     this.asSent = undefined
     if (!pcm || this.stopped || ms <= 0) return undefined
     const controller = new AbortController()
     const attempt: Attempt = { controller, timeout: undefined }
     this.attempt = attempt
-    return new Promise<string>(resolve => {
-      // abort() and the timeout both abort it: no words.
-      controller.signal.addEventListener('abort', () => resolve(''), { once: true })
-      attempt.timeout = this.timer.set(() => { this.end(attempt); controller.abort() }, ms)
+    return new Promise(resolve => {
+      // abort() and the timeout both abort it: no words. Marked before the abort, whose listener reads it.
+      let timedOut = false
+      controller.signal.addEventListener('abort', () => resolve({ text: '', end: timedOut ? 'timed out' : 'aborted' }), { once: true })
+      attempt.timeout = this.timer.set(() => { timedOut = true; this.end(attempt); controller.abort() }, ms)
       this.transcribe(pcm, controller.signal)
-        .then(text => resolve(typeof text === 'string' ? text.trim() : ''), () => resolve(''))
+        .then(text => resolve({ text: typeof text === 'string' ? text.trim() : '', end: 'answered' }),
+          () => resolve({ text: '', end: 'failed' }))
         .finally(() => { if (this.attempt === attempt) this.end(attempt) })
     })
   }
