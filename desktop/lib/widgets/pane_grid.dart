@@ -687,10 +687,14 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
           };
           canvas = list.size;
           // Every pane of the tab keeps the size it is shown at, hidden here
-          // or in a tab behind this one, so showing it resizes nothing.
+          // or in a tab behind this one, so showing it resizes nothing. One
+          // taller than the area is shown as tall as the area (_StickyTile).
           for (final pane in app.panes) {
             if (list.rectangles[pane.id] case final rect?) {
-              pane.lastViewSize = rect.size;
+              pane.lastViewSize = Size(
+                rect.width,
+                math.min(rect.height, constraints.maxHeight),
+              );
             }
           }
         } else {
