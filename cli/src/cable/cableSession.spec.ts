@@ -8980,7 +8980,20 @@ describe('the Needs you rows (docs/plans/2026-11-30-notice-reply-design.md, "The
       await settled()
       expect(needsIgnore.mock.results.map(({ value }) => value as boolean)).toEqual([true, false])
       expect(said(lines)).toEqual(['cable: needs.ignore · wait', 'cable: needs.ignore · unknown'])
-      expect(ids(port)).toEqual([[PANE_ID, CARD_ID], [PANE_ID, CARD_ID]])
+      // The second press lands while the first's rows send still waits, so it joins that send (#5199).
+      expect(ids(port)).toEqual([[PANE_ID, CARD_ID]])
+    })
+
+    it('presses back to back are each cleared and logged, and told their rows once, read after every clear', async () => {
+      const { port, needsIgnore, needRows, lines } = await shown()
+      needRows.mockClear()
+      press(port, CARD_ID)
+      press(port, WAIT_ID)
+      await settled()
+      expect(needsIgnore.mock.calls).toEqual([[CARD_ID, 'card'], [WAIT_ID, 'wait']])
+      expect(said(lines)).toEqual(['cable: needs.ignore · card', 'cable: needs.ignore · wait'])
+      expect(ids(port)).toEqual([[PANE_ID]])
+      expect(needRows).toHaveBeenCalledTimes(1)
     })
 
     it.each<[string, unknown]>([
@@ -9022,8 +9035,10 @@ describe('the Needs you rows (docs/plans/2026-11-30-notice-reply-design.md, "The
     it('takes four a second, and a fifth is logged fast, asks the host nothing and is told its rows as its second ends', async () => {
       const { port, needsIgnore, lines } = await shown()
       needsIgnore.mockReturnValue(false)
-      for (let i = 0; i < 5; i++) press(port, CARD_ID)
-      await settled()
+      for (let i = 0; i < 5; i++) {
+        press(port, CARD_ID)
+        await settled()
+      }
       expect(needsIgnore).toHaveBeenCalledTimes(4)
       expect(said(lines)).toEqual(['cable: needs.ignore · unknown', 'cable: needs.ignore · fast'])
       expect(ids(port)).toEqual(Array(4).fill([PANE_ID, WAIT_ID, CARD_ID]))
@@ -9048,6 +9063,7 @@ describe('the Needs you rows (docs/plans/2026-11-30-notice-reply-design.md, "The
       // Four of an id it no longer holds, answered at once; then a row the Pro dropped as it sent each press, refused.
       for (let i = 0; i < 100; i++) {
         press(port, i < 4 ? 'nope' : CARD_ID)
+        await settled()
         vi.advanceTimersByTime(5)
       }
       await settled()
