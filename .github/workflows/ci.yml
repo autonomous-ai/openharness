@@ -1593,7 +1593,8 @@ jobs:
   # test_ci_plan.CrossReadTests' repository-wide scan, which skips in process-checks' sparse checkout: here on a full
   # one, for a change to a component, a file an end-to-end suite runs as its own, the planner, its test, the tables it
   # reads or scripts/local-checks.py (scripts/ci-plan.py ALSO and select()), or to the value of this file's top-level
-  # CLI_NODE_VERSION (ENV_READS). A comment here or another script alone does not run it.
+  # CLI_NODE_VERSION (ENV_READS), or an edit to the firmware-checks or store-checks job (JOB_READS). A comment here or
+  # another script alone does not run it.
   cross-read-scan:
     concurrency:
       group: ci-${{ github.event_name }}-${{ github.event.action || 'run' }}-${{ github.event.pull_request.number || github.run_id }}-cross-read-scan

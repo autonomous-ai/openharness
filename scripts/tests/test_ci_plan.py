@@ -1407,6 +1407,34 @@ class SelectionTests(unittest.TestCase):
         workflow = planner.yaml_entries((REPOSITORY / ".github/workflows/ci.yml").read_text())
         self.assertLessEqual(set(planner.ENV_READS), set(planner.yaml_entries(workflow["env"])))
 
+    def test_every_job_a_suite_reads_from_ci_yml_is_one_the_planner_reads(self):
+        # A renamed job would match no edit and run the suite never; a misspelled suite would never run.
+        jobs = planner.ci_jobs((REPOSITORY / ".github/workflows/ci.yml").read_text())
+        self.assertLessEqual(set(planner.JOB_READS), set(jobs))
+        self.assertLessEqual(set().union(*planner.JOB_READS.values(), *planner.ENV_READS.values()), planner.SUITES)
+
+    def test_every_ci_yml_job_the_full_checkout_tests_read_is_in_job_reads(self):
+        # The cross-read scan runs these tests: one that reads a ci.yml job or top-level variable JOB_READS or ENV_READS
+        # leaves out would pass on main while an edit to it ran no scan. Read from their source, and the module-level
+        # helpers they call, so it holds in a sparse checkout too.
+        module = sys.modules[__name__]
+        helpers = {name: value for name, value in vars(module).items() if inspect.isfunction(value)}
+        sources = []
+        for name in FullCheckoutTests.NAMES:
+            case, test = name.split(".")
+            source = inspect.getsource(getattr(getattr(module, case), test))
+            sources += [source, *(inspect.getsource(helpers[call]) for call in set(re.findall(r"\b(\w+)\(", source))
+                                  if call in helpers)]
+        text = "\n".join(sources)
+        jobs = {job for _, job in re.findall(r"""\bci_jobs\(.*\)\s*\[\s*(['"])([\w-]+)\1\s*\]""", text)}
+        workflow = planner.yaml_entries((REPOSITORY / ".github/workflows/ci.yml").read_text())
+        variables = {name for name in planner.yaml_entries(workflow["env"]) if re.search(rf"\b{name}\b", text)}
+        # Found at all: a lookup the pattern stopped matching would pass with nothing read.
+        self.assertLessEqual({"firmware-checks", "store-checks"}, jobs)
+        self.assertLessEqual(jobs, set(planner.JOB_READS))
+        self.assertIn("CLI_NODE_VERSION", variables)
+        self.assertLessEqual(variables, set(planner.ENV_READS))
+
     def test_the_cross_read_scan_reads_every_file_it_scans(self):
         # Its result depends on every component's files, so any of them changed on main reruns it after Update branch;
         # the planner's own files are under scripts/, a shared input, which reruns every suite.
@@ -2352,7 +2380,32 @@ class GitPlanTests(unittest.TestCase):
                 self.assertEqual(set(plan["suites"]), suites)
                 if suites:
                     self.assertEqual(plan["reasons"][".github/workflows/ci.yml"], sorted(suites))
-        self.assertLessEqual(set().union(*planner.ENV_READS.values()), planner.SUITES)
+
+    def test_an_edit_to_a_ci_yml_job_the_scans_tests_read_runs_the_scan(self):
+        # The cross-read scan's tests read the firmware-checks and store-checks blocks from ci.yml (JOB_READS): an edit
+        # to either runs the scan beside the job's own suite, and so does a variable only firmware-checks names. An edit
+        # to a job no suite's tests read runs that job's suite alone.
+        def workflow(edited=(), tools="1"):
+            steps = {"plan": "echo plan", "process-checks": "echo process", "firmware-checks": "echo $FIRMWARE_TOOLS",
+                     "store-checks": "echo store", "cli-tests": "echo cli"}
+            blocks = "".join(f"  {job}:\n    runs-on: ubuntu-24.04\n    steps:\n"
+                             f"      - run: {step}{' edited' if job in edited else ''}\n" for job, step in steps.items())
+            return f"name: CI\non:\n  pull_request:\nenv:\n  FIRMWARE_TOOLS: {tools}\njobs:\n{blocks}"
+
+        start = self.base
+        for head, suites in ((dict(edited=("firmware-checks",)), {"firmware", "cross-read-scan"}),
+                             (dict(edited=("store-checks",)), {"store", "cross-read-scan"}),
+                             (dict(edited=("cli-tests",)), {"cli"}),
+                             (dict(tools="2"), {"firmware", "cross-read-scan"})):
+            with self.subTest(head=head):
+                self.git("checkout", "-q", "--detach", start)
+                self.write(".github/workflows/ci.yml", workflow())
+                self.base = self.commit()
+                self.write(".github/workflows/ci.yml", workflow(**head))
+                self.commit()
+                plan = self.plan()
+                self.assertEqual(set(plan["suites"]), suites)
+                self.assertEqual(plan["reasons"][".github/workflows/ci.yml"], sorted(suites))
 
     def test_a_pr_that_only_deletes_an_e2e_file_runs_no_linux_e2e(self):
         self.write("cli/e2e/c.e2e.ts")
