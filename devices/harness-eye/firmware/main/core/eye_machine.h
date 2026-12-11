@@ -28,10 +28,10 @@ typedef struct {
         eye_in_t msg;             // MSG
         bool present;             // HOST (VBUS)
         struct { uint8_t *jpeg; uint32_t jpeg_len; uint16_t w, h; uint16_t *preview; eye_seen_t seen;
-                 uint16_t encode_ms; } frame;
+                 uint8_t luma, spread; uint16_t encode_ms; } frame;
         // FRAME: both already turned 180°. jpeg is NULL (and encode_ms 0) during Aim, and in a look whose frame is
-        // not CLEAR (it is not encoded). encode_ms: the full decode, the turn and the encode. Ownership of both
-        // buffers passes to the machine.
+        // not CLEAR (it is not encoded). encode_ms: the full decode, the turn and the encode. luma and spread: the
+        // measures seen was judged on (eye_lens_judge). Ownership of both buffers passes to the machine.
         struct { const uint8_t *data; uint32_t len; uint8_t level; } pcm;   // PCM: into the MIC_START buffer
     } u;
 } eye_event_t;
@@ -96,6 +96,7 @@ typedef struct eye_machine {
     uint8_t level[EYE_WAVE_BARS];   // a listen's last chunk levels, oldest first
     uint32_t started, shot;         // a capture's start; a look's frame
     uint16_t encode_ms;             // the look's frame's own
+    uint8_t luma, spread;           // the look's frame's lens measures
     bool wheel_down, wheel_held;    // held: this press already toggled on or off, so its release is no press
     uint32_t wheel_since;
     eye_capture_t capture;

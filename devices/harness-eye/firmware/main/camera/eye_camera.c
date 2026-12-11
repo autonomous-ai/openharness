@@ -341,7 +341,7 @@ static void look(uint32_t gen)
     ev.u.frame.h = CAM_H;
     ev.u.frame.preview = prev;
     // The lens check runs on the preview first: a dark or covered frame is never encoded.
-    ev.u.frame.seen = eye_lens_judge(prev, PREV_W, PREV_H);
+    ev.u.frame.seen = eye_lens_judge(prev, PREV_W, PREV_H, &ev.u.frame.luma, &ev.u.frame.spread);
     if (ev.u.frame.seen == EYE_SEEN_CLEAR) {
         const int64_t t0 = esp_timer_get_time();
         ev.u.frame.jpeg = stopping() ? NULL : turned_jpeg(gen, raw, len, &ev.u.frame.jpeg_len);
@@ -384,7 +384,8 @@ static void live(uint32_t gen)
         ev.u.frame.w = CAM_W;
         ev.u.frame.h = CAM_H;
         ev.u.frame.preview = prev;
-        ev.u.frame.seen = eye_lens_judge(prev, PREV_W, PREV_H);   // Aim's lens state
+        // Aim's lens state
+        ev.u.frame.seen = eye_lens_judge(prev, PREV_W, PREV_H, &ev.u.frame.luma, &ev.u.frame.spread);
         // Cleared before the post: the machine may take the frame before this task waits for it.
         xEventGroupClearBits(s_bits, BIT_TAKEN);
         s_post(&ev);

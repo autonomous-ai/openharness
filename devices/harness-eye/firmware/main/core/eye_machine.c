@@ -49,7 +49,7 @@ static const char *outcome(int why)
     return why >= 0 ? FAILED[why] : why == STOP_SENT ? "sent" : why == STOP_CLOSED ? "closed" : "dropped";
 }
 
-// An ask's measure line, but a look sent's (stop_capture writes that one).
+// An ask's measure line, but a judged look's: sent, dark or covered (stop_capture writes those).
 static void ask_log(eye_actions_t *out, bool listen, int why, unsigned secs, uint32_t capture_ms)
 {
     char *t = log_line(out);
@@ -199,8 +199,14 @@ static void stop_capture(eye_machine_t *m, int why, eye_actions_t *out)
     } else if (why == STOP_SENT && was == EYE_LOOK_SENDING) {
         // capture_ms: the ask to the frame; encode_ms: the camera's decode, turn and encode; send_ms: the slices.
         snprintf(log_line(out), EYE_JSON_MAX,
-                 "eye look sent capture_ms=%" PRIu32 " encode_ms=%u send_ms=%" PRIu32 " size16k=%" PRIu32,
-                 m->shot - m->started, (unsigned)m->encode_ms, m->now - m->shot, (m->jpeg_len + 16383) / 16384);
+                 "eye look sent capture_ms=%" PRIu32 " encode_ms=%u send_ms=%" PRIu32 " size16k=%" PRIu32
+                 " luma=%u spread=%u",
+                 m->shot - m->started, (unsigned)m->encode_ms, m->now - m->shot, (m->jpeg_len + 16383) / 16384,
+                 (unsigned)m->luma, (unsigned)m->spread);
+    } else if (why == EYE_WHY_DARK || why == EYE_WHY_COVERED) {
+        // The measures the lens judged, so its bounds are set from a bench's logs (eye_lens.h).
+        snprintf(log_line(out), EYE_JSON_MAX, "eye look %s capture_ms=%" PRIu32 " luma=%u spread=%u", outcome(why),
+                 m->shot - m->started, (unsigned)m->luma, (unsigned)m->spread);
     } else {
         ask_log(out, was == EYE_LISTENING, why, (unsigned)(m->pcm_bytes / EYE_PCM_BYTES_PER_S),
                 m->now - m->started);
@@ -285,6 +291,8 @@ static void frame(eye_machine_t *m, const eye_event_t *ev, eye_actions_t *out)
     m->jpeg_len = ev->u.frame.jpeg_len;
     m->shot = m->now;
     m->encode_ms = ev->u.frame.encode_ms;
+    m->luma = ev->u.frame.luma;
+    m->spread = ev->u.frame.spread;
     if (ev->u.frame.seen != EYE_SEEN_CLEAR) {
         stop_capture(m, ev->u.frame.seen == EYE_SEEN_DARK ? EYE_WHY_DARK : EYE_WHY_COVERED, out);
         return;

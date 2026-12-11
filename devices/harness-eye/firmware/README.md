@@ -74,8 +74,10 @@ log call under `main/` for it, and the machine's tests check its own lines.
 
 The machine's measures:
 
-- `eye look sent capture_ms=<n> encode_ms=<n> send_ms=<n> size16k=<n>`
-- `eye look fail-<dark|covered|frame|off|busy> capture_ms=<n>`, `eye look closed`, `eye look dropped`
+- `eye look sent capture_ms=<n> encode_ms=<n> send_ms=<n> size16k=<n> luma=<n> spread=<n>`
+- `eye look fail-<dark|covered> capture_ms=<n> luma=<n> spread=<n>`: `luma` and `spread` are the lens check's
+  measures (`core/eye_lens.h`), so its bounds are set from a bench's logs
+- `eye look fail-<frame|off|busy> capture_ms=<n>`, `eye look closed`, `eye look dropped`
 - `eye listen <sent|fail-off|fail-frame|fail-busy|closed|dropped> secs=<n>`
 - `eye aim secs=<n>`, `eye off`, `eye on`
 - `eye unknown n=<total>`, at most once per 10 s

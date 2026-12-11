@@ -14,4 +14,6 @@ typedef enum { EYE_SEEN_CLEAR, EYE_SEEN_DARK, EYE_SEEN_COVERED } eye_seen_t;
 // Judges a packed native RGB565 frame, w and h at least 1. Integer arithmetic over every 4th pixel of every 4th row,
 // so the work is bounded (4,800 samples at 320 x 240). A sample's channels are widened by shifting (r5 << 3, g6 << 2,
 // b5 << 3) and its luma is (77 R + 150 G + 29 B) >> 8, so a grey whose level is a multiple of 8 has exactly that luma.
-eye_seen_t eye_lens_judge(const uint16_t *rgb565, unsigned w, unsigned h);
+// Writes the two measures it compares, floored to whole numbers: the mean luma and the spread about it. The look's log
+// line carries them, so the bounds above are set from a bench's ordinary logs.
+eye_seen_t eye_lens_judge(const uint16_t *rgb565, unsigned w, unsigned h, uint8_t *mean_luma, uint8_t *spread);
