@@ -1,6 +1,8 @@
+import 'dart:typed_data';
 import 'dart:ui' show FrameTiming;
 
 import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/app_shell.dart';
@@ -14,6 +16,8 @@ import 'package:harness/settings/config_store.dart';
 import 'package:harness/state/app_state.dart';
 import 'package:harness/state/pane_preset.dart';
 import 'package:harness/state/terminal_pane.dart';
+import 'package:harness/terminal/terminal_binary.dart';
+import 'package:harness/terminal/terminal_session.dart';
 import 'package:harness/widgets/sign_in_step.dart';
 
 import '../tool/native_benchmark/connected_main.dart';
@@ -97,6 +101,61 @@ class _Memory implements LocalKeyValueStore {
 
   @override
   Future<void> delete(String key) async => _values.remove(key);
+}
+
+const _streamId = '00112233-4455-6677-8899-aabbccddeeff';
+
+/// A controlling session whose daemon answered with [_streamId].
+Future<TerminalSession> _openSession() async {
+  final opens = <Map<String, dynamic>>[];
+  final session = TerminalSession(
+    machineId: 'm',
+    agentId: 'a',
+    agentName: 'a',
+    engineId: 'claude',
+    send: (type, payload) async {
+      if (type == 'terminal_open') opens.add(payload);
+      return true;
+    },
+    sendBinary: (_) async => true,
+  );
+  await session.open(initialCols: 80, initialRows: 24);
+  await session.handleFrame('terminal_ready', {
+    'requestId': opens.single['requestId'],
+    'protocolVersion': 3,
+    'streamId': _streamId,
+    'agentId': 'a',
+  });
+  return session;
+}
+
+/// A keyframe replaces the session's terminal with a complete screen.
+TerminalBinaryFrame _keyframe(int seq) => TerminalBinaryFrame(
+  kind: TerminalBinaryKind.keyframe,
+  streamId: _streamId,
+  seq: seq,
+  bytes: Uint8List.fromList('screen'.codeUnits),
+  compressed: false,
+  cols: 80,
+  rows: 24,
+);
+
+void _typeKey() {
+  HardwareKeyboard.instance.handleKeyEvent(
+    const KeyDownEvent(
+      physicalKey: PhysicalKeyboardKey.keyA,
+      logicalKey: LogicalKeyboardKey.keyA,
+      character: 'a',
+      timeStamp: Duration.zero,
+    ),
+  );
+  HardwareKeyboard.instance.handleKeyEvent(
+    const KeyUpEvent(
+      physicalKey: PhysicalKeyboardKey.keyA,
+      logicalKey: LogicalKeyboardKey.keyA,
+      timeStamp: Duration.zero,
+    ),
+  );
 }
 
 void main() {
@@ -261,5 +320,109 @@ void main() {
     expect(app.presetFor(3), PanePreset.defaultFor(3));
     expect(app.activeSwarm.presets, isEmpty);
     app.dispose();
+  });
+
+  test('the ready file reports the panes per tab the fixture read, not its first tab', () {
+    for (final terminals in [1, 3, 8]) {
+      final env = {'HARNESS_CONNECTED_PER_TAB': '4'};
+      expect(
+        fixtureTabsReady(env, fixtureTabSizes(env, terminals))['perTab'],
+        4,
+        reason: '$terminals terminals',
+      );
+    }
+    expect(fixtureTabsReady({}, fixtureTabSizes({}, 1)), {
+      'perTab': 4,
+      'tabs': [1],
+    });
+    final listed = {'HARNESS_CONNECTED_TABS': '2,1'};
+    expect(fixtureTabsReady(listed, fixtureTabSizes(listed, 3)), {
+      'tabs': [2, 1],
+    });
+  });
+
+  test(
+    'the frame log keeps the newest frames and counts the ones it drops',
+    () {
+      final log = FrameLog(max: 3);
+      log.add([
+        for (var frame = 0; frame < 5; frame++) [frame],
+      ]);
+      expect(log.take(), {
+        'frames': [
+          [2],
+          [3],
+          [4],
+        ],
+        'framesDropped': 2,
+      });
+      // A take starts the count again.
+      log.add([
+        [5],
+      ]);
+      expect(log.take(), {
+        'frames': [
+          [5],
+        ],
+        'framesDropped': 0,
+      });
+    },
+  );
+
+  group('the pane watch', () {
+    TestWidgetsFlutterBinding.ensureInitialized();
+
+    test('follows a pane onto the terminal a keyframe puts in', () async {
+      final session = await _openSession();
+      await session.handleBinary(_keyframe(0));
+      final watch = PaneWatch([session]);
+      final first = session.terminal;
+
+      await session.handleBinary(_keyframe(1));
+      expect(identical(session.terminal, first), isFalse);
+      // The replacement itself is a change.
+      expect((watch.take()['paneChanges'] as Map)['0'], hasLength(1));
+
+      session.terminal.write('more');
+      first.write('stale');
+      expect((watch.take()['paneChanges'] as Map)['0'], hasLength(1));
+      watch.stop();
+      session.dispose();
+    });
+
+    test(
+      'keeps its first 4096 entries and counts the rest as dropped',
+      () async {
+        final session = await _openSession();
+        final watch = PaneWatch([session]);
+        for (var write = 0; write < 4100; write++) {
+          session.terminal.write('x');
+        }
+        final taken = watch.take();
+        expect((taken['paneChanges'] as Map)['0'], hasLength(4096));
+        expect(taken['dropped'], 4);
+        expect(watch.take()['dropped'], 0);
+        watch.stop();
+        session.dispose();
+      },
+    );
+
+    test('records typed keys until it stops, then hears nothing', () async {
+      final session = await _openSession();
+      await session.handleBinary(_keyframe(0));
+      final watch = PaneWatch([session]);
+      _typeKey();
+      expect(watch.take()['keysHandledWallUs'], hasLength(1));
+
+      watch.stop();
+      _typeKey();
+      session.terminal.write('after');
+      await session.handleBinary(_keyframe(1));
+      session.terminal.write('after');
+      final taken = watch.take();
+      expect(taken['keysHandledWallUs'], isEmpty);
+      expect((taken['paneChanges'] as Map)['0'], isEmpty);
+      session.dispose();
+    });
   });
 }
