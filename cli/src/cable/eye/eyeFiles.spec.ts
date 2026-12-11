@@ -174,6 +174,20 @@ describe('eye files', () => {
     expect(lines).toHaveLength(1)
   })
 
+  it('a sweep that finds nothing due leaves the timer as it is: no new timer every 2 s scan', () => {
+    const eye = make()
+    const path = look(eye)!
+    const arm = vi.spyOn(globalThis, 'setTimeout')
+    const disarm = vi.spyOn(globalThis, 'clearTimeout')
+    eye.sweep()
+    expect(arm).not.toHaveBeenCalled()
+    expect(disarm).not.toHaveBeenCalled()
+    // The timer still fires on time.
+    vi.advanceTimersByTime(EYE_FILE_LIFE_MS)
+    expect(existsSync(dirname(path))).toBe(false)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
   it('sweep with no file reads no clock and arms no timer: it rides the fleet scan every 2 s', () => {
     const eye = make()
     eye.remove(look(eye)!)
