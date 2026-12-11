@@ -9,8 +9,9 @@ import { EYE_ID, EYE_IMAGE_MAX_BYTES, EYE_WHY, type EyeAskLine, type EyeDone, ty
 const ids = vi.hoisted(() => ({ next: 0 }))
 vi.mock('node:crypto', async (importOriginal) => {
   const real = await importOriginal<typeof import('node:crypto')>()
+  // Only an ask id's 16 bytes: lib/log.ts draws its own key at import.
   const randomBytes = (size: number): Buffer => {
-    if (size !== 16) throw new Error('an ask id is 128 bits')
+    if (size !== 16) return real.randomBytes(size)
     const bytes = Buffer.alloc(size)
     bytes.writeUInt32BE(++ids.next, size - 4)
     return bytes
