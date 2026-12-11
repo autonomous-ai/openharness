@@ -6,6 +6,7 @@ import http.server
 import json
 import os
 from pathlib import Path
+import random
 import re
 import shutil
 import signal
@@ -1071,7 +1072,7 @@ class LocalRunTests(GitFixture, FakeNode, unittest.TestCase):
         first = self.change("a")
         (self.root / "area/a/1").unlink(), self.write("area/c/1"), self.write("area/b/1"), self.commit()
         table = {f"fake-{area}": fake("pass 1", area=area) for area in "abcd"}
-        names = lambda result: [r["check"] for r in json.loads(checks.FENCE.findall(result[1])[0])]
+        names = lambda result: [r["check"] for r in json.loads(checks.fence_blocks(result[1])[0])]
         self.assertEqual(names(self.run_checks(table, base=first)), ["fake-a", "fake-b", "fake-c"])  # a move counts twice
         self.assertEqual(names(self.run_checks(table)), ["fake-b", "fake-c"])
 
@@ -1123,7 +1124,7 @@ class LocalRunTests(GitFixture, FakeNode, unittest.TestCase):
             with self.subTest(version=version):
                 self.node(version)
                 code, out, err = self.run_checks({"fake-a": fake("pass 2")})
-                self.assertEqual((code, json.loads(checks.FENCE.findall(out)[0])[0]["passed"]), (0, 2), err)
+                self.assertEqual((code, json.loads(checks.fence_blocks(out)[0])[0]["passed"]), (0, 2), err)
 
     # A Node that prints bytes which are not UTF-8 is refused like any other junk, not a traceback.
     def test_a_node_printing_bytes_that_are_not_utf8_is_refused(self):
@@ -1161,7 +1162,7 @@ class LocalRunTests(GitFixture, FakeNode, unittest.TestCase):
         self.node("v26.8.1")
         outside = dict(fake("pass 3"), command=f'"{sys.executable}" cli/fake.py pass 3', cwd=".")
         code, out, err = self.run_checks({"fake-a": outside})
-        self.assertEqual((code, json.loads(checks.FENCE.findall(out)[0])[0]["passed"]), (0, 3), err)
+        self.assertEqual((code, json.loads(checks.fence_blocks(out)[0])[0]["passed"]), (0, 3), err)
 
     def test_a_run_that_moves_head_or_dirties_the_tree_is_void(self):
         self.change("a")
@@ -1248,7 +1249,7 @@ class LocalRunTests(GitFixture, FakeNode, unittest.TestCase):
     def test_the_count_survives_a_long_report_after_the_summary(self):
         self.change("a")
         code, out, err = self.run_checks({"fake-a": fake("long")})
-        self.assertEqual((code, json.loads(checks.FENCE.findall(out)[0])[0]["passed"]), (0, 4))
+        self.assertEqual((code, json.loads(checks.fence_blocks(out)[0])[0]["passed"]), (0, 4))
         self.assertGreater(len(err), 200000)                         # all of it streamed
 
     def test_a_command_validation_would_refuse_never_becomes_a_fence(self):
@@ -1261,7 +1262,7 @@ class LocalRunTests(GitFixture, FakeNode, unittest.TestCase):
         self.assertEqual(out.getvalue(), "")
 
     # Windows writes "\n" on a text stdout as "\r\n", so main() sets the line end itself: the fence ends its lines in
-    # "\n", as FENCE reads them, on every platform. This stream does on every platform what a Windows stdout does.
+    # "\n", as fence_blocks reads them, on every platform. This stream does on every platform what a Windows stdout does.
     def test_the_fence_on_stdout_ends_its_lines_as_ci_reads_them(self):
         self.change("a")
         raw = io.BytesIO()
@@ -1269,7 +1270,7 @@ class LocalRunTests(GitFixture, FakeNode, unittest.TestCase):
         self.assertEqual(self.main_run({"fake-a": fake("pass 3")}, stdout, io.StringIO()), 0)
         stdout.flush()
         self.assertNotIn(b"\r", raw.getvalue())
-        self.assertEqual(len(checks.FENCE.findall(raw.getvalue().decode())), 1)
+        self.assertEqual(len(checks.fence_blocks(raw.getvalue().decode())), 1)
 
     # The pty host's half of test:terminal-contract skips itself unless HARNESS_PTY_BIN names a host, and the tmux half
     # passes alone: cli-pty builds this head's host and names it, and a failed build is a failed check. The fakes do what
@@ -1291,7 +1292,7 @@ class LocalRunTests(GitFixture, FakeNode, unittest.TestCase):
                 code = checks.run(self.root, self.base, out, err)
                 self.assertEqual(code, expected, err.getvalue())
                 if build == "ok":
-                    self.assertEqual([(r["check"], r["head"], r["passed"]) for r in json.loads(checks.FENCE.findall(
+                    self.assertEqual([(r["check"], r["head"], r["passed"]) for r in json.loads(checks.fence_blocks(
                         out.getvalue())[0])], [("cli-pty", head, 8)])
                 else:
                     self.assertEqual(out.getvalue(), "")
@@ -1372,7 +1373,7 @@ class BaselineGrowthTests(GitFixture, FakeNode, unittest.TestCase):
         code, out, err = self.run_with({"lib/a.ts": dict(GAP, lines=0)})
         self.assertEqual(code, 0, err)
         self.assertTrue(self.marker.exists())
-        self.assertEqual(len(checks.FENCE.findall(out)), 1)
+        self.assertEqual(len(checks.fence_blocks(out)), 1)
 
     def test_a_base_without_the_file_notes_it_and_runs(self):
         self.git("rm", "-q", BASELINE)
@@ -1448,7 +1449,62 @@ class PullRequestTemplateTests(unittest.TestCase):
         template = (SCRIPTS.parent / ".github/pull_request_template.md").read_text(encoding="utf-8")
         self.assertIn("`python3 scripts/local-checks.py --run`", template)
         self.assertNotIn("--list", template)
-        self.assertEqual(checks.FENCE.findall(template), [])
+        self.assertEqual(checks.fence_blocks(template), [])
+
+
+class ReceiptFenceTests(unittest.TestCase):
+    # The rule fence_blocks keeps: the receipt pattern fence_blocks replaced, its info string at column 0, its lines
+    # "\n"-ended.
+    REFERENCE = re.compile(r"^```harness-local-checks[ \t]*\n(.*?)^```[ \t]*$", re.MULTILINE | re.DOTALL)
+    OPEN = "```harness-local-checks"
+    EDGES = ("", OPEN, OPEN + "\n", "x\n" + OPEN, OPEN + "\n```", OPEN + "\n```\n", OPEN + "\nx\n```",
+             OPEN + "\n``` \t", OPEN + "\n``` \t\nx", OPEN + "\n``` x\n", OPEN + "\n````\n", OPEN + "\n```x\n```",
+             OPEN + " \t\nx\n```\n", OPEN + "\n\n\nx\n\n```\n", OPEN + "\f\nx\n```\n", OPEN + "\v\nx\n```\n",
+             OPEN + "\r\nx\n```\n", OPEN + "\xa0\nx\n```\n", OPEN + " \nx\n```\n",
+             OPEN + "\nx\n" + OPEN + "\ny\n```\nz\n```\n", OPEN + "\n" + OPEN + "\n```\n```\n",
+             OPEN + "\na\n```\nb\n" + OPEN + "\nc\n```", OPEN + "\na\n```\n" + OPEN + "\nb\n",
+             OPEN + "\r\nx\r\n```\r\n", OPEN + "\rx\r```\r", "x\r" + OPEN + "\nx\n```\r\n```\n", OPEN + "\nx\n```\r",
+             "`" + OPEN + "\nx\n```\n", OPEN + "\nx\n````\n```\n", " " + OPEN + "\nx\n```\n", OPEN + "\nx\n ```\n",
+             OPEN + "X\nx\n```\n", OPEN + "{}\nx\n```\n", "\n" + OPEN + "\n```", "\n\n", OPEN + "\n```\n```\n",
+             OPEN.upper() + "\nx\n```\n")
+
+    def test_receipt_fences_are_the_ones_the_fence_rule_names(self):
+        for text in self.EDGES:
+            self.assertEqual(checks.fence_blocks(text), self.REFERENCE.findall(text), repr(text))
+        rng = random.Random(5243)
+        parts = ("```", self.OPEN, " ", "\t", "\n", "\n", "\r", "x", "{}", "\f", "\v", "\xa0", " ", "`", self.OPEN.upper())
+        for _ in range(2000):
+            text = "".join(rng.choice(parts) for _ in range(rng.randrange(40)))
+            self.assertEqual(checks.fence_blocks(text), self.REFERENCE.findall(text), repr(text))
+
+    # The process-checks job has three minutes: receipt fences are found in one pass, in time proportional to the body.
+    def test_receipt_fences_are_found_in_time_proportional_to_the_body(self):
+        event = dict(pull_request=dict(head=dict(sha="a" * 40)))
+        shapes = (self.OPEN + "\n", self.OPEN + " \t\n", self.OPEN + "\r\n", self.OPEN + "\n``` x\n")
+
+        def seconds(live):
+            shown = page(live)
+            start = time.perf_counter()
+            with self.assertRaisesRegex(ValueError, "Missing or invalid local check receipts"):
+                checks.check(plan(), event, lambda: (live, shown))
+            return time.perf_counter() - start
+
+        bodies = [(unit, unit * (65536 // len(unit))) for unit in shapes]
+        bodies.append(("lines", self.OPEN + "\n" + "x\n" * ((65536 - len(self.OPEN) - 1) // 2)))
+        bodies.append(("ends", "\r" * 65536))
+        for name, body in bodies:
+            with self.subTest(shape=name):
+                self.assertLessEqual(len(body), 65536)
+                halves, fulls = [], []
+                # Alternated, so a slow moment on the machine falls on both sizes alike.
+                for _ in range(3):
+                    halves.append(seconds(body[:len(body) // 2]))
+                    fulls.append(seconds(body))
+                half, full = min(halves), min(fulls)
+                self.assertLess(full, 0.13)
+                # Below 0.02 s the clock is too coarse for a ratio.
+                if half >= 0.02:
+                    self.assertLess(full / half, 3)
 
 
 if __name__ == "__main__":
