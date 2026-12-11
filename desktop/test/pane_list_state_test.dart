@@ -66,10 +66,8 @@ Map<String, dynamic> _agentFrame(String id, {String? viewerUrl}) => {
 };
 
 void main() {
-  test('entering List takes the grid\'s reading order, once', () {
-    final app = createApp();
-    addTearDown(app.dispose);
-    final p = _harnesses(app, 4);
+  test('entering List takes the grid\'s reading order, once', () async {
+    final (app, api, p) = await _onDesk(4);
     final tab = app.activeSwarm;
     // p0 top right, p1 bottom right, p2 top left, p3 bottom left.
     final crossed = PaneArrangement(const [
@@ -81,6 +79,7 @@ void main() {
     tab.savePaneSizes('4:manual', crossed);
     expect(tab.panesInReadingOrder, [p[2], p[0], p[3], p[1]]);
     expect(app.paneListShown, isFalse);
+    api.batches.clear();
 
     app.setPreset(4, PanePreset.list);
 
@@ -91,12 +90,27 @@ void main() {
     expect(app.presetFor(4), PanePreset.list);
     expect(app.paneListShown, isTrue);
     expect(app.paneListSelected, p[3], reason: 'the focused pane\'s row');
+    // The desk gets the List layout and the new order, as any reorder.
+    await _settle(app);
+    expect(_ops(api).map((op) => op['op']).toSet(), {
+      'tab.layout',
+      'pane.move',
+    });
+    expect(api.tab(tab.id)!.panes.map((ref) => ref.agentId), [
+      'a2',
+      'a0',
+      'a3',
+      'a1',
+    ]);
 
     // Once: an arrangement that reads another way no longer orders the tab.
+    api.batches.clear();
     tab.savePaneSizes('4:manual', crossed);
     app.setPreset(4, PanePreset.list);
     expect(app.panes, [p[2], p[0], p[3], p[1]]);
     expect(tab.panesInReadingOrder, [p[2], p[0], p[3], p[1]]);
+    await _settle(app);
+    expect(_ops(api).where((op) => op['op'] == 'pane.move'), isEmpty);
   });
 
   for (final rail in [false, true]) {
