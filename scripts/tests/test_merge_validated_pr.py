@@ -444,6 +444,27 @@ class MergeTests(unittest.TestCase):
         self.assertNotIn("we`ird", result["error"])
         self.assertNotIn("we`ird", (self.output / "merge.md").read_text())
 
+    def test_paths_that_differ_only_in_case_or_unicode_form_overlap_naming_the_prs_path(self):
+        # On a case-insensitive or normalizing file system both name one file.
+        self.owners_planner()
+        self.pr_commit({"docs/A.ts": "PR\n"})
+        self.client.actual_base = self.main_commit({"docs/a.ts": "main\n"})
+        result = self.finish(automatic=True)
+        self.assertEqual(result["status"], "not_merged")
+        self.assertIn("changed 1 file this PR changed: docs/A.ts.", result["error"])
+        self.assertEqual(result["main_moved"]["overlapping_files"], 1)
+        self.assertEqual(self.client.writes, [])
+        # git on a Mac stores a path's NFC form, so a decomposed one on main comes from the file list.
+        self.output = self.output.with_name("unicode-form")
+        self.client = FakeClient(self)
+        main = self.client.actual_base = self.main_commit({"docs/other.md": "x\n"})
+        self.patch(merger.queue.planner, "changed_paths", side_effect=lambda root, old, new: (
+            ["docs/cafe\u0301.md"] if new == main else ["docs/caf\u00e9.md"]))
+        result = self.finish(automatic=True)
+        self.assertEqual(result["status"], "not_merged")
+        self.assertIn("a path of other characters", result["error"])
+        self.assertEqual(result["main_moved"]["overlapping_files"], 1)
+
     def test_more_than_five_overlapping_files_are_named_with_a_count(self):
         self.owners_planner()
         self.pr_commit({f"docs/f{n}.md": "PR\n" for n in range(7)})
