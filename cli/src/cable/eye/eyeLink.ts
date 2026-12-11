@@ -56,6 +56,16 @@ function eyeReads<T>(value: T): T {
   return value
 }
 
+/** Whether a Json payload `readEyeMessage` refused is a hello naming the Eye. */
+function namesEye(payload: Uint8Array): boolean {
+  try {
+    const value = JSON.parse(Buffer.from(payload).toString('utf8')) as { t?: unknown; product?: unknown } | null
+    return typeof value === 'object' && value !== null && value.t === 'hello' && value.product === EYE_PRODUCT
+  } catch {
+    return false
+  }
+}
+
 interface Open {
   port: DialPort
   cable: CablePort | null
@@ -152,8 +162,10 @@ export function createEyeLink(deps: EyeLinkDeps): EyeLink {
     if (lastOpen && !stopped) start(o.port, lastOpen)
   }
 
-  function notAnEye(o: Open): void {
-    deps.log('[eye] link · not an eye')
+  /** A port that did not greet as an Eye; `bad hello` when its hello named the Eye but failed the checks: a firmware
+   *  fault, not another device. */
+  function notAnEye(o: Open, verdict: 'not an eye' | 'bad hello' = 'not an eye'): void {
+    deps.log(`[eye] link · ${verdict}`)
     notEye.set(o.port.path, o.port.session)
     void drop(o)
   }
@@ -185,6 +197,7 @@ export function createEyeLink(deps: EyeLinkDeps): EyeLink {
         const message = readEyeMessage(frame.payload)
         if (message?.t === 'hello') hello(o, message)
         else if (message && message.t !== 'pong' && o.boot !== undefined) deps.heard(message)
+        else if (!message && o.boot === undefined && o.cable && namesEye(frame.payload)) notAnEye(o, 'bad hello')
       } else if (frame.type === CableType.Log) {
         // Before the hello too, as the dial's: a boot's first lines say why it restarted.
         fwLine(Buffer.from(frame.payload).toString('utf8').replace(FW_LINE_END, ''))
