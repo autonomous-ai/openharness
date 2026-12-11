@@ -245,7 +245,9 @@ class PanePipes:
         self.started = None
 
     def _tmux(self, commands):
-        # One client for every pane, so the panes start and stop together.
+        # One client for every pane, so the panes start and stop together. Pane 1 alone: nothing to pipe.
+        if not commands:
+            return
         argv = [*self.server]
         for command in commands:
             argv += [*command, ';']
