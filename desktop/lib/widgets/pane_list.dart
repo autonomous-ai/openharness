@@ -152,7 +152,8 @@ String paneListName(AppNotifier app, TerminalPane pane) {
       machine?.agents.where((a) => a.id == agentId).firstOrNull?.lastActivityAt,
   };
   final parts = [
-    ?activity?.label,
+    // The state alone: `Finished · unread` would read as two parts.
+    ?activity?.label.split(' · ').first,
     if (at != null) harnessActivityAge(at, now),
     ?machine?.machine.displayName,
   ];
