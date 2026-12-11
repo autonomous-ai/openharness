@@ -46,6 +46,8 @@ const rosterBody = z.object({
 const moveBody = z.object({ machineId: z.string().min(1).max(200) }).strict()
 const tabBody = z.object({
   enabled: z.boolean().optional(),
+  // The tab has no leader (#5165). An older Desktop still sends one: it is checked as before and then dropped, so the
+  // same bodies pass and fail as they did.
   leader: z.object({ machineId: z.string().min(1).max(200), agentId: z.string().min(1).max(160) }).strict().nullable().optional(),
 }).strict().refine(b => b.enabled !== undefined || b.leader !== undefined)
 const inviteBody = z.object({
@@ -65,11 +67,11 @@ export async function agentMessagesRoutes(app: FastifyInstance): Promise<void> {
     const parsed = tabId.safeParse(req.params.tabId)
     if (!parsed.success) return sendError(reply, 'Choose a tab on your desk.', 'INVALID_TAB', 400)
     const userId = req.user!.sub
-    const result = await setAgentMessages(userId, parsed.data, req.body)
-    if ('error' in result) return sendError(reply, 'Choose a harness in this tab.', 'INVALID_LEADER', 400)
+    const { enabled } = req.body
+    const result = await setAgentMessages(userId, parsed.data, { enabled })
     // Every daemon of the account re-reads its directory on `desk_changed`, and every window its tabs: the
-    // account's existing invalidation, with the desk itself unchanged.
-    void publishDeskChanged(userId, { revision: 0 })
+    // account's existing invalidation, with the desk itself unchanged. A leader alone wrote nothing: no one is told.
+    if (enabled !== undefined) void publishDeskChanged(userId, { revision: 0 })
     sendSuccess(reply, result)
   })
 
