@@ -6922,8 +6922,8 @@ describe('hello capabilities', () => {
     })
 
     // A send whose read was under way as a Pro greeted anew on its port (back on a new image) went when that read ended,
-    // inside the greeting's attach wait, and the push sent it again: the wait is checked as a send starts, and the agents'
-    // after their read too (#4580). The library's key is cleared by the greeting, so even the tick's went (#5238).
+    // inside the greeting's attach wait, and the push sent it again: the wait was checked as a send started, and after the
+    // read for the agents alone (#4580). The library's key is cleared by the greeting, so even the tick's went (#5238).
     it.each(['machines.end', 'swarms', 'player.library', 'notif.replace'] as const)('a read under way as a Pro greets anew sends no %s while its attach reads are held, then one', async (frame) => {
       vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
       let hold = false
