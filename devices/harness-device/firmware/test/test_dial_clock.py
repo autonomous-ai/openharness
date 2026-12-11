@@ -165,6 +165,7 @@ static void clock_frames(void) {
         "{\"t\":\"clock\",\"epochS\":%lld000000,\"offsetMin\":60,\"h24\":true}",
         "{\"t\":\"clock\",\"epochS\":%lld.5,\"offsetMin\":60,\"h24\":true}",
         "{\"t\":\"clock\",\"epochS\":\"%lld\",\"offsetMin\":60,\"h24\":true}",
+        "{\"t\":\"clock\",\"offsetMin\":60,\"h24\":true}",
     };
     dial_date_t l;
     for (unsigned i = 0; i < sizeof bad / sizeof *bad; i++) {
