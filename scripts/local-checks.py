@@ -89,7 +89,9 @@ CHECKS = {
 }
 CLI_SHARED = ("cli/package.json", "cli/package-lock.json", "cli/vitest.config.ts", "cli/vitest.setup.ts",
               "cli/vitest.tmpdir.ts", "cli/src/__fixtures__/vitestRun.ts", "cli/tsconfig*.json", "cli/.node-version", "cli/.nvmrc")
-FENCE = re.compile(r"^```harness-local-checks\s*\n(.*?)^```[ \t]*$", re.MULTILINE | re.DOTALL)
+# CommonMark trims only spaces and tabs after the info string; "\s*" there would take other spaces GitHub does not, and
+# backtrack quadratically over a run of line ends.
+FENCE = re.compile(r"^```harness-local-checks[ \t]*\n(.*?)^```[ \t]*$", re.MULTILINE | re.DOTALL)
 # --run gives each check 65 minutes: the Desktop suite's own hour (run_command), which starts later, and five minutes
 # to stop Flutter and write its receipt naming what it never reached. A check it stops gets STOP_SECONDS to end after
 # its Ctrl+C before it is killed. Vitest prints its coverage table after its summary (about 30 KB for test:core), so
@@ -263,6 +265,12 @@ def live_pr_body(event, env):
     return pull["body"] or ""
 
 
+def github_lines(text):
+    """text with each "\\r\\n" and lone "\\r" made "\\n": CommonMark's line endings, the ones GitHub breaks lines on.
+    Not splitlines, which also breaks on "\\v", "\\f", "\\x1c" to "\\x1e", "\\x85", U+2028 and U+2029."""
+    return re.sub(r"\r\n?", "\n", text)
+
+
 def check(plan, event, read_body):
     """The receipts the plan requires, from the body read_body() gives; it is called only when one is required."""
     required = planned_checks(plan)
@@ -276,8 +284,8 @@ def check(plan, event, read_body):
     body = read_body()
     # Anything but one fence of JSON in a bounded body is no receipt: validate_receipts names what is missing.
     bounded = isinstance(body, str) and len(body) <= 65536
-    # GitHub keeps a body edited on the web with CRLF line ends, which FENCE does not match.
-    blocks = FENCE.findall(body.replace("\r\n", "\n")) if bounded else []
+    # GitHub keeps a body edited on the web with CRLF line ends, and may hold lone CRs; FENCE reads only "\n".
+    blocks = FENCE.findall(github_lines(body)) if bounded else []
     try:
         receipts = json.loads(blocks[0]) if len(blocks) == 1 else None
     except (ValueError, RecursionError):
