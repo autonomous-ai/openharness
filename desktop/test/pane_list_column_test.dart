@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/core/models.dart';
+import 'package:harness/notify/alert_sounds.dart';
 import 'package:harness/shared/theme/app_icons.dart';
 import 'package:harness/shared/theme/app_theme.dart' as grid;
 import 'package:harness/shared/theme/appearance_prefs_store.dart';
@@ -156,6 +157,12 @@ void main() {
 
       // Idle: since the agent's last activity.
       expect(paneListStatus(app, p[2], now).line, 'Idle · 3h · Studio');
+
+      // Finished and unread: one state word, as every other state has.
+      app.agentUnread.mark('m', 'a2', AlertKind.done);
+      expect(paneListStatus(app, p[2], now).activity, HarnessActivity.done);
+      expect(paneListStatus(app, p[2], now).line, 'Finished · 3h · Studio');
+      app.markAgentSeen('m', 'a2');
 
       // Working with no known start: the state and the computer.
       machine.processingAgentIds.add('a2');
