@@ -229,11 +229,11 @@ class LocalGateTests(unittest.TestCase):
 
 
 class LivePulls(http.server.ThreadingHTTPServer):
-    """GitHub's pulls endpoint on 127.0.0.1: it answers every GET with status and payload and keeps each request's
-    path and headers."""
+    """GitHub's pulls endpoint on 127.0.0.1: it answers every GET with status and payload, after delay seconds and with
+    location as its Location header when set, and keeps each request's path and headers."""
     def __init__(self):
         super().__init__(("127.0.0.1", 0), LivePullsHandler)
-        self.status, self.payload, self.requests = 200, b"{}", []
+        self.status, self.payload, self.requests, self.location, self.delay = 200, b"{}", [], None, 0
 
 
 class LivePullsHandler(http.server.BaseHTTPRequestHandler):
@@ -241,14 +241,17 @@ class LivePullsHandler(http.server.BaseHTTPRequestHandler):
         self.server.requests.append(dict(path=self.path, authorization=self.headers.get("Authorization"),
                                          accept=self.headers.get("Accept"),
                                          version=self.headers.get("X-GitHub-Api-Version")))
-        self.send_response(self.server.status)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(self.server.payload)))
-        self.end_headers()
+        time.sleep(self.server.delay)
         try:
+            self.send_response(self.server.status)
+            if self.server.location:
+                self.send_header("Location", self.server.location)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(self.server.payload)))
+            self.end_headers()
             self.wfile.write(self.server.payload)
-        except (BrokenPipeError, ConnectionResetError):
-            pass  # an oversize answer: the reader stops at its limit and hangs up
+        except OSError:
+            pass  # the reader hung up: at its size limit, or at its timeout before the answer
 
     def log_message(self, *args):
         pass
@@ -343,6 +346,27 @@ class LocalProcessTests(unittest.TestCase):
             with self.subTest(changes=changes):
                 self.assertUnreadable(*self.run_check(good, **changes))
 
+    def test_a_redirect_is_an_error_never_followed_with_the_token(self):
+        # urllib's own redirect handler sends every header, the token's too, wherever a Location points.
+        self.pulls.location = f"http://127.0.0.1:{self.pulls.server_port}/elsewhere"
+        for status in (301, 302, 303, 307, 308):
+            with self.subTest(status=status):
+                self.pulls.status, self.pulls.requests = status, []
+                self.assertUnreadable(*self.run_check(self.body([receipt()])))
+                self.assertEqual([request["path"] for request in self.pulls.requests], ["/repos/owner/repo/pulls/7"])
+
+    def test_an_answer_slower_than_the_timeout_fails_closed(self):
+        self.pulls.payload, self.pulls.delay = json.dumps(dict(body=self.body([receipt()]))).encode(), 1
+        env = dict(GITHUB_API_URL=f"http://127.0.0.1:{self.pulls.server_port}", GITHUB_REPOSITORY="owner/repo",
+                   GITHUB_TOKEN=TOKEN)
+        started = time.monotonic()
+        # In this process urllib takes its proxies from os.environ.
+        with mock.patch.object(checks, "PR_SECONDS", 0.2), mock.patch.dict(os.environ, no_proxy="*", NO_PROXY="*"), \
+                self.assertRaisesRegex(ValueError, "^local check live PR body unreadable: GitHub could not be reached$"):
+            checks.live_pr_body(dict(pull_request=dict(number=7)), env)
+        self.assertLess(time.monotonic() - started, 0.9)
+        self.assertEqual(len(self.pulls.requests), 1)
+
     # GitHub answers null for a PR with no body: that is an empty body, which holds no receipt.
     def test_a_null_live_body_holds_no_receipt(self):
         result, output = self.run_check(self.body([receipt()]), live=None)
@@ -351,8 +375,9 @@ class LocalProcessTests(unittest.TestCase):
         self.assertEqual(output, "")
 
     def test_a_run_that_needs_no_receipt_reads_no_live_body(self):
-        for p in (plan(draft=True), plan(["README.md"], local_checks=[])):
-            with self.subTest(p=p["paths"], draft=p["draft"]):
+        # A draft, a PR whose paths need no local check, and a merge candidate (merge_group; workflow_dispatch alike).
+        for p in (plan(draft=True), plan(["README.md"], local_checks=[]), plan(event="merge_group", local_checks=[])):
+            with self.subTest(event=p["event"], paths=p["paths"], draft=p["draft"]):
                 result, output = self.run_check("", p, GITHUB_TOKEN=None)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(json.loads(output.removeprefix("local_receipts=")), [])
@@ -395,6 +420,7 @@ class LocalProcessTests(unittest.TestCase):
         result, output = self.run_check("", plan(draft=True))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(output.removeprefix("local_receipts=")), [])
+        self.assertEqual(self.pulls.requests, [])  # a head the plan does not name is refused before any read
 
 
 class GitFixture:
