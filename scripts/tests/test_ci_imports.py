@@ -68,16 +68,51 @@ class ModuleNameTests(unittest.TestCase):
                               "distutils"}, standard_module_names())
 
 
-def tracked():
-    """The repository's tracked paths. CI checks the git index; elsewhere, a copy that is no checkout skips the test."""
+def git(*args, stdin=None):
+    """git's output in the repository. CI checks the git index; elsewhere, a copy that is no checkout skips the test."""
     try:
-        listed = subprocess.run(["git", "ls-files", "-z"], cwd=SCRIPTS.parent, capture_output=True, text=True,
-                                timeout=60, check=True).stdout
+        return subprocess.run(["git", *args], cwd=SCRIPTS.parent, input=stdin, capture_output=True, timeout=60,
+                              check=True).stdout
     except (OSError, subprocess.CalledProcessError) as error:
         if os.environ.get("CI"):
-            raise AssertionError(f"CI checks the tracked files, and git ls-files failed: {error}") from None
-        raise unittest.SkipTest(f"the tracked files are not checked: git ls-files failed ({error})") from None
-    return [path for path in listed.split("\0") if path]
+            raise AssertionError(f"CI checks the tracked files, and git {args[0]} failed: {error}") from None
+        raise unittest.SkipTest(f"the tracked files are not checked: git {args[0]} failed ({error})") from None
+
+
+def tracked():
+    """The repository's tracked paths."""
+    return [path for path in git("ls-files", "-z").decode().split("\0") if path]
+
+
+def tracked_scripts():
+    """The Python sources tracked under scripts/ and .github/, as the git index holds them: (path, bytes)."""
+    listed = [entry.split("\t", 1) for entry in git("ls-files", "-s", "-z", "--", "scripts", ".github").decode()
+              .split("\0") if entry]
+    # A submodule's entry names a commit, not a file.
+    files = [(path, mode_sha.split()[1]) for mode_sha, path in listed
+             if path.lower().endswith((".py", ".pyw")) and not mode_sha.startswith("160000")]
+    batch = git("cat-file", "--batch", stdin="".join(f"{sha}\n" for _, sha in files).encode())
+    found, start = [], 0
+    for path, _ in files:
+        # Each object: "<sha> <type> <size>\n<content>\n".
+        header = batch.index(b"\n", start)
+        size = int(batch[start:header].split()[2])
+        found.append((path, batch[header + 1:header + 1 + size]))
+        start = header + 2 + size
+    return found
+
+
+def utf_8(data):
+    try:
+        data.decode("utf-8")
+    except UnicodeDecodeError:
+        return False
+    return True
+
+
+def not_source(files):
+    """The paths whose bytes are not UTF-8 text with no NUL byte: only reviewed source is tracked."""
+    return [path for path, data in files if b"\0" in data or not utf_8(data)]
 
 
 COMPILED = (".pyc", ".pyo", ".so", ".pyd")
