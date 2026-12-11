@@ -440,9 +440,14 @@ export class SerialLink {
     // Keep the claim on a separate open description: libuv reopens/replaces
     // the stream's descriptor and would otherwise release this advisory lock.
     // Acquire it before stty can change a port another Harness is using.
+    // On Linux there is no such lock, but the Eye's port (the one opened at a rate) is held all the same: stty's
+    // close would otherwise be the tty's last, which with hupcl drops DTR and RTS, the CH342's lines to the ESP32's
+    // reset, so the Eye would reboot between stty and the link's open.
     const claimFd = process.platform === 'darwin'
       ? openSync(path, constants.O_RDWR | constants.O_NOCTTY | constants.O_NONBLOCK | DARWIN_O_EXLOCK)
-      : undefined
+      : process.platform === 'linux' && options.baud !== undefined
+        ? openSync(path, constants.O_RDWR | constants.O_NOCTTY | constants.O_NONBLOCK)
+        : undefined
     let retainedClaim = false
     try {
       // Raw mode is not optional. Left in the default line discipline the tty maps CR to NL, strips the
