@@ -3,13 +3,16 @@
 // Prose: a tab has no leader. A person who clicks through the pane header,
 // File, the command palette, People and the Tab Activity sidebar finds no
 // Leader chip or badge and no Make Leader or Remove Leader, even while an
-// older backend still names a leader for the tab. The sidebar lists the tab's
-// harnesses in the order they come, none first for leading.
+// older backend still names a leader for the tab, or a shared tab's roster
+// names one. The sidebar lists the tab's harnesses in the order they come,
+// none first for leading.
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/agent_messages/pane_shared_chips.dart';
+import 'package:harness/agent_messages/shared_tab_people.dart';
 import 'package:harness/agent_messages/tab_activity_sidebar.dart';
 import 'package:harness/agent_messages/tab_people.dart';
 import 'package:harness/auth/auth_session.dart';
@@ -18,10 +21,13 @@ import 'package:harness/core/models.dart';
 import 'package:harness/screens/swarm_menu_bus.dart';
 import 'package:harness/screens/swarm_screen.dart';
 import 'package:harness/shared/theme/app_theme.dart' as grid;
+import 'package:harness/sharing/shared_harness_bar.dart';
+import 'package:harness/sharing/shared_harness_panel.dart';
 import 'package:harness/shortcuts/keymap_commands.dart';
 import 'package:harness/state/app_state.dart';
 import 'package:harness/state/pane_layout_store.dart';
 import 'package:harness/state/swarm_catalog.dart';
+import 'package:harness/widgets/desktop_workspace_tab.dart';
 import 'package:harness/widgets/in_window_menu_bar.dart';
 import 'package:harness/ws/local_cli_discovery.dart';
 import 'package:harness/ws/ws_conn.dart';
@@ -45,7 +51,63 @@ class _Api extends AgentMessagesApi {
   }
 }
 
-/// This computer's daemon: no shared tabs, and Tab Activity's rows `a0, a1`.
+const _noShares = <String, dynamic>{
+  'api': 2,
+  'me': {'accountId': 'bob', 'email': 'bob@example.com', 'machineId': 'm'},
+  'rosters': [],
+  'invites': [],
+  'alerts': [],
+  'pending': [],
+  'notices': [],
+  'untrusted': [],
+  'activity': [],
+};
+
+/// Bob shares [deskTab] from this computer with Alice, who put her `ma/b1` in
+/// it; the roster, as an older sharing computer sends it, names `ma/b1` its
+/// leader.
+Map<String, dynamic> _sharedWithLeader(String deskTab) => {
+  ..._noShares,
+  'rosters': [
+    {
+      'sharedTabId': 'aaaaaaaaaaaaaaaaaaaaaaaa',
+      'tabId': deskTab,
+      'version': 3,
+      'name': 'app',
+      'owner': {
+        'accountId': 'bob',
+        'email': 'bob@example.com',
+        'machineId': 'm',
+        'machinePublicKey': 'k',
+      },
+      'leader': {'machineId': 'ma', 'agentId': 'b1'},
+      'members': [
+        {'accountId': 'alice', 'email': 'alice@example.com', 'name': 'Alice'},
+      ],
+      'invites': [],
+      'harnesses': [
+        for (final id in ['a0', 'a1'])
+          {
+            'accountId': 'bob',
+            'machineId': 'm',
+            'agentId': id,
+            'name': id,
+            'engine': 'codex',
+          },
+        {
+          'accountId': 'alice',
+          'machineId': 'ma',
+          'agentId': 'b1',
+          'name': 'b1',
+          'engine': 'claude',
+        },
+      ],
+    },
+  ],
+};
+
+/// This computer's daemon: [shares] (none at first), and Tab Activity's rows
+/// `a0, a1`.
 class _Daemon extends WsConn {
   _Daemon()
     : super(
@@ -58,6 +120,8 @@ class _Daemon extends WsConn {
         onStatus: (_) {},
       );
 
+  Map<String, dynamic> shares = _noShares;
+
   @override
   Future<Map<String, dynamic>> request(
     String type, {
@@ -66,21 +130,7 @@ class _Daemon extends WsConn {
   }) async {
     if (type != 'agent_messages') return const {};
     return switch (payload['action']) {
-      'shares' => {
-        'api': 2,
-        'me': {
-          'accountId': 'bob',
-          'email': 'bob@example.com',
-          'machineId': 'm',
-        },
-        'rosters': [],
-        'invites': [],
-        'alerts': [],
-        'pending': [],
-        'notices': [],
-        'untrusted': [],
-        'activity': [],
-      },
+      'shares' => shares,
       'tab_activity' => {
         'harnesses': [
           for (final id in ['a0', 'a1'])
@@ -90,6 +140,9 @@ class _Daemon extends WsConn {
       _ => const {},
     };
   }
+
+  @override
+  Future<void> close() async {}
 }
 
 class _Discovery extends LocalCliDiscovery {
@@ -108,6 +161,25 @@ const _mine = Machine(
   name: 'This Mac',
 );
 
+/// Alice's computer, sharing her `b1` with Bob.
+final _alice = Machine(
+  machineId: 'ma',
+  authMode: MachineAuthMode.remote,
+  name: 'alice-mbp',
+  isShared: true,
+  ownerName: 'Alice',
+  status: 'running',
+  sharedHarnesses: [
+    SharedHarness(
+      id: 'grant-b1',
+      agentId: 'b1',
+      name: 'b1',
+      engine: 'claude',
+      expiresAt: DateTime.utc(2030),
+    ),
+  ],
+);
+
 Future<void> _settle() async {
   for (var i = 0; i < 40; i++) {
     await Future<void>.delayed(Duration.zero);
@@ -116,20 +188,38 @@ Future<void> _settle() async {
 
 /// Signed in with Agent Messages on, a new tab holding `m/a0` and `m/a1`, the
 /// listing read again once the tab is in it, and `a0` focused as a person
-/// clicks it.
-Future<(AppNotifier, String)> _started(WidgetTester tester) async {
+/// clicks it. [shared]: Bob shares the tab with Alice, her `ma/b1` is in it
+/// too, and the roster names `ma/b1` its leader.
+Future<(AppNotifier, String)> _started(
+  WidgetTester tester, {
+  bool shared = false,
+}) async {
   late AppNotifier app;
   late String tab;
+  final daemon = _Daemon();
   await tester.runAsync(() async {
     app = AppNotifier(
       config: AppConfig.dev,
       authSession: AuthSession(storage: MemoryStore()),
       configStore: null,
-      connectionForTest: (_) => _Daemon(),
+      connectionForTest: (_) => daemon,
       localCliDiscovery: _Discovery(),
       paneLayoutStore: PaneLayoutStore(storage: MemoryStore()),
     )..hasNavigationRail = false;
-    app.machines = [_mine];
+    app.machines = [_mine, if (shared) _alice];
+    if (shared) {
+      app.machineStates['ma'] = MachineState(_alice)
+        ..agentLoadStatus = AgentLoadStatus.loaded
+        ..nodeOnline = true
+        ..agents = [
+          Agent(
+            id: 'b1',
+            name: 'b1',
+            engine: 'claude',
+            terminalAvailable: true,
+          ),
+        ];
+    }
     app.machineStates['m'] = MachineState(_mine)
       ..nodeOnline = true
       ..connectionStatus = ConnectionStatus.connected
@@ -147,10 +237,14 @@ Future<(AppNotifier, String)> _started(WidgetTester tester) async {
     await agentMessagesSwitch(app, true);
     app.newSwarm();
     tab = app.activeSwarmId;
-    for (final id in ['a0', 'a1']) {
+    for (final (machine, id) in [
+      ('m', 'a0'),
+      ('m', 'a1'),
+      if (shared) ('ma', 'b1'),
+    ]) {
       await app.assignAgentToPane(
         null,
-        'm',
+        machine,
         id,
         swarmId: tab,
         focus: false,
@@ -158,6 +252,12 @@ Future<(AppNotifier, String)> _started(WidgetTester tester) async {
       );
     }
     await _settle();
+    if (shared) {
+      daemon.shares = _sharedWithLeader(tab);
+      await app.sharedTabs.refresh();
+      await _settle();
+      expect(app.sharedTabs.tabForDesk(tab)?.ownedBy('bob'), isTrue);
+    }
     await app.agentMessages.refresh();
     await _settle();
     app.focusPane(app.panes.firstWhere((p) => p.agentId == 'a0').id);
@@ -205,6 +305,26 @@ Future<void> _mountWorkspace(
     ),
   );
   await tester.pump(const Duration(milliseconds: 100));
+}
+
+/// Right-click the tab, Show Agent Messages, then the People pill.
+Future<void> _openPeople(WidgetTester tester, String tab) async {
+  await tester.tap(
+    find.byWidgetPredicate((w) => w is DesktopWorkspaceTab && w.id == tab),
+    buttons: kSecondaryButton,
+  );
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 300));
+  await tester.tap(find.text('Show Agent Messages'));
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 300));
+  await tester.tap(find.byKey(const ValueKey('agent-messages-tab:people')));
+  for (var i = 0; i < 6; i++) {
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 10)),
+    );
+    await tester.pump(const Duration(milliseconds: 50));
+  }
 }
 
 void _expectNoLeaderText() {
@@ -314,7 +434,9 @@ void main() {
     tester,
   ) async {
     final (app, tab) = await _started(tester);
-    await _pumpBody(tester, TabPeople(app: app, deskTabId: tab));
+    await _mountWorkspace(tester, app);
+    await _openPeople(tester, tab);
+    expect(find.byType(TabPeople), findsOneWidget);
     expect(
       find.byKey(const ValueKey('people-harness:m/a1')),
       findsOneWidget,
@@ -325,26 +447,20 @@ void main() {
     }
     expect(find.text('leader'), findsNothing);
     _expectNoLeaderText();
+    await tester.pumpWidget(const SizedBox());
   });
 
   testWidgets('the sidebar lists harnesses in desk order with no Leader '
       'label', (tester) async {
-    final (app, tab) = await _started(tester);
-    await _pumpBody(
-      tester,
-      Align(
-        alignment: Alignment.topLeft,
-        child: SizedBox(
-          width: 280,
-          height: 700,
-          child: TabActivitySidebar(app: app, deskTabId: tab),
-        ),
-      ),
-    );
+    final (app, _) = await _started(tester);
+    await _mountWorkspace(tester, app);
+    await tester.tap(find.byKey(const ValueKey('swarm-tab-activity-button')));
     // The first read starts after the first frame; its answer lands in
     // microtasks.
     await tester.pump();
     await tester.pump();
+    await tester.pump();
+    expect(find.byType(TabActivitySidebar), findsOneWidget);
     final a0 = find.byKey(const ValueKey('tab-activity-harness:m/a0'));
     final a1 = find.byKey(const ValueKey('tab-activity-harness:m/a1'));
     expect(a0, findsOneWidget);
@@ -358,5 +474,66 @@ void main() {
     }
     _expectNoLeaderText();
     await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a shared tab whose roster names a leader shows no Leader in '
+      'the pane chip, People or the shared harness bar', (tester) async {
+    final (app, tab) = await _started(tester, shared: true);
+    for (final (machine, agent) in [('m', 'a0'), ('m', 'a1'), ('ma', 'b1')]) {
+      await _pumpBody(
+        tester,
+        Row(
+          children: [
+            PaneSharedChips(
+              app: app,
+              machineId: machine,
+              agentId: agent,
+              style: const TextStyle(fontSize: 12),
+            ),
+          ],
+        ),
+      );
+      _expectNoLeaderText();
+    }
+
+    await _mountWorkspace(tester, app);
+    await _openPeople(tester, tab);
+    expect(find.byType(SharedTabPeople), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('people-harness:ma/b1')),
+      findsOneWidget,
+      reason: 'People lists Alice\'s harness',
+    );
+    for (final key in ['m/a0', 'm/a1', 'ma/b1']) {
+      expect(find.byKey(ValueKey('people-leader:$key')), findsNothing);
+    }
+    expect(find.text('leader'), findsNothing);
+    _expectNoLeaderText();
+
+    final pane = app.panes.singleWhere((p) => p.machineId == 'ma');
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: grid.buildAppTheme(brightness: Brightness.dark),
+        home: Scaffold(
+          body: SharedHarnessPanel(
+            notifier: app,
+            pane: pane,
+            grant: pane.sharedHarness!,
+            // Ended, so no socket opens; the bar reads the same.
+            hasAccess: false,
+            visible: true,
+            onClose: () {},
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.byType(SharedHarnessBar), findsOneWidget);
+    expect(find.text('View only'), findsOneWidget);
+    _expectNoLeaderText();
+    await tester.pumpWidget(const SizedBox());
+    // Alice's pane in the workspace dialled its share; closing it waits up to
+    // 2 s for the socket.
+    await tester.pump(const Duration(seconds: 2));
   });
 }
