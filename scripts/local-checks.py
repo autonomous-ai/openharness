@@ -91,9 +91,27 @@ CHECKS = {
 }
 CLI_SHARED = ("cli/package.json", "cli/package-lock.json", "cli/vitest.config.ts", "cli/vitest.setup.ts",
               "cli/vitest.tmpdir.ts", "cli/src/__fixtures__/vitestRun.ts", "cli/tsconfig*.json", "cli/.node-version", "cli/.nvmrc")
-# CommonMark trims only spaces and tabs after the info string; "\s*" there would take other spaces GitHub does not, and
-# backtrack quadratically over a run of line ends.
-FENCE = re.compile(r"^```harness-local-checks[ \t]*\n(.*?)^```[ \t]*$", re.MULTILINE | re.DOTALL)
+
+
+def fence_blocks(text):
+    """The text of each harness-local-checks fence in text, found in one pass, in time proportional to the text. A
+    fence opens on a line of "```" and RECEIPT_LANG and a "\\n", and closes at the next line of "```"; the text between
+    keeps each line's "\\n". Only "\\n" ends a line here (github_lines makes the others "\\n"), and CommonMark trims
+    only spaces and tabs after a fence's backticks or info string: GitHub reads another space, as "\\xa0", as part of
+    the line."""
+    opener, lines = "```" + RECEIPT_LANG, text.split("\n")
+    blocks, start = [], None
+    for index, line in enumerate(lines):
+        if start is None:
+            # The last line has no "\n" after it, so it opens nothing.
+            if index < len(lines) - 1 and line.startswith(opener) and not line[len(opener):].strip(" \t"):
+                start = index + 1
+        elif line.startswith("```") and not line[3:].strip(" \t"):
+            blocks.append("".join(inner + "\n" for inner in lines[start:index]))
+            start = None
+    return blocks
+
+
 # --run gives each check 65 minutes: the Desktop suite's own hour (run_command), which starts later, and five minutes
 # to stop Flutter and write its receipt naming what it never reached. A check it stops gets STOP_SECONDS to end after
 # its Ctrl+C before it is killed. Vitest prints its coverage table after its summary (about 30 KB for test:core), so
@@ -404,11 +422,11 @@ def check(plan, event, read_body):
     body, page = read_body()
     # Anything but one fence of JSON in a bounded body is no receipt: validate_receipts names what is missing.
     bounded = isinstance(body, str) and len(body) <= 65536
-    # GitHub keeps a body edited on the web with CRLF line ends, and may hold lone CRs; FENCE reads only "\n".
-    blocks = FENCE.findall(github_lines(body)) if bounded else []
+    # GitHub keeps a body edited on the web with CRLF line ends, and may hold lone CRs; fence_blocks reads only "\n".
+    blocks = fence_blocks(github_lines(body)) if bounded else []
     # A person reads the page GitHub renders from the body, not the body: the receipt counts only as that page shows
     # it, plainly and once. It must be the page's only receipt-like block, at its top level, and equal to the fence's
-    # text to the character; GitHub ends each line of that block's text with "\n", as FENCE's.
+    # text to the character; GitHub ends each line of that block's text with "\n", as fence_blocks does.
     shown = shown_receipts(page) if bounded else []
     if len(blocks) == 1 and [record[:2] for record in shown] == [(True, blocks[0])]:
         if shown[0][2]:
@@ -657,7 +675,7 @@ def main():
                           for name in required_checks(args.list)}, indent=2))
         return
     if args.run:
-        # A Windows text stdout writes "\n" as "\r\n": the fence keeps "\n", the line end FENCE reads, everywhere.
+        # A Windows text stdout writes "\n" as "\r\n": the fence keeps "\n", the line end fence_blocks reads, everywhere.
         sys.stdout.reconfigure(newline="\n")
         # A SIGTERM, or a closed terminal's SIGHUP, ends --run as an exit, as Ctrl+C does as KeyboardInterrupt, so the
         # check under way is stopped with it (attempt) instead of running on alone.

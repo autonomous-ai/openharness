@@ -1072,7 +1072,7 @@ class LocalRunTests(GitFixture, FakeNode, unittest.TestCase):
         first = self.change("a")
         (self.root / "area/a/1").unlink(), self.write("area/c/1"), self.write("area/b/1"), self.commit()
         table = {f"fake-{area}": fake("pass 1", area=area) for area in "abcd"}
-        names = lambda result: [r["check"] for r in json.loads(checks.FENCE.findall(result[1])[0])]
+        names = lambda result: [r["check"] for r in json.loads(checks.fence_blocks(result[1])[0])]
         self.assertEqual(names(self.run_checks(table, base=first)), ["fake-a", "fake-b", "fake-c"])  # a move counts twice
         self.assertEqual(names(self.run_checks(table)), ["fake-b", "fake-c"])
 
@@ -1124,7 +1124,7 @@ class LocalRunTests(GitFixture, FakeNode, unittest.TestCase):
             with self.subTest(version=version):
                 self.node(version)
                 code, out, err = self.run_checks({"fake-a": fake("pass 2")})
-                self.assertEqual((code, json.loads(checks.FENCE.findall(out)[0])[0]["passed"]), (0, 2), err)
+                self.assertEqual((code, json.loads(checks.fence_blocks(out)[0])[0]["passed"]), (0, 2), err)
 
     # A Node that prints bytes which are not UTF-8 is refused like any other junk, not a traceback.
     def test_a_node_printing_bytes_that_are_not_utf8_is_refused(self):
@@ -1162,7 +1162,7 @@ class LocalRunTests(GitFixture, FakeNode, unittest.TestCase):
         self.node("v26.8.1")
         outside = dict(fake("pass 3"), command=f'"{sys.executable}" cli/fake.py pass 3', cwd=".")
         code, out, err = self.run_checks({"fake-a": outside})
-        self.assertEqual((code, json.loads(checks.FENCE.findall(out)[0])[0]["passed"]), (0, 3), err)
+        self.assertEqual((code, json.loads(checks.fence_blocks(out)[0])[0]["passed"]), (0, 3), err)
 
     def test_a_run_that_moves_head_or_dirties_the_tree_is_void(self):
         self.change("a")
@@ -1249,7 +1249,7 @@ class LocalRunTests(GitFixture, FakeNode, unittest.TestCase):
     def test_the_count_survives_a_long_report_after_the_summary(self):
         self.change("a")
         code, out, err = self.run_checks({"fake-a": fake("long")})
-        self.assertEqual((code, json.loads(checks.FENCE.findall(out)[0])[0]["passed"]), (0, 4))
+        self.assertEqual((code, json.loads(checks.fence_blocks(out)[0])[0]["passed"]), (0, 4))
         self.assertGreater(len(err), 200000)                         # all of it streamed
 
     def test_a_command_validation_would_refuse_never_becomes_a_fence(self):
@@ -1270,7 +1270,7 @@ class LocalRunTests(GitFixture, FakeNode, unittest.TestCase):
         self.assertEqual(self.main_run({"fake-a": fake("pass 3")}, stdout, io.StringIO()), 0)
         stdout.flush()
         self.assertNotIn(b"\r", raw.getvalue())
-        self.assertEqual(len(checks.FENCE.findall(raw.getvalue().decode())), 1)
+        self.assertEqual(len(checks.fence_blocks(raw.getvalue().decode())), 1)
 
     # The pty host's half of test:terminal-contract skips itself unless HARNESS_PTY_BIN names a host, and the tmux half
     # passes alone: cli-pty builds this head's host and names it, and a failed build is a failed check. The fakes do what
@@ -1292,7 +1292,7 @@ class LocalRunTests(GitFixture, FakeNode, unittest.TestCase):
                 code = checks.run(self.root, self.base, out, err)
                 self.assertEqual(code, expected, err.getvalue())
                 if build == "ok":
-                    self.assertEqual([(r["check"], r["head"], r["passed"]) for r in json.loads(checks.FENCE.findall(
+                    self.assertEqual([(r["check"], r["head"], r["passed"]) for r in json.loads(checks.fence_blocks(
                         out.getvalue())[0])], [("cli-pty", head, 8)])
                 else:
                     self.assertEqual(out.getvalue(), "")
@@ -1373,7 +1373,7 @@ class BaselineGrowthTests(GitFixture, FakeNode, unittest.TestCase):
         code, out, err = self.run_with({"lib/a.ts": dict(GAP, lines=0)})
         self.assertEqual(code, 0, err)
         self.assertTrue(self.marker.exists())
-        self.assertEqual(len(checks.FENCE.findall(out)), 1)
+        self.assertEqual(len(checks.fence_blocks(out)), 1)
 
     def test_a_base_without_the_file_notes_it_and_runs(self):
         self.git("rm", "-q", BASELINE)
@@ -1449,7 +1449,7 @@ class PullRequestTemplateTests(unittest.TestCase):
         template = (SCRIPTS.parent / ".github/pull_request_template.md").read_text(encoding="utf-8")
         self.assertIn("`python3 scripts/local-checks.py --run`", template)
         self.assertNotIn("--list", template)
-        self.assertEqual(checks.FENCE.findall(template), [])
+        self.assertEqual(checks.fence_blocks(template), [])
 
 
 class ReceiptFenceTests(unittest.TestCase):
