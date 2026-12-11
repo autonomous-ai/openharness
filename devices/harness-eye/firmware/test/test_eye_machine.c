@@ -694,7 +694,7 @@ static void look_while_off_fails_off(void)
     path_name = "";
 }
 
-// [3] Off during a capture stops it: the camera or mic off, `eye.fail {why:'off'}`, off saved, and no slice after.
+// [3] Off during a capture stops it: off saved, the camera or mic off, `eye.fail {why:'off'}`, and no slice after.
 static void off_during_look_stops_it(void)
 {
     test_name = __func__;
@@ -704,12 +704,12 @@ static void off_during_look_stops_it(void)
     ask_look(A); ready(); frame(EYE_SEEN_CLEAR, 20000); sent();
     hold_fires();
     int f = find_json(fail_line(A, EYE_WHY_OFF)), s = find(EYE_ACT_SAVE_OFF, 0);
-    CHECK(f >= 0 && s > f && acts.a[s].on && find(EYE_ACT_CAM_POWER, 0) < 0);
+    CHECK(f >= 0 && s >= 0 && s < f && acts.a[s].on && find(EYE_ACT_CAM_POWER, 0) < 0);
     wheel(false);
     sent();   // the EV_SENT that was owed
     CHECK(effects() == 0);
 
-    // Before ready, and after it: the camera goes off first.
+    // Before ready, and after it: the camera goes off before the fail line.
     for (int sampling = 0; sampling < 2; sampling++) {
         boot(false);
         ask_look(A);
@@ -718,25 +718,53 @@ static void off_during_look_stops_it(void)
         const int p = find(EYE_ACT_CAM_POWER, 0);
         f = find_json(fail_line(A, EYE_WHY_OFF));
         s = find(EYE_ACT_SAVE_OFF, 0);
-        CHECK(p >= 0 && !acts.a[p].on && p < f && f < s && acts.a[s].on);
+        CHECK(s >= 0 && s < p && !acts.a[p].on && p < f && acts.a[s].on);
         wheel(false);
         frame(EYE_SEEN_CLEAR, 20000);   // the frame in flight
         CHECK(count(EYE_ACT_SEND_IMG) == 0 && count_t("eye.frame.begin") == 0);
     }
 
-    // A listen: the mic stops first, and a chunk in flight is neither read nor sent.
+    // A listen: the mic stops before the fail line, and a chunk in flight is neither read nor sent.
     boot(false);
     ask_listen(A, 30); pcm(4096);
     hold_fires();
     const int ms = find(EYE_ACT_MIC_STOP, 0);
     f = find_json(fail_line(A, EYE_WHY_OFF));
     s = find(EYE_ACT_SAVE_OFF, 0);
-    CHECK(ms >= 0 && ms < f && f < s && acts.a[s].on);
+    CHECK(s >= 0 && s < ms && ms < f && acts.a[s].on);
     wheel(false);
     late_pcm();
     CHECK(effects() == 0);
     settle();
     all_freed();
+}
+
+// A stop that cannot finish reboots (the camera's halt past 5 s, a Himax power write that fails, the mic's stop past
+// 500 ms). Off is saved before any stop, so that reboot comes up off: a failure never turns the Eye on.
+static void off_saved_before_the_stop(void)
+{
+    test_name = __func__;
+    static const char *const DURING[] = { "a look warming", "a look sampling", "a listen", "aim" };
+    for (size_t i = 0; i < COUNT(DURING); i++) {
+        path_name = DURING[i];
+        boot(false);
+        if (i <= 1) ask_look(A);
+        if (i == 1) ready();
+        if (i == 2) { ask_listen(A, 30); pcm(4096); }
+        if (i == 3) { press(); ready(); frame(EYE_SEEN_CLEAR, 0); }
+        hold_fires();
+        const int s = find(EYE_ACT_SAVE_OFF, 0);
+        int stop = 0;   // the first stop action
+        while (stop < acts.n && acts.a[stop].kind != EYE_ACT_CAM_STOP && acts.a[stop].kind != EYE_ACT_CAM_POWER &&
+               acts.a[stop].kind != EYE_ACT_MIC_STOP)
+            stop++;
+        CHECK(stop < acts.n);                      // the hold stopped the capture
+        CHECK(s >= 0 && acts.a[s].on && s < stop);
+        wheel(false);
+        settle();
+        all_freed();
+    }
+    path_name = "";
 }
 
 // Review Focus 2: the loop takes one queued event between a slice and the EV_SENT it steps itself. A hold that
@@ -1685,6 +1713,7 @@ int main(void)
     every_buffer_freed_once();
     look_while_off_fails_off();
     off_during_look_stops_it();
+    off_saved_before_the_stop();
     off_between_slices();
     no_message_turns_it_on();
     no_data_for_another_ask();
