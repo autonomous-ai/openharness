@@ -154,6 +154,12 @@ def blobs(cols, rows, px, colour):
     return out
 
 
+def todays_mask(frame, xcols, pad):
+    """Today's frame's ink as cell indices of its twin (xcols wide), the twin grown by pad (left, top)."""
+    cols, _, _, px = frame
+    return {(i // cols + pad[1]) * xcols + i % cols + pad[0] for i, p in enumerate(px) if p is not None}
+
+
 class ChristmasPets(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -254,6 +260,26 @@ class ChristmasPets(unittest.TestCase):
             self.assertEqual(xsh[0], s[0], where)
             moved = [[r[0] + 16 * pad[0], r[1] + 16 * pad[1]] + r[2:] for r in self.today.get(s[1])]
             self.assertEqual(self.xmas.get(xsh[1]), moved, f'{where}: shapes')
+
+    def scene_frames(self):
+        """(where, today's scene, its twin, pad, today's frames, the twin's) for every scene with frames of its own."""
+        for engine, slot, sc, xs in self.pairs():
+            if sc and sc['frames']:
+                pad = tuple(a - b for a, b in zip(origin(sc), origin(xs)))
+                yield f'{engine} {slot}', sc, xs, pad, self.today.frames(sc['frames']), self.xmas.frames(xs['frames'])
+
+    def test_todays_ink_stays_put_and_only_look_a_is_new(self):
+        """Every pixel of today's frame is inked at its glass place in the twin (a hat may cover it), and every pixel
+        the twin adds is one of look A's five colours."""
+        self.need_xmas()
+        look_a = {RED, RED_D, WHITE, GREEN, GREEN_D}
+        for where, _, _, pad, old, new in self.scene_frames():
+            for k, (f, xf) in enumerate(zip(old, new)):
+                cols, mask = xf[0], todays_mask(f, xf[0], pad)
+                lost = sorted((i % cols, i // cols) for i in mask if xf[3][i] is None)
+                self.assertFalse(lost, f'{where} {k}: today\'s ink missing in the twin at {lost[:5]}')
+                odd = {xf[3][i] for i, p in enumerate(xf[3]) if p is not None and i not in mask} - look_a
+                self.assertFalse(odd, f'{where} {k}: new pixels in colours {sorted(map(rgb8, odd))[:5]}')
 
     def all_frames(self):
         """(where, today's frame, its twin) for every pet frame: the small pets' and the scenes' own."""
