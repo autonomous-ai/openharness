@@ -597,6 +597,20 @@ describe('a record over a page goes to core slim', () => {
     expect(c.received).toHaveLength(3)
   })
 
+  // The head an attach sends first, the transcript's first record, was counted slim too: a head over a page let its page
+  // go on through another page of records. It ends its page as any record over a page does.
+  it('a head over a page still ends its page, slim or not', async () => {
+    const head = { ...claudeResult, uuid: 'h0', parentUuid: null, toolUseResult: { stdout: 'r'.repeat(1.5 * MIB), stderr: '' },
+      message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_1', content: 'ok', is_error: false }] } }
+    const t = await setup('claude', [head, claudePrompt, claudeFinal].map(line).join(''))
+    const c = core('claude', t.session)
+    const read = await c.read()
+    expect(read.map(frame => JSON.parse(frame.raw).uuid)).toEqual(['h0', 'u1', 'u4'])
+    expect(read[0].observe).toBe(false)
+    // The activation, then the head and the first record, then the rest.
+    expect(c.received).toHaveLength(3)
+  })
+
   // The walk that empties the bodies recurses: a record nested past its stack (an MCP server's structured result can be)
   // threw out of the read, and every read of the stream failed at that record. JSON.parse takes any depth.
   it('a record the worker cannot slim goes whole: not JSON, or nested past the walk', () => {
