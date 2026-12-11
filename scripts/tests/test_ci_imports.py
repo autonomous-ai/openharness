@@ -192,7 +192,9 @@ FOLDS = {"'": re.compile(BREAK), '"': re.compile(f"{ESCAPE}|{BREAK}")}
 def read_yaml(source):
     """A workflow's or an action's YAML: block mappings (dicts keyed by Key), sequences (lists), scalars (str) and flow
     collections (Flow). Raises ValueError for what it does not read: indenting tabs, anchors, aliases, tags, complex
-    keys and a second document."""
+    keys, a second document and line breaks but \\n."""
+    if re.search("[\x85  ]", source):
+        raise ValueError("a line break it does not read")
     lines = source.split("\n")
     offsets = [0]
     for line in lines:
