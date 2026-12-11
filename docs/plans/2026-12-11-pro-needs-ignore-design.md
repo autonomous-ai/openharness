@@ -169,6 +169,9 @@ Reviewed revision: ______  Reviewer: ______
 9. **Failure:** a refused press is logged and answered with the list, which shows the row again: at once for an
    unknown id, and as its second ends for one too fast. A lost press: no answer comes, the row stays gone on that Pro
    alone until the next frame, and the person can press again where it shows.
+   A race, narrow (one frame's travel): a wait keeps its row id across prompts while its agent keeps waiting, so a ✕
+   still in flight when that agent's next prompt arrives hides the next prompt, until the prompt after it or the turn's
+   end. No cable change for it.
 10. **Platforms:** the Pro firmware (ESP32-P4); the devices process on macOS, Linux and Windows, tested in CI with the
     host fakes; the real Pro on the Mac Studio after the PM's OTA.
 
