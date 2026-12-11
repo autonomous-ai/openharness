@@ -1563,8 +1563,9 @@ export class DaemonCableHost implements CableHost {
     // settles in front, as a tap (focus) and a swipe (swipeEnded) do.
     const on = this.outsideEntry(agentId)
     if (on?.source.send) {
-      // Words held for it already are joined or replaced: these never go ahead of them.
-      if (this.holds.has(agentId)) return this.holds.hold(on, text, what, tell)
+      // Words held for it already are joined or replaced: these never go ahead of them. A prompt open in the terminal is
+      // its source's to refuse, as with none held: Enter there would answer it, and it is never held.
+      if (this.holds.has(agentId) && on.agent.state !== 'needs-you') return this.holds.hold(on, text, what, tell)
       const answered = this.wordsOut(on, what)
       return on.source.send(on.agent, text, what)
         .then((sent) => sent.ok ? sent : sent.busy ? this.holds.hold(on, text, what, tell)
