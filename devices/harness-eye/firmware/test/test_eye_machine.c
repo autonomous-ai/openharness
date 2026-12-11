@@ -445,6 +445,9 @@ static uint8_t *frame_of(uint32_t gen, eye_seen_t seen, uint32_t jpeg_len)
     eye_event_t ev = { .kind = EYE_EV_FRAME, .gen = gen };
     ev.u.frame.preview = last_preview = (uint16_t *)alloc(PREVIEW_BYTES, 'p');
     ev.u.frame.seen = seen;
+    // The lens's measures, as eye_lens_judge gives them for each judgment: distinct, so the log shows which it carried.
+    ev.u.frame.luma = seen == EYE_SEEN_CLEAR ? 120 : seen == EYE_SEEN_DARK ? 8 : 3;
+    ev.u.frame.spread = seen == EYE_SEEN_CLEAR ? 40 : seen == EYE_SEEN_DARK ? 9 : 1;
     ev.u.frame.w = LOOK_W;
     ev.u.frame.h = LOOK_H;
     if (jpeg_len) {
@@ -1637,16 +1640,16 @@ static void measures(void)
     boot(false);
     ask_look(A); now += 1200; ready(); now += 800; frame(EYE_SEEN_CLEAR, 20000);
     for (int i = 0; i < 3; i++) { now += 30; sent(); }
-    CHECK(find_log("eye look sent capture_ms=2000 encode_ms=250 send_ms=90 size16k=2") >= 0);
+    CHECK(find_log("eye look sent capture_ms=2000 encode_ms=250 send_ms=90 size16k=2 luma=120 spread=40") >= 0);
     ask_look(B); ready(); frame(EYE_SEEN_CLEAR, 16384); send_all();
-    CHECK(find_log("eye look sent capture_ms=0 encode_ms=250 send_ms=0 size16k=1") >= 0);
+    CHECK(find_log("eye look sent capture_ms=0 encode_ms=250 send_ms=0 size16k=1 luma=120 spread=40") >= 0);
 
     path_name = "a look fails";
     boot(false);
     ask_look(A); now += 2500; ready(); frame(EYE_SEEN_DARK, 0);
-    CHECK(find_log("eye look fail-dark capture_ms=2500") >= 0);
+    CHECK(find_log("eye look fail-dark capture_ms=2500 luma=8 spread=9") >= 0);
     ask_look(B); now += 1500; ready(); frame(EYE_SEEN_COVERED, 0);
-    CHECK(find_log("eye look fail-covered capture_ms=1500") >= 0);
+    CHECK(find_log("eye look fail-covered capture_ms=1500 luma=3 spread=1") >= 0);
     ask_look(C); ticks(EYE_CAM_READY_MS);
     CHECK(find_log("eye look fail-frame capture_ms=5000") >= 0);
     ask_look(D);

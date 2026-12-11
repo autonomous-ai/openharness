@@ -154,10 +154,10 @@ static void nothing_to_send(void)
 static void fixed_lines_unchanged(void)
 {
     static const char *const lines[] = {
-        "eye look sent capture_ms=4294967295 encode_ms=65535 send_ms=4294967295 size16k=16",
-        "eye look sent capture_ms=812 encode_ms=250 send_ms=2310 size16k=7",
-        "eye look fail-dark capture_ms=4294967295",
-        "eye look fail-covered capture_ms=310",
+        "eye look sent capture_ms=4294967295 encode_ms=65535 send_ms=4294967295 size16k=16 luma=255 spread=255",
+        "eye look sent capture_ms=812 encode_ms=250 send_ms=2310 size16k=7 luma=93 spread=31",
+        "eye look fail-dark capture_ms=4294967295 luma=255 spread=255",
+        "eye look fail-covered capture_ms=310 luma=4 spread=1",
         "eye look fail-frame capture_ms=5000",
         "eye look fail-off capture_ms=0",
         "eye look fail-busy capture_ms=0",

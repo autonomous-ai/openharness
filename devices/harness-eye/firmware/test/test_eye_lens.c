@@ -1,5 +1,5 @@
 // The lens check (core/eye_lens.h) on synthetic 320 x 240 frames: dark, covered, clear, a dim room, and the strict
-// dark bound.
+// dark bound, each with the measures it was judged on.
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -13,6 +13,9 @@ static int checks;
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #c); abort(); } checks++; } while (0)
 
 static uint16_t frame[W * H];
+static uint8_t luma, spread;   // the last judgment's measures
+
+static eye_seen_t judge(void) { return eye_lens_judge(frame, W, H, &luma, &spread); }
 
 static uint16_t rgb(unsigned r8, unsigned g8, unsigned b8)
 {
@@ -64,7 +67,8 @@ static void fill(uint16_t px)
 static void black(void)
 {
     fill(0);
-    CHECK(eye_lens_judge(frame, W, H) == EYE_SEEN_COVERED);
+    CHECK(judge() == EYE_SEEN_COVERED);
+    CHECK(luma == 0 && spread == 0);
 }
 
 // Near-black grey 8 with its green moved a step either way at random: luma 8 +/- 2.
@@ -75,21 +79,24 @@ static void black_with_noise(void)
         unsigned g6 = 2 + (unsigned)(rand() % 3) - 1;   // 1, 2 or 3
         frame[i] = (uint16_t)((1u << 11) | (g6 << 5) | 1u);
     }
-    CHECK(eye_lens_judge(frame, W, H) == EYE_SEEN_COVERED);
+    CHECK(judge() == EYE_SEEN_COVERED);
+    CHECK(luma < EYE_DARK_LUMA && spread < EYE_FLAT_SPREAD);   // the measures are the ones judged
 }
 
 // Lights off: mean luma 8 with a scene's texture is dark, not covered.
 static void dark_textured(void)
 {
     textured(8);
-    CHECK(eye_lens_judge(frame, W, H) == EYE_SEEN_DARK);
+    CHECK(judge() == EYE_SEEN_DARK);
+    CHECK(luma == 8 && spread == 8);
 }
 
 // A normal dim room: the bench measured mean luma 25 on a usable photo. It is sent.
 static void dim_room(void)
 {
     textured(25);
-    CHECK(eye_lens_judge(frame, W, H) == EYE_SEEN_CLEAR);
+    CHECK(judge() == EYE_SEEN_CLEAR);
+    CHECK(luma == 25 && spread == 8);   // a clear frame's spread is measured too, for the log
 }
 
 // Colour bars over the top two thirds, a grey ramp below.
@@ -102,23 +109,24 @@ static void test_pattern(void)
             const uint8_t *b = bars[x * 8 / W];
             frame[y * W + x] = y < H * 2 / 3 ? rgb(b[0], b[1], b[2]) : grey(x * 255 / (W - 1));
         }
-    CHECK(eye_lens_judge(frame, W, H) == EYE_SEEN_CLEAR);
+    CHECK(judge() == EYE_SEEN_CLEAR);
 }
 
 // Bright and flat is never covered.
 static void mid_grey(void)
 {
     fill(grey(128));
-    CHECK(eye_lens_judge(frame, W, H) == EYE_SEEN_CLEAR);
+    CHECK(judge() == EYE_SEEN_CLEAR);
+    CHECK(luma == 128 && spread == 0);
 }
 
 // The dark bound is strict: a mean luma of exactly EYE_DARK_LUMA is clear, one level under is not.
 static void dark_bound(void)
 {
     fill(at_luma(EYE_DARK_LUMA));
-    CHECK(eye_lens_judge(frame, W, H) == EYE_SEEN_CLEAR);
+    CHECK(judge() == EYE_SEEN_CLEAR && luma == EYE_DARK_LUMA);
     fill(at_luma(EYE_DARK_LUMA - 1));
-    CHECK(eye_lens_judge(frame, W, H) != EYE_SEEN_CLEAR);
+    CHECK(judge() != EYE_SEEN_CLEAR && luma == EYE_DARK_LUMA - 1);
 }
 
 int main(void)
