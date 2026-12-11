@@ -45,8 +45,8 @@ export async function readAgentMessages(userId: string): Promise<AgentMessagesDi
 
 export interface AgentMessagesPatch { enabled?: boolean }
 
-/** Turn Agent Messages on or off for one tab. A patch with nothing to write (an older Desktop's, which sent a leader the
- *  tab no longer has) answers the tab's setting as stored, read by its address alone. */
+/** Turn Agent Messages on or off for one tab. A patch without `enabled` (an older Desktop's, sending only a leader the
+ *  tab no longer has) writes nothing and answers the stored setting, read by its `_id`: off at revision 0 when none. */
 export async function setAgentMessages(userId: string, tabId: string, patch: AgentMessagesPatch):
   Promise<{ tabId: string; enabled: boolean; revision: number }> {
   const id = agentMessageTabId(userId, tabId)

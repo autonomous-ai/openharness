@@ -46,8 +46,8 @@ const rosterBody = z.object({
 const moveBody = z.object({ machineId: z.string().min(1).max(200) }).strict()
 const tabBody = z.object({
   enabled: z.boolean().optional(),
-  // The tab has no leader (#5165). An older Desktop still sends one: it is checked as before and then dropped, so the
-  // same bodies pass and fail as they did.
+  // The tab has no leader (#5165). An older Desktop still sends one: its shape is checked as before, then it is
+  // dropped. A malformed body still fails; a well-formed leader is no longer refused for the harness it names.
   leader: z.object({ machineId: z.string().min(1).max(200), agentId: z.string().min(1).max(160) }).strict().nullable().optional(),
 }).strict().refine(b => b.enabled !== undefined || b.leader !== undefined)
 const inviteBody = z.object({
