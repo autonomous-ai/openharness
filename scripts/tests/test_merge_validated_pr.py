@@ -691,6 +691,19 @@ class MergeTests(unittest.TestCase):
         self.assertIn("source.txt", result["error"])
         self.assertIs(result["main_moved"]["overlap"], True)
 
+    def test_main_is_fetched_by_sha_only_bounded_and_never_prompting(self):
+        main = "d" * 40
+        self.patch(merger, "has_commit", side_effect=[False, True])
+        run = self.patch(merger.subprocess, "run")
+        self.assertTrue(merger.fetched(self.root, main))
+        run.assert_called_once()
+        args, kwargs = run.call_args
+        self.assertEqual(args[0], ["git", "fetch", "--quiet", "--no-tags", "--no-recurse-submodules",
+                                   "--no-auto-maintenance", "origin", main])
+        self.assertEqual((kwargs["cwd"], kwargs["timeout"], kwargs["stdin"], kwargs["check"]),
+                         (self.root, 60, subprocess.DEVNULL, True))
+        self.assertEqual((kwargs["env"]["GIT_TERMINAL_PROMPT"], kwargs["env"].get("GCM_INTERACTIVE")), ("0", "never"))
+
     def test_main_the_helper_cannot_read_or_that_was_rewritten_is_refused_without_clear(self):
         cases = [("unreadable", lambda: "d" * 40, "could not be read; no direct path. Run the helper again."),
                  ("rewritten", lambda: self.git("commit-tree", self.tree, "-m", "rewritten"), "no longer contains"),
