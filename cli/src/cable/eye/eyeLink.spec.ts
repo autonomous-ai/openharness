@@ -457,11 +457,42 @@ describe('eyeLink', () => {
     expect(tries).toBe(2)
 
     const thrown = async () => { tries++; throw Object.assign(new Error('busy'), { code: 'EBUSY' }) }
-    await vi.advanceTimersByTimeAsync(5_000)
+    await vi.advanceTimersByTimeAsync(10_000)
     link.seen([eyePort()], thrown)
     await settle()
     expect(tries).toBe(3)
     expect(logs).toContain('[eye] link · open failed (EBUSY)')
+  })
+
+  it('an open that keeps failing is tried less and less often and said once, until one succeeds', async () => {
+    const { eye, link, logs, open } = make()
+    let tries = 0
+    // Linux: an account not in the port's group is refused every time.
+    const refused = async () => { tries++; throw Object.assign(new Error('denied'), { code: 'EACCES' }) }
+    const failures = () => logs.filter((l) => l.startsWith('[eye] link · open failed'))
+    for (let second = 0; second < 600; second++) {
+      link.seen([eyePort()], refused)
+      await vi.advanceTimersByTimeAsync(1_000)
+    }
+    // Waits doubling from 5 s to 60 s: 13 tries in 10 min, where every 5 s was 120.
+    expect(tries).toBeLessThanOrEqual(13)
+    expect(failures()).toEqual(['[eye] link · open failed (EACCES)'])
+
+    // An open that succeeds starts both over.
+    await vi.advanceTimersByTimeAsync(60_000)
+    link.seen([eyePort()], open)
+    await settle()
+    expect(eye.opened).toBe(1)
+    eye.unplug()
+    await settle()
+    const before = tries
+    link.seen([eyePort(undefined, undefined, '2')], refused)
+    await settle()
+    expect(failures()).toHaveLength(2)
+    await vi.advanceTimersByTimeAsync(5_000)
+    link.seen([eyePort(undefined, undefined, '2')], refused)
+    await settle()
+    expect(tries).toBe(before + 2)
   })
 
   it('no timer runs with no Eye port', async () => {
