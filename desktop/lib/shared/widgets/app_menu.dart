@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../theme/app_theme.dart';
+import '../../widgets/transient_menus.dart';
 
 /// Menu choices use the system UI face; technical values can supply their own
 /// style. Compact and roomy variants change padding and icon spacing.
@@ -608,6 +609,7 @@ class AppTabPill extends StatelessWidget {
 
 class _AppDropdownState extends State<AppDropdown> {
   MenuController? _own;
+  VoidCallback? _releaseNativeMenu;
 
   /// Holds the place of the control that opens the menu in the focus tree, so
   /// the menu can take focus there and hear Escape. A click opens a menu without
@@ -637,6 +639,7 @@ class _AppDropdownState extends State<AppDropdown> {
 
   @override
   void dispose() {
+    _releaseNativeMenu?.call();
     _anchor.dispose();
     _searchFocus.dispose();
     _searchText.dispose();
@@ -790,6 +793,7 @@ class _AppDropdownState extends State<AppDropdown> {
       alignmentOffset: widget.alignmentOffset,
       style: AppMenu.style(maxHeight: widget.maxHeight),
       onOpen: () {
+        _releaseNativeMenu ??= registerTransientMenu(_controller.close);
         _escaped = false;
         if (widget.childFocusNode == null) _takeFocus();
         if (_searching) {
@@ -800,6 +804,8 @@ class _AppDropdownState extends State<AppDropdown> {
         widget.onOpen?.call();
       },
       onClose: () {
+        _releaseNativeMenu?.call();
+        _releaseNativeMenu = null;
         _giveFocusBack();
         if (_query.isNotEmpty) {
           _searchText.clear();

@@ -15,6 +15,7 @@ import '../screens/swarm_menu_bus.dart';
 import '../shared/theme/app_theme.dart' as grid;
 import '../shared/widgets/app_menu.dart';
 import 'engine_identity.dart';
+import 'transient_menus.dart';
 import '../shared/widgets/app_icon_button.dart';
 import 'terminal_edit_actions.dart';
 
@@ -164,6 +165,7 @@ class InWindowMenuBar extends StatefulWidget {
 class _InWindowMenuBarState extends State<InWindowMenuBar> {
   final _controllers = <String, MenuController>{};
 
+  final _nativeMenuReleases = <MenuController, VoidCallback>{};
   MenuController? _openMenu;
   FocusNode? _editFocus;
 
@@ -215,6 +217,10 @@ class _InWindowMenuBarState extends State<InWindowMenuBar> {
 
   @override
   void dispose() {
+    for (final release in _nativeMenuReleases.values) {
+      release();
+    }
+    _nativeMenuReleases.clear();
     _state.removeListener(_changed);
     FocusManager.instance.removeListener(_focusChanged);
     _editFocus = null;
@@ -1118,10 +1124,15 @@ class _InWindowMenuBarState extends State<InWindowMenuBar> {
         controller: controller,
         style: _panelStyle,
         onOpen: () {
+          _nativeMenuReleases.putIfAbsent(
+            controller,
+            () => registerTransientMenu(controller.close),
+          );
           setState(() => _openMenu = controller);
           onOpen?.call();
         },
         onClose: () {
+          _nativeMenuReleases.remove(controller)?.call();
           if (identical(_openMenu, controller)) {
             setState(() => _openMenu = null);
           }

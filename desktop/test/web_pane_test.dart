@@ -5,6 +5,13 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:harness/settings/settings_screen.dart';
+import 'package:harness/state/new_harness.dart';
+import 'package:harness/widgets/new_harness_form.dart';
+
+import 'keymap_host_test.dart' show key, MemoryKeymap;
+import 'keymap_runtime_test.dart' as configured;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/core/open_in_browser.dart';
@@ -338,7 +345,7 @@ void main() {
   });
 
   testWidgets(
-    'Linux viewer hides beneath dialogs and returns after dismissal',
+    'the Flutter fallback remains behind dialogs and after dismissal',
     (tester) async {
       final app = createApp();
       addTearDown(app.dispose);
@@ -356,16 +363,9 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text('Close tab?'), findsOneWidget);
-      if (RuntimePlatform.isLinux) {
-        expect(placeholder, findsNothing);
-        expect(
-          find.byKey(
-            const ValueKey('web-pane-placeholder'),
-            skipOffstage: false,
-          ),
-          findsNothing,
-        );
-      }
+      // Flutter notices composite beneath routes normally; only the native
+      // WebViewWidget needs detaching (covered by the webview route test).
+      expect(placeholder, findsOneWidget);
       Navigator.of(tester.element(find.text('Close tab?'))).pop();
       await dialog;
       await tester.pumpAndSettle();
@@ -593,6 +593,7 @@ void main() {
     Future<AppNotifier> open(
       WidgetTester tester, {
       String? dsh,
+      bool shortcuts = false,
       String url = 'http://127.0.0.1:4179/',
       Map<String, dynamic>? verdict,
     }) async {
@@ -600,11 +601,95 @@ void main() {
       addTearDown(app.dispose);
       app.stateOf('m')!.nodeOnline = true;
       app.adoptSessionForTest(terminal('a0', <TerminalBinaryFrame>[]));
-      await mount(tester, app);
+      if (shortcuts) {
+        await configured.mount(tester, app, MemoryKeymap());
+      } else {
+        await mount(tester, app);
+      }
       await _synced(app, 'a0', viewerUrl: url, dsh: dsh, verdict: verdict);
       await tester.pump();
       return app;
     }
+
+    testWidgets(
+      'New Harness detaches the native page and restores its controller',
+      (tester) async {
+        final prior = newHarnessOpensInBox;
+        newHarnessOpensInBox = true;
+        addTearDown(() => newHarnessOpensInBox = prior);
+        final app = await open(tester, shortcuts: true);
+        app.machineStates['m']!.localOnly = true;
+        app.gitProjectReaderForTest = (_, _) async => {'isGit': false};
+        await app.agentPreference.remember('codex');
+        await app.projectHistory.select('m', '/work/openharness');
+        final controller = platform.controllers.single;
+        controller.delegate!.onPageFinished!('http://127.0.0.1:4179/');
+        await tester.pumpAndSettle();
+        final loads = controller.loads.length;
+        expect(
+          find.byKey(const ValueKey('fake-webview'), skipOffstage: false),
+          findsOneWidget,
+        );
+        await key(tester, LogicalKeyboardKey.keyN, cmd: true);
+        await tester.pumpAndSettle();
+        expect(find.byType(NewHarnessForm), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('fake-webview'), skipOffstage: false),
+          findsNothing,
+        );
+        await tester.tap(find.byKey(const ValueKey('new-harness-close')));
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('fake-webview'), skipOffstage: false),
+          findsOneWidget,
+        );
+        expect(platform.controllers.single, same(controller));
+        expect(controller.loads, hasLength(loads));
+      },
+      skip: !RuntimePlatform.isLinux && !RuntimePlatform.isWindows,
+    );
+
+    testWidgets(
+      'inactive tabs and Settings detach native pages without reloading',
+      (tester) async {
+        final app = await open(tester);
+        final controller = platform.controllers.single;
+        controller.delegate!.onPageFinished!('http://127.0.0.1:4179/');
+        await tester.pumpAndSettle();
+        final tab = app.activeSwarm.id;
+        final loads = controller.loads.length;
+        app.newSwarm(name: 'New Tab');
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('fake-webview'), skipOffstage: false),
+          findsNothing,
+        );
+        app.selectSwarm(tab);
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('fake-webview'), skipOffstage: false),
+          findsOneWidget,
+        );
+        final context = tester.element(find.byType(WebPanePanel));
+        unawaited(
+          showSettingsScreen(context, app, source: 'native-viewer-regression'),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('fake-webview'), skipOffstage: false),
+          findsNothing,
+        );
+        await tester.tap(find.text('Back to app'));
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('fake-webview'), skipOffstage: false),
+          findsOneWidget,
+        );
+        expect(platform.controllers.single, same(controller));
+        expect(controller.loads, hasLength(loads));
+      },
+      skip: !RuntimePlatform.isLinux && !RuntimePlatform.isWindows,
+    );
 
     testWidgets(
       'a web harness\'s pane reads as a browser: the page\'s path, back, forward, typed paths, and no other host',
@@ -961,6 +1046,12 @@ void main() {
         await tester.pump();
         expect(find.byKey(const ValueKey('web-pane-waiting')), findsOneWidget);
         expect(find.text('Could not connect to the server.'), findsOneWidget);
+        if (RuntimePlatform.isLinux || RuntimePlatform.isWindows) {
+          expect(
+            find.byKey(const ValueKey('fake-webview'), skipOffstage: false),
+            findsNothing,
+          );
+        }
 
         await tester.pump(const Duration(seconds: 1));
         expect(controller.loads, [Uri.parse(url), Uri.parse(url)]);
