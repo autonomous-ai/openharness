@@ -450,7 +450,7 @@ class SelectionTests(unittest.TestCase):
         self.assertIn("path: /tmp/harness-super-tab-mongodb-binaries", saver)
 
     def test_docs_workflows_scripts_and_unknown_paths_need_only_process_checks(self):
-        for path in ["docs/guide.md", "README.md", "scripts/local-checks.py", ".github/workflows/ci.yml", "Makefile",
+        for path in ["docs/guide.md", "README.md", "scripts/whatever.py", ".github/workflows/ci.yml", "Makefile",
                      "surprise.py"]:
             with self.subTest(path=path):
                 self.assertEqual(planner.select([path])[0], set())
@@ -1392,7 +1392,10 @@ class SelectionTests(unittest.TestCase):
                      ".github/workflows/windows.yml", "serial/src/main.rs"):
             with self.subTest(path=path):
                 self.assertIn("cross-read-scan", planner.select([path])[0])
-        for path in ("scripts/local-checks.py", "scripts/tests/test_pr_e2e_jobs.py", ".github/workflows/ci.yml",
+        # The scan's CliNodeRangeTests hold local-checks.py's Node guard to ci.yml's CLI_NODE_VERSION: a change to the
+        # guard alone runs them.
+        self.assertEqual(planner.select(["scripts/local-checks.py"])[0], {"cross-read-scan"})
+        for path in ("scripts/whatever.py", "scripts/tests/test_pr_e2e_jobs.py", ".github/workflows/ci.yml",
                      "docs/guide.md"):
             with self.subTest(path=path):
                 self.assertNotIn("cross-read-scan", planner.select([path])[0])
@@ -2320,6 +2323,25 @@ class GitPlanTests(unittest.TestCase):
         self.write(".github/workflows/ci.yml", workflow(indent="    ").replace("# The runtime.", "# The Node runtime."))
         self.commit()
         self.assertEqual(self.plan()["suites"], [])
+
+    def test_a_ci_yml_variable_a_suite_reads_from_the_file_itself_runs_that_suite(self):
+        # The cross-read scan's CliNodeRangeTests read CLI_NODE_VERSION from ci.yml, though no job names it: a change to
+        # its value runs the scan. Another variable no job names, or a comment, still runs nothing.
+        def workflow(node="22.23.5", other="x", note="# The runtime."):
+            return (f"name: CI\non:\n  pull_request:\n{note}\nenv:\n  CLI_NODE_VERSION: '{node}'\n  OTHER: {other}\n"
+                    "jobs:\n  cli-tests:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: echo cli\n")
+
+        start = self.base
+        for head, suites in ((dict(node="22.24.0"), ["cross-read-scan"]), (dict(other="y"), []),
+                             (dict(note="# The Node runtime."), [])):
+            with self.subTest(head=head):
+                self.git("checkout", "-q", "--detach", start)
+                self.write(".github/workflows/ci.yml", workflow())
+                self.base = self.commit()
+                self.write(".github/workflows/ci.yml", workflow(**head))
+                self.commit()
+                self.assertEqual(self.plan()["suites"], suites)
+        self.assertLessEqual(set().union(*planner.ENV_READS.values()), planner.SUITES)
 
     def test_a_pr_that_only_deletes_an_e2e_file_runs_no_linux_e2e(self):
         self.write("cli/e2e/c.e2e.ts")
