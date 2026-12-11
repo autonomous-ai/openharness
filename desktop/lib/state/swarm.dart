@@ -108,8 +108,22 @@ class Swarm {
 
   PaneArrangement? get manualLayout => paneSizes['${panes.length}:manual'];
 
+  /// Whether the tab is in List (#5144). Choosing List writes it for every
+  /// count and a grid card removes it for all of them, so this one rule holds
+  /// while panes arrive and close.
+  bool get inList => presets.containsValue(PanePreset.list);
+
+  /// The shape chosen for [count] panes goes back to its default, as a pane
+  /// arriving or closing asks — except in List, which is every count's.
+  void forgetPreset(int count) {
+    if (!inList) presets.remove(count);
+  }
+
   List<TerminalPane> get panesInReadingOrder {
     final ordered = panes.toList();
+    // List's rows are the order itself; an arrangement saved for the grid
+    // (the desk's frozen default, an older Desktop's) does not reorder them.
+    if (inList) return ordered;
     final layout = arranged?.tiles.length == panes.length
         ? arranged
         : manualLayout;
@@ -150,8 +164,9 @@ class Swarm {
       paneSizes.remove('2:manual');
     }
     // Every removal returns to the default for the remaining count, including
-    // when that count has an older preset or dragged proportions saved.
-    presets.remove(panes.length);
+    // when that count has an older preset or dragged proportions saved. A tab
+    // in List stays in List.
+    forgetPreset(panes.length);
     paneSizes.removeWhere((key, _) => key.startsWith('${panes.length}:'));
     pinnedSlots.remove(pane.id);
     // Keep pins attached to their panes without undoing the visible order.

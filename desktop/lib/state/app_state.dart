@@ -143,6 +143,7 @@ import '../ws/local_daemon_transport.dart';
 import '../ws/ws_pool.dart';
 import 'pane_preset.dart';
 import 'pane_arrangement.dart';
+import 'pane_list.dart';
 import 'pending_question.dart';
 import 'search_when.dart';
 import 'session_content_search.dart';
@@ -4039,30 +4040,70 @@ class AppNotifier extends ChangeNotifier {
   /// The chosen shape for a grid of this size, or the shipped one.
   Map<int, PanePreset> get panePresets => activeSwarm.presets;
 
+  /// A tab in List is List at every count, past the [deskMaxPanes] it stores
+  /// `list` for too (20 harnesses and a viewer).
   PanePreset? presetFor(int paneCount) =>
-      panePresets[paneCount] ?? PanePreset.defaultFor(paneCount);
+      activeSwarm.inList && PanePreset.list.supportsCount(paneCount)
+      ? PanePreset.list
+      : panePresets[paneCount] ?? PanePreset.defaultFor(paneCount);
 
   /// Choosing a preset also resets custom sizes for that pane count. Selecting
   /// the current preset in Command-S is the quick way back to its proportions.
   void setPreset(int paneCount, PanePreset preset) {
     if (!preset.supportsCount(paneCount)) return;
-    final resized = activeSwarm.paneSizes.keys.any(
+    final tab = activeSwarm;
+    if (preset == PanePreset.list && !tab.inList) {
+      _enterList(paneCount);
+      return;
+    }
+    // A grid card leaves List for every count at once, and is always saved:
+    // the default shape may be the one chosen, and then nothing else changed.
+    final leavingList = preset != PanePreset.list && tab.inList;
+    if (leavingList) tab.presets.removeWhere((_, p) => p == PanePreset.list);
+    final resized = tab.paneSizes.keys.any(
       (key) => key.startsWith('$paneCount:'),
     );
     _paneLayoutRequest++;
-    if (presetFor(paneCount) == preset && !resized) {
+    if (!leavingList && presetFor(paneCount) == preset && !resized) {
       notifyListeners();
       return;
     }
-    panePresets[paneCount] = preset;
-    activeSwarm.paneSizes.removeWhere(
-      (key, _) => key.startsWith('$paneCount:'),
-    );
-    activeSwarm.arranged = null;
-    activeSwarm.arrangedKey = null;
+    // List is already written for every count it stores.
+    if (!tab.inList) tab.presets[paneCount] = preset;
+    tab.paneSizes.removeWhere((key, _) => key.startsWith('$paneCount:'));
+    tab.arranged = null;
+    tab.arrangedKey = null;
     notifyListeners();
     _persistLayout();
   }
+
+  /// List, chosen from a grid: the panes take the order the grid showed them
+  /// in, once, so the rows read as the grid did — and that is the one order,
+  /// synced as any reorder. Every other count's shape goes back to its
+  /// default: `list` is written for all of them, in one `tab.layout`.
+  void _enterList(int paneCount) {
+    final tab = activeSwarm;
+    final ordered = tab.panesInReadingOrder;
+    tab.panes
+      ..clear()
+      ..addAll(ordered);
+    _pinWhereTheyAre();
+    tab.presets
+      ..clear()
+      ..addAll({for (var n = 2; n <= deskMaxPanes; n++) n: PanePreset.list});
+    tab.paneSizes.removeWhere((key, _) => key.startsWith('$paneCount:'));
+    tab.arranged = null;
+    tab.arrangedKey = null;
+    _paneLayoutRequest++;
+    notifyListeners();
+    _persistLayout();
+  }
+
+  /// Whether the active tab draws as List ([paneListShownIn]).
+  bool get paneListShown => paneListShownIn(activeSwarm);
+
+  /// The row the active tab's List shows ([paneListSelectedIn]).
+  TerminalPane? get paneListSelected => paneListSelectedIn(activeSwarm);
 
   int _paneResizeRequest = 0;
   int get paneResizeRequest => _paneResizeRequest;
@@ -19186,7 +19227,7 @@ class AppNotifier extends ChangeNotifier {
     if (autoTile && split == null) {
       // A new pane reflows the whole tab. Old manual splits and remembered
       // sizes for this count must not silently override automatic placement.
-      target.presets.remove(targetPanes.length);
+      target.forgetPreset(targetPanes.length);
       target.paneSizes.removeWhere(
         (key, _) => key.startsWith('${targetPanes.length}:'),
       );
@@ -19467,10 +19508,7 @@ class AppNotifier extends ChangeNotifier {
     final moved = panes.removeAt(panes.indexWhere((p) => p.id == paneId));
     final target = panes.indexWhere((p) => p.id == targetPaneId);
     panes.insert(side.before ? target : target + 1, moved);
-    // Pins stay with their panes, wherever the list moved them.
-    for (final (slot, pane) in panes.indexed) {
-      if (isPanePinned(pane)) _setPin(pane, slot);
-    }
+    _pinWhereTheyAre();
     final key = '${panes.length}:manual';
     final after = _balancedIfAsked(next, activeSwarm.arrangedMinimum);
     activeSwarm.savePaneSizes(key, after);
@@ -19489,6 +19527,30 @@ class AppNotifier extends ChangeNotifier {
   ) => appearancePrefsStore.value.panes.autobalanceSplits
       ? arrangement.balanced(minimum: minimum ?? Size.zero)
       : arrangement;
+
+  /// Pins stay with their panes, wherever the list moved them: a pin binds
+  /// the moves nobody asked for, never one a person made.
+  void _pinWhereTheyAre() {
+    for (final (slot, pane) in panes.indexed) {
+      if (isPanePinned(pane)) _setPin(pane, slot);
+    }
+  }
+
+  /// A List row dragged, or moved by ⇧⌘↑/⇧⌘↓, to [toRow] (#5144): taken out
+  /// with its viewers and put back there, never swapped. The tab's order is
+  /// what changes, so it reaches the desk as `pane.move`.
+  void movePaneRow(int paneId, int toRow) {
+    final row = paneListRowOf(panes, paneId);
+    if (row == null) return;
+    final moved = paneListMoved(panes, row, toRow);
+    if (listEquals(moved, panes)) return;
+    panes
+      ..clear()
+      ..addAll(moved);
+    _pinWhereTheyAre();
+    _persistLayout();
+    notifyListeners();
+  }
 
   void reorderPane(int paneId, int targetPaneId, {bool reveal = false}) {
     if (paneId == targetPaneId) return;
@@ -19909,7 +19971,7 @@ class AppNotifier extends ChangeNotifier {
       // The destination reflows for a tile it has never held, exactly as it
       // would for a new one: remembered shapes for the old count cannot decide
       // where this lands.
-      target.presets.remove(target.panes.length);
+      target.forgetPreset(target.panes.length);
       target.paneSizes.removeWhere(
         (key, _) => key.startsWith('${target.panes.length}:'),
       );
