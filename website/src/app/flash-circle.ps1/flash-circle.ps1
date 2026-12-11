@@ -2,8 +2,8 @@
 # Harness CIRCLE flasher for Windows: the twin of flash-circle.sh, with the same steps, flags, numbers and output
 # lines, for `harness flash` and the desktop app's Flash firmware on Windows
 # (docs/superpowers/specs/2026-10-19-windows-dial-design.md section 3). It downloads a pinned standalone esptool and
-# the firmware from the same public bucket, checks both against their published sha256, finds the board itself, and
-# refuses to write to anything that is not an ESP32-S3.
+# the firmware from the same public bucket, checks esptool against the sha256 this script pins and the firmware against
+# its published one, finds the board itself, and refuses to write to anything that is not an ESP32-S3.
 #
 #   irm https://harness.autonomous.ai/flash-circle.ps1 -OutFile flash-circle.ps1
 #   powershell -NoProfile -ExecutionPolicy Bypass -File flash-circle.ps1
@@ -166,7 +166,7 @@ function Install-EsptoolFrom([string]$Url, [string]$Want, [string]$Dir) {
   if (-not (Save-Url $Url $zip)) { Remove-Item -LiteralPath $zip -Force -ErrorAction SilentlyContinue; return $false }
   $got = Get-Sha256 $zip
   if ($got -ne $Want) {
-    Warn "   sha256 mismatch from $Url (expected $Want, got $got) $Dash not installing"
+    Warn "   sha256 mismatch for $ESPTOOL_ASSET from $Url (pinned $($Want.Substring(0, 12)), got $($got.Substring(0, 12))) $Dash not installing"
     Remove-Item -LiteralPath $zip -Force -ErrorAction SilentlyContinue
     return $false
   }
@@ -182,28 +182,26 @@ function Install-EsptoolFrom([string]$Url, [string]$Want, [string]$Dir) {
 
 function Install-Esptool {
   $dir = Join-Path $CACHE_DIR "esptool\$ESPTOOL_VERSION"
-  $found = Find-Esptool $dir
+  $pinned = Get-PinnedEsptoolSha $ESPTOOL_ASSET
+  # Only the pin vouches for an esptool, never the mirror's own .sha256: whoever can write the bucket, or set
+  # GCS_BUCKET or FLASHER_BASE, could vouch for their own. With no pin, nothing is downloaded and nothing cached
+  # runs: an older flasher installed one on the mirror's word.
+  $found = if ($pinned) { Find-Esptool $dir } else { $null }
   if ($found) { $script:ESPTOOL = $found; return }
   New-Item -ItemType Directory -Force -Path $CACHE_DIR | Out-Null
-  $pinned = Get-PinnedEsptoolSha $ESPTOOL_ASSET
   Say ">> installing esptool $ESPTOOL_VERSION ($ESPTOOL_ASSET)"
-  # 1. Our mirror first: reachable from networks that block GitHub, and it serves its own .sha256.
-  $mirror = "$($FLASHER_BASE.TrimEnd('/'))/esptool/$ESPTOOL_VERSION/$ESPTOOL_ASSET"
-  $mirrorSha = ''
-  $text = Get-UrlText "$mirror.sha256"
-  if ($text) { $mirrorSha = ($text.Trim() -split '\s+')[0] }
-  if (-not $mirrorSha) { $mirrorSha = $pinned }
-  if ($mirrorSha -and (Install-EsptoolFrom $mirror $mirrorSha $dir)) { Say "   installed from the mirror $Check"; return }
-  # 2. The vendor release, checked against the pin above.
   if ($pinned) {
+    # 1. Our mirror first: reachable from networks that block GitHub.
+    if (Install-EsptoolFrom "$($FLASHER_BASE.TrimEnd('/'))/esptool/$ESPTOOL_VERSION/$ESPTOOL_ASSET" $pinned $dir) { Say "   installed from the mirror $Check"; return }
+    # 2. The vendor release, checked against the same pin.
     if (Install-EsptoolFrom "$ESPTOOL_RELEASE_BASE/v$ESPTOOL_VERSION/$ESPTOOL_ASSET" $pinned $dir) { Say "   installed from the esptool release $Check (sha256 pinned)"; return }
   } else {
     Warn "   (no pinned sha256 for esptool $ESPTOOL_VERSION $Dash refusing to install an unverified binary)"
   }
-  Warn "   (mirror unavailable at $mirror $Dash falling back to a local esptool)"
+  Warn "   (no pinned esptool from the mirror or the esptool release $Dash falling back to a local esptool)"
   $local = Get-Command 'esptool.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
   if ($local) { $script:ESPTOOL = $local.Source; return }
-  Die "no esptool available. The tool installs a pinned esptool by itself; both the mirror and the vendor release were unreachable. Check the network, or put esptool.exe on PATH and re-run."
+  Die "no esptool available: no pinned esptool from the mirror or the esptool release, and no esptool.exe on PATH. Check the network, or put esptool.exe on PATH and re-run."
 }
 
 # --- running esptool: bounded, cancellable, its output copied byte for byte ---

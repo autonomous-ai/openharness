@@ -2,8 +2,9 @@
 # flash-circle — download the published CIRCLE firmware from GCS and flash it over USB.
 #
 # Written for operations, not for developers: no repo, no ESP-IDF, no Python, no build. It fetches a
-# standalone esptool binary and the firmware from the same public bucket, checks both against their
-# published sha256, finds the board itself, and refuses to write to anything that is not an ESP32-S3.
+# standalone esptool binary and the firmware from the same public bucket, checks esptool against the
+# sha256 this script pins and the firmware against its published one, finds the board itself, and
+# refuses to write to anything that is not an ESP32-S3.
 #
 #   curl -fsSL https://harness.autonomous.ai/flash-circle.sh -o flash-circle.sh
 #   bash flash-circle.sh
@@ -160,20 +161,17 @@ esptool_pinned_sha() {
   esac
 }
 
-# Download <url> into the cache, check it against <want-sha> (empty = unverified, allowed only for the
-# mirror, which serves its own .sha256), unpack it, and hand back the binary. Returns 1 on any miss so
-# the caller can try the next source.
+# Download <url> into the cache, check it against the pinned <want-sha>, unpack it, and hand back the
+# binary. Returns 1 on any miss so the caller can try the next source.
 esptool_install_from() {  # <url> <want-sha> <asset> <dir>
   local url="$1" want="$2" asset="$3" dir="$4" tgz got found
   tgz="$CACHE_DIR/$asset"
   curl -q -fsL --retry 2 -o "$tgz" "$url" || { rm -f "$tgz"; return 1; }
-  if [ -n "$want" ]; then
-    got="$(sha256_of "$tgz")"
-    if [ "$got" != "$want" ]; then
-      rm -f "$tgz"
-      warn "   sha256 mismatch from $url (expected $want, got $got) — not installing"
-      return 1
-    fi
+  got="$(sha256_of "$tgz")"
+  if [ "$got" != "$want" ]; then
+    rm -f "$tgz"
+    warn "   sha256 mismatch for $asset from $url (pinned ${want:0:12}, got ${got:0:12}) — not installing"
+    return 1
   fi
   mkdir -p "$dir"
   # A failed unpack takes the folder with it: a truncated esptool keeps its exec bit, and the cache
@@ -192,36 +190,32 @@ esptool_install_from() {  # <url> <want-sha> <asset> <dir>
 
 ESPTOOL=""
 # The pinned esptool for <asset>: from the cache, else the mirror, else the vendor release, each
-# download checked against its sha256. Sets ESPTOOL and returns 0, or returns 1 when none can be had.
+# download checked against its pin. Sets ESPTOOL and returns 0, or returns 1 when none can be had.
 pinned_esptool() {  # <asset>
-  local asset="$1" dir found
+  local asset="$1" dir found="" pinned
   dir="$CACHE_DIR/${asset%.tar.gz}"
-  found="$(find "$dir" -maxdepth 2 -name esptool -type f -perm -u+x 2>/dev/null | head -1 || true)"
+  pinned="$(esptool_pinned_sha "$asset")"
+  # Only the pin vouches for an esptool, never the mirror's own .sha256: whoever can write the bucket,
+  # or export GCS_BUCKET or FLASHER_BASE, could vouch for their own. With no pin, nothing is
+  # downloaded and nothing cached runs: an older flasher installed one on the mirror's word.
+  [ -z "$pinned" ] || found="$(find "$dir" -maxdepth 2 -name esptool -type f -perm -u+x 2>/dev/null | head -1 || true)"
   if [ -n "$found" ]; then ESPTOOL="$found"; return 0; fi
 
-  local pinned mirror_url mirror_sha
-  pinned="$(esptool_pinned_sha "$asset")"
   say ">> installing esptool $ESPTOOL_VERSION ($asset)"
+  if [ -z "$pinned" ]; then
+    warn "   (no pinned sha256 for esptool $ESPTOOL_VERSION — refusing to install an unverified binary)"
+    return 1
+  fi
 
-  # 1. Our mirror first: it is reachable from networks that block GitHub. Its download is checked
-  #    against the pin, never against the mirror's word: FLASHER_BASE follows GCS_BUCKET, which any
-  #    shell can export. Only a version with no pin (circle flash only: --esptool-path refuses one)
-  #    falls back to the mirror's own .sha256.
-  mirror_url="${FLASHER_BASE%/}/esptool/${ESPTOOL_VERSION}/${asset}"
-  mirror_sha="$pinned"
-  [ -n "$mirror_sha" ] || mirror_sha="$(curl -q -fsL --retry 1 "${mirror_url}.sha256" 2>/dev/null | awk '{print $1}' || true)"
-  if [ -n "$mirror_sha" ] && esptool_install_from "$mirror_url" "$mirror_sha" "$asset" "$dir"; then
+  # 1. Our mirror first: it is reachable from networks that block GitHub.
+  if esptool_install_from "${FLASHER_BASE%/}/esptool/${ESPTOOL_VERSION}/${asset}" "$pinned" "$asset" "$dir"; then
     say "   installed from the mirror ✓"; return 0
   fi
 
-  # 2. Vendor release, checked against the pin above. This is what makes the tool self-sufficient
+  # 2. Vendor release, checked against the same pin. This is what makes the tool self-sufficient
   #    before the mirror exists — no pip, no Python, no toolchain.
-  if [ -n "$pinned" ]; then
-    if esptool_install_from "${ESPTOOL_RELEASE_BASE}/v${ESPTOOL_VERSION}/${asset}" "$pinned" "$asset" "$dir"; then
-      say "   installed from the esptool release ✓ (sha256 pinned)"; return 0
-    fi
-  else
-    warn "   (no pinned sha256 for esptool $ESPTOOL_VERSION — refusing to install an unverified binary)"
+  if esptool_install_from "${ESPTOOL_RELEASE_BASE}/v${ESPTOOL_VERSION}/${asset}" "$pinned" "$asset" "$dir"; then
+    say "   installed from the esptool release ✓ (sha256 pinned)"; return 0
   fi
   return 1
 }
@@ -231,7 +225,7 @@ ensure_esptool() {
   asset="$(esptool_asset)"   # here, not inside the && below, so an unsupported OS or CPU still stops the run
   pinned_esptool "$asset" && return
 
-  warn "   (mirror unavailable at $FLASHER_BASE — falling back to a local esptool)"
+  warn "   (no pinned esptool from the mirror or the esptool release — falling back to a local esptool)"
   if command -v esptool.py >/dev/null 2>&1; then ESPTOOL="esptool.py"; return; fi
   if command -v esptool >/dev/null 2>&1; then ESPTOOL="esptool"; return; fi
   if command -v python3 >/dev/null 2>&1 && python3 -m esptool version >/dev/null 2>&1; then
@@ -249,10 +243,8 @@ ensure_esptool() {
       if command -v esptool >/dev/null 2>&1; then ESPTOOL="esptool"; return; fi
     fi
   done
-  die "no esptool available.
-  This should not happen: the tool installs a pinned esptool by itself. It means both the
-  mirror and the vendor release were unreachable. Check the network, or install esptool
-  manually (pip install esptool) and re-run."
+  die "no esptool available: no pinned esptool from the mirror or the esptool release, and none on
+  this machine. Check the network, or install esptool (pip install esptool) and re-run."
 }
 
 # --esptool-path: the Harness Pro's scripts take their esptool from here, so the build for the machine

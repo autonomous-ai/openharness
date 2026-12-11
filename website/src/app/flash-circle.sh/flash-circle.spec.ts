@@ -1,4 +1,5 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { createHash } from "crypto";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { spawnSync } from "child_process";
@@ -112,5 +113,92 @@ describe("/flash-circle.sh boot-version verification", () => {
     // A timestamp, not a lock file: a script killed with -9 cannot clean up, and the app ignores a
     // flag older than its staleness window rather than leaving the daemon unsupervised for ever.
     expect(source).toContain('printf \'%s\\n\' "$(date +%s)"');
+  });
+});
+
+// The circle flash's own esptool install (#5155), offline: --detect-only with a given port installs esptool and probes
+// no board. A fake uname names an Apple Silicon Mac, the mirror is a folder over file:// serving a tarball that is not
+// the vendor's with its own .sha256 matching it, the vendor release is a folder that does not exist, and a curl wrapper
+// records every URL. The local fallback is a fake esptool on PATH. A cached esptool is one an older flasher installed on
+// the mirror's own .sha256.
+describe("/flash-circle.sh esptool install for a circle flash", () => {
+  const realCurl = spawnSync("bash", ["-c", "command -v curl"], { encoding: "utf8" }).stdout.trim();
+
+  function circleFlash(version: string, { cached = false } = {}) {
+    const root = mkdtempSync(join(tmpdir(), "harness-flash-esptool-"));
+    const asset = `esptool-v${version}-macos-arm64.tar.gz`;
+    const mirror = join(root, "mirror", "esptool", version);
+    const bin = join(root, "bin");
+    for (const folder of [mirror, bin, join(root, "src", "esptool-macos-arm64"), join(root, "home")]) {
+      mkdirSync(folder, { recursive: true });
+    }
+    const tool = (name: string, body: string) => {
+      writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`);
+      chmodSync(join(bin, name), 0o755);
+    };
+    tool("uname", 'case "$1" in -s) echo Darwin ;; -m) echo arm64 ;; *) exit 1 ;; esac');
+    tool("curl", `printf '%s\\n' "$*" >> '${root}/curl.log'\nexec '${realCurl}' "$@"`);
+    tool("esptool", "exit 0");
+    writeFileSync(join(root, "src", "esptool-macos-arm64", "esptool"), "#!/bin/sh\necho mirror\n", { mode: 0o755 });
+    const tarball = join(mirror, asset);
+    expect(spawnSync("tar", ["-czf", tarball, "-C", join(root, "src"), "esptool-macos-arm64"]).status).toBe(0);
+    const sha = createHash("sha256").update(readFileSync(tarball)).digest("hex");
+    writeFileSync(`${tarball}.sha256`, `${sha}  ${asset}\n`);
+    if (cached) {
+      const folder = join(root, "cache", `esptool-v${version}-macos-arm64`, "esptool-macos-arm64");
+      mkdirSync(folder, { recursive: true });
+      writeFileSync(join(folder, "esptool"), "#!/bin/sh\necho cached\n", { mode: 0o755 });
+    }
+    try {
+      const result = spawnSync("bash", [script, "--detect-only", "--port", "/dev/null"], {
+        encoding: "utf8",
+        timeout: 30_000,
+        env: {
+          PATH: `${bin}:/usr/bin:/bin`, HOME: join(root, "home"), HARNESS_FLASHER_CACHE: join(root, "cache"),
+          FLASHER_BASE: `file://${root}/mirror`, ESPTOOL_RELEASE_BASE: `file://${root}/release`, ESPTOOL_VERSION: version,
+          NODE_ENV: process.env.NODE_ENV ?? "test",
+        },
+      });
+      const installed = (readdirSync(join(root, "cache"), { recursive: true }) as string[])
+        .filter((file) => file.split("/").pop() === "esptool");
+      let requests = "";
+      try { requests = readFileSync(join(root, "curl.log"), "utf8"); } catch { /* no request at all */ }
+      return { result, installed, requests, sha, mirrorUrl: `file://${root}/mirror/esptool/${version}/${asset}` };
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+
+  it("installs nothing for a version with no pin, and never reads the mirror's sha256", () => {
+    const { result, installed, requests } = circleFlash("9.9.9");
+
+    expect(installed, result.stdout + result.stderr).toEqual([]);
+    // Nothing is downloaded: neither the mirror's file, nor its .sha256, nor the vendor's.
+    expect(requests).toBe("");
+    expect(result.stderr).toContain("no pinned sha256 for esptool 9.9.9");
+    // The circle flash goes on with the machine's own esptool.
+    expect(result.stderr).toContain("(no pinned esptool from the mirror or the esptool release — falling back to a local esptool)");
+    expect(result.status, result.stderr).toBe(0);
+  });
+
+  it("runs no cached esptool for a version with no pin", () => {
+    const { result, requests } = circleFlash("9.9.9", { cached: true });
+
+    // The cache is passed over, as a download would be: the run goes on with the machine's own esptool.
+    expect(result.stderr, result.stdout).toContain("no pinned sha256 for esptool 9.9.9");
+    expect(requests).toBe("");
+    expect(result.status, result.stderr).toBe(0);
+  });
+
+  it("refuses a pinned version's mirror file that its own sha256 vouches for, naming both hashes", () => {
+    const { result, installed, requests, sha, mirrorUrl } = circleFlash("5.3.1");
+
+    expect(installed, result.stdout + result.stderr).toEqual([]);
+    expect(result.stderr).toContain(
+      `sha256 mismatch for esptool-v5.3.1-macos-arm64.tar.gz from ${mirrorUrl} (pinned f63f7203d88c, got ${sha.slice(0, 12)}) — not installing`,
+    );
+    expect(requests).toContain(mirrorUrl);
+    expect(requests).not.toContain(".sha256");
+    expect(result.status, result.stderr).toBe(0);
   });
 });
