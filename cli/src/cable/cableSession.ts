@@ -1003,7 +1003,8 @@ export class CableSession {
    *  those agents' history (resync). Restarted with `seq`. */
   private readonly summarySeqs = new Map<number, string>()
   /** From a dial's greeting to its push's walk of the open questions: a question asked meanwhile waits for that walk,
-   *  which asks it after the drawer that would clear it. */
+   *  which asks it after the drawer that would clear it. A dial that greets again inside the attach wait leaves the walk
+   *  to the last greeting's push (#5257). */
   private greeting = false
   /** The last hello was a keepalive. A Pro that rebooted with its port open greets so, and its ask for the list that
    *  follows is what sends its Recents and the time; after a new greeting, the greeting has sent them. */
@@ -1891,9 +1892,9 @@ export class CableSession {
             this.forgetSent()
             throw error
           } finally {
-            // The push's drawer left its questions to here, after it; or the push failed before the drawer, and every
-            // open question is asked now. Not inside a later greeting's wait: its push's drawer is yet to go, and its own
-            // end asks them, each once (#5257).
+            // The push's drawer, sent even by a push that failed (pushAgents), left its questions to here, after it; or
+            // the push never ran, and every open question is asked now. Not inside a later greeting's wait: its push's
+            // drawer is yet to go, and its own end asks them, each once (#5257).
             if (this.greeting && !this.listsWait()) await this.resendQuestions()
           }
           // It held its Recents in RAM, which went with what it drew.
