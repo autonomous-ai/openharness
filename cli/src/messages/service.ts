@@ -778,6 +778,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       if (ask && !ask.tab && ask.agentIds.length < WHO_IDS && due(m) && !ask.agentIds.includes(m.agentId)) ask.agentIds.push(m.agentId)
     }
     let learned = false
+    const listed = byMachine.size ? listedMachines() : new Set<string>()
     const asks = [...byMachine].map(([machineId, { agentIds, tab }]) => ({ machineId, tab, asked: (async () => {
       asked.set(machineId, now())
       try {
@@ -826,8 +827,11 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
           }
         }
       } catch { /* that machine is away: its agents keep the names they had */ }
-      // Its first answer or failure since this service started lets the notes it held go (`notesPump`).
-      if (!tab && !answeredOnce.has(machineId)) { answeredOnce.add(machineId); learned = true }
+      // Its first answer or failure since this service started lets the notes it held go (`notesPump`). One that left the
+      // directory while asked is not marked, and that ask is forgotten as `forgetLeft` forgets it: back, it is asked at
+      // once. Only one listed when asked: one never listed (a sender not read yet) keeps its one ask a minute.
+      if (!tab && listed.has(machineId) && !listedMachines().has(machineId)) asked.delete(machineId)
+      else if (!tab && !answeredOnce.has(machineId)) { answeredOnce.add(machineId); learned = true }
     })() }))
     for (const { machineId, tab, asked: ask } of asks) {
       if (tab) continue
@@ -889,15 +893,20 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   function forgetLeft(): void {
     const read = directory.current()
     if (!read) return
-    const panes = read.tabs.flatMap((t) => t.panes)
-    const listed = new Set(panes.map(key))
+    const listed = new Set(read.tabs.flatMap((t) => t.panes).map(key))
     for (const k of who.keys()) if (!listed.has(k)) who.delete(k)
     for (const there of [guestsThere, theirTabsThere]) for (const k of there) if (!listed.has(k)) there.delete(k)
-    const machines = new Set([...read.machines.keys(), ...panes.map((p) => p.machineId)])
+    const machines = listedMachines()
     for (const machineId of scopes.keys()) if (!machines.has(machineId)) scopes.delete(machineId)
     // One back is asked at once: a note held for it waits for that ask alone (`noteHeld`), not the minute of the last.
     for (const machineId of answeredOnce) if (!machines.has(machineId)) { answeredOnce.delete(machineId); asked.delete(machineId) }
     for (const machineId of lastTold.keys()) if (!directory.ownMachine(machineId)) lastTold.delete(machineId)
+  }
+
+  /** The machines the directory lists: the account's, and every one a tab has a harness on. None while it is not read. */
+  function listedMachines(): Set<string> {
+    const read = directory.current()
+    return new Set(read ? [...read.machines.keys(), ...read.tabs.flatMap((t) => t.panes.map((p) => p.machineId))] : [])
   }
 
   /** The note a local agent should have read, or null when it reaches no other harness, or Agent Messages are off here.
