@@ -205,6 +205,22 @@ def config_list(config, key):
     return re.findall(r"'([^']+)'", lists[0])
 
 
+def yaml_entries(text):
+    """A YAML mapping's keys at its first key's indent, each with the rest of its line and the lines indented below it;
+    comment lines left out."""
+    text = re.sub(r"(?m)^[ \t]*#.*\n", "", text)
+    first = re.search(r"(?m)^([ \t]*)[\w-]", text)
+    if first is None:
+        return {}
+    indent = first.group(1)
+    return dict(re.findall(rf"(?m)^{indent}([\w-]+):(.*\n(?:(?:{indent}[ \t]+.*)?\n)*)", text))
+
+
+def ci_jobs(text):
+    """ci.yml's jobs: each id under `jobs:` and its definition."""
+    return yaml_entries(yaml_entries(text).get("jobs", ""))
+
+
 # The store/tools/ entries ci.yml's store-checks job names: the files it runs, and the folder whose package it tests.
 STORE_CHECKS_ENTRY = re.compile(r"store/tools/[\w./-]+")
 # How a file names another: a quoted path, beside it or from the repository root ('./x.mjs',
@@ -222,7 +238,7 @@ def store_checks_files(root):
     def named(name):
         return {path for path in tracked if path == name or path.startswith(name.rstrip("/") + "/")}
 
-    job = planner.ci_jobs((root / ".github/workflows/ci.yml").read_text())["store-checks"]
+    job = ci_jobs((root / ".github/workflows/ci.yml").read_text())["store-checks"]
     todo = [path for entry in STORE_CHECKS_ENTRY.findall(job) for path in named(entry)]
     read = set()
     while todo:
@@ -766,7 +782,7 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(planner.JOBS["firmware"], {"firmware-checks"})
         # The step, uncommented (ci_jobs leaves comment lines out), as a line of its own: nothing after it forgives a
         # failure.
-        job = planner.ci_jobs((REPOSITORY / ".github/workflows/ci.yml").read_text())["firmware-checks"]
+        job = ci_jobs((REPOSITORY / ".github/workflows/ci.yml").read_text())["firmware-checks"]
         self.assertRegex(job, rf"(?m)^\s+bash {re.escape(test)}/run\.sh$")
         self.assertNotIn("continue-on-error", job)
         # run.sh stops on the first failure and reaches the call, which is a line of its own: no exit at the top level
@@ -1404,39 +1420,6 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(planner.JOBS["cross-read-scan"], {"cross-read-scan"})
         self.assertEqual(planner.MANUAL["cross-read-scan"], {"cross-read-scan"})
 
-    def test_every_variable_a_suite_reads_from_ci_yml_is_a_top_level_one_the_planner_reads(self):
-        # A renamed variable, or an env block the planner cannot parse, would match no change and run the suite never.
-        workflow = planner.yaml_entries((REPOSITORY / ".github/workflows/ci.yml").read_text())
-        self.assertLessEqual(set(planner.ENV_READS), set(planner.yaml_entries(workflow["env"])))
-
-    def test_every_job_a_suite_reads_from_ci_yml_is_one_the_planner_reads(self):
-        # A renamed job would match no edit and run the suite never; a misspelled suite would never run.
-        jobs = planner.ci_jobs((REPOSITORY / ".github/workflows/ci.yml").read_text())
-        self.assertLessEqual(set(planner.JOB_READS), set(jobs))
-        self.assertLessEqual(set().union(*planner.JOB_READS.values(), *planner.ENV_READS.values()), planner.SUITES)
-
-    def test_every_ci_yml_job_the_full_checkout_tests_read_is_in_job_reads(self):
-        # The cross-read scan runs these tests: one that reads a ci.yml job or top-level variable JOB_READS or ENV_READS
-        # leaves out would pass on main while an edit to it ran no scan. Read from their source, and the module-level
-        # helpers they call, so it holds in a sparse checkout too.
-        module = sys.modules[__name__]
-        helpers = {name: value for name, value in vars(module).items() if inspect.isfunction(value)}
-        sources = []
-        for name in FullCheckoutTests.NAMES:
-            case, test = name.split(".")
-            source = inspect.getsource(getattr(getattr(module, case), test))
-            sources += [source, *(inspect.getsource(helpers[call]) for call in set(re.findall(r"\b(\w+)\(", source))
-                                  if call in helpers)]
-        text = "\n".join(sources)
-        jobs = {job for _, job in re.findall(r"""\bci_jobs\(.*\)\s*\[\s*(['"])([\w-]+)\1\s*\]""", text)}
-        workflow = planner.yaml_entries((REPOSITORY / ".github/workflows/ci.yml").read_text())
-        variables = {name for name in planner.yaml_entries(workflow["env"]) if re.search(rf"\b{name}\b", text)}
-        # Found at all: a lookup the pattern stopped matching would pass with nothing read.
-        self.assertLessEqual({"firmware-checks", "store-checks"}, jobs)
-        self.assertLessEqual(jobs, set(planner.JOB_READS))
-        self.assertIn("CLI_NODE_VERSION", variables)
-        self.assertLessEqual(variables, set(planner.ENV_READS))
-
     def test_the_cross_read_scan_reads_every_file_it_scans(self):
         # Its result depends on every component's files, so any of them changed on main reruns it after Update branch;
         # the planner's own files are under scripts/, a shared input, which reruns every suite.
@@ -1528,13 +1511,6 @@ class SelectionTests(unittest.TestCase):
                                ("run: cargo test --locked --lib --manifest-path", "Windows")):
             with self.subTest(text=text):
                 self.assertEqual(leg_of(text), expected)
-
-    def test_the_planner_reads_every_job_of_ci_yml(self):
-        # An edit to a job runs its suite only while the planner finds the job's block in the real file.
-        jobs = planner.ci_jobs((REPOSITORY / ".github/workflows/ci.yml").read_text())
-        self.assertLessEqual(set().union(*planner.JOBS.values()) | {"plan", "process-checks", "device-app-build", "required"},
-                             set(jobs))
-        self.assertIn("    uses: ./.github/workflows/windows.yml\n", jobs["windows-e2e"])
 
     def test_the_cli_ptyhost_backend_and_the_vendored_terminal_also_belong_to_the_pty_suite(self):
         for path, expected in {
@@ -1650,20 +1626,20 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(planner.shared_input("store/tools/browser/x.test.mjs"), "outside every component")
 
     def test_store_checks_run_offline_with_a_read_only_token(self):
-        job = planner.ci_jobs((REPOSITORY / ".github/workflows/ci.yml").read_text())["store-checks"]
+        job = ci_jobs((REPOSITORY / ".github/workflows/ci.yml").read_text())["store-checks"]
         for text in ("python3 -m unittest store/tools/test_runtimes.py", "node store/tools/sync-runtimes.mjs --check",
                      "npm --prefix store/tools/local-ai test"):
             with self.subTest(text=text):
                 self.assertIn(text, job)
         # The token reads the repository and nothing more, and no secret reaches the job in any form (secrets.X,
         # secrets['X'], secrets: inherit).
-        permissions = planner.yaml_entries(planner.yaml_entries(job).get("permissions", ""))
+        permissions = yaml_entries(yaml_entries(job).get("permissions", ""))
         self.assertEqual({key: value.strip() for key, value in permissions.items()}, {"contents": "read"})
         self.assertNotIn("secrets", job)
 
     def test_each_file_store_checks_runs_is_its_own(self):
         # One added to the job but not to ALSO would be in no component: a change to it alone would not run the job.
-        job = planner.ci_jobs((REPOSITORY / ".github/workflows/ci.yml").read_text())["store-checks"]
+        job = ci_jobs((REPOSITORY / ".github/workflows/ci.yml").read_text())["store-checks"]
         entries = STORE_CHECKS_ENTRY.findall(job)
         self.assertIn("store/tools/test_runtimes.py", entries)
         for entry in entries:
@@ -2335,125 +2311,6 @@ class GitPlanTests(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertFalse(hasattr(planner, name))
 
-    def test_a_change_to_a_jobs_definition_in_ci_yml_runs_its_suite(self):
-        # Answer P5: a job's block is part of what its suite tests. device-app-build serves the Device suites that
-        # install its packages; the plan, process and gate jobs run no suite.
-        def workflow(edited=(), added=()):
-            jobs = ["plan", "process-checks", "cli-tests", "linux-e2e", "dial-hosts", "device-app-build",
-                    "device-app-update", "required", *added]
-            blocks = "".join(f"  # {job} comes next\n  {job}:\n    runs-on: ubuntu-24.04\n"
-                             f"    steps:\n      - run: echo {'edited' if job in edited else 'base'}\n\n" for job in jobs)
-            return f"name: CI\non:\n  pull_request:\n    types: [opened]\njobs:\n{blocks}"
-
-        self.write(".github/workflows/ci.yml", workflow())
-        self.write(planner.LINUX_E2E_CANARY)
-        self.hints({})
-        self.base = self.commit()
-        for edited, added, suites in (
-                (("linux-e2e", "device-app-build"), (), {"linux-e2e", "device-app-e2e", "device-app-desktop",
-                                                          "device-app-install"}),
-                (("cli-tests",), (), {"cli"}), ((), ("cross-read-scan",), {"cross-read-scan"}),
-                (("plan", "process-checks", "required"), (), set())):
-            with self.subTest(edited=edited, added=added):
-                self.git("checkout", "-q", "--detach", self.base)
-                self.write(".github/workflows/ci.yml", workflow(edited, added))
-                self.commit()
-                plan = self.plan()
-                self.assertEqual(set(plan["suites"]), suites)
-                self.assertEqual(plan["reasons"][".github/workflows/ci.yml"], sorted(suites))
-                # linux-e2e has no file of its own then: it runs the canary.
-                self.assertEqual(plan["e2e"]["linux_files"],
-                                 [planner.LINUX_E2E_CANARY.removeprefix("cli/")] if "linux-e2e" in suites else [])
-        # A comment between jobs is in no job's block.
-        self.git("checkout", "-q", "--detach", self.base)
-        self.write(".github/workflows/ci.yml", workflow().replace("# dial-hosts comes next", "# the dial's hosts"))
-        self.commit()
-        self.assertEqual(self.plan()["suites"], [])
-
-    def test_what_a_job_takes_from_the_rest_of_ci_yml_is_part_of_its_definition(self):
-        # The workflow's env reaches the jobs that name a variable, its permissions and concurrency every job, and an anchor each job that
-        # names it. A job's line may end in a comment, and the jobs may sit at any indent.
-        def workflow(node="24", permissions="read", concurrency="ci", anchor="base", step="base", note="", indent="  "):
-            i = indent
-            return (f"name: CI\non:\n  pull_request:\npermissions:\n  contents: {permissions}\n"
-                    f"concurrency:\n  group: {concurrency}\n"
-                    f"# The runtime.\nenv:\n  NODE: {node}\n  OTHER: x\njobs:\n"
-                    f"{i}cli-tests:{note}\n{i}  runs-on: ubuntu-24.04\n{i}  steps:\n{i}    - run: node-$NODE {step}\n"
-                    f"{i}pty-checks:\n{i}  runs-on: ubuntu-24.04\n{i}  steps:\n{i}    - &build\n{i}      run: echo {anchor}\n"
-                    f"{i}tui-test:\n{i}  runs-on: ubuntu-24.04\n{i}  steps:\n{i}    - *build\n"
-                    f"{i}desktop-tests:\n{i}  runs-on: ubuntu-24.04\n{i}  steps:\n{i}    - run: echo $OTHER\n")
-
-        start = self.base
-        for base, head, suites in (
-                ({}, dict(node="26"), {"cli"}),
-                ({}, dict(permissions="write"), {"cli", "pty", "tui", "desktop"}),
-                ({}, dict(concurrency="other"), {"cli", "pty", "tui", "desktop"}),
-                ({}, dict(anchor="edited"), {"pty", "tui"}),
-                (dict(note="  # the CLI's"), dict(note="  # the CLI's", step="edited"), {"cli"}),
-                (dict(indent="    "), dict(indent="    ", step="edited"), {"cli"})):
-            with self.subTest(head=head):
-                self.git("checkout", "-q", "--detach", start)
-                self.write(".github/workflows/ci.yml", workflow(**base))
-                self.base = self.commit()
-                self.write(".github/workflows/ci.yml", workflow(**head))
-                self.commit()
-                self.assertEqual(set(self.plan()["suites"]), suites)
-        # A comment outside the jobs is in no job's definition.
-        self.git("checkout", "-q", "--detach", self.base)
-        self.write(".github/workflows/ci.yml", workflow(indent="    ").replace("# The runtime.", "# The Node runtime."))
-        self.commit()
-        self.assertEqual(self.plan()["suites"], [])
-
-    def test_a_ci_yml_variable_a_suite_reads_from_the_file_itself_runs_that_suite(self):
-        # The cross-read scan's CliNodeRangeTests read CLI_NODE_VERSION from ci.yml, though no job names it: a change to
-        # its value runs the scan. Another variable no job names, or a comment, still runs nothing. When a job names it
-        # too, as the real ci.yml's do, the change runs that job's suite as well.
-        def workflow(node="22.23.5", other="x", note="# The runtime.", step="echo cli"):
-            return (f"name: CI\non:\n  pull_request:\n{note}\nenv:\n  CLI_NODE_VERSION: '{node}'\n  OTHER: {other}\n"
-                    f"jobs:\n  cli-tests:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: {step}\n")
-
-        start = self.base
-        named = dict(step="node-${{ env.CLI_NODE_VERSION }}")
-        for base, head, suites in (({}, dict(node="22.24.0"), {"cross-read-scan"}), ({}, dict(other="y"), set()),
-                                   ({}, dict(note="# The Node runtime."), set()),
-                                   (named, dict(named, node="22.24.0"), {"cli", "cross-read-scan"})):
-            with self.subTest(base=base, head=head):
-                self.git("checkout", "-q", "--detach", start)
-                self.write(".github/workflows/ci.yml", workflow(**base))
-                self.base = self.commit()
-                self.write(".github/workflows/ci.yml", workflow(**head))
-                self.commit()
-                plan = self.plan()
-                self.assertEqual(set(plan["suites"]), suites)
-                if suites:
-                    self.assertEqual(plan["reasons"][".github/workflows/ci.yml"], sorted(suites))
-
-    def test_an_edit_to_a_ci_yml_job_the_scans_tests_read_runs_the_scan(self):
-        # The cross-read scan's tests read the firmware-checks and store-checks blocks from ci.yml (JOB_READS): an edit
-        # to either runs the scan beside the job's own suite, and so does a variable only firmware-checks names. An edit
-        # to a job no suite's tests read runs that job's suite alone.
-        def workflow(edited=(), tools="1"):
-            steps = {"plan": "echo plan", "process-checks": "echo process", "firmware-checks": "echo $FIRMWARE_TOOLS",
-                     "store-checks": "echo store", "cli-tests": "echo cli"}
-            blocks = "".join(f"  {job}:\n    runs-on: ubuntu-24.04\n    steps:\n"
-                             f"      - run: {step}{' edited' if job in edited else ''}\n" for job, step in steps.items())
-            return f"name: CI\non:\n  pull_request:\nenv:\n  FIRMWARE_TOOLS: {tools}\njobs:\n{blocks}"
-
-        start = self.base
-        for head, suites in ((dict(edited=("firmware-checks",)), {"firmware", "cross-read-scan"}),
-                             (dict(edited=("store-checks",)), {"store", "cross-read-scan"}),
-                             (dict(edited=("cli-tests",)), {"cli"}),
-                             (dict(tools="2"), {"firmware", "cross-read-scan"})):
-            with self.subTest(head=head):
-                self.git("checkout", "-q", "--detach", start)
-                self.write(".github/workflows/ci.yml", workflow())
-                self.base = self.commit()
-                self.write(".github/workflows/ci.yml", workflow(**head))
-                self.commit()
-                plan = self.plan()
-                self.assertEqual(set(plan["suites"]), suites)
-                self.assertEqual(plan["reasons"][".github/workflows/ci.yml"], sorted(suites))
-
     def test_a_pr_that_only_deletes_an_e2e_file_runs_no_linux_e2e(self):
         self.write("cli/e2e/c.e2e.ts")
         self.base = self.commit()
@@ -2800,6 +2657,10 @@ class ReuseTests(ReuseFixture):
                 self.assertEqual(plan["suites"], ["cross-read-scan", "desktop", "mobile"])
 
     def test_a_pr_that_edits_the_planner_or_workflows_never_reuses(self):
+        # The ci.yml edit runs every suite: linux-e2e, with no file of its own, runs the canary by its hints.
+        self.write(planner.LINUX_E2E_CANARY, "canary")
+        self.write("cli/ci-e2e-durations.json", json.dumps({"schema": 1, "defaultDurationMs": 60_000, "durationMs": {}}))
+        self.base = self.commit()
         main = self.branch(self.base, ["backend/src/app.ts"], "main")
         for index, path in enumerate(["scripts/ci-plan.py", ".github/workflows/ci.yml", "scripts/merge-validated-pr.py", "Makefile"]):
             with self.subTest(path=path):
@@ -3402,8 +3263,8 @@ class CrossReadTests(unittest.TestCase):
 
 
 def ci_node_pin(workflow):
-    """ci.yml's top-level CLI_NODE_VERSION, x.y.z, or None: read as the planner reads it (ENV_READS)."""
-    env = planner.yaml_entries(planner.yaml_entries(workflow).get("env", ""))
+    """ci.yml's top-level CLI_NODE_VERSION, x.y.z, or None."""
+    env = yaml_entries(yaml_entries(workflow).get("env", ""))
     pin = re.fullmatch(r"""(['"]?)(\d+\.\d+\.\d+)\1""", env.get("CLI_NODE_VERSION", "").strip())
     return pin and pin[2]
 
@@ -3412,8 +3273,8 @@ class CliNodeRangeTests(unittest.TestCase):
     """local-checks.py --run's Node guard and the real cli/package.json, which process-checks' sparse checkout does not
     hold (#5198): test_local_checks runs the guard on a fixture range there, and these tie it to the file."""
 
-    # The pin is the top-level env block's, the one the planner reads (ENV_READS): a CLI_NODE_VERSION line indented
-    # under another key is not it.
+    # The pin is the top-level env block's, the one the jobs read as env.CLI_NODE_VERSION: a CLI_NODE_VERSION line
+    # indented under another key is not it.
     def test_the_pin_is_ci_ymls_top_level_cli_node_version(self):
         for value in ("26.0.0", "'26.0.0'"):
             with self.subTest(value=value):
@@ -3488,7 +3349,7 @@ class FullCheckoutTests(unittest.TestCase):
 
     def test_the_scan_job_runs_them_from_this_list(self):
         # A second list in ci.yml fell behind this one (#4529 added a fifth name, the job ran four): it reads this one.
-        job = planner.ci_jobs((REPOSITORY / ".github/workflows/ci.yml").read_text())["cross-read-scan"]
+        job = ci_jobs((REPOSITORY / ".github/workflows/ci.yml").read_text())["cross-read-scan"]
         self.assertIn("FullCheckoutTests.NAMES", job)
         for name in self.NAMES:
             with self.subTest(name=name):
@@ -3510,7 +3371,7 @@ class FullCheckoutTests(unittest.TestCase):
     def test_they_skip_in_every_sparse_checkout_of_the_jobs_that_run_scripts(self):
         # #4903 added two files under cli/src to these checkouts: a test that named "cli/src" ran there and failed 372
         # times. Each test must name a path none of these checkouts holds.
-        jobs = planner.ci_jobs((REPOSITORY / ".github/workflows/ci.yml").read_text())
+        jobs = ci_jobs((REPOSITORY / ".github/workflows/ci.yml").read_text())
         module = sys.modules[__name__]
         for job in ("plan", "process-checks", "required"):
             block = re.search(r"(?m)^ +sparse-checkout: \|\n((?: {12}\S+\n)+)", jobs[job])
