@@ -562,6 +562,73 @@ class SelectionTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertIn("eye", planner.select([path])[0])
 
+    def eye_tree(self, root, files):
+        """A small Eye, Pro and dial in a git checkout at root: the base files, then `files` (a str is a file's text, a
+        Path a symlink's target)."""
+        eye = "devices/harness-eye/firmware"
+        base = {f"{eye}/main/CMakeLists.txt": 'idf_component_register(SRCS "${PRO_FW}/main/display/frame.c"\n'
+                                              '    INCLUDE_DIRS "." "${PRO_FW}/main/display")\n',
+                # A product name in copy, and the mockup's, are no folder; vendored code is left out.
+                f"{eye}/main/core/eye.c": "// harness-eye draws the mockup's (harness-eye-ui.html) look; the dial is "
+                                          "harness-device, the Pro harness-pro.\n",
+                f"{eye}/components/seeed/sscma_client/README.md": "Tested beside harness-max.\n",
+                **{f"{eye}/test/{script}": "" for script in ("run.sh", "golden.sh", "eye_render.sh")},
+                "devices/harness-pro/firmware/main/display/frame.c": "",
+                "devices/harness-pro/firmware/main/app/pro_app.c": "",
+                "devices/harness-device/firmware/main/cable_frame.c": ""}
+        for path, content in {**base, **files}.items():
+            (root / path).parent.mkdir(parents=True, exist_ok=True)
+            if isinstance(content, Path):
+                (root / path).symlink_to(content)
+            else:
+                (root / path).write_text(content)
+        subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+        subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+
+    def test_the_eye_scan_reads_a_symlinked_source_where_it_points(self):
+        # CMake's GLOB_RECURSE and run.sh compile a symlink under main/ as the file it names: a Pro file reached so is
+        # read, not an Eye file.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.eye_tree(root, {"devices/harness-eye/firmware/main/core/zz.c":
+                                 Path("../../../../harness-pro/firmware/main/app/pro_app.c")})
+            self.assertIn("devices/harness-pro/firmware/main/app/pro_app.c", eye_build_reads(root))
+
+    def test_the_eye_scan_fails_on_a_device_folder_it_does_not_walk(self):
+        # The walk knows the Pro's and the dial's folders only: an Eye that names another device's, in a file or a
+        # symlink, fails it, rather than leave that device's files unread and its PRs blind to the Eye.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.eye_tree(root, {})
+            self.assertNotIn("devices/harness-pro/firmware/main/app/pro_app.c", eye_build_reads(root))
+        for name, content in {"main/core/max.c": "// Draws as harness-max does.\n",
+                              "main/core/max.h": Path("../../../../harness-max/firmware/main/max.h")}.items():
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                self.eye_tree(root, {f"devices/harness-eye/firmware/{name}": content,
+                                     "devices/harness-max/firmware/main/max.h": ""})
+                with self.assertRaisesRegex(ValueError, r"harness-max.*DEPENDS.*PR_READS"):
+                    eye_build_reads(root)
+
+    def test_the_pro_sim_scan_reads_a_symlinked_file_where_it_points(self):
+        # A file the sim's script reaches by a glob, as a named folder's first file or as a Python input beside it is read
+        # where it points.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pro, dial = root / "devices/harness-pro/firmware", root / "devices/harness-device/firmware"
+            for path, text in {pro / "test/pro_sim.sh": "cc $m/display/*.c -I$m/fonts $fw/scripts/gen.py\n",
+                               pro / "scripts/gen.py": "FONT = 'font.ttf'\n", dial / "main/main.c": "",
+                               dial / "fonts/a.ttf": "", dial / "fonts/b.ttf": ""}.items():
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text)
+            for path, target in {pro / "main/display/zz.c": "../../../../harness-device/firmware/main/main.c",
+                                 pro / "main/fonts/a.ttf": "../../../../harness-device/firmware/fonts/a.ttf",
+                                 pro / "scripts/font.ttf": "../../../harness-device/firmware/fonts/b.ttf"}.items():
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.symlink_to(target)
+            self.assertLessEqual({"devices/harness-device/firmware/main/main.c", "devices/harness-device/firmware/fonts/a.ttf",
+                                  "devices/harness-device/firmware/fonts/b.ttf"}, pro_sim_reads(root))
+
     def test_harness_eye_adds_jobs_of_its_own(self):
         workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml").read_text()
         jobs = dict(re.findall(r"(?m)^  ([\w-]+):\n((?:(?:    .*)?\n)+)", workflow))
