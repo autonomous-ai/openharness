@@ -6,7 +6,9 @@
 
 typedef enum { EYE_SEEN_CLEAR, EYE_SEEN_DARK, EYE_SEEN_COVERED } eye_seen_t;
 
-#define EYE_DARK_LUMA 40     // mean luma (0..255, BT.601 from RGB565) under this: dark. Set on the bench (Task 20).
+// Mean luma (0..255, BT.601 from RGB565) under this: dark. Provisional, from the bench: a usable photo of a normal dim
+// room measured 25, which 40 refused; 10 until the bench's lights-off reading confirms it (Task 20).
+#define EYE_DARK_LUMA 10
 #define EYE_FLAT_SPREAD 6    // mean absolute deviation of luma under this, in a dark frame: covered
 
 // Judges a packed native RGB565 frame, w and h at least 1. Integer arithmetic over every 4th pixel of every 4th row,
