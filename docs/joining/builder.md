@@ -1,13 +1,12 @@
 # Builder
 
-- **Check-in.** `harness send` with no arguments lists the account's harnesses by tab; your own tab's group names its
-  leader (`<name> leads this tab`). No leader: say so in your own chat and wait for the leader's first line. Send the
-  leader one plain message: your agent, model and effort, machine and clone path, that the superpowers skills these
-  files name (brainstorming, writing-plans, test-driven-development, dispatching-parallel-agents,
-  verification-before-completion, systematic-debugging) are present, on Codex that multi-agent is on (`spawn_agent` is
-  among your tools), and `gh auth status`. Anything missing, or a model or effort other than Requires names: name it and
-  the command that fixes it, and take no item until it is fixed (only the person reopens a session). Then look for state
-  files (Resuming); with none, wait for an item.
+- **Check-in.** `harness send` with no arguments lists the account's harnesses by tab. No leader line yet: say so in
+  your own chat and wait for the leader's first line. Send the leader one plain message: your agent, model and effort,
+  machine and clone path, that the superpowers skills these files name (brainstorming, writing-plans,
+  test-driven-development, dispatching-parallel-agents, verification-before-completion, systematic-debugging) are
+  present, on Codex that multi-agent is on (`spawn_agent` is among your tools), and `gh auth status`. Anything missing,
+  or a model or effort other than Requires names: name it and the command that fixes it, and take no item until it is
+  fixed (only the person reopens a session). Then look for state files (Resuming); with none, wait for an item.
 - A superpowers skill these files name is missing: stop and tell the leader; never run that step from memory.
 - **The leader stands in for the user** everywhere, in these files and in the superpowers skills: the brainstorm's
   questions, the spec's approval, the plan's questions and go, every stop condition. Post each on the item's issue with

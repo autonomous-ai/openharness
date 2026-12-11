@@ -24,7 +24,7 @@ another file. Below, "the main session" is a builder's own session and "the main
 - Agent Messages on (Settings ▸ Experimental), so `harness send` reaches the team tab.
 - Builders opened with permissions that never ask: Claude Code `--dangerously-skip-permissions`, Codex
   `--dangerously-bypass-approvals-and-sandbox`. The person answers a dialog, or the leader by `harness keys` within its
-  rules (The watcher in leader.md).
+  rules (The watcher in leader.md). No harness presses keys in the PM's tab.
 - Builders on the main session's model: Claude Code `--model opus --effort high`; Codex the newest GPT model the
   account offers, `-c model_reasoning_effort=high`. Only the person changes a running harness's model.
 - The superpowers skills in every builder (Claude Code: the superpowers plugin; Codex: Superpowers from `/plugins`),
