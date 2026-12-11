@@ -6,15 +6,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createEyeFiles, EYE_FILE_LIFE_MS, EYE_FILES_MAX, EYE_FILES_MAX_BYTES, type EyeFiles } from './eyeFiles.js'
 import { EYE_ID } from './eyeWire.js'
 
-// A disk that fills partway through a write: `writesLeft` writes go, the next throws ENOSPC.
-const disk = vi.hoisted(() => ({ writesLeft: Infinity }))
+// A disk that fills partway through a write: `writesLeft` writes go, the next throws ENOSPC. A folder in `held` is one
+// another program holds open, as Windows does: deleting it throws EBUSY.
+const disk = vi.hoisted(() => ({ writesLeft: Infinity, held: new Set<string>() }))
 vi.mock('node:fs', async (importOriginal) => {
   const real = await importOriginal<typeof import('node:fs')>()
   const writeSync = ((...args: unknown[]) => {
     if (disk.writesLeft-- <= 0) throw Object.assign(new Error('no space'), { code: 'ENOSPC' })
     return (real.writeSync as (...args: unknown[]) => number)(...args)
   }) as typeof real.writeSync
-  return { ...real, writeSync, default: { ...real, writeSync } }
+  const rmSync = ((path: string, options?: object) => {
+    if (disk.held.has(path)) throw Object.assign(new Error('busy'), { code: 'EBUSY' })
+    real.rmSync(path, options)
+  }) as typeof real.rmSync
+  return { ...real, writeSync, rmSync, default: { ...real, writeSync, rmSync } }
 })
 
 const MINUTE = 60_000
@@ -48,6 +53,7 @@ afterEach(() => {
   files?.stop()
   files = undefined
   disk.writesLeft = Infinity
+  disk.held.clear()
   vi.useRealTimers()
   rmSync(root, { recursive: true, force: true })
 })
@@ -219,5 +225,51 @@ describe('eye files', () => {
     expect(readdirSync(dir)).toEqual([])
     expect(vi.getTimerCount()).toBe(0)
     expect(lines).toEqual(['[eye] files · write failed · ENOSPC'])
+  })
+
+  it('a held file is retried at each 10 min tick until it goes, and the timer stops then', () => {
+    const eye = make()
+    const path = look(eye)!
+    disk.held.add(dirname(path))
+    vi.advanceTimersByTime(EYE_FILE_LIFE_MS)
+    expect(existsSync(path)).toBe(true)
+    // Its kind only: no path, no name.
+    expect(lines).toEqual(['[eye] file held · EBUSY'])
+    expect(vi.getTimerCount()).toBe(1)
+    vi.advanceTimersByTime(EYE_FILE_LIFE_MS - 1)
+    expect(lines).toHaveLength(1)
+    vi.advanceTimersByTime(1)
+    expect(lines).toEqual(['[eye] file held · EBUSY', '[eye] file held · EBUSY'])
+    disk.held.clear()
+    vi.advanceTimersByTime(EYE_FILE_LIFE_MS)
+    expect(existsSync(dirname(path))).toBe(false)
+    expect(vi.getTimerCount()).toBe(0)
+    expect(lines).toHaveLength(2)
+  })
+
+  it('a held file still counts toward the cap, and the oldest-first rule retries it', () => {
+    const eye = make()
+    const first = look(eye)!
+    disk.held.add(dirname(first))
+    const paths = Array.from({ length: EYE_FILES_MAX }, () => look(eye)!)
+    // The held one stays, so the next oldest made the room.
+    expect(existsSync(first)).toBe(true)
+    expect(existsSync(dirname(paths[0]))).toBe(false)
+    expect(readdirSync(dir)).toHaveLength(EYE_FILES_MAX)
+    expect(lines).toEqual(['[eye] file held · EBUSY'])
+    disk.held.clear()
+    look(eye)
+    expect(existsSync(dirname(first))).toBe(false)
+    expect(existsSync(paths[1])).toBe(true)
+    expect(readdirSync(dir)).toHaveLength(EYE_FILES_MAX)
+  })
+
+  it('a write is refused while held files fill the cap', () => {
+    const eye = make()
+    const paths = Array.from({ length: EYE_FILES_MAX }, () => look(eye)!)
+    for (const path of paths) disk.held.add(dirname(path))
+    expect(look(eye)).toBeNull()
+    expect(readdirSync(dir)).toHaveLength(EYE_FILES_MAX)
+    expect(lines).toHaveLength(EYE_FILES_MAX)
   })
 })
