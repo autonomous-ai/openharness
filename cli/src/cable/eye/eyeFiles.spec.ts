@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createEyeFiles, EYE_FILE_LIFE_MS, EYE_FILES_MAX, EYE_FILES_MAX_BYTES, type EyeFiles } from './eyeFiles.js'
+import { EYE_ID } from './eyeWire.js'
 
 // A disk that fills partway through a write: `writesLeft` writes go, the next throws ENOSPC.
 const disk = vi.hoisted(() => ({ writesLeft: Infinity }))
@@ -16,8 +17,6 @@ vi.mock('node:fs', async (importOriginal) => {
   return { ...real, writeSync, default: { ...real, writeSync } }
 })
 
-/** 128 random bits in hex, as EYE_ID (eyeWire.ts) reads the host's ids. */
-const FOLDER = /^[0-9a-f]{32}$/
 const MINUTE = 60_000
 const POSIX = process.platform !== 'win32'
 
@@ -63,7 +62,7 @@ describe('eye files', () => {
     const folders = [first, second].map((path) => dirname(path))
     for (const folder of folders) {
       expect(dirname(folder)).toBe(dir)
-      expect(basename(folder)).toMatch(FOLDER)
+      expect(basename(folder)).toMatch(EYE_ID)
       expect(statSync(folder).mode & 0o777).toBe(0o700)
     }
     expect(folders[0]).not.toBe(folders[1])
