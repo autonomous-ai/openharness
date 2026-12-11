@@ -1,6 +1,6 @@
 // The Eye's photos and sounds on disk, each a file for the one agent that asked (docs/plans/2026-12-11-eye-host-design.md,
 // Files). Nothing is kept: each goes 10 min after it is written, when its caller quits first, past 20 files or 64 MiB,
-// and at the module's start and stop. Its path goes only to the asking connection, but another agent of the same
+// and at the module's start and stop. One another program holds open (Windows) is retried every 10 min until it goes. Its path goes only to the asking connection, but another agent of the same
 // account could search the folder: the random folder name and the short life keep that exposure small.
 import { createHash, randomBytes } from 'node:crypto'
 import { closeSync, constants, lstatSync, mkdirSync, openSync, readdirSync, renameSync, writeSync } from 'node:fs'
@@ -23,7 +23,8 @@ export interface EyeFiles {
   stop(): void
 }
 
-interface Written { folder: string; path: string; bytes: number; at: number }
+// `retryAt`: when a file whose delete failed is tried again.
+interface Written { folder: string; path: string; bytes: number; at: number; retryAt?: number }
 
 // The devices' event loop writes synchronously, so no one call takes more than 1 MB: the longest sound, 960 KB, is one.
 const PIECE_BYTES = 1_000_000
@@ -40,28 +41,39 @@ export function createEyeFiles(options: { dir: string; log(line: string): void }
   let usable = trusted(dir, log)
   if (usable) empty(dir, log)
 
-  /** Takes [file] off the list and deletes its folder; a folder Windows still holds stays until the next sweep. */
+  /** Deletes [file]'s folder and takes it off the list. A folder another program holds stays on the list, still counted
+   *  toward the cap, and is tried again in 10 min: forgotten, it would stay on disk until the next start or stop. */
   const drop = (file: Written): void => {
+    try { removePath(file.folder) } catch (error) {
+      file.retryAt = performance.now() + EYE_FILE_LIFE_MS
+      log(`[eye] file held · ${errorKind(error)}`)
+      return
+    }
     written.splice(written.indexOf(file), 1)
     total -= file.bytes
-    try { removePath(file.folder) } catch (error) { log(`[eye] files · delete failed · ${errorKind(error)}`) }
   }
 
-  // One timer, to the oldest file's end, and none while no file exists. performance.now(), as a wall clock set back an
+  const due = (file: Written): number => file.retryAt ?? file.at + EYE_FILE_LIFE_MS
+
+  // One timer, to the next file due, and none while no file exists. performance.now(), as a wall clock set back an
   // hour would keep a file an hour longer.
   const schedule = (): void => {
     if (timer) clearTimeout(timer)
     timer = undefined
     if (written.length === 0) return
-    timer = setTimeout(expire, Math.max(0, written[0].at + EYE_FILE_LIFE_MS - performance.now()))
+    const next = Math.min(...written.map(due))
+    timer = setTimeout(expire, Math.max(0, next - performance.now()))
     timer.unref()
   }
 
   const expire = (): void => {
     const now = performance.now()
-    while (written.length > 0 && written[0].at + EYE_FILE_LIFE_MS <= now) drop(written[0])
+    for (const file of [...written]) if (due(file) <= now) drop(file)
     schedule()
   }
+
+  const fits = (size: number): boolean =>
+    written.length === 0 || (written.length < EYE_FILES_MAX && total + size <= EYE_FILES_MAX_BYTES)
 
   return {
     write(kind, bytes, sha256) {
@@ -69,8 +81,16 @@ export function createEyeFiles(options: { dir: string; log(line: string): void }
       if (createHash('sha256').update(bytes).digest('hex') !== sha256.toLowerCase()) return null
       const pieces = kind === 'look' ? [bytes] : [wavHeader(bytes.length), bytes]
       const size = pieces.reduce((sum, piece) => sum + piece.length, 0)
-      // Room first, so the disk never holds more than the cap and a full disk gets the oldest file's space.
-      while (written.length > 0 && (written.length >= EYE_FILES_MAX || total + size > EYE_FILES_MAX_BYTES)) drop(written[0])
+      // Room first, so the disk never holds more than the cap and a full disk gets the oldest file's space. A held file
+      // is tried once and passed over; held files that fill the cap refuse the write.
+      for (const file of [...written]) {
+        if (fits(size)) break
+        drop(file)
+      }
+      if (!fits(size)) {
+        schedule()
+        return null
+      }
       const folder = join(dir, randomBytes(16).toString('hex'))
       const path = join(folder, kind === 'look' ? 'look.jpg' : 'listen.wav')
       const part = `${path}.part`
