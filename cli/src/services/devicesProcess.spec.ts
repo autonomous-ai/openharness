@@ -396,6 +396,19 @@ describe('the core\'s doors, across the link', () => {
     f.connect()
     expect(f.notices).toEqual([status(true)])
   })
+
+  // A dial that says hello before its process is connected (the 2026-10-09 log above) had its status told to no core:
+  // the first core it connects to hears it, after whether a dial watches.
+  it('tell a core that connects the dial status they told while no core was there, after the dial watching', () => {
+    const f = setup()
+    const api = f.api()
+    const attached = { type: 'dial_status' as const, payload: { attached: true, id: 'serial-1' } }
+    api.clients.dialWatching(true)
+    api.clients.sendLocal(attached)
+    expect(f.notices).toEqual([])
+    f.connect()
+    expect(f.notices).toEqual([['dialWatching', { watching: true }], ['sendLocal', { frame: attached }]])
+  })
 })
 
 // A Needs you card's words to a Harness pane go by delivery, so the dial hears whether they reached it (#4829).
