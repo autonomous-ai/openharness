@@ -125,6 +125,30 @@ describe('event-driven serial link', () => {
     expect(fast).toEqual([flag, '/dev/fake', '921600', 'cs8', '-parenb', '-cstopb', ...plain!.slice(2)])
   })
 
+  it('on Linux, holds the Eye\'s port open across stty until the link closes, and a dial\'s not', async () => {
+    // stty's close is otherwise the tty's last: with hupcl it drops DTR and RTS, the CH342's lines to the ESP32's reset.
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
+    Object.defineProperty(process, 'platform', { value: 'linux' })
+    try {
+      io.open.mockReset()
+      io.open.mockReturnValueOnce(41).mockReturnValue(42)
+      let opensAtStty = -1
+      io.configure.mockImplementation((_cmd, _args, _options, callback) => { opensAtStty = io.open.mock.calls.length; callback(null, '', '') })
+      port()
+      const link = await SerialLink.open('/dev/ttyACM0', vi.fn(), vi.fn(), { baud: EYE_BAUD })
+      expect(io.open.mock.calls[0]).toEqual(['/dev/ttyACM0', constants.O_RDWR | constants.O_NOCTTY | constants.O_NONBLOCK])
+      expect(opensAtStty).toBe(1)
+      expect(io.close).toHaveBeenCalledExactlyOnceWith(42)
+      await link.close()
+      expect(io.close.mock.calls).toEqual([[42], [41]])
+
+      io.open.mockClear()
+      port()
+      await SerialLink.open('/dev/ttyACM1', vi.fn(), vi.fn())
+      expect(io.open).toHaveBeenCalledTimes(1)
+    } finally { Object.defineProperty(process, 'platform', platform) }
+  })
+
   it('on Windows, open with a baud runs harness-serial open COMn 921600', async () => {
     const command = vi.fn(() => null)
     await expect(SerialLink.openWindows('COM7', vi.fn(), vi.fn(), command, { baud: EYE_BAUD })).rejects.toMatchObject({ code: 'ENOENT' })
