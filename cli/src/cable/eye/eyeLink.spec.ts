@@ -336,13 +336,32 @@ describe('eyeLink', () => {
     line('')
     line('W (50) ' + 'y'.repeat(193))
     await settle()
-    expect(logs).toEqual(['[eye] fw · I (31) boot: rst:0xc', '[eye] fw · dropped 1', '[eye] fw · W (50) ' + 'y'.repeat(193)])
+    expect(logs).toEqual(['[eye] fw · I (31) boot: rst:0xc', '[eye] fw · W (50) ' + 'y'.repeat(193)])
 
-    // The count is said at most once a minute, with the total.
+    // The count is said as the minute rolls over, with the total, though no line comes after.
     await vi.advanceTimersByTimeAsync(60_000)
+    expect(logs.at(-1)).toBe('[eye] fw · dropped 4')
     line('\x07')
-    await settle()
+    await vi.advanceTimersByTimeAsync(60_000)
     expect(logs.at(-1)).toBe('[eye] fw · dropped 5')
+    expect(logs.filter((l) => l.startsWith('[eye] fw · dropped'))).toHaveLength(2)
+  })
+
+  it("the Eye's log lines are 60 a minute: the rest are counted, and said as the minute rolls over", async () => {
+    const { link, open, logs, raw } = make()
+    link.seen([eyePort()], open)
+    await settle()
+    // A firmware looping at 921600 baud sends about 440 lines a second into the log every process shares.
+    for (let i = 0; i < 100; i++) raw(encodeCableFrame(CableType.Log, Buffer.from(`E (${i}) cam: retry`)))
+    await settle()
+    expect(logs).toHaveLength(60)
+    expect(logs.at(-1)).toBe('[eye] fw · E (59) cam: retry')
+
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(logs.slice(60)).toEqual(['[eye] fw · dropped 40'])
+    raw(encodeCableFrame(CableType.Log, Buffer.from('I (1) boot')))
+    await settle()
+    expect(logs.at(-1)).toBe('[eye] fw · I (1) boot')
   })
 
   it('a name cut mid-emoji reaches the Eye as ?', async () => {
