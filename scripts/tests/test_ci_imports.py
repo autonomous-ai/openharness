@@ -1,6 +1,7 @@
 """The planner, the CI gate scripts and their tests import only the standard library and their own named modules: no
-module under scripts/ takes a standard library name, CI runs scripts/ only as `python3 -I <file>`, and runs these tests
-through scripts/tests/run_tests.py, which puts this folder after the standard library."""
+module under scripts/ takes a standard library name, ci.yml and the workflows and actions it calls run scripts/ only as
+`python3 -I <file>`, and run these tests through scripts/tests/run_tests.py, which puts this folder after the standard
+library."""
 import bisect
 import json
 import os
@@ -358,7 +359,8 @@ def read_yaml(source):
     return tree
 
 
-# The folders whose Python CI runs only as `python3 -I <file>`: scripts/, and the local actions' own.
+# The folders whose Python ci.yml and the workflows and actions it calls run only as `python3 -I <file>`: scripts/, and
+# the local actions' own.
 GUARDED = ("scripts", ".github/actions")
 # What CI runs as `python -I -c`, reviewed here: windows.yml's list of the planner's Windows specs, read from the
 # planner's source.
