@@ -9,7 +9,7 @@ import type { CablePort } from '../cable/cableSession.js'
 import type { EyeFailWhy } from '../cable/eye/eyeWire.js'
 import type { DialPort } from '../cable/serial.js'
 
-type EyeState = { lens: 'clear' | 'covered'; aimed: boolean; on: boolean }
+type EyeState = { lens: 'clear' | 'covered' | 'unknown'; aimed: boolean; on: boolean }
 
 /** A random 32-bit id, as the firmware draws once per boot; never the one before. */
 function newBoot(before?: number): number {
