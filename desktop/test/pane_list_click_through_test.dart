@@ -1,8 +1,10 @@
 // The List layout clicked through as a person does it (#5144), on each
-// platform's own keys: open the palette, choose List, click and step through
-// the rows, move one by key and one by its handle, see a question arrive
-// without the list moving, and go back to a grid in the same order.
+// platform's own keys and a mouse: open the palette, choose List, click and
+// step through the rows both ways, move one by key and one by its handle,
+// see a question arrive without the list moving, and go back to a grid in
+// the same order.
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -82,20 +84,44 @@ void main() {
     'List clicked through on this platform\'s keys',
     (tester) async {
       final mac = defaultTargetPlatform == TargetPlatform.macOS;
+      final windows = defaultTargetPlatform == TargetPlatform.windows;
       final layout = _bound(ShortcutAction.showLayout, LogicalKeyboardKey.keyL);
       final next = _bound(
         ShortcutAction.focusPaneBelow,
         LogicalKeyboardKey.arrowDown,
       );
+      final previous = _bound(
+        ShortcutAction.focusPaneAbove,
+        LogicalKeyboardKey.arrowUp,
+      );
+      final nextJ = _bound(
+        ShortcutAction.focusPaneBelow,
+        LogicalKeyboardKey.keyJ,
+      );
+      final previousK = _bound(
+        ShortcutAction.focusPaneAbove,
+        LogicalKeyboardKey.keyK,
+      );
       final moveDown = _bound(
         ShortcutAction.movePaneDown,
         LogicalKeyboardKey.arrowDown,
       );
+      final moveUp = _bound(
+        ShortcutAction.movePaneUp,
+        LogicalKeyboardKey.arrowUp,
+      );
       // ⌘ on a Mac; Alt on Linux and Windows, as the design doc names them.
-      for (final chord in [layout, next, moveDown]) {
+      for (final chord in [layout, next, previous, moveDown, moveUp]) {
         expect(chord.meta, mac, reason: describeShortcut(chord));
         expect(chord.alt, !mac, reason: describeShortcut(chord));
         expect(chord.control, isFalse, reason: describeShortcut(chord));
+      }
+      // ⌘K/⌘J: Alt+K/J on Linux, Ctrl+Shift+K/J on Windows.
+      for (final chord in [nextJ, previousK]) {
+        expect(chord.meta, mac, reason: describeShortcut(chord));
+        expect(chord.alt, !mac && !windows, reason: describeShortcut(chord));
+        expect(chord.control, windows, reason: describeShortcut(chord));
+        expect(chord.shift, windows, reason: describeShortcut(chord));
       }
 
       final app = createApp(connected: true);
@@ -114,6 +140,7 @@ void main() {
       final listCard = find.byKey(ValueKey('layout-choice-${cards.length}'));
       await tester.tap(
         find.descendant(of: listCard, matching: find.text('List')),
+        kind: PointerDeviceKind.mouse,
       );
       await tester.pumpAndSettle();
       expect(find.byType(Dialog), findsNothing);
@@ -124,18 +151,39 @@ void main() {
       // 2. A click on row 3 shows its pane.
       await tester.tap(
         find.descendant(of: _row(p[2]), matching: find.text('Session a2')),
+        kind: PointerDeviceKind.mouse,
       );
       await tester.pump();
       await tester.pump();
       _shows(tester, app, p[2]);
 
-      // 3. The next-row key walks down, and wraps to the top.
+      // 3. The next-row key walks down, and wraps to the top; the
+      // previous-row key wraps back up. K and J walk as the arrows do.
       await _press(tester, next);
       _shows(tester, app, p[3]);
       await _press(tester, next);
       _shows(tester, app, p[0]);
+      await _press(tester, previous);
+      _shows(tester, app, p[3]);
+      await _press(tester, previousK);
+      _shows(tester, app, p[2]);
+      await _press(tester, nextJ);
+      _shows(tester, app, p[3]);
+      await _press(tester, nextJ);
+      _shows(tester, app, p[0]);
 
-      // 4. The move key takes the selected row one place down.
+      // 4. The move keys take the selected row one place, and stop at the
+      // top.
+      await _press(tester, moveDown);
+      expect(_rows(tester, p), [p[1], p[0], p[2], p[3]]);
+      expect(app.panes, _rows(tester, p));
+      _shows(tester, app, p[0]);
+      await _press(tester, moveUp);
+      expect(_rows(tester, p), p);
+      await _press(tester, moveUp);
+      expect(_rows(tester, p), p, reason: 'the top row stays at the top');
+      expect(app.panes, p);
+      _shows(tester, app, p[0]);
       await _press(tester, moveDown);
       expect(_rows(tester, p), [p[1], p[0], p[2], p[3]]);
       expect(app.panes, _rows(tester, p));
@@ -144,7 +192,10 @@ void main() {
       // 5. Row 4 dragged by its handle to the top: a move, not a swap.
       final handle = tester.getCenter(_handle(p[3]));
       final top = tester.getTopLeft(_row(p[1])).dy;
-      final gesture = await tester.startGesture(handle);
+      final gesture = await tester.startGesture(
+        handle,
+        kind: PointerDeviceKind.mouse,
+      );
       await tester.pump();
       for (var i = 0; i < 12; i++) {
         await gesture.moveBy(Offset(0, (top - handle.dy - 4) / 12));
@@ -222,7 +273,10 @@ void main() {
       // 8. Back to the first grid card: every pane, in the list's order.
       await _press(tester, layout);
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('layout-choice-1')));
+      await tester.tap(
+        find.byKey(const ValueKey('layout-choice-1')),
+        kind: PointerDeviceKind.mouse,
+      );
       await tester.pumpAndSettle();
       expect(find.byType(Dialog), findsNothing);
       expect(app.presetFor(4), cards.first);
