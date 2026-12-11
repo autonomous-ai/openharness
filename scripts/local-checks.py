@@ -95,19 +95,30 @@ STOP_SECONDS = 10
 TAIL_BYTES = 1 << 20
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 # The CLI's Node range is cli/package.json's engines.node, the one place it is declared (#5188): the CLI's checks run on
-# every major it admits, and a Node outside it is refused (#5170: one there failed test:core specs CI passes). CI tests
+# any release inside it, and a Node outside it is refused (#5170: one there failed test:core specs CI passes). CI tests
 # one Node of the range (ci.yml CLI_NODE_VERSION), not all of it. The released CLI's launcher runs the pinned managed
 # runtime, so it needs no range check of its own; the installers check a Node they take from PATH against this range.
+# [0-9], not \d, which also matches other scripts' digits.
 ENGINES = "cli/package.json"
-ENGINES_RANGE = re.compile(r">=(\d+)\.(\d+)\.(\d+) <(\d+)")
+ENGINES_RANGE = re.compile(r">=([0-9]+)\.([0-9]+)\.([0-9]+) <([0-9]+)")
+NODE_RELEASE = re.compile(r"v([0-9]+)\.([0-9]+)\.([0-9]+)")
 
 
-def node_majors(engines):
-    """The Node majors an engines.node range of the plain ">=A.B.C <N" form admits; anything else fails closed."""
+def engines_range(engines):
+    """The lowest release and the first major refused of an engines.node range of the plain ">=A.B.C <N" form. A range
+    of any other form fails closed: a ValueError, never a guess."""
     match = ENGINES_RANGE.fullmatch(engines) if isinstance(engines, str) else None
     if not match or int(match[4]) <= int(match[1]):
         raise ValueError(f"{ENGINES} engines.node {engines!r} is not of the form '>=A.B.C <N'")
-    return tuple(range(int(match[1]), int(match[4])))
+    return tuple(map(int, match.groups()[:3])), int(match[4])
+
+
+def node_in_range(version, engines):
+    """Whether `node --version` printed a plain release inside engines (engines_range), its floor's minor and patch
+    included."""
+    lowest, below = engines_range(engines)
+    release = NODE_RELEASE.fullmatch(version)
+    return bool(release) and tuple(map(int, release.groups())) >= lowest and int(release[1]) < below
 
 
 @cache
@@ -118,10 +129,6 @@ def cli_engines():
         return engines["node"] if isinstance(engines, dict) else None
     except (OSError, ValueError, KeyError, TypeError):
         return None
-
-
-def cli_node_majors():
-    return node_majors(cli_engines())
 
 
 def path_list(file):
@@ -400,8 +407,9 @@ def run(root, base, out, err):
     if elsewhere:
         return 1
     if any(CHECKS[name]["cwd"] == "cli" for name in names):
+        engines = cli_engines()
         try:
-            majors = cli_node_majors()
+            engines_range(engines)  # an unreadable range refuses before any Node is looked at
         except ValueError as error:
             return refuse(err, str(error))
         node = shutil.which("node")  # the PATH the checks inherit
@@ -412,12 +420,10 @@ def run(root, base, out, err):
                                      capture_output=True, text=True, timeout=60).stdout.strip()
         except (OSError, subprocess.TimeoutExpired):
             version = ""
-        major = re.fullmatch(r"v(\d+)\.\d+\.\d+", version)
-        if not major or int(major[1]) not in majors:
-            named = f"{majors[0]} to {majors[-1]}" if len(majors) > 1 else f"{majors[0]}"
-            return refuse(err, f"node {version[:40] or 'with no version'} at {node} is not Node {named}"
-                               f" ({ENGINES} engines.node {cli_engines()}), which the CLI's"
-                               " checks run on; put the pinned Node's bin first on PATH")
+        if not node_in_range(version, engines):
+            return refuse(err, f"node {version[:40] or 'with no version'} at {node} is not Node {engines}"
+                               f" ({ENGINES} engines.node), which the CLI's checks run on; put the pinned Node's bin"
+                               " first on PATH")
     failures, receipts = [], []
     for name in names:
         command, cwd = run_command(name), CHECKS[name]["cwd"]
