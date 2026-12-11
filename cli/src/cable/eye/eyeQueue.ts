@@ -252,9 +252,13 @@ export function createEyeQueue(deps: EyeQueueDeps): EyeQueue {
 
     heard(message) {
       switch (message.t) {
-        case 'eye.state':
+        case 'eye.state': {
           on = message.on
+          // Off stops every capture: what the Eye still sends for this ask, its eye.fail off too, is unasked from now.
+          const ask = capturingAsk()
+          if (!on && ask) end(ask, 'fail-off', { done: 4, why: EYE_WHY.off })
           return settle()
+        }
         case 'eye.frame.begin':
         case 'eye.sound.begin':
           return begin(message)
