@@ -513,7 +513,8 @@ describe.skipIf(process.platform === 'win32')('the herdr source (docs/specs/2026
     expect(w1()).toEqual({ state: 'done', unseenDone: true })
     expect(await hear('idle')).toBe(1)
     expect(w1()).toEqual({ state: 'idle', unseenDone: false })
-    expect(await hear('unknown', 'idle')).toBe(0)
+    // Each one changes whether words are taken, though the row shows idle at both (#5177).
+    expect(await hear('unknown', 'idle')).toBe(2)
     expect(w1()).toEqual({ state: 'idle', unseenDone: false })
     expect(await hear('working', 'unknown')).toBe(2)
     expect(w1()).toEqual({ state: 'idle', unseenDone: false })
@@ -540,6 +541,38 @@ describe.skipIf(process.platform === 'win32')('the herdr source (docs/specs/2026
     await listRead(4)
     expect(row(s, 'w1:p1')).toMatchObject({ state: 'done', unseenDone: false })
     expect(s.changes).toBe(changes)
+  })
+
+  // Words are refused as busy at unknown, yet the row shows idle there as at idle: a change between the two is told all the
+  // same, so words held for its prompt go once herdr says it is there (#5177).
+  it('a status that changes whether words are taken tells a change, though the row shows the same', async () => {
+    server.agents = [agent('w1:p1', 'unknown'), agent('w2:p1')]
+    const s = setup()
+    await live(s)
+    const busy = { ok: false, reason: 'api is busy. Say it when it is done.', busy: true }
+    expect(await s.source.send(row(s, 'w1:p1')!, 'yes')).toEqual(busy)
+    for (const [status, told] of [['idle', 1], ['unknown', 1], ['unknown', 0], ['done', 1]] as const) {
+      const changes = s.changes
+      server.send(`${statusLine('w1:p1', status)}\n`)
+      // w2:p1's own change is the last.
+      await heard(s, 'w2:p1')
+      expect(s.changes - changes - 1, status).toBe(told)
+    }
+    server.send(`${statusLine('w1:p1', 'unknown')}\n`)
+    await heard(s, 'w2:p1')
+    expect(row(s, 'w1:p1')!.state).toBe('idle')
+    expect(await s.source.send(row(s, 'w1:p1')!, 'yes')).toEqual(busy)
+
+    // The same from a list: a reconnect's list that says idle where unknown was.
+    server.agents[0].agent_status = 'idle'
+    const changes = s.changes
+    server.drop()
+    await s.until(() => s.log.at(-1) === '[herdr] retry · 1')
+    s.advance(1000)
+    await listRead(3)
+    expect(row(s, 'w1:p1')!.state).toBe('idle')
+    expect(s.changes).toBe(changes + 1)
+    expect(await s.source.send(row(s, 'w1:p1')!, 'yes')).toEqual({ ok: true })
   })
 
   it('a status event sets the state, and tells once', async () => {

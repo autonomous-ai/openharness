@@ -9507,6 +9507,26 @@ describe('herdr\'s agents, over its socket (docs/specs/2026-11-16-device-herdr.m
     expect(herdr.asked.filter(([what]) => what === 'prompt')).toHaveLength(3)
   })
 
+  // herdr's unknown is busy to the words, yet idle on the dial as idle is: words held behind it are typed once herdr says
+  // idle, pushed by that status alone, with no timer run and no clock moved (#5177).
+  it('words held while herdr says unknown are typed once when it says idle, with no timer', async () => {
+    const { herdr, live, status } = withHerdr()
+    await live([listing({ agent_status: 'unknown' })])
+    const [{ id }] = await listed()
+    const prompts = () => herdr.asked.filter(([what]) => what === 'prompt')
+    // Only the promises under way: the fake clock stays where it is.
+    const landed = () => new Promise((resolve) => realTimeout(resolve, 0))
+    expect(await host().sendTurn(id, 'run the tests')).toEqual({ ok: true, queued: true })
+    expect(prompts()).toEqual([])
+    status('idle')
+    await landed()
+    expect(prompts()).toEqual([['prompt', PANE, 'claude', 'run the tests']])
+    status('working')
+    status('done')
+    await landed()
+    expect(prompts()).toHaveLength(1)
+  })
+
   // Ten minutes of fast speech is about 13,000 characters.
   it('a 10,000-character text reaches an idle herdr agent whole', async () => {
     const { herdr, live } = withHerdr()

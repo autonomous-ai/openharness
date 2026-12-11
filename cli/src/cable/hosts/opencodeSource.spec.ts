@@ -1310,6 +1310,31 @@ describe("the opencode source (docs/plans/2026-11-17-dial-opencode-design.md)", 
       expect(s.counts).toEqual(['too-long', 'no-answer', 'no-answer', 'no-answer'])
     })
 
+    // Words under way make newer ones busy, which the row does not show: when they end with nothing opencode will tell of,
+    // that the session is free again is told, so words held for it go (#5177). Words that landed start a turn, and a busy or
+    // waiting session ends its turn or its permission, which opencode tells itself.
+    it('words under way that end unsent tell a change, unless opencode tells one itself', async () => {
+      server.session(API)
+      const real = opencode()
+      const prompt = vi.fn(real.prompt)
+      const s = setup({ client: { ...real, prompt } })
+      await live(s)
+      const api = () => row(s, 'ses_a1')!
+      for (const [outcome, told] of [['failed', 1], ['gone', 1], ['throws', 1], ['sent', 0], ['busy', 0], ['waiting', 0]] as const) {
+        let answer!: () => void
+        prompt.mockImplementationOnce(() => new Promise((resolve, reject) => {
+          answer = () => outcome === 'throws' ? reject(new Error('boom')) : resolve(outcome)
+        }))
+        const first = s.source.send(api(), 'run the tests').catch(() => 'threw')
+        expect(await s.source.send(api(), 'and then')).toEqual({ ok: false, reason: BUSY, busy: true })
+        const changes = s.changes
+        answer()
+        await first
+        expect(s.changes - changes, outcome).toBe(told)
+        expect(api().state).toBe('idle')
+      }
+    })
+
     it('a session that started a turn since the last event is busy by the client\'s own read', async () => {
       server.session(API)
       const s = setup()
