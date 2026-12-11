@@ -28,6 +28,7 @@ import 'package:harness/shared/theme/app_type.dart';
 import 'package:harness/shared/theme/workspace_bar_style.dart';
 import 'package:harness/state/app_state.dart';
 import 'package:harness/state/dial_status.dart';
+import 'package:harness/state/harness_share_status.dart';
 import 'package:harness/state/pane_arrangement.dart';
 import 'package:harness/state/pane_preset.dart';
 import 'package:harness/state/pending_question.dart';
@@ -43,6 +44,7 @@ import 'package:harness/widgets/layout_palette.dart';
 import 'package:harness/widgets/pane_grid.dart';
 import 'package:harness/widgets/pane_list.dart';
 import 'package:harness/widgets/web_pane_panel.dart';
+import 'package:harness/widgets/workspace_share_button.dart';
 import 'package:harness/ws/ws_conn.dart';
 
 import 'support/device_app.dart';
@@ -979,6 +981,38 @@ class _Gallery extends StatelessWidget {
                   ),
                 ),
                 child: const CopiedChip(),
+              ),
+            ],
+          ),
+          section(
+            'share-button',
+            'Share in the bottom bar: not shared, shared with 2 people, a '
+                'public link',
+            [
+              ColoredBox(
+                color: grid.AppPalette.swarmField,
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      for (final share in const [
+                        null,
+                        HarnessShare(HarnessShareAccess.private, people: 2),
+                        HarnessShare(HarnessShareAccess.public),
+                      ]) ...[
+                        gap(),
+                        WorkspaceShareButton(
+                          label: 'Share',
+                          tooltip: 'Share',
+                          share: share,
+                          onPressed: () {},
+                        ),
+                      ],
+                      gap(),
+                    ],
+                  ),
+                ),
               ),
             ],
           ),

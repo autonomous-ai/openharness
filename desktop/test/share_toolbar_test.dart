@@ -17,6 +17,7 @@ import 'package:harness/shortcuts/keymap.dart';
 import 'package:harness/shortcuts/keymap_commands.dart';
 import 'package:harness/shortcuts/keymap_native.dart';
 import 'package:harness/state/app_state.dart';
+import 'package:harness/state/harness_share_status.dart';
 import 'package:harness/state/terminal_pane.dart';
 import 'package:harness/terminal/terminal_binary.dart';
 import 'package:harness/widgets/workspace_share_button.dart';
@@ -40,6 +41,12 @@ class _SharingConnection extends WsConn {
         onStatus: (_) {},
       );
   final shares = <(String, String)>[];
+  // Each harness's invitations and link, as the owner's daemon keeps them.
+  final invited = <String, List<String>>{};
+  final links = <String, String>{};
+  // The daemon's refusal of every share request: a guest asking, or a
+  // sharing service that is down.
+  String? refusal;
   @override
   Future<Map<String, dynamic>> request(
     String type, {
@@ -47,8 +54,33 @@ class _SharingConnection extends WsConn {
     Duration timeout = const Duration(seconds: 20),
   }) async {
     if (!type.startsWith('harness_share_')) return {};
-    shares.add((type, payload['agentId'] as String));
-    return {'collaboration': true, 'shares': []};
+    final agentId = payload['agentId'] as String;
+    shares.add((type, agentId));
+    if (refusal case final code?) {
+      throw WsRequestFailure(responseType: '${type}_result', code: code);
+    }
+    final people = invited.putIfAbsent(agentId, () => []);
+    switch (type) {
+      case 'harness_share_invite':
+        people.addAll((payload['emails'] as List).cast<String>());
+      case 'harness_share_remove':
+        people.remove(payload['id']);
+      case 'harness_share_link':
+        links[agentId] = payload['visibility'] as String;
+    }
+    return {
+      'collaboration': true,
+      'link': links[agentId] == null
+          ? null
+          : {
+              'visibility': links[agentId],
+              'url': 'https://harness.example/s/fixture',
+            },
+      'shares': [
+        for (final email in people)
+          {'id': email, 'email': email, 'expiresAt': '2026-12-31T00:00:00Z'},
+      ],
+    };
   }
 }
 
@@ -80,6 +112,11 @@ void main() {
     connection = _SharingConnection();
     app = createApp(connectionForTest: (_) => connection);
     app.stateOf('m')!.nodeOnline = true;
+    // Known unshared, so the footer asks nothing and [connection.shares]
+    // holds only what Share itself asked.
+    for (final id in ['a0', 'a1']) {
+      app.shareStatus.record('m', id, const {});
+    }
     keymap = MemoryKeymap();
     preferences = MemoryStore();
     experiments = MemoryExperimentalFeaturesStore(storage: preferences);
@@ -260,6 +297,8 @@ void main() {
   testWidgets('empty and view-only panes keep an inactive Share button', (
     tester,
   ) async {
+    // Nothing known, so the footer's own ask would show in [connection.shares].
+    app.shareStatus.clear();
     await mount(tester);
     expect(tester.widget<WorkspaceShareButton>(button).onPressed, isNull);
     await shareKey(tester);
@@ -292,7 +331,17 @@ void main() {
     );
     app.panes.add(viewer);
     app.focusedPaneId = viewer.id;
+    app.shareStatus.record('m', 'a0', const {
+      'shares': [
+        {'id': 'ken@example.com'},
+      ],
+    });
     await mount(tester);
+    expect(
+      tester.widget<WorkspaceShareButton>(button).share,
+      const HarnessShare(HarnessShareAccess.private, people: 1),
+      reason: "the footer reads its owner's sharing",
+    );
     await tester.tap(button);
     await tester.pumpAndSettle();
     expect(connection.shares.single, ('harness_share_list', 'a0'));
@@ -389,6 +438,223 @@ void main() {
       await click(updates.last['shareAction'] as Map);
       expect(connection.shares.single, ('harness_share_list', 'a1'));
       expect((updates.last['shareAction'] as Map)['enabled'], false);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
+    'Share reads Sharing with its people while the focused harness is shared',
+    (tester) async {
+      final first = app.adoptSessionForTest(terminal('a0', input));
+      final second = app.adoptSessionForTest(terminal('a1', input));
+      app.focusPane(first.id);
+      await mount(tester);
+      String shown() => tester
+          .widget<RichText>(
+            find.descendant(of: button, matching: find.byType(RichText)),
+          )
+          .text
+          .toPlainText();
+      Future<void> field(String name) async {
+        final target = find.byKey(ValueKey('share-field-$name'));
+        await tester.ensureVisible(target);
+        await tester.pumpAndSettle();
+        await tester.tap(target);
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> close() async {
+        for (
+          var i = 0;
+          i < 3 && find.byType(ShareHarnessDialog).evaluate().isNotEmpty;
+          i++
+        ) {
+          await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+          await tester.pumpAndSettle();
+        }
+      }
+
+      expect(shown(), 'Share');
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      await field('people');
+      await tester.enterText(find.byType(TextField), 'ken@example.com');
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('share-choice-1')));
+      await tester.pumpAndSettle();
+      await close();
+      expect(connection.invited['a0'], ['ken@example.com']);
+      expect(shown(), '● Sharing · 1');
+      // A status on the bar's own surface and text color; the dot in accent.
+      RichText text(Finder of) => tester.widget<RichText>(
+        find.descendant(of: of, matching: find.byType(RichText)).first,
+      );
+      TextStyle? dot;
+      text(button).text.visitChildren((span) {
+        if (span is TextSpan && span.text == WorkspaceShareButton.dot) {
+          dot = span.style;
+        }
+        return dot == null;
+      });
+      expect(dot?.color, grid.AppPalette.accent);
+      expect(
+        tester
+            .widget<ColoredBox>(
+              find.descendant(of: button, matching: find.byType(ColoredBox)),
+            )
+            .color,
+        Colors.transparent,
+      );
+      expect(
+        text(button).text.style?.color,
+        text(find.byKey(const ValueKey('workspace-machines')))
+            .text
+            .style
+            ?.color,
+      );
+      expect(
+        tester.widget<WorkspaceShareButton>(button).tooltip,
+        'Share Agent 0 · Shared privately with 1 person · '
+        '${keymap.hint('agent.share')}',
+      );
+
+      app.focusPane(second.id);
+      await tester.pumpAndSettle();
+      expect(shown(), 'Share', reason: 'the button follows the focused pane');
+      app.focusPane(first.id);
+      await tester.pumpAndSettle();
+      expect(shown(), '● Sharing · 1');
+
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      await field('people');
+      await tester.tap(find.text('Remove ken@example.com'));
+      await tester.pumpAndSettle();
+      await close();
+      expect(shown(), 'Share');
+
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      await field('access');
+      await tester.tap(find.byKey(const ValueKey('share-choice-1')));
+      await tester.pumpAndSettle();
+      await close();
+      expect(shown(), '● Sharing', reason: 'a public link counts nobody');
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
+    'a harness shared before the window opened reads Sharing on the native bar too',
+    (tester) async {
+      const channel = MethodChannel('harness/swarm_tabs');
+      final updates = <Map>[];
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'update') updates.add(call.arguments as Map);
+        return true;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      connection.invited['a0'] = ['ken@example.com', 'diego@example.com'];
+      app.shareStatus.clear(); // Not yet known: the footer asks.
+      app.adoptSessionForTest(terminal('a0', input));
+      await mount(tester, native: true);
+      final action = updates.last['shareAction'] as Map;
+      expect(action['text'], '● Sharing · 2');
+      expect(action['dot'], grid.AppPalette.accent.toARGB32());
+      expect(action['background'], isNull, reason: "the bar's own surface");
+      expect(action['foreground'], isNull, reason: "the bar's own text color");
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  for (final native in [false, true]) {
+    testWidgets(
+      'a failed share ask is asked again at the next focus, never on each rebuild (native=$native)',
+      (tester) async {
+        const channel = MethodChannel('harness/swarm_tabs');
+        final messenger = tester.binding.defaultBinaryMessenger;
+        messenger.setMockMethodCallHandler(channel, (_) async => true);
+        addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+        connection.refusal = 'SHARING_UNAVAILABLE';
+        app.shareStatus.clear(); // Not yet known: the footer asks.
+        final first = app.adoptSessionForTest(terminal('a0', input));
+        final second = app.adoptSessionForTest(terminal('a1', input));
+        app.focusPane(first.id);
+        await mount(tester, native: native);
+        for (var i = 0; i < 3; i++) {
+          app.notifyListeners();
+          await tester.pump();
+        }
+        expect(connection.shares, [
+          ('harness_share_list', 'a0'),
+        ], reason: 'a rebuild asks nothing again');
+        app.focusPane(second.id);
+        await tester.pump();
+        app.focusPane(first.id);
+        await tester.pump();
+        expect(connection.shares, [
+          ('harness_share_list', 'a0'),
+          ('harness_share_list', 'a1'),
+          ('harness_share_list', 'a0'),
+        ]);
+        await tester.pumpWidget(const SizedBox());
+      },
+    );
+  }
+
+  testWidgets(
+    'a harness focused while its computer is away is asked as it comes back',
+    (tester) async {
+      // An ask of a computer that is away fails, and nothing refocuses after.
+      connection.refusal = 'MACHINE_OFFLINE';
+      connection.invited['a0'] = ['ken@example.com'];
+      app.shareStatus.clear();
+      final machine = app.stateOf('m')!..nodeOnline = false;
+      app.adoptSessionForTest(terminal('a0', input));
+      await mount(tester);
+      connection.refusal = null;
+      machine.nodeOnline = true;
+      app.notifyListeners();
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<WorkspaceShareButton>(button).share,
+        const HarnessShare(HarnessShareAccess.private, people: 1),
+      );
+      expect(connection.shares, [('harness_share_list', 'a0')]);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
+    'a harness on a computer shared with this account asks its owner nothing',
+    (tester) async {
+      // The owner's daemon refuses a guest every share request.
+      connection.refusal = 'GUEST_NOT_ALLOWED';
+      app.shareStatus.clear();
+      app.machineStates['m'] =
+          MachineState(
+              const Machine(
+                machineId: 'm',
+                authMode: MachineAuthMode.remote,
+                machineShare: MachineShare(
+                  ownerName: 'Dee',
+                  ownerEmail: 'dee@example.com',
+                  via: 'email',
+                  added: true,
+                ),
+              ),
+            )
+            ..nodeOnline = true
+            ..agents = const [Agent(id: 'a0', name: 'Guest agent')];
+      app.adoptSessionForTest(terminal('a0', input));
+      await mount(tester);
+      app.notifyListeners();
+      await tester.pump();
+      expect(connection.shares, isEmpty);
+      final shown = tester.widget<WorkspaceShareButton>(button);
+      expect(shown.share, isNull);
+      expect(shown.onPressed, isNull);
       await tester.pumpWidget(const SizedBox());
     },
   );
