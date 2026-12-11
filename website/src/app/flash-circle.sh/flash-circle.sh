@@ -161,15 +161,15 @@ esptool_pinned_sha() {
   esac
 }
 
-# Whether <dir> holds the files of the archive <tgz> and nothing else, byte for byte.
-esptool_unpacked() {  # <tgz> <dir>
-  local fresh same=1
-  [ -d "$2" ] || return 1
-  fresh="$(mktemp -d)" || return 1
-  tar -xzf "$1" -C "$fresh" && diff -r -q "$fresh" "$2" >/dev/null 2>&1 && same=0
-  rm -rf "$fresh"
-  return "$same"
-}
+# Whether <dir> holds the files of the archive <tgz> and nothing else, byte for byte. The archive holds only files and
+# folders, and diff reads a link as the bytes it points at, so any other entry is a difference. A subshell, so its EXIT
+# trap removes the temp folder however the run ends, a Ctrl-C included, and leaves the script's own traps alone.
+esptool_unpacked() (  # <tgz> <dir>
+  [ -d "$2" ] && [ -z "$(find "$2" ! -type f ! -type d)" ] || exit 1
+  fresh="$(mktemp -d)" && [ -n "$fresh" ] || exit 1
+  trap 'rm -rf "$fresh"' EXIT
+  tar -xzf "$1" -C "$fresh" && diff -r -q "$fresh" "$2" >/dev/null 2>&1
+)
 
 # Check the archive <tgz> against the pinned <want-sha> and hand back the esptool in <dir>, as unpacked from it, for the
 # cache and a download alike. The pin is the archive's sha256, not the binary's: the archive stays in the cache, and the
