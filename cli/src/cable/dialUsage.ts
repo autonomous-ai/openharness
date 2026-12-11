@@ -5,9 +5,10 @@
 import {
   DIAL_FIRST_AGENT_BUCKETS, DIAL_NOTICE_OPEN_BUCKETS, DIAL_USAGE_AGENTS_MAX, DIAL_USAGE_ENGINES, DIAL_USAGE_HOSTS,
   DIAL_VOICE_OUTCOMES, DIAL_WAIT_BUCKETS, DIAL_WAITING_CLARIFIED, DIAL_WAITING_HEARD, DIAL_WAITING_TIMES,
-  type DialCodexPluginState, type DialCodexVersion, type DialFileMetric, type DialNoNudge, type DialOpenEnd, type DialOtherApp,
-  type DialRecognition, type DialSkillEngine, type DialUsageEngine, type DialUsageHost, type DialUsageSink,
-  type DialValueCount, type DialVoiceEnd, type DialVoiceFailure, type DialWaitingAgent, type DialWaitingTime,
+  type DialCodexPluginState, type DialCodexVersion, type DialFileMetric, type DialNeedsRowKind, type DialNoNudge,
+  type DialOpenEnd, type DialOtherApp, type DialRecognition, type DialSkillEngine, type DialUsageEngine,
+  type DialUsageHost, type DialUsageSink, type DialValueCount, type DialVoiceEnd, type DialVoiceFailure,
+  type DialWaitingAgent, type DialWaitingTime,
 } from '../lib/dialUsageContract.js'
 import type { NoticeKind, NoticeResult } from '../lib/dialNotice.js'
 import { UNKNOWN_APP } from './hosts/hostDetect.js'
@@ -77,6 +78,9 @@ export interface DialUsage {
    *  it after an unplug. */
   waitingShown(agent: DialWaitingAgent): void
   waitingEnded(agent: DialWaitingAgent, outcome: WaitingOutcome): void
+  /** A dial's ✕ cleared a Needs you row of that kind: counted once a row, by the press that cleared it. No state, no dial
+   *  needed. */
+  needsIgnored(kind: DialNeedsRowKind): void
   /** A stop of that engine's agent the devices were told of, whatever they answered. [rang]: its agent ran `harness device
    *  notify` in this turn, read before the answer; it counts for an ask alone. */
   stopHeard(engine: DialSkillEngine, ask: boolean, rang: boolean): void
@@ -617,6 +621,10 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
       add(`dial_notice_waiting_${agent}_installation_days`)
       // Each pair waitingOutcome gives is a name of the contract; the type cannot tell them from those it never gives.
       add(`dial_notice_waiting_${agent}_${outcome}` as DialFileMetric)
+    },
+
+    needsIgnored(kind) {
+      add(`dial_needs_ignored_${kind}`)
     },
 
     stopHeard(engine, ask, rang) {
