@@ -141,6 +141,23 @@ describe('harness eye', () => {
     }
   })
 
+  it('a pane the module would refuse is no agent: exit 5 \'Run it in a Harness agent.\', and nothing is sent', async () => {
+    // Windows takes the pane HARNESS_PANE names, held to its parents: one set by hand may have no pane's shape.
+    const callers = [
+      ...['foo', '%x', '%1234567890', 'p1:%', `p1-${'v'.repeat(33)}:%1`].map((pane) => ({ pane, ancestors: [9001, 1] })),
+      { pane: '%7', ancestors: [] },
+      { pane: '%7', ancestors: [9001, 0] },
+    ]
+    for (const caller of callers) {
+      for (const words of [['look'], ['show', 'hi']]) {
+        const run = await eye(words, { chunks: lines({ done: 0, path: PATH }) }, { done: 0 }, { pane: async () => caller })
+        expect(run, `${JSON.stringify(caller)} ${words.join(' ')}`).toMatchObject({ code: 5, out: [EYE_WHY.notAgent] })
+        expect(run.stream).not.toHaveBeenCalled()
+        expect(run.ask).not.toHaveBeenCalled()
+      }
+    }
+  })
+
   it('a pane that can\'t be proven exits 5 with the proof\'s own words, as harness browser does, and sends nothing', async () => {
     // UNPROVEN: Codex's sandbox refuses ps and the tmux socket. NAMED_ANOTHER: a TMUX_PANE naming another pane.
     for (const refused of [UNPROVEN, NAMED_ANOTHER]) {
