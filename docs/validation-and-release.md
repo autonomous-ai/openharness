@@ -97,13 +97,10 @@ beside the CLI's own suite); the CLI reads `pty/`, `tui/` and `store/`, Desktop 
 | `devices/harness-pro/` | also `pro-firmware-build` (ESP-IDF v5.5.4 build of `harness_pro.bin`, which must fit `ota_0`) and `pro-golden` (`test/golden.sh --check` with Liberation Sans, on macOS arm64 where the baseline is recorded: float maths in the code-drawn shapes differs on Linux x86-64) | build ~4 min, golden ~1 min |
 | `devices/harness-max/` | also `max-host-checks` (`test/run.sh` with Clang: the turn, board, gesture, heartbeat, feed and view tests, and the Max's fonts and icons checks), `max-firmware-build` (ESP-IDF v5.5.4 build of `harness_max.bin`, which must fit `ota_0`) and `max-golden` (`test/golden.sh --check` on macOS arm64: the four M1 screens); a PR that changes a Pro file they compile, include, bake fonts or icons with, the Pro's patched USB-Serial-JTAG driver the build takes, or the icon art in `.github/assets/apps/` (`PR_READS` in `scripts/ci-plan.py`) runs them too, and any `devices/harness-pro/` change on `main` reruns them | host checks ~1 min, build ~4 min, golden ~1 min |
 | `devices/harness-eye/` | also `eye-host-checks` (`test/run.sh` with Clang and the SDK's cJSON: the core, wire, screen and board-boot tests, the dial's cable frame vectors, and the Eye's art, fonts and vendored Seeed hashes checks), `eye-firmware-build` (ESP-IDF v5.5.4 ESP32-S3 build of `harness_eye.bin`, which must fit `factory`) and `eye-golden` (`test/golden.sh --check` with Liberation Sans on macOS arm64); a PR that changes a Pro or dial file they compile, include or bake fonts with (`PR_READS` in `scripts/ci-plan.py`) runs them too, and any `devices/harness-pro/` or `devices/harness-device/firmware/` change on `main` reruns them | host checks ~1 min, build ~4 min, golden ~1 min |
-| anything else (docs, workflows, scripts) | `process-checks` only, but for the workflows, actions and scripts an end-to-end suite or `cross-read-scan` runs on (below), and an edit to a job's block in `ci.yml`, or to what it takes from the rest of the file (an `env` variable it names, the `permissions`, `defaults` and `concurrency`, an anchor it names), which selects that job's suite (`device-app-build`'s: the Device suites that install its packages), and a change to the value of `ci.yml`'s top-level `CLI_NODE_VERSION`, which `cross-read-scan`'s tests read from the file itself (`ENV_READS`) and which selects that scan, as does an edit to the `firmware-checks` or `store-checks` job, including what it takes from the rest of the file, whose blocks those tests read too (`JOB_READS`) | about 1.5 min |
-
-`on:` selects no suite, because every new suite adds a manual `scope` option there and reading it as the whole file would
-run every suite on each such change.
+| anything else (docs, workflows, scripts) | `process-checks` only, but for the workflows, actions and scripts an end-to-end suite or `cross-read-scan` runs on (below). A change to `.github/workflows/ci.yml` runs every suite | about 1.5 min |
 
 The end-to-end suites below are selected only by their own path lists in `scripts/ci-plan.py` (`WINDOWS_SPECS`,
-`DIAL_HOST_PATHS`, `DEVICE_APP_PATHS` and the functions beside them) and by an edit to their jobs in `ci.yml`, across
+`DIAL_HOST_PATHS`, `DEVICE_APP_PATHS` and the functions beside them) and by a change to `.github/workflows/ci.yml`, across
 components, never by what their files read: each costs many times a unit suite, so a typical CLI pull request runs none. A file their tests only read runs its
 component's unit suite. When selected, each suite's jobs gate `ci/required` like any other. The commit counts are of the
 211 commits merged to `main` from 2026-11-14 to 11-21.
@@ -134,11 +131,8 @@ suite runs as its own (`.github/workflows/windows.yml`, `.github/actions/cli-e2e
 rest of their path lists), and on a change to `scripts/ci-plan.py`, `scripts/tests/test_ci_plan.py`,
 `scripts/record-ci-validation.py` (the desktop's inputs the planner's tables take), `scripts/local-checks.py` (the scan's
 `CliNodeRangeTests` hold its Node guard to `ci.yml`'s `CLI_NODE_VERSION`) or the CLI lists those tables copy
-(`cli/e2e/harness/dialHosts.ts`, `cli/vitest.e2e.ci.config.ts`), and on a change to the value of `ci.yml`'s top-level
-`CLI_NODE_VERSION` (`ENV_READS` in `scripts/ci-plan.py`), and on an edit to the `firmware-checks` or `store-checks` job,
-or to what it takes from the rest of `ci.yml`, whose blocks its tests read from the file (`JOB_READS`). Other files
-alone do not select it: docs outside the components, the rest of `ci.yml` (a comment, another variable no job names),
-other scripts. It runs the
+(`cli/e2e/harness/dialHosts.ts`, `cli/vitest.e2e.ci.config.ts`); a change to `.github/workflows/ci.yml` runs every suite,
+this one among them. Other files alone do not select it: docs outside the components, other scripts. It runs the
 `test_ci_plan.py` tests that need every file (`FullCheckoutTests.NAMES`), the repository-wide cross-read scan among them, on a full checkout with
 `CROSS_READ_SCAN_REQUIRED=1`: a skipped test fails, and so does a run of other than those tests. `process-checks`' sparse
 checkout skips them. The scan takes about 20 s locally and about 0.5 runner-minutes on CI. A string the scan reads as an undeclared path blocks the PR until it is declared in

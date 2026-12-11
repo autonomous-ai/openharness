@@ -4,11 +4,10 @@
 A PR runs the unit suite of each component it changes and of each suite that reads a changed file (PR_READS), and each
 end-to-end suite (E2E: windows-e2e, linux-e2e, dial-hosts, device-app-e2e, device-app-update, device-app-desktop,
 device-app-install) whose own path list names a changed file; linux-e2e runs the CLI e2e files the PR adds or modifies.
+A change to .github/workflows/ci.yml runs every suite.
 A change to a component, to a file an end-to-end suite runs as its own, to this planner, its test, the tables it reads,
-scripts/local-checks.py or the CLI lists they copy, or to what of ci.yml the scan's tests read from the file (the
-value of its top-level CLI_NODE_VERSION, ENV_READS; the firmware-checks or store-checks job, JOB_READS), runs the
-repository-wide cross-read scan and the planner's other full-checkout tests on a full checkout. A ci.yml comment or
-another script alone runs neither.
+scripts/local-checks.py or the CLI lists they copy runs the repository-wide cross-read scan and the planner's other
+full-checkout tests on a full checkout. Another script alone runs neither.
 Merge groups run only the plan and process checks: the PR run already covered the code.
 After GitHub merges main into a PR head whose ci/required passed, a component whose
 inputs main's new commits left untouched reuses that run's result instead of running
