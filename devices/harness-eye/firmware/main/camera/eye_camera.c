@@ -45,8 +45,10 @@ enum {
     CAM_OPT_640x480 = 3,    // its size options 0-3; 4-6 are refused (#5153)
     PREV_W = CAM_W / 2,
     PREV_H = CAM_H / 2,
-    CAM_PROBE_MS = 200,     // one wait for the Himax's id while it boots; a stop waits at most this long
-    CAM_PROBE_GAP_MS = 50,  // the probe's pace between asks (#5153)
+    // Power-on to the Himax answering: up to 2.2 s measured (#5153), 0.55 s on the bench's Watcher. The slowest sets
+    // it; the reset pulse's 300 ms is inside it.
+    CAM_BOOT_MS = 2500,
+    CAM_ID_MS = 1500,       // the one ask for the booted Himax's id, which it answers in ms; a stop waits at most this
     CAM_HALT_MS = 5000,     // longer than any one step (an sscma command's 2 s, the decode and encode)
     CAM_CMDS = 4,           // the machine queues at most power, then look or live, before a stop
     CAM_STACK = 12288,      // the decoder's and the prebuilt encoder's frames
@@ -78,6 +80,8 @@ static SemaphoreHandle_t s_raw_lock;
 static bool s_want, s_raw_nomem;
 static uint8_t *s_raw;
 static size_t s_raw_len;
+
+_Static_assert(CAM_BOOT_MS + CAM_ID_MS < EYE_CAM_READY_MS, "the warm-up fits the machine's bound, with room to spare");
 
 static uint32_t now_ms(void) { return (uint32_t)(esp_timer_get_time() / 1000); }
 
@@ -272,6 +276,7 @@ static void power_on(uint32_t gen)
         post_fail(gen, "ready");
         return;
     }
+    const int64_t t0 = esp_timer_get_time();
     eye_board_himax_power(true);
     s_powered = true;
     // The reset pulse (100 ms low, then high) starts the Himax from a known state with the client's receive buffer
@@ -279,17 +284,17 @@ static void power_on(uint32_t gen)
     // without freeing them, which would leak on each look.
     sscma_client_reset(s_client);
     s_client->inited = true;
-    // The Himax signals no readiness the client offers, so its id is asked until it answers (about 2.2 s, #5153), each
-    // wait short so a stop is seen within one.
-    const int64_t until = esp_timer_get_time() + (int64_t)EYE_CAM_READY_MS * 1000;
-    bool up = false;
-    while (!up && !stopping() && esp_timer_get_time() < until) {
-        sscma_client_reply_t reply;
-        up = sscma_client_request(s_client, CMD_PREFIX CMD_AT_ID CMD_QUERY CMD_SUFFIX, &reply, true,
-                                  pdMS_TO_TICKS(CAM_PROBE_MS)) == ESP_OK;
-        if (up) sscma_client_reply_clear(&reply);
-        else xEventGroupWaitBits(s_bits, BIT_STOP, pdFALSE, pdFALSE, pdMS_TO_TICKS(CAM_PROBE_GAP_MS));
-    }
+    // The Himax signals no readiness the client offers, and nothing is asked while it boots: the vendored client's
+    // request list has no lock, and a request that times out frees the queue its reply may still be sent to. So the
+    // wait is the Himax's boot time, on the stop bit so a stop ends it at once, then one ask for its id with a wait
+    // long enough that a booted Himax never misses it.
+    const int64_t left_ms = CAM_BOOT_MS - (esp_timer_get_time() - t0) / 1000;
+    if (left_ms > 0) xEventGroupWaitBits(s_bits, BIT_STOP, pdFALSE, pdFALSE, pdMS_TO_TICKS(left_ms));
+    if (stopping()) return;
+    sscma_client_reply_t reply;
+    const bool up = sscma_client_request(s_client, CMD_PREFIX CMD_AT_ID CMD_QUERY CMD_SUFFIX, &reply, true,
+                                         pdMS_TO_TICKS(CAM_ID_MS)) == ESP_OK;
+    if (up) sscma_client_reply_clear(&reply);
     if (stopping()) return;
     // The size is set once, here: a change on a running Himax gives one dark frame, and the first frame after this
     // is exposed right (#5153). SSCMA has no exposure, flip or mirror command.
