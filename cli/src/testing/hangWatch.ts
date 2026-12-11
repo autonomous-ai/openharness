@@ -52,9 +52,11 @@ const INIT = 1
  * Above it are its parents in its group (npm, its shell, local-checks.py's) and the one that started the first of them,
  * but init. None of those is killed, nor anything they started by another branch: a pipeline's other commands, which a
  * terminal's shell puts in the group (`| tail -40` would lose the report), or, where the run was started with no job
- * control, whatever shares its parents' group.
+ * control, whatever shares its parents' group. Nor an orphan in `before`, the processes there as the run started: in a
+ * group the run shares, that is what another command left, or a pipeline's other command under a container's first
+ * process, which is init's child as an orphan is.
  */
-export function hangKillSet(table: readonly ProcessRow[], self: number): number[] {
+export function hangKillSet(table: readonly ProcessRow[], self: number, before: ReadonlySet<number> = new Set()): number[] {
   const byPid = new Map(table.map((row) => [row.pid, row]))
   const group = byPid.get(self)?.pgid
   const above = new Set<number>()
@@ -74,7 +76,7 @@ export function hangKillSet(table: readonly ProcessRow[], self: number): number[
   return table.filter((row) => {
     if (row.pid === self || row.pid === INIT || above.has(row.pid)) return false
     const from = lineage(row)
-    return from === 'run' || (from === 'orphan' && row.pgid === group)
+    return from === 'run' || (from === 'orphan' && row.pgid === group && !before.has(row.pid))
   }).map((row) => row.pid)
 }
 
@@ -115,8 +117,14 @@ const nodeSystem: HangWatchSystem = {
 export class HangWatch implements Reporter {
   private readonly inFlight = new Map<string, InFlight>()
   private cancel: (() => void) | undefined
+  private before: ReadonlySet<number> = new Set()
 
   constructor(private readonly system: HangWatchSystem = nodeSystem) {}
+
+  // The processes there as the run starts, before its first worker: an orphan among them is none of the run's.
+  onInit(): void {
+    if (this.system.platform !== 'win32') this.before = new Set(this.system.listProcesses().map((row) => row.pid))
+  }
 
   // A worker sends a module's queue event as it takes the file, and waits for it to arrive. The start event goes in the
   // worker's batches, at most one each 100 ms, and a worker blocked before its next batch never sends it.
@@ -175,7 +183,7 @@ export class HangWatch implements Reporter {
     }
     // Windows has no process groups to sweep: the run only ends.
     if (this.system.platform !== 'win32') {
-      for (const pid of hangKillSet(this.system.listProcesses(), this.system.pid)) this.system.kill(pid)
+      for (const pid of hangKillSet(this.system.listProcesses(), this.system.pid, this.before)) this.system.kill(pid)
     }
     this.system.exit(1)
   }
