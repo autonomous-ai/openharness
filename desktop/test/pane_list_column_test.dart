@@ -36,7 +36,7 @@ const _studio = Machine(
     ..connectionStatus = ConnectionStatus.connected
     ..agentLoadStatus = AgentLoadStatus.loaded
     ..agents = [
-      for (var i = 0; i < 10; i++)
+      for (var i = 0; i < 20; i++)
         Agent(
           id: 'a$i',
           name: 'Agent $i',
@@ -391,6 +391,51 @@ void main() {
       reason: 'the rows read in the new order',
     );
   });
+
+  testWidgets(
+    'the selected row stays in view however far the keys walk or move it',
+    (tester) async {
+      final (app, p) = _listApp(20);
+      app.focusPane(p[0].id);
+      await _mount(tester, app, clock: MinuteClock(now: DateTime.now));
+      final column = tester.getRect(find.byKey(const ValueKey('pane-list')));
+
+      Future<void> expectInView(TerminalPane pane, String reason) async {
+        await tester.pump();
+        await tester.pump();
+        expect(app.paneListSelected, pane, reason: reason);
+        expect(_row(pane), findsOneWidget, reason: '$reason: built');
+        final row = tester.getRect(_row(pane));
+        expect(
+          row.top >= column.top && row.bottom <= column.bottom,
+          isTrue,
+          reason: '$reason: $row inside $column',
+        );
+      }
+
+      // Down past the fold, a row at a time.
+      for (var i = 1; i < 20; i++) {
+        app.focusPaneVertically(1);
+        await expectInView(p[i], 'next to row $i');
+      }
+      // Round to the top, and back up round to the bottom.
+      app.focusPaneVertically(1);
+      await expectInView(p[0], 'next wraps to the top');
+      app.focusPaneVertically(-1);
+      await expectInView(p[19], 'previous wraps to the bottom');
+
+      // The selected row moved up past the top of what is in view.
+      for (var i = 0; i < 19; i++) {
+        app.movePaneDirection(dx: 0, dy: -1);
+        await expectInView(p[19], 'moved up $i');
+      }
+      expect(app.panes.first, p[19]);
+
+      // A row chosen from elsewhere, far from the one in view.
+      app.focusPane(p[10].id, reveal: true);
+      await expectInView(p[10], 'focused from elsewhere');
+    },
+  );
 
   testWidgets(
     'the list does not move when an agent starts needing the person',
