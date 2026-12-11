@@ -286,6 +286,19 @@ void main() {
         }
         await tester.pump();
         final before = app.presetFor(2);
+        // The palette's cursor starts on the shape in use: the shipped preset
+        // resolved to its matching choice on this landscape window.
+        final choices = PanePreset.paletteFor(2);
+        final start = choices.indexOf(
+          PanePreset.matchingChoice(
+            2,
+            before!.tilesFor(2, columns: app.gridColumns),
+          )!,
+        );
+        // Once round the whole palette and one more, so the cycle wraps and
+        // lands on the choice after the one in use, however many there are.
+        final steps = choices.length + 1;
+        final expected = choices[(start + 1) % choices.length];
         final shortcut = remapped
             ? LogicalKeyboardKey.keyY
             : LogicalKeyboardKey.keyL;
@@ -299,9 +312,9 @@ void main() {
         if (!remapped) {
           await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
         }
-        await tester.sendKeyEvent(shortcut);
-        await tester.sendKeyEvent(shortcut);
-        await tester.sendKeyEvent(shortcut);
+        for (var i = 0; i < steps; i++) {
+          await tester.sendKeyEvent(shortcut);
+        }
         if (!remapped) {
           await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
         }
@@ -315,7 +328,7 @@ void main() {
         }
         await key(tester, LogicalKeyboardKey.enter);
         await tester.pumpAndSettle();
-        expect(app.presetFor(2), PanePreset.rows);
+        expect(app.presetFor(2), expected);
         expect(find.byType(Dialog), findsNothing);
         for (final view in views) {
           expect(
