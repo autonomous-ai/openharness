@@ -29,7 +29,8 @@ harness eye show "Flashed. Booting now"  # a line on the Eye for the person
 
 Each says what to do once. Never ask again in a loop.
 
-- **exit 0, done:** read the file, or the person sees your line (`shown`).
+- **exit 0, done:** read the file, or your line is on the Eye (`shown`). While the Eye is off it waits there, unseen,
+  until the person turns it on.
 - **exit 2, usage:** the words were wrong and nothing was sent. Fix them.
 - **exit 4, the Eye could not:** the line says why.
   - `The Eye is off. Ask a person to turn it on.` Off is the person's: tell them, and do not ask again until they say
