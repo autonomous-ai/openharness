@@ -258,17 +258,55 @@ static const ht_pet_scene_t *relaxing_scene(const ht_character_face_t *f, const 
     const ht_pet_state_t state = pet_state(f, recap);
     return state == HT_PET_IDLE || state == HT_PET_DONE ? pet->relaxing_scene : NULL;
 }
+// Does row `r` of a cell frame hold ink? Read in place, plain or packed (terminal.h): ht_cell_at unpacks the whole row
+// for each cell it is asked, too slow for every pose of a loop on every frame drawn.
+static bool cell_row_inked(const ht_cell_frame_t *fr, int r)
+{
+    if (fr->cols > HT_CELL_COLS_MAX) return false;
+    if (!fr->row_at) {
+        const uint8_t *row = fr->cells + (size_t)r * fr->cols;
+        for (int c = 0; c < fr->cols; c++)
+            if (row[c]) return true;
+        return false;
+    }
+    const uint8_t *p = fr->cells + fr->row_at[r];
+    for (int c = 0; c < fr->cols;) {
+        int skip = p[0], n = p[1];
+        p += 2;
+        for (int i = 0; i < n; i++)
+            if (p[i]) return true;
+        if (skip + n == 0) break;
+        p += n;
+        c += skip + n;
+    }
+    return false;
+}
 // The first and one past the last row of a cell frame that holds ink; both 0 when it holds none.
 static void cell_ink_rows(const ht_cell_frame_t *fr, int *first, int *end)
 {
-    *first = *end = 0;
-    for (int r = 0; r < fr->rows; r++)
-        for (int c = 0; c < fr->cols; c++)
-            if (ht_cell_at(fr, c, r)) {
-                if (*end == 0) *first = r;
-                *end = r + 1;
-                break;
-            }
+    int r0 = 0, r1 = fr->rows;
+    while (r0 < r1 && !cell_row_inked(fr, r0)) r0++;
+    while (r1 > r0 && !cell_row_inked(fr, r1 - 1)) r1--;
+    *first = r0 < r1 ? r0 : 0;
+    *end = r0 < r1 ? r1 : 0;
+}
+// The rows a state's loop inks at zoom `z` (eighths of the 2x drawing), from its origin, each pose with its hop: the
+// highest and one past the lowest over every step; both 0 when no frame holds ink.
+static void loop_ink(const ht_pet_t *pet, ht_pet_state_t state, int z, int *lo, int *hi)
+{
+    *lo = *hi = 0;
+    bool any = false;
+    for (unsigned k = 0; k < ht_pet_steps(pet); k++) {
+        const ht_pet_step_t *p = &pet->loops[state][k];
+        const ht_cell_frame_t *fr = &pet->cells[p->frame];
+        int r0, r1;
+        cell_ink_rows(fr, &r0, &r1);
+        if (r1 == 0) continue;
+        int dy = p->dy * z / 4, a = r0 * fr->cell * z / 8 + dy, b = (r1 * fr->cell * z + 7) / 8 + dy;
+        if (!any || a < *lo) *lo = a;
+        if (!any || b > *hi) *hi = b;
+        any = true;
+    }
 }
 /*
  * The name's ink foot over a drawing `half` px either side of the glass's centre (owner, 2026-10-07: "the gap from the
@@ -827,7 +865,11 @@ void ht_focus_face(ht_scene_t *s, const ht_character_face_t *f, uint8_t frame, u
     // The face's grey line, smaller on the curve under it, in the gap above the pet (option A, 2026-10-28): in the machine
     // view, the app an agent runs in.
     static const ht_arc_face_t chat_face = {.prop = &ht_lv_inter_20, .mid = 12};
+    int chat_run = s->count;
     if (f->chat && *f->chat) ht_arc_inner_face(s, ht_rgb(HT_THEME_SECONDARY), f->chat, &chat_face);
+    // Its ink's foot (the run's laid-out ink box); 0 without one.
+    ht_rect_t chat_box = s->count > chat_run ? ht_run_bounds(&s->runs[chat_run]) : (ht_rect_t){0, 0, 0, 0};
+    int chat_foot = chat_box.h ? chat_box.y + chat_box.h : 0;
 
     // The engine's mark, in the middle of the glass. An unknown engine leaves the place empty.
     int engine = ht_focus_engine_index(f->engine);
@@ -851,17 +893,35 @@ void ht_focus_face(ht_scene_t *s, const ht_character_face_t *f, uint8_t frame, u
             // first line, its hop scaled with it (zoom in eighths of the drawing: 4 = 1x, 6, 7, 8 = 2x).
             static const uint8_t zooms[4] = {4, 6, 7, 8};
             const ht_cell_frame_t *fr = &pet->cells[p->frame];
-            int z = codex_full ? 5 : zooms[size + 1];
-            int pw = (fr->cols * fr->cell * z + 7) / 8, ph = (fr->rows * fr->cell * z + 7) / 8;
+            int zi = size + 1, z = codex_full ? 5 : zooms[zi];
+            int foot = empty ? rest_cap : status[0] && !has_recap && !retry ? body_y + ht_pfont(sf)->ascent - RECAP_CAP : below;
+            // The room runs from the name's foot, or the grey line's when it stands lower, to the line or card under
+            // the pet. A loop too tall for it is drawn a step smaller, down to 1x (#5142: the Christmas twins' hats
+            // under the grey line); measured over every pose of the loop, hop included, as a raised hat counts too.
+            int pw, ph, top, lo, hi;
+            for (;;) {
+                pw = (fr->cols * fr->cell * z + 7) / 8;
+                ph = (fr->rows * fr->cell * z + 7) / 8;
+                top = title_foot(s, title_run, pw / 2);
+                if (chat_foot > top) top = chat_foot;
+                loop_ink(pet, state, z, &lo, &hi);
+                if (hi - lo <= foot - top || z <= 4) break;
+                z = z == 5 ? 4 : zooms[--zi];
+            }
             // Centred by its ink, not its box (Codex's robot has empty rows over its head), and by the loop's first
             // frame, so a pose that reaches higher does not move the pet.
             int r0, r1;
             cell_ink_rows(&pet->cells[pet->loops[state][0].frame], &r0, &r1);
             int ink_top = r0 * fr->cell * z / 8, ink_h = (r1 - r0) * fr->cell * z / 8;
             if (ink_h <= 0) { ink_top = 0; ink_h = ph; }
-            int px = (HT_WIDTH - pw) / 2, top = title_foot(s, title_run, pw / 2), foot = empty ? rest_cap : status[0] && !has_recap && !retry ? body_y + ht_pfont(sf)->ascent - RECAP_CAP : below;
-            int py = top + (foot - top - ink_h) / 2 - ink_top + p->dy * z / 4;
-            ht_cell_sprite_zoom(s, px, py, fr, (unsigned)z);
+            int px = (HT_WIDTH - pw) / 2;
+            int py = top + (foot - top - ink_h) / 2 - ink_top;
+            // Then held inside the room by the loop's highest and lowest ink, when it fits.
+            if (hi - lo <= foot - top) {
+                if (py + lo < top) py = top - lo;
+                if (py + hi > foot) py = foot - hi;
+            }
+            ht_cell_sprite_zoom(s, px, py + p->dy * z / 4, fr, (unsigned)z);
         } else {
             int px = (HT_WIDTH - pet->w) / 2, py = mark_top + (MARK_SIZE - pet->h) / 2 + p->dy;
             ht_icon(s, px, py, &pet->frames[p->frame]);
