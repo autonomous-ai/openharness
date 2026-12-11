@@ -279,6 +279,31 @@ describe('eyeLink', () => {
     expect(next.opens).toHaveLength(1)
   })
 
+  it('an Eye that once greeted is opened again after a restart, though a reopen of it never greeted', async () => {
+    // A reopen that lands in a boot loop, download mode or a stall is silent: a real Eye must not be stranded 6 h by it.
+    const file = join(mkdtempSync(join(tmpdir(), 'eye-verdicts-')), 'dial-ports.json')
+    const first = make(undefined, new DialVerdicts(file))
+    first.link.seen([eyePort()], first.open)
+    await settle()
+    first.eye.hello()
+    await settle()
+    first.eye.silent = true
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(first.opens).toHaveLength(2)
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(first.logs).toEqual(['[eye] link · silent 20 s', '[eye] link · not an eye'])
+    // This run leaves it alone: it is not opened at every scan.
+    first.link.seen([eyePort()], first.open)
+    await settle()
+    expect(first.opens).toHaveLength(2)
+    await first.link.stop()
+
+    const next = make(undefined, new DialVerdicts(file))
+    next.link.seen([eyePort()], next.open)
+    await settle()
+    expect(next.opens).toHaveLength(1)
+  })
+
   it("with a store, the store alone judges: the fleet's clear after a flash opens the board again this run", async () => {
     const verdicts = new DialVerdicts()
     const { eye, link, open, opens } = make(undefined, verdicts)

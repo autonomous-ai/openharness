@@ -178,6 +178,26 @@ describe('verdicts on USB boards', () => {
     expect(greetedAsDial(file)).toBe(true)
   })
 
+  it('a board that greeted as an Eye is never stored as not one, across restarts and flashes', () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'verdicts-')), 'dial-ports.json')
+    const verdicts = new DialVerdicts(file)
+    expect(verdicts.markNotEye(board('1', 'EE:01'))).toBe(true)
+    verdicts.markEye(board('1', 'EE:01'))
+    expect(verdicts.isNotEye(board('1', 'EE:01'))).toBe(false)
+    const next = new DialVerdicts(file)
+    expect(next.markNotEye(board('1', 'EE:01'))).toBe(false)
+    next.clear(board('1', 'EE:01'))
+    expect(new DialVerdicts(file).markNotEye(board('2', 'EE:01'))).toBe(false)
+    expect(new DialVerdicts(file).isNotEye(board('2', 'EE:01'))).toBe(false)
+    // Not a verdict about dials: not foreign, not a dial, not a P4 board.
+    expect(next.isForeign(board('1', 'EE:01'))).toBe(false)
+    expect(next.isP4(board('1', 'EE:01'))).toBeUndefined()
+    expect(greetedAsDial(file)).toBe(false)
+    // A dial's mark refuses the verdict too.
+    next.markDial(board('1', 'DD:01'))
+    expect(next.markNotEye(board('1', 'DD:01'))).toBe(false)
+  })
+
   it('a board not an Eye is looked at again once cleared, and marked again it holds from then', () => {
     let now = 1_000_000
     const verdicts = new DialVerdicts(undefined, () => now)
