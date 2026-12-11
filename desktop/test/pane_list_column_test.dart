@@ -5,11 +5,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/core/models.dart';
 import 'package:harness/shared/theme/app_theme.dart' as grid;
+import 'package:harness/shared/theme/appearance_prefs_store.dart';
 import 'package:harness/state/app_state.dart';
 import 'package:harness/state/harness_activity.dart';
 import 'package:harness/state/pane_preset.dart';
 import 'package:harness/state/pending_question.dart';
 import 'package:harness/state/terminal_pane.dart';
+import 'package:harness/terminal/terminal_theme.dart';
+import 'package:harness/terminal/terminal_theme_store.dart';
 import 'package:harness/widgets/harness_activity_mark.dart';
 import 'package:harness/widgets/pane_list.dart';
 
@@ -279,6 +282,50 @@ void main() {
     );
     expect(find.text('❗'), findsOneWidget, reason: 'only where it is needed');
   });
+
+  testWidgets(
+    'a mark takes its colour from the terminal theme and the colour setting',
+    (tester) async {
+      final appearance = appearancePrefsStore.value;
+      final scheme = terminalThemeStore.value;
+      addTearDown(() {
+        appearancePrefsStore.value = appearance;
+        terminalThemeStore.value = scheme;
+      });
+      appearancePrefsStore.value = appearance.copyWith(
+        prompt: appearance.prompt.copyWith(color: true),
+      );
+      terminalThemeStore.value = TerminalThemeChoice.fallback;
+      final (app, p) = _listApp(2);
+      app.stateOf('m')!.processingAgentIds.add('a0');
+      await _mount(tester, app, clock: MinuteClock(now: DateTime.now));
+
+      Color shown() => tester
+          .widget<ActivityMark>(
+            find.descendant(
+              of: _row(p[0]),
+              matching: find.byType(ActivityMark),
+            ),
+          )
+          .color;
+      Color expected() => activityColor(
+        HarnessActivity.working,
+        terminalThemeFor(grid.AppTheme.palette.value, terminalThemeStore.value),
+        color: appearancePrefsStore.value.prompt.color,
+      );
+      expect(shown(), expected());
+
+      terminalThemeStore.value = TerminalThemeChoice.tango;
+      await tester.pump();
+      expect(shown(), expected(), reason: 'a new terminal theme');
+
+      appearancePrefsStore.value = appearancePrefsStore.value.copyWith(
+        prompt: appearancePrefsStore.value.prompt.copyWith(color: false),
+      );
+      await tester.pump();
+      expect(shown(), expected(), reason: 'the colour setting off');
+    },
+  );
 
   testWidgets(
     'an unowned viewer is a row with its header\'s name and no line',
