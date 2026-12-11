@@ -737,6 +737,12 @@ class WorkflowTests(unittest.TestCase):
                 steps:
                   - run: python3 -m unittest scripts.tests.test_ci_plan
                   - run: python3 -m scripts.tests.x
+              letters:
+                steps:
+                  - run: python3 SCRIPTS\\gate.py
+                  - working-directory: Scripts
+                    run: python3 gate.py
+                  - run: python3 -m Scripts.gate
             """)
         self.assertEqual(unisolated(workflow), [
             ("gate", "python3 scripts/gate.py"),
@@ -773,6 +779,9 @@ class WorkflowTests(unittest.TestCase):
             ("compact", "python3 scripts/gate.py"),
             ("modules", "python3 -m unittest scripts.tests.test_ci_plan"),
             ("modules", "python3 -m scripts.tests.x"),
+            ("letters", "python3 SCRIPTS\\gate.py"),
+            ("letters", "python3 gate.py"),
+            ("letters", "python3 -m Scripts.gate"),
         ])
 
     def test_the_workflows_default_folder_counts(self):
