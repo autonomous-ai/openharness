@@ -94,9 +94,11 @@ COMPONENTS = {"cli": "cli", "tests": "cli", "desktop": "desktop", "tui": "tui", 
 ALSO = {"cli/src/lib/ptyHost/": "pty", "cli/src/lib/ptyHostBackend": "pty",
         "cli/src/lib/terminalBackend.contract.ts": "pty", "tui/vendor/": "pty", "term/": "tui"}
 # The Desktop VM runner and the measured file times it splits the shards by (task #3458): a change to either runs those
-# shards, so a split that runs short cannot merge on process checks alone. desktop-tests runs the runner's tests too.
+# shards, so a split that runs short cannot merge on process checks alone. desktop-tests runs the runner's tests too,
+# and its split guard and the cross-read scan run through the scripts' test runner, so a change to it runs them too.
 ALSO.update({"scripts/test-desktop.py": "desktop", "scripts/desktop-test-durations.json": "desktop",
-             "scripts/tests/test_desktop_tests.py": "desktop", "scripts/tests/desktop_vm_fixture.py": "desktop"})
+             "scripts/tests/test_desktop_tests.py": "desktop", "scripts/tests/desktop_vm_fixture.py": "desktop",
+             "scripts/tests/run_tests.py": "desktop"})
 # The desktop test helper the phone's tests import (session_work_page_test.dart).
 ALSO.update({"desktop/test/support/real_fonts.dart": "mobile"})
 # The VS Code extension: the CLI's build inlines the folder and the CLI's vitest runs its tests.
