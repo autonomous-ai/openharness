@@ -234,8 +234,8 @@ def live_pr_body(event, env):
 
 
 def github_lines(text):
-    """text with each "\\r\\n" and lone "\\r" made "\\n": the line ends GitHub renders as a break, so CI reads the fence
-    a person sees. Not splitlines, which also breaks on "\\v", "\\f", "\\x85", U+2028 and others GitHub does not."""
+    """text with each "\\r\\n" and lone "\\r" made "\\n": CommonMark's line endings, the ones GitHub breaks lines on.
+    Not splitlines, which also breaks on "\\v", "\\f", "\\x1c" to "\\x1e", "\\x85", U+2028 and U+2029."""
     return re.sub(r"\r\n?", "\n", text)
 
 
