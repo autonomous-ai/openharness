@@ -2,6 +2,7 @@
 // one line `<state> · <how long> · <computer>`; ages moved by one shared
 // minute clock; a tap selects and only the handle drags.
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/core/models.dart';
 import 'package:harness/shared/theme/app_icons.dart';
@@ -291,6 +292,58 @@ void main() {
     expect(_alert(p[0]), findsNothing, reason: 'only where it is needed');
     expect(_alert(p[2]), findsNothing, reason: 'only where it is needed');
     expect(find.text('❗'), findsNothing);
+  });
+
+  testWidgets('a screen reader hears each row once: its name and its line', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    final now = DateTime(2026, 12, 11, 10);
+    final (app, p) = _listApp(2);
+    app.stateOf('m')!.blockedAgents['a1'] = _question(
+      'a1',
+      now.subtract(const Duration(minutes: 2)),
+    );
+    app.focusPane(p[0].id);
+    await _mount(tester, app, clock: MinuteClock(now: () => now));
+
+    var root = tester.getSemantics(_row(p[1]));
+    while (root.parent != null) {
+      root = root.parent!;
+    }
+    final spoken = <SemanticsNode>[];
+    bool visit(SemanticsNode node) {
+      final data = node.getSemanticsData();
+      if ('${data.label} ${data.value}'.contains('Session a1')) {
+        spoken.add(node);
+      }
+      node.visitChildren(visit);
+      return true;
+    }
+
+    visit(root);
+    expect(spoken, hasLength(1), reason: 'one node per row');
+    expect(
+      spoken.single,
+      isSemantics(
+        label: 'Session a1',
+        value: 'Needs your input · 2m · Studio',
+        isButton: true,
+        hasSelectedState: true,
+        isSelected: false,
+        hasTapAction: true,
+      ),
+    );
+    // Its parent keeps the list's own move actions.
+    expect(
+      spoken.single.parent!.getSemanticsData().customSemanticsActionIds,
+      isNotEmpty,
+    );
+
+    await tester.tap(find.text('Session a1'));
+    await tester.pump();
+    expect(app.paneListSelected, p[1]);
+    semantics.dispose();
   });
 
   testWidgets(
