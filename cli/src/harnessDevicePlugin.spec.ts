@@ -131,10 +131,20 @@ function tempDir(): string {
   return dir
 }
 
+// spawnSync blocks the worker's event loop, so vitest's timeouts cannot end a run that never returns, and it returns
+// only once the child's pipes close: a child that never exits, or a process it leaves holding its output, held this
+// file and test:core with it 9 h (#5251). Past the bound node kills the child, closes the pipes and the run fails here.
 const RUN_TIMEOUT_MS = 20_000
 
+/** spawnSync, bounded: fails naming [name] when the run outlived [timeout] or a signal ended it. */
 function runBounded(name: string, file: string, args: string[], options: SpawnSyncOptionsWithStringEncoding, timeout = RUN_TIMEOUT_MS) {
-  return spawnSync(file, args, options)
+  const result = spawnSync(file, args, { ...options, timeout, killSignal: 'SIGKILL' })
+  const error = result.error as NodeJS.ErrnoException | undefined
+  expect(error, error?.code === 'ETIMEDOUT'
+    ? `${name} did not exit within ${timeout} ms, or left a process holding its output`
+    : `${name} did not run`).toBeUndefined()
+  expect(result.signal, `${name} was ended by ${result.signal}`).toBeNull()
+  return result
 }
 
 /** A launcher that records its argv and stdin in `record`, prints `out` and exits with `code`. */
@@ -146,52 +156,55 @@ function fakeLauncher(path: string, record: string, out = '', code = 0): void {
 
 /** Runs the Codex hook's command as Codex does off Windows: through `shell`, with PLUGIN_ROOT in its environment. */
 function runCodexHook(shell: string, root: string, home: string, path = '/usr/bin:/bin') {
-  return spawnSync(shell, ['-c', codexHook(root).command], {
+  return runBounded(`hooks/codex-asked under ${shell}`, shell, ['-c', codexHook(root).command], {
     input: CODEX_INPUT, env: { HOME: home, PATH: path, PLUGIN_ROOT: root }, encoding: 'utf8',
   })
 }
 
 /** Runs the Codex SessionStart hook's command as Codex does off Windows. */
 function runCodexStartHook(shell: string, root: string, home: string, path = '/usr/bin:/bin') {
-  return spawnSync(shell, ['-c', codexStartHook(root).command], {
+  return runBounded(`hooks/codex-start under ${shell}`, shell, ['-c', codexStartHook(root).command], {
     input: CODEX_START_INPUT, env: { HOME: home, PATH: path, PLUGIN_ROOT: root }, encoding: 'utf8',
   })
 }
 
 /** Runs the Codex Stop hook's command as Codex does off Windows. */
 function runCodexStopHook(shell: string, root: string, home: string, path = '/usr/bin:/bin') {
-  return spawnSync(shell, ['-c', codexStopHook(root).command], {
+  return runBounded(`hooks/codex-stop under ${shell}`, shell, ['-c', codexStopHook(root).command], {
     input: CODEX_STOP_INPUT, env: { HOME: home, PATH: path, PLUGIN_ROOT: root }, encoding: 'utf8',
   })
 }
 
 function runHook(home: string, path: string, env: NodeJS.ProcessEnv = {}) {
-  return spawnSync(HOOK, [], { input: INPUT, env: { HOME: home, PATH: path, ...env }, encoding: 'utf8' })
+  return runBounded('hooks/asked', HOOK, [], { input: INPUT, env: { HOME: home, PATH: path, ...env }, encoding: 'utf8' })
 }
 
 function runStartHook(home: string, path: string, env: NodeJS.ProcessEnv = {}) {
-  return spawnSync(START, [], { input: START_INPUT, env: { HOME: home, PATH: path, ...env }, encoding: 'utf8' })
+  return runBounded('hooks/start', START, [], { input: START_INPUT, env: { HOME: home, PATH: path, ...env }, encoding: 'utf8' })
 }
 
 function runStopHook(home: string, path: string, env: NodeJS.ProcessEnv = {}) {
-  return spawnSync(STOP, [], { input: STOP_INPUT, env: { HOME: home, PATH: path, ...env }, encoding: 'utf8' })
+  return runBounded('hooks/stop', STOP, [], { input: STOP_INPUT, env: { HOME: home, PATH: path, ...env }, encoding: 'utf8' })
 }
 
 /**
  * Runs [file] with [args] as an engine runs a hook: [input] written to its stdin without waiting for the hook to read
  * it, so a hook that leaves it unread fails the write. spawnSync's write of a long input to a reader that starts late
- * can stall on macOS (Node 24), so this one is the engine's own, asynchronous kind.
+ * can stall on macOS (Node 24), so this one is the engine's own, asynchronous kind. Bounded as runBounded is.
  */
-async function runAsEngine(file: string, args: string[], input: string, options: { env: NodeJS.ProcessEnv; cwd?: string }) {
-  const child = spawn(file, args, options)
+async function runAsEngine(name: string, file: string, args: string[], input: string, options: { env: NodeJS.ProcessEnv; cwd?: string }) {
+  const child = spawn(file, args, { ...options, timeout: RUN_TIMEOUT_MS, killSignal: 'SIGKILL' })
   let stdout = ''
   let stderr = ''
   child.stdout.setEncoding('utf8').on('data', (chunk: string) => { stdout += chunk })
   child.stderr.setEncoding('utf8').on('data', (chunk: string) => { stderr += chunk })
-  const exited = new Promise<number | null>((resolve) => { child.on('close', resolve) })
+  const exited = new Promise<[number | null, NodeJS.Signals | null]>((resolve) => {
+    child.on('close', (code, signal) => resolve([code, signal]))
+  })
   const written = finished(child.stdin).then(() => null, (error: NodeJS.ErrnoException) => error.code ?? error.message)
   child.stdin.end(input)
-  const [writeError, status] = await Promise.all([written, exited])
+  const [writeError, [status, signal]] = await Promise.all([written, exited])
+  expect(signal, `${name} was ended by ${signal}: the bound sends SIGKILL to one not out within ${RUN_TIMEOUT_MS} ms`).toBeNull()
   return { writeError, status, stdout, stderr }
 }
 
@@ -239,7 +252,7 @@ describe('the harness-device plugin', () => {
     const record = join(home, 'rec')
     fakeLauncher(join(home, '.local', 'bin', 'harness'), record, ALLOW, 2)
     const command = permissionHook(root).command.replaceAll('${CLAUDE_PLUGIN_ROOT}', root)
-    const result = spawnSync(shell, ['-c', command], { input: INPUT, env: { HOME: home, PATH: '/usr/bin:/bin' }, encoding: 'utf8' })
+    const result = runBounded(`hooks/asked under ${shell}`, shell, ['-c', command], { input: INPUT, env: { HOME: home, PATH: '/usr/bin:/bin' }, encoding: 'utf8' })
     expect(readFileSync(`${record}.argv`, 'utf8')).toBe('device\nclaude\nasked\n')
     expect(readFileSync(`${record}.stdin`, 'utf8')).toBe(INPUT)
     expect(result).toMatchObject({ status: 0, stdout: '', stderr: '' })
@@ -342,18 +355,19 @@ describe('the harness-device plugin', () => {
   })
 
   // Git Bash on Windows runs this script too, where the mod tells of the prompt itself and sets HARNESS_DEVICE_MOD_ASKS.
-  posix('with HARNESS_DEVICE_MOD_ASKS set it runs no launcher, reads its whole input and exits 0 with no output', () => {
+  posix('with HARNESS_DEVICE_MOD_ASKS set it runs no launcher, reads its whole input and exits 0 with no output', async () => {
     const profile = tempDir()
     const record = join(profile, 'rec')
     fakeLauncher(join(profile, '.harness', 'bin', 'harness.exe'), record)
-    // Past a pipe's buffer: a hook that left it unread would fail Claude Code's write.
+    // Past a pipe's buffer: a hook that left it unread would fail Claude Code's write. Written as an engine writes it:
+    // this was the one spawnSync here to write past a pipe's buffer, the stall runAsEngine names, with no bound, in
+    // the file a loaded Mac's test:core never finished (#5251).
     const input = JSON.stringify({ ...JSON.parse(INPUT), tool_name: 'Write', tool_input: { content: 'x'.repeat(1 << 20) } })
-    const result = spawnSync(HOOK, [], {
-      input, env: { HOME: tempDir(), PATH: '/usr/bin:/bin', USERPROFILE: profile, HARNESS_DEVICE_MOD_ASKS: '1' }, encoding: 'utf8',
+    const result = await runAsEngine('hooks/asked', HOOK, [], input, {
+      env: { HOME: tempDir(), PATH: '/usr/bin:/bin', USERPROFILE: profile, HARNESS_DEVICE_MOD_ASKS: '1' },
     })
     expect(existsSync(`${record}.argv`)).toBe(false)
-    expect(result.error).toBeUndefined()
-    expect(result).toMatchObject({ status: 0, stdout: '', stderr: '' })
+    expect(result).toStrictEqual({ writeError: null, status: 0, stdout: '', stderr: '' })
   })
 
   // Claude Code adds what a SessionStart hook prints to the session's context.
@@ -364,7 +378,7 @@ describe('the harness-device plugin', () => {
     const record = join(home, 'rec')
     fakeLauncher(join(home, '.local', 'bin', 'harness'), record, SESSION_LINE)
     const command = startHook(root).command.replaceAll('${CLAUDE_PLUGIN_ROOT}', root)
-    const result = spawnSync(shell, ['-c', command], { input: START_INPUT, env: { HOME: home, PATH: '/usr/bin:/bin' }, encoding: 'utf8' })
+    const result = runBounded(`hooks/start under ${shell}`, shell, ['-c', command], { input: START_INPUT, env: { HOME: home, PATH: '/usr/bin:/bin' }, encoding: 'utf8' })
     expect(readFileSync(`${record}.argv`, 'utf8')).toBe('device\nclaude\nstart\n')
     expect(readFileSync(`${record}.stdin`, 'utf8')).toBe(START_INPUT)
     expect(result).toMatchObject({ status: 0, stdout: `${SESSION_LINE}\n`, stderr: '' })
@@ -440,7 +454,7 @@ describe('the harness-device plugin', () => {
     const record = join(home, 'rec')
     fakeLauncher(join(home, '.local', 'bin', 'harness'), record, STOP_LINE)
     const command = stopHook(root).command.replaceAll('${CLAUDE_PLUGIN_ROOT}', root)
-    const result = spawnSync(shell, ['-c', command], { input: STOP_INPUT, env: { HOME: home, PATH: '/usr/bin:/bin' }, encoding: 'utf8' })
+    const result = runBounded(`hooks/stop under ${shell}`, shell, ['-c', command], { input: STOP_INPUT, env: { HOME: home, PATH: '/usr/bin:/bin' }, encoding: 'utf8' })
     expect(readFileSync(`${record}.argv`, 'utf8')).toBe('device\nclaude\nstop\n')
     expect(readFileSync(`${record}.stdin`, 'utf8')).toBe(STOP_INPUT)
     expect(result).toMatchObject({ status: 0, stdout: `${STOP_LINE}\n`, stderr: '' })
@@ -779,7 +793,7 @@ describe('the harness-device plugin', () => {
         writeFileSync(join(home, '.local', 'bin', 'harness'), launcher)
         chmodSync(join(home, '.local', 'bin', 'harness'), 0o755)
       }
-      const result = await runAsEngine(join(pluginRoot, 'hooks', name), [], LONG_INPUT, { env: { HOME: home, PATH: '/usr/bin:/bin' } })
+      const result = await runAsEngine(`hooks/${name}`, join(pluginRoot, 'hooks', name), [], LONG_INPUT, { env: { HOME: home, PATH: '/usr/bin:/bin' } })
       expect(result, launcher ?? 'no launcher').toStrictEqual({ writeError: null, status: 0, stdout: '', stderr: '' })
     }
   })
@@ -837,13 +851,14 @@ describe.runIf(process.platform === 'win32')('the harness-device hook on Windows
     {
       name: 'PowerShell',
       root: pluginRoot,
-      run: (command: string, options: SpawnSyncOptionsWithStringEncoding) => spawnSync(powershell, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
-        '-Command', command.replaceAll('${CLAUDE_PLUGIN_ROOT}', '${env:CLAUDE_PLUGIN_ROOT}') + SUFFIX], options),
+      run: (command: string, options: SpawnSyncOptionsWithStringEncoding) => runBounded('the hook under PowerShell', powershell,
+        ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command',
+          command.replaceAll('${CLAUDE_PLUGIN_ROOT}', '${env:CLAUDE_PLUGIN_ROOT}') + SUFFIX], options),
     },
     ...(gitBash ? [{
       name: 'Git Bash',
       root: pluginRoot.replaceAll('\\', '/'),
-      run: (command: string, options: SpawnSyncOptionsWithStringEncoding) => spawnSync(gitBash, ['-c', command], options),
+      run: (command: string, options: SpawnSyncOptionsWithStringEncoding) => runBounded('the hook under Git Bash', gitBash, ['-c', command], options),
     }] : []),
   ]
 
@@ -981,7 +996,8 @@ describe.runIf(process.platform === 'win32')('the harness-device hook on Windows
   // Codex runs the command as `<PowerShell> -NoProfile -Command <command>`, with PLUGIN_ROOT in its environment: pwsh when
   // installed, else Windows PowerShell 5.1. These run 5.1, the one every Windows has; pwsh is not run here.
   const codexInput = JSON.stringify({ ...JSON.parse(CODEX_INPUT), tool_input: { command: 'echo "héllo" & dir %TEMP% | more' } })
-  const runCodex = (options: SpawnSyncOptionsWithStringEncoding, command = codexHook().command) => spawnSync(powershell, ['-NoProfile', '-Command', command], options)
+  const runCodex = (options: SpawnSyncOptionsWithStringEncoding, command = codexHook().command) =>
+    runBounded("Codex's hook under PowerShell", powershell, ['-NoProfile', '-Command', command], options)
 
   it("Codex: runs the profile's launcher with device codex asked and its stdin, prints nothing and exits 0", () => {
     for (const code of [0, 2]) {
@@ -1087,7 +1103,7 @@ describe.runIf(process.platform === 'win32')('the harness-device hook on Windows
         standIn(profile, cwd, 1)
         writeFileSync(join(cwd, 'device.js'), "process.stderr.write('usage: harness device')\nprocess.exitCode = 1\n")
       }
-      const result = await runAsEngine(powershell, args, LONG_INPUT, { cwd, env: { ...env, CLAUDE_PLUGIN_ROOT: pluginRoot, PLUGIN_ROOT: pluginRoot } })
+      const result = await runAsEngine('the hook under PowerShell', powershell, args, LONG_INPUT, { cwd, env: { ...env, CLAUDE_PLUGIN_ROOT: pluginRoot, PLUGIN_ROOT: pluginRoot } })
       expect(result, launcher ? 'a launcher that reads none' : 'no launcher').toStrictEqual({ writeError: null, status: 0, stdout: '', stderr: '' })
     }
   }, 60_000)
