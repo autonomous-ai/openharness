@@ -21,7 +21,7 @@ import type { AppSwarms } from '../cable/cableSession.js'
 import type { RecentTurn } from '../cable/cableHost.js'
 import type { UnreadNotification } from '../lib/notificationRead.js'
 import { validUsage } from '../lib/agentUsageWire.js'
-import { AGENT_ACTIONS_OFF, DAEMON_UNKNOWN, emptyPorts, resolveAgent, TERMINALS_OFF, type CoreApi, type CorePorts, type DevicesPort, type ForkResult, type ServiceRequests, type WindowFocus } from '../core/api.js'
+import { AGENT_ACTIONS_OFF, DAEMON_UNKNOWN, emptyPorts, resolveAgent, TERMINALS_OFF, type CoreApi, type CorePorts, type DeviceWindowFrame, type DevicesPort, type ForkResult, type ServiceRequests, type WindowFocus } from '../core/api.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import type { RuntimeModelOption } from '../lib/runtimeProfile.js'
 import { accountLink } from './accountLink.js'
@@ -88,6 +88,10 @@ export function runDevicesService(options: DevicesServiceOptions): ServiceProces
    *  only then, the notice was lost: the core made no cards for the dial, which showed Working for turns
    *  that had ended, and no recaps, until the next restart. */
   let dialWatching = false
+  /** The last dial status the windows were told, said again to every core this process connects to: the core closes
+   *  a link silent for 40 s and takes back the status it told (core/devicesLink.ts), so a process that stalled that
+   *  long and reconnected left the windows showing no dial while one was still plugged in (#5205). */
+  let dialStatus: DeviceWindowFrame | null = null
   let view: View = { agents: [], machine: { id: '', computerId: options.machineId, name: 'This machine' }, signedIn: false, environment: '', hasWindow: false }
   /** Whether a view landed: before one, `view.agents` is a stand-in, and the dial setup must not read it as the core
    *  listing no Claude agent, which would take out the skill a Harness Claude agent brought (services/devices.ts). */
@@ -206,7 +210,10 @@ export function runDevicesService(options: DevicesServiceOptions): ServiceProces
     },
     clients: {
       ...unasked.clients,
-      sendLocal: (frame) => tell('sendLocal', { frame }),
+      sendLocal: (frame) => {
+        if (frame.type === 'dial_status') dialStatus = frame
+        tell('sendLocal', { frame })
+      },
       // Told, not asked: a bridge answers a window that has gone by its own deadline either way.
       sendToWindow: (connId, frame) => { tell('sendToWindow', { connId, frame }); return core !== null },
       hasWindow: () => view.hasWindow,
@@ -310,6 +317,7 @@ export function runDevicesService(options: DevicesServiceOptions): ServiceProces
     onConnected: (connection) => {
       core = connection
       if (dialWatching) tell('dialWatching', { watching: true })
+      if (dialStatus) tell('sendLocal', { frame: dialStatus })
       void refresh()
     },
     onDisconnected: () => {
