@@ -895,10 +895,10 @@ void pro_app_voice_result(int kind, const char *text)
     leave();   // the page that came back asks its texts now, not at the next tick
 }
 
-// A sent voice's agent began a turn: its words reached it, though the link lost the result (the daemon's resync does not
-// replay one, #5173). The voice ends here as a result that reached would end it, quietly, so the next press is not refused
-// and no "No response yet" follows. Talk already shows the agent (pod_nav's release_send); a card's Reply ends as reached.
-// A result that comes after all finds no voice open and is dropped.
+// A sent voice's agent began a turn: its words reached it, though the link lost the result, and the daemon's replay of it
+// at a resync too (or a daemon from before that replay, #5173). The voice ends here as a result that reached would end it,
+// quietly, so the next press is not refused and no "No response yet" follows. Talk already shows the agent (pod_nav's
+// release_send); a card's Reply ends as reached. A result that comes after all finds no voice open and is dropped.
 static void voice_reached(const char *agent)
 {
     if (!pro_voice_waiting()) return;   // its result, the 65 s wait or an abort ended it meanwhile
