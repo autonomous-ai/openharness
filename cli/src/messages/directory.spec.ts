@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { accountScope, accountTabsOf, type DirectoryTab, inAccount, keysTab, leads, type Member, MessageDirectory, parseDirectory } from './directory.js'
+import { accountScope, accountTabsOf, type DirectoryTab, inAccount, keysTab, type Member, MessageDirectory, parseDirectory } from './directory.js'
 
 /* The account's own part of the directory (docs/plans/2026-12-10-account-agent-messages-design.md, section 1): its own
- * tabs and harnesses, and who leads, from the account's own tab data only. This computer is m1, the account's other
- * computer m2; Bob is another account. */
+ * tabs and harnesses, from the account's own tab data only. This computer is m1, the account's other computer m2; Bob
+ * is another account. */
 
 const pane = (machineId: string, agentId: string): Member => ({ machineId, agentId })
 const LEAD = pane('m1', 'lead'), API = pane('m2', 'api'), OPS = pane('m1', 'ops'), WEB = pane('m2', 'web')
@@ -83,37 +83,15 @@ describe('the account in the directory', () => {
     expect(inAccount(scope, twin)).toBe(true)
   })
 
-  it('leads: the leader of an own tab, listed there as its own', async () => {
-    const directory = directoryOver([
-      { id: 'app', name: 'app', panes: [LEAD, API], leader: LEAD },
-      // A tab with no leader set has no leader.
-      { id: 'web', name: 'web', panes: [WEB], leader: null },
-      // A leader the tab does not list: api is a pane of `app` only.
-      { id: 'docs', name: 'docs', panes: [WEB], leader: API },
-      // The account's own shared tab, whose leader setting names Bob's harness.
-      { id: 'ops', name: 'ops', panes: [OPS], leader: { machineId: 'mB', agentId: 'bob' } },
-    ], { s2: { leader: { machineId: 'm1', agentId: 'guest' } } })
-    await directory.refresh()
-    const scope = directory.account()
-    expect(leads(scope, LEAD)).toBe(true)
-    expect(leads(scope, WEB)).toBe(false)
-    expect(leads(scope, API)).toBe(false)
-    expect(leads(scope, OPS)).toBe(false)
-    expect(leads(scope, BOB)).toBe(false)
-    // Another account's tab never makes a leader, even of this account's own harness.
-    expect(leads(scope, pane('m1', 'guest'))).toBe(false)
-  })
-
   it('a harness of the account that another account\'s tab lists is not the account\'s, wherever its desk pane is', async () => {
-    // guest@m1 works in Bob's tab, which lists it under this account, and its pane is also in the account's `app`, which
-    // names it to lead; lead is in `app` alone.
+    // guest@m1 works in Bob's tab, which lists it under this account, and its pane is also in the account's `app`; lead
+    // is in `app` alone.
     const guest = pane('m1', 'guest')
-    const directory = directoryOver([{ id: 'app', name: 'app', panes: [LEAD, guest], leader: guest }, { id: 'ops', name: 'ops', panes: [OPS, guest] }])
+    const directory = directoryOver([{ id: 'app', name: 'app', panes: [LEAD, guest] }, { id: 'ops', name: 'ops', panes: [OPS, guest] }])
     await directory.refresh()
     const scope = directory.account()
     expect(scope.members).toEqual([LEAD, OPS])
     expect(inAccount(scope, guest)).toBe(false)
-    expect(leads(scope, guest)).toBe(false)
     expect(accountTabsOf(scope, guest)).toEqual([])
     // In its tabs it is a teammate as before.
     expect(directory.shared(guest, LEAD)?.id).toBe('app')
@@ -121,32 +99,29 @@ describe('the account in the directory', () => {
   })
 
   it('a harness with a pane in the desk tab its Desktop shows another account\'s tab in is not the account\'s, with no roster held', async () => {
-    // api@m2 works in Carol's tab, which the Desktop shows in `member`; its pane is also in the account's `app`, which
-    // names it to lead. No roster of Carol's tab is held here, and m2 has said nothing of it.
+    // api@m2 works in Carol's tab, which the Desktop shows in `member`; its pane is also in the account's `app`. No roster
+    // of Carol's tab is held here, and m2 has said nothing of it.
     const directory = new MessageDirectory({ self: () => 'm1', now: () => 0,
-      read: async () => answer([{ id: 'app', name: 'app', panes: [LEAD, API], leader: API }, { id: 'member', name: 'carol', panes: [API] }]),
+      read: async () => answer([{ id: 'app', name: 'app', panes: [LEAD, API] }, { id: 'member', name: 'carol', panes: [API] }]),
       extra: (desk) => desk.map((t) => (t.id === 'member' ? { ...t, theirs: 'c'.repeat(24) } : t)) })
     await directory.refresh()
     const scope = directory.account()
     expect(scope.members).toEqual([LEAD])
     expect(inAccount(scope, API)).toBe(false)
-    expect(leads(scope, API)).toBe(false)
     // In its tabs it is a teammate as before.
     expect(directory.shared(API, LEAD)?.id).toBe('app')
   })
 
   it('another computer\'s harness that another account\'s tab lists is the account\'s until its own computer marks it so', async () => {
-    // web@m2 leads the account's `web`; Bob's tab lists it under this account, which only m2 may say it asked for.
+    // web@m2 is in the account's `web`; Bob's tab lists it under this account, which only m2 may say it asked for.
     let marked: ReadonlySet<string> = new Set()
-    const directory = directoryOver([{ id: 'web', name: 'web', panes: [WEB, API], leader: WEB }],
+    const directory = directoryOver([{ id: 'web', name: 'web', panes: [WEB, API] }],
       { s2: { panes: [GUEST, { ...WEB, accountId: 'u-me' }, BOB2] }, outside: () => marked })
     await directory.refresh()
     expect(inAccount(directory.account(), WEB)).toBe(true)
-    expect(leads(directory.account(), WEB)).toBe(true)
     // m2's answer to who marks it: out of the account, in its tabs as before.
     marked = new Set(['m2/web'])
     expect(inAccount(directory.account(), WEB)).toBe(false)
-    expect(leads(directory.account(), WEB)).toBe(false)
     expect(directory.shared(WEB, API)?.id).toBe('web')
   })
 
@@ -161,19 +136,19 @@ describe('the account in the directory', () => {
     expect([LEAD, OPS, pane('m1', 'guest'), WEB].map((m) => directory.theirTab(m))).toEqual([false, true, true, false])
   })
 
-  it('a key command\'s tab: one both are in, else the first the leader leads, else the leader\'s first', async () => {
+  it('keysTab: a tab both are in, else the sender\'s first own tab, whatever tab a setting says it leads', async () => {
+    // A backend from before #5165 still names a tab's leader: nothing decides by it.
     const directory = directoryOver([
-      { id: 'docs', name: 'docs', panes: [LEAD] },
-      { id: 'app', name: 'app', panes: [LEAD, API], leader: LEAD },
       { id: 'web', name: 'web', panes: [LEAD, WEB] },
+      { id: 'app', name: 'app', panes: [LEAD, API], leader: LEAD },
     ])
     await directory.refresh()
     const scope = directory.account()
-    expect(keysTab(scope, LEAD, WEB)?.id).toBe('web')
-    expect(keysTab(scope, LEAD, OPS)?.id).toBe('app')
-    // `app` is not api's to lead, and the first of its tabs.
+    expect(keysTab(scope, LEAD, API)?.id).toBe('app')
+    // ops@m1 is in neither of lead's tabs.
+    expect(keysTab(scope, LEAD, OPS)?.id).toBe('web')
     expect(keysTab(scope, API, OPS)?.id).toBe('app')
-    // A leader in no tab of the account: its own harness in Bob's tab included.
+    // A sender in no tab of the account: its own harness in Bob's tab included.
     expect(keysTab(scope, GUEST, WEB)).toBeUndefined()
   })
 

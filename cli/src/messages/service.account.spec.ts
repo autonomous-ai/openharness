@@ -454,11 +454,11 @@ describe('a harness started for a guest is not the account\'s', () => {
       'Every harness of your account, by tab (yours first):', '  "app": lead-lead, api-api', '  "web": builder-buil, pm-pm'].join('\n'))
     expect(await t.ask({ action: 'send', pane: '%3', to: 'harness-visi', text: 'x' }))
       .toEqual({ error: 'UNKNOWN_RECIPIENT', detail: 'No harness named "harness-visi" in your account. harness send lists them.' })
-    // No leader presses keys in it, and show refuses it, as another account's: its computer says the same.
+    // No harness presses keys in it, and show refuses it, as another account's: its computer says the same.
     const line = 'harness-visi is another account\'s.'
     expect(await t.ask({ action: 'keys', pane: '%1', to: 'harness-visi', keys: ['Enter'] })).toEqual({ error: 'OTHER_ACCOUNT', detail: line })
     expect(await t.ask({ action: 'resolve', name: 'harness-visi' })).toEqual({ error: 'OTHER_ACCOUNT', detail: line })
-    expect(t.asked('press_account')).toEqual([])
+    expect(t.asked('press_keys')).toEqual([])
     // Its state still reaches the windows.
     expect((await t.ask({ action: 'tab_activity', tabId: 'app' })).harnesses).toContainEqual({ machineId: 'm2', agentId: 'visit', state: 'working' })
   })
@@ -466,7 +466,7 @@ describe('a harness started for a guest is not the account\'s', () => {
 
 describe('a harness of the account working in another account\'s tab is not the account\'s (the plan\'s call 8)', () => {
   // api works in Carol's tab, which the Desktop shows in its member desk tab; lead is in Carol's tab too, and in `app`
-  // with docs, which it leads by the tab setting; builder and pm are in `web`. Neither api nor lead is the account's.
+  // with docs, whose setting names it to lead; builder and pm are in `web`. Neither api nor lead is the account's.
   const tabs = (): Tab[] => [{ id: 'app', name: 'app', panes: [lead, docs], leader: lead }, { id: 'web', name: 'web', panes: [builder, pm], leader: pm },
     { id: THEIRS_DESK, name: 'theirs', panes: [api, CAROL] }]
   const LIST = 'Every harness of your account, by tab (yours first):'
@@ -485,10 +485,11 @@ describe('a harness of the account working in another account\'s tab is not the 
     expect(await t.ask({ action: 'resolve', name: 'api-api' })).toEqual({ error: 'OTHER_ACCOUNT', detail: 'api-api is another account\'s.' })
     expect(t.asked('deliver')).toEqual([])
     expect(await t.ask({ action: 'send', pane: '%2', to: 'lead', text: 'x' })).toMatchObject({ tab: 'theirs', recipients: [{ name: 'lead-lead', state: 'queued' }] })
-    // lead, though the setting of the account's `app` names it, leads no tab: it presses no keys, nor is any pressed in
-    // it, and it reaches its tabmates alone, docs in `app` among them.
-    expect(await t.ask({ action: 'keys', pane: '%1', to: 'api', keys: ['Enter'] })).toEqual({ error: 'NOT_LEADER', detail: 'Only a harness that leads a tab presses keys.' })
-    const intoLead = { action: 'press_account', id: 'm0000b01', from: { ...pm, name: 'pm-pm', engine: 'claude', machine: 'laptop' }, to: { ...lead, name: 'lead-lead' },
+    // lead, whatever the setting of the account's `app` names, is in none of the account's tabs: it presses no keys, nor
+    // is any pressed in it, and it reaches its tabmates alone, docs in `app` among them.
+    expect(await t.ask({ action: 'keys', pane: '%1', to: 'api', keys: ['Enter'] }))
+      .toEqual({ error: 'NOT_IN_ACCOUNT', detail: 'Only a harness in your account\'s tabs presses keys.' })
+    const intoLead = { action: 'press_keys', id: 'm0000b01', from: { ...pm, name: 'pm-pm', engine: 'claude', machine: 'laptop' }, to: { ...lead, name: 'lead-lead' },
       keys: ['Enter'], engine: 'codex' }
     expect(await t.ask(intoLead, LAPTOP)).toEqual({ error: 'OTHER_ACCOUNT', detail: 'lead-lead is another account\'s.' })
     expect(await t.ask({ action: 'send', pane: '%1', to: 'builder', text: 'x' })).toEqual(unknown('builder'))
@@ -553,10 +554,10 @@ describe('a harness of the account working in another account\'s tab is not the 
     expect(noted).toContain('\n1 more in other tabs: `harness send` lists them.')
     expect(list).toBe([LIST, '  "web" (yours): pm-pm', '  "app": docs-docs'].join('\n'))
     expect(await t.ask({ action: 'send', pane: '%1', to: 'lead', text: 'x' })).toEqual(unknown('lead'))
-    // pm leads `web`.
+    // pm, in `web`.
     expect(await t.ask({ action: 'keys', pane: '%2', to: 'lead', keys: ['Enter'] })).toEqual(unknown('lead'))
     expect(t.asked('deliver')).toEqual([])
-    expect(t.asked('press_account')).toEqual([])
+    expect(t.asked('press_keys')).toEqual([])
     t.service.stop()
   })
 
@@ -908,7 +909,7 @@ describe('who, and the names it learns', () => {
     // phone joins `web` within the minute m2 was asked: nothing names it here yet. A request that asks m2 learns its name
     // before it matches, and the name listed must still reach it (tester, 2026-12-10: an older computer's harnesses were
     // listed so, and send, keys and show refused that very name).
-    const t = setup({ answer: (_machineId, payload) => (payload.action === 'press_account' ? { state: 'sent' } : undefined) })
+    const t = setup({ answer: (_machineId, payload) => (payload.action === 'press_keys' ? { state: 'sent' } : undefined) })
     await t.ask({ action: 'send', pane: '%1' })
     t.tabs[1].panes = [builder, pm, phone]
     t.tick(FRESH_MS)

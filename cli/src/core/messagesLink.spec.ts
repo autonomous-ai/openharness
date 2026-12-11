@@ -146,11 +146,11 @@ describe('Agent Messages in its own process, as the core keeps it', () => {
     const count = vi.fn()
     const { link: l } = link({ count })
     expect(l.answer('count', { metric: 'agent_keys_sent' })).toEqual({ ok: true })
-    expect(l.answer('count', { metric: 'agent_keys_refused_not_leader' })).toEqual({ ok: true })
+    expect(l.answer('count', { metric: 'agent_keys_refused_not_yours' })).toEqual({ ok: true })
     for (const metric of ['hachi_person_turn_days', 'not_a_metric', 7]) {
       expect(l.answer('count', { metric })).toEqual({ error: 'INVALID_REQUEST' })
     }
-    expect(count.mock.calls).toEqual([['agent_keys_sent'], ['agent_keys_refused_not_leader']])
+    expect(count.mock.calls).toEqual([['agent_keys_sent'], ['agent_keys_refused_not_yours']])
   })
 
   it('answers the working state of at most 64 agents', async () => {
