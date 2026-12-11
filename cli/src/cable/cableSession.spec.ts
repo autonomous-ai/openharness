@@ -6590,6 +6590,40 @@ describe('hello capabilities', () => {
       } finally { await session.stop() }
     })
 
+    // A round dial that greets anew (here back on a new image, same port) has rebooted and drops rows it gets without a
+    // begin: its list in flight stops at the welcome, and only whole lists follow it, never the cut stream's tail. (The cut's
+    // re-send and the greeting's own push may both go: whole lists each.)
+    it.each([
+      ['agents', 'agent', ['a1', 'a2']],
+      ['machines', 'machine', ['m1', 'm2', 'm3']],
+    ] as const)('a round dial greeting anew stops a %s list in flight, and only whole lists follow its welcome', async (kind, row, ids) => {
+      const ROUND_HELLO = { t: 'hello', product: 'harness', mac: 'cc:dd', fw: '0.1.15', hw: 'round' }
+      const machines: CableMachine[] = ids.map((id) => ({ id, name: id, state: 'ready', local: id === 'm1' }))
+      const { session, port } = await connect(richHost(kind === 'machines' ? { listMachines: async () => ({ machines, source: 'backend' as const }) } : {}))
+      try {
+        port.say(ROUND_HELLO)
+        await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+        await settle()
+        const held = holdFirstRow(port, row)
+        const from = port.sent.length
+        const pushing = kind === 'agents' ? session.syncAgents(true) : session.syncMachines(true)
+        await vi.waitFor(() => expect(held.on).toBe(true))
+        port.say({ ...ROUND_HELLO, fw: '0.1.16' })
+        await vi.waitFor(() => expect(ofType(port, 'welcome')).toHaveLength(2))
+        held.release()
+        await pushing
+        const welcome = port.sent.findLastIndex((m) => m.t === 'welcome')
+        const list = (m: Record<string, unknown>) => m.t === `${kind}.begin` || m.t === row || m.t === `${kind}.end`
+        expect(port.sent.slice(from, welcome).filter(list).map((m) => m.t)).toEqual([`${kind}.begin`, row])
+        const whole = [`${kind}.begin`, ...ids.map(() => row), `${kind}.end`]
+        await vi.waitFor(() => expect(port.sent.slice(welcome).some((m) => m.t === `${kind}.end`)).toBe(true))
+        for (let i = 0; i < 5; i++) await settle()
+        const after = port.sent.slice(welcome).filter(list).map((m) => m.t)
+        expect(after.length).toBeGreaterThan(0)
+        expect(after).toEqual(Array.from({ length: Math.ceil(after.length / whole.length) }, () => whole).flat())
+      } finally { await session.stop() }
+    })
+
     it('a port that closes before its welcome sends none of the lists it held, and the next port only its own', async () => {
       vi.useFakeTimers()
       onTestFinished(() => { vi.useRealTimers() })
