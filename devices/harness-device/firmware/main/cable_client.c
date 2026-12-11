@@ -1382,7 +1382,14 @@ static void handle_clock(const cJSON *p)
                            offset->valuedouble == (double)(int)offset->valuedouble;
     const char *bad = !epoch_ok ? "epochS" : !offset_ok ? "offsetMin" : !cJSON_IsBool(h24) ? "h24" : NULL;
     if (bad) { ESP_LOGI(TAG, "clock dropped: %s", bad); return; }
-    dial_clock_set((uint32_t)epoch->valuedouble, (int)offset->valuedouble, dial_clock_now_ms());
+    const int64_t now = dial_clock_now_ms();
+    dial_clock_set((uint32_t)epoch->valuedouble, (int)offset->valuedouble, now);
+    // A face that never animates (quiet, nap, offline) is drawn again only when asked: ask when the season differs from
+    // the last frame's. Kept per frame, not read off the clock this one replaces, which has run past 26 Dec 00:00 too:
+    // the season's end reaches a still face with the next frame, ten minutes at most.
+    static bool s_season;
+    const bool season = dial_clock_xmas_season(now);
+    if (season != s_season) { s_season = season; ui_pets_changed(); }
 }
 
 static void handle_message(const cJSON *root)
