@@ -298,7 +298,7 @@ describe('streamDevices tells refused why a stream did not open', () => {
   })
 })
 
-const NOTICE ={ type: 'notice', text: 'Turn on the VPN' }
+const NOTICE = { type: 'notice', text: 'Turn on the VPN' }
 const json = (body: string) => (res: ServerResponse) => { res.writeHead(200, { 'content-type': 'application/json' }).end(body) }
 
 describe.skipIf(process.platform === 'win32')('askDevices, on a socket', () => {
