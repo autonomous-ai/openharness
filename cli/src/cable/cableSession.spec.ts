@@ -6564,9 +6564,9 @@ describe('hello capabilities', () => {
       } finally { await session.stop() }
     })
 
-    // The re-send reads the machines again. One that cannot leaves the list to the tick's poll, as the agents' re-send
-    // does: the key kept would name the list the Pro's ask cut, and the poll would send nothing while the Pro holds none.
-    it('a machine list a rebooted Pro\'s ask stopped, whose re-send cannot read, goes at the next poll', async () => {
+    // The Pro's ask reads the machines again. A read that fails leaves the list to the tick's poll: the key kept would name
+    // the list the ask cut, and the poll would send nothing while the Pro holds none.
+    it('a machine list a rebooted Pro\'s ask stopped, whose own push cannot read, goes at the next poll', async () => {
       const machines: CableMachine[] = ['m1', 'm2', 'm3'].map((id) => ({ id, name: id, state: 'ready', local: id === 'm1' }))
       let failing = false
       const { session, port } = await connect(richHost({
@@ -6601,6 +6601,32 @@ describe('hello capabilities', () => {
       } finally { await session.stop() }
     })
 
+    // The agents' cut forgets its key too. A Pro whose agents.list is lost on the wire still holds none after the cut, and
+    // the key kept would name the list cut: the tick's sync would send nothing.
+    it('an agents list a rebooted Pro\'s ask stopped, its agents.list lost, goes at the next sync', async () => {
+      const { session, port } = await connect(richHost())
+      try {
+        port.say(PRO_HELLO)
+        await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+        await settle()
+        const held = holdFirstRow(port, 'agent')
+        const pushing = session.syncAgents(true)
+        await vi.waitFor(() => expect(held.on).toBe(true))
+        port.say(PRO_HELLO)
+        await vi.waitFor(() => expect(ofType(port, 'welcome')).toHaveLength(2))
+        await settle()
+        port.say({ t: 'machines.list' })
+        held.release()
+        await pushing
+        for (let i = 0; i < 3; i++) await settle()
+        const welcome = port.sent.findLastIndex((m) => m.t === 'welcome')
+        const list = (m: Record<string, unknown>) => m.t === 'agents.begin' || m.t === 'agent' || m.t === 'agents.end'
+        // The tick's sync is an unforced one.
+        await session.syncAgents()
+        expect(port.sent.slice(welcome).filter(list).map((m) => m.t)).toEqual(['agents.begin', 'agent', 'agent', 'agents.end'])
+      } finally { await session.stop() }
+    })
+
     // A round dial's welcome keeps the list it is building (cable_client.c session_up), and it greets every 15 s: its
     // keepalive lets a list in flight go on, and the list goes once.
     it.each([
@@ -6630,9 +6656,10 @@ describe('hello capabilities', () => {
 
     // A dial that greets anew (here back on a new image, same port) has rebooted and drops rows it gets without a begin: its
     // list in flight stops at the welcome, and the greeting's own push is the one whole list after it, never the cut
-    // stream's tail nor a re-send of its own beside that push. A Pro asks for its lists as it greets (pro_cable.c
-    // session_up). The attach reads end before the cut stream's next row (quick) or after it (held): quick, the re-send
-    // starts before the greeting's push asks, so they cannot join; held, a machine re-send goes while the push waits.
+    // stream's tail nor a send of its own beside that push. Each asks for its lists as its session starts (cable_client.c
+    // and pro_cable.c session_up). The attach reads end before the cut stream's next row (quick) or after it (held): quick,
+    // a re-send of the cut stream would start before the greeting's push asks, and could not join it; held, the dial's asks
+    // would go while that push waits.
     it.each((['a round dial', 'a Pro'] as const).flatMap((device) => (['quick', 'held'] as const).flatMap((reading) => [
       [device, 'agents', reading, 'agent', ['a1', 'a2']] as const,
       [device, 'machines', reading, 'machine', ['m1', 'm2', 'm3']] as const,
@@ -6657,10 +6684,8 @@ describe('hello capabilities', () => {
         port.say({ ...hello, fw: '0.1.26' })
         await vi.waitFor(() => expect(ofType(port, 'welcome')).toHaveLength(2))
         await settle()
-        if (device === 'a Pro') {
-          port.say({ t: 'machines.list' })
-          port.say({ t: 'agents.list' })
-        }
+        port.say({ t: 'machines.list' })
+        port.say({ t: 'agents.list' })
         if (reading === 'quick') {
           readsDone()
           await settle()
