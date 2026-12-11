@@ -417,7 +417,8 @@ describe.skipIf(!process.env.HARNESS_E2E_SERVICES_DIR)('shared tabs across accou
     writeFileSync(join(A.d.root, 'bin', 'gh'), keyedGh(calls.A), { mode: 0o755 })
     writeFileSync(join(B.d.root, 'bin', 'gh'), keyedGh(calls.B), { mode: 0o755 })
 
-    // 1. Two harnesses of Alice's in an unshared tab: neither note names a leader, and the backend serves none.
+    // 1. Two harnesses of Alice's in an unshared tab, one of them named to lead it by an older Desktop: neither note names
+    // a leader, and the backend serves none.
     const lead = await create(A, 'activity-lead')
     const worker = await create(A, 'activity-worker')
     const desk = await backend.api(aliceAct, '/api/desk/ops', 'POST', { ops: [
@@ -425,6 +426,9 @@ describe.skipIf(!process.env.HARNESS_E2E_SERVICES_DIR)('shared tabs across accou
       { op: 'pane.add', tabId: 'app', machineId: A.machineId, agentId: lead.id },
       { op: 'pane.add', tabId: 'app', machineId: A.machineId, agentId: worker.id }] })
     expect(desk.status, JSON.stringify(desk.body)).toBe(200)
+    // An older Desktop names lead to lead the tab: the backend answers 200 and keeps none, so the checks below can fail.
+    const named = await backend.api(aliceAct, '/api/agent-messages/tabs/app', 'PATCH', { leader: { machineId: A.machineId, agentId: lead.id } })
+    expect(named.status, JSON.stringify(named.body)).toBe(200)
     t = Date.now()
     const noteOf = async (s: Side, agent: Record<string, any>, includes: string) => until(`${agent.id}'s note to say ${includes.slice(0, 40)}`, async () => {
       const r = await am(s, { action: 'send', pane: agent.tmuxPane })
@@ -476,7 +480,8 @@ describe.skipIf(!process.env.HARNESS_E2E_SERVICES_DIR)('shared tabs across accou
     expect(bobs.rows, 'the member lists the same task').toEqual(before.rows)
     expect(readFileSync(calls.B, 'utf8')).toContain(`search issues harness-tab:${sharedTabId} `)
 
-    // 3. The member's roster names no leader: written null, for a member's older release that still parses one.
+    // 3. The member's roster names no leader, though an older Desktop named one: written null, for a member's older
+    // release that still parses one.
     expect((await rosterOf(B, sharedTabId))?.leader).toBeNull()
 
     // 4. Alice's lead works on a turn: Bob's window hears it working with a summary of the prompt, and so does `tab_activity`.
