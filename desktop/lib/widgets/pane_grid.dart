@@ -35,7 +35,9 @@ import '../state/hachi.dart';
 import '../state/harness_sessions.dart' show heldLaunchDetail;
 import '../state/pane_preset.dart';
 import '../state/pane_arrangement.dart';
+import '../state/pane_list.dart';
 import 'pane_fixed_width.dart';
+import 'pane_list.dart' show PaneListColumn, kPaneListWidth;
 import '../state/terminal_pane.dart';
 import '../state/workspace_chrome.dart';
 import '../terminal/terminal_binary.dart';
@@ -365,6 +367,29 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
       ? soloPaneId(widget.notifier)
       : widget.notifier.zoomedPaneId;
 
+  /// The tab drawn as List (#5144): a zoom, and solo, draw their one view.
+  bool get _inList => _shownZoom == null && widget.notifier.paneListShown;
+
+  /// The panes drawn now: the view drawn alone, List's selected row with the
+  /// viewers it owns, else every pane of the tab.
+  List<TerminalPane> _shownPanes() {
+    final app = widget.notifier;
+    final zoom = _shownZoom;
+    if (zoom != null) {
+      return [
+        for (final pane in app.panes)
+          if (pane.id == zoom) pane,
+      ];
+    }
+    return _inList
+        ? paneListGroup(app.panes, app.paneListSelected!)
+        : app.panes;
+  }
+
+  /// One column for the canvas's life: its rows listen for themselves, so a
+  /// rebuild of the canvas does not rebuild them.
+  late PaneListColumn _listColumn = PaneListColumn(app: widget.notifier);
+
   Object get _inputDestination => (
     widget.notifier.activeSwarmId,
     widget.notifier.focusedPaneId,
@@ -391,6 +416,7 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
     if (!identical(oldWidget.notifier, widget.notifier)) {
       oldWidget.notifier.removeListener(_onAppChanged);
       widget.notifier.addListener(_onAppChanged);
+      _listColumn = PaneListColumn(app: widget.notifier);
       _offsets.clear();
       _drawn.clear();
       _activeId = widget.notifier.activeSwarmId;
@@ -449,10 +475,7 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
 
   void _syncInputFocus() {
     final app = widget.notifier;
-    final visible = {
-      for (final pane in app.panes)
-        if (_shownZoom == null || pane.id == _shownZoom) pane.id,
-    };
+    final visible = {for (final pane in _shownPanes()) pane.id};
     // Exclude the outgoing views and enable the destination's existing focus
     // tree now. Painting/layout still happens in the normal scheduled frame.
     for (final entry in _inputLayers.entries) {
@@ -481,19 +504,27 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
     final viewport = _viewportSize;
     if (viewport == null || !_scroll.hasClients) return;
     final app = widget.notifier;
-    final panes = app.panes
-        .where((p) => _shownZoom == null || p.id == _shownZoom)
-        .toList();
+    final minimum = _MinTile.of(context);
+    final panes = _shownPanes();
     final index = panes.indexWhere((p) => p.id == app.focusedPaneId);
     if (index < 0) return;
-    final geometry = _SwarmGeometry(
-      count: panes.length,
-      viewport: viewport,
-      preset: app.presetFor(panes.length),
-      minimum: _MinTile.of(context),
-      sizes: app.activeSwarm.paneSizes,
-    ).within(_maxColumns, viewport: viewport, minimum: _MinTile.of(context));
-    final rect = geometry.rectangles[index];
+    final Rect rect;
+    final Size canvas;
+    if (_inList) {
+      final list = _ListGeometry(app.panes, viewport, minimum);
+      rect = list.rectangles[panes[index].id]!;
+      canvas = list.size;
+    } else {
+      final geometry = _SwarmGeometry(
+        count: panes.length,
+        viewport: viewport,
+        preset: app.presetFor(panes.length),
+        minimum: minimum,
+        sizes: app.activeSwarm.paneSizes,
+      ).within(_maxColumns, viewport: viewport, minimum: minimum);
+      rect = geometry.rectangles[index];
+      canvas = Size(geometry.width, geometry.height);
+    }
     // Scrolls the least that puts the offset between [low] and [high], the
     // offsets at which the pane shows best.
     void reveal(
@@ -531,7 +562,7 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
       tall ? rect.top : rect.bottom - viewport.height,
       tall ? rect.bottom - viewport.height : rect.top,
       viewport.height,
-      geometry.height,
+      canvas.height,
     );
     if (!sideways) return;
     reveal(
@@ -539,7 +570,7 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
       wide ? rect.left : rect.right - viewport.width,
       rect.left,
       viewport.width,
-      geometry.width,
+      canvas.width,
     );
   }
 
@@ -633,46 +664,73 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
         // Before the reveal: a resize can cross the host's column line.
         _maxColumns = WorkspaceChrome.of(context)
             .maxPaneColumnsAt(MediaQuery.sizeOf(context).width);
-        final visible = [
-          for (final pane in app.panes)
-            if (_shownZoom == null || pane.id == _shownZoom) pane,
-        ];
-        final layout = _geometry(visible.length, constraints.biggest);
-        // Solo draws one pane of a desk that is still there: the desk is what
-        // gets recorded, so a split made on a phone has something to divide.
-        final desk = _shownZoom == null
-            ? layout
-            : widget.soloFocused && app.zoomedPaneId == null
-            ? _geometry(app.panes.length, constraints.biggest)
-            : null;
-        if (desk != null) {
-          app.activeSwarm.arranged = desk.arrangement;
-          app.activeSwarm.arrangedKey = desk.key;
-          final minimum = _MinTile.of(context);
-          app.activeSwarm.arrangedMinimum = Size(
-            (minimum.width + kPaneGap) / (desk.width + kPaneGap),
-            (minimum.height + kPaneGap) / (desk.height + kPaneGap),
+        final minimum = _MinTile.of(context);
+        final inList = _inList;
+        final visible = _shownPanes();
+        final Map<int, Rect> rectangles;
+        final Size canvas;
+        Widget? dividers;
+        if (inList) {
+          // List records no grid arrangement and has no divider to drag.
+          final list = _ListGeometry(app.panes, constraints.biggest, minimum);
+          rectangles = {
+            for (final pane in visible) pane.id: list.rectangles[pane.id]!,
+          };
+          canvas = list.size;
+          // Every pane of the tab keeps the size it is shown at, hidden here
+          // or in a tab behind this one, so showing it resizes nothing.
+          for (final pane in app.panes) {
+            if (list.rectangles[pane.id] case final rect?) {
+              pane.lastViewSize = rect.size;
+            }
+          }
+        } else {
+          final layout = _geometry(visible.length, constraints.biggest);
+          // Solo draws one pane of a desk that is still there: the desk is
+          // what gets recorded, so a split made on a phone has something to
+          // divide.
+          final desk = _shownZoom == null
+              ? layout
+              : widget.soloFocused && app.zoomedPaneId == null
+              ? _geometry(app.panes.length, constraints.biggest)
+              : null;
+          if (desk != null) {
+            app.activeSwarm.arranged = desk.arrangement;
+            app.activeSwarm.arrangedKey = desk.key;
+            app.activeSwarm.arrangedMinimum = Size(
+              (minimum.width + kPaneGap) / (desk.width + kPaneGap),
+              (minimum.height + kPaneGap) / (desk.height + kPaneGap),
+            );
+          }
+          if (layout.columns != null) app.gridColumns = layout.columns;
+          final drawn = layout.within(
+            _maxColumns,
+            viewport: constraints.biggest,
+            minimum: minimum,
           );
+          // A tile that asks for its own width (a Finder showing only its
+          // files) takes it; its divider is not dragged while it does.
+          final pinned = pinFixedColumn(
+            drawn.rectangles,
+            [for (final pane in visible) pane.fixedWidth],
+            Size(drawn.width, drawn.height),
+            gap: kPaneGap,
+            minOther: minimum.width,
+          );
+          final tiles = pinned ?? drawn.rectangles;
+          rectangles = {
+            for (var i = 0; i < visible.length; i++) visible[i].id: tiles[i],
+          };
+          canvas = Size(drawn.width, drawn.height);
+          // Dividers resize the recorded layout, so none while a narrower
+          // drawing stands in for it.
+          if (_shownZoom == null &&
+              pinned == null &&
+              identical(drawn, layout) &&
+              layout.arrangement?.dividers.isNotEmpty == true) {
+            dividers = _resizeLayer(layout);
+          }
         }
-        if (layout.columns != null) app.gridColumns = layout.columns;
-        final drawn = layout.within(
-          _maxColumns,
-          viewport: constraints.biggest,
-          minimum: _MinTile.of(context),
-        );
-        // A tile that asks for its own width (a Finder showing only its
-        // files) takes it; its divider is not dragged while it does.
-        final pinned = pinFixedColumn(
-          drawn.rectangles,
-          [for (final pane in visible) pane.fixedWidth],
-          Size(drawn.width, drawn.height),
-          gap: kPaneGap,
-          minOther: _MinTile.of(context).width,
-        );
-        final tiles = pinned ?? drawn.rectangles;
-        final rectangles = {
-          for (var i = 0; i < visible.length; i++) visible[i].id: tiles[i],
-        };
         // A shorter window, a zoom on or off, a layout picked, a pane opened
         // or closed must not leave the focused pane under the footer: its
         // strip starts where this viewport ends (#4811, #4864). A tab shown
@@ -705,12 +763,12 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
           child: _areaScrollbar(
             axis: Axis.vertical,
             controller: _scroll,
-            overflows: drawn.height > constraints.maxHeight,
+            overflows: canvas.height > constraints.maxHeight,
             depth: 0,
             child: _areaScrollbar(
               axis: Axis.horizontal,
               controller: _horizontalScroll,
-              overflows: drawn.width > constraints.maxWidth,
+              overflows: canvas.width > constraints.maxWidth,
               depth: 1,
               // Both bars stay at the viewport's edges whatever the other
               // axis' offset; the behavior's own would scroll away with the
@@ -725,14 +783,22 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
                     child: ScrollConfiguration(
                       behavior: scrollBehavior,
                       child: SizedBox(
-                        width: drawn.width,
-                        height: drawn.height,
+                        width: canvas.width,
+                        height: canvas.height,
                         child: Stack(
                           children: [
                             if (visible.isEmpty)
                               Positioned.fill(
                                 child:
                                     widget.empty ?? _EmptyGrid(notifier: app),
+                              ),
+                            if (inList)
+                              Positioned(
+                                left: 0,
+                                top: 0,
+                                width: kPaneListWidth,
+                                height: canvas.height,
+                                child: _listColumn,
                               ),
                             for (final pane in app.allPanes)
                               if (rectangles[pane.id] ??
@@ -787,13 +853,8 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
                                     ),
                                   ),
                                 ),
-                            // Dividers resize the recorded layout, so none
-                            // while a narrower drawing stands in for it.
-                            if (_shownZoom == null &&
-                                pinned == null &&
-                                identical(drawn, layout) &&
-                                layout.arrangement?.dividers.isNotEmpty == true)
-                              Positioned.fill(child: _resizeLayer(layout)),
+                            if (dividers != null)
+                              Positioned.fill(child: dividers),
                           ],
                         ),
                       ),
@@ -976,7 +1037,13 @@ class _SwarmGeometry {
       key = '1:single';
       return;
     }
-    var shape = preset ?? PanePreset.defaultFor(count)!;
+    // List is drawn by _ListGeometry. Anything else that lays a List tab out
+    // as a grid (solo, a one-row tab) gets the count's default grid, as an
+    // older Desktop draws it, its auto columns measured here.
+    final chosen = preset == null || preset == PanePreset.list
+        ? PanePreset.defaultFor(count)!
+        : preset;
+    var shape = chosen;
     if (shape == PanePreset.splitLong && viewport.height > viewport.width) {
       shape = PanePreset.rows;
     }
@@ -994,7 +1061,7 @@ class _SwarmGeometry {
     }
     key = manual != null
         ? '$count:manual'
-        : '$count:${(preset ?? PanePreset.defaultFor(count))!.id}:${columns ?? 0}:${shape.id}';
+        : '$count:${chosen.id}:${columns ?? 0}:${shape.id}';
     arrangement =
         sizes[key] ?? PaneArrangement(shape.tilesFor(count, columns: columns));
     for (final tile in arrangement!.tiles) {
@@ -1075,6 +1142,48 @@ class _SwarmGeometry {
   double width, height;
   int? columns;
   List<Rect> rectangles = const [];
+}
+
+/// List (#5144): the column at the left, full height, and on the right every
+/// row's group laid out as it is drawn when that row is selected, so a hidden
+/// pane already has the size it is shown at. The right side is at least one
+/// [_MinTile] each way; a Finder that asks for its own width gets it, as in
+/// the grid.
+class _ListGeometry {
+  _ListGeometry(List<TerminalPane> panes, Size viewport, Size minimum) {
+    final left = kPaneListWidth + kPaneGap;
+    final side = Size(
+      math.max(viewport.width - left, minimum.width),
+      math.max(viewport.height, minimum.height),
+    );
+    size = Size(left + side.width, side.height);
+    for (final row in paneListRows(panes)) {
+      final group = paneListGroup(panes, row);
+      final tiles = _SwarmGeometry._pixels(
+        paneListGroupTiles(group.length - 1),
+        side.width,
+        side.height,
+      );
+      final pinned =
+          pinFixedColumn(
+            tiles,
+            [for (final pane in group) pane.fixedWidth],
+            side,
+            gap: kPaneGap,
+            minOther: minimum.width,
+          ) ??
+          tiles;
+      for (var i = 0; i < group.length; i++) {
+        rectangles[group[i].id] = pinned[i].shift(Offset(left, 0));
+      }
+    }
+  }
+
+  /// The canvas.
+  late final Size size;
+
+  /// Every pane of the tab, by id.
+  final rectangles = <int, Rect>{};
 }
 
 /// Non-retained grids use the same geometry for the new spanning presets.
