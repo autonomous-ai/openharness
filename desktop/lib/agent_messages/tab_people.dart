@@ -8,65 +8,32 @@ import '../shared/widgets/skeleton.dart';
 import '../state/app_state.dart';
 import '../widgets/desktop_chrome.dart';
 import 'shared_tab_dialogs.dart';
-import 'shared_tab_people.dart'
-    show PeopleRow, PeopleRowAction, toggleLeaderReportingError;
+import 'shared_tab_people.dart' show PeopleRow;
 import 'shared_tab_placement.dart' show shortSharedText;
 import '../widgets/laid_out_list.dart';
 
 /// People in a tab that is not shared: this account's harnesses in it
-/// (engine, computer, whether it works), Make Leader / Remove Leader, and
-/// Invite People…, which shares the tab. Repo and branch come from the
+/// (engine, computer, whether it works), and Invite People…, which shares the
+/// tab. Repo and branch come from the
 /// daemon's `who`, which answers for shared tabs only, so they are left out
 /// here.
-class TabPeople extends StatefulWidget {
+class TabPeople extends StatelessWidget {
   const TabPeople({super.key, required this.app, required this.deskTabId});
 
   final AppNotifier app;
   final String deskTabId;
 
   @override
-  State<TabPeople> createState() => _TabPeopleState();
-}
-
-class _TabPeopleState extends State<TabPeople> {
-  bool _busy = false;
-  String? _error;
-  late final _listenable = Listenable.merge([
-    widget.app,
-    widget.app.agentMessages,
-    widget.app.experimentalFeatures,
-  ]);
-
-  Future<void> _toggle(String machineId, String agentId) async {
-    if (_busy) return;
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
-    try {
-      final error = await toggleLeaderReportingError(
-        widget.app,
-        machineId,
-        agentId,
-      );
-      if (mounted && error != null) setState(() => _error = error);
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  @override
   Widget build(BuildContext context) {
     grid.AppTheme.watch(context);
     return ListenableBuilder(
-      listenable: _listenable,
+      listenable: app,
       builder: (context, _) => _content(context),
     );
   }
 
   Widget _content(BuildContext context) {
-    final app = widget.app;
-    final swarm = app.swarms.where((s) => s.id == widget.deskTabId).firstOrNull;
+    final swarm = app.swarms.where((s) => s.id == deskTabId).firstOrNull;
     final seen = <String>{};
     final rows = <Widget>[];
     var waiting = 0;
@@ -90,19 +57,6 @@ class _TabPeopleState extends State<TabPeople> {
       shrinkWrap: true,
       padding: EdgeInsets.zero,
       children: [
-        if (_error != null)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
-            child: Text(
-              _error!,
-              key: const ValueKey('people-error'),
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: DesktopChrome.metadata(
-                color: Theme.of(context).colorScheme.error,
-              ),
-            ),
-          ),
         if (waiting > 0)
           SkeletonList(
             key: const ValueKey('tab-people-loading'),
@@ -132,7 +86,7 @@ class _TabPeopleState extends State<TabPeople> {
                 label: 'Invite People…',
                 compact: true,
                 onPressed: () =>
-                    unawaited(showInvitePeople(context, app, widget.deskTabId)),
+                    unawaited(showInvitePeople(context, app, deskTabId)),
               ),
             ],
           ),
@@ -142,7 +96,6 @@ class _TabPeopleState extends State<TabPeople> {
   }
 
   Widget _row(String machineId, String agentId, MachineState state) {
-    final app = widget.app;
     final Agent? agent = state.agents.where((a) => a.id == agentId).firstOrNull;
     final name = shortSharedText(agent?.displayName ?? '', 40);
     final engine = shortSharedText(agent?.engine ?? '', 24);
@@ -153,10 +106,6 @@ class _TabPeopleState extends State<TabPeople> {
         !state.isOffline &&
         (state.nodeOnline == true ||
             state.connectionStatus == ConnectionStatus.connected);
-    final leader = app.tabLeader(widget.deskTabId);
-    final isLeader =
-        leader?.machineId == machineId && leader?.agentId == agentId;
-    final action = app.leaderActionFor(machineId, agentId);
     final details = [
       if (engine.isNotEmpty) engine,
       if (machine.isNotEmpty) machine,
@@ -165,16 +114,7 @@ class _TabPeopleState extends State<TabPeople> {
     return PeopleRow(
       key: ValueKey('people-harness:$machineId/$agentId'),
       title: name.isEmpty ? agentId : name,
-      badge: isLeader ? 'leader' : null,
       detail: details,
-      trailing: [
-        if (action != null)
-          PeopleRowAction(
-            key: ValueKey('people-leader:$machineId/$agentId'),
-            label: action == 'remove' ? 'Remove Leader' : 'Make Leader',
-            onPressed: () => unawaited(_toggle(machineId, agentId)),
-          ),
-      ],
     );
   }
 }

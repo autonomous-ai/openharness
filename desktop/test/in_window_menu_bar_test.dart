@@ -722,42 +722,6 @@ void main() {
     expect(swarmCalls.last.method, 'commands');
   });
 
-  testWidgets(
-    'File offers Make Leader or Remove Leader only where the pane can take it',
-    (tester) async {
-      // Prose: the row is absent without an offer; with one its title says which.
-      swarmMenuBus.send('update', {
-        'enabled': true,
-        'paneActions': {'toggleLeader': false},
-      });
-      await pumpBar(tester);
-      await tap(tester, 'menu-bar-file');
-      expect(find.byKey(const Key('menu-bar-toggle-leader')), findsNothing);
-      await tap(tester, 'menu-bar-file');
-
-      swarmMenuBus.send('update', {
-        'enabled': true,
-        'paneActions': {'toggleLeader': true},
-        'leaderAction': 'make',
-      });
-      await tester.pump();
-      await tap(tester, 'menu-bar-file');
-      expect(find.text('Make Leader'), findsOneWidget);
-      await tap(tester, 'menu-bar-toggle-leader');
-      expect(swarmCalls.last.method, 'toggleLeader');
-
-      swarmMenuBus.send('update', {
-        'enabled': true,
-        'paneActions': {'toggleLeader': true},
-        'leaderAction': 'remove',
-      });
-      await tester.pump();
-      await tap(tester, 'menu-bar-file');
-      expect(find.text('Remove Leader'), findsOneWidget);
-      expect(find.text('Make Leader'), findsNothing);
-    },
-  );
-
   testWidgets('Windows New Tab menu hint uses the everywhere key', (
     tester,
   ) async {

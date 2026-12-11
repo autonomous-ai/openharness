@@ -108,10 +108,6 @@ class SwarmMenuState extends ChangeNotifier {
   /// share, the viewer and the composer. validateMenuItem reads the same map.
   Map<String, bool> paneActions = const {};
 
-  /// `make` or `remove`: which of Make Leader and Remove Leader File's
-  /// `toggleLeader` row says; null when the focused pane has neither.
-  String? leaderAction;
-
   /// Each menu action's (and keymap command's) shortcut, as the Keyboard
   /// Shortcuts sheet writes it.
   /// macOS sets a row's key equivalent from the same binding
@@ -146,11 +142,6 @@ class SwarmMenuState extends ChangeNotifier {
             for (final MapEntry(:key, :value) in actions.entries)
               if (key is String && value is bool) key: value,
         };
-        leaderAction = switch (args['leaderAction']) {
-          'make' => 'make',
-          'remove' => 'remove',
-          _ => null,
-        };
       case 'keymapState':
         hints = _parseHints(args['contexts']);
         input = switch (args['input']) {
@@ -179,7 +170,6 @@ class SwarmMenuState extends ChangeNotifier {
     history = const [];
     closedHistory = const [];
     paneActions = const {};
-    leaderAction = null;
     notifyListeners();
   }
 

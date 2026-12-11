@@ -8,16 +8,12 @@
 // the roster lists while it is a pane of the tab. With Agent Messages off, or a
 // pane of another account's machine, there is nothing to choose. A leader whose
 // pane left the tab shows no chip anywhere, and nobody clears it.
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:harness/agent_messages/pane_shared_chips.dart';
 import 'package:harness/agent_messages/shared_tabs_model.dart'
     show memberDeskTabId;
 import 'package:harness/agent_messages/tab_settings.dart';
 import 'package:harness/core/config.dart';
 import 'package:harness/core/models.dart';
-import 'package:harness/shared/theme/app_theme.dart' as grid;
-import 'package:harness/shortcuts/keymap_commands.dart';
 import 'package:harness/api/api_client.dart' show ApiException;
 import 'package:harness/auth/auth_session.dart';
 import 'package:harness/state/app_state.dart';
@@ -228,17 +224,6 @@ Future<void> _put(AppNotifier app, String tab, String machine, String agent) =>
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  test('the palette has Make Leader and Remove Leader, and never "team"', () {
-    expect(
-      harnessCommandById['agent_messages.make_leader']?.label,
-      'Make Leader',
-    );
-    expect(
-      harnessCommandById['agent_messages.remove_leader']?.label,
-      'Remove Leader',
-    );
-  });
-
   group('an unshared tab', () {
     test('offers Make Leader on every own pane of every own computer, nothing on another account\'s', () async {
       final (app, _, _) = await _started();
@@ -278,20 +263,23 @@ void main() {
 
     // Final review I1: the daemon and backend supporting Agent Messages is
     // not the account's switch, which is off by default.
-    test('nothing, and no leader, with the account\'s Agent Messages switch off', () async {
-      final (app, _, _) = await _started();
-      app.newSwarm();
-      final tab = app.activeSwarmId;
-      await _put(app, tab, 'm', 'a0');
-      await app.setTabLeader(tab, 'm', 'a0');
-      expect(app.isTabLeader('m', 'a0'), isTrue);
-      await agentMessagesSwitch(app, false);
-      expect(app.agentMessagesOffered(tab), isTrue);
-      expect(app.leaderActionFor('m', 'a0'), isNull);
-      expect(app.isTabLeader('m', 'a0'), isFalse);
-      await agentMessagesSwitch(app, true);
-      expect(app.leaderActionFor('m', 'a0'), 'remove');
-    });
+    test(
+      'nothing, and no leader, with the account\'s Agent Messages switch off',
+      () async {
+        final (app, _, _) = await _started();
+        app.newSwarm();
+        final tab = app.activeSwarmId;
+        await _put(app, tab, 'm', 'a0');
+        await app.setTabLeader(tab, 'm', 'a0');
+        expect(app.isTabLeader('m', 'a0'), isTrue);
+        await agentMessagesSwitch(app, false);
+        expect(app.agentMessagesOffered(tab), isTrue);
+        expect(app.leaderActionFor('m', 'a0'), isNull);
+        expect(app.isTabLeader('m', 'a0'), isFalse);
+        await agentMessagesSwitch(app, true);
+        expect(app.leaderActionFor('m', 'a0'), 'remove');
+      },
+    );
 
     test('a web pane or a pane without a harness has none', () async {
       final (app, _, _) = await _started();
@@ -354,280 +342,5 @@ void main() {
       await _settle();
       expect(app.leaderActionFor('ma', 'zz'), isNull);
     });
-  });
-
-  group('the chip', () {
-    Future<void> pump(
-      WidgetTester tester,
-      AppNotifier app,
-      String m,
-      String a,
-    ) => tester.pumpWidget(
-      MaterialApp(
-        theme: grid.buildAppTheme(brightness: Brightness.dark),
-        home: Scaffold(
-          body: Row(
-            children: [
-              PaneSharedChips(
-                app: app,
-                machineId: m,
-                agentId: a,
-                style: const TextStyle(fontSize: 12),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-
-    testWidgets('Leader appears in an unshared tab after setTabLeader', (
-      tester,
-    ) async {
-      late AppNotifier app;
-      late String tab;
-      await tester.runAsync(() async {
-        app = (await _started()).$1;
-        app.newSwarm();
-        tab = app.activeSwarmId;
-        await _put(app, tab, 'm', 'a0');
-        await _put(app, tab, 'm', 'a1');
-      });
-      await pump(tester, app, 'm', 'a0');
-      expect(find.byKey(const ValueKey('pane-chip-leader')), findsNothing);
-      await tester.runAsync(() => app.setTabLeader(tab, 'm', 'a0'));
-      await tester.pump();
-      expect(find.byKey(const ValueKey('pane-chip-leader')), findsOneWidget);
-      await pump(tester, app, 'm', 'a1');
-      expect(find.byKey(const ValueKey('pane-chip-leader')), findsNothing);
-    });
-
-    testWidgets('no Leader chip and no Make Leader link with the account\'s '
-        'switch off; both once it is on', (tester) async {
-      late AppNotifier app;
-      late String tab;
-      await tester.runAsync(() async {
-        app = (await _started()).$1;
-        app.newSwarm();
-        tab = app.activeSwarmId;
-        await _put(app, tab, 'm', 'a0');
-        await _put(app, tab, 'm', 'a1');
-        await app.setTabLeader(tab, 'm', 'a0');
-        app.focusPane(app.panes.firstWhere((p) => p.agentId == 'a1').id);
-        await agentMessagesSwitch(app, false);
-      });
-      await pump(tester, app, 'm', 'a0');
-      expect(find.byKey(const ValueKey('pane-chip-leader')), findsNothing);
-      await pump(tester, app, 'm', 'a1');
-      expect(find.byKey(const ValueKey('pane-chip-make-leader')), findsNothing);
-      await tester.runAsync(() => agentMessagesSwitch(app, true));
-      await tester.pump();
-      expect(find.byKey(const ValueKey('pane-chip-make-leader')), findsOneWidget);
-      await pump(tester, app, 'm', 'a0');
-      expect(find.byKey(const ValueKey('pane-chip-leader')), findsOneWidget);
-    });
-
-    testWidgets('the focused pane carries a Make Leader link that sets it', (
-      tester,
-    ) async {
-      late AppNotifier app;
-      late String tab;
-      await tester.runAsync(() async {
-        app = (await _started()).$1;
-        app.newSwarm();
-        tab = app.activeSwarmId;
-        await _put(app, tab, 'm', 'a0');
-        app.focusPane(app.panes.firstWhere((p) => p.agentId == 'a0').id);
-      });
-      await pump(tester, app, 'm', 'a0');
-      await tester.tap(find.byKey(const ValueKey('pane-chip-make-leader')));
-      await tester.runAsync(_settle);
-      await tester.pump();
-      expect(app.tabLeader(tab)?.agentId, 'a0');
-      expect(find.byKey(const ValueKey('pane-chip-make-leader')), findsNothing);
-      expect(find.byKey(const ValueKey('pane-chip-leader')), findsOneWidget);
-    });
-
-    testWidgets(
-      'in a narrow header the Leader chip shows whole and the link yields, no overflow',
-      (tester) async {
-        late AppNotifier app;
-        late String tab;
-        await tester.runAsync(() async {
-          app = (await _started()).$1;
-          app.newSwarm();
-          tab = app.activeSwarmId;
-          await _put(app, tab, 'm', 'a0');
-          await _put(app, tab, 'm', 'a1');
-          await app.setTabLeader(tab, 'm', 'a0');
-          app.focusPane(app.panes.firstWhere((p) => p.agentId == 'a0').id);
-        });
-        // The pane header's shape (terminal_panel.dart): the title takes four parts, the chips three,
-        // beside fixed actions.
-        await tester.pumpWidget(
-          MaterialApp(
-            theme: grid.buildAppTheme(brightness: Brightness.dark),
-            home: Scaffold(
-              body: Align(
-                alignment: Alignment.topLeft,
-                child: SizedBox(
-                  width: 360,
-                  child: Row(
-                    children: [
-                      const Flexible(
-                        flex: 4,
-                        child: Text(
-                          'a-rather-long-harness-name',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                      PaneSharedChips(
-                        app: app,
-                        machineId: 'm',
-                        agentId: 'a0',
-                        style: const TextStyle(fontSize: 12),
-                      ),
-                      const SizedBox(width: 120),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
-        );
-        expect(tester.takeException(), isNull);
-        final leader = find.byKey(const ValueKey('pane-chip-leader'));
-        expect(leader, findsOneWidget);
-        final text = tester.widget<Text>(leader);
-        final painter = TextPainter(
-          text: TextSpan(text: 'Leader', style: text.style),
-          textDirection: TextDirection.ltr,
-        )..layout();
-        expect(
-          tester.getSize(leader).width,
-          greaterThanOrEqualTo(painter.width - .5),
-        );
-        // The link has no room here and is not drawn; it never overflows.
-      },
-    );
-
-    testWidgets('a member sees the owner\'s Leader chip and no link', (
-      tester,
-    ) async {
-      late AppNotifier app;
-      await tester.runAsync(() async {
-        app = (await _started(daemon: _Daemon(_shares(leader: 'm/a0')))).$1;
-        await _put(app, memberDeskTabId(_shared), 'm', 'a0');
-        app.selectSwarm(memberDeskTabId(_shared));
-        app.focusPane(app.panes.firstWhere((p) => p.agentId == 'a0').id);
-      });
-      await pump(tester, app, 'm', 'a0');
-      expect(find.byKey(const ValueKey('pane-chip-leader')), findsOneWidget);
-      expect(find.byKey(const ValueKey('pane-chip-make-leader')), findsNothing);
-    });
-
-    testWidgets(
-      'a leader whose pane moved to another tab shows no chip there or in the old tab',
-      (tester) async {
-        late AppNotifier app;
-        late String tab;
-        await tester.runAsync(() async {
-          app = (await _started()).$1;
-          app.newSwarm();
-          tab = app.activeSwarmId;
-          await _put(app, tab, 'm', 'a0');
-          await _put(app, tab, 'm', 'a1');
-          await app.setTabLeader(tab, 'm', 'a0');
-          final pane = app.panes.firstWhere((p) => p.agentId == 'a0');
-          await app.closePane(pane.id, swarmId: tab);
-          app.newSwarm();
-          await _put(app, app.activeSwarmId, 'm', 'a0');
-        });
-        await pump(tester, app, 'm', 'a0');
-        expect(
-          find.byKey(const ValueKey('pane-chip-leader')),
-          findsNothing,
-          reason: 'the new tab has no leader',
-        );
-        await pump(tester, app, 'm', 'a1');
-        expect(
-          find.byKey(const ValueKey('pane-chip-leader')),
-          findsNothing,
-          reason: 'the old tab\'s leader left it',
-        );
-        expect(app.leaderActionFor('m', 'a0'), 'make');
-      },
-    );
-
-    testWidgets(
-      'the focused leader pane offers Remove Leader, which clears it; not on an unfocused pane',
-      (tester) async {
-        late AppNotifier app;
-        late String tab;
-        await tester.runAsync(() async {
-          app = (await _started()).$1;
-          app.newSwarm();
-          tab = app.activeSwarmId;
-          await _put(app, tab, 'm', 'a0');
-          await _put(app, tab, 'm', 'a1');
-          await app.setTabLeader(tab, 'm', 'a0');
-          app.focusPane(app.panes.firstWhere((p) => p.agentId == 'a0').id);
-        });
-        await pump(tester, app, 'm', 'a1');
-        expect(
-          find.byKey(const ValueKey('pane-chip-remove-leader')),
-          findsNothing,
-          reason: 'unfocused, not the leader',
-        );
-        await pump(tester, app, 'm', 'a0');
-        expect(find.byKey(const ValueKey('pane-chip-leader')), findsOneWidget);
-        expect(find.byTooltip('Remove Leader'), findsOneWidget);
-        await tester.tap(find.byKey(const ValueKey('pane-chip-remove-leader')));
-        await tester.runAsync(_settle);
-        await tester.pump();
-        expect(app.tabLeader(tab), isNull);
-        expect(find.byKey(const ValueKey('pane-chip-leader')), findsNothing);
-      },
-    );
-
-    testWidgets('a member gets no Remove Leader link', (tester) async {
-      late AppNotifier app;
-      await tester.runAsync(() async {
-        app = (await _started(daemon: _Daemon(_shares(leader: 'm/a0')))).$1;
-        await _put(app, memberDeskTabId(_shared), 'm', 'a0');
-        app.selectSwarm(memberDeskTabId(_shared));
-        app.focusPane(app.panes.firstWhere((p) => p.agentId == 'a0').id);
-      });
-      await pump(tester, app, 'm', 'a0');
-      expect(
-        find.byKey(const ValueKey('pane-chip-remove-leader')),
-        findsNothing,
-      );
-    });
-
-    testWidgets(
-      'a refused Make Leader keeps the old leader and chip and tells the error',
-      (tester) async {
-        late AppNotifier app;
-        late _Api api;
-        late String tab;
-        await tester.runAsync(() async {
-          final started = await _started();
-          app = started.$1;
-          api = started.$2;
-          app.newSwarm();
-          tab = app.activeSwarmId;
-          await _put(app, tab, 'm', 'a0');
-          await _put(app, tab, 'm', 'a1');
-          await app.setTabLeader(tab, 'm', 'a0');
-          api.refuse = true;
-          await app.setTabLeader(tab, 'm', 'a1');
-        });
-        await pump(tester, app, 'm', 'a0');
-        expect(app.tabLeader(tab)?.agentId, 'a0');
-        expect(app.lastError, 'Choose a harness in this tab.');
-        expect(find.byKey(const ValueKey('pane-chip-leader')), findsOneWidget);
-      },
-    );
   });
 }

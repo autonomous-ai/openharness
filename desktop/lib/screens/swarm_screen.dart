@@ -2180,12 +2180,9 @@ class _SwarmScreenState extends State<SwarmScreen> {
         'restartAgent': _canExecuteCommand('agent.restart'),
         'shareAgent': _canExecuteCommand('agent.share'),
         'removeFromTab': _canRemoveFocusedFromTab,
-        'toggleLeader': _focusedLeaderAction != null,
         'toggleViewer': _canExecuteCommand('pane.toggle_viewer'),
         'toggleComposer': _canExecuteCommand('pane.toggle_composer'),
       },
-      // File's Make Leader / Remove Leader title, for the focused pane.
-      'leaderAction': ?_focusedLeaderAction,
       'canGoBack': _canStepHistory(-1),
       'canGoForward': _canStepHistory(1),
       'closedHistory': [
@@ -2720,8 +2717,6 @@ class _SwarmScreenState extends State<SwarmScreen> {
         if (_canRemoveFocusedFromTab && pane?.agentId != null) {
           unawaited(app.removeFromSharedTab(pane!.machineId, pane.agentId!));
         }
-      case 'toggleLeader':
-        _toggleFocusedLeader();
       case 'toggleTabActivity':
         _toggleTabActivity();
       case 'toggleViewer':
@@ -2872,7 +2867,6 @@ class _SwarmScreenState extends State<SwarmScreen> {
           'restartAgent',
           'shareAgent',
           'removeFromTab',
-          'toggleLeader',
           'toggleTabActivity',
           'toggleViewer',
           'toggleComposer',
@@ -3239,21 +3233,6 @@ class _SwarmScreenState extends State<SwarmScreen> {
     final pane = app.focusedPane;
     return pane?.agentId != null &&
         app.canRemoveFromSharedTab(pane!.machineId, pane.agentId!);
-  }
-
-  /// `'make'` or `'remove'` for the focused pane's harness, or null: what
-  /// File's Make Leader / Remove Leader and the palette offer.
-  String? get _focusedLeaderAction {
-    final pane = app.focusedPane;
-    return pane?.agentId == null
-        ? null
-        : app.leaderActionFor(pane!.machineId, pane.agentId!);
-  }
-
-  void _toggleFocusedLeader() {
-    final pane = app.focusedPane;
-    if (pane?.agentId == null) return;
-    unawaited(app.toggleLeaderOf(pane!.machineId, pane.agentId!));
   }
 
   Future<void> _shareAgent() => _dialog(() async {
@@ -7389,8 +7368,6 @@ class _SwarmScreenState extends State<SwarmScreen> {
     'navigation.commands': _showSearchCommands,
     'agent_messages.show': () => _showAgentMessages(app.activeSwarmId),
     'agent_messages.activity': _toggleTabActivity,
-    'agent_messages.make_leader': _toggleFocusedLeader,
-    'agent_messages.remove_leader': _toggleFocusedLeader,
     'shared_tab.invite': () => _invitePeople(app.activeSwarmId),
     'shared_tab.stop': () => _stopSharingTab(app.activeSwarmId),
     'shared_tab.leave': () => _leaveTab(app.activeSwarmId),
@@ -7464,12 +7441,6 @@ class _SwarmScreenState extends State<SwarmScreen> {
       return false;
     }
     if (id == 'keyboard.open_config') return _keymap.store != null;
-    if (id == 'agent_messages.make_leader') {
-      return _focusedLeaderAction == 'make';
-    }
-    if (id == 'agent_messages.remove_leader') {
-      return _focusedLeaderAction == 'remove';
-    }
     if (id == 'agent_messages.activity') return _tabActivityOffered;
     if (id.startsWith('agent_messages.')) {
       return app.agentMessagesOffered(app.activeSwarmId);

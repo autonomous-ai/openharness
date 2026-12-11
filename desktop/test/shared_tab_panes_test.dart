@@ -1,6 +1,6 @@
 // Harnesses in a shared tab (1c, C4): a person's drag, New Harness or Move Pane
 // adds an own harness to the tab; Remove from Tab and moving out take it off;
-// placement never adds; the pane header says Leader, Joining… and Sharing ended.
+// placement never adds; the pane header says Joining… and Sharing ended.
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -158,7 +158,6 @@ class _Daemon extends WsConn {
 Map<String, dynamic> _shares({
   List<String> foreign = const ['ma/a1'],
   List<String> own = const [],
-  String? leader,
   String ownerMachine = 'ma',
   List<Map<String, dynamic>> pending = const [],
 }) => {
@@ -176,12 +175,7 @@ Map<String, dynamic> _shares({
         'machineId': ownerMachine,
         'machinePublicKey': 'k',
       },
-      'leader': leader == null
-          ? null
-          : {
-              'machineId': leader.split('/').first,
-              'agentId': leader.split('/').last,
-            },
+      'leader': null,
       'members': [],
       'invites': [],
       'harnesses': [
@@ -338,8 +332,8 @@ Future<(AppNotifier, _Daemon)> _started({_Daemon? daemon}) async {
   addTearDown(app.dispose);
   await app.deskStartForTest();
   await _settle();
-  // A shared tab's harnesses message each other: the account's switch is on,
-  // which the Leader chip needs (final review I1).
+  // A shared tab's harnesses message each other: the account's switch is on
+  // (final review I1).
   await agentMessagesSwitch(app, true);
   expect(app.swarms.any((s) => s.id == _deskTab), isTrue);
   return (app, d);
@@ -943,40 +937,6 @@ void main() {
       ),
     );
 
-    testWidgets('Leader on the leading pane, nothing elsewhere', (
-      tester,
-    ) async {
-      late AppNotifier app;
-      await tester.runAsync(() async {
-        final started = await _started(
-          daemon: _Daemon(_shares(own: ['m/a0'], leader: 'm/a0')),
-        );
-        app = started.$1;
-        await app.assignAgentToPane(
-          null,
-          'm',
-          'a0',
-          swarmId: _deskTab,
-          focus: false,
-          intent: AttachIntent.automatic,
-        );
-        await app.assignAgentToPane(
-          null,
-          'm',
-          'a1',
-          swarmId: _deskTab,
-          focus: false,
-          intent: AttachIntent.automatic,
-        );
-        await app.sharedTabs.refresh();
-        await _settle();
-      });
-      await pumpChips(tester, app, 'm', 'a0');
-      expect(find.text('Leader'), findsOneWidget);
-      await pumpChips(tester, app, 'm', 'a1');
-      expect(find.text('Leader'), findsNothing);
-    });
-
     testWidgets(
       'Joining… while an add is pending, with the owner in the tooltip',
       (tester) async {
@@ -1022,13 +982,11 @@ void main() {
     );
 
     testWidgets(
-      'a foreign pane says its owner and View only; a leader foreign pane says Leader',
+      'a foreign pane says its owner and View only',
       (tester) async {
         late AppNotifier app;
         await tester.runAsync(() async {
-          final started = await _started(
-            daemon: _Daemon(_shares(leader: 'ma/a1')),
-          );
+          final started = await _started();
           app = started.$1;
           await app.sharedTabs.refresh();
           await _settle();
@@ -1058,7 +1016,6 @@ void main() {
         );
         await tester.pump();
         expect(find.text('View only'), findsOneWidget);
-        expect(find.text('Leader'), findsOneWidget);
         final detail = tester
             .widgetList<Text>(find.byType(Text))
             .firstWhere((t) => (t.data ?? '').startsWith('claude · Alice'));

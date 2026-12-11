@@ -56,7 +56,6 @@ class SharedHarnessBar extends StatelessWidget {
     this.onSelectViewer,
     this.onRetry,
     this.onRemove,
-    this.leader = false,
     this.viewOnly = true,
   });
 
@@ -74,9 +73,6 @@ class SharedHarnessBar extends StatelessWidget {
 
   /// Sharing ended: takes the pane off the desk, nothing else.
   final VoidCallback? onRemove;
-
-  /// This harness leads the shared tab.
-  final bool leader;
 
   /// The reader cannot type into it. False for a write share, whose band
   /// and keyboard already say who controls it (#5035).
@@ -192,7 +188,6 @@ class SharedHarnessBar extends StatelessWidget {
             ],
           ),
           if (viewOnly) Text('View only', style: DesktopChrome.metadata()),
-          if (leader) Text('Leader', style: DesktopChrome.metadata()),
         ],
       ),
     ],
