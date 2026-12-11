@@ -335,6 +335,21 @@ void main() {
     },
   );
 
+  testWidgets('under a window padding a row switch sends no terminal_resize', (
+    tester,
+  ) async {
+    final resizes = <String>[];
+    final app = _sizedListApp(20, resizes);
+    // The terminal's renderer leaves the window's padding out of its rows.
+    tester.view.padding = const FakeViewPadding(top: 40, bottom: 24);
+    await _mount(tester, app);
+    await _settle(tester);
+
+    await _expectSwitchResizesNothing(tester, app, resizes);
+    _expectShownSize(app);
+    await _unmount(tester, app);
+  });
+
   testWidgets(
     'a hidden pane resized in List keeps its size through a reconnect',
     (tester) async {
