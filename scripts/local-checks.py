@@ -231,6 +231,12 @@ def live_pr_body(event, env):
     return pull["body"] or ""
 
 
+def github_lines(text):
+    """text with each "\\r\\n" and lone "\\r" made "\\n": the line ends GitHub renders as a break, so CI reads the fence
+    a person sees. Not splitlines, which also breaks on "\\v", "\\f", "\\x85", U+2028 and others GitHub does not."""
+    return re.sub(r"\r\n?", "\n", text)
+
+
 def check(plan, event, read_body):
     """The receipts the plan requires, from the body read_body() gives; it is called only when one is required."""
     required = planned_checks(plan)
@@ -244,8 +250,8 @@ def check(plan, event, read_body):
     body = read_body()
     # Anything but one fence of JSON in a bounded body is no receipt: validate_receipts names what is missing.
     bounded = isinstance(body, str) and len(body) <= 65536
-    # GitHub keeps a body edited on the web with CRLF line ends, which FENCE does not match.
-    blocks = FENCE.findall(body.replace("\r\n", "\n")) if bounded else []
+    # GitHub keeps a body edited on the web with CRLF line ends, and may hold lone CRs; FENCE reads only "\n".
+    blocks = FENCE.findall(github_lines(body)) if bounded else []
     try:
         receipts = json.loads(blocks[0]) if len(blocks) == 1 else None
     except (ValueError, RecursionError):
