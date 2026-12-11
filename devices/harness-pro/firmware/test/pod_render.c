@@ -324,7 +324,6 @@ static bool need_screen(const char *screen)
         const ht_need_t one = M.needs.row[0];
         pod_model_needs(&M, &one, 1, 1, T0);
     }
-    if (!strcmp(page, "ignored") && !ht_needs_open(&M.needs, "n2", false, T0)) return false;   // api-client was on the glass too
     if (!ht_needs_open(&M.needs, id, false, T0)) return false;
     N.card.up = true;
     if (!strncmp(page, "ignored", 7)) {   // its ✕, to a daemon that takes needs.ignore
