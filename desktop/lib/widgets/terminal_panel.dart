@@ -1249,8 +1249,12 @@ class _TerminalPanelState extends State<TerminalPanel>
       final cellSize = renderTerminal.cellSize;
       final renderSize = renderTerminal.size;
       if (cellSize.width > 0 && cellSize.height > 0) {
+        // As the renderer counts them: its rows leave out the window's
+        // padding, which it reads from the same MediaQuery.
         final cols = renderSize.width ~/ cellSize.width;
-        final rows = renderSize.height ~/ cellSize.height;
+        final rows =
+            (renderSize.height - MediaQuery.paddingOf(context).vertical) ~/
+            cellSize.height;
         widget.session.reportViewport(cols, rows);
         // Hidden here means laid out at its shown size, but its renderer
         // reports nothing while hidden: it takes that size here, so showing
