@@ -4,6 +4,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/core/models.dart';
+import 'package:harness/shared/theme/app_icons.dart';
 import 'package:harness/shared/theme/app_theme.dart' as grid;
 import 'package:harness/shared/theme/appearance_prefs_store.dart';
 import 'package:harness/state/app_state.dart';
@@ -91,6 +92,8 @@ Finder _row(TerminalPane pane) =>
     find.byKey(ValueKey('pane-list-row:${pane.id}'));
 Finder _handle(TerminalPane pane) =>
     find.byKey(ValueKey('pane-list-handle:${pane.id}'));
+Finder _alert(TerminalPane pane) =>
+    find.byKey(ValueKey('pane-list-alert:${pane.id}'));
 Finder _lineOf(TerminalPane pane) =>
     find.byKey(ValueKey('pane-list-line:${pane.id}'));
 String? _line(WidgetTester tester, TerminalPane pane) =>
@@ -140,7 +143,7 @@ void main() {
       expect(working.line, 'Working · 5m · Studio');
       expect(working.needsPerson, isFalse);
 
-      // Needs the person: since the question, with ❗.
+      // Needs the person: since the question, with the alert.
       machine.blockedAgents['a1'] = _question(
         'a1',
         now.subtract(const Duration(minutes: 2)),
@@ -276,11 +279,18 @@ void main() {
     expect(mark(p[2]).activity, HarnessActivity.idle);
     expect(mark(p[2]).showIdle, isTrue, reason: 'a row shows idle too');
 
+    // The alert is an icon in the needs-input colour, never an emoji.
+    final alert = tester.widget<Icon>(_alert(p[1]));
+    expect(alert.icon, AppIcons.circleAlert);
+    expect(alert.color, mark(p[1]).color);
+    expect(alert.semanticLabel, HarnessActivity.needsInput.label);
     expect(
-      find.descendant(of: _row(p[1]), matching: find.text('❗')),
+      find.descendant(of: _row(p[1]), matching: _alert(p[1])),
       findsOneWidget,
     );
-    expect(find.text('❗'), findsOneWidget, reason: 'only where it is needed');
+    expect(_alert(p[0]), findsNothing, reason: 'only where it is needed');
+    expect(_alert(p[2]), findsNothing, reason: 'only where it is needed');
+    expect(find.text('❗'), findsNothing);
   });
 
   testWidgets(
@@ -509,10 +519,7 @@ void main() {
       });
       await tester.pump();
 
-      expect(
-        find.descendant(of: _row(p[3]), matching: find.text('❗')),
-        findsOneWidget,
-      );
+      expect(_alert(p[3]), findsOneWidget);
       expect(app.panes, p);
       expect([for (final pane in p) tester.getTopLeft(_row(pane))], before);
       expect(app.paneListSelected, p[1]);
