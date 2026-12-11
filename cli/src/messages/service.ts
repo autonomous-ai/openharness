@@ -513,7 +513,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       if (message.tabId === REPLIED_TAB || message.tabId === HACHI_TAB) return message.text
       const roster = rosterOf(delivery.agentId)
       const text = rendered(message, account?.accountId, message.file && received.path(message.id, message.file), fromTabOf(message, delivery.agentId))
-      return roster && store.state.noted[delivery.agentId] !== roster.signature ? `${roster.text}\n\n${text}` : text
+      return roster && store.state.noted[delivery.agentId] !== roster.signature && !noteHeld(delivery.agentId) ? `${roster.text}\n\n${text}` : text
     },
     changed: (status, delivery) => localChanged(status, delivery),
     writable: () => options.changed?.(),
@@ -617,8 +617,8 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     const full = { ...status, machineId: self() }
     if (status.state === 'delivered') {
       const roster = rosterOf(delivery.agentId)
-      // The note rode with this message: the agent has it.
-      if (roster) { store.state.noted[delivery.agentId] = roster.signature; withdrawNote(delivery.agentId) }
+      // The note rode with this message: the agent has it. A note held rode with none (`noteHeld`).
+      if (roster && !noteHeld(delivery.agentId)) { store.state.noted[delivery.agentId] = roster.signature; withdrawNote(delivery.agentId) }
     }
     if (store.status(full)) tellWindows(full.messageId)
     options.changed?.()
@@ -1242,6 +1242,13 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
    *  has neither answered nor failed an ask since this service started (`answeredOnce`). */
   const awaited = (member: Member): boolean => member.machineId !== self() && !foreign(member) && directory.ownMachine(member.machineId)
     && !toldName(member, undefined) && !answeredOnce.has(member.machineId)
+  /** Whether a noted harness's new note is held, by the pump and by the message it would ride with: while it names a
+   *  tabmate only by its placeholder (`harness-<id>`) because that tabmate's computer has not answered since this service
+   *  started (`awaited`). After a restart, a computer still away gave every harness its note again with placeholders and
+   *  id assignees (#5166). Its first answer or failed ask, within its ask's 8 s, looks at the notes again (`learnNames`),
+   *  and the note then goes as it is. */
+  const noteHeld = (agentId: string): boolean => store.state.noted[agentId] !== undefined
+    && directory.peers({ machineId: self(), agentId }).some(awaited)
 
   /** Give each local agent the roster note it has not read: through its hook only, never typed. Off, take each back. */
   function notesPump(): void {
@@ -1264,18 +1271,12 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       // Read for the next look and for `harness send` alone: a branch never changes the note's signature.
       void branchesFor({ machineId: self(), agentId: session.agentId })
       // Only another machine can name its agents: a teammate here with no harness is stopped, and has no name to ask.
-      const peers = directory.peers({ machineId: self(), agentId: session.agentId })
-      unknown.push(...peers.filter((m) => m.machineId !== self() && !teammate(m).known))
-      const noted = store.state.noted[session.agentId]
-      if (noted === roster.signature) { withdrawNote(session.agentId); continue }
+      unknown.push(...directory.peers({ machineId: self(), agentId: session.agentId }).filter((m) => m.machineId !== self() && !teammate(m).known))
+      if (store.state.noted[session.agentId] === roster.signature) { withdrawNote(session.agentId); continue }
       const current = store.state.notes[session.agentId]
       const pane = inboxPane(session)
       if (current?.signature === roster.signature && current.pane === pane && inbox.waiting(current.pane, current.key)) continue
-      // A noted harness's note is held while it names a tabmate only by its placeholder (`harness-<id>`) because that
-      // tabmate's computer has not answered since this service started: after a restart, a computer still away gave
-      // every harness its note again with placeholders and id assignees (#5166). Its first answer or failed ask, within
-      // its ask's 8 s, looks at the notes again (`learnNames`), and the note then goes as it is.
-      if (noted !== undefined && peers.some(awaited)) continue
+      if (noteHeld(session.agentId)) continue
       withdrawNote(session.agentId)
       const noteKey = `0note-${roster.signature}`
       try {
