@@ -43,6 +43,9 @@ class _SharingConnection extends WsConn {
   // Each harness's invitations and link, as the owner's daemon keeps them.
   final invited = <String, List<String>>{};
   final links = <String, String>{};
+  // The daemon's refusal of every share request: a guest asking, or a
+  // sharing service that is down.
+  String? refusal;
   @override
   Future<Map<String, dynamic>> request(
     String type, {
@@ -52,6 +55,9 @@ class _SharingConnection extends WsConn {
     if (!type.startsWith('harness_share_')) return {};
     final agentId = payload['agentId'] as String;
     shares.add((type, agentId));
+    if (refusal case final code?) {
+      throw WsRequestFailure(responseType: '${type}_result', code: code);
+    }
     final people = invited.putIfAbsent(agentId, () => []);
     switch (type) {
       case 'harness_share_invite':
@@ -517,6 +523,74 @@ void main() {
       expect(action['text'], '● Sharing · 2');
       expect(action['dot'], grid.AppPalette.accent.toARGB32());
       expect(action['background'], isNull, reason: "the bar's own surface");
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  for (final native in [false, true]) {
+    testWidgets(
+      'a failed share ask is asked again at the next focus, never on each rebuild (native=$native)',
+      (tester) async {
+        const channel = MethodChannel('harness/swarm_tabs');
+        final messenger = tester.binding.defaultBinaryMessenger;
+        messenger.setMockMethodCallHandler(channel, (_) async => true);
+        addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+        connection.refusal = 'SHARING_UNAVAILABLE';
+        app.shareStatus.clear(); // Not yet known: the footer asks.
+        final first = app.adoptSessionForTest(terminal('a0', input));
+        final second = app.adoptSessionForTest(terminal('a1', input));
+        app.focusPane(first.id);
+        await mount(tester, native: native);
+        for (var i = 0; i < 3; i++) {
+          app.notifyListeners();
+          await tester.pump();
+        }
+        expect(connection.shares, [
+          ('harness_share_list', 'a0'),
+        ], reason: 'a rebuild asks nothing again');
+        app.focusPane(second.id);
+        await tester.pump();
+        app.focusPane(first.id);
+        await tester.pump();
+        expect(connection.shares, [
+          ('harness_share_list', 'a0'),
+          ('harness_share_list', 'a1'),
+          ('harness_share_list', 'a0'),
+        ]);
+        await tester.pumpWidget(const SizedBox());
+      },
+    );
+  }
+
+  testWidgets(
+    'a harness on a computer shared with this account asks its owner nothing',
+    (tester) async {
+      // The owner's daemon refuses a guest every share request.
+      connection.refusal = 'GUEST_NOT_ALLOWED';
+      app.shareStatus.clear();
+      app.machineStates['m'] =
+          MachineState(
+              const Machine(
+                machineId: 'm',
+                authMode: MachineAuthMode.remote,
+                machineShare: MachineShare(
+                  ownerName: 'Dee',
+                  ownerEmail: 'dee@example.com',
+                  via: 'email',
+                  added: true,
+                ),
+              ),
+            )
+            ..nodeOnline = true
+            ..agents = const [Agent(id: 'a0', name: 'Guest agent')];
+      app.adoptSessionForTest(terminal('a0', input));
+      await mount(tester);
+      app.notifyListeners();
+      await tester.pump();
+      expect(connection.shares, isEmpty);
+      final shown = tester.widget<WorkspaceShareButton>(button);
+      expect(shown.share, isNull);
+      expect(shown.onPressed, isNull);
       await tester.pumpWidget(const SizedBox());
     },
   );
