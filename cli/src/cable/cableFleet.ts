@@ -204,15 +204,24 @@ export class CableFleet {
   /** The eye dock's opener: a dial session's checks, around the opening and after it, at the Eye's rate. */
   private readonly openEye: OpenEyePort = async (port, onData, onClosed) => {
     if (this.stopped || !this.canUseUsb(true)) return null
-    // Somebody's flash or monitor, as for a dial: two readers on one tty interleave bytes.
-    if (await this.inUse(port.path)) {
+    const held = () => {
       // Fixed words: the Eye's macOS callout name carries its USB serial number.
       if (!this.heldNotes.has(port.path)) this.host.log('[eye] link · port held by another program')
       this.heldNotes.add(port.path)
       return null
     }
+    // Somebody's flash or monitor, as for a dial: two readers on one tty interleave bytes. Not asked on Windows: there
+    // the probe is harness-serial opening the port, each open reboots the Eye, and a COM port is exclusive, so the
+    // open itself fails with EBUSY while another program holds it.
+    if (process.platform !== 'win32' && await this.inUse(port.path)) return held()
+    let opened: CablePort
+    try {
+      opened = await this.open(port.path, onData, onClosed, { baud: EYE_BAUD })
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'EBUSY') return held()
+      throw error
+    }
     this.heldNotes.delete(port.path)
-    const opened = await this.open(port.path, onData, onClosed, { baud: EYE_BAUD })
     if (this.stopped || !this.canUseUsb(true)) {
       await opened.close('USB ownership changed while opening')
       return null
