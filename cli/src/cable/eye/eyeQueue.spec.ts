@@ -159,23 +159,27 @@ describe('the Eye line', () => {
     for (const message of sent) expect(['eye.look', 'eye.close', 'eye.queue']).toContain(message.t)
   })
 
-  it('an Eye turned off mid-capture ends the ask as off', () => {
+  it('an Eye turned off mid-capture ends the ask as off at once, and nothing it sends after is delivered', () => {
     ready()
     const a = ask(1)
     const b = ask(2)
+    queue.heard({ t: 'eye.frame.begin', ask: askId(1), bytes: JPEG.length, sha256: sha(JPEG), w: 640, h: 480, mime: 'image/jpeg' })
     queue.heard(state(false))
-    // The host waits for the Eye's own word: the Eye stops the capture and says so.
-    expect(a.c.dones).toEqual([])
-    fail(askId(1), 'off')
     expect(a.c.dones).toEqual([{ done: 4, why: EYE_WHY.off }])
     expect(b.c.dones).toEqual([{ done: 4, why: EYE_WHY.off }])
+    expect(queue.capturing()).toBe(false)
+
+    // The frame the Eye was sending, then its own eye.fail off: both for an ask that ended.
+    queue.data('img', JPEG)
+    queue.heard({ t: 'eye.frame.end', ask: askId(1) })
+    fail(askId(1), 'off')
+    expect(writes).toBe(0)
+    expect(a.c.dones).toHaveLength(1)
     expect(looks()).toHaveLength(1)
     expect(outcomes()).toEqual(['fail-off', 'fail-off'])
-
-    frame(askId(1))
-    expect(writes).toBe(0)
     expect(logs).toContain('[eye] unasked data')
-    expect(queue.capturing()).toBe(false)
+    // Off is the Eye's own: it stopped the capture itself, so the host closes nothing.
+    expect(sent.filter((message) => message.t === 'eye.close')).toEqual([])
   })
 
   it("an ask waits for the Eye's first eye.state and is never failed as off by a default", () => {
