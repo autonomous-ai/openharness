@@ -90,6 +90,40 @@ static void draw_test_edge_softening(void)
     CHECK((light >> 11) >= 16 && (light >> 11) <= 20);  // 154/256 of the way to the (white) ground: a mid grey
 }
 
+// pod_cell16_crisp (the holiday art, #5141) softens no edge at any zoom: a dark red cell on the edge over white keeps its colour where
+// pod_cell16 lightens it. Below 1x it is sampled, not averaged: every glass pixel is the ground or the red, none a mix. One run.
+static void draw_test_crisp(void)
+{
+    static const uint16_t pal[] = {0, 0x229a};   // none, a dark red (native 0x9a22, lum < SOFT_BELOW) in panel order
+    uint8_t cells[8 * 8];
+    memset(cells, 1, sizeof cells);
+    cells[0] = cells[63] = 0;   // two transparent corners
+    for (unsigned cell = 1; cell <= 2; cell++) {
+        ht_cell_frame_t f = {8, 8, (uint8_t)cell, pal, cells, NULL, NULL, NULL};
+        static const unsigned zooms[] = {16, 32, 13, 8};
+        for (unsigned z = 0; z < 4; z++) {
+            ht_scene_t soft, crisp;
+            ht_scene_clear(&soft, 0); ht_scene_clear(&crisp, 0);
+            CHECK(pod_cell16(&soft, 4, 4, &f, zooms[z]) && pod_cell16_crisp(&crisp, 4, 4, &f, zooms[z]));
+            CHECK(soft.count == 1 && crisp.count == 1 && crisp.runs[0].text[2] == 1 && soft.runs[0].text[2] == 0);
+            draw_over(&crisp, 0xffff);
+            if (zooms[z] >= 16) {
+                CHECK(px(4, 4 + (int)cell * zooms[z] / 16) == 0x9a22);   // the left edge, row 1: its own colour
+                draw_over(&soft, 0xffff);
+                CHECK(px(4, 4 + (int)cell * zooms[z] / 16) != 0x9a22);   // softened toward the white
+            } else {
+                unsigned red = 0;
+                for (int y = 0; y < H; y++)
+                    for (int x = 0; x < W; x++) { CHECK(px(x, y) == 0xffff || px(x, y) == 0x9a22); red += px(x, y) == 0x9a22; }
+                CHECK(red + 2 * (unsigned)(crisp.runs[0].w + crisp.runs[0].pro_height) >= (unsigned)(crisp.runs[0].w * crisp.runs[0].pro_height));
+                CHECK(px(4 + crisp.runs[0].w / 2, 4 + crisp.runs[0].pro_height / 2) == 0x9a22);
+                draw_over(&soft, 0xffff);
+                CHECK(px(4, 4 + crisp.runs[0].pro_height / 2) != 0x9a22);   // the resampler mixes the softened edge with the white
+            }
+        }
+    }
+}
+
 // Edge softening mixes toward the pixel under the art, never toward a fixed white: over a lavender ground no pixel
 // in the pet's box is white, and every pixel the art leaves empty is the ground, whichever ground it is.
 static void draw_test_no_white_halo(void)
@@ -1090,6 +1124,7 @@ static void draw_test_patch_bakes_apart(void)
 
 int main(void)
 {
+    draw_test_crisp();
     draw_test_tall_frame();
     draw_test_corner_cover_fast_path();
     draw_test_rect_aa_stroke();

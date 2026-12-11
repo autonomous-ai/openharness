@@ -82,6 +82,9 @@ Codex is HD and is not imported: `firmware/scripts/upscale_codex.py` upscales th
 The generator copies the round's Codex timings and geometry as literals, so a retime on the round does not propagate: update them by hand.
 `test/codex_size.py` holds its on-screen size.
 
+From 1 to 25 December by the device's local date (none without one), Claude and Codex wear a Santa hat, done has a gift and their
+room and Talk snow (`pod_xmas_on`, `pod_pet_season`). `firmware/scripts/gen_pro_xmas.sh` builds the art into `firmware/main/pod/pets_xmas.c`.
+
 ## Size
 
 No Wi-Fi: the Pro talks over the cable only, and the module's ESP32-C5 is held in reset. Fonts 42 and 56 carry masks

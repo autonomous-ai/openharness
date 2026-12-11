@@ -4862,7 +4862,152 @@ static void needs_check_takes_no_touch(void) {
 }
 
 
+// The holiday look (#5141): the glue switches it by the device's local date alone, on every render: the hat (the one crisp run) and
+// the room's snow from 1 to 25 December, today's look outside it and while the wall clock is unset.
+static int crisp_runs(void) { int n = 0; for (int i = 0; i < S.count; i++) n += S.runs[i].pro_kind == POD_CELL && S.runs[i].text[2]; return n; }
+static bool flakes_run(const ht_run_t *r) { return r->pro_kind < POD_KIND_BASE && r->fg == ht_rgb(0xF6F3EE) && (r->w == 2 || r->w == 4); }
+static int flakes(void) {
+    int n = 0;
+    for (int i = 0; i < S.count; i++) n += flakes_run(&S.runs[i]);
+    return n;
+}
+static void xmas_by_the_wall(void) {
+    fresh();
+    to_agent(0, 1);   // a2, Codex, resting: its room
+    render(2000);
+    const uint32_t today = pod_view_next_ms(&U.nav, &U.model, 2000);
+    CHECK(crisp_runs() == 0 && flakes() == 0);
+    pod_model_wall(&U.model, 1797163200u, 0, true, 2000);   // 13 Dec
+    render(2000);
+    CHECK(crisp_runs() == 1 && flakes() == POD_SNOW_FLAKES);
+    // The snow steps every 3 beats: where no pet step is due before it, the room wakes for the snow's next step, not the next beat,
+    // and two renders within one step draw the same flakes.
+    unsigned snow_wakes = 0;
+    for (uint32_t t = 2000; t < 8000; t += 7) {
+        const uint32_t snow = 3 * POD_PH_ANIM_MS - t % (3 * POD_PH_ANIM_MS);
+        if (pod_pet_next_beat_ms("codex", POD_SCENE_REST, t, 0) <= snow || snow < POD_PH_ANIM_MS) continue;
+        snow_wakes++;
+        CHECK(pod_view_next_ms(&U.nav, &U.model, t) == snow);
+        render(t);
+        static ht_run_t a[POD_SNOW_FLAKES];
+        int n = 0;
+        for (int i = 0; i < S.count && n < POD_SNOW_FLAKES; i++) if (flakes_run(&S.runs[i])) a[n++] = S.runs[i];
+        render(t + snow - 1);
+        n = 0;
+        for (int i = 0; i < S.count && n < POD_SNOW_FLAKES; i++) if (flakes_run(&S.runs[i])) CHECK(!memcmp(&a[n++], &S.runs[i], sizeof a[0]));
+        CHECK(n == POD_SNOW_FLAKES);
+    }
+    CHECK(snow_wakes > 50);
+    act(POD_A_TALK, 0);   // Talk: the same pet, the same snow
+    render(2000);
+    CHECK(top()->view == POD_V_TALK && crisp_runs() == 1 && flakes() == POD_SNOW_FLAKES);
+    pod_nav_init(&U.nav);
+    to_agent(0, 1);
+    pod_model_wall(&U.model, 1796083199u, 0, true, 2000);   // 30 Nov 23:59:59
+    render(2000);
+    CHECK(crisp_runs() == 0 && flakes() == 0 && pod_view_next_ms(&U.nav, &U.model, 2000) == today);
+    render(3000);   // a second on, it is 1 December
+    CHECK(crisp_runs() == 1);
+    pod_model_wall(&U.model, 1798243200u, 0, true, 3000);   // 26 Dec
+    render(3000);
+    CHECK(crisp_runs() == 0 && flakes() == 0);
+    // The cards draw the hat but no snow: Home's Working card (a1, Claude, works).
+    pod_model_wall(&U.model, 1797163200u, 0, true, 3000);
+    pod_nav_init(&U.nav);
+    act(POD_A_SCROLL, POD_HOME_WORKING);
+    render(3000);
+    CHECK(crisp_runs() >= 1 && flakes() == 0);
+    pod_model_reset(&U.model);   // no wall: out of season again for the tests after this one
+    render(3000);
+    CHECK(crisp_runs() == 0);
+}
+
+// In season a working pet's thought never lands on its hat: a two-line thought held at the top of the glass whose bubble or dots would
+// reach the hat is one row, cut with the ellipsis, so the bubble and its dots stay clear of the hat's ink at every step (#5141 review).
+static bool hat_ink(int *x0, int *y0, int *x1, int *y1) {
+    static ht_scene_t h;
+    static uint16_t px[720 * 720];
+    ht_scene_clear(&h, 0);
+    for (int i = 0; i < S.count; i++) if (S.runs[i].pro_kind == POD_CELL && S.runs[i].text[2]) h.runs[h.count++] = S.runs[i];
+    if (h.count != 1) return false;
+    ht_raster(&h, (ht_rect_t){0, 0, 720, 720}, px);
+    *x0 = *y0 = 720; *x1 = *y1 = -1;
+    for (int y = 0; y < 720; y++)
+        for (int x = 0; x < 720; x++)
+            if (px[y * 720 + x]) { if (x < *x0) *x0 = x; if (y < *y0) *y0 = y; if (x > *x1) *x1 = x; if (y > *y1) *y1 = y; }
+    return *x1 >= 0;
+}
+// The working thought's bubble (x 40, 560 wide): its height, 88 for one row and 132 for two; 0 when none is drawn.
+static int thought_h(void) {
+    for (int i = 0; i < S.count; i++) if (S.runs[i].x == 40 && S.runs[i].w == 560 && S.runs[i].pro_kind < POD_KIND_BASE) return S.runs[i].pro_height;
+    return 0;
+}
+// A working agent `id` (the tab's `idx`), Claude's builder when `alt`, with a two-row activity: out of season today's two rows; in
+// season, where its hat rises over the pet, one row, and the bubble and its dots clear of the hat at every step of the loop.
+static void thought_clears_the_hat(const char *id, int idx, bool alt) {
+    fresh();
+    pod_model_turn(&U.model, id, "started", NULL, 0, 10);
+    pod_model_turn(&U.model, id, "activity", "Fixed the cable resync. Tests pass on the host and the device, and the frame is back.", 20, 10);
+    ((pod_agent_t *)pod_model_find(&U.model, id))->work_alt = alt;
+    to_agent(0, idx);
+    render(2000);
+    CHECK(thought_h() == 132);   // out of season: two rows, as today
+    pod_model_wall(&U.model, 1797163200u, 0, true, 2000);   // 13 Dec
+    for (uint32_t t = 2000; t < 6000; t += 100) {
+        render(t);
+        CHECK(thought_h() == 88);
+        int x0, y0, x1, y1;
+        CHECK(hat_ink(&x0, &y0, &x1, &y1));
+        for (int i = 0; i < S.count; i++) {
+            const ht_run_t *r = &S.runs[i];
+            if (r->pro_kind == POD_CELL || flakes_run(r) || r->y + r->pro_height <= 96) continue;   // the pet, its hat, the snow, the name
+            const bool clear = r->x > x1 || r->x + r->w <= x0 || r->y > y1 || r->y + r->pro_height <= y0;
+            if (!clear) fprintf(stderr, "%s t %u run %d (%d,%d %dx%d) over the hat (%d,%d)-(%d,%d)\n", id, t, i, r->x, r->y, r->w, r->pro_height, x0, y0, x1, y1);
+            CHECK(clear);
+        }
+    }
+    pod_model_reset(&U.model);
+}
+static void xmas_thought_clears_the_hat(void) {
+    thought_clears_the_hat("a2", 1, false);   // Codex working
+    thought_clears_the_hat("a1", 0, true);    // Claude's builder (WORK_ALT, its hat rises 14 px)
+}
+
+// The holiday look is Claude's and Codex's: a Muse room and Muse's Talk in December are today's runs and wake, with no snow.
+static void xmas_not_muse(void) {
+    static ht_scene_t today[40];
+    static uint32_t wake[40];
+    for (int x = 0; x < 2; x++) {
+        memset(&U, 0, sizeof U);
+        pod_ui_init(&U);
+        pod_model_reset(&U.model);
+        pod_model_agent(&U.model, "m1", "Muse", "muse", "mac");
+        pod_model_agents_end(&U.model);
+        static const char *ids[] = {"m1"};
+        const char *const *tabs[1] = {ids};
+        uint8_t cnt[1] = {1};
+        cable_swarm_t it[1] = {{"s1", "Build", 1, 1}};
+        pod_model_swarms(&U.model, it, tabs, cnt, 1, "s1", NULL, 0);
+        U.model.linked = true;
+        to_agent(0, 0);
+        pod_model_wall(&U.model, x ? 1797163200u : 1798761600u, 0, true, 2000);   // 13 Dec 2026, or 1 Jan 2027
+        for (int k = 0; k < 40; k++) {
+            const uint32_t t = 2000 + (uint32_t)k * 97;
+            if (k == 20) act(POD_A_TALK, 0);   // Muse's Talk
+            render(t);
+            if (!x) { today[k] = S; wake[k] = pod_view_next_ms(&U.nav, &U.model, t); continue; }
+            if (S.count != today[k].count) fprintf(stderr, "muse k %d: %d runs, today %d\n", k, S.count, today[k].count);
+            CHECK(S.count == today[k].count && !memcmp(S.runs, today[k].runs, sizeof S.runs[0] * (size_t)S.count));
+            CHECK(pod_view_next_ms(&U.nav, &U.model, t) == wake[k] && flakes() == 0);
+        }
+    }
+    pod_model_reset(&U.model);
+}
+
 int main(void) {
+    xmas_by_the_wall();
+    xmas_not_muse();
+    xmas_thought_clears_the_hat();
     notify_while_looking();
     overview_pages();
     bottom_up_goes_back();

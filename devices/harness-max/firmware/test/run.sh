@@ -108,6 +108,7 @@ cc "${cflags[@]}" -I"$fw/main/app" -I"$pro/main/display" -I"$pro/main" -I"$pro/m
    "$out/pro_fonts.c" \
    "$pro/main/display/terminal.c" "$pro/main/display/pro_canvas.c" "$pro/main/pod/pod_draw.c" \
    "$pro/main/pod/pod_pet.c" "$pro/main/pod/pets.c" "$pro/main/pod/pets_ask.c" "$pro/main/pod/pets_codex.c" \
+   "$pro/main/pod/pets_xmas.c" \
    "$pro/main/pod/engine_logos.c" "$pro/main/pod/pod_shared.c" "$pro/main/pod/pod_time.c" \
    "$pro/main/pod/pod_model.c" "$pro/main/pod/needs.c"
 "$out/test_max_view"

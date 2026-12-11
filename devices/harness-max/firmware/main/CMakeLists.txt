@@ -50,6 +50,7 @@ idf_component_register(
         "${PRO_MAIN}/pod/pets.c"
         "${PRO_MAIN}/pod/pets_ask.c"
         "${PRO_MAIN}/pod/pets_codex.c"
+        "${PRO_MAIN}/pod/pets_xmas.c"
         "${PRO_MAIN}/pod/pod_apps.c"
         "${PRO_MAIN}/pod/pod_card.c"
         "${PRO_MAIN}/pod/pod_draw.c"

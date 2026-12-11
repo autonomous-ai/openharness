@@ -2,7 +2,7 @@
 // opaque near-white pixels connected (4-way) to the outside of the art -- background baked into the frames.
 // Also scans the source frames: near-white palette cells reachable from a frame's transparent border.
 //   cc -std=c11 -O1 -I $h -I main \
-//      -o out test/pod_pet_ground.c $p/{engine_logos,pets,pod_draw,pod_pet}.c $h/{pro_canvas,terminal}.c $g
+//      -o out test/pod_pet_ground.c $p/{engine_logos,pets,pets_ask,pets_codex,pets_xmas,pod_draw,pod_pet}.c $h/{pro_canvas,terminal}.c $g
 //   out <ground-rgb-hex> <dir>      writes <dir>/pet-ground-<engine>.ppm (convert to PNG separately)
 #include <stdio.h>
 #include <stdlib.h>

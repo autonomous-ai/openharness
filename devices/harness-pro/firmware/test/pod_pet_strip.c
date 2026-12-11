@@ -2,7 +2,7 @@
 // Build and run from devices/harness-pro/firmware, with fonts from scripts/gen_fonts.py --out $g:
 //   h=main/display; p=main/pod; g=/tmp/pro_fonts.c
 //   cc -std=c11 -O1 -I $h -I main \
-//      -o /tmp/claude-503/pod_pet_strip test/pod_pet_strip.c $p/{engine_logos,pets,pod_draw,pod_pet}.c \
+//      -o /tmp/claude-503/pod_pet_strip test/pod_pet_strip.c $p/{engine_logos,pets,pets_ask,pets_codex,pets_xmas,pod_draw,pod_pet}.c \
 //      $h/{pro_canvas,terminal}.c $g
 //   /tmp/claude-503/pod_pet_strip /tmp/claude-503/pod_pets.ppm
 // One row per engine x scene (REST WORK ASK RELAX LISTEN SEND), four 270 px cells per row (clock 0, 400, 900, 1700 ms).
