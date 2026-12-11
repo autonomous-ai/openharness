@@ -297,6 +297,25 @@ describe('eyeLink', () => {
     expect(opens).toHaveLength(2)
   })
 
+  it('a port with no attachment id (Windows) is opened once per plug-in, also once its stored 10 min have passed', async () => {
+    let now = 1_000_000
+    const { eye, link, open, opens } = make(undefined, new DialVerdicts(undefined, () => now))
+    const port: DialPort = { ...eyePort(), session: undefined }
+    link.seen([port], open)
+    await settle()
+    eye.hello('harness')
+    await settle()
+    now += 11 * 60_000
+    link.seen([port], open)
+    await settle()
+    expect(opens).toHaveLength(1)
+    // Unplugged and listed again: opened once more.
+    link.seen([], open)
+    link.seen([port], open)
+    await settle()
+    expect(opens).toHaveLength(2)
+  })
+
   it('a bad hello is not kept across a restart: it names the Eye, a firmware fault', async () => {
     const file = join(mkdtempSync(join(tmpdir(), 'eye-verdicts-')), 'dial-ports.json')
     const first = make(undefined, new DialVerdicts(file))
