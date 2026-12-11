@@ -5,6 +5,8 @@ import io
 import json
 import os
 from pathlib import Path
+import py_compile
+import shutil
 import subprocess
 import tempfile
 import types
@@ -848,6 +850,50 @@ class MergeTests(unittest.TestCase):
         self.assertEqual(result["status"], "not_merged")
         self.assertEqual(result["error"], "bad artifact")
         self.assertEqual(self.client.writes, [])
+
+
+class MakeTargetTests(unittest.TestCase):
+    """make merge-pr runs only the reviewed source: no module a PR adds beside it, no bytecode a PR commits."""
+
+    def merge_pr(self, plant, args="--help"):
+        root = Path(__file__).resolve().parents[2]
+        with tempfile.TemporaryDirectory() as folder:
+            copy, temporary = Path(folder) / "clone", Path(folder) / "tmp"
+            temporary.mkdir()
+            shutil.copytree(root / "scripts", copy / "scripts", ignore=shutil.ignore_patterns("tests", "__pycache__"))
+            shutil.copy(root / "Makefile", copy)
+            plant(copy / "scripts")
+            done = subprocess.run(["make", "--no-print-directory", "merge-pr", f"ARGS={args}"], cwd=copy, timeout=60,
+                                  env=dict(os.environ, TMPDIR=str(temporary)), capture_output=True, text=True)
+            self.assertEqual(list(temporary.iterdir()), [])  # the bytecode folder is removed, pass or fail
+        return done
+
+    def test_a_module_beside_the_helper_never_shadows_a_standard_one(self):
+        def plant(scripts):
+            (scripts / "json.py").write_text("print('planted json ran')\nraise SystemExit(7)\n")
+        done = self.merge_pr(plant)
+        self.assertNotIn("planted json ran", done.stdout)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("usage: merge-validated-pr.py", done.stdout)
+
+    def test_committed_bytecode_never_runs_in_place_of_the_reviewed_source(self):
+        tag = subprocess.check_output(["python3", "-I", "-c", "import sys; print(sys.implementation.cache_tag)"],
+                                      text=True, timeout=30).strip()
+
+        def plant(scripts):
+            source = scripts.parent / "planted.py"
+            source.write_text("print('planted bytecode ran')\nraise SystemExit(8)\n")
+            py_compile.compile(str(source), cfile=str(scripts / "__pycache__" / f"record-ci-validation.{tag}.pyc"),
+                               invalidation_mode=py_compile.PycInvalidationMode.UNCHECKED_HASH, doraise=True)
+        done = self.merge_pr(plant)
+        self.assertNotIn("planted bytecode ran", done.stdout)
+        self.assertEqual(done.returncode, 0, done.stderr)
+
+    def test_the_helpers_failure_still_fails_the_target(self):
+        done = self.merge_pr(lambda scripts: None, args="0 --reviewed-head x --reviewed-base y")
+        self.assertEqual(done.returncode, 2)
+        self.assertIn("supply positive IDs", done.stderr)
+        self.assertIn("Error 2", done.stderr)
 
 
 class FakeClient:
