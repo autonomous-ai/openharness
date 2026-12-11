@@ -1,9 +1,9 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { CORE_FILES, CORE_SPECS, readPathList } from './coreGate.js'
-import { coreSpecs, renderCoreSpecs } from './coreSpecs.js'
+import { assertCoreSpecsCurrent, coreSpecs, renderCoreSpecs } from './coreSpecs.js'
 
 const SRC = join(__dirname, '..')
 
@@ -66,13 +66,31 @@ describe('the specs that guard a listed file', () => {
     writeFileSync(file, text)
     expect(readPathList(file)).toEqual(['lib/a.spec.ts', 'other/static.spec.ts'])
   })
+
+  describe('the committed list', () => {
+    const listed = ['lib/a.spec.ts', 'lib/a.test.ts', 'lib/a.windows.spec.ts', 'other/actual.spec.ts', 'other/doMock.spec.ts',
+      'other/dynamic.spec.ts', 'other/folder.spec.ts', 'other/mock.spec.ts', 'other/reexport.spec.ts', 'other/static.spec.ts']
+    beforeAll(() => write(CORE_FILES, '# The listed files.\nlib/a.ts\nlib/dir/index.ts\n'))
+
+    it('is current as the generator renders it, also with a Windows checkout\'s CRLF line ends', () => {
+      write(CORE_SPECS, renderCoreSpecs(listed))
+      expect(() => assertCoreSpecsCurrent(src)).not.toThrow()
+      write(CORE_SPECS, renderCoreSpecs(listed).replace(/\n/g, '\r\n'))
+      expect(() => assertCoreSpecsCurrent(src)).not.toThrow()
+    })
+
+    it('missing a guarding spec is stale: the check names the fix and leaves the file as it was', () => {
+      write(CORE_SPECS, renderCoreSpecs(listed.filter((spec) => spec !== 'other/static.spec.ts')))
+      const before = readFileSync(join(src, CORE_SPECS))
+      expect(() => assertCoreSpecsCurrent(src)).toThrow(
+        `src/${CORE_SPECS} is out of date: run \`npx tsx scripts/gen-core-specs.ts\` in cli/ and commit it.`)
+      expect(readFileSync(join(src, CORE_SPECS)).equals(before)).toBe(true)
+    })
+  })
 })
 
 it(`src/${CORE_SPECS} is current: every spec that guards a file of src/${CORE_FILES}`, () => {
-  expect(
-    readPathList(join(SRC, CORE_SPECS)),
-    `src/${CORE_SPECS} is out of date: run \`npx tsx scripts/gen-core-specs.ts\` in cli/ and commit it.`,
-  ).toEqual(coreSpecs(SRC, readPathList(join(SRC, CORE_FILES))))
+  expect(() => assertCoreSpecsCurrent(SRC)).not.toThrow()
   // It parses every spec of the CLI, some 1,650: 2-3 s alone at a load of 20 (2026-12-09), seconds more on a busy
   // machine, as the architecture spec's walk of the core (its WALK_TIMEOUT_MS).
 }, 60_000)

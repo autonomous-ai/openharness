@@ -1,7 +1,7 @@
 # architecture.coreSpecs.txt: every spec that guards a file the core's process loads (architecture.coreFiles.txt), one a line,
 # relative to cli/src: the specs beside each listed file and those that import one directly for its code.
 # The core's gate (npm run test:core) runs them. Generated: run `npx tsx scripts/gen-core-specs.ts` in cli/;
-# src/testing/coreSpecs.spec.ts fails while it is out of date.
+# the gate and src/testing/coreSpecs.spec.ts fail while it is out of date.
 agentClient/commands.spec.ts
 agentClient/computerUse.spec.ts
 agentClient/daemon.spec.ts
