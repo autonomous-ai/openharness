@@ -1402,6 +1402,11 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(planner.JOBS["cross-read-scan"], {"cross-read-scan"})
         self.assertEqual(planner.MANUAL["cross-read-scan"], {"cross-read-scan"})
 
+    def test_every_variable_a_suite_reads_from_ci_yml_is_a_top_level_one_the_planner_reads(self):
+        # A renamed variable, or an env block the planner cannot parse, would match no change and run the suite never.
+        workflow = planner.yaml_entries((REPOSITORY / ".github/workflows/ci.yml").read_text())
+        self.assertLessEqual(set(planner.ENV_READS), set(planner.yaml_entries(workflow["env"])))
+
     def test_the_cross_read_scan_reads_every_file_it_scans(self):
         # Its result depends on every component's files, so any of them changed on main reruns it after Update branch;
         # the planner's own files are under scripts/, a shared input, which reruns every suite.
@@ -2326,21 +2331,27 @@ class GitPlanTests(unittest.TestCase):
 
     def test_a_ci_yml_variable_a_suite_reads_from_the_file_itself_runs_that_suite(self):
         # The cross-read scan's CliNodeRangeTests read CLI_NODE_VERSION from ci.yml, though no job names it: a change to
-        # its value runs the scan. Another variable no job names, or a comment, still runs nothing.
-        def workflow(node="22.23.5", other="x", note="# The runtime."):
+        # its value runs the scan. Another variable no job names, or a comment, still runs nothing. When a job names it
+        # too, as the real ci.yml's do, the change runs that job's suite as well.
+        def workflow(node="22.23.5", other="x", note="# The runtime.", step="echo cli"):
             return (f"name: CI\non:\n  pull_request:\n{note}\nenv:\n  CLI_NODE_VERSION: '{node}'\n  OTHER: {other}\n"
-                    "jobs:\n  cli-tests:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: echo cli\n")
+                    f"jobs:\n  cli-tests:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: {step}\n")
 
         start = self.base
-        for head, suites in ((dict(node="22.24.0"), ["cross-read-scan"]), (dict(other="y"), []),
-                             (dict(note="# The Node runtime."), [])):
-            with self.subTest(head=head):
+        named = dict(step="node-${{ env.CLI_NODE_VERSION }}")
+        for base, head, suites in (({}, dict(node="22.24.0"), {"cross-read-scan"}), ({}, dict(other="y"), set()),
+                                   ({}, dict(note="# The Node runtime."), set()),
+                                   (named, dict(named, node="22.24.0"), {"cli", "cross-read-scan"})):
+            with self.subTest(base=base, head=head):
                 self.git("checkout", "-q", "--detach", start)
-                self.write(".github/workflows/ci.yml", workflow())
+                self.write(".github/workflows/ci.yml", workflow(**base))
                 self.base = self.commit()
                 self.write(".github/workflows/ci.yml", workflow(**head))
                 self.commit()
-                self.assertEqual(self.plan()["suites"], suites)
+                plan = self.plan()
+                self.assertEqual(set(plan["suites"]), suites)
+                if suites:
+                    self.assertEqual(plan["reasons"][".github/workflows/ci.yml"], sorted(suites))
         self.assertLessEqual(set().union(*planner.ENV_READS.values()), planner.SUITES)
 
     def test_a_pr_that_only_deletes_an_e2e_file_runs_no_linux_e2e(self):
