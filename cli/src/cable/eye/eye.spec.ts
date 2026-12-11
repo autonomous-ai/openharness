@@ -1,4 +1,5 @@
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -7,7 +8,7 @@ import { REFUSED, type ListenerStreamHandler, type StreamEnd } from '../../servi
 import { FakeEye } from '../../testing/fakeEye.js'
 import { EYE_INTERFACE, EYE_PRODUCT_ID, EYE_VENDOR_ID, type DialPort } from '../serial.js'
 import { createEye, type Eye, type EyeDeps } from './eye.js'
-import { EYE_WHY } from './eyeWire.js'
+import { EYE_PCM_BYTES_PER_S, EYE_WHY } from './eyeWire.js'
 
 const POSIX = process.platform !== 'win32'
 const KEY_A = 'a'.repeat(32)
@@ -15,6 +16,8 @@ const KEY_B = 'b'.repeat(32)
 const KEY_C = 'c'.repeat(32)
 const JPEG_A = Buffer.from([0xff, 0xd8, ...Buffer.from('MARK-JPEG-A'), 0xff, 0xd9])
 const JPEG_B = Buffer.from([0xff, 0xd8, ...Buffer.from('MARK-JPEG-B'), 0xff, 0xd9])
+/** One second of 16 kHz 16-bit mono, the shortest sound the Eye sends. */
+const PCM = Buffer.alloc(EYE_PCM_BYTES_PER_S, 'MARK-PCM-A')
 
 interface Who { agentId: string; session: string; engine: 'claude' | 'codex'; name: string }
 const BUILDER08: Who = { agentId: 'agent-08', session: 'session-08', engine: 'claude', name: 'Builder08' }
@@ -111,15 +114,13 @@ function make(over: Partial<EyeDeps> = {}): Eye {
   return eye
 }
 
-/** The Eye's port seen and opened. Its bytes reach the host a microtask later, as off a real wire: the fake's own
- *  calls (an image, a fail) would otherwise have the host's next eye.look reach it before it has marked the last
- *  look ended. */
+/** The Eye's port seen and opened. */
 async function open(): Promise<void> {
   eye.dock.seen([eyePort()], (port, onData, onClosed) => {
     toHost = onData
     return fake.open(port, (chunk) => {
       if (held) held.push(chunk)
-      else queueMicrotask(() => onData(chunk))
+      else onData(chunk)
     }, onClosed)
   })
   await settle()
@@ -378,7 +379,7 @@ describe('the eye module', () => {
     await plug()
 
     const a = ask(KEY_A, BUILDER08)
-    ask(KEY_B, BUILDER06)
+    const b = ask(KEY_B, BUILDER06)
     await settle()
     const first = fake.lastAsk()!
     a.end('gone')
@@ -388,10 +389,14 @@ describe('the eye module', () => {
       expect.objectContaining({ ask: first, agent: 'Builder08' }),
       expect.objectContaining({ agent: 'Builder06' }),
     ])
-    // Only the quitter's entry: the fake Eye does not drop an ask at eye.close, so it answers the next look busy.
-    expect(eye.status()?.activity[0]).toEqual(
+    // The Eye ended the closed ask: the next look runs.
+    fake.image(fake.lastAsk()!, JPEG_B)
+    await settle()
+    expect(readFileSync(pathOf(b))).toEqual(JPEG_B)
+    expect(eye.status()?.activity).toEqual([
       { at: expect.any(Number), agent: 'Builder08', lab: 'Anthropic', kind: 'look', outcome: 'cancelled' },
-    )
+      { at: expect.any(Number), agent: 'Builder06', lab: 'OpenAI', kind: 'look', outcome: 'sent' },
+    ])
   })
 
   it('the same key again moves the ask to the new stream, and it is done once', async () => {
@@ -521,13 +526,15 @@ describe('the eye module', () => {
     fake.image(lookAsk, JPEG_A)
     await settle()
     note()
-    ask(KEY_B, BUILDER06, { kind: 'listen', secs: 5 })
+    const listen = ask(KEY_B, BUILDER06, { kind: 'listen', secs: 5 })
     await settle()
     note()
     const listenAsk = fake.lastAsk()!
-    fake.fail(listenAsk, 'dark')
+    fake.sound(listenAsk, PCM)
     await settle()
     note()
+    expect(pathOf(listen)).toMatch(/[/\\]listen\.wav$/)
+    expect(readFileSync(pathOf(listen)).subarray(44)).toEqual(PCM)
     expect(await show(BUILDER08, 'SHOWN-LINE-7')).toEqual({ done: 0 })
     note()
     fake.state({ lens: 'covered', aimed: false, on: true })
@@ -535,9 +542,10 @@ describe('the eye module', () => {
     note()
     expect(eye.status()?.state).toEqual({ plugged: true, on: true, lens: 'covered', aimed: false })
 
-    const folder = relative(join(data, 'eye'), dirname(pathOf(look)))
+    const folders = [look, listen].map((stream) => relative(join(data, 'eye'), dirname(pathOf(stream))))
+    const pcmHash = createHash('sha256').update(PCM).digest('hex')
     for (const status of [...seen, ...changes.map(({ status }) => status)]) {
-      for (const secret of [lookAsk, listenAsk, KEY_A, KEY_B, folder, 'look.jpg', 'listen.wav', 'SHOWN-LINE-7', 'MARK-JPEG-A', data]) {
+      for (const secret of [lookAsk, listenAsk, KEY_A, KEY_B, ...folders, 'look.jpg', 'listen.wav', 'SHOWN-LINE-7', 'MARK-JPEG-A', 'MARK-PCM-A', pcmHash, data]) {
         expect(status).not.toContain(secret)
       }
     }
