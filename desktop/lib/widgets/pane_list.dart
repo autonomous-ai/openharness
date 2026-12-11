@@ -164,8 +164,8 @@ String paneListName(AppNotifier app, TerminalPane pane) {
 }
 
 /// The List layout's left column: the tab's rows, a tap to select one and a
-/// drag by its handle to move it.
-class PaneListColumn extends StatelessWidget {
+/// drag by its handle to move it. The selected row is kept in view.
+class PaneListColumn extends StatefulWidget {
   const PaneListColumn({super.key, required this.app, this.clock});
   final AppNotifier app;
 
@@ -173,9 +173,86 @@ class PaneListColumn extends StatelessWidget {
   final MinuteClock? clock;
 
   @override
+  State<PaneListColumn> createState() => _PaneListColumnState();
+}
+
+class _PaneListColumnState extends State<PaneListColumn> {
+  final _scroll = ScrollController();
+
+  /// Each built row's box, to bring the selected one into view.
+  final _rowKeys = <int, GlobalKey>{};
+
+  /// The selected row and its place, revealed again when either changes.
+  (int, int)? _shown;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.app.addListener(_selectionChanged);
+    _selectionChanged();
+  }
+
+  @override
+  void didUpdateWidget(PaneListColumn oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.app != widget.app) {
+      oldWidget.app.removeListener(_selectionChanged);
+      widget.app.addListener(_selectionChanged);
+      _selectionChanged();
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.app.removeListener(_selectionChanged);
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  void _selectionChanged() {
+    final selected = widget.app.paneListSelected;
+    final shown = selected == null
+        ? null
+        : (selected.id, paneListRows(widget.app.panes).indexOf(selected));
+    if (shown == _shown) return;
+    _shown = shown;
+    if (shown != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _reveal(shown));
+    }
+  }
+
+  /// Scrolls the least that shows [shown]'s row whole. A row the list has
+  /// not built (far out of view) is first jumped near, the next frame exact.
+  void _reveal((int, int) shown, {bool jumped = false}) {
+    if (!mounted || shown != _shown) return;
+    final row = _rowKeys[shown.$1]?.currentContext;
+    if (row != null) {
+      Scrollable.ensureVisible(
+        row,
+        alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+      );
+      Scrollable.ensureVisible(
+        row,
+        alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtStart,
+      );
+      return;
+    }
+    if (jumped || !_scroll.hasClients) return;
+    final rows = paneListRows(widget.app.panes).length;
+    final position = _scroll.position;
+    position.jumpTo(
+      rows < 2 ? 0 : position.maxScrollExtent * shown.$2 / (rows - 1),
+    );
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => _reveal(shown, jumped: true),
+    );
+  }
+
+  @override
   Widget build(BuildContext context) {
     grid.AppTheme.watch(context);
-    final clock = this.clock ?? paneListClock;
+    final app = widget.app;
+    final clock = widget.clock ?? paneListClock;
     return Container(
       key: const ValueKey('pane-list'),
       clipBehavior: Clip.antiAlias,
@@ -190,19 +267,24 @@ class PaneListColumn extends StatelessWidget {
           listenables: [app],
           select: () => paneListRows(app.panes),
           equals: listEquals,
-          builder: (context, rows) => ReorderableListView.builder(
-            padding: const EdgeInsets.symmetric(vertical: 6),
-            buildDefaultDragHandles: false,
-            itemCount: rows.length,
-            onReorderItem: (from, to) => app.movePaneRow(rows[from].id, to),
-            itemBuilder: (context, index) => _PaneListRow(
-              key: ValueKey('pane-list-row:${rows[index].id}'),
-              app: app,
-              pane: rows[index],
-              index: index,
-              clock: clock,
-            ),
-          ),
+          builder: (context, rows) {
+            _rowKeys.removeWhere((id, _) => !rows.any((pane) => pane.id == id));
+            return ReorderableListView.builder(
+              scrollController: _scroll,
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              buildDefaultDragHandles: false,
+              itemCount: rows.length,
+              onReorderItem: (from, to) => app.movePaneRow(rows[from].id, to),
+              itemBuilder: (context, index) => _PaneListRow(
+                key: ValueKey('pane-list-row:${rows[index].id}'),
+                boxKey: _rowKeys.putIfAbsent(rows[index].id, GlobalKey.new),
+                app: app,
+                pane: rows[index],
+                index: index,
+                clock: clock,
+              ),
+            );
+          },
         ),
       ),
     );
@@ -219,11 +301,13 @@ typedef _RowView = ({
 class _PaneListRow extends StatelessWidget {
   const _PaneListRow({
     super.key,
+    required this.boxKey,
     required this.app,
     required this.pane,
     required this.index,
     required this.clock,
   });
+  final GlobalKey boxKey;
   final AppNotifier app;
   final TerminalPane pane;
   final int index;
@@ -251,6 +335,7 @@ class _PaneListRow extends StatelessWidget {
         );
       },
       builder: (context, row) => Semantics(
+        key: boxKey,
         container: true,
         button: true,
         selected: row.selected,
