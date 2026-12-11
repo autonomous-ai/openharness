@@ -14,7 +14,7 @@
 # this script touches metadata.json, so a mirror refresh can never disturb the fleet's OTA manifest.
 #
 # Prereqs: an authenticated `gcloud storage` with write access (objects must be public-read), plus curl.
-# Published layout:  harness/flasher/esptool/<ver>/<asset>  (+ <asset>.sha256)
+# Published layout:  harness/flasher/esptool/<ver>/<asset>. No .sha256 beside it: the flashers check only their pins.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -80,7 +80,6 @@ for asset in \
   dest="gs://${GCS_BUCKET}/${FLASHER_PREFIX}/esptool/${ESPTOOL_VER}/${asset}"
   echo "   ↑ $dest"
   run gcloud storage cp --quiet "$TMP/$asset" "$dest"
-  run gcloud storage cp --quiet "$TMP/$asset.sha256" "${dest}.sha256"
 done
 
 echo ""
