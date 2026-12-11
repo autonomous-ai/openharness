@@ -1,0 +1,323 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { CableType, encodeCableFrame } from '../cableFrame.js'
+import type { DialPort } from '../serial.js'
+import { EYE_INTERFACE, EYE_PRODUCT_ID, EYE_VENDOR_ID } from '../serial.js'
+import { FakeEye } from '../../testing/fakeEye.js'
+import { createEyeLink, type EyeLink } from './eyeLink.js'
+import type { EyeHostMessage, EyeMessage } from './eyeWire.js'
+
+const ASK = '0123456789abcdef0123456789abcdef'
+const ASK_MESSAGE: EyeHostMessage = { t: 'eye.ask', ask: ASK, agent: 'Builder08', engine: 'Claude Code', lab: 'Anthropic', kind: 'look' }
+
+function eyePort(path = '/dev/cu.usbmodem5A7B0103', serialNumber = '5a7b', session = '1'): DialPort {
+  return { path, vendorId: EYE_VENDOR_ID, productId: EYE_PRODUCT_ID, serialNumber, session, iface: EYE_INTERFACE }
+}
+
+function fixture() {
+  const eye = new FakeEye()
+  const logs: string[] = []
+  const heard: EyeMessage[] = []
+  const data: Array<{ kind: 'img' | 'pcm'; bytes: Uint8Array }> = []
+  const up: Array<string | undefined> = []
+  /** The paths the link asked to open, in order. */
+  const opens: string[] = []
+  /** The last open's onData, to put raw frames on the wire. */
+  let wire: (chunk: Buffer) => void = () => {}
+  const open = (port: DialPort, onData: (chunk: Buffer) => void, onClosed: (why: string) => void) => {
+    opens.push(port.path)
+    wire = onData
+    return eye.open(port, onData, onClosed)
+  }
+  const link: EyeLink = createEyeLink({
+    log: (line) => logs.push(line),
+    heard: (message) => heard.push(message),
+    data: (kind, bytes) => data.push({ kind, bytes }),
+    up: (id) => up.push(id),
+  })
+  return { eye, link, logs, heard, data, up, opens, open, raw: (bytes: Uint8Array) => wire(Buffer.from(bytes)) }
+}
+
+/** Lets the open's promise and the fake's answers land. */
+const settle = () => vi.advanceTimersByTimeAsync(0)
+const welcomes = (eye: FakeEye) => eye.received.filter((m) => m.t === 'welcome').length
+
+describe('eyeLink', () => {
+  let links: EyeLink[] = []
+  const make = () => {
+    const f = fixture()
+    links.push(f.link)
+    return f
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+  })
+  afterEach(async () => {
+    for (const link of links) await link.stop()
+    links = []
+    vi.useRealTimers()
+  })
+
+  it("opens the Eye's port, welcomes an eye's hello, and sends eye.* only after", async () => {
+    const { eye, link, up, open, heard } = make()
+    link.seen([eyePort()], open)
+    await settle()
+    expect(eye.opened).toBe(1)
+
+    expect(link.send(ASK_MESSAGE)).toBe(false)
+    expect(eye.received).toEqual([])
+
+    eye.hello()
+    await settle()
+    expect(eye.received[0]).toEqual({ t: 'welcome', proto: 1 })
+    expect(up).toEqual(['eye:5A7B:2'])
+    // The firmware's eye.state right after welcome reaches heard; hello and pong never do.
+    expect(heard).toEqual([{ t: 'eye.state', lens: 'clear', aimed: true, on: true }])
+
+    expect(link.send(ASK_MESSAGE)).toBe(true)
+    expect(eye.received.slice(1)).toEqual([ASK_MESSAGE])
+    expect(eye.lastAsk()).toBe(ASK)
+  })
+
+  it('names an Eye with no serial number by its port', async () => {
+    const { eye, link, up, open } = make()
+    const { serialNumber: _, ...bare } = eyePort('/dev/ttyACM0')
+    link.seen([bare], open)
+    await settle()
+    eye.hello()
+    await settle()
+    expect(up).toEqual(['eye:/dev/ttyACM0:2'])
+  })
+
+  it('a hello with the same boot changes nothing', async () => {
+    const { eye, link, up, open } = make()
+    link.seen([eyePort()], open)
+    await settle()
+    eye.hello()
+    await settle()
+    await vi.advanceTimersByTimeAsync(2_000)
+    eye.hello()
+    await settle()
+    expect(link.send(ASK_MESSAGE)).toBe(true)
+    await vi.advanceTimersByTimeAsync(15_000)
+    eye.hello() // mid-ask
+    await settle()
+    expect(welcomes(eye)).toBe(1)
+    expect(up).toEqual(['eye:5A7B:2'])
+  })
+
+  it('a hello with a new boot is a restart', async () => {
+    const { eye, link, up, open, logs } = make()
+    link.seen([eyePort()], open)
+    await settle()
+    eye.hello()
+    await settle()
+    eye.restart()
+    eye.hello()
+    await settle()
+    expect(up).toEqual(['eye:5A7B:2', undefined, 'eye:5A7B:2'])
+    expect(welcomes(eye)).toBe(2)
+    expect(eye.opened).toBe(1)
+    expect(logs).toContain('[eye] link · restarted')
+  })
+
+  it("another product's hello, or none in 20 s, is not an eye until replugged", async () => {
+    const { eye, link, open, logs, opens, up } = make()
+    link.seen([eyePort()], open)
+    await settle()
+    eye.hello('harness')
+    await settle()
+    expect(logs).toContain('[eye] link · not an eye')
+    expect(welcomes(eye)).toBe(0)
+    link.seen([eyePort()], open)
+    await settle()
+    expect(opens).toHaveLength(1)
+
+    // Plugged again: a new attachment.
+    link.seen([eyePort(undefined, undefined, '2')], open)
+    await settle()
+    expect(opens).toHaveLength(2)
+    await vi.advanceTimersByTimeAsync(20_000) // says nothing
+    expect(logs.filter((l) => l === '[eye] link · not an eye')).toHaveLength(2)
+    link.seen([eyePort(undefined, undefined, '2')], open)
+    await settle()
+    expect(opens).toHaveLength(2)
+    expect(vi.getTimerCount()).toBe(0)
+
+    // Another path is another port.
+    link.seen([eyePort('/dev/cu.usbmodem9C9C0103', '9c9c', '2')], open)
+    await settle()
+    expect(opens).toHaveLength(3)
+    eye.hello()
+    await settle()
+    expect(up).toEqual(['eye:9C9C:2'])
+  })
+
+  it('pings every 5 s; 20 s of silence reopens and says up(undefined)', async () => {
+    const { eye, link, up, open, logs } = make()
+    link.seen([eyePort()], open)
+    await settle()
+    eye.hello()
+    await settle()
+    const pings = () => eye.received.filter((m) => m.t === 'ping').length
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(pings()).toBe(6)
+    // The pongs keep it open.
+    expect(eye.opened).toBe(1)
+    expect(up).toEqual(['eye:5A7B:2'])
+
+    eye.silent = true
+    await vi.advanceTimersByTimeAsync(19_999)
+    expect(eye.opened).toBe(1)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(up).toEqual(['eye:5A7B:2', undefined])
+    expect(logs).toContain('[eye] link · silent 20 s')
+    expect(eye.opened).toBe(2)
+    expect(link.send(ASK_MESSAGE)).toBe(false)
+  })
+
+  it('each open is a new boot: the reopened port is welcomed again', async () => {
+    const { eye, link, up, open } = make()
+    link.seen([eyePort()], open)
+    await settle()
+    eye.hello()
+    await settle()
+    eye.silent = true
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(eye.opened).toBe(2)
+    eye.silent = false
+    eye.hello()
+    await settle()
+    expect(welcomes(eye)).toBe(2)
+    expect(up).toEqual(['eye:5A7B:2', undefined, 'eye:5A7B:2'])
+    expect(link.send(ASK_MESSAGE)).toBe(true)
+  })
+
+  it('Img and Pcm frames go to data, Json messages to heard, and a frame of another type is dropped', async () => {
+    const { eye, link, open, heard, data, raw } = make()
+    link.seen([eyePort()], open)
+    await settle()
+    // Before the welcome, nothing is handed on.
+    raw(encodeCableFrame(CableType.Img, Buffer.from([1])))
+    eye.answer(ASK, true)
+    eye.hello()
+    await settle()
+    heard.length = 0
+
+    const jpeg = Buffer.alloc(20_000, 7)
+    eye.image(ASK, jpeg)
+    const pcm = Buffer.alloc(9_000, 3)
+    eye.sound(ASK, pcm)
+    raw(encodeCableFrame(CableType.Log, Buffer.from('I (12) boot')))
+    raw(encodeCableFrame(CableType.Fw, Buffer.from([9])))
+    raw(encodeCableFrame(CableType.Json, Buffer.from('{"t":"pong"}')))
+    await settle()
+
+    expect(heard.map((m) => m.t)).toEqual(['eye.frame.begin', 'eye.frame.end', 'eye.sound.begin', 'eye.sound.end'])
+    expect(data.map((d) => d.kind)).toEqual(['img', 'img', 'img', 'pcm', 'pcm'])
+    expect(Buffer.concat(data.filter((d) => d.kind === 'img').map((d) => d.bytes))).toEqual(jpeg)
+    expect(Buffer.concat(data.filter((d) => d.kind === 'pcm').map((d) => d.bytes))).toEqual(pcm)
+    expect(data.every((d) => d.bytes.length <= 8192)).toBe(true)
+  })
+
+  it('a name cut mid-emoji reaches the Eye as ?', async () => {
+    const { eye, link, open } = make()
+    link.seen([eyePort()], open)
+    await settle()
+    eye.hello()
+    await settle()
+    const half = '😀'.slice(0, 1)
+    expect(link.send({ ...ASK_MESSAGE, agent: `Ada${half}` })).toBe(true)
+    expect(link.send({ t: 'eye.queue', next: [{ agent: `${'😀'.slice(1)}Bo`, lab: 'OpenAI' }] })).toBe(true)
+    expect(link.send({ t: 'eye.show', agent: 'Ada 😀', text: 'ok' })).toBe(true)
+    expect(eye.received.slice(-3)).toEqual([
+      { ...ASK_MESSAGE, agent: 'Ada?' },
+      { t: 'eye.queue', next: [{ agent: '?Bo', lab: 'OpenAI' }] },
+      { t: 'eye.show', agent: 'Ada 😀', text: 'ok' },
+    ])
+  })
+
+  it('only the first Eye port is opened', async () => {
+    const { eye, link, open, opens, logs } = make()
+    const second = eyePort('/dev/cu.usbmodem9C9C0103', '9c9c')
+    link.seen([eyePort(), second], open)
+    await settle()
+    link.seen([eyePort(), second], open)
+    await settle()
+    expect(opens).toEqual([eyePort().path])
+    expect(logs.filter((l) => l === '[eye] link · second eye left alone')).toHaveLength(1)
+    expect(eye.opened).toBe(1)
+  })
+
+  it('seen([]) closes the port', async () => {
+    const { eye, link, open, up } = make()
+    link.seen([eyePort()], open)
+    await settle()
+    eye.hello()
+    await settle()
+    link.seen([], open)
+    await settle()
+    expect(up).toEqual(['eye:5A7B:2', undefined])
+    expect(link.send(ASK_MESSAGE)).toBe(false)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('the Eye unplugged says up(undefined), and the next scan opens it again', async () => {
+    const { eye, link, open, up } = make()
+    link.seen([eyePort()], open)
+    await settle()
+    eye.hello()
+    await settle()
+    eye.unplug()
+    await settle()
+    expect(up).toEqual(['eye:5A7B:2', undefined])
+    expect(vi.getTimerCount()).toBe(0)
+    link.seen([eyePort(undefined, undefined, '2')], open)
+    await settle()
+    expect(eye.opened).toBe(2)
+  })
+
+  it('opens at most once every 5 s after a failure', async () => {
+    const { link, logs } = make()
+    let tries = 0
+    const refused = async () => { tries++; return null }
+    link.seen([eyePort()], refused)
+    await settle()
+    link.seen([eyePort()], refused)
+    await settle()
+    expect(tries).toBe(1)
+    expect(vi.getTimerCount()).toBe(0)
+    await vi.advanceTimersByTimeAsync(5_000)
+    link.seen([eyePort()], refused)
+    await settle()
+    expect(tries).toBe(2)
+
+    const thrown = async () => { tries++; throw Object.assign(new Error('busy'), { code: 'EBUSY' }) }
+    await vi.advanceTimersByTimeAsync(5_000)
+    link.seen([eyePort()], thrown)
+    await settle()
+    expect(tries).toBe(3)
+    expect(logs).toContain('[eye] link · open failed (EBUSY)')
+  })
+
+  it('no timer runs with no Eye port', async () => {
+    const { link, open } = make()
+    link.seen([], open)
+    await settle()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('stop closes the port and opens nothing after', async () => {
+    const { eye, link, open, up } = make()
+    link.seen([eyePort()], open)
+    await settle()
+    eye.hello()
+    await settle()
+    await link.stop()
+    expect(up).toEqual(['eye:5A7B:2', undefined])
+    link.seen([eyePort()], open)
+    await settle()
+    expect(eye.opened).toBe(1)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+})
