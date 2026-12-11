@@ -14,9 +14,8 @@ import '../widgets/laid_out_list.dart';
 
 /// People in a tab that is not shared: this account's harnesses in it
 /// (engine, computer, whether it works), and Invite People…, which shares the
-/// tab. Repo and branch come from the
-/// daemon's `who`, which answers for shared tabs only, so they are left out
-/// here.
+/// tab. Repo and branch come from the daemon's `who`, which answers for shared
+/// tabs only, so they are left out here.
 class TabPeople extends StatelessWidget {
   const TabPeople({super.key, required this.app, required this.deskTabId});
 

@@ -8,13 +8,13 @@
 //
 // Harnesses come from `tab_activity` on this computer's daemon, each with a
 // state mark (● working, ○ idle, ⚠ its computer away: "waiting for <owner>'s
-// computer", or "computer away" for this account's), its name, its owner in a shared tab, the one-line summary (or,
-// without one, its state) and the issue number of its task. A summary from
-// another account is plain text on one line, cut with an ellipsis, never wider
-// than the row. While the first read is pending the rows are skeletons, and
-// "No harnesses in this tab." is never drawn for them. A tab the daemon does
-// not know yet (NOT_A_TAB) lists its panes instead and asks again on the next
-// read, never an error.
+// computer", or "computer away" for this account's), its name, its owner in a
+// shared tab, the one-line summary (or, without one, its state) and the issue
+// number of its task. A summary from another account is plain text on one
+// line, cut with an ellipsis, never wider than the row. While the first read
+// is pending the rows are skeletons, and "No harnesses in this tab." is never
+// drawn for them. A tab the daemon does not know yet (NOT_A_TAB) lists its
+// panes instead and asks again on the next read, never an error.
 //
 // Tasks come from `share_tasks`, ordered by step (working, building, waiting
 // for review, merging, merged); a merged task leaves after 24 hours. A row

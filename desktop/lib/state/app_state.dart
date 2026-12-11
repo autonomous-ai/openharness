@@ -2261,10 +2261,9 @@ class AppNotifier extends ChangeNotifier {
       experimentalFeatures.enabled(ExperimentalFeature.agentMessages);
 
   /// Whether [tabId] offers what came with Tab Activity: the sidebar, and an
-  /// unshared tab's People and Tasks. The
-  /// account's switch must be on, beside the support [agentMessagesOffered]
-  /// checks: support alone showed all of it to every account with the switch
-  /// off, the default (final review I1).
+  /// unshared tab's People and Tasks. The account's switch must be on, beside
+  /// the support [agentMessagesOffered] checks: support alone showed all of it
+  /// to every account with the switch off, the default (final review I1).
   bool tabActivityOffered(String tabId) =>
       agentMessagesOn && agentMessagesOffered(tabId);
 

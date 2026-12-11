@@ -315,8 +315,8 @@ typedef AgentMessageLog = ({
 /// its traffic.
 typedef AgentMessagesRemoteTab = ({String tabId, List<String> machineIds});
 
-/// The short note a message leaves in a pane's header: `→ api` on the
-/// sender's, `← lead` on each recipient's, a keyboard and `lead` on a pane
+/// The short note a message leaves in a pane's header: `→ web` on the
+/// sender's, `← api` on each recipient's, a keyboard and `api` on a pane
 /// another harness of the account pressed keys in.
 @immutable
 class PaneMessageMark {
