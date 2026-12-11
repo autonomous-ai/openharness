@@ -341,6 +341,35 @@ void main() {
     },
   );
 
+  test('a header drop in List saves no shape', () async {
+    final app = createApp();
+    addTearDown(app.dispose);
+    final p = _harnesses(app, 2);
+    await app.handleMachineEventForTest('m', {
+      'type': 'agent_synced',
+      'payload': {
+        'agent': _agentFrame('a0', viewerUrl: 'http://127.0.0.1:4179/'),
+      },
+    });
+    final web = app.panes.singleWhere((pane) => pane.isWeb);
+    final tab = app.activeSwarm;
+    app.setPreset(app.panes.length, PanePreset.list);
+    app.focusPane(p[0].id);
+    final order = app.panes.toList();
+    final sizes = tab.paneSizes['3:manual'];
+
+    // a0 and its viewer are what List shows: a0's header dropped on the
+    // viewer's left edge would change nothing on screen.
+    expect(app.canMovePaneBeside(p[0].id, web.id, PaneSide.left), isFalse);
+    expect(app.movePaneBeside(p[0].id, web.id, PaneSide.left), isFalse);
+
+    expect(app.panes, order);
+    expect(tab.paneSizes['3:manual'], sizes);
+    expect(tab.arranged, isNull);
+    expect(tab.arrangedKey, isNull);
+    expect(tab.inList, isTrue);
+  });
+
   test('List survives a restart', () async {
     final store = MemoryStore();
     final app = createApp(store: store);
