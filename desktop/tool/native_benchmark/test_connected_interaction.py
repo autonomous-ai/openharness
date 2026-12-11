@@ -357,6 +357,21 @@ class PanePipesTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'no tmux pane runs the worker of pane 3'):
             tmux_panes(listing, {202: 1, 999: 2})
 
+    def test_a_one_pane_tab_counts_pane_1_alone_and_runs_no_tmux(self):
+        # With pane 1 alone there is nothing to pipe: no tmux client starts (a bare `tmux -S` failed the run).
+        folder = Path(tempfile.mkdtemp(prefix='harness-pipes-', dir='/private/tmp'))
+        self.addCleanup(shutil.rmtree, folder)
+        pane1 = folder / 'pane1-output.bin'
+        pane1.write_bytes(b'x' * 100)
+        pipes = PanePipes(folder / 'no-such-tmux', folder / 'tmux.sock', folder / 'pane-pipes', {}, pane1, visible=1)
+        pipes.start()
+        with pane1.open('ab') as output:
+            output.write(b'x' * 700)
+        counted = pipes.stop()
+        self.assertEqual((counted['panes'], counted['bytes'], counted['visibleBytes'], counted['hiddenBytes']),
+                         (1, 700, 700, 0))
+        self.assertFalse((folder / 'pane-pipes').exists())
+
     @unittest.skipUnless(os.environ.get('HARNESS_BENCH_TMUX') or shutil.which('tmux'), 'needs tmux')
     def test_each_panes_output_is_counted_for_the_drive_then_deleted(self):
         tmux = str(Path(os.environ.get('HARNESS_BENCH_TMUX') or shutil.which('tmux')).resolve())
