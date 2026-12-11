@@ -2847,7 +2847,9 @@ describe('cable session', () => {
         expect(done()).toBe(true)
       }
       const told = (uploadId: string) => port.sent.filter((m) => m.uploadId === uploadId)
-      return { host, port, lines, calls, record, until, told }
+      /** Lets whatever a late answer would start run, by setImmediate too. */
+      const drained = async () => { for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r)) }
+      return { host, port, lines, calls, record, until, told, drained }
     }
 
     // The dial waits 65 s from Done for the answer: the second has until 55 s, so the words it finds still have time to
@@ -2868,7 +2870,7 @@ describe('cable session', () => {
     })
 
     it('is cut at 55 s since Done: no words, and the log says it timed out', async () => {
-      const { host, lines, calls, record, until, told } = await byHand()
+      const { host, lines, calls, record, until, told, drained } = await byHand()
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
       onTestFinished(() => { vi.useRealTimers() })
       record('reply')
@@ -2884,8 +2886,9 @@ describe('cable session', () => {
       expect(told('reply')).toEqual([{ t: 'voice.error', message: "Didn't catch that", uploadId: 'reply' }])
       expect(lines).toContain('cable: voice retry · timed out')
       calls[1]!.answer('xin chào')
-      await until(() => true)
+      await drained()
       expect(host.sendTurn).not.toHaveBeenCalled()
+      expect(told('reply')).toHaveLength(1)
     })
 
     it('an abort during the second sends its words nowhere, and the log says it was aborted', async () => {
