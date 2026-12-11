@@ -49,8 +49,20 @@ import { LocalModels } from './lib/localModels.js'
 import { STRICT_DOWN_TYPES, encryptDownFrame, encryptDownFrameFor, encryptRpcResult } from './lib/e2ee/applicationFrames.js'
 import { CloseAgentService } from './lib/closeAgentService.js'
 import { env } from './config/env.js'
+import { REGISTRY_WRITE_DEADLINE_MS } from './lib/registryPersistence.js'
+
+vi.mock('node:perf_hooks', async original => ({ ...await original<object>(), performance: { now: () => 0 } }))
+const deadline = await vi.hoisted(() => import('./testing/registryDeadline.js'))
+// A loaded runner's disk (#5240): a registry image sync outlives every real wait, the write deadline too.
+const disk = vi.hoisted(() => ({ held: undefined as undefined | { deadlines(): number, expire(): void } }))
+vi.mock('node:fs/promises', original => deadline.slowSyncFsPromises(original, { afterSync: async () => {
+  if (disk.held?.deadlines()) disk.held.expire()
+} }))
+const holdDeadline = () => { disk.held = deadline.holdRegistryDeadline(REGISTRY_WRITE_DEADLINE_MS) }
 
 describe('safe session close RPC', () => {
+  beforeEach(holdDeadline)
+  afterEach(() => vi.restoreAllMocks())
   it('seals cleanup previews and passes the open-tab condition to Close', async () => {
     const socket = relaySocket('fixture'), frames: any[] = []
     socket.registerLocalClient('local:cleanup', { sendFrame: frame => { frames.push(frame); return true }, sendBinary: () => true })
@@ -308,6 +320,7 @@ describe('agent_update opened: one "last used" for every app', () => {
 
   beforeEach(async () => {
     vi.restoreAllMocks()
+    holdDeadline()
     // Only the clock: the dispatch queue and vi.waitFor still run on real timers.
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(OPENED)
