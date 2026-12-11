@@ -598,8 +598,10 @@ PR_READS = {
         "main/display/pro_frame.c", "main/display/pro_frame.h", "main/display/terminal.c", "main/display/terminal.h",
         "main/pod/engine_logos.h", "main/pod/pod_draw.c", "main/pod/pod_draw.h", "main/pod/pod_mem.h",
         "main/pod/pod_types.h", "scripts/gen_fonts.py", "test/host_esp/driver/gpio.h", "test/host_esp/driver/i2s_std.h",
-        "test/host_esp/esp_attr.h", "test/host_esp/esp_err.h", "test/host_esp/esp_heap_caps.h", "test/host_esp/esp_log.h",
-        "test/host_esp/esp_timer.h", "test/host_esp/freertos/FreeRTOS.h", "test/host_esp/freertos/semphr.h",
+        "test/host_esp/esp_app_desc.h", "test/host_esp/esp_attr.h", "test/host_esp/esp_err.h",
+        "test/host_esp/esp_heap_caps.h", "test/host_esp/esp_log.h", "test/host_esp/esp_random.h",
+        "test/host_esp/esp_task_wdt.h", "test/host_esp/esp_timer.h", "test/host_esp/freertos/FreeRTOS.h",
+        "test/host_esp/freertos/semphr.h",
         "test/host_esp/freertos/task.h", "test/host_esp/mbedtls/sha256.h", "test/host_esp/sdkconfig.h")),
     # Its tests run in a sparse checkout (ci.SOURCE_INPUTS["desktop"]) and read these from it. By hand: the phone's P2P and
     # E2EE files test/p2p/mobile_parity_test.dart compares (its paths are built), the phone's lockfile, store/ (its
