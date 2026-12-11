@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { KIB, MIB, pageReads, withinBudget } from '../testing/storePages.js'
 import { builtinSqlite, closeSqliteHandles, overrideBuiltinSqlite, type DatabaseConstructor, type DatabaseLike } from './sqliteBuiltin.js'
-import { MAX_ROW_BYTES, PAGE_BYTES, PAGE_ROWS, oversizeRow, readStorePage, readStorePages, utf8Bytes, type StorePage } from './sqlitePage.js'
+import { MAX_ROW_BYTES, PAGE_BYTES, PAGE_ROWS, UNSEEDED_TRIES, oversizeRow, readStorePage, readStorePages, unseededLog, utf8Bytes, type StorePage } from './sqlitePage.js'
 import { sqliteReadAll, type SqliteRow } from './sqliteRead.js'
 import { enableOffThreadSqlite, resetOffThreadSqlite } from './sqliteThread.js'
 
@@ -184,5 +184,39 @@ withBuiltin('a store page bounded by bytes', () => {
     oversizeRow('hermes', '20260727_162325_e25264', 'id 7'); oversizeRow('hermes', '20260727_162325_e25264', 'id 7')
     oversizeRow('hermes', '20260727_162325_e25264', 'id 8')
     expect(said.mock.calls).toEqual([['[hermes] 20260727 id 7 unreadable · too big'], ['[hermes] 20260727 id 8 unreadable · too big']])
+  })
+})
+
+// #4187: a store that never answers left a reader unseeded, and its history never loaded, with nothing in the log. It
+// counts tries, so it needs no database.
+describe('a reader that is never seeded', () => {
+  it('says once after its 30th unanswered try, and once when it is seeded after that', () => {
+    const said = vi.spyOn(console, 'error').mockImplementation(() => undefined).mockClear() // not the earlier test's calls
+    try {
+      const log = unseededLog('kilo', 'ses_0123456789')
+      for (let i = 1; i < UNSEEDED_TRIES; i++) log.unanswered()
+      expect(said).not.toHaveBeenCalled()
+      log.unanswered(); log.unanswered(); log.unanswered()
+      expect(said.mock.calls).toEqual([['[kilo] ses_0123 unseeded · store unanswered for 30 tries']])
+      log.seeded(); log.seeded()
+      expect(said.mock.calls.flat().join('\n')).not.toMatch(/[\\/]|\.db|SELECT/) // the line names no path and no SQL
+      expect(said.mock.calls.slice(1)).toEqual([['[kilo] ses_0123 seeded · store answered']])
+    } finally {
+      said.mockRestore()
+    }
+  })
+
+  it('says nothing when it is seeded without 30 tries missed, and counts each reader on its own', () => {
+    const said = vi.spyOn(console, 'error').mockImplementation(() => undefined).mockClear() // not the earlier test's calls
+    try {
+      const first = unseededLog('hermes', '20260727_162325_e25264')
+      for (let i = 1; i < UNSEEDED_TRIES; i++) first.unanswered()
+      first.seeded()
+      const second = unseededLog('hermes', '20260727_162325_e25264')
+      second.unanswered()
+      expect(said).not.toHaveBeenCalled()
+    } finally {
+      said.mockRestore()
+    }
   })
 })
