@@ -160,6 +160,34 @@ def todays_mask(frame, xcols, pad):
     return {(i // cols + pad[1]) * xcols + i % cols + pad[0] for i, p in enumerate(px) if p is not None}
 
 
+def snow(xframe, mask):
+    """The twin frame's snow: white 8-connected pieces wholly off today's ink (`mask`) that touch no red, as cell
+    indices. A hat's brim, band or pompom touches its red; a flake against the pet or the hat is not counted."""
+    cols, rows, _, px = xframe
+    out, seen = set(), set()
+    for i, p in enumerate(px):
+        if p != WHITE or i in seen:
+            continue
+        seen.add(i)
+        todo, piece, red = [i], [], False
+        while todo:
+            j = todo.pop()
+            piece.append(j)
+            x, y = j % cols, j // cols
+            for nx in (x - 1, x, x + 1):
+                for ny in (y - 1, y, y + 1):
+                    k = ny * cols + nx
+                    if not (0 <= nx < cols and 0 <= ny < rows) or k in seen:
+                        continue
+                    red |= px[k] in (RED, RED_D)
+                    if px[k] == WHITE:
+                        seen.add(k)
+                        todo.append(k)
+        if not red and not mask & set(piece):
+            out.update(piece)
+    return out
+
+
 class ChristmasPets(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -280,6 +308,23 @@ class ChristmasPets(unittest.TestCase):
                 self.assertFalse(lost, f'{where} {k}: today\'s ink missing in the twin at {lost[:5]}')
                 odd = {xf[3][i] for i, p in enumerate(xf[3]) if p is not None and i not in mask} - look_a
                 self.assertFalse(odd, f'{where} {k}: new pixels in colours {sorted(map(rgb8, odd))[:5]}')
+
+    def test_snow_stays_put_from_pose_to_pose(self):
+        """A scene's flakes are at one moment for all its frames: a flake in one pose is in every pose at the same
+        place, or behind the pet there (that pose has ink at each of its pixels). A frame moves by its step's dy
+        as a whole, snow with it, so the frames are compared in their own coordinates."""
+        self.need_xmas()
+        moved = []
+        for where, _, _, pad, old, new in self.scene_frames():
+            for j, (f, xf) in enumerate(zip(old, new)):
+                flakes = snow(xf, todays_mask(f, xf[0], pad))
+                for k, other in enumerate(new):
+                    gone = sorted(i for i in flakes if other[3][i] is None)
+                    if gone:
+                        moved.append(f'{where}: pose {j}\'s snow is bare in pose {k} at '
+                                     f'{[(i % xf[0], i // xf[0]) for i in gone[:3]]} ({len(gone)} px)')
+        if moved:
+            self.fail(f'snow that moves between poses, {len(moved)} pairs:\n' + '\n'.join(moved[:12]))
 
     def all_frames(self):
         """(where, today's frame, its twin) for every pet frame: the small pets' and the scenes' own."""
