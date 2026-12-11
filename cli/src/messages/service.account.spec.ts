@@ -984,18 +984,20 @@ describe('harness show by an account name (`resolve`, the spec\'s section 5)', (
   })
 
   it('refuses another account\'s harness', async () => {
-    // Bob's `web` is in `app`, shared with him; `stray` is on a computer the account does not list.
+    // Bob's `web` is in `app`, shared with him. `stray`, on a computer the account does not list, is no harness of a tab
+    // here: shared in from another account, only the person types into it (Ken, 2026-12-11).
     const stray: Member = { machineId: 'm9', agentId: 'stray9a1' }
     const t = setup({ bob: true, tabs: [{ id: 'app', name: 'app', panes: [lead, api] }, { id: 'web', name: 'web', panes: [builder, pm, stray] }] })
     t.service.start()
     await t.settle()
     t.tick(FRESH_MS)
     expect(await t.ask({ action: 'resolve', name: 'bob/web-b0b0' })).toEqual({ error: 'OTHER_ACCOUNT', detail: 'bob/web-b0b0 is another account\'s.' })
-    expect(await t.ask({ action: 'resolve', name: 'harness-stra' })).toEqual({ error: 'OTHER_ACCOUNT', detail: 'harness-stra is another account\'s.' })
+    expect(await t.ask({ action: 'resolve', name: 'harness-stra' }))
+      .toEqual({ error: 'UNKNOWN_RECIPIENT', detail: 'No harness named "harness-stra" in your account. harness send lists them.' })
     // By the bare name only Bob's harness has, too.
     expect(await t.ask({ action: 'resolve', name: 'web' })).toEqual({ error: 'OTHER_ACCOUNT', detail: 'bob/web-b0b0 is another account\'s.' })
     // Logged by its code alone, never the name asked for.
-    expect(logged.filter((line) => line.startsWith('[agent-messages] refused'))).toEqual(Array(3).fill('[agent-messages] refused · OTHER_ACCOUNT'))
+    expect(logged.filter((line) => line.startsWith('[agent-messages] refused'))).toEqual(Array(2).fill('[agent-messages] refused · OTHER_ACCOUNT'))
     expect(logged.filter((line) => /b0b0|stra|web/.test(line))).toEqual([])
     t.service.stop()
   })
@@ -1494,9 +1496,11 @@ describe('the measures (counts only: no name, id or content)', () => {
   })
 
   it('counts a send or a show refused for its name, another account\'s harness or an older computer, by its reason', async () => {
-    // stray is on a computer the account does not list; m2 is from before the account's rules.
-    const stray: Member = { machineId: 'm9', agentId: 'stray9a1' }
-    const t = setup({ old: ['m2'], tabs: [{ id: 'app', name: 'app', panes: [lead, api], leader: lead }, { id: 'web', name: 'web', panes: [builder, pm, phone, stray] }] })
+    // Bob's `web` is in `app`, shared with him; m2 is from before the account's rules.
+    const t = setup({ bob: true, old: ['m2'], tabs: [{ id: 'app', name: 'app', panes: [lead, api] }, { id: 'web', name: 'web', panes: [builder, pm, phone] }] })
+    t.service.start()
+    await t.settle()
+    t.tick(FRESH_MS)
     expect(await t.ask({ action: 'send', pane: '%1', to: 'nobody', text: 'x' })).toMatchObject({ error: 'UNKNOWN_RECIPIENT' })
     expect(await t.ask({ action: 'send', pane: '%1', to: 'p', text: 'x' })).toMatchObject({ error: 'AMBIGUOUS_RECIPIENT' })
     expect(await t.ask({ action: 'send', pane: '%1', to: 'builder', text: 'x' })).toMatchObject({ error: 'TOO_OLD' })
@@ -1506,13 +1510,14 @@ describe('the measures (counts only: no name, id or content)', () => {
     // A show of a name no harness has is today's show, no refusal.
     expect(await t.ask({ action: 'resolve', name: 'nobody' })).toMatchObject({ error: 'UNKNOWN_RECIPIENT' })
     expect(await t.ask({ action: 'resolve', name: 'p' })).toMatchObject({ error: 'AMBIGUOUS_RECIPIENT' })
-    expect(await t.ask({ action: 'resolve', name: 'harness-stra' })).toMatchObject({ error: 'OTHER_ACCOUNT' })
+    expect(await t.ask({ action: 'resolve', name: 'bob/web-b0b0' })).toMatchObject({ error: 'OTHER_ACCOUNT' })
     expect(t.counted()).toEqual(['agent_messages_refused_unknown', 'agent_messages_refused_ambiguous', 'agent_messages_refused_too_old',
       'agent_messages_refused_too_old', 'agent_messages_refused_ambiguous', 'agent_messages_refused_other_account'])
     // A refusal for another reason counts none of these; a key command counts its own measure alone (keySend.ts).
     expect(await t.ask({ action: 'send', pane: '%1', to: 'api', text: '' })).toMatchObject({ error: 'USAGE' })
     expect(await t.ask({ action: 'keys', pane: '%1', to: 'nobody', keys: ['Enter'] })).toMatchObject({ error: 'UNKNOWN_RECIPIENT' })
     expect(t.counted().slice(6)).toEqual(['agent_keys_refused_not_in_tab'])
+    t.service.stop()
   })
 
   it('counts a request that did not come from the computer it names on the computer that refused it', async () => {

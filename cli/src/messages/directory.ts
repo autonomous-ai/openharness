@@ -211,7 +211,13 @@ export class MessageDirectory {
   }
 
   private settle(read: Directory): void {
-    const next = { ...read, tabs: this.deps.extra?.(read.tabs, read.machines) ?? read.tabs }
+    // A desk pane on a machine the account does not list is another account's harness, shared in and placed in one of
+    // its tabs to be typed into by the person alone: in no note, list or count, and no message or key to or from it
+    // (Ken, 2026-12-11). The backend lists none; this computer keeps the rule too, rather than trust that filter alone.
+    // Another account's harness is a teammate only as a roster's entry, merged in below (sharedDirectory.ts).
+    const here = this.deps.self?.() ?? ''
+    const desk = read.tabs.map((tab) => ({ ...tab, panes: tab.panes.filter((p) => p.machineId === here || read.machines.has(p.machineId)) }))
+    const next = { ...read, tabs: this.deps.extra?.(desk, read.machines) ?? desk }
     // The setting counts as part of what was read: turned on or off, deliveries and notes get another look. So do the
     // shared tabs merged in: a member's harness added to a tab is a change like a pane added on the desk.
     const before = JSON.stringify(this.value ? [this.value.revision, this.value.tabs, this.wasOn] : null)
