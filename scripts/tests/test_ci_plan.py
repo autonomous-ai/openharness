@@ -3749,6 +3749,11 @@ class FullCheckoutTests(unittest.TestCase):
                             self.assertEqual(len(result.skipped), 1, result.failures[:1])
 
 
+def full_checkout_suite():
+    """FullCheckoutTests.NAMES as one suite, which ci.yml's cross-read-scan job runs by this name."""
+    return unittest.defaultTestLoader.loadTestsFromNames(FullCheckoutTests.NAMES, sys.modules[__name__])
+
+
 class ReusedGateTests(unittest.TestCase):
     def setUp(self):
         self.head = "a" * 40

@@ -129,7 +129,7 @@ jobs:
           # Free text: through env and as one argument (never read as an option); the planner takes plain cli/e2e names.
           CI_E2E_FILES: ${{ inputs.e2e_files }}
           GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/ci-plan.py --scope "$CI_SCOPE" --e2e-files="$CI_E2E_FILES" --output "$RUNNER_TEMP/ci-plan.json"
+        run: python3 -I scripts/ci-plan.py --scope "$CI_SCOPE" --e2e-files="$CI_E2E_FILES" --output "$RUNNER_TEMP/ci-plan.json"
       - uses: actions/upload-artifact@v4
         with:
           name: ci-plan
@@ -170,7 +170,7 @@ jobs:
             /Makefile
           sparse-checkout-cone-mode: false
       - name: Verify declared source checkout
-        run: python3 scripts/ci-source-inputs.py process
+        run: python3 -I scripts/ci-source-inputs.py process
       # The plan job's record: its paths have no bound, and a step's env Linux limits to 128 KiB a string.
       - uses: actions/download-artifact@v4
         with:
@@ -181,7 +181,7 @@ jobs:
         env:
           CI_PLAN_PATH: ${{ runner.temp }}/ci-plan/ci-plan.json
           GITHUB_TOKEN: ${{ github.token }}
-        run: python3 scripts/local-checks.py
+        run: python3 -I scripts/local-checks.py
       - name: Validation deadlines, cleanup, receipts and release version guards
         # The fixtures commit in temporary repositories. Each commit starts a detached
         # `git maintenance run --auto`, which can still be writing objects/pack when the
@@ -190,9 +190,9 @@ jobs:
           GIT_CONFIG_COUNT: "1"
           GIT_CONFIG_KEY_0: maintenance.auto
           GIT_CONFIG_VALUE_0: "false"
-        run: python3 -m unittest discover -s scripts/tests -p 'test_*.py' -v
+        run: python3 -I scripts/tests/run_tests.py discover -s scripts/tests -p 'test_*.py' -v
       - name: Record source inputs for CI evidence reuse
-        run: python3 scripts/ci-source-inputs.py process --record "$RUNNER_TEMP/ci-source-inputs.json"
+        run: python3 -I scripts/ci-source-inputs.py process --record "$RUNNER_TEMP/ci-source-inputs.json"
       - uses: actions/upload-artifact@v4
         with:
           name: ci-source-inputs
@@ -247,7 +247,7 @@ jobs:
             /Makefile
           sparse-checkout-cone-mode: false
       - name: Verify declared source checkout
-        run: python3 scripts/ci-source-inputs.py desktop
+        run: python3 -I scripts/ci-source-inputs.py desktop
       - id: toolchain
         run: |
           version="$(sed -n "s/^  FLUTTER_VERSION: '\([^']*\)'.*/\1/p" .github/workflows/release-desktop.yml)"
@@ -260,7 +260,7 @@ jobs:
         if: matrix.shard == 1
         # Named in full: a renamed test then fails here instead of matching nothing and passing (review of #3241).
         working-directory: scripts/tests
-        run: python3 -m unittest -v test_desktop_tests.DurationSplitTests.test_ci_split_leaves_every_shard_a_quarter_of_its_time_limit
+        run: python3 -I run_tests.py -v test_desktop_tests.DurationSplitTests.test_ci_split_leaves_every_shard_a_quarter_of_its_time_limit
       - name: Analyze Desktop
         if: matrix.shard == 1
         # Tests compile only what they import, so nothing checked desktop/tool/ (#5013).
@@ -269,7 +269,7 @@ jobs:
       - name: Run bounded Desktop VM shard
         env:
           DESKTOP_SHARD: ${{ matrix.shard }}
-        run: python3 scripts/test-desktop.py --shard "$DESKTOP_SHARD/6" --workers 4 --timeout 600
+        run: python3 -I scripts/test-desktop.py --shard "$DESKTOP_SHARD/6" --workers 4 --timeout 600
       - name: Preserve complete test logs and receipts
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
@@ -1214,7 +1214,7 @@ jobs:
             --step-summary "$GITHUB_STEP_SUMMARY")
           if [[ "$E2E_FULL" != true ]]; then args+=(--selected "$E2E_FILES"); fi
           if [[ -n "$E2E_MUST_PASS" ]]; then args+=(--must-pass "$E2E_MUST_PASS"); fi
-          python3 scripts/verify-cli-test-shards.py "$RUNNER_TEMP/linux-e2e-shards" "${args[@]}"
+          python3 -I scripts/verify-cli-test-shards.py "$RUNNER_TEMP/linux-e2e-shards" "${args[@]}"
       - uses: actions/upload-artifact@v4
         with:
           name: linux-e2e-summary
@@ -1612,9 +1612,7 @@ jobs:
         # The names are FullCheckoutTests.NAMES, which its own test keeps complete; a name that is no test fails to
         # load, so a renamed one fails the job instead of leaving it out.
         working-directory: scripts/tests
-        run: >-
-          python3 -c 'import unittest, test_ci_plan;
-          unittest.main(module="test_ci_plan", argv=["cross-read-scan", "-v", *test_ci_plan.FullCheckoutTests.NAMES])'
+        run: python3 -I run_tests.py -v test_ci_plan.full_checkout_suite
 
   required:
     # A run by hand covers one scope: its gate is never the pull request's own check on the same head.
@@ -1648,7 +1646,7 @@ jobs:
         env:
           CI_PLAN_PATH: ${{ runner.temp }}/ci-plan/ci-plan.json
           CI_NEEDS: ${{ toJSON(needs) }}
-        run: python3 scripts/ci-plan.py --verify --output "$RUNNER_TEMP/ci-required.json"
+        run: python3 -I scripts/ci-plan.py --verify --output "$RUNNER_TEMP/ci-required.json"
       - uses: actions/upload-artifact@v4
         with:
           name: ci-required
