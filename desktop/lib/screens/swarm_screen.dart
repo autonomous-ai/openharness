@@ -3282,16 +3282,28 @@ class _SwarmScreenState extends State<SwarmScreen> {
     );
   });
 
-  /// How the focused harness is shared, for its owner. Asked once per
-  /// harness, as a pane's share mark asks; the answer rebuilds the footer.
+  /// The harness [_focusedShare] last asked about.
+  HarnessShareKey? _shareAsked;
+
+  /// How the focused harness is shared, for its owner. Asked as the owner
+  /// focuses it, as a pane's share mark asks as it shows: a failed answer
+  /// is asked again at the next focus, never on each build. The answer
+  /// rebuilds the footer.
   HarnessShare? _focusedShare(WorkspacePaneContext? focused) {
     final agentId = focused?.agent?.id;
-    final machineId = focused?.pane.machineId;
-    if (agentId == null || app.stateOf(machineId!)?.machine.isShared != false) {
-      return null;
+    final machine = focused == null
+        ? null
+        : app.stateOf(focused.pane.machineId);
+    // Only the owner asks: a computer shared with this account refuses it.
+    final key =
+        agentId == null || machine == null || machine.belongsToOtherAccount
+        ? null
+        : (focused!.pane.machineId, agentId);
+    if (key != _shareAsked) {
+      _shareAsked = key;
+      if (key != null) app.shareStatus.ensure(key.$1, key.$2);
     }
-    app.shareStatus.ensure(machineId, agentId);
-    return app.shareStatus.of(machineId, agentId);
+    return key == null ? null : app.shareStatus.of(key.$1, key.$2);
   }
 
   String _shareLabel(WorkspacePaneContext? focused) {
