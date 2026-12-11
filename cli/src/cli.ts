@@ -3244,7 +3244,6 @@ switch (cmd) {
     runEye(rest, {
       dataDir: env.ADAPTER_DATA_DIR,
       env: process.env,
-      cwd: process.cwd(),
       out: (line) => console.log(line),
       err: (line) => console.error(line),
     }).then((code) => { process.exitCode = code }).catch(onError)
