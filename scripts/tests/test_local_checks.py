@@ -6,6 +6,7 @@ import http.server
 import json
 import os
 from pathlib import Path
+import random
 import re
 import shutil
 import signal
@@ -1449,6 +1450,56 @@ class PullRequestTemplateTests(unittest.TestCase):
         self.assertIn("`python3 scripts/local-checks.py --run`", template)
         self.assertNotIn("--list", template)
         self.assertEqual(checks.FENCE.findall(template), [])
+
+
+class ReceiptFenceTests(unittest.TestCase):
+    # The rule fence_blocks keeps: a CommonMark fence of the receipt's info string at column 0, its lines "\n"-ended.
+    REFERENCE = re.compile(r"^```harness-local-checks[ \t]*\n(.*?)^```[ \t]*$", re.MULTILINE | re.DOTALL)
+    OPEN = "```harness-local-checks"
+    EDGES = ("", OPEN, OPEN + "\n", "x\n" + OPEN, OPEN + "\n```", OPEN + "\n```\n", OPEN + "\nx\n```",
+             OPEN + "\n``` \t", OPEN + "\n``` \t\nx", OPEN + "\n``` x\n", OPEN + "\n````\n", OPEN + "\n```x\n```",
+             OPEN + " \t\nx\n```\n", OPEN + "\n\n\nx\n\n```\n", OPEN + "\f\nx\n```\n", OPEN + "\v\nx\n```\n",
+             OPEN + "\r\nx\n```\n", OPEN + "\xa0\nx\n```\n", OPEN + " \nx\n```\n",
+             OPEN + "\nx\n" + OPEN + "\ny\n```\nz\n```\n", OPEN + "\n" + OPEN + "\n```\n```\n",
+             OPEN + "\na\n```\nb\n" + OPEN + "\nc\n```", OPEN + "\na\n```\n" + OPEN + "\nb\n",
+             OPEN + "\r\nx\r\n```\r\n", OPEN + "\rx\r```\r", "x\r" + OPEN + "\nx\n```\r\n```\n", OPEN + "\nx\n```\r",
+             "`" + OPEN + "\nx\n```\n", OPEN + "\nx\n````\n```\n", " " + OPEN + "\nx\n```\n", OPEN + "\nx\n ```\n",
+             OPEN + "X\nx\n```\n", OPEN + "{}\nx\n```\n", "\n" + OPEN + "\n```", "\n\n", OPEN + "\n```\n```\n")
+
+    def test_receipt_fences_are_the_ones_the_fence_rule_names(self):
+        for text in self.EDGES:
+            self.assertEqual(checks.fence_blocks(text), self.REFERENCE.findall(text), repr(text))
+        rng = random.Random(5243)
+        parts = ("```", self.OPEN, " ", "\t", "\n", "\n", "\r", "x", "{}", "\f", "\v", "\xa0", " ", "`")
+        for _ in range(2000):
+            text = "".join(rng.choice(parts) for _ in range(rng.randrange(40)))
+            self.assertEqual(checks.fence_blocks(text), self.REFERENCE.findall(text), repr(text))
+
+    # The process-checks job has three minutes: receipt fences are found in one pass, in time proportional to the body.
+    def test_receipt_fences_are_found_in_time_proportional_to_the_body(self):
+        event = dict(pull_request=dict(head=dict(sha="a" * 40)))
+        shapes = (self.OPEN + "\n", self.OPEN + " \t\n", self.OPEN + "\r\n", self.OPEN + "\n``` x\n")
+
+        def seconds(live):
+            shown = page(live)
+            runs = []
+            for _ in range(3):
+                start = time.monotonic()
+                with self.assertRaises(ValueError):
+                    checks.check(plan(), event, lambda: (live, shown))
+                runs.append(time.monotonic() - start)
+            return min(runs)
+
+        bodies = [(unit, unit * (65536 // len(unit))) for unit in shapes]
+        bodies.append(("lines", self.OPEN + "\n" + "x\n" * ((65536 - len(self.OPEN) - 1) // 2)))
+        for name, body in bodies:
+            with self.subTest(shape=name):
+                self.assertLessEqual(len(body), 65536)
+                half, full = seconds(body[:len(body) // 2]), seconds(body)
+                self.assertLess(full, 0.13)
+                # Below 0.02 s the clock is too coarse for a ratio.
+                if half >= 0.02:
+                    self.assertLess(full / half, 3)
 
 
 if __name__ == "__main__":
