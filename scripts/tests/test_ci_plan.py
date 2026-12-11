@@ -637,6 +637,9 @@ class SelectionTests(unittest.TestCase):
         for name, content, files, reached in [
                 ("main/core/max.c", "// Draws as harness-max does.\n", max_h, "harness-max"),
                 ("main/core/max.h", Path("../../../../harness-max/firmware/main/max.h"), max_h, "harness-max"),
+                # Vendored code's text is not checked, but IDF builds the component: its symlinks are.
+                ("components/seeed/sscma_client/max.c", Path("../../../../../harness-max/firmware/main/max.h"), max_h,
+                 "harness-max"),
                 ("main/CMakeLists.txt", Path("../../../../tools/CMakeLists.txt"), {"tools/CMakeLists.txt": ""},
                  "tools/CMakeLists.txt"),
                 ("test/run.sh", Path("../../../harness-pro/firmware/test/max_run.sh"),
@@ -689,6 +692,33 @@ class SelectionTests(unittest.TestCase):
                 path.symlink_to(target)
             self.assertLessEqual({"devices/harness-device/firmware/main/main.c", "devices/harness-device/firmware/fonts/a.ttf",
                                   "devices/harness-device/firmware/fonts/b.ttf"}, pro_sim_reads(root))
+
+    def test_a_symlinked_file_is_searched_beside_its_link(self):
+        # The compiler looks for a quoted #include beside a source as it is named, and gen_fonts.py for a font beside
+        # the --font it is given: a symlink's folder, which the scans search as well as its target's.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pro, dial = root / "devices/harness-pro/firmware", root / "devices/harness-device/firmware"
+            for path, text in {pro / "test/pro_sim.sh": "cc $m/display/*.c -I$m/fonts $fw/scripts/gen.py\n",
+                               pro / "scripts/gen.py": "FONT = 'c.ttf'\n", pro / "main/display/frame.h": "",
+                               pro / "main/fonts/c.ttf": "", dial / "main/main.c": '#include "frame.h"\n',
+                               dial / "fonts/a.ttf": ""}.items():
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text)
+            for path, target in {pro / "main/display/zz.c": "../../../../harness-device/firmware/main/main.c",
+                                 pro / "main/fonts/a.ttf": "../../../../harness-device/firmware/fonts/a.ttf"}.items():
+                path.symlink_to(target)
+            self.assertLessEqual({"devices/harness-pro/firmware/main/display/frame.h",
+                                  "devices/harness-pro/firmware/main/fonts/c.ttf"}, pro_sim_reads(root))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pro = "devices/harness-pro/firmware/main"
+            self.eye_tree(root, {"devices/harness-eye/firmware/main/CMakeLists.txt":
+                                     'idf_component_register(SRCS "${PRO_FW}/main/pod/pod_draw.c"\n'
+                                     '    INCLUDE_DIRS "." "${PRO_FW}/main/display")\n',
+                                 f"{pro}/pod/pod_draw.c": Path("../app/pro_app.c"),
+                                 f"{pro}/app/pro_app.c": '#include "pod_draw.h"\n', f"{pro}/pod/pod_draw.h": ""})
+            self.assertIn(f"{pro}/pod/pod_draw.h", eye_build_reads(root))
 
     def test_harness_eye_adds_jobs_of_its_own(self):
         workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml").read_text()
