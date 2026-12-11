@@ -323,12 +323,13 @@ static void pcm(eye_machine_t *m, const eye_event_t *ev, eye_actions_t *out)
     if (m->pcm_got == m->pcm_bytes) stop_capture(m, STOP_SENT, out);
 }
 
-// Only a hold changes on and off: no message has a path here. Off during a capture stops it at once.
+// Only a hold changes on and off: no message has a path here. Off during a capture stops it at once. Off is saved
+// first: a stop that cannot finish reboots, and that reboot must come up off.
 static void toggle(eye_machine_t *m, eye_actions_t *out)
 {
     m->off = !m->off;
-    if (m->capture != EYE_IDLE) stop_capture(m, EYE_WHY_OFF, out);
     push(out, EYE_ACT_SAVE_OFF)->on = m->off;
+    if (m->capture != EYE_IDLE) stop_capture(m, EYE_WHY_OFF, out);
     snprintf(log_line(out), EYE_JSON_MAX, m->off ? "eye off" : "eye on");
 }
 
