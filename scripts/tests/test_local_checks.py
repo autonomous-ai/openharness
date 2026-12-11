@@ -463,26 +463,33 @@ class LocalRunRuleTests(unittest.TestCase):
     # of that range, not all of it: a CI bump out of the range would refuse the very Node CI runs them on.
     def test_the_node_ci_runs_the_cli_on_is_one_run_accepts(self):
         workflow = (SCRIPTS.parent / ".github/workflows/ci.yml").read_text(encoding="utf-8")
-        pin = re.search(r"(?m)^  CLI_NODE_VERSION: '?(\d+)\.\d+\.\d+'?$", workflow)
+        pin = re.search(r"(?m)^  CLI_NODE_VERSION: '?(\d+\.\d+\.\d+)'?$", workflow)
         self.assertIsNotNone(pin, "ci.yml's CLI_NODE_VERSION")
-        self.assertIn(int(pin[1]), checks.cli_node_majors())
+        self.assertTrue(checks.node_in_range(f"v{pin[1]}", checks.cli_engines()), pin[1])
 
-    # One range, from one place: the guard takes every major cli/package.json's engines admits.
-    def test_the_node_majors_are_the_ones_the_cli_engines_admit(self):
+    # One range, from one place: the guard reads cli/package.json's engines.node and holds a Node to all of it, the
+    # minor and patch of its floor included, not only its majors.
+    def test_the_guard_admits_exactly_the_cli_engines_range(self):
         engines = json.loads((SCRIPTS.parent / "cli/package.json").read_text(encoding="utf-8"))["engines"]["node"]
         self.assertEqual(checks.cli_engines(), engines)
-        self.assertEqual(checks.cli_node_majors(), checks.node_majors(engines))
-        self.assertEqual(checks.node_majors(">=22.15.0 <27"), (22, 23, 24, 25, 26))
-        self.assertEqual(checks.node_majors(">=24.0.0 <25"), (24,))
+        for version in ("v22.15.0", "v22.15.1", "v22.16.0", "v22.23.5", "v23.0.0", "v24.22.2", "v26.8.1", "v26.99.99"):
+            with self.subTest(version=version):
+                self.assertTrue(checks.node_in_range(version, ">=22.15.0 <27"))
+        for version in ("v22.14.0", "v22.14.99", "v22.0.0", "v21.7.3", "v27.0.0", "v28.1.0", "v26.0.0-rc.1", "v24",
+                        "24.22.2", "", "v24.22.2\n", "v２４.22.2"):
+            with self.subTest(version=version):
+                self.assertFalse(checks.node_in_range(version, ">=22.15.0 <27"))
+        self.assertTrue(checks.node_in_range("v24.0.0", ">=24.0.0 <25"))
+        self.assertFalse(checks.node_in_range("v25.0.0", ">=24.0.0 <25"))
 
     # Only the plain ">=A.B.C <N" form is read; anything else fails closed rather than guessing a range.
     def test_an_engines_range_of_another_form_is_refused(self):
         for engines in (None, 22, "", ">=22.15.0", "<27", ">=22 <27", ">=22.15 <27", "^22.15.0", ">=22.15.0 <=26",
                         ">=22.15.0 <27 || >=28.0.0", " >=22.15.0 <27", ">=22.15.0  <27", ">=22.15.0 <27\n",
-                        ">=22.15.0 <22", ">=22.15.0 <21", ">=v22.15.0 <27", ">=22.15.0 <27.0.0"):
+                        ">=22.15.0 <22", ">=22.15.0 <21", ">=v22.15.0 <27", ">=22.15.0 <27.0.0", ">=２２.15.0 <27"):
             with self.subTest(engines=engines):
                 with self.assertRaisesRegex(ValueError, "engines.node"):
-                    checks.node_majors(engines)
+                    checks.node_in_range("v24.22.2", engines)
 
     def test_every_command_run_makes_a_receipt_validation_accepts(self):
         for name, contract in checks.CHECKS.items():
@@ -648,16 +655,17 @@ class LocalRunTests(GitFixture, FakeNode, unittest.TestCase):
     def test_the_cli_checks_are_refused_on_a_node_they_do_not_run_on(self):
         self.change("a")
         node = self.node_bin / "node"
-        refusal = ("Local checks not run: node {} at {} is not Node 22 to 26 (cli/package.json engines.node"
-                   " >=22.15.0 <27), which the CLI's checks run on; put the pinned Node's bin first on PATH.\n")
-        for printed, named in (("v27.0.0", "v27.0.0"), ("v21.7.3", "v21.7.3"), ("v20.19.6", "v20.19.6"),
-                               ("", "with no version"), ("v24", "v24"), ("v24.22.2-rc.1", "v24.22.2-rc.1")):
+        refusal = ("Local checks not run: node {} at {} is not Node >=22.15.0 <27 (cli/package.json engines.node),"
+                   " which the CLI's checks run on; put the pinned Node's bin first on PATH.\n")
+        for printed, named in (("v27.0.0", "v27.0.0"), ("v22.14.0", "v22.14.0"), ("v21.7.3", "v21.7.3"),
+                               ("v20.19.6", "v20.19.6"), ("", "with no version"), ("v24", "v24"),
+                               ("v24.22.2-rc.1", "v24.22.2-rc.1")):
             with self.subTest(printed=printed):
                 self.node(printed)
                 self.assertEqual(self.run_checks({"fake-a": fake(f'mark "{self.marker}"')}),
                                  (1, "", refusal.format(named, node)))
         self.assertFalse(self.marker.exists())
-        for version in ("v22.23.5", "v24.22.2", "v26.8.1"):
+        for version in ("v22.15.0", "v22.23.5", "v24.22.2", "v26.8.1"):
             with self.subTest(version=version):
                 self.node(version)
                 code, out, err = self.run_checks({"fake-a": fake("pass 2")})
