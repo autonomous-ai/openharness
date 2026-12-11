@@ -486,7 +486,8 @@ describe('shared native databases', () => {
     const home = join(root, 'hermes'); mkdirSync(home)
     const Database = builtinSqlite()!
     const db = new Database(join(home, 'state.db'), { readOnly: false })
-    db.exec("CREATE TABLE sessions(id TEXT PRIMARY KEY, parent_session_id TEXT); CREATE TABLE messages(id INTEGER PRIMARY KEY, session_id TEXT REFERENCES sessions(id), content TEXT); INSERT INTO sessions VALUES ('selected-session', NULL), ('keep', NULL); INSERT INTO messages VALUES (1, 'selected-session', 'remove'), (2, 'keep', 'retained');")
+    // One commit: each one flushes the disk (#5244).
+    db.exec("BEGIN; CREATE TABLE sessions(id TEXT PRIMARY KEY, parent_session_id TEXT); CREATE TABLE messages(id INTEGER PRIMARY KEY, session_id TEXT REFERENCES sessions(id), content TEXT); INSERT INTO sessions VALUES ('selected-session', NULL), ('keep', NULL); INSERT INTO messages VALUES (1, 'selected-session', 'remove'), (2, 'keep', 'retained'); COMMIT;")
     Object.assign(session, { engine: 'hermes', hermesHome: home, transcriptPath: null })
     return db
   }
@@ -550,7 +551,8 @@ describe('shared native databases', () => {
     const Database = builtinSqlite()!
     const db = new Database(join(data, 'opencode.db'), { readOnly: false })
     const cascade = "REFERENCES session_v2(id) ON DELETE CASCADE"
-    db.exec(`CREATE TABLE project(id TEXT PRIMARY KEY);
+    // One commit, not 29: each one flushes the disk, and a stalled Windows runner took 47 s over them (#5244).
+    db.exec(`BEGIN; CREATE TABLE project(id TEXT PRIMARY KEY);
       CREATE TABLE session(id TEXT PRIMARY KEY);
       CREATE TABLE session_v2(id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES project(id) ON DELETE CASCADE, parent_id TEXT, fork_session_id TEXT);
       CREATE TABLE session_message(id TEXT PRIMARY KEY, session_id TEXT NOT NULL ${cascade}, data TEXT);
@@ -568,6 +570,7 @@ describe('shared native databases', () => {
       INSERT INTO blob_ref VALUES ('${id}', '${id}-m', 'h');
       INSERT INTO instruction_entry VALUES ('${id}', 'k'); INSERT INTO instruction_state VALUES ('${id}');
       INSERT INTO session_inbox VALUES ('${id}-i', '${id}'); INSERT INTO schedule VALUES ('${id}-s', '${id}');`)
+    db.exec('COMMIT')
     Object.assign(session, { engine: 'opencode', transcriptPath: null })
     return { db, restore: () => { db.close(); (env as { OPENCODE_DATA_DIR: string }).OPENCODE_DATA_DIR = was } }
   }
