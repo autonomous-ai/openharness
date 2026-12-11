@@ -111,14 +111,24 @@ function make(over: Partial<EyeDeps> = {}): Eye {
   return eye
 }
 
-/** The Eye's port seen and opened, then its hello; its eye.state follows a microtask later, as the firmware's does,
- *  unless [hold] keeps it back until `release`. */
-async function plug({ hold = false } = {}): Promise<void> {
+/** The Eye's port seen and opened. Its bytes reach the host a microtask later, as off a real wire: the fake's own
+ *  calls (an image, a fail) would otherwise have the host's next eye.look reach it before it has marked the last
+ *  look ended. */
+async function open(): Promise<void> {
   eye.dock.seen([eyePort()], (port, onData, onClosed) => {
     toHost = onData
-    return fake.open(port, (chunk) => { if (held) held.push(chunk); else onData(chunk) }, onClosed)
+    return fake.open(port, (chunk) => {
+      if (held) held.push(chunk)
+      else queueMicrotask(() => onData(chunk))
+    }, onClosed)
   })
   await settle()
+}
+
+/** Opened, then its hello; its eye.state follows a microtask later, as the firmware's does, unless [hold] keeps it
+ *  back until `release`. */
+async function plug({ hold = false } = {}): Promise<void> {
+  await open()
   fake.hello()
   if (hold) held = []
   await settle()
@@ -206,6 +216,17 @@ describe('the eye module', () => {
     await settle()
     expect(sent('eye.look')).toEqual([])
     expect(eye.status()?.activity).toEqual([])
+  })
+
+  it('an ask whose caller cannot be read ends with exit 5 and one log line', async () => {
+    make({ displayName: () => { throw new TypeError('the view went away') } })
+    await plug()
+
+    const stream = ask(KEY_A, BUILDER08)
+    await settle()
+    expect(doneOf(stream)).toEqual({ done: 5, why: EYE_WHY.noEye })
+    expect(logs.filter((line) => line.startsWith('[eye] ask'))).toEqual(['[eye] ask · failed (TypeError)'])
+    expect(sent('eye.look')).toEqual([])
   })
 
   it("the Eye names the daemon's name for the agent and its lab", async () => {
@@ -367,7 +388,10 @@ describe('the eye module', () => {
       expect.objectContaining({ ask: first, agent: 'Builder08' }),
       expect.objectContaining({ agent: 'Builder06' }),
     ])
-    expect(eye.status()?.activity.map(({ outcome }) => outcome)).toEqual(['cancelled'])
+    // Only the quitter's entry: the fake Eye does not drop an ask at eye.close, so it answers the next look busy.
+    expect(eye.status()?.activity[0]).toEqual(
+      { at: expect.any(Number), agent: 'Builder08', lab: 'Anthropic', kind: 'look', outcome: 'cancelled' },
+    )
   })
 
   it('the same key again moves the ask to the new stream, and it is done once', async () => {
@@ -399,6 +423,15 @@ describe('the eye module', () => {
     expect(existsSync(pathOf(fourth))).toBe(true)
     expect(sent('eye.look')).toHaveLength(2)
     expect(eye.status()?.activity.map(({ outcome }) => outcome)).toEqual(['sent', 'sent'])
+
+    // An ask answered at once, again before its answer was taken: the same answer.
+    const stranger = { ...BUILDER03, session: 'session-x' }
+    const fifth = ask(KEY_C, stranger)
+    fifth.stall()
+    await settle()
+    const sixth = ask(KEY_C, stranger, { kind: 'look' }, fifth)
+    await settle()
+    expect(dones(sixth)).toEqual([{ done: 5, why: EYE_WHY.notAgent }])
   })
 
   it('show: one line per agent every 2 s, none while a look runs, and none with no Eye', async () => {
@@ -469,8 +502,7 @@ describe('the eye module', () => {
   it('status is undefined until an Eye greets, then holds no ask, path, image, sound or show text', async () => {
     make()
     expect(eye.status()).toBeUndefined()
-    eye.dock.seen([eyePort()], (port, onData, onClosed) => fake.open(port, onData, onClosed))
-    await settle()
+    await open()
     expect(eye.status()).toBeUndefined()
     fake.hello()
     await settle()
