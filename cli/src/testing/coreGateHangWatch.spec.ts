@@ -173,6 +173,18 @@ describe('HangWatch', () => {
     expect(log.filter((line) => line.startsWith('kill'))).toEqual(['kill 101', 'kill 104'])
   })
 
+  // With no table from the run's start, any orphan of the group may be another command's: only what is under it dies.
+  it('kills no orphan of its group when the table at the run\'s start could not be read', () => {
+    const table: ProcessRow[] = []
+    const { system, advance, log } = fakeSystem(table)
+    const watch = new HangWatch(system)
+    watch.onInit()
+    table.push(...SHARED, { pid: 104, ppid: 1, pgid: 40 })
+    watch.onTestModuleQueued(file('src/x.spec.ts'))
+    advance(NO_PROGRESS_MS)
+    expect(log.filter((line) => line.startsWith('kill'))).toEqual(['kill 101'])
+  })
+
   it('watches test:core', async () => {
     type CoreConfig = { test: { reporters: unknown[] } }
     const config = (await import('../../vitest.core.config.js' as string) as { default: CoreConfig }).default
@@ -233,5 +245,11 @@ describe('listProcesses', () => {
     const self = listProcesses().find((row) => row.pid === process.pid)
     expect(self?.ppid).toBe(process.ppid)
     expect(self?.pgid).toBeGreaterThan(0)
+  })
+
+  // A ps that failed, or was stopped at its timeout, may have written only part of the table.
+  posix('is empty when ps fails or cannot start', () => {
+    expect(listProcesses('false')).toEqual([])
+    expect(listProcesses('/nonexistent/ps')).toEqual([])
   })
 })
