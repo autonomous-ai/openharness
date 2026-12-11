@@ -252,6 +252,22 @@ describe('eyeLink', () => {
     expect(up).toEqual(['eye:9C9C:2'])
   })
 
+  it("a hello naming the Eye that fails its checks is said as a bad hello, not another device's", async () => {
+    const { eye, link, open, logs, opens, raw } = make()
+    link.seen([eyePort()], open)
+    await settle()
+    // A firmware fault: fw past 32 characters.
+    raw(encodeCableFrame(CableType.Json, Buffer.from(JSON.stringify({ t: 'hello', product: 'eye', fw: '0'.repeat(33), proto: 1, boot: 7 }))))
+    await settle()
+    expect(logs).toEqual(['[eye] link · bad hello'])
+    expect(welcomes(eye)).toBe(0)
+    await vi.advanceTimersByTimeAsync(20_000)
+    link.seen([eyePort()], open)
+    await settle()
+    expect(logs).toEqual(['[eye] link · bad hello'])
+    expect(opens).toHaveLength(1)
+  })
+
   it('pings every 5 s; 20 s of silence reopens and says up(undefined)', async () => {
     const { eye, link, up, open, logs } = make()
     link.seen([eyePort()], open)
