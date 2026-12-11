@@ -323,6 +323,28 @@ static int title_foot(const ht_scene_t *s, int run, int half)
     if (half >= r) half = r - 1;
     return HT_HEIGHT / 2 - (int)sqrtf((float)(r * r - half * half));
 }
+/*
+ * One past the grey line's lowest ink over columns [x0, x1), found by drawing the scene a row at a time up from the
+ * foot of the line's box `box` to row `stop`; `stop` when no row there holds ink. The box is conservative (terminal.c
+ * arc_prop_walk: a pixel of halo and three of rounding), up to 4 px under the ink, and today's pets stand in those
+ * rows clear of the ink (Codex over two lines: ink from 76, the box's foot 80). Called only for a pet inside the box,
+ * while the scene holds the name and the line: the name's ink over the pet is above `stop`, its foot there.
+ */
+static int line_ink_foot(const ht_scene_t *s, ht_rect_t box, int x0, int x1, int stop)
+{
+    static uint16_t row[HT_WIDTH];
+    // ht_raster's ground: the background in the panel's byte order.
+    const uint16_t ground = (uint16_t)(s->background << 8 | s->background >> 8);
+    if (x0 < 0) x0 = 0;
+    if (x1 > HT_WIDTH) x1 = HT_WIDTH;
+    if (stop < box.y) stop = box.y;
+    for (int y = box.y + box.h - 1; y >= stop && x0 < x1; y--) {
+        ht_raster(s, (ht_rect_t){(int16_t)x0, (int16_t)y, (int16_t)(x1 - x0), 1}, row);
+        for (int i = 0; i < x1 - x0; i++)
+            if (row[i] != ground) return y + 1;
+    }
+    return stop;
+}
 static unsigned scene_step(const ht_pet_scene_t *sc, uint32_t clock_ms)
 {
     return (clock_ms / sc->step_ms) % sc->steps;
@@ -867,7 +889,7 @@ void ht_focus_face(ht_scene_t *s, const ht_character_face_t *f, uint8_t frame, u
     static const ht_arc_face_t chat_face = {.prop = &ht_lv_inter_20, .mid = 12};
     int chat_run = s->count;
     if (f->chat && *f->chat) ht_arc_inner_face(s, ht_rgb(HT_THEME_SECONDARY), f->chat, &chat_face);
-    // Its ink's foot (the run's laid-out ink box); 0 without one.
+    // Its laid-out box and that box's foot, 0 without one: conservative, line_ink_foot finds the ink inside it.
     ht_rect_t chat_box = s->count > chat_run ? ht_run_bounds(&s->runs[chat_run]) : (ht_rect_t){0, 0, 0, 0};
     int chat_foot = chat_box.h ? chat_box.y + chat_box.h : 0;
 
@@ -895,31 +917,32 @@ void ht_focus_face(ht_scene_t *s, const ht_character_face_t *f, uint8_t frame, u
             const ht_cell_frame_t *fr = &pet->cells[p->frame];
             int zi = size + 1, z = codex_full ? 5 : zooms[zi];
             int foot = empty ? rest_cap : status[0] && !has_recap && !retry ? body_y + ht_pfont(sf)->ascent - RECAP_CAP : below;
-            // The room runs from the name's foot, or the grey line's when it stands lower, to the line or card under
-            // the pet. A loop too tall for it is drawn a step smaller, down to 1x (#5142: the Christmas twins' hats
-            // under the grey line); measured over every pose of the loop, hop included, as a raised hat counts too.
-            int pw, ph, top, lo, hi;
+            // Centred under the name, then moved down only where the loop would touch the grey line (#5142, decision
+            // b: today's pets stay where they were, the Christmas twins' hats reach higher): just clear of its ink,
+            // measured over every pose of the loop, hop included, as a raised hat counts too. Pushed onto the card or
+            // the line under it, the pet is drawn a step smaller, down to 1x, centred and pushed again.
+            int pw, ph, px, py;
             for (;;) {
                 pw = (fr->cols * fr->cell * z + 7) / 8;
                 ph = (fr->rows * fr->cell * z + 7) / 8;
-                top = title_foot(s, title_run, pw / 2);
-                if (chat_foot > top) top = chat_foot;
+                int top = title_foot(s, title_run, pw / 2);
+                // Centred by its ink, not its box (Codex's robot has empty rows over its head), and by the loop's
+                // first frame, so a pose that reaches higher does not move the pet.
+                int r0, r1;
+                cell_ink_rows(&pet->cells[pet->loops[state][0].frame], &r0, &r1);
+                int ink_top = r0 * fr->cell * z / 8, ink_h = (r1 - r0) * fr->cell * z / 8;
+                if (ink_h <= 0) { ink_top = 0; ink_h = ph; }
+                px = (HT_WIDTH - pw) / 2;
+                py = top + (foot - top - ink_h) / 2 - ink_top;
+                if (!chat_foot) break;
+                int lo, hi;
                 loop_ink(pet, state, z, &lo, &hi);
-                if (hi - lo <= foot - top || z <= 4) break;
+                if (py + lo >= chat_foot) break;   // clear of even the line's box: nothing to measure
+                int line = line_ink_foot(s, chat_box, px, px + pw, top);
+                if (py + lo >= line) break;
+                py = line - lo;
+                if (py + hi <= foot || z <= 4) break;
                 z = z == 5 ? 4 : zooms[--zi];
-            }
-            // Centred by its ink, not its box (Codex's robot has empty rows over its head), and by the loop's first
-            // frame, so a pose that reaches higher does not move the pet.
-            int r0, r1;
-            cell_ink_rows(&pet->cells[pet->loops[state][0].frame], &r0, &r1);
-            int ink_top = r0 * fr->cell * z / 8, ink_h = (r1 - r0) * fr->cell * z / 8;
-            if (ink_h <= 0) { ink_top = 0; ink_h = ph; }
-            int px = (HT_WIDTH - pw) / 2;
-            int py = top + (foot - top - ink_h) / 2 - ink_top;
-            // Then held inside the room by the loop's highest and lowest ink, when it fits.
-            if (hi - lo <= foot - top) {
-                if (py + lo < top) py = top - lo;
-                if (py + hi > foot) py = foot - hi;
             }
             ht_cell_sprite_zoom(s, px, py + p->dy * z / 4, fr, (unsigned)z);
         } else {
