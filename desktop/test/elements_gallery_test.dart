@@ -811,7 +811,7 @@ class _Gallery extends StatelessWidget {
             [
               SizedBox(
                 width: kPaneListWidth,
-                height: 260,
+                height: 272,
                 child: PaneListColumn(app: listApp, clock: listClock),
               ),
               const SizedBox(height: 16),

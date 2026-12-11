@@ -295,7 +295,7 @@ class _PaneListColumnState extends State<PaneListColumn> {
             _rowKeys.removeWhere((id, _) => !rows.any((pane) => pane.id == id));
             return ReorderableListView.builder(
               scrollController: _scroll,
-              padding: const EdgeInsets.symmetric(vertical: 6),
+              padding: const EdgeInsets.symmetric(vertical: 8),
               buildDefaultDragHandles: false,
               itemCount: rows.length,
               onReorderItem: (from, to) => app.movePaneRow(rows[from].id, to),
@@ -376,7 +376,7 @@ class _PaneListRow extends StatelessWidget {
         excludeSemantics: true,
         child: Padding(
           padding: const EdgeInsets.symmetric(
-            horizontal: 6,
+            horizontal: 8,
             vertical: grid.AppDesktop.listRowGap / 2,
           ),
           child: Material(
@@ -387,7 +387,7 @@ class _PaneListRow extends StatelessWidget {
               canRequestFocus: false,
               borderRadius: BorderRadius.circular(DesktopChrome.rowRadius),
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(2, 8, 10, 8),
+                padding: const EdgeInsets.fromLTRB(4, 8, 12, 8),
                 child: Row(
                   children: [
                     ReorderableDragStartListener(
@@ -420,7 +420,7 @@ class _PaneListRow extends StatelessWidget {
                           ),
                           if (row.line case final line?)
                             Padding(
-                              padding: const EdgeInsets.only(top: 2),
+                              padding: const EdgeInsets.only(top: 4),
                               child: Text(
                                 line,
                                 key: ValueKey('pane-list-line:${pane.id}'),
@@ -434,7 +434,7 @@ class _PaneListRow extends StatelessWidget {
                     ),
                     if (row.needsPerson)
                       Padding(
-                        padding: const EdgeInsets.only(left: 6),
+                        padding: const EdgeInsets.only(left: 8),
                         child: Icon(
                           AppIcons.circleAlert,
                           key: ValueKey('pane-list-alert:${pane.id}'),
