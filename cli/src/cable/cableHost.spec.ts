@@ -2,7 +2,7 @@
 import { createHash } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
-import { CIRCLE_OTA_KEY } from './fwPush.js'
+import { CIRCLE_OTA_KEY, PRO_OTA_KEY } from './fwPush.js'
 import { hour24, localOffsetMin } from './dialClock.js'
 import { DaemonCableHost, HARNESS_OPEN_WAIT_MS, cableEventFor, cableStepFor, type CableHostWiring, type RingScope } from './cableHost.js'
 import { FleetError, type FleetMachine, type MachineFleet } from './machineFleet.js'
@@ -247,6 +247,27 @@ describe('firmwareFor after an image that cannot be used', () => {
     vi.setSystemTime(Date.now() - 24 * 60 * 60_000)
     await h.firmwareFor('0.1.0', CIRCLE_OTA_KEY, true)
     expect(images).toHaveLength(2)
+  })
+
+  it('holds the same failing image under two keys apart, so neither ends the other\'s hold', async () => {
+    // Two linked dials of different keys whose entries name one image: each greeting used to find the other key's
+    // hold, drop it and download again, every 15 s for each.
+    const entry = { version: '7.2.8', url: 'https://img.test/shared.bin', sha256: SHA, size: IMAGE.length }
+    const images: string[] = []
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input)
+      if (!url.startsWith('https://img.test/')) return new Response(JSON.stringify({ [CIRCLE_OTA_KEY]: entry, [PRO_OTA_KEY]: entry }))
+      images.push(url)
+      return new Response('gone', { status: 404 })
+    })
+    const h = host()
+    const start = Date.now()
+    for (let s = 0; s < 3600; s += 15) {
+      vi.setSystemTime(start + s * 1000)
+      await h.firmwareFor('0.1.0', CIRCLE_OTA_KEY, true)
+      await h.firmwareFor('0.1.0', PRO_OTA_KEY, true)
+    }
+    expect(images).toHaveLength(8)
   })
 
   it('logs each failure once, naming the key, version and reason, with no URL', async () => {
