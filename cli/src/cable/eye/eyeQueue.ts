@@ -5,7 +5,6 @@
 // `eye.look` only for the ask whose turn it is, one at a time and never while the Eye's last `eye.state` says off, and
 // it drops any image or sound that is not for that ask. The first event to reach an ask ends it; later ones are dropped.
 import { randomBytes } from 'node:crypto'
-import { EYE_FILES_MAX } from './eyeFiles.js'
 import { EYE_IMAGE_MAX_BYTES, EYE_PCM_BYTES_PER_S, EYE_WHY, type EyeActivity, type EyeAskLine, type EyeDone,
   type EyeHostMessage, type EyeKind, type EyeMessage, type EyeOutcome } from './eyeWire.js'
 
@@ -13,7 +12,7 @@ export interface EyeAsker { agentId: string; agent: string; engine: string; lab:
 export interface EyeCaller { line(line: EyeAskLine): void; done(done: EyeDone): void }
 export interface EyeTicket {
   /** The caller quit before its done line was taken: out of the line, or eye.close {why:'cancelled'}; a file written
-   *  for it is removed. */
+   *  for it is removed. Never called once a stream took the done line (eye.ts `left`). */
   cancel(): void
   /** The same stream key came again: later lines and the done line go to `caller` (a command that arrives twice does
    *  its work once), and a done line already given is given again, else the last line, so it is told its place now. */
@@ -40,8 +39,6 @@ export interface EyeQueue {
   capturing(): boolean
   /** The last 20, oldest first. */
   activity(): EyeActivity[]
-  /** A delivered path: its done line was taken. */
-  delivered(path: string): void
 }
 
 /** 4 waiting and the current one. The listener lets one stream more through (EYE_ASK_STREAMS) for this to refuse. */
@@ -87,8 +84,6 @@ export function createEyeQueue(deps: EyeQueueDeps): EyeQueue {
   /** In order; the first is current once its eye.look went out. */
   const live: Ask[] = []
   const entries: EyeActivity[] = []
-  /** Paths given in a done line whose stream has not taken them, in the order written. */
-  const unread = new Set<string>()
   let greeted = false
   /** The last eye.state's `on`; undefined until the Eye says it after greeting. */
   let on: boolean | undefined
@@ -205,9 +200,6 @@ export function createEyeQueue(deps: EyeQueueDeps): EyeQueue {
     }
     const steps = Math.ceil(transfer.bytes / STEP_BYTES)
     deps.log(`[eye] file · ${ask.kind} · ${Math.round(performance.now() - ask.lookAt!)} ms · ${steps} × 64 KiB`)
-    unread.add(path)
-    // The files keep 20 at most and delete the oldest first, so an older unread path is gone from the disk already.
-    if (unread.size > EYE_FILES_MAX) unread.delete(unread.values().next().value!)
     end(ask, 'sent', { done: 0, path })
     settle()
   }
@@ -242,10 +234,8 @@ export function createEyeQueue(deps: EyeQueueDeps): EyeQueue {
       settle()
       return {
         cancel() {
-          if (ask.done?.done === 0) {
-            if (unread.delete(ask.done.path)) deps.files.remove(ask.done.path)
-            return
-          }
+          // The files remove only a path they still hold: one they deleted for their cap or its 10 min is left alone.
+          if (ask.done?.done === 0) return deps.files.remove(ask.done.path)
           if (ask.ended) return
           end(ask, 'cancelled', undefined, ask.lookAt === undefined ? undefined : 'cancelled')
           settle()
@@ -315,9 +305,5 @@ export function createEyeQueue(deps: EyeQueueDeps): EyeQueue {
     capturing: () => capturingAsk() !== undefined,
 
     activity: () => [...entries],
-
-    delivered(path) {
-      unread.delete(path)
-    },
   }
 }

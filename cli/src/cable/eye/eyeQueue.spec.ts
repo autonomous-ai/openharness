@@ -488,29 +488,8 @@ describe('the Eye line', () => {
     // After its file was written, before its path was taken.
     frame(askId(3))
     c.ticket!.cancel()
-    c.ticket!.cancel()
     expect(removed).toEqual([written[0]])
-
-    // A path that was taken stays.
-    const d = ask(4)
-    frame(askId(4))
-    queue.delivered(written[1])
-    d.ticket!.cancel()
-    expect(removed).toEqual([written[0]])
-    expect(outcomes()).toEqual(['cancelled', 'cancelled', 'sent', 'sent'])
-  })
-
-  it('a path forgotten past 20 unread is not removed: the files keep 20 and deleted it already', () => {
-    ready()
-    const asks = Array.from({ length: 21 }, (_, index) => {
-      const one = ask(index + 1)
-      frame(lastLook())
-      return one
-    })
-    asks[0].ticket!.cancel()
-    expect(removed).toEqual([])
-    asks[20].ticket!.cancel()
-    expect(removed).toEqual([written[20]])
+    expect(outcomes()).toEqual(['cancelled', 'cancelled', 'sent'])
   })
 
   it('the Eye goes', () => {

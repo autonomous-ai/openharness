@@ -225,7 +225,6 @@ export function createEye(deps: EyeDeps): Eye {
     if (entry.out !== out) return
     asks.delete(key)
     if (why !== 'finished') entry.ticket?.cancel()
-    else if (out.given?.done === 0) queue.delivered(out.given.path)
   }
 
   const eyeAsk: ListenerStreamHandler = {
