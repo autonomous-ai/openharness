@@ -84,6 +84,14 @@ bool pod_cell16(ht_scene_t *s, int x, int y, const ht_cell_frame_t *f, unsigned 
     return true;
 }
 
+// text[2] marks it: cell_raster_core then softens no edge.
+bool pod_cell16_crisp(ht_scene_t *s, int x, int y, const ht_cell_frame_t *f, unsigned zoom16)
+{
+    if (!pod_cell16(s, x, y, f, zoom16)) return false;
+    s->runs[s->count - 1].text[2] = 1;
+    return true;
+}
+
 // A few frame rows kept unpacked, by row index (a packed row is unpacked on a miss), so a pixel can look at the
 // cells around its own.
 typedef struct { int row[8]; uint8_t buf[8][HT_CELL_COLS_MAX]; unsigned next; } row_cache_t;
@@ -139,6 +147,32 @@ static void cell_raster_core(const ht_run_t *r, ht_rect_t clip, uint16_t *out)
     static uint8_t E[5][HT_CELL_COLS_MAX];
     memset(rc.row, 0xff, sizeof rc.row);
     rc.next = 0;
+    // pod_cell16_crisp (the holiday look, drawn over the moving pet every frame): flat colour, no edge softened, no mean of what a glass
+    // pixel covers. At a whole zoom each cell fills its square; else each glass pixel takes the cell under its centre.
+    if (r->text[2]) {
+        const bool whole = !s16 && z % 8 == 0;
+        const int pc = cell * z / 8;
+        for (int y = top; y < bottom; y++) {
+            const int sy = whole ? (y - r->y) / (z / 8) : ((y - r->y) * G + G / 2) / z;
+            if (sy >= sh) continue;
+            const uint8_t *row = cache_row(f, &rc, sy / cell);
+            uint16_t *d = out + (y - clip.y) * clip.w - clip.x;
+            if (whole) {
+                for (int c = (left - r->x) / pc, c1 = (right - 1 - r->x) / pc; c <= c1; c++) {
+                    if (!row[c]) continue;
+                    const uint16_t v = pod_palette_rgb(f->palette[row[c]]);
+                    for (int x = imax(left, r->x + c * pc), xb = imin(right, r->x + (c + 1) * pc); x < xb; x++) d[x] = v;
+                }
+                continue;
+            }
+            for (int x = left; x < right; x++) {
+                const int sx = ((x - r->x) * G + G / 2) / z;
+                const unsigned i = sx < sw ? row[sx / cell] : 0;
+                if (i) d[x] = pod_palette_rgb(f->palette[i]);
+            }
+        }
+        return;
+    }
     if (z == 16 && cell == 1) {   // exact 2x: one decision per source pixel (colour, edge flag, how far it softens), written to both output rows of its source row
         int rows = f->rows;
         for (int y = top; y < bottom;) {

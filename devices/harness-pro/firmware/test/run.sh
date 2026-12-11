@@ -23,6 +23,7 @@ python3 "$fw/scripts/gen_pro_codex.py" --check
 python3 "$here/test_pro_codex.py"
 python3 "$fw/scripts/gen_pro_ask.py" --check   # the asking look: the "?" bubble and Claude's raised hand
 python3 "$here/test_pro_ask.py"
+bash "$fw/scripts/gen_pro_xmas.sh" --check   # the holiday look's sprites, from today's frames (#5141)
 python3 "$here/codex_size.py"   # Codex's on-screen size against the pre-change baseline
 python3 "$here/test_sanitize_recover.py"   # every sanitizer build here aborts on a report
 

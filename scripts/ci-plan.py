@@ -558,7 +558,7 @@ PR_READS = {
         "main/display/pro_frame.c", "main/display/pro_frame.h", "main/display/scroll.h", "main/display/terminal.c",
         "main/display/terminal.h",
         "main/pod/engine_logos.c", "main/pod/engine_logos.h", "main/pod/needs.c", "main/pod/needs.h", "main/pod/pets.c",
-        "main/pod/pets.h", "main/pod/pets_ask.c", "main/pod/pets_codex.c", "main/pod/pod_apps.c",
+        "main/pod/pets.h", "main/pod/pets_ask.c", "main/pod/pets_codex.c", "main/pod/pets_xmas.c", "main/pod/pod_apps.c",
         "main/pod/pod_apps.h", "main/pod/pod_card.c", "main/pod/pod_card.h",
         "main/pod/pod_draw.c", "main/pod/pod_draw.h", "main/pod/pod_mem.h", "main/pod/pod_model.c",
         "main/pod/pod_model.h", "main/pod/pod_nav.h", "main/pod/pod_pet.c", "main/pod/pod_pet.h",

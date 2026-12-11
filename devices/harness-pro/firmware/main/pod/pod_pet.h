@@ -19,6 +19,29 @@ extern const ht_pet_t pod_codex_pet_black;
 // extra run: beside its head, popping in over 250 ms at each loop's start and bobbing 4 px once a loop. Cards, Inbox and Recap (zoom8 8) have none.
 extern const ht_pet_scene_t pod_claude_ask, pod_codex_ask, pod_codex_ask_black;
 extern const ht_cell_frame_t pod_ask_bubble;
+// The holiday look (#5141): one switch for the whole player, which the glue sets once per render (pod_xmas_on). Off, every pixel is
+// today's. On, Claude and Codex wear a Santa hat in every frame (Claude's chef's toque and builder's hard hat turn red and white), and
+// done (RELAX) has a gift beside the pet: per engine and scene, pets_xmas.c (scripts/gen_pro_xmas.sh) holds one sprite per step (a
+// ht_pet_overlay_t indexed by the step of the one level the player plays, its `at` from the top-left of that step's frame, in the
+// frame's own px). The player draws it straight after the frame, at the frame's zoom, so it scales and moves with the frame and lies
+// under what the scene draws after it (the juggling balls, the "?" bubble). One more run per scene (pod_pet_runs counts it).
+// `rise`: how many px the art reaches above the top of the ink block (pod_pet_ink_h) at the Agent room's 2x, over the loop.
+void pod_pet_season(bool xmas);
+typedef struct {
+    const char *engine;
+    const ht_pet_overlay_t *scene[POD_SCENE_WORK_ALT + 1];   // by pod_scene_t
+    int16_t rise[POD_SCENE_WORK_ALT + 1];
+} pod_xmas_pet_t;
+extern const pod_xmas_pet_t pod_xmas_pets[];
+extern const unsigned pod_xmas_pet_count;
+// The room's `rise` in season (its bubbles clear the hat), 0 out of season or for a pet with no holiday art.
+int pod_pet_xmas_rise(const char *engine, pod_scene_t scene);
+// Snow, in season, where a pet stands alone on black at 2x (the Agent room, Talk): POD_SNOW_FLAKES white flakes in the 2x square
+// pod_pet_draw_black draws at zoom8 16 (x - side / 2, y - side / 2, 2 * side), drawn before the pet so the pet covers them. A fixed set
+// from the clock that loops; it moves on the 66 ms beat, and pod_pet_snow_next_ms says when (UINT32_MAX out of season: no flakes).
+enum { POD_SNOW_FLAKES = 20 };
+void pod_pet_snow(ht_scene_t *s, int x, int y, int side, uint32_t clock_ms);
+uint32_t pod_pet_snow_next_ms(uint32_t clock_ms);
 // Whether the engine has this scene of its own: REST and ASK need a pet; WORK, RELAX, LISTEN and SEND need the
 // pet to carry that scene. pod_pet_draw falls back to REST for a scene the pet lacks.
 bool pod_pet_has(const char *engine, pod_scene_t scene);

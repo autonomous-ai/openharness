@@ -16,6 +16,10 @@ static inline uint16_t pod_palette_rgb(uint16_t panel) { return __builtin_bswap1
 // The same at a zoom in sixteenths: 1..15 below 1x (an even count is the eighths' run exactly), 16 is 1x, 32 a 2x, anything else above 1x is 1x. An hd
 // pet (a frame stored at the size it is shown) lands between the eighths here.
 bool pod_cell16(ht_scene_t *s, int x, int y, const ht_cell_frame_t *f, unsigned zoom16);
+// pod_cell16 for art drawn in flat colours (the holiday look): no edge cell is softened toward what is under it, since that art was
+// not anti-aliased toward black as the pets were; and below 1x each glass pixel takes the cell under its centre instead of the mean
+// of all it covers (one lookup a pixel: the art is redrawn over a moving pet every frame, where the pet itself is baked).
+bool pod_cell16_crisp(ht_scene_t *s, int x, int y, const ht_cell_frame_t *f, unsigned zoom16);
 bool pod_cell_flat16(ht_scene_t *s, int x, int y, const ht_cell_frame_t *f, unsigned zoom16, uint16_t ground);
 bool pod_cell_flat(ht_scene_t *s, int x, int y, const ht_cell_frame_t *f, unsigned zoom8, uint16_t ground);
 // Test hooks: forget every baked frame; how many were baked since; the pixels they hold.
