@@ -316,7 +316,8 @@ with the dot in the accent. The count comes from the share state the pane marks
 read (`HarnessShareStatus`), asked as the owner focuses a harness and as its
 computer comes back; the label and tooltip add how it is shared. A click still opens Share. Native macOS
 and Flutter use the same command, text, labels, resolved colors, and
-availability. [Both states](../test/goldens/elements/share-button-dark.png).
+availability. [Not shared, shared with 2 people, a public link](../test/goldens/elements/share-button-dark.png):
+the gallery's font has no `●`, so its images show no dot.
 
 ![The Share action at the right edge, rendered with synthetic data](images/workspace-share-button.png)
 
