@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { readPointer } from './installLayout.js'
 import { PTY_PAYLOAD_FILES, PtyPayloadRefused, type PreparedPty } from './ptyPayload.js'
 import {
-  confirmPty, installPreparedPty, rejectedPtyVersions, restorePty, sweepAsideFiles, type PtyInstallFs,
+  confirmPty, installPreparedPty, rejectedPtyVersions, restorePty, retireBinFiles, sweepAsideFiles, type PtyInstallFs,
 } from './ptyInstall.js'
 
 // Pass-through, noting each path written or opened by name and each rename's target; a rename onto a file named
@@ -588,5 +588,51 @@ describe('sweepAsideFiles', () => {
   it('is zero with no bin folder', () => {
     rmSync(bin, { recursive: true })
     expect(sweepAsideFiles(root)).toBe(0)
+  })
+})
+
+describe('retireBinFiles', () => {
+  /** A running hn.exe (its delete refused at once, as Windows does for a running image) whose rename aside is also
+   *  refused [busy] times, as while an antivirus scan holds it. Each rename and sleep is logged; no sleep waits. */
+  function heldHn(busy: number) {
+    const log: string[] = []
+    const fs: PtyInstallFs = {
+      ...realFs,
+      rm: (p, o) => {
+        if (basename(p) === 'hn.exe') throw err('EPERM', 'running')
+        rmSync(p, o)
+      },
+      rename: (a, b) => {
+        log.push('rename')
+        if (basename(a) === 'hn.exe' && busy-- > 0) throw err('EBUSY', 'held by a scan')
+        renameSync(a, b)
+      },
+      sleep: (ms) => { log.push(`sleep ${ms}`) },
+    }
+    return { fs, log }
+  }
+  const hnFiles = () => readdirSync(bin).filter((n) => n.startsWith('hn.exe'))
+
+  it('moves a running hn.exe held for a moment aside once the hold ends', () => {
+    writeFileSync(join(bin, 'hn.exe'), 'old harness.exe')
+    const { fs, log } = heldHn(1)
+    const left = retireBinFiles(root, fs)
+    expect(hnFiles()).toEqual([expect.stringMatching(/^hn\.exe\.old-\d+-\d+$/)])
+    expect(log).toEqual(['rename', 'sleep 25', 'rename'])
+    expect(left).toEqual([])
+  })
+
+  it('leaves a hn.exe that stays held in place after a bounded number of tries, and returns it', () => {
+    writeFileSync(join(bin, 'hn.exe'), 'old harness.exe')
+    const { fs, log } = heldHn(Infinity)
+    const left = retireBinFiles(root, fs)
+    expect(hnFiles()).toEqual(['hn.exe'])
+    // The same bounded retry as every other rename here: 5 tries, about 375 ms of waiting in all.
+    expect(log).toEqual(['rename', 'sleep 25', 'rename', 'sleep 50', 'rename', 'sleep 100', 'rename', 'sleep 200', 'rename'])
+    expect(left).toEqual([{ name: 'hn.exe', error: expect.objectContaining({ code: 'EBUSY' }) }])
+  })
+
+  it('returns nothing when there is no hn.exe', () => {
+    expect(retireBinFiles(root)).toEqual([])
   })
 })

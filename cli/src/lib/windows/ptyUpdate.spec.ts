@@ -518,6 +518,19 @@ describe('the start sweep', () => {
     expect(readdirSync(bin).sort()).toEqual(['harness-launch.exe', 'harness.exe'])
   })
 
+  it('says so when a running hn.exe stays held and cannot be moved aside', () => {
+    const held = {
+      rm: (path: string) => { if (path.endsWith('hn.exe')) throw Object.assign(new Error('running'), { code: 'EPERM' }); rmSync(path) },
+      rename: (from: string, to: string) => { if (from.endsWith('hn.exe')) throw Object.assign(new Error('held'), { code: 'EBUSY' }); renameSync(from, to) },
+      // No real waiting between the bounded tries.
+      sleep: () => {},
+    }
+    const lines: string[] = []
+    sweepPtyLeftovers(root, (line) => lines.push(line), held)
+    expect(readdirSync(bin).filter((name) => name.startsWith('hn.exe'))).toEqual(['hn.exe'])
+    expect(lines).toEqual(['[update] bin\\hn.exe could not be moved aside (EBUSY): it stays on PATH until a later start moves it; end any running hn.exe'])
+  })
+
   it('puts a missing bin file back from its newest aside file, and sweeps nothing while one stays missing', () => {
     rmSync(join(bin, 'harness.exe'))
     writeFileSync(join(bin, 'harness.exe.old-5-100'), 'older')
