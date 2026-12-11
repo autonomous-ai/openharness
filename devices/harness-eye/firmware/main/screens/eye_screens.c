@@ -27,7 +27,7 @@ enum {
     WAVE_TOP = 132, WAVE_H = 96, BAR_W = 7, BAR_GAP = 6, BAR_MIN = 4, COUNT_Y = 252,
     VERDICT_Y = 194,             // one line of the Verdict's text centred on the glass; two straddle it
     OFF_ICON_Y = 120, ICON_BIG_Y = 200, OFF_SECOND_Y = 244,   // Eye off, as the mockup draws it
-    SUN_Y = 152, DARK_SMALL_Y = 238,   // Too dark: the mockup's sun and lines, centred as Eye off (no photo behind)
+    SUN_Y = FACE_Y + 140 - 32,   // Too dark's sun (32 px) in place of the errors' face (140 px), its foot where it ends
     SHUTTER_MS = 300, SHUTTER_PEAK = 217,   // the mockup's flash: .85 white, gone by 300 ms
 };
 // One ring for capture and the Verdict: the mockup's 3 px band inset 6 px (outer radius 200), in sixteenths.
@@ -288,9 +288,9 @@ void eye_screens_build(ht_scene_t *s, const eye_view_t *v, uint32_t now_ms)
         break;
     }
     case EYE_SCR_DARK:
-        art(s, SUN_Y, &eye_icon_sun);
-        line(s, ICON_BIG_Y, &ey_24, ink, BIG_W, "Too dark");
-        line(s, DARK_SMALL_Y, small, muted, HT_WIDTH, "Turn on the bench light");
+        art(s, SUN_Y, &eye_icon_sun);   // an error like Lens covered and Unplugged: their heading and second line
+        line(s, BIG_Y, big, ink, BIG_W, "Too dark");
+        line(s, SECOND_Y, second, mid, MID_W, "Turn on the bench light");
         break;
     case EYE_SCR_COVERED:
         art(s, FACE_Y, &eye_face_sleep);
