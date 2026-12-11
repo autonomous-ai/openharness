@@ -206,9 +206,11 @@ void eye_screens_build(ht_scene_t *s, const eye_view_t *v, uint32_t now_ms)
         break;
     case EYE_SCR_LOOKING: {
         // The shutter: the glass washed toward white, the frame faded into it by as much, so one flash covers both.
+        // It starts at the frame's top edge: the header above stays on black, so the asker, lab and engine read at
+        // full contrast for the whole capture (the PM's term), the flash included.
         uint32_t since = now_ms - v->shot_ms;
         unsigned flash = v->frame && since < SHUTTER_MS ? SHUTTER_PEAK * (SHUTTER_MS - since) / SHUTTER_MS : 0;
-        if (flash) ht_pro_rect(s, 0, 0, HT_WIDTH, HT_HEIGHT, 0, ht_pro_over(ht_rgb(0xffffff), 0, flash));
+        if (flash) ht_pro_rect(s, 0, FRAME_Y, HT_WIDTH, HT_HEIGHT - FRAME_Y, 0, ht_pro_over(ht_rgb(0xffffff), 0, flash));
         frame(s, v, 255 - flash);
         asker(s, v, " is looking", ink);
         pill(s, v->next, ink);
