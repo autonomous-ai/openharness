@@ -1008,6 +1008,12 @@ export class CableSession {
   /** The last hello was a keepalive. A Pro that rebooted with its port open greets so, and its ask for the list that
    *  follows is what sends its Recents and the time; after a new greeting, the greeting has sent them. */
   private keptAlive = false
+  /** From a greeting anew to the start of its push: what a dial asks for meanwhile is that push's to send. A Pro that said
+   *  its boot hello twice greeted the second time as a keepalive, and the first welcome's asks, after it, sent machines
+   *  three times and swarms, the library and the drawer twice (#5236). */
+  private greetWaits = false
+  /** This session's machines.list sent the machines: the agents.list behind it leaves them out of its push (#5236). */
+  private machinesAnswered = false
   /** The greetings waiting for the reads their attach started (awaitAttachReads): while any does, no list goes, as the
    *  last one's own push follows. A tick's list inside that wait lacked their rows and, with the agent the dial was on
    *  before a replug not in it, landed the first agent over that record. A count, not a flag: a dial back on new firmware
@@ -1841,6 +1847,7 @@ export class CableSession {
         this.reported = new Set(reportedKeys(msg.settings))
         const keepalive = mac === this.greetedMac && fw === this.greetedFw
         this.keptAlive = keepalive
+        this.machinesAnswered = false
         if (settingsChanged && keepalive) this.report()
         if (!keepalive) {
           this.playerOffset = this.playerRequest = 0
@@ -1862,6 +1869,7 @@ export class CableSession {
           // The host asks again, as the dial arrives, what it should hold (a pending notice, a wait, an open
           // question): those wait for the push below. Its RAM held every question it was asked, and they went with it.
           this.greeting = true
+          this.greetWaits = true
           this.questionInbox.forget()
           this.needsDial.greeted(performance.now())
           try {
@@ -1871,6 +1879,12 @@ export class CableSession {
             // screen. A repeat greeting from the same dial on the same image is a keepalive and is skipped,
             // which is the whole reason the branch exists.
             await this.pushAgents(true)
+          } catch (error) {
+            // The dial holds none of the lists, and the keys still name those sent before it greeted: cleared, the tick's
+            // unforced syncs send them. Only here: cleared as the greeting starts, a tick inside the attach wait sent
+            // swarms twice.
+            this.lastMachinesKey = this.lastSwarmsKey = this.lastAgentsKey = this.lastRecentsKey = ''
+            throw error
           } finally {
             // The push's drawer left its questions to here, after it; or the push failed before the drawer, and every
             // open question is asked now.
@@ -1894,7 +1908,7 @@ export class CableSession {
       }
       case 'pong':
         return
-      case 'agents.list':
+      case 'agents.list': {
         // A dial asks for the list only when it holds none (its 15 s silence rule empties it while the port stays
         // open), so the answer is a push after an empty list, which no split's hold waits on. The record stays: one in the
         // ring is re-asserted.
@@ -1906,17 +1920,22 @@ export class CableSession {
         // greets: the greeting's push sends them all after the welcome this ask answers. A Pro asks as it greets (pro_cable.c
         // session_up), and with the attach reads held, this push's lists went ahead of the greeting's, which could not join
         // them: machines, swarms, agents and the library went twice (#5215). Unless it greeted again since: one that rebooted
-        // after the greeting's lists went greets as a keepalive, and only this push says them to it.
+        // after the greeting's lists went greets as a keepalive, and only this push says them to it; not one whose greeting's
+        // push has yet to start, which says them all (#5236). The machines a machines.list just sent are left out (they went
+        // twice, #5236), unless that send still waits for its turn: the push joins it, which keeps them ahead of its lists.
+        const machines = !this.machinesAnswered || this.listSlots.has('machines')
+        this.machinesAnswered = false
         if (this.greeting) {
-          if (this.keptAlive) await this.pushAgents()
+          if (this.keptAlive && !this.greetWaits) await this.pushAgents(false, machines)
           return
         }
         this.needsDial.greeted(performance.now())
-        await this.pushAgents()
+        await this.pushAgents(false, machines)
         if (!this.keptAlive) return
         await this.syncRecents(true)
         await this.syncClock('session')
         return
+      }
       case 'agents.refresh':
         // A workspace receipt needs the roster, not machines, notices and history.
         await this.syncAgents(true)
@@ -1930,6 +1949,9 @@ export class CableSession {
         // epoch moved at its welcome and whose own push must go on. Rows written between that welcome and this ask land
         // without a begin: the one torn list the Pro then resyncs.
         if (this.seqOn && this.keptAlive) this.epoch++
+        // A keepalive while the first greeting's push has yet to start: that push sends the machines (#5236).
+        if (this.greeting && this.greetWaits) return
+        this.machinesAnswered = true
         await this.syncMachines(true)
         return
       case 'machine.select':
@@ -3817,8 +3839,10 @@ export class CableSession {
   }
 
   /** Attach: tell the dial everything, whether or not any of it looks unchanged from here. `greets`: the push a greeting
-   *  makes, which alone says the Needs you rows while the dial greets. */
-  async pushAgents(greets = false): Promise<void> {
+   *  makes, which alone says the Needs you rows while the dial greets. `machines`: false when the dial's machines.list has
+   *  just sent them. */
+  async pushAgents(greets = false, machines = true): Promise<void> {
+    if (greets) this.greetWaits = false
     // A dial that has just greeted us has no history at all — it rebooted, or the cable was out. This is
     // the one place that says so; everywhere else, [restored] is what keeps the link quiet.
     this.restored.clear()
@@ -3826,7 +3850,7 @@ export class CableSession {
     // one from the other end and leave the caller awaiting a restore that has nothing left to send.
     this.restoring = true
     try {
-      await this.syncMachines(true)
+      if (machines) await this.syncMachines(true)
       await this.syncSwarms(true)
       await this.syncAgents(true)
       await this.syncPlayerLibrary(true)
