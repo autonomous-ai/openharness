@@ -32,10 +32,10 @@ The rules AGENTS.md carried until 2026-11-11; the sections below have the detail
   (`cli-core`, macOS only) covers every file the
   core loads (`cli/src/architecture.coreFiles.txt`) and runs the specs in `cli/src/architecture.coreSpecs.txt`
   (regenerate: `npx tsx scripts/gen-core-specs.ts` in `cli/`); each file is at 100% or at most at its uncovered counts
-  in `cli/coverage-baseline.core.json`, which only shrinks. The CLI checks run on Node 24 (CI's `CLI_NODE_VERSION`)
-  or 22, and `--run` refuses any other. Put that Node's `bin` first on PATH and add tmux's folder after it, never
-  before: a Homebrew Node in that folder (v26) would otherwise run `npm` and `npx`. Check with `node -v` under the same
-  PATH.
+  in `cli/coverage-baseline.core.json`, which only shrinks. The CLI checks run on a Node inside `cli/package.json`'s
+  `engines.node` (CI tests 24, its `CLI_NODE_VERSION`), and `--run` refuses any other. Put that Node's `bin` first on
+  PATH and add tmux's folder after it, never before: a Homebrew Node in that folder would otherwise run `npm` and
+  `npx`. Check with `node -v` under the same PATH.
 - Heavy workflows (OS images, VM tests, the full CLI end to end) run only by hand, once, when the change needs them; report the
   run link. The account runs at most 20 jobs at once, 5 on macOS: never several heavy workflows together.
 - Merge by hand with `make merge-pr ARGS="N --reviewed-head SHA --reviewed-base SHA --merge"`. No `--queue`, no

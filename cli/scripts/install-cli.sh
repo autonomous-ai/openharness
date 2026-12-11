@@ -109,9 +109,28 @@ fi
 if [ -z "$NODE_BIN" ]; then
   NODE_BIN="$(command -v node 2>/dev/null || true)"
 fi
-[ -n "$NODE_BIN" ] || { echo "error: node not found — the CLI is plain JS run by your Node (>= 22.15)" >&2; exit 1; }
-"$NODE_BIN" -e 'const [a, b] = process.versions.node.split(".").map(Number); process.exit(a > 22 || (a === 22 && b >= 15) ? 0 : 1)' \
-  || { echo "error: Harness needs Node 22.15 or newer (found $("$NODE_BIN" -v))" >&2; exit 1; }
+[ -n "$NODE_BIN" ] || { echo "error: node not found — the CLI is plain JS run by a Node in cli/package.json's engines.node range" >&2; exit 1; }
+# The Node must be inside cli/package.json's engines.node, the one place the CLI's range is declared, read from this
+# checkout. Only the plain ">=A.B.C <N" form is read; any other refuses rather than guessing. The version judged is the
+# one the Node reports (-v), which the message names. It runs on the Node it judges, so it stays in syntax an old Node
+# parses (install.spec.ts holds it to Node 12's): that Node gets this refusal, not a SyntaxError.
+"$NODE_BIN" -e '
+const [pkg, found, bin] = process.argv.slice(1)
+let range
+try { range = JSON.parse(require("fs").readFileSync(pkg, "utf8")).engines.node } catch {}
+const bounds = typeof range === "string" && /^>=(\d+)\.(\d+)\.(\d+) <(\d+)$/.exec(range)
+if (!bounds || Number(bounds[4]) <= Number(bounds[1])) {
+  console.error(`error: cli/package.json engines.node ${JSON.stringify(range === undefined ? null : range)} is not of the form ">=A.B.C <N"`)
+  process.exit(1)
+}
+const [low, below] = [bounds.slice(1, 4).map(Number), Number(bounds[4])]
+const version = /^v(\d+)\.(\d+)\.(\d+)$/.exec(found)
+const v = version ? version.slice(1).map(Number) : null
+const atLeast = v && (v[0] !== low[0] ? v[0] > low[0] : v[1] !== low[1] ? v[1] > low[1] : v[2] >= low[2])
+if (!atLeast || v[0] >= below) {
+  console.error(`error: Harness runs on Node ${range} (cli/package.json engines.node); found ${found || "no version"} at ${bin}`)
+  process.exit(1)
+}' "$ADAPTER_DIR/package.json" "$("$NODE_BIN" -v 2>/dev/null || true)" "$NODE_BIN" || exit 1
 if [ "$DO_BUILD" -eq 1 ]; then
   command -v npm >/dev/null 2>&1 || { echo "error: npm not found (needed for the bundle step; use --no-build to skip)" >&2; exit 1; }
 fi

@@ -156,7 +156,7 @@ Where Harness Device already set up Claude Code, `openharness` is there: run onl
 <details>
 <summary><b>Build from source</b></summary>
 
-Needs Node.js 20+, tmux, Xcode and Flutter 3.47+ / Dart 3.13+:
+Needs Node.js 22.15 to 26 (`cli/package.json`'s `engines.node`), tmux, Xcode and Flutter 3.47+ / Dart 3.13+:
 
 ```bash
 git clone https://github.com/autonomous-ai/openharness.git

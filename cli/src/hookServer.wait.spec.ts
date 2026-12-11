@@ -6,7 +6,7 @@
  * names a transcript not written yet, so it is held `DURABLE_ADMISSION_WAIT` until the test writes it and runs the 1 s
  * retry.
  */
-import type { Server } from 'node:http'
+import { request as httpRequest, type Server } from 'node:http'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -90,11 +90,24 @@ async function start(overrides: Partial<HookServerHandlers> = {}, hookWait?: Par
   const started = await startHookServer(0, handlers, { peerAccount: async () => true, hookWait })
   server = started.server
   const token = readHookCredential(root)!
-  const post = async (route: string, body: Record<string, unknown>, headers: Record<string, string> = {}) => {
-    const response = await fetch(`http://127.0.0.1:${started.port}/api/hook/${route}`, { method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-harness-hook-token': token, ...headers }, body: JSON.stringify(body) })
-    return { status: response.status, body: await response.json() as unknown }
-  }
+  // Posts through node:http, the hook client's own transport (hook/notify.mjs), not fetch: undici 8 (Node 26) waits on
+  // setTimeout(0) before it reuses a keep-alive socket, and this spec fakes setTimeout, so each reuse stalled.
+  const post = (route: string, body: Record<string, unknown>, headers: Record<string, string> = {}) =>
+    new Promise<{ status: number; body: unknown }>((resolve, reject) => {
+      const request = httpRequest({ host: '127.0.0.1', port: started.port, path: `/api/hook/${route}`, method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-harness-hook-token': token, ...headers } }, response => {
+        let data = ''
+        response.setEncoding('utf8')
+        response.on('data', chunk => { data += chunk })
+        // A reply that is not JSON fails this post, as fetch's json() did, not the process.
+        response.on('end', () => {
+          try { resolve({ status: response.statusCode!, body: JSON.parse(data) as unknown }) } catch (error) { reject(error) }
+        })
+        response.on('error', reject)
+      })
+      request.on('error', reject)
+      request.end(JSON.stringify(body))
+    })
   expect(await post('session-start', session(OLD), firedAt(100))).toEqual({ status: 200, body: { ok: true } })
   handlers.onRegistered.mockClear()
   return { handlers, post }

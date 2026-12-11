@@ -3268,6 +3268,28 @@ class CrossReadTests(unittest.TestCase):
                     self.assertEqual(planner.undeclared_reads(repository, suite, inputs=planner.PR_READS), [])
 
 
+class CliNodeRangeTests(unittest.TestCase):
+    """local-checks.py --run's Node guard and the real cli/package.json, which process-checks' sparse checkout does not
+    hold (#5198): test_local_checks runs the guard on a fixture range there, and these tie it to the file."""
+
+    # One range, from one place: the guard reads cli/package.json's engines.node.
+    def test_the_guard_reads_the_cli_engines_range(self):
+        full_checkout(self, "cli/package.json")
+        engines = json.loads((REPOSITORY / "cli/package.json").read_text(encoding="utf-8"))["engines"]["node"]
+        self.assertEqual(planner.local_checks.cli_engines(), engines)
+        planner.local_checks.engines_range(engines)                          # of the one form the guard reads
+
+    # --run refuses the CLI's checks on any Node outside cli/package.json's engines range. CI tests the CLI on one Node
+    # of that range, not all of it: a CI bump out of the range would refuse the very Node CI runs them on.
+    def test_the_node_ci_runs_the_cli_on_is_one_run_accepts(self):
+        full_checkout(self, "cli/package.json")
+        workflow = (REPOSITORY / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        pin = re.search(r"(?m)^  CLI_NODE_VERSION: '?(\d+\.\d+\.\d+)'?$", workflow)
+        self.assertIsNotNone(pin, "ci.yml's CLI_NODE_VERSION")
+        engines = json.loads((REPOSITORY / "cli/package.json").read_text(encoding="utf-8"))["engines"]["node"]
+        self.assertTrue(planner.local_checks.node_in_range(f"v{pin[1]}", engines), pin[1])
+
+
 class FullCheckoutTests(unittest.TestCase):
     """The tests ci.yml's cross-read-scan job runs on a full checkout, with CROSS_READ_SCAN_REQUIRED=1."""
     NAMES = ("SelectionTests.test_every_desktop_file_the_phone_tests_read_selects_mobile",
@@ -3288,7 +3310,9 @@ class FullCheckoutTests(unittest.TestCase):
              "SelectionTests.test_what_the_store_pipe_test_imports_is_listed",
              "SelectionTests.test_every_declared_input_exists",
              "SelectionTests.test_store_tools_files_are_its_own_exactly_when_store_checks_runs_or_reads_them",
-             "CrossReadTests.test_every_cross_read_in_this_repository_is_declared")
+             "CrossReadTests.test_every_cross_read_in_this_repository_is_declared",
+             "CliNodeRangeTests.test_the_guard_reads_the_cli_engines_range",
+             "CliNodeRangeTests.test_the_node_ci_runs_the_cli_on_is_one_run_accepts")
 
     def results_without_a_checkout(self, required):
         """Each test's result in a checkout that holds none of what it reads."""

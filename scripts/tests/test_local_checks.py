@@ -24,6 +24,7 @@ spec.loader.exec_module(planner)
 checks = planner.local_checks
 CLI_SRC = SCRIPTS.parent / "cli/src"
 CORE_LISTS = ("architecture.coreFiles.txt", "architecture.coreSpecs.txt")
+ENGINES = ">=22.15.0 <27"  # the --run tests' engines.node, in place of cli/package.json's (FakeNode)
 
 
 def listed(name):
@@ -475,13 +476,18 @@ class GitFixture:
 
 
 class FakeNode:
-    """--run refuses the CLI's checks on a Node outside CLI_NODE_MAJORS: a run gets a fake Node 24, not the machine's."""
+    """--run refuses the CLI's checks on a Node outside cli/package.json's engines: a run gets a fake Node 24, not the
+    machine's, and the fixture range ENGINES, not the file's: process-checks' sparse checkout has no cli/package.json
+    (#5198). test_ci_plan.CliNodeRangeTests ties the guard to the real file on a full checkout."""
     def put_node_first(self, folder):
         self.node_bin = folder
         self.node("v24.22.2")
         path = mock.patch.dict(os.environ, PATH=f"{folder}{os.pathsep}{os.environ['PATH']}")
         path.start()
         self.addCleanup(path.stop)
+        engines = mock.patch.object(checks, "cli_engines", return_value=ENGINES)
+        engines.start()
+        self.addCleanup(engines.stop)
 
     def node(self, version):
         """Makes the fake node on PATH report version."""
@@ -622,13 +628,50 @@ class LocalRunRuleTests(unittest.TestCase):
         budget = int(re.search(r"--timeout (\d+)", checks.run_command("desktop-macos"))[1])
         self.assertGreaterEqual(checks.RUN_SECONDS - budget, 300)
 
-    # --run refuses the CLI's checks on any Node outside CLI_NODE_MAJORS, so a CI bump that leaves it behind would refuse
-    # the very Node CI runs them on.
-    def test_the_node_ci_runs_the_cli_on_is_one_run_accepts(self):
-        workflow = (SCRIPTS.parent / ".github/workflows/ci.yml").read_text(encoding="utf-8")
-        pin = re.search(r"(?m)^  CLI_NODE_VERSION: '?(\d+)\.\d+\.\d+'?$", workflow)
-        self.assertIsNotNone(pin, "ci.yml's CLI_NODE_VERSION")
-        self.assertIn(int(pin[1]), checks.CLI_NODE_MAJORS)
+    # One range, from one place: the guard reads engines.node from the cli/package.json beside its scripts/ folder, and
+    # anything it cannot read there is no range (refused at --run). A copy beside a fixture file, so the test holds in
+    # process-checks' sparse checkout, which has no cli/package.json.
+    def test_the_guard_reads_engines_node_from_the_cli_package_beside_it(self):
+        package = self.root / "cli/package.json"
+        package.parent.mkdir()
+        copy = self.root / "scripts/local-checks.py"
+        copy.parent.mkdir()
+        copy.write_bytes((SCRIPTS / "local-checks.py").read_bytes())
+
+        def engines():
+            loaded = importlib.util.spec_from_file_location("local_checks_beside_a_package", copy)
+            module = importlib.util.module_from_spec(loaded)
+            loaded.loader.exec_module(module)
+            return module.cli_engines()
+
+        self.assertIsNone(engines())                                          # no file
+        package.write_text(json.dumps(dict(name="fixture", engines=dict(node=ENGINES))), encoding="utf-8")
+        self.assertEqual(engines(), ENGINES)
+        for text in ("not json", "[]", "{}", '{"engines": "22"}', '{"engines": {}}', '{"engines": ["node"]}'):
+            with self.subTest(text=text):
+                package.write_text(text, encoding="utf-8")
+                self.assertIsNone(engines())
+
+    # The guard holds a Node to all of an engines range, the minor and patch of its floor included, not only its majors.
+    def test_the_guard_admits_exactly_the_engines_range(self):
+        for version in ("v22.15.0", "v22.15.1", "v22.16.0", "v22.23.5", "v23.0.0", "v24.22.2", "v26.8.1", "v26.99.99"):
+            with self.subTest(version=version):
+                self.assertTrue(checks.node_in_range(version, ">=22.15.0 <27"))
+        for version in ("v22.14.0", "v22.14.99", "v22.0.0", "v21.7.3", "v27.0.0", "v28.1.0", "v26.0.0-rc.1", "v24",
+                        "24.22.2", "", "v24.22.2\n", "v２４.22.2"):
+            with self.subTest(version=version):
+                self.assertFalse(checks.node_in_range(version, ">=22.15.0 <27"))
+        self.assertTrue(checks.node_in_range("v24.0.0", ">=24.0.0 <25"))
+        self.assertFalse(checks.node_in_range("v25.0.0", ">=24.0.0 <25"))
+
+    # Only the plain ">=A.B.C <N" form is read; anything else fails closed rather than guessing a range.
+    def test_an_engines_range_of_another_form_is_refused(self):
+        for engines in (None, 22, "", ">=22.15.0", "<27", ">=22 <27", ">=22.15 <27", "^22.15.0", ">=22.15.0 <=26",
+                        ">=22.15.0 <27 || >=28.0.0", " >=22.15.0 <27", ">=22.15.0  <27", ">=22.15.0 <27\n",
+                        ">=22.15.0 <22", ">=22.15.0 <21", ">=v22.15.0 <27", ">=22.15.0 <27.0.0", ">=２２.15.0 <27"):
+            with self.subTest(engines=engines):
+                with self.assertRaisesRegex(ValueError, "engines.node"):
+                    checks.node_in_range("v24.22.2", engines)
 
     def test_every_command_run_makes_a_receipt_validation_accepts(self):
         for name, contract in checks.CHECKS.items():
@@ -790,26 +833,45 @@ class LocalRunTests(GitFixture, FakeNode, unittest.TestCase):
         self.assertEqual((code, out.getvalue(), err.getvalue()),
                          (1, "", "Local checks not run: cli-core needs macos; this is linux.\n"))
 
-    # A Homebrew Node first on PATH (v26 on the MacBook) ran test:core, where two specs fail on every run (#5170).
+    # A Node first on PATH outside the CLI's engines range ran test:core, where specs fail on every run (#5170, #5188).
     def test_the_cli_checks_are_refused_on_a_node_they_do_not_run_on(self):
         self.change("a")
         node = self.node_bin / "node"
-        self.node("v26.8.1")
-        self.assertEqual(self.run_checks({"fake-a": fake(f'mark "{self.marker}"')}),
-                         (1, "", f"Local checks not run: node v26.8.1 at {node} is not Node 22 or 24, which the"
-                                 " CLI's checks run on; put the pinned Node's bin first on PATH.\n"))
-        for printed, named in (("", "with no version"), ("v24", "v24"), ("v24.22.2-rc.1", "v24.22.2-rc.1")):
+        refusal = ("Local checks not run: node {} at {} is not Node >=22.15.0 <27 (cli/package.json engines.node),"
+                   " which the CLI's checks run on; put the pinned Node's bin first on PATH.\n")
+        for printed, named in (("v27.0.0", "v27.0.0"), ("v22.14.0", "v22.14.0"), ("v21.7.3", "v21.7.3"),
+                               ("v20.19.6", "v20.19.6"), ("", "with no version"), ("v24", "v24"),
+                               ("v24.22.2-rc.1", "v24.22.2-rc.1")):
             with self.subTest(printed=printed):
                 self.node(printed)
                 self.assertEqual(self.run_checks({"fake-a": fake(f'mark "{self.marker}"')}),
-                                 (1, "", f"Local checks not run: node {named} at {node} is not Node 22 or 24, which the"
-                                         " CLI's checks run on; put the pinned Node's bin first on PATH.\n"))
+                                 (1, "", refusal.format(named, node)))
         self.assertFalse(self.marker.exists())
-        for version in ("v22.23.5", "v24.22.2"):
+        for version in ("v22.15.0", "v22.23.5", "v24.22.2", "v26.8.1"):
             with self.subTest(version=version):
                 self.node(version)
                 code, out, err = self.run_checks({"fake-a": fake("pass 2")})
                 self.assertEqual((code, json.loads(checks.FENCE.findall(out)[0])[0]["passed"]), (0, 2), err)
+
+    # A Node that prints bytes which are not UTF-8 is refused like any other junk, not a traceback.
+    def test_a_node_printing_bytes_that_are_not_utf8_is_refused(self):
+        self.change("a")
+        node = self.node_bin / "node"
+        node.write_text(f"#!{sys.executable}\nimport sys\nsys.stdout.buffer.write(b'v24.22.2\\xff\\n')\n")
+        self.assertEqual(self.run_checks({"fake-a": fake(f'mark "{self.marker}"')}),
+                         (1, "", f"Local checks not run: node v24.22.2� at {node} is not Node >=22.15.0 <27"
+                                 " (cli/package.json engines.node), which the CLI's checks run on; put the pinned"
+                                 " Node's bin first on PATH.\n"))
+        self.assertFalse(self.marker.exists())
+
+    # An engines range the guard cannot read refuses the CLI's checks before anything runs: it never guesses a Node.
+    def test_the_cli_checks_are_refused_when_the_engines_range_cannot_be_read(self):
+        self.change("a")
+        with mock.patch.object(checks, "cli_engines", return_value=">=22.15.0"):
+            self.assertEqual(self.run_checks({"fake-a": fake(f'mark "{self.marker}"')}),
+                             (1, "", "Local checks not run: cli/package.json engines.node '>=22.15.0' is not of the form"
+                                     " '>=A.B.C <N'.\n"))
+        self.assertFalse(self.marker.exists())
 
     def test_the_cli_checks_are_refused_without_node(self):
         self.change("a")
