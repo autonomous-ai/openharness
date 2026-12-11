@@ -33,7 +33,7 @@ def standard_module_names():
     return frozenset({module.name for module in found} | set(sys.builtin_module_names))
 
 
-# What a folder on sys.path offers as a module: a source, a compiled file or an extension module (and a folder).
+# The files Python imports a module from.
 IMPORTABLE = (".py", ".pyc", ".pyw", ".so", ".pyd")
 
 
@@ -179,8 +179,8 @@ class WorkflowTests(unittest.TestCase):
 
 
 class RunnerTests(unittest.TestCase):
-    """CI's commands, in a copy of scripts/ whose folders hold a module with a standard library name: the scripts and
-    the tests import the standard one, and the tests still run."""
+    """CI's commands: the scripts and their tests import only the standard library and their own named modules, and the
+    tests run."""
 
     def setUp(self):
         runner = SCRIPTS.parent / RUNNER
