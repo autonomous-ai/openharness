@@ -4,7 +4,7 @@
 #   bash scripts/upload-flasher.sh              # mirror + print the sha256 block
 #   bash scripts/upload-flasher.sh --dry-run    # show what would be uploaded
 #
-# This is OPTIONAL. The flasher (apps/web/src/app/flash-circle.sh/flash-circle.sh) installs esptool by
+# This is OPTIONAL. The flasher (website/src/app/flash-circle.sh/flash-circle.sh) installs esptool by
 # itself, from the vendor's release, verified against a sha256 it carries. The mirror exists for one
 # case: an operations laptop on a network that blocks that download. It also pins the bytes, so the
 # vendor cannot move them under us.
@@ -20,7 +20,7 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # The flasher is the single source of truth for WHICH esptool is expected — read it from there rather
 # than keeping a second copy of the version in this file, which would silently drift.
-FLASHER="${FLASHER:-$HERE/../web/src/app/flash-circle.sh/flash-circle.sh}"
+FLASHER="${FLASHER:-$HERE/../../../website/src/app/flash-circle.sh/flash-circle.sh}"
 
 GCS_BUCKET="${GCS_BUCKET:-s3-autonomous-upgrade-3}"
 FLASHER_PREFIX="${FLASHER_PREFIX:-harness/flasher}"
