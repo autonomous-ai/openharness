@@ -259,7 +259,8 @@ export class CableFleet {
    * When the port goes from held to free the verdict is forgotten and the board is looked at once more.
    * Checked every few seconds, not every scan: `lsof` is a process, and the answer changes slowly.
    */
-  private async workedOn(port: DialPort): Promise<boolean> {
+  private async workedOn(port: DialPort,
+                         said = `cable: ${serialPortName(port.path)} was in use and is free again — looking at it once more`): Promise<boolean> {
     const key = (port.serialNumber ?? port.path).toUpperCase()
     const watch = this.watched.get(key) ?? { at: 0, wasBusy: false }
     this.watched.set(key, watch)
@@ -269,7 +270,7 @@ export class CableFleet {
     if (!watch.wasBusy) return false
     watch.wasBusy = false
     this.verdicts.clear(port)
-    this.host.log(`cable: ${serialPortName(port.path)} was in use and is free again — looking at it once more`)
+    this.host.log(said)
     return true
   }
 
@@ -293,6 +294,14 @@ export class CableFleet {
     const ports = found.filter(port => port.vendorId !== EYE_VENDOR_ID || port.productId !== EYE_PRODUCT_ID)
     // An Eye counts: on Linux, whose screen it is is read only while something is on USB, and the dock must hear [] then.
     this.dialSeen = ports.length + eyes.length > 0
+    // A board the Eye's link found not to be an Eye is looked at again once flashed, as a board not a dial is. Not on
+    // Windows, as in openEye: there the probe opens the port, which resets the board.
+    if (process.platform !== 'win32') {
+      for (const port of eyes) {
+        // Fixed words: the Eye's macOS callout name carries its USB serial number.
+        if (this.verdicts.isNotEye(port)) await this.workedOn(port, '[eye] link · port was in use and is free again')
+      }
+    }
     const present = new Map<string, DialPort>()
     for (const port of ports) {
       const serial = port.serialNumber?.toUpperCase()

@@ -106,7 +106,8 @@ export function createEyeLink(deps: EyeLinkDeps): EyeLink {
    *  any rolls over. */
   let fwDropped = 0
   let fwDroppedTimer: ReturnType<typeof setTimeout> | null = null
-  /** Ports that did not greet as an Eye this run, by path, each with the attachment it was judged on. */
+  /** Ports that did not greet as an Eye this run and that the store does not hold (a bad hello, or no store), by path,
+   *  each with the attachment it was judged on. */
   const notEye = new Map<string, string | undefined>()
 
   const judged = (port: DialPort) =>
@@ -179,9 +180,10 @@ export function createEyeLink(deps: EyeLinkDeps): EyeLink {
    *  fault, not another device. */
   function notAnEye(o: Open, verdict: 'not an eye' | 'bad hello' = 'not an eye'): void {
     deps.log(`[eye] link · ${verdict}`)
-    notEye.set(o.port.path, o.port.session)
     // Another device is kept across restarts; a bad hello is not: a fixed firmware greets on the next start.
     if (verdict === 'not an eye') deps.verdicts?.markNotEye(o.port)
+    // What the store holds it alone judges, so the fleet's clear after a flash (workedOn) opens the board this run too.
+    if (!deps.verdicts?.isNotEye(o.port)) notEye.set(o.port.path, o.port.session)
     void drop(o)
   }
 
@@ -281,7 +283,7 @@ export function createEyeLink(deps: EyeLinkDeps): EyeLink {
       if (stopped) return
       lastOpen = open
       // This run's verdict lasts while its port is listed: unplugged, it is forgotten. The stored one ends with the
-      // attachment (DialVerdicts).
+      // attachment, or when the fleet sees it flashed (DialVerdicts).
       for (const path of [...notEye.keys()]) if (!ports.some((port) => port.path === path)) notEye.delete(path)
       const candidates = ports.filter((port) => !judged(port))
       if (current && !candidates.some((port) => samePort(port, current!.port))) void drop(current)
