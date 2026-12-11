@@ -177,6 +177,7 @@ describe("/flash-circle.sh esptool install for a circle flash", () => {
     expect(requests).toBe("");
     expect(result.stderr).toContain("no pinned sha256 for esptool 9.9.9");
     // The circle flash goes on with the machine's own esptool.
+    expect(result.stderr).toContain("(no pinned esptool from the mirror or the esptool release — falling back to a local esptool)");
     expect(result.status, result.stderr).toBe(0);
   });
 

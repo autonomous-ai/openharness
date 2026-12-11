@@ -225,7 +225,7 @@ ensure_esptool() {
   asset="$(esptool_asset)"   # here, not inside the && below, so an unsupported OS or CPU still stops the run
   pinned_esptool "$asset" && return
 
-  warn "   (mirror unavailable at $FLASHER_BASE — falling back to a local esptool)"
+  warn "   (no pinned esptool from the mirror or the esptool release — falling back to a local esptool)"
   if command -v esptool.py >/dev/null 2>&1; then ESPTOOL="esptool.py"; return; fi
   if command -v esptool >/dev/null 2>&1; then ESPTOOL="esptool"; return; fi
   if command -v python3 >/dev/null 2>&1 && python3 -m esptool version >/dev/null 2>&1; then
@@ -243,10 +243,8 @@ ensure_esptool() {
       if command -v esptool >/dev/null 2>&1; then ESPTOOL="esptool"; return; fi
     fi
   done
-  die "no esptool available.
-  This should not happen: the tool installs a pinned esptool by itself. It means both the
-  mirror and the vendor release were unreachable. Check the network, or install esptool
-  manually (pip install esptool) and re-run."
+  die "no esptool available: no pinned esptool from the mirror or the esptool release, and none on
+  this machine. Check the network, or install esptool (pip install esptool) and re-run."
 }
 
 # --esptool-path: the Harness Pro's scripts take their esptool from here, so the build for the machine

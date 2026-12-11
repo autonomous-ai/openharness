@@ -190,19 +190,18 @@ function Install-Esptool {
   if ($found) { $script:ESPTOOL = $found; return }
   New-Item -ItemType Directory -Force -Path $CACHE_DIR | Out-Null
   Say ">> installing esptool $ESPTOOL_VERSION ($ESPTOOL_ASSET)"
-  $mirror = "$($FLASHER_BASE.TrimEnd('/'))/esptool/$ESPTOOL_VERSION/$ESPTOOL_ASSET"
   if ($pinned) {
     # 1. Our mirror first: reachable from networks that block GitHub.
-    if (Install-EsptoolFrom $mirror $pinned $dir) { Say "   installed from the mirror $Check"; return }
+    if (Install-EsptoolFrom "$($FLASHER_BASE.TrimEnd('/'))/esptool/$ESPTOOL_VERSION/$ESPTOOL_ASSET" $pinned $dir) { Say "   installed from the mirror $Check"; return }
     # 2. The vendor release, checked against the same pin.
     if (Install-EsptoolFrom "$ESPTOOL_RELEASE_BASE/v$ESPTOOL_VERSION/$ESPTOOL_ASSET" $pinned $dir) { Say "   installed from the esptool release $Check (sha256 pinned)"; return }
   } else {
     Warn "   (no pinned sha256 for esptool $ESPTOOL_VERSION $Dash refusing to install an unverified binary)"
   }
-  Warn "   (mirror unavailable at $mirror $Dash falling back to a local esptool)"
+  Warn "   (no pinned esptool from the mirror or the esptool release $Dash falling back to a local esptool)"
   $local = Get-Command 'esptool.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
   if ($local) { $script:ESPTOOL = $local.Source; return }
-  Die "no esptool available. The tool installs a pinned esptool by itself; both the mirror and the vendor release were unreachable. Check the network, or put esptool.exe on PATH and re-run."
+  Die "no esptool available: no pinned esptool from the mirror or the esptool release, and no esptool.exe on PATH. Check the network, or put esptool.exe on PATH and re-run."
 }
 
 # --- running esptool: bounded, cancellable, its output copied byte for byte ---
