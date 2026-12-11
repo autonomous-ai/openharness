@@ -104,7 +104,11 @@ def compare_with_main(root, head, base, main):
         if not queue.planner.is_ancestor(root, base, main):
             raise ValueError("main moved since review and no longer contains the reviewed main; no direct path. "
                              "A person looks.")
-        merge_base = git(root, "merge-base", head, main)
+        bases = git(root, "merge-base", "--all", head, main).split()
+        if len(bases) != 1:
+            raise ValueError("main moved since review and has more than one merge base with this PR; no direct path. "
+                             "A person looks.")
+        merge_base = bases[0]
         main_files = queue.planner.changed_paths(root, merge_base, main)
         pr_files = queue.planner.changed_paths(root, merge_base, head)
     except (subprocess.SubprocessError, OSError, UnicodeDecodeError):
