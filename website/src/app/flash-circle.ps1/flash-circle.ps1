@@ -33,7 +33,7 @@ function EnvOr([string]$Name, [string]$Default) {
   if ($value) { $value } else { $Default }
 }
 
-$FLASHER_VERSION = '1.3.0'
+$FLASHER_VERSION = '1.3.1'
 
 # --- Where things live (all overridable; names match scripts/upload-firmware.sh and flash-circle.sh) ---
 $GCS_BUCKET = EnvOr 'GCS_BUCKET' 's3-autonomous-upgrade-3'
@@ -161,33 +161,55 @@ function Find-Esptool([string]$Dir) {
   if ($file) { $file.FullName } else { $null }
 }
 
-function Install-EsptoolFrom([string]$Url, [string]$Want, [string]$Dir) {
-  $zip = Join-Path $CACHE_DIR $ESPTOOL_ASSET
-  if (-not (Save-Url $Url $zip)) { Remove-Item -LiteralPath $zip -Force -ErrorAction SilentlyContinue; return $false }
-  $got = Get-Sha256 $zip
+# Windows PowerShell 5.1 does not load the zip classes on its own.
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+
+# Check the zip against the pinned sha256 and unpack it afresh into $Dir, for the cache and a download alike. The pin is
+# the zip's sha256, not the binary's: the zip stays in the cache, and the esptool.exe that runs always comes out of a zip
+# checked on this run, never from a folder something else could have changed since. $From names the zip and $Then what
+# follows a mismatch, in its warning.
+function Expand-PinnedEsptool([string]$Zip, [string]$Want, [string]$Dir, [string]$From, [string]$Then) {
+  if (Test-Path -LiteralPath $Dir) { Remove-Item -LiteralPath $Dir -Recurse -Force }
+  $got = Get-Sha256 $Zip
   if ($got -ne $Want) {
-    Warn "   sha256 mismatch for $ESPTOOL_ASSET from $Url (pinned $($Want.Substring(0, 12)), got $($got.Substring(0, 12))) $Dash not installing"
-    Remove-Item -LiteralPath $zip -Force -ErrorAction SilentlyContinue
+    Warn "   sha256 mismatch for $ESPTOOL_ASSET $From (pinned $($Want.Substring(0, 12)), got $($got.Substring(0, 12))) $Dash $Then"
+    Remove-Item -LiteralPath $Zip -Force -ErrorAction SilentlyContinue
     return $false
   }
-  if (Test-Path -LiteralPath $Dir) { Remove-Item -LiteralPath $Dir -Recurse -Force }
-  New-Item -ItemType Directory -Force -Path $Dir | Out-Null
-  Expand-Archive -LiteralPath $zip -DestinationPath $Dir -Force
-  Remove-Item -LiteralPath $zip -Force
+  # A failed unpack takes the folder and the zip with it: a half-written esptool.exe would run next time.
+  try { [System.IO.Compression.ZipFile]::ExtractToDirectory($Zip, $Dir) } catch {
+    Remove-Item -LiteralPath $Zip -Force -ErrorAction SilentlyContinue
+    if (Test-Path -LiteralPath $Dir) { Remove-Item -LiteralPath $Dir -Recurse -Force }
+    return $false
+  }
   $found = Find-Esptool $Dir
   if (-not $found) { return $false }
   $script:ESPTOOL = $found
   return $true
 }
 
+function Install-EsptoolFrom([string]$Url, [string]$Want, [string]$Dir) {
+  $zip = Join-Path $CACHE_DIR $ESPTOOL_ASSET
+  if (-not (Save-Url $Url $zip)) { Remove-Item -LiteralPath $zip -Force -ErrorAction SilentlyContinue; return $false }
+  Expand-PinnedEsptool $zip $Want $Dir "from $Url" 'not installing'
+}
+
 function Install-Esptool {
   $dir = Join-Path $CACHE_DIR "esptool\$ESPTOOL_VERSION"
+  $zip = Join-Path $CACHE_DIR $ESPTOOL_ASSET
   $pinned = Get-PinnedEsptoolSha $ESPTOOL_ASSET
   # Only the pin vouches for an esptool, never the mirror's own .sha256: whoever can write the bucket, or set
   # GCS_BUCKET or FLASHER_BASE, could vouch for their own. With no pin, nothing is downloaded and nothing cached
   # runs: an older flasher installed one on the mirror's word.
-  $found = if ($pinned) { Find-Esptool $dir } else { $null }
-  if ($found) { $script:ESPTOOL = $found; return }
+  if ($pinned) {
+    if (Test-Path -LiteralPath $zip) {
+      if (Expand-PinnedEsptool $zip $pinned $dir 'in the cache' 'fetching again') { return }
+    } elseif (Test-Path -LiteralPath $dir) {
+      # Every cache a flasher before #5167 left: the folder alone, with nothing to check it against.
+      Remove-Item -LiteralPath $dir -Recurse -Force
+      Warn "   cached esptool $dir has no archive to check $Dash fetching again"
+    }
+  }
   New-Item -ItemType Directory -Force -Path $CACHE_DIR | Out-Null
   Say ">> installing esptool $ESPTOOL_VERSION ($ESPTOOL_ASSET)"
   if ($pinned) {
