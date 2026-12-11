@@ -16,6 +16,8 @@ const OFF: NoticeRules = { clarify: false }
 const ON: NoticeRules = { clarify: true }
 /** No agent whose prompt came in Clarify's turn. */
 const LOUD: ReadonlySet<string> = new Set()
+/** What each agent's hook says it waits on, each its first prompt. */
+const asks = (...open: [string, string][]) => new Map(open.map(([agentId, text]) => [agentId, { text, prompt: 1 }]))
 
 function desk(cards: NeedCard[] = [], rules = OFF) {
   const state = {
@@ -51,9 +53,10 @@ function desk(cards: NeedCard[] = [], rules = OFF) {
   return {
     needs, state, row: () => needs.rows()[0],
     advance: (ms: number) => { state.now += ms; state.clock += ms },
-    wait: (text: string, shown = true) => { needs.waits(new Map([['a1', text]]), shown, false, LOUD) },
+    /** [prompt]: the count of prompts its hook asked, one more for each new prompt. */
+    wait: (text: string, shown = true, prompt = 1) => { needs.waits(new Map([['a1', { text, prompt }]]), shown, false, LOUD) },
     /** A wait that came in Clarify's turn. */
-    quiet: (text: string, shown = true, unheard = false) => { needs.waits(new Map([['a1', text]]), shown, unheard, new Set(['a1'])) },
+    quiet: (text: string, shown = true, unheard = false) => { needs.waits(asks(['a1', text]), shown, unheard, new Set(['a1'])) },
   }
 }
 
@@ -320,6 +323,16 @@ describe("a wait's row", () => {
     expect(row()).toEqual({ ...first, text: 'Run something else?' })
   })
 
+  // Its hook's next prompt while it still waits: the row stays as it was, so it neither rings nor opens again.
+  it('keeps its id, time and ring through a new prompt', () => {
+    const { wait, row, advance } = desk()
+    wait('Run it?')
+    const first = row()
+    advance(5_000)
+    wait('Run it?', true, 2)
+    expect(row()).toEqual(first)
+  })
+
   it("has no row while a window's tab covers it, and comes back as it was", () => {
     const { wait, needs, row, advance } = desk()
     wait('Run it?')
@@ -343,7 +356,7 @@ describe("a wait's row", () => {
   // Covered by a window's tab till a dial that shows apps came, it would be new in that dial's own greeting (P8).
   it('is never new to a dial that came after it was first heard, though it is first shown then', () => {
     const { needs, row, advance } = desk()
-    const open = new Map([['a1', 'Run it?']])
+    const open = asks(['a1', 'Run it?'])
     needs.waits(open, false, true, LOUD)
     advance(5_000)
     needs.waits(open, true, false, LOUD)
@@ -352,7 +365,7 @@ describe("a wait's row", () => {
 
   it('nor to one that comes after the last went with it covered', () => {
     const { needs, row, advance } = desk()
-    const open = new Map([['a1', 'Run it?']])
+    const open = asks(['a1', 'Run it?'])
     needs.waits(open, false, false, LOUD)
     advance(5_000)
     needs.waits(open, false, true, LOUD)
@@ -454,7 +467,7 @@ describe("a wait's row in Clarify's turn", () => {
 
   it("leaves another agent's wait new", () => {
     const { needs } = desk()
-    needs.waits(new Map([['a1', 'Run it?'], ['a2', 'Push it?']]), true, false, new Set(['a1']))
+    needs.waits(asks(['a1', 'Run it?'], ['a2', 'Push it?']), true, false, new Set(['a1']))
     expect(needs.rows().map(({ agentId, newAt }) => [agentId, newAt])).toEqual([['a1', undefined], ['a2', 1_000]])
   })
 })
@@ -574,6 +587,20 @@ describe('an ignored row', () => {
     needs.waits(new Map(), true, false, LOUD)
     wait('Run it?')
     expect(row()).toMatchObject({ id: 'weeeeeee2', kind: 'wait', text: 'Run it?' })
+  })
+
+  // A wait's entry lives while its agent waits, through prompts: the count of its hook's prompts tells the next one.
+  it('of a wait stays hidden through its prompt, and is back as it was with the next one, though the words are the same', () => {
+    const { needs, wait, row, advance } = desk()
+    wait('Run it?')
+    const first = row()
+    needs.ignore(first.id)
+    advance(5_000)
+    wait('Run it?', true, 1)
+    expect(needs.rows()).toEqual([])
+    wait('Run it?', true, 2)
+    expect(row()).toEqual(first)
+    expect(needs.ignore(first.id)).toBe('wait')
   })
 
   it("of a pane's question is hidden once, and stays hidden while its request is asked again", () => {
@@ -956,7 +983,7 @@ describe('what rings and may take the screen on a dial', () => {
   it('nor with a wait the person was with, once a tab covered it', () => {
     const { needs, state, advance } = desk()
     const { marks } = dial()
-    const open = new Map([['a1', 'Run it?']])
+    const open = asks(['a1', 'Run it?'])
     needs.waits(open, false, false, LOUD)
     expect(marks(needs.rows())).toEqual([])
     state.present.add('a1')
