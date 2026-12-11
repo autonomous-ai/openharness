@@ -481,7 +481,10 @@ class MergeTests(unittest.TestCase):
                 self.assertEqual(self.client.writes, [])
                 self.assertEqual(result["pr_evidence"]["source_sha"], self.head)  # CI was verified first
                 self.assertIn(f"clear for main {main}", result["error"])
-                self.assertIn(f"gh pr merge 5 --squash --admin --match-head-commit {self.head}", result["error"])
+                # The command, last so it copies whole, checks main is still at the sha it names, in this repository.
+                self.assertTrue(result["error"].endswith(
+                    f': test "$(gh api repos/owner/repo/git/ref/heads/main --jq .object.sha)" = {main} && '
+                    f"gh pr merge 5 --repo owner/repo --squash --admin --match-head-commit {self.head}"), result["error"])
                 self.assertEqual(result["main_moved"], dict(overlap=False, main_files=1, pr_files=1, overlapping_files=0,
                                                             overlapping_components=0, clear=True))
                 self.assertIn("**clear**", (self.output / "merge.md").read_text())
