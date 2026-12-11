@@ -83,9 +83,10 @@ def fetched(root, main):
     if has_commit(root, main):
         return True
     try:
+        # No git or credential manager prompt; ssh asks on the terminal, not stdin, so the timeout bounds it.
         subprocess.run(["git", "fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "--no-auto-maintenance",
                         "origin", main], cwd=root, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                       stderr=subprocess.DEVNULL, env=dict(os.environ, GIT_TERMINAL_PROMPT="0"),
+                       stderr=subprocess.DEVNULL, env=dict(os.environ, GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="never"),
                        timeout=FETCH_SECONDS, check=True)
     except (subprocess.SubprocessError, OSError):
         return False
