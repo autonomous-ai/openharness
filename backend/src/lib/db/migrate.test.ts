@@ -93,4 +93,17 @@ describe('unsetAgentMessageTabLeaders', () => {
     expect(logger.error).toHaveBeenCalledTimes(1)
     expect(sent.filter((cmd) => 'insert' in cmd)).toEqual([])
   })
+
+  it('an unset that ran logs its counts even when its marker is not written', async () => {
+    vi.mocked(logger.info).mockClear()
+    db.runCommandRaw.mockImplementation(async (cmd: Record<string, unknown>) => {
+      if ('count' in cmd) return { n: 0 }
+      if ('update' in cmd) return { n: 3, nModified: 2 }
+      if ('insert' in cmd) throw new Error('not primary')
+      return { ok: 1 }
+    })
+    await expect(unsetAgentMessageTabLeaders()).resolves.toBeUndefined()
+    expect(logger.info).toHaveBeenCalledWith('agent_message_tabs leader fields unset', { matched: 3, modified: 2 })
+    expect(logger.error).toHaveBeenCalledTimes(1)
+  })
 })
