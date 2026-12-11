@@ -70,7 +70,8 @@ agent's own entry on this computer's machine list, and its source's `takesCard`.
   Claude Code or Codex takes the words as its running turn's follow-up (`typed_mid_turn`, #4836 and #4850): reached too.
   Still queued after 20 s, held by the person's draft in the pane's box (#4843) or behind the turn of an engine typed
   into between turns only: taken back with `cancelDelivery`, and the dial says the existing "… is busy. Say it when it
-  is done.".
+  is done.". Superseded by #5173: nothing is taken back and nothing says busy; one still only queued 3 s after the core
+  said so is answered queued (ok, the card goes) and the core types it once.
   Already being taken: waited for, at most 65 s in all. Rejected: "Not sent. Try again."; no answer: "… did not answer.",
   the card stays. The `once` rule (C7: only `--done` closed a pane's waiting card) goes, since a pane's card now closes
   as any other.
@@ -88,7 +89,7 @@ route goes to the PM as a draft first (Diego approves copy).
   (a Harness agent with a pane) instead of returning false.
 - **Words to a Harness agent with an open card** go by `deliver` (a new delivery id per press), with the 20 s / 65 s
   rule above, the result mapped onto the reply's existing outcomes (reached, busy, refused, unknown). Every other dial
-  voice keeps `turns.send`.
+  voice keeps `turns.send`. Superseded by #5173: the 3 s / 65 s rule, and queued in place of busy.
 - **`observed.ts` `cardTyper`** takes any engine whose hook named its `caller`, not Claude Code alone, Codex too, but
   never a session its Codex daemon serves (`servedBy`). A Codex card's words go by its queue when there is one, and a
   queue that was tried is their only way: one that timed out may have queued them, and typed too they would run twice.

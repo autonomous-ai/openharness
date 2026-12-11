@@ -83,8 +83,11 @@ static int s_fxn;
 static bool s_begin_pending;
 // Under the lock: pro_app_voice_result has closed the voice (or is about to) and has not applied the result yet. The
 // voice closes without the lock (pro_voice.h), so a tick in that gap would see a Reply or Talk with no voice behind it;
-// its R11 leaves them to the result. Set and cleared only inside pro_app_voice_result, on the cable_link task alone.
+// its R11 leaves them to the result. Set and cleared only inside pro_app_voice_result and voice_reached, on the cable_link
+// task alone.
 static bool s_result_arriving;
+// Under the lock: the agent the last voice that started records for, so its turn can stand in for a result the link lost.
+static char s_voice_agent[ID_MAX];
 // Under the lock: a mode switch that waits for the open voice to end (D11), -1 none, else 1 the Inbox mode, 0 Pets. One at
 // most: a later switch replaces it. leave() applies it once no voice is open, so every path a voice ends by applies it.
 static int8_t s_held_screen = -1;
@@ -153,6 +156,7 @@ static void settle(pod_out_t o)
 static void voice_begin_effect(const char *agent, const char *row);
 static void voice_end_effect(void);
 static void voice_abort(void);
+static void voice_reached(const char *agent);
 static void clarify_effect(const char *agent, const char *row);
 static void send_library(uint32_t request, int offset);
 
@@ -550,27 +554,30 @@ static void feed_verb(const char *id, const char *text, uint32_t now)
     if (word[0]) settle(pod_ui_turn(&s_pod, id, "verb", word, model_elapsed(id), now));
 }
 
-static void turn_locked(const char *id, const char *kind, const char *text, int elapsed_s)
+// True: a new turn of the agent a sent voice waits on, so its words reached it (#5173).
+static bool turn_locked(const char *id, const char *kind, const char *text, int elapsed_s)
 {
     const uint32_t now = ms();
-    if (!held(id)) return;   // an agent Pod does not hold: ignored (owner decision 5)
+    if (!held(id)) return false;   // an agent Pod does not hold: ignored (owner decision 5)
     if (!strcmp(kind, "started")) {
-        if (!s_linked) return;
+        if (!s_linked) return false;
         // R1: only a NEW turn starts the clock; a heartbeat refreshes the word it carries.
         const bool new_turn = set_find(s_busy, id) < 0;
-        if (!set_add(s_busy, id)) return;
+        if (!set_add(s_busy, id)) return false;
         // Without needs, only the daemon's close or a link drop ends a question. With needs on, a turn.started forgets
         // its request, as it always has (needs on keeps its rules, 2026-12-06).
         if (s_pod.model.needs_on) set_remove(s_quest, id);
         if (new_turn) settle(pod_ui_turn(&s_pod, id, "started", "", 0, now));
         feed_verb(id, text, now);
+        // A turn already running at the send, or one that began while recording, is not the words arriving.
+        return new_turn && pro_voice_waiting() && !strcmp(s_voice_agent, id);
     } else if (!strcmp(kind, "verb")) {
         if (set_find(s_busy, id) >= 0) feed_verb(id, text, now);   // a late read never revives an idle pane
     } else if (!strcmp(kind, "activity")) {
-        if (set_find(s_busy, id) < 0) return;
+        if (set_find(s_busy, id) < 0) return false;
         const bool has_text = text && text[0];
         const bool has_elapsed = elapsed_s >= 0 && elapsed_s <= 2592000;
-        if (!has_text && !has_elapsed) return;
+        if (!has_text && !has_elapsed) return false;
         char clean[PRO_ACTION_BYTES];
         recap_preview(clean, sizeof clean, has_text ? text : "");
         // The sentence only; an absent one blanks nothing and an absent elapsed keeps the model's (R3).
@@ -588,14 +595,16 @@ static void turn_locked(const char *id, const char *kind, const char *text, int 
             change();
         }
     }
+    return false;
 }
 
 void pro_app_turn(const char *id, const char *kind, const char *text, int elapsed_s)
 {
     if (!id_ok(id) || !kind) return;
     pro_app_lock();
-    turn_locked(id, kind, text, elapsed_s);
+    const bool reached = turn_locked(id, kind, text, elapsed_s);
     leave();
+    if (reached) voice_reached(id);   // no lock held: it closes the voice (pro_voice.h)
 }
 
 void pro_app_turn_stats(const char *id, int tests_passed, int tests_failed, int commits, int tokens_in, int tokens_out)
@@ -886,6 +895,24 @@ void pro_app_voice_result(int kind, const char *text)
     leave();   // the page that came back asks its texts now, not at the next tick
 }
 
+// A sent voice's agent began a turn: its words reached it, though the link lost the result, and the daemon's replay of it
+// at a resync too (or a daemon from before that replay, #5173). The voice ends here as a result that reached would end it,
+// quietly, so the next press is not refused and no "No response yet" follows. Talk already shows the agent (pod_nav's
+// release_send); a card's Reply ends as reached. A result that comes after all finds no voice open and is dropped.
+static void voice_reached(const char *agent)
+{
+    if (!pro_voice_waiting()) return;   // its result, the 65 s wait or an abort ended it meanwhile
+    pro_app_lock();
+    s_result_arriving = true;   // as for a result: the tick must not end the Reply in the gap
+    pro_app_unlock();
+    pro_voice_close();
+    pro_app_lock();
+    s_result_arriving = false;
+    if (pod_ui_replying(&s_pod)) (void)pod_ui_reply_reached(&s_pod, agent, ms());
+    change();
+    leave();   // a switch held for the voice applies now
+}
+
 // Pod asked to record (R8, P3). The gate and the recorder run without the lock; the refusal path takes it.
 // `row`: the card a Reply answers, "" for Talk.
 static void voice_begin_effect(const char *agent, const char *row)
@@ -911,6 +938,8 @@ static void voice_begin_effect(const char *agent, const char *row)
             if (see_it) s_pod.notice_until = now + POD_SEE_IT_MS;
         }
         change();
+    } else {
+        copy_cut(s_voice_agent, sizeof s_voice_agent, agent);
     }
     leave();   // a refused start ends the voice: a switch held for it applies now
 }
