@@ -598,6 +598,54 @@ describe("scripts/install.sh command contract", () => {
     expect(readFileSync(installer, "utf8")).toContain("is older than Node 22");
   });
 
+  // install.sh runs from a download, before anything of the checkout is on the computer, so it carries the range
+  // itself: cli/package.json's engines.node, the one place it is declared (#5188), word for word.
+  it("carries cli/package.json's engines.node range word for word", () => {
+    const engines = JSON.parse(readFileSync(join(process.cwd(), "package.json"), "utf8")).engines.node;
+    expect(engines).toBe(">=22.15.0 <27");
+    expect(readFileSync(installer, "utf8")).toContain(`\nNODE_ENGINES='${engines}'\n`);
+  });
+
+  // On a platform with no published runtime, step 2 takes the Node on PATH only inside the CLI's engines range.
+  // The fake answers -v with its version and anything else with its major, as node_major reads it.
+  const pathFallback = (version: string | null) => {
+    const source = readFileSync(installer, "utf8");
+    const scratch = mkdtempSync(join(tmpdir(), "harness-node-range-"));
+    try {
+      const node = join(scratch, "node");
+      if (version) writeCommand(scratch, "node", [`if [ "$1" = -v ]; then printf 'v%s\\n' '${version}'; else printf '${version.split(".")[0]}'; fi`]);
+      writeCommand(scratch, "uname", [`if [ "$1" = "-m" ]; then printf 'riscv64\\n'; else printf 'Linux\\n'; fi`]);
+      const step = source.slice(source.indexOf("# Prints the major version"), source.indexOf('if [ -z "$NODE_BIN" ]; then\n\n  # Fetching'));
+      const run = spawnSync("/bin/sh", ["-c", `RUNTIME_DIR='${join(scratch, "runtime")}'; CURRENT_NODE_FILE="$RUNTIME_DIR/current-node"; ${step}\nprintf '[%s]' "$NODE_BIN"`], {
+        encoding: "utf8",
+        env: { PATH: scratch, HOME: scratch },
+      });
+      return { node, status: run.status, stdout: run.stdout, stderr: run.stderr };
+    } finally { rmSync(scratch, { recursive: true, force: true }); }
+  };
+
+  it.each(["22.15.0", "26.8.1"])("takes a Node %s on PATH where no runtime is published", (version) => {
+    const taken = pathFallback(version);
+    expect(taken.status, taken.stderr).toBe(0);
+    expect(taken.stdout).toBe(`▸ No managed Node runtime is published for Linux/riscv64 — using ${taken.node}\n[${taken.node}]`);
+  });
+
+  it.each(["21.7.3", "22.14.0", "27.0.0", "26.0.0-rc.1"])("refuses a Node %s on PATH, naming the range and the Node found", (version) => {
+    const refused = pathFallback(version);
+    expect(refused.status).toBe(1);
+    expect(refused.stdout).toBe("");
+    expect(refused.stderr).toBe(
+      "✗ No managed Node runtime is published for Linux/riscv64, and the Node on PATH is not one Harness runs on.\n" +
+      `  Harness runs on Node >=22.15.0 <27; found v${version} at ${refused.node}.\n` +
+      "  Install a Node in that range from https://nodejs.org, then re-run this installer.\n");
+  });
+
+  it("refuses a computer with no Node on PATH where no runtime is published", () => {
+    const refused = pathFallback(null);
+    expect(refused.status).toBe(1);
+    expect(refused.stderr).toContain("  Harness runs on Node >=22.15.0 <27; found no node on PATH.\n");
+  });
+
   it("refuses an unverified Node archive", () => {
     const source = readFileSync(installer, "utf8");
 
@@ -2085,13 +2133,15 @@ describe("scripts/install.sh: where it lays Harness", () => {
 });
 
 describe("scripts/install-cli.sh: where it lays Harness", () => {
-  // The script where a checkout holds it, beside a built dist/, run with --no-build --no-restart under `home`, from
-  // `scratch`, `uname` answering `os` and this test's Node on PATH.
-  const runInstallCli = (scratch: string, home: string, os: string, env: Record<string, string> = {}, flags: string[] = []) => {
+  // The script where a checkout holds it, beside this checkout's package.json (or `packageJson`) and a built dist/, run
+  // with --no-build --no-restart under `home`, from `scratch`, `uname` answering `os` and this test's Node on PATH.
+  const runInstallCli = (scratch: string, home: string, os: string, env: Record<string, string> = {}, flags: string[] = [],
+    packageJson = readFileSync(join(process.cwd(), "package.json"), "utf8")) => {
     const cli = join(scratch, "checkout", "cli");
     mkdirSync(join(cli, "scripts"), { recursive: true });
     mkdirSync(join(cli, "dist"), { recursive: true });
     writeFileSync(join(cli, "scripts", "install-cli.sh"), readFileSync(installCli));
+    writeFileSync(join(cli, "package.json"), packageJson);
     writeFileSync(join(cli, "dist", "cli.js"), "#!/usr/bin/env node\nconsole.log('0.0.0-dev.test')\n");
     writeFileSync(join(cli, "dist", "notify.mjs"), "export {}\n");
     writeUname(scratch, os);
@@ -2188,5 +2238,42 @@ describe("scripts/install-cli.sh: where it lays Harness", () => {
       try { process.kill(daemon, "SIGKILL"); } catch { /* already stopped */ }
       rmSync(scratch, { recursive: true, force: true });
     }
+  });
+
+  // With no managed runtime, the Node on PATH, checked against the checkout's cli/package.json engines.node (#5188). The
+  // fake answers -v with `version` and runs this test's Node for everything else.
+  const withPathNode = (version: string, packageJson?: string) => {
+    const scratch = mkdtempSync(join(tmpdir(), "harness-install-cli-range-"));
+    try {
+      const home = join(scratch, "home");
+      mkdirSync(home);
+      const node = join(scratch, "node");
+      writeCommand(scratch, "node", [`if [ "$1" = -v ]; then printf 'v%s\\n' '${version}'; exit 0; fi`, `exec '${process.execPath}' "$@"`]);
+      const result = runInstallCli(scratch, home, "Darwin", { HARNESS_RUNTIME_NODE: join(scratch, "no-runtime") }, [], packageJson);
+      const launcher = join(home, ".local", "bin", "harness");
+      return { node, status: result.status, stderr: result.stderr, launcher: existsSync(launcher) ? readFileSync(launcher, "utf8") : null };
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  };
+
+  it.each(["22.15.0", "26.8.1"])("takes a Node %s on PATH and pins the launcher to it", (version) => {
+    const taken = withPathNode(version);
+    expect(taken.status, taken.stderr).toBe(0);
+    expect(taken.launcher).toContain(`exec "${taken.node}" `);
+  });
+
+  it.each(["21.7.3", "22.14.0", "27.0.0", "26.0.0-rc.1"])("refuses a Node %s on PATH, naming the range and the Node found", (version) => {
+    const refused = withPathNode(version);
+    expect(refused.status).toBe(1);
+    expect(refused.stderr).toBe(`error: Harness runs on Node >=22.15.0 <27 (cli/package.json engines.node); found v${version} at ${refused.node}\n`);
+    expect(refused.launcher).toBeNull();
+  });
+
+  it.each([">=22.15.0", ">=22 <27", "^22.15.0", undefined])("refuses an engines.node of another form (%s), installing nothing", (engines) => {
+    const refused = withPathNode("24.22.2", JSON.stringify({ name: "harness", engines: engines === undefined ? {} : { node: engines } }));
+    expect(refused.status).toBe(1);
+    expect(refused.stderr).toBe(`error: cli/package.json engines.node ${JSON.stringify(engines ?? null)} is not of the form ">=A.B.C <N"\n`);
+    expect(refused.launcher).toBeNull();
   });
 });
