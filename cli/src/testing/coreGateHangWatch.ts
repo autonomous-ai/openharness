@@ -35,8 +35,10 @@ export function parseProcessTable(text: string): ProcessRow[] {
   })
 }
 
-export function listProcesses(): ProcessRow[] {
-  const ps = spawnSync('ps', ['-A', '-o', 'pid=', '-o', 'ppid=', '-o', 'pgid='], { encoding: 'utf8', timeout: 10_000 })
+/** The machine's processes, or none when ps failed: one stopped at its timeout may have written part of the table. */
+export function listProcesses(command = 'ps'): ProcessRow[] {
+  const ps = spawnSync(command, ['-A', '-o', 'pid=', '-o', 'ppid=', '-o', 'pgid='], { encoding: 'utf8', timeout: 10_000 })
+  if (ps.error || ps.status !== 0) return []
   // The ps itself has exited by now: its pid is no process of the run's.
   return parseProcessTable(ps.stdout ?? '').filter((row) => row.pid !== ps.pid)
 }
@@ -117,13 +119,17 @@ const nodeSystem: HangWatchSystem = {
 export class HangWatch implements Reporter {
   private readonly inFlight = new Map<string, InFlight>()
   private cancel: (() => void) | undefined
-  private before: ReadonlySet<number> = new Set()
+  // Undefined when the table at the run's start could not be read.
+  private before: ReadonlySet<number> | undefined = new Set()
 
   constructor(private readonly system: HangWatchSystem = nodeSystem) {}
 
-  // The processes there as the run starts, before its first worker: an orphan among them is none of the run's.
+  // The processes there as the run starts, before its first worker: an orphan among them is none of the run's. A table
+  // that holds no process is one ps could not give.
   onInit(): void {
-    if (this.system.platform !== 'win32') this.before = new Set(this.system.listProcesses().map((row) => row.pid))
+    if (this.system.platform === 'win32') return
+    const table = this.system.listProcesses()
+    this.before = table.length > 0 ? new Set(table.map((row) => row.pid)) : undefined
   }
 
   // A worker sends a module's queue event as it takes the file, and waits for it to arrive. The start event goes in the
@@ -183,7 +189,10 @@ export class HangWatch implements Reporter {
     }
     // Windows has no process groups to sweep: the run only ends.
     if (this.system.platform !== 'win32') {
-      for (const pid of hangKillSet(this.system.listProcesses(), this.system.pid, this.before)) this.system.kill(pid)
+      const table = this.system.listProcesses()
+      // With no table from the run's start, any orphan of the group may be another command's: each is taken as one.
+      const before = this.before ?? new Set(table.map((row) => row.pid))
+      for (const pid of hangKillSet(table, this.system.pid, before)) this.system.kill(pid)
     }
     this.system.exit(1)
   }
