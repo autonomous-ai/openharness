@@ -21,6 +21,7 @@ import 'package:harness/devices/device_app_offer.dart';
 import 'package:harness/devices/device_app_row.dart';
 import 'package:harness/devices/devices_controller.dart';
 import 'package:harness/devices/devices_screen.dart';
+import 'package:harness/devices/eye_page.dart';
 import 'package:harness/sharing/share_harness_dialog.dart';
 import 'package:harness/shared/theme/app_theme.dart' as grid;
 import 'package:harness/shared/theme/app_type.dart';
@@ -788,6 +789,53 @@ class _Gallery extends StatelessWidget {
                         onPressed: () {},
                       ),
                     ),
+                ],
+              ),
+            ],
+          ),
+          section(
+            'harness-eye',
+            'The Harness Eye: its card selected, and its page with State and '
+                'Activity, newest first',
+            [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                spacing: 16,
+                children: [
+                  SizedBox(
+                    width: 200,
+                    child: EyeCard(
+                      machineName: 'Mac Studio',
+                      selected: true,
+                      onPressed: () {},
+                    ),
+                  ),
+                  Expanded(
+                    child: EyePage(
+                      eye: HarnessEye(
+                        id: 'eye',
+                        plugged: true,
+                        on: true,
+                        lens: EyeLens.unknown,
+                        aimed: true,
+                        activity: [
+                          for (final (i, kind, secs, outcome) in [
+                            (0, EyeKind.look, null, 'fail-dark'),
+                            (1, EyeKind.listen, 5, 'sent'),
+                            (2, EyeKind.look, null, 'sent'),
+                          ])
+                            EyeActivity(
+                              at: DateTime.utc(2026, 12, 14, 9, 30, i * 40),
+                              agent: 'Builder0${i + 7}',
+                              lab: i == 1 ? 'OpenAI' : 'Anthropic',
+                              kind: kind,
+                              secs: secs,
+                              outcome: outcome,
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
                 ],
               ),
             ],
