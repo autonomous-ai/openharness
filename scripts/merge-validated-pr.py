@@ -8,6 +8,7 @@ import argparse
 from datetime import datetime, timezone
 import importlib.util
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -37,12 +38,14 @@ def preflight(client, root, number, head, base, ready=False):
         raise ValueError("PR is not the open, reviewed head targeting this repository's main")
     # PR base.sha can lag a new main commit. Read the actual ref, not its snapshot.
     ref = client.api("git/ref/heads/main")
-    if ref.get("ref") != "refs/heads/main" or ref.get("object", {}).get("type") != "commit":
+    main = ref.get("object", {}).get("sha")
+    # main's sha becomes a git argument: only a full lowercase sha, so no value from GitHub reads as an option.
+    if (ref.get("ref") != "refs/heads/main" or ref.get("object", {}).get("type") != "commit"
+            or not isinstance(main, str) or not re.fullmatch(r"[0-9a-f]{40}", main)):
         raise ValueError("main could not be read from GitHub; no direct path. Run the helper again.")
     if git(root, "rev-parse", "HEAD") != head or git(root, "status", "--porcelain", "--untracked-files=normal"):
         raise ValueError("the local checkout must remain clean at the reviewed head")
     git(root, "merge-base", "--is-ancestor", base, head)
-    main = ref["object"].get("sha")
     # On a moved main GitHub may say "behind"; mergeability is then the person's check, as the clear answer says.
     if ready and main == base and (pr.get("mergeable") is not True or pr.get("mergeable_state") != "clean"):
         raise ValueError("GitHub does not report this PR ready to merge; no rules are bypassed")
@@ -51,23 +54,59 @@ def preflight(client, root, number, head, base, ready=False):
 
 
 SHOWN_PATHS = 5
+FILES_MAX = 5000
+FETCH_SECONDS = 60
+
+
+def has_commit(root, sha):
+    return subprocess.run(["git", "cat-file", "-e", f"{sha}^{{commit}}"], cwd=root, stdout=subprocess.DEVNULL,
+                          stderr=subprocess.DEVNULL, timeout=15).returncode == 0
+
+
+def fetched(root, main):
+    """Whether main's commit is here, fetched from origin by its sha when missing: main may have moved after the
+    clone last fetched. main is a validated sha, so it cannot read as an option."""
+    if has_commit(root, main):
+        return True
+    try:
+        subprocess.run(["git", "fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "--no-auto-maintenance",
+                        "origin", main], cwd=root, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, env=dict(os.environ, GIT_TERMINAL_PROMPT="0"),
+                       timeout=FETCH_SECONDS, check=True)
+    except (subprocess.SubprocessError, OSError):
+        return False
+    return has_commit(root, main)
 
 
 def compare_with_main(root, head, base, main):
     """The files main's new commits and the PR both changed, each side from the newest main the head contains.
 
-    Returns counts for the receipt (never a path) and the sorted overlapping paths.
+    Returns counts for the receipt (never a path) and the sorted overlapping paths. Raises ValueError, never "clear",
+    when it cannot decide.
     """
-    merge_base = git(root, "merge-base", head, main)
-    main_files = queue.planner.changed_paths(root, merge_base, main)
-    pr_files = queue.planner.changed_paths(root, merge_base, head)
+    try:
+        if not fetched(root, main):
+            raise ValueError(f"main moved since review and its commit {main} could not be read; no direct path. "
+                             "Run the helper again.")
+        if not queue.planner.is_ancestor(root, base, main):
+            raise ValueError("main moved since review and no longer contains the reviewed main; no direct path. "
+                             "A person looks.")
+        merge_base = git(root, "merge-base", head, main)
+        main_files = queue.planner.changed_paths(root, merge_base, main)
+        pr_files = queue.planner.changed_paths(root, merge_base, head)
+    except (subprocess.SubprocessError, OSError, UnicodeDecodeError):
+        raise ValueError("main moved since review and could not be compared with this PR; no direct path. "
+                         "Run the helper again.") from None
+    if max(len(main_files), len(pr_files)) > FILES_MAX:
+        raise ValueError(f"main moved since review and the change is over {FILES_MAX} files; no direct path. "
+                         "Update branch, then CI reruns the affected checks.")
     overlap = sorted(set(main_files) & set(pr_files))
     components = 0
     if overlap:
         try:
             # main's planner, from the reviewed base as for reuse: no code from the PR runs.
             components = len(set().union(*map(queue.planner.main_planner(root, base).owners, overlap)))
-        except ValueError:
+        except Exception:  # An older base's planner may lack owners(); the count is a measure, never the decision.
             components = None
     return dict(overlap=bool(overlap), main_files=len(main_files), pr_files=len(pr_files),
                 overlapping_files=len(overlap), overlapping_components=components), overlap
