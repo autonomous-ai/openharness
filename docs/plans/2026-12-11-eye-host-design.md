@@ -82,6 +82,11 @@ Until M1 lands, the signal and Off are proven only against the fake Eye.
     `1a86:55d2` **on the ESP32-S3's function only**, `MI_02` (the link rows below). It never opens the Himax's channel: opening a
     port can move DTR/RTS, and the dial's silence rule would mark the whole device foreign for 6 h. The fleet keys an
     Eye by its USB serial number and interface, so the CH342's two channels are never one entry.
+  - **A board that is not an Eye (#5201):** each open resets a CH342 board, so the link's "not an Eye" verdict is kept
+    in the fleet's `dial-ports.json`, keyed as the fleet's other verdicts (serial or path, and the USB attachment), for
+    6 h on that attachment. A re-plug, or a program holding the port and letting go (a flash; not on Windows), opens it
+    again. A board that once greeted as an Eye is marked so, and never stored as not one: a stall or a download-mode
+    reopen is judged for this run only. A port with no attachment id, and a bad hello, are judged for this run only.
   - **Waking the process:** the core already wakes the devices process when a `cu.usbmodem*` (macOS) or
     `ttyACM*`/`ttyUSB*` (Linux) node appears (`core/devicesWake.ts`). The CH342's ports are such nodes, so the core is
     unchanged. On Windows the process always runs.
@@ -202,7 +207,9 @@ its path goes back only on the stream that made the ask, never by name. The pers
 - **Where:** `<data>/eye/`, 0700. The host writes the WAV header around the PCM it receives. Each delivered file goes in a folder of its own named by 128 random bits (0700), as
   `look.jpg` or `listen.wav` (0600). It is written as `.part`, its sha256 checked against the Eye's, then renamed.
 - **Who writes and who deletes:** the eye module does both.
-  - Each file is deleted 10 minutes after it is written. A timer runs only while a file exists.
+  - Each file is deleted 10 minutes after it is written. A timer runs only while a file exists. That timer stops while
+    macOS or Linux sleeps, so every request and every fleet scan (2 s) also deletes each file past its wall-clock time:
+    after a sleep, at the first of them (#5201). With no file, that check returns at once.
   - The folder is emptied when the devices process starts and when the eye module stops.
   - At most 20 files and 64 MiB at once; past that, the oldest is deleted first.
   - The command says so on stderr, `deleted in 10 min`; stdout carries the bare path.
@@ -305,6 +312,7 @@ Activity's outcomes, for M3's copy: `sent`, `timeout` (no turn in 5 min), `cance
    | Ask | the command | answer + file, or a refusal | dropped, caller told (exit 5) or gone | leaves memory at its end |
    | Activity entry | an ask ends | — | lost on restart (by design) | the 21st pushes out the oldest |
    | File | after the capture + sha256 check | read by the agent | deleted at start and at the module's stop | 10 min, the caller quitting, or the 20 files / 64 MiB cap |
+   | Board verdict (`dial-ports.json`) | a CH342 board did not greet (not an Eye), or greeted (an Eye) | — | kept across restarts | not an Eye: a re-plug, a flash, or 6 h; an Eye mark: never, as a dial's |
 
    Without the sweep, files would grow by ≤ 256 KiB per look and ≤ 960 KB per listen; the caps stop that.
 2. **Concurrency.** One queue in one single-threaded module. Invariants:
