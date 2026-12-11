@@ -6530,6 +6530,39 @@ describe('hello capabilities', () => {
       } finally { await session.stop() }
     })
 
+    // The re-send reads the machines again. One that cannot leaves the list to the tick's poll, as the agents' re-send
+    // does: the key kept would name the list the welcome cut, and the poll would send nothing while the Pro holds none.
+    it('a machine list a rebooted Pro\'s hello stopped, whose re-send cannot read, goes at the next poll', async () => {
+      const machines: CableMachine[] = ['m1', 'm2', 'm3'].map((id) => ({ id, name: id, state: 'ready', local: id === 'm1' }))
+      let failing = false
+      const { session, port } = await connect(richHost({
+        listMachines: async () => {
+          if (failing) { failing = false; throw new Error('backend unreachable') }
+          return { machines, source: 'backend' as const }
+        },
+      }))
+      try {
+        port.say(PRO_HELLO)
+        await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+        await settle()
+        const held = holdFirstRow(port, 'machine')
+        const pushing = session.syncMachines(true)
+        await vi.waitFor(() => expect(held.on).toBe(true))
+        port.say(PRO_HELLO)
+        failing = true
+        held.release()
+        await pushing
+        await vi.waitFor(() => expect(failing).toBe(false))
+        for (let i = 0; i < 3; i++) await settle()
+        const welcome = port.sent.findLastIndex((m) => m.t === 'welcome')
+        const list = (m: Record<string, unknown>) => m.t === 'machines.begin' || m.t === 'machine' || m.t === 'machines.end'
+        // The tick's poll is an unforced sync.
+        await session.syncMachines()
+        expect(port.sent.slice(welcome).filter(list).map((m) => m.t))
+          .toEqual(['machines.begin', 'machine', 'machine', 'machine', 'machines.end'])
+      } finally { await session.stop() }
+    })
+
     // A round dial's welcome keeps the list it is building (cable_client.c session_up), and it greets every 15 s: its
     // keepalive lets a list in flight go on, and the list goes once.
     it.each([
