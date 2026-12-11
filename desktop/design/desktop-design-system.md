@@ -297,7 +297,7 @@ The gallery (`test/elements_gallery_test.dart`) draws these elements in light
 and dark, each section against its own images,
 `test/goldens/elements/<section>-{light,dark}.png`, so a pull request that
 changes one element changes only its section's images: `browser-setup`,
-`browser-settings`, `browser-pane`, `hachi-tab`, `desk-sync`, `device-app`, `device-max`, `pane-area`, `pane-marks`, `share`,
+`browser-settings`, `browser-pane`, `hachi-tab`, `desk-sync`, `device-app`, `device-max`, `pane-area`, `pane-list`, `pane-marks`, `share`,
 `agent-messages` and `copied-chip`. Words are left out of the
 comparison, since macOS and Linux smooth their edges differently; outside them
 at most 38 pixels of a section's image may differ, so a lost element fails. A
@@ -575,6 +575,71 @@ place while the rest scrolls. When the area opens or the window changes size,
 the focused pane is scrolled into view, so its bottom stays above the footer; a
 tab does so when it is first shown, and when it is shown again at another window
 size.
+
+**Layout palette** (`showLayoutPalette`, `LayoutChoiceCard`; gallery
+`pane-list`) — ⇧⌘L opens it on a tab of 2 panes or more; one pane says `Add
+another pane to choose a layout.` Shapes are drawn, never listed: each card is
+its diagram, its label and its digit, the current one in the accent wash with a
+check, the arrow keys' cursor a 2-point accent ring. At most seven cards: the
+count's grid shapes (`PanePreset.paletteFor`), then List, always last, its
+diagram up to five short rows in a column 30% wide beside one full-height tile.
+Seven cards sit four over three; at large text a card narrows, never below 108
+points, so the lines stay. Click, Enter or a card's digit (1–7) applies; the
+arrows and hjkl move the cursor and wrap; ⇧⌘L again steps it.
+
+**List layout** (`PaneListColumn`, `widgets/pane_list.dart`; gallery
+`pane-list`) — a tab in List draws its rows in a column on the left of the pane
+area and only the selected row's pane on its right, as a grid tile draws it,
+with the viewers it owns beside it in the 70/30 group. The column is one width,
+`kPaneListWidth` (280 points, Tab Activity's default), never resized, in its
+own pane frame: `AppPalette.windowBg`, the pane radius and rim.
+- One row per pane of the tab, in the tab's one order; a viewer another pane
+  owns has no row and shows, moves and closes with its owner. A row: the ⠿ handle (`AppIcons.gripVertical`, 16
+  points, hint ink), the activity mark (`ActivityMark`, idle shown too, an
+  empty cell when there is none, so names line up), the name in the control's
+  medium type as the pane header names it (a machine pane: the machine's name,
+  else `Machine`), and under it one line in metadata type, `<state> · <how
+  long> · <computer>`: `Working · 5m · Studio`. Working counts from the turn's
+  start, needs the person from the question, idle and the rest from the last
+  activity; a time this window never saw leaves the state alone
+  (`Working · Studio`); a pane with no agent activity has no mark and no state
+  (`3d · Studio`); a viewer of its own (a Finder whose owner is in another tab,
+  Companion, Devices) has its name only. Name and line are one line each, cut
+  with `…`. An agent that needs the person adds ❗ at the row's end; the list
+  never reorders itself.
+- The selected row is the focused pane's (an owned viewer's focus selects its
+  owner's row), else the first, in the soft selection tint
+  (`DesktopChrome.selection`) at the row radius; the shown pane is that row's.
+  A click selects a row.
+- Ages (`now`, `5m`, `2h`, `3d`) move at whole minutes from one clock all rows
+  share, running only while a column is on screen and the app is in front; no
+  row has a timer.
+- A drag starts on the handle only and moves the row (remove and insert, never a
+  swap); a drag from the name does nothing. The new order is the tab's, synced,
+  and a grid card shows the panes in it.
+- List shows from 2 rows: a one-row tab draws its pane full, as a grid does,
+  and List comes back with a second pane. Zoom wins: the zoomed pane fills the
+  area and the column hides. Split and divider resizing are off in List, as
+  while zoomed.
+- A hidden pane stays mounted, its session attached and its output read, laid
+  out at the size it has when its row is selected, so a switch never resizes a
+  terminal or reflows its program. The daemon is told only the shown pane is
+  on screen.
+- The Harness Device (dial) does not change in a List tab.
+
+| In List | macOS | Linux | Windows |
+|---|---|---|---|
+| Previous · next row, wrapping | ⌘↑ ⌘↓, ⌘K ⌘J | Alt+↑ Alt+↓, Alt+K Alt+J | Alt+↑ Alt+↓, Ctrl+Shift+K Ctrl+Shift+J |
+| Move the selected row up · down, stopping at the ends | ⇧⌘↑ ⇧⌘↓ | Alt+Shift+↑ Alt+Shift+↓ | Alt+Shift+↑ Alt+Shift+↓ |
+
+⌘← and ⌘→ (Alt+← and Alt+→ on Linux and Windows) walk the shown pane, its
+viewers, then the rail; they never switch rows. A focused text field (a
+composer, Find) keeps its own ⌘arrows.
+
+While a Desktop older than this release is signed in to the account, it reads
+List as the default grid and writes that back, so List turns back into the
+default grid on every computer within seconds. Accepted for one release window
+(Leader01, 2026-12-11): Desktops update themselves.
 
 **The window's corner** (`AgentAlertBanners`) — an agent's banners stand in
 the window's top-right, and Add Phone's card (`PhoneOfferCard`) under them,
