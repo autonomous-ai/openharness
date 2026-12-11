@@ -46,6 +46,11 @@ class ModuleNameTests(unittest.TestCase):
                  if entry.split(".")[0] in names]
         self.assertEqual(taken, [])
 
+    def test_the_standard_library_names_are_those_of_every_version(self):
+        # Added in 3.14, added in 3.10 to 3.13 or kept for Windows (past the list before 3.10), removed since 3.9.
+        self.assertLessEqual({"annotationlib", "compression", "_colorize", "tomllib", "msvcrt", "winreg", "cgi",
+                              "distutils"}, standard_module_names())
+
 
 def tracked():
     """The repository's tracked paths. CI checks the git index; elsewhere, a copy that is no checkout skips the test."""
