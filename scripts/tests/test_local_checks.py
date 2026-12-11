@@ -1,12 +1,14 @@
 import importlib.util
 import io
 from fnmatch import fnmatchcase
+import http.server
 import json
 import os
 from pathlib import Path
 import re
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -226,24 +228,135 @@ class LocalGateTests(unittest.TestCase):
                 self.assertEqual(planner.verify(p, needs(), "a" * 40)["status"], "passed")
 
 
+class LivePulls(http.server.ThreadingHTTPServer):
+    """GitHub's pulls endpoint on 127.0.0.1: it answers every GET with status and payload and keeps each request's
+    path and headers."""
+    def __init__(self):
+        super().__init__(("127.0.0.1", 0), LivePullsHandler)
+        self.status, self.payload, self.requests = 200, b"{}", []
+
+
+class LivePullsHandler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.server.requests.append(dict(path=self.path, authorization=self.headers.get("Authorization"),
+                                         accept=self.headers.get("Accept"),
+                                         version=self.headers.get("X-GitHub-Api-Version")))
+        self.send_response(self.server.status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(self.server.payload)))
+        self.end_headers()
+        try:
+            self.wfile.write(self.server.payload)
+        except (BrokenPipeError, ConnectionResetError):
+            pass  # an oversize answer: the reader stops at its limit and hangs up
+
+    def log_message(self, *args):
+        pass
+
+
+TOKEN = "live-pr-token-do-not-echo"
+EVENT_BODY = object()  # run_check's live body: the event's own
+
+
 class LocalProcessTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
+        self.pulls = LivePulls()
+        self.addCleanup(self.pulls.server_close)
+        threading.Thread(target=self.pulls.serve_forever, daemon=True).start()
+        self.addCleanup(self.pulls.shutdown)
 
-    def run_check(self, body, p=None, event_head=None):
+    def run_check(self, body, p=None, event_head=None, live=EVENT_BODY, number=7, **env_changes):
+        """Runs the CI mode with body in the event and live (bytes: the raw answer) as the PR's body on the live
+        server; an env_changes value of None removes that variable."""
         p = p or plan()
         event = self.root / "event.json"
         output = self.root / "output"
         output.write_text("")
-        event.write_text(json.dumps(dict(pull_request=dict(head=dict(sha=event_head or p["head"]), body=body))))
+        event.write_text(json.dumps(dict(pull_request=dict(number=number, head=dict(sha=event_head or p["head"]),
+                                                           body=body))))
         (self.root / "ci-plan.json").write_text(json.dumps(p))
+        live = body if live is EVENT_BODY else live
+        self.pulls.payload = live if isinstance(live, bytes) else json.dumps(dict(number=7, body=live)).encode()
         env = dict(os.environ, CI_PLAN_PATH=str(self.root / "ci-plan.json"), CI_SOURCE_SHA=p["head"],
-                   GITHUB_EVENT_PATH=str(event), GITHUB_EVENT_NAME=p["event"], GITHUB_OUTPUT=str(output))
+                   GITHUB_EVENT_PATH=str(event), GITHUB_EVENT_NAME=p["event"], GITHUB_OUTPUT=str(output),
+                   GITHUB_API_URL=f"http://127.0.0.1:{self.pulls.server_port}", GITHUB_REPOSITORY="owner/repo",
+                   GITHUB_TOKEN=TOKEN, no_proxy="*", NO_PROXY="*")
+        env.update(env_changes)
+        env = {name: value for name, value in env.items() if value is not None}
         result = subprocess.run([sys.executable, str(SCRIPTS / "local-checks.py")], env=env,
                                 cwd=self.root, text=True, capture_output=True, timeout=10)
         return result, output.read_text()
+
+    def assertUnreadable(self, result, output):
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertTrue(result.stderr.startswith("local check live PR body unreadable: "), result.stderr)
+        self.assertEqual(output, "")
+        self.assertNotIn(TOKEN, result.stdout + result.stderr)
+
+    # #5187: a receipt pasted after the event passes a rerun of process-checks, with no close and reopen.
+    def test_a_receipt_added_after_the_event_is_read_from_the_live_body(self):
+        result, output = self.run_check("Opened without a receipt", live=self.body([receipt()]))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(output.removeprefix("local_receipts=")), [receipt()])
+        # The live body is the only one: a receipt the event carried but the PR no longer holds is none.
+        result, output = self.run_check(self.body([receipt()]), live="Receipt removed")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("cli-core", result.stderr)
+        self.assertEqual(output, "")
+
+    def test_the_token_goes_to_the_pull_s_own_path_and_is_never_printed(self):
+        result, _ = self.run_check(self.body([receipt()]))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.pulls.requests, [dict(path="/repos/owner/repo/pulls/7", authorization=f"Bearer {TOKEN}",
+                                                    accept="application/vnd.github+json", version="2022-11-28")])
+        self.assertNotIn(TOKEN, result.stdout + result.stderr)
+
+    def test_a_live_receipt_must_name_the_planned_head(self):
+        result, output = self.run_check(self.body([receipt()]), live=self.body([receipt(head="d" * 40)]))
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("cli-core", result.stderr)
+        self.assertEqual(output, "")
+
+    def test_an_unreadable_live_body_fails_closed_without_the_event_s(self):
+        secret = "private-pr-text-do-not-echo"
+        good = self.body([receipt()])
+        for status, live in ((500, good), (404, good), (204, good), (301, good), (200, b"not json " + secret.encode()),
+                             (200, json.dumps(dict(body=good + "x" * (1 << 20))).encode()),
+                             (200, json.dumps([good]).encode()), (200, json.dumps(dict(number=7)).encode()),
+                             (200, json.dumps(dict(body=12)).encode())):
+            with self.subTest(status=status, live=live[:40]):
+                self.pulls.status = status
+                self.assertUnreadable(*self.run_check(good, live=live))
+        self.pulls.status = 200
+        with socket.socket() as closed:
+            closed.bind(("127.0.0.1", 0))
+            port = closed.getsockname()[1]
+        for changes in (dict(GITHUB_API_URL=f"http://127.0.0.1:{port}"), dict(GITHUB_TOKEN=None), dict(GITHUB_TOKEN=""),
+                        dict(GITHUB_API_URL=None), dict(GITHUB_API_URL="http://example.com"),
+                        dict(GITHUB_API_URL="ftp://127.0.0.1"), dict(GITHUB_REPOSITORY=None),
+                        dict(GITHUB_REPOSITORY="owner"), dict(GITHUB_REPOSITORY="owner/repo/pulls"),
+                        dict(GITHUB_REPOSITORY="../.."), dict(GITHUB_REPOSITORY="owner/re po"),
+                        dict(number=0), dict(number=-7), dict(number="7"), dict(number=True), dict(number=None)):
+            with self.subTest(changes=changes):
+                self.assertUnreadable(*self.run_check(good, **changes))
+
+    # GitHub answers null for a PR with no body: that is an empty body, which holds no receipt.
+    def test_a_null_live_body_holds_no_receipt(self):
+        result, output = self.run_check(self.body([receipt()]), live=None)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertTrue(result.stderr.startswith("Missing or invalid local check receipts: cli-core"), result.stderr)
+        self.assertEqual(output, "")
+
+    def test_a_run_that_needs_no_receipt_reads_no_live_body(self):
+        for p in (plan(draft=True), plan(["README.md"], local_checks=[])):
+            with self.subTest(p=p["paths"], draft=p["draft"]):
+                result, output = self.run_check("", p, GITHUB_TOKEN=None)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(json.loads(output.removeprefix("local_receipts=")), [])
+        self.assertEqual(self.pulls.requests, [])
 
     @staticmethod
     def body(receipts):
@@ -571,10 +684,10 @@ class LocalRunTests(GitFixture, FakeNode, unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertEqual(out, "```harness-local-checks\n" + json.dumps(receipts, indent=2) + "\n```\n")
         self.assertIn("3 passed", err)                               # a check's output streams to stderr
-        event = dict(pull_request=dict(head=dict(sha=head), body="What changed\n\n" + out))
+        event = dict(pull_request=dict(head=dict(sha=head)))
         with mock.patch.dict(checks.CHECKS, table, clear=True):
-            self.assertEqual(checks.check(plan(["area/a/1", "area/b/1"], head=head,
-                                               local_checks=["fake-a", "fake-b"]), event), receipts)
+            self.assertEqual(checks.check(plan(["area/a/1", "area/b/1"], head=head, local_checks=["fake-a", "fake-b"]),
+                                          event, lambda: "What changed\n\n" + out), receipts)
 
     def test_a_dirty_tree_is_refused_before_anything_runs(self):
         self.change("a")
