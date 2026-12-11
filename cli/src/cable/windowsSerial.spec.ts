@@ -103,6 +103,34 @@ describe('the watch line', () => {
       expect(parseSerialState(bad)).toBeNull()
     }
   })
+
+  it('an eyes row is an Eye port with interface 2', () => {
+    expect(parseSerialState(line({ console: true,
+      ports: [{ path: 'COM3', serialNumber: '28:84:85:00:00:01' }],
+      eyes: [{ path: 'COM12', serialNumber: '5A3B000001', session: '7' }, { path: 'COM4' }],
+    }))).toEqual({ console: true, ports: [
+      { path: 'COM3', vendorId: 0x303a, productId: 0x1001, serialNumber: '28:84:85:00:00:01' },
+      { path: 'COM12', vendorId: 0x1a86, productId: 0x55d2, serialNumber: '5A3B000001', session: '7', iface: 2 },
+      { path: 'COM4', vendorId: 0x1a86, productId: 0x55d2, iface: 2 },
+    ] })
+  })
+
+  it('a line with no eyes parses as before', () => {
+    const before = { console: false, ports: [{ path: 'COM9', vendorId: 0x303a, productId: 0x1001 }] }
+    expect(parseSerialState(line({ console: false, ports: [{ path: 'COM9' }] }))).toEqual(before)
+    // A newer binary's eyes field that is not a list leaves the dials as they were.
+    expect(parseSerialState(line({ console: false, ports: [{ path: 'COM9' }], eyes: 'COM4' }))).toEqual(before)
+  })
+
+  it('an eyes row with a bad COM name or a non-string serial is dropped', () => {
+    expect(parseSerialState(line({ console: true, ports: [], eyes: [
+      { path: 'NUL', serialNumber: '5A3B000001' }, { path: 'COM0' }, { serialNumber: 'x' }, null, 'COM5',
+      { path: 'COM6', serialNumber: 42 }, { path: 'COM7', serialNumber: ['5A3B'] },
+      { path: 'COM8', serialNumber: '5A3B000003' },
+    ] }))).toEqual({ console: true, ports: [
+      { path: 'COM8', vendorId: 0x1a86, productId: 0x55d2, serialNumber: '5A3B000003', iface: 2 },
+    ] })
+  })
 })
 
 describe('the daemon\'s watch', () => {

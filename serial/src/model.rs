@@ -174,7 +174,7 @@ mod tests {
         assert_eq!(parse(&args(&["version"])), Ok(Command::Version));
         assert_eq!(
             parse(&args(&["open", "com3"])),
-            Ok(Command::Open("COM3".into()))
+            Ok(Command::Open("COM3".into(), None))
         );
         assert_eq!(
             parse(&args(&["probe", "COM12"])),
@@ -243,6 +243,99 @@ mod tests {
         assert_eq!(serial_from_parent(r"USB\ROOT_HUB30\4&1&0&0"), None);
     }
 
+    // The Eye's CH342 (1a86:55d2) has two CDC functions; only MI_02, the ESP32-S3's, is ever the Eye.
+    #[test]
+    fn eye_interface_is_mi_02_alone() {
+        assert!(is_eye_interface(r"USB\VID_1A86&PID_55D2&MI_02\7&2B1C3D4E&0&0002"));
+        assert!(is_eye_interface(r"usb\vid_1a86&pid_55d2&mi_02\7&1&0&0002"));
+        assert!(!is_eye_interface(r"USB\VID_1A86&PID_55D2&MI_00\7&2B1C3D4E&0&0000")); // the other channel
+        assert!(!is_eye_interface(r"USB\VID_303A&PID_1001&MI_00\6&106766F5&0&0000")); // the dial
+        assert!(!is_eye_interface(r"USB\VID_1A86&PID_55D2\5A3B000001")); // the composite device
+        assert!(!is_dial_interface(r"USB\VID_1A86&PID_55D2&MI_02\7&2B1C3D4E&0&0002"));
+    }
+
+    #[test]
+    fn serial_from_the_eyes_parent() {
+        assert_eq!(
+            serial_from_parent(r"USB\VID_1A86&PID_55D2\5A3B000001"),
+            Some("5A3B000001".into())
+        );
+        assert_eq!(
+            serial_from_parent(r"usb\vid_1a86&pid_55d2\5A3B000001"),
+            Some("5A3B000001".into())
+        );
+        assert_eq!(serial_from_parent(r"USB\VID_1A86&PID_55D2\7&2F1A9C&0&1"), None);
+        assert_eq!(serial_from_parent(r"USB\VID_1A86&PID_55D2\"), None);
+    }
+
+    // An old CLI reads the line too (the binary installs with the host, the CLI may lag): with no Eye it is
+    // byte for byte the line protocol 1 printed.
+    #[test]
+    fn a_state_with_no_eye_prints_as_before() {
+        let state = State {
+            console: true,
+            ports: vec![Port {
+                path: "COM3".into(),
+                serial_number: Some("28:84:85:00:00:01".into()),
+                session: Some("133".into()),
+            }],
+            eyes: vec![],
+        };
+        assert_eq!(
+            state.line(),
+            r#"{"console":true,"ports":[{"path":"COM3","serialNumber":"28:84:85:00:00:01","session":"133"}]}"#
+        );
+    }
+
+    #[test]
+    fn a_state_with_an_eye_lists_it_under_eyes() {
+        let state = State {
+            console: false,
+            ports: vec![],
+            eyes: vec![
+                Port {
+                    path: "COM12".into(),
+                    serial_number: Some("5A3B000002".into()),
+                    session: Some("7".into()),
+                },
+                Port {
+                    path: "COM4".into(),
+                    serial_number: None,
+                    session: None,
+                },
+            ],
+        };
+        assert_eq!(
+            state.line(),
+            r#"{"console":false,"ports":[],"eyes":[{"path":"COM4"},{"path":"COM12","serialNumber":"5A3B000002","session":"7"}]}"#
+        );
+    }
+
+    #[test]
+    fn parses_open_with_a_rate() {
+        assert_eq!(
+            parse(&args(&["open", "com7", "460800"])),
+            Ok(Command::Open("COM7".into(), Some(460_800)))
+        );
+        for rate in ["115200", "230400", "921600"] {
+            assert_eq!(
+                parse(&args(&["open", "COM7", rate])),
+                Ok(Command::Open("COM7".into(), Some(rate.parse().unwrap()))),
+                "{rate}"
+            );
+        }
+        for bad in [
+            &["open", "COM7", "9600"][..],
+            &["open", "COM7", "460800", "x"][..],
+            &["open", "COM7", "abc"][..],
+            &["open", "COM7", "+460800"][..],
+            &["open", "NUL", "460800"][..],
+            &["probe", "COM7", "460800"][..],
+        ] {
+            assert_eq!(parse(&args(bad)), Err(USAGE.to_string()), "{bad:?}");
+        }
+    }
+
     // Review Focus 5 and 2: two dials in one line, COM9 before COM10, unknown fields left out.
     #[test]
     fn the_state_line_lists_ports_in_com_number_order_and_omits_what_is_unknown() {
@@ -260,6 +353,7 @@ mod tests {
                     session: None,
                 },
             ],
+            eyes: vec![],
         };
         assert_eq!(
             state.line(),
@@ -268,7 +362,8 @@ mod tests {
         assert_eq!(
             State {
                 console: false,
-                ports: vec![]
+                ports: vec![],
+                eyes: vec![],
             }
             .line(),
             r#"{"console":false,"ports":[]}"#
@@ -295,7 +390,7 @@ mod tests {
     fn version_names_the_protocol() {
         assert_eq!(
             version_line(),
-            format!(r#"{{"version":"{VERSION}","protocol":1}}"#)
+            format!(r#"{{"version":"{VERSION}","protocol":2}}"#)
         );
     }
 }
