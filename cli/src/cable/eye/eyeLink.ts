@@ -106,8 +106,8 @@ export function createEyeLink(deps: EyeLinkDeps): EyeLink {
    *  any rolls over. */
   let fwDropped = 0
   let fwDroppedTimer: ReturnType<typeof setTimeout> | null = null
-  /** Ports that did not greet as an Eye this run and that the store does not hold (a bad hello, or no store), by path,
-   *  each with the attachment it was judged on. */
+  /** Ports that did not greet as an Eye this run and that the store does not hold (a bad hello, no store, or a port
+   *  with no attachment id), by path, each with the attachment it was judged on. */
   const notEye = new Map<string, string | undefined>()
 
   const judged = (port: DialPort) =>
@@ -183,7 +183,9 @@ export function createEyeLink(deps: EyeLinkDeps): EyeLink {
     // Another device is kept across restarts; a bad hello is not: a fixed firmware greets on the next start.
     if (verdict === 'not an eye') deps.verdicts?.markNotEye(o.port)
     // What the store holds it alone judges, so the fleet's clear after a flash (workedOn) opens the board this run too.
-    if (!deps.verdicts?.isNotEye(o.port)) notEye.set(o.port.path, o.port.session)
+    // A port with no attachment id (Windows) is kept here as well: the store holds it 10 min, and an open every 10 min
+    // would reset the board; workedOn never runs there, so nothing would clear it this run anyway.
+    if (o.port.session === undefined || !deps.verdicts?.isNotEye(o.port)) notEye.set(o.port.path, o.port.session)
     void drop(o)
   }
 
