@@ -41,32 +41,38 @@ export function listProcesses(): ProcessRow[] {
   return parseProcessTable(ps.stdout ?? '').filter((row) => row.pid !== ps.pid)
 }
 
+/** The parent of every orphan: on macOS and Linux, and in a container's own process namespace. */
+const INIT = 1
+
 /**
  * What the run left, from a table of the machine's processes: every process under `self` (its workers, the children
- * they run, one in a group of its own too), and every process of its group whose parents lead neither to it nor to one
- * above it in that group. That is a child's child that outlived its parent, as a hook's background child does: it
- * moved to init (or a subreaper) holding the pipe, keeping the group, and a walk down from `self` misses it. Never
- * `self` or one above it (npm, its shell, local-checks.py), and never a process an ancestor in the group started by
- * another branch: where the run was started with no job control, its group is shared with whatever shares its parent's.
+ * they run, one in a group of its own too), and every orphan of its group: a process there whose parents lead neither
+ * to `self` nor to what is above it. That is a child's child that outlived its parent, as a hook's background child
+ * does: it moved to init (or a subreaper) holding the pipe, keeping the group, and a walk down from `self` misses it.
+ * Above it are its parents in its group (npm, its shell, local-checks.py's) and the one that started the first of them,
+ * but init. None of those is killed, nor anything they started by another branch: a pipeline's other commands, which a
+ * terminal's shell puts in the group (`| tail -40` would lose the report), or, where the run was started with no job
+ * control, whatever shares its parents' group.
  */
 export function hangKillSet(table: readonly ProcessRow[], self: number): number[] {
   const byPid = new Map(table.map((row) => [row.pid, row]))
   const group = byPid.get(self)?.pgid
-  const ancestors = new Set<number>()
-  for (let row = byPid.get(byPid.get(self)?.ppid ?? -1); row && !ancestors.has(row.pid); row = byPid.get(row.ppid)) {
-    ancestors.add(row.pid)
+  const above = new Set<number>()
+  for (let row = byPid.get(byPid.get(self)?.ppid ?? -1); row && row.pid !== INIT && !above.has(row.pid); row = byPid.get(row.ppid)) {
+    above.add(row.pid)
+    if (row.pgid !== group) break
   }
   const lineage = (row: ProcessRow): 'run' | 'another' | 'orphan' => {
     const seen = new Set<number>()
     for (let parent = byPid.get(row.ppid); parent && !seen.has(parent.pid); parent = byPid.get(parent.ppid)) {
       if (parent.pid === self) return 'run'
-      if (ancestors.has(parent.pid) && parent.pgid === group) return 'another'
+      if (above.has(parent.pid)) return 'another'
       seen.add(parent.pid)
     }
     return 'orphan'
   }
   return table.filter((row) => {
-    if (row.pid === self || ancestors.has(row.pid)) return false
+    if (row.pid === self || above.has(row.pid)) return false
     const from = lineage(row)
     return from === 'run' || (from === 'orphan' && row.pgid === group)
   }).map((row) => row.pid)
