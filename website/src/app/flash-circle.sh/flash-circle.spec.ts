@@ -5,7 +5,8 @@ import {
 } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
-import { spawnSync } from "child_process";
+import { spawn, spawnSync } from "child_process";
+import { once } from "events";
 import { describe, expect, it } from "vitest";
 
 const script = join(process.cwd(), "src", "app", "flash-circle.sh", "flash-circle.sh");
@@ -211,7 +212,8 @@ describe("/flash-circle.sh esptool install for a circle flash", () => {
 // Silicon Mac with a temp cache, the vendor release unreachable and a curl wrapper recording every URL. The pin is the
 // vendor's digest, which no archive made here can have: a shasum wrapper reports the pin for the one archive this test
 // calls the vendor's, and every other file's real sha256, so a wrong archive is still refused on its own hash.
-describe("/flash-circle.sh checks a cached esptool against its pin", () => {
+// Each run waits on the flasher for up to its own 30 s timeout, so that ends a stuck run first, with what it printed.
+describe("/flash-circle.sh checks a cached esptool against its pin", { timeout: 35_000 }, () => {
   const asset = "esptool-v5.3.1-macos-arm64.tar.gz";
   const pin = /esptool-v5\.3\.1-macos-arm64\.tar\.gz\)\s+echo ([0-9a-f]{64})/.exec(readFileSync(script, "utf8"))![1];
   const which = (tool: string) => spawnSync("bash", ["-c", `command -v ${tool}`], { encoding: "utf8" }).stdout.trim();
@@ -229,7 +231,7 @@ describe("/flash-circle.sh checks a cached esptool against its pin", () => {
   };
   const planted = new Date("2001-01-01T00:00:00Z");
 
-  function esptoolPath({ folder, archive, mirror = false, interrupted = false }: Plant) {
+  async function esptoolPath({ folder, archive, mirror = false, interrupted = false }: Plant) {
     const root = mkdtempSync(join(tmpdir(), "harness-flash-cache-"));
     const bin = join(root, "bin");
     const cache = join(root, "cache");
@@ -281,8 +283,8 @@ describe("/flash-circle.sh checks a cached esptool against its pin", () => {
       }
     }
     try {
-      const result = spawnSync("bash", [script, "--esptool-path"], {
-        encoding: "utf8",
+      // spawn, not spawnSync: only spawn offers `detached`, which puts the run in a process group of its own.
+      const child = spawn("bash", [script, "--esptool-path"], {
         timeout: 30_000,
         detached: true,
         env: {
@@ -291,6 +293,12 @@ describe("/flash-circle.sh checks a cached esptool against its pin", () => {
           NODE_ENV: process.env.NODE_ENV ?? "test",
         },
       });
+      let stdout = "";
+      let stderr = "";
+      child.stdout.setEncoding("utf8").on("data", (chunk: string) => { stdout += chunk; });
+      child.stderr.setEncoding("utf8").on("data", (chunk: string) => { stderr += chunk; });
+      const [status, signal] = await once(child, "close") as [number | null, NodeJS.Signals | null];
+      const result = { status, signal, stdout, stderr };
       const printed = result.stdout.trim();
       let runs = "";
       if (printed) runs = spawnSync(printed, [], { encoding: "utf8" }).stdout.trim();
@@ -309,8 +317,8 @@ describe("/flash-circle.sh checks a cached esptool against its pin", () => {
     }
   }
 
-  it("runs no cached esptool that has no archive to check, and deletes its folder", () => {
-    const { result, printed, folderKept, dir } = esptoolPath({ folder: "changed" });
+  it("runs no cached esptool that has no archive to check, and deletes its folder", async () => {
+    const { result, printed, folderKept, dir } = await esptoolPath({ folder: "changed" });
 
     expect(printed, result.stderr).toBe("");
     expect(folderKept).toBe(false);
@@ -320,8 +328,8 @@ describe("/flash-circle.sh checks a cached esptool against its pin", () => {
     expect(result.status).toBe(1);
   });
 
-  it("refuses a cached archive that is not the pinned one, naming both hashes, and deletes it and its folder", () => {
-    const { result, printed, wrongSha, archiveKept, folderKept } = esptoolPath({ folder: "changed", archive: "wrong" });
+  it("refuses a cached archive that is not the pinned one, naming both hashes, and deletes it and its folder", async () => {
+    const { result, printed, wrongSha, archiveKept, folderKept } = await esptoolPath({ folder: "changed", archive: "wrong" });
 
     expect(printed, result.stderr).toBe("");
     expect(result.stderr).toContain(
@@ -332,8 +340,8 @@ describe("/flash-circle.sh checks a cached esptool against its pin", () => {
     expect(result.status).toBe(1);
   });
 
-  it("unpacks a cached archive that matches its pin afresh over a changed binary, and downloads nothing", () => {
-    const { result, printed, runs, requests, archiveKept } = esptoolPath({ folder: "changed", archive: "vendor" });
+  it("unpacks a cached archive that matches its pin afresh over a changed binary, and downloads nothing", async () => {
+    const { result, printed, runs, requests, archiveKept } = await esptoolPath({ folder: "changed", archive: "vendor" });
 
     expect(result.status, result.stderr).toBe(0);
     expect(printed).toMatch(/\/esptool-v5\.3\.1-macos-arm64\/esptool-macos-arm64\/esptool$/);
@@ -344,8 +352,8 @@ describe("/flash-circle.sh checks a cached esptool against its pin", () => {
 
   // Another run may be running that esptool: a flash, or a Harness Pro script with the path --esptool-path printed. A
   // binary deleted or rewritten under it ends that run.
-  it("leaves a cached folder that matches its checked archive as it is, and downloads nothing", () => {
-    const { result, printed, runs, requests, untouched } = esptoolPath({ folder: "unpacked", archive: "vendor" });
+  it("leaves a cached folder that matches its checked archive as it is, and downloads nothing", async () => {
+    const { result, printed, runs, requests, untouched } = await esptoolPath({ folder: "unpacked", archive: "vendor" });
 
     expect(result.status, result.stderr).toBe(0);
     expect(printed).toMatch(/\/esptool-v5\.3\.1-macos-arm64\/esptool-macos-arm64\/esptool$/);
@@ -354,8 +362,8 @@ describe("/flash-circle.sh checks a cached esptool against its pin", () => {
     expect(untouched).toBe(true);
   });
 
-  it("unpacks a cached archive that matches its pin afresh over a folder holding a file it does not", () => {
-    const { result, runs, requests, strayKept, untouched } = esptoolPath({ folder: "stray", archive: "vendor" });
+  it("unpacks a cached archive that matches its pin afresh over a folder holding a file it does not", async () => {
+    const { result, runs, requests, strayKept, untouched } = await esptoolPath({ folder: "stray", archive: "vendor" });
 
     expect(result.status, result.stderr).toBe(0);
     expect(runs).toBe("vendor");
@@ -365,8 +373,8 @@ describe("/flash-circle.sh checks a cached esptool against its pin", () => {
   });
 
   // A link is compared by the bytes it points at, but is no esptool the flasher will run: kept, it failed every source.
-  it("unpacks a cached archive that matches its pin afresh over a folder holding a link, and downloads nothing", () => {
-    const { result, runs, requests, linked } = esptoolPath({ folder: "linked", archive: "vendor" });
+  it("unpacks a cached archive that matches its pin afresh over a folder holding a link, and downloads nothing", async () => {
+    const { result, runs, requests, linked } = await esptoolPath({ folder: "linked", archive: "vendor" });
 
     expect(result.status, result.stderr).toBe(0);
     expect(runs).toBe("vendor");
@@ -374,15 +382,15 @@ describe("/flash-circle.sh checks a cached esptool against its pin", () => {
     expect(linked).toBe(false);
   });
 
-  it("leaves nothing in the temp folder when a run is interrupted while it compares the cached folder", () => {
-    const { result, scratchLeft } = esptoolPath({ folder: "unpacked", archive: "vendor", interrupted: true });
+  it("leaves nothing in the temp folder when a run is interrupted while it compares the cached folder", async () => {
+    const { result, scratchLeft } = await esptoolPath({ folder: "unpacked", archive: "vendor", interrupted: true });
 
     expect(result.signal, result.stderr).toBe("SIGINT");
     expect(scratchLeft).toBe(false);
   });
 
-  it("keeps a download that matches its pin in the cache, for the next run to check", () => {
-    const { result, runs, requests, archiveKept } = esptoolPath({ mirror: true });
+  it("keeps a download that matches its pin in the cache, for the next run to check", async () => {
+    const { result, runs, requests, archiveKept } = await esptoolPath({ mirror: true });
 
     expect(result.status, result.stderr).toBe(0);
     expect(runs).toBe("vendor");
