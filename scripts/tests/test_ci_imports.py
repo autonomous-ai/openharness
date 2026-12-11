@@ -493,7 +493,7 @@ def reaches(text, folder, action, moved):
 
 def names_a_script(text, folder, action):
     """Whether the text names a .py file that may be in a GUARDED folder."""
-    paths = [place(word, folder, action) for word in PATH.findall(unquoted(text)) if word.endswith(".py")]
+    paths = [place(word, folder, action) for word in PATH.findall(unquoted(text)) if word.lower().endswith(".py")]
     return any(path is None or guarded(path) for path in paths)
 
 
