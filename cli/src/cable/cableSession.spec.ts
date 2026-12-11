@@ -3701,15 +3701,28 @@ describe('cable session', () => {
     })
     session.start()
     await vi.waitFor(() => expect(port).toBeTruthy())
+    // The session holds the port only once its open returns: a hello before that went unwelcomed.
+    await settle()
 
     port.say({ t: 'hello', product: 'harness', mac: 'aa:bb' })
     port.say({ t: 'machines.list' })
     port.say({ t: 'agents.list' })
+    // Since #5197 the asks made before the welcome join one send of each list: one machine list and one ring.
     await vi.waitFor(() => {
-      expect(port.sent.filter((m) => m.t === 'machines.end').length).toBeGreaterThanOrEqual(3)
-      expect(port.sent.filter((m) => m.t === 'agents.end').length).toBeGreaterThanOrEqual(2)
-      expect(port.sent.filter((m) => m.t === 'notif.replace').length).toBeGreaterThanOrEqual(2)
+      expect(port.sent.filter((m) => m.t === 'machines.end')).toHaveLength(1)
+      expect(port.sent.filter((m) => m.t === 'agents.end')).toHaveLength(1)
+      expect(port.sent.filter((m) => m.t === 'notif.replace').length).toBeGreaterThanOrEqual(1)
     })
+    for (let i = 0; i < 5; i++) await settle()
+    // Joined, those asks no longer overlap, so two lists of different kinds are asked for at once: only the push chain
+    // keeps their streams apart.
+    port.say({ t: 'machines.list' })
+    port.say({ t: 'agents.refresh' })
+    await vi.waitFor(() => {
+      expect(port.sent.filter((m) => m.t === 'machines.end')).toHaveLength(2)
+      expect(port.sent.filter((m) => m.t === 'agents.end')).toHaveLength(2)
+    })
+    for (let i = 0; i < 5; i++) await settle()
 
     // Walk the wire: a `begin` may never open inside another, and each pair must hold the rows of ONE list.
     let open = ''
@@ -3847,29 +3860,41 @@ describe('cable session', () => {
     }
   })
 
-  // A list read already under way as the dial greets ends inside the wait: it lacked the app's rows, and went first.
+  // A list read already under way as the dial greets ends inside the wait: it lacked the app's rows, and went first. A list
+  // waits for its port's first welcome (#5197), so the greeting is a dial's back on new firmware with its port open.
   it('a list read under way as the dial greets does not go while the greeting waits', async () => {
     const listed = [...AGENTS]
     const snapshot = () => ({ agents: [...listed], tab: '', total: listed.length, view: 'machine' as const })
+    let held = false
     let read: (() => void) | undefined
-    let land: (() => void) | undefined
+    const lands: Array<() => void> = []
     const { session, port } = await connect(makeHost({
-      listAgentSnapshot: () => read ? Promise.resolve(snapshot()) : new Promise((resolve) => { read = () => resolve(snapshot()) }),
-      onDialAttached: () => new Promise<void>((resolve) => { land = resolve }),
+      listAgentSnapshot: () => !held ? Promise.resolve(snapshot())
+        : new Promise((resolve) => { held = false; read = () => resolve(snapshot()) }),
+      onDialAttached: () => new Promise<void>((resolve) => { lands.push(resolve) }),
     }))
     try {
-      const pushed = session.syncAgents()
+      port.say({ t: 'hello', product: 'harness', mac: 'aa:bb', fw: '1.0.0' })
+      await vi.waitFor(() => expect(lands).toHaveLength(1))
+      lands[0]()
+      await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+      const from = port.sent.length
+      held = true
+      const pushed = session.syncAgents(true)
       await vi.waitFor(() => expect(read).toBeDefined())
-      port.say({ t: 'hello', product: 'harness', mac: 'aa:bb' })
-      await vi.waitFor(() => expect(land).toBeDefined())
+      port.say({ t: 'hello', product: 'harness', mac: 'aa:bb', fw: '2.0.0' })
+      await vi.waitFor(() => expect(lands).toHaveLength(2))
       read!()
       await pushed
       for (let i = 0; i < 5; i++) await settle()
-      expect(port.types()).not.toContain('agents.begin')
+      const since = () => port.sent.slice(from)
+      expect(since().map((m) => m.t)).not.toContain('agents.begin')
       listed.push({ id: 'app-1', name: 'Fix the build', engine: 'claude' })
-      land!()
-      await vi.waitFor(() => expect(port.types()).toContain('agents.end'))
-      expect(firstList(port)).toEqual(['a1', 'a2', 'app-1'])
+      lands[1]()
+      await vi.waitFor(() => expect(since().map((m) => m.t)).toContain('agents.end'))
+      const begin = since().findIndex((m) => m.t === 'agents.begin')
+      const end = since().findIndex((m) => m.t === 'agents.end')
+      expect(since().slice(begin, end).filter((m) => m.t === 'agent').map((m) => m.id)).toEqual(['a1', 'a2', 'app-1'])
     } finally { await session.stop() }
   })
 
@@ -6421,6 +6446,209 @@ describe('hello capabilities', () => {
     it('as JSON is framed in one place, the send that numbers it', () => {
       const source = readFileSync(new URL('./cableSession.ts', import.meta.url), 'utf8')
       expect(source.match(/encodeCableFrame\(CableType\.Json\b/g)).toHaveLength(1)
+    })
+  })
+
+  // A rebooted Pro's session_up drops what it held, the open list build too (#5197): a list sent before the welcome, or
+  // split across one, lands torn, and the Pro's resync asks for every list again.
+  describe('lists wait for the welcome, and a welcome never splits one', () => {
+    const LISTS = ['agents.begin', 'agent', 'agents.end', 'machines.begin', 'machine', 'machines.end', 'swarms']
+
+    /** Holds the write of the first `row` frame, as a USB write does, until `release`: the dial greets meanwhile. */
+    function holdFirstRow(port: LoopbackPort, row: string) {
+      let release!: () => void
+      const gate = new Promise<void>((resolve) => { release = resolve })
+      const held = { on: false, release: () => release() }
+      const write = port.write.bind(port)
+      port.write = async (bytes) => {
+        await write(bytes)
+        if (!held.on && port.sent.at(-1)?.t === row) { held.on = true; await gate }
+      }
+      return held
+    }
+
+    it('a list asked for before the hello goes after the welcome', async () => {
+      const { session, port } = await connect(richHost())
+      try {
+        void session.syncAgents()
+        void session.syncSwarms()
+        await settle()
+        expect(port.types()).toEqual([])
+        port.say(PRO_HELLO)
+        await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+        expect(port.sent[0].t).toBe('welcome')
+      } finally { await session.stop() }
+    })
+
+    // The bound: a call joins the send of its kind still waiting, so what a burst asks for before a list's send starts
+    // goes once. Swarms can go twice: swarms.list's own send starts behind the machine list, before the greeting and the
+    // resync, which wait for that list, ask for theirs.
+    it('a greeting with agents.list, machines.list, swarms.list and resync behind it sends machines and agents once, swarms at most twice', async () => {
+      const { session, port } = await connect(richHost())
+      try {
+        port.say(PRO_HELLO)
+        port.say({ t: 'agents.list' })
+        port.say({ t: 'machines.list' })
+        port.say({ t: 'swarms.list' })
+        port.say({ t: 'resync' })
+        // All of it in-memory sends: a few turns drain it, through the resync's last frame.
+        await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+        for (let i = 0; i < 3; i++) await settle()
+        expect(ofType(port, 'machines.end')).toHaveLength(1)
+        expect(ofType(port, 'agents.end')).toHaveLength(1)
+        expect(ofType(port, 'swarms').length).toBeLessThanOrEqual(2)
+      } finally { await session.stop() }
+    })
+
+    it.each([
+      ['agents', 'agent', ['a1', 'a2']],
+      ['machines', 'machine', ['m1', 'm2', 'm3']],
+    ] as const)('a %s list in flight at a rebooted Pro\'s hello stops, and goes whole after its welcome', async (kind, row, ids) => {
+      const machines: CableMachine[] = ids.map((id) => ({ id, name: id, state: 'ready', local: id === 'm1' }))
+      const { session, port } = await connect(richHost(kind === 'machines' ? { listMachines: async () => ({ machines, source: 'backend' as const }) } : {}))
+      try {
+        port.say(PRO_HELLO)
+        await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+        await settle()
+        // The write of the list's first row holds, as a USB write does, while the Pro reboots and greets again.
+        const held = holdFirstRow(port, row)
+        const from = port.sent.length
+        const pushing = kind === 'agents' ? session.syncAgents(true) : session.syncMachines(true)
+        await vi.waitFor(() => expect(held.on).toBe(true))
+        port.say(PRO_HELLO)
+        held.release()
+        await pushing
+        const welcome = port.sent.findLastIndex((m) => m.t === 'welcome')
+        expect(welcome).toBeGreaterThan(from)
+        const list = (m: Record<string, unknown>) => m.t === `${kind}.begin` || m.t === row || m.t === `${kind}.end`
+        // Before the welcome: the stream it cut, never ended.
+        expect(port.sent.slice(from, welcome).filter(list).map((m) => m.t)).toEqual([`${kind}.begin`, row])
+        // After it: the whole list again.
+        await vi.waitFor(() => expect(port.sent.slice(welcome).filter(list).map((m) => m.t))
+          .toEqual([`${kind}.begin`, ...ids.map(() => row), `${kind}.end`]))
+        expect(port.sent.slice(welcome).filter((m) => m.t === row).map((m) => m.id)).toEqual(ids)
+      } finally { await session.stop() }
+    })
+
+    // The re-send reads the machines again. One that cannot leaves the list to the tick's poll, as the agents' re-send
+    // does: the key kept would name the list the welcome cut, and the poll would send nothing while the Pro holds none.
+    it('a machine list a rebooted Pro\'s hello stopped, whose re-send cannot read, goes at the next poll', async () => {
+      const machines: CableMachine[] = ['m1', 'm2', 'm3'].map((id) => ({ id, name: id, state: 'ready', local: id === 'm1' }))
+      let failing = false
+      const { session, port } = await connect(richHost({
+        listMachines: async () => {
+          if (failing) { failing = false; throw new Error('backend unreachable') }
+          return { machines, source: 'backend' as const }
+        },
+      }))
+      try {
+        port.say(PRO_HELLO)
+        await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+        await settle()
+        const held = holdFirstRow(port, 'machine')
+        const pushing = session.syncMachines(true)
+        await vi.waitFor(() => expect(held.on).toBe(true))
+        port.say(PRO_HELLO)
+        failing = true
+        held.release()
+        await pushing
+        await vi.waitFor(() => expect(failing).toBe(false))
+        for (let i = 0; i < 3; i++) await settle()
+        const welcome = port.sent.findLastIndex((m) => m.t === 'welcome')
+        const list = (m: Record<string, unknown>) => m.t === 'machines.begin' || m.t === 'machine' || m.t === 'machines.end'
+        // The tick's poll is an unforced sync.
+        await session.syncMachines()
+        expect(port.sent.slice(welcome).filter(list).map((m) => m.t))
+          .toEqual(['machines.begin', 'machine', 'machine', 'machine', 'machines.end'])
+      } finally { await session.stop() }
+    })
+
+    // A round dial's welcome keeps the list it is building (cable_client.c session_up), and it greets every 15 s: its
+    // keepalive lets a list in flight go on, and the list goes once.
+    it.each([
+      ['agents', 'agent', ['a1', 'a2']],
+      ['machines', 'machine', ['m1', 'm2', 'm3']],
+    ] as const)('a round dial\'s keepalive hello lets a %s list in flight go on, sent once', async (kind, row, ids) => {
+      const ROUND_HELLO = { t: 'hello', product: 'harness', mac: 'cc:dd', fw: '0.1.15', hw: 'round' }
+      const machines: CableMachine[] = ids.map((id) => ({ id, name: id, state: 'ready', local: id === 'm1' }))
+      const { session, port } = await connect(richHost(kind === 'machines' ? { listMachines: async () => ({ machines, source: 'backend' as const }) } : {}))
+      try {
+        port.say(ROUND_HELLO)
+        await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+        await settle()
+        const held = holdFirstRow(port, row)
+        const from = port.sent.length
+        const pushing = kind === 'agents' ? session.syncAgents(true) : session.syncMachines(true)
+        await vi.waitFor(() => expect(held.on).toBe(true))
+        port.say(ROUND_HELLO)
+        await vi.waitFor(() => expect(ofType(port, 'welcome')).toHaveLength(2))
+        held.release()
+        await pushing
+        for (let i = 0; i < 5; i++) await settle()
+        const list = (m: Record<string, unknown>) => m.t === `${kind}.begin` || m.t === row || m.t === `${kind}.end`
+        expect(port.sent.slice(from).filter(list).map((m) => m.t)).toEqual([`${kind}.begin`, ...ids.map(() => row), `${kind}.end`])
+      } finally { await session.stop() }
+    })
+
+    // A round dial that greets anew (here back on a new image, same port) has rebooted and drops rows it gets without a
+    // begin: its list in flight stops at the welcome, and only whole lists follow it, never the cut stream's tail. (The cut's
+    // re-send and the greeting's own push may both go: whole lists each.)
+    it.each([
+      ['agents', 'agent', ['a1', 'a2']],
+      ['machines', 'machine', ['m1', 'm2', 'm3']],
+    ] as const)('a round dial greeting anew stops a %s list in flight, and only whole lists follow its welcome', async (kind, row, ids) => {
+      const ROUND_HELLO = { t: 'hello', product: 'harness', mac: 'cc:dd', fw: '0.1.15', hw: 'round' }
+      const machines: CableMachine[] = ids.map((id) => ({ id, name: id, state: 'ready', local: id === 'm1' }))
+      const { session, port } = await connect(richHost(kind === 'machines' ? { listMachines: async () => ({ machines, source: 'backend' as const }) } : {}))
+      try {
+        port.say(ROUND_HELLO)
+        await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+        await settle()
+        const held = holdFirstRow(port, row)
+        const from = port.sent.length
+        const pushing = kind === 'agents' ? session.syncAgents(true) : session.syncMachines(true)
+        await vi.waitFor(() => expect(held.on).toBe(true))
+        port.say({ ...ROUND_HELLO, fw: '0.1.16' })
+        await vi.waitFor(() => expect(ofType(port, 'welcome')).toHaveLength(2))
+        held.release()
+        await pushing
+        const welcome = port.sent.findLastIndex((m) => m.t === 'welcome')
+        const list = (m: Record<string, unknown>) => m.t === `${kind}.begin` || m.t === row || m.t === `${kind}.end`
+        expect(port.sent.slice(from, welcome).filter(list).map((m) => m.t)).toEqual([`${kind}.begin`, row])
+        const whole = [`${kind}.begin`, ...ids.map(() => row), `${kind}.end`]
+        await vi.waitFor(() => expect(port.sent.slice(welcome).some((m) => m.t === `${kind}.end`)).toBe(true))
+        for (let i = 0; i < 5; i++) await settle()
+        const after = port.sent.slice(welcome).filter(list).map((m) => m.t)
+        expect(after.length).toBeGreaterThan(0)
+        expect(after).toEqual(Array.from({ length: Math.ceil(after.length / whole.length) }, () => whole).flat())
+      } finally { await session.stop() }
+    })
+
+    it('a port that closes before its welcome sends none of the lists it held, and the next port only its own', async () => {
+      vi.useFakeTimers()
+      onTestFinished(() => { vi.useRealTimers() })
+      const ports: LoopbackPort[] = []
+      const session = new CableSession(richHost(), tmpLog(), async (onData, onClosed) => {
+        const next = new LoopbackPort(onData, onClosed)
+        ports.push(next)
+        return next
+      })
+      session.start()
+      try {
+        await vi.advanceTimersByTimeAsync(0)
+        const held = Promise.all([session.syncAgents(true), session.syncSwarms(true), session.syncMachines(true)])
+        await vi.advanceTimersByTimeAsync(0)
+        await ports[0].close('unplugged')
+        await held
+        expect(ports[0].sent.filter((m) => LISTS.includes(m.t as string))).toEqual([])
+        // The tick reopens a port 2 s after it last opened one.
+        await vi.advanceTimersByTimeAsync(2_000)
+        expect(ports).toHaveLength(2)
+        ports[1].say(PRO_HELLO)
+        await vi.advanceTimersByTimeAsync(0)
+        expect(ports[1].sent[0].t).toBe('welcome')
+        expect(['machines.end', 'swarms', 'agents.end'].map((t) => ofType(ports[1], t).length)).toEqual([1, 1, 1])
+      } finally { await session.stop() }
     })
   })
 
