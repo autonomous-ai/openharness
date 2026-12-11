@@ -469,7 +469,7 @@ class MergeTests(unittest.TestCase):
 
     def test_main_that_changed_other_files_is_clear_after_ci_naming_its_sha(self):
         main = self.main_commit({"docs/other.md": "x\n"})
-        # GitHub may report a PR behind a moved main: mergeability is then the person's check, as the answer says.
+        # GitHub may report a PR behind a moved main: that and clean are the two states a clear allows.
         for state in ["clean", "behind"]:
             with self.subTest(state):
                 self.client = FakeClient(self)

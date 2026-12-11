@@ -28,6 +28,13 @@ def git(root, *args):
     return subprocess.check_output(["git", *args], cwd=root, stderr=subprocess.PIPE, timeout=15, text=True).strip()
 
 
+def reported(value):
+    """A value GitHub reports, as a refusal shows it: a plain word, or "unreadable"."""
+    if value is None or isinstance(value, bool):
+        return json.dumps(value)
+    return value if isinstance(value, str) and re.fullmatch(r"[a-z_]{1,32}", value) else "unreadable"
+
+
 def preflight(client, root, number, head, base, ready=False):
     """The reviewed source, and live main's sha: when main moved, finish compares it with the PR."""
     pr = client.api(f"pulls/{number}")
@@ -46,9 +53,15 @@ def preflight(client, root, number, head, base, ready=False):
     if git(root, "rev-parse", "HEAD") != head or git(root, "status", "--porcelain", "--untracked-files=normal"):
         raise ValueError("the local checkout must remain clean at the reviewed head")
     git(root, "merge-base", "--is-ancestor", base, head)
-    # On a moved main GitHub may say "behind"; mergeability is then the person's check, as the clear answer says.
-    if ready and main == base and (pr.get("mergeable") is not True or pr.get("mergeable_state") != "clean"):
-        raise ValueError("GitHub does not report this PR ready to merge; no rules are bypassed")
+    # Read only at the final check, after CI: while CI runs GitHub reports the PR blocked. On a moved main a PR is
+    # "behind", and the clear answer's admin merge bypasses only that.
+    if ready and (pr.get("mergeable") is not True or pr.get("mergeable_state") not in (
+            {"clean"} if main == base else {"clean", "behind"})):
+        if main == base:
+            raise ValueError("GitHub does not report this PR ready to merge; no rules are bypassed")
+        raise ValueError(f"main moved since review and GitHub reports mergeable_state {reported(pr.get('mergeable_state'))}, "
+                         f"mergeable {reported(pr.get('mergeable'))}; no direct path. Run the helper again once "
+                         "GitHub reports it clean or behind.")
     return {"head": head, "base": base, "tree": git(root, "rev-parse", f"{head}^{{tree}}"),
             "url": pr["html_url"]}, main
 
@@ -124,8 +137,8 @@ def clear_answer(repository, number, head, main):
     # The command checks main first: the answer holds only for that commit. Every value in it was validated.
     command = (f'test "$(gh api repos/{repository}/git/ref/heads/main --jq .object.sha)" = {main} && '
                f"gh pr merge {number} --repo {repository} --squash --admin --match-head-commit {head}")
-    return (f"main moved since review; the direct path is clear for main {main}: no file changed on both sides, and CI "
-            "is verified. If GitHub shows the PR mergeable with no conflict and no unresolved review conversation, run "
+    return (f"main moved since review; the direct path is clear for main {main}: no file changed on both sides, CI is "
+            "verified and GitHub reports the PR mergeable. If no review conversation is unresolved, run "
             f"this; it merges only while main is at that commit, else run the helper again: {command}")
 
 
