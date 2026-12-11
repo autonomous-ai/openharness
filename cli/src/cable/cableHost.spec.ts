@@ -1,7 +1,8 @@
 // How the wheel's rows are composed: the local row, and the fleet's rows around it.
+import { createHash } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
-import { CIRCLE_OTA_KEY } from './fwPush.js'
+import { CIRCLE_OTA_KEY, PRO_OTA_KEY } from './fwPush.js'
 import { hour24, localOffsetMin } from './dialClock.js'
 import { DaemonCableHost, HARNESS_OPEN_WAIT_MS, cableEventFor, cableStepFor, type CableHostWiring, type RingScope } from './cableHost.js'
 import { FleetError, type FleetMachine, type MachineFleet } from './machineFleet.js'
@@ -152,6 +153,242 @@ describe('firmwareFor with no entry for the key', () => {
     await host.firmwareFor('0.1.0', 'harness-max', true)
     expect(fetched).toHaveBeenCalledTimes(2)
   })
+})
+
+// #5171: a kept release whose image could not be used (a 404, a hash that does not match) was downloaded again at
+// every keepalive, about 2.7 MB every 15 s per linked device.
+describe('firmwareFor after an image that cannot be used', () => {
+  const HOLD_MS = 15 * 60_000
+  const IMAGE = Buffer.alloc(64, 5)
+  const SHA = createHash('sha256').update(IMAGE).digest('hex')
+  const lines: string[] = []
+  const fwLines = () => lines.filter((l) => l.startsWith('cable: firmware'))
+
+  /** The manifest answers `entry()` for the dial's key; every other URL is an image, answered by `image` and counted. */
+  function serve(entry: () => unknown, image: () => Response) {
+    const images: string[] = []
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input)
+      if (!url.startsWith('https://img.test/')) return new Response(JSON.stringify({ [CIRCLE_OTA_KEY]: entry() }))
+      images.push(url)
+      return image()
+    })
+    return images
+  }
+  const host = () => new DaemonCableHost(wiring({ log: (line: string) => lines.push(line) }))
+
+  beforeEach(() => {
+    lines.length = 0
+    vi.useFakeTimers({ toFake: ['Date'] })
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+  })
+
+  const failing: Array<[string, string, () => Response]> = [
+    ['a 404', '7.1.0', () => new Response('missing', { status: 404 })],
+    ['a sha256 mismatch', '7.1.1', () => new Response(Buffer.alloc(64, 6))],
+  ]
+  for (const [name, version, image] of failing) {
+    it(`downloads an image that fails with ${name} 4 times in an hour of keepalives, not at each`, async () => {
+      // The number for the PR: one linked device, a greeting every 15 s for one hour.
+      const images = serve(() => ({ version, url: 'https://img.test/a.bin', sha256: SHA, size: IMAGE.length }), image)
+      const h = host()
+      const start = Date.now()
+      for (let s = 0; s < 3600; s += 15) {
+        vi.setSystemTime(start + s * 1000)
+        expect(await h.firmwareFor('0.1.0', CIRCLE_OTA_KEY, true)).toBeNull()
+      }
+      expect(images.length).toBe(4)
+    })
+  }
+
+  it('tries a changed release at once, and the same one again once the hold is over', async () => {
+    const first = { version: '7.2.0', url: 'https://img.test/b.bin', sha256: SHA, size: IMAGE.length }
+    let entry = first
+    const images = serve(() => entry, () => new Response('gone', { status: 404 }))
+    const h = host()
+    const t0 = Date.now()
+    await h.firmwareFor('0.1.0', CIRCLE_OTA_KEY, true)
+    vi.setSystemTime(t0 + 15_000)
+    await h.firmwareFor('0.1.0', CIRCLE_OTA_KEY, true)
+    // A fresh read of the unchanged manifest (a new connection) leaves the hold alone.
+    await h.firmwareFor('0.1.0', CIRCLE_OTA_KEY)
+    expect(images).toHaveLength(1)
+    // The same image at a new URL: the read that sees it tries it at once.
+    entry = { ...first, url: 'https://img.test/b2.bin' }
+    await h.firmwareFor('0.1.0', CIRCLE_OTA_KEY)
+    expect(images).toHaveLength(2)
+    // A new image.
+    entry = { ...first, sha256: 'e'.repeat(64) }
+    await h.firmwareFor('0.1.0', CIRCLE_OTA_KEY)
+    expect(images).toHaveLength(3)
+    // Back to the first: its hold ended when the manifest moved off it.
+    entry = first
+    const failedAt = t0 + 30_000
+    vi.setSystemTime(failedAt)
+    await h.firmwareFor('0.1.0', CIRCLE_OTA_KEY)
+    expect(images).toHaveLength(4)
+    // Held now, at keepalives, until the hold is over.
+    vi.setSystemTime(failedAt + HOLD_MS - 1)
+    await h.firmwareFor('0.1.0', CIRCLE_OTA_KEY, true)
+    expect(images).toHaveLength(4)
+    vi.setSystemTime(failedAt + HOLD_MS)
+    await h.firmwareFor('0.1.0', CIRCLE_OTA_KEY, true)
+    expect(images).toHaveLength(5)
+  })
+
+  it('tries again at a keepalive when the clock went back past the failure', async () => {
+    const images = serve(() => ({ version: '7.2.5', url: 'https://img.test/c.bin', sha256: SHA, size: IMAGE.length }),
+      () => new Response('gone', { status: 404 }))
+    const h = host()
+    await h.firmwareFor('0.1.0', CIRCLE_OTA_KEY, true)
+    vi.setSystemTime(Date.now() - 24 * 60 * 60_000)
+    await h.firmwareFor('0.1.0', CIRCLE_OTA_KEY, true)
+    expect(images).toHaveLength(2)
+  })
+
+  it('holds the same failing image under two keys apart, so neither ends the other\'s hold', async () => {
+    // Two linked dials of different keys whose entries name one image: each greeting used to find the other key's
+    // hold, drop it and download again, every 15 s for each.
+    const entry = { version: '7.2.8', url: 'https://img.test/shared.bin', sha256: SHA, size: IMAGE.length }
+    const images: string[] = []
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input)
+      if (!url.startsWith('https://img.test/')) return new Response(JSON.stringify({ [CIRCLE_OTA_KEY]: entry, [PRO_OTA_KEY]: entry }))
+      images.push(url)
+      return new Response('gone', { status: 404 })
+    })
+    const h = host()
+    const start = Date.now()
+    for (let s = 0; s < 3600; s += 15) {
+      vi.setSystemTime(start + s * 1000)
+      await h.firmwareFor('0.1.0', CIRCLE_OTA_KEY, true)
+      await h.firmwareFor('0.1.0', PRO_OTA_KEY, true)
+    }
+    expect(images).toHaveLength(8)
+  })
+
+  it('logs each failure once, naming the key, version and reason, with no URL', async () => {
+    let image = () => new Response('missing', { status: 404 })
+    const images = serve(() => ({ version: '7.3.0', url: 'https://img.test/d.bin?X-Goog-Signature=secret', sha256: SHA, size: IMAGE.length }),
+      () => image())
+    const h = host()
+    const t0 = Date.now()
+    for (let s = 0; s < 120; s += 15) {
+      vi.setSystemTime(t0 + s * 1000)
+      await h.firmwareFor('0.1.0', CIRCLE_OTA_KEY, true)
+    }
+    expect(fwLines()).toEqual(['cable: firmware commander 7.3.0 image unusable (HTTP 404); next try in 15 min'])
+    image = () => new Response(Buffer.alloc(64, 6))
+    vi.setSystemTime(t0 + HOLD_MS)
+    await h.firmwareFor('0.1.0', CIRCLE_OTA_KEY, true)
+    expect(images).toHaveLength(2)
+    expect(fwLines()).toEqual([
+      'cable: firmware commander 7.3.0 image unusable (HTTP 404); next try in 15 min',
+      'cable: firmware commander 7.3.0 image unusable (sha256 mismatch); next try in 15 min',
+    ])
+    expect(fwLines().join('\n')).not.toMatch(/img\.test|Signature|https?:|\?/)
+  })
+
+  it('offers an image that loads after a failed one, from the cache after that', async () => {
+    let image = () => new Response('missing', { status: 404 })
+    const images = serve(() => ({ version: '7.3.5', url: 'https://img.test/e.bin', sha256: SHA, size: IMAGE.length }), () => image())
+    const h = host()
+    const t0 = Date.now()
+    expect(await h.firmwareFor('0.1.0', CIRCLE_OTA_KEY, true)).toBeNull()
+    image = () => new Response(IMAGE)
+    vi.setSystemTime(t0 + HOLD_MS)
+    expect(await h.firmwareFor('0.1.0', CIRCLE_OTA_KEY, true)).toEqual({ version: '7.3.5', image: IMAGE, sha256: SHA })
+    vi.setSystemTime(t0 + HOLD_MS + 15_000)
+    expect(await h.firmwareFor('0.1.0', CIRCLE_OTA_KEY, true)).toEqual({ version: '7.3.5', image: IMAGE, sha256: SHA })
+    expect(images).toHaveLength(2)
+    expect(fwLines()).toHaveLength(1)
+  })
+})
+
+// #5171: with reads from several dials at once, an older manifest read that finished last overwrote a newer answer.
+it('keeps the manifest read that started last when two finish in reverse order', async () => {
+  const image = Buffer.alloc(48, 8)
+  const sha256 = createHash('sha256').update(image).digest('hex')
+  const older = { version: '7.4.1', url: 'https://img.test/older.bin', sha256, size: image.length }
+  const newer = { version: '7.4.2', url: 'https://img.test/newer.bin', sha256, size: image.length }
+  const answer: Array<(entry: unknown) => void> = []
+  const fetched = vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+    if (String(input).startsWith('https://img.test/')) return Promise.resolve(new Response(image))
+    return new Promise((resolve) => answer.push((entry) => resolve(new Response(JSON.stringify({ [CIRCLE_OTA_KEY]: entry })))))
+  })
+  onTestFinished(() => fetched.mockRestore())
+  const h = new DaemonCableHost(wiring())
+  const first = h.firmwareFor('0.1.0', CIRCLE_OTA_KEY)
+  const second = h.firmwareFor('0.1.0', CIRCLE_OTA_KEY)
+  await vi.waitFor(() => expect(answer).toHaveLength(2))
+  answer[1](newer)
+  expect((await second)?.version).toBe('7.4.2')
+  answer[0](older)
+  // Each greeting offers from its own read.
+  expect((await first)?.version).toBe('7.4.1')
+  // A keepalive answers from the read that started last.
+  expect((await h.firmwareFor('0.1.0', CIRCLE_OTA_KEY, true))?.version).toBe('7.4.2')
+})
+
+it('keeps the newer read when an older one fails after it', async () => {
+  const image = Buffer.alloc(48, 9)
+  const entry = { version: '7.4.3', url: 'https://img.test/kept.bin', sha256: createHash('sha256').update(image).digest('hex'), size: image.length }
+  const answer: Array<(ok: boolean) => void> = []
+  const fetched = vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+    if (String(input).startsWith('https://img.test/')) return Promise.resolve(new Response(image))
+    if (answer.length >= 2) return Promise.resolve(new Response(JSON.stringify({ [CIRCLE_OTA_KEY]: entry })))
+    return new Promise((resolve, reject) => answer.push((ok) => ok
+      ? resolve(new Response(JSON.stringify({ [CIRCLE_OTA_KEY]: entry })))
+      : reject(new Error('offline'))))
+  })
+  onTestFinished(() => fetched.mockRestore())
+  const h = new DaemonCableHost(wiring())
+  const first = h.firmwareFor('0.1.0', CIRCLE_OTA_KEY)
+  const second = h.firmwareFor('0.1.0', CIRCLE_OTA_KEY)
+  await vi.waitFor(() => expect(answer).toHaveLength(2))
+  answer[1](true)
+  expect((await second)?.version).toBe('7.4.3')
+  answer[0](false)
+  expect(await first).toBeNull()
+  // The older read's failure drops nothing: a keepalive answers from the newer read, with no read of its own.
+  expect((await h.firmwareFor('0.1.0', CIRCLE_OTA_KEY, true))?.version).toBe('7.4.3')
+  expect(fetched.mock.calls.filter(([u]) => !String(u).startsWith('https://img.test/'))).toHaveLength(2)
+})
+
+// #5171: an entry whose `version` was no string made shouldOffer throw, and the session offered nothing, silently.
+it('refuses a bad manifest entry with no throw, and logs it once per distinct entry', async () => {
+  const lines: string[] = []
+  const refused = () => lines.filter((l) => l.includes('entry refused'))
+  let entry: unknown = { version: 5, url: 'https://img.test/f.bin', sha256: 'a'.repeat(64), size: 10 }
+  const fetched = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(JSON.stringify({ [CIRCLE_OTA_KEY]: entry })))
+  vi.useFakeTimers({ toFake: ['Date'] })
+  onTestFinished(() => {
+    vi.useRealTimers()
+    fetched.mockRestore()
+  })
+  const h = new DaemonCableHost(wiring({ log: (line: string) => lines.push(line) }))
+  const start = Date.now()
+  // An hour of keepalives re-reads the manifest each time its answer is too old, and a new connection reads at once.
+  for (let s = 0; s < 3600; s += 15) {
+    vi.setSystemTime(start + s * 1000)
+    expect(await h.firmwareFor('0.1.0', CIRCLE_OTA_KEY, s % 600 !== 0)).toBeNull()
+  }
+  expect(fetched.mock.calls.length).toBeGreaterThan(2)
+  expect(refused()).toEqual(['cable: firmware commander entry refused (version: number)'])
+  // Another entry, though refused for the same reason, is logged once more; and so is the next.
+  entry = { version: 6, url: 'https://img.test/f.bin', sha256: 'a'.repeat(64), size: 10 }
+  expect(await h.firmwareFor('0.1.0', CIRCLE_OTA_KEY)).toBeNull()
+  expect(await h.firmwareFor('0.1.0', CIRCLE_OTA_KEY)).toBeNull()
+  entry = ['0.1.1']
+  expect(await h.firmwareFor('0.1.0', CIRCLE_OTA_KEY)).toBeNull()
+  expect(refused()).toEqual([
+    'cable: firmware commander entry refused (version: number)',
+    'cable: firmware commander entry refused (version: number)',
+    'cable: firmware commander entry refused (entry: array)',
+  ])
 })
 
 it('reads the current window selection for each recording instead of caching it with the roster', () => {
