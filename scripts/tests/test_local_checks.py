@@ -22,6 +22,7 @@ spec.loader.exec_module(planner)
 checks = planner.local_checks
 CLI_SRC = SCRIPTS.parent / "cli/src"
 CORE_LISTS = ("architecture.coreFiles.txt", "architecture.coreSpecs.txt")
+ENGINES = ">=22.15.0 <27"  # the --run tests' engines.node, in place of cli/package.json's (FakeNode)
 
 
 def listed(name):
@@ -312,13 +313,17 @@ class GitFixture:
 
 class FakeNode:
     """--run refuses the CLI's checks on a Node outside cli/package.json's engines: a run gets a fake Node 24, not the
-    machine's."""
+    machine's, and the fixture range ENGINES, not the file's: process-checks' sparse checkout has no cli/package.json
+    (#5198). test_ci_plan.CliNodeRangeTests ties the guard to the real file on a full checkout."""
     def put_node_first(self, folder):
         self.node_bin = folder
         self.node("v24.22.2")
         path = mock.patch.dict(os.environ, PATH=f"{folder}{os.pathsep}{os.environ['PATH']}")
         path.start()
         self.addCleanup(path.stop)
+        engines = mock.patch.object(checks, "cli_engines", return_value=ENGINES)
+        engines.start()
+        self.addCleanup(engines.stop)
 
     def node(self, version):
         """Makes the fake node on PATH report version."""
@@ -459,19 +464,32 @@ class LocalRunRuleTests(unittest.TestCase):
         budget = int(re.search(r"--timeout (\d+)", checks.run_command("desktop-macos"))[1])
         self.assertGreaterEqual(checks.RUN_SECONDS - budget, 300)
 
-    # --run refuses the CLI's checks on any Node outside cli/package.json's engines range. CI tests the CLI on one Node
-    # of that range, not all of it: a CI bump out of the range would refuse the very Node CI runs them on.
-    def test_the_node_ci_runs_the_cli_on_is_one_run_accepts(self):
-        workflow = (SCRIPTS.parent / ".github/workflows/ci.yml").read_text(encoding="utf-8")
-        pin = re.search(r"(?m)^  CLI_NODE_VERSION: '?(\d+\.\d+\.\d+)'?$", workflow)
-        self.assertIsNotNone(pin, "ci.yml's CLI_NODE_VERSION")
-        self.assertTrue(checks.node_in_range(f"v{pin[1]}", checks.cli_engines()), pin[1])
+    # One range, from one place: the guard reads engines.node from the cli/package.json beside its scripts/ folder, and
+    # anything it cannot read there is no range (refused at --run). A copy beside a fixture file, so the test holds in
+    # process-checks' sparse checkout, which has no cli/package.json.
+    def test_the_guard_reads_engines_node_from_the_cli_package_beside_it(self):
+        package = self.root / "cli/package.json"
+        package.parent.mkdir()
+        copy = self.root / "scripts/local-checks.py"
+        copy.parent.mkdir()
+        copy.write_bytes((SCRIPTS / "local-checks.py").read_bytes())
 
-    # One range, from one place: the guard reads cli/package.json's engines.node and holds a Node to all of it, the
-    # minor and patch of its floor included, not only its majors.
-    def test_the_guard_admits_exactly_the_cli_engines_range(self):
-        engines = json.loads((SCRIPTS.parent / "cli/package.json").read_text(encoding="utf-8"))["engines"]["node"]
-        self.assertEqual(checks.cli_engines(), engines)
+        def engines():
+            loaded = importlib.util.spec_from_file_location("local_checks_beside_a_package", copy)
+            module = importlib.util.module_from_spec(loaded)
+            loaded.loader.exec_module(module)
+            return module.cli_engines()
+
+        self.assertIsNone(engines())                                          # no file
+        package.write_text(json.dumps(dict(name="fixture", engines=dict(node=ENGINES))), encoding="utf-8")
+        self.assertEqual(engines(), ENGINES)
+        for text in ("not json", "[]", "{}", '{"engines": "22"}', '{"engines": {}}', '{"engines": ["node"]}'):
+            with self.subTest(text=text):
+                package.write_text(text, encoding="utf-8")
+                self.assertIsNone(engines())
+
+    # The guard holds a Node to all of an engines range, the minor and patch of its floor included, not only its majors.
+    def test_the_guard_admits_exactly_the_engines_range(self):
         for version in ("v22.15.0", "v22.15.1", "v22.16.0", "v22.23.5", "v23.0.0", "v24.22.2", "v26.8.1", "v26.99.99"):
             with self.subTest(version=version):
                 self.assertTrue(checks.node_in_range(version, ">=22.15.0 <27"))
