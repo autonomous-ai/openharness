@@ -398,7 +398,7 @@ describe('USB dial fleet', () => {
       await vi.waitFor(() => expect(f.host.transcribe).toHaveBeenCalledTimes(1))
       f.setPorts([device('/dev/tux', 'BB:02')]); await f.fleet['scan']()
       finish('keep recording')
-      await vi.waitFor(() => expect(f.host.sendTurn).toHaveBeenCalledWith('a', 'keep recording'))
+      await vi.waitFor(() => expect(f.host.sendTurn).toHaveBeenCalledWith('a', 'keep recording', undefined, expect.objectContaining({ device: expect.any(String) })))
       expect(f.host.onDialGone).not.toHaveBeenCalled()
     } finally { await f.fleet.stop() }
   })

@@ -1265,7 +1265,7 @@ describe("the opencode source (docs/plans/2026-11-17-dial-opencode-design.md)", 
       }
       const refused = async (reason: string, text = 'run the tests', of: HostAgent = api()) => {
         const calls = prompt.mock.calls.length
-        expect(await s.source.send(of, text)).toEqual({ ok: false, reason })
+        expect(await s.source.send(of, text)).toEqual(reason === BUSY ? { ok: false, reason, busy: true } : { ok: false, reason })
         return prompt.mock.calls.length - calls
       }
       let permission = ''
@@ -1315,9 +1315,23 @@ describe("the opencode source (docs/plans/2026-11-17-dial-opencode-design.md)", 
       const s = setup()
       await live(s)
       server.answer(ACTIVE, { status: 200, json: { data: { ses_a1: { type: 'running' } } } })
-      expect(await s.source.send(row(s, 'ses_a1')!, 'run the tests')).toEqual({ ok: false, reason: BUSY })
+      expect(await s.source.send(row(s, 'ses_a1')!, 'run the tests')).toEqual({ ok: false, reason: BUSY, busy: true })
       expect(s.counts).toEqual(['busy'])
       expect(count(server, POST)).toBe(0)
+    })
+
+    // The busy refusal alone is held outside a pane (#5177): a permission open in opencode is answered there.
+    it('its busy refusal says busy as data; its waiting refusal does not', async () => {
+      server.session(API)
+      const s = setup()
+      await live(s)
+      server.start('ses_a1')
+      await s.until(() => row(s, 'ses_a1')?.state === 'working')
+      expect(await s.source.send(row(s, 'ses_a1')!, 'run the tests')).toEqual({ ok: false, reason: BUSY, busy: true })
+      server.ask('ses_a1')
+      await s.until(() => row(s, 'ses_a1')?.state === 'needs-you')
+      expect(await s.source.send(row(s, 'ses_a1')!, 'run the tests'))
+        .toEqual({ ok: false, reason: 'Fix the login test is waiting for your answer in opencode.' })
     })
 
     it('each dial command has an id of its own', async () => {

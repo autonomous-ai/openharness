@@ -482,6 +482,9 @@ const { setTimeout: realTimeout } = globalThis
  *  in real time, so a worker held for a second on a loaded machine timed out before the fake clock reached the check.
  *  Each step still waits 50 ms of real time, as vi.waitFor's did: real I/O (a settings read) then lands before a guard
  *  on the fake clock (VSCODE_GUARD_MS) runs out. */
+/** The dial a send names, told later what came of words held for a busy agent outside a pane (#5177). */
+const TELL = expect.objectContaining({ device: expect.stringMatching(/^dial-\d+$/), say: expect.any(Function) })
+
 const eventually = async <T>(check: () => T | Promise<T>, timeout = 1_000): Promise<T> => {
   if (!vi.isFakeTimers()) return vi.waitFor(check, { timeout })
   await vi.advanceTimersByTimeAsync(0)
@@ -7249,17 +7252,19 @@ describe('the mod\'s voice and Orca, for agents outside a pane (docs/specs/2026-
     await host().sendTurn(CODEX, 'run the tests')
     await host().openAgent(CODEX)
     // Working, Codex may show an approval no hook tells of: the words are not typed there, nor while it waits on a prompt.
+    // Held while it works (#5177), the log gives their length alone.
     port.observed(hook('turn-start', { engine: 'codex', sessionId: 'cx-1', hostHints: { ORCA_TERMINAL_HANDLE: HANDLE } }))
-    expect(await host().sendTurn(CODEX, 'run the tests')).toMatchObject({ ok: false, message: 'api is busy. Say it when it is done.' })
     port.observed(hook('needs-input', { engine: 'codex', sessionId: 'cx-1', hostHints: { ORCA_TERMINAL_HANDLE: HANDLE } }))
     expect(await host().sendTurn(CODEX, 'run the tests')).toMatchObject({ ok: false, message: 'api is waiting for your answer in Terminal.' })
+    port.observed(hook('turn-start', { engine: 'codex', sessionId: 'cx-1', hostHints: { ORCA_TERMINAL_HANDLE: HANDLE } }))
+    expect(await host().sendTurn(CODEX, 'run the tests')).toEqual({ ok: true, queued: true })
     // A Claude Code prompt's summary shows on the dial alone.
     port.observed(hook('turn-start'))
     port.observed({ engine: 'claude', sessionId: 'sess-1', event: 'asked', tool: 'Bash', summary: 'deploy --secret-flag' })
     expect(await host().activityText(observedAgentId('claude', 'sess-1'))).toMatch(/^deploy --secret-flag · answer in /)
     // Each turn's start is counted too (dial-pane-follow): the dial's own, then a person's with no app in front.
-    expect(said()).toEqual(['[device] voice · orca', '[device] prompt · skipped · dial prompt', '[device] voice · busy',
-      '[device] voice · waiting', '[device] prompt · skipped · not in front'])
+    expect(said()).toEqual(['[device] voice · orca', '[device] prompt · skipped · dial prompt', '[device] voice · waiting',
+      '[device] prompt · skipped · not in front', '[device] voice · busy', '[device] prompt · skipped · not in front'])
     const secrets = ['/work', '/t/', 'run the tests', 'deploy --secret-flag', 'sess-1', 'cx-1', HANDLE]
     expect(logs.filter((line) => secrets.some((secret) => line.includes(secret)))).toEqual([])
     expect(JSON.stringify(vi.mocked(core.account.backend).mock.calls)).not.toMatch(/secret-flag|sess-1|cx-1/)
@@ -9481,18 +9486,21 @@ describe('herdr\'s agents, over its socket (docs/specs/2026-11-16-device-herdr.m
     expect(await host().sendTurn(id, 'run the tests')).toEqual({ ok: true })
     expect(herdr.asked.filter(([what]) => what === 'prompt')).toEqual([['prompt', PANE, 'claude', 'run the tests']])
     expect(said()).toEqual(['[device] voice · herdr'])
-    status('working')
-    expect(await host().sendTurn(id, 'run the tests')).toMatchObject({ ok: false, message: 'api is busy. Say it when it is done.' })
     status('blocked')
     expect(await host().sendTurn(id, 'run the tests')).toMatchObject({ ok: false, message: 'api is waiting for your answer in herdr.' })
+    // Busy, they are held and typed once at its prompt (#5177).
+    status('working')
+    expect(await host().sendTurn(id, 'run the tests')).toEqual({ ok: true, queued: true })
+    expect(herdr.asked.filter(([what]) => what === 'prompt')).toHaveLength(1)
     status('idle')
+    await eventually(() => expect(herdr.asked.filter(([what]) => what === 'prompt')).toHaveLength(2))
     expect(await host().sendTurn(id, 'x'.repeat(MAX_TEXT + 1))).toMatchObject({ ok: false, message: 'Too long. Say it shorter.' })
     herdr.prompts.push({ outcome: 'failed', fault: 'rejected', code: 'agent_not_ready' })
     expect(await host().sendTurn(id, 'run the tests')).toMatchObject({ ok: false, message: 'api did not answer.' })
-    expect(said()).toEqual(['[device] voice · herdr', '[device] voice · busy', '[device] voice · waiting', '[device] voice · too-long',
-      '[device] voice · no-answer'])
+    expect(said()).toEqual(['[device] voice · herdr', '[device] voice · waiting', '[device] voice · busy', '[device] voice · herdr',
+      '[device] voice · too-long', '[device] voice · no-answer'])
     // Refused by its state, nothing was typed.
-    expect(herdr.asked.filter(([what]) => what === 'prompt')).toHaveLength(2)
+    expect(herdr.asked.filter(([what]) => what === 'prompt')).toHaveLength(3)
   })
 
   // Ten minutes of fast speech is about 13,000 characters.
@@ -13123,7 +13131,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         const { cards: [id], poll } = await rung([ASK])
         const route = vi.spyOn(host(), 'sendTurn')
         const sent = speak(id)
-        expect(route.mock.calls).toEqual([[ID, reply(id, ASK), 'card']])
+        expect(route.mock.calls).toEqual([[ID, reply(id, ASK), 'card', undefined]])
         expect(await sent).toEqual({ ok: true })
         expect(await poll).toEqual({ text: reply(id, ASK) })
       })
@@ -13584,7 +13592,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           const route = vi.spyOn(host(), 'sendTurn')
           dial.say({ t: 'clarify', id, requestId: 'press-1' })
           await vi.advanceTimersByTimeAsync(0)
-          expect(route.mock.calls).toEqual([[ID, clarify(id, ASK), 'clarify']])
+          expect(route.mock.calls).toEqual([[ID, clarify(id, ASK), 'clarify', TELL]])
           await eventually(() => expect(framed(dial, 'clarify.result')).toEqual([answer(id, 'press-1', { ok: true })]))
           expect(await poll).toEqual({ text: clarify(id, ASK) })
           const told = dial.heard.map(({ t }) => t)
@@ -13700,7 +13708,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
             const route = vi.spyOn(host(), 'sendTurn')
             await press(dial, id, 'press-1')
             await eventually(() => expect(framed(dial, 'clarify.result')).toEqual([answer(id, 'press-1', { ok: true })]))
-            expect(route.mock.calls).toEqual([[ID, clarify(id, ASK), 'clarify']])
+            expect(route.mock.calls).toEqual([[ID, clarify(id, ASK), 'clarify', TELL]])
             expect([await poll, left(listener), rows()]).toEqual([{ text: clarify(id, ASK) }, [], []])
             expect(ends()).toEqual(['[device] notice · clarify'])
             recorded('idle')
@@ -13833,17 +13841,26 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           })
         })
 
-        // Typed into a turn, its words would answer a prompt not heard of yet: refused as any words are.
-        it.each(DIALS)('a terminal whose plugin was heard, pressed while it works: on %s it is busy, and keeps its card', async (_, n) => {
+        // Typed into a turn, its words would answer a prompt not heard of yet: held as any words are, and typed once its turn
+        // ends (#5177). The card goes as for words that reached it.
+        it.each(DIALS)('a terminal whose plugin was heard, pressed while it works: on %s it is held, then typed once at its prompt', async (_, n) => {
           await inTerminal(true)(async ({ port, listener }, dials, id, route) => {
             port.observed(hook('turn-start', { hostHints: TERMINAL }))
             recorded('busy')
             route.mockClear()
+            const typed = () => route.mock.calls.filter(([, args]) => (args as string[])[1] === 'send')
             await press(dials[n], id, 'press-1')
-            await eventually(() => expect(framed(dials[n], 'clarify.result'))
-              .toMatchObject([answer(id, 'press-1', { ok: false, message: 'api is busy. Say it when it is done.' })]))
-            expect([route.mock.calls.filter(([, args]) => (args as string[])[1] === 'send'), ends()]).toEqual([[], []])
-            expect(left(listener)).toEqual([ASK])
+            await eventually(() => expect(framed(dials[n], 'clarify.result')).toMatchObject([answer(id, 'press-1', { ok: true })]))
+            expect(typed()).toEqual([])
+            expect(left(listener)).toEqual([])
+            recorded('idle')
+            port.observed(hook('turn-stop', { hostHints: TERMINAL }))
+            await vi.advanceTimersByTimeAsync(10_000)
+            await eventually(() => expect(typed()).toHaveLength(1))
+            port.observed(hook('turn-start', { hostHints: TERMINAL }))
+            port.observed(hook('turn-stop', { hostHints: TERMINAL }))
+            await vi.advanceTimersByTimeAsync(10_000)
+            expect(typed()).toHaveLength(1)
           })
         })
 
@@ -16708,21 +16725,24 @@ describe('Herdr\'s agents, through Herdr Core (docs/plans/2026-11-16-herdr-app-d
     expect(await host().sendTurn(id, 'run the tests')).toEqual({ ok: true })
     expect(hc.prompted).toEqual([['t7', 'claude', 'run the tests']])
     expect(said()).toEqual(['[device] voice · herdr-app'])
-    changed({ status: 'working' })
-    expect(await host().sendTurn(id, 'run the tests')).toMatchObject({ ok: false, message: 'api is busy. Say it when it is done.' })
     changed({ status: 'blocked' })
     expect(await host().sendTurn(id, 'run the tests')).toMatchObject({ ok: false, message: 'api is waiting for your answer in herdr.' })
+    // Busy, they are held and typed once at its prompt (#5177).
+    changed({ status: 'working' })
+    expect(await host().sendTurn(id, 'run the tests')).toEqual({ ok: true, queued: true })
+    expect(hc.prompted).toHaveLength(1)
     changed({ status: 'idle' })
+    await eventually(() => expect(hc.prompted).toHaveLength(2))
     expect(await host().sendTurn(id, 'x'.repeat(MAX_TEXT + 1))).toMatchObject({ ok: false, message: 'Too long. Say it shorter.' })
     changed({ status: 'error' })
     expect(await host().sendTurn(id, 'run the tests')).toMatchObject({ ok: false, message: 'api did not answer.' })
     changed({ status: 'idle' })
     hc.prompts.push({ outcome: 'failed', fault: 'timeout' })
     expect(await host().sendTurn(id, 'run the tests')).toMatchObject({ ok: false, message: 'api did not answer.' })
-    expect(said()).toEqual(['[device] voice · herdr-app', '[device] voice · busy', '[device] voice · waiting', '[device] voice · too-long',
-      '[device] voice · no-answer', '[device] voice · no-answer'])
+    expect(said()).toEqual(['[device] voice · herdr-app', '[device] voice · waiting', '[device] voice · busy', '[device] voice · herdr-app',
+      '[device] voice · too-long', '[device] voice · no-answer', '[device] voice · no-answer'])
     // Refused by its state, nothing was typed.
-    expect(hc.prompted).toHaveLength(2)
+    expect(hc.prompted).toHaveLength(3)
   })
 
   // Ten minutes of fast speech is about 13,000 characters.
@@ -18624,17 +18644,21 @@ describe("opencode's sessions, over its local server (docs/plans/2026-11-17-dial
     expect(oc.asked.filter(([what]) => what === 'prompt')).toEqual([['prompt', SES, 'run the tests', expect.stringMatching(OPENCODE_MESSAGE)]])
     expect(said()).toEqual(['[device] voice · opencode'])
     tell('session.execution.started', { sessionID: SES })
-    expect(await host().sendTurn(id, 'run the tests')).toMatchObject({ ok: false, message: 'Fix the login test is busy. Say it when it is done.' })
     tell('permission.asked', { sessionID: SES, id: 'per_1' })
     expect(await host().sendTurn(id, 'run the tests')).toMatchObject({ ok: false, message: 'Fix the login test is waiting for your answer in opencode.' })
+    // Busy, they are held and posted once at its rest (#5177).
+    tell('permission.replied', { sessionID: SES, requestID: 'per_1' })
+    expect(await host().sendTurn(id, 'run the tests')).toEqual({ ok: true, queued: true })
+    expect(oc.asked.filter(([what]) => what === 'prompt')).toHaveLength(1)
     tell('session.execution.succeeded', { sessionID: SES })
+    await eventually(() => expect(oc.asked.filter(([what]) => what === 'prompt')).toHaveLength(2))
     expect(await host().sendTurn(id, 'x'.repeat(MAX_TEXT + 1))).toMatchObject({ ok: false, message: 'Too long. Say it shorter.' })
     oc.prompts.push('failed')
     expect(await host().sendTurn(id, 'run the tests')).toMatchObject({ ok: false, message: 'Fix the login test did not answer.' })
-    expect(said()).toEqual(['[device] voice · opencode', '[device] voice · busy', '[device] voice · waiting', '[device] voice · too-long',
-      '[device] voice · no-answer'])
+    expect(said()).toEqual(['[device] voice · opencode', '[device] voice · waiting', '[device] voice · busy', '[device] voice · opencode',
+      '[device] voice · too-long', '[device] voice · no-answer'])
     // Refused by its state, nothing was posted.
-    expect(oc.asked.filter(([what]) => what === 'prompt')).toHaveLength(2)
+    expect(oc.asked.filter(([what]) => what === 'prompt')).toHaveLength(3)
   })
 
   // Ten minutes of fast speech is about 13,000 characters.

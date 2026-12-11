@@ -5,6 +5,7 @@ import type { SendKind } from './hosts/types.js'
 import { replyQuote } from './noticeReply.js'
 import type { NoticeRules } from './noticeRules.js'
 import { cardId, Notices, type ReplyPin, type StoredNotice } from './notices.js'
+import type { DeviceTell } from './outsideHolds.js'
 import { ReplySends, type ReplySendsDeps } from './replySends.js'
 
 const NOW = 1_800_000_000_000
@@ -34,6 +35,8 @@ function rig(rules = OFF, restored: StoredNotice[] = []) {
   /** Each card that went, and why. */
   const ends: string[][] = []
   const sent: Array<[agentId: string, text: string, what: SendKind]> = []
+  /** The device each send named, told later of words held for a busy agent. */
+  const tells: Array<DeviceTell | undefined> = []
   /** The cards the desk asked on the dials, so rang, by their ids. */
   const rang: string[] = []
   /** The sends it has yet to answer, oldest first, unless [route] answers by itself. */
@@ -100,9 +103,10 @@ function rig(rules = OFF, restored: StoredNotice[] = []) {
       if (state.listThrows) throw new Error('the list')
       return listed.get(agentId)
     },
-    send: (agentId, text, what) => {
+    send: (agentId, text, what, tell) => {
       steps.push('send')
       sent.push([agentId, text, what])
+      tells.push(tell)
       return route ? route() : new Promise((answer) => { owed.push(answer) })
     },
     clock: () => state.clock,
@@ -124,7 +128,7 @@ function rig(rules = OFF, restored: StoredNotice[] = []) {
     return rang.includes(card.id) ? 'rang' : 'quiet'
   }
   return {
-    notices, sends, state, steps, asked, ends, sent, listed, ring, again, sounds,
+    notices, sends, state, steps, asked, ends, sent, tells, listed, ring, again, sounds,
     /** What a press on that card answers, as its recording begins. */
     pin: (id: string, agentId = 'a'): ReplyPin => {
       const pinned = notices.pin(id, agentId)
@@ -326,6 +330,17 @@ describe('a Voice that answers a card', () => {
     })
   })
 
+  // Held for a busy agent outside a pane, they are sent once its turn ends (#5177): the card goes as for words that
+  // reached it, and the dial that spoke is named to be told later.
+  it('queued goes as reached, and names the dial that spoke', async () => {
+    const { sends, ring, pin, tells, ends, cards, routed } = rig()
+    routed(() => ({ ok: true, queued: true }))
+    const id = ring()
+    const tell = { device: 'dial-1', say: () => {} }
+    expect(await sends.voice(pin(id), 'Yes', tell)).toEqual({ ok: true, queued: true })
+    expect([tells, ends, cards()]).toEqual([[tell], [['a', id, 'replied']], []])
+  })
+
   describe('that did not reach its agent keeps its card', () => {
     // The route's whole answer is the dial's. Codex's queue that timed out is one of them: the words may be queued, and
     // nothing is closed on a guess (P16).
@@ -524,6 +539,15 @@ describe('a Clarify on a card', () => {
       expect(sent).toEqual([['a',
         `${CLARIFY}\n\nYour dial notice 00000001, asked 1 min ago:\n> "Waiting · Merge it? · Suggest: merge"`, 'clarify']])
       expect([ends, cards()]).toEqual([[['a', id, 'clarified']], []])
+    })
+
+    it('queued goes as reached, and names the dial that pressed', async () => {
+      const { sends, ring, tells, ends, cards, routed } = rig(ON)
+      routed(() => ({ ok: true, queued: true }))
+      const id = ring()
+      const tell = { device: 'dial-1', say: () => {} }
+      expect(await sends.clarify(id, tell)).toEqual(REACHED)
+      expect([tells, ends, cards()]).toEqual([[tell], [['a', id, 'clarified']], []])
     })
 
     it('that reached its agent takes that card alone, and answers nothing', async () => {

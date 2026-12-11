@@ -1622,9 +1622,10 @@ describe.skipIf(process.platform === 'win32')('the herdr source (docs/specs/2026
       expect(await s.source.send(s.api, 'yes')).toEqual({ ok: true })
     })
 
-    it('keep the sentences of a busy and a waiting agent', async () => {
+    // The busy refusal alone is held outside a pane (#5177): a prompt open in the terminal would take Enter as its answer.
+    it('keep the sentences of a busy and a waiting agent, and say busy as data', async () => {
       const s = await started({ agent_status: 'working' })
-      expect(await s.source.send(s.api, 'yes', 'card')).toEqual({ ok: false, reason: 'api is busy. Say it when it is done.' })
+      expect(await s.source.send(s.api, 'yes', 'card')).toEqual({ ok: false, reason: 'api is busy. Say it when it is done.', busy: true })
       server.event('pane.agent_status_changed', { agent: 'claude', agent_status: 'blocked', pane_id: 'w1:p1' })
       await s.until(() => row(s, 'w1:p1')!.state === 'needs-you')
       expect(await s.source.send(s.api, 'yes', 'card')).toEqual({ ok: false, reason: 'api is waiting for your answer in herdr.' })
@@ -1659,12 +1660,12 @@ describe.skipIf(process.platform === 'win32')('the herdr source (docs/specs/2026
       expect(await s.source.send(api(), text)).toEqual({ ok: true })
       expect(s.prompt.mock.calls.slice(calls)).toEqual([['w1:p1', 'claude', text]])
     }
+    const BUSY = 'api is busy. Say it when it is done.'
     const refused = async (reason: string, text = 'run the tests', of: HostAgent = api()) => {
       const calls = s.prompt.mock.calls.length
-      expect(await s.source.send(of, text)).toEqual({ ok: false, reason })
+      expect(await s.source.send(of, text)).toEqual(reason === BUSY ? { ok: false, reason, busy: true } : { ok: false, reason })
       return s.prompt.mock.calls.length - calls
     }
-    const BUSY = 'api is busy. Say it when it is done.'
 
     // Idle, done, and a turn that ended idle; ten minutes of fast speech and a passage reach it whole.
     await sent()

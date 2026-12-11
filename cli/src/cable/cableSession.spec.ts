@@ -203,6 +203,9 @@ const settle = () => new Promise((r) => setTimeout(r, 0))
  *  with 12 busy loops, load 93). Several ticks' room. */
 const NEXT_TICKS = { timeout: 5_000 }
 
+/** The dial each send names, told later what came of words held for a busy agent outside a pane (#5177). */
+const TELL = expect.objectContaining({ device: expect.stringMatching(/^dial-\d+$/), say: expect.any(Function) })
+
 describe('cable session', () => {
   const companionSettings = {
     brightness: 40, character: 2, face: 466, muted: true, quiet: false,
@@ -892,7 +895,7 @@ describe('cable session', () => {
       for (const frame of heardClip()) port.pcm(frame)
       port.say({ t: 'voice.end' })
       await vi.waitFor(() => expect(host.sendTurn).toHaveBeenCalledOnce())
-      expect(host.sendTurn).toHaveBeenCalledWith('a2', 'Explain this.\n\nContext I selected from this agent\'s terminal:\n>   first line\n> second line')
+      expect(host.sendTurn).toHaveBeenCalledWith('a2', 'Explain this.\n\nContext I selected from this agent\'s terminal:\n>   first line\n> second line', undefined, TELL)
       expect(port.sent.find(x => x.t === 'voice.transcript')).toMatchObject({ text: 'Explain this.', uploadId: 'quoted' })
     } finally { await session.stop() }
   })
@@ -1217,7 +1220,27 @@ describe('cable session', () => {
     await settle()
     port.say({ t: 'turn.send', agentId: 'a2', text: 'flash it' })
     await settle()
-    expect(host.sendTurn).toHaveBeenCalledWith('a2', 'flash it')
+    expect(host.sendTurn).toHaveBeenCalledWith('a2', 'flash it', undefined, TELL)
+    await session.stop()
+  })
+
+  // Words held for a busy agent outside a pane (#5177): the host tells this dial later, by its toast, and each dial is a
+  // device of its own for its share of them.
+  it('names itself to a turn it sends, and is told later by its toast', async () => {
+    const host = makeHost()
+    const { session, port } = await connect(host)
+    port.say({ t: 'hello', product: 'harness', mac: 'aa:bb' })
+    await settle()
+    port.say({ t: 'turn.send', agentId: 'a2', text: 'flash it' })
+    await settle()
+    const tell = vi.mocked(host.sendTurn).mock.calls[0][3]!
+    const other = await connect(makeHost())
+    expect(tell.device).not.toBe((other.session as unknown as { tell: { device: string } }).tell.device)
+    port.sent.length = 0
+    tell.say('Sent to api.')
+    await settle()
+    expect(port.sent).toEqual([expect.objectContaining({ t: 'toast', text: 'Sent to api.' })])
+    await other.session.stop()
     await session.stop()
   })
 
@@ -2364,7 +2387,7 @@ describe('cable session', () => {
       await settle()
       expect(port.sent.filter((m) => String(m.t).startsWith('voice.'))).toEqual([])
       port.say({ t: 'voice.end' })
-      await vi.waitFor(() => expect(host.sendTurn).toHaveBeenCalledWith('a1', 'fix the login screen'))
+      await vi.waitFor(() => expect(host.sendTurn).toHaveBeenCalledWith('a1', 'fix the login screen', undefined, TELL))
       expect(host.sendTurn).toHaveBeenCalledTimes(1)
       expect(port.sent.filter((m) => String(m.t).startsWith('voice.'))).toEqual([
         expect.objectContaining({ t: 'voice.transcript', uploadId: 'new', agentId: 'a1' }),
@@ -2416,7 +2439,7 @@ describe('cable session', () => {
     await vi.waitFor(() => expect(port.types()).toContain('voice.transcript'))
 
     // The transcript went to the router's pick, and the dial was told which tile to land on.
-    expect(host.sendTurn).toHaveBeenCalledWith('a1', 'fix the login screen')
+    expect(host.sendTurn).toHaveBeenCalledWith('a1', 'fix the login screen', undefined, TELL)
     expect(port.sent.at(-1)).toMatchObject({ t: 'voice.transcript', agentId: 'a1', agentName: 'Fix login screen' })
     await session.stop()
   })
@@ -2509,7 +2532,7 @@ describe('cable session', () => {
     await vi.waitFor(() => expect(host.sendTurn).toHaveBeenCalled())
 
     // The dial keeps working with the window shut — this is the whole reason the old router stays.
-    expect(host.sendTurn).toHaveBeenCalledWith('a1', 'fix the login screen')
+    expect(host.sendTurn).toHaveBeenCalledWith('a1', 'fix the login screen', undefined, TELL)
     await session.stop()
   })
 
@@ -2527,7 +2550,7 @@ describe('cable session', () => {
 
     // Naming a tile IS the decision. Asking a router to confirm it is latency spent to reach the same answer.
     expect(route).not.toHaveBeenCalled()
-    expect(host.sendTurn).toHaveBeenCalledWith('a2', 'fix the login screen')
+    expect(host.sendTurn).toHaveBeenCalledWith('a2', 'fix the login screen', undefined, TELL)
     await session.stop()
   })
 
@@ -2552,7 +2575,7 @@ describe('cable session', () => {
       await vi.waitFor(() => expect(transcribe).toHaveBeenCalledOnce())
       finish('one two three four five')
       await vi.waitFor(() => expect(host.sendTurn).toHaveBeenCalledOnce())
-      expect(host.sendTurn).toHaveBeenCalledWith('a2', 'one two three four five')
+      expect(host.sendTurn).toHaveBeenCalledWith('a2', 'one two three four five', undefined, TELL)
       expect(host.route).not.toHaveBeenCalled()
       expect(port.sent).toContainEqual(expect.objectContaining({ t: 'voice.transcript', agentId: 'a2' }))
     } finally { await session.stop() }
@@ -2609,7 +2632,7 @@ describe('cable session', () => {
         port.pcm(speech.subarray(0, 6_400))
         port.pcm(speech.subarray(6_400))
         port.say({ t: 'voice.end', uploadId: 'u1' })
-        await vi.waitFor(() => expect(host.sendTurn).toHaveBeenCalledWith(focused, 'what is on my plate'))
+        await vi.waitFor(() => expect(host.sendTurn).toHaveBeenCalledWith(focused, 'what is on my plate', undefined, TELL))
         return calls
       } finally { await session.stop() }
     }
@@ -2649,7 +2672,7 @@ describe('cable session', () => {
       const { host, say, measures } = await board(hello)
       expect(await say('a1')).toMatchObject({ t: 'voice.transcript', agentId: 'a1', agentName: 'Fix login screen' })
       expect(host.sendTurn).toHaveBeenCalledOnce()
-      expect(host.sendTurn).toHaveBeenCalledWith('a1', 'fix the login screen')
+      expect(host.sendTurn).toHaveBeenCalledWith('a1', 'fix the login screen', undefined, TELL)
       // In the ring: no measure.
       expect(measures()).toEqual([])
     }
@@ -2663,7 +2686,7 @@ describe('cable session', () => {
       const { host, say, measures } = await board({ ...PRO, needs: 'v1' })
       // A Recents pick: an agent the registry knows, on no tile of the ring.
       expect(await say('r7')).toMatchObject({ t: 'voice.transcript', agentId: 'r7' })
-      expect(host.sendTurn).toHaveBeenCalledWith('r7', 'fix the login screen')
+      expect(host.sendTurn).toHaveBeenCalledWith('r7', 'fix the login screen', undefined, TELL)
       expect(measures()).toEqual([`${OUTSIDE} · sent`])
     })
 
@@ -2795,7 +2818,7 @@ describe('cable session', () => {
       const { told, host, transcribe, lines } = await speak(['', 'xin chào'])
       expect(told).toEqual([expect.objectContaining({ t: 'voice.transcript', text: 'xin chào', agentId: 'a1' })])
       expect(host.sendTurn).toHaveBeenCalledTimes(1)
-      expect(host.sendTurn).toHaveBeenCalledWith('a1', 'xin chào')
+      expect(host.sendTurn).toHaveBeenCalledWith('a1', 'xin chào', undefined, TELL)
       expect(transcribe).toHaveBeenCalledTimes(2)
       expect(lines).toContain('cable: voice retry · transcript=8')
       expect(lines.join('\n')).not.toContain('xin')
@@ -2920,7 +2943,7 @@ describe('cable session', () => {
       await until(() => told('next').length === 1)
       expect(told('next')).toEqual([expect.objectContaining({ t: 'voice.transcript', text: 'run the tests', agentId: 'a1' })])
       expect(told('reply')).toEqual([])
-      expect(vi.mocked(host.sendTurn).mock.calls).toEqual([['a1', 'run the tests']])
+      expect(vi.mocked(host.sendTurn).mock.calls).toEqual([['a1', 'run the tests', undefined, TELL]])
     })
   })
 
@@ -4028,7 +4051,7 @@ describe('task voice draft over the cable', () => {
       p=await command(port,p,'undo'); expect(p.text).toBe('Better idea.')
       const receipt=await command(port,p,'send'); expect(receipt.sent).toBe(true)
       await command(port,p,'send')
-      expect(host.sendTurn).toHaveBeenCalledExactlyOnceWith('a2','Better idea.')
+      expect(host.sendTurn).toHaveBeenCalledExactlyOnceWith('a2','Better idea.', undefined, TELL)
       expect(host.focus).not.toHaveBeenCalled()
     } finally { await session.stop() }
   })
@@ -4477,7 +4500,7 @@ describe('a voice that answers a card (docs/plans/2026-11-30-notice-reply-design
         const now = Date.now()
         expect(await said()).toEqual(transcript('reply-1'))
         expect(replyPin.mock.calls).toEqual([['0a1b2c3d', 'o9']])
-        expect(sendReply.mock.calls).toEqual([[PIN, WORDS]])
+        expect(sendReply.mock.calls).toEqual([[PIN, WORDS, TELL]])
         expect(voiceEnded.mock.calls).toEqual([[{ outcome: 'sent', agentId: 'o9', since: now, spoken: now, card: true }]])
         // The send closed its card: spoke would count these words as the person's prompt to that agent.
         for (const other of [spoke, appFocus, host.sendTurn, host.route, host.routeInWindow, host.focus, host.openAgent]) {
@@ -4512,7 +4535,7 @@ describe('a voice that answers a card (docs/plans/2026-11-30-notice-reply-design
       state.rows = []
       port.say({ t: 'voice.end', uploadId })
       await settled()
-      expect(sendReply.mock.calls).toEqual([[PIN, WORDS]])
+      expect(sendReply.mock.calls).toEqual([[PIN, WORDS, TELL]])
       expect(port.sent.filter((m) => m.uploadId)).toEqual(transcript(uploadId))
       expect(replyPin).toHaveBeenCalledTimes(1)
     })
@@ -4580,7 +4603,7 @@ describe('a voice that answers a card (docs/plans/2026-11-30-notice-reply-design
         for (const call of [transcribe, sendReply]) expect(call).not.toHaveBeenCalled()
       } else {
         expect(told.map(({ t }) => t)).not.toContain('voice.error')
-        expect(sendReply.mock.calls).toEqual([[PIN, WORDS]])
+        expect(sendReply.mock.calls).toEqual([[PIN, WORDS, TELL]])
       }
     })
   })
@@ -4680,7 +4703,7 @@ describe('a voice that answers a card (docs/plans/2026-11-30-notice-reply-design
       await settled()
       expect(voiceEnded.mock.calls).toEqual([[{ outcome: 'cancelled', agentId: 'o9' }]])
       expect(await said({ agentId: 'a1' })).toMatchObject([{ t: 'voice.transcript', agentId: 'a2' }])
-      expect(host.sendTurn).toHaveBeenCalledExactlyOnceWith('a2', WORDS)
+      expect(host.sendTurn).toHaveBeenCalledExactlyOnceWith('a2', WORDS, undefined, TELL)
     })
   })
 
@@ -4797,7 +4820,7 @@ describe('a voice that answers a card (docs/plans/2026-11-30-notice-reply-design
       replyPin.mockReturnValue({ ok: false, message: 'Answered elsewhere.' })
       expect(await draft(page, 'send')).toMatchObject({ t: 'draft.state', ok: true, sent: true })
       expect(await draft(page, 'send')).toMatchObject({ t: 'draft.state', ok: true, sent: true })
-      expect(sendReply.mock.calls).toEqual([[PIN, WORDS]])
+      expect(sendReply.mock.calls).toEqual([[PIN, WORDS, TELL]])
       expect(replyPin).toHaveBeenCalledTimes(1)
       expect(voiceEnded.mock.calls).toEqual([[{ outcome: 'other' }], [{ outcome: 'draft_sent', agentId: 'o9', since: now, card: true }]])
       for (const call of [host.sendTurn, spoke]) expect(call).not.toHaveBeenCalled()
@@ -4823,7 +4846,7 @@ describe('a voice that answers a card (docs/plans/2026-11-30-notice-reply-design
       transcribe.mockResolvedValue('Keep the tests.')
       const [edited] = await said({ draftId: page.id, draftRevision: page.revision, draftOp: 'append' })
       await draft(edited, 'send')
-      expect(sendReply.mock.calls).toEqual([[PIN, `${WORDS}\n\nKeep the tests.`]])
+      expect(sendReply.mock.calls).toEqual([[PIN, `${WORDS}\n\nKeep the tests.`, TELL]])
     })
 
     it('keeps the card at Discard', async () => {
@@ -4916,7 +4939,7 @@ describe('a voice that answers a card (docs/plans/2026-11-30-notice-reply-design
       one.port.say({ t: 'voice.end', uploadId: uploads[0] })
       two.port.say({ t: 'voice.end', uploadId: uploads[1] })
       await settled()
-      expect(sendReply.mock.calls).toEqual([[PIN, WORDS], [OTHER, WORDS]])
+      expect(sendReply.mock.calls).toEqual([[PIN, WORDS, TELL], [OTHER, WORDS, TELL]])
       for (const { order } of [one, two]) expect(order).toEqual(['needs', 'voice.transcript'])
       expect(one.port.sent.at(-1)).toMatchObject({ t: 'voice.transcript', agentId: 'o9' })
       expect(two.port.sent.at(-1)).toMatchObject({ t: 'voice.transcript', agentId: 'a2' })
@@ -5035,7 +5058,7 @@ describe('a voice that answers a card (docs/plans/2026-11-30-notice-reply-design
       const { host, clarify, replyPin, sendReply, transcribe, voiceEnded, spoke, appFocus } = desk({ route: vi.fn() })
       const { press, answers, order, rows } = await pressing(host)
       await press('press-1')
-      expect(clarify.mock.calls).toEqual([[CARD]])
+      expect(clarify.mock.calls).toEqual([[CARD, TELL]])
       expect(answers()).toEqual([result('press-1')])
       expect(order).toEqual(['needs', 'clarify.result'])
       expect(rows()).toEqual([[]])
@@ -5166,7 +5189,7 @@ describe('a voice that answers a card (docs/plans/2026-11-30-notice-reply-design
         await later(1)
         await press('press-3', OTHER.id)
         expect(answers()).toEqual([result('press-1'), result('press-2', { ...NOT_OK, id: OTHER.id }), result('press-3', { ok: true, id: OTHER.id })])
-        expect(clarify.mock.calls).toEqual([[CARD], [OTHER.id]])
+        expect(clarify.mock.calls).toEqual([[CARD, TELL], [OTHER.id, TELL]])
       })
 
       // One pressed fast would otherwise be refused for as long as it is pressed.
@@ -5235,7 +5258,7 @@ describe('a voice that answers a card (docs/plans/2026-11-30-notice-reply-design
         await press('press-2', OTHER.id)
         await later(2_000)
         await press('press-2', OTHER.id)
-        expect(clarify.mock.calls).toEqual([[CARD]])
+        expect(clarify.mock.calls).toEqual([[CARD, TELL]])
         const refused = result('press-2', { ...NOT_OK, id: OTHER.id })
         expect(answers().slice(1)).toEqual([refused, refused])
       })
@@ -5461,7 +5484,7 @@ describe('a voice that answers a card (docs/plans/2026-11-30-notice-reply-design
       expect(voiceEnded).not.toHaveBeenCalled()
       port.say({ t: 'voice.end', uploadId })
       await settled()
-      expect(sendReply.mock.calls).toEqual([[PIN, WORDS]])
+      expect(sendReply.mock.calls).toEqual([[PIN, WORDS, TELL]])
       expect(port.sent.filter((m) => m.uploadId)).toEqual(transcript(uploadId))
     })
   })
@@ -12600,7 +12623,7 @@ describe('the app filter', () => {
     try {
       speak(port, 'g2', 'u1')
       await vi.waitFor(() => expect(voiceAnswered(port)).toBe(true))
-      expect(vi.mocked(host.sendTurn).mock.calls).toEqual([['g2', 'run the tests']])
+      expect(vi.mocked(host.sendTurn).mock.calls).toEqual([['g2', 'run the tests', undefined, TELL]])
       expect(port.sent.find((m) => m.t === 'voice.transcript')).toMatchObject({ uploadId: 'u1', agentId: 'g2' })
     } finally { await session.stop() }
   })
@@ -13452,7 +13475,7 @@ describe('what the dial cannot do for an agent', () => {
       port.say({ t: 'voice.begin', lang: 'en', sr: 16000, uploadId: 'u3' })
       for (const frame of heardClip()) port.pcm(frame)
       port.say({ t: 'voice.end', uploadId: 'u3' })
-      await vi.waitFor(() => expect(host.sendTurn).toHaveBeenCalledWith('a2', 'fix the login screen'))
+      await vi.waitFor(() => expect(host.sendTurn).toHaveBeenCalledWith('a2', 'fix the login screen', undefined, TELL))
       // a1 runs in Orca: its id and name are never weighed, and the router sends what it weighs to the backend.
       expect(route).toHaveBeenCalledWith('fix the login screen', [AGENTS[1]])
     } finally { await session.stop() }
@@ -13466,7 +13489,7 @@ describe('what the dial cannot do for an agent', () => {
       port.say({ t: 'voice.begin', lang: 'en', sr: 16000, uploadId: 'u3' })
       for (const frame of heardClip()) port.pcm(frame)
       port.say({ t: 'voice.end', uploadId: 'u3' })
-      await vi.waitFor(() => expect(host.sendTurn).toHaveBeenCalledWith('a2', 'fix the login screen'))
+      await vi.waitFor(() => expect(host.sendTurn).toHaveBeenCalledWith('a2', 'fix the login screen', undefined, TELL))
       expect(route).toHaveBeenCalledWith('fix the login screen', [AGENTS[1]])
     } finally { await session.stop() }
   })
@@ -13549,7 +13572,7 @@ describe('what the dial cannot do for an agent', () => {
         speak(port, 'a2', 'u2')
         port.say({ t: 'voice.end', uploadId: 'u2' })
         await vi.waitFor(() => expect(port.types()).toContain('voice.transcript'))
-        expect(host.sendTurn).toHaveBeenCalledWith('a2', 'fix the login screen')
+        expect(host.sendTurn).toHaveBeenCalledWith('a2', 'fix the login screen', undefined, TELL)
         expect(port.types()).not.toContain('voice.error')
       } finally { await session.stop() }
     })
@@ -13597,7 +13620,7 @@ describe('what the dial cannot do for an agent', () => {
     try {
       speak(port, 'a2', 'u1')
       port.say({ t: 'voice.end', uploadId: 'u1' })
-      await vi.waitFor(() => expect(sendTurn).toHaveBeenCalledWith('a2', 'fix the login screen'))
+      await vi.waitFor(() => expect(sendTurn).toHaveBeenCalledWith('a2', 'fix the login screen', undefined, TELL))
       await settle()
       expect(port.types()).not.toContain('voice.error')
       expect(port.types()).not.toContain('voice.transcript')
@@ -13792,7 +13815,7 @@ describe('what the dial cannot do for an agent', () => {
     try {
       speak(port, 'a1', 'u1')
       port.say({ t: 'voice.end', uploadId: 'u1' })
-      await vi.waitFor(() => expect(host.sendTurn).toHaveBeenCalledWith('a1', 'fix the login screen'))
+      await vi.waitFor(() => expect(host.sendTurn).toHaveBeenCalledWith('a1', 'fix the login screen', undefined, TELL))
       port.say({ t: 'focus', agentId: 'a2' })
       await vi.waitFor(() => expect(host.focus).toHaveBeenCalledWith('a2'))
       port.say({ t: 'answer', agentId: 'a1', requestId: 'r1', answers: { q: 'yes' } })
@@ -14750,7 +14773,7 @@ describe('a long recording and its long transcript', () => {
       try {
         const answer = await record(port, 'named', SECOND)
         expect(host.sendTurn).toHaveBeenCalledOnce()
-        expect(host.sendTurn).toHaveBeenCalledWith('a1', LONG)
+        expect(host.sendTurn).toHaveBeenCalledWith('a1', LONG, undefined, TELL)
         expect(answer).toEqual({ ...SENT, uploadId: 'named', agentId: 'a1' })
         expect(lines.some(l => l.includes('dropped a voice.transcript'))).toBe(false)
       } finally { await session.stop() }
@@ -14839,7 +14862,7 @@ describe('a long recording is transcribed while the person talks', () => {
       expect(calls.map(c => c.bytes)).toEqual([SEGMENT, SEGMENT, 321_280])
       for (const call of calls) expect(call.signal).toBeInstanceOf(AbortSignal)
       expect(host.sendTurn).toHaveBeenCalledOnce()
-      expect(host.sendTurn).toHaveBeenCalledWith('a1', 'one two three')
+      expect(host.sendTurn).toHaveBeenCalledWith('a1', 'one two three', undefined, TELL)
       expect(lines.filter(l => l.startsWith('cable: voice segments='))).toEqual([
         expect.stringMatching(/^cable: voice segments=3 early=2 retries=0 tail=\d+ms$/)])
     } finally { await session.stop() }
@@ -14973,7 +14996,7 @@ describe('a long recording is transcribed while the person talks', () => {
       release('fix the login screen')
       await vi.waitFor(() => expect(port.sent).toContainEqual(
         expect.objectContaining({ t: 'voice.transcript', text: 'fix the login screen', uploadId: 'twice' })))
-      expect(host.sendTurn).toHaveBeenCalledWith('a1', 'fix the login screen')
+      expect(host.sendTurn).toHaveBeenCalledWith('a1', 'fix the login screen', undefined, TELL)
     } finally { await session.stop() }
   })
 })

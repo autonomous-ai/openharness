@@ -620,7 +620,8 @@ describe('the cmux source (docs/plans/2026-11-17-dial-cmux-design.md)', () => {
   })
 
   describe('words, a tap and a rest', () => {
-    it('send refuses by its own state before any prompt', async () => {
+    // The busy refusal alone is held outside a pane (#5177): a prompt open in the terminal would take Enter as its answer.
+    it('send refuses by its own state before any prompt, and says busy as data', async () => {
       const s = setup()
       await started(s, [
         record(),
@@ -631,14 +632,14 @@ describe('the cmux source (docs/plans/2026-11-17-dial-cmux-design.md)', () => {
       expect(await s.source.send(idle, 'x'.repeat(MAX_TEXT + 1))).toEqual({ ok: false, reason: 'Too long. Say it shorter.' })
       expect(await s.source.send({ ...idle, id: 'gone', name: 'ghost' }, 'hi')).toEqual({ ok: false, reason: 'ghost did not answer.' })
       expect(await s.source.send(waiting, 'hi')).toEqual({ ok: false, reason: 'api is waiting for your answer in cmux.' })
-      expect(await s.source.send(working, 'hi')).toEqual({ ok: false, reason: 'api is busy. Say it when it is done.' })
+      expect(await s.source.send(working, 'hi')).toEqual({ ok: false, reason: 'api is busy. Say it when it is done.', busy: true })
       expect(s.counts).toEqual(['too-long', 'no-answer', 'waiting', 'busy'])
       expect(s.prompt).not.toHaveBeenCalled()
     })
 
-    it.each<[CmuxPrompt, { ok: boolean; reason?: string }, string]>([
+    it.each<[CmuxPrompt, { ok: boolean; reason?: string; busy?: true }, string]>([
       ['sent', { ok: true }, 'cmux'],
-      ['busy', { ok: false, reason: 'api is busy. Say it when it is done.' }, 'busy'],
+      ['busy', { ok: false, reason: 'api is busy. Say it when it is done.', busy: true }, 'busy'],
       ['waiting', { ok: false, reason: 'api is waiting for your answer in cmux.' }, 'waiting'],
       ['automation-off', { ok: false, reason: CMUX_AUTOMATION_OFF }, 'refused (cmux)'],
       ['no-answer', { ok: false, reason: 'api did not answer.' }, 'no-answer'],

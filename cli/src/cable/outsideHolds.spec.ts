@@ -1,0 +1,319 @@
+// Words to a busy agent outside a Harness pane, held in memory and typed once at its prompt (#5177).
+import { describe, expect, it, vi } from 'vitest'
+
+import { HOLD_MS, HOLDS_PER_AGENT, HOLDS_PER_DEVICE, OutsideHolds, type DeviceTell } from './outsideHolds.js'
+import type { HostAgent, HostSource, SendKind, SendResult } from './hosts/types.js'
+
+const NOW = 1_800_000_000_000
+const BUSY = 'api is busy. Say it when it is done.'
+
+/** The families of sources that refuse a busy agent: the observed one (Orca and terminal tabs), Herdr's app, herdr, cmux
+ *  and opencode. Each fake goes from working to its prompt and tells it by its onChange, as the real ones do. */
+const FAMILIES = ['observed', 'herdr-app', 'herdr', 'cmux', 'opencode'] as const
+
+function fakeSource(id: string, over: Partial<HostAgent> = {}) {
+  const listeners = new Set<() => void>()
+  let agent: HostAgent | undefined = { id: 'a1', engine: 'claude', sessionId: 's1', name: 'api', host: id, app: id,
+    state: 'working', lastActivityAt: 0, unseenDone: false, ...over }
+  const typed: Array<[text: string, what: SendKind | undefined]> = []
+  /** A send to answer by hand, when set: the next send waits for it. */
+  let gate: Promise<void> | undefined
+  /** The source's own answer for the next send, in place of its checks. */
+  const answers: SendResult[] = []
+  const send = vi.fn(async (to: HostAgent, text: string, what?: SendKind): Promise<SendResult> => {
+    if (gate) await gate
+    const given = answers.shift()
+    if (given) return given
+    // The source's own checks: the same session, then its state.
+    if (!agent || agent.id !== to.id || agent.sessionId !== to.sessionId) return { ok: false, reason: 'api did not answer.' }
+    if (agent.state === 'needs-you') return { ok: false, reason: `api is waiting for your answer in ${id}.` }
+    if (agent.state === 'working') return { ok: false, reason: BUSY, busy: true }
+    typed.push([text, what])
+    return { ok: true }
+  })
+  const source: HostSource = {
+    id,
+    list: () => agent ? [{ ...agent }] : [],
+    capabilities: () => ({ status: true, voice: true, focus: false, answer: false }),
+    send,
+    onChange: (listener) => {
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    },
+  }
+  const emit = () => { for (const listener of [...listeners]) listener() }
+  return {
+    source, send, typed, answers, listeners,
+    agent: () => agent!,
+    /** Its state, or another session in its place, told by a change. */
+    set(change: Partial<HostAgent>) {
+      agent = agent && { ...agent, ...change }
+      emit()
+    },
+    gone() {
+      agent = undefined
+      emit()
+    },
+    emit,
+    /** The next send waits until the returned function is called. */
+    hold(): () => void {
+      let open!: () => void
+      gate = new Promise((resolve) => { open = resolve })
+      return () => { gate = undefined; open() }
+    },
+  }
+}
+
+function rig() {
+  const clock = { now: NOW }
+  const armed: Array<{ ms: number; run: () => void; cancelled: boolean }> = []
+  const lines: string[] = []
+  const holds = new OutsideHolds({
+    now: () => clock.now,
+    after: (ms, run) => {
+      // Fired, it is no longer armed.
+      const timer = { ms, run: () => { timer.cancelled = true; run() }, cancelled: false }
+      armed.push(timer)
+      return () => { timer.cancelled = true }
+    },
+    log: (line) => lines.push(line),
+  })
+  const live = () => armed.filter((t) => !t.cancelled)
+  /** The device's toasts, by device. */
+  const said = new Map<string, string[]>()
+  const tell = (device: string): DeviceTell => ({ device, say: (text) => said.set(device, [...said.get(device) ?? [], text]) })
+  return { holds, clock, armed, live, lines, said, tell }
+}
+
+/** Lets the sends a change started answer. */
+const settle = () => new Promise((resolve) => setImmediate(resolve))
+
+it('the limits are named', () => {
+  expect([HOLDS_PER_AGENT, HOLDS_PER_DEVICE, HOLD_MS]).toEqual([1, 3, 10 * 60_000])
+})
+
+describe.each(FAMILIES)('%s: a busy agent\'s words', (family) => {
+  it('are queued at once, typed nothing while it works, and sent once when its prompt shows', async () => {
+    const r = rig()
+    const s = fakeSource(family)
+    expect(r.holds.hold({ agent: s.agent(), source: s.source }, 'run the tests', undefined, r.tell('d1'))).toEqual({ ok: true, queued: true })
+    expect(r.said.get('d1')).toEqual(['Queued. Sent when api is done.'])
+    expect(s.listeners.size).toBe(1)
+    s.set({ lastActivityAt: 5 })
+    s.set({ state: 'needs-you' })
+    await settle()
+    expect(s.send).not.toHaveBeenCalled()
+    s.set({ state: 'idle' })
+    await settle()
+    expect(s.typed).toEqual([['run the tests', undefined]])
+    expect(r.said.get('d1')).toEqual(['Queued. Sent when api is done.', 'Sent to api.'])
+    // Gone before any later change, and nothing listens any more.
+    expect(r.holds.has('a1')).toBe(false)
+    expect(s.listeners.size).toBe(0)
+    s.set({ state: 'done' })
+    await settle()
+    expect(s.send).toHaveBeenCalledTimes(1)
+    expect(r.live()).toEqual([])
+  })
+
+  it('a change while its send is under way sends nothing more', async () => {
+    const r = rig()
+    const s = fakeSource(family)
+    r.holds.hold({ agent: s.agent(), source: s.source }, 'run the tests', 'card', r.tell('d1'))
+    const open = s.hold()
+    s.set({ state: 'idle' })
+    s.set({ lastActivityAt: 9 })
+    s.emit()
+    await settle()
+    expect(s.send).toHaveBeenCalledTimes(1)
+    open()
+    await settle()
+    s.emit()
+    await settle()
+    expect(s.typed).toEqual([['run the tests', 'card']])
+    expect(s.send).toHaveBeenCalledTimes(1)
+  })
+
+  it('another session in its place drops them, tells the device, and types nothing', async () => {
+    const r = rig()
+    const s = fakeSource(family)
+    r.holds.hold({ agent: s.agent(), source: s.source }, 'run the tests', undefined, r.tell('d1'))
+    s.set({ sessionId: 's2', state: 'idle' })
+    await settle()
+    expect(s.send).not.toHaveBeenCalled()
+    expect(r.said.get('d1')?.at(-1)).toBe('Not sent: api is no longer there.')
+    expect(r.holds.has('a1')).toBe(false)
+    expect(s.listeners.size).toBe(0)
+  })
+
+  it('an agent gone from the list drops them, tells the device, and types nothing', async () => {
+    const r = rig()
+    const s = fakeSource(family)
+    r.holds.hold({ agent: s.agent(), source: s.source }, 'run the tests', undefined, r.tell('d1'))
+    s.gone()
+    await settle()
+    expect(s.send).not.toHaveBeenCalled()
+    expect(r.said.get('d1')?.at(-1)).toBe('Not sent: api is no longer there.')
+  })
+
+  it('an agent whose session ended drops them too', async () => {
+    const r = rig()
+    const s = fakeSource(family)
+    r.holds.hold({ agent: s.agent(), source: s.source }, 'run the tests', undefined, r.tell('d1'))
+    s.set({ ended: true, state: 'idle' })
+    await settle()
+    expect(s.send).not.toHaveBeenCalled()
+    expect(r.said.get('d1')?.at(-1)).toBe('Not sent: api is no longer there.')
+  })
+
+  it('expire by the one timer, armed for the earliest, with no sleep', async () => {
+    const r = rig()
+    const s = fakeSource(family)
+    const other = fakeSource(family, { id: 'a2', sessionId: 's9', name: 'web' })
+    r.holds.hold({ agent: s.agent(), source: s.source }, 'run the tests', undefined, r.tell('d1'))
+    r.clock.now += 1_000
+    r.holds.hold({ agent: other.agent(), source: other.source }, 'deploy', undefined, r.tell('d1'))
+    expect(r.live().map((t) => t.ms)).toEqual([HOLD_MS])
+    r.live()[0].run()
+    expect(r.said.get('d1')?.at(-1)).toBe('Not sent: api stayed busy 10 minutes.')
+    expect(r.holds.has('a1')).toBe(false)
+    expect(r.holds.has('a2')).toBe(true)
+    // Then the next, and only it.
+    expect(r.live()).toHaveLength(1)
+    r.clock.now = NOW + HOLD_MS
+    r.live()[0].run()
+    expect(r.said.get('d1')?.at(-1)).toBe('Not sent: web stayed busy 10 minutes.')
+    expect(r.live()).toEqual([])
+    s.set({ state: 'idle' })
+    other.set({ state: 'idle' })
+    await settle()
+    expect([s.send.mock.calls, other.send.mock.calls]).toEqual([[], []])
+  })
+
+  it('newer words to it replace the held ones, and the older device is told', async () => {
+    const r = rig()
+    const s = fakeSource(family)
+    r.holds.hold({ agent: s.agent(), source: s.source }, 'run the tests', undefined, r.tell('d1'))
+    expect(r.holds.hold({ agent: s.agent(), source: s.source }, 'run the linter', undefined, r.tell('d2'))).toEqual({ ok: true, queued: true })
+    expect(r.said.get('d1')?.at(-1)).toBe('Replaced by your newer words to api.')
+    s.set({ state: 'idle' })
+    await settle()
+    expect(s.typed).toEqual([['run the linter', undefined]])
+    expect(r.said.get('d2')?.at(-1)).toBe('Sent to api.')
+  })
+
+  it('a retry of the same words joins them, and they are sent once', async () => {
+    const r = rig()
+    const s = fakeSource(family)
+    r.holds.hold({ agent: s.agent(), source: s.source }, 'run the tests', 'card', r.tell('d1'))
+    expect(r.holds.hold({ agent: s.agent(), source: s.source }, 'run the tests', 'card', r.tell('d1'))).toEqual({ ok: true, queued: true })
+    expect(r.said.get('d1')).not.toContain('Replaced by your newer words to api.')
+    s.set({ state: 'idle' })
+    await settle()
+    expect(s.typed).toEqual([['run the tests', 'card']])
+  })
+
+  it('a device holding its share is refused', () => {
+    const r = rig()
+    const sources = [0, 1, 2, 3].map((n) => fakeSource(family, { id: `a${n}`, sessionId: `s${n}` }))
+    for (const s of sources.slice(0, HOLDS_PER_DEVICE)) {
+      expect(r.holds.hold({ agent: s.agent(), source: s.source }, 'go', undefined, r.tell('d1'))).toEqual({ ok: true, queued: true })
+    }
+    const last = sources[HOLDS_PER_DEVICE]
+    expect(r.holds.hold({ agent: last.agent(), source: last.source }, 'go', undefined, r.tell('d1')))
+      .toEqual({ ok: false, machine: '', reason: '3 answers are waiting already.', message: '3 answers are waiting already.' })
+    expect(r.holds.has(last.agent().id)).toBe(false)
+    // Another device has a share of its own.
+    expect(r.holds.hold({ agent: last.agent(), source: last.source }, 'go', undefined, r.tell('d2'))).toEqual({ ok: true, queued: true })
+  })
+
+  it('still busy at its prompt keeps them; any other refusal drops them and says why', async () => {
+    const r = rig()
+    const s = fakeSource(family)
+    r.holds.hold({ agent: s.agent(), source: s.source }, 'run the tests', undefined, r.tell('d1'))
+    s.answers.push({ ok: false, reason: BUSY, busy: true })
+    s.set({ state: 'idle' })
+    await settle()
+    expect(r.holds.has('a1')).toBe(true)
+    s.answers.push({ ok: false, reason: 'Too long. Say it shorter.' })
+    s.emit()
+    await settle()
+    expect(r.holds.has('a1')).toBe(false)
+    expect(r.said.get('d1')?.at(-1)).toBe('Not sent: Too long. Say it shorter.')
+    expect(s.typed).toEqual([])
+  })
+
+  it('a send that throws is never tried again', async () => {
+    const r = rig()
+    const s = fakeSource(family)
+    r.holds.hold({ agent: s.agent(), source: s.source }, 'run the tests', undefined, r.tell('d1'))
+    s.send.mockRejectedValueOnce(new Error('gone'))
+    s.set({ state: 'idle' })
+    await settle()
+    s.emit()
+    await settle()
+    expect(s.send).toHaveBeenCalledTimes(1)
+    expect(r.said.get('d1')?.at(-1)).toBe('Not sent: api did not answer.')
+  })
+
+  it('held with no device, under the device \'\'', async () => {
+    const r = rig()
+    const s = fakeSource(family)
+    expect(r.holds.hold({ agent: s.agent(), source: s.source }, 'run the tests', undefined)).toEqual({ ok: true, queued: true })
+    s.set({ state: 'idle' })
+    await settle()
+    expect(s.typed).toEqual([['run the tests', undefined]])
+  })
+})
+
+it('words replaced while their send is under way: the device hears what came of them, and the newer go next', async () => {
+  const r = rig()
+  const s = fakeSource('herdr')
+  r.holds.hold({ agent: s.agent(), source: s.source }, 'run the tests', undefined, r.tell('d1'))
+  const open = s.hold()
+  s.set({ state: 'idle' })
+  r.holds.hold({ agent: s.agent(), source: s.source }, 'run the linter', undefined, r.tell('d2'))
+  // Typed by now, or not: said once its send answers.
+  expect(r.said.get('d1')).toEqual(['Queued. Sent when api is done.'])
+  s.answers.push({ ok: false, reason: BUSY, busy: true })
+  open()
+  await settle()
+  expect(r.said.get('d1')?.at(-1)).toBe('Replaced by your newer words to api.')
+  await settle()
+  expect(s.typed).toEqual([['run the linter', undefined]])
+  expect(s.send).toHaveBeenCalledTimes(2)
+})
+
+it('expiry while a send is under way waits for its answer', async () => {
+  const r = rig()
+  const s = fakeSource('cmux')
+  r.holds.hold({ agent: s.agent(), source: s.source }, 'run the tests', undefined, r.tell('d1'))
+  const open = s.hold()
+  s.set({ state: 'idle' })
+  r.live()[0].run()
+  expect(r.said.get('d1')).toEqual(['Queued. Sent when api is done.'])
+  open()
+  await settle()
+  expect(r.said.get('d1')?.at(-1)).toBe('Sent to api.')
+})
+
+it('the log gives ids, lengths and outcomes, never the words', async () => {
+  const r = rig()
+  const s = fakeSource('opencode')
+  const t = fakeSource('opencode', { id: 'a2', sessionId: 's2' })
+  r.holds.hold({ agent: s.agent(), source: s.source }, 'secret plan one', undefined, r.tell('d1'))
+  r.holds.hold({ agent: s.agent(), source: s.source }, 'secret plan two', undefined, r.tell('d1'))
+  r.holds.hold({ agent: t.agent(), source: t.source }, 'secret plan three', undefined, r.tell('d1'))
+  s.set({ state: 'idle' })
+  t.gone()
+  await settle()
+  expect(r.lines).toEqual([
+    'cable: outside hold · held a1 · 15 chars · queued',
+    'cable: outside hold · replaced a1 · 15 chars',
+    'cable: outside hold · held a1 · 15 chars · queued',
+    'cable: outside hold · held a2 · 17 chars · queued',
+    'cable: outside hold · dropped a2 · 17 chars · gone',
+    'cable: outside hold · sent a1 · 15 chars · ok',
+  ])
+  expect(r.lines.join('\n')).not.toContain('secret')
+})

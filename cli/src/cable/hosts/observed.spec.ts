@@ -36,7 +36,7 @@ import { createTabsAdapter, type TabApp, type TabTty } from './tabs.js'
 import type { TabsLine } from './tabsLines.js'
 import { tabsTyping } from './tabsType.js'
 import { createTmuxAdapter } from './tmux.js'
-import { type HostAgent, type Nest, type PaneSwitch, type SendKind, TABS_REASONS, type TypeResult } from './types.js'
+import { type HostAgent, type Nest, type PaneSwitch, type SendKind, type SendResult, TABS_REASONS, type TypeResult } from './types.js'
 import { createVscodeAdapter, createVscodeClientAdapter } from './vscode.js'
 import { createWeztermAdapter } from './wezterm.js'
 import { createZellijAdapter } from './zellij.js'
@@ -2588,7 +2588,8 @@ describe('ObservedSource actions', () => {
   })
 
   // A working turn may show a permission prompt the daemon has not heard of yet (Codex has no hook for its approval, which
-  // takes `y` or Enter; Claude Code's comes a few hundred ms late): the words and their Enter would answer it.
+  // takes `y` or Enter; Claude Code's comes a few hundred ms late): the words and their Enter would answer it. Busy alone
+  // says so as data, which holds the words outside a pane (#5177); waiting does not, as Enter would answer its prompt.
   it.each(['claude', 'codex'] as const)('with no mod, %s is typed into only at its prompt: busy while it works, waiting while it asks', async (engine) => {
     vi.useFakeTimers()
     const { actions } = fakeActions()
@@ -2600,7 +2601,7 @@ describe('ObservedSource actions', () => {
       return src.send(src.list()[0], text)
     }
     expect(await after('session-start', 'one')).toEqual({ ok: true })
-    expect(await after('turn-start', 'yes run it')).toEqual({ ok: false, reason: 'proj is busy. Say it when it is done.' })
+    expect(await after('turn-start', 'yes run it')).toEqual({ ok: false, reason: 'proj is busy. Say it when it is done.', busy: true })
     expect(await after('needs-input', '1')).toEqual({ ok: false, reason: 'proj is waiting for your answer in Orca.' })
     expect(await after('turn-stop', 'two')).toEqual({ ok: true })
     src.ingest(ev('turn-start', { engine, ...withHandle }))
@@ -2614,7 +2615,7 @@ describe('ObservedSource actions', () => {
     vi.useFakeTimers()
     const { actions } = fakeActions()
     const { src, ev } = setup({ actions })
-    const busy = { ok: false, reason: 'proj is busy. Say it when it is done.' }
+    const busy = { ok: false, reason: 'proj is busy. Say it when it is done.', busy: true }
     const after = async (event: ObservedHookEvent['event'], text: string) => {
       src.ingest(ev(event, { engine: 'grok', ...withHandle }))
       if (event === 'turn-stop') await graced()
@@ -2637,7 +2638,7 @@ describe('ObservedSource actions', () => {
     vi.useFakeTimers()
     const { actions } = fakeActions()
     const { src, ev } = setup({ actions })
-    const busy = { ok: false, reason: 'proj is busy. Say it when it is done.' }
+    const busy = { ok: false, reason: 'proj is busy. Say it when it is done.', busy: true }
     const after = async (event: ObservedHookEvent['event'], text: string) => {
       src.ingest(ev(event, { engine: 'cursor', ...withHandle }))
       if (event === 'turn-stop') await graced()
@@ -2659,7 +2660,7 @@ describe('ObservedSource actions', () => {
     externals.set('s1', { cwd: '/work/proj', transcriptPath: null })
     await src.scanOpen()
     expect(src.list()[0].state).toBe('idle')
-    expect(await src.send(src.list()[0], 'yes do it')).toEqual({ ok: false, reason: 'proj is busy. Say it when it is done.' })
+    expect(await src.send(src.list()[0], 'yes do it')).toEqual({ ok: false, reason: 'proj is busy. Say it when it is done.', busy: true })
     expect(type).not.toHaveBeenCalled()
     src.ingest(ev('session-start', { engine: 'cursor' }))
     expect(await src.send(src.list()[0], 'next')).toEqual({ ok: true })
@@ -2677,13 +2678,13 @@ describe('ObservedSource actions', () => {
     await src.scanOpen()
     src.ingest(ev('session-start', { engine: 'grok', ...withHandle }))
     expect(src.list()[0].state).toBe('idle')
-    expect(await src.send(src.list()[0], 'yes do it')).toEqual({ ok: false, reason: 'proj is busy. Say it when it is done.' })
+    expect(await src.send(src.list()[0], 'yes do it')).toEqual({ ok: false, reason: 'proj is busy. Say it when it is done.', busy: true })
     expect(actions.orcaSend).not.toHaveBeenCalled()
     src.ingest(ev('turn-stop', { engine: 'grok', ...withHandle }))
     await graced()
     expect(await src.send(src.list()[0], 'next')).toEqual({ ok: true })
     src.ingest(ev('turn-start', { engine: 'grok', ...withHandle }))
-    expect(await src.send(src.list()[0], 'later')).toEqual({ ok: false, reason: 'proj is busy. Say it when it is done.' })
+    expect(await src.send(src.list()[0], 'later')).toEqual({ ok: false, reason: 'proj is busy. Say it when it is done.', busy: true })
     expect(actions.orcaSend.mock.calls).toEqual([[HANDLE, 'next']])
   })
 
@@ -2737,7 +2738,7 @@ describe('ObservedSource actions', () => {
     await src.scanOpen()
     expect(src.list()[0].state).toBe('working')
     src.ingest(ev('session-start', withHandle))
-    expect(await src.send(src.list()[0], 'yes do it')).toEqual({ ok: false, reason: 'proj is busy. Say it when it is done.' })
+    expect(await src.send(src.list()[0], 'yes do it')).toEqual({ ok: false, reason: 'proj is busy. Say it when it is done.', busy: true })
     // Its owner's record reads idle: the turn is over.
     working.set('s1', false)
     clock.t += 3_000
@@ -2776,7 +2777,7 @@ describe('ObservedSource actions', () => {
   })
 
   it('words the mod missed are never typed into a turn or a prompt, though it began while the mod was waited for', async () => {
-    const busy = { ok: false, reason: 'proj is busy. Say it when it is done.' }
+    const busy = { ok: false, reason: 'proj is busy. Say it when it is done.', busy: true }
     const waiting = { ok: false, reason: 'proj is waiting for your answer in Orca.' }
     for (const [before, meanwhile, sent] of [
       ['turn-start', [], busy],
@@ -2891,7 +2892,7 @@ describe('ObservedSource actions', () => {
     const { actions } = fakeActions({ orcaSend: vi.fn(async (): Promise<TypeResult> => 'busy') })
     const { src, ev } = setup({ actions })
     src.ingest(ev('turn-stop', withHandle))
-    expect(await src.send(src.list()[0], 'next')).toEqual({ ok: false, reason: 'proj is busy. Say it when it is done.' })
+    expect(await src.send(src.list()[0], 'next')).toEqual({ ok: false, reason: 'proj is busy. Say it when it is done.', busy: true })
     expect(counted(actions.count)).toEqual(['busy'])
   })
 
@@ -2962,7 +2963,7 @@ describe('ObservedSource actions', () => {
     it('an engine other than Claude Code, Codex or cursor-agent heard at its turn-start, and nothing after, is busy: no typer is asked', async () => {
       const t = tabsTyper(true)
       t.src.ingest(t.ev('turn-start', { ...inTab, engine: 'opencode' }))
-      expect(await t.src.send(t.src.list()[0], 'next')).toEqual({ ok: false, reason: 'proj is busy. Say it when it is done.' })
+      expect(await t.src.send(t.src.list()[0], 'next')).toEqual({ ok: false, reason: 'proj is busy. Say it when it is done.', busy: true })
       expect(t.type).not.toHaveBeenCalled()
     })
   })
@@ -3940,7 +3941,7 @@ describe('ObservedSource and codex queue', () => {
   it('failed falls back to Orca only when idle at a handle, with today\'s sentences', async () => {
     const cases: Array<[Partial<ObservedHookEvent>, keyof typeof HOOKS, object, string]> = [
       [inOrca, 'idle', { ok: true }, 'orca'],
-      [inOrca, 'working', { ok: false, reason: 'proj is busy. Say it when it is done.' }, 'busy'],
+      [inOrca, 'working', { ok: false, reason: 'proj is busy. Say it when it is done.', busy: true }, 'busy'],
       [inOrca, 'needs-you', { ok: false, reason: 'proj is waiting for your answer in Orca.' }, 'waiting'],
       [cx, 'idle', { ok: false, reason: 'Codex could not take it. Try again.' }, 'no-answer'],
     ]
@@ -5722,7 +5723,7 @@ describe('ObservedSource panes', () => {
     expect(src.capabilities(src.list()[0])).toEqual({ status: true, voice: true, focus: true, answer: false })
     expect(await src.send(src.list()[0], 'one')).toEqual({ ok: true })
     src.ingest(ev('turn-start', { hostHints }))
-    expect(await src.send(src.list()[0], 'next')).toEqual({ ok: false, reason: 'proj is busy. Say it when it is done.' })
+    expect(await src.send(src.list()[0], 'next')).toEqual({ ok: false, reason: 'proj is busy. Say it when it is done.', busy: true })
     src.ingest(ev('needs-input', { hostHints }))
     expect(await src.send(src.list()[0], '1')).toEqual({ ok: false, reason: 'proj is waiting for your answer in herdr.' })
     expect(actions.herdrPrompt.mock.calls).toEqual([['w1:p2', 'claude', 'one']])
@@ -9407,7 +9408,7 @@ describe('ObservedSource and a card\'s words typed into a terminal', () => {
         return 'busy'
       } })
       const { src, ev, agent } = rung(adapter)
-      expect(await src.send(agent(), 'yes', what)).toEqual(after ? { ok: false, reason: 'proj is busy. Say it when it is done.' } : SILENT)
+      expect(await src.send(agent(), 'yes', what)).toEqual(after ? { ok: false, reason: 'proj is busy. Say it when it is done.', busy: true } : SILENT)
       expect(seen, what).toEqual([true, after])
     }
   })
@@ -9420,7 +9421,7 @@ describe('ObservedSource and a card\'s words typed into a terminal', () => {
       } })
       const { src, ev, agent } = rung(adapter)
       expect(await src.send(agent(), 'yes', what), what)
-        .toEqual(what === 'plain' ? { ok: false, reason: 'proj is busy. Say it when it is done.' } : SILENT)
+        .toEqual(what === 'plain' ? { ok: false, reason: 'proj is busy. Say it when it is done.', busy: true } : SILENT)
     }
   })
 
@@ -9430,7 +9431,7 @@ describe('ObservedSource and a card\'s words typed into a terminal', () => {
       return 'busy'
     } })
     const { src, ev, agent } = rung(adapter)
-    expect(await src.send(agent(), 'yes', what)).toEqual({ ok: false, reason: 'proj is busy. Say it when it is done.' })
+    expect(await src.send(agent(), 'yes', what)).toEqual({ ok: false, reason: 'proj is busy. Say it when it is done.', busy: true })
   })
 
   // The poll it holds is of the session before, up to 25 s, and what is handed to it is submitted in the one that is there.
@@ -10198,7 +10199,7 @@ describe('ObservedSource and Clarify\'s turn', () => {
   /** The same once its stop's own report came: the next one is another stop's. */
   const REPORTED = <T extends typeof QUIET>(told: T): T => ({ ...told, look: false })
   const SENT = { ok: true }
-  const BUSY = { ok: false, reason: 'proj is busy. Say it when it is done.' }
+  const BUSY: SendResult = { ok: false, reason: 'proj is busy. Say it when it is done.', busy: true }
   /** How long after its last stop, or a change of its state, an agent counts as at rest for a Clarify. */
   const SETTLES = 2_000
 
@@ -11608,7 +11609,7 @@ describe('ObservedSource and Clarify\'s turn', () => {
     })
 
     // Typed, they would answer a prompt not heard of yet, as any words would (deliver).
-    it.each<[string, (r: Rig) => unknown, typeof BUSY]>([
+    it.each<[string, (r: Rig) => unknown, SendResult]>([
       ['in a turn', (r) => r.hook('turn-start'), BUSY],
       ['while it waits on a prompt', (r) => {
         r.hook('turn-start')
