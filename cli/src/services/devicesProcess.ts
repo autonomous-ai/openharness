@@ -27,6 +27,7 @@ import type { RuntimeModelOption } from '../lib/runtimeProfile.js'
 import { accountLink } from './accountLink.js'
 import { startDevices, type DevicesDeps } from './devices.js'
 import { listenForDevices, openDevicesListener } from './devicesListener.js'
+import { askPaneAgent } from './paneAgent.js'
 import { runServiceProcess, type CoreConnection, type ServiceProcess, type ServiceProcessOptions } from './process.js'
 import { processCoreApi, UNASKED } from './processCoreApi.js'
 import { turnsLink } from './turnsLink.js'
@@ -173,6 +174,8 @@ export function runDevicesService(options: DevicesServiceOptions): ServiceProces
         const text = (await ask('activityText', { agentId })).text
         return typeof text === 'string' && text ? { text } : null
       },
+      // `harness eye` names its caller by its pane, as `harness browser` does.
+      ofPane: (pane, ancestors) => askPaneAgent(ask, pane, ancestors),
       // Whether harnesses work is asked by Agent Messages alone.
       activity: UNASKED.activity,
       summaries: UNASKED.summaries,

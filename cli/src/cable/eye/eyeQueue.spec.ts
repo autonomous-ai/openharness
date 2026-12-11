@@ -28,7 +28,7 @@ const PCM_1S = Buffer.alloc(32_000, 7)
 const PCM_5S = Buffer.alloc(5 * 32_000, 9)
 // frame says noPhoto or noSound, by the ask's kind.
 const MOCKUP_WORDS: Record<Exclude<EyeFailWhy, 'busy' | 'frame'>, string> = {
-  dark: 'Too dark. Turn on the bench light.',
+  dark: 'Too dark. Turn on a light.',
   empty: 'Nothing in view. Ask a person to aim the Eye.',
   blurry: 'Blurry. Move the Eye closer.',
   covered: 'Lens covered. Ask a person to uncover it.',

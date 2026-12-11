@@ -1,26 +1,22 @@
 // The Eye's module in the devices process (docs/plans/2026-12-11-eye-host-design.md): it ties one Eye's link, its line
 // and its files together, answers `harness eye` on the devices' listener, and says what local windows show of the Eye.
 //
-// Who asks is found as `harness device notify` finds it: the session the command reads from its own environment, among
-// the agents the core's `view` gives the devices. That is the caller's claim (the design's fact 1), so the name the Eye
-// shows is the claimed one; what stays the caller's own is its file, whose path goes back only on the stream that asked.
+// Who asks is the core's record of the agent on the asker's pane, proven by its parents (#5214,
+// docs/plans/2026-12-11-eye-every-engine-design.md): the command sends its pane and parents, and the core names the
+// agent whose pane it is, as it does for `harness browser`. The threat model is the host design's fact 1, unchanged:
+// the OS account is the boundary, and the parents are the client's own list; what stays the caller's alone is its
+// file, whose path goes back only on the stream that asked.
 import { join } from 'node:path'
 import type { AgentView } from '../../core/api.js'
-import { NOTICE_SESSION } from '../../lib/dialNotice.js'
+import { engineName } from '../../lib/agentNames.js'
+import { engineLab } from '../../lib/engineLabs.js'
 import { errorKind } from '../../lib/log.js'
 import { REFUSED, type ListenerHandler, type ListenerStream, type ListenerStreamHandler } from '../../services/devicesListener.js'
 import { createEyeFiles } from './eyeFiles.js'
 import { createEyeLink, type EyeLink, type EyeLinkDeps } from './eyeLink.js'
 import { createEyeQueue, type EyeAsker, type EyeCaller, type EyeTicket } from './eyeQueue.js'
-import { EYE_ASK_STREAMS, EYE_ID, EYE_LISTEN_S, EYE_WHY, eyeText, type EyeActivity, type EyeAskLine, type EyeDone,
-  type EyeKind, type EyeMessage } from './eyeWire.js'
-
-/** Each engine's name on the Eye and its lab, as the Desktop names them (desktop/lib/widgets/engine_identity.dart).
- *  Every other engine gets exit 5: other engines are out of M2. */
-export const EYE_ENGINES: Readonly<Record<'claude' | 'codex', { engine: string; lab: string }>> = {
-  claude: { engine: 'Claude Code', lab: 'Anthropic' },
-  codex: { engine: 'Codex', lab: 'OpenAI' },
-}
+import { EYE_ASK_STREAMS, EYE_ID, EYE_LISTEN_S, EYE_WHY, eyeCaller, eyeText, type EyeActivity, type EyeAskLine,
+  type EyeDone, type EyeKind, type EyeMessage } from './eyeWire.js'
 
 type EyeState = Omit<Extract<EyeMessage, { t: 'eye.state' }>, 't'>
 
@@ -36,6 +32,8 @@ export interface EyeDeps {
   agents(): AgentView[]
   /** core.agents.displayName. */
   displayName(agent: AgentView): string
+  /** core.agents.ofPane: the live agent of [pane], held to [ancestors], and whether it is a guest's. Never rejects. */
+  ofPane(pane: string, ancestors: number[]): Promise<{ agentId: string; guest: boolean } | null>
   /** Reads the view again; at most 1 s is waited for it. */
   refresh?(): Promise<void>
   log(line: string): void
@@ -55,8 +53,9 @@ export interface Eye {
   stop(): Promise<void>
 }
 
-/** The command's longest body, a show of 60 ✓ with a 128-character session, is 367 bytes. */
-const BODY_MAX_BYTES = 512
+/** The command's longest body, a show of 60 ✓ from a pty host's longest pane (49 characters) with 32 ten-digit parents,
+ *  is 633 bytes; the longest ask is 509. */
+const BODY_MAX_BYTES = 1024
 const PER_SECOND = 2
 const REFRESH_MS = 1_000
 const SHOW_GAP_MS = 2_000
@@ -64,23 +63,17 @@ const CHANGED_MS = 250
 /** The command reads a name of at most 64 UTF-16 units with no control character (eye/command.ts). */
 const NAME_MAX = 64
 const CONTROL = /[\u0000-\u001f\u007f-\u009f]/g
-const ASK_FIELDS = new Set(['type', 'key', 'kind', 'secs', 'session', 'engine'])
-const SHOW_FIELDS = new Set(['type', 'text', 'session', 'engine'])
+const ASK_FIELDS = new Set(['type', 'key', 'kind', 'secs', 'pane', 'ancestors'])
+const SHOW_FIELDS = new Set(['type', 'text', 'pane', 'ancestors'])
 /** What the Eye has said of itself since it greeted: nothing yet. */
 const UNSAID: EyeState = { on: false, lens: 'unknown', aimed: false }
 
-type Engine = keyof typeof EYE_ENGINES
-interface Caller { session: string; engine: Engine }
+interface Caller { pane: string; ancestors: number[] }
 interface Request extends Caller { key: string; kind: EyeKind; secs?: number }
 
 /** Only the fields the command sends, each as it sends it: anything else is not `harness eye`. */
 function callerOf(message: Record<string, unknown>, fields: ReadonlySet<string>): Caller | null {
-  const { session, engine } = message
-  return Object.keys(message).every((field) => fields.has(field))
-    && typeof session === 'string' && NOTICE_SESSION.test(session)
-    && typeof engine === 'string' && Object.hasOwn(EYE_ENGINES, engine)
-    ? { session, engine: engine as Engine }
-    : null
+  return Object.keys(message).every((field) => fields.has(field)) ? eyeCaller(message.pane, message.ancestors) : null
 }
 
 function requestOf(message: Record<string, unknown>): Request | null {
@@ -129,8 +122,9 @@ function outOf(stream: ListenerStream): Out {
 /** One ask by its stream key: what it asked, the stream it answers on now, and its ticket once its caller was found. */
 interface Entry { request: Request; out: Out; ticket: EyeTicket | null }
 
-const sameRequest = (one: Request, other: Request): boolean => one.session === other.session
-  && one.engine === other.engine && one.kind === other.kind && one.secs === other.secs
+const sameRequest = (one: Request, other: Request): boolean => one.pane === other.pane
+  && one.ancestors.length === other.ancestors.length && one.ancestors.every((pid, index) => pid === other.ancestors[index])
+  && one.kind === other.kind && one.secs === other.secs
 
 export function createEye(deps: EyeDeps): Eye {
   const files = createEyeFiles({ dir: join(deps.dataDir, 'eye'), log: deps.log })
@@ -199,8 +193,13 @@ export function createEye(deps: EyeDeps): Eye {
     },
   })
 
-  /** The caller among the view's agents, read again first: an agent started a moment ago is not in the copy yet. */
-  async function askerOf({ session, engine }: Caller): Promise<EyeAsker | null> {
+  /** The agent the core names on the caller's pane, found in the view, or the refusal's words (each exit 5). */
+  async function askerOf({ pane, ancestors }: Caller): Promise<EyeAsker | { why: string }> {
+    const owner = await deps.ofPane(pane, ancestors)
+    if (!owner) return { why: EYE_WHY.notAgent }
+    // A guest's agent runs on this computer for another account: the Eye's captures are this computer's owner's.
+    if (owner.guest) return { why: EYE_WHY.guest }
+    // The view is read again first: an agent started a moment ago is not in the devices' copy yet.
     if (deps.refresh) {
       let timer: NodeJS.Timeout | undefined
       await Promise.race([
@@ -210,15 +209,19 @@ export function createEye(deps: EyeDeps): Eye {
       ])
       clearTimeout(timer)
     }
-    const agent = deps.agents().find((own) => own.engine === engine && own.sessionId === session)
-    return agent ? { agentId: agent.agentId, agent: shownName(deps.displayName(agent)), ...EYE_ENGINES[engine] } : null
+    const agent = deps.agents().find((own) => own.agentId === owner.agentId)
+    if (!agent) return { why: EYE_WHY.notAgent }
+    // Only the list's names reach the Eye and Activity: the terminal, or an engine this Harness does not know, has none.
+    const lab = engineLab(agent.engine)
+    if (lab === undefined) return { why: EYE_WHY.unnamed }
+    return { agentId: agent.agentId, agent: shownName(deps.displayName(agent)), engine: engineName(agent.engine), lab }
   }
 
   async function enter(entry: Entry, request: Request): Promise<void> {
     const asker = await askerOf(request)
     // Its caller went while the view was read: nothing is asked for no one.
     if (asks.get(request.key) !== entry) return
-    if (!asker) return entry.out.done({ done: 5, why: EYE_WHY.notAgent })
+    if ('why' in asker) return entry.out.done({ done: 5, why: asker.why })
     entry.ticket = queue.ask(asker, request.kind === 'listen' ? { kind: 'listen', secs: request.secs } : { kind: 'look' }, entry.out)
   }
 
@@ -274,7 +277,7 @@ export function createEye(deps: EyeDeps): Eye {
       const { text } = message
       if (!caller || typeof text !== 'string' || eyeText(text) !== text) return REFUSED
       const asker = await askerOf(caller)
-      if (!asker) return { done: 5, why: EYE_WHY.notAgent }
+      if ('why' in asker) return { done: 5, why: asker.why }
       if (!plugged) return { done: 5, why: EYE_WHY.noEye }
       const now = performance.now()
       for (const [agentId, at] of shownAt) if (now - at >= SHOW_GAP_MS) shownAt.delete(agentId)

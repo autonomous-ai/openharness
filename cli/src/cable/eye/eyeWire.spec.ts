@@ -174,6 +174,12 @@ describe('the Eye\'s words', () => {
     for (const why of ['dark', 'empty', 'blurry', 'covered', 'off', 'busy'] as const) expect(EYE_WHY[why]).toBeTruthy()
   })
 
+  it('names the pane refusals', () => {
+    expect(EYE_WHY.notAgent).toBe('Run it in a Harness agent.')
+    expect(EYE_WHY.guest).toBe("The Eye is for this computer's own agents.")
+    expect(EYE_WHY.unnamed).toBe("The Eye can't name this engine.")
+  })
+
   it('EYE_WHY has no exit-3 words', () => {
     const whys: string[] = Object.values(EYE_WHY)
     for (const gone of ['denied on the Eye', 'denied on the Mac', 'no answer in 60 s', 'The Eye is showing an ask.']) {

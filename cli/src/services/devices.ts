@@ -463,6 +463,9 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     verdicts,
     agents: () => core.agents.advertised(),
     displayName: (agent) => core.agents.displayName(agent),
+    // On Windows the devices run in the core's process and this is the core's own; elsewhere it is the devices
+    // process's, which asks the core (services/paneAgent.ts). A core without it, or one that fails, names no one.
+    ofPane: (pane, ancestors) => (core.agents.ofPane?.(pane, ancestors) ?? Promise.resolve(null)).catch(() => null),
     refresh: deps.refresh,
     log,
     changed: () => sayStatus(cableHost.currentDialStatus()),

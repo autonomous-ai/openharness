@@ -559,6 +559,7 @@ lib/engineHomes.golden.spec.ts
 lib/engineHomes.spec.ts
 lib/engineInstall.spec.ts
 lib/engineInstall.user.spec.ts
+lib/engineLabs.spec.ts
 lib/engineLaunch.noDevtools.spec.ts
 lib/engineLaunch.spec.ts
 lib/engineLaunch.windows.spec.ts

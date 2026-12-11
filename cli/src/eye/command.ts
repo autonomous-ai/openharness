@@ -1,8 +1,9 @@
 /**
- * `harness eye look | listen <s> | show "<text>"`: an agent in a Harness pane asks the Eye on this computer to see or
- * hear the device under test, or shows a line on it (docs/plans/2026-12-11-eye-host-design.md). The devices' eye module
- * answers: `look` and `listen` as a keyed stream of the devices' listener (status lines, then one done line), `show` as
- * one message.
+ * `harness eye look | listen <s> | show "<text>"`: an agent of any engine, in its own Harness pane, asks the Eye on this
+ * computer to see or hear the device under test, or shows a line on it (docs/plans/2026-12-11-eye-host-design.md,
+ * docs/plans/2026-12-11-eye-every-engine-design.md). The command sends its pane, proven by its parents, and the module
+ * asks the core whose agent that pane is. The devices' eye module answers: `look` and `listen` as a keyed stream of the
+ * devices' listener (status lines, then one done line), `show` as one message.
  *
  * There is no consent step (the user's word on #5157): an ask takes its turn in line, and the Eye shows who looks and
  * lights its red dot while it captures. Off is the device's alone: an ask while the Eye is off is exit 4, and the
@@ -11,22 +12,26 @@
  */
 import { randomBytes } from 'node:crypto'
 import { isAbsolute } from 'node:path'
-import { EYE_WHY, eyeText, listenSeconds, type EyeAskLine, type EyeDone, type EyeKind } from '../cable/eye/eyeWire.js'
+import { EYE_ANCESTORS_MAX, EYE_WHY, eyeCaller, eyeText, listenSeconds, type EyeAskLine, type EyeDone, type EyeKind } from '../cable/eye/eyeWire.js'
 import { askDevices, streamDevices, type StreamRefusal } from '../devices/listenerClient.js'
-import { noticeCaller } from '../devices/notice.js'
+import { runningPane, windowsRunningPane } from '../lib/callerPane.js'
 
 export const EYE_USAGE = 'harness eye look | harness eye listen <1-30>[s] | harness eye show "<text>"  for an agent in a Harness pane: see or hear the device under test on the Eye, or show a line on it'
+
+type CallerPane = { pane?: string; ancestors?: number[]; refused?: string }
 
 export interface EyeCommandDeps {
   dataDir: string
   env: NodeJS.ProcessEnv
-  cwd: string
   out(line: string): void
   err(line: string): void
   ask?: typeof askDevices
   stream?: typeof streamDevices
   /** The stream's key: randomBytes(16).toString('hex') by default. */
   key?: () => string
+  /** The pane this command runs in, proven by its parents: windowsRunningPane(env.HARNESS_PANE) on Windows,
+   *  runningPane(env) elsewhere (lib/callerPane.ts). */
+  pane?: () => Promise<CallerPane>
 }
 
 /** The longest an ask can take: 5 min in line, a 30 s listen's 40 s, and 80 s of margin. */
@@ -117,13 +122,22 @@ export async function runEye(args: string[], deps: EyeCommandDeps): Promise<numb
     message = { type: 'eyeShow', text }
   } else return usage()
 
-  // The session and engine alone: nothing else of this process's environment or folder leaves it.
-  const { sessionId, engine } = noticeCaller(deps.env, deps.cwd)
-  if (!sessionId || !engine) {
+  // The pane and its parents alone: nothing else of this process's environment or folder leaves it.
+  const proven = await (deps.pane?.() ?? (process.platform === 'win32'
+    ? windowsRunningPane(deps.env.HARNESS_PANE) : Promise.resolve(runningPane(deps.env))))
+  // A pane the command can't prove (Codex's sandbox refuses ps and the tmux socket, or a TMUX_PANE naming another pane)
+  // prints the proof's own words, as `harness browser` does, so the agent runs it again outside the sandbox.
+  if (proven.refused) {
+    deps.out(proven.refused)
+    return 5
+  }
+  // Nearest first: the pane's own process is among the first few, so the cut keeps the proof. No pane, or one the
+  // module would refuse, is no agent.
+  const caller = eyeCaller(proven.pane, proven.ancestors?.slice(0, EYE_ANCESTORS_MAX))
+  if (!caller) {
     deps.out(EYE_WHY.notAgent)
     return 5
   }
-  const caller = { session: sessionId, engine }
 
   if (message.type === 'eyeShow') {
     const ask = deps.ask ?? askDevices

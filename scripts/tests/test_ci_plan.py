@@ -399,9 +399,11 @@ class SelectionTests(unittest.TestCase):
     def test_a_desktop_file_the_phone_tests_read_runs_mobile_checks(self):
         # The phone's tests compare these; a desktop-only PR that changed one such file passed its own CI and failed two
         # batches later (River, 2026-11-03).
-        for path in ["desktop/lib/widgets/engine_identity.dart", "desktop/test/support/real_fonts.dart"]:
+        # The CLI's engineLabs.spec.ts reads engine_identity.dart too (#5214).
+        for path, also in [("desktop/lib/widgets/engine_identity.dart", {"cli"}),
+                           ("desktop/test/support/real_fonts.dart", set())]:
             with self.subTest(path=path):
-                self.assertEqual(planner.select([path])[0], {"cross-read-scan", "desktop", "mobile"})
+                self.assertEqual(planner.select([path])[0], {"cross-read-scan", "desktop", "mobile"} | also)
         self.assertEqual(planner.select(["desktop/lib/main.dart"])[0], {"cross-read-scan", "desktop"})
 
     def test_a_desktop_change_on_main_keeps_backends_result_only_when_backend_reads_none_of_it(self):
@@ -1621,10 +1623,10 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(planner.select(["cli/src/lib/engineLaunch.ts"])[0],
                          {"cli", "companions", "cross-read-scan", "desktop", "mobile", "pty"})
         self.assertEqual(planner.select(["cli/src/lib/tmuxBackend.ts"])[0], {"cli", "companions", "cross-read-scan", "pty"})
-        # A desktop file only the desktop reads runs the desktop alone; one the phone's tests read runs both.
+        # A desktop file only the desktop reads runs the desktop alone; one the phone's and the CLI's tests read runs all.
         self.assertEqual(planner.select(["desktop/lib/widgets/pane_grid.dart"])[0], {"cross-read-scan", "desktop"})
         self.assertEqual(planner.select(["desktop/lib/widgets/engine_identity.dart"])[0],
-                         {"cross-read-scan", "desktop", "mobile"})
+                         {"cli", "cross-read-scan", "desktop", "mobile"})
         # Desktop's and the CLI's tests read the Store's agents and branding, which no component owns; store-checks the
         # agents too.
         self.assertEqual(planner.select(["store/agents/blender/store.json"])[0], {"cli", "desktop", "store"})

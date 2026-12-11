@@ -1,7 +1,8 @@
 // `harness eye` over the devices' real named pipe on Windows: the command finds the listener by its record, proves the
-// token and reaches the Eye's module, whose dock a FakeEye feeds. The unit specs give runEye a stand-in ask and stream
-// (command.spec.ts) and give the module a stand-in listener (cable/eye/eye.spec.ts); this is the one run of the whole
-// path on the pipe. Windows only.
+// token and reaches the Eye's module, whose dock a FakeEye feeds. Each run proves its pane as Windows does
+// (windowsRunningPane over a process table), and the module asks whose agent that pane is, held to the parents that
+// crossed the pipe. The unit specs give runEye a stand-in ask and stream (command.spec.ts) and give the module a
+// stand-in listener (cable/eye/eye.spec.ts); this is the one run of the whole path on the pipe. Windows only.
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -11,6 +12,8 @@ import { createEye } from '../cable/eye/eye.js'
 import { EYE_WHY } from '../cable/eye/eyeWire.js'
 import { EYE_INTERFACE, EYE_PRODUCT_ID, EYE_VENDOR_ID } from '../cable/serial.js'
 import { streamDevices } from '../devices/listenerClient.js'
+import { UNPROVEN, windowsRunningPane } from '../lib/callerPane.js'
+import type { ProcessRow } from '../lib/processTable.js'
 import { newPipePath } from '../lib/windows/pipeAuth.js'
 import { openDevicesListener } from '../services/devicesListener.js'
 import { FakeEye } from '../testing/fakeEye.js'
@@ -20,8 +23,15 @@ const cleanup: Array<() => unknown> = []
 afterEach(async () => { for (const step of cleanup.splice(0).reverse()) await step() })
 
 const JPEG = Buffer.from([0xff, 0xd8, ...Buffer.from('MARK-JPEG-PIPE'), 0xff, 0xd9])
-/** Six agents: the line holds one ask per agent, and five at most. */
-const AGENTS = Array.from({ length: 6 }, (_, i) => ({ agentId: `agent-0${i + 1}`, session: `session-eye-0${i + 1}`, name: `Builder0${i + 1}` }))
+/** Six agents, each in its pty-host pane: the line holds one ask per agent, and five at most. */
+const AGENTS = Array.from({ length: 6 }, (_, i) => ({ agentId: `agent-0${i + 1}`, pane: `p1:%${i + 1}`, name: `Builder0${i + 1}` }))
+
+const row = (pid: number, parentPid: number, startMarker: string, executable: string): ProcessRow =>
+  ({ pid, parentPid, startMarker, executable, args: '' })
+/** This process under a parent that started before it (`w:<FILETIME>`), as the PTY host's table gives them. */
+const ROWS = [row(process.pid, process.ppid, 'w:20', 'node.exe'), row(process.ppid, 1, 'w:10', 'claude.exe')]
+/** The same, with the PTY host as the parent: a command in a pane that names none. */
+const ROWS_UNDER_PTY_HOST = [row(process.pid, process.ppid, 'w:20', 'node.exe'), row(process.ppid, 1, 'w:10', 'harness-pty.exe')]
 
 describe.runIf(process.platform === 'win32')('harness eye over a real pipe on Windows', () => {
   it('the command reaches eyeAsk and eyeShow over the devices pipe', async () => {
@@ -30,8 +40,13 @@ describe.runIf(process.platform === 'win32')('harness eye over a real pipe on Wi
     const logs: string[] = []
     const eye = createEye({
       dataDir,
-      agents: () => AGENTS.map(({ agentId, session }) => ({ agentId, sessionId: session, engine: 'claude' }) as AgentView),
+      agents: () => AGENTS.map(({ agentId }) => ({ agentId, engine: 'claude' }) as AgentView),
       displayName: (agent) => AGENTS.find(({ agentId }) => agentId === agent.agentId)!.name,
+      // As the core's agents.ofPane: the pane's agent only when its parents, sent over the pipe, hold this process.
+      ofPane: async (pane, ancestors) => {
+        const agent = AGENTS.find((own) => own.pane === pane)
+        return agent && ancestors.includes(process.pid) ? { agentId: agent.agentId, guest: false } : null
+      },
       log: (line) => void logs.push(line),
       changed: () => {},
     })
@@ -47,15 +62,15 @@ describe.runIf(process.platform === 'win32')('harness eye over a real pipe on Wi
     fake.hello()
     await vi.waitFor(() => expect(eye.status()?.state.on).toBe(true))
 
-    /** One `harness eye` run by agent [n] (1-6), its stdout and stderr lines; [opened]: its stream reached the module. */
-    const run = (n: number, args: string[]) => {
+    /** One `harness eye` run in [pane], its stdout and stderr lines; [opened]: its stream reached the module. */
+    const runFrom = (pane: () => ReturnType<typeof windowsRunningPane>, args: string[]) => {
       const out: string[] = []
       const err: string[] = []
       const opened: boolean[] = []
       const code = runEye(args, {
         dataDir,
-        env: { CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: AGENTS[n - 1]!.session },
-        cwd: dataDir,
+        env: {},
+        pane,
         out: (line) => out.push(line),
         err: (line) => err.push(line),
         stream: async (...call) => {
@@ -66,7 +81,20 @@ describe.runIf(process.platform === 'win32')('harness eye over a real pipe on Wi
       })
       return { code, out, err, opened }
     }
+    /** One run by agent [n] (1-6), in its own pane. */
+    const run = (n: number, args: string[]) => runFrom(() => windowsRunningPane(AGENTS[n - 1]!.pane, async () => ROWS), args)
     const looks = () => fake.received.filter((message) => message.t === 'eye.look')
+
+    // A command under the PTY host that names no pane can't prove one, and a person's terminal is no agent: each exits
+    // 5 and opens no stream.
+    const unproven = runFrom(() => windowsRunningPane(undefined, async () => ROWS_UNDER_PTY_HOST), ['look'])
+    expect(await unproven.code).toBe(5)
+    expect(unproven.out).toEqual([UNPROVEN])
+    expect(unproven.opened).toEqual([])
+    const person = runFrom(() => windowsRunningPane(undefined, async () => ROWS), ['look'])
+    expect(await person.code).toBe(5)
+    expect(person.out).toEqual([EYE_WHY.notAgent])
+    expect(person.opened).toEqual([])
 
     // look: the path once the fake sends the image for its eye.look.
     const look = run(1, ['look'])
