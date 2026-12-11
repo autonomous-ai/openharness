@@ -1,8 +1,12 @@
 import { createHash } from "crypto";
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "fs";
+import {
+  chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync,
+  symlinkSync, utimesSync, writeFileSync,
+} from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
-import { spawnSync } from "child_process";
+import { spawn, spawnSync } from "child_process";
+import { once } from "events";
 import { describe, expect, it } from "vitest";
 
 const script = join(process.cwd(), "src", "app", "flash-circle.sh", "flash-circle.sh");
@@ -200,5 +204,197 @@ describe("/flash-circle.sh esptool install for a circle flash", () => {
     expect(requests).toContain(mirrorUrl);
     expect(requests).not.toContain(".sha256");
     expect(result.status, result.stderr).toBe(0);
+  });
+});
+
+// The cached esptool is checked on every run (#5167): the pin is the archive's sha256, so the archive stays in the cache
+// and the folder that runs is unpacked from it afresh whenever it differs. Offline, --esptool-path on a fake Apple
+// Silicon Mac with a temp cache, the vendor release unreachable and a curl wrapper recording every URL. The pin is the
+// vendor's digest, which no archive made here can have: a shasum wrapper reports the pin for the one archive this test
+// calls the vendor's, and every other file's real sha256, so a wrong archive is still refused on its own hash.
+// Each run waits on the flasher for up to its own 30 s timeout, so that ends a stuck run first, with what it printed.
+describe("/flash-circle.sh checks a cached esptool against its pin", { timeout: 35_000 }, () => {
+  const asset = "esptool-v5.3.1-macos-arm64.tar.gz";
+  const pin = /esptool-v5\.3\.1-macos-arm64\.tar\.gz\)\s+echo ([0-9a-f]{64})/.exec(readFileSync(script, "utf8"))![1];
+  const which = (tool: string) => spawnSync("bash", ["-c", `command -v ${tool}`], { encoding: "utf8" }).stdout.trim();
+  const realCurl = which("curl");
+  const realShasum = which("shasum");
+  const realTar = which("tar");
+
+  // The cached folder: "changed" holds an esptool that is not the vendor's, "unpacked" is the vendor's archive unpacked
+  // as the flasher leaves it, its esptool dated 2001 to show whether a run wrote it again, "stray" is that plus a file
+  // the archive does not hold, and "linked" is that with its esptool a link to the same bytes outside the folder.
+  // "interrupted" is a Ctrl-C to the run while it unpacks the archive into a temp folder to compare.
+  type Plant = {
+    folder?: "changed" | "unpacked" | "stray" | "linked"; archive?: "vendor" | "wrong"; mirror?: boolean;
+    interrupted?: boolean;
+  };
+  const planted = new Date("2001-01-01T00:00:00Z");
+
+  async function esptoolPath({ folder, archive, mirror = false, interrupted = false }: Plant) {
+    const root = mkdtempSync(join(tmpdir(), "harness-flash-cache-"));
+    const bin = join(root, "bin");
+    const cache = join(root, "cache");
+    const dir = join(cache, asset.replace(/\.tar\.gz$/, ""));
+    for (const path of [bin, cache, join(root, "home")]) mkdirSync(path, { recursive: true });
+    const tool = (name: string, body: string) => {
+      writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`);
+      chmodSync(join(bin, name), 0o755);
+    };
+    // A tarball laid out as the vendor's: one folder holding an executable esptool that names itself.
+    const tarball = (name: string, says: string) => {
+      const source = join(root, "src", name);
+      mkdirSync(join(source, "esptool-macos-arm64"), { recursive: true });
+      writeFileSync(join(source, "esptool-macos-arm64", "esptool"), `#!/bin/sh\necho ${says}\n`, { mode: 0o755 });
+      const file = join(root, `${name}.tar.gz`);
+      expect(spawnSync("tar", ["-czf", file, "-C", source, "esptool-macos-arm64"]).status).toBe(0);
+      return file;
+    };
+    const vendor = tarball("vendor", "vendor");
+    const vendorSha = createHash("sha256").update(readFileSync(vendor)).digest("hex");
+    tool("uname", 'case "$1" in -s) echo Darwin ;; -m) echo arm64 ;; *) exit 1 ;; esac');
+    tool("curl", `printf '%s\\n' "$*" >> '${root}/curl.log'\nexec '${realCurl}' "$@"`);
+    tool("shasum", `'${realShasum}' "$@" | sed 's/^${vendorSha} /${pin} /'`);
+    // The temp folder is the system's: a tar that unpacks anywhere but the cache names it, then presses Ctrl-C. The run
+    // leads its own process group, as a terminal's foreground job does, so that reaches all of it and no more.
+    const scratch = join(root, "scratch");
+    if (interrupted) {
+      tool("tar", `case "$4" in '${cache}/'*) ;; *) printf '%s' "$4" > '${scratch}'; kill -INT 0 ;; esac\nexec '${realTar}' "$@"`);
+    }
+    if (mirror) {
+      mkdirSync(join(root, "mirror", "esptool", "5.3.1"), { recursive: true });
+      writeFileSync(join(root, "mirror", "esptool", "5.3.1", asset), readFileSync(vendor));
+    }
+    if (archive) writeFileSync(join(cache, asset), archive === "vendor" ? readFileSync(vendor) : "not the vendor's archive\n");
+    const wrongSha = createHash("sha256").update("not the vendor's archive\n").digest("hex");
+    const binary = join(dir, "esptool-macos-arm64", "esptool");
+    const stray = join(dir, "esptool-macos-arm64", "stray");
+    if (folder === "changed") {
+      mkdirSync(join(dir, "esptool-macos-arm64"), { recursive: true });
+      writeFileSync(binary, "#!/bin/sh\necho planted\n", { mode: 0o755 });
+    } else if (folder) {
+      mkdirSync(dir, { recursive: true });
+      expect(spawnSync("tar", ["-xzf", vendor, "-C", dir]).status).toBe(0);
+      utimesSync(binary, planted, planted);
+      if (folder === "stray") writeFileSync(stray, "not in the archive\n");
+      if (folder === "linked") {
+        renameSync(binary, join(root, "outside"));
+        symlinkSync(join(root, "outside"), binary);
+      }
+    }
+    try {
+      // spawn, not spawnSync: only spawn offers `detached`, which puts the run in a process group of its own.
+      const child = spawn("bash", [script, "--esptool-path"], {
+        timeout: 30_000,
+        detached: true,
+        env: {
+          PATH: `${bin}:/usr/bin:/bin`, HOME: join(root, "home"), HARNESS_FLASHER_CACHE: cache,
+          FLASHER_BASE: `file://${root}/mirror`, ESPTOOL_RELEASE_BASE: `file://${root}/release`,
+          NODE_ENV: process.env.NODE_ENV ?? "test",
+        },
+      });
+      let stdout = "";
+      let stderr = "";
+      child.stdout.setEncoding("utf8").on("data", (chunk: string) => { stdout += chunk; });
+      child.stderr.setEncoding("utf8").on("data", (chunk: string) => { stderr += chunk; });
+      const [status, signal] = await once(child, "close") as [number | null, NodeJS.Signals | null];
+      const result = { status, signal, stdout, stderr };
+      const printed = result.stdout.trim();
+      let runs = "";
+      if (printed) runs = spawnSync(printed, [], { encoding: "utf8" }).stdout.trim();
+      let requests = "";
+      try { requests = readFileSync(join(root, "curl.log"), "utf8"); } catch { /* no request at all */ }
+      return {
+        result, printed, runs, requests, wrongSha, dir,
+        archiveKept: existsSync(join(cache, asset)), folderKept: existsSync(dir), strayKept: existsSync(stray),
+        untouched: statSync(binary, { throwIfNoEntry: false })?.mtimeMs === planted.getTime(),
+        linked: lstatSync(binary, { throwIfNoEntry: false })?.isSymbolicLink() ?? false,
+        scratchLeft: existsSync(scratch) && existsSync(readFileSync(scratch, "utf8")),
+      };
+    } finally {
+      if (existsSync(scratch) && readFileSync(scratch, "utf8")) rmSync(readFileSync(scratch, "utf8"), { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+
+  it("runs no cached esptool that has no archive to check, and deletes its folder", async () => {
+    const { result, printed, folderKept, dir } = await esptoolPath({ folder: "changed" });
+
+    expect(printed, result.stderr).toBe("");
+    expect(folderKept).toBe(false);
+    expect(result.stderr).toContain(`cached esptool ${dir} has no archive to check — fetching again`);
+    // Nothing else to be had offline: the run ends with the reason.
+    expect(result.stderr).toContain("error: no esptool for this machine (esptool-v5.3.1-macos-arm64)");
+    expect(result.status).toBe(1);
+  });
+
+  it("refuses a cached archive that is not the pinned one, naming both hashes, and deletes it and its folder", async () => {
+    const { result, printed, wrongSha, archiveKept, folderKept } = await esptoolPath({ folder: "changed", archive: "wrong" });
+
+    expect(printed, result.stderr).toBe("");
+    expect(result.stderr).toContain(
+      `sha256 mismatch for ${asset} in the cache (pinned ${pin.slice(0, 12)}, got ${wrongSha.slice(0, 12)}) — fetching again`,
+    );
+    expect(archiveKept).toBe(false);
+    expect(folderKept).toBe(false);
+    expect(result.status).toBe(1);
+  });
+
+  it("unpacks a cached archive that matches its pin afresh over a changed binary, and downloads nothing", async () => {
+    const { result, printed, runs, requests, archiveKept } = await esptoolPath({ folder: "changed", archive: "vendor" });
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(printed).toMatch(/\/esptool-v5\.3\.1-macos-arm64\/esptool-macos-arm64\/esptool$/);
+    expect(runs).toBe("vendor");
+    expect(requests).toBe("");
+    expect(archiveKept).toBe(true);
+  });
+
+  // Another run may be running that esptool: a flash, or a Harness Pro script with the path --esptool-path printed. A
+  // binary deleted or rewritten under it ends that run.
+  it("leaves a cached folder that matches its checked archive as it is, and downloads nothing", async () => {
+    const { result, printed, runs, requests, untouched } = await esptoolPath({ folder: "unpacked", archive: "vendor" });
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(printed).toMatch(/\/esptool-v5\.3\.1-macos-arm64\/esptool-macos-arm64\/esptool$/);
+    expect(runs).toBe("vendor");
+    expect(requests).toBe("");
+    expect(untouched).toBe(true);
+  });
+
+  it("unpacks a cached archive that matches its pin afresh over a folder holding a file it does not", async () => {
+    const { result, runs, requests, strayKept, untouched } = await esptoolPath({ folder: "stray", archive: "vendor" });
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(runs).toBe("vendor");
+    expect(requests).toBe("");
+    expect(strayKept).toBe(false);
+    expect(untouched).toBe(false);
+  });
+
+  // A link is compared by the bytes it points at, but is no esptool the flasher will run: kept, it failed every source.
+  it("unpacks a cached archive that matches its pin afresh over a folder holding a link, and downloads nothing", async () => {
+    const { result, runs, requests, linked } = await esptoolPath({ folder: "linked", archive: "vendor" });
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(runs).toBe("vendor");
+    expect(requests).toBe("");
+    expect(linked).toBe(false);
+  });
+
+  it("leaves nothing in the temp folder when a run is interrupted while it compares the cached folder", async () => {
+    const { result, scratchLeft } = await esptoolPath({ folder: "unpacked", archive: "vendor", interrupted: true });
+
+    expect(result.signal, result.stderr).toBe("SIGINT");
+    expect(scratchLeft).toBe(false);
+  });
+
+  it("keeps a download that matches its pin in the cache, for the next run to check", async () => {
+    const { result, runs, requests, archiveKept } = await esptoolPath({ mirror: true });
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(runs).toBe("vendor");
+    expect(requests).toContain(`/mirror/esptool/5.3.1/${asset}`);
+    expect(archiveKept).toBe(true);
   });
 });

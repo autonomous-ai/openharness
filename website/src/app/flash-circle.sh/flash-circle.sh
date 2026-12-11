@@ -35,7 +35,7 @@
 if [ -z "${BASH_VERSION:-}" ]; then exec bash "$0" "$@"; fi
 set -euo pipefail
 
-FLASHER_VERSION="1.3.0"
+FLASHER_VERSION="1.3.1"
 
 # --- Where things live (all overridable; names match scripts/upload-firmware.sh) ---
 GCS_BUCKET="${GCS_BUCKET:-s3-autonomous-upgrade-3}"
@@ -161,23 +161,35 @@ esptool_pinned_sha() {
   esac
 }
 
-# Download <url> into the cache, check it against the pinned <want-sha>, unpack it, and hand back the
-# binary. Returns 1 on any miss so the caller can try the next source.
-esptool_install_from() {  # <url> <want-sha> <asset> <dir>
-  local url="$1" want="$2" asset="$3" dir="$4" tgz got found
-  tgz="$CACHE_DIR/$asset"
-  curl -q -fsL --retry 2 -o "$tgz" "$url" || { rm -f "$tgz"; return 1; }
+# Whether <dir> holds the files of the archive <tgz> and nothing else, byte for byte. The archive holds only files and
+# folders, and diff reads a link as the bytes it points at, so any other entry is a difference. A subshell, so its EXIT
+# trap removes the temp folder however the run ends, a Ctrl-C included, and leaves the script's own traps alone.
+esptool_unpacked() (  # <tgz> <dir>
+  [ -d "$2" ] && [ -z "$(find "$2" ! -type f ! -type d)" ] || exit 1
+  fresh="$(mktemp -d)" && [ -n "$fresh" ] || exit 1
+  trap 'rm -rf "$fresh"' EXIT
+  tar -xzf "$1" -C "$fresh" && diff -r -q "$fresh" "$2" >/dev/null 2>&1
+)
+
+# Check the archive <tgz> against the pinned <want-sha> and hand back the esptool in <dir>, as unpacked from it, for the
+# cache and a download alike. The pin is the archive's sha256, not the binary's: the archive stays in the cache, and the
+# esptool that runs is byte for byte one in an archive checked on this run, never one something else could have changed
+# since. <from> names the archive and <then> what follows a mismatch, in its warning. Returns 1 on any miss.
+esptool_unpack_checked() {  # <tgz> <want-sha> <asset> <dir> <from> <then>
+  local tgz="$1" want="$2" asset="$3" dir="$4" got found
   got="$(sha256_of "$tgz")"
   if [ "$got" != "$want" ]; then
-    rm -f "$tgz"
-    warn "   sha256 mismatch for $asset from $url (pinned ${want:0:12}, got ${got:0:12}) — not installing"
+    rm -f "$tgz"; rm -rf "$dir"
+    warn "   sha256 mismatch for $asset $5 (pinned ${want:0:12}, got ${got:0:12}) — $6"
     return 1
   fi
-  mkdir -p "$dir"
-  # A failed unpack takes the folder with it: a truncated esptool keeps its exec bit, and the cache
-  # lookup would run it next time.
-  tar -xzf "$tgz" -C "$dir" || { rm -f "$tgz"; rm -rf "$dir"; return 1; }
-  rm -f "$tgz"
+  # Unpacked afresh only when <dir> differs from the archive: another run may be running the esptool in it (a second
+  # flash, or a Harness Pro script with the path --esptool-path printed), and a binary rewritten under it ends that run.
+  if ! esptool_unpacked "$tgz" "$dir"; then
+    rm -rf "$dir"; mkdir -p "$dir"
+    # A failed unpack takes the folder and the archive with it: the next run fetches both again.
+    tar -xzf "$tgz" -C "$dir" || { rm -f "$tgz"; rm -rf "$dir"; return 1; }
+  fi
   # A browser download tags files with com.apple.quarantine and Gatekeeper then refuses to run the
   # binary with a message operations cannot act on. curl does not set it; strip it anyway.
   [ "$(uname -s)" = Darwin ] && xattr -dr com.apple.quarantine "$dir" 2>/dev/null || true
@@ -188,18 +200,34 @@ esptool_install_from() {  # <url> <want-sha> <asset> <dir>
   return 0
 }
 
+# Download <url> into the cache and check and unpack it. Returns 1 on any miss so the caller can try
+# the next source.
+esptool_install_from() {  # <url> <want-sha> <asset> <dir>
+  local url="$1" tgz="$CACHE_DIR/$3"
+  curl -q -fsL --retry 2 -o "$tgz" "$url" || { rm -f "$tgz"; return 1; }
+  esptool_unpack_checked "$tgz" "$2" "$3" "$4" "from $url" "not installing"
+}
+
 ESPTOOL=""
-# The pinned esptool for <asset>: from the cache, else the mirror, else the vendor release, each
-# download checked against its pin. Sets ESPTOOL and returns 0, or returns 1 when none can be had.
+# The pinned esptool for <asset>: from the cached archive, else the mirror, else the vendor release,
+# each checked against its pin. Sets ESPTOOL and returns 0, or returns 1 when none can be had.
 pinned_esptool() {  # <asset>
-  local asset="$1" dir found="" pinned
+  local asset="$1" dir tgz pinned
   dir="$CACHE_DIR/${asset%.tar.gz}"
+  tgz="$CACHE_DIR/$asset"
   pinned="$(esptool_pinned_sha "$asset")"
   # Only the pin vouches for an esptool, never the mirror's own .sha256: whoever can write the bucket,
   # or export GCS_BUCKET or FLASHER_BASE, could vouch for their own. With no pin, nothing is
   # downloaded and nothing cached runs: an older flasher installed one on the mirror's word.
-  [ -z "$pinned" ] || found="$(find "$dir" -maxdepth 2 -name esptool -type f -perm -u+x 2>/dev/null | head -1 || true)"
-  if [ -n "$found" ]; then ESPTOOL="$found"; return 0; fi
+  if [ -n "$pinned" ]; then
+    if [ -f "$tgz" ]; then
+      esptool_unpack_checked "$tgz" "$pinned" "$asset" "$dir" "in the cache" "fetching again" && return 0
+    elif [ -e "$dir" ]; then
+      # Every cache a flasher before #5167 left: the folder alone, with nothing to check it against.
+      rm -rf "$dir"
+      warn "   cached esptool $dir has no archive to check — fetching again"
+    fi
+  fi
 
   say ">> installing esptool $ESPTOOL_VERSION ($asset)"
   if [ -z "$pinned" ]; then

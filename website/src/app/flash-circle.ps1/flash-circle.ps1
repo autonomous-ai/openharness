@@ -33,7 +33,7 @@ function EnvOr([string]$Name, [string]$Default) {
   if ($value) { $value } else { $Default }
 }
 
-$FLASHER_VERSION = '1.3.0'
+$FLASHER_VERSION = '1.3.1'
 
 # --- Where things live (all overridable; names match scripts/upload-firmware.sh and flash-circle.sh) ---
 $GCS_BUCKET = EnvOr 'GCS_BUCKET' 's3-autonomous-upgrade-3'
@@ -161,33 +161,114 @@ function Find-Esptool([string]$Dir) {
   if ($file) { $file.FullName } else { $null }
 }
 
-function Install-EsptoolFrom([string]$Url, [string]$Want, [string]$Dir) {
-  $zip = Join-Path $CACHE_DIR $ESPTOOL_ASSET
-  if (-not (Save-Url $Url $zip)) { Remove-Item -LiteralPath $zip -Force -ErrorAction SilentlyContinue; return $false }
-  $got = Get-Sha256 $zip
+# Windows PowerShell 5.1 does not load the zip classes on its own.
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+
+# Whether $Dir holds the files of the zip and nothing else, byte for byte.
+function Test-EsptoolUnpacked([string]$Zip, [string]$Dir) {
+  if (-not (Test-Path -LiteralPath $Dir)) { return $false }
+  # A junction or link, $Dir itself or one in it, is a difference: any program running as this user can make one
+  # without admin, and esptool would then run from a folder the zip never wrote, which can change after this check.
+  # Walked by hand, never into a link: PowerShell 5.1's Get-ChildItem -Recurse follows junctions, so one pointing back
+  # up would loop and one pointing at a drive would list all of it.
+  $items = @()
+  $folders = New-Object System.Collections.Stack
+  $folders.Push((Get-Item -LiteralPath $Dir -Force))
+  while ($folders.Count) {
+    $item = $folders.Pop()
+    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $false }
+    $items += $item
+    if ($item.PSIsContainer) { foreach ($child in @(Get-ChildItem -LiteralPath $item.FullName -Force)) { $folders.Push($child) } }
+  }
+  $archive = [System.IO.Compression.ZipFile]::OpenRead($Zip)
+  try {
+    $entries = @($archive.Entries | Where-Object { $_.Name })
+    if (@($items | Where-Object { -not $_.PSIsContainer }).Count -ne $entries.Count) { return $false }
+    foreach ($entry in $entries) {
+      $file = Join-Path $Dir $entry.FullName
+      if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { return $false }
+      $stream = $entry.Open()
+      try { $hash = (Get-FileHash -InputStream $stream -Algorithm SHA256).Hash } finally { $stream.Dispose() }
+      if ($hash.ToLowerInvariant() -ne (Get-Sha256 $file)) { return $false }
+    }
+    return $true
+  } finally { $archive.Dispose() }
+}
+
+# Windows PowerShell 5.1's Remove-Item -Recurse can delete through a junction, into its target, and .NET Framework's
+# Directory.Delete($Dir, $true) throws on a folder holding one (it calls DeleteVolumeMountPoint, which a junction
+# refuses). So the folder is taken apart by hand: a link goes as itself, never entered; RemoveDirectory on a junction
+# removes the link whatever its target holds. A read-only file or folder goes too, as Remove-Item -Force took it:
+# kept, it would fail every run's delete.
+function Remove-EsptoolItem([IO.FileSystemInfo]$Item) {
+  $link = [bool]($Item.Attributes -band [IO.FileAttributes]::ReparsePoint)
+  # Never on a link: setting its attributes may reach its target.
+  if (-not $link -and ($Item.Attributes -band [IO.FileAttributes]::ReadOnly)) {
+    $Item.Attributes = $Item.Attributes -band -bnot [IO.FileAttributes]::ReadOnly
+  }
+  if ($Item.PSIsContainer) {
+    if (-not $link) { foreach ($child in @(Get-ChildItem -LiteralPath $Item.FullName -Force)) { Remove-EsptoolItem $child } }
+    [IO.Directory]::Delete($Item.FullName)
+  } else {
+    [IO.File]::Delete($Item.FullName)
+  }
+}
+
+function Remove-EsptoolFolder([string]$Dir) {
+  if (Test-Path -LiteralPath $Dir) { Remove-EsptoolItem (Get-Item -LiteralPath $Dir -Force) }
+}
+
+# Check the zip against the pinned sha256 and hand back the esptool.exe in $Dir, as unpacked from it, for the cache and
+# a download alike. The pin is the zip's sha256, not the binary's: the zip stays in the cache, and the esptool.exe that
+# runs is byte for byte one in a zip checked on this run, never one something else could have changed since. $From
+# names the zip and $Then what follows a mismatch, in its warning.
+function Expand-PinnedEsptool([string]$Zip, [string]$Want, [string]$Dir, [string]$From, [string]$Then) {
+  $got = Get-Sha256 $Zip
   if ($got -ne $Want) {
-    Warn "   sha256 mismatch for $ESPTOOL_ASSET from $Url (pinned $($Want.Substring(0, 12)), got $($got.Substring(0, 12))) $Dash not installing"
-    Remove-Item -LiteralPath $zip -Force -ErrorAction SilentlyContinue
+    Warn "   sha256 mismatch for $ESPTOOL_ASSET $From (pinned $($Want.Substring(0, 12)), got $($got.Substring(0, 12))) $Dash $Then"
+    Remove-Item -LiteralPath $Zip -Force -ErrorAction SilentlyContinue
+    Remove-EsptoolFolder $Dir
     return $false
   }
-  if (Test-Path -LiteralPath $Dir) { Remove-Item -LiteralPath $Dir -Recurse -Force }
-  New-Item -ItemType Directory -Force -Path $Dir | Out-Null
-  Expand-Archive -LiteralPath $zip -DestinationPath $Dir -Force
-  Remove-Item -LiteralPath $zip -Force
+  # Unpacked afresh only when $Dir differs from the zip: another flash may be running the esptool.exe in it, and Windows
+  # refuses to delete a running program.
+  if (-not (Test-EsptoolUnpacked $Zip $Dir)) {
+    Remove-EsptoolFolder $Dir
+    # A failed unpack takes the folder and the zip with it: the next run fetches both again.
+    try { [System.IO.Compression.ZipFile]::ExtractToDirectory($Zip, $Dir) } catch {
+      Remove-Item -LiteralPath $Zip -Force -ErrorAction SilentlyContinue
+      Remove-EsptoolFolder $Dir
+      return $false
+    }
+  }
   $found = Find-Esptool $Dir
   if (-not $found) { return $false }
   $script:ESPTOOL = $found
   return $true
 }
 
+function Install-EsptoolFrom([string]$Url, [string]$Want, [string]$Dir) {
+  $zip = Join-Path $CACHE_DIR $ESPTOOL_ASSET
+  if (-not (Save-Url $Url $zip)) { Remove-Item -LiteralPath $zip -Force -ErrorAction SilentlyContinue; return $false }
+  Expand-PinnedEsptool $zip $Want $Dir "from $Url" 'not installing'
+}
+
 function Install-Esptool {
   $dir = Join-Path $CACHE_DIR "esptool\$ESPTOOL_VERSION"
+  $zip = Join-Path $CACHE_DIR $ESPTOOL_ASSET
   $pinned = Get-PinnedEsptoolSha $ESPTOOL_ASSET
   # Only the pin vouches for an esptool, never the mirror's own .sha256: whoever can write the bucket, or set
   # GCS_BUCKET or FLASHER_BASE, could vouch for their own. With no pin, nothing is downloaded and nothing cached
   # runs: an older flasher installed one on the mirror's word.
-  $found = if ($pinned) { Find-Esptool $dir } else { $null }
-  if ($found) { $script:ESPTOOL = $found; return }
+  if ($pinned) {
+    if (Test-Path -LiteralPath $zip) {
+      if (Expand-PinnedEsptool $zip $pinned $dir 'in the cache' 'fetching again') { return }
+    } elseif (Test-Path -LiteralPath $dir) {
+      # Every cache a flasher before #5167 left: the folder alone, with nothing to check it against.
+      Remove-EsptoolFolder $dir
+      Warn "   cached esptool $dir has no archive to check $Dash fetching again"
+    }
+  }
   New-Item -ItemType Directory -Force -Path $CACHE_DIR | Out-Null
   Say ">> installing esptool $ESPTOOL_VERSION ($ESPTOOL_ASSET)"
   if ($pinned) {

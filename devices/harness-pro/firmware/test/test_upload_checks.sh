@@ -35,16 +35,29 @@ app() { python3 -I "$T/mkapp.py" "$@"; }
 # The fake esptool, whatever the file: an ESP32-P4 image for revision v3.0, or the chip line's FAKE_CHIP and the
 # revision line's FAKE_REV when a case sets them. It is where Harness's flasher keeps the Apple Silicon build, in a temp
 # cache, and a fake uname makes this an Apple Silicon Mac: only the build the flasher picks for it is there (#5111).
-# The flasher's mirror and release are an unreachable local port, so a cache miss fails at once.
-ESPTOOL_DIR="$T/cache/esptool-v5.3.1-macos-arm64/esptool-macos-arm64"
-mkdir -p "$ESPTOOL_DIR" "$T/empty"
-cat > "$ESPTOOL_DIR/esptool" <<'SH'
+# The flasher's mirror and release are an unreachable local port, so a cache miss fails at once. It is cached as the
+# flasher keeps it, as the vendor's archive, which the flasher checks against its pin on every run (#5167). No archive
+# made here has the vendor's sha256, so the shasum on PATH reports the pin for this archive, and every other file's
+# real one.
+FLASHER=../../../website/src/app/flash-circle.sh/flash-circle.sh
+ESPTOOL_SRC="$T/tarsrc/esptool-macos-arm64"
+mkdir -p "$ESPTOOL_SRC" "$T/cache" "$T/empty"
+cat > "$ESPTOOL_SRC/esptool" <<'SH'
 #!/bin/sh
 echo "Chip ID: ${FAKE_CHIP:-18 (ESP32-P4)}"
 echo "Minimal chip revision: ${FAKE_REV:-v3.0, (legacy min_rev = 3)}"
 SH
+chmod +x "$ESPTOOL_SRC/esptool"
+tar -czf "$T/cache/esptool-v5.3.1-macos-arm64.tar.gz" -C "$T/tarsrc" esptool-macos-arm64
+REAL_SHASUM="$(command -v shasum)"
+printf '%s %s\n' "$("$REAL_SHASUM" -a 256 "$T/cache/esptool-v5.3.1-macos-arm64.tar.gz" | awk '{print $1}')" \
+    "$(sed -n 's/.*esptool-v5\.3\.1-macos-arm64\.tar\.gz) *echo \([0-9a-f]\{64\}\).*/\1/p' "$FLASHER")" > "$T/pins"
+cat > "$T/bin/shasum" <<SH
+#!/bin/sh
+"$REAL_SHASUM" "\$@" | awk 'NR == FNR { pin[\$1] = \$2; next } \$1 in pin { \$1 = pin[\$1] } { print }' "$T/pins" -
+SH
 printf '#!/bin/sh\ncase "$*" in -s) echo Darwin ;; -m) echo arm64 ;; *) exec /usr/bin/uname "$@" ;; esac\n' > "$T/bin/uname"
-chmod +x "$ESPTOOL_DIR/esptool" "$T/bin/uname"
+chmod +x "$T/bin/shasum" "$T/bin/uname"
 unset ESPTOOL_VERSION   # a maintainer's shell may export it
 export HARNESS_FLASHER_CACHE="$T/cache" FLASHER_BASE=http://127.0.0.1:9 ESPTOOL_RELEASE_BASE=http://127.0.0.1:9
 
