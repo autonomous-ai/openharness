@@ -241,44 +241,76 @@ def store_checks_files(root):
 
 
 def max_build_cmakelists(root):
-    """The Max's CMakeLists.txt files max_build_reads parses, each with the bases its paths start from: main/'s, and
-    every bootloader component's (IDF links each one into the bootloader by itself)."""
+    """The Max's CMakeLists.txt files its build_reads parses, each with the bases its paths start from (main/'s, and
+    every bootloader component's: IDF links each one into the bootloader by itself) and the files it compiles unnamed
+    (none: the Max names its sources)."""
     pro, fw = (root / "devices/harness-pro/firmware").resolve(), (root / "devices/harness-max/firmware").resolve()
-    return [(fw / "main/CMakeLists.txt", {"${PRO_MAIN}": pro / "main", "${PRO_FW}": pro, '"': fw / "main"}),
-            *((path, {"${PRO_FW}": pro}) for path in sorted(fw.glob("bootloader_components/*/CMakeLists.txt")))]
+    return [(fw / "main/CMakeLists.txt", {"${PRO_MAIN}": pro / "main", "${PRO_FW}": pro, '"': fw / "main"}, ()),
+            *((path, {"${PRO_FW}": pro}, ()) for path in sorted(fw.glob("bootloader_components/*/CMakeLists.txt")))]
 
 
 def max_build_reads(root):
-    """The Pro's files Harness Max's builds read: each path in the Pro its main/CMakeLists.txt, each bootloader
-    component's CMakeLists.txt and its test scripts name,
-    and each file a quoted #include reaches through the folders named in the same command (CMakeLists.txt is one; a
-    script, one per line, with the words of each array it expands). A quoted path in CMakeLists.txt is in the Max's
-    main/."""
+    """The Pro's files Harness Max's builds read: build_reads over its CMakeLists.txt files and test scripts."""
     pro, fw = (root / "devices/harness-pro/firmware").resolve(), (root / "devices/harness-max/firmware").resolve()
-    commands = [(path.read_text(), bases) for path, bases in max_build_cmakelists(root)]
-    for script in ("test/run.sh", "test/golden.sh"):
-        text = (fw / script).read_text().replace("\\\n", " ")
+    bases = {"$pro": pro, "$fw": fw, "$here": fw / "test"}
+    return build_reads(root, fw, max_build_cmakelists(root),
+                       [(fw / script, bases, ()) for script in ("test/run.sh", "test/golden.sh")])
+
+
+def eye_build_cmakelists(root):
+    """The Eye's CMakeLists.txt its build_reads parses: main/'s, whose quoted paths start from main/, the dial's main/
+    or the Pro's firmware/, and which compiles every source under main/ by a glob, not by name."""
+    eye, dial, pro = eye_folders(root)
+    return [(eye / "main/CMakeLists.txt", {"${DIAL_MAIN}": dial / "main", "${PRO_FW}": pro, '"': eye / "main"},
+             sorted(path for path in (eye / "main").rglob("*") if path.is_file()))]
+
+
+def eye_folders(root):
+    return tuple((root / f"devices/{name}/firmware").resolve() for name in ("harness-eye", "harness-device", "harness-pro"))
+
+
+def eye_build_reads(root):
+    """The Pro's and the dial's files Harness Eye's builds read: build_reads over main/CMakeLists.txt and the test
+    scripts (golden.sh builds through eye_render.sh), which compile every source under main/ and test/ by a glob."""
+    eye, dial, pro = eye_folders(root)
+    bases = {"$pro": pro, "$dial": dial, "$fw": eye, "$here": eye / "test"}
+    seeds = sorted(path for folder in ("main", "test") for path in (eye / folder).rglob("*") if path.is_file())
+    return build_reads(root, eye, eye_build_cmakelists(root),
+                       [(eye / script, bases, seeds) for script in ("test/run.sh", "test/golden.sh", "test/eye_render.sh")])
+
+
+def build_reads(root, fw, bases, scripts):
+    """The files outside a device's firmware folder fw that its builds read: each path its CMakeLists.txt files
+    (`bases`: each with the bases its paths start from and the files it compiles without naming them) and its test
+    scripts (`scripts`: the same, for each script) name, and each file a quoted #include reaches from those through the
+    folders named in the same command (CMakeLists.txt is one; a script, one per line, with the words of each array it
+    expands). A quoted path in CMakeLists.txt is in the device's main/."""
+    commands = [(path.read_text(), named, seeds) for path, named, seeds in bases]
+    for script, named, seeds in scripts:
+        text = script.read_text().replace("\\\n", " ")
         # An array set over several lines (run.sh's voice_inc) names the include folders of the command that expands it.
         # The match ends at the first `)`, so an array must not hold one.
         arrays = {name: words.replace("\n", " ") for name, words in re.findall(r"(?m)^(\w+)=\(([^)]*)\)", text)}
         text = re.sub(r"\$\{(\w+)\[@\]\}", lambda found: arrays.get(found[1], found[0]), text)
-        commands += [(line, {"$pro": pro, "$fw": fw, "$here": fw / "test"}) for line in text.splitlines()]
+        commands += [(line, named, seeds) for line in text.splitlines()]
     read = set()
-    for text, bases in commands:
-        named = [(bases[base] / path).resolve()
-                 for base, path in re.findall(rf"({'|'.join(map(re.escape, bases))})/?([\w./-]+)", text)]
+    for text, named_bases, seeds in commands:
+        named = [(named_bases[base] / path).resolve()
+                 for base, path in re.findall(rf"({'|'.join(map(re.escape, named_bases))})/?([\w./-]+)", text)]
         folders = [path for path in dict.fromkeys(named) if path.is_dir()]
-        todo, seen = [path for path in named if path.is_file()], set()
+        # Seeds walked in a command that names folders follow their own folder's includes too: one that names none adds
+        # nothing.
+        todo, seen = [path for path in named if path.is_file()] + (list(seeds) if folders else []), set()
         while todo:
             source = todo.pop()
             if source in seen:
                 continue
             seen.add(source)
-            if pro in source.parents:
+            if fw not in source.parents:
                 read.add(source.relative_to(root.resolve()).as_posix())
             if source.suffix in (".c", ".h", ".inc"):
                 for name in re.findall(r'(?m)^\s*#\s*include\s+"([^"]+)"', source.read_text()):
-                    todo += [folder / name for folder in (source.parent, *folders) if (folder / name).is_file()]
+                    todo += [(folder / name).resolve() for folder in (source.parent, *folders) if (folder / name).is_file()]
     return read
 
 
@@ -419,7 +451,7 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(planner.select(["devices/harness-pro/firmware/main/app/pro_app.c"])[0],
                          {"cli", "firmware", "pro"} | scan)
         self.assertEqual(planner.select(["devices/harness-pro/firmware/main/display/terminal.c"])[0],
-                         {"cli", "firmware", "pro", "max"} | scan)
+                         {"cli", "firmware", "pro", "max", "eye"} | scan)
         self.assertEqual(planner.select(["devices/harness-device/firmware/main/main.c"])[0], {"firmware"} | scan)
         # A Pro change on main is an input of Max's result, so Update branch does not reuse it.
         self.assertTrue(planner.reads("max", "devices/harness-pro/firmware/main/display/terminal.h"))
@@ -444,7 +476,7 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual([p for p in read if "/c5_hold/" in p], [])
         # A Max CMakeLists.txt that names the Pro is parsed above or its reads are listed by hand below; one that is
         # neither would read Pro files the scan never sees.
-        parsed = {path.relative_to(REPOSITORY.resolve()).as_posix() for path, _ in max_build_cmakelists(REPOSITORY)}
+        parsed = {path.relative_to(REPOSITORY.resolve()).as_posix() for path, _, _ in max_build_cmakelists(REPOSITORY)}
         by_hand = {"devices/harness-max/firmware/CMakeLists.txt"}
         cmakelists = subprocess.check_output(["git", "ls-files", "-z", "--", "devices/harness-max/*CMakeLists.txt"],
                                              cwd=REPOSITORY, text=True).split("\0")
@@ -481,6 +513,77 @@ class SelectionTests(unittest.TestCase):
             for text in texts:
                 with self.subTest(job=job, text=text):
                     self.assertIn(text, jobs.get(job, ""))
+
+    def test_harness_eye_runs_its_own_jobs_on_its_own_paths_and_on_the_shared_files_it_compiles(self):
+        # The Eye compiles the Pro's compositor and the dial's cable where they are: a PR that changes one of those runs
+        # the Eye's jobs too (PR_READS), any other Pro or dial change runs none. An Eye PR updated from main reruns them
+        # after any Pro or dial firmware change there (DEPENDS).
+        self.assertEqual(planner.JOBS["eye"], {"eye-host-checks", "eye-firmware-build", "eye-golden"})
+        self.assertEqual(planner.MANUAL["eye"], {"eye"})
+        self.assertEqual(planner.owners("devices/harness-eye/firmware/main/core/eye_machine.c"), {"firmware", "eye"})
+        self.assertEqual(planner.select(["devices/harness-eye/firmware/main/core/eye_machine.c"])[0],
+                         {"firmware", "eye", "cross-read-scan"})
+        for path in ("devices/harness-pro/firmware/main/display/pro_frame.c", "devices/harness-device/firmware/main/cable_frame.c",
+                     "devices/harness-device/firmware/main/hello_pace.c",
+                     "devices/harness-device/firmware/test/vectors/cable_frame.txt"):
+            with self.subTest(path=path):
+                self.assertIn("eye", planner.select([path])[0])
+        self.assertNotIn("eye", planner.select(["devices/harness-pro/firmware/main/app/pro_app.c"])[0])
+        # A Pro or dial change on main is an input of the Eye's result, so Update branch does not reuse it.
+        self.assertTrue(planner.reads("eye", "devices/harness-pro/firmware/main/app/pro_app.c"))
+        self.assertTrue(planner.reads("eye", "devices/harness-device/firmware/main/main.c"))
+        self.assertFalse(planner.reads("pro", "devices/harness-eye/firmware/main/core/eye_machine.c"))
+
+    def test_every_shared_file_the_eye_builds_read_selects_eye(self):
+        # A Pro or dial file the Eye starts to compile or include must run the Eye's jobs on a PR that changes only it,
+        # or that PR breaks the Eye's build unseen until the next Eye PR.
+        full_checkout(self, "devices/harness-eye/firmware", "devices/harness-pro/firmware", "devices/harness-device/firmware")
+        read = eye_build_reads(REPOSITORY)
+        for path in ("devices/harness-pro/firmware/main/display/pro_frame.c", "devices/harness-pro/firmware/main/display/terminal.h",
+                     "devices/harness-pro/firmware/main/pod/pod_draw.c", "devices/harness-pro/firmware/scripts/gen_fonts.py",
+                     "devices/harness-pro/firmware/fonts/LiberationSans-Regular.ttf",
+                     "devices/harness-pro/firmware/test/host_esp/esp_log.h",
+                     "devices/harness-device/firmware/main/cable_frame.c", "devices/harness-device/firmware/main/hello_pace.c",
+                     "devices/harness-device/firmware/scripts/gen_cable_vectors.py",
+                     "devices/harness-device/firmware/test/test_cable_frame.c",
+                     "devices/harness-device/firmware/test/vectors/cable_frame.txt"):
+            self.assertIn(path, read)
+        self.assertNotIn("devices/harness-pro/firmware/main/app/pro_app.c", read)
+        # An Eye CMakeLists.txt that names the Pro or the dial is parsed above; one that is not would read files the scan
+        # never sees.
+        parsed = {path.relative_to(REPOSITORY.resolve()).as_posix() for path, _, _ in eye_build_cmakelists(REPOSITORY)}
+        cmakelists = subprocess.check_output(["git", "ls-files", "-z", "--", "devices/harness-eye/*CMakeLists.txt"],
+                                             cwd=REPOSITORY, text=True).split("\0")
+        for path in sorted(path for path in cmakelists
+                           if path and re.search(r"harness-(pro|device)", (REPOSITORY / path).read_text())):
+            with self.subTest(cmakelists=path):
+                self.assertIn(path, parsed)
+        for path in sorted(read):
+            with self.subTest(path=path):
+                self.assertIn("eye", planner.select([path])[0])
+
+    def test_harness_eye_adds_jobs_of_its_own(self):
+        workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml").read_text()
+        jobs = dict(re.findall(r"(?m)^  ([\w-]+):\n((?:(?:    .*)?\n)+)", workflow))
+        # An Eye failure never fails a Dial, Pro or Max job: no job's definition names the Eye.
+        for job in ("firmware-checks", "pro-firmware-build", "pro-golden", "max-host-checks", "max-firmware-build",
+                    "max-golden"):
+            with self.subTest(job=job):
+                self.assertNotIn("harness-eye", jobs[job])
+                self.assertNotIn("eye", re.findall(r"needs\.plan\.outputs\.(\w+)", jobs[job]))
+        # The Eye's host contracts run in its own job, set up as the firmware host job is; its image must fit factory,
+        # and its golden is checked on macOS arm64, where it is recorded, as the Pro's.
+        for job, texts in {"eye-host-checks": ("needs.plan.outputs.eye == 'true'", "clang-18", "pillow==12.1.1",
+                                               "components/json", "bash devices/harness-eye/firmware/test/run.sh"),
+                           "eye-firmware-build": ("needs.plan.outputs.eye == 'true'", "espressif/idf:v5.5.4",
+                                                  "harness_eye.bin", "factory"),
+                           "eye-golden": ("needs.plan.outputs.eye == 'true'", "macos-15", "pillow==12.1.1",
+                                          "PRO_FONT: fonts/LiberationSans-Regular.ttf",
+                                          "bash test/golden.sh --check")}.items():
+            for text in texts:
+                with self.subTest(job=job, text=text):
+                    self.assertIn(text, jobs.get(job, ""))
+        self.assertIn("eye-host-checks, eye-firmware-build, eye-golden", jobs["required"])
 
     def test_the_maxs_hello_flip_runs_the_upload_guards_test(self):
         # upload-firmware.sh refuses a Max release unless the Max's main/CMakeLists.txt defines CABLE_HELLO_OTA=1, and the
@@ -2256,7 +2359,7 @@ class HarnessMaxPlanTests(ReuseFixture):
         self.assertFalse(self.MAX_JOBS & set(plan["required_jobs"]))
 
     def test_a_pro_change_the_max_compiles_requires_the_max_jobs(self):
-        head = self.branch(self.base, ["devices/harness-pro/firmware/main/display/terminal.c"], "pro-compositor")
+        head = self.branch(self.base, ["devices/harness-pro/firmware/main/cable/pro_cable.c"], "pro-cable")
         plan = self.plan(head, self.base)
         self.assertEqual(plan["suites"], ["cli", "cross-read-scan", "firmware", "max", "pro"])
         self.assertEqual(plan["required_jobs"], sorted({"process-checks", "firmware-checks", "cross-read-scan"}
@@ -3000,6 +3103,7 @@ class FullCheckoutTests(unittest.TestCase):
     """The tests ci.yml's cross-read-scan job runs on a full checkout, with CROSS_READ_SCAN_REQUIRED=1."""
     NAMES = ("SelectionTests.test_every_desktop_file_the_phone_tests_read_selects_mobile",
              "SelectionTests.test_every_pro_file_the_max_builds_read_selects_max",
+             "SelectionTests.test_every_shared_file_the_eye_builds_read_selects_eye",
              "SelectionTests.test_the_maxs_hello_flip_runs_the_upload_guards_test",
              "SelectionTests.test_every_file_the_pro_sim_build_reads_selects_cli",
              "SelectionTests.test_every_file_the_daemon_helper_loads_selects_daemons",
