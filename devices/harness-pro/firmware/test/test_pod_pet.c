@@ -736,8 +736,140 @@ static void pet_test_black_rim_gone(void)
         CHECK(diff >= 500 && lb < la);
     }
 }
+// ---- the holiday look (#5141) ----
+
+// Whether run r is a holiday sprite: the player draws nothing else crisp (pod_cell16_crisp).
+static bool xmas_sprite(const ht_run_t *r) { return r->pro_kind == POD_CELL && r->text[2] == 1; }
+enum { DRAW_CARD, DRAW_ROOM, DRAW_FLAT_BLACK, DRAW_FLAT_GREY, DRAW_KINDS };
+static void xmas_draw(ht_scene_t *s, int how, const char *eng, pod_scene_t scene, uint32_t t)
+{
+    ht_scene_clear(s, 0);
+    if (how == DRAW_CARD) pod_pet_draw(s, 37, 91, 134, eng, scene, t, 0, 8);
+    else if (how == DRAW_ROOM) pod_pet_draw_black(s, 250, 270, 260, eng, scene, t, 0, 16);
+    else pod_pet_draw_flat(s, 40, 60, 168, eng, scene, t, 0, how == DRAW_FLAT_BLACK ? 0x000000 : 0x2a2b2c, 8);
+}
+// In season every Claude and Codex step gains exactly one run, its holiday sprite, straight after the step's frame, crisp, at the
+// frame's zoom; every other run is today's to the byte. Out of season (and once it is switched off again) every run is today's.
+static void pet_test_xmas_sprite(void)
+{
+    static const char *const all[] = {"claude", "codex", "muse"};
+    for (unsigned e = 0; e < 3; e++)
+        for (unsigned k = 0; k < NSCENES; k++)
+            for (int how = 0; how < DRAW_KINDS; how++)
+                for (uint32_t t = 0; t <= 4000; t += 97) {
+                    static ht_scene_t today, xmas, again;
+                    pod_pet_season(false);
+                    xmas_draw(&today, how, all[e], scenes[k], t);
+                    const unsigned runs = pod_pet_runs(all[e], scenes[k]);
+                    pod_pet_season(true);
+                    xmas_draw(&xmas, how, all[e], scenes[k], t);
+                    CHECK(pod_pet_runs(all[e], scenes[k]) - runs == (unsigned)(xmas.count - today.count));
+                    pod_pet_season(false);
+                    xmas_draw(&again, how, all[e], scenes[k], t);
+                    CHECK(again.count == today.count && !memcmp(again.runs, today.runs, sizeof today.runs[0] * (size_t)today.count));
+                    if (e == 2) {   // Muse has no holiday art
+                        CHECK(xmas.count == today.count && !memcmp(xmas.runs, today.runs, sizeof today.runs[0] * (size_t)today.count));
+                        continue;
+                    }
+                    CHECK(xmas.count == today.count + 1);
+                    int at = -1;
+                    for (int i = 0; i < xmas.count; i++) if (xmas_sprite(&xmas.runs[i])) { CHECK(at < 0); at = i; }
+                    CHECK(at >= 1);
+                    for (int i = 0, j = 0; i < xmas.count; i++)
+                        if (i != at) CHECK(!memcmp(&xmas.runs[i], &today.runs[j++], sizeof xmas.runs[0]));
+                    const ht_run_t *frame = &xmas.runs[at - 1], *hat = &xmas.runs[at];
+                    const ht_cell_frame_t *ff = frame->bitmap.asset;
+                    CHECK(frame->pro_kind == POD_CELL && hat->pro_kind == POD_CELL && hat->text[2] == 1);   // crisp
+                    CHECK(hat->radius == frame->radius && hat->text[1] == frame->text[1]);                  // the frame's zoom
+                    CHECK(ff->cols * ff->rows >= 40 * 40);                                                   // after the frame, not a prop
+                }
+    pod_pet_season(false);
+}
+// The sprite sits where the generator measured it: at the room's 2x the hat's brim is on Claude's head, not beside it. Each scene's
+// art is drawn at least once in a loop (no scene stands bare), and the room's rise (its bubbles' clearance) is its own reach.
+static void pet_test_xmas_place(void)
+{
+    pod_pet_season(true);
+    for (unsigned e = 0; e < 2; e++)
+        for (unsigned k = 0; k < NSCENES; k++) {
+            int reach = 0, h = pod_pet_ink_h(engines[e], scenes[k], scenes[k] == POD_SCENE_WORK_ALT ? 280 : 260, 16);
+            bool inked = false;
+            for (uint32_t t = 0; t <= 6000; t += 33) {
+                static ht_scene_t s;
+                const int side = scenes[k] == POD_SCENE_WORK_ALT ? 280 : 260;
+                ht_scene_clear(&s, 0);
+                pod_pet_draw_black(&s, 0, 0, side, engines[e], scenes[k], t, 0, 16);
+                const ht_run_t *hat = &s.runs[s.count - 1];
+                for (int i = 0; i < s.count; i++) if (xmas_sprite(&s.runs[i])) hat = &s.runs[i];
+                const ht_cell_frame_t *f = hat->bitmap.asset;
+                if (f->cols * f->rows <= 1) continue;
+                inked = true;
+                const int ink_top = -side / 2 + (2 * side - h) / 2;   // the 2x square is (-side / 2, -side / 2, 2 * side)
+                if (ink_top - hat->y > reach) reach = ink_top - hat->y;
+            }
+            CHECK(inked);
+            CHECK(pod_pet_xmas_rise(engines[e], scenes[k]) == reach);
+        }
+    pod_pet_season(false);
+    CHECK(pod_pet_xmas_rise("claude", POD_SCENE_REST) == 0);
+}
+// The "?" bubble beside the asking pet is where it is today: the hat does not push it.
+static void pet_test_xmas_ask_bubble(void)
+{
+    for (unsigned e = 0; e < 2; e++)
+        for (uint32_t t = 0; t < 2000; t += 111) {
+            static ht_scene_t a, b;
+            pod_pet_season(false);
+            ask_draw(&a, engines[e], t, 16);
+            pod_pet_season(true);
+            ask_draw(&b, engines[e], t, 16);
+            pod_pet_season(false);
+            CHECK(ask_has_bubble(&a) && ask_has_bubble(&b));
+            CHECK(!memcmp(&a.runs[ask_run(&a)], &b.runs[ask_run(&b)], sizeof a.runs[0]));
+        }
+}
+// Snow: out of season nothing and no wake; in season POD_SNOW_FLAKES white squares of 2 or 4 px inside the 2x square, moving
+// only on the 66 ms beat and looping.
+static void pet_test_xmas_snow(void)
+{
+    static ht_scene_t s, b;
+    pod_pet_season(false);
+    ht_scene_clear(&s, 0);
+    pod_pet_snow(&s, 250, 270, 260, 1234);
+    CHECK(s.count == 0 && pod_pet_snow_next_ms(1234) == UINT32_MAX);
+    pod_pet_season(true);
+    unsigned moved = 0;
+    for (uint32_t t = 0; t < 9000; t += 33) {
+        ht_scene_clear(&s, 0);
+        pod_pet_snow(&s, 250, 270, 260, t);
+        CHECK(s.count == POD_SNOW_FLAKES);
+        for (int i = 0; i < s.count; i++) {
+            const ht_run_t *r = &s.runs[i];
+            CHECK(r->fg == ht_rgb(0xF6F3EE) && r->w == r->pro_height && (r->w == 2 || r->w == 4));
+            CHECK(r->x >= 120 && r->y >= 140 && r->x + r->w <= 120 + 520 && r->y + r->pro_height <= 140 + 520);
+        }
+        const uint32_t next = pod_pet_snow_next_ms(t);
+        CHECK(next >= 1 && next <= POD_PH_ANIM_MS && (t + next) % POD_PH_ANIM_MS == 0);
+        ht_scene_clear(&b, 0);
+        pod_pet_snow(&b, 250, 270, 260, t + next - 1);   // the same beat: the same flakes
+        CHECK(!memcmp(s.runs, b.runs, sizeof s.runs[0] * POD_SNOW_FLAKES));
+        ht_scene_clear(&b, 0);
+        pod_pet_snow(&b, 250, 270, 260, t + next);
+        moved += memcmp(s.runs, b.runs, sizeof s.runs[0] * POD_SNOW_FLAKES) != 0;
+        ht_scene_clear(&b, 0);
+        pod_pet_snow(&b, 250, 270, 260, t + 60 * POD_PH_ANIM_MS);   // it loops, every 60 beats
+        CHECK(!memcmp(s.runs, b.runs, sizeof s.runs[0] * POD_SNOW_FLAKES));
+    }
+    CHECK(moved > 100);
+    pod_pet_season(false);
+}
+
 int main(void)
 {
+    pet_test_xmas_sprite();
+    pet_test_xmas_place();
+    pet_test_xmas_ask_bubble();
+    pet_test_xmas_snow();
     pet_test_black_twin();
     pet_test_black_waves();
     pet_test_black_layout_same();

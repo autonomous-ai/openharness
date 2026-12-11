@@ -4687,7 +4687,50 @@ static void needs_check_takes_no_touch(void) {
 }
 
 
+// The holiday look (#5141): the glue switches it by the device's local date alone, on every render: the hat (the one crisp run) and
+// the room's snow from 1 to 25 December, today's look outside it and while the wall clock is unset.
+static int crisp_runs(void) { int n = 0; for (int i = 0; i < S.count; i++) n += S.runs[i].pro_kind == POD_CELL && S.runs[i].text[2]; return n; }
+static int flakes(void) {
+    int n = 0;
+    for (int i = 0; i < S.count; i++) n += S.runs[i].pro_kind < POD_KIND_BASE && S.runs[i].fg == ht_rgb(0xF6F3EE) && (S.runs[i].w == 2 || S.runs[i].w == 4);
+    return n;
+}
+static void xmas_by_the_wall(void) {
+    fresh();
+    to_agent(0, 1);   // a2, Codex, resting: its room
+    render(2000);
+    const uint32_t today = pod_view_next_ms(&U.nav, &U.model, 2000);
+    CHECK(crisp_runs() == 0 && flakes() == 0);
+    pod_model_wall(&U.model, 1797163200u, 0, true, 2000);   // 13 Dec
+    render(2000);
+    CHECK(crisp_runs() == 1 && flakes() == POD_SNOW_FLAKES);
+    CHECK(pod_view_next_ms(&U.nav, &U.model, 2000) <= POD_PH_ANIM_MS);   // the snow moves on the beat
+    act(POD_A_TALK, 0);   // Talk: the same pet, the same snow
+    render(2000);
+    CHECK(top()->view == POD_V_TALK && crisp_runs() == 1 && flakes() == POD_SNOW_FLAKES);
+    pod_nav_init(&U.nav);
+    to_agent(0, 1);
+    pod_model_wall(&U.model, 1796083199u, 0, true, 2000);   // 30 Nov 23:59:59
+    render(2000);
+    CHECK(crisp_runs() == 0 && flakes() == 0 && pod_view_next_ms(&U.nav, &U.model, 2000) == today);
+    render(3000);   // a second on, it is 1 December
+    CHECK(crisp_runs() == 1);
+    pod_model_wall(&U.model, 1798243200u, 0, true, 3000);   // 26 Dec
+    render(3000);
+    CHECK(crisp_runs() == 0 && flakes() == 0);
+    // The cards draw the hat but no snow: Home's Working card (a1, Claude, works).
+    pod_model_wall(&U.model, 1797163200u, 0, true, 3000);
+    pod_nav_init(&U.nav);
+    act(POD_A_SCROLL, POD_HOME_WORKING);
+    render(3000);
+    CHECK(crisp_runs() >= 1 && flakes() == 0);
+    pod_model_reset(&U.model);   // no wall: out of season again for the tests after this one
+    render(3000);
+    CHECK(crisp_runs() == 0);
+}
+
 int main(void) {
+    xmas_by_the_wall();
     notify_while_looking();
     overview_pages();
     bottom_up_goes_back();
