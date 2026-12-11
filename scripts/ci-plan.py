@@ -893,6 +893,17 @@ def select(paths, present=None):
 
 
 CI_WORKFLOW = ".github/workflows/ci.yml"
+# The planner itself keeps its own selection (ALSO: the cross-read scan, plus select()): how main's planner judges
+# every PR is handled apart, and a change to these files already needs two reviews.
+PLANNER_FILES = frozenset({"scripts/ci-plan.py", "scripts/local-checks.py", "scripts/record-ci-validation.py"})
+
+
+def runs_every_suite(path):
+    """Whether a change to the path runs every suite: anything under .github/ or scripts/, and the Makefile, but the
+    planner's own scripts and scripts/tests/, which keep their own selection."""
+    if path in PLANNER_FILES or path.startswith("scripts/tests/"):
+        return False
+    return path == "Makefile" or path.startswith((".github/", "scripts/"))
 
 
 def covers(entry, path):
@@ -1418,9 +1429,10 @@ def make_plan(root, event_name, event, scope="full", source=None, evidence=None,
         paths = changed_paths(root, base, head)
         present = set(changed_paths(root, base, head, present_only=True))
         suites, reasons = select(paths, present)
-        if CI_WORKFLOW in paths:
+        every = [path for path in paths if runs_every_suite(path)]
+        if every:
             suites = set(SUITES)
-            reasons[CI_WORKFLOW] = sorted(SUITES)
+            reasons.update({path: sorted(SUITES) for path in every})
         if event_name == "merge_group":
             suites = set()  # The PR run tested these changes; releases test the rest.
     else:

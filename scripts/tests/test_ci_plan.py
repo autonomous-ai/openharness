@@ -1931,12 +1931,12 @@ class GitPlanTests(unittest.TestCase):
     def test_sparse_checkout_keeps_complete_component_selection(self):
         self.write("cli/src/changed.ts")
         self.write("desktop/lib/changed.dart")
-        self.write("scripts/planner.py")
+        self.write("scripts/tests/planner.py")
         self.commit()
         self.git("sparse-checkout", "set", ".github", "scripts")
         self.assertFalse((self.root / "cli/src/changed.ts").exists())
         plan = self.plan()
-        self.assertEqual(plan["paths"], ["cli/src/changed.ts", "desktop/lib/changed.dart", "scripts/planner.py"])
+        self.assertEqual(plan["paths"], ["cli/src/changed.ts", "desktop/lib/changed.dart", "scripts/tests/planner.py"])
         self.assertEqual(plan["suites"], ["cli", "companions", "cross-read-scan", "desktop", "pty"])
 
     def test_rename_selects_old_and_new_components(self):
@@ -2642,7 +2642,8 @@ class ReuseTests(ReuseFixture):
                 (["mobile/lib/app.dart", "backend/src/app.ts"], [f"backend/src/{odd}"],
                  lambda plan: plan["reuse"]["rerun"]["backend"]),
                 (["mobile/lib/app.dart"], [f".github/{odd}"], lambda plan: plan["reuse"]["reason"]),
-                (["mobile/lib/app.dart", f".github/{odd}"], ["backend/src/app.ts"], lambda plan: plan["reuse"]["reason"])):
+                (["mobile/lib/app.dart", f"scripts/tests/{odd}"], ["backend/src/app.ts"],
+                 lambda plan: plan["reuse"]["reason"])):
             with self.subTest(pr=pr_paths, main=main_paths):
                 _, main, head = self.scenario(pr_paths, main_paths)
                 text = reason(self.plan(head, main))

@@ -70,10 +70,6 @@ jobs:
       backend: ${{ steps.select.outputs.backend }}
       companions: ${{ steps.select.outputs.companions }}
       website: ${{ steps.select.outputs.website }}
-      experience: ${{ steps.select.outputs.experience }}
-      authoring: ${{ steps.select.outputs.authoring }}
-      home-assistant: ${{ steps.select.outputs.home-assistant }}
-      desktop-logging: ${{ steps.select.outputs.desktop-logging }}
       os: ${{ steps.select.outputs.os }}
       provider: ${{ steps.select.outputs.provider }}
       firmware: ${{ steps.select.outputs.firmware }}
