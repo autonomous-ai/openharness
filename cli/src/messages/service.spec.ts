@@ -8,7 +8,7 @@ import { HACHI_ID } from '../dsh/builtinIds.js'
 import { fakeCore } from '../testing/fakeCore.js'
 import { PaneInbox } from './inbox.js'
 import { deliveryKey, FYI_REASON, MAX_BACKOFF_MS, PUMP_MS } from './mailbox.js'
-import { header, LEADER_ROLE, LIMITS, LONG_TEXT, longAdvice, MessageError, parseMessage, RULES, WORKER_ROLE, type Message } from './model.js'
+import { header, LIMITS, LONG_TEXT, longAdvice, MessageError, parseMessage, RULES, type Message } from './model.js'
 import type { Rpc } from './rpc.js'
 import { HELD_OFF_REASON, HELD_OUTSIDE_MS, MESSAGES_OFF_TEXT, REMOTE_STATUS_MS, SETTING_FRESH_MS, startAgentMessages, SWEEP_AFTER_MS, TICK_MS, WHO_MS } from './service.js'
 import { MessageStore } from './store.js'
@@ -1039,18 +1039,18 @@ describe('the roster note and the directory', () => {
     t.service.stop()
   })
 
-  it('tells every harness of an unshared tab who leads it, as the tab setting lists it: the leader its role, the others theirs', async () => {
+  it('a tab listing that names a leader gives no harness a role line', async () => {
     vi.useFakeTimers()
-    const tabs = [{ id: 'app', name: 'app', leader: { machineId: 'm1', agentId: 'lead' } as { machineId: string; agentId: string } | null,
+    // A backend from before #5165 still lists the tab's leader: no note reads it.
+    const tabs = [{ id: 'app', name: 'app', leader: { machineId: 'm1', agentId: 'lead' },
       panes: [{ machineId: 'm1', agentId: 'lead' }, { machineId: 'm1', agentId: 'api' }, { machineId: 'm2', agentId: 'phone' }] }]
     const t = setup({ tabs })
     const roster = async (pane: string) => String((await t.ask({ action: 'send', pane })).roster)
-    // The leader is told it leads; its teammates, on this machine, by the name they reach it by. No shared tab's lines.
     expect(await roster('%1')).toBe(['[Harness] Agent Messages are on in your account. Teammates in tab "app":', '  api-api     Claude Code · studio · api',
-      '  phone-phon  Claude Code · laptop · app', RULES, LEADER_ROLE].join('\n'))
+      '  phone-phon  Claude Code · laptop · app', RULES].join('\n'))
     expect(await roster('%2')).toBe(['[Harness] Agent Messages are on in your account. Teammates in tab "app":', '  lead-lead   Codex · studio · lead',
-      '  phone-phon  Claude Code · laptop · app', RULES, WORKER_ROLE('lead-lead')].join('\n'))
-    // The notes in each agent's inbox say it too.
+      '  phone-phon  Claude Code · laptop · app', RULES].join('\n'))
+    // The notes in each agent's inbox are the same.
     t.service.start()
     await vi.advanceTimersByTimeAsync(0)
     await vi.advanceTimersByTimeAsync(TICK_MS)
@@ -1061,27 +1061,7 @@ describe('the roster note and the directory', () => {
     }
     expect(notes('%1')).toEqual([await roster('%1')])
     expect(notes('%2')).toEqual([await roster('%2')])
-    // The leader's pane left the tab: the listing names no leader (the backend derives it), and at the next read every
-    // note loses its role, given again once.
-    tabs[0].leader = null
-    t.notice({ type: 'desk_changed', revision: 5 })
-    await vi.advanceTimersByTimeAsync(0)
-    await vi.advanceTimersByTimeAsync(TICK_MS)
-    expect(notes('%1')).toEqual([expect.stringMatching(/Teammates in tab "app":/)])
-    expect(notes('%1')[0].endsWith(RULES)).toBe(true)
-    expect(notes('%2')[0].endsWith(RULES)).toBe(true)
     t.service.stop()
-  })
-
-  it('names no leader that is no teammate of the harness, nor one a backend from before tab leaders never lists', async () => {
-    const panes = [{ machineId: 'm1', agentId: 'lead' }, { machineId: 'm1', agentId: 'api' }]
-    const elsewhere = setup({ tabs: [{ id: 'app', name: 'app', leader: { machineId: 'm9', agentId: 'gone' }, panes }] })
-    expect(String((await elsewhere.ask({ action: 'send', pane: '%1' })).roster).endsWith(RULES)).toBe(true)
-    const old = setup({ tabs: [{ id: 'app', name: 'app', panes }] })
-    expect(String((await old.ask({ action: 'send', pane: '%1' })).roster).endsWith(RULES)).toBe(true)
-    // A leader that is no harness at all is taken as none listed.
-    const odd = setup({ tabs: [{ id: 'app', name: 'app', leader: { machineId: 7, agentId: 'lead' } as unknown as { machineId: string; agentId: string }, panes }] })
-    expect(String((await odd.ask({ action: 'send', pane: '%1' })).roster).endsWith(RULES)).toBe(true)
   })
 
   it('reads the tabs when the desk or the machine list is pushed, and on its own only every five minutes', async () => {
