@@ -9,11 +9,11 @@ hn                                                                 # or: harness
 ```
 
 The installed CLI keeps hn up to date automatically: it checks at daemon startup and on the
-same schedule as CLI updates, including when only hn has a new release. Reopen hn to use the
-new version; running clients and panes keep working. `harness update` also checks hn when
-the CLI is already current. `ADAPTER_UPDATE_DISABLE=true` disables automatic updates for both;
-local CLI builds and `HARNESS_TUI_BIN` overrides stay untouched. The first hn launch downloads
-it if missing; `harness tui --install` explicitly reinstalls the latest published build.
+same schedule as CLI updates. Reopen hn to use the new version; running clients and panes keep
+working. `harness update` also checks hn when the CLI is already current.
+`ADAPTER_UPDATE_DISABLE=true` disables automatic updates for both; local CLI builds and
+`HARNESS_TUI_BIN` overrides stay untouched. The first hn launch downloads it if missing;
+`harness tui --install` explicitly reinstalls the latest published build.
 
 If `hn --version` stays old after an update, run `harness update` to check the launcher too.
 Old manual or development installs can bypass automatic updates. `harness tui --install` or
