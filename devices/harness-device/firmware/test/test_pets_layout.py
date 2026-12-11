@@ -4,14 +4,19 @@ app an agent runs in ("Cursor", ht_arc_inner_face) on the curve under its name, 
 question or "Try again" is centred below it. The Christmas twins are taller than today's pets (Claude's small frame
 163 rows against 99, Codex's 150 against 112), so centring them under the name alone put the hat on that line.
 
-Drives the real focus.c with Claude and Codex, today's and in season (dial_clock.c), under a short and a long name,
-over every step of the pet's loops: the pet's run and the grey line's run are rasterized alone, and no pixel of the
-glass is ink in both. Nor does the pet make room by sinking: its ink ends above the recap's card (a recap, a question)
-and above the ink of "Try again", so a pet too tall for the room under the line has to be drawn smaller.
+Drives the real focus.c with every built-in pet, today's (Claude, Codex, Muse, Fo) and in season (dial_clock.c: the
+Christmas Claude and Codex), under a short and a long name, with the grey line and without, over every step of the
+pet's loops: the pet's run and the grey line's run are rasterized alone, and no pixel of the glass is ink in both. Nor
+does the pet make room by sinking: its ink ends above the recap's card (a recap, a question) and above the ink of
+"Try again", so a pet too tall for the room under the line has to be drawn smaller.
+
+And today's pets stay where they were (leader, #5142 decision b): centred under the name as before the Christmas set,
+moved down only where they touched the grey line. BASE pins each face's zoom and place, drawn by 14d53a2001's focus.c.
 """
 import calendar
 import os
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -77,10 +82,14 @@ static void ink_rows(const ht_run_t *r, int *y0, int *y1)
             }
 }
 
-static void face(const char *label, const ht_pet_t *pet, ht_character_face_t f, const char *recap)
+// `place`: the face's key in the test's BASE table (today's pets), NULL for none. Prints "PLACE <key> <zoom> <x> <y at
+// the loop's first step> <lowest y> <highest y>" for it.
+static void face(const char *label, const char *place, const ht_pet_t *pet, ht_character_face_t f, const char *recap)
 {
     static ht_scene_t s;
     static bool chat_ink[466 * 466], pet_ink[466 * 466];
+    int zoom = -1, x = 0, y0 = 0, ylo = 0, yhi = 0;
+    bool steady = true;
     // Every step of every loop: the face picks its loop, so the step of each is reached at some clock. A state whose
     // step lasts as long as an earlier one's gives the same clocks again.
     for (unsigned st = 0; st < HT_PET_STATES; st++) {
@@ -93,24 +102,34 @@ static void face(const char *label, const ht_pet_t *pet, ht_character_face_t f, 
             ht_focus_face(&s, &f, 0, 0xffff, recap);
             int chat = -1, small = -1;
             for (int i = 0; i < s.count; i++) {
-                if (s.runs[i].arc == 3 && !strcmp(s.runs[i].text, f.chat)) chat = i;
+                if (s.runs[i].arc == 3) chat = i;
                 if (small < 0 && pet_frame(pet, &s.runs[i])) small = i;
             }
-            CHECK(chat >= 0, "%s: no grey line", label);
+            CHECK(f.chat ? chat >= 0 && !strcmp(s.runs[chat].text, f.chat) : chat < 0, "%s: %s grey line", label,
+                  f.chat ? "no" : "a");
             CHECK(small >= 0, "%s at %u ms: not this pet's small frame", label, f.clock_ms);
-            if (chat < 0 || small < 0) return;
+            if ((f.chat && chat < 0) || small < 0) return;
             faces++;
+            const ht_run_t *pr = &s.runs[small];
+            int z = pr->sprite.zoom ? pr->sprite.zoom : 8;
+            if (zoom < 0) { zoom = z; x = pr->x; ylo = yhi = pr->y; }
+            steady = steady && z == zoom && pr->x == x;
+            if (f.clock_ms == 1) y0 = pr->y;   // the loop's first step
+            if (pr->y < ylo) ylo = pr->y;
+            if (pr->y > yhi) yhi = pr->y;
             // Only where the line has ink can the two share a pixel: its bounds are conservative (the damage's).
-            ht_rect_t b = ht_run_bounds(&s.runs[chat]);
-            ink(&s.runs[chat], b, chat_ink);
-            ink(&s.runs[small], b, pet_ink);
-            int both = 0, first = -1;
-            for (int i = 0; i < b.w * b.h; i++)
-                if (chat_ink[i] && pet_ink[i]) { both++; if (first < 0) first = i; }
-            if (both) {
-                CHECK(false, "%s at %u ms: the pet covers the grey line on %d px, first at (%d, %d)", label,
-                      f.clock_ms, both, b.x + first % b.w, b.y + first / b.w);
-                return;   // one line per face
+            if (f.chat) {
+                ht_rect_t b = ht_run_bounds(&s.runs[chat]);
+                ink(&s.runs[chat], b, chat_ink);
+                ink(pr, b, pet_ink);
+                int both = 0, first = -1;
+                for (int i = 0; i < b.w * b.h; i++)
+                    if (chat_ink[i] && pet_ink[i]) { both++; if (first < 0) first = i; }
+                if (both) {
+                    CHECK(false, "%s at %u ms: the pet covers the grey line on %d px, first at (%d, %d)", label,
+                          f.clock_ms, both, b.x + first % b.w, b.y + first / b.w);
+                    return;   // one line per face
+                }
             }
             // Under the pet: the recap's card (drawn right after the pet; an invisible 1 px box without a recap), or
             // the line of a status of its own.
@@ -136,6 +155,9 @@ static void face(const char *label, const ht_pet_t *pet, ht_character_face_t f, 
             }
         }
     }
+    // One zoom and one column for every step: only the hop moves the pet.
+    CHECK(steady, "%s: the pet changes zoom or column between steps", label);
+    if (place) printf("PLACE %s %d %d %d %d %d\n", place, zoom, x, y0, ylo, yhi);
 }
 
 static const char *const FOUR = "The migration ran on staging and every check passed; the payments service now reads "
@@ -152,41 +174,75 @@ int main(void)
     enum { AT = 50000 };
     dial_clock_test_now(AT);
     const char *names[2] = {"Deploy", "Payments refactor and the long migration"};
+    const char *const ENGINES[4] = {"claude", "codex", "muse", "fo"};
     for (int season = 0; season < 2; season++) {
         dial_clock_set(season ? SEASON_EPOCH : BEFORE_EPOCH, 0, AT);
-        for (int e = 0; e < 2; e++) {
-            const char *en = e ? "codex" : "claude";
+        for (int e = 0; e < 4; e++) {
+            const char *en = ENGINES[e];
             const ht_pet_t *pet = season ? in(ht_pets_xmas, ht_pets_xmas_count, en) : in(ht_pets, ht_pet_count, en);
+            if (season && !pet) continue;   // Muse and Fo have no Christmas twin
             CHECK(pet && pet->cells, "%s has no %s pet", en, season ? "Christmas" : "today's");
             if (!pet || !pet->cells) continue;
-            for (int n = 0; n < 2; n++) {
-                ht_character_face_t base = {.recipient = names[n], .engine = en, .status = "", .activity = "",
-                                            .chat = "Cursor", .mood = HT_CHARACTER_IDLE, .foreground = 0xffff};
-                char label[96];
-                for (int r = 0; r < 4; r++) {
-                    ht_character_face_t f = base;
-                    f.mood = HT_CHARACTER_DONE;
-                    snprintf(label, sizeof label, "%s %s %s name, recap of %d line%s", season ? "Christmas" : "today's",
-                             en, n ? "long" : "short", r + 1, r ? "s" : "");
-                    face(label, pet, f, RECAPS[r]);
+            for (int c = 0; c < 2; c++)
+                for (int n = 0; n < 2; n++) {
+                    ht_character_face_t base = {.recipient = names[n], .engine = en, .status = "", .activity = "",
+                                                .chat = c ? "Cursor" : NULL, .mood = HT_CHARACTER_IDLE,
+                                                .foreground = 0xffff};
+                    char label[128], place[64];
+                    const char *what[6] = {"recap1", "recap2", "recap3", "recap4", "asking", "retry"};
+                    for (int k = 0; k < 6; k++) {
+                        ht_character_face_t f = base;
+                        const char *recap = k < 4 ? RECAPS[k] : k == 4 ? "Should I push the branch?" : NULL;
+                        if (k < 4) f.mood = HT_CHARACTER_DONE;
+                        else if (k == 4) f.asking = true;
+                        else f.status = "Try again";
+                        snprintf(label, sizeof label, "%s %s %s name%s, %s", season ? "Christmas" : "today's", en,
+                                 n ? "long" : "short", c ? " under \"Cursor\"" : "", what[k]);
+                        snprintf(place, sizeof place, "%s %s %s %s", en, n ? "long" : "short", what[k],
+                                 c ? "chat" : "-");
+                        face(label, season ? NULL : place, pet, f, recap);
+                    }
                 }
-                ht_character_face_t f = base;
-                f.asking = true;
-                snprintf(label, sizeof label, "%s %s %s name, asking", season ? "Christmas" : "today's", en,
-                         n ? "long" : "short");
-                face(label, pet, f, "Should I push the branch?");
-                f = base;
-                f.status = "Try again";
-                snprintf(label, sizeof label, "%s %s %s name, Try again", season ? "Christmas" : "today's", en,
-                         n ? "long" : "short");
-                face(label, pet, f, NULL);
-            }
         }
     }
     if (failed) { printf("%d failed\n", failed); return 1; }
-    printf("small pets clear of the grey line and of the card or line under them: Claude and Codex, today's and Christmas, %d faces PASS\n", faces);
+    printf("small pets clear of the grey line and of the card or line under them: today's and Christmas, %d faces PASS\n", faces);
 }
 '''
+
+# Today's pets as 14d53a2001's focus.c drew them (the grey line moved nothing then, so with it and without):
+# "<engine> <name> <case>": (zoom in eighths, x, y at the loop's first step, lowest y, highest y over the loop's hop).
+BASE = {
+    'claude short recap1': (6, 178, 109, 109, 109), 'claude short recap2': (6, 178, 87, 87, 87),
+    'claude short recap3': (4, 196, 88, 88, 88), 'claude short recap4': (4, 196, 88, 88, 88),
+    'claude short asking': (6, 178, 98, 98, 98), 'claude short retry': (6, 178, 101, 101, 101),
+    'claude long recap1': (6, 178, 110, 110, 110), 'claude long recap2': (6, 178, 88, 88, 88),
+    'claude long recap3': (4, 196, 88, 88, 88), 'claude long recap4': (4, 196, 88, 88, 88),
+    'claude long asking': (6, 178, 99, 99, 99), 'claude long retry': (6, 178, 102, 102, 102),
+    'codex short recap1': (8, 189, 83, 83, 83), 'codex short recap2': (6, 200, 76, 76, 76),
+    'codex short recap3': (5, 205, 73, 73, 73), 'codex short recap4': (5, 205, 73, 73, 73),
+    'codex short asking': (7, 194, 80, 80, 80), 'codex short retry': (8, 189, 75, 75, 75),
+    'codex long recap1': (8, 189, 83, 83, 83), 'codex long recap2': (6, 200, 76, 76, 76),
+    'codex long recap3': (5, 205, 73, 73, 73), 'codex long recap4': (5, 205, 73, 73, 73),
+    'codex long asking': (7, 194, 80, 80, 80), 'codex long retry': (8, 189, 75, 75, 75),
+    'muse short recap1': (8, 164, 82, 82, 82), 'muse short recap2': (6, 181, 77, 77, 77),
+    'muse short recap3': (4, 198, 81, 81, 81), 'muse short recap4': (4, 198, 81, 81, 81),
+    'muse short asking': (7, 173, 80, 80, 80), 'muse short retry': (8, 164, 74, 74, 74),
+    'muse long recap1': (8, 164, 86, 86, 86), 'muse long recap2': (6, 181, 78, 78, 78),
+    'muse long recap3': (4, 198, 81, 81, 81), 'muse long recap4': (4, 198, 81, 81, 81),
+    'muse long asking': (7, 173, 82, 82, 82), 'muse long retry': (8, 164, 78, 78, 78),
+    'fo short recap1': (8, 179, 95, 91, 99), 'fo short recap2': (6, 192, 86, 83, 89),
+    'fo short recap3': (4, 206, 86, 84, 88), 'fo short recap4': (4, 206, 86, 84, 88),
+    'fo short asking': (7, 185, 91, 88, 94), 'fo short retry': (8, 179, 87, 83, 91),
+    'fo long recap1': (8, 179, 96, 92, 100), 'fo long recap2': (6, 192, 86, 83, 89),
+    'fo long recap3': (4, 206, 86, 84, 88), 'fo long recap4': (4, 206, 86, 84, 88),
+    'fo long asking': (7, 185, 91, 88, 94), 'fo long retry': (8, 179, 88, 84, 92),
+}
+# Where the base's pet shared a pixel with the grey line ("Cursor"): only these may move, down and clear of it.
+TOUCHED = {
+    'codex short recap3', 'codex short recap4', 'codex long recap3', 'codex long recap4',   # 9 px of the antenna
+    'muse short retry',                                                                      # 2 px
+}
 
 defines = {
     'SEASON_EPOCH': calendar.timegm((2026, 12, 11, 12, 0, 0)),
@@ -203,4 +259,31 @@ with tempfile.TemporaryDirectory(prefix='harness-pets-layout-') as directory:
         *(f'-D{k}={v}' for k, v in defines.items()),
         '-I', str(native), '-I', str(main), str(out / 'test.c'), *map(str, sources), '-o', str(out / 'test'), '-lm'],
         check=True)
-    subprocess.run([str(out / 'test')], check=True)
+    run = subprocess.run([str(out / 'test')], capture_output=True, text=True)
+    sys.stderr.write(run.stderr)
+
+failures = []
+places = {}
+for line in run.stdout.splitlines():
+    if not line.startswith('PLACE '):
+        print(line)
+        continue
+    words = line.split()
+    places[' '.join(words[1:5])] = tuple(map(int, words[5:]))
+for key, got in sorted(places.items()):
+    engine, name, case, chat = key.split()
+    face = f'{engine} {name} {case}'
+    want = BASE.get(face)
+    if want is None:
+        failures.append(f'today\'s {face}: not in BASE')
+    elif got != want and not (chat == 'chat' and face in TOUCHED):
+        failures.append(f'today\'s {face}{" under the grey line" if chat == "chat" else ""} moved from the base: '
+                        f'zoom {want[0]} at ({want[1]}, {want[2]}) [y {want[3]}..{want[4]}], now zoom {got[0]} at '
+                        f'({got[1]}, {got[2]}) [y {got[3]}..{got[4]}]')
+if len(places) != 2 * len(BASE):
+    failures.append(f'{len(places)} of today\'s faces drawn, BASE pins {len(BASE)} twice (with and without the line)')
+for failure in failures:
+    print('FAIL', failure)
+if run.returncode or failures:
+    sys.exit(1)
+print(f'today\'s pets where the base drew them, except where they touched the grey line: {len(places)} faces PASS')
