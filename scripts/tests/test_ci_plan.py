@@ -279,18 +279,25 @@ EYE_NAMES = {"harness-eye", "harness-pro", "harness-device", "harness-eye-ui"}
 def eye_build_reads(root):
     """The Pro's and the dial's files Harness Eye's builds read: build_reads over main/CMakeLists.txt and the test
     scripts (golden.sh builds through eye_render.sh), which compile every source under main/ and test/ by a glob. The
-    walk follows the Pro's and the dial's folders only, so a tracked Eye file (vendored components/seeed/ aside) or
-    symlink that names another device's fails it."""
+    walk follows the Pro's and the dial's folders only, so a tracked Eye file (vendored components/seeed/ aside) that
+    names another device's, or a tracked Eye symlink that resolves outside the three, fails it."""
+    eye, dial, pro = eye_folders(root)
     tracked = subprocess.check_output(["git", "ls-files", "-z", "--", "devices/harness-eye/firmware",
                                        ":(exclude)devices/harness-eye/firmware/components/seeed"],
                                       cwd=root, text=True).split("\0")
-    names = {name for path in tracked if path
-             for name in DEVICE_FOLDER.findall(os.readlink(root / path) if (root / path).is_symlink()
-                                               else (root / path).read_bytes().decode(errors="replace"))}
-    if names - EYE_NAMES:
-        raise ValueError(f"devices/harness-eye/firmware names {', '.join(sorted(names - EYE_NAMES))}: declare its "
-                         "reads in ci-plan.py's DEPENDS and PR_READS, and teach eye_build_reads its folder")
-    eye, dial, pro = eye_folders(root)
+    reached = set()
+    for path in filter(None, tracked):
+        if (root / path).is_symlink():
+            # By where it resolves, not by its text: a link through a Pro symlink names only the Pro.
+            target = (root / path).resolve()
+            if not any(target.is_relative_to(folder) for folder in (eye, dial, pro)):
+                reached.add(target.relative_to(root.resolve()).as_posix() if target.is_relative_to(root.resolve())
+                            else str(target))
+        else:
+            reached |= set(DEVICE_FOLDER.findall((root / path).read_bytes().decode(errors="replace"))) - EYE_NAMES
+    if reached:
+        raise ValueError(f"devices/harness-eye/firmware reaches {', '.join(sorted(reached))}: declare its reads in "
+                         "ci-plan.py's DEPENDS and PR_READS, and teach eye_build_reads its folder")
     bases = {"$pro": pro, "$dial": dial, "$fw": eye, "$here": eye / "test"}
     seeds = sorted(path.resolve() for folder in ("main", "test") for path in (eye / folder).rglob("*")
                    if path.is_file())
@@ -304,6 +311,10 @@ def build_reads(root, fw, bases, scripts):
     scripts (`scripts`: the same, for each script) name, and each file a quoted #include reaches from those through the
     folders named in the same command (CMakeLists.txt is one; a script, one per line, with the words of each array it
     expands). A quoted path in CMakeLists.txt is in the device's main/."""
+    # A CMakeLists.txt or script that is a symlink is read where it points.
+    read = {path.resolve().relative_to(root.resolve()).as_posix()
+            for path in [path for path, _, _ in bases] + [script for script, _, _ in scripts]
+            if fw not in path.resolve().parents}
     commands = [(path.read_text(), named, seeds) for path, named, seeds in bases]
     for script, named, seeds in scripts:
         text = script.read_text().replace("\\\n", " ")
@@ -312,7 +323,6 @@ def build_reads(root, fw, bases, scripts):
         arrays = {name: words.replace("\n", " ") for name, words in re.findall(r"(?m)^(\w+)=\(([^)]*)\)", text)}
         text = re.sub(r"\$\{(\w+)\[@\]\}", lambda found: arrays.get(found[1], found[0]), text)
         commands += [(line, named, seeds) for line in text.splitlines()]
-    read = set()
     for text, named_bases, seeds in commands:
         named = [(named_bases[base] / path).resolve()
                  for base, path in re.findall(rf"({'|'.join(map(re.escape, named_bases))})/?([\w./-]+)", text)]
@@ -340,7 +350,7 @@ def pro_sim_reads(root):
     name in a named file's folder (gen_fonts.py bakes more fonts than --font). cJSON comes from ESP-IDF, outside the
     repo."""
     fw = (root / "devices/harness-pro/firmware").resolve()
-    script = fw / "test/pro_sim.sh"
+    script = (fw / "test/pro_sim.sh").resolve()
     bases = {"m": fw / "main", "here": fw / "test", "fw": fw}
     named = [script]
     for base, path in re.findall(r'"?\$(m|here|fw)\b"?(?:/([\w./*-]+))?', script.read_text()):
