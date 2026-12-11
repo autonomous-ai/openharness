@@ -21,10 +21,7 @@ import { REGISTRY_WRITE_DEADLINE_MS } from './registryPersistence.js'
 // to. A loaded runner expired one (#5240): the deadline, and the clock a write checks it on, are held off the host's.
 vi.mock('node:perf_hooks', async original => ({ ...await original<object>(), performance: { now: () => 0 } }))
 const deadline = await vi.hoisted(() => import('../testing/registryDeadline.js'))
-vi.mock('node:fs/promises', original => deadline.slowSyncFsPromises(original, { afterSync: async () => {
-  // Probe (#5240 review): a registry write whose deadline runs on the host's clock, which a loaded disk expires.
-  if (!vi.isFakeTimers() && !vi.isMockFunction(globalThis.setTimeout)) throw new Error('a registry write with its deadline on the host clock')
-} }))
+vi.mock('node:fs/promises', original => deadline.slowSyncFsPromises(original))
 beforeEach(() => { deadline.holdRegistryDeadline(REGISTRY_WRITE_DEADLINE_MS) })
 
 vi.mock('./processTable.js', async importOriginal => ({
@@ -82,6 +79,8 @@ beforeEach(async () => {
 afterEach(async () => {
   service?.dispose()
   vi.restoreAllMocks()
+  // The restore ends the hold, and the cleanup writes the registry too.
+  deadline.holdRegistryDeadline(REGISTRY_WRITE_DEADLINE_MS)
   for (const entry of registry.list()) (await removeRegistryAgent(registry, entry.agentId))
 })
 

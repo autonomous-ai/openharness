@@ -21,10 +21,7 @@ import { REGISTRY_WRITE_DEADLINE_MS } from './registryPersistence.js'
 // stands in for a loaded disk.
 vi.mock('node:perf_hooks', async original => ({ ...await original<object>(), performance: { now: () => 0 } }))
 const deadline = await vi.hoisted(() => import('../testing/registryDeadline.js'))
-vi.mock('node:fs/promises', original => deadline.slowSyncFsPromises(original, { afterSync: async () => {
-  // Probe (#5240 review): a registry write whose deadline runs on the host's clock, which a loaded disk expires.
-  if (!vi.isFakeTimers() && !vi.isMockFunction(globalThis.setTimeout)) throw new Error('a registry write with its deadline on the host clock')
-} }))
+vi.mock('node:fs/promises', original => deadline.slowSyncFsPromises(original))
 
 let root: string, session: RegisteredSession, stopped: StoppedAgentStore, checkpoints: SessionCheckpointStore
 let service: PurgeAgentService, target: Omit<PurgeRequest, 'mode'>, now: number
@@ -139,6 +136,7 @@ describe('selected session and worktree cleanup', () => {
   it('refuses unreviewed, protected, empty or dirty selections before stopping', async () => {
     for (const scenario of ['legacy', 'protected', 'empty', 'dirty', 'path']) {
       vi.restoreAllMocks()
+      deadline.holdRegistryDeadline(REGISTRY_WRITE_DEADLINE_MS) // the restore ends it; this case writes on
       const tree = { ...treeReview(), dirty: scenario === 'dirty', changes: ['?? draft'] }
       vi.spyOn(worktrees, 'inspectWorktree').mockImplementation(async () => {
         if (scenario === 'protected') throw new Error('Main project folder is protected.')
