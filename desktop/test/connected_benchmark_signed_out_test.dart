@@ -1,4 +1,3 @@
-import 'dart:typed_data';
 import 'dart:ui' show FrameTiming;
 
 import 'package:flutter/gestures.dart';

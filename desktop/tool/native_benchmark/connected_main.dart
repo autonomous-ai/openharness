@@ -139,8 +139,8 @@ Future<void> _at(Stopwatch clock, int micros) async {
 /// with the number of the frame begun before it, and when the framework handled
 /// each typed key. Lists keep their first [_maxEntries]; later entries are
 /// counted as dropped, so the runner sees a loss instead of a gap.
-class _Watch {
-  _Watch(List<TerminalSession> sessions) {
+class PaneWatch {
+  PaneWatch(List<TerminalSession> sessions) {
     for (final (index, session) in sessions.indexed) {
       final changes = _changes[index] = [];
       var terminal = session.terminal;
@@ -335,15 +335,40 @@ Future<Map<String, Object>> _scroll(
   return {'windowWallUs': window, 'offsetMoved': controller.offset != before};
 }
 
+/// Frame records since the runner last took them. Bounded, newest kept, so a
+/// run that never asks cannot grow it without limit; the frames it evicts are
+/// counted, so a run that outran it fails by name instead of joining early
+/// keys to a later frame.
+class FrameLog {
+  FrameLog({this.max = 20000});
+
+  final int max;
+  final _frames = <List<int>>[];
+  var _dropped = 0;
+
+  void add(List<List<int>> records) {
+    _frames.addAll(records);
+    final excess = _frames.length - max;
+    if (excess > 0) {
+      _frames.removeRange(0, excess);
+      _dropped += excess;
+    }
+  }
+
+  Map<String, Object> take() {
+    final taken = {'frames': List.of(_frames), 'framesDropped': _dropped};
+    _frames.clear();
+    _dropped = 0;
+    return taken;
+  }
+}
+
 // Observe the framework's visibility decision independently of AppKit. A native
 // hidden window alone does not prove that Flutter has stopped drawing frames.
 class _ResourceBinding extends HarnessWidgetsBinding {
   int drawnFrames = 0;
   final lifecycleChanges = <Map<String, Object>>[];
-  // Frame timings since the runner last took them. Bounded, newest kept, so a
-  // run that never asks cannot grow it without limit.
-  static const _maxFrames = 20000;
-  final _frames = <List<int>>[];
+  final frames = FrameLog();
 
   @override
   void initInstances() {
@@ -351,19 +376,8 @@ class _ResourceBinding extends HarnessWidgetsBinding {
     addTimingsCallback(_recordTimings);
   }
 
-  void _recordTimings(List<FrameTiming> timings) {
-    for (final timing in timings) {
-      _frames.add(frameRecord(timing));
-    }
-    final excess = _frames.length - _maxFrames;
-    if (excess > 0) _frames.removeRange(0, excess);
-  }
-
-  List<List<int>> takeFrames() {
-    final taken = List.of(_frames);
-    _frames.clear();
-    return taken;
-  }
+  void _recordTimings(List<FrameTiming> timings) =>
+      frames.add([for (final timing in timings) frameRecord(timing)]);
 
   @override
   void handleAppLifecycleStateChanged(AppLifecycleState state) {
@@ -452,6 +466,9 @@ Future<void> _until(bool Function() done, String operation) async {
   }
 }
 
+int _perTab(Map<String, String> env) =>
+    int.parse(env['HARNESS_CONNECTED_PER_TAB'] ?? '4');
+
 /// Each tab's size, the visible tab first: HARNESS_CONNECTED_TABS ("12,3,2"),
 /// or the [terminals] cut into tabs of HARNESS_CONNECTED_PER_TAB (default 4).
 List<int> fixtureTabSizes(Map<String, String> env, int terminals) {
@@ -460,7 +477,7 @@ List<int> fixtureTabSizes(Map<String, String> env, int terminals) {
   if (listed != null) {
     sizes = [for (final size in listed.split(',')) int.parse(size)];
   } else {
-    final perTab = int.parse(env['HARNESS_CONNECTED_PER_TAB'] ?? '4');
+    final perTab = _perTab(env);
     if (perTab < 1 || perTab > 48) {
       throw StateError('The connected fixture takes 1-48 panes per tab');
     }
@@ -478,6 +495,15 @@ List<int> fixtureTabSizes(Map<String, String> env, int terminals) {
   }
   return sizes;
 }
+
+/// The tabs as app-ready.json reports them. perTab is the value the fixture
+/// read, not its first tab, which fewer terminals than that cut short: the
+/// runner compares it with the per-tab value it asked for.
+Map<String, Object> fixtureTabsReady(Map<String, String> env, List<int> tabs) =>
+    {
+      if (!env.containsKey('HARNESS_CONNECTED_TABS')) 'perTab': _perTab(env),
+      'tabs': tabs,
+    };
 
 /// The visible tab's layout, by its id (HARNESS_CONNECTED_LAYOUT), or null
 /// for the shape the product picks.
@@ -615,9 +641,7 @@ Future<void> main() async {
         'ready': true,
         'pid': pid,
         'terminals': agents.length,
-        if (!Platform.environment.containsKey('HARNESS_CONNECTED_TABS'))
-          'perTab': tabs.first,
-        'tabs': tabs,
+        ...fixtureTabsReady(Platform.environment, tabs),
         // What the visible tab shows, read back after the run's layout went in.
         'layout': app.presetFor(app.panes.length)?.id,
         'sourceRevision': const String.fromEnvironment(
@@ -629,7 +653,7 @@ Future<void> main() async {
             'No cloud accounts, model inference, installer or update acquisition.',
       }),
     );
-    _Watch? watch;
+    PaneWatch? watch;
     server.listen((socket) {
       socket
           .cast<List<int>>()
@@ -668,7 +692,7 @@ Future<void> main() async {
                   for (final id in ids) _visibleSession(app, id),
                 ];
                 watch?.stop();
-                watch = _Watch(sessions);
+                watch = PaneWatch(sessions);
               } else if (operation == 'take') {
                 final watching = watch;
                 if (watching == null) throw StateError('Nothing is watched');
@@ -690,7 +714,7 @@ Future<void> main() async {
                   ),
                   'framework': binding.snapshot,
                   if (operation == 'status' && command['frames'] == true)
-                    'frames': binding.takeFrames(),
+                    ...binding.frames.take(),
                   'panes': [
                     for (final pane in app.allPanes)
                       {
