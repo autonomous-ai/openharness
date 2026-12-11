@@ -1,12 +1,39 @@
 """Frame-time summaries and the panes-per-tab option of the connected run."""
 import contextlib
 import io
+import subprocess
+import tempfile
+import threading
 import unittest
+from pathlib import Path
 
-from connected_run import frame_summary, parse_args, validate_frames
+from connected_run import frame_summary, parse_args, read_json_when_written, validate_frames
 
 REQUIRED = ['--app', '/a', '--root', '/r', '--node', '/n', '--tmux', '/t',
             '--sampler', '/s', '--label', 'x']
+
+
+class ReadJsonWhenWrittenTest(unittest.TestCase):
+    def test_a_file_seen_before_its_writer_finished_is_read_once_whole(self):
+        # The app creates app-ready.json, then writes it: reading at creation saw an empty file (#5138, desk-off-2b).
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'app-ready.json'
+            path.write_text('')
+            writer = threading.Timer(0.3, lambda: path.write_text('{"pid": 7}'))
+            writer.start()
+            self.addCleanup(writer.cancel)
+            process = subprocess.Popen(['/bin/sleep', '30'])
+            self.addCleanup(process.kill)
+            self.assertEqual(read_json_when_written(path, process, seconds=5), {'pid': 7})
+
+    def test_a_file_never_completed_times_out_by_name(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'app-ready.json'
+            path.write_text('{"pid":')
+            process = subprocess.Popen(['/bin/sleep', '30'])
+            self.addCleanup(process.kill)
+            with self.assertRaisesRegex(RuntimeError, 'Timed out waiting for app-ready.json'):
+                read_json_when_written(path, process, seconds=0.5)
 
 
 class FrameSummaryTest(unittest.TestCase):
